@@ -37,7 +37,7 @@ try {
   });
   await runner.check('a note beside a book that is refused after you have gone is kept, said to be unsaved, and sent again', async () => {
     const text = `t-${work.id.slice(2)}-1`, { annotation } = await post('/api/annotations', { workId: work.id, textId: text, target: `${text}:1`, block: `${text}:1`, start: 0, end: 5, quote: 'The s', note: 'First words.', kind: 'note' });
-    await open('human-memory'); const row = page.locator(`[data-id="${annotation.id}"]`); await row.waitFor(); let no = null; const refused = new Promise((r) => { no = r; });
+    await open('human-memory/daybook'); const row = page.locator(`[data-id="${annotation.id}"]`); await row.waitFor(); let no = null; const refused = new Promise((r) => { no = r; });
     await page.route('**/api/annotations/*', async (r) => { if (r.request().method() !== 'PATCH') return r.continue(); await refused; return r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"No"}' }); });
     await row.getByRole('button', { name: 'Edit' }).click(); await row.locator('textarea').fill('What I came to think of it.'); await page.keyboard.press('Enter'); await page.evaluate(() => { location.hash = '#library'; }); await page.waitForSelector('.page.library'); no();
     await page.waitForFunction(() => !document.getElementById('unsent').hidden); await page.unroute('**/api/annotations/*'); await page.evaluate(() => dispatchEvent(new Event('online')));
@@ -45,12 +45,45 @@ try {
   });
   await runner.check('words that are refused late do not take the place of what you wrote there since', async () => {
     const text = `t-${work.id.slice(2)}-1`, { annotation } = await post('/api/annotations', { workId: work.id, textId: text, target: `${text}:1`, block: `${text}:1`, start: 6, end: 9, quote: 'and', note: 'One.', kind: 'note' }), row = page.locator(`[data-id="${annotation.id}"]`);
-    const edit = async (words) => { await page.evaluate(() => { location.hash = '#human-memory'; }); await row.getByRole('button', { name: 'Edit' }).click(); await row.locator('textarea').fill(words); await page.keyboard.press('Enter'); };
-    await open('human-memory'); let no = null, first = true; const refused = new Promise((r) => { no = r; });
+    const edit = async (words) => { await page.evaluate(() => { location.hash = '#human-memory/daybook'; }); await row.getByRole('button', { name: 'Edit' }).click(); await row.locator('textarea').fill(words); await page.keyboard.press('Enter'); };
+    await open('human-memory/daybook'); let no = null, first = true; const refused = new Promise((r) => { no = r; });
     await page.route('**/api/annotations/*', async (r) => { if (r.request().method() !== 'PATCH' || !first) return r.continue(); first = false; await refused; return r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"No"}' }); });
     const file = () => fs.readFileSync(path.join(srv.archiveDir, 'notes', work.id + '.jsonl'), 'utf8').trim().split('\n').map((x) => JSON.parse(x)).filter((x) => x.id === annotation.id).at(-1).note;
     await edit('The older words.'); await page.evaluate(() => { location.hash = '#library'; }); await page.waitForSelector('.page.library'); await edit('The newer words.'); await waitForCondition(() => file() === 'The newer words.', 'the second was not saved');
     const again = page.waitForResponse((r) => r.request().method() === 'PATCH' && r.status() === 409); no(); await again; assert.equal(file(), 'The newer words.'); assert.ok(await page.evaluate(() => Object.values(localStorage).some((x) => x.includes('The older words.'))), 'the older ones are not kept');
+  });
+  await runner.check('Daybook, folder, Search and Settings Keys stay uncropped at 150% scale and in Legenda', async () => {
+    fs.mkdirSync(path.join(root, 'Reading'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'Reading', 'Soundings.md'), '# Soundings\n\nWalked across the winter harbour to read the tide gauge.\n');
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night#human-memory/daybook`);
+    await page.waitForSelector('.db-day');
+    await page.evaluate(() => { document.documentElement.style.fontSize = '24px'; window.dispatchEvent(new Event('resize')); });
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const leafW = await page.$eval('.nt-leaf', (el) => el.getBoundingClientRect().width);
+    assert.ok(leafW >= 400, `nt-leaf collapsed at 1280@150% (${Math.round(leafW)}px)`);
+    await page.evaluate(() => { document.documentElement.style.fontSize = ''; window.dispatchEvent(new Event('resize')); });
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const smallBtns = await page.evaluate(() =>
+      [...document.querySelectorAll('button.db-then.is-day, button.sheet-end, button.fe-year, button.p-year, button.p-month')]
+        .filter((b) => { const r = b.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.height < 23.5; })
+        .map((b) => `${b.className}:${Math.round(b.getBoundingClientRect().height)}`)
+    );
+    assert.deepEqual(smallBtns, [], `Daybook buttons shorter than 24px: ${smallBtns.join(', ')}`);
+
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=legenda&light=night#human-memory/f/Reading`);
+    await page.waitForSelector('.fp .ns-title');
+    await page.evaluate(() => document.fonts.ready);
+    const clipY = await page.$eval('.fp .ns-title', (el) => el.scrollHeight - el.clientHeight);
+    assert.ok(clipY <= 4, `Legenda folder title clipped vertically (${clipY}px)`);
+
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=legenda&light=night#settings/keys`);
+    await page.waitForSelector('.set-places button');
+    const narrowKeys = await page.$$eval('.set-places button', (els) =>
+      els.filter((b) => b.getBoundingClientRect().width < 23.5).map((b) => `${b.textContent.trim()}:${Math.round(b.getBoundingClientRect().width)}`)
+    );
+    assert.deepEqual(narrowKeys, [], `Settings Keys buttons narrower than 24px: ${narrowKeys.join(', ')}`);
   });
   await runner.check('no script error', async () => { assert.deepEqual(errors, []); });
 } finally { await browser?.close(); await srv?.stop(); }

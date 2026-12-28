@@ -153,13 +153,13 @@ try {
     next = { text: 'It says that a coast is a decision.' };
     await page.keyboard.press('@');
     await page.waitForSelector('.margin.left .dl-who button');
-    must((await page.locator('.dl-who button').allTextContents()).join() === 'Claude Code,Codex,At the same time', 'the agents on this computer');
+    must((await page.locator('.dl-who button').allTextContents()).join() === 'Claude Code,Codex,Both', 'the agents on this computer');
     await ask('What is this about?');
     await page.waitForFunction(() => document.querySelector('.dl-a .ans-body')?.innerText.includes('a coast is a decision'));
     await rests();
     const q = asked.at(-1);
     must(q.agent === 'claude' && q.prompt === 'What is this about?' && !q.threadId, `sent ${JSON.stringify(q)}`);
-    must(q.anchor.quote.trim() === quote && q.anchor.block && q.anchor.textId === book.text, `anchor ${JSON.stringify(q.anchor)}`);
+    must(q.anchor.chosen && q.anchor.quote.trim() === quote && q.anchor.block && q.anchor.blockRefs?.[0] === q.anchor.block && q.anchor.textId === book.text, `anchor ${JSON.stringify(q.anchor)}`);
     must((await page.locator('.asked').textContent()).replaceAll('\u00AD', '').replaceAll('\u00A0', ' ').trim() === quote, 'the words are not marked');
     const near = await page.evaluate(() =>
       Math.abs(document.querySelector('.dlg').getBoundingClientRect().top - document.querySelector('.asked').getBoundingClientRect().top),
@@ -1161,10 +1161,39 @@ try {
     for (const backwards of [false, true]) {
       await open(lamp, 'the tide ran');
       await choose(['lamp went', 'lamp'], ['the tide ran', 'day'], backwards);
-      const { quote, textId } = await asks('What was it?');
+      const { quote, textId, blockRefs } = await asks('What was it?');
+      must(blockRefs?.length === 4 && blockRefs[0].startsWith(lamp + ':') && blockRefs.at(-1).startsWith(tide + ':'), JSON.stringify(blockRefs));
       must(quote === 'lamp went out.\n\nOil\ttwo jars\nWick\tone\n\nNo one came.\n\nThen it was day', `sent${backwards ? ', drawn from the end' : ''}: ${JSON.stringify(quote)}`);
       must(textId === lamp, 'it is kept in the chapter where it ends');
     }
+    await open(lamp, 'the tide ran');
+    await page.evaluate(() => {
+      getSelection().removeAllRanges();
+      for (const b of document.querySelectorAll('.column [data-block]')) {
+        const extra = document.createElement('span'); extra.dataset.x = ''; extra.textContent = 'NOTPRINTED'; b.prepend(extra);
+      }
+    });
+    const hereAt = await asks('Which page?');
+    must(hereAt.block && hereAt.blockRefs?.[0] === hereAt.block && !hereAt.quote.includes('NOTPRINTED'), JSON.stringify(hereAt));
+    await open(lamp, 'the tide ran');
+    const table = await page.evaluate(() => {
+      const b = document.querySelector('.column .table[data-block]'), r = document.createRange();
+      r.selectNodeContents(b.querySelector('table'));
+      const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+      return b.dataset.block;
+    });
+    const cells = await asks('How much oil?');
+    must(cells.quote === 'Oil\ttwo jars\nWick\tone' && cells.block === table, JSON.stringify(cells));
+    await open(tide, 'He went home.');
+    const last = await page.evaluate(() => {
+      const b = [...document.querySelectorAll('p[data-block]')].find(b => b._text === 'He went home.');
+      const col = b.closest('.column'), r = document.createRange();
+      r.setStartBefore(b); r.setEnd(col, col.childNodes.length);
+      const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+      return b.dataset.block;
+    });
+    const past = await asks('Where did he go?');
+    must(past.quote === 'He went home.' && past.block === last, JSON.stringify(past));
     // Words that stand there three times are marked, another day, where they go on into the next paragraph.
     await open(tide, 'for a year');
     await choose(['so. It was', 'It was so.'], ['for a year', 'It was']);

@@ -416,6 +416,7 @@ code {
   font-size: 0.9em;
 }
 
+mark { background-color: #ff0; color: #111; print-color-adjust: exact; }
 .small-caps {
   font-variant-caps: small-caps;
   letter-spacing: 0.04em;
@@ -643,7 +644,7 @@ function createChapterRenderContext({ citationStyle, smartTypography, chapterCit
 }
 
 /** Two note marks side by side would be read as one number: a comma stands between them. */
-const apart = (html) => (/<\/a><\/sup>(?:<\/(?:em|strong|del|a|span)>)*$/.test(html) ? '<sup class="fn-mark">,</sup>' : '');
+const apart = (html) => (/<\/a><\/sup>(?:<\/(?:em|strong|del|u|mark|a|span)>)*$/.test(html) ? '<sup class="fn-mark">,</sup>' : '');
 
 function renderInlinesHtml(inlines, ctx, chapterFootnotes, allowFootnotes = true, inLink = false, deferredNotes = null) {
   let out = '';
@@ -660,6 +661,10 @@ function renderInlinesHtml(inlines, ctx, chapterFootnotes, allowFootnotes = true
       out += `<span class="small-caps">${renderInlinesHtml(node.children, ctx, chapterFootnotes, allowFootnotes, inLink, deferredNotes)}</span>`;
     } else if (node.type === 'superscript') {
       out += `<sup>${renderInlinesHtml(node.children, ctx, chapterFootnotes, allowFootnotes, inLink, deferredNotes)}</sup>`;
+    } else if (node.type === 'underline') {
+      out += `<u>${renderInlinesHtml(node.children, ctx, chapterFootnotes, allowFootnotes, inLink, deferredNotes)}</u>`;
+    } else if (node.type === 'highlight') {
+      out += `<mark>${renderInlinesHtml(node.children, ctx, chapterFootnotes, allowFootnotes, inLink, deferredNotes)}</mark>`;
     } else if (node.type === 'strike') {
       out += `<del>${renderInlinesHtml(node.children, ctx, chapterFootnotes, allowFootnotes, inLink, deferredNotes)}</del>`;
     } else if (node.type === 'code') {
@@ -767,7 +772,8 @@ function renderBlocksHtml(blocks, ctx, chapterFootnotes, { allowFootnotes = true
       afterBreak = true;
     } else if (block.type === 'paragraph') {
       const html = renderInlinesHtml(block.inlines, ctx, chapterFootnotes, allowFootnotes);
-      const cls = afterBreak ? ' class="first-para"' : '';
+      const classes = [afterBreak && 'first-para', html.includes('<br/>') && 'line-block'].filter(Boolean);
+      const cls = classes.length ? ' class="' + classes.join(' ') + '"' : '';
       parts.push(`<p${cls}${way(block)}>${html}</p>`);
       afterBreak = false;
     }
@@ -954,6 +960,7 @@ export async function exportManuscriptEpub(archiveDir, msId, options = {}) {
 
     const titleXhtml = wrapXhtml({
       title: displayTitle,
+      bodyClass: String(ms.kind || 'novel').toLowerCase() === 'novel' ? 'novel-title-page' : '',
       lang, dir,
       bodyHtml: `<section class="titlepage" epub:type="titlepage">\n${titleBits.join('\n')}\n</section>`,
     });
@@ -1060,6 +1067,7 @@ export async function exportManuscriptEpub(archiveDir, msId, options = {}) {
 
     const chapterXhtml = wrapXhtml({
       title: tocLabel,
+      bodyClass: isNovel ? 'novel-chapter' : '',
       lang, dir,
       bodyHtml: `<section class="chapter" epub:type="chapter" role="doc-chapter">\n<header class="chapter-head">\n  ${headerParts.join('\n  ')}\n</header>\n${bodyContent || '<p class="first-para">&#160;</p>'}\n${fnHtml}\n</section>`,
     });

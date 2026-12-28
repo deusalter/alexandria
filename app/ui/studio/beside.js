@@ -113,10 +113,34 @@ export function makeBeside(o) {
     open = true; el.hidden = false; resize(); if (o.get()?.work !== id) o.set({ work: id });
     if (!await read(id, to, still)) return;
     const it = reader; if (takeFocus) focus(still); if (!to?.end) return;
-    await it?.ready; const b = it === reader && place.querySelector(`[data-block="${CSS.escape(to.block)}"]`), r = b && rangeOf(b, to.start, Math.min(to.end, b._text?.length ?? to.end)); if (r) CSS.highlights?.set('quoted', new Highlight(r));
+    await it?.ready;
+    if (it !== reader) return;
+    const b = place.querySelector(`[data-block="${CSS.escape(to.block)}"]`);
+    if (!b) return;
+    if (!to.through) {
+      const r = rangeOf(b, to.start, Math.min(to.end, b._text?.length ?? to.end));
+      if (r) CSS.highlights?.set('quoted', new Highlight(r));
+      return;
+    }
+    const all = [...b.closest('.column').querySelectorAll('[data-block]')], lit = [];
+    let left = to.end - to.start;
+    for (const el of all.slice(all.indexOf(b))) {
+      const text = el._text || '';
+      if (!text.trim()) continue;
+      const start = el === b ? to.start : text.length - text.trimStart().length;
+      const end = Math.min(start + left, text.trimEnd().length);
+      if (end <= start) break;
+      lit.push(rangeOf(el, start, end));
+      left -= end - start;
+      if (el.dataset.block === to.through) {
+        if (left === 0 && lit.every(Boolean)) CSS.highlights?.set('quoted', new Highlight(...lit));
+        break;
+      }
+      left -= 2;
+    }
   }
   // One of your notes, or a chapter, whatever stood here before.
-  function bring(what, quote) { const still = watch(); open = true; el.hidden = false; resize(); if (what.called) { note(null, what).then(() => focus(still)); return; } o.set(what); (what.note ? note(what.note, { quote }) : chapter(what.chapter)).then(() => focus(still)); }
+  function bring(what, quote) { const still = watch(); open = true; el.hidden = false; resize(); if (what.called != null) { note(null, what).then(() => focus(still)); return; } o.set(what); (what.note ? note(what.note, { quote }) : chapter(what.chapter)).then(() => focus(still)); }
   function close() { if (!open) return; open = false; leave(); el.hidden = true; resize(); o.onClose(from); }
   function focus(may = () => open) { if (!may()) return; if (second) return second.focus(); if (leaf) return leaf.focus(); const it = reader; if (it) Promise.resolve(it.ready).then(() => { if (it === reader && may()) it.focus(); }); else place.querySelector('input')?.focus(); }
   // A key pressed in the pane is the book's first. Esc goes back to the writing.

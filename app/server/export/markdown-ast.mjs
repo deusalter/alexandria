@@ -234,8 +234,8 @@ function parseLinkTarget(rawInsideParens) {
 /**
  * Parse inline Markdown formatting into AST nodes.
  */
-export function parseInlines(raw, { smartTypography = false, disableCitations = false } = {}) {
-  const nodes = parseInlinesRaw(raw, { disableCitations });
+export function parseInlines(raw, { smartTypography = false, disableCitations = false, paragraph = false } = {}) {
+  const nodes = parseInlinesRaw(raw, { disableCitations, paragraph });
   if (smartTypography) applySmartTypographyToInlines(nodes);
   noteBefore(nodes, '');
   return nodes;
@@ -252,7 +252,27 @@ function noteBefore(nodes, said) {
   return said.slice(-8);
 }
 
-function parseInlinesRaw(raw, { disableCitations = false } = {}) {
+const inlineTags = { i: 'em', em: 'em', b: 'strong', strong: 'strong', u: 'underline', mark: 'highlight', del: 'strike', s: 'strike', span: 'smallCaps' };
+
+// Only pair manuscript tags outside code. An inner tag of the same name closes first.
+function tagged(s) {
+  const stack = [], pairs = new Map();
+  const tags = /\\.|`+|<(?:(i|em|b|strong|u|mark|del|s)|(span) class=(["'])small-?caps\3|\/(i|em|b|strong|u|mark|del|s|span))>/gi;
+  let m;
+  while ((m = tags.exec(s))) {
+    if (m[0][0] === '\\') continue;
+    if (m[0][0] === '`') { tags.lastIndex = Math.max(tags.lastIndex, findCodeSpanEnd(s, m.index)); continue; }
+    if (!m[4]) stack.push({ name: (m[1] || m[2]).toLowerCase(), at: m.index, start: tags.lastIndex });
+    else if (stack.at(-1)?.name === m[4].toLowerCase()) {
+      const { at, name, start } = stack.pop();
+      if (m.index > start && stack.length < 48) pairs.set(at, { name, start, close: m.index, end: tags.lastIndex });
+    }
+  }
+  return pairs;
+}
+
+function parseInlinesRaw(raw, { disableCitations = false, paragraph = false } = {}) {
+  let tags;
   const s = String(raw ?? '');
   const nodes = [];
   let buf = '';
@@ -280,6 +300,17 @@ function parseInlinesRaw(raw, { disableCitations = false } = {}) {
       }
     }
 
+    // Recognise only the manuscript's own signs. Never pass arbitrary tags or attributes to a renderer.
+    if (ch === '<') {
+      const tag = (tags ||= tagged(s)).get(i);
+      if (tag) {
+        flush();
+        nodes.push({ type: inlineTags[tag.name], children: parseInlinesRaw(s.slice(tag.start, tag.close), { disableCitations }) });
+        i = tag.end;
+        continue;
+      }
+    }
+
     // Backslash escape for Markdown punctuation
     if (ch === '\\' && i + 1 < s.length) {
       const next = s[i + 1];
@@ -289,7 +320,7 @@ function parseInlinesRaw(raw, { disableCitations = false } = {}) {
         i += 2;
         continue;
       }
-      if (/[\\`*_{}[\]()#+\-.!~|]/.test(next)) {
+      if (/[\\`*_{}[\]()#+\-.!~|<=]/.test(next)) {
         buf += next;
         i += 2;
         continue;
@@ -441,12 +472,12 @@ function parseInlinesRaw(raw, { disableCitations = false } = {}) {
     }
 
     // Strikethrough ~~...~~
-    if (ch === '~' && s[i + 1] === '~') {
-      const close = findClosingDelim(s, i + 2, '~~');
+    if ((ch === '~' || (ch === '=' && !/[=\s]/.test(s[i + 2]) && s[i - 1] !== '=')) && s[i + 1] === ch) {
+      const close = findClosingDelim(s, i + 2, ch + ch);
       if (close !== -1) {
         flush();
         nodes.push({
-          type: 'strike',
+          type: ch === '~' ? 'strike' : 'highlight',
           children: parseInlinesRaw(s.slice(i + 2, close), { disableCitations }),
         });
         i = close + 2;
@@ -456,7 +487,8 @@ function parseInlinesRaw(raw, { disableCitations = false } = {}) {
 
     // Emphasis *...* or _..._
     if ((ch === '*' && s[i + 1] !== '*' && s[i + 1] !== ' ') || (ch === '_' && s[i + 1] !== '_' && s[i + 1] !== ' ' && !wordBefore(s, i))) {
-      const close = findClosingSingleDelim(s, i + 1, ch);
+      let close = findClosingSingleDelim(s, i + 1, ch);
+      if (close === -1 && paragraph && i === 0 && ch === '*' && /^\*\S/.test(s)) close = s.length;
       if (close !== -1) {
         flush();
         nodes.push({
@@ -520,6 +552,7 @@ function findClosingDelim(s, start, delim, requireWordBoundary = false) {
   while (idx < s.length) {
     const pos = s.indexOf(delim, idx);
     if (pos === -1) return -1;
+    if (delim === '==' && (s[pos - 1] === '=' || s[pos + 2] === '=' || /\s/.test(s[pos - 1]))) { idx = pos + 2; continue; }
     if (s[pos - 1] === '\\' || s[pos - 1] === ' ') {
       idx = pos + 1;
       continue;
@@ -917,7 +950,7 @@ function parseBlocksFromLines(lines, options) {
     if (paraLines.length) {
       blocks.push({
         type: 'paragraph',
-        inlines: parseInlines(eastLines(paraLines.join('\n').trim()), options),
+        inlines: parseInlines(eastLines(paraLines.join('\n').trim()), { ...options, paragraph: true }),
       });
     }
   }
@@ -1042,7 +1075,7 @@ function hasClosingCommentAhead(lines, startLineIdx, isBlockComment, initialDept
  * - Look-ahead and stripping share the exact same closer finder (skipping inline code spans).
  * Set `keepScholar: true` to keep `<!-- ax-... -->` comments while stripping notes to self.
  */
-export function stripHtmlComments(text, { keepScholar = false } = {}) {
+export function stripHtmlComments(text, { keepScholar = false, wordComment = null } = {}) {
   const lines = String(text ?? '').replace(/\r\n?/g, '\n').split('\n');
   const out = [];
   let inFence = false;
@@ -1117,11 +1150,12 @@ export function stripHtmlComments(text, { keepScholar = false } = {}) {
       }
 
       if (line.startsWith('<!--', i)) {
-        const isScholar = keepScholar && /^<!--\s*ax-/.test(line.slice(i));
+        const isScholar = keepScholar && /^<!--\s*ax-(?!word-)/.test(line.slice(i));
         const sameLine = findCommentCloseOnLine(line, i + 4, 1, false, false);
         const isBlockStart = line.slice(0, i).trim() === '';
         if (sameLine.end !== -1) {
           if (isScholar) res += line.slice(i, sameLine.end + 3);
+          else if (wordComment) res += wordComment(line, i, sameLine.end + 3);
           i = sameLine.end + 3;
         } else if (hasClosingCommentAhead(lines, lineIdx + 1, isBlockStart, sameLine.depth, sameLine.sawNested)) {
           commentDepth = sameLine.depth;
@@ -1153,8 +1187,8 @@ export function stripHtmlComments(text, { keepScholar = false } = {}) {
 /**
  * Parse a chapter's Markdown into `{ blocks, footnotes }`.
  */
-export function parseMarkdown(raw, { smartTypography = true, pictures = null } = {}) {
-  const normalized = stripHtmlComments(String(raw ?? '').replace(/\r\n?/g, '\n'));
+export function parseMarkdown(raw, { smartTypography = true, pictures = null, wordComment = null } = {}) {
+  const normalized = stripHtmlComments(raw, { wordComment });
   const lines = normalized.split('\n');
   const { bodyLines, footnoteRaw } = extractFootnoteDefinitions(lines);
   const blocks = parseBlocksFromLines(bodyLines, { smartTypography, pictures });

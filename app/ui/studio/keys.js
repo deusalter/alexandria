@@ -1,5 +1,4 @@
 // What the keys do while you write. Enter makes a paragraph; the edges of paragraphs and chapters behave as they look.
-import { ended } from '../js/mind/markdown.js';
 import { EditorSelection, Facet, Prec } from '../vendor/codemirror/state.js';
 import { EditorView, keymap } from '../vendor/codemirror/view.js';
 import { historyKeymap, isolateHistory, standardKeymap } from '../vendor/codemirror/commands.js';
@@ -7,6 +6,7 @@ import { indexAt, places, propsEnd, section, unseen } from './text.js';
 import { opened } from './caret.js';
 import { DEF, LEAD, lines, pieces } from './setting.js';
 import { shift } from './shift.js';
+import { toggleFormat } from './format.js';
 
 // How much of a line's beginning is a sign a key may take away. A number is words ("1986. That was the year."), and so is a plus.
 const signOf = (x) => { const m = LEAD[x.kind]?.exec(x.line.text); return !m || m[2] || m[1] === '+' ? 0 : m[0].length; };
@@ -114,23 +114,6 @@ function all({ state: st, dispatch }) {
   const a = r.head >= s.name && r.head <= s.head && !(r.from === s.name && r.to === s.head) && s.head > s.name ? [s.name, s.head] : !(r.from === on && r.to === s.end) && s.end > on ? [on, s.end] : whole ? [words(whole), st.doc.length] : [s.name, s.head];
   dispatch(st.update({ selection: EditorSelection.range(a[0], a[1]), userEvent: 'select' })); return true;
 }
-// Italics and bold: on for the words chosen (or the word at the caret), off when they have it already.
-const emphasise = (n) => ({ state: st, dispatch }) => {
-  const sign = '*'.repeat(n), want = n === 1 ? 'em' : 'strong', specs = []; let sel = null;
-  let { from, to } = st.selection.main; if (from === to) {
-    const l = st.doc.lineAt(from), e = !around(st, from).here.e && ended(l.text.slice(0, from - l.from), l.text.slice(from - l.from), n);
-    if (e) { const changes = { from: from - e.back, to: from + e.ahead, insert: e.insert }; dispatch(st.update({ ...(e.back && { changes }), selection: { anchor: from + e.caret }, scrollIntoView: true, userEvent: e.back ? 'input' : 'select' })); return true; }
-    const w = st.wordAt(from); if (w) ({ from, to } = w); else { const { here, lead } = around(st, from); if (here.e || here.kind === 'break' || from < here.line.from + lead) return true; dispatch(st.update({ changes: { from, insert: sign + sign }, selection: { anchor: from + n }, userEvent: 'input' })); return true; } }
-  for (const x of lines(st, from, to)) {
-    if (x.hidden || x.e || x.line.to < from || ['blank', 'break', 'props'].includes(x.kind)) continue; let a = Math.max(from, x.line.from + (LEAD[x.kind]?.exec(x.line.text)?.[0].length || 0)), b = Math.min(to, x.line.to); const t = (p) => st.doc.sliceString(p, p + 1);
-    while (a < b && t(a) === ' ') a++; while (b > a && t(b - 1) === ' ') b--; if (a >= b) continue;
-    const has = pieces(x.line.text, x.line.from).find((p) => (p.kind === want || p.kind === 'both') && p.from <= a && p.to >= b);
-    if (has) specs.push({ from: has.from, to: has.from + n }, { from: has.to - n, to: has.to }); else { specs.push({ from: a, insert: sign }, { from: b, insert: sign }); sel ||= [a + n, b + n]; }
-  }
-  if (!specs.length) return true;
-  const tr = st.update({ changes: specs }); dispatch(st.update({ changes: specs, selection: sel && specs.length === 2 ? { anchor: sel[0], head: sel[1] } : st.selection.map(tr.changes), userEvent: 'input' })); return true;
-};
-
 // Straight quotes curl and two hyphens make a dash, as they are typed; one undo gives the plain sign back.
 export const curl = Facet.define({ combine: (v) => v[0] ?? true });
 const curly = EditorView.inputHandler.of((view, from, to, text) => {
@@ -143,7 +126,9 @@ const curly = EditorView.inputHandler.of((view, from, to, text) => {
 });
 
 export const keys = [curly, Prec.high(keymap.of([
-  { key: 'Enter', run: enter }, { key: 'Shift-Enter', run: softBreak }, { key: 'Mod-a', run: all }, { key: 'Mod-i', run: emphasise(1), preventDefault: true }, { key: 'Mod-b', run: emphasise(2), preventDefault: true },
+  { key: 'Enter', run: enter }, { key: 'Shift-Enter', run: softBreak }, { key: 'Mod-a', run: all },
+  { key: 'Mod-i', run: toggleFormat('em'), preventDefault: true }, { key: 'Mod-b', run: toggleFormat('strong'), preventDefault: true },
+  { key: 'Mod-u', run: toggleFormat('underline'), preventDefault: true }, { key: 'Mod-Shift-h', run: toggleFormat('mark'), preventDefault: true },
   { key: 'ArrowUp', run: up(false), shift: up(true) }, { key: 'Alt-ArrowUp', run: shift(-1) }, { key: 'Alt-ArrowDown', run: shift(1) },
   ...['Backspace', 'Mod-Backspace', 'Alt-Backspace'].map((key) => ({ key, run: back })), ...['Delete', 'Mod-Delete', 'Alt-Delete'].map((key) => ({ key, run: ahead })),
 ])), keymap.of([...historyKeymap, ...standardKeymap])];

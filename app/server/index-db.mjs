@@ -10,6 +10,8 @@ import { Worker } from 'node:worker_threads';
 import { annotationRevision, slugify, todayIso, wordCount } from './fs-atomic.mjs';
 import { askedBy, stateOf, takeWriter } from './writers.mjs';
 import { apart, bare, withJoined } from './bare.mjs';
+import { notePlace } from './passage-blocks.mjs';
+import { span } from '../ui/reader/annotation-ranges.js';
 import { UNSPACED } from '../ui/js/match.js';
 import { nameOfNote, parseMarkdown } from './notes/markdown.mjs';
 import { wordsOnly } from '../ui/js/mind/drawing-read.js';
@@ -30,7 +32,7 @@ import { wordsOn } from '../ui/js/mind/words-on.js';
 import { madeOf } from './sync/made.mjs';
 import { watchFolder, watchTree } from './watch-tree.mjs';
 
-export const SCHEMA_VERSION = 11; // refresh work, chapter and search labels derived from author credits
+export const SCHEMA_VERSION = 12; // all paragraphs of notes and questions
 
 /** Where two agents disagree first, in the last answers there are: { by, text, against }. Null when they do not. */
 function partingOf(s) {
@@ -529,8 +531,9 @@ function normalizeTextRecord(workMeta, dirName, fileName, seq, ch) {
 
   const extraText = {};
   for (const key of [
-    'matter', 'depth', 'tocPath', 'dir', 'lang',
+    'matter', 'depth', 'tocPath', 'dir', 'lang', 'titlePage',
     'pageStart', 'pageEnd', 'pageLabelStart', 'pageLabelEnd',
+    'partHeading',
   ]) {
     if (ch[key] !== undefined) extraText[key] = ch[key];
   }
@@ -1224,6 +1227,36 @@ export function memoryEntries(db) {
   });
 }
 
+// Keep the label-only upgrade for a library with no notes or questions to index again.
+// Either version could strip a credit separated by a dash (even in a
+// filename), and 11 also recognises parentheses. Let normal reconciliation
+// refresh the affected books, including chapters and search, after a restart
+// too. A negative size can never match a file. Keep the other file stamps.
+function refreshBookLabels(db) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    if (db.prepare('SELECT 1 FROM annotations UNION ALL SELECT 1 FROM summons LIMIT 1').get()) {
+      db.exec('ROLLBACK');
+      return false;
+    }
+    if (db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value === '10') {
+      const refresh = db.prepare("UPDATE files SET size = -1 WHERE entity_id = ? AND kind IN ('book_meta', 'book_text')");
+      for (const { id, raw_meta_json } of db.prepare('SELECT id, raw_meta_json FROM works').iterate()) {
+        const meta = JSON.parse(raw_meta_json);
+        const credit = /[\s_][-–—][\s_]|\(/u;
+        if (credit.test(meta.title) || credit.test(meta.sourceFilename)) refresh.run(id);
+      }
+      db.exec("DELETE FROM graph_cache; UPDATE meta SET value = value + 1 WHERE key = 'revision'; UPDATE meta SET value = '12' WHERE key = 'schema_version'");
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    if (isLockedOrBusyError(err) || isReadOnlyFsError(err)) throw err;
+    return false; // incomplete cache, use the usual rebuild
+  }
+  return db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value === '12';
+}
+
 export class ArchiveIndex extends EventEmitter {
   constructor(archiveDir) {
     super();
@@ -1329,7 +1362,7 @@ export class ArchiveIndex extends EventEmitter {
         if (hasMeta) {
           const row = db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get();
           const currentVer = row ? Number(row.value) : 0;
-          if (currentVer !== SCHEMA_VERSION) {
+          if (currentVer !== SCHEMA_VERSION && !(currentVer === 10 && SCHEMA_VERSION === 12 && refreshBookLabels(db))) {
             db.close();
             return { rebuild: true };
           }
@@ -4131,6 +4164,9 @@ export class ArchiveIndex extends EventEmitter {
       ...(Array.isArray(a.uids) && a.uids.length > 0 ? { uids: a.uids } : {}),
       ...(typeof a.waits === 'string' ? { waits: a.waits } : {}), ...(typeof a.was?.target === 'string' ? { was: a.was } : {}), // its book was read in again: see import/place-marks.mjs
     };
+    const place = notePlace({ ...norm, further: a.further });
+    if (place.further) norm.further = place.further.map(span);
+    if (place.unplacedBlocks) norm.unplacedBlocks = place.unplacedBlocks;
     norm.rev = annotationRevision(norm, fileWorkId);
     if (typeof a.source === 'string' && a.source) norm.source = a.source; // where it was made, when that was not here
     return {
@@ -4998,17 +5034,39 @@ export class ArchiveIndex extends EventEmitter {
 
       const anchorRaw = s.anchor && typeof s.anchor === 'object' ? s.anchor : {};
       const residueRaw = s.residue && typeof s.residue === 'object' ? s.residue : {};
-      const response = Array.isArray(s.response)
-        ? s.response.map((p) => safeToString(p))
+      let response = Array.isArray(s.response)
+        ? s.response.map((p) => safeToString(p)).filter(Boolean)
         : (typeof s.response === 'string' && s.response.trim() ? splitParagraphs(s.response) : []);
+      if (response.length === 0 && Array.isArray(s.turns)) {
+        const firstDone = s.turns.find((t) => t && t.by && t.by !== 'you' && t.status !== 'failed' && typeof t.text === 'string' && t.text.trim());
+        if (firstDone) response = splitParagraphs(firstDone.text);
+      }
+
+      const turnHorizons = Array.isArray(s.turns)
+        ? s.turns.map((t) => t?.knows?.horizon).filter((h) => h && Number.isInteger(h.chapterIdx) && Number.isInteger(h.blockIdx))
+        : [];
+      const allHorizons = [s.horizon, s.explain?.horizon, ...turnHorizons]
+        .filter((h) => h && Number.isInteger(h.chapterIdx) && Number.isInteger(h.blockIdx));
+      let maxHorizon = null;
+      for (const h of allHorizons) {
+        if (!maxHorizon || h.chapterIdx > maxHorizon.chapterIdx || (h.chapterIdx === maxHorizon.chapterIdx && h.blockIdx > maxHorizon.blockIdx)) {
+          maxHorizon = h;
+        }
+      }
 
       const norm = {
         id: (typeof s.id === 'string' && s.id) || path.basename(fileName, '.json'),
+        ...(s.kind === 'explain' ? { kind: 'explain', ...(s.explain && typeof s.explain === 'object' ? { explain: s.explain } : {}) } : {}),
+        ...(maxHorizon ? { horizon: maxHorizon } : {}),
         date: (typeof s.date === 'string' && s.date) || todayIso(),
         surface: (typeof s.surface === 'string' && s.surface) || 'reader',
         agent: (typeof s.agent === 'string' && s.agent) || 'claude',
         anchor: {
           ref: anchorRaw.ref || anchorRaw.block || anchorRaw.textId || null,
+          ...(typeof anchorRaw.textId === 'string' && { textId: anchorRaw.textId }),
+          ...(typeof anchorRaw.block === 'string' && { block: anchorRaw.block }),
+          ...(Array.isArray(anchorRaw.blockRefs) && { blockRefs: anchorRaw.blockRefs }),
+          ...(anchorRaw.chosen === true && { chosen: true }),
           quote: typeof anchorRaw.quote === 'string' ? anchorRaw.quote : '',
         },
         prompt: typeof s.prompt === 'string' ? s.prompt : (Array.isArray(s.prompt) ? s.prompt.map((x) => safeToString(x)).join(' ') : ''),

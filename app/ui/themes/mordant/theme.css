@@ -7,7 +7,7 @@ html[data-theme=mordant] {
   --ink-you: #3B2416; --p-you: #A93E19; --p-book: #24201C; --p-correspondent: #4D5C6B;
   --p-claude: #274764; --p-codex: #27483B; --p-antigravity: #7E2A40;
   --g-claude: #274764; --g-codex: #27483B; --g-antigravity: #7E2A40; --on-agent: #EEE5CE;
-  --hl: rgba(224, 169, 46, .38); --head-bg: transparent; --head-ink: #24201C;
+  --hl: rgba(224, 169, 46, .38); --mark-bg: rgba(224, 169, 46, .28); --head-bg: transparent; --head-ink: #24201C;
   /* Inline SVG wash rather than CSS linear-gradient: Chromium drops CSS gradients on <mark> inside ::first-line. */
   --md-hl-wash: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' preserveAspectRatio='none' viewBox='0 0 100 100'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0%25' y1='0%25' x2='0%25' y2='100%25' gradientTransform='rotate(-4 0.5 0.5)'%3E%3Cstop offset='6%25' stop-color='%23E0A92E' stop-opacity='0'/%3E%3Cstop offset='10%25' stop-color='%23E0A92E' stop-opacity='0.38'/%3E%3Cstop offset='88%25' stop-color='%23E0A92E' stop-opacity='0.38'/%3E%3Cstop offset='94%25' stop-color='%23E0A92E' stop-opacity='0'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='100' height='100' fill='url(%23g)'/%3E%3C/svg%3E");
   --md-hl-objection: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' preserveAspectRatio='none' viewBox='0 0 100 100'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0%25' y1='0%25' x2='0%25' y2='100%25' gradientTransform='rotate(-4 0.5 0.5)'%3E%3Cstop offset='6%25' stop-color='%23B8324A' stop-opacity='0'/%3E%3Cstop offset='10%25' stop-color='%23B8324A' stop-opacity='0.25'/%3E%3Cstop offset='90%25' stop-color='%23B8324A' stop-opacity='0.25'/%3E%3Cstop offset='96%25' stop-color='%23B8324A' stop-opacity='0'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='100' height='100' fill='url(%23g)'/%3E%3C/svg%3E");
@@ -26,7 +26,7 @@ html[data-theme=mordant][data-light=night] {
   --p-claude: #8fb0d0; --p-codex: #8fc0a6; --p-antigravity: #d6909f;
   /* at night each agent's bitten ground is its own ink, deep (Prussian, green-black, madder), the letters pale */
   --g-claude: #22384f; --g-codex: #1f362c; --g-antigravity: #4a2030; --on-agent: #E6DCC8;
-  --hl: rgba(201, 138, 34, .30); --head-ink: #D8C8AC;
+  --hl: rgba(201, 138, 34, .30); --mark-bg: rgba(209, 148, 48, .22); --head-ink: #D8C8AC;
   --md-hl-wash: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' preserveAspectRatio='none' viewBox='0 0 100 100'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0%25' y1='0%25' x2='0%25' y2='100%25' gradientTransform='rotate(-4 0.5 0.5)'%3E%3Cstop offset='6%25' stop-color='%23C98A22' stop-opacity='0'/%3E%3Cstop offset='10%25' stop-color='%23C98A22' stop-opacity='0.26'/%3E%3Cstop offset='88%25' stop-color='%23C98A22' stop-opacity='0.26'/%3E%3Cstop offset='94%25' stop-color='%23C98A22' stop-opacity='0'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='100' height='100' fill='url(%23g)'/%3E%3C/svg%3E");
 }
 html[data-theme=mordant] body {
@@ -193,7 +193,7 @@ html[data-theme=mordant] .writing-page.names .m-vine { display: none; }
 /* A folder of notes is a plant in the margin of its list (margin.js): each row holds its own piece of the stem, however tall it is. */
 .m-grown { display: none; } html[data-theme=mordant] .fp-row:has(> .m-grown), html[data-theme=mordant] .m-foot { position: relative; }
 @media (min-width: 860px) { html[data-theme=mordant] .m-grown { display: block; position: absolute; left: 0; pointer-events: none; overflow: visible; color: #3B2416; } html[data-theme=mordant][data-light=night] .m-grown { color: #cdb48e; } }
-.m-up { top: 0; width: calc(116 * var(--u)); height: calc(84 * var(--u)); } .m-on { top: calc(var(--knee) * var(--u)); width: calc(24 * var(--u)); height: calc(100% - var(--knee) * var(--u)); } .m-fallen { top: calc(46 * var(--u)); width: calc(104 * var(--u)); height: min(calc(56 * var(--u)), calc(100% - 46 * var(--u))); } @container trash (max-width: 30rem) { html[data-theme=mordant] .m-fallen { display: none; } } .m-foot { height: 0; } .m-roots { top: 0; width: calc(116 * var(--u)); height: calc(56 * var(--u)); }
+.m-up { top: 0; width: calc(116 * var(--u)); height: calc(84 * var(--u)); } .m-on { top: calc(var(--knee) * var(--u)); width: calc(24 * var(--u)); height: calc(100% - var(--knee) * var(--u)); } .m-fallen { top: calc(46 * var(--u)); width: calc(104 * var(--u)); height: min(calc(56 * var(--u)), calc(100% - 46 * var(--u))); } @container trash (max-width: 30rem) { html[data-theme=mordant] .m-fallen { display: none; } } @container nts-leaf (max-width: 22rem) { html[data-theme=mordant] .m-grown { display: none; } } .m-foot { height: 0; } .m-roots { top: 0; width: calc(116 * var(--u)); height: calc(56 * var(--u)); }
 /* The Daybook (days.js). A stem goes on over the air between two rows of a day: a row may draw that far below itself, and a blossom's petals above it. */
 html[data-theme=mordant] .db-day:has(> .m-grown) { position: relative; } .m-day { top: 0; width: calc(116 * var(--u)); height: calc(60 * var(--u)); } html[data-theme=mordant] .is-first .m-grown { display: none; }
 html[data-theme=mordant] .db-day { --air: var(--s-5); } html[data-theme=mordant] .marks > .db-day { --air: 0px; } html[data-theme=mordant] .marks > .db-day:has(+ .db-day .db-note > .db-from) { --air: var(--s-4); }
@@ -210,6 +210,7 @@ html[data-theme=mordant][data-light=night] .m-taproot { color: #b39c7a; } html[d
 html[data-theme=mordant] .comes, html[data-theme=mordant][data-moves=light]::view-transition-old(root) { --comes: linear-gradient(112deg, #000 calc(var(--laid) * 165% - 65%), transparent calc(var(--laid) * 165%)); }
 /* Where a chapter begins (opening.js). */
 html[data-theme=mordant] { --title-face: .475; --title-air: 4; --title-most: calc(148 * var(--u, 1px)); }
+html[data-theme=mordant] .book .text-head .chap { margin-bottom: var(--s-4); }
 html[data-theme=mordant] .book p.drop { --initial: 5; }
 html[data-theme=mordant] .book p.drop::first-letter { color: #8E2F12; margin-inline-end: .1em; }
 html[data-theme=mordant][data-light=night] .book p.drop::first-letter { color: var(--accent); } html[data-theme=mordant][data-light=night] .book p.drop.on-colour::first-letter { color: #8E2F12; }

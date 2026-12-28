@@ -5,7 +5,10 @@ import { AGENTS, agentName } from '../archive.js';
 import { commandOf, heldKey, keyName, keyed } from '../commands.js';
 import { h, md } from '../dom.js';
 import { hand } from '../hand.js';
+import { drawWho } from '../who.js';
 import { announce, whyNow } from '../pieces.js';
+import { chosenModel, chosenModelLabel, closeModelPicker, openModelPicker, signatureParts } from '../models.js';
+import { knownAgentList, toAgentsSettings } from '../yours.js';
 
 const plain = by => agentName(by).replace(/ Code$/, '');
 /** The turns of a conversation as questions, each with its answers. */
@@ -23,10 +26,12 @@ export const paragraphs = text =>
     .filter(Boolean)
     .map(p => h('p', { html: md(p).replace(/\n/g, '<br>') }));
 
-/* act: { two (whether a first question can go to several at once), errand() (may be missing: a first question can be sent off to be read for), send(words, agent), stop(), again(turn), too(agent), lay(turn), recall(turn) and unkeep(turn, id) (one Step back for what it forgot, one for each sentence it kept), out(), close(), chosen() (another agent is to answer) }. What it shows is given to draw():
+/* act: { two (whether a first question can go to several at once), through() and errand() (offer a wider reading after an answer), send(words, agent), stop(), again(turn), too(agent), lay(turn), recall(turn) and unkeep(turn, id) (one Step back for what it forgot, one for each sentence it kept), out(), close(), chosen() (another agent is to answer) }. What it shows is given to draw():
    { turns, crux, agents, agent, title, notice, shut, out, opens }. shut: { shut }, what is private and kept a question to several from going; opens: whether there is something to open it out beside; agents: the ones on this computer, or null while that is being found out. */
 export function dialogue(act) {
   const unfolded = new Set(),
+    knowsOpen = new Set(),
+    leftOut = new Map(), // workId -> Set(ref)
     bodies = new WeakMap(); // turn → where its words stand
   let now = { turns: [], agents: null };
   const title = h('p', { class: 'dl-title', hidden: true }),
@@ -34,18 +39,18 @@ export function dialogue(act) {
   const line = h('textarea', { class: 'dl-line mk-you', rows: 1, placeholder: 'Ask', 'aria-label': 'Your question' });
   const send = h('button', { type: 'submit', class: 'mbt dl-send' }, 'Ask');
   const who = h('div', { class: 'dl-who', role: 'group', 'aria-label': 'Who answers' }),
+    modelSlot = h('div', { class: 'dl-model-slot', hidden: true }),
     foot = h('div', { class: 'dl-foot' }),
     notice = h('p', { class: 'dl-notice', hidden: true }),
     way = h('div', { hidden: true }),
     get = h('p', { class: 'dl-get', hidden: true });
   /** Several of them together: their names are pressed, and what it costs stands beside them. Each can be let go of; the last one is asked alone. */
-  const pressed = id => (now.two ? now.two.includes(id) : id === now.agent);
   const pick = id => {
     if (!now.two) return { agent: id };
     const its = AGENTS.filter(x => now.two.includes(x) !== (x === id));
     return its.length > 1 ? { two: its } : { two: null, agent: its[0] };
   };
-  const sendOff = h('button', { type: 'button', class: 'mbt dl-errand', hidden: true, onclick: () => act.errand() }, 'Errand');
+  const sendOff = h('button', { type: 'button', class: 'mbt dl-errand', hidden: true, onclick: () => act.errand() });
   const form = h('form', { class: 'dl-form' }, line, send),
     beside = h('div', { class: 'dl-beside', hidden: true });
   const close = h(
@@ -61,6 +66,7 @@ export function dialogue(act) {
     said,
     form,
     who,
+    modelSlot,
     beside,
     foot,
     notice,
@@ -114,26 +120,90 @@ export function dialogue(act) {
 
   // One row under the line: while you write, who will answer; otherwise what else can be done.
   function rows() {
-    const writing = !!line.value.trim() || !now.turns.length;
+    const writing = !!now.slip || !!line.value.trim() || !now.turns.length;
     who.hidden = running() || who.childElementCount < 2 || !writing;
-    sendOff.hidden = !act.errand || !!now.two || !!now.slip || !!now.turns.length || !line.value.trim() || line.disabled;
+    sendOff.hidden = !sendOff.textContent || !!now.slip || writing || line.disabled;
     send.hidden = !!now.slip;
     if (now.slip) now.slip.ready();
-    foot.hidden = foot.childElementCount < (sendOff.hidden ? 2 : 1) || (!who.hidden && !!now.turns.length);
+    foot.hidden = foot.childElementCount < (sendOff.hidden ? 2 : 1) || !!now.slip || (!who.hidden && !!now.turns.length);
   }
   const button = (label, onclick, attrs) => h('button', { type: 'button', class: 'mbt', onclick, ...attrs }, label);
   const forgets = m => m.action === 'withdraw' || m.action === 'retract';
   const refusedToForget = t => (t.memoryRefused || []).some(forgets) && !(t.memoryUpdates || []).some(forgets);
+  function knowsRow(t) {
+    const k = t.knows;
+    if (t.status !== 'done' || !k || !k.summary) return null;
+    const key = t.id || 'turn';
+    const isOpen = knowsOpen.has(key);
+    const items = Array.isArray(k.items) ? k.items : [];
+    const outSet = leftOut.get(k.workId) || new Set();
+    const toggle = h(
+      'button',
+      {
+        type: 'button',
+        class: 'dl-knows-toggle',
+        'aria-expanded': String(isOpen),
+        onclick: () => {
+          const next = !knowsOpen.has(key);
+          if (next) {
+            knowsOpen.add(key);
+            if (k.workId) act.loadKnows?.(k.workId);
+          } else {
+            knowsOpen.delete(key);
+          }
+          draw();
+          el.querySelector(`.dl-a[data-turn="${CSS.escape(key)}"] .dl-knows-toggle`)?.focus({ preventScroll: true });
+        },
+      },
+      `knows: ${k.summary}`,
+    );
+    if (!isOpen || items.length === 0) return h('div', { class: 'dl-knows' }, toggle);
+    const list = h(
+      'ul',
+      { class: 'dl-knows-list' },
+      items.map(it => {
+        const isOut = Boolean(it.ref && outSet.has(it.ref));
+        const label = it.label || it.ref;
+        const meta = it.place && !label.includes(it.place) ? it.place : '';
+        const nameEl = it.href
+          ? h('a', { class: 'dl-knows-link', href: it.href }, label)
+          : h('span', { class: 'dl-knows-name' }, label);
+        const outBtn = k.workId && it.ref && act.leaveOut
+          ? h(
+              'button',
+              {
+                type: 'button',
+                class: 'dl-knows-out',
+                'data-ref': it.ref,
+                'aria-pressed': String(isOut),
+                onclick: () => act.leaveOut(k.workId, it, !isOut),
+              },
+              isOut ? 'Put back' : 'Leave out',
+            )
+          : null;
+        return h(
+          'li',
+          { class: 'dl-knows-item', ...(isOut ? { 'data-left-out': 'true' } : {}) },
+          h('span', { class: 'dl-knows-what' }, nameEl, meta ? h('span', { class: 'dl-knows-place' }, meta) : null),
+          outBtn,
+        );
+      }),
+    );
+    return h('div', { class: 'dl-knows is-open' }, toggle, list);
+  }
+
   function answer(t) {
     const body = h('div', { class: 'ans-body' }, paragraphs(t.text));
     bodies.set(t, body);
     if (t.status === 'streaming' && !t.text) body.append(h('span', { class: 'ans-pulse', role: 'img', 'aria-label': 'Thinking' }));
     if (t.status === 'failed') body.append(h('p', { class: 'dl-failed' }, t.shut ? act.named(t.shut) + ' is private.' : whyNow(t.error || 'No answer came.', t.at)));
+    const sig = signatureParts(t.by, t.model);
     return h(
       'div',
       { class: 'dl-a summon answer mk-agent', 'data-agent': t.by, 'data-turn': t.id },
-      h('div', { class: 'who label' }, h('b', { class: 'mk-name' }, agentName(t.by))),
+      h('div', { class: 'who label' }, h('span', { class: 'dl-sig' }, h('b', { class: 'mk-name' }, sig.agent), sig.model ? h('span', { class: 'dl-model-sig' }, ' · ' + sig.model) : null)),
       body,
+      knowsRow(t),
       // It may have said that it forgot something, and nothing came of it.
       refusedToForget(t) ? h('p', { class: 'label dl-unforgotten' }, 'Nothing was forgotten.') : null,
       act.unkeep ? (t.kept || []).map(k => h('p', { class: 'dl-kept' }, h('span', { class: 'label' }, 'Kept'), h('q', null, k.words), button('Step back', () => act.unkeep(t, k.id)))) : null,
@@ -149,7 +219,11 @@ export function dialogue(act) {
         ? h(
             'div',
             { class: 'dl-again' },
-            t.shut ? button('Agents may read it', () => act.open(t)) : button('Try again', () => act.again(t)),
+            ...(t.shut
+              ? [button('Agents may read it', () => act.open(t))]
+              : t.errorCode === 'model_unavailable' && act.againAsDefault
+                ? [button('Ask again as in ' + agentName(t.by), () => act.againAsDefault(t)), button('Try again', () => act.again(t))]
+                : [button('Try again', () => act.again(t))]),
           )
         : null,
     );
@@ -184,53 +258,50 @@ export function dialogue(act) {
     title.textContent = now.title || '';
     said.replaceChildren(...all.map(exchange).flat(3).filter(Boolean));
     const talking = [...new Set(now.turns.map(t => t.by).filter(by => by !== 'you'))];
-    // Who answers: any of them for the first question, those already talking after that.
-    const choice = now.turns.length ? have.filter(id => talking.includes(id)) : AGENTS.filter(id => have.includes(id));
-    who.replaceChildren(
-      ...choice.map(id =>
-        h(
-          'button',
-          {
-            type: 'button',
-            class: 'mk-name',
-            'data-agent': id,
-            'aria-pressed': String(pressed(id)),
-            onmousedown: e => e.preventDefault(), // the question keeps the focus
-            onclick: () => {
-              draw(pick(id));
-              act.chosen?.();
-              if (now.slip) now.slip.look();
-              line.focus();
-            },
-          },
-          agentName(id),
-        ),
-      ),
-      ...(act.two && !now.turns.length && choice.length > 1
-        ? [
-            h(
-              'button',
-              {
-                type: 'button',
-                class: 'dl-two',
-                'aria-pressed': String(!!now.two),
-                onmousedown: e => e.preventDefault(),
-                onclick: () => {
-                  if (now.slip) act.errand(false); // an errand goes with one
-                  draw({ two: now.two ? null : choice });
-                  line.focus();
-                },
-              },
-              'At the same time',
-            ),
-            now.two ? h('span', { class: 'du-calls', role: 'status' }, `${2 * now.two.length} calls`) : null,
-          ].filter(Boolean)
-        : []),
-    );
-    const none = !!now.agents && !have.length; // nobody to ask: where to get one stands in place of an empty line
+    // Who answers: any of your taken agents for the first question; after that, those already talking if still taken.
+    const talked = have.filter(id => talking.includes(id));
+    const choice = now.turns.length && !now.slip && talked.length ? talked : AGENTS.filter(id => have.includes(id));
+    const several = act.two && !now.turns.length && choice.length > 1;
+    const agentList = now.agentList || knownAgentList() || [];
+    const place = now.place || 'reader';
+    drawWho(who, {
+      agents: choice, agent: now.agent, team: now.two, name: agentName,
+      modelOf: id => {
+        const m = chosenModel(id, place);
+        return m ? chosenModelLabel(id, m, agentList) : '';
+      },
+      pickModel(id, btn) {
+        const inLeaf = Boolean(el.closest('.leaf'));
+        if (inLeaf) modelSlot.hidden = false;
+        openModelPicker({
+          anchor: btn,
+          agentId: id,
+          place,
+          agentList,
+          inlineHost: inLeaf ? modelSlot : null,
+          onPick: () => { draw({}); line.focus(); },
+          onClose: () => { modelSlot.hidden = true; act.grown?.(); },
+        });
+        act.grown?.();
+      },
+      pick(id) {
+        closeModelPicker(false);
+        draw(pick(id));
+        act.chosen?.();
+        now.slip?.look();
+        line.focus();
+      },
+      together: several && (() => {
+        closeModelPicker(false);
+        draw({ two: now.two ? null : choice });
+        line.focus();
+      }),
+      calls: several && now.two && `${2 * now.two.length} calls`,
+    });
+    const none = !!now.agents && !have.length; // nobody chosen: one line leads to Settings, Agents
     form.hidden = busy || (none && !line.value.trim());
     get.hidden = !none;
-    if (none && !get.firstChild) import('../no-agent.js').then(m => { if (!get.firstChild) { get.append(m.getOne()); act.grown?.(); } });
+    if (none && !get.firstChild) { get.append(toAgentsSettings(() => act.close())); act.grown?.(); }
     beside.hidden = !now.slip;
     const turned = now.slip ? beside.firstChild !== now.slip.el : !!beside.firstChild;
     if (turned) beside.replaceChildren(...(now.slip ? [now.slip.el] : []));
@@ -238,14 +309,17 @@ export function dialogue(act) {
     send.disabled = line.disabled;
     if (writing && (busy || line.disabled)) hold();
     line.placeholder = now.turns.length ? 'Reply' : 'Ask';
-    send.textContent = now.turns.length ? 'Send' : 'Ask';
+    send.textContent = now.turns.length ? 'Send' : act.work ? 'Answer' : 'Ask';
     const answered = last ? last.answers.filter(t => t.status === 'done') : [];
+    sendOff.textContent = !busy && answered.length && last.asked?.text ? act.through?.() || '' : '';
+    said.hidden = !!now.slip;
     const others = answered.length ? have.filter(id => !last.answers.some(t => t.by === id)) : [];
     foot.replaceChildren(
       sendOff,
       ...(busy
         ? [button('Stop', act.stop)]
         : [
+            answered.length && now.canWork ? button('Work on this', () => act.work(last.asked, answered.at(-1)), { class: 'mbt dl-work' }) : null,
             ...others.map(id => button(plain(id) + ' too', () => act.too(id), { class: 'mbt mk-name', 'data-agent': id })),
             answered.length && now.opens && !now.out ? button('Open out', act.out, { class: 'mbt dl-open' }) : null,
           ]
@@ -269,6 +343,27 @@ export function dialogue(act) {
       const body = bodies.get(t);
       if (body) body.replaceChildren(...paragraphs(t.text));
       if (act.grown) act.grown();
+    },
+    /** Update the set of left-out refs for a book and redraw. */
+    setLeftOut(workId, refs) {
+      if (!workId) return;
+      const active = document.activeElement;
+      const focusedTurn = active?.closest?.('.dl-a')?.dataset.turn || null;
+      const focusedRef = active?.closest?.('.dl-knows-out')?.dataset.ref || null;
+      const focusedToggle = Boolean(active?.closest?.('.dl-knows-toggle'));
+      const focusedLinkHref = active?.closest?.('.dl-knows-link')?.getAttribute('href') || null;
+      leftOut.set(workId, new Set(Array.isArray(refs) ? refs : []));
+      draw();
+      if (focusedTurn) {
+        const turnSel = `.dl-a[data-turn="${CSS.escape(focusedTurn)}"]`;
+        if (focusedRef) {
+          el.querySelector(`${turnSel} .dl-knows-out[data-ref="${CSS.escape(focusedRef)}"]`)?.focus({ preventScroll: true });
+        } else if (focusedToggle) {
+          el.querySelector(`${turnSel} .dl-knows-toggle`)?.focus({ preventScroll: true });
+        } else if (focusedLinkHref) {
+          el.querySelector(`${turnSel} .dl-knows-link[href="${CSS.escape(focusedLinkHref)}"]`)?.focus({ preventScroll: true });
+        }
+      }
     },
     get agent() {
       return now.agent;

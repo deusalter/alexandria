@@ -6,7 +6,7 @@ html[data-theme=zwischenraum] {
   --ink-you: #2a2622; --p-you: #a62d18; --p-book: #1e1c19; --p-correspondent: #465059;
   --p-claude: #c2b8d4; --p-codex: #9fc6d6; --p-antigravity: #e0cb92;
   --g-claude: #0d0e13; --g-codex: #081012; --g-antigravity: #120f09; --on-agent: #e4e0ec;
-  --hl: transparent; --head-bg: #050505; --head-ink: #d8d5cb;
+  --hl: transparent; --mark-bg: rgba(216, 168, 66, .28); --head-bg: #050505; --head-ink: #d8d5cb;
   --f-text: "Brygada 1918", serif; --f-you: "Alegreya", serif; --f-display: "Instrument Serif", serif;
   --f-label: "IBM Plex Sans", sans-serif; --f-mono: "Commit Mono", monospace;
   --f-claude: "Spectral", serif; --f-codex: "Commit Mono", monospace; --f-antigravity: "Bricolage Grotesque", sans-serif;
@@ -18,7 +18,7 @@ html[data-theme=zwischenraum] {
 }
 html[data-theme=zwischenraum][data-light=night] {
   --leaf: #1a1917; --ink: #cbc4b4; --ink-soft: #9e998d; --ink-you: #d6cdbb; --p-book: #cbc4b4;
-  --p-you: #e5684d; --p-correspondent: #9fb0c0; --rule: #34322e; --focus: var(--red-dark); --accent-ink: var(--red-dark);
+  --p-you: #e5684d; --p-correspondent: #9fb0c0; --rule: #34322e; --focus: var(--red-dark); --accent-ink: var(--red-dark); --mark-bg: rgba(218, 166, 72, .20);
 }
 html[data-theme=zwischenraum] body {
   background-color: var(--ground);
@@ -357,8 +357,10 @@ html[data-theme=zwischenraum] .fe[data-cut] + .fe-tip { margin-right: calc(20 * 
 html[data-theme=zwischenraum] { --title-face: .385; --title-most: calc(232 * var(--u, 1px)); --title-least: calc(58 * var(--u, 1px)); --title-air: 1.9; }
 html[data-theme=zwischenraum] .book :is(.text-title, .book-title) { line-height: .92; }
 html[data-theme=zwischenraum] .book.scrolled .text-head { --title-room: calc(var(--measure) + var(--gutter) + var(--margin-w)); margin-inline-end: calc(-1 * (var(--gutter) + var(--margin-w))); margin-bottom: calc(var(--line) * 3); }
-html[data-theme=zwischenraum] .book.scrolled.narrow .text-head { --title-room: var(--measure); margin-inline-end: 0; }
+html[data-theme=zwischenraum] .book.scrolled:is(.narrow, .title-leaf) .text-head { --title-room: var(--measure); margin-inline-end: 0; }
 html[data-theme=zwischenraum] .book.scrolled :is(.text-title, .book-title) { color: #efe8d8; }
+/* With no byline the pinned sheet begins behind the title itself. */
+html[data-theme=zwischenraum] .book.scrolled.title-leaf .text-head:last-child .text-title { color: var(--ink); }
 html[data-theme=zwischenraum] .book.scrolled .text-head :is(.chap, .book-rest) { color: var(--ground-soft); } html[data-theme=zwischenraum] .book .book-title { --title-most: calc(176 * var(--u, 1px)); }
 /* In the Studio the black cloth shows between two sheets, from edge to edge, and the name you write is thrown on it as you write it. */
 html[data-theme=zwischenraum] .writing-page .cm-content :is(.ed-opening, .ed-part) { color: #efe8d8; padding-bottom: calc(var(--line) * 1.6); border-image: conic-gradient(#0c0c0b 0 0) fill 0 / / 0 100vw; }

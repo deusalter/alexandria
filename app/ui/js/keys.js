@@ -2,9 +2,10 @@
    with Ctrl or Alt are heard: Alt with a key does what the key does alone. */
 import { arrangeOpen, closeArrange } from './arrange.js';
 import { askOpen, backOutOfAsk } from './ask.js';
-import { commandFor, commandOf, heldKey, keyName } from './commands.js';
+import { commandFor, commandOf, heldKey, isMac, keyName } from './commands.js';
 import { searchFor, searching } from './search.js';
 import { hand } from './hand.js';
+import { closeTopOverlay } from './overlay.js';
 import { closeGraphSelection, graphHost } from './places/graph.js';
 import { back } from './router.js';
 import { state } from './state.js';
@@ -38,11 +39,13 @@ addEventListener('pointerdown', () => { since = 9; }, true);
 /** Esc closes the last thing that opened, whatever it is, and says whether there was one. */
 function closeOne() {
   const changes = document.getElementById('hand');
+  if (closeTopOverlay('menu')) return true;
   if (searching()) searchFor(false);
   else if (changes.contains(document.activeElement)) hand.toggle(false); // opened from a question, it lies over that
   else if (askOpen()) backOutOfAsk();
   else if (closeGraphSelection()) return true;
   else if (!changes.hidden) hand.toggle(false);
+  else if (closeTopOverlay()) return true;
   else if (state.place?.closeOne?.()) return true; // what is open in the place itself
   else if (state.route.surface === 'settings') back();
   else return false;
@@ -67,6 +70,7 @@ document.addEventListener('keydown', e => {
   if (name === 'Shift D' && graphHost.shown) { e.preventDefault(); graphHost.forwardD(); return; }
   const c = commandOf(name);
   if (c) { e.preventDefault(); if (number) since = 0; if (c.id.startsWith('go.') && document.activeElement?.closest('#head')) document.activeElement.blur(); /* the keyboard goes there with you */ if (c.slow && !held) later(c.run); else c.run(); return; }
+  if (name === 'Alt ←' || name === 'Alt →' || (isMac && (name === 'Ctrl [' || name === 'Ctrl ]'))) { e.preventDefault(); return; }
   if (e.ctrlKey || e.metaKey) return;
   for (const k of placeKeys) if (k.keys.includes(e.key)) {
     const at = document.activeElement;

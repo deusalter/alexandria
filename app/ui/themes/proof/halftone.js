@@ -32,10 +32,11 @@ const snug = (cell) => { const dot = Math.max(1, Math.round(cell / 14)); return 
     are gathered under their year, at the foot: { months, years: [{ year, day, x, y }] }. */
 export function places(months, w, h, u) {
   const all = months.map((m, i) => ({ ...m, ...shape(m.month), year: !i || months[i - 1].month.slice(0, 4) !== m.month.slice(0, 4) }));
-  const name = 24 * u, year = 22 * u, under = 14 * u, gap = 18 * u;
+  const name = 25 * u, year = 25 * u, under = 14 * u, gap = 18 * u;
+  const footH = (from) => { const ys = new Set(); for (let i = from; i < all.length; i++) ys.add(all[i].month.slice(0, 4)); return Math.ceil(ys.size / 5) * name; };
   for (let k = 2; ; k++) {
     let y = 0, done = 0;
-    const put = (row, cell) => { const top = y + (row.some((b) => b.year) ? year : 0) + name, end = top + Math.max(...row.map((b) => b.weeks)) * cell + under; if (done && k === 5 && end > h - (done + row.length < all.length ? name : 0)) return false; row.forEach((b, i) => Object.assign(b, { ...snug(cell), x: i * (cell * 7 + gap), y: top })); y = end; done += row.length; return true; };
+    const put = (row, cell) => { const top = y + (row.some((b) => b.year) ? year : 0) + name, end = top + Math.max(...row.map((b) => b.weeks)) * cell + under; if (done && k === 5 && end > h - footH(done + row.length)) return false; row.forEach((b, i) => Object.assign(b, { ...snug(cell), x: i * (cell * 7 + gap), y: top })); y = end; done += row.length; return true; };
     put(all.slice(0, 1), w / 7); while (done < all.length && put(all.slice(done, done + k), (w - gap * (k - 1)) / 7 / k));
     if (k < 5 && y > h) continue;
     const years = new Map(); for (const m of all.slice(done)) { const n = m.month.slice(0, 4); if (!years.has(n)) years.set(n, m.days.values().next().value); }
@@ -71,8 +72,8 @@ export function halftone(main) {
     for (const y of all.years) { const b = jump('p-year', y.year, y.day.row); Object.assign(b.style, { left: y.x + 'px', top: y.y + 'px' }); sheet.append(b); }
     for (const b of all.months) {
       const { cell, first: from, month, days } = b, at = (d) => ({ x: ((from + d - 1) % 7 + .5) * cell, y: (Math.floor((from + d - 1) / 7) + .5) * cell }), row = days.values().next().value.row, name = MONTHS[+month.slice(5) - 1], put = (el, y) => { Object.assign(el.style, { left: b.x + 'px', top: y + 'px' }); sheet.append(el); };
-      if (b.year) put(jump('p-year', month.slice(0, 4), row), b.y - 44 * u);
-      put(jump('p-month', cell * 7 < 84 * u ? name.slice(0, 3) : name, row, name + ' ' + month.slice(0, 4)), b.y - 24 * u);
+      if (b.year) put(jump('p-year', month.slice(0, 4), row), b.y - 50 * u);
+      put(jump('p-month', cell * 7 < 84 * u ? name.slice(0, 3) : name, row, name + ' ' + month.slice(0, 4)), b.y - 25 * u);
       const box = kit.h('div', { class: 'p-screen', 'aria-hidden': 'true', style: { width: cell * 7 + 'px', height: b.weeks * cell + 'px' } }); put(box, b.y);
       const marks = Array.from({ length: b.last }, (_, i) => { const date = `${month}-${String(i + 1).padStart(2, '0')}`, day = days.get(date), r = cell * .56; return { ...at(i + 1), date, day, you: day ? large(day.you, most) * r : 0, book: day ? large(day.book, most) * r : 0 }; }).filter((d) => d.day || d.date <= today);
       box.dots = marks; box.append(printed(month, marks, b));
