@@ -1345,13 +1345,13 @@ html[data-light=night] .ex-card { box-shadow: 0 calc(6 * var(--u)) calc(22 * var
 .ex-foot[hidden] { display: none; }
 .ex-leaf > .lf-foot { flex-direction: column; align-items: stretch; gap: var(--s-2); }
 .ex-acts { display: flex; align-items: center; gap: var(--s-3); width: 100%; }
-.ex-more {
+:is(.ex-more, .ex-keep) {
   appearance: none; border: 0; background: none; padding: var(--s-1) 0;
   font: 500 var(--t-2)/1.2 var(--f-label); color: var(--ink);
   text-decoration: underline 1px; text-underline-offset: .22em; cursor: pointer; flex: none;
 }
-.ex-more:hover, .ex-more:focus-visible { color: var(--accent-ink, var(--accent)); outline: none; }
-.ex-more:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+:is(.ex-more, .ex-keep):hover, :is(.ex-more, .ex-keep):focus-visible { color: var(--accent-ink, var(--accent)); outline: none; }
+:is(.ex-more, .ex-keep):focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
 .ex-follow {
   flex: 1; min-width: 0; border: 0; border-bottom: 1px solid var(--rule);
   background: none; color: var(--ink); padding: var(--s-1) 0;

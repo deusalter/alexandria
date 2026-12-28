@@ -5,15 +5,11 @@ export default async ({ page, shot, theme }) => {
     route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({
-        agents: [
+      body: JSON.stringify([
           { id: 'claude', name: 'Claude Code', installed: true },
           { id: 'codex', name: 'Codex', installed: false },
           { id: 'antigravity', name: 'Antigravity', installed: false },
-        ],
-        chosen: ['claude'],
-        default: 'claude',
-      }),
+        ]),
     }),
   );
 
@@ -23,8 +19,8 @@ export default async ({ page, shot, theme }) => {
     const body = route.request().postDataJSON?.() || {};
     const depth = body?.explain?.depth || 'brief';
     const text = depth === 'more'
-      ? 'Melville builds this opening sentence out of two contrasting impulses: a dry, almost clinical self-diagnosis (“a damp, drizzly November in my soul”) paired with the physical compulsion of stepping off land into the sea.\n\nNotice how Ishmael delays naming his restlessness as grief or despair, instead describing concrete symptoms—pausing before coffin warehouses and bringing up the rear of every funeral—so the ocean reads less like an adventure than a way of staying alive.'
-      : 'Ishmael introduces himself by a name he asks you to call him and explains why he goes to sea whenever melancholy overtakes him. Having no money and nothing holding him ashore, he treats sailing as his cure for what he calls “a damp, drizzly November in my soul.”';
+      ? 'He keeps stopping outside coffin shops and following funerals. Those are the signs he watches for. When he catches himself doing it, he knows it is time to get aboard a ship.'
+      : 'Ishmael goes to sea when he feels low. The November rain is inside him, so a change of weather on shore won?t help.';
     const turnId = `turn-${turnCount * 2}`;
     const thread = {
       id: 's-look-explain',
@@ -48,12 +44,10 @@ export default async ({ page, shot, theme }) => {
     return route.fulfill({ status: 200, contentType: 'text/event-stream', body: sse });
   });
 
+  page.on('pageerror', e => console.error(e));
   await page.waitForSelector('.book .blk');
   if (theme === 'proof') {
-    await page.evaluate(() => {
-      localStorage.setItem('alexandria.type', JSON.stringify({ turned: true, size: 20 }));
-    });
-    await page.reload({ waitUntil: 'domcontentloaded' });
+    if (!await page.locator('.book.turned').count()) await page.keyboard.press('p');
     await page.waitForSelector('.book.turned .blk');
     await page.evaluate(() => document.fonts.ready.then(() => new Promise((r) => setTimeout(r, 250))));
   }
@@ -70,6 +64,7 @@ export default async ({ page, shot, theme }) => {
   });
 
   await page.waitForSelector('.selbar:not([hidden]) button:text-is("Explain")');
+  await shot('0-chosen');
   await page.click('.selbar button:text-is("Explain")');
   await page.waitForSelector(':is(.ex-leaf, .ex-card) .ex-turn p');
   await page.evaluate(() => document.fonts.ready.then(() => new Promise((r) => setTimeout(r, 280))));

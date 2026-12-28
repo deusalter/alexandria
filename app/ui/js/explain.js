@@ -356,7 +356,31 @@ export function openExplain(opts = {}) {
         });
       }
 
-      rows.push(h('div', { class: 'ex-acts' }, moreBtn, session.followInput));
+      const answers = session.turns.filter(t => t.by !== 'you' && t.status === 'done' && t.text);
+      const last = answers.at(-1);
+      const keep = h('button', {
+        type: 'button', class: 'ex-keep', disabled: !!last.kept,
+        onclick: async () => {
+          if (last.kept) return;
+          last.kept = true;
+          keep.disabled = true;
+          const source = A.get(session.workId)?.title || A.get(textId)?.title || 'Reading';
+          const content = [quote && '> ' + quote.replace(/\n/g, '\n> '),
+            ...answers.map(t => t.text + '\n\n— ' + agentName(t.by)),
+            '[' + source + '](#reader/' + textId + '?at=' + blockId + ')'].filter(Boolean).join('\n\n');
+          try {
+            await api('POST', '/api/notes/file', { title: 'Explanation — ' + source.slice(0, 80), content });
+            keep.textContent = 'Kept';
+            announce('Explanation kept in Notes.');
+          } catch (err) {
+            last.kept = false;
+            keep.disabled = false;
+            keep.textContent = 'Try again';
+            announce(err.message);
+          }
+        },
+      }, last.kept ? 'Kept' : 'Keep as note');
+      rows.push(h('div', { class: 'ex-acts' }, moreBtn, session.followInput, keep));
     }
 
     const k = session.knows;
@@ -415,7 +439,7 @@ export function openExplain(opts = {}) {
 
     if (session.leaf) {
       session.leaf.setFoot(...rows);
-      session.leaf.place();
+      session.leaf.place({ refit: canAct });
     } else if (session.footEl) {
       session.footEl.replaceChildren(...rows);
       session.footEl.hidden = rows.length === 0;
@@ -662,7 +686,7 @@ export function openExplain(opts = {}) {
     session.rootEl = h(
       'aside',
       {
-        class: 'ex-card even mk-agent',
+        class: 'ex-card even',
         role: 'dialog',
         'aria-label': 'Explanation',
         tabindex: '-1',
