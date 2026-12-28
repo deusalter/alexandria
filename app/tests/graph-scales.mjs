@@ -13,6 +13,7 @@ import { buildClientGraphSource, buildRealGraph, graphToTyped } from '../server/
 import { importEpubBuffer } from '../server/import/epub.mjs';
 import { createManuscript, saveManuscriptChapter, putState } from '../server/writes.mjs';
 import { createSource } from '../server/scholar/sources.mjs';
+import { ring as planetRing } from '../ui/graphs/planet/js/yours.js';
 import { createSampleEpub } from './ui-harness.mjs';
 
 let failed = 0;
@@ -786,6 +787,45 @@ await check('growing from 3 to 30 to 300 things keeps existing clusters and node
 
   checkAnchored(g3, g30, '3 -> 30');
   checkAnchored(g30, g300, '30 -> 300');
+});
+
+await check('Planet ring folder positions stay continuous when growing from 39 to 40 notes', () => {
+  const projectFolders = (counts) => {
+    const folders = [];
+    let total = 0;
+    counts.forEach((len, idx) => {
+      const ids = [];
+      for (let q = 0; q < len; q++) ids.push(total++);
+      folders.push({ name: `Folder ${idx + 1}`, notes: ids });
+    });
+    const notes = {
+      count: total,
+      folders,
+      weight: new Float32Array(total).fill(0.5),
+      x: new Float32Array(total),
+      y: new Float32Array(total),
+      r: new Float32Array(total),
+      seen: new Float32Array(total),
+      begun: new Float32Array(folders.length).fill(1),
+    };
+    const S = { vcx: 640, vcy: 400, uiScale: 1, morph: 0, ringed: [] };
+    const C = { R: [1, 0, 0], U: [0, 1, 0], F: [0, 0, -1], Ew: [0, 0, 3.6], fpx: 700, rel: 0.4 };
+    const painter = planetRing({ S, C, reduced: true, names: () => null })(notes);
+    painter.step(0, 0, { w: 1280, h: 800, dpr: 1 });
+    return folders.map((f) => {
+      const mx = f.notes.reduce((s, k) => s + notes.x[k], 0) / f.notes.length;
+      const my = f.notes.reduce((s, k) => s + notes.y[k], 0) / f.notes.length;
+      return { name: f.name, x: mx, y: my };
+    });
+  };
+  const at39 = projectFolders([4, 4, 4, 4, 4, 4, 4, 4, 4, 3]);
+  const at40 = projectFolders([4, 4, 4, 4, 4, 4, 4, 4, 4, 4]);
+  for (let k = 0; k < at39.length; k++) {
+    const shift = Math.hypot(at40[k].x - at39[k].x, at40[k].y - at39[k].y);
+    assert.ok(shift < 45, `Folder ${k + 1} jumped by ${shift.toFixed(1)} px across 39 -> 40 notes`);
+  }
+  const firstShift = Math.hypot(at40[0].x - at39[0].x, at40[0].y - at39[0].y);
+  assert.ok(firstShift < 5, `Primary folder shifted by ${firstShift.toFixed(1)} px across 39 -> 40 notes`);
 });
 
 console.log(`failed: ${failed}`);

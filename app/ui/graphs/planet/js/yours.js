@@ -12,10 +12,25 @@ export const ring = ({ S, C, reduced, names = () => null }) => (notes) => {   //
   // With few notes, place them on the front-facing arc of the ring so none hide behind the globe; smoothly unfold to full TAU as the archive grows.
   const totalArc = count <= 16 ? TAU * 0.48 : count < 40 ? TAU * (0.48 + 0.52 * (count - 16) / 24) : TAU;
   const share = folders.map((f) => Math.sqrt(f.notes.length) + 2), all = share.reduce((a, b) => a + b, 0);
+  const gap = folders.length > 1 ? GAP : 0;
+  const spans = folders.map((_, k) => totalArc * share[k] / all - gap);
   const angle = new Float32Array(count), lane = new Uint8Array(count), arcs = [];
-  let from = count <= 39 ? FRONT - totalArc / 2 : FRONT - (TAU * share[0] / all) / 2;
+  // Anchor folder 0 at FRONT and alternate the rest right and left so small archives sit on the front arc and growing to full TAU never jumps.
+  let right = FRONT + (spans[0] || 0) / 2 + gap;
+  let left = FRONT - (spans[0] || 0) / 2 - gap;
   folders.forEach((f, k) => {
-    const span = totalArc * share[k] / all - (folders.length > 1 ? GAP : 0), lines = Array.from({ length: lanes }, () => []);
+    const span = spans[k], lines = Array.from({ length: lanes }, () => []);
+    let from;
+    if (k === 0) {
+      from = FRONT - span / 2;
+    } else if (k % 2 === 1) {
+      from = right;
+      right += span + gap;
+    } else {
+      left -= span;
+      from = left;
+      left -= gap;
+    }
     arcs.push({ from, span, mid: from + span / 2, name: f.name, unnamed: Boolean(f.unnamed) });
     if (count <= 16) {
       // Spread few notes cleanly across distinct orbital angles so none stack vertically on the same meridian.
@@ -32,7 +47,6 @@ export const ring = ({ S, C, reduced, names = () => null }) => (notes) => {   //
         line.forEach((n, q) => { lane[n] = l; angle[n] = from + span * (0.02 + 0.96 * (s + wide[q] / 2) / full); s += wide[q]; });
       });
     }
-    from += span + (folders.length > 1 ? GAP : 0);
   });
   let turn = 0, goal = 0, drift = 0, shown = 1, stood = '', last = '', after = null;   // after: what to bring, while the globe comes to rest
   let cx = 0, cy = 0, cz = 3, cc = 9;
