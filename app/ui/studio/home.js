@@ -48,13 +48,10 @@ function pinIcon() {
   return s;
 }
 
-function draftThicknessOf(ch) {
+function draftLayersOf(ch) {
   const w = Number(ch?.words || 0);
-  if (w < 250) return 2;
-  if (w < 750) return 3;
-  if (w < 1600) return 4;
-  if (w < 3200) return 5;
-  return 6;
+  if (w <= 0) return 0;
+  return Math.max(1, Math.min(8, Math.round(w / 750)));
 }
 
 function cardFormOf(ch, plan) {
@@ -198,6 +195,7 @@ export function mountHome(host, route, ctx) {
 
   let stoppedN = 1;
   let cardN = null; // which chapter's Plan card is pinned in the focal card slot
+  let planCardExpanded = false; // true when the user pressed the sheet edge to start a blank plan
   let activePart = null; // active part tab when book has parts
   let switcherOpen = false;
   let moreOpen = false;
@@ -337,13 +335,22 @@ export function mountHome(host, route, ctx) {
         const conflictEl = manuscriptCol.querySelector('.tb-card-conflict');
         if (conflictEl && !planKeeper.conflictOf(msId, n)) conflictEl.remove();
       }
-      updateSheetPlanDot(n);
+      updateSheetPlanSlip(n);
     }
   });
 
-  function updateSheetPlanDot(n) {
-    const btn = manuscriptCol.querySelector(`.tb-sheet-plan[data-n="${n}"]`);
-    if (btn) btn.classList.toggle('has-plan', hasPlanCardContent(planNow(n)));
+  function updateSheetPlanSlip(n) {
+    const slot = manuscriptCol.querySelector(`.tb-slot[data-n="${n}"]`);
+    if (!slot) return;
+    const plan = planNow(n);
+    const has = hasPlanCardContent(plan);
+    slot.classList.toggle('has-slip', has);
+    const slip = slot.querySelector('.tb-sheet-slip');
+    if (slip) {
+      slip.classList.toggle('is-blank', !has);
+      const words = slip.querySelector('.tb-slip-words');
+      if (words) words.textContent = has ? cleanExcerpt(planToCardText(plan), 68) : '';
+    }
   }
 
   function applyPlansRead(plansRes, { verified = false, readEpochs = null } = {}) {
@@ -615,10 +622,14 @@ export function mountHome(host, route, ctx) {
           fallbackShown: plansByN.get(Number(n)) || null,
         });
         syncPlanInMap(n);
-        updateSheetPlanDot(n);
+        updateSheetPlanSlip(n);
       },
       onblur: () => {
         planKeeper.flush(msId, n, sendPlan);
+        if (!textarea.value.trim() && !planKeeper.conflictOf(msId, n) && Number(n) === Number(stoppedN)) {
+          planCardExpanded = false;
+          renderManuscript();
+        }
       },
     });
     textarea.value = cardText;
@@ -689,6 +700,7 @@ export function mountHome(host, route, ctx) {
                   onclick: () => {
                     planKeeper.flush(msId, cardN, sendPlan);
                     cardN = stoppedN;
+                    planCardExpanded = false;
                     renderManuscript();
                   },
                 },
@@ -816,7 +828,10 @@ export function mountHome(host, route, ctx) {
     const essay = isEssayKind();
     const totalWords = chs.reduce((sum, c) => sum + (Number(c.words) || 0), 0);
     const isBlankTable = chs.length === 1 && totalWords === 0;
+    const isBlankEmpty = isBlankTable && bookNoteTotal === 0;
     root.classList.toggle('is-blank-table', isBlankTable);
+    root.classList.toggle('is-blank-empty', isBlankEmpty);
+    notesRail.hidden = isBlankEmpty;
 
     const openCh = chapterByN(stoppedN) || chs[0];
     if (!openCh) {
@@ -832,9 +847,9 @@ export function mountHome(host, route, ctx) {
 
     if (cardN == null || !chapterByN(cardN)) cardN = openN;
 
-    // 1. Focal Stage: The Open Sheet (one click -> writing where you stopped) + Pinned Plan Card
-    const tail = openForm === 'draft' ? tailParagraphs(openProse, { maxChars: 540, maxParas: 2 }) : null;
-    const openPlanPreview = openForm === 'plan' ? cleanExcerpt(planToCardText(openPlan), 420) : '';
+    // 1. Focal Stage: The Open Sheet (one click -> writing where you stopped) + Narrow Plan Slip when present
+    const tail = openForm === 'draft' ? tailParagraphs(openProse, { maxChars: 1480, maxParas: 4 }) : null;
+    const openPlanPreview = openForm === 'plan' ? cleanExcerpt(planToCardText(openPlan), 520) : '';
 
     let openBodyEl;
     if (tail?.paragraphs?.length) {
@@ -853,17 +868,19 @@ export function mountHome(host, route, ctx) {
     }
 
     const openTitle = openCh.title?.trim() || (isBlankTable ? '' : chapterLabel(openCh, openIdx, essay));
-    const openThick = openForm === 'draft' ? `thick-${draftThicknessOf(openCh)}` : '';
+    const openLayers = openForm === 'draft' ? `layers-${draftLayersOf(openCh)}` : '';
 
     const openSheetBtn = h(
       'button',
       {
         type: 'button',
-        class: `tb-open-sheet form-${openForm} ${openThick}`.trim(),
+        class: `tb-open-sheet form-${openForm} ${openLayers}`.trim(),
         'data-n': String(openN),
         'aria-label': `Open ${chapterLabel(openCh, openIdx, essay)} to write`,
         onclick: () => openChapterForWriting(openN),
       },
+      h('span', { class: 'tb-reg is-tl', 'aria-hidden': 'true' }),
+      h('span', { class: 'tb-reg is-br', 'aria-hidden': 'true' }),
       h(
         'div',
         { class: 'tb-open-top' },
@@ -879,19 +896,43 @@ export function mountHome(host, route, ctx) {
       openBodyEl
     );
 
-    const cardEl = buildPlanCardEl(cardN);
-    const focalSection = h('section', { class: 'tb-focal', 'aria-label': 'Open chapter' }, openSheetBtn, cardEl);
+    const activeCardPlan = planNow(cardN);
+    const showPlanCard = Boolean(
+      hasPlanCardContent(activeCardPlan) ||
+      planKeeper.conflictOf(msId, cardN) ||
+      planCardExpanded ||
+      Number(cardN) !== openN
+    );
 
-    // 2. For a brand-new blank project: just the blank sheet, its Plan card, and a quiet "+ Chapter" below
+    const openEdgeBtn = !showPlanCard
+      ? h('button', {
+          type: 'button',
+          class: 'tb-open-edge',
+          'aria-label': `Note a plan for ${chapterLabel(openCh, openIdx, essay)}`,
+          title: 'Note a plan',
+          onclick: () => {
+            cardN = openN;
+            planCardExpanded = true;
+            renderManuscript();
+            manuscriptCol.querySelector('.tb-plan-card .tb-card-text')?.focus();
+          },
+        })
+      : null;
+
+    const openWrap = h('div', { class: 'tb-open-wrap' }, openSheetBtn, openEdgeBtn);
+    const cardEl = showPlanCard ? buildPlanCardEl(cardN) : null;
+    const focalSection = h(
+      'section',
+      { class: 'tb-focal' + (showPlanCard ? '' : ' no-card'), 'aria-label': 'Open chapter' },
+      openWrap,
+      cardEl
+    );
+
+    // 2. For a brand-new blank project: one full-page sheet with the caret, and one quiet "Bring in" line beneath
     if (isBlankTable) {
       manuscriptCol.replaceChildren(
         focalSection,
-        h(
-          'div',
-          { class: 'tb-blank-foot' },
-          h('button', { type: 'button', class: 'tb-add-btn', onclick: () => addNewChapter() }, essay ? '+ Section' : '+ Chapter'),
-          h('a', { class: 'tb-bring-inline', href: '#bring-in' }, 'Bring in')
-        )
+        h('div', { class: 'tb-blank-foot' }, h('a', { class: 'tb-bring-inline', href: '#bring-in' }, 'Bring in'))
       );
       return;
     }
@@ -944,9 +985,10 @@ export function mountHome(host, route, ctx) {
       : h(
           'div',
           { class: 'tb-spread-head' },
-          h('span', { class: 'tb-spread-label' }, chs.length <= 4 ? 'Other chapters' : essay ? 'All sections' : 'Chapters'),
-          h('button', { type: 'button', class: 'tb-add-btn', onclick: () => addNewChapter() }, essay ? '+ Section' : '+ Chapter')
+          h('button', { type: 'button', class: 'tb-add-btn tb-add-right', onclick: () => addNewChapter() }, essay ? '+ Section' : '+ Chapter')
         );
+
+    const anySlipInRow = spreadChapters.some((c) => Number(c.words || 0) > 0 && hasPlanCardContent(planNow(Number(c.n))));
 
     const sheetNodes = spreadChapters.map((ch) => {
       const n = Number(ch.n);
@@ -954,38 +996,74 @@ export function mountHome(host, route, ctx) {
       const plan = planNow(n);
       const form = cardFormOf(ch, plan);
       const isHere = n === openN;
-      const isCardOpen = n === Number(cardN);
+      const isCardOpen = showPlanCard && n === Number(cardN);
       const hasPlan = hasPlanCardContent(plan);
-      const thick = form === 'draft' ? `thick-${draftThicknessOf(ch)}` : '';
+      const layers = form === 'draft' ? `layers-${draftLayersOf(ch)}` : '';
       const title = chapterLabel(ch, idx, essay);
       const paras = form === 'draft' ? openingParagraphs(proseOf(n), { maxChars: 170, maxParas: 2 }) : [];
-      const planText = form === 'plan' ? cleanExcerpt(planToCardText(plan), 160) : '';
+      const planText = form === 'plan' ? cleanExcerpt(planToCardText(plan), 175) : '';
+      const slipExcerpt = form === 'draft' && hasPlan ? cleanExcerpt(planToCardText(plan), 68) : '';
 
-      const cardEl = h(
+      const pinPlan = (e) => {
+        e.stopPropagation();
+        planKeeper.flush(msId, cardN, sendPlan);
+        cardN = n;
+        planCardExpanded = true;
+        renderManuscript();
+        manuscriptCol.querySelector('.tb-plan-card .tb-card-text')?.focus();
+      };
+
+      const slipBtn =
+        form === 'draft'
+          ? h(
+              'button',
+              {
+                type: 'button',
+                class: 'tb-sheet-slip' + (hasPlan ? '' : ' is-blank') + (isCardOpen ? ' is-on' : ''),
+                'data-n': String(n),
+                'aria-pressed': String(isCardOpen),
+                'aria-label': hasPlan ? `Plan for ${idx + 1}. ${title}` : `Note a plan for ${idx + 1}. ${title}`,
+                onclick: pinPlan,
+              },
+              h('span', { class: 'tb-slip-words' }, slipExcerpt)
+            )
+          : form === 'plan'
+            ? h('button', {
+                type: 'button',
+                class: 'tb-sheet-slip is-corner-pin' + (isCardOpen ? ' is-on' : ''),
+                'data-n': String(n),
+                'aria-pressed': String(isCardOpen),
+                'aria-label': `Edit plan for ${idx + 1}. ${title}`,
+                title: 'Edit plan',
+                onclick: pinPlan,
+              })
+            : null;
+
+      const sheetArticle = h(
         'article',
         {
-          class: `tb-sheet form-${form} ${thick}${isHere ? ' is-here' : ''}${isCardOpen ? ' is-card-open' : ''}`.trim(),
+          class: `tb-sheet form-${form} ${layers}${isHere ? ' is-here' : ''}${isCardOpen ? ' is-card-open' : ''}`.trim(),
           draggable: 'true',
           'data-n': String(n),
           ondragstart: (e) => {
             dragChapterN = n;
-            cardEl.classList.add('is-dragging');
+            sheetArticle.classList.add('is-dragging');
             e.dataTransfer?.setData('text/plain', `chapter:${n}`);
           },
           ondragend: () => {
             dragChapterN = null;
-            cardEl.classList.remove('is-dragging');
+            sheetArticle.classList.remove('is-dragging');
             for (const x of manuscriptCol.querySelectorAll('.tb-sheet.is-drop')) x.classList.remove('is-drop');
           },
           ondragover: (e) => {
             if (dragChapterN == null || dragChapterN === n) return;
             e.preventDefault();
-            cardEl.classList.add('is-drop');
+            sheetArticle.classList.add('is-drop');
           },
-          ondragleave: () => cardEl.classList.remove('is-drop'),
+          ondragleave: () => sheetArticle.classList.remove('is-drop'),
           ondrop: (e) => {
             e.preventDefault();
-            cardEl.classList.remove('is-drop');
+            sheetArticle.classList.remove('is-drop');
             if (dragChapterN != null && dragChapterN !== n) {
               const moving = dragChapterN;
               dragChapterN = null;
@@ -1013,7 +1091,8 @@ export function mountHome(host, route, ctx) {
             'div',
             { class: 'tb-sheet-top' },
             h('span', { class: 'tb-sheet-no' }, String(idx + 1)),
-            isHere ? h('span', { class: 'tb-sheet-here' }, 'Open') : null
+            (ch.words || 0) > 0 ? h('span', { class: 'tb-sheet-words' }, plural(ch.words, 'word', 'words')) : null,
+            form === 'draft' ? h('span', { class: 'tb-reg is-sheet', 'aria-hidden': 'true' }) : null
           ),
           h('div', { class: 'tb-sheet-title' }, title),
           paras.length
@@ -1021,36 +1100,29 @@ export function mountHome(host, route, ctx) {
             : planText
               ? h('div', { class: 'tb-sheet-excerpt is-plan' }, planText)
               : null
-        ),
-        h(
-          'div',
-          { class: 'tb-sheet-foot' },
-          (ch.words || 0) > 0 ? h('span', { class: 'tb-sheet-words' }, plural(ch.words, 'word', 'words')) : h('span', null, ''),
-          h(
-            'button',
-            {
-              type: 'button',
-              class: 'tb-sheet-plan' + (hasPlan ? ' has-plan' : '') + (isCardOpen ? ' is-on' : ''),
-              'data-n': String(n),
-              'aria-pressed': String(isCardOpen),
-              onclick: (e) => {
-                e.stopPropagation();
-                planKeeper.flush(msId, cardN, sendPlan);
-                cardN = n;
-                renderManuscript();
-                manuscriptCol.querySelector('.tb-plan-card .tb-card-text')?.focus();
-              },
-            },
-            'Plan'
-          )
         )
       );
-      return cardEl;
+
+      return h(
+        'div',
+        {
+          class: `tb-slot form-${form}${hasPlan && form === 'draft' ? ' has-slip' : ''}${isHere ? ' is-here' : ''}`,
+          'data-n': String(n),
+        },
+        slipBtn,
+        sheetArticle
+      );
     });
 
     const spreadSection = h(
       'section',
-      { class: 'tb-spread' + (chs.length <= 4 && !hasParts ? ' is-compact' : ''), 'aria-label': 'Chapters' },
+      {
+        class:
+          'tb-spread' +
+          (chs.length <= 4 && !hasParts ? ' is-compact' : '') +
+          (anySlipInRow ? ' has-slips' : ''),
+        'aria-label': 'Chapters',
+      },
       partsBar,
       h('div', { class: 'tb-sheets' }, ...sheetNodes)
     );
@@ -1226,7 +1298,7 @@ export function mountHome(host, route, ctx) {
             },
             '← Notes'
           ),
-          h('a', { class: 'tb-notes-open', href: '#human-memory/n/' + enc(readingNote.path) }, 'Open in Notes')
+          h('a', { class: 'tb-notes-open', href: '#human-memory/n/' + enc(readingNote.path) }, 'Edit')
         ),
         h(
           'div',
@@ -1245,10 +1317,18 @@ export function mountHome(host, route, ctx) {
     }
 
     notesRail.classList.remove('is-reading');
-    const primaryFolder = belongs.folders?.[0] || '';
     const hasNotes = bookNoteTotal > 0;
+    const chs = chapters();
+    const totalWords = chs.reduce((sum, c) => sum + (Number(c.words) || 0), 0);
+    const isBlankEmpty = chs.length === 1 && totalWords === 0 && !hasNotes;
+    notesRail.hidden = isBlankEmpty;
+    root.classList.toggle('is-blank-empty', isBlankEmpty);
     notesRail.classList.toggle('is-empty-notes', !hasNotes);
     root.classList.toggle('has-no-notes', !hasNotes);
+    if (isBlankEmpty) {
+      notesRail.replaceChildren();
+      return;
+    }
 
     // Mode B: 0 notes — calm margin with Bring in + existing archive folders + New note
     if (!hasNotes) {
@@ -1294,8 +1374,7 @@ export function mountHome(host, route, ctx) {
     const head = h(
       'div',
       { class: 'tb-notes-head' },
-      h('h2', { class: 'tb-notes-title' }, 'Notes', h('span', { class: 'tb-notes-count' }, num(bookNoteTotal))),
-      primaryFolder ? h('a', { class: 'tb-notes-open', href: '#human-memory/f/' + enc(primaryFolder) }, 'In Notes') : null
+      h('h2', { class: 'tb-notes-title' }, 'Notes')
     );
 
     const findInput = h('input', {
@@ -1631,7 +1710,7 @@ export function mountFolderHome(host, route, ctx) {
           'div',
           { class: 'tb-reader-bar' },
           h('button', { type: 'button', class: 'tb-reader-back', onclick: () => { readingNote = null; renderAll(); } }, '← Notes'),
-          h('a', { class: 'tb-notes-open', href: '#human-memory/n/' + enc(readingNote.path) }, 'Open in Notes')
+          h('a', { class: 'tb-notes-open', href: '#human-memory/n/' + enc(readingNote.path) }, 'Edit')
         ),
         h(
           'div',
@@ -1647,8 +1726,7 @@ export function mountFolderHome(host, route, ctx) {
     const head = h(
       'div',
       { class: 'tb-notes-head' },
-      h('h2', { class: 'tb-notes-title' }, 'Notes', h('span', { class: 'tb-notes-count' }, num(pool.length))),
-      h('a', { class: 'tb-notes-open', href: '#human-memory/f/' + enc(folder) }, 'In Notes')
+      h('h2', { class: 'tb-notes-title' }, 'Notes')
     );
     const findInput = h('input', {
       type: 'search',

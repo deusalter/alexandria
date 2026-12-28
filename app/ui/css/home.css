@@ -1,39 +1,43 @@
 /* Studio Table: the manuscript on the table.
-   One click opens a chapter for writing where you stopped; each chapter may hold a plain
-   Plan card pinned beside it; the book's notes rest by folder beside the manuscript. */
+   Written chapters are paper piled to scale; planned chapters are slips; empty chapters
+   are only a number and a name on the table. Each theme draws its own paper and ink. */
 
 .page.studio-table {
-  --tb-rail-w: clamp(276px, 22vw, 360px);
-  --tb-paper: color-mix(in srgb, #ffffff 78%, var(--ground));
-  --tb-paper-edge: color-mix(in srgb, var(--ink) 20%, var(--rule));
-  --tb-paper-shadow: color-mix(in srgb, var(--ink) 14%, transparent);
-  --tb-card-paper: color-mix(in srgb, var(--ground-2) 64%, #fbf5e6);
-  --tb-card-edge: color-mix(in srgb, var(--ink) 18%, var(--rule));
-  --tb-ink: var(--ink);
-  --tb-soft: var(--ink-soft);
-  --tb-accent-ink: var(--accent);
+  --tb-rail-w: clamp(256px, 20vw, 336px);
+  --tb-paper: color-mix(in srgb, #ffffff 74%, var(--ground));
+  --tb-paper-edge: color-mix(in srgb, var(--ink) 22%, var(--rule));
+  --tb-pile-leaf: color-mix(in srgb, var(--ground-2) 60%, var(--tb-paper));
+  --tb-pile-rule: color-mix(in srgb, var(--ink) 22%, var(--rule));
+  --tb-slip-bg: color-mix(in srgb, var(--ground-2) 68%, var(--tb-paper));
+  --tb-slip-edge: color-mix(in srgb, var(--ink) 22%, var(--rule));
+  --tb-here-ink: var(--accent);
+  --tb-written-ink: var(--ink);
+  --tb-menu-shadow: color-mix(in srgb, var(--ink) 16%, transparent);
 
   max-width: none;
   width: 100%;
-  min-height: calc(100vh - var(--bar-h, 52px));
-  padding: calc(14 * var(--u, 1px)) clamp(22px, 3.2vw, 56px) calc(28 * var(--u, 1px));
+  min-height: calc(100vh - var(--bar-h, 64px));
+  /* Exact same left and right edge as #head ("Alexandria" and its rule) */
+  padding: calc(14 * var(--u, 1px)) var(--edge) calc(24 * var(--u, 1px));
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  gap: calc(18 * var(--u, 1px));
+  gap: calc(16 * var(--u, 1px));
   color: var(--ink);
 }
 
 .page.studio-table.has-no-notes {
-  --tb-rail-w: clamp(220px, 18vw, 272px);
+  --tb-rail-w: clamp(220px, 17vw, 268px);
 }
 
 html[data-light=night] .page.studio-table {
-  --tb-paper: color-mix(in srgb, var(--ground-2) 86%, var(--ink) 8%);
+  --tb-paper: color-mix(in srgb, var(--ground-2) 92%, var(--ground));
   --tb-paper-edge: color-mix(in srgb, var(--ink) 24%, var(--rule));
-  --tb-paper-shadow: rgba(0, 0, 0, 0.48);
-  --tb-card-paper: color-mix(in srgb, var(--ground-2) 92%, var(--accent) 8%);
-  --tb-card-edge: color-mix(in srgb, var(--ink) 20%, var(--rule));
+  --tb-pile-leaf: color-mix(in srgb, var(--ground) 56%, var(--ground-2));
+  --tb-pile-rule: color-mix(in srgb, var(--ink) 20%, var(--rule));
+  --tb-slip-bg: color-mix(in srgb, var(--ground-2) 86%, var(--accent) 7%);
+  --tb-slip-edge: color-mix(in srgb, var(--ink) 22%, var(--rule));
+  --tb-menu-shadow: rgba(0, 0, 0, 0.45);
 }
 
 .studio-table :where(button, a) {
@@ -47,7 +51,7 @@ html[data-light=night] .page.studio-table {
 }
 
 .studio-table :where(button, a, input, textarea):focus-visible {
-  outline: 2px solid var(--focus, var(--accent));
+  outline: 2px solid var(--focus, var(--tb-here-ink));
   outline-offset: 2px;
 }
 
@@ -57,7 +61,7 @@ html[data-light=night] .page.studio-table {
   align-items: baseline;
   justify-content: space-between;
   gap: 20px;
-  padding-bottom: calc(12 * var(--u, 1px));
+  padding-bottom: calc(11 * var(--u, 1px));
   border-bottom: var(--rule-w, 1px) var(--rule-style, solid) var(--rule);
 }
 
@@ -83,6 +87,8 @@ html[data-light=night] .page.studio-table {
   max-width: min(44vw, 620px);
   color: var(--ink);
   text-align: left;
+  padding: 0;
+  margin: 0;
 }
 
 .tb-title-text {
@@ -120,7 +126,7 @@ html[data-light=night] .page.studio-table {
   color: var(--ink);
   background: transparent;
   border: 0;
-  border-bottom: 1.5px solid var(--accent);
+  border-bottom: 1.5px solid var(--tb-here-ink);
   min-width: 14ch;
   max-width: min(44vw, 620px);
   padding: 0 2px 2px;
@@ -178,7 +184,7 @@ html[data-light=night] .page.studio-table {
   background: var(--tb-paper);
   color: var(--ink);
   border: 1px solid var(--tb-paper-edge);
-  box-shadow: 0 16px 34px -18px var(--tb-paper-shadow);
+  box-shadow: 0 10px 24px -14px var(--tb-menu-shadow);
   padding: 5px 0;
   display: flex;
   flex-direction: column;
@@ -215,7 +221,6 @@ html[data-light=night] .page.studio-table {
   margin: 4px 0;
 }
 
-/* Quick thought & status bar */
 .tb-quick-host[hidden],
 .tb-status[hidden] {
   display: none;
@@ -241,109 +246,215 @@ html[data-light=night] .page.studio-table {
   padding: 2px 4px;
 }
 
-/* ---------- Main Two-Zone Table Surface ---------- */
+/* ---------- Main Table Surface ---------- */
 .tb-table {
   flex: 1 1 auto;
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr) var(--tb-rail-w);
-  gap: clamp(24px, 3vw, 52px);
+  gap: clamp(24px, 2.8vw, 48px);
   align-items: start;
+}
+
+.page.studio-table.is-blank-empty .tb-table {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.tb-notes-rail[hidden] {
+  display: none;
 }
 
 .tb-manuscript {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: clamp(20px, 2.4vh, 30px);
+  gap: clamp(18px, 2vh, 26px);
 }
 
-/* ---------- Focal Stage: Open Sheet (Where You Stopped) + Pinned Plan Card ---------- */
+.page.studio-table.is-blank-empty .tb-manuscript {
+  flex: 1 1 auto;
+  min-height: calc(100vh - var(--bar-h, 64px) - 116px);
+}
+
+/* ---------- Focal Stage: Tall Open Sheet + Narrow Plan Slip (absent when empty) ---------- */
 .tb-focal {
   display: grid;
-  grid-template-columns: minmax(0, 1.68fr) minmax(240px, 1fr);
+  grid-template-columns: minmax(0, 1fr) clamp(216px, 22ch, 286px);
   gap: clamp(18px, 2vw, 28px);
   align-items: stretch;
 }
 
-.page.studio-table.is-blank-table .tb-focal {
-  margin-top: clamp(18px, 4vh, 48px);
-  max-width: 1020px;
+.tb-focal.no-card {
+  grid-template-columns: minmax(0, 1fr);
 }
 
-/* The Open Manuscript Sheet — one click opens writing directly where you stopped */
+.page.studio-table.is-blank-empty .tb-focal {
+  flex: 1 1 auto;
+  width: 100%;
+  max-width: none;
+}
+
+.tb-open-wrap {
+  position: relative;
+  display: flex;
+  min-width: 0;
+}
+
+/* Crisp registration crosses — hidden everywhere except Proof */
+.tb-reg {
+  display: none;
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  pointer-events: none;
+}
+
+.tb-reg::before,
+.tb-reg::after {
+  content: "";
+  position: absolute;
+  background: currentColor;
+}
+
+.tb-reg::before {
+  left: 4.5px;
+  top: 0;
+  width: 1px;
+  height: 10px;
+}
+
+.tb-reg::after {
+  top: 4.5px;
+  left: 0;
+  width: 10px;
+  height: 1px;
+}
+
+/* The Open Manuscript Sheet — real paper, no blurry shadow, larger type, 3–4 closing paragraphs */
 .tb-open-sheet {
   position: relative;
   display: flex;
   flex-direction: column;
   text-align: left;
   width: 100%;
-  min-height: clamp(244px, 31vh, 296px);
-  max-height: clamp(324px, 41vh, 364px);
-  padding: clamp(16px, 1.8vw, 28px) clamp(20px, 2.5vw, 40px) clamp(16px, 1.6vw, 24px);
+  min-height: clamp(280px, 37vh, 345px);
+  max-height: clamp(355px, 46vh, 410px);
+  padding: clamp(18px, 2vw, 30px) clamp(22px, 2.8vw, 44px) clamp(18px, 1.8vw, 28px);
   box-sizing: border-box;
   background: var(--tb-paper);
   border: 1px solid var(--tb-paper-edge);
-  box-shadow: 0 12px 28px -18px var(--tb-paper-shadow);
   color: var(--ink);
-  transition: transform var(--dur, 140ms) ease, border-color var(--dur, 140ms) ease;
+  transition: border-color var(--dur, 120ms) ease;
 }
 
 @media (min-width: 1500px) and (min-height: 900px) {
   .tb-open-sheet {
-    min-height: 312px;
-    max-height: 372px;
+    min-height: 416px;
+    max-height: 472px;
   }
 }
 
-.tb-open-sheet.form-plan {
-  background: var(--tb-paper);
-  border-style: solid;
+.page.studio-table.is-blank-empty .tb-open-sheet {
+  flex: 1 1 auto;
+  min-height: clamp(440px, 68vh, 760px);
+  max-height: none;
+  padding: clamp(32px, 4.4vh, 56px) clamp(32px, 4.8vw, 72px);
 }
 
 .tb-open-sheet.form-empty {
-  background: color-mix(in srgb, var(--tb-paper) 65%, transparent);
-  border: 1.5px dashed color-mix(in srgb, var(--ink-soft) 48%, var(--rule));
-  box-shadow: none;
+  background: var(--tb-paper);
+  border: 1px solid var(--tb-paper-edge);
 }
 
-/* Stacked folio edges for real drafted chapters */
-.tb-open-sheet.form-draft.thick-2 {
-  box-shadow:
-    3px 3px 0 var(--tb-paper),
-    3px 3px 0 1px var(--tb-paper-edge),
-    0 12px 26px -14px var(--tb-paper-shadow);
+/* Crisp stacked folio edges for the open chapter — proportional to chapter length, zero blur */
+.tb-open-sheet.form-draft.layers-1 {
+  box-shadow: 1px 2px 0 var(--tb-pile-leaf), 1px 2px 0 1px var(--tb-pile-rule);
 }
-.tb-open-sheet.form-draft.thick-3 {
+.tb-open-sheet.form-draft.layers-2 {
   box-shadow:
-    3px 3px 0 var(--tb-paper),
-    3px 3px 0 1px var(--tb-paper-edge),
-    6px 6px 0 var(--tb-paper),
-    6px 6px 0 1px var(--tb-paper-edge),
-    0 14px 28px -14px var(--tb-paper-shadow);
+    1px 2px 0 var(--tb-pile-leaf), 1px 2px 0 1px var(--tb-pile-rule),
+    2px 4px 0 var(--tb-pile-leaf), 2px 4px 0 1px var(--tb-pile-rule);
 }
-.tb-open-sheet.form-draft.thick-4,
-.tb-open-sheet.form-draft.thick-5,
-.tb-open-sheet.form-draft.thick-6 {
+.tb-open-sheet.form-draft.layers-3 {
   box-shadow:
-    3px 3px 0 var(--tb-paper),
-    3px 3px 0 1px var(--tb-paper-edge),
-    6px 6px 0 var(--tb-paper),
-    6px 6px 0 1px var(--tb-paper-edge),
-    9px 9px 0 var(--tb-paper),
-    9px 9px 0 1px var(--tb-paper-edge),
-    0 16px 32px -14px var(--tb-paper-shadow);
+    1px 2px 0 var(--tb-pile-leaf), 1px 2px 0 1px var(--tb-pile-rule),
+    2px 4px 0 var(--tb-pile-leaf), 2px 4px 0 1px var(--tb-pile-rule),
+    3px 6px 0 var(--tb-pile-leaf), 3px 6px 0 1px var(--tb-pile-rule);
+}
+.tb-open-sheet.form-draft.layers-4 {
+  box-shadow:
+    1px 2px 0 var(--tb-pile-leaf), 1px 2px 0 1px var(--tb-pile-rule),
+    2px 4px 0 var(--tb-pile-leaf), 2px 4px 0 1px var(--tb-pile-rule),
+    3px 6px 0 var(--tb-pile-leaf), 3px 6px 0 1px var(--tb-pile-rule),
+    4px 8px 0 var(--tb-pile-leaf), 4px 8px 0 1px var(--tb-pile-rule);
+}
+.tb-open-sheet.form-draft.layers-5 {
+  box-shadow:
+    1px 2px 0 var(--tb-pile-leaf), 1px 2px 0 1px var(--tb-pile-rule),
+    2px 4px 0 var(--tb-pile-leaf), 2px 4px 0 1px var(--tb-pile-rule),
+    3px 6px 0 var(--tb-pile-leaf), 3px 6px 0 1px var(--tb-pile-rule),
+    4px 8px 0 var(--tb-pile-leaf), 4px 8px 0 1px var(--tb-pile-rule),
+    5px 10px 0 var(--tb-pile-leaf), 5px 10px 0 1px var(--tb-pile-rule);
+}
+.tb-open-sheet.form-draft.layers-6 {
+  box-shadow:
+    1px 2px 0 var(--tb-pile-leaf), 1px 2px 0 1px var(--tb-pile-rule),
+    2px 4px 0 var(--tb-pile-leaf), 2px 4px 0 1px var(--tb-pile-rule),
+    3px 6px 0 var(--tb-pile-leaf), 3px 6px 0 1px var(--tb-pile-rule),
+    4px 8px 0 var(--tb-pile-leaf), 4px 8px 0 1px var(--tb-pile-rule),
+    5px 10px 0 var(--tb-pile-leaf), 5px 10px 0 1px var(--tb-pile-rule),
+    6px 12px 0 var(--tb-pile-leaf), 6px 12px 0 1px var(--tb-pile-rule);
+}
+.tb-open-sheet.form-draft.layers-7 {
+  box-shadow:
+    1px 2px 0 var(--tb-pile-leaf), 1px 2px 0 1px var(--tb-pile-rule),
+    2px 4px 0 var(--tb-pile-leaf), 2px 4px 0 1px var(--tb-pile-rule),
+    3px 6px 0 var(--tb-pile-leaf), 3px 6px 0 1px var(--tb-pile-rule),
+    4px 8px 0 var(--tb-pile-leaf), 4px 8px 0 1px var(--tb-pile-rule),
+    5px 10px 0 var(--tb-pile-leaf), 5px 10px 0 1px var(--tb-pile-rule),
+    6px 12px 0 var(--tb-pile-leaf), 6px 12px 0 1px var(--tb-pile-rule),
+    7px 14px 0 var(--tb-pile-leaf), 7px 14px 0 1px var(--tb-pile-rule);
+}
+.tb-open-sheet.form-draft.layers-8 {
+  box-shadow:
+    1px 2px 0 var(--tb-pile-leaf), 1px 2px 0 1px var(--tb-pile-rule),
+    2px 4px 0 var(--tb-pile-leaf), 2px 4px 0 1px var(--tb-pile-rule),
+    3px 6px 0 var(--tb-pile-leaf), 3px 6px 0 1px var(--tb-pile-rule),
+    4px 8px 0 var(--tb-pile-leaf), 4px 8px 0 1px var(--tb-pile-rule),
+    5px 10px 0 var(--tb-pile-leaf), 5px 10px 0 1px var(--tb-pile-rule),
+    6px 12px 0 var(--tb-pile-leaf), 6px 12px 0 1px var(--tb-pile-rule),
+    7px 14px 0 var(--tb-pile-leaf), 7px 14px 0 1px var(--tb-pile-rule),
+    8px 16px 0 var(--tb-pile-leaf), 8px 16px 0 1px var(--tb-pile-rule);
 }
 
 .tb-open-sheet:hover {
-  transform: translateY(-2px);
-  border-color: var(--accent);
+  border-color: var(--tb-here-ink);
 }
 
 .tb-open-sheet:focus-visible {
   outline: none !important;
-  border-color: var(--focus, var(--accent));
-  border-width: 1.5px;
+  border-color: var(--focus, var(--tb-here-ink));
+}
+
+/* Quiet right-edge press zone to pull out an empty Plan slip (no empty card box at rest) */
+.tb-open-edge {
+  position: absolute;
+  top: 22px;
+  bottom: 22px;
+  right: -10px;
+  width: 14px;
+  z-index: 3;
+  background: transparent;
+  border-right: 2px solid transparent;
+  transition: border-color var(--dur, 120ms) ease, background-color var(--dur, 120ms) ease;
+}
+
+.tb-open-wrap:hover .tb-open-edge,
+.tb-open-edge:focus-visible {
+  background: var(--tb-slip-bg);
+  border-top: 1px solid var(--tb-slip-edge);
+  border-right: 1px solid var(--tb-slip-edge);
+  border-bottom: 1px solid var(--tb-slip-edge);
 }
 
 .tb-open-top {
@@ -351,7 +462,7 @@ html[data-light=night] .page.studio-table {
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 10px;
+  margin-bottom: 8px;
   font-family: var(--f-label);
   font-size: max(13px, var(--t-1));
   text-transform: none;
@@ -367,7 +478,7 @@ html[data-light=night] .page.studio-table {
 }
 
 .tb-folio-no {
-  color: var(--ink);
+  color: var(--tb-here-ink);
   font-weight: 500;
 }
 
@@ -375,13 +486,24 @@ html[data-light=night] .page.studio-table {
   color: var(--ink-soft);
 }
 
+.tb-open-words {
+  color: var(--ink-soft);
+  opacity: 0;
+  transition: opacity var(--dur, 120ms) ease;
+}
+
+.tb-open-sheet:hover .tb-open-words,
+.tb-open-sheet:focus-visible .tb-open-words {
+  opacity: 1;
+}
+
 .tb-open-title {
-  margin: 0 0 10px;
+  margin: 0 0 12px;
   font-family: var(--f-display);
   font-style: var(--title-style, normal);
   font-weight: var(--title-weight, 400);
-  font-size: clamp(19px, calc(23 * var(--u, 1px)), 27px);
-  line-height: 1.2;
+  font-size: clamp(21px, calc(26 * var(--u, 1px)), 31px);
+  line-height: 1.18;
   letter-spacing: -0.01em;
   color: var(--ink);
 }
@@ -389,19 +511,26 @@ html[data-light=night] .page.studio-table {
 .tb-open-prose {
   flex: 1 1 auto;
   overflow: hidden;
-  max-width: 64ch;
+  max-width: 66ch;
   font-family: var(--f-text);
-  font-size: clamp(15px, calc(16.5 * var(--u, 1px)), 18px);
-  line-height: 1.58;
+  font-size: clamp(16.5px, calc(18 * var(--u, 1px)), 20.5px);
+  line-height: 1.6;
   color: var(--ink);
   display: flex;
   flex-direction: column;
-  justify-content: flex-start;
+  justify-content: flex-end;
+}
+
+@media (min-width: 1500px) and (min-height: 900px) {
+  .tb-open-prose {
+    font-size: clamp(18px, calc(19.5 * var(--u, 1px)), 21.5px);
+    line-height: 1.62;
+  }
 }
 
 .tb-open-prose.is-continued {
-  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.45) 0%, #000 12%, #000 100%);
-  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.45) 0%, #000 12%, #000 100%);
+  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.35) 0%, #000 10%, #000 100%);
+  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.35) 0%, #000 10%, #000 100%);
 }
 
 .tb-open-prose.is-plan-only {
@@ -416,7 +545,7 @@ html[data-light=night] .page.studio-table {
 }
 
 .tb-open-p + .tb-open-p {
-  margin-top: 0.55em;
+  margin-top: 0.56em;
   text-indent: 1.4em;
 }
 
@@ -424,57 +553,51 @@ html[data-light=night] .page.studio-table {
   flex: 1 1 auto;
   display: flex;
   align-items: flex-start;
-  padding-top: 10px;
+  padding-top: 14px;
 }
 
 /* Quiet ink caret marking the exact place where you stopped writing */
 .tb-caret {
   display: inline-block;
   width: 2px;
-  height: 1.12em;
+  height: 1.14em;
   margin-left: 3px;
-  vertical-align: -0.16em;
-  background: var(--accent);
+  vertical-align: -0.18em;
+  background: var(--tb-here-ink);
 }
 
 .tb-caret.is-blank {
-  height: 1.4em;
+  height: 1.65em;
   margin-left: 0;
-  opacity: 0.85;
 }
 
-/* Pinned Plan Card — one plain index card of text beside the open sheet */
+/* Narrow Pinned Plan Slip beside the open sheet — only rendered when a plan exists or edge is pressed */
 .tb-plan-card {
   display: flex;
   flex-direction: column;
-  background: var(--tb-card-paper);
-  border: 1px solid var(--tb-card-edge);
-  padding: clamp(14px, 1.5vw, 20px) clamp(16px, 1.8vw, 24px);
+  background: var(--tb-slip-bg);
+  border: 1px solid var(--tb-slip-edge);
+  padding: clamp(14px, 1.4vw, 18px) clamp(14px, 1.5vw, 20px);
   box-sizing: border-box;
-  margin-top: 8px;
+  margin-top: 6px;
   min-height: 220px;
-  max-height: 364px;
-  box-shadow: 0 8px 20px -16px var(--tb-paper-shadow);
-}
-
-.page.studio-table.is-blank-table .tb-plan-card {
-  margin-top: 0;
+  max-height: 472px;
 }
 
 .tb-plan-card.is-pinned-other {
-  border-color: var(--accent);
+  border-color: var(--tb-here-ink);
 }
 
 .tb-card-top {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 10px;
-  padding-bottom: 8px;
+  gap: 8px;
+  padding-bottom: 7px;
   margin-bottom: 10px;
-  border-bottom: 1px solid color-mix(in srgb, var(--rule) 75%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--rule) 72%, transparent);
   font-family: var(--f-label);
-  font-size: max(13px, var(--t-1));
+  font-size: max(12.5px, var(--t-1));
   text-transform: none;
   letter-spacing: 0.01em;
   color: var(--ink-soft);
@@ -488,13 +611,13 @@ html[data-light=night] .page.studio-table {
 
 .tb-pin-svg {
   color: var(--ink-soft);
-  opacity: 0.75;
+  opacity: 0.72;
 }
 
 .tb-card-which {
   display: inline-flex;
   align-items: baseline;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
 }
 
@@ -503,7 +626,7 @@ html[data-light=night] .page.studio-table {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 20ch;
+  max-width: 16ch;
 }
 
 .tb-card-reset {
@@ -525,8 +648,9 @@ html[data-light=night] .page.studio-table {
   border: 0;
   resize: none;
   font-family: var(--f-you);
+  font-style: italic;
   font-size: clamp(14.5px, calc(15.5 * var(--u, 1px)), 16.5px);
-  line-height: 1.58;
+  line-height: 1.56;
   color: var(--ink);
   padding: 0;
   outline: none !important;
@@ -535,21 +659,21 @@ html[data-light=night] .page.studio-table {
 .tb-card-text::placeholder {
   color: var(--ink-soft);
   font-style: italic;
-  opacity: 0.75;
+  opacity: 0.7;
 }
 
 .tb-card-readonly {
   font-family: var(--f-you);
   font-style: italic;
   font-size: clamp(14.5px, calc(15.5 * var(--u, 1px)), 16.5px);
-  line-height: 1.58;
+  line-height: 1.56;
   color: var(--ink);
 }
 
 .tb-card-conflict {
   margin-bottom: 10px;
   padding: 8px 10px;
-  border: 1px solid var(--accent);
+  border: 1px solid var(--tb-here-ink);
   background: var(--tb-paper);
   font-family: var(--f-label);
   font-size: max(12.5px, var(--t-1));
@@ -588,8 +712,7 @@ html[data-light=night] .page.studio-table {
 .tb-blank-foot {
   display: flex;
   align-items: baseline;
-  gap: 20px;
-  padding-top: 4px;
+  padding-top: 2px;
 }
 
 .tb-bring-inline {
@@ -606,28 +729,20 @@ html[data-light=night] .page.studio-table {
   border-bottom-color: var(--ink);
 }
 
-/* ---------- Rest of the Manuscript: Parts Bar & Archival Sheet Spread ---------- */
+/* ---------- Rest of the Manuscript on the Table ---------- */
 .tb-spread {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 10px;
 }
 
 .tb-spread-head {
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 12px;
-  padding-bottom: 6px;
-  border-bottom: 1px solid color-mix(in srgb, var(--rule) 75%, transparent);
-}
-
-.tb-spread-label {
-  font-family: var(--f-label);
-  font-size: max(13px, var(--t-1));
-  text-transform: none;
-  letter-spacing: 0.01em;
-  color: var(--ink-soft);
+  padding-bottom: 4px;
+  border-bottom: 1px solid color-mix(in srgb, var(--rule) 58%, transparent);
 }
 
 .tb-parts-bar {
@@ -670,7 +785,7 @@ html[data-light=night] .page.studio-table {
 
 .tb-part-tab.is-on {
   color: var(--ink);
-  border-bottom-color: var(--accent);
+  border-bottom-color: var(--tb-here-ink);
 }
 
 .tb-add-btn {
@@ -679,95 +794,246 @@ html[data-light=night] .page.studio-table {
   text-transform: none;
   letter-spacing: 0.01em;
   color: var(--ink-soft);
-  padding: 2px 8px;
-  border: 1px dashed color-mix(in srgb, var(--rule) 90%, transparent);
+  padding: 2px 2px;
   white-space: nowrap;
 }
 
 .tb-add-btn:hover {
   color: var(--ink);
-  border-color: var(--ink-soft);
-  background: var(--wash-1);
 }
 
 .tb-add-right {
   margin-left: auto;
 }
 
-/* Archival sheet grid — sharp paper leaves, never rounded SaaS cards */
+/* Archival table grid — sheets lie a little apart, same angle, same grid, zero tilt, zero blurry shadows */
 .tb-sheets {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(192px, 1fr));
-  gap: clamp(14px, 1.4vw, 20px);
+  grid-template-columns: repeat(auto-fill, minmax(198px, 1fr));
+  gap: 8px 20px;
+  align-items: start;
 }
 
 .tb-spread.is-compact .tb-sheets {
-  grid-template-columns: repeat(auto-fit, minmax(260px, 380px));
+  grid-template-columns: repeat(auto-fit, minmax(260px, 390px));
+  gap: 12px 28px;
 }
 
-.tb-sheet {
+/* Each slot reserves clean top headspace for sticking-out plan slips and bottom-right room for thick paper piles */
+.tb-slot {
   position: relative;
+  padding: 0 9px 18px 0;
   display: flex;
   flex-direction: column;
-  min-height: 134px;
+  box-sizing: border-box;
+}
+
+.tb-spread.has-slips .tb-slot {
+  padding-top: 23px;
+}
+
+/* Plan slip sticking cleanly out from behind the top edge of a written chapter pile */
+.tb-sheet-slip {
+  position: absolute;
+  top: 0;
+  left: 18px;
+  right: 16px;
+  height: 27px;
+  z-index: 1;
+  display: flex;
+  align-items: flex-start;
+  padding: 4px 8px 0;
+  box-sizing: border-box;
+  background: var(--tb-slip-bg);
+  border: 1px solid var(--tb-slip-edge);
+  border-bottom: 0;
+  text-align: left;
+  transition: transform var(--dur, 120ms) ease, border-color var(--dur, 120ms) ease, opacity var(--dur, 120ms) ease;
+}
+
+.tb-sheet-slip:hover,
+.tb-sheet-slip:focus-visible {
+  transform: translateY(-3px);
+  border-color: var(--tb-here-ink);
+}
+
+.tb-sheet-slip.is-on {
+  border-color: var(--tb-here-ink);
+}
+
+.tb-slip-words {
+  font-family: var(--f-you);
+  font-style: italic;
+  font-size: max(11.5px, calc(12 * var(--u, 1px)));
+  line-height: 1.25;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  width: 100%;
+}
+
+/* Drafted chapter without a plan yet: quiet unmarked slip edge appears ONLY on hover/focus */
+.tb-sheet-slip.is-blank {
+  left: auto;
+  right: 16px;
+  width: 34px;
+  top: 11px;
+  height: 16px;
+  padding: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.tb-slot:hover .tb-sheet-slip.is-blank,
+.tb-slot:focus-within .tb-sheet-slip.is-blank {
+  opacity: 0.85;
+  pointer-events: auto;
+}
+
+/* Planned-only slip: subtle corner pin button on hover/focus to open its plan in the Plan card */
+.tb-sheet-slip.is-corner-pin {
+  left: auto;
+  right: 26px;
+  top: 11px;
+  width: 28px;
+  height: 15px;
+  padding: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.tb-slot.form-plan:hover .tb-sheet-slip.is-corner-pin,
+.tb-slot.form-plan:focus-within .tb-sheet-slip.is-corner-pin {
+  opacity: 0.85;
+  pointer-events: auto;
+}
+
+/* The Sheet itself — written paper, planned slip, or bare empty table mark */
+.tb-sheet {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  min-height: 124px;
   box-sizing: border-box;
   color: var(--ink);
-  transition: transform var(--dur, 120ms) ease, border-color var(--dur, 120ms) ease;
+  transition: border-color var(--dur, 120ms) ease;
 }
 
 @media (min-width: 1500px) and (min-height: 900px) {
   .tb-sheet {
-    min-height: 146px;
+    min-height: 132px;
   }
 }
 
 .tb-sheet.form-draft {
   background: var(--tb-paper);
   border: 1px solid var(--tb-paper-edge);
-  box-shadow: 0 6px 16px -12px var(--tb-paper-shadow);
 }
 
-.tb-sheet.form-draft.thick-2 {
+/* Proportional pile thickness (1..8 crisp paper sheets, 2px..16px, zero blur!) */
+.tb-sheet.form-draft.layers-1 {
+  box-shadow: 1px 2px 0 var(--tb-pile-leaf), 1px 2px 0 1px var(--tb-pile-rule);
+}
+.tb-sheet.form-draft.layers-2 {
   box-shadow:
-    2px 2px 0 var(--tb-paper),
-    2px 2px 0 1px var(--tb-paper-edge),
-    0 8px 16px -12px var(--tb-paper-shadow);
+    1px 2px 0 var(--tb-pile-leaf), 1px 2px 0 1px var(--tb-pile-rule),
+    2px 4px 0 var(--tb-pile-leaf), 2px 4px 0 1px var(--tb-pile-rule);
 }
-
-.tb-sheet.form-draft.thick-3,
-.tb-sheet.form-draft.thick-4 {
+.tb-sheet.form-draft.layers-3 {
   box-shadow:
-    2px 2px 0 var(--tb-paper),
-    2px 2px 0 1px var(--tb-paper-edge),
-    4px 4px 0 var(--tb-paper),
-    4px 4px 0 1px var(--tb-paper-edge),
-    0 10px 18px -12px var(--tb-paper-shadow);
+    1px 2px 0 var(--tb-pile-leaf), 1px 2px 0 1px var(--tb-pile-rule),
+    2px 4px 0 var(--tb-pile-leaf), 2px 4px 0 1px var(--tb-pile-rule),
+    3px 6px 0 var(--tb-pile-leaf), 3px 6px 0 1px var(--tb-pile-rule);
 }
-
-.tb-sheet.form-draft.thick-5,
-.tb-sheet.form-draft.thick-6 {
+.tb-sheet.form-draft.layers-4 {
   box-shadow:
-    2px 2px 0 var(--tb-paper),
-    2px 2px 0 1px var(--tb-paper-edge),
-    4px 4px 0 var(--tb-paper),
-    4px 4px 0 1px var(--tb-paper-edge),
-    6px 6px 0 var(--tb-paper),
-    6px 6px 0 1px var(--tb-paper-edge),
-    0 12px 20px -12px var(--tb-paper-shadow);
+    1px 2px 0 var(--tb-pile-leaf), 1px 2px 0 1px var(--tb-pile-rule),
+    2px 4px 0 var(--tb-pile-leaf), 2px 4px 0 1px var(--tb-pile-rule),
+    3px 6px 0 var(--tb-pile-leaf), 3px 6px 0 1px var(--tb-pile-rule),
+    4px 8px 0 var(--tb-pile-leaf), 4px 8px 0 1px var(--tb-pile-rule);
+}
+.tb-sheet.form-draft.layers-5 {
+  box-shadow:
+    1px 2px 0 var(--tb-pile-leaf), 1px 2px 0 1px var(--tb-pile-rule),
+    2px 4px 0 var(--tb-pile-leaf), 2px 4px 0 1px var(--tb-pile-rule),
+    3px 6px 0 var(--tb-pile-leaf), 3px 6px 0 1px var(--tb-pile-rule),
+    4px 8px 0 var(--tb-pile-leaf), 4px 8px 0 1px var(--tb-pile-rule),
+    5px 10px 0 var(--tb-pile-leaf), 5px 10px 0 1px var(--tb-pile-rule);
+}
+.tb-sheet.form-draft.layers-6 {
+  box-shadow:
+    1px 2px 0 var(--tb-pile-leaf), 1px 2px 0 1px var(--tb-pile-rule),
+    2px 4px 0 var(--tb-pile-leaf), 2px 4px 0 1px var(--tb-pile-rule),
+    3px 6px 0 var(--tb-pile-leaf), 3px 6px 0 1px var(--tb-pile-rule),
+    4px 8px 0 var(--tb-pile-leaf), 4px 8px 0 1px var(--tb-pile-rule),
+    5px 10px 0 var(--tb-pile-leaf), 5px 10px 0 1px var(--tb-pile-rule),
+    6px 12px 0 var(--tb-pile-leaf), 6px 12px 0 1px var(--tb-pile-rule);
+}
+.tb-sheet.form-draft.layers-7 {
+  box-shadow:
+    1px 2px 0 var(--tb-pile-leaf), 1px 2px 0 1px var(--tb-pile-rule),
+    2px 4px 0 var(--tb-pile-leaf), 2px 4px 0 1px var(--tb-pile-rule),
+    3px 6px 0 var(--tb-pile-leaf), 3px 6px 0 1px var(--tb-pile-rule),
+    4px 8px 0 var(--tb-pile-leaf), 4px 8px 0 1px var(--tb-pile-rule),
+    5px 10px 0 var(--tb-pile-leaf), 5px 10px 0 1px var(--tb-pile-rule),
+    6px 12px 0 var(--tb-pile-leaf), 6px 12px 0 1px var(--tb-pile-rule),
+    7px 14px 0 var(--tb-pile-leaf), 7px 14px 0 1px var(--tb-pile-rule);
+}
+.tb-sheet.form-draft.layers-8 {
+  box-shadow:
+    1px 2px 0 var(--tb-pile-leaf), 1px 2px 0 1px var(--tb-pile-rule),
+    2px 4px 0 var(--tb-pile-leaf), 2px 4px 0 1px var(--tb-pile-rule),
+    3px 6px 0 var(--tb-pile-leaf), 3px 6px 0 1px var(--tb-pile-rule),
+    4px 8px 0 var(--tb-pile-leaf), 4px 8px 0 1px var(--tb-pile-rule),
+    5px 10px 0 var(--tb-pile-leaf), 5px 10px 0 1px var(--tb-pile-rule),
+    6px 12px 0 var(--tb-pile-leaf), 6px 12px 0 1px var(--tb-pile-rule),
+    7px 14px 0 var(--tb-pile-leaf), 7px 14px 0 1px var(--tb-pile-rule),
+    8px 16px 0 var(--tb-pile-leaf), 8px 16px 0 1px var(--tb-pile-rule);
 }
 
+/* Planned-only chapter: a slip on the table (distinct smaller proportion, slip stock, no pile) */
 .tb-sheet.form-plan {
-  background: transparent;
-  border: 1px solid var(--rule);
+  background: var(--tb-slip-bg);
+  border: 1px solid var(--tb-slip-edge);
+  min-height: 102px;
+  width: 93%;
+  margin-top: 8px;
 }
 
+/* Empty chapter: ONLY a number and a name on the table — NO frame, NO dashed border, NO box */
 .tb-sheet.form-empty {
   background: transparent;
-  border: 1px dashed color-mix(in srgb, var(--ink-soft) 44%, var(--rule));
+  border: 0;
+  box-shadow: none;
+  min-height: 74px;
+  margin-top: 8px;
+}
+
+.tb-sheet.form-empty .tb-sheet-open {
+  padding: 8px 4px;
+}
+
+.tb-sheet.form-empty .tb-sheet-title {
+  color: var(--ink-soft);
+  font-weight: 400;
+}
+
+.tb-sheet.form-empty:hover .tb-sheet-title,
+.tb-sheet.form-empty:focus-within .tb-sheet-title {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .tb-sheet.is-here {
-  border-color: var(--accent);
+  border-color: var(--tb-here-ink);
+}
+
+.tb-sheet.is-here .tb-sheet-no {
+  color: var(--tb-here-ink);
+  font-weight: 600;
 }
 
 .tb-sheet.is-dragging {
@@ -775,17 +1041,13 @@ html[data-light=night] .page.studio-table {
 }
 
 .tb-sheet.is-drop {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--tb-here-ink);
   outline-offset: 2px;
 }
 
-.tb-sheet:hover {
-  transform: translateY(-2px);
-  border-color: var(--ink-soft);
-}
-
-.tb-sheet.is-here:hover {
-  border-color: var(--accent);
+.tb-sheet.form-draft:hover,
+.tb-sheet.form-plan:hover {
+  border-color: var(--tb-here-ink);
 }
 
 .tb-sheet-open {
@@ -793,24 +1055,25 @@ html[data-light=night] .page.studio-table {
   display: flex;
   flex-direction: column;
   gap: 5px;
-  padding: 11px 13px 8px;
+  padding: 11px 13px 12px;
   text-align: left;
   width: 100%;
   box-sizing: border-box;
 }
 
 .tb-sheet-open:focus-visible {
-  outline: 2px solid var(--focus, var(--accent));
+  outline: 2px solid var(--focus, var(--tb-here-ink));
   outline-offset: -2px;
 }
 
 .tb-sheet-top {
+  position: relative;
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 6px;
+  gap: 8px;
   font-family: var(--f-label);
-  font-size: max(12.5px, var(--t-1));
+  font-size: max(12px, var(--t-1));
   text-transform: none;
   color: var(--ink-soft);
   font-variant-numeric: oldstyle-nums;
@@ -820,16 +1083,24 @@ html[data-light=night] .page.studio-table {
   color: var(--ink-soft);
 }
 
-.tb-sheet-here {
-  color: var(--accent);
-  font-weight: 500;
+/* Word count shows ONLY under the pointer or keyboard focus */
+.tb-sheet-words {
+  color: var(--ink-soft);
+  opacity: 0;
+  white-space: nowrap;
+  transition: opacity var(--dur, 120ms) ease;
+}
+
+.tb-sheet:hover .tb-sheet-words,
+.tb-sheet:focus-within .tb-sheet-words {
+  opacity: 1;
 }
 
 .tb-sheet-title {
   font-family: var(--f-text);
   font-size: max(14.5px, var(--t-2));
   font-weight: 500;
-  line-height: 1.26;
+  line-height: 1.24;
   color: var(--ink);
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -840,7 +1111,7 @@ html[data-light=night] .page.studio-table {
 .tb-sheet-excerpt {
   margin-top: 2px;
   font-family: var(--f-text);
-  font-size: max(13px, var(--t-1));
+  font-size: max(12.5px, var(--t-1));
   line-height: 1.42;
   color: var(--ink-soft);
   display: -webkit-box;
@@ -855,58 +1126,287 @@ html[data-light=night] .page.studio-table {
   color: var(--ink);
 }
 
-.tb-sheet-foot {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 13px 8px;
-  border-top: 1px solid color-mix(in srgb, var(--rule) 55%, transparent);
-  font-family: var(--f-label);
-  font-size: max(12px, var(--t-1));
-  text-transform: none;
-  color: var(--ink-soft);
-  font-variant-numeric: oldstyle-nums;
+/* ==========================================================================
+   THEME-NATIVE PAPER & INK CRAFT
+   1) Proof: press sheets with halftone screen, corner registration crosses,
+      pen blue for what is written, vermilion for where you are.
+   2) Mordant: etched plate-mark pressed into damp wove rag paper (or copper plate by night).
+   3) Legenda: illuminated page with gilt double hairline & wet Admiralty blue ink.
+   ========================================================================== */
+
+/* ---------- 1. PROOF ---------- */
+html[data-theme=proof] .page.studio-table {
+  --tb-paper: #F4F4EE;
+  --tb-paper-edge: color-mix(in srgb, var(--p-you) 52%, var(--rule));
+  --tb-pile-leaf: #EBEBE3;
+  --tb-pile-rule: color-mix(in srgb, var(--p-you) 44%, var(--rule));
+  --tb-slip-bg: #EDEDDF;
+  --tb-slip-edge: color-mix(in srgb, var(--p-you) 54%, var(--rule));
+  --tb-here-ink: var(--p-screen);
+  --tb-written-ink: var(--p-you);
 }
 
-.tb-sheet-plan {
-  position: relative;
-  color: var(--ink-soft);
-  padding: 1px 2px;
-  font-family: var(--f-label);
-  font-size: max(12px, var(--t-1));
-  text-transform: none;
+html[data-theme=proof][data-light=night] .page.studio-table {
+  /* Crisp deep press stock — never muddy grey */
+  --tb-paper: #12141C;
+  --tb-paper-edge: color-mix(in srgb, var(--p-you) 54%, var(--rule));
+  --tb-pile-leaf: #0D0F16;
+  --tb-pile-rule: color-mix(in srgb, var(--p-you) 44%, var(--rule));
+  --tb-slip-bg: #151824;
+  --tb-slip-edge: color-mix(in srgb, var(--p-you) 56%, var(--rule));
+  --tb-here-ink: var(--p-screen);
+  --tb-written-ink: var(--p-you);
 }
 
-.tb-sheet-plan.has-plan {
-  color: var(--ink);
+/* Corner registration crosses on Proof press sheets */
+html[data-theme=proof] .tb-open-sheet .tb-reg.is-tl {
+  display: block;
+  top: 7px;
+  right: 7px;
+  color: var(--p-screen);
+  opacity: 0.78;
 }
 
-.tb-sheet-plan.has-plan::before {
+html[data-theme=proof] .tb-open-sheet .tb-reg.is-br {
+  display: block;
+  bottom: 7px;
+  right: 7px;
+  color: var(--p-screen);
+  opacity: 0.55;
+}
+
+html[data-theme=proof] .tb-sheet.form-draft .tb-reg.is-sheet {
+  display: block;
+  position: static;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-left: auto;
+  color: var(--p-you);
+  opacity: 0.55;
+}
+
+html[data-theme=proof] .tb-sheet.form-draft .tb-reg.is-sheet::before {
+  left: 3.5px;
+  height: 8px;
+}
+
+html[data-theme=proof] .tb-sheet.form-draft .tb-reg.is-sheet::after {
+  top: 3.5px;
+  width: 8px;
+}
+
+html[data-theme=proof] .tb-sheet.form-draft.is-here .tb-reg.is-sheet {
+  color: var(--p-screen);
+  opacity: 0.95;
+}
+
+html[data-theme=proof] .tb-sheet.form-draft:hover .tb-reg.is-sheet,
+html[data-theme=proof] .tb-sheet.form-draft:focus-within .tb-reg.is-sheet {
+  display: none;
+}
+
+/* Halftone dot-screen press edge on Proof sheets (never behind text) */
+html[data-theme=proof] .tb-open-sheet {
+  padding-left: clamp(28px, 3vw, 48px);
+  border-color: color-mix(in srgb, var(--p-screen) 62%, var(--rule));
+}
+
+html[data-theme=proof] .tb-open-sheet::before {
   content: "";
-  display: inline-block;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--accent);
-  margin-right: 5px;
-  vertical-align: 1px;
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 7px;
+  background-color: var(--p-screen);
+  -webkit-mask: radial-gradient(circle, #000 1.25px, transparent 1.45px) 0 0 / 3.5px 3.5px;
+  mask: radial-gradient(circle, #000 1.25px, transparent 1.45px) 0 0 / 3.5px 3.5px;
+  pointer-events: none;
 }
 
-.tb-sheet-plan:hover,
-.tb-sheet-plan.is-on {
-  color: var(--accent);
+html[data-theme=proof] .tb-sheet.form-draft {
+  padding-left: 5px;
+}
+
+html[data-theme=proof] .tb-sheet.form-draft::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 5px;
+  background-color: var(--p-you);
+  -webkit-mask: radial-gradient(circle, #000 1.05px, transparent 1.25px) 0 0 / 3.5px 3.5px;
+  mask: radial-gradient(circle, #000 1.05px, transparent 1.25px) 0 0 / 3.5px 3.5px;
+  pointer-events: none;
+}
+
+html[data-theme=proof] .tb-sheet.form-draft.is-here::before {
+  background-color: var(--p-screen);
+}
+
+html[data-theme=proof] .tb-sheet.form-draft.is-here {
+  border-color: var(--p-screen);
+  --tb-pile-rule: color-mix(in srgb, var(--p-screen) 60%, var(--rule));
+}
+
+html[data-theme=proof] .tb-sheet.form-draft .tb-sheet-no {
+  color: var(--p-you);
+}
+
+html[data-theme=proof] .tb-sheet.form-draft.is-here .tb-sheet-no {
+  color: var(--p-screen);
+}
+
+html[data-theme=proof] .tb-plan-card {
+  border-left: 2px solid var(--p-you);
+}
+
+html[data-theme=proof] .tb-sheet-slip {
+  border-top: 2px solid var(--p-you);
+}
+
+html[data-theme=proof] .tb-sheet.form-plan {
+  border-left: 2px solid var(--p-you);
+}
+
+html[data-theme=proof] .tb-folder-row:hover {
+  color: var(--p-you);
+}
+
+/* ---------- 2. MORDANT (Etched Plate on Damp Wove Paper) ---------- */
+html[data-theme=mordant] .page.studio-table {
+  --tb-paper: #F7F2E4;
+  --tb-paper-edge: color-mix(in srgb, #3B2416 24%, var(--rule));
+  --tb-pile-leaf: #EFE7D4;
+  --tb-pile-rule: color-mix(in srgb, #3B2416 28%, var(--rule));
+  --tb-slip-bg: #EFE6D1;
+  --tb-slip-edge: color-mix(in srgb, #3B2416 26%, var(--rule));
+  --tb-here-ink: var(--accent);
+}
+
+html[data-theme=mordant][data-light=night] .page.studio-table {
+  --tb-paper: #1C1512;
+  --tb-paper-edge: #6d4a33;
+  --tb-pile-leaf: #15100D;
+  --tb-pile-rule: rgba(109, 74, 51, 0.55);
+  --tb-slip-bg: #221A16;
+  --tb-slip-edge: rgba(233, 163, 107, 0.36);
+  --tb-here-ink: var(--accent);
+}
+
+/* Intaglio plate-mark bevel around the open manuscript sheet */
+html[data-theme=mordant][data-light=day] .tb-open-sheet {
+  background: var(--tb-paper) var(--paper, none);
+  border-color: color-mix(in srgb, var(--ink) 20%, transparent);
+  outline: 1px solid color-mix(in srgb, #3B2416 14%, transparent);
+  outline-offset: -7px;
+}
+
+html[data-theme=mordant][data-light=day] .tb-open-sheet::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  box-shadow: inset 1px 1px 0 rgba(255, 255, 255, 0.72), inset -1px -1px 0 rgba(59, 36, 22, 0.1);
+  pointer-events: none;
+}
+
+html[data-theme=mordant][data-light=day] .tb-sheet.form-draft {
+  background: var(--tb-paper) var(--paper, none);
+}
+
+html[data-theme=mordant][data-light=day] .tb-sheet.form-draft::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  box-shadow: inset 1px 1px 0 rgba(255, 255, 255, 0.65);
+  pointer-events: none;
+}
+
+html[data-theme=mordant] .tb-sheet.is-here {
+  border-top: 2px solid var(--accent);
+}
+
+html[data-theme=mordant] .tb-plan-card {
+  border-color: var(--tb-slip-edge);
+  outline: 1px solid color-mix(in srgb, #3B2416 10%, transparent);
+  outline-offset: -5px;
+}
+
+/* ---------- 3. LEGENDA (The Illuminated Page on Carta Nera / Salt Pan) ---------- */
+html[data-theme=legenda] .page.studio-table {
+  --tb-paper: #FAF9F4;
+  --tb-paper-edge: color-mix(in srgb, var(--p-correspondent) 38%, var(--rule));
+  --tb-pile-leaf: #F1F0E9;
+  --tb-pile-rule: color-mix(in srgb, var(--p-correspondent) 32%, var(--rule));
+  --tb-slip-bg: #F3F2EB;
+  --tb-slip-edge: color-mix(in srgb, var(--p-you) 36%, var(--rule));
+  --tb-here-ink: var(--p-you);
+}
+
+html[data-theme=legenda][data-light=night] .page.studio-table {
+  --tb-paper: #1D1A26;
+  --tb-paper-edge: color-mix(in srgb, var(--p-correspondent) 48%, var(--rule));
+  --tb-pile-leaf: #181520;
+  --tb-pile-rule: color-mix(in srgb, var(--p-correspondent) 36%, var(--rule));
+  --tb-slip-bg: #221F2D;
+  --tb-slip-edge: color-mix(in srgb, var(--p-you) 44%, var(--rule));
+  --tb-here-ink: var(--p-you);
+}
+
+/* Illuminated gilt double-hairline frame & rubricated folio on the open leaf */
+html[data-theme=legenda] .tb-open-sheet {
+  outline: 1px solid color-mix(in srgb, var(--p-correspondent) 34%, transparent);
+  outline-offset: -6px;
+}
+
+html[data-theme=legenda] .tb-open-sheet .tb-folio-no {
+  color: var(--p-correspondent);
+  font-family: var(--f-display);
+  font-style: italic;
+  font-size: max(16px, var(--t-3));
+}
+
+html[data-theme=legenda][data-light=night] .tb-open-sheet .tb-folio-no,
+html[data-theme=legenda][data-light=night] .tb-sheet.is-here .tb-sheet-no {
+  color: var(--lg-yolk);
+}
+
+html[data-theme=legenda] .tb-sheet.form-draft {
+  outline: 1px solid color-mix(in srgb, var(--p-correspondent) 16%, transparent);
+  outline-offset: -4px;
+}
+
+html[data-theme=legenda] .tb-sheet.is-here {
+  border-color: var(--p-correspondent);
+  border-top: 2px solid var(--p-you);
+}
+
+html[data-theme=legenda] .tb-plan-card {
+  border-left: 2px solid var(--p-you);
+}
+
+html[data-theme=legenda] .tb-sheet-slip {
+  border-top: 2px solid var(--p-you);
+}
+
+/* Keep the person's plan ordinary ink, italic — never link-blue */
+html[data-theme=legenda] .tb-card-text,
+html[data-theme=legenda] .tb-slip-words,
+html[data-theme=legenda] .tb-sheet-excerpt.is-plan {
+  color: var(--ink);
 }
 
 /* ---------- Right Rail: Notes of This Book + Inline Reader ---------- */
 .tb-notes-rail {
   border-left: var(--rule-w, 1px) var(--rule-style, solid) var(--rule);
-  padding-left: clamp(18px, 2vw, 30px);
+  padding-left: clamp(18px, 1.8vw, 28px);
   display: flex;
   flex-direction: column;
   gap: 12px;
   min-width: 0;
-  max-height: calc(100vh - var(--bar-h, 52px) - 104px);
+  max-height: calc(100vh - var(--bar-h, 64px) - 102px);
   position: sticky;
   top: 16px;
 }
@@ -936,14 +1436,6 @@ html[data-light=night] .page.studio-table {
   font-size: max(18px, var(--t-3));
   line-height: 1.2;
   color: var(--ink);
-}
-
-.tb-notes-count {
-  font-family: var(--f-label);
-  font-style: normal;
-  font-size: max(13px, var(--t-1));
-  color: var(--ink-soft);
-  font-variant-numeric: oldstyle-nums;
 }
 
 .tb-notes-open {
@@ -1017,7 +1509,7 @@ html[data-light=night] .page.studio-table {
 }
 
 .tb-folder-row:hover {
-  color: var(--accent);
+  color: var(--tb-here-ink);
 }
 
 .tb-folder-left {
@@ -1130,7 +1622,7 @@ html[data-light=night] .page.studio-table {
 }
 
 .tb-reader-back:hover {
-  color: var(--accent);
+  color: var(--tb-here-ink);
 }
 
 .tb-reader-body {
@@ -1209,8 +1701,8 @@ html[data-light=night] .page.studio-table {
 }
 
 .tb-bring-link:hover {
-  color: var(--accent);
-  border-bottom-color: var(--accent);
+  color: var(--tb-here-ink);
+  border-bottom-color: var(--tb-here-ink);
 }
 
 .tb-attach-block {
@@ -1323,12 +1815,15 @@ html[data-light=night] .page.studio-table {
 @media (prefers-reduced-motion: reduce) {
   .tb-open-sheet,
   .tb-sheet,
+  .tb-sheet-slip,
+  .tb-sheet-words,
+  .tb-open-words,
   .tb-title-btn .tb-chev-svg,
   .tb-part-tab {
     transition: none;
   }
-  .tb-open-sheet:hover,
-  .tb-sheet:hover {
+  .tb-sheet-slip:hover,
+  .tb-sheet-slip:focus-visible {
     transform: none;
   }
 }
