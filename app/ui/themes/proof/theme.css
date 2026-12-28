@@ -213,11 +213,14 @@ html:has(.desk-beside:not([hidden])) .p-reg.b { display: none; } /* the words at
 .p-bar i { width: var(--patch-w); height: var(--patch-w); background: color-mix(in srgb, var(--patch) 32%, var(--leaf)); transition: background-color 200ms; }
 .p-bar i.on { background: var(--patch); }
 @media (prefers-reduced-motion: reduce) { .p-bar i { transition: none; } }
+@media (max-width: 74.9375em) {
+  html[data-theme=proof]:not(:has(.reading-host)) .p-reg.t { display: none; }
+  .p-reg.b { display: none; }
+}
 @media (max-width: 73.75em) {
   html[data-theme=proof] .where { padding: 18px 32px 0; gap: 18px; }
   html[data-theme=proof] .page.library .shelf { margin-top: 8px; }
   html[data-theme=proof] .page.memory .yr, html[data-theme=proof] .page.memory .mi { padding-left: 32px; }
-  .p-reg.b { display: none; }
 }
 @media (max-width: 93.75em) { .p-bar { --patch-w: 8px; gap: 2px; } }
 

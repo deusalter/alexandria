@@ -1012,7 +1012,7 @@ export function createFlatBookRenderer(canvas, hostEl, model, onCoverLoaded = nu
         ctx.fillStyle = rgb(pal.soft, 0.95);
         ctx.textBaseline = 'middle';
         ctx.textAlign = g.isRtl ? 'right' : 'left';
-        ctx.fillText(`p. ${pageModel.formatPage(currentPage)}`, rx + swayDir * 24, rEndY - 7);
+        ctx.fillText(`p.\u00a0${pageModel.formatPage(currentPage)}`, rx + swayDir * 24, rEndY - 7);
       }
       ctx.restore();
     }
@@ -1065,9 +1065,9 @@ export function createFlatBookRenderer(canvas, hostEl, model, onCoverLoaded = nu
       ctx.textAlign = g.isRtl ? 'left' : 'right';
       const tickX = g.isRtl ? (g.bookX + g.bookW + 12) : (g.bookX - 12);
       ctx.textBaseline = 'top';
-      ctx.fillText('p. 1', tickX, g.pageTopY);
+      ctx.fillText('p.\u00a01', tickX, g.pageTopY);
       ctx.textBaseline = 'bottom';
-      const endLabel = (pageModel.complete ? '' : '~') + 'p. ' + pageModel.formatPage(pageModel.total);
+      const endLabel = (pageModel.complete ? '' : '~') + 'p.\u00a0' + pageModel.formatPage(pageModel.total);
       ctx.fillText(endLabel, tickX, g.pageBotY);
       ctx.restore();
     }

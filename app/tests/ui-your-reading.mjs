@@ -265,7 +265,7 @@ await check('three sittings span the gap even when the last returns to an earlie
     const { eveningSpan } = await import('/ui/js/places/your-reading.js');
     return eveningSpan([{ p0: 4, p1: 5 }, { p0: 11, p1: 12 }, { p0: 4, p1: 5 }]);
   });
-  equal(span, 'p. 4 to 12', 'the middle sitting extends the range');
+  equal(span, 'p.\u00a04 to 12', 'the middle sitting extends the range');
 });
 
 await check('the saved place moves pages, time and ribbon both forward and back', async () => {

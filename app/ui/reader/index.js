@@ -254,7 +254,7 @@ export function mount(host, route, ctx) {
       where = Math.round(at.book * 100) + '%';
     } else if (usingPrintPages()) {
       const pLabel = bookPages.printLabelAt(flow.active, at.block, at.at || 0);
-      where = pLabel ? (book.work.pageCount && /^\d+$/.test(pLabel) ? `p. ${formatPage(Number(pLabel))} of ${formatPage(book.work.pageCount)}` : `p. ${pLabel}`) : '';
+      where = pLabel ? (book.work.pageCount && /^\d+$/.test(pLabel) ? `p.\u00a0${formatPage(Number(pLabel))} of ${formatPage(book.work.pageCount)}` : `p.\u00a0${pLabel}`) : '';
     } else {
       where = `${formatPage(pos.page)} of ${formatPage(pos.total)}`;
       approx = !pos.certain;

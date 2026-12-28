@@ -11,9 +11,9 @@ function pageLabelAt(page, blockId, start) {
   if (!b) return '';
   const hit = (b.pageBreaks || []).findLast((x) => x.offset <= start);
   if (hit?.pageLabel) return String(hit.pageLabel);
-  if (hit?.page) return 'p. ' + hit.page;
+  if (hit?.page) return 'p.\u00a0' + hit.page;
   if (b.pageLabel) return String(b.pageLabel);
-  if (b.page) return 'p. ' + b.page;
+  if (b.page) return 'p.\u00a0' + b.page;
   return '';
 }
 
