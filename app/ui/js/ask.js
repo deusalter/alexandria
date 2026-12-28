@@ -293,7 +293,7 @@ function leave(o) {
     item.el.remove();
     item.anchor = o.mark || o.about.block;
     item.start = o.about.from;
-    item.el = glossOf({ id: o.id, turns: o.turns, crux: o.crux, anchor: questionAnchor(o.about) });
+    item.el = glossOf({ id: o.id, turns: o.turns, crux: o.crux, anchor: { ...anchorOf(o.about), chosen: o.about.chosen } });
     P.left.append(item.el);
     unfolds(o.at);
   } else takeCardAway(o.at);
@@ -593,7 +593,6 @@ const coming = new Set(); // the dialogues, open or closed, in which an answer o
 export const comingAbout = textId => [...coming].map(o => o.about).filter(a => a.textId === textId && a.blockId).map(a => a.blockId);
 let letGoBy = 0; // until then an answer you have just stopped may still be ending on the server
 const letGo = new Map(); // conversation → the answer you stopped in it last, its words, and until when that may be so
-const questionAnchor = about => about.chosen ? { ...anchorOf(about), chosen: true } : anchorOf(about);
 const anchorOf = about => (about.P ? { textId: about.textId, block: about.blockId, quote: about.quote }
   : about.refs ? { refs: about.refs } : about.ref ? { ref: about.ref } : null);
 /** What was private when you asked about it, by the name you know it by. */
@@ -615,7 +614,7 @@ function ask(o, { agent, prompt = '', blind = false, retry = null }) {
   }
   const known = !!(retry && o.id && !retry.unsent); // the archive has the question already
   const name = newRun();
-  hear(o, { turn, question, before, name, url: '/api/summon', payload: { run: name, agent, prompt: question && question.unsent ? question.text : '', anchor: questionAnchor(about), place: about.place, threadId: o.id, blind, retry: known, retryTurnId: known ? retry.id : null, allowRearrange: true, ...rearrangeable(about.place) } });
+  hear(o, { turn, question, before, name, url: '/api/summon', payload: { run: name, agent, prompt: question && question.unsent ? question.text : '', anchor: anchorOf(about), place: about.place, threadId: o.id, blind, retry: known, retryTurnId: known ? retry.id : null, allowRearrange: true, ...rearrangeable(about.place) } });
 }
 /** Hears an answer that is on its way already: asked for in another window, or in this one before it was closed or loaded again.
     own: nobody else hears it. It is shown as it comes, and what it would lay on the page waits in it until you press it. */
@@ -655,6 +654,8 @@ function hear(o, { turn, question = null, before = '', name, url, payload = null
     ctrl.abort(); stopRun(name).catch(e => toast(e.message, 6000));
     letGoBy = performance.now() + 10000; if (o.id) letGo.set(o.id, { id: /^theirs-/.test(turn.id) ? null : turn.id, text: turn.text || before, by: letGoBy }); ended('stopped');
   };
+  // A sentence near the caret and words selected by the writer may have the same quote.
+  if (payload?.anchor && o.about.chosen) payload.anchor.chosen = true;
   askServer(url, payload, {
     ctrl, otherwise: 'delta', letGoBy,
     onFail: (message, said) => {
