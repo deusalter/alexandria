@@ -1291,6 +1291,7 @@ html[data-theme=engine] .nb .pe-ray { display: none; } /* the years stand there 
 ::highlight(explain-passage) { background: color-mix(in srgb, var(--accent) 16%, transparent); }
 .ex-card {
   position: relative; box-sizing: border-box;
+  max-height: 60vh; overflow: auto; overscroll-behavior: contain;
   margin: 0; padding: var(--s-3) var(--s-3) var(--s-2);
   background: var(--leaf-paper, var(--leaf)); color: var(--ink);
   border: var(--rule-w, 1px) var(--rule-style, solid) color-mix(in srgb, var(--ink) 18%, var(--rule));

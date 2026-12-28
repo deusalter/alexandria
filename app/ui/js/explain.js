@@ -48,13 +48,12 @@ export function closeExplain({ silent = false } = {}) {
   active.close({ reason: 'api', silent });
 }
 
-/** Handles Escape while Explain is open (stops streaming first, else puts it away). */
+/** Escape puts the answer away. Stop is a separate action. */
 export function explainKey(e) {
   if (!active || e.key !== 'Escape') return false;
   e.preventDefault();
   e.stopPropagation();
-  if (active.running()) active.stop();
-  else active.close({ reason: 'escape' });
+  active.close({ reason: 'escape' });
   return true;
 }
 
@@ -662,15 +661,6 @@ export function openExplain(opts = {}) {
       focus: true,
       from,
       ignoreOutside: (target) => Boolean(target.closest?.('.selbar, .ex-sign')),
-      onKey: (e) => {
-        if (e.key === 'Escape' && running()) {
-          e.preventDefault();
-          e.stopPropagation();
-          stop();
-          return true;
-        }
-        return false;
-      },
       onClose: ({ reason, outside }) => {
         if (!session.closed) close({ reason, outside });
       },
@@ -695,8 +685,7 @@ export function openExplain(opts = {}) {
           if (e.key === 'Escape') {
             e.preventDefault();
             e.stopPropagation();
-            if (running()) stop();
-            else close({ reason: 'escape' });
+            close({ reason: 'escape' });
           }
         },
       },
@@ -713,6 +702,11 @@ export function openExplain(opts = {}) {
     }
     session.marginItem = {
       el: session.rootEl,
+      rise(top) {
+        const box = boundsFn?.();
+        if (!box || top < box.top || top > box.bottom) return top;
+        return Math.max(box.top, Math.min(top, box.bottom - session.rootEl.offsetHeight));
+      },
       anchor: anchorEl,
       block: blockId,
       quote,
@@ -751,9 +745,10 @@ export function openExplain(opts = {}) {
   if (saved) {
     // Refresh from server in case more turns or knows receipt exist on disk.
     if (session.id) {
+      const count = session.turns.length;
       api('GET', `/api/conversations/${encodeURIComponent(session.id)}`)
         .then(({ conversation: c }) => {
-          if (session.closed || !c || !Array.isArray(c.turns)) return;
+          if (session.closed || session.turns.length !== count || !Array.isArray(c?.turns)) return;
           session.turns = c.turns.map((t) => ({ ...t }));
           const lastA = [...session.turns].reverse().find((t) => t.by !== 'you');
           if (lastA?.knows) session.knows = lastA.knows;

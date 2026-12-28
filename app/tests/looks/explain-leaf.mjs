@@ -20,7 +20,7 @@ export default async ({ page, shot, theme }) => {
     const depth = body?.explain?.depth || 'brief';
     const text = depth === 'more'
       ? 'He keeps stopping outside coffin shops and following funerals. Those are the signs he watches for. When he catches himself doing it, he knows it is time to get aboard a ship.'
-      : 'Ishmael goes to sea when he feels low. The November rain is inside him, so a change of weather on shore won?t help.';
+      : 'Ishmael goes to sea when he feels low. He calls it “November in my soul” because the gloom is inside him, whatever the weather outside.';
     const turnId = `turn-${turnCount * 2}`;
     const thread = {
       id: 's-look-explain',
@@ -44,12 +44,11 @@ export default async ({ page, shot, theme }) => {
     return route.fulfill({ status: 200, contentType: 'text/event-stream', body: sse });
   });
 
-  page.on('pageerror', e => console.error(e));
   await page.waitForSelector('.book .blk');
   if (theme === 'proof') {
     if (!await page.locator('.book.turned').count()) await page.keyboard.press('p');
     await page.waitForSelector('.book.turned .blk');
-    await page.evaluate(() => document.fonts.ready.then(() => new Promise((r) => setTimeout(r, 250))));
+    await page.evaluate(() => document.fonts.ready);
   }
 
   await page.evaluate(async () => {
@@ -65,17 +64,38 @@ export default async ({ page, shot, theme }) => {
 
   await page.waitForSelector('.selbar:not([hidden]) button:text-is("Explain")');
   await shot('0-chosen');
+  // Hold the last event until the first words have been photographed.
+  await page.evaluate(() => {
+    const send = window.fetch;
+    window.fetch = async (...args) => {
+      const response = await send(...args);
+      if (!response.url.endsWith('/api/summon')) return response;
+      window.fetch = send;
+      const frames = await response.text();
+      const end = frames.indexOf('event: done');
+      const encode = value => new TextEncoder().encode(value);
+      return new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(encode(frames.slice(0, end)));
+          window.finishExplanation = () => {
+            controller.enqueue(encode(frames.slice(end)));
+            controller.close();
+          };
+        },
+      }), { headers: { 'Content-Type': 'text/event-stream' } });
+    };
+  });
   await page.click('.selbar button:text-is("Explain")');
   await page.waitForSelector(':is(.ex-leaf, .ex-card) .ex-turn p');
-  await page.evaluate(() => document.fonts.ready.then(() => new Promise((r) => setTimeout(r, 280))));
+  await shot('writing');
+  await page.evaluate(() => window.finishExplanation());
+  await page.waitForSelector(':is(.ex-leaf, .ex-card) .ex-more');
   await shot('1-brief');
 
   await page.click(':is(.ex-leaf, .ex-card) .ex-more');
   await page.waitForSelector(':is(.ex-leaf, .ex-card) .ex-turn[data-depth="more"] p');
-  await page.evaluate(() => new Promise((r) => setTimeout(r, 220)));
   await shot('2-more');
 
   await page.keyboard.press('Escape');
   await page.waitForSelector('.ex-sign .ex-sign-btn');
-  await page.evaluate(() => new Promise((r) => setTimeout(r, 200)));
 };

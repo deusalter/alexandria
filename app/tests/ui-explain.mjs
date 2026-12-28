@@ -176,6 +176,12 @@ try {
     must(knowsLabel.startsWith('knows: '), `Quiet knows line shown: ${knowsLabel}`);
     await page.click('.ex-card .ex-knows-toggle');
     await page.waitForSelector('.ex-card .ex-knows-list .ex-knows-item', { timeout: 4000 });
+    const omit = page.locator('.ex-card .ex-knows-out').first();
+    await omit.click();
+    await page.waitForSelector('.ex-card .ex-knows-out[aria-pressed="true"]');
+    await omit.click();
+    await page.waitForSelector('.ex-card .ex-knows-out[aria-pressed="true"]', { state: 'detached' });
+    await page.click('.ex-card .ex-knows-toggle');
 
     // 3. Inline More streams deeper explanation in the same view.
     const beforeMore = seenCalls.length;
