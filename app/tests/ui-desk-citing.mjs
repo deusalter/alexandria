@@ -117,7 +117,7 @@ const checks = [
   () => check('a source that lacks something says what, and is mended where it is listed', async () => {
     const { p, source } = await open(); await p.keyboard.press('Alt+s'); await p.waitForSelector('.src-gaps'); equal(await p.textContent('.src-gaps'), 'no place, publisher', 'what is missing'); await p.click('.src.one:has-text("Art of Memory")');
     await p.keyboard.type('London'); await p.keyboard.press('Tab'); await within(async () => (await source('yates-1966'))['publisher-place'] === 'London', 'the place kept'); await within(() => p.evaluate(() => document.activeElement.dataset.field === 'publisher'), 'on to the next'); await p.keyboard.type('Routledge'); await p.keyboard.press('Enter');
-    await within(async () => (await source('yates-1966')).publisher === 'Routledge', 'the publisher kept'); await within(async () => (await works(p)).join().includes('London: Routledge, 1966'), 'printed so'); equal(await p.evaluate(() => document.querySelector('.src-gaps')), null, 'nothing missing');
+    await within(async () => (await source('yates-1966')).publisher === 'Routledge', 'the publisher kept'); await within(async () => (await works(p)).join().includes('London: Routledge, 1966'), 'printed so'); await within(() => p.evaluate(() => !document.querySelector('.src-gaps')), 'nothing missing');
     await p.keyboard.press('Escape'); await p.keyboard.press('Escape'); await p.waitForSelector('.src-panel', { state: 'hidden' });
   }),
   () => check('a citation of something that is not among the sources says so, and removing a source can be undone', async () => {

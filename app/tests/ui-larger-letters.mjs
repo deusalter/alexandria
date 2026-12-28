@@ -32,7 +32,7 @@ try {
     await runner.check(`letters of ${px}: the page of a note has room, and the shelf ends above the book in hand`, async () => {
       const at = await p.evaluate(() => { const last = Math.max(...[...document.querySelectorAll('.shelf [id^=book-]')].map((b) => b.getBoundingClientRect().bottom)); return { last, strip: document.querySelector('.lib-hand').getBoundingClientRect().top }; });
       assert.ok(at.last <= at.strip + 1, JSON.stringify(at));
-      await p.evaluate(async () => { (await import('/ui/js/router.js')).go('#human-memory'); }); await p.waitForSelector('.nt-leaf .db'); await still(p);
+      await p.evaluate(async () => { (await import('/ui/js/router.js')).go('#human-memory/daybook'); }); await p.waitForSelector('.nt-leaf .db'); await still(p);
       assert.ok(await p.evaluate(() => document.querySelector('.nt-leaf').clientWidth) > 500);
     });
   }));
