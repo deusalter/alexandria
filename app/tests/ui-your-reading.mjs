@@ -8,14 +8,14 @@ t.timezoneId = 'UTC';
 
 await check('the Library opens an empty history without guessing reading days', async () => {
   const p = await t.page('#library', { ready: '.lib-lead' });
-  await p.click('.lib-lead a[href="#your-reading"]');
+  await p.locator('#rail-here a[href="#your-reading"], .lib-lead a[href="#your-reading"]').first().click();
   await p.waitForSelector('.cd-page .nothing');
   equal(await p.locator('.cd-hit').count(), 0, 'no candles');
 });
 
 readings(t.dir, 1);
 await check('a first sitting shows one lit candle, aligns with the top bar, and omits empty months', async () => {
-  const p = await t.page('#reader/t-moby-dick-42');
+  const p = await t.page('#reader/t-moby-dick-42', { query: '?nav=top' });
   await p.clock.setFixedTime(new Date('2026-12-26T23:00:00Z'));
   await p.click('.read-year');
   await p.waitForSelector('.cd-hit');

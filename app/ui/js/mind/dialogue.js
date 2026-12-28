@@ -330,12 +330,15 @@ export function dialogue(act) {
     return h('div', { class: 'dl-knows is-open' }, toggle, list);
   }
 
-  function answer(t) {
+  function answer(t, retryOthers = []) {
     const body = h('div', { class: 'ans-body' }, paragraphs(t.text));
     bodies.set(t, body);
     if (t.status === 'streaming' && !t.text) body.append(h('span', { class: 'ans-pulse', role: 'img', 'aria-label': 'Thinking' }));
     if (t.status === 'failed') body.append(h('p', { class: 'dl-failed' }, t.shut ? act.named(t.shut) + ' is private.' : whyNow(t.error || 'No answer came.', t.at)));
     const sig = signatureParts(t.by, t.model);
+    const otherButtons = !t.shut && retryOthers.length
+      ? retryOthers.map(id => button('Ask ' + plain(id), () => { now.agent = id; act.too(id); }, { class: 'mbt mk-name', 'data-agent': id }))
+      : [];
     return h(
       'div',
       { class: 'dl-a summon answer mk-agent', 'data-agent': t.by, 'data-turn': t.id },
@@ -360,13 +363,13 @@ export function dialogue(act) {
             ...(t.shut
               ? [button('Agents may read it', () => act.open(t))]
               : t.errorCode === 'model_unavailable' && act.againAsDefault
-                ? [button('Ask again as in ' + agentName(t.by), () => act.againAsDefault(t)), button('Try again', () => act.again(t))]
-                : [button('Try again', () => act.again(t))]),
+                ? [button('Ask again as in ' + agentName(t.by), () => act.againAsDefault(t)), button('Try again', () => act.again(t)), ...otherButtons]
+                : [button('Try again', () => act.again(t)), ...otherButtons]),
           )
         : null,
     );
   }
-  function exchange(x, i, all) {
+  function exchange(x, i, all, retryOthers = []) {
     const key = x.asked ? x.asked.id : 'first';
     if (i < all.length - 1 && !x.asked?.unsent && !unfolded.has(key))
       return button(
@@ -377,10 +380,11 @@ export function dialogue(act) {
         },
         { class: 'dl-fold mk-you', 'aria-expanded': 'false' },
       );
-    const crux = i === all.length - 1 && x.answers.length > 1 && now.crux;
+    const isLast = i === all.length - 1;
+    const crux = isLast && x.answers.length > 1 && now.crux;
     return [
       x.asked ? h('p', { class: 'dl-q mk-you' }, questionWords(x.asked.text, x.asked.skills)) : null,
-      x.answers.map(answer),
+      x.answers.map((t, ai) => answer(t, isLast && ai === x.answers.length - 1 ? retryOthers : [])),
       crux ? h('p', { class: 'dl-crux', 'data-agent': crux.by }, crux.text) : null,
     ];
   }
@@ -392,13 +396,16 @@ export function dialogue(act) {
       busy = running(),
       have = now.agents || [],
       writing = document.activeElement === line;
+    const answered = last ? last.answers.filter(t => t.status === 'done') : [];
+    const failedLast = last ? last.answers.filter(t => ['failed', 'stopped'].includes(t.status) && !t.shut) : [];
+    const retryOthers = !answered.length && failedLast.length ? have.filter(id => !last.answers.some(t => t.by === id)) : [];
     title.hidden = !now.title;
     title.textContent = now.title || '';
-    said.replaceChildren(...all.map(exchange).flat(3).filter(Boolean));
+    said.replaceChildren(...all.map((x, i) => exchange(x, i, all, retryOthers)).flat(3).filter(Boolean));
     const talking = [...new Set(now.turns.map(t => t.by).filter(by => by !== 'you'))];
-    // Who answers: any of your taken agents for the first question; after that, those already talking if still taken.
+    // Who answers: any of your taken agents for the first question or after a failed/stopped turn; otherwise those already talking if still taken.
     const talked = have.filter(id => talking.includes(id));
-    const choice = now.turns.length && !now.slip && talked.length ? talked : AGENTS.filter(id => have.includes(id));
+    const choice = now.turns.length && !now.slip && talked.length && !failedLast.length ? talked : AGENTS.filter(id => have.includes(id));
     const several = act.two && !now.turns.length && choice.length > 1;
     const agentList = now.agentList || knownAgentList() || [];
     const place = now.place || 'reader';
@@ -448,7 +455,6 @@ export function dialogue(act) {
     if (writing && (busy || line.disabled)) hold();
     line.placeholder = now.turns.length ? 'Reply' : 'Ask';
     send.textContent = now.turns.length ? 'Send' : act.work ? 'Answer' : 'Ask';
-    const answered = last ? last.answers.filter(t => t.status === 'done') : [];
     sendOff.textContent = !busy && answered.length && last.asked?.text ? act.through?.() || '' : '';
     said.hidden = !!now.slip;
     const others = answered.length ? have.filter(id => !last.answers.some(t => t.by === id)) : [];

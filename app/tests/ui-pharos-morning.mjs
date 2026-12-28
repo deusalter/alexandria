@@ -68,13 +68,14 @@ try {
       const winH = document.querySelector('.ph-win-view').getBoundingClientRect().height;
       const leaveAll = [...document.querySelectorAll('button')].some((b) => /leave all/i.test(b.textContent || ''));
       const sourceText = document.querySelector('.ph-sources')?.textContent || '';
+      const isLeft = document.documentElement.dataset.nav === 'left';
       return {
-        head, headH: headRect.height, brandW, bareHead, winCount: wins.length, winH, frames, agents, leaveAll, sourceText,
+        isLeft, head, headH: headRect.height, headW: headRect.width, brandW, bareHead, winCount: wins.length, winH, frames, agents, leaveAll, sourceText,
         openInView: r.bottom <= window.innerHeight + 1 && r.top >= 0 && r.height >= 28,
       };
     });
-    if (check1280.head === 'none' || check1280.bareHead || check1280.headH > 70 || check1280.brandW < 40) {
-      throw new Error('Top bar collapsed after Sunrise -> Make it yours: ' + JSON.stringify(check1280));
+    if (check1280.head === 'none' || check1280.bareHead || (check1280.isLeft ? check1280.headW < 200 || check1280.headH < 700 : check1280.headH > 70) || check1280.brandW < 40) {
+      throw new Error('Navigation bar collapsed after Sunrise -> Make it yours: ' + JSON.stringify(check1280));
     }
     if (check1280.winCount !== 6 || !check1280.frames.every((u) => u.includes('preview=1'))) {
       throw new Error('Expected 6 live preview windows: ' + JSON.stringify(check1280));

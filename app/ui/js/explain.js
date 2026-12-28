@@ -84,6 +84,8 @@ const paragraphs = (text) =>
     .map((p) => h('p', { html: md(p).replace(/\n/g, '<br>') }));
 
 const firstWords = (text, n = 22) => lead(String(text || '').replace(/\s+/g, ' ').trim(), n).lead;
+const shutName = (ref) => (ref.startsWith('note:') ? ref.slice(5).split('/').at(-1).replace(/\.md$/i, '') : A.get(ref) ? A.label(ref) : 'This');
+const plainAgent = (id) => agentName(id).replace(/ Code$/, '');
 
 function usualAgent(have) {
   const last = store.get('lastAgent', null);
@@ -408,11 +410,50 @@ export function openExplain(opts = {}) {
         wrap.append(h('span', { class: 'ans-pulse', role: 'img', 'aria-label': 'Explaining' }));
       }
       if (t.status === 'failed') {
+        const acts = [];
+        if (!running()) {
+          if (t.shut) {
+            acts.push(h('button', {
+              type: 'button',
+              class: 'ex-retry',
+              onclick: async () => {
+                if (t.opening) return;
+                t.opening = true;
+                try {
+                  const { letRead } = await import('./places/agents-see.js');
+                  await letRead(t.shut, shutName(t.shut));
+                  if (!session.closed) sendDepth(t.depth || 'brief', t.retryPrompt || '');
+                } catch (err) {
+                  if (!session.closed) {
+                    t.shut = null;
+                    t.error = err?.message || 'Could not allow agents to read this item.';
+                    renderBody();
+                  }
+                } finally {
+                  t.opening = false;
+                }
+              },
+            }, 'Agents may read it'));
+          } else {
+            acts.push(h('button', { type: 'button', class: 'ex-retry', onclick: () => sendDepth(t.depth || 'brief', t.retryPrompt || '') }, 'Try again'));
+            const others = usableAgents(knownAgentList() || []).filter((id) => id !== t.by);
+            for (const otherId of others) {
+              acts.push(h('button', {
+                type: 'button',
+                class: 'ex-retry mk-name',
+                'data-agent': otherId,
+                onclick: () => {
+                  session.agent = otherId;
+                  store.set('lastAgent', otherId);
+                  sendDepth(t.depth || 'brief', t.retryPrompt || '');
+                },
+              }, 'Ask ' + plainAgent(otherId)));
+            }
+          }
+        }
         wrap.append(
-          h('p', { class: 'ex-err' }, whyNow(t.error || 'No explanation came.', t.at)),
-          !running()
-            ? h('button', { type: 'button', class: 'ex-retry', onclick: () => sendDepth(t.depth || 'brief', t.retryPrompt || '') }, 'Try again')
-            : null,
+          h('p', { class: 'ex-err' }, t.shut ? shutName(t.shut) + ' is private.' : whyNow(t.error || 'No explanation came.', t.at)),
+          acts.length ? h('div', { class: 'ex-err-acts' }, ...acts) : null,
         );
       } else if (t.status === 'stopped' && !t.text && !running()) {
         wrap.append(
@@ -728,6 +769,7 @@ export function openExplain(opts = {}) {
       ctrl,
       otherwise: 'delta',
       onFail: (message, said) => {
+        aTurn.shut = said?.private || null;
         finish(said?.code === 'stopped' ? 'stopped' : 'failed', message || 'No explanation came.');
       },
       unfinished: () => finish(aTurn.text.trim() ? 'stopped' : 'failed', 'Connection ended.'),

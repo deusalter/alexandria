@@ -922,6 +922,7 @@ export function column(P) {
           draggable: moving ? 'false' : 'true',
           href: toNote(n.path),
           'data-id': n.path,
+          title: n.title || stem(n.path),
         },
         n.title || stem(n.path),
       ),
@@ -940,6 +941,7 @@ export function column(P) {
           draggable: moving ? 'false' : 'true',
           href: toNote(f.path),
           'data-id': f.path,
+          title: called(f.name),
         },
         called(f.name),
       ),
@@ -1041,6 +1043,7 @@ export function column(P) {
             draggable: moving ? 'false' : 'true',
             href: toFolder(f.path),
             'data-id': f.path,
+            title: f.name,
             oncontextmenu: e => {
               e.preventDefault();
               folderMenu(P, e.currentTarget, f.path);

@@ -24,7 +24,7 @@ import { bookPage, bookText } from '../aloud/book.js';
 import { makeReading } from '../aloud/reading.js';
 import { altKey, ariaKeys, keyLabel, macsPress, keyed, optionWrites } from '../js/commands.js';
 import { fullscreen } from '../js/fullscreen.js';
-import { isLeft, justDismissedPeek, peekRail } from '../js/rail.js';
+import { focusReaderContents, isLeft, isRailOpen, justDismissedPeek, peekRail } from '../js/rail.js';
 
 // What stands on the paper while the words are on their way: seen only when that takes a while.
 export const waiting = (name, whose) => h('div', { class: 'reader-wait', 'aria-hidden': 'true' }, h('span', { class: 'wait-name', ...legible(name) }, name || ''), h('span', { class: 'wait-whose' }, whose || ''));
@@ -601,6 +601,12 @@ export function mount(host, route, ctx) {
   const refocus = (from) => { if (from?.isConnected && root.contains(from)) from.focus({ preventScroll: true }); else home(); };
   let panelKind = null;
   function togglePanel(what, by) {
+    if (what === 'contents' && isLeft() && isRailOpen()) {
+      if (panel.open) { panelKind = null; panel.close(undefined, { reason: 'toggle', restoreFocus: false }); }
+      closeGoto(true); look?.close(); line.close(); notes.hide();
+      focusReaderContents();
+      return;
+    }
     if (panel.open) {
       if (what === panelKind) { panelKind = null; return panel.close(undefined, { reason: 'toggle', restoreFocus: true }); }
       panelKind = what;
@@ -920,6 +926,7 @@ export function mount(host, route, ctx) {
       ctx.quiet?.(hide);
       if (hide) {
         barsHeld = false;
+        clearTimeout(resting); resting = 0;
         cancelAnimationFrame(edgeWakeRaf); edgeWakeRaf = 0;
         peekRail(false);
         if (inStrip) { ignoreBarRest = true; restOrigin = { x: px, y: py }; }
@@ -1012,7 +1019,7 @@ export function mount(host, route, ctx) {
   };
   const toggleBars = () => {
     if (dead || !getSelection()?.isCollapsed || notes.showing) return;
-    if (document.body.classList.contains('book-away')) { wake({ stay: true }); if (isLeft()) peekRail(true, { hold: true }); }
+    if (document.body.classList.contains('book-away')) wake({ stay: true });
     else { clearTimeout(resting); away(true); }
   };
   const onBookUp = (e) => {
