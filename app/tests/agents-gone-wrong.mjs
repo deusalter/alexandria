@@ -5,13 +5,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { does, installAskedPrograms } from './fixtures/agents-gone-wrong.mjs';
+import { askedOf, does, installAskedPrograms } from './fixtures/agents-gone-wrong.mjs';
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-gone-wrong-'));
 const system = process.platform === 'win32' ? [path.join(process.env.SystemRoot || 'C:\\Windows', 'System32')] : ['/usr/bin', '/bin'];
 process.env.PATH = [installAskedPrograms(home), ...system].join(path.delimiter);
 process.env.HOME = process.env.USERPROFILE = home;
-const { listAgents, probeAllAgents, streamAgentReply, whileAwake } = await import('../server/agents/cli.mjs');
+const { listAgents, probeAllAgents, readsStdin, streamAgentReply, whileAwake } = await import('../server/agents/cli.mjs');
 
 let failed = 0;
 async function check(name, fn) {
@@ -50,6 +50,34 @@ await check('nothing for too long is still too long, and what comes lets the tim
   for (let i = 0; i < 9; i++) { await new Promise((r) => setTimeout(r, 100)); clock.again(); }
   assert.equal(over, false);
   await until(() => over);
+});
+
+await check('a question as long as a chapter reaches each of the three whole', async () => {
+  // Windows takes a command line of 32,767 letters, Linux one word of 131,072.
+  const prompt = `${'The ferryman’s daughter said: “Nò, 𝔄 — not yet.”\n'.repeat(4500)}Why the sea?`;
+  assert.ok(prompt.length > 200_000);
+  for (const agent of ['claude', 'codex', 'antigravity']) {
+    does(home, agent, { says: 'Because it moves.' });
+    assert.equal(await ask(agent, { prompt }), 'Because it moves.', agent);
+    assert.ok(askedOf(home, agent).at(-1).asked.endsWith(prompt), `${agent} was not asked the whole`);
+  }
+});
+
+await check('an Antigravity from before it could read its standard input is asked as before, and a long question says why it can not be', async () => {
+  assert.deepEqual(['1.6.4', '1.1.15', '1.2.0', '2.0.1', 'agy 1.1.15 (x)', null, 'who knows'].map(readsStdin), [true, true, true, true, true, true, true]);
+  assert.deepEqual(['1.1.14', '1.0.99', '0.9.30'].map(readsStdin), [false, false, false]);
+  does(home, 'antigravity', { calls: '1.1.14', says: 'Because it moves.' });
+  await probeAllAgents(true);
+  try {
+    assert.equal(await ask('antigravity'), 'Because it moves.');
+    assert.match(askedOf(home, 'antigravity').at(-1).asked, /^-p=[^]*Why the sea\?$/);
+    const err = await refused('antigravity', { prompt: 'Why the sea? '.repeat(20_000) });
+    assert.equal(err.errorCode, 'too_long');
+    assert.equal(err.message, 'This is more than Antigravity on this computer can take in at once. Update Antigravity, or ask another agent.');
+  } finally {
+    does(home, 'antigravity', {});
+    await probeAllAgents(true);
+  }
 });
 
 await check('a version that does not know what it is asked says so, for each of the three', async () => {

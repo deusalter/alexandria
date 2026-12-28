@@ -896,7 +896,7 @@ try {
     await at('studio/' + (made.manuscript || made).id);
     const text = page.locator('.cm-content').first(), card = page.locator('.live-arrange-card'), writing = () => page.evaluate(() => !!document.activeElement.closest('.cm-content'));
     await text.click();
-    const request = async () => { answer = null; await page.click('#ask'); await page.waitForSelector('.dl-who button'); await ask('make the text bigger'); await card.waitFor(); };
+    const request = async () => { answer = null; await text.click(); await page.keyboard.press('Alt+a'); await page.waitForSelector('.dl-who button'); await ask('make the text bigger'); await card.waitFor(); };
     await request();
     must(await writing(), 'the caret is not in the text while the agent works');
     await page.keyboard.type('Low water.');
@@ -1056,7 +1056,8 @@ try {
     here = ['claude'];
     await at('studio/' + m.id + '/01');
     await page.waitForFunction(() => document.querySelector('.cm-content')?.innerText.includes('The lamp was out'));
-    await page.locator('.tool', { hasText: 'Ask' }).click();
+    await page.locator('.cm-content').click();
+    await page.keyboard.press('Alt+a');
     next = { text: 'Nobody says so.' };
     await ask('Who put it out?');
     await page.waitForSelector('.dl-failed');

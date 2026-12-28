@@ -147,7 +147,7 @@ export function selectionBar({ root, view, ask, note, say, enabled = () => true 
   }
 
   function place() {
-    if (!enabled() || (!view.hasFocus && !bar.contains(document.activeElement)) || !passage()) return hide();
+    if (!enabled() || root.classList.contains('only') || (!view.hasFocus && !bar.contains(document.activeElement)) || !passage()) return hide();
     const { from, to, head } = view.state.selection.main;
     const first = view.coordsAtPos(from, 1), last = view.coordsAtPos(to, -1);
     if (!first || !last) return hide();
@@ -280,7 +280,7 @@ export function selectionBar({ root, view, ask, note, say, enabled = () => true 
 
   function later() {
     hide();
-    if (!enabled()) return;
+    if (!enabled() || root.classList.contains('only')) return;
     if (!dragging && !extending && !view.state.selection.main.empty) timer = setTimeout(place, 240);
   }
 
@@ -338,6 +338,7 @@ export function selectionBar({ root, view, ask, note, say, enabled = () => true 
   return {
     key,
     hide,
+    later,
     update(u) {
       if (!enabled()) return hide();
       if (u.docChanged) {

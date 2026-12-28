@@ -95,6 +95,21 @@ await run([
     await p.keyboard.type('Which day?');
     await within(() => p.evaluate(() => AX.state.page.view.state.doc.toString().includes('Which day?')), 'the note');
   }),
+  () => check('only the page has no bar, and it is there again with the rest', async () => {
+    const { p } = await open({ ready });
+    await p.evaluate(() => { const b = document.querySelector('.desk-host .selbar'); new MutationObserver(() => { if (!b.hidden && b.closest('.only')) window.flashed = true; }).observe(b, { attributes: true }); });
+    await choose(p, 'stood');
+    await p.waitForSelector(bar);
+    await p.keyboard.press('Alt+p');
+    await p.waitForSelector('.desk-host.only');
+    equal(await p.isVisible(bar), false, 'it goes with the rest');
+    await choose(p, 'horse');
+    await p.waitForTimeout(500);
+    equal(await p.evaluate(() => !!window.flashed), false, 'chosen words bring none');
+    await p.keyboard.press('Escape');
+    await p.waitForSelector('.desk-host:not(.only)');
+    await p.waitForSelector(bar);
+  }),
   () => check('immediate typing after a double click never shows a bar', async () => {
     const { p } = await open({ ready });
     await choose(p, 'stood', true);

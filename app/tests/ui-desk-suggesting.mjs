@@ -19,7 +19,7 @@ const seen = (p) => p.evaluate(() => [...document.querySelectorAll('.ed-out, .ed
 
 const checks = [
   () => check('edits stand in the line, signed and with their reason, and nothing of yours changes', async () => {
-    const { p, one, two } = await open(); await p.waitForSelector('.ed-in'); equal(await seen(p), ['-came down very slowly', '+crept down', '-goes', '+went', '-waits', '+waited', '-goes', '+went'], 'drawn'); equal(await p.textContent('.sug .gx'), 'One verb does it.', 'the reason'); ok((await p.textContent('.sug .who')).startsWith('Claude'), 'signed'); equal(await p.textContent('.read-foot >> text=/^Edits/'), 'Edits 4', 'counted'); await p.waitForTimeout(1000); equal([one(), two()], [TEXT, SECOND], 'the chapters');
+    const { p, one, two } = await open(); await p.waitForSelector('.ed-in'); equal(await seen(p), ['-came down very slowly', '+crept down', '-goes', '+went', '-waits', '+waited', '-goes', '+went'], 'drawn'); equal(await p.textContent('.sug .gx'), 'One verb does it.', 'the reason'); ok((await p.textContent('.sug .who')).startsWith('Claude'), 'signed'); equal(await p.textContent('.read-foot >> text=/^\\d+ edits?$/'), '4 edits', 'counted'); await p.waitForTimeout(1000); equal([one(), two()], [TEXT, SECOND], 'the chapters');
   }),
   () => check('taken by keyboard, on to the next, and one undo gives back the words and the suggestion', async () => {
     const { p, one, states } = await open(); await p.waitForSelector('.ed-in'); await put(p, 'The lorries'); await p.keyboard.press('Alt+n'); await p.waitForSelector('.sug.here'); ok((await p.textContent('.sug.here')).includes('One verb does it.'), 'the reason'); await p.keyboard.press('Alt+t');
