@@ -170,44 +170,40 @@ try {
     await p.waitForFunction(() => document.querySelector('.read-foot .read-name')?.textContent?.includes('Harbour Dawn'));
     await p.evaluate(() => AX.state.page.view.focus());
 
-    // Measure immediate update on Alt+PageDown via MutationObserver on .read-place.
-    await p.evaluate(() => {
+    // Measure in-page latency from keydown to .read-place update (synchronous via immediate tellNow(), not the 250 ms debounce).
+    const watchJump = (want) => p.evaluate((needle) => {
       const place = document.querySelector('.read-place');
       window.__jumpResult = null;
-      window.__jumpT0 = performance.now();
+      window.__jumpKeyT0 = null;
+      const onKey = (e) => {
+        if (e.altKey && (e.key === 'PageDown' || e.key === 'PageUp')) {
+          window.__jumpKeyT0 = performance.now();
+          window.removeEventListener('keydown', onKey, true);
+        }
+      };
+      window.addEventListener('keydown', onKey, true);
       window.__jumpMo?.disconnect();
       window.__jumpMo = new MutationObserver(() => {
         const text = place.textContent || '';
-        if (text.includes('Salt Quay')) {
-          window.__jumpResult = { ms: performance.now() - window.__jumpT0, text, hash: location.hash };
+        if (text.includes(needle)) {
+          window.__jumpResult = { ms: window.__jumpKeyT0 == null ? -1 : performance.now() - window.__jumpKeyT0, text, hash: location.hash };
           window.__jumpMo.disconnect();
         }
       });
       window.__jumpMo.observe(place, { childList: true, subtree: true, characterData: true });
-    });
+    }, want);
+
+    await watchJump('Salt Quay');
     await p.keyboard.press('Alt+PageDown');
-    const afterDown = await p.evaluate(() => ({ res: window.__jumpResult, place: document.querySelector('.read-place')?.textContent, hash: location.hash, active: document.activeElement?.className }));
-    ok(afterDown.res && afterDown.res.ms >= 0 && afterDown.res.ms < 120, `Alt+PageDown updated foot chapter name immediately (${JSON.stringify(afterDown)})`);
+    const afterDown = await p.evaluate(() => ({ res: window.__jumpResult, place: document.querySelector('.read-place')?.textContent, hash: location.hash }));
+    ok(afterDown.res && afterDown.res.ms >= 0 && afterDown.res.ms < 100, `Alt+PageDown updated foot chapter name immediately (${JSON.stringify(afterDown)})`);
     ok(afterDown.hash.endsWith('/02'), `location.hash updated to /02 immediately (got ${afterDown.hash})`);
 
     // Alt+PageUp back to chapter 1 also updates immediately.
-    await p.evaluate(() => {
-      const place = document.querySelector('.read-place');
-      window.__jumpResult = null;
-      window.__jumpT0 = performance.now();
-      window.__jumpMo?.disconnect();
-      window.__jumpMo = new MutationObserver(() => {
-        const text = place.textContent || '';
-        if (text.includes('Harbour Dawn')) {
-          window.__jumpResult = { ms: performance.now() - window.__jumpT0, text, hash: location.hash };
-          window.__jumpMo.disconnect();
-        }
-      });
-      window.__jumpMo.observe(place, { childList: true, subtree: true, characterData: true });
-    });
+    await watchJump('Harbour Dawn');
     await p.keyboard.press('Alt+PageUp');
     const afterUp = await p.evaluate(() => ({ res: window.__jumpResult, place: document.querySelector('.read-place')?.textContent, hash: location.hash }));
-    ok(afterUp.res && afterUp.res.ms >= 0 && afterUp.res.ms < 120, `Alt+PageUp updated foot chapter name immediately (${JSON.stringify(afterUp)})`);
+    ok(afterUp.res && afterUp.res.ms >= 0 && afterUp.res.ms < 100, `Alt+PageUp updated foot chapter name immediately (${JSON.stringify(afterUp)})`);
 
     // Ordinary typing still keeps its 250 ms debounce before updating the foot word count.
     const beforeWords = await p.locator('.read-foot .read-n').textContent();
