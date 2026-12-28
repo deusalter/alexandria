@@ -193,6 +193,13 @@ await studioSuite(({ t, check, open, here, put, settle }) => [
     ok((await p.evaluate(() => location.hash)) !== '#export/' + t.MS, 'Export opens as overlay without leaving the writing address');
     await p.keyboard.press('Tab');
     ok(await p.evaluate(() => !!document.activeElement?.closest('.desk-export')), 'Tab stays inside Export dialog');
+    equal(await p.locator('.press-kinds button').allTextContents(), ['Book PDF', 'E-book EPUB', 'Word', 'Markdown'], 'file formats are visible before Save');
+    const chapters = p.locator('.press-ask:has-text("Chapters") .menu-word > button');
+    await chapters.click();
+    await p.waitForSelector('.press-ask [role=menuitemradio]');
+    await p.keyboard.press('ArrowDown');
+    await p.keyboard.press('Escape');
+    equal(await chapters.evaluate(b => [b.getAttribute('aria-expanded'), b === document.activeElement, b.textContent]), ['false', true, 'Chapters: All'], 'Escape closes just the list and returns to All');
     await p.keyboard.type('XYZ');
     equal(await p.evaluate(() => AX.state.page.view.state.doc.toString()), docBefore, 'typing while Export is open does not modify the hidden draft');
     await p.keyboard.press('Escape');
