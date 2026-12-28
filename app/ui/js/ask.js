@@ -488,8 +488,12 @@ async function errand(o, yes) {
 // the same read-only route as any other question.
 export function answerHere() {
   const here = passage();
-  return ({ words, agent, reads, about }, resume) => {
+  return ({ words, agent, reads, about, quote }, resume) => {
     closeAsk();
+    if (about.path) {
+      here.ref = 'note:' + about.path;
+      here.quote = quote || '';
+    }
     const o = begin(here);
     o.toWork = draft => resume({ ...draft, reads, about });
     o.view.words = words;
@@ -556,7 +560,7 @@ function send(o, words) {
   store.set('lastAgent', agent);
   o.view.draw({ agent, notice: '' });
   // In the Graph a request is about the drawing, unless you chose something in it to ask about.
-  if (!o.turns.length && shouldArrange(say, o.about.place === 'graph' && (o.about.ref || o.about.refs) ? 'reader' : o.about.place)) {
+  if (!o.toWork && !o.turns.length && shouldArrange(say, o.about.place === 'graph' && (o.about.ref || o.about.refs) ? 'reader' : o.about.place)) {
     closeSent(o);
     startArrange({ agent, request: say, place: o.about.place, blockId: o.about.blockId, lost: () => unsaid(words.trim()) });
   } else ask(o, { agent, prompt: say });
@@ -615,7 +619,7 @@ export const comingAbout = textId => [...coming].map(o => o.about).filter(a => a
 let letGoBy = 0; // until then an answer you have just stopped may still be ending on the server
 const letGo = new Map(); // conversation → the answer you stopped in it last, its words, and until when that may be so
 const anchorOf = about => (about.P ? { textId: about.textId, block: about.blockId, quote: about.quote }
-  : about.refs ? { refs: about.refs } : about.ref ? { ref: about.ref } : null);
+  : about.refs ? { refs: about.refs } : about.ref ? { ref: about.ref, ...(about.quote && { quote: about.quote }) } : null);
 /** What was private when you asked about it, by the name you know it by. */
 const shutName = ref => (ref.startsWith('note:') ? ref.slice(5).split('/').at(-1).replace(/\.md$/i, '') : A.get(ref) ? A.label(ref) : 'This');
 /** Asks: a question of yours, the same one of a second agent (blind: it does not see the first answer), or once more. */

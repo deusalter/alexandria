@@ -1,10 +1,11 @@
+import { createSampleEpub } from './ui-harness.mjs';
 import { equal, ok } from './helpers/bare.mjs';
 import { INES, MS, TWO, stage } from './helpers/team.mjs';
 
 const { open, run, check } = await stage('alex-answer-work-');
 const answer = ({ prompt }) => prompt.includes('@@') ? ['say', 'I did it.', 'end'] : ['Count the baskets twice.'];
 const studio = () => open({ answer, ready: p => p.waitForFunction(() => window.AX?.state.page?.view) });
-const primary = p => p.textContent('.thr-form .primary');
+const primary = p => p.textContent('.thr-form .thr-primary');
 const field = async p => {
   await p.click('#ask');
   await p.waitForSelector('.thr-with button');
@@ -60,12 +61,42 @@ await run([
     await field(p);
     equal(await primary(p), 'Work', 'last choice on a note');
   }),
+  () => check('Reader brings a reply to the project as a draft and rechecks the book before sending', async () => {
+    const a = await studio(), { p } = a;
+    const book = await p.evaluate(async bytes => {
+      const { api } = await import('/ui/js/archive.js');
+      await api('POST', '/api/import', new Uint8Array(bytes), { raw: true, headers: { 'Content-Type': 'application/epub+zip', 'x-filename': 'one.epub' } });
+      return location.href.split('#')[0];
+    }, [...createSampleEpub()]);
+    await p.goto(book + '#library');
+    await p.reload();
+    await p.waitForFunction(() => window.ALEXANDRIA?.texts.length);
+    const [work, text] = await p.evaluate(() => [ALEXANDRIA.works[0].id, ALEXANDRIA.texts[0].id]);
+    await p.goto(book + '#reader/' + text);
+    await p.waitForSelector('.book [data-block]');
+    await p.click('#ask');
+    equal(await p.textContent('.dl-send'), 'Answer', 'only Answer');
+    await p.fill('.dl-line', 'How does this begin?');
+    await p.press('.dl-line', 'Enter');
+    await p.click('.dl-work');
+    await p.waitForSelector('.thr-with button');
+    const words = await p.inputValue('.thr-ask');
+    ok(words.includes('How does this begin?') && words.includes('Count the baskets twice.') && words.includes('“'), 'question, answer and passage');
+    ok(p.url().includes('#studio/' + MS), 'back in the project');
+    await p.evaluate(async ref => {
+      const { api } = await import('/ui/js/archive.js');
+      await api('POST', '/api/privacy/exclusions', { ref, label: 'The Northern Soundings' });
+    }, work);
+    await p.press('.thr-ask', 'Enter');
+    await p.waitForSelector('.thr-notice:has-text("private")');
+    equal(a.said.seen.length, 1, 'nothing goes out again');
+  }),
   () => check('a closed chapter cannot offer Work', async () => {
     const { p } = await studio();
     await p.evaluate(async ref => {
-      await fetch('/api/privacy/exclusions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ref }) });
+      const { api } = await import('/ui/js/archive.js');
+      await api('POST', '/api/privacy/exclusions', { ref, label: 'The Salt Assize' });
     }, MS);
-    await p.route('**/asked/plan', route => route.fulfill({ status: 403, json: { error: 'Private.' } }));
     await p.click('#ask');
     await p.waitForSelector('.thr-notice:not([hidden])');
     equal(await p.isVisible('.thr-go:text-is("Work")'), false, 'no Work');

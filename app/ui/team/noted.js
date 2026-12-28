@@ -4,6 +4,7 @@ import { altKey } from '../js/commands.js';
 import { questionWords } from '../js/project-rules.js';
 import { h } from '../js/dom.js';
 import { announce } from '../js/pieces.js';
+import { closed, struck } from '../desk/withheld.js';
 import { anchor, locate } from '../desk/passage.js';
 import { isIn } from './near.js';
 import { move } from '../reader/margin.js';
@@ -94,6 +95,7 @@ export function makeNoted(room) {
     const answer = ask && room.answer?.();
     it.form = makeAsking({ place: 'notes', draft: first?.draft, answer: answer && (request => {
       close();
+      if (pick && request.about.part) request.quote = closed(struck(text).slice(pick.from, pick.to));
       answer(request, next => begin(null, { ...next, draft: next, by: next.agent, about: request.about }));
     }), api: room.api, id: novel.id, about: what, near: '', after, words: first?.words, mends: first?.mends, reads: first?.reads, by: first?.by, title: after ? called(after, title) : base(room.path()), agents: room.agentsHere, agentName: room.agentName, store: room.store, slot: room.slot, coming: room.coming, wide: width, failed: room.say, grown() { if (asking === it) draw(); }, open(id) { close(); shut.delete(id); mine.add(id); openHere(id); draw(); mark(); }, close() { close(); back(); }, back,
       async send(body) { await room.save(); const { asked } = await room.api('POST', url(), body); it.form.sent(); if (after) { for (const id of goesWith(after, list)) { mine.delete(id); shut.add(id); } room.api('POST', `${url()}/${after.id}/seen`, {}).catch(() => {}); } mine.add(asked.id); const on = list.find((r) => full(r) && shown(r)); if (on && on.id !== after?.id && ['done', 'running'].includes(on.state)) left = on.id; else openHere(asked.id); list = [asked, ...list.filter((r) => r.id !== asked.id)]; if (asking === it) { close(); at = null; } announce(`${name(asked)} ${asked.agents?.length > 1 ? 'are' : 'is'} at work.`); load(); } });
