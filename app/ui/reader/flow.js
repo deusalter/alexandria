@@ -542,8 +542,42 @@ export function makeFlow(scroller, o) {
     for (const it of P.items.right) if ((!geo.fullBook && geo.narrow) || it.el.classList.contains('under')) { delete it.el.dataset.no; const m = it.last?.(); if (m) delete m.dataset.no; }   // under its line it needs no number
     for (const it of P.items.left) if ((!geo.fullBook && geo.narrow) || it.el.classList.contains('under')) it.el.querySelector('.who-no')?.remove();
     outside(P);
-    if (!geo.narrow) layoutMargins(P, { view: view(P) });
-    else if (geo.fullBook) {
+    if (!geo.narrow) {
+      for (const side of ['left', 'right']) for (const it of P.items[side]) {
+        it.el.querySelector(':scope > .edge-sign-btn')?.remove();
+        it.el.classList.remove('is-sign-open');
+        const gt = it.el.querySelector(':scope > .gloss-toggle');
+        if (gt && gt._narrowLabel) { gt.removeAttribute('aria-label'); delete gt._narrowLabel; }
+      }
+      layoutMargins(P, { view: view(P) });
+    } else if (geo.fullBook) {
+      for (const side of ['left', 'right']) for (const it of P.items[side]) {
+        if (it.el.classList.contains('under')) continue;
+        if (it.el.matches('.gloss:is([data-taken], [data-two]), .cf')) {
+          if (!it.el.querySelector(':scope > .edge-sign-btn')) {
+            const who = it.el.querySelector('.who')?.textContent?.trim();
+            const label = it.el.matches('.cf')
+              ? (it.el.getAttribute('aria-label') || 'Open returning note')
+              : (who ? `Open ${who}` : 'Open agent note');
+            const btn = h('button', {
+              type: 'button',
+              class: 'edge-sign-btn',
+              'aria-label': label,
+              'aria-expanded': 'false',
+              title: label,
+              onclick: (e) => { e.stopPropagation(); o.openMarginCard?.(P, it, btn); },
+            });
+            it.el.prepend(btn);
+          }
+        } else if (it.el.matches('.gloss:not(.ex-sign)')) {
+          const gt = it.el.querySelector(':scope > .gloss-toggle');
+          if (gt && !gt.hasAttribute('aria-label')) {
+            const label = gt.title || (it.el.querySelector('.who')?.textContent?.trim() ? `Open ${it.el.querySelector('.who').textContent.trim()}` : 'Open answer');
+            gt.setAttribute('aria-label', label);
+            gt._narrowLabel = true;
+          }
+        }
+      }
       layoutMargins(P, { view: view(P), tethers: false, skipBook: true });
       // On narrow full-book pages, keep closed saved notes out of the text overlay until their mark is clicked (preserving _shown/_top for themes).
       for (const it of P.items.right) {
@@ -553,7 +587,13 @@ export function makeFlow(scroller, o) {
       }
       P.tethers.replaceChildren();
     }
-    else P.tethers.replaceChildren();
+    else {
+      for (const side of ['left', 'right']) for (const it of P.items[side]) {
+        it.el.querySelector(':scope > .edge-sign-btn')?.remove();
+        it.el.classList.remove('is-sign-open');
+      }
+      P.tethers.replaceChildren();
+    }
     P.furniture.replaceChildren(); P.progress = progress(P); o.furniture?.(P); o.opens?.(P); P.end?.placed();
     // What a theme fixes to the window's edge is there for one chapter at a time: the one you read.
     for (const e of P.furniture.children) e.classList.toggle('at-edge', getComputedStyle(e).position === 'fixed');
