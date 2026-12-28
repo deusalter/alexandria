@@ -60,8 +60,8 @@ export function mount(main, r, ctx) {
       order: kind === 'marks' ? null : asked.order, // an agent puts your days in order, not your marks
     });
   };
-  column(P);
   if (isLeft()) adoptNotesCol(col);
+  column(P);
   if (kind === 'n' || kind === 'new') note(P, r.query.get('at'));
   else if (kind === 'trash') trash(P);
   else if (kind === 'templates') fetched(import('../mind/template-page.js'), m => m.templates(P, path, r.query.has('name')));
@@ -96,8 +96,8 @@ export function mount(main, r, ctx) {
   return {
     leaf: own ? leaf : null,
     destroy() {
-      releaseNotesCol(col);
       for (const f of P.stop) f();
+      releaseNotesCol(col);
       if (nowOpen() === P) setOpen(null);
     },
   };

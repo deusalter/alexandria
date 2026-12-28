@@ -4,6 +4,7 @@
 import { StateEffect, StateField } from '../vendor/codemirror/state.js';
 import { Decoration, EditorView, WidgetType } from '../vendor/codemirror/view.js';
 import { h } from '../reader/set.js';
+import { headSpace } from '../js/head-space.js';
 import { planKeeper } from './plan-keeper.js';
 import { sectionOf, sections } from './text.js';
 
@@ -415,14 +416,7 @@ export function makePlanCards(o) {
     o.onOpen?.();
 
     const margin = 20;
-    const topEdgeOf = (b) => {
-      const head = document.getElementById('head');
-      if (!head) return b.top + margin;
-      const cs = getComputedStyle(head);
-      if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) === 0) return b.top + margin;
-      const hr = head.getBoundingClientRect();
-      return Math.max(b.top, hr.height > 0 ? hr.bottom : b.top) + margin;
-    };
+    const topEdgeOf = (b) => Math.max(b.top, headSpace().top) + margin;
     const focusNow = () => {
       if (dead || !opened.has(num)) return false;
       const cur = domByN.get(num);

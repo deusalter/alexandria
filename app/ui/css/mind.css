@@ -151,7 +151,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 /* What has gone up fades under the line, as what is still to come does at the foot. It only follows where you are, so it also stands where a theme takes all motion away. */
 @property --nc-gone { syntax: '<length>'; inherits: false; initial-value: 0px; }
 @keyframes nc-gone { from { --nc-gone: 0px; } to { --nc-gone: 24px; } }
-.mind .nc-list { animation: nc-gone linear both !important; animation-timeline: scroll(self block) !important; animation-range: 0px 24px !important; }
+.mind .nc-list, #rail-here.is-notes .nc-list { animation: nc-gone linear both !important; animation-timeline: scroll(self block) !important; animation-range: 0px 24px !important; }
 .nc-list { overflow-y: auto; mask-image: linear-gradient(transparent, #000 var(--nc-gone), #000 calc(100% - var(--s-5)), transparent); padding: var(--s-3) calc(9 * var(--u)) var(--s-5) 0; margin: 0 calc(-1 * var(--s-4)) 0 calc(-1 * var(--s-3)); scrollbar-gutter: stable; } /* its bar stands in the gap beside the column, clear of the counts */
 .nc-list > :not(a, .nc-tree) { margin-left: var(--s-3); }
 .nc-list a { margin-left: 0; }
@@ -640,12 +640,12 @@ html[data-theme=legenda] .skill-list button:not([aria-selected=true]) span:last-
 .ns-head .nc-more { color: var(--ink-soft); margin-top: var(--s-2); }
 .mind .ns-title { flex: 1; min-width: 0; width: 100%; overflow-wrap: anywhere; border: 0; background: none; resize: none; overflow: hidden; color: inherit; padding: 0; font: var(--title-weight, 400) var(--t-6)/1.2 var(--f-display); font-style: var(--title-style); }
 /* Where words are written the cursor is the focus: no box is drawn round a paragraph. */
-.mind :is(.ns-title, .md-edit, .md-prop-edit, .db-write, .nc-find, .nc-name):focus-visible { outline: none !important; box-shadow: none !important; }
+.mind :is(.ns-title, .md-edit, .md-prop-edit, .db-write, .nc-find, .nc-name):focus-visible, #rail-here.is-notes :is(.nc-find, .nc-name):focus-visible { outline: none !important; box-shadow: none !important; }
 .nc-top:has(.nc-find:focus-visible) { border-color: var(--focus, var(--accent)); box-shadow: 0 1px 0 var(--focus, var(--accent)); }
-.mind .nc-name:focus-visible, .mind .md-prop-edit:focus-visible { border-color: var(--focus, var(--accent)); box-shadow: 0 1px 0 var(--focus, var(--accent)) !important; }
+.mind .nc-name:focus-visible, #rail-here.is-notes .nc-name:focus-visible, .mind .md-prop-edit:focus-visible { border-color: var(--focus, var(--accent)); box-shadow: 0 1px 0 var(--focus, var(--accent)) !important; }
 .mind .ns-title:focus-visible { box-shadow: 0 2px 0 var(--focus, var(--accent)) !important; }
 .mind .db-write:placeholder-shown:focus-visible, .mind .md-edit:placeholder-shown:focus-visible { box-shadow: inset 0 -2px 0 var(--focus, var(--accent)) !important; } /* inside: a day is drawn within its own edges */
-@media (forced-colors: active) { .mind :is(.ns-title, .nc-find, .nc-name, .md-prop-edit, .db-write:placeholder-shown, .md-edit:placeholder-shown):focus-visible { outline: 2px solid Highlight !important; outline-offset: -2px !important; } } /* the lines above are not drawn there */
+@media (forced-colors: active) { .mind :is(.ns-title, .nc-find, .nc-name, .md-prop-edit, .db-write:placeholder-shown, .md-edit:placeholder-shown):focus-visible, #rail-here.is-notes :is(.nc-find, .nc-name):focus-visible { outline: 2px solid Highlight !important; outline-offset: -2px !important; } } /* the lines above are not drawn there */
 .ns-title::placeholder { color: var(--ink-soft); opacity: 1; }
 .ns-body { max-width: calc(640 * var(--u)); font: calc(18 * var(--u))/1.6 var(--f-you); }
 .fp { padding: var(--s-6) var(--s-6) var(--s-7) 0; }
