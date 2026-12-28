@@ -25,9 +25,9 @@ await check('a first sitting shows one lit candle, aligns with the top bar, and 
   const text = await p.innerText('.cd-callouts');
   ok(text.includes('42\u00a0min today'), 'today duration');
   ok(!/pages\s+1\s+to/i.test(text), 'no chapter-local page count');
-  const headLeft = await p.locator('#head .wordmark').boundingBox();
+  const headEdge = await p.evaluate(() => parseFloat(getComputedStyle(document.querySelector('#head')).paddingLeft));
   const titleLeft = await p.locator('.cd-head h1').boundingBox();
-  ok(Math.abs(headLeft.x - titleLeft.x) <= 2, 'shares one left edge with top bar');
+  ok(Math.abs(headEdge - titleLeft.x) <= 2, 'shares one left edge with top bar');
 });
 
 readings(t.dir, 7, 120);

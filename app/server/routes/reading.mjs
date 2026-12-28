@@ -81,7 +81,6 @@ export const routes = [
     if (!raw.length) { sendJson(res, 200, { phrases: {} }); return; }
     const entry = reader(req, archiveDir);
     const phrases = await entry.run(async () => {
-      if ((await getState(archiveDir)).state['reading.keep'] === false) return {};
       const want = new Set(raw);
       const all = await sessions(archiveDir);
       const matched = all.filter(r => want.has(r.id));

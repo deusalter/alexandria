@@ -131,8 +131,8 @@ export function mount(main, _route, ctx) {
         phraseInFlight.delete(id);
         phraseCache.set(id, map[id] || null);
       }
-      if (!dead && page.isConnected && (hoverDate === slot.date || focusedKeyboardDate === slot.date)) {
-        repaintPointer();
+      if (!dead && page.isConnected && lastLayout && (hoverDate === slot.date || focusedKeyboardDate === slot.date)) {
+        paintDynamic(lastLayout);
       }
     }).catch(() => {
       for (const id of ids) phraseInFlight.delete(id);
@@ -166,7 +166,7 @@ export function mount(main, _route, ctx) {
       const res = await resolvePassage(row);
       passageCache.set(row.id, res);
     })).then(() => {
-      if (!dead && page.isConnected) redrawStage();
+      if (!dead && page.isConnected && lastLayout) paintDynamic(lastLayout);
     }).catch(() => {});
   }
 
@@ -803,7 +803,7 @@ export function mount(main, _route, ctx) {
       remaining = bookRemaining(chapters, cur);
       const notes = (A.annotations || []).filter(a => a.workId === cur.id);
       foreEdge = buildBookForeEdge(chapters, cur.rows, notes, { id: cur.id, spineColor: bookColor(cur.id) });
-      redrawStage();
+      if (lastLayout) repaintPointer(); else redrawStage();
     }).catch(() => {});
   }
 
