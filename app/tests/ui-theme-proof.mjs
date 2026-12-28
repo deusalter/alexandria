@@ -44,6 +44,36 @@ try {
     const p = await open(`#library/${id}/details`); await shelf(p); assert.equal(await p.locator('.p-words').count(), 0);
     assert.equal(await p.locator('.st-book').getAttribute('aria-label').then((x) => !!x), true); await p.context().close();
   });
+  await runner.check('Departure Mono uses device-pixel whole multiples where close, never under 13px, and primary actions use Proof cobalt', async () => {
+    for (const [dpr, expectNav] of [[1, 17.09], [1.25, 17.6]]) {
+      const c = await browser.newContext({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: dpr, reducedMotion: 'reduce' });
+      await authenticateContext(c, srv);
+      const p = await c.newPage(); p.setDefaultTimeout(20000); p.on('pageerror', (e) => errors.push(e.message));
+      await p.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#library`, { waitUntil: 'load' });
+      await p.waitForSelector('.primary');
+      const lib = await p.evaluate(() => {
+        const nav = getComputedStyle(document.querySelector('#head .place'));
+        const act = getComputedStyle(document.querySelector('.primary'));
+        return { navPx: parseFloat(nav.fontSize), navAdj: nav.fontSizeAdjust, actBg: act.backgroundColor, actPx: parseFloat(act.fontSize), actAdj: act.fontSizeAdjust };
+      });
+      assert.ok(Math.abs(lib.navPx - expectNav) < .15, `dpr=${dpr} nav size: ${JSON.stringify(lib)}`);
+      assert.equal(lib.navAdj, 'none', `dpr=${dpr} nav font-size-adjust must be none`);
+      assert.equal(lib.actBg, 'rgb(46, 64, 214)', `night primary press must be Proof cobalt: ${lib.actBg}`);
+      assert.equal(lib.actAdj, 'none');
+      if (dpr === 1) assert.equal(lib.actPx, 22, `primary press at 100% snaps to 22px (2x native): ${lib.actPx}`);
+      await p.evaluate(() => { location.hash = '#reader'; });
+      await p.waitForSelector('.book .text-head .chap');
+      const read = await p.evaluate(() => {
+        const chap = getComputedStyle(document.querySelector('.book .text-head .chap'));
+        const foot = getComputedStyle(document.querySelector('.read-foot button'));
+        const pn = document.querySelector('.pn') ? parseFloat(getComputedStyle(document.querySelector('.pn')).fontSize) : 13;
+        return { chapPx: parseFloat(chap.fontSize), chapAdj: chap.fontSizeAdjust, footPx: parseFloat(foot.fontSize), pn };
+      });
+      assert.ok(read.chapPx >= 13 && read.footPx >= 13 && read.pn >= 13, `nothing in Proof under 13px: ${JSON.stringify(read)}`);
+      assert.equal(read.chapAdj, 'none');
+      await c.close();
+    }
+  });
   await runner.check('no page threw an error', async () => assert.deepEqual(errors, []));
 } finally { await browser.close(); await srv.stop(); }
 process.exit(runner.finish() ? 1 : 0);
