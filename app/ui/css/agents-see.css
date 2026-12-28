@@ -4,6 +4,7 @@
 .set-agents .set-agent > .set-name { padding-block: calc((60 * var(--u) - 1lh) / 2); }
 .set-agents .set-what { min-height: calc(52 * var(--u)); min-width: 0; }
 .set-agents .set-agent { min-height: 0; } .set-agents .set-agent .set-what { min-height: calc(60 * var(--u)); }
+.set-agents .set-agent:has(+ .set-agent-add[hidden]), .set-agents .set-agent-add { margin-bottom: var(--s-4); }
 .set-agents .set-wide .set-what { display: block; padding-bottom: var(--s-4); }
 .set-agents .set-wide:has(.see-entry) > .set-name { padding-block: calc((var(--row-h) - 1lh) / 2); }
 
