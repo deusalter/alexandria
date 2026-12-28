@@ -430,10 +430,17 @@ try {
       assert.equal(closedLeft, 0);
       await page.locator('#rail-edge').click();
       await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true');
-      const openLeft = await page.evaluate(() => Math.round(document.getElementById('main').getBoundingClientRect().left));
-      assert.equal(openLeft, 0, `rail must overlay at ${vp.width}x${vp.height}, not push #main`);
-      await page.keyboard.press('Escape');
+      const openState = await page.evaluate(() => ({
+        left: Math.round(document.getElementById('main').getBoundingClientRect().left),
+        addVis: getComputedStyle(document.querySelector('.page.library .lib-lead .lib-from')).display !== 'none',
+      }));
+      assert.equal(openState.left, 0, `rail must overlay at ${vp.width}x${vp.height}, not push #main`);
+      assert.equal(openState.addVis, false, `Library header Add must hide while overlay is open at ${vp.width}x${vp.height}`);
+      // Focus inside overlay then fold with Ctrl+\: focus must leave #head so Enter does not activate a hidden link
+      await page.evaluate(() => document.querySelector('#places a[href="#reader"]')?.focus());
+      await page.keyboard.press('Control+\\');
       await page.waitForFunction(() => !document.documentElement.dataset.railPeek);
+      assert.equal(await page.evaluate(() => document.getElementById('head').contains(document.activeElement)), false, 'folding must move focus out of hidden #head');
     }
     await page.setViewportSize({ width: 1920, height: 1080 });
     await page.waitForFunction(() => document.documentElement.dataset.rail === 'dock');

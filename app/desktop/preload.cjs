@@ -771,13 +771,23 @@ ipcRenderer.on(MENU_ACTION_CHANNEL, (_event, payload) => {
       break;
     }
     case 'go-back': {
-      const backBtn = document.getElementById('back');
-      if (backBtn && !backBtn.disabled) backBtn.click();
-      else window.history.back();
+      if (payload.via) {
+        window.dispatchEvent(new CustomEvent('alexandria:nav', { detail: { dir: 'back', via: String(payload.via) } }));
+      } else {
+        const backBtn = document.getElementById('back');
+        if (backBtn && !backBtn.disabled) backBtn.click();
+        else window.history.back();
+      }
       break;
     }
     case 'go-forward': {
-      window.history.forward();
+      if (payload.via) {
+        window.dispatchEvent(new CustomEvent('alexandria:nav', { detail: { dir: 'forward', via: String(payload.via) } }));
+      } else {
+        const fwdBtn = document.getElementById('forward');
+        if (fwdBtn && !fwdBtn.disabled) fwdBtn.click();
+        else window.history.forward();
+      }
       break;
     }
     case 'open-goto': {

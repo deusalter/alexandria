@@ -538,66 +538,66 @@ html[data-nav="left"] .page.settings > .set-nav {
 }
 
 /* ---------- Nothing twice: hide page controls that already stand in the open left column ----------
-   Scoped to :not([data-rail-folded="true"]) so folding the column brings every page control back. */
+   Scoped to open/peeking states so folding the column out of sight brings every page control back. */
 
 /* Library: only "Find a book" (and active import status) stays above the shelf */
-html[data-nav="left"]:not([data-rail-folded="true"]) .page.library:has(> .shelf) .lib-lead > h1,
-html[data-nav="left"]:not([data-rail-folded="true"]) .page.library:has(> .shelf) .lib-lead > a[href="#your-reading"],
-html[data-nav="left"]:not([data-rail-folded="true"]) .page.library:has(> .shelf) .lib-lead .lib-from {
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.library:has(> .shelf) .lib-lead > h1,
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.library:has(> .shelf) .lib-lead > a[href="#your-reading"],
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.library:has(> .shelf) .lib-lead .lib-from {
   display: none;
 }
-html[data-nav="left"]:not([data-rail-folded="true"]) .page.library:has(> .shelf) .lib-lead > .lib-find {
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.library:has(> .shelf) .lib-lead > .lib-find {
   margin-left: 0;
   width: min(calc(280 * var(--u)), 42%);
 }
-html[data-nav="left"]:not([data-rail-folded="true"]) .page.library:has(> .shelf) .lib-lead > .lib-find + .lib-do {
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.library:has(> .shelf) .lib-lead > .lib-find + .lib-do {
   margin-left: auto;
 }
 
 /* Studio, writing: the foot loses Contents and Ask; Notes, Listen, title/words, Find, Insert, Type stay */
-html[data-nav="left"]:not([data-rail-folded="true"]) .desk-host > .read-foot > .acts:first-child button:is([title^="Contents"], [title^="Ask"]) {
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .desk-host > .read-foot > .acts:first-child button:is([title^="Contents"], [title^="Ask"]) {
   display: none;
 }
 
 /* Studio's first page: hide tools and project switcher; keep title, words and Continue on ONE line */
-html[data-nav="left"]:not([data-rail-folded="true"]) .page.studio-home .sh-works,
-html[data-nav="left"]:not([data-rail-folded="true"]) .page.studio-home .sh-head-left > .sh-works-btn,
-html[data-nav="left"]:not([data-rail-folded="true"]) .page.studio-home .sh-tools {
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.studio-home .sh-works,
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.studio-home .sh-head-left > .sh-works-btn,
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.studio-home .sh-tools {
   display: none;
 }
-html[data-nav="left"]:not([data-rail-folded="true"]) .page.studio-home .sh-head {
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.studio-home .sh-head {
   flex-wrap: nowrap;
   align-items: center;
   gap: var(--s-4);
 }
-html[data-nav="left"]:not([data-rail-folded="true"]) .page.studio-home .sh-head-left {
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.studio-home .sh-head-left {
   flex-wrap: nowrap;
   align-items: baseline;
   gap: var(--s-4);
   min-width: 0;
   flex: 1 1 auto;
 }
-html[data-nav="left"]:not([data-rail-folded="true"]) .page.studio-home .sh-work-title {
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.studio-home .sh-work-title {
   flex: 0 1 auto;
   min-width: 0;
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-html[data-nav="left"]:not([data-rail-folded="true"]) .page.studio-home .sh-stats {
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.studio-home .sh-stats {
   flex: none;
   white-space: nowrap;
 }
-html[data-nav="left"]:not([data-rail-folded="true"]) .page.studio-home .sh-head-right {
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.studio-home .sh-head-right {
   flex-wrap: nowrap;
   flex: none;
 }
-html[data-nav="left"]:not([data-rail-folded="true"]) .page.studio-home .sh-continue-btn {
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.studio-home .sh-continue-btn {
   white-space: nowrap;
 }
 
 /* Graph: the foot keeps only Find */
-html[data-nav="left"]:not([data-rail-folded="true"]) .page.graph:not(.bare) .gfoot > :is(.gfoot-which, a[href="#graph/pictures"], a[href="#graph/days"], a[href="#graph"]) {
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.graph:not(.bare) .gfoot > :is(.gfoot-which, a[href="#graph/pictures"], a[href="#graph/days"], a[href="#graph"]) {
   display: none;
 }
 

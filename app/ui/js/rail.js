@@ -185,11 +185,13 @@ export function toggleFold(force) {
   if (!isLeft()) return;
   clearTimeout(leaveTimer);
   leaveTimer = 0;
+  const head = document.getElementById('head');
   const auto = isAutoFolded();
   if (auto) {
     const wantOpen = typeof force === 'boolean' ? !force : !peeking;
     setPeek(wantOpen);
     if (wantOpen) document.getElementById('places')?.querySelector('a')?.focus({ preventScroll: true });
+    else if (head?.contains(document.activeElement)) document.getElementById('main')?.focus({ preventScroll: true });
     announce(wantOpen ? 'Navigation shown' : 'Navigation hidden');
     return;
   }
@@ -198,6 +200,9 @@ export function toggleFold(force) {
   peeking = false;
   store.set(KEY_FOLDED, userFolded);
   syncRailState();
+  if (userFolded && head?.contains(document.activeElement)) {
+    document.getElementById('main')?.focus({ preventScroll: true });
+  }
   announce(userFolded ? 'Navigation hidden' : 'Navigation shown');
   requestAnimationFrame(() => dispatchEvent(new Event('resize')));
 }

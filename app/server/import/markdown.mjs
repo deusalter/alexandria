@@ -773,7 +773,7 @@ function parseMarkdownInline(rawText, footnoteDefs = null) {
           if (code.length >= 2 && code.startsWith(' ') && code.endsWith(' ') && code.trim().length > 0) {
             code = code.slice(1, -1);
           }
-          segments.push({ text: code, ...flags });
+          segments.push({ text: code, ...flags, code: true });
           i = close + ticks;
           continue;
         }
@@ -908,7 +908,7 @@ function parseMarkdownInline(rawText, footnoteDefs = null) {
     }
   }
 
-  scan(0, input.length, { em: false, strong: false, sc: false, strike: false }, 0);
+  scan(0, input.length, { em: false, strong: false, sc: false, strike: false, code: false }, 0);
 
   // Collapse whitespace cleanly while preserving exact UTF-16 ranges & ref offsets
   let out = '';
@@ -916,11 +916,13 @@ function parseMarkdownInline(rawText, footnoteDefs = null) {
   const strongRanges = [];
   const scRanges = [];
   const strikeRanges = [];
+  const codeRanges = [];
   const refPoints = [];
   let curEm = -1;
   let curStrong = -1;
   let curSc = -1;
   let curStrike = -1;
+  let curCode = -1;
   let seenNonSpace = false;
   let pendingSpace = false;
   let pendingFlags = null;
@@ -932,6 +934,7 @@ function parseMarkdownInline(rawText, footnoteDefs = null) {
     if (f.strong) { if (curStrong < 0) curStrong = pos; } else if (curStrong >= 0) { strongRanges.push([curStrong, pos]); curStrong = -1; }
     if (f.sc) { if (curSc < 0) curSc = pos; } else if (curSc >= 0) { scRanges.push([curSc, pos]); curSc = -1; }
     if (f.strike) { if (curStrike < 0) curStrike = pos; } else if (curStrike >= 0) { strikeRanges.push([curStrike, pos]); curStrike = -1; }
+    if (f.code) { if (curCode < 0) curCode = pos; } else if (curCode >= 0) { codeRanges.push([curCode, pos]); curCode = -1; }
   };
 
   for (const seg of segments) {
@@ -946,8 +949,8 @@ function parseMarkdownInline(rawText, footnoteDefs = null) {
         if (seenNonSpace) {
           pendingSpace = true;
           pendingFlags = pendingFlags
-            ? { em: pendingFlags.em && seg.em, strong: pendingFlags.strong && seg.strong, sc: pendingFlags.sc && seg.sc, strike: pendingFlags.strike && seg.strike }
-            : { em: seg.em, strong: seg.strong, sc: seg.sc, strike: seg.strike };
+            ? { em: pendingFlags.em && seg.em, strong: pendingFlags.strong && seg.strong, sc: pendingFlags.sc && seg.sc, strike: pendingFlags.strike && seg.strike, code: pendingFlags.code && seg.code }
+            : { em: seg.em, strong: seg.strong, sc: seg.sc, strike: seg.strike, code: seg.code };
         }
       } else {
         if (pendingSpace) {
@@ -956,6 +959,7 @@ function parseMarkdownInline(rawText, footnoteDefs = null) {
             strong: pendingFlags.strong && seg.strong,
             sc: pendingFlags.sc && seg.sc,
             strike: pendingFlags.strike && seg.strike,
+            code: pendingFlags.code && seg.code,
           });
           pendingSpace = false;
           pendingFlags = null;
@@ -971,6 +975,7 @@ function parseMarkdownInline(rawText, footnoteDefs = null) {
   if (curStrong >= 0) strongRanges.push([curStrong, end]);
   if (curSc >= 0) scRanges.push([curSc, end]);
   if (curStrike >= 0) strikeRanges.push([curStrike, end]);
+  if (curCode >= 0) codeRanges.push([curCode, end]);
 
   return {
     text: out,
@@ -978,6 +983,7 @@ function parseMarkdownInline(rawText, footnoteDefs = null) {
     strong: normalizeRanges(strongRanges, end),
     sc: normalizeRanges(scRanges, end),
     strike: normalizeRanges(strikeRanges, end),
+    ...(codeRanges.length ? { _code: normalizeRanges(codeRanges, end) } : {}),
     refPoints,
   };
 }
@@ -1085,6 +1091,7 @@ function extractFootnoteDefinitions(bodyText) {
         strong: parsedParas.map((p) => p.strong),
         sc: parsedParas.map((p) => p.sc),
         strike: parsedParas.map((p) => p.strike),
+        ...(parsedParas.some((p) => p._code?.length) ? { _code: parsedParas.map((p) => p._code || []) } : {}),
       });
     }
   }
@@ -1376,6 +1383,7 @@ async function parseMarkdownBlocks(bodyText, footnoteDefs, resolveLocalImage) {
           strong: rich.strong,
           sc: rich.sc,
           strike: rich.strike,
+          ...(rich._code?.length ? { _code: rich._code } : {}),
           resolvedRefSpecs: makeResolvedRefs(rich.refPoints),
         });
       }
@@ -1451,6 +1459,7 @@ async function parseMarkdownBlocks(bodyText, footnoteDefs, resolveLocalImage) {
             strong: rich.strong,
             sc: rich.sc,
             strike: rich.strike,
+            ...(rich._code?.length ? { _code: rich._code } : {}),
             resolvedRefSpecs: makeResolvedRefs(rich.refPoints),
           });
         }
@@ -1544,6 +1553,7 @@ async function parseMarkdownBlocks(bodyText, footnoteDefs, resolveLocalImage) {
           strong: rich.strong,
           sc: rich.sc,
           strike: rich.strike,
+          ...(rich._code?.length ? { _code: rich._code } : {}),
           resolvedRefSpecs: makeResolvedRefs(rich.refPoints),
         });
       }
@@ -1596,6 +1606,7 @@ async function parseMarkdownBlocks(bodyText, footnoteDefs, resolveLocalImage) {
         strong: rich.strong,
         sc: rich.sc,
         strike: rich.strike,
+        ...(rich._code?.length ? { _code: rich._code } : {}),
         resolvedRefSpecs: makeResolvedRefs(rich.refPoints),
       });
     } else {
@@ -1606,6 +1617,7 @@ async function parseMarkdownBlocks(bodyText, footnoteDefs, resolveLocalImage) {
         strong: rich.strong,
         sc: rich.sc,
         strike: rich.strike,
+        ...(rich._code?.length ? { _code: rich._code } : {}),
         resolvedRefSpecs: makeResolvedRefs(rich.refPoints),
       });
     }
