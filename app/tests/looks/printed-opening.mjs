@@ -1,4 +1,4 @@
-﻿// export/ms-shore empty do=tests/looks/printed-opening.mjs
+// export/ms-shore empty do=tests/looks/printed-opening.mjs
 import fs from 'node:fs';
 import path from 'node:path';
 import { exportManuscriptEpub } from '../../server/export/epub.mjs';
@@ -52,4 +52,3 @@ export default async function ({page,dir,shot}) {
   const lines = await start.evaluate(col => [col.querySelector('.chap')?.textContent, col.querySelector('.text-title')?.textContent, col.querySelector('.blk')?._text]);
   if (lines[0] !== 'Chapter 1' || lines[1] !== 'Water' || !lines[2]?.startsWith('Here is the shore.')) throw Error('Incorrect chapter opening ' + JSON.stringify(lines));
 }
-
