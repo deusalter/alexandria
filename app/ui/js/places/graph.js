@@ -483,6 +483,10 @@ const drawings = () => {
       store.set('graph.' + state.theme, g.id);
       hand.graphChosen();
       if (worn()) wear(null);
+      if (state.route) {
+        state.route.restored = false;
+        state.route.state = null;
+      }
       redraw({ keepScroll: false });
     },
   }));
@@ -556,6 +560,7 @@ export function mount(main, route, app) {
   if (!pictures) picturesHere().catch(() => {}); // asked again when they are opened
   if (!dayByDay) daysHere().catch(() => {});
   const rs = route.restored && route.state && typeof route.state === 'object' ? route.state : null;
+  if (rs) route.restored = false;
   const gid = (rs?.gid && GRAPHS[rs.gid]) ? rs.gid : shownNow(), made = due(gid) ? dressed() : null;
   const which = h(
     'button',
@@ -575,6 +580,16 @@ export function mount(main, route, app) {
   card = graphCard(stage, tell, {
     index: () => (G.gid && G.frames[G.gid] && G.frames[G.gid].index) || [],
     onCloseFocus: () => which.focus({ preventScroll: true }),
+    onOpen: id => {
+      pendingOpenSnap = {
+        gid: G.gid,
+        view: G.api()?.view?.() ?? null,
+        away: !!G.api()?.away?.(),
+        selected: null,
+        flashId: id,
+        day: days ? days.now() : null,
+      };
+    },
   });
   find = bare ? null : graphFind(line, tell);
   let tall = 0; // the line is higher in a large window, and in some themes

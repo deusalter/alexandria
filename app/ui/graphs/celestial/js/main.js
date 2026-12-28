@@ -854,7 +854,7 @@ function resolveTarget(x, y) {
   const own = mine.hit(x, y), i = pick(x, y);
   const starDist = i >= 0 ? Math.hypot(sx[i] - x, sy[i] - y) : Infinity;
   if (own && (i < 0 || own.dist <= starDist)) return { own: true, hit: own };
-  if (i >= 0) return { node: i, size: 2 * starR(i, zoomF) };
+  if (i >= 0) return { node: i, size: Math.max(3.6 * starR(i, zoomF), zl >= 2.2 ? 6 : 0) };
   const c = clusterAt(x, y);
   if (c >= 0) return { cluster: c, book: singleBookOf(c), size: clusterDiameterPx(c) };
   return {};

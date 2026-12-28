@@ -641,7 +641,7 @@ export function hosted(g) {
     pressed(i, x, y, opts = {}) {
       cancelFlash(true);
       if (i >= 0) {
-        if (opts.size != null && opts.size < 6) {
+        if (opts.size != null && opts.size < 6 && !g.atMaxZoom?.()) {
           zoomNear(1.85, x, y);
           return;
         }

@@ -1638,21 +1638,29 @@ canvas.addEventListener('dblclick', (e) => {
   else if (tgt.book >= 0) app.doublePressed(tgt.book, e.clientX, e.clientY, { size: tgt.size });
   else app.doublePressed(-1, e.clientX, e.clientY);
 });
+function hasTitle(c) {
+  return Boolean(state.titleHits?.some((t) => t.c === c));
+}
 function click(sx, sy) {
   if (app) {
     const tgt = resolveTarget(sx, sy);
     if (tgt.own) { mine.pressed(sx, sy); return; }
-    // On a crowded multi-book hill from afar (before books separate and get names), pressing the hill brings you nearer to its books.
+    // On a crowded or untitled hill from afar (before books separate and get names), pressing brings you nearer to its books.
     if (tgt.node !== undefined) {
       const c = comm[tgt.node];
-      if (state.view && state.view.P >= 4 && !focusActive() && booksOf[c]?.length > 1) {
+      if (state.view && state.view.P >= 4 && !focusActive() && (booksOf[c]?.length > 1 || !hasTitle(c))) {
         app.went(); flyCluster(c); return;
       }
       app.pressed(tgt.node, sx, sy, { size: tgt.size }); return;
     }
     if (mine.held || selected >= 0 || linkEdge >= 0 || pickLink(sx, sy) >= 0) { app.pressed(-1, sx, sy); return; }
-    if (tgt.book >= 0) { app.pressed(tgt.book, sx, sy, { size: tgt.size }); return; }
+    if (tgt.book >= 0 && (tgt.named || hasTitle(tgt.cluster) || ratio() >= 2.2)) { app.pressed(tgt.book, sx, sy, { size: tgt.size }); return; }
     if (tgt.cluster >= 0 && ratio() < 2.2) { app.went(); flyCluster(tgt.cluster); return; }
+    const lu = landUnder(sx, sy);
+    if (lu && lu.i >= 0) {
+      if (ratio() < 2.2) { app.went(); flyCluster(comm[lu.i]); return; }
+      app.pressed(lu.i, sx, sy); return;
+    }
     return;
   }
   if (mine.pressed(sx, sy)) return;
