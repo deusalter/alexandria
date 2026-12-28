@@ -223,6 +223,32 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
     equal(await p2.inputValue('.pp-edit .pp-name'), 'Causeway', 'chapter 2 title kept');
     equal(await p2.inputValue('.pp-edit .pp-about'), 'Keep this summary.', 'chapter 2 summary kept');
     equal(await p2.inputValue('.pp-edit .pp-goal'), '1,200', 'chapter 2 goal kept');
+    // Undoing a new chapter after typing and deleting in its fields must not overwrite chapter 2
+    await p2.locator('.desk-panel .pp-row.chapter', { hasText: 'Harbour' }).click();
+    await p2.locator('.pp-end button:text-is("New chapter")').click();
+    await p2.waitForSelector('.pp-edit:not([hidden]) .pp-about');
+    await p2.fill('.pp-edit .pp-about', 'temp');
+    await p2.fill('.pp-edit .pp-about', '');
+    await p2.fill('.pp-edit .pp-goal', '400');
+    await p2.fill('.pp-edit .pp-goal', '');
+    await p2.click('.writing-page .cm-content');
+    await p2.keyboard.press('Control+z');
+    await p2.waitForFunction(() => document.querySelectorAll('.desk-panel .pp-row.chapter').length === 2);
+    await p2.locator('.desk-panel .pp-row.chapter', { hasText: 'Causeway' }).click();
+    await p2.keyboard.press('F2'); await p2.waitForSelector('.pp-edit:not([hidden]) .pp-about');
+    equal(await p2.inputValue('.pp-edit .pp-name'), 'Causeway', 'chapter 2 title kept after undo');
+    equal(await p2.inputValue('.pp-edit .pp-about'), 'Keep this summary.', 'chapter 2 summary kept after undo');
+    equal(await p2.inputValue('.pp-edit .pp-goal'), '1,200', 'chapter 2 goal kept after undo');
+    // Removing a chapter after editing its summary must not leak its summary onto chapter 1 on close
+    await p2.locator('.pp-end button:text-is("New chapter")').click();
+    await p2.waitForSelector('.pp-edit:not([hidden]) .pp-about');
+    await p2.fill('.pp-edit .pp-about', 'doomed note');
+    await p2.locator('.pp-edit button:text-is("Remove")').click();
+    await p2.keyboard.press('Escape');
+    await p2.click('.read-foot button:text-is("Contents")'); await p2.waitForSelector('.desk-panel[aria-label="Contents"]:not([hidden])');
+    await p2.locator('.desk-panel .pp-row.chapter', { hasText: 'Harbour' }).click();
+    await p2.keyboard.press('F2'); await p2.waitForSelector('.pp-edit:not([hidden]) .pp-about');
+    equal(await p2.inputValue('.pp-edit .pp-about'), '', 'chapter 1 summary untouched after removing another chapter');
     // Clicking the book title leads back to Studio Home
     await p.click('.pp-book-home');
     await p.waitForFunction((id) => location.hash === `#studio/${id}/home`, t.MS);

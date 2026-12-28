@@ -28,10 +28,10 @@ export function makeContents(o) {
   const bookEdit = h('div', { class: 'pp-book-edit', hidden: true }, title, h('div', { class: 'pp-sums' }, h('span', null, count, ' of ', bookGoal, until), today));
   const top = h('div', { class: 'pp-top pp-toc-top' }, h('div', { class: 'pp-toc-head' }, titleLink, bookEditBtn), goalLine, bookEdit);
   const list = h('div', { class: 'pp-list', id: 'desk-list', role: 'listbox', tabindex: '0', 'aria-label': 'Parts, chapters and scenes' }), gap = h('div', { class: 'pp-gap', hidden: true });
-  const editingRow = () => (editingKey && rows.find((x) => x.key === editingKey)) || rows[on];
+  const editingRow = () => (editingKey ? rows.find((x) => x.key === editingKey) || null : null);
   const name = field('pp-name', 'Name', { 'aria-label': 'Name', onchange: () => { const r = editingRow(); if (r && !r.inner) view.dispatch(rename(st(), r.i, name.value)); } }), about = h('textarea', { class: 'pp-about', rows: '2', 'data-kept': 'yes', placeholder: 'What happens in it', onchange: () => { const r = editingRow(); if (r?.s.kind === 'chapter') { draft.tell(r.s.n, { summary: about.value.trim() }); later(); } } });
-  const long = h('span'), chapterGoal = goal('Words you want in this chapter', () => draft.more.get(editingRow()?.s.n)?.target, (n) => { const r = editingRow(); if (r?.s.kind === 'chapter') { draft.tell(r.s.n, { target: n }); later(); } });
-  const button = (word, fn, key) => h('button', { type: 'button', title: key || null, onclick: fn }, word), off = button('Remove', () => take(), 'Delete'), runOn = button('Join', () => { const r = rows[on], t = r && joinUp(st(), r.i); if (!t) return; const before = 'c' + section(st(), r.i - 1).n; editingKey = null; view.dispatch({ ...t, scrollIntoView: false }); draw(before); list.focus({ preventScroll: true }); o.say('Joined to the one before.', { word: 'Undo', fn: () => undone(r.key) }); }, 'Join to the chapter before');
+  const long = h('span'), chapterGoal = goal('Words you want in this chapter', () => draft.more.get((editingRow() || rows[on])?.s.n)?.target, (n) => { const r = editingRow(); if (r?.s.kind === 'chapter') { draft.tell(r.s.n, { target: n }); later(); } });
+  const button = (word, fn, key) => h('button', { type: 'button', title: key || null, onclick: fn }, word), off = button('Remove', () => take(), 'Delete'), runOn = button('Join', () => { const r = rows[on], t = r && joinUp(st(), r.i); if (!t) return; const before = 'c' + section(st(), r.i - 1).n; clearCardWritten(); editingKey = null; view.dispatch({ ...t, scrollIntoView: false }); draw(before); list.focus({ preventScroll: true }); o.say('Joined to the one before.', { word: 'Undo', fn: () => undone(r.key) }); }, 'Join to the chapter before');
   const card = h('div', { class: 'pp-card pp-edit', hidden: true }, name, about, h('div', { class: 'pp-acts' }, h('span', { class: 'pp-long' }, long, ' of ', chapterGoal), runOn, off));
   function setBookEdit(yes, focusTitle = false) {
     if (editingBook === yes && !focusTitle) return;
@@ -58,7 +58,8 @@ export function makeContents(o) {
   const el = h('aside', { class: 'page-panel even desk-panel pp-toc', 'aria-label': 'Contents', tabindex: '-1', hidden: true }, top, list, card); o.host.append(el); list.append(endBar, gap);
   // What you wrote in a field counts when you leave the field, and also when the window closes or the page goes while you are in it.
   const written = new Set(); el.addEventListener('input', (e) => written.add(e.target)); el.addEventListener('change', (e) => written.delete(e.target), true);
-  const commit = () => { for (const x of [...written]) x.dispatchEvent(new Event('change')); };
+  const clearCardWritten = () => { for (const x of [...written]) if (card.contains(x)) written.delete(x); };
+  const commit = () => { const all = [...written]; written.clear(); for (const x of all) x.dispatchEvent(new Event('change')); };
 
   function placeCard() {
     const r = rows[on];
@@ -200,7 +201,7 @@ export function makeContents(o) {
   // The word that was pressed goes away with its message: the list has the keys again.
   const undone = (key) => { o.undo(); wound(); if (open) { draw(key); list.focus({ preventScroll: true }); } };
   function take() {
-    const r = rows[on]; if (!r || r.inner) return; const t = remove(st(), r.i), what = shownName(r.s.title) || o.generic(r.i, st()); if (!t) return; editingKey = null; view.dispatch(t); rows.splice(on, 1); draw(rows[Math.min(on, rows.length - 1)]?.key); list.focus({ preventScroll: true });
+    const r = rows[on]; if (!r || r.inner) return; const t = remove(st(), r.i), what = shownName(r.s.title) || o.generic(r.i, st()); if (!t) return; clearCardWritten(); editingKey = null; view.dispatch(t); rows.splice(on, 1); draw(rows[Math.min(on, rows.length - 1)]?.key); list.focus({ preventScroll: true });
     o.say(r.s.kind === 'part' ? 'Removed. Its chapters stay.' : `Removed ${what}.`, { word: 'Undo', fn: () => undone(r.key) });
   }
 
