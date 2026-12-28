@@ -7,7 +7,7 @@ html[data-theme=mordant] {
   --ink-you: #3B2416; --p-you: #A93E19; --p-book: #24201C; --p-correspondent: #4D5C6B;
   --p-claude: #274764; --p-codex: #27483B; --p-antigravity: #7E2A40;
   --g-claude: #274764; --g-codex: #27483B; --g-antigravity: #7E2A40; --on-agent: #EEE5CE;
-  --hl: rgba(224, 169, 46, .38); --head-bg: transparent; --head-ink: #24201C;
+  --hl: rgba(224, 169, 46, .38); --mark-bg: rgba(224, 169, 46, .28); --head-bg: transparent; --head-ink: #24201C;
   /* Inline SVG wash rather than CSS linear-gradient: Chromium drops CSS gradients on <mark> inside ::first-line. */
   --md-hl-wash: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' preserveAspectRatio='none' viewBox='0 0 100 100'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0%25' y1='0%25' x2='0%25' y2='100%25' gradientTransform='rotate(-4 0.5 0.5)'%3E%3Cstop offset='6%25' stop-color='%23E0A92E' stop-opacity='0'/%3E%3Cstop offset='10%25' stop-color='%23E0A92E' stop-opacity='0.38'/%3E%3Cstop offset='88%25' stop-color='%23E0A92E' stop-opacity='0.38'/%3E%3Cstop offset='94%25' stop-color='%23E0A92E' stop-opacity='0'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='100' height='100' fill='url(%23g)'/%3E%3C/svg%3E");
   --md-hl-objection: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' preserveAspectRatio='none' viewBox='0 0 100 100'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0%25' y1='0%25' x2='0%25' y2='100%25' gradientTransform='rotate(-4 0.5 0.5)'%3E%3Cstop offset='6%25' stop-color='%23B8324A' stop-opacity='0'/%3E%3Cstop offset='10%25' stop-color='%23B8324A' stop-opacity='0.25'/%3E%3Cstop offset='90%25' stop-color='%23B8324A' stop-opacity='0.25'/%3E%3Cstop offset='96%25' stop-color='%23B8324A' stop-opacity='0'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='100' height='100' fill='url(%23g)'/%3E%3C/svg%3E");
@@ -26,7 +26,7 @@ html[data-theme=mordant][data-light=night] {
   --p-claude: #8fb0d0; --p-codex: #8fc0a6; --p-antigravity: #d6909f;
   /* at night each agent's bitten ground is its own ink, deep (Prussian, green-black, madder), the letters pale */
   --g-claude: #22384f; --g-codex: #1f362c; --g-antigravity: #4a2030; --on-agent: #E6DCC8;
-  --hl: rgba(201, 138, 34, .30); --head-ink: #D8C8AC;
+  --hl: rgba(201, 138, 34, .30); --mark-bg: rgba(209, 148, 48, .22); --head-ink: #D8C8AC;
   --md-hl-wash: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' preserveAspectRatio='none' viewBox='0 0 100 100'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0%25' y1='0%25' x2='0%25' y2='100%25' gradientTransform='rotate(-4 0.5 0.5)'%3E%3Cstop offset='6%25' stop-color='%23C98A22' stop-opacity='0'/%3E%3Cstop offset='10%25' stop-color='%23C98A22' stop-opacity='0.26'/%3E%3Cstop offset='88%25' stop-color='%23C98A22' stop-opacity='0.26'/%3E%3Cstop offset='94%25' stop-color='%23C98A22' stop-opacity='0'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='100' height='100' fill='url(%23g)'/%3E%3C/svg%3E");
 }
 html[data-theme=mordant] body {
