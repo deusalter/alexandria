@@ -107,7 +107,7 @@ try {
     }
   });
   await runner.check('an index change during a passage lookup leaves a matching chapter intact', async () => {
-    const passage = /\\/api\\/search\\?kind=passage/;
+    const passage = '**/api/search?kind=passage*';
     let tries = 0;
     const busy = route => {
       tries++;
