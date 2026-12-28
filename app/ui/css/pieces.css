@@ -51,3 +51,68 @@
 @media (max-width: 53.6875em) { .choice { flex-wrap: wrap; } } /* what does not fit stands on a second line */
 /* The name of what the pointer rests on, or the keys have come to (js/names.js). */
 .name-said { position: fixed; inset: auto; margin: 0; box-sizing: border-box; width: max-content; max-width: min(calc(380 * var(--u)), calc(100vw - 8px)); padding: calc(4 * var(--u)) var(--s-2); border: 1px solid color-mix(in srgb, currentColor 45%, transparent); background: var(--ground) var(--paper, none); color: var(--ground-ink); font: normal 400 var(--t-1)/var(--l-1) var(--f-label); letter-spacing: 0; text-transform: none; white-space: pre-line; overflow: hidden; pointer-events: none; }
+
+/* Calm overlays (js/overlay.js): GPU-only (transform + opacity), timed from the theme's --m-1, --m-2 and --ease.
+   In <= ~180 ms (quick surfaces ~100 ms), out faster, interactive from the first frame, no movement under reduced motion. */
+.ov {
+  --ov-in: calc(var(--m-2, 240ms) * .75);
+  --ov-out: var(--m-1, 120ms);
+  --ov-x: 0px;
+  --ov-y: 0px;
+  --ov-s: 1;
+  transform-origin: var(--ov-ox, 50%) var(--ov-oy, 50%);
+  opacity: 1;
+  transform: var(--ov-base, none);
+  transition: opacity var(--ov-in) var(--ease, cubic-bezier(.2, .7, .2, 1)), transform var(--ov-in) var(--ease, cubic-bezier(.2, .7, .2, 1)), display var(--ov-out) allow-discrete;
+}
+.ov[data-ov-pace="quick"] { --ov-in: calc(var(--m-1, 120ms) * .85); --ov-out: calc(var(--m-1, 120ms) * .65); }
+.ov[data-ov-from="down"] { --ov-x: 0px; --ov-y: -3px; --ov-s: .985; }
+.ov[data-ov-from="up"] { --ov-x: 0px; --ov-y: 3px; --ov-s: .985; }
+.ov[data-ov-from="foot"] { --ov-x: 0px; --ov-y: 6px; --ov-s: 1; }
+.ov[data-ov-from="left"] { --ov-x: -14px; --ov-y: 0px; --ov-s: 1; }
+.ov[data-ov-from="right"] { --ov-x: 14px; --ov-y: 0px; --ov-s: 1; }
+.ov[data-ov-from="bottom"] { --ov-x: 0px; --ov-y: 12px; --ov-s: 1; }
+.ov[data-ov-from="top"] { --ov-x: 0px; --ov-y: -10px; --ov-s: 1; }
+.ov[data-ov-from="word"] { --ov-s: .985; }
+.ov[data-ov-fade="true"] { --ov-x: 0px; --ov-y: 0px; --ov-s: 1; transition: opacity var(--ov-in) var(--ease, cubic-bezier(.2, .7, .2, 1)), display var(--ov-out) allow-discrete; }
+.ov[hidden] {
+  display: none;
+  opacity: 0;
+  transform: var(--ov-base, ) translate3d(var(--ov-x), var(--ov-y), 0) scale(var(--ov-s));
+  pointer-events: none;
+  transition: opacity var(--ov-out) var(--ease, cubic-bezier(.2, .7, .2, 1)), transform var(--ov-out) var(--ease, cubic-bezier(.2, .7, .2, 1)), display var(--ov-out) allow-discrete;
+}
+.ov[data-ov-fade="true"][hidden] {
+  transform: var(--ov-base, none);
+  transition: opacity var(--ov-out) var(--ease, cubic-bezier(.2, .7, .2, 1)), display var(--ov-out) allow-discrete;
+}
+.ov[data-ov-leaving] {
+  opacity: 0;
+  transform: var(--ov-base, ) translate3d(var(--ov-x), var(--ov-y), 0) scale(var(--ov-s));
+  pointer-events: none;
+  transition: opacity var(--ov-out) var(--ease, cubic-bezier(.2, .7, .2, 1)), transform var(--ov-out) var(--ease, cubic-bezier(.2, .7, .2, 1));
+}
+.ov[data-ov-fade="true"][data-ov-leaving] {
+  transform: var(--ov-base, none);
+  transition: opacity var(--ov-out) var(--ease, cubic-bezier(.2, .7, .2, 1));
+}
+@starting-style {
+  .ov:not([hidden]),
+  .ov:popover-open {
+    opacity: 0;
+    transform: var(--ov-base, ) translate3d(var(--ov-x), var(--ov-y), 0) scale(var(--ov-s));
+  }
+  .ov[data-ov-fade="true"]:not([hidden]),
+  .ov[data-ov-fade="true"]:popover-open {
+    opacity: 0;
+    transform: var(--ov-base, none);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ov, .ov[hidden], .ov[data-ov-leaving] { transition: none !important; transform: var(--ov-base, none) !important; }
+}
+
+/* The close button of a panel head (js/overlay.js): drawn by the theme, at least 24 px. */
+.ov-close { flex: none; display: inline-grid; place-items: center; min-width: max(24px, var(--control-h, 36px)); min-height: max(24px, var(--control-h, 36px)); padding: 0; font-family: var(--f-label); font-size: var(--t-4); line-height: 1; color: var(--ink-soft); transition: color var(--m-1, 120ms), background-color var(--m-1, 120ms); }
+.ov-close.compact { min-width: max(24px, calc(28 * var(--u, 1px))); min-height: max(24px, calc(28 * var(--u, 1px))); font-size: var(--t-3); }
+.ov-close:hover, .ov-close:focus-visible { color: var(--ink); background: var(--wash-1); }
