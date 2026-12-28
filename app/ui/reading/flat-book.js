@@ -72,7 +72,7 @@ export function coverageOf(bands) {
  * Builds the flat resting-book model (true page thickness, honest [f0, f1] read stripes,
  * reread overlaps, and protruding mark/note slips) strictly from recorded sessions & chapters.
  */
-export function buildBookForeEdge(chapters, rows, annotations = [], { id = '', spineColor = '#705c48', pages, placeFrac = 0 } = {}) {
+export function buildBookForeEdge(chapters, rows, annotations = [], { id = '', spineColor = '#705c48', pages, placeFrac } = {}) {
   if (!chapters?.length) return null;
   const chMap = new Map();
   let totalWords = 0;
@@ -93,7 +93,7 @@ export function buildBookForeEdge(chapters, rows, annotations = [], { id = '', s
     if (f1 > f0) sittings.push({ id: row.id, f0, f1, light: lightOfHour(row.start), kind: row.kind || 'read' });
   }
   const cov = coverageOf(sittings);
-  const highestFrac = Math.max(cov.highestFrac, clamp(Number(placeFrac) || 0, 0, 1));
+  const highestFrac = Number.isFinite(placeFrac) ? clamp(placeFrac, 0, 1) : (sittings.at(-1)?.f1 ?? 0);
   const reread = cov.reread;
 
   // Place protruding paper slips for highlights and written notes on this book
@@ -399,9 +399,9 @@ export function paintRestingBook(ctx, foreEdge, geom, { themeId, pal, bookColorS
     ctx.strokeRect(sx, sy - thick / 2, len, thick);
   }
 
-  // 6. Trailing swallowtail silk bookmark ribbon emerging from the highest read page!
+  // 6. Trailing swallowtail silk bookmark ribbon emerging from the saved place.
   const highest = foreEdge?.highestFrac ?? 0.45;
-  if (highest > 0.01 && !foreEdge?.finished) {
+  if (highest > 0 && !foreEdge?.finished) {
     const ry = clamp(pageBotY - highest * blockH, pageTopY + 3, pageBotY - 3);
     const rx = rightEdgeAt(ry);
     const rLen = clamp((yBot - ry) + 12 * u, 14 * u, 42 * u);
