@@ -33,7 +33,7 @@ export function countKey(w) {
     const part = [t.textId, t.chars, t.title, t.rev].join('|');
     for (let i = 0; i < part.length; i++) hash = Math.imul(hash ^ part.charCodeAt(i), 16777619);
   }
-  return JSON.stringify([hash, w._rev, ...settings(w.id)]);
+  return JSON.stringify([hash, ...settings(w.id)]);
 }
 
 export function charsPerPage(w) {

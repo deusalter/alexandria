@@ -248,6 +248,7 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
           const isMutation =
             (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE') &&
             parsedUrl.pathname !== '/api/reading/clock' &&
+            parsedUrl.pathname !== '/api/book-pages' &&
             parsedUrl.pathname !== '/api/connections/nearby-note' &&
             parsedUrl.pathname !== '/api/connections/while-writing' &&
             parsedUrl.pathname !== '/api/studio/notes' &&

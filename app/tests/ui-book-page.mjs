@@ -171,7 +171,8 @@ try {
     const expectedTotal = fakeCounts.reduce((a, b) => a + b, 0);
     await page.evaluate(async ([id, counts]) => {
       const { countKey } = await import('/ui/js/places/book-pages-count.js');
-      window.ALEXANDRIA_PAGE_COUNTS = [{ id, key: countKey(window.ALEXANDRIA.get(id)), layout: 'test', exact: counts, pages: counts }];
+      const { api } = await import('/ui/js/archive.js');
+      await api('PUT', '/api/book-pages', { id, key: countKey(window.ALEXANDRIA.get(id)), layout: 'test', exact: counts, pages: counts });
     }, [thick.id, fakeCounts]);
     await open(`library/${thick.id}/details`);
     await page.waitForSelector('.bs-facts');

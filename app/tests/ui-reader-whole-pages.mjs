@@ -3,7 +3,7 @@
 // type & window changes, always-visible foot count (scrolled, facing, full screen, narrow),
 // Contents / Go to page (G) / Search / Bookmarks / Marks, and optional Print pages (off by default, never mixed).
 import fs from 'node:fs';
-import { waitForCondition } from './ui-harness.mjs';
+import { waitForCondition, waitInPage } from './ui-harness.mjs';
 import path from 'node:path';
 import { openReader, equal, ok, keepsNothing } from './helpers/reader.mjs';
 import { createPageModel, makeBookPages } from '../ui/reader/book-pages.js';
@@ -336,7 +336,7 @@ await check('Moby-Dick Chapter 42 exact count after all chapters are counted: th
   // Restore scrolled default in server state so subsequent checks start in scrolled mode.
   await p.click('.read-foot button:text-is("Pages")');
   await p.waitForSelector('.book.scrolled');
-  await p.waitForFunction(async () => (await (await fetch('/api/state')).json()).state?.type?.turned === false);
+  await waitInPage(p, async () => (await (await fetch('/api/state')).json()).state?.type?.turned === false);
   await p.close();
 });
 
@@ -526,6 +526,12 @@ await check('the Library and Reader use the same settled count after a change of
   ok(t.base !== before, 'different origin');
   const q = await t.page('#library/w-eighty/details', { ready: '.bs-facts' });
   const facts = await q.locator('.bs-facts').innerText();
+  const loaded = await q.evaluate(async () => {
+    const { countKey, createBookPageModel } = await import('/ui/js/places/book-pages-count.js');
+    const w = window.ALEXANDRIA.get('w-eighty');
+    return [countKey(w), createBookPageModel(w).total, window.ALEXANDRIA_PAGE_COUNTS.filter(r => r.id === w.id).map(r => [r.key, r.pages.length])];
+  });
+  equal(loaded.slice(0, 2), [key, total], JSON.stringify(loaded));
   ok(facts.includes(total.toLocaleString('en-US') + ' pages') && !facts.includes('~'), facts);
   await q.evaluate(() => { location.hash = '#reader/t-eighty-1'; });
   await q.waitForSelector('.book .blk');
