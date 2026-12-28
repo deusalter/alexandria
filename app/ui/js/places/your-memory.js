@@ -87,6 +87,8 @@ export function mount(main, r, ctx) {
   ctx.onKey(['n', 'N'], () => newNote(P));
   ctx.onKey(['f', 'F'], () => P.find.focus());
   const turn = by => {
+    const href = P.stepNote?.(by);
+    if (href) return ctx.go(href, { replace: true });
     const all = [...col.querySelectorAll('.nc-tree .nc-note')],
       to = all[all.findIndex(a => a.classList.contains('on')) + by];
     if (to && P.path) ctx.go(to.getAttribute('href'), { replace: true });
