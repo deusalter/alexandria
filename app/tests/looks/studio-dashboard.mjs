@@ -1,3 +1,4 @@
+import { seedFolders } from '../helpers/studio-folders.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { syncNoteIndex } from '../../server/notes/index-db.mjs';
@@ -273,14 +274,7 @@ export async function prepare(dir) {
   });
 
   seed1000Notes(dir);
-  for (const folder of ['Witnesses','The harbour','Letters','Salt works','Trial records','Customs','Parish maps','Family','Weather','Voyages','Rumours','Winter market']) {
-    const base = path.join(dir,'memory','notes','White Ground',folder);
-    fs.mkdirSync(base,{recursive:true});
-    for (let i=0;i<25;i++) {
-      const name = ['The north quay','A promise at dawn','Under the bell','Old boundary stones','The disputed will','The tide book','The broken seal','Linen and ash','An unpaid debt','The last petition','The watchman','The ferry toll'][(folder.length+i)%12] + ' ' + (i+1);
-      fs.writeFileSync(path.join(base,name+'.md'),'# '+name+'\n\n'+folder+' in winter.');
-    }
-  }
+  seedFolders(dir);
   await syncNoteIndex(dir);
 }
 

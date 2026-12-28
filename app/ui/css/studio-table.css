@@ -292,7 +292,7 @@ html[data-theme=legenda] .tb-sheet-slip { border-top: 2px solid var(--p-you); }
 .tb-notebook.is-band:not([hidden]) { display:flex; overflow-x:auto; }
 .tb-folio { min-width:0; flex:1 0 195px; }
 .tb-folio h3 { margin:0 0 5px; font: 400 16px/1.3 var(--f-display); overflow-wrap:anywhere; }
-.tb-folio small { margin-left:10px; color:var(--dim); font:12px var(--f-mono); }
+.tb-folio small { margin-left:10px; color:var(--dim); font:14px var(--f-text); }
 .tb-folio > a { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; color:var(--ink); font:14px/1.5 var(--f-text); text-decoration:none; }
 .tb-folio a:hover { text-decoration:underline; }
 .page.studio-table .tb-open-sheet.form-empty { height:auto; max-width:340px; }
@@ -333,4 +333,11 @@ html[data-theme=legenda] .tb-sheet-slip { border-top: 2px solid var(--p-you); }
   .tb-folio > a { font-size:18px; }
   .tb-notebook.is-band .tb-folio h3 { font-size:18px; }
   .tb-notebook.is-band .tb-folio > a { font-size:15px; }
+}
+
+.tb-row-text small { margin-left:8px; font:12px var(--f-text); }
+@media (min-width:1650px) and (min-height:950px) {
+  .studio-table:has(.tb-notebook.is-band) .tb-ledger-row { padding-block:3px; }
+  .studio-table:has(.tb-notebook.is-band) .tb-ledger { gap:12px; }
+  .studio-table:has(.tb-notebook.is-band) .tb-row-text { -webkit-line-clamp:1; }
 }

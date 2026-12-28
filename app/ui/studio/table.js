@@ -4,6 +4,7 @@
 //   3. How it is going: flush full-width 28-day writing marks (Days link) + one plain sentence (goal only if set).
 //   4. Since you were last here & 5. Open: clickable to exact place, one-key Delete/Backspace put-away with Step back.
 //   6. Other projects: scaled piles with name & last line, plus New and Bring in.
+import { planningIndex, noteLabel } from './table-notes.js';
 import { enc } from '../js/address.js';
 import { h } from '../js/dom.js';
 import { placeIn } from './laid.js';
@@ -727,30 +728,18 @@ export function mountTable(host, route, ctx) {
   }
 
   function refreshNotes() {
-    return postRead('/api/studio/notes', { id: msId, others: [], title: '', haystack: '', paths: [], find: true }).catch(() => null).then((r) => {
+    return postRead('/api/studio/notes', { id: msId, others: [], title: '', haystack: '', paths: [], find: true, dashboard: true }).catch(() => null).then((r) => {
       if (dead || !r) return;
       bookFolders = r.belongs?.folders || [];
-      const seen = new Set();
-      const groups = new Map();
-      recentNotes = [];
-      for (const note of (r.notes || []).sort((a, b) => b.mtime_ms - a.mtime_ms)) {
-        const opening = note.opening?.trim();
-        if (!opening || /^<!--\s*[^>]*:/i.test(opening)) continue;
-        const key = JSON.stringify([note.title, opening]);
-        if (seen.has(key)) continue;
-        seen.add(key);
-        recentNotes.push(note);
-        const base = bookFolders.find(f => note.path.startsWith(f + '/')) || '';
-        const child = note.folder.slice(base.length).split('/').filter(Boolean)[0];
-        const name = child ? [base, child].filter(Boolean).join('/') : base;
-        if (!groups.has(name)) groups.set(name, []);
-        groups.get(name).push(note);
-      }
-      notebook.hidden = !groups.size;
-
-      notebook.replaceChildren(...Array.from(groups, ([name, notes]) => h('div', { class: 'tb-folio' },
-        h('h3', {}, h('a', { href: '#human-memory/f/' + enc(name) }, name.split('/').pop()), h('small', {}, String(notes.length))),
-        ...notes.slice(0, 4).map(note => h('a', { href: '#human-memory/n/' + enc(note.path), title: note.title }, note.title))
+      const { groups, recent } = planningIndex(r.notes || [], bookFolders);
+      recentNotes = recent;
+      notebook.hidden = !groups.length;
+      notebook.replaceChildren(...groups.map(({ path, notes }) => h('div', { class: 'tb-folio' },
+        h('h3', {}, h('a', { href: '#human-memory/f/' + enc(path) }, path.split('/').pop()), h('small', {}, String(notes.length))),
+        ...notes.slice(0, 4).map(note => {
+          const [title, date] = noteLabel(note.title);
+          return h('a', { href: '#human-memory/n/' + enc(note.path), title: note.title }, title, date ? h('small', {}, date) : null);
+        })
       )));
       if (bookFolders.length && notesLeafOpen) closeNotesLeaf();
       if (draft) { renderHeader(); renderLedger(); fitNotes(); }

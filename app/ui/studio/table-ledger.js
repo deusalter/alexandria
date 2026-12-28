@@ -2,6 +2,7 @@
 // and Other Projects shelf for the Studio Dashboard.
 import { enc } from '../js/address.js';
 import { h, shape } from '../js/dom.js';
+import { noteLabel } from './table-notes.js';
 import { isOldPaper } from './living.js';
 import { cleanExcerpt } from './table-plan.js';
 import { nn, UNTITLED } from './text.js';
@@ -140,7 +141,7 @@ export function collectChanges({ msId, stoppedN, asked, suggestions, recentNotes
   for (const note of living) {
     if (out.filter((x) => x.kind === 'note').length >= cap) break;
     const relFolder = String(note.folder || '').split('/').pop() || 'Notes';
-    take({ key: digestKey(`chg:note:${note.path}`), kind: 'note', who: relFolder, agent: null, text: cleanExcerpt(note.title || UNTITLED, 72), href: `#human-memory/n/${enc(note.path)}`, sort: Number(note.mtime_ms) || 0 });
+    take({ key: digestKey(`chg:note:${note.path}`), kind: 'note', who: relFolder, agent: null, text: cleanExcerpt(noteLabel(note.title)[0] || UNTITLED, 72), date: noteLabel(note.title)[1], href: `#human-memory/n/${enc(note.path)}`, sort: Number(note.mtime_ms) || 0 });
   }
 
   const running = out.filter((x) => x.running);
@@ -192,7 +193,7 @@ export function renderLedgerView(ledgerCol, root, { msId, stoppedN, draft, plans
             'a',
             { class: 'tb-ledger-row' + (item.running ? ' is-running' : ''), href: item.href, 'data-item-key': item.key, ...(item.agent ? { 'data-agent': item.agent } : {}) },
             h('span', { class: 'tb-row-who' }, item.running ? h('i', { class: 'tb-live-dot', 'aria-hidden': 'true' }) : null, item.who),
-            h('span', { class: 'tb-row-text' }, item.text)
+            h('span', { class: 'tb-row-text' }, item.text, item.date ? h('small', {}, item.date) : null)
           );
           bindDismiss(link, item.key, item.text);
           return h('li', { class: 'tb-ledger-li' }, link, h('button', { type: 'button', class: 'tb-row-put', title: 'Put away (Delete)', 'aria-label': `Put away ${item.text}`, onclick: () => onDismiss(item.key, item.text, link) }, '×'));
