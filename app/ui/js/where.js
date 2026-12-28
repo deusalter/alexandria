@@ -218,6 +218,7 @@ export const routeTitle = (route, helpers = null) => { const w = whereFor(route)
 /** An open menu comes before the panel or the address it belongs to, in every place. */
 export function escapeTarget(route, ctx = null) {
   if (ctx?.menuOpen) return 'menu';
+  if (!route) return null; // the first page is still opening
   const w = whereFor(route);
   return typeof w.escape === 'function' ? w.escape(route, ctx) : w.escape;
 }
