@@ -29,7 +29,7 @@ await check('Choose skills from the folder and name one in a question by keyboar
     assert.ok(await list.evaluate(e => e.clientHeight >= Math.floor(e.children[7].getBoundingClientRect().bottom - e.children[0].getBoundingClientRect().top)));
     await line.press('Tab');
     assert.equal(await line.inputValue(), 'Read the opening with ' + first + ' ');
-    assert.ok(await page.locator('.dl-errand').isVisible());
+    assert.ok(await page.locator('.dl-errand').isHidden());
     await line.press('Backspace');
     assert.equal(await line.inputValue(), 'Read the opening with ');
     await line.fill('and/or');
