@@ -47,7 +47,8 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
   }
   function draw() {
     const text = mode !== 'off' && (left(mode) || left('chapter'));
-    if (!text) { button.remove(); history.remove(); onDraw?.(); return; }
+    if (!text) { if (button.parentNode) { button.remove(); history.remove(); onDraw?.(); } return; }
+    if (button.textContent === text && button.parentNode === place) return;
     if (button.textContent !== text) button.textContent = text;
     if (button.parentNode !== place) place.append(button, history);
     onDraw?.();

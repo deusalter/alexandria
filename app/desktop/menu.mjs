@@ -117,7 +117,6 @@ export function buildApplicationMenuTemplate({
     submenu: [
       {
         label: 'Open Book (EPUB or PDF)…',
-        accelerator: 'CmdOrCtrl+O',
         click: call('openBookDialog'),
       },
       {
@@ -218,6 +217,11 @@ export function buildApplicationMenuTemplate({
         label: 'Go to…',
         accelerator: 'CmdOrCtrl+K',
         click: call('openGoto'),
+      },
+      {
+        label: 'Open a note…',
+        accelerator: 'CmdOrCtrl+O',
+        click: call('openNote'),
       },
       { type: 'separator' },
       { label: 'Library', accelerator: 'CmdOrCtrl+1', click: call('navigate', '#library') },

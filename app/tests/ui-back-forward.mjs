@@ -228,7 +228,7 @@ try {
     // Step 1: Select a specific book in Library, then open its Details
     await page.locator('#book-w-' + WALDEN).click();
     await pushRoute(page, `#library/w-${WALDEN}/details`);
-    await page.waitForSelector('.det-body');
+    await page.waitForSelector('.page.book-sheet .bs-title');
     await record('walden details');
 
     // Step 2: Open Reader on Walden chapter 2

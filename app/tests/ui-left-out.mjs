@@ -13,7 +13,7 @@ const srv = await startRealServer({ archiveDir: archive }), browser = await laun
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } }); await authenticateContext(page.context(), srv);
 page.setDefaultTimeout(8000); page.on('pageerror', (e) => pageErrors.push(e.message));
 const texts = async () => JSON.parse(await fs.readFile(path.join(dir, 'meta.json'), 'utf8')).textIds.length, files = async () => (await fs.readdir(path.join(dir, 'text'))).length;
-const row = page.locator('.det-row').filter({ hasText: 'Added later' }), open = async (hash) => { await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#${hash}`); };
+const row = page.locator('.bs-added').filter({ hasText: 'Added later' }), open = async (hash) => { await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#${hash}`); };
 
 try {
   await runner.check('it comes by itself, and the details name it', async () => {
@@ -40,7 +40,7 @@ try {
   });
   await runner.check('a book that lacks nothing has no such row', async () => {
     await row.getByRole('button', { name: 'Take out' }).click(); await row.waitFor({ state: 'hidden' });
-    await open(`library/${id}/details`); await page.waitForSelector('#det-title'); ok(!await row.isVisible(), 'an empty row stands there');
+    await open(`library/${id}/details`); await page.waitForSelector('.bs-title'); ok(!await row.isVisible(), 'an empty row stands there');
   });
   await runner.check('zero uncaught page errors', () => ok(!pageErrors.length, pageErrors.join(' | ')));
 } finally { await browser.close(); await srv.stop(); await fs.rm(archive, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {}); }
