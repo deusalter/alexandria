@@ -46,18 +46,18 @@ export function makeBringIn(o) {
   const handLine = o.line;
   let d = kept, line = null, busy = false, dead = false, typing = false, put = -1; /* put: where the draft was scrolled to for you, and not by you */ let caret = null; /* the chapter whose name has the keyboard */ const drawn = new WeakMap(), counted = new WeakMap();
   const file = h('input', { type: 'file', hidden: true, accept: FILES, onchange: () => { if (file.files[0]) read(file.files[0]); file.value = ''; } }), choose = () => file.click();
-  const folder = h('input', { type: 'file', webkitdirectory: '', onchange: () => { const all = chosen(folder.files); if (all.length) read({ name: all[0].path.split('/')[0], file: () => projectIn(all) }); folder.value = ''; } }), chooseProject = () => folder.click();
+  const folder = h('input', { type: 'file', webkitdirectory: '', onchange: () => { const all = chosen(folder.files); if (all.length) read({ name: all[0].path.split('/')[0], file: () => projectIn(all) }); folder.value = ''; } }), chooseFolder = () => folder.click();
   const root = h('div', { class: 'page bringin even' }), said = h('p', { class: 'bring-said', role: 'status' }); o.host.append(root);
 
   // A header holds plain letters only. A file named with others is sent under this name, and gets its own back as title.
-  const PLAIN = 'zzdraft', plain = (name) => /^[\x20-\x7e]+$/.test(name) ? name : PLAIN + (/(\.scriv)?\.[a-z]+$/i.exec(name)?.[0] || '');
+  const PLAIN = 'zzdraft', plain = (name) => /^[\x20-\x7e]+$/.test(name) ? name : PLAIN + (/(\.(?:scriv|folder))?\.[a-z]+$/i.exec(name)?.[0] || '');
   // given: a file, or { name, file() } for one that has to be made first
   async function read(given) {
     let f = given; if (busy) return; busy = true; said.textContent = ''; root.classList.add('reading'); const slow = setTimeout(() => { said.textContent = 'Reading ' + given.name; }, 1500);
     try {
       if (isProjectFile(f.name)) throw new Error('Its words are in the folder around it.'); if (typeof f.file === 'function') f = await f.file();
       const r = await fetch('/api/drafts/preview', { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'x-filename': plain(f.name), accept: 'multipart/form-data, application/json' }, body: f }), both = /^multipart/.test(r.headers.get('content-type')) ? await r.formData() : null, j = both ? JSON.parse(both.get('draft')) : await r.json(); if (!r.ok) throw new Error(j.error); if (dead) return;
-      const title = j.title.toLowerCase() === PLAIN ? f.name.replace(/(\.scriv)?\.[^.]+$/, '') : j.title;
+      const title = j.title.toLowerCase() === PLAIN ? f.name.replace(/(\.(?:scriv|folder))?\.[^.]+$/, '') : j.title;
       if (!j.chapters.some((c) => c.text.trim())) throw new Error('There are no words in it.');
       const pictures = await picturesIn(j.pictures, both?.getAll('picture') || [], j.warnings); if (dead) return forget({ pictures });
       forget(kept); d = kept = { name: given.name, pictures, title, subtitle: j.subtitle, byline: j.byline, kind: j.kind === 'essay' || j.kind === 'essays' ? 'essay' : 'novel', parts: j.parts, warnings: j.warnings, pieces: j.chapters.map((c) => ({ title: c.title, text: c.text, part: c.part, summary: c.summary })) }; back = []; at = 0; said.textContent = ''; draw();
@@ -71,7 +71,8 @@ export function makeBringIn(o) {
   const kind = () => kinds.querySelectorAll('button').forEach((b) => { const is = b.dataset.id === d.kind; b.setAttribute('aria-checked', String(is)); b.tabIndex = is ? 0 : -1; });
   kinds.addEventListener('keydown', (e) => { if (!/^Arrow/.test(e.key)) return; e.preventDefault(); d.kind = d.kind === 'novel' ? 'essay' : 'novel'; kind(); kinds.querySelector('[tabindex="0"]').focus(); });
   const fit = () => title.classList.toggle('long', title.value.length > 36);
-  const words = (p) => { if (!counted.has(p)) counted.set(p, wordsIn(p.text)); return counted.get(p); };
+  const prose = s => s.replace(/<!-- ax-word-start \d+ -->|<!-- Word(?: · [^\n]*?)? — .*? --><!-- ax-word-end \d+ [^\n]*? -->/g, '');
+  const words = (p) => { if (!counted.has(p)) counted.set(p, wordsIn(prose(p.text))); return counted.get(p); };
   // A draft that is not cut yet is one line, from edge to edge of the window. It swells where the file you hold will fall.
   const thread = h('i', { class: 'bring-thread', 'aria-hidden': 'true' }); let held = .74;
   const lay = () => thread.isConnected && handLine(thread, 'draft', { at: [-.03, -.018, -.008, 0, .008, .018, .03].map((x) => held + x), size: 5.4 });
@@ -81,12 +82,12 @@ export function makeBringIn(o) {
   /** Another theme. */
   const respin = () => { spun = new WeakMap(); for (const el of list.querySelectorAll('.bring-long')) { spun.set(el._piece, el); near.unobserve(el); near.observe(el); } };
   function draw() {
-    if (!d) { root.className = 'page bringin even empty'; root.replaceChildren(h('div', { class: 'bring-none' }, h('h1', null, 'Your draft'), thread, h('div', { class: 'bring-ways' }, h('button', { type: 'button', class: 'primary', onclick: choose }, 'Choose a file'), h('button', { type: 'button', class: 'word', onclick: chooseProject }, 'Choose a Scrivener project')), said), file); lay(); return; }
+    if (!d) { root.className = 'page bringin even empty'; root.replaceChildren(h('div', { class: 'bring-none' }, h('h1', null, 'Your draft'), thread, h('div', { class: 'bring-ways' }, h('button', { type: 'button', class: 'primary', onclick: choose }, 'Choose a file'), h('button', { type: 'button', class: 'word', onclick: chooseFolder }, 'Bring in a folder')), said), file); lay(); return; }
     root.className = 'page bringin even'; title.value = d.title; fit(); by.value = d.byline || ''; kind();
-    root.replaceChildren(h('aside', { class: 'bring-side', 'aria-label': 'Chapters' }, h('div', { class: 'bring-head' }, title, by, h('div', { class: 'bring-kind' }, kinds, h('button', { type: 'button', class: 'word', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onkeydown: (e) => { if (e.key === 'ArrowDown') { e.preventDefault(); e.currentTarget.click(); } }, onclick: (e) => o.menu(e.currentTarget, [{ label: 'A file', act: choose }, { label: 'A Scrivener project', act: chooseProject }]) }, 'Another draft'))), list, h('div', { class: 'bring-foot' }, d.warnings.length ? h('div', { class: 'bring-warn' }, d.warnings.map((w) => h('p', null, w))) : null, h('div', { class: 'bring-do' }, go, undo), said)), h('div', { class: 'bring-view' }, text, mark), file); pieces(); if (at) show(at);
+    root.replaceChildren(h('aside', { class: 'bring-side', 'aria-label': 'Chapters' }, h('div', { class: 'bring-head' }, title, by, h('div', { class: 'bring-kind' }, kinds, h('button', { type: 'button', class: 'word', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onkeydown: (e) => { if (e.key === 'ArrowDown') { e.preventDefault(); e.currentTarget.click(); } }, onclick: (e) => o.menu(e.currentTarget, [{ label: 'A file', act: choose }, { label: 'A folder', act: chooseFolder }]) }, 'Another draft'))), list, h('div', { class: 'bring-foot' }, d.warnings.length ? h('div', { class: 'bring-warn' }, d.warnings.map((w) => h('p', null, w))) : null, h('div', { class: 'bring-do' }, go, undo), said)), h('div', { class: 'bring-view' }, text, mark), file); pieces(); if (at) show(at);
   }
   function pieces(focus) {
-    const all = d.pieces, most = Math.max(1, ...all.map(words)), top = text.scrollTop; at = Math.max(0, Math.min(all.length - 1, at)); let n = 0; const parts = d.parts.length > 1 ? new Map(d.parts.map((p) => [p.n, p.title])) : new Map(); let part = null; const out = [];
+    const all = d.pieces, most = Math.max(1, ...all.map(words)), top = text.scrollTop; at = Math.max(0, Math.min(all.length - 1, at)); let n = 0; const parts = d.parts.length ? new Map(d.parts.map((p) => [p.n, p.title])) : new Map(); let part = null; const out = [];
     all.forEach((p, i) => {
       if (parts.has(p.part) && p.part !== part) { part = p.part; out.push(h('div', { class: 'bring-part', role: 'presentation' }, parts.get(p.part))); } if (!p.out) n++; const no = p.out ? '' : n;
       const name = h('input', { type: 'text', value: p.title, placeholder: 'Chapter ' + no, 'aria-label': 'Name of chapter ' + (no || i + 1), autocomplete: 'off', onfocus: () => { typing = false; if (caret !== p) choose_(i, false); caret = p; }, onblur: (e) => { if (root.contains(e.relatedTarget)) caret = null; /* and not when you go to another window, or to Search, and back */ }, onclick: () => choose_(i, false), oninput: () => { typing = true; p.title = name.value; p.mine = false; const t = drawn.get(p)?.querySelector('h2'); if (t) t.textContent = p.title || 'Chapter ' + no; } });
@@ -102,7 +103,7 @@ export function makeBringIn(o) {
   }
   function section(p, no) {
     let el = drawn.get(p); if (!el) {
-      const gaps = gapsOf(p.text), cuts = [[0, 0], ...gaps]; el = h('section', { class: 'bring-piece' }, h('h2'), p.text.trim() ? cuts.map(([, from], k) => { const s = p.text.slice(from, gaps[k]?.[0] ?? p.text.length), plate = plateOf(s), hd = /^#{1,6}\s+(.*)$/.exec(s.trim()); const x = plate || h('p', { class: hd ? 'hd' : /^\s*([*#•\-–—]\s*){1,5}$/.test(s) ? 'brk' : null }, hd ? hd[1] : s); x._gap = k ? gaps[k - 1] : null; return x; }) : h('p', { class: 'bring-void' }, 'Empty')); drawn.set(p, el); el._piece = p;
+      const gaps = gapsOf(p.text), cuts = [[0, 0], ...gaps]; el = h('section', { class: 'bring-piece' }, h('h2'), p.text.trim() ? cuts.map(([, from], k) => { const s = prose(p.text.slice(from, gaps[k]?.[0] ?? p.text.length)), plate = plateOf(s), hd = /^#{1,6}\s+(.*)$/.exec(s.trim()); const x = plate || h('p', { class: hd ? 'hd' : /^\s*([*#•\-–—]\s*){1,5}$/.test(s) ? 'brk' : null }, hd ? hd[1] : s); x._gap = k ? gaps[k - 1] : null; return x; }) : h('p', { class: 'bring-void' }, 'Empty')); drawn.set(p, el); el._piece = p;
     }
     el.querySelector('h2').textContent = p.title || (no ? 'Chapter ' + no : ''); el.classList.toggle('out', !!p.out); return el;
   }

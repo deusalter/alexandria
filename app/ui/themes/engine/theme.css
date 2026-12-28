@@ -34,6 +34,7 @@ html[data-theme=engine] {
   --focus-halo: color-mix(in srgb, var(--leaf) 88%, transparent);
 
   --hl: transparent;
+  --mark-bg: rgba(218, 174, 72, .26);
   --head-bg: #EFECE3;
   --head-ink: #1A1916;
 
@@ -74,6 +75,7 @@ html[data-theme=engine][data-light=night] {
   --ground: #0F0E0D;
   --ground-2: #191815;
   --leaf: #161513;
+  --mark-bg: rgba(222, 168, 76, .20);
   --ink: #D8D1C0;
   --ink-soft: #9E988A;
   --rule: #46433D;

@@ -32,7 +32,7 @@ export function dress(theme) {
   return link ? sheet(link) : null;
 }
 
-/** The sheets a screen waits for: all of them, but for the two the app can open on, which name theirs. A screen uses what
+/** The sheets a screen waits for: all of them, but for the opening screens, which name theirs. A screen uses what
     another one styles more often than anybody would remember to write down. One given as its module gets the themes too. */
 function wanted(name) {
   const spec = places[name];

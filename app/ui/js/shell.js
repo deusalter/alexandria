@@ -13,7 +13,7 @@ import { fullscreen, startFullscreen } from './fullscreen.js';
 import { hand } from './hand.js';
 import { clearPlaceKeys, onKey } from './keys.js';
 import { renewGuide } from './guide.js';
-import { putBack, remember } from './in-sight.js';
+import { putBack, remember, seedHeld } from './in-sight.js';
 import { menuOpen } from './menu.js';
 import { dress, fetchRest, fetchScreen, screen } from './loader.js';
 import { comes } from './mind/travel.js';
@@ -21,7 +21,7 @@ import { drawFurniture } from './page.js';
 import { announce, breathing, nothing } from './pieces.js';
 import { places } from './places/index.js';
 import { dayOf, opensHere } from './morning.js';
-import { PLACES, back, behind, go, parse, placeName, replace, savedScroll, standing, startRouter } from './router.js';
+import { PLACES, back, go, placeName, push, replace, savedScroll, standing, startRouter } from './router.js';
 import { fitScale, textZoom } from './scale.js';
 import { state } from './state.js';
 import { store } from './store.js';
@@ -29,6 +29,7 @@ import { placesFollow } from './went.js';
 import { decorate, drew, lightFor, slot, themeOrder, themes, wear } from './themes.js';
 import { drawUnsent, startUnsent } from './unsent.js';
 import { watchVersions } from './versions.js';
+import { drawWays, paintWays, wireWays } from './ways.js';
 
 // ---------- the bar ----------
 // Whatever a theme's faces do, the bar fits: it is measured as drawn and takes the first step that holds (bar.css).
@@ -38,7 +39,11 @@ function fitHead() {
   delete html.dataset.hangs; delete html.dataset.lines;
   html.style.removeProperty('--bar-h');
   const ends = el => !el || el.getBoundingClientRect().right - room(el) <= head.clientWidth - room(head) + 1;
-  const fits = () => ends(last) && ends(document.getElementById('places').lastElementChild);
+  const fits = () => {
+    const stamp = document.getElementById('stamp'), tools = document.getElementById('tools');
+    const clear = stamp.hidden || html.hasAttribute('data-hangs') || stamp.getBoundingClientRect().right <= tools.getBoundingClientRect().left + 1;
+    return clear && ends(last) && ends(document.getElementById('places').lastElementChild);
+  };
   // Where you can go and what you can do stand further from each other than any two words of either.
   const near = () => document.getElementById('stamp').hidden && !html.dataset.lines && document.getElementById('tools').getBoundingClientRect().left - document.getElementById('places').getBoundingClientRect().right < 2 * parseFloat(getComputedStyle(document.querySelector('.place.apart')).marginLeft);
   const some = () => {
@@ -61,15 +66,13 @@ const DAYS_OF = { notes: 'reader', manuscripts: 'studio' }; // an earlier day of
 const FOUND = 'graph'; // a space before it: what you read, write and note, and what is found in it
 const put = (el, given) => { for (const k in given) el.setAttribute(k, given[k]); };
 function drawHead() {
-  const surface = state.route.surface, prev = behind(), b = document.getElementById('back'), bar = document.getElementById('places');
+  const surface = state.route.surface, bar = document.getElementById('places');
   const here = (el, on) => { if (on === el.hasAttribute('aria-current')) return; el.classList.toggle('here', on); if (on) el.setAttribute('aria-current', 'page'); else el.removeAttribute('aria-current'); };
   // The places stand there for good, so the keyboard stays on the one it is on, whatever is drawn.
   if (!bar.firstElementChild) bar.append(...PLACES.map(p => h('a', { href: '#' + p.id, class: 'place' + (p.id === FOUND ? ' apart' : ''), ...keyed(p.key, p.name) }, p.name)));
   PLACES.forEach((p, i) => here(bar.children[i], p.id === (surface === 'days' && !state.route.arg ? null : (surface === 'days' && DAYS_OF[state.route.arg.split('/')[0]]) || WITHIN[surface] || surface)));
   here(document.getElementById('to-settings'), surface === 'settings');
-  b.disabled = !prev && !history.state?.besideNote;
-  const label = history.state?.besideNote ? 'Back' : prev ? 'Back to ' + placeName(parse(prev.hash)) : 'Back';
-  put(b, { ...keyed('Alt ←', label), 'aria-label': label });
+  drawWays();
   const title = placeName(state.route);
   document.title = title ? title + ' — Alexandria' : 'Alexandria';
   drawUnsent();
@@ -79,13 +82,14 @@ function drawHead() {
 // ---------- drawing a place ----------
 /** What every place is given besides its host and its address. */
 const ctx = {
-  go, replace, back, onKey,
+  go, replace, push, back, onKey,
   furniture: drawFurniture,
   /** Draws the open place once more, now that what it waited for is here, where it was to be scrolled to. */
   again: () => render({ restore: landing }),
 };
 let landing = null, booted = false, coming = false; // where the last drawing was to be scrolled to
 let landed = null; // until the frame after that: whether you are where it put you, which may be short of there
+let lateScroll = null; // observer waiting for an async list scroller to fill on Back/Forward
 let named = ''; // the place last said
 
 function drawOrnament() {
@@ -212,7 +216,10 @@ function render(options = {}) {
     return;
   }
   const began = performance.now(), from = document.documentElement.dataset.surface, keep = !keepScroll ? null : state.place && state.place.arriving || landed && landed() ? landing : standing();
-  if (!stays) remember(keepScroll && main);
+  if (!stays) {
+    if (restore && typeof restore === 'object' && restore.held) seedHeld(restore.held);
+    else remember(keepScroll && main);
+  }
   document.documentElement.dataset.surface = r.surface;
   askOnRedraw(stays);
   if (!stays) {
@@ -241,9 +248,28 @@ function render(options = {}) {
   // New, it is at its beginning, or where the place has put you: at the day or the words you came for.
   if (scroller && keep != null) putBack(scroller, keep);
   landed = null;
-  if (scroll != null && scroller && !state.place.arriving) {
-    const at = scroller.scrollTop, mine = landed = () => scroller.isConnected && scroller.scrollTop === at;
-    requestAnimationFrame(() => { if (landed === mine) landed = null; if (scroller.scrollTop === at) { putBack(scroller, scroll); scroller._placed = scroller.scrollTop; } });
+  lateScroll?.(); lateScroll = null;
+  const wantTop = typeof scroll === 'number' ? scroll : scroll?.top || 0;
+  if (scroll != null && !state.place.arriving) {
+    if (scroller && (scroller.scrollHeight > scroller.clientHeight + 2 || !wantTop)) {
+      const at = scroller.scrollTop, mine = landed = () => scroller.isConnected && scroller.scrollTop === at;
+      requestAnimationFrame(() => { if (landed === mine) landed = null; if (scroller.scrollTop === at) { putBack(scroller, scroll); scroller._placed = scroller.scrollTop; } });
+    } else if (restore != null && wantTop > 0) {
+      // A place whose list rows arrive asynchronously (e.g. daybook, marks, sources, errands): restore as soon as the scroller fills.
+      let done = false;
+      const stop = () => { if (done) return; done = true; watch.disconnect(); clearTimeout(timer); for (const ev of ['wheel', 'pointerdown', 'keydown']) main.removeEventListener(ev, stop, true); if (lateScroll === stop) lateScroll = null; };
+      const tryPut = () => {
+        if (done) return;
+        const box = main.querySelector('.scroller');
+        if (box && box.scrollHeight > box.clientHeight + 2) { putBack(box, scroll); box._placed = box.scrollTop; stop(); }
+      };
+      const watch = new MutationObserver(tryPut);
+      watch.observe(main, { childList: true, subtree: true });
+      for (const ev of ['wheel', 'pointerdown', 'keydown']) main.addEventListener(ev, stop, { capture: true, passive: true });
+      const timer = setTimeout(stop, 2000);
+      lateScroll = stop;
+      requestAnimationFrame(tryPut);
+    }
   }
   document.body.classList.remove('quiet');
   // A place that is still being fetched is said, and takes the keyboard, when it is there.
@@ -283,7 +309,8 @@ function rememberPlace() {
 function wireHead() {
   const id = x => document.getElementById(x);
   addEverywhere();
-  for (const [button, name] of [['back', 'back'], ['to-search', 'search'], ['ask', 'ask']]) id(button).onclick = e => { e.stopPropagation(); run(name); };
+  wireWays();
+  for (const [button, name] of [['to-search', 'search'], ['ask', 'ask']]) id(button).onclick = e => { e.stopPropagation(); run(name); };
   for (const [button, name] of [['to-search', 'search'], ['ask', 'ask'], ['to-settings', 'settings']]) put(id(button), keyed(commands().find(c => c.id === name).keys.at(-1), id(button).textContent));
   // Skip to the page: past the head, to where the place's work is (the Open button, the evidence, the text).
   id('skip').onclick = () => {
@@ -364,6 +391,7 @@ export async function start() {
   const asked = q.get('theme') || store.get('theme', null);
   const theme = themes[asked] ? asked : themeOrder[0];
   wear(theme, themes[theme].conditions.includes(q.get('light')) ? q.get('light') : lightFor(theme));
+  paintWays(state.theme);
   hand.start();
   wireHead();
   startFullscreen();
@@ -378,6 +406,7 @@ export async function start() {
   on('archive:named', drawHead);
   on('address', () => { drawHead(); rememberPlace(); });
   on('theme', () => {
+    paintWays(state.theme);
     if (state.route.surface === 'settings' || (state.route.surface === 'pharos' && document.querySelector('.ph-setup'))) { drawOrnament(); fitHead(); }
     else drawAgain();
   }); // Settings and Make it yours show a theme by wearing it
