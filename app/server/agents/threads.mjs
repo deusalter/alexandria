@@ -51,12 +51,15 @@ import {
   normalizeAgentId,
   assertAgentAllowedOnArchive,
   getAgentIsolation,
+  probeSingleAgent,
   streamAgentReply,
 } from './cli.mjs';
 import { createActionStreamSplitter } from './stream-splitter.mjs';
 import { wrote } from '../writers.mjs';
 import { projectRules, namedSkills } from './project-rules.mjs';
-import { buildConversationPrompt, buildCruxPrompt, givenAs, givenIn } from './prompt.mjs';
+import { buildConversationPrompt, buildQuickPrompt, buildCruxPrompt, givenAs, givenIn } from './prompt.mjs';
+import { routeQuestion } from './route-model.mjs';
+import { sanitizeModelId } from './models.mjs';
 
 const VALID_SURFACES = new Set(['reader', 'studio', 'note', 'memory', 'discovery', 'library', 'graph', 'questions', 'sources', 'morning']);
 const ARCHIVE_REF_VERBS = new Set(['passages.gather', 'thread.follow', 'page.fold', 'library.group', 'desk.set', 'morning.compose', 'draft.aim']);
@@ -1489,6 +1492,10 @@ export async function runConversationTurn(
     allowRearrange = true,
     useMcp = true,
     model = null,
+    quick = false,
+    trigger = 'normal',
+    escalatedKinds = [],
+    ephemeral = false,
     signal: externalSignal = null,
     onDelta = null,
     onEvent = null,
@@ -1563,9 +1570,34 @@ export async function runConversationTurn(
     : (existingThread?.place || existingThread?.surface || 'reader');
   const resolvedGraph = typeof graph === 'string' && graph.trim() ? graph.trim().toLowerCase() : null;
 
+  // Resolve plain-rules routing when "Alexandria chooses" ('auto') or explicit quick/stronger trigger is used.
+  const shouldRoute = model === 'auto' || quick || trigger === 'quick' || trigger === 'stronger';
+  let route = null;
+  if (shouldRoute) {
+    const probed = await probeSingleAgent(agent, false).catch(() => null);
+    route = routeQuestion({
+      trigger: quick && trigger === 'normal' ? 'quick' : trigger,
+      prompt: effectivePrompt,
+      quote: resolvedAnchor?.quote || '',
+      place: resolvedPlace,
+      escalatedKinds,
+      agent,
+      availableModels: probed?.models || [],
+    });
+  }
+  const effectiveModel = model === 'auto'
+    ? (route?.model || null)
+    : (trigger === 'stronger' && route?.model ? route.model : (model && model !== 'auto' ? model : null));
+  const useQuickContext = Boolean(quick || (model === 'auto' && route?.quickContext));
+  const effectiveEffort = (quick || (model === 'auto' && route?.effort === 'low')) ? 'low' : null;
+  const effectiveAllowRearrange = useQuickContext ? false : allowRearrange;
+  const effectiveUseMcp = useQuickContext ? false : useMcp;
+
   // Load anchor context and relevant agent memory, then enforce privacy exclusions BEFORE any CLI starts.
   const ctx = await loadAnchorContextBlocks(resolvedArchiveDir, resolvedAnchor);
-  const relevantMemory = await memoryForQuestion(resolvedArchiveDir, agent, { prompt: effectivePrompt, anchor: resolvedAnchor, ctx, thread: existingThread });
+  const relevantMemory = useQuickContext
+    ? []
+    : await memoryForQuestion(resolvedArchiveDir, agent, { prompt: effectivePrompt, anchor: resolvedAnchor, ctx, thread: existingThread });
 
   const anchorForPreview = resolvedAnchor
     ? { ...await pointedAtNow(resolvedArchiveDir, resolvedAnchor), workId: resolvedAnchor.workId || ctx.workId || undefined, title: ctx.title || resolvedAnchor.ref || undefined }
@@ -1577,7 +1609,7 @@ export async function runConversationTurn(
     place: resolvedPlace,
     anchor: anchorForPreview,
     keptAnchor: existingThread ? existingThread.createdAt || 'before' : null,
-    contextItems: ctx.blocks,
+    contextItems: useQuickContext ? ctx.blocks.slice(0, 1) : ctx.blocks,
     memoryEntries: relevantMemory,
   });
 
@@ -1587,15 +1619,15 @@ export async function runConversationTurn(
 
   // Filter context blocks & memory strictly to the allowed set from previewOutbound.
   const allowedRefs = new Set(preview.willSend.map((x) => x.ref).filter(Boolean));
-  const safeContextBlocks = ctx.blocks.filter((b) => allowedRefs.has(b.ref));
-  const safeMemory = relevantMemory.filter((m) => allowedRefs.has(m.id));
-  const about = await listAboutYou(resolvedArchiveDir); // it is told when this is not the whole list
-  const keptBack = about.stays.length + about.goes.filter((e) => !safeMemory.some((m) => m.id === e.id)).length;
+  const safeContextBlocks = (useQuickContext ? ctx.blocks.slice(0, 1) : ctx.blocks).filter((b) => allowedRefs.has(b.ref));
+  const safeMemory = useQuickContext ? [] : relevantMemory.filter((m) => allowedRefs.has(m.id));
+  const about = useQuickContext ? { stays: [], goes: [] } : await listAboutYou(resolvedArchiveDir); // it is told when this is not the whole list
+  const keptBack = useQuickContext ? 0 : about.stays.length + about.goes.filter((e) => !safeMemory.some((m) => m.id === e.id)).length;
 
   // Sanitize state against privacy exclusions so excluded openText/lastOpen never leak.
-  let safeState = saidByPage(state);
+  let safeState = useQuickContext ? null : saidByPage(state);
   let keptOfPage = [];
-  if (state && typeof state === 'object') {
+  if (!useQuickContext && state && typeof state === 'object') {
     const exclusionsForState = await exclusionsForAgents(resolvedArchiveDir);
     if (exclusionsForState.items.length > 0) {
       const exclMap = await loadArchiveExclusionMap(resolvedArchiveDir);
@@ -1623,10 +1655,10 @@ export async function runConversationTurn(
   // Build compact archive context if client advertises archive-ref rearranging verbs or needs lastOpen context on graph.
   let archiveContext = '';
   const archiveLines = [];
-  const clientAdvertisesArchiveVerbs = allowRearrange &&
+  const clientAdvertisesArchiveVerbs = effectiveAllowRearrange &&
     Array.isArray(safeState?.supportedVerbs) &&
     safeState.supportedVerbs.some((v) => ARCHIVE_REF_VERBS.has(v));
-  const needsGraphLastOpenContext = allowRearrange && resolvedPlace === 'graph' && Boolean(safeState?.lastOpen);
+  const needsGraphLastOpenContext = effectiveAllowRearrange && resolvedPlace === 'graph' && Boolean(safeState?.lastOpen);
   if (clientAdvertisesArchiveVerbs || needsGraphLastOpenContext) {
     archiveContext = await buildArchivePromptContext(resolvedArchiveDir, {
       place: resolvedPlace,
@@ -1644,6 +1676,61 @@ export async function runConversationTurn(
     if (reusedPromptTurn && existingPrivacy.excludedIds.has(reusedPromptTurn.id)) {
       throw httpError(403, 'That earlier question draws on material marked never to be sent to agents.');
     }
+  }
+
+  // Ephemeral quick questions stream directly without writing to summons/ until the reader presses Keep.
+  if (ephemeral && !existingThread) {
+    const startedAt = Date.now();
+    const quickTurnId = 'quick-1';
+    const quickPrompt = useQuickContext
+      ? buildQuickPrompt({ agent, prompt: effectivePrompt, anchor: anchorForPreview, contextBlocks: safeContextBlocks, priorTurns: [] })
+      : buildConversationPrompt({
+          agent, prompt: effectivePrompt, place: resolvedPlace, graph: resolvedGraph, anchor: anchorForPreview,
+          contextBlocks: safeContextBlocks, relevantMemory: safeMemory, keptBack, priorTurns: [],
+          replyToTurn: null, askForCrux: false, allowRearrange: false, state: safeState, archiveContext: '', useMcp: false,
+        });
+    const outboundRecord = await recordOutbound(resolvedArchiveDir, {
+      agent,
+      purpose: useQuickContext ? 'quick' : 'conversation',
+      place: resolvedPlace,
+      items: preview.willSend,
+      excluded: [...(preview.excluded || []), ...keptOfPage],
+      promptChars: effectivePrompt.length,
+    });
+    if (typeof onEvent === 'function') {
+      onEvent('started', { threadId: null, turnId: quickTurnId, agent, outboundId: outboundRecord.id });
+    }
+    let text = '';
+    let reportedModel = null;
+    await streamAgentReply({
+      agent,
+      prompt: quickPrompt,
+      typed: effectivePrompt,
+      archiveDir: resolvedArchiveDir,
+      outboundId: outboundRecord.id,
+      signal: controller.signal,
+      onDelta: (chunk) => { text += chunk; if (typeof onDelta === 'function') onDelta(chunk); },
+      onModel: (m) => { reportedModel = m; },
+      useMcp: false,
+      model: effectiveModel,
+      effort: effectiveEffort,
+      quick: useQuickContext,
+      runner,
+    });
+    return {
+      thread: null,
+      turn: {
+        id: quickTurnId,
+        by: agent,
+        text: text.trim(),
+        at: new Date().toISOString(),
+        status: 'done',
+        ...(reportedModel ? { model: reportedModel } : {}),
+      },
+      route,
+      outbound: outboundRecord,
+      ms: Date.now() - startedAt,
+    };
   }
 
   const named = reusedPromptTurn ? { skills: reusedPromptTurn.skills || [] } : await namedSkills(resolvedArchiveDir, anchorForPreview, effectivePrompt);
@@ -1824,15 +1911,17 @@ export async function runConversationTurn(
     }
     const question = {
       agent, prompt: effectivePrompt, place: resolvedPlace, graph: resolvedGraph, anchor: anchorForPreview,
-      contextBlocks: safeContextBlocks, relevantMemory: safeMemory, keptBack, priorTurns: priorTurnsForPrompt,
-      replyToTurn, askForCrux, allowRearrange, state: safeState, archiveContext, useMcp,
+      contextBlocks: safeContextBlocks, relevantMemory: safeMemory, keptBack, priorTurns: useQuickContext ? priorTurnsForPrompt.slice(-2) : priorTurnsForPrompt,
+      replyToTurn, askForCrux: useQuickContext ? false : askForCrux, allowRearrange: effectiveAllowRearrange, state: safeState, archiveContext, useMcp: effectiveUseMcp,
     };
-    const basePrompt = buildConversationPrompt(question);
-    const rules = await projectRules(resolvedArchiveDir, agent, anchorForPreview, basePrompt, effectivePrompt, named.skills);
+    const basePrompt = useQuickContext ? buildQuickPrompt(question) : buildConversationPrompt(question);
+    const rules = (useQuickContext && !(named.skills || []).length)
+      ? { text: '', grant: null, items: [] }
+      : await projectRules(resolvedArchiveDir, agent, anchorForPreview, basePrompt, effectivePrompt, named.skills);
     ledgerItems.push(...rules.items);
     outboundRecord = await recordOutbound(resolvedArchiveDir, {
       agent,
-      purpose: 'conversation',
+      purpose: useQuickContext ? 'quick' : 'conversation',
       threadId: thread.id,
       place: resolvedPlace,
       items: ledgerItems,
@@ -1861,8 +1950,10 @@ export async function runConversationTurn(
       signal: controller.signal,
       onDelta: (chunk) => splitter.push(chunk),
       onModel: (m) => { reportedModel = m; },
-      useMcp,
-      model,
+      useMcp: effectiveUseMcp,
+      model: effectiveModel,
+      effort: effectiveEffort,
+      quick: useQuickContext,
       runner,
     });
 
@@ -1873,7 +1964,7 @@ export async function runConversationTurn(
     let validDirectives = [];
     let refusedDirectives = [];
     let arrangementRecord = null;
-    if (allowRearrange && parsed.do.length > 0) {
+    if (effectiveAllowRearrange && parsed.do.length > 0) {
       const supportedSet = Array.isArray(state?.supportedVerbs)
         ? new Set(state.supportedVerbs.filter((v) => typeof v === 'string'))
         : null;
@@ -2037,6 +2128,7 @@ export async function runConversationTurn(
     return {
       thread: finalThread,
       turn: finalTurn,
+      route,
       arrangement: arrangementRecord,
       do: validDirectives,
       refused: refusedDirectives,
@@ -2083,4 +2175,49 @@ export async function runConversationTurn(
     if (reservedThreadId) activeRuns.delete(runKey(resolvedArchiveDir, reservedThreadId));
     externalSignal?.removeEventListener('abort', onExternalAbort);
   }
+}
+
+/**
+ * Persist an ephemeral quick answer into summons/ when the reader clicks Keep,
+ * so it stands in the margin as a note's neighbour marked by the agent's sign.
+ */
+export async function keepQuickAnswer(archiveDir, rawBody = {}) {
+  const agent = normalizeAgentId(rawBody?.agent);
+  if (!agent) throw httpError(400, 'Invalid agent.');
+  const prompt = typeof rawBody?.prompt === 'string' ? rawBody.prompt.trim() : '';
+  const response = typeof rawBody?.response === 'string' ? rawBody.response.trim() : '';
+  if (!prompt || !response) throw httpError(400, 'Question and answer are required.');
+  const model = typeof rawBody?.model === 'string' && rawBody.model.trim() ? sanitizeModelId(rawBody.model.trim()) : null;
+  const resolvedAnchor = normalizeAnchorInput(rawBody?.anchor) || { ref: rawBody?.place || 'reader', quote: '' };
+  const resolvedPlace = typeof rawBody?.place === 'string' && rawBody.place.trim() ? rawBody.place.trim() : 'reader';
+  const resolvedArchiveDir = path.resolve(archiveDir);
+  const nowIso = new Date().toISOString();
+  const paras = splitParagraphs(response);
+
+  return withArchiveLock(resolvedArchiveDir, 'summons', async () => {
+    const id = await nextThreadId(resolvedArchiveDir);
+    const thread = {
+      id,
+      date: todayIso(),
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      surface: normalizeSurface(resolvedPlace),
+      place: resolvedPlace,
+      agent,
+      ...(model ? { model } : {}),
+      participants: [agent],
+      anchor: resolvedAnchor,
+      prompt,
+      response: paras,
+      turns: [
+        { id: 'turn-1', by: 'you', text: prompt, at: nowIso, status: 'done' },
+        { id: 'turn-2', by: agent, text: response, ...(model ? { model } : {}), at: nowIso, status: 'done' },
+      ],
+      crux: null,
+      followups: [],
+      residue: { gloss: makeGloss(paras), crossrefs: [], memory: [] },
+    };
+    await saveThreadRecord(resolvedArchiveDir, thread);
+    return thread;
+  });
 }
