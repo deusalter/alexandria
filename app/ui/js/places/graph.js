@@ -231,6 +231,7 @@ window.addEventListener('message', ev => {
   if (m.type === 'graph.ready') {
     const gid = G.gidOf(ev.source);
     if (gid) {
+      wire(G.frames[gid].frame, G.frames[gid]);
       if (Array.isArray(m.index)) G.frames[gid].index = m.index;
       markReady(gid);
     }
@@ -373,6 +374,7 @@ onChange(what => what === 'worn' && G.shown && redraw({ keepScroll: false }));
 async function markReady(gid) {
   const rec = G.frames[gid];
   if (!rec || rec.dead || !rec.frame.isConnected) return;
+  wire(rec.frame, rec);
   while (G.frames[gid] === rec && !rec.dead && rec.frame.isConnected) {
     const going = dress(gid, rec);
     if (!going) break;
