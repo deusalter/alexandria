@@ -588,11 +588,12 @@ try {
   await runner.check('a book card lists paragraph notes and marked passages above plain chapters', async () => {
     const gData = await fetch(`${srv.baseUrl}/api/graph`, { headers: srv.headers }).then(r => r.json());
     const workIdx = gData.nodes.findIndex(n => n.id === book.id);
-    const chs = gData.edges
+    const edgeChs = gData.edges
       .filter(e => e.kind === 'contains' && e.source === workIdx)
       .map(e => gData.nodes[e.target]?.id)
-      .filter(Boolean)
-      .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+      .filter(Boolean);
+    const workChs = (gData.workChapters?.[book.id] || []).map(c => c.id).filter(Boolean);
+    const chs = [...new Set([...edgeChs, ...workChs])].sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
     const later = chs.at(-1);
     must(chs.length >= 2 && later !== chs[0], `expected at least two chapters, got ${JSON.stringify(chs)}`);
     const annRes = await fetch(`${srv.baseUrl}/api/annotations`, {
