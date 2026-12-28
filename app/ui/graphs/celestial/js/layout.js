@@ -190,21 +190,25 @@ export function buildSky(A, N, seed) {
     : Math.max(1, size[P]);
   const rho = new Float32Array(C);
   if (C === 1) {
-    rho[0] = 58 * DEG;
+    rho[0] = size[0] <= 1 && !hasOwnPole ? 15 * DEG : (size[0] <= 4 ? 26 * DEG : 58 * DEG);
   } else if (C === 2) {
-    const rhoP = 30 * DEG;
+    const rhoP = size[P] <= 1 && !hasOwnPole ? 16 * DEG : 30 * DEG;
     rho[P] = rhoP;
     for (let c = 0; c < C; c++) if (c !== P) {
       const ratio = Math.max(1, size[c]) / refSize;
-      rho[c] = Math.max(17 * DEG, Math.min(28 * DEG, rhoP * Math.pow(ratio, 0.25)));
+      rho[c] = size[c] <= 1 && !g.clusters[c]?.ownWork
+        ? 13 * DEG
+        : Math.max(17 * DEG, Math.min(28 * DEG, rhoP * Math.pow(ratio, 0.25)));
     }
   } else {
-    const few = C <= 7, rhoP = (few ? 34 : C <= 12 ? 26.5 : 25) * DEG; // a few have the sky to themselves
-    rho[P] = rhoP;
+    const few = C <= 7, rhoP = (few ? 30 : C <= 12 ? 26.5 : 25) * DEG; // a few have the sky to themselves
+    rho[P] = size[P] <= 1 && !hasOwnPole ? 16 * DEG : rhoP;
     let sumD = 0;
     for (let c = 0; c < C; c++) if (c !== P) {
       const ratio = Math.max(1, size[c]) / refSize;
-      rho[c] = Math.max((few ? 13 : 10) * DEG, Math.min((few ? 32 : 21) * DEG, rhoP * (0.28 + 0.56 * Math.pow(ratio, 0.30))));
+      rho[c] = size[c] <= 1 && !g.clusters[c]?.ownWork
+        ? 12.5 * DEG
+        : Math.max((few ? 13 : 10) * DEG, Math.min((few ? 30 : 21) * DEG, rhoP * (0.28 + 0.56 * Math.pow(ratio, 0.30))));
       sumD += 2 * rho[c] + 4 * DEG;
     }
     if (sumD > 380 * DEG) {
