@@ -58,7 +58,9 @@ export const forget = folder => {
   emit('notes:changed'); // Search asks again
 };
 let moving = null,
-  sought = '';
+  sought = '',
+  searchAll = false,
+  searchFolder = '';
 let movingFolder = false;
 export const startMoving = (path, isFolder = false) => {
   moving = path;
@@ -187,6 +189,7 @@ export function column(P) {
   let turn = 0,
     timer = null,
     telling = null;
+  if (P.folder !== searchFolder) { searchFolder = P.folder || ''; searchAll = false; }
   P.find = h('input', {
     class: 'nc-find',
     type: 'search',
@@ -195,6 +198,7 @@ export function column(P) {
     value: sought,
     oninput: () => {
       sought = P.find.value;
+      if (!sought.trim()) searchAll = false;
       seek(true);
       clearTimeout(timer);
       clearTimeout(telling); // you have not stopped typing
@@ -207,6 +211,7 @@ export function column(P) {
   P.stop.push(() => (clearTimeout(timer), clearTimeout(telling)));
   P.seek = words => {
     told = '';
+    searchAll = true;
     P.find.value = sought = words;
     seek(true);
     draw();
@@ -350,29 +355,31 @@ export function column(P) {
     ]);
   }
   async function results(q, mine) {
+    const scoped = !!P.folder && !searchAll;
     let found;
     try {
-      found = await ask('/api/notes/list', { q, limit: 60 });
+      found = await ask('/api/notes/list', scoped ? { q, folder: P.folder, recursive: true, limit: 60 } : { q, limit: 60 });
     } catch (e) {
       return;
     }
     if (mine !== turn) return;
-    const held = list.contains(document.activeElement) && document.activeElement.getAttribute('href'), stood = q === shownFor && sightOf(list, 'a');
-    shownFor = q;
+    const scopeKey = q + '\0' + (scoped ? P.folder : '*');
+    const held = list.contains(document.activeElement) && document.activeElement.getAttribute('href'), stood = scopeKey === shownFor && sightOf(list, 'a');
+    shownFor = scopeKey;
     brought = ''; // when you have looked, it brings you back to the page that is open
     const terms = termsOf(q),
       { tags, rest } = tagsAsked(q),
       asWords = m => holds(fold(entire(m.title + ' \n ' + (m.text || []).join(' \n '))), terms), // each of the words, wherever it stands, as in a note
       wordsToo = rest ? termsOf(rest) : [],
       tagged = tags.length ? A.memories.filter(m => tags.every(t => hasTag((m.text || []).join('\n'), t)) && (!rest || holds(fold(entire(m.title + ' \n ' + (m.text || []).join(' \n '))), wordsToo))) : [],
-      isTag = found.tagged || tagged.length > 0, // where nothing has the tag, it is a word
-      days = (isTag ? tagged : A.memories.filter(asWords))
+      isTag = found.tagged || (!scoped && tagged.length > 0), // where nothing has the tag, it is a word
+      days = scoped ? [] : (isTag ? tagged : A.memories.filter(asWords))
         .slice(-12)
         .reverse();
     /** The words round the place that says it best, as they are read and not as they are typed. */
     const say = source => h('span', { class: 'nc-say mk-you' }, pieces(asRead(entire(source).replace(/^[^[\]]*\]\]/, '')).replace(/\s+/g, ' ').trim(), q).map(([words, is]) => (is ? h('mark', null, words) : words)));
     // Your marks: on their own page the books that have some, elsewhere the last of them, each leading to its place in the book.
-    const marks = isTag ? [] : allMarks().filter(finder(q)), FEW = 8,
+    const marks = scoped || isTag ? [] : allMarks().filter(finder(q)), FEW = 8,
       books = inMarks() ? booksOf(marks).map(bookRow) : [],
       last = inMarks() ? [] : marks.slice(0, FEW).map(a => {
         const w = A.get(a.workId) || {}, yes = finder(q), yours = a.note && (!a.quote || yes({ note: a.note, workId: '' }) || !yes({ quote: a.quote, workId: '' }));
@@ -395,11 +402,33 @@ export function column(P) {
         days.map(m => h('a', { class: 'nc-hit', href: `${HOME}/${m.id}` }, h('span', { class: 'nc-t' }, longDate(m.date)), say((m.text || []).join('\n\n')))),
       )
       .concat(last);
-    list.replaceChildren(...(rows.length ? rows : [h('p', { class: 'nc-none' }, 'Nothing')]));
+    const folderLabel = P.folder ? P.folder.split('/').pop() : '';
+    const scopeBar = P.folder
+      ? h(
+          'div',
+          { class: 'nc-scope' },
+          h('span', null, scoped ? 'In ' + folderLabel : 'All notes'),
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'word nc-scope-btn',
+              onclick: () => {
+                searchAll = !searchAll;
+                told = '';
+                draw();
+                P.find.focus();
+              },
+            },
+            scoped ? 'All notes' : 'In ' + folderLabel,
+          ),
+        )
+      : null;
+    list.replaceChildren(...(scopeBar ? [scopeBar] : []), ...(rows.length ? rows : [h('p', { class: 'nc-none' }, 'Nothing')]));
     // How much there is, for who does not see it, once you have stopped typing.
     clearTimeout(telling);
     const count = rows.length - books.length - last.length + marks.length;
-    if (q !== told) telling = setTimeout(() => ((told = q), announce(count ? count + ' found' : 'Nothing found')), 450);
+    if (scopeKey !== told) telling = setTimeout(() => ((told = scopeKey), announce(count ? count + ' found' : 'Nothing found')), 450);
     const same = held && rows.find(r => r.getAttribute('href') === held); // you had moved to it, and something came from elsewhere
     if (same) same.focus({ preventScroll: !!stood });
     if (stood) toSight(list, stood, 'a');
@@ -410,6 +439,7 @@ export function column(P) {
     if (e.key === 'Escape' && P.find.value) {
       e.stopPropagation();
       P.find.value = sought = '';
+      searchAll = false;
       seek(false);
       draw();
       P.find.focus();
@@ -653,6 +683,7 @@ const withoutMarks = s =>
     .replace(/[*_=~]{2}|`/g, '')
     .replace(EMPHASIS, '$1$3')
     .replace(/^[ \t]*\|.*/gm, row => row.split('|').map(c => c.trim()).filter(c => c && !/^:?-+:?$/.test(c)).join(' · '))
+    .replace(/(?:^|\s)\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\|?(?=\s|$)/g, ' ')
     .replace(/\\(?:([*_`~=#[\]()+.!|$<>-])|(?=\s|$))/g, '$1')
     .replace(/&(nbsp|amp|lt|gt|quot);/g, (all, name) => ({ nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"' })[name]);
 const PART = 200, // so many notes of a folder at a time

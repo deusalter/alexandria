@@ -1,0 +1,129 @@
+#!/usr/bin/env node
+// UI test: Ctrl+O opens notes before everything else (and in Studio opens the chosen note beside the page),
+// while Find in the Notes column looks inside the current folder first with one press for all notes.
+import fs from 'node:fs';
+import path from 'node:path';
+import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, startRealServer, waitForCondition } from './ui-harness.mjs';
+
+const runner = createRunner();
+const errors = [];
+const must = (ok, what) => { if (!ok) throw new Error(what); };
+let srv = null, browser = null;
+
+try {
+  srv = await startRealServer();
+  const root = path.join(srv.archiveDir, 'memory', 'notes');
+  const put = (rel, text) => {
+    const abs = path.join(root, rel);
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, text);
+  };
+
+  // Create a book named "Clara" so Ctrl+K would put the book first, whereas Ctrl+O must put the note "Clara" first
+  await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Clara', author: 'A. Author', year: '1902' }), 'clara.epub');
+  // Create a manuscript in Studio
+  const msDir = path.join(srv.archiveDir, 'manuscripts', 'ms-harbour');
+  fs.mkdirSync(msDir, { recursive: true });
+  fs.writeFileSync(path.join(msDir, 'manuscript.json'), JSON.stringify({ id: 'ms-harbour', title: 'The Harbour', kind: 'novel', parts: [], chapters: [{ n: 1, title: 'First Light', file: '01.md' }] }));
+  fs.writeFileSync(path.join(msDir, '01.md'), 'Fog drifted across the granite quay.\n');
+
+  put('Novel/Characters/Clara.md', '# Clara\n\nMaster lens grinder. Beacon signal notes.\n\n| Name | Role |\n| --- | --- |\n| Clara | Grinder |\n');
+  put('Novel/Characters/Soren.md', '# Soren\n\nApprentice who watches the beacon.\n');
+  put('Research/Optics.md', '# Optics\n\nBeacon refraction and prism angles.\n');
+  put('Archive/Old Beacon.md', '# Old Beacon\n\nEarlier beacon sketch.\n');
+
+  srv = await srv.restart();
+  must((await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers })).ok, 'tree sync failed');
+
+  browser = await launchBrowser();
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+  await authenticateContext(ctx, srv);
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(process.env.CI ? 20000 : 10000);
+  page.on('pageerror', e => errors.push(e.message));
+
+  const pressCtrlO = () => page.evaluate(() => {
+    const ev = new KeyboardEvent('keydown', { key: 'o', code: 'KeyO', ctrlKey: true, bubbles: true, cancelable: true });
+    (document.activeElement || document.body).dispatchEvent(ev);
+    return ev.defaultPrevented;
+  });
+
+  await runner.check('Ctrl+O prevents browser default, puts notes before books, and opens the chosen note', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night#library`);
+    await page.waitForSelector('.page.library');
+    const prevented = await pressCtrlO();
+    must(prevented, 'Ctrl+O did not call preventDefault()');
+    await page.waitForSelector('#finder:not([hidden]) input:focus');
+    must((await page.getAttribute('#finder input', 'placeholder')) === 'Open a note', 'placeholder was not Open a note');
+
+    await page.keyboard.type('Clara');
+    await page.waitForSelector('#hits[aria-busy=false] .fi-hit');
+    const first = await page.evaluate(() => {
+      const hit = document.querySelector('#hits .fi-hit');
+      return hit ? { id: hit.dataset.id, text: hit.innerText } : null;
+    });
+    must(first && first.id.startsWith('notes '), 'Ctrl+O did not put note Clara before book Clara: ' + JSON.stringify(first));
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => decodeURIComponent(location.hash) === '#human-memory/n/Novel/Characters/Clara.md');
+  });
+
+  await runner.check('Ctrl+O in Studio opens the chosen note beside the chapter without leaving Studio', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=proof&light=night#studio/ms-harbour/01`);
+    await page.waitForSelector('.cm-content');
+    await page.locator('.cm-content').click();
+    const prevented = await pressCtrlO();
+    must(prevented, 'Ctrl+O in Studio did not call preventDefault()');
+    await page.waitForSelector('#finder:not([hidden]) input:focus');
+
+    await page.keyboard.type('Optics');
+    await page.waitForSelector('#hits[aria-busy=false] .fi-hit');
+    must((await page.textContent('#finder .fi-go button.primary')).trim() === 'Beside', 'preview button did not say Beside in Studio');
+    await page.keyboard.press('Enter');
+
+    await page.waitForSelector('.desk-beside:not([hidden]) .note-beside');
+    await waitForCondition(async () => (await page.textContent('.note-beside')).includes('Crown') || (await page.textContent('.note-beside')).includes('Beacon refraction'), 'note content not loaded beside chapter');
+    const hash = await page.evaluate(() => location.hash);
+    must(hash.startsWith('#studio/ms-harbour'), 'Studio navigated away: ' + hash);
+  });
+
+  await runner.check('column Find searches inside the current folder first with one press for all notes, and strips table dashes', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night#human-memory/f/` + encodeURIComponent('Novel/Characters'));
+    await page.waitForSelector('.nc-find');
+    await page.locator('.nc-find').fill('beacon');
+    await page.waitForSelector('.nc-scope');
+    await page.waitForSelector('.nc-hit');
+
+    const scoped = await page.evaluate(() => ({
+      scopeText: document.querySelector('.nc-scope span')?.textContent,
+      btnText: document.querySelector('.nc-scope button')?.textContent,
+      titles: [...document.querySelectorAll('.nc-hit .nc-t')].map(el => el.textContent),
+      text: document.querySelector('.nc-list')?.innerText || '',
+    }));
+    must(scoped.scopeText === 'In Characters', 'scope label was ' + scoped.scopeText);
+    must(scoped.btnText === 'All notes', 'toggle button was ' + scoped.btnText);
+    must(scoped.titles.includes('Clara') && scoped.titles.includes('Soren'), 'missing folder hits: ' + JSON.stringify(scoped.titles));
+    must(!scoped.titles.includes('Optics') && !scoped.titles.includes('Old Beacon'), 'leaked notes outside folder: ' + JSON.stringify(scoped.titles));
+    must(!/---/.test(scoped.text), 'table separator dashes leaked into search snippets: ' + scoped.text);
+
+    // One press on All notes expands to all folders
+    await page.locator('.nc-scope button').click();
+    await waitForCondition(async () => {
+      const titles = await page.locator('.nc-hit .nc-t').allInnerTexts();
+      return titles.includes('Optics') && titles.includes('Old Beacon') && titles.includes('Clara');
+    }, 'All notes did not expand search to all folders');
+    must((await page.textContent('.nc-scope button')).trim() === 'In Characters', 'button did not flip back to In Characters');
+
+    // One press back narrows to Characters again
+    await page.locator('.nc-scope button').click();
+    await waitForCondition(async () => {
+      const titles = await page.locator('.nc-hit .nc-t').allInnerTexts();
+      return titles.includes('Clara') && !titles.includes('Optics');
+    }, 'toggling back to In Characters failed');
+  });
+
+  await runner.check('no page errors', async () => must(!errors.length, errors.join(' | ')));
+} finally {
+  if (browser) await browser.close();
+  if (srv) await srv.stop();
+}
+process.exit(runner.finish() ? 1 : 0);
