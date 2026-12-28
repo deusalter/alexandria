@@ -53,6 +53,7 @@ export function makeReading(o) {
   // ---- the foot ----
   function dress() {
     const yes = !!here()?.on; voice.show(text.key); if (yes === held) return; const focus = document.activeElement, inNear = near.contains(focus); held = yes;
+    near.classList.toggle('is-aloud', yes);
     near.replaceChildren(...(yes ? mine : usual));
     if (inNear) (focus?.isConnected && near.contains(focus) ? focus : (yes ? pause : listen)).focus({ preventScroll: true });
     o.onFoot?.();
@@ -94,6 +95,6 @@ export function makeReading(o) {
     get active() { return !!here()?.on; },
     press, stop, choice, draw() { dress(); draw(false); }, away() { moved = true; },
     start() { dress(); if (!here()) return; moved = !!page.stays && voice.came !== text.key; voice.came = null; draw(true); },
-    destroy() { dead = true; off(); dark(); clearTimeout(going); anew.disconnect(); if (voice.mouth === o.say) voice.mouth = null; if (voice.shown === text.key) voice.show(null); for (const k of KINDS) root.removeEventListener(k, gone, { capture: true }); root.removeEventListener('scroll', rolls, { capture: true }); for (const [k, v] of Object.entries(marks || {})) if (CSS.highlights.get(k) === v) CSS.highlights.delete(k); },
+    destroy() { dead = true; off(); dark(); near.classList.remove('is-aloud'); clearTimeout(going); anew.disconnect(); if (voice.mouth === o.say) voice.mouth = null; if (voice.shown === text.key) voice.show(null); for (const k of KINDS) root.removeEventListener(k, gone, { capture: true }); root.removeEventListener('scroll', rolls, { capture: true }); for (const [k, v] of Object.entries(marks || {})) if (CSS.highlights.get(k) === v) CSS.highlights.delete(k); },
   };
 }
