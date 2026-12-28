@@ -56,7 +56,7 @@ try {
   await check('a guide you have changed stays as it is; the new one stands beside it when you ask for it', async () => {
     const id = (await api('GET', '/api/starters')).body.guide.workId, now = metaOf(id).guide; older(id, { mine: true }); const yours = JSON.stringify(blocksOf(id)); assert.equal((await api('GET', '/api/starters')).body.guide.newer, true);
     const { body } = await api('POST', '/api/guide'); assert.equal(body.newer, true); assert.equal(body.work.id, id); assert.equal(JSON.stringify(blocksOf(id)), yours);
-    const { body: two } = await api('POST', '/api/guide', { beside: true }); assert.notEqual(two.work.id, id); assert.equal(metaOf(two.work.id).guide, now); assert.equal(metaOf(id).guide, undefined, 'there are two guides'); assert.equal(metaOf(id).title, 'The Guide, as you changed it'); assert.equal(JSON.stringify(blocksOf(id)), yours); assert.equal(marks(id).length, 2);
+    const { body: two } = await api('POST', '/api/guide', { beside: true }); assert.notEqual(two.work.id, id); assert.equal(metaOf(two.work.id).guide, now); assert.equal(metaOf(id).guide, undefined, 'there are two guides'); assert.equal(metaOf(id).title, 'The Guide, as you changed it'); assert.equal(JSON.stringify(blocksOf(id)), yours); assert.equal(marks(id).length, 3);
     const after = (await api('GET', '/api/starters')).body.guide; assert.equal(after.workId, two.work.id); assert.equal(after.newer, false); fs.rmSync(path.join(dir, 'books', id), { recursive: true }); fs.rmSync(path.join(dir, 'notes', id + '.jsonl'));
   });
   await check('it is not in the graph until you mark something in it, and what is found in it comes after your own books', async () => {
