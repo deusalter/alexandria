@@ -67,7 +67,7 @@ try {
       const page = await open(full, 'studio/ms-tide', 1280, 800); await page.getByText('The water went out.').first().waitFor();
       for (let i = 0; i < 5 && !await page.locator('.desk-days').isVisible(); i++) { await page.keyboard.press('Alt+j'); await page.locator('.desk-days').waitFor({ timeout: 2000 }).catch(() => {}); }
       equal(await page.evaluate(() => [...document.querySelectorAll('.fs-coast')].map((c) => getComputedStyle(c).visibility)), ['hidden', 'hidden'], 'The coasts');
-      await page.keyboard.press('Alt+j'); await page.locator('.read-foot button:text-is("Notes")').click(); await page.waitForSelector('.desk-beside');
+      await page.keyboard.press('Alt+j'); await page.keyboard.press('Alt+b'); await page.waitForSelector('.desk-beside');
       equal(await page.evaluate(() => [...document.querySelectorAll('.fs-coast')].map((c) => getComputedStyle(c).visibility)), ['visible', 'hidden'], 'The coasts with a book beside the draft');
     }),
   ]);

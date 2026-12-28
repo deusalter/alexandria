@@ -29,7 +29,7 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
     await p.keyboard.press('Alt+c'); await p.waitForSelector(list + ' .pp-row.part.here'); equal(await p.textContent(list + ' .pp-row[aria-selected=true] .pp-t'), 'Winter', 'chosen');
     await p.hover(list + ' .pp-row.part'); equal(await p.$eval(list + ' .pp-row.part', (x) => getComputedStyle(x).borderBottomWidth), '0px', 'a part has no line under it: only what can be written in a source has one'); await p.keyboard.press('Insert'); await p.keyboard.type('Snow'); await p.keyboard.press('Enter');
     await within(() => a.meta().chapters.at(-1).title === 'Snow' && a.meta().chapters.at(-1).part === a.meta().parts.at(-1).n, 'in the part');
-    await p.keyboard.press('Alt+c'); await p.waitForSelector(list); await p.locator(list + ' .pp-row.chapter', { hasText: 'Toll' }).dblclick(); await p.waitForSelector(list, { state: 'detached' }).catch(() => {}); equal(await p.locator(list).count(), 0, 'two presses close it'); await p.keyboard.type('Here. '); await within(() => a.files()['02'].startsWith('Here. '), 'and lead there');
+    await p.keyboard.press('Alt+c'); await p.waitForSelector(list); await p.locator(list + ' .pp-row.chapter', { hasText: 'Toll' }).click(); await p.keyboard.press('Enter'); await p.waitForSelector(list, { state: 'detached' }).catch(() => {}); equal(await p.locator(list).count(), 0, 'Enter goes and closes'); await p.keyboard.type('Here. '); await within(() => a.files()['02'].startsWith('Here. '), 'and lead there');
     await p.keyboard.press('Alt+c'); await p.waitForSelector(list + ' .pp-row.here'); await p.keyboard.press('Delete'); await within(() => a.meta().chapters.length === 3, 'taken away'); await p.click('.read-status >> text=Undo'); await within(() => a.meta().chapters.length === 4, 'back again'); await p.keyboard.press('Escape'); equal(await p.locator(list).count(), 0, 'Esc closes');
   }),
   () => check('a theme that lays a sheet under the text lays a whole one, when you come from the Library, with little on it, and with the hand open', async () => {
@@ -122,11 +122,11 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
     await p.keyboard.press('Alt+b'); await p.waitForSelector('.desk-beside', { state: 'hidden' }); await settle(p);
     await cut(); await p.setViewportSize({ width: 1280, height: 800 }); await settle(p); ok(await top() < 0, 'a new width alone leaves the page where you have it');
   }),
-  () => check('the writing foot has Contents, Notes, Ask, Find, Insert and Type; Notes keeps words and chapter title in view; top-bar Ask uses the same panel', async () => {
+  () => check('the writing foot has Contents, Find, Insert and Type; Alt+B keeps words and chapter title in view; top-bar Ask uses the same panel', async () => {
     const a = await t.archive();
     await a.api('POST', '/api/notes/file', { folder: 'Fieldnotes', title: 'Weighbridge Note', content: 'For The Weighbridge: check the scales.\n' });
     const p = await open(a, `/${t.MS}/01`, await t.context({ viewport: { width: 1280, height: 800 } })); await here(p);
-    equal(await p.evaluate(() => [...document.querySelectorAll('.desk-host > .read-foot .acts')].map((g) => [...g.children].filter((b) => !b.hidden).map((b) => b.textContent))), [['Contents', 'Notes', 'Ask'], ['Find', 'Insert', 'Type']], 'foot controls with no edits');
+    equal(await p.evaluate(() => [...document.querySelectorAll('.desk-host > .read-foot .acts')].map((g) => [...g.children].filter((b) => !b.hidden).map((b) => b.textContent))), [['Contents'], ['Find', 'Insert', 'Type']], 'foot controls with no edits');
     // Contents layout: quiet title link -> chapters -> New chapter & New part at end; page centered in remaining room
     await p.click('.read-foot button:text-is("Contents")'); await p.waitForSelector('.desk-panel[aria-label="Contents"]:not([hidden])');
     equal(await p.evaluate(() => {
@@ -143,13 +143,13 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
         pageCentered: Math.abs(leftGap - rightGap) <= 4,
       };
     }), { homeHref: `#studio/${t.MS}/home`, goalHidden: true, endBtns: ['New chapter', 'New part'], pageStartsAtDrawer: true, pageCentered: true }, 'Contents drawer layout and centered page');
-    // Keyboard Tab reaches inline Edit on chosen row, Enter opens edit box, Escape closes back to list
-    await p.keyboard.press('Tab');
-    equal(await p.evaluate(() => document.activeElement?.matches('.pp-row[aria-selected=true] .pp-more')), true, 'Tab reaches chosen row Edit');
-    await p.keyboard.press('Enter'); await p.waitForSelector('.pp-edit:not([hidden]) .pp-name:focus');
+    // No Edit buttons; F2 opens details card, Escape closes back to list
+    equal(await p.locator('.desk-panel .pp-more, .desk-panel .pp-book-more').count(), 0, 'no Edit buttons in drawer');
+    await p.keyboard.press('F2'); await p.waitForSelector('.pp-edit:not([hidden]) .pp-name:focus');
     await p.keyboard.press('Escape'); await p.waitForSelector('.pp-edit', { state: 'hidden' });
-    // Notes opens on chapter notes first, keeps word count in middle and chapter heading uncut at 1280
-    await p.click('.read-foot button:text-is("Notes")'); await p.waitForSelector('.desk-beside:not([hidden]) .beside-book');
+    await p.keyboard.press('Escape'); await p.waitForSelector('.desk-panel[aria-label="Contents"]', { state: 'hidden' });
+    // Alt+B opens Beside on chapter notes first, keeps word count in middle and chapter heading uncut at 1280
+    await p.keyboard.press('Alt+b'); await p.waitForSelector('.desk-beside:not([hidden]) .beside-book');
     await p.waitForFunction(() => document.querySelector('.beside-book')?.textContent.includes('Weighbridge Note'));
     equal(await p.evaluate(() => {
       const row = document.querySelector('.beside-book');
@@ -158,10 +158,10 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
       const scroller = document.querySelector('.writing-page .cm-scroller').getBoundingClientRect();
       return { first: row.querySelector('.begin-name').textContent, tag: row.querySelector('.begin-n').textContent, wordsVisible: !!n && n.getBoundingClientRect().width > 0 && /\d+ words?/.test(n.textContent), headingUncut: !head || head.getBoundingClientRect().top >= scroller.top - 2 };
     }), { first: 'Weighbridge Note', tag: 'This chapter', wordsVisible: true, headingUncut: true }, 'Notes opens on chapter notes, keeps words and chapter heading');
-    // After choosing a chapter in Beside and closing, clicking Notes reopens on this chapter's notes
+    // After choosing a chapter in Beside and closing, Alt+B reopens on this chapter's notes
     await p.click('.beside-kinds button:text-is("Chapters")'); await p.locator('.beside-book', { hasText: 'Toll' }).click(); await p.waitForSelector('.second .cm-line');
-    await p.click('.read-foot button:text-is("Notes")'); await p.waitForSelector('.desk-beside', { state: 'hidden' });
-    await p.click('.read-foot button:text-is("Notes")'); await p.waitForSelector('.desk-beside:not([hidden]) .beside-book');
+    await p.keyboard.press('Alt+b'); await p.waitForSelector('.desk-beside', { state: 'hidden' });
+    await p.keyboard.press('Alt+b'); await p.waitForSelector('.desk-beside:not([hidden]) .beside-book');
     await p.waitForFunction(() => document.querySelector('.beside-kinds [aria-pressed=true]')?.textContent === 'Notes' && document.querySelector('.beside-book')?.textContent.includes('Weighbridge Note'));
     await p.keyboard.press('Alt+b'); await p.waitForSelector('.desk-beside', { state: 'hidden' });
     // Insert menu offers Margin note, Footnote, Picture; Find button opens Find
@@ -196,7 +196,6 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
       const cr = chosen.getBoundingClientRect();
       const titleBox = chosen.querySelector('.pp-t').getBoundingClientRect();
       const countBox = chosen.querySelector('.pp-w').getBoundingClientRect();
-      const editBox = chosen.querySelector('.pp-more').getBoundingClientRect();
       const otherWhatVisible = [...panel.querySelectorAll('.pp-row:not([aria-selected=true]) .pp-what')].some((el) => el.getBoundingClientRect().height > 0);
       const goalText = panel.querySelector('.pp-goal-line')?.textContent || '';
       return {
@@ -205,13 +204,12 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
         chosenInSight: cr.top >= lr.top - 2 && cr.bottom <= lr.bottom + 2,
         wrapsTwoLines: titleBox.height > 40,
         countSingleLine: countBox.height < 36 && countBox.right <= pr.right + 1,
-        editSingleLine: editBox.height < 36 && editBox.right <= pr.right + 1,
-        stayOnFirstLine: Math.abs(countBox.top - titleBox.top) < 16 && Math.abs(editBox.top - titleBox.top) < 16,
-        noOverlap: titleBox.right <= countBox.left + 1 && countBox.right <= editBox.left + 1,
+        stayOnFirstLine: Math.abs(countBox.top - titleBox.top) < 16,
+        noOverlap: titleBox.right <= countBox.left + 1,
         onlyChosenShowsSummary: !otherWhatVisible && chosen.querySelector('.pp-what')?.getBoundingClientRect().height > 0,
       };
     });
-    equal(state, { goalShown: true, scrolls: true, chosenInSight: true, wrapsTwoLines: true, countSingleLine: true, editSingleLine: true, stayOnFirstLine: true, noOverlap: true, onlyChosenShowsSummary: true }, 'two-line title and 80-chapter scroll');
+    equal(state, { goalShown: true, scrolls: true, chosenInSight: true, wrapsTwoLines: true, countSingleLine: true, stayOnFirstLine: true, noOverlap: true, onlyChosenShowsSummary: true }, 'two-line title and 80-chapter scroll');
     // Scroll to end of list and verify New chapter & New part are reachable and work
     const newBtn = p.locator('.pp-end button:text-is("New chapter")');
     await newBtn.scrollIntoViewIfNeeded();

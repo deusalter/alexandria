@@ -307,7 +307,7 @@ try {
     await page.keyboard.press('F2');
     must(!(await inCard.isVisible()), 'the names lie in a chapter with words');
     await page.locator('.desk-panel .pp-row.chapter', { hasText: 'Toll' }).click();
-    await page.locator('.desk-panel .pp-row[aria-selected=true] .pp-more').click();
+    await page.keyboard.press('F2');
     await inCard.click();
     await until(() => chapter('02').replaceAll('\r', '').startsWith('Where: Toll'), 'the chapter was not filled: ' + list(ms));
     must(!(await inCard.isVisible()), 'the names stayed over a filled chapter');

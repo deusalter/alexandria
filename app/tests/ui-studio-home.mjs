@@ -842,24 +842,16 @@ await check('Studio Home switcher, gathering sheets at 150% scale, strands, and 
     failures.push(...errs);
   }
 
-  // Check Studio editor Contents (.pp-more >= 24px) and Beside (.begin-name / .begin-n stay in bounds)
+  // Check Studio editor Contents and Beside (.begin-name / .begin-n stay in bounds)
   await p.setViewportSize({ width: 1024, height: 768 });
   await p.evaluate(() => { document.documentElement.style.fontSize = ''; });
   await p.goto(`${a.base}/ui/index.html?theme=proof&light=night&nohint#studio/${t.MS}/01`, { timeout: 45000 });
   await p.waitForSelector('.writing-page .cm-content');
   await p.locator('.read-foot button', { hasText: /^Contents$/ }).click();
   await p.waitForSelector('.desk-panel:not([hidden])');
-  failures.push(...await p.evaluate(() => {
-    const out = [];
-    for (const b of document.querySelectorAll('.pp-more')) {
-      const r = b.getBoundingClientRect();
-      if (r.width > 0 && (r.width < 23.5 || r.height < 23.5)) out.push(`contents pp-more too small (${Math.round(r.width)}x${Math.round(r.height)})`);
-    }
-    return out;
-  }));
   await p.keyboard.press('Escape');
 
-  await p.locator('.read-foot button', { hasText: /^Beside$|^Notes$/ }).click();
+  await p.keyboard.press('Alt+b');
   await p.waitForSelector('.desk-beside:not([hidden]) .beside-book:has-text("Soundings Under the Ice Sheet")');
   failures.push(...await p.evaluate(() => {
     const out = [];

@@ -102,7 +102,7 @@ await studioSuite(({ t, check, open, here, put, settle }) => [
     equal(await p.evaluate(() => AX.state.page.view.state.selection.main.head), caretBefore, 'draft caret preserved when opening note beside');
 
     // Retained query reloads after closed refresh; Escape clears search query first without closing drawer
-    await p.click('.desk-host > .read-foot button:text-is("Contents")');
+    await p.click('.pp-toc-close');
     await p.waitForSelector('.desk-panel[aria-label="Contents"]', { state: 'hidden' });
     await p.evaluate(() => AX.state.page.drawer.refreshNotes());
     await p.click('.desk-host > .read-foot button:text-is("Contents")');
@@ -170,16 +170,15 @@ await studioSuite(({ t, check, open, here, put, settle }) => [
     const shownTools = await p.$$eval('.pp-drawer-foot :is(button, a):not([hidden])', (l) => l.map((b) => b.textContent));
     ok(shownTools.includes('Sources') && shownTools.includes('Questions') && shownTools.includes('Export') && shownTools.includes('Versions') && shownTools.includes('Days'), 'populated tools shown: ' + JSON.stringify(shownTools));
 
-    // Edit button after live redraw still opens the clicked chapter, not row 0
+    // Double-click after live redraw renames the clicked chapter in place, not row 0
     await p.evaluate(() => {
       const v = AX.state.page.view;
       v.dispatch({ changes: { from: v.state.doc.length, insert: ' More.' }, userEvent: 'input' });
     });
     await p.waitForTimeout(220);
-    await p.locator('.desk-panel .pp-row.chapter', { hasText: 'Toll' }).click();
-    await p.locator('.desk-panel .pp-row.chapter', { hasText: 'Toll' }).locator('.pp-more').click();
-    await p.waitForSelector('.pp-edit:not([hidden]) .pp-name');
-    equal(await p.inputValue('.pp-edit .pp-name'), 'Toll', 'Edit after redraw opens clicked chapter');
+    await p.locator('.desk-panel .pp-row.chapter', { hasText: 'Toll' }).dblclick();
+    await p.waitForSelector('.desk-panel .pp-row.is-renaming .pp-inline-name:focus');
+    equal(await p.inputValue('.desk-panel .pp-inline-name'), 'Toll', 'double-click after redraw renames clicked chapter');
     await p.keyboard.press('Escape');
 
     // Export opens overlay with real press controls, traps focus/typing so hidden draft cannot change, and Escape returns
@@ -287,6 +286,116 @@ await studioSuite(({ t, check, open, here, put, settle }) => [
       return { back: !!el && !el.classList.contains('embedded') && el.hidden, embedded: AX.state.page.drawer.embedded };
     });
     equal(restored, { back: true, embedded: false }, 'placeIn(null) restores overlay drawer');
+    await p.close();
+  }),
+
+  () => check('drawer aligns to head edge with hanging chapter numbers, shares one bottom row, supports inline rename and context/keyboard menus', async () => {
+    const a = await t.archive({
+      title: 'The Salt Road',
+      kind: 'novel',
+      chapters: [
+        { n: 1, title: 'Harbour', text: 'First words.' },
+        { n: 2, title: 'Causeway', text: 'Second words.' },
+      ],
+    });
+    const p = await open(a, `/${t.MS}/01`, await t.context({ viewport: { width: 1280, height: 800 } }));
+    await here(p);
+    await p.click('.desk-host > .read-foot button:text-is("Contents")');
+    await p.waitForSelector('.desk-panel[aria-label="Contents"]:not([hidden])');
+
+    // Left-edge alignment matches #head padding-left, chapter numbers hang left of it, and one single bottom row
+    const geom = await p.evaluate(() => {
+      const headEdge = parseFloat(getComputedStyle(document.getElementById('head')).paddingLeft);
+      const panel = document.querySelector('.desk-panel[aria-label="Contents"]');
+      const pr = panel.getBoundingClientRect();
+      const chText = panel.querySelector('.pp-row.chapter .pp-t').getBoundingClientRect();
+      const chNum = panel.querySelector('.pp-row.chapter .pp-n').getBoundingClientRect();
+      const dFoot = panel.querySelector('.pp-drawer-foot').getBoundingClientRect();
+      const pFoot = document.querySelector('.desk-host > .read-foot').getBoundingClientRect();
+      const footContentsHidden = getComputedStyle(document.querySelector('.desk-host > .read-foot .foot-contents')).display === 'none';
+      return {
+        textAtHeadEdge: Math.abs(chText.left - headEdge) <= 2,
+        numHangsLeft: chNum.right < chText.left,
+        sameBottomRow: Math.abs(dFoot.bottom - pFoot.bottom) <= 2 && Math.abs(pFoot.left - pr.right) <= 2,
+        footContentsHidden,
+        noEditButtons: panel.querySelectorAll('.pp-more, .pp-book-more').length === 0,
+      };
+    });
+    equal(geom, { textAtHeadEdge: true, numHangsLeft: true, sameBottomRow: true, footContentsHidden: true, noEditButtons: true }, 'drawer edge, hanging numbers, single bottom row, no Edit buttons');
+
+    // Double-click renames chapter in place; Enter commits
+    await p.locator('.desk-panel .pp-row.chapter', { hasText: 'Causeway' }).dblclick();
+    await p.waitForSelector('.desk-panel .pp-inline-name:focus');
+    await p.fill('.desk-panel .pp-inline-name', 'Outer Causeway');
+    await p.keyboard.press('Enter');
+    await p.waitForSelector('.desk-panel .pp-row.chapter:has-text("Outer Causeway")');
+
+    // Right-click opens chapter menu with Move up, Plan, Put away; Plan opens chapter Plan slip
+    await p.locator('.desk-panel .pp-row.chapter', { hasText: 'Outer Causeway' }).click({ button: 'right' });
+    await p.waitForSelector('.menu-list [role="menuitem"]');
+    const items = await p.$$eval('.menu-list [role="menuitem"]', (l) => l.map((x) => x.textContent.trim()));
+    ok(items.includes('Rename') && items.includes('Plan') && items.includes('New chapter after') && items.includes('Move up') && items.includes('Put away'), 'chapter context menu items: ' + JSON.stringify(items));
+    await p.locator('.menu-list [role="menuitem"]', { hasText: 'Move up' }).click();
+    await p.waitForFunction(() => document.querySelector('.desk-panel .pp-row.chapter .pp-t')?.firstChild?.data === 'Outer Causeway');
+
+    // Shift+F10 opens menu by keyboard and Plan opens the chapter Plan slip
+    await p.locator('.desk-panel .pp-list').focus();
+    await p.keyboard.press('Shift+F10');
+    await p.waitForSelector('.menu-list [role="menuitem"]:has-text("Plan")');
+    await p.locator('.menu-list [role="menuitem"]', { hasText: 'Plan' }).click();
+    await p.waitForSelector('.ch-plan-slot.is-open .ch-plan-text:focus');
+    await p.close();
+  }),
+
+  () => check('new empty book keeps drawer closed with quiet Bring in below first line, and auto-opens on second chapter', async () => {
+    const a = await t.archive({ title: 'Blank Novel', kind: 'novel', chapters: [{ n: 1, title: '', text: '' }] });
+    const p = await open(a, `/${t.MS}/01`, await t.context({ viewport: { width: 1280, height: 800 } }));
+    await here(p);
+    await p.waitForSelector('.ed-bring a');
+    equal(await p.locator('.desk-panel[aria-label="Contents"]:not([hidden])').count(), 0, 'drawer starts closed in new empty book');
+    equal(await p.textContent('.ed-bring a'), 'Bring in', 'quiet Bring in shown below first line');
+
+    // Creating a second chapter auto-opens the drawer without stealing focus and removes Bring in
+    await p.evaluate(() => { const v = AX.state.page.view; v.dispatch({ selection: { anchor: v.state.doc.length } }); v.focus(); });
+    await p.keyboard.press('Control+Enter');
+    await p.waitForSelector('.desk-panel[aria-label="Contents"]:not([hidden])');
+    equal(await p.locator('.ed-bring').count(), 0, 'Bring in gone once second chapter exists');
+    ok(await p.evaluate(() => !!document.activeElement?.closest('.cm-content')), 'editor keeps focus when drawer auto-opens');
+    await p.close();
+  }),
+
+  () => check('part leaf does not push Chapter 1 title half off a 1280x800 Mordant day window', async () => {
+    const chapters = Array.from({ length: 40 }, (_, i) => ({
+      n: i + 1,
+      part: i < 14 ? 1 : i < 27 ? 2 : 3,
+      title: i === 0 ? 'The Last Ferry' : `Chapter ${i + 1}`,
+      text: 'The ferry left the slip before dawn while the harbour lamps still burned on the stone wall.\n\nNobody waited on the quay.',
+    }));
+    const a = await t.archive({
+      title: 'Forty Chapters',
+      kind: 'novel',
+      parts: [{ n: 1, title: 'Coast' }, { n: 2, title: 'Sound' }, { n: 3, title: 'Return' }],
+      chapters,
+    });
+    const p = await open(a, `/${t.MS}/01`, await t.context({ viewport: { width: 1280, height: 800 } }));
+    await here(p);
+    await settle(p);
+    const fit = await p.evaluate(() => {
+      const v = AX.state.page.view;
+      const scroller = v.scrollDOM.getBoundingClientRect();
+      const part = v.contentDOM.querySelector('.ed-part')?.getBoundingClientRect();
+      const ch = v.contentDOM.querySelector('.ed-opening')?.getBoundingClientRect();
+      return {
+        scrollTop: v.scrollDOM.scrollTop,
+        partVisible: Boolean(part && part.top >= scroller.top - 1 && part.bottom <= scroller.bottom),
+        chVisibleWhole: Boolean(ch && ch.top >= scroller.top && ch.bottom <= scroller.bottom),
+        chBottom: ch ? Math.round(ch.bottom) : -1,
+        viewBottom: Math.round(scroller.bottom),
+      };
+    });
+    equal(fit.scrollTop, 0, 'opens at top of first page');
+    ok(fit.partVisible, 'Part 1 visible: ' + JSON.stringify(fit));
+    ok(fit.chVisibleWhole, 'Chapter 1 full title stands whole above fold: ' + JSON.stringify(fit));
     await p.close();
   }),
 ]);
