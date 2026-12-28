@@ -567,7 +567,8 @@ export function mount(main, _route, ctx) {
       const { slot } = pc;
       const notes = [];
       const speed = dayPph({ rows: countedRows(slot.rows) });
-      if (speed.measured && slot.words >= 120) notes.push(Math.round(speed.pph) + ' pages an hour');
+      const dayPagesHr = speed.measured ? Math.round(speed.pph) : 0;
+      if (dayPagesHr > 0 && slot.words >= 120) notes.push(dayPagesHr + ' pages an hour');
       if (slot.notches.length === 1) notes.push('got up once');
       else if (slot.notches.length > 1) notes.push(`got up ${slot.notches.length} times`);
       if (slot.burning && slot.live) notes.push('burning now');
@@ -882,12 +883,16 @@ export function mount(main, _route, ctx) {
         const subText = choice === 'reading' ? 'Reading' : done ? 'Finished' : remaining
           ? (remaining.finished
             ? 'Finished'
-            : remaining.remainingPages
-              ? `${plural(remaining.remainingPages, 'page')}${waxTimeText ? '' : ' left'}`
+            : remaining.remainingPages > 0
+              ? `${plural(remaining.remainingPages, 'page')} left`
               : '')
           : '';
         const p = remaining?.pace;
-        const paceLine = p ? `${p.pph}\u00a0pages\u00a0an\u00a0hour\u00a0· ${p.wpm}\u00a0words\u00a0a\u00a0minute` : '';
+        const paceParts = [
+          p?.pph > 0 ? `${p.pph}\u00a0pages\u00a0an\u00a0hour` : '',
+          p?.wpm > 0 ? `${p.wpm}\u00a0words\u00a0a\u00a0minute` : '',
+        ].filter(Boolean);
+        const paceLine = paceParts.join('\u00a0· ');
 
         const boxW = Math.max(b.w + 72, 230);
         const bookCenterX = b.x + b.w / 2;

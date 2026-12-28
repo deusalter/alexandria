@@ -68,6 +68,9 @@ await check('whole-book pages show cleanly, omit page-range chapter titles, and 
   });
   ok(gap.horiz >= 24 || gap.above >= 24, `today callout clears tall neighbour (${JSON.stringify(gap)})`);
   ok((await p.innerText('.cd-wax-left')).includes('left'), 'time left stands over the unlit candle');
+  ok(/\d+\s+pages?\s+left/i.test(await p.innerText('.cd-book-pages')), 'pages under the book always say "pages left" even when time stands over the wax');
+  const paceTxt = await p.innerText('.cd-book-pace');
+  ok(!/\b0\s+(pages|words)\b/i.test(paceTxt), 'no zero speed shown under the book: ' + paceTxt);
   const chCheck = await p.evaluate(async () => {
     const { realChapterName } = await import('/ui/reading/candles-data.js');
     return [
@@ -420,6 +423,23 @@ await check('today and pointed candle leaves never cross a flame, header, or (wi
     await pOther.locator('.cd-hit[data-date="2026-12-01"]').dispatchEvent('pointerleave');
   }
   await pOther.context().close();
+
+  // Unknown page pace (e.g. while index is rebuilding so chapter words are missing) must never show "0 pages an hour".
+  const pZero = await t.page('#library', { ready: '.lib-lead', w: 1920, h: 1080, query: '?theme=proof&light=night' });
+  await pZero.clock.setFixedTime(new Date('2026-12-31T22:30:00Z'));
+  await pZero.evaluate(async () => {
+    const { A } = await import('/ui/js/archive.js');
+    for (const id of ['t-moby-dick-41', 't-moby-dick-42']) {
+      const ch = A.get(id);
+      if (ch) ch.words = 0;
+    }
+    location.hash = '#your-reading';
+  });
+  await pZero.waitForSelector('.cd-book-pace');
+  const zeroPace = await pZero.innerText('.cd-book-pace');
+  ok(!/\b0\s+pages\s+an\s+hour\b/i.test(zeroPace), 'zero pages an hour omitted while index has no chapter words: ' + zeroPace);
+  ok(/words\s+a\s+minute/i.test(zeroPace), 'known words a minute still shown: ' + zeroPace);
+  await pZero.context().close();
 });
 
 // Clean up any leftover month files created by readings(70)
