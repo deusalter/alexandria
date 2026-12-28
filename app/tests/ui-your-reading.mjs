@@ -228,6 +228,35 @@ await check('resting book thickness scales with real book length and reads strip
   ok(res.highest > 0.3 && res.highest < 0.45, 'highest read fraction honest');
 });
 
+await check('three sittings span the gap even when the last returns to an earlier page', async () => {
+  const p = await t.page('#library', { ready: '.lib-lead' });
+  const span = await p.evaluate(async () => {
+    const { eveningSpan } = await import('/ui/js/places/your-reading.js');
+    return eveningSpan([{ p0: 4, p1: 5 }, { p0: 11, p1: 12 }, { p0: 4, p1: 5 }]);
+  });
+  equal(span, 'p. 4 to 12', 'the middle sitting extends the range');
+});
+
+await check('the saved place moves pages, time and ribbon both forward and back', async () => {
+  const p = await t.page('#library', { ready: '.lib-lead' });
+  const result = await p.evaluate(async () => {
+    const { bookRemaining } = await import('/ui/reading/candles-data.js');
+    const { buildBookForeEdge } = await import('/ui/reading/flat-book.js');
+    const chapters = [{ id: 'c', words: 25600 }];
+    const model = { total: 256, byId: new Map([['c', { f0: 0, f1: 1 }]]),
+      pageForFraction: f => 1 + Math.floor(f * 255.9999) };
+    const rows = [[300, 500], [1000, 1200], [300, 500]].map(([from, to], i) => ({
+      id: String(i), book: 'invented', chapter: 'c', from, to, start: new Date(i * 3600000).toISOString(),
+    }));
+    return [0.14, 0.01, 0, undefined].map(placeFrac => {
+      const left = bookRemaining(chapters, { rows, lastRow: rows.at(-1), pace: { wpm: 200 }, placeFrac }, model);
+      const edge = buildBookForeEdge(chapters, rows, [], { pages: model.total, placeFrac });
+      return [left.remainingPages, left.remainingSeconds, edge.highestFrac];
+    });
+  });
+  equal(result, [[220, 6605, 0.14], [253, 7603, 0.01], [255, 7680, 0], [251, 7530, 500 / 25600]], 'saved place wins, even at the beginning');
+});
+
 // Clean up any leftover month files created by readings(70)
 fs.rmSync(path.join(t.dir, 'reading', 'sessions'), { recursive: true, force: true });
 await t.finish();

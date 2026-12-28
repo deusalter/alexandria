@@ -35,6 +35,12 @@ function countedRows(rows) {
   });
 }
 
+export function eveningSpan(passages) {
+  const spans = passages.filter(p => p?.p0 != null && p.p1 != null);
+  if (!spans.length) return '';
+  return pageSpan(formatPage(Math.min(...spans.map(p => p.p0))), formatPage(Math.max(...spans.map(p => p.p1))));
+}
+
 async function resolvePassage(row) {
   const work = A.get(row.book);
   if (!work) return null;
@@ -44,7 +50,7 @@ async function resolvePassage(row) {
   const chapter = A.get(row.chapter);
   if (!chapter || chapter.workId !== row.book) return null;
   const chTitle = pageRange(chapter.title || chapter.short || chapter.label) ? '' : chapter.title || chapter.short || chapter.label || '';
-  let pages = '', p0 = null, p1 = null;
+  let p0 = null, p1 = null;
   if (row.to > row.from) {
     const model = createBookPageModel(work);
     if (model.byId.has(row.chapter)) {
@@ -53,10 +59,9 @@ async function resolvePassage(row) {
         Math.min(1, (word + 0.5) / Math.max(1, chapter.words || row.to)));
       p0 = at(row.from);
       p1 = at(row.to - 1);
-      pages = pageSpan(formatPage(p0), formatPage(p1));
     }
   }
-  return { chTitle, pages, p0, p1 };
+  return { chTitle, p0, p1 };
 }
 
 export function mount(main, _route, ctx) {
@@ -85,7 +90,7 @@ export function mount(main, _route, ctx) {
   let dead = false;
   let monthsNav = null;
   let monthsCanvas = null;
-  const passageCache = new Map();
+  const passageCache = new WeakMap();
   const phraseCache = new Map();
   const phraseInFlight = new Set();
 
@@ -202,22 +207,11 @@ export function mount(main, _route, ctx) {
 
   function ensurePassages(slot) {
     if (!slot) return;
-    const byBook = [];
-    for (const row of slot.rows) {
-      let grp = byBook.find(g => g.book === row.book);
-      if (!grp) { grp = { book: row.book, rows: [] }; byBook.push(grp); }
-      grp.rows.push(row);
-    }
-    const missing = [];
-    for (const g of byBook) {
-      for (const row of [g.rows[0], g.rows.at(-1)]) {
-        if (row && !passageCache.has(row.id) && !missing.includes(row)) missing.push(row);
-      }
-    }
+    const missing = slot.rows.filter(row => !passageCache.has(row));
     if (!missing.length) return;
     Promise.all(missing.map(async row => {
       const res = await resolvePassage(row);
-      passageCache.set(row.id, res);
+      passageCache.set(row, res);
     })).then(() => {
       if (!dead && page.isConnected && lastLayout) paintDynamic(lastLayout);
     }).catch(() => {});
@@ -234,22 +228,16 @@ export function mount(main, _route, ctx) {
     const nodes = [];
     byBook.forEach((grp, idx) => {
       if (idx > 0) nodes.push(idx === byBook.length - 1 ? ', and ' : ', ');
-      const first = grp.rows[0], last = grp.rows.at(-1);
+      const last = grp.rows.at(-1);
       const name = titleOf(grp.book);
       nodes.push(A.get(grp.book)
         ? h('a', { class: 'cd-cap-book', href: '#reader/' + encodeURIComponent(last.chapter) }, name)
         : h('span', { class: 'cd-cap-book' }, name));
-      const firstInfo = passageCache.get(first.id);
-      const info = passageCache.get(last.id);
+      const info = passageCache.get(last);
       const chName = byBook.length === 1 ? realChapterName(info?.chTitle, name) : '';
       if (chName) nodes.push(`, ${chName}`);
-      let pages = info?.pages || '';
-      if (grp.rows.length > 1 && firstInfo?.p0 != null && info?.p1 != null) {
-        const lo = Math.min(firstInfo.p0, info.p0);
-        const hi = Math.max(firstInfo.p1, info.p1);
-        pages = pageSpan(formatPage(lo), formatPage(hi));
-      }
-      if (pages) nodes.push(`, ${pages}`);
+      const pages = eveningSpan(grp.rows.map(row => passageCache.get(row)));
+      if (pages) nodes.push(', ' + pages);
     });
     return nodes;
   }
@@ -985,7 +973,9 @@ export function mount(main, _route, ctx) {
   function loadBookRemaining() {
     const cur = table?.currentBook;
     if (!cur || !A.get(cur.id)) { remaining = null; foreEdge = null; remainingForBook = null; return; }
-    const key = cur.id + ':' + (cur.lastRow?.chapter || '') + ':' + (cur.lastRow?.to || 0) + ':' + (cur.pace?.wpm || 0) + ':' + (cur.rows?.length || 0) + ':' + (cur.placeFrac || 0);
+    const saved = store.get('place.' + cur.id, null)?.book;
+    if (Number.isFinite(saved)) cur.placeFrac = Math.max(0, Math.min(1, saved));
+    const key = cur.id + ':' + (cur.lastRow?.chapter || '') + ':' + (cur.lastRow?.to || 0) + ':' + (cur.pace?.wpm || 0) + ':' + (cur.rows?.length || 0) + ':' + (cur.placeFrac ?? '');
     if (remainingForBook === key) return;
     remainingForBook = key;
     openBook(cur.id).then(list => {
@@ -993,7 +983,7 @@ export function mount(main, _route, ctx) {
       const w = A.get(cur.id);
       const model = createBookPageModel(w);
       const chapters = w?.anchorTexts?.length ? w.anchorTexts.map(id => A.get(id)).filter(Boolean) : list;
-      if (cur.placeFrac && !cur.rows?.length) {
+      if (!cur.rows?.length) {
         const ch = cur.lastRow?.chapter ? A.get(cur.lastRow.chapter) : null;
         if (ch && !cur.chapterTitle) cur.chapterTitle = ch.title || ch.short || ch.label || '';
         remaining = { remainingFrac: Math.max(0.14, 1 - cur.placeFrac), finished: cur.placeFrac >= 0.985, remainingPages: 0, remainingSeconds: 0 };
@@ -1001,7 +991,7 @@ export function mount(main, _route, ctx) {
         remaining = bookRemaining(chapters, { ...cur, pace: pace(countedRows(cur.rows)) }, model);
       }
       const notes = (A.annotations || []).filter(a => a.workId === cur.id);
-      foreEdge = buildBookForeEdge(chapters, cur.rows, notes, { id: cur.id, pages: model.total, spineColor: bookColor(cur.id), placeFrac: cur.placeFrac || 0 });
+      foreEdge = buildBookForeEdge(chapters, cur.rows, notes, { id: cur.id, pages: model.total, spineColor: bookColor(cur.id), placeFrac: cur.placeFrac });
       const choice = w && lastLineChoice(w);
       if (remaining && (choice || through(w))) {
         remaining.finished = through(w);

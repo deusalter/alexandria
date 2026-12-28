@@ -293,11 +293,14 @@ export function bookRemaining(chapters, bookInfo, model) {
   }
   if (!totalWords) return null;
   if (chapterFraction === null) readWords = Math.min(totalWords, sum(bookInfo.rows, 'words'));
+  const saved = bookInfo.placeFrac;
+  if (Number.isFinite(saved)) readWords = Math.round(totalWords * saved);
   const remainingWords = Math.max(0, totalWords - readWords);
   const remainingFrac = Math.max(0, Math.min(1, remainingWords / totalWords));
   const readFrac = 1 - remainingFrac;
   const entry = model.byId.get(targetChapter);
-  const position = entry && chapterFraction !== null ? entry.f0 + (entry.f1 - entry.f0) * chapterFraction : readFrac;
+  const position = Number.isFinite(saved) ? saved
+    : entry && chapterFraction !== null ? entry.f0 + (entry.f1 - entry.f0) * chapterFraction : readFrac;
   const remainingPages = remainingWords > 0 ? Math.max(0, model.total - model.pageForFraction(position)) : 0;
   const rate = bookInfo.pace;
   const remainingSeconds = rate?.wpm > 0 ? Math.round((remainingWords / rate.wpm) * 60) : null;
