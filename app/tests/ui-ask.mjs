@@ -1165,6 +1165,25 @@ try {
       must(quote === 'lamp went out.\n\nOil\ttwo jars\nWick\tone\n\nNo one came.\n\nThen it was day', `sent${backwards ? ', drawn from the end' : ''}: ${JSON.stringify(quote)}`);
       must(textId === lamp, 'it is kept in the chapter where it ends');
     }
+    await open(lamp, 'the tide ran');
+    const table = await page.evaluate(() => {
+      const b = document.querySelector('.column .table[data-block]'), r = document.createRange();
+      r.selectNodeContents(b.querySelector('table'));
+      const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+      return b.dataset.block;
+    });
+    const cells = await asks('How much oil?');
+    must(cells.quote === 'Oil\ttwo jars\nWick\tone' && cells.block === table, JSON.stringify(cells));
+    await open(tide, 'He went home.');
+    const last = await page.evaluate(() => {
+      const b = [...document.querySelectorAll('p[data-block]')].find(b => b._text === 'He went home.');
+      const col = b.closest('.column'), r = document.createRange();
+      r.setStartBefore(b); r.setEnd(col, col.childNodes.length);
+      const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+      return b.dataset.block;
+    });
+    const past = await asks('Where did he go?');
+    must(past.quote === 'He went home.' && past.block === last, JSON.stringify(past));
     // Words that stand there three times are marked, another day, where they go on into the next paragraph.
     await open(tide, 'for a year');
     await choose(['so. It was', 'It was so.'], ['for a year', 'It was']);
