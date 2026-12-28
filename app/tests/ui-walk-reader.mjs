@@ -77,8 +77,8 @@ try {
   // 1. Open from Library
   await runner.check('Reader: open book from Library', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#library`, { waitUntil: 'load' });
-    await page.waitForSelector('.lib-go .primary', { timeout: 6000 });
-    await page.locator('.lib-go .primary').click();
+    await page.waitForSelector('.shelf [role=option][aria-selected=true]', { timeout: 6000 });
+    await page.locator('.shelf [role=option][aria-selected=true]').click();
     await page.waitForSelector('.page.reader .blk', { timeout: 6000 });
     const colText = (await page.locator('.page.reader .column').first().innerText()).replaceAll('\u00ad', '');
     if (!colText.includes('mark cut into stone')) throw new Error('Chapter 1 text missing in Reader');

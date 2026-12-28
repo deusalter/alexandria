@@ -8,7 +8,7 @@
 //   - One door: "Open your library", always visible at 1280x800 and 1920x1080.
 import { goOnAdding } from '../adding.js';
 import { A, AGENTS, agentName, api } from '../archive.js';
-import { on } from '../bus.js';
+import { emit, on } from '../bus.js';
 import { h } from '../dom.js';
 import { comingBack, getIt } from '../no-agent.js';
 import { toast } from '../pieces.js';
@@ -102,6 +102,7 @@ export function mountPharosSetup(host, { onOpenLibrary, onBringIn } = {}) {
       const syncDone = (res?.sources?.imported?.length || 0) + (res?.sources?.completed?.length || 0) > 0;
       const queuedIds = new Set((res?.items || []).map((x) => x.id).filter(Boolean));
       if (syncDone) {
+        emit('import:kept');
         if (onBringIn) onBringIn();
       } else if (queuedIds.size && onBringIn) {
         stopPendingBring?.();

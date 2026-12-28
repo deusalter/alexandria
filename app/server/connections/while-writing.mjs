@@ -2,7 +2,7 @@
 // on the paragraph they have just written, or silence.
 //
 // 1. Free and local, always: an earlier passage that already says it in nearly the same words.
-// 2. Only when the person has said yes to this agent (`whileWriting.allowed`, `.agent`): their own agent puts the
+// 2. After consent, try the paragraph itself against the index. Without a close match, the agent puts the
 //    paragraph's idea into plain sentences and names passages it remembers. Those words are only
 //    search terms: the archive's full-text index is searched with them on this computer, and
 //    nothing the agent remembers is ever shown.
@@ -17,6 +17,7 @@
 
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { pickModelForTier } from '../agents/route-model.mjs';
 import { withArchiveIndex } from '../archive.mjs';
 import { todayIso } from '../fs-atomic.mjs';
 import { AGENT_DISPLAY_NAME, classifyCliError, getConversationRunner, probeSingleAgent, resolveAgentBinary } from '../agents/cli.mjs';
@@ -382,8 +383,8 @@ async function askAgent(archiveDir, ctx, prompt, items) {
     const rec = await recordOutbound(archiveDir, { agent, purpose: WHILE_WRITING, place: 'studio', items, excluded: [], promptChars: prompt.length });
     sent = true;
     const raw = typeof runner === 'function'
-      ? await runner({ agent, prompt, signal: entry.ac.signal, timeoutMs, purpose: WHILE_WRITING })
-      : await runIsolatedAgentPrompt({ agent, prompt, archiveDir, outboundId: rec.id, signal: entry.ac.signal, timeoutMs, whileWriting: true });
+      ? await runner({ agent, model: ctx.model, prompt, signal: entry.ac.signal, timeoutMs, purpose: WHILE_WRITING })
+      : await runIsolatedAgentPrompt({ agent, model: ctx.model, prompt, archiveDir, outboundId: rec.id, signal: entry.ac.signal, timeoutMs, whileWriting: true });
     await stopIfNotAllowed();
     troubles.delete(path.resolve(archiveDir));
     return raw;
@@ -516,7 +517,7 @@ export async function findWhileWriting(archiveDir, opts = {}) {
   const agent = await whoIsAsked(may, opts.runner);
   if (!agent || (!opts.runner && !(await isInstalled(agent)))) return answer(echo, { agentSkippedReason: 'not-installed' });
   if (!may.allowed || may.agent !== agent) return answer(echo, { asks: true, agentSkippedReason: 'not-answered' });
-  if (may.remainingToday < CALLS_PER_PARAGRAPH) return answer(echo, { agentSkippedReason: 'ceiling' });
+  if (may.remainingToday < 1) return answer(echo, { agentSkippedReason: 'ceiling' });
   if (inTrouble(root)) return answer(echo, { agentSkippedReason: 'failed' });
 
   // Nothing is awaited between this look and taking the place, so two can't both have it.
@@ -544,18 +545,34 @@ export async function findWhileWriting(archiveDir, opts = {}) {
   };
   try {
     const key = crypto.createHash('sha256').update(JSON.stringify([root, draftRef, agent, clean])).digest('hex');
+    const models = agent === 'claude' || opts.runner ? [] : (await probeSingleAgent(agent)).models;
+    ctx.model = pickModelForTier(agent, 'quick', models).model;
     let search = recallSearch(key);
+    let shortlist;
     if (search === undefined) {
+      // Use the same exclusions, ranking and privacy checks as the expanded search.
+      const stems = new Set(tok.stems);
+      if (stems.size >= 5) {
+        const direct = await withIndex(idx => findShortlist(archiveDir, idx, { plain: [clean], recalled: [] }, keep, maybeYield));
+        const matches = direct.filter(candidate => {
+          const shared = new Set(extractContentTokens(sentText(candidate)).stems.filter(word => stems.has(word)));
+          return shared.size >= 5 && shared.size >= stems.size * 0.4;
+        });
+        if (matches.length) shortlist = matches;
+      }
+    }
+    if (!shortlist && search === undefined) {
+      if (may.remainingToday < CALLS_PER_PARAGRAPH) return answer(echo, { agentSkippedReason: 'ceiling' });
       search = readSearchAnswer(await askAgent(archiveDir, ctx, buildSearchPrompt(clean), [draftItem]));
       if (search) rememberSearch(key, search);
     }
-    if (!search) {
+    if (!shortlist && !search) {
       await said(null);
       return answer(echo, { agentSkippedReason: 'malformed' });
     }
-    if (!search.idea) return answer(await said(null), { judged: true });
+    if (!shortlist && !search.idea) return answer(await said(null), { judged: true });
 
-    const shortlist = await withIndex((idx) => findShortlist(archiveDir, idx, search, keep, maybeYield));
+    shortlist ??= await withIndex((idx) => findShortlist(archiveDir, idx, search, keep, maybeYield));
     if (shortlist.length === 0) return answer(await said(null), { judged: true });
     const texts = shortlist.map(sentText);
     const raw = await askAgent(archiveDir, ctx, buildChoicePrompt(clean, texts), [

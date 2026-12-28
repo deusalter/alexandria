@@ -32,7 +32,7 @@ export async function pagesBeyond(archiveDir, rewrite) {
   for (const file of files) {
     const text = await fsp.readFile(at(archiveDir, file)).then((buf) => (buf.includes('[') ? read(at(archiveDir, file)) : null), () => null);
     const page = text && rewrite(text, isOwn(archiveDir, file));
-    if (page?.changes) out.push({ path: file, was: contentRevision(text), text: page.content });
+    if (page?.changes) out.push({ path: file, was: contentRevision(text), before: text, text: page.content });
   }
   return out;
 }
