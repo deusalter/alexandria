@@ -122,6 +122,33 @@ try {
     await open('settings/archive'); const back = page.getByRole('button', { name: 'Put back' }), on = () => page.evaluate(() => document.activeElement.innerText); await back.first().waitFor(); ok(await back.count() === 2, 'not both are listed');
     await back.first().press('Enter'); await waitForCondition(async () => await back.count() === 1, 'it is still listed'); ok(await on() === 'Put back', 'the keyboard is at ' + (await on()).slice(0, 40)); await back.press('Enter'); await waitForCondition(async () => await back.count() === 0, 'the other is still listed'); ok(await on() === 'Archive', 'with none left it is at ' + (await on()).slice(0, 40));
   });
+  await runner.check('cloth swatches are at least 24px, choices wrap inside details at 150% scale, and Legenda author stays clear of title', async () => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await open(`library/${work.id}/details`);
+    await page.waitForSelector('.det-cloth button');
+    const swatchMin = await page.$$eval('.det-cloth button', (els) => Math.min(...els.map((e) => Math.min(e.getBoundingClientRect().width, e.getBoundingClientRect().height))));
+    ok(swatchMin >= 23.5, `cloth swatch smaller than 24px (${swatchMin})`);
+    await page.evaluate(() => { document.documentElement.style.fontSize = '24px'; window.dispatchEvent(new Event('resize')); });
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const overflow = await page.evaluate(() => {
+      const box = document.querySelector('.det-fields').getBoundingClientRect();
+      return [...document.querySelectorAll('.det-row .choice button')].filter((b) => b.getBoundingClientRect().right > box.right + 1.5).map((b) => b.textContent.trim());
+    });
+    ok(!overflow.length, `choice button overflowed details box at 150%: ${overflow.join(', ')}`);
+    await page.evaluate(() => { document.documentElement.style.fontSize = ''; window.dispatchEvent(new Event('resize')); });
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=legenda&light=night&nohint#library`);
+    await page.waitForSelector('.lib-journal .lib-by .lib-who');
+    await page.evaluate(() => document.fonts.ready);
+    const gap = await page.evaluate(() => {
+      const who = document.querySelector('.lib-journal .lib-by .lib-who');
+      const det = document.querySelector('.lib-journal .lib-details');
+      const rng = document.createRange();
+      rng.selectNodeContents(who); const wr = rng.getBoundingClientRect();
+      rng.selectNodeContents(det); const dr = rng.getBoundingClientRect();
+      return dr.top - wr.bottom;
+    });
+    ok(gap >= -1, `Legenda author overlapped book title (${Math.round(gap)}px)`);
+  });
   await runner.check('zero uncaught page errors', () => ok(!pageErrors.length, pageErrors.join(' | ')));
 } finally { await browser.close(); await srv.stop(); }
 process.exit(runner.finish() ? 1 : 0);

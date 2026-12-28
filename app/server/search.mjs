@@ -1789,7 +1789,7 @@ export async function rowsAsSeen(words, { most, look = most * 5, rowsFor, read }
  * that may be read; it is left out when there are none. `keptBack(id)` is told of one that would have answered.
  * Returns the best first.
  */
-export async function findPassages(archiveDir, { q, kinds, workId = null, limit = 25, mayRead = () => true, isPrivate = null, keptBack = () => {}, asSent = null, snippetChars = 260 }) {
+export async function findPassages(archiveDir, { q, kinds, workId = null, limit = 25, maxChapters = null, skipSync = false, mayRead = () => true, isPrivate = null, keptBack = () => {}, asSent = null, snippetChars = 260 }) {
   const { definitionsIn } = await import('./memory/closed-names.mjs');
   const raw = String(q || '').slice(0, MAX_QUERY_CHARS);
   const words = wordsAskedFor(raw);
@@ -1801,7 +1801,7 @@ export async function findPassages(archiveDir, { q, kinds, workId = null, limit 
 
   return withArchiveIndex(archiveDir, async (idx) => {
     await idx.waitForSmallLibrary();
-    await idx.sync();
+    if (!skipSync) await idx.sync();
     const meta = getSearchMetaCache(idx);
     const scope = workId ? meta.workIdToIdx.get(workId) : -1;
     if (scope === undefined) return [];
@@ -1824,7 +1824,9 @@ export async function findPassages(archiveDir, { q, kinds, workId = null, limit 
 
     const row = idx.db.prepare(`SELECT doc_id, ref_key, kind, entity_id, work_id, text_id, block_id, author, title, subtitle, date,
       CASE WHEN kind = 'book' THEN '' ELSE content END AS content FROM search_docs WHERE doc_id = ?`);
-    const mostChapters = cjk || workId ? CHAPTERS_READ_IN_ONE_BOOK : CHAPTERS_READ;
+    const mostChapters = Number.isInteger(maxChapters) && maxChapters > 0
+      ? maxChapters
+      : (cjk || workId ? CHAPTERS_READ_IN_ONE_BOOK : CHAPTERS_READ);
     /** What may be searched here: a file of the notes folder is searched with its links (memory/linked-notes.mjs). */
     const wanted = (id, book) => {
       const { kc, wi } = of(id);
