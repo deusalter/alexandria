@@ -329,23 +329,33 @@ export function makeNotes(o) {
     for (const id of marksByBlock(marks).keys()) flow().replaceBlock(page, id, byBlock);
   }
   function add(page, m) { (page.chapter.marks ||= []).push(m); paint(page, m); return m; }
-  const make = (page, part) => add(page, { id: fresh(), draft: true, note: '', ...passage(part) });
+  const draft = part => ({ id: fresh(), draft: true, note: '', ...passage(part) });
   const pageOf = (el) => { const id = el.closest('.book')?.dataset.text; const p = P(); return p && p.id === id ? p : flow().pageOf?.(id) || p; };
-  const same = (page, part) => (page.chapter.marks || []).find((m) => [m, ...m.further || []].some(p => p.block === part.block && p.start <= part.start && p.end >= part.end));
+  const covers = (p, part) => p.block === part.block && p.start <= part.start && p.end >= part.end;
+  const same = (page, part) => (page.chapter.marks || []).find((m) => covers(m, part) || m.further?.some(p => covers(p, part)));
 
   async function mark(sel = current()) {
     if (!sel) return; getSelection().removeAllRanges(); hide();
     const made = [];
-    for (const part of sel.parts) { const page = pageOf(part.el); if (same(page, part)) continue; const m = make(page, part); made.push([page, m]); flow().settle(page); }
+    // Mark still keeps a separate entry per paragraph. Set the page only once, even for Select all.
+    for (const [page, parts] of Map.groupBy(sel.parts, part => pageOf(part.el))) {
+      const freshMarks = parts.filter(part => !same(page, part)).map(draft);
+      if (!freshMarks.length) continue;
+      for (const m of freshMarks) { (page.chapter.marks ||= []).push(m); made.push([page, m]); }
+      paint(page, ...freshMarks); flow().settle(page);
+    }
     // One that is taken away while it is on its way waits for that: chain.
     try { for (const [page, m] of made) { if (m.gone) continue; const sent = create(page, m, ''); m.chain = sent.catch(() => {}); await sent; } } catch (e) { made.forEach(([page, m]) => m.draft && !m.gone && discard(page, m)); o.say(why(e, 'The mark could not be saved.')); }
   }
   function note(sel = current()) {
-    if (!sel) return; const part = sel.parts[0], page = pageOf(part.el); getSelection().removeAllRanges(); hide();
+    if (!sel) return;
+    const part = sel.parts[0], page = pageOf(part.el);
+    if (sel.parts.some(p => pageOf(p.el) !== page)) return o.say('Choose words in one chapter for a note.');
+    getSelection().removeAllRanges(); hide();
     const chosen = { ...span(part), quote: sel.quote };
     if (sel.parts.length > 1) chosen.further = sel.parts.slice(1).map(span);
     const old = (page.chapter.marks || []).find(m => samePassage(m, chosen));
-    begin(page, old || make(page, chosen));
+    begin(page, old || add(page, draft(chosen)));
   }
   function showStart(page, it) {
     const r = it.find()?.getClientRects()[0], c = page.col.getBoundingClientRect(), s = o.scroller.getBoundingClientRect();
@@ -361,7 +371,7 @@ export function makeNotes(o) {
   }
   function ask(sel = current()) { if (sel) { hide(); ctx.ask?.(sel); } }
   async function copy(sel = current()) { if (!sel) return; await navigator.clipboard.writeText(sourced(said(sel))); hide(); o.say('Copied.'); }
-  const said = (sel) => sel.other ? asWritten(getSelection().toString()) : sel.quote;   // with a table in it: as the browser gives it
+  const said = (sel) => sel.other ? asWritten(getSelection().toString()) : sel.quote;   // a selection that also contains material outside the book’s text
   const sourced = (q) => ctx.source && ctx.store?.get('copy.source', false) ? `${q}\n${ctx.source(P()?.id)}` : q;
 
   function quote(sel = current()) { if (!sel) return; hide(); getSelection().removeAllRanges(); ctx.quote({ text: sel.quote, textId: pageOf(sel.parts[0].el).id, block: sel.parts[0].block, start: sel.parts[0].start }); }

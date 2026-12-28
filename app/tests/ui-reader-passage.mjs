@@ -50,6 +50,34 @@ await check('through the last line of a chapter on facing pages, one note surviv
   await until(() => !saved().length, 'clear');
 });
 
+await check('Ctrl+A keeps the words on both pages, including a heading, a table, a picture caption and italics', async () => {
+  const p = await open(true);
+  await p.evaluate(() => AX.state.page.col.focus({ preventScroll: true }));
+  await p.keyboard.press('Control+a');
+  await p.click('.selbar button:text-is("Note")');
+  await p.keyboard.insertText('All the soundings.');
+  await p.keyboard.press('Escape');
+  await until(() => saved().length === 1, 'whole chapter');
+  const a = saved()[0];
+  ok(a.quote.startsWith('The ferry') && a.quote.includes('The reckoning\n\nTuesday\tFour feet\nFriday\tSeven feet\n\nThe old landing') && a.quote.endsWith(ending.at(-1)));
+  await p.reload();
+  await p.waitForSelector('.note .nt');
+  equal(await p.locator('.blk:has(mark.hl)').count(), 11);
+  equal(await p.locator('.table td mark.hl').count(), 4);
+  equal(await p.locator('figcaption mark.hl').count(), 1);
+  ok(await p.evaluate(async () => {
+    const { finder, allMarks } = await import('/ui/js/mind/marks.js');
+    return allMarks().filter(finder('soundings ferrymen')).length === 1;
+  }), 'find by a word in the note and one in a later paragraph');
+  await p.hover('.note .nt'); await p.click('.note-acts button:text-is("Remove")');
+  await until(() => !saved().length, 'clear');
+  await chooseEnd(p);
+  await p.click('.selbar .sel-more'); await p.click('.selbar button:text-is("Copy cited")');
+  await p.waitForSelector('.read-status >> text=Copied with citation.');
+  const copied = await p.evaluate(() => navigator.clipboard.readText());
+  ok(ending.every(para => copied.includes(para)), copied);
+});
+
 for (const turned of [false, true]) await check((turned ? 'turn' : 'scroll') + ': all seven actions take the same words', async () => {
   const p = await open(turned);
   const all = await p.evaluate(() => [...AX.state.page.col.querySelectorAll('.blk')].map(b => b._text).filter(Boolean).join('\n\n'));

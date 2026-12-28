@@ -2,7 +2,11 @@
 // each, as between lines of verse. No figure, page number or ornamental text is added to a quote.
 export function figureWords(b) {
   if (b.kind === 'image') return String(b.caption || '');
-  if (b.kind === 'table') return [ ...b.caption ? [b.caption] : [], ...[...b.headers || [], ...b.rows || []].map(row => row.join('\t')) ].join('\n');
+  if (b.kind === 'table') {
+    const rows = [...(b.headers || []), ...(b.rows || [])].map(row => row.join('\t'));
+    if (b.caption) rows.unshift(b.caption);
+    return rows.join('\n');
+  }
   return null;
 }
 
@@ -35,7 +39,7 @@ export function ranges(a) {
 }
 
 // The page and the archive keep one note. Only the typesetter needs a mark in each block.
-export function marksByBlock(marks = []) {
-  const all = marks.flatMap(m => m.further ? [m, ...m.further.map(p => ({ ...p, id: m.id, note: m.note, kind: m.kind }))] : [m]);
+export function marksByBlock(marks) {
+  const all = (marks || []).flatMap(m => m.further ? [m, ...m.further.map(p => ({ ...p, id: m.id, note: m.note, kind: m.kind }))] : [m]);
   return Map.groupBy(all, m => m.target || m.block);
 }
