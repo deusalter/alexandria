@@ -17,7 +17,19 @@ export async function prepare(dir) {
     'A bell sounded. We were home.',
   ].join('\n\n'));
 }
-export default async ({ page }) => {
+export default async ({ page, shot }) => {
+  await page.click('.press-kinds [data-id=pdf]');
+  await page.waitForFunction(() => {
+    const frame = document.querySelector('.press-frame:not(.coming)');
+    return frame?.src.includes('format=pdf') && !document.querySelector('.press-frame.coming') && AX.state.place.press.info;
+  });
+  await page.evaluate(() => {
+    const doc = document.querySelector('.press-frame').contentDocument;
+    const mark = doc.querySelector('mark'), lead = doc.querySelector('span.lead-in');
+    if (!mark || doc.defaultView.getComputedStyle(mark).backgroundColor !== 'rgb(255, 255, 0)') throw Error('Missing highlight');
+    if (lead && doc.defaultView.getComputedStyle(lead).backgroundColor === 'rgb(255, 255, 0)') throw Error('Yellow lead-in');
+  });
+  await shot('print');
   await page.click('.press-kinds [data-id=docx]');
   await page.waitForFunction(() => {
     const frame = document.querySelector('.press-frame:not(.coming)');
