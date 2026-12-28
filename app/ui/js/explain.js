@@ -11,10 +11,38 @@ import { announce, whyNow } from './pieces.js';
 import { store } from './store.js';
 import { askServer, newRun, stopRun } from './stream.js';
 import { fetchAgents, knownAgentList, usableAgents } from './yours.js';
+import { bring } from '../reader/margin.js';
+import { rangeOf } from '../reader/offsets.js';
 
-const WIDE_MARGIN = 200;
+const WIDE_MARGIN = 220;
 let active = null; // current open Explain session
 const keptTitles = new Set();
+
+const draftStorageKey = () => 'alexandria:explain-drafts:' + ((typeof window !== 'undefined' && window.ALEXANDRIA_STATE_META?.archive) || 'default');
+function readDrafts() {
+  try {
+    const raw = localStorage.getItem(draftStorageKey());
+    const parsed = raw ? JSON.parse(raw) : null;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch { return {}; }
+}
+function writeDrafts(map) {
+  try {
+    const keys = Object.keys(map);
+    if (!keys.length) { localStorage.removeItem(draftStorageKey()); return; }
+    if (keys.length > 60) for (const k of keys.slice(0, keys.length - 60)) delete map[k];
+    localStorage.setItem(draftStorageKey(), JSON.stringify(map));
+  } catch {}
+}
+const getDraft = (id) => (id ? String(readDrafts()[id] || '') : '');
+function setDraft(id, value) {
+  if (!id) return;
+  const text = String(value || '');
+  const map = readDrafts();
+  if (text.trim()) map[id] = text;
+  else delete map[id];
+  writeDrafts(map);
+}
 
 async function keepExplanationNote(source, content) {
   const cleanSource = String(source || 'Reading')
@@ -177,13 +205,14 @@ export function openExplain(opts = {}) {
   const anchor = anchorFn?.();
   const spread = flow?.type.turned && flow.geo.spread;
   const side = spread && anchor && (anchor.left + anchor.right) > col.left + col.right ? 'right' : 'left';
-  const margin = P?.[side]?.getBoundingClientRect();
-  const hostBox = host.getBoundingClientRect();
-  const available = spread && margin?.width
-    ? (side === 'left' ? col.left - hostBox.left : hostBox.right - col.right) - 36
-    : margin?.width || 0;
-  const useLeaf = !P || !flow || available < WIDE_MARGIN || (flow.type.turned && !spread);
-  const narrowMargin = !useLeaf && (spread || (margin?.width || available || 0) < 230);
+  const marginEl = P?.[side] || null;
+  const margin = marginEl?.getBoundingClientRect();
+  const scale = flow?.geo?.scale || 1;
+  const marginW = margin?.width || 0;
+  const minMargin = Math.round(WIDE_MARGIN * scale);
+  const marginCrowded = Boolean(spread && marginEl && (marginEl.classList.contains('brim') || [...marginEl.children].filter((el) => !el.hidden).length >= 3));
+  const useLeaf = !P || !flow || marginW < minMargin || marginCrowded || (flow.type.turned && !spread);
+  const narrowMargin = !useLeaf && marginW < Math.round(260 * scale);
 
   const session = {
     id: saved?.id || null,
@@ -233,8 +262,23 @@ export function openExplain(opts = {}) {
 
   function place() {
     if (session.closed) return;
-    if (session.leaf) session.leaf.place();
-    else if (P && flow) flow.settle(P);
+    if (session.leaf) {
+      session.leaf.place();
+    } else if (P && flow) {
+      flow.settle(P);
+      if (session.rootEl?.isConnected) {
+        const box = boundsFn?.();
+        const capBottom = box ? Math.min(window.innerHeight - 12, box.bottom) : window.innerHeight - 12;
+        const r = session.rootEl.getBoundingClientRect();
+        if (r.bottom > capBottom) {
+          const z = session.rootEl.currentCSSZoom || flow?.geo?.scale || 1;
+          const room = Math.max(140, Math.floor(capBottom - Math.max(box?.top || 12, r.top) - 4));
+          session.rootEl.style.maxHeight = Math.floor(room / z) + 'px';
+          flow.settle(P);
+        }
+        bring(session.rootEl);
+      }
+    }
   }
 
   async function loadKnows() {
@@ -418,6 +462,7 @@ export function openExplain(opts = {}) {
           placeholder: narrowMargin ? 'Ask more' : 'Ask a follow-up…',
           'aria-label': 'Follow-up question',
           autocomplete: 'off',
+          oninput: () => setDraft(session.id, session.followInput.value),
           onkeydown: (e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
               e.preventDefault();
@@ -425,11 +470,14 @@ export function openExplain(opts = {}) {
               const q = session.followInput.value.trim();
               if (q && !running()) {
                 session.followInput.value = '';
+                setDraft(session.id, '');
                 sendDepth('followup', q);
               }
             }
           },
         });
+        const pending = getDraft(session.id);
+        if (pending) session.followInput.value = pending;
       }
 
       const answers = session.turns.filter(t => t.by !== 'you' && t.status === 'done' && t.text);
@@ -721,6 +769,7 @@ export function openExplain(opts = {}) {
   let handle = null;
   function close({ reason = 'close', outside = false, silent = false } = {}) {
     if (session.closed) return;
+    if (session.id && session.followInput) setDraft(session.id, session.followInput.value);
     session.closed = true;
     if (active === handle) active = null;
     setPassageHighlight(null);
@@ -828,6 +877,16 @@ export function openExplain(opts = {}) {
     }
     flow.add(P, 'left', session.marginItem);
     flow.settle(P);
+    if (!flow.type.turned && session.rootEl.isConnected) {
+      const box = boundsFn?.();
+      const topEdge = box ? box.top : 12;
+      const r = session.rootEl.getBoundingClientRect();
+      const scrollHost = P.col.closest('.scroller, .page-run');
+      if (scrollHost && r.top < topEdge) {
+        scrollHost.scrollTop = Math.max(0, scrollHost.scrollTop + (r.top - topEdge) - 8);
+        flow.settle(P);
+      }
+    }
     session.rootEl.focus({ preventScroll: true });
   }
 
@@ -844,7 +903,13 @@ export function openExplain(opts = {}) {
   });
   session.overlayReg.open({ from });
 
-  if (sel?.range && !wholePage) setPassageHighlight(sel.range);
+  if (!wholePage) {
+    let hlRange = sel?.range || null;
+    if (!hlRange && firstPart?.el && Number.isInteger(firstPart.start) && Number.isInteger(firstPart.end)) {
+      try { hlRange = rangeOf(firstPart.el, firstPart.start, firstPart.end); } catch {}
+    }
+    if (hlRange) setPassageHighlight(hlRange);
+  }
 
   handle = {
     close,
