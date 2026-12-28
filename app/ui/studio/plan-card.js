@@ -103,6 +103,7 @@ export function makePlanCards(o) {
   const { msId, api, draft } = o;
   const opened = new Set();
   const domByN = new Map();
+  const knownChapters = new Set();
   let revTick = 0;
   let dead = false;
   let loaded = false;
@@ -122,8 +123,9 @@ export function makePlanCards(o) {
   // the verified emptyRev so edits save cleanly (and 409 safely if a file already exists on disk).
   function ensureChapterKnown(n) {
     const num = Number(n);
-    if (!loaded || !knownEmptyRev) return;
-    if (!planOf(num)?.rev && !planKeeper.isDirty(msId, num)) {
+    if (!loaded || !knownEmptyRev || knownChapters.has(num)) return;
+    knownChapters.add(num);
+    if (!planKeeper.isDirty(msId, num)) {
       planKeeper.observeRead(msId, num, null, { emptyRev: knownEmptyRev, fieldFocused: false, send: sendPlan });
     }
   }
@@ -400,6 +402,7 @@ export function makePlanCards(o) {
         const n = Number(p?.n ?? k);
         if (!Number.isInteger(n) || n < 1) continue;
         seen.add(n);
+        knownChapters.add(n);
         const focused = domByN.get(n)?.area === document.activeElement;
         planKeeper.observeRead(msId, n, p, { emptyRev, fieldFocused: focused, send: sendPlan, readEpoch: epochs.get(n) });
         if (planKeeper.conflictOf(msId, n) && !opened.has(n)) { opened.add(n); changed = true; }
@@ -409,6 +412,7 @@ export function makePlanCards(o) {
         for (const s of sections(view.state)) {
           if (s.kind !== 'chapter' || seen.has(Number(s.n))) continue;
           const n = Number(s.n);
+          knownChapters.add(n);
           const focused = domByN.get(n)?.area === document.activeElement;
           planKeeper.observeRead(msId, n, null, { emptyRev, fieldFocused: focused, send: sendPlan, readEpoch: epochs.get(n) });
           if (planKeeper.conflictOf(msId, n) && !opened.has(n)) { opened.add(n); changed = true; }
