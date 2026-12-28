@@ -10,7 +10,14 @@ const CONTENTS_HEAD_RE = /^(?:table\s+of\s+)?contents\.?$/i;
 const SCENE_BREAK_RE = /^(?:\*(?:\s*\*){1,}|⁂|•(?:\s*•){1,}|—(?:\s*—){1,}|~(?:\s*~){1,}|§|\.(?:\s*\.){2,}|-{3,}|_{3,})$/;
 const CLOSING_RE = /^(?:the\s+end|end|finis|fin|fin\.|the\s+end\.|epilogue\.?)$/i;
 const FRONT_LABEL_RE = /^(?:contents|table of contents|list of illustrations|illustrations|index|preface|foreword|introduction|dedication|title page|copyright|page|chapter|part|book|volume)$/i;
-const EXPLICIT_UNIT_RE = /^(?:chapter|chap\.?|part|book|letter|canto|stave|section|act|scene|lecture|sermon)\s+(?:\d{1,3}|[ivxlcdm]+|[a-z]{3,12})\b/i;
+const PLAY_UNIT_RE = /^(?:act|scene)\s+(?:\d{1,3}|[ivxlcdm]+)\b/i;
+const STAGE_DIR_RE = /^(?:\[(?:enter|exit|exeunt|aside|to\s+|reading|re-enter)|(?:enter|exit|exeunt)\s+\p{Lu})/iu;
+const NON_NAME_TITLE_WORDS = new Set([
+  'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday',
+  'january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december',
+  'morning', 'afternoon', 'evening', 'night', 'midnight', 'noon', 'later', 'meanwhile', 'afterwards',
+  'yes', 'no', 'well', 'now', 'here', 'there', 'wait', 'stop', 'look', 'listen', 'home', 'then', 'still', 'again',
+]);
 
 function normKey(s) {
   return String(s || '')
@@ -121,6 +128,16 @@ export function findPrintedToc(items) {
   }
 
   if (entries.length < 3) return null;
+  // Guard against ordinary short paragraphs under a heading named "Contents":
+  // require genuine TOC cues (trailing page numbers, leading chapter/number labels, or title-like lines without sentence punctuation).
+  const tocLike = entries.filter((e) => {
+    const orig = String(items[e.idx]?.text || '').trim();
+    if (/(?:\.\s*){2,}\s*(?:\d{1,4}|[ivxlcdm]{1,6})?$/i.test(orig)) return true;
+    if (/\s+(?:\d{1,4}|[ivxlcdm]{1,6})$/i.test(orig)) return true;
+    if (/^(?:(?:chapter|chap\.?|part|book|letter|section)\s+)?(?:\d{1,3}|[ivxlcdm]{1,6})\b/i.test(e.raw)) return true;
+    return !/[.!?…]$/.test(orig) && orig.length <= 80;
+  }).length;
+  if (tocLike / entries.length < 0.6) return null;
   return { start, end, entries };
 }
 
@@ -131,6 +148,10 @@ export function findPrintedToc(items) {
 export function demotePrintedTocHeadings(items) {
   const toc = findPrintedToc(items);
   if (!toc) return null;
+  // Only demote when headings inside the TOC block are compact entries (no body prose between them).
+  for (let i = toc.start + 1; i <= toc.end; i++) {
+    if (items[i] && items[i].kind === 'p' && countTextWords(items[i].text || '') > 24) return null;
+  }
   for (let i = toc.start + 1; i <= toc.end; i++) {
     if (items[i] && items[i].kind === 'h') {
       items[i] = { ...items[i], kind: 'p' };
@@ -218,6 +239,8 @@ function sectionWordCounts(items, indices) {
   });
 }
 
+const EXPLICIT_UNIT_RE = /^(?:chapter|chap\.?|part|book|letter|canto|stave|section|act|scene|lecture|sermon)\s+(?:\d{1,3}|[ivxlcdm]+|[a-z]{3,12})\b/i;
+
 function isNameHeadingCandidate(text, { allCapsOnly = false, titleKeys }) {
   const t = String(text || '').trim();
   if (!t || t.length < 2 || t.length > 42) return false;
@@ -233,8 +256,8 @@ function isNameHeadingCandidate(text, { allCapsOnly = false, titleKeys }) {
   const isAllCaps = /\p{Lu}/u.test(t) && t === t.toUpperCase() && !/\p{Ll}/u.test(t);
   if (allCapsOnly) return isAllCaps;
   if (isAllCaps) return true;
-  // Title-case name: 1..3 words, each starting uppercase with lowercase tail (e.g. "Darl", "Dewey Dell")
-  if (words.length <= 3 && words.every((w) => /^\p{Lu}\p{Ll}+$/u.test(w))) {
+  // Title-case name: 1..2 words, each capitalized with lowercase tail, excluding common non-name labels.
+  if (words.length <= 2 && words.every((w) => /^\p{Lu}\p{Ll}{1,18}$/u.test(w)) && !NON_NAME_TITLE_WORDS.has(normKey(t))) {
     return true;
   }
   return false;
@@ -246,41 +269,60 @@ function isNameHeadingCandidate(text, { allCapsOnly = false, titleKeys }) {
  * single-appearance speakers and an occasional very short chapter).
  */
 function promoteByRepeatedNames(items, startFrom, titleKeys) {
+  // Guard against plays: reject if the book has play structure (Act/Scene headings, stage directions, or colon speeches).
+  let playCues = 0;
+  let stageDirs = 0;
+  let actScenes = 0;
+  for (const it of items) {
+    const raw = String(it.text || '').trim();
+    if (!raw) continue;
+    if (it.kind === 'h' && PLAY_UNIT_RE.test(raw)) actScenes++;
+    if (it.kind === 'p' && /^[A-Z][A-Z\s]{1,20}:\s+\S/.test(raw)) playCues++;
+    if ((it.kind === 'p' || it.kind === 'quote') && STAGE_DIR_RE.test(raw)) stageDirs++;
+  }
+  if (playCues >= 6 || stageDirs >= 4 || actScenes >= 2) return null;
+
   const tryMode = (allCapsOnly) => {
-    const cands = [];
+    // Reject any candidate key that ever appears mid-sentence (a repeating running head, not a chapter name).
+    const midSentenceKeys = new Set();
+    const rawCands = [];
     for (let i = startFrom; i < items.length; i++) {
       const it = items[i];
       if (it.kind !== 'p') continue;
       const raw = String(it.text || '').trim();
       if (!isNameHeadingCandidate(raw, { allCapsOnly, titleKeys })) continue;
-      if (!endsParagraphCleanly(items[i - 1])) continue;
-      // Must be followed by prose (not another candidate or stage direction)
+      const key = normKey(raw);
+      const prevClean = endsParagraphCleanly(items[i - 1]);
       const next = items[i + 1];
+      const nextText = String(next?.text || '').trim();
+      const nextStartsLower = Boolean(nextText && /^\p{Ll}/u.test(nextText));
+      if (!prevClean || nextStartsLower) {
+        midSentenceKeys.add(key);
+        continue;
+      }
       if (!next || (next.kind !== 'p' && next.kind !== 'quote')) continue;
-      const nextText = String(next.text || '').trim();
       if (!nextText || /^[\[(]/.test(nextText)) continue;
       if (isNameHeadingCandidate(nextText, { allCapsOnly, titleKeys })) continue;
-      cands.push({ idx: i, key: normKey(raw), raw });
+      rawCands.push({ idx: i, key, raw });
     }
 
-    if (cands.length < 5) return null;
+    const cands = rawCands.filter((c) => !midSentenceKeys.has(c.key));
+    if (cands.length < (allCapsOnly ? 5 : 6)) return null;
 
     // Count how often each name repeats across the book.
+    // Require >= 3 distinct names overall and >= 2 repeating names (prevents 1-2 alternating running heads).
     const freq = new Map();
     for (const c of cands) freq.set(c.key, (freq.get(c.key) || 0) + 1);
+    const distinctNames = freq.size;
     const repeatingNames = [...freq.values()].filter((n) => n >= 2).length;
     const repeatingBlocks = cands.filter((c) => freq.get(c.key) >= 2).length;
-    if (repeatingNames < 2 || repeatingBlocks / cands.length < 0.6) return null;
+    if (distinctNames < 3 || repeatingNames < (allCapsOnly ? 2 : 3) || repeatingBlocks / cands.length < 0.6) return null;
 
     // Guard against plays: novel chapters have substantial median prose between speaker headings.
     const secWords = sectionWordCounts(items, cands.map((c) => c.idx));
     const med = median(secWords);
-    const substantive = secWords.filter((w) => w >= 20).length;
-    if (med < 50 || substantive / secWords.length < 0.7) return null;
-
-    // Also guard against play-script colon dialogue ("HAMLET: ...") elsewhere in the book.
-    const playCueCount = items.filter((it) => it.kind === 'p' && /^[A-Z][A-Z\s]{1,20}:\s+\S/.test(String(it.text || '').trim())).length;
-    if (playCueCount >= 10) return null;
+    const substantive = secWords.filter((w) => w >= 40).length;
+    if (med < (allCapsOnly ? 80 : 100) || substantive / secWords.length < 0.7) return null;
 
     return cands.map((c) => c.idx);
   };
@@ -398,6 +440,11 @@ export function promotePlainChapterHeadings(items, { title = '', author = '', ki
   const k = String(kind || '').toLowerCase();
   if (k === 'poetry' || k === 'drama') return false;
 
+  // Never touch poetry or verse-dominated books.
+  const verseBlocks = items.filter((it) => it.kind === 'verse').length;
+  const textBlocks = items.filter((it) => it.kind === 'p' || it.kind === 'quote' || it.kind === 'verse').length;
+  if (textBlocks > 0 && verseBlocks / textBlocks >= 0.35) return false;
+
   // Never override a document that already has >= 3 real headings (outside a printed TOC).
   const toc = findPrintedToc(items);
   const existingHeads = items.filter((it, idx) => it.kind === 'h' && (!toc || idx > toc.end)).length;
@@ -428,6 +475,9 @@ export function promotePlainChapterHeadings(items, { title = '', author = '', ki
       level,
       begins: true,
       plain: true,
+      em: [],
+      strong: [],
+      sc: [],
     });
   }
   return true;
