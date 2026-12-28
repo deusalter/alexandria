@@ -36,6 +36,7 @@ const checks = [
     equal([await names(), await count()], ['Mill', '3 of 5'], 'keyboard opens the named chapter');
     await p.click('.press-kinds [data-id=docx]'); await ready(p, 'docx');
     await p.focus('.press-hold'); await p.keyboard.press('End');
+    ok((await press(p)).starts.includes('Rain'), 'the first chapter keeps its own name in Word navigation');
     const both = await names();
     equal(both, 'Mill · Weir', 'both chapters without the repeated numbers');
     equal(await count(), '2–3 of 3', 'the numbers on the Word pages');

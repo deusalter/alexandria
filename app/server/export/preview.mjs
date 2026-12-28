@@ -118,7 +118,7 @@ ${read('styles/book.css').replace(/(^|\n)(html|body)(?=[\s.{])/g, '$1.none').rep
 .own { font-family: ${around('Literata, Georgia, serif')}; }
 ${facesFor('Literata, Georgia, serif')}
 .doc { overflow-wrap: break-word; width: 384px; height: 620px; columns: 384px; column-gap: 40px; column-fill: auto; font: 17px/1.5 Literata, Georgia, serif; color: #1d1a16; font-variant-numeric: oldstyle-nums proportional-nums; widows: 2; orphans: 2; } .doc a { color: inherit; } .doc * { max-width: 100%; }
-.doc figure.picture img { max-height: 500px; } .screen { position: relative; width: 480px; height: 720px; overflow: hidden; direction: ltr; } .screen > .doc { position: absolute; left: 48px; top: 50px; } .screen > img { width: 100%; height: 100%; object-fit: cover; display: block; }`;
+.doc figure.picture img { max-height: 500px; } .screen { position: relative; width: 480px; height: 720px; overflow: hidden; direction: ltr; } .screen > .doc { position: absolute; left: 48px; top: 50px; } .screen > img { width: 100%; height: 100%; object-fit: cover; display: block; ${night && options.coverStyle === 'night' ? 'outline: 1px solid rgb(255 255 255 / .3); outline-offset: -1px;' : ''} }`;
   const script = `async function lay() {
   const hold = document.getElementById('hold'), pages = [], starts = [];
   for (const d of [...hold.children]) { const n = d.dataset.kind === 'cover' ? 1 : Math.max(1, Math.round((d.scrollWidth + 40) / 424)); if (d.dataset.kind === 'chapter') starts.push({ title: d.dataset.title, page: pages.length + 1, files: [d.dataset.file].filter(Boolean) }); for (let i = 0; i < n; i++) pages.push([d, i]); } hold.remove();

@@ -1,14 +1,27 @@
 import { h } from '../js/dom.js';
 
+// Word adds chapter numbers to headings. Use just the author’s titles for navigation.
+export function namedPages(info, ms, format) {
+  if (format !== 'docx') return info;
+  const chapters = ms.chapters || [];
+  const authored = new Set(chapters.map(c => c.title));
+  const byFile = new Map(chapters.map(c => [c.file, c.title]));
+  const starts = info.starts.map(s => {
+    if (!s.title) return s;
+    const file = s.files?.[0];
+    if (s.title === ms.title || (file ? byFile.get(file) === s.title : authored.has(s.title))) return s;
+    return { ...s, title: s.title.replace(/^Chapter \d+ — /, '') };
+  });
+  return { ...info, starts };
+}
+
 // A spread can have a blank verso, two chapters, or an unnumbered title.
 // Page indices still drive the slider. The line below reads the sheets themselves.
-export function spread(info, open, title, format) {
+export function spread(info, open, title) {
   const { folios, starts } = info;
   const sheets = open.filter(n => folios?.[n - 1] !== null);
   const chapters = new Set(sheets.map(n => starts.findLast(s => s.page <= n)).filter(Boolean));
   const names = [...chapters].map(c => c.title).filter(t => t && t !== title);
-  // The Word headings already carry their numbers on the page. Leave room for both names.
-  if (format === 'docx' && names.length > 1) names.forEach((name, i) => { names[i] = name.replace(/^Chapter \d+ — /, ''); });
   const numbers = folios ? sheets.map(n => folios[n - 1]).filter(Boolean) : sheets;
   const last = folios?.findLast(n => /^\d+$/.test(n));
   const count = !numbers.length ? '' : numbers.join('–') + (!folios || (last && /^\d+$/.test(numbers[0])) ? ' of ' + (last || info.count) : '');

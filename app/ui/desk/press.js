@@ -1,6 +1,6 @@
 // Getting work out: the pages as they will be, a few choices beside them, and Save. The pages are drawn by the server from
 // the export itself, in a frame; here they are turned, looked at closely, and kept where they were when a choice changes.
-import { chapterStops, spread } from './press-line.js';
+import { chapterStops, namedPages, spread } from './press-line.js';
 import { on } from '../js/bus.js';
 import { h } from '../js/dom.js';
 import { pick } from '../js/pieces.js';
@@ -65,7 +65,7 @@ export function makePress(o) {
     const style = row && form().asks.find(([key]) => key === 'coverStyle')?.[2][Array.from(row.parentElement.children).indexOf(row)]?.[0];
     const image = info?.covers?.[style];
     cover.hidden = !image;
-    if (image) cover.src = image;
+    if (image) { cover.src = image; cover.dataset.style = style; }
   }
   asks.addEventListener('focusin', tryCover);
   const off = on('menu:shut', () => { cover.hidden = true; });
@@ -109,7 +109,7 @@ export function makePress(o) {
       const lost = 'Alexandria did not answer.', let_in = await fetch('/api/session/ticket?target=preview', { method: 'POST' }).then((r) => r.json(), () => { throw new Error(lost); }); if (dead || mine !== coming) return; q.set('ticket', let_in.ticket);
       await new Promise((done) => { next.onload = done; next.src = `/api/export/preview/${encodeURIComponent(ms.id)}?${q}`; }); if (dead || mine !== coming) return;
       let s; try { s = next.contentWindow.stage; } catch { throw new Error(lost); } if (!s) { let why = ''; try { why = JSON.parse(next.contentDocument.body.textContent).error; } catch { /* no reason given */ } throw new Error(why || lost); }
-      const got = await s.ready; if (dead || mine !== coming) return; const before = info ? null : left.get(spot()), here = before?.from === wrote?.n ? before : null, was = info ? place() : here?.place || (!only && wrote?.file && got.starts.some((s) => s.files?.includes(wrote.file)) ? { file: wrote.file, part: 0 } : null), seen = info ? stage.spot : here?.spot; frame?.remove(); frame = next; stage = s; info = got; drawn = form().id; next.classList.remove('coming'); root.classList.remove('failed');
+      const got = await s.ready; if (dead || mine !== coming) return; const before = info ? null : left.get(spot()), here = before?.from === wrote?.n ? before : null, was = info ? place() : here?.place || (!only && wrote?.file && got.starts.some((s) => s.files?.includes(wrote.file)) ? { file: wrote.file, part: 0 } : null), seen = info ? stage.spot : here?.spot; frame?.remove(); frame = next; stage = s; drawn = form().id; info = namedPages(got, ms, drawn); next.classList.remove('coming'); root.classList.remove('failed');
       at = Math.max(1, Math.min(info.count, was ? back(was) : form().id === 'pdf' ? info.starts[0]?.page ?? 1 : 1)); s.show(at); if (here) ({ close, side } = here); look(close, side); if (close && seen) { const same = seen.side == null || (seen.side === side && Math.abs(seen.seen - s.spot.seen) < .01); s.near(true, { side: seen.side == null ? null : side, x: same ? seen.x : undefined, y: seen.y }); } under.hidden = false; ruler(); tell(); tryCover();
       if (/^The pages/.test(say.textContent)) say.textContent = '';
     } catch (e) { if (dead || mine !== coming) return; leave(); next?.remove(); frame?.remove(); frame = stage = info = null; under.hidden = true; root.classList.add('failed'); say.textContent = 'The pages could not be drawn. ' + e.message; } finally { clearTimeout(slow); if (mine === coming) wait.hidden = true; }
@@ -147,7 +147,7 @@ export function makePress(o) {
   }
   function tell() {
     const open = stage.pair(at).filter((n) => n >= 1 && n <= info.count), ch = info.starts.findLast((s) => s.page <= open.at(-1));
-    const line = spread(info, open, ms.title, drawn);
+    const line = spread(info, open, ms.title);
     where.title = line.where;
     if (line.names.length === 2) where.replaceChildren(h('span', null, line.names[0]), h('span', null, ' · '), h('span', null, line.names[1]));
     else where.textContent = line.where;
