@@ -114,7 +114,7 @@ export function dialogue(act) {
 
   // One row under the line: while you write, who will answer; otherwise what else can be done.
   function rows() {
-    const writing = !!line.value.trim() || !now.turns.length;
+    const writing = !!now.slip || !!line.value.trim() || !now.turns.length;
     who.hidden = running() || who.childElementCount < 2 || !writing;
     sendOff.hidden = !sendOff.textContent || !!now.slip || writing || line.disabled;
     send.hidden = !!now.slip;

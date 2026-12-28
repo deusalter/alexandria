@@ -87,6 +87,7 @@ try {
       await page.evaluate(() => document.activeElement.blur());
       equal(await offers(), ['0', '0'], 'The two offers recede when reading elsewhere');
       await page.locator('.dl-q').hover();
+      ok(await page.locator('.dl-errand').evaluate(b => b.getBoundingClientRect().right <= b.closest('.dlg').getBoundingClientRect().right + 1), 'The offer fits the margin');
       equal(await offers(), ['1', '1'], 'Pointing at the question brings them back');
       await page.mouse.move(1, 1);
       await page.locator('.dl-line').focus();
@@ -143,6 +144,8 @@ try {
     equal(await page.locator('.dl-who [aria-pressed=true]').allInnerTexts(), ['Codex'], 'Who is marked');
     // One that is not here: then nobody goes, until you name another.
     const before = (await errandsNow()).length;
+    await page.locator('.dl-line').fill('');
+    ok(await page.locator('.dl-who').isVisible(), 'Clearing the question keeps the names in sight');
     await page.locator('.dl-line').fill('@antigravity Why was that?');
     await missing.waitFor();
     equal([await page.getByRole('button', { name: 'Send off' }).isDisabled(), (await text('.et-calls')).trim()], [true, ''], 'It can still be sent off');
@@ -265,6 +268,7 @@ try {
     const note = page.locator('.gloss[data-taken]');
     await note.waitFor();
     equal([await note.locator('.mk-name').innerText(), await note.locator('.gx').innerText(), await note.locator('.gf a').getAttribute('href')], ['Claude Code', 'The keeper put the lamp out on night 2.', `#errands/${id}?note=${(await listProposedNotes(dir, {}))[0].id}`], 'The note');
+    equal(await note.locator('.gf a').textContent(), 'from a reading report', 'the source of a saved claim');
     await note.locator('.gf a').click();
     await page.locator('.ec.on', { hasText: 'on night 2.' }).waitFor(); // the claim it was taken from, not the first
     await page.locator('.ec.on').getByRole('button', { name: 'Undo' }).click();

@@ -293,7 +293,7 @@ function leave(o) {
     item.el.remove();
     item.anchor = o.mark || o.about.block;
     item.start = o.about.from;
-    item.el = glossOf({ id: o.id, turns: o.turns, crux: o.crux, anchor: { textId: o.about.textId, block: o.about.blockId, quote: o.about.quote } });
+    item.el = glossOf({ id: o.id, turns: o.turns, crux: o.crux, anchor: anchorOf(o.about) });
     P.left.append(item.el);
     unfolds(o.at);
   } else takeCardAway(o.at);
@@ -486,7 +486,8 @@ async function errand(o, yes) {
     o.lacks = false;
     o.slip = null;
     if (o.view.words === original) o.view.words = '';
-    o.view.draw({ slip: null, agent: lastOf(o)?.by, notice: '' });
+    o.view.draw({ slip: null, agent: o.beforeReading, notice: '' });
+    delete o.beforeReading;
     o.view.focus();
     return;
   }
@@ -495,8 +496,10 @@ async function errand(o, yes) {
   const { about } = o, book = wholeOf(about);
   if (!book || !by || !last.asked?.text || open !== o) return;
   if (o.view.words.trim()) return;
+  o.beforeReading = o.view.agent;
   o.view.words = last.asked.text;
-  o.view.draw({ agent: by });
+  const have = installed(known?.map);
+  o.view.draw({ agents: have, agent: have.includes(by) ? by : usualAgent(known?.map) });
   heed(o);
   const gone = () => { if (open === o) closeSent(o); };
   const question = () => withoutHandle(o.view.words), anchor = about.chosen ? anchorOf(about) : null;
@@ -590,7 +593,7 @@ const coming = new Set(); // the dialogues, open or closed, in which an answer o
 export const comingAbout = textId => [...coming].map(o => o.about).filter(a => a.textId === textId && a.blockId).map(a => a.blockId);
 let letGoBy = 0; // until then an answer you have just stopped may still be ending on the server
 const letGo = new Map(); // conversation → the answer you stopped in it last, its words, and until when that may be so
-const anchorOf = about => (about.P ? { textId: about.textId, block: about.blockId, quote: about.quote }
+const anchorOf = about => (about.P ? { textId: about.textId, block: about.blockId, quote: about.quote, ...(about.chosen && { chosen: true }) }
   : about.refs ? { refs: about.refs } : about.ref ? { ref: about.ref } : null);
 /** What was private when you asked about it, by the name you know it by. */
 const shutName = ref => (ref.startsWith('note:') ? ref.slice(5).split('/').at(-1).replace(/\.md$/i, '') : A.get(ref) ? A.label(ref) : 'This');
@@ -753,7 +756,7 @@ function openThread(s, el, { quietly = false } = {}) {
   const blockId = known ? known.dataset.block : a.block || a.ref, quote = a.quote || (saved.anchor || {}).quote || '';
   const block = P && blockOf(P, blockId, { textId: a.textId || (saved.anchor || {}).textId, quote });
   if (item) { item.summons = s.id; if (item.anchor && item.anchor.matches('.asked')) unmark(item.anchor); }
-  const from = item?.start, about = { P: block ? P : null, block, blockId, quote, from, range: wordsIn(P, block, { quote, from }), textId: a.textId || lastText(state.route.surface), place: state.route.surface,
+  const from = item?.start, about = { P: block ? P : null, block, blockId, quote, chosen: !!(a.chosen || saved.anchor?.chosen), from, range: wordsIn(P, block, { quote, from }), textId: a.textId || lastText(state.route.surface), place: state.route.surface,
     ref: a.ref, refs: a.refs, title: block ? '' : [a.ref, ...(a.refs || [])].filter(ref => A.get(ref) || /^t-.+:/.test(ref || '')).map(A.label).join(', ') };
   const live = [...coming].find(o => o.id === s.id); // its answer is still coming: it goes on where it was
   if (live) { uncover(about); show(Object.assign(live, { about, hash: whereOf(about), from: cameFrom() })); }
