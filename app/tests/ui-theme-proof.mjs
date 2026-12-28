@@ -252,10 +252,10 @@ try {
     const readBar = async (mode) => {
       const p = await open(`#reader/${srv._sheetsTextId}`, mode, [1920, 1080]);
       await p.waitForSelector('.book .blk');
-      await p.evaluate(() => {
-        const b = document.querySelector('.book .blk');
-        const w = document.createTreeWalker(b, NodeFilter.SHOW_TEXT), n = w.nextNode(), r = document.createRange();
-        r.setStart(n, 0); r.setEnd(n, Math.min(8, n.length));
+      await p.evaluate(async () => {
+        const { rangeOf } = await import('/ui/reader/offsets.js');
+        const b = [...document.querySelectorAll('.book .blk')].find((el) => el._text && el._text.length > 20);
+        const r = rangeOf(b, 0, 12);
         const s = getSelection(); s.removeAllRanges(); s.addRange(r);
       });
       await p.waitForSelector('.reading-host .selbar:not([hidden])');
