@@ -186,6 +186,11 @@ const putDown = () => {
 };
 // The card stands on the right and the line at the foot: what the graph shows you comes into the rest. By night its key is dark.
 const speaks = () => (G.ready ? G.api() : null);
+function openNode(hash) {
+  // Opening consumes the card. A visit elsewhere keeps an intentional selection.
+  putDown();
+  go(hash);
+}
 const room = gid => {
   const stage = document.querySelector('.graph-stage')?.getBoundingClientRect(),
     foot = document.querySelector('.gfoot')?.getBoundingClientRect();
@@ -231,7 +236,7 @@ window.addEventListener('message', ev => {
   if (m.type === 'graph.found') find.found(m);
   else if (m.type === 'graph.open') {
     const hash = addressOf(m.id);
-    if (hash) go(hash);
+    if (hash) openNode(hash);
   }
 });
 // ---------- until it is drawn ----------
@@ -532,6 +537,7 @@ export function mount(main, route, app) {
   if (!pictures) picturesHere().catch(() => {}); // asked again when they are opened
   if (!dayByDay) daysHere().catch(() => {});
   const rs = route.restored && route.state && typeof route.state === 'object' ? route.state : null;
+  if (rs) route.restored = false; // Back applies once. A redraw follows your next choice.
   const gid = (rs?.gid && GRAPHS[rs.gid]) ? rs.gid : shownNow(), made = due(gid) ? dressed() : null;
   const which = h(
     'button',
@@ -549,6 +555,7 @@ export function mount(main, route, app) {
   main.append(page);
   all().catch(() => {}); // an agent may be asked to put one of them on
   card = graphCard(stage, tell, {
+    openNode,
     index: () => (G.gid && G.frames[G.gid] && G.frames[G.gid].index) || [],
     onCloseFocus: () => which.focus({ preventScroll: true }),
   });
@@ -568,7 +575,6 @@ export function mount(main, route, app) {
     left = null;
     page.append(days.el);
     onKey([' '], () => days.play());
-    onKey(['Escape'], () => go('#graph'));
   }
   pendingRestore = rs && (rs.view != null || rs.selected) ? { gid, view: rs.view ?? null, away: Boolean(rs.away), selected: rs.selected || null } : null;
   G.show(gid);

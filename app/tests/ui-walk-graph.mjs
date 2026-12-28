@@ -145,6 +145,8 @@ try {
       undefined,
       { timeout: 6000 }
     );
+    await waitForActiveGraphDrawn(page, 'celestial');
+    if (await page.locator('.gc h2').isVisible()) throw new Error('Back reopened the node card');
   });
 
   // 4. Agent arranges the open graph through stubbed /api/arrange, graph visibly changes, Step back returns it
