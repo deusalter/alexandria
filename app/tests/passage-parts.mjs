@@ -3,16 +3,15 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { ensureArchiveLayout } from '../server/archive.mjs';
+import { ensureArchiveLayout, loadArchive } from '../server/archive.mjs';
 import { createAnnotation } from '../server/writes.mjs';
 import { createMcpDispatcher } from '../server/mcp/server.mjs';
-import { loadArchive } from '../server/archive.mjs';
-import { normalizeAnchorInput } from '../server/agents/threads.mjs';
 import { morningBrief } from '../server/morning.mjs';
-import { filterOutboundItems, previewOutbound, setExclusion } from '../server/memory/index.mjs';
+import { addMemoryEntry, filterOutboundItems, previewOutbound, setExclusion } from '../server/memory/index.mjs';
 import { buildArchivePromptContext } from '../server/vocab/archive-index.mjs';
-import { checkRefsPrivacy } from '../server/connections/judge.mjs';
-import { filterPriorTurnsForPrivacy } from '../server/agents/threads.mjs';
+import { resolveArchiveRefText } from '../server/connections/units.mjs';
+import { checkRefsPrivacy, discoveryPrivacyCheckItems, validateJudgementOutput } from '../server/connections/judge.mjs';
+import { filterPriorTurnsForPrivacy, normalizeAnchorInput } from '../server/agents/threads.mjs';
 import { copyQuotationFromReader, resolveQuotationTarget, verifyQuotations } from '../server/scholar/quotations.mjs';
 import { chaptersIn, placeMarks } from '../server/import/place-marks.mjs';
 import { id, workId, prepare, ending } from './looks/note-passage.mjs';
@@ -41,9 +40,20 @@ try {
     const { annotation: a } = await createAnnotation(dir, {
       textId: id, workId, ...parts[0], further: parts.slice(1), quote: ending.join('\n\n'), kind: 'note', note,
     });
+    const entry = await addMemoryEntry(dir, 'claude', {
+      claim: 'The river rose over the summer.', kind: 'hypothesis', evidence: [{ ref: a.id, quote: note, for: true }],
+    }, { stands: true });
     const check = async wanted => {
       const ref = { ref: a.id };
-      const writing = (await morningBrief(dir)).items.find(x => x.kind === 'writing').text;
+      const items = (await morningBrief(dir)).items;
+      const writing = items.find(x => x.kind === 'writing').text;
+      assert.deepEqual(items.filter(x => x.kind === 'passage').map(x => x.ref), wanted ? parts.map(x => x.block) : []);
+      const listed = await call('list_own_memory', {});
+      assert.equal(listed.includes(entry.id), wanted);
+      if (!wanted) {
+        const revised = await call('revise_own_memory', { id: entry.id, sure: 0.6 });
+        assert.ok(!revised.includes(note));
+      }
       assert.ok(writing.includes('storm'));
       assert.equal(writing.includes('boatman'), wanted);
       for (const more of [{ blockRefs: parts.map(p => p.block) }, {}, { quote: ending.join(' ') }]) {
@@ -67,6 +77,20 @@ try {
     await check(!before);
     await setExclusion(dir, block, !before);
     await check(before);
+    if (!before) {
+      const archive = await loadArchive(dir);
+      const answer = validateJudgementOutput({
+        connect: true, title: 'Waiting for the flood', kind: 'argument', strength: 0.76,
+        thesis: 'The long wait for a ferry is also a way of watching the water rise.',
+        explanation: 'The flood remembers a whole summer while the ferry crossing measures one evening.',
+        wrongIf: 'This fails if the river rose only after the crossing.',
+        leftQuote: note, rightQuote: 'The ferry was still on the far bank',
+      }, { left: { ref: a.id }, right: { ref: id + ':1' } }, archive);
+      assert.ok(answer.accepted, answer.reason);
+      for (const part of parts) assert.ok(answer.discovery.sourceRefs.includes(part.block));
+      const refs = discoveryPrivacyCheckItems(answer.discovery).filter(x => x.ref !== a.id);
+      assert.equal((await checkRefsPrivacy(dir, refs)).allowed, false);
+    }
   }
   const dir = path.join(root, 'figures');
   await ensureArchiveLayout(dir);
@@ -107,7 +131,8 @@ try {
     further: parts.slice(1), quote: ending.join('\n\n'), kind: 'note', note,
   }) + '\n');
   await setExclusion(old, parts[1].block, true);
-  const [kept] = (await loadArchive(old)).annotations;
+  const edition = await loadArchive(old), [kept] = edition.annotations;
+  assert.equal(resolveArchiveRefText(edition, kept.id), null);
   assert.deepEqual(kept.unplacedBlocks, parts.slice(1).map(p => p.block));
   assert.equal(kept.quote, ending.join('\n\n'));
   assert.equal((await buildArchivePromptContext(old)).includes('Quayside'), false);
