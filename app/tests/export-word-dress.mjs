@@ -1,0 +1,50 @@
+﻿import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import AdmZip from 'adm-zip';
+import { parseDraftBuffer } from '../server/export/draft-import.mjs';
+import { exportManuscriptDocx } from '../server/export/docx.mjs';
+import { exportManuscriptEpub } from '../server/export/epub.mjs';
+import { exportManuscriptMarkdown } from '../server/export/markdown.mjs';
+import { buildBook } from '../server/export/pdf.mjs';
+import { previewExport } from '../server/export/preview.mjs';
+import { p, says, word } from './helpers/word-draft.mjs';
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'written-')), id = 'ms-a', at = path.join(dir, 'manuscripts', id);
+const prose = ['*Aster* **Pebble** <u>Seaweed</u> ==Beacon== ~~Locket~~', '<span class="smallcaps">Kernel</span>',
+  '*Windward  \nLeeward*', '*Breakwater', 'Plain afterward.', '_Cockle_ ***Tern*** <i>Harbour</i> <b>Lantern</b> <mark>Sunrise</mark>',
+  'A midline *star stays.', 'Use '+String.fromCharCode(96)+'<b>code</b>'+String.fromCharCode(96)+' as text.', '<i title="bad">Plain</i>'].join('\n\n');
+try {
+  fs.mkdirSync(at, { recursive: true });
+  fs.writeFileSync(path.join(at, '01.md'), prose);
+  fs.writeFileSync(path.join(at, 'manuscript.json'), JSON.stringify({ id, title: 'Shore', kind: 'novel', chapters: [{ n: 1, title: 'First', file: '01.md' }] }));
+  const { buffer } = await exportManuscriptDocx(dir, id);
+  const xml = new AdmZip(buffer).readAsText('word/document.xml');
+  const runs = [...xml.matchAll(/<w:r>[\s\S]*?<\/w:r>/g)].map(m => m[0]);
+  const run = w => runs.find(r => r.includes(w)) || '';
+  for (const [style, list] of Object.entries({ i: ['Aster','Windward','Leeward','Breakwater','Cockle','Tern','Harbour'], b: ['Pebble','Tern','Lantern'], u: ['Seaweed'], highlight: ['Beacon','Sunrise'], strike: ['Locket'], smallCaps: ['Kernel'] })) {
+    for (const w of list) assert.match(run(w), new RegExp('<w:' + style + '[ /]'), w);
+  }
+  assert.doesNotMatch(run('afterward'), /<w:i\/>/);
+  assert.match(run('midline'), /midline \*star/);
+  assert.match(xml, /Windward[\s\S]*?<w:br\/>[\s\S]*?Leeward/);
+  const back = (await parseDraftBuffer(buffer, 'Shore.docx')).chapters[0].text;
+  for (const s of ['*Breakwater*','*Harbour*','**Lantern**','<u>Seaweed</u>','==Beacon==','==Sunrise==','~~Locket~~','<span class="smallcaps">Kernel</span>','*Windward*  \n*Leeward*']) assert.ok(back.includes(s), s+' in '+back);
+  const incoming = word(p(says('Before ') + '<w:r><w:rPr><w:u w:val="single"/><w:highlight w:val="yellow"/></w:rPr><w:t>lit</w:t></w:r>' + says(' after.')));
+  assert.match((await parseDraftBuffer(incoming,'Other.docx')).chapters[0].text, /Before ==<u>lit<\/u>== after/);
+  const epub = new AdmZip((await exportManuscriptEpub(dir, id)).buffer);
+  const html = epub.getEntries().filter(e=>e.entryName.endsWith('.xhtml')).map(e=>epub.readAsText(e)).join('\n');
+  for (const page of [html, (await buildBook(dir,id)).html]) {
+    const text = page.replaceAll('\u00ad','');
+    for (const s of ['<u>Seaweed</u>','<mark>Beacon</mark>','<mark>Sunrise</mark>','<em>Harbour</em>','<strong>Lantern</strong>','<em>Breakwater</em>','&lt;b&gt;code&lt;/b&gt;']) assert.ok(text.includes(s), s);
+    assert.match(text, /small-caps[^>]*>Kernel/);
+    assert.doesNotMatch(text, /<i title="bad">/);
+  }
+  const preview = (await previewExport(dir, id, 'docx', {})).html;
+  assert.match(preview, /background-color:[^"]+">Beacon/);
+  const md = (await exportManuscriptMarkdown(dir, id)).buffer.toString();
+  assert.ok(md.includes(prose));
+  assert.equal(fs.readFileSync(path.join(at,'01.md'),'utf8'),prose);
+} finally { fs.rmSync(dir,{recursive:true,force:true}); }
+
