@@ -391,6 +391,16 @@ try {
     const ops = await ppage.evaluate(() => window.__sheetOps);
     ok(!prop.includes('opacity'), `Contents side sheet must move without fading opacity: ${prop}`);
     ok(ops.length > 0 && ops.every((v) => v === 1), `Contents side sheet dropped below opacity 1 while opening: ${JSON.stringify(ops)}`);
+    await ppage.keyboard.press('Escape');
+    const type = await ppage.evaluate(() => {
+      [...document.querySelectorAll('.read-foot button')].find((b) => b.textContent.trim() === 'Type').click();
+      const el = document.querySelector('.type-sheet'); el.getBoundingClientRect();
+      const moving = el.getAnimations().filter((a) => a.transitionProperty === 'transform');
+      return { moves: moving.length, from: moving[0]?.effect.getKeyframes()[0].transform, wide: document.documentElement.scrollWidth - innerWidth };
+    });
+    is(type.moves, 1, 'Type slides in like Contents, it does not stand there at once');
+    ok(/translate3d\(100%|matrix/.test(type.from), `Type comes in from the right edge: ${type.from}`);
+    ok(type.wide <= 0, `the page does not grow while Type slides in: ${type.wide}`);
     await ppage.close();
   });
 
