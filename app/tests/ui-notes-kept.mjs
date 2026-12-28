@@ -134,7 +134,7 @@ await inLanes(runner.check, [/^(a note you|words typed|the window asks|before th
       await page.waitForSelector('.md-edit:focus');
       await page.keyboard.press('Control+End');
       await page.keyboard.type(words);
-      await page.click('.nc-here .nc-more');
+      await page.click('.nc-row .nc-more');
     };
     await more(' Fork.');
     await page.click('.mind-menu >> text=Rename');
@@ -147,13 +147,13 @@ await inLanes(runner.check, [/^(a note you|words typed|the window asks|before th
     must(!has('Shed 1.0'), 'the old folder came back');
     await page.waitForSelector('.sheet .md-block');
     // a dot in its name does not make it a file
-    await page.click('.nc-here .nc-more');
+    await page.click('.nc-row .nc-more');
     await page.click('.mind-menu >> text=/^Move$/');
     await page.waitForSelector('.nc-moving');
     await row('.nc-dir', 'Garden').click();
-    await page.waitForFunction(() => document.querySelector('.nc-here')?.textContent.startsWith('Garden'));
+    await page.waitForFunction(() => decodeURIComponent(location.hash) === '#human-memory/f/Garden');
     await page.click('text=Put it here');
-    await page.waitForFunction(() => document.querySelector('.nc-here')?.textContent.startsWith('Barn 1.0'));
+    await page.waitForFunction(() => decodeURIComponent(location.hash) === '#human-memory/f/Garden/Barn 1.0');
     await row('.fp-row', 'Tools').click();
     await page.waitForSelector('.sheet .md-block');
     await more(' Rake.');
@@ -343,7 +343,7 @@ await inLanes(runner.check, [/^(a note you|words typed|the window asks|before th
     await page.waitForSelector('.ns-title:focus');
     await page.keyboard.press('Enter');
     await page.keyboard.type('Draft thought');
-    await page.click('.nc-here .nc-more');
+    await page.click('.nc-row .nc-more');
     await page.click('.mind-menu >> text=Rename');
     await page.keyboard.press('Control+a');
     await page.keyboard.type('Orchard');
@@ -358,7 +358,7 @@ await inLanes(runner.check, [/^(a note you|words typed|the window asks|before th
     await page.waitForSelector('.ns-title:focus');
     await page.keyboard.press('Enter');
     await page.keyboard.type('Draft trash');
-    await page.click('.nc-here .nc-more');
+    await page.click('.nc-row .nc-more');
     await page.click('.mind-menu >> text=Move to the trash');
     await page.waitForSelector('#toast >> text=Undo');
     await page.waitForFunction(() => decodeURIComponent(location.hash) === '#human-memory');
@@ -437,7 +437,7 @@ await inLanes(runner.check, [/^(a note you|words typed|the window asks|before th
     });
     await page.keyboard.press('Enter');
     await page.keyboard.type('Slowly said');
-    await page.click('.nc-here .nc-more'); // the note is made, and the column drawn again, while this waits
+    await page.click('.nc-row .nc-more'); // the note is made, and the column drawn again, while this waits
     await page.click('.mind-menu >> text=New folder');
     await page.keyboard.type('Half a na');
     await page.waitForSelector('.nc-note.on');
@@ -530,7 +530,7 @@ await inLanes(runner.check, [/^(a note you|words typed|the window asks|before th
       await answered;
       await r.fulfill({ response: res });
     }, { times: 1 });
-    await page.click('.nc-here .nc-more');
+    await page.click('.nc-row .nc-more');
     await page.click('.mind-menu >> text=Rename');
     await page.keyboard.press('Control+a');
     await page.keyboard.type('Attic');
@@ -551,11 +551,11 @@ await inLanes(runner.check, [/^(a note you|words typed|the window asks|before th
     must(!has('Loft'), 'the old folder came back');
     must(fs.readdirSync(path.join(root, 'Attic')).length === 2, 'a copy was made: ' + fs.readdirSync(path.join(root, 'Attic')));
     // Undo of the trash, pressed from elsewhere
-    await page.click('.nc-here .nc-more');
+    await page.click('.nc-row .nc-more');
     await page.click('.mind-menu >> text=Move to the trash');
     await page.waitForSelector('#toast >> text=Undo');
     await page.evaluate(() => (location.hash = '#library'));
-    await page.waitForFunction(() => !document.querySelector('.nc-here'));
+    await page.waitForFunction(() => !document.querySelector('.nc-tree'));
     await page.click('#toast >> text=Undo');
     await waitForCondition(() => has('Attic/Two.md'), 'it did not come back');
     await page.waitForTimeout(500);
@@ -589,7 +589,7 @@ await inLanes(runner.check, [/^(a note you|words typed|the window asks|before th
     await at('/n/Cellar/One.md');
     await page.waitForSelector('.sheet .md-block');
     const move = await slowMove();
-    await page.click('.nc-here .nc-more');
+    await page.click('.nc-row .nc-more');
     await page.click('.mind-menu >> text=Rename');
     await page.keyboard.press('Control+a');
     await page.keyboard.type('Vault');
@@ -613,9 +613,8 @@ await inLanes(runner.check, [/^(a note you|words typed|the window asks|before th
     await page.click('.ns-head .nc-more');
     await page.click('.mind-menu >> text=/^Move$/');
     await page.waitForSelector('.nc-moving');
-    await row('.nc-up a', 'Notes').click();
     await row('.nc-dir', 'Yard').click();
-    await page.waitForFunction(() => document.querySelector('.nc-here')?.textContent.startsWith('Yard'));
+    await page.waitForFunction(() => decodeURIComponent(location.hash) === '#human-memory/f/Yard');
     let asked, send;
     const there = new Promise(r => (asked = r)),
       sent = new Promise(r => (send = r));
@@ -626,7 +625,7 @@ await inLanes(runner.check, [/^(a note you|words typed|the window asks|before th
     await page.waitForSelector('.ns-head .nc-more');
     send();
     await open('Yard/Step.md');
-    await page.waitForFunction(() => document.querySelector('.nc-here')?.textContent.startsWith('Yard'));
+    await page.waitForFunction(() => !!document.querySelector('.nc-branch[data-branch="Yard"] .nc-note.on'));
     await page.fill('textarea.ns-title', 'Stair');
     await page.keyboard.press('Enter');
     await waitForCondition(() => has('Yard/Stair.md'), 'it did not stay in Yard: ' + fs.readdirSync(path.join(root, 'Porch')));
@@ -676,7 +675,7 @@ await inLanes(runner.check, [/^(a note you|words typed|the window asks|before th
     await says('Start. Unsaved.');
     await write(' Extra.');
     await to('Dry', 'Reeds/Dry.md');
-    await page.click('.nc-here .nc-more'); // the folder they are both in
+    await page.click('.nc-row .nc-more'); // the folder they are both in
     await page.click('.mind-menu >> text=Rename');
     await page.keyboard.press('Control+a');
     await page.keyboard.type('Rushes');
