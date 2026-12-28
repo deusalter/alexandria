@@ -216,6 +216,11 @@ try {
     assert.equal(boysEpubChaps[0].blocks[0].text, "He said, 'For the boys' sake please stop-");
     assert.equal(boysEpubChaps[0].blocks[1].text, "watch the door!'");
 
+    // Single-quoted dialogue starting with "Round" or "Cause" also stays open.
+    const roundTxt = "He said, 'Round the bend please stop-\nwatch the door!'\n";
+    const { chapters: roundChaps } = await importAndRead(Buffer.from(roundTxt, 'utf8'), 'round.txt');
+    assert.equal(roundChaps[0].blocks[0].text, "He said, 'Round the bend please stop- watch the door!'");
+
     // Outside dialogue, a real line-broken compound still joins cleanly.
     const outsideTxt = 'He checked his stop-\nwatch at noon.\n';
     const { chapters: outChaps } = await importAndRead(Buffer.from(outsideTxt, 'utf8'), 'outside.txt');
