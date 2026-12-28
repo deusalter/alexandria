@@ -69,6 +69,9 @@ function ensureHost() {
   if (host) return;
   host = h('div', { id: 'graph-host', 'aria-hidden': 'true' }, veil = h('div', { class: 'graph-veil', 'aria-hidden': 'true' }, h('span', { class: 'gv-name' })));
   document.body.append(host);
+  // Search covers the whole window. The graph watches its host's visibility
+  // to stop drawing and resume the same view, just as when leaving the page.
+  heed('search:visibility', covered => host.classList.toggle('on', G.shown && !covered));
   addEventListener('resize', () => { if (G.shown) { place(); room(); } });
   heed('rail:layout', () => { if (G.shown) { place(); room(); } });
   heed('nav:changed', () => { if (G.shown) requestAnimationFrame(() => { place(); room(); }); });
@@ -421,7 +424,7 @@ function forwardKeys(win) {
 
 G.show = function (gid) {
   ensureHost();
-  G.shown = true; host.classList.add('on');
+  G.shown = true; host.classList.toggle('on', !searching());
   load(gid);
   const rec = G.frames[gid], going = rec?.ready && dress(gid, rec);
   if (going) {

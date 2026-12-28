@@ -506,6 +506,23 @@ try {
     }
   });
 
+  await runner.check('Search lets the covered graph rest, then the same drawing wakes up', async () => {
+    const frame = await page.locator('#graph-host iframe:not([hidden])').elementHandle();
+    await page.click('#to-search');
+    await page.waitForSelector('#finder input');
+    const stopped = await frame.evaluate(async f => {
+      const w = f.contentWindow, { state } = w.__cloisonne, before = state.time;
+      // Even a message which normally wakes it should not paint behind Search.
+      w.postMessage({ type: 'graph.control', op: 'index' }, '*');
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      return !f.checkVisibility({ visibilityProperty: true }) && state.time === before ? before : null;
+    });
+    must(stopped !== null, 'the covered graph is still drawing');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(({ frame, stopped }) => frame.isConnected && frame.checkVisibility({ visibilityProperty: true }) &&
+      frame.contentWindow.__cloisonne.state.time > stopped, { frame, stopped });
+  });
+
   await runner.check('day or night comes to the graph you look at: what you chose, the keyboard and the whole window stay', async () => {
     await page.setViewportSize({ width: 900, height: 560 });
     await at('graph');
