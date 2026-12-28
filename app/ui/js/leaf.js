@@ -8,6 +8,7 @@ const EDGE = 12;
 const COMPACT_W = 340;
 const EXPANDED_W = 420;
 const MIN_W = 240;
+const NARROW_MARGIN_W = 190;
 const MIN_H = 96;
 const COMFORT_H = 320; // question + at least six lines of answer + last row (at scale 1)
 
@@ -187,9 +188,10 @@ export function openLeaf(o = {}) {
       const isSpread = Boolean(hRect && hRect.width >= 2 * MIN_W + 4 * EDGE);
       const mid = isSpread ? hRect.left + hRect.width / 2 : 0;
       const ancOnLeft = isSpread ? (anc.left + anc.right) / 2 < mid : true;
-      const minMarginW = MIN_W;
+      const minMarginW = NARROW_MARGIN_W;
 
       const placeAt = (left, top, width, maxH, side, ox = '50%', oy = '0%', fromY = '-6px') => {
+        el.classList.toggle('is-narrow', side === 'margin' && width < Math.round(270 * sc));
         el.style.width = Math.round(width) + 'px';
         el.style.maxHeight = Math.round(maxH) + 'px';
         const actualH = Math.min(el.offsetHeight || naturalH, maxH);
@@ -210,12 +212,12 @@ export function openLeaf(o = {}) {
         const rMarginW = vp.right - (textRight + gap);
         const lMarginW = (textLeft - gap) - vp.left;
 
-        // 1. Outer margin beside the text (prefer right outer margin, near Ask in the bar)
+        // 1. Outer margin beside the text (from ~190 px, using the narrow margin form when < 270 px)
         if (Math.max(rMarginW, lMarginW) >= minMarginW) {
           const useRight = rMarginW >= minMarginW;
           const mLeft = useRight ? textRight + gap : vp.left;
           const mRight = useRight ? vp.right : textLeft - gap;
-          const mw = clamp(prefW, Math.min(MIN_W, mRight - mLeft), mRight - mLeft);
+          const mw = clamp(prefW, minMarginW, mRight - mLeft);
           placeAt(useRight ? mLeft : mRight - mw, box.top + Math.round(12 * sc), mw, fullCap, 'margin', useRight ? '0%' : '100%', '0%', '-6px');
           return;
         }
@@ -292,7 +294,7 @@ export function openLeaf(o = {}) {
       const isSpread = Boolean(hRect && hRect.width >= 2 * MIN_W + 4 * EDGE);
       const mid = isSpread ? hRect.left + hRect.width / 2 : 0;
       const ancOnLeft = isSpread ? (anc.left + anc.right) / 2 < mid : false;
-      const minMarginW = Math.min(w, Math.round(280 * sc));
+      const minMarginW = NARROW_MARGIN_W;
 
       // 1. Margin beside the choice (outer margin on a spread, or wider side margin on single column)
       let mLeft = 0, mRight = 0, mSide = null;
@@ -310,7 +312,8 @@ export function openLeaf(o = {}) {
         }
       }
       if (mSide) {
-        const mw = Math.round(clamp(prefW, Math.min(MIN_W, mRight - mLeft), mRight - mLeft));
+        const mw = Math.round(clamp(prefW, minMarginW, mRight - mLeft));
+        el.classList.toggle('is-narrow', mw < Math.round(270 * sc));
         el.style.width = mw + 'px';
         el.style.maxHeight = fullCap + 'px';
         const actualH = Math.min(el.offsetHeight || naturalH, fullCap);
@@ -329,6 +332,7 @@ export function openLeaf(o = {}) {
 
       // 2. Facing page of a two-page spread
       if (isSpread) {
+        el.classList.remove('is-narrow');
         const fLeft = ancOnLeft ? mid + EDGE : Math.max(vp.left, hRect.left + EDGE);
         const fRight = ancOnLeft ? Math.min(vp.right, hRect.right - EDGE) : mid - EDGE;
         if (fRight - fLeft >= MIN_W) {
@@ -352,6 +356,7 @@ export function openLeaf(o = {}) {
       }
 
       // 3. Over the part of the choice farthest from its beginning (anchored to bottom of page)
+      el.classList.remove('is-narrow');
       el.style.maxHeight = fullCap + 'px';
       const actualH = Math.min(el.offsetHeight || naturalH, fullCap);
       const x = Math.round(clamp(anc.left - Math.round(16 * sc), box.left, Math.max(box.left, box.right - w)));
@@ -388,6 +393,7 @@ export function openLeaf(o = {}) {
     }
     chosenSide = side;
 
+    el.classList.remove('is-narrow');
     const avail = Math.max(MIN_H, Math.min(vhCap, Math.floor(side === 'below' ? belowRoom : aboveRoom)));
     el.style.maxHeight = avail + 'px';
     const actualH = Math.min(el.offsetHeight || naturalH, avail);
