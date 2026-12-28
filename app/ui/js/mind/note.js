@@ -561,6 +561,8 @@ export async function note(P, at) {
   /** The name it has; nothing while that is only what the file had to be called. */
   const called = () => (P.path && !untitled ? stem(P.path) : '');
   let renameToastGen = 0;
+  let pendingRenameTo = null;
+  let dropPendingAlias = null;
   /** Gives the file its new name while you go on writing: the page is not drawn again. */
   async function rename(writing, { keepOnFail = false } = {}) {
     const before = P.path;
@@ -574,9 +576,14 @@ export async function note(P, at) {
       return fit();
     }
     const fromPath = P.path;
-    // Show the new name in the sidebar immediately (< 100 ms) from cached levels, rolling back if the server refuses.
-    const revertCol = renameInLevels(fromPath, to);
-    nowOpen()?.redrawColumn?.(false);
+    const optimistic = !away;
+    // Show the new name in the sidebar immediately (< 100 ms) when renaming the open note, rolling back if the server refuses.
+    // When renaming in the background after leaving an untitled note, wait until the move and keeping-map update complete.
+    let revertCol = optimistic ? renameInLevels(fromPath, to) : () => {};
+    if (optimistic) {
+      pendingRenameTo = to;
+      nowOpen()?.redrawColumn?.(false);
+    }
 
     let refused = false;
     let steppedBack = false;
@@ -634,15 +641,18 @@ export async function note(P, at) {
       (P.page.isConnected ? inTurn(undo) : undo()).catch(failed);
     };
 
-    if (!wasUntitled) {
+    if (optimistic && !wasUntitled) {
       toast('Renamed.', 12000, { label: 'Step back', run: onStepBack });
     }
 
     try {
       done = await api('POST', '/api/notes/move', { from: fromPath, to, updateLinks: true });
+      pendingRenameTo = null;
+      dropPendingAlias = null;
       wasIn(to, fromPath);
       lastWroteMoved(fromPath, to);
       renamed(place => newName(place, { from: fromPath, to }));
+      if (!optimistic) revertCol = renameInLevels(fromPath, to);
       P.path = to;
       P.work?.find();
       untitled = false;
@@ -678,6 +688,9 @@ export async function note(P, at) {
       }
     } catch (e) {
       refused = true;
+      pendingRenameTo = null;
+      dropPendingAlias?.();
+      dropPendingAlias = null;
       revertCol();
       if (!keepOnFail && title.value === asked) {
         title.value = called();
@@ -900,7 +913,21 @@ export async function note(P, at) {
     };
     away = true;
     kept = last();
-    if (P.path) back = leaves(P.path, page);
+    if (P.path) {
+      const b1 = leaves(P.path, page);
+      if (pendingRenameTo && pendingRenameTo !== P.path) {
+        const aliasPath = pendingRenameTo;
+        const b2 = leaves(aliasPath, page);
+        dropPendingAlias = () => {
+          // Drop only the optimistic target alias if the in-flight rename failed, keeping P.path registered.
+          b2();
+          back = leaves(P.path, page);
+        };
+        back = () => { b1(); b2(); };
+      } else {
+        back = b1;
+      }
+    }
     return kept;
   });
   let kept = null; // settled when its last words were sent, once you have left
