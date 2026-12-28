@@ -115,6 +115,8 @@ try {
   const pdf=await take('pdf');assert.equal(pdf.subarray(0,5).toString(),'%PDF-');
   await q.goto(base+'/ui/index.html'+style+'#export/'+ms);
   await q.click('.press-kinds [data-id=pdf]');await q.waitForFunction(()=>document.querySelector('.press-frame:not(.coming)')?.src.includes('format=pdf')&&AX.state.place.press.info);
+  await q.focus('.press-hold');
+  for(let i=0;i<20 && !await q.textContent('.press-where');i++) await q.keyboard.press('PageDown');
   const frame=await (await q.waitForSelector('.press-frame:not(.coming)')).contentFrame();
   report.preview = await inspect(frame,'body');
   const added=await (await api('/api/import',{method:'POST',headers:{'content-type':'application/epub+zip','x-filename':'Shore.epub'},body:epub})).json();

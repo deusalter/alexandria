@@ -23,6 +23,7 @@ export default async ({ page, shot }) => {
     const frame = document.querySelector('.press-frame:not(.coming)');
     return frame?.src.includes('format=pdf') && !document.querySelector('.press-frame.coming') && AX.state.place.press.info;
   });
+  await page.focus('.press-hold'); await page.keyboard.press('End');
   await page.evaluate(() => {
     const doc = document.querySelector('.press-frame').contentDocument;
     const mark = doc.querySelector('mark'), lead = doc.querySelector('span.lead-in');
