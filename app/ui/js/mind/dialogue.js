@@ -238,7 +238,7 @@ export function dialogue(act) {
     send.disabled = line.disabled;
     if (writing && (busy || line.disabled)) hold();
     line.placeholder = now.turns.length ? 'Reply' : 'Ask';
-    send.textContent = now.turns.length ? 'Send' : 'Ask';
+    send.textContent = now.turns.length ? 'Send' : act.work ? 'Answer' : 'Ask';
     const answered = last ? last.answers.filter(t => t.status === 'done') : [];
     const others = answered.length ? have.filter(id => !last.answers.some(t => t.by === id)) : [];
     foot.replaceChildren(
@@ -246,6 +246,7 @@ export function dialogue(act) {
       ...(busy
         ? [button('Stop', act.stop)]
         : [
+            answered.length && now.canWork ? button('Work on this', () => act.work(last.asked, answered.at(-1)), { class: 'mbt dl-work' }) : null,
             ...others.map(id => button(plain(id) + ' too', () => act.too(id), { class: 'mbt mk-name', 'data-agent': id })),
             answered.length && now.opens && !now.out ? button('Open out', act.out, { class: 'mbt dl-open' }) : null,
           ]

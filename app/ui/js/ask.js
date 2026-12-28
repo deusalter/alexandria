@@ -386,6 +386,7 @@ function begin(about, { id = null, turns = [], crux = null } = {}) {
   const o = { about, id, turns, crux, run: null, out: null, mark: null, hash: whereOf(about), from: cameFrom() };
   o.view = dialogue({
     two: true,
+    work: (q, a) => workOn(o, q, a),
     send: words => send(o, words),
     errand: (yes = true) => errand(o, yes),
     stop: () => stop(o),
@@ -432,7 +433,7 @@ const canOpen = about => !!(about.P && about.blockId && about.quote);
 function draw(o, notice, shut = null) {
   const { about } = o; // asked beside a new note: once it has a file, that is what the question is about
   if (!about.P && !about.ref && !about.refs && about.of?.ref) { Object.assign(about, { ref: about.of.ref, title: about.of.title }); o.hash = whereOf(about); }
-  o.view.draw({ turns: o.turns, crux: o.crux, title: o.about.P ? null : o.about.title, out: !!o.out, opens: canOpen(o.about) || twoOf(o), ...(notice == null ? {} : { notice, shut }) });
+  o.view.draw({ canWork: !!o.id && (o.toWork || (about.place === 'reader' && lastProject())) && !shut, turns: o.turns, crux: o.crux, title: o.about.P ? null : o.about.title, out: !!o.out, opens: canOpen(o.about) || twoOf(o), ...(notice == null ? {} : { notice, shut }) });
   wear(o);
   // Asked on, two answers that faced each other make room for the next one.
   if (o.out && o.out.two !== twoOf(o)) openOut(o, canOpen(o.about) || twoOf(o)); else if (o.out) o.out.draw();
@@ -483,8 +484,53 @@ async function errand(o, yes) {
   if (s) s.focus(); else o.view.focus();
 }
 
+// Take the place before the writer moves into the field. The dialogue uses
+// the same read-only route as any other question.
+export function answerHere() {
+  const here = passage();
+  return ({ words, agent, reads, about }, resume) => {
+    closeAsk();
+    const o = begin(here);
+    o.toWork = draft => resume({ ...draft, reads, about });
+    o.view.words = words;
+    o.view.draw({ agent });
+    o.view.focus();
+    findWho(o).then(() => {
+      if (open !== o) return;
+      o.view.draw({ agent });
+      o.view.submit();
+    });
+  };
+}
+
+function lastProject() {
+  const [id, chapter] = String(store.get('last.studio', '') || '').split('/');
+  const ms = A.manuscripts.find(m => m.id === id) || A.manuscripts[0];
+  return ms && { id: ms.id, chapter: ms.id === id && /^\d+$/.test(chapter) ? chapter : null };
+}
+
+async function workOn(o, q, a) {
+  if (open !== o || !o.id || !q?.text || !a?.text) return;
+  const project = !o.toWork && lastProject();
+  if (!o.toWork && !project) return;
+  const source = { threadId: o.id, replyToTurnId: a.id };
+  try {
+    const preview = await api('POST', '/api/privacy/preview', { ...source, agent: a.by });
+    if (open !== o) return;
+    if (!preview.allowed) return draw(o, 'This answer is private.');
+    const draft = {
+      agent: a.by, source,
+      words: [o.view.words.trim(), q.text, o.about.quote && '“' + o.about.quote + '”', agentName(a.by) + ' — ' + a.text].filter(Boolean).join('\n\n'),
+    };
+    closeSent(o);
+    if (o.toWork) return o.toWork(draft);
+    go('#studio/' + project.id + (project.chapter ? '/' + project.chapter : ''));
+    if (!await state.place?.work?.({ ...draft, id: project.id, point: { about: {}, from: 0 } })) toast('The project could not be opened.');
+  } catch (e) { if (open === o) draw(o, e.message); else toast(e.message); }
+}
+
 export function openAsk({ direct = false } = {}) {
-  if (!direct && state.place?.ask?.()) return;
+  if (!direct && (state.place?.ask?.() || state.about?.ask?.())) return;
   const about = passage(), page = about.P, inEditor = page && page.getEditorSelection && page.getEditorSelection();
   const same = !!open && !!about.quote && about.quote === open.about.quote && about.textId === open.about.textId && about.nth === open.about.nth; // these words, in this place, are asked about already
   const chosen = !same && (!getSelection().isCollapsed || !!(inEditor && inEditor.quote));
@@ -589,7 +635,7 @@ function ask(o, { agent, prompt = '', blind = false, retry = null }) {
   }
   const known = !!(retry && o.id && !retry.unsent); // the archive has the question already
   const name = newRun();
-  hear(o, { turn, question, before, name, url: '/api/summon', payload: { run: name, agent, prompt: question && question.unsent ? question.text : '', anchor: anchorOf(about), place: about.place, threadId: o.id, blind, retry: known, retryTurnId: known ? retry.id : null, allowRearrange: true, ...rearrangeable(about.place) } });
+  hear(o, { turn, question, before, name, url: '/api/summon', payload: { run: name, agent, prompt: question && question.unsent ? question.text : '', anchor: anchorOf(about), place: about.place, threadId: o.id, blind, retry: known, retryTurnId: known ? retry.id : null, allowRearrange: !o.toWork, ...rearrangeable(about.place) } });
 }
 /** Hears an answer that is on its way already: asked for in another window, or in this one before it was closed or loaded again.
     own: nobody else hears it. It is shown as it comes, and what it would lay on the page waits in it until you press it. */
