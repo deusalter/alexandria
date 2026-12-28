@@ -81,7 +81,7 @@ export function makeFind(o) {
   const mine = flip('Notes', 'Only your notes in the margin', () => notes, (v) => { notes = v; });
   const kinds = h('div', { class: 'pp-tabs pp-kinds' }, flip('Exactly', 'As typed: capitals and accents too', () => exact, (v) => { exact = v; }), flip('Whole words', 'Not inside longer words', () => whole, (v) => { whole = v; }), mine, h('button', { type: 'button', class: 'pp-swap', title: keyLabel('Ctrl H'), onclick: () => swap() }, 'Replace'));
   const list = h('div', { class: 'pp-list', id: 'find-list', role: 'listbox', tabindex: '-1', 'aria-label': 'Found' }), all = h('button', { type: 'button', class: 'pp-do', onclick: () => make() }), act = h('div', { class: 'pp-foot', hidden: true }, all), far = h('button', { type: 'button', class: 'pp-far', hidden: true, onclick: () => { const q = field.value.trim(); if (was) o.back(was); was = null; close(true); o.everywhere(q); } }, 'Search everywhere'), second = h('div', { class: 'pp-top pp-second', hidden: true }, into);
-  const el = h('aside', { class: 'page-panel even desk-panel', 'aria-label': 'Find', tabindex: '-1', hidden: true }, h('div', { class: 'pp-top' }, field, h('span', { class: 'pp-count' }, where, count)), second, kinds, far, list, act); o.host.append(el);
+  const el = h('aside', { class: 'page-panel even desk-panel pp-searching', 'aria-label': 'Find', tabindex: '-1', hidden: true }, h('div', { class: 'pp-top' }, field, h('span', { class: 'pp-count' }, where, count)), second, kinds, far, list, act); o.host.append(el);
 
   let every = []; const sift = () => (found = replacing ? every.filter((x) => !x.over) : every);
   const mark = () => view.dispatch({ effects: tell.of({ list: open ? found : [], here: rows[on]?.x }) });

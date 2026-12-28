@@ -153,7 +153,7 @@ html[data-theme=proof] :is(.dl-dock, .menu, .menu-list, .qbox, .summon.composer)
   border-color: var(--pf-edge);
   box-shadow: 0 10px 30px var(--pf-shadow);
 }
-html[data-theme=proof] :is(.reading-host:has(> .page-panel:not([hidden])), .desk-host:has(> .desk-panel:not([hidden])))::after,
+html[data-theme=proof] :is(.reading-host:has(> .page-panel:not([hidden], .pp-searching)), .desk-host:has(> .desk-panel:not([hidden], .pp-searching)))::after,
 html[data-theme=proof] body.hand-open :is(.reading-host, .desk-host)::after {
   content: "";
   position: absolute;
