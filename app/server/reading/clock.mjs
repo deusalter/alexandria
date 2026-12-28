@@ -101,7 +101,7 @@ export function readingClock({ now = Date.now, save, history = [] }) {
   // At a known chapter end send end, then focus on the new chapter.
   // blur includes hide, lock, suspend and leaving the book. A missing pulse
   // cuts off at the last observation, even if the OS never sent a suspend.
-  return function observe(window, event, input) {
+  function observe(window, event, input) {
     if (event !== 'focus' && window !== owner) return;
     const time = now(), next = ['focus', 'move', 'jump'].includes(event) ? viewOf(input) : null;
     if (view && (time - last > GAP || time < last)) {
@@ -143,7 +143,15 @@ export function readingClock({ now = Date.now, save, history = [] }) {
     const resume = event !== 'jump' && same(recent, next) && recent.from === next.from && recent.to === next.to;
     const at = resume ? recent.resume : next.from;
     if (at < next.to) { begin(next, time, at); if (next.kind !== 'aside') recent = null; }
+  }
+  observe.current = () => {
+    if (!view || !owner || !line) return null;
+    const time = now();
+    if (time - last > GAP || time < last) return null;
+    const extra = Math.max(0, Math.min((time - start) / SECOND, view.usual, view.limit));
+    return { book: view.book, chapter: view.chapter, kind: view.kind, start: line.start, seconds: line.seconds + extra };
   };
+  return observe;
 }
 
 /** The union is progress. Time and words (including rereading) belong to the sittings. */
