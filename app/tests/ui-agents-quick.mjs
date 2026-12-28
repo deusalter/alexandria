@@ -182,6 +182,59 @@ try {
     await page.setViewportSize({ width: 1280, height: 800 });
   });
 
+  await runner.check('A press beside the question closes it, and it never lies on words that stand in several pieces', async () => {
+    const thrown = [], heard = (e) => thrown.push(e.message);
+    page.on('pageerror', heard);
+    // From inside a word in italics on into the next paragraph.
+    const pieces = () => page.evaluate(() => {
+      const inSight = (r) => r.width > 200 && r.top > 80 && r.bottom < innerHeight - 60 && r.left > 0 && r.right < innerWidth;
+      const all = document.createTreeWalker(document.querySelector('.book'), NodeFilter.SHOW_TEXT), long = [];
+      while (all.nextNode()) if (all.currentNode.length > 70 && all.currentNode.parentElement.closest('[data-block]')?._text) long.push(all.currentNode);
+      const at = long.findIndex((n, i) => long[i + 1] && inSight(long[i + 1].parentElement.getBoundingClientRect()) && inSight(n.parentElement.getBoundingClientRect())), text = long[at], next = long[at + 1];
+      if (!text) return false;
+      const word = document.createRange(); word.setStart(text, 25); word.setEnd(text, 40); const em = document.createElement('em'); word.surroundContents(em);
+      const range = document.createRange(); range.setStart(em.firstChild, 4); range.setEnd(next, 40);
+      const s = getSelection(); s.removeAllRanges(); s.addRange(range); return true;
+    });
+    const covers = (leaf) => page.evaluate((leaf) => {
+      const l = document.querySelector(leaf).getBoundingClientRect(), words = [...document.querySelectorAll('.book .asked')].flatMap((m) => [...m.getClientRects()]);
+      return { pieces: document.querySelectorAll('.book .asked').length, over: words.some((r) => l.left < r.right - 1 && l.right > r.left + 1 && l.top < r.bottom - 1 && l.bottom > r.top + 1) };
+    }, leaf);
+    await open(`reader/${chapterId}`);
+    await page.waitForSelector('[data-block]');
+    if (await page.locator('.reading-host.turning').count()) { await page.keyboard.press('p'); await page.waitForSelector('.reading-host:not(.turning)'); }
+    assert.equal(await pieces(), true, 'a passage with a word in italics');
+    await page.keyboard.press('Shift+A');
+    await page.waitForSelector('.qk-leaf .qk-line:focus');
+    let is = await covers('.qk-leaf');
+    assert.ok(is.pieces >= 3 && !is.over, JSON.stringify(is));
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.qk-leaf', { state: 'detached' });
+
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await open(`reader/${chapterId}`, 'proof', 'night');
+    await page.waitForSelector('[data-block]');
+    if (!await page.locator('.reading-host.turning').count()) { await page.keyboard.press('p'); await page.waitForSelector('.reading-host.turning'); }
+    assert.equal(await pieces(), true, 'a passage with a word in italics on facing pages');
+    await page.keyboard.press('Alt+a');
+    await page.waitForSelector('.dl-leaf .dlg .dl-line:focus');
+    is = await covers('.dl-leaf');
+    assert.ok(is.pieces >= 3 && !is.over, JSON.stringify(is));
+    const beside = await page.evaluate(() => { const l = document.querySelector('.dl-leaf').getBoundingClientRect(); return { x: l.left > innerWidth / 2 ? 300 : innerWidth - 300, y: 300 }; });
+    await page.mouse.click(beside.x, beside.y);
+    await page.waitForSelector('.dl-leaf', { state: 'detached' });
+    assert.ok(await page.locator('.reading-host.turning').count(), 'the page stays');
+
+    // A quick question belongs to its page: it goes when you do.
+    await page.keyboard.press('Shift+A');
+    await page.waitForSelector('.qk-leaf');
+    await page.evaluate(async () => (await import('/ui/js/router.js')).go('#library'));
+    await page.waitForSelector('.qk-leaf', { state: 'detached' });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    page.off('pageerror', heard);
+    assert.deepEqual(thrown, []);
+  });
+
   await runner.check('Settings -> Agents shows today usage in plain words and never uses forbidden jargon', async () => {
     await open('settings/agents', 'mordant', 'day');
     await page.waitForSelector('.set-agent[data-agent="claude"]');
