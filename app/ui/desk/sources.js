@@ -222,7 +222,7 @@ export function makeSources(given) {
     const it = shown[on]; it?.el.classList.add('working'); try { const r = await o.api('POST', '/api/scholar/lookup', { ...what, confirm: true, save: true, onDuplicate: 'skip' }), s = r.saved?.source || r.saved || r.source; await load(); field.value = ''; await o.changed(); draw(s?.id); }
     catch (e) { it?.el.classList.remove('working'); it?.el.querySelector('.pp-t')?.replaceChildren(e.status === 404 ? `${service} does not have it.` : e.message); }
   });
-  const told = (r) => { const n = r.imported?.length ?? 0, had = r.skipped?.length ?? 0, bad = r.errors?.length ?? 0, more = r.completed || []; o.say([n || (!had && !more.length) ? count(n, 'source', 'sources') + ' added' : '', more.length ? more.length + ' completed' : '', had ? count(had, 'was', 'were') + ' here already' : '', bad ? count(bad, 'could not be read', 'could not be read') : ''].filter(Boolean).join(', ') + '.', more.length ? undoing(more) : undefined); };
+  const told = (r) => { const n = r.imported?.length ?? 0, had = r.skipped?.length ?? 0, bad = r.errors?.length ?? 0, more = r.completed || []; if (n || more.length) o.imported?.(); o.say([n || (!had && !more.length) ? count(n, 'source', 'sources') + ' added' : '', more.length ? more.length + ' completed' : '', had ? count(had, 'was', 'were') + ' here already' : '', bad ? count(bad, 'could not be read', 'could not be read') : ''].filter(Boolean).join(', ') + '.', more.length ? undoing(more) : undefined); };
   // What a list added to sources that were here is taken out again, but for what you have changed since.
   const undoing = (more) => ({ word: 'Undo', fn: once(async () => {
     try {
