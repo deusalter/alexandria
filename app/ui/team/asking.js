@@ -24,7 +24,7 @@ export function makeAsking(o) {
   const both = !!o.answer && !o.after && !o.mends;
   const key = 'askAction.' + o.place;
   const preferWork = o.draft || o.store.get(key, o.place === 'studio' ? 'work' : 'answer') === 'work';
-  const what = both ? 'Ask' : o.after && o.by ? 'Ask another' : o.after ? 'Answer' : 'What do you want done?', line = h('textarea', { class: 'thr-ask', rows: 1, 'aria-label': o.after && o.by ? what : o.after ? 'Your answer' : 'What you want done', placeholder: what, maxlength: 4000 }), go = h('button', { type: 'button', class: 'thr-go', onclick: () => send() }, both ? 'Work' : 'Ask');
+  const what = both ? 'Ask' : o.after && o.by ? 'Ask another' : o.after ? 'Answer' : 'What do you want done?', line = h('textarea', { class: 'thr-ask', rows: 1, 'aria-label': o.after && o.by ? what : o.after ? 'Your answer' : 'What you want done', placeholder: what, maxlength: 4000 }), go = h('button', { type: 'button', class: 'thr-go', onclick: () => send() }, both || o.draft ? 'Work' : 'Ask');
   const answer = h('button', { type: 'button', class: 'thr-go thr-answer', onclick: () => reply() }, 'Answer');
   function actions() {
     if (!both) return;

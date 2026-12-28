@@ -522,14 +522,21 @@ async function workOn(o, q, a) {
     const preview = await api('POST', '/api/privacy/preview', { ...source, agent: a.by });
     if (open !== o) return;
     if (!preview.allowed) return draw(o, 'This answer is private.');
+    const typed = o.view.words;
     const draft = {
       agent: a.by, source,
-      words: [o.view.words.trim(), q.text, o.about.quote && '“' + o.about.quote + '”', agentName(a.by) + ' — ' + a.text].filter(Boolean).join('\n\n'),
+      words: [typed, q.text, o.about.quote && '“' + o.about.quote + '”', agentName(a.by) + ' — ' + a.text].filter(Boolean).join('\n\n'),
     };
     closeSent(o);
     if (o.toWork) return o.toWork(draft);
     go('#studio/' + project.id + (project.chapter ? '/' + project.chapter : ''));
-    if (!await state.place?.work?.({ ...draft, id: project.id, point: { about: {}, from: 0 } })) toast('The project could not be opened.');
+    // On a first visit the Studio module itself may still be loading.
+    const { route } = state;
+    await state.place?.arriving;
+    if (route !== state.route || !await state.place?.work?.({ ...draft, id: project.id })) {
+      unsaid(typed);
+      toast('The project could not be opened.');
+    }
   } catch (e) { if (open === o) draw(o, e.message); else toast(e.message); }
 }
 
