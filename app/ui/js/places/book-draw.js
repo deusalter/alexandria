@@ -26,6 +26,31 @@ const B8 = [
 const bayer = (x, y) => B8[((y & 7) << 3) | (x & 7)];
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
+/** Place the top ("p. 1") and bottom ("~p. N") ticks beside the spine without overlapping on thin books. */
+export function layoutPageTicks(pageTopY, pageBotY, fontPx, total) {
+  const gap = Math.ceil(fontPx * 0.35);
+  if (total <= 1) {
+    return {
+      single: true,
+      endY: pageBotY,
+      endBaseline: 'bottom',
+      endBox: { top: pageBotY - fontPx, bottom: pageBotY },
+    };
+  }
+  const endTop = pageBotY - fontPx;
+  const maxStartBottom = endTop - gap;
+  const startBottom = Math.max(fontPx, Math.min(pageTopY + fontPx, maxStartBottom));
+  return {
+    single: false,
+    startY: startBottom,
+    startBaseline: 'bottom',
+    startBox: { top: startBottom - fontPx, bottom: startBottom },
+    endY: pageBotY,
+    endBaseline: 'bottom',
+    endBox: { top: endTop, bottom: pageBotY },
+  };
+}
+
 const LIGHTS = {
   morning: { day: [214, 151, 52], night: [222, 162, 68], deep: [152, 98, 24] },
   noon:    { day: [72, 126, 158], night: [88, 145, 178], deep: [40, 82, 112] },
@@ -1064,11 +1089,14 @@ export function createFlatBookRenderer(canvas, hostEl, model, onCoverLoaded = nu
       ctx.fillStyle = rgb(pal.soft, 0.90);
       ctx.textAlign = g.isRtl ? 'left' : 'right';
       const tickX = g.isRtl ? (g.bookX + g.bookW + 12) : (g.bookX - 12);
-      ctx.textBaseline = 'top';
-      ctx.fillText('p. 1', tickX, g.pageTopY);
-      ctx.textBaseline = 'bottom';
       const endLabel = (pageModel.complete ? '' : '~') + 'p. ' + pageModel.formatPage(pageModel.total);
-      ctx.fillText(endLabel, tickX, g.pageBotY);
+      const ticks = layoutPageTicks(g.pageTopY, g.pageBotY, pageFontPx, pageModel.total);
+      if (!ticks.single) {
+        ctx.textBaseline = ticks.startBaseline;
+        ctx.fillText('p. 1', tickX, ticks.startY);
+      }
+      ctx.textBaseline = ticks.endBaseline;
+      ctx.fillText(endLabel, tickX, ticks.endY);
       ctx.restore();
     }
   }
