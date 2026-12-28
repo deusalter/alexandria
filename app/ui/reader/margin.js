@@ -38,9 +38,43 @@ function inRow(list, near) {
   for (let i = 0, j; i < list.length; i = j) { for (j = i + 1; j < list.length && list[j]._y - list[i]._y < near;) j++; const row = list.slice(i, j); if (j - i > 1 && row.every((x) => x.from != null)) list.splice(i, j - i, ...row.sort((a, b) => a.from - b.from)); }
   return list;
 }
+// Labels standing in the gutter beside the text (printed page numbers, and paragraph numbers when shown).
+function marginLabels(P, col, view) {
+  const out = { left: [], right: [] }, page = view ? { left: view.left, right: view.right } : col;
+  const take = (el) => {
+    const r = el.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1) return;
+    if (view && (r.bottom < view.top || r.top > view.bottom)) return;
+    if (r.left >= page.right - 2) out.right.push(r);
+    else if (r.right <= page.left + 2) out.left.push(r);
+  };
+  if (!view) {
+    for (const el of P.col.querySelectorAll('.leaf-no')) {
+      if (getComputedStyle(el).position === 'absolute') take(el);
+    }
+  }
+  if (P.page.classList.contains('numbered')) {
+    const src = view && P.beyond ? P.beyond.querySelectorAll('.pn') : P.col.querySelectorAll('.pn');
+    for (const el of src) take(el);
+  }
+  return out;
+}
+
 // view: the part of the column that can be seen when pages are turned (null when it scrolls).
 export function layoutMargins(P, { view = null, tethers = true, skipBook = false } = {}) {
   const body = P.body.getBoundingClientRect(), col = P.col.getBoundingClientRect();
+  const scaleZ = parseFloat(getComputedStyle(P.page).getPropertyValue('--ax-scale')) || 1;
+  const labels = marginLabels(P, col, view), laneGap = Math.round(24 * scaleZ);
+  for (const [side, prop] of [['right', '--leaf-inset-r'], ['left', '--leaf-inset-l']]) {
+    const box = P[side].getBoundingClientRect();
+    if (!labels[side].length || box.width <= 0) { P.page.style.setProperty(prop, '0px'); continue; }
+    const raw = side === 'right'
+      ? Math.max(0, Math.max(...labels.right.map((r) => r.right)) + laneGap - box.left)
+      : Math.max(0, box.right - (Math.min(...labels.left.map((r) => r.left)) - laneGap));
+    const cap = Math.max(0, Math.floor(box.width - 120 * scaleZ));
+    const inset = Math.min(Math.ceil(raw), cap);
+    P.page.style.setProperty(prop, inset > 0 ? Math.ceil(inset / scaleZ) + 'px' : '0px');
+  }
   const height = view ? view.bottom - body.top : Infinity, all = { left: [], right: [] };
   // read everything first, write afterwards
   for (const side of ['left', 'right']) for (const it of P.items[side]) {
@@ -103,7 +137,33 @@ export function layoutMargins(P, { view = null, tethers = true, skipBook = false
 function drawTethers(P, body, col, view, z) {
   const svg = P.tethers; svg.replaceChildren(); for (const e of P.col.querySelectorAll('.blk.told')) e.classList.remove('told');
   svg.setAttribute('width', body.width); svg.setAttribute('height', body.height);
-  const line = (x1, y1, x2, y2, cls) => { const p = document.createElementNS(NS, 'path'), mx = (x1 + x2) / 2; p.setAttribute('d', `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`); p.setAttribute('class', 'tether ' + cls); svg.append(p); };
+  const labels = marginLabels(P, col, view);
+  const line = (x1, y1, x2, y2, cls, mx = (x1 + x2) / 2) => { const p = document.createElementNS(NS, 'path'); p.setAttribute('d', `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`); p.setAttribute('class', 'tether ' + cls); svg.append(p); };
+  const route = (side, textX, textY, itemX, itemY) => {
+    const list = labels[side], pad = 4;
+    let tx = textX, mx = (textX + itemX) / 2;
+    const loY = Math.min(textY, itemY) - pad, hiY = Math.max(textY, itemY) + pad;
+    for (const r of list) {
+      const t = r.top - body.top, b = r.bottom - body.top;
+      if (b < loY || t > hiY) continue;
+      const l = r.left - body.left, ri = r.right - body.left;
+      if (side === 'right') {
+        if (textY >= t - pad && textY <= b + pad) tx = Math.max(tx, ri + 6);
+        else if (mx <= ri + 6 && itemX > ri + 8) mx = Math.max(mx, ri + 8);
+      } else {
+        if (textY >= t - pad && textY <= b + pad) tx = Math.min(tx, l - 6);
+        else if (mx >= l - 6 && itemX < l - 8) mx = Math.min(mx, l - 8);
+      }
+    }
+    if (side === 'right') {
+      if (itemX - tx < 4) tx = itemX - 4;
+      mx = Math.max(tx, Math.min(itemX, Math.max(mx, (tx + itemX) / 2)));
+    } else {
+      if (tx - itemX < 4) tx = itemX + 4;
+      mx = Math.min(tx, Math.max(itemX, Math.min(mx, (tx + itemX) / 2)));
+    }
+    return { tx, mx };
+  };
   const page = view ? { left: view.left, right: view.right } : col, from = new Map([...P.items.left, ...P.items.right].filter((it) => it._shown).map((it) => [it, it.el.getBoundingClientRect()]));   // read before anything is drawn
   // The number of what stands across the other page, before the paragraph it is about.
   const number = (it, no, cls) => {
@@ -119,7 +179,11 @@ function drawTethers(P, body, col, view, z) {
     // On a spread a line from the left page would cross the right one: that note answers to a number instead. Yours have it
     // at your mark; what comes back has no mark in this book, so it stands before the line.
     if (view?.spread && it._ar.left < view.middle) { if (it.kind === 'back') number(it, it.el.dataset.no, 'you'); continue; }
-    if (!away(it, 'right')) line(page.right - body.left + 8, it._ar.top - body.top + it._ar.height / 2, from.get(it).left - body.left - 6, high(it, 'right') + 11 * z, it.kind === 'back' ? 'back' : 'you');
+    if (!away(it, 'right')) {
+      const y1 = it._ar.top - body.top + it._ar.height / 2, x2 = from.get(it).left - body.left - 6, y2 = high(it, 'right') + 11 * z;
+      const { tx, mx } = route('right', page.right - body.left + 8, y1, x2, y2);
+      line(tx, y1, x2, y2, it.kind === 'back' ? 'back' : 'you', mx);
+    }
   }
   // What an agent says about the right page stands across the left one, and answers to a number beside its paragraph.
   let no = 0; for (const it of P.items.left.filter((x) => x._shown).sort((a, b) => a._y - b._y)) {
@@ -127,7 +191,11 @@ function drawTethers(P, body, col, view, z) {
     if (far) { number(it, no, 'a-' + (it.agent || '')); continue; }
     // A comparison points to the sentence under inspection without moving its list.
     const target = it.tether ? it.tether() : it._ar;
-    if (target && !it.under && !away(it, 'left')) line(from.get(it).right - body.left + 6, high(it, 'left') + 12 * z, page.left - body.left - 8, target.top - body.top + 12, 'agent a-' + (it.agent || ''));
+    if (target && !it.under && !away(it, 'left')) {
+      const x1 = from.get(it).right - body.left + 6, y1 = high(it, 'left') + 12 * z, y2 = target.top - body.top + 12;
+      const { tx, mx } = route('left', page.left - body.left - 8, y2, x1, y1);
+      line(x1, y1, tx, y2, 'agent a-' + (it.agent || ''), mx);
+    }
   }
 }
 
