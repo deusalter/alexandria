@@ -101,9 +101,10 @@ export function makeContents(o) {
   // Chapters pane
   const list = h('div', { class: 'pp-list', id: 'desk-list', role: 'listbox', tabindex: '0', 'aria-label': 'Parts, chapters and scenes' });
   const gap = h('div', { class: 'pp-gap', hidden: true });
-  const name = field('pp-name', 'Name', { 'aria-label': 'Name', onchange: () => { const r = rows[on]; if (r && !r.inner) view.dispatch(rename(st(), r.i, name.value)); } });
-  const about = h('textarea', { class: 'pp-about', rows: '2', 'data-kept': 'yes', placeholder: 'What happens in it', onchange: () => { const r = rows[on]; if (r?.s.kind === 'chapter') { draft.tell(r.s.n, { summary: about.value.trim() }); later(); } } });
-  const long = h('span'), chapterGoal = goal('Words you want in this chapter', () => draft.more.get(rows[on]?.s.n)?.target, (n) => { draft.tell(rows[on].s.n, { target: n }); later(); });
+  const editingRow = () => (editingKey && rows.find((x) => x.key === editingKey)) || rows[on];
+  const name = field('pp-name', 'Name', { 'aria-label': 'Name', onchange: () => { const r = editingRow(); if (r && !r.inner) view.dispatch(rename(st(), r.i, name.value)); } });
+  const about = h('textarea', { class: 'pp-about', rows: '2', 'data-kept': 'yes', placeholder: 'What happens in it', onchange: () => { const r = editingRow(); if (r?.s.kind === 'chapter') { draft.tell(r.s.n, { summary: about.value.trim() }); later(); } } });
+  const long = h('span'), chapterGoal = goal('Words you want in this chapter', () => draft.more.get(editingRow()?.s.n)?.target, (n) => { const r = editingRow(); if (r?.s.kind === 'chapter') { draft.tell(r.s.n, { target: n }); later(); } });
   const button = (word, fn, key) => h('button', { type: 'button', title: key || null, onclick: fn }, word);
   const off = button('Remove', () => take(), 'Delete');
   const runOn = button('Join', () => {
@@ -587,10 +588,11 @@ export function makeContents(o) {
   }
 
   function choose(i, into = 'nearest') {
-    if (!rows.length) return; i = Math.max(0, Math.min(rows.length - 1, i)); const prevKey = rows[on]?.key; on = i; only(rows, on);
+    if (!rows.length) return; i = Math.max(0, Math.min(rows.length - 1, i)); const prevKey = rows[on]?.key, nextKey = rows[i]?.key;
+    if (editingKey && editingKey !== nextKey) { commit(); editingKey = null; }
+    on = i; only(rows, on);
     const r = rows[on], last = trail.at(-1); if (last?.doc === st().doc) last.key = r.key;
     list.setAttribute('aria-activedescendant', r.el.id); if (into) r.el.scrollIntoView({ block: into });
-    if (editingKey && editingKey !== r.key) { commit(); editingKey = null; }
     if (!r.inner) {
       const ch = r.s.kind === 'chapter', m = draft.more.get(r.s.n);
       if (document.activeElement !== name) name.value = r.s.title;
