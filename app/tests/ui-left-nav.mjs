@@ -100,67 +100,89 @@ try {
   await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nopharos=1#library`, { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('.page.library .shelf', { timeout: 15000 });
 
-  await runner.check('default navigation is Top, places work in Top mode, and left-rail controls stay hidden', async () => {
+  await runner.check('default navigation is Left, Settings → Look names Left first, and switching to Top and back persists', async () => {
     const info = await page.evaluate(() => {
       const html = document.documentElement;
       const head = document.getElementById('head').getBoundingClientRect();
-      return {
-        nav: html.dataset.nav || null,
-        headW: Math.round(head.width),
-        headH: Math.round(head.height),
-        hereHidden: document.getElementById('rail-here').hidden,
-        foldHidden: document.getElementById('rail-fold').hidden,
-      };
-    });
-    assert.equal(info.nav, null);
-    assert.ok(info.headW >= 1900 && info.headH <= 90, `unexpected top bar rect: ${JSON.stringify(info)}`);
-    assert.equal(info.hereHidden, true);
-    assert.equal(info.foldHidden, true);
-
-    // Verify places switch cleanly in Top mode too
-    await page.locator('#places a[href="#human-memory"]').click();
-    await page.waitForSelector('.nts > .nt-col', { timeout: 15000 });
-    await page.locator('#places a[href="#library"]').click();
-    await page.waitForSelector('.page.library .shelf', { timeout: 15000 });
-  });
-
-  await runner.check('Settings → Look → Navigation switches to Left, hides duplicate .set-nav, and persists across reload', async () => {
-    await page.locator('#to-settings').click();
-    await page.waitForSelector('.page.settings .looks', { timeout: 15000 });
-    const navGroup = page.locator('.choice[aria-label="Navigation"]');
-    await navGroup.locator('button:has-text("Left")').click();
-    await page.waitForFunction(() => document.documentElement.dataset.nav === 'left');
-
-    const state = await page.evaluate(() => {
-      const head = document.getElementById('head').getBoundingClientRect();
       const main = document.getElementById('main').getBoundingClientRect();
-      const setNav = document.querySelector('.page.settings > .set-nav');
       const places = [...document.querySelectorAll('#places .place')].map(el => el.getBoundingClientRect());
       const steps = places.slice(1).map((r, i) => Math.round((r.top - places[i].top) * 10) / 10);
       return {
+        nav: html.dataset.nav || null,
         headLeft: Math.round(head.left),
         headTop: Math.round(head.top),
         headH: Math.round(head.height),
         headW: Math.round(head.width),
         mainTop: Math.round(main.top),
         mainLeft: Math.round(main.left),
-        setNavDisplay: getComputedStyle(setNav).display,
-        railLinks: [...document.querySelectorAll('#rail-here .rh-item')].map(x => x.textContent.trim()),
+        hereHidden: document.getElementById('rail-here').hidden,
+        foldHidden: document.getElementById('rail-fold').hidden,
         steps,
       };
     });
-    assert.equal(state.headLeft, 0);
-    assert.equal(state.headTop, 0);
-    assert.equal(state.headH, 1080);
-    assert.ok(state.headW >= 240 && state.headW <= 340, `unexpected rail width ${state.headW}`);
-    assert.equal(state.mainTop, 0);
-    assert.ok(Math.abs(state.mainLeft - state.headW) <= 2, `main should dock beside rail: ${JSON.stringify(state)}`);
-    assert.equal(state.setNavDisplay, 'none');
-    assert.ok(state.railLinks.includes('Look') && state.railLinks.includes('Keys'));
-    // Every place in #places has identical vertical spacing (including between Notes and Graph)
-    const maxDiff = Math.max(...state.steps) - Math.min(...state.steps);
-    assert.ok(maxDiff <= 1, `uneven place spacing: ${JSON.stringify(state.steps)}`);
+    assert.equal(info.nav, 'left');
+    assert.equal(info.headLeft, 0);
+    assert.equal(info.headTop, 0);
+    assert.equal(info.headH, 1080);
+    assert.ok(info.headW >= 240 && info.headW <= 340, `unexpected rail width ${info.headW}`);
+    assert.equal(info.mainTop, 0);
+    assert.ok(Math.abs(info.mainLeft - info.headW) <= 2, `main should dock beside rail: ${JSON.stringify(info)}`);
+    assert.equal(info.hereHidden, false);
+    assert.equal(info.foldHidden, false);
+    const maxDiff = Math.max(...info.steps) - Math.min(...info.steps);
+    assert.ok(maxDiff <= 1, `uneven place spacing: ${JSON.stringify(info.steps)}`);
 
+    // Settings → Look names Left first, hides duplicate .set-nav, and Top persists across reload
+    await page.locator('#to-settings').click();
+    await page.waitForSelector('.page.settings .looks', { timeout: 15000 });
+    const setInfo = await page.evaluate(() => ({
+      navButtons: [...document.querySelectorAll('.choice[aria-label="Navigation"] button')].map(b => b.textContent.trim()),
+      setNavDisplay: getComputedStyle(document.querySelector('.page.settings > .set-nav')).display,
+      railLinks: [...document.querySelectorAll('#rail-here .rh-item')].map(x => x.textContent.trim()),
+    }));
+    assert.deepEqual(setInfo.navButtons, ['Left', 'Top'], `Navigation choice must list Left first: ${JSON.stringify(setInfo.navButtons)}`);
+    assert.equal(setInfo.setNavDisplay, 'none');
+    assert.ok(setInfo.railLinks.includes('Look') && setInfo.railLinks.includes('Keys'));
+
+    // Resize left bar via keyboard + double-click reset, and verify #main follows
+    const startW = await page.evaluate(() => Math.round(document.getElementById('head').getBoundingClientRect().width));
+    await page.locator('#rail-resize').focus();
+    await page.keyboard.press('Shift+ArrowRight');
+    await page.keyboard.press('Shift+ArrowRight');
+    const wider = await page.evaluate(() => ({
+      w: Math.round(document.getElementById('head').getBoundingClientRect().width),
+      mainL: Math.round(document.getElementById('main').getBoundingClientRect().left),
+    }));
+    assert.ok(wider.w >= startW + 60, `resizing bar wider failed: start=${startW}, wider=${JSON.stringify(wider)}`);
+    assert.ok(Math.abs(wider.mainL - wider.w) <= 2, `main must follow resized bar: ${JSON.stringify(wider)}`);
+    await page.locator('#rail-resize').dblclick();
+    const resetW = await page.evaluate(() => Math.round(document.getElementById('head').getBoundingClientRect().width));
+    assert.ok(Math.abs(resetW - startW) <= 2, `double-click resize handle must reset width: start=${startW}, reset=${resetW}`);
+
+    // Switching to Top persists across reload and hides left-rail controls
+    await page.locator('.choice[aria-label="Navigation"] button:has-text("Top")').click();
+    await page.waitForFunction(() => !document.documentElement.dataset.nav);
+    await page.evaluate(() => window.AX.store.settled());
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.page.settings .looks', { timeout: 15000 });
+    const topState = await page.evaluate(() => {
+      const head = document.getElementById('head').getBoundingClientRect();
+      return {
+        nav: document.documentElement.dataset.nav || null,
+        headW: Math.round(head.width),
+        headH: Math.round(head.height),
+        hereHidden: document.getElementById('rail-here').hidden,
+        foldHidden: document.getElementById('rail-fold').hidden,
+      };
+    });
+    assert.equal(topState.nav, null);
+    assert.ok(topState.headW >= 1900 && topState.headH <= 90, `unexpected top bar rect: ${JSON.stringify(topState)}`);
+    assert.equal(topState.hereHidden, true);
+    assert.equal(topState.foldHidden, true);
+
+    // Switch back to Left and verify persistence
+    await page.locator('.choice[aria-label="Navigation"] button:has-text("Left")').click();
+    await page.waitForFunction(() => document.documentElement.dataset.nav === 'left');
     await page.evaluate(() => window.AX.store.settled());
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.page.settings .looks', { timeout: 15000 });
@@ -177,7 +199,7 @@ try {
       };
       return {
         items: [...document.querySelectorAll('#rail-here .rh-item')].map(x => x.textContent.trim()),
-        hasAdd: !!document.querySelector('#rail-here .rh-foot .rh-act'),
+        hasAdd: !!document.querySelector('#rail-here .rh-foot :is(.rh-act, .lib-from)'),
         h1Vis: vis('.page.library .lib-lead > h1'),
         yrVis: vis('.page.library .lib-lead > a[href="#your-reading"]'),
         addVis: vis('.page.library .lib-lead .lib-from'),
@@ -210,18 +232,20 @@ try {
     await page.locator('#rail-edge').click();
     await page.waitForFunction(() => !document.documentElement.dataset.railFolded);
 
-    // Your reading and the page of one book start at the column's edge (top 0, left === rail right)
+    // Your reading hides the unused Order list in the rail and starts at the column edge
     await page.locator('#rail-here a[href="#your-reading"]').click();
     await page.waitForSelector('.cd-page .cd-head', { timeout: 15000 });
     const yrGeo = await page.evaluate(() => {
       const h = document.getElementById('head').getBoundingClientRect();
       const m = document.getElementById('main').getBoundingClientRect();
       const ch = document.querySelector('.cd-head').getBoundingClientRect();
-      return { headR: Math.round(h.right), mainL: Math.round(m.left), mainT: Math.round(m.top), cdL: Math.round(ch.left), cdT: Math.round(ch.top) };
+      const labels = [...document.querySelectorAll('#rail-here .rh-label')].map(x => x.textContent.trim());
+      return { headR: Math.round(h.right), mainL: Math.round(m.left), mainT: Math.round(m.top), cdL: Math.round(ch.left), cdT: Math.round(ch.top), labels };
     });
     assert.equal(yrGeo.mainT, 0);
     assert.ok(Math.abs(yrGeo.mainL - yrGeo.headR) <= 2, `Your reading #main must start at column edge: ${JSON.stringify(yrGeo)}`);
     assert.ok(yrGeo.cdL >= yrGeo.headR && yrGeo.cdT === 0, `Your reading header must start at top and clear column: ${JSON.stringify(yrGeo)}`);
+    assert.equal(yrGeo.labels.includes('Order'), false, `Your reading must not show the unused Order list: ${JSON.stringify(yrGeo.labels)}`);
 
     await page.evaluate(id => window.AX.go(`#library/${id}/details`), work.id);
     await page.waitForSelector('.book-sheet .bs-head', { timeout: 15000 });
@@ -238,7 +262,7 @@ try {
     // Library rail Add menu opens above #head and closes cleanly on outside click
     await page.locator('#places a[href="#library"]').click();
     await page.waitForSelector('.page.library .shelf', { timeout: 15000 });
-    await page.locator('#rail-here .rh-foot .rh-act').click();
+    await page.locator('#rail-here .rh-foot :is(.rh-act, .lib-from)').click();
     await page.waitForSelector('.menu-list', { timeout: 5000 });
     await page.mouse.click(960, 540);
     await page.waitForFunction(() => !document.querySelector('.menu-list'), null, { timeout: 4000 });
@@ -381,12 +405,24 @@ try {
     await page.waitForFunction(() => !document.body.classList.contains('book-away'));
   });
 
-  await runner.check('Reader scrolled shows contents & book notes link, folding moves 0px of text', async () => {
+  await runner.check('Reader scrolled starts folded for full reading width, opens cleanly, Contents focuses bar, and folding moves 0px of text', async () => {
     await page.locator('.read-foot button.foot-pages:has-text("Pages")').click();
     await page.waitForSelector('.book.scrolled .blk', { timeout: 15000 });
+    await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
+    // Opening with #rail-edge pins it open for scrolled reading
+    await page.locator('#rail-edge').click();
     await page.waitForFunction(() => !document.documentElement.dataset.railFolded);
     const hasLink = await page.locator('#rail-here .rh-link:has-text("Notes on this book")').isVisible();
     assert.equal(hasLink, true);
+
+    // Pressing Contents in the foot while left bar is open focuses the bar's contents instead of opening a sheet over it
+    await page.locator('.read-foot button:has-text("Contents")').click();
+    const contentsState = await page.evaluate(() => ({
+      panelOpen: Boolean(document.querySelector('.page-panel:not([hidden])')),
+      focusInRail: Boolean(document.getElementById('rail-here')?.contains(document.activeElement)),
+    }));
+    assert.equal(contentsState.panelOpen, false, 'Contents must not lay a duplicate sheet over an open left bar');
+    assert.equal(contentsState.focusInRail, true, 'Contents must move focus into the bar contents list');
 
     // #1507 Word leaf stays clear of the open left column and inside the viewport
     await page.evaluate(() => {
@@ -437,7 +473,7 @@ try {
     await page.waitForFunction(() => !document.documentElement.dataset.railFolded);
   });
 
-  await runner.check('Studio dashboard keeps book navigation when the rail opens and folds', async () => {
+  await runner.check('Studio dashboard hides duplicate header links while open, restores them on fold, and aligns Notes in Project', async () => {
     await page.evaluate(id => window.AX.go(`#studio/${id}/home`), ms1.id);
     await page.waitForSelector('.page.studio-table .tb-head .tb-write-btn', { timeout: 15000 });
     const homeOpen = await page.evaluate(() => {
@@ -452,25 +488,23 @@ try {
       const railItems = [...document.querySelectorAll('#rail-here .rh-item')].map(x => x.textContent.trim());
       return {
         toolsVis: vis('.tb-ways'),
-        worksVis: vis('.tb-switcher-wrap'),
         sameLine: !!title && !!stats && !!cont && Math.abs(title.top - cont.top) < 28 && Math.abs(stats.bottom - title.bottom) < 24 && head.height < 84,
         railItems,
       };
     });
-    assert.equal(homeOpen.toolsVis, true, 'book navigation remains available');
-    assert.equal(homeOpen.sameLine, true, 'Studio home title, words, and Continue must stay on one line');
-    for (const needed of ['People', 'Days', 'Versions', 'Sources', 'Questions', 'Export']) {
+    assert.equal(homeOpen.toolsVis, false, 'Studio dashboard .tb-ways must hide while left bar is open');
+    assert.equal(homeOpen.sameLine, true, 'Studio home title, words, and Write must stay on one line');
+    for (const needed of ['People', 'Notes', 'Days', 'Versions', 'Sources', 'Questions', 'Export']) {
       assert.ok(homeOpen.railItems.includes(needed), `Studio rail missing ${needed}: ${homeOpen.railItems.join(', ')}`);
     }
 
-    // Folding restores .tb-ways and .tb-switcher-wrap
+    // Folding restores .tb-ways
     await page.locator('#rail-fold').click();
     await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
     const homeFolded = await page.evaluate(() => ({
       toolsVis: getComputedStyle(document.querySelector('.tb-ways')).display !== 'none',
-      worksVis: getComputedStyle(document.querySelector('.tb-switcher-wrap')).display !== 'none',
     }));
-    assert.deepEqual(homeFolded, { toolsVis: true, worksVis: true });
+    assert.deepEqual(homeFolded, { toolsVis: true });
     await page.locator('#rail-edge').click();
     await page.waitForFunction(() => !document.documentElement.dataset.railFolded);
   });
@@ -594,31 +628,31 @@ try {
 
     // Find stands beside the open bar
     await page.keyboard.press('Control+f');
-    await assertBesideRail('.desk-panel:not([hidden])', 'Studio Find');
+    await assertBesideRail('#main .desk-panel:not([hidden])', 'Studio Find');
     await page.keyboard.press('Escape');
-    await page.waitForFunction(() => !document.querySelector('.desk-panel:not([hidden])'));
+    await page.waitForFunction(() => !document.querySelector('#main .desk-panel:not([hidden])'));
 
     // Ask stands beside the open bar
     await page.keyboard.press('Alt+k');
-    await assertBesideRail('.thr-asking:not([hidden])', 'Studio Ask');
+    await assertBesideRail('#main .thr-asking:not([hidden])', 'Studio Ask');
     await page.keyboard.press('Escape');
-    await page.waitForFunction(() => !document.querySelector('.thr-asking:not([hidden])'));
+    await page.waitForFunction(() => !document.querySelector('#main .thr-asking:not([hidden])'));
 
     // Clicking People, Days, Versions in the column opens them in 1 click, beside the open bar
     await page.locator('#rail-here .rh-pinned button:has-text("People")').click();
-    await assertBesideRail('.people-page:not([hidden])', 'Studio People');
+    await assertBesideRail('#main .people-page:not([hidden])', 'Studio People');
     await page.keyboard.press('Escape');
     await page.locator('#rail-here .rh-pinned button:has-text("Days")').click();
-    await assertBesideRail('.desk-days:not([hidden])', 'Studio Days');
+    await assertBesideRail('#main .desk-days:not([hidden])', 'Studio Days');
     await page.keyboard.press('Escape');
     await page.locator('#rail-here .rh-pinned button:has-text("Versions")').click();
-    await assertBesideRail('.ver-panel:not([hidden]), .desk-panel:not([hidden])', 'Studio Versions');
+    await assertBesideRail('#main .ver-panel:not([hidden]), #main .desk-panel:not([hidden])', 'Studio Versions');
     await page.keyboard.press('Escape');
 
     // At 1280x800, opening Find with the bar open still stands beside the bar
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.keyboard.press('Control+f');
-    await assertBesideRail('.desk-panel:not([hidden])', 'Studio Find at 1280x800');
+    await assertBesideRail('#main .desk-panel:not([hidden])', 'Studio Find at 1280x800');
     await page.keyboard.press('Escape');
     await page.setViewportSize({ width: 1920, height: 1080 });
 
@@ -713,22 +747,29 @@ try {
     await page.keyboard.press('Alt+1');
     await page.waitForSelector('.page.library .shelf', { timeout: 10000 });
 
-    // Fold with Ctrl+\, focus into #head reveals peek, Escape dismisses it
+    // Fold with Ctrl+\ makes #head inert; #rail-edge Enter reveals peek, Escape dismisses it
     await page.keyboard.press('Control+\\');
     await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
-    await page.evaluate(() => document.querySelector('#places a')?.focus());
-    await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true');
-    await page.keyboard.press('Escape');
-    await page.waitForFunction(() => !document.documentElement.dataset.railPeek);
-    await page.keyboard.press('Control+\\');
+    assert.equal(await page.evaluate(() => document.getElementById('head').inert), true, 'folded #head must be inert');
+    await page.evaluate(() => document.getElementById('rail-edge')?.focus());
+    await page.keyboard.press('Enter');
     await page.waitForFunction(() => !document.documentElement.dataset.railFolded);
+    assert.equal(await page.evaluate(() => document.getElementById('head').inert), false, 'open #head must not be inert');
   });
 
-  await runner.check('Small windows (1280x800 and 1024x720) overlay instead of pressing #main', async () => {
+  await runner.check('1280x800 docks open while narrow windows (1100x700 and 1024x720) overlay instead of pressing #main', async () => {
     await page.locator('#places a[href="#library"]').click();
     await page.waitForSelector('.page.library .shelf', { timeout: 15000 });
     try {
-      for (const vp of [{ width: 1280, height: 800 }, { width: 1024, height: 720 }]) {
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.waitForFunction(() => document.documentElement.dataset.rail === 'dock' && !document.documentElement.dataset.railFolded);
+      const dock1280 = await page.evaluate(() => ({
+        headW: Math.round(document.getElementById('head').getBoundingClientRect().width),
+        mainL: Math.round(document.getElementById('main').getBoundingClientRect().left),
+      }));
+      assert.ok(Math.abs(dock1280.mainL - dock1280.headW) <= 2, `1280x800 must dock beside rail: ${JSON.stringify(dock1280)}`);
+
+      for (const vp of [{ width: 1100, height: 700 }, { width: 1024, height: 720 }]) {
         await page.setViewportSize(vp);
         await page.waitForFunction(() => document.documentElement.dataset.rail === 'over' && document.documentElement.dataset.railFolded === 'true');
         const closedLeft = await page.evaluate(() => Math.round(document.getElementById('main').getBoundingClientRect().left));
@@ -737,10 +778,10 @@ try {
         await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true');
         const openState = await page.evaluate(() => ({
           left: Math.round(document.getElementById('main').getBoundingClientRect().left),
-          addVis: getComputedStyle(document.querySelector('.page.library .lib-lead .lib-from')).display !== 'none',
+          addVis: !!document.querySelector('.page.library .lib-lead .lib-from'),
         }));
         assert.equal(openState.left, 0, `rail must overlay at ${vp.width}x${vp.height}, not push #main`);
-        assert.equal(openState.addVis, false, `Library header Add must hide while overlay is open at ${vp.width}x${vp.height}`);
+        assert.equal(openState.addVis, false, `Library header Add must move into rail while overlay is open at ${vp.width}x${vp.height}`);
         // Focus inside overlay then fold with Ctrl+\: focus must leave #head so Enter does not activate a hidden link
         await page.evaluate(() => document.querySelector('#places a[href="#reader"]')?.focus());
         await page.keyboard.press('Control+\\');
@@ -823,6 +864,8 @@ try {
     }
 
     await page.goto(`${srv.baseUrl}/ui/index.html#studio/ms-sixty-chapters/1`);
+    await page.waitForSelector('.writing-page .cm-content', { timeout: 15000 });
+    await page.locator('#rail-edge').click();
     await page.waitForSelector('#rail-here.is-studio .pp-list .pp-row', { timeout: 15000 });
     await page.waitForFunction(() => document.querySelector('#rail-here.is-studio .pp-list')?.classList.contains('rh-fade-down'));
     const fades = await page.evaluate(() => {
@@ -841,6 +884,8 @@ try {
     assert.deepEqual(fades.end, { up: true, down: false }, 'bottom of overflowing list clears bottom fade');
 
     await page.setViewportSize({ width: 1920, height: 1080 });
+    await page.locator('#places a[href="#library"]').click();
+    await page.waitForSelector('.page.library .shelf', { timeout: 15000 });
   });
 
   await runner.check('Switching back to Top restores top bar cleanly', async () => {
