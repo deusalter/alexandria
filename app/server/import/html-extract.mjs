@@ -349,7 +349,7 @@ export function withoutMarks(it, marks, all = marks) {
   const moved = (ranges, from, n) => { for (const r of ranges || []) { if (r[1] <= from) continue; if (r[0] >= from + n) { r[0] -= n; r[1] -= n; } else { const gone = Math.min(r[1], from + n) - Math.max(r[0], from); r[0] = Math.min(r[0], from); r[1] = Math.max(r[0], r[1] - gone); } } };
   for (const rem of [...marks].sort((a, b) => b.markerStart - a.markerStart)) {
     const { text, delStart, delLen } = cutMarker(it.text, rem); it.text = text;
-    for (const k of ['em', 'strong', 'sc', 'ruby']) moved(it[k], delStart, delLen);
+    for (const k of ['em', 'strong', 'sc', 'ruby', ...decorations]) moved(it[k], delStart, delLen);
     for (const other of all) {
       if (other === rem) other.markerEnd = delStart;
       else if (other.markerStart >= delStart + delLen) { other.markerStart -= delLen; other.markerEnd -= delLen; }
@@ -675,7 +675,7 @@ function getInlineFlags(node, cssHints) {
     sc = true;
   }
 
-  return { em, strong, sc };
+  return { em, strong, sc, u: tag === 'u', mark: tag === 'mark', strike: tag === 'del' || tag === 's' || tag === 'strike' };
 }
 
 function getNodeIndent(node, cssHints) {
@@ -867,6 +867,18 @@ const readingText = (n) => n.type === 'text' ? n.data || '' : (n.children || [])
 // Note: Footnote marker text is KEPT in `text` with exact `[markerStart, markerEnd)` offsets,
 // so `epub.mjs` strips it ONLY when the reference actually resolves to a real footnote!
 
+const decorations = ['u', 'mark', 'strike'];
+function decorated(source, map = (ranges) => ranges) {
+  const found = {};
+  for (const key of decorations) if (source[key]?.length) found[key] = map(source[key]);
+  return found;
+}
+function appendDecorations(target, source, offset) {
+  for (const key of decorations) {
+    for (const [a, b] of source[key] || []) (target[key] ||= []).push([a + offset, b + offset]);
+  }
+}
+
 const EAST_CORE_CP_RE = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3000-\u303F\uFF01-\uFF60]$/u;
 const EAST_PUNCT_CP_RE = /^[“”‘’—―…]$/;
 
@@ -877,6 +889,7 @@ function normalizeSegmentList(segments, { preserveBreaks = false, isPreformatted
     const emRanges = [];
     const strongRanges = [];
     const scRanges = [];
+    const extra = {};
     const readings = []; // [start, end, the reading's own object]: one reading may cover several runs and the spaces between
     const refMarks = [];
     const openRefs = [];
@@ -900,6 +913,13 @@ function normalizeSegmentList(segments, { preserveBreaks = false, isPreformatted
       if (flags.em) { if (curEm < 0) curEm = pos; } else if (curEm >= 0) { emRanges.push([curEm, pos]); curEm = -1; }
       if (flags.strong) { if (curStrong < 0) curStrong = pos; } else if (curStrong >= 0) { strongRanges.push([curStrong, pos]); curStrong = -1; }
       if (flags.sc) { if (curSc < 0) curSc = pos; } else if (curSc >= 0) { scRanges.push([curSc, pos]); curSc = -1; }
+      if (flags.u || flags.mark || flags.strike) {
+        for (const key of decorations) if (flags[key]) {
+          const list = extra[key] ||= [], last = list.at(-1);
+          if (last && last[1] === pos) last[1]++;
+          else list.push([pos, pos + 1]);
+        }
+      }
       if (flags.ruby) {
         const last = readings.at(-1);
         if (last && last[2] === flags.ruby) last[1] = pos + 1;
@@ -943,9 +963,10 @@ function normalizeSegmentList(segments, { preserveBreaks = false, isPreformatted
                 em: pendingSpaceFlags.em && seg.em,
                 strong: pendingSpaceFlags.strong && seg.strong,
                 sc: pendingSpaceFlags.sc && seg.sc,
+                u: pendingSpaceFlags.u && seg.u, mark: pendingSpaceFlags.mark && seg.mark, strike: pendingSpaceFlags.strike && seg.strike,
                 dropcap: false,
               }
-              : { em: seg.em, strong: seg.strong, sc: seg.sc, dropcap: false };
+              : { em: seg.em, strong: seg.strong, sc: seg.sc, u: seg.u, mark: seg.mark, strike: seg.strike, dropcap: false };
           }
         } else {
           if (pendingSpace) {
@@ -974,6 +995,7 @@ function normalizeSegmentList(segments, { preserveBreaks = false, isPreformatted
                 em: pendingSpaceFlags.em && seg.em,
                 strong: pendingSpaceFlags.strong && seg.strong,
                 sc: pendingSpaceFlags.sc && seg.sc,
+                u: pendingSpaceFlags.u && seg.u, mark: pendingSpaceFlags.mark && seg.mark, strike: pendingSpaceFlags.strike && seg.strike,
                 dropcap: false,
               });
             }
@@ -1000,6 +1022,7 @@ function normalizeSegmentList(segments, { preserveBreaks = false, isPreformatted
       em: normalizeRanges(emRanges, end),
       strong: normalizeRanges(strongRanges, end),
       sc: normalizeRanges(scRanges, end),
+      ...extra,
       ruby: normalizeReadings(readings.map(([s, e, r]) => [s, e, r.reading]), end),
       refMarks,
       dropcap: null,
@@ -1051,7 +1074,7 @@ function normalizeSegmentList(segments, { preserveBreaks = false, isPreformatted
 
   const normLines = rawLines.map((rl) => {
     const r = normalizeSegmentList(rl.segs, { preserveBreaks: false });
-    return { text: r.text, em: r.em, strong: r.strong, sc: r.sc, ruby: r.ruby, refMarks: r.refMarks, indent: rl.indent || 0 };
+    return { text: r.text, em: r.em, strong: r.strong, sc: r.sc, ...decorated(r), ruby: r.ruby, refMarks: r.refMarks, indent: rl.indent || 0 };
   });
 
   while (normLines.length && !normLines[0].text) normLines.shift();
@@ -1073,6 +1096,7 @@ function normalizeSegmentList(segments, { preserveBreaks = false, isPreformatted
   const allEm = [];
   const allStrong = [];
   const allSc = [];
+  const allDecorations = {};
   const allRuby = [];
   const allRefMarks = [];
   for (let i = 0; i < compacted.length; i++) {
@@ -1081,6 +1105,7 @@ function normalizeSegmentList(segments, { preserveBreaks = false, isPreformatted
     textParts.push(l.text);
     for (const [s, e] of l.em) allEm.push([offset + s, offset + e]);
     for (const [s, e] of l.strong) allStrong.push([offset + s, offset + e]);
+    appendDecorations(allDecorations, l, offset);
     for (const [s, e] of l.sc) allSc.push([offset + s, offset + e]);
     for (const [s, e, r] of l.ruby) allRuby.push([offset + s, offset + e, r]);
     for (const rm of l.refMarks || []) {
@@ -1101,6 +1126,7 @@ function normalizeSegmentList(segments, { preserveBreaks = false, isPreformatted
     em: normalizeRanges(allEm, fullText.length),
     strong: normalizeRanges(allStrong, fullText.length),
     sc: normalizeRanges(allSc, fullText.length),
+    ...allDecorations,
     ruby: normalizeReadings(allRuby, fullText.length),
     refMarks: allRefMarks,
     dropcap: null,
@@ -1146,6 +1172,7 @@ export function extractRichInlineFromNodes(nodeList, opts = {}) {
         em: state.em,
         strong: state.strong,
         sc: state.sc,
+        u: state.u, mark: state.mark, strike: state.strike,
         dropcap: state.dropcap,
         dropcapImage: state.dropcapImage,
         indent: state.indent,
@@ -1176,7 +1203,7 @@ export function extractRichInlineFromNodes(nodeList, opts = {}) {
       const alt = collapseProseWhitespace(getAttr(n, 'alttext'));
       if (alt && !(NO_ALT_RE.test(alt) && extractPlainTextSimple(n).trim())) {
         hasAnyContent = true;
-        segments.push({ text: alt, em: state.em, strong: state.strong, sc: state.sc, dropcap: false, indent: state.indent });
+        segments.push({ text: alt, em: state.em, strong: state.strong, sc: state.sc, u: state.u, mark: state.mark, strike: state.strike, dropcap: false, indent: state.indent });
         return;
       }
       if (n.children) {
@@ -1205,7 +1232,7 @@ export function extractRichInlineFromNodes(nodeList, opts = {}) {
       if (preserveBreaks) {
         segments.push({ lineBreak: true, indent: state.indent });
       } else {
-        segments.push({ text: ' ', em: state.em, strong: state.strong, sc: state.sc, dropcap: false, indent: 0, fromBr: true });
+        segments.push({ text: ' ', em: state.em, strong: state.strong, sc: state.sc, u: state.u, mark: state.mark, strike: state.strike, dropcap: false, indent: 0, fromBr: true });
       }
       return;
     }
@@ -1226,6 +1253,7 @@ export function extractRichInlineFromNodes(nodeList, opts = {}) {
           em: state.em,
           strong: state.strong,
           sc: state.sc,
+        u: state.u, mark: state.mark, strike: state.strike,
           dropcap: true,
           drawn: !n.apart,
           dropcapImage: imgRef,
@@ -1331,6 +1359,7 @@ export function extractRichInlineFromNodes(nodeList, opts = {}) {
       em: state.em || ownFlags.em,
       strong: state.strong || ownFlags.strong,
       sc: state.sc || ownFlags.sc,
+      u: state.u || ownFlags.u, mark: state.mark || ownFlags.mark, strike: state.strike || ownFlags.strike,
       dropcap: state.dropcap || isDcSpan,
       dropcapImage: state.dropcapImage,
       indent: lineIndent,
@@ -1476,7 +1505,7 @@ export function extractFootnoteEntry(fnNode, { sourcePath = '', cssHints = null,
   };
 
   const cutFront = (p, n, text = p.text.slice(n)) => {
-    return { text, em: shiftRanges(p.em, n, text.length), strong: shiftRanges(p.strong, n, text.length), sc: shiftRanges(p.sc, n, text.length), ruby: shiftRanges(p.ruby, n, text.length) };
+    return { text, em: shiftRanges(p.em, n, text.length), strong: shiftRanges(p.strong, n, text.length), sc: shiftRanges(p.sc, n, text.length), ...decorated(p, ranges => shiftRanges(ranges, n, text.length)), ruby: shiftRanges(p.ruby, n, text.length) };
   };
   let mark = '*';
   const first = rawParas[0];
@@ -1502,6 +1531,7 @@ export function extractFootnoteEntry(fnNode, { sourcePath = '', cssHints = null,
       em: shiftRanges(first.em, delta, newText.length),
       strong: shiftRanges(first.strong, delta, newText.length),
       sc: shiftRanges(first.sc, delta, newText.length),
+      ...decorated(first, ranges => shiftRanges(ranges, delta, newText.length)),
       ruby: shiftRanges(first.ruby, delta, newText.length),
     };
   } else if (rawParas.length > 1 && /^(\*+|†|‡|\[\d+\]|\d+[.)]?|Footnote\s+\d+:?)$/i.test(first.text)) {
@@ -1532,6 +1562,7 @@ export function extractFootnoteEntry(fnNode, { sourcePath = '', cssHints = null,
       last.em = normalizeRanges(last.em, trimmed.length);
       last.strong = normalizeRanges(last.strong, trimmed.length);
       last.sc = normalizeRanges(last.sc, trimmed.length);
+      for (const k of decorations) if (last[k]) last[k] = normalizeRanges(last[k], trimmed.length);
       last.ruby = normalizeReadings(last.ruby, trimmed.length);
     }
   }
@@ -1557,6 +1588,7 @@ export function extractFootnoteEntry(fnNode, { sourcePath = '', cssHints = null,
     ...(hasEm ? { em: cleaned.map((p) => p.em) } : {}),
     ...(hasStrong ? { strong: cleaned.map((p) => p.strong) } : {}),
     ...(hasSc ? { sc: cleaned.map((p) => p.sc) } : {}),
+    ...Object.fromEntries(decorations.filter(k => cleaned.some(p => p[k]?.length)).map(k => [k, cleaned.map(p => p[k] || [])])),
     ...(hasRuby ? { ruby: cleaned.map((p) => p.ruby) } : {}),
   };
 }
@@ -1730,6 +1762,7 @@ function extractLetterBlock(node, opts) {
   const allEm = [];
   const allStrong = [];
   const allSc = [];
+  const allDecorations = {};
   const allRuby = [];
   const shiftedRefs = [];
   let offset = 0;
@@ -1741,6 +1774,7 @@ function extractLetterBlock(node, opts) {
     if (ranges) {
       for (const [s, e] of ranges.em || []) allEm.push([offset + s, offset + e]);
       for (const [s, e] of ranges.strong || []) allStrong.push([offset + s, offset + e]);
+      appendDecorations(allDecorations, ranges, offset);
       for (const [s, e] of ranges.sc || []) allSc.push([offset + s, offset + e]);
       for (const [s, e, r] of ranges.ruby || []) allRuby.push([offset + s, offset + e, r]);
       for (const rm of ranges.refMarks || []) {
@@ -1773,6 +1807,7 @@ function extractLetterBlock(node, opts) {
     em: normalizeRanges(allEm, fullText.length),
     strong: normalizeRanges(allStrong, fullText.length),
     sc: normalizeRanges(allSc, fullText.length),
+    ...allDecorations,
     ruby: normalizeReadings(allRuby, fullText.length),
     fnHrefs: shiftedRefs,
   };
@@ -2633,6 +2668,7 @@ export function extractHtmlDocument(html, {
               em: rich.em,
               strong: rich.strong,
               sc: rich.sc,
+              ...decorated(rich),
               ruby: rich.ruby,
               ids: takeContainerIds(null),
               fnHrefs: rich.fnHrefs,
@@ -2677,6 +2713,7 @@ export function extractHtmlDocument(html, {
             em: capRich.em,
             strong: capRich.strong,
             sc: capRich.sc,
+            ...decorated(capRich),
             ruby: capRich.ruby,
             ids: takeContainerIds(entry.node),
             fnHrefs: capRich.fnHrefs,
@@ -2717,6 +2754,7 @@ export function extractHtmlDocument(html, {
             em: mergedLead.em,
             strong: mergedLead.strong,
             sc: mergedLead.sc,
+            ...decorated(mergedLead),
             ruby: mergedLead.ruby,
             ids: takeContainerIds(null),
             fnHrefs: mergedLead.fnHrefs,
@@ -2735,6 +2773,7 @@ export function extractHtmlDocument(html, {
           em: mergedLead.em,
           strong: mergedLead.strong,
           sc: mergedLead.sc,
+          ...decorated(mergedLead),
           ruby: mergedLead.ruby,
           ids: takeContainerIds(null),
           fnHrefs: mergedLead.fnHrefs,
@@ -2805,6 +2844,7 @@ export function extractHtmlDocument(html, {
         em: sliceRange(rich.em),
         strong: sliceRange(rich.strong),
         sc: sliceRange(rich.sc),
+        ...decorated(rich, sliceRange),
         ruby: sliceRange(rich.ruby),
         ids: gi === 0 ? ids : [],
         fnHrefs: sliceRefs(fnHrefs),
@@ -2856,6 +2896,7 @@ export function extractHtmlDocument(html, {
           em: rich.em,
           strong: rich.strong,
           sc: rich.sc,
+          ...decorated(rich),
           ruby: rich.ruby,
           ids: flushPendingIds(),
           fnHrefs,
@@ -2965,6 +3006,7 @@ export function extractHtmlDocument(html, {
         em: rich.em,
         strong: rich.strong,
         sc: rich.sc,
+        ...decorated(rich),
         ruby: rich.ruby,
         ids,
         fnHrefs,
@@ -3187,6 +3229,7 @@ export function extractHtmlDocument(html, {
           em: rich.em,
           strong: strongRanges,
           sc: rich.sc,
+          ...decorated(rich),
           ruby: rich.ruby,
           ids,
           fnHrefs,
@@ -3239,6 +3282,7 @@ export function extractHtmlDocument(html, {
       em: rich.em,
       strong: rich.strong,
       sc: rich.sc,
+      ...decorated(rich),
       ruby: rich.ruby,
       ...(attribution ? { attribution } : {}),
       ids,
@@ -3284,7 +3328,7 @@ export function extractHtmlDocument(html, {
 
     const fnHrefs = [];
     const pageAnchors = [];
-    const isVerse = looksLikeVerseParagraph(node, mergedCss);
+    const isVerse = getClasses(node).includes('line-block') || looksLikeVerseParagraph(node, mergedCss);
     const rich = extractRichInline(node, {
       preserveBreaks: isVerse,
       skipNodeSet: footnoteNodeSet,
@@ -3335,6 +3379,7 @@ export function extractHtmlDocument(html, {
         em: rich.em,
         strong: rich.strong,
         sc: rich.sc,
+        ...decorated(rich),
         ruby: rich.ruby,
         ids,
         fnHrefs,
@@ -3348,6 +3393,7 @@ export function extractHtmlDocument(html, {
         em: rich.em,
         strong: rich.strong,
         sc: rich.sc,
+        ...decorated(rich),
         ruby: rich.ruby,
         ...(rich.dropcap ? { dropcap: rich.dropcap } : {}),
         ids,
@@ -3415,6 +3461,7 @@ export function extractHtmlDocument(html, {
         em: rich.em,
         strong: rich.strong,
         sc: rich.sc,
+        ...decorated(rich),
         ruby: rich.ruby,
         ...(rich.dropcap ? { dropcap: rich.dropcap } : {}),
         ids: flushPendingIds(chunkIds),
@@ -3448,7 +3495,7 @@ export function extractHtmlDocument(html, {
           const front = `${name.text}\u2003`, on = front.length;
           said.text = front + said.text;
           if (said.lines) said.lines = said.lines.map((l, i) => (i ? l : { ...l, text: front + l.text }));
-          for (const k of ['em', 'strong', 'sc', 'ruby']) if (said[k]) said[k] = said[k].map(([s, e, ...more]) => [s + on, e + on, ...more]);
+          for (const k of ['em', 'strong', 'sc', 'ruby', ...decorations]) if (said[k]) said[k] = said[k].map(([s, e, ...more]) => [s + on, e + on, ...more]);
           said.sc = [[0, name.text.length], ...(said.sc || [])];
           said.fnHrefs = [...name.fnHrefs, ...(said.fnHrefs || []).map((ref) => ({ ...ref, at: ref.at + on, markerStart: ref.markerStart + on, markerEnd: ref.markerEnd + on }))];
           delete said.dropcap;
