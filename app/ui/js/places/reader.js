@@ -1,5 +1,6 @@
 /* Reader: a book open, with your marks and notes on the right and the agents on the left. The book itself is ui/reader;
    this gives it the archive, the agents' words and an address. */
+import { openQuickAsk } from '../ask.js';
 import { voice } from '../aloud.js';
 import { A, agentName, api, canOpen, defaultText, isChapter, keepChapter, openBook, openChapter, putNote } from '../archive.js';
 import { askOpen, closeAsk, openAsk } from '../ask.js';
@@ -111,6 +112,14 @@ async function missing(id, e) {
 const isShown = id => { const el = document.getElementById(id); return el && !el.hidden; };
 const evidence = createEvidencePicker({ A, api, store, go });
 const context = shell => ({
+  quickAsk(sel) {
+    if (sel?.range) {
+      const selection = getSelection();
+      selection.removeAllRanges();
+      selection.addRange(sel.range);
+    }
+    openQuickAsk();
+  },
   A, store, api, voice, chapter: id => openChapter(id).catch(e => missing(id, e)), stuck, announce, remember, glosses: P => { fold(P, lay); return saidBeside(P); }, go, original, local: window.localStorage, unsaved,
   scale: () => scale * textZoom(),
   tuned: () => { const t = hand.layout.tune || {}; return { size: t.size, leading: t.leading, chars: t.measure }; },

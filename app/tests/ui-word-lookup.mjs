@@ -347,9 +347,12 @@ try {
     await p.keyboard.press('f');
     await p.keyboard.type('the');
     await p.waitForFunction(() => [...CSS.highlights.get('page-find')].some((r) => /^the$/i.test(r.toString())));
-    ok((await lights(p)).length > 1, 'the words of the later search are lit, and not only the one you went to');
-    await p.locator('.column').first().dispatchEvent('pointerdown');   // beside the search: it closes, and its light goes out with it
-    await p.waitForFunction(() => !CSS.highlights.get('page-find').size);
+    await p.locator('.page-panel .pp-top input').click();
+    ok((await lights(p)).some(word => /^the$/i.test(word)), 'the open search keeps its own highlights');
+    // Pressing the page dismisses Search and its highlights together.
+    await p.locator('.column').first().dispatchEvent('pointerdown');
+    await p.locator('.page-panel').first().waitFor({ state: 'hidden' });
+    equal(await lights(p), []);
   });
 
   await check('a place in another book opens with the word lit there', async () => {
