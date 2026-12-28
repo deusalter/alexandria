@@ -947,17 +947,37 @@ export function filterTurnsForHorizon(turns, knowsCtx) {
   const chapterIdxById = new Map(chapters.map((c, i) => [c.id, i]));
   const horizonBlocks = Array.isArray(knowsCtx.horizonChapter?.blocks) ? knowsCtx.horizonChapter.blocks : [];
 
-  return list.filter((pt) => {
-    if (!pt || typeof pt !== 'object') return false;
-    const th = pt.knows?.horizon;
-    if (th && Number.isInteger(th.chapterIdx) && Number.isInteger(th.blockIdx)) {
-      if (comparePos(th, horizon) > 0) return false;
+  const exceeds = (pt) => {
+    const th = pt?.knows?.horizon;
+    if (th && Number.isInteger(th.chapterIdx) && Number.isInteger(th.blockIdx) && comparePos(th, horizon) > 0) {
+      return true;
     }
-    if (pt.text && textCitesAfterHorizon(pt.text, chapterIdxById, horizon, horizonBlocks)) {
-      return false;
+    if (pt?.text && textCitesAfterHorizon(pt.text, chapterIdxById, horizon, horizonBlocks)) {
+      return true;
     }
-    return true;
-  });
+    return false;
+  };
+
+  // Mark agent turns that exceed the horizon, and also drop a preceding human question
+  // whose immediately following agent reply exceeded the horizon (so a reread does not
+  // re-send either half of a later-horizon exchange).
+  const drop = new Set();
+  for (let i = 0; i < list.length; i++) {
+    const pt = list[i];
+    if (!pt || typeof pt !== 'object') { drop.add(i); continue; }
+    if (exceeds(pt)) {
+      drop.add(i);
+      if (pt.by !== 'you') {
+        for (let j = i - 1; j >= 0; j--) {
+          if (list[j]?.by === 'you') {
+            drop.add(j);
+            break;
+          }
+        }
+      }
+    }
+  }
+  return list.filter((_, i) => !drop.has(i));
 }
 
 // ---------- Filter agent own-memory entries against horizon ----------

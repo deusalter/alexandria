@@ -342,7 +342,8 @@ setConversationRunner(async ({ agent, prompt, useMcp, onDelta }) => {
     onDelta?.(body);
     return body;
   }
-  if (prompt.includes('ASK_HORIZON_TRIGGER_ZX77')) {
+  const readerPromptSection = prompt.slice(prompt.lastIndexOf('<reader-prompt>'));
+  if (readerPromptSection.includes('ASK_HORIZON_TRIGGER_ZX77')) {
     const body = 'ASK_HORIZON_FACT_ZX77 The brass astrolabe was laid on the barrel between them.';
     onDelta?.(body);
     return body;
