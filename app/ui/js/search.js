@@ -414,13 +414,75 @@ function find(typed) {
   const tells = [...telling(terms), terms.at(-1)], exact = Object.values(hits).some(all => all.some(x => x.line && !x.longer && (x.group === 'words' || x.group === 'earlier' ? holdsWhole(foldAll(x.line), tells) : !x.less))); // your words stand somewhere to the letter
   return { terms, nearTerms: words ? words.flatMap(w => w.forms) : terms, hits, exact, why, instead, count: id => (id === 'words' ? total.toLocaleString() : hits[id].count || hits[id].length.toLocaleString()) };
 }
-let reading = Boolean(A?.meta?.indexing?.active);
-on('search:reading', ({ active, counted }) => {
-  if (active === reading) return;
+let reading = Boolean(A?.meta?.indexing?.active), readingTimer = 0, readingCtrl = null, lastReadingDone = -1;
+function stopReadingPoll() {
+  clearTimeout(readingTimer); readingTimer = 0;
+  if (readingCtrl) { readingCtrl.abort(); readingCtrl = null; }
+}
+async function refreshNotesWhileReading() {
+  readingTimer = 0;
+  if (!reading || !searching()) return;
+  const words = typed;
+  if (!words.trim()) {
+    if (notesFirst) {
+      api('GET', '/api/notes/list?sort=updated&limit=30').then(({ notes: got = [] }) => {
+        const next = got.filter(n => isNote(n.path));
+        if (searching() && notesFirst && !typed.trim() && (next.length !== newest.length || next[0]?.path !== newest[0]?.path)) {
+          newest = next; look(false);
+        }
+      }).catch(() => {});
+    }
+    scheduleReadingPoll(800);
+    return;
+  }
+  if (inflight) { scheduleReadingPoll(450); return; }
+  const got = asked.get(words);
+  if (!got) { scheduleReadingPoll(450); return; }
+  const ctrl = new AbortController();
+  readingCtrl = ctrl;
+  try {
+    const yours = await notes(words, ctrl.signal);
+    if (ctrl.signal.aborted || !searching() || typed !== words) return;
+    const prev = got.notes || [];
+    const changed = yours.length !== prev.length || yours.total !== prev.total || yours.fileCount !== prev.fileCount
+      || (yours.folders?.length || 0) !== (prev.folders?.length || 0)
+      || yours.some((x, i) => prev[i]?.hash !== x.hash);
+    if (changed) {
+      got.notes = yours;
+      if (got.instead && (yours.folders?.length || yours.fileCount || yours.some(x => !x.near))) got.instead = null;
+      loadingTitles = titles = null;
+      warmTitles();
+      look(false);
+    }
+  } catch {} finally {
+    if (readingCtrl === ctrl) readingCtrl = null;
+    if (reading && searching()) scheduleReadingPoll(800);
+  }
+}
+function scheduleReadingPoll(ms) {
+  if (!reading || !searching() || readingTimer || readingCtrl) return;
+  readingTimer = setTimeout(refreshNotesWhileReading, ms);
+}
+on('search:reading', ({ active, counted, done = 0 }) => {
+  const was = reading;
   reading = active;
+  if (!active) {
+    lastReadingDone = -1;
+    stopReadingPoll();
+    if (!searching()) return;
+    if (was && !counted) refreshResults();
+    else if (was) look(false);
+    return;
+  }
   if (!searching()) return;
-  if (active) look(false);
-  else if (!counted) refreshResults();
+  if (!was) {
+    lastReadingDone = done;
+    look(false);
+    scheduleReadingPoll(450);
+  } else if (done !== lastReadingDone) {
+    lastReadingDone = done;
+    scheduleReadingPoll(450);
+  }
 });
 const newName = () => fileName([...typed.replace(/\.md\s*$/i, '')].slice(0, 60).join('')), called = () => find(typed).hits.notes.find(x => x.note && nameAs(x.name) === nameAs(newName()));
 /** The note of the name you typed: the one there is, or a new one. */
@@ -626,11 +688,19 @@ function fitList(fixedThrough) {
 }
 
 // Groups with all the words precede those with only some. Passages follow the other groups.
+function syncChips(instead = null) {
+  chips.replaceChildren(...[
+    reading ? h('p', { class: 'fi-reading', role: 'status' }, 'Still reading your notes') : null,
+    instead ? h('p', { class: 'fi-instead' }, h('span', runs(instead), instead),
+      h('button', { type: 'button', class: 'word', onclick: () => { asTyped.add(typed); asked.delete(typed); chosen = 0; look(); field.focus(); } }, '“', h('bdi', null, typed), '” as typed')) : null,
+  ].filter(Boolean));
+}
 function look(afresh = true) {
   if (!titles && termsOf(typed).length && stood?.words !== typed && !asked.get(typed)) {
     warmTitles();
     const got = askFor(typed);
     if (got.notes.total == null) {
+      syncChips();
       list.setAttribute('aria-busy', 'true');
       rows = []; shown = 0; list.replaceChildren(); mark(false);
       return;
@@ -643,10 +713,7 @@ function look(afresh = true) {
   const lastTitle = notesFirst ? -1 : some.findLastIndex(([id]) => ranks.get(id) < 0);
   if (found.exact || asked.get(typed) !== null || terms.at(-1)?.s !== exactOf) exact = found.exact; exactOf = terms.at(-1)?.s; // while the books are asked again for the same last word it is as it was
   if (only !== 'all' && !found.hits[only].length && asked.get(typed) !== null) only = 'all';
-  chips.replaceChildren(...[
-    found.instead ? h('p', { class: 'fi-instead' }, h('span', runs(found.instead), found.instead),
-      h('button', { type: 'button', class: 'word', onclick: () => { asTyped.add(typed); asked.delete(typed); chosen = 0; look(); field.focus(); } }, '“', h('bdi', null, typed), '” as typed')) : null,
-  ].filter(Boolean));
+  syncChips(found.instead);
   groups = some.map(([id, name]) => ({ id, name, count: found.count(id) }));
   const passages = new Map();
   for (const p of found.hits.words) if (p.chapter && !p.less && !passages.has(p.work)) passages.set(p.work, p);
@@ -1038,7 +1105,7 @@ export function searchFor(show = host.hidden, keepFocus = false, words = null, f
   if (show === !host.hidden) { if (show) { field.placeholder = notesFirst ? 'Open a note' : 'Search'; look(); field.select(); } return; }
   for (const id of ['head', 'main']) document.getElementById(id).inert = show;
   emit('search:visibility', show);
-  if (!show) { notesFirst = false; if (directory) { ({ typed, only, chosen } = directory); directory = null; } if (savedSearch) { ({ typed, only, chosen } = savedSearch); savedSearch = null; } host.hidden = true; plates?.disconnect(); stood = null; cancelAsking(); host.replaceChildren(); if (!keepFocus && from && from.isConnected) from.focus({ preventScroll: true }); return; }
+  if (!show) { stopReadingPoll(); notesFirst = false; if (directory) { ({ typed, only, chosen } = directory); directory = null; } if (savedSearch) { ({ typed, only, chosen } = savedSearch); savedSearch = null; } host.hidden = true; plates?.disconnect(); stood = null; cancelAsking(); host.replaceChildren(); if (!keepFocus && from && from.isConnected) from.focus({ preventScroll: true }); return; }
   emit('search:open'); inHand(() => {}); warmTitles();
   host.hidden = false;
   from = document.activeElement;
@@ -1049,7 +1116,7 @@ export function searchFor(show = host.hidden, keepFocus = false, words = null, f
   browse = h('button', { type: 'button', class: 'word fi-browse', ...keyed('F2'), onclick: commandsPage }, 'Commands', h('kbd', { 'aria-hidden': 'true' }, 'F2'));
   host.append(h('div', { class: 'fi-field' }, field, browse, h('button', { type: 'button', class: 'word', onclick: () => searchFor(false) }, 'Close')), chips, h('div', { class: 'fi-body' }, list, see));
   const got = asked.get(typed); asked.clear(); if (got) stood = { words: typed, got }; // since you closed it, something may have been written or taken out
-  study(); look(); field.focus(); field.select();
+  study(); look(); if (reading) scheduleReadingPoll(450); field.focus(); field.select();
   lastNotes().then(got => {
     const changed = recent.length || got.length;
     recent = got;
@@ -1058,12 +1125,14 @@ export function searchFor(show = host.hidden, keepFocus = false, words = null, f
 
   asks = false;
   field.addEventListener('input', () => {
+    stopReadingPoll();
     if (directory) { directory = null; field.placeholder = 'Search'; browse.firstChild.textContent = 'Commands'; }
     if (!asks) { asks = true; only = 'all'; } // what it was narrowed to was for what you looked for the last time
     typed = field.value; if (asked.get(typed)?.why) asked.delete(typed); // it failed: it is asked again when you type it again, and not whenever the list is drawn
     selection = null; chosen = 0; wanted = false; clearTimeout(soon); soon = 0;
     if (typed.trim().length === 1) soon = setTimeout(upToDate, 12);
     else look();
+    if (reading) scheduleReadingPoll(600);
   });
   see.addEventListener('scroll', () => { if (see.scrollTop + 2 * see.clientHeight > see.scrollHeight) see.querySelector('.fi-places')?.more(); });
   new ResizeObserver(() => { if (!list.clientWidth || (list.clientWidth === wide && list.clientHeight === high)) return; if (list.classList.contains('fi-short')) { look(false); return; } wide = list.clientWidth; const lines = [...list.querySelectorAll('.fi-line')]; for (const el of lines) el.replaceChildren(...foundBy(rowOf(el), () => inLine(lineOf(el)))); cutLines(lines); underline(list.querySelector('[aria-selected=true]'), true); }).observe(list);
