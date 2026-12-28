@@ -107,7 +107,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
   .nts .db-date { display: flex; align-items: baseline; gap: var(--s-2); padding: 0; text-align: start; } .nts .db-day > :first-child:has(> .db-then:not(.is-day)) { min-height: calc(24 * var(--u)); }
   .mind.nts .db.is-first .db-month, .nts .db.is-first .db-day, .nts .fp > .tp-sheets { margin-inline: 0; }
   .nts .fp { padding-inline: var(--s-4); } .nts .fp-row { grid-template-columns: minmax(0, 1fr); } .nts .fp-dir { margin-left: 0; } .nts .fp-when { padding: 0; text-align: start; } .nts .fp-when:empty { display: none; } .nts .tr-row { grid-template-columns: minmax(0, 1fr) auto; } .nts .tr-row .fp-when { grid-column: 1 / -1; }
-  .mind.nts .fp .fp-head, .mind.nts .fp .ns-title, .mind.nts .tp-kind, .nts .fp > .mbt, .nts .fp :is(.fp-files, .fp-prints) { margin-left: 0; } .nts .fp > .mbt:not(.main) { margin-left: calc(-1 * var(--s-3)); }
+  .mind.nts .fp .ns-title, .mind.nts .tp-kind, .nts .fp > .mbt, .nts .fp :is(.fp-files, .fp-prints) { margin-left: 0; } .nts .fp > .mbt:not(.main) { margin-left: calc(-1 * var(--s-3)); }
   .nts .ns:not(.is-canvas) { padding-inline: var(--s-4); }
 }
 /* The agents' hand stands where the days or what is related stood, so the leaf stays wide enough to write on. */
@@ -595,10 +595,7 @@ html[data-theme=legenda] .skill-list button:not([aria-selected=true]) span:last-
 .ns-title::placeholder { color: var(--ink-soft); opacity: 1; }
 .ns-body { max-width: calc(640 * var(--u)); font: calc(18 * var(--u))/1.6 var(--f-you); }
 .fp { padding: var(--s-6) var(--s-6) var(--s-7) 0; }
-.fp-head { display: flex; align-items: baseline; gap: var(--s-3); margin: 0 0 var(--s-5) calc(116 * var(--u)); max-width: calc(620 * var(--u)); }
-.fp-head .nc-more { color: var(--ink-soft); flex: none; }
 .mind .fp .ns-title { margin: 0 0 var(--s-5) calc(116 * var(--u)); }
-.mind .fp .fp-head .ns-title { margin: 0; width: auto; flex: 1; min-width: 0; }
 .fp-dir { display: flex; gap: var(--s-3); align-items: baseline; max-width: calc(620 * var(--u)); margin-left: calc(116 * var(--u)); padding-block: var(--s-2); text-decoration: none; color: inherit; font: var(--t-4)/1.35 var(--f-you); }
 .fp-dir:hover span:first-child { text-decoration: underline; }
 .fp-dir i { flex: 1; border-bottom: 1px dotted var(--ink-soft); opacity: .6; transform: translateY(-.2em); }
@@ -657,7 +654,6 @@ a.fp-row:hover b { text-decoration: underline; text-underline-offset: 3px; text-
 .tr-row b { font: var(--title-style) var(--title-weight, 400) var(--t-5)/1.2 var(--f-display); text-wrap: balance; overflow-wrap: anywhere; } .tr-row .fp-when { line-height: calc(34 * var(--u)); } .tr-row .fp-in { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s-3); }
 .fp > .mbt { margin-left: calc(116 * var(--u)); }
 /* Characters: each a portrait in its frame. Who has no picture has a letter, engraved. */
-.mind .fp.cs .fp-head { margin-left: 0; max-width: none; }
 .mind .fp.cs .ns-title { margin-left: 0; }
 .cs-front, .cs-more { display: grid; gap: var(--s-6) var(--s-5); align-items: start; }
 .cs-front { grid-template-columns: repeat(3, minmax(0, 1fr)); max-width: calc(1000 * var(--u)); margin: 0 auto var(--s-6); }

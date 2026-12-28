@@ -84,7 +84,7 @@ try {
     must((await page.locator('.db-day.today').count()) === 1, 'your days are not beside the folders');
     await row('.nc-dir', 'Garden').click();
     await page.waitForSelector('.fp-row');
-    must((await page.textContent('.fp-head .ns-title')).trim() === 'Garden', 'the folder is not named');
+    must((await page.textContent('.fp .ns-title')).trim() === 'Garden', 'the folder is not named');
     must((await page.locator('.nc-dir', { hasText: 'Beds' }).count()) === 1, 'the folder inside it is missing');
     await row('.fp-row', 'Diary').click();
     await open('Garden/Diary.md');
@@ -429,7 +429,7 @@ try {
     const may = async folder => (await (await fetch(srv.baseUrl + '/api/notes/tree?folder=' + encodeURIComponent(folder), { headers: srv.headers })).json()).allowAgents;
     const choose = async (label, now) => {
       await at('/f/Garden');
-      await page.click('.fp-head .nc-more');
+      await page.click('.nc-row .nc-more');
       await page.locator('.mind-menu button', { hasText: label }).last().click();
       await waitForCondition(async () => String([await may('Garden'), await may('Garden/Beds/North')]) === now, label);
     };

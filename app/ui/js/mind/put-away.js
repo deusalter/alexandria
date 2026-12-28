@@ -33,7 +33,7 @@ export function filingActions(P, sheet, { root, back }, loose) {
     undo.disabled = true; undo.textContent = 'Bringing back…';
     try { await send({ back: back.id }); } catch (e) { failed(e); undo.disabled = false; undo.textContent = 'Step back'; }
   });
-  (sheet.querySelector('.fp-head') || sheet.querySelector('h1')).after(h('div', { class: 'pa-actions' }, loose && open,
+  sheet.querySelector('h1').after(h('div', { class: 'pa-actions' }, loose && open,
     back && h('span', null, 'Alexandria moved ' + back.count.toLocaleString() + (back.count === 1 ? ' note' : ' notes'), undo)));
 }
 

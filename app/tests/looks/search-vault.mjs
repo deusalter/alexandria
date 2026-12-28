@@ -14,7 +14,7 @@ export default async function search({ page }) {
   assert.match(await first.innerText(), /The Tidal Atlas, \d+ notes/);
   await field.press('Enter');
   await page.waitForFunction(() => location.hash === '#human-memory/f/The%20Tidal%20Atlas/Research');
-  await page.waitForSelector('.fp-head');
+  await page.waitForSelector('.fp > .ns-title');
   await page.keyboard.press('Control+k');
   assert.match(await find('The soundings'), /^questions #questions\//);
   assert.match(await find('The Tidal Atlas'), /^books #studio\//);

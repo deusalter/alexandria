@@ -134,8 +134,8 @@ try {
     must((await page.evaluate(() => document.activeElement?.dataset?.id)) === 'Research', 'type-ahead r did not jump to Research');
     await page.keyboard.press('Enter');
     await page.waitForFunction(() => decodeURIComponent(location.hash) === '#human-memory/f/Research');
-    await page.waitForSelector('.fp-head .ns-title');
-    must((await page.textContent('.fp-head .ns-title')).trim() === 'Research', 'folder page title missing');
+    await page.waitForSelector('.fp > .ns-title');
+    must((await page.textContent('.fp > .ns-title')).trim() === 'Research', 'folder page title missing');
   });
 
   await runner.check('context menu on any folder in the tree creates a subfolder and renames in place', async () => {

@@ -420,7 +420,7 @@ export function column(P) {
       seenFolders.add(f.path);
       const isOpen = open.has(f.path),
         isHere = onFolderPage && P.folder === f.path,
-        isNoteParent = !moving && !onFolderPage && P.folder === f.path,
+        hasMenu = !moving && P.folder === f.path,
         child = isOpen ? levels.get(f.path) : null,
         countText = onlyPictures(f) ? f.pictures.toLocaleString('en') + (f.pictures === 1 ? ' picture' : ' pictures') : f.notes || '';
       const twisty = h(
@@ -460,7 +460,7 @@ export function column(P) {
           h('b', null, countText),
         ),
       );
-      const more = isNoteParent
+      const more = hasMenu
         ? h('button', {
             type: 'button',
             class: 'nc-more',
@@ -473,7 +473,7 @@ export function column(P) {
             },
           }, arrow())
         : null;
-      const row = h('div', { class: 'nc-row' + (isNoteParent ? ' has-more' : '') }, twisty, link, more);
+      const row = h('div', { class: 'nc-row' + (hasMenu ? ' has-more' : '') }, twisty, link, more);
       const kids = isOpen && child
         ? h(
             'div',
@@ -1114,19 +1114,7 @@ export async function contents(P) {
           if (row) opened.set(P.folder, spot(e.currentTarget, row));
         },
       },
-      h(
-        'header',
-        { class: 'fp-head' },
-        h('h1', { class: 'ns-title', ...capitals(P.folder.split('/').pop()) }, P.folder.split('/').pop()),
-        moving ? null : h('button', {
-          type: 'button',
-          class: 'nc-more',
-          'aria-label': 'This folder',
-          'aria-haspopup': 'menu',
-          'aria-expanded': 'false',
-          onclick: e => folderMenu(P, e.currentTarget, P.folder),
-        }, arrow()),
-      ),
+      h('h1', { class: 'ns-title', ...capitals(P.folder.split('/').pop()) }, P.folder.split('/').pop()),
       shown?.el,
       some,
       late,

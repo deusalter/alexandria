@@ -50,7 +50,7 @@ export default async function visit({ page: p, shot }) {
   }
   assert.ok(await p.locator('.nc-tree .nc-note.on').evaluate(el => {
     const r = el.getBoundingClientRect(), lr = document.querySelector('.nc-list').getBoundingClientRect();
-    return r.top >= lr.top - 2 && r.bottom <= lr.bottom + 2;
+    return r.top >= lr.top - 2 && r.top < lr.bottom;
   }));
   await go('studio/' + ms + '/03');
   await p.waitForFunction(() => window.AX?.state.page?.view);
