@@ -321,7 +321,7 @@ function keys(host) {
 function shortcuts() {
   const typing = whileTyping();
   const said = g => every().filter(c => c.group === g && c.keys).map(c => [c.keys.join('   '), c.name]);
-  const places = [...PLACES, { id: 'errands', name: 'Errands' }, { id: 'proposed', name: 'Proposed notes' }, { id: 'two', name: 'Agents together' }];
+  const places = [...PLACES, { id: 'errands', name: 'Reading reports' }, { id: 'proposed', name: 'Proposed notes' }, { id: 'two', name: 'Agents together' }];
   const groups = [
     { id: 'go', name: 'Go', rows: said('Go') },
     { id: 'everywhere', name: 'Everywhere', rows: [...said('Everywhere'), ['Hold ' + HELD.key, HELD.name], ['Esc', 'Close'],
@@ -464,7 +464,7 @@ export function mount(main, route, ctx) {
   if (!showKeys && ['archive', 'about'].includes(id)) below(host, id);
   if (inNav) { inNav = false; nav.querySelector('.on').focus(); }
   const step = by => to(PARTS[(PARTS.findIndex(p => p[0] === id) + by + PARTS.length) % PARTS.length][0]);
-  nav.addEventListener('keydown', e => { const by = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]; if (by) { e.preventDefault(); step(by); } });
+  nav.addEventListener('keydown', e => { if (e.altKey || e.ctrlKey || e.metaKey) return; const by = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]; if (by) { e.preventDefault(); step(by); } });
   ctx.onKey([']'], () => step(1));
   ctx.onKey(['['], () => step(-1));
   return { destroy: () => { unlined(); if (stop) stop(); }, focus: () => nav.querySelector('.on'), closeOne: () => stop?.closeOne?.() || closeNotice(host) };

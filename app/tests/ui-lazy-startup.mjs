@@ -72,6 +72,20 @@ try {
   });
   await first.ctx.close();
 
+  await runner.check('a restored chapter need not wait for the Studio, Settings or export', async () => {
+    const { ctx, page, asked } = await open('#reader/' + work);
+    try {
+      await page.waitForSelector('.book .blk');
+      assert.ok(asked.includes('/ui/css/page.css'));
+      assert.deepEqual(asked.filter(p => /\/css\/(settings|backup|projects|home|press|bringin)\.css$/.test(p)), []);
+      await page.evaluate(() => { location.hash = '#settings'; });
+      await page.waitForSelector('.set-nav');
+      assert.ok(await page.evaluate(() => !!document.querySelector('link[data-lazy="css/settings.css"]').sheet));
+    } finally {
+      await ctx.close();
+    }
+  });
+
   const screens = ['library', 'morning', `reader/${work}`, 'studio', 'human-memory', 'graph', // side by side needs an agent's table: ui-arrange opens it
     'settings', 'settings/agents', `export/${manuscript}`, 'bring-in', 'sources', `questions/${manuscript}`, 'versions/none', 'days/memory/notes/none', 'days', 'settings/archive', 'errands', 'two/none'];
   await runner.check('every screen opened straight away has the sheets it needs', async () => {
