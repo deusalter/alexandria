@@ -12,7 +12,10 @@ import { createCame, EVER } from '../../came.js';
 import { page } from './yours.js';
 import { lay } from './ways.js';
 import { crossed, pieces, stepAside } from './aside.js';
+import { hostGone, stopGraph } from '../../live.js';
 
+await (async () => {
+if (hostGone()) { stopGraph(); return; }
 const mine = yours(window.ALEXANDRIA), A = mine.archive;   // the books are the blue field; your notes are the page in the middle (yours.js)
 let notesAt = null, pageAt = null, notePlot = null;   // where that page lies in the window, on the map, and its reserved ground
 const Q = new URLSearchParams(location.search);
@@ -210,7 +213,7 @@ function refreshGeometry() {
   { let mx0 = Infinity, my0 = Infinity, mx1 = -Infinity, my1 = -Infinity;
     const liveMargin = Math.max(38, FS2 * 1.85);
     for (const c of CL) {
-      const r = Math.max(c.r * 1.12, c.core * 1.55, 28) + liveMargin;
+      const r = Math.max(c.contourR || 0, c.r * 1.12, c.core * 1.55, 28) + liveMargin;
       mx0 = Math.min(mx0, c.x - r); mx1 = Math.max(mx1, c.x + r);
       my0 = Math.min(my0, c.y - r); my1 = Math.max(my1, c.y + r);
     }
@@ -464,9 +467,11 @@ let AGG_MS = 0;   // time spent building the aggregates (bundles, traces, curren
 let R;
 try { R = await Renderer.open(); }
 catch (err) {
+  if (hostGone()) { stopGraph(); return; }
   $('#fail').hidden = false; $('#fail .why').textContent = err.message;
   throw err;
 }
+if (hostGone()) { stopGraph(); return; }
 R.setGraph({ N, E, attr, enodes: T.edges, eattr, order: rest, bridges });
 
 // ------------------------------------------------------------------ looking back (../../came.js)
@@ -535,10 +540,13 @@ function fit(snap) {
   const x0 = Math.min(world.fx0, world.mx0 ?? world.fx0), x1 = Math.max(world.fx1, world.mx1 ?? world.fx1);
   const y0 = Math.min(world.fy0, world.my0 ?? world.fy0), y1 = Math.max(world.fy1, world.my1 ?? world.fy1);
   const w = Math.max(1, x1 - x0), h = Math.max(1, y1 - y0);
+  const padX = EMBED ? (C <= 8 ? 56 : 24) : 40;
+  const padY = EMBED ? (C <= 8 ? 44 : 28) : 52;
+  const footGap = foot() + (EMBED && C <= 8 ? 14 : 0);
   z0 = EMBED
-    ? Math.min((Wc - 20) / (w * 1.04), (Hc - 24 - foot()) / (h * 1.06))
-    : Math.min((Wc - 40) / (w * 1.04), (Hc - 52) / (h * 1.05));
-  home = { x: (x0 + x1) / 2 + (EMBED ? 0 : 8 / z0), y: (y0 + y1) / 2 - (EMBED ? 0 : 4 / z0) + foot() / 2 / z0, z: z0 };
+    ? Math.min((Wc - padX) / (w * 1.05), (Hc - padY - footGap) / (h * 1.07))
+    : Math.min((Wc - padX) / (w * 1.04), (Hc - padY) / (h * 1.05));
+  home = { x: (x0 + x1) / 2 + (EMBED ? 0 : 8 / z0), y: (y0 + y1) / 2 - (EMBED ? 0 : 4 / z0) + footGap / 2 / z0, z: z0 };
   if (snap) { cam.x = home.x; cam.y = home.y; cam.logZ = cam.tLogZ = Math.log(z0); }
 }
 const ratio = () => zoom() / z0;
@@ -1429,13 +1437,15 @@ function updateCamera(dt, now) {
   // keep the mind on the sheet, and never let the camera rest on blank sea
   let pulled = false;
   if (!cam.fly && !cam.brought) {
-    const zz = zoom(), hw = Wc / 2 / zz, hh = Hc / 2 / zz, mx = 0.08 * (world.fx1 - world.fx0), my = 0.08 * (world.fy1 - world.fy0);
+    const fx0 = Math.min(world.fx0, world.mx0 ?? world.fx0), fx1 = Math.max(world.fx1, world.mx1 ?? world.fx1);
+    const fy0 = Math.min(world.fy0, world.my0 ?? world.fy0), fy1 = Math.max(world.fy1, world.my1 ?? world.fy1);
+    const zz = zoom(), hw = Wc / 2 / zz, hh = Hc / 2 / zz, mx = 0.08 * (fx1 - fx0), my = 0.08 * (fy1 - fy0);
     const ins = pressInset(), shiftX = ins > 0 ? (ins / 2) / zz : 0;
     const leftCover = lastFree ? Math.max(0, lastFree.x) / zz : 0;
     const rightCover = lastFree ? Math.max(0, Wc - (lastFree.x + lastFree.w)) / zz : 0;
-    const cx0 = (world.fx0 + world.fx1) / 2 - shiftX, cy0 = (world.fy0 + world.fy1) / 2;
-    let lo = world.fx0 + hw * 0.5 - mx - shiftX * 2 - leftCover, hi = world.fx1 - hw * 0.5 + mx + rightCover; if (lo > hi) lo = hi = cx0; cam.x = clamp(cam.x, lo, hi);
-    lo = world.fy0 + hh * 0.5 - my; hi = world.fy1 - hh * 0.5 + my; if (lo > hi) lo = hi = cy0; cam.y = clamp(cam.y, lo, hi);
+    const cx0 = (fx0 + fx1) / 2 - shiftX, cy0 = (fy0 + fy1) / 2;
+    let lo = fx0 + hw * 0.5 - mx - shiftX * 2 - leftCover, hi = fx1 - hw * 0.5 + mx + rightCover; if (lo > hi) lo = hi = cx0; cam.x = clamp(cam.x, lo, hi);
+    lo = fy0 + hh * 0.5 - my; hi = fy1 - hh * 0.5 + my; if (lo > hi) lo = hi = cy0; cam.y = clamp(cam.y, lo, hi);
     if (N > 0 && state.loaded && !cam.drag && !ARR.st.sort && zz / z0 > 1.8 && Math.hypot(cam.vx, cam.vy) * zz < 140 && Math.abs(cam.tLogZ - cam.logZ) < 0.04) {
       if (countVisibleNodes(cam.x, cam.y, hw * 0.88, hh * 0.88, 1) < 1) {
         const ni = nearestNode(cam.x, cam.y);
@@ -2195,26 +2205,48 @@ function clearHillsForNotePlot() {
     return maxR + FS2 * 1.25;
   };
   const rims = CL.map(contourRim);
+  CL.forEach((c, idx) => { c.contourR = rims[idx]; });
   const sortedRims = rims.slice().sort((a, b) => a - b);
   const rimMargin = sortedRims[Math.floor(sortedRims.length * 0.5)] || (FS2 * 2.5);
   const spanX = Math.max(400, world.mx1 - world.mx0), spanY = Math.max(300, world.my1 - world.my0);
   const zEst = Math.max(0.05, Math.min((Wc - 40) / (spanX * 1.25), (Hc - 52) / (spanY * 1.25)));
   const paperPad = Math.min(24 / zEst, Math.max(18 / zEst, rimMargin * 0.65)); // covers under(pen)'s 15px paper border without blowing up tiny windows
   const countK = clamp((Math.log10(Math.max(10, mine.count)) - 1) / 2.7, 0, 1);
-  const targetW = clamp(Math.max(spanX * (0.20 + 0.16 * countK), rimMargin * (2.4 + 1.5 * countK)), rimMargin * 2.2, Math.max(rimMargin * 2.2, spanX * 0.44));
-  const targetH = clamp(Math.max(spanY * (0.26 + 0.22 * countK), targetW / 1.35), rimMargin * 2.1, Math.max(rimMargin * 2.1, spanY * 0.56));
+  const smallNotes = mine.count > 0 && mine.count <= 20;
+  const targetW = C === 1
+    ? rimMargin * 1.95
+    : smallNotes
+      ? clamp(Math.max(spanX * 0.36, rimMargin * 3.4), rimMargin * 3.0, Math.max(rimMargin * 3.2, spanX * 0.48))
+      : clamp(Math.max(spanX * (0.20 + 0.16 * countK), rimMargin * (2.4 + 1.5 * countK)), rimMargin * 2.2, Math.max(rimMargin * 2.2, spanX * 0.44));
+  const targetH = C === 1
+    ? rimMargin * 1.35
+    : smallNotes
+      ? clamp(Math.max(spanY * 0.44, rimMargin * 2.7, targetW * 0.68), rimMargin * 2.5, Math.max(rimMargin * 2.6, spanY * 0.60))
+      : clamp(Math.max(spanY * (0.26 + 0.22 * countK), targetW / 1.35), rimMargin * 2.1, Math.max(rimMargin * 2.1, spanY * 0.56));
 
   let ownIdx = g.clusters.findIndex((c) => c && c.ownWork === 1);
   if (ownIdx < 0) ownIdx = g.clusters.findIndex((c) => c && c.ownWork);
   const mapCx = (world.mx0 + world.mx1) / 2, mapCy = (world.my0 + world.my1) / 2;
 
   let plotX = mapCx, plotY = mapCy, side = 1;
-  if (ownIdx >= 0) {
+  if (ownIdx >= 0 && smallNotes) {
+    // Keep own work and small notebook together right near the middle of the sheet.
+    side = 1;
+    plotX = mapCx + targetW * 0.16;
+    plotY = mapCy;
+  } else if (ownIdx >= 0) {
     const own = CL[ownIdx];
     side = own.x <= mapCx ? 1 : -1;
     const gapOwn = paperPad + rims[ownIdx] + rimMargin * 0.6;
     plotX = own.x + side * (gapOwn + targetW / 2);
     plotY = own.y;
+  } else if (C === 1) {
+    // One borrowed book and own notes: place the notebook page calmly to the left of the book at the same vertical centre.
+    const only = CL[0];
+    side = -1;
+    const gapOnly = paperPad + rims[0] + rimMargin * 0.6;
+    plotX = only.x - (gapOnly + targetW / 2);
+    plotY = only.y;
   }
 
   const pos = CL.map((c) => ({ x: c.x, y: c.y }));
@@ -2343,6 +2375,7 @@ function frame(now, dt, wind, real = dt) {
   const sem = semantics(state.loaded ? r : 1, shownP);
   const v = viewFor(shownP); state.view = v; state.sem = sem; raise(now);
   const fine = grain(shownP), gv = viewFor(fine), gs = printed(sem, shownP); gv.step = stepIn(gv); hill.css = gv.step * bufToCss(gv, 1);   // what the scene is printed with; the names keep to the coarser grain
+  if (!state.loaded && hostGone()) { stopGraph(); return; }
   if (HOSTED && state.loaded && !app) app = joinApp();
   const focusOn = focusActive();
   const marks = [];
@@ -3581,7 +3614,7 @@ mine.place(page({
 const LETTERS = [...new Set(g.nodes.map((n) => n.label || '').concat(g.clusters.map((c) => c.name || '')).join('') + 'Aa')].flatMap((l) => [l, l.toUpperCase()]).join('');
 Promise.race([document.fonts.load('11px "Departure Mono"', LETTERS), new Promise((r) => setTimeout(r, 1500))])
   .then(() => Promise.race([Promise.all([document.fonts.load('12px "Redaction"'), document.fonts.load('700 12px "Redaction"'), document.fonts.load('24px "Redaction 35"'), document.fonts.load('700 24px "Redaction 35"'), document.fonts.load('8px "Tiny5"', LETTERS), document.fonts.load('700 24px "Literata"', LETTERS), document.fonts.load('40px "Redaction 50"'), document.fonts.load('30px "Redaction 10"'), document.fonts.load('17px "Literata"')]), new Promise((r) => setTimeout(r, 1500))]))
-  .then(() => sched.loop(frame));
+  .then(() => { if (hostGone()) { stopGraph(); return; } sched.loop(frame); });
 canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); $('#fail').hidden = false; $('#fail .why').textContent = 'The graphics context was lost. Reload to print the plate again.'; });
 
 // shell control bridge (added for design/shell): { type: 'graph.control', op: 'revert' | 'untouched' | 'stepBack' | 'legend' | 'sleep' | 'late', on } from the
@@ -3601,3 +3634,4 @@ window.addEventListener('message', async (e) => {
   } catch (_) { ok = false; }
   try { e.source.postMessage({ type: 'graph.controlled', op: m.op, ok }, '*'); } catch (_) {}
 });
+})();

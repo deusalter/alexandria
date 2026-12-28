@@ -109,7 +109,7 @@ function watchLegend() {
 const say = message => window.parent.postMessage(message, location.origin);
 
 export function hosted(g) {
-  const { nodes, edges, clusters = [] } = g.graph;
+  const { nodes, edges, clusters = [], workChapters = null } = g.graph;
   wake = () => g.sched.wake();
   watchLegend();
   const where = new Map();
@@ -117,6 +117,17 @@ export function hosted(g) {
     if (n.ref) where.set(n.ref, i);
     where.set(n.id, i);
   });
+  const collapsedChapterById = new Map();
+  if (workChapters && typeof workChapters === 'object') {
+    for (const [workId, chs] of Object.entries(workChapters)) {
+      const workIdx = where.get(workId);
+      if (workIdx == null || !Array.isArray(chs)) continue;
+      for (const ch of chs) {
+        if (!ch?.id || where.has(ch.id)) continue;
+        collapsedChapterById.set(ch.id, { workIdx, ch });
+      }
+    }
+  }
   const touching = nodes.map(() => []);
   edges.forEach((e, k) => {
     touching[e.source].push(k);
@@ -161,6 +172,7 @@ export function hosted(g) {
   let folderNames = null; // what each named folder region is called, for finding
   let chosen = -1,
     chosenLink = -1,
+    chosenChapter = null,
     regionLit = false,
     before = null, // the view you had when you began to follow something
     away = false, // you went somewhere in it, by hand or by what you chose
@@ -228,6 +240,7 @@ export function hosted(g) {
   const beside = () => document.documentElement.style.setProperty('--beside', `${chosen >= 0 || chosenLink >= 0 ? room.right : 0}px`);
 
   function choose(i, seek = false) {
+    chosenChapter = null;
     if (chosenLink >= 0) g.chooseLink((chosenLink = -1));
     g.choose((chosen = i));
     beside();
@@ -286,10 +299,40 @@ export function hosted(g) {
       }
     }
     list.sort((a, b) => b.rank - a.rank || b.weight - a.weight || a.k - b.k);
+    const seenIds = new Set();
+    for (const item of list) {
+      const n = nodes[item.otherIdx];
+      if (n) seenIds.add(n.ref || n.id);
+    }
+    const extraTies = [];
+    if (nodes[i].type === 'work' && workChapters && Array.isArray(workChapters[nodes[i].id])) {
+      const wNode = nodes[i];
+      for (const ch of workChapters[wNode.id]) {
+        if (!ch?.id || seenIds.has(ch.id)) continue;
+        seenIds.add(ch.id);
+        extraTies.push({
+          id: `ch:${ch.id}`,
+          kind: 'contains',
+          by: 'book',
+          why: null,
+          discovery: null,
+          to: {
+            id: ch.id,
+            title: ch.label ? `${wNode.label} · ${ch.label}` : ch.id,
+            kind: 'passage',
+            by: 'book',
+            year: wNode.year || null,
+            cluster: wNode.cluster,
+          },
+        });
+      }
+    }
     const tie = ({ k, otherIdx, marked }) => ({ ...aboutLink(k), ...(marked ? { marked: true } : {}), to: about(otherIdx) });
-    say({ type: 'graph.select', node: { ...about(i), tied: list.length, ties: list.slice(0, TIES).map(tie) } });
+    const allTies = [...list.map(tie), ...extraTies];
+    say({ type: 'graph.select', node: { ...about(i), tied: allTies.length, ties: allTies.slice(0, TIES) } });
   }
   function chooseLink(k) {
+    chosenChapter = null;
     if (chosen >= 0) g.choose((chosen = -1));
     g.chooseLink((chosenLink = k));
     beside();
@@ -299,6 +342,7 @@ export function hosted(g) {
   /** Lets go of what is chosen. True if something was. */
   function clear({ back = false, quiet = false } = {}) {
     const had = chosen >= 0 || chosenLink >= 0 || regionLit;
+    chosenChapter = null;
     if (chosenLink >= 0) g.chooseLink((chosenLink = -1));
     if (chosen >= 0) g.choose((chosen = -1));
     if (regionLit) {
@@ -375,6 +419,31 @@ export function hosted(g) {
         choose(where.get(m.id), true);
         return;
       }
+      const collapsed = collapsedChapterById.get(m.id);
+      if (collapsed) {
+        regionLit = false;
+        const { workIdx, ch } = collapsed;
+        const wNode = nodes[workIdx];
+        if (chosenLink >= 0) g.chooseLink((chosenLink = -1));
+        chosenChapter = ch.id;
+        g.choose((chosen = workIdx));
+        beside();
+        bring([workIdx]);
+        say({
+          type: 'graph.select',
+          node: {
+            id: ch.id,
+            title: ch.label ? `${wNode.label} · ${ch.label}` : ch.id,
+            kind: 'passage',
+            by: 'book',
+            year: wNode.year || null,
+            cluster: wNode.cluster,
+            tied: 1,
+            ties: [{ id: `in:${ch.id}`, kind: 'contains', by: 'book', why: null, discovery: null, to: about(workIdx) }],
+          },
+        });
+        return;
+      }
       const f = folderById.get(m.id);
       if (!f || !f.members.length) return false;
       const had = chosen >= 0 || chosenLink >= 0;
@@ -427,7 +496,10 @@ export function hosted(g) {
     else if (e.key === '+' || e.key === '=') zoom(1.35);
     else if (e.key === '-') zoom(1 / 1.35);
     else if (e.key === '0') whole();
-    else if (e.key === 'Enter' && chosen >= 0) open(chosen);
+    else if (e.key === 'Enter' && (chosenChapter || chosen >= 0)) {
+      if (chosenChapter) say({ type: 'graph.open', id: chosenChapter });
+      else open(chosen);
+    }
     else if (e.key === 'Escape') return clear({ back: true });
     else return false;
     wake();

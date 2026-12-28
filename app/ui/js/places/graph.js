@@ -92,8 +92,8 @@ function load(gid) {
   const old = G.gid;
   if (old && old !== gid && G.frames[old]) {
     // A graph nobody has arranged is simply let go; one that carries an arrangement is kept, hidden.
-    if (hand.graphHeld(old)) { G.post({ type: 'graph.control', op: 'legend', on: false }, old); G.frames[old].frame.hidden = true; G.frames[old].at = Date.now(); }
-    else { G.frames[old].frame.remove(); delete G.frames[old]; }
+    if (hand.graphHeld(old) && G.frames[old].ready) { G.post({ type: 'graph.control', op: 'legend', on: false }, old); G.frames[old].frame.hidden = true; G.frames[old].at = Date.now(); }
+    else forget(old);
   }
   G.gid = gid;
   const g = GRAPHS[gid];
@@ -102,13 +102,16 @@ function load(gid) {
   let rec = G.frames[gid];
   if (!rec) {
     const kept = Object.keys(G.frames).sort((a, b) => G.frames[a].at - G.frames[b].at);
-    while (kept.length >= KEEP) { const id = kept.shift(); G.frames[id].frame.remove(); delete G.frames[id]; hand.graphLeft(id); }
+    while (kept.length >= KEEP) { const id = kept.shift(); forget(id); hand.graphLeft(id); }
     const f = h('iframe', { class: 'graph-frame', 'aria-label': g.name, tabindex: '-1', 'aria-hidden': 'true' });
-    rec = G.frames[gid] = { frame: f, url: g.url(), ready: false, at: Date.now(), index: [] };
+    rec = G.frames[gid] = { frame: f, url: g.url(), ready: false, dead: false, at: Date.now(), index: [] };
     host.append(f);
-    f.addEventListener('load', () => wire(f));
+    f.addEventListener('load', () => wire(f, rec));
     // The graph keeps this window busy while it begins, so what you see until then comes first.
-    const begin = () => (f.src = rec.url = g.url());
+    const begin = () => {
+      if (rec.dead || G.frames[gid] !== rec || !G.shown || !f.isConnected) return;
+      f.src = rec.url = g.url();
+    };
     if (seen) seen.then(begin);
     else begin();
   }
@@ -118,15 +121,25 @@ function load(gid) {
   hear(legendOpen());
   hand.redraw();
 }
-function wire(f) {
-  forwardKeys(f.contentWindow);
-  watchNames(f.contentDocument, f);
-  for (const what of ['pointermove', 'pointerdown', 'keydown', 'wheel']) f.contentWindow.addEventListener(what, e => emit('here', e), { capture: true, passive: true }); // that you are here is not seen from outside the frame
+function wire(f, rec) {
+  if (!rec || rec.dead || !f.isConnected) return;
+  let win, doc;
+  try { win = f.contentWindow; doc = f.contentDocument; } catch { return; }
+  if (!win || !doc || !G.gidOf(win)) return;
+  const href = String(win.location?.href || '');
+  if (!href || href === 'about:blank') return;
+  forwardKeys(win);
+  watchNames(doc, f);
+  for (const what of ['pointermove', 'pointerdown', 'keydown', 'wheel']) win.addEventListener(what, e => emit('here', e), { capture: true, passive: true }); // that you are here is not seen from outside the frame
   // It says when it is ready. If it cannot draw on this computer it says that on its own page, which is then shown.
-  const cannot = () => [...f.contentDocument.querySelectorAll('#fail, #nogl')].some(e => e.getClientRects().length);
+  const cannot = () => {
+    try { return !!f.contentDocument && [...f.contentDocument.querySelectorAll('#fail, #nogl')].some(e => e.getClientRects().length); }
+    catch { return false; }
+  };
   const look = () => {
+    if (rec.dead || !f.isConnected) return;
     const gid = f.contentWindow && G.gidOf(f.contentWindow);
-    if (!gid || G.frames[gid].ready) return;
+    if (!gid || G.frames[gid] !== rec || rec.ready) return;
     if (cannot()) markReady(gid);
     else setTimeout(look, 500);
   };
@@ -237,8 +250,10 @@ function keepLook(gid, rec) {
 /** The one that is on, if it is of this graph. */
 const due = gid => (dressed()?.graph === gid ? dressed() : null);
 /** Puts it on the graph, or takes it off, before you see it: what there is to wait for, or null when it wears what it should. */
-function dress(gid) {
-  const rec = G.frames[gid], c = due(gid), id = c && pictureOf(c);
+function dress(gid, expected = null) {
+  const rec = G.frames[gid];
+  if (!rec || rec.dead || !rec.frame.isConnected || (expected && rec !== expected)) return null;
+  const c = due(gid), id = c && pictureOf(c);
   if ((rec.wears || null) !== id) {
     rec.wears = id;
     const going = rec.dressing = putOn(rec, c).then(() => { if (rec.dressing === going) rec.dressing = null; });
@@ -248,9 +263,14 @@ function dress(gid) {
 async function putOn(rec, c) {
   try {
     const made = c && (await all()).find(x => x.id === c.id);
-    await rec.frame.contentWindow.graph.wear(made || null);
+    if (rec.dead || !rec.frame.isConnected) return;
+    const wearFn = rec.frame.contentWindow?.graph?.wear;
+    if (!wearFn) return;
+    await wearFn(made || null);
+    if (rec.dead || !rec.frame.isConnected) return;
     if (c && !made) takesOff(); // its file has gone
   } catch (e) {
+    if (rec.dead || !rec.frame.isConnected) return;
     toast(e.message, 6000);
     takesOff();
   }
@@ -305,8 +325,13 @@ onChange(what => what === 'worn' && G.shown && redraw({ keepScroll: false }));
 
 async function markReady(gid) {
   const rec = G.frames[gid];
-  while (dress(gid)) await rec.dressing;
-  if (G.frames[gid] !== rec) return;
+  if (!rec || rec.dead || !rec.frame.isConnected) return;
+  while (G.frames[gid] === rec && !rec.dead && rec.frame.isConnected) {
+    const going = dress(gid, rec);
+    if (!going) break;
+    await going;
+  }
+  if (rec.dead || G.frames[gid] !== rec || !rec.frame.isConnected) return;
   rec.ready = true;
   room(gid);
   if (G.frames[gid].url !== GRAPHS[gid].url()) tellLight(gid); // the light changed while it was being drawn
@@ -388,13 +413,14 @@ function forwardKeys(win) {
 }
 
 G.show = function (gid) {
+  ensureHost();
+  G.shown = true; host.classList.add('on');
   load(gid);
-  const rec = G.frames[gid], going = rec.ready && dress(gid);
+  const rec = G.frames[gid], going = rec?.ready && dress(gid, rec);
   if (going) {
     host.dataset.state = 'loading';
-    going.then(() => { if (G.frame === rec.frame && !rec.dressing) host.dataset.state = 'ready'; });
+    going.then(() => { if (G.frame === rec.frame && !rec.dead && !rec.dressing) host.dataset.state = 'ready'; });
   }
-  G.shown = true; host.classList.add('on');
   requestAnimationFrame(place); place();
   if (G.ready) room(gid);
 };
@@ -402,7 +428,11 @@ G.hide = function () {
   if (!host || !G.shown) return;
   G.shown = false; host.classList.remove('on');
   // Focus must not stay in a hidden frame, or the next keys would go nowhere visible.
-  if (document.activeElement && document.activeElement.tagName === 'IFRAME') { G.frame.blur(); window.focus(); document.getElementById('main')?.focus({ preventScroll: true }); }
+  if (document.activeElement && document.activeElement.tagName === 'IFRAME') { G.frame?.blur(); window.focus(); document.getElementById('main')?.focus({ preventScroll: true }); }
+  // Any graph still loading when you leave stops quietly instead of drawing behind another place.
+  for (const id of Object.keys(G.frames)) {
+    if (!G.frames[id].ready) forget(id);
+  }
   if (old) drop();
 };
 G.post = function (msg, gid) { const w = G.win(gid); if (!w) return false; w.postMessage(msg, '*'); return true; };
@@ -441,7 +471,15 @@ function drop() {
   Object.keys(G.frames).forEach(forget);
 }
 function forget(id) {
-  if (G.frames[id]) { G.frames[id].frame.remove(); delete G.frames[id]; }
+  const rec = G.frames[id];
+  if (rec) {
+    rec.dead = true;
+    const f = rec.frame;
+    try { f.contentWindow?.stop?.(); } catch {}
+    try { f.src = 'about:blank'; } catch {}
+    f.remove();
+    delete G.frames[id];
+  }
   if (G.gid === id) { G.frame = null; G.gid = null; G.ready = false; }
 }
 function changed() {
