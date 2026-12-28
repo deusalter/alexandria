@@ -362,6 +362,7 @@ a.cd-book-title:hover {
   font: max(13.5px, 0.9vw)/1.28 var(--f-you);
   color: var(--ground-ink);
 }
+.cd-book-left .still-reading { margin-inline-start: .75em; color: inherit; font: inherit; }
 .cd-book-pace {
   margin-top: 1px;
   font: max(12.5px, 0.82vw)/1.28 var(--f-you);

@@ -9,7 +9,7 @@ import { on } from '../bus.js';
 import { h, md } from '../dom.js';
 import { hand } from '../hand.js';
 import { count, pick } from '../pieces.js';
-import { tellAll } from '../read.js';
+import { lastLineChoice, stillReading, tellAll } from '../read.js';
 import { opens } from '../mind/travel.js';
 import { chapterCount, go, openLabel, openTarget, redraw, replace } from '../router.js';
 import { capitals } from '../script.js';
@@ -322,16 +322,21 @@ export function mount(main, r, app) {
   lead.querySelector('.lib-do').before(findBook(app, ctx, shelf));
   const sample = everything().length <= 6 && !shelves && !pulled && besideBooks(page, shelf, ctx);
   const leaf = journal();
-  const aboutLink = w => isManuscript(w) ? naming(w) : h('a', { class: 'word lib-about', 'aria-label': 'About ' + (w.title || w.id), href: aboutHref(w.id) }, 'About');
+  const aboutLink = w => isManuscript(w) ? naming(w) : h('a', { class: 'word lib-about lib-title-action', 'aria-label': 'About ' + (w.title || w.id), href: aboutHref(w.id) }, 'About');
   const hold = (id = shownId()) => {
     const w = A.get(id) || A.get(ctx.selected);
     if (!w) return;
     state.about = { ref: w.id, title: A.label(w.id) }; // Ask is about the book you point at or have chosen
-    const at = document.activeElement, keepAbout = strip.contains(at) && at.matches('.lib-about, .word');
+    const at = document.activeElement, keepWord = strip.contains(at) && at.matches('.word');
     const title = w.title || w.id, { by, of } = linesOf(w), said = isManuscript(w) ? w.premise || w.synopsis : w.note;
     const about = aboutLink(w);
     const titleEl = h('h2', { class: 'lib-title', ...capitals(title) }, title);
-    const headRow = h('div', { class: 'lib-title-row' }, titleEl, about);
+    const undo = !isManuscript(w) && lastLineChoice(w) === 'read' ? h('button', {
+      type: 'button', class: 'word still-reading lib-title-action', 'data-book': w.id, 'aria-label': 'Still reading ' + title,
+      onfocus: () => clearTimeout(preview),
+      onclick() { stillReading(w); redraw(); },
+    }, 'Still reading') : null;
+    const headRow = h('div', { class: 'lib-title-row' }, titleEl, about, undo);
     const book = h('div', { class: 'lib-book' }, h('p', { class: 'lib-by' }, wholes(by)), headRow, of ? h('p', { class: 'lib-of' }, of) : null);
     const saidEl = said ? h('p', { class: 'lib-said mk-you', html: md(said) }) : null;
     if (sample) sample.show(w);
@@ -342,7 +347,7 @@ export function mount(main, r, app) {
     strip.replaceChildren(...[book, saidEl || large && margin, large && ties].filter(Boolean));
     fitTitle(strip);
     if (large) draw();
-    if (keepAbout) strip.querySelector('.lib-about, .word')?.focus({ preventScroll: true });
+    if (keepWord) (undo && at.dataset.book === w.id ? undo : about)?.focus({ preventScroll: true });
   };
   // Preview only after the pointer settles. Crossing other spines on the way
   // to About, or a redraw under a stationary mouse, must not change its target.
