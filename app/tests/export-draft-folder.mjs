@@ -33,4 +33,7 @@ assert.equal(one.parts[0].title, '2 Sea');
 const plain = await parse(all.slice(2,4));
 assert.equal(plain.chapters.length, 2);
 assert.equal(plain.chapters[0].title, 'Dawn');
+const varied = await parse(['A.md', 'Snapshots/B.md', 'Tide.md', 'Snapshots/C.md'].map(path => ({ path: 'River/' + path, file: () => new File(['Words.'], path) })));
+assert.deepEqual(varied.parts.map(x => x.title), ['River', 'Snapshots']);
+assert.deepEqual(varied.chapters.map(x => x.part), [1, 1, 2, 2]);
 console.log('failed: 0');

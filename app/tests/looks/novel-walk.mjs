@@ -149,7 +149,7 @@ export default async function walk({page:q,dir,shot=async()=>{}}) {
       mark('join');
       await press('Alt+c');log('after split',await chapters.count());await click(chapters.filter({hasText:'Sunday Clothes'})); log('join',await current());
       
-      await click(panel.getByRole('button',{name:'Join',exact:true}));log('after join',await chapters.count());await press('Escape');await waitBook();
+      await press('F2');await click(panel.getByRole('button',{name:'Join',exact:true}));log('after join',await chapters.count());await press('Escape');await waitBook();
       mark('write');
       await press('Control+End','Enter','Enter');
       for (const [index,para] of fresh.split('\n\n').entries()) { if(index) await press('Enter','Enter'); await type(para); }
@@ -165,7 +165,7 @@ export default async function walk({page:q,dir,shot=async()=>{}}) {
       log('find',await q.locator('#find-list .pp-row').count(),'chapters',await q.locator('#find-list .pp-head').count());
       await press('Escape');await waitBook();
       mark('export Word');
-      await press('Alt+c');await click('.pp-out a[href^="#export/"]');
+      await press('Control+e');
       for(const fmt of ['docx','epub']) {
         if(fmt==='epub')mark('export EPUB');
         await click('.press-kinds [data-id='+fmt+']');

@@ -9,15 +9,15 @@ export const isProjectFile = (name) => LIST.test(name);
 /** Everything in a folder that was dropped: [{ path, file() }] */
 export async function inFolder(entry) {
   const out = [];
-  const walk = async (dir, path) => { const reader = dir.createReader(); for (let some; (some = await new Promise((ok, no) => reader.readEntries(ok, no))).length;) for (const x of some) { const at = path + '/' + x.name; if (x.isFile) out.push({ path: at, file: () => new Promise((ok, no) => x.file(ok, no)) }); else if (!ASIDE.test(x.name)) await walk(x, at); } };
+  const walk = async (dir, path) => { const reader = dir.createReader(); for (let some; (some = await new Promise((ok, no) => reader.readEntries(ok, no))).length;) for (const x of some) { const at = path + '/' + x.name; if (x.isFile) out.push({ path: at, file: () => new Promise((ok, no) => x.file(ok, no)) }); else if (!x.name.startsWith('.')) await walk(x, at); } };
   await walk(entry, entry.name); return out;
 }
 /** The same of a folder that was chosen. */
-export const chosen = (files) => [...files].map((f) => ({ path: f.webkitRelativePath || f.name, file: () => f })).filter((x) => !x.path.split('/').slice(1, -1).some((folder) => ASIDE.test(folder)));
+export const chosen = (files) => [...files].map((f) => ({ path: f.webkitRelativePath || f.name, file: () => f }));
 
 /** all: [{ path, file() }] of one folder -> the project in it as a file, zipped, under its own name. */
 export async function projectIn(all) {
-  const lists = all.filter((x) => isList(clean(x.path))); if (!lists.length) return chaptersIn(all); if (lists.length > 1) throw new Error('There is more than one Scrivener project in it.');
+  const lists = all.filter((x) => isList(clean(x.path)) && !clean(x.path).split('/').slice(1, -1).some(k => k.startsWith('.') || ASIDE.test(k))); if (!lists.length) return chaptersIn(all); if (lists.length > 1) throw new Error('There is more than one Scrivener project in it.');
   const path = clean(lists[0].path), home = path.slice(0, path.lastIndexOf('/') + 1), name = (nameOf(home.slice(0, -1)) || nameOf(path)).replace(/\.scrivx?$/i, '');
   const own = all.filter((x) => x === lists[0] || (clean(x.path).startsWith(home) && PIECE.test(clean(x.path).slice(home.length))));
   const parts = await Promise.all(own.map(async (x) => ({ name: `${name}.scriv/${x === lists[0] ? nameOf(path) : clean(x.path).slice(home.length)}`, bytes: new Uint8Array(await (await x.file()).arrayBuffer()) })));

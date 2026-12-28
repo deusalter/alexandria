@@ -489,7 +489,6 @@ function openSafeZip(buffer, budget = { remaining: MAX_ZIP_UNCOMPRESSED_BYTES })
     entryMapLower.set(norm.toLowerCase(), entry);
   }
 
-
   function readEntryBuffer(entry) {
     if (!entry || entry.isDirectory) return Buffer.alloc(0);
     const method = entry.header?.method;
@@ -4077,9 +4076,16 @@ function parseMarkdownZip(zip, filename, options = {}) {
 
   let chapterSpecs = [...readmeChapterOrder];
   const listedPaths = new Set(chapterSpecs.map((s) => s.path.toLowerCase()));
+  const byName = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
   const unlisted = nonReadmeMds
     .filter((e) => !listedPaths.has(e.norm.toLowerCase()) && (folder || e.base.toLowerCase() !== 'bibliography.md'))
-    .sort((a, b) => a.norm.localeCompare(b.norm, undefined, { numeric: true, sensitivity: 'base' }));
+    .sort((a, b) => {
+      if (folder) {
+        const left = path.posix.dirname(a.norm), right = path.posix.dirname(b.norm);
+        if (left !== right) return left === '.' ? -1 : right === '.' ? 1 : byName(left, right) || left.localeCompare(right);
+      }
+      return byName(a.norm, b.norm);
+    });
   if (chapterSpecs.length === 0 && unlisted.length === 0) {
     const fallback = nonReadmeMds.slice().sort((a, b) => a.norm.localeCompare(b.norm, undefined, { numeric: true, sensitivity: 'base' }));
     chapterSpecs = fallback.map((e) => ({ path: e.norm, title: '' }));

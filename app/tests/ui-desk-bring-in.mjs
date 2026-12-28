@@ -74,6 +74,20 @@ const checks = [
     await p.mouse.click(undo.x + undo.width / 2, undo.y + undo.height / 2); equal(await rows(), [false, false], 'Undo acted'); go(); await p.waitForFunction(() => document.querySelector('.bring-said').textContent.includes('The disk is full.'));
     equal([await names(), await p.evaluate(() => document.activeElement.textContent)], [['Rain', 'Morning'], 'Bring in 2 chapters'], 'as it was, and the keyboard with it'); full = false; await p.keyboard.press('Enter'); await p.waitForFunction(() => location.hash.startsWith('#studio/')); equal(kept('Held').length, 1, 'kept');
   }),
+  () => check('the folder picker brings Markdown and Word into one draft, in parts', async () => {
+    const dir = path.join(root, 'River');
+    for (const part of ['Sea', 'Land']) fs.mkdirSync(path.join(dir, part), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'Sea', 'Bell.md'), 'Two bells.');
+    fs.writeFileSync(path.join(dir, 'Land', 'Dawn.md'), 'The gulls.');
+    fs.writeFileSync(path.join(dir, 'Land', 'Light.docx'), word(para(says('A window.'))));
+    const { p, names } = await open();
+    const [picker] = await Promise.all([p.waitForEvent('filechooser'), p.getByRole('button', { name: 'Bring in a folder' }).press('Enter')]);
+    await picker.setFiles(dir);
+    await p.waitForSelector('.bring-row');
+    equal(await p.inputValue('.bring-title'), 'River', 'the name of the folder');
+    equal(await p.locator('.bring-part').allTextContents(), ['Land', 'Sea'], 'the parts');
+    equal(await names(), ['Dawn', 'Light', 'Bell'], 'both kinds of files');
+  }),
   () => check('a Scrivener project is brought in as the folder it is, chosen or dropped', async () => {
     const at = (...p) => path.join(root, 'shelf', ...p), put = (name, words) => { fs.mkdirSync(path.dirname(at(name)), { recursive: true }); fs.writeFileSync(at(name), words); }, item = (id, title, more = '') => `<BinderItem UUID="${id}" Type="${more ? 'Folder' : 'Text'}"><Title>${title}</Title>${more && `<Children>${more}</Children>`}</BinderItem>`, rtf = (t) => `{\\rtf1\\ansi\\ansicpg1252\\pard ${t}\\par}`;
     const project = (name) => `<?xml version="1.0" encoding="UTF-8"?><ScrivenerProject Identifier="P" Version="2.0"><Binder><BinderItem UUID="D" Type="DraftFolder"><Title>Draft</Title><Children>${item('A-1', name + ' at dawn')}${item('B-2', 'The Quarry', item('C-3', 'Morning') + item('D-4', 'Dusk'))}</Children></BinderItem></Binder></ScrivenerProject>`;
