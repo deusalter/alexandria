@@ -4,11 +4,11 @@ import path from 'node:path';
 import { exportManuscriptEpub } from '../../server/export/epub.mjs';
 import { importEpubBuffer } from '../../server/epub.mjs';
 
-export async function prepare(dir) {
+export async function prepare(dir, byline = 'Robin Lake') {
   const at = path.join(dir,'manuscripts','ms-shore');
   fs.mkdirSync(at,{ recursive:true });
   fs.writeFileSync(path.join(at,'manuscript.json'), JSON.stringify({
-    id:'ms-shore', title:'Shore', kind:'novel', byline:'Robin Lake',
+    id:'ms-shore', title:'Shore', kind:'novel', byline,
     chapters:[{ n:1, title:'Water', file:'01.md' },{ n:2, title:'Land', file:'02.md' }],
   }));
   fs.writeFileSync(path.join(at,'01.md'), 'Here is the shore. The footpath runs almost to the water, past the shingle and the two white houses.\n\nBeyond the headland the tide had turned. We pulled the boat out of the water and sat down to wait.');
