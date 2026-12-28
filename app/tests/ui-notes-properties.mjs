@@ -20,6 +20,17 @@ try {
     const names = "---\nnames:\n  - O'Neil\n  - D'Arcy\n  - \"Smith, John\"\n  - Jo\n---";
     const value = readFrontProp(names, 'names').value;
     must(readFrontProp(writeFrontProp(names, 'names', value + 'e'), 'names').value === "O'Neil, D'Arcy, \"Smith, John\", Joe", value);
+    // The items of a list need not be set in: they belong to the name above them.
+    const people = '---\npeople:\n- name: Ada\n  role: lead\nstatus: draft\n---';
+    must(!readFrontProp(people, 'people') && writeFrontProp(people, 'people', 'Bo') === people, 'a list of people is opened as text');
+    must(writeFrontProp(people, 'status', 'done') === people.replace('draft', 'done'), 'the name below the list');
+    const flat = '---\nplaces:\n- Quay\n- Mill\nstatus: draft\n---';
+    must(writeFrontProp(flat, 'places', 'Quay, Mill, Weir') === flat.replace('- Mill', '- Mill\n- Weir'), 'a plain list that is not set in');
+    // What YAML would read as a remark or a sign is written in quotes, and can be changed again.
+    for (const said of ['#urgent', '? why', '#']) {
+      const front = writeFrontProp('---\nstatus: draft\n---', 'status', said);
+      must(front === `---\nstatus: "${said}"\n---` && readFrontProp(front, 'status').value === said, front);
+    }
   });
   srv = await startRealServer();
   const root = path.join(srv.archiveDir, 'memory', 'notes');

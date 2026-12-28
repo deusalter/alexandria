@@ -63,7 +63,7 @@ function findEntry(lines, targetKey) {
   let start = -1, end = -1, rawKey = '', rest = '';
   for (let i = 1; i < lines.length - 1; i++) {
     const line = lines[i];
-    if (!line.trim() || /^\s*#/.test(line)) continue;
+    if (!line.trim() || /^\s*#/.test(line) || /^-(?:[ \t]|$)/.test(line)) continue; // an item of a list that is not set in belongs to the name above it
     const m = /^([^\s:#][^:]*?):[ \t]*(.*)$/.exec(line);
     if (!m) continue;
     if (start >= 0) {
@@ -127,7 +127,7 @@ const displayListItem = val => {
 const needsYamlQuote = (val, inList = false) => {
   if (!val) return false;
   if (/^\s|\s$/.test(val)) return true;
-  if (/^[\[\]{}*&!|>'"%@`,-]/.test(val)) return true;
+  if (/^[\[\]{}*&!|>'"%@`,#?-]/.test(val)) return true;
   if (val.includes('[[') || val.includes(']]') || val.includes(': ') || val.endsWith(':') || val.includes(' #') || /[\n\r\t]/.test(val)) return true;
   if (inList && val.includes(',')) return true;
   return false;
@@ -161,7 +161,7 @@ export function readFrontProp(frontSrc, key, type = 'text') {
     let indent = null;
     for (const line of body) {
       // Blank lines, comments, or nested sub-keys inside a list would be lost if flattened: open in Source.
-      const m = /^([ \t]+)-[ \t]+(.*)$/.exec(line);
+      const m = /^([ \t]*)-[ \t]+(.*)$/.exec(line);
       if (!m) return null;
       const itemRaw = m[2].trim();
       if (!itemRaw || /^[#&*!]/.test(itemRaw) || hasTrailingComment(itemRaw)) return null;
