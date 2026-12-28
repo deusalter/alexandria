@@ -986,6 +986,15 @@ export function toggleFormatInText(text, from, to, kind) {
     }
     const enc = enclosingSpan(content, rel, kind);
     if (enc) {
+      // At a caret remove the existing pair as a unit. Splitting its interior
+      // at inline code would leave unmatched delimiters on both sides.
+      if (hasToken.test(content.slice(enc.openEnd, enc.closeStart))) {
+        const editFrom = contentFrom + enc.openStart, editTo = contentFrom + enc.closeEnd;
+        const insert = content.slice(enc.openEnd, enc.closeStart);
+        const caret = from - (enc.openEnd - enc.openStart);
+        return { text: text.slice(0, editFrom) + insert + text.slice(editTo),
+          from: caret, to: caret, editFrom, editTo, insert, changed: true };
+      }
       from = contentFrom + enc.openEnd;
       to = contentFrom + enc.closeStart;
     } else {

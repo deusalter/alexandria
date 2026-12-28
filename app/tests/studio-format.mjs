@@ -582,6 +582,12 @@ check('plain-text Notes adapter handles frontmatter, code fences, tasks, callout
 check('format only prose, preserving destinations, code and table syntax', () => {
   for (const [kind, left, right] of [['em', '*', '*'], ['strong', '**', '**'], ['underline', '<u>', '</u>'], ['mark', '==', '==']]) {
     const f = t => left + t + right;
+    const phrase = 'two `a ** b` three';
+    const marked = 'One ' + f(phrase) + ' four';
+    const caret = marked.indexOf('three') + 2;
+    const removed = toggleFormatInText(marked, caret, caret, kind);
+    equal(removed?.text, 'One ' + phrase + ' four', kind + ' preserves inline code');
+    equal([removed.from, removed.to], [caret - left.length, caret - left.length], kind + ' keeps caret');
     const table = '| Left | Right |\n| --- | --- |\n| Red | Blue |';
     for (const [src, pick, expected = src] of [
       ['See [[Other]] now.', 'Other', 'See ' + f('[[Other]]') + ' now.'],
