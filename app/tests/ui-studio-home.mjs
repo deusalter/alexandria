@@ -755,4 +755,137 @@ await check('Continue button shortens long titles with an end ellipsis and prese
   await p.close();
 });
 
+await check('Studio Home switcher, gathering sheets at 150% scale, strands, and editor drawers stay uncropped', async () => {
+  const prose = (lead) =>
+    `${lead} The sounding lead came up coated with pale clay and shell fragments from forty fathoms below the ridge. ` +
+    `Eleanor and Marco checked the compass bearing while Captain Hargrave noted the drift in the winter logbook. `;
+  const a = await t.archive({
+    title: 'The Winter Estuary and the Soundings Beneath',
+    parts: [{ n: 1, title: 'Out' }],
+    chapters: [1, 2, 3, 4, 5].map((n) => ({
+      n,
+      part: 1,
+      title: n === 1 ? 'An Account of the Soundings Under the Ice Sheet' : `Chapter ${n}`,
+      text: prose(`Chapter ${n} opening.`).repeat(4),
+    })),
+  });
+  await a.api('POST', '/api/manuscripts', { title: 'The Cost of a Thing Across Two Winters' });
+  await a.api('PUT', '/api/state', { key: `place.${t.MS}`, value: { n: 4 } });
+  writeFile(
+    a.dir,
+    'memory/notes/Reading/An Account of the Soundings Under the Ice Sheet and Foghorn Acoustics.md',
+    '# An Account of the Soundings Under the Ice Sheet and Foghorn Acoustics\n\nNotes on winter soundings.\n'
+  );
+  await a.api('GET', '/api/notes/tree?sync=1');
+
+  const p = t.watch(await (await t.context({ viewport: { width: 1280, height: 800 } })).newPage());
+  await p.goto(`${a.base}/ui/index.html?theme=proof&light=night&nohint#studio/${t.MS}/home`, { timeout: 45000 });
+  await p.waitForSelector('.sh-chapter');
+  await p.waitForSelector('.sh-proj-direct .sh-proj-label');
+
+  const failures = [];
+  for (const [theme, light, fsPx] of [
+    ['proof', 'night', ''],
+    ['proof', 'night', '20px'],
+    ['proof', 'night', '24px'],
+    ['mordant', 'day', ''],
+    ['mordant', 'day', '24px'],
+    ['legenda', 'night', ''],
+    ['legenda', 'night', '24px'],
+  ]) {
+    await p.evaluate(async ([th, li, fsz]) => {
+      const { setTheme, setLight } = await import('/ui/js/themes.js');
+      setTheme(th, { transient: true });
+      setLight(li, { transient: true });
+      document.documentElement.style.fontSize = fsz;
+      window.dispatchEvent(new Event('resize'));
+    }, [theme, light, fsPx]);
+    await p.waitForFunction(([th, li]) => document.documentElement.dataset.theme === th && document.documentElement.dataset.light === li, [theme, light]);
+    await p.evaluate(() => document.fonts.ready);
+    await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+
+    const tag = `${theme}/${light}/${fsPx || '100%'}`;
+    const errs = await p.evaluate((label) => {
+      const out = [];
+      const proj = document.querySelector('.sh-proj-direct');
+      const projLbl = proj?.querySelector('.sh-proj-label');
+      const more = document.querySelector('.sh-works-toggle');
+      if (!proj || !projLbl || !more) {
+        out.push(`${label}: missing switcher elements`);
+      } else {
+        const pr = proj.getBoundingClientRect();
+        const mr = more.getBoundingClientRect();
+        const lcs = getComputedStyle(projLbl);
+        if (proj.scrollWidth > proj.clientWidth + 1) out.push(`${label}: sh-proj-direct overflows itself`);
+        if (pr.right > mr.left + 1 && pr.bottom > mr.top + 1 && mr.bottom > pr.top + 1) {
+          out.push(`${label}: sh-proj-direct overlaps More`);
+        }
+        if (projLbl.scrollWidth > projLbl.clientWidth + 1 && (lcs.textOverflow !== 'ellipsis' || lcs.overflowX !== 'hidden')) {
+          out.push(`${label}: sh-proj-label clipped without ellipsis`);
+        }
+      }
+      for (const ch of document.querySelectorAll('.sh-chapter')) {
+        const sh = ch.querySelector('.sh-sheet')?.getBoundingClientRect();
+        const body = ch.querySelector('.sh-sheet-body')?.getBoundingClientRect();
+        const foot = ch.querySelector('.sh-sheet-foot')?.getBoundingClientRect();
+        const cap = ch.querySelector('.sh-sheet-cap')?.getBoundingClientRect();
+        if (sh && foot && foot.bottom > sh.bottom + 1.5) out.push(`${label}: sh-sheet-foot overflows sh-sheet`);
+        if (body && foot && body.bottom > foot.top + 1.5) out.push(`${label}: sh-sheet-body overlaps sh-sheet-foot`);
+        if (foot && cap && foot.bottom > cap.top + 1.5) out.push(`${label}: sh-sheet-foot overlaps sh-sheet-cap`);
+      }
+      for (const btn of document.querySelectorAll('.sh-strand-name')) {
+        const r = btn.getBoundingClientRect();
+        if (r.width > 0 && r.height < 23.5) out.push(`${label}: sh-strand-name shorter than 24px (${Math.round(r.height)})`);
+      }
+      return out;
+    }, tag);
+    failures.push(...errs);
+  }
+
+  // Check Studio editor Contents (.pp-more >= 24px) and Beside (.begin-name / .begin-n stay in bounds)
+  await p.setViewportSize({ width: 1024, height: 768 });
+  await p.evaluate(() => { document.documentElement.style.fontSize = ''; });
+  await p.goto(`${a.base}/ui/index.html?theme=proof&light=night&nohint#studio/${t.MS}/01`, { timeout: 45000 });
+  await p.waitForSelector('.writing-page .cm-content');
+  await p.locator('.read-foot button', { hasText: /^Contents$/ }).click();
+  await p.waitForSelector('.desk-panel:not([hidden])');
+  failures.push(...await p.evaluate(() => {
+    const out = [];
+    for (const b of document.querySelectorAll('.pp-more')) {
+      const r = b.getBoundingClientRect();
+      if (r.width > 0 && (r.width < 23.5 || r.height < 23.5)) out.push(`contents pp-more too small (${Math.round(r.width)}x${Math.round(r.height)})`);
+    }
+    return out;
+  }));
+  await p.keyboard.press('Escape');
+
+  await p.locator('.read-foot button', { hasText: /^Beside$|^Notes$/ }).click();
+  await p.waitForSelector('.desk-beside:not([hidden]) .beside-book');
+  failures.push(...await p.evaluate(() => {
+    const out = [];
+    const panel = document.querySelector('.desk-beside')?.getBoundingClientRect();
+    if (!panel) return ['missing desk-beside'];
+    const rows = [...document.querySelectorAll('.beside-choose .beside-book')];
+    if (!rows.some((r) => /Soundings Under the Ice Sheet/.test(r.textContent || ''))) {
+      out.push('beside drawer did not list the long-titled note');
+    }
+    for (const row of rows) {
+      const nm = row.querySelector('.begin-name');
+      const nn = row.querySelector('.begin-n');
+      if (nm) {
+        const r = nm.getBoundingClientRect();
+        if (r.right > panel.right + 1) out.push(`beside begin-name overflows panel (${Math.round(r.right)} > ${Math.round(panel.right)})`);
+      }
+      if (nn) {
+        const r = nn.getBoundingClientRect();
+        if (r.right > panel.right + 1) out.push(`beside begin-n overflows panel (${Math.round(r.right)} > ${Math.round(panel.right)})`);
+      }
+    }
+    return out;
+  }));
+
+  equal(failures, [], 'Studio Home switcher, gathering sheets, strands, Contents and Beside drawer geometry');
+  await p.close();
+});
+
 await t.finish();

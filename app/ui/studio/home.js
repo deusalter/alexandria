@@ -760,7 +760,13 @@ export function mountHome(host, route, ctx) {
       worksEl = h(
         'div',
         { class: 'sh-works' },
-        ...shownInline.map((t) => h('a', { class: 'sh-works-btn sh-proj-direct', href: t.href }, t.label)),
+        ...shownInline.map((t) =>
+          h(
+            'a',
+            { class: 'sh-works-btn sh-proj-direct', href: t.href, title: t.label },
+            h('span', { class: 'sh-proj-label' }, t.label)
+          )
+        ),
         toggleBtn,
         list
       );
