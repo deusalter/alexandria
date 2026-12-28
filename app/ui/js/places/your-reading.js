@@ -554,6 +554,7 @@ export function mount(main, _route, ctx) {
         ? (activeRun.active ? `${activeRun.length} days in a row` : `Longest · ${activeRun.length} days in a row`)
         : '';
 
+      let todayNote = null;
       if (todayCandle) {
         const { slot } = todayCandle;
         const pauses = slot.notches.length === 1 ? ' · got up once' : slot.notches.length > 1 ? ` · got up ${slot.notches.length} times` : '';
@@ -623,7 +624,7 @@ export function mount(main, _route, ctx) {
           ly = Math.max(4, Math.min(idealTop, highWick - estCalloutH - clearance));
         }
 
-        const note = h('div', {
+        const note = todayNote = h('div', {
           class: cls,
           style: { left: Math.round(lx) + 'px', top: Math.round(ly) + 'px', maxWidth: maxW + 'px' },
         },
@@ -644,10 +645,23 @@ export function mount(main, _route, ctx) {
           const midX = (runCandles[0].x + runCandles.at(-1).x) / 2;
           const topY = Math.min(...runCandles.map(c => c.wickY));
           const sx = Math.max(layout.tableLeft + 100, Math.min(layout.candleRight - 100 * scale, midX));
-          calloutsLayer.append(h('div', {
+          const streak = h('div', {
             class: 'cd-note cd-note-streak-only cd-center',
             style: { left: Math.round(sx) + 'px', top: Math.round(Math.max(4, topY - 48 * scale)) + 'px' },
-          }, streakText));
+          }, streakText);
+          calloutsLayer.append(streak);
+          // Beside today's words there is room for only one of the two: it stands above them, or not at all.
+          const touches = () => {
+            if (!todayNote) return false;
+            const a = streak.getBoundingClientRect(), b = todayNote.getBoundingClientRect();
+            return a.left < b.right + 16 && a.right > b.left - 16 && a.top < b.bottom + 6 && a.bottom > b.top - 6;
+          };
+          if (touches()) {
+            const top = Math.floor(todayNote.offsetTop - streak.offsetHeight - 10), half = streak.offsetWidth / 2 + 20;
+            const flames = layout.candles.some(c => Math.abs(c.x - sx) < half + c.w / 2 && c.wickY - 40 * scale < top + streak.offsetHeight);
+            if (top >= 4 && !flames) streak.style.top = top + 'px';
+            if (top < 4 || flames || touches()) streak.remove();
+          }
         }
       }
     }

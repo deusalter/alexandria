@@ -56,11 +56,11 @@ export const routes = [
     const entry = reader(req, archiveDir), book = url.searchParams.get('book');
     const result = await entry.run(async () => {
       const keep = (await getState(archiveDir)).state['reading.keep'] !== false;
-      if (book !== null && !keep) return { rows: [] };
+      if (book !== null && !keep) return { rows: [], active: null };
       await entry.clock?.flush();
       const all = await sessions(archiveDir);
-      if (book !== null) return { rows: all.filter(r => r.book === book) };
       const active = keep && entry.owner ? entry.clock?.current?.() || null : null;
+      if (book !== null) return { rows: all.filter(r => r.book === book), active: active?.book === book ? active : null };
       return { rows: all, active };
     });
     sendJson(res, 200, result);

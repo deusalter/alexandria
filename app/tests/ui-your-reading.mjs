@@ -91,6 +91,37 @@ await check('whole-book pages show cleanly, omit page-range chapter titles, and 
 });
 
 readings(t.dir, 7, 120);
+await check('the longest days in a row never stand on the words of the last evening', async () => {
+  const file = path.join(t.dir, 'reading', 'sessions', '2026-12.jsonl'), before = fs.readFileSync(file), rows = [];
+  const evening = (day, seconds) => rows.push({ id: 'run-' + day, book: 'w-moby-dick', chapter: 't-moby-dick-42', start: `2026-12-${day}T20:00:00Z`, end: `2026-12-${day}T21:00:00Z`, kind: 'read', from: 0, to: 4000, seconds, words: 4000, paceWords: 4000, paceSeconds: seconds, pages: 14, print: null });
+  for (const day of ['19', '20', '21', '22']) evening(day, 1500);
+  evening('24', 1500);
+  fs.writeFileSync(file, rows.map(r => JSON.stringify(r)).join('\n') + '\n');
+  const wrong = [];
+  let seen = 0;
+  for (const [theme, light] of [['proof', 'night'], ['mordant', 'day']]) {
+    const p = await t.page('#library', { ready: '.lib-lead', w: 1920, h: 1080, query: `?theme=${theme}&light=${light}` });
+    await p.clock.setFixedTime(new Date('2026-12-24T22:00:00Z'));
+    await p.evaluate(() => { location.hash = '#your-reading'; });
+    await p.waitForSelector('.cd-note-today');
+    for (const [w, h] of [[1024, 768], [1280, 800], [1920, 1080], [2560, 1440]]) for (const size of ['', '150%']) {
+      await p.setViewportSize({ width: w, height: h });
+      await p.evaluate((size) => { document.documentElement.style.fontSize = size; dispatchEvent(new Event('resize')); return new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))); }, size);
+      const found = await p.evaluate(() => {
+        const notes = [...document.querySelectorAll('.cd-callouts > .cd-note')].map(el => ({ text: el.innerText, r: el.getBoundingClientRect() }));
+        const over = notes.flatMap((a, i) => notes.slice(i + 1).filter(b => a.r.left < b.r.right && a.r.right > b.r.left && a.r.top < b.r.bottom && a.r.bottom > b.r.top).map(b => a.text + ' / ' + b.text));
+        return { over, streak: notes.some(n => n.text.startsWith('Longest')) };
+      });
+      if (found.streak) seen++;
+      wrong.push(...found.over.map(x => `${theme} ${w}×${h} ${size}: ${x}`));
+    }
+    await p.context().close();
+  }
+  fs.writeFileSync(file, before);
+  equal(wrong, []);
+  ok(seen > 0, 'where there is room, the longest days in a row are still named');
+});
+
 await check('the first week shows hours on long evenings and respects reduced motion', async () => {
   const p = await t.page('#library', { ready: '.lib-lead', query: '?theme=mordant' });
   await p.emulateMedia({ reducedMotion: 'reduce' });
