@@ -61,7 +61,7 @@ try {
     const p = pages[2]; await go(p, 'human-memory/n/Reading%2FClassical%20Dialogues.md');
     const where = () => p.evaluate(() => { const top = (s) => document.querySelector(s).getBoundingClientRect().top; return { at: document.querySelector('.nts').scrollTop, leaf: top('.nt-leaf'), list: top('.nc-list') }; });
     let w = await where(); assert.equal(w.at, 0); assert.ok(w.leaf < w.list, JSON.stringify(w));
-    await p.fill('.nc-find', 'fog'); await p.waitForSelector('.nc-hit, .nc-list .nc-note'); w = await where(); assert.ok(w.list < w.leaf, JSON.stringify(w));
+    await p.fill('.nc-find', 'fog'); await p.locator('.nc-scope-btn', { hasText: 'All notes' }).click(); await p.waitForSelector('.nc-hit'); w = await where(); assert.ok(w.list < w.leaf, JSON.stringify(w));
     await p.locator('.nc-list a', { hasText: 'Fog Signals' }).first().click(); await p.waitForFunction(() => /Fog/.test(document.querySelector('.nt-leaf .ns-title')?.value || document.querySelector('.nt-leaf .ns-title')?.textContent || '')); await still(p);
     w = await where(); assert.ok(w.at === 0 && w.leaf < 200 && w.leaf < w.list, `what you open stands under what was found: ${JSON.stringify(w)}`); await p.fill('.nc-find', '');
   });
@@ -79,8 +79,8 @@ try {
   await runner.check('the strip has the name of a book you have begun, and all of its buttons', async () => {
     const wrong = [];
     for (const [i, p] of pages.entries()) {
-      await go(p, 'reader/t-leaves-of-grass-3'); await p.keyboard.press('PageDown'); await still(p); await go(p, 'library'); const leaves = p.locator('#book-w-leaves-of-grass'); if (await leaves.getAttribute('aria-selected') !== 'true') await leaves.click(); await still(p); // its chapter has a long name
-      const title = await p.evaluate(() => { const r = document.querySelector('.lib-title').getBoundingClientRect(), b = document.querySelector('.lib-book').getBoundingClientRect(), g = document.querySelector('.lib-go').getBoundingClientRect(); return document.querySelector('.lib-title').textContent.includes('Leaves of Grass') && r.width > 40 && r.top >= b.top - 2 && r.bottom <= b.bottom + 2 && r.right <= g.left + 1 && g.right <= innerWidth && [...document.querySelectorAll('.lib-by, .lib-of')].every((x) => x.getBoundingClientRect().right <= g.left + 1 && x.getBoundingClientRect().right <= b.right + 1); });
+      await go(p, 'reader/t-leaves-of-grass-3'); await p.keyboard.press('PageDown'); await still(p); await go(p, 'library'); const leaves = p.locator('#book-w-leaves-of-grass'); if (await leaves.getAttribute('aria-selected') !== 'true') await leaves.click({ modifiers: ['Control'] }); await still(p); // its chapter has a long name
+      const title = await p.evaluate(() => { const r = document.querySelector('.lib-title').getBoundingClientRect(), b = document.querySelector('.lib-book').getBoundingClientRect(), a = document.querySelector('.lib-about').getBoundingClientRect(); return document.querySelector('.lib-title').textContent.includes('Leaves of Grass') && r.width > 40 && r.top >= b.top - 2 && r.bottom <= b.bottom + 2 && a.right <= innerWidth + 1 && [...document.querySelectorAll('.lib-by, .lib-of')].every((x) => x.getBoundingClientRect().right <= b.right + 1); });
       if (!title) wrong.push(SIZES[i].join('×'));
     }
     assert.deepEqual(wrong, []);
