@@ -99,11 +99,12 @@ on('elsewhere', ({ changes, own }) => {
 
 // ---------- the column: a collapsible tree of folders and notes ----------
 const OPEN_KEY = 'notes.open';
-const readOpen = () => new Set((store.get(OPEN_KEY, []) || []).filter(x => typeof x === 'string' && x));
+const normFolder = p => String(p || '').normalize('NFC');
+const readOpen = () => new Set((store.get(OPEN_KEY, []) || []).filter(x => typeof x === 'string' && x).map(normFolder));
 const writeOpen = set => store.set(OPEN_KEY, [...set]);
 const ancestorsOf = folder => {
   if (!folder) return [];
-  const parts = folder.split('/'), out = [];
+  const parts = normFolder(folder).split('/'), out = [];
   for (let i = 0; i < parts.length; i++) out.push(parts.slice(0, i + 1).join('/'));
   return out;
 };
@@ -114,7 +115,8 @@ const onlyPictures = f => !f.notes && f.pictures > 0 && f.pictures === f.attachm
 const counted = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' }), // Day 2 comes before Day 10, and apple before Zoo
   byName = (list, name) => list.map(x => [name(x), x]).sort((a, b) => counted.compare(a[0], b[0])).map(x => x[1]);
 async function level(folder, again) {
-  if (!again && levels.has(folder)) return levels.get(folder);
+  const key = normFolder(folder);
+  if (!again && levels.has(key)) return levels.get(key);
   // The tree already includes every direct file, its title and access.
   const tree = await ask('/api/notes/tree', { folder });
   const it = {
@@ -124,7 +126,7 @@ async function level(folder, again) {
     notes: byName((tree.files || []).filter(n => isNote(n.path)), n => n.title || stem(n.path)),
     allowAgents: tree.allowAgents,
   };
-  levels.set(folder, it);
+  levels.set(key, it);
   return it;
 }
 /** Puts these in a container and leaves alone what is there already: a row that is being pressed, has the focus or an open
@@ -365,11 +367,12 @@ export function column(P) {
       return keyedEl('book:' + href, h('a', { class: 'nc-dir nc-book' + (on ? ' on' : ''), href, 'aria-current': on ? 'page' : null }, h('span', null, x.name), h('i'), h('b', null, x.count)));
     };
   async function toggleFolder(folderPath, force) {
+    const key = normFolder(folderPath);
     const open = readOpen();
-    const want = force == null ? !open.has(folderPath) : !!force;
-    if (want === open.has(folderPath)) return;
-    if (want) open.add(folderPath);
-    else open.delete(folderPath);
+    const want = force == null ? !open.has(key) : !!force;
+    if (want === open.has(key)) return;
+    if (want) open.add(key);
+    else open.delete(key);
     writeOpen(open);
     await draw();
   }
@@ -413,15 +416,17 @@ export function column(P) {
     }
     if (mine !== turn) return;
     const day = state.route.arg || '',
-      onFolderPage = day.startsWith('f/');
-    P.at = levels.get(P.folder) || root;
+      onFolderPage = day.startsWith('f/'),
+      curFolder = normFolder(P.folder);
+    P.at = levels.get(curFolder) || root;
     const seenFolders = new Set();
     const branch = (f, depth) => {
-      seenFolders.add(f.path);
-      const isOpen = open.has(f.path),
-        isHere = onFolderPage && P.folder === f.path,
-        hasMenu = !moving && P.folder === f.path,
-        child = isOpen ? levels.get(f.path) : null,
+      const fKey = normFolder(f.path);
+      seenFolders.add(fKey);
+      const isOpen = open.has(fKey),
+        isHere = onFolderPage && curFolder === fKey,
+        hasMenu = !moving && curFolder === fKey,
+        child = isOpen ? levels.get(fKey) : null,
         countText = onlyPictures(f) ? f.pictures.toLocaleString('en') + (f.pictures === 1 ? ' picture' : ' pictures') : f.notes || '';
       const twisty = h(
         'button',
@@ -481,7 +486,7 @@ export function column(P) {
             ...child.folders.map(sub => branch(sub, depth + 1)),
             ...(moving ? [] : child.notes.map(n => entry(n, depth + 1))),
             ...(moving ? [] : child.files.map(x => fileEntry(x, depth + 1))),
-            !moving && P.folder === f.path ? keyedEl('rules:' + f.path, ruleLine({ folder: f.path })) : null,
+            !moving && curFolder === fKey ? keyedEl('rules:' + f.path, ruleLine({ folder: f.path })) : null,
           )
         : null;
       return keyedEl('branch:' + f.path, h('div', { class: 'nc-branch', 'data-branch': f.path }, row, kids));
@@ -512,7 +517,7 @@ export function column(P) {
     // Prune vanished folders from persisted open set only when their parent loaded cleanly.
     let pruned = false;
     for (const p of [...open]) {
-      if (!seenFolders.has(p) && levels.has(parent(p))) {
+      if (!seenFolders.has(p) && levels.has(normFolder(parent(p)))) {
         open.delete(p);
         pruned = true;
       }
@@ -730,7 +735,7 @@ export function column(P) {
     (all[i + s] || all[i]).focus();
   });
   P.redrawColumn = again => {
-    if (again) forget(P.folder);
+    if (again) forget();
     return draw();
   };
   draw();
@@ -846,7 +851,7 @@ async function move(from, to, isFolder) {
   const done = await posted; await portraits;
   if (isFolder) {
     const open = readOpen(), next = new Set();
-    for (const p of open) next.add(newName(p, { from, to }) || p);
+    for (const p of open) next.add(normFolder(newName(p, { from: normFolder(from), to: normFolder(to) }) || p));
     for (const anc of ancestorsOf(to)) next.add(anc);
     writeOpen(next);
   }
@@ -859,7 +864,10 @@ async function move(from, to, isFolder) {
   await openPage?.shift?.();
   if (openPage === here) go((isFolder ? toFolder : toNote)(to), { replace: true });
   else if (openPage && !openPage.shift) follow(openPage, { from, to }); // you went on to a page inside what has moved
-  else openPage?.redrawAside?.().catch(() => {}); // or to a note that may lead to what has moved
+  else {
+    openPage?.redrawColumn?.().catch(() => {});
+    openPage?.redrawAside?.().catch(() => {}); // or to a note that may lead to what has moved
+  }
   return done;
 }
 function follow(P, moved) {
