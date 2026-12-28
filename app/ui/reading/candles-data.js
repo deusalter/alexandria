@@ -86,17 +86,20 @@ export function buildCandleTable(data, { month = null, active = null } = {}) {
   for (const [k, v] of days) allDays.set(k, v);
   let liveDate = null;
   if (active && active.book && active.seconds > 0) {
-    liveDate = dayOf(active.start || Date.now(), rules.boundary);
-    const prev = allDays.get(liveDate);
-    if (!prev) {
-      const row = {
-        id: 'live', book: active.book, chapter: active.chapter, kind: active.kind || 'read',
-        start: active.start || new Date().toISOString(), end: new Date().toISOString(),
-        seconds: active.seconds, words: 0, pages: 0, printed: false, paceWords: 0, paceSeconds: 0, from: 0, to: 0, live: true,
-      };
-      allDays.set(liveDate, { date: liveDate, rows: [row], seconds: active.seconds, books: new Map([[active.book, active.seconds]]), main: active.book, live: true });
-    } else if (prev.rows.every(r => r.start !== active.start)) {
-      allDays.set(liveDate, { ...prev, live: true });
+    const ld = dayOf(active.start || Date.now(), rules.boundary);
+    const prev = allDays.get(ld);
+    if ((prev?.seconds || 0) + active.seconds >= 60) {
+      liveDate = ld;
+      if (!prev) {
+        const row = {
+          id: 'live', book: active.book, chapter: active.chapter, kind: active.kind || 'read',
+          start: active.start || new Date().toISOString(), end: new Date().toISOString(),
+          seconds: active.seconds, words: 0, pages: 0, printed: false, paceWords: 0, paceSeconds: 0, from: 0, to: 0, live: true,
+        };
+        allDays.set(liveDate, { date: liveDate, rows: [row], seconds: active.seconds, books: new Map([[active.book, active.seconds]]), main: active.book, live: true });
+      } else if (prev.rows.every(r => r.start !== active.start)) {
+        allDays.set(liveDate, { ...prev, live: true });
+      }
     }
   }
   // Only one evening may ever burn: today (or the live sitting's day if a live sitting is open).

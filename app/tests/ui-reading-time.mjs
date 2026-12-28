@@ -97,7 +97,7 @@ await check('idle threshold scales with spread size and pace, never under two mi
     };
   } });
   await p2.clock.install({ time: new Date('2026-12-26T20:00:00Z') });
-  await p2.clock.pauseAt(new Date('2026-12-26T20:00:00Z'));
+  await p2.clock.pauseAt(new Date('2026-12-26T20:00:05Z'));
   await p2.reload();
   await p2.waitForSelector('.book .blk');
   await p2.evaluate(() => document.fonts.ready);
