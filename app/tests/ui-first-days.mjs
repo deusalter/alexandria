@@ -4,6 +4,7 @@ import { equal, ok, openReader } from './helpers/reader.mjs';
 
 const moby = 'w-moby-dick', walden = 'w-walden-and-on-the-duty-of-civil-disobedience', frank = 'w-frankenstein';
 const t = await openReader([moby, walden, frank]);
+t.timezoneId = 'UTC';
 const folder = path.join(t.dir, 'reading', 'sessions');
 fs.mkdirSync(folder, { recursive: true });
 

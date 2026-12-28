@@ -6,6 +6,7 @@ import { openReader, equal, ok } from './helpers/reader.mjs';
 import { readings } from './looks/reading-year.mjs';
 
 const t = await openReader([]);
+t.timezoneId = 'UTC';
 const dir = path.join(t.dir, 'books', 'w-island');
 fs.mkdirSync(path.join(dir, 'text'), { recursive: true });
 fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify({ id: 'w-island', title: 'Island' }));
