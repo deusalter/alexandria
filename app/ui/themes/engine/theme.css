@@ -34,6 +34,7 @@ html[data-theme=engine] {
   --focus-halo: color-mix(in srgb, var(--leaf) 88%, transparent);
 
   --hl: transparent;
+  --mark-bg: rgba(218, 174, 72, .26);
   --head-bg: #EFECE3;
   --head-ink: #1A1916;
 
@@ -74,6 +75,7 @@ html[data-theme=engine][data-light=night] {
   --ground: #0F0E0D;
   --ground-2: #191815;
   --leaf: #161513;
+  --mark-bg: rgba(222, 168, 76, .20);
   --ink: #D8D1C0;
   --ink-soft: #9E988A;
   --rule: #46433D;
@@ -854,6 +856,7 @@ html[data-theme=engine] .nts.days .db:not(.is-first) > .db-month[data-moons=no] 
 .pe-moons .m-round { fill: var(--lit); stroke: var(--ink); stroke-width: .7; } .pe-moons .m-dark { fill: var(--dark); } .pe-moons .m-ln { stroke: var(--ink); stroke-width: .9; stroke-opacity: .7; }
 .pe-moons .m-ticks { stroke: var(--ink); stroke-width: .6; stroke-opacity: .55; } .pe-moons .m-long { stroke: var(--ink); stroke-width: .9; stroke-opacity: .8; } .pe-moons .m-cut { stroke: var(--p-you); stroke-width: calc(3 * var(--u)); } .pe-moons .m-now { fill: var(--p-you); } .pe-moons .m-go { pointer-events: fill; cursor: pointer; }
 @media (max-width: 859px) { .pe-moons { left: calc(-1 * var(--s-4)); } }
+@container nts-leaf (max-width: 22rem) { .pe-moons { left: calc(-1 * var(--s-4)); } }
 
 /* ---------- Agent-Arranged Stamp & Banner ---------- */
 html[data-theme=engine] .reading-body[data-arranged-by]::before {

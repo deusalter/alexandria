@@ -89,6 +89,9 @@ const asks = (name, words, fn, least = 1) => check(name, async () => {
 try {
   const talk = (anchor, prompt = 'What does this say?') => call('POST', '/api/conversations', { agent: 'claude', prompt, ...(anchor && { anchor }) });
   await asks('a conversation about a passage, and about nothing in particular', ['keeps his savings', 'What does this say?'], async () => { await talk({ textId: 't-ferry-1', block: '1' }); await talk(null); }, 2);
+  await asks('an explanation of a passage with open margin notes', ['keeps his savings', 'Owning the rope'], async () => {
+    await call('POST', '/api/conversations', { agent: 'claude', anchor: { workId: 'w-ferry', textId: 't-ferry-1', block: 't-ferry-1:1', quote: ROPE }, explain: { depth: 'brief', pageEnd: { textId: 't-ferry-1', block: 't-ferry-1:2' } } });
+  });
   await asks('a conversation about a chapter, a day, a margin note, a note and a canvas', ['Mara kept her savings', 'Owning the rope', 'owns his rope', 'A card about', 'The tide turns'], async () => {
     for (const anchor of [{ ref: `${MS}/01`, quote: `${CHAPTER} ${both('text1')}` }, { ref: 'h-2026-12-20' }, { ref: 'a-1', quote: `${MARGIN} ${both('margin').slice(0, -3)}` }, { ref: 'note:Rope.md' }, { ref: 'note:Board.canvas' }, { ref: 'note:Tides.md' }]) await talk(anchor);
   }, 6);

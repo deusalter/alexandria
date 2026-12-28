@@ -259,8 +259,9 @@ export function mount(main, r, app) {
   const roomOrder = !shelves && !pulled && sort === 'room';
   if (shelves || roomOrder) { const place = new Map(groups.flatMap(g => g.ids).map((id, i) => [id, i])); all.sort((a, b) => place.get(a.id) - place.get(b.id)); } // every theme draws them in this order
   const first = groups[0].ids[0], since = (sort === 'opened' || roomOrder) && opened(A.get(first)) > store.when('libSel'); // you came to it another way than from here
-  let selected = [named, pulled || since ? first : null, store.get('libSel', null), roomOrder ? first : defaultWork(), first].find(id => id && all.some(w => w.id === id)) || first;
-  if (selected === named || (since && selected === first)) store.set('libSel', selected); // and it stays in hand when you come back, or change the order
+  const restoredSel = r.restored && r.state?.selected && all.some(w => w.id === r.state.selected) ? r.state.selected : null;
+  let selected = [restoredSel, named, pulled || since ? first : null, store.get('libSel', null), roomOrder ? first : defaultWork(), first].find(id => id && all.some(w => w.id === id)) || first;
+  if (selected === named || selected === restoredSel || (since && selected === first)) store.set('libSel', selected); // and it stays in hand when you come back, or change the order
 
   // ----- the line above -----
   const unname = () => { if (state.route.arg) replace('#library'); }; // you have gone on from the book the address names
@@ -311,6 +312,12 @@ export function mount(main, r, app) {
     if (on) strip.querySelector(on)?.focus({ preventScroll: true }); // drawn again under your hand
   };
   const { draw, told, leave } = shelve(page, shelf, app, ctx, hold, 'Your books', w => { const { by, of } = linesOf(w); return isManuscript(w) ? joined([by, of]) : of; });
+  const shelfScrollEl = () => shelf.querySelector('.st-case, .plain-shelf') || shelf;
+  if (r.restored && typeof r.state?.shelfTop === 'number' && r.state.shelfTop > 0) {
+    const savedTop = r.state.shelfTop;
+    delete r.state.shelfTop;
+    requestAnimationFrame(() => { const s = shelfScrollEl(); if (s && s.isConnected) s.scrollTop = savedTop; });
+  }
   if (closed === ctx.selected) strip.querySelector('.primary')?.focus({ preventScroll: true }); // back from its details, you are at the book
   const offRules = on('elsewhere', ({ changes }) => {
     if (changes?.some(c => c.kind === 'rules')) redraw();
@@ -325,6 +332,7 @@ export function mount(main, r, app) {
   // ----- keys -----
   app.onKey(['e', 'E'], () => { if (!isManuscript(A.get(ctx.selected))) app.go(`#library/${ctx.selected}/details`); });
   return {
+    snapshot: () => ({ state: { selected: ctx.selected, shelfTop: shelfScrollEl().scrollTop } }),
     destroy: () => { if (sample) sample.leave(); size.disconnect(); unseen = !shelf.dataset.mode ? ctx.unseen : movedOn(shelf, ctx.selected) ? ctx.selected : null; setTimeout(() => { unseen = null; }); adding.leave(); leave(); unhear(); offRules(); },
     focus: () => strip.querySelector('.primary'),
   };

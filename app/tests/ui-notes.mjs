@@ -81,10 +81,10 @@ try {
   await runner.check('folders are a page of contents, and a folder opens on its notes', async () => {
     await at('');
     await page.waitForSelector('.nc-dir');
-    must((await page.locator('.db-day.today').count()) === 1, 'your days are not beside the folders');
+    await page.waitForSelector('.fp-newest .fp-row');
     await row('.nc-dir', 'Garden').click();
     await page.waitForSelector('.fp-row');
-    must((await page.textContent('.nc-here')).startsWith('Garden'), 'the folder is not named');
+    must((await page.textContent('.fp .ns-title')).trim() === 'Garden', 'the folder is not named');
     must((await page.locator('.nc-dir', { hasText: 'Beds' }).count()) === 1, 'the folder inside it is missing');
     await row('.fp-row', 'Diary').click();
     await open('Garden/Diary.md');
@@ -103,8 +103,8 @@ try {
 
   await runner.check('names with numbers are counted, and capitals do not come first', async () => {
     await at('/f/Counted');
-    await page.waitForFunction(() => document.querySelectorAll('.nc-list .nc-note').length === 7);
-    must((await page.locator('.nc-list .nc-note').allTextContents()).join() === 'apple,Day 1,Day 2,Day 10,Zoo,Plan 9.png,Plan 10.png', (await page.locator('.nc-list .nc-note').allTextContents()).join());
+    await page.waitForFunction(() => document.querySelectorAll('.nc-branch[data-branch="Counted"] .nc-note').length === 7);
+    must((await page.locator('.nc-branch[data-branch="Counted"] .nc-note').allTextContents()).join() === 'apple,Day 1,Day 2,Day 10,Zoo,Plan 9.png,Plan 10.png', (await page.locator('.nc-branch[data-branch="Counted"] .nc-note').allTextContents()).join());
 
   });
 
@@ -237,15 +237,15 @@ try {
     must((await page.locator('.nc-heads button').allTextContents()).join() === 'One,Two,Three', 'the headings are not those');
     must((await page.locator('.is-name').count()) === 1 && !(await page.isVisible('.is-name')), 'it says its name twice');
     await at('');
-    await page.waitForSelector('.nc-recent a');
-    must((await page.locator('.nc-recent a').first().textContent()).startsWith('Long'), await page.textContent('.nc-recent'));
+    await page.waitForSelector('.fp-newest .fp-row');
+    must((await page.locator('.fp-newest .fp-row b').first().textContent()).startsWith('Long'), await page.textContent('.fp-newest'));
     await at('/n/Garden/Diary.md');
     await page.waitForSelector('.ns');
   });
 
   await runner.check('in the smallest window a note and the daybook have room to be read', async () => {
     await page.setViewportSize({ width: 600, height: 800 });
-    for (const [where, sel] of [['', '.nt-leaf .db'], ['/f/Garden', '.nt-leaf .fp'], ['/n/Garden/Diary.md', '.nt-leaf .ns']]) { // the note last: what follows goes on from it
+    for (const [where, sel] of [['/daybook', '.nt-leaf .db'], ['/f/Garden', '.nt-leaf .fp'], ['/n/Garden/Diary.md', '.nt-leaf .ns']]) { // the note last: what follows goes on from it
       await at(where); await page.waitForSelector(sel);
       const wide = await page.locator('.nt-leaf').evaluate((el) => el.clientWidth), broken = await brokenWords(page, '.nts');
       must(wide > 320 && !broken.length, `${sel}: ${wide} wide, ${broken.join(', ')}`);
@@ -303,7 +303,7 @@ try {
     await page.click('.mind-menu >> text=/^Move$/');
     await page.waitForSelector('.nc-moving');
     await row('.nc-dir', 'Beds').click();
-    await page.waitForFunction(() => document.querySelector('.nc-here')?.textContent.startsWith('Beds'));
+    await page.waitForFunction(() => decodeURIComponent(location.hash) === '#human-memory/f/Garden/Beds');
     await page.click('text=Put it here');
     await open('Garden/Beds/Sunny wall.md');
     must(has('Garden/Beds/Sunny wall.md') && !has('Garden/Sunny wall.md'), 'the file did not move');
@@ -429,7 +429,7 @@ try {
     const may = async folder => (await (await fetch(srv.baseUrl + '/api/notes/tree?folder=' + encodeURIComponent(folder), { headers: srv.headers })).json()).allowAgents;
     const choose = async (label, now) => {
       await at('/f/Garden');
-      await page.click('.nc-here .nc-more, .nc-more');
+      await page.click('.nc-row .nc-more');
       await page.locator('.mind-menu button', { hasText: label }).last().click();
       await waitForCondition(async () => String([await may('Garden'), await may('Garden/Beds/North')]) === now, label);
     };

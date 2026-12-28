@@ -28,6 +28,13 @@ const ALLOWED = [
   /^const BEGINS = new Set\('what which who /,
   /^const ASKS = new RegExp\(String\.raw`/, // what somebody says who wants something kept
   /^const NOBODY = set\('he she they /, // no name
+  /^const PRONOUN_RE = \/\\b\(\?:he\|him\|his\|himself\|she\|her\|hers\|herself\|/, // pronoun detection in book passages
+  /^\s*'having he her here herself him himself his how /, // common English words excluded from proper-name search
+  /^const DET = new Set\(`the a an this that these those my your his her /, // English determiners for dictionary POS context
+  /^const SUBJ_STRICT = new Set\(`i he she they thou`/, // English subject pronouns for dictionary POS context
+  /^const PRON = new Set\(`i me my mine you your yours he him his she her hers /, // English pronouns for dictionary POS context
+  /^const TO_DET_OBJ = new Set\(`the a an my your his her /, // English infinitive objects for dictionary POS context
+  /^const CONTRACTIONS_S = new Set\(`let's it's he's she's /, // English 's contractions for dictionary POS context
 ];
 
 let failed = 0;

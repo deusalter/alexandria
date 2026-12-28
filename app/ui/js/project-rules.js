@@ -59,8 +59,8 @@ export function ruleLine(scope) {
   const body = h('div'), heading = h('button', { type: 'button', 'aria-expanded': 'false', onclick: () => {
     expanded = !expanded;
     draw();
-  } }, 'Rules');
-  const root = h('div', { class: 'project-rules', hidden: scope.folder === '' }, heading, body);
+  } }, 'Agent rules');
+  const root = h('div', { class: 'project-rules', hidden: scope.folder != null }, heading, body);
   async function draw() {
     const mine = ++turn, focused = root.contains(document.activeElement);
     heading.setAttribute('aria-expanded', String(expanded));
@@ -69,8 +69,8 @@ export function ruleLine(scope) {
     if (mine !== turn) return;
     if (!data) { if (expanded) body.textContent = 'Could not read the rules.'; return; }
     const { rules, candidates } = data;
-    root.hidden = scope.folder === '' && !rules.length;
-    heading.textContent = rules.length ? 'Rules · ' + rules.length : 'Rules';
+    root.hidden = scope.folder != null && !rules.length && !expanded;
+    heading.textContent = rules.length ? 'Agent rules · ' + rules.length : 'Agent rules';
     if (!expanded) return;
     const unused = candidates.filter(c => c.open && !rules.some(r => r.path === c.path));
     const label = path => {
