@@ -19,7 +19,7 @@ function duration(words, rate) {
   return Math.floor(minutes / 60) + ' h' + (minutes % 60 ? ' ' + minutes % 60 + ' min' : '');
 }
 
-export function readingTime({ ctx, book, flow, root, sight, place, blocked, choosing, aside }) {
+export function readingTime({ ctx, book, flow, root, sight, place, blocked, choosing, aside, onDraw }) {
   if (ctx.quote || book.work.guide || !ctx.api) return null;
   const id = book.work.id, key = 'reading.left';
   const history = h('a', { class: 'read-year', href: '#your-reading', 'aria-label': 'Your reading' });
@@ -47,9 +47,10 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
   }
   function draw() {
     const text = mode !== 'off' && (left(mode) || left('chapter'));
-    if (!text) { button.remove(); history.remove(); return; }
+    if (!text) { button.remove(); history.remove(); onDraw?.(); return; }
     if (button.textContent !== text) button.textContent = text;
     if (button.parentNode !== place) place.append(button, history);
+    onDraw?.();
   }
   function tell(event, view, idleSeconds) {
     // In order even across a very short visit to another window. No text, no keystrokes.
