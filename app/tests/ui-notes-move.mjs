@@ -128,6 +128,12 @@ try {
     must(decodeURIComponent(await page.evaluate(() => location.hash)) === '#human-memory/f/Inbox', 'single drag navigated away from Inbox');
     // Links in Target.md still resolve (wikilink [[Beta]] stays intact)
     must(read('Projects/Deep/Target.md').includes('[[Beta]]'), 'wikilink broken');
+    const undo = page.locator('#toast button', { hasText: 'Step back' });
+    await undo.waitFor();
+    fs.appendFileSync(path.join(root, 'Inbox/Ref.md'), 'Written after moving.\n');
+    await undo.click();
+    await waitForCondition(() => has('Inbox/Beta.md') && !read('Inbox/Ref.md').includes('Archive/Beta.md'), 'relative link did not follow Beta back');
+    must(read('Inbox/Ref.md').endsWith('Written after moving.\n'), 'Step back erased a later edit');
   });
 
   await runner.check('no page errors', async () => must(!errors.length, errors.join(' | ')));

@@ -1978,32 +1978,31 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       return { path: newCanvasRel, was: contentRevision(rawBuf), text: changes > 0 ? content : null, changes, ...(lost && { skipped: 'unrepresentable-wikilink-target' }) };
     };
     const readIfThere = (rel) => fsp.readFile(safeResolve(root, rel)).catch((err) => { if (err.code === 'ENOENT') return null; throw err; });
-    // If stepping back from a previous move, capture which link-rewritten files are still untouched since that move.
-    const undoSnap = undoId && moveSnapshots.has(undoId) ? moveSnapshots.get(undoId) : null;
-    if (undoId) moveSnapshots.delete(undoId);
-    const restoreNotes = [];
-    const restoreBeyond = [];
-    if (undoSnap) {
-      for (const entry of undoSnap.notes) {
-        const curBuf = await readIfThere(entry.path);
-        if (curBuf && contentRevision(curBuf) === entry.afterRev) restoreNotes.push(entry);
-      }
-      for (const entry of undoSnap.beyond) {
-        const curBuf = await fsp.readFile(safeResolve(archiveDir, ...entry.path.split('/'))).catch(() => null);
-        if (curBuf && contentRevision(curBuf.toString('utf8')) === entry.afterRev) restoreBeyond.push(entry);
-      }
-    }
+    // Restore only the exact reverse move, and only over the revision that move wrote.
+    // The ordinary write plan then protects concurrent edits and crash recovery too.
+    const savedMove = undoId && moveSnapshots.get(undoId);
+    const undoSnap = savedMove && savedMove.archiveDir === archiveDir && savedMove.to === fromPath && savedMove.from === toPath ? savedMove : null;
+    const originals = new Map(undoSnap?.notes.map(entry => [entry.path, entry]));
+    for (const rel of originals.keys()) if (isMarkdownPath(rel)) candidateSources.add(rel);
     const pages = [];
     for (const [rels, work] of [[[...candidateSources].filter(isMarkdownPath), linksIn], [movedMap.size > 0 ? canvasFiles : [], boardOf]]) {
       for (const rel of rels) {
         const rawBuf = await readIfThere(rel);
         const page = rawBuf && work(rel, rawBuf);
-        if (page) pages.push({ ...page, rel, work });
+        const old = originals.get(rel);
+        if (old && rawBuf && contentRevision(rawBuf) === old.afterRev) {
+          pages.push({ path: movedMap.get(rel) || rel, was: old.afterRev, text: old.beforeText, changes: page?.changes || 1, rel, work });
+        } else if (page) pages.push({ ...page, rel, work });
       }
     }
     // Chapters of your books and your days stand outside the notes: their links are read from the top. No note has this name.
     const lead = following('.beyond.md', () => {}), inOthers = (text, isOwn) => rewriteLinksInMarkdown(text, (link) => (link.target && isOwn(link.target) ? null : lead(link)));
     const beyond = updateLinks ? await pagesBeyond(archiveDir, inOthers) : [];
+    for (const old of undoSnap?.beyond || []) {
+      const planned = beyond.find(p => p.path === old.path);
+      if (!planned) beyond.push({ path: old.path, was: old.afterRev, text: old.beforeText });
+      else if (planned.was === old.afterRev) planned.text = old.beforeText;
+    }
     const versions = isDir ? [] : await versionsBeside(root, fromPath, toPath);
     const plan = { from: fromPath, to: toPath, isDir, versions, writes: pages.filter((p) => p.changes > 0).map((p) => ({ path: p.path, was: p.was, text: p.text })), beyond };
     await carry(archiveDir, plan, free);
@@ -2020,7 +2019,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
           const rawBuf = await readIfThere(planned.path);
           if (!rawBuf) return;
           const page = planned.was === contentRevision(rawBuf) ? planned : planned.work(planned.rel, rawBuf);
-          if (page.changes > 0) {
+          if (page?.changes > 0) {
             const beforeText = rawBuf.toString('utf8');
             await atomicWriteFile(file, page.text, 'utf8', { lastLook: () => holdsNow(file, beforeText) });
             const afterRev = contentRevision(page.text);
@@ -2028,7 +2027,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
             updatedFiles.push({ path: page.path, count: page.changes });
             if (!undoSnap) snapNotes.push({ path: page.path, beforeText, afterRev });
           }
-          if (page.skipped) skippedFiles.push({ path: page.path, reason: page.skipped });
+          if (page?.skipped) skippedFiles.push({ path: page.path, reason: page.skipped });
         });
       } catch (err) {
         if (err?.statusCode !== 503) throw err;
@@ -2041,37 +2040,12 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
           .filter((b) => others.updated.some((u) => u.path === b.path))
           .map((b) => ({ path: b.path, beforeText: b.before, afterRev: contentRevision(b.text) }))
       : [];
-    const restoredNotePaths = [];
-    if (restoreNotes.length) {
-      for (const entry of restoreNotes) {
-        const targetRel = movedMap.get(entry.path) || entry.path;
-        const targetFile = safeResolve(root, targetRel);
-        const curBuf = await readIfThere(targetRel);
-        if (!curBuf) continue;
-        const curText = curBuf.toString('utf8');
-        if (curText !== entry.beforeText) {
-          await atomicWriteFile(targetFile, entry.beforeText, 'utf8', { lastLook: () => holdsNow(targetFile, curText) });
-          restoredNotePaths.push(targetRel);
-        }
-      }
-    }
-    if (restoreBeyond.length) {
-      const beyondRestores = [];
-      for (const entry of restoreBeyond) {
-        const curBuf = await fsp.readFile(safeResolve(archiveDir, ...entry.path.split('/'))).catch(() => null);
-        if (!curBuf) continue;
-        const curText = curBuf.toString('utf8');
-        if (curText !== entry.beforeText) {
-          beyondRestores.push({ path: entry.path, was: contentRevision(curText), text: entry.beforeText });
-        }
-      }
-      if (beyondRestores.length) await relinkBeyond(archiveDir, beyondRestores, null);
-    }
     await endMove(archiveDir);
-    const nextUndoId = !undoSnap ? keepMoveSnapshot({ notes: snapNotes, beyond: snapBeyond }) : null;
+    if (undoSnap) moveSnapshots.delete(undoId);
+    const nextUndoId = !undoSnap ? keepMoveSnapshot({ archiveDir, from: fromPath, to: toPath, notes: snapNotes, beyond: snapBeyond }) : null;
 
     // Update index incrementally for single-note renames and small folder moves (avoids walking 10k+ files)
-    const allUpdatedNotePaths = [...new Set([...updatedFiles.map((f) => f.path), ...restoredNotePaths])];
+    const allUpdatedNotePaths = [...new Set(updatedFiles.map((f) => f.path))];
     if (movedMap.size + allUpdatedNotePaths.length <= 100) {
       const addedFolders = [];
       if (isDir) {

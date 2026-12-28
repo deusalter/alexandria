@@ -76,7 +76,9 @@ export const forget = folder => {
 let moving = null, // array of { path, isFolder } being moved, or null
   movingFocusDest = false,
   movingQuery = '',
-  sought = '';
+  sought = '',
+  searchAll = false,
+  searchFolder = '';
 const selected = new Map(); // path → { path, isFolder }
 let anchorPath = null;
 let dragItems = null; // [{ path, isFolder }] currently being dragged
@@ -113,8 +115,6 @@ export const startMoving = (pathOrItems, isFolder = false, opts = {}) => {
   movingQuery = '';
   redraw();
 };
-let searchAll = false,
-  searchFolder = '';
 export const isMoving = () => moving != null;
 // Another window, an agent or your own editor wrote among your notes.
 let heard = null,
