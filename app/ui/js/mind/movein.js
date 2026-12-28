@@ -72,27 +72,36 @@ export function backOut() {
 }
 
 // ---------- where it is ----------
-const chooser = window.alexandriaDesktop?.chooseFolder; // the desktop app can show you your folders
 function where(page) {
   const at = S;
   const box = h('input', {
     class: 'mv-where',
     value: S.path,
-    'aria-label': 'Where your vault is',
+    placeholder: 'Folder',
+    'aria-label': 'Folder of notes',
     'data-unsent': '',
     spellcheck: 'false',
     autocomplete: 'off',
   });
+  const pickFolder = async () => {
+    const chooser = window.alexandriaDesktop?.chooseFolder;
+    if (chooser) {
+      const chosenPath = await chooser(box.value);
+      if (chosenPath && box.isConnected) {
+        box.value = chosenPath;
+        look(box);
+      }
+      return;
+    }
+    box.focus();
+    box.select();
+  };
   const foundHost = h('div', { class: 'mv-found', hidden: true });
+  const row = h('div', { class: 'mv-row' }, box, b('Choose a folder', pickFolder, 'mv-choose', { disabled: !!S.busy }));
   const acts = S.busy
-    ? h('span', { class: 'mv-wait', role: 'status' }, 'Reading your vault')
-    : h(
-        'div',
-        { class: 'mv-acts' },
-        chooser ? b('Choose', () => chooser(box.value).then(path => path && ((box.value = path), look(box)))) : null,
-        b('Look inside', null, 'main big', { type: 'submit' }),
-      );
-  const manualHost = h('div', { class: 'mv-manual' }, box, acts);
+    ? h('span', { class: 'mv-wait', role: 'status' }, 'Reading the folder')
+    : h('div', { class: 'mv-acts' }, b('Look inside', null, 'main big', { type: 'submit' }));
+  const manualHost = h('div', { class: 'mv-manual' }, row, acts);
   const otherBtn = h(
     'button',
     {
@@ -139,7 +148,7 @@ function where(page) {
   const form = h(
     'form',
     { class: 'mind-empty' },
-    h('h1', null, 'Move in from Obsidian'),
+    h('h1', null, 'A folder of notes'),
     foundHost,
     otherBtn,
     manualHost,
@@ -269,7 +278,7 @@ function fill(run) {
   const n = document.querySelector('.mv-now');
   if (!n) return;
   n.querySelector('b').textContent = run.total ? num(run.done) : '';
-  n.querySelector('i').textContent = run.total ? run.folder || '' : 'Reading your vault';
+  n.querySelector('i').textContent = run.total ? run.folder || '' : 'Reading the folder';
   n.querySelector('.mv-bar').style.transform = `scaleX(${run.total ? run.done / run.total : 0})`;
 }
 function copying(page) {
