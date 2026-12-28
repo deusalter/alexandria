@@ -288,6 +288,140 @@ await check('the saved place moves pages, time and ribbon both forward and back'
   equal(result, [[220, 6605, 0.14], [253, 7603, 0.01], [255, 7680, 0], [251, 7530, 500 / 25600]], 'saved place wins, even at the beginning');
 });
 
+await check('today and pointed candle leaves never cross a flame, header, or (without soft ground) any candle across all 11 themes and sizes', async () => {
+  const folder = path.join(t.dir, 'reading', 'sessions');
+  fs.mkdirSync(folder, { recursive: true });
+  const mk = (id, day, mins, ch = 't-moby-dick-42') => {
+    const start = `2026-12-${String(day).padStart(2, '0')}T20:00:00Z`;
+    const seconds = mins * 60;
+    const words = Math.max(40, Math.round(mins * 235));
+    return {
+      id, book: 'w-moby-dick', chapter: ch, start,
+      end: new Date(Date.parse(start) + seconds * 1000).toISOString(),
+      kind: 'read', from: 0, to: words, seconds, words,
+      paceWords: words, paceSeconds: seconds, pages: Math.max(1, Math.round(words / 250)), printed: false,
+    };
+  };
+  // Covers: first day of month (1-minute sitting beside tall neighbours), three days beside each other (14,15,16),
+  // a 2-hour day (15), and last day of month (31, 2-hour burning today with streak!).
+  const monthRows = [
+    mk('c-01', 1, 1, 't-moby-dick-41'),
+    mk('c-03', 3, 95, 't-moby-dick-41'),
+    mk('c-04', 4, 110, 't-moby-dick-41'),
+    mk('c-14', 14, 18, 't-moby-dick-42'),
+    mk('c-15', 15, 120, 't-moby-dick-42'),
+    mk('c-16', 16, 45, 't-moby-dick-42'),
+    mk('c-29', 29, 40, 't-moby-dick-42'),
+    mk('c-30', 30, 55, 't-moby-dick-42'),
+    mk('c-31', 31, 120, 't-moby-dick-42'),
+  ];
+  fs.writeFileSync(path.join(folder, '2026-12.jsonl'), monthRows.map(r => JSON.stringify(r)).join('\n') + '\n');
+
+  const checkGeometry = async (p, label) => {
+    const bad = await p.evaluate(() => {
+      const problems = [];
+      const head = document.querySelector('.cd-head')?.getBoundingClientRect();
+      const stage = document.querySelector('.cd-stage')?.getBoundingClientRect();
+      const flames = [...document.querySelectorAll('.cd-flame')].map(el => el.getBoundingClientRect());
+      const hits = [...document.querySelectorAll('.cd-hit')].map(el => ({
+        date: el.dataset.date,
+        rect: el.getBoundingClientRect(),
+      }));
+      const overlaps = (a, b, tol = 2) =>
+        a.left < b.right - tol && a.right > b.left + tol && a.top < b.bottom - tol && a.bottom > b.top + tol;
+
+      const checkBox = (name, el, { allowGround = true, ownDate = null } = {}) => {
+        if (!el) return;
+        const r = el.getBoundingClientRect();
+        if (r.width < 1 || r.height < 1) return;
+        const grounded = el.classList.contains('has-ground');
+        if (head && r.top < head.bottom - 1) problems.push(`${name} crosses header (top=${Math.round(r.top)} < head.bottom=${Math.round(head.bottom)})`);
+        if (stage && (r.left < stage.left - 2 || r.right > stage.right + 2)) {
+          problems.push(`${name} clips stage horizontally (${Math.round(r.left)}..${Math.round(r.right)} vs ${Math.round(stage.left)}..${Math.round(stage.right)})`);
+        }
+        for (const f of flames) {
+          if (overlaps(r, f, 0)) problems.push(`${name} crosses flame (${JSON.stringify({ r: [Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)], f: [Math.round(f.left), Math.round(f.top), Math.round(f.right), Math.round(f.bottom)] })})`);
+        }
+        for (const h of hits) {
+          // Candle shaft sits inside the hit box (hit box is 10px wider and starts above wick)
+          const shaft = { left: h.rect.left + 5, right: h.rect.right - 5, top: h.rect.top + 12, bottom: h.rect.bottom - 14 };
+          if (ownDate && h.date === ownDate && overlaps(r, shaft, 1)) {
+            problems.push(`${name} covers its own candle ${ownDate}`);
+          } else if ((!allowGround || !grounded) && overlaps(r, shaft, 1)) {
+            problems.push(`${name} crosses candle ${h.date} without ground`);
+          }
+        }
+      };
+
+      const todayEl = document.querySelector('.cd-note-today');
+      if (todayEl) checkBox('today', todayEl, { allowGround: true, ownDate: '2026-12-31' });
+      const followEl = document.querySelector('.cd-follow');
+      if (followEl) {
+        const own = document.querySelector('.cd-tick.is-on') ? null : null;
+        const wordsEl = followEl.querySelector('.cd-words');
+        if (wordsEl) {
+          const wr = wordsEl.getBoundingClientRect(), fr = followEl.getBoundingClientRect();
+          if (wr.top < fr.top - 1 || wr.bottom > fr.bottom + 1) problems.push('cd-words outside cd-follow leaf');
+        }
+        checkBox('follow', followEl, { allowGround: true });
+      }
+      return problems;
+    });
+    equal(bad, [], `${label}: ${bad.join('; ')}`);
+  };
+
+  // Primary themes at all three viewports (1100x700, 1920x1080, 2560x1440) + all key candles
+  const primary = [
+    ['proof', 'night'],
+    ['mordant', 'day'],
+    ['legenda', 'night'],
+  ];
+  for (const [theme, light] of primary) {
+    const p = await t.page('#library', { ready: '.lib-lead', w: 1920, h: 1080, query: `?theme=${theme}&light=${light}` });
+    await p.clock.setFixedTime(new Date('2026-12-31T22:30:00Z'));
+    await p.evaluate(() => { location.hash = '#your-reading'; });
+    await p.waitForSelector('.cd-note-today');
+    for (const [w, h] of [[1100, 700], [1920, 1080], [2560, 1440]]) {
+      await p.setViewportSize({ width: w, height: h });
+      await p.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+      await checkGeometry(p, `${theme}-${light} ${w}x${h} today`);
+      // Hover first day (1-min), 2-hour mid day (15), and last day (31)
+      for (const date of ['2026-12-01', '2026-12-15', '2026-12-31']) {
+        await p.locator(`.cd-hit[data-date="${date}"]`).dispatchEvent('pointerenter');
+        await p.waitForSelector('.cd-follow');
+        await checkGeometry(p, `${theme}-${light} ${w}x${h} hover ${date}`);
+        await p.locator(`.cd-hit[data-date="${date}"]`).dispatchEvent('pointerleave');
+      }
+    }
+    await p.context().close();
+  }
+
+  // Remaining 8 themes at 1920x1080
+  const others = [
+    ['lucubration', 'night'], ['zwischenraum', 'night'], ['engine', 'day'],
+    ['fairsheet', 'day'], ['glossa', 'day'], ['habitus', 'day'],
+    ['selvedge', 'day'], ['tacet', 'day'],
+  ];
+  const pOther = await t.page('#library', { ready: '.lib-lead', w: 1920, h: 1080, query: '?theme=lucubration&light=night' });
+  await pOther.clock.setFixedTime(new Date('2026-12-31T22:30:00Z'));
+  await pOther.evaluate(() => { location.hash = '#your-reading'; });
+  await pOther.waitForSelector('.cd-note-today');
+  for (const [theme, light] of others) {
+    await pOther.evaluate(([th, lt]) => {
+      document.documentElement.dataset.theme = th;
+      document.documentElement.dataset.light = lt;
+      window.dispatchEvent(new Event('resize'));
+      return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    }, [theme, light]);
+    await checkGeometry(pOther, `${theme}-${light} 1920x1080 today`);
+    await pOther.locator('.cd-hit[data-date="2026-12-01"]').dispatchEvent('pointerenter');
+    await pOther.waitForSelector('.cd-follow');
+    await checkGeometry(pOther, `${theme}-${light} 1920x1080 hover 2026-12-01`);
+    await pOther.locator('.cd-hit[data-date="2026-12-01"]').dispatchEvent('pointerleave');
+  }
+  await pOther.context().close();
+});
+
 // Clean up any leftover month files created by readings(70)
 fs.rmSync(path.join(t.dir, 'reading', 'sessions'), { recursive: true, force: true });
 await t.finish();
