@@ -205,11 +205,24 @@ function makeDictionaryCache() {
   };
 }
 
+function isInsideOpenQuote(textBefore) {
+  if (!textBefore) return false;
+  let straightDouble = 0;
+  let curlyOpen = 0;
+  for (let i = 0; i < textBefore.length; i++) {
+    const ch = textBefore[i];
+    if (ch === '"') straightDouble++;
+    else if (ch === '“') curlyOpen++;
+    else if (ch === '”') curlyOpen = Math.max(0, curlyOpen - 1);
+  }
+  return (straightDouble % 2 === 1) || curlyOpen > 0;
+}
+
 /**
  * Decide whether a broken word (`left` + marker + `right`) should `'join'` (no hyphen),
  * `'hyphen'` (keep hyphen, close space), or `'leave'` (do nothing).
  */
-export function decideJoin(left, right, { marker, isEnglish, bookWords, bookHyphenated, dict, beforeLeft = '' }) {
+export function decideJoin(left, right, { marker, isEnglish, bookWords, bookHyphenated, dict, beforeLeft = '', inOpenQuote = false }) {
   if (!left || !right) return 'leave';
   const l = left.toLowerCase();
   const r = right.toLowerCase();
@@ -257,12 +270,25 @@ export function decideJoin(left, right, { marker, isEnglish, bookWords, bookHyph
   if (right.length < 2) return 'leave';
   if (left.length < 2 && !(isLine && inBookJoined && !SHORT_GUARD_WORDS.has(l))) return 'leave';
 
+  // Real hyphens stay: if the book itself writes this compound hyphenated, keep the hyphen.
+  if (inBookHyphen && !(inBookJoined && bookWordCount > bookHyphenCount * 2)) {
+    return 'hyphen';
+  }
+  // If the dictionary lists it with a hyphen ("well-known", "to-day", "long-lived", "twenty-five")
+  // and the closed form does not appear in this book, keep the hyphen.
+  if (inDictHyphen && !inBookJoined) {
+    return 'hyphen';
+  }
+
   // Guard broken dialogue / accidental merges when BOTH halves are already standalone real words
-  // (e.g. `"No-\nwhere did you go?"`, `"So-\nme or him?"`, `"Stop-\nwatch the door!"`, `"do- or"`).
+  // (e.g. `"Please stop-\nwatch the door!"`, `"No-\nwhere"`, `"So-\nme"`).
+  // Only join two standalone words on a plain hyphen when the closed word appears elsewhere in this book,
+  // it is not inside an open quote or at a clause/speech start, and TeX allows a syllable break there.
   const bothRealWords = isEnglish
     ? (dict.word(l) && dict.word(r))
     : Boolean((bookWords?.get(l) || 0) > 0 && (bookWords?.get(r) || 0) > 0);
   if (bothRealWords) {
+    if (!inBookJoined || inOpenQuote) return 'leave';
     const leftCap = /^\p{Lu}/u.test(left) && !leftAllCaps;
     const afterSpeechOrClause = /(?:^|["“‘'—–,;:!?])[ \t]*$/.test(beforeLeft);
     if (leftCap || afterSpeechOrClause) return 'leave';
@@ -273,15 +299,6 @@ export function decideJoin(left, right, { marker, isEnglish, bookWords, bookHyph
     }
   }
 
-  // Real hyphens stay: if the book itself writes this compound hyphenated, keep the hyphen.
-  if (inBookHyphen && !(inBookJoined && bookWordCount > bookHyphenCount * 2)) {
-    return 'hyphen';
-  }
-  // If the dictionary lists it with a hyphen ("well-known", "to-day", "long-lived", "twenty-five")
-  // and the closed form does not appear in this book, keep the hyphen.
-  if (inDictHyphen && !inBookJoined) {
-    return 'hyphen';
-  }
   // Confirmed solid word (in the book itself or in the English dictionary).
   if (inBookJoined || inDictJoined) {
     return 'join';
@@ -333,6 +350,7 @@ export function mendBlockText(text, { isEnglish, keepPunctSpace, bookWords, book
     const sepEnd = m.index + m[0].length - right.length;
     const isLine = Boolean(lineHyphenAt && lineHyphenAt.has(sepStart));
     const beforeLeft = text.slice(Math.max(0, m.index - 4), m.index);
+    const inOpenQuote = isInsideOpenQuote(text.slice(0, m.index));
     const action = decideJoin(left, right, {
       marker: isLine ? 'line-hyphen' : 'hyphen-space',
       isEnglish,
@@ -340,6 +358,7 @@ export function mendBlockText(text, { isEnglish, keepPunctSpace, bookWords, book
       bookHyphenated,
       dict,
       beforeLeft,
+      inOpenQuote,
     });
     if (action === 'join') pushEdit(sepStart, sepEnd, '');
     else if (action === 'hyphen') pushEdit(sepStart, sepEnd, '-');
@@ -629,6 +648,7 @@ export function mendBrokenWordsInBook(workMeta, builtTexts) {
         const isEnglish = bExplicitEn !== null ? bExplicitEn : (bLang ? false : chapIsEnglish);
 
         const beforeLeft = curText.slice(Math.max(0, leftStart - 4), leftStart);
+        const inOpenQuote = isInsideOpenQuote(curText.slice(0, leftStart));
         const action = decideJoin(left, rightM[1], {
           marker,
           isEnglish,
@@ -636,6 +656,7 @@ export function mendBrokenWordsInBook(workMeta, builtTexts) {
           bookHyphenated: vocab.hyphenated,
           dict,
           beforeLeft,
+          inOpenQuote,
         });
         if (action === 'leave') break;
 

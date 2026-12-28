@@ -193,6 +193,17 @@ try {
     assert.equal(nwEpubChaps[0].blocks.length, 2, 'ambiguous dialogue across paragraphs must not merge');
     assert.equal(nwEpubChaps[0].blocks[0].text, 'He said, "No-');
     assert.equal(nwEpubChaps[0].blocks[1].text, 'where did you go?"');
+
+    // Mid-sentence dialogue interruption ("Please stop-\nwatch the door!") stays apart in both TXT and EPUB.
+    const stopWatchTxt = 'He said, "Please stop-\nwatch the door!"\n';
+    const { chapters: swTxtChaps } = await importAndRead(Buffer.from(stopWatchTxt, 'utf8'), 'stopwatch.txt');
+    assert.equal(swTxtChaps[0].blocks[0].text, 'He said, "Please stop- watch the door!"');
+
+    const stopWatchEpub = makeEpub('StopWatch', '<p>He said, "Please stop-</p><p>watch the door!"</p>');
+    const { chapters: swEpubChaps } = await importAndRead(stopWatchEpub, 'stopwatch.epub');
+    assert.equal(swEpubChaps[0].blocks.length, 2, 'mid-sentence interrupted dialogue across paragraphs must not merge');
+    assert.equal(swEpubChaps[0].blocks[0].text, 'He said, "Please stop-');
+    assert.equal(swEpubChaps[0].blocks[1].text, 'watch the door!"');
   });
 
   await check('Poetry, plays, tables, and code blocks are never altered', async () => {
