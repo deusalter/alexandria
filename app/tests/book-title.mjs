@@ -48,9 +48,13 @@ try {
     idx.db.prepare('UPDATE texts SET title = ?').run(title);
     idx.db.prepare('UPDATE search_docs SET title = ?').run(title);
     idx.setMeta('schema_version', '10');
+    idx.setMeta('before_upgrade', 'kept');
+    idx.db.exec("INSERT INTO graph_cache VALUES ('old-labels', 0, '{}')");
   });
   assert.equal((await getTextById(archive, 't-lamps-1')).title, 'The Lamps');
   await withArchiveIndex(archive, idx => {
+    assert.equal(idx.getMeta('before_upgrade'), 'kept', 'keep the compatible index');
+    assert.equal(idx.db.prepare("SELECT 1 FROM graph_cache WHERE cache_key = 'old-labels'").get(), undefined);
     assert.equal(getIndexCache(idx).worksById.get(work.id).title, 'The Lamps');
     const row = idx.db.prepare('SELECT title, short, raw_meta_json FROM works WHERE id = ?').get(work.id);
     assert.deepEqual([row.title, row.short, JSON.parse(row.raw_meta_json)], ['The Lamps', 'The Lamps', work]);
