@@ -34,7 +34,7 @@ await check('1 project opens the dashboard with the prologue, Part 1 and its not
   await p.waitForSelector('.tb-folio h3');
   equal(await p.locator('.tb-part-tab').count(), 2, 'the prologue and Part 1 both have tabs');
   equal(await p.locator('.tb-folio h3 small').textContent(), '40', 'all research notes counted');
-  equal(await p.locator('.tb-folio > a').count(), 2, 'two newest notes shown');
+  equal(await p.locator('.tb-folio > a:visible').count(), 2, 'two newest notes shown');
   await p.close();
 });
 

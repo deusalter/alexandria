@@ -1,7 +1,7 @@
 // The first press on Studio, the title of a book, and Back.
 import { openStudio, equal, ok } from './helpers/studio.mjs';
 import { seedFolders } from './helpers/studio-folders.mjs';
-import { planningIndex } from '../ui/studio/table-notes.js';
+import { noteLabel, planningIndex } from '../ui/studio/table-notes.js';
 
 const t = await openStudio();
 const { check } = t.runner;
@@ -42,6 +42,8 @@ await check('the last empty chapter stays small, and the book opens into its wor
 });
 
 await check('larger planning folders displace small groups even when the first level fills the page', async () => {
+  equal(noteLabel('2024-04'), ['2024-04', ''], 'a date alone stays intact');
+  equal(noteLabel('south_quay-boat-2'), ['south quay boat-2', ''], 'only separators between letters become spaces');
   const notes = [];
   const add = (folder, n) => {
     for (let i=0; i<n; i++) notes.push({ folder, path: folder + '/' + i + '.md', title: folder + i, opening: 'A line', mtime_ms: notes.length });

@@ -54,5 +54,5 @@ export function planningIndex(rows, folders) {
 export function noteLabel(title) {
   const match = /^(\d{4}-\d{2}-\d{2})[-_ ]+(.+)$/.exec(title);
   const name = match ? match[2] : title;
-  return [/\s/.test(name) ? name : name.replace(/[-_]+/g, ' '), match?.[1] || ''];
+  return [/\s/.test(name) ? name : name.replace(/(?<=\p{L})[-_]+(?=\p{L})/gu, ' '), match?.[1] || ''];
 }

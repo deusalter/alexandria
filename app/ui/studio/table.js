@@ -836,7 +836,17 @@ export function mountTable(host, route, ctx) {
     const target = e.target;
     if (target?.closest?.('#head, #hand, #finder, .dlg, input, textarea, select, [contenteditable]')) return;
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && undoStack.length) { e.preventDefault(); e.stopImmediatePropagation(); runUndo(); return; }
-    if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); openChapterAt(stoppedN); return; }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (editingPlanN != null) {
+        editingPlanN = null;
+        wantPlanFocus = false;
+        renderManuscript();
+        root.focus({ preventScroll: true });
+      } else openChapterAt(stoppedN);
+      return;
+    }
     if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing && e.key.length === 1 && /[\p{L}"'“‘]/u.test(e.key)) {
       e.preventDefault();
       e.stopImmediatePropagation();

@@ -265,9 +265,9 @@ try {
     await page.waitForFunction(() => !document.documentElement.dataset.railFolded);
   });
 
-  await runner.check('Studio first page hides duplicate header controls, stays on one line, and restores on fold', async () => {
+  await runner.check('Studio dashboard keeps book navigation when the rail opens and folds', async () => {
     await page.evaluate(id => window.AX.go(`#studio/${id}/home`), ms1.id);
-    await page.waitForSelector('.page.studio-table .tb-head', { timeout: 15000 });
+    await page.waitForSelector('.page.studio-table .tb-head .tb-write-btn', { timeout: 15000 });
     const homeOpen = await page.evaluate(() => {
       const vis = sel => {
         const el = document.querySelector(sel);
