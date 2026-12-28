@@ -15,7 +15,7 @@ import { store } from '../store.js';
 import { fold, holds, sameName, termsOf } from '../match.js';
 import { iso, longDate } from './dates.js';
 import { allMarks, booksOf, finder, pieces } from './marks.js';
-import { announce, nothing, nowhere, toast } from '../pieces.js';
+import { announce, clearToast, nothing, nowhere, toast } from '../pieces.js';
 import { arrow, openMenu } from '../menu.js';
 import { failed, sayUndo } from './undo.js';
 import { awaited } from '../versions.js';
@@ -1488,7 +1488,7 @@ export async function throwAway(path, then) {
       const { restored } = await api('POST', '/api/notes/trash/restore', { id: trashed.id });
       forget();
       if (here && openPage === here) go((restored.isDir ? toFolder : toNote)(restored.path), { replace: true });
-    });
+    }, 'trash:' + trashed.id);
   } catch (e) {
     failed(e);
   }
@@ -1886,6 +1886,7 @@ export async function trash(P) {
           b('Put back', async () => {
             try {
               const { restored, template } = await api('POST', t.back, { id: t.id }), now = restored ? stem(restored.path) : template?.name;
+              clearToast('trash:' + t.id);
               forget();
               if (P.page.isConnected) lifted = i;
               redraw();

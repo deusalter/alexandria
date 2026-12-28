@@ -18,7 +18,7 @@ import { menuOpen } from './menu.js';
 import { dress, fetchRest, fetchScreen, screen } from './loader.js';
 import { comes } from './mind/travel.js';
 import { drawFurniture } from './page.js';
-import { announce, breathing, nothing } from './pieces.js';
+import { announce, breathing, clearToastOnSurface, nothing } from './pieces.js';
 import { places } from './places/index.js';
 import { dayOf, opensHere } from './morning.js';
 import { PLACES, back, go, goPlace, placeName, push, replace, savedScroll, standing, startRouter, trail } from './router.js';
@@ -186,7 +186,7 @@ function whenHere(main, name, coming, options) {
     }
     setTimeout(() => { if (mine === drawing) again(); }, 2000); // the server may only have been away; what it says stays meanwhile
   });
-  if (drawn !== name) { if (!options.retrying) leave(main); drawn = null; state.place = { late: true, arriving: done }; drawHead(); }
+  if (drawn !== name) { if (!options.retrying) leave(main); clearToastOnSurface(name); drawn = null; state.place = { late: true, arriving: done }; drawHead(); }
   return done;
 }
 /** A field of yours has the keyboard, or you are pressing something, or words stand in a field that nothing keeps until you send them
@@ -237,6 +237,7 @@ function render(options = {}) {
     if (restore && typeof restore === 'object' && restore.held) seedHeld(restore.held);
     else remember(keepScroll && main);
   }
+  if (from && from !== r.surface) clearToastOnSurface(r.surface);
   document.documentElement.dataset.surface = r.surface;
   askOnRedraw(stays);
   if (!stays) {
