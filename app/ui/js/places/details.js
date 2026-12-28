@@ -371,12 +371,15 @@ export function mountDetails(page, app, w) {
     const dur = mins >= 60
       ? (mins % 60 ? `${Math.floor(mins / 60)} h ${mins % 60} min` : `${Math.floor(mins / 60)} h`)
       : `${mins} min`;
-    const p0 = pageModel.pageForFraction(band.f0);
-    const p1 = pageModel.pageForFraction(band.f1);
-    const span = p0 === p1
-      ? `p. ${pageModel.formatPage(p0)}`
-      : `p. ${pageModel.formatPage(p0)} to ${pageModel.formatPage(p1)}`;
-    return [day, dur, span].filter(Boolean).join(', ');
+    let span = '';
+    if (pageModel.hasPages) {
+      const p0 = pageModel.pageForFraction(band.f0);
+      const p1 = pageModel.pageForFraction(band.f1);
+      span = p0 === p1
+        ? `p. ${pageModel.formatPage(p0)}`
+        : `p. ${pageModel.formatPage(p0)}–${pageModel.formatPage(p1)}`;
+    }
+    return [day, dur, span].filter(Boolean).join(' · ');
   }
 
   function rebuildData() {
@@ -432,7 +435,8 @@ export function mountDetails(page, app, w) {
       f1: Math.max(0, Math.min(1, (s.to || 0) / totalWords)),
       light: classifyHour(s.start),
       kind: s.kind || 'read',
-    })).filter(b => b.f1 > b.f0 || b.seconds > 0);
+    })).filter(b => b.f1 > b.f0 || b.seconds > 0)
+      .sort((a, b) => a.f0 - b.f0 || String(a.start || '').localeCompare(String(b.start || '')));
 
     if (slips.length) {
       if (activeSlipIndex < 0 || activeSlipIndex >= slips.length) {
@@ -562,10 +566,12 @@ export function mountDetails(page, app, w) {
 
     const progress = model.progress;
     const totalChars = pageModel.chapters.reduce((n, c) => n + (c.chars || 0), 0);
-    const totalWords = totalChars ? Math.round(totalChars / 5.2) : Math.round((pageModel.total || 200) * 285);
+    const totalWords = pageModel.hasPages
+      ? (totalChars ? Math.round(totalChars / 5.2) : Math.round(pageModel.total * 285))
+      : 0;
     const wordsLeft = Math.round(totalWords * (1 - progress));
-    const hrsLeft = Math.max(1, Math.round(wordsLeft / (205 * 60)));
-    const pageWord = (pageModel.complete ? '' : '~') + count(pageModel.total, 'page');
+    const hrsLeft = totalWords ? Math.max(1, Math.round(wordsLeft / (205 * 60))) : 0;
+    const pageWord = pageModel.hasPages ? ((pageModel.complete ? '' : '~') + count(pageModel.total, 'page')) : null;
     const isFresh = progress === 0 && !w.lastOpened && !sessions.length && reading(w) === 'unread';
 
     const facts = [
@@ -574,11 +580,12 @@ export function mountDetails(page, app, w) {
       pageModel.scanOnly ? 'Pictures only' : null,
       !pageModel.scanOnly && progress > 0 && progress < 1 ? `${Math.round(progress * 100)}% read` : null,
       !pageModel.scanOnly && progress >= 1 ? 'Read' : null,
-      !pageModel.scanOnly && progress > 0 && progress < 1 ? `about ${count(hrsLeft, 'hour')} left` : null,
-      !pageModel.scanOnly && progress === 0 ? `about ${count(hrsLeft, 'hour')}` : null,
+      !pageModel.scanOnly && hrsLeft && progress > 0 && progress < 1 ? `about ${count(hrsLeft, 'hour')} left` : null,
+      !pageModel.scanOnly && hrsLeft && progress === 0 ? `about ${count(hrsLeft, 'hour')}` : null,
       isFresh && w.acquired ? (w.acquired === new Date().toISOString().slice(0, 10) ? 'Added today' : `Added ${fmtDate(w.acquired)}`) : null,
     ].filter(Boolean);
 
+    factsEl.hidden = !facts.length;
     factsEl.replaceChildren(...facts.flatMap((f, i) => (i ? [h('span', { class: 'sep', 'aria-hidden': 'true' }, '·'), h('span', null, f)] : [h('span', null, f)])));
 
     const label = openLabel(w);
@@ -632,15 +639,16 @@ export function mountDetails(page, app, w) {
       items.push(['marks', count(slips.length, 'mark')]);
       if (noteCount) items.push(['notes', count(noteCount, 'note')]);
       if (chCount) items.push(['chapters', count(chCount, 'chapter')]);
-    } else if (pageModel.scanOnly) {
+    } else if (pageModel.scanOnly && pageModel.hasPages) {
       items.push(['chapters', chCount > 1 ? count(chCount, 'section') : count(pageModel.total, 'page')]);
-    } else if (model.progress > 0) {
+    } else if (model.progress > 0 && (chCount || pageModel.hasPages)) {
       items.push(['chapters', chCount ? count(chCount, 'chapter') : 'Chapters']);
-    } else {
+    } else if (chCount || excerpt.lines.length) {
       items.push(['opening', 'Opening']);
       if (chCount) items.push(['chapters', count(chCount, chCount <= 3 ? 'part' : 'chapter')]);
     }
 
+    tabsEl.hidden = !items.length;
     tabsEl.replaceChildren(...items.map(([id, label]) =>
       h('button', {
         type: 'button',
@@ -731,7 +739,7 @@ export function mountDetails(page, app, w) {
           onpointerenter: () => setActiveSlip(idx, { fromList: true }),
           onfocus: () => setActiveSlip(idx, { fromList: true }),
         },
-        h('span', { class: 'bs-dot' + (a.hasNote ? ' note' : ''), 'aria-hidden': 'true' }),
+        h('span', { class: 'bs-dot' + (a.hasNote ? ' is-note' : ''), 'aria-hidden': 'true' }),
         h('span', { class: 'bs-pg' }, `p. ${pageModel.formatPage(a.page)}`),
         h('span', { class: 'bs-snip' },
           a.quote ? h('span', { class: 'bs-snip-q', dir: 'auto' }, a.quote) : null,
@@ -795,6 +803,7 @@ export function mountDetails(page, app, w) {
     const currentId = store.get('last.' + w.id, null) || store.get('place.' + w.id, null)?.textId;
     const chaps = pageModel.chapters;
     if (!chaps.length) {
+      if (!pageModel.hasPages) return;
       // Picture-only scan without chapter headings: offer evenly spaced page landmarks
       const step = Math.max(1, Math.round(pageModel.total / 12));
       for (let p = 1; p <= pageModel.total; p += step) {
@@ -938,6 +947,16 @@ export function mountDetails(page, app, w) {
   }
 
   function renderRight() {
+    const bare = !model.slips.length && !pageModel.chapters.length && !pageModel.hasPages && !excerpt.lines.length;
+    stage.classList.toggle('is-bare', bare);
+    marginEl.hidden = bare;
+    if (bare) {
+      tabsEl.replaceChildren();
+      focusEl.replaceChildren();
+      listWrap.replaceChildren();
+      virtState = null;
+      return;
+    }
     renderTabs();
     renderFocus();
     renderList();
@@ -1038,6 +1057,10 @@ export function mountDetails(page, app, w) {
       }
       delete bookHit.dataset.bandLabel;
       hoverBand = null;
+      if (!pageModel.hasPages) {
+        if (hoverPage) { hoverPage = null; syncChapterHover(); drawBook(); }
+        return;
+      }
       const loc = pageModel.chapterAtFraction(hit.frac);
       const label = loc?.chapter
         ? `${cleanChapterLabel(loc.chapter.label)} · p. ${pageModel.formatPage(loc.page)}`
@@ -1050,7 +1073,16 @@ export function mountDetails(page, app, w) {
 
   bookHit.addEventListener('pointerleave', () => {
     delete bookHit.dataset.bandLabel;
-    if (hoverPage || hoverBand) { hoverPage = null; hoverBand = null; syncChapterHover(); drawBook(); }
+    if (hoverPage || hoverBand) { hoverPage = null; hoverBand = null; keyBandIdx = -1; syncChapterHover(); drawBook(); }
+  });
+
+  bookHit.addEventListener('blur', () => {
+    if (keyBandIdx >= 0) {
+      keyBandIdx = -1;
+      delete bookHit.dataset.bandLabel;
+      hoverBand = null;
+      drawBook();
+    }
   });
 
   bookHit.addEventListener('click', e => {
@@ -1069,25 +1101,61 @@ export function mountDetails(page, app, w) {
     if (hit.kind === 'page') openAtFraction(hit.frac);
   });
 
-  // Full keyboard navigation across slips & chapters directly on the flat book
+  // Full keyboard navigation across slips (Up/Down), sitting bands (Left/Right), & chapters on the flat book
   let keyChapIdx = 0;
+  let keyBandIdx = -1;
+  const selectBandByIndex = idx => {
+    const sittings = model.sittings;
+    if (!sittings.length) return;
+    keyBandIdx = (idx + sittings.length) % sittings.length;
+    const band = sittings[keyBandIdx];
+    const label = formatBandEvening(band);
+    hoverBand = { id: band.id, label, band };
+    hoverPage = null;
+    bookHit.dataset.bandLabel = label;
+    liveStatus.textContent = label;
+    syncChapterHover();
+    drawBook();
+  };
+  const clearKeyBand = () => {
+    if (keyBandIdx < 0 && !hoverBand) return;
+    keyBandIdx = -1;
+    hoverBand = null;
+    delete bookHit.dataset.bandLabel;
+  };
   bookHit.addEventListener('keydown', e => {
     if (e.altKey || e.ctrlKey || e.metaKey) return;
     const slips = model.slips;
+    const sittings = model.sittings;
+    if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && sittings.length) {
+      e.preventDefault();
+      if (keyBandIdx < 0) selectBandByIndex(e.key === 'ArrowRight' ? 0 : sittings.length - 1);
+      else selectBandByIndex(keyBandIdx + (e.key === 'ArrowRight' ? 1 : -1));
+      return;
+    }
+    if ((e.key === 'Enter' || e.key === ' ') && hoverBand?.band) {
+      e.preventDefault();
+      openAtFraction(hoverBand.band.f0);
+      return;
+    }
     if (slips.length) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
         e.preventDefault();
+        clearKeyBand();
         if (activeTab !== 'marks' && activeTab !== 'notes') { activeTab = 'marks'; renderRight(); }
         setActiveSlip((activeSlipIndex + 1) % slips.length, { fromBook: true, announce: true });
       } else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
         e.preventDefault();
+        clearKeyBand();
         if (activeTab !== 'marks' && activeTab !== 'notes') { activeTab = 'marks'; renderRight(); }
         setActiveSlip((activeSlipIndex - 1 + slips.length) % slips.length, { fromBook: true, announce: true });
       } else if (e.key === 'Home') {
         e.preventDefault();
+        clearKeyBand();
         setActiveSlip(0, { fromBook: true, announce: true });
       } else if (e.key === 'End') {
         e.preventDefault();
+        clearKeyBand();
         setActiveSlip(slips.length - 1, { fromBook: true, announce: true });
       } else if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
@@ -1103,6 +1171,7 @@ export function mountDetails(page, app, w) {
       return;
     }
     const moveChap = next => {
+      clearKeyBand();
       keyChapIdx = (next + chaps.length) % chaps.length;
       const c = chaps[keyChapIdx];
       hoverPage = { frac: c.f0, page: c.startPage, chapter: c, label: `${cleanChapterLabel(c.label)} · p. ${pageModel.formatPage(c.startPage)}` };

@@ -77,12 +77,13 @@ const rtlMarks = Array.from({ length: 12 }, (_, i) => ({
 }));
 await fs.writeFile(path.join(notesDir, `${rtlWork.id}.jsonl`), rtlMarks.map(a => JSON.stringify(a)).join('\n') + '\n');
 
-// Add reading sessions for thick
+// Add reading sessions for thick (including a 1-minute sitting band)
 const sessDir = path.join(srv.archiveDir, 'reading', 'sessions');
 await fs.mkdir(sessDir, { recursive: true });
 await fs.writeFile(path.join(sessDir, '2026-12.jsonl'), [
   { id: 'rs-1', book: thick.id, chapter: thickTocs[0].textId, start: '2026-12-17T20:10:00.000Z', end: '2026-12-17T20:58:00.000Z', kind: 'read', from: 0, to: 1400, seconds: 2880, words: 1400, pages: 12, printed: false, paceWords: 1400, paceSeconds: 2880 },
   { id: 'rs-2', book: thick.id, chapter: thickTocs[2].textId, start: '2026-12-18T09:10:00.000Z', end: '2026-12-18T09:30:00.000Z', kind: 'read', from: 1400, to: 2600, seconds: 1200, words: 1200, pages: 10, printed: false, paceWords: 1200, paceSeconds: 1200 },
+  { id: 'rs-3', book: thick.id, chapter: thickTocs[4].textId, start: '2026-12-19T22:00:00.000Z', end: '2026-12-19T22:01:00.000Z', kind: 'read', from: 3200, to: 3210, seconds: 60, words: 10, pages: 1, printed: false, paceWords: 10, paceSeconds: 60 },
 ].map(s => JSON.stringify(s)).join('\n') + '\n');
 
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
@@ -135,7 +136,7 @@ try {
     await page.waitForSelector('.bs-canvas');
     const box = await page.locator('.bs-canvas').boundingBox();
     // Click inside the flat book's page block
-    await page.mouse.click(box.x + box.width * 0.42, box.y + box.height * 0.62);
+    await page.mouse.click(box.x + box.width * 0.42, box.y + box.height * 0.74);
     await waitForCondition(() => page.url().includes('#reader/'), 'pressing pages did not open Reader');
   });
 
@@ -157,7 +158,7 @@ try {
     const scrolled = await list.evaluate(el => el.scrollTop);
     ok(scrolled > 0, 'list did not scroll manually');
     const box = await page.locator('.bs-canvas').boundingBox();
-    await page.mouse.move(box.x + box.width * 0.85, box.y + box.height * 0.55);
+    await page.mouse.move(box.x + box.width * 0.85, box.y + box.height * 0.74);
     await page.waitForTimeout(80);
     ok(Math.abs((await list.evaluate(el => el.scrollTop)) - scrolled) < 2, 'hover yanked user scroll');
   });
@@ -261,22 +262,64 @@ try {
     ok(await page.evaluate(() => getComputedStyle(document.querySelector('.bs-focus-link')).transitionDuration === '0s'), 'transition not disabled in reduced motion');
   });
 
-  await runner.check('hovering a reading sitting band announces its evening (date, duration, pages) and clicking the standing cover opens Reader', async () => {
+  await runner.check('hovering & arrowing through sitting bands announces middot readout (including 1-minute sitting), note swatches stay bold in Glossa/Lucubration, and bare books invent no pages', async () => {
     await open(`library/${thick.id}/details`, 'proof', 'night');
     await page.waitForSelector('.bs-canvas');
     await page.waitForTimeout(450);
     const box = await page.locator('.bs-canvas').boundingBox();
-    // Sweep vertically inside the upper read band region of the lying book until a sitting band is under the pointer
+    // Sweep vertically inside the lying book until a sitting band is under the pointer
     let bandLabel = '';
-    for (let frac = 0.56; frac <= 0.78; frac += 0.02) {
+    for (let frac = 0.62; frac <= 0.86; frac += 0.015) {
       await page.mouse.move(box.x + box.width * 0.42, box.y + box.height * frac);
       bandLabel = (await page.locator('.bs-canvas-wrap').getAttribute('data-band-label')) || '';
       if (bandLabel) break;
     }
-    ok(/\d{1,2}\s+[A-Z][a-z]{2},\s+\d+\s+min,\s+p\.\s+\d+/.test(bandLabel), `unexpected band readout: "${bandLabel}"`);
+    ok(/\d{1,2}\s+[A-Z][a-z]{2}\s+·\s+\d+\s+min\s+·\s+p\.\s+\d+/.test(bandLabel), `unexpected band readout: "${bandLabel}"`);
+    // Keyboard arrows step through every sitting band (including the 1-minute sitting) and speak it in liveStatus
+    await page.locator('.bs-canvas-wrap').focus();
+    const seenBands = new Set();
+    for (let i = 0; i < 4; i++) {
+      await page.keyboard.press('ArrowRight');
+      const spoken = (await page.locator('.bs-sr').textContent()) || '';
+      if (spoken) seenBands.add(spoken);
+    }
+    ok([...seenBands].some(s => /1\s+min/.test(s)), `1-minute sitting band not reachable by keyboard: ${[...seenBands].join(' | ')}`);
     // Click the standing cover above the lying book -> opens Reader
     await page.mouse.click(box.x + box.width * 0.44, box.y + box.height * 0.22);
     await waitForCondition(() => page.url().includes('#reader/'), 'clicking standing cover did not open Reader');
+
+    // Note swatches in Glossa & Lucubration match highlight swatch size and never collapse via .note collision
+    for (const [th, lt] of [['glossa', 'day'], ['lucubration', 'night']]) {
+      await open(`library/${thick.id}/details`, th, lt);
+      await page.waitForSelector('.bs-dot.is-note');
+      const dims = await page.evaluate(() => {
+        const hl = document.querySelector('.bs-dot:not(.is-note)')?.getBoundingClientRect();
+        const nt = document.querySelector('.bs-dot.is-note')?.getBoundingClientRect();
+        return { hlW: hl?.width || 0, hlH: hl?.height || 0, ntW: nt?.width || 0, ntH: nt?.height || 0 };
+      });
+      ok(dims.ntW >= 3 && Math.abs(dims.ntW - dims.hlW) <= 1 && Math.abs(dims.ntH - dims.hlH) <= 1, `${th} note swatch mismatch: ${JSON.stringify(dims)}`);
+    }
+
+    // Book without pages, marks, or sittings (just added) shows no invented "~1 page" or "Page 1"
+    const bareId = 'w-bare-just-added';
+    await fs.mkdir(path.join(srv.archiveDir, 'books', bareId), { recursive: true });
+    await fs.writeFile(path.join(srv.archiveDir, 'books', bareId, 'meta.json'), JSON.stringify({
+      id: bareId,
+      title: 'Unbound Notebook',
+      author: 'S. Mercer',
+      year: '2026',
+      status: 'unread',
+      progress: 0,
+      pages: 0,
+      toc: [],
+      anchorTexts: [],
+      acquired: new Date().toISOString().slice(0, 10),
+    }, null, 2));
+    await open(`library/${bareId}/details`, 'proof', 'night');
+    await page.waitForSelector('.page.book-sheet .bs-canvas');
+    const bareText = await page.locator('.page.book-sheet').innerText();
+    ok(!bareText.includes('~1 page') && !bareText.includes('Page 1'), `bare book invented pages: ${bareText}`);
+    ok(bareText.includes('Added today'), `bare book missing Added today: ${bareText}`);
   });
 
   await runner.check('zero uncaught page errors', () => ok(!pageErrors.length, pageErrors.join(' | ')));

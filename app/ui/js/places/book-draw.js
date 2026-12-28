@@ -617,39 +617,44 @@ export function createFlatBookRenderer(canvas, hostEl, model, onCoverLoaded = nu
   function computeGeom(W, H, u) {
     const { work, pageModel } = model;
     const isRtl = work.dir === 'rtl';
-    const spineMm = work.spineMm || Math.max(8, Math.round((pageModel.total || 200) * 0.06));
-    const tableY = Math.round(H - Math.max(60, Math.round(68 * u)));
+    const spineMm = work.spineMm || (pageModel.hasPages ? Math.max(8, Math.round(pageModel.total * 0.06)) : 14);
+    const bottomPad = Math.min(Math.round(H * 0.16), Math.max(52, Math.round(58 * u)));
+    const tableY = Math.round(H - bottomPad);
 
-    // Lying book: true thickness scale, leaving generous room above for the standing cover!
-    const maxBlock = Math.max(64, Math.min(Math.round(256 * u), Math.round(tableY * 0.54)));
-    const scaleMm = clamp(4.8 * u, 3.4, 5.4);
-    const blockH = clamp(Math.round(spineMm * scaleMm), Math.round(42 * u), maxBlock);
-    const boardH = clamp(Math.round((6 + spineMm * 0.07) * u), 6, 10);
-    const spineW = clamp(Math.round((22 + spineMm * 0.25) * u), 20, 38);
-    const overhang = Math.round(12 * u);
-
-    const tickPad = Math.max(66, Math.round(68 * u));
-    const slipRoom = Math.max(114, Math.round(146 * u));
-    const bookW = clamp(W - tickPad - slipRoom, 220, Math.round(700 * u));
+    const tickPad = pageModel.hasPages
+      ? Math.min(Math.round(W * 0.16), Math.max(78, Math.round(74 * u)))
+      : Math.round(16 * u);
+    const slipRoom = Math.min(Math.round(W * 0.24), Math.max(108, Math.round(136 * u)));
+    const bookW = clamp(W - tickPad - slipRoom, 220, Math.round(700 * Math.min(u, 1.35)));
     const bookX = isRtl ? (W - tickPad - bookW) : tickPad;
 
-    const yBot = tableY;
-    const boardBotY = yBot - boardH;
-    const pageBotY = boardBotY;
-    const pageTopY = pageBotY - blockH;
-    const boardTopY = pageTopY - boardH;
-
+    const spineW = clamp(Math.round((22 + spineMm * 0.22) * Math.min(u, 1.35)), 20, 36);
+    const overhang = Math.round(12 * Math.min(u, 1.35));
     const pageW = Math.max(80, bookW - spineW - overhang);
     const pageX = isRtl ? (bookX + overhang) : (bookX + spineW);
     const spineX = isRtl ? (bookX + bookW - spineW) : bookX;
     const boardLeft = isRtl ? bookX : pageX - 1;
     const boardRight = isRtl ? (pageX + pageW + 1) : (bookX + bookW);
 
-    // Standing cover behind the lying book: shares the exact same tableY baseline!
-    const coverH = clamp(Math.round(tableY - Math.round(18 * u)), Math.round(210 * u), Math.round(420 * u));
-    const coverW = Math.min(Math.round(pageW * 0.64), Math.round(coverH * 0.67));
+    // Standing cover behind the lying book: shares the exact same tableY baseline,
+    // sized tall enough so ~two-thirds rises clearly above even thick tomes (e.g. 1280x800).
+    const coverH = clamp(Math.round(tableY - Math.round(10 * Math.min(u, 1.3))), Math.min(Math.round(tableY - 8), 180), Math.round(480 * Math.min(u, 1.35)));
+    const coverW = Math.min(Math.round(pageW * 0.62), Math.round(coverH * 0.67));
     const coverX = Math.round(pageX + (pageW - coverW) * (isRtl ? 0.56 : 0.44));
     const coverY = tableY - coverH;
+
+    // Lying book: true-to-scale thickness capped to ~1/3 of coverH so upper cover title is never cut in half!
+    const boardH = clamp(Math.round((5.5 + spineMm * 0.055) * Math.min(u, 1.3)), 5, 9);
+    const maxBlock = Math.max(48, Math.min(Math.round(180 * Math.min(u, 1.35)), Math.round(coverH * 0.35) - boardH * 2));
+    const minBlock = Math.max(24, Math.min(Math.round(30 * Math.min(u, 1.25)), Math.round(maxBlock * 0.45)));
+    const scaleMm = maxBlock / 48;
+    const blockH = clamp(Math.round(spineMm * scaleMm), minBlock, maxBlock);
+
+    const yBot = tableY;
+    const boardBotY = yBot - boardH;
+    const pageBotY = boardBotY;
+    const pageTopY = pageBotY - blockH;
+    const boardTopY = pageTopY - boardH;
 
     const seed = seedOf(work.id);
     const rnd = wander(seed % 9973);
@@ -664,7 +669,7 @@ export function createFlatBookRenderer(canvas, hostEl, model, onCoverLoaded = nu
     };
 
     return {
-      W, H, u, isRtl, spineMm, blockH, boardH, spineW, overhang,
+      W, H, u, isRtl, spineMm, blockH, boardH, spineW, overhang, bottomPad,
       bookW, bookX, tableY, yBot, boardBotY, pageBotY, pageTopY, boardTopY,
       pageX, pageW, spineX, boardLeft, boardRight,
       coverX, coverY, coverW, coverH,
@@ -751,7 +756,7 @@ export function createFlatBookRenderer(canvas, hostEl, model, onCoverLoaded = nu
     ctx.fillStyle = pGrad;
     ctx.fillRect(g.pageX - 8, g.pageTopY, g.pageW + 16, g.blockH);
 
-    const leafStep = clamp(g.blockH / Math.min(pageModel.total || 200, 96), 2.1, 3.6);
+    const leafStep = clamp(g.blockH / Math.min(pageModel.total || 48, 96), 2.1, 3.6);
     const leafCount = Math.max(4, Math.floor(g.blockH / leafStep));
     const sigEvery = Math.max(4, Math.round(leafCount / g.sigCount));
     for (let i = 1; i < leafCount; i++) {
@@ -947,7 +952,7 @@ export function createFlatBookRenderer(canvas, hostEl, model, onCoverLoaded = nu
       const rx = g.isRtl ? (g.pageX + g.pageW * 0.26) : (g.pageX + g.pageW * 0.74);
       const swayDir = g.isRtl ? -1 : 1;
       const ribW = 8.5;
-      const rEndY = g.yBot + Math.round(40 * u);
+      const rEndY = g.yBot + Math.min(Math.round((g.bottomPad || 58) * 0.68), Math.round(38 * u));
       const ribCol = isProof ? pal.you : isMordant ? [156, 46, 36] : pal.accent;
       const ribDark = mix(ribCol, [10, 8, 14], 0.38);
 
@@ -979,11 +984,13 @@ export function createFlatBookRenderer(canvas, hostEl, model, onCoverLoaded = nu
       ctx.lineWidth = 0.8;
       ctx.stroke();
 
-      ctx.font = `${pageFontPx}px ${labelFont}`;
-      ctx.fillStyle = rgb(pal.soft, 0.95);
-      ctx.textBaseline = 'middle';
-      ctx.textAlign = g.isRtl ? 'right' : 'left';
-      ctx.fillText(`p. ${pageModel.formatPage(currentPage)}`, rx + swayDir * 24, rEndY - 7);
+      if (pageModel.hasPages) {
+        ctx.font = `${pageFontPx}px ${labelFont}`;
+        ctx.fillStyle = rgb(pal.soft, 0.95);
+        ctx.textBaseline = 'middle';
+        ctx.textAlign = g.isRtl ? 'right' : 'left';
+        ctx.fillText(`p. ${pageModel.formatPage(currentPage)}`, rx + swayDir * 24, rEndY - 7);
+      }
       ctx.restore();
     }
 
@@ -1027,18 +1034,20 @@ export function createFlatBookRenderer(canvas, hostEl, model, onCoverLoaded = nu
       }
     }
 
-    // 7. Page-edge ticks beside the spine (>= 13px)
-    ctx.save();
-    ctx.font = `${pageFontPx}px ${labelFont}`;
-    ctx.fillStyle = rgb(pal.soft, 0.90);
-    ctx.textAlign = g.isRtl ? 'left' : 'right';
-    const tickX = g.isRtl ? (g.bookX + g.bookW + 12) : (g.bookX - 12);
-    ctx.textBaseline = 'top';
-    ctx.fillText('p. 1', tickX, g.pageTopY);
-    ctx.textBaseline = 'bottom';
-    const endLabel = (pageModel.complete ? '' : '~') + 'p. ' + pageModel.formatPage(pageModel.total);
-    ctx.fillText(endLabel, tickX, g.pageBotY);
-    ctx.restore();
+    // 7. Page-edge ticks beside the spine (>= 13px; omitted when a book has no pages yet)
+    if (pageModel.hasPages) {
+      ctx.save();
+      ctx.font = `${pageFontPx}px ${labelFont}`;
+      ctx.fillStyle = rgb(pal.soft, 0.90);
+      ctx.textAlign = g.isRtl ? 'left' : 'right';
+      const tickX = g.isRtl ? (g.bookX + g.bookW + 12) : (g.bookX - 12);
+      ctx.textBaseline = 'top';
+      ctx.fillText('p. 1', tickX, g.pageTopY);
+      ctx.textBaseline = 'bottom';
+      const endLabel = (pageModel.complete ? '' : '~') + 'p. ' + pageModel.formatPage(pageModel.total);
+      ctx.fillText(endLabel, tickX, g.pageBotY);
+      ctx.restore();
+    }
   }
 
   function render({ activeSlipIndex = -1, hoverPage = null, hoverBand = null, theme = 'proof', dark = false, u = 1 } = {}) {
@@ -1113,7 +1122,8 @@ export function createFlatBookRenderer(canvas, hostEl, model, onCoverLoaded = nu
             ctx.stroke();
           } else {
             // Sit cleanly right above the fore-edge end of the top cover, clear of slips & standing cover
-            cx = geom.isRtl ? geom.bookX : Math.min(W - chipW - 8, Math.max(geom.coverX + geom.coverW + 12, geom.boardRight - chipW));
+            const wantX = geom.isRtl ? geom.bookX : Math.max(geom.coverX + geom.coverW + 12, geom.boardRight - chipW);
+            cx = clamp(wantX, 6, Math.max(6, W - chipW - 6));
             cy = Math.max(8, geom.boardTopY - chipH - 10);
             ctx.lineWidth = 1;
             ctx.setLineDash([2, 3]);
@@ -1235,7 +1245,21 @@ export function createFlatBookRenderer(canvas, hostEl, model, onCoverLoaded = nu
       const maxX = geom.isRtl ? (geom.pageX + geom.pageW) : fe;
       if (px >= minX && px <= maxX) {
         const frac = clamp((py - geom.pageTopY) / Math.max(1, geom.blockH), 0, 1);
-        const hitBand = bandBoxes.find(b => py >= b.y0 && py <= b.y1)?.band || null;
+        // Pick the closest sitting band within a >= 6px hit envelope (so even 1-minute sittings are easy to hit)
+        let hitBand = null, bestDist = Infinity, bestHeight = Infinity;
+        for (const b of bandBoxes) {
+          const mid = (b.y0 + b.y1) * 0.5;
+          const half = Math.max(3, (b.y1 - b.y0) * 0.5);
+          if (py >= mid - half && py <= mid + half) {
+            const d = Math.abs(py - mid);
+            const bh = b.y1 - b.y0;
+            if (d < bestDist - 0.5 || (Math.abs(d - bestDist) <= 0.5 && bh < bestHeight)) {
+              bestDist = d;
+              bestHeight = bh;
+              hitBand = b.band;
+            }
+          }
+        }
         return { kind: 'page', frac, band: hitBand };
       }
     }
