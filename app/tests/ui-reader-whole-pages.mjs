@@ -611,11 +611,19 @@ await check('doubled TOC entry opened in chapter 5 agrees across Reader foot, Co
 
     // 2. Your reading (#your-reading)
     await page.evaluate(() => { location.hash = '#your-reading'; });
-    await page.waitForSelector('.cd-book-left');
-    await page.waitForFunction((want) => (document.querySelector('.cd-book-left')?.textContent || '').includes(want), `of ${totalStr}`);
-    const yrText = await page.locator('.cd-book-left').innerText();
-    ok(yrText.includes(`p. ${lib.ch5Page.toLocaleString('en-US')} of ${totalStr}`) && !yrText.includes('~'),
-      `${phase} Your reading shows exact same page & total (${yrText})`);
+    const wantPage = lib.ch5Page.toLocaleString('en-US');
+    const wantLeft = String(expected.total - lib.ch5Page);
+    await page.waitForFunction(({ wantPage, wantLeft }) => {
+      const callouts = document.querySelector('.cd-callouts')?.innerText || '';
+      const left = document.querySelector('.cd-book-pages, .cd-book-info .cd-book-left')?.innerText || '';
+      return callouts.includes(`p. ${wantPage}`) && left.includes(`${wantLeft} page`);
+    }, { wantPage, wantLeft });
+    const yr = await page.evaluate(() => ({
+      callouts: document.querySelector('.cd-callouts')?.innerText || '',
+      left: document.querySelector('.cd-book-pages, .cd-book-info .cd-book-left')?.innerText || '',
+    }));
+    ok(yr.callouts.includes(`p. ${wantPage}`), `${phase} Your reading evening shows exact chapter-5 page (${yr.callouts})`);
+    ok(yr.left.includes(`${wantLeft} page`), `${phase} Your reading remaining pages match exact total - page (${yr.left}, want ${wantLeft})`);
 
     // 3. Reader foot & 4. Contents (#reader/t-moby-dick-5)
     await page.evaluate(() => { location.hash = '#reader/t-moby-dick-5'; });

@@ -1015,7 +1015,7 @@ export function mount(main, _route, ctx) {
         if (ch && !cur.chapterTitle) cur.chapterTitle = ch.title || ch.short || ch.label || '';
         remaining = { remainingFrac: Math.max(0.14, 1 - cur.placeFrac), finished: cur.placeFrac >= 0.985, remainingPages: 0, remainingSeconds: 0 };
       } else {
-        remaining = bookRemaining(chapters, { ...cur, pace: pace(countedRows(cur.rows)) }, model);
+        remaining = bookRemaining(chapters, { ...cur, place: store.get('place.' + cur.id, null), pace: pace(countedRows(cur.rows)) }, model);
       }
       const notes = (A.annotations || []).filter(a => a.workId === cur.id);
       foreEdge = buildBookForeEdge(chapters, cur.rows, notes, { id: cur.id, pages: model.total, spineColor: bookColor(cur.id), placeFrac: cur.placeFrac });

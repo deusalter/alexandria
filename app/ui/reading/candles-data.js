@@ -299,7 +299,10 @@ export function bookRemaining(chapters, bookInfo, model) {
   const entry = model.byId.get(targetChapter);
   const position = Number.isFinite(saved) ? saved
     : entry && chapterFraction !== null ? entry.f0 + (entry.f1 - entry.f0) * chapterFraction : readFrac;
-  const remainingPages = remainingWords > 0 ? Math.max(0, model.total - model.pageForFraction(position)) : 0;
+  const currentPage = bookInfo.place?.textId && typeof model.pageForPlace === 'function'
+    ? model.pageForPlace(bookInfo.place, position).page
+    : model.pageForFraction(position);
+  const remainingPages = remainingWords > 0 ? Math.max(0, model.total - currentPage) : 0;
   const rate = bookInfo.pace;
   const remainingSeconds = rate?.wpm > 0 ? Math.round((remainingWords / rate.wpm) * 60) : null;
   return {
