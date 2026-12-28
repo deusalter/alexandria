@@ -4,7 +4,7 @@ import { mendScanFaultsInBook } from '../server/import/mend-scan.mjs';
 import { replaySpanOnChapter } from '../server/import/mend-places.mjs';
 
 function trial(lines, options = {}) {
-  const blocks = lines.map((text, i) => ({ id: 't:'.concat(i + 1), n: i + 1, kind: 'p', text }));
+  const blocks = lines.map((text, i) => ({ id: 't:'.concat(i + 1), n: i + 1, page: i + 1, kind: 'p', text }));
   const chapter = { id: 't', title: 'At sea', blocks: structuredClone(blocks), form: 'prose' };
   const report = { ops: [], removed: new Set() };
   for (const mend of [mendScanFaultsInBook, mendBrokenWordsInBook]) {
