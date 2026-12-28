@@ -23,12 +23,14 @@
 .reading-files { align-self: center; margin-inline: var(--s-3); font: italic var(--t-2)/1.2 var(--f-text); font-variant-numeric: tabular-nums; white-space: nowrap; }
 @media (max-width: 700px) { .reading-files { font-size: var(--t-1); margin-inline: 0; white-space: normal; } }
 
-#ways { display: flex; align-items: center; flex: none; gap: calc(2 * var(--u)); margin-left: calc(-6 * var(--u)); margin-right: var(--s-3); }
-#ways button { display: grid; place-items: center; width: calc(32 * var(--u)); min-width: 30px; height: var(--control-h); padding: 0; color: inherit; transition: background-color var(--m-1), color var(--m-1); }
-#ways button:not(:disabled):hover { background: var(--wash-1); }
-#ways button:disabled { color: color-mix(in srgb, currentColor 35%, transparent); cursor: default; background: none; }
-#ways svg { width: calc(20 * var(--u)); height: calc(18 * var(--u)); display: block; }
-@media (forced-colors: active) { #ways button:disabled { color: GrayText; } }
+/* History controls (#ways): self-contained piece; works in #head or a left navigation column. */
+#ways, .ways { display: inline-flex; align-items: center; flex: none; gap: calc(2 * var(--u)); }
+#ways button, .ways button { display: grid; place-items: center; width: calc(32 * var(--u)); min-width: 30px; height: var(--control-h); padding: 0; color: inherit; transition: background-color var(--m-1), color var(--m-1); }
+#ways button:not(:disabled):hover, .ways button:not(:disabled):hover { background: var(--wash-1); }
+#ways button:disabled, .ways button:disabled { color: color-mix(in srgb, currentColor 35%, transparent); cursor: default; background: none; }
+#ways svg, .ways svg { width: calc(20 * var(--u)); height: calc(18 * var(--u)); display: block; }
+@media (forced-colors: active) { #ways button:disabled, .ways button:disabled { color: GrayText; } }
+#head > #ways { margin-left: calc(-6 * var(--u)); margin-right: var(--s-3); }
 #skip { position: absolute; left: var(--edge); top: var(--s-2); z-index: 1; height: var(--control-h); padding: 0 var(--s-3); background: var(--head-ink); color: var(--ground); font-size: var(--t-2); transform: translateY(-200%); }
 #skip:focus { transform: none; }
 
@@ -47,8 +49,8 @@ html[data-bar="0"] #stamp .st-what { max-width: none; } /* the title of a pictur
 #stamp[data-agent=antigravity] { --v: var(--v-antigravity, var(--p-antigravity)); --vf: var(--f-antigravity); }
 
 /* It fits every window by these steps, in this order (shell.js, fitHead). */
-html:not([data-bar="0"]) { --bar-pad: var(--s-2); --bar-gap: var(--s-3); } html:not([data-bar="0"]) #ways { margin-right: var(--s-2); } html:not([data-bar="0"]) #head .wordmark { margin-right: var(--s-3); }
-html:not([data-bar="0"], [data-bar="1"]) { --bar-t: var(--t-2); --bar-track: 0; --bar-pad: calc(6 * var(--u)); } html:not([data-bar="0"], [data-bar="1"]) #ways { margin-right: var(--s-1); } html:not([data-bar="0"], [data-bar="1"]) #head .wordmark { margin-right: var(--s-2); }
+html:not([data-bar="0"]) { --bar-pad: var(--s-2); --bar-gap: var(--s-3); } html:not([data-bar="0"]) #head > #ways { margin-right: var(--s-2); } html:not([data-bar="0"]) #head .wordmark { margin-right: var(--s-3); }
+html:not([data-bar="0"], [data-bar="1"]) { --bar-t: var(--t-2); --bar-track: 0; --bar-pad: calc(6 * var(--u)); } html:not([data-bar="0"], [data-bar="1"]) #head > #ways { margin-right: var(--s-1); } html:not([data-bar="0"], [data-bar="1"]) #head .wordmark { margin-right: var(--s-2); }
 html:not([data-bar="0"], [data-bar="1"]) #stamp .st-what { display: none; }
 html:is([data-bar="3"], [data-bar="4"], [data-bar="5"], [data-bar="6"]) #head .wordmark { display: none; }
 html:is([data-bar="4"], [data-bar="5"], [data-bar="6"]) { --bar-pad: calc(6 * var(--u)); --bar-gap: var(--s-1); }
@@ -62,8 +64,8 @@ html[data-bar="6"] #tools { margin-left: auto; }
 html[data-bar="6"] .place.apart { margin-left: var(--s-2); }
 /* In a small window it stands on two lines, no higher than before: its name and what you can do, then where you can go. */
 html[data-lines] #head { display: grid; grid-template: repeat(2, calc(30 * var(--u))) / auto auto minmax(max-content, 1fr) auto; padding-top: calc(4 * var(--u)); }
-html[data-lines] #ways { grid-area: 1 / 1; height: calc(30 * var(--u)); margin-right: var(--s-2); }
-html[data-lines] #ways button { height: calc(30 * var(--u)); }
+html[data-lines] #head > #ways { grid-area: 1 / 1; height: calc(30 * var(--u)); margin-right: var(--s-2); }
+html[data-lines] #head > #ways button { height: calc(30 * var(--u)); }
 html[data-lines] #head .wordmark { grid-area: 1 / 2; display: block; font-size: var(--t-4); margin: 0; }
 html[data-lines] :is(.place, .tool, #stamp button) { height: calc(30 * var(--u)); }
 html[data-lines] #tools { grid-area: 1 / 4; } html[data-lines] #places { grid-area: 2 / 1 / 3 / 5; justify-self: start; }

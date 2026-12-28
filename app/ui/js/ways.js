@@ -112,19 +112,21 @@ function showMenu(btn, dir) {
 }
 
 let paintedTheme = '';
+const waysEls = (root = document) => [root.querySelector('#back'), root.querySelector('#forward')];
+
 /** Draws the Back and Forward glyphs in the active theme's manner. */
-export function paintWays(theme) {
+export function paintWays(theme, root = document) {
   const name = theme || document.documentElement.dataset.theme || 'mordant';
-  const b = document.getElementById('back'), f = document.getElementById('forward');
-  if (name === paintedTheme && b?.firstElementChild && f?.firstElementChild) return;
-  paintedTheme = name;
+  const [b, f] = waysEls(root);
+  if (root === document && name === paintedTheme && b?.firstElementChild && f?.firstElementChild) return;
+  if (root === document) paintedTheme = name;
   if (b) b.replaceChildren(makeSvg(name, 'back'));
   if (f) f.replaceChildren(makeSvg(name, 'forward'));
 }
 
 /** Updates Back and Forward enabled state, hover titles, and screen-reader labels. */
-export function drawWays() {
-  const b = document.getElementById('back'), f = document.getElementById('forward');
+export function drawWays(root = document) {
+  const [b, f] = waysEls(root);
   if (!b || !f) return;
   const prev = behind(), next = ahead(), beside = Boolean(history.state?.besideNote);
   b.disabled = !prev && !beside;
@@ -135,12 +137,41 @@ export function drawWays() {
   put(f, { ...keyed(navKey('forward'), fwdLabel), 'aria-label': fwdLabel });
 }
 
+let observingTheme = false;
+/** Places the history control group into `host` (moving the existing #ways if present, or creating it). */
+export function mountWays(host, { prepend = true } = {}) {
+  if (!host) return null;
+  let el = document.getElementById('ways');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'ways';
+    el.className = 'ways';
+    el.setAttribute('role', 'group');
+    el.setAttribute('aria-label', 'History');
+    const mk = (id, label) => {
+      const btn = document.createElement('button');
+      btn.id = id; btn.type = 'button'; btn.disabled = true; btn.setAttribute('aria-label', label);
+      return btn;
+    };
+    el.append(mk('back', 'Back'), mk('forward', 'Forward'));
+  }
+  if (prepend) host.prepend(el); else host.append(el);
+  wireWays(el);
+  paintWays(document.documentElement.dataset.theme, el);
+  drawWays(el);
+  return el;
+}
+
 /** Wires click, right-click, long-press, and keyboard history-menu access for Back and Forward. */
-export function wireWays() {
-  new MutationObserver(() => paintWays(document.documentElement.dataset.theme)).observe(document.documentElement, { attributeFilter: ['data-theme'] });
+export function wireWays(root = document) {
+  if (!observingTheme) {
+    observingTheme = true;
+    new MutationObserver(() => paintWays(document.documentElement.dataset.theme)).observe(document.documentElement, { attributeFilter: ['data-theme'] });
+  }
   for (const [id, dir, act] of [['back', 'back', back], ['forward', 'forward', forward]]) {
-    const btn = document.getElementById(id);
-    if (!btn) continue;
+    const btn = root.querySelector('#' + id);
+    if (!btn || btn._waysWired) continue;
+    btn._waysWired = true;
     let hold = 0, start = null, held = false;
     const cancel = () => { clearTimeout(hold); hold = 0; start = null; };
     btn.addEventListener('pointerdown', e => {

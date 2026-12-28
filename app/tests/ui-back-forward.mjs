@@ -41,7 +41,8 @@ async function waitBookAt(page, spot, label) {
 
 async function trailState(page) {
   return page.evaluate(async () => {
-    const { trail } = await import('/ui/js/router.js');
+    const r = window.__axRouter ||= await import('/ui/js/router.js');
+    const { trail } = r;
     const b = document.getElementById('back'), f = document.getElementById('forward');
     return {
       at: trail.at,
@@ -406,7 +407,7 @@ try {
 
     // Step 22: Notes Templates
     await pushRoute(page, '#human-memory/templates');
-    await page.waitForSelector('.nt-leaf');
+    await page.waitForSelector('.page.nts');
     await record('notes templates');
 
     // Step 23: Notes Trash
@@ -416,7 +417,7 @@ try {
 
     // Step 24: Notes Words
     await pushRoute(page, '#human-memory/words');
-    await page.waitForSelector('.nt-leaf');
+    await page.waitForSelector('.page.nts');
     await record('notes words');
 
     // Step 25: Graph (zoom + pan + select a node -> exact graph place!)
