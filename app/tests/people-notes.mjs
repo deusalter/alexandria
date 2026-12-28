@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { mock } from 'node:test';
+import { ensureNoteIndexReady } from '../server/notes/index-db.mjs';
 import { startServer } from '../server/index.mjs';
 
 let failed = 0;
@@ -47,6 +49,20 @@ const people = async () => { await call('GET', `/api/manuscripts/${ID}/people?no
 const chapters = async (note) => (await call('GET', '/api/notes/chapters?path=' + encodeURIComponent(note))).drafts;
 const say = async (change) => { const now = await call('GET', `/api/manuscripts/${ID}/people?now=1`); change(now.said); assert.equal((await call('PUT', `/api/manuscripts/${ID}/people`, { rev: now.rev, said: now.said })).status, 200); };
 try {
+  await check('before there are people to match, opening a draft needs no list of note names', async () => {
+    const { db } = await ensureNoteIndexReady(dir), prepare = db.prepare;
+    let scans = 0;
+    const watch = mock.method(db, 'prepare', function (sql) {
+      if (/SELECT .*aliases_json.*FROM files WHERE kind IN/i.test(sql)) scans++;
+      return prepare.call(this, sql);
+    });
+    try {
+      const reply = await call('GET', `/api/manuscripts/${ID}/people/notes`);
+      assert.equal(reply.status, 200);
+      assert.deepEqual(reply.notes, {});
+      assert.equal(scans, 0, 'looked up every name with nobody to match');
+    } finally { watch.mock.restore(); }
+  });
   await check('a note says in which chapters they come, before People was ever opened', async () => {
     const [d, ...more] = await chapters('People/Ines Duarte.md');
     assert.equal(more.length, 0);

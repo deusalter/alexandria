@@ -2,6 +2,8 @@
 // Fast tests for scripts/bench.mjs: argument parsing, statistics, load formatting, table output, and that it still finds
 // its way in the app, so that no row stays empty without a word.
 import assert from 'node:assert/strict';
+import { mock } from 'node:test';
+import { chromium } from 'playwright-core';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,6 +14,7 @@ import {
   cpuSnapshot,
   formatLoad,
   formatReport,
+  launchBenchBrowser,
   parseBenchArgs,
   runBench,
   summarize,
@@ -27,6 +30,16 @@ async function check(name, fn) {
     console.log(`FAIL ${name} — ${err && err.message ? err.message : String(err)}`);
   }
 }
+
+await check('on Linux at GitHub the benchmark draws pages with the same software rasterizer as the UI suites', async () => {
+  const launch = mock.method(chromium, 'launch', async options => options);
+  try {
+    const { args } = await launchBenchBrowser();
+    const software = process.platform === 'linux' && !!process.env.GITHUB_ACTIONS;
+    assert.equal(args.includes('--disable-gpu-rasterization'), software);
+    assert.equal(args.includes('--disable-accelerated-2d-canvas'), software);
+  } finally { launch.mock.restore(); }
+});
 
 await check('parseBenchArgs handles defaults and flags', () => {
   const def = parseBenchArgs([]);
