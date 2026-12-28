@@ -76,17 +76,17 @@ export function mount(host, route, ctx) {
   }
   setFace();
   function faceOptions() {
-    const where = stood(), state = st(), caret = state.selection.main.head;
+    const state = st(), caret = state.selection.main.head;
     const at = view.coordsAtPos(caret), box = page.getBoundingClientRect();
-    const pos = at && at.top >= box.top && at.bottom <= box.bottom ? caret : where.from;
+    const pos = at && at.top >= box.top && at.bottom <= box.bottom ? caret : stood().from;
     const part = section(state, indexAt(state, pos)), props = part && propsEnd(state, part);
     const first = props ? wordsFrom(props, part) : (part?.body ?? 0);
     const start = Math.max(first, state.doc.lineAt(pos).from);
     const passage = at => state.doc.sliceString(at, Math.min(at + 240, part?.end ?? state.doc.length)).trim();
     const words = passage(start) || passage(first) || part?.title;
     return { store, voice: 'writing', words, size: geo.write,
-      preview(id, cut) { setFace(id, cut); dress(where); },
-      done() { setFace(); dress(where); },
+      preview(id, cut) { const here = stood(); setFace(id, cut); dress(here); },
+      done() { const here = stood(); setFace(); dress(here); },
     };
   }
   function measure() {
@@ -352,7 +352,7 @@ export function mount(host, route, ctx) {
     const to = (inside && offers.at(e.shiftKey ? -1 : 0)) || (e.shiftKey ? all.at(-1) : all[0]); if (!to) return false; to.focus(); return true;
   }
   function key(e) {
-    if (dead || !view || e.target.closest?.('.faces') || ctx.over?.(e) || (e.key.length === 1 && e.getModifierState?.('AltGraph'))) return false; /* AltGr types a sign */
+    if (dead || !view || (e.target.closest?.('.faces') && !e.altKey && !e.ctrlKey && !e.metaKey) || ctx.over?.(e) || (e.key.length === 1 && e.getModifierState?.('AltGraph'))) return false; /* AltGr types a sign */
     if (selection?.key(e)) return true;
     if (desk?.pictures.key(e)) return true; if (macsPress(e)) return false; if (e.key === 'Escape') asked = null;
     if (round(e)) return true;
