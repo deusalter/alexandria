@@ -1265,7 +1265,9 @@ export async function openDefault(P, fallbackDaybook) {
     if (last) {
       const check = await ask('/api/notes/list', { path: last }).catch(() => null);
       if (!P.page.isConnected) return;
-      if (check) {
+      // Cancelling a move, or trying to put a note back where it is, returns focus to the list.
+      // Do not take it away again when the last note has been found.
+      if (check && !P.col.contains(document.activeElement)) {
         if (check.notes?.some(n => n.path === last)) {
           hasAnyNotes = true;
           go(toNote(last), { replace: true });
