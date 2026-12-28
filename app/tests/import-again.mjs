@@ -164,6 +164,24 @@ await check('made-up editions by the hundred: a mark is at the very words it was
   assert.ok(told.held > 5500 && told.lost <= 35 && told.wrong <= 14, JSON.stringify(told)); console.log('     ' + JSON.stringify(told));
 });
 
+await check('a passage moves as one even if only its end moves, and waits intact if that part is missing', async () => {
+  const dir = await archive(), file = marksFile(dir, 'w-v'), read = async () => JSON.parse(await fs.readFile(file, 'utf8'));
+  const original = { id: 'a-1', textId: 't-v-1', target: 't-v-1:1', start: 2, end: 6, quote: 'bell\n\nThe quay\n\nshone',
+    further: [{ block: 't-v-1:2', start: 0, end: 8 }, { block: 't-v-1:3', start: 0, end: 5 }], note: 'My words.', custom: 'unknown to the reader' };
+  const rows = n => [{ id: 't-v-1', blocks: [{ id: 't-v-1:1', text: 'A bell' }, { id: 't-v-1:2', text: 'The quay' }, { id: 't-v-1:' + n, text: n ? 'shone again.' : 'Dark.' }] }];
+  const d = path.join(dir, 'books', 'w-v', 'text');
+  await fs.mkdir(d, { recursive: true }); await fs.writeFile(path.join(d, '001.json'), JSON.stringify(rows(3)[0]));
+  await fs.mkdir(path.dirname(file), { recursive: true }); await fs.writeFile(file, JSON.stringify(original));
+  assert.deepEqual(await placeMarks(dir, 'w-v', rows(3)), { moved: 0, waiting: 0 });
+  assert.deepEqual(await read(), original);
+  assert.deepEqual(await placeMarks(dir, 'w-v', rows(4)), { moved: 1, waiting: 0 });
+  const moved = await read(); assert.equal(moved.further.at(-1).block, 't-v-1:4');
+  await marksBack(dir, 'w-v'); const { to, ...back } = await read(); assert.deepEqual(back, original);
+  await placeMarks(dir, 'w-v', rows(4), { again: true }); assert.deepEqual(await read(), moved);
+  assert.deepEqual(await placeMarks(dir, 'w-v', rows(0)), { moved: 0, waiting: 1 });
+  assert.deepEqual(await read(), { ...moved, waits: 'gone' });
+});
+
 await check('a mark on a line of verse stays, and one that names no paragraph is not looked at', async () => {
   const dir = await archive(), verse = { id: 't-v-1:2', kind: 'verse', lines: ['The lamps go out', { text: 'along the quay' }] }, texts = [{ id: 't-v-1', title: 'One', blocks: [{ id: 't-v-1:1', kind: 'p', text: 'A line.' }, verse] }], file = marksFile(dir, 'w-v');
   const lines = [{ id: 'a-1', textId: 't-v-1', target: 't-v-1:2', start: 10, end: 22, quote: 'go out\nalong' }, { id: 'a-2', textId: 't-v-1', target: 't-v-1', quote: 'not in the book', start: 0, end: 5 }, { id: 'a-3', textId: 't-v-1', target: 't-v-1:1', quote: '' }].map((x) => JSON.stringify(x)).join('\n');
