@@ -101,11 +101,11 @@ await studioSuite(({ t, check, open, here, put, settle }) => [
     await p.waitForFunction(() => document.querySelector('.note-beside')?.textContent.includes('winter tide'));
     equal(await p.evaluate(() => AX.state.page.view.state.selection.main.head), caretBefore, 'draft caret preserved when opening note beside');
 
-    // Escape clears search query first without closing drawer; retained query reloads after closed refresh
-    await p.keyboard.press('Alt+c');
+    // Retained query reloads after closed refresh; Escape clears search query first without closing drawer
+    await p.click('.desk-host > .read-foot button:text-is("Contents")');
     await p.waitForSelector('.desk-panel[aria-label="Contents"]', { state: 'hidden' });
     await p.evaluate(() => AX.state.page.drawer.refreshNotes());
-    await p.keyboard.press('Alt+c');
+    await p.click('.desk-host > .read-foot button:text-is("Contents")');
     await p.locator('.pp-tab', { hasText: 'Notes' }).click();
     await p.waitForSelector('.pp-note-row:has-text("Harbour Note 40")');
     await p.focus('.pp-notes-find');
