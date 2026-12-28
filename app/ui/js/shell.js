@@ -21,7 +21,8 @@ import { drawFurniture } from './page.js';
 import { announce, breathing, nothing } from './pieces.js';
 import { places } from './places/index.js';
 import { dayOf, opensHere } from './morning.js';
-import { PLACES, back, go, placeName, push, replace, savedScroll, standing, startRouter } from './router.js';
+import { PLACES, back, go, placeName, push, replace, savedScroll, standing, startRouter, trail } from './router.js';
+import { placeOf } from './where.js';
 import { fitScale, textZoom } from './scale.js';
 import { state } from './state.js';
 import { store } from './store.js';
@@ -61,17 +62,18 @@ function fitHead() {
   }
 }
 
-const WITHIN = { export: 'studio', 'bring-in': 'studio', questions: 'studio', sources: 'studio', days: 'human-memory', errands: 'human-memory', proposed: 'human-memory' }; // screens of a place, marked in the bar as that place
-const DAYS_OF = { notes: 'reader', manuscripts: 'studio' }; // an earlier day of a page is marked as the place of that page
 const FOUND = 'graph'; // a space before it: what you read, write and note, and what is found in it
 const put = (el, given) => { for (const k in given) el.setAttribute(k, given[k]); };
 function drawHead() {
-  const surface = state.route.surface, bar = document.getElementById('places');
-  const here = (el, on) => { if (on === el.hasAttribute('aria-current')) return; el.classList.toggle('here', on); if (on) el.setAttribute('aria-current', 'page'); else el.removeAttribute('aria-current'); };
+  const owned = placeOf(state.route, { trail }), bar = document.getElementById('places');
+  const here = (el, on) => { if (!el || on === el.hasAttribute('aria-current')) return; el.classList.toggle('here', on); if (on) el.setAttribute('aria-current', 'page'); else el.removeAttribute('aria-current'); };
+  document.documentElement.dataset.place = owned || '';
   // The places stand there for good, so the keyboard stays on the one it is on, whatever is drawn.
   if (!bar.firstElementChild) bar.append(...PLACES.map(p => h('a', { href: '#' + p.id, class: 'place' + (p.id === FOUND ? ' apart' : ''), ...keyed(p.key, p.name) }, p.name)));
-  PLACES.forEach((p, i) => here(bar.children[i], p.id === (surface === 'days' && !state.route.arg ? null : (surface === 'days' && DAYS_OF[state.route.arg.split('/')[0]]) || WITHIN[surface] || surface)));
-  here(document.getElementById('to-settings'), surface === 'settings');
+  PLACES.forEach((p, i) => here(bar.children[i], p.id === owned));
+  here(document.getElementById('ask'), owned === 'ask');
+  here(document.getElementById('to-settings'), owned === 'settings');
+  here(document.querySelector('#head .wordmark'), owned === 'morning');
   drawWays();
   const title = placeName(state.route);
   document.title = title ? title + ' — Alexandria' : 'Alexandria';
