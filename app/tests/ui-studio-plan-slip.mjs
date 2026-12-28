@@ -413,4 +413,92 @@ await studioSuite(({ t, check, open, here, within }) => [
       await c.close();
     }
   }),
+
+  () => check('Alt+O, Alt+J, Alt+V before lazy load blur editor at once, keep manuscript untouched, and still open; off-screen Alt+I keeps immediate typing', async () => {
+    const longBody = Array.from({ length: 42 }, (_, i) =>
+      `Paragraph ${i + 1}: Ines watched the winter gauge beside the outer lock while Hale logged the sounding.`
+    ).join('\n\n');
+    const a = await t.archive({
+      title: 'The Salt Assize',
+      chapters: [
+        { n: 1, title: 'Low Water', text: longBody },
+        { n: 2, title: 'The Sluice', text: 'Hale checked the brass latch.' },
+      ],
+    });
+    const ctx = await t.context({ viewport: { width: 1280, height: 800 } });
+    const p = t.watch(await ctx.newPage());
+    // Hold back idle preload and delay lazy panel modules so the press arrives before they load.
+    await p.addInitScript(() => {
+      window.requestIdleCallback = () => 0;
+    });
+    for (const mod of ['people.js', 'days.js', 'versions.js']) {
+      await p.route(`**/ui/studio/${mod}`, async (route) => {
+        await new Promise((r) => setTimeout(r, 180));
+        await route.continue();
+      });
+    }
+    await p.goto(`${a.base}/ui/index.html?theme=mordant&light=day&nohint#studio/${t.MS}/01`, { timeout: 45000 });
+    await here(p);
+
+    const focusAtEnd = async () => {
+      await p.evaluate(() => {
+        const v = AX.state.page.view;
+        const idx = v.state.doc.toString().indexOf('Paragraph 42:');
+        v.dispatch({ selection: { anchor: idx + 15 }, scrollIntoView: true });
+        v.focus();
+      });
+      await p.waitForFunction(() => AX.state.page.view.hasFocus);
+    };
+    const getDoc = () => p.evaluate(() => AX.state.page.view.state.doc.toString());
+    const originalDoc = await getDoc();
+
+    // 1. Lazy Alt+O (People), Alt+J (Days), Alt+V (Versions) with immediate typing
+    for (const [chord, sel, typed, label] of [
+      ['Alt+o', '.people-page:not([hidden])', 'Hale', 'People'],
+      ['Alt+j', '.desk-days:not([hidden])', 'Winter', 'Days'],
+      ['Alt+v', '.desk-panel[aria-label="Versions"]:not([hidden])', 'Draft', 'Versions'],
+    ]) {
+      await focusAtEnd();
+      await p.keyboard.press(chord);
+      const blurredAtOnce = await p.evaluate(() => !AX.state.page.view.hasFocus);
+      equal(blurredAtOnce, true, `${label}: editor loses focus synchronously on ${chord}`);
+      await p.keyboard.type(typed);
+      await p.waitForSelector(sel, { timeout: 10000 });
+      equal(await getDoc(), originalDoc, `${label}: typing "${typed}" during lazy load never touches manuscript`);
+      await p.keyboard.press('Escape');
+      await p.waitForSelector(sel, { state: 'hidden', timeout: 10000 });
+    }
+
+    // 2. Escape while a lazy module is still loading cancels opening and returns focus to the manuscript
+    const pEsc = t.watch(await ctx.newPage());
+    let releasePeople;
+    const holdPeople = new Promise((r) => { releasePeople = r; });
+    await pEsc.route('**/ui/studio/people.js', async (route) => {
+      await holdPeople;
+      await route.continue();
+    });
+    await pEsc.goto(`${a.base}/ui/index.html?theme=mordant&light=day&nohint#studio/${t.MS}/01`, { timeout: 45000 });
+    await here(pEsc);
+    await pEsc.evaluate(() => AX.state.page.view.focus());
+    await pEsc.keyboard.press('Alt+o');
+    equal(await pEsc.evaluate(() => !AX.state.page.view.hasFocus), true, 'Escape cancel: editor blurred while People loads');
+    await pEsc.keyboard.press('Escape');
+    equal(await pEsc.evaluate(() => AX.state.page.view.hasFocus), true, 'Escape while loading returns focus to editor');
+    releasePeople();
+    await pEsc.waitForTimeout(200);
+    equal(await pEsc.evaluate(() => !document.querySelector('.people-page:not([hidden])')), true, 'Escape cancelled lazy People open');
+    await pEsc.close();
+
+    // 3. Off-screen Alt+I from paragraph 42 with zero-delay immediate typing lands every char in Plan, none in manuscript
+    await focusAtEnd();
+    await p.keyboard.press('Alt+i');
+    await p.keyboard.type('Check the outer lock at ebb tide.');
+    await p.waitForFunction(() => document.activeElement?.matches('.ch-plan-slot.is-open .ch-plan-text'));
+    equal(await p.inputValue('.ch-plan-slot.is-open .ch-plan-text'), 'Check the outer lock at ebb tide.', 'off-screen Alt+I receives every immediate character');
+    equal(await getDoc(), originalDoc, 'off-screen Alt+I leaves manuscript untouched');
+    await p.keyboard.press('Escape');
+
+    await p.close();
+    await ctx.close();
+  }),
 ]);
