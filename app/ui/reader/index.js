@@ -817,16 +817,17 @@ export function mount(host, route, ctx) {
     return null;
   };
   const away = (yes) => {
+    const hide = Boolean(yes && !ctx.quote && flow.type.turned && !panel.open && !look?.open && !line.open && !gotoOpen && !foot.classList.contains('saying'));
+    const inStrip = hide && !ignoreBarRest && px >= 0 && Boolean(barStripAt(py));
     root.classList.toggle('away', yes);
     if (!ctx.quote && flow.type.turned) {
-      const hide = Boolean(yes && !panel.open && !look?.open && !line.open && !gotoOpen && !foot.classList.contains('saying'));
       document.body.classList.toggle('book-away', hide);
       ctx.quiet?.(hide);
       if (hide) {
         barsHeld = false;
         cancelAnimationFrame(edgeWakeRaf); edgeWakeRaf = 0;
         peekRail(false);
-        if (px >= 0 && barStripAt(py)) { ignoreBarRest = true; restOrigin = { x: px, y: py }; }
+        if (inStrip) { ignoreBarRest = true; restOrigin = { x: px, y: py }; }
       }
     }
   };
@@ -839,7 +840,7 @@ export function mount(host, route, ctx) {
     settleUntil = performance.now() + 350;
     clearTimeout(resting);
     resting = setTimeout(() => {
-      if (!dead && flow.type.turned && !panel.open && !look?.open && !ctx.explainOpen?.() && !line.open && !gotoOpen && !foot.classList.contains('saying')) away(true);
+      if (!dead && flow.type.turned && !flow.leafBusy && !panel.open && !look?.open && !ctx.explainOpen?.() && !line.open && !gotoOpen && !foot.classList.contains('saying')) away(true);
     }, ms);
   }
   function wake({ stay = false } = {}) {
@@ -850,7 +851,7 @@ export function mount(host, route, ctx) {
     if (stay) return;
     barsHeld = false;
     resting = setTimeout(() => {
-      if (!dead && !panel.open && !look?.open && !ctx.explainOpen?.() && !line.open && !gotoOpen && !foot.classList.contains('saying') && !foot.matches(':hover') && !foot.querySelector(':focus-visible') && !document.getElementById('head')?.matches(':hover') && !document.getElementById('head')?.querySelector(':focus-visible')) away(true);
+      if (!dead && !flow.leafBusy && !panel.open && !look?.open && !ctx.explainOpen?.() && !line.open && !gotoOpen && !foot.classList.contains('saying') && !foot.matches(':hover') && !foot.querySelector(':focus-visible') && !document.getElementById('head')?.matches(':hover') && !document.getElementById('head')?.querySelector(':focus-visible')) away(true);
     }, flow.type.turned ? REST_BOOK : REST);
   }
   const onMove = (e) => {
