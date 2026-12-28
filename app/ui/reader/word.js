@@ -2,10 +2,12 @@
 // shows where you have met it so far, and nothing of what comes later. It stands where the contents do, over the left
 // margin, and covers none of the text. Everything in it comes from a dictionary or from your archive, so it is all set as text.
 import { h } from './set.js';
+import { altKey, keyed } from '../js/commands.js';
 import { announce } from '../js/pieces.js';
 
 const line = (cls, ...kids) => h('p', { class: cls }, ...kids);
 const blank = (s) => !s || !String(s).trim();
+export const cleanWord = (w) => String(w || '').replace(/\s+/g, ' ').trim().replace(/^[^\p{L}\p{N}'’]+|[^\p{L}\p{M}\p{N}'’.]+$/gu, '').replace(/\.$/, '');
 
 // Open English WordNet: by part of speech, each meaning with its examples and the other words for it.
 const senses = (entry) => entry.groups.flatMap((g) => [line('lw-pos', g.pos), h('ol', null, g.senses.map((s) => h('li', null, s.definition,
@@ -45,13 +47,14 @@ export function fold(article, turned = null) {
   article.querySelector('.lw-foot').prepend(more);
 }
 
-// o: { host, api(method, url), width(), go(hit), light(word), met(word, chosen) where you have met it when it is a name (book.js), chosen being whether it is the one you chose on the page, found() when a meaning is shown of the word you came with, yours() whether you have words of your own, onClose(from) }
+// o: { host, api(method, url), width(), go(hit), light(word), met(word, chosen) where you have met it when it is a name (book.js), chosen being whether it is the one you chose on the page, found() when a meaning is shown of the word you came with, yours() whether you have words of your own, onClose(from, { outside }?) }
 export function makeWord(o) {
-  let open = false, asked = 0, passage = {}, from = null, came = '', chosen = '', name = null;
+  let open = false, asked = 0, passage = {}, from = null, came = '', chosen = '', current = '', name = null, swallowClick = 0;
   const field = h('input', { type: 'text', class: 'pp-find lw-word', 'aria-label': 'Word to look up', placeholder: 'A word', maxlength: '80', autocomplete: 'off', spellcheck: 'false' });
   const language = h('span', { class: 'pp-count', role: 'status' });
+  const shut = h('button', { type: 'button', class: 'pp-close', 'aria-label': 'Close', ...keyed('Esc', 'Close'), onclick: () => close() }, '×');
   const list = h('div', { class: 'pp-list lw-list', tabindex: '-1', role: 'group', 'aria-label': 'Meanings' });
-  const el = h('aside', { class: 'page-panel even word-panel', 'aria-label': 'Look up', hidden: true }, h('div', { class: 'pp-top' }, field, language), list); o.host.append(el);
+  const el = h('aside', { class: 'page-panel even word-panel', 'aria-label': 'Look up', hidden: true, inert: true }, h('div', { class: 'pp-top lw-top' }, field, language, shut), list); o.host.append(el);
 
   // The words as they stand at the place are lit when you get there: "whale" may have been met as "whales".
   const place = (hit) => h('button', { type: 'button', class: 'pp-row words', onclick: () => { const met = hit.snippet?.find(([, match]) => match)?.[0] || field.value; close(true); o.go(hit, met.trim()); } },
@@ -116,7 +119,7 @@ export function makeWord(o) {
 
   async function ask(all = false) {
     const word = field.value.trim(), turn = ++asked;
-    if (!all) { language.textContent = ''; list.replaceChildren(); o.light(word); name = null; if (word !== chosen) chosen = ''; }
+    if (!all) { current = cleanWord(word).toLowerCase(); language.textContent = ''; list.replaceChildren(); o.light(word); name = null; if (word !== chosen) chosen = ''; }
     if (!word) return;
     const slow = setTimeout(() => { if (turn === asked) language.replaceChildren(h('span', { 'aria-hidden': 'true' }, '…')); }, 300);
     try {
@@ -132,24 +135,71 @@ export function makeWord(o) {
   }
 
   el.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') { e.preventDefault(); close(); }
+    const alt = altKey(e);
+    if (e.key === 'Escape' || alt === 'w') { e.preventDefault(); close(); }
+    else if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'w' && e.target !== field) { e.preventDefault(); close(); }
     else if (e.key === 'Enter' && e.target === field) { e.preventDefault(); ask(); }
     else return;
     e.stopPropagation();
   });
 
-  /** word: as selected, or '' to type one. where: { workId, textId, blockId } of the passage, whose language it is read in. */
-  function show(word, where, back) {
+  // A press beside the panel closes it without starting a margin note or stealing focus from what was clicked.
+  const onOutside = (e) => {
+    if (!open || el.contains(e.target)) return;
+    if (e.target.closest?.('.selbar')) return;
+    if (e.target.closest?.('.read-foot button')) return;
+    if (e.target.classList?.contains('margin')) swallowClick = performance.now();
+    close(true, true);
+  };
+  const onClickAfter = (e) => {
+    if (!swallowClick) return;
+    const recent = performance.now() - swallowClick < 500;
+    swallowClick = 0;
+    if (recent && e.target.classList?.contains('margin')) { e.preventDefault(); e.stopPropagation(); }
+  };
+  document.addEventListener('pointerdown', onOutside, true);
+  document.addEventListener('click', onClickAfter, true);
+
+  function setOrigin(origin, width) {
+    const hostRect = o.host.getBoundingClientRect();
+    if (origin && (origin.width || origin.height) && hostRect.height > 0) {
+      const midY = (origin.top + origin.bottom) / 2;
+      const relY = Math.max(0.08, Math.min(0.92, (midY - hostRect.top) / hostRect.height));
+      const rightOfPanel = origin.left >= hostRect.left + width * 0.5;
+      el.style.setProperty('--lw-ox', rightOfPanel ? '100%' : '0%');
+      el.style.setProperty('--lw-oy', (relY * 100).toFixed(1) + '%');
+      el.style.setProperty('--lw-from-x', rightOfPanel ? '14px' : '-14px');
+      el.style.setProperty('--lw-from-y', '0px');
+    } else {
+      el.style.setProperty('--lw-ox', '0%');
+      el.style.setProperty('--lw-oy', '50%');
+      el.style.setProperty('--lw-from-x', '-12px');
+      el.style.setProperty('--lw-from-y', '0px');
+    }
+  }
+
+  /** word: as selected, or '' to type one. where: { workId, textId, blockId } of the passage, whose language it is read in. origin: viewport rect of the word, if any. */
+  function show(word, where, back, origin = null) {
     from = back || document.activeElement;
     passage = Object.fromEntries(Object.entries(where).filter(([, v]) => v));
-    open = true; el.style.width = o.width() + 'px'; el.hidden = false;
-    field.value = word.replace(/\s+/g, ' ').trim().replace(/^[^\p{L}\p{N}'’]+|[^\p{L}\p{M}\p{N}'’.]+$/gu, '').replace(/\.$/, '');
+    const width = o.width();
+    el.style.width = width + 'px';
+    setOrigin(origin, width);
+    open = true; el.inert = false; el.hidden = false;
+    field.value = cleanWord(word);
     came = chosen = field.value;
+    current = came.toLowerCase();
     // With a word, the keyboard is at what is said of it (arrows scroll, Escape closes); without one, at the line to type in.
     (field.value ? list : field).focus({ preventScroll: true });
     ask();
   }
-  function close(leaving = false) { if (!open) return; open = false; asked++; el.hidden = true; if (el.contains(document.activeElement)) document.activeElement.blur(); o.light(''); o.onClose(leaving ? null : from); }
+  function close(leaving = false, outside = false) {
+    if (!open) return;
+    open = false; asked++; current = ''; el.hidden = true; el.inert = true;
+    if (el.contains(document.activeElement)) document.activeElement.blur();
+    o.light('');
+    o.onClose(leaving ? null : from, { outside });
+  }
 
-  return { el, show, close, get open() { return open; }, resize() { if (open) el.style.width = o.width() + 'px'; }, destroy() { el.remove(); } };
+  return { el, show, close, get open() { return open; }, get word() { return current; }, resize() { if (open) el.style.width = o.width() + 'px'; }, destroy() { document.removeEventListener('pointerdown', onOutside, true); document.removeEventListener('click', onClickAfter, true); el.remove(); } };
 }
