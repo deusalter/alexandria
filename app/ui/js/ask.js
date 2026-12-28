@@ -269,7 +269,7 @@ function stand(o) {
   if (o.at && o.at.dock) o.at.dock.remove(); // it is made new each time
   if (o.leaf) { o.leaf.destroy(); o.leaf = null; }
   if (block?.matches('.shut')) P.unshut?.(block.dataset.block); // an agent had folded it: what you ask about is there to read
-  if (P && isNarrowMargin(P)) {
+  if (P && o.about.place === 'reader' && isNarrowMargin(P)) {
     const item = (o.at && o.at.P === P && o.at.item) || P.items.left.find(i => o.id && i.summons === o.id) || {};
     if (item.el && item.el !== o.view.el) item.el.remove();
     o.at = { P, item, dock: null, leaf: true };
