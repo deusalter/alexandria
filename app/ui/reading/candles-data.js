@@ -131,9 +131,9 @@ export function buildCandleTable(data, { month = null, active = null } = {}) {
     heading = new Date(firstDate + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
   } else if (mode === 'week') {
     const spanEnd = lastDate > today ? lastDate : today;
-    const count = Math.max(7, Math.min(10, daysBetween(firstDate, spanEnd) + 1));
-    const start = shift(spanEnd, -(count - 1));
-    for (let i = 0; i < count; i++) slotDates.push(shift(start, i));
+    // Never pad backwards with empty days before the reader began: frame from firstDate to spanEnd.
+    const count = Math.max(2, Math.min(10, daysBetween(firstDate, spanEnd) + 1));
+    for (let i = 0; i < count; i++) slotDates.push(shift(firstDate, i));
     const a = new Date(slotDates[0] + 'T12:00:00'), b = new Date(slotDates.at(-1) + 'T12:00:00');
     heading = a.getMonth() === b.getMonth()
       ? `${a.getDate()}–${b.getDate()} ${MONTHS_LONG[b.getMonth()]} ${b.getFullYear()}`
@@ -146,7 +146,11 @@ export function buildCandleTable(data, { month = null, active = null } = {}) {
   }
 
   const litOnTable = slotDates.map(d => allDays.get(d)).filter(Boolean);
-  const maxSeconds = Math.max(mode === 'month' ? 3600 : 2400, ...litOnTable.map(d => d.seconds));
+  const peakSeconds = Math.max(0, ...litOnTable.map(d => d.seconds));
+  // For a fresh beginning with short 6-9 min sittings, calibrate cleanly so tapers look like a genuine beginning, not stunted dots.
+  const maxSeconds = mode === 'month'
+    ? Math.max(3600, peakSeconds)
+    : Math.max(peakSeconds, Math.min(2400, Math.max(900, peakSeconds * 1.45)));
   const yesterday = shift(today, -1);
 
   const slots = slotDates.map((date, idx) => {

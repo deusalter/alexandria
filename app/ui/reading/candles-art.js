@@ -195,13 +195,19 @@ export function computeLayout(table, W, H, u = 1, remaining = null) {
     const wickH = Math.max(11, Math.round(14 * u));
     candles.push({ slot, x, y: tableY, w, h, topY: tableY - h, wickY: tableY - h - wickH });
   } else {
-    const step = candleSpan / Math.max(1, count);
     const isWeek = table.mode === 'week';
-    const minW = isWeek ? Math.max(22, Math.min(34 * u, step * 0.27)) : Math.max(9, Math.min(14 * u, step * 0.28));
-    const maxW = isWeek ? Math.max(40, Math.min(60 * u, step * 0.56)) : Math.max(19, Math.min(34 * u, step * 0.7));
+    // Keep a small beginning (2-4 days) warmly grouped together instead of stranded far apart across the table
+    const step = isWeek && count <= 5
+      ? Math.min(165 * u, candleSpan / Math.max(1, count))
+      : candleSpan / Math.max(1, count);
+    const groupStart = isWeek && count <= 5
+      ? candleLeft + (candleSpan - step * count) * 0.48
+      : candleLeft;
+    const minW = isWeek ? Math.max(24, Math.min(36 * u, step * 0.28)) : Math.max(9, Math.min(14 * u, step * 0.28));
+    const maxW = isWeek ? Math.max(40, Math.min(58 * u, step * 0.52)) : Math.max(19, Math.min(34 * u, step * 0.7));
     for (let i = 0; i < count; i++) {
       const slot = table.slots[i];
-      const x = Math.round(candleLeft + (i + 0.5) * step);
+      const x = Math.round(groupStart + (i + 0.5) * step);
       if (!slot.day) {
         empties.push({ slot, x, y: tableY, step });
         continue;
@@ -418,9 +424,9 @@ function drawProof(ctx, layout, table, pal, bookColorFn, { hoverDate, selectedDa
     ctx.fillRect(0, 0, W, H);
   }
 
-  // 1. Table press-bed ledge — catches warm vermilion candlelight pool right under today's flame!
+  // 1. Table press-bed ledge — ends cleanly above the day numbers and book title so every word sits on pure ground!
   const tx0 = Math.floor(tableLeft / dot), tx1 = Math.ceil(tableRight / dot);
-  const ty0 = Math.floor(tableY / dot), th = Math.max(5, Math.ceil((tableThickness + 10 * u) / dot));
+  const ty0 = Math.floor(tableY / dot), th = Math.max(4, Math.floor(tableThickness / dot));
   for (let gy = ty0; gy < Math.min(GH, ty0 + th); gy++) {
     const f = (gy - ty0) / th;
     for (let gx = tx0; gx <= tx1; gx++) {
@@ -432,7 +438,7 @@ function drawProof(ctx, layout, table, pal, bookColorFn, { hoverDate, selectedDa
       } else if (gy === ty0 + 1) {
         setPx(gx, gy, (0.58 - tableWarm * 0.28) * edgeFade, tableWarm * 0.56 * edgeFade, 0.18 * edgeFade, pal.ink);
       } else {
-        setPx(gx, gy, Math.max(0, (0.44 - f * 0.41)) * edgeFade, tableWarm * Math.max(0, 0.38 - f * 0.38) * edgeFade);
+        setPx(gx, gy, Math.max(0, (0.44 - f * 0.42)) * edgeFade, tableWarm * Math.max(0, 0.38 - f * 0.38) * edgeFade);
       }
     }
   }
@@ -441,15 +447,42 @@ function drawProof(ctx, layout, table, pal, bookColorFn, { hoverDate, selectedDa
     for (let dx = -1; dx <= 1; dx++) setPx(gx + dx, ty0 - 1, e.slot.isFuture ? 0.15 : 0.34, 0, 0);
   }
 
-  // 2. Streak arcs in vermilion Bayer halftone
+  // Build candle body exclusion helper so streak threads NEVER slash across a candle's wax in Proof!
+  const inCandleWax = (gx, gy) => {
+    for (const c of candles) {
+      const cx0 = Math.floor((c.x - c.w / 2) / dot) - 1;
+      const cx1 = Math.ceil((c.x + c.w / 2) / dot) + 1;
+      const cyTop = Math.floor(c.topY / dot);
+      if (gx >= cx0 && gx <= cx1 && gy >= cyTop) return true;
+    }
+    return false;
+  };
+
+  // 2. Streak connection in Proof:
+  // - In week view (wide spacing): a gentle, shallow hanging thread links wick to wick cleanly in open air.
+  // - In month view (close spacing): light the wicks of consecutive days with a shared vermilion ember-glow,
+  //   and drape a delicate shallow dotted thread ONLY in the open air between wicks (never crossing through wax!).
   for (const run of table.runs) {
     const pts = run.members.map(m => candles.find(c => c.slot.date === m.date)).filter(Boolean);
     if (!pts.length) continue;
-    const links = [];
     const tipAt = c => wickTipOf(c, seedOf(c.slot.date + ':' + (c.slot.mainBook || '')));
+    // Light every wick belonging to this streak with a shared warm vermilion ember
+    for (const c of pts) {
+      if (c.slot.burning) continue;
+      const tp = tipAt(c);
+      const ex = Math.round(tp.x / dot), ey = Math.round(tp.y / dot);
+      const rad = run.active ? 3 : 2;
+      for (let dy = -rad; dy <= rad; dy++) for (let dx = -rad; dx <= rad; dx++) {
+        const d = Math.hypot(dx, dy);
+        if (d <= rad + 0.4 && !inCandleWax(ex + dx, ey + dy)) {
+          setPx(ex + dx, ey + dy, 0, (run.active ? 0.96 : 0.68) * (1 - d / (rad + 1)));
+        }
+      }
+    }
+    const links = [];
     if (run.entersLeft) {
       const t0 = tipAt(pts[0]);
-      links.push([tableLeft / dot, (t0.y - 8 * u) / dot, t0.x / dot, t0.y / dot]);
+      links.push([tableLeft / dot, (t0.y + 4 * u) / dot, t0.x / dot, t0.y / dot]);
     }
     for (let i = 0; i + 1 < pts.length; i++) {
       const ta = tipAt(pts[i]), tb = tipAt(pts[i + 1]);
@@ -457,21 +490,27 @@ function drawProof(ctx, layout, table, pal, bookColorFn, { hoverDate, selectedDa
     }
     if (run.exitsRight) {
       const tl = tipAt(pts.at(-1));
-      links.push([tl.x / dot, tl.y / dot, layout.candleRight / dot, (tl.y - 8 * u) / dot]);
+      links.push([tl.x / dot, tl.y / dot, layout.candleRight / dot, (tl.y + 4 * u) / dot]);
     }
+    const isMonth = table.mode === 'month';
     for (const [x0, y0, x1, y1] of links) {
-      const dist = Math.hypot(x1 - x0, y1 - y0);
-      const lift = Math.max(4, Math.min(11, dist * 0.14));
-      const bias = Math.abs(y0 - y1) > 10 ? (y0 < y1 ? 0.34 : 0.66) : 0.5;
-      const mx = x0 + (x1 - x0) * bias;
-      const my = Math.min(y0, y1) - lift;
-      const steps = Math.max(16, Math.ceil(dist * 2));
+      const dx = Math.abs(x1 - x0), dy = Math.abs(y1 - y0);
+      // In dense month view, skip steep vertical slashes (> 1.8x steeper than wide) so candles never look crossed out;
+      // their lit ember wicks already clearly carry the shared flame across the jump!
+      if (isMonth && dy > dx * 1.65) continue;
+      const dist = Math.hypot(dx, dy);
+      // Shallow hanging catenary (draping loosely downward between wicks instead of spiking up)
+      const sag = Math.max(2, Math.min(isMonth ? 5 : 10, dist * 0.14));
+      const mx = (x0 + x1) / 2;
+      const my = (y0 + y1) / 2 + sag;
+      const steps = Math.max(14, Math.ceil(dist * 1.6));
       for (let s = 0; s <= steps; s++) {
+        if (isMonth && s % 2 === 1) continue; // airy dotted ember thread in month view
         const t = s / steps, q = 1 - t;
         const gx = Math.round(q * q * x0 + 2 * q * t * mx + t * t * x1);
         const gy = Math.round(q * q * y0 + 2 * q * t * my + t * t * y1);
-        setPx(gx, gy, 0, run.active ? 0.96 : 0.68);
-        setPx(gx, gy + 1, 0, run.active ? 0.32 : 0.2);
+        if (inCandleWax(gx, gy)) continue;
+        setPx(gx, gy, 0, run.active ? 0.92 : 0.62);
       }
     }
   }

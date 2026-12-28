@@ -328,7 +328,7 @@ export function mount(main, _route, ctx) {
       if (!label) continue;
       ticksLayer.append(h('span', {
         class: 'cd-tick' + (s.date === litDate ? ' is-on' : '') + (!s.day ? ' is-empty' : ''),
-        style: { left: x + 'px', top: (layout.tableY + layout.tableThickness + 8) + 'px' },
+        style: { left: x + 'px', top: (layout.tableY + layout.tableThickness + 12) + 'px' },
       }, label));
     }
 
@@ -386,27 +386,37 @@ export function mount(main, _route, ctx) {
 
       if (todayCandle) {
         const { slot } = todayCandle;
-        const runCandles = activeRun?.active
-          ? activeRun.members.map(m => layout.candles.find(c => c.slot.date === m.date)).filter(Boolean)
-          : [];
-        const groupCandles = runCandles.length ? runCandles : [todayCandle];
-        const topY = Math.min(...groupCandles.map(c => c.wickY));
-        const anchorX = runCandles.length
-          ? (runCandles[0].x + runCandles.at(-1).x) / 2
-          : todayCandle.x;
-        const leftMost = Math.max(150 * scale, layout.tableLeft + 130 * scale);
-        const rightMost = Math.min(layout.W - 140 * scale, layout.candleRight - 80 * scale);
-        const lx = Math.max(leftMost, Math.min(rightMost, anchorX));
-        const clearance = (slot.burning && groupCandles.length === 1 ? 104 : 84) * scale;
-        const ly = Math.max(4, topY - clearance);
-
         const pauses = slot.notches.length === 1 ? ' · got up once' : slot.notches.length > 1 ? ` · got up ${slot.notches.length} times` : '';
         const whenLine = slot.isToday
           ? `${formatDuration(slot.seconds)} today${pauses}`
           : `${dateLong(slot.date)} · ${formatDuration(slot.seconds)}${pauses}`;
 
+        // Anchor directly to today's flame:
+        // - If there is clear vertical air over today's flame without crowding a much taller neighbour, center right over the flame.
+        // - If a taller neighbour looms immediately to the left and there is clean open air to the right of today's flame, stand beside the flame to its right.
+        const nearbyLeft = layout.candles.filter(c => c !== todayCandle && c.x < todayCandle.x && todayCandle.x - c.x < 180 * scale);
+        const nearbyPeak = nearbyLeft.length ? Math.min(...nearbyLeft.map(c => c.wickY)) : todayCandle.wickY;
+        const leftLooms = nearbyPeak < todayCandle.wickY - 54 * scale;
+        const rightLimit = layout.book ? layout.book.x - 18 * scale : layout.W - 18 * scale;
+        const rightStart = todayCandle.x + Math.max(28, todayCandle.w * 0.65 + 16) * scale;
+        const roomRight = rightLimit - rightStart;
+
+        let cls = 'cd-note cd-note-today cd-center';
+        let lx, ly;
+        if (leftLooms && roomRight >= 195 * scale) {
+          // Place cleanly to the right of today's burning flame — unmistakably tethered to today, clear of every thread
+          cls = 'cd-note cd-note-today';
+          lx = rightStart;
+          ly = Math.max(8, todayCandle.wickY - (streakText && activeRun?.active ? 54 : 38) * scale);
+        } else {
+          // Center directly over today's flame, high enough to clear the flame and any incoming thread
+          const clearTop = Math.min(todayCandle.wickY - (slot.burning ? 104 : 78) * scale, nearbyPeak - 64 * scale);
+          lx = Math.max(150 * scale, Math.min(layout.W - 150 * scale, todayCandle.x));
+          ly = Math.max(6, clearTop);
+        }
+
         calloutsLayer.append(h('div', {
-          class: 'cd-note cd-note-today cd-center',
+          class: cls,
           style: { left: Math.round(lx) + 'px', top: Math.round(ly) + 'px' },
         },
         streakText && activeRun?.active ? h('div', { class: 'cd-note-streak' }, streakText) : null,
@@ -461,7 +471,7 @@ export function mount(main, _route, ctx) {
 
       const boxW = Math.max(b.w + b.waxW + 84, 275);
       const boxLeft = Math.max(layout.candleRight + 6, Math.min(layout.W - boxW, Math.round(b.cx - boxW / 2)));
-      const boxTop = Math.round(layout.tableY + layout.tableThickness + 8);
+      const boxTop = Math.round(layout.tableY + layout.tableThickness + 12);
 
       calloutsLayer.append(h('div', {
         class: 'cd-book-info',
