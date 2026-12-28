@@ -41,6 +41,7 @@ try {
     const line = (name) => page.locator('.set-line').filter({ has: page.getByText(name, { exact: true }) }).first();
     await page.locator('.set-asks [role=radio]').nth(1).waitFor({ state: 'attached' }); ok(!await line('While you write').isVisible() && !await line('Discoveries').isVisible() && await line('Private').isVisible(), 'you are asked about one that is not here');
     here = ['codex']; await back(); await page.waitForFunction(() => document.querySelectorAll('.set-asks [data-asks] [role=radio]').length === 2); ok(!await line('Discoveries').isVisible(), 'with Codex you are asked about Claude Code');
+    await page.evaluate(() => { window.AX?.store?.set('agents.yours', null); window.AX?.store?.set('agents.seen', null); });
     here = ['claude']; await back(); await line('While you write').waitFor(); ok(await page.locator('.set-agent:not([hidden])').count() === 1, 'only the taken agent is shown until Add another');
     await page.getByRole('button', { name: 'Add another' }).click();
     ok(await page.locator('.set-agent:not([hidden]) a[href^="https:"]').count() === 2, 'Add another reveals missing agents with Get it');

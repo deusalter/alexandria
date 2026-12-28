@@ -23,7 +23,7 @@ export function fetchAgents({ force = false } = {}) {
       return a ? { signedIn: null, ...a, id, installed: a.installed === true } : { id, installed: false, signedIn: false, version: null };
     });
     cache = { at: Date.now(), list };
-    if (!hasChosenAgents() && defaultTaken(list).length > 0 && !/^#(?:pharos|settings)\b/.test(location.hash || '')) {
+    if (!hasChosenAgents() && defaultTaken(list).length > 0 && !/^#pharos\b/.test(location.hash || '')) {
       commitDefaultTaken(list);
     }
     return list;
