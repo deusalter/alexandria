@@ -122,6 +122,10 @@ try {
     await p.mouse.click(400, 300);
     equal(await p.locator(leaf).count(), 0, 'pressing beside it closes the leaf');
 
+    await lookUp(p, 't-moby-dick-1:2', 'insular');
+    await p.locator('.read-foot button', { hasText: 'Bookmark' }).click();
+    equal(await p.locator(leaf).count(), 0, 'pressing Bookmark closes the leaf');
+
     await p.emulateMedia({ reducedMotion: 'reduce' });
     await lookUp(p, 't-moby-dick-1:2', 'insular');
     const reduced = await p.evaluate(() => ({ dur: getComputedStyle(document.querySelector('.word-leaf')).transitionDuration, anims: document.querySelector('.word-leaf').getAnimations().length }));
