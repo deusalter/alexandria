@@ -4,8 +4,8 @@ import { generateReadingState } from './looks/reading-fore-edge.mjs';
 const t = await openReader(['w-moby-dick', 'w-walden-and-on-the-duty-of-civil-disobedience', 'w-frankenstein', 'w-phaedrus']), { check } = t.runner;
 const meta = generateReadingState(t.dir, 'week');
 
-await check('pressing a sitting band trims or removes it directly with one Step back, and Rules clears all', async () => {
-  const p = await t.page('#your-reading', { ready: '.fe-svg .fe-book' });
+await check('pressing a sitting band directly trims or removes it with one Step back', async () => {
+  const p = await t.page('#your-reading', { ready: '.fe-canvas' });
   const getRows = () => p.evaluate(async () => (await (await import('/ui/js/archive.js')).api('GET', '/api/reading/sessions')).rows);
   const before = await getRows();
   const awayBefore = before.find(r => r.id === meta.awaySittingId);
@@ -31,16 +31,6 @@ await check('pressing a sitting band trims or removes it directly with one Step 
   await p.locator('.fe-step-back').click();
   await p.waitForSelector('.fe-step-back', { state: 'detached' });
   equal((await getRows()).length, before.length, 'Step back restored removed sitting');
-
-  // Remove all via Rules -> Step back
-  await p.getByRole('button', { name: 'Rules', exact: true }).click();
-  await p.getByRole('button', { name: 'Remove all reading time', exact: true }).click();
-  await p.getByRole('button', { name: 'Move all', exact: true }).click();
-  await p.waitForSelector('.nothing');
-  equal((await getRows()).length, 0, 'all moved to trash');
-  await p.locator('.nothing').getByRole('button', { name: 'Step back', exact: true }).click();
-  await p.waitForSelector('.fe-svg .fe-book');
-  equal((await getRows()).length, before.length, 'all restored');
 });
 
 await t.finish();

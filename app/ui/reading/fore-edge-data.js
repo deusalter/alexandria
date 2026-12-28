@@ -1,6 +1,6 @@
-// Pure data & geometry model for the Fore-Edge view of Your reading.
-// Every length, height, slant, overlap, slip, gap and thread comes strictly from recorded data.
-import { dayOf, pace, shift, sum } from './days.js';
+// Pure data & layout model for The Fore-Edge.
+// Every thickness, band position, reread overlap, slip and monthly pile comes strictly from recorded data.
+import { dayOf, pace, sum } from './days.js';
 
 export const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -10,60 +10,6 @@ export function lightOfHour(iso) {
   if (h >= 11 && h < 17) return 'noon';
   if (h >= 17 && h < 22) return 'lamp';
   return 'night';
-}
-
-export function lightName(light) {
-  return { morning: 'morning', noon: 'noon', lamp: 'lamp', night: 'night' }[light] || '';
-}
-
-export function slantOfRow(row) {
-  if (row.kind === 'aside') return { wpm: null, angle: 0 };
-  if (row.kind === 'listen') {
-    const wpm = row.seconds > 0 && row.words > 0 ? Math.round(row.words * 60 / row.seconds) : null;
-    return { wpm: wpm && wpm <= 1000 ? wpm : null, angle: row.words > 0 ? 4 : 0 };
-  }
-  const hasPace = row.paceSeconds > 0 && row.paceWords > 0;
-  const rawWpm = hasPace
-    ? (row.paceWords * 60 / row.paceSeconds)
-    : (row.seconds > 0 && row.words > 0 ? (row.words * 60 / row.seconds) : null);
-  if (rawWpm == null || !Number.isFinite(rawWpm) || rawWpm > 1000) return { wpm: null, angle: 0 };
-  const t = Math.max(0, Math.min(1, (rawWpm - 80) / 340));
-  return { wpm: Math.round(rawWpm), angle: +(3.5 + t * 30.5).toFixed(2) };
-}
-
-function diffDays(a, b) {
-  return Math.round((Date.parse(b + 'T12:00:00Z') - Date.parse(a + 'T12:00:00Z')) / 86400000);
-}
-
-const weekday = date => new Date(date + 'T12:00:00').getDay();
-const monday = date => shift(date, -(weekday(date) + 6) % 7);
-
-/** Build all unbroken streak runs (length >= 2) using the same rules as readingDays(). */
-export function streakRuns(daysMap, today, rules) {
-  const keys = [...daysMap.keys()].sort();
-  if (!keys.length) return [];
-  const first = keys[0], last = keys.at(-1) > today ? keys.at(-1) : today;
-  const runs = [];
-  let current = [], week = null;
-  for (let d = first; d <= last; d = shift(d, 1)) {
-    const day = daysMap.get(d);
-    if (day && day.seconds >= rules.minutes * 60) {
-      current.push(d);
-    } else if (d !== today && current.length && !rules.rest.includes(weekday(d))) {
-      if (rules.forgive && week !== monday(d)) {
-        week = monday(d);
-      } else {
-        if (current.length >= 2) runs.push({ dates: current, active: false });
-        current = [];
-        week = null;
-      }
-    }
-  }
-  if (current.length >= 2) {
-    // Still active if the streak reached today or hadn't broken by yesterday.
-    runs.push({ dates: current, active: true });
-  }
-  return runs;
 }
 
 /** Sweep-line over [f0, f1] intervals to extract covered fraction and exact reread overlap segments. */
@@ -144,7 +90,7 @@ function placeAnnotationSlips(annotations, chapters, totalWords) {
       } else {
         local = 0.12 + 0.76 * (idx / (list.length - 1));
       }
-      const f = Math.max(0.015, Math.min(0.985, (c.start + local * c.words) / totalWords));
+      const f = Math.max(0.02, Math.min(0.98, (c.start + local * c.words) / totalWords));
       slips.push({
         id: a.id,
         textId: a.textId,
@@ -175,18 +121,13 @@ export function suggestTrimSeconds(row, bookPace, overallPace) {
 }
 
 /**
- * Build the complete Fore-Edge model for a given year.
- * @param {object} readingData Output of readingDays(sessions, rules, now)
- * @param {string} year Four-digit year string
- * @param {Map<string, object>} booksInfo Map of bookId -> work metadata + chapter texts + annotations
+ * Build the Fore-Edge model for a given year, including 12 monthly table piles.
  */
 export function buildForeEdge(readingData, year, booksInfo) {
   const { rules, today, rows: allRows } = readingData;
   const overallPace = pace(allRows);
   const yearDays = [...readingData.days.values()].filter(d => d.date.startsWith(year)).sort((a, b) => a.date.localeCompare(b.date));
-  const yearDateSet = new Set(yearDays.map(d => d.date));
 
-  // Collect all rows that touch the selected year (using dayOf(row.start) or belonging to yearDays).
   const byBookAll = new Map();
   for (const r of allRows) {
     if (!byBookAll.has(r.book)) byBookAll.set(r.book, []);
@@ -194,7 +135,7 @@ export function buildForeEdge(readingData, year, booksInfo) {
   }
 
   const byBookYear = new Map();
-  const seenInYear = new Map(); // bookId -> Set of row.id
+  const seenInYear = new Map();
   for (const d of yearDays) {
     for (const part of d.rows) {
       if (!byBookYear.has(part.book)) { byBookYear.set(part.book, []); seenInYear.set(part.book, new Set()); }
@@ -214,10 +155,10 @@ export function buildForeEdge(readingData, year, booksInfo) {
     const fallbackWords = Math.max(250, sum(allBookRows, 'words') || 2500);
     const effectiveWords = totalWords > 0 ? totalWords : Math.max(fallbackWords, (info?.pages || 0) * 250);
     const pages = info?.pages > 0 ? info.pages : Math.max(1, Math.round(effectiveWords / 250));
+    const heightMm = Number.isFinite(info?.heightMm) && info.heightMm >= 140 ? info.heightMm : 210;
     const bookPace = pace(allBookRows);
     const usedPace = bookPace || overallPace;
 
-    // Place all bands for this book (year bands are the primary drawn strata; allBookRows tell true total coverage).
     let runningFallback = 0;
     const placeRow = (row, dayDate) => {
       const c = chapters.get(row.chapter);
@@ -230,7 +171,6 @@ export function buildForeEdge(readingData, year, booksInfo) {
           f0 = f1 = Math.max(0, Math.min(1, (c.start + row.from) / totalWords));
         }
       } else if (!info) {
-        // Book no longer in archive: stack recorded sittings honestly in order without guessing chapter structure.
         const w = Math.max(row.words || 100, 100);
         f0 = Math.min(0.98, runningFallback / effectiveWords);
         f1 = Math.min(1, (runningFallback + w) / effectiveWords);
@@ -239,7 +179,6 @@ export function buildForeEdge(readingData, year, booksInfo) {
         unplaced = true;
       }
       const light = lightOfHour(row.start);
-      const { wpm, angle } = slantOfRow(row);
       const date = dayDate || dayOf(row.start, rules.boundary);
       return {
         id: row.id,
@@ -253,8 +192,6 @@ export function buildForeEdge(readingData, year, booksInfo) {
         fCenter: (f0 + f1) / 2,
         unplaced,
         light,
-        wpm,
-        angle,
         seconds: row.seconds,
         words: row.words,
         pages: row.pages || (row.words / 250),
@@ -293,6 +230,7 @@ export function buildForeEdge(readingData, year, booksInfo) {
       author: info?.author || '',
       spineColor: info?.spineColor || '#6e5e4c',
       pages,
+      heightMm,
       totalWords: effectiveWords,
       seconds: sum(yearBands, 'seconds'),
       allSeconds: sum(allBookRows, 'seconds'),
@@ -311,90 +249,39 @@ export function buildForeEdge(readingData, year, booksInfo) {
       slips,
       firstDate: dates[0],
       lastDate: dates.at(-1),
+      monthIndex: +dates.at(-1).slice(5, 7) - 1,
       dayCount: dates.length,
     });
   }
 
-  // Chronological left-to-right across the reading table: most recent book on the right.
+  // Chronological order by most recent sitting in this year.
   books.sort((a, b) => a.lastDate.localeCompare(b.lastDate) || a.firstDate.localeCompare(b.firstDate) || a.id.localeCompare(b.id));
 
-  // Detect honest silences (>= 21 calendar days without reading) and place them between books.
-  const gaps = [];
-  for (let i = 0; i < yearDays.length - 1; i++) {
-    const a = yearDays[i].date, b = yearDays[i + 1].date;
-    const gapDays = diffDays(a, b);
-    if (gapDays >= 21) {
-      // Split right after the last book whose reading in this year ended on or before `a`.
-      let splitIdx = -1;
-      for (let k = 0; k < books.length; k++) {
-        if (books[k].lastDate <= a) splitIdx = k;
-      }
-      if (splitIdx >= 0 && splitIdx < books.length - 1) {
-        const monthsGap = Math.round(gapDays / 30.4);
-        const label = gapDays >= 50
-          ? (monthsGap === 1 ? '1 month' : monthsGap + ' months')
-          : Math.round(gapDays / 7) + ' weeks';
-        const mA = MONTHS_SHORT[+a.slice(5, 7) - 1], mB = MONTHS_SHORT[+b.slice(5, 7) - 1];
-        const spanLabel = mA === mB ? mA : `${mA} – ${mB}`;
-        gaps.push({ afterBookIndex: splitIdx, beforeDate: a, afterDate: b, gapDays, label, spanLabel });
-      }
-    }
-  }
-
-  // Build binding threads for unbroken streak runs within the displayed year.
-  const allRuns = streakRuns(readingData.days, today, rules);
-  const threads = [];
-  const bookIndex = new Map(books.map((b, i) => [b.id, i]));
-  for (const run of allRuns) {
-    const inYear = run.dates.filter(d => yearDateSet.has(d));
-    if (inYear.length < 2) continue;
-    const anchors = [];
-    for (const d of inYear) {
-      const dayObj = readingData.days.get(d);
-      if (!dayObj) continue;
-      // Pick the last sitting of this day on the day's primary book (or last row).
-      const mainBook = dayObj.main || dayObj.rows.at(-1)?.book;
-      const bi = bookIndex.get(mainBook);
-      if (bi == null) continue;
-      const b = books[bi];
-      const band = b.sittings.findLast(s => s.date === d) || b.sittings.at(-1);
-      if (!band) continue;
-      anchors.push({ date: d, bookIndex: bi, bookId: b.id, sittingId: band.id, f: band.fCenter });
-    }
-    if (anchors.length >= 2) {
-      threads.push({
-        active: run.active,
-        length: run.dates.length,
-        start: run.dates[0],
-        end: run.dates.at(-1),
-        anchors,
-      });
-    }
-  }
-
-  // Month markers along the table edge (when books span >= 2 distinct months).
-  const distinctMonths = new Set(books.map(b => b.lastDate.slice(0, 7)));
-  const monthMarks = [];
-  if (distinctMonths.size >= 2) {
-    let lastMonth = null;
-    books.forEach((b, i) => {
-      const ym = b.lastDate.slice(0, 7);
-      if (ym !== lastMonth) {
-        lastMonth = ym;
-        monthMarks.push({ bookIndex: i, month: MONTHS_SHORT[+ym.slice(5, 7) - 1], ym });
-      }
+  // Build 12 monthly piles (Jan..Dec), stacking each month's books with thicker books lower so piles stand naturally.
+  const firstMonth = books.length ? Math.min(...books.map(b => b.monthIndex)) : 0;
+  const lastMonth = books.length ? Math.max(...books.map(b => b.monthIndex)) : 11;
+  const monthStart = firstMonth <= 1 ? 0 : firstMonth;
+  const monthEnd = lastMonth >= 10 ? 11 : lastMonth;
+  const piles = [];
+  for (let m = monthStart; m <= monthEnd; m++) {
+    const inMonth = books
+      .filter(b => b.monthIndex === m)
+      // Thicker books naturally rest at the bottom of a tabletop stack; slim volumes rest on top.
+      .sort((a, b) => b.pages - a.pages || a.lastDate.localeCompare(b.lastDate));
+    piles.push({
+      monthIndex: m,
+      label: MONTHS_SHORT[m],
+      books: inMonth,
+      totalPages: sum(inMonth, 'pages'),
     });
   }
 
-  // Determine layout mode based on reading scale:
-  // 'evening': 1 book and <= 2 reading days
-  // 'week': <= 6 books and <= 14 reading days
-  // 'table': panoramic landscape (many books or long span / gap)
+  const distinctMonths = new Set(books.map(b => b.monthIndex));
   const mode = books.length === 1 && yearDays.length <= 2
     ? 'evening'
-    : (books.length <= 6 && yearDays.length <= 14 && gaps.length === 0)
+    : (books.length <= 6 && yearDays.length <= 14 && distinctMonths.size <= 1)
       ? 'week'
-      : 'table';
+      : 'year';
 
   const todayDay = readingData.days.get(today);
   const todaySeconds = todayDay?.seconds || 0;
@@ -407,9 +294,7 @@ export function buildForeEdge(readingData, year, booksInfo) {
     year,
     mode,
     books,
-    gaps,
-    threads,
-    monthMarks,
+    piles,
     yearDays,
     overallPace,
     today,

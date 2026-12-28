@@ -1,25 +1,26 @@
 /* Your reading — The Fore-Edge.
-   Zero cards, zero tiles, zero chart axes, zero explanatory copy.
-   Adapts natively to every theme's ground, inks, typography and motion tokens. */
+   Flat closed books on the reading table: wide and low, true thickness, straight hour-lit bands,
+   theme-native craft (Proof halftone plates, Mordant etching, Legenda coloured pencil).
+   Uses the full page cleanly from --edge with zero dashboard machinery. */
 
 .yr-page {
   height: 100%;
   overflow: auto;
-  padding: 0 var(--edge, 4.5vw) var(--s-5, 28px);
+  padding: 0 var(--edge, 52px) var(--s-5, 28px);
   color: var(--ground-ink);
   font-family: var(--f-text);
   display: flex;
   flex-direction: column;
 }
 
-/* ---------- Header: place title + live ledger + quiet controls ---------- */
+/* ---------- Header: title + live reading ledger ---------- */
 .fe-head {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
   flex-wrap: wrap;
-  gap: var(--s-3, 12px) var(--s-5, 28px);
-  padding: var(--s-5, 28px) 0 var(--s-4, 18px);
+  gap: var(--s-2, 8px) var(--s-5, 28px);
+  padding: var(--s-4, 20px) 0 var(--s-3, 12px);
   flex-shrink: 0;
 }
 
@@ -27,7 +28,7 @@
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
-  gap: var(--s-2, 8px) var(--s-5, 32px);
+  gap: var(--s-2, 8px) var(--s-5, 28px);
 }
 
 .fe-head h1 {
@@ -36,8 +37,8 @@
   font-family: var(--f-display);
   font-style: italic;
   font-weight: 400;
-  font-size: clamp(34px, 3.6vw, 60px);
-  line-height: 1.08;
+  font-size: clamp(34px, 3.4vw, 56px);
+  line-height: 1.06;
   letter-spacing: -.024em;
 }
 
@@ -45,7 +46,7 @@
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
-  gap: .35em .65em;
+  gap: .3em .65em;
   font-family: var(--f-you);
   font-size: var(--t-3, 17px);
   color: var(--ground-soft);
@@ -67,7 +68,7 @@
 .fe-controls {
   display: flex;
   align-items: baseline;
-  gap: var(--s-4, 20px);
+  gap: var(--s-4, 18px);
   font-family: var(--f-you);
   font-size: var(--t-2, 15px);
 }
@@ -80,7 +81,7 @@
   text-decoration: none;
 }
 
-.fe-controls .word:is(:hover, [aria-pressed=true]) {
+.fe-controls .word:hover {
   color: var(--accent-ink, var(--accent));
   text-decoration: underline;
   text-underline-offset: .25em;
@@ -97,72 +98,7 @@
   font-size: var(--t-4, 21px);
 }
 
-/* ---------- Quiet collapsible Rules drawer (hidden at rest) ---------- */
-.fe-rules {
-  border-top: 1px solid var(--rule);
-  border-bottom: 1px solid var(--rule);
-  padding: var(--s-4, 18px) 0;
-  margin-bottom: var(--s-4, 18px);
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-3, 12px);
-  flex-shrink: 0;
-}
-
-.fe-rule-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: var(--s-2, 8px) var(--s-4, 20px);
-}
-
-.fe-rule-k {
-  font-family: var(--f-you);
-  font-size: var(--t-2, 15px);
-  color: var(--ground-soft);
-}
-
-.fe-rule-opts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s-3, 14px);
-}
-
-.fe-rule-opts .word {
-  min-height: 30px;
-  margin: 0;
-  padding: 0 4px;
-  font-family: var(--f-you);
-  font-size: var(--t-2, 15px);
-  color: var(--ground-ink);
-}
-
-.fe-rule-opts .word[aria-pressed=true] {
-  color: var(--accent-ink, var(--accent));
-  text-decoration: underline;
-  text-underline-offset: .24em;
-}
-
-.fe-brief-items {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: var(--t-2, 15px);
-}
-
-.fe-brief-item {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: var(--s-4, 20px);
-}
-
-.fe-danger-word {
-  color: var(--accent-ink, var(--accent));
-}
-
-/* ---------- Stage layouts ---------- */
+/* ---------- Full-page Stage Layouts (aligned cleanly to --edge) ---------- */
 .fe-stage {
   flex: 1;
   min-height: 0;
@@ -170,42 +106,36 @@
   flex-direction: column;
 }
 
-/* Mode A: One evening — sculptural 2-column close-up */
+/* Evening: wide monumental flat book on left, grouped colophon on right */
 .fe-mode-evening {
   display: grid;
-  grid-template-columns: minmax(340px, 46%) minmax(0, 1fr);
+  grid-template-columns: minmax(460px, 50%) minmax(0, 1fr);
   align-items: center;
-  gap: clamp(32px, 5vw, 80px);
-  width: 100%;
-  max-width: 1200px;
-  margin: auto;
-  padding: var(--s-3, 12px) 0 var(--s-5, 28px);
+  gap: clamp(32px, 4vw, 68px);
+  padding: var(--s-2, 8px) 0 8vh;
 }
 
-/* Mode B: A week — shared reading table on left, active book colophon on right */
+/* Week: stacked flat books on left (with titles beside spines), colophon on right */
 .fe-mode-week {
   display: grid;
-  grid-template-columns: minmax(420px, 61%) minmax(280px, 1fr);
+  grid-template-columns: minmax(560px, 50%) minmax(320px, 1fr);
   align-items: center;
-  gap: clamp(28px, 4.2vw, 68px);
-  width: 100%;
-  max-width: 1480px;
-  margin: auto;
-  padding: var(--s-2, 8px) 0 var(--s-5, 28px);
+  gap: clamp(28px, 3.5vw, 56px);
+  padding: var(--s-1, 4px) 0 4vh;
 }
 
-/* Mode C: Year (60 books) & 3-month gap — panoramic landscape above, close-up bench below */
-.fe-mode-table {
+/* Year & 3-month gap: 12 monthly book piles across full width above + wide flat close-up bench below */
+.fe-mode-year {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: var(--s-4, 20px);
+  gap: var(--s-3, 14px);
 }
 
 .fe-vista-host {
   position: relative;
   flex: 1 1 auto;
-  min-height: 210px;
+  min-height: 290px;
   display: flex;
   align-items: flex-end;
 }
@@ -215,7 +145,7 @@
   width: 100%;
   overflow-x: auto;
   overflow-y: visible;
-  padding-top: 34px;
+  padding-top: 16px;
 }
 
 .fe-hover-tip {
@@ -228,173 +158,112 @@
   background: var(--ground);
   padding: 2px 10px 4px;
   border-bottom: 1.5px solid var(--accent);
-  z-index: 3;
+  z-index: 4;
 }
 
 .fe-bench {
   border-top: 1px solid var(--rule);
-  padding-top: var(--s-4, 20px);
+  padding-top: var(--s-4, 18px);
   display: grid;
-  grid-template-columns: minmax(250px, 340px) minmax(0, 1fr);
+  grid-template-columns: minmax(380px, 42%) minmax(0, 1fr);
   align-items: center;
-  gap: clamp(28px, 4.5vw, 68px);
+  gap: clamp(28px, 3.5vw, 56px);
   flex-shrink: 0;
 }
 
-.fe-closeup-host,
-.fe-week-host {
+/* ---------- Canvas + SVG Overlay Host ---------- */
+.fe-canvas-host {
   position: relative;
   min-width: 0;
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
+  display: inline-block;
+  width: 100%;
 }
 
-/* ---------- SVG drawings & subtle meaningful motion ---------- */
-.fe-svg {
+.fe-piles-host {
+  width: max-content;
+  min-width: 100%;
+}
+
+.fe-canvas {
   display: block;
+}
+
+.fe-svg-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
   overflow: visible;
-  max-width: 100%;
   user-select: none;
-}
-
-.fe-vista-svg {
-  max-width: none;
-}
-
-.fe-book.is-vista {
-  transition: transform var(--m-1, 120ms) ease;
-}
-
-.fe-book.is-vista:hover {
-  transform: translateY(-4px);
 }
 
 .fe-book-hit,
 .fe-band-hit,
-.fe-slip-hit {
+.fe-slip-hit,
+.fe-stack-label {
   cursor: pointer;
 }
 
 .fe-book-hit:focus-visible,
 .fe-band-hit:focus-visible,
-.fe-slip-hit:focus-visible {
+.fe-slip-hit:focus-visible,
+.fe-stack-label:focus-visible {
   outline: 2px solid var(--focus, var(--accent));
   outline-offset: 2px;
 }
 
-.fe-band {
-  transition: opacity var(--m-1, 120ms) ease;
-}
-
-.fe-band.is-hovered polygon,
-.fe-band.is-active polygon {
-  filter: brightness(1.06) saturate(1.1);
-}
-
-.fe-book-cap {
-  fill: var(--ground-ink);
+.fe-stack-label {
+  fill: var(--ground-soft);
   font-family: var(--f-display);
   font-style: italic;
-  font-size: 16px;
+  font-size: 18px;
 }
 
-.fe-book-cap.is-selected {
+.fe-stack-label:hover,
+.fe-stack-label.is-selected {
   fill: var(--accent-ink, var(--accent));
-}
-
-.fe-book-pages {
-  fill: var(--ground-soft);
-  font-family: var(--f-you);
-  font-size: 13px;
 }
 
 .fe-month-mark {
   fill: var(--ground-soft);
   font-family: var(--f-you);
-  font-size: 13px;
+  font-size: 13.5px;
   letter-spacing: .03em;
 }
 
-.fe-gap-label {
-  fill: var(--ground-soft);
-  font-family: var(--f-display);
-  font-style: italic;
-  font-size: 15px;
+.fe-month-mark.is-empty {
+  opacity: .55;
 }
 
-/* Entrance climb: ink gently settles in, binding thread draws along the streak. Zero motion under reduced motion or --dur:0ms. */
-@keyframes fe-soak {
-  from { opacity: 0; transform: translateY(4px); }
-  to   { opacity: 1; transform: translateY(0); }
-}
-
-.fe-band {
-  animation: fe-soak var(--m-2, 240ms) ease both;
-  animation-delay: calc(var(--band-i, 0) * 14ms);
-}
-
-html[data-theme=proof] .fe-band,
-html[data-theme=proof] .fe-book.is-vista {
-  animation: none;
-  transition: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .fe-band,
-  .fe-book.is-vista {
-    animation: none;
-    transition: none;
-  }
-  .fe-book.is-vista:hover {
-    transform: none;
-  }
-}
-
-/* ---------- Plain-words Colophon beside the book ---------- */
+/* ---------- Plain-words Colophon ---------- */
 .fe-colophon {
   display: flex;
   flex-direction: column;
   gap: var(--s-3, 14px);
-  max-width: 56ch;
+  max-width: 54ch;
 }
 
 .fe-colophon.is-evening {
-  gap: var(--s-4, 22px);
-}
-
-.fe-col-unread {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: .3em .8em;
-}
-
-.fe-left-em {
-  font-family: var(--f-display);
-  font-style: italic;
-  font-size: var(--t-4, 21px);
-  color: var(--ground-ink);
+  gap: var(--s-4, 20px);
 }
 
 .fe-col-head {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
 }
 
 .fe-book-title {
   font-family: var(--f-display);
   font-style: italic;
-  font-size: clamp(24px, 2.3vw, 38px);
-  line-height: 1.16;
+  font-size: clamp(26px, 2.4vw, 40px);
+  line-height: 1.14;
   letter-spacing: -.018em;
   color: var(--ground-ink);
   text-decoration: none;
 }
 
 .fe-colophon.is-evening .fe-book-title {
-  font-size: clamp(30px, 3vw, 48px);
+  font-size: clamp(32px, 3.1vw, 50px);
 }
 
 a.fe-book-title:hover {
@@ -410,9 +279,24 @@ a.fe-book-title:hover {
   color: var(--ground-soft);
 }
 
+.fe-col-remaining {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: .25em .75em;
+  margin-top: 4px;
+}
+
+.fe-left-em {
+  font-family: var(--f-display);
+  font-style: italic;
+  font-size: var(--t-4, 21px);
+  color: var(--ground-ink);
+}
+
 .fe-evening-lead {
   font-family: var(--f-display);
-  font-size: clamp(24px, 2.4vw, 40px);
+  font-size: clamp(24px, 2.3vw, 38px);
   line-height: 1.15;
   color: var(--ground-ink);
 }
@@ -441,7 +325,7 @@ a.fe-book-title:hover {
   display: flex;
   flex-direction: column;
   gap: 3px;
-  min-height: 4.8em;
+  min-height: 4.5em;
 }
 
 .fe-sit-when {
@@ -459,22 +343,21 @@ a.fe-book-title:hover {
   color: var(--ground-ink);
 }
 
-/* Tiny hour-light ink drop beside the sitting date — no legend needed */
+/* Tiny hour-light ink swatch beside the sitting timestamp */
 .fe-light-dot {
   display: inline-block;
   width: 9px;
   height: 9px;
   flex-shrink: 0;
-  transform: skewX(-14deg);
 }
-.fe-dot-morning { background: #D69738; }
-.fe-dot-noon    { background: #487D9C; }
-.fe-dot-lamp    { background: #C35A28; }
-.fe-dot-night   { background: #2E3F74; }
-html[data-light=night] .fe-dot-morning { background: #DCA248; }
-html[data-light=night] .fe-dot-noon    { background: #568EAE; }
-html[data-light=night] .fe-dot-lamp    { background: #CF6936; }
-html[data-light=night] .fe-dot-night   { background: #4F67B4; }
+.fe-dot-morning { background: #D69734; }
+.fe-dot-noon    { background: #487E9E; }
+.fe-dot-lamp    { background: #C45826; }
+.fe-dot-night   { background: #2E4076; }
+html[data-light=night] .fe-dot-morning { background: #DEA244; }
+html[data-light=night] .fe-dot-noon    { background: #5891B2; }
+html[data-light=night] .fe-dot-lamp    { background: #D46632; }
+html[data-light=night] .fe-dot-night   { background: #4E67B4; }
 
 /* Hovered/focused mark or note slip preview */
 .fe-slip-link {
@@ -514,7 +397,7 @@ html[data-light=night] .fe-dot-night   { background: #4F67B4; }
   z-index: 6;
   width: max-content;
   min-width: 240px;
-  max-width: 380px;
+  max-width: 390px;
   padding: 10px 15px;
   background: var(--ground);
   color: var(--ground-ink);
@@ -537,6 +420,17 @@ html[data-light=night] .fe-dot-night   { background: #4F67B4; }
   pointer-events: none;
 }
 
+.fe-fix-slip.is-right::before {
+  content: '';
+  position: absolute;
+  right: 100%;
+  top: var(--stem-y, 50%);
+  width: 34px;
+  height: 0;
+  border-top: 1.5px dashed var(--accent);
+  pointer-events: none;
+}
+
 .fe-fix-facts {
   font-family: var(--f-you);
   font-size: 13.5px;
@@ -555,7 +449,7 @@ html[data-light=night] .fe-dot-night   { background: #4F67B4; }
   height: auto;
   min-height: 28px;
   margin: 0;
-  padding: 2px 2px;
+  padding: 2px;
   font-family: var(--f-you);
   font-size: 14.5px;
   color: var(--ground-ink);
@@ -572,8 +466,8 @@ html[data-light=night] .fe-dot-night   { background: #4F67B4; }
   text-underline-offset: .22em;
 }
 
-/* ---------- Responsive narrow screens ---------- */
-@media (max-width: 960px) {
+/* ---------- Narrow screens ---------- */
+@media (max-width: 980px) {
   .fe-mode-evening,
   .fe-mode-week,
   .fe-bench {
