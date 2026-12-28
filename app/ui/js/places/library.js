@@ -18,8 +18,7 @@ import { shelfSaid } from '../shelf-said.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { slot } from '../themes.js';
-import { mountClassics } from './classics.js';
-import { mountDetails } from './details.js';
+import { partSheet } from '../loader.js';
 import { scale, textZoom } from '../scale.js';
 
 const isManuscript = w => w.id.startsWith('ms-');
@@ -229,6 +228,18 @@ function later(name, load, make) {
   return { destroy: () => { gone = true; place?.destroy?.(); }, focus: () => place?.focus?.() };
 }
 
+// Keep the shelf in view until the next page can be drawn in full. A direct
+// address waits for the same code and sheet before its first paint.
+const classics = r => r.arg === 'classics' || everything().every(x => x.guide);
+export function prepare(r) {
+  if (r.arg === 'waiting' || r.arg === 'calibre') return;
+  if (classics(r)) {
+    if (!come.classics) return import('./classics.js').then(m => { come.classics = m; });
+  } else if (!come.details && r.arg?.split('/')[1] === 'details') {
+    return Promise.all([import('./details.js'), partSheet('details')]).then(([m]) => { come.details = m; });
+  }
+}
+
 let closed = null; // the book whose details you are just leaving
 let unseen = null; // drawn again where you are: the chosen book, when you had moved the shelf on from it
 export function mount(main, r, app) {
@@ -238,10 +249,10 @@ export function mount(main, r, app) {
   takeDrops(page);
   if (r.arg === 'waiting') return later('waiting', () => import('./waiting.js'), m => m.mountWaiting(page, app));
   if (r.arg === 'calibre') return later('calibre', () => import('./calibre.js'), m => m.mountCalibre(page, app, { ORDERS, groupsOf, shelve, fitTitle }));
-  if (r.arg === 'classics' || everything().every(x => x.guide)) return mountClassics(page, app, fitTitle);
+  if (classics(r)) return come.classics.mountClassics(page, app, fitTitle);
   const [about, part] = (r.arg || '').split('/');
   if (part === 'details' && A.get(about) && !isManuscript(A.get(about))) {
-    const place = mountDetails(page, app, A.get(about));
+    const place = come.details.mountDetails(page, app, A.get(about));
     return { ...place, destroy: () => { place.destroy(); closed = about; setTimeout(() => { closed = null; }); } };
   }
 
