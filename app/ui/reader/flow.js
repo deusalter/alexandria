@@ -782,7 +782,7 @@ export function makeFlow(scroller, o) {
       if (!P.page) continue;
       if (P !== active || !type.turned || !loaded.size) { P.setting = null; continue; }
       for (const { el } of P.blocks.values()) {
-        if (el.childElementCount || el.classList.contains('drop') || getComputedStyle(el).fontFamily.split(',').some(s => loaded.has(family(s)))) el._late = true;
+        if (el.querySelector(':scope > :not(.pn)') || el.classList.contains('drop') || getComputedStyle(el).fontFamily.split(',').some(s => loaded.has(family(s)))) el._late = true;
       }
     }
     came++; if (!dead && geo && !resized()) {   // also before the first page is there: its lines are counted already
