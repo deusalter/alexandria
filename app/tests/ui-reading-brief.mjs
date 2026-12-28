@@ -49,7 +49,8 @@ await t.runner.check('one minute counts, leafing adds time only and brief visits
   await p.evaluate(() => { location.hash = '#your-reading'; });
   await p.waitForSelector('.cd-hit');
   equal(await p.locator('.cd-hit').count(), 1, 'only one day');
-  const txt = await p.innerText('.cd-callouts');
+  await p.waitForSelector('.cd-book-pace');
+  const txt = (await p.innerText('.cd-callouts')).replace(/\s+/g, ' ');
   ok(/6\s+min/.test(txt), 'all six minutes counted');
   ok(/200 words a minute/.test(txt), 'only the measured five minutes establish pace');
   ok(!txt.includes('Walden'), 'no brief visit shown');
@@ -62,7 +63,8 @@ await t.runner.check('seven days with fewer than a thousand words have no pace',
   await p.evaluate(() => { location.hash = '#your-reading'; });
   await p.waitForSelector('.cd-hit');
   equal(await p.locator('.cd-hit').count(), 7, 'no extra day from brief visits');
-  ok(!(await p.innerText('.cd-callouts')).includes('words a minute'), 'no pace below 1000 words');
+  await p.waitForSelector('.cd-book-pages, .cd-book-left');
+  equal(await p.locator('.cd-book-pace').count(), 0, 'no pace below 1000 words');
 });
 
 await t.finish();
