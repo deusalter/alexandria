@@ -161,7 +161,7 @@ html[data-light=night] .page.studio-table {
 .tb-sheet-words { opacity: 0; white-space: nowrap; transition: opacity var(--dur, 120ms) ease; }
 .tb-sheet:hover .tb-sheet-words, .tb-sheet:focus-within .tb-sheet-words { opacity: 1; }
 .tb-sheet-title { font-family: var(--f-text); font-size: max(14px, var(--t-2)); font-weight: 500; line-height: 1.22; color: var(--ink); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; text-overflow: ellipsis; overflow-wrap: break-word; word-break: normal; }
-.tb-sheet-excerpt { margin-top: 1px; font-family: var(--f-text); font-size: max(12px, var(--t-1)); line-height: 1.42; max-height: 2.84em; color: var(--ink-soft); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.tb-sheet-excerpt { margin-top: 1px; font-family: var(--f-text); font-size: max(12px, var(--t-1)); line-height: 1.42; max-height: 2.84em; color: var(--ink-soft); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; text-overflow: ellipsis; overflow-wrap: anywhere; }
 .tb-sheet-excerpt.is-plan { font-family: var(--f-you); font-style: italic; color: var(--ink); }
 
 .tb-slot.form-add { align-items: flex-start; justify-content: flex-start; }

@@ -271,9 +271,24 @@ await check('zero-chapter manuscript offers New chapter in the middle and Legend
   await pEmpty.goto(`${emptyBook.base}/ui/index.html?theme=mordant&light=day&nohint#studio/${t.MS}/table`, { timeout: 45000 });
   await pEmpty.waitForSelector('.page.studio-table .tb-empty-start .tb-add-chapter');
   equal((await pEmpty.locator('.tb-empty-start .tb-add-chapter').textContent()).trim(), '+ New chapter', 'zero-chapter manuscript shows + New chapter in the middle');
-  await pEmpty.click('.tb-empty-start .tb-add-chapter');
+  // Keyboard-only: Enter on + New chapter puts focus on the new sheet, Step back undoes it, and a second Enter opens it
+  await pEmpty.locator('.tb-empty-start .tb-add-chapter').focus();
+  await pEmpty.keyboard.press('Enter');
   await pEmpty.waitForSelector('.page.studio-table .tb-open-sheet[data-n="1"]');
-  equal(emptyBook.meta().chapters.length, 1, 'clicking + New chapter creates chapter 1');
+  equal(emptyBook.meta().chapters.length, 1, 'pressing Enter on + New chapter creates chapter 1');
+  await pEmpty.waitForTimeout(250);
+  ok(await pEmpty.evaluate(() => document.activeElement?.matches('.tb-open-sheet[data-n="1"] .tb-open-hit')), 'focus lands on new sheet after + New chapter by keyboard');
+  // One Step back takes the first chapter back
+  await pEmpty.keyboard.press('Control+z');
+  await pEmpty.waitForSelector('.page.studio-table .tb-empty-start .tb-add-chapter');
+  equal(emptyBook.meta().chapters.length, 0, 'one Step back removes the newly added first chapter');
+  ok(await pEmpty.evaluate(() => document.activeElement?.matches('.tb-empty-start .tb-add-chapter')), 'focus returns to + New chapter after Step back');
+  // Press Enter once to create chapter 2, then Enter again immediately to open it in the editor
+  await pEmpty.keyboard.press('Enter');
+  await pEmpty.waitForSelector('.page.studio-table .tb-open-sheet .tb-open-hit');
+  ok(await pEmpty.evaluate(() => document.activeElement?.matches('.tb-open-sheet .tb-open-hit')), 'focus is on the new sheet ready for Enter');
+  await pEmpty.keyboard.press('Enter');
+  await pEmpty.waitForSelector('.writing-page .cm-content');
   await pEmpty.close();
 
   const legendaBook = await t.archive({
@@ -318,8 +333,9 @@ await check('immediate Back after typing + Ctrl+I (including 1s held-up save), l
   const a = await t.archive({
     title: 'The Salt Assize',
     chapters: [
-      { n: 1, title: 'Low Tide', text: 'A *salt* wind, **strong** and <u>clear</u>, ==marked here==, ~~crossed~~, and <span class="smallcaps">noon</span>. <!-- private note -->' },
+      { n: 1, title: 'Low Tide', text: 'A *salt* wind, **strong** and <u>clear</u>, ==marked here==, ~~crossed~~, `code *upright*`, and <span class="smallcaps">noon</span>. <!-- private note -->' },
       { n: 2, title: 'Harbour', text: baseWords },
+      { n: 3, title: 'Long Word', text: 'supercalifragilisticexpialidocious'.repeat(6) },
     ],
   });
   const other = await a.api('POST', '/api/manuscripts', { title: 'Winter Letters', kind: 'essay' });
@@ -332,30 +348,40 @@ await check('immediate Back after typing + Ctrl+I (including 1s held-up save), l
     texts: { '01': 'A *distant* bell across the harbour.' },
   });
 
-  const p = await openTable(a, t.MS, { theme: 'legenda', light: 'night', width: 1920, height: 1080 });
-  await p.waitForSelector('.tb-open-sheet[data-n="2"]');
+  const p = t.watch(await (await t.context()).newPage());
+  await p.setViewportSize({ width: 1920, height: 1080 });
+  await p.goto(`${a.base}/ui/index.html?theme=legenda&light=night&nohint#studio/${t.MS}/table?ch=2`, { timeout: 45000 });
+  await p.waitForSelector('.page.studio-table .tb-open-sheet[data-n="2"]');
+  await p.evaluate(() => document.fonts.ready);
   await p.waitForSelector('.tb-proj-pile .tb-proj-line');
 
   // Formatted chapter pile & Other projects line render inline styles with no raw signs
   const pileFormat = await p.evaluate(() => {
     const ex = document.querySelector('.tb-sheet[data-n="1"] .tb-sheet-excerpt');
+    const longEx = document.querySelector('.tb-sheet[data-n="3"] .tb-sheet-excerpt');
     const proj = document.querySelector('.tb-proj-pile .tb-proj-line');
     return {
-      em: ex?.querySelector('em')?.textContent || '',
+      em: [...(ex?.querySelectorAll('em') || [])].map((e) => e.textContent),
       emStyle: ex?.querySelector('em') ? getComputedStyle(ex.querySelector('em')).fontStyle : '',
       strong: ex?.querySelector('strong')?.textContent || '',
       u: ex?.querySelector('u')?.textContent || '',
       mark: ex?.querySelector('mark')?.textContent || '',
       text: ex?.textContent || '',
+      longText: longEx?.textContent || '',
+      longEllipsis: longEx ? getComputedStyle(longEx).textOverflow : '',
+      longWrap: longEx ? getComputedStyle(longEx).overflowWrap : '',
       projText: proj?.textContent || '',
     };
   });
-  equal(pileFormat.em, 'salt', 'chapter pile renders italic');
+  equal(pileFormat.em, ['salt'], 'chapter pile renders italic only outside inline code');
   equal(pileFormat.emStyle, 'italic', 'chapter pile italic uses italic style');
   equal(pileFormat.strong, 'strong', 'chapter pile renders bold');
   equal(pileFormat.u, 'clear', 'chapter pile renders underline');
   equal(pileFormat.mark, 'marked here', 'chapter pile renders mark');
-  ok(!/[*]|==|<u>|~~|<!--|<span/.test(pileFormat.text), `chapter pile hides all raw signs (${pileFormat.text})`);
+  ok(pileFormat.text.includes('code *upright*') && !pileFormat.text.includes('`'), `inline code shows no backticks and no italics inside (${pileFormat.text})`);
+  ok(!/==|<u>|~~|<!--|<span/.test(pileFormat.text), `chapter pile hides raw signs (${pileFormat.text})`);
+  ok(pileFormat.longText.endsWith('…'), `very long word cut at pile edge ends in ellipsis (${pileFormat.longText})`);
+  equal([pileFormat.longEllipsis, pileFormat.longWrap], ['ellipsis', 'anywhere'], 'pile excerpt clamps long words with ellipsis');
   ok(pileFormat.projText.includes('distant') && !pileFormat.projText.includes('*'), 'Other projects line hides raw signs');
 
   // Open chapter 2 from the dashboard, type an 8-word sentence (28 -> 36 words), press Ctrl+I on a word
@@ -376,17 +402,22 @@ await check('immediate Back after typing + Ctrl+I (including 1s held-up save), l
   ok(footWordsNow.includes('36 words'), `editor foot updates immediately to 36 words (got: ${footWordsNow})`);
 
   // Hold up the parting PUT /draft for 1 second, then press Back at once
-  let putSeen = false;
+  let putSeen = false, putDone = false;
   await p.route(`**/api/manuscripts/${t.MS}/draft`, async (r) => {
     if (r.request().method() === 'PUT') {
       putSeen = true;
       await new Promise((res) => setTimeout(res, 1000));
+      await r.continue();
+      putDone = true;
+      return;
     }
     await r.continue();
   });
   await p.click('#back');
+  // Even while the 1s save is still in flight, the dashboard must show the book rather than a heading over nothing
+  await p.waitForSelector('.page.studio-table .tb-open-sheet', { timeout: 900 });
+  ok(putSeen && !putDone, 'dashboard painted immediately while slow save was still in flight');
   await p.waitForSelector('.page.studio-table .tb-open-prose em', { timeout: 15000 });
-  ok(putSeen, 'parting save was intercepted and held up for 1s');
   await p.unroute(`**/api/manuscripts/${t.MS}/draft`);
 
   const openAfterBack = await p.evaluate(() => {
@@ -445,6 +476,90 @@ await check('immediate Back after typing + Ctrl+I (including 1s held-up save), l
   const totalAfterLive = a.meta().chapters.reduce((s, c) => s + (c.words || 0), 0);
   ok(liveAfter.stats.includes(`${totalAfterLive} words`), `dashboard word count updates live (${liveAfter.stats})`);
   await p.close();
+});
+
+await check('a plan being typed is not touched when another window edits another chapter (space, double space, line break, mid-cursor)', async () => {
+  const a = await t.archive({
+    title: 'Two Windows',
+    chapters: [
+      { n: 1, title: 'Harbour', text: 'First words on the quay.' },
+      { n: 2, title: 'Empty Crossing', text: '' },
+    ],
+  });
+  const pDash = await openTable(a, t.MS, { theme: 'mordant', light: 'day', width: 1920, height: 1080 });
+  const pEd = t.watch(await (await t.context()).newPage());
+  await pEd.goto(`${a.base}/ui/index.html?theme=mordant&light=day&nohint#studio/${t.MS}/01`, { timeout: 45000 });
+  await pEd.waitForSelector('.writing-page .cm-content');
+
+  // Press Plan on empty chapter 2
+  await pDash.locator('.tb-slot[data-n="2"] .tb-empty-act:text-is("Plan")').click();
+  const taSel = '[data-plan-n="2"] .tb-slip-editor';
+  await pDash.waitForSelector(`${taSel}:focus`);
+
+  // Helper: write a word in chapter 1 from the second window and wait for the dashboard to reflect it
+  let editSeq = 0;
+  const editOtherWindow = async () => {
+    const token = `wave${++editSeq}`;
+    await pEd.evaluate((w) => {
+      const v = AX.state.page.view;
+      const doc = v.state.doc.toString();
+      const at = doc.indexOf('quay.') + 5;
+      v.dispatch({ changes: { from: at, insert: ' ' + w }, userEvent: 'input.type' });
+    }, token);
+    await pDash.waitForFunction((w) => document.querySelector('.tb-open-prose')?.textContent?.includes(w), token, { timeout: 10000 });
+  };
+
+  // Mark the living textarea instance so we also confirm it is kept intact across redraws
+  await pDash.evaluate((sel) => { document.querySelector(sel).__sameNode = true; }, taSel);
+
+  // 1. Trailing single space
+  await pDash.keyboard.type('alpha beta ');
+  await pDash.waitForTimeout(900); // allow planKeeper auto-save to flush trimmed plan
+  await editOtherWindow();
+  await pDash.keyboard.type('gamma');
+  equal(await pDash.locator(taSel).inputValue(), 'alpha beta gamma', 'trailing single space survives redraw');
+  ok(await pDash.evaluate((sel) => document.querySelector(sel)?.__sameNode === true, taSel), 'living editor node preserved');
+
+  // 2. Trailing double space
+  await pDash.keyboard.press('Control+a');
+  await pDash.keyboard.type('alpha beta  ');
+  await pDash.waitForTimeout(900);
+  await editOtherWindow();
+  await pDash.keyboard.type('gamma');
+  equal(await pDash.locator(taSel).inputValue(), 'alpha beta  gamma', 'trailing double space survives redraw');
+
+  // 3. Trailing line break (Enter)
+  await pDash.keyboard.press('Control+a');
+  await pDash.keyboard.type('alpha beta');
+  await pDash.keyboard.press('Enter');
+  await pDash.waitForTimeout(900);
+  await editOtherWindow();
+  await pDash.keyboard.type('gamma');
+  equal(await pDash.locator(taSel).inputValue(), 'alpha beta\ngamma', 'trailing line break survives redraw');
+
+  // 4. Cursor in the middle of text
+  await pDash.keyboard.press('Control+a');
+  await pDash.keyboard.type('alpha gamma');
+  await pDash.evaluate((sel) => { const el = document.querySelector(sel); el.setSelectionRange(6, 6); }, taSel);
+  await pDash.waitForTimeout(900);
+  await editOtherWindow();
+  await pDash.keyboard.type('beta ');
+  equal(await pDash.locator(taSel).inputValue(), 'alpha beta gamma', 'mid-text cursor survives redraw');
+
+  // Close with Escape and verify saved plan matches exactly what was typed
+  await pDash.keyboard.press('Escape');
+  await pDash.waitForSelector(taSel, { state: 'detached' });
+  let savedPlan = '';
+  for (let i = 0; i < 40; i++) {
+    const res = await a.api('GET', `/api/manuscripts/${t.MS}/plans`);
+    savedPlan = res?.plans?.['02']?.plan || '';
+    if (savedPlan === 'alpha beta gamma') break;
+    await pDash.waitForTimeout(100);
+  }
+  equal(savedPlan, 'alpha beta gamma', 'saved plan matches exact typed text');
+
+  await pEd.close();
+  await pDash.close();
 });
 
 await t.finish();

@@ -15,19 +15,66 @@ function cleanBlockLines(block) {
     .trim();
 }
 
-function collectPlain(text, open) {
+function maskCodeSpans(text) {
+  const spans = [];
+  if (!text.includes('`')) return { masked: text, spans };
   let out = '', i = 0;
-  for (const p of pieces(text, 0, [], { open })) {
-    if (p.from < i) continue;
-    if (p.from > i) out += text.slice(i, p.from);
-    i = p.to;
-    if (p.kind === 'esc') out += text.slice(p.from + 1, p.to);
-    else if (p.kind === 'note' || p.kind === 'ref') continue;
-    else if (p.kind === 'cite') out += p.text;
-    else out += collectPlain(text.slice(p.from + p.a, p.to - p.b), false);
+  while (i < text.length) {
+    const open = text.indexOf('`', i);
+    if (open < 0) { out += text.slice(i); break; }
+    if (open > 0 && text[open - 1] === '\\') {
+      out += text.slice(i, open + 1);
+      i = open + 1;
+      continue;
+    }
+    let n = 1;
+    while (text[open + n] === '`') n++;
+    const ticks = '`'.repeat(n);
+    let pos = open + n, close = -1;
+    while (pos < text.length) {
+      const idx = text.indexOf(ticks, pos);
+      if (idx < 0) break;
+      if (text[idx - 1] !== '`' && text[idx + n] !== '`') {
+        const inner = text.slice(open + n, idx);
+        if (!inner.includes('\n')) close = idx;
+        break;
+      }
+      pos = idx + 1;
+    }
+    if (close < 0) {
+      out += text.slice(i, open + n);
+      i = open + n;
+      continue;
+    }
+    let inner = text.slice(open + n, close);
+    if (inner.length >= 2 && inner.startsWith(' ') && inner.endsWith(' ') && inner.trim()) inner = inner.slice(1, -1);
+    const id = spans.length;
+    spans.push(inner);
+    out += text.slice(i, open) + `\uE000${id}\uE001`;
+    i = close + n;
   }
-  if (i < text.length) out += text.slice(i);
-  return out;
+  return { masked: out, spans };
+}
+
+const restoreCodeSpans = (s, spans) => (spans.length ? s.replace(/\uE000(\d+)\uE001/g, (_, idx) => spans[Number(idx)] ?? '') : s);
+
+function collectPlain(text, open) {
+  const { masked, spans } = maskCodeSpans(text);
+  const walkPlain = (str, isOpen) => {
+    let out = '', i = 0;
+    for (const p of pieces(str, 0, [], { open: isOpen })) {
+      if (p.from < i) continue;
+      if (p.from > i) out += str.slice(i, p.from);
+      i = p.to;
+      if (p.kind === 'esc') out += str.slice(p.from + 1, p.to);
+      else if (p.kind === 'note' || p.kind === 'ref') continue;
+      else if (p.kind === 'cite') out += p.text;
+      else out += walkPlain(str.slice(p.from + p.a, p.to - p.b), false);
+    }
+    if (i < str.length) out += str.slice(i);
+    return out;
+  };
+  return restoreCodeSpans(walkPlain(masked, open), spans);
 }
 
 export function stripMarkdownInline(text) {
@@ -35,7 +82,6 @@ export function stripMarkdownInline(text) {
   return collectPlain(s, true)
     .replace(/<!--[\s\S]*?-->/g, '')
     .replace(/\[\^[^\]]+\]/g, '')
-    .replace(/`([^`\n]+)`/g, '$1')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -45,13 +91,13 @@ export function stripMarkdownInline(text) {
  * with all raw signs removed, optionally truncated cleanly on a word boundary.
  */
 export function renderFormattedInline(text, { maxChars = Infinity, open = true } = {}) {
-  const src = String(text || '').replace(/\r\n?/g, '\n');
+  const { masked: src, spans: codeSpans } = maskCodeSpans(String(text || '').replace(/\r\n?/g, '\n'));
   const state = { left: maxChars, cut: false, started: false, pendingSpace: false };
   const TIGHT_PUNCT = /^[.,;:!?\])”’»…]/;
 
   const appendText = (parent, raw) => {
     if (!raw || state.cut) return;
-    const flat = raw.replace(/\s+/g, ' ');
+    const flat = restoreCodeSpans(raw, codeSpans).replace(/\s+/g, ' ');
     const leadSpace = flat.startsWith(' ');
     const trailSpace = flat.endsWith(' ');
     const core = flat.trim();
@@ -73,7 +119,7 @@ export function renderFormattedInline(text, { maxChars = Infinity, open = true }
     if (avail > 0) {
       const cut = core.slice(0, avail);
       const sp = cut.lastIndexOf(' ');
-      const head = (sp > Math.floor(avail * 0.45) ? cut.slice(0, sp) : cut).replace(/[.,;:!?—–-]+$/, '');
+      const head = (sp > Math.floor(avail * 0.45) ? cut.slice(0, sp) : cut).replace(/[.,;:!?—–-]+$/, '') || cut;
       if (head) {
         parent.append(document.createTextNode((needSpace ? ' ' : '') + head + '…'));
         state.started = true;
