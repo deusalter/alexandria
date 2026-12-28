@@ -377,16 +377,16 @@ await check('Contents, Go to page (G), Search, Bookmarks, Marks, and Key list al
     const rows = [...document.querySelectorAll('.pp-row.chapter')];
     const pages = rows.map((r) => Number((r.querySelector('.pp-p')?.textContent || '').replace(/,/g, '')));
     const here = document.querySelector('.pp-row.chapter.here .pp-p')?.textContent;
-    const hereDesc = document.querySelector('.pp-row.chapter.here')?.getAttribute('aria-description') || '';
+    const hereName = document.querySelector('.pp-row.chapter.here')?.getAttribute('aria-label') || '';
     const glued = rows.some((r) => { const n = r.querySelector('.pp-n')?.textContent || '', t = r.querySelector('.pp-t')?.textContent || ''; return r.textContent !== n + t; });
     const nums = [...document.querySelectorAll('.pp-row.chapter .pp-n')].map((n) => Math.round(n.getBoundingClientRect().left));
-    return { count: rows.length, allPositive: pages.every((n) => Number.isInteger(n) && n >= 1), monotonic: pages.every((n, i) => i === 0 || n > pages[i - 1]), here, hereDesc, glued, minNumLeft: Math.min(...nums) };
+    return { count: rows.length, allPositive: pages.every((n) => Number.isInteger(n) && n >= 1), monotonic: pages.every((n, i) => i === 0 || n > pages[i - 1]), here, hereName, glued, minNumLeft: Math.min(...nums) };
   });
   equal(tocInfo.count, 80, 'all 80 chapters listed in Contents');
   ok(tocInfo.allPositive && tocInfo.monotonic, 'Contents page numbers are strictly increasing positive integers');
   ok(tocInfo.minNumLeft >= 12, `Contents chapter numbers keep clean left margin (min left ${tocInfo.minNumLeft}px)`);
   equal(tocInfo.here, ch10Page, 'Contents page for current chapter matches foot');
-  equal(tocInfo.hereDesc, `page ${ch10Page}`, 'Contents row gives page number its own accessible description');
+  ok(tocInfo.hereName.endsWith(', page ' + ch10Page), 'Contents names the page after the chapter');
   equal(tocInfo.glued, false, 'Contents page numbers are not glued onto row textContent');
 
   // Bookmarks and Marks tabs both show matching page number beside the text.
