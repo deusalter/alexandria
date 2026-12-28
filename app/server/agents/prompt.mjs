@@ -301,8 +301,9 @@ export function buildQuickPrompt({
     ].join('\n'),
   ];
 
-  if (knowsCtx?.isBook) {
-    const mat = formatBookMaterialLines(knowsCtx, { anchor, wholePage: false, forExplain: false });
+  if (knowsCtx?.isBook || knowsCtx?.isManuscript || knowsCtx?.isNote) {
+    const mat = knowsCtx.isBook ? formatBookMaterialLines(knowsCtx, { anchor, wholePage: false, forExplain: false })
+      : knowsCtx.isManuscript ? formatManuscriptMaterialLines(knowsCtx, { anchor }) : formatNoteMaterialLines(knowsCtx, { anchor });
     if (mat.length) {
       sections.push(`<archive-material>\n${escapeMaterial(mat.join('\n'))}\n</archive-material>`);
     }
