@@ -405,10 +405,10 @@ try {
     await page.keyboard.press('Enter');
     assert.equal(await page.evaluate(() => document.getElementById('main').contains(document.activeElement)), true);
 
-    // Keys 1-5 navigate places without pointer
+    // Keys 1-5 (and Alt+1 while editing a note) navigate places without pointer
     await page.keyboard.press('4');
     await page.waitForSelector('#rail-here.is-notes > .nt-col', { timeout: 10000 });
-    await page.keyboard.press('1');
+    await page.keyboard.press('Alt+1');
     await page.waitForSelector('.page.library .shelf', { timeout: 10000 });
 
     // Fold with Ctrl+\, focus into #head reveals peek, Escape dismisses it
@@ -423,27 +423,32 @@ try {
   });
 
   await runner.check('Small windows (1280x800 and 1024x720) overlay instead of pressing #main', async () => {
-    for (const vp of [{ width: 1280, height: 800 }, { width: 1024, height: 720 }]) {
-      await page.setViewportSize(vp);
-      await page.waitForFunction(() => document.documentElement.dataset.rail === 'over' && document.documentElement.dataset.railFolded === 'true');
-      const closedLeft = await page.evaluate(() => Math.round(document.getElementById('main').getBoundingClientRect().left));
-      assert.equal(closedLeft, 0);
-      await page.locator('#rail-edge').click();
-      await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true');
-      const openState = await page.evaluate(() => ({
-        left: Math.round(document.getElementById('main').getBoundingClientRect().left),
-        addVis: getComputedStyle(document.querySelector('.page.library .lib-lead .lib-from')).display !== 'none',
-      }));
-      assert.equal(openState.left, 0, `rail must overlay at ${vp.width}x${vp.height}, not push #main`);
-      assert.equal(openState.addVis, false, `Library header Add must hide while overlay is open at ${vp.width}x${vp.height}`);
-      // Focus inside overlay then fold with Ctrl+\: focus must leave #head so Enter does not activate a hidden link
-      await page.evaluate(() => document.querySelector('#places a[href="#reader"]')?.focus());
-      await page.keyboard.press('Control+\\');
-      await page.waitForFunction(() => !document.documentElement.dataset.railPeek);
-      assert.equal(await page.evaluate(() => document.getElementById('head').contains(document.activeElement)), false, 'folding must move focus out of hidden #head');
+    await page.locator('#places a[href="#library"]').click();
+    await page.waitForSelector('.page.library .shelf', { timeout: 15000 });
+    try {
+      for (const vp of [{ width: 1280, height: 800 }, { width: 1024, height: 720 }]) {
+        await page.setViewportSize(vp);
+        await page.waitForFunction(() => document.documentElement.dataset.rail === 'over' && document.documentElement.dataset.railFolded === 'true');
+        const closedLeft = await page.evaluate(() => Math.round(document.getElementById('main').getBoundingClientRect().left));
+        assert.equal(closedLeft, 0);
+        await page.locator('#rail-edge').click();
+        await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true');
+        const openState = await page.evaluate(() => ({
+          left: Math.round(document.getElementById('main').getBoundingClientRect().left),
+          addVis: getComputedStyle(document.querySelector('.page.library .lib-lead .lib-from')).display !== 'none',
+        }));
+        assert.equal(openState.left, 0, `rail must overlay at ${vp.width}x${vp.height}, not push #main`);
+        assert.equal(openState.addVis, false, `Library header Add must hide while overlay is open at ${vp.width}x${vp.height}`);
+        // Focus inside overlay then fold with Ctrl+\: focus must leave #head so Enter does not activate a hidden link
+        await page.evaluate(() => document.querySelector('#places a[href="#reader"]')?.focus());
+        await page.keyboard.press('Control+\\');
+        await page.waitForFunction(() => !document.documentElement.dataset.railPeek);
+        assert.equal(await page.evaluate(() => document.getElementById('head').contains(document.activeElement)), false, 'folding must move focus out of hidden #head');
+      }
+    } finally {
+      await page.setViewportSize({ width: 1920, height: 1080 });
+      await page.waitForFunction(() => document.documentElement.dataset.rail === 'dock');
     }
-    await page.setViewportSize({ width: 1920, height: 1080 });
-    await page.waitForFunction(() => document.documentElement.dataset.rail === 'dock');
   });
 
   await runner.check('Agent chrome-quiet arrangement folds rail and Step back restores it', async () => {
