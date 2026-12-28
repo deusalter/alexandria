@@ -1,5 +1,7 @@
 // Getting work out: the pages as they will be, a few choices beside them, and Save. The pages are drawn by the server from
 // the export itself, in a frame; here they are turned, looked at closely, and kept where they were when a choice changes.
+import { chapterStops, spread } from './press-line.js';
+import { on } from '../js/bus.js';
 import { h } from '../js/dom.js';
 import { pick } from '../js/pieces.js';
 
@@ -47,18 +49,31 @@ export function makePress(o) {
   const form = () => forms.find((f) => f.id === kept.format) || forms[0], chosen = () => kept[form().id] || {};
   const say = h('p', { class: 'press-say', role: 'status' });
   const hold = h('div', { class: 'press-hold', tabindex: '0', role: 'group', 'aria-label': 'Pages' }), wait = h('div', { class: 'press-wait', hidden: true });
-  const own = h('i', { class: 'press-own' }), lit = h('i', { class: 'press-lit' }), marks = h('span'), here = h('b', { class: 'press-at' }), track = h('div', { class: 'press-track', role: 'slider', tabindex: '0', 'aria-label': 'Page', 'aria-valuemin': '1' }, own, lit, marks, here), where = h('span', { class: 'press-where' }), page = h('span', { class: 'press-no' });
+  const own = h('i', { class: 'press-own' }), lit = h('i', { class: 'press-lit' }), here = h('b', { class: 'press-at' }), track = h('div', { class: 'press-track', role: 'slider', tabindex: '0', 'aria-label': 'Page', 'aria-valuemin': '1' }, own, lit, here), where = h('span', { class: 'press-where' }), page = h('span', { class: 'press-no' });
   const nearer = h('button', { type: 'button', class: 'press-near', 'aria-pressed': 'false', onclick: () => close ? whole() : look(true) }, 'Enlarge');
-  const under = h('div', { class: 'press-under', hidden: true }, track, h('div', { class: 'press-line' }, where, nearer, page));
+  const dots = chapterStops(track, turn);
+  const under = h('div', { class: 'press-under', hidden: true }, dots.rail, h('div', { class: 'press-line' }, where, nearer, page));
   const by = h('input', { type: 'text', class: 'press-by', 'aria-label': 'Author', placeholder: 'Your name', value: ms.byline || '', autocomplete: 'off', spellcheck: 'false' });
   const kindOf = (f) => h('button', { type: 'button', role: 'radio', 'data-id': f.id, onclick: () => become(f.id) }, f.name), kinds = h('div', { class: 'press-kinds', role: 'radiogroup', 'aria-label': 'Save as' }, FORMATS.map(kindOf));
   const asks = h('div', { class: 'press-asks' }), save = h('button', { type: 'button', class: 'primary', onclick: () => keep() }, 'Save'), stop = h('button', { type: 'button', class: 'word', hidden: true, onclick: () => making?.abort() }, 'Stop');
-  const root = h('div', { class: 'page press even' }, h('div', { class: 'press-stage' }, h('div', { class: 'press-view' }, hold, wait), under), h('aside', { class: 'press-side', 'aria-label': 'Export' }, h('h1', null, ms.title), by, kinds, asks, h('div', { class: 'press-do' }, save, stop), say)); o.host.append(root);
+  const cover = h('img', { class: 'press-cover', hidden: true, alt: '' });
+  const root = h('div', { class: 'page press even' }, h('div', { class: 'press-stage' }, h('div', { class: 'press-view' }, hold, wait, cover), under), h('aside', { class: 'press-side', 'aria-label': 'Export' }, h('h1', null, ms.title), by, kinds, asks, h('div', { class: 'press-do' }, save, stop), say)); o.host.append(root);
+
+  // Try covers without turning the pages or changing the saved choice.
+  function tryCover() {
+    const row = asks.querySelector('[data-choice=coverStyle] [role=menuitemradio]:focus');
+    const style = row && form().asks.find(([key]) => key === 'coverStyle')?.[2][Array.from(row.parentElement.children).indexOf(row)]?.[0];
+    const image = info?.covers?.[style];
+    cover.hidden = !image;
+    if (image) cover.src = image;
+  }
+  asks.addEventListener('focusin', tryCover);
+  const off = on('menu:shut', () => { cover.hidden = true; });
 
   // ---- the choices ----
   function draw() {
     kinds.querySelectorAll('button').forEach((b) => { const is = b.dataset.id === form().id; b.setAttribute('aria-checked', String(is)); b.tabIndex = is ? 0 : -1; if (is) o.line(b, b.dataset.id); else b.querySelector('svg')?.remove(); });
-    const list = asked(); asks.replaceChildren(...list.map(([key, name, all]) => { const usual = key === 'font' && all[0][0] === 'auto' ? wanted('docx', chosen(), ms.kind).preset === 'essay' ? 'Georgia' : 'Times New Roman' : null, options = usual ? all.slice(1) : all, is = wantedNow(key, all), now = is === 'auto' ? usual : is; return h('div', { class: 'press-ask' + (key === 'only' ? ' one' : '') }, h('span', null, name), pick(name, options.map(([id, label]) => [String(id), label, key === 'font' ? id : null]), String(now), (id) => { const v = options.find((x) => String(x[0]) === id)[0]; if (v === now && !(key === 'style' && v !== held)) return; if (key === 'style') { restyle(v); return again(key); } if (key === 'only') { leave(); only = v; draw(); stage = info = null; say.textContent = ''; load(); return again(key); } kept[form().id] = { ...chosen(), [key]: v === usual ? 'auto' : v }; store.set('press', kept); draw(); load(); again(key); })); }));
+    const list = asked(); asks.replaceChildren(...list.map(([key, name, all]) => { const usual = key === 'font' && all[0][0] === 'auto' ? wanted('docx', chosen(), ms.kind).preset === 'essay' ? 'Georgia' : 'Times New Roman' : null, options = usual ? all.slice(1) : all, is = wantedNow(key, all), now = is === 'auto' ? usual : is; return h('div', { 'data-choice': key, class: 'press-ask' + (key === 'only' ? ' one' : '') }, h('span', null, name), pick(name, options.map(([id, label]) => [String(id), label, key === 'font' ? id : null]), String(now), (id) => { const v = options.find((x) => String(x[0]) === id)[0]; if (v === now && !(key === 'style' && v !== held)) return; if (key === 'style') { restyle(v); return again(key); } if (key === 'only') { leave(); only = v; draw(); stage = info = null; say.textContent = ''; load(); return again(key); } kept[form().id] = { ...chosen(), [key]: v === usual ? 'auto' : v }; store.set('press', kept); draw(); load(); again(key); })); }));
   }
   const asked = () => form().id === 'table' ? form().asks : [...(many ? [['only', 'Chapters', [[null, 'All'], ...ms.chapters.map((c) => [c.n, c.title])]]] : []), ...form().asks, ...(cites ? [['style', 'Citations', cites.styles]] : [])], again = (key) => asks.querySelectorAll('.menu-word > button')[asked().findIndex((a) => a[0] === key)]?.focus();
   // Save waits for the style, as it does for your name.
@@ -95,7 +110,7 @@ export function makePress(o) {
       await new Promise((done) => { next.onload = done; next.src = `/api/export/preview/${encodeURIComponent(ms.id)}?${q}`; }); if (dead || mine !== coming) return;
       let s; try { s = next.contentWindow.stage; } catch { throw new Error(lost); } if (!s) { let why = ''; try { why = JSON.parse(next.contentDocument.body.textContent).error; } catch { /* no reason given */ } throw new Error(why || lost); }
       const got = await s.ready; if (dead || mine !== coming) return; const before = info ? null : left.get(spot()), here = before?.from === wrote?.n ? before : null, was = info ? place() : here?.place || (!only && wrote?.file && got.starts.some((s) => s.files?.includes(wrote.file)) ? { file: wrote.file, part: 0 } : null), seen = info ? stage.spot : here?.spot; frame?.remove(); frame = next; stage = s; info = got; drawn = form().id; next.classList.remove('coming'); root.classList.remove('failed');
-      at = Math.max(1, Math.min(info.count, was ? back(was) : form().id === 'pdf' ? info.starts[0]?.page ?? 1 : 1)); s.show(at); if (here) ({ close, side } = here); look(close, side); if (close && seen) { const same = seen.side == null || (seen.side === side && Math.abs(seen.seen - s.spot.seen) < .01); s.near(true, { side: seen.side == null ? null : side, x: same ? seen.x : undefined, y: seen.y }); } under.hidden = false; ruler(); tell();
+      at = Math.max(1, Math.min(info.count, was ? back(was) : form().id === 'pdf' ? info.starts[0]?.page ?? 1 : 1)); s.show(at); if (here) ({ close, side } = here); look(close, side); if (close && seen) { const same = seen.side == null || (seen.side === side && Math.abs(seen.seen - s.spot.seen) < .01); s.near(true, { side: seen.side == null ? null : side, x: same ? seen.x : undefined, y: seen.y }); } under.hidden = false; ruler(); tell(); tryCover();
       if (/^The pages/.test(say.textContent)) say.textContent = '';
     } catch (e) { if (dead || mine !== coming) return; leave(); next?.remove(); frame?.remove(); frame = stage = info = null; under.hidden = true; root.classList.add('failed'); say.textContent = 'The pages could not be drawn. ' + e.message; } finally { clearTimeout(slow); if (mine === coming) wait.hidden = true; }
   }
@@ -125,16 +140,19 @@ export function makePress(o) {
   }
   const sized = new ResizeObserver(() => { if (info && track.clientWidth && track.clientWidth !== wide) { ruler(); tell(); } }); sized.observe(track);
   function ruler() {
-    marks.replaceChildren(...info.starts.map((s) => h('i', { class: 'press-tick', style: { left: part(s.page) * 100 + '%' }, title: s.title }))); // the line has a leaf, a knot, a note where each chapter begins
-    wide = track.clientWidth; const px = scale() / (wide || 800), starts = info.starts.map((s) => ({ f: part(s.page), part: begun(s) }));
+    wide = track.clientWidth; const px = scale() / (wide || 800), starts = info.starts.map((s) => ({ page: s.page, title: s.title, f: part(s.page), part: begun(s) }));
+    dots.draw(starts);
     leaves = leaved(starts, 58 * px); const at = leaves.flatMap((i) => (starts[i].part ? [-9, -5, -2, 2, 5, 9] : [-2.5, 2.5]).map((x) => starts[i].f + x * px)); for (const el of [own, lit]) o.line(el, ms.title, { at, size: 3.2 });
     o.mark?.(here, track.clientHeight + 6 * scale()); track.setAttribute('aria-valuemax', String(info.count));
   }
   function tell() {
-    const open = stage.pair(at).filter((n) => n >= 1 && n <= info.count), ch = info.starts.findLast((s) => s.page <= open.at(-1)); where.textContent = ch?.title && ch.title !== ms.title ? ch.title : '';
-    page.textContent = open.join('–') + ' of ' + info.count; track.setAttribute('aria-valuenow', String(at)); track.setAttribute('aria-valuetext', `${where.textContent ? where.textContent + ', ' : ''}page ${open.join(' and ')} of ${info.count}`); const [lit0, lit1] = ch ? glows(info.starts.indexOf(ch)) : [0, 0]; for (const [k, v] of Object.entries({ '--at': part(open.at(-1)), '--from': lit0, '--to': lit1 })) track.style.setProperty(k, v); // the chapter you are at has the colour
+    const open = stage.pair(at).filter((n) => n >= 1 && n <= info.count), ch = info.starts.findLast((s) => s.page <= open.at(-1));
+    const line = spread(info, open, ms.title);
+    where.textContent = where.title = line.where;
+    dots.current(info.starts.indexOf(ch));
+    page.textContent = line.count; track.setAttribute('aria-valuenow', String(at)); track.setAttribute('aria-valuetext', [line.where, line.count && 'page ' + line.count].filter(Boolean).join(', ') || 'Unnumbered'); const [lit0, lit1] = ch ? glows(info.starts.indexOf(ch)) : [0, 0]; for (const [k, v] of Object.entries({ '--at': part(open.at(-1)), '--from': lit0, '--to': lit1 })) track.style.setProperty(k, v); // the chapter you are at has the colour
   }
-  track.addEventListener('pointerdown', (e) => { if (!info) return; const r = track.getBoundingClientRect(), to = (x) => { let n = Math.round((x - r.left) / r.width * (info.count - 1)) + 1; const near = info.starts.find((s) => Math.abs((s.page - 1) / Math.max(1, info.count - 1) * r.width + r.left - x) < 5); if (near) n = near.page; if (n !== at) turn(n, 0); }; to(e.clientX); track.setPointerCapture(e.pointerId); const move = (x) => to(x.clientX); track.addEventListener('pointermove', move); track.addEventListener('pointerup', () => track.removeEventListener('pointermove', move), { once: true }); });
+  dots.rail.addEventListener('pointerdown', (e) => { if (!info) return; const r = track.getBoundingClientRect(), to = (x) => { let n = Math.round((x - r.left) / r.width * (info.count - 1)) + 1; const near = info.starts.find((s) => Math.abs((s.page - 1) / Math.max(1, info.count - 1) * r.width + r.left - x) < 5); if (near) n = near.page; if (n !== at) turn(n, 0); }; if (e.target.matches('.press-tick')) turn(Number(e.target.dataset.page), 0); else to(e.clientX); track.setPointerCapture(e.pointerId); const move = (x) => to(x.clientX); track.addEventListener('pointermove', move); track.addEventListener('pointerup', () => track.removeEventListener('pointermove', move), { once: true }); });
   // Pressing a page turns it; close up, the page is dragged about.
   let from = null; hold.addEventListener('pointerdown', (e) => { if (!stage || e.button) return; from = { x: e.clientX, y: e.clientY, far: 0 }; hold.setPointerCapture(e.pointerId); });
   hold.addEventListener('pointermove', (e) => { if (!from) { const r = hold.getBoundingClientRect(); hold.dataset.side = e.clientX < r.left + r.width / 2 ? 'back' : 'on'; return; } if (close) pan(from.x - e.clientX, from.y - e.clientY); from.far += Math.abs(e.clientX - from.x) + Math.abs(e.clientY - from.y); from.x = e.clientX; from.y = e.clientY; });
@@ -144,7 +162,7 @@ export function makePress(o) {
   function key(e) {
     if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest('input')) return false;
     if (e.key === 'Escape') { if (!close || !(stage || hold.querySelector('.coming')) || !(root.contains(e.target) || e.target === document.body)) return false; whole(); return true; }   // also from the choices beside the pages
-    if (!stage || e.target.closest('[role=radiogroup], .menu-word')) return false;
+    if (!stage || e.target.closest('[role=radiogroup], .menu-word, .press-tick')) return false;
     if (close && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { pan(0, e.key === 'ArrowDown' ? 90 : -90); return true; } if (/^z$/i.test(e.key)) { if (close) whole(); else look(true); return true; }
     if (!KEYS[e.key]) return false; KEYS[e.key](); return true;
   }
@@ -173,5 +191,5 @@ export function makePress(o) {
   const known = Promise.resolve(o.table).then((t) => { o.table = t; if (!t || dead) return; const f = tableForm(Object.values(t.data.cells).some((c) => c.entries.some((e) => e.status === 'proposed'))); forms = [...FORMATS, f]; kinds.append(kindOf(f)); if (o.first === 'table') kept.format = 'table'; }, () => { o.table = null; });
   Promise.resolve(o.cites).then((c) => { if (!c || dead) return; cites = { ...c, first: c.style }; held = c.gone ? null : c.style; draw(); }, () => { /* the pages are drawn all the same */ });
   if (o.first === 'table' || kept.format === 'table') known.then(() => { if (!dead) { draw(); load(); } }); else { draw(); load(); known.then(() => { if (!dead) draw(); }); }
-  return { root, key, focus: () => save, again: load, redraw() { draw(); if (info) { ruler(); tell(); } }, get info() { return info; }, get at() { return at; }, destroy() { leave(); dead = true; sized.disconnect(); making?.abort(); root.remove(); } };
+  return { root, key, focus: () => save, again: load, redraw() { draw(); if (info) { ruler(); tell(); } }, get info() { return info; }, get at() { return at; }, destroy() { off(); leave(); dead = true; sized.disconnect(); making?.abort(); root.remove(); } };
 }

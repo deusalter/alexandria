@@ -21,6 +21,52 @@ const press = (p) => p.evaluate(() => { const { at, info } = AX.state.place.pres
 const saved = async (p) => { const [d] = await Promise.all([p.waitForEvent('download', { timeout: 60000 }), p.click('.press-do .primary')]); return { name: d.suggestedFilename(), head: fs.readFileSync(await d.path()).subarray(0, 5).toString('latin1') }; };
 
 const checks = [
+  () => check('printed folios, both chapters and the names on the line', async () => {
+    const { p } = await open({ title: 'The Ferry', chapters: ['Rain', 'Mill', 'Weir'].map((title, i) => ({ n: i + 1, title, text: 'A river turned a wheel.' })) });
+    await ready(p, 'pdf');
+    const names = () => p.textContent('.press-where'), count = () => p.textContent('.press-no');
+    equal([await names(), await count()], ['Rain', '1 of 5'], 'only the printed side of the opening');
+    const dots = p.locator('.press-tick'), hint = p.locator('.press-hint');
+    await dots.nth(1).hover();
+    equal(await hint.innerText(), 'Mill', 'resting on a chapter');
+    await p.mouse.move(1, 1);
+    await p.focus('.press-track'); await p.keyboard.press('Tab'); await p.keyboard.press('ArrowRight');
+    equal([await hint.innerText(), await names()], ['Mill', 'Rain'], 'visit without turning');
+    await p.keyboard.press('Enter');
+    equal([await names(), await count()], ['Mill', '3 of 5'], 'keyboard opens the named chapter');
+    await p.click('.press-kinds [data-id=docx]'); await ready(p, 'docx');
+    await p.focus('.press-hold'); await p.keyboard.press('End');
+    const both = await names();
+    ok(both.includes('Mill') && both.includes('Weir'), 'both chapters: ' + both);
+    equal(await count(), '2–3 of 3', 'the numbers on the Word pages');
+  }),
+  () => check('try three covers and return to the same e-book pages on Escape and on choosing', async () => {
+    const { p } = await open(); await ready(p, 'pdf');
+    await p.click('.press-kinds [data-id=epub]'); await ready(p, 'epub');
+    await p.focus('.press-hold'); await p.keyboard.press('End');
+    const was = (await press(p)).at, cover = p.locator('.press-cover');
+    const tryIt = async () => {
+      await p.click('.press-ask:has-text("Cover") .menu-word > button');
+      await cover.waitFor({ state: 'visible' });
+      const covers = [];
+      for (let i = 0; i < 3; i++) {
+        if (i) await p.keyboard.press('ArrowDown');
+        covers.push(await cover.evaluate(async img => { await img.decode(); return img.src; }));
+      }
+      equal(new Set(covers).size, 3, 'three different covers');
+      return covers[2];
+    };
+    await tryIt(); await p.keyboard.press('Escape');
+    equal([await cover.isHidden(), (await press(p)).at], [true, was], 'cancel');
+    ok((await p.textContent('.press-asks')).includes('Cloth'), 'no choice made');
+    const chosen = await tryIt(); await p.keyboard.press('Enter');
+    await p.waitForFunction(() => document.querySelector('.press-frame:not(.coming)')?.src.includes('coverStyle=night'));
+    await ready(p, 'epub');
+    equal([await cover.isHidden(), (await press(p)).at], [true, was], 'chosen');
+    await p.focus('.press-hold'); await p.keyboard.press('Home');
+    equal(await p.evaluate(() => document.querySelector('.press-frame').contentDocument.querySelector('#open .screen > img')?.src === document.querySelector('.press-cover').src), true, 'the actual cover');
+    ok(chosen.startsWith('data:image/svg+xml'), 'previewed artwork');
+  }),
   () => check('the book lies open at its first chapter, and turns by key, by hand and along its length', async () => {
     const { p } = await open(); await ready(p, 'pdf'); let x = await press(p); equal(x.starts, ['Rain', 'Mill', 'Weir'], 'chapters'); equal(x.over, 0, 'nothing runs off a page'); equal(await p.textContent('.press-where'), 'Rain', 'where'); const was = x.at;
     await p.keyboard.press('ArrowRight'); equal((await press(p)).at, was + 1, 'on'); await p.keyboard.press('End'); equal((await press(p)).at, x.count, 'the end'); await p.keyboard.press('Home'); equal((await press(p)).at, 1, 'the start');

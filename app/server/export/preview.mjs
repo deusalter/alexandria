@@ -12,7 +12,7 @@ import crypto from 'node:crypto';
 import AdmZip from 'adm-zip';
 import { buildBook, buildPaginatorScript } from './pdf.mjs';
 import { exportManuscriptDocx } from './docx.mjs';
-import { exportManuscriptEpub } from './epub.mjs';
+import { coverChoices, exportManuscriptEpub } from './epub.mjs';
 import { exportManuscriptMarkdown } from './markdown.mjs';
 import { loadManuscriptForExport } from './markdown-ast.mjs';
 
@@ -63,14 +63,14 @@ window.stage = (() => {
     old.forEach((x) => x.remove());
   }
   addEventListener('resize', () => { if (near && near.side != null) near.x = mid(near.side); fit(); });
-  const ready = (async () => { await document.fonts.ready; book = await lay(); fit(); return { count: book.count, single: !!book.single, starts: book.starts || [], over: book.over || 0, folios: book.folios || null, warnings: window.__ALEX_WARNINGS__ || [] }; })();
+  const ready = (async () => { await document.fonts.ready; book = await lay(); fit(); return { count: book.count, single: !!book.single, starts: book.starts || [], over: book.over || 0, folios: book.folios || null, covers: book.covers || null, warnings: window.__ALEX_WARNINGS__ || [] }; })();
   return { ready, show, pair, get at() { return at; }, get spot() { return near && { ...near, seen }; }, near(yes, { side = null, x = side == null ? .5 : mid(side), y = .2 } = {}) { near = yes ? { side, x, y } : null; fit(); }, pan(dx, dy) { if (!near) return; near.x += dx / (book.w * (book.single ? 1 : 2) * scale); near.y += dy / (book.h * scale); fit(); if (dx) near.side = looked(); } };
 })();
 `;
 // Sheets the paginator has made. label: what each says its number is.
 const LAY_SHEETS = (after = '') => `async function lay() {
   const r = window.__ALEX_PAGINATE__(), hold = document.getElementById('book-pages'), all = [...hold.children], w = all[0].offsetWidth, h = all[0].offsetHeight; ${after}
-  const folios = all.map((s) => [...s.querySelectorAll('.running-head-bar .rh-left, .running-head-bar .rh-right, .folio-num, .page-no')].map((x) => x.textContent.trim()).find((t) => /^[\\divxlc]+$/.test(t)) || ''); hold.remove();
+  const folios = all.map((s) => s.classList.contains('is-blank') ? null : [...s.querySelectorAll('${after ? '.page-no' : '.running-head-bar .rh-left, .running-head-bar .rh-right, .folio-num'}')].map((x) => x.textContent.trim()).find((t) => /^[\\divxlc]+$/.test(t)) || ''); hold.remove();
   return { count: all.length, w, h, folios, over: r.overflowSheets, starts: r.chapterStarts.map((s) => ({ title: s.title, page: s.physicalPage, files: s.files })), sheet: (n) => all[n - 1] };
 }`;
 
@@ -109,7 +109,9 @@ async function ebook(archiveDir, msId, options, night) {
   const spine = [...opf.matchAll(/<itemref idref="([^"]+)"([^>]*)\/>/g)].filter((m) => !/linear="no"/.test(m[2])).map((m) => m[1]);
   const cover = `data:image/svg+xml;base64,${Buffer.from(read('images/cover.svg')).toString('base64')}`;
   const lang = /<dc:language>([^<]*)/.exec(opf)?.[1] || 'en', dir = /page-progression-direction="rtl"/.test(opf) ? 'rtl' : 'ltr';
-  const files = (await loadManuscriptForExport(archiveDir, msId, options)).chapters.map((c) => c.file), own = new Map(spine.filter((id) => /^ch\d/.test(id)).map((id, i) => [id, files[i] || '']));
+  const ms = await loadManuscriptForExport(archiveDir, msId, options);
+  const covers = Object.fromEntries(Object.entries(coverChoices(ms, options.smartTypography !== false)).map(([id, svg]) => [id, 'data:image/svg+xml;base64,' + Buffer.from(svg).toString('base64')]));
+  const files = ms.chapters.map((c) => c.file), own = new Map(spine.filter((id) => /^ch\d/.test(id)).map((id, i) => [id, files[i] || '']));
   const docs = spine.map((id) => { const x = read(hrefs.get(id)).replace(/(<figure class="picture"><img src=")([^"]+)/g, (_, a, src) => a + dataUrl(zip, 'OEBPS/' + unesc(src))), title = /<title>([\s\S]*?)<\/title>/.exec(x)?.[1] || ''; return id === 'cover' ? `<div class="doc" data-kind="cover"><img alt="" src="${cover}"></div>` : `<div class="doc" data-kind="${/^ch\d|^bib/.test(id) ? 'chapter' : 'front'}" data-title="${title}" data-file="${esc(own.get(id) || '')}"><div class="own" lang="${esc(lang)}" dir="${dir}">${/<body[^>]*>([\s\S]*)<\/body>/.exec(x)?.[1] || ''}</div></div>`; });
   const css = `${face('Literata', 'literata/Literata-VF.woff2')}${face('Literata', 'literata/Literata-Italic-VF.woff2', 'italic')}
 ${read('styles/book.css').replace(/(^|\n)(html|body)(?=[\s.{])/g, '$1.none').replace(/html(?=\[dir)/g, '.own')}
@@ -120,7 +122,7 @@ ${facesFor('Literata, Georgia, serif')}
   const script = `async function lay() {
   const hold = document.getElementById('hold'), pages = [], starts = [];
   for (const d of [...hold.children]) { const n = d.dataset.kind === 'cover' ? 1 : Math.max(1, Math.round((d.scrollWidth + 40) / 424)); if (d.dataset.kind === 'chapter') starts.push({ title: d.dataset.title, page: pages.length + 1, files: [d.dataset.file].filter(Boolean) }); for (let i = 0; i < n; i++) pages.push([d, i]); } hold.remove();
-  return { count: pages.length, w: 480, h: 720, starts, sheet(n) { const [d, i] = pages[n - 1], s = document.createElement('div'); s.className = 'screen'; if (d.dataset.kind === 'cover') s.append(d.firstElementChild.cloneNode()); else { const c = d.cloneNode(true); c.style.left = 48 - i * 424 + 'px'; c.style.clipPath = 'inset(0 ' + -i * 424 + 'px 0 ' + i * 424 + 'px)'; s.append(c); } return s; } };
+  return { covers: ${JSON.stringify(covers)}, count: pages.length, w: 480, h: 720, starts, sheet(n) { const [d, i] = pages[n - 1], s = document.createElement('div'); s.className = 'screen'; if (d.dataset.kind === 'cover') s.append(d.firstElementChild.cloneNode()); else { const c = d.cloneNode(true); c.style.left = 48 - i * 424 + 'px'; c.style.clipPath = 'inset(0 ' + -i * 424 + 'px 0 ' + i * 424 + 'px)'; s.append(c); } return s; } };
 }`;
   const title = /<dc:title>([\s\S]*?)<\/dc:title>/.exec(opf)?.[1] || '';
   return page({ title, css, body: `<div id="hold">${docs.join('')}</div>`, script, night, lang, dir, warnings });

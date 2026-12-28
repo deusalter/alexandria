@@ -150,6 +150,17 @@ function wrapSvgLines(text, maxUnits, maxLines) {
  * Scales font size down gracefully for long titles and appends an ellipsis + warning if still truncated.
  */
 const capitals = (text) => hasCapitals(lineWay(text).lang);
+function coverWords(ms, smart) {
+  const dress = text => smart && text ? smartenText(text) : text || '';
+  return { title: dress(ms.title), subtitle: dress(ms.subtitle), author: dress(ms.author) };
+}
+
+// Pointing at another cover in the preview need not rebuild the book.
+export function coverChoices(ms, smart = true) {
+  const words = coverWords(ms, smart);
+  return Object.fromEntries(Object.keys(COVER_THEMES).map(id => [id, buildCoverSvg(words, id)]));
+}
+
 function buildCoverSvg(ms, styleId, warnings = null) {
   const theme = COVER_THEMES[styleId] || COVER_THEMES.classic;
   const rawTitle = ms.title || 'Untitled';
@@ -893,9 +904,7 @@ export async function exportManuscriptEpub(archiveDir, msId, options = {}) {
   const coverStyle = options.coverStyle || 'classic';
   const publisher = typeof options.publisher === 'string' ? options.publisher.trim() : '';
   const rights = typeof options.rights === 'string' ? options.rights.trim() : '';
-  const displayTitle = smartTypography ? smartenText(ms.title) : ms.title;
-  const displaySubtitle = ms.subtitle ? (smartTypography ? smartenText(ms.subtitle) : ms.subtitle) : '';
-  const displayAuthor = ms.author ? (smartTypography ? smartenText(ms.author) : ms.author) : '';
+  const { title: displayTitle, subtitle: displaySubtitle, author: displayAuthor } = coverWords(ms, smartTypography);
 
   const warnings = [...(citePlan.warnings || [])];
   const manifest = [];
