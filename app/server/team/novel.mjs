@@ -111,7 +111,7 @@ export async function reachOf(archiveDir, novel, about) {
   const own = page || (called && (ranked.find((n) => [n.title, ...n.also].some((s) => keyOf(s) === keyOf(called))) || ranked.find((n) => alike(n.title, called)))) || null;
   const thread = threadOf(cast, line, about);
   const where = line ? Object.keys(line.at).map(Number).sort((a, b) => a - b).filter((n) => chapters.some((c) => c.n === n && c.open)) : [];
-  return { draft, cast, texts, thread, folders: novel.folders || [], much: (n) => line?.at[n]?.length || 0, chapters, notes: its, name: line?.name || about.name || null, names: [about.name, line?.name, ...(line?.also || []), ...(called && own ? [own.title, ...own.also] : [])].filter(Boolean), page: own?.open ? own.path : null, where: about.n && !where.includes(about.n) ? [about.n, ...where] : where };
+  return { draft, cast, texts, thread, folders: novel.folders || [], allFolders: foldersOf(notes), much: (n) => line?.at[n]?.length || 0, chapters, notes: its, name: line?.name || about.name || null, names: [about.name, line?.name, ...(line?.also || []), ...(called && own ? [own.title, ...own.also] : [])].filter(Boolean), page: own?.open ? own.path : null, where: about.n && !where.includes(about.n) ? [about.n, ...where] : where };
 }
 
 /** The notes that name them, living folders before old paper and the one that does it most first; their own page is not among them. What you wrote to yourself in one is not looked at. */
