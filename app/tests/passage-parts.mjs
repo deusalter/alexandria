@@ -10,6 +10,7 @@ import { setExclusion } from '../server/memory/index.mjs';
 import { buildArchivePromptContext } from '../server/vocab/archive-index.mjs';
 import { checkRefsPrivacy } from '../server/connections/judge.mjs';
 import { filterPriorTurnsForPrivacy } from '../server/agents/threads.mjs';
+import { copyQuotationFromReader, resolveQuotationTarget, verifyQuotations } from '../server/scholar/quotations.mjs';
 import { chaptersIn, placeMarks } from '../server/import/place-marks.mjs';
 import { id, workId, prepare, ending } from './looks/note-passage.mjs';
 
@@ -41,7 +42,7 @@ try {
         if (!wanted && what !== 'context') for (const p of ending) assert.ok(!text.includes(p));
       }
       assert.equal((await checkRefsPrivacy(dir, [ref])).allowed, wanted);
-      const turns = [{ id: 'one', by: 'you', text: note }, { id: 'two', by: 'you', text: 'Go on.', anchor: ref }];
+      const turns = [{ id: 'one', by: 'you', text: note }, { id: 'two', by: 'you', text: 'Go on with [' + a.id + '].' }];
       assert.deepEqual((await filterPriorTurnsForPrivacy(dir, null, turns)).allowed.map(t => t.id), wanted ? ['one', 'two'] : []);
     };
     await check(!before);
@@ -56,6 +57,23 @@ try {
   }
   const texts = await chaptersIn(path.join(dir, 'books', workId, 'text'));
   assert.deepEqual(await placeMarks(dir, workId, texts, { before: texts }), { moved: 0, waiting: 0 });
+  const table = 'Tuesday\tFour feet\nFriday\tSeven feet', caption = 'The old landing';
+  for (const [n, quote] of [[7, table], [8, caption], [6, ['reckoning', table, caption, ending[0].slice(0, 12)].join('\n\n')], [9, ending.join('\n\n').slice(3, -5)]]) {
+    const blockId = id + ':' + n;
+    const { quotation, marker, markdown } = await copyQuotationFromReader(dir, { workId, textId: id, blockId, quote });
+    for (const link of [marker, quotation.id]) {
+      const target = await resolveQuotationTarget(dir, link);
+      assert.equal(target.blockId, blockId);
+      assert.equal(target.blockText.slice(target.start, target.end), quote);
+    }
+    const report = await verifyQuotations(dir, { markdown, includeRecords: false });
+    assert.equal(report.exact, 1, JSON.stringify(report));
+    assert.equal((await verifyQuotations(dir, { markdown: markdown.replace(quote.split('\n')[0], 'Something else.'), includeRecords: false })).exact, 0);
+  }
+  assert.equal((await verifyQuotations(dir)).exact, 4);
+  for (const quote of [ending[0] + '\n\n' + ending[2], ending.slice(1).join('\n\n')]) {
+    await assert.rejects(copyQuotationFromReader(dir, { workId, textId: id, blockId: parts[0].block, quote }), /does not appear/);
+  }
   console.log('PASS: a note over several paragraphs, a table and a picture caption');
 } finally {
   await fs.rm(root, { recursive: true, force: true });

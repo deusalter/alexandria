@@ -127,8 +127,7 @@ export function makeQuoting(room) {
       key = (await room.api('POST', '/api/works/' + encodeURIComponent(work.id) + '/source')).source.id;
       const t = await room.A.loadText?.(textId).catch(() => null), b = t?.blocks?.find((x) => x.id === block), from = start ?? b?.text?.indexOf(text.split('\n')[0]) ?? -1; if (from >= 0) page = pageOf(b, from, from + text.split('\n')[0].length);
       if (t && !page) { await room.A.loadWorkTexts?.(work.id).catch(() => null); chapter = chapterOf(t, (room.A.texts || []).filter((x) => x.workId === work.id), [work.title, work.short]); }
-      // Words from more than one paragraph have no single line to go back to: they are cited, and not followed.
-      try { mark = (await room.api('POST', '/api/scholar/quotations/copy', { workId: work.id, textId, blockId: block, quote: text, ...(page ? { page } : {}), sourceId: key, manuscriptId: room.id })).marker; } catch (e) { if (e.status !== 400) throw e; }
+      mark = (await room.api('POST', '/api/scholar/quotations/copy', { workId: work.id, textId, blockId: block, quote: text, ...(page ? { page } : {}), sourceId: key, manuscriptId: room.id })).marker;
     } catch (e) { return or ? or(aim) : room.say('It could not be quoted. ' + e.message); }
     const view = room.view(); if (dead || !view) return; const state = view.state, long = /\n/.test(text) || text.split(/\s+/).length > 40, chosen = aim || state.selection.main, stayed = chosen.to === state.selection.main.to,
       // A whole paragraph chosen reaches to the next one: what lies between them stays.
