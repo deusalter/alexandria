@@ -1,6 +1,6 @@
-/* The leaf below the shelf and the same book taken down. All of this comes from the catalogue. */
-import { A, agentName, coverOf } from './archive.js';
-import { h, picture, shape } from './dom.js';
+/* The leaf below the shelf. All of this comes from the catalogue. */
+import { A, agentName } from './archive.js';
+import { h, shape } from './dom.js';
 import { fold } from './match.js';
 import { firstLine } from './library-passage.js';
 import { count } from './pieces.js';
@@ -110,96 +110,6 @@ export function journal() {
   };
 }
 
-export function takeDown(page, shelf, ctx, leaf, details) {
-  const ids = ctx.groups.flatMap(g => g.ids);
-  const panel = h('dialog', { class: 'lib-down even', 'aria-labelledby': 'down-title' });
-  const back = h('button', { class: 'word lib-put', type: 'button', onclick: () => panel.close() }, 'Put back');
-  const neighbours = h('div', { class: 'lib-near' }), cover = h('div', { class: 'lib-cover' }), side = h('div', { class: 'lib-side' });
-  const enter = h('button', { type: 'button', class: 'primary', onclick: () => ctx.open(ctx.selected) });
-  const all = h('button', { type: 'button', class: 'word lib-all', hidden: true, 'aria-controls': 'down-notes' });
-  side.id = 'down-notes';
-  const foot = h('div', { class: 'lib-foot' }, all, enter);
-  panel.append(neighbours, cover, h('section', { class: 'lib-page' }, side, foot), back); page.append(panel);
-  // A quotation and its note stay together. Measure with the controls in their own row.
-  const fade = () => side.classList.toggle('lib-fade', side.scrollTop + side.clientHeight < side.scrollHeight - 1);
-  side.addEventListener('scroll', fade, { passive: true });
-  const preview = () => {
-    if (!panel.open) return;
-    if (all.ariaExpanded === 'true') return fade();
-    const marks = [...side.querySelectorAll('.lib-mark')];
-    for (const mark of marks) mark.hidden = false;
-    const fits = mark => mark.getBoundingClientRect().bottom <= side.getBoundingClientRect().bottom - side.scrollTop + .5;
-    const focused = document.activeElement === all;
-    // Try the full page first. If it needs a second button, that button can take another line.
-    all.hidden = true;
-    if (!marks.length || fits(marks.at(-1))) {
-      if (focused) enter.focus({ preventScroll: true });
-      return fade();
-    }
-    all.textContent = marks.length === 1 ? 'Show mark' : 'All ' + count(marks.length, 'mark');
-    all.hidden = false;
-    const cut = marks.findIndex(mark => !fits(mark));
-    if (cut >= 0) for (const mark of marks.slice(cut)) mark.hidden = true;
-    if (focused) all.focus({ preventScroll: true });
-    fade();
-  };
-  all.onclick = () => {
-    const rest = [...side.querySelectorAll('.lib-mark[hidden]')];
-    all.ariaExpanded = String(!!rest.length);
-    if (!rest.length) { side.scrollTop = 0; preview(); return; }
-    for (const mark of rest) mark.hidden = false;
-    all.textContent = 'Show less';
-    rest[0].focus(); fade();
-  };
-  const size = new ResizeObserver(preview);
-
-  // Keep at least half the gap in sight, including when the book is on a middle board.
-  const place = () => {
-    const box = document.getElementById('book-' + ctx.selected)?.getBoundingClientRect();
-    if (!box) return;
-    const middle = box.top + box.height / 2;
-    panel.classList.toggle('above', middle > innerHeight / 2);
-    panel.style.maxHeight = Math.max(middle, innerHeight - middle) + 'px';
-  };
-  shelf.addEventListener('scrollend', () => { if (panel.open) place(); });
-  const show = id => {
-    if (id !== ctx.selected) ctx.select(id);
-    const w = A.get(id), i = ids.indexOf(id), begin = Math.max(0, Math.min(i - 4, ids.length - 9));
-    const { thread, draw, margin, ties } = leaf(w, true);
-    const { by, of, said, word, more } = details(w);
-    place();
-    neighbours.replaceChildren(...ids.slice(begin, begin + 9).map(x => h('button', { type: 'button', 'aria-current': x === id ? 'true' : null, onclick: () => show(x) }, name(A.get(x)))));
-    const title = h('h2', { id: 'down-title', 'aria-label': w.title || id }, more || w.title || id);
-    dressCover(cover, w);
-    enter.textContent = word;
-    side.replaceChildren(...[h('small', null, [by, of].filter(Boolean).join(' · ')), title, thread, margin, said, ties].filter(Boolean));
-    side.scrollTop = 0;
-    page.classList.add('lib-gap');
-    all.ariaExpanded = 'false'; all.hidden = true;
-    if (!panel.open) { panel.showModal(); size.observe(panel); size.observe(foot); }
-    preview();
-    draw(); enter.focus({ preventScroll: true });
-  };
-  panel.addEventListener('click', e => {
-    const r = panel.getBoundingClientRect();
-    if (e.target === panel && (e.clientY < r.top || e.clientY > r.bottom)) panel.close();
-  });
-  panel.addEventListener('close', () => { size.disconnect(); page.classList.remove('lib-gap'); shelf.focus({ preventScroll: true }); });
-  panel.addEventListener('keydown', e => {
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
-    e.stopPropagation();
-    const by = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -1, ArrowDown: 1 }[e.key];
-    if (by) { e.preventDefault(); show(ids[(ids.indexOf(ctx.selected) + by + ids.length) % ids.length]); }
-    if (e.key.toLowerCase() === 'e') side.querySelector('h2 a')?.click();
-  });
-  shelf.addEventListener('click', e => {
-    if (e.target.closest('[aria-selected=true][role=option]') && e.detail < 2) {
-      e.stopPropagation(); show(ctx.selected);
-    }
-  }, true);
-  return show;
-}
-
 /* A binder's tools. The publisher and set decide the pattern. A copy keeps its own wear. */
 
 const number = s => {
@@ -218,13 +128,6 @@ function edition(w) {
   const e = { type, faded, old, modern, die };
   editions.set(w, e); return e;
 }
-export function dressCover(cover, w) {
-  cover.style.setProperty('--cloth', w.spineColor || 'var(--ground-ink)');
-  delete cover.dataset.board;
-  const plain = () => { cover.dataset.board = board(w); cover.replaceChildren(h('div', null, h('em', null, w.title), h('small', null, w.author))); };
-  if (w.cover && !w.coverLost && w.binding !== 'cloth') cover.replaceChildren(picture(coverOf(w), { alt: '', onerror: plain })); else plain();
-}
-
 const board = w => ['label', 'marble', 'stamp', 'series', 'wrapper'][edition(w).die % 5];
 const rules = y => 'M1 ' + y + 'h30m-30 3h30';
 const leaf = 'M16 0C7 12 25 12 16 0M16 12Q4 12 5 4Q12 4 16 12Q20 4 27 4Q28 12 16 12M16 8v9';
