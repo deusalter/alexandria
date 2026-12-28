@@ -198,7 +198,7 @@ export function makeDrawerNotes(o) {
   function refresh() {
     gen++; loaded = false; loading = false; allPool = null; poolLoading = false;
     folderNotes.clear(); folderLoading.clear();
-    if (o.isOpen?.() && !dead) { loadSummary(); if (query.trim()) loadPool(); }
+    if ((o.isOpen?.() || o.wantFirstNote?.()) && !dead) { loadSummary(); if (query.trim()) loadPool(); }
   }
 
   return {

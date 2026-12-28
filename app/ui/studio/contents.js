@@ -1,6 +1,7 @@
 // The structure of a manuscript: its parts, its chapters and the scenes of the open one, each with a line as long as it
 // is. Going through it moves the page behind; moving something in it moves the words. Below it, the one chosen.
 import { offer, OPEN } from '../js/mind/templates.js';
+import { openMenu } from '../js/menu.js';
 import { EditorSelection } from '../vendor/codemirror/state.js';
 import { h } from '../reader/set.js';
 import { inSight, putBack } from '../js/in-sight.js';
@@ -14,40 +15,78 @@ import { shownName, spoken, unnoted } from './setting.js';
 
 // o: { host, view, draft, msId, api, essay, home, embedded, embedHost, width(), go(pos), back(spot), spot(), generic(i, state), words(s), total(), today(), goals(), want({ targetWords, targetDate, dayTarget }), share(), noteDay(), num(n), say(text, act), meta(), announce(words), undo(), redo(), onLayout(), onClose(from), projects(), openProject(id), newProject(), openNote(path), newNote(called), openTool(kind), bringDraft, bringNotes }
 export function makeContents(o) {
-  const { view, draft } = o, st = () => view.state; let open = false, embedded = false, dead = false, rows = [], on = 0, from = null, was = null, wait = 0, drag = null, trail = [], editingKey = null, editingBook = false, switching = false, tab = 'chapters', toolsGen = 0;
+  const { view, draft } = o, st = () => view.state; let open = false, embedded = false, dead = false, rows = [], on = 0, from = null, was = null, wait = 0, drag = null, trail = [], editingKey = null, renamingKey = null, renamingInput = null, editingBook = false, switching = false, tab = 'chapters', toolsGen = 0, titleClickTimer = 0, seenNotesCount = null;
   const hasTool = { versions: false, people: false, days: false };
   const field = (cls, name, more = {}) => h('input', { type: 'text', class: 'pp-field ' + cls, placeholder: name, autocomplete: 'off', ...more });
   const titled = () => o.meta().title === UNTITLED ? '' : o.meta().title;
-  const titleLink = h('a', { class: 'pp-book-home', href: o.home || '#studio' }, o.meta().title || UNTITLED);
+  const titleLink = h('a', {
+    class: 'pp-book-home',
+    href: o.home || '#studio',
+    onclick: (e) => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button || e.detail === 0) return;
+      e.preventDefault();
+      clearTimeout(titleClickTimer);
+      if (e.detail >= 2) { setBookEdit(true, 'title'); return; }
+      const href = titleLink.getAttribute('href');
+      titleClickTimer = setTimeout(() => { titleClickTimer = 0; if (!dead && !editingBook && href) location.hash = href; }, 220);
+    },
+    ondblclick: (e) => { e.preventDefault(); e.stopPropagation(); clearTimeout(titleClickTimer); titleClickTimer = 0; setBookEdit(true, 'title'); },
+    oncontextmenu: (e) => { e.preventDefault(); e.stopPropagation(); openBookMenu(); },
+    onkeydown: (e) => {
+      if (e.key === 'F2') { e.preventDefault(); e.stopPropagation(); setBookEdit(true, 'title'); }
+      else if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) { e.preventDefault(); e.stopPropagation(); openBookMenu(); }
+    },
+  }, o.meta().title || UNTITLED);
   const switchBtn = h('button', { type: 'button', class: 'pp-book-switch', 'aria-label': 'Switch project', 'aria-expanded': 'false', 'aria-haspopup': 'listbox', onclick: () => setSwitching(!switching) }, chevron(true));
-  const title = field('pp-book', 'Title of the manuscript', { placeholder: UNTITLED, 'aria-label': 'Title of the manuscript', onchange: () => { const t = title.value.trim(), now = () => { title.value = titled(); }; if (!t) now(); else if (t !== o.meta().title) draft.patch({ title: t }).catch(() => { if (title.value.trim() === t) now(); o.say('The title could not be saved.'); }); } });
+  const title = field('pp-book', 'Title of the manuscript', { placeholder: UNTITLED, 'aria-label': 'Title of the manuscript', hidden: true, onchange: () => { const t = title.value.trim(), now = () => { title.value = titled(); }; if (!t) now(); else if (t !== o.meta().title) draft.patch({ title: t }).catch(() => { if (title.value.trim() === t) now(); o.say('The title could not be saved.'); }); } });
   const unkept = () => { later(); o.say('The number could not be saved.'); };
   const goal = (label, get, set) => { const el = h('input', { type: 'text', inputmode: 'numeric', class: 'pp-goal', 'aria-label': label, title: label, 'aria-description': '', placeholder: '–', onchange: () => { const n = parseInt(el.value.replace(/[^\d]/g, ''), 10); set(n > 0 ? n : null); el.value = n > 0 ? o.num(n) : ''; }, onfocus: () => el.select() }); el.sync = () => { if (document.activeElement !== el) el.value = get() ? o.num(get()) : ''; }; return el; };
   const count = h('span'), day = h('span'), bookGoal = goal('Words you want in the whole', () => o.goals().words, (n) => o.want(n ? { targetWords: n } : { targetWords: null, targetDate: null }).then(later, unkept)), dayGoal = goal('Words you want in a day', () => o.goals().day, (n) => o.want({ dayTarget: n }).then(later, unkept));
   const by = dayField({ label: 'The day you want it by', className: 'pp-goal pp-date', onPick: (day) => o.want({ targetDate: day }).then(later, () => { by.set(o.goals().until); o.say('The day could not be saved.'); }) }), until = h('span', { class: 'pp-until' }, ' by ', by.el);
   const today = h('span', null, day, ' today of ', dayGoal);
-  const bookEditBtn = h('button', { type: 'button', class: 'pp-more pp-book-more', 'aria-expanded': 'false', 'aria-label': 'Edit book', onclick: () => { setSwitching(false); setBookEdit(!editingBook, true); } }, 'Edit');
   const goalLine = h('div', { class: 'pp-sums pp-goal-line', hidden: true });
-  const bookEdit = h('div', { class: 'pp-book-edit', hidden: true }, title, h('div', { class: 'pp-sums' }, h('span', null, count, ' of ', bookGoal, until), today));
+  const bookEdit = h('div', { class: 'pp-book-edit', hidden: true }, h('div', { class: 'pp-sums' }, h('span', null, count, ' of ', bookGoal, until), today));
   const switcher = h('div', { class: 'pp-projects', hidden: true, role: 'listbox', 'aria-label': 'Projects' });
   const chaptersTabBtn = h('button', { type: 'button', role: 'tab', class: 'pp-tab', 'aria-selected': 'true', onclick: () => setTab('chapters', true) }, o.essay ? 'Sections' : 'Chapters');
   const notesTabCount = h('span', { class: 'pp-tab-n', hidden: true });
   const notesTabBtn = h('button', { type: 'button', role: 'tab', class: 'pp-tab', 'aria-selected': 'false', onclick: () => setTab('notes', true) }, 'Notes', notesTabCount);
-  const tabsBar = h('div', { class: 'pp-tabs', role: 'tablist', 'aria-label': 'Book drawer', onkeydown: (e) => { if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return; e.preventDefault(); const next = tab === 'chapters' ? 'notes' : 'chapters'; setTab(next, false); (next === 'notes' ? notesTabBtn : chaptersTabBtn).focus({ preventScroll: true }); } }, chaptersTabBtn, notesTabBtn);
-  const top = h('div', { class: 'pp-top pp-toc-top' }, h('div', { class: 'pp-toc-head' }, titleLink, switchBtn, bookEditBtn), goalLine, switcher, bookEdit, tabsBar);
+  const closeBtn = h('button', { type: 'button', class: 'pp-toc-close', 'aria-label': 'Close contents', 'aria-expanded': 'true', onclick: () => close() }, 'Contents');
+  const tabsBar = h('div', { class: 'pp-tabs', role: 'tablist', 'aria-label': 'Book drawer', onkeydown: (e) => { if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return; e.preventDefault(); const next = tab === 'chapters' ? 'notes' : 'chapters'; setTab(next, false); (next === 'notes' ? notesTabBtn : chaptersTabBtn).focus({ preventScroll: true }); } }, chaptersTabBtn, notesTabBtn, closeBtn);
+  const top = h('div', { class: 'pp-top pp-toc-top' }, h('div', { class: 'pp-toc-head' }, titleLink, title, switchBtn), goalLine, switcher, bookEdit, tabsBar);
   const list = h('div', { class: 'pp-list', id: 'desk-list', role: 'listbox', tabindex: '0', 'aria-label': 'Parts, chapters and scenes' }), gap = h('div', { class: 'pp-gap', hidden: true });
   const editingRow = () => (editingKey ? rows.find((x) => x.key === editingKey) || null : null);
   const name = field('pp-name', 'Name', { 'aria-label': 'Name', onchange: () => { const r = editingRow(); if (r && !r.inner) view.dispatch(rename(st(), r.i, name.value)); } }), about = h('textarea', { class: 'pp-about', rows: '2', 'data-kept': 'yes', placeholder: 'What happens in it', onchange: () => { const r = editingRow(); if (r?.s.kind === 'chapter') { draft.tell(r.s.n, { summary: about.value.trim() }); later(); } } });
   const long = h('span'), chapterGoal = goal('Words you want in this chapter', () => draft.more.get((editingRow() || rows[on])?.s.n)?.target, (n) => { const r = editingRow(); if (r?.s.kind === 'chapter') { draft.tell(r.s.n, { target: n }); later(); } });
-  const button = (word, fn, key) => h('button', { type: 'button', title: key || null, onclick: fn }, word), off = button('Remove', () => take(), 'Delete'), runOn = button('Join', () => { const r = rows[on], t = r && joinUp(st(), r.i); if (!t) return; const before = 'c' + section(st(), r.i - 1).n; clearCardWritten(); editingKey = null; view.dispatch({ ...t, scrollIntoView: false }); draw(before); list.focus({ preventScroll: true }); o.say('Joined to the one before.', { word: 'Undo', fn: () => undone(r.key) }); }, 'Join to the chapter before');
+  const button = (word, fn, key) => h('button', { type: 'button', title: key || null, onclick: fn }, word), off = button('Remove', () => take(), 'Delete'), runOn = button('Join', () => joinRow(), 'Join to the chapter before');
   const card = h('div', { class: 'pp-card pp-edit', hidden: true }, name, about, h('div', { class: 'pp-acts' }, h('span', { class: 'pp-long' }, long, ' of ', chapterGoal), runOn, off));
-  function setBookEdit(yes, focusTitle = false) {
-    if (editingBook === yes && !focusTitle) return;
+  function joinRow() {
+    const r = rows[on], t = r && joinUp(st(), r.i); if (!t) return;
+    const before = 'c' + section(st(), r.i - 1).n;
+    clearCardWritten(); editingKey = null; cancelInlineRename();
+    view.dispatch({ ...t, scrollIntoView: false }); draw(before); list.focus({ preventScroll: true });
+    o.say('Joined to the one before.', { word: 'Undo', fn: () => undone(r.key) });
+  }
+  function openBookMenu() {
+    setSwitching(false);
+    openMenu(titleLink, [
+      { label: 'Rename', act: () => setBookEdit(true, 'title') },
+      { label: 'Goals', act: () => setBookEdit(true, 'goal') },
+      { label: 'Switch project', act: () => { setBookEdit(false); setSwitching(true); } },
+    ], { within: el, label: o.meta().title || UNTITLED });
+  }
+  function setBookEdit(yes, focusWhat = false) {
+    if (editingBook === yes && !focusWhat) return;
     if (!yes && editingBook) commit();
     editingBook = yes;
+    titleLink.hidden = yes;
+    title.hidden = !yes;
     bookEdit.hidden = !yes;
-    bookEditBtn.setAttribute('aria-expanded', String(yes));
-    if (yes) { sums(); if (focusTitle) title.focus({ preventScroll: true }); }
+    if (yes) {
+      setSwitching(false);
+      sums();
+      if (focusWhat === 'goal') { bookGoal.focus({ preventScroll: true }); bookGoal.select?.(); }
+      else if (focusWhat) { title.focus({ preventScroll: true }); title.select?.(); }
+    }
   }
   // An empty chapter has your chapter templates lying in its card. n: a chapter just made, wherever you have gone since.
   const chapter = (n) => { if (n) return sectionOf(st(), 'chapter', n); const r = rows[on]; return r && !r.inner && r.s.kind === 'chapter' ? section(st(), r.i) : null; };
@@ -62,7 +101,7 @@ export function makeContents(o) {
     back: () => list.focus({ preventScroll: true }),
   });
   card.append(names);
-  const notes = makeDrawerNotes({ api: o.api, msId: o.msId, num: o.num, say: o.say, openNote: o.openNote, newNote: o.newNote, bringNotes: o.bringNotes, isOpen: () => open, onCount: (n) => { notesTabCount.textContent = n > 0 ? o.num(n) : ''; notesTabCount.hidden = n <= 0; } });
+  const notes = makeDrawerNotes({ api: o.api, msId: o.msId, num: o.num, say: o.say, openNote: o.openNote, newNote: o.newNote, bringNotes: o.bringNotes, isOpen: () => open, wantFirstNote: () => o.wantFirstNote?.(), onCount: (n) => { const wasZero = seenNotesCount === 0; seenNotesCount = n; notesTabCount.textContent = n > 0 ? o.num(n) : ''; notesTabCount.hidden = n <= 0; if (wasZero && n > 0) o.onFirstNote?.(); } });
   const footBtns = {
     sources: h('button', { type: 'button', onclick: () => o.openTool?.('sources') }, 'Sources'),
     questions: h('a', { href: '#questions/' + encodeURIComponent(o.msId || '') }, 'Questions'),
@@ -109,16 +148,84 @@ export function makeContents(o) {
     card.hidden = !showCard;
     if (showCard && r.el.nextSibling !== card) r.el.after(card);
     else if (!showCard && card.parentNode !== el) el.append(card);
-    for (const row of rows) {
-      const b = row.editBtn;
-      if (!b) continue;
-      const isChosen = row === r;
-      b.tabIndex = isChosen ? 0 : -1;
-      b.setAttribute('aria-expanded', String(isChosen && showCard));
+  }
+  function cancelInlineRename(focusList = false) {
+    if (!renamingKey && !renamingInput) return;
+    if (renamingInput) { written.delete(renamingInput); renamingInput.remove(); renamingInput = null; }
+    const row = renamingKey ? rows.find((x) => x.key === renamingKey) : null;
+    renamingKey = null;
+    if (row?.el) row.el.classList.remove('is-renaming');
+    if (focusList) list.focus({ preventScroll: true });
+  }
+  function commitInlineRename(focusList = false) {
+    if (!renamingKey || !renamingInput) return;
+    const key = renamingKey, inp = renamingInput, val = inp.value;
+    const r = rows.find((x) => x.key === key);
+    written.delete(inp);
+    renamingKey = null;
+    renamingInput = null;
+    inp.remove();
+    if (r?.el) r.el.classList.remove('is-renaming');
+    if (r && !r.inner && val !== r.s.title) view.dispatch(rename(st(), r.i, val));
+    draw(key);
+    if (focusList) list.focus({ preventScroll: true });
+  }
+  function startInlineRename(r) {
+    if (!r || r.inner) return;
+    closeEdit(false);
+    cancelInlineRename(false);
+    if (rows[on] !== r) choose(rows.indexOf(r), null);
+    const curRow = rows.find((x) => x.key === r.key);
+    if (!curRow) return;
+    renamingKey = curRow.key;
+    const inp = field('pp-inline-name', o.generic(curRow.i, st()), {
+      'aria-label': 'Name',
+      value: curRow.s.title,
+      onchange: () => commitInlineRename(false),
+      onblur: () => { if (renamingInput === inp) commitInlineRename(false); },
+      onkeydown: (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); commitInlineRename(true); }
+        else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancelInlineRename(true); }
+      },
+    });
+    renamingInput = inp;
+    curRow.el.classList.add('is-renaming');
+    curRow.el.append(inp);
+    inp.focus({ preventScroll: true });
+    inp.select?.();
+  }
+  function canShift(r, d) {
+    if (!r || r.inner) return false;
+    const state = st(), l = state.field(places), k = reach(state, r.i);
+    let to = d < 0 ? r.i - 1 : r.i + k + 1;
+    if (r.s.kind === 'part') {
+      if (d < 0) while (to > 0 && l[to].kind !== 'part') to--;
+      else while (to < l.length && l[to].kind !== 'part') to++;
     }
+    return to >= 0 && to <= l.length && !!move(state, r.i, to);
+  }
+  function openRowMenu(r) {
+    if (!r || r.inner) return;
+    if (rows[on] !== r) choose(rows.indexOf(r), null);
+    const curRow = rows.find((x) => x.key === r.key);
+    if (!curRow) return;
+    const isCh = curRow.s.kind === 'chapter';
+    const chCount = st().field(places).filter((e) => e.kind === 'chapter').length;
+    const items = [
+      { label: 'Rename', act: () => startInlineRename(curRow) },
+      ...(isCh && o.openPlan ? [{ label: 'Plan', act: () => { const n = curRow.s.n; was = null; if (!embedded) close(true); o.openPlan(n); } }] : []),
+      { label: isCh ? (o.essay ? 'New section after' : 'New chapter after') : (o.essay ? 'New section' : 'New chapter'), act: () => fresh('chapter') },
+      ...(canShift(curRow, -1) ? [{ label: 'Move up', act: () => { shift(-1); list.focus({ preventScroll: true }); } }] : []),
+      ...(canShift(curRow, 1) ? [{ label: 'Move down', act: () => { shift(1); list.focus({ preventScroll: true }); } }] : []),
+      ...(isCh && section(st(), curRow.i - 1)?.kind === 'chapter' ? [{ label: 'Join to previous', act: () => joinRow() }] : []),
+      ...(isCh ? [{ label: 'Summary & goal', act: () => openEdit(curRow, true) }] : []),
+      ...(!isCh || chCount >= 2 ? [null, { label: 'Put away', act: () => take() }] : []),
+    ];
+    openMenu(curRow.el, items, { within: el, label: shownName(curRow.s.title) || o.generic(curRow.i, st()) });
   }
   function openEdit(r, focusField = true) {
     if (!r || r.inner) return;
+    cancelInlineRename(false);
     if (rows[on] !== r) choose(rows.indexOf(r), null);
     editingKey = r.key;
     placeCard();
@@ -142,14 +249,14 @@ export function makeContents(o) {
   const rule = (n, most, goal) => h('i', { class: 'pp-rule', style: `--long:${(n / most * 100).toFixed(2)}%${goal ? `;--goal:${(Math.min(goal, most) / most * 100).toFixed(2)}%` : ''}`, 'data-goal': goal ? '' : null });
   // calm: something changed while you may be looking at another row than the one that is chosen, and you stay there.
   function draw(keep, calm = false) {
+    if (renamingInput && document.activeElement === renamingInput) return;
     const at_ = calm && inSight(list, '.pp-row', (x) => x.id); const state = st(), all = sections(state), cur = indexAt(state, state.selection.main.head), key = keep || (rows[on] && rows[on].key), most = Math.max(1, ...all.map((s) => s.kind === 'chapter' ? Math.max(o.words(s), draft.more.get(s.n)?.target || 0) : 0)); rows = []; let no = 0; const out = [];
-    const editBtn = (rowKey, label) => h('button', { type: 'button', class: 'pp-more', tabindex: '-1', 'aria-expanded': 'false', 'aria-label': label, onclick: (e) => { e.stopPropagation(); const curRow = rows.find((x) => x.key === rowKey); if (!curRow) return; if (editingKey === curRow.key) closeEdit(true); else openEdit(curRow); } }, 'Edit');
     const put = (r, cls, said, ...kids) => { r.el = h('div', { class: 'pp-row ' + cls, role: 'option', id: 'dk-' + r.key, 'aria-label': said, 'aria-selected': 'false' }, ...kids); r.el._r = r; rows.push(r); out.push(r.el); };
     for (const s of all) {
       const bare = !s.title.trim(), words = bare && s.kind === 'chapter' ? first({ from: propsEnd(st(), s) || s.body, to: s.end }) : '', text = shownName(s.title) || o.generic(s.i, state);   // one without a name is known by its first words
-      if (s.kind === 'part') { const r = { key: 'p' + s.n, s, i: s.i }; r.editBtn = editBtn(r.key, 'Edit part'); put(r, 'part' + (bare ? ' bare' : '') + (s.i === cur ? ' here' : ''), /^part\b/i.test(text) ? text : 'Part: ' + text, h('span', { class: 'pp-t' }, text), r.editBtn); continue; }
-      no++; const n = o.words(s), more = draft.more.get(s.n) || {}, r = { key: 'c' + s.n, s, i: s.i }; r.editBtn = editBtn(r.key, 'Edit chapter');
-      put(r, 'chapter' + (bare ? ' bare' : '') + (s.i === cur ? ' here' : ''), [(o.essay || (bare && !words) ? '' : no + ' ') + (words || text), more.summary, n ? `${o.num(n)} ${n === 1 ? 'word' : 'words'}` : 'empty'].filter(Boolean).join(', '), o.essay || (bare && !words) ? null : h('span', { class: 'pp-n' }, String(no)), h('span', { class: 'pp-t' }, words ? h('span', { class: 'pp-first' }, words) : text, more.summary ? h('span', { class: 'pp-what' }, more.summary) : null, rule(n, most, more.target)), h('span', { class: 'pp-w' }, n ? o.num(n) : ''), r.editBtn);
+      if (s.kind === 'part') { const r = { key: 'p' + s.n, s, i: s.i }; put(r, 'part' + (bare ? ' bare' : '') + (s.i === cur ? ' here' : ''), /^part\b/i.test(text) ? text : 'Part: ' + text, h('span', { class: 'pp-t' }, text)); continue; }
+      no++; const n = o.words(s), more = draft.more.get(s.n) || {}, r = { key: 'c' + s.n, s, i: s.i };
+      put(r, 'chapter' + (bare ? ' bare' : '') + (s.i === cur ? ' here' : ''), [(o.essay || (bare && !words) ? '' : no + ' ') + (words || text), more.summary, n ? `${o.num(n)} ${n === 1 ? 'word' : 'words'}` : 'empty'].filter(Boolean).join(', '), o.essay || (bare && !words) ? null : h('span', { class: 'pp-n' }, String(no)), h('span', { class: 'pp-t' }, words ? h('span', { class: 'pp-first' }, words) : text, more.summary ? h('span', { class: 'pp-what' }, more.summary) : null, rule(n, most, more.target)), h('span', { class: 'pp-w' }, n ? o.num(n) : ''));
       if (s.i === cur) {
         const l = scenes(state, s), apart = l.length > 1 || key === `s${s.n}.0`, heads = headings(state, s), high = Math.min(...heads.map((x) => x.level)), low = high + (heads.length > 12 ? 0 : 1);
         l.forEach((sc, k) => {
@@ -261,19 +368,32 @@ export function makeContents(o) {
   }
   el.addEventListener('keydown', (e) => {
     const k = e.key, inList = e.target === list, done = () => { e.preventDefault(); e.stopPropagation(); };
-    if (k === 'Escape') { done(); if (drag) return drop(false); if (switching) { setSwitching(false); switchBtn.focus({ preventScroll: true }); return; } if (editingBook && bookEdit.contains(e.target)) { setBookEdit(false); list.focus({ preventScroll: true }); return; } if (editingKey && card.contains(e.target)) { closeEdit(true); return; } if (tab === 'notes' && notes.clearQuery()) return; if (embedded) { view.focus(); return; } if (was) o.back(was); was = null; return close(); }
+    if (k === 'Escape') { done(); if (drag) return drop(false); if (switching) { setSwitching(false); switchBtn.focus({ preventScroll: true }); return; } if (renamingKey) { cancelInlineRename(true); return; } if (editingBook && (e.target === title || bookEdit.contains(e.target))) { setBookEdit(false); list.focus({ preventScroll: true }); return; } if (editingKey && card.contains(e.target)) { closeEdit(true); return; } if (tab === 'notes' && notes.clearQuery()) return; if (embedded) { view.focus(); return; } if (was) o.back(was); was = null; return close(); }
     if ((e.ctrlKey || e.metaKey) && /^[zy]$/i.test(k) && inList) { done(); const on2 = k.toLowerCase() === 'y' || e.shiftKey; if ((on2 ? o.redo : o.undo)()) o.announce?.(on2 ? 'Done again.' : 'Undone.'); const key = wound(); if (key) beIn(key); draw(key || rows[on]?.key); return; }
-    if (k === 'Enter' && e.target.matches('input') && e.target !== notes.search) { done(); e.target.blur(); if (e.target === name) { was = null; editingKey = null; const r = rows[on], f = origin(); if (!embedded) close(true); else { placeCard(); openedAt = null; } o.go(into(r), { jumpFrom: f }); } else if (bookEdit.contains(e.target)) { list.focus({ preventScroll: true }); } else closeEdit(true); return; }
+    if (k === 'Enter' && e.target.matches('input') && e.target !== notes.search && e.target !== renamingInput) { done(); e.target.blur(); if (e.target === name) { was = null; editingKey = null; const r = rows[on], f = origin(); if (!embedded) close(true); else { placeCard(); openedAt = null; } o.go(into(r), { jumpFrom: f }); } else if (e.target === title || bookEdit.contains(e.target)) { list.focus({ preventScroll: true }); } else closeEdit(true); return; }
     if (!inList) return; const d = { ArrowDown: 1, ArrowUp: -1, PageDown: 10, PageUp: -10 }[k]; if (d || k === 'Home' || k === 'End') { if (embedded && openedAt == null) openedAt = st().selection.main.head; was ||= o.spot(); }
     if (d && e.altKey) { done(); if (Math.abs(d) === 1) shift(d); } else if (d) { done(); step(on + d); } else if (k === 'Home' || k === 'End') { done(); step(k === 'Home' ? 0 : rows.length - 1); }
-    else if (k === 'Enter') { done(); const r = rows[on], f = origin(); was = null; if (!embedded) close(true); else openedAt = null; o.go(into(r), { jumpFrom: f }); } else if (k === 'Delete') { done(); take(); } else if (k === 'Insert') { done(); fresh('chapter'); } else if (k === 'F2') { done(); openEdit(rows[on]); }
+    else if (k === 'Enter') { done(); const r = rows[on], f = origin(); was = null; if (!embedded) close(true); else openedAt = null; o.go(into(r), { jumpFrom: f }); } else if (k === 'Delete') { done(); take(); } else if (k === 'Insert') { done(); fresh('chapter'); } else if (k === 'F2') { done(); openEdit(rows[on]); } else if (k === 'ContextMenu' || (k === 'F10' && e.shiftKey)) { done(); openRowMenu(rows[on]); }
     else if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing && (/^[\p{L}\p{N}]$/u.test(k) || (k === ' ' && typed && Date.now() - since < 1000))) { done(); if (embedded && openedAt == null) openedAt = st().selection.main.head; was ||= o.spot(); seek(k); }
   });
-  // Pressed twice, it goes there and closes. The first press draws the list anew, so what was pressed is known by its name.
-  let pressed = null, twice = null; list.addEventListener('mousedown', (e) => { if (e.target.closest('.pp-more, .pp-edit, .pp-end')) return; twice = e.detail === 2 ? pressed : null; if (e.detail === 1) pressed = null; });
-  // Where the chapter above has folded in between, the second press meets no row, or the wrong one.
-  list.addEventListener('dblclick', (e) => { if (e.target.closest('.pp-more, .pp-edit, .pp-end')) return; const r = open && twice && rows.find((x) => x.key === twice); if (r) { const f = origin(); if (!embedded) close(true); else openedAt = null; o.go(into(r), { jumpFrom: f }); } });
-  list.addEventListener('pointerdown', (e) => { if (e.target.closest('.pp-more, .pp-edit, .pp-end')) return; const r = e.target.closest('.pp-row')?._r; if (!r || e.button) return; list.focus({ preventScroll: true }); drag = { r, y: e.clientY, id: e.pointerId, on: false, to: null }; addEventListener('pointerup', () => { if (drag && !drag.on) drop(false); }, { once: true }); });   // let go beside the list: nothing was pressed
+  // Right-click on a chapter or part opens its menu.
+  list.addEventListener('contextmenu', (e) => {
+    if (e.target.closest('.pp-edit, .pp-end, input, textarea')) return;
+    const r = e.target.closest('.pp-row')?._r;
+    if (!r || r.inner) return;
+    e.preventDefault(); e.stopPropagation();
+    openRowMenu(r);
+  });
+  // Pressed twice on a chapter or part name, it renames right there in place; on a scene/heading it goes there and closes.
+  let pressed = null, twice = null; list.addEventListener('mousedown', (e) => { if (e.target.closest('.pp-edit, .pp-end, .pp-inline-name')) return; twice = e.detail === 2 ? pressed : null; if (e.detail === 1) pressed = null; });
+  list.addEventListener('dblclick', (e) => {
+    if (e.target.closest('.pp-edit, .pp-end, .pp-inline-name')) return;
+    const r = open && ((twice && rows.find((x) => x.key === twice)) || e.target.closest('.pp-row')?._r);
+    if (!r) return;
+    if (!r.inner) { e.preventDefault(); startInlineRename(r); return; }
+    const f = origin(); if (!embedded) close(true); else openedAt = null; o.go(into(r), { jumpFrom: f });
+  });
+  list.addEventListener('pointerdown', (e) => { if (e.target.closest('.pp-edit, .pp-end, .pp-inline-name')) return; const r = e.target.closest('.pp-row')?._r; if (!r || e.button) return; list.focus({ preventScroll: true }); drag = { r, y: e.clientY, id: e.pointerId, on: false, to: null }; addEventListener('pointerup', () => { if (drag && !drag.on) drop(false); }, { once: true }); });   // let go beside the list: nothing was pressed
   list.addEventListener('pointermove', (e) => {
     if (!drag) return; if (!e.buttons) return drop(false); if (!drag.on) { if (Math.abs(e.clientY - drag.y) < 5) return; drag.on = true; list.setPointerCapture(drag.id); drag.r.el.classList.add('dragged'); }
     drag.x = e.clientX; drag.y1 = e.clientY; over(); drag.roll ||= requestAnimationFrame((t) => roll(t, t));
@@ -294,7 +414,7 @@ export function makeContents(o) {
     const end = (heads ? rows.findLast((x) => x.inner && x.pos <= heads[near.at(-1)].to) : drag.r.inner ? rows.findLast((x) => x.inner) : rows.at(-1)).el, y = next ? next.el.offsetTop : end.offsetTop + end.offsetHeight; gap.hidden = !!into; gap.style.top = y + 'px';
   }
   function drop(yes) {
-    const g = drag; drag = null; gap.hidden = true; cancelAnimationFrame(g?.roll); if (!g) return; g.r.el.classList.remove('dragged'); g.into?.el.classList.remove('into'); if (!g.on) { if (yes) { const same = twice && rows.find((x) => x.key === twice), r = same || g.r; pressed = r.key; was = null; choose(rows.indexOf(r)); if (same) { const f = origin(); if (!embedded) close(true); else openedAt = null; o.go(into(r), { jumpFrom: f }); } else if (embedded) { const f = origin(); openedAt = null; o.go(head(r), { focus: false, y: r.inner ? 60 : undefined, jumpFrom: f }); draw(r.key); } else { see(r); draw(r.key); } } return; }   // a click goes there; looking around with the arrows can be taken back with Escape
+    const g = drag; drag = null; gap.hidden = true; cancelAnimationFrame(g?.roll); if (!g) return; g.r.el.classList.remove('dragged'); g.into?.el.classList.remove('into'); if (!g.on) { if (yes) { const same = twice && rows.find((x) => x.key === twice), r = same || g.r; pressed = r.key; was = null; choose(rows.indexOf(r)); if (same && r.inner) { const f = origin(); if (!embedded) close(true); else openedAt = null; o.go(into(r), { jumpFrom: f }); } else if (!same) { if (embedded) { const f = origin(); openedAt = null; o.go(head(r), { focus: false, y: r.inner ? 60 : undefined, jumpFrom: f }); draw(r.key); } else { see(r); draw(r.key); } } } return; }   // a click goes there; looking around with the arrows can be taken back with Escape
     if (!yes || !g.at) return;
     const state = st(), l = state.field(places);
     if (g.into) { const c = section(state, g.into.i), at = scenes(state, c).length, t = carryScene(state, section(state, g.r.i), g.r.scene, c, at); if (t) { send(t, g.r); draw(`s${c.n}.${at}`); see(rows[on]); } return; }
@@ -319,14 +439,14 @@ export function makeContents(o) {
     }
   }
   function show(by, at) {
-    from = by || null; was = o.spot(); openedAt = st().selection.main.head; trail = []; editingKey = null; setSwitching(at === 'projects'); setBookEdit(at === 'title');
+    from = by || null; was = at === 'passive' ? null : o.spot(); openedAt = st().selection.main.head; trail = []; editingKey = null; cancelInlineRename(false); setSwitching(at === 'projects'); setBookEdit(at === 'title', at === 'title' ? 'title' : false);
     open = true; el.hidden = false; resize(); o.onLayout?.(); rows = []; draw(); o.noteDay(); probeTools(); notes.ensure();
     if (at === 'notes') setTab('notes', false); else { setTab('chapters', false); rows[on]?.el.scrollIntoView({ block: 'center' }); }
-    (at === 'title' ? title : at === 'notes' ? notes.search : at === 'projects' ? switcher.querySelector('button') || list : list).focus({ preventScroll: true });
+    if (at !== 'passive') (at === 'title' ? title : at === 'notes' ? notes.search : at === 'projects' ? switcher.querySelector('button') || list : list).focus({ preventScroll: true });
   }
-  function close(quiet) { if (!open) return; if (el.contains(document.activeElement) && document.activeElement.matches('input, textarea')) document.activeElement.blur(); commit(); editingKey = null; setSwitching(false); setBookEdit(false); placeCard(); if (embedded) return; open = false; clearTimeout(wait); el.hidden = true; o.onLayout?.(); if (!quiet) o.onClose(from); else o.onClose(null); }
+  function close(quiet) { if (!open) return; clearTimeout(titleClickTimer); if (renamingInput) commitInlineRename(false); if (el.contains(document.activeElement) && document.activeElement.matches('input, textarea')) document.activeElement.blur(); commit(); editingKey = null; setSwitching(false); setBookEdit(false); placeCard(); if (embedded) return; open = false; clearTimeout(wait); el.hidden = true; o.onLayout?.(); if (!quiet) o.onClose(from); else o.onClose(null); }
   // A chapter begun where you were writing starts with your template too.
   const started = (n) => { draw('c' + n); names.fill(n); };
   if (o.embedded && (o.embedHost || o.host)) placeIn(o.embedHost || o.host);
-  return { el, show, close, draw, leap, sums, later, resize, commit, started, setTab, placeIn, refreshNotes: () => notes.refresh(), focus: () => (tab === 'notes' ? notes.search : list).focus({ preventScroll: true }), get open() { return open; }, get embedded() { return embedded; }, get tab() { return tab; }, destroy() { dead = true; clearTimeout(wait); notes.destroy(); el.remove(); } };
+  return { el, show, close, draw, leap, sums, later, resize, commit, started, setTab, placeIn, probeNotes: () => notes.ensure(), refreshNotes: () => notes.refresh(), focus: () => (tab === 'notes' ? notes.search : list).focus({ preventScroll: true }), get open() { return open; }, get embedded() { return embedded; }, get tab() { return tab; }, destroy() { dead = true; clearTimeout(wait); clearTimeout(titleClickTimer); notes.destroy(); el.remove(); } };
 }

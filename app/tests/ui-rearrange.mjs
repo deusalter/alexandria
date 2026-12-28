@@ -314,7 +314,7 @@ await rearrangeSuite(async ({ check, srv, page, post, send, at, book, road, ledg
       await at(one.slice(1));
       await page.waitForSelector('.cm-content');
       await page.waitForFunction(id => window.ALEXANDRIA.get(id), two);
-      await page.click('.read-foot >> text=Notes');
+      await page.keyboard.press('Alt+b');
       await page.click('.beside-kinds button:text-is("Books")');
       await page.click('.beside-choose >> text=Letters to a Tide');
       await page.waitForSelector('.desk-beside [data-block]');

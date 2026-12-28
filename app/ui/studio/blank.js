@@ -6,7 +6,7 @@ import { Decoration, EditorView, keymap, WidgetType } from '../vendor/codemirror
 import { offer, OPEN, SPOT, withName } from '../js/mind/templates.js';
 import { h } from '../reader/set.js';
 import { beginning, lets } from './caret.js';
-import { indexAt, section, sectionOf, structural } from './text.js';
+import { indexAt, section, sectionOf, sections, structural } from './text.js';
 
 // The chapter at a place in the draft, while nothing is written in it.
 function emptyAt(state, pos) {
@@ -47,8 +47,10 @@ const named = EditorState.transactionFilter.of((tr) => {
 const into = (view) => { const at = view.state.selection.main.head, s = section(view.state, indexAt(view.state, at)), to = s && at <= s.head ? beginIn(view.state, s) : null; if (to == null) return false; view.dispatch({ selection: { anchor: to }, scrollIntoView: true, userEvent: 'select' }); return true; };
 
 // meta(): the manuscript. Up and Down pass the names by; Tab goes to them and Esc comes back.
-export function blank(meta) {
+export function blank(meta, bring = null) {
   let names = null;
+  const isNewEmptyBook = (state) => Boolean(bring && emptyHere(state) && sections(state).filter((s) => s.kind === 'chapter').length === 1);
+  const bringRow = () => h('div', { class: 'ed-bring' }, h('a', { href: bring }, 'Bring in'));
   const lying = (view) => names ||= offer('chapter', {
     empty: () => !!emptyHere(view.state),
     vars: () => ({ chapter: OPEN.chapter, manuscript: meta().title }),
@@ -60,8 +62,8 @@ export function blank(meta) {
   // below, the page would move under the button you are holding, and words you never meant would be selected.
   const room = () => { const copy = names.cloneNode(true); copy.hidden = !names.childElementCount; return copy; };
   class Names extends WidgetType {
-    constructor(n, here) { super(); this.n = n; this.here = here; }
-    eq(other) { return other.n === this.n && other.here === this.here; }
+    constructor(n, here, showBring) { super(); this.n = n; this.here = here; this.showBring = showBring; }
+    eq(other) { return other.n === this.n && other.here === this.here && other.showBring === this.showBring; }
     toDOM(view) {
       const box = h('div', { class: 'ed-under' });
       // Around the templates it is empty page: a press there is one in the chapter, not in its name.
@@ -70,18 +72,20 @@ export function blank(meta) {
     }
     updateDOM(box, view) {
       const el = lying(view); if (this.here) el.sync();
-      box.classList.toggle('kept', !this.here); box.replaceChildren(this.here ? el : room()); return true;
+      box.classList.toggle('kept', !this.here);
+      box.replaceChildren(this.here ? el : room(), ...(this.here && this.showBring ? [bringRow()] : []));
+      return true;
     }
     ignoreEvent() { return true; }
   }
   // seen: where the empty chapters that have had them begin. The widget lies before the next chapter's line, not after
   // the empty one: after it, the first letter typed goes astray.
   const rooms = (state, seen) => {
-    const here = emptyHere(state), found = new Map();
+    const here = emptyHere(state), found = new Map(), showBring = isNewEmptyBook(state);
     for (const at of here ? [...seen, here.body] : seen) { const s = emptyAt(state, at); if (s?.body === at) found.set(at, s); }
     const marks = [...found.values()].sort((a, b) => a.body - b.body).map((s) => {
       const last = s.end === state.doc.length;
-      return Decoration.widget({ widget: new Names(s.n, s.body === here?.body), block: true, side: last ? 1 : -1 }).range(last ? s.end : s.end + 1);
+      return Decoration.widget({ widget: new Names(s.n, s.body === here?.body, showBring), block: true, side: last ? 1 : -1 }).range(last ? s.end : s.end + 1);
     });
     return { seen: [...found.keys()], deco: Decoration.set(marks) };
   };

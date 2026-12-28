@@ -80,9 +80,9 @@ await run([
     equal(a.record().about.part.words, 'The horse ate a hat.', 'same place');
     ok(a.record().source.replyToTurnId, 'the earlier reply is recorded');
   }),
-  () => check('the foot and top use the same choice on return', async () => {
+  () => check('top Ask and Alt+K use the same choice on return', async () => {
     const { p } = await studio();
-    await p.click('.read-foot button:text-is("Ask")');
+    await p.click('#ask');
     await p.fill('.thr-ask', 'How late is it?');
     await p.click('.thr-answer');
     await p.waitForSelector('.dl-work');
