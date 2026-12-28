@@ -161,7 +161,7 @@ html:has(.desk-beside:not([hidden])) .p-reg.b { display: none; } /* the words at
 /* A folder: its notes stand where they stood, and the country of their hills (range.js) goes on to the window's edge. */
 @media (min-width: 860px) {
   html[data-theme=proof] body:not(.hand-open) .nts.has-range {
-    --side: min(calc(244 * var(--u)), 19vw); --gap: min(var(--s-6), 2.5vw);
+    --side: calc(244 * var(--u)); --gap: var(--s-6);
     & > .nt-side { display: none; }
     & > .nt-leaf { grid-column: 2 / -1; margin-right: calc(-1 * var(--edge)); border-right: 0; }
     & .fp { --text: calc(100% - var(--edge) - var(--side) - var(--gap)); position: relative; padding-right: calc(100% - var(--text) + var(--s-6)); overflow-x: clip; }

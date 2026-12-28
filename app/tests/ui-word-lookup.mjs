@@ -8,15 +8,16 @@ import { openReader, equal, ok, select } from './helpers/reader.mjs';
 const t = await openReader(['w-moby-dick']);
 const { check } = t.runner;
 
-const book = (id, language, text) => {
+const book = (id, language, text, year = null) => {
   const at = path.join(t.dir, 'books', id), textId = `t-${id.slice(2)}-1`;
   fs.mkdirSync(path.join(at, 'text'), { recursive: true });
-  fs.writeFileSync(path.join(at, 'meta.json'), JSON.stringify({ id, title: id.slice(2), author: 'Clara Fenwick', language }));
+  fs.writeFileSync(path.join(at, 'meta.json'), JSON.stringify({ id, title: id.slice(2), author: 'Clara Fenwick', language, ...(year != null ? { year } : {}) }));
   fs.writeFileSync(path.join(at, 'text', '001.json'), JSON.stringify({ id: textId, workId: id, title: 'One', blocks: [{ id: `${textId}:1`, kind: 'p', text }], footnotes: [] }));
 };
 book('w-latin', 'Latin', 'Arma virumque cano, Troiae qui primus ab oris.');
 book('w-german', 'German', 'Er war zu einem ungeheueren Ungeziefer verwandelt.');
 book('w-brewer', 'English', 'Of hops and yeast, and of zymurgy in all its parts.');
+book('w-old', 'English', 'Thou belongest to that hopeless, sallow tribe; he carried the victual o’er the sea off lone Fanning’s Island with just-open’d eyes to prevent harm and calm his spleen.', 1851);
 fs.mkdirSync(path.join(t.dir, 'dictionaries', 'la'), { recursive: true });
 fs.writeFileSync(path.join(t.dir, 'dictionaries', 'la', 'small.tsv'), 'uir\ta man, a husband\n');
 
@@ -359,6 +360,61 @@ try {
     await p.click(`${leaf} .lw-more`);
     await p.locator(`${leaf} .pp-row`).first().click();
     await p.waitForFunction(() => [...(CSS.highlights.get('page-came') || [])].some((r) => r.toString().replace(/\u00ad/g, '') === 'zymurgy'));
+  });
+
+  await check('sentence context, plain pronunciation, 1913 historical sense, folded POS, and clickable cross-references work in the leaf', async () => {
+    const p = await t.page('#reader/t-old-1');
+    // Context puts adjective first for "sallow tribe" and folds other POS behind "also a noun, a verb".
+    await lookUp(p, 't-old-1:1', 'sallow');
+    equal(await p.locator(`${leaf} .lw-pos`).textContent(), 'adjective');
+    ok((await p.locator(`${leaf} .lw-def`).textContent()).includes('unhealthy'), 'sallow shows adjective sense, not willow');
+    await p.click(`${leaf} .lw-more`);
+    const alsoBtn = p.locator(`${leaf} .lw-also-pos`);
+    ok((await alsoBtn.textContent()).startsWith('also '), 'other POS folded behind also-button: ' + await alsoBtn.textContent());
+    equal(await alsoBtn.getAttribute('aria-expanded'), 'false');
+    await alsoBtn.click();
+    equal(await alsoBtn.getAttribute('aria-expanded'), 'true');
+    await p.keyboard.press('Escape');
+
+    // Borrowed IPA and plain readable pronunciation appear beside the headword.
+    await lookUp(p, 't-old-1:1', 'victual');
+    equal((await p.locator(`${leaf} .lw-ipa`).textContent()).trim(), '/ˈvɪtl̩/');
+    equal((await p.locator(`${leaf} .lw-plain`).textContent()).trim(), '· VIT-l');
+    await p.keyboard.press('Escape');
+
+    // A book from 1851 shows Webster 1913's distinct sense as a second line with its year.
+    await lookUp(p, 't-old-1:1', 'prevent');
+    const hist = await p.locator(`${leaf} .lw-hist`).textContent();
+    ok(hist.startsWith('1913:') && /go before/i.test(hist), '1913 line shown: ' + hist);
+    await p.keyboard.press('Escape');
+
+    // Clickable cross-reference opens the target word in the same leaf with a back link.
+    await lookUp(p, 't-old-1:1', 'o’er');
+    const ref = p.locator(`${leaf} .lw-ref`, { hasText: 'Over' });
+    equal(await ref.count(), 1, 'Over is a clickable cross-reference');
+    await ref.click();
+    await p.waitForFunction(() => document.querySelector('.word-leaf .lw-head')?.textContent?.toLowerCase().startsWith('over'));
+    const back = p.locator(`${leaf} .lw-back`);
+    ok((await back.textContent()).includes('o’er'), 'back link names previous word');
+    await back.click();
+    await p.waitForFunction(() => document.querySelector('.word-leaf .lw-head')?.textContent?.toLowerCase().includes('o'));
+    await p.keyboard.press('Escape');
+
+    // A mid-sentence proper name without its own entry says plainly "A name." rather than falling back to "fan".
+    await lookUp(p, 't-old-1:1', 'Fanning’s');
+    equal(await p.locator(`${leaf} .lw-none`).first().textContent(), 'A name.');
+    await p.keyboard.press('Escape');
+
+    // An unlisted hyphenated compound says so plainly and shows its parts.
+    await lookUp(p, 't-old-1:1', 'just-open’d');
+    ok((await p.locator(`${leaf} .lw-parts-note`).textContent()).includes('its parts'), 'compound explains it is split into parts');
+    ok(await p.locator(`${leaf} .lw-entry`).count() >= 2, 'shows multiple parts');
+    await p.keyboard.press('Escape');
+
+    // A multi-sense word without a pinned sentence sense shows the first two senses directly in the compact view.
+    await lookUp(p, 't-old-1:1', 'spleen');
+    ok((await p.locator(`${leaf} .lw-two`).textContent()).includes('anger'), 'second sense is visible without pressing More');
+    await p.keyboard.press('Escape');
   });
 
   await check('a Latin word is answered from your Latin dictionary, under the word it is a form of', async () => {
