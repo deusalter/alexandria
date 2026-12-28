@@ -155,7 +155,8 @@ const OLD_VERBS = new Map(Object.entries({ art: 'be', wast: 'be', wert: 'be', ha
   mayst: 'may', mightst: 'may', saith: 'say', "mad'st": 'make', madest: 'make',
   "saw'st": 'see', sawest: 'see', "cam'st": 'come', camest: 'come', "gav'st": 'give', gavest: 'give',
   "spak'st": 'speak', spakest: 'speak', "took'st": 'take', tookest: 'take', "knew'st": 'know', knewest: 'know',
-  thoo: 'thou', yer: 'your', "not'ing": 'nothing', summat: 'somewhat', nowt: 'nothing', owt: 'aught' }));
+  thoo: 'thou', yer: 'your', "not'ing": 'nothing', summat: 'somewhat', nowt: 'nothing', owt: 'aught',
+  "mother-o'-pearl": 'mother-of-pearl' }));
 
 export function guesses(word, known) {
   if (OLD_VERBS.has(word)) return [{ base: OLD_VERBS.get(word), kinds: '' }];

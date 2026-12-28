@@ -130,18 +130,54 @@ await check('pre-1930 books carry a distinct Webster 1913 sense matching the par
   assert.match(preventOld.historical?.definition || '', /To go before/i);
   assert.equal(lookup('prevent', { before: 'to', after: 'it', year: 2020 })[0].historical, undefined);
 
-  const cleaveOld = lookup('cleave', { before: 'they', after: 'together', year: 1851 })[0];
+  const cleaveOld = lookup('cleave', { before: 'Laurel crowns', after: 'to deserts', year: 1841 })[0];
   assert.equal(cleaveOld.historical?.year, 1913);
   assert.match(cleaveOld.historical?.definition || '', /adhere|stick/i);
+  // When nearby "together" already selects WordNet's "stick or hold together", 1913 does not duplicate it.
+  const cleaveTogether = lookup('cleave', { before: 'they', after: 'together', year: 1851 })[0];
+  assert.match(cleaveTogether.groups[0].senses[0].definition, /stick or hold together/i);
+  assert.equal(cleaveTogether.historical, undefined);
 
   const whaleOld = lookup('whale', { before: 'the great', after: 'rose', year: 1851 })[0];
   assert.equal(whaleOld.historical?.year, 1913);
   assert.match(whaleOld.historical?.definition || '', /aquatic mammal|Cetacea/i);
 
+  // Restored public-domain Webster 1913 senses for fain, hypo/hypos, and inured, plus Webster's "See Leech, a physician" for leach.
+  const fainOld = lookup('fain', { before: 'We were', after: 'to button up', year: 1851 })[0];
+  assert.match(fainOld.historical?.definition || '', /Well-pleased; glad/i);
+  const hyposOld = lookup('hypos', { before: 'whenever my', after: 'get such an upper hand', year: 1851 })[0];
+  assert.match(hyposOld.historical?.definition || '', /Hypochondria/i);
+  const inuredOld = lookup('inured', { before: 'have duly', after: 'to you', year: 1855 })[0];
+  assert.match(inuredOld.historical?.definition || '', /take or have effect/i);
+  const leachOld = lookup("leach's", { before: 'no skill of', after: 'art', year: 1851 })[0];
+  assert.match(leachOld.historical?.definition || '', /See Leech, a physician/i);
+  assert.deepEqual(leachOld.historical?.refs, ['Leech']);
+
   // Paraphrase of the same leading concept ("air moving..." vs "Air naturally in motion...") does not attach as a distinct 1913 sense.
   const windOld = lookup('wind', { before: 'The', after: 'blows.', year: 1900 })[0];
   assert.equal(windOld.historical, undefined, 'same-concept paraphrase is not attached as a distinct 1913 sense');
   assert.equal(windOld.plain, undefined, 'heteronymic noun wind omits ambiguous plain pronunciation');
+  const spleenOld = lookup('spleen', { before: 'driving off the', after: 'and regulating', year: 1851 })[0];
+  assert.equal(spleenOld.historical, undefined, 'anatomical spleen paraphrase is not attached as 1913 sense');
+
+  // Sentence words and domains promote the matching sense inside the chosen POS group.
+  const hullSea = lookup("hull's", { before: 'all four oceans, her old', after: 'complexion', year: 1851 })[0];
+  assert.match(hullSea.groups[0].senses[0].definition, /frame or body of ship/i);
+  assert.equal(hullSea.matchedSense, true);
+  const repleteWith = lookup('replete', { before: 'Has this mind, so', after: 'with ideas', year: 1818 })[0];
+  assert.match(repleteWith.groups[0].senses[0].definition, /deeply filled/i);
+  const redolentWith = lookup('redolent', { before: 'jewelled tusks, and', after: 'with myrrh', year: 1851 })[0];
+  assert.match(redolentWith.groups[0].senses[0].definition, /odorous/i);
+  const lashFast = lookup("lash'd", { before: 'My captain', after: 'fast with his own hands', year: 1855 })[0];
+  assert.match(lashFast.groups[0].senses[0].definition, /bind with a rope/i);
+
+  // Mid-sentence capitalized proper names without their own dictionary entry are not turned into common words ("fan", "gay").
+  assert.deepEqual(lookup("Fanning's", { before: 'off lone', after: 'Island', year: 1851 }), []);
+  assert.deepEqual(lookup("Gay-Header's", { before: 'adventure of the', after: 'will be sure', year: 1851 }), []);
+  // Mother-o'-pearl resolves directly; unlisted compounds split into parts carry compound: true.
+  assert.equal(lookup("mother-o'-pearl")[0].word, 'mother-of-pearl');
+  const splitComp = lookup("just-open'd");
+  assert.equal(splitComp[0].compound, true);
 
   // Strict POS match prevents a 1913 verb sense from attaching to a noun ("Cook's" != "cuckoo").
   const cookOld = lookup("Cook's", { before: 'the', after: 'galley', year: 1851 })[0];

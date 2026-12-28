@@ -6,6 +6,7 @@ import { fold } from './fold.mjs';
 import { contraction, guesses } from './endings.mjs';
 import { inferPos, isProgressiveBe } from './context.mjs';
 import { borrowIpa, plainForEntry } from './pronounce.mjs';
+import { WEBSTER_EXTRA } from './webster-extra.mjs';
 
 const FILE = new URL('./english.bin', import.meta.url);
 const IDLE = 10 * 60 * 1000;
@@ -91,11 +92,11 @@ function keysFor(dict, asked, allowCompound = true) {
         return sub.own !== undefined ? [sub.own] : sub.lemmas.slice(0, 1);
       });
       if (resolved.every((r) => r.length > 0)) {
-        return { own: undefined, lemmas: [...new Set(resolved.flat())].slice(0, 4) };
+        return { own: undefined, lemmas: [...new Set(resolved.flat())].slice(0, 4), compound: true };
       }
     }
   }
-  return { own, lemmas: found };
+  return { own, lemmas: found, compound: false };
 }
 
 /** The words that hold a sentence together, beside those the packed table marks. WordNet has none of these meanings; "law", which is also a cry, is not one of them. */
@@ -207,17 +208,88 @@ const contentList = (s) => String(s || '').replace(/^\([^)]+\)\s*/, '').toLowerC
 /** True when Webster's 1913 first sense carries a genuinely distinct meaning from WordNet's first sense. */
 function differsFrom(wbDef, wnDef) {
   if (!wbDef || !wnDef) return false;
-  // Skip bare cross-references or grammar pointers ("See Dare", "imp. of ...", "A contr. of ...").
+  // Allow "See Leech, a physician. [Obs.]" (which carries a real gloss after the comma), but skip bare pointers ("See Dare, v. i.").
+  if (/^see\s+[A-Z][a-z']+,\s*(?:a|an|the)\s+[a-z]{3,}/i.test(wbDef)) return true;
   if (/^(?:see |same as |(?:a\s+)?contr\.?\s+of |(?:archaic\s+)?(?:imp|p\.\s*p|pl|obs\.?\s*form)\.?\s+of )/i.test(wbDef)) return false;
   const aList = contentList(wbDef), bList = contentList(wnDef);
-  if (aList.length < 2 || bList.length < 2) return false;
+  if (aList.length < 1 || bList.length < 1) return false;
   // Same leading head noun/concept (e.g. "air moving..." vs "Air naturally in motion...") is a paraphrase, not a distinct sense.
   if (stemWord(aList[0]) === stemWord(bList[0])) return false;
   const a = new Set(aList.map(stemWord)), b = new Set(bList.map(stemWord));
   let shared = 0;
   for (const w of a) if (b.has(w)) shared += 1;
+  if (shared >= 2) return false;
   if (Math.min(a.size, b.size) <= 4) return shared === 0;
   return (shared / Math.min(a.size, b.size)) < 0.25;
+}
+
+const SENSE_DOMAINS = [
+  [new Set('ship ships sea seas ocean oceans whale whales whaler boat vessel mast deck sail sails sailing captain crew wind harbor anchor cannon port stern bow helm keel'.split(' ')),
+    new Set('ship vessel boat sail nautical wind water marine sea'.split(' '))],
+  [new Set('myrrh perfume incense scent smell fragrance aroma odor flowers rose spice spices'.split(' ')),
+    new Set('odor odorous scent smell fragrant aromatic'.split(' '))],
+  [new Set('fish shark whale sea ocean catch net hook fishing'.split(' ')),
+    new Set('fish marine atlantic arctic ocean sea'.split(' '))],
+  [new Set('fast rope cord chain tie tied bound knot hands secure'.split(' ')),
+    new Set('bind rope cord chain tie fasten'.split(' '))],
+  [new Set('word words term terms grammar speech phrase sentence language tongue'.split(' ')),
+    new Set('word words grammar ungrammatical language speech'.split(' '))],
+];
+
+/** Promotes a sense in `senses` when nearby words or their field clearly match it and sense 0 has no match. */
+function matchSense(senses, word, before, after) {
+  if (!senses || senses.length <= 1) return false;
+  const self = fold(word).replace(/'s$|s'$/, '');
+  const cleanBefore = String(before || '').split(/[.!?;:\u2014\u2013\n]/).pop() || '';
+  const cleanAfter = String(after || '').split(/[.!?;:\u2014\u2013\n]/)[0] || '';
+  const near = [...(cleanBefore.toLowerCase().match(/[a-z]{3,}/g) || []).slice(-8), ...(cleanAfter.toLowerCase().match(/[a-z]{3,}/g) || []).slice(0, 8)]
+    .filter((w) => !STOP.has(w) && w !== self);
+  const nextWord = (/^\s*([a-z]{2,})/i.exec(cleanAfter)?.[1] || '').toLowerCase();
+  if (!near.length && !nextWord) return false;
+
+  const nearSet = new Set(near);
+  const activeTargets = [];
+  for (const [triggers, targets] of SENSE_DOMAINS) {
+    if (near.some((w) => triggers.has(w))) activeTargets.push(targets);
+  }
+
+  const score = (s) => {
+    let pts = 0;
+    const defLow = s.definition.toLowerCase();
+    // Explicit preposition collocation in WordNet ("(followed by ‘with’)", "(used with ‘of’ or ‘with’)").
+    if (nextWord && (nextWord === 'with' || nextWord === 'of') && new RegExp(`(?:followed by|used with)[^)]*[‘'\`]${nextWord}[’'\`]`, 'i').test(s.definition)) {
+      pts += 3;
+    }
+    const bag = new Set(contentList([s.definition, ...(s.examples || []), ...(s.synonyms || [])].join(' ')));
+    for (const w of nearSet) {
+      if (w.length >= 4 && bag.has(w)) pts += 2;
+    }
+    for (const targets of activeTargets) {
+      for (const t of targets) { if (bag.has(t)) { pts += 1.5; break; } }
+    }
+    // Slight bonus if the exact definition mentions a nautical/domain tag like "(nautical)".
+    if (activeTargets.length && /\(nautical\)/i.test(defLow)) pts += 1;
+    return pts;
+  };
+
+  const scores = senses.map(score);
+  if (scores[0] > 0) return false;
+  let bestIdx = 0;
+  for (let i = 1; i < scores.length; i++) if (scores[i] > scores[bestIdx]) bestIdx = i;
+  if (bestIdx > 0 && scores[bestIdx] >= 1.5) {
+    const [picked] = senses.splice(bestIdx, 1);
+    senses.unshift(picked);
+    return true;
+  }
+  return false;
+}
+
+/** True when a capitalized word inside a sentence looks like a proper name rather than an unlisted inflection of a common word. */
+export function isMidSentenceName(spelled, before) {
+  const s = String(spelled || '').trim();
+  const b = String(before || '').trimEnd();
+  if (!b || /[.!?;:\u2014\u2013\n"“‘(\[]$/.test(b)) return false;
+  return /^(?:\p{Lu}\p{Ll}+(?:'s|’s|s'|s’)|\p{Lu}\p{Ll}+-\p{Lu}\p{Ll}+(?:'s|’s|s'|s’)?)$/u.test(s);
 }
 
 /** Extracts verifiable cross-reference target words from Webster texts ("See An't", "contr. of Over", "Same as ..."). */
@@ -245,7 +317,11 @@ function refsIn(dict, texts, selfKey) {
 function entriesAt(dict, key, spelled, form = null) {
   const { wordnet, webster } = dict.meta.sources;
   const nearest = ([a], [b]) => Number(b === spelled) - Number(a === spelled);
-  const kept = (dict.find('webster', key) || []).slice().sort((a, b) => rank(key, a) - rank(key, b)), marked = kept.some((e) => e[2].includes('f'));
+  const rawKept = [...(dict.find('webster', key) || [])];
+  for (const extra of WEBSTER_EXTRA.get(key) || []) {
+    if (!rawKept.some(([, text]) => text === extra[1])) rawKept.push(extra);
+  }
+  const kept = rawKept.sort((a, b) => rank(key, a) - rank(key, b)), marked = kept.some((e) => e[2].includes('f'));
   const first = (dict.find('words', key) || []).slice().sort(nearest).map(([word, groups]) => {
     const built = groups.slice().sort((a, b) => (marked || SMALL.has(key) ? Number(b[0] === 'r') - Number(a[0] === 'r') : much(word, form)(b) - much(word, form)(a))).map(([pos, senses, ipa]) => ({
       pos: POS[pos],
@@ -302,10 +378,10 @@ function entriesAt(dict, key, spelled, form = null) {
  */
 export function lookup(spelled, opts = null) {
   const dict = book();
-  const { own, lemmas } = keysFor(dict, fold(spelled));
+  const { own, lemmas, compound } = keysFor(dict, fold(spelled));
   const entries = [
     ...(own === undefined ? [] : entriesAt(dict, own, spelled)),
-    ...lemmas.flatMap((key) => entriesAt(dict, key, key, spelled).map((entry) => ({ ...entry, form: spelled }))),
+    ...lemmas.flatMap((key) => entriesAt(dict, key, key, spelled).map((entry) => ({ ...entry, form: spelled, ...(compound ? { compound: true } : {}) }))),
   ];
   // "it" is not information technology, nor is "'Tis", and "sat" is no Saturday: an abbreviation, and to a word written
   // small any name, comes last, and as the word that this is a form of it does not come at all, unless there is nothing else.
@@ -316,6 +392,11 @@ export function lookup(spelled, opts = null) {
 
   const before = opts?.before || '';
   const after = opts?.after || '';
+  // A capitalized possessive or hyphenated name inside a sentence with no entry of its own ("Fanning's", "Gay-Header's")
+  // is a name, never an unrelated common word like "fan" or "gay".
+  if (own === undefined && isMidSentenceName(spelled, before) && !ordered.some((e) => /^\p{Lu}/u.test(e.word) && e.source === dict.meta.sources.wordnet.name)) {
+    return [];
+  }
   const year = opts?.year != null && opts.year !== '' && Number.isFinite(Number(opts.year)) ? Number(opts.year) : null;
   const hasContext = Boolean(before || after);
   const hasPos = (w, kind) => isA(dict, fold(w), kind, true);
@@ -375,6 +456,13 @@ export function lookup(spelled, opts = null) {
     }
   }
 
+  // Match nearby sentence words or domain clues to senses inside the chosen POS group (e.g. "hull" + "oceans", "replete with").
+  if (hasContext && ordered[0]?.groups?.[0]?.senses?.length > 1 && !ordered[0].compound) {
+    if (matchSense(ordered[0].groups[0].senses, spelled, before, after)) {
+      ordered[0].matchedSense = true;
+    }
+  }
+
   // Derive plain readable pronunciation AFTER POS reordering, from the selected primary group only, and omit when ambiguous.
   for (const entry of ordered) {
     if (!entry.groups?.length) continue;
@@ -387,17 +475,24 @@ export function lookup(spelled, opts = null) {
   if (year != null && year <= 1930 && ordered.length > 1 && ordered[0].groups?.length) {
     const primary = ordered[0];
     const { webster } = dict.meta.sources;
-    const wbEntry = ordered.find((e) => e.source === webster.name && e.word.toLowerCase() === primary.word.toLowerCase());
+    const wbEntry = ordered.find((e) => e.source === webster.name && e.word.toLowerCase() === primary.word.toLowerCase())
+      || (primary.groups[0]?.pos === 'adjective' && /ed$/i.test(primary.word)
+        ? ordered.find((e) => e.source === webster.name && e.form && e.texts?.length)
+        : null);
     if (wbEntry) {
-      const wantPos = primary.matchedPos || primary.groups[0]?.pos || null;
+      const wantPos = wbEntry.word.toLowerCase() === primary.word.toLowerCase()
+        ? (primary.matchedPos || primary.groups[0]?.pos || null)
+        : null;
       const wb = websterBrief(wbEntry.texts, wantPos, Boolean(wantPos));
       const wnDef = primary.groups[0]?.senses?.[0]?.definition || '';
       if (wb?.definition && differsFrom(wb.definition, wnDef)) {
+        const histRefs = refsIn(dict, [wb.definition], fold(primary.word));
         primary.historical = {
           definition: wb.definition,
           year: 1913,
           source: webster.name,
           ...(wb.tag ? { tag: wb.tag } : {}),
+          ...(histRefs.length ? { refs: histRefs } : {}),
         };
       }
     }

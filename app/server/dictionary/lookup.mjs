@@ -4,7 +4,7 @@ import { safeResolve } from '../fs-atomic.mjs';
 import { ISO3_TO_ISO1 } from '../import/calibre.mjs';
 import { LANG_MAP } from '../import/common.mjs';
 import { searchArchive } from '../search.mjs';
-import { lookup } from './english.mjs';
+import { isMidSentenceName, lookup } from './english.mjs';
 import { isLatin } from './latin.mjs';
 import { keyOf, lookupYours } from './yours.mjs';
 
@@ -192,6 +192,7 @@ export async function lookUp(archiveDir, asked) {
   }
   const { entries, skipped } = result;
   const answer = { word, language, dictionary: builtIn || result.covered, found: entries.length > 0, entries };
+  if (builtIn && !entries.length && isMidSentenceName(word, asked.before)) answer.properName = true;
   if (skipped.length) answer.skipped = skipped;
   if (asked.places !== false) {
     // The word as you met it, and the words it is a form of: "went" also finds "go".
