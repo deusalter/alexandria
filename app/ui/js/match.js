@@ -246,15 +246,20 @@ export const enough = ({ weight, total, rare }, has) => {
 const inIt = (rx, text) => { rx.lastIndex = 0; return rx.test(text); };
 const BREATH = 260; // letters: what you half remember is a sentence or two
 /** What the words that a paragraph has count for: whole where most of them are said in one breath, less when they lie scattered in it. found: [[word, places]]. */
-function together(found, weight) {
+function together(found, weight, close) {
   const all = found.flatMap(([k, at]) => at.map(i => [i, k])).sort((a, b) => a[0] - b[0]), have = new Map(); let from = 0, sum = 0, most = 0, whole = 0;
+  let span = Infinity;
   for (const [k] of found) whole += weight[k];
   for (const [i, k] of all) {
     if (!have.get(k)) sum += weight[k]; have.set(k, (have.get(k) || 0) + 1);
-    for (; i - all[from][0] > BREATH; from++) { const out = all[from][1], n = have.get(out) - 1; have.set(out, n); if (!n) sum -= weight[out]; }
-    if (sum > most) most = sum;
+    for (; i - all[from][0] > BREATH || have.get(all[from][1]) > 1; from++) { const out = all[from][1], n = have.get(out) - 1; have.set(out, n); if (!n) sum -= weight[out]; }
+    if (sum > most) { most = sum; span = i - all[from][0]; }
+    else if (sum === most) span = Math.min(span, i - all[from][0]);
   }
-  return most + (whole - most) * .4;
+  if (close && most * 2 <= weight.length) return 0;
+  // A few words together outrank the same clues spread across the paragraph.
+  const bonus = span && found.length < weight.length ? most * .45 * (1 - span / BREATH) : 0;
+  return most + (whole - most) * .4 + bonus;
 }
 /** How well a thing answers: { at, score }, at the paragraph that says it best, or -1 when only its name does; or null. name: what it is called,
     and by whom. title: when all that tells in it was typed, it is what was meant. All of them folded. */
@@ -271,12 +276,14 @@ export function nearly(tale, name, paragraphs, title = '') {
         const at = []; w.rx.lastIndex = 0; for (let m; at.length < 24 && (m = w.rx.exec(p));) at.push(m.index);
         found.push([k, at]); score += weight[k] * (.12 * (Math.min(6, at.length) - 1) + (last?.some(a => at.some(b => b > a && b - a < 24)) ? .5 : 0)); last = at;
       });
-      score += together(found, weight);
+      const value = together(found, weight, tale.close);
+      if (tale.close && !value) { before = here; continue; }
+      score += value;
       score -= Math.min(1, p.length / 4000) * .3;
       if (!best || score > best.score) best = { at: i, score };
     }
     before = here;
   }
-  const byName = called || enough(tale, named) ? words.reduce((n, _, k) => n + (named[k] ? weight[k] * 1.5 : 0), 0) + (called ? tale.total : 0) : 0;
+  const byName = !tale.close && (called || enough(tale, named)) ? words.reduce((n, _, k) => n + (named[k] ? weight[k] * 1.5 : 0), 0) + (called ? tale.total : 0) : 0;
   return best ? { ...best, score: best.score + byName } : byName ? { at: -1, score: byName } : null;
 }
