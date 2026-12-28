@@ -3,6 +3,7 @@
 const TAU = Math.PI * 2, GAP = 0.05, STEPS = 144;
 // Where the name of a folder may stand in its stretch of the river: stays on or directly at its own cloud, never drifting outside it.
 const PLACES = [0, 0.25, -0.25, 0.5, -0.5, 0.75, -0.75].flatMap((off) => [0, 0.2, -0.2, 0.45, -0.45, 0.7, -0.7].map((on) => [on, off])).sort((a, b) => Math.hypot(a[0], a[1] * 1.15) - Math.hypot(b[0], b[1] * 1.15));
+const PLACES_RIM = [0.78, -0.78, 0.92, -0.92, 0.55, -0.55, 0].flatMap((off) => [0, 0.25, -0.25, 0.5, -0.5].map((on) => [on, off]));
 const rnd = (k, salt) => { const x = Math.sin(k * 12.9898 + salt * 78.233) * 43758.5453; return x - Math.floor(x); };
 
 /* sky: what buildSky returned. project(x, y, z, out) → { x, y, th } in the window; edge(): how far from the middle of the
@@ -12,21 +13,24 @@ const rnd = (k, salt) => { const x = Math.sin(k * 12.9898 + salt * 78.233) * 437
 export const milkyWay = ({ sky, project, edge, view, bring, light = () => null, taken = () => [], stand = () => {}, river = {} }) => (notes) => {
   const { count, folders, weight, x, y, r, seen } = notes; Object.assign(river, { count, x, y, seen });
   // The bed of the river: an evenly wide band all round the pole, clear of the nearest constellation figures.
-  const inner = sky.C ? sky.rho[sky.pole] * 1.12 : 0.3, bed = new Float32Array(STEPS), wide = new Float32Array(STEPS), outers = new Float32Array(STEPS);
+  const fewNotes = count > 0 && count <= 20;
+  const inner = sky.C ? Math.max(fewNotes && count >= 5 ? 0.36 : 0.26, sky.rho[sky.pole] * (fewNotes && count >= 5 ? 1.62 : fewNotes ? 1.38 : 1.15)) : 0.34, bed = new Float32Array(STEPS), wide = new Float32Array(STEPS), outers = new Float32Array(STEPS);
   for (let s = 0; s < STEPS; s++) {
-    const a = s / STEPS * TAU; let outer = 1.75;
+    const a = s / STEPS * TAU; let outer = fewNotes && sky.C <= 6 ? inner + (count >= 5 ? 0.68 : 0.48) : 1.75;
     for (let c = 0; c < sky.C; c++) {
       if (c === sky.pole) continue;
       const [cx, cy, cz] = sky.centre[c], th = Math.acos(Math.max(-1, Math.min(1, cz))), R = sky.rho[c] * 1.36;
       let d = Math.abs(Math.atan2(cy, cx) - a) % TAU; if (d > Math.PI) d = TAU - d;
       const reach = R / Math.max(0.2, Math.sin(th)); if (d < reach) outer = Math.min(outer, th - R * Math.sqrt(1 - (d / reach) ** 2));
     }
-    outers[s] = Math.max(outer, inner + 0.24);
+    outers[s] = Math.max(outer, inner + (fewNotes && count >= 5 ? 0.34 : 0.24));
   }
   let minOuter = Infinity;
   for (let s = 0; s < STEPS; s++) if (outers[s] < minOuter) minOuter = outers[s];
-  const bandRoom = Math.max(0.22, minOuter - inner);
-  const uniformWide = Math.max(0.10, Math.min(0.155, bandRoom * 0.34));
+  const bandRoom = Math.max(fewNotes && count >= 5 ? 0.32 : 0.22, minOuter - inner);
+  const uniformWide = fewNotes && count >= 5
+    ? Math.max(0.16, Math.min(0.23, bandRoom * 0.42))
+    : Math.max(0.10, Math.min(0.155, bandRoom * 0.34));
   for (let s = 0; s < STEPS; s++) {
     const capOuter = Math.min(outers[s], inner + bandRoom * 1.25);
     bed[s] = inner + (capOuter - inner) * 0.5;
@@ -40,12 +44,17 @@ export const milkyWay = ({ sky, project, edge, view, bring, light = () => null, 
   const share = folders.map((f) => Math.sqrt(f.notes.length) + 2), all = share.reduce((a, b) => a + b, 0), arcs = [];
   const place = new Float32Array(count * 3); let from = -2.2;
   folders.forEach((f, k) => {
-    const span = TAU * share[k] / all - GAP; arcs.push({ from, span, mid: from + span / 2, name: f.name, unnamed: Boolean(f.unnamed), thick: Math.min(1, 0.35 + Math.sqrt(f.notes.length) / 22) });
-    const held = Math.min(1, (0.4 + 0.35 * f.notes.length) / span);   // a few alone in a long stretch keep near their name
+    const span = TAU * share[k] / all - GAP; arcs.push({ from, span, mid: from + span / 2, name: f.name, unnamed: Boolean(f.unnamed), notes: f.notes, thick: Math.min(1, 0.35 + Math.sqrt(f.notes.length) / 22) });
+    const held = f.notes.length <= 6 ? Math.min(0.86, 0.44 + 0.16 * f.notes.length) : Math.min(1, (0.4 + 0.35 * f.notes.length) / span);
     f.notes.forEach((n, q) => {
-      // thicker in the middle of the river than at its banks
-      const along = 0.5 + ((q + 0.5 + (rnd(n, 1) - 0.5) * 0.9) / f.notes.length - 0.5) * held, g = (rnd(n, 2) + rnd(n, 3) + rnd(n, 4)) / 1.5 - 1;
-      const off = f.notes.length > 3 ? g * 1.05 : (g < 0 ? -1 : 1) * (0.4 + 0.6 * Math.abs(g));   // and not under it
+      // With few notes, spread each star cleanly so its title and links have room; with many, thicken the river.
+      const along = f.notes.length <= 6
+        ? 0.5 + ((q + 0.5) / f.notes.length - 0.5) * held
+        : 0.5 + ((q + 0.5 + (rnd(n, 1) - 0.5) * 0.9) / f.notes.length - 0.5) * held;
+      const g = (rnd(n, 2) + rnd(n, 3) + rnd(n, 4)) / 1.5 - 1;
+      const off = f.notes.length <= 6
+        ? (q % 2 ? 0.64 : -0.54)
+        : f.notes.length > 3 ? g * 1.05 : (g < 0 ? -1 : 1) * (0.4 + 0.6 * Math.abs(g));
       place.set(dir(from + span * (0.04 + 0.92 * along), off), n * 3);
     });
     from += span + GAP;
@@ -53,7 +62,7 @@ export const milkyWay = ({ sky, project, edge, view, bring, light = () => null, 
   const puffs = []; for (const a of arcs) { const m = Math.max(8, Math.round(a.span / 0.022)); for (let q = 0; q < m; q++) { const t = (q + 0.5) / m, salt = arcs.indexOf(a) * 310 + q; puffs.push({ f: arcs.indexOf(a), at: dir(a.from + a.span * t, (rnd(salt, 7) - 0.5) * 1.3), size: read(wide, a.from + a.span * t) * (0.4 + rnd(salt, 8) ** 2 * 1.3), a: a.thick * Math.min(1, 6 * Math.min(t, 1 - t) + 0.25) * (0.6 + 0.4 * rnd(salt, 9)) }); } }
   const glow = document.createElement('canvas'); glow.width = glow.height = 128;
   { const c = glow.getContext('2d'), g = c.createRadialGradient(64, 64, 0, 64, 64, 64); g.addColorStop(0, 'rgba(255, 238, 214, .5)'); g.addColorStop(0.35, 'rgba(236, 214, 214, .24)'); g.addColorStop(0.7, 'rgba(190, 186, 226, .07)'); g.addColorStop(1, 'rgba(180, 180, 230, 0)'); c.fillStyle = g; c.fillRect(0, 0, 128, 128); }
-  const P = { x: 0, y: 0, th: 0 }, size = Math.max(0.85, Math.min(2.5, 10 / Math.pow(count, 0.34))); let last = '', scale = 1, named = [];   // the letters of your folders
+  const P = { x: 0, y: 0, th: 0 }, size = count <= 4 ? 5.2 : count <= 14 ? 3.8 : Math.max(0.85, Math.min(2.5, 10 / Math.pow(count, 0.34))); let last = '', scale = 1, named = [];   // the letters of your folders
   const curve = (a, off, out) => { const [dx, dy, dz] = dir(a, off); return project(dx, dy, dz, out); };
   return {
     get ink() { return light()?.ink || '#fff8e8'; }, get halo() { return light()?.halo || 'rgba(5, 8, 18, .85)'; }, get thread() { return light()?.ink || '#ffeecb'; }, titleSize: 20,
@@ -73,9 +82,9 @@ export const milkyWay = ({ sky, project, edge, view, bring, light = () => null, 
     dots(pen, shade) {
       const day = light();
       for (let k = 0; k < count; k++) {
-        if (!seen[k]) continue; const s = shade(k), big = r[k] > size * 1.15;
-        if (big && s > 0.5 && !day) { pen.globalAlpha = 0.55 * s; const q = r[k] * 4.2; pen.drawImage(glow, x[k] - q, y[k] - q, 2 * q, 2 * q); }
-        pen.globalAlpha = s * (0.62 + 0.38 * rnd(k, 5)); pen.fillStyle = day ? day.ink : rnd(k, 6) > 0.72 ? '#ffe3b8' : '#fffaf0'; pen.beginPath(); pen.arc(x[k], y[k], r[k], 0, TAU); pen.fill();
+        if (!seen[k]) continue; const s = shade(k), big = count <= 20 || r[k] > size * 1.15;
+        if (big && s > 0.5 && !day) { pen.globalAlpha = (count <= 20 ? 0.72 : 0.55) * s; const q = r[k] * 4.2; pen.drawImage(glow, x[k] - q, y[k] - q, 2 * q, 2 * q); }
+        pen.globalAlpha = s * (count <= 20 ? 0.96 : (0.62 + 0.38 * rnd(k, 5))); pen.fillStyle = day ? day.ink : (count <= 20 || rnd(k, 6) > 0.72 ? '#ffe3b8' : '#fffaf0'); pen.beginPath(); pen.arc(x[k], y[k], r[k], 0, TAU); pen.fill();
       }
       pen.globalAlpha = 1;
     },
@@ -106,9 +115,9 @@ export const milkyWay = ({ sky, project, edge, view, bring, light = () => null, 
         let t = mid - way * all / speed / 2; const glyphs = [], boxes = [];
         for (let k = 0; k < letters.length; k++) {
           const step = way * widths[k] / speed; curve(t + step / 2, off, a0); curve(t + step / 2 + way * 0.01, off, a1);
-          const lpx = isPre[k] ? prePx : px, h = lpx * 0.36;
+          const lpx = isPre[k] ? prePx : px, hw = Math.max(lpx * 0.44, widths[k] * 0.62) + 4, hh = lpx * 0.56 + 3;
           glyphs.push([letters[k], a0.x, a0.y, Math.atan2(a1.y - a0.y, a1.x - a0.x), widths[k], isPre[k], lpx]);
-          boxes.push([a0.x - h, a0.y - h, a0.x + h, a0.y + h]); t += step;
+          boxes.push([a0.x - hw, a0.y - hh, a0.x + hw, a0.y + hh]); t += step;
         }
         return { glyphs, boxes, run };
       };
@@ -129,6 +138,22 @@ export const milkyWay = ({ sky, project, edge, view, bring, light = () => null, 
         return { glyphs: [...w1.glyphs, ...w2.glyphs], boxes: [...w1.boxes, ...w2.boxes], run: { preFont: this.font(prePx), mainFont: this.font(px) } };
       };
       const books = taken(), on = (boxes, others) => boxes.reduce((many, a) => many + others.some((b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1]), 0);
+      const starBoxes = fewNotes
+        ? Array.from({ length: count }, (_, m) => seen[m] > 0 && [x[m] - r[m] - 8, y[m] - r[m] - 8, x[m] + r[m] + 8, y[m] + r[m] + 8]).filter(Boolean)
+        : [];
+      // With very few notes (e.g. 2 linked notes in one folder), also keep the folder heading off the chord between them.
+      if (fewNotes && count <= 6) {
+        for (let a = 0; a < count; a++) {
+          for (let b = a + 1; b < count; b++) {
+            if (!seen[a] || !seen[b]) continue;
+            for (const frac of [0.3, 0.5, 0.7]) {
+              const mx = x[a] + (x[b] - x[a]) * frac, my = y[a] + (y[b] - y[a]) * frac;
+              starBoxes.push([mx - 12, my - 12, mx + 12, my + 12]);
+            }
+          }
+        }
+      }
+      const spotList = fewNotes ? PLACES_RIM : PLACES;
       arcs.forEach((arc, f) => {
         if (arc.unnamed) return;
         const atSep = arc.name.indexOf(' · ');
@@ -138,11 +163,11 @@ export const milkyWay = ({ sky, project, edge, view, bring, light = () => null, 
         for (const kSize of [1, 0.88, 0.76, 0.66]) {
           const tryPx = Math.max(13, Math.round(basePx * kSize));
           const run = measureRun(arc.name, tryPx);
-          for (const at of [arc.at || PLACES[0], ...PLACES]) {
+          for (const at of [arc.at || spotList[0], ...spotList]) {
             const cands = prePart ? [writtenLine(arc, run, ...at), writtenStacked(arc, prePart, mainPart, tryPx, ...at)] : [writtenLine(arc, run, ...at)];
             for (const w of cands) {
               if (!w) continue;
-              const cost = on(w.boxes, books) + on(w.boxes, full) * 4;
+              const cost = on(w.boxes, books) + on(w.boxes, full) * 4 + (starBoxes.length ? on(w.boxes, starBoxes) * 2 : 0);
               if (cost < least) { least = cost; best = w; arc.at = at; }
               if (!cost) break;
             }
