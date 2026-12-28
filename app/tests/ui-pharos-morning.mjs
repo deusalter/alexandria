@@ -341,6 +341,7 @@ try {
 
       // Escape on Station 5 ("Make it yours") marks skipped (and verifies "Bring them in" label when empty)
       await resetFlags();
+      await page.route('**/api/import/found', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '{"obsidian":[],"calibre":[],"zotero":[],"books":[]}' }));
       await page.goto(`${emptySrv.baseUrl}/ui/index.html?nohint#pharos?station=5`);
       await page.waitForSelector('.ph-setup .ph-bring');
       const fallbackBtn = (await page.locator('.ph-setup .ph-bring').first().textContent()).trim();
@@ -351,11 +352,11 @@ try {
       await page.goto(desktopUrl);
       await page.waitForSelector('.page.library', { timeout: 8000 });
 
-      // Skip button on arrival -> never returns automatically
+      // Leave button on arrival -> never returns automatically
       await resetFlags();
       await page.goto(desktopUrl);
-      await page.waitForSelector('.page.pharos .ph-skip');
-      await page.locator('.ph-skip').click();
+      await page.waitForSelector('.page.pharos .ph-leave');
+      await page.locator('.ph-leave').click();
       await page.waitForSelector('.page.library');
       await page.evaluate(() => window.AX.store.settled());
       await page.goto(desktopUrl);
@@ -394,6 +395,84 @@ try {
       await ctx.close();
     } finally {
       await emptySrv.stop(true).catch(() => {});
+    }
+  });
+
+  await runner.check('Welcome: Skip steps station by station, top-left arrow steps back, Setup opens in computer dark mode with painted tiles, Bring them in adds ten books in place', async () => {
+    const freshSrv = await startRealServer();
+    try {
+      const darkCtx = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: 'dark', reducedMotion: 'reduce' });
+      await authenticateContext(darkCtx, freshSrv);
+      const dp = await darkCtx.newPage();
+      dp.setDefaultTimeout(process.env.CI ? 30000 : 15000);
+      await dp.route('**/api/import/found', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '{"obsidian":[],"calibre":[],"zotero":[],"books":[]}' }));
+
+      // Skip advances one station at a time (0 -> 1 -> 2 -> 3 -> 4 -> 5)
+      await dp.goto(`${freshSrv.baseUrl}/ui/index.html?nohint`);
+      await dp.waitForSelector('.page.pharos .ph-skip');
+      await dp.locator('.ph-skip').click();
+      await dp.waitForSelector('.ph-s1 .ph-spread');
+      await dp.locator('.ph-skip').click();
+      await dp.waitForSelector('.ph-s2 .ph-sky');
+      await dp.locator('.ph-skip').click();
+      await dp.waitForSelector('.ph-s3 .ph-editor');
+      await dp.locator('.ph-skip').click();
+      await dp.waitForSelector('.ph-sunrise .ph-sunrise-next');
+      await dp.locator('.ph-sunrise-next').click();
+      await dp.waitForSelector('.ph-setup .ph-looks.is-ready');
+
+      // Setup opened in computer's dark mode with all 6 tiles painted
+      const darkState = await dp.evaluate(() => ({
+        light: document.documentElement.dataset.light,
+        srcs: [...document.querySelectorAll('.ph-win-frame')].map((f) => f.getAttribute('src') || ''),
+        painted: [...document.querySelectorAll('.ph-win-view')].every((v) => !v.classList.contains('is-painting')),
+        tilesWithBooks: [...document.querySelectorAll('.ph-win-frame')].map((f) => {
+          const doc = f.contentDocument;
+          return doc ? doc.querySelectorAll('.page.library .shelf [role="option"], .page.library .shelf [id^="book-"], .page.library .shelf .ten > *').length : 0;
+        }),
+      }));
+      if (darkState.light !== 'night' || !darkState.srcs.every((u) => u.includes('light=night'))) {
+        throw new Error('Setup must open in dark light when computer is dark: ' + JSON.stringify(darkState));
+      }
+      if (!darkState.painted || darkState.tilesWithBooks.some((n) => n === 0)) {
+        throw new Error('Every look tile must paint its books before reveal: ' + JSON.stringify(darkState));
+      }
+
+      // Top-left Back arrow steps back one station (5 -> 4 -> 3 -> 2 -> 1)
+      await dp.locator('.ph-back-setup').click();
+      await dp.waitForSelector('.ph-sunrise .ph-sunrise-canvas');
+      await dp.locator('.ph-back').click();
+      await dp.waitForSelector('.ph-s3 .ph-editor');
+      await dp.locator('.ph-back').click();
+      await dp.waitForSelector('.ph-s2 .ph-sky');
+      await dp.locator('.ph-back').click();
+      await dp.waitForSelector('.ph-s1 .ph-spread');
+      if (await dp.locator('.ph-back').isVisible()) throw new Error('Back arrow should hide on Station 1');
+
+      // Return to Setup and press Bring them in: brings the ten books in where you stand and shows them
+      await dp.locator('.ph-skip').click();
+      await dp.waitForSelector('.ph-s2 .ph-sky');
+      await dp.locator('.ph-skip').click();
+      await dp.waitForSelector('.ph-s3 .ph-editor');
+      await dp.locator('.ph-skip').click();
+      await dp.waitForSelector('.ph-sunrise .ph-sunrise-next');
+      await dp.locator('.ph-sunrise-next').click();
+      await dp.waitForSelector('.ph-setup .ph-bring');
+      await dp.locator('.ph-bring', { hasText: 'Bring them in' }).click();
+      await dp.waitForSelector('.ph-ten-done .ph-ten-shown', { timeout: 25000 });
+      const tenText = await dp.locator('.ph-ten-shown').textContent();
+      if (!tenText?.includes('Moby-Dick') || !tenText?.includes('Phaedrus')) throw new Error('Ten books not shown after Bring them in: ' + tenText);
+      const afterTen = await dp.evaluate(() => ({
+        done: window.AX?.store?.get('pharos.done', false),
+        hash: location.hash,
+        srcs: [...document.querySelectorAll('.ph-win-frame')].map((f) => f.getAttribute('src') || ''),
+      }));
+      if (!afterTen.done || !afterTen.hash.startsWith('#pharos') || !afterTen.srcs.every((u) => u.endsWith('#library'))) {
+        throw new Error('Bring them in should stay on Setup, mark pharos.done, and update preview shelves to #library: ' + JSON.stringify(afterTen));
+      }
+      await darkCtx.close();
+    } finally {
+      await freshSrv.stop(true).catch(() => {});
     }
   });
 } finally {
