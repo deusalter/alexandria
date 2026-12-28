@@ -88,13 +88,13 @@ export function sittingWpm(row) {
   return null;
 }
 
-/** Tracking and word-spacing: wide where you read slowly, close where you flew. */
+/** Tracking and word-spacing: gently wider when slow, tighter when fast — always <= 0.036em for clean legibility. */
 export function trackingFor(row) {
   const wpm = sittingWpm(row);
-  if (!wpm) return { track: '0.01em', word: '0.02em' };
+  if (!wpm) return { track: '0em', word: '0em' };
   const t = Math.max(0, Math.min(1, (wpm - 95) / 315));
-  const track = 0.105 - t * 0.145; // +0.105em (slow) -> -0.04em (fast)
-  const word = 0.22 - t * 0.29;    // +0.22em (slow)  -> -0.07em (fast)
+  const track = 0.036 - t * 0.060; // +0.036em (slow) -> -0.024em (fast)
+  const word = 0.060 - t * 0.100;  // +0.060em (slow)  -> -0.040em (fast)
   return {
     track: track.toFixed(3) + 'em',
     word: word.toFixed(3) + 'em',

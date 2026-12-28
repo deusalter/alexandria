@@ -45,11 +45,23 @@ const DANGLING_START = new Set([
 
 const SENTENCE_END = /[.!?。！？]["”’')\]]*$/;
 const CLAUSE_END = /[,;:—–，；：]["”’')\]]*$/;
+const LEADING_LIST_MARK = /^(?:(?:\d{1,3}|[IVXLCDM]{1,6})[.):]\s+|[•·▪▸◦–—\-*§†‡]+\s+)+/;
+const FRONT_OR_LICENCE_RE = /project gutenberg|gutenberg(?:-tm)?\s+(?:ebook|license|literary)|transcriber['’]?s note|distributed proofreading|all rights reserved|creative commons|table of contents|copyright\s+\d{4}/i;
+const FRONT_OR_LICENCE_TITLE = /^(?:contents|table of contents|copyright|colophon|license|licence|preface|foreword|introduction|acknowledgments?|dedication|title page|half[- ]title|cover|illustrations|index|bibliography|appendix|about the|etymology|extracts|transcriber['’]?s note)$/i;
+
+function isFrontOrLicenceChapter(chapter) {
+  if (!chapter) return true;
+  if (chapter.matter === 'front' || chapter.matter === 'back') return true;
+  if (/-pre-\d+$|-end-\d+$/.test(chapter.id || '')) return true;
+  if (FRONT_OR_LICENCE_TITLE.test(String(chapter.title || '').trim())) return true;
+  return false;
+}
 
 function cleanPhrase(raw, keepSentenceEnd = true) {
   let s = String(raw || '').replace(/\s+/g, ' ').trim();
   if (!s) return '';
   s = s.replace(/^[”’"'»›)\]}\-—–,;:.!?…\s]+/, '');
+  s = s.replace(LEADING_LIST_MARK, '');
   if (keepSentenceEnd) {
     s = s.replace(/[,;:\-—–(\[{"'“‘«‹\s]+$/, '');
   } else {
@@ -80,7 +92,11 @@ function punctBefore(blockText, starts, idx) {
  */
 function takeOpening(blockText, starts, fromIdx, maxWords, maxChars) {
   if (!starts.length) return { text: '', start: 0, end: 0 };
-  const lo = Math.max(0, Math.min(starts.length - 1, fromIdx));
+  let lo = Math.max(0, Math.min(starts.length - 1, fromIdx));
+  // Skip a leading list number or Roman numeral marker ("1.", "II.") so it does not consume a word slot.
+  while (lo + 1 < starts.length && /^(?:\d{1,3}|[IVXLCDM]{1,6})$/.test(starts[lo].word) && /^[.):]/.test(punctAfter(blockText, starts, lo).trim())) {
+    lo++;
+  }
   const limit = Math.min(starts.length - 1, lo + maxWords + 2);
 
   let sentenceEnd = -1;
@@ -200,7 +216,8 @@ function indexChapter(chapter) {
     const text = textOf(b);
     const starts = wordsAt(text);
     if (!starts.length) continue;
-    entries.push({ block: b, text, starts, offset, endOffset: offset + starts.length });
+    const skipSnippet = b.kind === 'h' || b.kind === 'heading' || b.type === 'heading' || FRONT_OR_LICENCE_RE.test(text);
+    entries.push({ block: b, text, starts, offset, endOffset: offset + starts.length, skipSnippet });
     offset += starts.length;
   }
   return { entries, totalWords: offset };
@@ -324,10 +341,10 @@ export async function readingLine(root, rows) {
     }
 
     const indexed = await loadIndexed(row.chapter);
-    if (!indexed || !indexed.entries.length || indexed.chapter.workId !== row.book) {
+    if (!indexed || !indexed.entries.length || indexed.chapter.workId !== row.book || isFrontOrLicenceChapter(indexed.chapter)) {
       snippets[row.id] = {
         closed: false,
-        chapterTitle: chMeta?.title || '',
+        chapterTitle: indexed?.chapter?.title || chMeta?.title || '',
         remainingWords: remainingAfter,
       };
       continue;
@@ -335,16 +352,28 @@ export async function readingLine(root, rows) {
 
     const fromPos = Math.max(0, Math.min(indexed.totalWords - 1, Math.floor(row.from)));
     const toPos = Math.max(fromPos, Math.min(indexed.totalWords - 1, Math.max(fromPos, Math.floor(row.to) - 1)));
-    const startEntry = findEntry(indexed.entries, fromPos);
-    const endEntry = findEntry(indexed.entries, toPos);
+    let startEntry = findEntry(indexed.entries, fromPos);
+    let endEntry = findEntry(indexed.entries, toPos);
 
-    if (!startEntry || !may(startEntry.block.id, row.chapter, row.book) || (endEntry && !may(endEntry.block.id, row.chapter, row.book))) {
-      snippets[row.id] = { closed: true };
+    // If a sitting starts on a chapter heading or licence block, step forward to the first real prose block.
+    if (startEntry?.skipSnippet) {
+      const si = indexed.entries.indexOf(startEntry);
+      const prose = indexed.entries.slice(si + 1).find(e => !e.skipSnippet);
+      if (prose) startEntry = prose;
+    }
+    if (endEntry?.skipSnippet) {
+      const ei = indexed.entries.indexOf(endEntry);
+      const prose = indexed.entries.slice(0, ei).findLast(e => !e.skipSnippet);
+      if (prose) endEntry = prose;
+    }
+
+    if (!startEntry || startEntry.skipSnippet || !may(startEntry.block.id, row.chapter, row.book) || (endEntry && !may(endEntry.block.id, row.chapter, row.book))) {
+      snippets[row.id] = { closed: !startEntry || !startEntry.skipSnippet };
       continue;
     }
 
-    const localStart = fromPos - startEntry.offset;
-    const localEnd = endEntry ? toPos - endEntry.offset : localStart;
+    const localStart = Math.max(0, fromPos - startEntry.offset);
+    const localEnd = endEntry ? Math.max(0, Math.min(endEntry.starts.length - 1, toPos - endEntry.offset)) : localStart;
     const openFull = takeOpening(startEntry.text, startEntry.starts, localStart, 6, 44);
     const openShort = takeOpening(startEntry.text, startEntry.starts, localStart, 4, 24);
 

@@ -7,6 +7,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+const SKIP_TITLES = /^(?:contents|table of contents|copyright|colophon|license|licence|preface|foreword|introduction|acknowledgments?|dedication|title page|half[- ]title|cover|illustrations|index|bibliography|appendix|etymology|extracts|transcriber['’]?s note)$/i;
+const LICENCE_TEXT = /project gutenberg|gutenberg(?:-tm)?\s+(?:ebook|license)|transcriber['’]?s note|distributed proofreading/i;
+
 function loadCatalog(dir) {
   const booksDir = path.join(dir, 'books');
   const ids = fs.readdirSync(booksDir).filter(k => k.startsWith('w-')).sort();
@@ -20,18 +23,14 @@ function loadCatalog(dir) {
       try {
         const ch = JSON.parse(fs.readFileSync(path.join(textDir, f), 'utf8'));
         const w = Number(ch.words) || 0;
-        if (w >= 140 && ch.matter !== 'front' && ch.matter !== 'back' && !/-pre-\d+$|-end-\d+$/.test(ch.id)) {
+        const sampleText = (ch.blocks || []).slice(0, 3).map(b => b?.text || '').join(' ');
+        if (w >= 140 && ch.matter !== 'front' && ch.matter !== 'back' &&
+            !/-pre-\d+$|-end-\d+$/.test(ch.id) &&
+            !SKIP_TITLES.test(String(ch.title || '').trim()) &&
+            !LICENCE_TEXT.test(sampleText)) {
           chapters.push({ id: ch.id, words: w, title: ch.title || '' });
         }
       } catch {}
-    }
-    if (!chapters.length) {
-      for (const f of files) {
-        try {
-          const ch = JSON.parse(fs.readFileSync(path.join(textDir, f), 'utf8'));
-          if ((Number(ch.words) || 0) >= 80) chapters.push({ id: ch.id, words: Number(ch.words), title: ch.title || '' });
-        } catch {}
-      }
     }
     if (chapters.length) catalog.push({ id, chapters });
   }
