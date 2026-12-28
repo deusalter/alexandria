@@ -166,9 +166,13 @@ try {
     assert.equal(b3.text, 'He wrote {Mem., get recipe for this also.) in the margin.');
   });
 
-  await check('Chronology years, valid dates/times, and inline code spans are never altered', async () => {
+  await check('Chronology years, valid dates/times/counts, and inline code spans are never altered', async () => {
     const epub = makeEpub('Chronology and Notes', [
-      `<h1>Chapter I</h1>
+      `<h1>Records</h1>
+       <p>Page 10</p>
+       <p>The journey began.</p>
+       <p>Page 11</p>
+       <p>The journey ended.</p>
        <p>1880</p>
        <p>The railway reached the northern valley that autumn.</p>
        <p>1890</p>
@@ -176,12 +180,17 @@ try {
        <p>1900</p>
        <p>The harbour wall was extended to the outer point.</p>
        <p>June 1 was sunny. At 1 am the rain began. "1 am not sure," he said.</p>
+       <p>Of the ten patients, 1 had a fever and 1 was unconscious.</p>
+       <p>Between midnight and 1 am only two trains ran.</p>
        <p>Use <code>tlie</code> as the variable name, not tlie other one.</p>`,
     ]);
     const { chapters } = await importAndRead(epub, 'chronology.epub');
     const texts = chapters[0].blocks.map((b) => b.text);
+    assert.ok(!texts.includes('Page 10') && !texts.includes('Page 11'), `explicit page labels should strip: ${JSON.stringify(texts)}`);
     assert.ok(texts.includes('1880') && texts.includes('1890') && texts.includes('1900'), `years stripped: ${JSON.stringify(texts)}`);
     assert.ok(texts.includes('June 1 was sunny. At 1 am the rain began. "I am not sure," he said.'), JSON.stringify(texts));
+    assert.ok(texts.includes('Of the ten patients, 1 had a fever and 1 was unconscious.'), JSON.stringify(texts));
+    assert.ok(texts.includes('Between midnight and 1 am only two trains ran.'), JSON.stringify(texts));
     assert.ok(texts.includes('Use tlie as the variable name, not the other one.'), JSON.stringify(texts));
     assert.ok(chapters[0].blocks.every((b) => !('_code' in b)), 'temporary _code ranges must not persist');
 

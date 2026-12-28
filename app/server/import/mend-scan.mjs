@@ -34,10 +34,13 @@ const UNAMBIGUOUS_OCR_WORDS = new Map([
 const UNAMBIGUOUS_OCR_RE = /\b(tlie|tliat|witli|liis|liad|liave|tliis|tlien|tliere|wliich|wlien|wliere)\b/gi;
 
 // Preceding-context allowlist for OCR `1` -> pronoun `I`: only at start of block, after sentence/clause
-// punctuation or opening quote/dash, or after a clause-introducer word (never months like `June 1`,
-// time prepositions like `At 1`, or labels like `Chapter 1`).
+// punctuation or opening quote/dash, or after a clause-introducer word (never months, prepositions, or labels).
+// Only matches 1st-person-ONLY contractions/present verbs (never past tense `was`/`had` which are grammatical
+// with a count like "Of the ten patients, 1 had a fever and 1 was unconscious"), plus `1 am` ONLY with
+// unambiguous 1st-person adjectives/participles and no time cue nearby.
 const PRONOUN_ONE_BEFORE_RE = /(?:^|[.!?,;"“'‘(—–-][ \t]*|(?:^|[\s“"‘'(—–-])(?:and|but|or|nor|yet|that|if|when|whenever|while|whilst|though|although|because|unless|whether|where|why|how|then|thus|hence|however|therefore|perhaps|maybe|alas|indeed)[ \t]+)$/i;
-const PRONOUN_ONE_RE = /(?<=^|[\s“"‘'(—–-])1(?=[ \t]+(?:was|have|had|shall|should|would|could|don['’]t|didn['’]t|won['’]t|can['’]t|couldn['’]t|wouldn['’]t|shouldn['’]t|haven['’]t|hadn['’]t|wasn['’]t|think|thought|know|knew|see|saw|said|went|felt|hope|wish|fear|believe|suppose|meant|hear|heard|told|asked|looked|stood|sat|came|hate|love)\b|[ \t]+am[ \t]+(?:not|sure|glad|sorry|afraid|certain|ready|happy|sad|ill|sick|tired|alone|wrong|right|here|going|coming|trying|feeling|thinking|writing|looking|waiting|leaving|telling|asking|doing|saying|getting|making|taking|very|quite|too|still|already|never|always|only|really|truly|much|well|grateful|thankful|bound|forced|obliged|compelled|resolved|determined|convinced|persuaded|inclined|disposed|unable|able|willing|anxious|eager|curious|surprised|astonished|amazed|pleased|delighted|horrified|terrified|frightened|alarmed|distressed|troubled|worried)\b)/g;
+const TIME_CUE_BEFORE_RE = /\b(?:between|midnight|noon|from|until|till|after|before|around|about|since|at|by|past|o['’]clock|[ap]\.?m\.?)\b|\d:\d\d/i;
+const PRONOUN_ONE_RE = /(?<=^|[\s“"‘'(—–-])1(?=['’](?:m|ve|d|ll)\b|[ \t]+(?:have|haven['’]t|don['’]t|think|know|feel|hope|wish|fear|believe|suppose|hate|love|want|need|wonder|remember|promise|swear|confess|doubt|guess|beg|pray)\b|[ \t]+am[ \t]+(?:not|sure|glad|sorry|afraid|certain|ready|happy|sad|ill|sick|tired|alone|wrong|right|going|coming|trying|feeling|thinking|writing|looking|waiting|leaving|telling|asking|grateful|thankful|bound|forced|obliged|compelled|resolved|determined|convinced|persuaded|inclined|disposed|unable|able|willing|anxious|eager|curious|surprised|astonished|amazed|pleased|delighted|horrified|terrified|frightened|alarmed|distressed|troubled|worried)\b)/g;
 
 const BARE_PAGE_NUM_RE = /^\s*(?:[-—–[\]().]*\s*(\d{1,4})\s*[-—–[\]().]*|(?:page|p\.)\s*(\d{1,4}))\s*$/i;
 const STRUCTURAL_HEAD_RE = /^(?:chapter|chap\.?|part|book|letter|canto|stave|act|scene|section|prologue|epilogue|preface|foreword|introduction|appendix|contents|index)\b/i;
@@ -331,36 +334,37 @@ function findStandalonePageNumberBlocks(chapters, confirmedHeads = []) {
 
   if (candidates.length < 2) return new Set();
 
-  // Require independent evidence of page boundaries before removing bare numbers between complete sentences,
-  // so chronology labels (`1880`, `1890`, `1900`) and numbered sections stay intact.
-  const explicitCount = candidates.filter((c) => c.explicitLabel).length;
-  const sentenceSplitCount = candidates.filter((c) => c.splitsSentence && !c.isYear).length;
-  const hasIndependentEvidence = explicitCount >= 2 || sentenceSplitCount >= 1 || confirmedHeads.length > 0;
-
-  let incPairs = 0;
-  let minSeqNum = Infinity;
+  // Partition candidates into contiguous increasing runs (`0 < diff <= 20`) so earlier page labels
+  // (e.g. `Page 10`, `Page 11`) never lend pagination evidence to an unrelated chronology run (`1880`, `1890`, `1900`).
+  const runs = [];
+  let curRun = [candidates[0]];
   for (let i = 1; i < candidates.length; i++) {
     const diff = candidates[i].num - candidates[i - 1].num;
     if (diff > 0 && diff <= 20) {
-      incPairs++;
-      if (candidates[i - 1].num < minSeqNum) minSeqNum = candidates[i - 1].num;
+      curRun.push(candidates[i]);
+    } else {
+      runs.push(curRun);
+      curRun = [candidates[i]];
     }
   }
-  const hasSequence = candidates.length >= 3 && incPairs >= 2 && incPairs / (candidates.length - 1) >= 0.4;
+  runs.push(curRun);
 
   const confirmed = new Set();
-  for (let i = 0; i < candidates.length; i++) {
-    const { num, block, explicitLabel, isYear, splitsSentence } = candidates[i];
-    const fitsSequence = hasSequence && (
-      (i > 0 && num > candidates[i - 1].num && num - candidates[i - 1].num <= 20) ||
-      (i + 1 < candidates.length && candidates[i + 1].num > num && candidates[i + 1].num - num <= 20)
-    );
-    if (explicitLabel && (fitsSequence || splitsSentence || explicitCount >= 2)) {
-      confirmed.add(block);
-    } else if (splitsSentence && (!isYear || (fitsSequence && minSeqNum < 1000))) {
-      confirmed.add(block);
-    } else if (fitsSequence && hasIndependentEvidence && (!isYear || minSeqNum < 1000)) {
-      confirmed.add(block);
+  for (const run of runs) {
+    const runExplicit = run.filter((c) => c.explicitLabel).length;
+    const runSplits = run.filter((c) => c.splitsSentence && !c.isYear).length;
+    const runMin = run[0].num;
+    const runHasSequence = run.length >= 3;
+    const runHasEvidence = runExplicit >= 2 || runSplits >= 1 || confirmedHeads.length > 0;
+
+    for (const c of run) {
+      if (c.explicitLabel && (runExplicit >= 2 || c.splitsSentence)) {
+        confirmed.add(c.block);
+      } else if (c.splitsSentence && (!c.isYear || (runHasSequence && runMin < 1000))) {
+        confirmed.add(c.block);
+      } else if (runHasSequence && runHasEvidence && (!c.isYear || runMin < 1000)) {
+        confirmed.add(c.block);
+      }
     }
   }
   return confirmed;
@@ -421,6 +425,10 @@ function mendInlineScanFaults(text, { isEnglish, bookWords, isDictWord, protecte
       for (const m of text.matchAll(PRONOUN_ONE_RE)) {
         const before = text.slice(Math.max(0, m.index - 24), m.index);
         if (!PRONOUN_ONE_BEFORE_RE.test(before)) continue;
+        if (/^[ \t]+am\b/.test(text.slice(m.index + 1, m.index + 8))) {
+          const wider = text.slice(Math.max(0, m.index - 40), m.index);
+          if (TIME_CUE_BEFORE_RE.test(wider)) continue;
+        }
         pushEdit(m.index, m.index + 1, 'I');
       }
     }
