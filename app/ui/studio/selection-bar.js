@@ -32,7 +32,7 @@ function textRectsOf(el, box) {
 export function selectionBar({ root, view, ask, note, say, enabled = () => true }) {
   const events = new AbortController();
   const listen = (el, event, fn) => el.addEventListener(event, fn, { capture: true, signal: events.signal });
-  let timer, frame, dragging = false, extending = false, formatting = false, scrollY = 0;
+  let timer, frame, dragging = false, extending = false;
 
   const fmtButtons = new Map();
   const formatButton = (f) => {
@@ -47,12 +47,10 @@ export function selectionBar({ root, view, ask, note, say, enabled = () => true 
       onclick() {
         if (!enabled() || !passage()) return hide();
         const fromBar = bar.contains(document.activeElement);
-        formatting = true;
         toggleFormat(f.kind)(view);
         if (!fromBar) view.contentDOM.focus({ preventScroll: true });
         sync();
         move();
-        requestAnimationFrame(() => { scrollY = view.scrollDOM.scrollTop; formatting = false; });
       },
     }, content);
     fmtButtons.set(f.kind, btn);
@@ -272,7 +270,6 @@ export function selectionBar({ root, view, ask, note, say, enabled = () => true 
   }
 
   function setPos(r, host, where) {
-    scrollY = view.scrollDOM.scrollTop;
     bar.dataset.place = where;
     bar.style.left = Math.round(r.left - host.left) + 'px';
     bar.style.top = Math.round(r.top - host.top) + 'px';
@@ -293,7 +290,8 @@ export function selectionBar({ root, view, ask, note, say, enabled = () => true 
   listen(window, 'pointerdown', (e) => {
     if (bar.contains(e.target)) return;
     hide();
-    dragging = view.scrollDOM.contains(e.target) && !e.target.closest('.desk-sides') && e.button === 0;
+    const onScrollbar = e.target === view.scrollDOM && (e.offsetX > view.scrollDOM.clientWidth || e.offsetY > view.scrollDOM.clientHeight);
+    dragging = !onScrollbar && view.scrollDOM.contains(e.target) && !e.target.closest('.desk-sides') && e.button === 0;
   });
   listen(window, 'pointerup', () => {
     if (dragging) { dragging = false; later(); }
@@ -303,9 +301,8 @@ export function selectionBar({ root, view, ask, note, say, enabled = () => true 
   listen(document, 'focusin', (e) => { if (!bar.contains(e.target) && !view.contentDOM.contains(e.target)) hide(); });
   listen(view.contentDOM, 'beforeinput', hide);
   listen(view.scrollDOM, 'wheel', hide);
-  listen(view.scrollDOM, 'scroll', () => {
-    if (!bar.hidden && !formatting && Math.abs(view.scrollDOM.scrollTop - scrollY) > 2) hide();
-  });
+  listen(view.scrollDOM, 'touchmove', hide);
+  listen(view.scrollDOM, 'scroll', move);
   listen(window, 'resize', move);
   listen(window, 'keyup', (e) => {
     if (extending && !e.shiftKey) { extending = false; later(); }
