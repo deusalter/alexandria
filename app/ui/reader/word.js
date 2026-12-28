@@ -379,7 +379,7 @@ export function makeWord(o) {
       head: typedMode ? [field, language] : [headOf(null, cleaned), language],
       focus: typedMode ? field : true,
       from,
-      ignoreOutside: (target) => Boolean(target.closest?.('.selbar') || target.closest?.('.read-foot button')),
+      ignoreOutside: (target) => Boolean(target.closest?.('.selbar')),
       onKey: (e) => {
         const alt = altKey(e);
         if (alt === 'w') { e.preventDefault(); e.stopPropagation(); close(); return true; }

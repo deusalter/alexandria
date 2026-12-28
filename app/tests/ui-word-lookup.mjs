@@ -69,6 +69,13 @@ try {
       const overlaps = !(leafRect.bottom <= wordRect.top || leafRect.top >= wordRect.bottom || leafRect.right <= wordRect.left || leafRect.left >= wordRect.right);
       const cs = getComputedStyle(el);
       const shut = el.querySelector('.lf-close').getBoundingClientRect();
+      const headEl = el.querySelector('.lw-head');
+      const ipaEl = el.querySelector('.lw-ipa');
+      const bodyFirst = el.querySelector('.lw-pos');
+      const footFirst = el.querySelector('.lw-more');
+      const headLeft = headEl.getBoundingClientRect().left;
+      const bodyLeft = bodyFirst.getBoundingClientRect().left;
+      const footLeft = footFirst.getBoundingClientRect().left + parseFloat(getComputedStyle(footFirst).paddingLeft);
       return {
         wordOnRight: wordRect.left > mid,
         leafOnRight: leafRect.left >= mid - 2,
@@ -76,15 +83,30 @@ try {
         inViewport: leafRect.left >= 0 && leafRect.right <= innerWidth && leafRect.top >= 0 && leafRect.bottom <= innerHeight,
         dur: cs.transitionDuration,
         shutOk: shut.width >= 28 && shut.height >= 28,
-        leafRect: { left: leafRect.left, top: leafRect.top },
+        oneLeftEdge: Math.abs(headLeft - bodyLeft) <= 1 && Math.abs(headLeft - footLeft) <= 1,
+        edges: { headLeft, bodyLeft, footLeft },
+        fullInkHead: getComputedStyle(headEl).color === cs.color,
+        quietIpa: getComputedStyle(ipaEl).color !== getComputedStyle(headEl).color,
+        leafRect: { left: leafRect.left, top: leafRect.top, height: leafRect.height },
       };
     });
     ok(geom.wordOnRight, 'insular stands on the right page');
     ok(geom.leafOnRight, 'leaf stays on the right page and does not cross the spine fold');
     equal(geom.overlaps, false, 'leaf never covers the chosen word');
     ok(geom.inViewport, 'leaf stays inside the viewport');
-    ok(geom.dur !== '0s', 'animated when motion is allowed: ' + geom.dur);
+    ok(geom.dur.includes('0.16s'), 'soft ~160ms motion when motion is allowed: ' + geom.dur);
     ok(geom.shutOk, 'close button is visible and at least 28px');
+    ok(geom.oneLeftEdge, 'one left edge for head, body, and foot: ' + JSON.stringify(geom.edges));
+    ok(geom.fullInkHead, 'word in head uses full ink');
+    ok(geom.quietIpa, 'pronunciation is quieter than the word');
+
+    // Expanding More below the word keeps the top-left corner fixed and grows cleanly.
+    await p.click(`${leaf} .lw-more`);
+    await p.waitForSelector(`${leaf} .lw-elsewhere`);
+    const expandedBelow = await p.locator(leaf).boundingBox();
+    ok(Math.abs(expandedBelow.x - geom.leafRect.left) <= 1 && Math.abs(expandedBelow.y - geom.leafRect.top) <= 1, 'More keeps top-left corner where it is when below');
+    ok(expandedBelow.height > geom.leafRect.height, 'More grows the leaf');
+    await p.click(`${leaf} .lw-more`);
 
     // Drag the leaf by its head.
     const headBox = await p.locator(`${leaf} .lf-head`).boundingBox();
@@ -100,6 +122,56 @@ try {
     await p.click(`${leaf} .lf-close`);
     equal(await p.locator(leaf).count(), 0);
     ok(await p.evaluate(() => !!document.activeElement.closest('.column')), '× returns focus to the page');
+
+    // A word in the last line of the page opens above the word, and More grows upward without ever covering the word.
+    const lastLine = await p.evaluate(async () => {
+      const { rangeOf } = await import('/ui/reader/offsets.js');
+      const col = document.querySelector('.book.turned .column').getBoundingClientRect();
+      let best = null;
+      for (const blk of document.querySelectorAll('.book.turned [data-block]')) {
+        const text = blk._text || '';
+        for (const m of text.matchAll(/\b([a-z]{5,})\b/g)) {
+          if (text.indexOf(m[1]) !== m.index) continue;
+          const r = rangeOf(blk, m.index, m.index + m[1].length).getBoundingClientRect();
+          if (r.width && r.left >= col.left && r.right <= col.right && r.top >= col.top && r.bottom <= col.bottom) {
+            if (!best || r.bottom > best.bottom) best = { block: blk.dataset.block, word: m[1], bottom: r.bottom };
+          }
+        }
+      }
+      return best;
+    });
+    ok(lastLine, 'found a word on the last line of the facing page');
+    await lookUp(p, lastLine.block, lastLine.word);
+    const checkAbove = () => p.evaluate(async ({ block, word }) => {
+      const { rangeOf } = await import('/ui/reader/offsets.js');
+      const blk = document.querySelector(`[data-block="${block}"]`);
+      const s = blk._text.indexOf(word);
+      const wr = rangeOf(blk, s, s + word.length).getBoundingClientRect();
+      const el = document.querySelector('.word-leaf:not([hidden])');
+      const lr = el.getBoundingClientRect();
+      return {
+        side: el.dataset.side,
+        clearAbove: lr.bottom <= wr.top + 1,
+        inViewport: lr.top >= 0 && lr.bottom <= innerHeight && lr.left >= 0 && lr.right <= innerWidth,
+        height: lr.height,
+        top: lr.top,
+        bottom: lr.bottom,
+        wordTop: wr.top,
+      };
+    }, lastLine);
+    const compactAbove = await checkAbove();
+    equal(compactAbove.side, 'above', 'last-line word opens leaf above the word');
+    ok(compactAbove.clearAbove, 'compact leaf above never covers the word: ' + JSON.stringify(compactAbove));
+    ok(compactAbove.inViewport, 'compact leaf above stays in viewport');
+    if (await p.locator(`${leaf} .lw-more`).count()) {
+      await p.click(`${leaf} .lw-more`);
+      await p.waitForFunction(() => document.querySelector('.word-leaf .lw-more')?.textContent === 'Less');
+      const expandedAbove = await checkAbove();
+      equal(expandedAbove.side, 'above', 'expanded leaf stays above the last-line word');
+      ok(expandedAbove.clearAbove, 'More above the word still never covers the word: ' + JSON.stringify(expandedAbove));
+      ok(expandedAbove.inViewport, 'expanded leaf above stays in viewport');
+    }
+    await p.keyboard.press('Escape');
 
     await lookUp(p, 't-moby-dick-1:2', 'insular');
     await p.keyboard.press('w');
@@ -121,6 +193,10 @@ try {
     await lookUp(p, 't-moby-dick-1:2', 'insular');
     await p.mouse.click(400, 300);
     equal(await p.locator(leaf).count(), 0, 'pressing beside it closes the leaf');
+
+    await lookUp(p, 't-moby-dick-1:2', 'insular');
+    await p.locator('.read-foot button', { hasText: 'Bookmark' }).click();
+    equal(await p.locator(leaf).count(), 0, 'pressing Bookmark closes the leaf');
 
     await p.emulateMedia({ reducedMotion: 'reduce' });
     await lookUp(p, 't-moby-dick-1:2', 'insular');

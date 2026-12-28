@@ -244,7 +244,7 @@ export function openLeaf(o = {}) {
   function expand(yes = !expanded) {
     expanded = Boolean(yes);
     el.classList.toggle('is-expanded', expanded);
-    place({ refit: !dragged });
+    place();
   }
 
   function cleanup() {
