@@ -1,37 +1,32 @@
-// Studio Home: the work as a whole before you step into a page.
-// Above: physical gatherings (thick drafts, single-sheet plans, loose thought slips, dashed empty chapters)
-// with sewn bookbinding threads beneath, or a centered slip on waiting cords for a single thought alone.
-// Below: the chosen chapter's plan/scenes/dialogue/open questions on the left,
-// and chapter-scoped notes + inline book folders + one-line new note on the right.
-import { mentionsName } from './mentions.js';
+// Studio Table: the manuscript on the table.
+// One click opens a chapter for writing where you stopped. No empty planning forms:
+// each chapter may have a plain Plan card pinned beside it (preserving all stored fields).
+// Beside the manuscript lie the book's notes by folder, readable in place without leaving.
 import { dec, enc } from '../js/address.js';
 import { h, md, shape } from '../js/dom.js';
-import { drawStrands, selectStrands } from './home-strands.js';
 import { folderTier, isOldPaper } from './living.js';
 import { planKeeper } from './plan-keeper.js';
 import { makeQuickThoughtBar } from './thought.js';
+import {
+  cardTextToPlanPatch,
+  cleanExcerpt,
+  hasPlanCardContent,
+  openingParagraphs,
+  planToCardText,
+  tailParagraphs,
+} from './table-plan.js';
 import { nn, UNTITLED } from './text.js';
-
-const STATUSES = [
-  ['thought', 'Thought'],
-  ['planned', 'Planned'],
-  ['drafted', 'Drafted'],
-  ['revised', 'Revised'],
-];
-const STATUS_LABEL = Object.fromEntries(STATUSES);
-const AUTO_FOLD_THRESHOLD = 16;
 
 const num = (n) => Number(n || 0).toLocaleString('en');
 const plural = (n, one, many) => `${num(n)} ${n === 1 ? one : many}`;
 
-/** Hairline SVG drag grip (no Unicode symbols). */
-function gripIcon() {
-  const s = shape('svg', { class: 'sh-grip', viewBox: '0 0 10 14', width: '10', height: '14', 'aria-hidden': 'true' });
+function chevIcon(collapsed = false) {
+  const s = shape('svg', { class: 'tb-chev-svg', viewBox: '0 0 10 10', width: '10', height: '10', 'aria-hidden': 'true' });
   s.append(
     shape('path', {
-      d: 'M2 3h6M2 7h6M2 11h6',
+      d: collapsed ? 'M3.5 2L7 5L3.5 8' : 'M2 3.5L5 7L8 3.5',
       stroke: 'currentColor',
-      'stroke-width': '1.2',
+      'stroke-width': '1.25',
       'stroke-linecap': 'square',
       fill: 'none',
     })
@@ -39,1209 +34,683 @@ function gripIcon() {
   return s;
 }
 
-/** Hairline SVG chevron for folding/opening acts and folders. */
-function foldIcon(folded) {
-  const s = shape('svg', { class: 'sh-fold-ic', viewBox: '0 0 12 12', width: '12', height: '12', 'aria-hidden': 'true' });
+function pinIcon() {
+  const s = shape('svg', { class: 'tb-pin-svg', viewBox: '0 0 14 14', width: '12', height: '12', 'aria-hidden': 'true' });
   s.append(
     shape('path', {
-      d: folded ? 'M4 2.5L8 6L4 9.5' : 'M2.5 4L6 8L9.5 4',
+      d: 'M4.5 2.5h5M7 2.5v5.5M4.5 8h5L7 12.5 4.5 8z',
       stroke: 'currentColor',
-      'stroke-width': '1.3',
+      'stroke-width': '1.1',
+      'stroke-linejoin': 'miter',
       fill: 'none',
     })
   );
   return s;
 }
 
-/** Strip light Markdown syntax for sheet excerpts without inventing words. */
-function stripMarkdownInline(text) {
-  return String(text || '')
-    .replace(/<!--[\s\S]*?(?:-->|$)/g, '')
-    .replace(/\[\^[^\]]*\]/g, '')
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
-    .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, '$2')
-    .replace(/\[\[([^\]]+)\]\]/g, '$1')
-    .replace(/^#{1,6}[ \t]+/gm, '')
-    .replace(/^>[ \t]?/gm, '')
-    .replace(/[*_`~]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-/** Shorten text strictly on a word boundary so a word is never cut in the middle. */
-function truncateOnWordBoundary(s, maxChars, { allowEmpty = false } = {}) {
-  if (!s || maxChars <= 0) return '';
-  if (s.length <= maxChars) return s;
-  if (/\s/.test(s[maxChars])) return s.slice(0, maxChars).trim();
-  const sp = s.lastIndexOf(' ', maxChars);
-  if (sp > 0) return s.slice(0, sp).trim();
-  return allowEmpty ? '' : s.split(/\s/, 1)[0];
-}
-
-function cleanExcerpt(text, maxChars = 220) {
-  return truncateOnWordBoundary(stripMarkdownInline(text), maxChars);
-}
-
-/** Split real chapter prose into clean book paragraphs for the large early-book opening page. */
-function cleanBookParagraphs(text, maxChars = 2200) {
-  const blocks = String(text || '')
-    .replace(/<!--[\s\S]*?(?:-->|$)/g, '')
-    .split(/\r?\n[ \t]*\r?\n+/);
-  const out = [];
-  let used = 0;
-  for (const raw of blocks) {
-    const clean = stripMarkdownInline(raw);
-    if (!clean) continue;
-    const remaining = maxChars - used;
-    const p = truncateOnWordBoundary(clean, remaining, { allowEmpty: out.length > 0 });
-    if (!p) break;
-    out.push(p);
-    used += p.length;
-    if (used >= maxChars || out.length >= 12) break;
-  }
-  return out;
-}
-
-function hasAnyPlanContent(ch, plan) {
-  return Boolean(
-    plan?.plan?.trim() ||
-    plan?.scenes?.length ||
-    plan?.lines?.length ||
-    plan?.questions?.length ||
-    ch?.summary?.trim()
-  );
-}
-
-/** Stage for the lower-left selector ('thought'|'planned'|'drafted'|'revised'|''). Empty chapters choose none. */
-function chapterStatus(ch, plan) {
-  if (plan?.status && STATUS_LABEL[plan.status]) return plan.status;
-  if ((ch.words || 0) > 0) return 'drafted';
-  if (plan && (plan.plan?.trim() || plan.scenes?.length || plan.lines?.length)) return 'planned';
-  if (hasAnyPlanContent(ch, plan)) return 'thought';
-  return '';
-}
-
-/** Physical card form in the panorama: 'draft' | 'plan' | 'thought' | 'empty'. */
-function cardFormOf(ch, plan) {
-  if ((ch.words || 0) > 0 || plan?.status === 'drafted' || plan?.status === 'revised') {
-    return (ch.words || 0) > 0 ? 'draft' : hasAnyPlanContent(ch, plan) ? 'plan' : 'empty';
-  }
-  if (!hasAnyPlanContent(ch, plan)) return 'empty';
-  if (plan?.status === 'thought' && !plan.plan?.trim() && !plan.scenes?.length && !plan.lines?.length) {
-    return 'thought';
-  }
-  if (!plan?.plan?.trim() && !plan?.scenes?.length && !plan?.lines?.length && plan?.questions?.length) {
-    return 'thought';
-  }
-  return 'plan';
-}
-
-/** Pile height (2..6 -> up to ~14px) for drafted gatherings, following real word count. */
 function draftThicknessOf(ch) {
-  const w = Number(ch.words || 0);
+  const w = Number(ch?.words || 0);
   if (w < 250) return 2;
-  if (w < 700) return 3;
+  if (w < 750) return 3;
   if (w < 1600) return 4;
   if (w < 3200) return 5;
   return 6;
 }
 
-/** Opening words displayed inside a gathering sheet (real words only, never invented). */
-function sheetPreview(ch, proseText, plan) {
-  const prose = cleanExcerpt(proseText, 240);
-  if (prose) return { text: prose, kind: 'prose' };
-  const planText = cleanExcerpt(plan?.plan, 220);
-  if (planText) return { text: planText, kind: 'plan' };
-  if (plan?.scenes?.length) return { text: cleanExcerpt(plan.scenes.slice(0, 3).join(' · '), 200), kind: 'plan' };
-  if (plan?.questions?.length) return { text: cleanExcerpt(plan.questions[0], 200), kind: 'thought' };
-  if (plan?.lines?.length) return { text: cleanExcerpt(plan.lines[0], 200), kind: 'plan' };
-  if (ch.summary?.trim()) return { text: cleanExcerpt(ch.summary, 200), kind: 'plan' };
-  return { text: '', kind: 'empty' };
+function cardFormOf(ch, plan) {
+  if (Number(ch?.words || 0) > 0) return 'draft';
+  if (hasPlanCardContent(plan) || ch?.summary?.trim()) return 'plan';
+  return 'empty';
 }
 
-function chapterLabel(ch, index, essay) {
-  const t = String(ch.title || '').trim();
-  if (t) return t;
-  return essay ? `Section ${index + 1}` : `Chapter ${index + 1}`;
+function chapterLabel(ch, idx, isEssay) {
+  if (ch?.title?.trim()) return ch.title.trim();
+  return isEssay ? `Section ${idx + 1}` : `Chapter ${idx + 1}`;
 }
 
 function buildOrderPayload(parts, chapters) {
-  const partMap = new Map((parts || []).map((p) => [Number(p.n), p]));
+  const partByN = new Map((parts || []).map((p) => [Number(p.n), p]));
   const out = [];
-  const emittedParts = new Set();
-
-  if (!parts || !parts.length) {
-    for (const c of chapters) {
-      const entry = { n: Number(c.n), title: c.title || '' };
-      if (c.summary) entry.summary = c.summary;
-      if (c.target != null) entry.target = c.target;
-      out.push(entry);
-    }
-    return out;
-  }
-
   let curPart = null;
-  for (const c of chapters) {
-    const p = c.part != null ? Number(c.part) : null;
-    if (p !== curPart && p !== null && !emittedParts.has(p)) {
-      const partObj = partMap.get(p);
-      out.push({ part: p, title: partObj?.title || `Part ${p}` });
-      emittedParts.add(p);
-      curPart = p;
+  for (const ch of chapters) {
+    const pn = ch.part != null ? Number(ch.part) : null;
+    if (pn !== null && pn !== curPart) {
+      const partObj = partByN.get(pn);
+      if (partObj) {
+        out.push({ part: pn, title: partObj.title || `Part ${pn}` });
+        curPart = pn;
+      }
     }
-    const entry = { n: Number(c.n), title: c.title || '' };
-    if (c.summary) entry.summary = c.summary;
-    if (c.target != null) entry.target = c.target;
-    out.push(entry);
-  }
-  for (const p of parts) {
-    const pn = Number(p.n);
-    if (!emittedParts.has(pn)) {
-      out.push({ part: pn, title: p.title || `Part ${pn}` });
-    }
+    out.push({ n: Number(ch.n), title: ch.title || '' });
   }
   return out;
 }
 
-function groupByActs(parts, chapters) {
-  if (!parts || !parts.length) {
-    return [{ part: null, title: '', chapters }];
-  }
-  const byPart = new Map();
+function groupByParts(parts, chapters) {
+  const partList = Array.isArray(parts) ? parts : [];
+  if (!partList.length) return [{ part: null, title: '', chapters }];
+  const partByN = new Map(partList.map((p) => [Number(p.n), p]));
   const groups = [];
-  const leading = chapters.filter((c) => c.part == null);
-  if (leading.length) groups.push({ part: null, title: '', chapters: leading });
-
-  for (const p of parts) {
-    const g = { part: Number(p.n), title: p.title || `Part ${p.n}`, chapters: [] };
-    byPart.set(Number(p.n), g);
-    groups.push(g);
-  }
-  for (const c of chapters) {
-    if (c.part == null) continue;
-    const g = byPart.get(Number(c.part));
-    if (g) g.chapters.push(c);
-    else {
-      const created = { part: Number(c.part), title: `Part ${c.part}`, chapters: [c] };
-      byPart.set(Number(c.part), created);
-      groups.push(created);
+  const seen = new Set();
+  for (const ch of chapters) {
+    const pn = ch.part != null && partByN.has(Number(ch.part)) ? Number(ch.part) : null;
+    let g = groups.find((x) => x.part === pn);
+    if (!g) {
+      const pObj = pn !== null ? partByN.get(pn) : null;
+      g = { part: pn, title: pObj?.title || (pn !== null ? `Part ${pn}` : 'Opening'), chapters: [] };
+      groups.push(g);
+      if (pn !== null) seen.add(pn);
     }
+    g.chapters.push(ch);
+  }
+  for (const p of partList) {
+    if (!seen.has(Number(p.n))) groups.push({ part: Number(p.n), title: p.title || `Part ${p.n}`, chapters: [] });
   }
   return groups;
 }
 
-/** Render light Markdown note body with clickable [[wikilinks]] and zero raw file paths. */
+function stripFrontmatter(raw) {
+  return String(raw || '').replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '');
+}
+
 function renderNoteMarkdown(raw, onWikiLink) {
-  const cleaned = String(raw || '')
-    .replace(/\r\n?/g, '\n')
-    .replace(/^---[ \t]*\n[\s\S]*?\n---[ \t]*(?:\n|$)/, '')
-    .trim();
-  if (!cleaned) return h('p', { class: 'sh-note-empty-body' }, '');
-  const blocks = cleaned.split(/\n{2,}/).slice(0, 12);
+  const body = stripFrontmatter(raw).trim();
+  if (!body) return h('p', { class: 'tb-note-empty' }, 'This note is empty.');
+  const blocks = body.split(/\r?\n[ \t]*\r?\n+/);
   const frag = document.createDocumentFragment();
   for (const block of blocks) {
-    const trimmed = block.trim();
-    if (!trimmed) continue;
-    if (/^#{1,4}[ \t]+/.test(trimmed)) {
-      frag.append(h('h4', { class: 'sh-note-h' }, trimmed.replace(/^#{1,4}[ \t]+/, '')));
+    const lines = block.split(/\r?\n/);
+    const first = lines[0]?.trim() || '';
+    if (!first) continue;
+    const hm = /^(#{1,4})\s+(.+)$/.exec(first);
+    if (hm && lines.length === 1) {
+      frag.append(h('h4', { class: 'tb-note-h' }, md(hm[2], { link: onWikiLink })));
       continue;
     }
-    const p = h('p', { class: 'sh-note-p' });
-    const re = /\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g;
-    let last = 0;
-    let m;
-    while ((m = re.exec(trimmed))) {
-      if (m.index > last) {
-        const span = h('span', { html: md(trimmed.slice(last, m.index)) });
-        p.append(...span.childNodes);
-      }
-      const target = m[1].trim();
-      const label = (m[2] || target.split('/').pop()).trim();
-      p.append(
+    if (lines.every((l) => /^\s*[-*•]\s+/.test(l))) {
+      frag.append(
         h(
-          'button',
-          {
-            type: 'button',
-            class: 'sh-wikilink',
-            onclick: () => onWikiLink(target),
-          },
-          label
+          'ul',
+          { class: 'tb-note-ul' },
+          ...lines.map((l) => h('li', null, md(l.replace(/^\s*[-*•]\s+/, ''), { link: onWikiLink })))
         )
       );
-      last = m.index + m[0].length;
+      continue;
     }
-    if (last < trimmed.length) {
-      const span = h('span', { html: md(trimmed.slice(last)) });
-      p.append(...span.childNodes);
-    }
-    frag.append(p);
+    frag.append(h('p', { class: 'tb-note-p' }, md(lines.join(' '), { link: onWikiLink })));
   }
   return frag;
 }
 
-function drawWaitingCords() {
-  const svg = shape('svg', {
-    class: 'sh-waiting-cords',
-    viewBox: '0 0 1200 180',
-    preserveAspectRatio: 'none',
-    'aria-hidden': 'true',
-  });
-  for (const y of [34, 62, 90, 118, 146]) {
-    svg.append(
-      shape('path', { class: 'sh-waiting-cord', d: `M24,${y} Q600,${y + 4} 1176,${y}` }),
-      shape('circle', { class: 'sh-waiting-peg', cx: '24', cy: String(y), r: '2.2' }),
-      shape('circle', { class: 'sh-waiting-peg', cx: '1176', cy: String(y), r: '2.2' })
-    );
-  }
-  return svg;
+const projectHref = (p) => (p.notesOnly ? `#studio/folder/${enc(p.folder)}` : `#studio/${p.chosenWorkId || p.id}/home`);
+
+export function hasUnsavedPlans(id) {
+  return planKeeper.hasUnsaved(id);
 }
 
-function projectHref(p) {
-  return p.notesOnly ? `#studio/folder/${enc(p.folder)}` : `#studio/${p.chosenWorkId || p.id}/home`;
-}
-
-export const hasUnsavedPlans = () => planKeeper.hasUnsaved();
-
+/**
+ * Mount The Manuscript on the Table (#studio or #studio/<id>/home).
+ */
 export function mountHome(host, route, ctx) {
-  const allMs = ctx.A.manuscripts || [];
-  const wantedId = String(route.arg || '').split('/')[0] || String(ctx.store.get('last.studio', '') || '').split('/')[0];
-  const msMeta = allMs.find((m) => m.id === wantedId) || allMs[0];
-  if (!msMeta) {
-    return {
-      home: true,
-      id: null,
-      ready: Promise.resolve(),
-      again() {},
-      follow() {},
-      focus() {},
-      destroy() {},
-    };
-  }
+  const arg = String(route.arg || '');
+  const argId = arg.endsWith('/home') ? arg.slice(0, -5) : arg.split('/')[0];
+  const lastRaw = String(ctx.store.get('last.studio', '') || '');
+  const lastId = lastRaw.split('/')[0];
+  const lastCh = Number(lastRaw.split('/')[1]) || null;
+  const knownIds = (ctx.A.manuscripts || []).map((m) => m.id);
+  const msId =
+    (argId && knownIds.includes(argId) && argId) ||
+    (lastId && knownIds.includes(lastId) && lastId) ||
+    knownIds[0] ||
+    argId;
 
-  const msId = msMeta.id;
-  const essay = /^essays?$/.test(msMeta.kind || '');
   let dead = false;
-  const reads = new AbortController();
-  const read = (url) => ctx.api('GET', url, null, { signal: reads.signal });
-
-  // Live state
   let draft = null;
   let plansByN = new Map();
   let people = null;
-  let peopleNotes = {};
   let belongs = { folders: [], showFirst: false, guessed: true };
-  const requestNotes = body => ctx.api('POST', '/api/studio/notes', { id: msId, ...body }, { signal: reads.signal });
-  let summary = { notes: [], folders: [], total: 0, used: [] }, requested = 0;
-  let noted = false, known = false; // the notes were asked for and answered; the folders of the book are known
-  let forFind = null;
-  const contents = new Map();
   let studioProjects = [];
-  let askedList = [];
-  let selectedN = null;
-  let lastEarlyLeadN = null;
-  let stoppedN = null;
-  let activeStrand = null;
-  let noteQuery = '';
+  let folderSummary = [];
+  let otherBookFolders = new Set();
+  let bookNoteTotal = 0;
+  let findNotesCache = null;
+  let folderNotesCache = new Map();
+  let notesLoaded = false;
+
+  let stoppedN = 1;
+  let cardN = null; // which chapter's Plan card is pinned in the focal card slot
+  let activePart = null; // active part tab when book has parts
+  let switcherOpen = false;
+  let moreOpen = false;
+  let renaming = false;
   let quickThoughtOpen = false;
   let quickBar = null;
-  let switcherOpen = false;
+
+  let noteQuery = '';
+  let findShown = 24;
+  let readingNote = null; // { path, title, folder } when reading a note right beside the table
+  const noteBodyCache = new Map();
   const openFolders = new Set();
   const folderShown = new Map();
-  let findShown = 24;
-  let forChapterShown = 8;
-  let expandedNotePath = null;
-  const noteBodyCache = new Map();
   let newNoteDraft = { title: '', body: '', expanded: false };
+  let notesReqId = 0;
   let plansEpoch = 0;
-  let peopleRefreshInFlight = false;
-  let foldedParts = new Set();
-  let foldInitialized = false;
+  let dragChapterN = null;
+
   let undoStack = [];
   let statusMsg = '';
   let statusTimer = 0;
-  let dragChapterN = null;
-  let dragScene = null;
-  let visibleColumns = [];
-  let currentStrands = [];
-  let redrawStrandsRaf = 0;
+  let composing = false;
+  let drawCardLater = false;
+  let planLine = Promise.resolve();
 
-  // Root DOM (.page.studio ensures theme rules and shell walks recognize Studio)
-  const root = h('div', { class: 'page studio studio-home even', 'data-ms': msId });
-  const headerEl = h('header', { class: 'sh-head' });
-  const quickThoughtHost = h('div', { class: 'sh-quick-host', hidden: true });
-  const undoBar = h('div', { class: 'sh-undo', role: 'status', 'aria-live': 'polite', hidden: true });
+  const reads = new AbortController();
+  const read = (url) => ctx.api('GET', url, null, { signal: reads.signal });
+  const postRead = (url, body) => ctx.api('POST', url, body, { signal: reads.signal });
 
-  // Panorama: transparent left rail for thread names (exact page paper!) + scrollable gatherings & sewn SVG
-  const panoramaEl = h('section', { class: 'sh-panorama', 'aria-label': 'Chapters' });
-  const strandNamesEl = h('div', { class: 'sh-strand-names', 'aria-label': 'Threads', hidden: true });
-  const trackEl = h('div', { class: 'sh-track' });
-  const stripEl = h('div', { class: 'sh-strip', role: 'listbox', 'aria-label': 'Chapters' });
-  const strandsSvgWrap = h('div', { class: 'sh-strands-wrap', hidden: true });
-  const strandSvg = shape('svg', { class: 'sh-strands-svg', 'aria-hidden': 'true' });
-  strandsSvgWrap.append(strandSvg);
-  trackEl.append(stripEl, strandsSvgWrap);
-  panoramaEl.append(strandNamesEl, trackEl);
-
-  const deskEl = h('section', { class: 'sh-desk', 'aria-label': 'Selected chapter and notes' });
-  const leftPane = h('div', { class: 'sh-pane sh-pane-plan' });
-  const rightPane = h('div', { class: 'sh-pane sh-pane-notes' });
-  deskEl.append(leftPane, rightPane);
-
-  root.append(headerEl, quickThoughtHost, undoBar, panoramaEl, deskEl);
+  const root = h('div', { class: 'page studio studio-table even' });
+  const headerEl = h('header', { class: 'tb-head' });
+  const quickHost = h('div', { class: 'tb-quick-host', hidden: true });
+  const statusBar = h('div', { class: 'tb-status', role: 'status', 'aria-live': 'polite', hidden: true });
+  const tableEl = h('div', { class: 'tb-table' });
+  const manuscriptCol = h('main', { class: 'tb-manuscript', 'aria-label': 'Manuscript on the table' });
+  const notesRail = h('aside', { class: 'tb-notes-rail', 'aria-label': 'Notes of this book' });
+  tableEl.append(manuscriptCol, notesRail);
+  root.append(headerEl, quickHost, statusBar, tableEl);
   host.append(root);
 
   const chapters = () => draft?.manuscript?.chapters || [];
   const parts = () => draft?.manuscript?.parts || [];
   const chapterByN = (n) => chapters().find((c) => Number(c.n) === Number(n)) || null;
-  const proseOf = (n) => draft?.texts?.[nn(n)]?.text || '';
-  const sendPlan = (id, numN, payload) =>
-    ctx.api('PUT', `/api/manuscripts/${encodeURIComponent(id)}/plans/${numN}`, payload);
-  const planOf = (n) => planKeeper.planOf(msId, Number(n));
-  const syncPlanInMap = (numN) => {
-    const p = planKeeper.planOf(msId, numN);
-    if (p.file || p.plan || p.status || p.scenes.length || p.lines.length || p.questions.length) {
-      plansByN.set(numN, p);
-    } else {
-      plansByN.delete(numN);
-    }
-    return p;
+  const isEssayKind = () => {
+    const k = String(draft?.manuscript?.kind || '').toLowerCase();
+    return k === 'essay' || k === 'essays' || k === 'paper';
   };
-
-  function setStatus(text, undoAction = null) {
-    clearTimeout(statusTimer);
-    statusMsg = text || '';
-    if (!statusMsg && !undoAction) {
-      undoBar.hidden = true;
-      undoBar.replaceChildren();
-      return;
-    }
-    undoBar.hidden = false;
-    undoBar.replaceChildren(
-      ...[
-        h('span', { class: 'sh-undo-msg' }, statusMsg),
-        undoAction
-          ? h('button', { type: 'button', class: 'sh-undo-btn', onclick: () => runUndo() }, 'Step back')
-          : null,
-      ].filter(Boolean)
-    );
-    ctx.announce?.(statusMsg);
-    if (!undoAction) {
-      statusTimer = setTimeout(() => {
-        if (!dead && !undoStack.length) {
-          undoBar.hidden = true;
-          undoBar.replaceChildren();
-        }
-      }, 4000);
-    }
-  }
-
-  function pushUndo(entry) {
-    undoStack.push(entry);
-    if (undoStack.length > 30) undoStack.shift();
-    setStatus(entry.label, entry);
-  }
-
-  async function runUndo() {
-    const top = undoStack.pop();
-    if (!top) return;
-    try {
-      await top.undo();
-      if (undoStack.length) setStatus('Stepped back.', undoStack.at(-1));
-      else setStatus('Stepped back.');
-    } catch (err) {
-      setStatus(err?.message || 'Could not step back.');
-    }
-  }
+  const proseOf = (n) => draft?.texts?.[nn(n)]?.text || '';
+  const planNow = (n) => planKeeper.viewOf(msId, n, plansByN.get(Number(n)) || null);
+  const syncPlanInMap = (n) => {
+    const v = planKeeper.viewOf(msId, n, plansByN.get(Number(n)) || null);
+    plansByN.set(Number(n), v);
+    return v;
+  };
 
   function resolveStoppedChapter() {
     const chs = chapters();
-    if (!chs.length) return null;
-    const savedPlace = ctx.store.get('place.' + msId, null);
-    if (savedPlace?.n && chs.some((c) => Number(c.n) === Number(savedPlace.n))) {
-      return Number(savedPlace.n);
-    }
-    const lastStudio = String(ctx.store.get('last.studio', '') || '');
-    if (lastStudio.startsWith(msId + '/')) {
-      const n = Number(lastStudio.split('/')[1]);
-      if (chs.some((c) => Number(c.n) === n)) return n;
-    }
-    const lastDrafted = [...chs].reverse().find((c) => (c.words || 0) > 0);
-    return Number((lastDrafted || chs[0]).n);
-  }
-
-  function forChapter(ch) {
-    if (!ch) return {};
-    const n = Number(ch.n);
-    const key = nn(n);
-    const plan = planOf(n);
-    const haystack = [
-      ch.title || '',
-      ch.summary || '',
-      proseOf(n),
-      plan.plan || '',
-      ...(plan.scenes || []),
-      ...(plan.lines || []),
-      ...(plan.questions || []),
-    ].join('\n');
-
-    const matchedPaths = new Set();
-    for (const line of people?.lines || []) {
-      const hitsHere = line.at?.[key]?.length > 0 || line.at?.[String(n)]?.length > 0;
-      const inPlan = !hitsHere && [line.name, ...(line.also || [])].some((nm) => mentionsName(haystack, nm));
-      if (!hitsHere && !inPlan) continue;
-      const linked = peopleNotes?.[line.name];
-      if (linked?.path) matchedPaths.add(linked.path.toLowerCase());
-    }
-
-    return { title: ch.title || '', haystack, paths: [...matchedPaths] };
-  }
-
-  async function chapterNotes() {
-    if (reads.signal.aborted) return false;
-    const mine = ++requested;
-    const others = allMs.map(m => m.id).filter(id => id !== msId).slice(0, 12);
-    const next = await requestNotes({ ...forChapter(chapterByN(selectedN)), others }).catch(err => {
-      if (mine === requested) throw err;
-    });
-    if (!next || dead || mine !== requested || reads.signal.aborted) return false;
-    if (JSON.stringify(belongs.folders) !== JSON.stringify(next.belongs.folders)) {
-      contents.clear();
-      forFind = null;
-      openFolders.clear();
-      noteQuery = '';
-    }
-    belongs = next.belongs;
-    summary = next;
-    noted = known = true;
-    return true;
-  }
-
-  function refreshChapterNotes() {
-    return chapterNotes().then(current => {
-      if (current) renderNotesPane();
-    }).catch(() => {
-      if (reads.signal.aborted) return;
-      setStatus('Could not read your notes.');
-      if (!noted) { noted = true; renderNotesPane(); }
-    });
-  }
-
-  function bookSubfolders() {
-    return summary.folders.map(({ folder, count }) => {
-      const oldPaper = folder === '__old_paper__';
-      let label = oldPaper ? 'Old paper' : folder;
-      for (const root of belongs.folders) {
-        if (folder.toLowerCase() === root.toLowerCase()) { label = root.split('/').pop(); break; }
-        if (folder.toLowerCase().startsWith(root.toLowerCase() + '/')) { label = folder.slice(root.length + 1); break; }
-      }
-      return { key: folder, label, count, oldPaper, tier: oldPaper ? 2 : folderTier(folder, belongs.folders), notes: contents.get(folder) || [] };
-    }).sort((a, b) => a.tier - b.tier || b.count - a.count || a.label.localeCompare(b.label));
-  }
-
-  function chooseableFolders() {
-    return summary.folders.map(({ folder, count }) => ({
-      path: folder, label: folder, count, usedElsewhere: summary.used.includes(folder.toLowerCase()),
-    })).sort((a, b) => Number(a.usedElsewhere) - Number(b.usedElsewhere) || b.count - a.count || a.label.localeCompare(b.label));
-  }
-
-  function chapterAgentRemark(n) {
-    const chRemarks = (ctx.remarks?.(msId) || []).filter((r) => Number(r.n) === Number(n));
-    if (chRemarks.length) {
-      const r = chRemarks[0];
-      return { agent: r.agent, el: r.el.cloneNode(true), raw: null };
-    }
-    for (const item of askedList || []) {
-      if (item.state !== 'done' || !item.say) continue;
-      const touches =
-        Number(item.about?.n) === Number(n) ||
-        (item.changes || []).some((c) => Number(c.n) === Number(n)) ||
-        (item.found || []).some((f) => Number(f.first?.n) === Number(n));
-      if (touches) {
-        return {
-          agent: item.agent || 'claude',
-          kind: 'note',
-          title: item.ask || '',
-          text: item.say,
-        };
+    if (!chs.length) return 1;
+    const qCh = Number(route.query?.get?.('ch'));
+    if (qCh && chs.some((c) => Number(c.n) === qCh)) return qCh;
+    if (lastId === msId && lastCh && chs.some((c) => Number(c.n) === lastCh)) return lastCh;
+    let best = null;
+    for (const c of chs) {
+      if ((c.words || 0) > 0) {
+        if (!best || String(c.lastEdited || '') >= String(best.lastEdited || '')) best = c;
       }
     }
-    return null;
+    return Number((best || chs[0]).n);
   }
 
-  function agentSpot(n) {
-    const remark = chapterAgentRemark(n);
-    const said = remark?.el || (remark && ctx.agentGloss?.(remark.agent, { kind: remark.kind, title: remark.title, text: remark.text }));
-    return said ? h('div', { class: 'sh-agent-spot' }, said) : null;
+  function setStatus(msg, { sticky = false } = {}) {
+    statusMsg = msg || '';
+    clearTimeout(statusTimer);
+    renderStatus();
+    if (msg) ctx.announce?.(msg);
+    if (msg && !sticky) {
+      statusTimer = setTimeout(() => {
+        statusMsg = '';
+        renderStatus();
+      }, 4500);
+    }
   }
 
-  function updateTrackFade() {
-    if (panoramaEl.classList.contains('is-early')) {
-      trackEl.classList.remove('is-overflow-r', 'is-overflow-l');
+  function pushUndo(action) {
+    undoStack.push(action);
+    if (undoStack.length > 25) undoStack.shift();
+    setStatus(action.label, { sticky: true });
+  }
+
+  async function runUndo() {
+    const last = undoStack.pop();
+    if (!last) return;
+    try {
+      await last.undo();
+      setStatus('Stepped back.');
+    } catch {
+      setStatus('Could not step back.');
+    }
+  }
+
+  function renderStatus() {
+    const topUndo = undoStack.at(-1);
+    if (!statusMsg && !topUndo) {
+      statusBar.hidden = true;
+      statusBar.replaceChildren();
       return;
     }
-    const overR = trackEl.scrollWidth - trackEl.clientWidth - trackEl.scrollLeft > 4;
-    const overL = trackEl.scrollLeft > 4;
-    trackEl.classList.toggle('is-overflow-r', overR);
-    trackEl.classList.toggle('is-overflow-l', overL);
+    statusBar.hidden = false;
+    statusBar.replaceChildren(
+      h('span', { class: 'tb-status-msg' }, statusMsg || topUndo.label),
+      topUndo
+        ? h('button', { type: 'button', class: 'tb-undo-btn', onclick: () => runUndo() }, 'Step back')
+        : null
+    );
   }
-  trackEl.addEventListener('scroll', updateTrackFade, { passive: true });
 
-  function scheduleStrandsRedraw() {
-    cancelAnimationFrame(redrawStrandsRaf);
-    redrawStrandsRaf = requestAnimationFrame(() => {
-      if (dead) return;
-      updateTrackFade();
-      drawStrands({
-        namesEl: strandNamesEl,
-        svgWrapEl: strandsSvgWrap,
-        svgEl: strandSvg,
-        trackEl,
-        columns: visibleColumns,
-        strands: currentStrands,
-        selectedN,
-        activeStrand,
-        onSelectStrand: (name) => {
-          activeStrand = name;
-          renderPanorama();
-        },
+  function sendPlan(id, n, payload) {
+    return ctx.api('PUT', `/api/manuscripts/${encodeURIComponent(id)}/plans/${Number(n)}`, payload);
+  }
+
+  const unsubscribeKeeper = planKeeper.subscribe((ev) => {
+    if (dead || ev.msId !== msId) return;
+    const n = Number(ev.n);
+    syncPlanInMap(n);
+    if (ev.kind === 'conflict') {
+      setStatus('This plan changed elsewhere. Both versions are kept here.', { sticky: true });
+      if (n === Number(cardN)) renderCardSlot();
+      return;
+    }
+    if (ev.kind === 'error') {
+      setStatus(ev.error?.message || 'Could not save plan.');
+      return;
+    }
+    if (ev.kind === 'saved') {
+      if (n === Number(cardN) && !composing) {
+        // Update card conflict banner / sheet indicators without disturbing active typing
+        const conflictEl = manuscriptCol.querySelector('.tb-card-conflict');
+        if (conflictEl && !planKeeper.conflictOf(msId, n)) conflictEl.remove();
+      }
+      updateSheetPlanDot(n);
+    }
+  });
+
+  function updateSheetPlanDot(n) {
+    const btn = manuscriptCol.querySelector(`.tb-sheet-plan[data-n="${n}"]`);
+    if (btn) btn.classList.toggle('has-plan', hasPlanCardContent(planNow(n)));
+  }
+
+  function applyPlansRead(plansRes, { verified = false, readEpochs = null } = {}) {
+    const map = plansRes?.plans || {};
+    const allNs = new Set([...chapters().map((c) => Number(c.n)), ...plansByN.keys(), ...Object.keys(map).map(Number)]);
+    let anyChanged = false;
+    let cardChanged = false;
+    let promoted = false;
+    const cardInput = manuscriptCol.querySelector('.tb-card-text');
+    const cardFocused = Boolean(cardInput && document.activeElement === cardInput);
+
+    for (const numN of allNs) {
+      const prev = plansByN.get(numN);
+      const serverPlan = map[nn(numN)] || map[String(numN)] || null;
+      const obs = planKeeper.observeRead(msId, numN, serverPlan, {
+        emptyRev: plansRes?.emptyRev || null,
+        fieldFocused: cardFocused && Number(cardN) === numN,
+        verified,
+        send: sendPlan,
+        readEpoch: readEpochs ? (readEpochs.get(numN) || 0) : undefined,
       });
-    });
+      if (obs.promotedConflict) promoted = true;
+      const next = syncPlanInMap(numN);
+      if (
+        (prev?.rev || '') !== (next?.rev || '') ||
+        planToCardText(prev) !== planToCardText(next)
+      ) {
+        anyChanged = true;
+        if (numN === Number(cardN)) cardChanged = true;
+      }
+    }
+    return { anyChanged, cardChanged, promoted };
   }
 
   function knownProjects() {
     if (studioProjects.length) return studioProjects;
     return (ctx.A.manuscripts || []).map((m) => ({
-      id: m.id, chosenWorkId: m.id, notesOnly: false, key: `work:${m.id}`,
-      title: m.title || UNTITLED, folder: null, works: [{ id: m.id, title: m.title || UNTITLED }],
+      id: m.id,
+      chosenWorkId: m.id,
+      notesOnly: false,
+      key: `work:${m.id}`,
+      title: m.title || UNTITLED,
+      folder: null,
+      works: [{ id: m.id, title: m.title || UNTITLED }],
       leadWork: { id: m.id, stoppedN: 1 },
     }));
   }
 
-  function closeSwitcher() {
-    switcherOpen = false;
-    const menu = headerEl.querySelector('.sh-works-menu');
-    const btn = headerEl.querySelector('.sh-works-toggle');
-    if (menu) menu.hidden = true;
-    btn?.setAttribute('aria-expanded', 'false');
-  }
-
-  function openSwitcher({ focusFirst = false } = {}) {
-    const menu = headerEl.querySelector('.sh-works-menu');
-    const btn = headerEl.querySelector('.sh-works-toggle');
-    if (!menu) return false;
-    switcherOpen = true;
-    menu.hidden = false;
-    btn?.setAttribute('aria-expanded', 'true');
-    if (focusFirst) menu.querySelector('.sh-works-item')?.focus();
-    return true;
-  }
-
-  function toggleQuickThought(open = !quickThoughtOpen) {
+  function openQuickThought(open) {
     quickThoughtOpen = open;
+    switcherOpen = false;
+    moreOpen = false;
     if (!open) {
       quickBar = null;
-      quickThoughtHost.hidden = true;
-      quickThoughtHost.replaceChildren();
+      quickHost.hidden = true;
+      quickHost.replaceChildren();
       return;
     }
-    closeSwitcher();
-    const list = knownProjects();
-    const other = list.find((p) => !p.works?.some((w) => w.id === msId));
+    const projs = knownProjects();
+    const cur = projs.find((p) => p.works?.some((w) => w.id === msId) || p.id === msId);
+    const other = projs.find((p) => p !== cur) || cur;
     const bar = makeQuickThoughtBar({
       api: ctx.api,
-      projects: list,
-      defaultKey: other?.key || list[0]?.key || '',
-      onClose: () => { if (quickBar === bar) toggleQuickThought(false); },
+      projects: projs,
+      defaultKey: other?.key || '',
+      onClose: () => { if (quickBar === bar) openQuickThought(false); },
       onKept: (res, target) => {
         if (res?.error) { if (quickBar === bar) setStatus(res.error); return; }
-        if (quickBar === bar) toggleQuickThought(false);
+        if (quickBar === bar) openQuickThought(false);
         setStatus(`Kept for ${target.title || UNTITLED}.`);
-        if (target.works?.some((w) => w.id === msId)) {
-          contents.clear();
-          forFind = null;
-          refreshChapterNotes();
+        if (target.id === msId || target.works?.some((w) => w.id === msId)) {
+          refreshNotesSummary();
         }
       },
     });
     quickBar = bar;
-    quickThoughtHost.replaceChildren(quickBar.form);
-    quickThoughtHost.hidden = false;
-    quickBar.input.focus();
+    quickHost.replaceChildren(bar.form);
+    quickHost.hidden = false;
+    bar.input.focus();
+  }
+
+  async function saveTitle(nextTitle) {
+    const trimmed = String(nextTitle || '').trim();
+    renaming = false;
+    if (!trimmed || trimmed === (draft?.manuscript?.title || '')) {
+      renderHeader();
+      return;
+    }
+    try {
+      const res = await ctx.api('PATCH', `/api/manuscripts/${encodeURIComponent(msId)}`, { title: trimmed });
+      if (dead) return;
+      if (res?.manuscript) {
+        draft.manuscript = { ...draft.manuscript, ...res.manuscript };
+        ctx.kept?.(draft.manuscript);
+      }
+      renderHeader();
+    } catch {
+      if (!dead) {
+        setStatus('Could not rename this work.');
+        renderHeader();
+      }
+    }
   }
 
   function renderHeader() {
-    const m = draft?.manuscript || msMeta;
+    if (!draft?.manuscript) return;
+    const m = draft.manuscript;
     const chs = chapters();
-    const totalWords = Number(m.words || 0);
-    const stoppedCh = chapterByN(stoppedN) || chs[0];
-    const stoppedIdx = chs.findIndex((c) => Number(c.n) === Number(stoppedCh?.n));
-    const stoppedTitle = stoppedCh ? chapterLabel(stoppedCh, Math.max(0, stoppedIdx), essay) : '';
-    const writeHref = stoppedCh ? `#studio/${msId}/${nn(stoppedCh.n)}` : `#studio/${msId}`;
+    const essay = isEssayKind();
+    const totalWords = chs.reduce((sum, c) => sum + (Number(c.words) || 0), 0);
+    const isBlankTable = chs.length === 1 && totalWords === 0;
 
-    const allProj = knownProjects();
-    const curProj = allProj.find((p) => p.works?.some((w) => w.id === msId)) || null;
-    const otherProj = allProj.filter((p) => p !== curProj);
-    const siblingWorks = (curProj?.works || []).filter((w) => w.id !== msId);
+    const projs = knownProjects();
+    const curProj = projs.find((p) => p.works?.some((w) => w.id === msId) || p.id === msId);
+    const siblings = (curProj?.works || []).filter((w) => w.id !== msId);
+    const others = projs.filter((p) => p !== curProj);
 
-    const titleInput = h('input', {
-      type: 'text',
-      class: 'sh-work-title',
-      value: m.title === UNTITLED ? '' : m.title || '',
-      placeholder: UNTITLED,
-      'aria-label': 'Work title',
-      onchange: async () => {
-        const next = titleInput.value.trim();
-        if (!next || next === m.title) {
-          titleInput.value = m.title === UNTITLED ? '' : m.title || '';
-          return;
+    let titleArea;
+    if (renaming) {
+      const inp = h('input', {
+        type: 'text',
+        class: 'tb-title-input',
+        value: m.title || '',
+        placeholder: UNTITLED,
+        'aria-label': 'Work title',
+        onblur: () => saveTitle(inp.value),
+        onkeydown: (e) => {
+          if (e.key === 'Enter') { e.preventDefault(); inp.blur(); }
+          else if (e.key === 'Escape') { e.preventDefault(); renaming = false; renderHeader(); }
+        },
+      });
+      titleArea = h('div', { class: 'tb-switcher' }, inp);
+      requestAnimationFrame(() => { inp.focus(); inp.select(); });
+    } else {
+      const menuItems = [];
+      if (siblings.length) {
+        for (const w of siblings) {
+          menuItems.push(h('a', { class: 'tb-menu-item', role: 'menuitem', href: `#studio/${w.id}/home` }, w.title || UNTITLED));
         }
-        try {
-          const res = await ctx.api('PATCH', `/api/manuscripts/${encodeURIComponent(msId)}`, { title: next });
-          if (draft?.manuscript) draft.manuscript.title = res.manuscript?.title || next;
-          ctx.kept?.(draft.manuscript);
-          setStatus('Title saved.');
-        } catch (err) {
-          titleInput.value = m.title || '';
-          setStatus(err.message || 'The title could not be saved.');
-        }
-      },
-      onkeydown: (e) => {
-        if (e.key === 'Enter') {
-          e.preventDefault();
-          titleInput.blur();
-        }
-      },
-    });
-
-    let worksEl = null;
-    if (otherProj.length || siblingWorks.length) {
-      const inlineTargets = [
-        ...siblingWorks.map((w) => ({ label: w.title || UNTITLED, href: `#studio/${w.id}/home` })),
-        ...otherProj.map((p) => ({ label: p.title || UNTITLED, href: projectHref(p) })),
-      ];
-      const shownInline = inlineTargets.slice(0, 1);
-      const list = h(
-        'div',
-        { class: 'sh-works-menu', hidden: !switcherOpen, role: 'menu' },
-        ...inlineTargets.map((t) =>
-          h('a', { class: 'sh-works-item', role: 'menuitem', href: t.href, onclick: () => closeSwitcher() }, t.label)
-        ),
-        otherProj.length
-          ? h('a', { class: 'sh-works-item sh-works-all', role: 'menuitem', href: '#studio/projects', onclick: () => closeSwitcher() }, 'All projects')
-          : null,
-        h(
-          'button',
-          {
-            type: 'button',
-            class: 'sh-works-item sh-works-thought',
-            role: 'menuitem',
-            onclick: () => toggleQuickThought(true),
-          },
-          'Note a thought'
-        ),
-        h('a', { class: 'sh-works-item sh-works-new', role: 'menuitem', href: '#studio/new', onclick: () => closeSwitcher() }, 'New project')
+        menuItems.push(h('div', { class: 'tb-menu-sep', role: 'separator' }));
+      }
+      for (const p of others) {
+        menuItems.push(h('a', { class: 'tb-menu-item', role: 'menuitem', href: projectHref(p) }, p.title || UNTITLED));
+      }
+      if (others.length) menuItems.push(h('div', { class: 'tb-menu-sep', role: 'separator' }));
+      menuItems.push(
+        h('a', { class: 'tb-menu-item', role: 'menuitem', href: '#studio/projects' }, 'All projects'),
+        h('button', { type: 'button', class: 'tb-menu-item', role: 'menuitem', onclick: () => openQuickThought(true) }, 'Note a thought'),
+        h('a', { class: 'tb-menu-item', role: 'menuitem', href: '#studio/new' }, 'New project'),
+        h('div', { class: 'tb-menu-sep', role: 'separator' }),
+        h('button', {
+          type: 'button',
+          class: 'tb-menu-item',
+          role: 'menuitem',
+          onclick: () => { switcherOpen = false; renaming = true; renderHeader(); },
+        }, 'Rename')
       );
-      const toggleBtn = h(
+
+      const titleBtn = h(
         'button',
         {
           type: 'button',
-          class: 'sh-works-btn sh-works-toggle',
+          class: 'tb-title-btn',
           'aria-expanded': String(switcherOpen),
           'aria-haspopup': 'menu',
-          title: 'Switch project (Alt+P)',
+          title: 'Switch project or rename (Alt+P)',
           onclick: (e) => {
             e.stopPropagation();
-            if (switcherOpen) closeSwitcher();
-            else openSwitcher();
+            moreOpen = false;
+            switcherOpen = !switcherOpen;
+            renderHeader();
+            if (switcherOpen) headerEl.querySelector('.tb-menu .tb-menu-item')?.focus();
           },
         },
-        otherProj.length > 2 ? 'All projects' : 'More'
+        h('span', { class: 'tb-title-text' }, m.title || UNTITLED),
+        chevIcon(false)
       );
-      worksEl = h(
-        'div',
-        { class: 'sh-works' },
-        ...shownInline.map((t) => h('a', { class: 'sh-works-btn sh-proj-direct', href: t.href }, t.label)),
-        toggleBtn,
-        list
-      );
-    } else {
-      worksEl = h('a', { class: 'sh-works-btn', href: '#studio/new' }, 'New');
+      const menuEl = switcherOpen ? h('div', { class: 'tb-menu', role: 'menu' }, ...menuItems) : null;
+      titleArea = h('div', { class: 'tb-switcher' }, titleBtn, menuEl);
     }
 
-    const statsBits = [plural(chs.length, essay ? 'section' : 'chapter', essay ? 'sections' : 'chapters')];
-    if (totalWords > 0) {
-      statsBits.push(
-        m.targetWords ? `${num(totalWords)} of ${num(m.targetWords)} words` : plural(totalWords, 'word', 'words')
-      );
+    const statsBits = [];
+    if (!isBlankTable) {
+      statsBits.push(plural(chs.length, essay ? 'section' : 'chapter', essay ? 'sections' : 'chapters'));
+      if (totalWords > 0) statsBits.push(plural(totalWords, 'word', 'words'));
     }
-    const chForTools = nn(selectedN || stoppedCh?.n || 1);
-    const tools = h(
-      'nav',
-      { class: 'sh-tools', 'aria-label': 'Work tools' },
-      h('a', { href: `#studio/${msId}/${chForTools}?panel=people` }, 'People'),
-      h('a', { href: `#studio/${msId}/${chForTools}?panel=days` }, 'Days'),
-      h('a', { href: `#studio/${msId}/${chForTools}?panel=versions` }, 'Versions'),
-      h('a', { href: `#questions/${msId}` }, 'Questions'),
-      h('a', { href: '#sources' }, 'Sources'),
-      h('a', { href: `#export/${msId}` }, 'Export')
+
+    // At most two non-empty tools directly in sight; the rest behind one quiet word ("More").
+    const chForTools = nn(stoppedN || 1);
+    const hasQuestions = [...plansByN.values()].some((p) => p?.questions?.length > 0);
+    const hasPeople = Boolean(people?.lines?.length > 0 || totalWords > 0);
+    const nonEmptyTools = [];
+    if (hasPeople) nonEmptyTools.push(['People', `#studio/${msId}/${chForTools}?panel=people`]);
+    if (totalWords > 0) nonEmptyTools.push(['Days', `#studio/${msId}/${chForTools}?panel=days`]);
+    if (hasQuestions) nonEmptyTools.push(['Questions', `#questions/${msId}`]);
+    if (totalWords > 0) nonEmptyTools.push(['Versions', `#studio/${msId}/${chForTools}?panel=versions`]);
+    if (totalWords > 0) nonEmptyTools.push(['Export', `#export/${msId}`]);
+
+    const visibleTools = nonEmptyTools.slice(0, 2);
+    const hiddenTools = nonEmptyTools.slice(2);
+
+    const moreItems = [
+      ...hiddenTools.map(([label, href]) => h('a', { class: 'tb-menu-item', role: 'menuitem', href }, label)),
+      ...(hiddenTools.length ? [h('div', { class: 'tb-menu-sep', role: 'separator' })] : []),
+      h('a', { class: 'tb-menu-item', role: 'menuitem', href: '#sources' }, 'Sources'),
+      h('a', { class: 'tb-menu-item', role: 'menuitem', href: '#bring-in' }, 'Bring in'),
+      h('a', { class: 'tb-menu-item', role: 'menuitem', href: '#studio/projects' }, 'All projects'),
+    ];
+    const moreBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'tb-tool-link tb-more-btn',
+        'aria-expanded': String(moreOpen),
+        'aria-haspopup': 'menu',
+        onclick: (e) => {
+          e.stopPropagation();
+          switcherOpen = false;
+          moreOpen = !moreOpen;
+          renderHeader();
+          if (moreOpen) headerEl.querySelector('.tb-more-menu .tb-menu-item')?.focus();
+        },
+      },
+      'More'
     );
-
-    const isSolo = chs.length === 1 && totalWords === 0;
-    const continueLabel = isSolo ? 'Write' : stoppedTitle ? `Continue · ${stoppedTitle}` : 'Continue';
-    const continueBtn = h('a', { class: 'sh-write-btn sh-continue-btn', href: writeHref }, continueLabel);
+    const moreMenu = moreOpen ? h('div', { class: 'tb-menu tb-more-menu', role: 'menu' }, ...moreItems) : null;
 
     headerEl.replaceChildren(
-      h('div', { class: 'sh-head-left' }, titleInput, worksEl, h('span', { class: 'sh-stats' }, statsBits.join(' · '))),
-      h('div', { class: 'sh-head-right' }, tools, continueBtn)
+      h(
+        'div',
+        { class: 'tb-head-left' },
+        titleArea,
+        statsBits.length ? h('span', { class: 'tb-stats' }, statsBits.join(' · ')) : null
+      ),
+      h(
+        'nav',
+        { class: 'tb-head-right', 'aria-label': 'Work tools' },
+        ...visibleTools.map(([label, href]) => h('a', { class: 'tb-tool-link', href }, label)),
+        h('div', { class: 'tb-more-wrap' }, moreBtn, moreMenu)
+      )
     );
   }
 
-  function chooseEarlyLeadN(chs) {
-    const formOf = (c) => cardFormOf(c, planOf(Number(c.n)));
-    const sel = chs.find((c) => Number(c.n) === Number(selectedN));
-    if (sel && formOf(sel) !== 'empty') {
-      lastEarlyLeadN = Number(sel.n);
-      return lastEarlyLeadN;
-    }
-    const prev = chs.find((c) => Number(c.n) === Number(lastEarlyLeadN) && formOf(c) !== 'empty');
-    if (prev) return Number(prev.n);
-    const stopped = chs.find((c) => Number(c.n) === Number(stoppedN) && (c.words || 0) > 0);
-    if (stopped) return Number(stopped.n);
-    const drafted = chs.find((c) => (c.words || 0) > 0);
-    if (drafted) return Number(drafted.n);
-    const nonEmpty = chs.find((c) => formOf(c) !== 'empty');
-    return nonEmpty ? Number(nonEmpty.n) : null;
-  }
-
-  function computeStrands(chs) {
-    if (chs.length === 1 && Number(chs[0].words || 0) === 0) return [];
-    const writtenCount = chs.filter((c) => (c.words || 0) > 0).length;
-    if (writtenCount < 3) return [];
-    return selectStrands({
-      people,
-      plansByN,
-      selectedN,
-      chapterNs: chs.map((c) => Number(c.n)),
-    });
-  }
-
-  function renderPanorama() {
-    const chs = chapters();
-    const groups = groupByActs(parts(), chs);
-    const chIndexByN = new Map(chs.map((c, i) => [Number(c.n), i]));
-    const isSoloThought = chs.length === 1 && Number(chs[0].words || 0) === 0;
-    const prevFocusCh = stripEl.contains(document.activeElement)
-      ? document.activeElement?.closest?.('.sh-chapter')?.dataset?.n || null
-      : null;
-    const prevFocusPart = stripEl.contains(document.activeElement)
-      ? document.activeElement?.closest?.('.sh-act-spine')?.dataset?.part || null
-      : null;
-    root.classList.toggle('is-solo', isSoloThought);
-    const earlyLeadN =
-      !isSoloThought && chs.length >= 1 && chs.length <= 4 && foldedParts.size === 0 ? chooseEarlyLeadN(chs) : null;
-    const isEarlyBook = earlyLeadN !== null;
-    panoramaEl.classList.toggle('is-early', isEarlyBook);
-    stripEl.classList.toggle('is-early', isEarlyBook);
-    stripEl.dataset.earlyCount = isEarlyBook ? String(chs.length) : '';
-
-    currentStrands = computeStrands(chs);
-    panoramaEl.classList.toggle('has-strands', currentStrands.length > 0);
-
-    // Solo thought stage: large centered slip resting over waiting sewing cords
-    if (isSoloThought) {
-      const ch = chs[0];
-      const n = Number(ch.n);
-      const plan = planOf(n);
-      const st = chapterStatus(ch, plan);
-      const form = cardFormOf(ch, plan);
-      const title = chapterLabel(ch, 0, essay);
-      const preview = sheetPreview(ch, proseOf(n), plan);
-
-      const slip = h(
-        'div',
-        {
-          class: `sh-col sh-chapter sh-solo-col is-selected form-${form}`,
-          role: 'option',
-          tabindex: '0',
-          'data-kind': 'chapter',
-          'data-n': String(n),
-          'aria-selected': 'true',
-          'aria-label': `1. ${title}${st ? ', ' + STATUS_LABEL[st] : ''}`,
-          onclick: () => selectChapter(n),
-          ondblclick: () => ctx.go(`#studio/${msId}/${nn(n)}`),
-          onkeydown: (e) => onChapterKey(e, n),
-        },
-        h(
-          'div',
-          { class: `sh-sheet form-${form} sh-solo-sheet` },
-          h('span', { class: 'sh-solo-pin', 'aria-hidden': 'true' }),
-          h('div', { class: 'sh-sheet-top' }, h('span', { class: 'sh-sheet-no' }, '1')),
-          preview.text ? h('div', { class: `sh-sheet-body is-${preview.kind}` }, preview.text) : null
-        ),
-        ch.title?.trim() ? h('div', { class: 'sh-sheet-cap' }, ch.title.trim()) : null
-      );
-
-      const addBtn = h(
-        'button',
-        { type: 'button', class: 'sh-solo-add', onclick: () => addNewChapter() },
-        essay ? '+ Section' : '+ Chapter'
-      );
-
-      visibleColumns = [{ kind: 'chapter', n, chapterNs: [n], el: slip }];
-      stripEl.replaceChildren(h('div', { class: 'sh-solo-stage' }, drawWaitingCords(), slip, addBtn));
-      scheduleStrandsRedraw();
-      return;
-    }
-
-    const highlightedNs = new Set();
-    if (activeStrand) {
-      const s = currentStrands.find((x) => x.name === activeStrand);
-      if (s) {
-        for (const n of s.proseByN.keys()) highlightedNs.add(n);
-        for (const n of s.planByN) highlightedNs.add(n);
-      }
-    }
-
-    visibleColumns = [];
-    const actEls = [];
-    // Place "+ Chapter" in the head of the last open act (or first group if no acts) so it is always reachable without scrolling
-    let addHostIdx = -1;
-    for (let gi = groups.length - 1; gi >= 0; gi--) {
-      const g = groups[gi];
-      if (!(g.part !== null && foldedParts.has(g.part))) {
-        addHostIdx = gi;
-        break;
-      }
-    }
-    const makeAddBtn = () =>
-      h(
-        'button',
-        { type: 'button', class: 'sh-add-chapter-head', onclick: () => addNewChapter() },
-        essay ? '+ Section' : '+ Chapter'
-      );
-
-    const anyHasHead = groups.some((g, idx) => g.part !== null || idx === addHostIdx);
-
-    for (let gi = 0; gi < groups.length; gi++) {
-      const group = groups[gi];
-      const hasAct = group.part !== null;
-      const isFolded = hasAct && foldedParts.has(group.part);
-
-      if (isFolded) {
-        const firstIdx = group.chapters.length ? chIndexByN.get(Number(group.chapters[0].n)) + 1 : 0;
-        const lastIdx = group.chapters.length ? chIndexByN.get(Number(group.chapters.at(-1).n)) + 1 : 0;
-        const range = firstIdx && lastIdx ? (firstIdx === lastIdx ? String(firstIdx) : `${firstIdx}–${lastIdx}`) : '';
-        const spineWords = group.chapters.reduce((sum, c) => sum + (c.words || 0), 0);
-        const spineThick = Math.min(6, Math.max(2, Math.round(Math.log2(spineWords + 100) / 2)));
-
-        const spine = h(
-          'button',
-          {
-            type: 'button',
-            class: `sh-col sh-act-spine thick-${spineThick}`,
-            'data-kind': 'act',
-            'data-part': String(group.part),
-            'aria-expanded': 'false',
-            'aria-label': `${group.title}, ${plural(group.chapters.length, 'chapter', 'chapters')}, open`,
-            onclick: () => {
-              foldedParts.delete(group.part);
-              renderPanorama();
-            },
-            ondragover: (e) => {
-              if (dragChapterN == null) return;
-              e.preventDefault();
-              spine.classList.add('is-drop');
-            },
-            ondragleave: () => spine.classList.remove('is-drop'),
-            ondrop: (e) => {
-              e.preventDefault();
-              spine.classList.remove('is-drop');
-              if (dragChapterN != null) {
-                const moving = dragChapterN;
-                dragChapterN = null;
-                moveChapterToPart(moving, group.part);
-              }
-            },
-          },
-          h('span', { class: 'sh-spine-top' }, foldIcon(true), range ? h('span', { class: 'sh-spine-range' }, range) : null),
-          h('span', { class: 'sh-spine-title' }, group.title),
-          h('span', { class: 'sh-spine-count' }, num(group.chapters.length))
-        );
-
-        visibleColumns.push({
-          kind: 'act',
-          part: group.part,
-          chapterNs: group.chapters.map((c) => Number(c.n)),
-          el: spine,
-        });
-        actEls.push(spine);
-        continue;
-      }
-
-      const sheetEls = group.chapters.map((ch) => {
-        const n = Number(ch.n);
-        const idx = chIndexByN.get(n) ?? 0;
-        const plan = planOf(n);
-        const st = chapterStatus(ch, plan);
-        const form = cardFormOf(ch, plan);
-        const title = chapterLabel(ch, idx, essay);
-        const thickClass = form === 'draft' ? `thick-${draftThicknessOf(ch)}` : '';
-        const preview = sheetPreview(ch, proseOf(n), plan);
-        const isSelected = n === selectedN;
-        const isStopped = n === stoppedN;
-        const isDimmed = activeStrand && !highlightedNs.has(n);
-        const isEarlyLead = isEarlyBook && n === earlyLeadN;
-        const leafParas = isEarlyLead && form === 'draft' ? cleanBookParagraphs(proseOf(n), 2200) : null;
-        const earlyPlanText = isEarlyLead && (form === 'plan' || form === 'thought')
-          ? cleanExcerpt(plan?.plan || (plan?.scenes || []).join(' · ') || (plan?.questions || [])[0] || ch.summary || '', 540)
-          : null;
-
-        // Real prose word count or scene count only — never "10 plan words"
-        const footText =
-          (ch.words || 0) > 0
-            ? plural(ch.words, 'word', 'words')
-            : plan.scenes?.length
-              ? plural(plan.scenes.length, 'scene', 'scenes')
-              : '';
-
-        const bodyEl = leafParas?.length
-          ? h(
-              'div',
-              { class: 'sh-sheet-body is-prose is-book-page' },
-              ch.title?.trim() ? h('div', { class: 'sh-leaf-head' }, ch.title.trim()) : null,
-              ...leafParas.map((para) => h('p', { class: 'sh-leaf-p' }, para))
-            )
-          : earlyPlanText
-            ? h('div', { class: `sh-sheet-body is-${preview.kind} is-early-plan` }, earlyPlanText)
-            : preview.text
-              ? h('div', { class: `sh-sheet-body is-${preview.kind}` }, preview.text)
-              : null;
-
-        const sheetBox = h(
-          'div',
-          { class: `sh-sheet form-${form} ${thickClass}${isEarlyLead ? ' is-early-lead' : ''}`.trim() },
-          h('div', { class: 'sh-sheet-top' }, h('span', { class: 'sh-sheet-no' }, String(idx + 1))),
-          bodyEl,
-          footText || isStopped
-            ? h(
-                'div',
-                { class: 'sh-sheet-foot' },
-                footText ? h('span', null, footText) : h('span', null, ''),
-                isStopped ? h('span', { class: 'sh-stopped-dot', title: 'Where you stopped' }, 'Here') : null
-              )
-            : null
-        );
-
-        const capEl = h('div', { class: 'sh-sheet-cap' }, title);
-
-        const col = h(
-          'div',
-          {
-            class:
-              `sh-col sh-chapter form-${form}` +
-              (isSelected ? ' is-selected' : '') +
-              (isEarlyLead ? ' is-early-lead' : '') +
-              (isDimmed ? ' is-dim' : ''),
-            role: 'option',
-            tabindex: isSelected ? '0' : '-1',
-            draggable: 'true',
-            'data-kind': 'chapter',
-            'data-n': String(n),
-            'aria-selected': String(isSelected),
-            'aria-label': `${idx + 1}. ${title}${st ? ', ' + STATUS_LABEL[st] : ''}${footText ? ', ' + footText : ''}`,
-            onclick: () => selectChapter(n),
-            ondblclick: () => ctx.go(`#studio/${msId}/${nn(n)}`),
-            onkeydown: (e) => onChapterKey(e, n),
-            ondragstart: (e) => {
-              dragChapterN = n;
-              dragScene = null;
-              col.classList.add('is-dragging');
-              e.dataTransfer?.setData('text/plain', `chapter:${n}`);
-              if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
-            },
-            ondragend: () => {
-              dragChapterN = null;
-              col.classList.remove('is-dragging');
-              for (const x of stripEl.querySelectorAll('.is-drop, .is-drop-scene')) {
-                x.classList.remove('is-drop', 'is-drop-scene');
-              }
-            },
-            ondragover: (e) => {
-              if (dragChapterN != null && dragChapterN !== n) {
-                e.preventDefault();
-                col.classList.add('is-drop');
-              } else if (dragScene != null && dragScene.fromN !== n) {
-                e.preventDefault();
-                col.classList.add('is-drop-scene');
-              }
-            },
-            ondragleave: () => col.classList.remove('is-drop', 'is-drop-scene'),
-            ondrop: async (e) => {
-              e.preventDefault();
-              col.classList.remove('is-drop', 'is-drop-scene');
-              if (dragChapterN != null && dragChapterN !== n) {
-                const moving = dragChapterN;
-                dragChapterN = null;
-                reorderChapterBefore(moving, n);
-              } else if (dragScene != null && dragScene.fromN !== n) {
-                const sc = dragScene;
-                dragScene = null;
-                if (!sc.saveDirty || (await sc.saveDirty())) {
-                  await moveSceneAcross(sc.fromN, sc.index, n, undefined, { text: sc.text() });
-                }
-              }
-            },
-          },
-          h('div', { class: 'sh-sheet-slot' }, sheetBox),
-          capEl
-        );
-
-        visibleColumns.push({
-          kind: 'chapter',
-          n,
-          chapterNs: [n],
-          el: col,
-        });
-        return col;
-      });
-
-      const showAddHere = gi === addHostIdx;
-      const actHeadEl = hasAct
-        ? h(
-            'div',
-            { class: 'sh-act-head' },
-            h(
-              'button',
-              {
-                type: 'button',
-                class: 'sh-act-toggle',
-                'aria-expanded': 'true',
-                onclick: () => {
-                  foldedParts.add(group.part);
-                  renderPanorama();
-                },
-              },
-              foldIcon(false),
-              h('span', { class: 'sh-act-name' }, group.title),
-              h('span', { class: 'sh-act-count' }, plural(group.chapters.length, 'chapter', 'chapters'))
-            ),
-            showAddHere ? makeAddBtn() : null
-          )
-        : showAddHere
-          ? h('div', { class: 'sh-act-head sh-act-head-solo' }, makeAddBtn())
-          : anyHasHead
-            ? h('div', { class: 'sh-act-head sh-act-head-spacer', 'aria-hidden': 'true' })
-            : null;
-
-      const actWrap = h(
-        'div',
-        { class: 'sh-act' + (actHeadEl ? ' has-head' : '') },
-        actHeadEl,
-        h('div', { class: 'sh-act-row' }, ...sheetEls)
-      );
-
-      actEls.push(actWrap);
-    }
-
-    stripEl.replaceChildren(...[...actEls, addHostIdx < 0 ? makeAddBtn() : null].filter(Boolean));
-    if (prevFocusCh) {
-      stripEl.querySelector(`.sh-chapter[data-n="${prevFocusCh}"]`)?.focus({ preventScroll: true });
-    } else if (prevFocusPart) {
-      stripEl.querySelector(`.sh-act-spine[data-part="${prevFocusPart}"]`)?.focus({ preventScroll: true });
-    }
-    scheduleStrandsRedraw();
-  }
-
-  function selectChapter(n, { focusSheet = false } = {}) {
-    if (selectedN === n) {
-      if (focusSheet) stripEl.querySelector(`.sh-chapter[data-n="${n}"]`)?.focus({ preventScroll: true });
-      return;
-    }
-    planKeeper.flush(msId, selectedN, sendPlan);
-    selectedN = Number(n);
-    forChapterShown = 8;
-    const ch = chapterByN(selectedN);
-    if (ch?.part != null && foldedParts.has(Number(ch.part))) {
-      foldedParts.delete(Number(ch.part));
-    }
-    renderHeader();
-    renderPanorama();
-    renderDesk();
-
-    if (!people || people.fresh === false) {
-      refreshPeopleNow();
-    }
-    if (focusSheet) {
-      stripEl.querySelector(`.sh-chapter[data-n="${selectedN}"]`)?.focus({ preventScroll: true });
-    }
-  }
-
-  function onChapterKey(e, n) {
+  function buildPlanCardEl(n) {
+    const ch = chapterByN(n);
+    if (!ch) return null;
     const chs = chapters();
     const idx = chs.findIndex((c) => Number(c.n) === Number(n));
-    if (idx < 0) return;
+    const essay = isEssayKind();
+    const plan = planNow(n);
+    const cardText = planToCardText(plan);
+    const conflict = planKeeper.conflictOf(msId, n);
+    const isOther = Number(n) !== Number(stoppedN);
 
-    if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
-      e.preventDefault();
-      e.stopPropagation();
-      const targetIdx = idx + (e.key === 'ArrowLeft' ? -1 : 1);
-      if (targetIdx >= 0 && targetIdx < chs.length) {
-        shiftChapterByIndex(idx, targetIdx);
-      }
-      return;
-    }
-    if (!e.altKey && !e.ctrlKey && !e.metaKey) {
-      if (e.key === 'ArrowRight' && idx + 1 < chs.length) {
-        e.preventDefault();
-        selectChapter(Number(chs[idx + 1].n), { focusSheet: true });
-      } else if (e.key === 'ArrowLeft' && idx - 1 >= 0) {
-        e.preventDefault();
-        selectChapter(Number(chs[idx - 1].n), { focusSheet: true });
-      } else if (e.key === 'Enter') {
-        e.preventDefault();
-        ctx.go(`#studio/${msId}/${nn(n)}`);
-      }
-    }
-  }
-
-  /** Merge a saved previous order with the live chapter list so Step back never deletes a newly added chapter. */
-  function reconcileOrderForUndo(prevOrder) {
-    const liveChs = chapters();
-    const liveParts = parts();
-    const liveByN = new Map(liveChs.map((c) => [Number(c.n), c]));
-    const livePartByN = new Map(liveParts.map((p) => [Number(p.n), p]));
-    const restoredChs = [];
-    const seen = new Set();
-    let curPart = null;
-
-    for (const item of prevOrder || []) {
-      if (item && item.part !== undefined && item.n === undefined) {
-        curPart = Number(item.part);
-      } else if (item && item.n !== undefined) {
-        const n = Number(item.n);
-        const live = liveByN.get(n);
-        if (!live || seen.has(n)) continue;
-        seen.add(n);
-        restoredChs.push({
-          ...live,
-          title: item.title !== undefined ? item.title : live.title,
-          part: curPart,
+    const textarea = h('textarea', {
+      class: 'tb-card-text',
+      value: cardText,
+      placeholder: 'Notes for this chapter',
+      'aria-label': `Plan card for ${chapterLabel(ch, idx, essay)}`,
+      oncompositionstart: () => { composing = true; },
+      oncompositionend: () => {
+        composing = false;
+        if (drawCardLater) { drawCardLater = false; renderCardSlot(); }
+      },
+      oninput: () => {
+        const patch = cardTextToPlanPatch(textarea.value);
+        planKeeper.type(msId, n, patch, {
+          send: sendPlan,
+          fallbackShown: plansByN.get(Number(n)) || null,
         });
-      }
+        syncPlanInMap(n);
+        updateSheetPlanDot(n);
+      },
+      onblur: () => {
+        planKeeper.flush(msId, n, sendPlan);
+      },
+    });
+    textarea.value = cardText;
+
+    let conflictEl = null;
+    if (conflict) {
+      const otherText = planToCardText(conflict.serverPlan);
+      conflictEl = h(
+        'div',
+        { class: 'tb-card-conflict', role: 'alert' },
+        h('p', { class: 'tb-conflict-msg' }, 'Changed elsewhere.'),
+        otherText ? h('p', { class: 'tb-conflict-other' }, cleanExcerpt(otherText, 180)) : null,
+        h(
+          'div',
+          { class: 'tb-conflict-acts' },
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'tb-conflict-btn',
+              onclick: async () => {
+                const res = await planKeeper.keepMine(msId, n, sendPlan);
+                syncPlanInMap(n);
+                if (!dead && res?.ok) {
+                  setStatus('Kept your version.');
+                  renderCardSlot();
+                }
+              },
+            },
+            'Keep mine'
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'tb-conflict-btn is-quiet',
+              onclick: () => {
+                planKeeper.takeServer(msId, n);
+                syncPlanInMap(n);
+                setStatus('Loaded the other version.');
+                renderCardSlot();
+              },
+            },
+            'Use other'
+          )
+        )
+      );
     }
-    // Keep any chapter added after prevOrder was recorded — Step back must never delete new chapters.
-    for (const live of liveChs) {
-      const n = Number(live.n);
-      if (!seen.has(n)) {
-        seen.add(n);
-        restoredChs.push({ ...live });
-      }
-    }
-    const mergedParts = liveParts.map((p) => ({ ...livePartByN.get(Number(p.n)) }));
-    return buildOrderPayload(mergedParts, restoredChs);
+
+    return h(
+      'aside',
+      { class: 'tb-plan-card' + (isOther ? ' is-pinned-other' : ''), 'data-card-n': String(n), 'aria-label': 'Chapter plan card' },
+      h(
+        'div',
+        { class: 'tb-card-top' },
+        h('span', { class: 'tb-card-label' }, pinIcon(), h('span', null, 'Plan')),
+        isOther
+          ? h(
+              'span',
+              { class: 'tb-card-which' },
+              h('span', { class: 'tb-card-which-name' }, `${idx + 1}. ${chapterLabel(ch, idx, essay)}`),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  class: 'tb-card-reset',
+                  title: 'Return to open chapter’s plan',
+                  onclick: () => {
+                    planKeeper.flush(msId, cardN, sendPlan);
+                    cardN = stoppedN;
+                    renderManuscript();
+                  },
+                },
+                '×'
+              )
+            )
+          : null
+      ),
+      conflictEl,
+      textarea
+    );
   }
 
-  async function saveOrder(nextOrder, prevOrder, label, focusN = selectedN) {
+  function renderCardSlot() {
+    if (composing) { drawCardLater = true; return; }
+    const curSlot = manuscriptCol.querySelector('.tb-plan-card');
+    const nextEl = buildPlanCardEl(cardN ?? stoppedN);
+    if (curSlot && nextEl) {
+      const active = document.activeElement;
+      const keepFocus = curSlot.contains(active) && active?.classList?.contains('tb-card-text');
+      const sel = keepFocus ? [active.selectionStart, active.selectionEnd] : null;
+      curSlot.replaceWith(nextEl);
+      if (keepFocus) {
+        const ta = nextEl.querySelector('.tb-card-text');
+        if (ta) {
+          ta.focus({ preventScroll: true });
+          if (sel) try { ta.setSelectionRange(sel[0], sel[1]); } catch {}
+        }
+      }
+    } else {
+      renderManuscript();
+    }
+  }
+
+  function openChapterForWriting(n) {
+    planKeeper.flush(msId, cardN, sendPlan);
+    ctx.store.set('last.studio', `${msId}/${nn(n)}`);
+    ctx.go(`#studio/${msId}/${nn(n)}`);
+  }
+
+  async function saveOrder(nextOrder, prevOrder, label) {
     const baseRevs = Object.fromEntries(Object.entries(draft.texts || {}).map(([k, v]) => [k, v.rev]));
     try {
       const res = await ctx.api('PUT', `/api/manuscripts/${encodeURIComponent(msId)}/draft`, {
@@ -1250,1148 +719,673 @@ export function mountHome(host, route, ctx) {
         order: nextOrder,
         texts: {},
       });
-      draft.manuscript = res.manuscript;
-      draft.orderRev = res.orderRev;
-      for (const [k, rev] of Object.entries(res.revs || {})) {
-        if (draft.texts[k]) draft.texts[k].rev = rev;
-      }
-      ctx.kept?.(draft.manuscript);
-      if (prevOrder) {
-        pushUndo({ label, undo: () => saveOrder(reconcileOrderForUndo(prevOrder), null, '', focusN) });
+      if (dead) return;
+      if (res?.manuscript) {
+        draft = { ...draft, manuscript: res.manuscript, orderRev: res.orderRev || draft.orderRev };
+        ctx.kept?.(res.manuscript);
       }
       renderHeader();
-      renderPanorama();
-      renderDesk();
-      if (focusN != null) {
-        stripEl.querySelector(`.sh-chapter[data-n="${focusN}"]`)?.focus({ preventScroll: true });
+      renderManuscript();
+      if (label && prevOrder) {
+        pushUndo({
+          label,
+          undo: async () => {
+            await saveOrder(prevOrder, null, null);
+          },
+        });
       }
     } catch (err) {
-      if (err.status === 409) {
-        await reloadDraft();
-        setStatus('The chapter order changed elsewhere. Refreshed.');
-      } else {
-        setStatus(err.message || 'Could not save chapter order.');
-      }
+      if (!dead) setStatus(err?.message || 'Could not reorder chapters.');
     }
   }
 
-  function shiftChapterByIndex(fromIdx, toIdx) {
-    const chs = [...chapters()];
+  async function moveChapter(fromN, toN) {
+    if (fromN === toN) return;
+    const chs = chapters();
+    const fromIdx = chs.findIndex((c) => Number(c.n) === Number(fromN));
+    const toIdx = chs.findIndex((c) => Number(c.n) === Number(toN));
+    if (fromIdx < 0 || toIdx < 0) return;
     const prevOrder = buildOrderPayload(parts(), chs);
-    const [moved] = chs.splice(fromIdx, 1);
-    const neighbor = chs[Math.min(toIdx, chs.length - 1)];
-    if (neighbor && neighbor.part !== undefined) moved.part = neighbor.part;
-    chs.splice(toIdx, 0, moved);
-    saveOrder(buildOrderPayload(parts(), chs), prevOrder, 'Moved chapter.', Number(moved.n));
-  }
-
-  function reorderChapterBefore(movingN, targetN) {
-    const chs = [...chapters()];
-    const fromIdx = chs.findIndex((c) => Number(c.n) === Number(movingN));
-    const toIdx = chs.findIndex((c) => Number(c.n) === Number(targetN));
-    if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return;
-    const prevOrder = buildOrderPayload(parts(), chs);
-    const [moved] = chs.splice(fromIdx, 1);
-    const destIdx = chs.findIndex((c) => Number(c.n) === Number(targetN));
-    moved.part = chs[destIdx]?.part ?? moved.part;
-    chs.splice(destIdx, 0, moved);
-    saveOrder(buildOrderPayload(parts(), chs), prevOrder, 'Moved chapter.', Number(movingN));
-  }
-
-  function moveChapterToPart(movingN, targetPart) {
-    const chs = [...chapters()];
-    const fromIdx = chs.findIndex((c) => Number(c.n) === Number(movingN));
-    if (fromIdx < 0) return;
-    const prevOrder = buildOrderPayload(parts(), chs);
-    const [moved] = chs.splice(fromIdx, 1);
-    moved.part = Number(targetPart);
-    let insertAt = chs.length;
-    for (let i = chs.length - 1; i >= 0; i--) {
-      if (Number(chs[i].part) === Number(targetPart)) {
-        insertAt = i + 1;
-        break;
-      }
-    }
-    chs.splice(insertAt, 0, moved);
-    saveOrder(buildOrderPayload(parts(), chs), prevOrder, 'Moved chapter to another act.', Number(movingN));
+    const nextChs = [...chs];
+    const [item] = nextChs.splice(fromIdx, 1);
+    const targetPart = nextChs[Math.min(toIdx, nextChs.length - 1)]?.part ?? item.part;
+    nextChs.splice(toIdx, 0, { ...item, part: targetPart });
+    await saveOrder(buildOrderPayload(parts(), nextChs), prevOrder, 'Moved chapter.');
   }
 
   async function addNewChapter() {
-    const chs = [...chapters()];
-    const newN = Number(draft.nextN || Math.max(0, ...chs.map((c) => Number(c.n))) + 1);
-    const selCh = chapterByN(selectedN);
-    const part = selCh?.part ?? (parts().length ? Number(parts().at(-1).n) : null);
-    const nextChs = [...chs, { n: newN, title: '', part, words: 0, summary: '' }];
+    const chs = chapters();
+    const ps = parts();
+    const prevOrder = buildOrderPayload(ps, chs);
+    const nextN = Math.max(0, ...chs.map((c) => Number(c.n) || 0), (draft?.manuscript?.nextN || 1) - 1) + 1;
+    const targetPart = activePart != null ? activePart : chs.at(-1)?.part ?? null;
+    const nextChs = [...chs, { n: nextN, title: '', words: 0, ...(targetPart != null ? { part: targetPart } : {}) }];
     const baseRevs = Object.fromEntries(Object.entries(draft.texts || {}).map(([k, v]) => [k, v.rev]));
     try {
       const res = await ctx.api('PUT', `/api/manuscripts/${encodeURIComponent(msId)}/draft`, {
         base: baseRevs,
         orderRev: draft.orderRev,
-        order: buildOrderPayload(parts(), nextChs),
-        texts: { [nn(newN)]: '' },
+        order: buildOrderPayload(ps, nextChs),
+        texts: { [nn(nextN)]: '' },
       });
-      draft.manuscript = res.manuscript;
-      draft.orderRev = res.orderRev;
-      draft.nextN = newN + 1;
-      draft.texts[nn(newN)] = { text: '', rev: res.revs?.[nn(newN)] || '' };
-      planKeeper.adoptServer(msId, newN, null);
-      ctx.kept?.(draft.manuscript);
-      selectedN = newN;
+      if (dead) return;
+      if (res?.manuscript) {
+        draft = {
+          ...draft,
+          manuscript: res.manuscript,
+          orderRev: res.orderRev || draft.orderRev,
+          texts: { ...(draft.texts || {}), [nn(nextN)]: { text: '', rev: res.revs?.[nn(nextN)] || '' } },
+        };
+        ctx.kept?.(res.manuscript);
+      }
+      cardN = nextN;
       renderHeader();
-      renderPanorama();
-      renderDesk();
-      leftPane.querySelector('.sh-ch-title')?.focus();
+      renderManuscript();
+      pushUndo({
+        label: isEssayKind() ? 'Added section.' : 'Added chapter.',
+        undo: async () => { await saveOrder(prevOrder, null, null); },
+      });
     } catch (err) {
-      setStatus(err.message || 'Could not add chapter.');
+      if (!dead) setStatus(err?.message || 'Could not add chapter.');
     }
   }
 
-  // Serializes note/scene operations in this view; chapter plan saves themselves are owned by planKeeper (at most one in flight per chapter).
-  let planLine = Promise.resolve();
-  const inTurn = (fn) => {
-    const p = planLine.then(fn);
-    planLine = p.catch(() => {});
-    return p;
-  };
-  const planNow = (n) => planKeeper.planOf(msId, Number(n));
-  const spot = (list, i, text) => (list[i] === text ? i : list.indexOf(text));
+  function renderManuscript() {
+    if (!draft?.manuscript) return;
+    const chs = chapters();
+    const ps = parts();
+    const essay = isEssayKind();
+    const totalWords = chs.reduce((sum, c) => sum + (Number(c.words) || 0), 0);
+    const isBlankTable = chs.length === 1 && totalWords === 0;
+    root.classList.toggle('is-blank-table', isBlankTable);
 
-  const unsubscribeKeeper = planKeeper.subscribe((ev) => {
-    if (ev.msId !== msId) return;
-    syncPlanInMap(ev.n);
-    if (dead) return;
-    if (ev.kind === 'conflict') {
-      if (ev.n === Number(selectedN)) showPlanConflictBanner(ev.n);
-      setStatus('This plan changed elsewhere. Both versions are kept here.');
-    } else if (ev.kind === 'error') {
-      if (ev.n === Number(selectedN)) showPlanConflictBanner(ev.n);
-      setStatus(ev.error?.message || 'Could not save plan.');
-    } else if (ev.kind === 'unverified') {
-      setStatus('Could not verify the current chapter plan.');
-    } else if (ev.kind === 'saved') {
-      plansEpoch++;
-      renderPanorama();
-      if (ev.n === Number(selectedN)) {
-        const pa = leftPane.querySelector('.sh-plan-text');
-        if (pa && !planKeeper.isFieldDirty(msId, ev.n, 'plan')) {
-          const ack = ev.plan?.plan || '';
-          if (pa.value.trim() !== ack) {
-            const focused = document.activeElement === pa;
-            const at = focused ? [Math.min(pa.selectionStart, ack.length), Math.min(pa.selectionEnd, ack.length)] : null;
-            pa.value = ack;
-            pa.style.height = 'auto';
-            pa.style.height = Math.max(44, pa.scrollHeight) + 'px';
-            if (at) pa.setSelectionRange(...at);
-          }
-          drawnAs.set(pa, pa.value);
-        }
-        if (!leftPane.contains(document.activeElement)) renderDesk();
-        else showPlanConflictBanner(ev.n);
-      }
-    } else if (ev.kind === 'state' || ev.kind === 'resolved' || ev.kind === 'idle') {
-      if (ev.n === Number(selectedN)) showPlanConflictBanner(ev.n);
-    }
-  });
-
-  /** patch: what changes, or (plan) => what changes, null for nothing. */
-  async function saveChapterPlan(n, given, { undoLabel = null, prevSnapshot = null, undoFn = null } = {}) {
-    const numN = Number(n);
-    plansEpoch++;
-    const saved = await planKeeper.edit(msId, numN, given, sendPlan);
-    if (saved && !dead) {
-      if (undoLabel && undoFn) {
-        pushUndo({ label: undoLabel, undo: undoFn });
-      } else if (undoLabel && prevSnapshot) {
-        pushUndo({ label: undoLabel, undo: () => saveChapterPlan(numN, prevSnapshot) });
-      }
-    }
-    return saved;
-  }
-
-  /** Re-insert a removed list item into the live list so later edits are never overwritten by Step back. */
-  async function restoreRemovedListItem(n, fieldKey, removedText, removedIdx) {
-    const saved = await saveChapterPlan(n, (plan) => {
-      const cur = [...(plan[fieldKey] || [])];
-      cur.splice(Math.max(0, Math.min(Number(removedIdx) || 0, cur.length)), 0, removedText);
-      return { [fieldKey]: cur };
-    });
-    if (saved) renderDesk();
-  }
-
-  function showPlanConflictBanner(n) {
-    const numN = Number(n);
-    const conflict = planKeeper.conflictOf(msId, numN);
-    const existing = leftPane.querySelector('.sh-plan-conflict');
-    if (!conflict) {
-      existing?.remove();
+    const openCh = chapterByN(stoppedN) || chs[0];
+    if (!openCh) {
+      manuscriptCol.replaceChildren();
       return;
     }
-    const sp = conflict.serverPlan;
-    const otherSummary = [sp.plan, ...(sp.scenes || []), ...(sp.lines || []), ...(sp.questions || [])]
-      .filter(Boolean)
-      .join(' · ');
-    const isBusy = Boolean(conflict.resolving);
-    const banner = h(
-      'div',
-      { class: 'sh-plan-conflict', role: 'alert' },
-      h('p', { class: 'sh-plan-conflict-msg' }, 'This plan changed elsewhere. Your text is still here.'),
-      otherSummary ? h('p', { class: 'sh-plan-conflict-other' }, `Other version: ${otherSummary}`) : null,
+    const openN = Number(openCh.n);
+    const openIdx = chs.findIndex((c) => Number(c.n) === openN);
+    const openPlan = planNow(openN);
+    const openProse = proseOf(openN);
+    const openForm = cardFormOf(openCh, openPlan);
+    const openPartObj = openCh.part != null ? ps.find((p) => Number(p.n) === Number(openCh.part)) : null;
+
+    if (cardN == null || !chapterByN(cardN)) cardN = openN;
+
+    // 1. Focal Stage: The Open Sheet (one click -> writing where you stopped) + Pinned Plan Card
+    const tail = openForm === 'draft' ? tailParagraphs(openProse, { maxChars: 840, maxParas: 4 }) : null;
+    const openPlanPreview = openForm === 'plan' ? cleanExcerpt(planToCardText(openPlan), 420) : '';
+
+    let openBodyEl;
+    if (tail?.paragraphs?.length) {
+      openBodyEl = h(
+        'div',
+        { class: 'tb-open-prose' + (tail.fromMiddle ? ' is-continued' : '') },
+        ...tail.paragraphs.map((para, i) => {
+          const isLast = i === tail.paragraphs.length - 1;
+          return h('p', { class: 'tb-open-p' }, para, isLast ? h('span', { class: 'tb-caret', 'aria-hidden': 'true' }) : null);
+        })
+      );
+    } else if (openPlanPreview) {
+      openBodyEl = h('div', { class: 'tb-open-prose is-plan-only' }, h('p', { class: 'tb-open-p' }, openPlanPreview));
+    } else {
+      openBodyEl = h('div', { class: 'tb-open-blank' }, h('span', { class: 'tb-caret is-blank', 'aria-hidden': 'true' }));
+    }
+
+    const openTitle = openCh.title?.trim() || (isBlankTable ? '' : chapterLabel(openCh, openIdx, essay));
+    const openThick = openForm === 'draft' ? `thick-${draftThicknessOf(openCh)}` : '';
+
+    const openSheetBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: `tb-open-sheet form-${openForm} ${openThick}`.trim(),
+        'data-n': String(openN),
+        'aria-label': `Open ${chapterLabel(openCh, openIdx, essay)} to write`,
+        onclick: () => openChapterForWriting(openN),
+      },
       h(
         'div',
-        { class: 'sh-plan-conflict-acts' },
+        { class: 'tb-open-top' },
         h(
-          'button',
-          {
-            type: 'button',
-            class: 'sh-plan-conflict-btn',
-            disabled: isBusy,
-            onclick: async (e) => {
-              if (e.currentTarget.disabled) return;
-              const liveText = leftPane.querySelector('.sh-plan-text')?.value?.trim();
-              const saved = await planKeeper.keepMine(msId, numN, sendPlan, { livePlanText: liveText });
-              if (saved && !dead && Number(selectedN) === numN && !leftPane.contains(document.activeElement)) {
-                renderDesk();
-              }
-            },
-          },
-          'Keep mine'
+          'span',
+          { class: 'tb-open-folio' },
+          h('span', { class: 'tb-folio-no' }, String(openIdx + 1)),
+          openPartObj ? h('span', { class: 'tb-folio-part' }, openPartObj.title) : null
         ),
-        h(
-          'button',
-          {
-            type: 'button',
-            class: 'sh-plan-conflict-btn',
-            disabled: isBusy,
-            onclick: () => {
-              const adopted = planKeeper.useOther(msId, numN);
-              if (!adopted) return;
-              syncPlanInMap(numN);
-              delete leftPane.dataset.n; // what stands in the fields goes, as you asked
-              renderPanorama();
-              renderDesk();
-              setStatus('Loaded the other version.');
-            },
-          },
-          'Use other version'
-        )
-      )
-    );
-    if (existing) existing.replaceWith(banner);
-    else leftPane.prepend(banner);
-  }
-
-  const moveSceneAcross = (...args) => inTurn(() => moveSceneNow(...args));
-
-  async function moveSceneNow(fromN, wasAt, toN, wasTo = undefined, { recordUndo = true, text = undefined } = {}) {
-    if (planKeeper.conflictOf(msId, fromN) || planKeeper.conflictOf(msId, toN)) {
-      setStatus('Resolve the chapter plan conflict before moving scenes.');
-      return;
-    }
-    const settled = await planKeeper.settle(msId, sendPlan);
-    if (!settled || planKeeper.isDirty(msId, fromN) || planKeeper.isDirty(msId, toN)) {
-      setStatus('Could not save the chapter plan before moving scenes.');
-      return;
-    }
-    const fromCur = planOf(fromN);
-    // Where it stands now: another change may have gone before.
-    const index = text === undefined ? Number(wasAt) : spot(fromCur.scenes || [], Number(wasAt), text);
-    if (index < 0) return;
-    const toIndex = wasTo === undefined ? undefined : Math.max(0, Number(wasTo) + index - Number(wasAt));
-    const toCur = planOf(toN);
-    const body = {
-      fromN: Number(fromN),
-      index: Number(index),
-      toN: Number(toN),
-      ...(toIndex !== undefined ? { toIndex: Number(toIndex) } : {}),
-      ...(fromCur.rev ? { expectedFromRev: fromCur.rev } : {}),
-      ...(Number(fromN) !== Number(toN) && toCur.rev ? { expectedToRev: toCur.rev } : {}),
-    };
-    try {
-      plansEpoch++;
-      const res = await ctx.api('POST', `/api/manuscripts/${encodeURIComponent(msId)}/plans/move-scene`, body);
-      plansEpoch++;
-      for (const [k, p] of Object.entries(res.plans || {})) {
-        const numK = Number(k);
-        planKeeper.adoptServer(msId, numK, p);
-        syncPlanInMap(numK);
-      }
-      if (recordUndo && res.moved) {
-        const m = res.moved;
-        pushUndo({
-          label: m.fromN === m.toN ? 'Reordered scene.' : 'Moved scene to another chapter.',
-          undo: () => moveSceneAcross(m.toN, m.toIndex, m.fromN, m.fromIndex, { recordUndo: false }),
-        });
-      }
-      renderPanorama();
-      renderDesk();
-    } catch (err) {
-      if (err.status === 409) {
-        await reloadPlans();
-        setStatus('This plan changed elsewhere. Refreshed.');
-      } else {
-        setStatus(err.message || 'Could not move scene.');
-      }
-    }
-  }
-
-  // The pane is drawn again when something was saved. What you are typing meanwhile, and the caret, stay where they are.
-  let redrawing = false;
-  let composing = false;
-  let drawLater = false;
-  const drawnAs = new WeakMap();
-  leftPane.addEventListener('compositionstart', () => { composing = true; });
-  leftPane.addEventListener('compositionend', () => {
-    composing = false;
-    if (drawLater) {
-      drawLater = false;
-      setTimeout(() => { if (!dead) renderPlanPane(); });
-    }
-  });
-  const fieldsIn = () => [...leftPane.querySelectorAll('input, textarea')];
-  const nameOfField = (f) => [f.className, f.placeholder, f.classList.contains('sh-scene-input') ? drawnAs.get(f) : ''].join('|');
-
-  function putInPane(n, ...children) {
-    const same = Number(leftPane.dataset.n) === n;
-    const isDirtyField = (f) =>
-      f.classList.contains('sh-plan-text')
-        ? planKeeper.isFieldDirty(msId, n, 'plan')
-        : f.value !== drawnAs.get(f);
-    const held = !same ? [] : fieldsIn()
-      .filter((f) => f === document.activeElement || isDirtyField(f))
-      .map((f) => ({ name: nameOfField(f), value: f.value, dirty: isDirtyField(f), at: f === document.activeElement ? [f.selectionStart, f.selectionEnd] : null }));
-    redrawing = same;
-    leftPane.replaceChildren(...children);
-    redrawing = false;
-    leftPane.dataset.n = String(n);
-    const fields = fieldsIn();
-    for (const f of fields) drawnAs.set(f, f.value);
-    for (const x of held) {
-      const f = fields.find((y) => nameOfField(y) === x.name);
-      if (!f) continue;
-      if (x.dirty && f.value !== x.value) {
-        f.value = x.value;
-        // The browser tells of a change only when you typed in this very field.
-        if (!f.classList.contains('sh-plan-text')) {
-          let told = false;
-          f.addEventListener('change', () => { told = true; }, { once: true });
-          f.addEventListener('blur', () => { if (!told && !redrawing) f.dispatchEvent(new Event('change')); }, { once: true });
-        }
-      }
-      if (x.at) {
-        f.focus({ preventScroll: true });
-        const len = f.value.length;
-        f.setSelectionRange(Math.min(x.at[0], len), Math.min(x.at[1], len));
-      }
-    }
-  }
-
-  function renderPlanPane() {
-    const ch = chapterByN(selectedN);
-    if (!ch) {
-      leftPane.replaceChildren();
-      delete leftPane.dataset.n;
-      return;
-    }
-    const n = Number(ch.n);
-    const chs = chapters();
-    const idx = chs.findIndex((c) => Number(c.n) === n);
-    if (composing && Number(leftPane.dataset.n) === n) {
-      drawLater = true;
-      return;
-    }
-    const plan = planNow(n);
-    const conflict = planKeeper.conflictOf(msId, n);
-    const st = conflict?.localPatch?.status !== undefined ? conflict.localPatch.status : chapterStatus(ch, plan);
-    const showLowerWrite = Number(n) !== Number(stoppedN);
-
-    const isSoloThought = chs.length === 1 && Number(chs[0].words || 0) === 0;
-    const chTitleInput = h('input', {
-      type: 'text',
-      class: 'sh-ch-title' + (!ch.title?.trim() ? ' is-untitled' : ''),
-      value: ch.title || '',
-      placeholder: isSoloThought ? '' : essay ? `Section ${idx + 1}` : `Chapter ${idx + 1}`,
-      'aria-label': 'Chapter title',
-      onchange: () => {
-        if (redrawing) return;
-        const nextTitle = chTitleInput.value.trim();
-        if (nextTitle === (ch.title || '')) return;
-        const prevOrder = buildOrderPayload(parts(), chs);
-        const nextChs = chs.map((c) => (Number(c.n) === n ? { ...c, title: nextTitle } : c));
-        saveOrder(buildOrderPayload(parts(), nextChs), prevOrder, 'Renamed chapter.', null);
-      },
-      onkeydown: (e) => {
-        if (e.key === 'Enter') {
-          e.preventDefault();
-          chTitleInput.blur();
-        }
-      },
-    });
-
-    const statusBar = h(
-      'div',
-      { class: 'sh-status-row', role: 'radiogroup', 'aria-label': 'Chapter stage' },
-      ...STATUSES.map(([id, label]) =>
-        h(
-          'button',
-          {
-            type: 'button',
-            role: 'radio',
-            class: 'sh-status-btn' + (st === id ? ' is-on' : ''),
-            'aria-checked': String(st === id),
-            onclick: async () => {
-              const prev = { status: planOf(n).status || '' };
-              const p = saveChapterPlan(n, { status: id }, { undoLabel: `Marked ${label.toLowerCase()}.`, prevSnapshot: prev });
-              if (planKeeper.conflictOf(msId, n)) renderPlanPane();
-              await p;
-              if (!dead) renderDesk();
-            },
-          },
-          label
-        )
-      )
+        (openCh.words || 0) > 0 ? h('span', { class: 'tb-open-words' }, plural(openCh.words, 'word', 'words')) : null
+      ),
+      openTitle ? h('h2', { class: 'tb-open-title' }, openTitle) : null,
+      openBodyEl
     );
 
-    const headRow = h(
-      'div',
-      { class: 'sh-ch-head' },
-      h('div', { class: 'sh-ch-head-main' }, h('span', { class: 'sh-ch-no' }, String(idx + 1)), chTitleInput),
-      showLowerWrite ? h('a', { class: 'sh-write-btn sh-write-btn-sub', href: `#studio/${msId}/${nn(n)}` }, 'Write') : null
-    );
+    const cardEl = buildPlanCardEl(cardN);
+    const focalSection = h('section', { class: 'tb-focal', 'aria-label': 'Open chapter' }, openSheetBtn, cardEl);
 
-    const planArea = h('textarea', {
-      class: 'sh-plan-text',
-      rows: '2',
-      placeholder: 'What happens in this chapter',
-      'aria-label': 'Chapter plan',
-    });
-    planArea.value = conflict?.localPatch?.plan !== undefined ? conflict.localPatch.plan : (plan.plan || '');
-    const autoGrow = () => {
-      planArea.style.height = 'auto';
-      planArea.style.height = Math.max(44, planArea.scrollHeight) + 'px';
-    };
-    planArea.addEventListener('input', () => {
-      autoGrow();
-      const next = planArea.value.trim();
-      if (next === (planKeeper.planOf(msId, n).plan || '') && !planKeeper.isFieldDirty(msId, n, 'plan')) return;
-      planKeeper.type(msId, n, { plan: next }, sendPlan, { delayMs: 650 });
-    });
-    planArea.addEventListener('blur', () => planKeeper.flush(msId, n, sendPlan));
-    requestAnimationFrame(autoGrow);
-
-    const scenes = plan.scenes || [];
-    const sceneRows = scenes.map((scText, si) => {
-      let was = scText;
-      const saveSceneEditIfDirty = async () => {
-        const v = input.value.trim();
-        if (!v || v === was) return true;
-        const before = was;
-        was = v;
-        const saved = await saveChapterPlan(n, (now) => {
-          const list = [...(now.scenes || [])], at = spot(list, si, before);
-          if (at < 0) list.push(v); // taken away meanwhile: your words stay
-          else list[at] = v;
-          return { scenes: list };
-        });
-        if (saved) drawnAs.set(input, v);
-        return Boolean(saved);
-      };
-      const removeScene = async () => {
-        const removed = was;
-        await saveChapterPlan(n, (now) => {
-          const list = [...(now.scenes || [])], at = spot(list, si, removed);
-          if (at < 0) return null;
-          list.splice(at, 1);
-          return { scenes: list };
-        }, {
-          undoLabel: 'Removed scene.',
-          undoFn: () => restoreRemovedListItem(n, 'scenes', removed, si),
-        });
-        renderDesk();
-      };
-
-      const input = h('input', {
-        type: 'text',
-        class: 'sh-scene-input',
-        value: scText,
-        'aria-label': `Scene ${si + 1}`,
-        onchange: () => {
-          if (redrawing) return;
-          if (input.value.trim()) saveSceneEditIfDirty();
-          else removeScene();
-        },
-        onkeydown: async (e) => {
-          if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
-            e.preventDefault();
-            const to = si + (e.key === 'ArrowUp' ? -1 : 1);
-            if (to >= 0 && to < scenes.length) {
-              if (await saveSceneEditIfDirty()) await moveSceneAcross(n, si, n, to, { text: was });
-            }
-          } else if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
-            e.preventDefault();
-            const targetCh = chs[idx + (e.key === 'ArrowLeft' ? -1 : 1)];
-            if (targetCh) {
-              if (await saveSceneEditIfDirty()) await moveSceneAcross(n, si, Number(targetCh.n), undefined, { text: was });
-            }
-          } else if (e.key === 'Enter') {
-            e.preventDefault();
-            input.blur();
-          }
-        },
-      });
-
-      const row = h(
-        'li',
-        {
-          class: 'sh-scene-row',
-          draggable: 'true',
-          'data-scene-index': String(si),
-          ondragstart: (e) => {
-            dragScene = { fromN: n, index: si, text: () => was, saveDirty: saveSceneEditIfDirty };
-            dragChapterN = null;
-            row.classList.add('is-dragging');
-            e.dataTransfer?.setData('text/plain', `scene:${n}:${si}`);
-            if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
-          },
-          ondragend: () => {
-            dragScene = null;
-            row.classList.remove('is-dragging');
-            for (const x of leftPane.querySelectorAll('.is-drop')) x.classList.remove('is-drop');
-            for (const x of stripEl.querySelectorAll('.is-drop-scene')) x.classList.remove('is-drop-scene');
-          },
-          ondragover: (e) => {
-            if (!dragScene || dragScene.fromN !== n || dragScene.index === si) return;
-            e.preventDefault();
-            row.classList.add('is-drop');
-          },
-          ondragleave: () => row.classList.remove('is-drop'),
-          ondrop: async (e) => {
-            e.preventDefault();
-            row.classList.remove('is-drop');
-            if (dragScene && dragScene.fromN === n && dragScene.index !== si) {
-              const sc = dragScene;
-              dragScene = null;
-              if (!sc.saveDirty || (await sc.saveDirty())) {
-                await moveSceneAcross(n, sc.index, n, si, { text: sc.text() });
-              }
-            }
-          },
-        },
-        h('span', { class: 'sh-scene-handle', title: 'Drag to reorder or drop on another chapter' }, gripIcon()),
-        input,
+    // 2. For a brand-new blank project: just the blank sheet, its Plan card, and a quiet "+ Chapter" below
+    if (isBlankTable) {
+      manuscriptCol.replaceChildren(
+        focalSection,
         h(
-          'button',
-          {
-            type: 'button',
-            class: 'sh-row-del',
-            'aria-label': `Remove scene ${si + 1}`,
-            onclick: removeScene,
-          },
-          'Remove'
+          'div',
+          { class: 'tb-blank-foot' },
+          h('button', { type: 'button', class: 'tb-add-btn', onclick: () => addNewChapter() }, essay ? '+ Section' : '+ Chapter'),
+          h('a', { class: 'tb-bring-inline', href: '#bring-in' }, 'Bring in')
         )
       );
-      return row;
-    });
+      return;
+    }
 
-    const addSceneInput = h('input', {
-      type: 'text',
-      class: 'sh-add-inline',
-      placeholder: 'Add a scene',
-      'aria-label': 'Add a scene',
-      onkeydown: async (e) => {
-        if (e.key !== 'Enter') return;
-        const v = addSceneInput.value.trim();
-        if (!v) return;
-        e.preventDefault();
-        addSceneInput.value = '';
-        await saveChapterPlan(n, (now) => ({ scenes: [...(now.scenes || []), v] }));
-        renderDesk();
-      },
-    });
+    // 3. Rest of the chapters on the table
+    const groups = groupByParts(ps, chs);
+    const hasParts = ps.length > 1;
+    if (hasParts) {
+      if (activePart == null || !groups.some((g) => g.part === activePart)) {
+        activePart = openCh.part != null ? Number(openCh.part) : groups[0]?.part ?? null;
+      }
+    } else {
+      activePart = null;
+    }
 
-    const scenesBlock = h(
-      'div',
-      { class: 'sh-block' },
-      h('h2', { class: 'sh-subhead' }, 'Scenes'),
-      sceneRows.length ? h('ol', { class: 'sh-scenes' }, ...sceneRows) : null,
-      addSceneInput
-    );
+    const activeGroup = hasParts ? groups.find((g) => g.part === activePart) || groups[0] : groups[0];
+    const chIndexByN = new Map(chs.map((c, i) => [Number(c.n), i]));
 
-    const makeSimpleList = (heading, fieldKey, placeholder, itemClass) => {
-      const items = plan[fieldKey] || [];
-      const rows = items.map((txt, ii) =>
+    // With 2-4 chapters and no parts, show only the companion chapters below so the open sheet isn't repeated twice.
+    // With 5+ chapters (or multi-part books), show the full sequence of the active part so position & order stay crystal clear.
+    const spreadChapters =
+      !hasParts && chs.length <= 4
+        ? activeGroup.chapters.filter((c) => Number(c.n) !== openN)
+        : activeGroup.chapters;
+
+    const partsBar = hasParts
+      ? h(
+          'div',
+          { class: 'tb-parts-bar', role: 'tablist', 'aria-label': 'Parts' },
+          ...groups.map((g) => {
+            const on = g.part === activeGroup.part;
+            return h(
+              'button',
+              {
+                type: 'button',
+                role: 'tab',
+                class: 'tb-part-tab' + (on ? ' is-on' : ''),
+                'aria-selected': String(on),
+                onclick: () => {
+                  activePart = g.part;
+                  renderManuscript();
+                },
+              },
+              h('span', { class: 'tb-part-name' }, g.title),
+              h('span', { class: 'tb-part-count' }, num(g.chapters.length))
+            );
+          }),
+          h('button', { type: 'button', class: 'tb-add-btn tb-add-right', onclick: () => addNewChapter() }, essay ? '+ Section' : '+ Chapter')
+        )
+      : h(
+          'div',
+          { class: 'tb-spread-head' },
+          h('span', { class: 'tb-spread-label' }, chs.length <= 4 ? 'Other chapters' : essay ? 'All sections' : 'Chapters'),
+          h('button', { type: 'button', class: 'tb-add-btn', onclick: () => addNewChapter() }, essay ? '+ Section' : '+ Chapter')
+        );
+
+    const sheetNodes = spreadChapters.map((ch) => {
+      const n = Number(ch.n);
+      const idx = chIndexByN.get(n) ?? 0;
+      const plan = planNow(n);
+      const form = cardFormOf(ch, plan);
+      const isHere = n === openN;
+      const isCardOpen = n === Number(cardN);
+      const hasPlan = hasPlanCardContent(plan);
+      const thick = form === 'draft' ? `thick-${draftThicknessOf(ch)}` : '';
+      const title = chapterLabel(ch, idx, essay);
+      const paras = form === 'draft' ? openingParagraphs(proseOf(n), { maxChars: 170, maxParas: 2 }) : [];
+      const planText = form === 'plan' ? cleanExcerpt(planToCardText(plan), 160) : '';
+
+      const cardEl = h(
+        'article',
+        {
+          class: `tb-sheet form-${form} ${thick}${isHere ? ' is-here' : ''}${isCardOpen ? ' is-card-open' : ''}`.trim(),
+          draggable: 'true',
+          'data-n': String(n),
+          ondragstart: (e) => {
+            dragChapterN = n;
+            cardEl.classList.add('is-dragging');
+            e.dataTransfer?.setData('text/plain', `chapter:${n}`);
+          },
+          ondragend: () => {
+            dragChapterN = null;
+            cardEl.classList.remove('is-dragging');
+            for (const x of manuscriptCol.querySelectorAll('.tb-sheet.is-drop')) x.classList.remove('is-drop');
+          },
+          ondragover: (e) => {
+            if (dragChapterN == null || dragChapterN === n) return;
+            e.preventDefault();
+            cardEl.classList.add('is-drop');
+          },
+          ondragleave: () => cardEl.classList.remove('is-drop'),
+          ondrop: (e) => {
+            e.preventDefault();
+            cardEl.classList.remove('is-drop');
+            if (dragChapterN != null && dragChapterN !== n) {
+              const moving = dragChapterN;
+              dragChapterN = null;
+              moveChapter(moving, n);
+            }
+          },
+        },
         h(
-          'li',
-          { class: 'sh-simple-row ' + itemClass },
-          h('span', { class: 'sh-simple-text' }, txt),
+          'button',
+          {
+            type: 'button',
+            class: 'tb-sheet-open',
+            'aria-label': `Write ${idx + 1}. ${title}`,
+            onclick: () => openChapterForWriting(n),
+            onkeydown: (e) => {
+              if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+                e.preventDefault();
+                const pos = chs.findIndex((c) => Number(c.n) === n);
+                const target = chs[pos + (e.key === 'ArrowLeft' ? -1 : 1)];
+                if (target) moveChapter(n, Number(target.n));
+              }
+            },
+          },
+          h(
+            'div',
+            { class: 'tb-sheet-top' },
+            h('span', { class: 'tb-sheet-no' }, String(idx + 1)),
+            isHere ? h('span', { class: 'tb-sheet-here' }, 'Open') : null
+          ),
+          h('div', { class: 'tb-sheet-title' }, title),
+          paras.length
+            ? h('div', { class: 'tb-sheet-excerpt is-prose' }, paras.join(' '))
+            : planText
+              ? h('div', { class: 'tb-sheet-excerpt is-plan' }, planText)
+              : null
+        ),
+        h(
+          'div',
+          { class: 'tb-sheet-foot' },
+          (ch.words || 0) > 0 ? h('span', { class: 'tb-sheet-words' }, plural(ch.words, 'word', 'words')) : h('span', null, ''),
           h(
             'button',
             {
               type: 'button',
-              class: 'sh-row-del',
-              'aria-label': `Remove ${heading.toLowerCase()} item`,
-              onclick: async () => {
-                await saveChapterPlan(n, (now) => {
-                  const cur = [...(now[fieldKey] || [])], at = spot(cur, ii, txt);
-                  if (at < 0) return null;
-                  cur.splice(at, 1);
-                  return { [fieldKey]: cur };
-                }, {
-                  undoLabel: 'Removed line.',
-                  undoFn: () => restoreRemovedListItem(n, fieldKey, txt, ii),
-                });
-                renderDesk();
+              class: 'tb-sheet-plan' + (hasPlan ? ' has-plan' : '') + (isCardOpen ? ' is-on' : ''),
+              'data-n': String(n),
+              'aria-pressed': String(isCardOpen),
+              onclick: (e) => {
+                e.stopPropagation();
+                planKeeper.flush(msId, cardN, sendPlan);
+                cardN = n;
+                renderManuscript();
+                manuscriptCol.querySelector('.tb-plan-card .tb-card-text')?.focus();
               },
             },
-            'Remove'
+            'Plan'
           )
         )
       );
-      const addInput = h('input', {
-        type: 'text',
-        class: 'sh-add-inline',
-        placeholder,
-        'aria-label': placeholder,
-        onkeydown: async (e) => {
-          if (e.key !== 'Enter') return;
-          const v = addInput.value.trim();
-          if (!v) return;
-          e.preventDefault();
-          addInput.value = '';
-          await saveChapterPlan(n, (now) => ({ [fieldKey]: [...(now[fieldKey] || []), v] }));
-          renderDesk();
-        },
-      });
-      return h(
-        'div',
-        { class: 'sh-block sh-block-compact' },
-        h('h2', { class: 'sh-subhead' }, heading),
-        rows.length ? h('ul', { class: 'sh-simple-list' }, ...rows) : null,
-        addInput
-      );
-    };
+      return cardEl;
+    });
 
-    const linesBlock = makeSimpleList('Lines', 'lines', 'A line of dialogue or phrase', 'is-line');
-    const openBlock = makeSimpleList('Open', 'questions', 'An open question', 'is-open');
-
-    putInPane(
-      n,
-      ...[
-        headRow,
-        statusBar,
-        planArea,
-        scenesBlock,
-        h('div', { class: 'sh-two-lists' }, linesBlock, openBlock),
-        agentSpot(n),
-      ].filter(Boolean)
+    const spreadSection = h(
+      'section',
+      { class: 'tb-spread' + (chs.length <= 4 && !hasParts ? ' is-compact' : ''), 'aria-label': 'Chapters' },
+      partsBar,
+      h('div', { class: 'tb-sheets' }, ...sheetNodes)
     );
-    if (planKeeper.conflictOf(msId, n)) showPlanConflictBanner(n);
+
+    manuscriptCol.replaceChildren(focalSection, spreadSection);
   }
 
-  async function openNoteInline(notePath) {
-    if (expandedNotePath === notePath) {
-      expandedNotePath = null;
-      renderNotesPane();
+  // ---------- Right Rail: Notes of this book (folders, find, read beside without leaving) ----------
+  function noteRequestPayload(extra = {}) {
+    return {
+      id: msId,
+      others: (ctx.A.manuscripts || []).map((m) => m.id).filter((id) => id !== msId),
+      title: '',
+      haystack: '',
+      paths: [],
+      ...extra,
+    };
+  }
+
+  async function refreshNotesSummary() {
+    const req = ++notesReqId;
+    const res = await postRead('/api/studio/notes', noteRequestPayload()).catch(() => null);
+    if (dead || reads.signal.aborted || req !== notesReqId || !res) return;
+    belongs = res.belongs || belongs;
+    folderSummary = res.folders || [];
+    otherBookFolders = new Set((res.used || []).map((f) => f.toLowerCase()));
+    bookNoteTotal = Number(res.total || 0);
+    findNotesCache = null;
+    folderNotesCache = new Map();
+    notesLoaded = true;
+    renderNotesRail();
+  }
+
+  async function openFolder(key) {
+    if (openFolders.has(key)) {
+      openFolders.delete(key);
+      renderNotesRail();
       return;
     }
-    expandedNotePath = notePath;
-    renderNotesPane();
-    if (!noteBodyCache.has(notePath)) {
-      try {
-        const res = await read('/api/notes/file?' + new URLSearchParams({ path: notePath }));
-        if (!dead && res?.note) {
-          noteBodyCache.set(notePath, res.note.content || '');
-          if (expandedNotePath === notePath) renderNotesPane();
-        }
-      } catch {
-        // leave opening excerpt visible
-      }
+    openFolders.add(key);
+    renderNotesRail();
+    if (!folderNotesCache.has(key)) {
+      const res = await postRead('/api/studio/notes', noteRequestPayload({ folder: key })).catch(() => null);
+      if (dead || reads.signal.aborted || !res) return;
+      folderNotesCache.set(key, res.notes || []);
+      if (openFolders.has(key)) renderNotesRail();
     }
   }
 
-  async function followWikiLink(target) {
-    try {
-      const r = await read('/api/notes/resolve?' + new URLSearchParams({ target }));
-      if (r?.resolvedPath) {
-        const inBook = belongs.folders.some(f => r.resolvedPath.toLowerCase().startsWith(f.toLowerCase() + '/'));
-        if (inBook) {
-          expandedNotePath = null;
-          await openNoteInline(r.resolvedPath);
-        } else {
-          ctx.go('#human-memory/n/' + enc(r.resolvedPath));
-        }
-        return;
-      }
-    } catch {
-      // fall through
+  async function openNoteBeside(note) {
+    readingNote = { path: note.path, title: note.title || note.path.split('/').pop().replace(/\.md$/i, ''), folder: note.folder || '' };
+    renderNotesRail();
+    if (!noteBodyCache.has(note.path)) {
+      const res = await read('/api/notes/file?' + new URLSearchParams({ path: note.path })).catch(() => null);
+      if (dead || reads.signal.aborted) return;
+      noteBodyCache.set(note.path, res?.note?.content ?? '');
+      if (readingNote?.path === note.path) renderNotesRail();
     }
-    setStatus(`No note is called ${target}.`);
   }
 
-  async function attachFolder(folderPath) {
-    const nextFolders = [...new Set([...(belongs.folders || []), folderPath])];
+  async function attachFolder(folder) {
     try {
-      belongs = await ctx.api('PUT', `/api/manuscripts/${encodeURIComponent(msId)}/belongs`, {
-        folders: nextFolders,
+      const next = [...new Set([...(belongs.folders || []), folder])];
+      await ctx.api('PUT', `/api/manuscripts/${encodeURIComponent(msId)}/belongs`, {
+        folders: next,
         showFirst: Boolean(belongs.showFirst),
       });
-      renderPanorama();
-      refreshChapterNotes();
-    } catch (err) {
-      setStatus(err.message || 'Could not attach folder.');
+      if (dead) return;
+      await refreshNotesSummary();
+      setStatus(`Added ${folder} to this book.`);
+    } catch {
+      if (!dead) setStatus('Could not attach that folder.');
     }
   }
 
-  /** One quiet line that unfolds into a body + Save button only when you start typing; preserves draft across re-renders. */
-  function makeOneLineNewNote(defaultFolder) {
-    const showMore = Boolean(newNoteDraft.expanded || newNoteDraft.title || newNoteDraft.body);
-    const bodyWrap = h('div', { class: 'sh-newnote-more', hidden: !showMore });
-    const titleField = h('input', {
+  async function createNewNote() {
+    const title = newNoteDraft.title.trim();
+    if (!title) return;
+    const folder = belongs.folders?.[0] || draft?.manuscript?.title?.trim() || 'Notes';
+    try {
+      const res = await ctx.api('POST', '/api/notes/file', {
+        folder,
+        title,
+        content: newNoteDraft.body.trim(),
+      });
+      if (dead) return;
+      if (!belongs.folders?.length) {
+        await ctx.api('PUT', `/api/manuscripts/${encodeURIComponent(msId)}/belongs`, {
+          folders: [folder],
+          showFirst: false,
+        }).catch(() => {});
+      }
+      newNoteDraft = { title: '', body: '', expanded: false };
+      await refreshNotesSummary();
+      if (res?.note) openNoteBeside(res.note);
+    } catch (err) {
+      if (!dead) setStatus(err?.message || 'Could not create note.');
+    }
+  }
+
+  function folderDisplayName(rawFolder) {
+    if (rawFolder === '__old_paper__') return 'Old paper';
+    const rootFolder = (belongs.folders || []).find((f) => rawFolder.toLowerCase().startsWith(f.toLowerCase() + '/'));
+    if (rootFolder) return rawFolder.slice(rootFolder.length + 1);
+    const exact = (belongs.folders || []).find((f) => rawFolder.toLowerCase() === f.toLowerCase());
+    if (exact) return exact.split('/').pop();
+    return rawFolder;
+  }
+
+  function renderNewNoteLine() {
+    const titleInput = h('input', {
       type: 'text',
-      class: 'sh-newnote-line',
+      class: 'tb-newnote-line',
       value: newNoteDraft.title,
       placeholder: 'New note',
-      'aria-label': 'New note',
+      'aria-label': 'New note title',
       oninput: () => {
-        newNoteDraft.title = titleField.value;
-        if (titleField.value.trim()) {
+        newNoteDraft.title = titleInput.value;
+        if (!newNoteDraft.expanded && titleInput.value.trim()) {
           newNoteDraft.expanded = true;
-          bodyWrap.hidden = false;
+          moreBox.hidden = false;
         }
       },
       onkeydown: (e) => {
-        if (e.key === 'Enter' && titleField.value.trim()) {
+        if (e.key === 'Enter' && newNoteDraft.title.trim()) {
           e.preventDefault();
-          newNoteDraft.expanded = true;
-          bodyWrap.hidden = false;
-          bodyField.focus();
-        } else if (e.key === 'Escape' && !titleField.value.trim() && !bodyField.value.trim()) {
-          newNoteDraft.expanded = false;
-          bodyWrap.hidden = true;
+          bodyInput.focus();
         }
       },
     });
-    const bodyField = h('textarea', {
-      class: 'sh-newnote-body',
-      rows: '3',
-      placeholder: 'Write what you know',
-      'aria-label': 'Note text',
-      oninput: () => {
-        newNoteDraft.body = bodyField.value;
-      },
+    const bodyInput = h('textarea', {
+      class: 'tb-newnote-body',
+      value: newNoteDraft.body,
+      placeholder: 'Write here…',
+      'aria-label': 'New note text',
+      oninput: () => { newNoteDraft.body = bodyInput.value; },
     });
-    bodyField.value = newNoteDraft.body;
-    const saveBtn = h(
-      'button',
-      {
-        type: 'button',
-        class: 'sh-newnote-save',
-        onclick: async () => {
-          const title = titleField.value.trim();
-          const content = bodyField.value.trim();
-          if (!title && !content) {
-            titleField.focus();
-            return;
-          }
-          saveBtn.disabled = true;
-          try {
-            // Its folders are added to, so they have to be known first.
-            if (!known) {
-              belongs = await ctx.api('GET', `/api/manuscripts/${encodeURIComponent(msId)}/belongs`);
-              known = true;
-            }
-            const folder = defaultFolder || belongs.folders[0] || (draft?.manuscript?.title || msMeta.title || 'Notes').trim();
-            const created = await inTurn(() => ctx.api('POST', '/api/notes/file', {
-              project: msId, folder,
-              title: title || 'Untitled',
-              content: content ? content + '\n' : '',
-            }));
-            const note = created?.note;
-            newNoteDraft = { title: '', body: '', expanded: false };
-            if (!belongs.folders.some((f) => f.toLowerCase() === folder.toLowerCase())) {
-              belongs = await ctx.api('PUT', `/api/manuscripts/${encodeURIComponent(msId)}/belongs`, {
-                folders: [...belongs.folders, folder],
-                showFirst: Boolean(belongs.showFirst),
-              });
-            }
-            contents.clear();
-            forFind = null;
-            openFolders.clear();
-            noteQuery = '';
-            if (note?.path) {
-              noteBodyCache.set(note.path, note.content || content);
-              expandedNotePath = note.path;
-            }
-            renderPanorama();
-            refreshChapterNotes();
-            setStatus('Note created.');
-          } catch (err) {
-            saveBtn.disabled = false;
-            setStatus(err.message || 'Could not create note.');
-          }
-        },
-      },
-      'Save note'
-    );
-    bodyWrap.append(bodyField, saveBtn);
-    return h('div', { class: 'sh-newnote-one' }, titleField, bodyWrap);
-  }
-
-  let finding = false;
-  async function fetchForFind() {
-    if (finding) return;
-    finding = true;
-    try {
-      const { notes } = await requestNotes({ find: true });
-      if (reads.signal.aborted) return;
-      forFind = notes;
-      if (noteQuery.trim()) renderNotesPane();
-    } catch {
-      if (!reads.signal.aborted) setStatus('Could not read your notes.');
-    } finally { finding = false; }
-  }
-
-  async function toggleFolder(folder) {
-    if (openFolders.has(folder)) openFolders.delete(folder);
-    else {
-      openFolders.add(folder);
-      if (!contents.has(folder)) {
-        try {
-          const { notes } = await requestNotes({ folder });
-          if (reads.signal.aborted || !openFolders.has(folder)) return;
-          contents.set(folder, notes);
-        } catch {
-          openFolders.delete(folder);
-          if (!reads.signal.aborted) setStatus('Could not read that folder.');
-          return;
-        }
-      }
-    }
-    renderNotesPane();
-  }
-
-  function renderNotesPane({ keepFindFocus = false } = {}) {
-    // Until they are read, nobody knows whether the book has notes.
-    if (!noted) return;
-    const { total, notes: matched } = summary;
-    const active = document.activeElement;
-    const writingNote = active?.closest('.sh-newnote-one');
-    const paint = (...items) => {
-      // A chapter or folder can arrive while you are typing a new note.
-      // Leave the editor itself, its selection and its composition in place.
-      if (writingNote && rightPane.contains(writingNote)) {
-        for (const el of [...rightPane.children]) if (el !== writingNote) el.remove();
-        writingNote.before(...items.filter(Boolean));
-      } else rightPane.replaceChildren(...items.filter(Boolean), makeOneLineNewNote(primaryFolder));
-    };
-    const primaryFolder = belongs.folders?.[0] || '';
-    const curProj = studioProjects.find((p) => !p.notesOnly && p.works?.some((w) => w.id === msId));
-    const sharedFolder = curProj && curProj.works.length > 1 ? (curProj.folder || primaryFolder) : '';
-    const mountRules = (el) => window.renderProjectRules?.(el, msId, sharedFolder ? { folder: sharedFolder } : undefined);
-
-    const rulesMount = h('div', { class: 'sh-project-rules', 'data-project-rules': msId });
-
-    const totalLabel = total ? `The notes of this book · ${num(total)}` : 'The notes of this book';
-    const head = h(
+    bodyInput.value = newNoteDraft.body;
+    const moreBox = h(
       'div',
-      { class: 'sh-notes-head' },
-      h('h2', { class: 'sh-notes-head-title' }, totalLabel),
-      primaryFolder
-        ? h('a', { class: 'sh-notes-open', href: '#human-memory/f/' + enc(primaryFolder) }, 'In Notes')
-        : null
+      { class: 'tb-newnote-more', hidden: !newNoteDraft.expanded },
+      bodyInput,
+      h('button', { type: 'button', class: 'tb-newnote-save', onclick: () => createNewNote() }, 'Keep note')
     );
+    return h('div', { class: 'tb-newnote' }, titleInput, moreBox);
+  }
 
-    if (!noted) {
-      rightPane.replaceChildren(rulesMount, head);
+  function renderNotesRail({ keepFindFocus = false } = {}) {
+    if (!notesLoaded) {
+      notesRail.replaceChildren();
       return;
     }
 
-    // Case 1: No folder attached to this book yet -> plain folder lines (other books' folders last) + one-line New note
-    if (!total) {
-      const folders = chooseableFolders();
-      const folderPicks = folders.length
-        ? h(
-            'div',
-            { class: 'sh-folder-picks' },
-            h('p', { class: 'sh-pick-lead' }, 'Choose a folder'),
-            h(
-              'ul',
-              { class: 'sh-folder-lines' },
-              ...folders.slice(0, 10).map((f) =>
+    // Mode A: Reading a note right beside the manuscript without leaving
+    if (readingNote) {
+      const content = noteBodyCache.get(readingNote.path);
+      const folderLabel = readingNote.folder ? folderDisplayName(readingNote.folder) : '';
+      notesRail.classList.add('is-reading');
+      notesRail.classList.remove('is-empty-notes');
+      notesRail.replaceChildren(
+        h(
+          'div',
+          { class: 'tb-reader-bar' },
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'tb-reader-back',
+              onclick: () => {
+                readingNote = null;
+                renderNotesRail();
+              },
+            },
+            '← Notes'
+          ),
+          h('a', { class: 'tb-notes-open', href: '#human-memory/n/' + enc(readingNote.path) }, 'Open in Notes')
+        ),
+        h(
+          'div',
+          { class: 'tb-reader-body' },
+          h('h3', { class: 'tb-reader-title' }, readingNote.title),
+          folderLabel ? h('div', { class: 'tb-reader-folder' }, folderLabel) : null,
+          content != null
+            ? h('div', { class: 'tb-reader-md' }, renderNoteMarkdown(content, (target) => {
+                const match = (findNotesCache || []).find((n) => n.title?.toLowerCase() === String(target || '').toLowerCase());
+                if (match) openNoteBeside(match);
+              }))
+            : h('p', { class: 'tb-note-empty' }, 'Opening…')
+        )
+      );
+      return;
+    }
+
+    notesRail.classList.remove('is-reading');
+    const primaryFolder = belongs.folders?.[0] || '';
+    const hasNotes = bookNoteTotal > 0;
+    notesRail.classList.toggle('is-empty-notes', !hasNotes);
+    root.classList.toggle('has-no-notes', !hasNotes);
+
+    // Mode B: 0 notes — calm margin with Bring in + existing archive folders + New note
+    if (!hasNotes) {
+      const avail = [...folderSummary]
+        .sort((a, b) => Number(otherBookFolders.has(a.folder.toLowerCase())) - Number(otherBookFolders.has(b.folder.toLowerCase())) || b.count - a.count || a.folder.localeCompare(b.folder))
+        .slice(0, 8);
+      notesRail.replaceChildren(
+        h('div', { class: 'tb-notes-head' }, h('h2', { class: 'tb-notes-title' }, 'Notes')),
+        h(
+          'div',
+          { class: 'tb-empty-notes-body' },
+          h('a', { class: 'tb-bring-link', href: '#bring-in' }, 'Bring in notes or drafts'),
+          avail.length
+            ? h(
+                'div',
+                { class: 'tb-attach-block' },
+                h('div', { class: 'tb-attach-label' }, 'From your archive'),
                 h(
-                  'li',
-                  { class: 'sh-folder-line-item' + (f.usedElsewhere ? ' is-other' : '') },
-                  h(
-                    'button',
-                    {
-                      type: 'button',
-                      class: 'sh-folder-line',
-                      onclick: () => attachFolder(f.path),
-                    },
-                    h('span', { class: 'sh-folder-name' }, f.label),
-                    h('span', { class: 'sh-folder-count' }, plural(f.count, 'note', 'notes'))
+                  'ul',
+                  { class: 'tb-folder-list' },
+                  ...avail.map((f) =>
+                    h(
+                      'li',
+                      null,
+                      h(
+                        'button',
+                        { type: 'button', class: 'tb-folder-row', onclick: () => attachFolder(f.folder) },
+                        h('span', { class: 'tb-folder-name' }, f.folder),
+                        h('span', { class: 'tb-folder-count' }, num(f.count))
+                      )
+                    )
                   )
                 )
               )
-            )
-          )
-        : null;
-
-      paint(rulesMount, head, folderPicks);
-      mountRules(rulesMount);
+            : null,
+          renderNewNoteLine()
+        )
+      );
       return;
     }
 
-    // Helper for a note row where the name itself opens the note inline (no "Open" button beside every row!)
-    const renderNoteRow = (note) => {
-      const isOpen = expandedNotePath === note.path;
-      const body = isOpen ? noteBodyCache.get(note.path) : null;
-      const excerpt = cleanExcerpt(note.opening || '', 150);
-      return h(
-        'article',
-        { class: 'sh-note-card' + (isOpen ? ' is-open' : '') },
-        h(
-          'button',
-          {
-            type: 'button',
-            class: 'sh-note-title',
-            'aria-expanded': String(isOpen),
-            onclick: () => openNoteInline(note.path),
-          },
-          note.title || 'Untitled'
-        ),
-        isOpen
-          ? h(
-              'div',
-              { class: 'sh-note-full' },
-              body != null ? renderNoteMarkdown(body, followWikiLink) : h('p', { class: 'sh-note-p' }, excerpt),
-              h('a', { class: 'sh-note-edit-link', href: '#human-memory/n/' + enc(note.path) }, 'Open in Notes')
-            )
-          : excerpt
-            ? h('p', { class: 'sh-note-excerpt' }, excerpt)
-            : null
-      );
-    };
+    // Mode C: Book has notes — Folders by archive structure + one Find field + New note
+    const head = h(
+      'div',
+      { class: 'tb-notes-head' },
+      h('h2', { class: 'tb-notes-title' }, 'Notes', h('span', { class: 'tb-notes-count' }, num(bookNoteTotal))),
+      primaryFolder ? h('a', { class: 'tb-notes-open', href: '#human-memory/f/' + enc(primaryFolder) }, 'In Notes') : null
+    );
 
-    const moreLine = (left, onMore) =>
-      left > 0
-        ? h('button', { type: 'button', class: 'sh-more-notes', onclick: onMore }, `${num(left)} more`)
-        : null;
-
-    // Quiet find field to search across 1,000+ notes of the book
     const findInput = h('input', {
       type: 'search',
-      class: 'sh-note-find',
+      class: 'tb-note-find',
       value: noteQuery,
       placeholder: 'Find a note',
       'aria-label': 'Find a note',
-      oninput: () => {
+      oninput: async () => {
         noteQuery = findInput.value;
         findShown = 24;
-        if (noteQuery.trim() && !forFind) { fetchForFind(); return; }
-        renderNotesPane({ keepFindFocus: true });
-      },
-      onkeydown: (e) => {
-        if (e.key === 'Escape' && noteQuery) {
-          e.preventDefault();
-          noteQuery = '';
-          findShown = 24;
-          renderNotesPane({ keepFindFocus: true });
+        if (noteQuery.trim() && !findNotesCache) {
+          const res = await postRead('/api/studio/notes', noteRequestPayload({ find: true })).catch(() => null);
+          if (!dead && res) findNotesCache = res.notes || [];
         }
+        renderNotesRail({ keepFindFocus: true });
       },
     });
 
     const q = noteQuery.trim().toLowerCase();
-    let bodyNodes = [];
-
+    let listEl;
     if (q) {
-      const roots = belongs?.folders || [];
-      const allFound = (forFind || [])
-        .filter(
-          (n) =>
-            String(n.title || '').toLowerCase().includes(q) ||
-            String(n.opening || '').toLowerCase().includes(q) ||
-            String(n.folder || '').toLowerCase().includes(q)
-        )
-        .sort((a, b) => folderTier(a.path, roots) - folderTier(b.path, roots));
-      const shown = allFound.slice(0, findShown);
-      bodyNodes = [
-        shown.length
-          ? h(
-              'div',
-              { class: 'sh-notes-list' },
-              ...shown.map(renderNoteRow),
-              moreLine(allFound.length - shown.length, () => {
-                findShown += 48;
-                renderNotesPane();
-              })
-            )
-          : h('p', { class: 'sh-notes-none' }, 'Nothing matches.'),
-      ];
+      const matches = (findNotesCache || [])
+        .filter((n) => String(n.title || '').toLowerCase().includes(q) || String(n.opening || '').toLowerCase().includes(q))
+        .sort((a, b) => folderTier(a.path, belongs.folders) - folderTier(b.path, belongs.folders) || a.title.localeCompare(b.title));
+      listEl = matches.length
+        ? h(
+            'div',
+            { class: 'tb-find-results' },
+            ...matches.slice(0, findShown).map((note) =>
+              h(
+                'button',
+                { type: 'button', class: 'tb-note-row', onclick: () => openNoteBeside(note) },
+                h('span', { class: 'tb-note-row-name' }, note.title || UNTITLED),
+                h('span', { class: 'tb-note-row-folder' }, folderDisplayName(note.folder || ''))
+              )
+            ),
+            matches.length > findShown
+              ? h('button', { type: 'button', class: 'tb-more-btn-inline', onclick: () => { findShown += 48; renderNotesRail(); } }, `${num(matches.length - findShown)} more`)
+              : null
+          )
+        : h('p', { class: 'tb-note-empty' }, findNotesCache ? 'Nothing matches.' : 'Looking…');
     } else {
-      // 1. For this chapter (notes named in its plan or prose)
-      const shownCh = matched.slice(0, forChapterShown);
-      const forChapterEl = shownCh.length
-        ? h(
-            'div',
-            { class: 'sh-notes-section' },
-            h('h3', { class: 'sh-subhead' }, 'For this chapter'),
-            h(
-              'div',
-              { class: 'sh-notes-list' },
-              ...shownCh.map(renderNoteRow),
-              moreLine(matched.length - shownCh.length, () => {
-                forChapterShown += 16;
-                renderNotesPane();
-              })
-            )
-          )
-        : null;
-
-      // 2. The folders of the book as plain lines with counts, opening in place
-      const subFolders = bookSubfolders();
-      const foldersEl = subFolders.length
-        ? h(
-            'div',
-            { class: 'sh-notes-section' },
-            h(
-              'ul',
-              { class: 'sh-folder-lines' },
-              ...subFolders.map((fg) => {
-                const isOpen = openFolders.has(fg.key);
-                const limit = folderShown.get(fg.key) || 30;
-                const visible = isOpen ? fg.notes.slice(0, limit) : [];
-                return h(
-                  'li',
-                  { class: 'sh-folder-line-item' + (isOpen ? ' is-open' : '') + (fg.oldPaper ? ' is-old' : '') },
-                  h(
-                    'button',
-                    {
-                      type: 'button',
-                      class: 'sh-folder-line',
-                      'aria-expanded': String(isOpen),
-                      onclick: () => toggleFolder(fg.key),
-                    },
-                    h('span', { class: 'sh-folder-left' }, foldIcon(!isOpen), h('span', { class: 'sh-folder-name' }, fg.label)),
-                    h('span', { class: 'sh-folder-count' }, num(fg.count))
-                  ),
-                  isOpen
-                    ? h(
-                        'div',
-                        { class: 'sh-folder-contents' },
-                        ...visible.map(renderNoteRow),
-                        moreLine(fg.count - visible.length, () => {
-                          folderShown.set(fg.key, limit + 60);
-                          renderNotesPane();
-                        })
-                      )
-                    : null
-                );
-              })
-            )
-          )
-        : null;
-
-      bodyNodes = [forChapterEl, foldersEl].filter(Boolean);
-    }
-
-    // Keep heading and Find in sight while the notes scroll; one-line "New note" stands at the bottom
-    const stickyTop = h('div', { class: 'sh-notes-sticky' }, rulesMount, head, findInput);
-    paint(stickyTop, ...bodyNodes);
-    mountRules(rulesMount);
-
-    if (keepFindFocus || active?.matches('.sh-note-find')) {
-      const f = rightPane.querySelector('.sh-note-find');
-      if (f) {
-        f.focus();
-        f.setSelectionRange(f.value.length, f.value.length);
-      }
-    }
-  }
-
-  function renderDesk() {
-    renderPlanPane();
-    refreshChapterNotes();
-  }
-
-  async function reloadDraft() {
-    draft = await ctx.api('GET', `/api/manuscripts/${encodeURIComponent(msId)}/draft`);
-    if (stoppedN == null || !chapterByN(stoppedN)) stoppedN = resolveStoppedChapter();
-    if (selectedN == null || !chapterByN(selectedN)) {
-      const qCh = Number(route.query?.get?.('ch'));
-      selectedN = qCh && chapterByN(qCh) ? qCh : stoppedN;
-    }
-    if (!foldInitialized) {
-      foldInitialized = true;
-      const chs = chapters();
-      const ps = parts();
-      if (ps.length > 1 && chs.length > AUTO_FOLD_THRESHOLD) {
-        const activePart = chapterByN(selectedN)?.part;
-        foldedParts = new Set(ps.map((p) => Number(p.n)).filter((pn) => pn !== Number(activePart)));
-      }
-    }
-    renderHeader();
-    renderPanorama();
-    renderDesk();
-
-    if (!people || people.fresh === false) {
-      refreshPeopleNow();
-    }
-  }
-
-  async function refreshPeopleNow() {
-    if (peopleRefreshInFlight || dead) return;
-    peopleRefreshInFlight = true;
-    const encId = encodeURIComponent(msId);
-    try {
-      const [freshPeople, freshNotes] = await Promise.all([
-        read(`/api/manuscripts/${encId}/people?now=1`).catch(() => null),
-        read(`/api/manuscripts/${encId}/people/notes`).catch(() => null),
-      ]);
-      if (reads.signal.aborted) return;
-      if (freshPeople) people = freshPeople;
-      if (freshNotes?.notes) peopleNotes = freshNotes.notes;
-      const chs = chapters();
-      currentStrands = computeStrands(chs);
-      panoramaEl.classList.toggle('has-strands', currentStrands.length > 0);
-      scheduleStrandsRedraw();
-      if (!rightPane.contains(document.activeElement)) {
-        refreshChapterNotes();
-      }
-    } finally {
-      peopleRefreshInFlight = false;
-    }
-  }
-
-  function applyPlansRead(plansRes, { verified = true, editingSelected = false, readEpochs = null } = {}) {
-    if (plansRes?.emptyRev) planKeeper.setEmptyRev(msId, plansRes.emptyRev);
-    const map = plansRes?.plans || {};
-    const allNs = new Set([
-      ...chapters().map((c) => Number(c.n)),
-      ...Object.keys(map).map(Number),
-    ]);
-    let anyChanged = false;
-    let selectedChanged = false;
-    let promoted = false;
-    for (const numN of allNs) {
-      const prev = plansByN.get(numN);
-      const serverPlan = map[nn(numN)] || map[String(numN)] || null;
-      const fieldFocused = editingSelected && Number(selectedN) === numN;
-      const obs = planKeeper.observeRead(msId, numN, serverPlan, {
-        emptyRev: plansRes?.emptyRev || null,
-        fieldFocused,
-        verified,
-        send: sendPlan,
-        readEpoch: readEpochs ? (readEpochs.get(numN) || 0) : undefined,
+      const sortedFolders = [...folderSummary].sort((a, b) => {
+        const ta = a.folder === '__old_paper__' ? 2 : folderTier(a.folder + '/x.md', belongs.folders);
+        const tb = b.folder === '__old_paper__' ? 2 : folderTier(b.folder + '/x.md', belongs.folders);
+        return ta - tb || b.count - a.count || a.folder.localeCompare(b.folder);
       });
-      if (obs.promotedConflict) promoted = true;
-      const next = syncPlanInMap(numN);
-      const changed = (prev?.rev || '') !== (next?.rev || '') || (prev?.file || '') !== (next?.file || '') || (prev?.plan || '') !== (next?.plan || '');
-      if (changed) {
-        anyChanged = true;
-        if (numN === Number(selectedN)) selectedChanged = true;
+
+      listEl = h(
+        'ul',
+        { class: 'tb-folder-list' },
+        ...sortedFolders.map((fg) => {
+          const isOpen = openFolders.has(fg.folder);
+          const isOld = fg.folder === '__old_paper__';
+          const items = isOpen ? folderNotesCache.get(fg.folder) || null : null;
+          const lim = folderShown.get(fg.folder) || 30;
+          return h(
+            'li',
+            { class: 'tb-folder-item' + (isOpen ? ' is-open' : '') + (isOld ? ' is-old' : '') },
+            h(
+              'button',
+              {
+                type: 'button',
+                class: 'tb-folder-row',
+                'aria-expanded': String(isOpen),
+                onclick: () => openFolder(fg.folder),
+              },
+              h('span', { class: 'tb-folder-left' }, chevIcon(!isOpen), h('span', { class: 'tb-folder-name' }, folderDisplayName(fg.folder))),
+              h('span', { class: 'tb-folder-count' }, num(fg.count))
+            ),
+            isOpen
+              ? h(
+                  'div',
+                  { class: 'tb-folder-notes' },
+                  items === null
+                    ? h('p', { class: 'tb-note-empty' }, 'Opening…')
+                    : [
+                        ...items.slice(0, lim).map((note) =>
+                          h(
+                            'button',
+                            { type: 'button', class: 'tb-note-row', onclick: () => openNoteBeside(note) },
+                            h('span', { class: 'tb-note-row-name' }, note.title || UNTITLED)
+                          )
+                        ),
+                        items.length > lim
+                          ? h('button', { type: 'button', class: 'tb-more-btn-inline', onclick: () => { folderShown.set(fg.folder, lim + 60); renderNotesRail(); } }, `${num(items.length - lim)} more`)
+                          : null,
+                      ]
+                )
+              : null
+          );
+        })
+      );
+    }
+
+    notesRail.replaceChildren(
+      h('div', { class: 'tb-notes-top' }, head, findInput),
+      h('div', { class: 'tb-notes-scroll' }, listEl),
+      renderNewNoteLine()
+    );
+
+    if (keepFindFocus) {
+      const inp = notesRail.querySelector('.tb-note-find');
+      if (inp) {
+        inp.focus();
+        inp.setSelectionRange(inp.value.length, inp.value.length);
       }
     }
-    return { anyChanged, selectedChanged, promoted };
   }
 
   async function reloadPlans() {
@@ -2399,22 +1393,15 @@ export function mountHome(host, route, ctx) {
     const readEpochs = planKeeper.snapshotEpochs(msId);
     const res = await read(`/api/manuscripts/${encodeURIComponent(msId)}/plans`).catch(() => null);
     if (dead || reads.signal.aborted || epoch !== plansEpoch || !res) return;
-    const active = document.activeElement;
-    const editingSelected = Boolean(
-      selectedN != null && leftPane.contains(active) && (active?.tagName === 'INPUT' || active?.tagName === 'TEXTAREA')
-    );
-    const { anyChanged, selectedChanged } = applyPlansRead(res, { verified: true, editingSelected, readEpochs });
+    const { anyChanged, cardChanged } = applyPlansRead(res, { verified: true, readEpochs });
     if (!anyChanged) return;
-    renderPanorama();
-    if (!editingSelected && selectedChanged) {
-      renderDesk();
-    }
-    refreshPeopleNow();
+    if (cardChanged) renderCardSlot();
+    renderManuscript();
+    renderHeader();
   }
 
   async function loadAll() {
     const encId = encodeURIComponent(msId);
-    // Stage 1: render chapters and plan pane as soon as draft + plans arrive (do not wait on people/notes/projects)
     const readEpochs = planKeeper.snapshotEpochs(msId);
     const [draftRes, plansRes] = await Promise.all([
       read(`/api/manuscripts/${encId}/draft`),
@@ -2424,72 +1411,32 @@ export function mountHome(host, route, ctx) {
 
     draft = draftRes;
     stoppedN = resolveStoppedChapter();
-    const qCh = Number(route.query?.get?.('ch'));
-    selectedN = qCh && chapterByN(qCh) ? qCh : stoppedN;
+    cardN = stoppedN;
     plansByN = new Map();
-    const { promoted } = applyPlansRead(plansRes, { verified: Boolean(plansRes), editingSelected: false, readEpochs });
-    const chs = chapters();
-    const ps = parts();
-    if (ps.length > 1 && chs.length > AUTO_FOLD_THRESHOLD) {
-      const activePart = chapterByN(selectedN)?.part;
-      foldedParts = new Set(ps.map((p) => Number(p.n)).filter((pn) => pn !== Number(activePart)));
-    }
-    foldInitialized = true;
+    const { promoted } = applyPlansRead(plansRes, { verified: Boolean(plansRes), readEpochs });
 
     renderHeader();
-    renderPanorama();
-    renderPlanPane();
-    renderNotesPane();
-    if (promoted) setStatus('This plan changed elsewhere. Both versions are kept here.');
+    renderManuscript();
+    if (promoted) setStatus('This plan changed elsewhere. Both versions are kept here.', { sticky: true });
 
-    requestAnimationFrame(() => {
-      if (dead) return;
-      const selEl = stripEl.querySelector(`.sh-chapter[data-n="${selectedN}"]`);
-      if (selEl) {
-        const trackRect = trackEl.getBoundingClientRect();
-        const selRect = selEl.getBoundingClientRect();
-        if (selRect.right > trackRect.right - 20 || selRect.left < trackRect.left) {
-          selEl.scrollIntoView({ inline: 'center', block: 'nearest' });
-        }
-      }
-      scheduleStrandsRedraw();
-    });
-
-    // Stage 2: stream threads, notes/projects, and agent remarks without blocking or disturbing typing
-    Promise.all([
-      read(`/api/manuscripts/${encId}/people`).catch(() => null),
-      read(`/api/manuscripts/${encId}/people/notes`).catch(() => ({ notes: {} })),
-    ]).then(([peopleRes, peopleNotesRes]) => {
-      if (dead) return;
-      people = peopleRes;
-      peopleNotes = peopleNotesRes?.notes || {};
-      const liveChs = chapters();
-      currentStrands = computeStrands(liveChs);
-      panoramaEl.classList.toggle('has-strands', currentStrands.length > 0);
-      scheduleStrandsRedraw();
-      refreshChapterNotes();
-      if (!people || people.fresh === false) refreshPeopleNow();
-    });
-
-    read('/api/studio/projects').catch(() => ({ projects: [] })).then(projRes => {
+    // Stream notes summary, projects switcher list, and cast count without blocking the table
+    refreshNotesSummary();
+    read('/api/studio/projects').catch(() => ({ projects: [] })).then((projRes) => {
       if (dead) return;
       studioProjects = projRes?.projects || [];
       quickBar?.setProjects(studioProjects);
-      if (!headerEl.contains(document.activeElement)) renderHeader();
-      if (!rightPane.contains(document.activeElement)) renderNotesPane();
+      if (!renaming && !switcherOpen && !moreOpen) renderHeader();
     });
-
-    read(`/api/manuscripts/${encId}/asked`).catch(() => ({ asked: [] })).then((askedRes) => {
-      if (dead) return;
-      const next = askedRes?.asked || [];
-      if (!next.length) return;
-      askedList = next;
-      if (chapterAgentRemark(selectedN)) renderPlanPane();
+    read(`/api/manuscripts/${encId}/people`).catch(() => null).then((pRes) => {
+      if (dead || !pRes) return;
+      people = pRes;
+      if (!renaming && !switcherOpen && !moreOpen) renderHeader();
     });
   }
 
   const onDocClick = (e) => {
-    if (switcherOpen && !e.target?.closest?.('.sh-works')) closeSwitcher();
+    if (switcherOpen && !e.target?.closest?.('.tb-switcher')) { switcherOpen = false; renderHeader(); }
+    if (moreOpen && !e.target?.closest?.('.tb-more-wrap')) { moreOpen = false; renderHeader(); }
   };
   document.addEventListener('click', onDocClick);
 
@@ -2497,42 +1444,30 @@ export function mountHome(host, route, ctx) {
     if (dead || ctx.over?.(e)) return;
     if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key.toLowerCase() === 'p') {
       e.preventDefault();
-      if (switcherOpen) closeSwitcher();
-      else if (!openSwitcher({ focusFirst: true })) ctx.go?.('#studio/projects');
+      moreOpen = false;
+      switcherOpen = !switcherOpen;
+      renderHeader();
+      if (switcherOpen) headerEl.querySelector('.tb-menu .tb-menu-item')?.focus();
       return;
     }
-    if (e.key === 'Escape' && switcherOpen) {
-      e.preventDefault();
-      closeSwitcher();
-      headerEl.querySelector('.sh-works-toggle')?.focus();
-      return;
+    if (e.key === 'Escape') {
+      if (switcherOpen) { e.preventDefault(); switcherOpen = false; renderHeader(); headerEl.querySelector('.tb-title-btn')?.focus(); return; }
+      if (moreOpen) { e.preventDefault(); moreOpen = false; renderHeader(); headerEl.querySelector('.tb-more-btn')?.focus(); return; }
+      if (readingNote) { e.preventDefault(); readingNote = null; renderNotesRail(); return; }
     }
     const isMod = e.ctrlKey || e.metaKey;
     if (isMod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z') {
       const tag = document.activeElement?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || document.activeElement?.isContentEditable) return;
-      if (undoStack.length) {
-        e.preventDefault();
-        runUndo();
-      }
+      if (undoStack.length) { e.preventDefault(); runUndo(); }
     }
   };
   document.addEventListener('keydown', onKey);
 
-  const ro = new ResizeObserver(() => {
-    if (!dead) scheduleStrandsRedraw();
-  });
-  ro.observe(trackEl);
-  ro.observe(stripEl);
-
   const ready = loadAll().catch((err) => {
     if (reads.signal.aborted) return;
     root.replaceChildren(
-      h(
-        'p',
-        { class: 'desk-gone' },
-        err?.status === 404 ? 'This work is not in the archive.' : 'The Studio could not be opened.'
-      )
+      h('p', { class: 'desk-gone' }, err?.status === 404 ? 'This work is not in the archive.' : 'The Studio could not be opened.')
     );
   });
 
@@ -2540,17 +1475,13 @@ export function mountHome(host, route, ctx) {
     home: true,
     id: msId,
     ready,
-    again() {
-      if (dead) return;
-      scheduleStrandsRedraw();
-    },
+    again() {},
     follow() {
       if (!draft || reads.signal.aborted) return;
       reloadPlans();
     },
     focus() {
-      const el = stripEl.querySelector(`.sh-chapter[data-n="${selectedN}"]`) || headerEl.querySelector('.sh-write-btn');
-      el?.focus({ preventScroll: true });
+      manuscriptCol.querySelector('.tb-open-sheet')?.focus({ preventScroll: true });
     },
     async save() {
       await planLine;
@@ -2563,31 +1494,34 @@ export function mountHome(host, route, ctx) {
       dead = true;
       unsubscribeKeeper();
       clearTimeout(statusTimer);
-      cancelAnimationFrame(redrawStrandsRaf);
       document.removeEventListener('click', onDocClick);
       document.removeEventListener('keydown', onKey);
-      ro.disconnect();
       root.remove();
       return planLine.then(() => planKeeper.settle(msId));
     },
   };
 }
 
-/** Notes-only project view (#studio/folder/<encoded>): thought slip on waiting cords, living-first notes, Write to start first work. */
+/** Notes-only project view (#studio/folder/<encoded>) in the same Table grammar. */
 export function mountFolderHome(host, route, ctx) {
   const folder = dec(String(route.arg || '').replace(/^folder\//, '')).replace(/^\/+|\/+$/g, '');
-  let dead = false, allArchiveNotes = [], studioProjects = [], expandedNotePath = null, noteQuery = '', findShown = 24, switcherOpen = false, creating = false;
+  let dead = false, allArchiveNotes = [], studioProjects = [], readingNote = null, noteQuery = '', findShown = 24, switcherOpen = false, creating = false;
   const noteBodyCache = new Map(), openFolders = new Set(), folderShown = new Map(), reads = new AbortController();
   const read = (url) => ctx.api('GET', url, null, { signal: reads.signal });
-  const root = h('div', { class: 'page studio studio-home is-solo is-notes-only even', 'data-folder': folder });
-  const headerEl = h('header', { class: 'sh-head' }), quickThoughtHost = h('div', { class: 'sh-quick-host', hidden: true });
-  const undoBar = h('div', { class: 'sh-undo', role: 'status', 'aria-live': 'polite', hidden: true });
-  const panoramaEl = h('section', { class: 'sh-panorama', 'aria-label': 'Thought' }), deskEl = h('section', { class: 'sh-desk sh-desk-folder', 'aria-label': 'Project notes' });
-  root.append(headerEl, quickThoughtHost, undoBar, panoramaEl, deskEl);
+
+  const root = h('div', { class: 'page studio studio-table is-notes-only even', 'data-folder': folder });
+  const headerEl = h('header', { class: 'tb-head' });
+  const quickHost = h('div', { class: 'tb-quick-host', hidden: true });
+  const statusBar = h('div', { class: 'tb-status', role: 'status', 'aria-live': 'polite', hidden: true });
+  const tableEl = h('div', { class: 'tb-table' });
+  const manuscriptCol = h('main', { class: 'tb-manuscript' });
+  const notesRail = h('aside', { class: 'tb-notes-rail' });
+  tableEl.append(manuscriptCol, notesRail);
+  root.append(headerEl, quickHost, statusBar, tableEl);
   host.append(root);
 
   const folderNotes = () => allArchiveNotes.filter((n) => String(n.path || '').toLowerCase().startsWith(folder.toLowerCase() + '/'));
-  const setStatus = (msg) => { undoBar.hidden = !msg; undoBar.replaceChildren(msg ? h('span', { class: 'sh-undo-msg' }, msg) : ''); if (msg) ctx.announce?.(msg); };
+  const setStatus = (msg) => { statusBar.hidden = !msg; statusBar.replaceChildren(msg ? h('span', { class: 'tb-status-msg' }, msg) : ''); if (msg) ctx.announce?.(msg); };
 
   async function beginWriting() {
     if (creating || !folder) return;
@@ -2602,63 +1536,121 @@ export function mountFolderHome(host, route, ctx) {
     } catch (err) { creating = false; setStatus(err?.message || 'Could not start writing.'); }
   }
 
+  async function openNoteBeside(note) {
+    readingNote = { path: note.path, title: note.title || UNTITLED, folder: note.folder || '' };
+    renderAll();
+    if (!noteBodyCache.has(note.path)) {
+      const r = await read('/api/notes/file?' + new URLSearchParams({ path: note.path })).catch(() => null);
+      if (!dead && r?.note) {
+        noteBodyCache.set(note.path, r.note.content || '');
+        if (readingNote?.path === note.path) renderAll();
+      }
+    }
+  }
+
   function renderAll({ keepFindFocus = false } = {}) {
     const pool = folderNotes(), living = pool.filter((n) => !isOldPaper(n.path, [folder]));
-    const firstThought = cleanExcerpt(living[0]?.opening || living[0]?.title || pool[0]?.opening || '', 220);
+    const firstThought = cleanExcerpt(living[0]?.opening || living[0]?.title || pool[0]?.opening || '', 260);
     const otherProj = studioProjects.filter((p) => !(p.notesOnly && p.folder?.toLowerCase() === folder.toLowerCase()));
-    const menu = h('div', { class: 'sh-works-menu', hidden: !switcherOpen, role: 'menu' },
-      ...otherProj.map((p) => h('a', { class: 'sh-works-item', role: 'menuitem', href: projectHref(p) }, p.title || UNTITLED)),
-      h('a', { class: 'sh-works-item sh-works-all', role: 'menuitem', href: '#studio/projects' }, 'All projects'),
-      h('button', { type: 'button', class: 'sh-works-item sh-works-thought', role: 'menuitem', onclick: () => openQuick(true) }, 'Note a thought'),
-      h('a', { class: 'sh-works-item sh-works-new', role: 'menuitem', href: '#studio/new' }, 'New project'));
-    const toggleBtn = h('button', {
-      type: 'button', class: 'sh-works-btn sh-works-toggle', 'aria-expanded': String(switcherOpen), 'aria-haspopup': 'menu',
-      onclick: (e) => { e.stopPropagation(); switcherOpen = !switcherOpen; menu.hidden = !switcherOpen; toggleBtn.setAttribute('aria-expanded', String(switcherOpen)); },
-    }, otherProj.length > 2 ? 'All projects' : 'More');
-    const worksEl = h('div', { class: 'sh-works' }, ...otherProj.slice(0, 1).map((p) => h('a', { class: 'sh-works-btn sh-proj-direct', href: projectHref(p) }, p.title || UNTITLED)), toggleBtn, menu);
+
+    const menuEl = switcherOpen
+      ? h(
+          'div',
+          { class: 'tb-menu', role: 'menu' },
+          ...otherProj.map((p) => h('a', { class: 'tb-menu-item', role: 'menuitem', href: projectHref(p) }, p.title || UNTITLED)),
+          otherProj.length ? h('div', { class: 'tb-menu-sep', role: 'separator' }) : null,
+          h('a', { class: 'tb-menu-item', role: 'menuitem', href: '#studio/projects' }, 'All projects'),
+          h('a', { class: 'tb-menu-item', role: 'menuitem', href: '#studio/new' }, 'New project')
+        )
+      : null;
+
     headerEl.replaceChildren(
-      h('div', { class: 'sh-head-left' }, h('h1', { class: 'sh-work-title sh-folder-heading' }, folder.split('/').pop() || folder), worksEl, h('span', { class: 'sh-stats' }, plural(pool.length, 'note', 'notes'))),
-      h('div', { class: 'sh-head-right' }, h('button', { type: 'button', class: 'sh-write-btn sh-continue-btn', onclick: beginWriting }, 'Write'))
+      h(
+        'div',
+        { class: 'tb-head-left' },
+        h(
+          'div',
+          { class: 'tb-switcher' },
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'tb-title-btn',
+              'aria-expanded': String(switcherOpen),
+              'aria-haspopup': 'menu',
+              onclick: (e) => { e.stopPropagation(); switcherOpen = !switcherOpen; renderAll(); },
+            },
+            h('span', { class: 'tb-title-text' }, folder.split('/').pop() || folder),
+            chevIcon(false)
+          ),
+          menuEl
+        ),
+        h('span', { class: 'tb-stats' }, plural(pool.length, 'note', 'notes'))
+      ),
+      h('nav', { class: 'tb-head-right' }, h('a', { class: 'tb-tool-link', href: '#studio/projects' }, 'All projects'))
     );
-    panoramaEl.replaceChildren(h('div', { class: 'sh-solo-stage' }, drawWaitingCords(),
-      h('div', { class: 'sh-col sh-chapter sh-solo-col is-selected form-thought', tabindex: '0' },
-        h('div', { class: 'sh-sheet form-thought sh-solo-sheet' }, h('span', { class: 'sh-solo-pin', 'aria-hidden': 'true' }), firstThought ? h('div', { class: 'sh-sheet-body is-thought' }, firstThought) : null))));
 
-    const rulesMount = h('div', { class: 'sh-project-rules', 'data-project-rules': folder });
-    const head = h('div', { class: 'sh-notes-head' }, h('h2', { class: 'sh-notes-head-title' }, `The notes of this project · ${num(pool.length)}`), h('a', { class: 'sh-notes-open', href: '#human-memory/f/' + enc(folder) }, 'In Notes'));
-    const findInput = h('input', { type: 'search', class: 'sh-note-find', value: noteQuery, placeholder: 'Find a note', 'aria-label': 'Find a note', oninput: () => { noteQuery = findInput.value; findShown = 24; renderAll({ keepFindFocus: true }); } });
-    const renderRow = (note) => {
-      const isOpen = expandedNotePath === note.path, body = isOpen ? noteBodyCache.get(note.path) : null, ex = cleanExcerpt(note.opening || '', 150);
-      return h('article', { class: 'sh-note-card' + (isOpen ? ' is-open' : '') },
-        h('button', {
-          type: 'button', class: 'sh-note-title', 'aria-expanded': String(isOpen),
-          onclick: async () => {
-            expandedNotePath = isOpen ? null : note.path; renderAll();
-            if (!isOpen && !noteBodyCache.has(note.path)) {
-              const r = await ctx.api('GET', '/api/notes/file?' + new URLSearchParams({ path: note.path })).catch(() => null);
-              if (!dead && r?.note) { noteBodyCache.set(note.path, r.note.content || ''); if (expandedNotePath === note.path) renderAll(); }
-            }
-          },
-        }, note.title || UNTITLED),
-        isOpen
-          ? h('div', { class: 'sh-note-full' }, body != null ? renderNoteMarkdown(body, () => {}) : h('p', { class: 'sh-note-p' }, ex), h('a', { class: 'sh-note-edit-link', href: '#human-memory/n/' + enc(note.path) }, 'Open in Notes'))
-          : ex ? h('p', { class: 'sh-note-excerpt' }, ex) : null);
-    };
+    const blankSheet = h(
+      'button',
+      { type: 'button', class: 'tb-open-sheet form-empty', onclick: beginWriting },
+      h('div', { class: 'tb-open-top' }, h('span', { class: 'tb-open-folio' }, h('span', { class: 'tb-folio-no' }, '1'))),
+      h('div', { class: 'tb-open-blank' }, h('span', { class: 'tb-caret is-blank', 'aria-hidden': 'true' }))
+    );
+    const thoughtCard = h(
+      'aside',
+      { class: 'tb-plan-card' },
+      h('div', { class: 'tb-card-top' }, h('span', { class: 'tb-card-label' }, pinIcon(), h('span', null, 'Notes'))),
+      h('div', { class: 'tb-card-readonly' }, firstThought || '')
+    );
+    manuscriptCol.replaceChildren(h('section', { class: 'tb-focal' }, blankSheet, thoughtCard));
 
+    if (readingNote) {
+      const content = noteBodyCache.get(readingNote.path);
+      notesRail.classList.add('is-reading');
+      notesRail.replaceChildren(
+        h(
+          'div',
+          { class: 'tb-reader-bar' },
+          h('button', { type: 'button', class: 'tb-reader-back', onclick: () => { readingNote = null; renderAll(); } }, '← Notes'),
+          h('a', { class: 'tb-notes-open', href: '#human-memory/n/' + enc(readingNote.path) }, 'Open in Notes')
+        ),
+        h(
+          'div',
+          { class: 'tb-reader-body' },
+          h('h3', { class: 'tb-reader-title' }, readingNote.title),
+          content != null ? h('div', { class: 'tb-reader-md' }, renderNoteMarkdown(content, () => {})) : h('p', { class: 'tb-note-empty' }, 'Opening…')
+        )
+      );
+      return;
+    }
+
+    notesRail.classList.remove('is-reading');
+    const head = h(
+      'div',
+      { class: 'tb-notes-head' },
+      h('h2', { class: 'tb-notes-title' }, 'Notes', h('span', { class: 'tb-notes-count' }, num(pool.length))),
+      h('a', { class: 'tb-notes-open', href: '#human-memory/f/' + enc(folder) }, 'In Notes')
+    );
+    const findInput = h('input', {
+      type: 'search',
+      class: 'tb-note-find',
+      value: noteQuery,
+      placeholder: 'Find a note',
+      'aria-label': 'Find a note',
+      oninput: () => { noteQuery = findInput.value; findShown = 24; renderAll({ keepFindFocus: true }); },
+    });
     const q = noteQuery.trim().toLowerCase();
-    let bodyNode = null;
+    let bodyEl;
     if (q) {
-      const found = pool.filter((n) => String(n.title || '').toLowerCase().includes(q) || String(n.opening || '').toLowerCase().includes(q)).sort((a, b) => folderTier(a.path, [folder]) - folderTier(b.path, [folder]));
-      bodyNode = found.length
+      const found = pool.filter((n) => String(n.title || '').toLowerCase().includes(q) || String(n.opening || '').toLowerCase().includes(q));
+      bodyEl = found.length
         ? h(
             'div',
-            { class: 'sh-notes-list' },
-            ...found.slice(0, findShown).map(renderRow),
-            found.length > findShown
-              ? h('button', { type: 'button', class: 'sh-more-notes', onclick: () => { findShown += 48; renderAll(); } }, `${num(found.length - findShown)} more`)
-              : null
+            { class: 'tb-find-results' },
+            ...found.slice(0, findShown).map((n) => h('button', { type: 'button', class: 'tb-note-row', onclick: () => openNoteBeside(n) }, h('span', { class: 'tb-note-row-name' }, n.title || UNTITLED))),
+            found.length > findShown ? h('button', { type: 'button', class: 'tb-more-btn-inline', onclick: () => { findShown += 48; renderAll(); } }, `${num(found.length - findShown)} more`) : null
           )
-        : h('p', { class: 'sh-notes-none' }, 'Nothing matches.');
+        : h('p', { class: 'tb-note-empty' }, 'Nothing matches.');
     } else {
       const groups = new Map(), oldNotes = [];
       for (const note of pool) {
@@ -2669,45 +1661,42 @@ export function mountFolderHome(host, route, ctx) {
       }
       const list = [...groups.values()].sort((a, b) => a.tier - b.tier || b.notes.length - a.notes.length || a.label.localeCompare(b.label));
       if (oldNotes.length) list.push({ key: '__old_paper__', label: 'Old paper', tier: 2, oldPaper: true, notes: oldNotes });
-      bodyNode = h('ul', { class: 'sh-folder-lines' }, ...list.map((fg) => {
-        const isOpen = openFolders.has(fg.key), lim = folderShown.get(fg.key) || 30;
-        return h('li', { class: 'sh-folder-line-item' + (isOpen ? ' is-open' : '') + (fg.oldPaper ? ' is-old' : '') },
-          h('button', { type: 'button', class: 'sh-folder-line', 'aria-expanded': String(isOpen), onclick: () => { if (isOpen) openFolders.delete(fg.key); else openFolders.add(fg.key); renderAll(); } },
-            h('span', { class: 'sh-folder-left' }, foldIcon(!isOpen), h('span', { class: 'sh-folder-name' }, fg.label)), h('span', { class: 'sh-folder-count' }, num(fg.notes.length))),
-          isOpen ? h('div', { class: 'sh-folder-contents' }, ...fg.notes.slice(0, lim).map(renderRow), fg.notes.length > lim ? h('button', { type: 'button', class: 'sh-more-notes', onclick: () => { folderShown.set(fg.key, lim + 60); renderAll(); } }, `${num(fg.notes.length - lim)} more`) : null) : null);
-      }));
+      bodyEl = h(
+        'ul',
+        { class: 'tb-folder-list' },
+        ...list.map((fg) => {
+          const isOpen = openFolders.has(fg.key), lim = folderShown.get(fg.key) || 30;
+          return h(
+            'li',
+            { class: 'tb-folder-item' + (isOpen ? ' is-open' : '') + (fg.oldPaper ? ' is-old' : '') },
+            h(
+              'button',
+              { type: 'button', class: 'tb-folder-row', 'aria-expanded': String(isOpen), onclick: () => { if (isOpen) openFolders.delete(fg.key); else openFolders.add(fg.key); renderAll(); } },
+              h('span', { class: 'tb-folder-left' }, chevIcon(!isOpen), h('span', { class: 'tb-folder-name' }, fg.label)),
+              h('span', { class: 'tb-folder-count' }, num(fg.notes.length))
+            ),
+            isOpen
+              ? h(
+                  'div',
+                  { class: 'tb-folder-notes' },
+                  ...fg.notes.slice(0, lim).map((n) => h('button', { type: 'button', class: 'tb-note-row', onclick: () => openNoteBeside(n) }, h('span', { class: 'tb-note-row-name' }, n.title || UNTITLED))),
+                  fg.notes.length > lim ? h('button', { type: 'button', class: 'tb-more-btn-inline', onclick: () => { folderShown.set(fg.key, lim + 60); renderAll(); } }, `${num(fg.notes.length - lim)} more`) : null
+                )
+              : null
+          );
+        })
+      );
     }
-    deskEl.replaceChildren(h('div', { class: 'sh-pane sh-pane-notes sh-folder-pane' }, h('div', { class: 'sh-notes-sticky' }, rulesMount, head, findInput), bodyNode));
-    window.renderProjectRules?.(rulesMount, null, { folder });
-    if (keepFindFocus) deskEl.querySelector('.sh-note-find')?.focus();
+    notesRail.replaceChildren(h('div', { class: 'tb-notes-top' }, head, findInput), h('div', { class: 'tb-notes-scroll' }, bodyEl));
+    if (keepFindFocus) notesRail.querySelector('.tb-note-find')?.focus();
   }
 
-  let activeQuickBar = null;
-  function openQuick(open) {
-    switcherOpen = false;
-    const menu = headerEl.querySelector('.sh-works-menu');
-    if (menu) menu.hidden = true;
-    headerEl.querySelector('.sh-works-toggle')?.setAttribute('aria-expanded', 'false');
-    if (!open) { activeQuickBar = null; quickThoughtHost.hidden = true; quickThoughtHost.replaceChildren(); return; }
-    const bar = makeQuickThoughtBar({
-      api: ctx.api, projects: studioProjects, defaultKey: studioProjects.find((p) => !p.notesOnly)?.key || studioProjects[0]?.key || '',
-      onClose: () => { if (activeQuickBar === bar) openQuick(false); },
-      onKept: (res, target) => {
-        if (res?.error) { if (activeQuickBar === bar) setStatus(res.error); return; }
-        if (activeQuickBar === bar) openQuick(false);
-        setStatus(`Kept for ${target.title || UNTITLED}.`);
-        load().catch(() => {});
-      },
-    });
-    activeQuickBar = bar;
-    quickThoughtHost.replaceChildren(bar.form); quickThoughtHost.hidden = false; bar.input.focus();
-  }
-
-  const onDocClick = (e) => { if (switcherOpen && !e.target?.closest?.('.sh-works')) { switcherOpen = false; renderAll(); } };
+  const onDocClick = (e) => { if (switcherOpen && !e.target?.closest?.('.tb-switcher')) { switcherOpen = false; renderAll(); } };
   const onKey = (e) => {
     if (dead || ctx.over?.(e)) return;
-    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key.toLowerCase() === 'p') { e.preventDefault(); switcherOpen = !switcherOpen; renderAll(); if (switcherOpen) headerEl.querySelector('.sh-works-item')?.focus(); }
-    else if (e.key === 'Escape' && switcherOpen) { e.preventDefault(); switcherOpen = false; renderAll(); headerEl.querySelector('.sh-works-toggle')?.focus(); }
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key.toLowerCase() === 'p') { e.preventDefault(); switcherOpen = !switcherOpen; renderAll(); }
+    else if (e.key === 'Escape' && switcherOpen) { e.preventDefault(); switcherOpen = false; renderAll(); }
+    else if (e.key === 'Escape' && readingNote) { e.preventDefault(); readingNote = null; renderAll(); }
   };
   document.addEventListener('click', onDocClick); document.addEventListener('keydown', onKey);
 
@@ -2718,13 +1707,12 @@ export function mountFolderHome(host, route, ctx) {
     studioProjects = projRes?.projects || [];
     renderAll();
   }
-
   const ready = load().catch(() => { if (!dead) root.replaceChildren(h('p', { class: 'desk-gone' }, 'This project folder could not be opened.')); });
   return {
     home: true, folder: true, id: null, ready,
-    again() { if (!dead) renderAll(); },
+    again() {},
     follow() { if (!dead) load().catch(() => {}); },
-    focus() { headerEl.querySelector('.sh-write-btn')?.focus({ preventScroll: true }); },
+    focus() { manuscriptCol.querySelector('.tb-open-sheet')?.focus({ preventScroll: true }); },
     destroy() { dead = true; reads.abort(); document.removeEventListener('click', onDocClick); document.removeEventListener('keydown', onKey); root.remove(); },
   };
 }
