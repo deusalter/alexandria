@@ -302,6 +302,40 @@ check('verse with single line breaks wraps each line cleanly and unwraps/splits 
   edIntra.toggle('em');
   verifyRendered(edIntra.text(), { foo: [], water: ['u'], flows: [], END: [] }, 'intraword u after em off');
 
+  // Partial-word mixed-format overlaps widen cleanly to whole words so Obsidian, Pandoc, and setting.js agree.
+  const cases = [
+    ['START *silver\nwater* flows END', 'ter', 'fl', 'strong', 'START *silver*\n***water*** **flows** END', 'START *silver*\n*water* flows END', { START: [], silver: ['em'], water: ['em', 'strong'], flows: ['strong'], END: [] }],
+    ['START *silver\nwater* flows END', 'ter', 'fl', 'mark', 'START *silver*\n==*water* flows== END', 'START *silver*\n*water* flows END', { START: [], silver: ['em'], water: ['em', 'mark'], flows: ['mark'], END: [] }],
+    ['START *silver\nwater* flows END', 'ter', 'fl', 'underline', 'START *silver*\n<u>*water* flows</u> END', 'START *silver*\n*water* flows END', { START: [], silver: ['em'], water: ['em', 'u'], flows: ['u'], END: [] }],
+    ['START **silver\nwater** flows END', 'ter', 'fl', 'em', 'START **silver**\n***water*** *flows* END', 'START **silver**\n**water** flows END', { START: [], silver: ['strong'], water: ['em', 'strong'], flows: ['em'], END: [] }],
+    ['START <u>silver\nwater</u> flows END', 'ter', 'fl', 'em', 'START <u>silver</u>\n*<u>water</u> flows* END', 'START <u>silver</u>\n<u>water</u> flows END', { START: [], silver: ['u'], water: ['em', 'u'], flows: ['em'], END: [] }],
+    ['START ==silver\nwater== flows END', 'ter', 'fl', 'em', 'START ==silver==\n*==water== flows* END', 'START ==silver==\n==water== flows END', { START: [], silver: ['mark'], water: ['em', 'mark'], flows: ['em'], END: [] }],
+    ['START *silver\nwater* flows END', 'er', 'wa', 'strong', 'START ***silver***\n***water*** flows END', 'START *silver*\n*water* flows END', { START: [], silver: ['em', 'strong'], water: ['em', 'strong'], flows: [], END: [] }],
+    ['*water* flows', 'ter', 'fl', 'strong', '***water*** **flows**', '*water* flows', { water: ['em', 'strong'], flows: ['strong'] }],
+    ['*water* flows', 'ter', 'fl', 'mark', '==*water* flows==', '*water* flows', { water: ['em', 'mark'], flows: ['mark'] }],
+    ['*water* flows', 'ter', 'fl', 'underline', '<u>*water* flows</u>', '*water* flows', { water: ['em', 'u'], flows: ['u'] }],
+    ['**water** flows', 'ter', 'fl', 'em', '***water*** *flows*', '**water** flows', { water: ['em', 'strong'], flows: ['em'] }],
+    ['*water*', 'wa', 'wa', 'strong', '***water***', '*water*', { water: ['em', 'strong'] }],
+    ['*water*', 'ter', 'ter', 'strong', '***water***', '*water*', { water: ['em', 'strong'] }],
+    ['*water*', 'ate', 'ate', 'strong', '***water***', '*water*', { water: ['em', 'strong'] }],
+    ['***water***', 'ter', 'ter', 'strong', '*water*', '***water***', { water: ['em'] }],
+    ['foo*bar*baz', 'bar', 'bar', 'mark', '==foo*bar*baz==', 'foo*bar*baz', { foo: ['mark'], bar: ['em', 'mark'], baz: ['mark'] }],
+    ['*water*flows', 'ter', 'fl', 'strong', '***water*flows**', '*water*flows', { water: ['em', 'strong'], flows: ['strong'] }],
+  ];
+  for (const [src, a, b, kind, want1, want2, rendered] of cases) {
+    const ed = make(src);
+    ed.pick(a, b);
+    ed.toggle(kind);
+    equal(ed.text(), want1, `${kind} on ${a}..${b} in ${JSON.stringify(src)}`);
+    if (/\*{4,}|={3,}/.test(ed.text())) throw new Error('colliding delimiter run in ' + JSON.stringify(ed.text()));
+    verifyRendered(ed.text(), rendered, `${kind} on ${a}..${b}`);
+    ed.toggle(kind);
+    equal(ed.text(), want2, `second ${kind} on ${a}..${b} restores cleanly`);
+    ed.undo();
+    ed.undo();
+    equal(ed.text(), src, `two undos restore ${JSON.stringify(src)}`);
+  }
+
   // Caret inside a word of a cross-line italic span preserves the companion line.
   const ed8 = make(partial);
   ed8.caret('water', 2);
