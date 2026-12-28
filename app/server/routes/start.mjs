@@ -1,4 +1,23 @@
 import { getStateWithMeta } from '../writes.mjs';
+import { readFile } from 'node:fs/promises';
+import { atomicWriteFile, safeResolve } from '../fs-atomic.mjs';
+
+const cacheFile = dir => safeResolve(dir, '.alexandria', 'book-pages.json');
+const count = n => Number.isSafeInteger(n) && n > 0 && n <= 10000000;
+function valid(row) {
+  return typeof row?.id === 'string' && row.id.length <= 256 &&
+    typeof row.key === 'string' && row.key.length <= 512 &&
+    typeof row.layout === 'string' && row.layout.length <= 512 &&
+    Array.isArray(row.pages) && row.pages.length > 0 && row.pages.length <= 50000 && row.pages.every(count) &&
+    Array.isArray(row.exact) && row.exact.length === row.pages.length && row.exact.every(n => n === null || count(n));
+}
+async function pageCounts(dir) {
+  try {
+    const rows = JSON.parse(await readFile(cacheFile(dir), 'utf8'));
+    return Array.isArray(rows) ? rows.filter(valid).slice(0, 256) : [];
+  } catch { return []; }
+}
+let pending = Promise.resolve();
 
 // What the page needs before its first paint: the state as you left it, and your theme put on, so that
 // a night theme does not open with a flash of day. With no light chosen for it, a theme's own first one shows.
@@ -35,11 +54,35 @@ const script = (state, meta) => `{
 
 export const routes = [
   {
+    method: 'PUT',
+    path: '/api/book-pages',
+    async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
+      const row = await readJsonBody(req);
+      if (!valid(row)) return sendJson(res, 400, { error: 'Invalid page counts.' });
+      const { id, key, layout, pages, exact } = row;
+      const save = pending.then(async () => {
+        const rows = await pageCounts(archiveDir);
+        const next = [{ id, key, layout, pages, exact }];
+        let same = 1, entries = pages.length;
+        for (const old of rows) {
+          if (old.id === id && (old.key === key || ++same > 4)) continue;
+          if (next.length >= 256 || entries + old.pages.length > 100000) break;
+          next.push(old);
+          entries += old.pages.length;
+        }
+        await atomicWriteFile(cacheFile(archiveDir), JSON.stringify(next));
+      });
+      pending = save.catch(() => {});
+      await save;
+      sendJson(res, 200, { ok: true });
+    },
+  },
+  {
     method: 'GET',
     path: '/api/start.js',
     async handler(_req, res, { archiveDir }) {
-      const { state, meta } = await getStateWithMeta(archiveDir);
-      const body = Buffer.from(script(state, meta), 'utf8');
+      const [{ state, meta }, counts] = await Promise.all([getStateWithMeta(archiveDir), pageCounts(archiveDir)]);
+      const body = Buffer.from(script(state, meta) + 'window.ALEXANDRIA_PAGE_COUNTS = ' + JSON.stringify(counts) + ';\n', 'utf8');
       res.writeHead(200, {
         'Content-Type': 'application/javascript; charset=utf-8',
         'Content-Length': String(body.length),
