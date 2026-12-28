@@ -4,6 +4,7 @@ import { h } from './set.js';
 import { asWritten } from './hyphenate.js';
 import { makeKeep } from './keep.js';
 import { bring } from './margin.js';
+import { calm, registerOverlay } from '../js/overlay.js';
 import { rangeOf, blockAt, offsetAt, selected, sentenceAt, nearWord, wholeWords } from './offsets.js';
 
 const EDIT = '[contenteditable], input, textarea, select', AGAIN = [3000, 8000, 20000, 60000];
@@ -360,8 +361,24 @@ export function makeNotes(o) {
   const look = (sel, from) => (lookable(sel) ? [word('Look up', 'W', () => { hide(); o.lookUp(from()); })] : []);
 
   // ---- the four words over a selection, and over a mark ----
-  const bar = h('div', { class: 'selbar', role: 'toolbar', 'aria-label': 'The selected words', hidden: true }); host.append(bar);
+  const bar = calm(h('div', { class: 'selbar', role: 'toolbar', 'aria-label': 'The selected words', hidden: true }), { from: 'fade', pace: 'quick', fadeOnly: true }); host.append(bar);
   let held = null;                                    // the mark the bar is about, when it is not about a selection
+  const barReg = registerOverlay({
+    el: bar,
+    group: 'selbar',
+    coexist: true,
+    dismissOutside: true,
+    ignoreOutside: (t) => Boolean(t?.closest?.('.column')),
+    restoreFocus: false,
+    handleFocus: false,
+    isOpen: () => !bar.hidden,
+    onClose: ({ reason }) => {
+      bar.hidden = true;
+      held = null;
+      if (reason === 'escape') getSelection()?.removeAllRanges();
+      if (getSelection()?.isCollapsed) light(null);
+    },
+  });
   const word = (name, key, fn) => h('button', { type: 'button', title: key ? `${name} (${key})` : null, onpointerdown: (e) => e.preventDefault(), onclick: fn }, name);
   const third = (sel) => ctx.quote ? word('Quote', 'Q', () => quote(sel?.())) : word('Ask', 'A', () => ask(sel?.()));   // beside a manuscript, words are quoted into it
   const extra = (selFn, page, rect) => (ctx.selectionActions?.({ page, sel: selFn, rect, host, say: o.say, hide }) || [])
@@ -370,6 +387,7 @@ export function makeNotes(o) {
     bar.onkeydown = null;
     bar.replaceChildren(...words);
     bar.hidden = false;
+    barReg.open();
     function place() {
       const r = host.getBoundingClientRect(), w = bar.offsetWidth, tall = bar.offsetHeight;
       const top = Math.max(r.top, document.getElementById('head')?.getBoundingClientRect().bottom || 0);
@@ -433,7 +451,7 @@ export function makeNotes(o) {
     initial = el;
     initial?.classList.add('chosen-initial');
   }
-  function hide() { bar.hidden = true; held = null; if (getSelection()?.isCollapsed) light(null); }
+  function hide() { if (!barReg.close({ reason: 'program', restoreFocus: false })) { bar.hidden = true; held = null; if (getSelection()?.isCollapsed) light(null); } }
   function current() { const p = P(); if (!p) return null; return selected(o.scroller); }
   function over() {
     if (dead || dragging) return;
@@ -497,7 +515,7 @@ export function makeNotes(o) {
 
   return { items, follow, mark, unmark: remove, marked: (sel) => sel.parts.length === 1 ? same(pageOf(sel.parts[0].el), sel.parts[0]) : null, note, ask, quote, copy, hide, current, undo, open: (page, id) => { const m = page.chapter.marks?.find((x) => x.id === id); if (m?.note) begin(page, m); },
     get held() { return held; }, get showing() { return !bar.hidden; }, get trouble() { return trouble(); }, left, retry, recover,
-    destroy() { for (const keep of [...unsent.values()]) keep(true); dead = true; clearTimeout(again); off.forEach((f) => f()); ctx.unsaved?.(); if (glow) CSS.highlights.delete('page-line'); bar.remove(); } };
+    destroy() { barReg.destroy(); for (const keep of [...unsent.values()]) keep(true); dead = true; clearTimeout(again); off.forEach((f) => f()); ctx.unsaved?.(); if (glow) CSS.highlights.delete('page-line'); bar.remove(); } };
 
   // What was left behind by a closed window goes into the archive, and stands on its page.
   async function recover() {
