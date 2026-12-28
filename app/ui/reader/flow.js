@@ -780,6 +780,24 @@ export function makeFlow(scroller, o) {
     if (e?.fontfaces?.length && e.fontfaces.every((f) => /^g_d\d+_/.test(f.family))) return;
     const family = name => name.trim().replace(/^['"]|['"]$/g, '').toLowerCase();
     const loaded = new Set(e?.fontfaces?.map(f => family(f.family)));
+    // In scrolling mode one event used to compose the neighbouring
+    // chapters too. Inspect the actual stacks, including headings, initials,
+    // inline styles and margins. An unnamed event still gets a full pass.
+    if (!type.turned && active?.page.isConnected && loaded.size) {
+      const uses = stack => stack.split(',').some(name => loaded.has(family(name)));
+      const inBook = () => {
+        for (const el of scroller.querySelectorAll('.book, .book *')) {
+          if (uses(getComputedStyle(el).fontFamily)) return true;
+          if (el.classList.contains('drop') && uses(getComputedStyle(el, '::first-letter').fontFamily)) return true;
+        }
+        return false;
+      };
+      if (!inBook()) {
+        came++;
+        for (const P of pages.values()) if (!P.page?.isConnected) P.setting = null;
+        return;
+      }
+    }
     for (const P of pages.values()) {
       if (!P.page) continue;
       if (P !== active || !type.turned || !loaded.size) { P.setting = null; continue; }
