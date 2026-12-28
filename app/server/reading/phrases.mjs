@@ -47,12 +47,32 @@ const FRONT_OR_LICENCE_TITLE_PART = /\b(?:licen[cs]e|copyright|uncopyright|colop
 const STRONG_LICENCE_BODY_RE = /project gutenberg(?:-tm)?\s+(?:ebook|license|literary)|permission is hereby granted,\s*free of charge|without warranty of any kind|redistribution and use in source and binary forms|gnu general public license|apache license\b|creative commons\s+(?:attribution|public|zero|cc\b|licen[cs]e)|no part of this (?:book|publication|work) may be reproduced|all rights reserved|distributed proofread/i;
 const SHORT_LEGAL_BODY_RE = /\bcopyright\s+(?:©\s*|\(c\)\s*)?\d{4}\b|\bisbn[-:\s]*[\dxX-]{10,}|published\s+by\b|first\s+published\b|this series of books will include\b/i;
 
-export function isFrontOrLicenceChapter(chapter) {
+const AUTHOR_BIO_TITLE_RE = /^(?:(?:a|the)\s+)?(?:(?:brief|short)\s+)?(?:life|biography|memoir|biographical\s+(?:sketch|note|notice|introduction))\s+of\s+(.+)$/i;
+
+function isAuthorBiographyTitle(title, author) {
+  if (!title || !author) return false;
+  const m = AUTHOR_BIO_TITLE_RE.exec(title);
+  if (!m) return false;
+  const subject = m[1].toLowerCase();
+  const parts = String(author).toLowerCase().match(/[\p{L}]{4,}/gu) || [];
+  return parts.some(part => subject.includes(part));
+}
+
+export function isFrontOrLicenceChapter(chapter, meta = null) {
   if (!chapter || typeof chapter !== 'object') return true;
   if (chapter.matter === 'front' || chapter.matter === 'back') return true;
   if (/-pre-\d+$|-end-\d+$/.test(chapter.id || '')) return true;
   const title = String(chapter.title || '').replace(/\s+/g, ' ').trim();
   if (FRONT_OR_LICENCE_TITLE.test(title) || FRONT_OR_LICENCE_TITLE_PART.test(title)) return true;
+  if (meta?.author && isAuthorBiographyTitle(title, meta.author)) return true;
+  const ancestors = [
+    ...(Array.isArray(chapter.tocAncestors) ? chapter.tocAncestors : []),
+    ...(chapter.tocParentGroup ? [chapter.tocParentGroup] : []),
+  ];
+  for (const anc of ancestors) {
+    const label = String(anc || '').replace(/\s+/g, ' ').trim();
+    if (label && (FRONT_OR_LICENCE_TITLE.test(label) || FRONT_OR_LICENCE_TITLE_PART.test(label))) return true;
+  }
   if (Array.isArray(chapter.blocks) && chapter.blocks.length) {
     const texts = [];
     let approxWords = 0;
@@ -214,8 +234,8 @@ function indexChapter(chapter) {
  * [from, to) of a loaded chapter. Returns null for front matter, licences,
  * out-of-range positions, or excluded blocks.
  */
-export function extractPhrases(chapter, range, { maxWords = 6, maxChars = 44, mayBlock = () => true } = {}) {
-  if (!chapter || isFrontOrLicenceChapter(chapter)) return null;
+export function extractPhrases(chapter, range, { maxWords = 6, maxChars = 44, mayBlock = () => true, meta = null } = {}) {
+  if (!chapter || isFrontOrLicenceChapter(chapter, meta)) return null;
   const from = range?.from, to = range?.to;
   if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from < 0 || to <= from) return null;
 
@@ -313,17 +333,45 @@ export async function sittingPhrases(root, rows, opts = {}) {
     return chapter;
   }
 
+  const frontEndCache = new Map();
+  async function leadingFrontEnd(workId, meta) {
+    if (frontEndCache.has(workId)) return frontEndCache.get(workId);
+    const ids = (Array.isArray(meta?.textIds) ? meta.textIds : Array.isArray(meta?.texts) ? meta.texts : [])
+      .map(x => (typeof x === 'string' ? x : x?.id))
+      .filter(Boolean)
+      .slice(0, 6);
+    let lastFront = -1;
+    let sawFront = false;
+    for (let i = 0; i < ids.length; i++) {
+      if (/-end-\d+$/.test(ids[i])) break;
+      const ch = await loadChapter(ids[i]);
+      if (ch && isFrontOrLicenceChapter(ch, meta)) {
+        sawFront = true;
+        lastFront = i;
+      } else if (!sawFront) {
+        break;
+      }
+    }
+    const covered = new Set(lastFront >= 0 ? ids.slice(0, lastFront + 1) : []);
+    frontEndCache.set(workId, covered);
+    return covered;
+  }
+
   for (const row of rows) {
     if (!row || typeof row.id !== 'string' || !row.id) continue;
     const meta = await loadMeta(row.book);
     if (!meta || (meta.scanned && !meta.machineReading)) continue;
     if (!may(row.chapter, row.book)) continue;
 
+    const leadingFront = await leadingFrontEnd(row.book, meta);
+    if (leadingFront.has(row.chapter)) continue;
+
     const chapter = await loadChapter(row.chapter);
     if (!chapter || chapter.workId !== row.book) continue;
 
     const phrase = extractPhrases(chapter, row, {
       ...opts,
+      meta,
       mayBlock: blockId => may(blockId, row.chapter, row.book),
     });
     if (phrase) out[row.id] = phrase;

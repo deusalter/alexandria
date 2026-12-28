@@ -140,6 +140,10 @@ try {
     { id: 'open-ok', book: 'w-moby-dick', chapter: 't-moby-dick-1', from: 0, to: 400 },
     { id: 'frankenstein-l1', book: 'w-frankenstein', chapter: 't-frankenstein-1', from: 0, to: 100 },
     { id: 'emerson-pub-note', book: 'w-essays-by-ralph-waldo-emerson', chapter: 't-essays-by-ralph-waldo-emerson-1', from: 0, to: 100 },
+    { id: 'emerson-life', book: 'w-essays-by-ralph-waldo-emerson', chapter: 't-essays-by-ralph-waldo-emerson-2', from: 0, to: 100 },
+    { id: 'emerson-opinions', book: 'w-essays-by-ralph-waldo-emerson', chapter: 't-essays-by-ralph-waldo-emerson-3', from: 0, to: 100 },
+    { id: 'emerson-chrono', book: 'w-essays-by-ralph-waldo-emerson', chapter: 't-essays-by-ralph-waldo-emerson-4', from: 0, to: 100 },
+    { id: 'emerson-essay-1', book: 'w-essays-by-ralph-waldo-emerson', chapter: 't-essays-by-ralph-waldo-emerson-5', from: 0, to: 100 },
     { id: 'front-pre', book: 'w-moby-dick', chapter: 't-moby-dick-pre-1', from: 0, to: 100 },
     { id: 'private-book', book: 'w-walden-and-on-the-duty-of-civil-disobedience', chapter: 't-walden-and-on-the-duty-of-civil-disobedience-1', from: 0, to: 300 },
     { id: 'private-chap', book: 'w-moby-dick', chapter: 't-moby-dick-2', from: 0, to: 300 },
@@ -157,6 +161,10 @@ try {
   assert.equal(found['frankenstein-l1'].open, 'To Mrs. Saville, England.');
 
   assert.equal('emerson-pub-note' in found, false, 'seeded Emerson publishers note front matter omitted');
+  assert.equal('emerson-life' in found, false, 'seeded Emerson introductory biography omitted');
+  assert.equal('emerson-opinions' in found, false, 'seeded Emerson critical opinions front matter omitted');
+  assert.equal('emerson-chrono' in found, false, 'seeded Emerson chronological list front matter omitted');
+  assert.ok(found['emerson-essay-1'], 'seeded Emerson first essay (chapter 5) remains eligible');
   assert.equal('front-pre' in found, false, 'front matter omitted');
   assert.equal('private-book' in found, false, 'private book returns nothing at all');
   assert.equal('private-chap' in found, false, 'private chapter returns nothing at all');
