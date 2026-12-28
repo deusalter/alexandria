@@ -251,6 +251,7 @@ function keepRailOpen({ focus = false } = {}) {
 
 export function peekRail(on, opts) {
   if (!isLeft()) return;
+  if (!on && peekHold) return;
   setPeek(on, opts);
 }
 
@@ -1016,6 +1017,7 @@ export function initRail() {
       lastTurnAt = Date.now();
       restAfterTurn = lastMouseX >= 0 ? { x: lastMouseX, y: lastMouseY } : null;
       cancelEdgeWait();
+      if (peeking) setPeek(false);
     }
   }, { passive: true });
   document.addEventListener('keydown', (e) => {
