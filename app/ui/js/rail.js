@@ -65,11 +65,11 @@ const urlNav = () => {
   return modeOverride;
 };
 
-/** Current navigation placement: 'top' (default) or 'left'. */
+/** Current navigation placement: 'left' (default) or 'top'. */
 export const navMode = () => {
   const ov = urlNav();
   if (ov) return ov;
-  return store.get(KEY_MODE, 'top') === 'left' ? 'left' : 'top';
+  return store.get(KEY_MODE, 'left') === 'top' ? 'top' : 'left';
 };
 
 export const isLeft = () => navMode() === 'left';
