@@ -23,6 +23,7 @@ import {
 } from '../import-guard.mjs';
 import { keepNumbers } from './keep-numbers.mjs';
 import { placeMarks } from './place-marks.mjs';
+import { mendScanFaultsInBook } from './mend-scan.mjs';
 
 // 24 distinct bookcloth hues for title-hashed spines when no cover image is available.
 export const BOOKCLOTH_PALETTE = [
@@ -1388,6 +1389,7 @@ export async function writeImportedWork(archiveDir, {
   signal = null,
   builtOnly = false, // read the source and hand back its chapters, cover and pictures; nothing is written
 }) {
+  mendScanFaultsInBook(workMeta, builtTexts);
   if (builtOnly) return { workMeta, builtTexts, cover, assets };
   const checkAbort = () => {
     if (signal && signal.aborted) throw makeWriteAbortError();
