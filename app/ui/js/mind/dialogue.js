@@ -347,12 +347,22 @@ export function dialogue(act) {
     /** Update the set of left-out refs for a book and redraw. */
     setLeftOut(workId, refs) {
       if (!workId) return;
-      const focusedRef = document.activeElement?.closest?.('.dl-knows-out')?.dataset.ref || null;
-      const focusedTurn = document.activeElement?.closest?.('.dl-a')?.dataset.turn || null;
+      const active = document.activeElement;
+      const focusedTurn = active?.closest?.('.dl-a')?.dataset.turn || null;
+      const focusedRef = active?.closest?.('.dl-knows-out')?.dataset.ref || null;
+      const focusedToggle = Boolean(active?.closest?.('.dl-knows-toggle'));
+      const focusedLinkHref = active?.closest?.('.dl-knows-link')?.getAttribute('href') || null;
       leftOut.set(workId, new Set(Array.isArray(refs) ? refs : []));
       draw();
-      if (focusedRef && focusedTurn) {
-        el.querySelector(`.dl-a[data-turn="${CSS.escape(focusedTurn)}"] .dl-knows-out[data-ref="${CSS.escape(focusedRef)}"]`)?.focus({ preventScroll: true });
+      if (focusedTurn) {
+        const turnSel = `.dl-a[data-turn="${CSS.escape(focusedTurn)}"]`;
+        if (focusedRef) {
+          el.querySelector(`${turnSel} .dl-knows-out[data-ref="${CSS.escape(focusedRef)}"]`)?.focus({ preventScroll: true });
+        } else if (focusedToggle) {
+          el.querySelector(`${turnSel} .dl-knows-toggle`)?.focus({ preventScroll: true });
+        } else if (focusedLinkHref) {
+          el.querySelector(`${turnSel} .dl-knows-link[href="${CSS.escape(focusedLinkHref)}"]`)?.focus({ preventScroll: true });
+        }
       }
     },
     get agent() {

@@ -5,7 +5,8 @@ import { createServer } from 'node:http';
 import path from 'node:path';
 import { getConversation, handleSummon, withMemory } from '../server/agents.mjs';
 import { hearAnswer, stopAnswer } from '../server/agents/going-on.mjs';
-import { saveBookStory } from '../server/agents/knows.mjs';
+import { gatherContext, saveBookStory, setBookLeftOut } from '../server/agents/knows.mjs';
+import { buildArchivePromptContext } from '../server/vocab/archive-index.mjs';
 import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, waitForCondition } from './ui-harness.mjs';
 
 const runner = createRunner();
@@ -159,6 +160,10 @@ try {
     await page.waitForSelector('.dlg .dl-knows-list');
     const expanded = await page.getAttribute('.dlg .dl-knows-toggle', 'aria-expanded');
     must(expanded === 'true', 'knows toggle aria-expanded is true');
+    // After the initial GET /api/works/:id/knows redraw completes, focus must remain on the toggle (not drop to document.body).
+    await page.waitForTimeout(150);
+    const toggleStillFocused = await page.evaluate(() => Boolean(document.activeElement?.classList?.contains('dl-knows-toggle')));
+    must(toggleStillFocused, 'Focus stayed on knows toggle after initial GET completed');
 
     const links = await page.locator('.dlg .dl-knows-link').count();
     must(links >= 3, `Expected at least 3 clickable links (chapter, earlier question, note), got ${links}`);
@@ -202,6 +207,33 @@ try {
     await page.keyboard.press('Enter');
     await waitForCondition(() => seenPrompts.length > beforeThird, { timeoutMs: 5000 });
     must(seenPrompts[beforeThird].includes('UI_KNOWS_NOTE_MARKER_77'), 'Restored note returned in third prompt');
+
+    // Sibling chapter excerpt in rearrangement context must honor per-book leave-out and horizon.
+    const textsRes = await page.evaluate(async (wid) => {
+      const r = await fetch(`/api/works/${encodeURIComponent(wid)}/texts`, {
+        headers: { 'X-Alexandria-Token': localStorage.getItem('alexandria.token') || '' },
+      });
+      return r.json();
+    }, workId);
+    const ch1 = textsRes.texts?.[0];
+    const ch2 = textsRes.texts?.[1];
+    if (ch1 && ch2 && ch1.blocks?.[0]?.id && ch2.blocks?.[0]?.id) {
+      const ch1FirstBlockId = ch1.blocks[0].id;
+      const ch1FirstWords = String(ch1.blocks[0].text || '').trim().slice(0, 28);
+      await setBookLeftOut(srv.archiveDir, workId, { ref: ch1FirstBlockId, kind: 'block', leaveOut: true });
+      const knowsCtx = await gatherContext(srv.archiveDir, {
+        mode: 'ask',
+        anchor: { workId, textId: ch2.id, block: ch2.blocks[0].id },
+        horizonHint: { pageEnd: { textId: ch2.id, block: ch2.blocks[0].id } },
+      });
+      const archCtx = await buildArchivePromptContext(srv.archiveDir, {
+        place: 'reader',
+        state: { openText: { id: ch2.id, title: ch2.title }, supportedVerbs: ['page.fold'] },
+        knowsCtx,
+      });
+      must(ch1FirstWords && !archCtx.includes(ch1FirstWords), `Left-out sibling opening block leaked into rearrangement context: ${archCtx}`);
+      await setBookLeftOut(srv.archiveDir, workId, { ref: ch1FirstBlockId, kind: 'block', leaveOut: false });
+    }
 
     must(errors.length === 0, `Unexpected page errors: ${errors.join('; ')}`);
   });

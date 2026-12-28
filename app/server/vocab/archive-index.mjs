@@ -370,7 +370,11 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
         push(`Chapters of open book (${openText.workId}):`, maxChars, APP);
         for (const st of siblingTexts.slice(0, 30)) {
           const firstB = (st.blocks || []).find(
-            (b) => blockPlainText(b).trim().length > 10 && !isExcluded(b.id, { workId: st.workId, textId: st.id, kind: 'block' })
+            (b) =>
+              blockPlainText(b).trim().length > 10 &&
+              !isExcluded(b.id, { workId: st.workId, textId: st.id, kind: 'block' }) &&
+              !beyondKnowsHorizon(st.workId, st.id, b.id) &&
+              !(knowsWorkId === st.workId && knowsLeftOut.has(b.id))
           );
           const snip = firstB ? `: ${clipVerbatim(blockPlainText(firstB), 55)}` : '';
           if (!push(`- ${st.id} (${clipText(st.title, 45)})${snip}`, maxChars, st.workId)) break;
