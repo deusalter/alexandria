@@ -95,13 +95,32 @@ export function makeSides(o) {
   }
   // Set as it will print, and as it is written while you write it. A citation inside your sentence gives up its full stop.
   const inside = (c, after) => c.alone && /^(?:[.,;:!?\])”’"']|[ \t]+\p{Ll})/u.test(after) ? c.html.replace(/\.((?:<\/[^>]+>)*)$/, '$1') : c.html;
+  const wrapSide = (kind, kids) => kind === 'both' ? h('strong', null, h('em', null, ...kids)) : kind === 'sc' ? h('span', { class: 'sc' }, ...kids) : h({ em: 'em', strong: 'strong', u: 'u', mark: 'mark', strike: 's' }[kind], null, ...kids);
+  function renderSide(text, cites, base, open) {
+    const out = [], localCites = cites.filter((c) => c.from >= base && c.to <= base + text.length).map((c) => ({ kind: 'cite', from: c.from - base, to: c.to - base, c }));
+    const signs = [...pieces(text, 0, [], { open }).filter((p) => p.kind !== 'cite'), ...localCites].sort((a, b) => a.from - b.from || b.to - a.to);
+    let i = 0;
+    for (const p of signs) {
+      if (p.from < i) continue;
+      if (p.kind === 'esc') { out.push(text.slice(i, p.from), text.slice(p.from + 1, p.to)); i = p.to; continue; }
+      if (p.kind === 'cite') { const s = h('span'); s.innerHTML = inside(p.c, text.slice(p.to)); out.push(text.slice(i, p.from), s); i = p.to; continue; }
+      if (!p.a && !p.b) continue;
+      out.push(text.slice(i, p.from));
+      const inner = renderSide(text.slice(p.from + p.a, p.to - p.b), cites, base + p.from + p.a, false);
+      if (p.kind === 'link') out.push(...inner); else out.push(wrapSide(p.kind, inner));
+      i = p.to;
+    }
+    if (i < text.length) out.push(text.slice(i));
+    return out;
+  }
   function show(it, force) {
     runs(it);
     if (it.what === 'cite') { it.words.innerHTML = it.text; runs(it); it.el.firstChild.textContent = it.no + ' '; it.el.classList.toggle('missing', !!it.missing); return; }
     if (it.signed) { if (it.words.textContent !== it.text) it.words.textContent = it.text; return; }
     const now = document.activeElement === it.words; if (now && !force) { if (it.words.textContent !== it.text) it.words.textContent = it.text; return; }
     if (now) { it.words.textContent = it.text; getSelection().selectAllChildren(it.words); getSelection().collapseToEnd(); return; }
-    const out = []; let i = 0; const signs = [...pieces(it.text).filter((p) => p.kind !== 'cite'), ...(it.def ? citedIn(it.def.start, it.def.to) : []).map((c) => ({ kind: 'cite', from: c.from - it.def.start, to: c.to - it.def.start, c }))].sort((a, b) => a.from - b.from); for (const p of signs) { if (p.from < i || (!p.a && p.kind !== 'cite')) continue; if (p.kind === 'link') { out.push(it.text.slice(i, p.from), it.text.slice(p.from + p.a, p.to - p.b)); i = p.to; continue; } if (p.kind === 'cite') { const s = h('span'); s.innerHTML = inside(p.c, it.text.slice(p.to)); out.push(it.text.slice(i, p.from), s); i = p.to; continue; } out.push(it.text.slice(i, p.from), h(p.kind === 'strong' ? 'strong' : 'em', null, it.text.slice(p.from + p.a, p.to - p.b))); i = p.to; } out.push(it.text.slice(i)); it.words.replaceChildren(...out);
+    const cites = it.def ? citedIn(it.def.start, it.def.to).map((c) => ({ from: c.from - it.def.start, to: c.to - it.def.start, c })) : [];
+    it.words.replaceChildren(...renderSide(it.text, cites, 0, true));
     if (it.what === 'foot') it.el.firstChild.textContent = (it.no ?? '') + ' ';
   }
   function write(it) {
