@@ -7,7 +7,7 @@ import { emit, on } from '../bus.js';
 import { h, picture as pictureOf } from '../dom.js';
 import { offer, takesBack } from '../mind/templates.js';
 import { choice, count, markChoice, roam, toast } from '../pieces.js';
-import { lastLineChoice, stillReading, tell, youSay } from '../read.js';
+import { lastLineChoice, stillReading, tell, through, youSay } from '../read.js';
 import { behind, back, go, hrefFor, openLabel, openTarget } from '../router.js';
 import { capitals } from '../script.js';
 import { scale, textZoom } from '../scale.js';
@@ -805,7 +805,7 @@ export function mountDetails(page, app, w) {
     }
 
     if (model.progress > 0 && excerpt.lines.length) {
-      const where = ['Where you paused', cleanChapterLabel(excerpt.title), `p. ${pageModel.formatPage(model.currentPage)}`].filter(Boolean).join(' · ');
+      const where = through(w) ? cleanChapterLabel(excerpt.title) : ['Where you paused', cleanChapterLabel(excerpt.title), `p. ${pageModel.formatPage(model.currentPage)}`].filter(Boolean).join(' · ');
       focusEl.replaceChildren(
         h('a', { class: 'bs-focus-link', href: openTarget(w.id) },
           h('span', { class: 'bs-focus-where' },

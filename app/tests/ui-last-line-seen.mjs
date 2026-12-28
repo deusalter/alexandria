@@ -35,6 +35,8 @@ await t.runner.check('a poem on one spread needs time in front, stays read and c
   await shelf(p); equal(await label(p), 'Read again'); equal(await status(p), ['read', 1]);
   await p.click('.lib-details'); equal(await p.innerText('.bs-actions .primary'), 'Read again');
   await p.waitForSelector('.bs-facts .still-reading');
+  await p.waitForSelector('.bs-focus-quote');
+  ok(!(await p.innerText('.bs-focus-where')).includes('Where you paused'), 'the book is finished');
   await p.click('.bs-actions .primary'); await p.waitForSelector('.book .blk');
   ok(await p.evaluate(() => AX.state.page.flow.place().sheet === 1), 'starts again at the beginning');
   await shelf(p); equal(await label(p), 'Read again');
