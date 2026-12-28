@@ -1335,7 +1335,7 @@ html :is(.ex-card, .ex-leaf, .ex-leaf > .lf-body):focus { outline: none !importa
 @media (prefers-reduced-motion: no-preference) {
   .ex-turn .ans-pulse { animation: live-summon-pulse 1.2s ease-in-out infinite; }
 }
-.ex-turn > p + p { margin-top: .65em; }
+.ex-turn > p:not(:first-child) { margin-top: .65em; }
 .ex-rule { border: 0; border-top: 1px solid var(--rule); margin: var(--s-3) 0; }
 .ex-q { margin: var(--s-3) 0 var(--s-1); font: var(--t-2)/1.4 var(--f-you); color: var(--ink-soft); }
 .ex-none, .ex-err { margin: 0; font: var(--t-2)/1.45 var(--f-label); color: var(--ink-soft); }
