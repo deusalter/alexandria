@@ -204,6 +204,19 @@ await t.together(mine([
       const before = await count(); await p.evaluate(() => { const P = AX.state.page; P.flow.settle(P); document.body.offsetHeight; }); const n = await count() - before; if (n > 9) many[theme] = n;
     }
     equal(many, {}, 'times the book was laid out');
+    const faces = await p.evaluate(() => {
+      const P = AX.state.page, before = P.flow.geo;
+      const loaded = family => document.fonts.dispatchEvent(new window.FontFaceSetLoadEvent('loadingdone', {
+        fontfaces: [new window.FontFace(family, 'local("Elsewhere")')],
+      }));
+      loaded('Elsewhere');
+      const stayed = before === P.flow.geo;
+      const block = P.col.querySelector('.blk');
+      block.style.fontFamily = '"Chapter face", serif';
+      loaded('Chapter face');
+      return [stayed, before !== P.flow.geo];
+    });
+    equal(faces, [true, true], 'only a face used by the book should lay it out again');
   }),
   () => check('on a large screen what stands beside the words grows with them, in every theme, and keeps clear of its neighbours and of the edge', async () => {
     besideThePage(t.dir, 'claude', 'Words of an agent that take more than one line in the margin beside the page.', 't-moby-dick-33:2');
