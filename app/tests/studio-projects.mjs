@@ -3,6 +3,8 @@
 // last-page excerpt extraction, stages (active/resting/finished), and extended work kinds.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { mock } from 'node:test';
+import { openNoteIndex } from '../server/notes/index-db.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import { ensureArchiveLayout } from '../server/archive.mjs';
@@ -112,6 +114,25 @@ try {
     const r2 = await api('GET', '/api/studio/projects');
     const aWork2 = r2.json.projects.flatMap((p) => p.works).find((w) => w.id === aId);
     assert.ok(aWork2.lastPage.join(' ').includes('true final sentence waits here.'));
+  });
+
+  await check('opening the project list and past questions needs no full note cards', async () => {
+    const id = await seedWork({ title: 'Islands', chapters: [{ title: 'Spring', text: 'Low tide.' }] });
+    const note = await api('POST', '/api/notes/file', { folder: 'Islands/World', title: 'Lagoon', content: 'Azure.' });
+    assert.equal(note.status, 201);
+    const db = await openNoteIndex(archiveDir), full = [], prepare = db.prepare;
+    const watched = mock.method(db, 'prepare', function (sql) {
+      if (/tags_json, aliases_json\s+FROM files f/i.test(sql)) full.push(sql);
+      return prepare.call(this, sql);
+    });
+    try {
+      const projects = (await api('GET', '/api/studio/projects')).json.projects;
+      const project = projects.find(p => p.id === id);
+      assert.equal(project.folder, 'Islands');
+      assert.equal(project.noteCount, 1);
+      assert.equal((await api('GET', '/api/manuscripts/' + id + '/asked')).status, 200);
+      assert.equal(full.length, 0, 'fetched full note cards for project details');
+    } finally { watched.mock.restore(); }
   });
 } finally {
   await srv.close();
