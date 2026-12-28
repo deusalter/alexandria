@@ -123,6 +123,16 @@ export function normalizeAnchorInput(rawAnchor) {
   return out;
 }
 
+// A reopened question may arrive from a window that only knows its first address.
+function threadAnchor(raw, thread) {
+  const kept = thread?.anchor, incoming = normalizeAnchorInput(raw);
+  if (!incoming) return kept || null;
+  if (kept?.blockRefs && resolveAnchorRef(kept) === incoming.ref && (!incoming.quote || incoming.quote === kept.quote)) {
+    return { ...kept, ...incoming, quote: kept.quote, blockRefs: kept.blockRefs };
+  }
+  return incoming;
+}
+
 function splitParagraphs(text) {
   const cleaned = String(text || '').replace(/\r\n/g, '\n').trim();
   if (!cleaned) return [];
@@ -490,11 +500,26 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
   if (candidates.length === 0) return;
 
   const remaining = new Set(candidates);
+  const fromBook = (ref, hit, blocks) => {
+    const text = [], figures = [];
+    for (const b of blocks) {
+      const words = extractBlockText(b);
+      if (!words) continue;
+      text.push(words);
+      if (b.kind !== 'image' && b.kind !== 'table') continue;
+      const rows = words.split(/\n+/);
+      for (const [i, row] of rows.entries()) {
+        figures.push(row);
+        if (i && row.length < 12) figures.push(rows[i - 1] + ' ' + row);
+      }
+    }
+    return testRawChunks(ref, hit, text) || testRawChunks(ref, hit, figures, undefined, 12);
+  };
 
   // Words are the same whatever stands around them: a mark that was sent is written down as `Quote: "…"`.
   const bare = (s) => s.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
   // open: gives words that may be sent, normalized; what a turn has in common with them is nothing private.
-  const testRawChunks = (ref, hit, rawChunks, open = () => '') => {
+  const testRawChunks = (ref, hit, rawChunks, open = () => '', minimum = 20) => {
     if (remaining.size === 0 || !rawChunks || rawChunks.length === 0) return remaining.size === 0;
     const chunks = [];
     for (const c of rawChunks) {
@@ -514,7 +539,7 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
       }
       if (!matched) {
         for (const chunk of chunks) {
-          if ((chunk.length >= 20 || cand.normTurn === chunk) && cand.normTurn.includes(chunk) && !isOpen(chunk)) {
+          if ((chunk.length >= minimum || cand.normTurn === chunk) && cand.normTurn.includes(chunk) && !isOpen(chunk)) {
             matched = true;
             break;
           }
@@ -834,8 +859,7 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
             ? matchExclusion(exclusions, doc.id, { workId: ref, textId: doc.id, kind: 'text' }, archiveMap)
             : ex;
           if (!chapterHit) continue;
-          const chunks = doc.blocks.map((b) => extractBlockText(b)).filter(Boolean);
-          if (testRawChunks(doc.id || ref, chapterHit, chunks)) return;
+          if (fromBook(doc.id || ref, chapterHit, doc.blocks)) return;
         }
         // Also scan margin notes attached to this excluded book (stored in notes/<workId>.jsonl).
         if (await scanBookAnnotations(ex, { targetWorkId: ref })) return;
@@ -851,8 +875,7 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
             const blocks = blockPart
               ? doc.blocks.filter((b, i) => b && (b.id === ref || String(b.n) === blockPart || String(i + 1) === blockPart))
               : doc.blocks;
-            const chunks = blocks.map((b) => extractBlockText(b)).filter(Boolean);
-            if (testRawChunks(ref, ex, chunks)) return;
+            if (fromBook(ref, ex, blocks)) return;
             break;
           }
           if (await scanBookAnnotations(ex, { targetWorkId: workId, targetTextId: textId })) return;
@@ -1224,7 +1247,7 @@ export async function previewConversationOutbound(
 ) {
   const canonicalAgent = normalizeAgentId(agent) || 'claude';
   const existing = threadId ? await getConversation(archiveDir, threadId) : null;
-  const resolvedAnchor = normalizeAnchorInput(anchor) || existing?.anchor || null;
+  const resolvedAnchor = threadAnchor(anchor, existing);
   const ctx = await loadAnchorContextBlocks(archiveDir, resolvedAnchor);
   const memoryEntries = await memoryForQuestion(archiveDir, canonicalAgent, { prompt, anchor: resolvedAnchor, ctx, thread: existing });
 
@@ -1553,7 +1576,7 @@ export async function runConversationTurn(
     throw httpError(400, 'Prompt must be a non-empty string.');
   }
 
-  const resolvedAnchor = normalizeAnchorInput(rawAnchor) || existingThread?.anchor || null;
+  const resolvedAnchor = threadAnchor(rawAnchor, existingThread);
   const resolvedPlace = typeof place === 'string' && place.trim()
     ? place.trim()
     : (existingThread?.place || existingThread?.surface || 'reader');

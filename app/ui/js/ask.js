@@ -134,8 +134,8 @@ function phraseHere(el, col) {
 /** The first phrase of a paragraph, to anchor a question to when nothing is selected. */
 function openingPhrase(el) {
   const said = el.cloneNode(true);
-  said.querySelectorAll('.pn').forEach(n => n.remove()); // the paragraph's number is not its words
-  const text = said.textContent, stop = text.search(/[.;:!?—–()]/);
+  said.querySelectorAll('.pn, [data-x]').forEach(n => n.remove());
+  const text = written(said.textContent), stop = text.search(/[.;:!?—–()]/);
   const words = (stop < 0 ? text : text.slice(0, stop + (/[.!?]/.test(text[stop]) ? 1 : 0))).trim().split(/\s+/);
   return (words.length > 16 ? words.slice(0, 12) : words).join(' ').replace(/^[,\s]+|[,\s]+$/g, '');
 }
@@ -171,11 +171,11 @@ function passage() {
     const root = range.commonAncestorContainer, one = el.closest('[data-block]');
     const all = one?.contains(root) ? [one] : root.nodeType === 1 ? [...root.querySelectorAll('[data-block]')].filter(b => range.intersectsNode(b)) : [];
     const over = all.some(b => b._text) ? all.map(b => ({ b, ...chosenIn(range, b) })).filter(x => x.words) : [];
-    if (over.length) return { ...about(over[0].b, over.map(x => x.words).join('\n\n'), range), chosen: true, from: over[0].from, ...(over.length > 1 && { blockRefs: over.map(x => x.b.dataset.block) }) };
+    if (over.length) return { ...about(over[0].b, over.map(x => x.words).join('\n\n'), range), chosen: true, from: over[0].from, blockRefs: over.map(x => x.b.dataset.block) };
     const quote = written(counted ? s.toString().replace(number.textContent, '') : s.toString()).trim();
     if (quote && !el.closest('textarea, input')) {
       const it = about(el, quote, range), text = shownIn(it.block), at = text ? text.indexOf(quote, offsetAt(it.block, from, range.startOffset)) : -1;
-      return { ...it, chosen: true, ...(at >= 0 ? { from: at } : {}) };
+      return { ...it, chosen: true, ...(it.blockId && one?.contains(root) && { blockRefs: [it.blockId] }), ...(at >= 0 ? { from: at } : {}) };
     }
   }
   // An editor says itself what is selected in it: { el, quote, block, textId }. near: nothing is, and it is the sentence you are in.
@@ -195,7 +195,7 @@ function passage() {
   const [first, next] = open.filter(b => says(b) > 20), el = (next && shows(first) < whole(first) / 2 && shows(next) > shows(first) ? next : first) || open[0] || seen.find(b => pool.includes(b)) || pool.find(b => b.getBoundingClientRect().bottom > top + 64) || pool[0];
   if (!el) return about(P.col.querySelector('.text-head') || P.col, '', null);
   const { quote, from } = phraseHere(el, P.col) || { quote: openingPhrase(el) };
-  return { ...about(el, quote, rangeOf(el, quote, from)), from };
+  return { ...about(el, quote, rangeOf(el, quote, from)), blockRefs: [el.dataset.block], from };
 }
 
 /** Marks the words a card is about, so the eye finds them. In the Reader they may run on through italics, a dash or a second

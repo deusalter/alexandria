@@ -32,7 +32,7 @@ import { wordsOn } from '../ui/js/mind/words-on.js';
 import { madeOf } from './sync/made.mjs';
 import { watchFolder, watchTree } from './watch-tree.mjs';
 
-export const SCHEMA_VERSION = 11; // refresh work, chapter and search labels derived from author credits
+export const SCHEMA_VERSION = 12; // all paragraphs of notes and questions
 
 /** Where two agents disagree first, in the last answers there are: { by, text, against }. Null when they do not. */
 function partingOf(s) {
@@ -1226,7 +1226,7 @@ export function memoryEntries(db) {
   });
 }
 
-// Only 10 → 11. Same schema and privacy rules, different author credits.
+// Keep the label-only upgrade for a library with no notes or questions to index again.
 // Either version could strip a credit separated by a dash (even in a
 // filename), and 11 also recognises parentheses. Let normal reconciliation
 // refresh the affected books, including chapters and search, after a restart
@@ -1234,6 +1234,10 @@ export function memoryEntries(db) {
 function refreshBookLabels(db) {
   db.exec('BEGIN IMMEDIATE');
   try {
+    if (db.prepare('SELECT 1 FROM annotations UNION ALL SELECT 1 FROM summons LIMIT 1').get()) {
+      db.exec('ROLLBACK');
+      return false;
+    }
     if (db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value === '10') {
       const refresh = db.prepare("UPDATE files SET size = -1 WHERE entity_id = ? AND kind IN ('book_meta', 'book_text')");
       for (const { id, raw_meta_json } of db.prepare('SELECT id, raw_meta_json FROM works').iterate()) {
@@ -1241,7 +1245,7 @@ function refreshBookLabels(db) {
         const credit = /[\s_][-–—][\s_]|\(/u;
         if (credit.test(meta.title) || credit.test(meta.sourceFilename)) refresh.run(id);
       }
-      db.exec("DELETE FROM graph_cache; UPDATE meta SET value = value + 1 WHERE key = 'revision'; UPDATE meta SET value = '11' WHERE key = 'schema_version'");
+      db.exec("DELETE FROM graph_cache; UPDATE meta SET value = value + 1 WHERE key = 'revision'; UPDATE meta SET value = '12' WHERE key = 'schema_version'");
     }
     db.exec('COMMIT');
   } catch (err) {
@@ -1249,7 +1253,7 @@ function refreshBookLabels(db) {
     if (isLockedOrBusyError(err) || isReadOnlyFsError(err)) throw err;
     return false; // incomplete cache, use the usual rebuild
   }
-  return db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value === '11';
+  return db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value === '12';
 }
 
 export class ArchiveIndex extends EventEmitter {
@@ -1357,7 +1361,7 @@ export class ArchiveIndex extends EventEmitter {
         if (hasMeta) {
           const row = db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get();
           const currentVer = row ? Number(row.value) : 0;
-          if (currentVer !== SCHEMA_VERSION && !(currentVer === 10 && SCHEMA_VERSION === 11 && refreshBookLabels(db))) {
+          if (currentVer !== SCHEMA_VERSION && !(currentVer === 10 && SCHEMA_VERSION === 12 && refreshBookLabels(db))) {
             db.close();
             return { rebuild: true };
           }
@@ -5040,6 +5044,10 @@ export class ArchiveIndex extends EventEmitter {
         agent: (typeof s.agent === 'string' && s.agent) || 'claude',
         anchor: {
           ref: anchorRaw.ref || anchorRaw.block || anchorRaw.textId || null,
+          ...(typeof anchorRaw.textId === 'string' && { textId: anchorRaw.textId }),
+          ...(typeof anchorRaw.block === 'string' && { block: anchorRaw.block }),
+          ...(Array.isArray(anchorRaw.blockRefs) && { blockRefs: anchorRaw.blockRefs }),
+          ...(anchorRaw.chosen === true && { chosen: true }),
           quote: typeof anchorRaw.quote === 'string' ? anchorRaw.quote : '',
         },
         prompt: typeof s.prompt === 'string' ? s.prompt : (Array.isArray(s.prompt) ? s.prompt.map((x) => safeToString(x)).join(' ') : ''),
