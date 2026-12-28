@@ -268,6 +268,41 @@ try {
     const month = (await type('June 2024')).join(' / '); ok(/gannets/.test(month) && /Fog/.test(month) && /long evening/.test(month), 'the month: ' + month); ok(/long evening/.test((await type('21 June 2024'))[0]), 'one with a name: ' + await rows());
     const word = (await type('june')).join(' / '); ok(!/gannets|Fog/.test(word), 'a month alone is a word: ' + word);
   });
+  await runner.check('words found in a chapter come before its plan; plans stand beside their chapter and never push chapters out of the first four', async () => {
+    const { manuscript: novel } = await post('/api/manuscripts', { title: 'The Salt Quay', kind: 'novel' });
+    const names = ['Breakwater', 'Soundings', 'Low Water', 'Bell Buoy', 'First Light'];
+    for (let i = 0; i < names.length; i++) {
+      const extra = i < 2 ? ' The amber compass points north.' : '';
+      await post(`/api/manuscripts/${novel.id}/chapters/${i + 1}`, { title: names[i], text: `In ${names[i]} we carried the saltwind lantern down the stone steps.${extra}` }, 'PUT');
+      await post(`/api/manuscripts/${novel.id}/plans/${i + 1}`, { plan: `Outline for ${names[i]}: mention the saltwind lantern at dusk.${extra}` }, 'PUT');
+    }
+    await post('/api/notes/file', { path: 'Coast/Saltwind.md', content: 'A note about the saltwind lantern and the amber compass.\n' });
+    await page.evaluate(() => import('/ui/js/archive.js').then((m) => m.refresh()));
+    await page.waitForFunction((id) => ALEXANDRIA.manuscripts.find((m) => m.id === id)?.chapters.length === 5, novel.id);
+    // 1. Five chapters + five plans + a note: first four Yours rows are all chapters, zero plans.
+    await type('"saltwind lantern"');
+    const yoursRows = () => page.locator('#finder .fi-hit[aria-description="Yours"]').evaluateAll((all) => all.map((r) => ({ text: r.innerText.replace(/\s+/g, ' ').trim(), under: r.querySelector('.fi-under')?.textContent?.trim() || '' })));
+    await waitForCondition(async () => (await yoursRows()).length === 4, 'four Yours rows for saltwind lantern');
+    const firstFour = await yoursRows();
+    ok(firstFour.every((r) => !/\bPlan$/.test(r.under)), 'plans pushed chapters out of the first four: ' + JSON.stringify(firstFour));
+    // Narrow to Yours: every chapter comes before its plan, and each plan stands immediately beside its chapter.
+    await page.locator('button.fi-group', { hasText: 'Yours' }).click();
+    await waitForCondition(async () => (await yoursRows()).length === 10, 'all ten Yours rows (5 chapters + 5 plans)');
+    const allTen = await yoursRows();
+    for (let i = 0; i < 10; i += 2) {
+      ok(!/\bPlan$/.test(allTen[i].under), `row ${i} should be chapter: ${JSON.stringify(allTen[i])}`);
+      ok(/\bPlan$/.test(allTen[i + 1].under), `row ${i + 1} should be its plan: ${JSON.stringify(allTen[i + 1])}`);
+      const chName = allTen[i].under.split(',')[0].trim();
+      ok(allTen[i + 1].under.includes(chName), `plan should stand beside ${chName}: ${JSON.stringify(allTen[i + 1])}`);
+    }
+    // 2. Two chapters + two plans + a note: both chapters come before their plans, each plan beside its chapter.
+    await type('"amber compass"');
+    await waitForCondition(async () => (await yoursRows()).length === 4, 'four Yours rows (2 chapters + 2 plans) for amber compass');
+    const twoAndTwo = await yoursRows();
+    ok(!/\bPlan$/.test(twoAndTwo[0].under) && /\bPlan$/.test(twoAndTwo[1].under) && twoAndTwo[1].under.includes(twoAndTwo[0].under.split(',')[0].trim()), 'first chapter then its plan: ' + JSON.stringify(twoAndTwo));
+    ok(!/\bPlan$/.test(twoAndTwo[2].under) && /\bPlan$/.test(twoAndTwo[3].under) && twoAndTwo[3].under.includes(twoAndTwo[2].under.split(',')[0].trim()), 'second chapter then its plan: ' + JSON.stringify(twoAndTwo));
+    await page.keyboard.press('Escape');
+  });
   await runner.check('no script failed', () => ok(!pageErrors.length, pageErrors.join(' | ')));
 } finally { await browser.close(); await srv.stop(); }
 process.exit(runner.finish() ? 1 : 0);
