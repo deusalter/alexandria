@@ -179,7 +179,8 @@ export function mount(host, route, ctx) {
     onUpdate: () => { if (!dead) { tellPlace(); flow.syncFolios(); if (panel.open) panel.draw(); } },
   });
   syncPrintPages();
-  const notes = makeNotes({ host: root, scroller, flow: () => flow, ctx, byKey: () => passage.on, say, hush, lookUp: ctx.api && ((sel) => lookUp(sel)), explain: !ctx.quote && ctx.explain ? ((sel) => explainPassage(sel)) : null }), returns = import('./returns.js').then((m) => dead ? null : m.makeReturns({ ctx, flow: () => flow, book, say }), () => null), quoting = import('./quoting.js').then((m) => dead || !ctx.api ? null : m.makeQuoting({ ctx, flow: () => flow }), () => null);   // they come a while after the chapter does
+  const notesCtx = { ...ctx, remember: (action, a) => { ctx.remember?.(action, a); if (action === 'add' && !dead) bookPages?.capture(flow.pageOf(a?.textId) || flow.active); } };
+  const notes = makeNotes({ host: root, scroller, flow: () => flow, ctx: notesCtx, byKey: () => passage.on, say, hush, lookUp: ctx.api && ((sel) => lookUp(sel)), explain: !ctx.quote && ctx.explain ? ((sel) => explainPassage(sel)) : null }), returns = import('./returns.js').then((m) => dead ? null : m.makeReturns({ ctx, flow: () => flow, book, say }), () => null), quoting = import('./quoting.js').then((m) => dead || !ctx.api ? null : m.makeQuoting({ ctx, flow: () => flow }), () => null);   // they come a while after the chapter does
   const passage = makePassage({ root, scroller, foot, flow: () => flow, notes: () => notes, go, announce: ctx.announce });
   // What the agents say, at the left. When the archive was read again, what is new comes in, what is gone goes, and what says
   // something else now says it in the same place. The rest is not touched. True if anything changed.

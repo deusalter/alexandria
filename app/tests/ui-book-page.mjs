@@ -31,7 +31,7 @@ const patchMeta = async (id, patch) => {
 };
 
 const thickMeta = await patchMeta(thick.id, { status: 'reading', progress: 0.48, spineMm: 46, pages: 760, note: 'Read slowly by lamplight.', collections: ['Sea'], tags: ['craft'] });
-await patchMeta(thin.id, { status: 'unread', progress: 0, spineMm: 11, pages: 120, acquired: new Date().toISOString().slice(0, 10) });
+await patchMeta(thin.id, { status: 'unread', progress: 0, spineMm: 11, pages: 120, acquired: new Date().toLocaleDateString('sv') });
 await patchMeta(rtlWork.id, { dir: 'rtl', status: 'reading', progress: 0.4, spineMm: 22 });
 
 // Add 40 marks (16 with notes) to thick
