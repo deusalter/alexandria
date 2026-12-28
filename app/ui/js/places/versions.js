@@ -163,6 +163,5 @@ export function mount(main, route, ctx) {
     return true;
   }
   read();
-  ctx.onKey(['Escape'], () => (back ? back() : ctx.back()));
-  return { focus: () => page.querySelector('button, a')?.focus(), destroy: () => { gone = true; stops.forEach(stop => stop()); } };
+  return { focus: () => page.querySelector('button, a')?.focus(), closeOne: () => (back ? (back(), true) : false), destroy: () => { gone = true; stops.forEach(stop => stop()); } };
 }
