@@ -9,6 +9,7 @@ const COMPACT_W = 340;
 const EXPANDED_W = 420;
 const MIN_W = 240;
 const MIN_H = 96;
+const COMFORT_H = 320; // question + at least six lines of answer + last row (at scale 1)
 
 /** Resolves an anchor or bounds argument (DOMRect, Element, Range, or function returning one) into a viewport rect. */
 function rectOf(target) {
@@ -137,14 +138,26 @@ export function openLeaf(o = {}) {
   setBody(o.body);
   setFoot(o.foot);
 
+  function viewportEdges() {
+    const headElTop = document.getElementById('head');
+    const headRect = headElTop?.getBoundingClientRect();
+    const headOpen = headRect && headRect.height > 0 && parseFloat(getComputedStyle(headElTop).opacity) > 0.1;
+    const isLeftBar = document.documentElement.dataset.nav === 'left';
+    return {
+      left: headOpen && isLeftBar && headRect.right > EDGE ? Math.ceil(headRect.right) + 8 : EDGE,
+      right: innerWidth - EDGE,
+      top: Math.max(EDGE, headOpen && !isLeftBar ? Math.ceil(headRect.bottom) + 6 : EDGE),
+      bottom: innerHeight - EDGE,
+    };
+  }
+
   function safeBounds() {
-    const headRect = document.getElementById('head')?.getBoundingClientRect();
-    const headOpen = headRect && headRect.height > 0 && parseFloat(getComputedStyle(document.getElementById('head')).opacity) > 0.1;
+    const vp = viewportEdges();
     const raw = rectOf(o.bounds);
-    const left = Math.max(EDGE, raw ? raw.left : EDGE);
-    const right = Math.min(innerWidth - EDGE, raw ? raw.right : innerWidth - EDGE);
-    const top = Math.max(EDGE, headOpen ? headRect.bottom + 6 : EDGE, raw ? raw.top : EDGE);
-    const bottom = Math.min(innerHeight - EDGE, raw ? raw.bottom : innerHeight - EDGE);
+    const left = Math.max(vp.left, raw ? raw.left : vp.left);
+    const right = Math.min(vp.right, raw ? raw.right : vp.right);
+    const top = Math.max(vp.top, raw ? raw.top : vp.top);
+    const bottom = Math.min(vp.bottom, raw ? raw.bottom : vp.bottom);
     return { left, right: Math.max(left + 120, right), top, bottom: Math.max(top + MIN_H, bottom) };
   }
 
@@ -152,6 +165,7 @@ export function openLeaf(o = {}) {
     if (!isOpen || !el.isConnected) return;
     const sc = scaleOf();
     const gap = Math.round(GAP * sc);
+    const vp = viewportEdges();
     const box = safeBounds();
     const boxW = box.right - box.left;
     const boxH = box.bottom - box.top;
@@ -200,25 +214,121 @@ export function openLeaf(o = {}) {
     }
 
     // Measure natural height up to vhCap so we know whether it fits cleanly below or above.
-    el.style.maxHeight = Math.max(MIN_H, Math.min(vhCap, boxH)) + 'px';
+    const fullCap = Math.max(MIN_H, Math.min(vhCap, boxH));
+    el.style.maxHeight = fullCap + 'px';
     const naturalH = el.offsetHeight || MIN_H;
     const populated = bodyEl.childNodes.length > 0;
 
     const belowRoom = clamp(box.bottom - (anc.bottom + gap), 0, boxH);
     const aboveRoom = clamp((anc.top - gap) - box.top, 0, boxH);
+    const floorH = Math.min(fullCap, Math.round(COMFORT_H * sc));
+    const needH = Math.min(naturalH, floorH);
     const comfy = Math.min(180 * sc, naturalH);
+
+    // Tall-choice fallback when neither below nor above has room for the leaf without crushing it:
+    // 1. beside the choice in the margin when there is one,
+    // 2. otherwise over the facing page of a two-page spread,
+    // 3. otherwise over the part of the choice farthest from its beginning (bottom of the page),
+    // always giving at least floorH (up to vhCap / boxH) with internal scrolling for longer answers.
+    const tryFallback = () => {
+      const turning = document.querySelector('.reading-host.turning');
+      const spread = turning?.querySelector('.book.turned.spread');
+      const hRect = spread ? turning.getBoundingClientRect() : null;
+      const isSpread = Boolean(hRect && hRect.width >= 2 * MIN_W + 4 * EDGE);
+      const mid = isSpread ? hRect.left + hRect.width / 2 : 0;
+      const ancOnLeft = isSpread ? (anc.left + anc.right) / 2 < mid : false;
+      const minMarginW = Math.min(w, Math.round(280 * sc));
+
+      // 1. Margin beside the choice (outer margin on a spread, or wider side margin on single column)
+      let mLeft = 0, mRight = 0, mSide = null;
+      if (isSpread) {
+        const l0 = Math.max(vp.left, hRect.left + EDGE), l1 = anc.left - gap;
+        const r0 = anc.right + gap, r1 = Math.min(vp.right, hRect.right - EDGE);
+        if (ancOnLeft && l1 - l0 >= minMarginW) { mLeft = l0; mRight = l1; mSide = 'left'; }
+        else if (!ancOnLeft && r1 - r0 >= minMarginW) { mLeft = r0; mRight = r1; mSide = 'right'; }
+      } else {
+        const lW = anc.left - gap - vp.left;
+        const rW = vp.right - (anc.right + gap);
+        if (Math.max(lW, rW) >= minMarginW) {
+          if (rW >= lW) { mLeft = anc.right + gap; mRight = vp.right; mSide = 'right'; }
+          else { mLeft = vp.left; mRight = anc.left - gap; mSide = 'left'; }
+        }
+      }
+      if (mSide) {
+        const mw = Math.round(clamp(prefW, Math.min(MIN_W, mRight - mLeft), mRight - mLeft));
+        el.style.width = mw + 'px';
+        el.style.maxHeight = fullCap + 'px';
+        const actualH = Math.min(el.offsetHeight || naturalH, fullCap);
+        const x = mSide === 'left' ? Math.round(mRight - mw) : Math.round(mLeft);
+        const y = Math.round(clamp(anc.top, box.top, Math.max(box.top, box.bottom - actualH)));
+        el.style.left = x + 'px';
+        el.style.top = y + 'px';
+        el.dataset.side = 'margin';
+        el.style.setProperty('--lf-ox', mSide === 'left' ? '100%' : '0%');
+        el.style.setProperty('--lf-oy', '0%');
+        el.style.setProperty('--lf-from-y', '-6px');
+        chosenSide = 'margin';
+        if (populated) sideLocked = true;
+        return true;
+      }
+
+      // 2. Facing page of a two-page spread
+      if (isSpread) {
+        const fLeft = ancOnLeft ? mid + EDGE : Math.max(vp.left, hRect.left + EDGE);
+        const fRight = ancOnLeft ? Math.min(vp.right, hRect.right - EDGE) : mid - EDGE;
+        if (fRight - fLeft >= MIN_W) {
+          const fw = Math.round(clamp(prefW, Math.min(MIN_W, fRight - fLeft), fRight - fLeft));
+          el.style.width = fw + 'px';
+          el.style.maxHeight = fullCap + 'px';
+          const actualH = Math.min(el.offsetHeight || naturalH, fullCap);
+          const inset = Math.round(Math.min(24 * sc, Math.max(0, (fRight - fLeft - fw) / 2)));
+          const x = ancOnLeft ? Math.round(fLeft + inset) : Math.round(fRight - fw - inset);
+          const y = Math.round(clamp(anc.top, box.top, Math.max(box.top, box.bottom - actualH)));
+          el.style.left = x + 'px';
+          el.style.top = y + 'px';
+          el.dataset.side = 'facing';
+          el.style.setProperty('--lf-ox', ancOnLeft ? '0%' : '100%');
+          el.style.setProperty('--lf-oy', '0%');
+          el.style.setProperty('--lf-from-y', '-6px');
+          chosenSide = 'facing';
+          if (populated) sideLocked = true;
+          return true;
+        }
+      }
+
+      // 3. Over the part of the choice farthest from its beginning (anchored to bottom of page)
+      el.style.maxHeight = fullCap + 'px';
+      const actualH = Math.min(el.offsetHeight || naturalH, fullCap);
+      const x = Math.round(clamp(anc.left - Math.round(16 * sc), box.left, Math.max(box.left, box.right - w)));
+      const y = Math.round(clamp(box.bottom - actualH, box.top, Math.max(box.top, box.bottom - actualH)));
+      el.style.left = x + 'px';
+      el.style.top = y + 'px';
+      el.dataset.side = 'over-end';
+      el.style.setProperty('--lf-ox', '50%');
+      el.style.setProperty('--lf-oy', '100%');
+      el.style.setProperty('--lf-from-y', '8px');
+      chosenSide = 'over-end';
+      if (populated) sideLocked = true;
+      return true;
+    };
+
+    const alreadyFallback = chosenSide === 'margin' || chosenSide === 'facing' || chosenSide === 'over-end';
+    const crushed = Math.max(belowRoom, aboveRoom) < needH;
+    if ((alreadyFallback && (!refit || crushed)) || crushed) {
+      if (tryFallback()) return;
+    }
 
     // Choose side once the body actually has content (never lock while empty/loading), or on explicit refit;
     // keep the chosen side stable during streaming unless it would crush the body into an unreadable strip.
-    let side = chosenSide;
+    let side = (chosenSide === 'below' || chosenSide === 'above') ? chosenSide : null;
     if (!side || !sideLocked || refit) {
-      if (belowRoom >= naturalH || (belowRoom >= comfy && belowRoom >= aboveRoom)) side = 'below';
+      if (belowRoom >= naturalH || (belowRoom >= needH && belowRoom >= aboveRoom)) side = 'below';
       else if (aboveRoom >= belowRoom) side = 'above';
       else side = 'below';
       if (populated) sideLocked = true;
-    } else if (side === 'below' && belowRoom < comfy && aboveRoom > belowRoom + 48 * sc) {
+    } else if (side === 'below' && belowRoom < Math.max(comfy, needH) && aboveRoom >= needH) {
       side = 'above';
-    } else if (side === 'above' && aboveRoom < comfy && belowRoom > aboveRoom + 48 * sc) {
+    } else if (side === 'above' && aboveRoom < Math.max(comfy, needH) && belowRoom >= needH) {
       side = 'below';
     }
     chosenSide = side;
