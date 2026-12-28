@@ -329,8 +329,12 @@ async function run(archiveDir, ms, id, controller, begun) {
   if (r.checkNotes || r.correct) {
     const reading = { r, ms, reach, was: first.was, pairs: first.pairs, prior, call, fence: fenced(nonce) };
     if (r.correct) return put(archiveDir, ms, id, await mendPair(reading), first.was);
-    const result = await checkChapter(reading);
-    await change(archiveDir, ms, id, x => { delete x.eye; Object.assign(x, result, { state: 'done', ended: now() }); });
+    const save = result => change(archiveDir, ms, id, x => {
+      if (controller.signal.aborted) throw new Error('Stopped.');
+      Object.assign(x, result);
+    });
+    await checkChapter({ ...reading, save });
+    await change(archiveDir, ms, id, x => { delete x.eye; Object.assign(x, { state: 'done', ended: now() }); });
     return;
   }
   if (!agents) return put(archiveDir, ms, id, readAnswer(await call(agent), nonce), first.was);
@@ -568,7 +572,7 @@ export async function seenAsked(archiveDir, ms, id, only = null) { await locked(
 export async function stopAsked(archiveDir, ms, id) {
   const it = ours(archiveDir, ms, id); if (it) { it.controller.abort(); let timer; await Promise.race([it.done, new Promise((ok) => { timer = setTimeout(ok, 5_000); })]); clearTimeout(timer); } return getAsked(archiveDir, ms, id);
 }
-export async function goOnAsked(archiveDir, ms, id) { const r = await getAsked(archiveDir, ms, id); if (r.state !== 'stopped') throw httpError(409, 'There is nothing to go on with.'); if (!r.parts?.length) await reasonOpen(archiveDir, ms, r); await begin(archiveDir, ms, id); return getAsked(archiveDir, ms, id); }
+export async function goOnAsked(archiveDir, ms, id) { const r = await getAsked(archiveDir, ms, id); if (r.state !== 'stopped' && !(r.state === 'done' && r.checkNotes && r.reads.notes.length < r.noteCount)) throw httpError(409, 'There is nothing to go on with.'); if (!r.parts?.length) await reasonOpen(archiveDir, ms, r); await begin(archiveDir, ms, id); return getAsked(archiveDir, ms, id); }
 
 /** When the app closes: the agents' processes end. */
 export async function closeAsked(archiveDir) { const room = theirs(archiveDir); room.closing = true; for (const it of room.at.values()) it.controller.abort(); await Promise.all([...room.at.values()].map((it) => it.done)); }
