@@ -860,7 +860,7 @@ await check('Studio Home switcher, gathering sheets at 150% scale, strands, and 
   await p.keyboard.press('Escape');
 
   await p.locator('.read-foot button', { hasText: /^Beside$|^Notes$/ }).click();
-  await p.waitForSelector('.desk-beside:not([hidden]) .beside-book');
+  await p.waitForSelector('.desk-beside:not([hidden]) .beside-book:has-text("Soundings Under the Ice Sheet")');
   failures.push(...await p.evaluate(() => {
     const out = [];
     const panel = document.querySelector('.desk-beside')?.getBoundingClientRect();
