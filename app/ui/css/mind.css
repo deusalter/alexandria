@@ -256,9 +256,15 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .mind .sheet > :where(:not(:first-child)) { margin-top: var(--s-4); }
 .sheet > .md-block { overflow-clip-margin: 6px; content-visibility: auto; contain-intrinsic-size: auto calc(90 * var(--u)); cursor: text; overflow-wrap: anywhere; }
 .sheet-end { display: block; width: 100%; min-height: calc(120 * var(--u)); cursor: text; }
+.sheet.is-empty > .sheet-end[data-prompt] { display: flex; align-items: flex-start; gap: .3em; padding: 0; border: 0; background: none; font: inherit; color: var(--ink-soft); text-align: start; }
+.sheet.is-empty > .sheet-end[data-prompt]::before { content: ''; flex: none; width: 1.5px; height: 1.15em; margin-top: .22em; background: color-mix(in srgb, var(--ink-soft) 60%, transparent); }
+.sheet.is-empty > .sheet-end[data-prompt]::after { content: attr(data-prompt); }
+.sheet.is-empty > .sheet-end[data-prompt]:hover { color: var(--ink); }
+.sheet.is-empty > .sheet-end[data-prompt]:hover::before { background: var(--accent, currentColor); }
 .db-text .sheet > .md-block { content-visibility: visible; }
 .db-text .sheet-end { min-height: calc(12 * var(--u)); margin-top: 0; }
 .md-edit { display: block; width: 100%; border: 0; background: none; color: inherit; font: inherit; resize: none; padding: 0; overflow: hidden; }
+.md-edit::placeholder { color: var(--ink-soft); opacity: 1; }
 .md-edit:focus { outline: none; } .md-edit.both, .sheet .both { unicode-bidi: plaintext; text-align: start; } /* each line in it runs its own way */
 .md-edit:is(.is-code, .is-indented, .is-details), .md-edit.is-front, .md-edit.is-table, .md-edit.is-math { font: var(--t-2)/1.55 var(--f-mono); }
 .mind .sheet h2, .md-edit.n1 { font: var(--title-weight, 400) var(--t-5)/1.2 var(--f-display); font-style: var(--title-style); }
@@ -572,8 +578,8 @@ html[data-theme=legenda] .skill-list button:not([aria-selected=true]) span:last-
 .nc-top:has(.nc-find:focus-visible) { border-color: var(--focus, var(--accent)); box-shadow: 0 1px 0 var(--focus, var(--accent)); }
 .mind .nc-name:focus-visible { border-color: var(--focus, var(--accent)); box-shadow: 0 1px 0 var(--focus, var(--accent)) !important; }
 .mind .ns-title:focus-visible { box-shadow: 0 2px 0 var(--focus, var(--accent)) !important; }
-.mind .db-write:placeholder-shown:focus-visible { box-shadow: inset 0 -2px 0 var(--focus, var(--accent)) !important; } /* inside: a day is drawn within its own edges */
-@media (forced-colors: active) { .mind :is(.ns-title, .nc-find, .nc-name, .db-write:placeholder-shown):focus-visible { outline: 2px solid Highlight !important; outline-offset: -2px !important; } } /* the lines above are not drawn there */
+.mind .db-write:placeholder-shown:focus-visible, .mind .md-edit:placeholder-shown:focus-visible { box-shadow: inset 0 -2px 0 var(--focus, var(--accent)) !important; } /* inside: a day is drawn within its own edges */
+@media (forced-colors: active) { .mind :is(.ns-title, .nc-find, .nc-name, .db-write:placeholder-shown, .md-edit:placeholder-shown):focus-visible { outline: 2px solid Highlight !important; outline-offset: -2px !important; } } /* the lines above are not drawn there */
 .ns-title::placeholder { color: var(--ink-soft); opacity: 1; }
 .ns-body { max-width: calc(640 * var(--u)); font: calc(18 * var(--u))/1.6 var(--f-you); }
 .fp { padding: var(--s-6) var(--s-6) var(--s-7) 0; }
