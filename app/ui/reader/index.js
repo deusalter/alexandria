@@ -803,15 +803,51 @@ export function mount(host, route, ctx) {
     if (e.shiftKey && low === 'a' && !ctx.quote && ctx.quickAsk) { done(); ctx.closeExplain?.({ silent: true }); ctx.quickAsk(chosen() || sentence()); return; }
     if (letters[low] && !e.shiftKey) { done(); if (!e.repeat || low === 'j' || low === 'k') letters[low](); }   // a key held down goes through sentences, and marks one once
   }
-  let rolled = 0, rolledAt = 0;
+  // Discrete mouse-wheel notches turn one page per notch; smooth trackpad swipes and their inertia drift turn once per gesture.
+  let rolled = 0, rolledAt = -1e4, lastWheelAt = -1e4, lastDelta = 0, trackpad = false, padLocked = false;
   const roll = (e) => {
     if (!flow.type.turned || e.ctrlKey || e.target.closest?.('.brim')) return;
     const horiz = Math.abs(e.deltaX) > Math.abs(e.deltaY);
     const tbl = horiz && e.target.closest?.('.table');
     if (tbl && tbl.scrollWidth > tbl.clientWidth + 1) return;
-    e.preventDefault(); const t = performance.now(); if (t - rolledAt > 400) rolled = 0;
-    rolled += horiz ? (flow.rtl ? -e.deltaX : e.deltaX) : e.deltaY;
-    if (Math.abs(rolled) >= 60 && t - rolledAt > 260) { flow.turn(rolled > 0 ? 1 : -1); rolled = 0; rolledAt = t; away(true); } else if (!rolledAt) rolledAt = t - 300;
+    e.preventDefault();
+    const t = performance.now(), gap = t - lastWheelAt;
+    const unit = e.deltaMode === 1 ? (flow.geo?.line || 32) : e.deltaMode === 2 ? (flow.geo?.H || 600) : 1;
+    const raw = horiz ? (flow.rtl ? -e.deltaX : e.deltaX) : e.deltaY;
+    const delta = raw * unit;
+    if (!delta) return;
+
+    if (gap > 220) { rolled = 0; trackpad = false; padLocked = false; lastDelta = 0; }
+
+    const abs = Math.abs(delta);
+    const dir = delta > 0 ? 1 : -1;
+    const prevDir = lastDelta > 0 ? 1 : lastDelta < 0 ? -1 : 0;
+    const reversed = prevDir !== 0 && dir !== prevDir;
+    const stepped = e.deltaMode !== 0
+      || (!horiz && e.deltaX === 0 && abs >= 80 && Number.isInteger(raw)
+        && (!lastDelta || gap >= 220 || abs === Math.abs(lastDelta) || abs % 50 === 0 || abs % 60 === 0));
+
+    if (reversed) { rolled = 0; padLocked = false; }
+
+    if (stepped && !trackpad) {
+      lastWheelAt = t; lastDelta = delta; rolled = 0; rolledAt = t; padLocked = true;
+      flow.turn(dir);
+      away(true);
+      return;
+    }
+
+    trackpad = true;
+    const freshPush = padLocked && !reversed && gap > 90 && abs > Math.abs(lastDelta) * 1.6 && abs >= 24;
+    if (freshPush) { padLocked = false; rolled = 0; }
+    lastWheelAt = t; lastDelta = delta;
+
+    if (padLocked) return;
+    rolled += delta;
+    if (Math.abs(rolled) >= 60 && (reversed || t - rolledAt > 180)) {
+      flow.turn(rolled > 0 ? 1 : -1);
+      rolled = 0; rolledAt = t; padLocked = true;
+      away(true);
+    }
   };
   scroller.addEventListener('wheel', roll, { passive: false });
   // The hand often rests on a bar while you read: the page goes on all the same.
