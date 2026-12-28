@@ -368,6 +368,32 @@ try {
     await rpage.close();
   });
 
+  await runner.check('Reader Contents side sheet stays opaque from frame 1 (no page bleed-through in Proof night)', async () => {
+    const ppage = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    await authenticateContext(ppage.context(), srv);
+    ppage.on('pageerror', (e) => errors.push(e.message));
+    await ppage.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#reader/${workId}`);
+    await ppage.waitForSelector('.book .blk');
+    await ppage.evaluate(() => {
+      window.__sheetOps = [];
+      const t0 = performance.now();
+      const tick = () => {
+        const el = document.querySelector('.page-panel:not(.word-panel)');
+        if (el && !el.hidden) window.__sheetOps.push(parseFloat(getComputedStyle(el).opacity));
+        if (performance.now() - t0 < 350) requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
+    await ppage.keyboard.press('c');
+    await ppage.waitForSelector('.page-panel:not([hidden])');
+    const prop = await ppage.evaluate(() => getComputedStyle(document.querySelector('.page-panel:not(.word-panel)')).transitionProperty);
+    await ppage.waitForTimeout(360);
+    const ops = await ppage.evaluate(() => window.__sheetOps);
+    ok(!prop.includes('opacity'), `Contents side sheet must move without fading opacity: ${prop}`);
+    ok(ops.length > 0 && ops.every((v) => v === 1), `Contents side sheet dropped below opacity 1 while opening: ${JSON.stringify(ops)}`);
+    await ppage.close();
+  });
+
   await runner.check('no page errors', async () => is(errors.join(' | '), '', 'errors'));
 } finally {
   if (browser) await browser.close();
