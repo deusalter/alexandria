@@ -24,13 +24,11 @@ function week(dir) {
 export default async function ({ page, dir, shot }) {
   await page.clock.setFixedTime(new Date('2026-12-26T23:00:00Z'));
   await page.click('.lib-lead a[href="#your-reading"]');
-  await page.waitForSelector('.yr-detail');
-  await page.waitForFunction(() => document.querySelector('.yr-detail')?.innerText.includes('pages 1 to 37'));
-  await page.waitForSelector('.yr-band');
+  await page.waitForSelector('.cd-hit');
   await shot('first-evening');
   await page.evaluate(() => { location.hash = '#library'; });
   await page.waitForSelector('.lib-lead');
   week(dir);
   await page.click('.lib-lead a[href="#your-reading"]');
-  await page.waitForFunction(() => document.querySelectorAll('.yr-band').length === 4);
+  await page.waitForFunction(() => document.querySelectorAll('.cd-hit').length >= 5);
 }

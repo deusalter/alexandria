@@ -1,36 +1,47 @@
-import { equal, openReader } from './helpers/reader.mjs';
+import { equal, ok, openReader } from './helpers/reader.mjs';
 import { readings } from './looks/reading-year.mjs';
 
 const t = await openReader(), { check } = t.runner;
 readings(t.dir, 7);
-await check('one sitting, then all the days, can be brought back', async () => {
-  const p = await t.page('#your-reading', { ready: '.yr-detail' });
-  const press = name => p.locator('.yr-page').getByRole('button', { name, exact: true }).click();
+
+await check('trimming minutes in place and removing a sitting both undo with one Step back', async () => {
+  const p = await t.page('#library', { ready: '.lib-lead' });
+  await p.clock.setFixedTime(new Date('2026-12-26T23:00:00Z'));
+  await p.evaluate(() => { location.hash = '#your-reading'; });
+  await p.waitForSelector('.cd-hit');
+
   const count = async n => {
-    await p.waitForFunction(n => document.querySelectorAll('.yr-mark').length === n, n);
+    await p.waitForFunction(k => document.querySelectorAll('.cd-hit').length === k, n);
     const { rows } = await p.evaluate(async () => (await import('/ui/js/archive.js')).api('GET', '/api/reading/sessions'));
     equal(rows.length, n, 'on disk');
   };
+
   await count(6);
-  await press('Edit');
-  await press('Remove all reading time');
+  // Open popover on today's candle, press Escape to dismiss without changing anything
+  await p.locator('.cd-hit').last().click();
+  await p.waitForSelector('.cd-pop');
   await p.keyboard.press('Escape');
-  await p.getByRole('button', { name: 'Done', exact: true }).waitFor();
-  await p.keyboard.press('Escape');
-  await press('Edit');
-  await p.getByRole('button', { name: /Remove this sitting.*Moby.*7:14 pm/i }).click();
+  await p.waitForSelector('.cd-pop', { state: 'detached' });
+  await count(6);
+
+  // Trim today's 42 min sitting down to 25 min in place and restore via Step back
+  await p.locator('.cd-hit').last().click();
+  await p.waitForSelector('.cd-pop');
+  const input = p.locator('.cd-min-input').first();
+  await input.fill('25');
+  await input.press('Enter');
+  await p.waitForFunction(() => /25\s+min/.test(document.querySelector('.cd-callouts')?.innerText || ''));
+  await p.locator('.cd-head').getByRole('button', { name: 'Step back' }).click();
+  await p.waitForFunction(() => /42\s+min/.test(document.querySelector('.cd-callouts')?.innerText || ''));
+
+  // Remove today's sitting and restore via Step back
+  await p.locator('.cd-hit').last().click();
+  await p.waitForSelector('.cd-pop');
+  await p.locator('.cd-pop').getByRole('button', { name: /Remove/i }).first().click();
   await count(5);
-  await press('Step back');
+  await p.locator('.cd-head').getByRole('button', { name: 'Step back' }).click();
   await count(6);
-  await press('Edit');
-  await press('Remove all reading time');
-  await press('Cancel');
-  await count(6);
-  await press('Remove all reading time');
-  await press('Move all');
-  await p.waitForSelector('.nothing');
-  await count(0);
-  await press('Step back');
-  await count(6);
+  ok(/42\s+min/.test(await p.innerText('.cd-callouts')), 'original sitting restored');
 });
+
 await t.finish();

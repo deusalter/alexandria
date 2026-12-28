@@ -53,7 +53,7 @@ const lines = text =>
     .replace(/^(\s*)[-*+] +(\[[ xX/-]\] +)?/gm, '$1• ')
     .replace(/(^| +)\^[\w-]+(?=\r?$)/gm, '');
 /** Words of a note, as they are read. */
-export const noteWords = text => inline(lines(text), still);
+export const noteWords = text => inline(lines(text), still, true);
 /** Words of a draft: headings without their signs, footnotes without their numbers, and no sources. */
 export const HEADING = /^ {0,3}#{1,6}[ \t]+/;
 export const draftWords = text =>

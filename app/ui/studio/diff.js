@@ -1,6 +1,6 @@
 // Two texts of the same chapter, word by word: what was taken out and what was put in, as an editor marks a proof.
 // The signs behind italics are not shown; a word that only changed its dress counts as changed.
-import { item, LEAD, LI, pieces, UNDER } from './setting.js';
+import { closed, item, LEAD, LI, pieces, UNDER } from './setting.js';
 import { pictureIn } from './picture.js';
 
 const MOST = 1200;                                   // more differences than this in one place: the old words, then the new
@@ -64,7 +64,7 @@ function calm(runs) {
 // then, now: the words of a chapter -> [{ kind, op, parts: [{ op, text, c }] }], one for each paragraph. op: 0, -1 gone, 1 new.
 // names: they are titles, and "1. Arrival" is no item of a list.
 export function compare(then, now, names = false) {
-  const LISTED = '\u0002', full = (t) => { const out = []; let goesOn = false, within = false; for (const l of t.replace(/\r\n?/g, '\n').split('\n')) { if (!l.trim()) { goesOn = false; continue; } const li = !names && item(l, goesOn && !within, within); within = li || (within && (goesOn || UNDER.test(l))); goesOn = true; out.push((li ? LISTED : '') + l.trimEnd()); } return out; }, set = (l) => (l[0] === LISTED ? read(l.slice(1), true) : read(l)), A = full(then), B = full(now), ids = new Map(), id = (k) => ids.get(k) ?? (ids.set(k, ids.size), ids.size - 1);
+  const LISTED = '\u0002', norm = (t) => { const s = t.replace(/\r\n?/g, '\n'); return names ? s : closed(s); }, full = (t) => { const out = []; let goesOn = false, within = false; for (const l of norm(t).split('\n')) { if (!l.trim()) { goesOn = false; continue; } const li = !names && item(l, goesOn && !within, within); within = li || (within && (goesOn || UNDER.test(l))); goesOn = true; out.push((li ? LISTED : '') + l.trimEnd()); } return out; }, set = (l) => (l[0] === LISTED ? read(l.slice(1), true) : read(l)), A = full(then), B = full(now), ids = new Map(), id = (k) => ids.get(k) ?? (ids.set(k, ids.size), ids.size - 1);
   const rough = walk(A.map(id), B.map(id)), runs = [];
   for (let i = 0; i < rough.length; i++) {
     const [op, x, y] = rough[i]; if (!op) { runs.push({ op: 0, ts: A.slice(x, y).flatMap(set) }); continue; }

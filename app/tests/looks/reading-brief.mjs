@@ -15,8 +15,6 @@ export function prepare(dir) {
 }
 
 export default async function ({ page, shot }) {
-  await page.waitForSelector('.yr-page .nothing, .yr-page .yr-detail');
+  await page.waitForSelector('.cd-page .nothing, .cd-hit');
   await shot('opened-twice');
-  await page.getByRole('button', { name: 'Edit', exact: true }).click();
-  await page.waitForSelector('.yr-edit');
 }
