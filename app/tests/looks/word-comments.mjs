@@ -16,6 +16,7 @@ export default async ({ page }) => {
   await page.waitForSelector('.word-reply .nt:has-text("just before dawn")');
   await page.evaluate(() => document.fonts.ready);
   if ((await page.locator('.word-signed').first().textContent()) !== 'An Editor, 17 May 2021') throw Error('Signature');
-  if ((await page.locator('.ed-commented').first().textContent()) !== 'the last boat') throw Error('Passage');
+  const words = (await page.locator('.ed-commented').allTextContents()).join('');
+  if (words !== 'the last boat') throw Error('Passage: ' + JSON.stringify(words));
   if (await page.locator('.writing-page .ed-mark').count() !== 1) throw Error('One mark per comment');
 };
