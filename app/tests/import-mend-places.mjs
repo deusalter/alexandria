@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { mendBrokenWordsInBook } from '../server/import/mend-words.mjs';
 import { mendScanFaultsInBook } from '../server/import/mend-scan.mjs';
-import { replaySpanOnChapter } from '../server/import/mend-places.mjs';
+import { replayFurtherOnChapter, replayOffsetOnChapter, replaySpanOnChapter } from '../server/import/mend-places.mjs';
 
-function trial(lines, options = {}) {
+function trialCtx(lines, options = {}) {
   const blocks = lines.map((text, i) => ({ id: 't:'.concat(i + 1), n: i + 1, page: i + 1, kind: 'p', text }));
   const chapter = { id: 't', title: 'At sea', blocks: structuredClone(blocks), form: 'prose' };
   const report = { ops: [], removed: new Set() };
@@ -12,8 +12,13 @@ function trial(lines, options = {}) {
       { report, preserveBlockIds: true, ...options });
   }
   const index = list => new Map(list.map(b => [b.id, b]));
-  return (n, start, end, quote, toId, until) => replaySpanOnChapter(blocks[n - 1].id, start, end, quote, {
-    oldBlocksById: index(blocks), newBlocksById: index(chapter.blocks), ops: report.ops, toId, until,
+  return { oldBlocksById: index(blocks), newBlocksById: index(chapter.blocks), ops: report.ops, blocks, chapter };
+}
+
+function trial(lines, options = {}) {
+  const ctx = trialCtx(lines, options);
+  return (n, start, end, quote, toId, until) => replaySpanOnChapter(ctx.blocks[n - 1].id, start, end, quote, {
+    oldBlocksById: ctx.oldBlocksById, newBlocksById: ctx.newBlocksById, ops: ctx.ops, toId, until,
   });
 }
 
@@ -32,5 +37,46 @@ assert.equal(cut(4, 0, 1, 'A').target, 't:4');
 assert.equal(trial(lines, { canMergeBlocks: () => false })(2, 0, 2, 'it').target, 't:2');
 const broken = trial(['The first voyage was inter-', 'national travel and inter-', 'national trade.']);
 assert.equal(broken(3, 0, 8, 'national').quote, 'international');
-console.log('PASS: stored chapter marks at both edges, across cuts, in chains and at refused joins');
+
+// Single-offset replay (place.*.at, mid.at, bookmarks[*].at) across within-block edits and merges.
+const offCtx = trialCtx(['She stood Wait\u00ac ing by the pier at dawn.', 'Another wait\u00ad ing note stood below.']);
+assert.deepEqual(replayOffsetOnChapter('t:1', 27, offCtx), { block: 't:1', at: 25 });
+assert.deepEqual(replayOffsetOnChapter('t:2', 18, offCtx), { block: 't:2', at: 16 });
+
+// Multi-paragraph `further` mark across two blocks with edits, and across a rejoined cut paragraph.
+const fRec = {
+  textId: 't',
+  target: 't:1',
+  start: 10,
+  end: 27,
+  further: [{ block: 't:2', start: 8, end: 22 }],
+  quote: 'Wait\u00ac ing by the \n\nwait\u00ad ing note',
+};
+const fPlaced = replayFurtherOnChapter(fRec, offCtx);
+assert.deepEqual(fPlaced, {
+  target: 't:1',
+  start: 10,
+  end: 25,
+  further: [{ block: 't:2', start: 8, end: 20 }],
+  quote: 'Waiting by the \n\nwaiting note',
+});
+
+const cutCtx = trialCtx(['Having searched the ledgers for the channel,', 'it had struck me that the tide would turn.']);
+const cutFurther = replayFurtherOnChapter({
+  textId: 't',
+  target: 't:1',
+  start: 32,
+  end: 44,
+  further: [{ block: 't:2', start: 0, end: 16 }],
+  quote: 'the channel,\n\nit had struck me',
+}, cutCtx);
+assert.deepEqual(cutFurther, {
+  target: 't:1',
+  start: 32,
+  end: 61,
+  clearFurther: true,
+  quote: 'the channel, it had struck me',
+});
+
+console.log('PASS: stored chapter marks at both edges, across cuts, in chains, offsets, further spans and at refused joins');
 console.log('failed: 0');

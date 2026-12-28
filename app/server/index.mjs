@@ -67,6 +67,7 @@ const { recoverInterruptedHistoryRestore } = await import('./history/restore.mjs
 const { recoverOwnRestore } = await import('./export/backup.mjs');
 const { finishMove } = await import('./notes/half-moved.mjs');
 const { recoverInterruptedReplaces } = await import('./import/common.mjs');
+const { recoverPendingMends } = await import('./import/mend-existing.mjs');
 const { finishAllRenames } = await import('./manuscripts/draft.mjs');
 const { noted } = await import('./manuscripts/days.mjs');
 const { noteCheckActivity, startCheckScheduler, stopCheckScheduler } = await import('./check/index.mjs');
@@ -362,6 +363,7 @@ export async function startServer({
   await ensureArchiveLayout(resolvedArchiveDir, { tempCleanup: false });
   await recoverInterruptedHistoryRestore(resolvedArchiveDir).catch(() => {});
   await recoverInterruptedReplaces(resolvedArchiveDir).catch(() => {});
+  await recoverPendingMends(resolvedArchiveDir).catch(() => {});
   await finishAllRenames(resolvedArchiveDir).catch(() => {});
   await finishMove(resolvedArchiveDir).catch(() => {});
   const archiveIndex = retainArchiveIndex(resolvedArchiveDir, { watch: true });
