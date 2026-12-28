@@ -458,7 +458,7 @@ function yours(P, m) {
   still.append(h('div', { class: 'sheet-end' }));
   let now = null; // the same day under your hands
   const boxes = el => [...el.querySelectorAll('.md-box:not(:disabled)')]; // of what is only shown none can be ticked
-  const open = async (at, box = -1, wanted = () => true, stays = false) => {
+  const open = async (at, box = -1, wanted = () => !document.activeElement?.closest?.('[role="menu"], .menu-list'), stays = false) => {
     // What you pressed, and how high it stood then: the day may stand elsewhere by the time its file is here.
     const pressed = at ? [...still.children].findLastIndex(x => (at.target === still ? !x.hidden && x.getBoundingClientRect().top <= at.clientY : x.contains(at.target))) : -1,
       stood = still.children[pressed]?.getBoundingClientRect().top;

@@ -17,7 +17,7 @@ async function archive(files = {}) {
 async function open(srv, [width, height], before = () => {}) {
   const c = await browser.newContext({ viewport: { width, height }, reducedMotion: 'reduce' }); await authenticateContext(c, srv);
   const p = await c.newPage(); p.setDefaultTimeout(20000); p.on('pageerror', (e) => errors.push(e.message)); await before(p);
-  await p.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#human-memory`, { timeout: 45000 }); await p.waitForSelector('.today .db-write'); return p;
+  await p.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#human-memory/daybook`, { timeout: 45000 }); await p.waitForSelector('.today .db-write'); return p;
 }
 const drawn = (p) => p.waitForFunction(() => { const n = document.querySelector('.db-num.is-drawn'), is = document.documentElement.dataset; return n && n._key?.startsWith(`${is.theme} ${is.light} `) && n.querySelector('canvas, svg'); });
 /** What is wrong with the page as it stands: ink on the words, a number that is cut off or has no ink. */
