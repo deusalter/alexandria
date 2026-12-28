@@ -1224,6 +1224,32 @@ export function memoryEntries(db) {
   });
 }
 
+// Only 10 → 11. Same schema and privacy rules, different author credits.
+// Either version could strip a credit separated by a dash (even in a
+// filename), and 11 also recognises parentheses. Let normal reconciliation
+// refresh the affected books, including chapters and search, after a restart
+// too. A negative size can never match a file. Keep the other file stamps.
+function refreshBookLabels(db) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    if (db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value === '10') {
+      const refresh = db.prepare("UPDATE files SET size = -1 WHERE entity_id = ? AND kind IN ('book_meta', 'book_text')");
+      for (const { id, raw_meta_json } of db.prepare('SELECT id, raw_meta_json FROM works').iterate()) {
+        const meta = JSON.parse(raw_meta_json);
+        const credit = /[\s_][-–—][\s_]|\(/u;
+        if (credit.test(meta.title) || credit.test(meta.sourceFilename)) refresh.run(id);
+      }
+      db.exec("DELETE FROM graph_cache; UPDATE meta SET value = value + 1 WHERE key = 'revision'; UPDATE meta SET value = '11' WHERE key = 'schema_version'");
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    if (isLockedOrBusyError(err) || isReadOnlyFsError(err)) throw err;
+    return false; // incomplete cache, use the usual rebuild
+  }
+  return db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value === '11';
+}
+
 export class ArchiveIndex extends EventEmitter {
   constructor(archiveDir) {
     super();
@@ -1329,7 +1355,7 @@ export class ArchiveIndex extends EventEmitter {
         if (hasMeta) {
           const row = db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get();
           const currentVer = row ? Number(row.value) : 0;
-          if (currentVer !== SCHEMA_VERSION) {
+          if (currentVer !== SCHEMA_VERSION && !(currentVer === 10 && SCHEMA_VERSION === 11 && refreshBookLabels(db))) {
             db.close();
             return { rebuild: true };
           }
