@@ -282,10 +282,7 @@ export function createBookPageModel(w) {
         if (blockIdx > bi || (blockIdx === bi && off >= bo)) localCol = i + 1;
         else break;
       }
-      const ownPages = chBreaks.length + 1;
-      const localIdx = ch.pages === ownPages
-        ? Math.min(ch.pages - 1, localCol)
-        : (ownPages <= 1 ? 0 : Math.min(ch.pages - 1, Math.round((localCol / (ownPages - 1)) * (ch.pages - 1))));
+      const localIdx = Math.min(ch.pages - 1, localCol);
       const page = ch.startPage + localIdx;
       // Place f inside this page's slice ordered by (blockIdx, off) so multiple notes on the same page stay in reading order.
       const prevBreak = localCol > 0 ? chBreaks[localCol - 1] : [0, 0];
