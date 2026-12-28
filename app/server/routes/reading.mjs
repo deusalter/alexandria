@@ -32,7 +32,7 @@ function reader(req, root) {
       await entry.clock?.flush();
       entry.clock = null;
     },
-    async receive(client, event, view) {
+    async receive(client, event, view, idle) {
       if (event === 'focus' && !entry.clock) {
         if ((await getState(root)).state['reading.keep'] === false) return { off: true };
         entry.clock = await openClock(root);
@@ -40,7 +40,7 @@ function reader(req, root) {
       if (!entry.clock || paused.size) return { paused: true };
       if (event === 'focus') entry.owner = client;
       if (entry.owner !== client) return { paused: true };
-      entry.clock.observe(client, event, view);
+      entry.clock.observe(client, event, view, idle);
       if (event === 'blur' || event === 'end') entry.owner = null;
       return { pace: entry.clock.pace(view?.book) };
     },
@@ -73,10 +73,11 @@ export const routes = [
     },
   })),
   { method: 'POST', path: '/api/reading/clock', async handler(req, res, { archiveDir, readJsonBody, sendJson, httpError }) {
-    const client = req.headers['x-alexandria-client'], { event, view } = await readJsonBody(req) || {};
+    const client = req.headers['x-alexandria-client'], { event, view, idle } = await readJsonBody(req) || {};
     if (!client || !['focus', 'move', 'pulse', 'jump', 'blur', 'end'].includes(event)) throw httpError(400, 'Unknown reading event.');
+    if (idle !== undefined && !(Number.isFinite(idle) && idle >= 0 && idle <= 86400)) throw httpError(400, 'Unknown reading event.');
     const entry = reader(req, archiveDir);
-    sendJson(res, 200, await entry.run(() => entry.receive(client, event, view)));
+    sendJson(res, 200, await entry.run(() => entry.receive(client, event, view, idle)));
   } },
   { method: 'GET', path: '/api/reading/keep', async handler(_req, res, { archiveDir, sendJson }) {
     sendJson(res, 200, { keep: (await getState(archiveDir)).state['reading.keep'] !== false });
