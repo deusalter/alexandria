@@ -194,6 +194,29 @@ try {
     await ctx.close();
   });
 
+  for (const changed of [false, true]) await runner.check('Notes reads the first folder alongside its module' + (changed ? ' and drops a stale reply' : ' only once'), async () => {
+    const { ctx, page } = await open('#library');
+    let release, requests = 0;
+    const held = new Promise(resolve => { release = resolve; });
+    try {
+      await page.route('**/ui/js/places/your-memory.js', async route => { await held; await route.continue(); });
+      await page.route('**/api/notes/tree?folder=', route => {
+        const name = ++requests === 1 ? 'Garden' : 'Harbour';
+        return route.fulfill({ json: { files: [], folders: [{ name, path: name }] } });
+      });
+      const tree = page.waitForResponse('**/api/notes/tree?folder=', { timeout: 10000 });
+      await page.evaluate(() => window.AX.go('#human-memory'));
+      await tree;
+      if (changed) await page.evaluate(async () => (await import('/ui/js/mind/folders.js')).forget());
+      release();
+      await page.locator('.nc-dir').filter({ hasText: changed ? 'Harbour' : 'Garden' }).first().waitFor();
+      assert.equal(requests, changed ? 2 : 1);
+    } finally {
+      release();
+      await ctx.close();
+    }
+  });
+
   await runner.check('a screen that could not be fetched comes by itself once it can', async () => {
     const { ctx, page } = await open('#library');
     // Ask is shut where no agent is installed, as on the machines at GitHub.
