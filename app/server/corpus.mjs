@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { setImmediate as yieldToRequests } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { loadArchive, withArchiveIndex } from './archive.mjs';
 import { loadAllDiscoveries } from './connections/store.mjs';
@@ -325,11 +326,17 @@ export async function buildCorpusScript(archiveDir, opts = {}) {
     }
     const data = await buildCorpusData(archiveDir, { includeBlocks: false, includeTexts: false });
     const runtime = getRuntimeSource();
-    const precomputed = await getCachedGraph(archiveDir, { seed: 1 });
+    // A fresh graph arrives as bytes. Give pending requests a turn between
+    // saving the worker result, decoding it and looking up the first openings.
+    const built = await getCachedGraph(archiveDir, { seed: 1, encoded: true });
+    await yieldToRequests();
+    const precomputed = Buffer.isBuffer(built) ? JSON.parse(built.toString()) : built;
+    if (precomputed !== built) await yieldToRequests();
     const [graphTexts, graphLinkedNotes] = await Promise.all([
       loadGraphNodeTexts(archiveDir, precomputed),
       loadGraphLinkedNotes(archiveDir, precomputed),
     ]);
+    await yieldToRequests();
     // Merge graph node texts (with openings & full marked blocks/footnotes) into lean data.texts
     const existingById = new Map(data.texts.map((t) => [t.id, t]));
     for (const gt of graphTexts) {
@@ -339,6 +346,7 @@ export async function buildCorpusScript(archiveDir, opts = {}) {
     data.linkedNotes = graphLinkedNotes;
     data.meta.graphOnDemand = false;
     const graphSource = buildClientGraphSource(data, { precomputed });
+    await yieldToRequests();
     const json = serializeSafeJson(data);
     const script = `(function (root) {
   'use strict';

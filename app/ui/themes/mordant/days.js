@@ -22,7 +22,7 @@ function draw(row, night) {
   if (row.dataset.grown === key) return; row.dataset.grown = key; row.querySelectorAll(':scope > .m-grown').forEach((e) => e.remove());
   const sway = kit.wander(numberOf(row.dataset.date)), i = all.indexOf(row), x = (k) => X + 3 * sway(k * .8), a = x(i), b = x(i + 1), parts = [], w = 1.2 + Math.min(1, i / 12) * .9, today = at && row.matches('.today'); let from = 0;
   if (at && !note && (many || today)) { // the day itself
-    const look = { z: 1, ink: 'currentColor', cells: painted(kit.scale, night) }, r = many ? width(many) : 0, y = many ? 15 : 16; from = 48;
+    const look = { z: 1, ink: 'currentColor', cells: painted(kit.scale, night) }, r = many ? width(many) : 0, y = !many ? 16 : today ? 15 : 10; from = 48; // beside the number, clear of the longest name of a day under it
     parts.push(pen(`M22 ${y}C${n(22 + 3 * sway(4))} ${y + 14} ${n(a)} ${on ? 34 : 38} ${n(a)} 48`, w), ...(on ? [] : [pen(`M${n(a)} 48c0 7 9 7 9 1c0 -4 -6 -4 -5 0`, w * .8)]), many ? piece('open', YOURS, 22, y, 36 * sway(1), r / 12.6, look) : piece('bud', YOURS, 22, y, 8 + 10 * sway(1), 1.1, look));
   } else if (note) { // a place in a book: its leaf, a small one where the date stands beside it
     const y = at ? 20 : 18, size = at ? .42 : .84 + .1 * sway(i * 1.7 + 30), book = kit.A.get(row.dataset.id)?.workId || '', l = leaf(numberOf(row.dataset.id), { dye: DYES[dyeOf(book)], night }); from = y;
