@@ -66,6 +66,8 @@ export function layoutMargins(P, { view = null, tethers = true, skipBook = false
   const body = P.body.getBoundingClientRect(), col = P.col.getBoundingClientRect();
   const scaleZ = parseFloat(getComputedStyle(P.page).getPropertyValue('--ax-scale')) || 1;
   const labels = marginLabels(P, col, view);
+  // Only the notes on this side inherit its inset. Setting it on the page
+  // makes the browser style the entire chapter again for each margin.
   for (const [side, prop] of [['right', '--leaf-inset-r'], ['left', '--leaf-inset-l']]) {
     const target = P[side], box = target.getBoundingClientRect();
     let val = '';
