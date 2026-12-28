@@ -389,7 +389,6 @@ export function makeNotes(o) {
     group: 'selbar',
     coexist: true,
     dismissOutside: true,
-    ignoreOutside: (t) => Boolean(t?.closest?.('.column')),
     restoreFocus: false,
     handleFocus: false,
     isOpen: () => !bar.hidden,

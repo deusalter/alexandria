@@ -122,9 +122,20 @@ try {
     is(afterBare.hidden, true, 'Contents closed by held bare-page press');
     is(afterBare.notesCount, 0, 'held bare-page press did not begin a margin note');
 
-    // Press beside on a real control (Type button in .read-foot) closes Contents AND opens Type on first press
+    // Press beside on Search button in .read-foot while Contents is open switches straight to Search on one press
     await btn.click();
     await page.waitForSelector('.page-panel:not([hidden])');
+    await page.locator('.read-foot button', { hasText: 'Search' }).click();
+    const afterSearchSwitch = await page.evaluate(() => ({
+      contentsHidden: document.querySelector('.page-panel:not(.word-panel)').hidden,
+      searchExpanded: document.querySelectorAll('.read-foot button')[1]?.getAttribute('aria-expanded'),
+      activeIsFind: document.activeElement?.matches('.pp-find'),
+    }));
+    is(afterSearchSwitch.contentsHidden, false, 'panel stays open when switching Contents to Search');
+    is(afterSearchSwitch.searchExpanded, 'true', 'Search marked expanded on first press');
+    is(afterSearchSwitch.activeIsFind, true, 'Find focused on first Search press');
+
+    // Press beside on a real control (Type button in .read-foot) closes Contents AND opens Type on first press
     await page.locator('.read-foot button', { hasText: 'Type' }).click();
     const afterCtrl = await page.evaluate(() => ({
       contentsHidden: document.querySelector('.page-panel:not(.word-panel)').hidden,
@@ -298,6 +309,45 @@ try {
     }));
     is(afterEsc.hidden, true, 'selbar closed on Escape');
     is(afterEsc.collapsed, true, 'selection cleared on Escape');
+
+    // Re-open selbar, then press and hold (650ms) on blank space inside .column -> closes selbar without placing a Caret
+    const blankSpot = await page.evaluate(() => {
+      const blk = [...document.querySelectorAll('.book .blk')].find((p) => p._text && p._text.length > 20);
+      const walker = document.createTreeWalker(blk, NodeFilter.SHOW_TEXT);
+      let tn = null;
+      for (let n; (n = walker.nextNode());) {
+        if (!n.parentElement.closest('.pn') && n.textContent.trim().length > 10) { tn = n; break; }
+      }
+      const r = document.createRange();
+      r.setStart(tn, 0);
+      r.setEnd(tn, Math.min(12, tn.length));
+      const s = getSelection();
+      s.removeAllRanges();
+      s.addRange(r);
+      document.dispatchEvent(new Event('selectionchange'));
+      const head = document.querySelector('.book .text-title, .book .blk');
+      const hr = head.getBoundingClientRect();
+      return { x: Math.round(hr.right - 6), y: Math.round(hr.top + hr.height / 2) };
+    });
+    await page.waitForSelector('.reading-host .selbar:not([hidden])');
+    await page.mouse.move(blankSpot.x, blankSpot.y);
+    await page.mouse.down();
+    await page.waitForTimeout(650);
+    const duringHold = await page.evaluate(() => ({
+      hidden: document.querySelector('.reading-host .selbar').hidden,
+      selType: getSelection().type,
+    }));
+    await page.mouse.up();
+    const afterHold = await page.evaluate(() => ({
+      hidden: document.querySelector('.reading-host .selbar').hidden,
+      selType: getSelection().type,
+      rangeCount: getSelection().rangeCount,
+    }));
+    is(duringHold.hidden, true, 'selbar closed on bare .column press');
+    is(duringHold.selType, 'None', 'no Caret placed inside .column while held');
+    is(afterHold.hidden, true, 'selbar stays closed after release');
+    is(afterHold.selType, 'None', 'no Caret placed inside .column after release');
+    is(afterHold.rangeCount, 0, 'selection cleared cleanly');
   });
 
   await runner.check('reduced motion removes movement and duration on Reader overlays', async () => {
