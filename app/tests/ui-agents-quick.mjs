@@ -165,6 +165,21 @@ try {
     await page.keyboard.press('Alt+a');
     await page.waitForSelector('.dl-leaf .dlg .dl-line:focus');
 
+    // Opened from the bar / shortcut with nothing chosen in facing pages: never drops over the left page being read
+    const barAskInfo = await page.evaluate(() => {
+      const el = document.querySelector('.dl-leaf');
+      const lr = el.getBoundingClientRect();
+      const host = document.querySelector('.reading-host.turning').getBoundingClientRect();
+      const mid = host.left + host.width / 2;
+      const leftText = [...document.querySelectorAll('.book .column [data-block]')]
+        .flatMap((b) => [...b.getClientRects()])
+        .filter((r) => r.width > 12 && r.height > 8 && r.left >= host.left && r.right <= mid + 4 && r.top >= host.top && r.bottom <= host.bottom - 48);
+      const coversLeftPage = leftText.some((r) => lr.left < r.right - 1 && lr.right > r.left + 1 && lr.top < r.bottom - 1 && lr.bottom > r.top + 1);
+      return { side: el.dataset.side, coversLeftPage, left: Math.round(lr.left), right: Math.round(lr.right) };
+    });
+    assert.ok(['margin', 'clear', 'facing'].includes(barAskInfo.side), 'unchosen Ask must stand in margin, clear space, or facing page: ' + JSON.stringify(barAskInfo));
+    assert.equal(barAskInfo.coversLeftPage, false, 'unchosen Ask must not cover the page being read: ' + JSON.stringify(barAskInfo));
+
     // Opening the model list inside the leaf renders INLINE inside the leaf (never floating over book text)
     await page.locator('.dl-leaf .dl-who [data-agent="claude"]').click();
     await page.waitForSelector('.dl-leaf .mdl-list.is-inline');

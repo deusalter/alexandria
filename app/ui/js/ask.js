@@ -278,6 +278,22 @@ function pageBoundsOf(P, about, rect) {
   };
 }
 
+/** Visible text rectangles on the open Reader spread/page so unchosen Ask avoids covering words being read. */
+function visibleReadingRects(P) {
+  if (!P?.col) return [];
+  const host = P.col.closest('.reading-host.turning')?.getBoundingClientRect() || P.col.getBoundingClientRect();
+  const out = [];
+  for (const el of P.col.querySelectorAll('[data-block], .text-head')) {
+    if (el.matches('.shut')) continue;
+    for (const r of el.getClientRects()) {
+      if (r.width > 4 && r.height > 4 && r.right > host.left + 1 && r.left < host.right - 1 && r.bottom > host.top + 1 && r.top < host.bottom - 1) {
+        out.push(r);
+      }
+    }
+  }
+  return out;
+}
+
 /** In the left margin beside its words, in the shared leaf when the margin is narrow, or at the right edge when there is no margin. */
 function stand(o) {
   const { P, block } = o.about;
@@ -293,6 +309,7 @@ function stand(o) {
     o.leaf = openLeaf({
       anchor: () => anchorRectOf(o),
       bounds: () => pageBoundsOf(P, o.about, anchorRectOf(o)),
+      avoidReading: !o.about.chosen ? () => visibleReadingRects(P) : null,
       label: 'Ask',
       className: 'dl-leaf',
       agent: o.view.agent || lastOf(o)?.by || null,
@@ -796,9 +813,10 @@ export async function openQuickAsk() {
   }).leaf;
 }
 
-export function openAsk({ direct = false } = {}) {
+export function openAsk({ direct = false, unchosen = false } = {}) {
   if (!direct && (state.place?.ask?.() || state.about?.ask?.())) return;
   const about = passage(), page = about.P, inEditor = page && page.getEditorSelection && page.getEditorSelection();
+  if (unchosen) delete about.chosen;
   const same = !!open && !!about.quote && about.quote === open.about.quote && about.textId === open.about.textId && about.nth === open.about.nth; // these words, in this place, are asked about already
   const chosen = !same && (!getSelection().isCollapsed || !!(inEditor && inEditor.quote));
   if (open && !chosen) { uncover(open.about); open.view.focus(); keepInView(open); return; }
