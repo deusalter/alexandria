@@ -113,31 +113,50 @@ function stripFrontmatter(raw) {
   return String(raw || '').replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '');
 }
 
-function renderNoteMarkdown(raw, onWikiLink) {
+function renderNoteMarkdown(raw, onWikiLink, skipTitle = '') {
   const body = stripFrontmatter(raw).trim();
   if (!body) return h('p', { class: 'tb-note-empty' }, 'This note is empty.');
-  const blocks = body.split(/\r?\n[ \t]*\r?\n+/);
+  const lines = body.split(/\r?\n/);
   const frag = document.createDocumentFragment();
-  for (const block of blocks) {
-    const lines = block.split(/\r?\n/);
-    const first = lines[0]?.trim() || '';
-    if (!first) continue;
-    const hm = /^(#{1,4})\s+(.+)$/.exec(first);
-    if (hm && lines.length === 1) {
-      frag.append(h('h4', { class: 'tb-note-h' }, md(hm[2], { link: onWikiLink })));
+  const skipNorm = String(skipTitle || '').trim().toLowerCase();
+  let i = 0;
+  let skippedLead = false;
+
+  while (i < lines.length) {
+    const trimmed = lines[i].trim();
+    if (!trimmed) { i++; continue; }
+    const hm = /^(#{1,4})\s+(.+)$/.exec(trimmed);
+    if (hm) {
+      const text = hm[2].trim();
+      if (!skippedLead && skipNorm && text.toLowerCase() === skipNorm) {
+        skippedLead = true;
+        i++;
+        continue;
+      }
+      skippedLead = true;
+      frag.append(h('h4', { class: 'tb-note-h' }, md(text, { link: onWikiLink })));
+      i++;
       continue;
     }
-    if (lines.every((l) => /^\s*[-*•]\s+/.test(l))) {
-      frag.append(
-        h(
-          'ul',
-          { class: 'tb-note-ul' },
-          ...lines.map((l) => h('li', null, md(l.replace(/^\s*[-*•]\s+/, ''), { link: onWikiLink })))
-        )
-      );
+    if (/^[-*•]\s+/.test(trimmed)) {
+      const items = [];
+      while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i])) {
+        items.push(lines[i].replace(/^\s*[-*•]\s+/, '').trim());
+        i++;
+      }
+      skippedLead = true;
+      frag.append(h('ul', { class: 'tb-note-ul' }, ...items.map((it) => h('li', null, md(it, { link: onWikiLink })))));
       continue;
     }
-    frag.append(h('p', { class: 'tb-note-p' }, md(lines.join(' '), { link: onWikiLink })));
+    const para = [];
+    while (i < lines.length) {
+      const t = lines[i].trim();
+      if (!t || /^(#{1,4})\s+/.test(t) || /^[-*•]\s+/.test(t)) break;
+      para.push(t);
+      i++;
+    }
+    skippedLead = true;
+    frag.append(h('p', { class: 'tb-note-p' }, md(para.join(' '), { link: onWikiLink })));
   }
   return frag;
 }
@@ -1218,7 +1237,7 @@ export function mountHome(host, route, ctx) {
             ? h('div', { class: 'tb-reader-md' }, renderNoteMarkdown(content, (target) => {
                 const match = (findNotesCache || []).find((n) => n.title?.toLowerCase() === String(target || '').toLowerCase());
                 if (match) openNoteBeside(match);
-              }))
+              }, readingNote.title))
             : h('p', { class: 'tb-note-empty' }, 'Opening…')
         )
       );
@@ -1618,7 +1637,7 @@ export function mountFolderHome(host, route, ctx) {
           'div',
           { class: 'tb-reader-body' },
           h('h3', { class: 'tb-reader-title' }, readingNote.title),
-          content != null ? h('div', { class: 'tb-reader-md' }, renderNoteMarkdown(content, () => {})) : h('p', { class: 'tb-note-empty' }, 'Opening…')
+          content != null ? h('div', { class: 'tb-reader-md' }, renderNoteMarkdown(content, () => {}, readingNote.title)) : h('p', { class: 'tb-note-empty' }, 'Opening…')
         )
       );
       return;

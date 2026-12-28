@@ -278,9 +278,9 @@ html[data-light=night] .page.studio-table {
   flex-direction: column;
   text-align: left;
   width: 100%;
-  min-height: clamp(248px, 32vh, 300px);
-  max-height: clamp(296px, 38vh, 360px);
-  padding: clamp(20px, 2vw, 30px) clamp(24px, 2.6vw, 42px) clamp(18px, 1.8vw, 26px);
+  min-height: clamp(244px, 31vh, 296px);
+  max-height: clamp(324px, 41vh, 364px);
+  padding: clamp(16px, 1.8vw, 28px) clamp(20px, 2.5vw, 40px) clamp(16px, 1.6vw, 24px);
   box-sizing: border-box;
   background: var(--tb-paper);
   border: 1px solid var(--tb-paper-edge);
@@ -376,11 +376,11 @@ html[data-light=night] .page.studio-table {
 }
 
 .tb-open-title {
-  margin: 0 0 14px;
+  margin: 0 0 10px;
   font-family: var(--f-display);
   font-style: var(--title-style, normal);
   font-weight: var(--title-weight, 400);
-  font-size: clamp(20px, calc(24 * var(--u, 1px)), 28px);
+  font-size: clamp(19px, calc(23 * var(--u, 1px)), 27px);
   line-height: 1.2;
   letter-spacing: -0.01em;
   color: var(--ink);
@@ -391,12 +391,12 @@ html[data-light=night] .page.studio-table {
   overflow: hidden;
   max-width: 64ch;
   font-family: var(--f-text);
-  font-size: clamp(15.5px, calc(17.5 * var(--u, 1px)), 18.5px);
-  line-height: 1.66;
+  font-size: clamp(15px, calc(16.5 * var(--u, 1px)), 18px);
+  line-height: 1.58;
   color: var(--ink);
   display: flex;
   flex-direction: column;
-  justify-content: flex-end;
+  justify-content: flex-start;
 }
 
 .tb-open-prose.is-continued {
