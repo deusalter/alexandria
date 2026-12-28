@@ -133,6 +133,11 @@ try {
     await page.waitForFunction(() => document.querySelector('.qk-leaf .qk-sig')?.textContent === 'Claude Code · Opus 5.6');
     assert.equal(calls[1].trigger, 'stronger');
     assert.equal(calls[1].quick, false);
+    const remembered = await page.evaluate(async id => {
+      const { escalatedKinds } = await import('/ui/js/models.js');
+      return [escalatedKinds(id), escalatedKinds('another-book'), escalatedKinds()];
+    }, work.id);
+    assert.deepEqual(remembered, [['define'], [], []]);
     assert.equal(await page.locator('.qk-leaf .qk-up').count(), 0, 'no Ask stronger button once already on strongest');
 
     // Press Keep -> saves into summons/ and adds gloss to margin
