@@ -1,10 +1,18 @@
 // An unfamiliar word should not hide a line you marked, even in a small library.
 import assert from 'node:assert/strict';
+import { loosely, nearly, telltale } from '../ui/js/match.js';
 import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, startRealServer } from './ui-harness.mjs';
 
 const runner = createRunner(), srv = await startRealServer();
 let browser;
 try {
+  await runner.check('two clues together precede the same two spread across a line of the same length', () => {
+    const words = loosely('blue dish windowsill'), tale = telltale(words, [2, 0, 2], 30);
+    const between = 'a house at the turn of the road with white shutters and a seat outside ';
+    const near = nearly(tale, '', [between + 'blue saucer on the windowsill']);
+    const far = nearly(tale, '', ['blue saucer on ' + between + 'the windowsill']);
+    assert.ok(near.score > far.score);
+  });
   const quote = 'blue saucer on the windowsill';
   const book = await importEpubApi(srv.baseUrl, createSampleEpub({
     title: 'The Lodging', author: 'Ada Wick', chapters: [
@@ -30,6 +38,9 @@ try {
     return page.locator('.fi-hit').first();
   };
   await runner.check('a missing word does not hide a mark containing the other two together', async () => {
+    assert.doesNotMatch(await (await ask('blue dish kettle')).getAttribute('data-id'), /^marked /);
+    await ask('"blue dish windowsill"');
+    assert.equal(await page.locator('.fi-hit').count(), 0);
     const first = await ask('blue dish windowsill');
     assert.match(await first.getAttribute('data-id'), /^marked /);
     assert.deepEqual(await first.locator('.fi-line mark').allTextContents(), ['blue', 'windowsill']);
