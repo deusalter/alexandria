@@ -239,54 +239,59 @@ function makeDictionaryCache() {
   };
 }
 
+function advanceQuoteState(state, text, from, to) {
+  const len = text ? text.length : 0;
+  const end = Math.min(to, len);
+  for (let pos = from; pos < end; pos++) {
+    const ch = text[pos];
+    if (ch === '"') { state.straightDouble++; continue; }
+    if (ch === '“') { state.curlyDouble++; continue; }
+    if (ch === '”') { state.curlyDouble = Math.max(0, state.curlyDouble - 1); continue; }
+    if (ch === '‘') {
+      const prev = pos > 0 ? text[pos - 1] : '';
+      if (!prev || /[\s(—–-]/.test(prev)) state.curlySingle++;
+      continue;
+    }
+    if (ch === '’' || ch === "'") {
+      const prev = pos > 0 ? text[pos - 1] : '';
+      const next = pos + 1 < len ? text[pos + 1] : '';
+      // Plural or -s possessive (`boys' sake`, `James’ House`) is an apostrophe, never a closing quote.
+      const isPluralPossessive =
+        (prev === 's' || prev === 'S') &&
+        pos >= 2 && /\p{L}/u.test(text[pos - 2]) &&
+        (next === ' ' || next === '\t') &&
+        pos + 2 < len && /\p{L}/u.test(text[pos + 2]);
+      if (isPluralPossessive) continue;
+      if (ch === '’') {
+        if ((!next || /[\s.,;:!?)\]]/.test(next)) && !/\p{L}/u.test(next)) {
+          state.curlySingle = Math.max(0, state.curlySingle - 1);
+        }
+      } else {
+        const isOpen = (!prev || /[\s(—–-]/.test(prev)) && /\p{L}/u.test(next);
+        const isClose = !isOpen && (!next || /[\s.,;:!?)\]]/.test(next)) && !/\p{L}/u.test(next);
+        if (isOpen) state.straightSingle++;
+        else if (isClose) state.straightSingle = Math.max(0, state.straightSingle - 1);
+      }
+    }
+  }
+}
+
+function isQuoteStateOpen(state) {
+  return (state.straightDouble % 2 === 1) || state.curlyDouble > 0 || state.curlySingle > 0 || state.straightSingle > 0;
+}
+
 function makeQuoteTracker(text) {
+  const state = { straightDouble: 0, curlyDouble: 0, curlySingle: 0, straightSingle: 0 };
   let pos = 0;
-  let straightDouble = 0;
-  let curlyDouble = 0;
-  let curlySingle = 0;
-  let straightSingle = 0;
   const len = text ? text.length : 0;
   return (limit) => {
     const end = Math.min(limit, len);
-    for (; pos < end; pos++) {
-      const ch = text[pos];
-      if (ch === '"') { straightDouble++; continue; }
-      if (ch === '“') { curlyDouble++; continue; }
-      if (ch === '”') { curlyDouble = Math.max(0, curlyDouble - 1); continue; }
-      if (ch === '‘') {
-        const prev = pos > 0 ? text[pos - 1] : '';
-        if (!prev || /[\s(—–-]/.test(prev)) curlySingle++;
-        continue;
-      }
-      if (ch === '’' || ch === "'") {
-        const prev = pos > 0 ? text[pos - 1] : '';
-        const next = pos + 1 < len ? text[pos + 1] : '';
-        // Plural or -s possessive (`boys' sake`, `James’ House`) is an apostrophe, never a closing quote.
-        const isPluralPossessive =
-          (prev === 's' || prev === 'S') &&
-          pos >= 2 && /\p{L}/u.test(text[pos - 2]) &&
-          (next === ' ' || next === '\t') &&
-          pos + 2 < len && /\p{L}/u.test(text[pos + 2]);
-        if (isPluralPossessive) continue;
-        if (ch === '’') {
-          if ((!next || /[\s.,;:!?)\]]/.test(next)) && !/\p{L}/u.test(next)) {
-            curlySingle = Math.max(0, curlySingle - 1);
-          }
-        } else {
-          const isOpen = (!prev || /[\s(—–-]/.test(prev)) && /\p{L}/u.test(next);
-          const isClose = !isOpen && (!next || /[\s.,;:!?)\]]/.test(next)) && !/\p{L}/u.test(next);
-          if (isOpen) straightSingle++;
-          else if (isClose) straightSingle = Math.max(0, straightSingle - 1);
-        }
-      }
+    if (end > pos) {
+      advanceQuoteState(state, text, pos, end);
+      pos = end;
     }
-    return (straightDouble % 2 === 1) || curlyDouble > 0 || curlySingle > 0 || straightSingle > 0;
+    return isQuoteStateOpen(state);
   };
-}
-
-function isInsideOpenQuote(textBefore) {
-  if (!textBefore) return false;
-  return makeQuoteTracker(textBefore)(textBefore.length);
 }
 
 /**
@@ -526,61 +531,105 @@ export function mendBlockText(text, { isEnglish, keepPunctSpace, bookWords, book
   return { text: nextText, edits, count: edits.length, mapOffset };
 }
 
-function mergeRangeList(a, b, offset) {
-  const out = [];
-  if (Array.isArray(a)) for (const r of a) out.push(r);
-  if (Array.isArray(b)) for (const r of b) out.push([r[0] + offset, r[1] + offset, ...r.slice(2)]);
-  return out;
-}
+/** Assemble a chain of cross-block broken-word joins into `chain[0].block` in a single linear pass. */
+function finalizeBrokenBlockChain(chain) {
+  if (chain.length <= 1) return;
+  const first = chain[0].block;
+  const parts = [];
+  const baseOffsets = [];
+  const clampLens = [];
+  let cursor = 0;
 
-/** Merge `next` block directly onto `prev` after a broken word across a page/paragraph split. */
-function mergeBrokenBlocks(prev, next, action, sepLen) {
-  const baseText = action === 'join'
-    ? prev.text.slice(0, prev.text.length - sepLen)
-    : (sepLen > 0 ? prev.text.slice(0, prev.text.length - sepLen) + '-' : prev.text + '-');
-  const offset = baseText.length;
-  const fullText = baseText + next.text;
+  for (let k = 0; k < chain.length; k++) {
+    const raw = chain[k].block.text || '';
+    baseOffsets.push(cursor);
+    if (k + 1 < chain.length) {
+      const { action, sepLen } = chain[k + 1];
+      const trimmed = action === 'join'
+        ? raw.slice(0, raw.length - sepLen)
+        : (sepLen > 0 ? raw.slice(0, raw.length - sepLen) + '-' : raw + '-');
+      parts.push(trimmed);
+      clampLens.push(trimmed.length);
+      cursor += trimmed.length;
+    } else {
+      parts.push(raw);
+      clampLens.push(raw.length);
+      cursor += raw.length;
+    }
+  }
 
-  // Clamp ranges on `prev` if trailing separator was stripped.
-  const clampPrev = (pos) => Math.min(pos, offset);
+  const fullText = parts.join('');
   for (const key of ['em', 'strong', 'sc', 'strike']) {
-    const a = Array.isArray(prev[key]) ? prev[key].map(([s, e]) => [clampPrev(s), clampPrev(e)]) : [];
-    const merged = normalizeRanges(mergeRangeList(a, next[key], offset), fullText.length);
-    if (merged.length) prev[key] = merged;
-    else delete prev[key];
-  }
-  const prevRuby = Array.isArray(prev.ruby) ? prev.ruby.map(([s, e, r]) => [clampPrev(s), clampPrev(e), r]) : [];
-  const mergedRuby = normalizeReadings(mergeRangeList(prevRuby, next.ruby, offset), fullText.length);
-  if (mergedRuby.length) prev.ruby = mergedRuby;
-  else delete prev.ruby;
-
-  const refs = [
-    ...(Array.isArray(prev.refs) ? prev.refs.map((r) => ({ ...r, at: clampPrev(r.at) })) : []),
-    ...(Array.isArray(next.refs) ? next.refs.map((r) => ({ ...r, at: r.at + offset })) : []),
-  ];
-  if (refs.length) prev.refs = refs;
-  const fns = [...new Set([...(prev.fn || []), ...(next.fn || [])])];
-  if (fns.length) prev.fn = fns;
-
-  if (prev.page != null || next.page != null) {
-    const prevEndPage = Array.isArray(prev.pages) ? prev.pages[1] : prev.page;
-    const nextStartPage = Array.isArray(next.pages) ? next.pages[0] : next.page;
-    const nextEndPage = Array.isArray(next.pages) ? next.pages[1] : next.page;
-    const pbs = Array.isArray(prev.pageBreaks) ? prev.pageBreaks.map((pb) => ({ ...pb, offset: clampPrev(pb.offset) })) : [];
-    if (nextStartPage != null && prevEndPage != null && nextStartPage !== prevEndPage) {
-      pbs.push({ offset, page: nextStartPage, pageLabel: next.pageLabel || String(nextStartPage) });
+    const acc = [];
+    for (let k = 0; k < chain.length; k++) {
+      const list = chain[k].block[key];
+      if (!Array.isArray(list) || !list.length) continue;
+      const off = baseOffsets[k];
+      const maxLocal = clampLens[k];
+      for (const r of list) acc.push([off + Math.min(r[0], maxLocal), off + Math.min(r[1], maxLocal)]);
     }
-    if (Array.isArray(next.pageBreaks)) {
-      for (const pb of next.pageBreaks) pbs.push({ ...pb, offset: pb.offset + offset });
-    }
-    if (pbs.length) prev.pageBreaks = pbs;
-    if (prev.page != null && nextEndPage != null && nextEndPage !== prev.page) {
-      prev.pages = [prev.page, nextEndPage];
-    }
+    const merged = normalizeRanges(acc, fullText.length);
+    if (merged.length) first[key] = merged;
+    else delete first[key];
   }
 
-  prev.text = fullText;
-  prev._endsSoftHyphen = Boolean(next._endsSoftHyphen);
+  const rubyAcc = [];
+  for (let k = 0; k < chain.length; k++) {
+    const list = chain[k].block.ruby;
+    if (!Array.isArray(list) || !list.length) continue;
+    const off = baseOffsets[k];
+    const maxLocal = clampLens[k];
+    for (const r of list) rubyAcc.push([off + Math.min(r[0], maxLocal), off + Math.min(r[1], maxLocal), r[2]]);
+  }
+  const mergedRuby = normalizeReadings(rubyAcc, fullText.length);
+  if (mergedRuby.length) first.ruby = mergedRuby;
+  else delete first.ruby;
+
+  const refs = [];
+  const fnSet = new Set();
+  const pbs = [];
+  let prevEndPage = Array.isArray(first.pages) ? first.pages[1] : first.page;
+  let lastEndPage = prevEndPage;
+
+  for (let k = 0; k < chain.length; k++) {
+    const blk = chain[k].block;
+    const off = baseOffsets[k];
+    const maxLocal = clampLens[k];
+    if (Array.isArray(blk.refs)) {
+      for (const r of blk.refs) refs.push({ ...r, at: off + Math.min(r.at, maxLocal) });
+    }
+    if (Array.isArray(blk.fn)) {
+      for (const f of blk.fn) fnSet.add(f);
+    }
+    if (k === 0) {
+      if (Array.isArray(blk.pageBreaks)) {
+        for (const pb of blk.pageBreaks) pbs.push({ ...pb, offset: Math.min(pb.offset, maxLocal) });
+      }
+    } else if (first.page != null || blk.page != null) {
+      const nextStartPage = Array.isArray(blk.pages) ? blk.pages[0] : blk.page;
+      const nextEndPage = Array.isArray(blk.pages) ? blk.pages[1] : blk.page;
+      if (nextStartPage != null && prevEndPage != null && nextStartPage !== prevEndPage) {
+        pbs.push({ offset: off, page: nextStartPage, pageLabel: blk.pageLabel || String(nextStartPage) });
+      }
+      if (Array.isArray(blk.pageBreaks)) {
+        for (const pb of blk.pageBreaks) pbs.push({ ...pb, offset: off + Math.min(pb.offset, maxLocal) });
+      }
+      if (nextEndPage != null) {
+        prevEndPage = nextEndPage;
+        lastEndPage = nextEndPage;
+      }
+    }
+  }
+
+  if (refs.length) first.refs = refs;
+  if (fnSet.size) first.fn = [...fnSet];
+  if (pbs.length) first.pageBreaks = pbs;
+  if (first.page != null && lastEndPage != null && lastEndPage !== first.page) {
+    first.pages = [first.page, lastEndPage];
+  }
+
+  first.text = fullText;
+  first._endsSoftHyphen = Boolean(chain[chain.length - 1].block._endsSoftHyphen);
 }
 
 function stripTempFlags(builtTexts) {
@@ -732,44 +781,51 @@ export function mendBrokenWordsInBook(workMeta, builtTexts, options = {}) {
 
       if (cur.kind !== 'p' && cur.kind !== 'quote') continue;
 
+      const chain = [{ block: cur, action: null, sepLen: 0 }];
+      let tailText = cur.text || '';
+      let tailTruncated = tailText.length > 128;
+      let tailCharBefore = tailTruncated ? tailText[tailText.length - 129] : '';
+      if (tailTruncated) tailText = tailText.slice(-128);
+      let curEndsSoft = Boolean(cur._endsSoftHyphen);
+
+      const quoteState = { straightDouble: 0, curlyDouble: 0, curlySingle: 0, straightSingle: 0 };
+      let quoteScannedCount = 0;
+
       while (i + 1 < blocks.length) {
-        const curText = cur.text || '';
-        if (!curText) break;
+        if (!tailText) break;
         let marker = null;
         let left = '';
         let leftStart = 0;
         let sepLen = 0;
 
-        let endIdx = curText.length - 1;
-        while (endIdx >= 0 && (curText[endIdx] === ' ' || curText[endIdx] === '\t')) endIdx--;
-        const lastCh = endIdx >= 0 ? curText[endIdx] : '';
+        let endIdx = tailText.length - 1;
+        while (endIdx >= 0 && (tailText[endIdx] === ' ' || tailText[endIdx] === '\t')) endIdx--;
+        const lastCh = endIdx >= 0 ? tailText[endIdx] : '';
 
-        if (lastCh === '\u00AC' || cur._endsSoftHyphen || lastCh === '-' || lastCh === '\u2010' || lastCh === '\u2011') {
-          const tailStart = Math.max(0, curText.length - 96);
-          const tail = curText.slice(tailStart);
+        if (lastCh === '\u00AC' || curEndsSoft || lastCh === '-' || lastCh === '\u2010' || lastCh === '\u2011') {
           if (lastCh === '\u00AC') {
-            const notM = /(?<!\p{L})(\p{L}+)\u00AC[ \t]*$/u.exec(tail);
-            if (notM && !(notM.index === 0 && tailStart > 0 && /\p{L}/u.test(curText[tailStart - 1]))) {
+            const notM = /(?<!\p{L})(\p{L}+)\u00AC[ \t]*$/u.exec(tailText);
+            if (notM && !(notM.index === 0 && tailTruncated && /\p{L}/u.test(tailCharBefore))) {
               marker = 'not';
               left = notM[1];
-              leftStart = tailStart + notM.index;
-              sepLen = tail.length - (notM.index + left.length);
+              leftStart = notM.index;
+              sepLen = tailText.length - (notM.index + left.length);
             }
-          } else if (cur._endsSoftHyphen) {
-            const shyM = /(?<!\p{L})(\p{L}+)$/u.exec(tail);
-            if (shyM && !(shyM.index === 0 && tailStart > 0 && /\p{L}/u.test(curText[tailStart - 1]))) {
+          } else if (curEndsSoft) {
+            const shyM = /(?<!\p{L})(\p{L}+)$/u.exec(tailText);
+            if (shyM && !(shyM.index === 0 && tailTruncated && /\p{L}/u.test(tailCharBefore))) {
               marker = 'shy';
               left = shyM[1];
-              leftStart = tailStart + shyM.index;
+              leftStart = shyM.index;
               sepLen = 0;
             }
           } else {
-            const hyphM = /(?<![\p{L}\p{N}])(\p{L}+)[-\u2010\u2011][ \t]*$/u.exec(tail);
-            if (hyphM && !(hyphM.index === 0 && tailStart > 0 && /[\p{L}\p{N}]/u.test(curText[tailStart - 1]))) {
+            const hyphM = /(?<![\p{L}\p{N}])(\p{L}+)[-\u2010\u2011][ \t]*$/u.exec(tailText);
+            if (hyphM && !(hyphM.index === 0 && tailTruncated && /[\p{L}\p{N}]/u.test(tailCharBefore))) {
               marker = 'line-hyphen';
               left = hyphM[1];
-              leftStart = tailStart + hyphM.index;
-              sepLen = tail.length - (hyphM.index + left.length);
+              leftStart = hyphM.index;
+              sepLen = tailText.length - (hyphM.index + left.length);
             }
           }
         }
@@ -799,8 +855,16 @@ export function mendBrokenWordsInBook(workMeta, builtTexts, options = {}) {
         const bExplicitEn = bLang ? isEnglishLanguage(bLang) : null;
         const isEnglish = bExplicitEn !== null ? bExplicitEn : (bLang ? false : chapIsEnglish);
 
-        const beforeLeft = curText.slice(Math.max(0, leftStart - 4), leftStart);
-        const inOpenQuote = marker === 'line-hyphen' ? isInsideOpenQuote(curText.slice(0, leftStart)) : false;
+        const beforeLeft = tailText.slice(Math.max(0, leftStart - 4), leftStart);
+        let inOpenQuote = false;
+        if (marker === 'line-hyphen') {
+          while (quoteScannedCount < chain.length) {
+            const segText = chain[quoteScannedCount].block.text || '';
+            advanceQuoteState(quoteState, segText, 0, segText.length);
+            quoteScannedCount++;
+          }
+          inOpenQuote = isQuoteStateOpen(quoteState);
+        }
         const action = decideJoin(left, rightM[1], {
           marker,
           isEnglish,
@@ -812,14 +876,36 @@ export function mendBrokenWordsInBook(workMeta, builtTexts, options = {}) {
         });
         if (action === 'leave') break;
 
-        mergeBrokenBlocks(cur, next, action, sepLen);
+        chain.push({ block: next, action, sepLen });
         oldIdToNewBlock.set(next.id, cur);
         if (skippedPageNum) oldIdToNewBlock.set(skippedPageNum.id, cur);
+
+        const trimmedTail = action === 'join'
+          ? tailText.slice(0, tailText.length - sepLen)
+          : (sepLen > 0 ? tailText.slice(0, tailText.length - sepLen) + '-' : tailText + '-');
+        const nextStr = next.text || '';
+        if (nextStr.length > 128) {
+          tailCharBefore = nextStr[nextStr.length - 129];
+          tailText = nextStr.slice(-128);
+          tailTruncated = true;
+        } else {
+          const combined = trimmedTail + nextStr;
+          if (combined.length > 128) {
+            tailCharBefore = combined[combined.length - 129];
+            tailText = combined.slice(-128);
+            tailTruncated = true;
+          } else {
+            tailText = combined;
+          }
+        }
+        curEndsSoft = Boolean(next._endsSoftHyphen);
         i = nextIdx;
         totalMends++;
         anyMerged = true;
         chapChanged = true;
       }
+
+      if (chain.length > 1) finalizeBrokenBlockChain(chain);
     }
 
     if (anyMerged) {

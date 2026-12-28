@@ -555,14 +555,14 @@ function mendInlineScanFaults(text, { isEnglish, bookWords, isDictWord, protecte
   return { text: nextText, edits, count: edits.length, mapOffset };
 }
 
-function shouldMergeCutParagraphs(prev, next) {
+function shouldMergeCutParagraphs(prev, next, { alreadyChained = false } = {}) {
   if (!prev || !next || prev.kind !== next.kind) return false;
   if (prev.kind !== 'p' && prev.kind !== 'quote') return false;
   // Leave a soft-hyphenated paragraph split (`Wait\u00AD` / `ing`) to `mendBrokenWordsInBook` so no space is inserted inside the word.
   if (prev._endsSoftHyphen) return false;
   const rawA = prev.text || '';
   const rawB = next.text || '';
-  if (rawA.length < 30 || rawB.length < 4) return false;
+  if ((!alreadyChained && rawA.length < 30) || rawB.length < 4) return false;
   // Check edges first in O(1) before inspecting whole paragraphs.
   const bHead = rawB.slice(0, 32).trimStart();
   if (bHead.length < 4 || !/^\p{Ll}/u.test(bHead)) return false;
@@ -570,66 +570,104 @@ function shouldMergeCutParagraphs(prev, next) {
   if (/^(?:[a-z]|[ivx]{1,4})[.)]\s+/u.test(bHead)) return false;
   const aTail = rawA.slice(-32).trimEnd();
   if (!/(?:\p{L}|[,;]["”’]?)$/u.test(aTail)) return false;
-  if (rawA.trimEnd().length < 30) return false;
-  // Never merge ALL CAPS headings/bylines (including spaced caps): exits at first lowercase letter in O(1).
-  if (!/\p{Ll}/u.test(rawA) && /[A-Z]{3,}/.test(rawA.slice(0, 200).replace(/\s+/g, ''))) return false;
+  if (!alreadyChained) {
+    if (rawA.trimEnd().length < 30) return false;
+    // Never merge ALL CAPS headings/bylines (including spaced caps): exits at first lowercase letter in O(1).
+    if (!/\p{Ll}/u.test(rawA) && /[A-Z]{3,}/.test(rawA.slice(0, 200).replace(/\s+/g, ''))) return false;
+  }
   return true;
 }
 
-function mergeRangeList(a, b, offset) {
-  const out = [];
-  if (Array.isArray(a)) for (const r of a) out.push(r);
-  if (Array.isArray(b)) for (const r of b) out.push([r[0] + offset, r[1] + offset, ...r.slice(2)]);
-  return out;
-}
+/** Assemble a chain of cut-paragraph joins into `chain[0]` in a single linear pass. */
+function finalizeCutParagraphChain(chain) {
+  if (chain.length <= 1) return;
+  const first = chain[0];
+  const parts = [];
+  const offsets = [];
+  let cursor = 0;
 
-function mergeParagraphPair(prev, next) {
-  const sep = ' ';
-  const offset = prev.text.length + sep.length;
-  const fullText = prev.text + sep + next.text;
+  for (let k = 0; k < chain.length; k++) {
+    const t = chain[k].text || '';
+    if (k > 0) cursor += 1; // single space separator
+    offsets.push(cursor);
+    parts.push(t);
+    cursor += t.length;
+  }
 
+  const fullText = parts.join(' ');
   for (const key of ['em', 'strong', 'sc', 'strike', '_code']) {
-    const merged = normalizeRanges(mergeRangeList(prev[key], next[key], offset), fullText.length);
-    if (merged.length) prev[key] = merged;
-    else delete prev[key];
-  }
-  const mergedRuby = normalizeReadings(mergeRangeList(prev.ruby, next.ruby, offset), fullText.length);
-  if (mergedRuby.length) prev.ruby = mergedRuby;
-  else delete prev.ruby;
-
-  const refs = [
-    ...(Array.isArray(prev.refs) ? prev.refs : []),
-    ...(Array.isArray(next.refs) ? next.refs.map((r) => ({ ...r, at: r.at + offset })) : []),
-  ];
-  if (refs.length) prev.refs = refs;
-  const fns = [...new Set([...(prev.fn || []), ...(next.fn || [])])];
-  if (fns.length) prev.fn = fns;
-
-  if (prev.page != null || next.page != null) {
-    const prevEndPage = Array.isArray(prev.pages) ? prev.pages[1] : prev.page;
-    const nextStartPage = Array.isArray(next.pages) ? next.pages[0] : next.page;
-    const nextEndPage = Array.isArray(next.pages) ? next.pages[1] : next.page;
-    const pbs = Array.isArray(prev.pageBreaks) ? prev.pageBreaks.slice() : [];
-    if (nextStartPage != null && prevEndPage != null && nextStartPage !== prevEndPage) {
-      pbs.push({ offset, page: nextStartPage, pageLabel: next.pageLabel || String(nextStartPage) });
+    const acc = [];
+    for (let k = 0; k < chain.length; k++) {
+      const list = chain[k][key];
+      if (!Array.isArray(list) || !list.length) continue;
+      const off = offsets[k];
+      for (const r of list) acc.push([r[0] + off, r[1] + off]);
     }
-    if (Array.isArray(next.pageBreaks)) {
-      for (const pb of next.pageBreaks) pbs.push({ ...pb, offset: pb.offset + offset });
-    }
-    if (pbs.length) prev.pageBreaks = pbs;
-    if (prev.page != null && nextEndPage != null && nextEndPage !== prev.page) {
-      prev.pages = [prev.page, nextEndPage];
-    }
+    const merged = normalizeRanges(acc, fullText.length);
+    if (merged.length) first[key] = merged;
+    else delete first[key];
   }
 
-  prev.text = fullText;
-  prev._endsSoftHyphen = Boolean(next._endsSoftHyphen);
-  if (Array.isArray(next._lineHyphenAt) && next._lineHyphenAt.length) {
-    prev._lineHyphenAt = [
-      ...(Array.isArray(prev._lineHyphenAt) ? prev._lineHyphenAt : []),
-      ...next._lineHyphenAt.map((pos) => pos + offset),
-    ];
+  const rubyAcc = [];
+  for (let k = 0; k < chain.length; k++) {
+    const list = chain[k].ruby;
+    if (!Array.isArray(list) || !list.length) continue;
+    const off = offsets[k];
+    for (const r of list) rubyAcc.push([r[0] + off, r[1] + off, r[2]]);
   }
+  const mergedRuby = normalizeReadings(rubyAcc, fullText.length);
+  if (mergedRuby.length) first.ruby = mergedRuby;
+  else delete first.ruby;
+
+  const refs = [];
+  const fnSet = new Set();
+  const pbs = [];
+  const lineHyphens = [];
+  let prevEndPage = Array.isArray(first.pages) ? first.pages[1] : first.page;
+  let lastEndPage = prevEndPage;
+
+  for (let k = 0; k < chain.length; k++) {
+    const blk = chain[k];
+    const off = offsets[k];
+    if (Array.isArray(blk.refs)) {
+      for (const r of blk.refs) refs.push({ ...r, at: r.at + off });
+    }
+    if (Array.isArray(blk.fn)) {
+      for (const f of blk.fn) fnSet.add(f);
+    }
+    if (Array.isArray(blk._lineHyphenAt)) {
+      for (const pos of blk._lineHyphenAt) lineHyphens.push(pos + off);
+    }
+    if (k === 0) {
+      if (Array.isArray(blk.pageBreaks)) {
+        for (const pb of blk.pageBreaks) pbs.push(pb);
+      }
+    } else if (first.page != null || blk.page != null) {
+      const nextStartPage = Array.isArray(blk.pages) ? blk.pages[0] : blk.page;
+      const nextEndPage = Array.isArray(blk.pages) ? blk.pages[1] : blk.page;
+      if (nextStartPage != null && prevEndPage != null && nextStartPage !== prevEndPage) {
+        pbs.push({ offset: off, page: nextStartPage, pageLabel: blk.pageLabel || String(nextStartPage) });
+      }
+      if (Array.isArray(blk.pageBreaks)) {
+        for (const pb of blk.pageBreaks) pbs.push({ ...pb, offset: pb.offset + off });
+      }
+      if (nextEndPage != null) {
+        prevEndPage = nextEndPage;
+        lastEndPage = nextEndPage;
+      }
+    }
+  }
+
+  if (refs.length) first.refs = refs;
+  if (fnSet.size) first.fn = [...fnSet];
+  if (pbs.length) first.pageBreaks = pbs;
+  if (first.page != null && lastEndPage != null && lastEndPage !== first.page) {
+    first.pages = [first.page, lastEndPage];
+  }
+
+  first.text = fullText;
+  first._endsSoftHyphen = Boolean(chain[chain.length - 1]._endsSoftHyphen);
+  if (lineHyphens.length) first._lineHyphenAt = lineHyphens;
 }
 
 function updateTocChars(nodes, charsById) {
@@ -728,17 +766,21 @@ export function mendScanFaultsInBook(workMeta, builtTexts, options = {}) {
     // Pass 2: Rejoin paragraphs cut in two by a page break (mid-sentence end + lowercase start).
     const merged = [];
     for (let i = 0; i < kept.length; i++) {
-      const cur = kept[i];
-      const prev = merged.at(-1);
-      if (prev && shouldMergeCutParagraphs(prev, cur)) {
-        mergeParagraphPair(prev, cur);
-        oldIdToNewBlock.set(cur.id, prev);
+      const first = kept[i];
+      const chain = [first];
+      while (
+        i + 1 < kept.length &&
+        shouldMergeCutParagraphs(chain[chain.length - 1], kept[i + 1], { alreadyChained: chain.length > 1 })
+      ) {
+        const next = kept[++i];
+        chain.push(next);
+        oldIdToNewBlock.set(next.id, first);
         totalMends++;
         chapChanged = true;
         structureChanged = true;
-      } else {
-        merged.push(cur);
       }
+      if (chain.length > 1) finalizeCutParagraphChain(chain);
+      merged.push(first);
     }
 
     // Pass 3: Inline ligatures and unambiguous single-reading OCR faults.

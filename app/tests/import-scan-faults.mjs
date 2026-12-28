@@ -275,6 +275,44 @@ try {
       'Plain text exceeding maxExtractedBlocks must be rejected with 413'
     );
   });
+
+  await check('Linear scaling on 8,000 consecutive broken-word and cut-paragraph chains', async () => {
+    // 1. 8,000 consecutive broken-word joins into one paragraph (the reviewer's exact reproducer).
+    const chainBlocks = Array.from({ length: 8000 }, (_, i) => ({
+      id: `t-ch-1:${i + 1}`,
+      n: i + 1,
+      kind: 'p',
+      text: `national travel through the world ${i} of inter-`,
+      em: [[0, 8]],
+    }));
+    const chainMeta = { title: 'Chain Broken', language: 'English', kind: 'novel', toc: [] };
+    const chainBuilt = [{ filename: '001.json', data: { id: 't-ch-1', title: 'Ch 1', form: 'prose', blocks: chainBlocks, footnotes: [] } }];
+    const t0 = Date.now();
+    const resWords = mendBrokenWordsInBook(chainMeta, chainBuilt);
+    const dtWords = Date.now() - t0;
+    assert.ok(dtWords < 3000, `8,000 consecutive broken-word joins took too long (${dtWords} ms)`);
+    assert.equal(chainBuilt[0].data.blocks.length, 1, 'All 8,000 broken-word blocks merge into 1');
+    assert.equal(resWords.count, 7999, '7,999 joins performed');
+    assert.ok(chainBuilt[0].data.blocks[0].text.includes('international'), 'Broken words joined cleanly');
+    assert.equal(chainBuilt[0].data.blocks[0].em.length, 8000, 'All inline em ranges preserved across chain');
+
+    // 2. 8,000 consecutive cut-paragraph joins into one paragraph.
+    const cutBlocks = Array.from({ length: 8000 }, (_, i) => ({
+      id: `t-cut-1:${i + 1}`,
+      n: i + 1,
+      kind: 'p',
+      text: `continuing the long narrative across page ${i} without ending`,
+      strong: [[0, 10]],
+    }));
+    const cutBuilt = [{ filename: '001.json', data: { id: 't-cut-1', title: 'Ch 1', form: 'prose', blocks: cutBlocks, footnotes: [] } }];
+    const t1 = Date.now();
+    const resScan = mendScanFaultsInBook(chainMeta, cutBuilt);
+    const dtScan = Date.now() - t1;
+    assert.ok(dtScan < 3000, `8,000 consecutive cut-paragraph joins took too long (${dtScan} ms)`);
+    assert.equal(cutBuilt[0].data.blocks.length, 1, 'All 8,000 cut-paragraph blocks merge into 1');
+    assert.equal(resScan.count, 7999, '7,999 cut-paragraph joins performed');
+    assert.equal(cutBuilt[0].data.blocks[0].strong.length, 8000, 'All inline strong ranges preserved across chain');
+  });
 } finally {
   await fs.rm(root, { recursive: true, force: true });
 }
