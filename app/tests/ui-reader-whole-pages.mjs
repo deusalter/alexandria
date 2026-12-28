@@ -108,7 +108,8 @@ makeBook(t.dir, 'w-printed', 'Printed Edition', printedBook, { pageCount: 5 });
 await t.restart();
 
 await check('80-chapter book: whole-book foot & folios in facing, scrolled, full screen, narrow; borders, last page N of N, type/window change, idle cache', async () => {
-  const p = await t.page('#reader/t-eighty-40', { w: 1920, h: 1080, query: '?theme=proof&light=night', init: keepsNothing });
+  // Start on chapter 43 (index 42, 42 % 7 === 0 -> 22 long paragraphs) so facing pages have full 2-page spreads.
+  const p = await t.page('#reader/t-eighty-43', { w: 1920, h: 1080, query: '?theme=proof&light=night', init: keepsNothing });
   await p.evaluate(() => {
     window.__longTasks = [];
     if (typeof PerformanceObserver === 'function') {
@@ -174,15 +175,15 @@ await check('80-chapter book: whole-book foot & folios in facing, scrolled, full
   });
   equal([awayFoot.fl, awayFoot.fr], [facing.cur + 2, facing.cur + 3], `one facing turn advances folios by +2 (${JSON.stringify(awayFoot)})`);
   equal(awayFoot.footOp, 0, 'foot bar hides completely in quiet / full screen mode (nothing across spine)');
-  ok(awayFoot.leftChShown && awayFoot.leftChText.includes('Stage 40'), `left outer foot carries chapter name quietly (${JSON.stringify(awayFoot)})`);
+  ok(awayFoot.leftChShown && awayFoot.leftChText.includes('Stage 43'), `left outer foot carries chapter name quietly (${JSON.stringify(awayFoot)})`);
   ok(awayFoot.rightOfShown && /^ of ~?[\d,]+$/.test(awayFoot.rightOfText), `right outer foot carries "of <total>" (${JSON.stringify(awayFoot)})`);
   ok(awayFoot.leftRightEdge < awayFoot.mid - 16 && awayFoot.rightLeftEdge > awayFoot.mid + 16, `outer-foot folios stay clear of the spine (${JSON.stringify(awayFoot)})`);
 
-  // Turn back to start of chapter 40, then turn back over the chapter border into chapter 39: exact -1, never a jump forward!
+  // Turn back to start of chapter 43, then turn back over the chapter border into chapter 42: exact -1, never a jump forward!
   await p.keyboard.press('ArrowLeft');
   await p.waitForFunction((want) => Number((document.querySelector('.leaf-folio.left .folio-num')?.textContent || '').replace(/,/g, '')) === want, facing.cur);
   await p.keyboard.press('ArrowLeft');
-  await p.waitForFunction(() => AX.state.page.id === 't-eighty-39');
+  await p.waitForFunction(() => AX.state.page.id === 't-eighty-42');
   const backBorder = await p.evaluate(() => {
     const [cur, tot] = document.querySelector('.read-n').textContent.replace(/[,~]/g, '').split(' of ').map(Number);
     const fl = Number((document.querySelector('.leaf-folio.left .folio-num')?.textContent || '0').replace(/,/g, ''));
@@ -191,9 +192,9 @@ await check('80-chapter book: whole-book foot & folios in facing, scrolled, full
   });
   equal(backBorder.lastVisible, facing.cur - 1, `turning back across chapter border lands on previous whole-book page (${JSON.stringify(backBorder)} vs ${facing.cur})`);
 
-  // Turn forward back into chapter 40: returns to exact facing.cur!
+  // Turn forward back into chapter 43: returns to exact facing.cur!
   await p.keyboard.press('ArrowRight');
-  await p.waitForFunction(() => AX.state.page.id === 't-eighty-40');
+  await p.waitForFunction(() => AX.state.page.id === 't-eighty-43');
   equal(await p.evaluate(() => Number((document.querySelector('.leaf-folio.left .folio-num')?.textContent || '').replace(/,/g, ''))), facing.cur, 'turning forward across chapter border returns to exact same page');
 
   // Narrow window (900x700): whole-book count stays visible on single-page outer foot and adapts cleanly to window size!

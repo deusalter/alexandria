@@ -419,11 +419,12 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
     clearTimeout(removeBoxTimer);
     removeBoxTimer = 0;
     if (measureBox && measureBox.isConnected) return measureBox;
-    const sp = setMetrics(), t = flow.type;
+    const sp = setMetrics(), g = flow.geo, t = flow.type;
     const col = h('article', { class: 'column' });
     // Always measure canonical set pages (turned columns) so Pages and Scrolled agree on every page number.
-    const box = h('section', { class: 'page reading reader book turned ' + t.edge, 'aria-hidden': 'true', inert: '' }, h('div', { class: 'reading-body' }, col));
-    box.style.cssText = 'position:fixed;left:-10000px;top:0;visibility:hidden;pointer-events:none;contain:strict;z-index:-1;';
+    const box = h('section', { class: 'page reading reader book turned ' + (t.edge === 'ragged' ? 'ragged' : 'even'), 'aria-hidden': 'true', inert: '' }, h('div', { class: 'reading-body' }, col));
+    box.style.cssText = 'position:fixed;left:-100000px;top:-100000px;visibility:hidden;pointer-events:none;contain:strict;z-index:-1;';
+    box.style.setProperty('--close', (g?.close || 0) + 'em');
     box.style.setProperty('--read', sp.read + 'px');
     box.style.setProperty('--line', sp.line + 'px');
     box.style.setProperty('--measure', sp.measure + 'px');
@@ -441,11 +442,6 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
     document.body.append(box);
     measureBox = box;
     return box;
-  }
-
-  function scheduleRemoveBox() {
-    clearTimeout(removeBoxTimer);
-    removeBoxTimer = setTimeout(() => { removeBoxTimer = 0; if (!refining) removeMeasureBox(); }, 600);
   }
 
   function measureBlocks(idx, blocks) {
@@ -491,6 +487,10 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
       }
     }
     col.replaceChildren(frag);
+    // Match flow.js evenHead(): round header height + bottom margin to whole lines so baselines align.
+    const below = parseFloat(getComputedStyle(head).marginBottom) || 0;
+    const rem = (head.getBoundingClientRect().height + below) % sp.line;
+    if (rem) head.style.marginBottom = below + (rem < 1 ? -rem : sp.line - rem) + 'px';
     const one = sp.measure + sp.fold;
     return Math.max(1, Math.round((col.scrollWidth + sp.fold) / one));
   }
@@ -607,7 +607,7 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
     if (cached != null) return cached;
     if (idx >= 0 && P.chapter?.blocks) {
       const measured = measureBlocks(idx, P.chapter.blocks);
-      scheduleRemoveBox();
+      removeMeasureBox();
       if (measured != null) return measured;
     }
     return idx >= 0 ? model.chapterPages(idx) : 1;
