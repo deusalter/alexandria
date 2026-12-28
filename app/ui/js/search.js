@@ -345,9 +345,23 @@ function find(typed) {
   const tells = [...telling(terms), terms.at(-1)], exact = Object.values(hits).some(all => all.some(x => x.line && !x.longer && (x.group === 'words' || x.group === 'earlier' ? holdsWhole(foldAll(x.line), tells) : !x.less))); // your words stand somewhere to the letter
   return { terms, nearTerms: words ? words.flatMap(w => w.forms) : terms, hits, exact, why, instead, count: id => (id === 'words' ? total.toLocaleString() : hits[id].count || hits[id].length.toLocaleString()) };
 }
+let reading = Boolean(A?.meta?.indexing?.active);
+on('search:reading', ({ active, counted }) => {
+  if (active === reading) return;
+  reading = active;
+  if (!searching()) return;
+  if (active) look(false);
+  else if (!counted) refreshResults();
+});
 const newName = () => fileName([...typed.replace(/\.md\s*$/i, '')].slice(0, 60).join('')), called = () => find(typed).hits.notes.find(x => x.note && nameAs(x.name) === nameAs(newName()));
 /** The note of the name you typed: the one there is, or a new one. */
-function toNamed() { const name = /["“”]/.test(typed) && rows[0]?.group !== 'New note' && !called() ? '' : newName(); if (name) open(called() || { run: () => makeNote(name) }); return !!name; }
+function toNamed() {
+  const note = called();
+  if (!note && (reading || (/["“”]/.test(typed) && rows[0]?.group !== 'New note'))) return false;
+  const name = newName();
+  if (name) open(note || { run: () => makeNote(name) });
+  return !!name;
+}
 /** A note of the name you typed, made and opened. One that is there already is opened. */
 async function makeNote(name) {
   let path = name + '.md';
@@ -517,7 +531,7 @@ function look(afresh = true) {
   if (was) { const i = rows.findIndex(x => x.group === was.group && x.hash === was.hash && x.is === was.is && (x.name === was.name || (x.note && x.hash))); if (i >= 0) chosen = i; } // the one you had moved to, though more came before it
   const batch = asked.get(typed) === null ? 18 : 60;
   const drawn = afresh ? batch : Math.max(batch, shown, 12 + rows.findIndex(x => idOf(x) === at.seen[0]?.[0])); // as many as you had come past, so that the list stays where it is
-  const none = terms.length && !rows.length && asked.get(typed) !== null;
+  const none = terms.length && !rows.length && asked.get(typed) !== null && (!reading || found.why);
   // A name a file can have: no second .md, and no longer than a disk allows in any script.
   const name = none && terms.length && !found.why ? newName() : '';
   if (name) rows = [{ group: 'New note', name, under: '', run: () => makeNote(name) }]; // Enter makes it
@@ -528,7 +542,7 @@ function look(afresh = true) {
   list.setAttribute('aria-label', directory ? 'Commands and recent pages' : terms.length ? 'Found' : 'Lately');
   chosen = Math.max(0, Math.min(chosen, rows.length - 1)); shown = 0;
   make.textContent = newName();
-  make.hidden = !terms.length || !!name || asked.get(typed) === null || /["“”]/.test(typed) || !newName() || found.hits.notes.some(x => x.note && nameAs(x.name) === nameAs(make.textContent)); // among what was found, but no note is called so
+  make.hidden = reading || !terms.length || !!name || asked.get(typed) === null || /["“”]/.test(typed) || !newName() || found.hits.notes.some(x => x.note && nameAs(x.name) === nameAs(make.textContent)); // among what was found, but no note is called so
   // What more comes in stands around the hit you are on: drawn again, a screen reader would say it again.
   const active = list.contains(document.activeElement) && document.activeElement.dataset.kind;
   const held = list.querySelector('[aria-selected=true]');
@@ -917,7 +931,14 @@ host.addEventListener('keydown', e => {
 });
 // What is in the archive changed: it is gathered again when it is next asked.
 // So did your notes, maybe by the last words you wrote before you came here: an Enter already pressed still counts.
-for (const what of ['archive:changed', 'notes:changed']) on(what, () => { const enter = wanted, got = asked.get(typed); if (!searching()) stood = null; else if (got) stood = { words: typed, got }; cancelAsking(); things = null; line = null; whereOf.clear(); asked.clear(); if (searching()) { look(false); wanted = enter; } }); // what was found stands until the new answer is here: you stay where you are in the list, and an Enter still waits
+for (const what of ['archive:changed', 'notes:changed']) on(what, refreshResults);
+function refreshResults() {
+  const enter = wanted, got = asked.get(typed);
+  if (!searching()) stood = null;
+  else if (got) stood = { words: typed, got };
+  cancelAsking(); things = null; line = null; whereOf.clear(); asked.clear();
+  if (searching()) { look(false); wanted = enter; }
+} // what was found stands until the new answer is here: you stay where you are in the list, and an Enter still waits
 on('theme', () => { if (line?.it.el.isConnected && searching()) line.it.again(); else line = null; if (searching()) underline(list.querySelector('.fi-hit[aria-selected=true]'), true); }); // each theme draws them in its own hand
 on('elsewhere', ({ changes }) => { if (searching() && (!changes || changes.some(c => c.kind === 'research'))) study(); });
 on('manuscripts:changed', () => { things = null; line = null; if (searching()) look(false); });
