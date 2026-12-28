@@ -410,7 +410,7 @@ try {
 
     // Step 23: Notes Trash
     await pushRoute(page, '#human-memory/trash');
-    await page.waitForSelector('.fp.tr.scroller');
+    await page.waitForSelector('.page.nts');
     await record('notes trash');
 
     // Step 24: Notes Words
