@@ -193,7 +193,7 @@ export function mount(main, route, shell) {
     snapshot: () => it.studio?.snapshot?.() || null,
     /** Another light, theme or arrangement, and the same manuscript: drawn again where it stands. Whether it could be. */
     again() { const { surface, arg } = state.route; if (now !== it || surface !== 'studio' || !(it.studio.view || it.studio.beginning || it.studio.home || it.studio.projects || it.studio.table) || (arg && arg !== it.arg)) return false; it.studio.again(); return true; },
-    destroy() { writing = state.route.surface !== 'studio' && !it.studio.home && !it.studio.beginning && !it.studio.projects && !it.studio.table; it.studio.leave?.(); if (it.studio.draft && !it.studio.draft.settled()) here(); syncLive(); document.body.classList.remove('only-page'); it.leaving = setTimeout(() => { if (now === it) close(); }); },
+    destroy() { if (!it.studio.table) clearTableTyping(); writing = state.route.surface !== 'studio' && !it.studio.home && !it.studio.beginning && !it.studio.projects && !it.studio.table; it.studio.leave?.(); if (it.studio.draft && !it.studio.draft.settled()) here(); syncLive(); document.body.classList.remove('only-page'); it.leaving = setTimeout(() => { if (now === it) close(); }); },
   };
 }
 function close() {

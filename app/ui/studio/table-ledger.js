@@ -93,12 +93,12 @@ export function collectOpenMarks(chapters, texts, plansByN, msId, stoppedN, dism
     }
     const plan = plansByN.get(n);
     const seenQ = new Map();
-    const qs = (plan?.questions || []).map((q) => {
+    const qs = (plan?.questions || []).map((q, qIndex) => {
       const clean = String(q || '').trim();
       if (!clean) return null;
       const occ = (seenQ.get(clean) || 0) + 1;
       seenQ.set(clean, occ);
-      return { key: digestKey(`open:plan:${n}:${occ}:${clean}`), n, text: clean, rawOffset: null, kind: 'plan', href: `#studio/${msId}/${nn(n)}?panel=contents` };
+      return { key: digestKey(`open:plan:${n}:${occ}:${clean}`), n, qIndex, text: clean, rawOffset: null, kind: 'plan' };
     }).filter(Boolean);
     for (const it of qs.reverse()) {
       if (!dismissed?.has(it.key)) items.push(it);
@@ -149,7 +149,7 @@ export function collectChanges({ msId, stoppedN, asked, suggestions, recentNotes
 }
 
 /** Render Sections 3, 4, and 5 in the right ledger with one-key put-away (Delete/Backspace) and zero-jump width stability. */
-export function renderLedgerView(ledgerCol, root, { msId, stoppedN, draft, plansByN, daysData, askedList, suggestionsList, recentNotes, bookFolders, dismissed, onDismiss, openChapterAt }) {
+export function renderLedgerView(ledgerCol, root, { msId, stoppedN, draft, plansByN, daysData, askedList, suggestionsList, recentNotes, bookFolders, dismissed, onDismiss, openChapterAt, onOpenQuestion }) {
   const chs = draft?.manuscript?.chapters || [];
   const totalWords = chs.reduce((sum, c) => sum + (Number(c.words) || 0), 0);
   const targetWords = Number(draft?.manuscript?.targetWords || 0) || null;
@@ -209,7 +209,12 @@ export function renderLedgerView(ledgerCol, root, { msId, stoppedN, draft, plans
         h('ul', { class: 'tb-ledger-list' }, ...openItems.map((item) => {
           const btn = h(
             'button',
-            { type: 'button', class: 'tb-ledger-row', 'data-item-key': item.key, onclick: () => openChapterAt(item.n, item.rawOffset, item.kind === 'plan' ? '?panel=contents' : '') },
+            {
+              type: 'button',
+              class: 'tb-ledger-row',
+              'data-item-key': item.key,
+              onclick: () => (item.kind === 'plan' && onOpenQuestion ? onOpenQuestion(item.n, item.qIndex) : openChapterAt(item.n, item.rawOffset)),
+            },
             h('span', { class: 'tb-row-who' }, `Ch. ${item.n}`),
             h('span', { class: 'tb-row-text is-italic' }, item.text)
           );
