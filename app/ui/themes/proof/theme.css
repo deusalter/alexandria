@@ -10,6 +10,7 @@ html[data-theme=proof] {
   --p-antigravity: #7A1E7A; --s-antigravity: #A828A8;
   --p-screen: #E03516; --mk: #242120;
   --g-claude: #B5260C; --g-codex: #0B6858; --g-antigravity: #7A1E7A; --on-agent: #242120;
+  --pf-sheet: #F4F3EE; --pf-edge: #9B9B90; --pf-shadow: rgba(18, 19, 26, .16); --pf-veil: rgba(22, 23, 30, .14); --pf-veil-soft: rgba(22, 23, 30, .06);
   --hl: #EBECB8; --head-bg: #E9E9E3; --head-ink: #22232A;
   --f-text: "Newsreader", serif; --f-you: "Literata", serif; --f-display: "Newsreader", serif;
   --f-label: "Departure Mono", monospace; --f-mono: "Departure Mono", monospace;
@@ -34,6 +35,7 @@ html[data-theme=proof][data-light=night] {
   --p-antigravity: #DF8BFF; --s-antigravity: #D470FF;
   --p-screen: #FF643D; --mk: #E8E3DB; --on-agent: #E8E3DB;
   --g-claude: #FF7A59; --g-codex: #4CE0C2; --g-antigravity: #DF8BFF;
+  --pf-sheet: #1B1D25; --pf-edge: #484B5C; --pf-shadow: rgba(0, 0, 0, .72); --pf-veil: rgba(7, 8, 12, .50); --pf-veil-soft: rgba(7, 8, 12, .26);
   --hl: rgba(228, 231, 154, 0); --head-bg: #0F1014; --head-ink: #D4D1C6;
 }
 html[data-theme=proof] { font-synthesis: none; }
@@ -129,6 +131,68 @@ html[data-theme=proof] #toast { font-family: "Departure Mono"; }
 html[data-theme=proof] #hand .he .hw { color: var(--p-claude); }
 html[data-theme=proof] #hand .he[data-agent=codex] .hw { color: var(--p-codex); }
 html[data-theme=proof] #hand .he[data-agent=antigravity] .hw { color: var(--p-antigravity); }
+
+/* Sheets laid over the page: a lighter proof stock of their own with a real cut edge; the page behind steps back. */
+html[data-theme=proof] :is(.page-panel, .reading-host.turning.full-book > .page-panel, .book.turned.full-book .page-panel) {
+  --leaf: var(--pf-sheet);
+  background: var(--pf-sheet);
+  border-top: 1px solid color-mix(in srgb, var(--pf-edge) 55%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--pf-edge) 55%, transparent);
+  border-right: 1px solid var(--pf-edge);
+  box-shadow: 18px 0 44px var(--pf-shadow), 3px 0 10px var(--pf-shadow);
+}
+html[data-theme=proof] :is(.reading-host > .type-sheet:not([hidden]), .reading-host > .faces, #hand) {
+  --leaf: var(--pf-sheet);
+  background: var(--pf-sheet);
+  border-top: 1px solid color-mix(in srgb, var(--pf-edge) 55%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--pf-edge) 55%, transparent);
+  border-left: 1px solid var(--pf-edge);
+  box-shadow: -18px 0 44px var(--pf-shadow), -3px 0 10px var(--pf-shadow);
+}
+html[data-theme=proof] :is(.type-line:not(.type-sheet), .desk-dock) {
+  --leaf: var(--pf-sheet);
+  background: var(--pf-sheet);
+  border-color: var(--pf-edge);
+  box-shadow: 0 -10px 30px var(--pf-shadow);
+}
+html[data-theme=proof] :is(.dl-dock, .menu, .menu-list, .qbox, .summon.composer) {
+  --leaf: var(--pf-sheet);
+  background: var(--pf-sheet);
+  border-color: var(--pf-edge);
+  box-shadow: 0 10px 30px var(--pf-shadow);
+}
+html[data-theme=proof] :is(.reading-host:has(> .page-panel:not([hidden])), .desk-host:has(> .desk-panel:not([hidden])))::after,
+html[data-theme=proof] body.hand-open :is(.reading-host, .desk-host)::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 calc(48 * var(--u, 1px)) 0;
+  z-index: 19;
+  pointer-events: none;
+  background: var(--pf-veil);
+}
+html[data-theme=proof] .reading-host:has(> .type-sheet:not([hidden]), > .faces:not([hidden]))::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 calc(48 * var(--u, 1px)) 0;
+  z-index: 19;
+  pointer-events: none;
+  background: var(--pf-veil-soft);
+}
+
+/* Facing-pages fore-edge at night: quiet tooth balanced to the page's brightness on both sides. */
+html[data-theme=proof][data-light=night] .leaf-stack {
+  background: repeating-linear-gradient(90deg, #16181E 0 1px, #090A0D 1px 2px);
+  border-color: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+html[data-theme=proof][data-light=night] .leaf-bed.leaf-bleed .leaf-stack { opacity: 1; }
+html[data-theme=proof][data-light=night] .leaf-bed.leaf-bleed .leaf-stack.left {
+  border-right-color: color-mix(in srgb, var(--ink) 7%, transparent);
+  box-shadow: inset -4px 0 8px rgba(0, 0, 0, .28);
+}
+html[data-theme=proof][data-light=night] .leaf-bed.leaf-bleed .leaf-stack.right {
+  border-left-color: color-mix(in srgb, var(--ink) 7%, transparent);
+  box-shadow: inset 4px 0 8px rgba(0, 0, 0, .28);
+}
 
 /* Large monitors (--ax-scale > 1): scale Library chrome, Memory & Discovery splits cleanly across full width */
 html[data-theme=proof] .page.library { --s: var(--ax-scale, 1); }
