@@ -375,8 +375,8 @@ await check('Contents, Go to page (G), Search, Bookmarks, Marks, and Key list al
   await p.waitForSelector('.page-panel:not([hidden]) .pp-row.chapter .pp-p');
   const tocInfo = await p.evaluate(() => {
     const rows = [...document.querySelectorAll('.pp-row.chapter')];
-    const pages = rows.map((r) => Number((r.querySelector('.pp-p')?.dataset.page || '').replace(/,/g, '')));
-    const here = document.querySelector('.pp-row.chapter.here .pp-p')?.dataset.page;
+    const pages = rows.map((r) => Number((r.querySelector('.pp-p')?.textContent || '').replace(/,/g, '')));
+    const here = document.querySelector('.pp-row.chapter.here .pp-p')?.textContent;
     const hereDesc = document.querySelector('.pp-row.chapter.here')?.getAttribute('aria-description') || '';
     const glued = rows.some((r) => { const n = r.querySelector('.pp-n')?.textContent || '', t = r.querySelector('.pp-t')?.textContent || ''; return r.textContent !== n + t; });
     const nums = [...document.querySelectorAll('.pp-row.chapter .pp-n')].map((n) => Math.round(n.getBoundingClientRect().left));
@@ -389,16 +389,16 @@ await check('Contents, Go to page (G), Search, Bookmarks, Marks, and Key list al
   equal(tocInfo.hereDesc, `page ${ch10Page}`, 'Contents row gives page number its own accessible description');
   equal(tocInfo.glued, false, 'Contents page numbers are not glued onto row textContent');
 
-  // Bookmarks and Marks tabs both show matching page number via data-page (not glued onto text).
+  // Bookmarks and Marks tabs both show matching page number beside the text.
   await p.getByRole('tab', { name: 'Bookmarks', exact: true }).click();
-  equal(await p.locator('.pp-row .pp-p').first().getAttribute('data-page'), ch10Page, 'Bookmark row shows matching whole-book page');
+  equal(await p.locator('.pp-row .pp-p').first().textContent(), ch10Page, 'Bookmark row shows matching whole-book page');
   await p.getByRole('tab', { name: 'Marks', exact: true }).click();
-  equal(await p.locator('.pp-row .pp-p').first().getAttribute('data-page'), ch10Page, 'Mark row shows matching whole-book page');
+  equal(await p.locator('.pp-row .pp-p').first().textContent(), ch10Page, 'Mark row shows matching whole-book page');
 
   // Search hit shows page number beside match.
   await p.fill('.pp-find', 'Beacon50');
   await p.waitForSelector('.pp-row.words .pp-line');
-  const hitPage = await p.locator('.pp-row.words .pp-p').first().getAttribute('data-page');
+  const hitPage = await p.locator('.pp-row.words .pp-p').first().textContent();
   ok(Number(hitPage.replace(/,/g, '')) > Number(ch10Page.replace(/,/g, '')), `Search hit in chapter 50 shows whole-book page (${hitPage})`);
   await p.keyboard.press('Escape');
   await p.waitForSelector('.page-panel', { state: 'hidden' });
@@ -512,7 +512,7 @@ await check('Printed page numbers are a choice in Type, off by default, and neve
   await p.waitForFunction(() => /^p\. iii\b/.test(document.querySelector('.read-n')?.textContent || ''));
   await p.keyboard.press('c');
   await p.waitForSelector('.page-panel:not([hidden]) .pp-row.chapter .pp-p');
-  const tocLabels = await p.locator('.pp-row.chapter .pp-p').evaluateAll((els) => els.map((e) => e.dataset.page));
+  const tocLabels = await p.locator('.pp-row.chapter .pp-p').evaluateAll((els) => els.map((e) => e.textContent));
   equal(tocLabels, ['iii', '1'], 'Contents shows printed page labels when Print pages is on (never mixed)');
   await p.keyboard.press('Escape');
 

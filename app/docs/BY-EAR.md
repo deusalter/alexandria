@@ -31,8 +31,8 @@ The letters of the Reader are held with `Alt` here, because a screen reader keep
 | `Alt B` | Bookmarked. | Bookmarked. |
 | `Alt ]` | White Paper, heading, level 2 | White Paper, heading |
 | `Alt [` | On Benchmarks, heading, level 2 | On Benchmarks, heading |
-| `Alt C` | Contents, complementary landmark / Chapters, list / 1 On Benchmarks, current location, 1 of 2 | Contents, complementary › Find in this book, combobox, open › 1 On Benchmarks, option, chosen, current, page 1 |
-| `↓` | 2 White Paper, 2 of 2 | 2 White Paper, option, chosen, page 2 |
+| `Alt C` | Contents, complementary landmark / Chapters, list / 1 On Benchmarks, current location, 1 of 2 | Contents, complementary › Find in this book, combobox, open › 1 On Benchmarks, page 1, option, chosen, current |
+| `↓` | 2 White Paper, 2 of 2 | 2 White Paper, page 3, option, chosen |
 | `Esc` | On Benchmarks, heading, level 2 | On Benchmarks, heading |
 
 ## Beginning a piece
