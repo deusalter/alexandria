@@ -3,6 +3,7 @@
 // preserving all other lines and comments, and never dumping the raw YAML block unless asked for.
 import fs from 'node:fs';
 import path from 'node:path';
+import { readFrontProp, writeFrontProp } from '../ui/js/mind/front-edit.js';
 import { authenticateContext, createRunner, launchBrowser, startRealServer, waitForCondition } from './ui-harness.mjs';
 
 const runner = createRunner();
@@ -11,6 +12,15 @@ const must = (ok, what) => { if (!ok) throw new Error(what); };
 let srv = null, browser = null;
 
 try {
+  await runner.check('complex properties stay intact and list punctuation survives an edit', async () => {
+    for (const raw of [' |\n  one\n  two', ' one\n  two', ' [a,\n  b]', '\n  - name: Ada\n    role: lead', '\n  - a\n  # keep\n  - b', ' draft # keep']) {
+      const front = '---\nkey:' + raw + '\n---';
+      must(!readFrontProp(front, 'key') && writeFrontProp(front, 'key', 'new') === front, raw);
+    }
+    const names = "---\nnames:\n  - O'Neil\n  - D'Arcy\n  - \"Smith, John\"\n  - Jo\n---";
+    const value = readFrontProp(names, 'names').value;
+    must(readFrontProp(writeFrontProp(names, 'names', value + 'e'), 'names').value === "O'Neil, D'Arcy, \"Smith, John\", Joe", value);
+  });
   srv = await startRealServer();
   const root = path.join(srv.archiveDir, 'memory', 'notes');
   const notePath = path.join(root, 'Characters', 'Clara.md');
@@ -64,6 +74,7 @@ try {
     await page.locator('.md-prop[data-prop-key="status"] .md-prop-val').click();
     await page.waitForSelector('input.md-prop-edit:focus');
     await page.keyboard.type('active');
+    await waitForCondition(() => readNote().includes('status: active'), 'autosave while the field is focused');
     await page.keyboard.press('Enter');
     await waitForCondition(() => readNote().includes('status: active'), 'status update was not saved');
 

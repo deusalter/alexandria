@@ -2,10 +2,62 @@
 
 const unquote = raw => {
   const s = raw.trim();
-  if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) return s.slice(1, -1).replace(/\\(["\\])/g, '$1');
-  if (s.length >= 2 && s.startsWith("'") && s.endsWith("'")) return s.slice(1, -1).replace(/''/g, "'");
+  if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) {
+    return s.slice(1, -1).replace(/\\(.)/g, (_, ch) => {
+      if (ch === '"' || ch === '\\') return ch;
+      if (ch === 'n') return '\n';
+      if (ch === 'r') return '\r';
+      if (ch === 't') return '\t';
+      return '\\' + ch;
+    });
+  }
+  if (s.length >= 2 && s.startsWith("'") && s.endsWith("'")) {
+    return s.slice(1, -1).replace(/''/g, "'");
+  }
   return s;
 };
+
+/** Whether a raw single-line YAML value has a trailing unquoted # comment (e.g. `foo # note`). */
+function hasTrailingComment(raw) {
+  let quote = '';
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (quote === '"') {
+      if (ch === '\\') { i++; continue; }
+      if (ch === '"') quote = '';
+      continue;
+    }
+    if (quote === "'") {
+      if (ch === "'" && raw[i + 1] === "'") { i++; continue; }
+      if (ch === "'") quote = '';
+      continue;
+    }
+    if ((ch === '"' || ch === "'") && (i === 0 || /[\s,[]/.test(raw[i - 1]))) { quote = ch; continue; }
+    if (ch === '#' && i > 0 && /[ \t]/.test(raw[i - 1])) return true;
+  }
+  return false;
+}
+
+/** Whether a single-line YAML value is a properly balanced quoted string with nothing trailing after the closing quote. */
+function isSingleQuotedScalar(raw) {
+  const s = raw.trim();
+  if (s.length < 2) return false;
+  if (s[0] === '"') {
+    for (let i = 1; i < s.length; i++) {
+      if (s[i] === '\\') { i++; continue; }
+      if (s[i] === '"') return i === s.length - 1;
+    }
+    return false;
+  }
+  if (s[0] === "'") {
+    for (let i = 1; i < s.length; i++) {
+      if (s[i] === "'" && s[i + 1] === "'") { i++; continue; }
+      if (s[i] === "'") return i === s.length - 1;
+    }
+    return false;
+  }
+  return false;
+}
 
 function findEntry(lines, targetKey) {
   let start = -1, end = -1, rawKey = '', rest = '';
@@ -31,30 +83,52 @@ function findEntry(lines, targetKey) {
   return { start, end, rawKey, rest };
 }
 
+/** Splits a comma-separated list string, treating quotes only when they open an item (never apostrophes inside words like O'Neil). */
 function splitItems(raw) {
   const out = [];
-  let cur = '', quote = '';
+  let cur = '', quote = '', started = false;
+  const push = () => {
+    const v = cur.trim();
+    if (v) out.push(v);
+    cur = '';
+    started = false;
+  };
   for (let i = 0; i < raw.length; i++) {
     const ch = raw[i];
     if (quote) {
-      if (ch === '\\' && quote === '"' && i + 1 < raw.length) { cur += raw[++i]; continue; }
+      if (quote === '"' && ch === '\\' && i + 1 < raw.length) {
+        const next = raw[++i];
+        cur += next === 'n' ? '\n' : next === 'r' ? '\r' : next === 't' ? '\t' : next;
+        continue;
+      }
+      if (quote === "'" && ch === "'" && raw[i + 1] === "'") { cur += "'"; i++; continue; }
       if (ch === quote) { quote = ''; continue; }
       cur += ch;
       continue;
     }
-    if (ch === '"' || ch === "'") { quote = ch; continue; }
-    if (ch === ',') { if (cur.trim()) out.push(cur.trim()); cur = ''; continue; }
+    if (!started && (ch === ' ' || ch === '\t')) continue;
+    if (!started && (ch === '"' || ch === "'")) { quote = ch; started = true; continue; }
+    if (ch === ',') { push(); continue; }
+    started = true;
     cur += ch;
   }
-  if (cur.trim()) out.push(cur.trim());
+  push();
   return out;
 }
+
+const displayListItem = val => {
+  const s = String(val);
+  if (s.includes(',') || /^\s|\s$/.test(s) || /^["']/.test(s)) {
+    return '"' + s.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
+  }
+  return s;
+};
 
 const needsYamlQuote = (val, inList = false) => {
   if (!val) return false;
   if (/^\s|\s$/.test(val)) return true;
   if (/^[\[\]{}*&!|>'"%@`,-]/.test(val)) return true;
-  if (val.includes('[[') || val.includes(']]') || val.includes(': ') || val.endsWith(':') || val.includes(' #')) return true;
+  if (val.includes('[[') || val.includes(']]') || val.includes(': ') || val.endsWith(':') || val.includes(' #') || /[\n\r\t]/.test(val)) return true;
   if (inList && val.includes(',')) return true;
   return false;
 };
@@ -62,11 +136,13 @@ const needsYamlQuote = (val, inList = false) => {
 const formatScalar = (val, wasQuoted = false, inList = false) => {
   const s = val.trim();
   if (!s) return '';
-  if (wasQuoted || needsYamlQuote(s, inList)) return '"' + s.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
+  if (wasQuoted || needsYamlQuote(s, inList)) {
+    return '"' + s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n').replace(/\r/g, '\\r').replace(/\t/g, '\\t') + '"';
+  }
   return s;
 };
 
-/** Reads the editable plain value for one front-matter key, or null for complex nested objects. */
+/** Reads the editable plain value for one front-matter key, or null for multi-line/complex YAML that should open in Source. */
 export function readFrontProp(frontSrc, key, type = 'text') {
   const lines = frontSrc.replace(/\r\n?/g, '\n').split('\n');
   const entry = findEntry(lines, key);
@@ -74,22 +150,46 @@ export function readFrontProp(frontSrc, key, type = 'text') {
   if (type === 'object') return null;
   const body = lines.slice(entry.start + 1, entry.end);
   const rest = entry.rest.trim();
-  if (/^[|>][+-]?\d*$/.test(rest)) {
-    const text = body.map(l => l.replace(/^[ \t]{1,4}/, '')).join(rest[0] === '>' ? ' ' : '\n').trim();
-    return { value: text, isList: false, style: 'block-scalar' };
+
+  // Never flatten block scalars (| / >) into a single-line input.
+  if (/^[|>#&*!]/.test(rest)) return null;
+
+  if (body.length > 0) {
+    // Any extra lines after a non-empty rest (e.g. continued scalar, multi-line flow list) must open in Source.
+    if (rest) return null;
+    const items = [];
+    let indent = null;
+    for (const line of body) {
+      // Blank lines, comments, or nested sub-keys inside a list would be lost if flattened: open in Source.
+      const m = /^([ \t]+)-[ \t]+(.*)$/.exec(line);
+      if (!m) return null;
+      const itemRaw = m[2].trim();
+      if (!itemRaw || /^[#&*!]/.test(itemRaw) || hasTrailingComment(itemRaw)) return null;
+      // Nested mapping item (`- key: value`) or block scalar item (`- |`): open in Source.
+      if (!isSingleQuotedScalar(itemRaw) && (/^[^:\s][^:]*:(?:\s|$)/.test(itemRaw) || /^[|>][+-]?\d*$/.test(itemRaw) || itemRaw.startsWith('[') || itemRaw.startsWith('{'))) return null;
+      if (indent === null) indent = m[1];
+      const val = unquote(itemRaw);
+      if (/[\n\r]/.test(val)) return null;
+      items.push(val);
+    }
+    if (!items.length) return null;
+    return { value: items.map(displayListItem).join(', '), isList: true, style: 'block-list', indent: indent ?? '  ' };
   }
-  const seqLines = body.filter(l => /^[ \t]*-[ \t]+/.test(l));
-  if (seqLines.length) {
-    const items = seqLines.map(l => unquote(l.replace(/^[ \t]*-[ \t]+/, '')));
-    const indent = /^([ \t]*)-/.exec(seqLines[0])[1];
-    return { value: items.join(', '), isList: true, style: 'block-list', indent };
+
+  // Single-line entry: reject inline trailing comments or unclosed flow collections so nothing is silently dropped.
+  if (hasTrailingComment(rest)) return null;
+  if (rest.startsWith('[')) {
+    if (!rest.endsWith(']') || /[\[\]{}]/.test(rest.slice(1, -1))) return null;
+    const items = splitItems(rest.slice(1, -1));
+    if (items.some(x => /[\n\r]/.test(x))) return null;
+    return { value: items.map(displayListItem).join(', '), isList: true, style: 'inline-list' };
   }
-  if (rest.startsWith('[') && rest.endsWith(']')) {
-    const items = splitItems(rest.slice(1, -1)).map(unquote);
-    return { value: items.join(', '), isList: true, style: 'inline-list' };
-  }
-  const wasQuoted = (rest.startsWith('"') && rest.endsWith('"')) || (rest.startsWith("'") && rest.endsWith("'"));
-  return { value: unquote(rest), isList: type === 'tags' || type === 'aliases' || type === 'list', style: 'scalar', wasQuoted };
+  if (rest.startsWith('{')) return null;
+
+  const wasQuoted = isSingleQuotedScalar(rest);
+  const value = wasQuoted ? unquote(rest) : rest;
+  if (/[\n\r]/.test(value)) return null;
+  return { value, isList: type === 'tags' || type === 'aliases' || type === 'list', style: 'scalar', wasQuoted };
 }
 
 /** Replaces only the named front-matter property in frontSrc, preserving every other line and comment. */
@@ -120,8 +220,7 @@ export function writeFrontProp(frontSrc, key, nextRaw, type = 'text') {
     if (!trimmed) {
       replacement = [`${entry.rawKey}:`];
     } else {
-      const keepQuote = info.wasQuoted && !/^(boolean|number|date)$/.test(type);
-      replacement = [`${entry.rawKey}: ${formatScalar(trimmed, keepQuote, false)}`];
+      replacement = [`${entry.rawKey}: ${formatScalar(trimmed, info.wasQuoted, false)}`];
     }
   }
 

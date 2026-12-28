@@ -48,7 +48,8 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
   let src = plain(text),
     ends = endsOf(text), // what its lines end in in the file, also when that is not the same for all of them
     blocks = [],
-    open = null;
+    open = null,
+    activeProp = null;
   const before = [], // the page as it was: { src, ends }
     after = [];
   /** Other words on the page. Every line that stays keeps its end. */
@@ -58,8 +59,20 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
   };
   const el = h('div', { class: 'sheet', role: 'group', 'aria-label': label });
   let told = src; // what onChange last heard
+  const liveSrc = () => {
+    if (!activeProp) return src;
+    const { blockIndex, key, type, initial, input } = activeProp;
+    if (input.value === initial) return src;
+    const b = blocks[blockIndex];
+    if (!b || b.kind !== 'front') return src;
+    const front = src.slice(b.start, b.end);
+    const updated = writeFrontProp(front, key, input.value, type);
+    return updated === front ? src : src.slice(0, b.start) + updated + src.slice(b.end);
+  };
   const words = () => {
-    return bare() ? withEnds(open.was, carry(ends, src, open.was)) : withEnds(src, ends);
+    if (bare()) return withEnds(open.was, carry(ends, src, open.was));
+    const cur = liveSrc();
+    return cur === src ? withEnds(src, ends) : withEnds(cur, carry(ends, src, cur));
   };
   const change = () => {
     told = src;
@@ -95,7 +108,7 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
     pressing &&
     setTimeout(() => {
       pressing = false;
-      if (!open) close();
+      if (!open && !activeProp) close();
     });
   /** Where a place in the page as drawn is in the source now. */
   const moved = at => (at > editedAt ? at + src.length - painted.length : at);
@@ -377,6 +390,7 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
     if (cell) box.addEventListener('paste', e => cells.paste(e) && e.stopPropagation());
   }
   function close() {
+    if (activeProp) activeProp.finish(true);
     if (!open) return void (stale && paint());
     shut();
     paint();
@@ -492,7 +506,8 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
     change();
   }
 
-  /** Opens one front-matter property row for inline editing without exposing the raw YAML block. */
+  /** Only Source can edit values that cannot round-trip through a single line. */
+  let pendingPropKey = null;
   function editProp(blockIndex, propEl) {
     const b = blocks[blockIndex];
     if (!b || b.kind !== 'front') return false;
@@ -513,9 +528,10 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
       size: Math.max(8, Math.min(48, info.value.length + 2)),
     });
     let done = false;
-    const finish = (commit, move = 0) => {
+    const finish = (commit, move = 0, focusSheet = false) => {
       if (done) return;
       done = true;
+      if (activeProp?.input === input) activeProp = null;
       const nextRaw = input.value;
       if (commit && nextRaw !== info.value) {
         const curBlock = blocks[blockIndex];
@@ -526,18 +542,31 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
         }
       } else {
         restoreVal();
+        if (!commit && nextRaw !== info.value) onChange(words());
       }
       if (move) {
         const frontEl = el.children[blockIndex];
         const all = frontEl ? [...frontEl.querySelectorAll('.md-prop')] : [];
         const nextIdx = all.findIndex(p => p.dataset.propKey === key) + move;
         if (all[nextIdx]) editProp(blockIndex, all[nextIdx]);
+      } else if (pendingPropKey) {
+        const nextKey = pendingPropKey;
+        pendingPropKey = null;
+        const frontEl = el.children[blockIndex];
+        const nextProp = frontEl?.querySelector(`.md-prop[data-prop-key="${CSS.escape(nextKey)}"]`);
+        if (nextProp) editProp(blockIndex, nextProp);
+      } else if (focusSheet) {
+        el.focus({ preventScroll: true });
       }
     };
-    input.addEventListener('input', () => { input.size = Math.max(8, Math.min(48, input.value.length + 2)); });
+    activeProp = { blockIndex, key, type, initial: info.value, input, finish };
+    input.addEventListener('input', () => {
+      input.size = Math.max(8, Math.min(48, input.value.length + 2));
+      onChange(words());
+    });
     input.addEventListener('keydown', e => {
-      if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); finish(true); }
-      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
+      if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); finish(true, 0, true); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false, 0, true); }
       else if (e.key === 'Tab') { e.preventDefault(); e.stopPropagation(); finish(true, e.shiftKey ? -1 : 1); }
       else if (e.key === 'F2') {
         e.preventDefault(); e.stopPropagation();
@@ -581,6 +610,15 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
     else if (b) edit(b, sourceOffset(src.slice(b.start, b.end), drawn), el.children[i]);
   });
   el.addEventListener('mousedown', e => {
+    if (activeProp) {
+      const nextProp = e.target.closest?.('.md-prop');
+      if (nextProp && nextProp.dataset.propKey && nextProp.dataset.propKey !== activeProp.key && !e.target.closest('a, button, input')) {
+        pendingPropKey = nextProp.dataset.propKey;
+        e.preventDefault();
+        activeProp.finish(true);
+        return;
+      }
+    }
     // beside the words in the cell you write in
     if (open?.cell && e.target !== open.box && open.cell.td.contains(e.target)) e.preventDefault();
   });
@@ -845,7 +883,7 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
       if (stay && !here) next = { to, src };
       else write(to);
     },
-    isOpen: () => !!open,
+    isOpen: () => !!open || !!activeProp,
     /** While you write, a link there is not drawn. For each list of ways a link is written: on which line of the words under
         your hands the first of them stands, from the top of their field. */
     written(links) {
@@ -930,7 +968,7 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
     /** Takes in what was written elsewhere, all you wrote being saved. The block under your hands keeps its place and your
         caret; false when a press is under way, or a word being put together, and nothing was done. */
     follow(t) {
-      if (pressing) return false;
+      if (pressing || activeProp) return false;
       const now = plain(t),
         moves = samePlace(bare() ? open.was : src, now);
       let next = now;
