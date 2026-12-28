@@ -3,7 +3,8 @@ import fs from 'node:fs/promises';
 import { readJsonIfExists, safeResolve, todayIso } from '../fs-atomic.mjs';
 import { wordsIn } from '../../ui/studio/count.js';
 import { castFor } from '../people/index.mjs';
-import { everyNote, inFolders, isLivingCore, isOldPaper, novelOf } from '../team/novel.mjs';
+import { projectNotes } from '../notes/store.mjs';
+import { inFolders, isLivingCore, isOldPaper, novelOf } from '../team/novel.mjs';
 import { formatChapterKey, isManuscriptId, listDirSafe, manuscriptDir, manuscriptMetaPath } from './paths.mjs';
 import { listPlans } from './plans.mjs';
 
@@ -234,7 +235,7 @@ async function readWorkSummary(archiveDir, msId, allNotes, nowMs, savedN = null)
 export async function listStudioProjects(archiveDir, { now = Date.now(), places = null } = {}) {
   const entries = await listDirSafe(safeResolve(archiveDir, 'manuscripts'));
   const msIds = entries.filter((e) => e.isDirectory() && isManuscriptId(e.name)).map((e) => e.name);
-  const allNotes = await everyNote(archiveDir).catch(() => []);
+  const allNotes = await projectNotes(archiveDir).catch(() => []);
   const placeMap = places instanceof Map ? places : new Map();
   const works = (await Promise.all(msIds.map((id) => readWorkSummary(archiveDir, id, allNotes, now, placeMap.get(id) ?? null)))).filter(Boolean);
 
@@ -308,7 +309,7 @@ export async function listStudioProjects(archiveDir, { now = Date.now(), places 
     const livingNotes = notes.filter((n) => !isOldPaper(n.path, [folder]));
     const firstThought = cleanText(livingNotes[0]?.opening || livingNotes[0]?.title || notes[0]?.opening || notes[0]?.title || '', 200);
     const lastEditedMs = notes.reduce((best, n) => {
-      const t = Number.isFinite(n.mtimeMs) && n.mtimeMs > 0 ? n.mtimeMs : momentOf(n.updated);
+      const t = Number(n.mtime_ms) || 0;
       return t > best ? t : best;
     }, 0);
     const lastEditedAt = lastEditedMs > 0 ? new Date(lastEditedMs).toISOString() : '';

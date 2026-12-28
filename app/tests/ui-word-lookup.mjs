@@ -24,7 +24,7 @@ const heads = (p) => p.locator(`${panel} .lw-head`).allTextContents();
 const focused = (p) => p.evaluate(() => document.activeElement?.className || '');
 const lookUp = async (p, block, word) => {
   await select(p, block, word);
-  await p.click('.selbar button:text-is("Look up")');
+  await p.click('.selbar .sel-more'); await p.click('.selbar button:text-is("Look up")');
   await p.waitForSelector(`${panel} .lw-entry, ${panel} .lw-none`);
 };
 
