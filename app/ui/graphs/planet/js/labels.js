@@ -270,6 +270,8 @@ export function createLabels(host, S) {
         }
         rec.g = ok[5]; rec.leans = light; rec.edged = halo && !S.portolanInk;
         if (!S.oneInk && !rec.edged) ink(rec, light, best, halo);
+      } else if (rec.light === undefined) {
+        ink(rec, !S.portolanInk, 5.5, true);
       }
       accepted.set(it.id, rec);
     }

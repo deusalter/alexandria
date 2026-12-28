@@ -89,12 +89,13 @@ try {
           page.evaluate((s) => {
             const host = document.querySelector('#graph-host');
             const f = [...document.querySelectorAll('#graph-host iframe')].find((el) => !el.hidden);
-            return host?.dataset.state === 'ready' && !!f && f.src.includes(`/${s}/`);
+            const w = f?.contentWindow;
+            return host?.dataset.state === 'ready' && !!f && f.src.includes(`/${s}/`) && !!w?.graph?.resting?.();
           }, slug),
-        `${slug} iframe ready`,
+        `${slug} iframe settled`,
         25000,
       );
-      await page.waitForTimeout(450);
+      await page.waitForTimeout(150);
     };
 
     const footRectInFrame = () =>
