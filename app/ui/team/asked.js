@@ -53,7 +53,7 @@ export function makeAsked(room) {
   }
   const name = (r) => whoDid(r, room.agentName);
   const beside = (r) => { if (r.changes.some((c) => c.suggestion)) room.waiting(); };      // what waits stands in the text as every suggestion does
-  function ended(r) { beside(r); if ([r.id, left].includes(top) || out.get(top)?.r.state !== 'done') { left = null; all(r); } if (r.state !== 'done') { if (r.problem) room.say(`${name(r)}: ${r.problem}`); return; } const text = `${name(r)}: ${counted(r) || 'an answer'}.`; room.follow?.(); const it = out.get(r.id); if (it && inSight(it.el)) announce(text); else room.say(text, { word: 'See', fn: () => see(r.id) }); }
+  function ended(r) { beside(r); if ([r.id, left].includes(top) || out.get(top)?.r.state !== 'done') { left = null; all(r); } if (r.state !== 'done') { if (r.problem) { const who = name(r); room.say(r.problem.startsWith(who) ? r.problem : `${who}: ${r.problem}`); } return; } const text = `${name(r)}: ${counted(r) || 'an answer'}.`; room.follow?.(); const it = out.get(r.id); if (it && inSight(it.el)) announce(text); else room.say(text, { word: 'See', fn: () => see(r.id) }); }
   const inSight = (el) => { const a = el.getBoundingClientRect(), b = room.root.getBoundingClientRect(); return el.isConnected && !el.hidden && a.height > 0 && a.top < b.bottom - 60 && a.bottom > b.top; };
   function see(id) { const r = list.find((x) => x.id === id); if (!r) return; shut.delete(id); mine.add(id); mark(); draw(); const at = marks().find((x) => x.id.startsWith(id + '/')); if (at) room.to(at.from); else { const p = placeOf(r); if (p !== null) room.to(p); } all(r); }
   const all = (r) => { top = whole = r.id; draw(); };
@@ -100,7 +100,7 @@ export function makeAsked(room) {
       top = whole = asked.id; mine.add(asked.id); await load();
     } catch (e) { room.say(e.message); } finally { mending.delete(r.id); }
   }
-  const body = makeBack({ correct, pointPair, agentName: room.agentName, wide: () => Math.round(wide()), say: room.say, gloss: room.gloss, go: room.go, at: go, act, agentsHere: room.agentsHere, answer: (r, by) => begin(r, by && { by }), there, no: number, mend: (r, f) => { const m = mendsOf(r, f); begin(null, m, m.at); }, point: (r, id) => out.get(r.id)?.thread.show(id), grown: (r) => { const it = out.get(r.id); if (it) it.fits = ''; room.sides()?.soon(); soon(); } });
+  const body = makeBack({ correct, pointPair, agentName: room.agentName, wide: () => Math.round(wide()), say: room.say, gloss: room.gloss, go: room.go, at: go, act, agentsHere: room.agentsHere, answer: (r, by) => begin(r, by ? { by, ...(r.state === 'stopped' && r.ask ? { words: r.ask } : {}) } : null), there, no: number, mend: (r, f) => { const m = mendsOf(r, f); begin(null, m, m.at); }, point: (r, id) => out.get(r.id)?.thread.show(id), grown: (r) => { const it = out.get(r.id); if (it) it.fits = ''; room.sides()?.soon(); soon(); } });
   function number(n) { return sections(room.view().state).filter((s) => s.kind === 'chapter').findIndex((s) => s.n === n) + 1 || n; }
   /** Where words it saw stand in the draft. */
   function spot(s) { const { state } = room.view(), own = s.n && sectionOf(state, 'chapter', s.n), i = own ? near(state.doc.sliceString(own.body, own.end), s, s.words) : -1; return i < 0 ? own?.name ?? null : own.body + i; }
