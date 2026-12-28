@@ -313,9 +313,10 @@ const yearOf = (date) => (typeof date === 'string' ? (parseInt(date.slice(0, 4),
 function readerNotePassages(idx, cache, row) {
   let a = null;
   const loc = /^note-row:(.*):(\d+)$/.exec(String(row.ref_key || ''));
-  const columns = "SELECT id, work_id, text_id, target, date, note, json_extract(data_json, '$.further') AS parts FROM annotations";
+  const columns = "SELECT id, work_id, text_id, target, date, note, json_extract(data_json, '$.further') AS parts, json_extract(data_json, '$.unplacedBlocks') AS unplaced FROM annotations";
   if (loc) a = idx.db.prepare(`${columns} WHERE file_name = ? AND seq = ? LIMIT 1`).get(loc[1], Number(loc[2]));
   if (!a) a = idx.db.prepare(`${columns} WHERE id = ? LIMIT 1`).get(row.entity_id);
+  if (a?.unplaced) return [];
   const rawText = typeof a?.note === 'string' ? a.note : '', open = blank(rawText), text = open.trim();
   if (!text || isBoilerplateBlock(text, { isHuman: true })) return [];
   const work = cache.worksById.get(a.work_id);

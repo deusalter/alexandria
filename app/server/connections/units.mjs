@@ -151,7 +151,7 @@ function selectBookRawIndices(rawCandidateBlocks, maxBookBlocksPerWork) {
 /** A margin note with what you wrote for yourself in it as spaces, so that places in it stay; with nothing else in it, it is a bare mark. */
 const openNote = (a) => { const note = typeof a.note === 'string' ? blank(a.note) : a.note; return { ...a, note: typeof note === 'string' && note !== a.note && !note.trim() ? '' : note }; };
 function buildAnnotationUnit(all, workById) {
-  if (!all || !all.id) return null;
+  if (!all || !all.id || all.unplacedBlocks) return null;
   const a = openNote(all);
   const hasNoteProp = typeof a.note === 'string' && a.note.length > 0;
   const hasUserNote = Boolean(String(a.note || '').trim());
@@ -760,6 +760,7 @@ export function resolveArchiveRefText(archive, ref, archiveDir = null) {
 
   for (const one of archive.annotations || []) {
     if (one.id === ref) {
+      if (one.unplacedBlocks) return null;
       const a = openNote(one);
       const w = workById.get(a.workId);
       const hasNoteProp = typeof a.note === 'string' && a.note.length > 0;

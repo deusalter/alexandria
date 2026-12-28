@@ -9,6 +9,7 @@ import { createMcpDispatcher } from '../server/mcp/server.mjs';
 import { morningBrief } from '../server/morning.mjs';
 import { addMemoryEntry, filterOutboundItems, previewOutbound, setExclusion } from '../server/memory/index.mjs';
 import { buildArchivePromptContext } from '../server/vocab/archive-index.mjs';
+import { resolveArchiveRefText } from '../server/connections/units.mjs';
 import { checkRefsPrivacy, discoveryPrivacyCheckItems, validateJudgementOutput } from '../server/connections/judge.mjs';
 import { filterPriorTurnsForPrivacy, normalizeAnchorInput } from '../server/agents/threads.mjs';
 import { copyQuotationFromReader, resolveQuotationTarget, verifyQuotations } from '../server/scholar/quotations.mjs';
@@ -130,7 +131,8 @@ try {
     further: parts.slice(1), quote: ending.join('\n\n'), kind: 'note', note,
   }) + '\n');
   await setExclusion(old, parts[1].block, true);
-  const [kept] = (await loadArchive(old)).annotations;
+  const edition = await loadArchive(old), [kept] = edition.annotations;
+  assert.equal(resolveArchiveRefText(edition, kept.id), null);
   assert.deepEqual(kept.unplacedBlocks, parts.slice(1).map(p => p.block));
   assert.equal(kept.quote, ending.join('\n\n'));
   assert.equal((await buildArchivePromptContext(old)).includes('Quayside'), false);
