@@ -197,6 +197,7 @@ function settle() {
     const msg = [(elsewhere && n) ? `${count(n, 'book')} added.` : '', hlNote, marksLine(marks), (elsewhere && left) ? `${left} not added.` : ''].filter(Boolean).join(' ');
     if (msg) toast(msg, wait ? 9000 : 6000, wait && state.route.arg !== 'waiting' ? { label: 'See them', run: () => go('#library/waiting') } : marks.moved ? { label: 'Step back', run: () => marksGo(marks.works, 'back') } : null);
     else if (!elsewhere && (n || left)) announce([n && `${count(n, 'book')} added.`, left && `${left} not added.`].filter(Boolean).join(' '));   // seen on the shelf, and heard
+    if (n || heard.placed || heard.waiting || heard.noted) emit('import:kept');
     tell();
   }, 200);
 }

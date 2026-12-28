@@ -6,6 +6,7 @@ import { writing } from './check.js';
 import { toast } from './pieces.js';
 import { go } from './router.js';
 import { state } from './state.js';
+import { store } from './store.js';
 
 const TOLD = 'backup.told', DAY = 864e5, LATE = 3, AGAIN = 7;
 
@@ -22,10 +23,59 @@ const afterwards = () => afterYou(2000, async () => {
 
 /** last: when the last backup was made, or null. The server tells it, when the one of the day has failed. */
 export function remind(last) {
-  let told = 0; try { told = Number(localStorage.getItem(TOLD)) || 0; } catch { /* said again */ }
+  const told = Number(store.get(TOLD)) || 0;
   if (Date.now() - told < AGAIN * DAY || !late(last)) return;
   if (writing()) { if (!waits) { waits = true; afterwards(); } return; }
-  try { localStorage.setItem(TOLD, String(Date.now())); } catch { /* said again */ }
+  store.set(TOLD, Date.now(), { immediate: true });
   if (/^#settings\/(backup|archive)\b/.test(state.route?.hash)) return; // it is in front of you
   toast(saysLate(last), 8000, { label: 'See it', run: () => go('#settings/backup') });
+}
+
+const OFFERED = 'backup.offered';
+let waiting = false;
+
+async function choose() {
+  try {
+    const folder = await window.alexandriaDesktop.chooseFolder('');
+    if (!folder) return;
+    // A second window may have chosen a folder while the picker was open.
+    const current = await api('GET', '/api/backup/settings');
+    if (current.settings.folder || current.interruptedRestore) return;
+    const { failed } = await api('PUT', '/api/backup/settings', { folder, enabled: true, runNow: true });
+    if (failed) throw new Error(failed.error);
+    toast('Daily backups are on.');
+  } catch (e) {
+    toast(e.message || 'Could not back up.', 8000, { label: 'See it', run: () => go('#settings/backup') });
+  }
+}
+
+// Keep other messages (particularly Undo) until they have had their turn.
+function whenFree() {
+  if (document.hidden) { document.addEventListener('visibilitychange', whenFree, { once: true }); return; }
+  if (writing()) { afterYou(1500, whenFree); return; }
+  const line = document.getElementById('toast');
+  if (!line.hidden) {
+    const off = new MutationObserver(() => { if (line.hidden) { off.disconnect(); whenFree(); } });
+    off.observe(line, { attributes: true, attributeFilter: ['hidden'] });
+    return;
+  }
+  const show = async () => {
+    const { state: known } = await api('GET', '/api/state');
+    if (known[OFFERED]) return;
+    const { settings, interruptedRestore } = await api('GET', '/api/backup/settings');
+    if (settings.folder || settings.lastBackupAt || interruptedRestore) return;
+    if (document.hidden || writing() || !line.hidden) { whenFree(); return; }
+    const saved = store.set(OFFERED, true, { immediate: true });
+    toast('Back up this archive daily?', 20000, [{ label: 'Choose a folder', run: choose }, { label: 'Close', run: () => {} }]);
+    await saved;
+  };
+  // Several windows can hear the same import.
+  const shown = navigator.locks ? navigator.locks.request('first-backup', show) : show();
+  shown.catch(() => { waiting = false; });
+}
+
+export function offerBackup() {
+  if (waiting || store.get(OFFERED) || !window.alexandriaDesktop?.chooseFolder) return;
+  waiting = true;
+  whenFree();
 }

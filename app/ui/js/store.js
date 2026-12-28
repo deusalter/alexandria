@@ -205,7 +205,7 @@ export const store = {
     hold(key, value);
     if (immediate) {
       sending = sending.then(() => send(key)).catch(() => {});
-      return;
+      return sending;
     }
     timers[key] = setTimeout(() => { sending = sending.then(() => send(key)).catch(() => {}); }, /^(scroll|place)\./.test(key) ? 300 : 80);
   },
