@@ -99,10 +99,11 @@ try {
       if (dpr === 1) {
         await p.evaluate(() => { location.hash = '#library'; });
         await p.waitForSelector('.primary');
-        const others = ['mordant', 'legenda', 'engine', 'fairsheet', 'glossa', 'habitus', 'lucerna', 'selvedge', 'tacet', 'zwischenraum'];
+        const others = ['mordant', 'legenda', 'engine', 'fairsheet', 'glossa', 'habitus', 'lucubration', 'selvedge', 'tacet', 'zwischenraum'];
         for (const t of others) {
           const check = await p.evaluate(async (name) => {
             (await import('/ui/js/themes.js')).setTheme(name, { quiet: true });
+            await Promise.resolve();
             const root = document.documentElement.style;
             const left = ['--pf-t1', '--pf-t2', '--pf-t3', '--pf-t4', '--pf-rt1', '--pf-rt2', '--pf-rt3'].filter((k) => root.getPropertyValue(k));
             const nav = getComputedStyle(document.querySelector('#head .place'));
