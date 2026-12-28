@@ -247,7 +247,7 @@ export const INLINE = new RegExp(
     /(?<![\p{L}\p{N}])__(?=\S)(?<b2>[\s\S]*?\S)__(?![\p{L}\p{N}])/,
     /~~(?=\S)(?<gone>[\s\S]*?\S)~~/,
     /==(?=\S)(?<mark>[\s\S]*?\S)==/,
-    /\*(?=\S)(?<i1>[^*]*?[^\s*])\*(?!\*)/,
+    /\*(?=\S)(?<i1>(?:\\.|\*\*(?=\S)(?:\\.|[^*\\])+?\*\*|[^*\\])*?[^\s*])\*(?!\*)/,
     /(?<![\p{L}\p{N}_])_(?=\S)(?<i2>[^_]*?[^\s_])_(?![\p{L}\p{N}_])/,
     /(?<url>https?:\/\/(?:[^\s<>()\]]|\([^\s<>()\]]*\))*(?:[^\s<>()\].,;:!?'"”’]|\([^\s<>()\]]*\)))/,
     /(?<=^|[\s([{"'“‘.,;:!?])#(?<tag>[\p{L}\p{N}_/-]*\p{L}[\p{L}\p{N}_/-]*)/,
@@ -269,8 +269,63 @@ export const opensPage = address => {
 /** Where an address in a link leads, without its angles and its title. */
 const led = to => to.split(/\s+["']/)[0].trim().replace(/^<(.*)>$/, '$1');
 
+const OPEN_PUNCT = /[\p{P}\p{S}]/u;
+/** If a paragraph begins with *, **, *** or _ that is never closed in it, returns how many signs stay open at 0; else 0. */
+function unclosedLead(text) {
+  const m = /^(\*{1,3}(?=[^\s*])|_(?=[^\s_]))/.exec(text);
+  if (!m) return 0;
+  const ch = m[1][0], n0 = m[1].length, len = text.length;
+  const stack = [{ pos: 0, len: n0 }];
+  for (let i = n0; i < len; ) {
+    const c = text[i];
+    if (c === '\\') { i += 2; continue; }
+    if (c === '`') {
+      let k = 1; while (i + k < len && text[i + k] === '`') k++;
+      const end = text.indexOf('`'.repeat(k), i + k);
+      i = end >= 0 ? end + k : i + k; continue;
+    }
+    if (c === '<' && text.startsWith('<!--', i)) { const e = text.indexOf('-->', i + 4); i = e >= 0 ? e + 3 : len; continue; }
+    if (c === '%' && text[i + 1] === '%') { const e = text.indexOf('%%', i + 2); i = e >= 0 ? e + 2 : len; continue; }
+    if (c !== ch) { i++; continue; }
+    let n = 1; while (i + n < len && text[i + n] === ch) n++;
+    if ((ch === '_' && n !== 1) || (ch === '*' && n > 3)) { i += n; continue; }
+    const prev = text[i - 1] || '', next = text[i + n] || '';
+    if (ch === '*' && /\d/.test(prev) && /\d/.test(next)) { i += n; continue; }
+    const ps = !prev || /\s/.test(prev), ns = !next || /\s/.test(next), pp = !ps && OPEN_PUNCT.test(prev), np = !ns && OPEN_PUNCT.test(next);
+    const left = !ns && (!np || ps || pp), right = !ps && (!pp || ns || np);
+    const canOpen = ch === '_' ? left && (!right || pp) : left, canClose = ch === '_' ? right && (!left || np) : right;
+    let rem = n;
+    if (canClose) {
+      while (rem > 0) {
+        let k = -1, any = -1;
+        for (let j = stack.length - 1; j >= 0; j--) {
+          if (i <= stack[j].pos + stack[j].len) continue;
+          if (any < 0) any = j;
+          if (stack[j].len === rem || (rem === 3 && stack[j].len < 3) || stack[j].len === 3) { k = j; break; }
+        }
+        if (k < 0) k = any;
+        if (k < 0) break;
+        const f = stack[k], u = Math.min(rem, f.len);
+        if (f.len === u) stack.length = k; else { f.len -= u; stack.length = k + 1; }
+        rem -= u;
+      }
+    }
+    if (!stack.length || stack[0].pos !== 0) return 0;
+    if (rem > 0 && canOpen) stack.push({ pos: i + (n - rem), len: rem });
+    i += n;
+  }
+  return stack.length && stack[0].pos === 0 ? stack[0].len : 0;
+}
+
 /** ctx: { link(target, shown) → element, embed(target) → element, tag(name) → element, blanks: properties without a value are named }. */
-export function inline(text, ctx) {
+export function inline(text, ctx, top = false) {
+  if (top) {
+    const open = unclosedLead(text);
+    if (open) {
+      const inner = inline(text.slice(open), ctx, false);
+      return [open === 1 ? h('em', null, inner) : open === 2 ? h('strong', null, inner) : h('strong', null, h('em', null, inner))];
+    }
+  }
   const out = [];
   let at = 0;
   for (const m of text.matchAll(INLINE)) {
@@ -291,7 +346,11 @@ export function inline(text, ctx) {
       const to = ctx.links?.get((g.name || g.named).toLowerCase());
       if (to && opensPage(to)) out.push(ctx.address(to, inline(g.named, ctx)));
       else out.push('[', ...inline(m[0].slice(1), ctx));
-    } else if (g.html) out.push(h(g.html.toLowerCase(), null, inline(g.within, ctx)));
+    } else if (g.html) {
+      const tag = g.html.toLowerCase();
+      const sc = tag === 'span' && /\bclass=(?:"[^"]*\b(?:smallcaps|small-caps|sc)\b[^"]*"|'[^']*\b(?:smallcaps|small-caps|sc)\b[^']*')/i.test(g.attrs || '');
+      out.push(h(tag, sc ? { class: 'sc' } : null, inline(g.within, ctx)));
+    }
     else if (g.angle) out.push(ctx.address(webAddress(g.angle), [g.angle.replace(/^(https?:\/\/(www\.)?|mailto:)/, '')]));
     else if (g.entity) out.push(entity(g.entity) ?? m[0]);
     else if (g.foot) {
@@ -466,7 +525,7 @@ function list(src, ctx, base) {
       ctx.tick(z + at - a, on);
     };
     const beside = first && (!blocks[0] || (blocks[0].kind === 'text' && blocks[0].start === 0)) ? body.slice(0, blocks.shift()?.end || 0) : null;
-    return [beside === null ? null : h('span', runs(beside), inline(beside, ctx)), ...inside(blocks, body, { ...ctx, tick })];
+    return [beside === null ? null : h('span', runs(beside), inline(beside, ctx, true)), ...inside(blocks, body, { ...ctx, tick })];
   };
   return root.parts.length ? draw(root.parts.flatMap(p => p.items || [])) : h('p', null, src);
 }
@@ -817,7 +876,7 @@ function drawn(b, src, ctx) {
           'div',
           { class: 'md-foot', id: 'fn-' + slug, 'data-footnote-id': id, tabindex: '-1' },
           h('sup', { class: 'md-foot-id' }, id),
-          h('div', { class: 'md-foot-body' }, inline(bodySrc, ctx), ' ', back),
+          h('div', { class: 'md-foot-body' }, inline(bodySrc, ctx, true), ' ', back),
         );
       }
       const rendered = inside(bodyBlocks, bodySrc, { ...ctx, tick });
@@ -881,7 +940,7 @@ function drawn(b, src, ctx) {
     }
     default:
       if (/^\s*\^[A-Za-z0-9-]+\s*$/.test(text)) return h('p', { class: 'md-id', hidden: true }); // the name of the block above it, for links
-      return h('p', { class: text.split('\n').every(l => LINK_DEF.test(l)) ? 'md-aside' : null }, inline(text, ctx));
+      return h('p', { class: text.split('\n').every(l => LINK_DEF.test(l)) ? 'md-aside' : null }, inline(text, ctx, true));
   }
 }
 
