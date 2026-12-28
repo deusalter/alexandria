@@ -47,7 +47,8 @@ const later = fn => { clearTimeout(pending); pending = setTimeout(() => { pendin
 // goes on from there as it would from anywhere, and is not written down.
 let since = 0; // how many keys ago that was. The app itself may open at such a place
 addEventListener('keydown', () => { since++; }, true);
-addEventListener('pointerdown', () => { since = 9; }, true);
+// A pointer press separates typing from the next shortcut, even after a fast search.
+addEventListener('pointerdown', () => { since = 9; lastPrintable = -1000; }, true);
 
 /** Leaves a non-main page according to the route table (where.js). */
 function leavePage() {
