@@ -442,6 +442,31 @@ await check('today and pointed candle leaves never cross a flame, header, or (wi
   await pZero.context().close();
 });
 
+await check('Proof candle canvas reuses buffers cleanly across resize with zero stale pixels', async () => {
+  const p = await t.page('#your-reading', { ready: '.cd-hit', w: 1280, h: 800, query: '?theme=proof&light=night' });
+  await p.waitForSelector('.cd-book-left, .cd-book-pages', { timeout: 5000 }).catch(() => {});
+  await p.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const copyHash = () => p.evaluate(() => {
+    const c = document.querySelector('.cd-stage canvas');
+    const tmp = document.createElement('canvas');
+    tmp.width = c.width; tmp.height = c.height;
+    tmp.getContext('2d').drawImage(c, 0, 0);
+    const d = tmp.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, tmp.width, tmp.height).data;
+    let h = 2166136261, nz = 0;
+    for (let i = 0; i < d.length; i++) { if (d[i]) nz++; h = Math.imul(h ^ d[i], 16777619) >>> 0; }
+    return { w: c.width, h: c.height, nz, hash: h };
+  });
+  const first = await copyHash();
+  ok(first.nz > 5000, 'Proof stage drew visible halftone candles');
+  await p.setViewportSize({ width: 1024, height: 700 });
+  await p.waitForFunction((w) => document.querySelector('.cd-stage canvas')?.width !== w, first.w);
+  await p.setViewportSize({ width: 1280, height: 800 });
+  await p.waitForFunction((w) => document.querySelector('.cd-stage canvas')?.width === w, first.w);
+  await p.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const again = await copyHash();
+  equal(again, first, 'restored viewport matches initial Proof canvas pixel for pixel');
+});
+
 // Clean up any leftover month files created by readings(70)
 fs.rmSync(path.join(t.dir, 'reading', 'sessions'), { recursive: true, force: true });
 await t.finish();
