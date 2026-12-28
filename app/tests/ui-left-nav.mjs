@@ -642,6 +642,47 @@ try {
     }
   });
 
+  await runner.check('At 1366x768 Library fits shelves and order without clipping and overflowing Studio lists fade softly', async () => {
+    await page.setViewportSize({ width: 1366, height: 768 });
+    for (const [theme, light] of [['mordant', 'day'], ['proof', 'night']]) {
+      await page.evaluate(([th, lt]) => { window.AX.userSetTheme(th, { quiet: true }); window.AX.setLight(lt); }, [theme, light]);
+      await page.goto(`${srv.baseUrl}/ui/index.html#library`);
+      await page.waitForSelector('#rail-here .rh-scroll', { timeout: 15000 });
+      await page.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
+      const lib = await page.evaluate(() => {
+        const sc = document.querySelector('#rail-here .rh-scroll');
+        const sr = sc.getBoundingClientRect();
+        const clipped = [...sc.querySelectorAll('.rh-item')].filter((el) => {
+          const r = el.getBoundingClientRect();
+          return r.top < sr.bottom - 1 && r.bottom > sr.bottom + 1;
+        }).map((el) => el.textContent.trim());
+        return { overflow: sc.scrollHeight - sc.clientHeight, clipped };
+      });
+      assert.ok(lib.overflow <= 2, `${theme}/${light} 1366x768 Library rail overflowed by ${lib.overflow}px`);
+      assert.deepEqual(lib.clipped, [], `${theme}/${light} 1366x768 Library rail clipped items: ${lib.clipped}`);
+    }
+
+    await page.goto(`${srv.baseUrl}/ui/index.html#studio/ms-sixty-chapters/1`);
+    await page.waitForSelector('#rail-here.is-studio .pp-list .pp-row', { timeout: 15000 });
+    await page.waitForFunction(() => document.querySelector('#rail-here.is-studio .pp-list')?.classList.contains('rh-fade-down'));
+    const fades = await page.evaluate(() => {
+      const list = document.querySelector('#rail-here.is-studio .pp-list');
+      const atTop = { up: list.classList.contains('rh-fade-up'), down: list.classList.contains('rh-fade-down') };
+      list.scrollTop = 120;
+      list.dispatchEvent(new Event('scroll'));
+      const mid = { up: list.classList.contains('rh-fade-up'), down: list.classList.contains('rh-fade-down') };
+      list.scrollTop = list.scrollHeight;
+      list.dispatchEvent(new Event('scroll'));
+      const end = { up: list.classList.contains('rh-fade-up'), down: list.classList.contains('rh-fade-down') };
+      return { atTop, mid, end };
+    });
+    assert.deepEqual(fades.atTop, { up: false, down: true }, 'top of overflowing list fades down only');
+    assert.deepEqual(fades.mid, { up: true, down: true }, 'middle of overflowing list fades both ways');
+    assert.deepEqual(fades.end, { up: true, down: false }, 'bottom of overflowing list clears bottom fade');
+
+    await page.setViewportSize({ width: 1920, height: 1080 });
+  });
+
   await runner.check('Switching back to Top restores top bar cleanly', async () => {
     await page.locator('#to-settings').click();
     await page.waitForSelector('.page.settings .looks', { timeout: 15000 });

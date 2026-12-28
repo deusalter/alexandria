@@ -736,6 +736,17 @@ export function syncRailHighlight() {
   }
 }
 
+const RAIL_SCROLLERS = '.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned';
+function updateFade(el) {
+  const over = el.scrollHeight - el.clientHeight > 2;
+  el.classList.toggle('rh-fade-up', over && el.scrollTop > 2);
+  el.classList.toggle('rh-fade-down', over && el.scrollTop + el.clientHeight < el.scrollHeight - 2);
+}
+function syncRailFades(host = document.getElementById('rail-here')) {
+  if (!host || !isLeft()) return;
+  for (const el of host.querySelectorAll(RAIL_SCROLLERS)) updateFade(el);
+}
+
 /** Draws the contextual middle section of the left rail for the active place. */
 export function drawRailContext() {
   syncRailState();
@@ -763,6 +774,7 @@ export function drawRailContext() {
   else if (surface === 'settings') drawSettingsRail(host);
   else if (surface === 'morning') drawMorningRail(host);
   else host.replaceChildren();
+  requestAnimationFrame(() => syncRailFades(host));
 }
 
 // ---------- Wiring ----------
@@ -926,10 +938,23 @@ export function initRail() {
   });
 
   // Watch html/body class transitions (full-book, only-page, graph-wide, chrome-quiet, desktop-fullscreen).
-  const syncSoon = () => syncRailState();
+  const syncSoon = () => { syncRailState(); requestAnimationFrame(() => syncRailFades()); };
   new MutationObserver(syncSoon).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
   new MutationObserver(syncSoon).observe(document.body, { attributes: true, attributeFilter: ['class'] });
   addEventListener('resize', syncSoon);
+  const railHere = document.getElementById('rail-here');
+  if (railHere) {
+    railHere.addEventListener('scroll', (e) => {
+      if (e.target?.matches?.(RAIL_SCROLLERS)) updateFade(e.target);
+    }, { capture: true, passive: true });
+    let fadeFrame = 0;
+    const queueFades = () => {
+      if (fadeFrame) return;
+      fadeFrame = requestAnimationFrame(() => { fadeFrame = 0; syncRailFades(railHere); });
+    };
+    new MutationObserver(queueFades).observe(railHere, { childList: true, subtree: true });
+    new ResizeObserver(queueFades).observe(railHere);
+  }
 
   on('studio:drawer', (drawer) => {
     if (!isLeft()) return;
