@@ -10,6 +10,7 @@ import { hand } from '../hand.js';
 import { toast } from '../pieces.js';
 import { agentGloss, answersFor, drawFurniture, drawOpeningAt } from '../page.js';
 import { behind, go } from '../router.js';
+import { revealRail } from '../rail.js';
 import { scale, textZoom } from '../scale.js';
 import { state } from '../state.js';
 import { coming, slot } from '../themes.js';
@@ -107,7 +108,8 @@ const context = shell => ({
   ask: () => openAsk({ direct: true }),
   everywhere: words => searchFor(true, false, words),
   letGo: closeAsk,
-  opened(P) { if (!now) return; now.page = P; P.lay = () => now?.studio.sides?.place(); Object.defineProperty(P, 'drawer', { get: () => now?.studio.drawer || null, configurable: true }); },
+  opened(P) { if (!now) return; now.page = P; P.lay = () => now?.studio.sides?.place(); Object.defineProperty(P, 'drawer', { get: () => now?.studio.drawer || null, configurable: true }); emit('studio:drawer', now.studio.drawer || null); },
+  reveal: () => revealRail(),
   /** The blank sheet became a manuscript under your hand. */
   became: studio => { if (now) now.studio = studio; },
   replace: (address, more) => { if (state.route.surface !== 'studio') return; shell.replace(address, more); if (now) now.arg = state.route.arg; },
@@ -148,8 +150,8 @@ export function mount(main, route, shell) {
   const at = route.query.get('at') || route.query.get('line');
   const restoringAt = Boolean(route.restored && route.state && typeof route.state.at === 'number');
   if (wantOther) clearTableTyping();
-  if (!wantOther && now && now.studio.view && !at && !restoringAt && (now.arg === route.arg || (!route.arg && now.studio.id))) now.studio.again();
-  else if (!wantOther && now && now.studio.view && now.studio.show(route)) now.arg = route.arg;
+  if (!wantOther && now && now.studio.view && !at && !restoringAt && (now.arg === route.arg || (!route.arg && now.studio.id))) { now.studio.again(); if (now.studio.drawer) emit('studio:drawer', now.studio.drawer); }
+  else if (!wantOther && now && now.studio.view && now.studio.show(route)) { now.arg = route.arg; if (now.studio.drawer) emit('studio:drawer', now.studio.drawer); }
   else {
     if (now) close();
     const it = now = { host: h('div', { class: 'reader-place' }), arg: route.arg, studio: null, page: null, leaving: 0 };
@@ -199,6 +201,7 @@ export function mount(main, route, shell) {
   };
 }
 function close() {
+  emit('studio:drawer', null);
   deskNow = null;
   const id = now.studio.id;
   const it = left = standing(), over = () => { if (left === it) left = null; };

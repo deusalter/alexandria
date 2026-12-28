@@ -42,6 +42,8 @@ let lastTurnAt = 0;
 let lastSelAt = 0;
 let wired = false;
 let adoptedNotes = null; // { col, host, parent, next }
+let adoptedStudioDrawer = null; // live studio.drawer placed into #rail-here via placeIn()
+let dismissPeekOnUp = false;
 let contextSeq = 0;
 let readerTab = 'contents';
 let studioExtraCache = new Map(); // msId -> { people, folders, at }
@@ -158,7 +160,10 @@ export function setNavMode(next) {
   const val = next === 'left' ? 'left' : 'top';
   modeOverride = '';
   store.set(KEY_MODE, val);
-  if (val === 'top') releaseNotesCol();
+  if (val === 'top') {
+    releaseNotesCol();
+    releaseStudioDrawer();
+  }
   // When switching to left on a small window, briefly reveal it as an overlay so the user sees what changed.
   if (val === 'left' && isAutoFolded()) peeking = true;
   else peeking = false;
@@ -238,6 +243,15 @@ export function releaseNotesCol(col) {
     if (next && next.parentNode === parent) parent.insertBefore(el, next);
     else parent.append(el);
   }
+}
+
+/** Releases an embedded Studio Chapters/Notes drawer back to its writing host. */
+export function releaseStudioDrawer(drawer) {
+  if (!adoptedStudioDrawer) return;
+  if (drawer && adoptedStudioDrawer !== drawer) return;
+  const d = adoptedStudioDrawer;
+  adoptedStudioDrawer = null;
+  try { d.placeIn(null); } catch {}
 }
 
 // ---------- Contextual content inside #rail-here ----------
@@ -447,6 +461,7 @@ function drawStudioRail(host, seq) {
   const isProjects = r.surface === 'studio' && r.arg === 'projects';
 
   if (!ms) {
+    releaseStudioDrawer();
     host.classList.remove('is-studio');
     host.replaceChildren(h('div', { class: 'rh-scroll' },
       h('p', { class: 'rh-empty' }, 'No manuscripts yet'),
@@ -457,43 +472,19 @@ function drawStudioRail(host, seq) {
   }
 
   host.classList.add('is-studio');
-
-  const head = h('div', { class: 'rh-head' },
-    h('a', {
-      href: `#studio/${ms.id}/home`,
-      class: 'rh-title rh-title-link' + (isHome ? ' on' : ''),
-      'aria-current': isHome ? 'page' : null,
-      title: ms.title,
-    }, ms.title || 'Untitled'),
-  );
-
-  // Chapters live in their own scrollable pane so even a 60-chapter book keeps Project and Projects in sight.
-  const chaptersPane = h('div', { class: 'rh-chapters', 'data-ms': ms.id });
   const chapters = ms.chapters || [];
-  const chaptersFolded = hand.layout.chapters === 'folded';
-  const maxWords = Math.max(1, ...chapters.map(c => c.words || (c.rawText ? c.rawText.split(/\s+/).length : 0)));
-  const chGroup = h('div', { class: 'rh-group' });
+  const onWritingPage = r.surface === 'studio' && !!document.querySelector('#main .writing-page:not(.blank-sheet)');
+  const studioDrawer = onWritingPage && state.place?.drawer && typeof state.place.drawer.placeIn === 'function'
+    ? state.place.drawer
+    : null;
 
-  if (chaptersFolded) {
-    let expanded = false;
-    const listWrap = h('div', { hidden: true });
-    const toggleBtn = h('button', {
-      type: 'button',
-      class: 'rh-item',
-      'aria-expanded': 'false',
-      onclick: () => {
-        expanded = !expanded;
-        listWrap.hidden = !expanded;
-        toggleBtn.setAttribute('aria-expanded', String(expanded));
-      },
-    }, `Chapters (${chapters.length})`);
-    chGroup.append(toggleBtn, listWrap);
-    populateChapters(listWrap, ms, chapters, activeChN, maxWords);
-  } else {
-    chGroup.append(h('h2', { class: 'rh-label' }, 'Chapters'));
-    populateChapters(chGroup, ms, chapters, activeChN, maxWords);
+  // If the live Studio drawer is already embedded for this manuscript, keep its tab/search/scroll intact.
+  if (studioDrawer && adoptedStudioDrawer === studioDrawer) {
+    const existingSlot = host.querySelector('.rh-studio-drawer');
+    if (existingSlot && existingSlot.dataset.ms === ms.id && existingSlot.contains(studioDrawer.el)) {
+      return;
+    }
   }
-  chaptersPane.append(chGroup);
 
   const openStudioPanel = (which) => {
     if (state.route?.surface === 'studio' && document.querySelector('#main .writing-page')) {
@@ -505,7 +496,7 @@ function drawStudioRail(host, seq) {
     if (isOverlayMode()) setPeek(false);
   };
 
-  // Project tools (2-column grid so Chapters keeps generous room even on 1280x800) and other projects stay pinned below Chapters.
+  // Project tools (2-column grid so Chapters/Notes keeps generous room even on 1280x800) and other projects stay pinned below.
   const toolsGrid = h('div', { class: 'rh-tools-grid' },
     h('button', { type: 'button', class: 'rh-item', onclick: () => openStudioPanel('people') }, 'People'),
     h('a', { href: '#sources', class: 'rh-item' + (r.surface === 'sources' ? ' on' : '') }, 'Sources'),
@@ -521,12 +512,13 @@ function drawStudioRail(host, seq) {
     dynamicNotes,
   );
 
-  // Other projects (1-click switching, full words wrapped without clipping)
+  // Other projects (1-click switching, full words wrapped cleanly without slicing the bottom row)
   const projList = h('div', { class: 'rh-proj-list' },
-    ...all.filter(m => m.id !== ms.id).slice(0, 3).map(m =>
+    ...all.filter(m => m.id !== ms.id).slice(0, 2).map(m =>
       h('a', {
         href: `#studio/${m.id}/home`,
         class: 'rh-item rh-sub',
+        title: m.title || 'Untitled',
       }, m.title || 'Untitled')),
     h('a', {
       href: '#studio/projects',
@@ -541,8 +533,53 @@ function drawStudioRail(host, seq) {
 
   const pinned = h('div', { class: 'rh-pinned' }, toolsGroup, projGroup);
 
-  host.replaceChildren(head, chaptersPane, pinned);
-  requestAnimationFrame(() => chaptersPane.querySelector('.rh-ch.on')?.scrollIntoView({ block: 'nearest' }));
+  if (studioDrawer) {
+    releaseStudioDrawer();
+    const drawerSlot = h('div', { class: 'rh-studio-drawer', 'data-ms': ms.id });
+    host.replaceChildren(drawerSlot, pinned);
+    studioDrawer.placeIn(drawerSlot);
+    adoptedStudioDrawer = studioDrawer;
+  } else {
+    releaseStudioDrawer();
+    const head = h('div', { class: 'rh-head' },
+      h('a', {
+        href: `#studio/${ms.id}/home`,
+        class: 'rh-title rh-title-link' + (isHome ? ' on' : ''),
+        'aria-current': isHome ? 'page' : null,
+        title: ms.title,
+      }, ms.title || 'Untitled'),
+    );
+
+    // Chapters live in their own scrollable pane so even a 60-chapter book keeps Project and Projects in sight.
+    const chaptersPane = h('div', { class: 'rh-chapters', 'data-ms': ms.id });
+    const chaptersFolded = hand.layout.chapters === 'folded';
+    const maxWords = Math.max(1, ...chapters.map(c => c.words || (c.rawText ? c.rawText.split(/\s+/).length : 0)));
+    const chGroup = h('div', { class: 'rh-group' });
+
+    if (chaptersFolded) {
+      let expanded = false;
+      const listWrap = h('div', { hidden: true });
+      const toggleBtn = h('button', {
+        type: 'button',
+        class: 'rh-item',
+        'aria-expanded': 'false',
+        onclick: () => {
+          expanded = !expanded;
+          listWrap.hidden = !expanded;
+          toggleBtn.setAttribute('aria-expanded', String(expanded));
+        },
+      }, `Chapters (${chapters.length})`);
+      chGroup.append(toggleBtn, listWrap);
+      populateChapters(listWrap, ms, chapters, activeChN, maxWords);
+    } else {
+      chGroup.append(h('h2', { class: 'rh-label' }, 'Chapters'));
+      populateChapters(chGroup, ms, chapters, activeChN, maxWords);
+    }
+    chaptersPane.append(chGroup);
+
+    host.replaceChildren(head, chaptersPane, pinned);
+    requestAnimationFrame(() => chaptersPane.querySelector('.rh-ch.on')?.scrollIntoView({ block: 'nearest' }));
+  }
 
   // Load project note folders asynchronously (cached briefly)
   const cached = studioExtraCache.get(ms.id);
@@ -683,8 +720,12 @@ export function syncRailHighlight() {
       if (on) a.setAttribute('aria-current', 'location'); else a.removeAttribute('aria-current');
     }
   } else if (r.surface === 'studio') {
-    const scroll = host.querySelector('.rh-chapters[data-ms], .rh-scroll[data-ms]');
     const ms = activeManuscriptForStudio();
+    if (adoptedStudioDrawer) {
+      const slot = host.querySelector('.rh-studio-drawer[data-ms]');
+      if (slot && ms && slot.dataset.ms === ms.id && slot.contains(adoptedStudioDrawer.el)) return;
+    }
+    const scroll = host.querySelector('.rh-chapters[data-ms], .rh-scroll[data-ms]');
     if (!scroll || !ms || scroll.dataset.ms !== ms.id) return drawRailContext();
     const chN = r.arg && /^\d+$/.test(String(r.arg).split('/')[1] || '') ? String(Number(String(r.arg).split('/')[1])) : '';
     for (const a of scroll.querySelectorAll('.rh-ch')) {
@@ -702,6 +743,7 @@ export function drawRailContext() {
   if (!isLeft() || !host) return;
   const surface = state.route?.surface || 'library';
   if (surface === 'human-memory') {
+    releaseStudioDrawer();
     host.classList.remove('is-studio');
     // Notes adopts its live .nt-col into #rail-here via adoptNotesCol.
     const existing = document.querySelector('#main .nts > .nt-col');
@@ -711,6 +753,7 @@ export function drawRailContext() {
   releaseNotesCol();
   const seq = ++contextSeq;
   if (!['studio', 'sources', 'questions', 'export', 'bring-in'].includes(surface)) {
+    releaseStudioDrawer();
     host.classList.remove('is-studio');
   }
   if (surface === 'library' || surface === 'your-reading') drawLibraryRail(host);
@@ -816,12 +859,21 @@ export function initRail() {
     if (e.target?.closest?.('.leaf-stage, .reading-body, .page.reading')) lastTurnAt = Date.now();
     if (!isLeft() || !peeking) return;
     if (head.contains(e.target) || e.target === edgeBtn) return;
+    // Keep .read-foot buttons steady between pointerdown and click so every foot action stays pressable while peeking.
+    if (e.target?.closest?.('.read-foot')) {
+      dismissPeekOnUp = true;
+      return;
+    }
     setPeek(false);
   }, true);
   const onPointerRelease = () => {
     pointerDown = false;
     lastReleaseAt = Date.now();
     cancelEdgeWait();
+    if (dismissPeekOnUp) {
+      dismissPeekOnUp = false;
+      setTimeout(() => { if (peeking) setPeek(false); }, 0);
+    }
   };
   document.addEventListener('pointerup', onPointerRelease, true);
   document.addEventListener('pointercancel', onPointerRelease, true);
@@ -879,8 +931,24 @@ export function initRail() {
   new MutationObserver(syncSoon).observe(document.body, { attributes: true, attributeFilter: ['class'] });
   addEventListener('resize', syncSoon);
 
-  on('manuscripts:changed', () => { if (isLeft() && state.route?.surface === 'studio') drawRailContext(); });
-  on('archive:changed', () => { studioExtraCache.clear(); if (isLeft()) drawRailContext(); });
+  on('studio:drawer', (drawer) => {
+    if (!isLeft()) return;
+    if (drawer && state.route?.surface === 'studio') drawRailContext();
+    else releaseStudioDrawer();
+  });
+  on('manuscripts:changed', () => {
+    if (!isLeft() || state.route?.surface !== 'studio') return;
+    const host = document.getElementById('rail-here');
+    if (adoptedStudioDrawer && host?.querySelector('.rh-studio-drawer')?.contains(adoptedStudioDrawer.el)) return;
+    drawRailContext();
+  });
+  on('archive:changed', () => {
+    studioExtraCache.clear();
+    if (!isLeft()) return;
+    const host = document.getElementById('rail-here');
+    if (adoptedStudioDrawer && host?.querySelector('.rh-studio-drawer')?.contains(adoptedStudioDrawer.el)) return;
+    drawRailContext();
+  });
 
   syncRailState();
 }
