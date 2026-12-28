@@ -18,7 +18,6 @@ import { state } from '../state.js';
 import { store } from '../store.js';
 import { slot } from '../themes.js';
 import { mountClassics } from './classics.js';
-import { mountDetails } from './details.js';
 import { scale, textZoom } from '../scale.js';
 
 const isManuscript = w => w.id.startsWith('ms-');
@@ -219,9 +218,17 @@ export const nextTo = id => { const at = stood.indexOf(id); return at < 0 ? null
 const come = {};
 function later(name, load, make) {
   if (come[name]) return make(come[name]);
-  let place = null, gone = false;
-  load().then(made => { come[name] = made; if (!gone) place = make(made); }).catch(e => { console.error(e); if (!gone) go('#library', { replace: true }); });
-  return { destroy: () => { gone = true; place?.destroy?.(); }, focus: () => place?.focus?.() };
+  let gone = false;
+  const waiting = { destroy: () => { gone = true; } };
+  waiting.arriving = load().then(made => {
+    come[name] = made;
+    if (gone) return;
+    // Keep the object the shell holds, including the page's Escape and focus handlers.
+    const place = make(made);
+    if (gone) place?.destroy?.();
+    else Object.assign(waiting, { arriving: null }, place);
+  }).catch(e => { console.error(e); if (!gone) go('#library', { replace: true }); });
+  return waiting;
 }
 
 let closed = null; // the book whose details you are just leaving
@@ -236,8 +243,12 @@ export function mount(main, r, app) {
   if (r.arg === 'classics' || everything().every(x => x.guide)) return mountClassics(page, app, fitTitle);
   const [about, part] = (r.arg || '').split('/');
   if (part === 'details' && A.get(about) && !isManuscript(A.get(about))) {
-    const place = mountDetails(page, app, A.get(about));
-    return { ...place, destroy: () => { place.destroy(); closed = about; setTimeout(() => { closed = null; }); } };
+    return later('details', () => import('./details.js'), m => {
+      const work = A.get(about);
+      if (!work) return go('#library', { replace: true });
+      const place = m.mountDetails(page, app, work);
+      return { ...place, destroy: () => { place.destroy(); closed = about; setTimeout(() => { closed = null; }); } };
+    });
   }
 
   // ----- what stands on the shelf -----

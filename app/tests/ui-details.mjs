@@ -22,6 +22,26 @@ const said = (id) => page.locator(`.det-row:has(#det-${id}) .det-said`).innerTex
 const kept = (key, want, msg) => waitForCondition(async () => JSON.stringify((await meta())[key]) === JSON.stringify(want), msg || `${key} was not kept`);
 
 try {
+  await runner.check('leaving before the book page arrives keeps its editor and keys off the shelf', async () => {
+    await open('library');
+    await page.waitForSelector('.lib-title');
+    let release;
+    const held = new Promise(resolve => { release = resolve; });
+    const url = '**/ui/js/places/details.js';
+    await page.route(url, async route => { await held; await route.continue(); });
+    try {
+      const requested = page.waitForRequest(url);
+      await page.evaluate(id => { window.AX.go('#library/' + id + '/details?edit=1'); window.arrival = window.AX.state.place.arriving; }, work.id);
+      await requested;
+      await page.evaluate(() => window.AX.go('#library'));
+      release();
+      await page.evaluate(() => window.arrival);
+      assert.equal(await page.locator('.book-sheet, .det-sheet').count(), 0);
+      await page.keyboard.press('e');
+      await page.waitForSelector('.bs-title');
+      assert.equal(await page.locator('.det-sheet:visible').count(), 0);
+    } finally { release(); await page.unroute(url); }
+  });
   await runner.check('E opens the book page, Edit details opens the form, and Esc closes each in turn back to the same book', async () => {
     await open('library'); await page.waitForSelector('.shelf [role=option][aria-selected=true]');
     await page.keyboard.press('e'); await page.waitForSelector('.page.book-sheet .bs-title');
