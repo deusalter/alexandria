@@ -52,7 +52,7 @@ export const routes = [
         sendJson(res, 200, { errand: await getErrand(archiveDir, params.id) });
       } catch (err) {
         if (err.statusCode !== 404 || !(await isRemoved(archiveDir, params.id))) throw err;
-        sendJson(res, 404, { error: 'You removed this errand.', removed: true });
+        sendJson(res, 404, { error: 'You removed this report.', removed: true });
       }
     },
   },
