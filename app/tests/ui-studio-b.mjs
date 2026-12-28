@@ -241,7 +241,10 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
     await p2.fill('.pp-edit .pp-goal', '400');
     await p2.fill('.pp-edit .pp-goal', '');
     await p2.click('.writing-page .cm-content');
+    await p2.waitForSelector('.desk-panel[aria-label="Contents"]', { state: 'hidden' });
     await p2.keyboard.press('Control+z');
+    await p2.click('.read-foot button:text-is("Contents")');
+    await p2.waitForSelector('.desk-panel[aria-label="Contents"]:not([hidden])');
     await p2.waitForFunction(() => document.querySelectorAll('.desk-panel .pp-row.chapter').length === 2);
     await p2.locator('.desk-panel .pp-row.chapter', { hasText: 'Causeway' }).click();
     await p2.keyboard.press('F2'); await p2.waitForSelector('.pp-edit:not([hidden]) .pp-about');

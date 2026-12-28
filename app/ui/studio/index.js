@@ -573,8 +573,9 @@ export function mount(host, route, ctx) {
       openTool: (what) => (what === 'export' ? openExport() : toggle(what)),
       bringDraft: ctx.bring,
       bringNotes: '#human-memory/movein',
+      triggers: () => [buttons.contents, status],
       onLayout: syncDrawer,
-      onClose: (from) => { press(buttons.contents, false); refocus(from); },
+      onClose: (from, info) => { press(buttons.contents, false); if (info?.restoreFocus !== false) refocus(from); },
     }); find = makeFind({ ...room, onClose: (from) => { press(buttons.find, false); refocus(from); } });
     const out = (what) => (from, opts) => { press(buttons[what], false); if (opts?.focus !== false) refocus(from); };
     later = {
