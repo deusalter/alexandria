@@ -291,7 +291,7 @@ export function setNote(f, o = {}) {
       if (i === 0) el.append(h('span', { class: 'fnmark', 'data-x': '' }, (f.mark || '*') + ' '));
       const pick = (k) => { const v = f[k]; return v && Array.isArray(v[i]) && Array.isArray(v[i][0]) ? v[i] : i === 0 && v && typeof v[0]?.[0] === 'number' ? v : []; };
       const shown = as(p, ways[i]?.lang || own.lang);
-      runsInto(el, shown, 0, p.length, [...spansFor({ em: pick('em'), strong: pick('strong'), sc: pick('sc'), u: pick('u'), strike: pick('strike'), mark: pick('mark') }, []), ...dashes(shown, NAMED)], [], o.soften || ((t) => t), pick('ruby'));
+      runsInto(el, shown, 0, p.length, [...spansFor({ em: pick('em'), strong: pick('strong'), sc: pick('sc'), u: pick('u'), strike: pick('strike'), mark: pick('highlight') }, []), ...dashes(shown, NAMED)], [], o.soften || ((t) => t), pick('ruby'));
       return el; }));
 }
 

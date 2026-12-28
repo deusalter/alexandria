@@ -85,7 +85,7 @@ export function makeSides(o) {
   const inside = (c, after) => c.alone && /^(?:[.,;:!?\])”’"']|[ \t]+\p{Ll})/u.test(after) ? c.html.replace(/\.((?:<\/[^>]+>)*)$/, '$1') : c.html;
   const wrapSide = (kind, kids) => kind === 'both' ? h('strong', null, h('em', null, ...kids)) : kind === 'sc' ? h('span', { class: 'sc' }, ...kids) : h({ em: 'em', strong: 'strong', u: 'u', mark: 'mark', strike: 's' }[kind], null, ...kids);
   function renderSide(text, cites, base, open) {
-    const out = [], localCites = cites.filter((c) => c.from >= base && c.to <= base + text.length).map((c) => ({ kind: 'cite', from: c.from - base, to: c.to - base, c }));
+    const out = [], localCites = cites.filter((x) => x.from >= base && x.to <= base + text.length).map((x) => ({ kind: 'cite', from: x.from - base, to: x.to - base, c: x.c }));
     const signs = [...pieces(text, 0, [], { open }).filter((p) => p.kind !== 'cite'), ...localCites].sort((a, b) => a.from - b.from || b.to - a.to);
     let i = 0;
     for (const p of signs) {

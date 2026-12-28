@@ -235,13 +235,17 @@ await Promise.all([
         mdNest.querySelector('.sc')?.textContent === 'Caps' &&
         S.pieces('* see footnote', 0, [], { open: true }).length === 0;
 
-      // 4. reader/set.js (u, mark, strike, sc)
+      // 4. reader/set.js (u, mark, strike, sc on blocks; highlight on footnotes)
       const blk = SET.setBlock({ id: 'b1', kind: 'p', text: 'Under Marked Struck Caps', u: [[0, 5]], mark: [[6, 12]], strike: [[13, 19]], sc: [[20, 24]] });
+      const fnEl = SET.setNote({ id: 'fn1', mark: '1', text: 'Note under marked', u: [[5, 10]], highlight: [[11, 17]] });
       const readerOk =
         blk.querySelector('u')?.textContent === 'Under' &&
         blk.querySelector('mark.tx-mark')?.textContent === 'Marked' &&
         blk.querySelector('s')?.textContent === 'Struck' &&
-        blk.querySelector('span.sc')?.textContent === 'Caps';
+        blk.querySelector('span.sc')?.textContent === 'Caps' &&
+        fnEl.querySelector('.fnmark')?.textContent.trim() === '1' &&
+        fnEl.querySelector('u')?.textContent === 'under' &&
+        fnEl.querySelector('mark.tx-mark')?.textContent === 'marked';
 
       // 5. aloud/draft.js
       const skip1 = ALOUD.unsaid('*Unclosed line', true);
