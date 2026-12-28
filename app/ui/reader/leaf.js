@@ -100,7 +100,7 @@ function cloneColumn(col) {
   return copy;
 }
 
-function folioPair(P, sheetIdx, spread, rtl) {
+function defaultFolioPair(P, sheetIdx, spread, rtl) {
   const total = P.pages || 1;
   if (spread) {
     const a = sheetIdx * 2 + 1, c = sheetIdx * 2 + 2;
@@ -123,6 +123,7 @@ export function makeLeaf(scroller, o) {
   let cursorKey = '', cursorPrev = '', cursorNext = '';
   const host = () => scroller.parentElement || scroller;
   const hostEl = host();
+  const folioPair = (P, sheetIdx, spread, rtl) => (o.folioPair ? o.folioPair(P, sheetIdx, spread, rtl) : defaultFolioPair(P, sheetIdx, spread, rtl));
 
   function themeCursors(el) {
     const root = document.documentElement;

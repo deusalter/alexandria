@@ -511,8 +511,28 @@ export function makeFlow(scroller, o) {
     P.col.querySelector(':scope > .blank')?.remove(); P.page.style.removeProperty('--sink'); P.end?.classList.remove('alone'); anew(P); large(P); filled(P); pictures(P); level(P); keepWhole(P); pictures(P, true);
     if (P.end) { const up = [...(P.end.previousElementSibling?.getClientRects() || [])].at(-1); P.end.classList.toggle('alone', !!up && Math.abs(up.left - P.end.getBoundingClientRect().left) >= geo.measure); }
     const one = geo.measure + geo.fold; let n = Math.max(1, Math.round((P.col.scrollWidth + geo.fold) / one));
+    if (geo.spread && n === 2) {
+      const cRect = P.col.getBoundingClientRect();
+      let maxFrom = -1;
+      for (const el of P.col.children) {
+        if (el.classList.contains('blank')) continue;
+        for (const r of el.getClientRects()) {
+          if (!r.width && !r.height) continue;
+          const from = rtl(P) ? cRect.right - r.right - P.col.scrollLeft : r.left - cRect.left + P.col.scrollLeft;
+          if (from > maxFrom) maxFrom = from;
+        }
+      }
+      if (maxFrom >= 0 && maxFrom < geo.measure + geo.fold / 2) n = 1;
+    }
     if (geo.spread && n % 2) P.col.append(h('div', { class: 'blank' }));
-    P.pages = n; const sheets = geo.spread ? Math.ceil(n / 2) : n, last = P.end && [...(P.end.previousElementSibling?.getClientRects() || [])].at(-1); P.sheets = sheets; P.tail = last ? sheets - 1 - sheetOf(P, last) : 0; return sheets;
+    P.pages = n; const sheets = geo.spread ? Math.ceil(n / 2) : n, last = P.end && [...(P.end.previousElementSibling?.getClientRects() || [])].at(-1); P.sheets = sheets; P.tail = last ? sheets - 1 - sheetOf(P, last) : 0;
+    if (P.tail > 0 && last) {
+      const cRect = P.col.getBoundingClientRect();
+      const from = rtl(P) ? cRect.right - last.right - P.col.scrollLeft : last.left - cRect.left + P.col.scrollLeft;
+      P.wordPages = clamp(Math.floor((from + 2) / one) + 1, 1, n);
+    } else P.wordPages = n;
+    o.onCount?.(P);
+    return sheets;
   }
   const words = (P) => P.sheets - (P.tail || 0), high = (P) => P.page.offsetHeight - (P.end?.isConnected ? P.end.offsetHeight + geo.line * 3 : 0);   // what the chapter itself takes, in sheets or in pixels
   const progress = (P) => type.turned ? (words(P) > 1 ? Math.min(1, sheet / (words(P) - 1)) : sheet ? 1 : 0) : clamp((scroller.scrollTop - P.page.offsetTop) / Math.max(1, high(P) - geo.H), 0, 1);
@@ -613,14 +633,26 @@ export function makeFlow(scroller, o) {
     else { const y = scroller.scrollTop + first.top - scroller.getBoundingClientRect().top - geo.H * top; scroller.scrollTop = y; short = y - scroller.scrollTop; if (carrying) { still = scroller.scrollTop; into = still - active.page.offsetTop; } }   // set again while held: held where it is now
     if (P === active) know(); tell();
   }
-  async function go(id, { block, at = 0, end = at, start = !block, top = .28, come = null } = {}) {   // come: the first and the last paragraph of what you came for
+  async function go(id, { block, at = 0, end = at, start = !block, top = .28, come = null, localPage = 0 } = {}) {   // come: the first and the last paragraph of what you came for
     const move = ++moving; arrive(); const P = await open(id); if (dead || move !== moving) return null; held = null;   // not before: when it cannot be brought, you are still at the same words
     if (come) P.come?.(...come);
     const momentum = wheeling || carrying; endCarry();
     const switched = !type.turned && !P.page.isConnected;
     if (switched) { for (const [, Q] of pages) Q.page?.remove(); scroller.append(P.page); dress(P); }
     active = null; setActive(P);
-    if (start) { sheet = 0; if (type.turned) P.col.scrollLeft = 0; else scroller.scrollTop = P.page.offsetTop; }
+    if (localPage > 1 && !block) {
+      if (type.turned) {
+        const ownPages = Math.max(1, P.wordPages || P.pages || 1);
+        const target = clamp(Math.round(localPage), 1, ownPages);
+        sheet = clamp(geo.spread ? Math.floor((target - 1) / 2) : target - 1, 0, Math.max(0, words(P) - 1));
+        P.col.scrollLeft = to(P, sheet);
+      } else {
+        const far = Math.max(0, high(P) - geo.H);
+        const ownPages = 1 + Math.round(far / pageStep());
+        const target = clamp(Math.round(localPage), 1, ownPages);
+        scroller.scrollTop = P.page.offsetTop + (ownPages > 1 ? far * ((target - 1) / (ownPages - 1)) : 0);
+      }
+    } else if (start) { sheet = 0; if (type.turned) P.col.scrollLeft = 0; else scroller.scrollTop = P.page.offsetTop; }
     settle(P);
     if (block && P.blocks.has(block)) { const el = P.blocks.get(block).el; reveal(P, el._text ? rangeOf(el, at, Math.max(at + 1, end)) || el : el, { top }); }
     hold({ textId: id, block: block && P.blocks.has(block) ? block : null, at, top });
@@ -656,6 +688,7 @@ export function makeFlow(scroller, o) {
     setSheet: (n) => { sheet = clamp(n, 0, Math.max(0, (active?.sheets || 1) - 1)); },
     to,
     calm,
+    folioPair: o.folioPair,
     canTurn: (d) => Boolean(active && ((sheet + d >= 0 && sheet + d < active.sheets) || near(active.id, d))),
     bookProgress: () => (active ? bookPlace() : 0),
     onStart(P) {
@@ -748,6 +781,6 @@ export function makeFlow(scroller, o) {
   let size = 0; const ro = new ResizeObserver(() => { resized(); });
   scroller.parentElement.classList.toggle('turning', type.turned); geo = geometry(); size = scroller.clientWidth * 1e5 + scroller.clientHeight; lie(); ro.observe(scroller);
 
-  return { go, turn, arrive, ending, edge, place, rejoin, settle, unfold, stay, setType, reflow, reveal, add, drop, swap, replaceBlock, updateChapter, poseLeaf: (u, d) => leafBed.pose(u, d), get active() { return active; }, get type() { return type; }, get geo() { return geo; }, get rtl() { return !!active && rtl(active); }, near, order, pageOf: (id) => { const P = pages.get(id); return P?.page ? P : null; },
+  return { go, turn, arrive, ending, edge, place, rejoin, settle, unfold, stay, setType, reflow, reveal, add, drop, swap, replaceBlock, updateChapter, poseLeaf: (u, d) => leafBed.pose(u, d), syncFolios: () => leafBed.sync(), get active() { return active; }, get sheetIndex() { return sheet; }, get leafBusy() { return leafBed.busy; }, get type() { return type; }, get geo() { return geo; }, get rtl() { return !!active && rtl(active); }, near, order, pageOf: (id) => { const P = pages.get(id); return P?.page ? P : null; },
     destroy() { dead = true; if (!o.beside) { document.documentElement.classList.remove('book-pages', 'book-edge'); } leafBed.destroy(); endCarry(); clearTimeout(wheelTimer); ro.disconnect(); above.disconnect(); document.fonts.removeEventListener('loadingdone', faces); scroller.removeEventListener('scroll', onScroll); scroller.removeEventListener('focusin', onFocus); scroller.removeEventListener('wheel', onWheel); scroller.removeEventListener('scrollend', onScrollEnd); for (const ev of ['pointerdown', 'touchstart']) scroller.removeEventListener(ev, endCarry); window.removeEventListener('keydown', endCarry); cancelAnimationFrame(told); pages.clear(); } };
 }

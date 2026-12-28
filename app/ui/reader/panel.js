@@ -17,7 +17,8 @@ export function makePanel(o) {
   const NAMES = { contents: 'Contents', marks: 'Marks', notes: 'Notes', bookmarks: 'Bookmarks' };
 
   const row = (place, cls, ...kids) => { const r = h('div', { class: 'pp-row ' + cls, role: 'option', id: 'pp-' + rows.length, 'aria-selected': 'false' }, ...kids); r._place = place; r.addEventListener('click', () => choose(rows.indexOf(r)).then(arrived)); rows.push(r); return r; };
-  const chapterRow = (c) => row({ textId: c.id }, 'chapter', c.label ? h('span', { class: 'pp-n' }, short(c.label)) : null, h('span', { class: 'pp-t' + (capitals(c.title || c.label || '') ? ' capitals' : ''), ...runs(c.title), style: c.depth ? `padding-left:${c.depth}em` : null }, printed(c.title || c.label || '', o.book.lang)));
+  const pageBadge = (label) => (label ? h('span', { class: 'pp-p' }, label) : null);
+  const chapterRow = (c) => row({ textId: c.id }, 'chapter', c.label ? h('span', { class: 'pp-n' }, short(c.label)) : null, h('span', { class: 'pp-t' + (capitals(c.title || c.label || '') ? ' capitals' : ''), ...runs(c.title), style: c.depth ? `padding-left:${c.depth}em` : null }, printed(c.title || c.label || '', o.book.lang)), pageBadge(o.chapterPage?.(c.id)));
   const short = (l) => l.replace(/^(chapter|canto|letter|part|book|scene|act)\s+/i, '');
 
   function draw() {
@@ -35,7 +36,7 @@ export function makePanel(o) {
     }
     else {
       const cls = tab === 'marks' ? 'words pp-mark' : 'words';
-      for (const g of grouped(groups[tab])) list.append(...g.map((x, i) => i ? row(x, cls, ...noted(x)) : head(x)));
+      for (const g of grouped(groups[tab])) list.append(...g.map((x, i) => i ? row(x, cls, h('div', { class: 'pp-body' }, ...noted(x)), pageBadge(o.placePage?.(x))) : head(x)));
       if (here) nearest(here);
     }
     o.highlight(q);
@@ -54,19 +55,24 @@ export function makePanel(o) {
   const head = (id) => { const c = o.book.chapter(id); return h('div', { class: 'pp-head', role: 'presentation' }, printed([c?.label, c?.title].filter(Boolean).join('  '), o.book.lang)); };
   function grouped(xs) { const m = Map.groupBy(xs, (x) => x.textId); return o.book.chapters.filter((c) => m.has(c.id)).map((c) => [c.id, ...m.get(c.id)]); }
 
-  // "37%" and "page 214" are places. A page is one only in a book that knows its printed pages.
+  // "37%" and "page 214" / "214" are places. In print-page mode, only printed pages match; otherwise whole-book digital pages match (never mixed).
   function places(q) {
     const share = /^(\d{1,3}(?:[.,]\d+)?)\s*%$/.exec(q), n = share && parseFloat(share[1].replace(',', '.')), page = /^(?:(?:pages?|pp?)(?:\s+|\.\s*|(?=[\d[])))?(\[?(?:\d{1,5}|[ivxlc]+)\]?)$/i.exec(q);
-    if (share) { if (n > 100) return []; const p = o.book.share(n / 100); return p && [p]; } return page ? o.book.page(page[1]) : [];
+    if (share) { if (n > 100) return []; const p = o.book.share(n / 100); return p && [p]; }
+    if (!page) return [];
+    if (o.printMode?.()) return o.book.page(page[1]);
+    if (!/^\d{1,5}$/.test(page[1])) return [];
+    const hit = o.digitalPage?.(Number(page[1]));
+    return hit ? [hit] : [];
   }
   const foundLine = (x) => { const own = x.before + x.hit + x.after, line = printed(own, o.book.lang), at = x.before.length, to = at + x.hit.length; return h('span', { class: 'pp-line', ...runs(own) }, line.slice(0, at), h('b', null, line.slice(at, to)), line.slice(to)); };
   function find(q) {
     const names = o.book.named(q).slice(0, 8), enough = q.length > 1 || /[^\x00-\x7f]/.test(q), hits = enough ? o.book.find(q) : [], named = places(q);
     coming = !named ? 'place' : !hits ? 'words' : ''; if (coming) o.book.words().then(() => { if (open && field.value.trim() === q) draw(); }, (e) => { if (open && field.value.trim() === q) count.textContent = e.message; });
-    for (const x of named || []) list.append(head(x.textId), row(x, 'words', h('span', { class: 'pp-q', ...runs(x.quote || q) }, printed(x.quote || q, o.book.lang))));
+    for (const x of named || []) list.append(head(x.textId), row(x, 'words', h('div', { class: 'pp-body' }, h('span', { class: 'pp-q', ...runs(x.quote || q) }, printed(x.quote || q, o.book.lang))), pageBadge(x.page ? String(x.page) : o.placePage?.(x))));
     list.append(...names.map(chapterRow)); const own = enough ? inNotes(q) : [];
-    for (const g of grouped(own)) list.append(...g.map((x, i) => i ? row(x, 'words', ...noted(x, x.painted)) : head(x)));
-    for (const g of grouped(hits || [])) list.append(...g.map((x, i) => i ? row(x, 'words', foundLine(x)) : head(x)));
+    for (const g of grouped(own)) list.append(...g.map((x, i) => i ? row(x, 'words', h('div', { class: 'pp-body' }, ...noted(x, x.painted)), pageBadge(o.placePage?.(x))) : head(x)));
+    for (const g of grouped(hits || [])) list.append(...g.map((x, i) => i ? row(x, 'words', h('div', { class: 'pp-body' }, foundLine(x)), pageBadge(o.placePage?.(x))) : head(x)));
     const many = (hits?.length || 0) + own.length; count.textContent = !hits || !enough ? '' : many ? String(many) + (hits.length >= 400 ? '+' : '') : names.length || !named || named.length ? '' : 'Not in this book';
   }
 
