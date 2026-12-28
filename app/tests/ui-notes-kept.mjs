@@ -159,7 +159,7 @@ await inLanes(runner.check, [/^(a note you|words typed|the window asks|before th
     await more(' Rake.');
     await page.click('.mind-menu >> text=Move to the trash');
     await page.waitForSelector('#toast >> text=Undo');
-    must(!has('Garden/Barn 1.0'), 'the folder is still there');
+    await waitForCondition(() => !has('Garden/Barn 1.0'), 'the folder is still there');
     await page.route('**/api/notes/trash/restore', async r => {
       const res = await r.fetch();
       await new Promise(s => { releaseRestore = s; });
