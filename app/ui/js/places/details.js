@@ -869,8 +869,14 @@ export function mountDetails(page, app, w) {
       if (items.length <= 240) {
         scroller.append(...items.map(buildRow));
         listWrap.append(scroller);
-        virtState = { kind: 'plain', scroller, items };
-        requestAnimationFrame(() => syncActiveRow({ reveal: true }));
+        scroller.addEventListener('scroll', () => syncListFade(scroller, '.bs-item'), { passive: true });
+        virtState = { kind: 'plain', scroller, items, selector: '.bs-item' };
+        requestAnimationFrame(() => {
+          if (dead || !scroller.isConnected) return;
+          fitWholeRows(scroller, '.bs-item');
+          syncActiveRow({ reveal: true });
+          fitWholeRows(scroller, '.bs-item');
+        });
       } else {
         // Windowed virtual list for 2,000+ marks: fixed-height rows in an absolute stage
         const rowH = Math.round(ROW_H_EST * scale * textZoom());
@@ -910,9 +916,15 @@ export function mountDetails(page, app, w) {
         scroller.addEventListener('scroll', () => {
           if (pointerInList) userListScrollAt = Date.now();
           paintWindow();
+          syncListFade(scroller, null, rowH);
         }, { passive: true });
         paintWindow();
         virtState = { kind: 'virt', scroller, items, rowH, paintWindow };
+        requestAnimationFrame(() => {
+          if (dead || !scroller.isConnected) return;
+          fitWholeRows(scroller, null, rowH);
+          paintWindow();
+        });
       }
       return;
     }
@@ -968,11 +980,15 @@ export function mountDetails(page, app, w) {
       if (dupIds.length) loadDuplicateIncipits(dupIds, scroller);
     }
     listWrap.append(scroller);
-    virtState = { kind: 'chapters', scroller };
+    scroller.addEventListener('scroll', () => syncListFade(scroller, '.bs-chap'), { passive: true });
+    virtState = { kind: 'chapters', scroller, selector: '.bs-chap' };
     requestAnimationFrame(() => {
+      if (dead || !scroller.isConnected) return;
+      fitWholeRows(scroller, '.bs-chap');
       const here = scroller.querySelector('.bs-chap.here');
       if (here && here.offsetTop > scroller.clientHeight * 0.7) {
         snapWholeRowTop(scroller, '.bs-chap', Math.max(0, here.offsetTop - scroller.clientHeight * 0.35), here.offsetTop);
+        fitWholeRows(scroller, '.bs-chap');
       }
     });
   }
@@ -993,8 +1009,109 @@ export function mountDetails(page, app, w) {
         if (dead || !ch) return;
         chapterCache.set(id, ch);
         const hint = scroller.isConnected && scroller.querySelector(`.bs-chap[data-ch-id="${CSS.escape(id)}"] .bs-chap-hint`);
-        if (hint) hint.textContent = chapterIncipit(id);
+        if (hint) {
+          hint.textContent = chapterIncipit(id);
+          if (virtState?.scroller === scroller) fitWholeRows(scroller, '.bs-chap');
+        }
       }).catch(() => {});
+    }
+  }
+
+  /** Soften top/bottom edges only when a row is mid-scroll across them; keep resting whole rows crisp. */
+  function syncListFade(scroller, selector, rowH = 0) {
+    if (!scroller?.isConnected || getComputedStyle(scroller).overflowY === 'visible') {
+      scroller?.style.setProperty('--bs-top-fade', '0px');
+      scroller?.style.setProperty('--bs-bot-fade', '0px');
+      return;
+    }
+    const viewH = scroller.clientHeight;
+    if (!viewH) return;
+    let topClip = false, botClip = false;
+    if (rowH > 0) {
+      const st = scroller.scrollTop;
+      const topRem = st % rowH;
+      topClip = topRem > 1 && topRem < rowH - 1;
+      const botPos = st + viewH;
+      const botRem = botPos % rowH;
+      botClip = botPos < scroller.scrollHeight - 2 && botRem > 1 && botRem < rowH - 1;
+    } else if (selector) {
+      const sRect = scroller.getBoundingClientRect();
+      for (const r of scroller.querySelectorAll(selector)) {
+        const top = r.getBoundingClientRect().top - sRect.top;
+        const bot = r.getBoundingClientRect().bottom - sRect.top;
+        if (bot <= 0) continue;
+        if (top >= viewH) break;
+        if (top < -1 && bot > 1) topClip = true;
+        if (top < viewH - 1 && bot > viewH + 1) botClip = true;
+      }
+    }
+    scroller.style.setProperty('--bs-top-fade', topClip ? '20px' : '0px');
+    scroller.style.setProperty('--bs-bot-fade', botClip ? '24px' : '0px');
+  }
+
+  /** Size the scrollable list to whole visible rows so the bottom row is never sliced in half. */
+  function fitWholeRows(scroller, selector, rowH = 0) {
+    if (!scroller?.isConnected) return;
+    const avail = Math.floor(listWrap.clientHeight);
+    if (avail <= 0 || getComputedStyle(scroller).overflowY === 'visible') {
+      scroller.style.maxHeight = '';
+      syncListFade(scroller, selector, rowH);
+      return;
+    }
+    if (rowH > 0) {
+      const totalH = virtState?.items ? virtState.items.length * rowH : scroller.scrollHeight;
+      if (totalH <= avail) {
+        scroller.style.maxHeight = '';
+      } else {
+        const fit = Math.floor(avail / rowH) * rowH;
+        scroller.style.maxHeight = fit >= rowH ? fit + 'px' : '';
+      }
+      syncListFade(scroller, null, rowH);
+      return;
+    }
+    const all = [...scroller.querySelectorAll(selector)];
+    if (!all.length) {
+      scroller.style.maxHeight = '';
+      syncListFade(scroller, selector);
+      return;
+    }
+    const sRect = scroller.getBoundingClientRect();
+    const lastRect = all[all.length - 1].getBoundingClientRect();
+    if (scroller.scrollTop <= 0 && lastRect.bottom - sRect.top <= avail + 0.5) {
+      scroller.style.maxHeight = '';
+      syncListFade(scroller, selector);
+      return;
+    }
+    let bestIdx = -1;
+    let bestBot = 0;
+    for (let i = 0; i < all.length; i++) {
+      const rRect = all[i].getBoundingClientRect();
+      const top = rRect.top - sRect.top;
+      const bot = rRect.bottom - sRect.top;
+      if (bot <= 0) continue;
+      if (top >= avail) break;
+      if (top >= -1 && bot <= avail + 0.5) {
+        bestIdx = i;
+        bestBot = bot;
+      }
+    }
+    if (bestIdx >= 0) {
+      const nextTop = bestIdx + 1 < all.length ? all[bestIdx + 1].getBoundingClientRect().top - sRect.top : bestBot;
+      const fit = Math.floor(Math.min(avail, nextTop >= bestBot - 0.5 ? nextTop : bestBot));
+      scroller.style.maxHeight = fit > 0 ? fit + 'px' : '';
+    } else {
+      scroller.style.maxHeight = '';
+    }
+    syncListFade(scroller, selector);
+  }
+
+  function fitVisibleList() {
+    if (!virtState?.scroller?.isConnected) return;
+    if (virtState.kind === 'virt') {
+      fitWholeRows(virtState.scroller, null, virtState.rowH);
+      virtState.paintWindow();
+    } else {
+      fitWholeRows(virtState.scroller, virtState.selector || (virtState.kind === 'chapters' ? '.bs-chap' : '.bs-item'));
     }
   }
 
@@ -1363,9 +1480,11 @@ export function mountDetails(page, app, w) {
   }
 
   // ---- Resize, theme change, and keyboard shortcuts ----
-  const ro = new ResizeObserver(() => { renderer.invalidate(); drawBook(); });
+  const ro = new ResizeObserver(() => { renderer.invalidate(); drawBook(); fitVisibleList(); });
   ro.observe(bookHit);
-  const offTheme = on('theme', () => { renderer.invalidate(); drawBook(); if (editSheet.isOpen()) editSheet.refresh(); });
+  ro.observe(listWrap);
+  document.fonts?.ready?.then(() => { if (!dead) fitVisibleList(); });
+  const offTheme = on('theme', () => { renderer.invalidate(); drawBook(); fitVisibleList(); if (editSheet.isOpen()) editSheet.refresh(); });
   const offChanged = on('archive:changed', () => { rebuildData(); renderAll(); editSheet.refresh(); });
 
   const leaving = () => { keepNote({ keepalive: true }); editSheet.keepAll({ keepalive: true }); };

@@ -348,7 +348,11 @@
   overflow-y: auto;
   overflow-x: hidden;
   position: relative;
-  padding-bottom: calc(64 * var(--u));
+  padding-bottom: calc(24 * var(--u));
+  --bs-top-fade: 0px;
+  --bs-bot-fade: 0px;
+  -webkit-mask-image: linear-gradient(transparent 0, #000 var(--bs-top-fade), #000 calc(100% - var(--bs-bot-fade)), transparent 100%);
+  mask-image: linear-gradient(transparent 0, #000 var(--bs-top-fade), #000 calc(100% - var(--bs-bot-fade)), transparent 100%);
 }
 .bs-virt-stage { position: relative; width: 100%; }
 .bs-virt-row { position: absolute; left: 0; right: 0; box-sizing: border-box; }
@@ -498,7 +502,7 @@
   .bs-canvas-wrap { flex: none; height: clamp(180px, 42vh, 320px); max-height: none; }
   .bs-margin { border-left: 0; border-top: 1px solid var(--rule); padding: calc(20 * var(--u)) 0 calc(28 * var(--u)); overflow: visible; }
   .bs-list-wrap { flex: none; }
-  .bs-list, .bs-chaps { flex: none; overflow: visible; padding-bottom: 0; }
+  .bs-list, .bs-chaps { flex: none; overflow: visible; padding-bottom: 0; max-height: none !important; -webkit-mask-image: none; mask-image: none; }
   .bs-under { padding-inline: 0; }
 }
 @media (max-width: 53.6875em) {
