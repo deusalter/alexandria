@@ -17,6 +17,7 @@ import { offerSkills } from './project-rules.js';
 import { state } from './state.js';
 import { store } from './store.js';
 import { askServer, newRun, stopRun } from './stream.js';
+import { chosenModel, closeModelPicker } from './models.js';
 import { fetchAgents, invalidateAgents, knownAgentList, usableAgents } from './yours.js';
 import { headOf, offsetAt, rangeOf as spanOf, runs } from '../reader/offsets.js';
 
@@ -293,6 +294,7 @@ export const askOpen = () => !!open || arrangeOpen();
 /** Closes the open dialogue. An answer that is still coming goes on coming. */
 export function closeAsk() {
   closeArrange();
+  closeModelPicker(false);
   if (!open) return;
   const o = open; open = null;
   unsaid(o.view.words.trim());
@@ -380,6 +382,7 @@ function begin(about, { id = null, turns = [], crux = null } = {}) {
     errand: (yes = true) => errand(o, yes),
     stop: () => stop(o),
     again: t => ask(o, { agent: t.by, retry: t }),
+    againAsDefault: t => ask(o, { agent: t.by, retry: t, model: '' }),
     recall: t => recall(o, t),
     unkeep: (t, id) => unkeep(o, t, id),
     named: shutName,
@@ -422,7 +425,7 @@ const canOpen = about => !!(about.P && about.blockId && about.quote);
 function draw(o, notice, shut = null) {
   const { about } = o; // asked beside a new note: once it has a file, that is what the question is about
   if (!about.P && !about.ref && !about.refs && about.of?.ref) { Object.assign(about, { ref: about.of.ref, title: about.of.title }); o.hash = whereOf(about); }
-  o.view.draw({ canWork: !!o.id && (o.toWork || (about.place === 'reader' && lastProject())) && !shut, turns: o.turns, crux: o.crux, title: o.about.P ? null : o.about.title, out: !!o.out, opens: canOpen(o.about) || twoOf(o), ...(notice == null ? {} : { notice, shut }) });
+  o.view.draw({ place: about.place, agentList: knownAgentList() || [], canWork: !!o.id && (o.toWork || (about.place === 'reader' && lastProject())) && !shut, turns: o.turns, crux: o.crux, title: o.about.P ? null : o.about.title, out: !!o.out, opens: canOpen(o.about) || twoOf(o), ...(notice == null ? {} : { notice, shut }) });
   wear(o);
   // Asked on, two answers that faced each other make room for the next one.
   if (o.out && o.out.two !== twoOf(o)) openOut(o, canOpen(o.about) || twoOf(o)); else if (o.out) o.out.draw();
@@ -645,7 +648,7 @@ const anchorOf = about => (about.P ? { textId: about.textId, block: about.blockI
 /** What was private when you asked about it, by the name you know it by. */
 const shutName = ref => (ref.startsWith('note:') ? ref.slice(5).split('/').at(-1).replace(/\.md$/i, '') : A.get(ref) ? A.label(ref) : 'This');
 /** Asks: a question of yours, the same one of a second agent (blind: it does not see the first answer), or once more. */
-function ask(o, { agent, prompt = '', blind = false, retry = null }) {
+function ask(o, { agent, prompt = '', blind = false, retry = null, model = undefined }) {
   const { about } = o;
   const refused = retry?.unsent && exchanges(o.turns).find(x => x.answers.includes(retry));
   if (refused?.asked?.unsent) o.turns = [...o.turns.filter(t => t !== refused.asked && t !== retry), refused.asked, retry]; // it is asked now, after all the others
@@ -653,15 +656,16 @@ function ask(o, { agent, prompt = '', blind = false, retry = null }) {
   // Tried again, an answer beside another one is still asked for unseen.
   if (retry) blind = exchanges(o.turns).some(x => x.answers.includes(retry) && x.answers.some(t => t.by !== retry.by && t.text));
   const before = retry?.text || ''; // what it had said before it broke off
-  if (retry) Object.assign(turn, { text: '', status: 'streaming', error: null, shut: null });
+  if (retry) Object.assign(turn, { text: '', status: 'streaming', error: null, errorCode: null, shut: null });
   else {
     // unsent: until the server says something, nobody has them but this page
     if (prompt) o.turns.push((question = { id: 'mine-' + o.turns.length, by: 'you', text: prompt, status: 'done', unsent: true }));
     o.turns.push((turn = { id: 'theirs-' + o.turns.length, by: agent, text: '', status: 'streaming', unsent: true }));
   }
   const known = !!(retry && o.id && !retry.unsent); // the archive has the question already
+  const chosen = model !== undefined ? model : chosenModel(agent, about.place);
   const name = newRun();
-  hear(o, { turn, question, before, name, url: '/api/summon', payload: { run: name, agent, prompt: question && question.unsent ? question.text : '', anchor: anchorOf(about), place: about.place, threadId: o.id, blind, retry: known, retryTurnId: known ? retry.id : null, allowRearrange: !o.toWork, ...rearrangeable(about.place) } });
+  hear(o, { turn, question, before, name, url: '/api/summon', payload: { run: name, agent, ...(chosen ? { model: chosen } : {}), prompt: question && question.unsent ? question.text : '', anchor: anchorOf(about), place: about.place, threadId: o.id, blind, retry: known, retryTurnId: known ? retry.id : null, allowRearrange: !o.toWork, ...rearrangeable(about.place) } });
 }
 /** Hears an answer that is on its way already: asked for in another window, or in this one before it was closed or loaded again.
     own: nobody else hears it. It is shown as it comes, and what it would lay on the page waits in it until you press it. */
@@ -711,6 +715,7 @@ function hear(o, { turn, question = null, before = '', name, url, payload = null
         return;
       }
       turn.shut = said?.private || null;
+      turn.errorCode = said?.code || null;
       ended(said?.code === 'stopped' ? 'stopped' : 'failed', message);
     },
     unfinished: () => ended(turn.text.trim() ? 'stopped' : 'failed'),
