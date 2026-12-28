@@ -149,19 +149,31 @@ export function buildWorld(A, { n = 5000, seed = 1, progress = null, local = nul
   let asum = 0;
   const degExp = 0.72;
   for (let i = 0; i < N; i++) { area[i] = (1 + 0.6 * Math.pow(deg[i], degExp)) * TYPEMUL[type[i]]; asum += area[i]; }
-  // Give the person's own work a calm minimum bloom size so its nameplate always stands on its own glass.
+  // Give the person's own work (and own notes on small archives) a calm minimum bloom size so what they wrote always leads.
   if (C > 1 && asum > 0) {
     const clRaw = new Float64Array(C);
     for (let i = 0; i < N; i++) clRaw[cl[i]] += area[i];
     const nonZero = Array.from(clRaw).filter((v) => v > 0).sort((a, b) => a - b);
     const medBloom = nonZero[Math.floor(nonZero.length * 0.5)] || 0;
+    const smallArchive = N <= 36;
     for (let c = 0; c < C; c++) {
       const own = g.clusters[c]?.ownWork || 0;
-      if (!own || clRaw[c] <= 0) continue;
-      const floor = own === 1
-        ? Math.min(asum * 0.20, Math.max(asum * 0.068, medBloom * 0.90))
-        : Math.min(asum * 0.12, Math.max(asum * 0.036, medBloom * 0.50));
-      if (clRaw[c] < floor) {
+      const isFolder = g.clusters[c]?.kind === 'folder';
+      if (clRaw[c] <= 0) continue;
+      let floor = 0;
+      if (own) {
+        floor = own === 1
+          ? Math.min(asum * 0.28, Math.max(asum * (smallArchive ? 0.20 : 0.068), medBloom * (smallArchive ? 1.55 : 0.90)))
+          : Math.min(asum * 0.14, Math.max(asum * 0.036, medBloom * 0.50));
+      } else if (isFolder && smallArchive) {
+        // With few things, own notes stand larger than a single borrowed book.
+        const mul = N <= 8 ? 1.9 : N <= 20 ? 1.45 : 1.15;
+        floor = Math.min(asum * 0.55, Math.max(clRaw[c] * mul, medBloom * 1.25));
+      } else if (!isFolder && !own && !smallArchive && members[c].length === 1) {
+        // A single-node collapsed borrowed book beside large note regions keeps natural book-bloom area for a readable nameplate.
+        floor = Math.min(asum * 0.055, clRaw[c] * 1.8);
+      }
+      if (floor > 0 && clRaw[c] < floor) {
         const k = floor / clRaw[c];
         for (const i of members[c]) area[i] *= k;
         asum += floor - clRaw[c];
@@ -281,7 +293,9 @@ export function buildWorld(A, { n = 5000, seed = 1, progress = null, local = nul
   let discA = 0; for (let c = 0; c < C; c++) discA += Math.PI * (clR[c] + gap / 2) ** 2;
   const ASPECT = 1.6;
   const rectA = discA / 0.8;
-  const HW = Math.sqrt(rectA * ASPECT) / 2, HH = HW / ASPECT;
+  const maxClR = C ? Math.max(...clR) : 0;
+  const HH = Math.max(Math.sqrt(rectA / ASPECT) / 2, maxClR + gap * 0.6);
+  const HW = HH * ASPECT;
   const cx = new Float64Array(C), cy = new Float64Array(C);
   for (let c = 0; c < C; c++) { cx[c] = g.clusters[c].x * HW * 0.8; cy[c] = g.clusters[c].y * HH * 0.8; }
   // an agent's re-leading starts from where the blooms stand now and adds its own pulls (presentation, declared on the window)
@@ -290,7 +304,8 @@ export function buildWorld(A, { n = 5000, seed = 1, progress = null, local = nul
   const pullW = new Float64Array(C * C); if (RL && RL.pull) for (const [a, b, w] of RL.pull) { pullW[a * C + b] += w; pullW[b * C + a] += w; }
   const goalX = RL && RL.goal ? RL.goal : null;   // [[c, gx, gy, w], ...] in units of the half-window
   const keepRel = RL && RL.dropRelations ? 0 : 1;
-  const ownMain = !RL ? g.clusters.findIndex((c) => c && c.ownWork === 1) : -1;
+  let ownMain = !RL ? g.clusters.findIndex((c) => c && c.ownWork === 1) : -1;
+  if (ownMain < 0 && !RL && N <= 36) ownMain = g.clusters.findIndex((c) => c && c.kind === 'folder');
   if (ownMain >= 0) { cx[ownMain] = 0; cy[ownMain] = 0; }
   if (progress) progress({ type: 'stage', stage: 'packing the blooms' });
   for (let it = 0; it < 700; it++) {
@@ -312,8 +327,15 @@ export function buildWorld(A, { n = 5000, seed = 1, progress = null, local = nul
     for (let c = 0; c < C; c++) {
       cx[c] *= 1 - 0.002 * alpha; cy[c] *= 1 - 0.002 * alpha;
       const lx = HW - clR[c] - gap * 0.5, ly = HH - clR[c] - gap * 0.5;
-      if (lx > 0) cx[c] = Math.max(-lx, Math.min(lx, cx[c])); else cx[c] *= 0.9;
-      if (ly > 0) cy[c] = Math.max(-ly, Math.min(ly, cy[c])); else cy[c] *= 0.9;
+      // Soft aspect guide so blooms slide around a giant neighbour instead of being crushed into it against a hard wall.
+      if (lx > 0) {
+        if (cx[c] < -lx) cx[c] += (-lx - cx[c]) * 0.06;
+        else if (cx[c] > lx) cx[c] += (lx - cx[c]) * 0.06;
+      } else cx[c] *= 0.94;
+      if (ly > 0) {
+        if (cy[c] < -ly) cy[c] += (-ly - cy[c]) * 0.16;
+        else if (cy[c] > ly) cy[c] += (ly - cy[c]) * 0.16;
+      } else cy[c] *= 0.94;
     }
   }
   const SQ = 0.94; for (let c = 0; c < C; c++) { cx[c] *= SQ; cy[c] *= SQ; }

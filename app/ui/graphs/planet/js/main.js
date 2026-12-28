@@ -18,6 +18,7 @@ import { fitName, ownName } from '../../title.js';
 import { yours } from '../../yours.js';
 import { ring } from './yours.js';
 import { composeFor, facts, strength, STILL } from '../../composed.js';
+import { hostGone, stopGraph } from '../../live.js';
 
 const mine = yours(window.ALEXANDRIA), A = mine.archive;   // the books are the land; your notes are the ring (yours.js)
 const Q = new URLSearchParams(location.search);
@@ -145,13 +146,16 @@ function setDown() {
 
 // ------------------------------------------------------------------ boot
 async function boot() {
+  if (hostGone()) { stopGraph(); return; }
   const letters = Promise.all(['600 20px "Cormorant Garamond"', '700 20px "Cormorant Garamond"', '400 14px "EB Garamond"', 'italic 400 14px "EB Garamond"', '400 11px "IBM Plex Mono"', '500 12px "EB Garamond"'].map((f) => document.fonts.load(f))).catch(() => {});   // local fonts; without them it goes on
   $('#load-n').textContent = 'your archive’s';
   if (!HOSTED) await new Promise((r) => setTimeout(r, 30));   // the words above are seen first
+  if (hostGone()) { stopGraph(); return; }
   const tb = performance.now();
   W = buildWorld(A, { n: PARAM.n, seed: PARAM.seed });
   placeOnSphere(W);
   R = await createRenderer();
+  if (hostGone()) { stopGraph(); return; }
   if (!R) { $('#nogl').hidden = false; $('#loading').classList.add('gone'); return; }
   R.upload(W);
   let t0 = performance.now();
@@ -168,6 +172,7 @@ async function boot() {
   C = createCamera(S, W);
   resize();
   await letters;
+  if (hostGone()) { stopGraph(); return; }
   L = createLabels($('#labels'), S); L.reserve('caption', $('#caption')); L.reserve('cartouche', $('#cartouche')); L.reserve('vscale', $('#vscale'));
   came = createCame(W.g, sched);
   came.onChange((what) => { if (what === 'things') { R.comes(came.things); R.at = NaN; } else if (came.on) names ??= L.places(); });
@@ -1952,7 +1957,7 @@ function hud() {
 window.__planetFrames = () => Array.from(ft);
 
 $('#hud').hidden = !S.hud;
-boot().catch((e) => { console.error(e); const el = $('#nogl'); el.hidden = false; el.textContent = 'The world could not be drawn: ' + e.message; });
+boot().catch((e) => { if (hostGone()) return; console.error(e); const el = $('#nogl'); el.hidden = false; el.textContent = 'The world could not be drawn: ' + e.message; });
 
 // shell control bridge (added for design/shell): { type: 'graph.control', op: 'revert' | 'untouched' | 'stepBack' | 'legend' | 'sleep', on } from the
 // parent window -> { type: 'graph.controlled', op, ok }. Lets the shell's Revert, hold-U, Step back and Legend reach this graph.
