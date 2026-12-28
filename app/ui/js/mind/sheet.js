@@ -191,9 +191,15 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
     if (text || from !== to) document.execCommand(text ? 'insertText' : 'delete', false, text);
   }
   // Italic, bold, underline and mark via the shared Studio formatting engine.
+  let quietSel = false;
   function formatOpen(box, kind) {
+    const wasEmpty = box.selectionStart === box.selectionEnd;
     const res = toggleFormatInText(box.value, box.selectionStart, box.selectionEnd, kind);
     if (!res) return;
+    if (wasEmpty) {
+      quietSel = true;
+      setTimeout(() => { quietSel = false; }, 0);
+    }
     if (res.changed) put(box, res.insert, res.editFrom, res.editTo);
     box.setSelectionRange(res.from, res.to);
   }
@@ -353,7 +359,11 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
         else paint();
       }
     });
-    box.addEventListener('select', () => { if (open?.box === box) bar?.later(); });
+    box.addEventListener('select', () => {
+      if (open?.box !== box || quietSel) return;
+      if (!bar?.el.hidden) { bar.sync(); bar.move(); }
+      else bar?.later();
+    });
     box.addEventListener('keydown', keys);
     if (cell) box.addEventListener('paste', e => cells.paste(e) && e.stopPropagation());
   }
@@ -605,14 +615,19 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
     }
   });
   const onSelection = () => {
-    if (!el.isConnected) return;
+    if (!el.isConnected || quietSel) return;
     if (open) {
       if (document.activeElement === open.box) {
-        if (open.box.selectionStart !== open.box.selectionEnd) bar.later();
-        else bar.hide();
+        if (open.box.selectionStart !== open.box.selectionEnd) {
+          if (!bar.el.hidden) { bar.sync(); bar.move(); }
+          else bar.later();
+        } else {
+          bar.hide();
+        }
       }
     } else if (chosen.now()) {
-      bar.later();
+      if (!bar.el.hidden) { bar.sync(); bar.move(); }
+      else bar.later();
     } else if (!bar.el.hidden) {
       bar.hide();
     }
@@ -1103,9 +1118,15 @@ function sheetBarGeometry(el, open, host, sc) {
 export function attachFormatBar(box, { say = () => {} } = {}) {
   const host = () => box.closest('.page.mind, .desk-beside, .desk-host') || box.closest('.scroller') || box.parentElement;
   const scroll = () => box.closest('.scroller') || box.parentElement;
+  let quietSel = false;
   const apply = kind => {
+    const wasEmpty = box.selectionStart === box.selectionEnd;
     const res = toggleFormatInText(box.value, box.selectionStart, box.selectionEnd, kind);
     if (!res) return;
+    if (wasEmpty) {
+      quietSel = true;
+      setTimeout(() => { quietSel = false; }, 0);
+    }
     if (res.changed) {
       box.setSelectionRange(res.editFrom, res.editTo);
       document.execCommand(res.insert ? 'insertText' : 'delete', false, res.insert);
@@ -1150,9 +1171,14 @@ export function attachFormatBar(box, { say = () => {} } = {}) {
     say,
   });
   const onSel = () => {
+    if (quietSel) return;
     if (document.activeElement === box) {
-      if (box.selectionStart !== box.selectionEnd) bar.later();
-      else bar.hide();
+      if (box.selectionStart !== box.selectionEnd) {
+        if (!bar.el.hidden) { bar.sync(); bar.move(); }
+        else bar.later();
+      } else {
+        bar.hide();
+      }
     }
   };
   const onKey = e => {

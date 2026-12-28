@@ -162,7 +162,7 @@ try {
   });
 
   await runner.check('Daybook Today and older entries share the format bar and shortcuts', async () => {
-    const { p, ctx } = await open('#human-memory', { theme: 'mordant', light: 'day', width: 1280, height: 800 });
+    const { p, ctx } = await open('#human-memory/daybook', { theme: 'mordant', light: 'day', width: 1280, height: 800 });
     try {
       await p.waitForSelector('.today .db-write');
       await p.click('.today .db-write');

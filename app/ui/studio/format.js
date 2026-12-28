@@ -12,8 +12,8 @@ export const FORMATS = [
   { kind: 'mark', label: 'Mark', glyph: 'M', key: 'Ctrl Shift H', open: '==', close: '==' },
 ];
 
-// Regions whose characters are opaque to inline formatting (escaped signs, comments, footnote refs, code, link URLs).
-const OPAQUE = /\\.|<!--[\s\S]*?-->|\[\^[^\]\s]+\]|`+[^`\n]+`+|\]\((?:[^()\s]|\([^()\s]*\))+\)/g;
+// Regions whose characters are opaque to inline formatting (escaped signs, comments, footnote refs, code, inline math, wiki-links, link URLs, bare URLs).
+const OPAQUE = /\\.|<!--[\s\S]*?-->|\[\^[^\]\s]+\]|`+[^`\n]+`+|(?<!\$)\$(?!\s)(?:\\\$|[^$\n])+?(?<!\s|\\)\$(?!\$|\d)|\[\[[^\]\n]+\]\]|\]\((?:[^()\s]|\([^()\s]*\))+\)|https?:\/\/[^\s<>)\]]+/g;
 const PROTECTED = (text) => {
   const ranges = [];
   for (const m of text.matchAll(OPAQUE)) ranges.push([m.index, m.index + m[0].length]);
@@ -29,6 +29,7 @@ function parseStars(text) {
     const pos = m.index, len = m[0].length;
     if (insideOpaque(opaque, pos, pos + len)) continue;
     const prev = pos > 0 ? text[pos - 1] : '', next = pos + len < text.length ? text[pos + len] : '';
+    if (/\d/.test(prev) && /\d/.test(next)) continue;
     const canOpen = !!next && !/\s/.test(next);
     const canClose = !!prev && !/\s/.test(prev);
     if (!canOpen && !canClose) continue;
@@ -75,7 +76,12 @@ function parseStars(text) {
       left -= take;
     }
   }
-  // Also recognize _..._ italic spans when not intraword.
+  // Also recognize __...__ bold and _..._ italic spans when not intraword.
+  for (const m of text.matchAll(/(?<![\p{L}\p{N}_])__(?=[^\s_])([^_\n]+?)(?<=[^\s\\])__(?![\p{L}\p{N}_])/gu)) {
+    const pos = m.index, end = pos + m[0].length;
+    if (insideOpaque(opaque, pos, pos + 2) || insideOpaque(opaque, end - 2, end)) continue;
+    spans.push({ kind: 'strong', openStart: pos, openEnd: pos + 2, closeStart: end - 2, closeEnd: end, delim: '_' });
+  }
   for (const m of text.matchAll(/(?<![\p{L}\p{N}_])_(?=[^\s_])([^_\n]+?)(?<=[^\s\\])_(?![\p{L}\p{N}_])/gu)) {
     const pos = m.index, end = pos + m[0].length;
     if (insideOpaque(opaque, pos, pos + 1) || insideOpaque(opaque, end - 1, end)) continue;
@@ -127,6 +133,9 @@ function parsePaired(text, kind, openAny = false) {
 const isStar = (kind) => kind === 'em' || kind === 'strong';
 const allSpansOf = (text) => [...parseStars(text), ...parsePaired(text, 'underline'), ...parsePaired(text, 'mark')];
 const sameFamily = (a, b) => a === b || (isStar(a) && isStar(b));
+const enclosingSpan = (text, pos, kind) => allSpansOf(text)
+  .filter((s) => s.kind === kind && pos >= s.openEnd && pos <= s.closeStart)
+  .sort((a, b) => (a.closeStart - a.openEnd) - (b.closeStart - b.openEnd))[0] || null;
 
 // Check whether every non-whitespace content char in [a, b] on a line has `kind`.
 function lineHas(text, a, b, kind) {
@@ -893,6 +902,7 @@ export function toggleFormatInText(text, from, to, kind) {
   if (!def) return null;
   const wasEmpty = from === to;
   const origCaret = from;
+  let selectWord = false;
 
   if (wasEmpty) {
     const { doc, skip } = parseTextDoc(text);
@@ -900,8 +910,11 @@ export function toggleFormatInText(text, from, to, kind) {
     const lead = TEXT_LEAD.exec(l.text)?.[0].length || 0;
     const isCodeOrSkipped = skip[l.number - 1] && !!l.text.trim();
     if (isCodeOrSkipped || from < l.from + lead) return null;
-    const before = l.text.slice(lead, from - l.from);
-    const after = l.text.slice(from - l.from);
+    const contentFrom = l.from + lead;
+    const content = l.text.slice(lead);
+    const rel = from - contentFrom;
+    const before = content.slice(0, rel);
+    const after = content.slice(rel);
     const e = isStar(kind)
       ? ended(l.text.slice(0, from - l.from), after, kind === 'strong' ? 2 : 1)
       : endedPaired(before, after, kind);
@@ -912,22 +925,29 @@ export function toggleFormatInText(text, from, to, kind) {
       const caret = from + e.caret;
       return { text: nextText, from: caret, to: caret, editFrom, editTo, insert: e.insert, changed };
     }
-    const leftWord = /[\p{L}\p{N}\p{M}'’]*$/u.exec(before)[0];
-    const rightWord = /^[\p{L}\p{N}\p{M}'’]*/u.exec(after)[0];
-    if (leftWord.length + rightWord.length > 0) {
-      from -= leftWord.length;
-      to += rightWord.length;
+    const enc = enclosingSpan(content, rel, kind);
+    if (enc) {
+      from = contentFrom + enc.openEnd;
+      to = contentFrom + enc.closeStart;
     } else {
-      const ins = def.open + def.close;
-      const nextText = text.slice(0, from) + ins + text.slice(from);
-      const caret = from + def.open.length;
-      return { text: nextText, from: caret, to: caret, editFrom: from, editTo: from, insert: ins, changed: true };
+      const leftWord = /[\p{L}\p{N}\p{M}'’]*$/u.exec(before)[0];
+      const rightWord = /^[\p{L}\p{N}\p{M}'’]*/u.exec(after)[0];
+      if (leftWord.length + rightWord.length > 0) {
+        from -= leftWord.length;
+        to += rightWord.length;
+        selectWord = true;
+      } else {
+        const ins = def.open + def.close;
+        const nextText = text.slice(0, from) + ins + text.slice(from);
+        const caret = from + def.open.length;
+        return { text: nextText, from: caret, to: caret, editFrom: from, editTo: from, insert: ins, changed: true };
+      }
     }
   }
 
   const { doc, segs: rawSegs } = segmentsInText(text, from, to);
   if (!rawSegs.length) return null;
-  const { specs, firstSel, lastSel, caretSel } = computeFormatEdits(doc, rawSegs, kind, { wasEmpty, origCaret });
+  const { specs, firstSel, lastSel, caretSel } = computeFormatEdits(doc, rawSegs, kind, { wasEmpty: wasEmpty && !selectWord, origCaret });
   if (!specs.length) return null;
 
   // Merge disjoint specs into one contiguous [editFrom, editTo] slice for minimal textarea/sheet replacement.
@@ -939,8 +959,8 @@ export function toggleFormatInText(text, from, to, kind) {
   }
   insert += text.slice(cur, editTo);
   const nextText = text.slice(0, editFrom) + insert + text.slice(editTo);
-  const selFrom = wasEmpty ? caretSel : firstSel;
-  const selTo = wasEmpty ? caretSel : lastSel;
+  const selFrom = wasEmpty && !selectWord ? caretSel : firstSel;
+  const selTo = wasEmpty && !selectWord ? caretSel : lastSel;
   return { text: nextText, from: selFrom, to: selTo, editFrom, editTo, insert, changed: true };
 }
 
