@@ -10,7 +10,7 @@ const browser = await launchBrowser(), runner = createRunner();
 const offer = '.lib-backup';
 const add = (p, name) => p.evaluate(async title => {
   const { add } = await import('/ui/js/adding.js');
-  const file = new File(['# ' + title + '\n\nThe last of the fishing boats returned at dusk, and the water was still.'], title + '.md');
+  const file = new File(['# ' + title + '\n\nThe last of the fishing boats returned at dusk, and the water was still.'], 'Soundings.md');
   add([{ file }]);
 }, name);
 
@@ -38,6 +38,8 @@ try {
       try {
         const { p } = first;
         await add(p, 'The harbour beyond the old road where the boats waited all winter and nobody had been seen since the first snow');
+        await p.locator(offer).getByText('Choose a folder').waitFor();
+        await p.evaluate(() => AX.render());
         await p.locator(offer).getByText('Choose a folder').waitFor();
         assert.ok(await p.evaluate(() => {
           const box = selector => document.querySelector(selector).getBoundingClientRect();

@@ -4,7 +4,7 @@ import { addFrom, addingLine, howMany, takeDrops, urlLine, waitsFor } from '../a
 import { besideBooks, shelfAccess } from '../library-passage.js';
 import { bind, findBook, journal, takeDown } from '../library-leaf.js';
 import { A, defaultWork } from '../archive.js';
-import { on } from '../bus.js';
+import { emit, on } from '../bus.js';
 import { h, md } from '../dom.js';
 import { hand } from '../hand.js';
 import { count, pick } from '../pieces.js';
@@ -278,6 +278,7 @@ export function mount(main, r, app) {
   lead.querySelector('h1').after(h('a', { class: 'word', href: '#your-reading' }, 'Your reading'));
   const shelf = h('div', { class: 'shelf' }), strip = h('section', { class: 'lib-hand' });
   page.append(lead, web.el, shelf, strip);
+  emit('library:strip', strip);
 
   // ----- the shelf -----
   const as = [show[0], sort, shelves?.title, pulled && libraryPull.label].join('|'); if (as !== laid) { leaveShelf(); laid = as; unseen = null; }

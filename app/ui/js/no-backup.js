@@ -1,7 +1,7 @@
 /* A backup every day is asked for, and none could be made for days: the disk it goes to is not there, or is full. It is
    said once a week at most, and never while you are writing. What is wrong stands in Settings, Backup. */
 import { api } from './archive.js';
-import { afterYou } from './bus.js';
+import { afterYou, on } from './bus.js';
 import { writing } from './check.js';
 import { h } from './dom.js';
 import { announce, toast } from './pieces.js';
@@ -53,17 +53,22 @@ async function choose() {
 function showChoice() {
   const question = 'Back up this archive daily?';
   const actions = [{ label: 'Choose a folder', run: choose }, { label: 'Close', run: () => {} }];
-  const strip = document.querySelector('#main .page.library > .lib-hand');
-  if (!strip) return toast(question, 20000, actions);
+  if (state.route?.surface !== 'library' || /details$|^calibre$/.test(state.route.arg || '')) return toast(question, 20000, actions);
+  let strip = document.querySelector('#main .page.library > .lib-hand');
   // Reserve a row between shelf and title, including when a long title takes the whole strip.
   const row = h('div', { class: 'lib-backup' }, question, actions.map(a => h('button', {
     type: 'button', class: 'word', onclick: e => {
+      stop();
       row.remove();
       if (e.detail === 0) strip.querySelector('.primary')?.focus({ preventScroll: true });
       a.run();
     },
   }, a.label)));
-  strip.before(row);
+  // The import can redraw the shelf again when the index catches up.
+  const off = on('library:strip', next => { strip = next; strip.before(row); });
+  const leave = on('route', () => { if (state.route?.surface !== 'library') stop(); });
+  function stop() { off(); leave(); }
+  strip?.before(row);
   announce(question + ' Choose a folder. Close.');
 }
 
