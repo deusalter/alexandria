@@ -1584,8 +1584,22 @@ function putBack(list, at) {
   const row = at && [...list.querySelectorAll(ROWS)].find(a => a.getAttribute('href') === at.href),
     put = () => (list.scrollTop += spot(list, row).top - at.top);
   if (!row) return false;
-  put();
-  requestAnimationFrame(() => row.isConnected && requestAnimationFrame(() => row.isConnected && put())); // the rows round it have their height now
+  const settle = () => {
+    if (!row.isConnected) return;
+    const near = [row];
+    if (getComputedStyle(row).contentVisibility === 'auto')
+      for (let x = row, high = 2.5 * list.clientHeight; high > 0 && (x = x.previousElementSibling);) { near.push(x); high -= x.offsetHeight; }
+    for (const x of near) x.style.contentVisibility = 'visible';
+    put();
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (row.isConnected && list._pin === settle) put();
+      for (const x of near) x.style.contentVisibility = '';
+    }));
+  };
+  list._pin = settle;
+  const drop = () => { if (list._pin === settle) list._pin = null; };
+  for (const ev of ['wheel', 'pointerdown', 'keydown', 'touchstart']) list.addEventListener(ev, drop, { once: true, passive: true });
+  settle();
   return true;
 }
 /** A day as it stands beside a note: this year's without the year, an older one without the day. */
