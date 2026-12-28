@@ -234,8 +234,8 @@ function parseLinkTarget(rawInsideParens) {
 /**
  * Parse inline Markdown formatting into AST nodes.
  */
-export function parseInlines(raw, { smartTypography = false, disableCitations = false } = {}) {
-  const nodes = parseInlinesRaw(raw, { disableCitations });
+export function parseInlines(raw, { smartTypography = false, disableCitations = false, paragraph = false } = {}) {
+  const nodes = parseInlinesRaw(raw, { disableCitations, paragraph });
   if (smartTypography) applySmartTypographyToInlines(nodes);
   noteBefore(nodes, '');
   return nodes;
@@ -252,7 +252,9 @@ function noteBefore(nodes, said) {
   return said.slice(-8);
 }
 
-function parseInlinesRaw(raw, { disableCitations = false } = {}) {
+const inlineTags = { i: 'em', em: 'em', b: 'strong', strong: 'strong', u: 'underline', mark: 'highlight', del: 'strike', s: 'strike', span: 'smallCaps' };
+
+function parseInlinesRaw(raw, { disableCitations = false, paragraph = false } = {}) {
   const s = String(raw ?? '');
   const nodes = [];
   let buf = '';
@@ -280,6 +282,24 @@ function parseInlinesRaw(raw, { disableCitations = false } = {}) {
       }
     }
 
+    // Recognise only the manuscript's own signs. Never pass arbitrary tags or attributes to a renderer.
+    if (ch === '<') {
+      const tag = /^<(?:(i|em|b|strong|u|mark|del|s)|(span) class=(["'])small-?caps\3)>/i.exec(s.slice(i));
+      if (tag) {
+        const name = (tag[1] || tag[2]).toLowerCase();
+        const start = i + tag[0].length;
+        const end = new RegExp('</' + name + '>', 'ig');
+        end.lastIndex = start;
+        const match = end.exec(s);
+        if (match && match.index > start) {
+          flush();
+          nodes.push({ type: inlineTags[name], children: parseInlinesRaw(s.slice(start, match.index), { disableCitations }) });
+          i = end.lastIndex;
+          continue;
+        }
+      }
+    }
+
     // Backslash escape for Markdown punctuation
     if (ch === '\\' && i + 1 < s.length) {
       const next = s[i + 1];
@@ -289,7 +309,7 @@ function parseInlinesRaw(raw, { disableCitations = false } = {}) {
         i += 2;
         continue;
       }
-      if (/[\\`*_{}[\]()#+\-.!~|]/.test(next)) {
+      if (/[\\`*_{}[\]()#+\-.!~|<=]/.test(next)) {
         buf += next;
         i += 2;
         continue;
@@ -441,12 +461,12 @@ function parseInlinesRaw(raw, { disableCitations = false } = {}) {
     }
 
     // Strikethrough ~~...~~
-    if (ch === '~' && s[i + 1] === '~') {
-      const close = findClosingDelim(s, i + 2, '~~');
+    if ((ch === '~' || (ch === '=' && !/[=\s]/.test(s[i + 2]) && s[i - 1] !== '=')) && s[i + 1] === ch) {
+      const close = findClosingDelim(s, i + 2, ch + ch);
       if (close !== -1) {
         flush();
         nodes.push({
-          type: 'strike',
+          type: ch === '~' ? 'strike' : 'highlight',
           children: parseInlinesRaw(s.slice(i + 2, close), { disableCitations }),
         });
         i = close + 2;
@@ -456,7 +476,8 @@ function parseInlinesRaw(raw, { disableCitations = false } = {}) {
 
     // Emphasis *...* or _..._
     if ((ch === '*' && s[i + 1] !== '*' && s[i + 1] !== ' ') || (ch === '_' && s[i + 1] !== '_' && s[i + 1] !== ' ' && !wordBefore(s, i))) {
-      const close = findClosingSingleDelim(s, i + 1, ch);
+      let close = findClosingSingleDelim(s, i + 1, ch);
+      if (close === -1 && paragraph && i === 0 && ch === '*' && /^\*\S/.test(s)) close = s.length;
       if (close !== -1) {
         flush();
         nodes.push({
@@ -917,7 +938,7 @@ function parseBlocksFromLines(lines, options) {
     if (paraLines.length) {
       blocks.push({
         type: 'paragraph',
-        inlines: parseInlines(eastLines(paraLines.join('\n').trim()), options),
+        inlines: parseInlines(eastLines(paraLines.join('\n').trim()), { ...options, paragraph: true }),
       });
     }
   }

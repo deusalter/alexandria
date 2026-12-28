@@ -416,6 +416,7 @@ code {
   font-size: 0.9em;
 }
 
+mark { background-color: #ff0; color: #111; print-color-adjust: exact; }
 .small-caps {
   font-variant-caps: small-caps;
   letter-spacing: 0.04em;
@@ -660,6 +661,10 @@ function renderInlinesHtml(inlines, ctx, chapterFootnotes, allowFootnotes = true
       out += `<span class="small-caps">${renderInlinesHtml(node.children, ctx, chapterFootnotes, allowFootnotes, inLink, deferredNotes)}</span>`;
     } else if (node.type === 'superscript') {
       out += `<sup>${renderInlinesHtml(node.children, ctx, chapterFootnotes, allowFootnotes, inLink, deferredNotes)}</sup>`;
+    } else if (node.type === 'underline') {
+      out += `<u>${renderInlinesHtml(node.children, ctx, chapterFootnotes, allowFootnotes, inLink, deferredNotes)}</u>`;
+    } else if (node.type === 'highlight') {
+      out += `<mark>${renderInlinesHtml(node.children, ctx, chapterFootnotes, allowFootnotes, inLink, deferredNotes)}</mark>`;
     } else if (node.type === 'strike') {
       out += `<del>${renderInlinesHtml(node.children, ctx, chapterFootnotes, allowFootnotes, inLink, deferredNotes)}</del>`;
     } else if (node.type === 'code') {

@@ -38,13 +38,13 @@ try {
   for (const page of [html, (await buildBook(dir,id)).html]) {
     const text = page.replaceAll('\u00ad','');
     for (const s of ['<u>Seaweed</u>','<mark>Beacon</mark>','<mark>Sunrise</mark>','<em>Harbour</em>','<strong>Lantern</strong>','<em>Breakwater</em>','&lt;b&gt;code&lt;/b&gt;']) assert.ok(text.includes(s), s);
-    assert.match(text, /small-caps[^>]*>Kernel/);
+    assert.match(text, /class="(?:sc|small-caps)">Kernel/);
     assert.doesNotMatch(text, /<i title="bad">/);
   }
   const preview = (await previewExport(dir, id, 'docx', {})).html;
-  assert.match(preview, /background-color:[^"]+">Beacon/);
+  const mark = /<span class="(w\d+)">Beacon/.exec(preview)?.[1];
+  assert.ok(mark && new RegExp('\\.' + mark + '\\{[^}]*background-color:#ff0').test(preview));
   const md = (await exportManuscriptMarkdown(dir, id)).buffer.toString();
   assert.ok(md.includes(prose));
   assert.equal(fs.readFileSync(path.join(at,'01.md'),'utf8'),prose);
 } finally { fs.rmSync(dir,{recursive:true,force:true}); }
-

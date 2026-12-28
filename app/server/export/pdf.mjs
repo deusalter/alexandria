@@ -231,6 +231,10 @@ function renderInlines(inlines, ctx, chapterFootnotes, allowFootnotes, renderBlo
       out += `<span class="sc">${renderInlines(node.children, ctx, chapterFootnotes, allowFootnotes, renderBlocksFn, false)}</span>`;
     } else if (node.type === 'superscript') {
       out += `<sup>${renderInlines(node.children, ctx, chapterFootnotes, allowFootnotes, renderBlocksFn, false)}</sup>`;
+    } else if (node.type === 'underline') {
+      out += `<u>${renderInlines(node.children, ctx, chapterFootnotes, allowFootnotes, renderBlocksFn, allowHyphen)}</u>`;
+    } else if (node.type === 'highlight') {
+      out += `<mark>${renderInlines(node.children, ctx, chapterFootnotes, allowFootnotes, renderBlocksFn, allowHyphen)}</mark>`;
     } else if (node.type === 'strike') {
       out += `<del>${renderInlines(node.children, ctx, chapterFootnotes, allowFootnotes, renderBlocksFn, allowHyphen)}</del>`;
     } else if (node.type === 'code') {
@@ -2342,6 +2346,7 @@ li.cont-li {
 }
 
 span.lead-in,
+mark { background-color: #ff0; color: #111; print-color-adjust: exact; }
 span.sc {
   font-variant-caps: small-caps;
   font-feature-settings: "smcp" 1, "kern" 1;
