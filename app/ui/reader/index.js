@@ -135,10 +135,10 @@ export function mount(host, route, ctx) {
     },
     onCount(P) { if (P === flow.active) bookPages?.sync(P, 'settle'); },
     onReflow(P) { if (P) { bookPages?.sync(P, 'reflow'); flow.syncFolios(); } },
-    onChapter(P) { P.flow = flow; P.bookPages = bookPages; bookPages?.sync(P, 'settle'); setTimeout(() => { if (!dead) original?.leaves(P.col); }); setTimeout(notes.left); returns.then((r) => r?.opened(P)); quoting.then((q) => q?.opened(P)); for (const b of file ? P.chapter.blocks : []) for (const x of [b, ...(b.pageBreaks || [])]) if (x.page && x.pageLabel) leaves.set(x.page, x.pageLabel); ctx.opened?.(P); if (visit.on) late = true; else opened(P.id); if (trail.length && trail.at(-1).to !== P.id) { if (visit.on) trail.at(-1).to = P.id; else trail = []; } paint(); },
+    onChapter(P) { if (flow.type.turned) ctx.closeExplain?.({ silent: true }); P.flow = flow; P.bookPages = bookPages; bookPages?.sync(P, 'settle'); setTimeout(() => { if (!dead) original?.leaves(P.col); }); setTimeout(notes.left); returns.then((r) => r?.opened(P)); quoting.then((q) => q?.opened(P)); for (const b of file ? P.chapter.blocks : []) for (const x of [b, ...(b.pageBreaks || [])]) if (x.page && x.pageLabel) leaves.set(x.page, x.pageLabel); ctx.opened?.(P); if (visit.on) late = true; else opened(P.id); if (trail.length && trail.at(-1).to !== P.id) { if (visit.on) trail.at(-1).to = P.id; else trail = []; } paint(); },
     // Reading on puts the app's bar out of the way; turning back brings it. Being put somewhere is neither.
     onPlace(p, went) { if (!flow.type.turned) { if (p.read && at && p.book !== at.book) ctx.quiet?.(p.block != null && p.book > at.book); else if (p.block == null) ctx.quiet?.(false); } at = p; bookPages?.sync(flow.active, 'settle'); passage.moved(went); tellPlace(); }, onTrouble: (e, again) => trouble(e, again),
-    onTurn() { look?.close(); bookPages?.pause(); if (flow.type.turned) away(true); },
+    onTurn() { ctx.closeExplain?.({ silent: true }); look?.close(); bookPages?.pause(); if (flow.type.turned) away(true); },
     onSet(gone) { bookPages?.pause(); panel.resize(); look?.resize(); passage.set(gone); },   // a face that came late moves the margin the panel stands on
   });
   let lastScrollAt = 0;
@@ -805,6 +805,7 @@ export function mount(host, route, ctx) {
     if (e.altKey && k === 'ArrowLeft' && trail.length && !(typing && optionWrites(e))) { done(); back(); return; }
     if (typing && !((alt || e.altKey && !e.ctrlKey && !optionWrites(e)) && letters[low])) return;
     if (k === 'Escape') { const openRight = flow.geo.fullBook && flow.geo.narrow && flow.active?.items.right.find((x) => (x.kind === 'book' || x.kind === 'yours') && x.open); if (ctx.explainKey?.(e)) { done(); } else if (!ocrCrop.hidden) { done(); hideCrop(); } else if (!ocrNotice.hidden) { done(); hideOcrNotice(); } else if (gotoOpen) { done(); closeGoto(); } else if (openRight) { done(); openRight.open = false; flow.settle(flow.active); } else if (passage.letGo()) done(); else if (notes.showing) { done(); notes.hide(); getSelection().removeAllRanges(); } else if (line.open) { done(); line.close({ reason: 'escape', restoreFocus: true }); } else if (look?.open) { done(); look.close(); } else if (panel.open) { done(); panel.close(undefined, { reason: 'escape', restoreFocus: true }); } else if (putOut()) done(); else if (original?.key(e)) done(); else if (fullscreen.on && !ctx.quote) { done(); setFull(false); wake(); } else if (flow.type.turned && !ctx.quote && document.body.classList.contains('book-away')) { done(); wake(); } return; }
+    if (!typing && flow.type.turned && e.target.closest?.('.ex-card, .ex-leaf') && !e.altKey && !e.shiftKey && /^Arrow(Left|Right)$/.test(k)) { done(); return turned((k === 'ArrowRight') !== flow.rtl ? 1 : -1); }
     if (root.contains(e.target) && e.target.closest('.page-panel, .at-leaf, .ex-card, .type-line, .goto-line') && !e.altKey && !alt) return;
     if (e.target.closest?.('button, a, summary') && (k === ' ' || k === 'Enter')) return;
     const img = !e.altKey && ((k === ' ' || k === 'Enter') ? plateAt(e.target) : /^z$/i.test(k) && !scan && plate.inSight(scroller, undefined, flow.type.turned && flow.active?.seen)); if (img) { done(); plate.show(img); return; }
@@ -819,7 +820,7 @@ export function mount(host, route, ctx) {
   }
   let rolled = 0, rolledAt = 0;
   const roll = (e) => {
-    if (!flow.type.turned || e.ctrlKey || e.target.closest?.('.brim')) return;
+    if (!flow.type.turned || e.ctrlKey || e.target.closest?.('.brim, .ex-card')) return;
     const horiz = Math.abs(e.deltaX) > Math.abs(e.deltaY);
     const tbl = horiz && e.target.closest?.('.table');
     if (tbl && tbl.scrollWidth > tbl.clientWidth + 1) return;

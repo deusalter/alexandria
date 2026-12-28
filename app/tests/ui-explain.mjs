@@ -25,11 +25,13 @@ const must = (ok, what) => {
 };
 
 const seenCalls = [];
+let holdAnswer;
 const standIn = async ({ prompt, useMcp, onDelta }) => {
   seenCalls.push({ prompt, useMcp });
   let reply;
   if (prompt.includes('YOUR TASK (go deeper)')) {
-    reply = 'Deeper look: the syntax pairs salt and iron to signal the coming winter watch, echoing the earlier harbour scene.';
+    reply = 'Deeper look: the syntax pairs salt and iron to signal the coming winter watch. ' +
+      'The lantern at the quay echoes the earlier harbour scene. '.repeat(14);
   } else if (prompt.includes('YOUR TASK (follow-up question)')) {
     reply = 'The lantern marks the third quay where the boat waits before dawn.';
   } else if (prompt.includes('Page currently in view (explain this):')) {
@@ -37,6 +39,7 @@ const standIn = async ({ prompt, useMcp, onDelta }) => {
   } else {
     reply = 'The narrator steps onto the harbour quay at dusk, watching the lanterns sway in the fog.\n\n```alexandria-story\nThe narrator arrived at the winter harbour quay at dusk.\n```';
   }
+  if (holdAnswer) await holdAnswer.promise;
   onDelta(reply);
   return reply;
 };
@@ -85,8 +88,9 @@ try {
   const agentPort = await startStandInServer();
   const imported = await importEpubApi(srv.baseUrl, createSampleEpub());
   const workId = imported.work.id;
-  const textId = imported.texts[0].id;
+
   const { texts } = await (await fetch(srv.baseUrl + "/api/works/" + workId + "/texts?include=blocks", { headers: srv.headers })).json();
+  const textId = texts[0].id;
   const firstBlockId = texts[0].blocks.find(b => b.text?.includes("Every coast")).id;
 
   // Seed one note and story-so-far so the quiet knows: line appears with items.
@@ -117,6 +121,7 @@ try {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     await authenticateContext(ctx, srv);
     const page = await ctx.newPage();
+    page.setDefaultTimeout(6000);
     page.on('pageerror', (e) => errors.push(String(e)));
 
     await page.route('**/api/agents', (route) =>
@@ -228,6 +233,7 @@ try {
     const surface = width === 1920 ? '.margin.left .ex-card' : '.at-leaf.ex-leaf';
     await authenticateContext(ctx, srv);
     const page = await ctx.newPage();
+    page.setDefaultTimeout(6000);
     page.on('pageerror', (e) => errors.push(String(e)));
 
     await page.route('**/api/agents', (route) =>
@@ -243,7 +249,7 @@ try {
       return route.continue({ url: `http://127.0.0.1:${agentPort}${u.pathname}` });
     });
 
-    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&theme=proof&light=night#reader/${textId}`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&theme=proof&light=night#reader/${textId}?at=${firstBlockId}`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.book .blk');
     if (!await page.locator('.book.turned').count()) await page.keyboard.press('p');
     await page.waitForSelector('.book.turned .blk', { timeout: 10000 });
@@ -266,6 +272,19 @@ try {
     const overlapsX = geom.leaf.left < geom.orig.right - 2 && geom.leaf.right > geom.orig.left + 2;
     must(!(overlapsX && overlapsY), `Explain leaf must never cover the chosen words (leaf=${JSON.stringify(geom.leaf)}, words=${JSON.stringify(geom.orig)})`);
 
+    if (width === 1920) {
+      const gloss = page.locator(surface);
+      await gloss.locator('.ex-more').click();
+      await gloss.locator('[data-depth="more"] p').waitFor();
+      await gloss.locator('.ex-keep').waitFor();
+      const bottom = await gloss.evaluate(el => el.getBoundingClientRect().bottom);
+      must(bottom < await page.locator('.read-foot').evaluate(el => el.getBoundingClientRect().top), 'Long answer stays above the foot');
+      await gloss.hover();
+      await page.mouse.wheel(0, 240);
+      await page.waitForFunction(() => document.querySelector('.ex-card')?.scrollTop > 0);
+      await gloss.evaluate(el => { el.scrollTop = 0; });
+    }
+
     // Close with × button -> leaves quiet sign
     await page.click(surface + ' :is(.lf-close, .ex-close)');
     await waitForCondition(async () => (await page.locator(surface + ':not([hidden])').count()) === 0, 'Expected Reader state', 4000);
@@ -275,9 +294,29 @@ try {
     // Reopen from quiet sign and close by clicking outside
     await sign.click();
     await page.waitForSelector(surface + ':not([hidden]) .ex-turn p', { timeout: 6000 });
-    await page.mouse.click(width - 60, 540);
+    await page.mouse.click(width * .68, 540);
     await waitForCondition(async () => (await page.locator(surface + ':not([hidden])').count()) === 0, 'Expected Reader state', 4000);
 
+    if (width === 1920) {
+      const delayed = await selectWordsInBlock(page, '[data-block="' + firstBlockId + '"]', 15, 29);
+      holdAnswer = Promise.withResolvers();
+      try {
+        await page.click('.selbar button:text-is("Explain")');
+        await page.waitForSelector('.ex-card .ans-pulse');
+        const next = texts.find(t => t.id !== textId).id;
+        await page.keyboard.press('ArrowRight');
+        await page.waitForSelector('.book[data-text="' + next + '"] .blk');
+        must(!await page.locator('.ex-card:visible').count(), 'An unfinished answer stays behind');
+        holdAnswer.resolve();
+        const answered = await page.waitForFunction(quote =>
+          window.ALEXANDRIA.summons.find(s => s.anchor?.quote === quote && s.response?.length)?.id, delayed.quote);
+        await page.keyboard.press('ArrowLeft');
+        const returned = page.locator(`[data-explain="${await answered.jsonValue()}"] .ex-sign-btn`);
+        await returned.click();
+        await page.waitForSelector('.ex-card .ex-turn p');
+        must((await page.locator('.ex-card .ex-turn p').first().textContent()).includes('harbour quay'), 'The finished answer returned with the passage');
+      } finally { holdAnswer.resolve(); holdAnswer = null; }
+    }
     must(errors.length === 0, `Unexpected page errors: ${errors.join('; ')}`);
     await ctx.close();
   });

@@ -481,7 +481,7 @@ export function openExplain(opts = {}) {
   }
 
   function putSignInMargin() {
-    if (!session.id || !P || !flow || !P.col?.isConnected) return;
+    if (!session.id || !P || !flow || flow.pageOf(P.id) !== P) return;
     const hasText = session.turns.some((t) => t.by !== 'you' && t.text);
     if (!hasText) return;
     // Drop any previous sign for the same Explain thread on this page.
