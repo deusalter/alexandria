@@ -294,15 +294,22 @@ export function makePlanCards(o) {
     }
   }
 
+  function widgetSig(n) {
+    const isOpen = opened.has(n);
+    const plan = planOf(n);
+    const sum = summaryOf(n);
+    const has = hasPlanContent(plan, sum);
+    const conflict = Boolean(planKeeper.conflictOf(msId, n));
+    return `${isOpen ? 1 : 0}:${has ? 1 : 0}:${conflict ? 1 : 0}:${planSnippet(plan, sum)}`;
+  }
+
   function buildDecos(state) {
     const out = [];
     for (const s of sections(state)) {
       if (s.kind !== 'chapter') continue;
       const n = Number(s.n);
       const isOpen = opened.has(n);
-      const plan = planOf(n);
-      const sig = `${isOpen ? 1 : 0}:${plan?.rev || ''}:${planSnippet(plan, summaryOf(n))}`;
-      out.push(Decoration.widget({ widget: new PlanWidget(n, isOpen, sig), block: true, side: -1 }).range(s.pos));
+      out.push(Decoration.widget({ widget: new PlanWidget(n, isOpen, widgetSig(n)), block: true, side: -1 }).range(s.pos));
     }
     return Decoration.set(out, true);
   }
@@ -363,6 +370,8 @@ export function makePlanCards(o) {
       if (emptyRev) planKeeper.setEmptyRev(msId, emptyRev);
       const plans = res.plans || {};
       const seen = new Set();
+      const prevSigs = new Map();
+      for (const n of domByN.keys()) prevSigs.set(n, widgetSig(n));
       for (const [k, p] of Object.entries(plans)) {
         const n = Number(p?.n ?? k);
         if (!Number.isInteger(n) || n < 1) continue;
@@ -380,8 +389,12 @@ export function makePlanCards(o) {
         }
       }
       loaded = true;
-      for (const n of domByN.keys()) syncCardDom(n);
-      notifyEditor();
+      let changed = false;
+      for (const n of domByN.keys()) {
+        syncCardDom(n);
+        if (prevSigs.get(n) !== widgetSig(n)) changed = true;
+      }
+      if (changed) notifyEditor();
     } catch {
       /* plans stay usable when reachable */
     }
