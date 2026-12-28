@@ -300,8 +300,8 @@ export function selectionBar({ root, view, ask, note, say, enabled = () => true 
   listen(window, 'blur', (e) => { if (e.target === window) { extending = dragging = false; hide(); } });
   listen(document, 'focusin', (e) => { if (!bar.contains(e.target) && !view.contentDOM.contains(e.target)) hide(); });
   listen(view.contentDOM, 'beforeinput', hide);
-  listen(view.scrollDOM, 'wheel', hide);
-  listen(view.scrollDOM, 'touchmove', hide);
+  listen(window, 'wheel', hide);
+  listen(window, 'touchmove', hide);
   listen(view.scrollDOM, 'scroll', move);
   listen(window, 'resize', move);
   listen(window, 'keyup', (e) => {

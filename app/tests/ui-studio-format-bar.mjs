@@ -97,7 +97,8 @@ await check('bar shows four dressed letters at 36px+, toggles each, reflects sta
     equal(await p.getAttribute(BAR, 'data-place'), 'left', 'left half selection uses nearer left margin');
 
     // Scrolling dismisses the bar immediately.
-    await p.evaluate(() => { AX.state.page.view.scrollDOM.scrollTop += 60; });
+    await p.mouse.move(960, 500);
+    await p.mouse.wheel(0, 120);
     await p.waitForSelector(BAR, { state: 'hidden' });
 
     // Formatting a heading, verse, and multiple paragraphs via keyboard shortcuts with one-step undo.
