@@ -23,6 +23,9 @@ export function fetchAgents({ force = false } = {}) {
       return a ? { signedIn: null, ...a, id, installed: a.installed === true } : { id, installed: false, signedIn: false, version: null };
     });
     cache = { at: Date.now(), list };
+    if (!hasChosenAgents() && defaultTaken(list).length > 0 && !/^#(?:pharos|settings)\b/.test(location.hash || '')) {
+      commitDefaultTaken(list);
+    }
     return list;
   }).finally(() => { if (inflight === req) inflight = null; });
   if (!force) inflight = req;
@@ -92,7 +95,14 @@ export function setAgentTaken(id, on, list) {
 
 /** Persist the initial default selection once the person finishes the first evening without toggling. */
 export function commitDefaultTaken(list) {
-  if (!Array.isArray(list)) return;
+  if (!Array.isArray(list)) {
+    if (!hasChosenAgents()) {
+      fetchAgents().then((resolved) => {
+        if (!hasChosenAgents()) commitDefaultTaken(resolved);
+      }).catch(() => {});
+    }
+    return;
+  }
   if (!hasChosenAgents()) store.set('agents.yours', defaultTaken(list));
   markInstalledSeen(list);
 }
