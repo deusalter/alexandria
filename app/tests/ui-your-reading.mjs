@@ -49,6 +49,7 @@ for (const theme of ['proof', 'legenda', 'mordant', 'tacet']) {
     await p.clock.setFixedTime(new Date('2026-12-26T23:00:00Z'));
     await p.evaluate(() => { location.hash = '#your-reading'; });
     await p.waitForSelector('.cd-hit');
+    await p.waitForFunction(() => document.querySelector('.cd-book-left')?.textContent?.includes('left'));
     equal(await p.locator('.cd-hit').count(), 6, 'one candle per reading day');
     const active = p.locator('.cd-hit[tabindex="0"]');
     ok((await active.getAttribute('aria-label')).includes('Saturday 26 December'), 'date read aloud');
@@ -58,6 +59,11 @@ for (const theme of ['proof', 'legenda', 'mordant', 'tacet']) {
     await p.keyboard.press('ArrowLeft');
     await p.waitForFunction(() => document.querySelector('.cd-follow')?.innerText.includes('25 December'));
     equal(await p.locator('.cd-hit[tabindex="0"]').getAttribute('data-date'), '2026-12-25', 'previous evening');
+    // Step to 20 December (Moby-Dick Chapter 4 prose) to verify opening & closing words appear beside the candle
+    await p.keyboard.press('Home');
+    await p.waitForSelector('.cd-words');
+    const words = await p.innerText('.cd-words');
+    ok(words.includes('\u2026') && /daylight/i.test(words), 'opening and closing words read that evening: ' + words);
   });
 }
 
@@ -70,6 +76,12 @@ await check('step between months, hover a candle, and return from a silent month
   await p.focus('.cd-hit[tabindex="0"]');
   await p.keyboard.press('PageUp');
   await p.waitForFunction(() => document.querySelector('.cd-period')?.textContent?.includes('November'));
+  // Second PageUp without re-focusing verifies focus stayed on the new month's candle
+  await p.keyboard.press('PageUp');
+  await p.waitForFunction(() => document.querySelector('.cd-period')?.textContent?.includes('October'));
+  // Blur keyboard focus so pointerenter/pointerleave test pure hover behaviour
+  await p.evaluate(() => document.activeElement?.blur());
+  await p.waitForSelector('.cd-follow', { state: 'detached' });
   await p.locator('.cd-hit').last().dispatchEvent('pointerenter');
   await p.waitForSelector('.cd-follow');
   await p.locator('.cd-hit').last().dispatchEvent('pointerleave');
@@ -118,6 +130,32 @@ await check('a full year with 60 books builds and renders in under 100 ms', asyn
     return performance.now() - t0;
   });
   ok(ms < 100, `60-book year rendered in ${ms.toFixed(1)} ms (limit 100 ms)`);
+});
+
+await check('resting book thickness scales with real book length and reads stripes honestly', async () => {
+  const p = await t.page('#your-reading', { ready: '.cd-hit', query: '?theme=proof&light=night' });
+  const res = await p.evaluate(async () => {
+    const { buildBookForeEdge, restingBookHeight } = await import('/ui/reading/flat-book.js');
+    const shortCh = [{ id: 'c1', words: 12000 }];
+    const longCh = [{ id: 'c1', words: 120000 }, { id: 'c2', words: 120000 }];
+    const row = (id, ch, from, to, h) => ({
+      id, chapter: ch, from, to, kind: 'read',
+      start: `2026-12-20T${String(h).padStart(2, '0')}:00:00Z`,
+    });
+    const thin = buildBookForeEdge(shortCh, [row('a', 'c1', 0, 6000, 9)], [], { id: 'w-thin' });
+    const thick = buildBookForeEdge(longCh, [row('b1', 'c1', 0, 80000, 20), row('b2', 'c1', 40000, 90000, 23)], [], { id: 'w-thick' });
+    return {
+      thinH: restingBookHeight(thin.pages, 1),
+      thickH: restingBookHeight(thick.pages, 1),
+      bands: thick.sittings.length,
+      rereads: thick.reread.length,
+      highest: thick.highestFrac,
+    };
+  });
+  ok(res.thickH > res.thinH + 12, `thick (${res.thickH}) > thin (${res.thinH})`);
+  equal(res.bands, 2, 'two read stripes');
+  equal(res.rereads, 1, 'reread overlap detected');
+  ok(res.highest > 0.3 && res.highest < 0.45, 'highest read fraction honest');
 });
 
 // Clean up any leftover month files created by readings(70)

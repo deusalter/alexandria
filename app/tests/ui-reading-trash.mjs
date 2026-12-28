@@ -24,12 +24,15 @@ await check('trimming minutes in place and removing a sitting both undo with one
   await p.waitForSelector('.cd-pop', { state: 'detached' });
   await count(6);
 
-  // Trim today's 42 min sitting down to 25 min in place and restore via Step back
+  // Trim today's 42 min sitting down to 25 min in place (verifying resize keeps unsaved draft + focus) and restore via Step back
   await p.locator('.cd-hit').last().click();
   await p.waitForSelector('.cd-pop');
   const input = p.locator('.cd-min-input').first();
   await input.fill('25');
-  await input.press('Enter');
+  await p.setViewportSize({ width: 1180, height: 800 });
+  await p.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+  equal(await p.locator('.cd-min-input').first().inputValue(), '25', 'unsaved minute draft kept across resize');
+  await p.locator('.cd-min-input').first().press('Enter');
   await p.waitForFunction(() => /25\s+min/.test(document.querySelector('.cd-callouts')?.innerText || ''));
   await p.locator('.cd-head').getByRole('button', { name: 'Step back' }).click();
   await p.waitForFunction(() => /42\s+min/.test(document.querySelector('.cd-callouts')?.innerText || ''));
