@@ -153,12 +153,14 @@ export function dialogue(act) {
       after = post.toString().slice(0, 120);
     } catch { /* plain lookup */ }
     const rect = { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
-    return { quote, before, after, range, rect, focusEl: body };
+    return { quote, before, after, range, rect, focusEl: body, turnId: body.closest('.dl-a')?.dataset.turn || null };
   }
 
+  let lastAnswerTurnId = null;
   function lookUpAnswer(sel) {
     if (!sel) return;
     hideSelBar();
+    lastAnswerTurnId = sel.turnId || null;
     if (!wordLook) {
       wordLook = makeWord({
         host: document.body,
@@ -170,7 +172,17 @@ export function dialogue(act) {
         found() {},
         yours: () => !!A.meta.words,
         go: (hit) => { if (hit?.open) go(hit.open); },
-        onClose: (from) => { if (from?.isConnected) from.focus({ preventScroll: true }); },
+        onClose: (from) => {
+          const target = from?.isConnected
+            ? from
+            : (lastAnswerTurnId && el.querySelector(`.dl-a[data-turn="${CSS.escape(lastAnswerTurnId)}"] .ans-body`))
+              || el.querySelector('.ans-body')
+              || el;
+          if (target?.isConnected) {
+            if (target.tabIndex < 0) target.tabIndex = -1;
+            target.focus({ preventScroll: true });
+          }
+        },
       });
     }
     const backEl = sel.focusEl;
