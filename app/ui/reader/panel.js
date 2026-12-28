@@ -18,8 +18,16 @@ export function makePanel(o) {
   const el = calm(h('aside', { class: 'page-panel even', 'aria-label': 'Contents', hidden: true }, h('div', { class: 'pp-top' }, field, count, closeBtn), tabs, list, ...(foot ? [foot] : [])), { from: 'left' }); o.host.append(el);
   const NAMES = { contents: 'Contents', marks: 'Marks', notes: 'Notes', bookmarks: 'Bookmarks' };
 
-  const row = (place, cls, ...kids) => { const r = h('div', { class: 'pp-row ' + cls, role: 'option', id: 'pp-' + rows.length, 'aria-selected': 'false' }, ...kids); r._place = place; r.addEventListener('click', () => choose(rows.indexOf(r)).then(arrived)); rows.push(r); return r; };
-  const pageBadge = (label) => (label ? h('span', { class: 'pp-p' }, label) : null);
+  const row = (place, cls, ...kids) => {
+    const r = h('div', { class: 'pp-row ' + cls, role: 'option', id: 'pp-' + rows.length, 'aria-selected': 'false' }, ...kids);
+    const pg = kids.find((k) => k?.dataset?.page)?.dataset.page;
+    if (pg) r.setAttribute('aria-description', 'page ' + pg);
+    r._place = place;
+    r.addEventListener('click', () => choose(rows.indexOf(r)).then(arrived));
+    rows.push(r);
+    return r;
+  };
+  const pageBadge = (label) => (label ? h('span', { class: 'pp-p', 'data-page': label, 'aria-hidden': 'true' }) : null);
   const chapterRow = c => {
     const part = c.partHeading || /^part\s/i.test(c.label || '') || /^part\s+(?:\d+|[ivxlcdm]+)\b/i.test(c.title || '');
     const text = part ? [c.label, c.title].filter(Boolean).join(' · ') : c.title || c.label || '';
@@ -41,6 +49,7 @@ export function makePanel(o) {
           p);
         r._place = { textId: c.id };
         r._badge = p;
+        if (p) r.setAttribute('aria-description', 'page ' + p.dataset.page);
         r.addEventListener('click', () => choose(rows.indexOf(r)).then(arrived));
         return r;
       });
@@ -49,9 +58,10 @@ export function makePanel(o) {
         const r = cachedChapters[i], label = o.chapterPage?.(chs[i].id) || '';
         r.classList.remove('here'); r.removeAttribute('aria-current'); r.setAttribute('aria-selected', 'false');
         if (label) {
-          if (!r._badge) { r._badge = h('span', { class: 'pp-p' }, label); r.append(r._badge); }
-          else if (r._badge.textContent !== label) r._badge.textContent = label;
-        } else if (r._badge) { r._badge.remove(); r._badge = null; }
+          if (!r._badge) { r._badge = pageBadge(label); r.append(r._badge); }
+          else if (r._badge.dataset.page !== label) r._badge.dataset.page = label;
+          r.setAttribute('aria-description', 'page ' + label);
+        } else if (r._badge) { r.removeAttribute('aria-description'); r._badge.remove(); r._badge = null; }
       }
     }
     rows = cachedChapters.slice();
