@@ -16,11 +16,18 @@ export function contents(main) {
   const here = () => main.querySelector('.page-panel .pp-list');
   const clear = () => list?.querySelectorAll('.gl-long').forEach((x) => x.remove());
   function draw() {
-    const rows = [...list.children].filter((r) => r.matches('.pp-row.chapter') && r._place && !r.querySelector('.gl-long')); if (!rows.length) return;
+    const rows = [...list.children].filter((r) => r.matches('.pp-row.chapter') && r._place); if (!rows.length) return;
     const work = kit.A.get(kit.A.get(rows[0]._place.textId)?.workId); if (!work) return;
     const chapters = (work.anchorTexts?.length ? work.anchorTexts.map((t) => kit.A.get(t)) : kit.A.texts.filter((t) => t.workId === work.id)).filter(Boolean); if (chapters.length < 2) return;
     const all = rules(chapters, /^read$/i.test(work.status || '') ? 1 : kit.store.get('place.' + work.id, null)?.book ?? work.progress ?? 0);
-    for (const r of rows) { const x = all.get(r._place.textId); if (x) r.append(kit.h('i', { class: 'gl-long', 'aria-hidden': 'true', style: { '--long': x.long.toFixed(4), '--read': (x.read * 100).toFixed(2) + '%' } })); }
+    // Contents reuses its rows when reopened. The rule survives, but the place can change.
+    for (const r of rows) {
+      const x = all.get(r._place.textId); if (!x) continue;
+      let rule = r.querySelector('.gl-long');
+      if (!rule) r.append(rule = kit.h('i', { class: 'gl-long', 'aria-hidden': 'true' }));
+      rule.style.setProperty('--long', x.long.toFixed(4));
+      rule.style.setProperty('--read', (x.read * 100).toFixed(2) + '%');
+    }
   }
   function look() {
     if (document.documentElement.dataset.theme !== 'glossa') { clear(); if (list) drawn.delete(list); watch.disconnect(); return; }

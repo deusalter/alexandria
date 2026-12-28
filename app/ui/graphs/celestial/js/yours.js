@@ -177,7 +177,8 @@ export const milkyWay = ({ sky, project, edge, view, bring, light = () => null, 
           if (best && least === 0) break;
         }
         if (!best || least > 0) return;
-        full.push(...best.boxes); mine.push({ name: arc.name, boxes: best.boxes });
+        // Leave room for both halos between neighbouring folders.
+        full.push(...best.boxes.map(([l, t, r, b]) => [l - 5, t - 5, r + 5, b + 5])); mine.push({ name: arc.name, boxes: best.boxes });
         for (const pass of [0, 1]) for (const [c, gx, gy, rot, w, isPre, lpx] of best.glyphs) {
           pen.save(); pen.translate(gx, gy); pen.rotate(rot); pen.globalAlpha = shade(f) * (isPre ? 0.86 : 1);
           pen.font = isPre ? best.run.preFont : best.run.mainFont;
