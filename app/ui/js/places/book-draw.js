@@ -284,9 +284,9 @@ export function createFlatBookRenderer(canvas, hostEl, model) {
     const spineW = clamp(Math.round((22 + spineMm * 0.25) * u), 20, 38);
     const overhang = Math.round(12 * u);
 
-    const tickPad = Math.max(66, Math.round(68 * u)); // room for >=13px "p. 1" / "p. 769"
-    const slipRoom = Math.max(108, Math.round(138 * u));
-    const bookW = clamp(W - tickPad - slipRoom, 220, Math.round(700 * u));
+    const tickPad = Math.min(Math.round(W * 0.22), Math.max(66, Math.round(68 * u))); // room for >=13px "p. 1" / "p. 769"
+    const slipRoom = Math.min(Math.round(W * 0.28), Math.max(64, Math.round(138 * u)));
+    const bookW = clamp(W - tickPad - slipRoom, 120, Math.round(700 * u));
     const bookX = isRtl ? (W - tickPad - bookW) : tickPad;
 
     const tableY = Math.round(H - Math.max(64, Math.round(74 * u)));

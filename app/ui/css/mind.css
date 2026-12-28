@@ -190,6 +190,9 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .mind .nc-none { font: var(--t-3)/1.5 var(--f-label); color: var(--ground-soft); padding: var(--s-3) 0; }
 .nc-none + .mbt { margin-left: calc(-1 * var(--s-3)); }
 .nc-list .nc-hit { padding: var(--s-3) 0; margin-left: var(--s-3); }
+.nc-scope { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-2); padding: var(--s-1) 0 var(--s-2) 0; margin-right: calc(var(--s-4) - 9 * var(--u)); font: var(--t-1)/1.4 var(--f-label); color: var(--ground-soft); border-bottom: 1px solid var(--rule); margin-bottom: var(--s-1); }
+.nc-scope span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nc-scope .nc-scope-btn { flex: none; font: var(--t-1)/1.4 var(--f-label); color: var(--accent); padding: 0; }
 .nc-hit > span { display: block; }
 .nc-t { font: var(--t-3)/1.35 var(--f-you); }
 .nc-list .nc-hit .nc-say { font-size: var(--t-2); line-height: 1.45; color: var(--ground-soft); }

@@ -60,7 +60,7 @@ await check('read on from the beginning: it is being read, and goes on where you
 });
 await check('said to be read in the middle of it: the same, until you read on', async () => {
   const p = await t.page('#reader/' + T + '2'); await p.keyboard.press('PageDown'); await p.waitForFunction((b) => AX.store.get('place.' + b, null)?.textId.endsWith('-2'), BOOK);
-  await go(p, `#library/${BOOK}/details`); await p.getByRole('radio', { name: 'Read', exact: true }).or(p.getByRole('button', { name: 'Read', exact: true })).first().click(); await p.waitForFunction((b) => ALEXANDRIA.get(b).status === 'read', BOOK);
+  await go(p, `#library/${BOOK}/details?edit=1`); await p.getByRole('radio', { name: 'Read', exact: true }).click(); await p.waitForFunction((b) => ALEXANDRIA.get(b).status === 'read', BOOK);
   equal(await shelf(p), 'Read again', 'said so'); await way(p).click(); await start(p); equal(await p.textContent('.way-back'), 'Back to II', 'your place in the middle'); await p.close();
 });
 await t.finish();
