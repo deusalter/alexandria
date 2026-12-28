@@ -116,7 +116,8 @@ export function mount(main, route, ctx) {
   const now = new Date(), sheet = h('div', { class: 'mn-sheet scroller' });
   const page = h('div', { class: 'page morning even' }, sheet);
   const name = h('h1', { class: 'mn-day' }, new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }).format(now).replace(',', ''));
-  main.append(page); sheet.append(name);
+  const headRow = h('header', { class: 'mn-head' }, name, h('span', { class: 'mn-where' }, 'Morning page'));
+  main.append(page); sheet.append(headRow);
   let gone = false;
   // Where you stopped: the last place you were in, whatever it was.
   const onward = () => { const left = goOn(leftOff(), page.querySelector('[data-id="morning:reading"]')?.getAttribute('href')), late = page.querySelector('.mn-lead:has(.mn-today)')?.getAttribute('href'); if (late && !left?.startsWith(late.split('?')[0])) ctx.go(late); else ctx.go(left && !/^#library\b/.test(left) ? left : (page.querySelector(':is(.mn-reading, .mn-writing):not([data-id="morning:shelf"])') || page.querySelector('.mn-reading'))?.getAttribute('href') || '#library'); };
