@@ -49,7 +49,7 @@ function read(obj) {
   return inflateSync(obj.bytes.subarray(obj.from,obj.from+length)).toString('latin1');
 }
 
-// Skia can print a single ligature over a discretionary hyphen in "of­fered"
+// Skia can print a single ligature over a discretionary hyphen in "offered"
 // and put the original sequence in ActualText but a null in the font's CMap.
 // A second glyph, a zero-width space for the hyphen, need not use the same font.
 export function printedLetters(pdf) {
@@ -65,6 +65,16 @@ export function printedLetters(pdf) {
         for (const [,chars] of text.matchAll(/beginbfchar([^]*?)endbfchar/g)) {
           for (const [,key] of chars.matchAll(/<([\da-f]+)>\s*<(?:0020|00ad)>/gi)) spaces.add(key.toUpperCase());
           for (const [,key] of chars.matchAll(/<([\da-f]+)>\s*<0000>/gi)) missing.set(key.toUpperCase(),new Set());
+        }
+        // In some subsets the space is the first character of a range
+        // instead of a separate mapping (Libertinus Serif, for instance).
+        for (const [,ranges] of text.matchAll(/beginbfrange([^]*?)endbfrange/g)) {
+          for (const [,lo,hi,base] of ranges.matchAll(/<([\da-f]+)>\s*<([\da-f]+)>\s*<([\da-f]{4})>/gi)) {
+            for (const point of [0x20,0xad]) {
+              const key = parseInt(lo,16) + point - parseInt(base,16);
+              if (key >= parseInt(lo,16) && key <= parseInt(hi,16)) spaces.add(key.toString(16).padStart(lo.length,'0').toUpperCase());
+            }
+          }
         }
         maps.set(id,{cmap,text,missing,spaces});
       }
