@@ -50,6 +50,22 @@ export async function run(id, args, home) {
     process.stdout.write(`${o.calls || '9.9.9'} (stand-in)\n`);
     return;
   }
+  if ((id === 'claude' && args[0] === 'auth' && args[1] === 'status') ||
+      (id === 'codex' && args[0] === 'login' && args[1] === 'status') ||
+      (id === 'antigravity' && args[0] === 'login' && args.includes('--status'))) {
+    if (o.signedOut) {
+      process.stdout.write(id === 'claude' ? '{"loggedIn":false}\n' : 'Not logged in\n');
+      process.exitCode = 1;
+      return;
+    }
+    process.stdout.write(id === 'claude' ? '{"loggedIn":true}\n' : 'Logged in\n');
+    return;
+  }
+  if ((id === 'codex' && args[0] === 'exec' && args.includes('--help')) ||
+      (id === 'antigravity' && (args[0] === 'models' || args[0] === '--help'))) {
+    process.stdout.write('\n');
+    return;
+  }
   let asked = '';
   const inWords = id === 'antigravity' && !args.includes('--input-format');
   if (inWords) asked = args.at(-1); else { process.stdin.setEncoding('utf8'); for await (const chunk of process.stdin) asked += chunk; }

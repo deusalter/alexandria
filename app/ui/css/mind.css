@@ -1238,7 +1238,7 @@ html[data-theme=engine] .nb .pe-ray { display: none; } /* the years stand there 
 }
 
 /* ---------- model chooser & answer signature ---------- */
-.dl-who .mk-name.has-model::after, .thr-who .mk-name.has-model::after { content: ' ▾'; font-size: .78em; opacity: .55; }
+.dl-who .mk-name.has-model::after, .thr-who .mk-name.has-model::after { content: ""; display: inline-block; width: .36em; height: .36em; margin-inline-start: .4em; border: solid currentColor; border-width: 0 1.2px 1.2px 0; transform: translateY(-.18em) rotate(45deg); opacity: .55; }
 .dl-sig { display: inline; }
 .who-model, .dl-model-sig { font-weight: 400; color: var(--ground-soft); }
 .dl-model-slot { margin: var(--s-1) 0 var(--s-2); }
@@ -1247,7 +1247,7 @@ html[data-theme=engine] .nb .pe-ray { display: none; } /* the years stand there 
 .mdl-list.is-inline { position: static; width: 100%; max-width: none; box-shadow: none; border-inline: 0; background: color-mix(in srgb, var(--ground-ink) 4%, transparent); padding: var(--s-1) 0; }
 .mdl-opt { appearance: none; border: 0; background: none; color: inherit; font: var(--t-2)/1.35 var(--f-label); text-align: left; display: flex; align-items: center; gap: var(--s-2); padding: var(--s-1) var(--s-3); min-height: calc(30 * var(--u)); cursor: pointer; }
 .mdl-opt:hover, .mdl-opt:focus-visible { background: var(--wash-1); outline: none; }
-.mdl-opt:focus-visible { box-shadow: inset 2px 0 0 var(--accent); }
+.mdl-opt:focus-visible { box-shadow: inset 2px 0 0 var(--focus, var(--accent)); }
 .mdl-mark { width: calc(6 * var(--u)); height: calc(6 * var(--u)); border-radius: 50%; flex: none; background: transparent; }
 .mdl-opt[aria-checked=true] .mdl-mark { background: var(--ink, var(--accent)); }
 .mdl-opt[aria-checked=true] .mdl-label { font-weight: 500; }
@@ -1262,7 +1262,7 @@ html[data-theme=engine] .nb .pe-ray { display: none; } /* the years stand there 
 .qk-body { display: flex; flex-direction: column; gap: var(--s-2); }
 .qk-form { display: flex; align-items: baseline; gap: var(--s-2); border-bottom: 1px solid var(--rule); padding-bottom: var(--s-1); }
 .qk-form[hidden], .qk-retry[hidden], .qk-q[hidden], .qk-ans[hidden], .qk-err[hidden] { display: none; }
-.qk-form:focus-within { border-bottom-color: var(--ink, var(--accent)); }
+.qk-form:focus-within { border-bottom-color: var(--focus, var(--accent)); }
 .qk-line { flex: 1; min-width: 0; border: 0; background: none; color: inherit; font: var(--t-3)/1.4 var(--f-you); padding: var(--s-1) 0; }
 .qk-line:focus { outline: none; }
 .qk-line::placeholder { color: var(--ground-soft); opacity: 1; }
@@ -1277,5 +1277,5 @@ html[data-theme=engine] .nb .pe-ray { display: none; } /* the years stand there 
 .qk-acts { display: inline-flex; align-items: baseline; gap: var(--s-3); margin-left: auto; }
 .qk-none { margin: 0; font: var(--t-2)/1.45 var(--f-label); }
 .mdl-input { flex: 1; min-width: 0; border: 0; border-bottom: 1px solid var(--rule); background: none; color: inherit; font: var(--t-2)/1.35 var(--f-label); padding: var(--s-1) 0; }
-.mdl-input:focus { outline: none; border-bottom-color: var(--accent); }
+.mdl-input:focus { outline: none; border-bottom-color: var(--focus, var(--accent)); }
 .mdl-use { appearance: none; border: 0; background: none; color: var(--accent-ink, var(--accent)); font: var(--t-2)/1 var(--f-label); padding: var(--s-1); cursor: pointer; text-decoration: underline 1px; text-underline-offset: .2em; }

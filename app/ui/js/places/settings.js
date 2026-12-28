@@ -136,8 +136,8 @@ function agents(host) {
   const wide = (name, draw) => { const at = line(name); at.classList.add('set-wide'); list.append(at); at.stop = draw(at.lastChild); return at; };
   const own = wide('Your archive', ownReads); own.classList.add('own-line'); // the choices stand on the agents' own rows
   const rows = AGENTS.map(id => {
-    const ctrl = h('span', { class: 'ag-ctrl' }), at = h('div', { class: 'set-line set-agent', 'data-agent': id }, h('span', { class: 'set-name voice', 'data-agent': id }, agentName(id)), h('div', { class: 'set-what' }, h('div', { class: 'own-row' }, ctrl)));
-    list.append(at); return { id, ctrl, at };
+    const ctrl = h('span', { class: 'ag-ctrl' }), said = h('span', { class: 'set-soft' }), at = h('div', { class: 'set-line set-agent', 'data-agent': id }, h('span', { class: 'set-name voice', 'data-agent': id }, agentName(id)), h('div', { class: 'set-what' }, h('div', { class: 'own-row' }, ctrl, said)));
+    list.append(at); return { id, ctrl, said, at };
   });
   let found = null, fresh = [], external = [], showAll = false, ownLoaded = false;
   const touched = new Set(); // rows changed on this visit stay in sight so you can press back
@@ -158,19 +158,18 @@ function agents(host) {
   function drawRows() {
     if (!found) return;
     const taken = new Set(takenIds(found)), usable = usableAgents(found);
-    const visible = showAll || !taken.size
+    const visible = showAll || !usable.length
       ? AGENTS
       : AGENTS.filter(id => taken.has(id) || fresh.includes(id) || external.includes(id) || touched.has(id));
-    rows.forEach(({ id, ctrl, at }) => {
+    rows.forEach(({ id, ctrl, said, at }) => {
       at.hidden = !visible.includes(id);
       const a = found.find(x => x.id === id) || { id, installed: false, signedIn: false };
       const onNow = taken.has(id), isNew = fresh.includes(id) && !onNow;
-      const said = h('span', { class: 'set-soft' });
       if (a.installed) {
         const ver = (String(a.version || '').match(/\d+(\.\d+)+/) || ['Installed'])[0];
         const todayText = onNow && a.today?.label ? a.today.label : '';
-        const notes = [todayText, isNew && 'New', a.signedIn === false && 'Not signed in', a.keepsCopy && 'It keeps its own copy of what it is asked.', a.warning].filter(Boolean).join(' · ');
-        said.textContent = [ver, notes].filter(Boolean).join(' · ');
+        const notes = [todayText, isNew && 'New', a.signedIn === false && 'Not signed in', a.keepsCopy && 'It keeps its own copy of what it is asked.', a.warning].filter(Boolean).join('. ');
+        said.textContent = notes ? `${ver}. ${notes}` : ver;
         const toggle = h('button', {
           type: 'button',
           class: 'ag-use',
@@ -202,7 +201,7 @@ function agents(host) {
             });
           },
         }, chosenModelLabel(id, chosenModel(id, null), found)) : null;
-        ctrl.replaceChildren(...[toggle, modelBtn, said].filter(Boolean));
+        ctrl.replaceChildren(...[toggle, modelBtn].filter(Boolean));
       } else {
         said.textContent = 'Not installed';
         const remove = onNow ? h('button', {
@@ -214,7 +213,7 @@ function agents(host) {
             drawRows();
           },
         }, 'Remove') : null;
-        ctrl.replaceChildren(...[remove, said, getIt(id)].filter(Boolean));
+        ctrl.replaceChildren(...[remove, getIt(id)].filter(Boolean));
       }
     });
     addRow.hidden = showAll || visible.length >= AGENTS.length;
@@ -248,7 +247,7 @@ function agents(host) {
         } catch {}
       });
     }
-  }).catch(e => rows.forEach(r => { r.ctrl.replaceChildren(h('span', { class: 'set-soft' }, e.message)); }));
+  }).catch(e => rows.forEach(r => { r.ctrl.replaceChildren(); r.said.textContent = e.message; }));
   return () => { closeModelPicker(false); closed.stop(); went.stop(); away?.(); };
 }
 
