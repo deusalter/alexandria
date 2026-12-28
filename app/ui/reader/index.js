@@ -640,7 +640,7 @@ export function mount(host, route, ctx) {
   let tapAt = null;
   const onBookDown = (e) => {
     armFullGesture();
-    if (e.target.closest?.('#head, #ways, .read-foot, .read-thread, .way-back, [data-nav]')) {
+    if (e.target.closest?.('#head, #ways, .read-foot, .read-thread, .way-back, :not(html)[data-nav]')) {
       if (document.body.classList.contains('book-away')) wake();
       tapAt = null;
       return;
@@ -667,7 +667,7 @@ export function mount(host, route, ctx) {
   };
   scroller.addEventListener('pointerdown', onBookDown, { passive: true });
   scroller.addEventListener('pointerup', onBookUp, { passive: true });
-  const onChromeDown = (e) => { if (flow.type.turned && !ctx.quote && document.body.classList.contains('book-away') && e.target.closest?.('#head, #ways, .read-foot, .read-thread, .way-back, [data-nav]')) wake(); };
+  const onChromeDown = (e) => { if (flow.type.turned && !ctx.quote && document.body.classList.contains('book-away') && e.target.closest?.('#head, #ways, .read-foot, .read-thread, .way-back, :not(html)[data-nav]')) wake(); };
   document.addEventListener('pointerdown', onChromeDown, { capture: true, passive: true });
   const onFocusChrome = (e) => { if (flow.type.turned && !ctx.quote && (foot.contains(e.target) || document.getElementById('head')?.contains(e.target))) wake(); };
   document.addEventListener('focusin', onFocusChrome);

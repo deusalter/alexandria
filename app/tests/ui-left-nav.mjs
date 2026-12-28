@@ -61,6 +61,26 @@ try {
     chapters: sixtyChapters,
   }, null, 2));
 
+  // Seed real reading evenings in reading/sessions so Your reading (Candles) renders live candles
+  const sessDir = path.join(dir, 'reading', 'sessions');
+  fs.mkdirSync(sessDir, { recursive: true });
+  const nowDate = new Date();
+  const ym = `${nowDate.getUTCFullYear()}-${String(nowDate.getUTCMonth() + 1).padStart(2, '0')}`;
+  const allBookDirs = fs.readdirSync(path.join(dir, 'books'));
+  const sessLines = ['walden', 'frankenstein', 'phaedrus'].map((name, i) => {
+    const bId = allBookDirs.find(x => x.includes(name)) || allBookDirs[0];
+    const tDir = path.join(dir, 'books', bId, 'text');
+    const ch = JSON.parse(fs.readFileSync(path.join(tDir, fs.readdirSync(tDir).find(f => f.endsWith('.json'))), 'utf8'));
+    const words = Math.min(ch.words || 1200, (i + 2) * 800), seconds = Math.round(words * 60 / 220);
+    const endMs = Date.now() - (2 - i) * 86400000;
+    return JSON.stringify({
+      id: 'sess-' + i, book: bId, chapter: ch.id,
+      start: new Date(endMs - seconds * 1000).toISOString(), end: new Date(endMs).toISOString(),
+      kind: 'read', from: 0, to: words, seconds, words, paceWords: words, paceSeconds: seconds, pages: words / 250, printed: false,
+    });
+  });
+  fs.writeFileSync(path.join(sessDir, `${ym}.jsonl`), sessLines.join('\n') + '\n');
+
   srv = await startRealServer({ archiveDir: dir, keepArchive: false });
   browser = await launchBrowser();
 
@@ -189,6 +209,39 @@ try {
     assert.deepEqual(foldedState, { h1Vis: true, yrVis: true, addVis: true, findVis: true });
     await page.locator('#rail-edge').click();
     await page.waitForFunction(() => !document.documentElement.dataset.railFolded);
+
+    // Your reading and the page of one book start at the column's edge (top 0, left === rail right)
+    await page.locator('#rail-here a[href="#your-reading"]').click();
+    await page.waitForSelector('.cd-page .cd-head', { timeout: 15000 });
+    const yrGeo = await page.evaluate(() => {
+      const h = document.getElementById('head').getBoundingClientRect();
+      const m = document.getElementById('main').getBoundingClientRect();
+      const ch = document.querySelector('.cd-head').getBoundingClientRect();
+      return { headR: Math.round(h.right), mainL: Math.round(m.left), mainT: Math.round(m.top), cdL: Math.round(ch.left), cdT: Math.round(ch.top) };
+    });
+    assert.equal(yrGeo.mainT, 0);
+    assert.ok(Math.abs(yrGeo.mainL - yrGeo.headR) <= 2, `Your reading #main must start at column edge: ${JSON.stringify(yrGeo)}`);
+    assert.ok(yrGeo.cdL >= yrGeo.headR && yrGeo.cdT === 0, `Your reading header must start at top and clear column: ${JSON.stringify(yrGeo)}`);
+
+    await page.evaluate(id => window.AX.go(`#library/${id}/details`), work.id);
+    await page.waitForSelector('.book-sheet .bs-head', { timeout: 15000 });
+    const bsGeo = await page.evaluate(() => {
+      const h = document.getElementById('head').getBoundingClientRect();
+      const m = document.getElementById('main').getBoundingClientRect();
+      const bh = document.querySelector('.bs-head').getBoundingClientRect();
+      return { headR: Math.round(h.right), mainL: Math.round(m.left), mainT: Math.round(m.top), bsL: Math.round(bh.left), bsT: Math.round(bh.top) };
+    });
+    assert.equal(bsGeo.mainT, 0);
+    assert.ok(Math.abs(bsGeo.mainL - bsGeo.headR) <= 2, `Book details #main must start at column edge: ${JSON.stringify(bsGeo)}`);
+    assert.ok(bsGeo.bsL >= bsGeo.headR && bsGeo.bsT === 0, `Book details header must start at top and clear column: ${JSON.stringify(bsGeo)}`);
+
+    // Library rail Add menu opens above #head and closes cleanly on outside click
+    await page.locator('#places a[href="#library"]').click();
+    await page.waitForSelector('.page.library .shelf', { timeout: 15000 });
+    await page.locator('#rail-here .rh-foot .rh-act').click();
+    await page.waitForSelector('.menu-list', { timeout: 5000 });
+    await page.mouse.click(960, 540);
+    await page.waitForFunction(() => !document.querySelector('.menu-list'), null, { timeout: 4000 });
   });
 
   await runner.check('Reader facing pages auto-folds, refuses hover-peek while button is down or grazing, and peeks after ~250ms at rest with 0px shift', async () => {
@@ -250,6 +303,37 @@ try {
     const hasLink = await page.locator('#rail-here .rh-link:has-text("Notes on this book")').isVisible();
     assert.equal(hasLink, true);
 
+    // #1507 Word leaf stays clear of the open left column and inside the viewport
+    await page.evaluate(() => {
+      const p = document.querySelector('.book .column p.blk, .book .column .blk');
+      if (!p) return;
+      const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+      let node;
+      while ((node = walker.nextNode())) {
+        const m = /[A-Za-z]{5,}/.exec(node.nodeValue || '');
+        if (m) {
+          const range = document.createRange();
+          range.setStart(node, m.index);
+          range.setEnd(node, m.index + m[0].length);
+          const sel = window.getSelection();
+          sel.removeAllRanges();
+          sel.addRange(range);
+          break;
+        }
+      }
+    });
+    await page.keyboard.press('w');
+    await page.waitForSelector('.at-leaf:not([hidden])', { timeout: 10000 });
+    const leafGeo = await page.evaluate(() => {
+      const h = document.getElementById('head').getBoundingClientRect();
+      const l = document.querySelector('.at-leaf:not([hidden])').getBoundingClientRect();
+      return { headR: Math.round(h.right), left: Math.round(l.left), top: Math.round(l.top), bottom: Math.round(l.bottom), vh: window.innerHeight };
+    });
+    assert.ok(leafGeo.left >= leafGeo.headR, `Word leaf must not lie under open left column: ${JSON.stringify(leafGeo)}`);
+    assert.ok(leafGeo.top >= 0 && leafGeo.bottom <= leafGeo.vh, `Word leaf must stay inside viewport: ${JSON.stringify(leafGeo)}`);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('.at-leaf:not([hidden])'), null, { timeout: 4000 });
+
     const before = await page.evaluate(() => {
       const r = document.querySelector('.book .blk').getBoundingClientRect();
       return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) };
@@ -304,32 +388,76 @@ try {
     await page.waitForFunction(() => !document.documentElement.dataset.railFolded);
   });
 
-  await runner.check('Studio writing hides Contents & Ask in the foot, keeps the rest, and handles 60 chapters + long names', async () => {
+  await runner.check('Studio writing embeds Chapters/Notes drawer via placeIn, hides Contents & Ask in foot, and handles 60 chapters + long names', async () => {
     await page.evaluate(h => window.AX.go(h), `#studio/ms-sixty-chapters/01`);
     await page.waitForSelector('.writing-page .cm-content', { timeout: 15000 });
+    await page.waitForSelector('#rail-here .pp-toc.embedded .pp-tabs', { timeout: 10000 });
 
     const desk = await page.evaluate(() => {
       const footBtns = [...document.querySelectorAll('.desk-host > .read-foot button')].filter(b => getComputedStyle(b).display !== 'none' && !b.hidden).map(b => b.textContent.trim());
-      const chapters = document.querySelector('#rail-here .rh-chapters');
+      const drawer = document.querySelector('#rail-here .rh-studio-drawer');
+      const list = document.querySelector('#rail-here .pp-toc.embedded .pp-list');
       const pinned = document.querySelector('#rail-here .rh-pinned');
-      const chRect = chapters?.getBoundingClientRect();
+      const drRect = drawer?.getBoundingClientRect();
       const pinRect = pinned?.getBoundingClientRect();
       const projTexts = [...document.querySelectorAll('#rail-here .rh-proj-list .rh-item')].map(x => x.textContent.trim());
+      const tabTexts = [...document.querySelectorAll('#rail-here .pp-tabs [role="tab"]')].map(x => x.textContent.trim());
       return {
         footBtns,
-        chCount: document.querySelectorAll('#rail-here .rh-ch').length,
-        chScrolls: !!chapters && chapters.scrollHeight > chapters.clientHeight + 200,
-        pinnedInSight: !!pinRect && !!chRect && pinRect.top >= chRect.bottom - 2 && pinRect.bottom <= window.innerHeight + 1,
+        tabTexts,
+        chCount: document.querySelectorAll('#rail-here .pp-toc.embedded .pp-row.chapter').length,
+        chScrolls: !!list && list.scrollHeight > list.clientHeight + 200,
+        pinnedInSight: !!pinRect && !!drRect && pinRect.top >= drRect.bottom - 2 && pinRect.bottom <= window.innerHeight + 1,
         projTexts,
       };
     });
-    assert.equal(desk.chCount, 60, `expected 60 chapters in rail, got ${desk.chCount}`);
-    assert.equal(desk.chScrolls, true, '60 chapters must scroll inside their own pane');
-    assert.equal(desk.pinnedInSight, true, 'Project and Projects must stay in sight below scrolling chapters');
-    assert.ok(desk.projTexts.includes('Letters from the Northern Archipelago in Late Winter'), `long project title missing or cut: ${desk.projTexts.join(', ')}`);
+    assert.ok(desk.tabTexts.some(t => /^Chapters|^Sections/.test(t)) && desk.tabTexts.some(t => /^Notes/.test(t)), `Studio drawer tabs missing: ${desk.tabTexts.join(', ')}`);
+    assert.equal(desk.chCount, 60, `expected 60 chapters in embedded drawer, got ${desk.chCount}`);
+    assert.equal(desk.chScrolls, true, '60 chapters must scroll inside embedded drawer .pp-list');
+    assert.equal(desk.pinnedInSight, true, 'Project and Projects must stay in sight below embedded drawer');
+    assert.ok(desk.projTexts.includes('Letters from the Northern Archipelago in Late Winter'), `long project title missing: ${desk.projTexts.join(', ')}`);
     assert.equal(desk.footBtns.some(t => /^Contents\b/.test(t)), false, `Contents should hide in Studio foot: ${desk.footBtns.join(', ')}`);
     assert.equal(desk.footBtns.some(t => /^Ask\b/.test(t)), false, `Ask should hide in Studio foot: ${desk.footBtns.join(', ')}`);
     assert.ok(desk.footBtns.includes('Notes') && desk.footBtns.includes('Find') && desk.footBtns.includes('Insert') && desk.footBtns.includes('Type'), `expected foot buttons missing: ${desk.footBtns.join(', ')}`);
+
+    // Switching to Notes tab inside the embedded Studio left column works cleanly
+    await page.locator('#rail-here .pp-tabs button:has-text("Notes")').click();
+    await page.waitForSelector('#rail-here .pp-notes-pane:not([hidden])', { timeout: 5000 });
+    await page.locator('#rail-here .pp-tabs button:has-text("Chapters")').click();
+    await page.waitForSelector('#rail-here .pp-list:not([hidden])', { timeout: 5000 });
+
+    // #1539 Insert menu stays clear of the open left column and closes cleanly
+    await page.locator('.desk-host > .read-foot button:has-text("Insert")').click();
+    await page.waitForSelector('.menu-list', { timeout: 5000 });
+    const menuGeo = await page.evaluate(() => {
+      const h = document.getElementById('head').getBoundingClientRect();
+      const m = document.querySelector('.menu-list').getBoundingClientRect();
+      return { headR: Math.round(h.right), menuL: Math.round(m.left) };
+    });
+    assert.ok(menuGeo.menuL >= menuGeo.headR, `Studio Insert menu must clear left column: ${JSON.stringify(menuGeo)}`);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('.menu-list'), null, { timeout: 4000 });
+
+    // At 1280x800, Studio writing foot stays clear and pressable on first click while the left column peeps out
+    try {
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.waitForFunction(() => document.documentElement.dataset.rail === 'over' && document.documentElement.dataset.railFolded === 'true');
+      await page.locator('#rail-edge').click();
+      await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true');
+      const footPeek = await page.evaluate(() => {
+        const h = document.getElementById('head').getBoundingClientRect();
+        const notes = [...document.querySelectorAll('.desk-host > .read-foot button')].find(b => b.textContent.trim() === 'Notes')?.getBoundingClientRect();
+        return { headR: Math.round(h.right), notesL: notes ? Math.round(notes.left) : -1 };
+      });
+      assert.ok(footPeek.notesL >= footPeek.headR, `Studio foot Notes button must stay clear of peeking column at 1280: ${JSON.stringify(footPeek)}`);
+      // Pressing Find while peeking must activate on the first click
+      await page.locator('.desk-host > .read-foot button:has-text("Find")').click();
+      await page.waitForSelector('.desk-host .desk-panel:not([hidden]) input, .desk-host .find-panel:not([hidden])', { timeout: 5000 });
+      await page.keyboard.press('Escape');
+    } finally {
+      await page.setViewportSize({ width: 1920, height: 1080 });
+      await page.waitForFunction(() => !document.documentElement.dataset.railFolded);
+    }
 
     // Folding with Ctrl+\ moves 0px of writing column and brings Contents & Ask back
     const before = await page.evaluate(() => Math.round(document.querySelector('.writing-page .cm-content').getBoundingClientRect().x));
@@ -351,13 +479,13 @@ try {
     await page.waitForFunction(() => !document.body.classList.contains('only-page') && !document.documentElement.dataset.railFolded);
 
     // Clicking People, Days, Versions in the column opens them in 1 click
-    await page.locator('#rail-here button:has-text("People")').click();
+    await page.locator('#rail-here .rh-pinned button:has-text("People")').click();
     await page.waitForSelector('.people-page:not([hidden])', { timeout: 10000 });
     await page.keyboard.press('Escape');
-    await page.locator('#rail-here button:has-text("Days")').click();
+    await page.locator('#rail-here .rh-pinned button:has-text("Days")').click();
     await page.waitForSelector('.desk-days:not([hidden])', { timeout: 10000 });
     await page.keyboard.press('Escape');
-    await page.locator('#rail-here button:has-text("Versions")').click();
+    await page.locator('#rail-here .rh-pinned button:has-text("Versions")').click();
     await page.waitForSelector('.ver-panel:not([hidden]), .desk-panel:not([hidden])', { timeout: 10000 });
     await page.keyboard.press('Escape');
   });
