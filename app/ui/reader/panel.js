@@ -18,7 +18,15 @@ export function makePanel(o) {
   const el = calm(h('aside', { class: 'page-panel even', 'aria-label': 'Contents', hidden: true }, h('div', { class: 'pp-top' }, field, count, closeBtn), tabs, list, ...(foot ? [foot] : [])), { from: 'left' }); o.host.append(el);
   const NAMES = { contents: 'Contents', marks: 'Marks', notes: 'Notes', bookmarks: 'Bookmarks' };
 
-  const row = (place, cls, ...kids) => { const r = h('div', { class: 'pp-row ' + cls, role: 'option', id: 'pp-' + rows.length, 'aria-selected': 'false' }, ...kids); r._place = place; r.addEventListener('click', () => choose(rows.indexOf(r)).then(arrived)); rows.push(r); return r; };
+  // The page stands apart in print. Give it the same separation in the name
+  // of the option, including when the count settles with Contents open.
+  function namePage(r) {
+    const page = r.querySelector('.pp-p');
+    if (!page) return r.removeAttribute('aria-label');
+    const words = [...r.querySelectorAll('.pp-n, .pp-t, .pp-line, .pp-note, .pp-q')].map(el => el.textContent.trim()).filter(Boolean);
+    r.setAttribute('aria-label', words.join(' ') + ', page ' + page.textContent);
+  }
+  const row = (place, cls, ...kids) => { const r = h('div', { class: 'pp-row ' + cls, role: 'option', id: 'pp-' + rows.length, 'aria-selected': 'false' }, ...kids); namePage(r); r._place = place; r.addEventListener('click', () => choose(rows.indexOf(r)).then(arrived)); rows.push(r); return r; };
   const pageBadge = (label) => (label ? h('span', { class: 'pp-p' }, label) : null);
   const chapterRow = c => {
     const part = c.partHeading || /^part\s/i.test(c.label || '') || /^part\s+(?:\d+|[ivxlcdm]+)\b/i.test(c.title || '');
@@ -40,7 +48,7 @@ export function makePanel(o) {
           h('span', { class: 'pp-t' + (capitals(c.title || c.label || '') ? ' capitals' : ''), ...runs(c.title), style: c.depth ? `padding-left:${c.depth}em` : null }, printed(c.title || c.label || '', o.book.lang)),
           p);
         r._place = { textId: c.id };
-        r._badge = p;
+        r._badge = p; namePage(r);
         r.addEventListener('click', () => choose(rows.indexOf(r)).then(arrived));
         return r;
       });
@@ -48,10 +56,10 @@ export function makePanel(o) {
       for (let i = 0; i < chs.length; i++) {
         const r = cachedChapters[i], label = o.chapterPage?.(chs[i].id) || '';
         r.classList.remove('here'); r.removeAttribute('aria-current'); r.setAttribute('aria-selected', 'false');
-        if (label) {
-          if (!r._badge) { r._badge = h('span', { class: 'pp-p' }, label); r.append(r._badge); }
-          else if (r._badge.textContent !== label) r._badge.textContent = label;
-        } else if (r._badge) { r._badge.remove(); r._badge = null; }
+        if ((r._badge?.textContent || '') === label) continue;
+        r._badge?.remove(); r._badge = pageBadge(label);
+        if (r._badge) r.append(r._badge);
+        namePage(r);
       }
     }
     rows = cachedChapters.slice();
