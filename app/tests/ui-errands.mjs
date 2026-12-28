@@ -437,6 +437,7 @@ try {
     equal(await text('.eo-nothing'), 'These books do not answer this.', 'With nothing found');
     equal(await page.locator('.eo-book .pick a').evaluateAll(all => all.map(x => [x.textContent, x.getAttribute('href')])), [['The Harbour', '#reader/w-harbour'], ['The Island', '#reader/w-island']], 'What it read');
     await open('#errands');
+    await page.locator('.ea-row').nth(1).waitFor();
     equal((await page.locator('.ea-row').evaluateAll(all => all.map(x => x.innerText))).slice(0, 2).map(x => /Not answered/.test(x)), [true, true], 'In the list');
     for (const x of ids) await fetch(srv.baseUrl + '/api/errands/' + x, { method: 'DELETE', headers: { 'X-Alexandria-Token': raw.token } });
     await open(before);

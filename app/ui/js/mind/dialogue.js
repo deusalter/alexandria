@@ -5,6 +5,7 @@ import { AGENTS, agentName } from '../archive.js';
 import { commandOf, heldKey, keyName, keyed } from '../commands.js';
 import { h, md } from '../dom.js';
 import { hand } from '../hand.js';
+import { drawWho } from '../who.js';
 import { announce, whyNow } from '../pieces.js';
 
 const plain = by => agentName(by).replace(/ Code$/, '');
@@ -23,7 +24,7 @@ export const paragraphs = text =>
     .filter(Boolean)
     .map(p => h('p', { html: md(p).replace(/\n/g, '<br>') }));
 
-/* act: { two (whether a first question can go to several at once), errand() (may be missing: a first question can be sent off to be read for), send(words, agent), stop(), again(turn), too(agent), lay(turn), recall(turn) and unkeep(turn, id) (one Step back for what it forgot, one for each sentence it kept), out(), close(), chosen() (another agent is to answer) }. What it shows is given to draw():
+/* act: { two (whether a first question can go to several at once), through() and errand() (offer a wider reading after an answer), send(words, agent), stop(), again(turn), too(agent), lay(turn), recall(turn) and unkeep(turn, id) (one Step back for what it forgot, one for each sentence it kept), out(), close(), chosen() (another agent is to answer) }. What it shows is given to draw():
    { turns, crux, agents, agent, title, notice, shut, out, opens }. shut: { shut }, what is private and kept a question to several from going; opens: whether there is something to open it out beside; agents: the ones on this computer, or null while that is being found out. */
 export function dialogue(act) {
   const unfolded = new Set(),
@@ -39,7 +40,6 @@ export function dialogue(act) {
     way = h('div', { hidden: true }),
     get = h('p', { class: 'dl-get', hidden: true });
   /** Several of them together: their names are pressed, and what it costs stands beside them. Each can be let go of; the last one is asked alone. */
-  const pressed = id => (now.two ? now.two.includes(id) : id === now.agent);
   const pick = id => {
     if (!now.two) return { agent: id };
     const its = AGENTS.filter(x => now.two.includes(x) !== (x === id));
@@ -186,47 +186,21 @@ export function dialogue(act) {
     const talking = [...new Set(now.turns.map(t => t.by).filter(by => by !== 'you'))];
     // Who answers: any of them for the first question, those already talking after that.
     const choice = now.turns.length && !now.slip ? have.filter(id => talking.includes(id)) : AGENTS.filter(id => have.includes(id));
-    who.replaceChildren(
-      ...choice.map(id =>
-        h(
-          'button',
-          {
-            type: 'button',
-            class: 'mk-name',
-            'data-agent': id,
-            'aria-pressed': String(pressed(id)),
-            onmousedown: e => e.preventDefault(), // the question keeps the focus
-            onclick: () => {
-              draw(pick(id));
-              act.chosen?.();
-              if (now.slip) now.slip.look();
-              line.focus();
-            },
-          },
-          agentName(id),
-        ),
-      ),
-      ...(act.two && !now.turns.length && choice.length > 1
-        ? [
-            h(
-              'button',
-              {
-                type: 'button',
-                class: 'dl-two',
-                'aria-pressed': String(!!now.two),
-                onmousedown: e => e.preventDefault(),
-                onclick: () => {
-                  if (now.slip) act.errand(false); // an errand goes with one
-                  draw({ two: now.two ? null : choice });
-                  line.focus();
-                },
-              },
-              choice.length === 2 ? 'Both' : 'All',
-            ),
-            now.two ? h('span', { class: 'du-calls', role: 'status' }, `${2 * now.two.length} calls`) : null,
-          ].filter(Boolean)
-        : []),
-    );
+    const several = act.two && !now.turns.length && choice.length > 1;
+    drawWho(who, {
+      agents: choice, agent: now.agent, team: now.two, name: agentName,
+      pick(id) {
+        draw(pick(id));
+        act.chosen?.();
+        now.slip?.look();
+        line.focus();
+      },
+      together: several && (() => {
+        draw({ two: now.two ? null : choice });
+        line.focus();
+      }),
+      calls: several && now.two && `${2 * now.two.length} calls`,
+    });
     const none = !!now.agents && !have.length; // nobody to ask: where to get one stands in place of an empty line
     form.hidden = busy || (none && !line.value.trim());
     get.hidden = !none;
