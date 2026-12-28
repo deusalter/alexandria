@@ -1,0 +1,166 @@
+// Infers the part of speech a word carries in its sentence from the words right before and after it.
+// Returns { pos: 'noun' | 'verb' | 'adjective' | 'adverb' | null, sure: boolean }.
+
+const DET = new Set(`the a an this that these those my your his her its our their thy thine whose every each some any no another such neither either`.split(' '));
+const MODALS = new Set(`will would shall should can could may might must do does did don't doesn't didn't won't wouldn't can't couldn't shan't shouldn't mustn't durst shalt wilt dost doth didst canst couldst wouldst shouldst mayst mightst`.split(' '));
+const HAVE = new Set(`have has had having hast hath hadst`.split(' '));
+const LINK = new Set(`am is are was were be been being seem seems seemed look looks looked feel feels felt grow grows grew become becomes became remain remains remained appear appears appeared`.split(' '));
+const SUBJ_STRICT = new Set(`i he she they thou`.split(' '));
+const SUBJ_PLURAL = new Set(`we you ye`.split(' '));
+const DEGREE = new Set(`very quite rather too exceedingly utterly wholly somewhat extremely remarkably unusually strangely terribly wonderfully dreadfully`.split(' '));
+const PREPS = new Set(`of in on at by for with without from into upon under beneath beside between among amidst athwart through across against toward towards near behind beyond about after before during since until till`.split(' '));
+const CONJ = new Set(`and or but nor yet so that which who whom whose while whereas although though because if unless than as`.split(' '));
+const PRON = new Set(`i me my mine you your yours he him his she her hers it its we us our ours they them their theirs thou thee thy thine ye myself yourself himself herself itself ourselves themselves oneself`.split(' '));
+const MID_ADV = new Set(`not never always often seldom rarely sometimes still also just only soon almost scarcely hardly even well already so very quite rather too wholly utterly somewhat`.split(' '));
+const TO_VERB = new Set(`want wants wanted wish wishes wished need needs needed ought used have has had going about fain wont able unable ready eager willing forced bound meant tried try tries begin begins began seem seems seemed appear appears appeared happen happens happened dare dares dared durst choose chooses chose refuse refuses refused promise promises promised fail fails failed seek seeks sought strive strives strove learn learns learned cease ceases ceased continue continues continued start starts started tend tends tended`.split(' '));
+const TO_PREP_BEFORE = new Set(`went go goes gone came come comes walk walked walking run ran running return returned back down up over out off near close next from head headed get got brought bring took take sent send driven drove drive led lead carried carry moved move turned turn pointed point looked look listened listen spoke speak talked talk`.split(' '));
+const TO_DET_OBJ = new Set(`the a an my your his her its our their thy this that these those it him them us me you thee oneself himself herself themselves myself yourself`.split(' '));
+const TO_OBJ = new Set([...TO_DET_OBJ, ...`in out on off up down through with from by for away back forth together apart`.split(' ')]);
+const BE_AUX = new Set(`am is are was were be been being`.split(' '));
+const PASSIVE_AFTER = new Set(`by with for in from to at on of into upon out up off away`.split(' '));
+const CONTRACTIONS_S = new Set(`let's it's he's she's that's there's what's who's where's here's now's how's more's 'tis`.split(' '));
+const ARCHAIC_VERBS = new Set(`spake durst quoth wist hath doth dost hast wast wert shalt wilt canst couldst wouldst shouldst mayst mightst`.split(' '));
+
+const CLOSED = new Set([...DET, ...MODALS, ...HAVE, ...LINK, ...PREPS, ...CONJ, ...PRON, 'to', 'not', 'there', 'here', 'then', 'now']);
+
+function clean(s) {
+  return String(s || '').replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D"()[\]]/g, ' ');
+}
+
+function beforeTokens(before) {
+  const s = clean(before);
+  // Stop at sentence/clause boundaries.
+  const clause = s.split(/[.!?;:\u2014\u2013\n]/).pop() || '';
+  const hasComma = /,\s*$/.test(clause);
+  const tokens = (clause.toLowerCase().match(/[a-z]+(?:'[a-z]+)*/g) || []);
+  return { tokens, hasComma };
+}
+
+function afterInfo(after) {
+  const s = clean(after).trimStart();
+  if (!s) return { next: '', nextPunct: true };
+  if (/^[,.;:!?\u2014\u2013\n]/.test(s)) return { next: '', nextPunct: true };
+  const m = /^([a-z]+(?:'[a-z]+)*)/i.exec(s);
+  return { next: m ? m[1].toLowerCase() : '', nextPunct: !m };
+}
+
+function hasDeterminerInPhrase(tokens, hasPos) {
+  // Walk back over up to 3 adjectives / degree adverbs / commas to see if a determiner opened this noun phrase.
+  for (let i = tokens.length - 1, steps = 0; i >= 0 && steps < 4; i--, steps++) {
+    const t = tokens[i];
+    if (DET.has(t)) return true;
+    if (DEGREE.has(t) || t === 'and' || t === 'or' || hasPos(t, 'a')) continue;
+    break;
+  }
+  return false;
+}
+
+/**
+ * Infers the likely part of speech of `word` given surrounding `before` and `after` text.
+ * `hasPos(w, kind)` checks whether word `w` can take kind `'n' | 'v' | 'a' | 'r'`.
+ * `can` is a Set of the target word's own available kinds (`'noun' | 'verb' | 'adjective' | 'adverb'`).
+ */
+export function inferPos(word, before, after, can, hasPos) {
+  const w = clean(word).trim().toLowerCase();
+  if (!w || can.size <= 1) return { pos: null, sure: false };
+
+  const { tokens, hasComma } = beforeTokens(before);
+  const { next, nextPunct } = afterInfo(after);
+  const prev = tokens.at(-1) || '';
+  const prev2 = tokens.at(-2) || '';
+
+  // 1. Morphological signals on the word itself.
+  if (w === "let's" && can.has('verb')) return { pos: 'verb', sure: true };
+  if (CONTRACTIONS_S.has(w)) return { pos: null, sure: false };
+  if ((w.endsWith("'s") || w.endsWith("s'")) && prev !== 'to' && can.has('noun')) {
+    return { pos: 'noun', sure: true };
+  }
+  if ((/(?:eth|'st|'dst|edst)$/.test(w) || ARCHAIC_VERBS.has(w)) && can.has('verb')) {
+    return { pos: 'verb', sure: true };
+  }
+  const prevBase = (!hasComma && MID_ADV.has(prev)) ? prev2 : prev;
+  const nextClosesNp = nextPunct || PREPS.has(next) || CONJ.has(next) || MODALS.has(next) || HAVE.has(next) || LINK.has(next) || PRON.has(next) || next === 'to';
+  const nextIsNoun = Boolean(next) && !CLOSED.has(next) && hasPos(next, 'n') && !(next.endsWith('ly') && hasPos(next, 'r'));
+
+  // 2. Modals and auxiliaries ("I will ply", "they durst not consort").
+  if (!hasComma && MODALS.has(prevBase) && can.has('verb')) {
+    return { pos: 'verb', sure: true };
+  }
+
+  // 3. Perfect auxiliary ("had victualled", "has cleaved").
+  if (!hasComma && HAVE.has(prevBase) && (/(?:ed|en|'d)$/.test(w) || hasPos(w, 'v')) && can.has('verb')) {
+    // Exclude "have a/the ..." (handled by det) and "have courage" (noun object when not past participle).
+    if (/(?:ed|en|'d)$/.test(w)) return { pos: 'verb', sure: true };
+  }
+
+  // 4. Infinitive "to" + verb ("to victual the ship", "fain to button"), while keeping prepositional phrases
+  // ("went to bed.", "went to school.") as nouns rather than verbs.
+  if (!hasComma && prev === 'to') {
+    if (TO_PREP_BEFORE.has(prev2) && (nextPunct || !TO_DET_OBJ.has(next))) {
+      if (can.has('noun')) return { pos: 'noun', sure: false };
+    } else if (can.has('verb')) {
+      if (TO_VERB.has(prev2) || TO_DET_OBJ.has(next)) return { pos: 'verb', sure: true };
+      if (!can.has('noun')) return { pos: 'verb', sure: true };
+      return { pos: 'verb', sure: false };
+    }
+  }
+
+  // 5. Subject pronoun directly before verb ("I ply my own shuttle", "they scud").
+  if (!hasComma && SUBJ_STRICT.has(prevBase) && can.has('verb')) {
+    return { pos: 'verb', sure: true };
+  }
+  if (!hasComma && SUBJ_PLURAL.has(prevBase) && can.has('verb') && (TO_OBJ.has(next) || nextPunct)) {
+    return { pos: 'verb', sure: true };
+  }
+
+  // 6. Degree adverbs ("very sallow", "too prodigal", "exceedingly insular").
+  if (!hasComma && DEGREE.has(prev)) {
+    if (can.has('adjective') && (nextIsNoun || nextClosesNp)) return { pos: 'adjective', sure: true };
+    if (can.has('adverb') && !nextIsNoun) return { pos: 'adverb', sure: true };
+  }
+
+  // 7. Linking / progressive verbs ("The ship was victualled for...", "He was running.", "We were fain to", "he was sallow").
+  if (!hasComma && LINK.has(prevBase)) {
+    if (/(?:ing|in')$/.test(w) && BE_AUX.has(prevBase)) {
+      if (can.has('verb')) return { pos: 'verb', sure: false };
+      return { pos: null, sure: false };
+    }
+    if (/(?:ed|'d)$/.test(w) && can.has('verb') && (PASSIVE_AFTER.has(next) || nextPunct)) {
+      return { pos: 'verb', sure: true };
+    }
+    if (can.has('adjective') && (nextClosesNp || next === 'to')) {
+      return { pos: 'adjective', sure: true };
+    }
+  }
+
+  // 8. Inside a determiner phrase ("the victual in...", "that hopeless, sallow tribe", "your insular city").
+  const isParticiple = /(?:ed|'d|ing)$/.test(w);
+  if (DET.has(prev) || hasDeterminerInPhrase(tokens, hasPos)) {
+    if (nextClosesNp && can.has('noun') && !isParticiple) return { pos: 'noun', sure: true };
+    if (nextIsNoun && can.has('adjective') && !isParticiple) return { pos: 'adjective', sure: true };
+    if (can.has('noun') && !isParticiple) return { pos: 'noun', sure: false };
+  }
+
+  // 9. After a preposition ("of spleen", "in sallow light", "with countenance").
+  if (!hasComma && PREPS.has(prev)) {
+    if (nextClosesNp && can.has('noun')) return { pos: 'noun', sure: true };
+    if (nextIsNoun && can.has('adjective')) return { pos: 'adjective', sure: true };
+  }
+
+  // 10. Coordinated or comma-separated adjective right before a noun ("hopeless, sallow tribe").
+  if (nextIsNoun && can.has('adjective') && ((hasComma && hasPos(prev, 'a')) || ((prev === 'and' || prev === 'or') && hasPos(prev2, 'a')))) {
+    return { pos: 'adjective', sure: true };
+  }
+
+  return { pos: null, sure: false };
+}
+
+/** True when `before` ends with a progressive be-auxiliary ("He was |running|.", "She is not |talking|."). */
+export function isProgressiveBe(before) {
+  const { tokens, hasComma } = beforeTokens(before);
+  if (hasComma || !tokens.length) return false;
+  const prev = tokens.at(-1) || '';
+  const prev2 = tokens.at(-2) || '';
+  const base = MID_ADV.has(prev) ? prev2 : prev;
+  return BE_AUX.has(base);
+}

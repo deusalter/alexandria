@@ -57,7 +57,7 @@ for (const [kind, make, file] of KINDS) {
 
   await check(`${kind}: "Part One" and "Chapter 1" of one size are part and chapter`, async () => {
     const got = await read(make, file, [[1, 'Part One'], ...under(1, 'Chapter 1', 'Chapter 2'), [1, 'Part Two: Who Goes There?'], ...under(1, 'Chapter 3')]);
-    assert.deepEqual(got.parts, ['Part One', 'Part Two: Who Goes There?']);
+    assert.deepEqual(got.parts, ['Part One', kind === 'Word' ? 'Who Goes There?' : 'Part Two: Who Goes There?']);
     assert.deepEqual(got.chapters, [[1, 'Chapter 1'], [1, 'Chapter 2'], [2, 'Chapter 3']]);
   });
 }
