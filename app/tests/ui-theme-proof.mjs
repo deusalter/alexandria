@@ -48,7 +48,8 @@ try {
   });
   await runner.check('the opening initial stands flush left and clear below, and short-title plates keep clear of the label above', async () => {
     const longPara = 'At North Breakwater, Aldous Fen paused beside the granite wall and examined the salt-warped ledger while the tide receded across the shingle. Nothing in the harbor moved except the pale lanterns reflected in the black water, and Bramwell waited by the slipway with a folded chart tucked beneath one arm. For three winters they had recorded every sounding along the eastern reach, trusting only the marks cut directly into stone where no storm could shift a fathom.';
-    const longBook = await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'The Winter Meridian', author: 'Harriet Oakhurst', chapters: [{ title: 'Chapter 1. First Watch', body: [longPara, longPara, longPara, longPara] }, { title: 'Chapter 2. The letter', body: [longPara, longPara, longPara, longPara] }] }), 'meridian.epub');
+    const shyPara = 'When the extraordinary circumstances surrounding the disappearance became clear he paused beside the granite wall and examined the salt-warped ledger while the tide receded across the shingle. Nothing in the harbor moved except the pale lanterns reflected in the black water, and Bramwell waited by the slipway with a folded chart tucked beneath one arm.';
+    const longBook = await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'The Winter Meridian', author: 'Harriet Oakhurst', chapters: [{ title: 'Chapter 1. First Watch', body: [longPara, longPara, longPara, longPara] }, { title: 'Chapter 2. The letter', body: [longPara, longPara, longPara, longPara] }, { title: 'Chapter 3. The letter', body: [shyPara, shyPara, shyPara, shyPara] }] }), 'meridian.epub');
     const msDir = path.join(srv.archiveDir, 'manuscripts', 'ms-letter');
     fs.mkdirSync(msDir, { recursive: true });
     fs.writeFileSync(path.join(msDir, '01-the-letter.md'), 'At dawn the tide fell away from the stone steps.\n', 'utf8');
@@ -103,6 +104,36 @@ try {
     assert.ok(readerCheck.chapNums.includes('lining-nums'), `uppercase chapter label must use lining-nums: ${readerCheck.chapNums}`);
     assert.ok(readerCheck.maxGap <= readerCheck.limit, `first line beside initial has wide gap: ${JSON.stringify(readerCheck)}`);
     assert.equal(readerCheck.exactText, true, 'paragraph text must remain unchanged');
+    // Soft-hyphenated first-line break beside drop cap must also stay tight and preserve text.
+    await p.evaluate((id) => { location.hash = `#reader/${id}`; }, longBook.texts[2]);
+    await p.waitForSelector('.book.turned .blk.first.drop.own-letter');
+    await p.setViewportSize({ width: 1550, height: 800 });
+    await p.waitForTimeout(300);
+    const shyCheck = await p.evaluate(() => {
+      const head = document.querySelector('.text-head'), at = head.getBoundingClientRect();
+      const para = document.querySelector('.book p.first.drop'), walk = document.createTreeWalker(para, NodeFilter.SHOW_TEXT);
+      const lineTops = []; let n;
+      while ((n = walk.nextNode())) if (!n.parentElement.closest('[data-x]')) for (let i = 0; i < n.length; i++) if (/\p{L}/u.test(n.data[i])) {
+        const rg = document.createRange(); rg.setStart(n, i); rg.setEnd(n, i + 1); const r = rg.getBoundingClientRect();
+        if (r.width && (!lineTops.length || Math.abs(lineTops.at(-1).top - r.top) > 10)) lineTops.push({ top: r.top });
+      }
+      const line1Top = lineTops[1]?.top ?? para.getBoundingClientRect().top, words1 = []; let wStart = null;
+      const w2 = document.createTreeWalker(para, NodeFilter.SHOW_TEXT);
+      while ((n = w2.nextNode())) if (!n.parentElement.closest('[data-x]')) for (let i = 0; i < n.length; i++) {
+        if (/\s|\u00ad/.test(n.data[i])) { wStart = null; continue; }
+        const rg = document.createRange(); rg.setStart(n, i); rg.setEnd(n, i + 1); const r = rg.getBoundingClientRect();
+        if (!r.width || Math.abs(r.top - line1Top) > 10 || r.left < at.left + 40) continue;
+        if (wStart == null) words1.push({ l: r.left, r: r.right }); else words1.at(-1).r = Math.max(words1.at(-1).r, r.right);
+        wStart = i;
+      }
+      const maxGap = words1.slice(1).reduce((m, w, i) => Math.max(m, w.l - words1[i].r), 0);
+      const readPx = parseFloat(getComputedStyle(document.querySelector('.book')).getPropertyValue('--read')) || 20;
+      const cleanText = [...para.childNodes].filter((x) => x.nodeType !== 1 || !x.matches('[data-x]')).map((x) => x.textContent).join('').replaceAll('\u00ad', '').replaceAll('\u00a0', ' ');
+      return { maxGap: +maxGap.toFixed(1), limit: +(readPx * .5).toFixed(1), exactText: cleanText.startsWith('When the extraordinary circumstances surrounding the disappearance became clear he paused') };
+    });
+    assert.ok(shyCheck.maxGap <= shyCheck.limit, `hyphenated first line beside initial has wide gap: ${JSON.stringify(shyCheck)}`);
+    assert.equal(shyCheck.exactText, true, 'hyphenated drop-cap paragraph text must remain unchanged');
+    await p.setViewportSize({ width: 1920, height: 1080 });
     await p.evaluate(() => { location.hash = '#studio/ms-letter/01'; });
     await p.waitForSelector('.ed-opens canvas.pf-plates');
     await p.waitForTimeout(200);

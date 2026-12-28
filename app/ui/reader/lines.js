@@ -81,7 +81,7 @@ export function makeLines() {
   /** As the book has it, and as the browser would set it. */
   function free(els) {
     for (const el of els) {
-      if (el._rag) { const [rag, a, b] = el._rag; rag.remove(); if (a?.isConnected && a.nextSibling === b) { a.data += b.data; b.remove(); } el._rag = null; }
+      if (el._rag) { const [rag, a, b, wbr, shy] = el._rag; rag.remove(); wbr?.remove(); if (shy && b?.isConnected) b.insertData(0, SHY); if (a?.isConnected && a.nextSibling === b) { a.data += b.data; b.remove(); } el._rag = null; }
       if (el._held?.every((g) => g.long === g.node.length && el.contains(g.node))) for (const g of el._held) if (g.shy) g.node.insertData(g.at, SHY); else g.node.replaceData(g.at, 1, ' ');
       else if (el._held) again(el); el._held = null;
     }
@@ -133,7 +133,7 @@ export function makeLines() {
         for (const g of el._held) g.long = g.node.length;
         el._lines = ends.length + below(el); el._ends = ends.slice(0, -1).map((j) => { const z = P[j]; return [z.node, z.at - take.filter((p) => p.kind === SHY && p.node === z.node && p.at < z.at).length, z.kind === '-' ? 0 : 1]; });
         const z0 = ends.length > 1 ? P[ends[0]] : null, sp = P.find((p) => p.kind === ' ');
-        job.first = drop && z0 && z0.kind === ' ' ? { room: W - (less[0] || 0), far: z0.x, gaps: z0.spaces, sp: sp ? sp.after - sp.x : em * .25 } : null;
+        job.first = drop && z0 && (z0.kind === ' ' || z0.kind === SHY || z0.kind === '-') ? { kind: z0.kind, room: W - (less[0] || 0), far: z0.x, gaps: z0.spaces, sp: sp ? sp.after - sp.x : em * .25 } : null;
         done.push(job);
       }
       yield;
@@ -142,16 +142,22 @@ export function makeLines() {
       // Beside a large initial, if the first line still stretches its spaces past one and a half normal spaces, leave that line ragged.
       for (const job of done) {
         if (odd.includes(job) || !job.first) continue;
-        const { el, first: { room, far, gaps, sp } } = job, left = room - far;
+        const { el, first: { kind, room, far, gaps, sp } } = job, left = room - far;
         if (gaps > 0 && left > gaps * sp * .5 && el._ends?.[0]) {
           const [n, at] = el._ends[0];
           if (n?.isConnected && at >= 0 && at <= n.length) {
             const was = letter(el, n, at - 1), w = Math.max(0, Math.floor(left - Math.max(2, hair + 1)));
-            const after = n.splitText(at), rag = h('span', { class: 'drop-rag', 'data-x': '', style: `width:${w}px` });
-            n.after(rag);
+            const after = n.splitText(at), shy = kind === SHY && after.data[0] === SHY;
+            if (shy) after.deleteData(0, 1);
+            const rag = h('span', { class: shy ? 'drop-rag shy' : 'drop-rag', 'data-x': '', 'aria-hidden': 'true', style: shy ? `padding-inline-end:${w}px` : `width:${w}px` });
+            const wbr = kind === ' ' ? null : h('wbr', { 'data-x': '' });
+            n.after(...(wbr ? [rag, wbr] : [rag]));
             const now = was ? letter(el, n, at - 1) : null;
-            if (was && now && now.top > was.top + was.height / 2) { rag.remove(); if (n.nextSibling === after) { n.data += after.data; after.remove(); } }
-            else el._rag = [rag, n, after];
+            if (was && now && now.top > was.top + was.height / 2) {
+              rag.remove(); wbr?.remove();
+              if (shy) after.insertData(0, SHY);
+              if (n.nextSibling === after) { n.data += after.data; after.remove(); }
+            } else el._rag = [rag, n, after, wbr, shy];
           }
         }
       }
