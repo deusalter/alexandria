@@ -4,7 +4,7 @@ import { safeResolve } from '../fs-atomic.mjs';
 import { ISO3_TO_ISO1 } from '../import/calibre.mjs';
 import { LANG_MAP } from '../import/common.mjs';
 import { searchArchive } from '../search.mjs';
-import { lookup } from './english.mjs';
+import { isMidSentenceName, lookup } from './english.mjs';
 import { isLatin } from './latin.mjs';
 import { keyOf, lookupYours } from './yours.mjs';
 
@@ -153,13 +153,29 @@ async function placesOf(archiveDir, forms, here, all, outside) {
  */
 const codesFor = ({ code }) => (code === 'el' ? ['el', 'grc'] : code ? [code] : []);
 
+/** Reads the book's publication year from meta.json when present (e.g. 1851 for Moby-Dick). */
+async function bookYear(archiveDir, workId) {
+  if (!workId || !ID.test(workId)) return null;
+  const meta = await readJson(safeResolve(archiveDir, 'books', workId, 'meta.json'));
+  const y = meta?.year;
+  return y != null && y !== '' && Number.isFinite(Number(y)) ? Number(y) : null;
+}
+
 export async function lookUp(archiveDir, asked) {
   let language = await passageLanguage(archiveDir, asked);
+  const year = asked.year != null && asked.year !== '' && Number.isFinite(Number(asked.year))
+    ? Number(asked.year)
+    : await bookYear(archiveDir, asked.workId);
+  const opts = {
+    before: asked.before || '',
+    after: asked.after || '',
+    ...(year != null ? { year } : {}),
+  };
   const [joined, hyphened] = spellings(asked.word);
   let builtIn = language.code === 'en';
   const meanings = async (word) => {
     const yours = await lookupYours(archiveDir, codesFor(language), word, languageOf);
-    return { ...yours, entries: [...(builtIn ? lookup(word) : []), ...yours.entries] };
+    return { ...yours, entries: [...(builtIn ? lookup(word, opts) : []), ...yours.entries] };
   };
   let word = joined;
   let result = await meanings(joined);
@@ -176,6 +192,7 @@ export async function lookUp(archiveDir, asked) {
   }
   const { entries, skipped } = result;
   const answer = { word, language, dictionary: builtIn || result.covered, found: entries.length > 0, entries };
+  if (builtIn && !entries.length && isMidSentenceName(word, asked.before)) answer.properName = true;
   if (skipped.length) answer.skipped = skipped;
   if (asked.places !== false) {
     // The word as you met it, and the words it is a form of: "went" also finds "go".

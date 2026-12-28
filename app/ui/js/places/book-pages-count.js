@@ -70,22 +70,28 @@ export function createBookPageModel(w) {
   const chapters = chaptersOf(w);
   const scanOnly = !!(w.scanned && !w.machineReading);
   const cached = !scanOnly ? readCachedPages(w.id, chapters.length) : null;
+  const rawPages = Number(w.pages);
+  const hasExplicitPages = Number.isFinite(rawPages) && rawPages > 0;
+  const hasChapterChars = chapters.some(c => c.chars > 0);
+  const hasPages = Boolean(cached || hasChapterChars || hasExplicitPages);
 
   let counts;
   let complete = false;
-  if (cached) {
+  if (!hasPages) {
+    counts = [];
+  } else if (cached) {
     counts = cached;
     complete = true;
-  } else if (scanOnly || !chapters.length || chapters.every(c => !c.chars)) {
+  } else if (scanOnly || !chapters.length || !hasChapterChars) {
     // Picture-only scan or metadata-only work: respect the work's own page count.
-    const totalFallback = Math.max(1, Math.round(Number(w.pages) || 1));
+    const totalFallback = Math.max(1, Math.round(rawPages || 1));
     if (!chapters.length) {
       counts = [];
     } else {
       const per = totalFallback / chapters.length;
       counts = chapters.map((_, i) => Math.max(1, Math.round((i + 1) * per) - Math.round(i * per)));
     }
-    complete = scanOnly && Number.isFinite(w.pages) && w.pages > 0;
+    complete = scanOnly && hasExplicitPages;
   } else {
     // Exact same length+heading fallback as reader/book-pages.js
     counts = chapters.map((c, i) => Math.max(1, Math.ceil((c.chars + (i === 0 ? 0.55 : 0.35) * DEFAULT_CPP) / DEFAULT_CPP)));
@@ -97,14 +103,14 @@ export function createBookPageModel(w) {
     starts.push(acc + 1);
     acc += counts[i];
   }
-  const total = Math.max(1, acc || Math.round(Number(w.pages) || 1));
+  const total = hasPages ? Math.max(1, acc || Math.round(rawPages || 1)) : 0;
 
   const byId = new Map();
   const entries = chapters.map((c, i) => {
     const pages = counts[i] || 1;
     const startPage = starts[i] || 1;
-    const f0 = (startPage - 1) / total;
-    const f1 = (startPage - 1 + pages) / total;
+    const f0 = total ? (startPage - 1) / total : 0;
+    const f1 = total ? (startPage - 1 + pages) / total : 0;
     const item = { ...c, index: i, pages, startPage, f0, f1 };
     byId.set(c.id, item);
     return item;
@@ -123,6 +129,7 @@ export function createBookPageModel(w) {
   }
 
   function pageForFraction(frac) {
+    if (!hasPages) return 0;
     const f = clamp01(frac);
     return Math.max(1, Math.min(total, Math.floor(f * (total - 0.0001)) + 1));
   }
@@ -171,6 +178,7 @@ export function createBookPageModel(w) {
   return {
     chapters: entries,
     total,
+    hasPages,
     complete,
     scanOnly,
     byId,

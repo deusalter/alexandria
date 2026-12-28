@@ -5,11 +5,25 @@ import { askOpen, backOutOfAsk } from './ask.js';
 import { commandFor, commandOf, heldKey, isMac, keyName } from './commands.js';
 import { searchFor, searching } from './search.js';
 import { hand } from './hand.js';
+import { closeMenu, menuOpen } from './menu.js';
+import { closeTopOverlay } from './overlay.js';
 import { closeGraphSelection, graphHost } from './places/graph.js';
-import { back } from './router.js';
+import { back, behind, go, trail } from './router.js';
 import { state } from './state.js';
+import { escapeTarget } from './where.js';
 
 const typing = e => { const t = e.target; return t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)); };
+const hasWritten = t => {
+  if (!t) return false;
+  if (t.isContentEditable) return (t.textContent || '').trim().length > 0;
+  if (t.tagName === 'TEXTAREA') return (t.value || '').trim().length > 0;
+  if (t.tagName === 'INPUT') {
+    const type = (t.type || 'text').toLowerCase();
+    if (/^(checkbox|radio|button|submit|reset|range|color|file)$/.test(type)) return false;
+    return (t.value || '').trim().length > 0;
+  }
+  return false;
+};
 
 let placeKeys = []; // what the open place added: { keys, fn }
 /** A key for the open place, until another place is drawn. */
@@ -33,18 +47,31 @@ const later = fn => { clearTimeout(pending); pending = setTimeout(() => { pendin
 // goes on from there as it would from anywhere, and is not written down.
 let since = 0; // how many keys ago that was. The app itself may open at such a place
 addEventListener('keydown', () => { since++; }, true);
-addEventListener('pointerdown', () => { since = 9; }, true);
+// A pointer press separates typing from the next shortcut, even after a fast search.
+addEventListener('pointerdown', () => { since = 9; lastPrintable = -1000; }, true);
+
+/** Leaves a non-main page according to the route table (where.js). */
+function leavePage() {
+  const dest = escapeTarget(state.route, { trail, behind });
+  if (!dest) return false;
+  if (dest === 'back') back();
+  else go(dest);
+  return true;
+}
 
 /** Esc closes the last thing that opened, whatever it is, and says whether there was one. */
 function closeOne() {
   const changes = document.getElementById('hand');
-  if (searching()) searchFor(false);
+  if (closeTopOverlay('menu')) return true;
+  if (menuOpen()) closeMenu();
+  else if (searching()) searchFor(false);
   else if (changes.contains(document.activeElement)) hand.toggle(false); // opened from a question, it lies over that
   else if (askOpen()) backOutOfAsk();
   else if (closeGraphSelection()) return true;
   else if (!changes.hidden) hand.toggle(false);
+  else if (closeTopOverlay()) return true;
   else if (state.place?.closeOne?.()) return true; // what is open in the place itself
-  else if (state.route.surface === 'settings') back();
+  else if (leavePage()) return true; // leave any page that is not one of the main places
   else return false;
   return true;
 }
@@ -59,7 +86,15 @@ document.addEventListener('keydown', e => {
   if (state.place?.key && !searching() && state.place.key(e)) { e.preventDefault(); return; }
   const name = keyName(e), held = typing(e) ? heldKey(e) : /^(Ctrl|Alt) /.test(name); // a Mac's Option in a field is writing
   const number = /^[0-5]$/.test(name), onward = number && since === 1 && typing(e);
-  if (typing(e) && !held && !onward) { if (name === 'Esc') { if (arrangeOpen()) closeArrange(); else e.target.blur(); } return; } // the card stands beside what you write, and your caret stays there
+  if (typing(e) && !held && !onward) {
+    if (name === 'Esc') {
+      if (arrangeOpen()) { closeArrange(); e.preventDefault(); }
+      else if (hasWritten(e.target)) { e.target.blur(); }
+      else if (closeOne()) { e.preventDefault(); }
+      else e.target.blur();
+    }
+    return;
+  } // a field with words keeps you on the page; an empty field lets Escape leave on the first press
   const burst = !held && !onward && name !== '/' && typingBurst(e); // Search takes what is typed after its key
   if (name === 'U') { if (!e.repeat) hand.untouched(true); e.preventDefault(); return; } // it does something only while you hold it, so it needs no guard against typing
   if (burst) return;

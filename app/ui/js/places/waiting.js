@@ -122,6 +122,5 @@ export function mountWaiting(page, app) {
   app.onKey(['PageDown', ' '], () => list.scrollBy({ top: list.clientHeight * .9 }));
   app.onKey(['PageUp'], () => list.scrollBy({ top: -list.clientHeight * .9 }));
   app.onKey(['Enter'], () => { if (ctx) ctx.open(ctx.selected); });
-  app.onKey(['Escape'], close);
   return { destroy: () => { gone = true; unhear(); line.leave(); }, focus: () => head.querySelector('.primary') };
 }

@@ -13,6 +13,7 @@ import { discoverUnlistedChapters, findChapterFileOnDisk, numberInName } from '.
 import { closedBy, onDisk, wholeRef } from '../notes/same-name.mjs';
 import { originalNameOf } from '../sync/names.mjs';
 import { besideWhichKept, copyOfChapter, isKeptFromObsidian, originalsOfNote } from '../sync/pages.mjs';
+import { bookWords } from '../passage-blocks.mjs';
 import { pointedAtNow, saidByPage } from '../memory/as-given.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import {
@@ -36,6 +37,7 @@ import {
   exclusionsForAgents,
   loadArchiveExclusionMap,
   matchExclusion,
+  passageRule,
   isMemoryEntryExcluded,
   matchKept,
   noteIdsBefore,
@@ -100,13 +102,7 @@ export function normalizeSurface(place) {
 
 function extractBlockText(block) {
   if (!block || typeof block !== 'object') return '';
-  let text = '';
-  if (typeof block.text === 'string') text = block.text;
-  else if (Array.isArray(block.lines)) {
-    text = block.lines
-      .map((l) => (typeof l === 'string' ? l : (l && typeof l.text === 'string' ? l.text : '')))
-      .join('\n');
-  }
+  let text = bookWords(block);
   if (block.speaker) text = `${block.speaker}: ${text}`;
   return text.trim();
 }
@@ -122,6 +118,7 @@ export function normalizeAnchorInput(rawAnchor) {
     ref: ref || null,
     quote: typeof rawAnchor.quote === 'string' ? rawAnchor.quote : '',
   };
+  if (rawAnchor.blockRefs !== undefined) out.blockRefs = Array.isArray(rawAnchor.blockRefs) ? rawAnchor.blockRefs : [];
   if (rawAnchor.chosen === true && out.quote) out.chosen = true;
   if (Number.isInteger(rawAnchor.start)) out.start = rawAnchor.start;
   if (Number.isInteger(rawAnchor.end)) out.end = rawAnchor.end;
@@ -132,6 +129,16 @@ export function normalizeAnchorInput(rawAnchor) {
   if (typeof rawAnchor.workId === 'string' && rawAnchor.workId.trim()) out.workId = rawAnchor.workId.trim();
   if (!out.ref && !out.quote) return null;
   return out;
+}
+
+// A reopened question may arrive from a window that only knows its first address.
+function threadAnchor(raw, thread) {
+  const kept = thread?.anchor, incoming = normalizeAnchorInput(raw);
+  if (!incoming) return kept || null;
+  if (kept && resolveAnchorRef(kept) === incoming.ref && (!incoming.quote || incoming.quote === kept.quote)) {
+    return { ...kept, ...incoming, quote: kept.quote, ...(kept.blockRefs && { blockRefs: kept.blockRefs }) };
+  }
+  return incoming;
 }
 
 function splitParagraphs(text) {
@@ -401,11 +408,26 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
   if (candidates.length === 0) return;
 
   const remaining = new Set(candidates);
+  const fromBook = (ref, hit, blocks) => {
+    const text = [], figures = [];
+    for (const b of blocks) {
+      const words = extractBlockText(b);
+      if (!words) continue;
+      text.push(words);
+      if (b.kind !== 'image' && b.kind !== 'table') continue;
+      const rows = words.split(/\n+/);
+      for (const [i, row] of rows.entries()) {
+        figures.push(row);
+        if (i && row.length < 12) figures.push(rows[i - 1] + ' ' + row);
+      }
+    }
+    return testRawChunks(ref, hit, text) || testRawChunks(ref, hit, figures, undefined, 12);
+  };
 
   // Words are the same whatever stands around them: a mark that was sent is written down as `Quote: "…"`.
   const bare = (s) => s.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
   // open: gives words that may be sent, normalized; what a turn has in common with them is nothing private.
-  const testRawChunks = (ref, hit, rawChunks, open = () => '') => {
+  const testRawChunks = (ref, hit, rawChunks, open = () => '', minimum = 20) => {
     if (remaining.size === 0 || !rawChunks || rawChunks.length === 0) return remaining.size === 0;
     const chunks = [];
     for (const c of rawChunks) {
@@ -425,7 +447,7 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
       }
       if (!matched) {
         for (const chunk of chunks) {
-          if (chunk.length >= 20 && cand.normTurn.includes(chunk) && !isOpen(chunk)) {
+          if ((chunk.length >= minimum || cand.normTurn === chunk) && cand.normTurn.includes(chunk) && !isOpen(chunk)) {
             matched = true;
             break;
           }
@@ -456,7 +478,7 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
     const inPart = typeof row.target === 'string' && row.target.includes(':');
     // A mark on a whole chapter does not say which paragraph its words are from: none of that book may be closed.
     const inBook = (rule) => { const its = archiveMap?.textToWork?.get(rule.split(':')[0]); return its ? its === workId : /^[tp]-/.test(rule); };
-    const shut = inPart ? matchExclusion(otherRules, row.target, { workId, textId }, archiveMap) : otherRules.items.some((x) => inBook(x.ref));
+    const shut = inPart ? passageRule(row, id => matchExclusion(otherRules, id, { workId, textId }, archiveMap)) : otherRules.items.some((x) => inBook(x.ref));
     return shut ? '' : normalizeMatchText(row.quote);
   };
   const marks = new Map(); // book → what you marked in it, by its id
@@ -556,7 +578,7 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
         if (targetTextId && rowTextId !== targetTextId) continue;
         const workId = row.workId || fallbackWorkId;
         const annRef = row.id || workId;
-        const hit = matchExclusion(exclusions, annRef, { workId, textId: rowTextId, kind: 'note' }, archiveMap);
+        const hit = matchExclusion(exclusions, annRef, { workId, textId: rowTextId, kind: 'note', annotation: row }, archiveMap);
         if (!hit) continue;
         const parts = [row.note, row.quote].filter((s) => typeof s === 'string' && s.trim());
         if (parts.length > 0 && testRawChunks(annRef, hit || ex, parts.flatMap((p) => p.split(/\n+/)), () => openWords(row, annRef, workId, rowTextId))) return true;
@@ -745,8 +767,7 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
             ? matchExclusion(exclusions, doc.id, { workId: ref, textId: doc.id, kind: 'text' }, archiveMap)
             : ex;
           if (!chapterHit) continue;
-          const chunks = doc.blocks.map((b) => extractBlockText(b)).filter(Boolean);
-          if (testRawChunks(doc.id || ref, chapterHit, chunks)) return;
+          if (fromBook(doc.id || ref, chapterHit, doc.blocks)) return;
         }
         // Also scan margin notes attached to this excluded book (stored in notes/<workId>.jsonl).
         if (await scanBookAnnotations(ex, { targetWorkId: ref })) return;
@@ -762,8 +783,7 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
             const blocks = blockPart
               ? doc.blocks.filter((b, i) => b && (b.id === ref || String(b.n) === blockPart || String(i + 1) === blockPart))
               : doc.blocks;
-            const chunks = blocks.map((b) => extractBlockText(b)).filter(Boolean);
-            if (testRawChunks(ref, ex, chunks)) return;
+            if (fromBook(ref, ex, blocks)) return;
             break;
           }
           if (await scanBookAnnotations(ex, { targetWorkId: workId, targetTextId: textId })) return;
@@ -1135,7 +1155,7 @@ export async function previewConversationOutbound(
 ) {
   const canonicalAgent = normalizeAgentId(agent) || 'claude';
   const existing = threadId ? await getConversation(archiveDir, threadId) : null;
-  const resolvedAnchor = normalizeAnchorInput(anchor) || existing?.anchor || null;
+  const resolvedAnchor = threadAnchor(anchor, existing);
   const explainSpec = normalizeExplainInput(explain, existing, prompt);
   const isQuick = (Boolean(quick) || String(rawMode || '').trim().toLowerCase() === 'quick') && !explainSpec;
   const mode = explainSpec ? 'explain' : (isQuick ? 'quick' : (existing ? 'reply' : 'ask'));
@@ -1143,9 +1163,11 @@ export async function previewConversationOutbound(
   let effectivePrompt = typeof prompt === 'string' ? prompt : '';
   if (explainSpec && !effectivePrompt.trim()) effectivePrompt = defaultExplainPrompt(explainSpec);
 
+  const safeAnchor = resolvedAnchor ? await pointedAtNow(archiveDir, resolvedAnchor) : null;
+
   const knowsCtx = await gatherContext(archiveDir, {
     mode,
-    anchor: resolvedAnchor,
+    anchor: safeAnchor,
     prompt: effectivePrompt,
     explain: explainSpec,
     thread: existing,
@@ -1160,15 +1182,17 @@ export async function previewConversationOutbound(
         prompt: knowsCtx.isBook
           ? [effectivePrompt, knowsCtx.searchTerms?.query].filter(Boolean).join(' ')
           : effectivePrompt,
-        anchor: resolvedAnchor,
+        anchor: safeAnchor,
         ctx: { workId: knowsCtx.workId },
         thread: existing,
       });
-  const memoryEntries = knowsCtx.isBook && mode !== 'quick' ? filterMemoryForHorizon(rawMemory, knowsCtx) : rawMemory;
+  const memoryEntries = knowsCtx.isBook && mode !== 'quick'
+    ? filterMemoryForHorizon(rawMemory, { ...knowsCtx, thisBookOnly: Boolean(explainSpec) })
+    : rawMemory;
 
-  const anchorForPreview = resolvedAnchor
+  const anchorForPreview = safeAnchor
     ? {
-        ...await pointedAtNow(archiveDir, resolvedAnchor),
+        ...safeAnchor,
         ref: resolvedAnchor.ref || knowsCtx.anchorRef || undefined,
         workId: knowsCtx.workId || resolvedAnchor.workId || undefined,
         title: knowsCtx.title || resolvedAnchor.ref || undefined,
@@ -1522,7 +1546,7 @@ export async function runConversationTurn(
     throw httpError(400, 'Prompt must be a non-empty string.');
   }
 
-  const resolvedAnchor = normalizeAnchorInput(rawAnchor) || existingThread?.anchor || null;
+  const resolvedAnchor = threadAnchor(rawAnchor, existingThread);
   const resolvedPlace = explainSpec
     ? 'reader'
     : (typeof place === 'string' && place.trim()
@@ -1554,11 +1578,12 @@ export async function runConversationTurn(
   const effectiveEffort = (isQuick || (model === 'auto' && route?.effort === 'low')) ? 'low' : null;
   const effectiveAllowRearrange = (explainSpec || isQuick) ? false : allowRearrange;
   const effectiveUseMcp = (explainSpec || isQuick) ? false : useMcp;
+  const safeAnchor = resolvedAnchor ? await pointedAtNow(resolvedArchiveDir, resolvedAnchor) : null;
 
   // Single unified context gatherer (`knows.mjs`) for Explain, Ask, Reply, and Quick.
   const knowsCtx = await gatherContext(resolvedArchiveDir, {
     mode: knowsMode,
-    anchor: resolvedAnchor,
+    anchor: safeAnchor,
     prompt: effectivePrompt,
     explain: explainSpec,
     thread: existingThread,
@@ -1573,14 +1598,16 @@ export async function runConversationTurn(
         prompt: knowsCtx.isBook
           ? [effectivePrompt, knowsCtx.searchTerms?.query].filter(Boolean).join(' ')
           : effectivePrompt,
-        anchor: resolvedAnchor,
+        anchor: safeAnchor,
         ctx: { workId: knowsCtx.workId },
         thread: existingThread,
       });
-  const relevantMemory = knowsCtx.isBook && !isQuick ? filterMemoryForHorizon(rawMemory, knowsCtx) : rawMemory;
-  const anchorForPreview = resolvedAnchor
+  const relevantMemory = knowsCtx.isBook && !isQuick
+    ? filterMemoryForHorizon(rawMemory, { ...knowsCtx, thisBookOnly: Boolean(explainSpec) })
+    : rawMemory;
+  const anchorForPreview = safeAnchor
     ? {
-        ...await pointedAtNow(resolvedArchiveDir, resolvedAnchor),
+        ...safeAnchor,
         ref: resolvedAnchor.ref || knowsCtx.anchorRef || undefined,
         workId: knowsCtx.workId || resolvedAnchor.workId || undefined,
         title: knowsCtx.title || resolvedAnchor.ref || undefined,
@@ -1616,8 +1643,24 @@ export async function runConversationTurn(
         earlierHits: knowsCtx.earlierHits.filter((h) => allowedRefs.has(h.ref)),
         storySoFar: preview.willSend.some((x) => x.kind === 'story-so-far') ? knowsCtx.storySoFar : '',
       }
-    : null;
-  const safeKnowsReceipt = safeKnowsCtx?.knows
+    : knowsCtx.isManuscript
+      ? {
+          ...knowsCtx,
+          blocks: knowsCtx.blocks.filter((b) => allowedRefs.has(b.ref)),
+          earlierThreads: knowsCtx.earlierThreads.filter((pt) => allowedRefs.has(pt.ref)),
+          otherQuestions: knowsCtx.otherQuestions.filter((q) => allowedRefs.has(q.ref)),
+          chapterPlan: knowsCtx.chapterPlan && allowedRefs.has(knowsCtx.chapterPlan.ref) ? knowsCtx.chapterPlan : null,
+          namedNotes: knowsCtx.namedNotes.filter((n) => allowedRefs.has(n.ref)),
+        }
+      : knowsCtx.isNote
+        ? {
+            ...knowsCtx,
+            blocks: knowsCtx.blocks.filter((b) => allowedRefs.has(b.ref)),
+            earlierThreads: knowsCtx.earlierThreads.filter((pt) => allowedRefs.has(pt.ref)),
+            otherQuestions: knowsCtx.otherQuestions.filter((q) => allowedRefs.has(q.ref)),
+          }
+        : null;
+  const safeKnowsReceipt = safeKnowsCtx?.isBook && safeKnowsCtx.knows
     ? buildKnowsReceipt({
         workId: safeKnowsCtx.workId,
         horizon: safeKnowsCtx.horizon,
@@ -1634,7 +1677,12 @@ export async function runConversationTurn(
         earlierHits: safeKnowsCtx.earlierHits,
         sizes: safeKnowsCtx.sizes,
       })
-    : null;
+    : safeKnowsCtx?.knows
+      ? {
+          ...safeKnowsCtx.knows,
+          items: safeKnowsCtx.knows.items.filter((it) => it.kind === 'chapter' || it.kind === 'note' && it.part === 'a' || allowedRefs.has(it.ref)),
+        }
+      : null;
   const explainCtx = explainSpec ? knowsCtx : null;
   const about = isQuick ? null : await listAboutYou(resolvedArchiveDir); // it is told when this is not the whole list
   const keptBack = isQuick ? 0 : about.stays.length + about.goes.filter((e) => !safeMemory.some((m) => m.id === e.id)).length;
@@ -1679,6 +1727,7 @@ export async function runConversationTurn(
       place: resolvedPlace,
       state: safeState,
       given: archiveLines,
+      knowsCtx: safeKnowsCtx,
     });
     if (clientAdvertisesArchiveVerbs && safeState.supportedVerbs.includes('draft.aim')) archiveContext = `${archiveContext}\nToday is ${dayOf(Date.now())}.`.trim();
   }

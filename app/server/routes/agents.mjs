@@ -286,26 +286,33 @@ export const routes = [
     method: 'GET',
     path: '/api/works/:id/knows',
     async handler(_req, res, { archiveDir, params, sendJson, httpError }) {
-      const work = await getWorkById(archiveDir, params.id);
-      if (!work) throw httpError(404, `Book "${params.id}" not found.`);
+      const id = String(params.id || '').trim();
+      const isMs = id.startsWith('ms-');
+      if (!isMs) {
+        const work = await getWorkById(archiveDir, id);
+        if (!work) throw httpError(404, `Book "${id}" not found.`);
+      }
       const [leftOut, story] = await Promise.all([
-        readBookLeftOut(archiveDir, work.id),
-        readBookStory(archiveDir, work.id),
+        readBookLeftOut(archiveDir, id),
+        isMs ? Promise.resolve(null) : readBookStory(archiveDir, id),
       ]);
-      sendJson(res, 200, { workId: work.id, leftOut: leftOut.leftOut, story });
+      sendJson(res, 200, { workId: id, leftOut: leftOut.leftOut, ...(story ? { story } : {}) });
     },
   },
   {
     method: 'POST',
     path: '/api/works/:id/knows/leave-out',
     async handler(req, res, { archiveDir, params, readJsonBody, sendJson, httpError }) {
-      const work = await getWorkById(archiveDir, params.id);
-      if (!work) throw httpError(404, `Book "${params.id}" not found.`);
+      const id = String(params.id || '').trim();
+      if (!id.startsWith('ms-')) {
+        const work = await getWorkById(archiveDir, id);
+        if (!work) throw httpError(404, `Book "${id}" not found.`);
+      }
       const body = await readJsonBody(req);
       if (!body || typeof body !== 'object' || Array.isArray(body)) {
         throw httpError(400, 'Request body must be a JSON object.');
       }
-      const updated = await setBookLeftOut(archiveDir, work.id, {
+      const updated = await setBookLeftOut(archiveDir, id, {
         ref: body.ref,
         kind: body.kind,
         label: body.label,
