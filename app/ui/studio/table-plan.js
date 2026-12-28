@@ -141,7 +141,7 @@ export function buildOrderPayload(parts, chapters) {
   return out;
 }
 
-/** Reconcile a recorded previous order with the live draft so Step back never deletes chapters added later. */
+/** Reconcile a recorded previous order with the live draft so Step back never deletes chapters added later or overwrites newer titles. */
 export function reconcileOrderForUndo(prevOrder, liveParts, liveChapters) {
   const liveByN = new Map((liveChapters || []).map((c) => [Number(c.n), c]));
   const restored = [];
@@ -153,7 +153,7 @@ export function reconcileOrderForUndo(prevOrder, liveParts, liveChapters) {
       const n = Number(item.n), live = liveByN.get(n);
       if (!live || seen.has(n)) continue;
       seen.add(n);
-      restored.push({ ...live, title: item.title !== undefined ? item.title : live.title, part: curPart });
+      restored.push({ ...live, title: live.title, part: curPart });
     }
   }
   for (const live of liveChapters || []) {
@@ -166,18 +166,23 @@ export function reconcileOrderForUndo(prevOrder, liveParts, liveChapters) {
 let pendingTyping = null;
 
 export function queueTableTyping(msId, n, ch) {
-  const now = Date.now();
-  if (pendingTyping && pendingTyping.msId === msId && pendingTyping.n === Number(n) && now - pendingTyping.at < 4000) {
+  if (pendingTyping && pendingTyping.msId === msId && pendingTyping.n === Number(n)) {
     pendingTyping.text += ch;
-    pendingTyping.at = now;
   } else {
-    pendingTyping = { msId, n: Number(n), text: ch, at: now };
+    pendingTyping = { msId, n: Number(n), text: ch };
   }
 }
 
-export function consumeTableTyping(view, msId) {
-  if (!pendingTyping || !view || pendingTyping.msId !== msId) return false;
-  if (Date.now() - pendingTyping.at > 6000) { pendingTyping = null; return false; }
+export function clearTableTyping() {
+  pendingTyping = null;
+}
+
+export function consumeTableTyping(view, msId, currentN) {
+  if (!pendingTyping || !view) return false;
+  if (pendingTyping.msId !== msId || (currentN != null && Number(currentN) !== pendingTyping.n)) {
+    pendingTyping = null;
+    return false;
+  }
   const { text } = pendingTyping;
   pendingTyping = null;
   const pos = view.state.selection.main.head;

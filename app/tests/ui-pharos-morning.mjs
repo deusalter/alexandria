@@ -43,9 +43,9 @@ try {
     await page.waitForSelector('.ph-sunrise .ph-sunrise-canvas');
     await page.locator('.ph-sunrise-next').click();
 
-    // Make it yours: real top bar visible, 6 windows, installed agents unticked, Open your library in view
+    // Make it yours: real top bar visible, 6 windows, found + signed-in agents taken already, uninstalled with Get it, Open your library in view
     await page.waitForSelector('.ph-setup .ph-win-frame');
-    await page.waitForSelector('.ph-setup .ph-agent input');
+    await page.waitForSelector('.ph-setup .ph-ag-toggle');
     const check1280 = await page.evaluate(() => {
       const headEl = document.getElementById('head');
       const head = getComputedStyle(headEl).display;
@@ -55,10 +55,14 @@ try {
       const bareHead = document.documentElement.dataset.lines === 'bare';
       const wins = [...document.querySelectorAll('.ph-win')];
       const frames = [...document.querySelectorAll('.ph-win-frame')].map((f) => f.getAttribute('src') || '');
-      const agents = [...document.querySelectorAll('.ph-agent')].map((el) => ({
-        text: el.textContent.trim(),
-        checked: el.querySelector('input').checked,
-      }));
+      const agents = [...document.querySelectorAll('.ph-agent')].map((el) => {
+        const btn = el.querySelector('.ph-ag-toggle');
+        return {
+          text: el.textContent.trim(),
+          taken: btn ? btn.getAttribute('aria-pressed') === 'true' : null,
+          getIt: !!el.querySelector('a[href^="https:"]'),
+        };
+      });
       const openBtn = document.querySelector('.ph-open-lib');
       const r = openBtn.getBoundingClientRect();
       const winH = document.querySelector('.ph-win-view').getBoundingClientRect().height;
@@ -75,19 +79,25 @@ try {
     if (check1280.winCount !== 6 || !check1280.frames.every((u) => u.includes('preview=1'))) {
       throw new Error('Expected 6 live preview windows: ' + JSON.stringify(check1280));
     }
-    if (check1280.agents.length !== 2 || check1280.agents.some((a) => a.checked || /Antigravity/i.test(a.text))) {
-      throw new Error('Who may help must list only installed agents, unticked: ' + JSON.stringify(check1280.agents));
+    if (
+      check1280.agents.length !== 3 ||
+      check1280.agents[0].taken !== true ||
+      check1280.agents[1].taken !== true ||
+      check1280.agents[2].taken !== null ||
+      !check1280.agents[2].getIt ||
+      !/Not installed/i.test(check1280.agents[2].text)
+    ) {
+      throw new Error('Who may help must take found signed-in agents by default and show Not installed + Get it for missing ones: ' + JSON.stringify(check1280.agents));
     }
     if (!check1280.openInView) throw new Error('Open your library must fit inside 1280x800 without scrolling');
     if (check1280.leaveAll) throw new Error('Leave all as they are must not appear beside Open your library');
     if (!check1280.sourceText.includes('Field Notes Vault')) throw new Error('Found vault missing: ' + check1280.sourceText);
 
-    // Unticking the last agent clears lastAgent.
-    const secondBox = page.locator('.ph-agent input').nth(1);
-    await secondBox.check();
-    await secondBox.uncheck();
+    // Leaving all agents clears lastAgent.
+    await page.locator('.ph-ag-toggle').nth(0).click();
+    await page.locator('.ph-ag-toggle').nth(1).click();
     if (await page.evaluate(() => window.AX?.store?.get('lastAgent', null)) !== null) {
-      throw new Error('Unticking the last agent left lastAgent set');
+      throw new Error('Leaving all agents left lastAgent set');
     }
 
     // At 1920x1080 windows expand to fill the screen while keeping Open your library in view with breathing room below
