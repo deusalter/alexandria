@@ -447,7 +447,7 @@ function normalizeWorkRecord(dirName, meta, totalWorkWords) {
     'cover', 'binding', 'guide', 'collections', 'tags', 'titleEdited', 'shortEdited', 'sourceFormat', 'sourceFilename', 'sourceHash',
     'sourceUrl', 'siteName', 'published', 'fetchedAt', 'addedAt',
     'fingerprint', 'dir', 'toc', 'startTextId', 'pageCount', 'scanned',
-    'hasTextLayer', 'pageSizes', 'machineReading', 'ocr', 'ocrProgress', 'addedLater', 'moved',
+    'hasTextLayer', 'pageSizes', 'machineReading', 'ocr', 'ocrProgress', 'addedLater', 'moved', 'scanMended',
   ]) {
     if (meta[key] !== undefined) extraMeta[key] = meta[key];
   }

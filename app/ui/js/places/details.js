@@ -788,9 +788,42 @@ export function mountDetails(page, app, w) {
         h('button', { type: 'button', class: 'word', onclick: async ({ target }) => { target.disabled = true; if (!await marksGo([w.id], 'back')) { target.disabled = false; target.focus(); } } }, 'Step back')));
   }
 
+  const mendedRow = h('div', { class: 'bs-action-row bs-mended', hidden: true });
+  function sayPageMended() {
+    const m = (A.get(w.id) || w).scanMended;
+    mendedRow.hidden = !(m && m.count > 0);
+    if (!m || !(m.count > 0)) { mendedRow.replaceChildren(); return; }
+    mendedRow.replaceChildren(
+      h('span', { class: 'bs-action-label' }, 'Text'),
+      h('div', { class: 'bs-action-items' },
+        h('span', { class: 'bs-action-val' }, `Alexandria mended ${count(m.count, 'broken word')}`),
+        h('button', {
+          type: 'button',
+          class: 'word',
+          onclick: async ({ target }) => {
+            const hadFocus = mendedRow.contains(document.activeElement);
+            target.disabled = true;
+            try {
+              await api('POST', `/api/works/${encodeURIComponent(w.id)}/mend/back`);
+              chapterCache.clear();
+              await refresh();
+              w = A.get(w.id) || w;
+              toast('Text restored as it was.');
+              rebuildData();
+              renderAll();
+              if (hadFocus && !dead) editBtn.focus({ preventScroll: true });
+            } catch (e) {
+              toast(e.message, 6000);
+              target.disabled = false;
+              target.focus();
+            }
+          },
+        }, 'Step back')));
+  }
+
   const editBtn = h('button', { type: 'button', class: 'word bs-edit-btn', onclick: () => editSheet.open() }, 'Edit details');
   const metaLine = h('div', { class: 'bs-meta-line' });
-  const underEl = h('div', { class: 'bs-under' }, noteWrap, addedRow, movedRow, metaLine);
+  const underEl = h('div', { class: 'bs-under' }, noteWrap, addedRow, movedRow, mendedRow, metaLine);
   const tableEl = h('section', { class: 'bs-table' }, bookHit, underEl);
 
   const tabsEl = h('div', { class: 'bs-tabs', role: 'tablist', 'aria-label': 'In this book' });
@@ -857,6 +890,7 @@ export function mountDetails(page, app, w) {
     followNote();
     sayPageAdded();
     sayPageMoved();
+    sayPageMended();
 
     const totalSec = sessions.reduce((acc, s) => acc + (s.seconds || 0), 0);
     const hrs = Math.floor(totalSec / 3600);
