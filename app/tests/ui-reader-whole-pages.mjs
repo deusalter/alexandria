@@ -145,10 +145,12 @@ await check('80-chapter book: whole-book foot & folios in facing, scrolled, full
     const [cur, tot] = n.textContent.split(' of ').map(Number);
     const fl = Number(document.querySelector('.leaf-folio.left')?.textContent);
     const fr = Number(document.querySelector('.leaf-folio.right')?.textContent);
-    return { cur, tot, fl, fr, op: parseFloat(getComputedStyle(n).opacity), w: r.width, h: r.height };
+    const actsOp = Math.max(...[...document.querySelectorAll('.read-foot > .acts')].map((a) => parseFloat(getComputedStyle(a).opacity)));
+    return { cur, tot, fl, fr, op: parseFloat(getComputedStyle(n).opacity), actsOp, w: r.width, h: r.height };
   });
   equal([awayFoot.cur, awayFoot.fl], [facing.cur + 2, facing.cur + 2], `one facing turn advances by +2 (${JSON.stringify(awayFoot)})`);
   ok(awayFoot.op > 0.5 && awayFoot.w > 20 && awayFoot.h > 8, 'foot whole-book count stays visible when bars hide (full screen / quiet reading)');
+  equal(awayFoot.actsOp, 0, 'foot action buttons truly hide in quiet / full screen mode');
 
   // Turn back to start of chapter 40, then turn back over the chapter border into chapter 39: exact -1, never a jump forward!
   await p.keyboard.press('ArrowLeft');
@@ -253,9 +255,9 @@ await check('Contents, Go to page (G), Search, Bookmarks, Marks, and Key list al
   equal(tocInfo.here, ch10Page, 'Contents page for current chapter matches foot');
 
   // Bookmarks and Marks tabs both show matching page number.
-  await p.getByRole('tab', { name: 'Bookmarks' }).click();
+  await p.getByRole('tab', { name: 'Bookmarks', exact: true }).click();
   equal(await p.locator('.pp-row .pp-p').first().textContent(), ch10Page, 'Bookmark row shows matching whole-book page');
-  await p.getByRole('tab', { name: 'Marks' }).click();
+  await p.getByRole('tab', { name: 'Marks', exact: true }).click();
   equal(await p.locator('.pp-row .pp-p').first().textContent(), ch10Page, 'Mark row shows matching whole-book page');
 
   // Search hit shows page number beside match.

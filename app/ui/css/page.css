@@ -180,7 +180,8 @@ html.book-pages.book-away #head, body.book-away #head { opacity: 0; pointer-even
 .reading-host.turning.full-book > .read-thread { transition: opacity var(--m-2, 240ms) var(--ease), height var(--m-1, 120ms); }
 body.book-away .reading-host.turning.full-book > .read-thread { opacity: 0; pointer-events: none; }
 body.book-away .reading-host.turning.full-book > .read-foot { background: transparent; border-top-color: transparent; backdrop-filter: none; pointer-events: none; }
-body.book-away .reading-host.turning.full-book > .read-foot > :not(.middle) { opacity: 0; pointer-events: none; }
+html body.book-away .reading-host.turning.full-book > .read-foot > .acts,
+html body.book-away .reading-host.turning.full-book > .read-foot > .acts:not(:focus-within) { opacity: 0; pointer-events: none; }
 body.book-away .reading-host.turning.full-book > .read-foot .middle { pointer-events: none; }
 body.book-away .reading-host.turning.full-book > .read-foot :is(.read-left, .read-time, .read-year) { display: none; }
 .reading-host.turning > .page-run { position: relative; }

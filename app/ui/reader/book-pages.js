@@ -50,7 +50,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
   }
 
   function estimate(i, cpp = calibratedCpp()) {
-    const head = (i === 0 ? 0.48 : 0.24) * cpp;
+    const head = (i === 0 ? 0.55 : 0.35) * cpp;
     return Math.max(1, Math.ceil((chars[i] + head) / cpp));
   }
 
@@ -311,7 +311,7 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
     const stepH = t.turned ? g.pageH : Math.max(g.line, g.H - g.line * 3);
     const lines = Math.max(6, Math.floor(stepH / Math.max(1, g.line)));
     const charsPerLine = Number(g.shownChars) || Number(g.chars) || (g.measure / Math.max(1, g.avg || 10)) || 60;
-    const cpl = Math.max(20, charsPerLine * 0.88);
+    const cpl = Math.max(20, charsPerLine * 0.78);
     const cpp = lines * cpl;
     return Number.isFinite(cpp) ? Math.max(200, cpp) : 1800;
   }
