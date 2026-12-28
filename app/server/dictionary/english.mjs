@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import { unpack } from './packed.mjs';
 import { fold } from './fold.mjs';
 import { contraction, guesses } from './endings.mjs';
+import { inferPos } from './context.mjs';
+import { borrowIpa, plainIpa } from './pronounce.mjs';
 
 const FILE = new URL('./english.bin', import.meta.url);
 const IDLE = 10 * 60 * 1000;
@@ -69,6 +71,8 @@ function keysFor(dict, asked, allowCompound = true) {
       else if (!known && base.length > 2) for (const further of formsOf(dict, base)) lemmas.add(further);
     }
   };
+  // Preserve dialect trailing apostrophe for "-in'" ("runnin'", "nothin'") before stripping to bare.
+  if (own === undefined && asked !== bare && asked.endsWith("in'")) tryGuesses(asked, false);
   tryGuesses(word, own !== undefined);
   // Inflected old-hyphenated spellings ("to-morrows" -> "tomorrow", "by-gones" -> "bygone") before splitting into parts.
   if (own === undefined && !lemmas.size && bare.includes('-')) {
@@ -122,33 +126,163 @@ const formOf = (word, form) => { const last = form.split(/[-\s]/).pop(), begins 
 const much = (word, form) => ([kind, { length }]) => (kind === 'n' ? length : kind !== 'v' ? length / 1.5
   : form && formOf(word, form) ? 1e3 : length > 7 ? length / 2.4 : length > 1 && !ADJECTIVES.has(word) ? .8 : 0);
 
+/** Explicit register/datedness markers already present in the dictionary text (never invented). */
+function senseTag(text) {
+  if (!text) return null;
+  if (/\[(?:Obs\.|Archaic)\b|\((?:archaic|obsolete|dated)\)|\b(?:archaic|obsolete)\s+(?:word|term|form|sense|imp\.|p\.|past)\b/i.test(text)) return 'dated';
+  if (/\[R\.\]|\(rare\)/i.test(text)) return 'rare';
+  if (/\[Poetic\]|\(poetic\)/i.test(text)) return 'poetic';
+  if (/\[(?:Dial\.|Prov\.\s*Eng\.|Scot\.|Colloq\.)|\((?:dialect|Scottish|Northern England)\)/i.test(text)) return 'dialect';
+  return null;
+}
+
+const WB_POS_MATCH = {
+  noun: /^n\./i,
+  verb: /^(?:v\.|imp\.|p\.\s*p\.|archaic\s+imp\.)/i,
+  adjective: /^a\./i,
+  adverb: /^adv\./i,
+};
+
+/** Extracts the leading plain definition verbatim from a Webster 1913 text block, skipping POS/Etym headers. */
+function websterBriefFrom(text) {
+  const rawParts = String(text || '').split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
+  if (!rawParts.length) return null;
+  // Detect Webster POS label from the header line.
+  const head = rawParts[0];
+  let pos = null;
+  if (/^n\./i.test(head)) pos = 'noun';
+  else if (/^(?:v\.|imp\.|p\.\s*p\.|archaic\s+imp\.)/i.test(head)) pos = 'verb';
+  else if (/^a\./i.test(head)) pos = 'adjective';
+  else if (/^adv\./i.test(head)) pos = 'adverb';
+  else if (/^prep\./i.test(head)) pos = 'preposition';
+  else if (/^conj\./i.test(head)) pos = 'conjunction';
+  else if (/^pron\./i.test(head)) pos = 'pronoun';
+  else if (/^interj\./i.test(head)) pos = 'interjection';
+
+  // Skip leading POS + Etym paragraph when followed by sense paragraphs.
+  let parts = rawParts;
+  if (parts.length > 1 && (/Etym:|^(?:v|n|a|adv|prep|conj|interj|pron)\.\s*/i.test(parts[0]) || /^imp\.$|^p\.\s*p\.$/i.test(parts[0]))) {
+    parts = parts.slice(1);
+  }
+  // Merge standalone short sense/domain headers like "1. (Anat.)" or "2. (Naut.)" with the next paragraph.
+  let first = parts[0] || '';
+  if (parts.length > 1 && /^(?:\d+\.\s*)?(?:\([^)]{1,28}\)\s*\.?\s*)$/.test(first)) {
+    first = `${first} ${parts[1]}`;
+  }
+  // If no double-newline split the etymology from the definition, strip the leading POS + Etym: [...] header cleanly.
+  if (rawParts.length === 1) {
+    const afterEtym = first.replace(/^(?:[a-z.,&\s]{1,40})?(?:\[[^\]]*\]\s*)?Etym:\s*\[[^\]]*\]\s*/i, '');
+    if (afterEtym && afterEtym !== first) first = afterEtym;
+    else first = first.replace(/^(?:n|v\. t\. & i|v\. t|v\. i|a|adv|prep|conj|pron|interj)(?:\.\s*(?:&\s*(?:adv|conj|prep|n|v|a)\.)?)?\s+/i, '');
+  }
+  // Take only the definition line (before Webster's quotation lines on subsequent \n lines).
+  const defLine = first.split('\n')[0].trim().replace(/^\d+\.\s*/, '');
+  if (!defLine) return null;
+  const tag = senseTag(defLine) || senseTag(text.slice(0, 120));
+  return { definition: defLine, pos, tag };
+}
+
+/** Picks the best Webster 1913 brief for an entry, preferring the requested part of speech when known. */
+function websterBrief(texts, wantPos = null) {
+  if (!texts?.length) return null;
+  const ordered = wantPos && WB_POS_MATCH[wantPos]
+    ? [...texts.filter((t) => WB_POS_MATCH[wantPos].test(t.trim())), ...texts.filter((t) => !WB_POS_MATCH[wantPos].test(t.trim()))]
+    : texts;
+  for (const t of ordered) {
+    const b = websterBriefFrom(t);
+    if (b?.definition) return b;
+  }
+  return null;
+}
+
+const STOP = new Set('a an the of to in on at by for with from as is are was were be been being or and not that which who whose it its this these those one any some such having made used into over under about'.split(' '));
+const contentWords = (s) => new Set(String(s || '').toLowerCase().replace(/[^a-z]+/g, ' ').trim().split(/\s+/).filter((w) => w.length > 2 && !STOP.has(w)));
+
+/** True when Webster's 1913 first sense carries a genuinely distinct meaning from WordNet's first sense. */
+function differsFrom(wbDef, wnDef) {
+  if (!wbDef || !wnDef) return false;
+  // Skip bare cross-references or grammar pointers ("See Dare", "imp. of ...", "A contr. of ...").
+  if (/^(?:see |same as |(?:a\s+)?contr\.?\s+of |(?:archaic\s+)?(?:imp|p\.\s*p|pl|obs\.?\s*form)\.?\s+of )/i.test(wbDef)) return false;
+  const a = contentWords(wbDef), b = contentWords(wnDef);
+  if (a.size < 2 || b.size < 2) return false;
+  let shared = 0;
+  for (const w of a) if (b.has(w)) shared += 1;
+  const overlap = shared / Math.min(a.size, b.size);
+  return overlap < 0.35;
+}
+
+/** Extracts verifiable cross-reference target words from Webster texts ("See An't", "contr. of Over", "Same as ..."). */
+const REF_RE = /\b(?:See|Same as|contr\.\s+of|of)\s+([A-Z][a-z']{1,24})\b/g;
+function refsIn(dict, texts, selfKey) {
+  const out = [];
+  const seen = new Set([selfKey]);
+  for (const text of texts || []) {
+    // Skip etymology brackets so we don't turn "See Come." inside Etym into a sense cross-reference.
+    const body = text.replace(/Etym:\s*\[[^\]]*\]/g, '');
+    for (const m of body.matchAll(REF_RE)) {
+      const target = m[1].replace(/'$/, '');
+      const key = fold(target);
+      if (!key || seen.has(key) || !has(dict, key)) continue;
+      seen.add(key);
+      out.push(target);
+      if (out.length >= 4) return out;
+    }
+  }
+  return out;
+}
+
 /** Everything kept under one key, each entry signed with where it comes from. */
 function entriesAt(dict, key, spelled, form = null) {
   const { wordnet, webster } = dict.meta.sources;
   const nearest = ([a], [b]) => Number(b === spelled) - Number(a === spelled);
   const kept = (dict.find('webster', key) || []).slice().sort((a, b) => rank(key, a) - rank(key, b)), marked = kept.some((e) => e[2].includes('f'));
-  const first = (dict.find('words', key) || []).slice().sort(nearest).map(([word, groups]) => ({
-    word,
-    source: wordnet.name,
-    groups: groups.slice().sort((a, b) => (marked || SMALL.has(key) ? Number(b[0] === 'r') - Number(a[0] === 'r') : much(word, form)(b) - much(word, form)(a))).map(([pos, senses, ipa]) => ({
+  const first = (dict.find('words', key) || []).slice().sort(nearest).map(([word, groups]) => {
+    const built = groups.slice().sort((a, b) => (marked || SMALL.has(key) ? Number(b[0] === 'r') - Number(a[0] === 'r') : much(word, form)(b) - much(word, form)(a))).map(([pos, senses, ipa]) => ({
       pos: POS[pos],
       ipa: ipa.map(([value, variety]) => (variety ? { value, variety } : { value })),
       senses: senses.map((number) => {
         const [definitions, examples, members] = dict.at('synsets', number);
+        const definition = definitions.split('\n').join('; ');
+        const tag = senseTag(definition);
         return {
-          definition: definitions.split('\n').join('; '),
+          definition,
           examples: examples ? examples.split('\n') : [],
           synonyms: members.split('\n').filter((m) => m && m !== word),
+          ...(tag ? { tag } : {}),
         };
       }),
-    })),
-  }));
+    }));
+    // Borrow missing IPA from an inflected sibling in the dictionary (e.g. "victual" <- "victuals" /ˈvɪtl̩z/).
+    let firstIpa = built.flatMap((g) => g.ipa)[0]?.value || '';
+    if (!firstIpa && built.length) {
+      const borrowed = borrowIpa(dict, word);
+      if (borrowed) {
+        built[0].ipa = [borrowed];
+        firstIpa = borrowed.value;
+      }
+    }
+    const plain = firstIpa ? plainIpa(firstIpa) : null;
+    return {
+      word,
+      source: wordnet.name,
+      groups: built,
+      ...(plain ? { plain } : {}),
+    };
+  });
   // Webster gives a word an entry for each part of speech: they are read as one, in the book's order.
   const old = [];
   for (const [word, text] of kept) {
     const same = old.find((e) => e.word.toLowerCase() === word.toLowerCase());
     if (same) same.texts.push(text);
     else old.push({ word, source: webster.name, texts: [text] });
+  }
+  for (const entry of old) {
+    const wb = websterBrief(entry.texts);
+    if (wb?.definition) entry.brief = wb.definition;
+    if (wb?.pos) entry.pos = wb.pos;
+    if (wb?.tag) entry.tag = wb.tag;
+    const refs = refsIn(dict, entry.texts, key);
+    if (refs.length) entry.refs = refs;
   }
   // "may" and "will" are verbs that hold a sentence up before they are a month or a testament, and "he" is no letter.
   const letters = spelled.length > 1 && first[0]?.word === spelled && spelled === spelled.toUpperCase(); // "US", in capitals
@@ -158,8 +292,9 @@ function entriesAt(dict, key, spelled, form = null) {
 /**
  * One word or short phrase. `entries` is empty when nothing is kept; nothing is ever guessed at.
  * `form` on an entry is the word you asked about, where the entry is for the word it is a form of.
+ * Optional `opts`: `{ before, after, year }` for sentence-context part-of-speech ordering and pre-1930 Webster senses.
  */
-export function lookup(spelled) {
+export function lookup(spelled, opts = null) {
   const dict = book();
   const { own, lemmas } = keysFor(dict, fold(spelled));
   const entries = [
@@ -171,7 +306,70 @@ export function lookup(spelled) {
   const written = /^[^\p{L}]*\p{Ll}/u.test(spelled) ? /\p{Lu}/u : /\p{L}\p{Lu}|^\p{Lu}\p{L}?$/u;
   const name = (entry) => entry.groups && (entry.word !== spelled && written.test(entry.word) || entry.form && entry.word.length < 2);
   const words = entries.filter((entry) => !name(entry));
-  return words.length ? [...words, ...entries.filter((entry) => name(entry) && !entry.form)] : entries;
+  const ordered = words.length ? [...words, ...entries.filter((entry) => name(entry) && !entry.form)] : entries;
+
+  const before = opts?.before || '';
+  const after = opts?.after || '';
+  const year = opts?.year != null && opts.year !== '' && Number.isFinite(Number(opts.year)) ? Number(opts.year) : null;
+  const hasContext = Boolean(before || after);
+  const hasPos = (w, kind) => isA(dict, fold(w), kind, true);
+
+  // Apply sentence-context POS ordering when context is supplied (or possessive/archaic morphology is unambiguous).
+  if (hasContext || /(?:'s|s'|eth|'st|'dst|edst)$/i.test(spelled)) {
+    for (const entry of ordered) {
+      if (entry.groups?.length > 1) {
+        const can = new Set(entry.groups.map((g) => g.pos));
+        const { pos, sure } = inferPos(spelled, before, after, can, hasPos);
+        if (pos && can.has(pos)) {
+          const idx = entry.groups.findIndex((g) => g.pos === pos);
+          if (idx > 0) {
+            const [picked] = entry.groups.splice(idx, 1);
+            entry.groups.unshift(picked);
+          }
+          entry.matchedPos = pos;
+          if (sure) entry.surePos = true;
+        }
+      } else if (entry.texts?.length > 1 && hasContext) {
+        const can = new Set(['noun', 'verb', 'adjective', 'adverb'].filter((p) => entry.texts.some((t) => WB_POS_MATCH[p].test(t.trim()))));
+        if (can.size > 1) {
+          const { pos } = inferPos(spelled, before, after, can, hasPos);
+          if (pos && WB_POS_MATCH[pos]) {
+            entry.texts = [
+              ...entry.texts.filter((t) => WB_POS_MATCH[pos].test(t.trim())),
+              ...entry.texts.filter((t) => !WB_POS_MATCH[pos].test(t.trim())),
+            ];
+            const wb = websterBrief(entry.texts, pos);
+            if (wb?.definition) entry.brief = wb.definition;
+            if (wb?.pos) entry.pos = wb.pos;
+            if (wb?.tag) entry.tag = wb.tag;
+          }
+        }
+      }
+    }
+  }
+
+  // For books from 1930 or earlier, when Webster 1913's first sense genuinely differs from WordNet's, attach it as
+  // `historical` on the primary WordNet entry so the reader sees the 1913 sense right under today's.
+  if (year != null && year <= 1930 && ordered.length > 1 && ordered[0].groups?.length) {
+    const primary = ordered[0];
+    const { webster } = dict.meta.sources;
+    const wbEntry = ordered.find((e) => e.source === webster.name && e.word.toLowerCase() === primary.word.toLowerCase());
+    if (wbEntry) {
+      const wantPos = primary.matchedPos || primary.groups[0]?.pos || null;
+      const wb = websterBrief(wbEntry.texts, wantPos);
+      const wnDef = primary.groups[0]?.senses?.[0]?.definition || '';
+      if (wb?.definition && differsFrom(wb.definition, wnDef)) {
+        primary.historical = {
+          definition: wb.definition,
+          year: 1913,
+          source: webster.name,
+          ...(wb.tag ? { tag: wb.tag } : {}),
+        };
+      }
+    }
+  }
+
+  return ordered;
 }
 
 /**
