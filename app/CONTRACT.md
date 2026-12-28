@@ -23,7 +23,8 @@ Plain files a person or a coding agent can read without the app. Every write is 
   books/<work-id>/assets/<name>      extracted book illustrations (SVG sanitized), when present
   books/<work-id>/meta.json          title, author, year, language, acquired (the day it was added to this archive), addedAt (the moment, for the order within a day; older books have none), spine colour and size, state, tags, collections, note
   books/<work-id>/text/<nnn>.json    one per chapter: { id, title, titlePage? (the separate title leaf of an exported novel), blocks: [{ id, kind, text, ... }], footnotes }
-                                     a block may carry em, strong, sc, strike (crossed out): [[start, end]] and ruby: [[start, end, reading]], in letters of its text
+                                     a block may carry em, strong, sc, u (underlined), mark (highlighted), strike (crossed out): [[start, end]] and ruby: [[start, end, reading]], in letters of its text
+                                     a footnote keeps mark for its label and highlight for the ranges in each paragraph, e.g. [[[0, 4]], []]
   books/<work-id>/text/<nnn>a.json   a chapter that came later (a preface an earlier version left out), read after <nnn>; `addedLater` in meta.json names it: `{ texts: [{ id, title, file }], pictures? }`, and an empty `texts` when you took it out. Nothing else of the book changes, its id is `t-<slug>-pre-<k>`
   notes/<work-id>.jsonl              your marks and notes, one JSON object per line; `uids` says which note it is across removals and syncs
   reading/sessions/<yyyy-mm>.jsonl   private reading sittings, by UTC month of start (see Reading time)
