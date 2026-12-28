@@ -159,9 +159,9 @@ function websterBriefFrom(text) {
   else if (/^pron\./i.test(head)) pos = 'pronoun';
   else if (/^interj\./i.test(head)) pos = 'interjection';
 
-  // Skip leading POS + Etym paragraph when followed by sense paragraphs.
+  // Skip leading POS + Etym paragraph when followed by sense paragraphs (keep "imp." when followed by "of Dare").
   let parts = rawParts;
-  if (parts.length > 1 && (/Etym:|^(?:v|n|a|adv|prep|conj|interj|pron)\.\s*/i.test(parts[0]) || /^imp\.$|^p\.\s*p\.$/i.test(parts[0]))) {
+  if (parts.length > 1 && (/Etym:|^(?:v|n|a|adv|prep|conj|interj|pron)\.\s*/i.test(parts[0]) || (/^imp\.$|^p\.\s*p\.$/i.test(parts[0]) && !/^of\b/i.test(parts[1])))) {
     parts = parts.slice(1);
   }
   // Merge standalone short sense/domain/grammar headers like "1. (Anat.)" or "archaic" with the next paragraph.
@@ -218,6 +218,7 @@ function differsFrom(wbDef, wnDef) {
 
 /** Extracts verifiable cross-reference target words from Webster texts ("See An't", "contr. of Over", "Same as ..."). */
 const REF_RE = /\b(?:See|Same as|contr\.?\s+of|(?:archaic\s+)?(?:imp|p\.\s*p|pl|obs\.?\s*form)\.?\s+of)\s+([A-Z][a-z']{1,24})\b/g;
+const REF_STOP = new Set(['the', 'a', 'an', 'this', 'that', 'it']);
 function refsIn(dict, texts, selfKey) {
   const out = [];
   const seen = new Set([selfKey]);
@@ -227,7 +228,7 @@ function refsIn(dict, texts, selfKey) {
     for (const m of body.matchAll(REF_RE)) {
       const target = m[1].replace(/'$/, '');
       const key = fold(target);
-      if (!key || seen.has(key) || !has(dict, key)) continue;
+      if (!key || seen.has(key) || REF_STOP.has(key) || !has(dict, key)) continue;
       seen.add(key);
       out.push(target);
       if (out.length >= 4) return out;
@@ -321,7 +322,7 @@ export function lookup(spelled, opts = null) {
 
   // Apply sentence-context POS ordering when context is supplied (or possessive/archaic morphology is unambiguous).
   // Skip split parts of an unlisted hyphenated compound ("well-fill'd" -> "well" + "fill") since each part has its own role.
-  if (hasContext || /(?:'s|s'|eth|'st|'dst|edst)$/i.test(spelled)) {
+  if (hasContext || /(?:'s|s'|eth|'st|'dst|edst)$/i.test(fold(spelled))) {
     for (const entry of ordered) {
       if (entry.form && spelled.includes('-') && !entry.word.includes('-')) continue;
       if (entry.groups?.length > 1) {

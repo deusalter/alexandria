@@ -58,6 +58,12 @@ await check('sentence context puts the right part of speech first and marks sure
   const wellFill = lookup("well-fill'd", { before: 'lacking on all your', after: 'shelves' });
   assert.equal(wellFill[0].word, 'well');
   assert.equal(wellFill[0].groups[0].pos, 'adverb');
+
+  // Contraction let’s puts verb "allow" first (never the tennis noun), and arch’d stays verb (never sly adj).
+  const lets = lookup('let’s')[0];
+  assert.equal(lets.groups[0].pos, 'verb');
+  const archd = lookup('arch’d', { before: 'enter the', after: 'gates of a cemetery' })[0];
+  assert.equal(archd.groups[0].pos, 'verb');
 });
 
 await check('missing IPA is borrowed cleanly from sibling forms and plain letters appear only when unambiguous', () => {

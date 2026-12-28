@@ -67,6 +67,7 @@ export function inferPos(word, before, after, can, hasPos) {
   const prev2 = tokens.at(-2) || '';
 
   // 1. Morphological signals on the word itself.
+  if (w === "let's" && can.has('verb')) return { pos: 'verb', sure: true };
   if (CONTRACTIONS_S.has(w)) return { pos: null, sure: false };
   if ((w.endsWith("'s") || w.endsWith("s'")) && prev !== 'to' && can.has('noun')) {
     return { pos: 'noun', sure: true };
@@ -124,7 +125,7 @@ export function inferPos(word, before, after, can, hasPos) {
   const isParticiple = /(?:ed|'d|ing)$/.test(w);
   if (DET.has(prev) || hasDeterminerInPhrase(tokens, hasPos)) {
     if (nextClosesNp && can.has('noun') && !isParticiple) return { pos: 'noun', sure: true };
-    if (nextIsNoun && can.has('adjective')) return { pos: 'adjective', sure: true };
+    if (nextIsNoun && can.has('adjective') && !isParticiple) return { pos: 'adjective', sure: true };
     if (can.has('noun') && !isParticiple) return { pos: 'noun', sure: false };
   }
 
