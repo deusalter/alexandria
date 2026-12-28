@@ -755,9 +755,12 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
           return String(chStart + ci);
         }
       } else if (flow.geo) {
-        const hPx = Math.max(1, P.page.offsetHeight - flow.geo.H);
-        const f = clamp((el.offsetTop) / hPx, 0, 1);
-        return String(chStart + Math.min(chPages - 1, Math.round(f * (chPages - 1))));
+        const step = Math.max(flow.geo.line, flow.geo.H - flow.geo.line * 3);
+        const targetTop = Math.max(0, el.offsetTop - flow.geo.H * 0.28);
+        const endH = P.end?.isConnected ? P.end.offsetHeight + flow.geo.line * 3 : 0;
+        const far = Math.max(0, P.page.offsetHeight - endH - flow.geo.H);
+        const pg = far > 0 ? Math.round(clamp(targetTop / far, 0, 1) * (far / step)) : 0;
+        return String(chStart + clamp(pg, 0, chPages - 1));
       }
     }
     const f = place.frac != null ? place.frac : book.blockFraction?.(place.textId, place.block, place.at ?? place.start ?? 0) ?? 0;

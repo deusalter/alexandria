@@ -14,7 +14,7 @@ export default async ({ page, shot }) => {
   await page.keyboard.press('ArrowRight');
   await page.waitForFunction(() => document.body.classList.contains('book-away'));
   await page.evaluate(() => { document.documentElement.classList.add('reader-full'); });
-  await page.waitForTimeout(160);
+  await page.waitForTimeout(320);
   await shot('fullscreen');
 
   await page.evaluate(() => { document.documentElement.classList.remove('reader-full'); });
