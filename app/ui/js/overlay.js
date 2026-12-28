@@ -111,6 +111,11 @@ const LEAVE_TRANSFORM = {
   fade: 'none',
 };
 
+const activeGhosts = new Set();
+function clearGhosts() {
+  for (const finish of [...activeGhosts]) finish();
+}
+
 /** Animates a visual-only, non-interactive clone out when an overlay must flip to display:none or detach immediately.
     Zero duration and no DOM work under reduced motion. */
 export function leaveGhost(el) {
@@ -165,9 +170,15 @@ export function leaveGhost(el) {
     [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: endTx }],
     { duration: outMs, easing: ease, fill: 'forwards' },
   );
-  const done = () => ghost.remove();
+  let timer = 0;
+  const done = () => {
+    clearTimeout(timer);
+    activeGhosts.delete(done);
+    ghost.remove();
+  };
+  activeGhosts.add(done);
   if (anim) anim.onfinish = anim.oncancel = done;
-  setTimeout(done, outMs + 60);
+  timer = setTimeout(done, outMs + 60);
 }
 
 const isPageHost = (el) => !el || el === document.body || el === document.documentElement || el.id === 'main' || el.classList?.contains('page-run');
@@ -226,6 +237,7 @@ function disarmSwallow() {
 }
 
 function swallowHandler(e) {
+  if (isRealControl(e.target)) { disarmSwallow(); return; }
   e.preventDefault();
   e.stopPropagation();
   e.stopImmediatePropagation();
@@ -314,6 +326,7 @@ export function registerOverlay({
 
   const api = {
     open({ from = null, trigger: nextTrigger, pageFocus: nextPageFocus } = {}) {
+      clearGhosts();
       prune();
       if (nextTrigger !== undefined) entry.trigger = nextTrigger;
       if (nextPageFocus !== undefined) entry.pageFocus = nextPageFocus;
