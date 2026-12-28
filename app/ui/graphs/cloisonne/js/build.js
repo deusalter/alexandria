@@ -325,8 +325,15 @@ export function buildWorld(A, { n = 5000, seed = 1, progress = null, local = nul
     for (let c = 0; c < C; c++) {
       cx[c] *= 1 - 0.002 * alpha; cy[c] *= 1 - 0.002 * alpha;
       const lx = HW - clR[c] - gap * 0.5, ly = HH - clR[c] - gap * 0.5;
-      if (lx > 0) cx[c] = Math.max(-lx, Math.min(lx, cx[c])); else cx[c] *= 0.9;
-      if (ly > 0) cy[c] = Math.max(-ly, Math.min(ly, cy[c])); else cy[c] *= 0.9;
+      // Soft aspect guide so blooms stay near the 1.6:1 window without a hard wall crushing smaller blooms into a giant neighbour.
+      if (lx > 0) {
+        if (cx[c] < -lx) cx[c] += (-lx - cx[c]) * 0.14;
+        else if (cx[c] > lx) cx[c] += (lx - cx[c]) * 0.14;
+      } else cx[c] *= 0.94;
+      if (ly > 0) {
+        if (cy[c] < -ly) cy[c] += (-ly - cy[c]) * 0.14;
+        else if (cy[c] > ly) cy[c] += (ly - cy[c]) * 0.14;
+      } else cy[c] *= 0.94;
     }
   }
   const SQ = 0.94; for (let c = 0; c < C; c++) { cx[c] *= SQ; cy[c] *= SQ; }

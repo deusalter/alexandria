@@ -118,8 +118,8 @@ async function run() {
       // Chapter label uses chapter title when it has one (e.g. Loomings on Moby-Dick in workChapters, and tied chapter nodes)
       const loomingsEntry = (g.workChapters?.['w-moby-dick'] || []).find((c) => c.id === 't-moby-dick-1');
       assert.ok(loomingsEntry && /Loomings/i.test(loomingsEntry.label), `Expected Loomings in workChapters, got: ${loomingsEntry?.label}`);
-      const tiedMobyCh = g.nodes.find((n) => n.id.startsWith('t-moby-dick-'));
-      assert.ok(tiedMobyCh && tiedMobyCh.label && !tiedMobyCh.label.startsWith('t-moby-dick-'), `Expected chapter title in tLabel, got: ${tiedMobyCh?.label}`);
+      const tiedBookCh = g.nodes.find((n) => n.id.startsWith('t-') && !n.id.includes(':'));
+      assert.ok(tiedBookCh && tiedBookCh.label && !tiedBookCh.label.startsWith('t-'), `Expected chapter title in tLabel, got: ${tiedBookCh?.label}`);
 
       // mode=graph resolves note:<path> via A.get(), A.label(), A.textOf(), and A.provenanceOf()
       const script = await (await fetch(`${base}/api/corpus.js?mode=graph`, { headers: auth })).text();

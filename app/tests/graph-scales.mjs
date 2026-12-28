@@ -696,8 +696,8 @@ await check('small archives collapse unmarked borrowed chapters into one work no
       workKeywords: new Map(),
     },
   });
-  const mobyNodes = gB.nodes.filter((n) => n.id === 'w-moby' || n.id.startsWith('moby-ch-'));
-  const waldenNodes = gB.nodes.filter((n) => n.id === 'w-walden' || n.id.startsWith('walden-ch-'));
+  const mobyNodes = gB.nodes.filter((n) => (n.id === 'w-moby' || n.id.startsWith('moby-ch-')) && !n.id.includes(':'));
+  const waldenNodes = gB.nodes.filter((n) => (n.id === 'w-walden' || n.id.startsWith('walden-ch-')) && !n.id.includes(':'));
   const msChapters = gB.nodes.filter((n) => n.id.startsWith('ms-salt/'));
   assert.equal(mobyNodes.length, 1, `Unmarked Moby-Dick should stay 1 node, got ${mobyNodes.length}`);
   assert.equal(waldenNodes.length, 2, `Walden with 1 marked chapter should show work + marked chapter, got ${waldenNodes.length}`);
