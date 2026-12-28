@@ -519,7 +519,10 @@ export function makeContents(o) {
     const key = keep || (rows[on] && rows[on].key);
     const most = Math.max(1, ...all.map((s) => s.kind === 'chapter' ? Math.max(o.words(s), draft.more.get(s.n)?.target || 0) : 0));
     rows = []; let no = 0; const out = [];
-    const editBtn = (r, label) => h('button', { type: 'button', class: 'pp-more', tabindex: '-1', 'aria-expanded': 'false', 'aria-label': label, onclick: (e) => { e.stopPropagation(); if (editingKey === r.key) closeEdit(true); else openEdit(r); } }, 'Edit');
+    const editBtn = (r, label) => {
+      const key = r.key;
+      return h('button', { type: 'button', class: 'pp-more', tabindex: '-1', 'aria-expanded': 'false', 'aria-label': label, onclick: (e) => { e.stopPropagation(); const live = rows.find((x) => x.key === key); if (!live) return; if (editingKey === key) closeEdit(true); else openEdit(live); } }, 'Edit');
+    };
     const put = (r, cls, said, ...kids) => { r.el = h('div', { class: 'pp-row ' + cls, role: 'option', id: 'dk-' + r.key, 'aria-label': said, 'aria-selected': 'false' }, ...kids); r.el._r = r; rows.push(r); out.push(r.el); };
     for (const s of all) {
       const bare = !s.title.trim();

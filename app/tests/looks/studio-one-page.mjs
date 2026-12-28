@@ -173,23 +173,30 @@ export function prepare(dir) {
   // 3) 40 chapters, 800 notes across realistic living + archive folders
   makeManuscript(dir, 'ms-salt-40', 'Harbour of Salt', 40, { withParts: true, withHistory: true });
   fs.writeFileSync(path.join(msRoot, 'ms-salt-40', 'belongs.json'), JSON.stringify({ folders: ['Salt Forty'] }), 'utf8');
+  const charNames = [
+    'Clara Vane', 'Thomas Hale', 'Bailiff Mercer', 'Old Ferryman', 'Harbour Master', 'Customs Clerk',
+    'Agnes Ward', 'Captain Finch', 'Miller Boyd', 'Signaller Moss', 'Widow Greer', 'Pilot Rowe',
+    'Cooper Shaw', 'Clerk Hollis',
+  ];
   const dist800 = [
-    ['Characters', 42],
-    ['Places', 38],
-    ['Harbour Law', 65],
-    ['Correspondence', 95],
-    ['Scenes and Beats', 140],
+    ['Characters', 14],
+    ['Places', 36],
+    ['Harbour Law', 75],
+    ['Correspondence', 105],
+    ['Scenes and Beats', 150],
     ['Archive/Old drafts', 240],
     ['Archive/Review rounds', 180],
   ];
   let idx = 1;
   for (const [sub, cnt] of dist800) {
     for (let k = 1; k <= cnt; k++) {
-      const title = `${sub.split('/').pop()} ${two(k)} — ${CH_TITLES[(idx - 1) % CH_TITLES.length]}`;
+      const baseName = sub === 'Characters'
+        ? charNames[k - 1]
+        : `${sub.split('/').pop()} ${two(k)} — ${CH_TITLES[(idx - 1) % CH_TITLES.length].replace(/’/g, '')}`;
       writeNote(
         dir,
-        path.join('Salt Forty', sub, `${two(k)}-note-${idx}.md`),
-        title,
+        path.join('Salt Forty', sub, `${baseName}.md`),
+        baseName,
         `Reference note ${idx} in ${sub}. Clara, Thomas, and the customs ledger along the northern quay.`
       );
       idx++;
@@ -234,7 +241,7 @@ export default async function ({ page, shot }) {
   await page.waitForTimeout(350);
   await shot('03-12ch-chapters');
 
-  // 3) 12 chapters — Project switcher unfolded under title + a note opened beside the page
+  // 3) 12 chapters — Project switcher unfolded under title + a note opened beside the page (at 1920 both sit side by side; at 1280 opening a note closes the drawer cleanly so nothing overlaps)
   await page.locator('.pp-toc .pp-tab').nth(1).click();
   await page.waitForSelector('.pp-notes-pane:not([hidden]) .pp-folder', { timeout: 15000 });
   const firstNote = page.locator('.pp-note-row').first();
@@ -244,8 +251,11 @@ export default async function ({ page, shot }) {
   }
   await firstNote.click();
   await page.waitForSelector('.desk-beside:not([hidden]) .note-beside', { timeout: 15000 });
-  await page.click('.pp-book-switch');
-  await page.waitForSelector('.pp-projects:not([hidden]) .pp-proj-row', { timeout: 10000 });
+  const drawerVisible = await page.locator('.pp-toc:not([hidden])').isVisible();
+  if (drawerVisible) {
+    await page.click('.pp-book-switch');
+    await page.waitForSelector('.pp-projects:not([hidden]) .pp-proj-row', { timeout: 10000 });
+  }
   await page.waitForTimeout(260);
   await shot('04-12ch-switcher-and-note');
 

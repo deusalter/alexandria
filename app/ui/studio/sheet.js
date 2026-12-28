@@ -43,7 +43,7 @@ export function firstWords(view, ms, store, entitle) {
 // o: { ctx, all, open(id) }
 export function blankSheet(host, { ctx, all = [], open }) {
   let kind = 'novel', making = null, made = null, sent = null, going = null, under = null, dead = false, composing = false, hurry = null, at_once = false, before = [], shown = '';
-  let drawerOpen = true, switching = false, tab = 'notes', noteQuery = '', archiveNotes = [];
+  let drawerOpen = true, switching = false, tab = 'notes', noteQuery = '', archiveNotes = [], archiveFolders = [];
 
   const title = h('textarea', { rows: '1', class: 'blank-title', placeholder: 'Title', 'aria-label': 'Title', autocomplete: 'off', maxlength: '300' });
   const text = h('textarea', { class: 'blank-text', placeholder: 'Begin here', 'aria-label': 'Text', autocomplete: 'off', rows: '3' });
@@ -172,18 +172,13 @@ export function blankSheet(host, { ctx, all = [], open }) {
       ),
     ];
 
-    const byFolder = new Map();
-    for (const n of archiveNotes) {
-      const top = String(n.folder || n.path.split('/').slice(0, -1).join('/') || '').split('/')[0];
-      if (top) byFolder.set(top, (byFolder.get(top) || 0) + 1);
-    }
-    if (byFolder.size > 0) {
+    if (archiveFolders.length > 0) {
       blocks.push(h('div', { class: 'pp-notes-sec' }, 'In your archive'));
-      for (const [folder, cnt] of [...byFolder.entries()].sort((a, b) => a[0].localeCompare(b[0])).slice(0, 16)) {
+      for (const f of archiveFolders.slice(0, 16)) {
         blocks.push(
-          h('a', { class: 'pp-folder pp-folder-pick', href: '#human-memory/f/' + encodeURIComponent(folder) },
-            h('span', { class: 'pp-folder-name' }, folder),
-            h('span', { class: 'pp-w' }, Number(cnt).toLocaleString('en'))
+          h('a', { class: 'pp-folder pp-folder-pick', href: '#human-memory/f/' + encodeURIComponent(f.path || f.name) },
+            h('span', { class: 'pp-folder-name' }, f.name || f.path),
+            h('span', { class: 'pp-w' }, Number(f.notes || 0).toLocaleString('en'))
           )
         );
       }
@@ -192,10 +187,17 @@ export function blankSheet(host, { ctx, all = [], open }) {
   }
 
   renderNotesPane();
+  ctx.api?.('GET', '/api/notes/tree').then((r) => {
+    if (dead) return;
+    archiveFolders = (Array.isArray(r?.children) ? r.children : [])
+      .filter((c) => Number(c.notes || 0) > 0)
+      .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+    renderNotesPane();
+  }).catch(() => {});
   ctx.api?.('GET', '/api/notes/list?limit=500').then((r) => {
     if (dead) return;
     archiveNotes = Array.isArray(r?.notes) ? r.notes : [];
-    renderNotesPane();
+    if (noteQuery.trim()) renderNotesPane();
   }).catch(() => {});
 
   const contentsBtn = h('button', {
@@ -240,7 +242,7 @@ export function blankSheet(host, { ctx, all = [], open }) {
     ctx.furniture?.({ page, furniture, body, col, left, right, layer, items: { left: [], right: [] }, notes: () => [], progress: 0, title: '', onProgress: null, onNotes: null });
   }
 
-  const tall = () => { title.style.height = 'auto'; const one = parseFloat(getComputedStyle(title).lineHeight) || 1; title.style.height = Math.max(1, Math.floor(title.scrollHeight / one)) * one + 'px'; };
+  const tall = () => { title.style.height = 'auto'; const one = parseFloat(getComputedStyle(title).lineHeight) || 1; title.style.height = Math.max(1, Math.floor(title.scrollHeight / one)) * one + 8 + 'px'; };
   function sized() { const t = title.value.trim() || (kind === 'essay' ? NONE : 'Chapter 1'); name.style.setProperty('--fit', fitOf(t)); name.toggleAttribute('data-capitals', capitals(t)['data-capitals'] !== null); tall(); }
   const high = () => { text.style.height = 'auto'; const allH = text.scrollHeight, room = root.getBoundingClientRect().bottom - text.getBoundingClientRect().top - 120; text.style.height = Math.min(allH, Math.max(room, 72)) + 'px'; text.style.overflowY = allH > room ? 'auto' : ''; };
 
