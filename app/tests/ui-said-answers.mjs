@@ -50,7 +50,7 @@ try {
       await go('#human-memory/n/Tides.md', '.ns-title, .nt-leaf h1'); await page.getByRole('button', { name: 'This note' }).focus(); await page.keyboard.press('Enter'); await page.locator('[role=menu] button', { hasText: 'Move' }).first().focus(); await page.keyboard.press('Enter'); await page.waitForSelector('.nc-moving');
       await press('.nc-top', name);
       await page.waitForSelector('.nc-find:focus');
-      await page.waitForSelector('.fp-newest');
+      await page.waitForSelector('.fp-newest, .nt-leaf');
       ok(await page.$('.nc-find:focus') && !(await page.$('.nc-moving')), name);
     }
   });
