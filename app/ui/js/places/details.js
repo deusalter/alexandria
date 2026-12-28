@@ -336,6 +336,7 @@ export function mountDetails(page, app, w) {
   let activeSlipIndex = -1;
   let activeTab = 'marks'; // 'marks' | 'notes' | 'chapters' | 'opening'
   let hoverPage = null; // { frac, page, chapter, label } | null
+  let hoverBand = null; // { id, label, band } | null
   let userListScrollAt = 0;
   let pointerInList = false;
   let revision = 1;
@@ -360,12 +361,28 @@ export function mountDetails(page, app, w) {
     sittings: [],
     progress: 0,
     currentPage: 1,
+    coverUrl: '',
     revision: 1,
   };
+
+  function formatBandEvening(band) {
+    const day = fmtDate(band.start);
+    const mins = Math.max(1, Math.round((band.seconds || 0) / 60));
+    const dur = mins >= 60
+      ? (mins % 60 ? `${Math.floor(mins / 60)} h ${mins % 60} min` : `${Math.floor(mins / 60)} h`)
+      : `${mins} min`;
+    const p0 = pageModel.pageForFraction(band.f0);
+    const p1 = pageModel.pageForFraction(band.f1);
+    const span = p0 === p1
+      ? `p. ${pageModel.formatPage(p0)}`
+      : `p. ${pageModel.formatPage(p0)} to ${pageModel.formatPage(p1)}`;
+    return [day, dur, span].filter(Boolean).join(', ');
+  }
 
   function rebuildData() {
     pageModel = createBookPageModel(w);
     model.pageModel = pageModel;
+    model.coverUrl = (w.cover && !w.coverLost && w.binding !== 'cloth') ? coverOf(w) : '';
     const progress = Math.max(0, Math.min(1, w.progress || 0));
     model.progress = progress;
     model.currentPage = pageModel.pageForFraction(progress);
@@ -476,12 +493,21 @@ export function mountDetails(page, app, w) {
       } catch {}
     }
     if (dead || !updated) return;
+    // Preserve keyboard focus if the reader was already tabbing inside the marks list or focused passage
+    const prevFocus = document.activeElement;
+    const wasOnFocusLink = prevFocus && focusEl.contains(prevFocus);
+    const wasListItemIdx = prevFocus?.closest?.('.bs-item')?.dataset?.slipIdx ?? null;
     rebuildData();
     if (activeId) {
       const nextIdx = model.slips.findIndex(s => s.id === activeId);
       if (nextIdx >= 0) activeSlipIndex = nextIdx;
     }
     renderAll();
+    if (wasOnFocusLink) focusEl.querySelector('.bs-focus-link')?.focus({ preventScroll: true });
+    else if (wasListItemIdx != null) {
+      const targetIdx = activeId ? activeSlipIndex : Number(wasListItemIdx);
+      listWrap.querySelector(`.bs-item[data-slip-idx="${targetIdx}"]`)?.focus({ preventScroll: true });
+    }
   }
 
   // ---- DOM Skeleton ----
@@ -494,7 +520,7 @@ export function mountDetails(page, app, w) {
     h('div', { class: 'bs-actions' }, openBtn)); // ONE button only at top!
 
   const canvas = h('canvas', { class: 'bs-canvas', 'aria-hidden': 'true' });
-  const liveStatus = h('span', { class: 'sr', role: 'status', 'aria-live': 'polite' });
+  const liveStatus = h('span', { class: 'bs-sr', role: 'status', 'aria-live': 'polite' });
   const bookHit = h('div', {
     class: 'bs-canvas-wrap',
     tabindex: '0',
@@ -524,7 +550,7 @@ export function mountDetails(page, app, w) {
 
   page.append(head, stage, editSheet.el);
 
-  const renderer = createFlatBookRenderer(canvas, page, model);
+  const renderer = createFlatBookRenderer(canvas, page, model, () => drawBook());
 
   // ---- Header & Left Under-Table Rendering ----
   function renderHeader() {
@@ -925,6 +951,7 @@ export function mountDetails(page, app, w) {
     renderer.render({
       activeSlipIndex: (activeTab === 'marks' || activeTab === 'notes') ? activeSlipIndex : -1,
       hoverPage,
+      hoverBand,
       theme,
       dark,
       u,
@@ -979,17 +1006,38 @@ export function mountDetails(page, app, w) {
     const hit = renderer.hitTest(e.clientX - r.left, e.clientY - r.top);
     if (!hit) {
       bookHit.style.cursor = 'default';
-      if (hoverPage) { hoverPage = null; syncChapterHover(); drawBook(); }
+      delete bookHit.dataset.bandLabel;
+      if (hoverPage || hoverBand) { hoverPage = null; hoverBand = null; syncChapterHover(); drawBook(); }
       return;
     }
     bookHit.style.cursor = 'pointer';
+    if (hit.kind === 'cover') {
+      delete bookHit.dataset.bandLabel;
+      if (hoverPage || hoverBand) { hoverPage = null; hoverBand = null; syncChapterHover(); drawBook(); }
+      return;
+    }
     if (hit.kind === 'slip') {
-      if (hoverPage) { hoverPage = null; syncChapterHover(); }
+      delete bookHit.dataset.bandLabel;
+      if (hoverPage || hoverBand) { hoverPage = null; hoverBand = null; syncChapterHover(); }
       if (activeTab !== 'marks' && activeTab !== 'notes') { activeTab = 'marks'; renderRight(); }
       setActiveSlip(hit.index, { fromBook: true });
       return;
     }
     if (hit.kind === 'page') {
+      if (hit.band) {
+        const label = formatBandEvening(hit.band);
+        if (hoverBand?.id !== hit.band.id || hoverBand?.label !== label) {
+          hoverBand = { id: hit.band.id, label, band: hit.band };
+          hoverPage = null;
+          bookHit.dataset.bandLabel = label;
+          liveStatus.textContent = label;
+          syncChapterHover();
+          drawBook();
+        }
+        return;
+      }
+      delete bookHit.dataset.bandLabel;
+      hoverBand = null;
       const loc = pageModel.chapterAtFraction(hit.frac);
       const label = loc?.chapter
         ? `${cleanChapterLabel(loc.chapter.label)} · p. ${pageModel.formatPage(loc.page)}`
@@ -1001,13 +1049,18 @@ export function mountDetails(page, app, w) {
   });
 
   bookHit.addEventListener('pointerleave', () => {
-    if (hoverPage) { hoverPage = null; syncChapterHover(); drawBook(); }
+    delete bookHit.dataset.bandLabel;
+    if (hoverPage || hoverBand) { hoverPage = null; hoverBand = null; syncChapterHover(); drawBook(); }
   });
 
   bookHit.addEventListener('click', e => {
     const r = canvas.getBoundingClientRect();
     const hit = renderer.hitTest(e.clientX - r.left, e.clientY - r.top);
     if (!hit) return;
+    if (hit.kind === 'cover') {
+      app.go(openTarget(w.id));
+      return;
+    }
     if (hit.kind === 'slip' && model.slips[hit.index]) {
       const a = model.slips[hit.index];
       app.go(hrefFor(a.id) || `#reader/${a.textId || w.id}`);

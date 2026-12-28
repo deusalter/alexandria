@@ -74,7 +74,7 @@
 }
 .bs-canvas-wrap {
   width: 100%;
-  height: clamp(calc(260 * var(--u)), 46vh, calc(430 * var(--u)));
+  height: clamp(calc(340 * var(--u)), 56vh, calc(560 * var(--u)));
   position: relative;
   flex-shrink: 0;
 }
@@ -86,6 +86,17 @@
   width: 100%;
   height: 100%;
   display: block;
+}
+.bs-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }
 .bs-under {
   padding: calc(14 * var(--u)) calc(32 * var(--u)) 0 0;

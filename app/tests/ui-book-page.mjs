@@ -261,6 +261,24 @@ try {
     ok(await page.evaluate(() => getComputedStyle(document.querySelector('.bs-focus-link')).transitionDuration === '0s'), 'transition not disabled in reduced motion');
   });
 
+  await runner.check('hovering a reading sitting band announces its evening (date, duration, pages) and clicking the standing cover opens Reader', async () => {
+    await open(`library/${thick.id}/details`, 'proof', 'night');
+    await page.waitForSelector('.bs-canvas');
+    await page.waitForTimeout(450);
+    const box = await page.locator('.bs-canvas').boundingBox();
+    // Sweep vertically inside the upper read band region of the lying book until a sitting band is under the pointer
+    let bandLabel = '';
+    for (let frac = 0.56; frac <= 0.78; frac += 0.02) {
+      await page.mouse.move(box.x + box.width * 0.42, box.y + box.height * frac);
+      bandLabel = (await page.locator('.bs-canvas-wrap').getAttribute('data-band-label')) || '';
+      if (bandLabel) break;
+    }
+    ok(/\d{1,2}\s+[A-Z][a-z]{2},\s+\d+\s+min,\s+p\.\s+\d+/.test(bandLabel), `unexpected band readout: "${bandLabel}"`);
+    // Click the standing cover above the lying book -> opens Reader
+    await page.mouse.click(box.x + box.width * 0.44, box.y + box.height * 0.22);
+    await waitForCondition(() => page.url().includes('#reader/'), 'clicking standing cover did not open Reader');
+  });
+
   await runner.check('zero uncaught page errors', () => ok(!pageErrors.length, pageErrors.join(' | ')));
 } finally {
   await browser.close();
