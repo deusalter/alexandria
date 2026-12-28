@@ -10,7 +10,7 @@ import { A, agentName, api } from '../archive.js';
 import { emit, on as heed } from '../bus.js';
 import { h, picture } from '../dom.js';
 import { watchNames } from '../names.js';
-import { searchFor } from '../search.js';
+import { searchFor, searching } from '../search.js';
 import { hand } from '../hand.js';
 import { commandFor, keyName, optionWrites, run } from '../commands.js';
 import { onKey } from '../keys.js';
@@ -394,7 +394,7 @@ function forwardKeys(win) {
   const typing = t => t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
   const stop = e => { e.preventDefault(); e.stopImmediatePropagation(); };
   win.addEventListener('keydown', e => {
-    if (forwardingD) return;
+    if (forwardingD || (searching() && e.key !== 'Escape')) return;
     if (typing(e.target) && (!e.altKey || optionWrites(e))) return;
     if (e.ctrlKey || e.metaKey) { const c = commandFor(keyName(e)); if (c) { stop(e); if (G.frame) G.frame.blur(); window.focus(); c.run(); } return; }
     if (e.altKey && e.key === 'ArrowLeft') { stop(e); back(); return; }

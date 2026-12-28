@@ -1140,11 +1140,11 @@ function drawOverlay(v, sem, now) {
       if (begun(c.k) > 0.5) state.titleHits.push({ c: c.k, x0: q[0], y0: q[1], x1: q[2], y1: q[3], stepped: !!stepped.to[i] });
       const b = placed.b, x = placed.q[0], y = placed.q[1];
       const tf = sem.titleFade * begun(c.k); if (tf < 0.03) continue;
-      // Quiet 1-px leader tick when an outer-ring title sits clear of its motif core
-      if (placed.ci >= 12 && b.tag[0] === 'T' && tf > 0.4) {
+      // Measure the final gap after titles move clear of red lines.
+      if (onSheet && tf > 0.4) {
         const qx = clamp(bx, x, x + b.w), qy = clamp(by, y, y + b.h);
         const dx = bx - qx, dy = by - qy, dist = Math.hypot(dx, dy);
-        if (dist > rr + 4) {
+        if (dist > rr + 4 && (placed.ci >= 12 || bufToCss(v, dist - rr) > 24)) {
           const ux = dx / dist, uy = dy / dist;
           const s0 = 2, s1 = dist - rr - 2;
           octx.fillStyle = pal().ink;
@@ -1596,7 +1596,7 @@ const letGo = () => { cam.drag = false; down = null; cam.vx = cam.vy = 0; cam.ke
 canvas.addEventListener('pointercancel', letGo);
 addEventListener('blur', () => { letGo(); state.loupe = false; });
 canvas.addEventListener('pointerleave', () => { state.pointer = null; state.loupe = false; });
-function resolveTarget(sx, sy) {
+function pointerTarget(sx, sy) {
   const own = mine.hit(sx, sy), i = pickNode(sx, sy), v = state.view, sem = state.sem;
   let nodeDist = Infinity, nodeSize = 0;
   if (i >= 0 && v && sem) {
@@ -1615,7 +1615,7 @@ function resolveTarget(sx, sy) {
 canvas.addEventListener('contextmenu', (e) => {
   if (!app) return;
   e.preventDefault();
-  const tgt = resolveTarget(e.clientX, e.clientY);
+  const tgt = pointerTarget(e.clientX, e.clientY);
   if (tgt.own) mine.inspect(e.clientX, e.clientY);
   else if (tgt.node !== undefined) app.inspect(tgt.node, e.clientX, e.clientY);
   else if (tgt.book >= 0) app.inspect(tgt.book, e.clientX, e.clientY);
@@ -1632,7 +1632,7 @@ canvas.addEventListener('dblclick', (e) => {
     if (i >= 0) { select(i); openPage(i); }
     return;
   }
-  const tgt = resolveTarget(e.clientX, e.clientY);
+  const tgt = pointerTarget(e.clientX, e.clientY);
   if (tgt.own) mine.opened(e.clientX, e.clientY);
   else if (tgt.node !== undefined) app.doublePressed(tgt.node, e.clientX, e.clientY, { size: tgt.size });
   else if (tgt.book >= 0) app.doublePressed(tgt.book, e.clientX, e.clientY, { size: tgt.size });
@@ -1643,7 +1643,7 @@ function hasTitle(c) {
 }
 function click(sx, sy) {
   if (app) {
-    const tgt = resolveTarget(sx, sy);
+    const tgt = pointerTarget(sx, sy);
     if (tgt.own) { mine.pressed(sx, sy); return; }
     // On a crowded or untitled hill from afar (before books separate and get names), pressing brings you nearer to its books.
     if (tgt.node !== undefined) {

@@ -87,7 +87,9 @@ export const page = ({ eye, clouds, sea, ink, bring, lies, plot = () => null, fo
     const most = Math.max(1, Math.min(count <= 4 ? 1 : count <= 20 ? 3 : 4, folders.length)); let best = null;
     for (cols = 1; cols <= most; cols++) {
       if (cols > 1 && names.filter((n) => n && wideAt(n, 21) > across(cols) * z).length > names.length / 4) break;
-      heading(names.every((n) => !n || wideAt(n, count <= 20 ? 27 : 25) <= across(cols) * z) ? (count <= 20 ? 27 : 25) : 22); while (px > 14 && set(1.2 / z) > sheet.h) heading(px - 2);
+      const large = eye().w >= 1600 ? 3 : 0;
+      const preferred = (count <= 20 ? 27 : 25) + large;
+      heading(names.every((n) => !n || wideAt(n, preferred) <= across(cols) * z) ? preferred : 22 + large); while (px > 14 && set(1.2 / z) > sheet.h) heading(px - 2);
       let lo = 0.2 / z, hi = (count <= 20 ? 22 : all.length ? 11 : 15) / z; for (let t = 0; t < 22; t++) { const m = (lo + hi) / 2; if (set(m) <= sheet.h) lo = m; else hi = m; }
       const tall = set(lo); if (!best || lo > best.u * 1.02 || (lo > best.u * 0.98 && tall < best.tall)) best = { u: lo, cols, px, tall };
     }
