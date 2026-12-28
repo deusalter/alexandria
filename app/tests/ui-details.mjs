@@ -32,7 +32,7 @@ try {
     ok(await page.locator('.bs-title').isVisible(), 'book page closed with edit sheet');
     await page.keyboard.press('Escape'); await page.waitForSelector('.lib-lead .menu-word');
     ok(await page.locator('.lib-title').innerText() === work.title, 'not the same book');
-    await page.getByRole('link', { name: 'Details' }).click(); await page.waitForSelector('.page.book-sheet .bs-title');
+    await page.locator('a.lib-about').click(); await page.waitForSelector('.page.book-sheet .bs-title');
     await openEdit();
   });
   await runner.check('a title keeps itself, shows on the book page at once, and Undo puts the old one back', async () => {

@@ -46,8 +46,10 @@ try {
   });
 
   await runner.check('Closing the details of a book leaves you at the book', async () => {
-    const title = await page.$eval('.lib-title', (e) => e.textContent); await page.locator('.lib-hand').getByRole('link', { name: 'Details for ' + title }).focus(); await page.keyboard.press('Enter'); await page.waitForSelector('.page.details'); await page.keyboard.press('Escape');
-    await page.waitForSelector('.page.library:not(.details)'); await focused(new RegExp(`${title}$`)); equal(await page.evaluate(() => document.activeElement.className), 'primary', 'the way in');
+    const title = await page.$eval('.lib-title', (e) => e.textContent); await page.locator('.lib-hand').getByRole('link', { name: 'About ' + title }).focus(); await page.keyboard.press('Enter'); await page.waitForSelector('.page.book-sheet .bs-title'); await page.keyboard.press('Escape');
+    await page.waitForSelector('.page.library:not(.details)'); await page.waitForSelector('.shelf:focus');
+    equal(await page.locator('.shelf').getAttribute('aria-activedescendant'), await page.locator('.shelf [aria-selected=true]').getAttribute('id'), 'the selected book has the keyboard');
+    equal(await page.locator('.lib-title').textContent(), title, 'the same book');
   });
 
   await runner.check('A Calibre library is said by its name, asks where it is, and gives you its books', async () => {
