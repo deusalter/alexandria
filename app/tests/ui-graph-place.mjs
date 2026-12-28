@@ -537,6 +537,24 @@ try {
       frame.contentWindow.__cloisonne.state.time > stopped, { frame, stopped });
   });
 
+  await runner.check('a graph that is still loading when Search opens goes on, and is there when Search closes', async () => {
+    // Search opened while it loads; and a graph you come to with Search already open.
+    for (const first of ['graph', 'search']) {
+      const p = await page.context().newPage();
+      try {
+        await p.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=mordant#library`);
+        await p.waitForSelector('.page.library');
+        if (first === 'search') { await p.keyboard.press('Control+k'); await p.waitForSelector('#finder input'); }
+        await p.evaluate(() => { location.hash = '#graph'; });
+        await p.waitForSelector('#graph-host iframe', { state: 'attached' });
+        if (first === 'graph') { must(await p.evaluate(() => document.getElementById('graph-host').dataset.state) !== 'ready', 'it was ready too soon to try'); await p.keyboard.press('Control+k'); await p.waitForSelector('#finder input'); }
+        await p.waitForTimeout(1200);
+        if (await p.locator('#finder input').count()) await p.keyboard.press('Escape');
+        await p.waitForFunction(() => document.querySelector('#graph-host.on')?.dataset.state === 'ready', null, { timeout: 20000 }).catch(() => { throw new Error(`${first} first: it stays on its veil`); });
+      } finally { await p.close(); }
+    }
+  });
+
   await runner.check('day or night comes to the graph you look at: what you chose, the keyboard and the whole window stay', async () => {
     await page.setViewportSize({ width: 900, height: 560 });
     await at('graph');
