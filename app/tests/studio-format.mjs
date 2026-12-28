@@ -4,7 +4,7 @@ import { EditorSelection, EditorState } from '../ui/vendor/codemirror/state.js';
 import { history, undo } from '../ui/vendor/codemirror/commands.js';
 import { bodyOf, join, manuscript, section } from '../ui/studio/text.js';
 import { pieces } from '../ui/studio/setting.js';
-import { activeFormats, toggleFormat } from '../ui/studio/format.js';
+import { activeFormats, activeFormatsInText, formatKeyKind, toggleFormat, toggleFormatInText } from '../ui/studio/format.js';
 
 // Parse each line with setting.js's real inline parser: asserts zero literal markup leaks
 // and returns the rendered style set for each requested word.
@@ -527,6 +527,56 @@ check('with nothing chosen, keys act on the word at the caret or insert a pair a
   equal(edM.text(), 'One ====', 'empty mark pair');
   edM.toggle('mark');
   equal(edM.text(), 'One ', 'empty mark pair removed on second press');
+});
+
+check('plain-text Notes adapter handles frontmatter, code fences, tasks, callouts, overlaps, and key matching', () => {
+  equal(formatKeyKind({ ctrlKey: true, key: 'i' }), 'em', 'Ctrl+I');
+  equal(formatKeyKind({ metaKey: true, key: 'b' }), 'strong', 'Cmd+B');
+  equal(formatKeyKind({ ctrlKey: true, key: 'u' }), 'underline', 'Ctrl+U');
+  equal(formatKeyKind({ ctrlKey: true, shiftKey: true, key: 'H' }), 'mark', 'Ctrl+Shift+H');
+  equal(formatKeyKind({ ctrlKey: true, altKey: true, key: 'i' }), null, 'Alt ignored');
+  equal(formatKeyKind({ ctrlKey: true, shiftKey: true, key: 'i' }), null, 'Shift+I ignored');
+
+  const note = [
+    '---',
+    'title: Salt notes',
+    '---',
+    '',
+    '### Harbour',
+    '',
+    '- [ ] check the lanterns',
+    '> [!note] Keep dry',
+    '',
+    '```js',
+    'const x = 1;',
+    '```',
+    '',
+    'Plain *water* flows.',
+  ].join('\n');
+
+  // Frontmatter and code fence are untouched.
+  const fmIdx = note.indexOf('Salt notes');
+  equal(toggleFormatInText(note, fmIdx, fmIdx + 4, 'em'), null, 'frontmatter skipped');
+  const codeIdx = note.indexOf('const x');
+  equal(toggleFormatInText(note, codeIdx, codeIdx + 5, 'strong'), null, 'code fence skipped');
+
+  // Task checkbox and callout leads stay outside delimiters.
+  const taskFrom = note.indexOf('check the lanterns'), taskTo = taskFrom + 'check the lanterns'.length;
+  const r1 = toggleFormatInText(note, taskFrom, taskTo, 'underline');
+  equal(r1.text.includes('- [ ] <u>check the lanterns</u>'), true, 'task checkbox lead preserved');
+  equal(activeFormatsInText(r1.text, r1.from, r1.to).underline, true, 'underline active');
+
+  // Partial-word mixed overlap widens cleanly through the same shared engine.
+  const wFrom = note.indexOf('ter* fl'), wTo = wFrom + 'ter* fl'.length;
+  const r2 = toggleFormatInText(note, wFrom, wTo, 'strong');
+  equal(r2.text.includes('Plain ***water*** **flows**.'), true, 'shared overlap widening works in Notes');
+
+  // Caret inside word wraps and toggles back off.
+  const cAt = note.indexOf('Harbour') + 3;
+  const r3 = toggleFormatInText(note, cAt, cAt, 'mark');
+  equal(r3.text.includes('### ==Harbour=='), true, 'caret word mark on heading');
+  const r4 = toggleFormatInText(r3.text, r3.from, r3.to, 'mark');
+  equal(r4.text.includes('### Harbour'), true, 'second caret mark removes ==');
 });
 
 console.log(`${passed} passed, ${failed} failed`);

@@ -217,6 +217,8 @@ export async function note(P, at) {
     text: mine ? mine.text : n.content,
     ctx,
     prompt: 'Write',
+    ask: !P.beside ? () => P.work?.begin() : null,
+    tell: toast,
     onChange: () => {
       names.sync();
       if (untitled && !title.value.trim()) fit();
