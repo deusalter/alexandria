@@ -143,6 +143,12 @@ try {
       reply = 'TAMSIN_NOTE_CLAUDE_ANS Tamsin fears the bailiff because he holds the disputed bond on their father\'s boat and would take Bram\'s compass immediately. This note answer runs long enough to verify how secondary answers are shortened when another thread ranks higher or vice versa, adding extra detail past the two hundred and forty character threshold so the cut marker appears cleanly whenever shortened.';
     } else if (tail.includes('PRIVATE_NOTE_Q')) {
       reply = 'PRIVATE_NOTE_CLAUDE_ANS SPOILER_PRIVATE_NOTE_SECRET should never appear anywhere in Studio or Reader.';
+    } else if (tail.includes('HIDDENZEBRA_Q')) {
+      reply = 'The compass points toward HIDDENZEBRA across the harbour.';
+    } else if (tail.includes('BERRY_Q')) {
+      reply = 'A sweet wild berry along the dike.';
+    } else if (tail.includes('WEATHER_Q')) {
+      reply = 'Cold drizzle from the north.';
     }
     onDelta?.(reply);
     return reply;
@@ -363,6 +369,66 @@ try {
       assert.ok(call.prompt.includes('TAMSIN_NOTE_Q'), 'Notes Ask recalls earlier question on same note');
       assert.ok(call.prompt.includes('answered by Claude Code'), 'Notes Ask names earlier agent');
       assert.ok(!call.prompt.includes('PRIVATE_NOTE_Q'), 'Notes Ask never leaks private folder question');
+    });
+
+    await check('Notes Quick omits an earlier thread whose anchored sentence was later hidden in %% comments', async () => {
+      writeFile(tmpRoot, 'memory/notes/CompassNote.md',
+        '---\ntitle: CompassNote\n---\nVisible compass.\n\nThe compass points toward HIDDENZEBRA across the harbour.\n');
+      await ensureNoteIndexReady(tmpRoot, { force: true });
+
+      const first = await srv2.postJson('/api/conversations', {
+        agent: 'claude',
+        place: 'notes',
+        prompt: 'HIDDENZEBRA_Q Where was the compass?',
+        anchor: { ref: 'note:CompassNote.md', quote: 'The compass points toward HIDDENZEBRA across the harbour.' },
+      });
+      assert.equal(first.status, 200);
+
+      // Now wrap the second sentence in %%...%% comments.
+      writeFile(tmpRoot, 'memory/notes/CompassNote.md',
+        '---\ntitle: CompassNote\n---\nVisible compass.\n\n%%The compass points toward HIDDENZEBRA across the harbour.%%\n');
+      await ensureNoteIndexReady(tmpRoot, { force: true });
+
+      const idx = captured.length;
+      const second = await srv2.postJson('/api/conversations', {
+        agent: 'codex',
+        place: 'notes',
+        quick: true,
+        prompt: 'Explain the compass',
+        anchor: { ref: 'note:CompassNote.md', quote: 'Visible compass.' },
+      });
+      assert.equal(second.status, 200);
+      const call = captured[idx];
+      assert.ok(!call.prompt.includes('HIDDENZEBRA'), 'earlier answer quoting now-hidden sentence must not leak');
+      assert.ok(!call.prompt.includes('HIDDENZEBRA_Q'), 'thread anchored on now-hidden sentence is omitted');
+    });
+
+    await check('Quick matches -ies plurals ("berries" matches "berry") and drops unrelated weather thread', async () => {
+      writeFile(tmpRoot, 'memory/notes/Berries.md',
+        '---\ntitle: Berries\n---\nberry and weather.\n');
+      await ensureNoteIndexReady(tmpRoot, { force: true });
+
+      assert.equal((await srv2.postJson('/api/conversations', {
+        agent: 'claude', place: 'notes', prompt: 'BERRY_Q berry?',
+        anchor: { ref: 'note:Berries.md', quote: 'berry' },
+      })).status, 200);
+      assert.equal((await srv2.postJson('/api/conversations', {
+        agent: 'claude', place: 'notes', prompt: 'WEATHER_Q weather?',
+        anchor: { ref: 'note:Berries.md', quote: 'weather' },
+      })).status, 200);
+
+      writeFile(tmpRoot, 'memory/notes/Berries.md',
+        '---\ntitle: Berries\n---\nberries\n');
+      await ensureNoteIndexReady(tmpRoot, { force: true });
+
+      const idx = captured.length;
+      assert.equal((await srv2.postJson('/api/conversations', {
+        agent: 'codex', place: 'notes', quick: true, prompt: 'Why?',
+        anchor: { ref: 'note:Berries.md', quote: 'berries' },
+      })).status, 200);
+      const call = captured[idx];
+      assert.ok(call.prompt.includes('BERRY_Q'), 'berries matches earlier berry thread');
+      assert.ok(!call.prompt.includes('WEATHER_Q'), 'unrelated weather thread is dropped');
     });
   } finally {
     await srv2.close();

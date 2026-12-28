@@ -543,11 +543,13 @@ function hayContainsWord(hay, word) {
   return false;
 }
 
-/** Check if a search term (or its singular stem) stands in `hay`. */
+/** Check if a search term (or its singular/plural stem) stands in `hay`. */
 function hayMatchesTerm(hay, term) {
   if (!term || term.length < 3) return false;
   if (term.includes(' ')) return hay.includes(term);
   if (hayContainsWord(hay, term)) return true;
+  if (term.length >= 5 && term.endsWith('ies') && hayContainsWord(hay, `${term.slice(0, -3)}y`)) return true;
+  if (term.length >= 4 && term.endsWith('y') && hayContainsWord(hay, `${term.slice(0, -1)}ies`)) return true;
   if (term.length >= 5 && term.endsWith('es') && hayContainsWord(hay, term.slice(0, -2))) return true;
   if (term.length >= 5 && term.endsWith('s') && hayContainsWord(hay, term.slice(0, -1))) return true;
   return false;
@@ -1345,9 +1347,10 @@ async function loadEarlierThreadsForRef(archiveDir, {
       agentId,
       agentLabel,
       place,
+      rawQuote: String(row.anchor_quote || '').trim(),
       quote: clipText(row.anchor_quote || '', 90),
       question: rawPrompt,
-      rawAnswer,
+      rawAnswer: given(rawAnswer).trim(),
       answer: answerText,
       topicScore,
       score: topicScore * 2 + proximityScore,
@@ -1358,9 +1361,12 @@ async function loadEarlierThreadsForRef(archiveDir, {
 
   const verifyThreadPrivacy = async (cand) => {
     let out = cand;
-    if (out.quote) {
-      const checkedQuote = await pointedAtNow(archiveDir, { ref: out.ref, quote: out.quote }).catch(() => ({ quote: '' }));
-      out = { ...out, quote: clipText(checkedQuote?.quote || '', 90) };
+    if (out.rawQuote) {
+      const checkedQuote = await pointedAtNow(archiveDir, { ref: out.ref, quote: out.rawQuote }).catch(() => ({ quote: '' }));
+      // If the anchored passage was hidden in %%...%% / <!-- ... --> comments or removed, omit the entire thread
+      // so neither its question nor its earlier answer can leak the now-withheld words.
+      if (!checkedQuote?.quote) return null;
+      out = { ...out, quote: clipText(checkedQuote.quote, 90) };
     }
     if (exclusions.items.length === 0 || typeof filterPriorTurns !== 'function') return out;
     const filePath = safeResolve(archiveDir, 'summons', `${out.id}.json`);
@@ -1374,8 +1380,8 @@ async function loadEarlierThreadsForRef(archiveDir, {
     return {
       ...out,
       question: given(safeHuman.text).trim(),
-      rawAnswer: safeAgent.text,
-      answer: firstSentences(safeAgent.text, SHORT_ANSWER_MAX_CHARS),
+      rawAnswer: given(safeAgent.text).trim(),
+      answer: firstSentences(given(safeAgent.text).trim(), SHORT_ANSWER_MAX_CHARS),
     };
   };
 
