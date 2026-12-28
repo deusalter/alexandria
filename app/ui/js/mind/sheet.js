@@ -501,8 +501,10 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
     const info = readFrontProp(frontSrc, key, type);
     if (!info) return false;
     close();
+    const hadValSpan = !!propEl.querySelector('.md-prop-val');
     const valSpan = propEl.querySelector('.md-prop-val') || propEl.appendChild(h('span', { class: 'md-prop-val' }));
     const oldChildren = [...valSpan.childNodes];
+    const restoreVal = () => (hadValSpan ? valSpan.replaceChildren(...oldChildren) : valSpan.remove());
     const input = h('input', {
       type: 'text',
       class: 'md-prop-edit',
@@ -520,10 +522,10 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
         if (curBlock && curBlock.kind === 'front') {
           const updated = writeFrontProp(src.slice(curBlock.start, curBlock.end), key, nextRaw, type);
           if (updated !== src.slice(curBlock.start, curBlock.end)) swap(curBlock.start, curBlock.end, updated);
-          else valSpan.replaceChildren(...oldChildren);
+          else restoreVal();
         }
       } else {
-        valSpan.replaceChildren(...oldChildren);
+        restoreVal();
       }
       if (move) {
         const frontEl = el.children[blockIndex];
