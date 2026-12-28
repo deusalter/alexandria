@@ -171,7 +171,11 @@ export function makeSides(o) {
   o.page.addEventListener('pointerdown', (e) => { if (told && !e.target.closest('.said-spot')) tell(null); });
   const soon = () => { frame ||= requestAnimationFrame(place); }, lay = () => { layoutMargins(P); openings?.beside(P.items.left.filter((it) => it._shown).map((it) => it.el)); };
   // One that is asked to keep in sight rises from the foot of the window as far as it must, with what stands under it, and goes away with its words.
-  P.rise = (el, under = () => []) => (top) => { const box = view.scrollDOM.getBoundingClientRect(), high = under().reduce((n, e) => n + 14 + e.getBoundingClientRect().height, el.getBoundingClientRect().height); return Math.max(Math.min(top, Math.max(box.bottom - high - 26, top - high)), Math.min(box.top + 34, top + 60)); };
+  P.rise = (el, under = () => [], edge = 0) => (top) => {
+    const box = view.scrollDOM.getBoundingClientRect(), high = under().reduce((n, e) => n + 14 + e.getBoundingClientRect().height, el.getBoundingClientRect().height);
+    const last = Math.max(box.bottom - (edge || 26), top - edge) - high;
+    return Math.max(Math.min(top, last), Math.min(box.top + (edge || 34), top + 60));
+  };
   let rising = 0; view.scrollDOM.addEventListener('scroll', () => { if (!rising && !o.narrow() && P.items.left.some((it) => it.rise)) rising = requestAnimationFrame(() => { rising = 0; if (!dead) lay(); }); }, { passive: true });
   function update(u) {
     if (u.docChanged) { for (const it of new Set([...mine, ...said, ...P.items.left])) { if (it.from == null) continue; it.from = u.changes.mapPos(it.from, it.what ? 1 : -1); if (it.to != null) it.to = Math.max(it.from, u.changes.mapPos(it.to, -1)); if (it.what === 'note') it.key = 'n' + it.from; if (it.what === 'cite') it.key = 'c' + it.from; } }
