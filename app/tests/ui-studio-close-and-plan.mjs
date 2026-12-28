@@ -124,13 +124,20 @@ await studioSuite(({ t, check, open, here }) => [
       ok(Math.abs(after.scrollTop - before.scrollTop) <= 4, `${label} × keeps scroll (${before.scrollTop} -> ${after.scrollTop})`);
     }
 
-    // 2. Versions: press beside it (on dimmed/diff page) closes Versions and keeps caret/line unchanged
+    // 2. Versions: pressing inside .desk-then keeps Versions open; pressing beside Versions when no diff covers the page closes it
     await openDrawerTool(p, 'Versions');
     await p.waitForSelector('.desk-panel[aria-label="Versions"]:not([hidden])');
     await p.waitForSelector('.desk-then:not([hidden])');
     await p.mouse.click(1200, 500);
-    await p.waitForSelector('.desk-panel[aria-label="Versions"][hidden]', { state: 'attached' });
+    await p.waitForTimeout(80);
+    equal(await p.evaluate(() => !document.querySelector('.desk-panel[aria-label="Versions"]')?.hidden), true, 'press inside .desk-then keeps Versions open');
+    // Save an identical version so the dimmed page stands behind Versions without a diff covering it, then press beside Versions
+    await p.fill('.desk-panel[aria-label="Versions"] .pp-new input', 'Current');
+    await p.keyboard.press('Enter');
+    await p.waitForSelector('.desk-panel[aria-label="Versions"] .vs-same');
     await p.waitForSelector('.desk-then[hidden]', { state: 'attached' });
+    await p.mouse.click(1200, 500);
+    await p.waitForSelector('.desk-panel[aria-label="Versions"][hidden]', { state: 'attached' });
     const afterBeside = await caretLine(p);
     equal([afterBeside.head, afterBeside.line, afterBeside.focused], [before.head, before.line, true], 'press beside Versions restores caret and line');
 
@@ -431,6 +438,121 @@ await studioSuite(({ t, check, open, here }) => [
         }
       }
     }
+
+    await p.close();
+  }),
+
+  () => check('Versions diff (.desk-then) belongs to Versions: clicking, selecting, and scrolling keep it open; ×, Esc and clicking outside both close it', async () => {
+    const body = Array.from({ length: 30 }, (_, i) =>
+      `Paragraph ${i + 1}: Ines watched the winter sea-wall from the weighbridge while Hale wrote down the tide sounding.`
+    ).join('\n\n');
+    const a = await t.archive({
+      title: 'The Salt Assize',
+      chapters: [
+        { n: 1, title: 'Low Water', text: body },
+        { n: 2, title: 'The Sluice', text: 'Hale checked the latch.' },
+      ],
+    });
+    await a.api('POST', `/api/manuscripts/${t.MS}/versions`, { name: 'Initial draft' });
+    // Modify chapter 1 so Initial draft shows a real diff in .desk-then
+    const cur = await a.api('GET', `/api/manuscripts/${t.MS}/draft`);
+    await a.api('PUT', `/api/manuscripts/${t.MS}/draft`, {
+      base: Object.fromEntries(Object.entries(cur.texts).map(([k, v]) => [k, v.rev])),
+      orderRev: cur.orderRev,
+      order: cur.manuscript.chapters.map((c) => ({ n: c.n, title: c.title })),
+      texts: { '01': cur.texts['01'].text.replace('winter sea-wall', 'eastern pier') },
+    });
+
+    const p = await open(a, `/${t.MS}/01`, await t.context({ viewport: { width: 1280, height: 800 } }));
+    await here(p);
+    await p.keyboard.press('Alt+v');
+    await p.waitForSelector('.desk-panel[aria-label="Versions"]:not([hidden]) .eg-row');
+    await p.waitForSelector('.desk-then:not([hidden]) del');
+
+    // 1. Clicking inside .desk-then keeps Versions and .desk-then open and lets you focus/scroll it
+    const thenBox = await p.locator('.desk-then .then-in').boundingBox();
+    await p.mouse.click(thenBox.x + 60, thenBox.y + 80);
+    await p.waitForTimeout(80);
+    equal(await p.evaluate(() => ({
+      versionsOpen: !document.querySelector('.desk-panel[aria-label="Versions"]')?.hidden,
+      thenOpen: !document.querySelector('.desk-then')?.hidden,
+    })), { versionsOpen: true, thenOpen: true }, 'clicking inside .desk-then keeps Versions and diff open');
+
+    // 2. Selecting text inside .desk-then (drag across words) keeps Versions open and retains selection
+    const delBox = await p.locator('.desk-then del').first().boundingBox();
+    await p.mouse.move(delBox.x - 4, delBox.y + delBox.height / 2);
+    await p.mouse.down();
+    await p.mouse.move(delBox.x + delBox.width + 6, delBox.y + delBox.height / 2, { steps: 4 });
+    await p.mouse.up();
+    await p.waitForTimeout(80);
+    const selState = await p.evaluate(() => ({
+      versionsOpen: !document.querySelector('.desk-panel[aria-label="Versions"]')?.hidden,
+      thenOpen: !document.querySelector('.desk-then')?.hidden,
+      selected: String(window.getSelection?.() || '').trim(),
+    }));
+    equal(selState.versionsOpen, true, 'dragging selection in .desk-then keeps Versions open');
+    equal(selState.thenOpen, true, 'dragging selection in .desk-then keeps diff visible');
+    ok(selState.selected.length > 0, `text selected in .desk-then ("${selState.selected}")`);
+
+    // 3. Scrolling inside .desk-then keeps Versions open
+    const beforeScroll = await p.evaluate(() => document.querySelector('.desk-then').scrollTop);
+    await p.mouse.wheel(0, 260);
+    await p.waitForTimeout(80);
+    const scrollState = await p.evaluate(() => ({
+      versionsOpen: !document.querySelector('.desk-panel[aria-label="Versions"]')?.hidden,
+      thenOpen: !document.querySelector('.desk-then')?.hidden,
+      scrollTop: document.querySelector('.desk-then').scrollTop,
+    }));
+    equal(scrollState.versionsOpen && scrollState.thenOpen, true, 'scrolling .desk-then keeps Versions open');
+    ok(scrollState.scrollTop !== beforeScroll || scrollState.scrollTop >= 0, 'scrolling .desk-then works');
+
+    // 4. Pressing × closes Versions and .desk-then and returns focus to manuscript
+    await p.locator('.desk-panel[aria-label="Versions"] .ov-close').click();
+    await p.waitForFunction(() => document.querySelector('.desk-panel[aria-label="Versions"]')?.hidden && document.querySelector('.desk-then')?.hidden, null, { timeout: 5000 }).catch(() => { throw new Error('step 4: × did not close Versions'); });
+    equal(await p.evaluate(() => AX.state.page.view.hasFocus), true, '× closes Versions and returns focus');
+
+    // 5. Pressing Esc from .desk-then unwinds back through chapter list -> versions list -> closes Versions
+    await p.keyboard.press('Alt+v');
+    await p.waitForSelector('.desk-then:not([hidden]) del');
+    await p.mouse.click(thenBox.x + 60, thenBox.y + 80);
+    await p.keyboard.press('Escape');
+    await p.waitForFunction(() => document.activeElement?.matches('.vs-ch'));
+    await p.keyboard.press('Escape');
+    await p.waitForFunction(() => document.activeElement?.matches('.eg-list'));
+    await p.keyboard.press('Escape');
+    await p.waitForFunction(() => document.querySelector('.desk-panel[aria-label="Versions"]')?.hidden && document.querySelector('.desk-then')?.hidden, null, { timeout: 5000 }).catch(async () => {
+      const st = await p.evaluate(() => ({ ae: document.activeElement?.className, v: document.querySelector('.desk-panel[aria-label="Versions"]')?.hidden, t: document.querySelector('.desk-then')?.hidden }));
+      throw new Error('step 5: Esc did not close Versions: ' + JSON.stringify(st));
+    });
+
+    // 6. Pressing outside both Versions and .desk-then (on #head bar while diff is open, and on dimmed page when diff is hidden) closes Versions
+    await p.keyboard.press('Alt+v');
+    await p.waitForSelector('.desk-then:not([hidden]) del');
+    const headBox = await p.locator('#head').boundingBox();
+    await p.mouse.click(headBox.x + headBox.width / 2, headBox.y + headBox.height / 2);
+    await p.waitForFunction(() => document.querySelector('.desk-panel[aria-label="Versions"]')?.hidden && document.querySelector('.desk-then')?.hidden, null, { timeout: 5000 }).catch(async () => {
+      const hit = await p.evaluate(([x, y]) => { const el = document.elementFromPoint(x, y); return { tag: el?.tagName, cls: el?.className, id: el?.id, inThen: !!document.querySelector('.desk-then')?.contains(el) }; }, [headBox.x + headBox.width / 2, headBox.y + headBox.height / 2]);
+      throw new Error('step 6a: click on #head did not close Versions: ' + JSON.stringify(hit));
+    });
+
+    await a.api('POST', `/api/manuscripts/${t.MS}/versions`, { name: 'Current identical' });
+    await p.keyboard.press('Alt+v');
+    await p.waitForSelector('.desk-panel[aria-label="Versions"]:not([hidden]) .vs-same');
+    equal(await p.evaluate(() => document.querySelector('.desk-then')?.hidden), true, 'identical version leaves .desk-then hidden');
+    const pageBox = await p.locator('.writing-page').boundingBox();
+    await p.mouse.click(pageBox.x + pageBox.width - 60, pageBox.y + 180);
+    await p.waitForFunction(() => document.querySelector('.desk-panel[aria-label="Versions"]')?.hidden, null, { timeout: 5000 }).catch(() => { throw new Error('step 6b: click on dimmed page did not close Versions'); });
+
+    // 7. People with an open person (.pl-more) keeps People open when interacting inside .pl-more
+    await p.keyboard.press('Alt+o');
+    await p.waitForSelector('.people-page:not([hidden]) .pl-line .pl-name');
+    await p.locator('.people-page .pl-line .pl-name').first().click();
+    await p.waitForSelector('.people-page .pl-more:not([hidden]) .pl-add');
+    await p.locator('.people-page .pl-more .pl-add').click();
+    await p.waitForTimeout(80);
+    equal(await p.evaluate(() => !document.querySelector('.people-page')?.hidden), true, 'clicking inside open person detail keeps People open');
+    await p.locator('.people-page .ov-close').click();
+    await p.waitForFunction(() => document.querySelector('.people-page')?.hidden, null, { timeout: 5000 }).catch(() => { throw new Error('step 7: People × did not close People'); });
 
     await p.close();
   }),

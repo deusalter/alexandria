@@ -115,6 +115,45 @@ export function makePlanCards(o) {
   let dead = false;
   let loaded = false;
   let knownEmptyRev = '';
+  let pendingPlan = null;
+
+  function clearPendingPlan() {
+    if (!pendingPlan) return;
+    document.removeEventListener('keydown', pendingPlan.onKey, true);
+    pendingPlan = null;
+  }
+
+  function startPendingPlan(num) {
+    clearPendingPlan();
+    const keys = [];
+    const onKey = (e) => {
+      if (dead || !opened.has(num)) { clearPendingPlan(); return; }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        clearPendingPlan();
+        close(num, true);
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+      if (document.activeElement !== document.body) return;
+      if (e.key === 'Backspace') { e.preventDefault(); e.stopImmediatePropagation(); keys.pop(); }
+      else if (e.key === 'Enter') { e.preventDefault(); e.stopImmediatePropagation(); keys.push('\n'); }
+      else if (e.key.length === 1) { e.preventDefault(); e.stopImmediatePropagation(); keys.push(e.key); }
+    };
+    document.addEventListener('keydown', onKey, true);
+    pendingPlan = { num, keys, onKey };
+  }
+
+  function flushPendingPlan(num, area) {
+    if (!pendingPlan || pendingPlan.num !== num) return;
+    const queued = pendingPlan.keys.slice();
+    clearPendingPlan();
+    if (!queued.length || !area) return;
+    area.value += queued.join('');
+    area.setSelectionRange(area.value.length, area.value.length);
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+  }
 
   const sendPlan = (id, n, payload) =>
     api('PUT', `/api/manuscripts/${encodeURIComponent(id)}/plans/${Number(n)}`, payload);
@@ -388,10 +427,12 @@ export function makePlanCards(o) {
       if (dead || !opened.has(num)) return false;
       const cur = domByN.get(num);
       if (!cur?.area.isConnected) return false;
-      autoHeight(cur.area);
       cur.area.focus({ preventScroll: true });
       cur.area.setSelectionRange(cur.area.value.length, cur.area.value.length);
-      return document.activeElement === cur.area;
+      if (document.activeElement !== cur.area) return false;
+      flushPendingPlan(num, cur.area);
+      autoHeight(cur.area);
+      return true;
     };
     const revealWrap = (el) => {
       if (!el?.isConnected || !view) return false;
@@ -407,7 +448,11 @@ export function makePlanCards(o) {
       return true;
     };
     // Take the caret off the manuscript in this very press before any dispatch or next frame can see a key.
-    if (focus && !focusNow() && view?.hasFocus) view.contentDOM.blur();
+    const focusedAtOnce = focus && focusNow();
+    if (focus && !focusedAtOnce) {
+      if (view?.hasFocus) view.contentDOM.blur();
+      startPendingPlan(num);
+    }
     if (view && !dead) {
       const s = focus ? sectionOf(view.state, 'chapter', num) : null;
       const mounted = Boolean(domByN.get(num)?.wrap.isConnected);
@@ -418,7 +463,7 @@ export function makePlanCards(o) {
       view.dispatch({ effects });
       if (focus) {
         const settle = (tries = 0) => {
-          if (dead || !opened.has(num)) return;
+          if (dead || !opened.has(num)) { clearPendingPlan(); return; }
           const cur = domByN.get(num);
           if (cur?.wrap.isConnected && cur.wrap.getBoundingClientRect().height > 0) {
             revealWrap(cur.wrap);
@@ -428,6 +473,7 @@ export function makePlanCards(o) {
             view.dispatch({ effects: [EditorView.scrollIntoView(s.pos, { y: 'start', yMargin })] });
           }
           if (tries < 30) requestAnimationFrame(() => settle(tries + 1));
+          else clearPendingPlan();
         };
         if (scrollViaCm) {
           requestAnimationFrame(() => settle(0));
@@ -443,7 +489,7 @@ export function makePlanCards(o) {
               return { connected: false };
             },
             write(m) {
-              if (dead || !opened.has(num)) return;
+              if (dead || !opened.has(num)) { clearPendingPlan(); return; }
               if (m.connected) {
                 if (m.top < m.topEdge) {
                   view.scrollDOM.scrollTop += m.top - m.topEdge;
@@ -465,6 +511,7 @@ export function makePlanCards(o) {
   }
 
   function closeAll() {
+    clearPendingPlan();
     if (!opened.size) return;
     returnSpots.clear();
     for (const num of [...opened]) {
@@ -478,6 +525,7 @@ export function makePlanCards(o) {
 
   function close(n, returnFocus = false) {
     const num = Number(n);
+    if (pendingPlan?.num === num) clearPendingPlan();
     if (!opened.has(num)) return;
     const spot = returnSpots.get(num);
     returnSpots.delete(num);
@@ -572,6 +620,7 @@ export function makePlanCards(o) {
     settle: () => planKeeper.settle(msId, sendPlan),
     destroy() {
       dead = true;
+      clearPendingPlan();
       unsub();
       planKeeper.flush(msId, null, sendPlan);
       domByN.clear();
