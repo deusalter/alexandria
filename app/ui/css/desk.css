@@ -237,6 +237,8 @@ html[data-theme=lucubration][data-light=night] .blank-paper { background-image: 
 /* Your days: the manuscript as an open book, seen from its head. */
 .desk-days { position: absolute; inset: 0; z-index: 5; overflow: hidden; background: var(--leaf); color: var(--ink); } .desk-days[hidden] { display: none; } .desk-days.over { cursor: pointer; }
 .desk-days > .ov-close { position: absolute; top: var(--s-3); inset-inline-end: var(--s-4); z-index: 6; }
+.desk-panel > .ov-close { position: absolute; top: var(--s-4); inset-inline-end: var(--s-2); z-index: 2; }
+.desk-panel:has(> .ov-close) > .pp-top:first-child { margin-inline-end: calc(var(--s-2) + var(--control-h, 36px) + var(--s-1)); }
 .days-leaves, .days-over { position: absolute; inset: 0; width: 100%; height: 100%; } .days-over path { fill: none; } .days-board, .days-spine { stroke: var(--ink); stroke-linecap: round; } .days-on { stroke: var(--accent); stroke-linecap: round; }
 [data-theme=zwischenraum] .desk-days, [data-theme=engine] .desk-days { --leaf-bend: 1; } [data-theme=proof] .desk-days { --leaf-bend: .7; } [data-theme=tacet] .desk-days { --leaf-bend: .2; --leaf-pen: .6; }
 .days-names { font-family: var(--f-display); font-style: italic; } .days-names text { fill: var(--ink); } .days-names path { stroke: var(--ink-soft); }
