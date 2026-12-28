@@ -3,6 +3,7 @@
 import { on } from './bus.js';
 import { keyed } from './commands.js';
 import { h } from './dom.js';
+import { headSpace } from './head-space.js';
 
 const GAP = 10;
 const EDGE = 12;
@@ -140,15 +141,11 @@ export function openLeaf(o = {}) {
   setFoot(o.foot);
 
   function viewportEdges() {
-    const headElTop = document.getElementById('head');
-    const headRect = headElTop?.getBoundingClientRect();
-    const headStyle = headElTop && getComputedStyle(headElTop);
-    const headOpen = headRect && headRect.width > 0 && headRect.height > 0 && parseFloat(headStyle.opacity) > 0.1 && headStyle.pointerEvents !== 'none';
-    const isLeftBar = document.documentElement.dataset.nav === 'left';
+    const hs = headSpace();
     return {
-      left: headOpen && isLeftBar && headRect.right > EDGE ? Math.ceil(headRect.right) + 8 : EDGE,
+      left: Math.max(EDGE, hs.left ? hs.left + 8 : EDGE),
       right: innerWidth - EDGE,
-      top: Math.max(EDGE, headOpen && !isLeftBar ? Math.ceil(headRect.bottom) + 6 : EDGE),
+      top: Math.max(EDGE, hs.top ? hs.top + 6 : EDGE),
       bottom: innerHeight - EDGE,
     };
   }
