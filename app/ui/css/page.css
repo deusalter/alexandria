@@ -409,7 +409,7 @@ html[data-theme] .reading-host .selbar button { min-height: calc(32 * var(--u, 1
 .word-leaf .lw-word { flex: 1; min-width: 0; width: auto; height: auto; padding: var(--s-1) var(--s-1); margin-inline-start: calc(-1 * var(--s-1)); border: 0; font-family: var(--f-display); font-weight: var(--title-weight, 400); font-style: var(--title-style, normal); font-size: var(--t-4); line-height: 1.2; }
 .word-leaf .lw-lang { position: static; flex: none; padding-inline-start: 0; background: none; }
 .word-leaf .lw-lang:empty { display: none; }
-.word-leaf .lw-head { margin: 0; font-family: var(--f-display); font-weight: var(--title-weight, 400); font-style: var(--title-style, normal); font-size: var(--t-4); line-height: 1.25; overflow-wrap: anywhere; }
+.word-leaf .lw-head { margin: 0; padding: 0; color: var(--ink); font-family: var(--f-display); font-weight: var(--title-weight, 400); font-style: var(--title-style, normal); font-size: var(--t-4); line-height: 1.25; overflow-wrap: anywhere; }
 .word-leaf .lw-of, .word-leaf .lw-ipa { font-family: var(--f-text); font-size: var(--t-2); font-style: normal; font-weight: 400; color: var(--ink-soft); }
 .word-leaf .lw-entry, .word-leaf .lw-none, .word-leaf .lw-how { margin: 0; padding: 0; font-family: var(--f-text); }
 .word-leaf .lw-entry + .lw-entry { margin-top: var(--s-3); padding-top: var(--s-3); border-top: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); }
