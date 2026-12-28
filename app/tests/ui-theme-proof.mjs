@@ -43,7 +43,7 @@ try {
     }
   });
   await runner.check('beside its details a book is its picture', async () => {
-    const p = await open(`#library/${id}/details`); await shelf(p); assert.equal(await p.locator('.p-words').count(), 0);
+    const p = await open(`#library/${id}/details?edit=1`); await shelf(p); assert.equal(await p.locator('.p-words').count(), 0);
     assert.equal(await p.locator('.st-book').getAttribute('aria-label').then((x) => !!x), true); await p.context().close();
   });
   await runner.check('the opening initial stands flush left and clear below, and short-title plates keep clear of the label above', async () => {
@@ -211,7 +211,7 @@ try {
     });
     assert.notEqual(contents1280.panelBg, contents1280.pageBg, 'Contents sheet must differ from page ground');
     assert.ok(veilWide.includes('0.5') && contents1280.veil.includes('0.25'), `veil must halve at 1280: wide=${veilWide} narrow=${contents1280.veil}`);
-    assert.ok(contents1280.tenLeft >= 20, `Contents number "10" must be inset at 1280: ${JSON.stringify(contents1280)}`);
+    assert.ok(Math.abs(contents1280.tenLeft - 24) <= 1, `Contents number "10" must sit at 24px inset at 1280: ${JSON.stringify(contents1280)}`);
     assert.equal(contents1280.hereLeft, 0, `current-row bar stays at left edge: ${JSON.stringify(contents1280)}`);
     await p.context().close();
     await fetch(srv.baseUrl + '/api/state', {

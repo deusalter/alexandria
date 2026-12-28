@@ -165,6 +165,9 @@ html[data-theme=proof] body.hand-open :is(.reading-host, .desk-host)::after {
 @media (max-width: 87.5em) {
   html[data-theme=proof] { --pf-veil: rgba(22, 23, 30, .07); }
   html[data-theme=proof][data-light=night] { --pf-veil: rgba(7, 8, 12, .25); }
+  html[data-theme=proof] .page-panel:not(.desk-panel) { --edge: calc(24 * var(--u, 1px)); }
+  html[data-theme=proof] .page-panel:not(.desk-panel) .pp-row.chapter { gap: var(--s-2); align-items: baseline; }
+  html[data-theme=proof] .page-panel:not(.desk-panel) .pp-n { position: static; flex: none; min-width: 2ch; width: auto; text-align: start; }
 }
 
 /* Facing-pages fore-edge at night: quiet tooth balanced to the page's brightness on both sides. */
