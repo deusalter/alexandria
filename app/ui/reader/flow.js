@@ -797,12 +797,20 @@ export function makeFlow(scroller, o) {
     scroller.parentElement.classList.toggle('turning', type.turned); if (type.turned) scroller.scrollTop = 0; geo = geometry(); size = scroller.clientWidth * 1e5 + scroller.clientHeight;   lie();   // measured as it will stand: turned pages are higher than the scrolled one
     leafBed.invalidate();
     const P = active;
-    for (const [, Q] of pages) if (Q.page && Q !== P) { Q.setting = null; if (Q.page.isConnected) Q.page.remove(); }
+    for (const [, Q] of pages) if (Q.page && Q !== P) { Q.setting = null; if (type.turned && Q.page.isConnected) Q.page.remove(); }
     if (P?.page && !type.turned) dress(P);
     o.onSet?.(gone); if (!at || !P) return;
     active = null;
     if (!type.turned && !P.page.isConnected) { scroller.append(P.page); dress(P); }
     setActive(P, true); o.onReflow?.(P);
+    if (!type.turned) {
+      const activeId = P.id;
+      afterPaint(() => {
+        if (active?.id !== activeId || type.turned) return;
+        for (const [, Q] of pages) if (Q.page && Q !== active && Q.page.isConnected && !Q.setting) { steady(() => dress(Q)); settle(Q); }
+        surround();
+      });
+    }
     if (type.turned && at.behind && P.tail) { sheet = P.sheets - 1; P.col.scrollLeft = to(P, sheet); settle(P); know(); tell(); return; }   // you stay on the page behind the last words
     const words = (p) => { const x = p?.block && P.blocks.get(p.block); return x && (x.el._text ? rangeOf(x.el, p.at, p.at + 1) || x.el : x.el); }, x = words(at), mid = type.turned && x && words(at.mid);
     // A line less above, and the first words of the page you turned to stand at the foot of the one before: it stays open all the same.

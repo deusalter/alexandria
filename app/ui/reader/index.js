@@ -1106,7 +1106,7 @@ export function mount(host, route, ctx) {
     ctx.notesUnder?.() ? 'u' : 'm',
     ctx.foldLeft?.() ? 'f' : 'o',
   ].join('|');
-  const canSuspend = () => !dead && !ctx.quote && Boolean(flow.active) && !ctx.voice?.now?.on && !scan && ocrMode !== 'running';
+  const canSuspend = () => !dead && !ctx.quote && Boolean(flow.active) && !ctx.voice?.now && !scan && ocrMode !== 'running';
   function suspend() {
     if (suspended || dead) return;
     suspended = true;

@@ -205,6 +205,8 @@ export function mount(main, route, shell) {
       if (!fast) { refold(now.reader.flow, lay); now.reader.again(); }
       if (now.dirty) { now.dirty = false; now.reader.follow?.(); now.reader.flow?.ending?.(); }
       now.arg = route.arg;
+    } else if (route.query.get('from') || route.query.get('at')) {
+      close();
     } else {
       const fast = now.reader.resume();
       if (now.reader.show(route)) {
