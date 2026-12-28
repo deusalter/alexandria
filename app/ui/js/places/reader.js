@@ -13,7 +13,7 @@ import { fold, refold } from '../mind/fold.js';
 import { agentGloss, answersFor, drawFurniture, drawOpening, said } from '../page.js';
 import { bookEnd } from './book-end.js';
 import { announce, emptyState, nothing, toast } from '../pieces.js';
-import { readOn } from '../read.js';
+import { readOn, readThrough } from '../read.js';
 import { behind, go, lastText } from '../router.js';
 import { scale, textZoom } from '../scale.js';
 import { state } from '../state.js';
@@ -140,7 +140,7 @@ const context = shell => ({
   push: (address, more) => { if (state.route.surface !== 'reader') return; shell.push(address, more); if (now) now.arg = state.route.arg; },
   back: () => shell.back(),
   canStepBack: (textId) => { const p = behind(); return Boolean(p && p.hash === '#reader/' + textId); },
-  readOn,
+  readOn, readThrough,
   quiet: yes => document.body.classList.toggle('quiet', yes),
   over: e => ['theme-menu', 'hand'].some(isShown) || evidence.isOpen() || (askOpen() && /^([kcx]|escape)$/i.test(e.key)),
   empty: firstPages,

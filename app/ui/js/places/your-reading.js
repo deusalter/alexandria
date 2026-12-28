@@ -7,6 +7,7 @@ import { nothing, toast } from '../pieces.js';
 import { scale } from '../scale.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
+import { lastLineChoice, stillReading } from '../read.js';
 import { readingDays } from '../../reading/days.js';
 import { bookRemaining, buildCandleTable, formatDuration } from '../../reading/candles-data.js';
 import { flameSvg, renderCandlesCanvas, renderMonthStubs } from '../../reading/candles-art.js';
@@ -565,7 +566,8 @@ export function mount(main, _route, ctx) {
       const b = layout.book;
       const cur = table.currentBook;
       const bookExists = Boolean(A.get(cur.id));
-      const href = '#reader/' + encodeURIComponent(cur.lastRow.chapter || cur.id);
+      const choice = bookExists && lastLineChoice(A.get(cur.id)), done = choice === 'read';
+      const href = '#reader/' + (done ? encodeURIComponent(cur.id) + '?from=start' : encodeURIComponent(cur.lastRow.chapter || cur.id));
       const bookName = titleOf(cur.id);
 
       if (bookExists) {
@@ -583,7 +585,7 @@ export function mount(main, _route, ctx) {
         }));
       }
 
-      const leftText = remaining
+      const leftText = choice === 'reading' ? 'Reading' : remaining
         ? (remaining.finished
           ? 'Finished'
           : [remaining.remainingSeconds ? `${formatDuration(remaining.remainingSeconds)} left` : '',
@@ -603,7 +605,12 @@ export function mount(main, _route, ctx) {
       bookExists
         ? h('a', { class: 'cd-book-title', href }, bookName)
         : h('div', { class: 'cd-book-title' }, bookName),
-      leftText ? h('div', { class: 'cd-book-left' }, leftText) : null,
+      leftText ? h('div', { class: 'cd-book-left' }, leftText,
+        done ? h('button', {
+          type: 'button', class: 'word still-reading', onclick() {
+            stillReading(A.get(cur.id)); remainingForBook = null; loadBookRemaining();
+          },
+        }, 'Still reading') : null) : null,
       paceLine ? h('div', { class: 'cd-book-pace' }, paceLine) : null));
     }
   }
@@ -851,6 +858,11 @@ export function mount(main, _route, ctx) {
       remaining = bookRemaining(chapters, cur);
       const notes = (A.annotations || []).filter(a => a.workId === cur.id);
       foreEdge = buildBookForeEdge(chapters, cur.rows, notes, { id: cur.id, spineColor: bookColor(cur.id) });
+      const choice = w && lastLineChoice(w);
+      if (choice && remaining) {
+        remaining.finished = choice === 'read';
+        if (foreEdge) foreEdge.finished = remaining.finished;
+      }
       if (lastLayout) repaintPointer(); else redrawStage();
     }).catch(() => {});
   }

@@ -8,7 +8,7 @@ import { emit, on } from '../bus.js';
 import { h, picture as pictureOf } from '../dom.js';
 import { offer, takesBack } from '../mind/templates.js';
 import { choice, count, markChoice, roam, toast } from '../pieces.js';
-import { tell, youSay } from '../read.js';
+import { lastLineChoice, stillReading, tell, through, youSay } from '../read.js';
 import { behind, back, go, hrefFor, openLabel, openTarget } from '../router.js';
 import { capitals } from '../script.js';
 import { scale, textZoom } from '../scale.js';
@@ -705,6 +705,10 @@ export function mountDetails(page, app, w) {
     factsEl.hidden = !facts.length;
     factsEl.replaceChildren(...facts.flatMap((f, i) => (i ? [h('span', { class: 'sep', 'aria-hidden': 'true' }, '·'), h('span', null, f)] : [h('span', null, f)])));
 
+    if (lastLineChoice(w) === 'read') factsEl.append(h('span', { class: 'sep', 'aria-hidden': 'true' }, '·'),
+      h('button', { type: 'button', class: 'word still-reading', onclick() {
+        stillReading(w); rebuildData(); renderAll(); openBtn.focus({ preventScroll: true });
+      } }, 'Still reading'));
     const label = openLabel(w);
     openBtn.textContent = label;
     openBtn.setAttribute('aria-label', `${label} ${w.title || w.id}`);
@@ -802,7 +806,7 @@ export function mountDetails(page, app, w) {
     }
 
     if (model.progress > 0 && excerpt.lines.length) {
-      const where = ['Where you paused', pageRange(excerpt.title) ? '' : cleanChapterLabel(excerpt.title), `p. ${pageModel.formatPage(model.currentPage)}`].filter(Boolean).join(' · ');
+      const where = through(w) ? (pageRange(excerpt.title) ? '' : cleanChapterLabel(excerpt.title)) : ['Where you paused', pageRange(excerpt.title) ? '' : cleanChapterLabel(excerpt.title), `p. ${pageModel.formatPage(model.currentPage)}`].filter(Boolean).join(' · ');
       focusEl.replaceChildren(
         h('a', { class: 'bs-focus-link', href: openTarget(w.id) },
           h('span', { class: 'bs-focus-where' },

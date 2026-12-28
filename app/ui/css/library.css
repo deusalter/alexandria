@@ -21,10 +21,10 @@
 .lib-hand:not(:has(.lib-go)):has(.lib-said) { grid-template-columns: minmax(0, 5fr) minmax(0, 4fr); }
 .lib-title-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s-3); min-width: 0; max-width: 100%; }
 .lib-title-row > .lib-title { flex: 0 1 auto; min-width: 0; max-width: 100%; }
-.lib-about { flex: none; font-size: var(--t-2); line-height: var(--l-2); color: var(--ground-soft); white-space: nowrap; }
-.lib-about:hover, .lib-about:focus-visible { color: var(--ground-ink); text-decoration: underline; text-underline-offset: .2em; }
-.lib-journal .lib-about { color: var(--ink-soft); }
-.lib-journal .lib-about:hover, .lib-journal .lib-about:focus-visible { color: var(--ink); }
+.lib-title-action { flex: none; font-size: var(--t-2); line-height: var(--l-2); color: var(--ground-soft); white-space: nowrap; }
+.lib-title-action:hover, .lib-title-action:focus-visible { color: var(--ground-ink); text-decoration: underline; text-underline-offset: .2em; }
+.lib-journal .lib-title-action { color: var(--ink-soft); }
+.lib-journal .lib-title-action:hover, .lib-journal .lib-title-action:focus-visible { color: var(--ink); }
 .lib-hand::before { content: ""; position: absolute; top: 0; left: var(--edge); right: var(--edge); height: 1px; background: currentColor; opacity: .4; }
 .lib-hand p { margin: 0; } .lib-by, .lib-of { font-size: var(--t-2); line-height: var(--l-2); color: var(--ground-soft); font-style: var(--bar-style, normal); }
 .lib-title { margin: calc(2 * var(--u)) 0 var(--s-1); font: var(--title-style) var(--title-weight) var(--t-6)/1.2 var(--f-display); letter-spacing: -.012em; text-wrap: balance; }
@@ -37,7 +37,7 @@
 .page.library[data-shelf=case] .lib-book { display: flex; align-items: baseline; gap: var(--s-4); white-space: nowrap; overflow: hidden; }
 .page.library[data-shelf=case] .lib-hand:not(.lib-journal) .lib-title-row { order: -1; display: contents; }
 .page.library[data-shelf=case] .lib-title { order: -1; margin: 0; overflow-wrap: break-word; text-wrap: nowrap; font-size: var(--t-5); line-height: var(--l-5); } .page.library[data-shelf=case] .lib-book > p { flex: none; }
-.page.library[data-shelf=case] .lib-hand:not(.lib-journal) .lib-about { order: 2; }
+.page.library[data-shelf=case] .lib-hand:not(.lib-journal) .lib-title-action { order: 2; }
 .page.library[data-shelf=case] .lib-title.long { font-size: var(--t-4); line-height: var(--l-4); } .page.library[data-shelf=case] .lib-title.longer { font-size: var(--t-3); line-height: var(--l-3); text-wrap: balance; white-space: normal; }
 .page.library[data-shelf=case] .lib-title.longest { flex: 0 0 100%; font-size: var(--t-2); line-height: var(--l-2); text-wrap: wrap; white-space: normal; } .page.library[data-shelf=case] .lib-book:has(.longest) { flex-wrap: wrap; row-gap: 0; }
 .page.library[data-shelf=case] .lib-book:has(.longest) > .lib-by { flex: 0 1 auto; min-width: 0; max-width: 100%; height: 1lh; white-space: normal; overflow: hidden; } .page.library[data-shelf=case] .lib-book:has(.longest) > .lib-by > .lib-who { display: inline-block; max-width: 100%; white-space: pre; overflow: hidden; text-overflow: ellipsis; vertical-align: top; }
