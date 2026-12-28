@@ -45,7 +45,7 @@ export function dialogue(act) {
     const its = AGENTS.filter(x => now.two.includes(x) !== (x === id));
     return its.length > 1 ? { two: its } : { two: null, agent: its[0] };
   };
-  const sendOff = h('button', { type: 'button', class: 'mbt dl-errand', hidden: true, onclick: () => act.errand() }, 'Errand');
+  const sendOff = h('button', { type: 'button', class: 'mbt dl-errand', hidden: true, onclick: () => act.errand() });
   const form = h('form', { class: 'dl-form' }, line, send),
     beside = h('div', { class: 'dl-beside', hidden: true });
   const close = h(
@@ -116,10 +116,10 @@ export function dialogue(act) {
   function rows() {
     const writing = !!line.value.trim() || !now.turns.length;
     who.hidden = running() || who.childElementCount < 2 || !writing;
-    sendOff.hidden = !act.errand || !!now.two || !!now.slip || !!now.turns.length || !line.value.trim() || line.disabled;
+    sendOff.hidden = !sendOff.textContent || !!now.slip || writing || line.disabled;
     send.hidden = !!now.slip;
     if (now.slip) now.slip.ready();
-    foot.hidden = foot.childElementCount < (sendOff.hidden ? 2 : 1) || (!who.hidden && !!now.turns.length);
+    foot.hidden = foot.childElementCount < (sendOff.hidden ? 2 : 1) || !!now.slip || (!who.hidden && !!now.turns.length);
   }
   const button = (label, onclick, attrs) => h('button', { type: 'button', class: 'mbt', onclick, ...attrs }, label);
   const forgets = m => m.action === 'withdraw' || m.action === 'retract';
@@ -185,7 +185,7 @@ export function dialogue(act) {
     said.replaceChildren(...all.map(exchange).flat(3).filter(Boolean));
     const talking = [...new Set(now.turns.map(t => t.by).filter(by => by !== 'you'))];
     // Who answers: any of them for the first question, those already talking after that.
-    const choice = now.turns.length ? have.filter(id => talking.includes(id)) : AGENTS.filter(id => have.includes(id));
+    const choice = now.turns.length && !now.slip ? have.filter(id => talking.includes(id)) : AGENTS.filter(id => have.includes(id));
     who.replaceChildren(
       ...choice.map(id =>
         h(
@@ -221,7 +221,7 @@ export function dialogue(act) {
                   line.focus();
                 },
               },
-              'At the same time',
+              choice.length === 2 ? 'Both' : 'All',
             ),
             now.two ? h('span', { class: 'du-calls', role: 'status' }, `${2 * now.two.length} calls`) : null,
           ].filter(Boolean)
@@ -240,6 +240,8 @@ export function dialogue(act) {
     line.placeholder = now.turns.length ? 'Reply' : 'Ask';
     send.textContent = now.turns.length ? 'Send' : 'Ask';
     const answered = last ? last.answers.filter(t => t.status === 'done') : [];
+    sendOff.textContent = act.errand && now.through && !busy && answered.length && last.asked?.text ? now.through : '';
+    said.hidden = !!now.slip;
     const others = answered.length ? have.filter(id => !last.answers.some(t => t.by === id)) : [];
     foot.replaceChildren(
       sendOff,

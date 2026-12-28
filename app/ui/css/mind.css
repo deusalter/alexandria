@@ -927,11 +927,13 @@ html .dlg .dl-line:is(:focus, :focus-visible) { outline: none !important; box-sh
 .dl-send { color: var(--ink-soft); }
 .dl-form:focus-within .dl-send { color: var(--ink); }
 .dl-who, .dl-foot { display: flex; flex-wrap: wrap; gap: 0 var(--s-3); }
-.dl-who button { font: 600 var(--t-2)/1 var(--f-label); height: var(--control-h); border-bottom: 2px solid transparent; white-space: nowrap; }
+.dl-who { align-items: baseline; column-gap: var(--s-2); margin-top: calc(-1 * var(--s-2)); }
+.dl-who button { padding: 0; font: 600 var(--t-2)/1 var(--f-label); height: var(--control-h); border-bottom: 2px solid transparent; white-space: nowrap; }
 .dl-who button:is([aria-pressed=true], :hover) { border-bottom-color: currentColor; }
 .dl-foot { margin-top: calc(-1 * var(--s-2)); }
 .dl-foot .mbt { padding: 0; }
 .dl-foot .mbt:hover { background: none; text-decoration: underline; text-underline-offset: 4px; }
+.dl-foot .dl-errand { order: 1; flex-basis: 100%; text-align: start; justify-content: start; }
 .dl-foot .dl-open { margin-left: auto; }
 .dl-notice { font: var(--t-2)/1.4 var(--f-label); }
 .dl-get { font: var(--t-2)/1.4 var(--f-label); margin-top: calc(-1 * var(--s-2)); } .dlg:has(> .dl-form[hidden]) > :is(.dl-notice, .dl-get) { margin-right: var(--control-h); } .dlg:has(> .dl-said:empty):has(> .dl-title[hidden]):has(> .dl-form[hidden]) > .dl-close { height: calc(var(--t-2) * 1.4); } .get-one a { text-decoration: underline; text-underline-offset: 3px; }

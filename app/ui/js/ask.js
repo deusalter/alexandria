@@ -5,7 +5,7 @@ import { arrangeOnRedraw, arrangeOpen, arrangeState, closeArrange, handName, sho
 import { emit, on, onFiles } from './bus.js';
 import { addressee, blockIn, cameFrom, giveBack, marginPage, settleCard, takeCardAway, unfolds, withoutHandle } from './card.js';
 import { h, lead } from './dom.js';
-import { carried, slip } from './errands.js';
+import { slip } from './errands.js';
 import { hand } from './hand.js';
 import { dialogue, exchanges } from './mind/dialogue.js';
 import { apart, beside, twoOf } from './mind/open-out.js';
@@ -432,7 +432,7 @@ const canOpen = about => !!(about.P && about.blockId && about.quote);
 function draw(o, notice, shut = null) {
   const { about } = o; // asked beside a new note: once it has a file, that is what the question is about
   if (!about.P && !about.ref && !about.refs && about.of?.ref) { Object.assign(about, { ref: about.of.ref, title: about.of.title }); o.hash = whereOf(about); }
-  o.view.draw({ turns: o.turns, crux: o.crux, title: o.about.P ? null : o.about.title, out: !!o.out, opens: canOpen(o.about) || twoOf(o), ...(notice == null ? {} : { notice, shut }) });
+  o.view.draw({ through: through(about), turns: o.turns, crux: o.crux, title: o.about.P ? null : o.about.title, out: !!o.out, opens: canOpen(o.about) || twoOf(o), ...(notice == null ? {} : { notice, shut }) });
   wear(o);
   // Asked on, two answers that faced each other make room for the next one.
   if (o.out && o.out.two !== twoOf(o)) openOut(o, canOpen(o.about) || twoOf(o)); else if (o.out) o.out.draw();
@@ -466,19 +466,39 @@ function heed(o) {
   o.slip?.look();
   return !lacks;
 }
+function wholeOf(about) {
+  const id = about.textId || about.ref, x = A.get(id);
+  const book = x && (/^(work|manuscript)$/.test(A.typeOf(id)) ? x : A.get(x.workId || x.manuscriptId));
+  return book && (book.anchorTexts || book.chapters || []).length ? book : null;
+}
+function through(about) {
+  if (!['reader', 'studio'].includes(about.place) || !wholeOf(about)) return null;
+  return about.place === 'studio' ? 'Look through the whole draft' : 'Look through the whole book';
+}
+
 /** The question goes off with an agent that reads for it: this book or draft, a shelf, or what you choose on the errands' page. The words you chose go along. */
 async function errand(o, yes) {
   if (yes && !knownAgents()) { await findAgents().catch(() => {}); if (open !== o || o.slip) return; } // one may have been installed since
-  if (!yes) o.named = null;
+  if (!yes) {
+    o.named = null;
+    o.view.words = o.beforeReading ?? '';
+    delete o.beforeReading;
+    o.view.draw({ slip: null, agent: lastOf(o)?.by });
+    o.slip = null;
+    o.view.focus();
+    return;
+  }
+  const last = exchanges(o.turns).at(-1);
+  const by = last?.answers.findLast(t => t.status === 'done')?.by;
+  const { about } = o, book = wholeOf(about);
+  if (!book || !by || !last.asked?.text || open !== o) return;
+  o.beforeReading = o.view.words;
+  o.view.words = last.asked.text;
+  o.view.draw({ agent: by });
   if (yes && !heed(o)) return;
-  const { about } = o, id = about.textId || about.ref, x = A.get(id), book = x && (/^(work|manuscript)$/.test(A.typeOf(id)) ? x : A.get(x.workId || x.manuscriptId));
   const gone = () => { if (open === o) closeSent(o); };
   const question = () => withoutHandle(o.view.words), anchor = about.chosen ? anchorOf(about) : null;
-  if (yes && !(book && (book.anchorTexts || book.chapters || []).length)) {
-    Object.assign(carried, { question: question(), works: [], agent: o.view.agent, anchor });
-    gone(); go('#errands/new'); return;
-  }
-  const s = o.slip = yes ? slip({ book: book.id, anchor, agent: () => (o.lacks ? null : o.view.agent), question, cancel: () => errand(o, false), gone }) : null;
+  const s = o.slip = slip({ book: book.id, anchor, agent: () => (o.lacks ? null : o.view.agent), question, cancel: () => errand(o, false), gone });
   o.view.draw({ slip: s });
   if (s) s.focus(); else o.view.focus();
 }

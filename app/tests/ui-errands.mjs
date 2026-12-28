@@ -8,6 +8,7 @@ import path from 'node:path';
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { atomicWriteJson } from '../server/fs-atomic.mjs';
 import { startServer } from '../server/index.mjs';
+import { answerOnce } from './helpers/short-answer.mjs';
 import { resetConversationRunner, setConversationRunner } from '../server/agents/cli.mjs';
 import { setErrandPartChars } from '../server/agents/errands.mjs';
 import { listProposedNotes, proposeNote, updateProposedNoteStatus } from '../server/memory/index.mjs';
@@ -75,6 +76,12 @@ try {
   let here = ['claude', 'codex'];
   await page.route('**/api/agents', r => r.fulfill({ json: ['claude', 'codex', 'antigravity'].map(id => ({ id, installed: here.includes(id) })) }));
   const open = async (hash, theme = 'mordant') => { await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=day&nohint${hash}`); await page.waitForSelector('#main .page', { timeout: 20_000 }); };   // the whole app again, on a busy machine
+  const readFurther = async () => {
+    ok(await page.locator('.dl-errand').isHidden(), 'No long reading before the first reply');
+    await answerOnce(page);
+    await page.press('.dl-line', 'Enter');
+    await page.locator('.dl-errand').click();
+  };
   const said = () => page.locator('.ec').evaluateAll(all => all.map(x => x.querySelector('.ec-say').textContent));
   const chosen = () => page.locator('.ec.on .ec-say').textContent();
   const contents = () => page.locator('.wh :is(.wh-name, .wh-in, .wh-at)').evaluateAll(all => all.map(x => x.textContent + (x.getAttribute('aria-pressed') === 'true' ? ' *' : '')));
@@ -92,7 +99,8 @@ try {
     if (!(await page.locator('.dl-line').count())) await page.getByRole('button', { name: 'Ask', exact: true }).click();
     ok(await page.locator('.dl-errand').isHidden(), 'With nothing asked there is nothing to send off');
     await page.locator('.dl-line').fill('Who put the lamp out?');
-    await page.locator('.dl-errand').click();
+    await readFurther();
+    equal(await page.inputValue('.dl-line'), 'Who put the lamp out?', 'the question goes along');
     await page.locator('.et-most').waitFor();
     equal(await text('.sl-what'), 'The Harbour', 'What it reads');
     equal(await text('.et-calls'), '5 calls to Claude Code, 40 at most', 'What it means');
@@ -107,7 +115,7 @@ try {
     await page.locator('.sl-what').focus();
     await page.keyboard.press('Escape');
     await page.locator('.dl-slip').waitFor({ state: 'detached' });
-    equal(await page.locator('.dl-line').inputValue(), 'Who put the lamp out?', 'The question after Cancel');
+    equal(await page.locator('.dl-line').inputValue(), '', 'The reply is empty again after Cancel');
   });
 
   await check('the words you chose go along, and whoever you name with @ goes', async () => {
@@ -117,7 +125,7 @@ try {
     await page.evaluate(() => getSelection().selectAllChildren(document.querySelector('[data-block="t-harbour-1:1"]')));
     await page.keyboard.press('a');
     await page.locator('.dl-line').fill('@codex Why was that?');
-    await page.locator('.dl-errand').click();
+    await readFurther();
     const calls = page.locator('.et-calls', { hasText: '5 calls to Codex' }), missing = page.locator('.dl-notice', { hasText: 'Antigravity is not installed on this computer.' });
     await calls.waitFor();
     equal(await page.locator('.dl-who [aria-pressed=true]').allInnerTexts(), ['Codex'], 'Who is marked');
@@ -131,16 +139,8 @@ try {
     equal(await page.getByRole('menu').getByText('Some books…').count(), 0, 'It can be taken to the page of errands');
     await page.keyboard.press('Escape');
     equal((await errandsNow()).length, before, 'Somebody else went');
-    // The same before it opens, however long the question has been open, and once more after Cancel.
+    // Starting again uses the same question and the agent who answered it.
     await page.getByRole('button', { name: 'Cancel' }).click();
-    await page.evaluate(() => { const now = Date.now; Date.now = () => now() + 60_000; });
-    await page.locator('.dl-line').fill('@antigravity Why was that? Say.');
-    await page.locator('.dl-errand').click();
-    await missing.waitFor();
-    equal(await page.locator('.dl-slip').count(), 0, 'It opens for one who is not here');
-    await page.locator('.dl-line').fill('Why was that?');
-    await page.locator('.dl-who button', { hasText: 'Claude Code' }).click();
-    await page.locator('.dl-line').fill('@codex Why was that?');
     await page.locator('.dl-errand').click();
     await calls.waitFor();
     await page.locator('.sl-what').click();
@@ -167,7 +167,7 @@ try {
   const letGo = holdAt(3);
   await check('sent off, you stay where you are; its page says where it is, and shows what it has found so far', async () => {
     await page.locator('.dl-who button', { hasText: 'Claude Code' }).click();
-    await page.locator('.dl-errand').click();
+    await readFurther();
     await page.locator('.et-most').waitFor();
     await page.locator('.dl-line').press('Enter');
     await page.locator('.dlg').waitFor({ state: 'detached' });
@@ -437,11 +437,11 @@ try {
     const [{ id: gone, question }] = await errandsNow();
     await fetch(srv.baseUrl + '/api/errands/' + gone, { method: 'DELETE', headers: { 'X-Alexandria-Token': raw.token } });
     await open('#errands/' + gone);
-    await page.locator('.nothing', { hasText: 'You removed this errand' }).getByRole('button', { name: 'Bring it back' }).click();
+    await page.locator('.nothing', { hasText: 'You removed this report' }).getByRole('button', { name: 'Bring it back' }).click();
     await page.locator('.eo-q', { hasText: question }).waitFor();
     equal((await errandsNow()).length, 3, 'Errands after it was brought back');
     await open('#errands/e-999');
-    await page.locator('.nothing', { hasText: 'That errand is not here' }).waitFor();
+    await page.locator('.nothing', { hasText: 'That report is not here' }).waitFor();
     await page.route('**/api/errands', r => r.fulfill({ json: { errands: [] } }));
     await open('#errands');
     await page.getByRole('link', { name: 'Send an agent off' }).waitFor();
@@ -455,7 +455,7 @@ try {
     await page.keyboard.press('Alt+a');
     await page.locator('.dlg .dl-line:focus').waitFor();
     await page.locator('.dl-line').fill('Who is Mara?');
-    await page.locator('.dl-errand').click();
+    await readFurther();
     await page.locator('.et-calls', { hasText: /calls? to/ }).waitFor();
     equal(await text('.sl-what'), 'The Lamp Room', 'What it reads');
     await page.getByRole('button', { name: 'Send off' }).click();
