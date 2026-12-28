@@ -6,7 +6,11 @@ import { h } from './dom.js';
 export const CHROME = '#head, #ways, .read-foot, .read-thread, .way-back, [data-nav]';
 export const CONTROL = 'a[href], button, input, select, textarea, summary, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="menuitemradio"], [role="option"], [role="radio"]';
 
-export const isRealControl = (target) => Boolean(target?.nodeType === 1 && target.closest?.(`${CHROME}, ${CONTROL}`));
+export const isRealControl = (target) => {
+  if (target?.nodeType !== 1) return false;
+  if (target.closest?.('.turner')) return false;
+  return Boolean(target.closest?.(`${CHROME}, ${CONTROL}`));
+};
 export const prefersReducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const parseMs = (raw) => {

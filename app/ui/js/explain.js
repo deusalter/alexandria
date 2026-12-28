@@ -6,6 +6,7 @@ import { A, agentName, api, putSummons } from './archive.js';
 import { h, lead, md } from './dom.js';
 import { openLeaf } from './leaf.js';
 import { chosenModel, signatureParts } from './models.js';
+import { registerOverlay } from './overlay.js';
 import { announce, whyNow } from './pieces.js';
 import { store } from './store.js';
 import { askServer, newRun, stopRun } from './stream.js';
@@ -13,6 +14,39 @@ import { fetchAgents, knownAgentList, usableAgents } from './yours.js';
 
 const WIDE_MARGIN = 200;
 let active = null; // current open Explain session
+const keptTitles = new Set();
+
+async function keepExplanationNote(source, content) {
+  const cleanSource = String(source || 'Reading')
+    .replace(/[<>:"/\\|?*#^\[\]\x00-\x1f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 64) || 'Reading';
+  const base = 'Explanation — ' + cleanSource;
+  const taken = new Set(keptTitles);
+  for (const m of A.memories || []) {
+    if (m.title) taken.add(String(m.title).normalize('NFC').toLowerCase());
+    if (m.path) taken.add(String(m.path).replace(/\.md$/i, '').split('/').pop().normalize('NFC').toLowerCase());
+  }
+  const keyOf = (t) => t.normalize('NFC').toLowerCase();
+  let n = 1;
+  while (taken.has(keyOf(n === 1 ? base : `${base} (${n})`))) n += 1;
+  for (let tries = 0; tries < 50; tries += 1, n += 1) {
+    const title = n === 1 ? base : `${base} (${n})`;
+    try {
+      const res = await api('POST', '/api/notes/file', { title, content });
+      keptTitles.add(keyOf(title));
+      return res;
+    } catch (err) {
+      if (err?.status !== 409) throw err;
+      keptTitles.add(keyOf(title));
+    }
+  }
+  const fallback = `${base} (${Date.now().toString(36)})`;
+  const res = await api('POST', '/api/notes/file', { title: fallback, content });
+  keptTitles.add(keyOf(fallback));
+  return res;
+}
 
 const paragraphs = (text) =>
   String(text || '')
@@ -41,6 +75,9 @@ function setPassageHighlight(range) {
 
 /** Whether an Explain card or leaf is currently open. */
 export const explainOpen = () => Boolean(active);
+
+/** The thread id of the currently open Explain card or leaf, if any. */
+export const explainActiveId = () => active?.id || null;
 
 /** Closes the open Explain view (collapsing saved explanations to a quiet sign at the passage). */
 export function closeExplain({ silent = false } = {}) {
@@ -79,8 +116,8 @@ export function explainGloss(s, onOpen) {
           onOpen?.(s, el);
         },
       },
-      h('span', { class: 'ex-sign-who' }, h('b', { class: 'mk-name' }, agentName(by).replace(/ Code$/, '')), ' · Explained'),
-      snippet ? h('span', { class: 'ex-sign-lead' }, snippet) : null,
+      h('span', { class: 'who ex-sign-who' }, h('b', { class: 'mk-name' }, agentName(by).replace(/ Code$/, '')), ' · Explained'),
+      snippet ? h('span', { class: 'gx ex-sign-lead' }, snippet) : null,
     ),
   );
   el.says = `explain:${s.id}:${by}:${snippet}`;
@@ -127,6 +164,11 @@ export function openExplain(opts = {}) {
   const textId = saved?.anchor?.textId || firstPart?.el?.closest?.('.book')?.dataset.text || P?.id || visibleRange?.pageStart?.textId || null;
   const blockId = saved?.anchor?.block || saved?.anchor?.ref || firstPart?.block || visibleRange?.pageStart?.block || P?.chapter?.blocks?.[0]?.id || null;
   const quote = saved?.anchor?.quote || (!wholePage ? String(sel?.quote || '').trim() : '');
+  const startOffset = Number.isInteger(saved?.anchor?.start)
+    ? saved.anchor.start
+    : (!wholePage && Number.isInteger(firstPart?.start)
+      ? firstPart.start
+      : (wholePage && Number.isInteger(visibleRange?.pageStart?.start) ? visibleRange.pageStart.start : null));
   const passageEnd = lastPart?.block
     ? { textId: lastPart.el?.closest?.('.book')?.dataset.text || textId, block: lastPart.block }
     : (blockId ? { textId, block: blockId } : null);
@@ -156,7 +198,7 @@ export function openExplain(opts = {}) {
     closed: false,
     leaf: null,
     marginItem: null,
-    outsideOff: null,
+    overlayReg: null,
     rootEl: null,
     bodyEl: null,
     footEl: null,
@@ -376,7 +418,7 @@ export function openExplain(opts = {}) {
             ...answers.map(t => t.text + '\n\n— ' + agentName(t.by)),
             '[' + source + '](#reader/' + textId + '?at=' + blockId + ')'].filter(Boolean).join('\n\n');
           try {
-            await api('POST', '/api/notes/file', { title: 'Explanation — ' + source.slice(0, 80), content });
+            await keepExplanationNote(source, content);
             keep.textContent = 'Kept';
             announce('Explanation kept in Notes.');
           } catch (err) {
@@ -471,7 +513,7 @@ export function openExplain(opts = {}) {
       kind: 'explain',
       agent: serverThread?.agent || session.agent || existing.agent || 'claude',
       date: serverThread?.date || existing.date || new Date().toLocaleDateString('sv'),
-      anchor: serverThread?.anchor || existing.anchor || { workId: session.workId, textId, block: blockId, quote },
+      anchor: serverThread?.anchor || existing.anchor || { workId: session.workId, textId, block: blockId, ...(startOffset != null ? { start: startOffset } : {}), quote },
       explain: serverThread?.explain || existing.explain || { workId: session.workId, wholePage: session.wholePage },
       prompt: serverThread?.prompt || existing.prompt || (session.wholePage ? 'Explain this page' : 'Explain this passage'),
       response: firstAns?.text ? firstAns.text.split(/\n{2,}/) : (existing.response || []),
@@ -493,32 +535,42 @@ export function openExplain(opts = {}) {
       id: session.id,
       kind: 'explain',
       agent: session.agent || 'claude',
-      anchor: { workId: session.workId, textId, block: blockId, quote },
+      anchor: { workId: session.workId, textId, block: blockId, ...(startOffset != null ? { start: startOffset } : {}), quote },
       explain: { workId: session.workId, wholePage: session.wholePage },
       turns: session.turns.map((t) => ({ ...t })),
     };
     const signEl = explainGloss(savedCopy, (s, el) => {
       openExplain({
         ...opts,
+        sel: null,
         saved: A.get(s.id) || s,
         from: el,
-        anchorFn: anchorFn || (() => anchorEl?.getBoundingClientRect?.() || null),
+        anchorFn: () => anchorFn?.() || P.blocks?.get?.(blockId)?.el?.getBoundingClientRect?.() || null,
       });
     });
-    flow.add(P, side, {
+    flow.add(P, 'left', {
       el: signEl,
       anchor: anchorEl,
       block: blockId,
+      ...(startOffset != null ? { start: startOffset } : {}),
       quote,
       agent: session.agent || 'claude',
       kind: 'agent',
       summons: session.id,
+      explain: true,
+      wholePage: session.wholePage,
+      fold: false,
     });
     flow.settle(P);
   }
 
   function sendDepth(depth = 'brief', promptText = '') {
     if (session.closed || running() || !session.agent) return;
+    const prevA = session.turns.at(-1);
+    if (prevA && prevA.by !== 'you' && (prevA.status === 'failed' || (prevA.status === 'stopped' && !prevA.text.trim())) && (prevA.depth || 'brief') === depth) {
+      session.turns.pop();
+      if (session.turns.at(-1)?.by === 'you' && (session.turns.at(-1).depth || 'brief') === depth) session.turns.pop();
+    }
     const agent = session.agent;
     const model = chosenModel(agent, 'reader');
     const cleanPrompt = String(promptText || '').trim();
@@ -569,6 +621,7 @@ export function openExplain(opts = {}) {
         ...(session.workId ? { workId: session.workId } : {}),
         ...(textId ? { textId } : {}),
         ...(blockId ? { block: blockId, ref: blockId } : {}),
+        ...(startOffset != null ? { start: startOffset } : {}),
         ...(quote ? { quote, chosen: !session.wholePage } : {}),
       },
       explain: {
@@ -605,6 +658,7 @@ export function openExplain(opts = {}) {
       onEvent(kind, data) {
         if (kind === 'started' && data) {
           session.id = data.threadId || session.id;
+          if (session.marginItem && session.id) session.marginItem.summons = session.id;
           aTurn.id = data.turnId || aTurn.id;
           return false;
         }
@@ -619,6 +673,7 @@ export function openExplain(opts = {}) {
         if (kind === 'done' && data) {
           const srvThread = data.thread || data.summon || null;
           session.id = srvThread?.id || session.id;
+          if (session.marginItem && session.id) session.marginItem.summons = session.id;
           if (data.turn?.id) aTurn.id = data.turn.id;
           if (data.turn?.model) { aTurn.model = data.turn.model; session.model = data.turn.model; }
           if (data.turn?.text && !aTurn.text) aTurn.text = data.turn.text;
@@ -640,8 +695,8 @@ export function openExplain(opts = {}) {
     session.closed = true;
     if (active === session) active = null;
     setPassageHighlight(null);
-    session.outsideOff?.();
-    session.outsideOff = null;
+    session.overlayReg?.destroy();
+    session.overlayReg = null;
     if (session.leaf) {
       const lf = session.leaf;
       session.leaf = null;
@@ -656,6 +711,16 @@ export function openExplain(opts = {}) {
     if (!silent) onClose?.({ reason, outside, from });
   }
 
+  // Drop existing sign for the same saved thread while expanded in either leaf or margin.
+  if (session.id && P && flow) {
+    let dropped = false;
+    for (const old of [...P.items.left, ...P.items.right].filter((it) => it.summons === session.id || it.el?.dataset?.explain === session.id)) {
+      flow.drop(P, old.el);
+      dropped = true;
+    }
+    if (dropped && useLeaf) flow.settle(P);
+  }
+
   // Mount in either shared leaf (facing pages / narrow margin) or left margin (wide scrolled reading).
   if (useLeaf) {
     session.leaf = openLeaf({
@@ -668,7 +733,7 @@ export function openExplain(opts = {}) {
       width: 380,
       focus: true,
       from,
-      ignoreOutside: (target) => Boolean(target.closest?.('.selbar, .ex-sign')),
+      ignoreOutside: () => true,
       onClose: ({ reason, outside }) => {
         if (!session.closed) close({ reason, outside });
       },
@@ -702,47 +767,53 @@ export function openExplain(opts = {}) {
       session.footEl,
     );
     const anchorEl = (blockId && P.blocks?.get?.(blockId)?.el) || P.col.querySelector('[data-block]') || P.col;
-    // Drop existing sign for the same saved thread while expanded in margin.
-    if (session.id) {
-      for (const old of [...P.items.left, ...P.items.right].filter((it) => it.summons === session.id || it.el?.dataset?.explain === session.id)) {
-        flow.drop(P, old.el);
-      }
-    }
     session.marginItem = {
       el: session.rootEl,
       rise(top) {
         const box = boundsFn?.();
-        if (!box || top < box.top || top > box.bottom) return top;
-        return Math.max(box.top, Math.min(top, box.bottom - session.rootEl.getBoundingClientRect().height - 30));
+        if (!box) return top;
+        const full = anchorEl.getBoundingClientRect();
+        if (full.bottom <= box.top || full.top >= box.bottom) return top;
+        const z = session.rootEl.currentCSSZoom || flow?.geo?.scale || 1;
+        const avail = Math.min(Math.round(window.innerHeight * 0.6), Math.max(160, Math.floor(box.bottom - box.top - 16)));
+        session.rootEl.style.maxHeight = Math.floor(avail / z) + 'px';
+        const hNow = Math.min(session.rootEl.getBoundingClientRect().height || 160, avail);
+        return Math.max(box.top, Math.min(top, Math.max(box.top, box.bottom - hNow - 16)));
       },
       anchor: anchorEl,
       block: blockId,
+      ...(startOffset != null ? { start: startOffset } : {}),
       quote,
       kind: 'agent',
+      summons: session.id,
+      explain: true,
+      wholePage: session.wholePage,
+      fixedSide: side,
+      fold: false,
       open: true,
     };
     if (spread) {
-      const gap = side === 'left' ? col.left - margin.right : margin.left - col.right;
-      const zoom = flow.geo.scale || 1;
-      session.rootEl.style[side === 'left' ? 'right' : 'left'] = (20 - gap) / zoom + 'px';
-      session.rootEl.style[side] = 'auto';
-      session.rootEl.style.width = Math.min(310, available / zoom) + 'px';
+      session.rootEl.style.left = '0';
+      session.rootEl.style.right = '0';
+      session.rootEl.style.width = 'auto';
     }
-    flow.add(P, side, session.marginItem);
+    flow.add(P, 'left', session.marginItem);
     flow.settle(P);
     session.rootEl.focus({ preventScroll: true });
-
-    const onOutside = (e) => {
-      if (session.closed || !session.rootEl?.isConnected) return;
-      if (session.rootEl.contains(e.target) || e.target.closest?.('.selbar, .ex-sign')) return;
-      close({ reason: 'outside', outside: true });
-    };
-    setTimeout(() => {
-      if (session.closed) return;
-      document.addEventListener('pointerdown', onOutside, true);
-      session.outsideOff = () => document.removeEventListener('pointerdown', onOutside, true);
-    }, 0);
   }
+
+  session.overlayReg = registerOverlay({
+    el: session.rootEl,
+    group: 'explain',
+    dismissOutside: true,
+    handleFocus: false,
+    ignoreOutside: (target) => Boolean(target.closest?.('.selbar, .ex-sign')),
+    isOpen: () => !session.closed && Boolean(session.rootEl?.isConnected),
+    onClose: ({ reason }) => {
+      if (!session.closed) close({ reason, outside: reason === 'outside-page' || reason === 'outside-control' });
+    },
+  });
+  session.overlayReg.open({ from });
 
   if (sel?.range && !wholePage) setPassageHighlight(sel.range);
 

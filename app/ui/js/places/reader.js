@@ -3,7 +3,7 @@
 import { voice } from '../aloud.js';
 import { A, agentName, api, canOpen, defaultText, isChapter, keepChapter, openBook, openChapter, putNote } from '../archive.js';
 import { askOpen, closeAsk, openAsk } from '../ask.js';
-import { closeExplain, explainGloss, explainKey, explainOpen, openExplain } from '../explain.js';
+import { closeExplain, explainActiveId, explainGloss, explainKey, explainOpen, openExplain } from '../explain.js';
 import { on } from '../bus.js';
 import { h, lead, looks } from '../dom.js';
 import { takenBeside } from '../errands.js';
@@ -58,7 +58,7 @@ function saidBeside(P) {
   return taken.map(takenNote).concat(asked.map(x => {
     const raw = A.get(x.id);
     if (raw?.kind === 'explain') {
-      return { ...x, summons: x.id, el: explainGloss(raw, (saved) => now?.reader?.explainSaved?.(saved)) };
+      return { ...x, summons: x.id, explain: true, wholePage: Boolean(raw.explain?.wholePage), ...(Number.isInteger(raw.anchor?.start) ? { start: raw.anchor.start } : {}), el: explainGloss(raw, (saved) => now?.reader?.explainSaved?.(saved)) };
     }
     return { ...x, summons: x.id };
   }));
@@ -123,6 +123,7 @@ const context = shell => ({
   ask: sel => { closeExplain({ silent: true }); const s = getSelection(); s.removeAllRanges(); s.addRange(sel.range); openAsk(); },
   explain: opts => { closeAsk(); return openExplain(opts); },
   explainOpen,
+  explainId: explainActiveId,
   explainKey,
   closeExplain,
   selectionActions: (info) => [readerCopyCitationAction({ api, store, A }), evidence.action(info)],

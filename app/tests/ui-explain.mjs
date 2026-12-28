@@ -89,6 +89,41 @@ try {
   const imported = await importEpubApi(srv.baseUrl, createSampleEpub());
   const workId = imported.work.id;
 
+  // Second book with an accented title and a multi-spread chapter (including a long paragraph that crosses spread 1 -> spread 2).
+  const words = ['amber', 'basalt', 'cedar', 'drifting', 'estuary', 'fathom', 'granite', 'harbour', 'inlet', 'jetty', 'kelp', 'lantern', 'mooring', 'narrows', 'osprey', 'pier', 'quay', 'reef', 'shoal', 'tidal', 'undertow', 'vessel', 'wharf', 'zenith'];
+  const longPara = (seed, repeats = 14) =>
+    Array.from({ length: repeats }, (_, i) =>
+      `${seed} clause #${i + 1} (${words[i % words.length]}-${words[(i * 7 + 3) % words.length]}) follows the winter tide along the harbour wall, where stone steps meet pale mist before dawn and the brass reflection holds over the channel.`
+    ).join(' ');
+  const longBook = await importEpubApi(srv.baseUrl, createSampleEpub({
+    title: 'Mémoires d’outre-tombe: Winter Coast',
+    author: 'Clara Fenwick',
+    chapters: [
+      {
+        title: 'Chapter I. Across the Sound',
+        body: [
+          'The winter lighthouse stood above the northern breakwater before the first ferry crossed the channel.',
+          longPara('Opening harbour passage', 16),
+          longPara('Mid-spread crossing paragraph', 20),
+          longPara('Third harbour paragraph', 14),
+        ],
+      },
+      {
+        title: 'Chapter II. Quiet Water',
+        body: [
+          longPara('Second chapter opening', 10),
+          longPara('Second chapter follow-on', 8),
+        ],
+      },
+    ],
+  }));
+  const longWorkId = longBook.work.id;
+  const { texts: longTexts } = await (await fetch(srv.baseUrl + '/api/works/' + longWorkId + '/texts?include=blocks', { headers: srv.headers })).json();
+  const longTextId = longTexts[0].id;
+  const longBlocks = longTexts[0].blocks.filter((b) => b.text && b.text.length > 40);
+  const longText2Id = longTexts[1].id;
+  const longText2Blocks = longTexts[1].blocks.filter((b) => b.text && b.text.length > 40);
+
   const { texts } = await (await fetch(srv.baseUrl + "/api/works/" + workId + "/texts?include=blocks", { headers: srv.headers })).json();
   const textId = texts[0].id;
   const firstBlockId = texts[0].blocks.find(b => b.text?.includes("Every coast")).id;
@@ -317,6 +352,349 @@ try {
         must((await page.locator('.ex-card .ex-turn p').first().textContent()).includes('harbour quay'), 'The finished answer returned with the passage');
       } finally { holdAnswer.resolve(); holdAnswer = null; }
     }
+    must(errors.length === 0, `Unexpected page errors: ${errors.join('; ')}`);
+    await ctx.close();
+  });
+
+  // ---- Regression checks for all 6 review findings ----
+
+  await runner.check('1 & 5 & 6 (facing pages 1920): E on mid-paragraph spread, one sign per explanation on its own side across refresh/turn/reload (no stray 0), and bare margin press does not turn page', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+    await authenticateContext(ctx, srv);
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(6000);
+    page.on('pageerror', (e) => errors.push(String(e)));
+
+    await page.route('**/api/agents', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([{ id: 'claude', name: 'Claude Code', installed: true }]),
+      }),
+    );
+    await page.route('**/api/summon', (route) => route.continue({ url: `http://127.0.0.1:${agentPort}/api/summon` }));
+    await page.route('**/api/conversations/**', (route) => {
+      const u = new URL(route.request().url());
+      return route.continue({ url: `http://127.0.0.1:${agentPort}${u.pathname}` });
+    });
+
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&theme=proof&light=night#reader/${longTextId}`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.book .blk', { timeout: 10000 });
+    if (!await page.locator('.book.turned').count()) await page.keyboard.press('p');
+    await page.waitForSelector('.book.turned.spread .blk', { timeout: 10000 });
+
+    // (5a) Open Explain on a LEFT-page passage; while open, trigger an archive refresh and ensure no duplicate sign appears.
+    const leftPick = await page.evaluate(async () => {
+      const { rangeOf } = await import('/ui/reader/offsets.js');
+      const col = document.querySelector('.book .column').getBoundingClientRect();
+      const mid = (col.left + col.right) / 2;
+      for (const el of document.querySelectorAll('.book .blk')) {
+        if (!el._text || el._text.length < 40) continue;
+        for (let off = 10; off + 24 <= el._text.length; off += 40) {
+          const r = rangeOf(el, off, off + 24);
+          const rects = [...(r?.getClientRects() || [])].filter((x) => x.width > 0 && x.height > 0);
+          if (rects.length && rects[0].left >= col.left - 2 && rects[0].right <= mid + 2 && rects[0].top >= col.top - 2 && rects[0].bottom <= col.bottom + 2) {
+            const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+            return { block: el.dataset.block, quote: el._text.slice(off, off + 24).trim() };
+          }
+        }
+      }
+      return null;
+    });
+    must(leftPick, 'Selected a passage on the left page of spread 1');
+    await page.waitForSelector('.selbar:not([hidden]) button:text-is("Explain")', { timeout: 5000 });
+    await page.click('.selbar button:text-is("Explain")');
+    await page.waitForSelector('.margin.left .ex-card .ex-keep', { timeout: 8000 });
+
+    // Trigger archive refresh (follow) while .ex-card is open by creating a small highlight via API.
+    const leftId = await page.evaluate((q) => window.ALEXANDRIA.summons.find((s) => s.anchor?.quote === q)?.id, leftPick.quote);
+    must(leftId, 'Left explanation saved in archive');
+    await fetch(`${srv.baseUrl}/api/annotations`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Alexandria-Token': srv.token },
+      body: JSON.stringify({ workId: longWorkId, textId: longTextId, block: longBlocks[0].id, target: longBlocks[0].id, start: 30, end: 42, kind: 'highlight', quote: longBlocks[0].text.slice(30, 42) }),
+    });
+    await page.waitForTimeout(250);
+    const signsWhileOpen = await page.locator(`.ex-sign[data-explain="${leftId}"]`).count();
+    must(signsWhileOpen === 0, `No duplicate .ex-sign while .ex-card is open (found ${signsWhileOpen})`);
+
+    // (6b) Click the empty outer right margin (.turner.next) while .ex-card is open on the left page: closes card, does NOT turn page.
+    const pageBefore = (await page.locator('.read-n').textContent()).trim();
+    const rightMarginPoint = await page.evaluate(() => {
+      const col = document.querySelector('.book .column').getBoundingClientRect();
+      return { x: Math.min(window.innerWidth - 20, Math.round(col.right + (window.innerWidth - col.right) * 0.5)), y: Math.round(col.top + col.height * 0.5) };
+    });
+    await page.mouse.click(rightMarginPoint.x, rightMarginPoint.y);
+    await waitForCondition(async () => (await page.locator('.ex-card').count()) === 0, 'Card closed on outer right margin click', 4000);
+    await page.waitForTimeout(200);
+    const pageAfter = (await page.locator('.read-n').textContent()).trim();
+    must(pageAfter === pageBefore, `Press beside .ex-card must not turn page (before="${pageBefore}", after="${pageAfter}")`);
+    must((await page.locator(`.margin.left .ex-sign[data-explain="${leftId}"]`).count()) === 1, 'Left explanation left one sign in left margin');
+
+    // (5b) Select a passage on the RIGHT page of spread 1 -> explain -> close -> one sign in .margin.right.
+    const rightPick = await page.evaluate(async () => {
+      const { rangeOf } = await import('/ui/reader/offsets.js');
+      const col = document.querySelector('.book .column').getBoundingClientRect();
+      const mid = (col.left + col.right) / 2;
+      for (const el of document.querySelectorAll('.book .blk')) {
+        if (!el._text || el._text.length < 40) continue;
+        for (let off = 0; off + 36 <= el._text.length; off += 70) {
+          const r = rangeOf(el, off, off + 36);
+          const rects = [...(r?.getClientRects() || [])].filter((x) => x.width > 0 && x.height > 0);
+          if (rects.length && rects[0].left >= mid + 10 && rects[0].right <= col.right + 2 && rects[0].top >= col.top && rects[0].bottom <= col.bottom) {
+            const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+            return { block: el.dataset.block, quote: el._text.slice(off, off + 36).trim() };
+          }
+        }
+      }
+      return null;
+    });
+    must(rightPick, 'Selected a passage on the right page of spread 1');
+    await page.waitForSelector('.selbar:not([hidden]) button:text-is("Explain")', { timeout: 5000 });
+    await page.click('.selbar button:text-is("Explain")');
+    await page.waitForSelector('.margin.right .ex-card .ex-keep', { timeout: 8000 });
+    const rightId = await page.evaluate((q) => window.ALEXANDRIA.summons.find((s) => s.anchor?.quote === q)?.id, rightPick.quote);
+    must(rightId, 'Right explanation saved in archive');
+    await page.click('.margin.right .ex-card .ex-close');
+    await waitForCondition(async () => (await page.locator('.ex-card').count()) === 0, 'Right card closed', 4000);
+    await page.waitForSelector(`.margin.right .ex-sign[data-explain="${rightId}"]`, { timeout: 5000 });
+    must((await page.locator(`.ex-sign[data-explain="${rightId}"]`).count()) === 1, 'Exactly one sign for right-page explanation after close');
+
+    // Trigger follow() again via API and check there is still one sign on each side.
+    await fetch(`${srv.baseUrl}/api/annotations`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Alexandria-Token': srv.token },
+      body: JSON.stringify({ workId: longWorkId, textId: longTextId, block: longBlocks[0].id, target: longBlocks[0].id, start: 45, end: 56, kind: 'highlight', quote: longBlocks[0].text.slice(45, 56) }),
+    });
+    await page.waitForTimeout(300);
+    must((await page.locator(`.ex-sign[data-explain="${rightId}"]`).count()) === 1, 'Still one sign for right-page explanation after refresh');
+    must((await page.locator(`.margin.right .ex-sign[data-explain="${rightId}"]`).count()) === 1, 'Right-page sign stays in right margin after refresh');
+
+    // Turn forward and back, then reload: right-page sign stays in .margin.right, count === 1, no stray "0" in gutter.
+    await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(350);
+    // (1) Verify spread 2 starts mid-paragraph and pressing E with nothing selected opens a visible .ex-card.
+    const midPara = await page.evaluate(() => {
+      const col = document.querySelector('.book .column').getBoundingClientRect();
+      for (const el of document.querySelectorAll('.book .blk')) {
+        const rects = [...el.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
+        const visible = rects.some((r) => r.right > col.left + 1 && r.left < col.right - 1 && r.bottom > col.top + 4 && r.top < col.bottom - 4);
+        if (visible) return { block: el.dataset.block, startsBeforeSpread: rects[0].left < col.left - 2 };
+      }
+      return null;
+    });
+    must(midPara && midPara.startsBeforeSpread, `Spread 2 starts mid-paragraph (${JSON.stringify(midPara)})`);
+    await page.evaluate(() => { getSelection().removeAllRanges(); document.querySelector('.book.reading-now .column')?.focus({ preventScroll: true }); });
+    await page.keyboard.press('e');
+    await page.waitForSelector('.margin.left .ex-card:not([hidden]) .ex-turn p', { timeout: 8000 });
+    const spread2Box = await page.evaluate(() => {
+      const card = document.querySelector('.ex-card')?.getBoundingClientRect();
+      const head = document.getElementById('head')?.getBoundingClientRect();
+      const col = document.querySelector('.book .column')?.getBoundingClientRect();
+      return { card, head, col };
+    });
+    must(spread2Box.card && spread2Box.card.width > 100 && spread2Box.card.height > 60, `E on mid-paragraph spread shows visible card (${JSON.stringify(spread2Box.card)})`);
+    must(spread2Box.card.right <= spread2Box.col.left + 2, 'Mid-paragraph spread card sits cleanly in outer left margin');
+    await page.keyboard.press('Escape');
+    await waitForCondition(async () => (await page.locator('.ex-card').count()) === 0, 'Closed spread 2 card', 4000);
+
+    // Return to spread 1 and check right-page sign after turn and after full reload (without ?fresh so facing-pages mode persists).
+    await page.keyboard.press('ArrowLeft');
+    await waitForCondition(async () => (await page.locator(`.margin.right .ex-sign[data-explain="${rightId}"]:visible`).count()) === 1, 'Right sign returned in right margin after turn', 5000);
+    await page.waitForTimeout(350);
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night#reader/${longTextId}`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.book.turned.spread .blk', { timeout: 10000 });
+    await waitForCondition(async () => (await page.locator(`.margin.right .ex-sign[data-explain="${rightId}"]:visible`).count()) === 1, 'Right sign stays in right margin after reload', 8000);
+    must((await page.locator(`.ex-sign[data-explain="${rightId}"]`).count()) === 1, 'Exactly one right-page sign after reload');
+    must((await page.locator(`.margin.left .ex-sign[data-explain="${leftId}"]:visible`).count()) === 1, 'Left-page sign stays in left margin after reload');
+    const gutterZeros = await page.evaluate(() => [...document.querySelectorAll('.tethers text')].map((t) => t.textContent.trim()).filter((t) => t === '0'));
+    must(gutterZeros.length === 0, `No stray "0" in gutter after reload (found ${JSON.stringify(gutterZeros)})`);
+
+    must(errors.length === 0, `Unexpected page errors: ${errors.join('; ')}`);
+    await ctx.close();
+  });
+
+  await runner.check('2 (narrow facing pages 1280): quiet signs stand in outer margin strip like note diamonds and never cover title, drop cap, or prose', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    await authenticateContext(ctx, srv);
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(6000);
+    page.on('pageerror', (e) => errors.push(String(e)));
+
+    await page.route('**/api/agents', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([{ id: 'claude', name: 'Claude Code', installed: true }]),
+      }),
+    );
+    await page.route('**/api/summon', (route) => route.continue({ url: `http://127.0.0.1:${agentPort}/api/summon` }));
+    await page.route('**/api/conversations/**', (route) => {
+      const u = new URL(route.request().url());
+      return route.continue({ url: `http://127.0.0.1:${agentPort}${u.pathname}` });
+    });
+
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&theme=proof&light=night#reader/${longTextId}`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.book .blk', { timeout: 10000 });
+    if (!await page.locator('.book.turned').count()) await page.keyboard.press('p');
+    await page.waitForSelector('.book.turned.full-book.narrow .blk', { timeout: 10000 });
+
+    // Also create one explanation anchored on the LEFT page of this 1280 spread so both outer edges are checked.
+    const narrowLeft = await page.evaluate(async () => {
+      const { rangeOf } = await import('/ui/reader/offsets.js');
+      const col = document.querySelector('.book .column').getBoundingClientRect();
+      const mid = (col.left + col.right) / 2;
+      for (const el of document.querySelectorAll('.book .blk')) {
+        if (!el._text || el._text.length < 40) continue;
+        for (let off = 10; off + 24 <= el._text.length; off += 40) {
+          const r = rangeOf(el, off, off + 24);
+          const rects = [...(r?.getClientRects() || [])].filter((x) => x.width > 0 && x.height > 0);
+          if (rects.length && rects[0].left >= col.left - 2 && rects[0].right <= mid + 2 && rects[0].top >= col.top - 2 && rects[0].bottom <= col.bottom + 2) {
+            const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+            return true;
+          }
+        }
+      }
+      return false;
+    });
+    must(narrowLeft, 'Selected left-page passage at 1280');
+    await page.waitForSelector('.selbar:not([hidden]) button:text-is("Explain")', { timeout: 5000 });
+    await page.click('.selbar button:text-is("Explain")');
+    await page.waitForSelector('.at-leaf.ex-leaf .ex-keep', { timeout: 8000 });
+    await page.keyboard.press('Escape');
+    await waitForCondition(async () => (await page.locator('.at-leaf.ex-leaf:not([hidden])').count()) === 0, 'Closed narrow leaf', 4000);
+    await page.waitForSelector('.ex-sign:visible', { timeout: 6000 });
+
+    const layout = await page.evaluate(() => {
+      const col = document.querySelector('.book .column').getBoundingClientRect();
+      const visibleRects = (sel) => [...document.querySelectorAll(sel)]
+        .flatMap((el) => [...el.getClientRects()])
+        .filter((r) => r.width > 0 && r.height > 0 && r.right > col.left + 1 && r.left < col.right - 1 && r.bottom > col.top + 1 && r.top < col.bottom - 1);
+      const textBoxes = [...visibleRects('.book .text-title'), ...visibleRects('.book p.drop'), ...visibleRects('.book .blk')];
+      const signs = [...document.querySelectorAll('.book .ex-sign:not([hidden])')].map((el) => ({
+        side: el.parentElement?.classList.contains('right') ? 'right' : 'left',
+        id: el.dataset.explain,
+        rect: el.getBoundingClientRect(),
+      }));
+      return { col, textBoxes, signs };
+    });
+    must(layout.signs.some((s) => s.side === 'left') && layout.signs.some((s) => s.side === 'right'), `Expected both left and right signs on narrow spread (${JSON.stringify(layout.signs)})`);
+    for (const s of layout.signs) {
+      must(s.rect.width <= 30 && s.rect.height <= 30, `Narrow sign should be compact diamond (${JSON.stringify(s.rect)})`);
+      if (s.side === 'left') must(s.rect.right <= layout.col.left + 1, `Left sign must stay left of text column (sign.right=${s.rect.right}, col.left=${layout.col.left})`);
+      else must(s.rect.left >= layout.col.right - 1, `Right sign must stay right of text column (sign.left=${s.rect.left}, col.right=${layout.col.right})`);
+      for (const box of layout.textBoxes) {
+        const hitX = s.rect.left < box.right && s.rect.right > box.left;
+        const hitY = s.rect.top < box.bottom && s.rect.bottom > box.top;
+        must(!(hitX && hitY), `Narrow sign must never overlap title, drop cap, or prose (sign=${JSON.stringify(s.rect)}, box=${JSON.stringify(box)})`);
+      }
+    }
+    // Clicking the compact diamond reopens the explanation leaf.
+    await page.locator('.book .ex-sign:not([hidden]) .ex-sign-btn').first().click();
+    await page.waitForSelector('.at-leaf.ex-leaf:not([hidden]) .ex-turn p', { timeout: 6000 });
+    await page.keyboard.press('Escape');
+    must(errors.length === 0, `Unexpected page errors: ${errors.join('; ')}`);
+    await ctx.close();
+  });
+
+  await runner.check('3 & 4 & 6 (scrolled Mordant day 1280): card top never behind #head when scrolled mid-paragraph, Keep as note succeeds repeatedly with no 409, and clicking empty margin opens no Ask composer', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    await authenticateContext(ctx, srv);
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(6000);
+    page.on('pageerror', (e) => errors.push(String(e)));
+
+    const noteStatuses = [];
+    page.on('response', (res) => {
+      if (res.url().endsWith('/api/notes/file') && res.request().method() === 'POST') noteStatuses.push(res.status());
+    });
+
+    await page.route('**/api/agents', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([{ id: 'claude', name: 'Claude Code', installed: true }]),
+      }),
+    );
+    await page.route('**/api/summon', (route) => route.continue({ url: `http://127.0.0.1:${agentPort}/api/summon` }));
+    await page.route('**/api/conversations/**', (route) => {
+      const u = new URL(route.request().url());
+      return route.continue({ url: `http://127.0.0.1:${agentPort}${u.pathname}` });
+    });
+
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&theme=mordant&light=day#reader/${longText2Id}`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.book .blk', { timeout: 10000 });
+    if (await page.locator('.book.turned').count()) await page.keyboard.press('p');
+    await page.waitForSelector('.book.scrolled .blk', { timeout: 10000 });
+
+    // (4) Scroll partway down the long opening paragraph so its top is above #head while its bottom stays well inside view.
+    const scrolled = await page.evaluate((blkId) => {
+      const run = document.querySelector('.page-run');
+      const blk = document.querySelector(`[data-block="${blkId}"]`);
+      const head = document.getElementById('head').getBoundingClientRect();
+      run.scrollTop += Math.max(0, Math.round(blk.getBoundingClientRect().top - head.bottom + 90));
+      const r = blk.getBoundingClientRect();
+      return { blkTop: r.top, blkBottom: r.bottom, headBottom: head.bottom };
+    }, longText2Blocks[0].id);
+    must(scrolled.blkTop < scrolled.headBottom && scrolled.blkBottom > scrolled.headBottom + 60, `Scrolled partway down opening paragraph (${JSON.stringify(scrolled)})`);
+
+    await page.evaluate(() => { getSelection().removeAllRanges(); document.querySelector('.book.reading-now .column')?.focus({ preventScroll: true }); });
+    await page.keyboard.press('e');
+    await page.waitForSelector('.ex-card .ex-turn p', { timeout: 8000 });
+
+    const cardGeom = await page.evaluate(() => {
+      const card = document.querySelector('.ex-card').getBoundingClientRect();
+      const closeBtn = document.querySelector('.ex-card .ex-close').getBoundingClientRect();
+      const head = document.getElementById('head').getBoundingClientRect();
+      const foot = document.querySelector('.read-foot').getBoundingClientRect();
+      return { card, closeBtn, head, foot };
+    });
+    must(cardGeom.card.top >= cardGeom.head.bottom - 1, `Card top must never clip behind #head (card.top=${cardGeom.card.top}, head.bottom=${cardGeom.head.bottom})`);
+    must(cardGeom.closeBtn.top >= cardGeom.head.bottom - 1, `Card close button must be fully below #head (close.top=${cardGeom.closeBtn.top}, head.bottom=${cardGeom.head.bottom})`);
+    must(cardGeom.card.bottom <= cardGeom.foot.top + 2, `Card bottom stays above .read-foot (card.bottom=${cardGeom.card.bottom}, foot.top=${cardGeom.foot.top})`);
+
+    // (3) Keep as note twice on the same book (first after brief, second after More) + a third time on a fresh selection: all 201, zero 409s!
+    const keptPaths = [];
+    const keepOnce = async () => {
+      const resp = page.waitForResponse((r) => r.url().endsWith('/api/notes/file') && r.request().method() === 'POST');
+      await page.click('.ex-card .ex-keep');
+      const r = await resp;
+      must(r.status() === 201, `Keep as note returned ${r.status()} instead of 201`);
+      const body = await r.json();
+      keptPaths.push(body.note.path);
+    };
+    await keepOnce();
+    await page.click('.ex-card .ex-more');
+    await waitForCondition(async () => (await page.locator('.ex-card .ex-turn[data-depth="more"] p').count()) > 0, 'More turn finished', 8000);
+    await keepOnce();
+
+    // (6a) Click empty left margin outside .ex-card (and clear of any .ex-sign) -> closes .ex-card and opens NO Ask composer.
+    const emptyLeftPoint = await page.evaluate(() => {
+      const margin = document.querySelector('.book .margin.left').getBoundingClientRect();
+      const head = document.getElementById('head').getBoundingClientRect();
+      const foot = document.querySelector('.read-foot').getBoundingClientRect();
+      const x = Math.round(margin.left + margin.width * 0.5);
+      for (let y = Math.round(head.bottom + 20); y < Math.round(foot.top - 20); y += 16) {
+        const hit = document.elementFromPoint(x, y);
+        if (hit && !hit.closest('.ex-card, .ex-sign, #head, .read-foot')) return { x, y };
+      }
+      return { x: Math.round(margin.left + 8), y: Math.round(foot.top - 24) };
+    });
+    await page.mouse.click(emptyLeftPoint.x, emptyLeftPoint.y);
+    await waitForCondition(async () => (await page.locator('.ex-card').count()) === 0, 'Card closed on empty margin click', 4000);
+    await page.waitForTimeout(200);
+    must((await page.locator('.summon.composer, .ask-composer, textarea[placeholder]').count()) === 0, 'Clicking empty left margin beside .ex-card must not open an Ask composer');
+
+    // Second explanation in the same accented-title book -> Keep as note succeeds with a third distinct note path.
+    const sel2 = await selectWordsInBlock(page, `[data-block="${longText2Blocks[1].id}"]`, 0, 30);
+    must(sel2, 'Selected second passage');
+    await page.waitForSelector('.selbar:not([hidden]) button:text-is("Explain")', { timeout: 5000 });
+    await page.click('.selbar button:text-is("Explain")');
+    await page.waitForSelector('.ex-card .ex-turn p', { timeout: 8000 });
+    await keepOnce();
+    must(new Set(keptPaths).size === 3, `Three Keep as note clicks must create 3 distinct notes (${JSON.stringify(keptPaths)})`);
+    must(!noteStatuses.includes(409), `No 409 responses from /api/notes/file (${JSON.stringify(noteStatuses)})`);
+
     must(errors.length === 0, `Unexpected page errors: ${errors.join('; ')}`);
     await ctx.close();
   });

@@ -154,15 +154,16 @@ export function mount(host, route, ctx) {
   // What the agents say, at the left. When the archive was read again, what is new comes in, what is gone goes, and what says
   // something else now says it in the same place. The rest is not touched. True if anything changed.
   function voices(P) {
-    const come = (ctx.glosses?.(P) || []).filter((g) => P.blocks.has(g.target)); let moved = false;
-    for (const it of P.items.left.filter((x) => x.said || x.summons)) {
+    const openExplainId = ctx.explainId?.() || null;
+    const come = (ctx.glosses?.(P) || []).filter((g) => P.blocks.has(g.target) && (!openExplainId || g.id !== openExplainId)); let moved = false;
+    for (const it of [...P.items.left, ...P.items.right].filter((x) => x.said || x.summons)) {
       const i = come.findIndex((g) => g.id === (it.summons || it.said)), g = i < 0 ? null : come.splice(i, 1)[0], old = it.el, there = !!g || !!(it.summons && ctx.A.get(it.summons));
       if (old.says == null || it.answering?.()) continue;   // open, or not yet all said
       if (it.whole) { const told = g ? g.el.says : there; if (told !== old.says && told !== old.told) inFull(P, it); old.told = told; continue; }
       if (g ? g.el.says === old.says && (it.summons || g.target === it.block) : there) continue;
       change(P, it, g); moved = true;
     }
-    for (const g of come) { moved = true; flow.add(P, 'left', { el: g.el, anchor: P.blocks.get(g.target).el, block: g.target, quote: g.quote, agent: g.agent, kind: 'agent', summons: g.summons, said: g.id }); }
+    for (const g of come) { moved = true; flow.add(P, 'left', { el: g.el, anchor: P.blocks.get(g.target).el, block: g.target, quote: g.quote, agent: g.agent, kind: 'agent', summons: g.summons, said: g.id, ...(g.explain && { explain: true, wholePage: Boolean(g.wholePage), ...(Number.isInteger(g.start) ? { start: g.start } : {}), fold: false }) }); }
     return moved;
   }
   /** Puts g where the card stood, open if you had it open, with the keyboard if it was there; or takes the card away. */
@@ -178,7 +179,7 @@ export function mount(host, route, ctx) {
     const old = it.el; let g;
     try { g = await it.whole(); } catch (e) { console.error(e); }
     if (g === undefined) { old.told = null; return; }   // with the next news, then
-    if (dead || it.el !== old || it.answering?.() || !P.col.isConnected || !P.items.left.includes(it) || g?.el.says === old.says) return;
+    if (dead || it.el !== old || it.answering?.() || !P.col.isConnected || !(P.items.left.includes(it) || P.items.right.includes(it)) || g?.el.says === old.says) return;
     flow.stay(() => { change(P, it, g); flow.settle(P); });
   }
 
@@ -554,9 +555,12 @@ export function mount(host, route, ctx) {
     } });
   function lookBounds(anchorFn) {
     const P = flow.active, g = flow.geo, hostRect = root.getBoundingClientRect();
+    const headEl = document.getElementById('head');
+    const headRect = headEl?.getBoundingClientRect();
+    const headVisible = Boolean(headRect && headRect.height > 0 && parseFloat(getComputedStyle(headEl).opacity) > 0.1);
     const footRect = foot.getBoundingClientRect();
     const footVisible = !document.body.classList.contains('book-away') && parseFloat(getComputedStyle(foot).opacity) > 0.1;
-    const top = hostRect.top + 8;
+    const top = Math.max(hostRect.top, headVisible ? headRect.bottom : 0) + 8;
     const bottom = (footVisible ? Math.min(hostRect.bottom, footRect.top) : hostRect.bottom) - 8;
     if (P && g?.spread && flow.type.turned) {
       const c = P.col.getBoundingClientRect(), mid = c.left + g.measure + g.fold / 2, anc = anchorFn?.();
@@ -607,8 +611,22 @@ export function mount(host, route, ctx) {
       } else if (last) break;
     }
     if (!first) return null;
+    let start = null;
+    if (first._text) {
+      const rects = [...first.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
+      if (rects.length && rects[0].left < s.left - 2) {
+        let lo = 0, hi = first._text.length - 1;
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1;
+          const r = rangeOf(first, mid, mid + 1)?.getBoundingClientRect();
+          if (r && (r.left >= s.left - 2 && r.bottom > s.top + 2)) hi = mid;
+          else lo = mid + 1;
+        }
+        start = lo;
+      }
+    }
     return {
-      pageStart: { textId: P.id, block: first.dataset.block },
+      pageStart: { textId: P.id, block: first.dataset.block, ...(start != null ? { start } : {}) },
       pageEnd: { textId: P.id, block: last.dataset.block },
     };
   }
@@ -626,18 +644,31 @@ export function mount(host, route, ctx) {
     }
     const blkId = saved?.anchor?.block || saved?.anchor?.ref || vis?.pageStart?.block;
     const savedQuote = String(saved?.anchor?.quote || '').trim();
+    const firstSeenRect = (target) => {
+      const s = sight();
+      const rects = [...(target?.getClientRects?.() || [])].filter((r) => r.width || r.height);
+      const on = rects.find((r) => r.right > s.left + 1 && r.left < s.right - 1 && r.bottom > s.top + 4 && r.top < s.bottom - 4);
+      if (on) return on;
+      const r = target?.getBoundingClientRect?.();
+      return r && (r.width || r.height) ? r : null;
+    };
+    const savedStart = Number.isInteger(saved?.anchor?.start) ? saved.anchor.start : null;
     return () => {
       const el = blkId && flow.active?.blocks.get(blkId)?.el;
       if (!el?.isConnected) return null;
+      if (savedStart != null && el._text) {
+        const len = Math.max(1, savedQuote.length || 1);
+        const r = firstSeenRect(rangeOf(el, savedStart, Math.min(el._text.length, savedStart + len)));
+        if (r) return r;
+      }
       if (savedQuote && el._text) {
         const idx = el._text.indexOf(savedQuote.slice(0, 60));
         if (idx >= 0) {
-          const r = rangeOf(el, idx, Math.min(el._text.length, idx + savedQuote.length))?.getBoundingClientRect();
-          if (r && (r.width || r.height)) return r;
+          const r = firstSeenRect(rangeOf(el, idx, Math.min(el._text.length, idx + savedQuote.length)));
+          if (r) return r;
         }
       }
-      const r = el.getBoundingClientRect();
-      return r && (r.width || r.height) ? r : null;
+      return firstSeenRect(el);
     };
   }
   function explainPassage(sel = null, saved = null) {

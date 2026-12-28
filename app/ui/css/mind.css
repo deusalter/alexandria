@@ -1381,13 +1381,43 @@ html :is(.ex-card, .ex-leaf, .ex-leaf > .lf-body):focus { outline: none !importa
   font: var(--t-1)/1.3 var(--f-label); color: var(--ink-soft); cursor: pointer;
 }
 .ex-knows-out:hover, .ex-knows-out:focus-visible { color: var(--ink); text-decoration: underline 1px; text-underline-offset: .18em; outline: none; }
-.ex-sign { padding: var(--s-1) 0; }
+.ex-sign { padding: var(--s-2) var(--s-3); }
 .ex-sign-btn {
-  appearance: none; border: 0; background: none; padding: var(--s-1) 0; width: 100%;
+  appearance: none; border: 0; background: none; padding: 0; width: 100%;
   text-align: left; cursor: pointer; color: inherit; display: flex; flex-direction: column; gap: 2px;
 }
 .ex-sign-btn:hover, .ex-sign-btn:focus-visible { outline: none; }
 .ex-sign-btn:focus-visible { box-shadow: inset 2px 0 0 var(--focus, var(--accent)); padding-left: var(--s-1); }
-.ex-sign-who { font: var(--t-1)/1.3 var(--f-label); color: var(--ink-soft); }
-.ex-sign-lead { font: var(--t-2)/1.35 var(--f-body); color: var(--ink); opacity: .82; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ex-sign-who { font: var(--t-1)/1.3 var(--f-label); color: inherit; opacity: .82; }
+.ex-sign-lead { font: var(--t-2)/1.35 var(--f-body); color: inherit; opacity: .9; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .ex-sign-btn:hover .ex-sign-lead { opacity: 1; }
+.book .ex-sign.folded > .ex-sign-btn { display: flex; }
+
+/* On narrow facing pages there is no margin wide enough for text: leave a quiet agent diamond in the outer strip. */
+html[data-theme] .book.turned.full-book.narrow .margin > .ex-sign {
+  width: calc(24 * var(--u, 1px)); height: calc(24 * var(--u, 1px));
+  padding: 0; border: 0; background: none; box-shadow: none; pointer-events: auto;
+  color: var(--p-claude);
+}
+html[data-theme] .book.turned.full-book.narrow .margin.left > .ex-sign { left: 0; right: auto; }
+html[data-theme] .book.turned.full-book.narrow .margin.right > .ex-sign { left: auto; right: 0; }
+html[data-theme] .book.turned.full-book.narrow .margin > .ex-sign[data-agent=codex] { color: var(--p-codex); }
+html[data-theme] .book.turned.full-book.narrow .margin > .ex-sign[data-agent=antigravity] { color: var(--p-antigravity); }
+html[data-theme] .book.turned.full-book.narrow .margin > .ex-sign::before,
+html[data-theme] .book.turned.full-book.narrow .margin > .ex-sign::after { content: none !important; display: none !important; }
+.book.turned.full-book.narrow .ex-sign .ex-sign-btn {
+  position: relative; width: 100%; height: 100%; padding: 0; display: grid; place-items: center;
+}
+.book.turned.full-book.narrow .ex-sign :is(.ex-sign-who, .ex-sign-lead) { display: none; }
+.book.turned.full-book.narrow .ex-sign .ex-sign-btn::before {
+  content: ""; width: calc(10 * var(--u, 1px)); height: calc(10 * var(--u, 1px));
+  background: currentColor;
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+  forced-color-adjust: none;
+  transition: transform var(--m-1, 120ms) var(--ease);
+}
+.book.turned.full-book.narrow .ex-sign .ex-sign-btn:is(:hover, :focus-visible)::before { transform: scale(1.4); }
+.book.turned.full-book.narrow .ex-sign .ex-sign-btn:focus-visible {
+  box-shadow: none; padding-left: 0;
+  outline: 2px solid var(--focus, var(--accent)); outline-offset: 2px;
+}
