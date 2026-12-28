@@ -1,4 +1,5 @@
 ﻿import assert from 'node:assert/strict';
+import { p, says, word } from './helpers/word-draft.mjs';
 import AdmZip from 'adm-zip';
 import { parseDraftBuffer } from '../server/export/draft-import.mjs';
 
@@ -18,4 +19,6 @@ assert.deepEqual(draft.chapters.map(c => [c.title, c.text]), [
   ['The ferry', 'They came.'], ['The Sound', 'They left.'], ['Wind', 'Not a duplicate.'],
   ['Rain', 'It rained.'], ['Light', 'At noon.'], ['A Road', '## A Road\n\nTwice.'], ['07 June', 'A date.'], ['Bell', 'A sound.'], ['1984', 'A year.'],
 ]);
+const ferry = await parseDraftBuffer(word(p(says('The tide was up.'))), '2 Ferry.docx');
+assert.equal(ferry.chapters[0].title, 'Ferry');
 console.log('failed: 0');
