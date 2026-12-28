@@ -13,7 +13,7 @@ try {
   let agents, asked, hold, fail, available, warnings, installed;
   const fresh = () => { agents = ['claude', 'codex', 'antigravity'].map(id => ({ id, installed: id !== 'antigravity', version: '2.1.4', connected: false, leftBehind: false, problem: null, scope: null, projects: [] })); asked = []; hold = fail = null; available = true; warnings = []; installed = ['claude', 'codex']; };
   const status = () => ({ enabled: agents.some(a => a.connected), available, launcher: '', readable: { summary: '3 books, 2 notes (1 private folder kept back)' }, agents: agents.map(a => ({ ...a, installed: installed.includes(a.id) })), warnings });
-  await page.route('**/api/agents', r => r.fulfill({ json: ['claude', 'codex', 'antigravity'].map(id => ({ id, installed: installed.includes(id), version: '2.1.4' })) }));
+  await page.route('**/api/agents', r => r.fulfill({ json: ['claude', 'codex', 'antigravity'].map(id => ({ id, installed: installed.includes(id), version: '2.1.4', ...(id === 'claude' ? { today: { label: '10 questions, 1 of them large' } } : {}) })) }));
   await page.route('**/api/mcp/external**', async r => {
     const way = r.request().url().split('/external')[1].slice(1), said = r.request().postDataJSON();
     if (r.request().method() !== 'GET') {
@@ -32,7 +32,7 @@ try {
 
   await check('it is off until you say so, it says what would be read, and only agents that are here can be chosen', async () => {
     fresh(); await start();
-    equal(await page.locator('.set-agent').evaluateAll(all => all.map(x => [x.querySelector('.set-name').textContent, x.querySelector('.set-soft').textContent, x.querySelector('[aria-checked=true]')?.textContent ?? null])), [['Claude Code', '2.1.4', 'Off'], ['Codex', '2.1.4', 'Off'], ['Antigravity', 'Not installed', null]], 'Rows');
+    equal(await page.locator('.set-agent').evaluateAll(all => all.map(x => [x.querySelector('.set-name').textContent, x.querySelector('.set-soft').textContent, x.querySelector('[aria-checked=true]')?.textContent ?? null])), [['Claude Code', '10 questions today, 1 of them large · 2.1.4', 'Off'], ['Codex', '2.1.4', 'Off'], ['Antigravity', 'Not installed', null]], 'Rows');
     equal(await page.locator('.own-line').evaluate(x => [...x.children].map(y => y.textContent)), ['Your archive', 'May they read it in their own windows? 3 books, 2 notes (1 private folder kept back)'], 'What would be read'); equal(asked, [], 'Asked for by itself');
   });
 
@@ -53,6 +53,19 @@ try {
     ok(!await own('claude').getByRole('alert').count(), 'the old reason still stands there'); await at('codex', 'Off');
     // A window that is open already does not see the archive: said once, when it was connected, and not when you come back.
     equal(await page.locator('.own-said').allTextContents(), ['From the next window you open', ''], 'Said of the new connection');
+    const saidBox = await own('claude').evaluate(el => {
+      const said = el.querySelector('.own-said'), choice = el.querySelector('.choice'), soft = el.querySelector('.set-soft');
+      const r = said.getBoundingClientRect(), c = choice.getBoundingClientRect(), s = soft.getBoundingClientRect();
+      const range = document.createRange(); range.selectNodeContents(said);
+      return {
+        lines: range.getClientRects().length,
+        height: Math.round(r.height),
+        width: Math.round(r.width),
+        belowChoice: r.top >= c.bottom - 1,
+        clearsSoft: r.top >= s.bottom - 1,
+      };
+    });
+    ok(saidBox.lines === 1 && saidBox.height <= 36 && saidBox.belowChoice && saidBox.clearsSoft, 'From the next window you open sits on one line clear of the row: ' + JSON.stringify(saidBox));
   });
 
   await check('folders are added and removed one by one, and with the last one it is off', async () => {
@@ -163,7 +176,7 @@ try {
       await page.goto('about:blank'); await page.goto(srv.baseUrl + '/ui/index.html?theme=mordant&light=day&nohint#settings/agents'); await got; await page.locator('.see-none').first().waitFor();
       await page.locator('.own-line').waitFor({ state: 'hidden' });
       const shown = await page.locator('.set-agent:not([hidden])').allTextContents();
-      equal(shown, how === 'portable' ? ['Claude CodeUsingAlexandria chooses2.1.4', 'CodexUsingAlexandria chooses2.1.4'] : ['Claude CodeNot installedGet it', 'CodexNot installedGet it', 'AntigravityNot installedGet it'], 'Agents');
+      equal(shown, how === 'portable' ? ['Claude CodeUsingAlexandria chooses10 questions today, 1 of them large · 2.1.4', 'CodexUsingAlexandria chooses2.1.4'] : ['Claude CodeNot installedGet it', 'CodexNot installedGet it', 'AntigravityNot installedGet it'], 'Agents');
     }
   });
 

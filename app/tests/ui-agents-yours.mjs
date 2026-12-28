@@ -326,6 +326,43 @@ try {
     }
   });
 
+  await runner.check('Starting from zero taken agents keeps the other installed agents visible after taking the first on the same visit', async () => {
+    await page.unroute('**/api/agents');
+    await page.route('**/api/agents', (r) => r.fulfill({ json: [
+      { id: 'claude', installed: true, signedIn: true, version: '2.1.4' },
+      { id: 'codex', installed: true, signedIn: true, version: '0.118.0' },
+      { id: 'antigravity', installed: true, signedIn: true, version: '1.6.4' },
+    ] }));
+    await page.evaluate(() => {
+      window.AX?.store?.set('agents.yours', []);
+      window.AX?.store?.set('agents.seen', ['claude', 'codex', 'antigravity']);
+    });
+    await open('settings/agents');
+    await page.waitForSelector('.ag-use[data-agent="claude"]');
+    assert.deepEqual(
+      await page.locator('.set-agent:not([hidden])').evaluateAll((els) => els.map((el) => el.dataset.agent)),
+      ['claude', 'codex', 'antigravity'],
+      'all agents visible when none are taken',
+    );
+    await page.locator('.ag-use[data-agent="claude"]').click();
+    assert.equal(await page.locator('.ag-use[data-agent="claude"]').getAttribute('aria-pressed'), 'true');
+    assert.deepEqual(
+      await page.locator('.set-agent:not([hidden])').evaluateAll((els) => els.map((el) => el.dataset.agent)),
+      ['claude', 'codex', 'antigravity'],
+      'taking the first agent does not hide the other installed agents during this visit',
+    );
+    // On a later visit, only the taken agent is shown beside Add another.
+    await open('library');
+    await page.waitForSelector('.lib-title, .shelf, .nothing');
+    await open('settings/agents');
+    await page.waitForSelector('.ag-use[data-agent="claude"]');
+    assert.deepEqual(
+      await page.locator('.set-agent:not([hidden])').evaluateAll((els) => els.map((el) => el.dataset.agent)),
+      ['claude'],
+      'a later visit shows only the taken agent plus Add another',
+    );
+  });
+
   await runner.check('No page errors occurred', () => {
     assert.deepEqual(errors, []);
   });
