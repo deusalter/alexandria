@@ -60,11 +60,12 @@ await t.together(mine([
     for (const by of [137, 11, 240]) { await p.evaluate((by) => document.querySelector('.page-run').scrollBy({ top: by }), by); const was = await top(); await settle(p); await p.evaluate(() => document.fonts.dispatchEvent(new Event('loadingdone'))); await settle(p); ok(Math.abs(await top() - was) <= 1, `a face arrives, and the page goes from ${was} to ${await top()}`); }
     await p.close();
   }),
-  () => check('while the text scrolls, the foot says which page of the chapter you are at, and the last one is its end', async () => {
+  () => check('while the text scrolls, the foot says which page of the book you are at, and advances one page at a time', async () => {
     const p = await t.page(M + '42'), foot = async () => (await p.textContent('.read-place .read-n')).split(' of ').map(Number), rest = () => p.evaluate(() => new Promise((r) => { const s = document.querySelector('.page-run'); let was = -1, n = 0; const f = () => { n = s.scrollTop === was ? n + 1 : 0; was = s.scrollTop; n > 5 ? r() : requestAnimationFrame(f); }; f(); }));
-    const [first, all] = await foot(); equal(first, 1, 'at its beginning'); ok(all > 3 && all < 60, all + ' pages');
-    for (let i = 2; i < all; i++) { await p.keyboard.press('PageDown'); await rest(); equal(await foot(), [i, all], 'one page on'); }
-    await p.keyboard.press('End'); await rest(); equal(await foot(), [all, all], 'at the end');
+    const [first, all] = await foot(), chPages = await p.evaluate(() => AX.state.page.flow.place().sheets);
+    ok(first > 1 && all > first, `at chapter 42 in whole book: ${first} of ${all}`); ok(chPages > 3 && chPages < 60, chPages + ' pages in chapter');
+    for (let i = 1; i < chPages - 1; i++) { await p.keyboard.press('PageDown'); await rest(); equal(await foot(), [first + i, all], 'one page on'); }
+    await p.keyboard.press('End'); await rest(); equal(await foot(), [first + chPages - 1, all], 'at the end of chapter');
     await p.setViewportSize({ width: 800, height: 140 }); await rest(); const [n, of] = await foot(); ok(n > 0 && n <= of, `in a very low window: ${n} of ${of}`); await p.close();
   }),
   () => check('scrolling runs on into the next chapter, and the address follows', async () => {

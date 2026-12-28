@@ -37,6 +37,7 @@ await check('paper fills the window edge-to-edge with classical margins, one gro
       const bed = bedEl.getBoundingClientRect();
       const col = f.active.col.getBoundingClientRect();
       const folios = [document.querySelector('.leaf-folio.left')?.textContent, document.querySelector('.leaf-folio.right')?.textContent];
+      const footN = document.querySelector('.read-n')?.textContent || '';
       const folioL = document.querySelector('.leaf-folio.left').getBoundingClientRect();
       const footBar = document.querySelector('.read-foot').getBoundingClientRect();
       const marginR = f.active.right.getBoundingClientRect();
@@ -54,6 +55,7 @@ await check('paper fills the window edge-to-edge with classical margins, one gro
         colBg: getComputedStyle(f.active.col).backgroundColor,
         bedBg: getComputedStyle(bedEl).backgroundColor,
         folios,
+        footN,
         read: g.read,
         lgRules: document.querySelectorAll('.lg-rule-v').length,
       };
@@ -66,7 +68,9 @@ await check('paper fills the window edge-to-edge with classical margins, one gro
     ok(m.noteGapText >= 32 && m.noteGapEdge >= 40, `${theme}/${light}: right margin note keeps >=32px from text (${m.noteGapText}) and >=40px from edge (${m.noteGapEdge})`);
     ok(m.folioAboveBar >= 8, `${theme}/${light}: outer-foot folio clears the lower bar by ${m.folioAboveBar}px`);
     equal(m.colBg, 'rgba(0, 0, 0, 0)', `${theme}/${light}: column is transparent over the single sheet ground`);
-    equal(m.folios, ['1', '2'], `${theme}/${light}: outer-foot folio numbers show 1 and 2`);
+    const [bookPage, bookTotal] = m.footN.split(' of ').map(Number);
+    ok(bookPage > 10 && bookTotal > bookPage, `${theme}/${light}: foot shows whole-book page count (${m.footN})`);
+    equal(m.folios, [String(bookPage), String(bookPage + 1)], `${theme}/${light}: outer-foot folio numbers show whole-book spread (${m.folios.join(', ')})`);
     ok(m.read >= 23, `${theme}/${light}: type grew into the 1920 room (${m.read}px)`);
     if (theme === 'legenda') equal(m.lgRules, 2, `legenda/${light}: margin hairlines stand beside both pages (got ${m.lgRules})`);
   }
@@ -131,11 +135,12 @@ await check('bars hide on turn and return on edge hover, Escape, Tab, or center 
   await p.waitForFunction(() => !document.body.classList.contains('book-away'));
   await p.mouse.move(960, 540);
 
+  const startFolio = await p.evaluate(() => Number(document.querySelector('.leaf-folio.left')?.textContent));
   await p.keyboard.press('ArrowRight');
   await p.waitForFunction(() => document.body.classList.contains('book-away'));
   const hiddenPos = await pos();
   equal(hiddenPos, before, 'text never moved when bars hid');
-  equal(await p.evaluate(() => [document.querySelector('.leaf-folio.left')?.textContent, document.querySelector('.leaf-folio.right')?.textContent]), ['3', '4'], 'folios advance to 3 and 4');
+  equal(await p.evaluate(() => [document.querySelector('.leaf-folio.left')?.textContent, document.querySelector('.leaf-folio.right')?.textContent]), [String(startFolio + 2), String(startFolio + 3)], 'folios advance by 2 across whole book');
 
   // Escape brings the bars back without moving text.
   await p.keyboard.press('Escape');
