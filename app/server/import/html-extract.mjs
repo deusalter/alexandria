@@ -2985,6 +2985,16 @@ export function extractHtmlDocument(html, {
     flushLoose();
   }
 
+  // A part can have a name alone, without "Part" in the words of its heading.
+  function partHeading(node) {
+    for (let el = node; isElement(el); el = el.parent) {
+      const types = getEpubType(el);
+      if (types.includes('part') || getAttr(el, 'role') === 'doc-part') return true;
+      if (types.includes('chapter') || getAttr(el, 'role') === 'doc-chapter') break;
+    }
+    return false;
+  }
+
   function emitHeading(node, curDir, curLang) {
     const tag = tagName(node);
     const level = parseInt(tag.slice(1), 10) || 2;
@@ -3026,6 +3036,7 @@ export function extractHtmlDocument(html, {
     if (rich.text) {
       pushTextItem({
         kind: 'h',
+        ...(partHeading(node) && { partHeading: true }),
         tag,
         level,
         text: rich.text,

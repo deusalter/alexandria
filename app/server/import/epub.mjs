@@ -1306,6 +1306,7 @@ function splitDocumentIntoSections(docData, fullPath, tocEntriesForFile, metaFla
   const validSections = rawSections.flatMap((sec) => {
     const wordsBefore = before; before += wordsIn(sec.items);
     const nonMeta = (items) => items.filter((it) => !/^(?:fn-inline|chapter-marker|list)$/.test(it.kind));
+    if (sec.items[0]?.partHeading && sec.items.every(it => it.kind === 'h' || it.kind === 'break')) return [sec];
     const ded = promoteHeadingOnlyDedication(sec.items, fullPath, sec.tocTitle, metaFlags);
     if (ded) {
       return [{ ...sec, items: ded.items, tocTitle: sec.tocTitle || ded.defaultTitle }];
@@ -2479,6 +2480,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
       n: i + 1,
       title: info.title,
       short: chapLabel || info.title,
+      ...(sec.heads?.[0]?.partHeading ? { partHeading: true } : {}),
       ...(chapLabel ? { label: chapLabel } : {}),
       matter: isBack ? 'back' : 'body',
       depth: sec.tocDepth || 0,
