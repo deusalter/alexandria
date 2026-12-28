@@ -96,7 +96,7 @@ try {
     must((await page.inputValue('.md-edit')) === 'Just below it.', 'it opened ' + JSON.stringify(await page.inputValue('.md-edit')));
     const now = await page.locator('.md-edit').boundingBox();
     must(Math.abs(now.y - r.y) < 30, `it went from ${r.y} to ${now.y}`);
-    await at('human-memory');
+    await at('human-memory/daybook');
     await day.locator('.md-box').first().focus();
     await page.keyboard.press('Space');
     await waitForCondition(() => page.evaluate(() => document.activeElement.matches('.md-box') && document.activeElement.closest('.db-day').querySelectorAll('.md-box')[0] === document.activeElement), 'the keyboard left the box');
@@ -112,7 +112,7 @@ try {
     must(all.find((n) => n.path === 'Garden/202611201530.md').title === 'A thought about frost', 'a row of digits is no name');
     await at('human-memory/f/Garden');
     const row = page.locator('.fp-row', { hasText: 'Kitchen garden' });
-    await row.waitFor();
+    await row.locator('.fp-opening').waitFor();
     const said = (await row.innerText()).replace(/\s+/g, ' ');
     must(said.includes('Peas want cool nights, says the almanac in its own way.'), said);
     await at('human-memory');
