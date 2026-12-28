@@ -11,4 +11,5 @@ export default async ({ page }) => {
   await page.click('.bring-do .primary');
   await page.waitForSelector('.writing-page .margin.right .nt:has-text("the boat they saw")');
   await page.evaluate(() => document.fonts.ready);
+  if (await page.locator('.writing-page .ed-mark').count() !== 1) throw Error('One mark per comment');
 };

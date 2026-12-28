@@ -86,6 +86,7 @@ export const directionAt = (state, pos) => directions(state, lines(state, pos, p
 // ---- what stands inside a line ----
 // em, strong, link: { from, to, a, b } with the signs a long before and b after; note, ref, cite: whole pieces.
 // Strong words may stand in emphasis, *a **b** c*: their signs do not close it.
+const wordAnchor = (p) => p.kind === 'note' && /^ax-word-(start|end) \d+\b/.test(p.text);
 const INLINE = /(?<note><!--[\s\S]*?-->)|(?<wiki>(?<![!\\])\[\[[^\[\]\n]+\]\])|(?<md>(?<![!\\])\[(?!\^)(?<words>[^\[\]\n]+)\]\((?<url>(?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"\n]*")?\))|(?<ref>\[\^[^\]\s]+\])|(?<cite>\[(?:[^\[\]]*?\s)?-?@[^\[\]]+\])|(?<esc>\\[*_\\[\]<>#])|(?<star>\*{1,3})(?=[^\s*])(?<inner>(?:\\.|\*\*(?=[^\s*])(?:\\.|[^\\*])+\*\*|(?!\*\*(?=[^\s*])(?:\\.|[^\\*])+\*\*)[^\\])+?)(?<=[^\s\\])(?!(?<=(?:^|[^\p{L}\p{N}*])\*+)\k<star>[\p{L}\p{N}])\k<star>(?!\*)|(?<![\p{L}\p{N}_])_(?=[^\s_])(?<under>[^_]+?)(?<=\S)_(?![\p{L}\p{N}_])/gu;
 export function pieces(text, base = 0, out = []) {
   for (const m of text.matchAll(INLINE)) {
@@ -279,10 +280,11 @@ export function setting(o = {}) {
       if (li) {                                        // its sign stands before it; a dash shows as the dot it prints as, until the caret comes
         const a = line.from + li.search(/\S/); if (a > line.from) deco.push(IN.range(line.from, a)); deco.push(BEFORE.range(a, line.from + lead)); if (!/\d/.test(li)) deco.push((touch(line.from, line.to) ? SIGN : DOT).range(a, a + 1));
       } else if (lead) deco.push((touch(line.from, line.to) || (called && placed(remark.from, remark.to)) ? SIGN : HIDE).range(line.from, line.from + lead));
-      const parts = spread.get(line.number) || pieces(line.text.slice(lead + off, pic ? pic.b : undefined), line.from + lead + off), raised = [...parts.filter((p) => p.kind === 'note' || p.kind === 'ref'), ...others.filter((s) => s.from >= line.from + lead + off && s.to <= line.to)].map((s) => ({ from: s.from - line.from, to: s.to - line.from, own: s.own }));
+      const parts = spread.get(line.number) || pieces(line.text.slice(lead + off, pic ? pic.b : undefined), line.from + lead + off), raised = [...parts.filter((p) => (p.kind === 'note' && !wordAnchor(p)) || p.kind === 'ref'), ...others.filter((s) => s.from >= line.from + lead + off && s.to <= line.to)].map((s) => ({ from: s.from - line.from, to: s.to - line.from, own: s.own }));
       for (const p of parts) if (p.a || p.b || p.kind === 'esc') raised.push(...tight(line.text, { ...p, from: p.from - line.from, to: p.to - line.from }));
       if (raised.length) for (const [a, b] of holds(line.text, lead + off, raised.sort((p, q) => p.from - q.from))) held.push(KEEP.range(line.from + a, line.from + b));
       for (const p of parts) {
+        if (wordAnchor(p)) { atoms.add(p.from, p.to, WHOLE); deco.push(HIDE.range(p.from, p.to)); continue; }
         if ((p.kind === 'note' && !p.text.startsWith('ax-')) || p.kind === 'ref') atoms.add(p.from, p.to, WHOLE);   // the caret goes past it in one step
         if (p.kind === 'note') deco.push(Decoration.replace({ widget: new Sign('ed-mark', '', String(p.from)) }).range(p.from, p.to));
         else if (p.kind === 'ref') deco.push(Decoration.replace({ widget: new Sign('ed-ref' + (/\[\^[^\]\s]+\]$/.test(line.text.slice(0, p.from - line.from)) ? ' ed-and' : ''), o.refs?.(p.id, p.from, st) || p.id, p.id) }).range(p.from, p.to));
