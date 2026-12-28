@@ -521,6 +521,8 @@ function prioritize(found, some) {
     if (x.expand || x.near || x.line || !x.name) return 2;
     const names = [x.name, x.short, x.chapter?.title].filter(Boolean).map(nameAs);
     if (names.includes(name)) return x.group === 'books' || x.group === 'folders' || x.project ? -5 : -4;
+    // Within one kind, the full word still precedes a longer word that starts with it.
+    if (only !== 'all' && x.rank < 1) return -1.5;
     if (!names.some(s => s.startsWith(name))) return x.rank ?? 1;
     if (x.group === 'do') return 0;
     const at = recent.indexOf(x.note || (x.group === 'books' && book && book.work === x.work?.id ? book.at : x.hash));
@@ -534,7 +536,7 @@ function prioritize(found, some) {
   }
   for (const [id] of some) {
     if (id === 'words') continue;
-    const all = found.hits[id], ranks = new Map(all.map(x => [x, score(x)]));
+    const all = found.hits[id], ranks = new Map(all.map(x => [x, x.expand || x.offset ? 3 : score(x)]));
     all.sort((a, b) => (notesFirst && id === 'notes' ? !!b.note - !!a.note : 0) || ranks.get(a) - ranks.get(b));
     best.set(id, ranks.get(all[0]));
   }
@@ -547,7 +549,7 @@ function prioritize(found, some) {
 let selection = null;
 function fixed() {
   return selection && selection.typed === typed && selection.only === only &&
-    (selection.moved || (see.firstChild && performance.now() - selection.at >= 120));
+    (selection.moved || (!wanted && see.firstChild && performance.now() - selection.at >= 120));
 }
 function keepPlace(found, some) {
   const order = new Map(), positions = new Map();
@@ -599,9 +601,10 @@ function look(afresh = true) {
     }
   }
   if (afresh) selection = null;
-  const locked = fixed(), at = afresh ? null : inSightOf(list, '.fi-hit'), was = !afresh && (chosen || locked) ? rows[chosen] : null, found = find(typed), sure = ([id]) => id !== 'words' && found.hits[id].some(x => !x.near), row = found.hits.words[0]?.inARow, some = GROUPS.filter(([id]) => found.hits[id].length && (!row || id === 'words' || sure([id]))).sort((a, b) => (a[0] === 'words') - (b[0] === 'words') || sure(b) - sure(a)); terms = found.terms; nearTerms = found.nearTerms; sought = found.instead || typed;
+  const locked = fixed(), at = afresh ? null : inSightOf(list, '.fi-hit'), was = !afresh && (chosen || locked) ? rows[chosen] : null;
+  const found = find(typed), sure = ([id]) => id !== 'words' && found.hits[id].some(x => !x.near), row = found.hits.words[0]?.inARow, some = GROUPS.filter(([id]) => found.hits[id].length && (!row || id === 'words' || sure([id]))).sort((a, b) => (a[0] === 'words') - (b[0] === 'words') || sure(b) - sure(a)); terms = found.terms; nearTerms = found.nearTerms; sought = found.instead || typed;
   const ranks = prioritize(found, some), heldRows = locked ? keepPlace(found, some) : null;
-  const lastTitle = some.findLastIndex(([id]) => ranks.get(id) < 0);
+  const lastTitle = notesFirst ? -1 : some.findLastIndex(([id]) => ranks.get(id) < 0);
   if (found.exact || asked.get(typed) !== null || terms.at(-1)?.s !== exactOf) exact = found.exact; exactOf = terms.at(-1)?.s; // while the books are asked again for the same last word it is as it was
   if (only !== 'all' && !found.hits[only].length && asked.get(typed) !== null) only = 'all';
   chips.replaceChildren(...[
@@ -1064,6 +1067,7 @@ host.addEventListener('keydown', e => {
 for (const what of ['archive:changed', 'notes:changed']) on(what, refreshResults);
 function refreshResults() {
   loadingTitles = titles = selection = null;
+  if (searching()) warmTitles();
   const enter = wanted, got = asked.get(typed);
   if (!searching()) stood = null;
   else if (got) stood = { words: typed, got };
