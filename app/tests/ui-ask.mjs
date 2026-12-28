@@ -153,13 +153,13 @@ try {
     next = { text: 'It says that a coast is a decision.' };
     await page.keyboard.press('@');
     await page.waitForSelector('.margin.left .dl-who button');
-    must((await page.locator('.dl-who button').allTextContents()).join() === 'Claude Code,Codex,At the same time', 'the agents on this computer');
+    must((await page.locator('.dl-who button').allTextContents()).join() === 'Claude Code,Codex,Both', 'the agents on this computer');
     await ask('What is this about?');
     await page.waitForFunction(() => document.querySelector('.dl-a .ans-body')?.innerText.includes('a coast is a decision'));
     await rests();
     const q = asked.at(-1);
     must(q.agent === 'claude' && q.prompt === 'What is this about?' && !q.threadId, `sent ${JSON.stringify(q)}`);
-    must(q.anchor.quote.trim() === quote && q.anchor.block && q.anchor.textId === book.text, `anchor ${JSON.stringify(q.anchor)}`);
+    must(q.anchor.chosen && q.anchor.quote.trim() === quote && q.anchor.block && q.anchor.textId === book.text, `anchor ${JSON.stringify(q.anchor)}`);
     must((await page.locator('.asked').textContent()).replaceAll('\u00AD', '').replaceAll('\u00A0', ' ').trim() === quote, 'the words are not marked');
     const near = await page.evaluate(() =>
       Math.abs(document.querySelector('.dlg').getBoundingClientRect().top - document.querySelector('.asked').getBoundingClientRect().top),

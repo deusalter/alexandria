@@ -111,6 +111,7 @@ export function normalizeAnchorInput(rawAnchor) {
     quote: typeof rawAnchor.quote === 'string' ? rawAnchor.quote : '',
   };
   if (rawAnchor.blockRefs !== undefined) out.blockRefs = Array.isArray(rawAnchor.blockRefs) ? rawAnchor.blockRefs : [];
+  if (rawAnchor.chosen === true && out.quote) out.chosen = true;
   if (Number.isInteger(rawAnchor.start)) out.start = rawAnchor.start;
   if (Number.isInteger(rawAnchor.end)) out.end = rawAnchor.end;
   if (typeof rawAnchor.textId === 'string' && rawAnchor.textId.trim()) out.textId = rawAnchor.textId.trim();

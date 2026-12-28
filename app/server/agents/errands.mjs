@@ -66,7 +66,7 @@ const ID_RE = /^e-\d{3,}$/;
 const fileOf = (archiveDir, id) => safeResolve(archiveDir, 'errands', `${id}.json`);
 
 function checkedId(id) {
-  if (typeof id !== 'string' || !ID_RE.test(id)) throw httpError(404, 'That errand is not here.');
+  if (typeof id !== 'string' || !ID_RE.test(id)) throw httpError(404, 'That report is not here.');
   return id;
 }
 
@@ -811,7 +811,7 @@ async function fullOf(archiveDir, rec) {
 
 async function mustRead(archiveDir, id) {
   const rec = await readErrand(archiveDir, checkedId(id));
-  if (!rec) throw httpError(404, 'That errand is not here.');
+  if (!rec) throw httpError(404, 'That report is not here.');
   return rec;
 }
 
@@ -849,7 +849,7 @@ export async function planErrand(archiveDir, body) {
 export async function sendErrand(archiveDir, body) {
   const { agent, works, ceiling } = checkedAsk(body);
   const question = typeof body.question === 'string' ? body.question.trim() : '';
-  if (!question) throw httpError(400, 'An errand needs a question.');
+  if (!question) throw httpError(400, 'A report needs a question.');
   if (question.length > MAX_QUESTION_CHARS) throw httpError(400, `A question holds at most ${MAX_QUESTION_CHARS.toLocaleString('en-US')} characters.`);
   await assertAgentAllowedOnArchive(archiveDir, agent);
   const about = await aboutOf(archiveDir, body.anchor);
@@ -993,7 +993,7 @@ export async function restoreErrand(archiveDir, id) {
   await withArchiveLock(archiveDir, 'errands', async () => {
     if (await readErrand(archiveDir, id)) return;
     const rec = await readJsonIfExists(from, null);
-    if (!rec || rec.id !== id) throw httpError(404, 'That errand is not here.');
+    if (!rec || rec.id !== id) throw httpError(404, 'That report is not here.');
     await atomicWriteJson(fileOf(archiveDir, id), rec);
     await fs.unlink(from).catch(() => {});
   });
