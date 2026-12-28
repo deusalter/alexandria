@@ -490,7 +490,7 @@ try {
         );
 
         // 3. Write on today while it cannot be saved and try switching -> Stay cancels switch and preserves text!
-        await mainPage.evaluate(() => { window.location.hash = '#human-memory'; });
+        await mainPage.evaluate(() => { window.location.hash = '#human-memory/daybook'; });
         const memBody = mainPage.locator('.today .db-write');
         await memBody.waitFor({ state: 'visible', timeout: 20000 });
         await mainPage.route('**/api/memory', (r) => r.abort());
