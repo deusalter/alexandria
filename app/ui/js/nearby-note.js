@@ -3,6 +3,7 @@ import { altKey, keyed } from './commands.js';
 import { emit, on } from './bus.js';
 import { dotted, fold, SIGNS } from './match.js';
 import { h } from './dom.js';
+import { pushBeside, releaseBeside } from './router.js';
 
 const PAUSE = 3200, GAP = 12;
 
@@ -81,7 +82,7 @@ export function nearbyNote({ api, store, toast }, root, source, space) {
   let timer, pending, current, button, page, frame, before, margin, left = false, reading = false;
   const events = new AbortController(), listen = (el, name, fn, capture = false) => el.addEventListener(name, fn, { capture, signal: events.signal });
   function release() {
-    if (page && history.state?.besideNote) history.back();
+    if (page) { reading = false; releaseBeside(); }
     page?.remove(); page = null;
   }
   function clear() {
@@ -171,10 +172,9 @@ export function nearbyNote({ api, store, toast }, root, source, space) {
         h('span', { class: 'nearby-title' }, item.title), note.content.slice(0, from).replace(/^---\r?\n[^]*?\r?\n---\r?\n/, ''), h('mark', null, note.content.slice(from, to)), note.content.slice(to));
       button.hidden = true; button.after(page); place();
       if (page.hidden) return close();
-      // Back closes just this reading, preserving the editor and its undo history.
+      // Back closes just this reading, preserving the editor, its undo history, and Forward entries ahead.
       reading = true;
-      history.pushState({ ...history.state, besideNote: true }, '', location.href);
-      emit('address');
+      pushBeside();
       page.focus({ preventScroll: true });
       page.scrollTop = Math.max(0, page.querySelector('mark').offsetTop - 50);
     } catch { if (was === current) wait(); }

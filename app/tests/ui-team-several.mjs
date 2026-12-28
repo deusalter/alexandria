@@ -24,7 +24,8 @@ const checks = [
     await p.reload();
     await p.waitForSelector('.ns-work:not([hidden])');
     await p.keyboard.press('Alt+k');
-    await p.waitForSelector('.thr-who [role=radio]');
+    await p.waitForSelector('.thr-ask');
+    ok(await p.locator('.thr-who').isHidden(), 'one agent shows no chooser row');
     equal(await p.locator('.thr-together').count(), 0, 'no Team');
     await p.waitForSelector('.thr-first[aria-checked=true]');
     await p.press('.thr-first', 'ArrowLeft');
