@@ -937,12 +937,24 @@ try {
     await waitForCondition(async () => (await page.locator(':is(.ex-card, .at-leaf.ex-leaf):not([hidden])').count()) === 0, 'Closed before Pages', 4000);
     if (!await page.locator('.book.turned').count()) await page.keyboard.press('p');
     await page.waitForSelector('.book.turned .blk', { timeout: 8000 });
+    await waitForCondition(async () => page.evaluate((id) => {
+      const r = document.querySelector(`.ex-sign[data-explain="${id}"] .ex-sign-btn`)?.getBoundingClientRect();
+      return Boolean(r && r.width > 10 && r.height > 10 && r.left >= 0 && r.right <= window.innerWidth);
+    }, jSignId), 'Explain sign settled in Pages mode', 6000);
     await page.click(`.ex-sign[data-explain="${jSignId}"] .ex-sign-btn`);
     await page.waitForSelector(':is(.ex-card, .at-leaf.ex-leaf) .ex-follow', { timeout: 6000 });
+    const pageBeforeTurn = await page.locator('.read-place').textContent();
     await page.keyboard.press('ArrowRight');
-    await page.waitForTimeout(300);
+    await waitForCondition(async () => (await page.locator(':is(.ex-card, .at-leaf.ex-leaf):not([hidden])').count()) === 0
+      && (await page.locator('.leaf-stage.active').count()) === 0
+      && (await page.locator('.read-place').textContent()) !== pageBeforeTurn, 'Turned forward and closed Explain', 6000);
     await page.keyboard.press('ArrowLeft');
-    await page.waitForSelector(`.ex-sign[data-explain="${jSignId}"] .ex-sign-btn`, { timeout: 6000 });
+    await waitForCondition(async () => (await page.locator('.leaf-stage.active').count()) === 0
+      && await page.evaluate((id) => {
+        const el = document.querySelector(`.ex-sign[data-explain="${id}"] .ex-sign-btn`);
+        const r = el?.getBoundingClientRect();
+        return Boolean(el && !el.closest('[hidden]') && r && r.width > 4 && r.height > 4 && r.left >= 0 && r.right <= window.innerWidth && r.top >= 0 && r.bottom <= window.innerHeight);
+      }, jSignId), 'Turned back and sign settled', 6000);
     await page.click(`.ex-sign[data-explain="${jSignId}"] .ex-sign-btn`);
     await page.waitForSelector(':is(.ex-card, .at-leaf.ex-leaf) .ex-follow', { timeout: 6000 });
     must(await page.inputValue(':is(.ex-card, .at-leaf.ex-leaf) .ex-follow') === draftMsg, 'Draft survived page turn');
