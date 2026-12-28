@@ -126,15 +126,20 @@ export function makePlanCards(o) {
   const planOf = (n) => planKeeper.planOf(msId, Number(n));
 
   // Seed newly created chapters (or fields focused during initial read) with their verified baseRev.
-  function ensureChapterKnown(n) {
+  // If a real plan existed on disk while the field was focused unseen, return it on edit so typing
+  // promotes a conflict instead of silently overwriting the unseen server plan.
+  function ensureChapterKnown(n, { forEdit = false } = {}) {
     const num = Number(n);
-    if (!loaded || !knownEmptyRev || knownChapters.has(num)) return;
+    if (!loaded || !knownEmptyRev || knownChapters.has(num)) return null;
     knownChapters.add(num);
-    const deferred = deferredReads.has(num) ? deferredReads.get(num) : null;
+    const hasDeferred = deferredReads.has(num);
+    const deferred = hasDeferred ? deferredReads.get(num) : null;
     deferredReads.delete(num);
+    if (forEdit && deferred) return deferred;
     if (!planKeeper.isDirty(msId, num)) {
       planKeeper.observeRead(msId, num, deferred, { emptyRev: knownEmptyRev, fieldFocused: false, send: sendPlan });
     }
+    return null;
   }
 
   function notifyEditor() {
@@ -212,14 +217,19 @@ export function makePlanCards(o) {
       autocomplete: 'off',
       oninput: () => {
         autoHeight(area);
-        ensureChapterKnown(n);
+        const unseenPlan = ensureChapterKnown(n, { forEdit: true });
         const parsed = textToPlan(area.value);
         planKeeper.type(msId, n, parsed, sendPlan, { delayMs: 650 });
+        if (unseenPlan) {
+          planKeeper.observeRead(msId, n, unseenPlan, { emptyRev: knownEmptyRev, fieldFocused: false, send: sendPlan });
+        }
         syncCardDom(n);
         o.onPlansChange?.();
       },
       onblur: () => {
+        ensureChapterKnown(n);
         planKeeper.flush(msId, n, sendPlan);
+        syncCardDom(n);
       },
       onkeydown: (e) => {
         if (e.key === 'Escape') {
@@ -255,6 +265,7 @@ export function makePlanCards(o) {
           type: 'button',
           onclick: () => {
             planKeeper.keepMine(msId, n, sendPlan);
+            area.focus({ preventScroll: true });
           },
         },
         'Keep mine'
@@ -270,6 +281,7 @@ export function makePlanCards(o) {
               autoHeight(area);
               syncCardDom(n);
             }
+            area.focus({ preventScroll: true });
           },
         },
         'Use other'

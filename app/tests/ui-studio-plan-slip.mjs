@@ -135,7 +135,8 @@ await studioSuite(({ t, check, open, here, within }) => [
     await p.keyboard.type('\n- Only-page note');
     equal(await p.evaluate(() => AX.state.page.view.state.doc.toString()), docBeforeOnly, 'typing after Alt+I in Only the page leaves manuscript untouched');
     await p.keyboard.press('Escape');
-    await p.waitForSelector('.ch-plan-slot[data-chapter="1"]:not(.is-open)');
+    await p.waitForSelector('.ch-plan-slot[data-chapter="1"]:not(.is-open)', { state: 'attached' });
+    ok(await p.locator('.ch-plan-slot[data-chapter="1"]').isHidden(), 'Escape hides folded Plan slip again inside Only the page');
     ok(await p.locator('.desk-host.only').count() === 1, 'Escape folds Plan slip while keeping Only the page active');
     await p.keyboard.press('Escape');
     await p.waitForSelector('.desk-host:not(.only)');
@@ -183,7 +184,7 @@ await studioSuite(({ t, check, open, here, within }) => [
     await here(p);
     await p.waitForSelector('.ch-plan-slot[data-chapter="1"].has-plan');
     await p.click('.ch-plan-slot[data-chapter="1"] .ch-plan-tab');
-    await p.waitForSelector('.ch-plan-slot[data-chapter="1"].is-open .ch-plan-text');
+    await p.waitForSelector('.ch-plan-slot[data-chapter="1"].is-open .ch-plan-text:focus');
 
     // Change the file on disk behind the open slip, then type and blur -> 409 conflict bar
     fs.writeFileSync(file, '---\nstatus: planned\ncustom: yes\n---\nChanged on disk.\n', 'utf8');
@@ -191,9 +192,10 @@ await studioSuite(({ t, check, open, here, within }) => [
     await p.locator('.ch-plan-slot[data-chapter="1"] .ch-plan-text').blur();
     await p.waitForSelector('.ch-plan-slot[data-chapter="1"] .ch-plan-conflict:not([hidden])');
 
-    // Use other adopts the disk version
+    // Use other adopts the disk version and keeps focus in the Plan slip
     await p.locator('.ch-plan-slot[data-chapter="1"] .ch-plan-conflict button', { hasText: 'Use other' }).click();
     await p.waitForSelector('.ch-plan-slot[data-chapter="1"] .ch-plan-conflict', { state: 'hidden' });
+    await p.waitForSelector('.ch-plan-slot[data-chapter="1"].is-open .ch-plan-text:focus');
     equal(await p.inputValue('.ch-plan-slot[data-chapter="1"] .ch-plan-text'), 'Changed on disk.', 'Use other adopted disk text');
 
     // Trigger another conflict, leave to Library and return -> local draft is preserved in the newly mounted textarea
