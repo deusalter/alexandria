@@ -66,7 +66,7 @@ export function makePanel(o) {
     return rows;
   }
 
-  function draw() {
+  function draw(reopening = false) {
     rows = []; on = -1; coming = ''; const q = drawn = field.value.trim(), here = o.here(); count.textContent = '';
     const all = o.notes(), groups = { marks: all.filter(x => !x.note?.trim() && x.quote?.trim()), notes: all.filter(x => x.note?.trim()), bookmarks: o.bookmarks() };
     const kinds = ['contents', ...Object.keys(groups).filter(k => groups[k].length)]; if (!kinds.includes(tab)) tab = 'contents';
@@ -76,7 +76,9 @@ export function makePanel(o) {
     if (q) { list.replaceChildren(); find(q); }
     else if (tab === 'contents') {
       const built = chapterRows();
-      if (list.firstChild !== built[0] || list.childElementCount !== built.length) list.replaceChildren(...built);
+      // On reopening, the same chapters may have new marks and a new place.
+      // Let the themes redraw their progress once, not on every page count.
+      if (reopening || list.firstChild !== built[0] || list.childElementCount !== built.length) list.replaceChildren(...built);
       const i = o.book.chapters.findIndex((c) => c.id === here?.textId);
       if (i >= 0) { rows[i].classList.add('here'); rows[i].setAttribute('aria-current', 'location'); select(i, false); }
     }
@@ -182,7 +184,7 @@ export function makePanel(o) {
     isOpen: () => open,
     onClose: (info) => shut(info),
   });
-  function show(what, focus) { from = focus || document.activeElement; const w = o.width(); el.style.width = w + 'px'; el.hidden = false; open = true; moved = false; reg.open({ from, trigger: focus || null }); if (what === 'search') { field.select(); } else field.value = ''; draw(); field.focus({ preventScroll: true }); }
+  function show(what, focus) { from = focus || document.activeElement; const w = o.width(); el.style.width = w + 'px'; el.hidden = false; open = true; moved = false; reg.open({ from, trigger: focus || null }); if (what === 'search') { field.select(); } else field.value = ''; draw(true); field.focus({ preventScroll: true }); }
   function close(to, { reason = 'program', restoreFocus } = {}) {
     if (!open) return;
     pendingTo = to;

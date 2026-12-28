@@ -20,7 +20,7 @@ await check('a book: as long as its chapters are, firm as far as you have read, 
   await p.evaluate((id) => AX.go('#reader/' + id), id); await p.waitForSelector('.book .blk'); await p.keyboard.press('Alt+c'); await drawn(p, 3);
   const chars = await p.evaluate((id) => { const A = ALEXANDRIA; return A.get(id).anchorTexts.map((x) => A.get(x).chars); }, id), first = await lands(p), most = Math.max(...chars);
   equal(first.map((x) => x.name), ['Low', 'Middle', 'High']); first.forEach((x, i) => near(x.long / first[0].long, chars[i] / most, .02, 'the length of ' + x.name)); equal(first.map((x) => x.beacons), [0, 0, 0]); ok(first.every((x) => x.hidden === 'true'));
-  const labels = await p.$eval('.page-panel:not([hidden]) .pp-row', rows => rows.map(row => {
+  const labels = await p.$$eval('.page-panel:not([hidden]) .pp-row', rows => rows.map(row => {
     const name = row.querySelector('.pp-t'), page = row.querySelector('.pp-p');
     const title = document.createRange(); title.selectNodeContents(name.firstChild);
     return { name: name.textContent, page: page.textContent, said: row.ariaLabel, gap: page.getBoundingClientRect().left - title.getBoundingClientRect().right };

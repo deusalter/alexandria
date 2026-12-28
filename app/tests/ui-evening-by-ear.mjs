@@ -111,7 +111,7 @@ await check('a sentence marked, remarked on and asked about, and a word looked u
   await type('What does this mean?');
   await press('Enter', /Claude Code: Writing only reminds you/, /Claude Code: /);
   await press('Escape');
-  await press('Alt+w', /Look up, complementary › Word to look up, textbox/);
+  await press('Alt+w', /Look up, dialog › Word to look up, textbox/);
   await type('invention');
   await press('Enter', /invention, noun, .+ meanings\./, /invention, /);
   await press('Escape');
