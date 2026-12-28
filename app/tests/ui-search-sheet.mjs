@@ -92,11 +92,26 @@ try {
       assert.ok(emptyMetrics.markClippedRight != null && emptyMetrics.markClippedRight <= 0.5, `resume mark clipped at right edge by ${emptyMetrics.markClippedRight}px`);
       assert.ok(emptyMetrics.titleAir != null && emptyMetrics.titleAir >= 8, `title label gap too tight: ${emptyMetrics.titleAir}px`);
 
-      // Typing keeps the exact same sheet height (no jump)
+      // Typing keeps the exact same sheet height (no jump) and keeps hyphenated titles unbroken in <= 2 lines beside a short button
       await page.locator('#finder input').fill('whale');
       await page.waitForSelector('#finder .fi-list[aria-busy=false] .fi-hit');
-      const typedHeight = await page.locator('.fi-sheet').evaluate((el) => el.getBoundingClientRect().height);
-      assert.ok(Math.abs(typedHeight - emptyMetrics.sheet.height) <= 1, `sheet jumped from ${emptyMetrics.sheet.height} to ${typedHeight}`);
+      const typedCheck = await page.evaluate(() => {
+        const sheet = document.querySelector('.fi-sheet');
+        const title = document.querySelector('.fi-see .fi-title');
+        const keep = title?.querySelector('.fi-keep');
+        const btn = document.querySelector('.fi-see .fi-go .primary');
+        const lh = title ? parseFloat(getComputedStyle(title).lineHeight) || 40 : 40;
+        return {
+          height: sheet.getBoundingClientRect().height,
+          keepLines: keep ? keep.getClientRects().length : 0,
+          titleLines: title ? Math.round(title.getBoundingClientRect().height / lh) : 0,
+          btnText: btn ? btn.textContent.trim() : '',
+        };
+      });
+      assert.ok(Math.abs(typedCheck.height - emptyMetrics.sheet.height) <= 1, `sheet jumped from ${emptyMetrics.sheet.height} to ${typedCheck.height}`);
+      assert.equal(typedCheck.keepLines, 1, `hyphenated word broke across lines: ${JSON.stringify(typedCheck)}`);
+      assert.ok(typedCheck.titleLines <= 2, `title wrapped past 2 lines: ${JSON.stringify(typedCheck)}`);
+      assert.ok(!typedCheck.btnText.includes(','), `Search primary button should stay short: ${typedCheck.btnText}`);
 
       // Clear and close by clicking the backdrop outside the sheet
       await page.locator('#finder input').fill('');

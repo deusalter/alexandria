@@ -14,7 +14,7 @@ import { calledOf, iso, longDate, onlyDate } from './mind/dates.js';
 import { asRead, fileName, forget, isNote, lastNotes, nowMade, stem, toFolder, toNote, wasIn } from './mind/folders.js';
 import { blocksOf, draw } from './mind/markdown.js';
 import { hasTag, tagsAsked } from './mind/tags.js';
-import { capitals, languageOf, runs } from './script.js';
+import { capitals, languageOf, runs, together } from './script.js';
 import { toast } from './pieces.js';
 import { PLACES, go, lastText, openLabel, openTarget, parse, placeName, trail } from './router.js';
 import { state } from './state.js';
@@ -623,8 +623,12 @@ function resume(x, read) {
   queueMicrotask(() => inHand(m => {
     if (!band.isConnected) return;
     const f = Math.min(1, Math.max(0, fraction || 0));
-    m.handLine(line, x.name, { at: [f, f, f], size: 3 });
-    const mark = h('i', { class: 'whole-at', style: { left: f * 100 + '%' } });
+    const w = line.clientWidth || 400;
+    const scale = parseFloat(getComputedStyle(line).getPropertyValue('--ax-scale')) || 1;
+    const inset = Math.min(0.14, (44 * scale) / w); // keeps the whole swell and mark inside the strand at 0 and 1
+    const pos = inset + f * (1 - 2 * inset);
+    m.handLine(line, x.name, { at: [pos, pos, pos], size: 3 });
+    const mark = h('i', { class: 'whole-at', style: { left: pos * 100 + '%' } });
     band.append(mark); m.handMark(mark, 44);
   }));
   return [band, h('p', { class: 'fi-text' + (x.you ? ' mk-you' : '') }, words)];
@@ -819,19 +823,30 @@ function showIt(x, failed) {
   if (coming && !failed) { const then = no => { if (searching() && (aside || rows[chosen]) === x) show(x, no); }; coming().then(() => then(false), () => was && then(true)).catch(() => {}); if (was) return; }
   const keys = () => [...see.querySelectorAll('button, a[href], .whole-book')], held = was ? keys().indexOf(document.activeElement) : -1, hold = () => { const to = keys()[held]; if (!to) return; if (to.matches('.fi-place')) for (const x of to.parentNode.children) x.tabIndex = x === to ? 0 : -1; to.focus({ preventScroll: true }); }; // the keyboard stays on Open, or where it was
   standing = { x, typed };
-  const said = !x.asked && !x.quoted && (x.by || x.agent), named = (name) => h('h2', { class: 'fi-title' + (String(name).length > 26 ? ' long' : '') + (x.asked ? ' mk-you' : said ? ' voice' : ''), 'data-agent': said || null, ...capitals(name) }, name); // a question is yours, whoever answered it
+  const kept = (s) => together(String(s || '')).map(([t, stay]) => (stay ? h('span', { class: 'fi-keep' }, t) : t));
+  const fitTitle = () => {
+    const t = see.querySelector('.fi-title');
+    if (!t) return;
+    for (const cls of ['long', 'longer']) {
+      const lh = parseFloat(getComputedStyle(t).lineHeight) || 40;
+      if (t.getBoundingClientRect().height <= lh * 2.35) break;
+      t.classList.add(cls);
+    }
+  };
+  const shortOpen = (w) => openLabel(w).split(',')[0];
+  const said = !x.asked && !x.quoted && (x.by || x.agent), named = (name) => h('h2', { class: 'fi-title' + (String(name).length > 26 ? ' long' : '') + (x.asked ? ' mk-you' : said ? ' voice' : ''), 'data-agent': said || null, ...capitals(name) }, ...kept(name)); // a question is yours, whoever answered it
   const openBeside = notesFirst && x.note && state.route?.surface === 'studio' && !!state.place?.desk?.showNote;
   const header = () => h('header', null,
     h('div', null, h('p', { class: 'fi-over' }, x.chapter ? joined([book.author, book.short || book.title]) : x.under), named(x.chapter ? x.chapter.title : x.name || (book && (book.short || book.title)) || '')),
-    h('div', { class: 'fi-go' }, h('button', { type: 'button', class: 'primary', onclick: () => open(x) }, openBeside ? 'Beside' : (book && x.group === 'books') || x.piece ? openLabel(x.piece || book) : !terms.length ? (book ? 'Read' : x.you ? 'Write' : 'Open') : 'Open'), x.shelf ? h('button', { type: 'button', class: 'word', onclick: () => open({ hash: x.shelf }) }, 'On the shelf') : null));
+    h('div', { class: 'fi-go' }, h('button', { type: 'button', class: 'primary', onclick: () => open(x) }, openBeside ? 'Beside' : (book && x.group === 'books') || x.piece ? shortOpen(x.piece || book) : !terms.length ? (book ? 'Read' : x.you ? 'Write' : 'Open') : 'Open'), x.shelf ? h('button', { type: 'button', class: 'word', onclick: () => open({ hash: x.shelf }) }, 'On the shelf') : null));
   if (!terms.length && x.group === 'Lately' && (x.work || x.you && !x.note)) {
-    see.replaceChildren(header(), ...resume(x, read)); hold(); return;
+    see.replaceChildren(header(), ...resume(x, read)); fitTitle(); hold(); return;
   }
   const over = lineOver(x), lay = (...parts) => { // the line of the same book stays in the page, and so does the keyboard on it
     const all = parts.flat().filter(Boolean), i = over?.parentNode === see ? all.indexOf(over) : -1; if (i < 0) { see.replaceChildren(...all); return; }
     for (const old of [...see.childNodes]) if (old !== over) old.remove(); over.before(...all.slice(0, i)); over.after(...all.slice(i + 1));
   };
-  if (x.kept) { lay(header(), over, asKept(x.kept, read)); see.scrollTop = at; if (still) inSight(); hold(); return; }
+  if (x.kept) { lay(header(), over, asKept(x.kept, read)); fitTitle(); see.scrollTop = at; if (still) inSight(); hold(); return; }
   const foot = read && x.block && chapter.footnotes?.find(f => f.id === x.block); // a note at the foot of the page is shown itself
   let around = foot ? foot.paragraphs.map(text => ({ id: foot.id, text })) : x.chapter ? read && read.slice(x.block ? Math.max(0, read.findIndex(b => b.id === x.block)) : 0).slice(0, 8) : null;
   const others = around && x.block && !x.less ? places(read, x.chapter).filter(p => p.b.id !== x.block) : [];
@@ -846,6 +861,7 @@ function showIt(x, failed) {
     ...(x.below || []).map(b => h('p', { class: 'fi-text' + (b.agent || b.quoted ? '' : ' mk-you'), 'data-agent': (!b.quoted && b.agent) || null }, text(b.words))),
     x.passage ? sample(x.passage) : first ? h('p', { class: 'fi-text' + (x.you ? ' mk-you' : '') }, first) : null,
     besides.length ? listOf(besides) : null);
+  fitTitle();
   see.scrollTop = at; const rest = see.querySelector('.fi-places'); // as many of the other places as you had come past
   for (let n = 0; rest && see.scrollTop < at - 1 && rest.children.length > n;) { n = rest.children.length; rest.more(); see.scrollTop = at; }
   if (still) inSight();
