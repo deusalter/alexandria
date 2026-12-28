@@ -15,7 +15,7 @@ export function seedFolders(dir) {
     ['Estuary/Parish/Boundaries', 17, 'Survey stakes|The eastern shore|The salt line|A missing stone'],
     ['Estuary/Parish/Dues', 23, 'Winter rates|A debt forgiven|The toll road|Silver pennies'],
     ['Estuary/Parish/Wharves', 22, 'The long pier|Ferry steps|The south slip|Stone quay'],
-    ['Estuary/Parish/Witnesses', 31, 'Ines Vale|Hale the younger|Tomas Grey|Nell Cross'],
+    ['Estuary/Parish/Witnesses', 31, 'Ines_Vale|Hale-the-younger|Tomas Grey|Nell Cross'],
     ['Estuary/Old drafts', 62, 'Early pages|Discarded ending|First hearing|Unused voices'],
   ];
   let time = 1700000000;
@@ -40,4 +40,5 @@ export function seedFolders(dir) {
   write('Rules/Typesetting.md', 'Instructions');
   write('Hints/Sketch/setup.py', '# Not a note');
   write('Empty.md', '');
+  for (const file of ['INDEX', 'README', 'AGENTS', 'CLAUDE', 'log']) write(file + '.md', 'Tool entry');
 }

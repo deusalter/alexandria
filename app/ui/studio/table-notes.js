@@ -1,5 +1,4 @@
-// Keep dated runs and retired material together. Unfold the largest working
-// branch first, keeping a folder's loose notes under its own name.
+// Keep dated runs and retired material together. Unfold working branches, keeping a folder's loose notes under its own name.
 const old = /^(archive|old|trash|superseded|scrapped|backup)/i;
 const dated = /^\d{4}[-_.]\d{2}[-_.]\d{2}/;
 const leaf = path => path.split('/').pop();
@@ -11,6 +10,7 @@ export function planningIndex(rows, folders) {
   const skills = new Set(rows.filter(n => /^skill\.md$/i.test(leaf(n.path))).map(n => n.folder));
   for (const note of [...rows].sort(newest)) {
     const opening = note.opening?.trim();
+    if (/^(index|readme|claude|agents|log)\.md$/i.test(leaf(note.path))) continue;
     if (!opening || /^<!--\s*[^>]*:/i.test(opening) || !/\.md$/i.test(note.path)) continue;
     if (/(^|\/)(skills|rules)\//i.test(note.path) || /(^|\/)skill\.md$/i.test(note.path)) continue;
     const base = roots.find(f => note.path.toLowerCase().startsWith(f.toLowerCase() + '/'));
@@ -38,19 +38,21 @@ export function planningIndex(rows, folders) {
     if (node.loose.length) children.push({ path: node.path, notes: node.loose, children: new Map(), old: false });
     return children;
   };
-  const groups = [...forest.values()].flatMap(unfold);
-  while (groups.length < 12) {
-    const next = groups.filter(g => !g.old && g.children.size &&
-      [...g.children.keys()].filter(k => dated.test(leaf(k))).length * 2 <= g.children.size)
-      .sort((a,b) => b.notes.length - a.notes.length)[0];
-    if (!next) break;
-    groups.splice(groups.indexOf(next), 1, ...unfold(next));
+  function expand(node, depth) {
+    const children = [...node.children.keys()];
+    const undated = children.filter(path => !dated.test(leaf(path))).length;
+    if (node.old || depth >= 3 || dated.test(leaf(node.path)) ||
+        undated < 3 || undated * 2 < children.length) return [node];
+    return unfold(node).flatMap(child => expand(child, depth + 1));
   }
-  groups.sort((a,b) => Number(a.old) - Number(b.old) || newest(a.notes[0], b.notes[0]));
-  return { groups, recent };
+  const groups = [...forest.values()].flatMap(unfold).flatMap(node => expand(node, 1));
+  const tier = group => group.old ? 2 : group.notes.length >= 10 ? 0 : 1;
+  groups.sort((a, b) => tier(a) - tier(b) || newest(a.notes[0], b.notes[0]));
+  return { groups: groups.slice(0, 12), recent };
 }
 
 export function noteLabel(title) {
   const match = /^(\d{4}-\d{2}-\d{2})[-_ ]+(.+)$/.exec(title);
-  return match ? [match[2].replace(/[-_]+/g, ' '), match[1]] : [title, ''];
+  const name = match ? match[2] : title;
+  return [/\s/.test(name) ? name : name.replace(/[-_]+/g, ' '), match?.[1] || ''];
 }
