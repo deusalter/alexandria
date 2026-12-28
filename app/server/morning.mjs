@@ -2,6 +2,8 @@
 // daily limit as discoveries. It is kept as one readable file a day, mornings/YYYY-MM-DD.json, and laid by the page itself
 // (ui/js/places/morning.js) as a signed directive, so that one Step back leaves the page the app makes. Why: docs/design/morning.md.
 import fs from 'node:fs/promises';
+import { passageRule } from './memory/privacy.mjs';
+import { ranges, figureWords } from '../ui/reader/annotation-ranges.js';
 import { loadArchive } from './archive.mjs';
 import { atomicWriteJson, ensureDir, readJsonIfExists, safeResolve } from './fs-atomic.mjs';
 import { buildPrivacyChecker, extractJsonObjectWithPredicate, invokeAgentWithAudit } from './connections/judge.mjs';
@@ -135,8 +137,8 @@ async function gather(archiveDir, archive, state, day, { asked = false } = {}) {
   const notes = (own.memories || []).filter((m) => m.voice !== 'correspondent' && m.kind !== 'letter' && open(m.id)).sort((a, b) => (String(a.date) < String(b.date) ? 1 : -1)).slice(0, 5);
   // The newest marks, and others that take turns: no more of yours in all than you said yes to (connections/reads.mjs). What you wrote beside one counts too.
   let room = A_LOOK.own - notes.length - items.filter((i) => i.kind === 'writing').length;
-  const byBlock = new Map((archive.texts || []).flatMap((t) => (t.blocks || []).map((b) => [b.id, b.text || ''])));
-  const marks = (own.annotations || []).filter((a) => (a.quote || '').split(/\s+/).length > 5 && byBlock.get(a.target)?.includes(a.quote) && open(a.id) && open(a.target)).sort((a, b) => (String(a.date) < String(b.date) ? 1 : -1));
+  const byBlock = new Map((archive.texts || []).flatMap((t) => (t.blocks || []).map((b) => [b.id, figureWords(b) ?? b.text ?? ''])));
+  const marks = (own.annotations || []).filter((a) => (a.quote || '').split(/\s+/).length > 5 && open(a.id) && !passageRule(a, id => !open(id)) && ranges(a)?.every(p => byBlock.get(p.block)?.includes(p.quote))).sort((a, b) => (String(a.date) < String(b.date) ? 1 : -1));
   const older = marks.slice(6), turn = older.length ? hash(day) % older.length : 0;
   for (const a of [...marks.slice(0, 6), ...older.slice(turn), ...older.slice(0, turn)].slice(0, 14)) if ((room -= a.note ? 2 : 1) >= 0) put({ kind: 'passage', ref: a.target, title: archive.works.find((w) => w.id === a.workId)?.title || '', marked: a.quote, what: 'Marked by them in a book' }, [{ ref: a.target, text: cut(a.quote, 600) }, ...(a.note ? ['\n(They wrote beside it: ', { ref: a.id, text: cut(a.note, 300) }, ')'] : [])]);
   for (const m of notes) put({ kind: 'note', ref: m.id, title: `${m.title || ''}, ${m.date}`, what: 'From their own notes' }, [{ ref: m.id, text: cut([].concat(m.text || []).join('\n'), 700) }]);

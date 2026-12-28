@@ -165,7 +165,8 @@ export async function loadArchiveExclusionMap(archiveDir) {
           annotationToWork.set(obj.id, {
             workId: obj.workId || fileWorkId,
             textId: obj.textId || null,
-            target: typeof obj.target === 'string' && /[:#]/.test(obj.target) ? obj.target : null,
+            target: obj.target || obj.block || null,
+            further: obj.further,
           });
         }
       } catch {}
@@ -1001,6 +1002,18 @@ export async function listAlike(archiveDir, exclusionsData, entryIds = []) {
   return out;
 }
 
+// A margin note belongs to every paragraph it covers. A saved reference and a freshly
+// read row use the same rule, even when the latter arrived after the reference map.
+export function passageRule(a, match) {
+  const first = a?.target || a?.block;
+  if (typeof first !== 'string') return null;
+  let hit = match(first);
+  if (!hit && Array.isArray(a.further)) for (const part of a.further) {
+    if (typeof part?.block === 'string' && (hit = match(part.block))) break;
+  }
+  return hit || null;
+}
+
 /**
  * Check whether a ref (and optional parent metadata) is excluded by a loaded exclusion set.
  * Walks from most-specific ref to least-specific ancestor/scope: the first hit in `allow`
@@ -1048,15 +1061,18 @@ export function matchExclusion(exclusionsData, ref, meta = {}, archiveMap = null
   const chain = ancestorChainOf(ref, meta, archiveMap, excludedWorkIds);
   // Closing a passage closes the margin note beside it, also one on a footnote of that passage. Opening one passage
   // does not open the note: that passage is asked only whether it is closed.
-  const beside = archiveMap?.annotationToWork?.get(chain[0])?.target;
-  const under = beside && archiveMap.footnoteToBlock?.get(beside);
+  const beside = meta.annotation || archiveMap?.annotationToWork?.get(chain[0]);
+  const atBlock = id => {
+    const under = archiveMap?.footnoteToBlock?.get(id);
+    return findExcluded(id) || (under && findExcluded(under));
+  };
   for (const [at, candidate] of chain.entries()) {
     // Most-specific rule wins; deny wins on tie at the same specificity level.
     const exHit = findExcluded(candidate);
     if (exHit) {
       return exHit;
     }
-    const besideHit = at === 0 && beside && !findAllowed(candidate) ? findExcluded(beside) || (under && findExcluded(under)) : null;
+    const besideHit = at === 0 && beside && (beside.further?.length || !findAllowed(candidate)) ? passageRule(beside, atBlock) : null;
     if (besideHit) {
       return besideHit;
     }

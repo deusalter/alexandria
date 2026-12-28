@@ -1824,6 +1824,7 @@ export async function findPassages(archiveDir, { q, kinds, workId = null, limit 
 
     const row = idx.db.prepare(`SELECT doc_id, ref_key, kind, entity_id, work_id, text_id, block_id, author, title, subtitle, date,
       CASE WHEN kind = 'book' THEN '' ELSE content END AS content FROM search_docs WHERE doc_id = ?`);
+    const noteParts = idx.db.prepare("SELECT json_extract(data_json, '$.further') AS parts FROM annotations WHERE file_name = ? AND seq = ?");
     const mostChapters = cjk || workId ? CHAPTERS_READ_IN_ONE_BOOK : CHAPTERS_READ;
     /** What may be searched here: a file of the notes folder is searched with its links (memory/linked-notes.mjs). */
     const wanted = (id, book) => {
@@ -1876,6 +1877,11 @@ export async function findPassages(archiveDir, { q, kinds, workId = null, limit 
       async read(id) {
         if (!rows.has(id)) {
           const r = row.get(id);
+          if (r?.kind === 'note') {
+            const key = /^note-row:(.+):(\d+)$/.exec(r.ref_key);
+            const parts = key && noteParts.get(key[1], Number(key[2]))?.parts;
+            if (parts) r.further = JSON.parse(parts);
+          }
           if (!r || !mayRead(r)) rows.set(id, null);
           else {
             // What a [label] in a quotation points at stands in its chapter.

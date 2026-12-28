@@ -24,6 +24,7 @@ import {
   entriesAsked,
   loadArchiveExclusionMap,
   matchExclusion,
+  passageRule,
   isMemoryEntryExcluded,
   recordOutbound,
   proposeNote,
@@ -389,6 +390,7 @@ export function createMcpDispatcher({ archiveDir, instructions, agent = 'claude'
             workId: a.workId || null,
             textId: a.textId || null,
             target: a.target || null,
+            further: a.further,
           });
         }
       }
@@ -456,7 +458,7 @@ export function createMcpDispatcher({ archiveDir, instructions, agent = 'claude'
         if (!ref) return false;
         if (own) nowOf.set(r.entity_id, ref);
         const ex = own ? own.hit : matchExclusion(exclusions, ref, meta, archiveMap) ||
-          (r.kind === 'note' && r.block_id ? matchExclusion(exclusions, r.block_id, { workId: r.work_id, textId: r.text_id }, archiveMap) : null);
+          (r.kind === 'note' && passageRule({ target: r.block_id, further: r.further }, id => matchExclusion(exclusions, id, { workId: r.work_id, textId: r.text_id }, archiveMap)));
         if (!ex) return true;
         const named = r.kind === 'book' ? ex.ref : ref;
         if (!refused.has(named)) {
@@ -799,7 +801,7 @@ export function createMcpDispatcher({ archiveDir, instructions, agent = 'claude'
     if (ann) {
       const ex =
         matchExclusion(exclusions, ann.id, { workId: ann.workId, textId: ann.textId, kind: 'note' }, archiveMap) ||
-        (ann.target ? matchExclusion(exclusions, ann.target, { workId: ann.workId, textId: ann.textId }, archiveMap) : null);
+        passageRule(ann, id => matchExclusion(exclusions, id, { workId: ann.workId, textId: ann.textId }, archiveMap));
       if (ex) return await blockAndLog(ann.id, ex, 'This note is marked private and will not be sent to agents.');
       const body = [ann.quote ? `Quote: "${await say.on(ann.textId, ann.quote, false)}"` : null, ann.note ? `Note: ${await say.on(ann.textId, ann.note)}` : null].filter(Boolean).join('\n');
       await went({ items: [{ ref: ann.id, workId: ann.workId, kind: 'note', title: `Note ${ann.id}`, text: body }] });
@@ -845,7 +847,7 @@ export function createMcpDispatcher({ archiveDir, instructions, agent = 'claude'
         if (kind && a.kind !== kind) continue;
         const ex =
           matchExclusion(exclusions, a.id, { workId: a.workId, textId: a.textId, kind: 'note' }, archiveMap) ||
-          (a.target ? matchExclusion(exclusions, a.target, { workId: a.workId, textId: a.textId }, archiveMap) : null);
+          passageRule(a, id => matchExclusion(exclusions, id, { workId: a.workId, textId: a.textId }, archiveMap));
         if (ex) {
           excluded.push({ ref: a.id, matchedExclusion: ex.ref, reason: ex.reason || 'Marked never to be sent.' });
           continue;

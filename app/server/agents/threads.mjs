@@ -37,6 +37,7 @@ import {
   exclusionsForAgents,
   loadArchiveExclusionMap,
   matchExclusion,
+  passageRule,
   isMemoryEntryExcluded,
   matchKept,
   noteIdsBefore,
@@ -547,7 +548,7 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
     const inPart = typeof row.target === 'string' && row.target.includes(':');
     // A mark on a whole chapter does not say which paragraph its words are from: none of that book may be closed.
     const inBook = (rule) => { const its = archiveMap?.textToWork?.get(rule.split(':')[0]); return its ? its === workId : /^[tp]-/.test(rule); };
-    const shut = inPart ? matchExclusion(otherRules, row.target, { workId, textId }, archiveMap) : otherRules.items.some((x) => inBook(x.ref));
+    const shut = inPart ? passageRule(row, id => matchExclusion(otherRules, id, { workId, textId }, archiveMap)) : otherRules.items.some((x) => inBook(x.ref));
     return shut ? '' : normalizeMatchText(row.quote);
   };
   const marks = new Map(); // book → what you marked in it, by its id
@@ -647,7 +648,7 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
         if (targetTextId && rowTextId !== targetTextId) continue;
         const workId = row.workId || fallbackWorkId;
         const annRef = row.id || workId;
-        const hit = matchExclusion(exclusions, annRef, { workId, textId: rowTextId, kind: 'note' }, archiveMap);
+        const hit = matchExclusion(exclusions, annRef, { workId, textId: rowTextId, kind: 'note', annotation: row }, archiveMap);
         if (!hit) continue;
         const parts = [row.note, row.quote].filter((s) => typeof s === 'string' && s.trim());
         if (parts.length > 0 && testRawChunks(annRef, hit || ex, parts.flatMap((p) => p.split(/\n+/)), () => openWords(row, annRef, workId, rowTextId))) return true;
