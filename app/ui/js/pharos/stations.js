@@ -5,10 +5,11 @@
 //      only Moby-Dick burns. Touching it opens the marked sentence once, right where the stone sits.
 //   3. Writing: light falls on an empty sheet beside the waiting mark, ready to quote; what you write
 //      is kept verbatim as a real note on Continue (never lost on error or back navigation, never saved on Skip).
-import { A, api, openBook, openChapter, putNote, refresh } from '../archive.js';
+import { api, refresh } from '../archive.js';
 import { h } from '../dom.js';
 import { announce, toast } from '../pieces.js';
 import { currentTheme } from '../themes.js';
+import { applyPharosMark } from './mark.js';
 
 const FALLBACK_BLOCKS = [
   { type: 'para', text: 'Call me Ishmael. Some years ago\u2014never mind how long precisely\u2014having little or no money in my purse, and nothing particular to interest me on shore, I thought I would sail about a little and see the watery part of the world. It is a way I have of driving off the spleen and regulating the circulation. Whenever I find myself growing grim about the mouth; whenever it is a damp, drizzly November in my soul; whenever I find myself involuntarily pausing before coffin warehouses, and bringing up the rear of every funeral I meet; and especially whenever my hypos get such an upper hand of me, that it requires a strong moral principle to prevent me from deliberately stepping into the street, and methodically knocking people\u2019s hats off\u2014then, I account it high time to get to sea as soon as I can. This is my substitute for pistol and ball. With a philosophical flourish Cato throws himself upon his sword; I quietly take to the ship. There is nothing surprising in this. If they but knew it, almost all men in their degree, some time or other, cherish very nearly the same feelings towards the ocean with me.' },
@@ -79,45 +80,50 @@ const writeDraft = (v) => { try { if (v) sessionStorage.setItem(DRAFT_KEY, v); e
 const readQuoted = () => { try { return sessionStorage.getItem(QUOTE_KEY) || ''; } catch { return ''; } };
 const writeQuoted = (v) => { try { if (v) sessionStorage.setItem(QUOTE_KEY, v); else sessionStorage.removeItem(QUOTE_KEY); } catch {} };
 
-async function keepMarkInArchive(quote, mat, isCurrent = () => true) {
-  try { sessionStorage.setItem('pharos.mark', JSON.stringify({ quote, book: 'Moby-Dick', chapter: mat?.title || 'Loomings' })); } catch {}
-  const workId = mat?.mobyWorkId;
-  if (!workId || !quote || !isCurrent()) return;
-  const suffix = mat.mobyChapterSuffix;
-  let textId = suffix ? `t-${workId.slice(2)}-${suffix}` : null;
-  let full = textId ? await openChapter(textId).catch(() => null) : null;
-  if (!isCurrent()) return;
-  if (!full) {
-    await openBook(workId).catch(() => null);
-    if (!isCurrent()) return;
-    const work = A.works.find((w) => w.id === workId);
-    const ch = (work?.toc || []).find((c) => /loomings/i.test(c.title || ''));
-    if (!ch) return;
-    textId = ch.textId;
-    full = await openChapter(textId).catch(() => null);
-    if (!isCurrent()) return;
+/** Derive a clean note title from the person's own first words (never "Untitled", never the quotation). */
+export function noteTitleFromOwnWords(ownText, fallback = 'Notes on Moby-Dick') {
+  const firstLine = String(ownText || '').split(/\r?\n/).map((l) => l.trim()).find(Boolean) || '';
+  const stripped = firstLine.replace(/^(?:[#>*+-]|\d+[.)])\s+/, '').trim();
+  const stop = stripped.match(/^(.{6,56}?)(?:[.!?;:\u2014\u2013]|$)/);
+  let title = (stop ? stop[1] : stripped)
+    .replace(/[<>:"/\\|?*#^\[\]\x00-\x1f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!title) return fallback;
+  if (title.length > 56) {
+    const cut = title.slice(0, 56);
+    const sp = cut.lastIndexOf(' ');
+    title = (sp >= 16 ? cut.slice(0, sp) : cut).trim();
   }
-  const blocks = full?.blocks || A.get(textId)?.blocks || [];
-  let hit = null, start = -1;
-  for (const b of blocks) {
-    const idx = String(b.text || '').indexOf(quote);
-    if (idx >= 0) { hit = b; start = idx; break; }
-  }
-  if (!hit || !isCurrent()) return;
-  const end = start + quote.length;
-  if ((A.annotations || []).some((a) => a.workId === workId && a.textId === textId && a.quote === quote)) return;
-  if (!isCurrent()) return;
-  const res = await api('POST', '/api/annotations', {
-    workId, textId, block: hit.id, start, end, quote, kind: 'highlight', note: '',
-  }).catch(() => null);
-  if (res?.annotation) putNote(res.annotation.id, res.annotation);
+  title = title.replace(/[,.;:\u2014\u2013-]+$/, '').trim();
+  return title || fallback;
 }
 
-async function keepNoteInArchive(rawContent) {
+async function keepMarkInArchive(quote, mat, isCurrent = () => true) {
+  await applyPharosMark({
+    quote,
+    workId: mat?.mobyWorkId || null,
+    chapter: mat?.title || 'Loomings',
+    suffix: mat?.mobyChapterSuffix || null,
+  }, { workId: mat?.mobyWorkId || null, isCurrent, defer: true });
+}
+
+async function keepNoteInArchive(rawContent, ownText = '') {
   if (!String(rawContent || '').trim()) return null;
   const raw = String(rawContent);
-  const res = await api('POST', '/api/notes/file', { content: raw });
-  if (readDraft() === raw) writeDraft('');
+  const baseTitle = noteTitleFromOwnWords(ownText);
+  let res = null;
+  for (let n = 1; n <= 20; n++) {
+    const title = n === 1 ? baseTitle : `${baseTitle} ${n}`;
+    try {
+      res = await api('POST', '/api/notes/file', { title, content: raw });
+      break;
+    } catch (e) {
+      if (e?.status === 409 && n < 20) continue;
+      throw e;
+    }
+  }
+  if (readDraft() === String(ownText || '')) writeDraft('');
   try { sessionStorage.setItem('pharos.note', res?.note?.path || ''); } catch {}
   refresh().catch(() => {});
   return res?.note || null;
@@ -366,62 +372,62 @@ function engravedStar(name, isLit) {
   switch (name) {
     case 'phaedrus': // Six-point classical seal (two interlocked engraved triangles + inner ring)
       svg.append(
-        sv('polygon', { points: regPts(3, 15.5, -90), fill: 'none', stroke: 'currentColor', 'stroke-width': 0.9 }),
-        sv('polygon', { points: regPts(3, 15.5, 90), fill: 'none', stroke: 'currentColor', 'stroke-width': 0.9 }),
-        sv('circle', { cx: 0, cy: 0, r: 2.2, fill: 'currentColor' }),
+        sv('polygon', { points: regPts(3, 18, -90), fill: 'none', stroke: 'currentColor', 'stroke-width': 1.15 }),
+        sv('polygon', { points: regPts(3, 18, 90), fill: 'none', stroke: 'currentColor', 'stroke-width': 1.15 }),
+        sv('circle', { cx: 0, cy: 0, r: 2.8, fill: 'currentColor' }),
       );
       break;
     case 'divine-comedy': // Concentric spheres with sharp axial cross-star
       svg.append(
-        sv('circle', { cx: 0, cy: 0, r: 16.5, fill: 'none', stroke: 'currentColor', 'stroke-width': 0.7, opacity: 0.65 }),
-        sv('circle', { cx: 0, cy: 0, r: 10.5, fill: 'none', stroke: 'currentColor', 'stroke-width': 0.75, opacity: 0.85 }),
-        sv('polygon', { points: starPts(4, 15, 2.0, -90), fill: 'currentColor' }),
+        sv('circle', { cx: 0, cy: 0, r: 19, fill: 'none', stroke: 'currentColor', 'stroke-width': 0.9, opacity: 0.78 }),
+        sv('circle', { cx: 0, cy: 0, r: 12, fill: 'none', stroke: 'currentColor', 'stroke-width': 0.95, opacity: 0.92 }),
+        sv('polygon', { points: starPts(4, 17.5, 2.4, -90), fill: 'currentColor' }),
       );
       break;
     case 'religio-medici': // Engraved 8-point compass rosette
       svg.append(
-        sv('polygon', { points: starPts(4, 11.5, 2.2, -45), fill: 'none', stroke: 'currentColor', 'stroke-width': 0.8 }),
-        sv('polygon', { points: starPts(4, 17, 2.4, -90), fill: 'currentColor' }),
-        sv('circle', { cx: 0, cy: 0, r: 2.8, fill: '#0b0907', stroke: 'currentColor', 'stroke-width': 0.85 }),
+        sv('polygon', { points: starPts(4, 13.5, 2.6, -45), fill: 'none', stroke: 'currentColor', 'stroke-width': 1.0 }),
+        sv('polygon', { points: starPts(4, 20, 2.8, -90), fill: 'currentColor' }),
+        sv('circle', { cx: 0, cy: 0, r: 3.4, fill: '#0b0907', stroke: 'currentColor', 'stroke-width': 1.05 }),
       );
       break;
     case 'frankenstein': // Tall spark-nova with lozenge core
       svg.append(
-        sv('polygon', { points: '0,-19 2.2,-2.2 13,0 2.2,2.2 0,19 -2.2,2.2 -13,0 -2.2,-2.2', fill: 'currentColor' }),
-        sv('polygon', { points: regPts(4, 7.2, -90), fill: 'none', stroke: 'currentColor', 'stroke-width': 0.85 }),
+        sv('polygon', { points: '0,-22 2.6,-2.6 15,0 2.6,2.6 0,22 -2.6,2.6 -15,0 -2.6,-2.6', fill: 'currentColor' }),
+        sv('polygon', { points: regPts(4, 8.6, -90), fill: 'none', stroke: 'currentColor', 'stroke-width': 1.05 }),
       );
       break;
     case 'emerson-essays': // Zenith eye: dotted outer ring, crisp inner circle, axial diamond
       svg.append(
-        sv('circle', { cx: 0, cy: 0, r: 16, fill: 'none', stroke: 'currentColor', 'stroke-width': 0.85, 'stroke-dasharray': '1.2 3.2' }),
-        sv('circle', { cx: 0, cy: 0, r: 8.5, fill: 'none', stroke: 'currentColor', 'stroke-width': 0.9 }),
-        sv('polygon', { points: starPts(4, 6.2, 1.8, -90), fill: 'currentColor' }),
+        sv('circle', { cx: 0, cy: 0, r: 18.5, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.05, 'stroke-dasharray': '1.6 3.4' }),
+        sv('circle', { cx: 0, cy: 0, r: 10, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.1 }),
+        sv('polygon', { points: starPts(4, 7.2, 2.2, -90), fill: 'currentColor' }),
       );
       break;
     case 'walden': // Still water horizon lozenge & ripple ring
       svg.append(
-        sv('circle', { cx: 0, cy: 0, r: 13.5, fill: 'none', stroke: 'currentColor', 'stroke-width': 0.75, opacity: 0.75 }),
-        sv('polygon', { points: '0,-11 3.0,-1.8 18,0 3.0,1.8 0,11 -3.0,1.8 -18,0 -3.0,-1.8', fill: 'currentColor' }),
+        sv('circle', { cx: 0, cy: 0, r: 15.5, fill: 'none', stroke: 'currentColor', 'stroke-width': 0.95, opacity: 0.85 }),
+        sv('polygon', { points: '0,-13 3.4,-2.1 21,0 3.4,2.1 0,13 -3.4,2.1 -21,0 -3.4,-2.1', fill: 'currentColor' }),
       );
       break;
     case 'leaves-of-grass': // Eight-blade botanical star
       svg.append(
-        sv('polygon', { points: starPts(8, 16, 4.6, -90), fill: 'none', stroke: 'currentColor', 'stroke-width': 0.85 }),
-        sv('circle', { cx: 0, cy: 0, r: 3.0, fill: 'currentColor' }),
+        sv('polygon', { points: starPts(8, 18.5, 5.2, -90), fill: 'none', stroke: 'currentColor', 'stroke-width': 1.05 }),
+        sv('circle', { cx: 0, cy: 0, r: 3.4, fill: 'currentColor' }),
       );
       break;
     case 'origin-of-species': // Engraved five-point branching star in fine dotted ring
       svg.append(
-        sv('circle', { cx: 0, cy: 0, r: 16.5, fill: 'none', stroke: 'currentColor', 'stroke-width': 0.7, 'stroke-dasharray': '1 3.6', opacity: 0.7 }),
-        sv('polygon', { points: starPts(5, 14.5, 4.2, -90), fill: 'none', stroke: 'currentColor', 'stroke-width': 0.9 }),
-        sv('circle', { cx: 0, cy: 0, r: 2.0, fill: 'currentColor' }),
+        sv('circle', { cx: 0, cy: 0, r: 19, fill: 'none', stroke: 'currentColor', 'stroke-width': 0.9, 'stroke-dasharray': '1.4 3.6', opacity: 0.82 }),
+        sv('polygon', { points: starPts(5, 16.5, 4.8, -90), fill: 'none', stroke: 'currentColor', 'stroke-width': 1.1 }),
+        sv('circle', { cx: 0, cy: 0, r: 2.5, fill: 'currentColor' }),
       );
       break;
     case 'heart-of-darkness': // Eclipsed double ring with dark-hearted star
       svg.append(
-        sv('circle', { cx: 0, cy: 0, r: 14.5, fill: 'none', stroke: 'currentColor', 'stroke-width': 0.95 }),
-        sv('polygon', { points: starPts(4, 17, 3.2, -90), fill: 'currentColor', opacity: 0.85 }),
-        sv('circle', { cx: 0, cy: 0, r: 4.5, fill: '#0b0907', stroke: 'currentColor', 'stroke-width': 0.9 }),
+        sv('circle', { cx: 0, cy: 0, r: 16.5, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.15 }),
+        sv('polygon', { points: starPts(4, 20, 3.6, -90), fill: 'currentColor', opacity: 0.92 }),
+        sv('circle', { cx: 0, cy: 0, r: 5.2, fill: '#0b0907', stroke: 'currentColor', 'stroke-width': 1.1 }),
       );
       break;
     default:
@@ -531,7 +537,7 @@ function engravedStar(name, isLit) {
       errEl.hidden = true;
       errEl.textContent = '';
       try {
-        await keepNoteInArchive(toSave);
+        await keepNoteInArchive(toSave, snapshot);
         if (!isCurrent()) return;
         if (didMark) await keepMarkInArchive(markedQuote, mat, isCurrent);
         if (!isCurrent()) return;

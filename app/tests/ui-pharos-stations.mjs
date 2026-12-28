@@ -177,12 +177,14 @@ try {
       return {
         theme: document.documentElement.dataset.theme,
         light: document.documentElement.dataset.light,
+        title: full?.note?.title ?? first?.title ?? null,
         content: full?.note?.content ?? null,
       };
     });
     const expectedQuote = s3Quote.quoteText.slice(1, -1);
     const expectedSaved = `> "${expectedQuote}"\n> \u2014 *Moby-Dick*, Loomings\n\n${updatedDraft}`;
     if (savedNote.content !== expectedSaved) throw new Error('Saved note content mismatch: ' + JSON.stringify(savedNote.content));
+    if (savedNote.title !== 'Indented line kept verbatim') throw new Error('Note title should come from first own words: ' + JSON.stringify(savedNote.title));
     if (savedNote.theme !== 'legenda' || savedNote.light !== 'night') throw new Error('Pharos altered theme/light: ' + JSON.stringify(savedNote));
 
     if (errors.length) throw new Error('Page errors: ' + errors.join(' | '));
@@ -293,6 +295,69 @@ try {
     await page.waitForSelector('.ph-s3 .ph-editor');
     if (await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)) throw new Error('Phone station 3 overflow');
     await ctx.close();
+  });
+
+  await runner.check('Empty archive: deferred mark lands in Moby-Dick Loomings when ten books arrive later, opens at Loomings, and quote-only note avoids Untitled', async () => {
+    const emptySrv = await startRealServer();
+    try {
+      const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+      await authenticateContext(ctx, emptySrv);
+      const page = await ctx.newPage();
+      page.setDefaultTimeout(process.env.CI ? 30000 : 15000);
+      await page.route('**/api/import/found', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '{"obsidian":[],"calibre":[],"zotero":[],"books":[]}' }));
+
+      // Start in an empty archive, mark sentence 1 ("Some years ago..."), quote it with no own text yet, then bring ten books in on Setup
+      await page.goto(`${emptySrv.baseUrl}/ui/index.html?fresh&nohint#pharos?station=1`);
+      await page.waitForSelector('.ph-s1 .ph-spread .ph-sent');
+      const navLabels = await page.evaluate(() => ({
+        skip: document.querySelector('.ph-skip')?.textContent?.trim(),
+        leave: document.querySelector('.ph-leave')?.textContent?.trim(),
+      }));
+      if (navLabels.skip !== 'Next' || navLabels.leave !== 'Skip welcome') {
+        throw new Error('Unexpected Pharos nav labels: ' + JSON.stringify(navLabels));
+      }
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('.ph-s2 .ph-sky .ph-stone.is-lit', { timeout: 6000 });
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('.ph-stone-card .ph-card-next');
+      await page.locator('.ph-card-next').click();
+      await page.waitForSelector('.ph-s3 .ph-editor');
+      await page.locator('.ph-quote-btn').click();
+      await page.locator('.ph-continue').click();
+      await page.waitForSelector('.ph-sunrise .ph-sunrise-next', { timeout: 6000 });
+      await page.locator('.ph-sunrise-next').click();
+      await page.waitForSelector('.ph-setup .ph-bring', { timeout: 10000 });
+      await page.locator('.ph-bring', { hasText: 'Bring them in' }).click();
+      await page.waitForSelector('.ph-ten-done .ph-ten-shown', { timeout: 25000 });
+
+      // Quote-only note must never be titled Untitled or the quotation itself
+      const noteInfo = await page.evaluate(async () => {
+        const { api } = await import('/ui/js/archive.js');
+        const list = await api('GET', '/api/notes/list');
+        const first = (list.notes || [])[0];
+        const moby = (window.ALEXANDRIA?.works || []).find((w) => /moby[- ]dick/i.test(w.title || ''));
+        return { title: first?.title || null, mobyId: moby?.id || null };
+      });
+      if (!noteInfo.title || /^untitled/i.test(noteInfo.title) || /Some years ago/i.test(noteInfo.title)) {
+        throw new Error('Quote-only note had bad title: ' + JSON.stringify(noteInfo));
+      }
+      if (!noteInfo.mobyId) throw new Error('Moby-Dick missing after Bring them in');
+
+      // Opening Moby-Dick by workId (not chapter id) lands directly on Loomings with the marked sentence highlighted
+      await page.evaluate((id) => window.AX.go('#reader/' + id), noteInfo.mobyId);
+      await page.waitForSelector('mark.hl', { timeout: 12000 });
+      const opened = await page.evaluate(() => ({
+        bodyText: document.querySelector('.page.reader')?.textContent || '',
+        hl: [...document.querySelectorAll('mark.hl')].map((m) => m.textContent).join('').replace(/\u00AD/g, '').replace(/\u00A0/g, ' ').trim(),
+      }));
+      const expected = 'Some years ago\u2014never mind how long precisely\u2014having little or no money in my purse, and nothing particular to interest me on shore, I thought I would sail about a little and see the watery part of the world.';
+      if (!opened.bodyText.includes('Call me Ishmael') || opened.hl !== expected) {
+        throw new Error('Moby-Dick did not open at Loomings with deferred mark: ' + JSON.stringify({ hl: opened.hl, hasIshmael: opened.bodyText.includes('Call me Ishmael') }));
+      }
+      await ctx.close();
+    } finally {
+      await emptySrv.stop(true).catch(() => {});
+    }
   });
 } finally {
   await browser?.close().catch(() => {});

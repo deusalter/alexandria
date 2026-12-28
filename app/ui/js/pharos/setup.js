@@ -17,6 +17,7 @@ import { state } from '../state.js';
 import { store } from '../store.js';
 import { themes, turn, userSetTheme } from '../themes.js';
 import { commitDefaultTaken, fetchAgents, setAgentTaken, takenIds } from '../yours.js';
+import { applyPendingPharosMark } from './mark.js';
 
 const SIX_LOOKS = [
   { id: 'mordant', dayLight: 'day' },
@@ -98,13 +99,16 @@ export function mountPharosSetup(host, { onBack, onOpenLibrary, onBringIn } = {}
       const books = Array.isArray(res?.books) ? res.books : [];
       const wanted = books.filter((b) => !b.workId);
       let done = books.length - wanted.length;
+      let mobyWorkId = books.find((b) => b.name === 'moby-dick')?.workId || null;
       for (const b of wanted) {
         if (!page.isConnected) return;
-        await api('POST', '/api/starters/' + encodeURIComponent(b.name));
+        const addedRes = await api('POST', '/api/starters/' + encodeURIComponent(b.name));
+        if (b.name === 'moby-dick' && addedRes?.work?.id) mobyWorkId = addedRes.work.id;
         done++;
         if (page.isConnected) btn.textContent = `${done} of ${books.length}…`;
       }
       await refresh();
+      if (mobyWorkId) await applyPendingPharosMark(mobyWorkId).catch(() => {});
       if (!page.isConnected) return;
       broughtTen = books.map((b) => b.short || b.title).filter(Boolean);
       emit('import:kept');
