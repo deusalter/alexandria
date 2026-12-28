@@ -20,7 +20,7 @@ const checks = [
   }),
   () => check('a length by a day: today’s share of it, which stands still while you write; the length gone, the day goes too', async () => {
     const a = await t.archive(HUNDRED), p = await open(a); await contents(p); await set(p, WHOLE, '1100'); await saved(a, [1100, null, null]); equal(await foot(p), '100 words', 'a length alone asks nothing of today'); await pick(p, inDays(9)); await told(p, '100 words  ·  0 of 100 today'); equal(await p.getAttribute(DAY, 'placeholder'), '100');
-    await p.keyboard.press('Escape'); await write(p, ' ' + words(30, 'new')); await told(p, '130 words  ·  30 of 100 today'); await contents(p); await set(p, WHOLE, ''); await told(p, '130 words'); await saved(a, [null, null, null]); await p.waitForSelector(BY, { state: 'hidden' });
+    await p.keyboard.press('Escape'); await p.keyboard.press('Escape'); await write(p, ' ' + words(30, 'new')); await told(p, '130 words  ·  30 of 100 today'); await contents(p); await set(p, WHOLE, ''); await told(p, '130 words'); await saved(a, [null, null, null]); await p.waitForSelector(BY, { state: 'hidden' });
     await set(p, WHOLE, '1100'); await pick(p, inDays(-3)); await saved(a, [1100, inDays(-3), null]); await p.waitForTimeout(400); equal(await foot(p), '130 words', 'a day gone by asks nothing, and says nothing');
   }),
   () => check('an agent sets it, signed; one step back gives you your own again; what you change is yours', async () => {

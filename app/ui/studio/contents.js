@@ -54,7 +54,7 @@ export function makeContents(o) {
   });
   card.append(names);
   const endBar = h('div', { class: 'pp-end' }, button(o.essay ? 'New section' : 'New chapter', () => fresh('chapter'), 'Insert'), button('New part', () => fresh('part')));
-  const el = h('aside', { class: 'page-panel even desk-panel pp-toc', 'aria-label': 'Contents', tabindex: '-1', hidden: true }, top, list); o.host.append(el); list.append(endBar, gap);
+  const el = h('aside', { class: 'page-panel even desk-panel pp-toc', 'aria-label': 'Contents', tabindex: '-1', hidden: true }, top, list, card); o.host.append(el); list.append(endBar, gap);
   // What you wrote in a field counts when you leave the field, and also when the window closes or the page goes while you are in it.
   const written = new Set(); el.addEventListener('input', (e) => written.add(e.target)); el.addEventListener('change', (e) => written.delete(e.target), true);
   const commit = () => { for (const x of [...written]) x.dispatchEvent(new Event('change')); };
@@ -64,7 +64,7 @@ export function makeContents(o) {
     const showCard = !!(r && !r.inner && editingKey === r.key);
     card.hidden = !showCard;
     if (showCard && r.el.nextSibling !== card) r.el.after(card);
-    else if (!showCard && card.parentNode === list) card.remove();
+    else if (!showCard && card.parentNode !== el) el.append(card);
     for (const row of rows) {
       const b = row.editBtn;
       if (!b) continue;
