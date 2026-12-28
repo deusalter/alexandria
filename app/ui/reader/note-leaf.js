@@ -56,9 +56,11 @@ export function noteLeaf(flow) {
           el.hidden = true;
           if (page.items.right.includes(it)) page.right.append(el);
         }
+        const quiet = !!it._fromMouse;
+        it._fromMouse = false;
         if (from && page.page.isConnected) {
           if (printed) from.focus({ preventScroll: true });
-          else page.land(it.block);
+          else page.land(it.block, { quiet });
         }
       },
     });

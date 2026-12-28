@@ -279,7 +279,21 @@ export function mount(host, route, ctx) {
     if (leftEl.dataset.pages !== pagesLeft) leftEl.dataset.pages = pagesLeft;
     if (leftEl.hidden !== !leftText) leftEl.hidden = !leftText;
     if (gotoOpen) updateGotoHint();
-    pace?.moved(); if (changed) fitFoot(); placed = says; const m = !!here(); if (m !== marked) { marked = m; buttons.mark.textContent = m ? 'Bookmarked' : 'Bookmark'; buttons.mark.setAttribute('aria-pressed', String(m)); ribbon.hidden = !m; fitFoot(); }
+    pace?.moved(); if (changed) fitFoot(); placed = says; const bm = here(), m = !!bm;
+    if (m) {
+      let onLeft = false;
+      if (flow.type.turned && flow.geo.spread && flow.active) {
+        if (!bm.block) onLeft = true;
+        else {
+          const el = flow.active.blocks.get(bm.block)?.el;
+          const w = el?._text && rangeOf(el, bm.at, bm.at + 1), r = w ? headOf(w) : el?.getClientRects()[0];
+          const c = flow.active.col.getBoundingClientRect(), mid = c.left + flow.geo.measure + flow.geo.fold / 2;
+          if (r && r.left < mid) onLeft = true;
+        }
+      }
+      ribbon.classList.toggle('on-left', onLeft);
+    }
+    if (m !== marked) { marked = m; buttons.mark.textContent = m ? 'Bookmarked' : 'Bookmark'; buttons.mark.setAttribute('aria-pressed', String(m)); ribbon.hidden = !m; fitFoot(); }
     clearTimeout(sheetKept); rested = null;
     // Previewing rows in Contents/Search must not overwrite history until you commit the jump.
     if (panel?.open && panel.from && !jumpedFrom) return;
@@ -751,7 +765,7 @@ export function mount(host, route, ctx) {
   document.addEventListener('focusin', onFocusChrome);
 
   // ---- keys ----
-  const letters = { c: () => togglePanel('contents'), f: () => togglePanel('search'), g: () => toggleGoto(), b: bookmark, p: togglePages, y: () => toggleType(), get l() { return aloud && (() => aloud.press()); }, j: () => passage.choose(1), k: () => passage.choose(-1), m: () => { if (!notes.held) passage.mark(); }, n: () => notes.note(chosen() || sentence()), [ctx.quote ? 'q' : 'a']: () => notes[ctx.quote ? 'quote' : 'ask'](chosen() || sentence()), w: () => lookUp(chosen()), '[': () => step(-1), ']': () => step(1), ...(buttons.original && { o: () => original.toggle(buttons.original, leafOf(at)) }) };
+  const letters = { c: () => togglePanel('contents'), f: () => togglePanel('search'), g: () => toggleGoto(), b: bookmark, p: togglePages, y: () => toggleType(), get l() { return aloud && (() => aloud.press()); }, j: () => passage.choose(1), k: () => passage.choose(-1), m: () => { if (!notes.held) passage.mark(); }, n: () => notes.note(chosen() || sentence(), { byKey: true }), [ctx.quote ? 'q' : 'a']: () => notes[ctx.quote ? 'quote' : 'ask'](chosen() || sentence()), w: () => lookUp(chosen()), '[': () => step(-1), ']': () => step(1), ...(buttons.original && { o: () => original.toggle(buttons.original, leafOf(at)) }) };
   // The chapter takes the keyboard when it is there, unless you have gone somewhere else meanwhile.
   const step = (d) => { const id = flow.active && flow.near(flow.active.id, d), from = document.activeElement; if (id) go({ textId: id }).then((there) => { const now = document.activeElement; if (there && !dead && (now === document.body || now === from) && !now.closest(EDITING) && !foot.contains(now) && !panel.open) flow.active.land(); }); };
   const chosen = () => { const sel = notes.current(); return sel && (!flow.type.turned || passage.shows(sel)) ? sel : null; };   // a page you have turned away from is not where you write
