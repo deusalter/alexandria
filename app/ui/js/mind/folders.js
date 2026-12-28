@@ -78,6 +78,34 @@ export const forget = folder => {
   emit('notes:changed'); // Search asks again
 };
 
+/** Updates a renamed note's entry inside its cached folder level immediately, returning a revert callback. */
+export function renameInLevels(from, to) {
+  const dir = normFolder(parent(from));
+  const lvl = levels.get(dir);
+  const base = to.split('/').pop();
+  const list = lvl ? (isNote(from) ? lvl.notes : lvl.files) : null;
+  const idx = list ? list.findIndex(x => x.path === from) : -1;
+  if (idx < 0) return () => {};
+  const prev = list[idx];
+  const next = { ...prev, path: to, name: base, ...(isNote(to) ? { title: stem(to) } : {}) };
+  list[idx] = next;
+  if (isNote(to)) lvl.notes = byName(lvl.notes, n => n.title || stem(n.path));
+  else lvl.files = byName(lvl.files, f => called(f.name));
+  let reverted = false;
+  return () => {
+    if (reverted) return;
+    reverted = true;
+    const curLvl = levels.get(dir);
+    const curList = curLvl ? (isNote(to) ? curLvl.notes : curLvl.files) : null;
+    const at = curList ? curList.findIndex(x => x.path === to) : -1;
+    if (at >= 0) {
+      curList[at] = prev;
+      if (isNote(from)) curLvl.notes = byName(curLvl.notes, n => n.title || stem(n.path));
+      else curLvl.files = byName(curLvl.files, f => called(f.name));
+    }
+  };
+}
+
 /** Invalidates only the touched folders and their ancestors, leaving unrelated cached folders intact. */
 export const forgetFolders = (foldersToDrop, { deep = false } = {}) => {
   firstFolder = null;

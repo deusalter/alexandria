@@ -2110,6 +2110,18 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       ...allUpdatedNotePaths,
     ]);
 
+    let movedNote = null;
+    if (!isDir && isMarkdownPath(toPath)) {
+      try {
+        const destAbsNow = safeResolve(root, toPath);
+        const [rawBuf, st] = await Promise.all([fsp.readFile(destAbsNow), fsp.stat(destAbsNow)]);
+        const decoded = decodeStrictUtf8(rawBuf);
+        if (decoded.ok) {
+          movedNote = { path: toPath, content: decoded.text, mtimeMs: st.mtimeMs, rev: contentRevision(rawBuf) };
+        }
+      } catch { /* non-fatal: client falls back to GET /api/notes/file */ }
+    }
+
     return {
       moved: {
         from: fromPath,
@@ -2117,6 +2129,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
         isDir,
         filesMoved: movedMap.size,
       },
+      ...(movedNote ? { note: movedNote } : {}),
       updatedFiles,
       ...(headingUpdated ? { headingUpdated: true } : {}),
       ...(nextUndoId ? { undoId: nextUndoId } : {}),
