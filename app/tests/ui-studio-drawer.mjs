@@ -1,0 +1,225 @@
+// Whole-book left drawer in Studio: title link & project switcher, Chapters | Notes tabs,
+// folder lazy loading and search, tools foot with Export overlay, and embeddable placement.
+import fs from 'node:fs';
+import path from 'node:path';
+import { equal, ok } from './helpers/studio.mjs';
+import { studioSuite } from './helpers/studio-app.mjs';
+
+await studioSuite(({ t, check, open, here, put, settle }) => [
+  () => check('book head links to dashboard without cutting long titles, and chevron switches projects with Bring in once', async () => {
+    const longTitle = 'The Salt We Carry Across the Northern Causeway';
+    const a = await t.archive({ title: longTitle, kind: 'novel', chapters: [{ n: 1, title: 'Harbour', text: 'First words on the quay.' }] });
+    const other = (await a.api('POST', '/api/manuscripts', { title: 'Winter Harbour', kind: 'novel' })).manuscript;
+    const p = await open(a, `/${t.MS}/01`, await t.context({ viewport: { width: 1280, height: 800 } }));
+    await here(p);
+    await p.keyboard.press('Alt+c');
+    await p.waitForSelector('.desk-panel[aria-label="Contents"]:not([hidden])');
+    const head = await p.evaluate(() => {
+      const link = document.querySelector('.pp-book-home');
+      const style = getComputedStyle(link);
+      return {
+        text: link.textContent,
+        href: link.getAttribute('href'),
+        wraps: style.whiteSpace !== 'nowrap' && link.scrollWidth <= link.clientWidth + 2,
+      };
+    });
+    equal(head, { text: longTitle, href: `#studio/${t.MS}/home`, wraps: true }, 'book head wraps and links to dashboard');
+
+    // Chevron opens project switcher with all manuscripts, New project, and Bring in once
+    await p.click('.pp-book-switch');
+    await p.waitForSelector('.pp-projects:not([hidden])');
+    const sw = await p.evaluate(() => ({
+      names: [...document.querySelectorAll('.pp-proj-row .pp-proj-name')].map((x) => x.textContent),
+      bringCount: [...document.querySelectorAll('.desk-panel[aria-label="Contents"] a, .desk-panel[aria-label="Contents"] button')].filter((x) => x.textContent.trim() === 'Bring in' && x.offsetParent !== null).length,
+      hasNew: !!document.querySelector('.pp-proj-acts button'),
+    }));
+    ok(sw.names.includes(longTitle) && sw.names.includes('Winter Harbour'), 'both manuscripts listed: ' + JSON.stringify(sw.names));
+    equal(sw.bringCount, 1, 'Bring in appears once in switcher');
+    ok(sw.hasNew, 'New project action present');
+
+    // Clicking the other project switches to it
+    await p.locator('.pp-proj-row', { hasText: 'Winter Harbour' }).click();
+    await p.waitForFunction((id) => location.hash.startsWith(`#studio/${id}`), other.id);
+    await p.close();
+  }),
+
+  () => check('Chapters | Notes tabs load book folders lazily, paginate, filter by search, and open a note beside without losing the line', async () => {
+    const a = await t.archive({
+      title: 'The Salt Road',
+      kind: 'novel',
+      chapters: [
+        { n: 1, title: 'The Weighbridge', text: 'The lorries came down before light.\n\nNobody spoke at the gate.' },
+        { n: 2, title: 'Toll', text: 'Second chapter words.' },
+      ],
+    });
+    // Create 42 notes in a living folder + 2 in an archive folder and connect them to the book
+    const notesDir = path.join(a.dir, 'memory', 'notes');
+    fs.mkdirSync(path.join(notesDir, 'Salt', 'World'), { recursive: true });
+    fs.mkdirSync(path.join(notesDir, 'Salt', 'Archive'), { recursive: true });
+    for (let i = 1; i <= 42; i++) {
+      const num = String(i).padStart(2, '0');
+      fs.writeFileSync(path.join(notesDir, 'Salt', 'World', `Harbour Note ${num}.md`), `# Harbour Note ${num}\n\n${i === 40 ? 'The lantern keeper remembers the winter tide.' : `Field note number ${num}.`}\n`, 'utf8');
+    }
+    fs.writeFileSync(path.join(notesDir, 'Salt', 'Archive', 'Old Draft Note.md'), '# Old Draft Note\n\nRetired note.\n', 'utf8');
+    fs.writeFileSync(path.join(notesDir, 'Salt', 'Archive', 'Old Map.md'), '# Old Map\n\nRetired map.\n', 'utf8');
+    await a.api('PUT', `/api/manuscripts/${t.MS}/belongs`, { folders: ['Salt'] });
+
+    const p = await open(a, `/${t.MS}/01`, await t.context({ viewport: { width: 1600, height: 900 } }));
+    await here(p);
+    await put(p, 'Nobody spoke');
+    const caretBefore = await p.evaluate(() => AX.state.page.view.state.selection.main.head);
+
+    await p.keyboard.press('Alt+c');
+    await p.waitForSelector('.desk-panel[aria-label="Contents"]:not([hidden])');
+    await p.waitForFunction(() => document.querySelector('.pp-tab-n')?.textContent === '44');
+
+    // Keyboard tab switching via ArrowRight / ArrowLeft
+    await p.locator('.pp-tab', { hasText: 'Chapters' }).focus();
+    await p.keyboard.press('ArrowRight');
+    await p.waitForSelector('.pp-notes-pane:not([hidden])');
+    equal(await p.locator('.pp-tab[aria-selected="true"]').textContent(), 'Notes44', 'ArrowRight switches to Notes tab');
+
+    // Living folder appears before Archive; clicking World loads 36 notes + Show more
+    await p.waitForSelector('.pp-folder');
+    const folderLabels = await p.$$eval('.pp-folder .pp-folder-name', (l) => l.map((x) => x.textContent));
+    equal(folderLabels, ['World', 'Archive'], 'living folder sorted ahead of Archive');
+    // Non-empty Notes tab does not repeat Bring in
+    equal(await p.locator('.pp-notes-pane a', { hasText: 'Bring in' }).count(), 0, 'no duplicate Bring in on non-empty Notes tab');
+
+    await p.locator('.pp-folder', { hasText: 'World' }).click();
+    await p.waitForFunction(() => document.querySelectorAll('.pp-note-row').length === 36);
+    ok(await p.locator('.pp-notes-more', { hasText: '6 left' }).isVisible(), 'pagination shows remaining count');
+    await p.locator('.pp-notes-more').click();
+    await p.waitForFunction(() => document.querySelectorAll('.pp-note-row').length === 42);
+
+    // Search filters across pool, Enter opens first match beside the draft without moving caret
+    await p.fill('.pp-notes-find', 'lantern keeper');
+    await p.waitForFunction(() => document.querySelectorAll('.pp-note-row').length === 1);
+    equal(await p.locator('.pp-note-row .pp-note-name').textContent(), 'Harbour Note 40', 'search finds matching note');
+    await p.keyboard.press('Enter');
+    await p.waitForSelector('.desk-beside:not([hidden]) .note-beside');
+    await p.waitForFunction(() => document.querySelector('.note-beside')?.textContent.includes('winter tide'));
+    equal(await p.evaluate(() => AX.state.page.view.state.selection.main.head), caretBefore, 'draft caret preserved when opening note beside');
+
+    // Escape clears search query first without closing drawer
+    await p.focus('.pp-notes-find');
+    await p.keyboard.press('Escape');
+    equal(await p.inputValue('.pp-notes-find'), '', 'first Escape clears note search');
+    ok(await p.locator('.desk-panel[aria-label="Contents"]').isVisible(), 'drawer stays open after clearing search');
+    await p.close();
+  }),
+
+  () => check('empty Notes tab offers New note, quiet Bring in, and one-click archive folder connection', async () => {
+    const a = await t.archive({ title: 'Quiet Book', kind: 'novel', chapters: [{ n: 1, title: 'One', text: 'Beginning.' }] });
+    await a.api('POST', '/api/notes/file', { folder: 'Characters', title: 'Tomas', content: 'Keeper of the lock.\n' });
+    const p = await open(a, `/${t.MS}/01?panel=notes`);
+    await here(p);
+    await p.waitForSelector('.pp-notes-pane:not([hidden]) .pp-bring-box');
+    const acts = await p.$$eval('.pp-bring-box .pp-bring-act', (l) => l.map((x) => x.textContent.trim()));
+    equal(acts, ['New note', 'Bring in'], 'empty Notes offers New note and Bring in');
+    await p.locator('.pp-folder-pick', { hasText: 'Characters' }).click();
+    await p.waitForFunction(() => document.querySelector('.pp-tab-n')?.textContent === '1');
+    await p.waitForSelector('.pp-note-row:has-text("Tomas")');
+    await p.close();
+  }),
+
+  () => check('drawer foot hides empty tools, shows populated tools, opens Export overlay over the page, and fixes Edit after redraw', async () => {
+    // Empty book: drawer foot hidden
+    const emptyArchive = await t.archive({ title: 'Blank Book', kind: 'novel', chapters: [{ n: 1, title: 'One', text: '' }] });
+    const p0 = await open(emptyArchive, `/${t.MS}/01`);
+    await here(p0);
+    await p0.keyboard.press('Alt+c');
+    await p0.waitForSelector('.desk-panel[aria-label="Contents"]:not([hidden])');
+    await settle(p0);
+    equal(await p0.locator('.pp-drawer-foot:not([hidden])').count(), 0, 'drawer foot hidden when book has no words, versions, people, or days');
+    await p0.close();
+
+    // Populated book: Export + Versions + Days shown; Export opens overlay and Escape returns to exact line
+    const a = await t.archive({
+      title: 'The Salt Road',
+      kind: 'novel',
+      chapters: [
+        { n: 1, title: 'The Weighbridge', text: 'First line.\n\nSecond line of prose.' },
+        { n: 2, title: 'Toll', text: 'Another chapter.' },
+      ],
+    });
+    await a.api('POST', `/api/manuscripts/${t.MS}/versions`, { label: 'First cut' });
+    const year = new Date().getFullYear();
+    fs.mkdirSync(path.join(a.dir, 'manuscripts', t.MS, 'days'), { recursive: true });
+    fs.writeFileSync(path.join(a.dir, 'manuscripts', t.MS, 'days', `${year}.jsonl`), JSON.stringify({ id: t.MS, from: 'writing', at: new Date().toISOString(), day: `${year}-01-01`, written: 120, out: 0, before: 0, words: 120 }) + '\n', 'utf8');
+
+    const p = await open(a, `/${t.MS}/01`);
+    await here(p);
+    await put(p, 'Second line');
+    const caretBefore = await p.evaluate(() => AX.state.page.view.state.selection.main.head);
+
+    await p.keyboard.press('Alt+c');
+    await p.waitForSelector('.pp-drawer-foot:not([hidden])');
+    await p.waitForFunction(() => [...document.querySelectorAll('.pp-drawer-foot button:not([hidden])')].map((b) => b.textContent).includes('Versions'));
+    const shownTools = await p.$$eval('.pp-drawer-foot button:not([hidden])', (l) => l.map((b) => b.textContent));
+    ok(shownTools.includes('Versions') && shownTools.includes('Export') && shownTools.includes('Days'), 'populated tools shown: ' + JSON.stringify(shownTools));
+
+    // Edit button after live redraw still opens the clicked chapter, not row 0
+    await p.evaluate(() => {
+      const v = AX.state.page.view;
+      v.dispatch({ changes: { from: v.state.doc.length, insert: ' More.' }, userEvent: 'input' });
+    });
+    await p.waitForTimeout(220);
+    await p.locator('.desk-panel .pp-row.chapter', { hasText: 'Toll' }).click();
+    await p.locator('.desk-panel .pp-row.chapter', { hasText: 'Toll' }).locator('.pp-more').click();
+    await p.waitForSelector('.pp-edit:not([hidden]) .pp-name');
+    equal(await p.inputValue('.pp-edit .pp-name'), 'Toll', 'Edit after redraw opens clicked chapter');
+    await p.keyboard.press('Escape');
+
+    // Export opens overlay over the page and Escape returns to the draft
+    await p.locator('.pp-drawer-foot button', { hasText: 'Export' }).click();
+    await p.waitForSelector('.desk-export');
+    ok(location.hash !== '#export/' + t.MS, 'Export opens as overlay without leaving the writing address');
+    await p.keyboard.press('Escape');
+    await p.waitForSelector('.desk-export', { state: 'detached' });
+    equal(await p.evaluate(() => ({ caret: AX.state.page.view.state.selection.main.head, focused: !!document.activeElement?.closest('.cm-content') })), { caret: caretBefore, focused: true }, 'closing Export restores draft caret and focus');
+    await p.close();
+  }),
+
+  () => check('drawer can be placed inside an external column via placeIn and restored cleanly', async () => {
+    const a = await t.archive({ title: 'Side Column', kind: 'novel', chapters: [{ n: 1, title: 'Opening', text: 'Text here.' }] });
+    await a.api('POST', '/api/notes/file', { folder: 'Side', title: 'Margin Idea', content: 'Embedded note.' });
+    await a.api('PUT', `/api/manuscripts/${t.MS}/belongs`, { folders: ['Side'] });
+    const p = await open(a, `/${t.MS}/01`);
+    await here(p);
+
+    const mounted = await p.evaluate(() => {
+      const col = document.createElement('div');
+      col.id = 'ext-left-col';
+      col.style.cssText = 'position:fixed;left:0;top:0;width:280px;height:600px;z-index:50;background:var(--ground);';
+      document.body.append(col);
+      AX.state.page.drawer.placeIn(col);
+      const el = col.querySelector('.pp-toc.embedded');
+      return {
+        inCol: !!el && !el.hidden,
+        embedded: AX.state.page.drawer.embedded,
+        noShift: !document.querySelector('.desk-host')?.classList.contains('contents-open'),
+      };
+    });
+    equal(mounted, { inCol: true, embedded: true, noShift: true }, 'drawer mounts embedded into external column without shifting desk');
+
+    // Tabs and Notes work inside the embedded container
+    await p.locator('#ext-left-col .pp-tab', { hasText: 'Notes' }).click();
+    await p.waitForSelector('#ext-left-col .pp-note-row:has-text("Margin Idea")');
+
+    // Escape inside embedded drawer keeps it visible and returns focus to editor
+    await p.locator('#ext-left-col .pp-notes-find').focus();
+    await p.keyboard.press('Escape');
+    ok(await p.locator('#ext-left-col .pp-toc.embedded').isVisible(), 'embedded drawer remains open on Escape');
+
+    // Restoring via placeIn(null) returns drawer to desk host
+    const restored = await p.evaluate(() => {
+      AX.state.page.drawer.placeIn(null);
+      document.getElementById('ext-left-col')?.remove();
+      const el = document.querySelector('.desk-host .pp-toc');
+      return { back: !!el && !el.classList.contains('embedded') && el.hidden, embedded: AX.state.page.drawer.embedded };
+    });
+    equal(restored, { back: true, embedded: false }, 'placeIn(null) restores overlay drawer');
+    await p.close();
+  }),
+]);
