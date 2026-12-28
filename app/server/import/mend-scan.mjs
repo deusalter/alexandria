@@ -445,6 +445,8 @@ function mendInlineScanFaults(text, { isEnglish, bookWords, isDictWord, protecte
 function shouldMergeCutParagraphs(prev, next) {
   if (!prev || !next || prev.kind !== next.kind) return false;
   if (prev.kind !== 'p' && prev.kind !== 'quote') return false;
+  // Leave a soft-hyphenated paragraph split (`Wait\u00AD` / `ing`) to `mendBrokenWordsInBook` so no space is inserted inside the word.
+  if (prev._endsSoftHyphen) return false;
   const a = (prev.text || '').trimEnd();
   const b = (next.text || '').trimStart();
   if (a.length < 30 || b.length < 4) return false;
