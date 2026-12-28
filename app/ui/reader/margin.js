@@ -108,8 +108,9 @@ export function layoutMargins(P, { view = null, tethers = true, skipBook = false
     // On a spread your notes and marks for the left page stand across the right one: a sign joins them to their words.
     let no = 0, own = 0; for (const it of items) if (!it._shown && it.el.dataset.no) { delete it.el.dataset.no; const m = it.last?.(); if (m) delete m.dataset.no; }
     // One that is open in a leaf keeps its sign, and those after it theirs.
-    const lent = P.items[side].filter((it) => it.leaf && it.el.dataset.no && it.kind === 'yours').map((it) => topOf(it, view)).filter(Boolean).map((r) => r.top - body.top);
-    for (const it of shown) if (/^(yours|back)$/.test(it.kind)) { const far = view?.spread && it._ar.left < view.middle; if (far || (skipBook && it.kind === 'yours')) { it.el.dataset.no = it.kind === 'yours' ? SIGNS[(own++ + lent.filter((y) => y <= it._y).length) % SIGNS.length] : ++no; const m = it.last?.(); if (m) m.dataset.no = it.el.dataset.no; } else if (it.el.dataset.no) { delete it.el.dataset.no; const m = it.last?.(); if (m) delete m.dataset.no; } }
+    const lent = P.items[side].filter((it) => it.leaf && it.el.dataset.no && it.kind === 'yours').map((it) => ({ it, r: topOf(it, view) })).filter((x) => x.r).map(({ it, r }) => ({ y: r.top - body.top, order: it.order || 0, at: P.items[side].indexOf(it) }));
+    const before = (it) => lent.filter((x) => (x.y - it._y || x.order - (it.order || 0) || x.at - P.items[side].indexOf(it)) < 0).length;
+    for (const it of shown) if (/^(yours|back)$/.test(it.kind)) { const far = view?.spread && it._ar.left < view.middle; if (far || (skipBook && it.kind === 'yours')) { it.el.dataset.no = it.kind === 'yours' ? SIGNS[(own++ + before(it)) % SIGNS.length] : ++no; const m = it.last?.(); if (m) m.dataset.no = it.el.dataset.no; } else if (it.el.dataset.no) { delete it.el.dataset.no; const m = it.last?.(); if (m) delete m.dataset.no; } }
     const measure = () => shown.forEach((it) => { it._h = tall(it); });
     // Each beside its line or below the one before it; at the foot of a page the last ones rise as far as they must.
     const stack = () => {

@@ -743,6 +743,7 @@ export function openAsk({ direct = false } = {}) {
   const chosen = !same && (!getSelection().isCollapsed || !!(inEditor && inEditor.quote));
   if (open && !chosen) { uncover(open.about); open.view.focus(); keepInView(open); return; }
   closeAsk();
+  quickTurn++; // a quick question still on its way does not open after this one
   const o = begin(about);
   findWho(o);
   o.view.focus(draftFor());
@@ -762,8 +763,8 @@ function send(o, words) {
   if (have.length && !have.includes(agent)) { draw(o, agentName(agent) + ' is not among your agents.'); return false; }
   store.set('lastAgent', agent);
   o.view.draw({ agent, notice: '' });
-  const coming = !o.toWork && !o.turns.length && ordersCome();
-  if (coming) { coming.then(() => { if (open === o) o.view.submit(); }); return false; }
+  const coming = !o.toWork && !o.turns.length && !o.waited && ordersCome();
+  if (coming) { coming.then(() => { o.waited = true; if (open === o) o.view.submit(); }); return false; } // once: if it did not come, what you say is a question
   // In the Graph a request is about the drawing, unless you chose something in it to ask about.
   if (!o.toWork && !o.turns.length && shouldArrange(say, o.about.place === 'graph' && (o.about.ref || o.about.refs) ? 'reader' : o.about.place)) {
     closeSent(o);

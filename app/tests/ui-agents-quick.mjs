@@ -243,6 +243,19 @@ try {
     const came = page.waitForResponse('**/js/quick-ask.js'); come(); await came;
     await page.evaluate(async () => { await import('/ui/js/quick-ask.js'); await new Promise((r) => setTimeout(r, 50)); });
     assert.equal(await page.locator('.qk-leaf').count(), 0, 'it opened over the Library');
+    // Nor after a whole Ask that you opened and closed meanwhile.
+    const again = new Promise((r) => { come = r; });
+    await page.unroute('**/js/quick-ask.js');
+    await page.route('**/js/quick-ask.js', async (r) => { await again; await r.continue(); });
+    await open(`reader/${chapterId}`, 'proof', 'night');
+    await page.waitForSelector('[data-block]');
+    const more = page.waitForRequest('**/js/quick-ask.js');
+    await page.keyboard.press('Shift+A'); await more;
+    await page.keyboard.press('a'); await page.waitForSelector('.dl-line');
+    await page.keyboard.press('Escape'); await page.waitForSelector('.dl-line', { state: 'detached' });
+    const here = page.waitForResponse('**/js/quick-ask.js'); come(); await here;
+    await page.evaluate(async () => { await import('/ui/js/quick-ask.js'); await new Promise((r) => setTimeout(r, 50)); });
+    assert.equal(await page.locator('.qk-leaf').count(), 0, 'it opened after the other was closed');
     await page.unroute('**/js/quick-ask.js');
 
     // Words at the foot of the right page that go on after you turn it: only those in sight count.
