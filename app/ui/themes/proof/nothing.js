@@ -8,11 +8,12 @@ const hex = (v) => [1, 3, 5].map((i) => parseInt(v.slice(i, i + 2), 16));
 export function screen(el, { w, h, u, night }, cls = 'no-proof') {
   const dot = Math.max(2, Math.round(3 * u)), W = Math.ceil(w / dot), H = Math.ceil(h / dot), c = colours(el);
   const canvas = document.createElement('canvas'); canvas.width = W; canvas.height = H; canvas.className = cls; Object.assign(canvas.style, { width: W * dot + 'px', height: H * dot + 'px' });
-  const g = canvas.getContext('2d', { willReadFrequently: true }), img = g.createImageData(W, H), d = img.data, blue = hex(c('--p-you')), red = hex(c('--s-claude')), both = night ? blue.map((v, i) => Math.max(v, red[i])) : blue.map((v, i) => Math.round(v * red[i] / 255 * .7 + 14));
+  const g = canvas.getContext('2d', { willReadFrequently: true }), img = g.createImageData(W, H), d = img.data, blue = hex(c('--p-you')), red = hex(c('--s-claude')), both = night ? red : blue.map((v, i) => Math.round(v * red[i] / 255 * .7 + 14));
   return { dot, W, H, s: u / dot, print(say) {
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       const it = say(x, y); if (!it) continue;
-      const isB = it[0] > B8[(y & 7) * 8 + (x & 7)], isR = it[1] > (it[1] === 1 ? -1 : B8[((y + 3) & 7) * 8 + ((x + 5) & 7)]); if (!isB && !isR) continue;
+      const b = night ? it[0] * Math.max(0, 1 - it[1] * 1.4) : it[0];
+      const isB = b > B8[(y & 7) * 8 + (x & 7)], isR = it[1] > (it[1] === 1 ? -1 : B8[((y + 3) & 7) * 8 + ((x + 5) & 7)]); if (!isB && !isR) continue;
       const p = isB && isR ? both : isB ? blue : red, i = (y * W + x) * 4; d[i] = p[0]; d[i + 1] = p[1]; d[i + 2] = p[2]; d[i + 3] = 255;
     }
     g.putImageData(img, 0, 0); el.append(canvas);
