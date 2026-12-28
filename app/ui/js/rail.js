@@ -88,18 +88,22 @@ const isStudioWriting = () =>
   state.route?.surface === 'studio' && !!document.querySelector('#main .writing-page:not(.blank-sheet)');
 const isReaderSurface = () => state.route?.surface === 'reader';
 
+let cachedZoom = 1;
+const refreshZoom = () => { cachedZoom = textZoom() || 1; };
+const currentZoom = () => cachedZoom;
+
 /** Whether the current surface/window should overlay rather than push #main.
-    - Full book, only-the-page, graph-wide, and Reader ALWAYS overlay so folding never shifts reading lines.
-    - Studio writing docks beside #main whenever there is room (>= 900px) so Find, Ask, Contents, Versions and the page stand beside the bar, never under it.
-    - Other places overlay on small windows (<= 1280px, e.g. 1280x800 and 1024). */
+    - Full book, only-the-page, and graph-wide ALWAYS overlay so folding never shifts facing pages.
+    - Studio writing and scrolled Reader dock beside #main when kept open (>= 900px) so panels and text stand beside the bar, never under it.
+    - Other places overlay on small windows (< 1200px, e.g. 1100x700 and 1024x720). */
 export function isOverlayMode() {
   if (!isLeft()) return false;
   const html = document.documentElement, body = document.body;
   if (html.classList.contains('book-pages') || body.classList.contains('only-page') || body.classList.contains('graph-wide')) return true;
   const surface = state.route?.surface;
-  if (surface === 'reader') return true;
-  if (isStudioWriting()) return innerWidth < 900 * textZoom();
-  if (innerWidth <= SMALL_W * textZoom()) return true;
+  if (surface === 'reader') return innerWidth < 900 * currentZoom();
+  if (isStudioWriting()) return innerWidth < 900 * currentZoom();
+  if (innerWidth <= SMALL_W * currentZoom()) return true;
   return false;
 }
 
@@ -113,8 +117,8 @@ export function isAutoFolded() {
   if (body.classList.contains('only-page')) return true;
   if (body.classList.contains('graph-wide')) return true;
   if (body.classList.contains('chrome-quiet')) return true;
-  if (isStudioWriting()) return innerWidth < 900 * textZoom();
-  if (innerWidth <= SMALL_W * textZoom()) return true;
+  if (isStudioWriting()) return innerWidth < 900 * currentZoom();
+  if (innerWidth <= SMALL_W * currentZoom()) return true;
   return false;
 }
 
@@ -308,6 +312,14 @@ export function peekRail(on, opts) {
   setPeek(on, opts);
 }
 
+/** Keeps the left bar folded away when Original PDF opens beside the words until asked for. */
+export function foldReaderForOriginal() {
+  if (!isLeft()) return;
+  readerRailOpen = false;
+  setPeek(false);
+  syncRailState();
+}
+
 export const justDismissedPeek = (e) => Boolean(e && e === railDismissedEvent);
 
 /** Toggles the left navigation column open or folded. */
@@ -346,6 +358,7 @@ export function toggleFold(force) {
       document.getElementById('main')?.focus({ preventScroll: true });
     }
     announce(readerRailOpen ? 'Navigation shown' : 'Navigation hidden');
+    requestAnimationFrame(() => dispatchEvent(new Event('resize')));
     return;
   }
   const nextFolded = typeof force === 'boolean' ? force : !userFolded;
@@ -422,8 +435,8 @@ export function releaseStudioDrawer(drawer) {
 function adoptLibraryAdd(foot) {
   releaseLibraryAdd();
   if (!isLeft() || !foot || (isFolded() && !peeking)) return false;
-  const btn = document.querySelector('#main .page.library .lib-lead .lib-from');
-  const url = document.querySelector('#main .page.library > .adding-url');
+  const btn = document.querySelector('#main .page.library:not([data-empty]) .lib-lead .lib-from');
+  const url = document.querySelector('#main .page.library:not([data-empty]) > .adding-url');
   if (!btn) return false;
   adoptedLibAdd = {
     btn, btnParent: btn.parentNode, btnNext: btn.nextSibling,
@@ -998,6 +1011,7 @@ export function drawRailContext() {
 export function initRail() {
   if (wired) return;
   wired = true;
+  refreshZoom();
   userFolded = Boolean(store.get(KEY_FOLDED, false));
   const head = document.getElementById('head');
   const foldBtn = document.getElementById('rail-fold');
@@ -1345,10 +1359,15 @@ export function initRail() {
   }, true);
 
   // Watch html/body class transitions (full-book, only-page, graph-wide, chrome-quiet, desktop-fullscreen).
-  const syncSoon = () => { syncRailState(); requestAnimationFrame(() => syncRailFades()); };
+  const syncSoon = () => {
+    syncRailState();
+    if (isRailOpen()) requestAnimationFrame(() => syncRailFades());
+  };
   new MutationObserver(syncSoon).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
   new MutationObserver(syncSoon).observe(document.body, { attributes: true, attributeFilter: ['class'] });
-  addEventListener('resize', syncSoon);
+  addEventListener('resize', () => { refreshZoom(); syncSoon(); }, { passive: true });
+  on('route', refreshZoom);
+  on('theme', refreshZoom);
   const railHere = document.getElementById('rail-here');
   if (railHere) {
     railHere.addEventListener('scroll', (e) => {

@@ -3,6 +3,7 @@
 import { on } from './bus.js';
 import { keyed } from './commands.js';
 import { h } from './dom.js';
+import { headSpace } from './head-space.js';
 
 const GAP = 10;
 const EDGE = 12;
@@ -97,16 +98,11 @@ export function openLeaf(o = {}) {
   setFoot(o.foot);
 
   function headInsets() {
-    const head = document.getElementById('head');
-    if (!head) return { top: EDGE, left: EDGE };
-    const r = head.getBoundingClientRect();
-    const cs = getComputedStyle(head);
-    const open = r.width > 0 && r.height > 0 && parseFloat(cs.opacity) > 0.1 && cs.pointerEvents !== 'none';
-    if (!open) return { top: EDGE, left: EDGE };
-    if (document.documentElement.dataset.nav === 'left') {
-      return { top: EDGE, left: Math.max(EDGE, Math.round(r.right) + 6) };
-    }
-    return { top: Math.max(EDGE, Math.round(r.bottom) + 6), left: EDGE };
+    const hs = headSpace();
+    return {
+      top: Math.max(EDGE, hs.top ? hs.top + 6 : EDGE),
+      left: Math.max(EDGE, hs.left ? hs.left + 8 : EDGE),
+    };
   }
 
   function safeBounds() {
