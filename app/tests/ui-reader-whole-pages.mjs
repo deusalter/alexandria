@@ -6,7 +6,6 @@ import { waitInPage } from './ui-harness.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { openReader, equal, ok, keepsNothing } from './helpers/reader.mjs';
-import { waitInPage } from './ui-harness.mjs';
 import { createPageModel, makeBookPages } from '../ui/reader/book-pages.js';
 
 // ---- 1. Pure 80-chapter model invariants (monotonicity, zero visible jump, backward border, N of N, cache) ----
