@@ -1,6 +1,6 @@
 // Explain in the Reader on Moby-Dick: brief explanation, More expanded, and put away as a quiet sign.
 // In Proof (and 1920x1080), uses facing pages at size 20; in scrolled reading, uses the wide left margin.
-export default async ({ page, shot, theme }) => {
+export default async ({ page, shot, theme, place }) => {
   await page.route('**/api/agents', (route) =>
     route.fulfill({
       status: 200,
@@ -13,12 +13,19 @@ export default async ({ page, shot, theme }) => {
     }),
   );
 
+  const right = place.includes('right');
   let turnCount = 0;
-  await page.route('**/api/summon', (route) => {
+  const thinking = Promise.withResolvers();
+  await page.route('**/api/summon', async (route) => {
+    await thinking.promise;
     turnCount += 1;
     const body = route.request().postDataJSON?.() || {};
     const depth = body?.explain?.depth || 'brief';
-    const text = depth === 'more'
+    const text = right
+      ? depth === 'more'
+        ? 'They stand as close to the water as they can without falling in. Ishmael sees his own longing in that small detail.'
+        : 'The men are staring out to sea. Ishmael calls them water-gazers because the ocean draws them away from their ordinary work.'
+      : depth === 'more'
       ? 'He keeps stopping outside coffin shops and following funerals. Those are the signs he watches for. When he catches himself doing it, he knows it is time to get aboard a ship.'
       : 'Ishmael goes to sea when he feels low. He calls it “November in my soul” because the gloom is inside him, whatever the weather outside.';
     const turnId = `turn-${turnCount * 2}`;
@@ -51,16 +58,16 @@ export default async ({ page, shot, theme }) => {
     await page.evaluate(() => document.fonts.ready);
   }
 
-  await page.evaluate(async () => {
+  await page.evaluate(async right => {
     const { rangeOf } = await import('/ui/reader/offsets.js');
-    const el = document.querySelector('[data-block="t-moby-dick-1:1"]') || document.querySelector('.book .blk');
-    const needle = 'whenever it is a damp, drizzly November in my soul';
+    const el = document.querySelector(right ? '[data-block="t-moby-dick-1:2"]' : '[data-block="t-moby-dick-1:1"]');
+    const needle = right ? 'water-gazers' : 'whenever it is a damp, drizzly November in my soul';
     const start = Math.max(0, el._text.indexOf(needle));
     const end = start > 0 ? start + needle.length : Math.min(el._text.length, 68);
     const sel = getSelection();
     sel.removeAllRanges();
     sel.addRange(rangeOf(el, start, end));
-  });
+  }, right);
 
   await page.waitForSelector('.selbar:not([hidden]) button:text-is("Explain")');
   await shot('0-chosen');
@@ -86,6 +93,9 @@ export default async ({ page, shot, theme }) => {
     };
   });
   await page.click('.selbar button:text-is("Explain")');
+  await page.waitForSelector('.ex-turn .ans-pulse');
+  await shot('thinking');
+  thinking.resolve();
   await page.waitForSelector(':is(.ex-leaf, .ex-card) .ex-turn p');
   await shot('writing');
   await page.evaluate(() => window.finishExplanation());

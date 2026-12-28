@@ -11,7 +11,7 @@ import { store } from './store.js';
 import { askServer, newRun, stopRun } from './stream.js';
 import { fetchAgents, knownAgentList, usableAgents } from './yours.js';
 
-const WIDE_MARGIN = 240;
+const WIDE_MARGIN = 200;
 let active = null; // current open Explain session
 
 const paragraphs = (text) =>
@@ -131,8 +131,16 @@ export function openExplain(opts = {}) {
     ? { textId: lastPart.el?.closest?.('.book')?.dataset.text || textId, block: lastPart.block }
     : (blockId ? { textId, block: blockId } : null);
 
-  const leftWidth = P?.left?.getBoundingClientRect?.().width || 0;
-  const useLeaf = !P || !flow || Boolean(flow.type?.turned) || leftWidth < WIDE_MARGIN;
+  const col = P?.col.getBoundingClientRect();
+  const anchor = anchorFn?.();
+  const spread = flow?.type.turned && flow.geo.spread;
+  const side = spread && anchor && (anchor.left + anchor.right) > col.left + col.right ? 'right' : 'left';
+  const margin = P?.[side]?.getBoundingClientRect();
+  const hostBox = host.getBoundingClientRect();
+  const available = spread && margin?.width
+    ? (side === 'left' ? col.left - hostBox.left : hostBox.right - col.right) - 36
+    : margin?.width || 0;
+  const useLeaf = !P || !flow || available < WIDE_MARGIN || (flow.type.turned && !spread);
 
   const session = {
     id: saved?.id || null,
@@ -379,7 +387,7 @@ export function openExplain(opts = {}) {
           }
         },
       }, last.kept ? 'Kept' : 'Keep as note');
-      rows.push(h('div', { class: 'ex-acts' }, moreBtn, session.followInput, keep));
+      rows.push(h('div', { class: 'ex-acts' }, moreBtn, keep, session.followInput));
     }
 
     const k = session.knows;
@@ -477,7 +485,7 @@ export function openExplain(opts = {}) {
     const hasText = session.turns.some((t) => t.by !== 'you' && t.text);
     if (!hasText) return;
     // Drop any previous sign for the same Explain thread on this page.
-    for (const old of [...P.items.left].filter((it) => it.summons === session.id || it.el?.dataset?.explain === session.id)) {
+    for (const old of [...P.items.left, ...P.items.right].filter((it) => it.summons === session.id || it.el?.dataset?.explain === session.id)) {
       flow.drop(P, old.el);
     }
     const anchorEl = (blockId && P.blocks?.get?.(blockId)?.el) || P.col.querySelector('[data-block]') || P.col;
@@ -497,7 +505,7 @@ export function openExplain(opts = {}) {
         anchorFn: anchorFn || (() => anchorEl?.getBoundingClientRect?.() || null),
       });
     });
-    flow.add(P, 'left', {
+    flow.add(P, side, {
       el: signEl,
       anchor: anchorEl,
       block: blockId,
@@ -696,7 +704,7 @@ export function openExplain(opts = {}) {
     const anchorEl = (blockId && P.blocks?.get?.(blockId)?.el) || P.col.querySelector('[data-block]') || P.col;
     // Drop existing sign for the same saved thread while expanded in margin.
     if (session.id) {
-      for (const old of [...P.items.left].filter((it) => it.summons === session.id || it.el?.dataset?.explain === session.id)) {
+      for (const old of [...P.items.left, ...P.items.right].filter((it) => it.summons === session.id || it.el?.dataset?.explain === session.id)) {
         flow.drop(P, old.el);
       }
     }
@@ -705,7 +713,7 @@ export function openExplain(opts = {}) {
       rise(top) {
         const box = boundsFn?.();
         if (!box || top < box.top || top > box.bottom) return top;
-        return Math.max(box.top, Math.min(top, box.bottom - session.rootEl.offsetHeight));
+        return Math.max(box.top, Math.min(top, box.bottom - session.rootEl.getBoundingClientRect().height - 30));
       },
       anchor: anchorEl,
       block: blockId,
@@ -713,7 +721,14 @@ export function openExplain(opts = {}) {
       kind: 'agent',
       open: true,
     };
-    flow.add(P, 'left', session.marginItem);
+    if (spread) {
+      const gap = side === 'left' ? col.left - margin.right : margin.left - col.right;
+      const zoom = flow.geo.scale || 1;
+      session.rootEl.style[side === 'left' ? 'right' : 'left'] = (20 - gap) / zoom + 'px';
+      session.rootEl.style[side] = 'auto';
+      session.rootEl.style.width = Math.min(310, available / zoom) + 'px';
+    }
+    flow.add(P, side, session.marginItem);
     flow.settle(P);
     session.rootEl.focus({ preventScroll: true });
 

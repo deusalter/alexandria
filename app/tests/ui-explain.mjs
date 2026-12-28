@@ -223,8 +223,9 @@ try {
     await ctx.close();
   });
 
-  await runner.check('Facing pages (Proof dark 1920x1080): opens in shared leaf.js on the passage page without covering the chosen passage, closes on ×, Esc, and outside click', async () => {
-    const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+  for (const width of [1920, 1280]) await runner.check('Proof facing pages at ' + width + ': outer margin or shared leaf keeps the passage visible', async () => {
+    const ctx = await browser.newContext({ viewport: { width, height: width === 1920 ? 1080 : 800 } });
+    const surface = width === 1920 ? '.margin.left .ex-card' : '.at-leaf.ex-leaf';
     await authenticateContext(ctx, srv);
     const page = await ctx.newPage();
     page.on('pageerror', (e) => errors.push(String(e)));
@@ -252,28 +253,30 @@ try {
     await page.waitForSelector('.selbar:not([hidden]) button:text-is("Explain")', { timeout: 5000 });
     await page.click('.selbar button:text-is("Explain")');
 
-    // Uses shared .at-leaf.ex-leaf in facing pages!
-    await page.waitForSelector('.at-leaf.ex-leaf:not([hidden]) .ex-turn p', { timeout: 8000 });
-    const geom = await page.evaluate((orig) => {
-      const leaf = document.querySelector('.at-leaf.ex-leaf')?.getBoundingClientRect();
+
+    await page.waitForSelector(surface + ':not([hidden]) .ex-turn p', { timeout: 8000 });
+    const geom = await page.evaluate(({orig, surface}) => {
+      const leaf = document.querySelector(surface)?.getBoundingClientRect();
       const col = document.querySelector('.book .column')?.getBoundingClientRect();
       return { leaf, col, orig };
-    }, selRect);
-    must(geom.leaf, 'Shared leaf rendered');
+    }, { orig: selRect, surface });
+    must(geom.leaf, 'Explanation appeared');
+    if (width === 1920) must(geom.leaf.right <= geom.col.left && geom.leaf.left >= 0, 'Answer fits wholly in the outer margin');
     const overlapsY = geom.leaf.top < geom.orig.bottom - 2 && geom.leaf.bottom > geom.orig.top + 2;
     const overlapsX = geom.leaf.left < geom.orig.right - 2 && geom.leaf.right > geom.orig.left + 2;
     must(!(overlapsX && overlapsY), `Explain leaf must never cover the chosen words (leaf=${JSON.stringify(geom.leaf)}, words=${JSON.stringify(geom.orig)})`);
 
     // Close with × button -> leaves quiet sign
-    await page.click('.at-leaf.ex-leaf .lf-close');
-    await waitForCondition(async () => (await page.locator('.at-leaf.ex-leaf:not([hidden])').count()) === 0, 'Expected Reader state', 4000);
-    await page.waitForSelector('.ex-sign .ex-sign-btn', { timeout: 5000 });
+    await page.click(surface + ' :is(.lf-close, .ex-close)');
+    await waitForCondition(async () => (await page.locator(surface + ':not([hidden])').count()) === 0, 'Expected Reader state', 4000);
+    const sign = page.locator('.ex-sign .ex-sign-btn:visible').last();
+    await sign.waitFor({ timeout: 5000 });
 
     // Reopen from quiet sign and close by clicking outside
-    await page.click('.ex-sign .ex-sign-btn');
-    await page.waitForSelector('.at-leaf.ex-leaf:not([hidden]) .ex-turn p', { timeout: 6000 });
-    await page.mouse.click(1860, 540);
-    await waitForCondition(async () => (await page.locator('.at-leaf.ex-leaf:not([hidden])').count()) === 0, 'Expected Reader state', 4000);
+    await sign.click();
+    await page.waitForSelector(surface + ':not([hidden]) .ex-turn p', { timeout: 6000 });
+    await page.mouse.click(width - 60, 540);
+    await waitForCondition(async () => (await page.locator(surface + ':not([hidden])').count()) === 0, 'Expected Reader state', 4000);
 
     must(errors.length === 0, `Unexpected page errors: ${errors.join('; ')}`);
     await ctx.close();
