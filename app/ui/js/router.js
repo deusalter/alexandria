@@ -86,7 +86,9 @@ export function stepName(entry) {
 // ---------- history ----------
 // trail mirrors the browser's entries (address, what you had in sight there, and a place's own finer
 // position) for the tab's session, so a reload keeps Back working. at is where you are in it.
-export const trail = { entries: [], at: 0 };
+export const trail = { entries: [], at: 0, top: 0 };
+const browserTop = () => (typeof trail.top === 'number' ? trail.top : trail.entries.length - 1);
+let besideOpen = false, releasingBeside = false, pendingAfterRelease = null;
 const saveTrail = () => { try { sessionStorage.setItem('alexandria.trail', JSON.stringify(trail)); } catch (e) {} };
 /** Where you are in the open place (in-sight.js). The Reader and the Studio know better themselves, and have a number here. */
 export const standing = () => {
@@ -104,7 +106,7 @@ const leaveMark = () => {
   if (snap && 'state' in snap) cur.state = snap.state;
   if (cur.hash === state.route.hash) cur.scroll = standing();
 };
-const addEntry = hash => { trail.at++; trail.entries.length = trail.at; trail.entries[trail.at] = { hash, scroll: 0 }; };
+const addEntry = hash => { trail.at++; trail.entries.length = trail.at; trail.entries[trail.at] = { hash, scroll: 0 }; trail.top = trail.at; };
 /** The entry Back goes to, or null. */
 export const behind = () => trail.entries[trail.at - 1] || null;
 /** The entry Forward goes to, or null. */
@@ -138,10 +140,12 @@ function arrive(restore = null, dir = null) {
 
 /** Goes to an address and draws it. replace: in place of the entry you are on. */
 export function go(hash, opts = {}) {
+  if (releasingBeside) { pendingAfterRelease = () => go(hash, opts); return; }
   hash = still(hash.startsWith('#') ? hash : '#' + hash);
   if (hash === location.hash && history.state?.besideNote) return back();
   if (hash === location.hash) { state.route = Object.assign(parse(hash), { state: state.route.state }); emit('route'); return; }
   leaveMark();
+  besideOpen = false;
   if (opts.replace && !history.state?.besideNote) { trail.entries[trail.at] = { hash, scroll: 0 }; history.replaceState({ ax: trail.at }, '', hash); }
   else {
     addEntry(hash);
@@ -181,6 +185,7 @@ export function push(hash, { state: finer = null, from = null } = {}) {
     leaveMark();
   }
   addEntry(hash);
+  besideOpen = false;
   trail.entries[trail.at].state = finer;
   if (history.state?.besideNote) history.replaceState({ ax: trail.at }, '', hash);
   else history.pushState({ ax: trail.at }, '', hash);
@@ -189,8 +194,46 @@ export function push(hash, { state: finer = null, from = null } = {}) {
   emit('address');
 }
 
+/** Opens a temporary beside-page reading so Back closes it without losing Forward entries in `trail`. */
+export function pushBeside() {
+  besideOpen = true;
+  releasingBeside = false;
+  pendingAfterRelease = null;
+  trail.top = Math.min(browserTop(), trail.at);
+  history.pushState({ ...history.state, besideNote: true }, '', location.href);
+  saveTrail();
+  emit('address');
+}
+
+/** Dismisses a temporary beside-page reading cleanly. */
+export function releaseBeside() {
+  besideOpen = false;
+  if (history.state?.besideNote) {
+    releasingBeside = true;
+    history.back();
+  }
+}
+
+function stepAhead(index) {
+  const target = trail.entries[index];
+  if (!target) return;
+  leaveMark();
+  const onBeside = Boolean(history.state?.besideNote);
+  for (let i = trail.at + 1; i <= index; i++) {
+    const e = trail.entries[i];
+    if (i === trail.at + 1 && onBeside) history.replaceState({ ax: i }, '', e.hash);
+    else history.pushState({ ax: i }, '', e.hash);
+  }
+  besideOpen = false;
+  trail.at = index;
+  trail.top = Math.max(browserTop(), index);
+  saveTrail();
+  arrive(target.scroll || 0, 'forward');
+}
+
 export function back() {
   if (!stepping) lastStep = { dir: '', via: '', at: 0 };
+  if (releasingBeside) { pendingAfterRelease = () => back(); return; }
   if (trail.at <= 0 && !history.state?.besideNote) { toast('Nothing to go back to: this is where you started.'); return; }
   leaveMark();
   saveTrail();
@@ -200,6 +243,9 @@ export function back() {
 export function forward() {
   if (!stepping) lastStep = { dir: '', via: '', at: 0 };
   if (!ahead()) { toast('Nothing to go forward to.'); return; }
+  if (releasingBeside) { pendingAfterRelease = () => forward(); return; }
+  const target = trail.at + 1;
+  if (history.state?.besideNote || target > browserTop()) { stepAhead(target); return; }
   leaveMark();
   saveTrail();
   history.forward();
@@ -208,6 +254,8 @@ export function forward() {
 /** Jumps directly to an entry in the history trail by index. */
 export function goToTrail(index) {
   if (!Number.isInteger(index) || index < 0 || index >= trail.entries.length || index === trail.at) return;
+  if (releasingBeside) { pendingAfterRelease = () => goToTrail(index); return; }
+  if (index > trail.at && (history.state?.besideNote || index > browserTop())) { stepAhead(index); return; }
   leaveMark();
   saveTrail();
   history.go(index - trail.at - (history.state?.besideNote ? 1 : 0));
@@ -250,6 +298,29 @@ function followBeside(e) {
 function onBrowserMove() {
   const st = history.state, here = still(location.hash) || '#library';
   if (here !== (location.hash || '#library')) history.replaceState(st, '', here);
+  if (!st?.besideNote) {
+    besideOpen = false;
+    if (releasingBeside) {
+      releasingBeside = false;
+      const fn = pendingAfterRelease; pendingAfterRelease = null;
+      if (fn) { fn(); return; }
+    }
+  } else if (!besideOpen && st.ax === trail.at) {
+    // Native browser Forward stepped onto a dismissed beside-note ghost entry:
+    // advance into the real forward trail if one exists, or bounce back off the ghost.
+    if (ahead()) {
+      const next = trail.entries[trail.at + 1];
+      leaveMark();
+      trail.at++;
+      trail.top = Math.max(browserTop(), trail.at);
+      history.replaceState({ ax: trail.at }, '', next.hash);
+      saveTrail();
+      arrive(next.scroll || 0, 'forward');
+    } else {
+      history.back();
+    }
+    return;
+  }
   const known = st && typeof st.ax === 'number' && trail.entries[st.ax];
   // Studio can update its position while the note is beside it. The underlying
   // entry still has the old address but is the same open page.
@@ -304,10 +375,11 @@ export function startRouter({ fresh = false, first = null } = {}) {
   const st = history.state;
   if (saved && st && typeof st.ax === 'number' && saved.entries[st.ax] && saved.entries[st.ax].hash === here) {
     trail.entries = saved.entries; trail.at = st.ax; // a reload
+    trail.top = typeof saved.top === 'number' ? Math.min(saved.top, trail.entries.length - 1) : trail.entries.length - 1;
     trail.entries[trail.at].hash = whereYouWere(here);
     history.replaceState(st, '', trail.entries[trail.at].hash);
   }
-  else { trail.entries = [{ hash: here, scroll: 0, state: finer }]; trail.at = 0; history.replaceState({ ax: 0 }, '', here); }
+  else { trail.entries = [{ hash: here, scroll: 0, state: finer }]; trail.at = 0; trail.top = 0; history.replaceState({ ax: 0 }, '', here); }
   saveTrail();
   if (!routerWired) {
     routerWired = true;
