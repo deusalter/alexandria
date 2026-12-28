@@ -204,7 +204,7 @@ await t.together(mine([
       const before = await count(); await p.evaluate(() => { const P = AX.state.page; P.flow.settle(P); document.body.offsetHeight; }); const n = await count() - before; if (n > 9) many[theme] = n;
     }
     equal(many, {}, 'times the book was laid out');
-    const faces = await p.evaluate(() => {
+    const faces = await p.evaluate(async () => {
       const P = AX.state.page, before = P.flow.geo;
       const loaded = family => document.fonts.dispatchEvent(new window.FontFaceSetLoadEvent('loadingdone', {
         fontfaces: [new window.FontFace(family, 'local("Elsewhere")')],
@@ -212,11 +212,28 @@ await t.together(mine([
       loaded('Elsewhere');
       const stayed = before === P.flow.geo;
       const block = P.col.querySelector('.blk');
+      const src = 'url("/ui/fonts/ibm-plex-sans/ibm-plex-sans-latin-standard-normal.woff2")';
+      const normal = new window.FontFace('Chapter face', src);
+      const italic = new window.FontFace('Chapter face', src, { style: 'italic' });
+      document.fonts.add(await normal.load());
+      document.fonts.add(await italic.load());
       block.style.fontFamily = '"Chapter face", serif';
-      loaded('Chapter face');
-      return [stayed, before !== P.flow.geo];
+      block.style.fontStyle = 'normal';
+      await document.fonts.ready;
+      const regular = P.flow.geo;
+      const arrive = () => document.fonts.dispatchEvent(new window.FontFaceSetLoadEvent('loadingdone', { fontfaces: [italic] }));
+      arrive();
+      const unused = regular === P.flow.geo;
+      block.style.fontStyle = 'italic';
+      arrive();
+      const used = regular !== P.flow.geo;
+      block.style.fontStyle = 'normal';
+      document.fonts.delete(normal);
+      const fallback = P.flow.geo;
+      arrive();
+      return [stayed, unused, used, fallback !== P.flow.geo];
     });
-    equal(faces, [true, true], 'only a face used by the book should lay it out again');
+    equal(faces, [true, true, true, true], 'only a face used by the book should lay it out again');
   }),
   () => check('on a large screen what stands beside the words grows with them, in every theme, and keeps clear of its neighbours and of the edge', async () => {
     besideThePage(t.dir, 'claude', 'Words of an agent that take more than one line in the margin beside the page.', 't-moby-dick-33:2');
