@@ -355,7 +355,7 @@ export function mount(host, route, ctx) {
   let later = {}, asked = null; const fetched = (load, make) => { let coming = null; return () => coming ??= load().then((m) => { if (!dead) make(m); }).catch((e) => { coming = null; throw e; }); };
   const still = (mine) => asked === mine && !dead, soon = () => { if (!dead) for (const f of [...Object.values(later), beside?.prepare]) f?.().catch(() => { /* asked for again when you open it */ }); };
   function toggle(what, by, more) {
-    if (!view) return; asked = null; if (later[what] && !{ people, versions, days }[what]) { if (view.hasFocus) view.contentDOM.blur(); const mine = asked = {}; later[what]().then(() => still(mine) && toggle(what, by, more), () => still(mine) && say((buttons[what]?.textContent || (what[0].toUpperCase() + what.slice(1))) + ' could not be opened.')); return; }
+    if (!view) return; asked = null; if (later[what] && !{ people, versions, days }[what]) { const mine = asked = {}; later[what]().then(() => still(mine) && toggle(what, by, more), () => still(mine) && say((buttons[what]?.textContent || (what[0].toUpperCase() + what.slice(1))) + ' could not be opened.')); return; }
     const x = { contents, people, find, versions, days, type: line, sources: desk?.sources, suggest: desk?.suggest }[what]; if (!x) return;
     if (what === 'contents' && contents.embedded) { wake(); if (more === 'notes') contents.setTab('notes', true); else if (more) contents.show(by, more); else contents.focus(); return; }
     if (x.open && !more) return x.close(); shut(x); wake(); x.show(by, more); press(buttons[what], true);
