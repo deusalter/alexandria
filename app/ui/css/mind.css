@@ -1288,7 +1288,7 @@ html[data-theme=engine] .nb .pe-ray { display: none; } /* the years stand there 
 .mdl-use { appearance: none; border: 0; background: none; color: var(--accent-ink, var(--accent)); font: var(--t-2)/1 var(--f-label); padding: var(--s-1); cursor: pointer; text-decoration: underline 1px; text-underline-offset: .2em; }
 
 /* ---------- Explain in the Reader (js/explain.js) ---------- */
-::highlight(explain-passage) { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.book::highlight(explain-passage) { background-color: color-mix(in srgb, var(--accent) 16%, transparent); }
 .book .margin > .ex-card {
   position: absolute; box-sizing: border-box; text-align: left; color: var(--ink);
   max-height: 60vh; overflow: auto; overscroll-behavior: contain;
@@ -1354,14 +1354,14 @@ html :is(.ex-card, .ex-leaf, .ex-leaf > .lf-body):focus { outline: none !importa
   text-decoration: underline 1px; text-underline-offset: .22em; cursor: pointer; flex: none;
 }
 :is(.ex-more, .ex-keep):hover, :is(.ex-more, .ex-keep):focus-visible { color: var(--accent-ink, var(--accent)); outline: none; }
-:is(.ex-more, .ex-keep):focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+:is(.ex-more, .ex-keep):focus-visible { outline: 1px solid var(--focus, var(--accent)); outline-offset: 2px; }
 .ex-follow {
   flex: 1; min-width: 0; border: 0; border-bottom: 1px solid var(--rule);
   background: none; color: var(--ink); padding: var(--s-1) 0;
   font: var(--t-2)/1.35 var(--f-you);
 }
 .ex-follow::placeholder { color: var(--ink-soft); }
-.ex-follow:focus { outline: none; border-bottom-color: var(--accent); }
+.ex-follow:focus { outline: none; border-bottom-color: var(--focus, var(--accent)); }
 .ex-knows { width: 100%; }
 .ex-knows-toggle {
   appearance: none; border: 0; background: none; padding: 0; max-width: 100%;
@@ -1387,7 +1387,7 @@ html :is(.ex-card, .ex-leaf, .ex-leaf > .lf-body):focus { outline: none !importa
   text-align: left; cursor: pointer; color: inherit; display: flex; flex-direction: column; gap: 2px;
 }
 .ex-sign-btn:hover, .ex-sign-btn:focus-visible { outline: none; }
-.ex-sign-btn:focus-visible { box-shadow: inset 2px 0 0 var(--accent); padding-left: var(--s-1); }
+.ex-sign-btn:focus-visible { box-shadow: inset 2px 0 0 var(--focus, var(--accent)); padding-left: var(--s-1); }
 .ex-sign-who { font: var(--t-1)/1.3 var(--f-label); color: var(--ink-soft); }
 .ex-sign-lead { font: var(--t-2)/1.35 var(--f-body); color: var(--ink); opacity: .82; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .ex-sign-btn:hover .ex-sign-lead { opacity: 1; }
