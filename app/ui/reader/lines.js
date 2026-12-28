@@ -139,14 +139,20 @@ export function makeLines() {
       if (missed) needRedo.push(idx);
     }
     if (want.size) {                                       // what is not known yet is measured in one go
-      const boxes = [], TALL = 80;                         // every piece a line of its own: a thousand of them are one text, set once and asked once
+      const boxes = [], TALL = 80, CHUNK = 350;            // every piece a line of its own: chunked so cold chapters never stall
       for (const [key, { chain: [el, ...chain], all }] of want) {
-        const box = el.cloneNode(false); box.classList.remove('first', 'drop'); box.removeAttribute('data-block'); box.setAttribute('data-x', ''); box.style.cssText = `position:absolute;visibility:hidden;contain:size;left:0;top:0;width:9999px;height:1px;margin:0;padding:0;white-space:pre;text-indent:0;text-align:start;line-height:${TALL}px`;
-        let at = box; for (const e of chain) { const c = e.cloneNode(false); c.style.whiteSpace = 'pre'; at.append(c); at = c; } const list = [...all], text = document.createTextNode(list.join('\n')); at.append(text); boxes.push([key, box, text, list]);
+        const list = [...all];
+        for (let off = 0; off < list.length; off += CHUNK) {
+          const slice = list.length > CHUNK ? list.slice(off, off + CHUNK) : list;
+          const box = el.cloneNode(false); box.classList.remove('first', 'drop'); box.removeAttribute('data-block'); box.setAttribute('data-x', ''); box.style.cssText = `position:absolute;visibility:hidden;contain:layout style size;left:0;top:0;width:9999px;height:1px;margin:0;padding:0;white-space:pre;text-indent:0;text-align:start;line-height:${TALL}px`;
+          let at = box; for (const e of chain) { const c = e.cloneNode(false); c.style.whiteSpace = 'pre'; at.append(c); at = c; } const text = document.createTextNode(slice.join('\n')); at.append(text); boxes.push([key, box, text, slice]);
+        }
       }
       yield;
       col.append(...boxes.map((b) => b[1]));
+      since = performance.now();
       for (const [key, box, text, list] of boxes) {
+        if (performance.now() - since > 10) { yield; since = performance.now(); }
         let m = known.get(key); if (!m) known.set(key, m = new Map()); const top = box.getBoundingClientRect().top, r = document.createRange(), wide = new Float64Array(list.length); r.selectNodeContents(text);
         for (const x of r.getClientRects()) wide[Math.floor((x.top + x.height / 2 - top) / TALL)] += x.width; list.forEach((t, k) => m.set(t, wide[k]));
       }
@@ -176,22 +182,6 @@ export function makeLines() {
       r.setStart(n, at); r.setEnd(n, at + 1); return [...r.getClientRects()].at(-1);
     };
     function* lead(jobs, hair) {
-      let since = performance.now();
-      const done = [];
-      for (const job of jobs) {
-        if (performance.now() - since > 12) { yield; since = performance.now(); }
-        const { el, P, em, W, less } = job, dear = []; for (const [n, cost] of el._turns || []) dear[n] = cost; while (less.length < dear.length) less.push(0);
-        const drop = el.classList.contains('drop');
-        const ends = choose(P, W, less, em, dear, hair + (drop ? 1.5 : 0), drop), take = []; if (!ends) continue; let a = 0, n = 0, last = 0;
-        for (const j of ends) { const room = W - (less[n++] || 0) + 1 + hair; for (let k = Math.max(j, last) + 1; k < P.length - 1 && P[k].after - P[a].after <= room + em; last = k++) if (P[k].kind !== '-' && P[k].x - P[a].after <= room) take.push(P[k]); a = j; }
-        el._had = runs(el).list.map((x) => x.node.data).join(''); el._held = take.map((p) => ({ node: p.node, at: p.at, shy: p.kind === SHY })); for (const p of take.reverse()) if (p.kind === SHY) p.node.deleteData(p.at, 1); else p.node.replaceData(p.at, 1, HELD);
-        for (const g of el._held) g.long = g.node.length;
-        el._lines = ends.length + below(el); el._ends = ends.slice(0, -1).map((j) => { const z = P[j]; return [z.node, z.at - take.filter((p) => p.kind === SHY && p.node === z.node && p.at < z.at).length, z.kind === '-' ? 0 : 1]; });
-        const z0 = ends.length > 1 ? P[ends[0]] : null, sp = P.find((p) => p.kind === ' ');
-        job.first = drop && z0 && (z0.kind === ' ' || z0.kind === SHY || z0.kind === '-') ? { kind: z0.kind, room: W - (less[0] || 0), far: z0.x, gaps: z0.spaces, sp: sp ? sp.after - sp.x : em * .25 } : null;
-        done.push(job);
-      }
-      yield;
       // Did it come out as it was reckoned? Every line is asked: where one ends too soon, those after it may still be right.
       const sameLine = (el, n, at, skip) => {
         if (at > 0 && at + skip < n.length) {
@@ -207,11 +197,33 @@ export function makeLines() {
         const a = letter(el, n, at - 1), b = letter(el, n, at + skip);
         return Boolean(a && b && Math.abs(b.top - a.top) < a.height / 2);
       };
-      const odd = [];
-      since = performance.now();
-      for (const job of done) {
-        if (performance.now() - since > 12) { yield; since = performance.now(); }
-        if (job.el._ends.some(([n, at, skip]) => sameLine(job.el, n, at, skip))) odd.push(job);
+      const multiCol = Boolean(col.parentElement?.parentElement?.classList.contains('turned') && col.style.columnWidth !== 'auto');
+      const done = [], odd = [], BATCH = multiCol ? Math.max(jobs.length, 1) : 24;
+      for (let off = 0; off < jobs.length; off += BATCH) {
+        const chunk = jobs.length > BATCH ? jobs.slice(off, off + BATCH) : jobs;
+        const batchDone = [];
+        let since = performance.now();
+        for (const job of chunk) {
+          if (performance.now() - since > 10) { yield; since = performance.now(); }
+          const { el, P, em, W, less } = job, dear = []; for (const [n, cost] of el._turns || []) dear[n] = cost; while (less.length < dear.length) less.push(0);
+          const drop = el.classList.contains('drop');
+          const ends = choose(P, W, less, em, dear, hair + (drop ? 1.5 : 0), drop), take = []; if (!ends) continue; let a = 0, n = 0, last = 0;
+          for (const j of ends) { const room = W - (less[n++] || 0) + 1 + hair; for (let k = Math.max(j, last) + 1; k < P.length - 1 && P[k].after - P[a].after <= room + em; last = k++) if (P[k].kind !== '-' && P[k].x - P[a].after <= room) take.push(P[k]); a = j; }
+          el._had = runs(el).list.map((x) => x.node.data).join(''); el._held = take.map((p) => ({ node: p.node, at: p.at, shy: p.kind === SHY })); for (const p of take.reverse()) if (p.kind === SHY) p.node.deleteData(p.at, 1); else p.node.replaceData(p.at, 1, HELD);
+          for (const g of el._held) g.long = g.node.length;
+          el._lines = ends.length + below(el); el._ends = ends.slice(0, -1).map((j) => { const z = P[j]; return [z.node, z.at - take.filter((p) => p.kind === SHY && p.node === z.node && p.at < z.at).length, z.kind === '-' ? 0 : 1]; });
+          const z0 = ends.length > 1 ? P[ends[0]] : null, sp = P.find((p) => p.kind === ' ');
+          job.first = drop && z0 && (z0.kind === ' ' || z0.kind === SHY || z0.kind === '-') ? { kind: z0.kind, room: W - (less[0] || 0), far: z0.x, gaps: z0.spaces, sp: sp ? sp.after - sp.x : em * .25 } : null;
+          done.push(job);
+          batchDone.push(job);
+        }
+        yield;
+        since = performance.now();
+        for (const job of batchDone) {
+          if (performance.now() - since > 10) { yield; since = performance.now(); }
+          if (job.el._ends.some(([n, at, skip]) => sameLine(job.el, n, at, skip))) odd.push(job);
+        }
+        if (off + BATCH < jobs.length) yield;
       }
       free(odd.map((x) => x.el));
       // Beside a large initial, if the first line still stretches its spaces past one and a half normal spaces, leave that line ragged.
