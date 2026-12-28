@@ -630,10 +630,10 @@ export function createPharosScene(canvas, opts = {}) {
     ctx.restore();
   }
 
-  // Station lighting targets: 0 = arrival, 1 = open book, 2 = sky stones (aims straight through Moby-Dick at 60%,26%), 3 = writing sheet
+  // Station lighting targets: 0 = arrival, 1 = open book (warm thin beam, never grey haze), 2 = sky stars (aims at Moby-Dick), 3 = writing sheet
   const STATION_TARGETS = [
     null,
-    { angle: 0.34, lenMul: 1.24, spread: 1.46, beamA: 0.86, waterA: 0.52 },
+    { angle: 0.25, lenMul: 1.08, spread: 1.18, beamA: 0.78, waterA: 0.42 },
     { angle: 0.09, lenMul: 1.24, spread: 1.22, beamA: 0.82, waterA: 0.34 },
     { angle: 0.31, lenMul: 1.22, spread: 1.42, beamA: 0.82, waterA: 0.44 },
   ];

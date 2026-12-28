@@ -13,6 +13,7 @@ import { state } from '../state.js';
 import { store } from '../store.js';
 import { currentTheme, slot } from '../themes.js';
 import { textZoom } from '../scale.js';
+import { applyPendingPharosMark } from '../pharos/mark.js';
 
 const yours = () => A.works.some(w => !w.guide); // the guide is not one you brought
 const adding = new Map(); // name → the press that asked for it; what is being added goes on when you leave
@@ -53,7 +54,11 @@ async function add(books, counted = books.length > 1) {
     count(); if (changed) changed();
     await told; // it brings what was stopped in another window
   }
-  if (came.length) try { await refresh(); } catch (e) { toast(e.message); }
+  if (came.length) try {
+    await refresh();
+    const moby = came.find(b => b.name === 'moby-dick');
+    if (moby) await applyPendingPharosMark(added.get('moby-dick') || null).catch(() => {});
+  } catch (e) { toast(e.message); }
   wanted.filter(its).forEach(b => { adding.delete(b.name); inLine.delete(b.name); }); count();
   if (missed.length) toast((counted ? `${some(missed)} not added. ` : '') + why, 6000);
   if (changed) { changed(); if (came.length && !missed.length) tell(wanted, `${came.length === wanted.length ? what : came.length === 1 ? '1 book' : came.length + ' books'} added to your books.`); }

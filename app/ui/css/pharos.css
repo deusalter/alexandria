@@ -42,8 +42,9 @@
 .ph-skip:focus-visible, .ph-leave:focus-visible { outline: 2px solid #f4cf86; outline-offset: 4px; color: #fff7e6; }
 .ph-skip[hidden], .ph-leave[hidden] { display: none; }
 
+body.in-pharos { background: #040404 !important; }
 body.in-pharos #head, body.in-pharos #ornament, body.in-pharos #rail-edge { display: none; }
-body.in-pharos #main, html[data-nav="left"] body.in-pharos #main { top: 0; left: 0; background: #040404; }
+body.in-pharos #main, html[data-nav="left"] body.in-pharos #main { top: 0; left: 0; background: #040404; -webkit-mask: none !important; mask: none !important; }
 
 /* Stations stage */
 .ph-stage { position: absolute; inset: 0; z-index: 4; pointer-events: none; }
@@ -148,24 +149,25 @@ body.in-pharos #main, html[data-nav="left"] body.in-pharos #main { top: 0; left:
 .ph-stone {
   position: absolute; transform: translate(-50%, -50%); display: inline-flex; flex-direction: column;
   align-items: center; gap: 6px; padding: 4px 10px; border: 0; background: transparent;
-  color: rgba(232, 214, 178, 0.56); font-family: "Newsreader", Georgia, serif;
-  font-size: clamp(13.5px, 0.86vw, 15.5px); letter-spacing: 0.025em; line-height: 1.2; cursor: default; pointer-events: none;
+  color: rgba(244, 232, 206, 0.88); font-family: "Newsreader", Georgia, serif;
+  font-size: clamp(14.5px, 0.92vw, 16.5px); letter-spacing: 0.02em; line-height: 1.2; cursor: default; pointer-events: none;
 }
 .ph-gem {
-  position: relative; display: grid; place-items: center; width: 40px; height: 40px;
-  color: rgba(234, 212, 168, 0.72);
+  position: relative; display: grid; place-items: center; width: 58px; height: 58px;
+  color: rgba(246, 228, 188, 0.90);
+  filter: drop-shadow(0 0 6px rgba(4, 3, 2, 0.85));
   animation: ph-twinkle 6.4s ease-in-out var(--twinkle, 0s) infinite;
 }
 .ph-star-svg { display: block; width: 100%; height: 100%; overflow: visible; }
 @keyframes ph-twinkle {
-  0%, 100% { opacity: 0.76; }
+  0%, 100% { opacity: 0.84; }
   50% { opacity: 1; }
 }
-.ph-stone-name { white-space: nowrap; text-shadow: 0 1px 12px rgba(0, 0, 0, 0.96), 0 0 18px rgba(0, 0, 0, 0.75); }
+.ph-stone-name { white-space: nowrap; text-shadow: 0 1px 10px rgba(4, 3, 2, 0.98), 0 0 18px rgba(4, 3, 2, 0.92); }
 .ph-stone.is-lit { pointer-events: auto; cursor: pointer; color: #fff8e6; z-index: 3; gap: 8px; }
 .ph-stone.is-lit .ph-gem {
-  width: 72px; height: 72px; color: #fae09e; opacity: 1;
-  filter: drop-shadow(0 0 12px rgba(252, 214, 128, 0.62)) drop-shadow(0 0 32px rgba(244, 178, 76, 0.34));
+  width: 80px; height: 80px; color: #ffe6a6; opacity: 1;
+  filter: drop-shadow(0 0 14px rgba(252, 214, 128, 0.72)) drop-shadow(0 0 36px rgba(244, 178, 76, 0.38));
   animation: ph-burn 3.4s ease-in-out infinite;
 }
 .ph-stone.is-lit .ph-st-orbit { transform-origin: 0 0; animation: ph-orbit 42s linear infinite; }
