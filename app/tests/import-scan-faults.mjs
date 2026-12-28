@@ -182,6 +182,7 @@ try {
        <p>June 1 was sunny. At 1 am the rain began. "1 am not sure," he said.</p>
        <p>Of the ten patients, 1 had a fever and 1 was unconscious.</p>
        <p>Between midnight and 1 am only two trains ran.</p>
+       <p>Children aged 2 and 1 need constant supervision.</p>
        <p>Use <code>tlie</code> as the variable name, not tlie other one.</p>`,
     ]);
     const { chapters } = await importAndRead(epub, 'chronology.epub');
@@ -191,6 +192,7 @@ try {
     assert.ok(texts.includes('June 1 was sunny. At 1 am the rain began. "I am not sure," he said.'), JSON.stringify(texts));
     assert.ok(texts.includes('Of the ten patients, 1 had a fever and 1 was unconscious.'), JSON.stringify(texts));
     assert.ok(texts.includes('Between midnight and 1 am only two trains ran.'), JSON.stringify(texts));
+    assert.ok(texts.includes('Children aged 2 and 1 need constant supervision.'), JSON.stringify(texts));
     assert.ok(texts.includes('Use tlie as the variable name, not the other one.'), JSON.stringify(texts));
     assert.ok(chapters[0].blocks.every((b) => !('_code' in b)), 'temporary _code ranges must not persist');
 

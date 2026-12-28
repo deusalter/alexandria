@@ -39,6 +39,7 @@ const UNAMBIGUOUS_OCR_RE = /\b(tlie|tliat|witli|liis|liad|liave|tliis|tlien|tlie
 // with a count like "Of the ten patients, 1 had a fever and 1 was unconscious"), plus `1 am` ONLY with
 // unambiguous 1st-person adjectives/participles and no time cue nearby.
 const PRONOUN_ONE_BEFORE_RE = /(?:^|[.!?,;"“'‘(—–-][ \t]*|(?:^|[\s“"‘'(—–-])(?:and|but|or|nor|yet|that|if|when|whenever|while|whilst|though|although|because|unless|whether|where|why|how|then|thus|hence|however|therefore|perhaps|maybe|alas|indeed)[ \t]+)$/i;
+const NUM_COORD_BEFORE_RE = /(?:\b\d+\b|\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand)\b)[ \t]*(?:,[ \t]*)?(?:and|or|&|to)[ \t]+(?:(?:also|even|only|just|maybe|perhaps|about|around)[ \t]+)?$/i;
 const TIME_CUE_BEFORE_RE = /\b(?:between|midnight|noon|from|until|till|after|before|around|about|since|at|by|past|o['’]clock|[ap]\.?m\.?)\b|\d:\d\d/i;
 const PRONOUN_ONE_RE = /(?<=^|[\s“"‘'(—–-])1(?=['’](?:m|ve|d|ll)\b|[ \t]+(?:have|haven['’]t|don['’]t|think|know|feel|hope|wish|fear|believe|suppose|hate|love|want|need|wonder|remember|promise|swear|confess|doubt|guess|beg|pray)\b|[ \t]+am[ \t]+(?:not|sure|glad|sorry|afraid|certain|ready|happy|sad|ill|sick|tired|alone|wrong|right|going|coming|trying|feeling|thinking|writing|looking|waiting|leaving|telling|asking|grateful|thankful|bound|forced|obliged|compelled|resolved|determined|convinced|persuaded|inclined|disposed|unable|able|willing|anxious|eager|curious|surprised|astonished|amazed|pleased|delighted|horrified|terrified|frightened|alarmed|distressed|troubled|worried)\b)/g;
 
@@ -423,9 +424,11 @@ function mendInlineScanFaults(text, { isEnglish, bookWords, isDictWord, protecte
     }
     if (text.includes('1')) {
       for (const m of text.matchAll(PRONOUN_ONE_RE)) {
-        const before = text.slice(Math.max(0, m.index - 24), m.index);
+        const before = text.slice(Math.max(0, m.index - 32), m.index);
         if (!PRONOUN_ONE_BEFORE_RE.test(before)) continue;
-        if (/^[ \t]+am\b/.test(text.slice(m.index + 1, m.index + 8))) {
+        const after = text.slice(m.index + 1, m.index + 8);
+        if (!/^['’]/.test(after) && NUM_COORD_BEFORE_RE.test(before)) continue;
+        if (/^[ \t]+am\b/.test(after)) {
           const wider = text.slice(Math.max(0, m.index - 40), m.index).replace(/^.*[.!?"“]/, '');
           if (TIME_CUE_BEFORE_RE.test(wider)) continue;
         }
