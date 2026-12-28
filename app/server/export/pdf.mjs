@@ -282,8 +282,8 @@ function renderInlines(inlines, ctx, chapterFootnotes, allowFootnotes, renderBlo
       out += renderInlines(fallback, ctx, chapterFootnotes, allowFootnotes, renderBlocksFn, allowHyphen);
     }
   }
-  return out.replace(/([^\s>\u2060])((?:<\/?(?:em|strong|del|span|a)\b[^<>]*>)+)\u2014/g, '$1\u2060$2\u2014') // italics that open on a dash
-    .replace(/ ((?:<(?:em|strong|del|span)\b[^<>]*>)+)(?=[\u2013\u2014] )/g, '\u00A0$1');
+  return out.replace(/([^\s>\u2060])((?:<\/?(?:em|strong|del|u|mark|span|a)\b[^<>]*>)+)\u2014/g, '$1\u2060$2\u2014') // italics that open on a dash
+    .replace(/ ((?:<(?:em|strong|del|u|mark|span)\b[^<>]*>)+)(?=[\u2013\u2014] )/g, '\u00A0$1');
 }
 
 /**
