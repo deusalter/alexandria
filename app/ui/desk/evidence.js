@@ -391,7 +391,7 @@ export function createEvidencePicker({ A, api, store, go }) {
         const m = reader.notes.held, b = page.blocks.get(m.block)?.el;
         if (b) {
           const quote = m.quote || b._text?.slice(m.start, m.end) || '';
-          sel = { parts: [{ block: m.block, el: b, start: m.start, end: m.end, quote }], quote };
+          sel = { parts: [{ block: m.block, el: b, start: m.start, end: m.end, quote }, ...(m.further || [])], quote };
           rect = page.col.querySelector(`mark[data-a~="${CSS.escape(m.id)}"]`)?.getBoundingClientRect?.() || b.getBoundingClientRect();
         }
       }

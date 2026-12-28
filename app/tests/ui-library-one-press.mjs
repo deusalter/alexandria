@@ -65,7 +65,7 @@ try {
     // Clicking About opens that book's page directly.
     await about.click();
     await page.waitForFunction((id) => location.hash === `#library/w-${id}/details`, MOBY);
-    await page.waitForSelector('.page.details');
+    await page.waitForSelector('.page.book-sheet .bs-title');
   });
 
   await runner.check('Ctrl+click and right-click choose a book without opening it; Enter reads and E opens About', async () => {

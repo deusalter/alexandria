@@ -162,6 +162,7 @@ const FUNCTION = new Set(`a an the this that these those each every either neith
 const FUNCTION_POS = /\b(pron|prep|conj|interj)\.|\b(definite|indefinite) article\b|\bauxiliary\b/;
 const OLD = /\[[^\][]*\b(Obs|Obsolete|Obsolescent|Archaic|Poetic|Poet)\b[^\][]*\]/i;
 const OLD_HEAD = /\b(archaic|obs\.|obsolete|poetic)\b/i;
+const EXTRA = new Set(['fain', 'hypo', 'inure']);
 const posOf = (head) => ['n', 'v', 'a', 'r'].filter((p) => ({ n: /\bn\./, v: /\bv\./, a: /(^|[\s,])a\./, r: /\badv\./ })[p].test(head)).join('');
 
 const known = (name) => words.has(fold(name)) || forms.has(fold(name));
@@ -172,7 +173,7 @@ for (const p of parsed) {
   const { headwords } = p.entry;
   const why = headwords.some((h) => FUNCTION.has(fold(h))) || FUNCTION_POS.test(p.head) ? 'function'
     : headwords.some((h) => !known(h)) ? 'missing'
-      : OLD.test(p.body) || OLD_HEAD.test(p.head) ? 'old' : null;
+      : OLD.test(p.body) || OLD_HEAD.test(p.head) || headwords.some((h) => EXTRA.has(fold(h))) ? 'old' : null;
   if (!why) continue;
   counts[why]++;
   for (const name of headwords) {

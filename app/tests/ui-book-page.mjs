@@ -77,12 +77,16 @@ const rtlMarks = Array.from({ length: 12 }, (_, i) => ({
 }));
 await fs.writeFile(path.join(notesDir, `${rtlWork.id}.jsonl`), rtlMarks.map(a => JSON.stringify(a)).join('\n') + '\n');
 
-// Add reading sessions for thick
+// Add reading sessions for thick: chapter-relative offsets including three adjacent 1-minute sittings in the final chapter
 const sessDir = path.join(srv.archiveDir, 'reading', 'sessions');
 await fs.mkdir(sessDir, { recursive: true });
+const lastCh = thickTocs[thickTocs.length - 1];
 await fs.writeFile(path.join(sessDir, '2026-12.jsonl'), [
-  { id: 'rs-1', book: thick.id, chapter: thickTocs[0].textId, start: '2026-12-17T20:10:00.000Z', end: '2026-12-17T20:58:00.000Z', kind: 'read', from: 0, to: 1400, seconds: 2880, words: 1400, pages: 12, printed: false, paceWords: 1400, paceSeconds: 2880 },
-  { id: 'rs-2', book: thick.id, chapter: thickTocs[2].textId, start: '2026-12-18T09:10:00.000Z', end: '2026-12-18T09:30:00.000Z', kind: 'read', from: 1400, to: 2600, seconds: 1200, words: 1200, pages: 10, printed: false, paceWords: 1200, paceSeconds: 1200 },
+  { id: 'rs-1', book: thick.id, chapter: thickTocs[0].textId, start: '2026-12-17T20:10:00.000Z', end: '2026-12-17T20:58:00.000Z', kind: 'read', from: 0, to: 140, seconds: 2880, words: 140, pages: 1, printed: false, paceWords: 140, paceSeconds: 2880 },
+  { id: 'rs-2', book: thick.id, chapter: thickTocs[2].textId, start: '2026-12-18T09:10:00.000Z', end: '2026-12-18T09:30:00.000Z', kind: 'read', from: 10, to: 120, seconds: 1200, words: 110, pages: 1, printed: false, paceWords: 110, paceSeconds: 1200 },
+  { id: 'rs-3', book: thick.id, chapter: lastCh.textId, start: '2026-12-19T22:00:00.000Z', end: '2026-12-19T22:01:00.000Z', kind: 'read', from: 20, to: 40, seconds: 60, words: 20, pages: 1, printed: false, paceWords: 20, paceSeconds: 60 },
+  { id: 'rs-4', book: thick.id, chapter: lastCh.textId, start: '2026-12-20T22:00:00.000Z', end: '2026-12-20T22:01:00.000Z', kind: 'read', from: 40, to: 60, seconds: 60, words: 20, pages: 1, printed: false, paceWords: 20, paceSeconds: 60 },
+  { id: 'rs-5', book: thick.id, chapter: lastCh.textId, start: '2026-12-21T22:00:00.000Z', end: '2026-12-21T22:01:00.000Z', kind: 'read', from: 60, to: 80, seconds: 60, words: 20, pages: 1, printed: false, paceWords: 20, paceSeconds: 60 },
 ].map(s => JSON.stringify(s)).join('\n') + '\n');
 
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
@@ -135,7 +139,7 @@ try {
     await page.waitForSelector('.bs-canvas');
     const box = await page.locator('.bs-canvas').boundingBox();
     // Click inside the flat book's page block
-    await page.mouse.click(box.x + box.width * 0.42, box.y + box.height * 0.62);
+    await page.mouse.click(box.x + box.width * 0.42, box.y + box.height * 0.74);
     await waitForCondition(() => page.url().includes('#reader/'), 'pressing pages did not open Reader');
   });
 
@@ -157,7 +161,7 @@ try {
     const scrolled = await list.evaluate(el => el.scrollTop);
     ok(scrolled > 0, 'list did not scroll manually');
     const box = await page.locator('.bs-canvas').boundingBox();
-    await page.mouse.move(box.x + box.width * 0.85, box.y + box.height * 0.55);
+    await page.mouse.move(box.x + box.width * 0.85, box.y + box.height * 0.74);
     await page.waitForTimeout(80);
     ok(Math.abs((await list.evaluate(el => el.scrollTop)) - scrolled) < 2, 'hover yanked user scroll');
   });
@@ -259,6 +263,77 @@ try {
     await open(`library/${rtlWork.id}/details`, 'proof', 'night');
     await page.waitForSelector('.page.book-sheet .bs-canvas');
     ok(await page.evaluate(() => getComputedStyle(document.querySelector('.bs-focus-link')).transitionDuration === '0s'), 'transition not disabled in reduced motion');
+  });
+
+  await runner.check('hovering & arrowing through sitting bands (including late-chapter adjacent 1-minute sittings) shows chapter-accurate pages, opens the right chapter, and keeps note swatches & bare books clean', async () => {
+    await open(`library/${thick.id}/details`, 'proof', 'night');
+    await page.waitForSelector('.bs-canvas');
+    await page.waitForTimeout(450);
+    const box = await page.locator('.bs-canvas').boundingBox();
+    // Sweep vertically pixel-by-pixel inside the lying book to confirm all three adjacent 1-minute sittings in the last chapter are individually reachable by pointer
+    const pointerSeen = new Set();
+    for (let y = Math.round(box.y + box.height * 0.56); y <= Math.round(box.y + box.height * 0.90); y += 2) {
+      await page.mouse.move(box.x + box.width * 0.42, y);
+      const lbl = (await page.locator('.bs-canvas-wrap').getAttribute('data-band-label')) || '';
+      if (lbl) pointerSeen.add(lbl);
+    }
+    const allPointer = [...pointerSeen];
+    ok(allPointer.some(s => /\d{1,2}\s+[A-Z][a-z]{2}\s+·\s+\d+\s+min\s+·\s+p\.\s+\d+/.test(s)), `unexpected band readouts: ${allPointer.join(' | ')}`);
+    for (const day of ['19 Dec', '20 Dec', '21 Dec']) {
+      ok(allPointer.some(s => s.includes(day) && /1\s+min/.test(s)), `adjacent 1-minute sitting ${day} not reachable by pointer: ${allPointer.join(' | ')}`);
+    }
+    // Keyboard arrows step through every sitting band (including late-chapter sittings), speak it in liveStatus, and Enter opens that exact late chapter
+    await page.locator('.bs-canvas-wrap').focus();
+    let lateLabel = '';
+    for (let i = 0; i < 6; i++) {
+      await page.keyboard.press('ArrowRight');
+      const spoken = (await page.locator('.bs-sr').textContent()) || '';
+      if (spoken.includes('21 Dec')) { lateLabel = spoken; break; }
+    }
+    const latePageMatch = /p\.\s+(\d+)/.exec(lateLabel);
+    ok(latePageMatch && Number(latePageMatch[1]) >= 100, `late-chapter sitting mapped to wrong page: "${lateLabel}"`);
+    await page.keyboard.press('Enter');
+    await waitForCondition(() => page.url().includes(`#reader/${lastCh.textId}`), `Enter on late-chapter sitting opened wrong chapter: ${page.url()}`);
+
+    // Click the standing cover above the lying book -> opens Reader
+    await open(`library/${thick.id}/details`, 'proof', 'night');
+    await page.waitForSelector('.bs-canvas');
+    const box2 = await page.locator('.bs-canvas').boundingBox();
+    await page.mouse.click(box2.x + box2.width * 0.44, box2.y + box2.height * 0.22);
+    await waitForCondition(() => page.url().includes('#reader/'), 'clicking standing cover did not open Reader');
+
+    // Note swatches in Glossa & Lucubration match highlight swatch size and never collapse via .note collision
+    for (const [th, lt] of [['glossa', 'day'], ['lucubration', 'night']]) {
+      await open(`library/${thick.id}/details`, th, lt);
+      await page.waitForSelector('.bs-dot.is-note');
+      const dims = await page.evaluate(() => {
+        const hl = document.querySelector('.bs-dot:not(.is-note)')?.getBoundingClientRect();
+        const nt = document.querySelector('.bs-dot.is-note')?.getBoundingClientRect();
+        return { hlW: hl?.width || 0, hlH: hl?.height || 0, ntW: nt?.width || 0, ntH: nt?.height || 0 };
+      });
+      ok(dims.ntW >= 3 && Math.abs(dims.ntW - dims.hlW) <= 1 && Math.abs(dims.ntH - dims.hlH) <= 1, `${th} note swatch mismatch: ${JSON.stringify(dims)}`);
+    }
+
+    // Book without pages, marks, or sittings (just added) shows no invented "~1 page" or "Page 1"
+    const bareId = 'w-bare-just-added';
+    await fs.mkdir(path.join(srv.archiveDir, 'books', bareId), { recursive: true });
+    await fs.writeFile(path.join(srv.archiveDir, 'books', bareId, 'meta.json'), JSON.stringify({
+      id: bareId,
+      title: 'Unbound Notebook',
+      author: 'S. Mercer',
+      year: '2026',
+      status: 'unread',
+      progress: 0,
+      pages: 0,
+      toc: [],
+      anchorTexts: [],
+      acquired: new Date().toISOString().slice(0, 10),
+    }, null, 2));
+    await open(`library/${bareId}/details`, 'proof', 'night');
+    await page.waitForSelector('.page.book-sheet .bs-canvas');
+    const bareText = await page.locator('.page.book-sheet').innerText();
+    ok(!bareText.includes('~1 page') && !bareText.includes('Page 1'), `bare book invented pages: ${bareText}`);
+    ok(bareText.includes('Added today'), `bare book missing Added today: ${bareText}`);
   });
 
   await runner.check('zero uncaught page errors', () => ok(!pageErrors.length, pageErrors.join(' | ')));

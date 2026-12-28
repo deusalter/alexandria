@@ -30,7 +30,8 @@ export const routes = [
   {
     method: 'GET',
     path: '/api/corpus.js',
-    async handler(req, res, { archiveDir, query, sendJson }) {
+    handler: async function corpus(req, res, ctx, retry = true) {
+      const { archiveDir, query, sendJson } = ctx;
       const mode = (query.get('mode') || '').toLowerCase();
       const isGraphMode = mode === 'graph';
       const isLeanMode = mode === 'lean';
@@ -48,12 +49,20 @@ export const routes = [
           return;
         }
       }
-      const script = await buildCorpusScript(archiveDir, {
-        mode: isGraphMode ? 'graph' : (isLeanMode ? 'lean' : 'full'),
-        includeBlocks,
-        includeTexts: includeBlocks,
-        includeGraph: includeBlocks || isGraphMode,
-      });
+      let script;
+      try {
+        script = await buildCorpusScript(archiveDir, {
+          mode: isGraphMode ? 'graph' : (isLeanMode ? 'lean' : 'full'),
+          includeBlocks,
+          includeTexts: includeBlocks,
+          includeGraph: includeBlocks || isGraphMode,
+        });
+      } catch (error) {
+        // The graph worker discarded both snapshots. Start this read once more
+        // from the size check, so the graph and the words are fetched together.
+        if (retry && error.code === 'GRAPH_SNAPSHOT_CHANGED' && !res.destroyed) return corpus(req, res, ctx, false);
+        throw error;
+      }
       const output =
         query.get('format') === 'esm'
           ? `${String(script)}\nexport default globalThis.ALEXANDRIA;\n`

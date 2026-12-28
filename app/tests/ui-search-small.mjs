@@ -20,6 +20,38 @@ try {
   const c = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' }); await authenticateContext(c, srv);
   page = await c.newPage(); page.setDefaultTimeout(patient(9000)); page.on('pageerror', (e) => errors.push(e.message)); await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#library`); await page.waitForSelector('.page');
 
+  await runner.check('recent notes and research arriving during the first letter leave one result list to draw', async () => {
+    const p = await c.newPage();
+    try {
+      await p.goto(page.url());
+      await p.waitForSelector('.page.library');
+      const reply = await p.evaluate(async () => {
+        const { searchFor } = await import('/ui/js/search.js');
+        const native = window.fetch, later = window.setTimeout;
+        let release;
+        const read = new Promise(resolve => { release = resolve; });
+        window.fetch = (url, init) => url === '/api/scholar/for-search'
+          ? Promise.resolve({ ok: true, headers: new Headers({ 'content-type': 'application/json' }),
+              json: async () => { release(); return { lines: [], sources: [], projects: [{ id: 'tide', title: 'Tidal pools', count: 2 }] }; } })
+          : native(url, init);
+        searchFor(true);
+        const input = document.querySelector('#finder input');
+        let draw;
+        window.setTimeout = fn => { draw = fn; return -1; };
+        input.value = 't';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        window.setTimeout = later;
+        await read;
+        await new Promise(requestAnimationFrame);
+        const early = document.querySelectorAll('#hits .fi-hit mark').length;
+        draw();
+        return { early, text: document.querySelector('#hits').textContent };
+      });
+      assert.equal(reply.early, 0);
+      assert.match(reply.text, /Tidal pools/);
+    } finally { await p.close(); }
+  });
+
   await runner.check('an untouched archive opens on the field, commands have their own page, and Back keeps the query', async () => {
     await search();
     assert.equal(await page.locator('.fi-hit').count(), 0);

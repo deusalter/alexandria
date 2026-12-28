@@ -351,7 +351,9 @@ export function mount(main, r, app) {
   const { draw, told, leave } = shelve(page, shelf, app, ctx, () => hold(), 'Your books', w => { const { by, of } = linesOf(w); return isManuscript(w) ? joined([by, of]) : of; });
   const shelfScrollEl = () => shelf.querySelector('.st-case, .plain-shelf') || shelf;
   if (r.restored && typeof r.state?.shelfTop === 'number' && r.state.shelfTop > 0) {
-    requestAnimationFrame(() => { const s = shelfScrollEl(); if (s && s.isConnected) s.scrollTop = r.state.shelfTop; });
+    const savedTop = r.state.shelfTop;
+    delete r.state.shelfTop;
+    requestAnimationFrame(() => { const s = shelfScrollEl(); if (s && s.isConnected) s.scrollTop = savedTop; });
   }
   if (closed === ctx.selected) shelf.focus({ preventScroll: true }); // back from its book page, you are at the book
   const offRules = on('elsewhere', ({ changes }) => {

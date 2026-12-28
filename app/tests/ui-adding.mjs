@@ -135,12 +135,12 @@ await inLanes(runner.check, [/^(a page you are reading|files dropped|the keyboar
     await page.keyboard.press('Escape');
   });
   await check('files dropped on the details of a book are added too, and you are told', async () => {
-    const [{ id }] = await works(); await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library/${id}/details`); await page.waitForSelector('#det-title');
+    const [{ id }] = await works(); await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library/${id}/details`); await page.waitForSelector('#bs-note');
     await page.evaluate(() => { const d = new DataTransfer(); d.items.add(new File(['# Dropped\n\nIt fell from the sky, and nobody asked whose it was.\n'], 'Dropped.md')); document.querySelector('.page.details').dispatchEvent(new DragEvent('drop', { dataTransfer: d, bubbles: true, cancelable: true })); });
-    await waitForCondition(async () => /^1 book added\.$/.test(await page.locator('#toast').innerText()), 'nothing is said', 15000); ok(await page.locator('#det-title').isVisible(), 'the details were closed'); ok((await works()).some((w) => w.title === 'Dropped'), 'it is not there');
-    await page.click('#det-note'); await page.keyboard.type('Written after they came.'); await page.press('#det-note', 'Tab'); await waitForCondition(async () => (await works()).some((w) => w.note === 'Written after they came.'), 'the note is not kept');
-    await page.getByRole('button', { name: 'Close' }).click(); await waitForCondition(async () => /Written after they came/.test(await page.locator('.lib-hand').innerText()), 'the Library shows the book as it was before');
-    await page.getByRole('link', { name: 'Details' }).click(); await page.waitForSelector('#det-note'); ok(await page.inputValue('#det-note') === 'Written after they came.', 'and so do its details'); await page.getByRole('button', { name: 'Close' }).click(); await page.waitForSelector('.lib-lead .menu-word');
+    await waitForCondition(async () => /^1 book added\.$/.test(await page.locator('#toast').innerText()), 'nothing is said', 15000); ok(await page.locator('#bs-note').isVisible(), 'the details were closed'); ok((await works()).some((w) => w.title === 'Dropped'), 'it is not there');
+    await page.click('#bs-note'); await page.keyboard.type('Written after they came.'); await page.press('#bs-note', 'Tab'); await waitForCondition(async () => (await works()).some((w) => w.note === 'Written after they came.'), 'the note is not kept');
+    await page.keyboard.press('Escape'); await waitForCondition(async () => /Written after they came/.test(await page.locator('.lib-hand').innerText()), 'the Library shows the book as it was before');
+    await page.getByRole('link', { name: 'Details' }).click(); await page.waitForSelector('#bs-note'); ok(await page.inputValue('#bs-note') === 'Written after they came.', 'and so do its details'); await page.keyboard.press('Escape'); await page.waitForSelector('.lib-lead .menu-word');
   });
   await check('the keyboard stays on Read while the shelf is drawn again, and the list lies over the books', async () => {
     await page.locator('.lib-hand .lib-about').focus(); const n = (await works()).length; await files.setInputFiles([put('Two more, one.md', words('Two more, one')), put('Two more, two.md', words('Two more, two')), path.join(dir, 'broken.epub')]);
