@@ -1097,8 +1097,66 @@ export function mount(host, route, ctx) {
   const ready = show(route); paint(); pressed(); if (original?.open) original.draw(); notes.recover();   // words that a closed window left behind
   if (ocrFoot) ready.then(() => { if (!dead) pollOcr(); });
 
+  let suspended = false, snapEnv = '';
+  const envKey = () => [
+    document.documentElement.dataset.theme,
+    document.documentElement.dataset.light,
+    faceId(),
+    JSON.stringify(tuned()),
+    ctx.notesUnder?.() ? 'u' : 'm',
+    ctx.foldLeft?.() ? 'f' : 'o',
+  ].join('|');
+  const canSuspend = () => !dead && !ctx.quote && Boolean(flow.active) && !ctx.voice?.now?.on && !scan && ocrMode !== 'running';
+  function suspend() {
+    if (suspended || dead) return;
+    suspended = true;
+    snapEnv = envKey();
+    if (at) keep();
+    closeGoto(true); panel.close(); look?.close(true); line.close({ restoreFocus: false }); notes.hide(); plate.close(true); hideCrop();
+    bookPages?.pause(); pace?.suspend?.(); flow.suspend();
+    clearTimeout(resting); clearTimeout(sheetKept); clearTimeout(sayTimer); clearTimeout(ocrPollTimer); clearTimeout(dimmed);
+    resting = sheetKept = sayTimer = ocrPollTimer = dimmed = 0;
+    words?.clear(); came?.clear();
+    ro.disconnect();
+    window.removeEventListener('resize', onWinResize);
+    document.removeEventListener('keydown', noteActivity, { capture: true });
+    document.removeEventListener('pointerdown', noteActivity, { capture: true });
+    document.removeEventListener('selectionchange', noteActivity);
+    document.removeEventListener('pointermove', onMove);
+    document.removeEventListener('focusin', onFocusChrome);
+    removeEventListener('alexandria:closing', closing);
+    for (const b of bars) b.removeEventListener('wheel', overBar);
+    if (!ctx.quote) document.body.classList.remove('book-away');
+    ctx.quiet?.(false);
+  }
+  function resume() {
+    if (!suspended || dead) return false;
+    suspended = false;
+    window.addEventListener('resize', onWinResize);
+    document.addEventListener('keydown', noteActivity, { capture: true, passive: true });
+    document.addEventListener('pointerdown', noteActivity, { capture: true, passive: true });
+    document.addEventListener('selectionchange', noteActivity, { passive: true });
+    document.addEventListener('pointermove', onMove, { passive: true });
+    document.addEventListener('focusin', onFocusChrome);
+    addEventListener('alexandria:closing', closing);
+    for (const b of bars) b.addEventListener('wheel', overBar, { passive: false });
+    ro.observe(root); ro.observe(foot);
+    type = fit(store.get('type', {}));
+    const resized = flow.resume();
+    const changed = resized || envKey() !== snapEnv;
+    pace?.resume?.();
+    if (changed) return false;
+    flow.rejoin();
+    flow.syncFolios();
+    tellPlace();
+    paint();
+    wake();
+    if (flow.active) ctx.opened?.(flow.active);
+    return true;
+  }
+
   return {
-    ready, flow, notes, key, work: book.work.id, get visiting() { return visit.on; }, get at() { return at; }, get leaf() { return scan ? original?.page : null; },
+    ready, flow, notes, key, work: book.work.id, canSuspend, suspend, resume, get visiting() { return visit.on; }, get at() { return at; }, get leaf() { return scan ? original?.page : null; },
     snapshot() { const p = flow.place() || at; return p ? { state: stateOf(p) } : null; },
     show(r) { const other = openBook(ctx, r.arg); if (!other || other.work.id !== book.work.id) return false; if (r.arg !== flow.active?.id || r.query?.get?.('at') || r.restored) { clearTimeout(sheetKept); flow.rejoin();
       // Back in the same chapter takes back the step that led to the passage, and is none itself.
