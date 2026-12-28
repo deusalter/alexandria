@@ -175,6 +175,40 @@ const checks = [
     const { p } = await open(); await ready(p, 'pdf'); let asked = 0, made = 0; await p.route('**/api/manuscripts/**', (r) => r.request().method() === 'PATCH' ? (asked++, r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"The disk is full."}' })) : r.continue()); p.on('request', (r) => { if (r.url().includes('/api/export/manuscript/')) made++; });
     await p.fill('.press-by', 'Ada Marsh'); await p.click('.press-do .primary'); await p.waitForFunction(() => /name could not be kept\. The disk is full/.test(document.querySelector('.press-say').textContent)); await p.waitForTimeout(200); equal([asked, made], [1, 0], 'asked once, nothing saved');
   }),
+  () => check('a long chapter name under the preview ends with an ellipsis and stays clear of Enlarge and the sidebar', async () => {
+    const LONG_NAME = 'An Account of the Soundings Under the Ice Sheet and Foghorn Acoustics in Freezing Weather';
+    const { p } = await open({
+      title: 'The Winter Estuary',
+      chapters: [{ n: 1, title: LONG_NAME, text: 'The sounding lead came up coated with pale clay. '.repeat(35) }],
+    });
+    await ready(p, 'pdf');
+    await p.waitForFunction(() => document.querySelector('.press-where')?.textContent?.includes('Soundings'));
+    for (const [w, h, fsPx] of [[1024, 768, ''], [1280, 800, ''], [1280, 800, '20px'], [1280, 800, '24px']]) {
+      await p.setViewportSize({ width: w, height: h });
+      await p.evaluate((fsz) => { document.documentElement.style.fontSize = fsz; window.dispatchEvent(new Event('resize')); }, fsPx);
+      await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const r = await p.evaluate(() => {
+        const line = document.querySelector('.press-line').getBoundingClientRect();
+        const where = document.querySelector('.press-where');
+        const wr = where.getBoundingClientRect();
+        const near = document.querySelector('.press-near').getBoundingClientRect();
+        const no = document.querySelector('.press-no').getBoundingClientRect();
+        const side = document.querySelector('.press-side').getBoundingClientRect();
+        const cs = getComputedStyle(where);
+        return {
+          whereRight: wr.right, nearLeft: near.left, nearRight: near.right, noLeft: no.left, noRight: no.right,
+          lineRight: line.right, sideLeft: side.left,
+          clipped: where.scrollWidth > where.clientWidth + 1,
+          ellipsis: cs.textOverflow === 'ellipsis' && cs.overflowX === 'hidden',
+        };
+      });
+      ok(r.whereRight <= r.nearLeft + 1, `${w}/${fsPx || '100%'}: press-where overlaps Enlarge (${Math.round(r.whereRight)} > ${Math.round(r.nearLeft)})`);
+      ok(r.nearRight <= r.noLeft + 1, `${w}/${fsPx || '100%'}: Enlarge overlaps page count`);
+      ok(r.noRight <= r.lineRight + 1 && r.lineRight <= r.sideLeft + 1, `${w}/${fsPx || '100%'}: press-line overflows into sidebar`);
+      if (r.clipped) ok(r.ellipsis, `${w}/${fsPx || '100%'}: long chapter name clipped without ellipsis`);
+    }
+    await p.evaluate(() => { document.documentElement.style.fontSize = ''; });
+  }),
 ];
 await Promise.all([0, 1, 2].map(async () => { while (checks.length) await checks.shift()(); }));
 if (errors.length) console.log('FAIL the page raised errors: ' + [...new Set(errors)].slice(0, 3).join(' | '));
