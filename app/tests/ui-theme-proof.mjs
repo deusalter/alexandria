@@ -44,6 +44,17 @@ try {
     const p = await open(`#library/${id}/details`); await shelf(p); assert.equal(await p.locator('.p-words').count(), 0);
     assert.equal(await p.locator('.st-book').getAttribute('aria-label').then((x) => !!x), true); await p.context().close();
   });
+  await runner.check('with one to four books the shelf uses a broadsheet setting with display-sized titles', async () => {
+    const p = await open('#library', 'night', [1920, 1080]); await shelf(p);
+    await p.evaluate(() => document.fonts.ready);
+    const few = await p.evaluate(() => {
+      const s = document.querySelector('.shelf'), t = document.querySelector('.p-title'), w = document.querySelector('.p-words');
+      return { cls: s.classList.contains('p-few'), px: parseFloat(getComputedStyle(t).fontSize), wide: w.getBoundingClientRect().width };
+    });
+    assert.equal(few.cls, true, 'small library must carry p-few');
+    assert.ok(few.px >= 30 && few.wide >= 220, `small library title too small or cramped: ${JSON.stringify(few)}`);
+    await p.context().close();
+  });
   await runner.check('no page threw an error', async () => assert.deepEqual(errors, []));
 } finally { await browser.close(); await srv.stop(); }
 process.exit(runner.finish() ? 1 : 0);
