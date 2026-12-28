@@ -192,7 +192,18 @@ async function before(chain, reach, most, { chapter, note, open, textOf }, hits,
       items.push([c.ref, c.n ? 'chapter' : 'note', where, said.at(-1)]);
     }
     for (const f of b.found || []) { const l = [f.first, f.second].filter(Boolean); if (f.state !== 'open' || !(await Promise.all(l.map(async (s) => (s.ref.startsWith('note:') ? await note(s.ref.slice(5)) : reach.chapters.some((c) => c.ref === s.ref && c.open)) && standsOpen(await textOf(s.ref), s) >= 0))).every(Boolean)) continue; said.push(`- ${self(f) ? 'you' : author(f)} saw in ${l.map((s) => `[${s.ref}] “${short(s.words, 120)}”`).join(' and ')}: ${f.why}`); for (const s of l) items.push([s.ref, s.ref.startsWith('note:') ? 'note' : 'chapter', s.ref, said.at(-1)]); }
-    for (const p of b.pages) { if (!p.path || !await note(p.path)) continue; said.push(`- ${self(p) ? 'your' : author(p) + '’s'} page [note:${p.path}]${p.state === 'back' ? ', which the writer took back' : ''}`); items.push([`note:${p.path}`, 'note', p.title, said.at(-1)]); }
+    for (const p of b.pages) {
+      if (!p.path || !await note(p.path)) continue;
+      const ref = `note:${p.path}`;
+      let line = `- ${self(p) ? 'your' : author(p) + '’s'} page [${ref}]${p.state === 'back' ? ', which the writer took back' : ''}`;
+      // A second reader needs the plan itself. Quote only the present, open project page.
+      if (!self(p) && p.state === 'made' && reach.notes.some(n => n.open && n.path === p.path)) {
+        const now = forAgents(await textOf(ref) || '').replace(/^---\n[\s\S]*?\n---\s*/, '').trim();
+        if (now && now.length <= 1400) line += ', now reading ' + JSON.stringify(now);
+      }
+      said.push(line);
+      items.push([ref, 'note', p.title, line]);
+    }
     const exchange = [`The writer asked: ${b.ask}`, b.say && `${b.agents ? 'The answer' : self(b) ? 'You answered' : author(b) + ' answered'}: ${b.say}`, ...(b.parts || []).map((p) => p.say && `${AGENT_DISPLAY_NAME[p.by]} answered: ${p.say}`)].filter(Boolean).join('\n');
     // Never cut the attribution off a comparison when the history runs long.
     const top = exchange.slice(0, Math.max(0, most - 1 - (said[0]?.length || 0)));
@@ -326,8 +337,12 @@ async function run(archiveDir, ms, id, controller, begun) {
   if (r.checkNotes || r.correct) {
     const reading = { r, ms, reach, was: first.was, pairs: first.pairs, prior, call, fence: fenced(nonce) };
     if (r.correct) return put(archiveDir, ms, id, await mendPair(reading), first.was);
-    const result = await checkChapter(reading);
-    await change(archiveDir, ms, id, x => { delete x.eye; Object.assign(x, result, { state: 'done', ended: now() }); });
+    const save = result => change(archiveDir, ms, id, x => {
+      if (controller.signal.aborted) throw new Error('Stopped.');
+      Object.assign(x, result);
+    });
+    await checkChapter({ ...reading, save });
+    await change(archiveDir, ms, id, x => { delete x.eye; Object.assign(x, { state: 'done', ended: now() }); });
     return;
   }
   if (!agents) return put(archiveDir, ms, id, readAnswer(await call(agent), nonce), first.was);
@@ -565,7 +580,7 @@ export async function seenAsked(archiveDir, ms, id, only = null) { await locked(
 export async function stopAsked(archiveDir, ms, id) {
   const it = ours(archiveDir, ms, id); if (it) { it.controller.abort(); let timer; await Promise.race([it.done, new Promise((ok) => { timer = setTimeout(ok, 5_000); })]); clearTimeout(timer); } return getAsked(archiveDir, ms, id);
 }
-export async function goOnAsked(archiveDir, ms, id) { const r = await getAsked(archiveDir, ms, id); if (r.state !== 'stopped') throw httpError(409, 'There is nothing to go on with.'); if (!r.parts?.length) await reasonOpen(archiveDir, ms, r); await begin(archiveDir, ms, id); return getAsked(archiveDir, ms, id); }
+export async function goOnAsked(archiveDir, ms, id) { const r = await getAsked(archiveDir, ms, id); if (r.state !== 'stopped' && !(r.state === 'done' && r.checkNotes && r.reads.notes.length < r.noteCount)) throw httpError(409, 'There is nothing to go on with.'); if (!r.parts?.length) await reasonOpen(archiveDir, ms, r); await begin(archiveDir, ms, id); return getAsked(archiveDir, ms, id); }
 
 /** When the app closes: the agents' processes end. */
 export async function closeAsked(archiveDir) { const room = theirs(archiveDir); room.closing = true; for (const it of room.at.values()) it.controller.abort(); await Promise.all([...room.at.values()].map((it) => it.done)); }

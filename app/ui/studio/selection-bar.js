@@ -37,6 +37,7 @@ export function selectionBar({ root, view, ask, note, say }) {
     bar.hidden = true;
   }
   function place() {
+    if (root.classList.contains('only')) return hide(); // only the page: nothing but the lines
     if ((!view.hasFocus && !bar.contains(document.activeElement)) || !passage()) return hide();
     const { from, to } = view.state.selection.main;
     const first = view.coordsAtPos(from, 1), last = view.coordsAtPos(to, -1);
@@ -108,7 +109,7 @@ export function selectionBar({ root, view, ask, note, say }) {
     return false;
   }
   return {
-    key,
+    key, later,
     update(u) {
       if (u.docChanged) hide();
       else if (u.selectionSet) later();
