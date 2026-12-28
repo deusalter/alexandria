@@ -16,6 +16,7 @@ export function runs(block) {
     }
     if (n.nodeType !== 1 || n.matches(NOT_TEXT)) return;
     if (n.tagName === 'BR') { at += 1; return; }
+    if (n._cell != null) at = n._cell;
     if (isLine(n) && n.previousElementSibling && isLine(n.previousElementSibling)) at += 1;
     n.childNodes.forEach(walk);
   };

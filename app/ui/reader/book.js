@@ -1,5 +1,5 @@
 // A book as the Reader needs it: its chapters in order, their text, what you marked, and finding words in it.
-import { ranges, span } from './annotation-ranges.js';
+import { figureWords, ranges, span } from './annotation-ranges.js';
 import { HYPHEN, SIGN, SIGNS, dotted, fold, inHebrew, mayPart } from '../js/match.js';
 
 const FOLD = { "'": "['’‘ʼ׳]", '’': "['’‘ʼ]", '‘': "['’‘ʼ]", '"': '["“”„״]', '“': '["“”„]', '”': '["“”„]', '״': '["“”״]', '-': '[-‐‑–—־]', '–': '[-‐‑–—]', '־': '[-‐‑–—־]', '…': '(?:…|\\.\\.\\.)', 'ं': '(?:[ंँ]|[ङञणनम]्)', '्': '्[\\u200c\\u200d]?' };
@@ -103,7 +103,7 @@ export function openBook(ctx, id) {
 
   // Your marks on a chapter, at their words. A mark whose words have moved is found again by them.
   function marks(textId, blocks) {
-    const byId = new Map(blocks.map((b) => [b.id, linesOf(b)])), out = [];
+    const byId = new Map(blocks.map((b) => [b.id, figureWords(b) ?? linesOf(b)])), out = [];
     for (const a of A.annotationsOn(textId)) {
       const block = a.target && byId.has(a.target) ? a.target : byId.has(a.block) ? a.block : null; if (!block || !a.quote) continue;
       const parts = ranges({ ...a, target: block, textId });

@@ -1,3 +1,11 @@
+// Table cells and picture captions are also words one can select. The separators take one offset
+// each, as between lines of verse. No figure, page number or ornamental text is added to a quote.
+export function figureWords(b) {
+  if (b.kind === 'image') return String(b.caption || '');
+  if (b.kind === 'table') return [ ...b.caption ? [b.caption] : [], ...[...b.headers || [], ...b.rows || []].map(row => row.join('\t')) ].join('\n');
+  return null;
+}
+
 // One quote, with a blank line between blocks. Count by offsets: a verse may itself contain blank lines.
 export const span = ({ block, start, end }) => ({ block, start, end });
 export const passage = (a) => ({ ...span(a), quote: a.quote, ...(a.further?.length ? { further: a.further } : {}) });

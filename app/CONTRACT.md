@@ -29,7 +29,8 @@ Plain files a person or a coding agent can read without the app. Every write is 
                                      `target` (block), `start`, `end` locate the first part. Optional `further` lists the remaining
                                      {block, start, end} in reading order, full block ids in the same chapter, UTF-16 offsets, end exclusive.
                                      `quote` holds all selected text, parts joined with two LFs. Keep the whole line on import, including
-                                     unknown fields. An older client can read the full quotation and note even if it cannot draw every range.
+                                     unknown fields. In a table, count one tab between cells and one LF between rows, caption first if present.
+                                     For a picture count only its caption. An older client can read the full quotation and note even if it cannot draw every range.
   reading/sessions/<yyyy-mm>.jsonl   private reading sittings, by UTC month of start (see Reading time)
   manuscripts/<ms-id>/manuscript.json     title, kind, targets, parts (`[{ n, title }]`), and chapters in reading order (`formerFiles`: the names a chapter's file had before)
   manuscripts/<ms-id>/<nn>-<slug>.md      the words of one chapter, exactly as typed
