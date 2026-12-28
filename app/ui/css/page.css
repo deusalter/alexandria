@@ -460,7 +460,7 @@ html[data-theme] .scan .text-title { font-size: calc(var(--t-5) * .84); line-hei
   max-width: 100%; border: 0; border-left: 1px solid var(--rule); background: var(--leaf) var(--paper, none);
   padding: var(--s-3) 3.3%; gap: var(--s-3); overflow: auto; justify-content: safe center;
 }
-.desk-beside .reading-host > .type-sheet:not([hidden]) { width: 100%; }
+.desk-beside .reading-host > .type-sheet:not([hidden]) { width: 100%; border-left: 0; }
 .reading-host.full-book > .type-sheet:not([hidden]) { top: var(--bar-h); }
 .type-sheet .faces { min-height: calc(200 * var(--u)); }
 .type-dials, .type-choices { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; }

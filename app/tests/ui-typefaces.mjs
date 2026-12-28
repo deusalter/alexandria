@@ -50,7 +50,7 @@ await check('Look keeps the spines, dismisses with Escape, and the bar fits even
   const which = p.locator('.set-face').last(), original = await which.innerText();
   ok(original && original !== 'As the theme', 'the face is named');
   ok(await which.evaluate(x => x.getBoundingClientRect().bottom <= innerHeight), 'Names and buttons below the fold');
-  const font = () => which.evaluate(el => getComputedStyle(el).fontFamily);
+  const font = () => p.evaluate(() => document.body.style.getPropertyValue('--f-label'));
   const beforeFace = await font();
   await which.click(); await pick(p, 'Courier Prime').focus();
   ok((await font()).includes('Courier Prime'), 'sampled in Settings');

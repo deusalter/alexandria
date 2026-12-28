@@ -121,7 +121,7 @@ export function faceList({ store, voice, book, words, size, host, preview, done,
   });
   const restore = () => tryFace(picked ? chosenFace(store, voice, book) : selected());
   el.addEventListener('pointerleave', restore);
-  if (picked) rows.addEventListener('focusout', e => { if (!busy && !rows.contains(e.relatedTarget)) restore(); });
+  rows.addEventListener('focusout', e => { if (!busy && !rows.contains(e.relatedTarget)) restore(); });
   draw(); if (!picked) focus();
   return { el, close: () => close(), destroy: () => close(false, true) };
 }
