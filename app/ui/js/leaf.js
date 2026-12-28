@@ -54,7 +54,7 @@ const asNodes = (v) => (v == null ? [] : Array.isArray(v) ? v.filter((x) => x !=
 export function openLeaf(o = {}) {
   const host = o.host || document.body;
   const from = o.from !== undefined ? o.from : document.activeElement;
-  let isOpen = true, expanded = false, dragged = false, chosenSide = null, dragPos = null, swallowClick = 0;
+  let isOpen = true, expanded = false, dragged = false, chosenSide = null, sideLocked = false, dragPos = null, swallowClick = 0;
 
   const titleEl = h('div', { class: 'lf-title' });
   const closeBtn = h('button', {
@@ -116,19 +116,25 @@ export function openLeaf(o = {}) {
 
     const vhCap = o.maxHeight ? o.maxHeight * sc : Math.round(innerHeight * 0.6);
 
+    const anc = rectOf(o.anchor);
+
     // Once dragged by the reader, keep their chosen coordinates and only clamp to viewport.
+    // If they kept it above the anchor word (e.g. a small horizontal nudge), keep its bottom edge clear of the word when it grows.
     if (dragged && dragPos) {
-      el.style.maxHeight = Math.max(MIN_H, Math.min(vhCap, innerHeight - 2 * EDGE)) + 'px';
-      const hNow = el.offsetHeight || MIN_H;
+      const capH = dragPos.aboveAnchor && anc
+        ? Math.max(MIN_H, Math.min(vhCap, Math.floor(anc.top - gap - EDGE)))
+        : Math.max(MIN_H, Math.min(vhCap, innerHeight - 2 * EDGE));
+      el.style.maxHeight = capH + 'px';
+      const hNow = Math.min(el.offsetHeight || MIN_H, capH);
       const x = Math.round(clamp(dragPos.x, EDGE, Math.max(EDGE, innerWidth - w - EDGE)));
-      const y = Math.round(clamp(dragPos.y, EDGE, Math.max(EDGE, innerHeight - hNow - EDGE)));
-      dragPos = { x, y };
+      const rawY = dragPos.aboveAnchor && anc ? Math.min(dragPos.bottom, anc.top - gap) - hNow : dragPos.y;
+      const y = Math.round(clamp(rawY, EDGE, Math.max(EDGE, innerHeight - hNow - EDGE)));
+      dragPos = { x, y, bottom: y + hNow, aboveAnchor: dragPos.aboveAnchor };
       el.style.left = x + 'px';
       el.style.top = y + 'px';
       return;
     }
 
-    const anc = rectOf(o.anchor);
     if (!anc) {
       const cap = Math.max(MIN_H, Math.min(vhCap, boxH));
       el.style.maxHeight = cap + 'px';
@@ -145,19 +151,23 @@ export function openLeaf(o = {}) {
     // Measure natural height up to vhCap so we know whether it fits cleanly below or above.
     el.style.maxHeight = Math.max(MIN_H, Math.min(vhCap, boxH)) + 'px';
     const naturalH = el.offsetHeight || MIN_H;
+    const populated = bodyEl.childNodes.length > 0;
 
     const belowRoom = clamp(box.bottom - (anc.bottom + gap), 0, boxH);
     const aboveRoom = clamp((anc.top - gap) - box.top, 0, boxH);
+    const comfy = Math.min(180 * sc, naturalH);
 
-    // Choose side once (or on explicit refit); keep side stable during streaming unless clipped badly.
+    // Choose side once the body actually has content (never lock while empty/loading), or on explicit refit;
+    // keep the chosen side stable during streaming unless it would crush the body into an unreadable strip.
     let side = chosenSide;
-    if (!side || refit) {
-      if (belowRoom >= naturalH || (belowRoom >= Math.min(170 * sc, naturalH) && belowRoom >= aboveRoom)) side = 'below';
+    if (!side || !sideLocked || refit) {
+      if (belowRoom >= naturalH || (belowRoom >= comfy && belowRoom >= aboveRoom)) side = 'below';
       else if (aboveRoom >= belowRoom) side = 'above';
       else side = 'below';
-    } else if (side === 'below' && belowRoom < MIN_H && aboveRoom > belowRoom + 32) {
+      if (populated) sideLocked = true;
+    } else if (side === 'below' && belowRoom < comfy && aboveRoom > belowRoom + 48 * sc) {
       side = 'above';
-    } else if (side === 'above' && aboveRoom < MIN_H && belowRoom > aboveRoom + 32) {
+    } else if (side === 'above' && aboveRoom < comfy && belowRoom > aboveRoom + 48 * sc) {
       side = 'below';
     }
     chosenSide = side;
@@ -197,7 +207,8 @@ export function openLeaf(o = {}) {
     const w = el.offsetWidth, hNow = el.offsetHeight;
     const x = Math.round(clamp(drag.ox + dx, EDGE, Math.max(EDGE, innerWidth - w - EDGE)));
     const y = Math.round(clamp(drag.oy + dy, EDGE, Math.max(EDGE, innerHeight - hNow - EDGE)));
-    dragPos = { x, y };
+    const anc = rectOf(o.anchor);
+    dragPos = { x, y, bottom: y + hNow, aboveAnchor: Boolean(anc && y + hNow <= anc.top + 2) };
     el.style.left = x + 'px';
     el.style.top = y + 'px';
   });
