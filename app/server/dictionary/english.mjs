@@ -186,3 +186,26 @@ export function ordinary(name) {
   // "it", "or" and "who" are kept today only as initials; the old book has the words.
   return today.every((e) => e.word === e.word.toUpperCase()) && entries.length > today.length;
 }
+
+/** Whether the built-in English dictionaries know this solid word (directly or as an inflection). */
+export function knowsWord(spelled) {
+  const key = fold(spelled);
+  if (!key || /[-\s]/.test(key)) return false;
+  const dict = book();
+  if (has(dict, key)) return true;
+  if (formsOf(dict, key).some((base) => has(dict, base))) return true;
+  for (const { base, kinds, unless, unlessForm } of guesses(key, false)) {
+    if (base === key || (unless && isA(dict, unless, kinds))) continue;
+    if (unlessForm && (isA(dict, unlessForm, 'v') || formsOf(dict, unlessForm).length > 0)) continue;
+    if (isA(dict, base, kinds, false)) return true;
+    if (base.length > 2 && formsOf(dict, base).some((f) => has(dict, f))) return true;
+  }
+  return false;
+}
+
+/** Whether the built-in English dictionaries literally list this hyphenated compound. */
+export function knowsHyphenated(spelled) {
+  const key = fold(spelled);
+  if (!key || !key.includes('-') || /\s/.test(key)) return false;
+  return has(book(), key);
+}
