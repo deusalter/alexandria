@@ -19,13 +19,13 @@ export const shut = (it) => !!placeOf(it)?.closest('.shut');
 const topOf = (it, view = null) => {
   if (!placeOf(it)?.isConnected || shut(it)) return null;
   if (it.anchorRect) { const r = it.anchorRect(view); return r && (r.width || r.height) ? r : null; }
-  const a = (Number.isInteger(it.start) && it.anchor._text && rangeOf(it.anchor, it.start, Math.min(it.anchor._text.length, it.start + 1)))
-    || (it.quote && it.anchor._text && wordsIn(it.anchor, it.quote))
-    || it.anchor;   // beside its words: the paragraph may have begun on the page before
-  const rects = [...a.getClientRects()].filter((r) => r.width || r.height);
-  if (!rects.length) return null;
+  const rectsOf = (x) => { const rs = x ? [...x.getClientRects()].filter((r) => r.width || r.height) : []; return rs.length ? rs : null; };
+  const rects = (Number.isInteger(it.start) && it.anchor._text && rectsOf(rangeOf(it.anchor, it.start, Math.min(it.anchor._text.length, it.start + 1))))
+    || (it.quote && it.anchor._text && rectsOf(wordsIn(it.anchor, it.quote)))
+    || rectsOf(it.anchor);   // beside its words: the paragraph may have begun on the page before
+  if (!rects) return null;
   if (view && it.wholePage) {
-    const on = rects.find((r) => r.left >= view.left - 2 && r.left < view.right - 2 && r.top < view.bottom && r.bottom > view.top);
+    const on = rects.find((r) => r.right > view.left + 2 && r.left < view.right - 2 && r.top < view.bottom && r.bottom > view.top);
     if (on) return on;
   }
   return rects[0];
@@ -103,7 +103,7 @@ export function layoutMargins(P, { view = null, tethers = true, skipBook = false
     // Only a Reader leaf takes its note out of the margin. Studio still lays its notes out here.
     if ((!P.view && it.leaf) || it.el.classList.contains('under') || (skipBook && it.kind === 'book')) continue;
     const r = topOf(it, view); it._ar = r;
-    it._shown = !!r && (!view || (r.left >= view.left - 2 && r.left < view.right - 2 && r.top < view.bottom && r.bottom > view.top));
+    it._shown = !!r && (!view || (r.right > view.left + 2 && r.left < view.right - 2 && r.top < view.bottom && r.bottom > view.top));
     if (r && it.rise) it.el.hidden = false; it._y = r ? (it.rise ? it.rise(r.top) : r.top) - body.top : 0; if (!it._shown) it._top = null;   // rise: one that keeps in sight as long as its words are; what stands on another sheet has no place here
     const dest = it.fixedSide
       ? it.fixedSide

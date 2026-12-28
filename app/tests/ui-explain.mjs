@@ -705,6 +705,144 @@ try {
     must(errors.length === 0, `Unexpected page errors: ${errors.join('; ')}`);
     await ctx.close();
   });
+
+  await runner.check('Evening trial mends (Proof night 1920 facing pages): E always explains, Shift+E opens Evidence, quiet sign survives Notes->Back/chapter reload/reload/turn with non-zero size, and narrow margin hides knows until name or More', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+    await authenticateContext(ctx, srv);
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(6000);
+    page.on('pageerror', (e) => errors.push(String(e)));
+
+    await page.route('**/api/agents', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([{ id: 'claude', name: 'Claude Code', installed: true }]),
+      }),
+    );
+    await page.route('**/api/summon', (route) => route.continue({ url: `http://127.0.0.1:${agentPort}/api/summon` }));
+    await page.route('**/api/conversations/**', (route) => {
+      const u = new URL(route.request().url());
+      return route.continue({ url: `http://127.0.0.1:${agentPort}${u.pathname}` });
+    });
+
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&theme=proof&light=night#reader/${textId}`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.book .blk', { timeout: 10000 });
+    if (!await page.locator('.book.turned').count()) await page.keyboard.press('p');
+    await page.waitForSelector('.book.turned.spread .blk', { timeout: 10000 });
+
+    // (1) With words chosen on opening drop-cap paragraph, button titles show E / Shift+E, E explains (not Evidence), Shift+E opens Evidence.
+    const picked = await selectWordsInBlock(page, `[data-block="${firstBlockId}"]`, 0, 30);
+    must(picked, 'Selected words starting at offset 0 of opening paragraph');
+    await page.waitForSelector('.selbar:not([hidden]) button:text-is("Explain")', { timeout: 5000 });
+    const explainTitle = await page.locator('.selbar button:text-is("Explain")').getAttribute('title');
+    must(explainTitle === 'Explain (E)', `Explain button title is Explain (E), got ${explainTitle}`);
+    await page.click('.selbar .sel-more');
+    const evTitle = await page.locator('.selbar button:text-is("Evidence")').getAttribute('title');
+    must(evTitle === 'Evidence (Shift+E)', `Evidence button title is Evidence (Shift+E), got ${evTitle}`);
+
+    // Press Shift+E -> opens Evidence picker (not Explain).
+    await page.keyboard.press('Shift+E');
+    await page.waitForSelector('.ev-pick', { timeout: 5000 });
+    must((await page.locator('.ex-card').count()) === 0, 'Shift+E opened Evidence, not Explain');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.ev-pick', { state: 'detached', timeout: 5000 });
+
+    // Select words again and press plain E -> opens Explain for those chosen words (not Evidence, not whole page).
+    const picked2 = await selectWordsInBlock(page, `[data-block="${firstBlockId}"]`, 0, 30);
+    must(picked2, 'Re-selected opening words');
+    await page.waitForSelector('.selbar:not([hidden]) button:text-is("Explain")', { timeout: 5000 });
+    const callsBeforeE = seenCalls.length;
+    await page.keyboard.press('e');
+    await page.waitForSelector('.margin.left .ex-card.is-narrow .ex-keep', { timeout: 8000 });
+    must((await page.locator('.ev-pick').count()) === 0, 'Plain E with chosen words opened Explain, not Evidence');
+    must(seenCalls.length === callsBeforeE + 1 && !seenCalls[callsBeforeE].prompt.includes('Page currently in view'), 'Plain E with chosen words explained the selection');
+
+    // (3) Narrow ~165 px margin layout: one-line agent name, placeholder "Ask more", knows hidden until name pressed or More clicked.
+    const narrowState = await page.evaluate(() => {
+      const card = document.querySelector('.ex-card.is-narrow');
+      const sig = card?.querySelector('.ex-sig');
+      const follow = card?.querySelector('.ex-follow');
+      return {
+        cardW: card?.getBoundingClientRect().width || 0,
+        sigText: sig?.textContent.trim() || '',
+        sigH: sig?.getBoundingClientRect().height || 0,
+        sigIsBtn: sig?.tagName === 'BUTTON',
+        placeholder: follow?.getAttribute('placeholder') || '',
+        knowsCount: card?.querySelectorAll('.ex-knows').length || 0,
+      };
+    });
+    must(narrowState.sigText === 'Claude', `Short one-line agent name expected ("Claude"), got ${JSON.stringify(narrowState)}`);
+    must(narrowState.sigH > 0 && narrowState.sigH <= 26, `Agent name must fit on one line (${JSON.stringify(narrowState)})`);
+    must(narrowState.sigIsBtn, 'Agent name in narrow margin is clickable to toggle knows');
+    must(narrowState.placeholder === 'Ask more', `Narrow margin field placeholder should be "Ask more", got "${narrowState.placeholder}"`);
+    must(narrowState.knowsCount === 0, `knows: line must be hidden before More in narrow margin (${JSON.stringify(narrowState)})`);
+
+    // Pressing the agent's name toggles what it knew on and off.
+    await page.click('.ex-card.is-narrow .ex-sig-btn');
+    await page.waitForSelector('.ex-card.is-narrow .ex-knows-toggle', { timeout: 4000 });
+    await page.waitForSelector('.ex-card.is-narrow .ex-knows-list .ex-knows-item', { timeout: 4000 });
+    await page.click('.ex-card.is-narrow .ex-sig-btn');
+    await waitForCondition(async () => (await page.locator('.ex-card.is-narrow .ex-knows').count()) === 0, 'Pressing agent name again hides knows', 4000);
+
+    // Pressing More reveals knows: automatically.
+    await page.click('.ex-card.is-narrow .ex-more');
+    await waitForCondition(async () => (await page.locator('.ex-card.is-narrow .ex-turn[data-depth="more"] p').count()) > 0, 'More turn rendered in narrow margin', 8000);
+    await page.waitForSelector('.ex-card.is-narrow .ex-knows-toggle', { timeout: 4000 });
+
+    const signId = await page.evaluate((q) => window.ALEXANDRIA.summons.findLast((s) => s.anchor?.quote === q)?.id, picked2.quote);
+    must(signId, 'Saved Explain thread id found');
+
+    const assertSignVisible = async (when) => {
+      await waitForCondition(async () => {
+        const b = await page.evaluate((id) => {
+          const el = document.querySelector(`.margin.left .ex-sign[data-explain="${id}"]`);
+          if (!el || el.hidden) return null;
+          const r = el.getBoundingClientRect();
+          return { w: r.width, h: r.height, x: r.left, y: r.top };
+        }, signId);
+        return b && b.w > 80 && b.h > 30;
+      }, `Quiet sign visible with non-zero size ${when}`, 8000);
+    };
+
+    // (2) Close with Esc -> visible sign -> go to Notes -> press Back -> STILL visible (never 0x0)!
+    await page.keyboard.press('Escape');
+    await waitForCondition(async () => (await page.locator('.ex-card').count()) === 0, 'Closed card with Esc', 4000);
+    await assertSignVisible('right after Esc');
+
+    await page.click('a[href="#human-memory"]');
+    await page.waitForFunction(() => location.hash.startsWith('#human-memory'), { timeout: 6000 });
+    await page.click('#back');
+    await page.waitForSelector('.book.turned.spread .blk', { timeout: 10000 });
+    await assertSignVisible('after going to Notes and pressing Back');
+
+    // Switch to another chapter and back (chapter loaded again) -> STILL visible!
+    const otherTextId = texts.find((t) => t.id !== textId).id;
+    await page.evaluate((id) => { location.hash = `#reader/${id}`; }, otherTextId);
+    await page.waitForSelector(`.book[data-text="${otherTextId}"] .blk`, { timeout: 10000 });
+    await page.evaluate((id) => { location.hash = `#reader/${id}`; }, textId);
+    await page.waitForSelector(`.book[data-text="${textId}"].turned.spread .blk`, { timeout: 10000 });
+    await assertSignVisible('after chapter loaded again');
+
+    // Full page reload -> STILL visible!
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night#reader/${textId}`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector(`.book[data-text="${textId}"].turned.spread .blk`, { timeout: 10000 });
+    await assertSignVisible('after full reload');
+
+    // Turn away and back -> STILL visible!
+    await page.keyboard.press('ArrowRight');
+    await page.waitForSelector(`.book[data-text="${otherTextId}"] .blk`, { timeout: 8000 });
+    await page.keyboard.press('ArrowLeft');
+    await page.waitForSelector(`.book[data-text="${textId}"].turned.spread .blk`, { timeout: 8000 });
+    await assertSignVisible('after turning away and back');
+
+    // Check Settings -> Keys lists E = Explain and Shift E = Evidence.
+    await page.evaluate(() => { location.hash = '#settings/keys'; });
+    await page.waitForFunction(() => document.body.innerText.includes('Explain') && document.body.innerText.includes('Evidence'), { timeout: 6000 });
+
+    must(errors.length === 0, `Unexpected page errors: ${errors.join('; ')}`);
+    await ctx.close();
+  });
 } finally {
   if (browser) await browser.close().catch(() => {});
   if (srv) await srv.stop().catch(() => {});

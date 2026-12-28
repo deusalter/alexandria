@@ -183,6 +183,7 @@ export function openExplain(opts = {}) {
     ? (side === 'left' ? col.left - hostBox.left : hostBox.right - col.right) - 36
     : margin?.width || 0;
   const useLeaf = !P || !flow || available < WIDE_MARGIN || (flow.type.turned && !spread);
+  const narrowMargin = !useLeaf && (spread || (margin?.width || available || 0) < 230);
 
   const session = {
     id: saved?.id || null,
@@ -193,6 +194,7 @@ export function openExplain(opts = {}) {
     turns: [],
     knows: null,
     knowsOpen: false,
+    knowsShown: false,
     leftOut: new Set(),
     run: null,
     closed: false,
@@ -264,13 +266,38 @@ export function openExplain(opts = {}) {
     if (session.closed) return;
     const by = session.agent || 'claude';
     const sig = signatureParts(by, session.model);
-    const sigNode = h(
-      'span',
-      { class: 'ex-sig', 'data-agent': by },
-      h('b', { class: 'mk-name' }, sig.agent),
-      sig.model ? h('span', { class: 'ex-model-sig' }, ' · ' + sig.model) : null,
+    const agentLabel = narrowMargin ? sig.agent.replace(/ Code$/, '') : sig.agent;
+    const canToggleKnows = narrowMargin && Boolean(session.knows?.summary) && !session.noAgent;
+    const knowsVisible = Boolean(session.knows?.summary) && (!narrowMargin || hasMoreTurn() || session.knowsShown);
+    const sigChildren = [
+      h('b', { class: 'mk-name' }, agentLabel),
+      !narrowMargin && sig.model ? h('span', { class: 'ex-model-sig' }, ' · ' + sig.model) : null,
       session.wholePage ? h('span', { class: 'ex-scope' }, ' · This page') : null,
-    );
+    ];
+    const sigNode = canToggleKnows
+      ? h(
+          'button',
+          {
+            type: 'button',
+            class: 'ex-sig ex-sig-btn',
+            'data-agent': by,
+            'aria-expanded': String(knowsVisible && (session.knowsOpen || !hasMoreTurn())),
+            title: 'What it knew',
+            onclick: () => {
+              if (!hasMoreTurn()) {
+                session.knowsShown = !session.knowsShown;
+                session.knowsOpen = session.knowsShown;
+              } else {
+                session.knowsOpen = !session.knowsOpen;
+              }
+              if (session.knowsOpen && session.workId) loadKnows();
+              renderHead();
+              renderFoot();
+            },
+          },
+          ...sigChildren,
+        )
+      : h('span', { class: 'ex-sig', 'data-agent': by }, ...sigChildren);
     const stopBtn = running()
       ? h('button', { type: 'button', class: 'ex-stop', onclick: () => stop() }, 'Stop')
       : null;
@@ -388,7 +415,7 @@ export function openExplain(opts = {}) {
         session.followInput = h('input', {
           type: 'text',
           class: 'ex-follow mk-you',
-          placeholder: 'Ask a follow-up…',
+          placeholder: narrowMargin ? 'Ask more' : 'Ask a follow-up…',
           'aria-label': 'Follow-up question',
           autocomplete: 'off',
           onkeydown: (e) => {
@@ -433,7 +460,8 @@ export function openExplain(opts = {}) {
     }
 
     const k = session.knows;
-    if (k && k.summary) {
+    const showKnows = Boolean(k && k.summary) && (!narrowMargin || hasMoreTurn() || session.knowsShown);
+    if (showKnows) {
       const items = Array.isArray(k.items) ? k.items : [];
       const toggle = h(
         'button',
@@ -690,10 +718,11 @@ export function openExplain(opts = {}) {
     });
   }
 
+  let handle = null;
   function close({ reason = 'close', outside = false, silent = false } = {}) {
     if (session.closed) return;
     session.closed = true;
-    if (active === session) active = null;
+    if (active === handle) active = null;
     setPassageHighlight(null);
     session.overlayReg?.destroy();
     session.overlayReg = null;
@@ -749,7 +778,7 @@ export function openExplain(opts = {}) {
     session.rootEl = h(
       'aside',
       {
-        class: 'ex-card even',
+        class: narrowMargin ? 'ex-card even is-narrow' : 'ex-card even',
         role: 'dialog',
         'aria-label': 'Explanation',
         tabindex: '-1',
@@ -817,12 +846,13 @@ export function openExplain(opts = {}) {
 
   if (sel?.range && !wholePage) setPassageHighlight(sel.range);
 
-  active = {
+  handle = {
     close,
     running,
     stop,
     get id() { return session.id; },
   };
+  active = handle;
 
   renderHead();
   renderBody();
