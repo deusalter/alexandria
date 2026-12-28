@@ -204,9 +204,17 @@ async function waitStudio(page) {
 }
 
 export default async function ({ page, shot }) {
+  const errs = [];
+  page.on('pageerror', (e) => errs.push(String(e)));
+
   // 1) 3 chapters, 0 notes — Plan card slid out above Chapter 1 + left drawer open on Chapters
-  await page.evaluate(() => { location.hash = '#studio/ms-salt-3/01?panel=contents&plan=1'; });
+  await page.evaluate(() => { location.hash = '#studio/ms-salt-3/01'; });
   await waitStudio(page);
+  await page.locator('.read-foot button', { hasText: 'Contents' }).click();
+  await page.waitForSelector('.pp-toc:not([hidden]) .pp-row.chapter', { timeout: 15000 });
+  const planTab = page.locator('.ch-plan-slot').first().locator('.ch-plan-tab');
+  await planTab.waitFor({ timeout: 15000 });
+  await planTab.click();
   await page.waitForSelector('.ch-plan-slot.is-open .ch-plan-text', { timeout: 15000 });
   await page.waitForSelector('.pp-drawer-foot:not([hidden])', { timeout: 10000 }).catch(() => {});
   await page.waitForTimeout(260);
@@ -262,5 +270,5 @@ export default async function ({ page, shot }) {
   await page.waitForSelector('.blank-table .pp-bring-box', { timeout: 15000 });
   await page.evaluate(() => document.fonts.ready);
   await page.waitForTimeout(260);
-  // Final screenshot is taken automatically by look.mjs after default() returns
+  if (errs.length) throw new Error('pageerror: ' + errs.join(' | '));
 }
