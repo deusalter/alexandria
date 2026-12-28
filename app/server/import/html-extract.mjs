@@ -906,6 +906,8 @@ function normalizeSegmentList(segments, { preserveBreaks = false, isPreformatted
     let spaceBreaksLine = false;   // a source file's own line break after the letter, as often inside a word as not
     let pendingLineBreak = false;  // any \r or \n seen in the pending whitespace run (for CJK wraps across inline tags)
     let pendingFromBr = false;     // an explicit <br> break in the pending whitespace run (never collapsed in CJK)
+    let pendingSoftHyphen = false; // U+00AD after a letter: suppresses following whitespace before the rest of the word
+    const lineHyphenAt = [];       // indices of `-` immediately before a source line break `\n` in prose
 
     const pushChar = (ch, flags) => {
       const pos = out.length;
@@ -946,9 +948,13 @@ function normalizeSegmentList(segments, { preserveBreaks = false, isPreformatted
         }
         continue;
       }
-      const str = unwrapEast(stripSoftHyphens(seg.text || '')).replace(/\u00A0/g, ' ');
+      const str = unwrapEast(String(seg.text || '')).replace(/\u00A0/g, ' ');
       for (let i = 0; i < str.length; i++) {
         const ch = str[i];
+        if (ch === '\u00AD') {
+          if (out.length > 0 && /\p{L}$/u.test(out)) pendingSoftHyphen = true;
+          continue;
+        }
         if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
           if (seenNonSpace) {
             pendingSpace = true;
@@ -969,6 +975,8 @@ function normalizeSegmentList(segments, { preserveBreaks = false, isPreformatted
               : { em: seg.em, strong: seg.strong, sc: seg.sc, u: seg.u, mark: seg.mark, strike: seg.strike, dropcap: false };
           }
         } else {
+          const suppressSoftHyphenSpace = pendingSoftHyphen && pendingSpace && /^\p{L}/u.test(ch);
+          pendingSoftHyphen = false;
           if (pendingSpace) {
             // Do not insert a spurious space right after a dropcap letter before the rest of the word
             // (e.g. `<span class="letra"> <img alt="M"/></span>R. BENNET`)
@@ -990,7 +998,10 @@ function normalizeSegmentList(segments, { preserveBreaks = false, isPreformatted
                 (EAST_CORE_CP_RE.test(prevCp) && (EAST_CORE_CP_RE.test(nextCp) || EAST_PUNCT_CP_RE.test(nextCp))) ||
                 (EAST_PUNCT_CP_RE.test(prevCp) && EAST_CORE_CP_RE.test(nextCp));
             }
-            if (!suppressAfterDropcap && !suppressEastWrap) {
+            if (!suppressSoftHyphenSpace && !suppressAfterDropcap && !suppressEastWrap) {
+              if (pendingLineBreak && /\p{L}[-\u2010\u2011]$/u.test(out) && !/--$/.test(out) && /^\p{L}/u.test(ch)) {
+                lineHyphenAt.push(out.length - 1);
+              }
               pushChar(' ', {
                 em: pendingSpaceFlags.em && seg.em,
                 strong: pendingSpaceFlags.strong && seg.strong,
@@ -1026,6 +1037,8 @@ function normalizeSegmentList(segments, { preserveBreaks = false, isPreformatted
       ruby: normalizeReadings(readings.map(([s, e, r]) => [s, e, r.reading]), end),
       refMarks,
       dropcap: null,
+      ...(pendingSoftHyphen ? { endsSoftHyphen: true } : {}),
+      ...(lineHyphenAt.length ? { lineHyphenAt } : {}),
     };
     if (dropcapLen > 0 && dropcapLen <= 4 && end > 0) {
       result.dropcap = {
@@ -3397,6 +3410,8 @@ export function extractHtmlDocument(html, {
         ...decorated(rich),
         ruby: rich.ruby,
         ...(rich.dropcap ? { dropcap: rich.dropcap } : {}),
+        ...(rich.endsSoftHyphen ? { endsSoftHyphen: true } : {}),
+        ...(rich.lineHyphenAt ? { lineHyphenAt: rich.lineHyphenAt } : {}),
         ids,
         fnHrefs,
         ...leads,
