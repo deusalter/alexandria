@@ -383,6 +383,7 @@ export function makeNotes(o) {
 
   // A word or a short phrase can be looked up; a passage cannot.
   const lookable = (sel) => !!o.lookUp && !!sel && !sel.other && sel.quote.trim().length <= 80 && sel.quote.trim().split(/\s+/).length <= 4;
+  const oneWord = (sel) => lookable(sel) && sel.quote.trim().split(/\s+/).length === 1;
   const look = (sel, from) => (lookable(sel) ? [word('Look up', 'W', () => { hide(); o.lookUp(from()); })] : []);
 
   // ---- the four words over a selection, and over a mark ----
@@ -431,11 +432,17 @@ export function makeNotes(o) {
       bar.style.top = Math.max(top + 4, Math.min(floor, y)) - r.top + 'px';
     }
     if (others.length) {
-      const more = word('', null, () => reveal(more.ariaExpanded !== 'true'));
-      more.className = 'sel-more'; more.title = more.ariaLabel = 'More'; more.ariaExpanded = 'false';
+      const more = word('', null, () => reveal(more.getAttribute('aria-expanded') !== 'true'));
+      more.className = 'sel-more';
+      more.title = 'More actions';
+      more.setAttribute('aria-label', 'More actions');
+      more.setAttribute('aria-expanded', 'false');
       const rest = h('div', { class: 'sel-rest', hidden: true }, others);
       const reveal = yes => {
-        more.ariaExpanded = String(yes);
+        const label = yes ? 'Back' : 'More actions';
+        more.setAttribute('aria-expanded', String(yes));
+        more.title = label;
+        more.setAttribute('aria-label', label);
         rest.hidden = !yes;
         for (const item of words) if (item) item.hidden = yes;
         place();
@@ -497,8 +504,14 @@ export function makeNotes(o) {
     held = null; const part = sel.parts[0], page = pageOf(part.el), old = sel.parts.length === 1 && same(page, part);
     light(!part.start && part.el.matches('p.drop') ? part.el : null);
     const rect = boundsOf(sel.parts) || sel.range.getBoundingClientRect();
-    show(rect, [
-      old ? word('Unmark', 'M', () => remove(page, old)) : word('Mark', 'M', () => mark()), word('Note', 'N', () => note()), ...explainBtn(), third(), word('Copy', null, () => copy())], [...extra(current, page, rect), ...look(sel, current)], page);
+    const markBtn = old ? word('Unmark', 'M', () => remove(page, old)) : word('Mark', 'M', () => mark());
+    const noteBtn = word('Note', 'N', () => note());
+    const copyBtn = word('Copy', null, () => copy());
+    if (oneWord(sel)) {
+      show(rect, [...look(sel, current), ...explainBtn(), markBtn, noteBtn, third()], [copyBtn, ...extra(current, page, rect)], page);
+    } else {
+      show(rect, [markBtn, noteBtn, ...explainBtn(), third(), copyBtn], [...extra(current, page, rect), ...look(sel, current)], page);
+    }
   }
   let letting = false;                               // this press lets go of what was selected, and does nothing else
   // Hold a selection at the outer edge to turn once. Return to the text to pick
@@ -553,8 +566,16 @@ export function makeNotes(o) {
       range.setEnd(end.endContainer, end.endOffset);
       return { parts, range, quote: m.quote };
     };
-    const rect = boundsOf(sel().parts) || el.getClientRects()[0];
-    show(rect, [cameFrom(m) || '', word('Note', 'N', () => { hide(); begin(page, m); }), ...explainBtn(sel), third(sel), word('Copy', null, () => copy(sel())), word('Remove', null, () => { hide(); remove(page, m); })], [...extra(sel, page, rect), ...look(sel(), sel)], page);
+    const picked = sel();
+    const rect = boundsOf(picked.parts) || el.getClientRects()[0];
+    const noteBtn = word('Note', 'N', () => { hide(); begin(page, m); });
+    const copyBtn = word('Copy', null, () => copy(sel()));
+    const removeBtn = word('Remove', null, () => { hide(); remove(page, m); });
+    if (oneWord(picked)) {
+      show(rect, [cameFrom(m) || '', ...look(picked, sel), ...explainBtn(sel), noteBtn, third(sel), removeBtn], [copyBtn, ...extra(sel, page, rect)], page);
+    } else {
+      show(rect, [cameFrom(m) || '', noteBtn, ...explainBtn(sel), third(sel), copyBtn, removeBtn], [...extra(sel, page, rect), ...look(picked, sel)], page);
+    }
   });
 
   // ---- the empty margin: right begins a note on that line's sentence, left asks about it ----

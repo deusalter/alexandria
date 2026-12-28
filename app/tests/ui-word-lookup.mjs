@@ -26,11 +26,44 @@ const heads = (p) => p.locator(`${leaf} .lw-head`).allTextContents();
 const focused = (p) => p.evaluate(() => document.activeElement?.className || '');
 const lookUp = async (p, block, word) => {
   await select(p, block, word);
-  await p.click('.selbar .sel-more'); await p.click('.selbar button:text-is("Look up")');
+  const btn = p.locator('.selbar button:text-is("Look up")');
+  if (!await btn.isVisible()) await p.click('.selbar .sel-more');
+  await btn.click();
   await p.waitForSelector(`${leaf} .lw-entry, ${leaf} .lw-none`);
 };
 
 try {
+  await check('one word puts Look up first in the bar (then Explain, Mark, Note, Ask), multi-word keeps its order, and the more button has a name for pointer and screen readers', async () => {
+    const p = await t.page('#reader/t-moby-dick-1');
+    await select(p, 't-moby-dick-1:2', 'insular');
+    await p.waitForSelector('.selbar:not([hidden])');
+    const oneRow = await p.locator('.selbar > button:not(.sel-more):visible').allTextContents();
+    equal(oneRow, ['Look up', 'Explain', 'Mark', 'Note', 'Ask'], 'one-word first row order');
+    const more = p.locator('.selbar .sel-more');
+    equal(await more.getAttribute('title'), 'More actions', 'more title');
+    equal(await more.getAttribute('aria-label'), 'More actions', 'more aria-label');
+    equal(await more.getAttribute('aria-expanded'), 'false', 'more collapsed');
+    await more.click();
+    equal(await more.getAttribute('aria-expanded'), 'true', 'more expanded');
+    equal(await more.getAttribute('title'), 'Back', 'expanded title');
+    equal(await more.getAttribute('aria-label'), 'Back', 'expanded aria-label');
+    const rest = await p.locator('.selbar .sel-rest button:visible').allTextContents();
+    ok(rest.includes('Copy'), 'Copy is still reachable under More: ' + rest.join(', '));
+    await p.keyboard.press('Escape');
+    equal(await more.getAttribute('aria-expanded'), 'false', 'Escape returns to first row');
+    await p.keyboard.press('Escape');
+
+    // More than one word keeps the original order with Look up under More.
+    await select(p, 't-moby-dick-1:2', 'insular city');
+    await p.waitForSelector('.selbar:not([hidden])');
+    const multiRow = await p.locator('.selbar > button:not(.sel-more):visible').allTextContents();
+    equal(multiRow, ['Mark', 'Note', 'Explain', 'Ask', 'Copy'], 'multi-word first row order unchanged');
+    await p.click('.selbar .sel-more');
+    const multiRest = await p.locator('.selbar .sel-rest button:visible').allTextContents();
+    ok(multiRest.includes('Look up'), 'Look up stays under More for short phrases: ' + multiRest.join(', '));
+    await p.keyboard.press('Escape');
+  });
+
   await check('a selected word opens compactly at the word (head once, short source), More expands with Elsewhere, and Escape gives the page back', async () => {
     const p = await t.page('#reader/t-moby-dick-1');
     await lookUp(p, 't-moby-dick-1:2', 'insular');
