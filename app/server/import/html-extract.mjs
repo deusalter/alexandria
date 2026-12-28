@@ -349,7 +349,7 @@ export function withoutMarks(it, marks, all = marks) {
   const moved = (ranges, from, n) => { for (const r of ranges || []) { if (r[1] <= from) continue; if (r[0] >= from + n) { r[0] -= n; r[1] -= n; } else { const gone = Math.min(r[1], from + n) - Math.max(r[0], from); r[0] = Math.min(r[0], from); r[1] = Math.max(r[0], r[1] - gone); } } };
   for (const rem of [...marks].sort((a, b) => b.markerStart - a.markerStart)) {
     const { text, delStart, delLen } = cutMarker(it.text, rem); it.text = text;
-    for (const k of ['em', 'strong', 'sc', 'ruby', ...decorations]) moved(it[k], delStart, delLen);
+    for (const k of ['em', 'strong', 'sc', 'ruby', '_code', ...decorations]) moved(it[k], delStart, delLen);
     for (const other of all) {
       if (other === rem) other.markerEnd = delStart;
       else if (other.markerStart >= delStart + delLen) { other.markerStart -= delLen; other.markerEnd -= delLen; }
@@ -675,7 +675,7 @@ function getInlineFlags(node, cssHints) {
     sc = true;
   }
 
-  return { em, strong, sc, u: tag === 'u', mark: tag === 'mark', strike: tag === 'del' || tag === 's' || tag === 'strike' };
+  return { em, strong, sc, u: tag === 'u', mark: tag === 'mark', strike: tag === 'del' || tag === 's' || tag === 'strike', code: tag === 'code' || tag === 'kbd' || tag === 'samp' || tag === 'tt' };
 }
 
 function getNodeIndent(node, cssHints) {
@@ -871,12 +871,14 @@ const decorations = ['u', 'mark', 'strike'];
 function decorated(source, map = (ranges) => ranges) {
   const found = {};
   for (const key of decorations) if (source[key]?.length) found[key] = map(source[key]);
+  if (source._code?.length) found._code = map(source._code);
   return found;
 }
 function appendDecorations(target, source, offset) {
   for (const key of decorations) {
     for (const [a, b] of source[key] || []) (target[key] ||= []).push([a + offset, b + offset]);
   }
+  for (const [a, b] of source._code || []) (target._code ||= []).push([a + offset, b + offset]);
 }
 
 const EAST_CORE_CP_RE = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3000-\u303F\uFF01-\uFF60]$/u;
@@ -889,6 +891,7 @@ function normalizeSegmentList(segments, { preserveBreaks = false, isPreformatted
     const emRanges = [];
     const strongRanges = [];
     const scRanges = [];
+    const codeRanges = [];
     const extra = {};
     const readings = []; // [start, end, the reading's own object]: one reading may cover several runs and the spaces between
     const refMarks = [];
@@ -896,6 +899,7 @@ function normalizeSegmentList(segments, { preserveBreaks = false, isPreformatted
     let curEm = -1;
     let curStrong = -1;
     let curSc = -1;
+    let curCode = -1;
     let dropcapLen = 0;
     let dropcapImage = null;
     let dropcapDrawn = false;   // the letter is a picture, whether or not its file was found
@@ -913,6 +917,7 @@ function normalizeSegmentList(segments, { preserveBreaks = false, isPreformatted
       if (flags.em) { if (curEm < 0) curEm = pos; } else if (curEm >= 0) { emRanges.push([curEm, pos]); curEm = -1; }
       if (flags.strong) { if (curStrong < 0) curStrong = pos; } else if (curStrong >= 0) { strongRanges.push([curStrong, pos]); curStrong = -1; }
       if (flags.sc) { if (curSc < 0) curSc = pos; } else if (curSc >= 0) { scRanges.push([curSc, pos]); curSc = -1; }
+      if (flags.code) { if (curCode < 0) curCode = pos; } else if (curCode >= 0) { codeRanges.push([curCode, pos]); curCode = -1; }
       if (flags.u || flags.mark || flags.strike) {
         for (const key of decorations) if (flags[key]) {
           const list = extra[key] ||= [], last = list.at(-1);
@@ -963,10 +968,11 @@ function normalizeSegmentList(segments, { preserveBreaks = false, isPreformatted
                 em: pendingSpaceFlags.em && seg.em,
                 strong: pendingSpaceFlags.strong && seg.strong,
                 sc: pendingSpaceFlags.sc && seg.sc,
+                code: pendingSpaceFlags.code && seg.code,
                 u: pendingSpaceFlags.u && seg.u, mark: pendingSpaceFlags.mark && seg.mark, strike: pendingSpaceFlags.strike && seg.strike,
                 dropcap: false,
               }
-              : { em: seg.em, strong: seg.strong, sc: seg.sc, u: seg.u, mark: seg.mark, strike: seg.strike, dropcap: false };
+              : { em: seg.em, strong: seg.strong, sc: seg.sc, code: seg.code, u: seg.u, mark: seg.mark, strike: seg.strike, dropcap: false };
           }
         } else {
           if (pendingSpace) {
@@ -995,6 +1001,7 @@ function normalizeSegmentList(segments, { preserveBreaks = false, isPreformatted
                 em: pendingSpaceFlags.em && seg.em,
                 strong: pendingSpaceFlags.strong && seg.strong,
                 sc: pendingSpaceFlags.sc && seg.sc,
+                code: pendingSpaceFlags.code && seg.code,
                 u: pendingSpaceFlags.u && seg.u, mark: pendingSpaceFlags.mark && seg.mark, strike: pendingSpaceFlags.strike && seg.strike,
                 dropcap: false,
               });
@@ -1016,12 +1023,14 @@ function normalizeSegmentList(segments, { preserveBreaks = false, isPreformatted
     if (curEm >= 0) emRanges.push([curEm, end]);
     if (curStrong >= 0) strongRanges.push([curStrong, end]);
     if (curSc >= 0) scRanges.push([curSc, end]);
+    if (curCode >= 0) codeRanges.push([curCode, end]);
 
     const result = {
       text: out,
       em: normalizeRanges(emRanges, end),
       strong: normalizeRanges(strongRanges, end),
       sc: normalizeRanges(scRanges, end),
+      ...(codeRanges.length ? { _code: normalizeRanges(codeRanges, end) } : {}),
       ...extra,
       ruby: normalizeReadings(readings.map(([s, e, r]) => [s, e, r.reading]), end),
       refMarks,
@@ -1172,6 +1181,7 @@ export function extractRichInlineFromNodes(nodeList, opts = {}) {
         em: state.em,
         strong: state.strong,
         sc: state.sc,
+        code: state.code,
         u: state.u, mark: state.mark, strike: state.strike,
         dropcap: state.dropcap,
         dropcapImage: state.dropcapImage,
@@ -1359,6 +1369,7 @@ export function extractRichInlineFromNodes(nodeList, opts = {}) {
       em: state.em || ownFlags.em,
       strong: state.strong || ownFlags.strong,
       sc: state.sc || ownFlags.sc,
+      code: state.code || ownFlags.code,
       u: state.u || ownFlags.u, mark: state.mark || ownFlags.mark, strike: state.strike || ownFlags.strike,
       dropcap: state.dropcap || isDcSpan,
       dropcapImage: state.dropcapImage,
@@ -1378,7 +1389,7 @@ export function extractRichInlineFromNodes(nodeList, opts = {}) {
   }
 
   for (const n of nodeList) {
-    walk(n, { em: false, strong: false, sc: false, dropcap: false, dropcapImage: null, indent: 0, inSup: false });
+    walk(n, { em: false, strong: false, sc: false, code: false, dropcap: false, dropcapImage: null, indent: 0, inSup: false });
   }
   const result = normalizeSegmentList(segments, { preserveBreaks, isPreformatted, twoWords: opts.twoWords });
   if (fnHrefs && result.refMarks && result.refMarks.length > 0) {
@@ -1590,6 +1601,7 @@ export function extractFootnoteEntry(fnNode, { sourcePath = '', cssHints = null,
     ...(hasSc ? { sc: cleaned.map((p) => p.sc) } : {}),
     // A footnote's mark is its label. Keep any highlighted text separately.
     ...Object.fromEntries(decorations.filter(k => cleaned.some(p => p[k]?.length)).map(k => [k === 'mark' ? 'highlight' : k, cleaned.map(p => p[k] || [])])),
+    ...(cleaned.some((p) => p._code?.length) ? { _code: cleaned.map((p) => p._code || []) } : {}),
     ...(hasRuby ? { ruby: cleaned.map((p) => p.ruby) } : {}),
   };
 }

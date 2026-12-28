@@ -33,9 +33,11 @@ const UNAMBIGUOUS_OCR_WORDS = new Map([
 ]);
 const UNAMBIGUOUS_OCR_RE = /\b(tlie|tliat|witli|liis|liad|liave|tliis|tlien|tliere|wliich|wlien|wliere)\b/gi;
 
-// Context where numeral `1` is genuinely a number (e.g. "Chapter 1 was short"), never OCR for pronoun `I`.
-const NUMBER_LABEL_BEFORE_RE = /(?:chapter|chap\.?|part|book|vol(?:ume)?\.?|section|sec\.?|no\.?|number|fig(?:ure)?\.?|table|item|step|page|p\.|line|act|scene|stave|canto|rule|clause|article|appendix|exhibit|case|point|day|year|month|week|hour|class|grade|level|tier|stage|phase|round|group|type|form|test|trial|version|v\.|id|#|№)[ \t]+$/i;
-const PRONOUN_ONE_RE = /(?<=^|[\s“"‘'(—–-])1(?=[ \t]+(?:am|was|have|had|will|would|shall|should|can|could|do|did|don['’]t|didn['’]t|won['’]t|can['’]t|couldn['’]t|wouldn['’]t|shouldn['’]t|must|may|might|think|thought|know|knew|see|saw|said|went|felt|hope|wish|fear|believe|suppose|mean|meant|hear|heard|found|made|told|asked|looked|stood|sat|came|got|gave|took|kept|left|hate|love|want|need)\b)/g;
+// Preceding-context allowlist for OCR `1` -> pronoun `I`: only at start of block, after sentence/clause
+// punctuation or opening quote/dash, or after a clause-introducer word (never months like `June 1`,
+// time prepositions like `At 1`, or labels like `Chapter 1`).
+const PRONOUN_ONE_BEFORE_RE = /(?:^|[.!?,;"“'‘(—–-][ \t]*|(?:^|[\s“"‘'(—–-])(?:and|but|or|nor|yet|that|if|when|whenever|while|whilst|though|although|because|unless|whether|where|why|how|then|thus|hence|however|therefore|perhaps|maybe|alas|indeed)[ \t]+)$/i;
+const PRONOUN_ONE_RE = /(?<=^|[\s“"‘'(—–-])1(?=[ \t]+(?:was|have|had|shall|should|would|could|don['’]t|didn['’]t|won['’]t|can['’]t|couldn['’]t|wouldn['’]t|shouldn['’]t|haven['’]t|hadn['’]t|wasn['’]t|think|thought|know|knew|see|saw|said|went|felt|hope|wish|fear|believe|suppose|meant|hear|heard|told|asked|looked|stood|sat|came|hate|love)\b|[ \t]+am[ \t]+(?:not|sure|glad|sorry|afraid|certain|ready|happy|sad|ill|sick|tired|alone|wrong|right|here|going|coming|trying|feeling|thinking|writing|looking|waiting|leaving|telling|asking|doing|saying|getting|making|taking|very|quite|too|still|already|never|always|only|really|truly|much|well|grateful|thankful|bound|forced|obliged|compelled|resolved|determined|convinced|persuaded|inclined|disposed|unable|able|willing|anxious|eager|curious|surprised|astonished|amazed|pleased|delighted|horrified|terrified|frightened|alarmed|distressed|troubled|worried)\b)/g;
 
 const BARE_PAGE_NUM_RE = /^\s*(?:[-—–[\]().]*\s*(\d{1,4})\s*[-—–[\]().]*|(?:page|p\.)\s*(\d{1,4}))\s*$/i;
 const STRUCTURAL_HEAD_RE = /^(?:chapter|chap\.?|part|book|letter|canto|stave|act|scene|section|prologue|epilogue|preface|foreword|introduction|appendix|contents|index)\b/i;
@@ -85,7 +87,7 @@ function applyEdits(text, rawEdits) {
 }
 
 function remapBlockRanges(block, mapOffset, newLength) {
-  for (const key of ['em', 'strong', 'sc', 'strike']) {
+  for (const key of ['em', 'strong', 'sc', 'strike', '_code']) {
     if (!Array.isArray(block[key]) || !block[key].length) continue;
     const mapped = block[key].map(([s, e]) => [mapOffset(s, 'start'), mapOffset(e, 'end')]);
     const clean = normalizeRanges(mapped, newLength);
@@ -107,7 +109,7 @@ function remapBlockRanges(block, mapOffset, newLength) {
 }
 
 function remapParallelRanges(container, idx, mapOffset, newLength) {
-  for (const key of ['em', 'strong', 'sc', 'strike']) {
+  for (const key of ['em', 'strong', 'sc', 'strike', '_code']) {
     if (!Array.isArray(container[key]) || !Array.isArray(container[key][idx])) continue;
     container[key][idx] = normalizeRanges(container[key][idx].map(([s, e]) => [mapOffset(s, 'start'), mapOffset(e, 'end')]), newLength);
   }
@@ -298,8 +300,8 @@ function matchesConfirmedCore(core, confirmedCores) {
  * Decide which standalone numeric blocks are true repeating page numbers (strictly guarding
  * against numbered chapter titles or isolated years like `1908`).
  */
-function findStandalonePageNumberBlocks(chapters) {
-  const candidates = []; // [{ ch, bi, num, block }]
+function findStandalonePageNumberBlocks(chapters, confirmedHeads = []) {
+  const candidates = []; // [{ ch, bi, num, block, explicitLabel, isYear, splitsSentence }]
   for (const ch of chapters) {
     if (ch.form === 'verse') continue;
     const blocks = ch.blocks || [];
@@ -310,40 +312,54 @@ function findStandalonePageNumberBlocks(chapters) {
       if ((b.fn && b.fn.length) || (b.refs && b.refs.length)) continue;
       const m = BARE_PAGE_NUM_RE.exec(b.text);
       if (!m) continue;
+      const explicitLabel = Boolean(m[2]);
       const num = Number(m[1] || m[2]);
       if (!Number.isFinite(num) || num <= 0 || num > 3000) continue;
-      candidates.push({ ch, bi, num, block: b });
+      const prev = blocks[bi - 1];
+      const next = blocks[bi + 1];
+      const splitsSentence = Boolean(
+        prev && next && prev.kind === 'p' && next.kind === 'p' &&
+        prev.text && next.text &&
+        prev.text.length >= 25 &&
+        /(?:\p{L}|[,;]["”’]?)$/u.test(prev.text.trim()) &&
+        /^\p{Ll}/u.test(next.text.trim())
+      );
+      const isYear = !explicitLabel && num >= 1500 && num <= 2100;
+      candidates.push({ ch, bi, num, block: b, explicitLabel, isYear, splitsSentence });
     }
   }
 
-  if (candidates.length < 3) return new Set();
+  if (candidates.length < 2) return new Set();
 
-  // Keep only page numbers that belong to a monotonic progression (or lie between a mid-sentence split).
-  const confirmed = new Set();
+  // Require independent evidence of page boundaries before removing bare numbers between complete sentences,
+  // so chronology labels (`1880`, `1890`, `1900`) and numbered sections stay intact.
+  const explicitCount = candidates.filter((c) => c.explicitLabel).length;
+  const sentenceSplitCount = candidates.filter((c) => c.splitsSentence && !c.isYear).length;
+  const hasIndependentEvidence = explicitCount >= 2 || sentenceSplitCount >= 1 || confirmedHeads.length > 0;
+
   let incPairs = 0;
+  let minSeqNum = Infinity;
   for (let i = 1; i < candidates.length; i++) {
     const diff = candidates[i].num - candidates[i - 1].num;
-    if (diff > 0 && diff <= 40) incPairs++;
+    if (diff > 0 && diff <= 20) {
+      incPairs++;
+      if (candidates[i - 1].num < minSeqNum) minSeqNum = candidates[i - 1].num;
+    }
   }
-  const hasSequence = incPairs >= 2 && incPairs / (candidates.length - 1) >= 0.4;
+  const hasSequence = candidates.length >= 3 && incPairs >= 2 && incPairs / (candidates.length - 1) >= 0.4;
 
+  const confirmed = new Set();
   for (let i = 0; i < candidates.length; i++) {
-    const { ch, bi, num, block } = candidates[i];
-    const blocks = ch.blocks || [];
-    const prev = blocks[bi - 1];
-    const next = blocks[bi + 1];
-    const splitsSentence = Boolean(
-      prev && next && prev.kind === 'p' && next.kind === 'p' &&
-      prev.text && next.text &&
-      prev.text.length >= 25 &&
-      /(?:\p{L}|[,;]["”’]?)$/u.test(prev.text.trim()) &&
-      /^\p{Ll}/u.test(next.text.trim())
-    );
+    const { num, block, explicitLabel, isYear, splitsSentence } = candidates[i];
     const fitsSequence = hasSequence && (
-      (i > 0 && num > candidates[i - 1].num && num - candidates[i - 1].num <= 40) ||
-      (i + 1 < candidates.length && candidates[i + 1].num > num && candidates[i + 1].num - num <= 40)
+      (i > 0 && num > candidates[i - 1].num && num - candidates[i - 1].num <= 20) ||
+      (i + 1 < candidates.length && candidates[i + 1].num > num && candidates[i + 1].num - num <= 20)
     );
-    if (splitsSentence || fitsSequence) {
+    if (explicitLabel && (fitsSequence || splitsSentence || explicitCount >= 2)) {
+      confirmed.add(block);
+    } else if (splitsSentence && (!isYear || (fitsSequence && minSeqNum < 1000))) {
+      confirmed.add(block);
+    } else if (fitsSequence && hasIndependentEvidence && (!isYear || minSeqNum < 1000)) {
       confirmed.add(block);
     }
   }
@@ -366,10 +382,10 @@ function isUniqueCaretWord(left, right, bookWords, isEnglish, isDictWord) {
   return true;
 }
 
-function mendInlineScanFaults(text, { isEnglish, bookWords, isDictWord }) {
+function mendInlineScanFaults(text, { isEnglish, bookWords, isDictWord, protectedRanges = null }) {
   if (!text || typeof text !== 'string') return { text: text || '', edits: [], count: 0, mapOffset: (p) => p };
   const edits = [];
-  const covered = [];
+  const covered = Array.isArray(protectedRanges) ? protectedRanges.map(([a, b]) => [a, b]) : [];
   const overlaps = (s, e) => covered.some(([a, b]) => s < b && e > a);
   const pushEdit = (start, end, replace) => {
     if (overlaps(start, end)) return;
@@ -395,7 +411,7 @@ function mendInlineScanFaults(text, { isEnglish, bookWords, isDictWord }) {
     }
   }
 
-  // 3. English-only unambiguous OCR words (`tlie` -> `the`, `1 was` -> `I was`).
+  // 3. English-only unambiguous OCR words (`tlie` -> `the`, `"1 don't"` -> `"I don't"`).
   if (isEnglish) {
     for (const m of text.matchAll(UNAMBIGUOUS_OCR_RE)) {
       const target = UNAMBIGUOUS_OCR_WORDS.get(m[1].toLowerCase());
@@ -404,7 +420,7 @@ function mendInlineScanFaults(text, { isEnglish, bookWords, isDictWord }) {
     if (text.includes('1')) {
       for (const m of text.matchAll(PRONOUN_ONE_RE)) {
         const before = text.slice(Math.max(0, m.index - 24), m.index);
-        if (NUMBER_LABEL_BEFORE_RE.test(before)) continue;
+        if (!PRONOUN_ONE_BEFORE_RE.test(before)) continue;
         pushEdit(m.index, m.index + 1, 'I');
       }
     }
@@ -444,7 +460,7 @@ function mergeParagraphPair(prev, next) {
   const offset = prev.text.length + sep.length;
   const fullText = prev.text + sep + next.text;
 
-  for (const key of ['em', 'strong', 'sc', 'strike']) {
+  for (const key of ['em', 'strong', 'sc', 'strike', '_code']) {
     const merged = normalizeRanges(mergeRangeList(prev[key], next[key], offset), fullText.length);
     if (merged.length) prev[key] = merged;
     else delete prev[key];
@@ -506,18 +522,29 @@ function updateTocChars(nodes, charsById) {
   }
 }
 
+function stripTempCodeRanges(builtTexts) {
+  if (!Array.isArray(builtTexts)) return;
+  for (const t of builtTexts) {
+    const ch = t?.data;
+    if (!ch) continue;
+    for (const b of ch.blocks || []) if (b && '_code' in b) delete b._code;
+    for (const fn of ch.footnotes || []) if (fn && '_code' in fn) delete fn._code;
+  }
+}
+
 /**
  * Mend repeating running heads, repeating standalone page numbers, cut paragraphs, ligatures,
  * and unambiguous single-reading OCR faults across a newly imported book.
  */
 export function mendScanFaultsInBook(workMeta, builtTexts) {
   if (!Array.isArray(builtTexts) || !builtTexts.length || shouldSkipBook(workMeta)) {
+    stripTempCodeRanges(builtTexts);
     return { changed: false, count: 0 };
   }
 
   const chapters = builtTexts.map((t) => t.data);
   const confirmedHeads = detectRunningHeadCores(workMeta, chapters);
-  const pageNumBlocks = findStandalonePageNumberBlocks(chapters);
+  const pageNumBlocks = findStandalonePageNumberBlocks(chapters, confirmedHeads);
 
   // Lazy vocab + dictionary only if needed for inline OCR mends or language fallback.
   let vocab = null;
@@ -610,7 +637,7 @@ export function mendScanFaultsInBook(workMeta, builtTexts) {
       const bExplicitEn = bLang ? isEnglishLanguage(bLang) : chapExplicitEn;
       const isEnglish = bExplicitEn !== null ? bExplicitEn : vocab.detectedEn;
 
-      const res = mendInlineScanFaults(b.text, { isEnglish, bookWords: vocab.words, isDictWord });
+      const res = mendInlineScanFaults(b.text, { isEnglish, bookWords: vocab.words, isDictWord, protectedRanges: b._code });
       if (res.count > 0) {
         b.text = res.text;
         remapBlockRanges(b, res.mapOffset, b.text.length);
@@ -630,7 +657,7 @@ export function mendScanFaultsInBook(workMeta, builtTexts) {
         if (!needsScan) continue;
         ensureVocab();
         const isEnglish = chapExplicitEn !== null ? chapExplicitEn : vocab.detectedEn;
-        const res = mendInlineScanFaults(p, { isEnglish, bookWords: vocab.words, isDictWord });
+        const res = mendInlineScanFaults(p, { isEnglish, bookWords: vocab.words, isDictWord, protectedRanges: fn._code?.[pi] });
         if (res.count > 0) {
           fn.paragraphs[pi] = res.text;
           remapParallelRanges(fn, pi, res.mapOffset, res.text.length);
@@ -671,5 +698,6 @@ export function mendScanFaultsInBook(workMeta, builtTexts) {
   if (changedChars.size > 0 && Array.isArray(workMeta.toc)) {
     updateTocChars(workMeta.toc, changedChars);
   }
+  stripTempCodeRanges(builtTexts);
   return { changed: totalMends > 0, count: totalMends };
 }

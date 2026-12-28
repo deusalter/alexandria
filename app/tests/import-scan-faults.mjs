@@ -166,6 +166,32 @@ try {
     assert.equal(b3.text, 'He wrote {Mem., get recipe for this also.) in the margin.');
   });
 
+  await check('Chronology years, valid dates/times, and inline code spans are never altered', async () => {
+    const epub = makeEpub('Chronology and Notes', [
+      `<h1>Chapter I</h1>
+       <p>1880</p>
+       <p>The railway reached the northern valley that autumn.</p>
+       <p>1890</p>
+       <p>A stone bridge replaced the old timber ferry.</p>
+       <p>1900</p>
+       <p>The harbour wall was extended to the outer point.</p>
+       <p>June 1 was sunny. At 1 am the rain began. "1 am not sure," he said.</p>
+       <p>Use <code>tlie</code> as the variable name, not tlie other one.</p>`,
+    ]);
+    const { chapters } = await importAndRead(epub, 'chronology.epub');
+    const texts = chapters[0].blocks.map((b) => b.text);
+    assert.ok(texts.includes('1880') && texts.includes('1890') && texts.includes('1900'), `years stripped: ${JSON.stringify(texts)}`);
+    assert.ok(texts.includes('June 1 was sunny. At 1 am the rain began. "I am not sure," he said.'), JSON.stringify(texts));
+    assert.ok(texts.includes('Use tlie as the variable name, not the other one.'), JSON.stringify(texts));
+    assert.ok(chapters[0].blocks.every((b) => !('_code' in b)), 'temporary _code ranges must not persist');
+
+    // Markdown inline backtick code spans are also protected.
+    const md = '# Notes\n\nUse `tlie` as the variable name, not tlie other one.\n';
+    const { chapters: mdChaps } = await importAndRead(Buffer.from(md, 'utf8'), 'notes.md');
+    assert.equal(mdChaps[0].blocks[0].text, 'Use tlie as the variable name, not the other one.');
+    assert.ok(mdChaps[0].blocks.every((b) => !('_code' in b)), 'temporary _code ranges must not persist in Markdown');
+  });
+
   await check('Poetry, plays, tables, verse, and code are never touched', async () => {
     const poemEpub = makeEpub('Songs', ['<h1>I</h1><p>Tlie \uFB01rst wind w^hich 1 heard</p>'], { subject: 'Poetry' });
     const { chapters: poemChaps } = await importAndRead(poemEpub, 'songs.epub');

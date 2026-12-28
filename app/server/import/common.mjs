@@ -2166,6 +2166,7 @@ export async function finalizeDocumentWork(archiveDir, {
         ...(fnData.strong && fnData.strong.some((r) => r.length > 0) ? { strong: fnData.strong } : {}),
         ...(fnData.sc && fnData.sc.some((r) => r.length > 0) ? { sc: fnData.sc } : {}),
         ...(fnData.strike && fnData.strike.some((r) => r.length > 0) ? { strike: fnData.strike } : {}),
+        ...(fnData._code && fnData._code.some((r) => r.length > 0) ? { _code: fnData._code } : {}),
         ...(fnData.ruby && fnData.ruby.some((r) => r.length > 0) ? { ruby: fnData.ruby } : {}),
       });
       return fnId;
@@ -2235,10 +2236,12 @@ export async function finalizeDocumentWork(archiveDir, {
       if (item.strong && item.strong.length) block.strong = normalizeRanges(item.strong, block.text.length);
       if (item.sc && item.sc.length) block.sc = normalizeRanges(item.sc, block.text.length);
       if (item.strike && item.strike.length) block.strike = normalizeRanges(item.strike, block.text.length);
+      if (item._code && item._code.length) block._code = normalizeRanges(item._code, block.text.length);
       if (block.em && !block.em.length) delete block.em;
       if (block.strong && !block.strong.length) delete block.strong;
       if (block.sc && !block.sc.length) delete block.sc;
       if (block.strike && !block.strike.length) delete block.strike;
+      if (block._code && !block._code.length) delete block._code;
       const readings = normalizeReadings(item.ruby, block.text.length);
       if (readings.length) block.ruby = readings;
       if (item.dropcap) block.dropcap = item.dropcap;
