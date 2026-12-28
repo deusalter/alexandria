@@ -108,7 +108,7 @@ export async function runGraphNavSuite(graphs, { includeContract = false, includ
     const waitRest = async (slug, step = '') => {
       const f = frameFor(slug);
       must(f, `missing frame for ${slug} (${step})`);
-      await f.waitForFunction(() => window.graph?.resting?.(), null, { timeout: 25000 }).catch(() => {
+      await f.waitForFunction(() => window.graph?.resting?.(), null, { timeout: PATIENCE }).catch(() => {
         throw new Error(`${slug}: did not rest at ${step}`);
       });
     };
@@ -228,10 +228,22 @@ export async function runGraphNavSuite(graphs, { includeContract = false, includ
         }
 
         // 8. Single press on a >= 6px openable item opens directly, and Back restores exact view + briefly lights it.
+        if (slug === 'pixelfield') {
+          await page.keyboard.press('0');
+          await waitRest(slug, 'return to the titled hills');
+        }
         await page.mouse.move(cx, cy);
         await page.mouse.wheel(0, -180);
         await waitRest(slug, 'pre-open');
-        const openSpot = await findOpenableSpot(slug);
+        let openSpot;
+        if (slug === 'pixelfield') {
+          // A book centre can be a sub-six-pixel dot. Its printed title is always readable.
+          const title = await f.evaluate(() => window.__pf.titles().find(({ box: [l, t, r, b] }) =>
+            l > 0 && t > 0 && r < innerWidth && b < innerHeight - 70));
+          must(title, 'no book title visible for a direct press');
+          const [l, t, r, b] = title.box;
+          openSpot = { px: box.x + (l + r) / 2, py: box.y + (t + b) / 2 };
+        } else openSpot = await findOpenableSpot(slug);
         const preOpenView = await f.evaluate(() => window.graph.view());
         await page.mouse.click(openSpot.px, openSpot.py);
         await waitForCondition(
