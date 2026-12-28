@@ -89,7 +89,7 @@ export function startQuickAsk({ agent, anchor, bounds, anchorPayload, place = 'r
     label: 'Quick question',
     className: 'qk-leaf',
     agent,
-    width: 360,
+    width: 424,
     body,
     focus: line,
     from,
@@ -117,6 +117,7 @@ export function startQuickAsk({ agent, anchor, bounds, anchorPayload, place = 'r
     r.ctrl.abort();
     stopRun(r.name).catch(() => {});
     if (!lastAnswer) {
+      questionEl.hidden = true;
       form.hidden = false;
       line.focus({ preventScroll: true });
     }

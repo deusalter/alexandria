@@ -126,6 +126,9 @@ try {
     // Foot offers "Ask Opus" (names the stronger model!) and "Keep"
     const askUp = page.locator('.qk-leaf .qk-up');
     assert.equal(await askUp.textContent(), 'Ask Opus');
+    const close = await page.locator('.qk-leaf .lf-close').boundingBox();
+    const question = await page.locator('.qk-leaf .qk-q').boundingBox();
+    assert.ok(close.x >= question.x + question.width && close.y < question.y + question.height && close.y + close.height > question.y);
     await askUp.click();
     await page.waitForFunction(() => document.querySelector('.qk-leaf .qk-sig')?.textContent === 'Claude Code · Opus 5.6');
     assert.equal(calls[1].trigger, 'stronger');
@@ -178,7 +181,7 @@ try {
     await open('settings/agents', 'mordant', 'day');
     await page.waitForSelector('.set-agent[data-agent="claude"]');
     const rowText = await page.locator('.set-agent[data-agent="claude"]').textContent();
-    assert.match(rowText, /12 questions, 3 of them large/);
+    assert.match(rowText, /12 questions today, 3 of them large · 2\.1\.4/);
     assert.match(rowText, /Alexandria chooses/);
     const pageText = (await page.locator('.page').innerText()).toLowerCase();
     for (const forbidden of ['token', 'router', 'context', 'effort']) {
