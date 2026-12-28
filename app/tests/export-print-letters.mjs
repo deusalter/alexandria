@@ -33,11 +33,11 @@ try {
       if(!stream||!dict.includes('FlateDecode'))return '';
       try{return inflateSync(Buffer.from(stream,'latin1')).toString('latin1');}catch{return '';}
     });
-    console.log(font,JSON.stringify(text.slice(-145)),(text.match(/\\0/g)||[]).length);
+    console.log(font,JSON.stringify(text.slice(-145)),(text.match(/\0/g)||[]).length);
     if(font==='EB Garamond'){
       const stream=data.find(s=>s.includes('/ActualText <FEFF006600AD0066'));
       console.log(stream?.slice(stream.indexOf('/ActualText <FEFF006600AD0066')-110,stream.indexOf('/ActualText <FEFF006600AD0066')+255));
-      console.log(data.filter(s=>s.includes('beginbf')).map(s=>s.split('endcodespacerange')[1].split('endcmap')[0].replace(/\\s/g,'').slice(0,110)));
+      console.log(data.filter(s=>s.includes('beginbf')).map(s=>s.split('endcodespacerange')[1].split('endcmap')[0].replace(/\s/g,'').slice(0,110)));
     }
   }
   assert.deepEqual(failed,[]);
