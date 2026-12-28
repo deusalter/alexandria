@@ -57,6 +57,11 @@ export function clearToast(key = null) {
   if (t) t.hidden = true;
 }
 
+/** Updates the key on the currently visible foot message when its server id arrives later. */
+export function rekeyToast(fromKey, toKey) {
+  if (fromKey && toastKey === fromKey) toastKey = toKey || null;
+}
+
 /** Clears a foot message once you leave the place it spoke of. */
 export function clearToastOnSurface(nextSurface) {
   if (toastSurface && nextSurface && toastSurface !== nextSurface) clearToast();
