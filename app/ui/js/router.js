@@ -190,6 +190,7 @@ export function push(hash, { state: finer = null, from = null } = {}) {
 }
 
 export function back() {
+  if (!stepping) lastStep = { dir: '', via: '', at: 0 };
   if (trail.at <= 0 && !history.state?.besideNote) { toast('Nothing to go back to: this is where you started.'); return; }
   leaveMark();
   saveTrail();
@@ -197,6 +198,7 @@ export function back() {
 }
 
 export function forward() {
+  if (!stepping) lastStep = { dir: '', via: '', at: 0 };
   if (!ahead()) { toast('Nothing to go forward to.'); return; }
   leaveMark();
   saveTrail();
@@ -212,14 +214,15 @@ export function goToTrail(index) {
 }
 
 // Mouse side buttons on Windows can arrive as both Electron `app-command` and DOM `mouseup` button 3/4.
-// Deduplicate cross-source triggers for the same direction within 120ms so one press moves one step.
-let lastStep = { dir: '', via: '', at: 0 };
+// Deduplicate cross-source triggers for the same direction within 80ms so one press moves one step.
+let lastStep = { dir: '', via: '', at: 0 }, stepping = false;
 const HARDWARE = new Set(['mouse', 'key', 'app-command']);
 export function step(dir, via = 'click') {
   const now = performance.now();
-  if (HARDWARE.has(via) && HARDWARE.has(lastStep.via) && lastStep.via !== via && lastStep.dir === dir && now - lastStep.at < 120) return;
+  if (HARDWARE.has(via) && HARDWARE.has(lastStep.via) && lastStep.via !== via && lastStep.dir === dir && now - lastStep.at < 80) return;
   lastStep = { dir, via, at: now };
-  if (dir === 'forward') forward(); else back();
+  stepping = true;
+  try { if (dir === 'forward') forward(); else back(); } finally { stepping = false; }
 }
 
 /** Goes back to where you were at an address, as you left it; or there, if you never were. Resolves when you are there. */

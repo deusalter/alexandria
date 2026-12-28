@@ -64,7 +64,7 @@ async function stepBack(page, via = 'click') {
   else if (via === 'mouse') await page.evaluate(() => window.dispatchEvent(new MouseEvent('mouseup', { button: 3, bubbles: true, cancelable: true })));
   else if (via === 'swipe') await page.evaluate(() => window.dispatchEvent(new CustomEvent('alexandria:nav', { detail: { dir: 'back', via: 'swipe' } })));
   else if (via === 'app-command') await page.evaluate(() => window.dispatchEvent(new CustomEvent('alexandria:nav', { detail: { dir: 'back', via: 'app-command' } })));
-  await page.waitForFunction(async (prev) => (await import('/ui/js/router.js')).trail.at === prev - 1, before, { timeout: 15000 });
+  await page.waitForFunction((prev) => window.__axRouter.trail.at === prev - 1, before, { timeout: 15000 });
 }
 
 async function stepForward(page, via = 'click') {
@@ -74,13 +74,13 @@ async function stepForward(page, via = 'click') {
   else if (via === 'mouse') await page.evaluate(() => window.dispatchEvent(new MouseEvent('mouseup', { button: 4, bubbles: true, cancelable: true })));
   else if (via === 'swipe') await page.evaluate(() => window.dispatchEvent(new CustomEvent('alexandria:nav', { detail: { dir: 'forward', via: 'swipe' } })));
   else if (via === 'app-command') await page.evaluate(() => window.dispatchEvent(new CustomEvent('alexandria:nav', { detail: { dir: 'forward', via: 'app-command' } })));
-  await page.waitForFunction(async (prev) => (await import('/ui/js/router.js')).trail.at === prev + 1, before, { timeout: 15000 });
+  await page.waitForFunction((prev) => window.__axRouter.trail.at === prev + 1, before, { timeout: 15000 });
 }
 
 async function pushRoute(page, hash) {
   const before = (await trailState(page)).at;
   await page.evaluate(async (h) => { (await import('/ui/js/router.js')).go(h); }, hash);
-  await page.waitForFunction(async (prev) => (await import('/ui/js/router.js')).trail.at === prev + 1, before, { timeout: 15000 });
+  await page.waitForFunction((prev) => window.__axRouter.trail.at === prev + 1, before, { timeout: 15000 });
 }
 
 try {
@@ -117,6 +117,7 @@ try {
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night#library`, { waitUntil: 'load', timeout: 45000 });
   await page.waitForSelector('.page.library');
+  await page.evaluate(async () => { window.__axRouter = await import('/ui/js/router.js'); });
 
   await runner.check('buttons are always visible, faint when disabled, large enough to hit, and in the exact same place across all 11 themes and narrow/Mac chrome', async () => {
     await dressAll(page);
@@ -522,7 +523,7 @@ try {
       window.dispatchEvent(new MouseEvent('mouseup', { button: 3, bubbles: true, cancelable: true }));
       window.dispatchEvent(new CustomEvent('alexandria:nav', { detail: { dir: 'back', via: 'app-command' } }));
     });
-    await page.waitForFunction(async (prev) => (await import('/ui/js/router.js')).trail.at === prev - 1, beforeDedup);
+    await page.waitForFunction((prev) => window.__axRouter.trail.at === prev - 1, beforeDedup);
     await page.waitForTimeout(160);
     assert.equal((await trailState(page)).at, beforeDedup - 1, 'Simultaneous mouse button 3 + app-command must move exactly 1 step');
     // Step back forward to totalSteps so we walk cleanly from totalSteps -> 0
@@ -618,7 +619,7 @@ try {
     await page.locator('#back').click({ button: 'right' });
     await page.waitForSelector('.menu-list [role="menuitem"]');
     await page.locator('.menu-list [role="menuitem"]').nth(5).click();
-    await page.waitForFunction(async (want) => (await import('/ui/js/router.js')).trail.at === want, startAt - 6, { timeout: 10000 });
+    await page.waitForFunction((want) => window.__axRouter.trail.at === want, startAt - 6, { timeout: 10000 });
     assert.equal((await trailState(page)).at, startAt - 6);
 
     // Long-press on #forward (> 450ms) -> opens forward menu with 6 items and does NOT also fire a single click
@@ -634,7 +635,7 @@ try {
 
     // Click last forward item -> jumps all the way back to startAt
     await page.locator('.menu-list [role="menuitem"]').nth(5).click();
-    await page.waitForFunction(async (want) => (await import('/ui/js/router.js')).trail.at === want, startAt, { timeout: 10000 });
+    await page.waitForFunction((want) => window.__axRouter.trail.at === want, startAt, { timeout: 10000 });
     assert.equal((await trailState(page)).at, startAt);
   });
 
