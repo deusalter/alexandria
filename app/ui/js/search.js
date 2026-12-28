@@ -17,6 +17,7 @@ import { hasTag, tagsAsked } from './mind/tags.js';
 import { capitals, languageOf, runs } from './script.js';
 import { toast } from './pieces.js';
 import { PLACES, chapterCount, go, lastText, openLabel, openTarget, parse, placeName, trail } from './router.js';
+import { scale as uiScale } from './scale.js';
 import { state } from './state.js';
 import { store } from './store.js';
 
@@ -525,7 +526,7 @@ const inLine = (s, ahead) => { s = unbroken(s); const some = marked(s, terms, 15
 let high = 0, wide = 0; // the list, when all its lines were last cut
 /** What was found is in view, however short the line is and however wide its letters: where it would stand past the soft end, the line begins closer to it. */
 function cutLines(lines) {
-  const soft = 32 * (parseFloat(getComputedStyle(list).getPropertyValue('--ax-scale')) || 1);
+  const soft = 32 * (uiScale || 1);
   for (let again = 0; again < 3 && lines.length; again++) {
     const past = [];
     for (const el of lines) {
@@ -614,7 +615,10 @@ function fitList(fixedThrough) {
     return { el, x, n, i, height: el.getBoundingClientRect().height };
   });
   for (const item of [...entries].reverse().sort((a, b) => b.n - a.n)) {
-    if (excess <= 0 && list.scrollHeight <= list.clientHeight) break;
+    if (excess <= 0) {
+      excess = list.scrollHeight - list.clientHeight;
+      if (excess <= 0) break;
+    }
     if (item.i <= fixedThrough || item.x === current || item.x.expand) continue;
     excess -= item.height; item.el.remove();
   }
@@ -799,11 +803,19 @@ function mark(into = true, moved = false) {
   const provisional = rows[chosen]?.longer && asked.get(typed) === null && !selection?.moved;
   underline(now); aside = null; show(directory || provisional ? null : rows[chosen]);
 }
+let underlineRaf = 0;
 /** The chosen row has a line under it in the hand of the theme, thick under what was found. */
 function underline(row, afresh = false) {
+  if (underlineRaf) { cancelAnimationFrame(underlineRaf); underlineRaf = 0; }
   for (const old of list.querySelectorAll('.fi-hand')) if (afresh || old.parentNode !== row) old.remove();
   if (!row || row.lastChild?.matches?.('.fi-hand')) return;
-  const el = h('i', { class: 'fi-hand', 'aria-hidden': 'true' }), marks = [...row.querySelectorAll('.fi-line mark, .fi-name mark')]; row.append(el); inHand(m => m.handLine(el, row.id, { under: marks, size: 1.25 }));
+  const el = h('i', { class: 'fi-hand', 'aria-hidden': 'true' }), marks = [...row.querySelectorAll('.fi-line mark, .fi-name mark')];
+  row.append(el);
+  underlineRaf = requestAnimationFrame(() => {
+    underlineRaf = 0;
+    if (!el.isConnected) return;
+    inHand(m => el.isConnected && m.handLine(el, row.id, { under: marks, size: 1.25 }));
+  });
 }
 /** The chapter a book begins with, past the title page and the thanks. */
 function firstChapter(book) {
