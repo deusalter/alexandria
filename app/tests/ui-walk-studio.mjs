@@ -146,7 +146,10 @@ try {
     await page.waitForSelector(UI_SELECTORS.editor, { timeout: 20000 });
     await foot(page, 'The Flat Sea');
     const shown = await text(page);
-    for (const part of ['The Flat Sea', ...VERBATIM_TEXT.split('\n').filter(Boolean).map(l => l.replace(/\*/g, ''))]) if (!shown.includes(part)) throw new Error('Missing after a reload: ' + part);
+    // The line at the caret may show its Markdown signs.
+    for (const part of ['The Flat Sea', ...VERBATIM_TEXT.split('\n').filter(Boolean)]) {
+      if (!shown.includes(part) && !shown.includes(part.replace(/\*/g, ''))) throw new Error('Missing after a reload: ' + part);
+    }
     if (!files().includes(VERBATIM_TEXT)) throw new Error('The file changed by being opened: ' + JSON.stringify(files()));
   });
 
