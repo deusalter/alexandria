@@ -662,7 +662,7 @@ export function mount(host, route, ctx) {
     for (let i = tailFrom; i < blocks.length && words.length < 220; i++) words += ' ' + (blocks[i]._text || '');
     return { store, book: book.work.id, voice: 'reading', words, size: flow.geo.read,
       preview(id, cut) { const here = flow.place(); specimen = id ?? ''; setFace(id, cut); flow.setType(tuned(), here); },
-      done() { const here = flow.place(); specimen = undefined; setFace(); flow.setType(tuned(), here); tellPlace(); },
+      done(keep) { if (!keep && specimen === undefined) return; const here = flow.place(); specimen = undefined; setFace(); flow.setType(tuned(), here); tellPlace(); },
     };
   }
   const printChoice = () => (!scan && bookPages.hasPrintPages() ? [h('button', { type: 'button', class: 'one', 'data-k': 'printPages', 'aria-pressed': String(!!printPages), onclick: () => { printPages = !printPages; store.set(KEY.print, printPages); syncPrintPages({ settle: true }); line.draw(); tellPlace(); flow.syncFolios(); if (panel.open) panel.draw(); } }, 'Print pages')] : []);
