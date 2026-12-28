@@ -59,11 +59,21 @@ for (const theme of ['proof', 'legenda', 'mordant', 'tacet']) {
     await p.keyboard.press('ArrowLeft');
     await p.waitForFunction(() => document.querySelector('.cd-follow')?.innerText.includes('25 December'));
     equal(await p.locator('.cd-hit[tabindex="0"]').getAttribute('data-date'), '2026-12-25', 'previous evening');
-    // Step to 20 December (Moby-Dick Chapter 4 prose) to verify opening & closing words appear beside the candle
-    await p.keyboard.press('Home');
+    // Park pointer on the first candle (20 Dec), then navigate by keyboard to 21 Dec:
+    // keyboard focus must override stationary hover for both caption and evening words.
+    await p.locator('.cd-hit').first().hover();
     await p.waitForSelector('.cd-words');
-    const words = await p.innerText('.cd-words');
-    ok(words.includes('\u2026') && /daylight/i.test(words), 'opening and closing words read that evening: ' + words);
+    const words20 = await p.innerText('.cd-words');
+    ok(words20.includes('\u2026') && /daylight/i.test(words20), 'opening and closing words on 20 December: ' + words20);
+    await p.locator('.cd-hit[tabindex="0"]').focus();
+    await p.keyboard.press('Home');
+    await p.keyboard.press('ArrowRight');
+    await p.waitForFunction(() => document.querySelector('.cd-follow')?.innerText.includes('21 December'));
+    await p.waitForFunction(prev => {
+      const text = document.querySelector('.cd-words')?.innerText || '';
+      return text.includes('\u2026') && text !== prev;
+    }, words20);
+    equal(await p.locator('.cd-hit[tabindex="0"]').getAttribute('data-date'), '2026-12-21', 'keyboard focus on 21 December');
   });
 }
 

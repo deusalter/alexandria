@@ -66,6 +66,8 @@ export function mount(main, _route, ctx) {
   let foreEdge = null;
   let remainingForBook = null;
   let pendingFocusRestore = false;
+  let lastPtrX = NaN;
+  let lastPtrY = NaN;
   let busy = false;
   let trash = null;
   let resizeObs = null;
@@ -228,6 +230,15 @@ export function mount(main, _route, ctx) {
       role: 'dialog',
       'aria-label': `Correct ${dateLong(slot.date)}`,
       onclick: e => e.stopPropagation(),
+      onkeydown: e => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          editingDate = null;
+          redrawStage();
+          focusCandle(slot.date);
+        }
+      },
     });
     pop.append(h('div', { class: 'cd-pop-head' },
       h('span', null, `${dateLong(slot.date)} · ${formatDuration(slot.seconds)}`),
@@ -324,11 +335,26 @@ export function mount(main, _route, ctx) {
 
   function selectCandle(date, { focus = false, openEdit = false } = {}) {
     selectedDate = date;
+    if (focus) hoverDate = null;
+    const hadEdit = Boolean(editingDate);
     if (openEdit) editingDate = editingDate === date ? null : date;
     else editingDate = null;
     const slot = table?.candles.find(c => c.date === date) || null;
     ensurePassages(slot);
     ensurePhrases(slot);
+    if (!openEdit && !hadEdit && groupLayer.childElementCount > 0) {
+      for (const el of groupLayer.children) {
+        const on = el.dataset?.date === date;
+        el.tabIndex = on ? 0 : -1;
+        el.classList.toggle('is-selected', on);
+      }
+      if (focus) {
+        focusedKeyboardDate = date;
+        focusCandle(date);
+      }
+      repaintPointer();
+      return;
+    }
     redrawStage();
     if (openEdit && editingDate) {
       overlay.querySelector('.cd-pop input, .cd-pop button')?.focus();
@@ -648,9 +674,24 @@ export function mount(main, _route, ctx) {
           width: hitW + 'px',
           height: hitH + 'px',
         },
-        onpointerenter() {
+        onpointerenter(e) {
           if (editingDate) return;
+          if (e.isTrusted && focusedKeyboardDate && e.clientX === lastPtrX && e.clientY === lastPtrY) return;
+          if (e.isTrusted) { lastPtrX = e.clientX; lastPtrY = e.clientY; }
           hoverDate = slot.date;
+          focusedKeyboardDate = null;
+          ensurePassages(slot);
+          ensurePhrases(slot);
+          repaintPointer();
+        },
+        onpointermove(e) {
+          if (editingDate || !e.isTrusted) return;
+          if (Math.abs(e.clientX - lastPtrX) < 2 && Math.abs(e.clientY - lastPtrY) < 2) return;
+          lastPtrX = e.clientX;
+          lastPtrY = e.clientY;
+          if (hoverDate === slot.date && !focusedKeyboardDate) return;
+          hoverDate = slot.date;
+          focusedKeyboardDate = null;
           ensurePassages(slot);
           ensurePhrases(slot);
           repaintPointer();
@@ -664,6 +705,7 @@ export function mount(main, _route, ctx) {
         },
         onfocus() {
           if (editingDate) return;
+          hoverDate = null;
           selectedDate = slot.date;
           focusedKeyboardDate = slot.date;
           ensurePassages(slot);
