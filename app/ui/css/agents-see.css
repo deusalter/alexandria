@@ -24,6 +24,9 @@
 .ag-use:hover { color: var(--ground-ink); text-decoration: underline; text-underline-offset: 4px; }
 .ag-mark { display: inline-block; width: calc(10 * var(--u)); height: calc(10 * var(--u)); box-sizing: border-box; border: 1.5px solid var(--ag-ink, currentColor); background: transparent; flex: none; }
 .ag-use[aria-pressed=true] .ag-mark { background: var(--ag-ink, currentColor); }
+.ag-model { font-size: var(--t-2); color: var(--ground-ink); text-decoration: underline 1px color-mix(in srgb, currentColor 42%, transparent); text-underline-offset: .25em; }
+.ag-model:hover, .ag-model:focus-visible { text-decoration-color: currentColor; }
+.ag-model::after { content: ' ▾'; font-size: .8em; opacity: .65; text-decoration: none; display: inline-block; }
 .set-agent-add { min-height: var(--row-h); }
 .no-agent-link a { text-decoration: underline; text-underline-offset: 3px; color: inherit; }
 .own-agent .choice { transition: opacity var(--m-1); } .own-agent .choice.is-busy button { cursor: default; background: none; } .own-agent .choice.is-busy [aria-checked=false] { opacity: .5; }
