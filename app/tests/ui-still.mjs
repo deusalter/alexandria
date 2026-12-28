@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // UI test: when you do nothing, the app does nothing. Every place is opened and left alone: soon no timer runs, no picture is
 // asked for, nothing moves and nothing is sent, and nothing is set to begin again.
+import { DAYBOOK } from './helpers/daybook.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -37,7 +38,6 @@ try {
   };
 
   // Notes can open to a folder or the last note. The files written below belong to the daybook.
-  const days = '#human-memory/daybook';
   // An entry written by another program: the window is told of it, and keeps it until you are done.
   const elsewhere = async (app, title) => {
     const before = await app.page.evaluate(() => window.__told || 0), slug = title.toLowerCase().replaceAll(' ', '-');
@@ -58,11 +58,11 @@ try {
     await still(app, 'Graph', '#graph');
     await elsewhere(app, 'The buoy came back');
     await app.quiet('Graph, after something came');
-    await app.go(days); await shows(app, 'The buoy came back');
+    await app.go(DAYBOOK); await shows(app, 'The buoy came back');
     await still(app, 'Library after the Graph', '#library');
   }));
 
-  await runner.check('what comes from elsewhere waits for you without looking again and again', () => alone({ address: days }, async app => {
+  await runner.check('what comes from elsewhere waits for you without looking again and again', () => alone({ address: DAYBOOK }, async app => {
     await app.page.route('**/api/agents', (r) => r.fulfill({ json: { agents: [{ id: 'claude', name: 'Claude', installed: true, supported: true }] } })); // one to ask, on any computer; nothing is asked
     await app.quiet('Notes');
     await app.page.keyboard.press('Escape'); // out of today, where the caret is
@@ -85,7 +85,7 @@ try {
     await shows(app, 'The ebb began early');
   }));
 
-  await runner.check('what came while you began something is read once when you are done', () => alone({ address: days }, async app => {
+  await runner.check('what came while you began something is read once when you are done', () => alone({ address: DAYBOOK }, async app => {
     await app.page.route('**/api/agents', (r) => r.fulfill({ json: { agents: [{ id: 'claude', name: 'Claude', installed: true, supported: true }] } }));
     await app.quiet('Notes');
     let reads = 0, go;

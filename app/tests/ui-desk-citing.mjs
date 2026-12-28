@@ -71,7 +71,15 @@ const checks = [
     await slowly(p, '.cite-acts >> text=Change'); await p.waitForSelector('.src.open'); await p.keyboard.press('Alt+s'); await put(p, 'As he'); await p.click('.ed-cite'); await p.waitForSelector('.fnote .cite-acts'); await p.keyboard.press('Tab'); await p.waitForFunction(() => document.activeElement.textContent === 'Read'); await p.focus('.read-foot button'); await p.waitForSelector('.fnote .cite-acts', { state: 'detached' });
   }),
   () => check('what is missing is listed also when Sources is opened before the citations have been read', async () => {
-    const { p } = await open('It was said.', [PLATO]); await p.route('**/api/manuscripts/*/citations', async (r) => { await new Promise((x) => setTimeout(x, 900)); await r.continue(); }); await put(p, 'was said'); await p.keyboard.type(' [@nobody-1900]'); await p.keyboard.press('Alt+s'); await p.waitForSelector('.src.one'); equal(await p.locator('.src.lost').count(), 0, 'not known yet'); await p.waitForSelector('.src.lost'); ok(await p.evaluate(() => document.activeElement.matches('.pp-find')), 'you are still in Find');
+    const { p } = await open('It was said.', [PLATO]);
+    let release;
+    const hold = new Promise(resolve => { release = resolve; });
+    await p.route('**/api/manuscripts/*/citations*', async r => { await hold; await r.continue(); });
+    try {
+      await put(p, 'was said'); await p.keyboard.type(' [@nobody-1900]'); await p.keyboard.press('Alt+s');
+      await p.waitForSelector('.src.one'); equal(await p.locator('.src.lost').count(), 0, 'not known yet');
+    } finally { release(); }
+    await p.waitForSelector('.src.lost'); ok(await p.evaluate(() => document.activeElement.matches('.pp-find')), 'you are still in Find');
   }),
   () => check('a source that was missing leaves the list once it is there, while you go on writing in it', async () => {
     const { p } = await open('It was said [@nobody-1900].', [PLATO]); await p.keyboard.press('Alt+s'); await p.click('.src.lost'); await p.waitForFunction(() => document.activeElement.dataset.field); await p.focus('[data-field=title]'); await p.keyboard.type('Found'); await p.keyboard.press('Tab'); await p.waitForSelector('.src.lost', { state: 'detached' }); ok(await p.evaluate(() => !!document.activeElement.closest('.src-panel')), 'still there');

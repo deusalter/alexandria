@@ -1,3 +1,4 @@
+import { openDaybook } from './helpers/daybook.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -244,7 +245,7 @@ try {
         assert.equal(cfgOff.quickNote.enabled, false);
 
         // 1b. Open Notes -> Daybook so we verify live daybook updates without reload.
-        await mainPage.evaluate(() => { window.location.hash = '#human-memory/daybook'; });
+        await openDaybook(mainPage);
         await mainPage.waitForFunction(
           () => Boolean(document.querySelector('.db')),
           null,
@@ -379,7 +380,7 @@ try {
 
         assert.ok(await mainPage.locator('#main').getByText('A boat at anchor.', { exact: true }).first().isVisible());
         assert.equal(await fsp.readFile(ordinary, 'utf8'), '# Harbour\n\nA boat at anchor.\n');
-        await mainPage.evaluate(() => { window.location.hash = '#human-memory/daybook'; });
+        await openDaybook(mainPage);
         await mainPage.waitForFunction(() => document.querySelector('.db')?.innerText.includes('Inserted beginning, original ending.'));
 
         // 3b3. Other words put in their place during a slow save are another note: both are kept.
