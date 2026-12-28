@@ -56,7 +56,7 @@ try {
     fs.mkdirSync(path.join(root, 'Reading'), { recursive: true });
     fs.writeFileSync(path.join(root, 'Reading', 'Soundings.md'), '# Soundings\n\nWalked across the winter harbour to read the tide gauge.\n');
     await page.setViewportSize({ width: 1280, height: 800 });
-    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night#human-memory`);
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night#human-memory/daybook`);
     await page.waitForSelector('.db-day');
     await page.evaluate(() => { document.documentElement.style.fontSize = '24px'; window.dispatchEvent(new Event('resize')); });
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));

@@ -627,7 +627,7 @@ export function column(P) {
   }
   /** The notes you wrote on last, in any folder. */
   async function recent(box, at, mine) {
-    const got = await ask('/api/notes/list', { sort: 'updated', limit: 8 }).catch(() => null),
+    const got = await ask('/api/notes/list', { kind: 'note', sort: 'updated', limit: 8 }).catch(() => null),
       here = new Set(at.notes.map(n => n.path)),
       notes = ((got && got.notes) || []).filter(n => isNote(n.path) && !here.has(n.path));
     if (!got || mine !== turn || !box.isConnected) return;
@@ -1219,7 +1219,7 @@ export async function openDefault(P, fallbackDaybook) {
       }
     }
   }
-  const got = await ask('/api/notes/list', { sort: 'updated', limit: 60 }).catch(() => null);
+  const got = await ask('/api/notes/list', { kind: 'note', sort: 'updated', limit: 60 }).catch(() => null);
   if (!P.page.isConnected) return;
   const any = (got?.notes || []).some(n => isNote(n.path));
   hasAnyNotes = any;
@@ -1244,7 +1244,7 @@ export async function newestNotes(P, first = null) {
     if (!putBack(now, at)) now.scrollTop = top;
     if (held) [...now.querySelectorAll('a')].find(a => a.getAttribute('href') === held)?.focus({ preventScroll: true });
   };
-  const part = offset => ask('/api/notes/list', { sort: 'updated', limit: PAGE, offset });
+  const part = offset => ask('/api/notes/list', { kind: 'note', sort: 'updated', limit: PAGE, offset });
   const initial = first || await part(0).catch(() => ({ notes: [], total: 0 }));
   if (!P.page.isConnected) return;
   let last = '', asked = 0;
