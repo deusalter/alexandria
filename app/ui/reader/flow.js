@@ -387,7 +387,7 @@ export function makeFlow(scroller, o) {
     it.el.addEventListener('click', unfold); it.el.addEventListener('keydown', unfold);
     return it;
   }
-  function drop(P, el) { for (const s of ['left', 'right']) P.items[s] = P.items[s].filter((i) => i.el !== el); P.recount ||= el.classList.contains('under'); el.remove(); if (type.turned && P === active) leafBed.invalidate(); }
+  function drop(P, el) { P.items.right.find(it => it.el === el)?.leaf?.close({ leaving: true }); for (const s of ['left', 'right']) P.items[s] = P.items[s].filter((i) => i.el !== el); P.recount ||= el.classList.contains('under'); el.remove(); if (type.turned && P === active) leafBed.invalidate(); }
   // The same thing says something else now: it stays where it stood.
   function swap(P, it, el) { const under = it.el.classList.contains('under'); P.recount ||= under; el.classList.toggle('under', under); it.el.replaceWith(el); it.el = el; if (type.turned && P === active) leafBed.invalidate(); foldable(P, it); }
 
@@ -433,7 +433,7 @@ export function makeFlow(scroller, o) {
     for (const side of ['left', 'right']) {
       const below = (!geo.fullBook && geo.narrow) || (side === 'right' && o.notesUnder?.());
       for (const it of P.items[side]) {
-        if (it.beside) continue;   // stands beside the text or not at all
+        if (it.beside || it.leaf) continue;   // stands beside the text or not at all
         if (geo.fullBook && geo.narrow && it.kind === 'book') {
           if (it.el.classList.contains('under')) { it.el.classList.remove('under'); move(P[side], it.el); moved = true; }
           const gone = !it.open;
@@ -460,7 +460,7 @@ export function makeFlow(scroller, o) {
       layoutMargins(P, { view: view(P), tethers: false, skipBook: true });
       // On narrow full-book pages, keep closed saved notes out of the text overlay until their mark is clicked (preserving _shown/_top for themes).
       for (const it of P.items.right) {
-        if (it.kind !== 'yours' || it.el.classList.contains('under')) continue;
+        if (it.kind !== 'yours' || it.leaf || it.el.classList.contains('under')) continue;
         if (!it._shown && !it.el.contains(document.activeElement)) it.open = false;
         if (!it.open && !it.el.contains(document.activeElement) && !it.el.querySelector('.note-conflict')) it.el.hidden = true;
       }
