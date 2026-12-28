@@ -341,3 +341,5 @@ html[data-theme=legenda] .tb-sheet-slip { border-top: 2px solid var(--p-you); }
   .studio-table:has(.tb-notebook.is-band) .tb-ledger { gap:12px; }
   .studio-table:has(.tb-notebook.is-band) .tb-row-text { -webkit-line-clamp:1; }
 }
+
+body.hand-open .page.studio-table { width: calc(100% - var(--hand-w)); margin-inline: 0 auto; }

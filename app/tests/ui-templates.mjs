@@ -40,7 +40,7 @@ try {
   const focused = () => page.evaluate(() => document.activeElement.textContent || document.activeElement.value);
 
   await runner.check('before there is anything: the first day has a page of its own, and an empty sheet becomes a template', async () => {
-    await at('');
+    await at('/daybook');
     await page.locator('.db.is-first .today .db-write').waitFor();
     await at('/trash');
     await page.getByRole('heading', { name: 'The trash is empty' }).waitFor();
@@ -147,7 +147,7 @@ try {
   await runner.check('today takes a day template, and is kept only once you write on it', async () => {
     fs.mkdirSync(path.join(tpl, 'day'), { recursive: true });
     fs.writeFileSync(path.join(tpl, 'day', 'Morning.md'), 'Weather: {{cursor}}\nRead:\n');
-    await at('');
+    await at('/daybook');
     await name('Morning').click();
     // It is a page at once, as every other day is, and the caret stands where the template says.
     const filled = () => page.waitForFunction(() => { const e = document.activeElement; return e?.matches('.today .sheet .md-edit') && e.value === 'Weather: \nRead:' && e.selectionStart === 9; });
@@ -163,7 +163,7 @@ try {
   });
 
   await runner.check('a day becomes a template that opens with its name ready to type', async () => {
-    await at('');
+    await at('/daybook');
     await page.locator('.db-day.today .db-then').press('Enter');
     await item('Use as a template').press('Enter');
     await page.waitForFunction(() => location.hash.startsWith('#human-memory/templates/day/'));
@@ -191,7 +191,7 @@ try {
     await at('/new');
     await page.locator('.ns-body', { hasText: 'Seen' }).or(page.locator('.ns-body .md-edit')).first().waitFor();
     await page.waitForFunction(() => /Heard/.test(document.querySelector('.ns-body')?.innerText || document.querySelector('.md-edit')?.value || ''));
-    await at('');
+    await at('/daybook');
     must(list(notes).length === before, 'a note was kept that nobody wrote');
     // it leaves you at the name, and going into the page goes to the place it left for you
     fs.writeFileSync(path.join(tpl, 'note', 'Field walk.md'), '---\ndefault: true\n---\n\n## Seen\n\n{{cursor}}\n');
@@ -584,7 +584,7 @@ try {
     await page.unroute('**/api/templates/file');
     for (const f of list(days)) fs.rmSync(path.join(days, f));
     fs.rmSync(path.join(tpl, 'day'), { recursive: true, force: true });
-    await at('');
+    await at('/daybook');
     await page.locator('.db-write').pressSequentially('A first line');
     await page.locator('.db-day.today button.db-then').waitFor({ state: 'attached' });
   });
