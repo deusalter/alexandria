@@ -160,5 +160,51 @@ const checks = [
     const a = await open({ answer: ['end'] }), { p } = a; await a.choose('Ines could not', false); await a.ask('Does it hold?'); await p.waitForSelector('.thr[data-state=done]'); equal(await p.textContent('.thr-body > .thr-notice'), 'Nothing came back.', 'nothing'); await p.hover('.thr'); await a.press('.thr-close'); await p.waitForSelector('.thr', { state: 'detached' });
     a.said.answer = [...COUNT, 'say', 'It holds because']; await a.ask('And why?'); await p.waitForSelector('.thr[data-state=done] .thr-notice'); equal(await p.textContent('.thr-body > .thr-notice'), 'The answer broke off. What came whole is here.', 'not all'); ok(a.text(1).includes('forty and six'), 'and what came is in');
   }),
+  () => check('a tall multi-file card clears its bottom fade at the end so Beyond this chapter and Take this back stay legible above the foot', async () => {
+    const noteChange = ['change note:The Salt Assize/People/Ines.md', 'words', 'I do not know yet.', 'instead', 'I know it by the summer, and she keeps the brass astrolabe beside the ledger.', 'why', 'Chapter 2 says so.'];
+    const a = await open({
+      w: 1280,
+      h: 720,
+      answer: [
+        ...WHY,
+        ...COUNT,
+        ...noteChange,
+        'page People/Astrolabe Continuity',
+        '# Continuity\n\n' + 'Elena carries the brass astrolabe from Chapter 2 onward. '.repeat(14),
+        'say',
+        'Updated Chapters 1 and 2, revised the character note, and created a continuity note. '.repeat(3),
+        'end',
+      ],
+    }), { p } = a;
+    await a.choose('Ines could not', false);
+    await a.ask('Weave the brass astrolabe across this chapter.');
+    await p.waitForSelector('.thr-body.more');
+    await p.waitForSelector('.thr-further .thr-act');
+    const state = await p.evaluate(() => {
+      const body = document.querySelector('.thr-body.more');
+      const foot = document.querySelector('.thr-foot');
+      const overflows = body.scrollHeight > body.clientHeight + 2;
+      body.scrollTop = body.scrollHeight;
+      body.dispatchEvent(new Event('scroll'));
+      const atEnd = body.classList.contains('end');
+      const mask = getComputedStyle(body).maskImage;
+      const takeBack = [...body.querySelectorAll('.thr-further .thr-act')].at(-1).getBoundingClientRect();
+      const footRect = foot.getBoundingClientRect();
+      const bodyRect = body.getBoundingClientRect();
+      return {
+        overflows,
+        atEnd,
+        mask,
+        aboveFoot: takeBack.bottom <= footRect.top + 1 && takeBack.bottom <= bodyRect.bottom + 1,
+        takeBackHeight: takeBack.height,
+      };
+    });
+    ok(state.overflows, 'card overflows and scrolls');
+    ok(state.atEnd, 'scrolled to bottom sets .end');
+    ok(!state.mask.includes('to top') && !state.mask.includes('transparent)'), 'bottom fade clears at end: ' + state.mask);
+    ok(state.aboveFoot && state.takeBackHeight >= 16, 'Take this back stands clear above .thr-foot');
+    await a.press('.thr-further .thr-one:last-child .thr-act');
+    await within(() => fs.readFileSync(a.note('People/Ines.md'), 'utf8') === PAGE, 'taking back the last further change works');
+  }),
 ];
 await run(checks);
