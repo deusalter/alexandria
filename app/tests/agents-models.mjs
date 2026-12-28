@@ -33,14 +33,17 @@ await runner.check('Claude aliases carry no hardcoded version numbers and saniti
   assert.deepEqual(CLAUDE_ALIASES.map((m) => m.id), ['haiku', 'sonnet', 'opus', 'fable']);
   assert.ok(CLAUDE_ALIASES.every((m) => !/\d/.test(m.id) && !/\d/.test(m.label)), 'no version numbers hardcoded');
   assert.equal(sanitizeModelId('haiku'), 'haiku');
+  assert.equal(sanitizeModelId('sonnet[1m]'), 'sonnet[1m]');
   assert.equal(sanitizeModelId('gpt-6.3-astra'), 'gpt-6.3-astra');
   assert.equal(sanitizeModelId('--evil'), null);
+  assert.equal(sanitizeModelId('bad;name'), null);
   assert.equal(sanitizeModelId(''), null);
   assert.equal(sanitizeModelId('a\nb'), null);
 });
 
 await runner.check('formatModelLabel formats CLI-reported models cleanly without guessing versions', () => {
   assert.equal(formatModelLabel('claude-haiku-5-5-20260401'), 'Haiku 5.5');
+  assert.equal(formatModelLabel('claude-sonnet-4-20250514'), 'Sonnet 4');
   assert.equal(formatModelLabel('claude-sonnet-5-6'), 'Sonnet 5.6');
   assert.equal(formatModelLabel('claude-opus-5-6'), 'Opus 5.6');
   assert.equal(formatModelLabel('claude-fable-5-2'), 'Fable 5.2');
@@ -57,13 +60,18 @@ await runner.check('parseCodexModelsCache reads visible models sorted by priorit
     models: [
       { slug: 'gpt-6.2-sol', display_name: 'GPT-6.2-Sol', visibility: 'list', priority: 3 },
       { slug: 'gpt-reserve', display_name: 'GPT-Reserve', visibility: 'hide', priority: 2 },
-      { slug: 'gpt-6.3-astra', display_name: 'GPT-6.3-Astra', visibility: 'list', priority: 1 },
+      { slug: 'gpt-6.3-astra', display_name: 'GPT-6.3-Astra', visibility: 'list', priority: 0 },
     ],
   });
   assert.deepEqual(parseCodexModelsCache(sample), [
     { id: 'gpt-6.3-astra', label: 'GPT-6.3 Astra' },
     { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol' },
   ]);
+  // Priority 0 must stay first even with 7 visible models (cap 6)
+  const seven = JSON.stringify({
+    models: Array.from({ length: 7 }, (_, i) => ({ slug: `gpt-p${i}`, display_name: `GPT P${i}`, visibility: 'list', priority: i })),
+  });
+  assert.deepEqual(parseCodexModelsCache(seven).map((m) => m.id), ['gpt-p0', 'gpt-p1', 'gpt-p2', 'gpt-p3', 'gpt-p4', 'gpt-p5']);
   assert.deepEqual(parseCodexModelsCache('not json'), []);
 
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-codex-models-'));
@@ -130,6 +138,17 @@ await runner.check('createStreamParser captures CLI-reported model and returns n
   p1.handleLine(JSON.stringify({ type: 'result', is_error: false, result: 'Short answer.' }));
   assert.equal(p1.getModel(), 'claude-haiku-5-5-20260401');
   assert.deepEqual(seen, ['claude-haiku-5-5-20260401']);
+
+  // Preserve assistant model even when result.modelUsage lists another model first
+  const p1b = createStreamParser('claude', () => {}, () => {});
+  p1b.handleLine(JSON.stringify({ type: 'assistant', message: { model: 'claude-opus-5-6' } }));
+  p1b.handleLine(JSON.stringify({ type: 'result', is_error: false, result: 'Done.', modelUsage: { 'claude-haiku-5-5': {}, 'claude-opus-5-6': {} } }));
+  assert.equal(p1b.getModel(), 'claude-opus-5-6');
+
+  // Ambiguous multi-key modelUsage with no assistant model stays unsigned
+  const p1c = createStreamParser('claude', () => {}, () => {});
+  p1c.handleLine(JSON.stringify({ type: 'result', is_error: false, result: 'Done.', modelUsage: { 'claude-haiku-5-5': {}, 'claude-opus-5-6': {} } }));
+  assert.equal(p1c.getModel(), null);
 
   const p2 = createStreamParser('codex', () => {}, () => {});
   p2.handleLine(JSON.stringify({ type: 'turn.started', model: 'gpt-6.3-astra' }));

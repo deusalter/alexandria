@@ -279,7 +279,9 @@ export async function askFor(archiveDir, ms, body) {
     if (checkNotes) p.reads = { chapters: [p.about.n], notes: [] };
   }
   const named = await namedSkills(archiveDir, { ref: ms }, ask);
-  const model = sanitizeModelId(body?.model);
+  const rawModel = typeof body?.model === 'string' ? body.model.trim() : '';
+  const model = rawModel ? sanitizeModelId(rawModel) : null;
+  if (rawModel && !model) throw httpError(400, 'That model name is not valid.');
   const { begins } = theirs(archiveDir); let key; const r = await locked(archiveDir, ms, async () => {
     const last = Math.max(0, ...(await fs.readdir(dirOf(archiveDir, ms)).catch(() => [])).map((f) => Number(/^a-(\d+)\.json$/.exec(f)?.[1]) || 0));
     const id = `a-${String(last + 1).padStart(4, '0')}`; begins.add(key = `${ms}/${id}`);       // whoever reads it before the agent is called sees it at work, not stopped

@@ -1228,7 +1228,9 @@ html[data-theme=engine] .nb .pe-ray { display: none; } /* the years stand there 
 .mdl-opt[aria-checked=true] .mdl-mark { background: var(--ink, var(--accent)); }
 .mdl-opt[aria-checked=true] .mdl-label { font-weight: 500; }
 .mdl-other { color: var(--ground-soft); border-top: 1px solid var(--rule); margin-top: var(--s-1); padding-top: var(--s-2); }
-.mdl-custom { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-2) var(--s-3) var(--s-1); border-top: 1px solid var(--rule); margin-top: var(--s-1); }
+.mdl-custom { display: flex; flex-direction: column; gap: var(--s-1); padding: var(--s-2) var(--s-3) var(--s-1); border-top: 1px solid var(--rule); margin-top: var(--s-1); }
+.mdl-custom-row { display: flex; align-items: center; gap: var(--s-2); }
+.mdl-err { margin: 0; font: var(--t-1)/1.35 var(--f-label); color: var(--accent-ink, var(--accent)); }
 .mdl-input { flex: 1; min-width: 0; border: 0; border-bottom: 1px solid var(--rule); background: none; color: inherit; font: var(--t-2)/1.35 var(--f-label); padding: var(--s-1) 0; }
 .mdl-input:focus { outline: none; border-bottom-color: var(--accent); }
 .mdl-use { appearance: none; border: 0; background: none; color: var(--accent-ink, var(--accent)); font: var(--t-2)/1 var(--f-label); padding: var(--s-1); cursor: pointer; text-decoration: underline 1px; text-underline-offset: .2em; }

@@ -80,12 +80,15 @@ try {
     await page.waitForSelector('.mdl-list', { state: 'detached' });
     assert.match(await page.locator('.dlg .dl-who [data-agent="claude"]').textContent(), /Haiku/);
 
-    // ArrowDown on active agent opens list again; add custom model under "Another model…"
+    // ArrowDown on active agent opens list again; invalid model name is rejected visibly, bracketed suffix is accepted
     await page.locator('.dlg .dl-who [data-agent="claude"]').focus();
     await page.keyboard.press('ArrowDown');
     await page.waitForSelector('.mdl-list');
     await page.locator('.mdl-list .mdl-other').click();
-    await page.fill('.mdl-list .mdl-input', 'my-custom-claude');
+    await page.fill('.mdl-list .mdl-input', 'bad;model');
+    await page.press('.mdl-list .mdl-input', 'Enter');
+    await page.waitForSelector('.mdl-list .mdl-err:not([hidden])');
+    await page.fill('.mdl-list .mdl-input', 'sonnet[1m]');
     await page.press('.mdl-list .mdl-input', 'Enter');
     await page.waitForSelector('.mdl-list', { state: 'detached' });
 
@@ -93,7 +96,7 @@ try {
     await page.locator('.dlg .dl-who [data-agent="claude"]').click();
     await page.waitForSelector('.mdl-list');
     const afterCustom = await page.locator('.mdl-list .mdl-opt .mdl-label').allTextContents();
-    assert.ok(afterCustom.includes('my-custom-claude'), 'custom model must stay in list: ' + JSON.stringify(afterCustom));
+    assert.ok(afterCustom.includes('sonnet[1m]'), 'custom model must stay in list: ' + JSON.stringify(afterCustom));
     // Switch back to Haiku for reading
     await page.locator('.mdl-list .mdl-opt', { hasText: 'Haiku' }).click();
     await page.keyboard.press('Escape');

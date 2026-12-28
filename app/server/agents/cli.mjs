@@ -890,9 +890,9 @@ export function createStreamParser(agentId, onDelta, onCliError, onModel = null)
           emit(ev.delta.text);
         }
       } else if (obj.type === 'result') {
-        if (obj.modelUsage && typeof obj.modelUsage === 'object') {
-          const firstKey = Object.keys(obj.modelUsage)[0];
-          if (firstKey) noteModel(firstKey);
+        if (!reportedModel && obj.modelUsage && typeof obj.modelUsage === 'object') {
+          const keys = Object.keys(obj.modelUsage);
+          if (keys.length === 1) noteModel(keys[0]);
         }
         end = obj.is_error ? 'failed' : 'whole';
         if (obj.is_error) {
