@@ -404,7 +404,7 @@ try {
   });
   await runner.check('primary actions such as Search Open use Proof cobalt by night and day without affecting other themes', async () => {
     const p = await open('#library', 'night', [1920, 1080]);
-    await p.locator('#search-go').click();
+    await p.locator('#to-search').click();
     await p.waitForSelector('#finder:not([hidden]) input');
     await p.locator('#finder input').first().fill('Breakwater');
     await p.waitForSelector('#finder .fi-go .primary');
