@@ -105,6 +105,18 @@ try {
   await page.click('.gfoot-which');
   await page.click('.mind-menu >> text=Uranographia');
   await ready();
+  await runner.check('Back and Forward revisit the graph chosen in the menu', async () => {
+    await page.click('.gfoot-which');
+    await page.click('.mind-menu >> text=Planet');
+    const shown = id => page.waitForSelector('#graph-host[data-state=ready][data-graph=' + id + ']', { state: 'attached' });
+    await shown('planet');
+    await page.goBack();
+    await shown('celestial');
+    await page.goForward();
+    await shown('planet');
+    await page.goBack();
+    await shown('celestial');
+  });
   const book = await page.evaluate(() => {
     const A = ALEXANDRIA;
     return { id: A.works[0].id, title: A.works[0].title, chapter: A.texts.find(t => t.workId === A.works[0].id).id };
@@ -149,6 +161,8 @@ try {
     await page.waitForFunction(() => location.hash.startsWith('#reader/'));
     await page.goBack();
     await ready();
+    await page.waitForFunction(() => document.querySelector('#graph-host iframe:not([hidden])')?.contentWindow.graph?.lit()?.length);
+
   });
 
   await runner.check('a note you write, and a link in it, are in the graph you come back to; a word you mend leaves it as you left it', async () => {

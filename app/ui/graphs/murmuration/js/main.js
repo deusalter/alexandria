@@ -2062,22 +2062,42 @@ canvas.addEventListener('pointermove', (e) => {
   cam.vy = clamp(cam.vy + (dy / dt - cam.vy) * 0.35, -maxV, maxV);
 });
 canvas.addEventListener('pointerleave', () => { pointer.in = false; });
+function resolveTarget(x, y) {
+  const own = mine.hit(x, y), i = pickNode(x, y);
+  const birdDist = i >= 0 ? Math.hypot(...toScreen(homeX[i], homeY[i]).map((v, k) => v - (k ? y : x))) : Infinity;
+  if (own && (i < 0 || own.dist <= birdDist)) return { own: true, hit: own };
+  const name = app ? nameMeant(x, y) : -1;
+  if (name >= 0) return { flock: name, book: namesake(name), named: true, size: Infinity };
+  if (i >= 0) return { node: i, size: 2 * nodeR(i) };
+  const c = app ? flockAt(x, y) : pickFlock(x, y);
+  if (c >= 0) return { flock: c, book: namesake(c), size: 2 * cl[c].R * cam.zoom };
+  return {};
+}
 canvas.addEventListener('pointerup', (e) => {
   if (e.button) return;
   cam.dragging = false;
   if (down && !down.moved) {
-    const own = mine.pressed(e.clientX, e.clientY), name = own || !app ? -1 : nameMeant(e.clientX, e.clientY), i = own ? -1 : pickNode(e.clientX, e.clientY);
-    if (own) { /* a note of yours */ }
-    else if (name >= 0) { pointed = null; takeFlock(name, e.clientX, e.clientY); }
-    else if (app) {
-      if (i >= 0) app.pressed(i, e.clientX, e.clientY);
+    if (app) {
+      const tgt = resolveTarget(e.clientX, e.clientY);
+      if (tgt.own) mine.pressed(e.clientX, e.clientY);
+      else if (tgt.named) {
+        pointed = null;
+        if (tgt.book >= 0) app.pressed(tgt.book, e.clientX, e.clientY, { size: Infinity });
+        else { app.went(); flyToFlock(tgt.flock); }
+      } else if (tgt.node !== undefined) app.pressed(tgt.node, e.clientX, e.clientY, { size: tgt.size });
       else if (mine.held || ui.sel >= 0 || linkEdge >= 0 || pickLink(e.clientX, e.clientY) >= 0) app.pressed(-1, e.clientX, e.clientY);
-      else { const c = flockAt(e.clientX, e.clientY); if (c >= 0) takeFlock(c, e.clientX, e.clientY); }
-    } else if (i >= 0) { if (i === ui.sel && performance.now() - lastClick < 450) openPage(i); else select(i); lastClick = performance.now(); }
-    else {
-      const c = pickFlock(e.clientX, e.clientY);
-      if (c >= 0 && relZ() < 3) { select(-1); flyToFlock(c); }
-      else select(-1);
+      else if (tgt.flock >= 0) {
+        if (tgt.book >= 0) app.pressed(tgt.book, e.clientX, e.clientY, { size: tgt.size });
+        else { app.went(); flyToFlock(tgt.flock); }
+      }
+    } else {
+      const i = pickNode(e.clientX, e.clientY);
+      if (i >= 0) { if (i === ui.sel && performance.now() - lastClick < 450) openPage(i); else select(i); lastClick = performance.now(); }
+      else {
+        const c = pickFlock(e.clientX, e.clientY);
+        if (c >= 0 && relZ() < 3) { select(-1); flyToFlock(c); }
+        else select(-1);
+      }
     }
   }
   down = null;
@@ -2086,7 +2106,25 @@ canvas.addEventListener('pointerup', (e) => {
 const letGo = () => { cam.dragging = false; cam.vx = cam.vy = 0; cam.keys.clear(); down = null; };
 canvas.addEventListener('pointercancel', letGo);
 addEventListener('blur', letGo);
-canvas.addEventListener('dblclick', (e) => { if (app && !mine.opened(e.clientX, e.clientY)) { const i = pickNode(e.clientX, e.clientY); if (i >= 0) app.opened(i); } });
+canvas.addEventListener('contextmenu', (e) => {
+  if (!app) return;
+  e.preventDefault();
+  const tgt = resolveTarget(e.clientX, e.clientY);
+  if (tgt.own) mine.inspect(e.clientX, e.clientY);
+  else if (tgt.named) { pointed = null; if (tgt.book >= 0) app.inspect(tgt.book, e.clientX, e.clientY); else app.inspect(-1, e.clientX, e.clientY); }
+  else if (tgt.node !== undefined) app.inspect(tgt.node, e.clientX, e.clientY);
+  else if (tgt.flock >= 0 && tgt.book >= 0) app.inspect(tgt.book, e.clientX, e.clientY);
+  else app.inspect(-1, e.clientX, e.clientY);
+});
+canvas.addEventListener('dblclick', (e) => {
+  if (!app) return;
+  const tgt = resolveTarget(e.clientX, e.clientY);
+  if (tgt.own) mine.opened(e.clientX, e.clientY);
+  else if (tgt.named && tgt.book >= 0) app.doublePressed(tgt.book, e.clientX, e.clientY, { size: Infinity });
+  else if (tgt.node !== undefined) app.doublePressed(tgt.node, e.clientX, e.clientY, { size: tgt.size });
+  else if (tgt.flock >= 0 && tgt.book >= 0) app.doublePressed(tgt.book, e.clientX, e.clientY, { size: tgt.size });
+  else app.doublePressed(-1, e.clientX, e.clientY);
+});
 let lastClick = 0;
 // The flock whose name or whose birds are here, or that came down from here: a name stands for its flock as long as it can be read.
 function nameAt(x, y) {
@@ -2982,8 +3020,12 @@ if (HOSTED) app = mine.join({
   },
   view: () => { syncFly(); return { x: cam.x, y: cam.y, zoom: cam.zoom }; },
   giveBack: (v) => { giveBack(cameFrom || v); cameFrom = null; },
+  restore: (v) => { cameFrom = null; cam.brought = false; lastFree = null; chromeDirty = true; cam.fly = null; cam.anchor = null; cam.vx = cam.vy = 0; cam.x = v.x; cam.y = v.y; cam.zoom = v.zoom; cam.logZ = cam.targetLogZ = Math.log(v.zoom); },
   move: (dx, dy) => { cam.brought = false; step(dx, dy); },
   zoom: (times) => { cam.brought = false; zoomBy(times); },
+  zoomAt: (times, sx, sy) => { cam.brought = false; zoomAt(times, sx, sy, false); },
+  atMaxZoom: () => cam.zoom >= VIEW.near() * 0.96,
+  hovered: () => ui.hoverN,
   whole: () => { cam.brought = false; lastFree = null; chromeDirty = true; farX = FIT_X; farY = FIT_Y; flyTo(FIT_X, FIT_Y, fitZoom, REDUCED ? 0 : 1, null, REDUCED ? 0 : 0.7); },
 });
 // embed bridge: accept { type: 'graph.direct', list: [...] } strictly from window.parent (when embedded, or self when top-level),
