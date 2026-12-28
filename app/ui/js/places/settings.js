@@ -118,7 +118,7 @@ function look(host) {
     button.classList.add('set-face'); faces.push(say);
     return line(label, button);
   });
-  host.append(slot, row, lines(together(line('Light', light), line('Read', mode), line('Opens at', opens), line('Navigation', nav)), together(...choices)));
+  host.append(slot, row, lines(together(line('Light', light), line('Read', mode), line('Opens at', opens)), together(...choices), together(line('Navigation', nav))));
   draw();
   const stop = on('theme', draw);
   const leave = () => { list?.destroy(); stop(); };
