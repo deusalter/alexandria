@@ -112,17 +112,21 @@ await t.runner.check('beside an open note the edge of a long chapter does not tu
   const blocks = await p.evaluate(() => [...document.querySelectorAll('.column .blk')].filter(b => b._text?.startsWith('Crossing')).map(b => [b.dataset.block, (x => x > 0 && x < innerWidth / 2)(b.getBoundingClientRect().left), (x => x > innerWidth / 2 && x < innerWidth)(b.getBoundingClientRect().left)]));
   const left = blocks.filter(b => b[1]).slice(0, 3), right = blocks.find(b => b[2]);
   equal(left.length, 3, 'three on the left page ' + JSON.stringify(blocks.slice(0, 8))); ok(right, 'a paragraph on the right page');
-  for (const [n, [block]] of [...left, right].entries()) {
-    await select(p, block, 'Crossing ' + (blocks.findIndex(b => b[0] === block) + 1));
+  // The last stands on one line with the second.
+  for (const [n, [block, , , words]] of [...left, right, [left[1][0], 0, 0, 'began before light']].entries()) {
+    await select(p, block, words || 'Crossing ' + (blocks.findIndex(b => b[0] === block) + 1));
     await p.locator('.selbar:visible').getByRole('button', { name: 'Note', exact: true }).click();
     await p.waitForFunction(() => document.activeElement?.matches('.nt'));
     await p.keyboard.insertText('Note ' + (n + 1)); await p.keyboard.press('Escape'); await leaf.waitFor({ state: 'hidden' });
     await p.waitForFunction(n => { const all = [...document.querySelectorAll('mark.hl')]; return all.length === n && !all.some(m => m.dataset.a.includes('draft-')); }, n + 1);
   }
-  const was = await signs(); equal(new Set(Object.values(was)).size, 4, 'four signs ' + JSON.stringify(was));
-  await p.locator('.column mark.hl').nth(1).click(); await leaf.waitFor();
-  await p.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
-  equal(await signs(), was, 'with one of them open');
+  const was = await signs(); equal(new Set(Object.values(was)).size, 5, 'five signs ' + JSON.stringify(was));
+  for (const nth of [2, 1]) {
+    if (await leaf.isVisible()) { await p.keyboard.press('Escape'); await leaf.waitFor({ state: 'hidden' }); }
+    await p.locator('.column mark.hl').nth(nth).click(); await leaf.waitFor();
+    await p.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    equal(await signs(), was, 'with number ' + nth + ' open');
+  }
   const first = await sheet();
   await p.mouse.click(1280 - 5, 400); await leaf.waitFor({ state: 'hidden' }); await p.waitForTimeout(400);
   equal(await sheet(), first, 'the press only closed the note');

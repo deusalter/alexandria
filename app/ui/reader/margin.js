@@ -109,9 +109,9 @@ export function layoutMargins(P, { view = null, tethers = true, skipBook = false
   let no = 0, own = 0;
   const lentOf = (side) => P.items.right
     .filter((it) => it.leaf && it.el.dataset.no && it.kind === 'yours')
-    .map((it) => topOf(it, view))
-    .filter((r) => r && (!view?.spread || (r.left < view.middle) === (side === 'left')))
-    .map((r) => r.top - body.top);
+    .map((it) => ({ it, r: topOf(it, view) }))
+    .filter(({ r }) => r && (!view?.spread || (r.left < view.middle) === (side === 'left')))
+    .map(({ it, r }) => ({ y: r.top - body.top, order: it.order || 0, at: P.items.right.indexOf(it) }));
   for (const side of ['left', 'right']) {
     const items = all[side], off = P[side].getBoundingClientRect().top - body.top;   // the margin may begin below the body's edge
     items.forEach((it) => { if (it.el.hidden === it._shown) it.el.hidden = !it._shown; if (it._shown && it._fold) fold(it, false); });
@@ -122,10 +122,11 @@ export function layoutMargins(P, { view = null, tethers = true, skipBook = false
     for (const it of items) if (!it._shown) { if (it.el.dataset.no) delete it.el.dataset.no; const m = it.last?.(); if (m?.dataset.no) delete m.dataset.no; }
     // One that is open in a leaf keeps its sign, and those after it theirs.
     const lent = lentOf(side); let sideOwn = 0;
+    const before = (it) => lent.filter((x) => (x.y - it._y || x.order - (it.order || 0) || x.at - P.items.right.indexOf(it)) < 0).length;
     for (const it of shown) if (/^(yours|back)$/.test(it.kind)) {
       const far = Boolean(view?.spread && ((it._ar.left < view.middle) !== (side === 'left')));
       if (far || (skipBook && it.kind === 'yours')) {
-        it.el.dataset.no = it.kind === 'yours' ? SIGNS[(own + sideOwn++ + lent.filter((y) => y <= it._y).length) % SIGNS.length] : ++no;
+        it.el.dataset.no = it.kind === 'yours' ? SIGNS[(own + sideOwn++ + before(it)) % SIGNS.length] : ++no;
         const m = it.last?.(); if (m) m.dataset.no = it.el.dataset.no;
       } else {
         if (it.el.dataset.no) delete it.el.dataset.no;
