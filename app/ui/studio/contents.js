@@ -78,6 +78,7 @@ export function makeContents(o) {
     if (rows[on] !== r) choose(rows.indexOf(r), null);
     editingKey = r.key;
     placeCard();
+    card.scrollIntoView({ block: 'nearest' });
     if (focusField) { name.focus({ preventScroll: true }); name.select?.(); }
   }
   function closeEdit(focusList = false) {
@@ -114,7 +115,9 @@ export function makeContents(o) {
         });
       }
     }
-    lay(list, [...out, endBar, gap]); let at = rows.findIndex((r) => r.key === key); if (at < 0) at = rows.findIndex((r) => r.i === cur && !r.inner); choose(Math.max(0, at), keep && !calm ? 'nearest' : null); if (calm) putBack(list, at_, '.pp-row', (x) => x.id); sums();
+    const kids = [];
+    for (const elRow of out) { kids.push(elRow); if (editingKey && elRow._r?.key === editingKey && !card.hidden) kids.push(card); }
+    lay(list, [...kids, endBar, gap]); let at = rows.findIndex((r) => r.key === key); if (at < 0) at = rows.findIndex((r) => r.i === cur && !r.inner); choose(Math.max(0, at), keep && !calm ? 'nearest' : null); if (calm) putBack(list, at_, '.pp-row', (x) => x.id); sums();
   }
   function sums() {
     titleLink.textContent = o.meta().title || UNTITLED;

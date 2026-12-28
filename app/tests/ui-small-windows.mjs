@@ -46,8 +46,8 @@ try {
       const found = []; await go(p, DRAFT);
       for (const [word, shown] of [['Contents', '.desk-panel:not([hidden]) .pp-end'], ['Notes', '.beside-book'], ['Type', '.type-line:not([hidden]) .dial']]) {
         await p.locator('.read-foot').getByRole('button', { name: word, exact: true }).click(); await p.waitForSelector(shown); await still(p);
-        const foot = await p.evaluate(() => { const b = document.querySelector('.desk-panel:not([hidden]) .pp-end')?.getBoundingClientRect(), f = document.querySelector('.read-foot').getBoundingClientRect(); return !b || b.bottom <= f.top + 1; });
-        if (!foot) found.push(`${SIZES[i + 1].join('×')} ${word}: New chapter lies on the foot`);
+        const foot = await p.evaluate(() => { const b = document.querySelector('.desk-panel:not([hidden]) .pp-list')?.getBoundingClientRect(), f = document.querySelector('.read-foot').getBoundingClientRect(); return !b || b.bottom <= f.top + 1; });
+        if (!foot) found.push(`${SIZES[i + 1].join('×')} ${word}: Contents list lies on the foot`);
         for (const w of await outOfReach(p)) found.push(`${SIZES[i + 1].join('×')} ${word}: ${w}`);
         await p.keyboard.press('Escape'); await p.keyboard.press('Escape'); await p.waitForFunction((s) => !document.querySelector(s)?.checkVisibility(), shown);
       }

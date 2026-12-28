@@ -174,7 +174,8 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
       summary: i === 44 ? 'A long winter crossing across the northern flats.' : `Plan for ${i + 1}.`,
       text: `Words of chapter ${i + 1}. `.repeat(12),
     }));
-    const a = await t.archive({ title: 'Eighty Chapters', kind: 'novel', targetWords: 80000, chapters: chapters80 });
+    const a = await t.archive({ title: 'Eighty Chapters', kind: 'novel', chapters: chapters80 });
+    await a.api('PATCH', '/api/manuscripts/' + t.MS, { targetWords: 80000 });
     const p = await open(a, `/${t.MS}/45`, await t.context({ viewport: { width: 1280, height: 800 } })); await here(p);
     await p.click('.read-foot button:text-is("Contents")'); await p.waitForSelector('.desk-panel[aria-label="Contents"]:not([hidden])');
     const state = await p.evaluate(() => {

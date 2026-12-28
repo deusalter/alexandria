@@ -104,7 +104,7 @@ const checks = [
     const { p } = await open([['The Weighbridge at the End of the Road', 'word '.repeat(1200)], ['Two', 'word '.repeat(90)], ['Three', '']]); await contents(p);
     for (const [width, theme] of [[1280, 'mordant'], [1920, 'glossa'], [1000, 'selvedge']]) {
       await p.setViewportSize({ width, height: 800 }); await p.evaluate((x) => AX.userSetTheme(x), theme); await p.evaluate(() => document.fonts.ready); await settle(p);
-      await until(() => p.$$eval(ROW + '.chapter', (l) => l.map((e) => { const r = (s) => e.querySelector(s).getBoundingClientRect(), a = r('.pp-rule'), b = r('.pp-t'), c = r('.pp-w'); return [a.left - b.left, a.right - c.right, a.top - b.bottom].map(Math.round); })), (x) => x.length === 3 && x.every(([a, b, c]) => Math.abs(a) <= 1 && Math.abs(b) <= 1 && c >= 0 && c < 10), theme + ' at ' + width);
+      await until(() => p.$$eval(ROW + '.chapter', (l) => l.map((e) => { const r = (s) => e.querySelector(s).getBoundingClientRect(), a = r('.pp-rule'), b = r('.pp-t'), m = e.querySelector('.pp-more')?.getBoundingClientRect(), c = m && m.width ? m : r('.pp-w'); return [a.left - b.left, a.right - c.right, a.top - b.bottom].map(Math.round); })), (x) => x.length === 3 && x.every(([a, b, c]) => Math.abs(a) <= 1 && Math.abs(b) <= 1 && c >= 0 && c < 10), theme + ' at ' + width);
     }
   }),
   () => check('among many chapters you go to one by its number or by letters of its name, in Contents and in Search', async () => {
