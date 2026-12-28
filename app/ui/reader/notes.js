@@ -581,12 +581,12 @@ export function makeNotes(o) {
   on(host, 'copy', (e) => { if (e.target.closest?.(EDIT)) return; const sel = current(); if (!sel) return; e.preventDefault(); e.clipboardData.setData('text/plain', sourced(said(sel))); });
 
   function flush() {
+    if (host.contains(document.activeElement) && document.activeElement.matches(EDIT)) document.activeElement.blur();
+    for (const keep of [...unsent.values()]) keep(true);
     leaf.close();
     hide();
     glow?.clear();
     last = '';
-    if (host.contains(document.activeElement) && document.activeElement.matches(EDIT)) document.activeElement.blur();
-    for (const keep of [...unsent.values()]) keep(true);
   }
 
   return { items, leaf, follow, selectAll, mark, unmark: remove, marked: (sel) => sel.parts.length === 1 ? same(pageOf(sel.parts[0].el), sel.parts[0]) : null, note, ask, quote, copy, hide, flush, current, undo, open: (page, id) => { const m = page.chapter.marks?.find((x) => x.id === id); if (m?.note) begin(page, m); },

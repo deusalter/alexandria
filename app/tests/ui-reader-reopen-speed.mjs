@@ -161,6 +161,61 @@ try {
     assert.equal(other.textId, textsB[0], `expected ${bookB.title}, got ${JSON.stringify(other)}`);
   });
 
+  await runner.check('Half-written note flushes on suspend, book rename refreshes on return, and leaving pauses reading clock', async () => {
+    const clockEvents = [];
+    await page.route('**/api/reading/clock', async (route) => {
+      try { clockEvents.push(JSON.parse(route.request().postData() || '{}')); } catch {}
+      await route.continue();
+    });
+
+    await page.evaluate(() => document.querySelector('.book.reading-now .column')?.focus());
+    await page.keyboard.press('n');
+    await page.waitForSelector('.note .nt');
+    const draft = 'Suspended before debounce';
+    await page.keyboard.type(draft);
+
+    // Leave immediately before the 700ms note debounce via hash navigation
+    await page.evaluate(() => { location.hash = '#human-memory'; });
+    await page.waitForSelector('.nts, .page.days');
+    await page.waitForTimeout(300);
+
+    const corpus = await (await fetch(`${srv.baseUrl}/api/corpus.json`, { headers: srv.headers })).json();
+    assert.ok((corpus.annotations || []).some((a) => (a.note || '').includes(draft)), 'half-written note flushed to server on suspend');
+
+    // Rename bookB while Reader is suspended
+    const renamed = 'Second Monograph (Revised)';
+    await page.evaluate(async ({ id, title }) => {
+      const { api, refresh } = await import('/ui/js/archive.js');
+      await api('PATCH', `/api/works/${encodeURIComponent(id)}`, { title });
+      await refresh();
+    }, { id: bookB.id, title: renamed });
+
+    // Return via Back: must mount fresh with the renamed title and keep the saved note
+    await page.goBack();
+    await page.waitForSelector('.book.reading-now .blk');
+    const afterReturn = await page.evaluate(() => ({
+      h1: document.querySelector('.reading-host h1')?.textContent?.trim() || '',
+      notes: [...document.querySelectorAll('.note .nt')].map((el) => el.innerText.trim()),
+    }));
+    assert.equal(afterReturn.h1, renamed, `expected renamed title, got ${JSON.stringify(afterReturn)}`);
+    assert.ok(afterReturn.notes.some((t) => t.includes(draft)), `expected note preserved, got ${JSON.stringify(afterReturn)}`);
+
+    // Verify leaving to Notes sends blur and does not pulse while away, and closing preserves last place
+    await page.waitForTimeout(400);
+    const beforeLeaveN = clockEvents.length;
+    await page.evaluate(() => { location.hash = '#human-memory'; });
+    await page.waitForSelector('.nts, .page.days');
+    await page.waitForTimeout(300);
+    assert.ok(clockEvents.slice(beforeLeaveN).some((e) => e.event === 'blur'), 'leaving Reader blurs reading clock');
+    const afterLeaveN = clockEvents.length;
+    await page.waitForTimeout(900);
+    assert.equal(clockEvents.slice(afterLeaveN).filter((e) => e.event !== 'blur').length, 0, 'no active reading pulses while away');
+
+    await page.evaluate(() => window.dispatchEvent(new Event('alexandria:closing')));
+    const keptPlace = await page.evaluate((wid) => window.AX.store.get('place.' + wid, null), bookB.id);
+    assert.equal(keptPlace?.textId, textsB[0], `last place preserved on close: ${JSON.stringify(keptPlace)}`);
+  });
+
   assert.equal(pageErrors.length, 0, `unexpected page errors: ${pageErrors.join('; ')}`);
 } finally {
   await browser.close();
