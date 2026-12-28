@@ -4998,12 +4998,17 @@ export class ArchiveIndex extends EventEmitter {
 
       const anchorRaw = s.anchor && typeof s.anchor === 'object' ? s.anchor : {};
       const residueRaw = s.residue && typeof s.residue === 'object' ? s.residue : {};
-      const response = Array.isArray(s.response)
-        ? s.response.map((p) => safeToString(p))
+      let response = Array.isArray(s.response)
+        ? s.response.map((p) => safeToString(p)).filter(Boolean)
         : (typeof s.response === 'string' && s.response.trim() ? splitParagraphs(s.response) : []);
+      if (response.length === 0 && Array.isArray(s.turns)) {
+        const firstDone = s.turns.find((t) => t && t.by && t.by !== 'you' && t.status !== 'failed' && typeof t.text === 'string' && t.text.trim());
+        if (firstDone) response = splitParagraphs(firstDone.text);
+      }
 
       const norm = {
         id: (typeof s.id === 'string' && s.id) || path.basename(fileName, '.json'),
+        ...(s.kind === 'explain' ? { kind: 'explain', ...(s.explain && typeof s.explain === 'object' ? { explain: s.explain } : {}) } : {}),
         date: (typeof s.date === 'string' && s.date) || todayIso(),
         surface: (typeof s.surface === 'string' && s.surface) || 'reader',
         agent: (typeof s.agent === 'string' && s.agent) || 'claude',

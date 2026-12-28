@@ -1,0 +1,1916 @@
+// One place that decides what an agent is told for Reader questions (Explain, Ask, thread
+// replies, and Quick questions — and ready for Notes & Studio callers to plug in).
+//
+// Hard invariants enforced here once:
+// 1. Privacy: uses ONLY the existing privacy functions (`exclusionsForAgents`,
+//    `loadArchiveExclusionMap`, `matchExclusion`, `isMemoryEntryExcluded`,
+//    `filterPriorTurnsForPrivacy`, `closedNames`/`withoutNames`, `given`).
+// 2. Horizon: NOTHING after the furthest place read or the end of the page in view (whichever
+//    is later) may ever enter context — not later blocks, footnotes, chapter titles, earlier
+//    questions/answers, notes/marks, search hits, agent memory, or cached story-so-far.
+// 3. Per-book "leave out": anything the person chose to leave out for this book stays out.
+// 4. Budget order (a -> b -> c -> d -> e) with leftover room rolling forward so total stays
+//    within KNOWS_MAX_CHARS (12,000), and Quick mode gets ONLY a, the thread, and 2 nearest of b.
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { withArchiveIndex } from '../archive.mjs';
+import { displayBook, displayChapter } from '../book-title.mjs';
+import { STOP_WORDS } from '../connections/text-utils.mjs';
+import { atomicWriteJson, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
+import { closedNames, withoutNames } from '../memory/closed-names.mjs';
+import { withArchiveLock } from '../memory/lock.mjs';
+import {
+  exclusionsForAgents,
+  loadArchiveExclusionMap,
+  matchExclusion,
+  resolveAnchorRef,
+} from '../memory/index.mjs';
+import { readAllowedLinkedNote } from '../memory/linked-notes.mjs';
+import { askedFor, findPassages } from '../search.mjs';
+import { AGENT_DISPLAY_NAME } from './cli.mjs';
+import { given } from '../../ui/desk/withheld.js';
+
+export const KNOWS_MAX_BLOCK_CHARS = 2_400;
+export const KNOWS_MAX_CHARS = 12_000;
+export const QUICK_MAX_CHARS = 3_600;
+
+// Share of the 12,000-char room in priority order (a -> b -> c -> d -> e); unused room rolls forward.
+const SHARE_A_CORE = 3_600;
+const SHARE_B = 3_000;
+const CAP_B = 4_200;
+const SHARE_C = 1_200;
+const CAP_C = 1_600;
+const SHARE_D = 1_600;
+const CAP_D = 2_600;
+const SHARE_E = 2_000;
+const CAP_E = 2_800;
+
+const QUICK_A_CAP = 2_400;
+const QUICK_B_CAP = 1_200;
+const QUICK_B_COUNT = 2;
+
+const MAX_RELEVANT_THREADS = 6;
+const MAX_OTHER_QUESTIONS = 25;
+const MAX_BOOK_NOTES = 8;
+const MAX_EARLIER_HITS = 6;
+const MAX_STORY_ENTRIES = 12;
+const SEARCH_MAX_CHAPTERS = 8;
+
+const PRONOUN_RE = /\b(?:he|him|his|himself|she|her|hers|herself|they|them|their|theirs|themselves|we|us|our|ours)\b/i;
+const TEXT_REF_IN_PROSE_RE = /\b(t-[a-z0-9][a-z0-9-]*)(?::(\d+))?\b/gi;
+
+// Common capitalized sentence starters that are not proper names.
+const COMMON_CAPS = new Set(
+  (
+    'a an and are as at be because been before being between both but by can could did do does doing done down ' +
+    'during each either else enough even ever every everyone everything few first for from further had has have ' +
+    'having he her here herself him himself his how however i if in indeed inside instead into is it its itself ' +
+    'just keep kept knew know last later least leave left less let like little long look looked made make many ' +
+    'may me might more most much must my myself near never new next night no none nor not nothing now of off ' +
+    'often oh on once one only open or other others our ours out outside over own perhaps quite rather really ' +
+    'right said same saw say says see seem seemed seen several shall she should since so some someone something ' +
+    'sometimes soon still stood stop stopped such suddenly sure take taken tell than that the their them ' +
+    'themselves then there these they thing things think this those though thought three through thus time to ' +
+    'today together told too took toward towards true truly turn turned two under until up upon us very wait ' +
+    'was way we well went were what whatever when where whether which while who whom whose why will with ' +
+    'within without would yes yet you your yours yourself alas ah come go listen look wait stop don didn ' +
+    'doesn won wouldn couldn shouldn isn aren wasn weren haven hasn hadn chapter part book section prologue ' +
+    'epilogue monday tuesday wednesday thursday friday saturday sunday january february march april may june ' +
+    'july august september october november december mr mrs ms miss dr sir lord lady explain more'
+  ).split(/\s+/)
+);
+
+function httpError(statusCode, message) {
+  const err = new Error(message);
+  err.statusCode = statusCode;
+  return err;
+}
+
+function extractBlockText(block, { withEmphasis = false } = {}) {
+  if (!block || typeof block !== 'object') return '';
+  let text = '';
+  if (typeof block.text === 'string') {
+    text = block.text;
+    if (withEmphasis && Array.isArray(block.em) && block.em.length > 0) {
+      const spans = block.em
+        .filter((s) => Array.isArray(s) && Number.isInteger(s[0]) && Number.isInteger(s[1]) && s[1] > s[0] && s[0] >= 0 && s[1] <= text.length)
+        .sort((a, b) => a[0] - b[0]);
+      if (spans.length > 0) {
+        let out = '';
+        let cursor = 0;
+        for (const [start, end] of spans) {
+          if (start < cursor) continue;
+          out += text.slice(cursor, start);
+          const inner = text.slice(start, end);
+          const lead = /^\s*/.exec(inner)[0];
+          const trail = /\s*$/.exec(inner)[0];
+          const mid = inner.slice(lead.length, inner.length - trail.length);
+          out += mid ? `${lead}*${mid}*${trail}` : inner;
+          cursor = end;
+        }
+        out += text.slice(cursor);
+        text = out;
+      }
+    }
+  } else if (Array.isArray(block.lines)) {
+    text = block.lines
+      .map((l) => (typeof l === 'string' ? l : (l && typeof l.text === 'string' ? l.text : '')))
+      .join('\n');
+  }
+  if (block.speaker) text = `${block.speaker}: ${text}`;
+  return text.trim();
+}
+
+function footnoteText(fn) {
+  if (!fn || typeof fn !== 'object') return '';
+  if (Array.isArray(fn.paragraphs)) return fn.paragraphs.map((p) => String(p || '').trim()).filter(Boolean).join(' ');
+  return String(fn.text || '').trim();
+}
+
+function clipText(str, maxChars) {
+  const s = String(str || '').trim();
+  if (s.length <= maxChars) return s;
+  const cut = s.slice(0, maxChars - 1);
+  const space = cut.lastIndexOf(' ');
+  return (space > maxChars * 0.6 ? cut.slice(0, space) : cut).trimEnd() + '…';
+}
+
+/** First one or two plain sentences of an answer, bounded by maxChars. */
+function firstSentences(text, maxChars = 240) {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return '';
+  if (clean.length <= maxChars) return clean;
+  const sents = clean.match(/[^.!?]+[.!?]+(?:\s+|$)/g);
+  if (sents && sents.length > 0) {
+    let out = sents[0].trim();
+    if (out.length <= maxChars && sents.length > 1 && out.length + 1 + sents[1].trim().length <= maxChars) {
+      out += ' ' + sents[1].trim();
+    }
+    if (out.length <= maxChars) return out;
+  }
+  return clipText(clean, maxChars);
+}
+
+function normalizePlaceRef(raw) {
+  if (!raw) return null;
+  if (typeof raw === 'string') {
+    const s = raw.trim();
+    if (!s) return null;
+    if (s.includes(':')) {
+      const textId = s.split(/[:#]/)[0];
+      return { textId, block: s };
+    }
+    return { textId: s, block: null };
+  }
+  if (typeof raw !== 'object') return null;
+  const rawBlock = raw.block !== undefined && raw.block !== null && String(raw.block).trim()
+    ? String(raw.block).trim()
+    : (typeof raw.blockId === 'string' && raw.blockId.trim() ? raw.blockId.trim() : null);
+  let textId = typeof raw.textId === 'string' && raw.textId.trim() ? raw.textId.trim() : null;
+  if (!textId && typeof raw.ref === 'string' && raw.ref.trim().startsWith('t-')) {
+    textId = raw.ref.trim().split(/[:#]/)[0];
+  }
+  if (!textId && rawBlock && rawBlock.startsWith('t-') && rawBlock.includes(':')) {
+    textId = rawBlock.split(/[:#]/)[0];
+  }
+  if (!textId && !rawBlock) return null;
+  const out = { textId, block: rawBlock };
+  if (raw.end === true) out.end = true;
+  if (Number.isInteger(raw.chapterIdx)) out.chapterIdx = raw.chapterIdx;
+  if (Number.isInteger(raw.blockIdx)) out.blockIdx = raw.blockIdx;
+  return out;
+}
+
+export function normalizeExplainInput(rawExplain, existingThread = null, rawPrompt = '') {
+  const isExplainThread = existingThread?.kind === 'explain';
+  if (!rawExplain && !isExplainThread) return null;
+  const obj = rawExplain && typeof rawExplain === 'object' && !Array.isArray(rawExplain) ? rawExplain : {};
+  const cleanPrompt = typeof rawPrompt === 'string' ? rawPrompt.trim() : '';
+
+  let depth = typeof obj.depth === 'string' ? obj.depth.trim().toLowerCase() : '';
+  if (depth !== 'brief' && depth !== 'more' && depth !== 'followup') {
+    if (!existingThread) depth = 'brief';
+    else depth = cleanPrompt ? 'followup' : 'more';
+  }
+
+  return {
+    depth,
+    wholePage: Boolean(obj.wholePage ?? existingThread?.explain?.wholePage),
+    pageStart: normalizePlaceRef(obj.pageStart),
+    pageEnd: normalizePlaceRef(obj.pageEnd),
+    passageEnd: normalizePlaceRef(obj.passageEnd),
+    furthest: normalizePlaceRef(obj.furthest),
+  };
+}
+
+export function defaultExplainPrompt(explainSpec) {
+  if (!explainSpec) return '';
+  if (explainSpec.depth === 'more') return 'More';
+  return explainSpec.wholePage ? 'Explain this page' : 'Explain this passage';
+}
+
+export function comparePos(a, b) {
+  if (!a && !b) return 0;
+  if (!a) return -1;
+  if (!b) return 1;
+  if (a.chapterIdx !== b.chapterIdx) return a.chapterIdx - b.chapterIdx;
+  return a.blockIdx - b.blockIdx;
+}
+
+function resolveBlockIdx(blocks, textId, blockSpec, quote = '', { defaultEnd = false } = {}) {
+  if (!Array.isArray(blocks) || blocks.length === 0) return -1;
+  let idx = -1;
+  if (blockSpec) {
+    const spec = String(blockSpec).trim();
+    const fullBlockId = spec.includes(':') ? spec : `${textId}:${spec}`;
+    const numMatch = spec.match(/(\d+)$/);
+    const blockNum = numMatch ? Number(numMatch[1]) : NaN;
+    idx = blocks.findIndex((b) => b && (b.id === spec || b.id === fullBlockId));
+    if (idx < 0 && !Number.isNaN(blockNum)) idx = blocks.findIndex((b) => b?.n === blockNum);
+    if (idx < 0 && !Number.isNaN(blockNum) && blockNum >= 1 && blockNum <= blocks.length) idx = blockNum - 1;
+  }
+  if (idx < 0 && quote) {
+    const needle = String(quote).replace(/\s+/g, ' ').trim().slice(0, 60);
+    if (needle) {
+      idx = blocks.findIndex((b) => extractBlockText(b).replace(/\s+/g, ' ').includes(needle));
+    }
+  }
+  if (idx < 0) {
+    return defaultEnd ? blocks.length - 1 : 0;
+  }
+  return Math.max(0, Math.min(blocks.length - 1, idx));
+}
+
+function bookHasAnyExclusion(exclusions, workId, chaptersUpToHorizon, archiveMap, storyUpdatedAt = null) {
+  if (!exclusions || !Array.isArray(exclusions.items) || exclusions.items.length === 0) return false;
+  if (matchExclusion(exclusions, workId, { workId, kind: 'work' }, archiveMap)) return true;
+  const textIdSet = new Set(chaptersUpToHorizon.map((c) => c.id));
+  for (const ch of chaptersUpToHorizon) {
+    if (matchExclusion(exclusions, ch.id, { workId, textId: ch.id, kind: 'text' }, archiveMap)) return true;
+  }
+  const rulesChangedAfterStory = !storyUpdatedAt || !exclusions.updated || exclusions.updated > storyUpdatedAt;
+  for (const ex of exclusions.items) {
+    const ref = typeof ex?.ref === 'string' ? ex.ref : '';
+    if (!ref) continue;
+    if (ref === workId) return true;
+    if (ref.startsWith('t-')) {
+      const tid = ref.split(/[:#]/)[0];
+      if (textIdSet.has(tid)) return true;
+    }
+    if (rulesChangedAfterStory && (ref === 'all:notes' || (ref.startsWith('a-') && archiveMap?.annotationToWork?.get(ref)?.workId === workId))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// ---------- Per-book "story so far" store (books/<workId>/story.json) ----------
+
+function storyFilePath(archiveDir, workId) {
+  return safeResolve(archiveDir, 'books', workId, 'story.json');
+}
+
+function normalizeStoryEntry(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const summary = typeof raw.summary === 'string' ? raw.summary.trim() : '';
+  const h = raw.horizon && typeof raw.horizon === 'object' ? raw.horizon : null;
+  if (!summary || !h || typeof h.textId !== 'string' || !Number.isInteger(h.chapterIdx) || !Number.isInteger(h.blockIdx)) {
+    return null;
+  }
+  return {
+    horizon: {
+      textId: h.textId,
+      chapterIdx: h.chapterIdx,
+      blockId: typeof h.blockId === 'string' ? h.blockId : null,
+      blockIdx: h.blockIdx,
+    },
+    summary,
+    agent: typeof raw.agent === 'string' ? raw.agent : null,
+    threadId: typeof raw.threadId === 'string' ? raw.threadId : null,
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : null,
+  };
+}
+
+export async function readBookStory(archiveDir, workId) {
+  if (typeof workId !== 'string' || !/^w-[a-z0-9._-]+$/i.test(workId.trim())) {
+    return { version: 1, workId: workId || '', entries: [], latest: null };
+  }
+  const cleanWorkId = workId.trim();
+  const raw = await readJsonIfExists(storyFilePath(archiveDir, cleanWorkId), null);
+  const entries = (Array.isArray(raw?.entries) ? raw.entries : [])
+    .map(normalizeStoryEntry)
+    .filter(Boolean)
+    .sort((a, b) => comparePos(a.horizon, b.horizon));
+  return {
+    version: 1,
+    workId: cleanWorkId,
+    entries,
+    latest: entries.length > 0 ? entries[entries.length - 1] : null,
+  };
+}
+
+export async function readBookStoryAtHorizon(archiveDir, workId, horizon, { exclusions = null, archiveMap = null, chapters = [] } = {}) {
+  if (!horizon) return null;
+  const story = await readBookStory(archiveDir, workId);
+  if (story.entries.length === 0) return null;
+
+  let chosen = null;
+  for (const entry of story.entries) {
+    if (comparePos(entry.horizon, horizon) <= 0) {
+      chosen = entry;
+    }
+  }
+  if (!chosen) return null;
+
+  if (exclusions && exclusions.items.length > 0) {
+    const upTo = chapters.slice(0, chosen.horizon.chapterIdx + 1);
+    if (bookHasAnyExclusion(exclusions, workId, upTo, archiveMap, chosen.updatedAt)) {
+      return null;
+    }
+  }
+  return chosen;
+}
+
+export async function saveBookStory(archiveDir, workId, { horizon, summary, agent = null, threadId = null }) {
+  const cleanSummary = typeof summary === 'string' ? summary.trim() : '';
+  if (!cleanSummary || !workId || !horizon || !Number.isInteger(horizon.chapterIdx) || !Number.isInteger(horizon.blockIdx)) {
+    return null;
+  }
+  const resolvedArchiveDir = path.resolve(archiveDir);
+  const metaPath = safeResolve(resolvedArchiveDir, 'books', workId, 'meta.json');
+  const metaExists = await fs.access(metaPath).then(() => true, () => false);
+  if (!metaExists) return null;
+
+  return withArchiveLock(resolvedArchiveDir, `story:${workId}`, async () => {
+    const existing = await readBookStory(resolvedArchiveDir, workId);
+    const entry = {
+      horizon: {
+        textId: horizon.textId,
+        chapterIdx: horizon.chapterIdx,
+        blockId: horizon.blockId || null,
+        blockIdx: horizon.blockIdx,
+      },
+      summary: clipText(cleanSummary, CAP_C),
+      agent: agent || null,
+      threadId: threadId || null,
+      updatedAt: new Date().toISOString(),
+    };
+
+    const kept = existing.entries.filter((e) => {
+      if (e.horizon.chapterIdx === entry.horizon.chapterIdx) {
+        return e.horizon.blockIdx < entry.horizon.blockIdx;
+      }
+      return true;
+    });
+    const sameChap = kept.filter((e) => e.horizon.chapterIdx === entry.horizon.chapterIdx);
+    const others = kept.filter((e) => e.horizon.chapterIdx !== entry.horizon.chapterIdx);
+    const next = [...others, ...sameChap.slice(-1), entry]
+      .sort((a, b) => comparePos(a.horizon, b.horizon));
+
+    const bounded = next.length <= MAX_STORY_ENTRIES
+      ? next
+      : [next[0], ...next.slice(-(MAX_STORY_ENTRIES - 1))];
+
+    const doc = { version: 1, workId, entries: bounded };
+    await atomicWriteJson(storyFilePath(resolvedArchiveDir, workId), doc);
+    return entry;
+  });
+}
+
+// ---------- Per-book "leave out" list (books/<workId>/knows-left-out.json) ----------
+
+function leftOutFilePath(archiveDir, workId) {
+  return safeResolve(archiveDir, 'books', workId, 'knows-left-out.json');
+}
+
+export async function readBookLeftOut(archiveDir, workId) {
+  if (typeof workId !== 'string' || !/^w-[a-z0-9._-]+$/i.test(workId.trim())) {
+    return { version: 1, workId: workId || '', leftOut: [] };
+  }
+  const cleanWorkId = workId.trim();
+  const raw = await readJsonIfExists(leftOutFilePath(archiveDir, cleanWorkId), null);
+  const leftOut = (Array.isArray(raw?.leftOut) ? raw.leftOut : [])
+    .filter((x) => x && typeof x.ref === 'string' && x.ref.trim())
+    .map((x) => ({
+      ref: x.ref.trim(),
+      kind: typeof x.kind === 'string' && x.kind.trim() ? x.kind.trim() : 'item',
+      label: typeof x.label === 'string' ? x.label.trim() : '',
+      addedAt: typeof x.addedAt === 'string' ? x.addedAt : null,
+    }));
+  return { version: 1, workId: cleanWorkId, leftOut };
+}
+
+/**
+ * Add or remove a ref (thread id `s-...`, note id `a-...`, chapter/block `t-...`,
+ * or category `kind:story` / `kind:notes` / `kind:earlier-questions` / `kind:earlier-places`)
+ * from this book's "leave out" list.
+ */
+export async function setBookLeftOut(archiveDir, workId, { ref, kind = 'item', label = '', leaveOut = true } = {}) {
+  if (typeof workId !== 'string' || !/^w-[a-z0-9._-]+$/i.test(workId.trim())) {
+    throw httpError(400, 'Invalid book id.');
+  }
+  const cleanWorkId = workId.trim();
+  const cleanRef = typeof ref === 'string' ? ref.trim() : '';
+  if (!cleanRef || /[\0\\]/.test(cleanRef) || cleanRef.includes('..')) {
+    throw httpError(400, 'A valid ref is required.');
+  }
+  const resolvedArchiveDir = path.resolve(archiveDir);
+  const metaPath = safeResolve(resolvedArchiveDir, 'books', cleanWorkId, 'meta.json');
+  const metaExists = await fs.access(metaPath).then(() => true, () => false);
+  if (!metaExists) throw httpError(404, `Book "${cleanWorkId}" not found.`);
+
+  return withArchiveLock(resolvedArchiveDir, `knows:${cleanWorkId}`, async () => {
+    const cur = await readBookLeftOut(resolvedArchiveDir, cleanWorkId);
+    const list = cur.leftOut.filter((x) => x.ref !== cleanRef);
+    if (leaveOut !== false) {
+      list.push({
+        ref: cleanRef,
+        kind: typeof kind === 'string' && kind.trim() ? kind.trim() : 'item',
+        label: typeof label === 'string' ? label.trim().slice(0, 140) : '',
+        addedAt: new Date().toISOString(),
+      });
+    }
+    const next = { version: 1, workId: cleanWorkId, leftOut: list };
+    await atomicWriteJson(leftOutFilePath(resolvedArchiveDir, cleanWorkId), next);
+    return next;
+  });
+}
+
+// ---------- Search-term extraction ----------
+
+function extractProperNames(text) {
+  const names = [];
+  const seen = new Set();
+  const add = (raw) => {
+    const clean = raw.replace(/^['"‘“(\[]+|['"’”)\],.;:!?]+$/g, '').trim();
+    if (!clean || clean.length < 2) return;
+    const low = clean.toLowerCase();
+    if (COMMON_CAPS.has(low) || STOP_WORDS.has(low) || seen.has(low)) return;
+    seen.add(low);
+    names.push(clean);
+  };
+
+  const midRe = /(?:[a-z,;:—–-]\s+)(["'‘“]?[A-Z\p{Lu}][\p{L}'’-]{1,28}(?:\s+[A-Z\p{Lu}][\p{L}'’-]{1,28})?)/gu;
+  for (const m of String(text || '').matchAll(midRe)) {
+    const phrase = m[1].replace(/^["'‘“]+/, '');
+    const parts = phrase.split(/\s+/);
+    if (parts.length === 2 && !COMMON_CAPS.has(parts[0].toLowerCase()) && !COMMON_CAPS.has(parts[1].toLowerCase())) {
+      add(phrase);
+    }
+    for (const p of parts) add(p);
+  }
+
+  const allCapRe = /\b([A-Z\p{Lu}][\p{L}'’-]{2,28})\b/gu;
+  for (const m of String(text || '').matchAll(allCapRe)) {
+    add(m[1]);
+  }
+  return names;
+}
+
+function extractRareTerms(text) {
+  const counts = new Map();
+  const words = String(text || '').toLowerCase().match(/[\p{L}]{4,28}/gu) || [];
+  for (const w of words) {
+    if (STOP_WORDS.has(w) || COMMON_CAPS.has(w)) continue;
+    counts.set(w, (counts.get(w) || 0) + 1);
+  }
+  return [...counts.entries()]
+    .sort((a, b) => (b[1] - a[1]) || (b[0].length - a[0].length))
+    .map(([w]) => w);
+}
+
+export function extractSearchTerms(passageText, precedingText = '', promptText = '', anchorQuote = '') {
+  const focus = [promptText, anchorQuote].filter(Boolean).join('\n');
+  const combined = [focus, passageText].filter(Boolean).join('\n');
+  const focusNames = extractProperNames(focus);
+  const allNames = extractProperNames(combined);
+  const names = [...new Set([...focusNames, ...allNames])];
+  const pronounOwners = [];
+  if (PRONOUN_RE.test(combined) && precedingText) {
+    const nameSet = new Set(names.map((n) => n.toLowerCase()));
+    const prevNames = extractProperNames(precedingText);
+    for (let i = prevNames.length - 1; i >= 0 && pronounOwners.length < 4; i--) {
+      const n = prevNames[i];
+      if (!nameSet.has(n.toLowerCase())) {
+        nameSet.add(n.toLowerCase());
+        pronounOwners.push(n);
+      }
+    }
+  }
+  const focusRare = extractRareTerms(focus);
+  const restRare = extractRareTerms(passageText);
+  const rare = [...new Set([...focusRare, ...restRare])];
+
+  const chosen = [];
+  const seen = new Set();
+  const push = (list, cap) => {
+    for (const item of list) {
+      if (chosen.length >= cap) break;
+      const low = item.toLowerCase();
+      if (seen.has(low)) continue;
+      seen.add(low);
+      chosen.push(item);
+    }
+  };
+  push(names, 6);
+  push(pronounOwners, 9);
+  push(rare, 14);
+  const namesLower = new Set([...names, ...pronounOwners].map((x) => x.toLowerCase()));
+  const focusLower = new Set([...focusNames, ...focusRare.slice(0, 8)].map((x) => x.toLowerCase()));
+  return {
+    names,
+    pronounOwners,
+    rare: rare.slice(0, 12),
+    namesLower,
+    focusLower,
+    allLower: new Set([...names, ...pronounOwners, ...rare.slice(0, 12)].map((x) => x.toLowerCase())),
+    query: chosen.join(' '),
+  };
+}
+
+// ---------- Part b: Earlier questions & answers in this book (fast SQLite read!) ----------
+
+function textCitesAfterHorizon(text, chapterIdxById, horizon, horizonBlocks) {
+  if (!text) return false;
+  for (const m of String(text).matchAll(TEXT_REF_IN_PROSE_RE)) {
+    const refTid = m[1];
+    if (!chapterIdxById.has(refTid)) continue;
+    const refCIdx = chapterIdxById.get(refTid);
+    if (refCIdx > horizon.chapterIdx) return true;
+    if (refCIdx === horizon.chapterIdx && m[2]) {
+      const refBIdx = resolveBlockIdx(horizonBlocks, refTid, `${refTid}:${m[2]}`, '');
+      if (refBIdx > horizon.blockIdx) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Load earlier threads on this book strictly <= horizon using the SQLite `summons` table
+ * (scales effortlessly to 400+ earlier questions in a few milliseconds).
+ *
+ * Returns:
+ * - `relevant`: top threads matching names/places/words or nearby (whole question + shortened answer + agent name)
+ * - `otherQuestions`: remaining earlier threads by question only, newest first (empty in `quick` mode)
+ */
+async function loadPartB(archiveDir, {
+  summonRows,
+  workId,
+  excludeThreadId = null,
+  chapters,
+  chapterIdxById,
+  horizon,
+  horizonChapter,
+  anchorPos,
+  exclusions,
+  archiveMap,
+  leftOutSet,
+  filterPriorTurns,
+  searchTerms,
+  promptText = '',
+  budget,
+  quick = false,
+}) {
+  if (budget <= 0 || leftOutSet.has('kind:earlier-questions') || !Array.isArray(summonRows) || summonRows.length === 0) {
+    return { relevant: [], otherQuestions: [], chars: 0 };
+  }
+
+  const titleById = new Map(chapters.map((c) => [c.id, c.title || c.id]));
+  const horizonBlocks = Array.isArray(horizonChapter?.blocks) ? horizonChapter.blocks : [];
+  const horizonBlockIdxById = new Map();
+  horizonBlocks.forEach((b, i) => {
+    if (b?.id) horizonBlockIdxById.set(b.id, i);
+  });
+  const excludeLower = excludeThreadId ? String(excludeThreadId).toLowerCase() : null;
+  const promptTerms = new Set(extractRareTerms(promptText));
+  const promptNames = new Set(extractProperNames(promptText).map((n) => n.toLowerCase()));
+
+  const candidates = [];
+  for (const row of summonRows) {
+    if (!row || !row.id) continue;
+    if (excludeLower && String(row.id).toLowerCase() === excludeLower) continue;
+    if (leftOutSet.has(row.id)) continue;
+
+    const aRef = typeof row.anchor_ref === 'string' ? row.anchor_ref.trim() : '';
+    if (!aRef.startsWith('t-')) continue;
+    const textId = aRef.split(/[:#]/)[0];
+    if (!chapterIdxById.has(textId)) continue;
+
+    const cIdx = chapterIdxById.get(textId);
+    if (cIdx > horizon.chapterIdx) continue;
+
+    let data;
+    try { data = JSON.parse(row.data_json); } catch { continue; }
+    if (!data || typeof data !== 'object') continue;
+
+    // Hard horizon: an Explain thread whose horizon is after ours counts as later and stays out.
+    if (data.explain?.horizon && comparePos(data.explain.horizon, horizon) > 0) continue;
+
+    let bIdx = 0;
+    if (cIdx === horizon.chapterIdx) {
+      if (aRef.includes(':')) {
+        bIdx = horizonBlockIdxById.has(aRef)
+          ? horizonBlockIdxById.get(aRef)
+          : resolveBlockIdx(horizonBlocks, textId, aRef, row.anchor_quote || '');
+        if (bIdx < 0 || bIdx > horizon.blockIdx) continue;
+      } else if (horizon.blockIdx < horizonBlocks.length - 1) {
+        const q = String(row.anchor_quote || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+        if (!q) continue;
+        const foundIdx = horizonBlocks.slice(0, horizon.blockIdx + 1)
+          .findIndex((b) => extractBlockText(b).replace(/\s+/g, ' ').includes(q));
+        if (foundIdx < 0) continue;
+        bIdx = foundIdx;
+      } else {
+        bIdx = horizon.blockIdx;
+      }
+    } else if (aRef.includes(':')) {
+      const m = aRef.match(/(\d+)$/);
+      bIdx = m ? Math.max(0, Number(m[1]) - 1) : 0;
+    }
+
+    // Privacy check on anchor ref & chapter/work.
+    if (exclusions.items.length > 0) {
+      if (matchExclusion(exclusions, aRef, { workId, textId }, archiveMap)) continue;
+    }
+
+    const rawPrompt = given(String(row.prompt || data.prompt || '')).trim();
+    const rawResp = Array.isArray(data.response) ? data.response.join(' ') : String(data.response || '');
+    const followupText = Array.isArray(data.followups)
+      ? data.followups.map((f) => (f && typeof f.text === 'string' ? f.text : '')).filter(Boolean).join(' ')
+      : '';
+    const answerText = firstSentences(rawResp || data.residue?.gloss || '', 240);
+    if (!rawPrompt && !answerText) continue;
+
+    // Reject if prompt, answer, or follow-ups cite a later chapter/block of this book.
+    if (textCitesAfterHorizon(`${rawPrompt}\n${rawResp}\n${followupText}`, chapterIdxById, horizon, horizonBlocks)) continue;
+
+    // Distance & topical overlap scoring.
+    const chapDist = Math.abs(cIdx - anchorPos.chapterIdx);
+    const blockDist = chapDist === 0 ? Math.abs(bIdx - anchorPos.blockIdx) : chapDist * 100 + Math.abs(bIdx - anchorPos.blockIdx);
+    const proximityScore = chapDist === 0
+      ? (blockDist <= 5 ? 10 : (blockDist <= 20 ? 6 : 3))
+      : (chapDist === 1 ? 2.5 : (chapDist <= 3 ? 1 : 0));
+
+    let topicScore = 0;
+    if (!quick) {
+      const hay = `${rawPrompt} ${row.anchor_quote || ''} ${answerText} ${followupText}`.toLowerCase();
+      for (const term of searchTerms.allLower) {
+        if (term.length >= 3 && hay.includes(term)) {
+          if (promptNames.has(term)) topicScore += 10;
+          else if (searchTerms.namesLower?.has(term)) topicScore += 8;
+          else if (promptTerms.has(term)) topicScore += 5;
+          else if (searchTerms.focusLower?.has(term)) topicScore += 4;
+          else topicScore += 1.5;
+        }
+      }
+    }
+
+    const agentId = row.agent || data.agent || 'claude';
+    const agentLabel = Array.isArray(data.two) && data.two.length > 0
+      ? data.two.map((a) => AGENT_DISPLAY_NAME[a] || a).join(' & ')
+      : (AGENT_DISPLAY_NAME[agentId] || agentId);
+    const chTitle = titleById.get(textId) || textId;
+    const place = `${chTitle} · ¶${bIdx + 1}`;
+
+    candidates.push({
+      id: row.id,
+      ref: aRef,
+      textId,
+      chapterIdx: cIdx,
+      blockIdx: bIdx,
+      blockDist,
+      date: row.date || data.date || '',
+      agentId,
+      agentLabel,
+      kind: data.kind || 'ask',
+      place,
+      chTitle,
+      quote: clipText(row.anchor_quote || '', 90),
+      question: rawPrompt || (data.kind === 'explain' ? 'Explain this passage' : ''),
+      answer: answerText,
+      score: quick ? -blockDist : (topicScore * 2 + proximityScore),
+      topicScore,
+      proximityScore,
+      data,
+    });
+  }
+
+  if (candidates.length === 0) return { relevant: [], otherQuestions: [], chars: 0 };
+
+  // When privacy exclusions exist, verify selected threads' turns via existing `filterPriorTurnsForPrivacy`.
+  const verifyThreadPrivacy = async (cand) => {
+    if (exclusions.items.length === 0 || typeof filterPriorTurns !== 'function') return cand;
+    const filePath = safeResolve(archiveDir, 'summons', `${cand.id}.json`);
+    const full = await readJsonIfExists(filePath, null).catch(() => null);
+    if (!full || !Array.isArray(full.turns) || full.turns.length === 0) return cand;
+    const checked = await filterPriorTurns(archiveDir, full, full.turns);
+    if (checked.excludedIds.size === 0) return cand;
+    const safeAgent = checked.allowed.find((t) => t && t.by !== 'you' && t.status === 'done' && t.text);
+    const safeHuman = checked.allowed.find((t) => t && t.by === 'you' && t.text);
+    if (!safeAgent && !safeHuman) return null;
+    // If either main question or answer was excluded, drop the whole candidate (fail closed).
+    if (!safeAgent || !safeHuman) return null;
+    return {
+      ...cand,
+      question: given(safeHuman.text).trim(),
+      answer: firstSentences(safeAgent.text, 240),
+    };
+  };
+
+  // Pick relevant / nearby threads first.
+  const maxRel = quick ? QUICK_B_COUNT : MAX_RELEVANT_THREADS;
+  const relPool = quick
+    ? [...candidates].sort((a, b) => (a.blockDist - b.blockDist) || b.date.localeCompare(a.date) || b.id.localeCompare(a.id))
+    : [...candidates].sort((a, b) => (b.score - a.score) || b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+
+  const relevantBudget = quick ? budget : Math.round(budget * 0.72);
+  const relevant = [];
+  const pickedIds = new Set();
+  let usedChars = 0;
+
+  for (const rawCand of relPool) {
+    if (relevant.length >= maxRel) break;
+    // In full mode, require either topical overlap or proximity (or take up to 2 most recent if none match).
+    if (!quick && rawCand.score <= 0 && relevant.length >= 2) break;
+    const cand = await verifyThreadPrivacy(rawCand);
+    if (!cand) continue;
+
+    const head = `[${cand.place}${cand.date ? ` · ${cand.date}` : ''} · answered by ${cand.agentLabel}]`;
+    const body = [
+      head,
+      cand.quote ? `Passage: "${cand.quote}"` : '',
+      `Question: ${cand.question}`,
+      cand.answer ? `${cand.agentLabel}: ${cand.answer}` : '',
+    ].filter(Boolean).join('\n');
+
+    if (usedChars + body.length > relevantBudget && relevant.length > 0) continue;
+    usedChars += body.length;
+    pickedIds.add(cand.id);
+    relevant.push({
+      id: cand.id,
+      ref: cand.id,
+      anchorRef: cand.ref,
+      workId,
+      textId: cand.textId,
+      kind: 'prior-question',
+      by: cand.agentId,
+      byName: cand.agentLabel,
+      date: cand.date,
+      place: cand.place,
+      question: cand.question,
+      answer: cand.answer,
+      title: `${cand.kind === 'explain' ? 'Earlier explanation' : 'Earlier question'} (${cand.place}, ${cand.agentLabel})`,
+      text: body,
+    });
+  }
+
+  // Remaining earlier threads by question only, newest first (omitted in `quick` mode!).
+  const otherQuestions = [];
+  if (!quick) {
+    const restPool = candidates
+      .filter((c) => !pickedIds.has(c.id))
+      .sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+
+    for (const rawCand of restPool) {
+      if (otherQuestions.length >= MAX_OTHER_QUESTIONS) break;
+      const cand = await verifyThreadPrivacy(rawCand);
+      if (!cand) continue;
+      const line = `[${cand.date ? `${cand.date} · ` : ''}${cand.place} · ${cand.agentLabel}] ${clipText(cand.question, 120)}`;
+      if (usedChars + line.length + 1 > budget) break;
+      usedChars += line.length + 1;
+      otherQuestions.push({
+        id: cand.id,
+        ref: cand.id,
+        anchorRef: cand.ref,
+        workId,
+        textId: cand.textId,
+        kind: 'prior-question-title',
+        by: cand.agentId,
+        byName: cand.agentLabel,
+        date: cand.date,
+        place: cand.place,
+        question: cand.question,
+        title: `Earlier question (${cand.place}, ${cand.agentLabel})`,
+        text: line,
+      });
+    }
+  }
+
+  return { relevant, otherQuestions, chars: usedChars };
+}
+
+// ---------- Part d: Person's own marks & notes in this book, near ones first (<= horizon) ----------
+
+async function loadPartD(archiveDir, {
+  workId,
+  chapters,
+  chapterIdxById,
+  horizon,
+  horizonChapter,
+  anchorPos,
+  exclusions,
+  archiveMap,
+  leftOutSet,
+  searchTerms,
+  budget,
+}) {
+  if (budget <= 0 || leftOutSet.has('kind:notes')) return { notes: [], chars: 0 };
+  const notesPath = safeResolve(archiveDir, 'notes', `${workId}.jsonl`);
+  const raw = await fs.readFile(notesPath, 'utf8').catch(() => '');
+  if (!raw.trim()) return { notes: [], chars: 0 };
+
+  const titleById = new Map(chapters.map((c) => [c.id, c.title || c.id]));
+  const horizonBlocks = Array.isArray(horizonChapter?.blocks) ? horizonChapter.blocks : [];
+  const horizonBlockIdxById = new Map();
+  horizonBlocks.forEach((b, i) => {
+    if (b?.id) horizonBlockIdxById.set(b.id, i);
+  });
+  const horizonFnBlockById = new Map();
+  for (const fn of Array.isArray(horizonChapter?.footnotes) ? horizonChapter.footnotes : []) {
+    if (fn?.id && fn.block) horizonFnBlockById.set(fn.id, fn.block);
+  }
+
+  const candidates = [];
+  for (const line of raw.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    let row;
+    try { row = JSON.parse(line); } catch { continue; }
+    if (!row || typeof row !== 'object') continue;
+
+    const target = typeof row.target === 'string' && row.target.trim()
+      ? row.target.trim()
+      : (typeof row.block === 'string' && row.block.trim() ? row.block.trim() : '');
+    const textId = (typeof row.textId === 'string' && row.textId.trim())
+      || (target.startsWith('t-') ? target.split(/[:#]/)[0] : '');
+    if (!textId || !chapterIdxById.has(textId)) continue;
+
+    const cIdx = chapterIdxById.get(textId);
+    if (cIdx > horizon.chapterIdx) continue;
+
+    let bIdx = 0;
+    if (cIdx === horizon.chapterIdx) {
+      const resolvedTarget = horizonFnBlockById.get(target) || target;
+      if (resolvedTarget && resolvedTarget.includes(':')) {
+        bIdx = horizonBlockIdxById.has(resolvedTarget)
+          ? horizonBlockIdxById.get(resolvedTarget)
+          : resolveBlockIdx(horizonBlocks, textId, resolvedTarget, '');
+        if (bIdx < 0 || bIdx > horizon.blockIdx) continue;
+      } else if (horizon.blockIdx < horizonBlocks.length - 1) {
+        const q = String(row.quote || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+        if (!q) continue;
+        const foundIdx = horizonBlocks.slice(0, horizon.blockIdx + 1)
+          .findIndex((b) => extractBlockText(b).replace(/\s+/g, ' ').includes(q));
+        if (foundIdx < 0) continue;
+        bIdx = foundIdx;
+      } else {
+        bIdx = horizon.blockIdx;
+      }
+    } else if (target && target.includes(':')) {
+      const m = target.match(/(\d+)$/);
+      bIdx = m ? Math.max(0, Number(m[1]) - 1) : 0;
+    }
+
+    const annRef = typeof row.id === 'string' && row.id.trim() ? row.id.trim() : target || textId;
+    if (leftOutSet.has(annRef) || (target && leftOutSet.has(target)) || leftOutSet.has(textId)) continue;
+
+    if (exclusions.items.length > 0) {
+      if (matchExclusion(exclusions, annRef, { workId, textId, kind: 'note' }, archiveMap)) continue;
+      if (target && matchExclusion(exclusions, target, { workId, textId, kind: 'block' }, archiveMap)) continue;
+    }
+
+    const cleanNote = given(typeof row.note === 'string' ? row.note : '').trim();
+    const cleanQuote = typeof row.quote === 'string' ? row.quote.trim() : '';
+    if (!cleanNote && !cleanQuote) continue;
+
+    // Near ones first, notes with text ahead of bare marks, matching terms boosted.
+    const chapDist = Math.abs(cIdx - anchorPos.chapterIdx);
+    const blockDist = chapDist === 0 ? Math.abs(bIdx - anchorPos.blockIdx) : chapDist * 100 + Math.abs(bIdx - anchorPos.blockIdx);
+    let score = (cleanNote ? 4 : 1) + (chapDist === 0 ? (blockDist <= 6 ? 12 : (blockDist <= 25 ? 7 : 3)) : (chapDist === 1 ? 3 : 0));
+    const low = `${cleanNote} ${cleanQuote}`.toLowerCase();
+    for (const term of searchTerms.allLower) {
+      if (term.length >= 3 && low.includes(term)) score += 2;
+    }
+
+    candidates.push({
+      id: annRef,
+      ref: annRef,
+      workId,
+      textId,
+      target: target || textId,
+      chapterIdx: cIdx,
+      blockIdx: bIdx,
+      blockDist,
+      place: `${titleById.get(textId) || textId} · ¶${bIdx + 1}`,
+      hasNote: Boolean(cleanNote),
+      quote: clipText(cleanQuote, 140),
+      note: clipText(cleanNote, 220),
+      score,
+    });
+  }
+
+  candidates.sort((a, b) => (b.score - a.score) || (a.blockDist - b.blockDist));
+  const picked = [];
+  let chars = 0;
+  for (const item of candidates) {
+    if (picked.length >= MAX_BOOK_NOTES) break;
+    const text = item.note
+      ? (item.quote ? `On "${item.quote}": ${item.note}` : item.note)
+      : `Marked: "${item.quote}"`;
+    if (chars + text.length > budget && picked.length > 0) continue;
+    chars += text.length;
+    picked.push({
+      ref: item.ref,
+      target: item.target,
+      workId,
+      textId: item.textId,
+      kind: 'note',
+      hasNote: item.hasNote,
+      title: `Your ${item.hasNote ? 'note' : 'mark'} (${item.place})`,
+      place: item.place,
+      chapterIdx: item.chapterIdx,
+      blockIdx: item.blockIdx,
+      text,
+    });
+  }
+  return { notes: picked, chars };
+}
+
+// ---------- Filter agent own-memory entries against horizon ----------
+
+export function filterMemoryForHorizon(memoryEntries, { workId, chapters, horizon, horizonChapter }) {
+  const list = Array.isArray(memoryEntries) ? memoryEntries : [];
+  if (list.length === 0 || !workId || !horizon) return list;
+  const chapterIdxById = new Map(chapters.map((c, i) => [c.id, i]));
+  const horizonBlocks = Array.isArray(horizonChapter?.blocks) ? horizonChapter.blocks : [];
+  const horizonBlockIdxById = new Map();
+  horizonBlocks.forEach((b, i) => {
+    if (b?.id) horizonBlockIdxById.set(b.id, i);
+  });
+
+  const refExceedsHorizon = (ref, metaWorkId = null, metaTextId = null) => {
+    const clean = typeof ref === 'string' ? ref.trim() : '';
+    const tid = metaTextId || (clean.startsWith('t-') ? clean.split(/[:#]/)[0] : '');
+    if (tid && chapterIdxById.has(tid)) {
+      const cIdx = chapterIdxById.get(tid);
+      if (cIdx > horizon.chapterIdx) return true;
+      if (cIdx === horizon.chapterIdx) {
+        if (clean.includes(':')) {
+          const bIdx = horizonBlockIdxById.has(clean)
+            ? horizonBlockIdxById.get(clean)
+            : resolveBlockIdx(horizonBlocks, tid, clean, '');
+          return bIdx < 0 || bIdx > horizon.blockIdx;
+        }
+        return horizon.blockIdx < horizonBlocks.length - 1;
+      }
+      return false;
+    }
+    const atBookEnd = horizon.chapterIdx === chapters.length - 1 && horizon.blockIdx >= horizonBlocks.length - 1;
+    if ((clean === workId || metaWorkId === workId) && !atBookEnd) return true;
+    return false;
+  };
+
+  return list.filter((m) => {
+    if (!m || typeof m !== 'object') return false;
+    if (m.about === 'you') return true;
+    const evList = Array.isArray(m.evidence) ? m.evidence : [];
+    const targetRef = typeof m.target === 'string' ? m.target : '';
+    const touchesThisBook =
+      targetRef === workId ||
+      (targetRef.startsWith('t-') && chapterIdxById.has(targetRef.split(/[:#]/)[0])) ||
+      evList.some((ev) => {
+        const r = resolveAnchorRef(ev);
+        return ev?.workId === workId || r === workId || (r.startsWith('t-') && chapterIdxById.has(r.split(/[:#]/)[0]));
+      });
+    if (!touchesThisBook) return false;
+    if (targetRef && refExceedsHorizon(targetRef)) return false;
+    for (const ev of evList) {
+      const r = resolveAnchorRef(ev);
+      if (refExceedsHorizon(r, ev?.workId, ev?.textId)) return false;
+    }
+    return true;
+  });
+}
+
+// ---------- Shortest true summary line ("knows: this chapter, 3 earlier questions, 2 notes") ----------
+
+export function buildKnowsReceipt({ workId, horizon, mode, wholePage, anchorChap, anchorStartPos, earlierThreads, otherQuestions, storySoFar, bookNotes, earlierHits, sizes }) {
+  const items = [];
+  const parts = [];
+
+  if (anchorChap) {
+    const ref = anchorStartPos?.blockId || anchorChap.id;
+    items.push({
+      kind: 'chapter',
+      part: 'a',
+      ref: anchorChap.id,
+      label: anchorChap.title || anchorChap.id,
+      href: `#reader/${anchorChap.id}${anchorStartPos?.blockId ? `?at=${encodeURIComponent(anchorStartPos.blockId)}` : ''}`,
+    });
+    parts.push(mode === 'quick' || wholePage ? 'this page' : 'this chapter');
+  }
+
+  const allQuestions = [...earlierThreads, ...otherQuestions];
+  if (allQuestions.length > 0) {
+    for (const q of allQuestions) {
+      items.push({
+        kind: 'question',
+        part: 'b',
+        ref: q.id,
+        label: clipText(q.question, 80),
+        by: q.by,
+        date: q.date,
+        place: q.place,
+        href: `#reader/${q.textId}${q.anchorRef?.includes(':') ? `?at=${encodeURIComponent(q.anchorRef)}` : ''}`,
+      });
+    }
+    parts.push(allQuestions.length === 1 ? '1 earlier question' : `${allQuestions.length} earlier questions`);
+  }
+
+  if (storySoFar) {
+    items.push({
+      kind: 'story',
+      part: 'c',
+      ref: 'kind:story',
+      label: 'The story so far',
+      href: null,
+    });
+    parts.push('the story so far');
+  }
+
+  if (bookNotes.length > 0) {
+    for (const n of bookNotes) {
+      items.push({
+        kind: 'note',
+        part: 'd',
+        ref: n.ref,
+        label: n.title,
+        place: n.place,
+        href: `#reader/${n.textId}${n.target?.includes(':') ? `?at=${encodeURIComponent(n.target)}` : ''}`,
+      });
+    }
+    const anyText = bookNotes.some((n) => n.hasNote);
+    const word = anyText ? (bookNotes.length === 1 ? 'note' : 'notes') : (bookNotes.length === 1 ? 'mark' : 'marks');
+    parts.push(`${bookNotes.length} ${word}`);
+  }
+
+  if (earlierHits.length > 0) {
+    for (const h of earlierHits) {
+      items.push({
+        kind: 'earlier',
+        part: 'e',
+        ref: h.ref,
+        label: h.place || h.title,
+        href: `#reader/${h.textId}${h.ref?.includes(':') ? `?at=${encodeURIComponent(h.ref)}` : ''}`,
+      });
+    }
+    parts.push(earlierHits.length === 1 ? '1 earlier passage' : `${earlierHits.length} earlier passages`);
+  }
+
+  return {
+    workId,
+    horizon,
+    mode,
+    summary: parts.join(', '),
+    sizes,
+    items,
+  };
+}
+
+// ---------- Main unified context gatherer ----------
+
+/**
+ * Single context gatherer for Alexandria questions.
+ *
+ * Supported modes in PR 1 (Reader):
+ * - `'explain'`: Reader Explain (parts a -> b -> c -> d -> e, strict horizon, MCP off)
+ * - `'ask'` / `'reply'`: Reader Ask & follow-ups on a book (parts a -> b -> c -> d -> e, strict horizon),
+ *   plus linked-note (`note:`) passthrough until Notes/Studio callers move over in PR 2
+ * - `'quick'`: Quick question (ONLY part a, the current thread, and the 2 nearest of part b)
+ *
+ * Returns a rich structured context object including `contextItems` (for `previewOutbound` &
+ * `recordOutbound`), `knows` (structured receipt with summary, sizes, and items), and `sizes`.
+ */
+export async function gatherContext(
+  archiveDir,
+  {
+    mode = 'ask',
+    anchor = null,
+    prompt = '',
+    explain = null,
+    thread = null,
+    horizonHint = null,
+    blind = false,
+    filterPriorTurns = null,
+    budget = null,
+  } = {}
+) {
+  const t0 = performance.now();
+  const resolvedArchiveDir = path.resolve(archiveDir);
+  const cleanMode = String(mode || 'ask').trim().toLowerCase();
+  const isQuick = cleanMode === 'quick';
+  const isExplain = cleanMode === 'explain';
+  const explainSpec = isExplain ? normalizeExplainInput(explain || true, thread, prompt) : null;
+  const maxTotalChars = Number.isInteger(budget) && budget > 0
+    ? budget
+    : (isQuick ? QUICK_MAX_CHARS : KNOWS_MAX_CHARS);
+
+  const anchorRef = resolveAnchorRef(anchor);
+
+  // Linked-note passthrough (non-book anchor for Ask in Notes until PR 2 moves Notes over).
+  if (anchorRef.startsWith('note:')) {
+    if (isExplain) throw httpError(400, 'Explain works on a passage of a book.');
+    try {
+      const exclusions = await exclusionsForAgents(resolvedArchiveDir);
+      const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(resolvedArchiveDir) : null;
+      const loadedNote = await readAllowedLinkedNote(resolvedArchiveDir, anchorRef, exclusions, archiveMap);
+      if (loadedNote.note && loadedNote.note.content.trim()) {
+        const clipped = loadedNote.note.content.length > maxTotalChars
+          ? loadedNote.note.content.slice(0, maxTotalChars)
+          : loadedNote.note.content;
+        const block = {
+          ref: loadedNote.note.ref,
+          kind: 'linked-note',
+          title: loadedNote.note.displayTitle,
+          isAnchored: true,
+          text: clipped,
+        };
+        return {
+          isBook: false,
+          mode: cleanMode,
+          workId: null,
+          title: loadedNote.note.displayTitle,
+          blocks: [block],
+          contextItems: [block],
+          sizes: { a: clipped.length, b: 0, c: 0, d: 0, e: 0, total: clipped.length },
+          knows: null,
+          gatherMs: Math.round((performance.now() - t0) * 10) / 10,
+        };
+      }
+    } catch {}
+    return {
+      isBook: false,
+      mode: cleanMode,
+      workId: null,
+      title: null,
+      blocks: [],
+      contextItems: [],
+      sizes: { a: 0, b: 0, c: 0, d: 0, e: 0, total: 0 },
+      knows: null,
+      gatherMs: Math.round((performance.now() - t0) * 10) / 10,
+    };
+  }
+
+  const anchorTextId = anchor?.textId || (anchorRef.startsWith('t-') ? anchorRef.split(/[:#]/)[0] : '');
+  const anchorBlockSpec = anchor?.block || (anchorRef.includes(':') ? anchorRef : '');
+  const anchorQuote = typeof anchor?.quote === 'string' ? anchor.quote.trim() : '';
+  const hasBookHint = Boolean(anchorTextId || (anchor?.workId && anchor.workId.startsWith('w-')) || anchorRef.startsWith('w-'));
+
+  if (!hasBookHint) {
+    if (isExplain) throw httpError(400, 'Explain works on a passage of a book.');
+    return {
+      isBook: false,
+      mode: cleanMode,
+      workId: anchor?.workId || null,
+      title: null,
+      blocks: [],
+      contextItems: [],
+      sizes: { a: 0, b: 0, c: 0, d: 0, e: 0, total: 0 },
+      knows: null,
+      gatherMs: Math.round((performance.now() - t0) * 10) / 10,
+    };
+  }
+
+  const hint = horizonHint && typeof horizonHint === 'object' ? horizonHint : {};
+  const pageStartRef = explainSpec?.pageStart || normalizePlaceRef(hint.pageStart);
+  const pageEndRef = explainSpec?.pageEnd || normalizePlaceRef(hint.pageEnd);
+  const passageEndRef = explainSpec?.passageEnd || normalizePlaceRef(hint.passageEnd);
+  const clientFurthestRef = explainSpec?.furthest || normalizePlaceRef(hint.furthest);
+  const wholePage = Boolean(explainSpec?.wholePage || hint.wholePage);
+
+  // 1. Single SQLite index pass: book metadata, ordered chapters, state.json, needed chapter bodies, and summons rows.
+  const loaded = await withArchiveIndex(resolvedArchiveDir, async (idx) => {
+    await idx.sync();
+    let workId = anchor?.workId || null;
+    let anchorChapterDoc = null;
+    if (anchorTextId) {
+      anchorChapterDoc = idx.getTextById(anchorTextId) || (idx.isColdIndexing() ? await idx.readTextFromDiskAsync(anchorTextId) : null);
+      if (anchorChapterDoc?.workId) workId = anchorChapterDoc.workId;
+    }
+    if (!workId && anchorRef.startsWith('w-')) workId = anchorRef;
+    if (!workId) return null;
+
+    const work = idx.getWorkById(workId) || (idx.isColdIndexing() ? await idx.readWorkFromDiskAsync(workId) : null);
+    if (!work) return null;
+
+    const chapters = idx.getWorkTexts(workId, { includeBlocks: false });
+    if (!chapters || chapters.length === 0) return null;
+
+    const chapterIdxById = new Map(chapters.map((c, i) => [c.id, i]));
+    const effectiveAnchorTextId = anchorTextId && chapterIdxById.has(anchorTextId) ? anchorTextId : chapters[0].id;
+    const chapterCache = new Map();
+    if (anchorChapterDoc && anchorChapterDoc.id === effectiveAnchorTextId) {
+      chapterCache.set(effectiveAnchorTextId, anchorChapterDoc);
+    }
+
+    const loadChap = async (tid) => {
+      if (!tid || !chapterIdxById.has(tid)) return null;
+      if (chapterCache.has(tid)) return chapterCache.get(tid);
+      const doc = idx.getTextById(tid) || (idx.isColdIndexing() ? await idx.readTextFromDiskAsync(tid) : null);
+      if (doc) chapterCache.set(tid, doc);
+      return doc;
+    };
+
+    const stateDoc = await readJsonIfExists(safeResolve(resolvedArchiveDir, 'state.json'), {});
+    const statePlace = normalizePlaceRef(stateDoc?.[`place.${workId}`]);
+    const stateFurthest = normalizePlaceRef(stateDoc?.[`furthest.${workId}`]);
+
+    const anchorChap = await loadChap(effectiveAnchorTextId);
+    if (!anchorChap) return null;
+
+    const resolvePos = async (placeRef, fallbackQuote = '') => {
+      if (!placeRef) return null;
+      const tid = placeRef.textId && chapterIdxById.has(placeRef.textId) ? placeRef.textId : null;
+      if (!tid) return null;
+      const cIdx = chapterIdxById.get(tid);
+      const doc = await loadChap(tid);
+      const blocks = Array.isArray(doc?.blocks) ? doc.blocks : [];
+      if (blocks.length === 0) return { textId: tid, chapterIdx: cIdx, blockIdx: -1, blockId: null };
+      const bIdx = resolveBlockIdx(blocks, tid, placeRef.block, fallbackQuote, { defaultEnd: placeRef.end === true });
+      return {
+        textId: tid,
+        chapterIdx: cIdx,
+        blockIdx: bIdx,
+        blockId: blocks[bIdx]?.id || `${tid}:${blocks[bIdx]?.n ?? bIdx + 1}`,
+      };
+    };
+
+    const anchorChapIdx = chapterIdxById.get(effectiveAnchorTextId);
+    const anchorBlocks = Array.isArray(anchorChap.blocks) ? anchorChap.blocks : [];
+    const anchorStartIdx = resolveBlockIdx(anchorBlocks, effectiveAnchorTextId, anchorBlockSpec, anchorQuote);
+    const anchorStartPos = {
+      textId: effectiveAnchorTextId,
+      chapterIdx: anchorChapIdx,
+      blockIdx: anchorStartIdx,
+      blockId: anchorBlocks[anchorStartIdx]?.id || `${effectiveAnchorTextId}:${anchorBlocks[anchorStartIdx]?.n ?? anchorStartIdx + 1}`,
+    };
+
+    const passageEndPos = (await resolvePos(passageEndRef)) || anchorStartPos;
+    const pageStartPos = await resolvePos(pageStartRef);
+    const pageEndPos = await resolvePos(pageEndRef);
+    const statePlacePos = await resolvePos(statePlace);
+    const stateFurthestPos = await resolvePos(stateFurthest);
+    const clientFurthestPos = await resolvePos(clientFurthestRef);
+    const prevThreadHorizon = thread?.explain?.horizon?.textId && chapterIdxById.has(thread.explain.horizon.textId)
+      ? await resolvePos({ textId: thread.explain.horizon.textId, block: thread.explain.horizon.blockId })
+      : null;
+
+    // Hard horizon: furthest place read OR end of page in view (or passage end), whichever is later.
+    let horizon = anchorStartPos;
+    for (const cand of [passageEndPos, pageEndPos, statePlacePos, stateFurthestPos, clientFurthestPos, prevThreadHorizon]) {
+      if (cand && comparePos(cand, horizon) > 0) horizon = cand;
+    }
+
+    const horizonChapter = await loadChap(horizon.textId);
+
+    const prevChapId = !isQuick && anchorChapIdx > 0 ? chapters[anchorChapIdx - 1].id : null;
+    const charsBeforeInChapter = anchorBlocks.slice(0, Math.max(0, anchorStartIdx))
+      .reduce((n, b) => n + extractBlockText(b).length, 0);
+    const prevChapter = prevChapId && charsBeforeInChapter < 4_500 ? await loadChap(prevChapId) : null;
+
+    const effectiveEndPos = wholePage && pageEndPos && comparePos(pageEndPos, anchorStartPos) >= 0
+      ? pageEndPos
+      : (comparePos(passageEndPos, anchorStartPos) >= 0 ? passageEndPos : anchorStartPos);
+    const endChapter = effectiveEndPos.textId !== effectiveAnchorTextId
+      ? await loadChap(effectiveEndPos.textId)
+      : anchorChap;
+
+    // Fast SQLite read of all summons anchored to chapters of this book (even 400+ rows takes ~2ms!).
+    let summonRows = [];
+    if (!blind && idx.db) {
+      try {
+        summonRows = idx.db
+          .prepare('SELECT id, date, agent, surface, anchor_ref, anchor_quote, prompt, data_json FROM summons WHERE anchor_ref LIKE ? ORDER BY date DESC, id DESC')
+          .all('t-%');
+      } catch {}
+    }
+
+    return {
+      workId,
+      work,
+      chapters,
+      chapterIdxById,
+      anchorChap,
+      anchorChapIdx,
+      anchorStartPos,
+      passageStartPos: (wholePage && pageStartPos && comparePos(pageStartPos, effectiveEndPos) <= 0)
+        ? pageStartPos
+        : anchorStartPos,
+      passageEndPos: comparePos(effectiveEndPos, horizon) <= 0 ? effectiveEndPos : horizon,
+      horizon,
+      horizonChapter,
+      prevChapter,
+      endChapter,
+      summonRows,
+    };
+  });
+
+  if (!loaded) {
+    if (isExplain) throw httpError(404, 'That book or chapter was not found in this archive.');
+    return {
+      isBook: false,
+      mode: cleanMode,
+      workId: anchor?.workId || null,
+      title: null,
+      blocks: [],
+      contextItems: [],
+      sizes: { a: 0, b: 0, c: 0, d: 0, e: 0, total: 0 },
+      knows: null,
+      gatherMs: Math.round((performance.now() - t0) * 10) / 10,
+    };
+  }
+
+  const {
+    workId,
+    work,
+    chapters,
+    chapterIdxById,
+    anchorChap,
+    anchorChapIdx,
+    anchorStartPos,
+    passageStartPos,
+    passageEndPos,
+    horizon,
+    horizonChapter,
+    prevChapter,
+    endChapter,
+    summonRows,
+  } = loaded;
+
+  // 2. Load existing privacy exclusions & per-book leave-out list ONCE.
+  const [exclusions, leftOutDoc] = await Promise.all([
+    exclusionsForAgents(resolvedArchiveDir),
+    readBookLeftOut(resolvedArchiveDir, workId),
+  ]);
+  const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(resolvedArchiveDir) : null;
+  const leftOutSet = new Set(leftOutDoc.leftOut.map((x) => x.ref));
+  const isRefExcluded = (ref, meta = {}) => (
+    exclusions.items.length > 0 && Boolean(matchExclusion(exclusions, ref, { workId, ...meta }, archiveMap))
+  );
+
+  const metaDisplay = displayBook(work);
+  const bookTitle = metaDisplay?.title || work.title || workId;
+  const bookAuthor = metaDisplay?.author || work.author || '';
+  const anchorChapDisplay = displayChapter(anchorChap, work);
+  const anchorChapTitle = anchorChapDisplay.title || anchorChap.id;
+
+  // Short-circuit if book or anchored passage is private (previewOutbound produces standard 403).
+  if (
+    isRefExcluded(workId, { kind: 'work' }) ||
+    isRefExcluded(anchorChap.id, { textId: anchorChap.id, kind: 'text' }) ||
+    (anchorStartPos.blockId && isRefExcluded(anchorStartPos.blockId, { textId: anchorChap.id, kind: 'block' }))
+  ) {
+    return {
+      isBook: true,
+      mode: cleanMode,
+      workId,
+      bookTitle,
+      bookAuthor,
+      title: [bookTitle, anchorChapTitle].filter(Boolean).join(' · '),
+      spec: explainSpec,
+      horizon,
+      horizonChapter,
+      chapters,
+      chaptersUpToHorizon: [],
+      beforeBlocks: [],
+      passageBlocks: [],
+      earlierThreads: [],
+      otherQuestions: [],
+      storySoFar: '',
+      storyMatchesHorizon: false,
+      bookNotes: [],
+      earlierHits: [],
+      blocks: [],
+      contextItems: [],
+      searchTerms: { names: [], pronounOwners: [], rare: [], allLower: new Set(), query: '' },
+      anchorRef: anchorStartPos.blockId || anchorChap.id,
+      sizes: { a: 0, b: 0, c: 0, d: 0, e: 0, total: 0 },
+      knows: null,
+      gatherMs: Math.round((performance.now() - t0) * 10) / 10,
+    };
+  }
+
+  // Chapter titles ONLY up to horizon (never leak later titles!).
+  const chaptersUpToHorizon = [];
+  for (let i = 0; i <= horizon.chapterIdx; i++) {
+    const c = chapters[i];
+    if (isRefExcluded(c.id, { textId: c.id, kind: 'text' })) continue;
+    chaptersUpToHorizon.push({ id: c.id, n: c.n ?? i + 1, title: c.title || c.id });
+  }
+
+  const clipBlock = (rawText, keepQuote = '') => {
+    if (rawText.length <= KNOWS_MAX_BLOCK_CHARS) return rawText;
+    if (keepQuote) {
+      const idx = rawText.indexOf(keepQuote.slice(0, 60));
+      if (idx > KNOWS_MAX_BLOCK_CHARS - 200) {
+        const start = Math.max(0, idx - 400);
+        return '…' + clipText(rawText.slice(start), KNOWS_MAX_BLOCK_CHARS - 1);
+      }
+    }
+    return clipText(rawText, KNOWS_MAX_BLOCK_CHARS);
+  };
+
+  // =========================================================================
+  // PART A (core): Chosen words + immediate lines around them (<= horizon)
+  // =========================================================================
+  const aCoreShare = isQuick ? QUICK_A_CAP : Math.min(SHARE_A_CORE, maxTotalChars);
+  const passageBlocks = [];
+  const passageBlockRefs = new Set();
+  let aChars = 0;
+
+  const appendPassageFromChapter = (doc, cIdx, fromIdx, toIdx) => {
+    if (!doc || cIdx > horizon.chapterIdx) return;
+    if (isRefExcluded(doc.id, { textId: doc.id, kind: 'text' })) return;
+    const maxAllowed = cIdx === horizon.chapterIdx ? Math.min(toIdx, horizon.blockIdx) : toIdx;
+    const blocks = Array.isArray(doc.blocks) ? doc.blocks : [];
+    const chTitle = displayChapter(doc, work).title || doc.id;
+    const footnotesByBlock = new Map();
+    for (const fn of Array.isArray(doc.footnotes) ? doc.footnotes : []) {
+      if (!fn?.id || !fn.block) continue;
+      if (isRefExcluded(fn.id, { textId: doc.id, kind: 'footnote' })) continue;
+      if (isRefExcluded(fn.block, { textId: doc.id, kind: 'block' })) continue;
+      const list = footnotesByBlock.get(fn.block) || [];
+      list.push(fn);
+      footnotesByBlock.set(fn.block, list);
+    }
+
+    for (let i = Math.max(0, fromIdx); i <= Math.min(blocks.length - 1, maxAllowed); i++) {
+      const b = blocks[i];
+      const ref = b?.id || `${doc.id}:${b?.n ?? i + 1}`;
+      if (isRefExcluded(ref, { textId: doc.id, kind: 'block' })) continue;
+      const rawText = extractBlockText(b, { withEmphasis: true });
+      if (!rawText) continue;
+      let text = clipBlock(rawText, anchorQuote);
+      const fns = footnotesByBlock.get(ref);
+      if (fns && fns.length > 0) {
+        const fnStr = fns.map((f) => `[Note ${f.label || f.id}: ${footnoteText(f)}]`).join(' ');
+        if (fnStr && text.length + fnStr.length + 1 <= KNOWS_MAX_BLOCK_CHARS) {
+          text = `${text} ${fnStr}`;
+        }
+      }
+      if (aChars + text.length > aCoreShare && passageBlocks.length > 0) break;
+      aChars += text.length;
+      passageBlockRefs.add(ref);
+      passageBlocks.push({
+        ref,
+        workId,
+        textId: doc.id,
+        kind: 'block',
+        title: `${bookTitle} · ${chTitle} · ¶${b?.n ?? i + 1}`,
+        chapterTitle: chTitle,
+        paragraphN: b?.n ?? i + 1,
+        isAnchored: true,
+        text,
+      });
+    }
+  };
+
+  if (passageStartPos.textId === passageEndPos.textId) {
+    const startIdx = passageStartPos.blockIdx;
+    let endIdx = passageEndPos.blockIdx;
+    if (wholePage && !pageStartRef && !pageEndRef) {
+      endIdx = Math.min(horizon.chapterIdx === anchorChapIdx ? horizon.blockIdx : (anchorChap.blocks.length - 1), startIdx + 3);
+    }
+    appendPassageFromChapter(anchorChap, anchorChapIdx, startIdx, endIdx);
+  } else {
+    appendPassageFromChapter(anchorChap, anchorChapIdx, passageStartPos.blockIdx, (anchorChap.blocks?.length || 1) - 1);
+    if (endChapter && endChapter.id !== anchorChap.id) {
+      appendPassageFromChapter(endChapter, chapterIdxById.get(endChapter.id), 0, passageEndPos.blockIdx);
+    }
+  }
+
+  // Immediate lines before passage (up to 2 blocks for `a` core; full chapter expansion happens with leftover room).
+  const anchorBlocksArr = Array.isArray(anchorChap.blocks) ? anchorChap.blocks : [];
+  const beforeBlocksReversed = [];
+  let windowStartIdxInAnchorChap = passageStartPos.blockIdx;
+
+  const pullBeforeInAnchorChap = (minIdx, charCap) => {
+    if (isRefExcluded(anchorChap.id, { textId: anchorChap.id, kind: 'text' })) return;
+    for (let i = windowStartIdxInAnchorChap - 1; i >= Math.max(0, minIdx); i--) {
+      if (anchorChapIdx === horizon.chapterIdx && i > horizon.blockIdx) continue;
+      const b = anchorBlocksArr[i];
+      const ref = b?.id || `${anchorChap.id}:${b?.n ?? i + 1}`;
+      if (passageBlockRefs.has(ref) || isRefExcluded(ref, { textId: anchorChap.id, kind: 'block' })) continue;
+      const rawText = extractBlockText(b, { withEmphasis: true });
+      if (!rawText) continue;
+      const text = clipBlock(rawText);
+      if (aChars + text.length > charCap) break;
+      aChars += text.length;
+      windowStartIdxInAnchorChap = i;
+      beforeBlocksReversed.push({
+        ref,
+        workId,
+        textId: anchorChap.id,
+        kind: 'block',
+        title: `${bookTitle} · ${anchorChapTitle} · ¶${b?.n ?? i + 1}`,
+        chapterTitle: anchorChapTitle,
+        paragraphN: b?.n ?? i + 1,
+        isAnchored: false,
+        text,
+      });
+    }
+  };
+  pullBeforeInAnchorChap(passageStartPos.blockIdx - 2, aCoreShare);
+
+  let rollover = Math.max(0, aCoreShare - aChars);
+
+  // Preceding 8 blocks plain text (for pronoun-owner search term extraction).
+  const immediatePrevTexts = [];
+  for (let i = Math.max(0, passageStartPos.blockIdx - 8); i < Math.max(0, passageStartPos.blockIdx); i++) {
+    const b = anchorBlocksArr[i];
+    const ref = b?.id || `${anchorChap.id}:${b?.n ?? i + 1}`;
+    if (isRefExcluded(ref, { textId: anchorChap.id, kind: 'block' })) continue;
+    const t = extractBlockText(b);
+    if (t) immediatePrevTexts.push(t);
+  }
+  if (immediatePrevTexts.length < 4 && prevChapter && !isRefExcluded(prevChapter.id, { textId: prevChapter.id, kind: 'text' })) {
+    const prevArr = Array.isArray(prevChapter.blocks) ? prevChapter.blocks : [];
+    for (let i = Math.max(0, prevArr.length - (4 - immediatePrevTexts.length)); i < prevArr.length; i++) {
+      const b = prevArr[i];
+      const ref = b?.id || `${prevChapter.id}:${b?.n ?? i + 1}`;
+      if (isRefExcluded(ref, { textId: prevChapter.id, kind: 'block' })) continue;
+      const t = extractBlockText(b);
+      if (t) immediatePrevTexts.unshift(t);
+    }
+  }
+  const passageCombinedText = passageBlocks.map((b) => b.text).join('\n');
+  const searchTerms = extractSearchTerms(passageCombinedText, immediatePrevTexts.join('\n'), prompt, anchorQuote);
+
+  // =========================================================================
+  // PART B: Earlier questions & answers in this book (<= horizon)
+  // =========================================================================
+  const bBudget = isQuick
+    ? Math.min(QUICK_B_CAP, Math.max(0, maxTotalChars - aChars))
+    : Math.min(CAP_B, SHARE_B + rollover, Math.max(0, maxTotalChars - aChars));
+
+  const partB = await loadPartB(resolvedArchiveDir, {
+    summonRows,
+    workId,
+    excludeThreadId: thread?.id || null,
+    chapters,
+    chapterIdxById,
+    horizon,
+    horizonChapter,
+    anchorPos: anchorStartPos,
+    exclusions,
+    archiveMap,
+    leftOutSet,
+    filterPriorTurns,
+    searchTerms,
+    promptText: prompt,
+    budget: bBudget,
+    quick: isQuick,
+  });
+  const bChars = partB.chars;
+  rollover = isQuick ? 0 : Math.max(0, bBudget - bChars);
+
+  // Quick mode stops right here: ONLY a, the thread, and the 2 nearest of b!
+  if (isQuick) {
+    const beforeBlocks = beforeBlocksReversed.reverse();
+    const contextItems = [...beforeBlocks, ...passageBlocks, ...partB.relevant];
+    const sizes = { a: aChars, b: bChars, c: 0, d: 0, e: 0, total: aChars + bChars };
+    const knows = buildKnowsReceipt({
+      workId,
+      horizon,
+      mode: cleanMode,
+      wholePage,
+      anchorChap: { id: anchorChap.id, title: anchorChapTitle },
+      anchorStartPos,
+      earlierThreads: partB.relevant,
+      otherQuestions: [],
+      storySoFar: '',
+      bookNotes: [],
+      earlierHits: [],
+      sizes,
+    });
+    return {
+      isBook: true,
+      mode: cleanMode,
+      workId,
+      bookTitle,
+      bookAuthor,
+      title: [bookTitle, anchorChapTitle].filter(Boolean).join(' · '),
+      spec: null,
+      horizon,
+      horizonChapter,
+      chapters,
+      chaptersUpToHorizon,
+      beforeBlocks,
+      passageBlocks,
+      earlierThreads: partB.relevant,
+      otherQuestions: [],
+      storySoFar: '',
+      storyMatchesHorizon: false,
+      bookNotes: [],
+      earlierHits: [],
+      blocks: [...beforeBlocks, ...passageBlocks],
+      contextItems,
+      searchTerms,
+      anchorRef: anchorStartPos.blockId || anchorChap.id,
+      sizes,
+      knows,
+      gatherMs: Math.round((performance.now() - t0) * 10) / 10,
+    };
+  }
+
+  // =========================================================================
+  // PART C: The story so far (<= horizon)
+  // =========================================================================
+  const cBudget = Math.min(CAP_C, SHARE_C + rollover, Math.max(0, maxTotalChars - aChars - bChars));
+  let storyEntry = null;
+  if (cBudget >= 100 && !leftOutSet.has('kind:story')) {
+    storyEntry = await readBookStoryAtHorizon(resolvedArchiveDir, workId, horizon, {
+      exclusions,
+      archiveMap,
+      chapters,
+    });
+  }
+  const storySoFar = storyEntry ? clipText(storyEntry.summary, cBudget) : '';
+  const storyMatchesHorizon = Boolean(storyEntry && comparePos(storyEntry.horizon, horizon) === 0);
+  const cChars = storySoFar.length;
+  rollover = Math.max(0, cBudget - cChars);
+
+  // =========================================================================
+  // PART D: Person's own marks & notes in this book, near ones first (<= horizon)
+  // =========================================================================
+  const dBudget = Math.min(CAP_D, SHARE_D + rollover, Math.max(0, maxTotalChars - aChars - bChars - cChars));
+  const partD = await loadPartD(resolvedArchiveDir, {
+    workId,
+    chapters,
+    chapterIdxById,
+    horizon,
+    horizonChapter,
+    anchorPos: anchorStartPos,
+    exclusions,
+    archiveMap,
+    leftOutSet,
+    searchTerms,
+    budget: dBudget,
+  });
+  const bookNotes = partD.notes;
+  const dChars = partD.chars;
+  rollover = Math.max(0, dBudget - dChars);
+
+  // =========================================================================
+  // Expand PART A backwards through chapter so far (leaving room for Part E)
+  // =========================================================================
+  const hasEarlierMaterial = !leftOutSet.has('kind:earlier-places') && (anchorChapIdx > 0 || passageStartPos.blockIdx > 8);
+  const eReserve = hasEarlierMaterial && searchTerms.query ? Math.min(SHARE_E, Math.max(0, maxTotalChars - aChars - bChars - cChars - dChars)) : 0;
+  const aExpandedCap = Math.max(aChars, maxTotalChars - bChars - cChars - dChars - eReserve);
+
+  pullBeforeInAnchorChap(0, aExpandedCap);
+
+  let pulledPrevChap = false;
+  const pullFromPrevChap = (charCap) => {
+    if (pulledPrevChap || windowStartIdxInAnchorChap !== 0 || !prevChapter) return;
+    if (isRefExcluded(prevChapter.id, { textId: prevChapter.id, kind: 'text' }) || leftOutSet.has(prevChapter.id)) return;
+    if (charCap - aChars <= 300) return;
+    pulledPrevChap = true;
+    const prevTitle = displayChapter(prevChapter, work).title || prevChapter.id;
+    const prevArr = Array.isArray(prevChapter.blocks) ? prevChapter.blocks : [];
+    for (let i = prevArr.length - 1; i >= 0; i--) {
+      const b = prevArr[i];
+      const ref = b?.id || `${prevChapter.id}:${b?.n ?? i + 1}`;
+      if (isRefExcluded(ref, { textId: prevChapter.id, kind: 'block' }) || leftOutSet.has(ref)) continue;
+      const rawText = extractBlockText(b, { withEmphasis: true });
+      if (!rawText) continue;
+      const text = clipBlock(rawText);
+      if (aChars + text.length > charCap) break;
+      aChars += text.length;
+      beforeBlocksReversed.push({
+        ref,
+        workId,
+        textId: prevChapter.id,
+        kind: 'block',
+        title: `${bookTitle} · ${prevTitle} · ¶${b?.n ?? i + 1}`,
+        chapterTitle: prevTitle,
+        paragraphN: b?.n ?? i + 1,
+        isAnchored: false,
+        text,
+      });
+    }
+  };
+  pullFromPrevChap(aExpandedCap);
+
+  const includedRefs = new Set([...beforeBlocksReversed.map((b) => b.ref), ...passageBlocks.map((b) => b.ref)]);
+
+  // =========================================================================
+  // PART E: Earlier places with the same names, pronoun owners, or rare words
+  // =========================================================================
+  const eBudget = Math.min(CAP_E, Math.max(0, maxTotalChars - aChars - bChars - cChars - dChars));
+  const earlierHits = [];
+  let eChars = 0;
+
+  if (!leftOutSet.has('kind:earlier-places') && searchTerms.query && eBudget >= 200) {
+    const rawEarlier = [];
+    const titleById = new Map(chapters.map((c) => [c.id, c.title || c.id]));
+
+    if (anchorChapIdx > 0) {
+      const shutParts = new Map(
+        exclusions.items
+          .filter((x) => !/^(?:w-|ms-|h-|a-|note:|note-folder:|all:)/.test(x.ref))
+          .map((x) => [x.ref, x])
+      );
+      const names = exclusions.items.length > 0 ? await closedNames(resolvedArchiveDir) : null;
+      const found = await findPassages(resolvedArchiveDir, {
+        q: searchTerms.query,
+        kinds: 'passage',
+        workId,
+        limit: 12,
+        maxChapters: SEARCH_MAX_CHAPTERS,
+        skipSync: true,
+        snippetChars: 240,
+        mayRead: (row) => {
+          const tid = row?.text_id;
+          if (!tid || !chapterIdxById.has(tid)) return false;
+          const cIdx = chapterIdxById.get(tid);
+          if (cIdx >= anchorChapIdx || cIdx > horizon.chapterIdx) return false;
+          if (leftOutSet.has(tid) || isRefExcluded(tid, { textId: tid, kind: 'text' })) return false;
+          return true;
+        },
+        isPrivate: shutParts.size > 0 ? (id) => shutParts.has(id) : null,
+        asSent: names ? (text, { beside = '', cut = false } = {}) => withoutNames(names, text, { beside, whole: !cut }) : undefined,
+      });
+
+      for (const hit of found) {
+        if (!hit.textId || !chapterIdxById.has(hit.textId)) continue;
+        const cIdx = chapterIdxById.get(hit.textId);
+        if (cIdx >= anchorChapIdx || cIdx > horizon.chapterIdx) continue;
+        if (includedRefs.has(hit.ref) || leftOutSet.has(hit.ref) || leftOutSet.has(hit.textId)) continue;
+        if (hit.under && isRefExcluded(hit.under, { textId: hit.textId, kind: 'block' })) continue;
+        if (isRefExcluded(hit.ref, { textId: hit.textId, kind: 'block' })) continue;
+        const m = String(hit.under || hit.ref || '').match(/(\d+)$/);
+        const bIdx = m ? Math.max(0, Number(m[1]) - 1) : 0;
+        const chTitle = titleById.get(hit.textId) || hit.subtitle || hit.textId;
+        rawEarlier.push({
+          ref: hit.ref,
+          workId,
+          textId: hit.textId,
+          kind: 'block',
+          chapterIdx: cIdx,
+          blockIdx: bIdx,
+          place: `${chTitle} · ¶${bIdx + 1}`,
+          title: `${bookTitle} · ${chTitle} · ¶${bIdx + 1}`,
+          text: clipText(hit.snippet, 260),
+          score: hit.score || 1,
+        });
+      }
+    }
+
+    if (windowStartIdxInAnchorChap > 0 && !isRefExcluded(anchorChap.id, { textId: anchorChap.id, kind: 'text' })) {
+      const matcher = askedFor(searchTerms.query);
+      const maxSameChapIdx = anchorChapIdx === horizon.chapterIdx
+        ? Math.min(windowStartIdxInAnchorChap - 1, horizon.blockIdx)
+        : windowStartIdxInAnchorChap - 1;
+      for (let i = 0; i <= maxSameChapIdx; i++) {
+        const b = anchorBlocksArr[i];
+        const ref = b?.id || `${anchorChap.id}:${b?.n ?? i + 1}`;
+        if (includedRefs.has(ref) || leftOutSet.has(ref) || isRefExcluded(ref, { textId: anchorChap.id, kind: 'block' })) continue;
+        const rawText = extractBlockText(b);
+        if (!rawText) continue;
+        const score = matcher.score(rawText);
+        if (score <= 0) continue;
+        rawEarlier.push({
+          ref,
+          workId,
+          textId: anchorChap.id,
+          kind: 'block',
+          chapterIdx: anchorChapIdx,
+          blockIdx: i,
+          place: `${anchorChapTitle} · ¶${b?.n ?? i + 1}`,
+          title: `${bookTitle} · ${anchorChapTitle} · ¶${b?.n ?? i + 1}`,
+          text: clipText(matcher.excerpt(rawText, 240), 260),
+          score,
+        });
+      }
+    }
+
+    rawEarlier.sort((a, b) => (b.score - a.score) || comparePos(a, b));
+    const perChapter = new Map();
+    const multiChap = new Set(rawEarlier.map((x) => x.chapterIdx)).size > 1;
+    for (const h of rawEarlier) {
+      if (earlierHits.length >= MAX_EARLIER_HITS) break;
+      const chapCount = perChapter.get(h.chapterIdx) || 0;
+      if (multiChap && chapCount >= 2) continue;
+      if (eChars + h.text.length > eBudget && earlierHits.length > 0) continue;
+      perChapter.set(h.chapterIdx, chapCount + 1);
+      eChars += h.text.length;
+      earlierHits.push(h);
+    }
+    earlierHits.sort(comparePos);
+  }
+
+  // If Part E left unused room, let Part A pull additional chapter-so-far lines (without colliding with Part E hits).
+  const finalRoom = maxTotalChars - (aChars + bChars + cChars + dChars + eChars);
+  if (finalRoom > 200) {
+    const earlierRefSet = new Set(earlierHits.map((h) => h.ref));
+    const cap = aChars + finalRoom;
+    if (!isRefExcluded(anchorChap.id, { textId: anchorChap.id, kind: 'text' })) {
+      for (let i = windowStartIdxInAnchorChap - 1; i >= 0; i--) {
+        if (anchorChapIdx === horizon.chapterIdx && i > horizon.blockIdx) continue;
+        const b = anchorBlocksArr[i];
+        const ref = b?.id || `${anchorChap.id}:${b?.n ?? i + 1}`;
+        if (passageBlockRefs.has(ref) || earlierRefSet.has(ref) || isRefExcluded(ref, { textId: anchorChap.id, kind: 'block' })) continue;
+        const rawText = extractBlockText(b, { withEmphasis: true });
+        if (!rawText) continue;
+        const text = clipBlock(rawText);
+        if (aChars + text.length > cap) break;
+        aChars += text.length;
+        windowStartIdxInAnchorChap = i;
+        beforeBlocksReversed.push({
+          ref,
+          workId,
+          textId: anchorChap.id,
+          kind: 'block',
+          title: `${bookTitle} · ${anchorChapTitle} · ¶${b?.n ?? i + 1}`,
+          chapterTitle: anchorChapTitle,
+          paragraphN: b?.n ?? i + 1,
+          isAnchored: false,
+          text,
+        });
+      }
+    }
+    pullFromPrevChap(cap);
+  }
+
+  const beforeBlocks = beforeBlocksReversed.reverse();
+
+  // Unified outbound items list so `previewOutbound` & `recordOutbound` audit EVERY item that leaves.
+  const contextItems = [
+    ...beforeBlocks,
+    ...passageBlocks,
+    ...partB.relevant,
+    ...partB.otherQuestions,
+    ...(storySoFar ? [{
+      ref: workId,
+      workId,
+      kind: 'story-so-far',
+      title: `${bookTitle} · Story so far`,
+      text: storySoFar,
+    }] : []),
+    ...bookNotes,
+    ...earlierHits,
+  ];
+
+  const sizes = {
+    a: aChars,
+    b: bChars,
+    c: cChars,
+    d: dChars,
+    e: eChars,
+    total: aChars + bChars + cChars + dChars + eChars,
+  };
+
+  const knows = buildKnowsReceipt({
+    workId,
+    horizon,
+    mode: cleanMode,
+    wholePage,
+    anchorChap: { id: anchorChap.id, title: anchorChapTitle },
+    anchorStartPos,
+    earlierThreads: partB.relevant,
+    otherQuestions: partB.otherQuestions,
+    storySoFar,
+    bookNotes,
+    earlierHits,
+    sizes,
+  });
+
+  return {
+    isBook: true,
+    mode: cleanMode,
+    workId,
+    bookTitle,
+    bookAuthor,
+    title: [bookTitle, anchorChapTitle].filter(Boolean).join(' · '),
+    spec: explainSpec,
+    horizon,
+    horizonChapter,
+    chapters,
+    chaptersUpToHorizon,
+    beforeBlocks,
+    passageBlocks,
+    earlierThreads: partB.relevant,
+    otherQuestions: partB.otherQuestions,
+    storySoFar,
+    storyMatchesHorizon,
+    bookNotes,
+    earlierHits,
+    blocks: [...beforeBlocks, ...passageBlocks],
+    contextItems,
+    searchTerms,
+    anchorRef: anchorStartPos.blockId || anchorChap.id,
+    sizes,
+    knows,
+    gatherMs: Math.round((performance.now() - t0) * 10) / 10,
+  };
+}
