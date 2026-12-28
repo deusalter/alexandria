@@ -11,6 +11,7 @@ import { bookRemaining, buildCandleTable, formatDuration } from '../../reading/c
 import { flameSvg, renderCandlesCanvas, renderMonthStubs } from '../../reading/candles-art.js';
 import { wordsAt } from '../../studio/count.js';
 import { textOf } from '../../reader/set.js';
+import { createBookPageModel, formatPage } from './book-pages-count.js';
 
 const titleOf = id => A.get(id)?.short || A.get(id)?.title || 'A book no longer here';
 const dateLong = key => new Date(key + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
@@ -19,16 +20,17 @@ const weekdayShort = key => new Date(key + 'T12:00:00').toLocaleDateString('en-G
 const hourOf = iso => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).toLowerCase();
 const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 
-// Until whole-book page numbers land, report the chapter title only (unless the book carries real printed page numbers).
+// Whole-book page numbers matching the Reader (book-pages-count.js), or printed pages when the book carries them.
 async function resolvePassage(row) {
-  if (!A.get(row.book)) return null;
+  const work = A.get(row.book);
+  if (!work) return null;
   if (!A.get(row.chapter)) {
     try { await openBook(row.book); } catch { return null; }
   }
   const chapter = A.get(row.chapter);
   if (!chapter || chapter.workId !== row.book) return null;
   const chTitle = chapter.title || chapter.short || chapter.label || '';
-  let pages = '';
+  let pages = '', p0 = null, p1 = null;
   if (row.printed && row.words > 0 && row.to > row.from) {
     try {
       if (!A.isTextLoaded(row.chapter)) await openChapter(row.chapter);
@@ -44,8 +46,20 @@ async function resolvePassage(row) {
       }
       if (a && b) pages = a === b ? `page ${a}` : `pages ${a} to ${b}`;
     } catch {}
+  } else if (row.to > row.from) {
+    const model = createBookPageModel(work);
+    if (model.byId.has(row.chapter)) {
+      const startPage = model.chapterStart(row.chapter);
+      const chPages = model.chapterPages(row.chapter);
+      const chWords = Math.max(1, Number(chapter.words) || Number(row.to) || 1);
+      const f0 = Math.max(0, Math.min(0.9999, (row.from || 0) / chWords));
+      const f1 = Math.max(f0, Math.min(0.9999, Math.max(row.from || 0, (row.to || 1) - 1) / chWords));
+      p0 = startPage + Math.min(chPages - 1, Math.floor(f0 * chPages));
+      p1 = startPage + Math.min(chPages - 1, Math.floor(f1 * chPages));
+      pages = p0 === p1 ? `page ${formatPage(p0)}` : `pages ${formatPage(p0)} to ${formatPage(p1)}`;
+    }
   }
-  return { chTitle, pages };
+  return { chTitle, pages, p0, p1 };
 }
 
 export function mount(main, _route, ctx) {
@@ -121,7 +135,12 @@ export function mount(main, _route, ctx) {
       if (!grp) { grp = { book: row.book, rows: [] }; byBook.push(grp); }
       grp.rows.push(row);
     }
-    const missing = byBook.map(g => g.rows.at(-1)).filter(r => r && !passageCache.has(r.id));
+    const missing = [];
+    for (const g of byBook) {
+      for (const row of [g.rows[0], g.rows.at(-1)]) {
+        if (row && !passageCache.has(row.id) && !missing.includes(row)) missing.push(row);
+      }
+    }
     if (!missing.length) return;
     Promise.all(missing.map(async row => {
       const res = await resolvePassage(row);
@@ -131,7 +150,7 @@ export function mount(main, _route, ctx) {
     }).catch(() => {});
   }
 
-  /** Renders concise book + chapter (+ printed pages if any) for one evening slot. */
+  /** Renders concise book + chapter + whole-book (or printed) pages for one evening slot. */
   function eveningBooksNodes(slot) {
     const byBook = [];
     for (const row of slot.rows) {
@@ -142,14 +161,21 @@ export function mount(main, _route, ctx) {
     const nodes = [];
     byBook.forEach((grp, idx) => {
       if (idx > 0) nodes.push(idx === byBook.length - 1 ? ', and ' : ', ');
-      const last = grp.rows.at(-1);
+      const first = grp.rows[0], last = grp.rows.at(-1);
       const name = titleOf(grp.book);
       nodes.push(A.get(grp.book)
         ? h('a', { class: 'cd-cap-book', href: '#reader/' + encodeURIComponent(last.chapter) }, name)
         : h('span', { class: 'cd-cap-book' }, name));
+      const firstInfo = passageCache.get(first.id);
       const info = passageCache.get(last.id);
       if (info?.chTitle && byBook.length === 1) nodes.push(`, ${info.chTitle}`);
-      if (info?.pages) nodes.push(`, ${info.pages}`);
+      let pages = info?.pages || '';
+      if (grp.rows.length > 1 && firstInfo?.p0 != null && info?.p1 != null) {
+        const lo = Math.min(firstInfo.p0, info.p0);
+        const hi = Math.max(firstInfo.p1, info.p1);
+        pages = lo === hi ? `page ${formatPage(lo)}` : `pages ${formatPage(lo)} to ${formatPage(hi)}`;
+      }
+      if (pages) nodes.push(`, ${pages}`);
     });
     return nodes;
   }
