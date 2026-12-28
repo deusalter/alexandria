@@ -168,6 +168,13 @@ export function syncRailState() {
   if (here) here.hidden = false;
   updateFoldButton();
   const docked = !over && !folded;
+  if (state.route?.surface === 'human-memory') {
+    if (folded && !peeking) releaseNotesCol();
+    else if (!adoptedNotes) {
+      const existing = document.querySelector('#main .nts > .nt-col');
+      if (existing) adoptNotesCol(existing);
+    }
+  }
   const sig = `left|${over}|${folded}|${peeking}|${docked}`;
   if (sig !== lastLayoutSig) {
     const prevDocked = lastLayoutSig.endsWith('|true');
@@ -316,6 +323,7 @@ export function adoptNotesCol(col) {
   releaseNotesCol();
   const host = document.getElementById('rail-here');
   if (!isLeft() || !host || !col) return false;
+  if (isFolded() && !peeking) return false;
   adoptedNotes = { col, host, parent: col.parentNode, next: col.nextSibling };
   host.classList.add('is-notes');
   host.replaceChildren(col);
