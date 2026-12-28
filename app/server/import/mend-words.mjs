@@ -205,6 +205,8 @@ function makeDictionaryCache() {
   };
 }
 
+const ELISION_AFTER_APOS_RE = /^(?:tis|twas|twere|twill|twould|em|cause|bout|round|til|gainst|midst|neath)\b/i;
+
 function isInsideOpenQuote(textBefore) {
   if (!textBefore) return false;
   let straightDouble = 0;
@@ -218,13 +220,26 @@ function isInsideOpenQuote(textBefore) {
     if (ch === '"') straightDouble++;
     else if (ch === '“') curlyDouble++;
     else if (ch === '”') curlyDouble = Math.max(0, curlyDouble - 1);
-    else if (ch === '‘' && (!prev || /[\s(—–-]/.test(prev))) curlySingle++;
-    else if (ch === '’' && (!next || /[\s.,;:!?)\]]/.test(next)) && !/\p{L}/u.test(next)) curlySingle = Math.max(0, curlySingle - 1);
-    else if (ch === "'") {
-      const isOpen = (!prev || /[\s(—–-]/.test(prev)) && /\p{L}/u.test(next);
-      const isClose = !isOpen && (!next || /[\s.,;:!?)\]]/.test(next)) && !/\p{L}/u.test(next);
-      if (isOpen) straightSingle++;
-      else if (isClose) straightSingle = Math.max(0, straightSingle - 1);
+    else if (ch === '‘' && (!prev || /[\s(—–-]/.test(prev))) {
+      if (!ELISION_AFTER_APOS_RE.test(textBefore.slice(i + 1, i + 10))) curlySingle++;
+    } else if (ch === '’' || ch === "'") {
+      // Plural or -s possessive (`boys' sake`, `James’ House`) is an apostrophe, never a closing quote.
+      const isPluralPossessive =
+        /[sS]/.test(prev) &&
+        i >= 2 && /\p{L}/u.test(textBefore[i - 2]) &&
+        (next === ' ' || next === '\t') &&
+        i + 2 < textBefore.length && /\p{L}/u.test(textBefore[i + 2]);
+      if (isPluralPossessive) continue;
+      if (ch === '’') {
+        if ((!next || /[\s.,;:!?)\]]/.test(next)) && !/\p{L}/u.test(next)) {
+          curlySingle = Math.max(0, curlySingle - 1);
+        }
+      } else {
+        const isOpen = (!prev || /[\s(—–-]/.test(prev)) && /\p{L}/u.test(next) && !ELISION_AFTER_APOS_RE.test(textBefore.slice(i + 1, i + 10));
+        const isClose = !isOpen && (!next || /[\s.,;:!?)\]]/.test(next)) && !/\p{L}/u.test(next);
+        if (isOpen) straightSingle++;
+        else if (isClose) straightSingle = Math.max(0, straightSingle - 1);
+      }
     }
   }
   return (straightDouble % 2 === 1) || curlyDouble > 0 || curlySingle > 0 || straightSingle > 0;

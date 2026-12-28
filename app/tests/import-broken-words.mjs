@@ -204,6 +204,22 @@ try {
     assert.equal(swEpubChaps[0].blocks.length, 2, 'mid-sentence interrupted dialogue across paragraphs must not merge');
     assert.equal(swEpubChaps[0].blocks[0].text, 'He said, "Please stop-');
     assert.equal(swEpubChaps[0].blocks[1].text, 'watch the door!"');
+
+    // Single-quoted dialogue containing a plural possessive ("boys' sake") stays open and keeps the interruption.
+    const boysTxt = "He said, 'For the boys' sake please stop-\nwatch the door!'\n";
+    const { chapters: boysTxtChaps } = await importAndRead(Buffer.from(boysTxt, 'utf8'), 'boys.txt');
+    assert.equal(boysTxtChaps[0].blocks[0].text, "He said, 'For the boys' sake please stop- watch the door!'");
+
+    const boysEpub = makeEpub('Boys', "<p>He said, 'For the boys' sake please stop-</p><p>watch the door!'</p>");
+    const { chapters: boysEpubChaps } = await importAndRead(boysEpub, 'boys.epub');
+    assert.equal(boysEpubChaps[0].blocks.length, 2, 'single-quoted dialogue with plural possessive must not merge');
+    assert.equal(boysEpubChaps[0].blocks[0].text, "He said, 'For the boys' sake please stop-");
+    assert.equal(boysEpubChaps[0].blocks[1].text, "watch the door!'");
+
+    // Outside dialogue, a real line-broken compound still joins cleanly.
+    const outsideTxt = 'He checked his stop-\nwatch at noon.\n';
+    const { chapters: outChaps } = await importAndRead(Buffer.from(outsideTxt, 'utf8'), 'outside.txt');
+    assert.equal(outChaps[0].blocks[0].text, 'He checked his stopwatch at noon.');
   });
 
   await check('Poetry, plays, tables, and code blocks are never altered', async () => {
