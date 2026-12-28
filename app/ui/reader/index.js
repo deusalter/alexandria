@@ -304,7 +304,21 @@ export function mount(host, route, ctx) {
     if (leftEl.dataset.pages !== pagesLeft) leftEl.dataset.pages = pagesLeft;
     if (leftEl.hidden !== !leftText) leftEl.hidden = !leftText;
     if (gotoOpen) updateGotoHint();
-    pace?.moved(); if (changed) fitFoot(); placed = says; const m = !!here(); if (m !== marked) { marked = m; buttons.mark.textContent = m ? 'Bookmarked' : 'Bookmark'; buttons.mark.setAttribute('aria-pressed', String(m)); ribbon.hidden = !m; fitFoot(); }
+    pace?.moved(); if (changed) fitFoot(); placed = says; const bm = here(), m = !!bm;
+    if (m) {
+      let onLeft = false;
+      if (flow.type.turned && flow.geo.spread && flow.active) {
+        if (!bm.block) onLeft = true;
+        else {
+          const el = flow.active.blocks.get(bm.block)?.el;
+          const w = el?._text && rangeOf(el, bm.at, bm.at + 1), r = w ? headOf(w) : el?.getClientRects()[0];
+          const c = flow.active.col.getBoundingClientRect(), mid = c.left + flow.geo.measure + flow.geo.fold / 2;
+          if (r && r.left < mid) onLeft = true;
+        }
+      }
+      ribbon.classList.toggle('on-left', onLeft);
+    }
+    if (m !== marked) { marked = m; buttons.mark.textContent = m ? 'Bookmarked' : 'Bookmark'; buttons.mark.setAttribute('aria-pressed', String(m)); ribbon.hidden = !m; fitFoot(); }
     clearTimeout(sheetKept); rested = null;
     // Previewing rows in Contents/Search must not overwrite history until you commit the jump.
     if (panel?.open && panel.from && !jumpedFrom) return;
@@ -706,7 +720,7 @@ export function mount(host, route, ctx) {
         while (lo < hi) {
           const mid = (lo + hi) >> 1;
           const r = rangeOf(first, mid, mid + 1)?.getBoundingClientRect();
-          if (r && (r.left >= s.left - 2 && r.bottom > s.top + 2)) hi = mid;
+          if (r && r.right > s.left + 2 && r.left >= s.left - 2 && r.bottom > s.top + 2) hi = mid;
           else lo = mid + 1;
         }
         start = lo;
@@ -826,16 +840,17 @@ export function mount(host, route, ctx) {
     return null;
   };
   const away = (yes) => {
+    const hide = Boolean(yes && !ctx.quote && flow.type.turned && !panel.open && !look?.open && !line.open && !gotoOpen && !foot.classList.contains('saying'));
+    const inStrip = hide && !ignoreBarRest && px >= 0 && Boolean(barStripAt(py));
     root.classList.toggle('away', yes);
     if (!ctx.quote && flow.type.turned) {
-      const hide = Boolean(yes && !panel.open && !look?.open && !line.open && !gotoOpen && !foot.classList.contains('saying'));
       document.body.classList.toggle('book-away', hide);
       ctx.quiet?.(hide);
       if (hide) {
         barsHeld = false;
         cancelAnimationFrame(edgeWakeRaf); edgeWakeRaf = 0;
         peekRail(false);
-        if (px >= 0 && barStripAt(py)) { ignoreBarRest = true; restOrigin = { x: px, y: py }; }
+        if (inStrip) { ignoreBarRest = true; restOrigin = { x: px, y: py }; }
       }
     }
   };
@@ -848,7 +863,7 @@ export function mount(host, route, ctx) {
     settleUntil = performance.now() + 350;
     clearTimeout(resting);
     resting = setTimeout(() => {
-      if (!dead && flow.type.turned && !panel.open && !look?.open && !ctx.explainOpen?.() && !line.open && !gotoOpen && !foot.classList.contains('saying')) away(true);
+      if (!dead && flow.type.turned && !flow.leafBusy && !panel.open && !look?.open && !ctx.explainOpen?.() && !line.open && !gotoOpen && !foot.classList.contains('saying')) away(true);
     }, ms);
   }
   function wake({ stay = false } = {}) {
@@ -859,7 +874,7 @@ export function mount(host, route, ctx) {
     if (stay) return;
     barsHeld = false;
     resting = setTimeout(() => {
-      if (!dead && !panel.open && !look?.open && !ctx.explainOpen?.() && !line.open && !gotoOpen && !foot.classList.contains('saying') && !foot.matches(':hover') && !foot.querySelector(':focus-visible') && !document.getElementById('head')?.matches(':hover') && !document.getElementById('head')?.querySelector(':focus-visible')) away(true);
+      if (!dead && !flow.leafBusy && !panel.open && !look?.open && !ctx.explainOpen?.() && !line.open && !gotoOpen && !foot.classList.contains('saying') && !foot.matches(':hover') && !foot.querySelector(':focus-visible') && !document.getElementById('head')?.matches(':hover') && !document.getElementById('head')?.querySelector(':focus-visible')) away(true);
     }, flow.type.turned ? REST_BOOK : REST);
   }
   const onMove = (e) => {
@@ -950,7 +965,7 @@ export function mount(host, route, ctx) {
   document.addEventListener('focusin', onFocusChrome);
 
   // ---- keys ----
-  const letters = { c: () => togglePanel('contents'), f: () => togglePanel('search'), g: () => toggleGoto(), b: bookmark, p: togglePages, y: () => toggleType(), get l() { return aloud && (() => aloud.press()); }, j: () => passage.choose(1), k: () => passage.choose(-1), m: () => { if (!notes.held) passage.mark(); }, n: () => notes.note(chosen() || sentence()), [ctx.quote ? 'q' : 'a']: () => notes[ctx.quote ? 'quote' : 'ask'](chosen() || sentence()), ...(!ctx.quote && ctx.explain && { e: () => explainPassage(chosen() || heldSel()) }), w: () => lookUp(chosen()), '[': () => step(-1), ']': () => step(1), ...(buttons.original && { o: () => original.toggle(buttons.original, leafOf(at)) }) };
+  const letters = { c: () => togglePanel('contents'), f: () => togglePanel('search'), g: () => toggleGoto(), b: bookmark, p: togglePages, y: () => toggleType(), get l() { return aloud && (() => aloud.press()); }, j: () => passage.choose(1), k: () => passage.choose(-1), m: () => { if (!notes.held) passage.mark(); }, n: () => notes.note(chosen() || sentence(), { byKey: true }), [ctx.quote ? 'q' : 'a']: () => notes[ctx.quote ? 'quote' : 'ask'](chosen() || sentence()), ...(!ctx.quote && ctx.explain && { e: () => explainPassage(chosen() || heldSel()) }), w: () => lookUp(chosen()), '[': () => step(-1), ']': () => step(1), ...(buttons.original && { o: () => original.toggle(buttons.original, leafOf(at)) }) };
   // The chapter takes the keyboard when it is there, unless you have gone somewhere else meanwhile.
   const step = (d) => { const id = flow.active && flow.near(flow.active.id, d), from = document.activeElement; if (id) go({ textId: id }).then((there) => { const now = document.activeElement; if (there && !dead && (now === document.body || now === from) && !now.closest(EDITING) && !foot.contains(now) && !panel.open) flow.active.land(); }); };
   const chosen = () => { const sel = notes.current(); return sel && (!flow.type.turned || passage.shows(sel)) ? sel : null; };   // a page you have turned away from is not where you write

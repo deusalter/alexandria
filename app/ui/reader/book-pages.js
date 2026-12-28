@@ -380,7 +380,8 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
   }
 
   function layoutKey() {
-    if (!scrollerReady()) return '';
+    if (flow.scroller && !flow.scroller.isConnected) return '';
+    if (!currentKey && !scrollerReady()) return '';
     const sp = setMetrics(), t = flow.type;
     if (!sp) return '';
     // Shared across Pages, Scrolled, and Full screen: one place, one set-page count at the present type.
