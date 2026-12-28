@@ -2072,7 +2072,7 @@ function parseDocxBuffer(buffer, filename, options = {}, budget, taken) {
     if (stays.has(p)) { p.above = carried; carried = []; }
   }
   const last = [...carried, ...waiting];
-  const finalTitle = (typeof options.title === 'string' && options.title.trim()) || title || titleFromFilename(filename);
+  const finalTitle = (typeof options.title === 'string' && options.title.trim()) || title || chapterFileTitle(filename);
   const finalSubtitle = (typeof options.subtitle === 'string' && options.subtitle.trim()) || subtitle || '';
 
   if (bodyParas.length === 0) {
@@ -3945,14 +3945,23 @@ async function parseScrivenerProject(scrivxXml, projectName, readRelativeText, o
   };
 }
 
-function stripLeadingMatchingH1(text, title) {
-  const normalized = normalizeNewlines(text);
-  const firstLine = normalized.split('\n')[0] || '';
-  const m = /^#\s+(.+?)\s*#*\s*$/.exec(firstLine);
-  if (m && title && m[1].trim().toLowerCase() === String(title).trim().toLowerCase()) {
-    return normalized.slice(firstLine.length).replace(/^\n+/, '');
-  }
-  return normalized;
+// A folder sorts by the number at the front of a filename. Once a chapter
+// has a place in the book, Studio supplies that number from its position.
+function chapterFileTitle(file) {
+  const stem = path.posix.basename(file).replace(/\.(?:md|markdown|docx)$/i, '');
+  const unnumbered = stem.replace(/^(?:chapter[ _-]+)?\d{1,3}(?:[.)_-]\s*|\s+[-–—]?\s*)(?=\S)/i, '');
+  return titleFromFilename(unnumbered + '.md');
+}
+
+function chapterFromFile(file, body, supplied) {
+  const key = s => s.normalize('NFC').replace(/[-_\s]+/g, ' ').trim().toLowerCase();
+  const heading = /^(?:[ \t]*\n)* {0,3}(#{1,6})[ \t]+([^\n]+)(?:\n+|$)/.exec(body);
+  const words = heading?.[2].replace(/[ \t]+#+[ \t]*$/, '').trim();
+  const matches = words && (!supplied || key(words) === key(supplied));
+  return {
+    title: supplied || (matches && words) || chapterFileTitle(file),
+    text: matches ? body.slice(heading[0].length) : body,
+  };
 }
 
 /** A path as a text writes it, with its spaces and letters as they are. */
@@ -4108,24 +4117,15 @@ function parseMarkdownZip(zip, filename, options = {}) {
     const raw = normalizeNewlines(decodeTextBuffer(zip.readEntryBuffer(entry), warnings));
     const { fm, body } = extractYamlFrontMatter(raw);
 
-    let chTitle = (typeof fm.title === 'string' && fm.title.trim()) || spec.title || '';
-    let chBody = body;
-    if (!chTitle) {
-      const firstLine = body.trimStart().split('\n')[0] || '';
-      const h1 = /^#\s+(.+?)\s*#*\s*$/.exec(firstLine);
-      if (h1) chTitle = h1[1].trim();
-    }
-    if (chTitle) {
-      chBody = stripLeadingMatchingH1(chBody.trimStart(), chTitle);
-    }
+    const supplied = (typeof fm.title === 'string' && fm.title.trim()) || spec.title;
+    const chapter = chapterFromFile(spec.path, body, supplied);
     const parsedPart = Number(fm.part);
     const part = folder ? partOf(spec.path) : Number.isInteger(parsedPart) && parsedPart >= 1 ? parsedPart : 1;
     seenParts.add(part);
 
     rawChapters.push({
-      title: chTitle || titleFromFilename(path.posix.basename(spec.path)),
+      ...chapter,
       part,
-      text: chBody,
       from: spec.path,
     });
   }
