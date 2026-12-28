@@ -103,8 +103,8 @@ try {
         title: 'Chapter I. Across the Sound',
         body: [
           'The winter lighthouse stood above the northern breakwater before the first ferry crossed the channel.',
-          longPara('Opening harbour passage', 16),
-          longPara('Mid-spread crossing paragraph', 20),
+          longPara('Opening harbour passage', 26),
+          longPara('Mid-spread crossing paragraph', 22),
           longPara('Third harbour paragraph', 14),
         ],
       },
@@ -470,20 +470,24 @@ try {
     must((await page.locator(`.ex-sign[data-explain="${rightId}"]`).count()) === 1, 'Still one sign for right-page explanation after refresh');
     must((await page.locator(`.margin.right .ex-sign[data-explain="${rightId}"]`).count()) === 1, 'Right-page sign stays in right margin after refresh');
 
-    // Turn forward and back, then reload: right-page sign stays in .margin.right, count === 1, no stray "0" in gutter.
-    await page.keyboard.press('ArrowRight');
-    await page.waitForTimeout(350);
-    // (1) Verify spread 2 starts mid-paragraph and pressing E with nothing selected opens a visible .ex-card.
-    const midPara = await page.evaluate(() => {
-      const col = document.querySelector('.book .column').getBoundingClientRect();
-      for (const el of document.querySelectorAll('.book .blk')) {
-        const rects = [...el.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
-        const visible = rects.some((r) => r.right > col.left + 1 && r.left < col.right - 1 && r.bottom > col.top + 4 && r.top < col.bottom - 4);
-        if (visible) return { block: el.dataset.block, startsBeforeSpread: rects[0].left < col.left - 2 };
-      }
-      return null;
-    });
-    must(midPara && midPara.startsBeforeSpread, `Spread 2 starts mid-paragraph (${JSON.stringify(midPara)})`);
+    // Turn forward until a spread starts mid-paragraph (works identically across Windows & Linux font metrics).
+    let turnsForward = 0, midPara = null;
+    for (let step = 0; step < 3; step++) {
+      await page.keyboard.press('ArrowRight');
+      turnsForward += 1;
+      await page.waitForTimeout(350);
+      midPara = await page.evaluate(() => {
+        const col = document.querySelector('.book .column').getBoundingClientRect();
+        for (const el of document.querySelectorAll('.book .blk')) {
+          const rects = [...el.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
+          const visible = rects.some((r) => r.right > col.left + 1 && r.left < col.right - 1 && r.bottom > col.top + 4 && r.top < col.bottom - 4);
+          if (visible) return { block: el.dataset.block, startsBeforeSpread: rects[0].left < col.left - 2 };
+        }
+        return null;
+      });
+      if (midPara?.startsBeforeSpread) break;
+    }
+    must(midPara && midPara.startsBeforeSpread, `Found a spread starting mid-paragraph (${JSON.stringify(midPara)})`);
     await page.evaluate(() => { getSelection().removeAllRanges(); document.querySelector('.book.reading-now .column')?.focus({ preventScroll: true }); });
     await page.keyboard.press('e');
     await page.waitForSelector('.margin.left .ex-card:not([hidden]) .ex-turn p', { timeout: 8000 });
@@ -499,7 +503,10 @@ try {
     await waitForCondition(async () => (await page.locator('.ex-card').count()) === 0, 'Closed spread 2 card', 4000);
 
     // Return to spread 1 and check right-page sign after turn and after full reload (without ?fresh so facing-pages mode persists).
-    await page.keyboard.press('ArrowLeft');
+    for (let step = 0; step < turnsForward; step++) {
+      await page.keyboard.press('ArrowLeft');
+      await page.waitForTimeout(250);
+    }
     await waitForCondition(async () => (await page.locator(`.margin.right .ex-sign[data-explain="${rightId}"]:visible`).count()) === 1, 'Right sign returned in right margin after turn', 5000);
     await page.waitForTimeout(350);
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night#reader/${longTextId}`, { waitUntil: 'domcontentloaded' });
