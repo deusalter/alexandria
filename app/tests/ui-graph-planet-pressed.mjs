@@ -22,7 +22,7 @@ await planetBooksSuite(async ({ check, page, graph, rest, names, down }) => {
       gone = all.filter(n => !now.has(n));
     must(gone.length < all.length / 3, `${gone.length} of ${all.length} names went: ${gone.slice(0, 6).join('; ')}`);
 
-    const summit = (await names()).find(n => n.kind === 'summit' && n.x > 300);
+    const summit = (await names()).find(n => n.kind === 'summit' && n.x > 40 && n.y > 100 && n.y < 700); // clear of the edges, the bar and the foot
     const at = [summit.x + 12, summit.y + summit.h / 2];
     await page.mouse.move(...at);
     await rest();
