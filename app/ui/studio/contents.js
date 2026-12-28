@@ -15,7 +15,7 @@ import { shownName, spoken, unnoted } from './setting.js';
 // o: { host, view, draft, msId, api, essay, home, embedded, embedHost, width(), go(pos), back(spot), spot(), generic(i, state), words(s), total(), today(), goals(), want({ targetWords, targetDate, dayTarget }), share(), noteDay(), num(n), say(text, act), meta(), announce(words), undo(), redo(), onLayout(), onClose(from), projects(), openProject(id), newProject(), openNote(path), newNote(called), openTool(kind), bringDraft, bringNotes }
 export function makeContents(o) {
   const { view, draft } = o, st = () => view.state; let open = false, embedded = false, dead = false, rows = [], on = 0, from = null, was = null, wait = 0, drag = null, trail = [], editingKey = null, editingBook = false, switching = false, tab = 'chapters', toolsGen = 0;
-  const hasTool = { versions: false, export: false, people: false, days: false };
+  const hasTool = { versions: false, people: false, days: false };
   const field = (cls, name, more = {}) => h('input', { type: 'text', class: 'pp-field ' + cls, placeholder: name, autocomplete: 'off', ...more });
   const titled = () => o.meta().title === UNTITLED ? '' : o.meta().title;
   const titleLink = h('a', { class: 'pp-book-home', href: o.home || '#studio' }, o.meta().title || UNTITLED);
@@ -63,8 +63,15 @@ export function makeContents(o) {
   });
   card.append(names);
   const notes = makeDrawerNotes({ api: o.api, msId: o.msId, num: o.num, say: o.say, openNote: o.openNote, newNote: o.newNote, bringNotes: o.bringNotes, isOpen: () => open, onCount: (n) => { notesTabCount.textContent = n > 0 ? o.num(n) : ''; notesTabCount.hidden = n <= 0; } });
-  const footBtns = { versions: h('button', { type: 'button', hidden: true, onclick: () => o.openTool?.('versions') }, 'Versions'), export: h('button', { type: 'button', hidden: true, onclick: () => o.openTool?.('export') }, 'Export'), people: h('button', { type: 'button', hidden: true, onclick: () => o.openTool?.('people') }, 'People'), days: h('button', { type: 'button', hidden: true, onclick: () => o.openTool?.('days') }, 'Days') };
-  const drawerFoot = h('div', { class: 'pp-foot pp-drawer-foot', hidden: true }, footBtns.versions, footBtns.export, footBtns.people, footBtns.days);
+  const footBtns = {
+    sources: h('button', { type: 'button', onclick: () => o.openTool?.('sources') }, 'Sources'),
+    questions: h('a', { href: '#questions/' + encodeURIComponent(o.msId || '') }, 'Questions'),
+    export: h('button', { type: 'button', onclick: () => o.openTool?.('export') }, 'Export'),
+    versions: h('button', { type: 'button', hidden: true, onclick: () => o.openTool?.('versions') }, 'Versions'),
+    people: h('button', { type: 'button', hidden: true, onclick: () => o.openTool?.('people') }, 'People'),
+    days: h('button', { type: 'button', hidden: true, onclick: () => o.openTool?.('days') }, 'Days'),
+  };
+  const drawerFoot = h('div', { class: 'pp-foot pp-drawer-foot' }, footBtns.sources, footBtns.questions, footBtns.export, footBtns.versions, footBtns.people, footBtns.days);
   const endBar = h('div', { class: 'pp-end' }, button(o.essay ? 'New section' : 'New chapter', () => fresh('chapter'), 'Insert'), button('New part', () => fresh('part')));
   const el = h('aside', { class: 'page-panel even desk-panel pp-toc', 'aria-label': 'Contents', tabindex: '-1', hidden: true }, top, list, notes.el, drawerFoot, card); o.host.append(el); list.append(endBar, gap);
   // What you wrote in a field counts when you leave the field, and also when the window closes or the page goes while you are in it.
@@ -87,7 +94,7 @@ export function makeContents(o) {
     list.hidden = isNotes;
     if (isNotes) notes.show(focus); else { notes.hide(); if (focus) list.focus({ preventScroll: true }); }
   }
-  function syncDrawerFoot() { hasTool.export = o.total() > 0; let any = false; for (const [k, btn] of Object.entries(footBtns)) { btn.hidden = !hasTool[k]; if (hasTool[k]) any = true; } drawerFoot.hidden = !any; }
+  function syncDrawerFoot() { for (const k of ['versions', 'people', 'days']) footBtns[k].hidden = !hasTool[k]; }
   async function probeTools() {
     syncDrawerFoot(); if (!o.api || !o.msId) return; const gen = ++toolsGen;
     const [vers, ppl, dys] = await Promise.all([draft.versions().catch(() => []), o.total() > 0 ? o.api('GET', `/api/manuscripts/${encodeURIComponent(o.msId)}/people?now=1`).catch(() => null) : Promise.resolve(null), draft.days().catch(() => null)]);

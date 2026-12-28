@@ -289,10 +289,10 @@ html[data-theme] .desk-host .selbar, html[data-theme] .desk-host .selbar button 
 .pp-notes-end button { font: inherit; font-size-adjust: inherit; color: var(--ink-soft); min-height: var(--control-h, 36px); padding: 0 var(--s-2); display: inline-flex; align-items: center; white-space: nowrap; }
 .pp-notes-end button:hover { color: var(--ink); background: var(--wash-1); }
 
-/* Drawer foot: only tools that have content */
-.pp-drawer-foot { flex: none; margin-top: auto; flex-wrap: nowrap; padding: var(--s-1) var(--s-3) var(--s-1) calc(var(--edge, 46px) - 7px); gap: 2px; font-size: var(--t-1); }
-.pp-drawer-foot button { color: var(--ink-soft); min-height: 34px; padding: 0 7px; }
-.pp-drawer-foot button:hover { color: var(--ink); }
+/* Drawer foot: Sources, Questions, Export, plus populated tools */
+.pp-drawer-foot { flex: none; margin-top: auto; flex-wrap: wrap; padding: var(--s-1) var(--s-3) var(--s-1) calc(var(--edge, 46px) - 7px); gap: 0 2px; font-size: var(--t-1); }
+.pp-drawer-foot :is(button, a) { color: var(--ink-soft); min-height: 34px; padding: 0 7px; }
+.pp-drawer-foot :is(button, a):hover { color: var(--ink); }
 
 /* Embedded mode when placed inside an external column (e.g. a left navigation bar) */
 .desk-panel.pp-toc.embedded { position: static; inset: auto; width: 100%; height: 100%; max-height: none; z-index: auto; border: 0; box-shadow: none; background: transparent; --edge: var(--s-4); }

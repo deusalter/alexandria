@@ -124,14 +124,15 @@ await studioSuite(({ t, check, open, here, put, settle }) => [
   }),
 
   () => check('drawer foot hides empty tools, shows populated tools, opens Export overlay over the page, and fixes Edit after redraw', async () => {
-    // Empty book: drawer foot hidden
+    // Empty book: quiet Sources, Questions, Export are present; empty Versions, People, Days stay hidden
     const emptyArchive = await t.archive({ title: 'Blank Book', kind: 'novel', chapters: [{ n: 1, title: 'One', text: '' }] });
     const p0 = await open(emptyArchive, `/${t.MS}/01`);
     await here(p0);
     await p0.keyboard.press('Alt+c');
     await p0.waitForSelector('.desk-panel[aria-label="Contents"]:not([hidden])');
     await settle(p0);
-    equal(await p0.locator('.pp-drawer-foot:not([hidden])').count(), 0, 'drawer foot hidden when book has no words, versions, people, or days');
+    const emptyTools = await p0.$$eval('.pp-drawer-foot :is(button, a):not([hidden])', (l) => l.map((x) => x.textContent));
+    equal(emptyTools, ['Sources', 'Questions', 'Export'], 'empty book shows Sources, Questions, Export and hides Versions, People, Days');
     await p0.close();
 
     // Populated book: Export + Versions + Days shown; Export opens overlay and Escape returns to exact line
@@ -156,8 +157,8 @@ await studioSuite(({ t, check, open, here, put, settle }) => [
     await p.keyboard.press('Alt+c');
     await p.waitForSelector('.pp-drawer-foot:not([hidden])');
     await p.waitForFunction(() => [...document.querySelectorAll('.pp-drawer-foot button:not([hidden])')].map((b) => b.textContent).includes('Versions'));
-    const shownTools = await p.$$eval('.pp-drawer-foot button:not([hidden])', (l) => l.map((b) => b.textContent));
-    ok(shownTools.includes('Versions') && shownTools.includes('Export') && shownTools.includes('Days'), 'populated tools shown: ' + JSON.stringify(shownTools));
+    const shownTools = await p.$$eval('.pp-drawer-foot :is(button, a):not([hidden])', (l) => l.map((b) => b.textContent));
+    ok(shownTools.includes('Sources') && shownTools.includes('Questions') && shownTools.includes('Export') && shownTools.includes('Versions') && shownTools.includes('Days'), 'populated tools shown: ' + JSON.stringify(shownTools));
 
     // Edit button after live redraw still opens the clicked chapter, not row 0
     await p.evaluate(() => {
@@ -174,7 +175,7 @@ await studioSuite(({ t, check, open, here, put, settle }) => [
     // Export opens overlay over the page and Escape returns to the draft
     await p.locator('.pp-drawer-foot button', { hasText: 'Export' }).click();
     await p.waitForSelector('.desk-export');
-    ok(location.hash !== '#export/' + t.MS, 'Export opens as overlay without leaving the writing address');
+    ok((await p.evaluate(() => location.hash)) !== '#export/' + t.MS, 'Export opens as overlay without leaving the writing address');
     await p.keyboard.press('Escape');
     await p.waitForSelector('.desk-export', { state: 'detached' });
     equal(await p.evaluate(() => ({ caret: AX.state.page.view.state.selection.main.head, focused: !!document.activeElement?.closest('.cm-content') })), { caret: caretBefore, focused: true }, 'closing Export restores draft caret and focus');
