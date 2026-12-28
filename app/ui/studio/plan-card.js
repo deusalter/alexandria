@@ -314,7 +314,7 @@ export function makePlanCards(o) {
       this.sig = sig;
     }
     eq(other) {
-      return other.n === this.n && other.isOpen === this.isOpen && other.sig === this.sig;
+      return other.n === this.n;
     }
     toDOM() {
       return ensureCardDom(this.n);
@@ -365,30 +365,57 @@ export function makePlanCards(o) {
     syncCardDom(num);
     revTick++;
     const view = o.view?.();
+    const entry = domByN.get(num);
+    const inView = (el) => {
+      if (!el?.isConnected || !view) return false;
+      const r = el.getBoundingClientRect();
+      const b = view.scrollDOM.getBoundingClientRect();
+      return r.height > 0 && r.top >= b.top + 8 && r.bottom <= b.bottom - 8;
+    };
+    const revealWrap = (el) => {
+      if (!el?.isConnected || !view) return;
+      const r = el.getBoundingClientRect();
+      const b = view.scrollDOM.getBoundingClientRect();
+      if (r.top < b.top + 16) view.scrollDOM.scrollTop += r.top - (b.top + 16);
+      else if (r.bottom > b.bottom - 16) view.scrollDOM.scrollTop += r.bottom - (b.bottom - 16);
+    };
+    const focusNow = () => {
+      if (dead || !opened.has(num)) return false;
+      const cur = domByN.get(num);
+      if (!cur?.area.isConnected) return false;
+      autoHeight(cur.area);
+      cur.area.focus({ preventScroll: true });
+      cur.area.setSelectionRange(cur.area.value.length, cur.area.value.length);
+      return document.activeElement === cur.area;
+    };
+    // Take the caret off the manuscript in this very press before any dispatch or next frame can see a key.
+    const alreadySeen = inView(entry?.wrap);
+    if (focus && !focusNow() && view?.hasFocus) view.contentDOM.blur();
     if (view && !dead) {
       const s = sectionOf(view.state, 'chapter', num);
       view.dispatch({ effects: [UPDATE_PLANS.of(revTick)] });
-      if (s && focus) {
+      view.requestMeasure();
+      if (s && focus && !alreadySeen) {
         if (o.scrollTo) o.scrollTo(s.pos);
         else view.dispatch({ effects: [EditorView.scrollIntoView(s.pos, { y: 'start', yMargin: 48 })] });
       }
     }
     o.onPlansChange?.();
     if (focus) {
-      let tries = 0;
-      const focusArea = () => {
-        if (dead || !opened.has(num)) return;
-        const entry = domByN.get(num);
-        if (!entry?.area.isConnected) {
-          if (++tries < 12) requestAnimationFrame(focusArea);
-          return;
-        }
-        autoHeight(entry.area);
-        entry.wrap.scrollIntoView({ block: 'nearest' });
-        entry.area.focus({ preventScroll: true });
-        entry.area.setSelectionRange(entry.area.value.length, entry.area.value.length);
-      };
-      requestAnimationFrame(focusArea);
+      if (focusNow()) {
+        revealWrap(domByN.get(num)?.wrap);
+      } else {
+        let tries = 0;
+        const focusArea = () => {
+          if (dead || !opened.has(num)) return;
+          if (!focusNow()) {
+            if (++tries < 12) requestAnimationFrame(focusArea);
+            return;
+          }
+          revealWrap(domByN.get(num)?.wrap);
+        };
+        requestAnimationFrame(focusArea);
+      }
     }
   }
 
@@ -400,6 +427,7 @@ export function makePlanCards(o) {
       syncCardDom(num);
     }
     notifyEditor();
+    o.view?.()?.requestMeasure();
   }
 
   function close(n, returnFocus = false) {
@@ -409,6 +437,7 @@ export function makePlanCards(o) {
     opened.delete(num);
     syncCardDom(num);
     notifyEditor();
+    o.view?.()?.requestMeasure();
     if (returnFocus) o.onReturnFocus?.();
   }
 
