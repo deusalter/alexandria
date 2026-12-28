@@ -108,7 +108,14 @@ export function openMenu(button, items, { within = document.body, label = button
   const down = el.offsetHeight <= below || below >= above;
   el.dataset.ovFrom = down ? 'down' : 'up';
   el.style.maxHeight = Math.max(down ? below : above, 80) + 'px';
-  const from = b.left + el.offsetWidth <= innerWidth - 32 ? b.left : b.right - el.offsetWidth;
+  // Let the first letters of the menu begin directly under the first letters of its button.
+  const alignText = button.tagName === 'BUTTON' && b.width > 0 && rows[0];
+  const shift = alignText
+    ? Math.max(0, (parseFloat(getComputedStyle(rows[0]).paddingLeft) || 0) + (parseFloat(getComputedStyle(el).borderLeftWidth) || 0)
+      - (parseFloat(getComputedStyle(button).paddingLeft) || 0) - (parseFloat(getComputedStyle(button).borderLeftWidth) || 0))
+    : 0;
+  const aligned = b.left - shift;
+  const from = aligned + el.offsetWidth <= innerWidth - 32 ? aligned : b.right - el.offsetWidth;
   el.style.left = Math.max(minLeft, Math.min(from, innerWidth - el.offsetWidth - gap)) + 'px';
   el.style.top = (down ? b.bottom + gap : b.top - gap - el.offsetHeight) + 'px';
   setOrigin(el, b, { edge: down ? 'down' : 'up' });

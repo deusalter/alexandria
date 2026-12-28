@@ -38,7 +38,7 @@ function metadataFromDiscovery(d, archive, archiveDir = null) {
     if (resolved?.provenance) provenances.push(resolved.provenance);
     const wid = resolved?.sourceWorkId || resolved?.workId;
     if (wid) workIds.push(wid);
-    if (resolved?.targetRef && !sourceRefs.includes(resolved.targetRef)) sourceRefs.push(resolved.targetRef);
+    for (const ref of resolved?.targetRefs || [resolved?.targetRef]) if (ref && !sourceRefs.includes(ref)) sourceRefs.push(ref);
     if (resolved?.textId && !sourceRefs.includes(resolved.textId)) sourceRefs.push(resolved.textId);
   }
   if (Array.isArray(d?.sourceWorks)) {

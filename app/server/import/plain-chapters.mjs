@@ -69,9 +69,12 @@ function median(nums) {
 function endsParagraphCleanly(item) {
   if (!item) return true;
   if (item.kind === 'h' || item.kind === 'break' || item.kind === 'image' || item.kind === 'chapter-marker') return true;
-  const t = String(item.text || '').trim();
-  if (!t) return true;
-  return /[.!?…"”’)\]]$/.test(t);
+  const t = item.text;
+  if (!t || typeof t !== 'string') return true;
+  let i = t.length - 1;
+  while (i >= 0 && t.charCodeAt(i) <= 32) i--;
+  if (i < 0) return true;
+  return /[.!?…"”’)\]]/.test(t[i]);
 }
 
 /**
@@ -167,17 +170,27 @@ export function demotePrintedTocHeadings(items) {
 function promoteByPrintedToc(items, toc, titleKeys) {
   if (!toc || toc.entries.length < 3) return null;
 
-  // Build lookup set of TOC entry keys (also without leading Roman/Arabic numeral prefix)
+  // Build O(1) lookup map of TOC entry keys (also without leading Roman/Arabic numeral prefix)
   const wanted = [];
+  const exactMap = new Map();
+  const addKey = (k, idx) => {
+    if (!k) return;
+    let list = exactMap.get(k);
+    if (!list) {
+      list = [];
+      exactMap.set(k, list);
+    }
+    list.push(idx);
+  };
   for (const e of toc.entries) {
     if (e.compact.length < 3) continue;
     if (titleKeys.has(e.compact)) continue;
     const strippedNum = e.raw.replace(/^(?:(?:chapter|part|book|letter)\s+)?(?:\d{1,3}|[ivxlcdm]{1,6})[.:)\-\s]+/i, '').trim();
-    wanted.push({
-      key: e.key,
-      compact: e.compact,
-      bareCompact: strippedNum.length >= 4 ? compactKey(strippedNum) : '',
-    });
+    const bareCompact = strippedNum.length >= 4 ? compactKey(strippedNum) : '';
+    const idx = wanted.length;
+    wanted.push({ key: e.key, compact: e.compact, bareCompact });
+    addKey(e.compact, idx);
+    if (bareCompact && bareCompact !== e.compact) addKey(bareCompact, idx);
   }
   if (wanted.length < 3) return null;
 
@@ -186,7 +199,8 @@ function promoteByPrintedToc(items, toc, titleKeys) {
   for (let i = toc.end + 1; i < items.length; i++) {
     const it = items[i];
     if (it.kind !== 'p' && it.kind !== 'h') continue;
-    const raw = String(it.text || '').trim();
+    if (!it.text || typeof it.text !== 'string' || it.text.length > 130) continue;
+    const raw = it.text.trim();
     if (!raw || raw.length > 110) continue;
     // Running head with a page number at start/end is never a chapter opening
     if (/^\d{1,4}\s+\S/.test(raw) || /\S\s+\d{1,4}$/.test(raw)) continue;
@@ -195,19 +209,19 @@ function promoteByPrintedToc(items, toc, titleKeys) {
     const c = compactKey(raw);
     if (c.length < 3 || titleKeys.has(c)) continue;
 
-    // Look ahead from current TOC cursor (or anywhere in TOC for repeated/out-of-order entries)
+    // O(1) exact lookup first (preferring first entry at/after cursor), then bounded 1-edit window around cursor.
     let hit = -1;
-    for (let k = cursor; k < wanted.length; k++) {
-      const w = wanted[k];
-      if (c === w.compact || (w.bareCompact && c === w.bareCompact) || closeMatch(c, w.compact, 1)) {
-        hit = k;
-        break;
+    const exactHits = exactMap.get(c);
+    if (exactHits) {
+      for (const k of exactHits) {
+        if (k >= cursor) { hit = k; break; }
       }
+      if (hit < 0) hit = exactHits[0];
     }
-    if (hit < 0) {
-      for (let k = 0; k < cursor; k++) {
-        const w = wanted[k];
-        if (c === w.compact || (w.bareCompact && c === w.bareCompact)) {
+    if (hit < 0 && raw.length <= 80) {
+      const winEnd = Math.min(wanted.length, cursor + 4);
+      for (let k = cursor; k < winEnd; k++) {
+        if (closeMatch(c, wanted[k].compact, 1)) {
           hit = k;
           break;
         }
@@ -244,7 +258,8 @@ function sectionWordCounts(items, indices) {
 const EXPLICIT_UNIT_RE = /^(?:chapter|chap\.?|part|book|letter|canto|stave|section|act|scene|lecture|sermon)\s+(?:\d{1,3}|[ivxlcdm]+|[a-z]{3,12})\b/i;
 
 function isNameHeadingCandidate(text, { allCapsOnly = false, titleKeys }) {
-  const t = String(text || '').trim();
+  if (!text || typeof text !== 'string' || text.length > 60) return false;
+  const t = text.trim();
   if (!t || t.length < 2 || t.length > 42) return false;
   if (SCENE_BREAK_RE.test(t) || CLOSING_RE.test(t) || FRONT_LABEL_RE.test(t) || EXPLICIT_UNIT_RE.test(t)) return false;
   if (/\d/.test(t)) return false;
@@ -270,13 +285,21 @@ function looksLikePlayScript(items) {
   let stageDirs = 0;
   let actScenes = 0;
   for (const it of items) {
-    const raw = String(it.text || '').trim();
+    if (!it.text || typeof it.text !== 'string') continue;
+    const head = it.text.length > 120 ? it.text.slice(0, 120) : it.text;
+    const raw = head.trim();
     if (!raw) continue;
-    if ((it.kind === 'h' || it.kind === 'p') && PLAY_UNIT_RE.test(raw) && raw.length <= 40) actScenes++;
-    if (it.kind === 'p' && /^[A-Z][A-Z\s.'-]{1,24}:\s+\S/.test(raw)) playCues++;
-    if ((it.kind === 'p' || it.kind === 'quote') && STAGE_DIR_RE.test(raw)) stageDirs++;
+    if ((it.kind === 'h' || it.kind === 'p') && it.text.length <= 50 && raw.length <= 40 && PLAY_UNIT_RE.test(raw)) {
+      if (++actScenes >= 2) return true;
+    }
+    if (it.kind === 'p' && /^[A-Z][A-Z\s.'-]{1,24}:\s+\S/.test(raw)) {
+      if (++playCues >= 6) return true;
+    }
+    if ((it.kind === 'p' || it.kind === 'quote') && STAGE_DIR_RE.test(raw)) {
+      if (++stageDirs >= 4) return true;
+    }
   }
-  return playCues >= 6 || stageDirs >= 4 || actScenes >= 2;
+  return false;
 }
 
 /**
@@ -285,29 +308,27 @@ function looksLikePlayScript(items) {
  * single-appearance speakers and an occasional very short chapter).
  */
 function promoteByRepeatedNames(items, startFrom, titleKeys) {
-  if (looksLikePlayScript(items)) return null;
-
   const tryMode = (allCapsOnly) => {
     // Reject any candidate key that ever appears mid-sentence (a repeating running head, not a chapter name).
     const midSentenceKeys = new Set();
     const rawCands = [];
     for (let i = startFrom; i < items.length; i++) {
       const it = items[i];
-      if (it.kind !== 'p') continue;
-      const raw = String(it.text || '').trim();
+      if (it.kind !== 'p' || !it.text || it.text.length > 60) continue;
+      const raw = it.text.trim();
       if (!isNameHeadingCandidate(raw, { allCapsOnly, titleKeys })) continue;
       const key = normKey(raw);
       const prevClean = endsParagraphCleanly(items[i - 1]);
       const next = items[i + 1];
-      const nextText = String(next?.text || '').trim();
-      const nextStartsLower = Boolean(nextText && /^\p{Ll}/u.test(nextText));
+      const nextHead = next && typeof next.text === 'string' ? next.text.slice(0, 80).trimStart() : '';
+      const nextStartsLower = Boolean(nextHead && /^\p{Ll}/u.test(nextHead));
       if (!prevClean || nextStartsLower) {
         midSentenceKeys.add(key);
         continue;
       }
       if (!next || (next.kind !== 'p' && next.kind !== 'quote')) continue;
-      if (!nextText || /^[\[(]/.test(nextText)) continue;
-      if (isNameHeadingCandidate(nextText, { allCapsOnly, titleKeys })) continue;
+      if (!nextHead || /^[\[(]/.test(nextHead)) continue;
+      if (next.text.length <= 60 && isNameHeadingCandidate(next.text, { allCapsOnly, titleKeys })) continue;
       rawCands.push({ idx: i, key, raw });
     }
 
@@ -338,7 +359,8 @@ function promoteByRepeatedNames(items, startFrom, titleKeys) {
 
 /** Parse a numbered plain heading: "I. A SCANDAL IN BOHEMIA", "1. Arrival", "II", "3". */
 function parseNumberedPlainLine(raw) {
-  const t = String(raw || '').trim();
+  if (!raw || typeof raw !== 'string' || raw.length > 110) return null;
+  const t = raw.trim();
   if (!t || t.length > 90) return null;
   if (/[?!]$/.test(t)) return null;
   // Pattern A: Roman numeral + separator + title (e.g. "I. A SCANDAL IN BOHEMIA", "XII — THE COPPER BEECHES")
@@ -416,8 +438,8 @@ function promoteByAllCapsTitles(items, startFrom, titleKeys) {
   const cands = [];
   for (let i = startFrom; i < items.length; i++) {
     const it = items[i];
-    if (it.kind !== 'p') continue;
-    const raw = String(it.text || '').trim();
+    if (it.kind !== 'p' || !it.text || it.text.length > 80) continue;
+    const raw = it.text.trim();
     if (!raw || raw.length < 3 || raw.length > 60) continue;
     if (SCENE_BREAK_RE.test(raw) || CLOSING_RE.test(raw) || FRONT_LABEL_RE.test(raw)) continue;
     if (/[.!?…]$/.test(raw) || /["“”‘’«»]/.test(raw) || /^\d+$/.test(raw)) continue;
@@ -428,8 +450,8 @@ function promoteByAllCapsTitles(items, startFrom, titleKeys) {
     if (!endsParagraphCleanly(items[i - 1])) continue;
     const next = items[i + 1];
     if (!next || (next.kind !== 'p' && next.kind !== 'quote')) continue;
-    const nextText = String(next.text || '').trim();
-    if (!nextText || /^[\[(]/.test(nextText) || /^\p{Ll}/u.test(nextText)) continue;
+    const nextHead = typeof next.text === 'string' ? next.text.slice(0, 32).trimStart() : '';
+    if (!nextHead || /^[\[(]/.test(nextHead) || /^\p{Ll}/u.test(nextHead)) continue;
     cands.push(i);
   }
   if (cands.length < 3) return null;
@@ -448,17 +470,30 @@ export function promotePlainChapterHeadings(items, { title = '', author = '', ki
   if (k === 'poetry' || k === 'drama') return false;
 
   // Never touch poetry, verse-dominated books, or play scripts.
-  const verseBlocks = items.filter((it) => it.kind === 'verse').length;
-  const textBlocks = items.filter((it) => it.kind === 'p' || it.kind === 'quote' || it.kind === 'verse').length;
+  let verseBlocks = 0;
+  let textBlocks = 0;
+  for (const it of items) {
+    if (it.kind === 'verse') { verseBlocks++; textBlocks++; }
+    else if (it.kind === 'p' || it.kind === 'quote') textBlocks++;
+  }
   if (textBlocks > 0 && verseBlocks / textBlocks >= 0.35) return false;
   if (looksLikePlayScript(items)) return false;
 
   // Never override a document that already has >= 3 real headings (outside a printed TOC).
   const toc = findPrintedToc(items);
-  const existingHeads = items.filter((it, idx) => it.kind === 'h' && (!toc || idx > toc.end)).length;
-  if (existingHeads >= 3) return false;
+  const startFrom = toc ? toc.end + 1 : 0;
+  let existingHeads = 0;
+  for (let i = startFrom; i < items.length; i++) {
+    if (items[i].kind === 'h' && ++existingHeads >= 3) return false;
+  }
 
-  const totalWords = items.reduce((s, it) => s + (it.kind === 'p' || it.kind === 'quote' ? countTextWords(it.text || '') : 0), 0);
+  let totalWords = 0;
+  for (const it of items) {
+    if (it.kind === 'p' || it.kind === 'quote') {
+      totalWords += countTextWords(it.text || '');
+      if (totalWords >= 400) break;
+    }
+  }
   if (totalWords < 400) return false;
 
   const titleKeys = new Set();
@@ -467,7 +502,6 @@ export function promotePlainChapterHeadings(items, { title = '', author = '', ki
     if (c.length >= 2) titleKeys.add(c);
   }
 
-  const startFrom = toc ? toc.end + 1 : 0;
   const promoted =
     promoteByPrintedToc(items, toc, titleKeys) ||
     promoteByRepeatedNames(items, startFrom, titleKeys) ||
