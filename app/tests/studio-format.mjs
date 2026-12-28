@@ -320,7 +320,14 @@ check('verse with single line breaks wraps each line cleanly and unwraps/splits 
     ['*water*', 'ate', 'ate', 'strong', '***water***', '*water*', { water: ['em', 'strong'] }],
     ['***water***', 'ter', 'ter', 'strong', '*water*', '***water***', { water: ['em'] }],
     ['foo*bar*baz', 'bar', 'bar', 'mark', '==foo*bar*baz==', 'foo*bar*baz', { foo: ['mark'], bar: ['em', 'mark'], baz: ['mark'] }],
-    ['*water*flows', 'ter', 'fl', 'strong', '***water*flows**', '*water*flows', { water: ['em', 'strong'], flows: ['strong'] }],
+    ['*water*flows', 'ter', 'fl', 'strong', '***waterflows***', '*waterflows*', { waterflows: ['em', 'strong'] }],
+    ['*water* fl*ows*', 'ter', 'fl', 'strong', '***water*** ***flows***', '*water* *flows*', { water: ['em', 'strong'], flows: ['em', 'strong'] }],
+    ['*water* fl*ows*', 'ter', 'fl', 'mark', '==*water* fl*ows*==', '*water* fl*ows*', { water: ['em', 'mark'], fl: ['mark'], ows: ['em', 'mark'] }],
+    ['*water* fl*ows*', 'ter', 'fl', 'underline', '<u>*water* fl*ows*</u>', '*water* fl*ows*', { water: ['em', 'u'], fl: ['u'], ows: ['em', 'u'] }],
+    ['**water** fl**ows**', 'ter', 'fl', 'em', '***water*** ***flows***', '**water** **flows**', { water: ['em', 'strong'], flows: ['em', 'strong'] }],
+    ['wa*ter* fl*ows*', 'ter', 'fl', 'strong', '***water*** ***flows***', '*water* *flows*', { water: ['em', 'strong'], flows: ['em', 'strong'] }],
+    ['START *silver\nwater* fl*ows* END', 'ter', 'fl', 'strong', 'START *silver*\n***water*** ***flows*** END', 'START *silver*\n*water* *flows* END', { START: [], silver: ['em'], water: ['em', 'strong'], flows: ['em', 'strong'], END: [] }],
+    ['a*b*c', 'a', 'c', 'strong', '***abc***', '*abc*', { abc: ['em', 'strong'] }],
   ];
   for (const [src, a, b, kind, want1, want2, rendered] of cases) {
     const ed = make(src);

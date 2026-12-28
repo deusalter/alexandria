@@ -211,7 +211,7 @@ function verifyEmit(cand, prevCh, nextCh, plain, em, strong, u, mk) {
 
 // Emit plain text with all four formats (`*`, `**`, `<u>…</u>`, `==…==`) strictly nested and flank-safe
 // for setting.js, Obsidian, and Pandoc: never crossing tags, never `****`, never leaking literal markup.
-function emitAll(plain, emArr, strongArr, uArr, mkArr, emDelim = '*', prevCh = '', nextCh = '', allowSharedStart = false) {
+function emitAll(plain, emArr, strongArr, uArr, mkArr, emDelim = '*', prevCh = '', nextCh = '') {
   const em = trimWs(plain, emArr);
   const strong = trimWs(plain, strongArr);
   const u = trimWs(plain, uArr);
@@ -231,15 +231,14 @@ function emitAll(plain, emArr, strongArr, uArr, mkArr, emDelim = '*', prevCh = '
   };
   const emRuns = runsOf(em), stRuns = runsOf(strong), uRuns = runsOf(u), mkRuns = runsOf(mk);
 
-  // Check em/strong nesting. When `allowSharedStart` is false, avoids `***a* b**` so space-separated
-  // spans prefer `***a*** **b**`; when true, allows `***a*b**` as a last resort when no space exists.
-  const starsNest = (allowSharedStart) => {
+  // Check em/strong nesting, avoiding `***a* b**` so Obsidian, Pandoc, CommonMark, and setting.js agree.
+  const starsNest = () => {
     for (const [ea, eb] of emRuns) {
       for (const [sa, sb] of stRuns) {
         if (eb <= sa || sb <= ea) continue;
         if (ea === sa && eb === sb) continue;
-        const emInSt = (allowSharedStart ? sa <= ea : sa < ea) && eb <= sb;
-        const stInEm = (allowSharedStart ? ea <= sa : ea < sa) && sb <= eb;
+        const emInSt = sa < ea && eb <= sb;
+        const stInEm = ea < sa && sb <= eb;
         if (!emInSt && !stInEm) return false;
       }
     }
@@ -260,8 +259,8 @@ function emitAll(plain, emArr, strongArr, uArr, mkArr, emDelim = '*', prevCh = '
   };
 
   // Try strictly nested emission with a given underline priority (default: stars > u > mark; intraword fallback: u outermost).
-  const tryNested = (uPrio, allowSharedStart = false) => {
-    if (!starsNest(allowSharedStart) || (emDelim === '_' && stRuns.length)) return null;
+  const tryNested = (uPrio) => {
+    if (!starsNest() || (emDelim === '_' && stRuns.length)) return null;
     const events = [];
     const stKey = new Set(stRuns.map(([a, b]) => a + ':' + b));
     const bothKey = new Set();
@@ -329,7 +328,7 @@ function emitAll(plain, emArr, strongArr, uArr, mkArr, emDelim = '*', prevCh = '
     return { text: out, map, clean: true };
   };
 
-  const nested = tryNested(1, false) || tryNested(5, false);
+  const nested = tryNested(1) || tryNested(5);
   if (nested) return nested;
 
   // Fallback for crossing runs (e.g. italic on "one two" + underline on "two three"):
@@ -371,15 +370,7 @@ function emitAll(plain, emArr, strongArr, uArr, mkArr, emDelim = '*', prevCh = '
   }
   for (const c of closeAt[n]) out += c;
   const clean = !hasBoundaryCollision(closeAt, openAt) && verifyEmit(out, prevCh, nextCh, plain, em, strong, u, mk);
-  if (clean) return { text: out, map, clean: true };
-
-  // Last-resort nested attempt (only after widening to whole words) allowing shared-start `***a*b**`
-  // when there is literally no space between adjacent formatted runs.
-  if (allowSharedStart) {
-    const shared = tryNested(1, true) || tryNested(5, true);
-    if (shared) return shared;
-  }
-  return { text: out, map, clean: false };
+  return { text: out, map, clean };
 }
 
 // Expand `[a, b]` outward to whole word boundaries in `lineText`, stepping across inline format delimiters
@@ -499,11 +490,37 @@ function rewriteLine(lineText, a, b, kind, want, widened = false) {
     if ((i === plain.length - 1 || !trimmedEm[i + 1]) && after && /[\p{L}\p{N}_]/u.test(after)) intraword = true;
   }
   const emDelim = !want && sawUnder && !sawStar && !intraword ? '_' : '*';
-  const emitted = emitAll(plain, em, st, u, mk, emDelim, prevCh, nextCh, widened);
+  let emitted = emitAll(plain, em, st, u, mk, emDelim, prevCh, nextCh);
   if (!emitted.clean && !widened) {
     const [wa, wb] = widenToWords(lineText, a, b, spans);
     if (wa < a || wb > b) return rewriteLine(lineText, wa, wb, kind, want, true);
   }
+  // If an existing partial-word format inside a widened word still collides with the requested format
+  // (e.g. `*water* fl*ows*` + bold), widen that colliding partial-word format to its whole word too.
+  if (!emitted.clean) {
+    const arrays = [em, st, u, mk];
+    for (let i = 0; i < plain.length;) {
+      if (!WORD_CHAR.test(plain[i])) { i++; continue; }
+      let j = i;
+      while (j < plain.length && WORD_CHAR.test(plain[j])) j++;
+      if (j > pa && i < pb) {
+        const activeCount = arrays.filter((arr) => {
+          for (let k = i; k < j; k++) if (arr[k]) return true;
+          return false;
+        }).length;
+        if (activeCount > 1) {
+          for (const arr of arrays) {
+            let has1 = false, has0 = false;
+            for (let k = i; k < j; k++) { if (arr[k]) has1 = true; else has0 = true; }
+            if (has1 && has0) for (let k = i; k < j; k++) arr[k] = 1;
+          }
+        }
+      }
+      i = j;
+    }
+    emitted = emitAll(plain, em, st, u, mk, '*', prevCh, nextCh);
+  }
+  if (!emitted.clean) return null;
 
   const newFrom = winFrom + emitted.map[pa];
   const newTo = winFrom + emitted.map[pb - 1] + 1;
