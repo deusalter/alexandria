@@ -293,7 +293,9 @@ export function buildWorld(A, { n = 5000, seed = 1, progress = null, local = nul
   let discA = 0; for (let c = 0; c < C; c++) discA += Math.PI * (clR[c] + gap / 2) ** 2;
   const ASPECT = 1.6;
   const rectA = discA / 0.8;
-  const HW = Math.sqrt(rectA * ASPECT) / 2, HH = HW / ASPECT;
+  const maxClR = C ? Math.max(...clR) : 0;
+  const HH = Math.max(Math.sqrt(rectA / ASPECT) / 2, maxClR + gap * 0.6);
+  const HW = HH * ASPECT;
   const cx = new Float64Array(C), cy = new Float64Array(C);
   for (let c = 0; c < C; c++) { cx[c] = g.clusters[c].x * HW * 0.8; cy[c] = g.clusters[c].y * HH * 0.8; }
   // an agent's re-leading starts from where the blooms stand now and adds its own pulls (presentation, declared on the window)
@@ -325,14 +327,14 @@ export function buildWorld(A, { n = 5000, seed = 1, progress = null, local = nul
     for (let c = 0; c < C; c++) {
       cx[c] *= 1 - 0.002 * alpha; cy[c] *= 1 - 0.002 * alpha;
       const lx = HW - clR[c] - gap * 0.5, ly = HH - clR[c] - gap * 0.5;
-      // Soft aspect guide so blooms stay near the 1.6:1 window without a hard wall crushing smaller blooms into a giant neighbour.
+      // Soft aspect guide so blooms slide around a giant neighbour instead of being crushed into it against a hard wall.
       if (lx > 0) {
-        if (cx[c] < -lx) cx[c] += (-lx - cx[c]) * 0.14;
-        else if (cx[c] > lx) cx[c] += (lx - cx[c]) * 0.14;
+        if (cx[c] < -lx) cx[c] += (-lx - cx[c]) * 0.06;
+        else if (cx[c] > lx) cx[c] += (lx - cx[c]) * 0.06;
       } else cx[c] *= 0.94;
       if (ly > 0) {
-        if (cy[c] < -ly) cy[c] += (-ly - cy[c]) * 0.14;
-        else if (cy[c] > ly) cy[c] += (ly - cy[c]) * 0.14;
+        if (cy[c] < -ly) cy[c] += (-ly - cy[c]) * 0.16;
+        else if (cy[c] > ly) cy[c] += (ly - cy[c]) * 0.16;
       } else cy[c] *= 0.94;
     }
   }

@@ -692,7 +692,7 @@ await check('small archives collapse unmarked borrowed chapters into one work no
   const gB = buildRealGraph(corpusSmall, {
     seed: 1,
     precomputedRelations: {
-      links: [{ a: 'moby-ch-1', b: 'walden-ch-9', weight: 0.7, shared: ['water', 'soundings'] }],
+      links: [{ fromId: 'moby-ch-1', toId: 'walden-ch-9', weight: 0.7, shared: ['water', 'soundings'] }],
       workKeywords: new Map(),
     },
   });
