@@ -57,6 +57,7 @@ for (const turned of [false, true]) await check((turned ? 'turn' : 'scroll') + '
   ok(all.includes('The reckoning\n\nTuesday\tFour feet\nFriday\tSeven feet\n\nThe old landing'));
   for (const [how, wanted] of [['word', 'waited'], ['sentence', sentence], ['several', ending.slice(0, 2).join('\n\n')], ['end', last],
     ['past', last], ['backwards', last], ['triple', sentence], ['shift', 'waited'], ['all', all]]) {
+    console.log('choosing', how, turned ? 'turned' : 'scrolled');
     await p.evaluate(async how => {
       const { rangeOf } = await import('/ui/reader/offsets.js'), P = AX.state.page, s = getSelection();
       s.removeAllRanges(); P.col.focus({ preventScroll: true });
@@ -70,14 +71,16 @@ for (const turned of [false, true]) await check((turned ? 'turn' : 'scroll') + '
         if (how === 'past') r.setEnd(P.col, P.col.childNodes.length);
         else r.setEnd(end.endContainer, end.endOffset);
       }
-      if (how === 'shift') r.collapse(true);
+      if (how === 'shift') r.setEnd(r.startContainer, r.startOffset + 1);
       if (how === 'backwards') s.setBaseAndExtent(r.endContainer, r.endOffset, r.startContainer, r.startOffset);
       else s.addRange(r);
     }, how);
     if (how === 'all') await p.keyboard.press('Control+a');
-    if (how === 'shift') for (let i = 0; i < 6; i++) await p.keyboard.press('Shift+ArrowRight');
+    if (how === 'shift') for (let i = 0; i < 5; i++) await p.keyboard.press('Shift+ArrowRight');
     if (how === 'triple') await p.locator('p.blk').filter({ hasText: 'We waited' }).click({ clickCount: 3, position: { x: 40, y: 10 } });
-    await p.waitForSelector('.selbar:not([hidden])');
+    await p.waitForSelector('.selbar:not([hidden])', { timeout: 4000 }).catch(async () => {
+      throw Error(how + ': no bar over ' + await p.evaluate(() => JSON.stringify([getSelection().toString().slice(0, 100), document.activeElement.className])));
+    });
     const got = await p.evaluate(async () => {
       const { makeNotes } = await import('/ui/reader/notes.js'), page = AX.state.page, flow = page.flow;
       const got = {}, host = document.createElement('div'), scroller = page.col.closest('.page-run');

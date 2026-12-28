@@ -364,7 +364,7 @@ export function makeNotes(o) {
   const said = (sel) => sel.other ? asWritten(getSelection().toString()) : sel.quote;   // with a table in it: as the browser gives it
   const sourced = (q) => ctx.source && ctx.store?.get('copy.source', false) ? `${q}\n${ctx.source(P()?.id)}` : q;
 
-  function quote(sel = current()) { if (!sel) return; hide(); getSelection().removeAllRanges(); ctx.quote({ text: sel.quote, textId: pageOf(sel.parts[0].el).id, block: sel.parts[0].block }); }
+  function quote(sel = current()) { if (!sel) return; hide(); getSelection().removeAllRanges(); ctx.quote({ text: sel.quote, textId: pageOf(sel.parts[0].el).id, block: sel.parts[0].block, start: sel.parts[0].start }); }
 
   // A word or a short phrase can be looked up; a passage cannot.
   const lookable = (sel) => !!o.lookUp && !!sel && !sel.other && sel.quote.trim().length <= 80 && sel.quote.trim().split(/\s+/).length <= 4;

@@ -53,4 +53,8 @@ export default async ({ page, shot }) => {
   if (!await page.locator('.book.narrow').count()) await page.keyboard.press('Escape');
   await page.waitForSelector('.note[data-a^="a-"]');
   await page.mouse.move(15, 200);
+  if (!await page.locator('.book.narrow').count()) {
+    await page.evaluate(() => document.activeElement.blur());
+    await page.waitForFunction(() => [...document.querySelectorAll('.blk:has(mark.hl)')].every(b => getComputedStyle(b).boxShadow === 'none' && !b.querySelector('mark.lit')));
+  }
 };
