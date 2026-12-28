@@ -110,6 +110,9 @@ function remapBlockRanges(block, mapOffset, newLength) {
   if (Array.isArray(block.pageBreaks) && block.pageBreaks.length) {
     block.pageBreaks = block.pageBreaks.map((pb) => ({ ...pb, offset: Math.max(0, Math.min(newLength, mapOffset(pb.offset, 'start'))) }));
   }
+  if (Array.isArray(block._lineHyphenAt) && block._lineHyphenAt.length) {
+    block._lineHyphenAt = block._lineHyphenAt.map((pos) => Math.max(0, Math.min(newLength, mapOffset(pos, 'start'))));
+  }
 }
 
 function remapParallelRanges(container, idx, mapOffset, newLength) {
@@ -508,6 +511,13 @@ function mergeParagraphPair(prev, next) {
   }
 
   prev.text = fullText;
+  prev._endsSoftHyphen = Boolean(next._endsSoftHyphen);
+  if (Array.isArray(next._lineHyphenAt) && next._lineHyphenAt.length) {
+    prev._lineHyphenAt = [
+      ...(Array.isArray(prev._lineHyphenAt) ? prev._lineHyphenAt : []),
+      ...next._lineHyphenAt.map((pos) => pos + offset),
+    ];
+  }
 }
 
 function buildQuickVocab(chapters) {
