@@ -325,7 +325,7 @@ function keys(host) {
 function shortcuts() {
   const typing = whileTyping();
   const said = g => every().filter(c => c.group === g && c.keys).map(c => [c.keys.join('   '), c.name]);
-  const places = [...PLACES, { id: 'errands', name: 'Errands' }, { id: 'proposed', name: 'Proposed notes' }, { id: 'two', name: 'Agents together' }];
+  const places = [...PLACES, { id: 'errands', name: 'Reading reports' }, { id: 'proposed', name: 'Proposed notes' }, { id: 'two', name: 'Agents together' }];
   const groups = [
     { id: 'go', name: 'Go', rows: said('Go') },
     { id: 'everywhere', name: 'Everywhere', rows: [...said('Everywhere'), ['Hold ' + HELD.key, HELD.name], ['Esc', 'Close'],
