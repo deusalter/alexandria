@@ -380,9 +380,11 @@ export function mountDetails(page, app, w) {
     pageModel = createBookPageModel(w);
     model.pageModel = pageModel;
     model.coverUrl = (w.cover && !w.coverLost && w.binding !== 'cloth') ? coverOf(w) : '';
+    const place = store.get('place.' + w.id);
     const progress = Math.max(0, Math.min(1, w.progress || 0));
-    model.progress = progress;
-    model.currentPage = pageModel.pageForFraction(progress);
+    const here = pageModel.pageForPlace(place, progress);
+    model.progress = progress >= 1 ? 1 : (progress > 0 || place ? here.frac : 0);
+    model.currentPage = progress >= 1 ? pageModel.total : here.page;
 
     const rawAnns = (A.annotations || []).filter(a => a.workId === w.id && !a.waits);
     // Use any already-loaded chapter blocks immediately and track highest block index per chapter for fallback

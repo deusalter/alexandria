@@ -3,8 +3,15 @@ export const formatPage = n => Math.max(1, Math.round(Number(n) || 1)).toLocaleS
 /** Deduplicated chapter list in reading order from a work's toc (or anchorTexts). */
 export function chaptersOf(w) {
   if (w.pageChapters?.length) {
-    const labels = new Map((w.toc || []).map(t => [t.textId, t.label]));
-    return w.pageChapters.map(([id, chars]) => ({ id, chars, label: labels.get(id) || id }));
+    const labels = new Map();
+    for (const t of w.toc || []) {
+      if (t?.textId && !labels.has(t.textId) && t.label) labels.set(t.textId, t.label);
+    }
+    return w.pageChapters.map(([id, chars]) => ({
+      id,
+      chars: Math.max(0, Number(chars) || 0),
+      label: String(labels.get(id) || '').trim() || id,
+    }));
   }
   const seen = new Set();
   const out = [];
@@ -51,6 +58,21 @@ export function charsPerPage(w) {
 
 export function estimatePages(chars, i, cpp) {
   return Math.max(1, Math.ceil(Math.max(1, chars) / cpp + (i === 0 ? .55 : .35)));
+}
+
+export function calibratedCpp(chars, exact, baseCpp) {
+  let sumChars = 0, sumBody = 0;
+  for (let i = 0; i < chars.length; i++) {
+    const n = exact[i];
+    if (Number.isInteger(n) && n >= 2) {
+      sumChars += Math.max(1, Number(chars[i]) || 1);
+      sumBody += Math.max(0.5, n - (i === 0 ? 0.55 : 0.30));
+    }
+  }
+  if (sumBody < 2) return baseCpp;
+  const obs = Math.max(baseCpp * 0.5, Math.min(baseCpp * 1.8, sumChars / sumBody));
+  const w = Math.min(1, sumBody / 12);
+  return baseCpp * (1 - w) + obs * w;
 }
 
 export function cachedCount(w, length, layout) {
@@ -100,8 +122,14 @@ export function createBookPageModel(w) {
   if (!hasPages) {
     counts = [];
   } else if (cached) {
-    counts = cached.pages;
-    complete = cached.exact.every((n, i) => n === counts[i]);
+    const baseCpp = charsPerPage(w);
+    const exact = Array.isArray(cached.exact) && cached.exact.length === chapters.length ? cached.exact : [];
+    const cal = calibratedCpp(chapters.map(c => c.chars), exact, baseCpp);
+    counts = chapters.map((c, i) => {
+      const n = exact[i];
+      return Number.isInteger(n) && n >= 1 ? n : estimatePages(c.chars, i, cal);
+    });
+    complete = exact.length === chapters.length && exact.every(n => Number.isInteger(n) && n >= 1);
   } else if (scanOnly || !chapters.length || !hasChapterChars) {
     // Picture-only scan or metadata-only work: respect the work's own page count.
     const totalFallback = Math.max(1, Math.round(rawPages || 1));
@@ -196,6 +224,31 @@ export function createBookPageModel(w) {
     return { f, page, chapter: ch };
   }
 
+  function pageForPlace(place, fallbackProgress = 0) {
+    if (!hasPages) return { page: 0, frac: clamp01(fallbackProgress) };
+    if (place?.end) return { page: total, frac: 1 };
+    const ch = place?.textId ? byId.get(place.textId) : null;
+    if (ch) {
+      let within = 0;
+      if (typeof place.book === 'number' && Number.isFinite(place.book)) {
+        let totalChars = 0, beforeChars = 0;
+        for (const c of entries) {
+          const len = Math.max(1, c.chars || 1);
+          if (c.index < ch.index) beforeChars += len;
+          totalChars += len;
+        }
+        const chShare = Math.max(1, ch.chars || 1) / Math.max(1, totalChars);
+        within = clamp01((place.book - beforeChars / Math.max(1, totalChars)) / chShare);
+      }
+      const local = ch.pages > 1 ? Math.min(ch.pages - 1, Math.round(within * (ch.pages - 1))) : 0;
+      const page = Math.min(total, ch.startPage + local);
+      const frac = total > 1 ? (page - 1) / (total - 1) : clamp01(ch.f0 + (ch.f1 - ch.f0) * within);
+      return { page, frac };
+    }
+    const f = clamp01(fallbackProgress);
+    return { page: pageForFraction(f), frac: f };
+  }
+
   return {
     chapters: entries,
     total,
@@ -207,6 +260,7 @@ export function createBookPageModel(w) {
     chapterStart,
     chapterPages,
     pageForFraction,
+    pageForPlace,
     chapterAtFraction,
     locateAnnotation,
   };

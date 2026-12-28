@@ -544,6 +544,111 @@ await check('the Library and Reader use the same settled count after a change of
   await q.evaluate(() => { location.hash = '#reader/t-eighty-1'; });
   await q.waitForSelector('.book .blk');
   equal(await q.evaluate(() => [AX.state.page.bookPages.total, AX.state.page.bookPages.certain]), [total, true], 'exact before idle measurement');
+  await q.close();
+});
+
+await check('doubled TOC entry opened in chapter 5 agrees across Reader foot, Contents, Library book page, and Your reading before and after a restart', async () => {
+  const file = path.join(t.dir, '.alexandria', 'book-pages.json');
+  const sessionsDir = path.join(t.dir, 'reading', 'sessions');
+  fs.mkdirSync(sessionsDir, { recursive: true });
+  const now = new Date();
+  const stamp = now.toISOString();
+  const endStamp = new Date(now.getTime() + 1200 * 1000).toISOString();
+  const monthFile = path.join(sessionsDir, `${stamp.slice(0, 7)}.jsonl`);
+  fs.writeFileSync(monthFile, JSON.stringify({
+    id: 'r-moby-ch5', book: 'w-moby-dick', chapter: 't-moby-dick-5',
+    start: stamp, end: endStamp, seconds: 1200, words: 450, paceWords: 450, paceSeconds: 1200,
+    from: 0, to: 450, pages: 450 / 250, printed: false, kind: 'read',
+  }) + '\n');
+
+  // Clear any prior cached counts for w-moby-dick so this measures cold from chapter 5.
+  if (fs.existsSync(file)) {
+    const kept = JSON.parse(fs.readFileSync(file, 'utf8')).filter(r => r.id !== 'w-moby-dick');
+    fs.writeFileSync(file, JSON.stringify(kept));
+  }
+  await t.restart();
+
+  // Cold-open Moby-Dick (whose toc duplicates t-moby-dick-135: 139 unique vs 140 texts) in its 5th chapter.
+  const p = await t.page('#reader/t-moby-dick-5', { w: 1920, h: 1080, query: '?theme=proof&light=night' });
+  await p.waitForFunction(() => AX.state.page.bookPages?.complete, null, { timeout: 25000 });
+  const expected = await p.evaluate(() => {
+    const row = window.ALEXANDRIA_PAGE_COUNTS.find(r => r.id === 'w-moby-dick' && r.exact.every(Boolean));
+    const w = window.ALEXANDRIA.get('w-moby-dick');
+    const uniqueToc = new Set((w.toc || []).map(x => x.textId)).size;
+    return {
+      key: row?.key || '',
+      chapters: row?.exact.length || 0,
+      uniqueToc,
+      pageChapters: w.pageChapters?.length || 0,
+      total: row ? row.exact.reduce((a, b) => a + b, 0) : 0,
+    };
+  });
+  ok(expected.uniqueToc < expected.chapters, `fixture has doubled TOC entry (${expected.uniqueToc} unique vs ${expected.chapters} chapters)`);
+  equal(expected.pageChapters, expected.chapters, 'index attaches full pageChapters when TOC duplicates a textId');
+  await waitForCondition(() => fs.existsSync(file) && JSON.parse(fs.readFileSync(file, 'utf8')).some(r =>
+    r.id === 'w-moby-dick' && r.key === expected.key && r.exact.every(Boolean)), 'measured Moby-Dick counts persisted');
+
+  const checkEverywhere = async (page, phase) => {
+    const totalStr = expected.total.toLocaleString('en-US');
+
+    // 1. Library book page (#library/w-moby-dick/details)
+    await page.evaluate(() => { location.hash = '#library/w-moby-dick/details'; });
+    await page.waitForSelector('.bs-facts');
+    const lib = await page.evaluate(async () => {
+      const { createBookPageModel } = await import('/ui/js/places/book-pages-count.js');
+      const w = window.ALEXANDRIA.get('w-moby-dick');
+      const pm = createBookPageModel(w);
+      return {
+        facts: document.querySelector('.bs-facts')?.innerText || '',
+        total: pm.total,
+        complete: pm.complete,
+        chCount: pm.chapters.length,
+        ch5Page: pm.chapterStart('t-moby-dick-5'),
+      };
+    });
+    equal([lib.total, lib.complete, lib.chCount], [expected.total, true, expected.chapters], `${phase} Library model matches (${JSON.stringify(lib)})`);
+    ok(lib.facts.includes(`${totalStr} pages`) && !lib.facts.includes('~'), `${phase} Library facts show exact total (${lib.facts})`);
+
+    // 2. Your reading (#your-reading)
+    await page.evaluate(() => { location.hash = '#your-reading'; });
+    await page.waitForSelector('.cd-book-left');
+    await page.waitForFunction((want) => (document.querySelector('.cd-book-left')?.textContent || '').includes(want), `of ${totalStr}`);
+    const yrText = await page.locator('.cd-book-left').innerText();
+    ok(yrText.includes(`p. ${lib.ch5Page.toLocaleString('en-US')} of ${totalStr}`) && !yrText.includes('~'),
+      `${phase} Your reading shows exact same page & total (${yrText})`);
+
+    // 3. Reader foot & 4. Contents (#reader/t-moby-dick-5)
+    await page.evaluate(() => { location.hash = '#reader/t-moby-dick-5'; });
+    await page.waitForFunction(() => AX.state.page?.id === 't-moby-dick-5' && AX.state.page.bookPages?.certain, null, { timeout: 10000 });
+    const reader = await page.evaluate(() => ({
+      foot: document.querySelector('.read-n')?.textContent || '',
+      approx: document.querySelector('.read-n .read-approx') !== null,
+      total: AX.state.page.bookPages.total,
+      certain: AX.state.page.bookPages.certain,
+    }));
+    const wantFoot = `${lib.ch5Page.toLocaleString('en-US')} of ${totalStr}`;
+    equal([reader.foot, reader.approx, reader.total, reader.certain], [wantFoot, false, expected.total, true],
+      `${phase} Reader foot matches (${JSON.stringify(reader)} vs ${wantFoot})`);
+
+    await page.keyboard.press('c');
+    await page.waitForSelector('.page-panel:not([hidden]) .pp-row.chapter.here .pp-p');
+    const tocPage = await page.locator('.page-panel .pp-row.chapter.here .pp-p').textContent();
+    equal(tocPage, lib.ch5Page.toLocaleString('en-US'), `${phase} Contents chapter 5 page matches Reader foot & Library`);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.page-panel', { state: 'hidden' });
+  };
+
+  // Before restart: all four places agree on exact page & total.
+  await checkEverywhere(p, 'before restart');
+  await p.close();
+
+  // After restart on a new port: Library opened first, then Your reading, Reader foot, Contents — all agree!
+  const prevOrigin = t.base;
+  await t.restart({ newPort: true });
+  ok(t.base !== prevOrigin, 'restarted on a new port');
+  const q = await t.page('#library/w-moby-dick/details', { w: 1920, h: 1080, query: '?theme=proof&light=night', ready: '.bs-facts' });
+  await checkEverywhere(q, 'after restart');
+  await q.close();
 });
 
 await t.finish();

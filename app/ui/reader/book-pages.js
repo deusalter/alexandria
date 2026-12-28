@@ -3,7 +3,7 @@
 // and monotonically anchored so the page under your eyes never jumps.
 import { rangeOf } from './offsets.js';
 
-import { cachedCount, charsPerPage, countKey, estimatePages, keepCount } from '../js/places/book-pages-count.js';
+import { cachedCount, calibratedCpp as computeCalibratedCpp, charsPerPage, countKey, estimatePages, keepCount } from '../js/places/book-pages-count.js';
 
 const IDLE_DELAY = 1800;
 const SLICE_BUDGET_MS = 12;
@@ -39,17 +39,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
   let backCap = null;
 
   function calibratedCpp() {
-    let sumChars = 0, sumBody = 0;
-    for (let i = 0; i < C; i++) {
-      if (exact[i] != null && exact[i] >= 2) {
-        sumChars += chars[i];
-        sumBody += Math.max(0.5, exact[i] - (i === 0 ? 0.55 : 0.30));
-      }
-    }
-    if (sumBody < 2) return baseCpp;
-    const obs = clamp(sumChars / sumBody, baseCpp * 0.5, baseCpp * 1.8);
-    const w = Math.min(1, sumBody / 12);
-    return baseCpp * (1 - w) + obs * w;
+    return computeCalibratedCpp(chars, exact, baseCpp);
   }
 
   function estimate(i, cpp = calibratedCpp()) {
@@ -394,8 +384,8 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
 
   function writeCache(layout) {
     if (!layout || layout !== currentKey || !contextKey) return;
-    const pages = chapters.map((_, i) => model.chapterPages(i));
     const exact = model.snapshot();
+    const pages = model.complete ? exact.slice() : chapters.map((_, i) => model.chapterPages(i));
     const stamp = JSON.stringify([pages, exact]);
     if (stamp === lastSaved) return;
     lastSaved = stamp;

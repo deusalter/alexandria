@@ -5805,12 +5805,16 @@ export class ArchiveIndex extends EventEmitter {
       }
     }
 
-    // The light corpus only loads the opening text. Books without a full contents
-    // list still need the same chapter order and lengths as the Reader.
-    const pageChapters = db.prepare('SELECT id, chars FROM texts WHERE dir_name = ? ORDER BY seq, file_name');
+    // The light corpus only loads the opening text. Books whose contents list omits,
+    // duplicates, reorders, or miscounts any chapter still need the Reader's exact chapter list.
+    const pageChapters = db.prepare('SELECT id, chars FROM texts WHERE dir_name = ? ORDER BY seq ASC, file_name ASC');
     for (const [dir, w] of workByDir) {
-      if (w.chapterCount && (!w.toc?.length || w.toc.length !== w.chapterCount || w.toc.some(t => !t?.chars))) {
-        w.pageChapters = pageChapters.all(dir).map(t => [t.id, t.chars]);
+      if (!w.chapterCount) continue;
+      const rows = pageChapters.all(dir);
+      const matchesToc = Array.isArray(w.toc) && w.toc.length === rows.length &&
+        rows.every((r, i) => w.toc[i]?.textId === r.id && (Number(w.toc[i]?.chars) || 0) === (Number(r.chars) || 0));
+      if (!matchesToc) {
+        w.pageChapters = rows.map(t => [t.id, t.chars]);
       }
     }
 
