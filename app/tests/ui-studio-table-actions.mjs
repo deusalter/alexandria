@@ -149,7 +149,8 @@ await check('legacy plan with status, scenes, lines and questions is readable, u
   equal(afterPlan.questions, ['Check timing', 'When did Hale hide the tally?'], 'both non-? and ? questions preserved');
   equal(afterPlan.scenes || [], [], 'legacy scenes folded without duplication');
 
-  // 409 conflict: both Keep mine and Use theirs resolve cleanly and settle ax:save
+  // 409 conflict: keep editor focused while external save advances rev, verify Keep mine and Use theirs both resolve and settle ax:save
+  await p.locator('.tb-plan-card .tb-slip-editor').focus();
   await a.api('PUT', `/api/manuscripts/${t.MS}/plans/1`, { plan: 'External change one.', rev: afterPlan.rev });
   await p.fill('.tb-plan-card .tb-slip-editor', 'Stage: revised\n\nMy local draft one.');
   await p.waitForSelector('.tb-plan-conflict .tb-conflict-btn');
@@ -158,12 +159,22 @@ await check('legacy plan with status, scenes, lines and questions is readable, u
   const afterMine = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans['01'];
   ok(afterMine.plan.includes('My local draft one.'), 'Keep mine persisted');
 
+  await p.locator('.tb-plan-card .tb-slip-editor').focus();
   await a.api('PUT', `/api/manuscripts/${t.MS}/plans/1`, { plan: 'External change two.', rev: afterMine.rev });
   await p.fill('.tb-plan-card .tb-slip-editor', 'Stage: revised\n\nMy local draft two.');
   await p.waitForSelector('.tb-plan-conflict .tb-conflict-btn');
   await p.locator('.tb-plan-conflict .tb-conflict-btn', { hasText: 'Use theirs' }).click();
   await p.waitForSelector('.tb-plan-conflict', { state: 'hidden' });
   ok((await p.locator('.tb-plan-card .tb-slip-editor').inputValue()).includes('External change two.'), 'Use theirs adopted server text');
+  await p.evaluate(async () => {
+    document.documentElement.dataset.saved = '';
+    window.dispatchEvent(new Event('ax:save'));
+    const start = Date.now();
+    while (document.documentElement.dataset.saved === 'no' && Date.now() - start < 5000) {
+      await new Promise((r) => setTimeout(r, 30));
+    }
+  });
+  ok(await p.evaluate(() => document.documentElement.dataset.saved !== 'error'), 'ax:save clean after Use theirs');
 
   // Bare empty chapter offers Write and Plan inline; choosing Plan lets you write a plan
   await p.keyboard.press('Escape');

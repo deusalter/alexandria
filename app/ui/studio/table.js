@@ -687,10 +687,12 @@ export function mountTable(host, route, ctx) {
 
   function applyPlansRead(plansRes) {
     const map = plansRes?.plans || {};
+    const activeTa = document.activeElement?.classList?.contains?.('tb-slip-editor') ? document.activeElement : null;
+    const activeN = Number(activeTa?.closest?.('[data-plan-n]')?.dataset?.planN || 0);
     plansByN = new Map();
     for (const ch of chapters()) {
       const n = Number(ch.n), serverPlan = map[nn(n)] || map[String(n)] || null;
-      planKeeper.observeRead(msId, n, serverPlan, { emptyRev: plansRes?.emptyRev || null, verified: Boolean(plansRes) });
+      planKeeper.observeRead(msId, n, serverPlan, { emptyRev: plansRes?.emptyRev || null, fieldFocused: Boolean(activeTa && activeN === n), verified: Boolean(plansRes) });
       plansByN.set(n, planKeeper.planOf(msId, n, serverPlan));
     }
   }
@@ -753,8 +755,9 @@ export function mountTable(host, route, ctx) {
     const epoch = ++plansEpoch;
     const res = await read(`/api/manuscripts/${encodeURIComponent(msId)}/plans`).catch(() => null);
     if (dead || reads.signal.aborted || epoch !== plansEpoch || !res) return;
+    const activeTa = document.activeElement?.classList?.contains?.('tb-slip-editor') ? document.activeElement : null;
     applyPlansRead(res);
-    renderManuscript();
+    if (!activeTa) renderManuscript();
     renderLedger();
   }
 
