@@ -3,6 +3,11 @@
 .set-look .set-face { max-width: 100%; margin-inline: 0; padding-inline: 0; height: auto; min-height: var(--control-h); white-space: normal; overflow-wrap: anywhere; font-family: var(--cut); font-size: var(--t-4); }
 .set-look .set-line:has(.set-face) { min-height: calc(46 * var(--u)); }
 .set-look .set-what { min-width: 0; }
+.set-look .set-size { display: inline-flex; align-items: center; }
+.set-look .dial { font-size: var(--t-4); margin-left: calc(-1 * var(--s-2)); }
+.set-look .dial button { min-height: var(--control-h); min-width: calc(34 * var(--u)); padding: 0 var(--s-2); font: inherit; color: inherit; transition: background-color var(--m-1); }
+.set-look .dial button:hover:not(:disabled) { background: var(--wash-1); }
+.set-look .dial button:disabled { color: var(--ground-soft); opacity: .5; cursor: default; }
 .set-together { display: flex; align-items: baseline; flex-wrap: wrap; column-gap: clamp(var(--s-4), 4vw, var(--s-6)); }
 .set-together .set-line { display: flex; gap: var(--s-3); align-items: baseline; min-width: 0; max-width: 100%; }
 .set-together .set-name { padding: 0; font-size: var(--t-4); }
@@ -21,7 +26,7 @@
   .set-together .choice [aria-checked=true]::after { inset-inline: var(--s-2); }
 }
 @media (max-width: 68.6875em) {
-  .set-together .set-name, .set-look .set-face { font-size: var(--t-3); }
+  .set-together .set-name, .set-look .set-face, .set-look .dial { font-size: var(--t-3); }
   .set-together .set-line { flex-wrap: wrap; row-gap: 0; min-height: var(--control-h); }
   .set-together .choice { flex-wrap: wrap; }
 }
