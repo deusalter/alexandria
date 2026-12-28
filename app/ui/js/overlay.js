@@ -226,7 +226,7 @@ function canCoexist(a, b) {
 // prevents page turns, margin notes and caret moves without ever affecting the next press.
 let swallowTimer = 0;
 let swallowing = false;
-const SWALLOW_EVENTS = ['mousedown', 'pointerup', 'click'];
+const SWALLOW_EVENTS = ['mousedown', 'pointerup', 'pointercancel', 'click'];
 
 function disarmSwallow() {
   if (!swallowing) return;
@@ -234,6 +234,7 @@ function disarmSwallow() {
   clearTimeout(swallowTimer);
   swallowTimer = 0;
   for (const type of SWALLOW_EVENTS) removeEventListener(type, swallowHandler, true);
+  removeEventListener('blur', disarmSwallow);
 }
 
 function swallowHandler(e) {
@@ -241,14 +242,19 @@ function swallowHandler(e) {
   e.preventDefault();
   e.stopPropagation();
   e.stopImmediatePropagation();
-  if (e.type === 'click') disarmSwallow();
+  if (e.type === 'click' || e.type === 'pointercancel') {
+    disarmSwallow();
+  } else if (e.type === 'pointerup') {
+    clearTimeout(swallowTimer);
+    swallowTimer = setTimeout(disarmSwallow, 150);
+  }
 }
 
 function armSwallow() {
   disarmSwallow();
   swallowing = true;
   for (const type of SWALLOW_EVENTS) addEventListener(type, swallowHandler, true);
-  swallowTimer = setTimeout(disarmSwallow, 400);
+  addEventListener('blur', disarmSwallow);
 }
 
 addEventListener('pointerdown', (e) => {
