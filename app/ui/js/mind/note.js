@@ -1,5 +1,5 @@
 /* A note: its name, its words under your hands (mind/sheet.js), and what stands beside it (mind/margin.js). */
-import { agentName, api } from '../archive.js';
+import { agentName, api, refresh } from '../archive.js';
 import { nearbyNote } from '../nearby-note.js';
 import { afterYou, emit, on } from '../bus.js';
 import { h, orWords } from '../dom.js';
@@ -563,6 +563,7 @@ export async function note(P, at) {
   /** Gives the file its new name while you go on writing: the page is not drawn again. */
   async function rename(writing, { keepOnFail = false } = {}) {
     const before = P.path;
+    const wasUntitled = untitled;
     await write();
     if (writing && !before && untitled) return fit(); // the name was taken, or not given: the words you are at are not one yet
     const to = P.path && newPath(),
@@ -571,27 +572,91 @@ export async function note(P, at) {
       sayName();
       return fit();
     }
+    const fromPath = P.path;
     let refused = false;
     try {
-      const done = await api('POST', '/api/notes/move', { from: P.path, to, updateLinks: true });
-      wasIn(to, P.path);
-      lastWroteMoved(P.path, to);
-      renamed(place => newName(place, { from: P.path, to }));
+      const done = await api('POST', '/api/notes/move', { from: fromPath, to, updateLinks: true });
+      wasIn(to, fromPath);
+      lastWroteMoved(fromPath, to);
+      renamed(place => newName(place, { from: fromPath, to }));
       P.path = to;
       P.work?.find();
       untitled = false;
       sayName(asked);
       forget();
-      linksFollowed(done);
       const { note: now } = await ask('/api/notes/file', { path: to });
       const same = now.content === saved;
-      // What the file says now is taken over (a link to itself is renamed too), unless you have written more since.
-      // Then the next save must not take that text for one you have seen: it finds it, and puts yours beside it.
+      // What the file says now is taken over (a link to itself or its matching leading heading is renamed too),
+      // unless you have written more since. Then the next save finds it and puts yours beside it.
       if (same || body.text() === saved) {
+        const wasAt = body.at;
+        const delta = now.content.length - saved.length;
         mtime = now.mtimeMs;
         rev = now.rev || null;
         if (!same) body.set(now.content);
         saved = now.content;
+        sameName(body.el, P);
+        if (!same && wasAt != null) body.back(Math.max(0, wasAt + delta));
+      } else {
+        sameName(body.el, P);
+      }
+      if (wasUntitled) {
+        linksFollowed(done);
+      } else {
+        if (done.followed) refresh().catch(e => console.error(e));
+        const more = (done.updatedBeyond || []).length,
+          n = (done.updatedFiles || []).length + more;
+        const msg = n
+          ? (n === 1 ? 'One link follows it.' : `${n} ${more ? 'pages' : 'notes'} link to it. Their links follow.`)
+          : 'Renamed.';
+        toast(msg, 12000, {
+          label: 'Step back',
+          run: async () => {
+            const back = async () => {
+              if (P.page.isConnected && P.path === to) await write();
+              const undone = await api('POST', '/api/notes/move', {
+                from: to,
+                to: fromPath,
+                updateLinks: true,
+                ...(done.undoId ? { undoId: done.undoId } : {}),
+              });
+              wasIn(fromPath, to);
+              lastWroteMoved(to, fromPath);
+              renamed(place => newName(place, { from: to, to: fromPath }));
+              forget();
+              if (undone.followed) refresh().catch(e => console.error(e));
+              if (P.page.isConnected && P.path === to) {
+                P.path = fromPath;
+                P.work?.find();
+                title.value = called();
+                fit();
+                nameIn();
+                const { note: revNow } = await ask('/api/notes/file', { path: fromPath });
+                const wasAt = body.at;
+                const delta = revNow.content.length - saved.length;
+                if (revNow.content === saved || body.text() === saved) {
+                  mtime = revNow.mtimeMs;
+                  rev = revNow.rev || null;
+                  if (revNow.content !== body.text()) body.set(revNow.content);
+                  saved = revNow.content;
+                }
+                sameName(body.el, P);
+                if (wasAt != null) body.back(Math.max(0, wasAt + delta));
+                await rule?.refresh();
+                aside.say(revNow);
+                placed();
+              } else {
+                nowOpen()?.redrawColumn?.(true);
+              }
+            };
+            try {
+              if (P.page.isConnected) await inTurn(back);
+              else await back();
+            } catch (e) {
+              failed(e);
+            }
+          },
+        });
       }
       await rule?.refresh();
       aside.say(now);
