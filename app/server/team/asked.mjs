@@ -131,7 +131,7 @@ async function prepared(archiveDir, ms, body, looking = false, previous = null) 
 /** What asking would mean; nobody is called. guess: it is taken for a name when the words you pointed at are one. */
 export async function planAsked(archiveDir, ms, body) {
   let p = await prepared(archiveDir, ms, body, true); const could = couldBe(p.reach, p.novel, p.about, typeof body?.near === 'string' ? body.near.slice(0, 20_000) : ''); if (body?.guess && could[0].kind === 'name' && !p.about.name) p = await prepared(archiveDir, ms, { ...body, about: could[0].about }, true);
-  const { agent, agents, novel, about, reach, reads } = p, folders = foldersOf(await everyNote(archiveDir));
+  const { agent, agents, novel, about, reach, reads } = p, folders = reach.allFolders || foldersOf(await everyNote(archiveDir));
   const against = body?.against === true && (agents || agent) ? await planReading(archiveDir, ms, sourcesOf(reach, await textsOf(archiveDir, reach)), agents || [agent]) : null;
   return { agent, ...(agents && { agents }), novel, about, name: reach.name, page: reach.page, reads, could, thread: reach.thread, folders, chapters: reach.chapters.map(({ n, title, open }) => ({ n, title, open })), notes: reach.notes.map(({ path, title, open }) => ({ path, title, open })), calls: against ? against.calls : agents ? mostCalls(agents) : 1, ...(against && { against }), closed: { chapters: reach.chapters.filter((c) => !c.open).map((c) => c.n), notes: reach.notes.filter((n) => !n.open).length } };
 }
