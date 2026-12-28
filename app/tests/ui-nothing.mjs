@@ -63,7 +63,7 @@ try {
       const wrong = []; for (const theme of ALL_THEMES) { await wear(p, theme, 'day'); const s = await p.evaluate(() => [document.querySelector('.nothing h1'), document.querySelector('.nothing')].map((x) => x.getBoundingClientRect().top)); if (s[0] < s[1]) wrong.push(`${theme} ${s}`); } assert.deepEqual(wrong, []); await p.context().close();
     }),
     runner.check('Settings: the drawing lies in the room below the lines, and goes where there is none', async () => {
-      const p = await open('#settings/backup'); await dry(p); const where = () => p.evaluate(() => { const e = document.querySelector('.nothing.bare'); return [e.hidden, e.textContent, e.getBoundingClientRect().top - document.querySelector('.set-part').getBoundingClientRect().bottom]; });
+      const p = await open('#settings/backup', [1920, 1080]); await dry(p); const where = () => p.evaluate(() => { const e = document.querySelector('.nothing.bare'); return [e.hidden, e.textContent, e.getBoundingClientRect().top - document.querySelector('.set-part').getBoundingClientRect().bottom]; });
       const [hidden, words, under] = await where(); assert.deepEqual([hidden, words], [false, '']); assert.ok(under > 0, `${under} below them`);
       await p.setViewportSize({ width: 1280, height: 420 }); await p.waitForFunction(() => document.querySelector('.nothing.bare').hidden); await p.context().close();
     }),

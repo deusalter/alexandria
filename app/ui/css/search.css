@@ -5,6 +5,7 @@
 /* The field and the open page stay put while you type. */
 #finder { padding-top: clamp(0px, 14vh - 72 * var(--u), 8vh); grid-template-rows: var(--s-7) auto minmax(0, 1fr); }
 #finder .fi-field input { font-size: min(var(--t-7), 10vw); }
+.fi-field .reading-files { font-family: var(--f-label); font-style: normal; font-variant-numeric: normal; }
 .fi-start .fi-group { display: none; }
 .fi-start .fi-hit { padding-block: var(--s-4); }
 .fi-start .fi-name { font: var(--title-style) var(--title-weight) var(--t-5)/1.2 var(--f-display); overflow-wrap: anywhere; }

@@ -481,6 +481,9 @@ async function startBenchServer(appDir, archiveDir) {
   };
 }
 
+// On GitHub, rasterizing a page through SwiftShader can stall Chromium for
+// seconds on a single flush. Use the UI suites' software drawing path there.
+const softwarePaint = process.platform === 'linux' && !!process.env.GITHUB_ACTIONS;
 export async function launchBenchBrowser() {
   return chromium.launch({
     channel: process.env.GITHUB_ACTIONS ? undefined : 'msedge',
@@ -490,6 +493,7 @@ export async function launchBenchBrowser() {
         ? ['--enable-gpu', '--use-angle=d3d11']
         : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']),
       '--ignore-gpu-blocklist',
+      ...(softwarePaint ? ['--disable-gpu-rasterization', '--disable-accelerated-2d-canvas'] : []),
       '--disable-background-timer-throttling',
       '--disable-renderer-backgrounding',
       '--disable-backgrounding-occluded-windows',
@@ -1146,6 +1150,7 @@ async function runBenchmarkOnce(appDir, archiveDir, opts) {
       archiveDir,
       counts,
       theme: opts.theme,
+      softwarePaint,
       results,
     };
   } finally {
@@ -1194,6 +1199,7 @@ export function formatReport(report) {
   lines.push(
     `Machine: ${os.cpus()[0]?.model?.trim() || 'CPU'} (${os.cpus().length} logical cores, ${Math.round(os.totalmem() / 1e9)} GB RAM, ${Math.round(os.freemem() / 1e9)} GB free)`
   );
+  if (report.softwarePaint) lines.push('GitHub Linux uses software rasterization and 2D canvas.');
   lines.push('');
 
   const rows = [['Measure', 'Budget', 'Middle', 'Spread', 'Load', 'Check']];

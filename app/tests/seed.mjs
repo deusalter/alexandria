@@ -205,6 +205,14 @@ async function run() {
         assert.equal(snapA.size, snapB.size, `File count mismatch: ${snapA.size} vs ${snapB.size}`);
         for (const [rel, meta] of snapA) {
           assert.deepEqual(snapB.get(rel), meta, `Non-deterministic file: ${rel}`);
+          if (rel.startsWith('manuscripts/')) {
+            const [stA, stB] = await Promise.all([
+              fs.stat(path.join(dirA, rel)),
+              fs.stat(path.join(dirB, rel)),
+            ]);
+            assert.equal(Math.round(stA.mtimeMs), Math.round(stB.mtimeMs), `Non-deterministic manuscript mtime: ${rel}`);
+            assert.ok(stA.mtimeMs <= Date.UTC(2026, 11, 16), `Manuscript mtime should come from seeded dates, not wall clock: ${rel}`);
+          }
         }
 
         const health = await getArchiveHealth(dirA);

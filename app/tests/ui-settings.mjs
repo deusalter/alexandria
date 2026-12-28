@@ -1,0 +1,89 @@
+import { equal, ok, openReader } from './helpers/reader.mjs';
+
+const t = await openReader(), { check } = t.runner;
+const go = (p, hash) => p.evaluate(hash => window.AX.go(hash), hash);
+const book = '#reader/t-moby-dick-1';
+
+await check('Look names the actual faces and the open page follows the Reader', async () => {
+  const p = await t.page('#settings/look', { ready: '.look[aria-checked=true] .look-words', query: '?theme=legenda&light=night&nohint' });
+  equal(await p.locator('.set-nav a').allTextContents(), ['Look', 'Agents', 'Archive', 'About'], 'parts');
+  const faces = p.locator('.set-face');
+  equal(await faces.allTextContents(), ['Junicode', 'Alegreya', 'Bodoni Moda'], 'Legenda');
+  const aligned = () => p.evaluate(() => [...document.querySelectorAll('.set-look .set-together')].every(group => {
+    const tops = [...group.children].map(el => el.offsetTop);
+    return Math.max(...tops) - Math.min(...tops) < 8;
+  }) && [...document.querySelectorAll('.set-face')].every(el => {
+    const range = document.createRange(); range.selectNodeContents(el);
+    return range.getBoundingClientRect().height < el.clientHeight;
+  }));
+  ok(await aligned(), 'two lines of choices in Legenda at 1280');
+  ok(await p.locator('.set-look .choice button').first().evaluate(el => parseFloat(getComputedStyle(el).fontSize) >= 17), 'the size of other settings');
+  await p.click('.look[data-id=mordant]');
+  await p.waitForSelector('.look[data-id=mordant][aria-checked=true]');
+  equal(await faces.allTextContents(), ['Libre Caslon Text', 'Alegreya', 'Alegreya'], 'Mordant');
+  await faces.first().click();
+  await p.locator('.faces').getByRole('button', { name: 'Literata', exact: true }).click();
+  const sample = p.locator('.look[aria-checked=true] .look-words');
+  ok(await sample.evaluate(x => getComputedStyle(x).fontFamily.includes('Literata')), 'the new reading face');
+  await p.click('.choice [data-id=turn]');
+  await go(p, book); await p.waitForSelector('.book .blk');
+  ok(await p.evaluate(() => AX.state.page.flow.type.turned), 'Reader opens in pages');
+  await go(p, '#settings'); await p.waitForSelector('.choice [data-id=turn][aria-checked=true]');
+  await p.focus('.choice [data-id=turn]'); await p.keyboard.press('ArrowRight');
+  await go(p, book); await p.waitForSelector('.book .blk');
+  ok(!await p.evaluate(() => AX.state.page.flow.type.turned), 'Reader scrolls again');
+});
+
+await check('Keys opens where you were and every entry is reachable twelve at a time', async () => {
+  const p = await t.page('#studio', { ready: '.page', query: '?nohint' });
+  await go(p, '#settings/about'); await p.click('.set-about [href="#settings/keys"]');
+  await p.waitForSelector('.set-sheet');
+  equal(await p.innerText('.set-find h2'), 'Studio', 'where you were');
+  const visible = p.locator('.set-sheet dl > div:visible');
+  equal(await visible.count(), 12, 'first Studio page');
+  const seen = await p.evaluate(() => {
+    const all = [...document.querySelectorAll('.set-sheet dl > div')], seen = new Set();
+    for (const place of document.querySelectorAll('.set-places button')) {
+      place.click();
+      const next = document.querySelector('.set-turn button:last-child');
+      for (let i = 0; i < all.length; i++) {
+        const visible = all.filter(el => el.getClientRects().length);
+        if (!visible.length || visible.length > 12 || visible.some(el => seen.has(el))) throw Error(place.textContent);
+        visible.forEach(el => seen.add(el));
+        if (next.hidden) break;
+        next.click();
+      }
+    }
+    return [all.length, seen.size];
+  });
+  ok(seen[0] >= 99 && seen[0] === seen[1], 'shortcuts ' + seen);
+  const field = p.getByPlaceholder('Find a shortcut');
+  await field.fill('CHAPTER');
+  const groups = await p.locator('.set-sheet section:visible h3').allTextContents();
+  ok(groups.includes('Reader') && groups.includes('Studio'), 'cross-place search ' + groups);
+  await field.fill('quote');
+  equal(await visible.locator('dd').allTextContents(), ['Q'], 'the third page of Studio');
+  await field.fill('no such shortcut');
+  equal(await visible.count(), 0, 'nothing found');
+  await p.locator('.set-places').getByText('Go', { exact: true }).click();
+  equal(await field.inputValue(), '', 'choosing a place clears the search');
+  await go(p, '#settings/backup'); await p.waitForSelector('.back:not([hidden])');
+  equal(await p.innerText('.set-nav .on'), 'Archive', 'old backup address');
+});
+
+await check('Archive starts with backup and asks before bringing in a Zotero library', async () => {
+  const p = await t.page('#settings/archive', { ready: '.back:not([hidden])' });
+  equal(await p.locator('.set-line:visible .set-name').first().innerText(), 'Last backup', 'first line');
+  equal(await p.getByText('Obsidian', { exact: true }).getAttribute('href'), '#human-memory/movein', 'Move in');
+  const path = '/sample/Zotero', sent = [];
+  await p.route('**/api/import/found?only=zotero', r => r.fulfill({ json: { zotero: [{ path }] } }));
+  await p.route('**/api/import/found/bring', r => { sent.push(r.request().postDataJSON()); return r.fulfill({ json: { items: [] } }); });
+  await p.getByText('Zotero', { exact: true }).click();
+  await p.waitForSelector('.set-found button');
+  equal(sent, [], 'only discovered');
+  await p.click('.set-found button');
+  await p.waitForFunction(() => location.hash === '#sources');
+  equal(sent, [{ kind: 'zotero', path }], 'only the chosen library');
+});
+
+await t.finish();
