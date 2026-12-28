@@ -107,6 +107,21 @@ await check('missing IPA is borrowed cleanly from sibling forms and plain letter
   assert.equal(objectVerb.groups[0].pos, 'verb');
   assert.equal(objectVerb.plain, undefined, 'competing stress patterns within one group omit plain');
 
+  // POS-alternating heteronyms where WordNet copied one undifferentiated IPA across noun and verb omit both IPA and plain
+  // rather than show a contradicting pronunciation ("use" /juːs/ on verb, "present" PREZ-unt on verb, "produce" pruh-DYOOS on noun).
+  const useVerb = lookup('use', { before: 'I will', after: 'it' })[0];
+  assert.equal(useVerb.groups[0].pos, 'verb');
+  assert.deepEqual(useVerb.groups[0].ipa, []);
+  assert.equal(useVerb.plain, undefined);
+  const presentVerb = lookup('present', { before: 'I will', after: 'it' })[0];
+  assert.equal(presentVerb.groups[0].pos, 'verb');
+  assert.deepEqual(presentVerb.groups[0].ipa, []);
+  assert.equal(presentVerb.plain, undefined);
+  const produceNoun = lookup('produce', { before: 'The', after: 'was fresh' })[0];
+  assert.equal(produceNoun.groups[0].pos, 'noun');
+  assert.deepEqual(produceNoun.groups[0].ipa, []);
+  assert.equal(produceNoun.plain, undefined);
+
   // Guard against bad borrows from misleading siblings.
   const master = lookup('master')[0];
   assert.ok(!/\.t$/.test(master.groups[0].ipa[0]?.value || ''), 'master does not truncate -er from mastered');
@@ -195,7 +210,8 @@ await check('old forms, contractions, aphaeresis and dialect spellings reach the
   assert.deepEqual(answered("let's"), ['>let', '>us']);
   assert.equal(answered("saw'st")[0], '>see');
   assert.ok(!answered("saw'st").includes('>saw'));
-  assert.deepEqual(answered("warn't"), ['>were', '>not']);
+  assert.deepEqual(answered("warn't"), ['>be', '>not']);
+  assert.ok(!/To wear/i.test(lookup("warn't")[0].brief || ''), "warn't resolves to verb be, not obsolete 'were = to wear'");
   assert.equal(answered("'bout")[0], '>about');
   assert.ok(answered("runnin'").includes('>running') || answered("runnin'").includes('>run'));
   assert.equal(answered("not'ing")[0], '>nothing');

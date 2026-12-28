@@ -5,7 +5,7 @@ import { unpack } from './packed.mjs';
 import { fold } from './fold.mjs';
 import { contraction, guesses } from './endings.mjs';
 import { inferPos, isProgressiveBe } from './context.mjs';
-import { borrowIpa, plainForEntry } from './pronounce.mjs';
+import { borrowIpa, hasUndifferentiatedHeteronymIpa, plainForEntry } from './pronounce.mjs';
 import { WEBSTER_EXTRA } from './webster-extra.mjs';
 
 const FILE = new URL('./english.bin', import.meta.url);
@@ -464,8 +464,14 @@ export function lookup(spelled, opts = null) {
   }
 
   // Derive plain readable pronunciation AFTER POS reordering, from the selected primary group only, and omit when ambiguous.
+  // For known POS-alternating heteronyms where WordNet copied one undifferentiated IPA across both parts of speech
+  // (e.g. "use", "present", "produce"), clear the undifferentiated IPA too so the wrong reading is never displayed.
   for (const entry of ordered) {
     if (!entry.groups?.length) continue;
+    if (hasUndifferentiatedHeteronymIpa(entry)) {
+      for (const g of entry.groups) g.ipa = [];
+      continue;
+    }
     const plain = plainForEntry(entry);
     if (plain) entry.plain = plain;
   }

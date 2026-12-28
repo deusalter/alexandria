@@ -118,7 +118,7 @@ function others(word) {
 }
 
 // Two words written as one. Each half is answered; "'d" and "'dst" are had or would, so only the pronoun is.
-const NOT = new Map([["won't", 'will'], ["can't", 'can'], ["shan't", 'shall'], ["warn't", 'were'], ["wa'n't", 'was'], ["ha'n't", 'have']]);
+const NOT = new Map([["won't", 'will'], ["can't", 'can'], ["shan't", 'shall'], ["warn't", 'be'], ["wa'n't", 'be'], ["ha'n't", 'have']]);
 const HELPERS = new Set('do does did is are was were have has had could would should must need dare might may'.split(' '));
 const PERSONS = 'i|you|he|she|it|we|they|thou|ye|who|that|there|what';
 const SECOND = new Map([['ll', 'will'], ['re', 'are'], ['ve', 'have'], ['m', 'am']]);

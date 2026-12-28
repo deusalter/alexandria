@@ -87,8 +87,8 @@ function texts(entry, onRef = null) {
   return textParts(entry).map((p) => line('lw-text', p.split('\n').map((l, i) => h('span', { class: webster && i ? 'lw-quote' : 'lw-line' }, ...linkRefs(l, entry.refs, onRef)))));
 }
 
-/** First IPA string on an entry, if any. */
-const ipaOf = (entry) => entry?.groups?.flatMap((g) => g.ipa || [])[0]?.value || '';
+/** First IPA string on the entry's selected primary part-of-speech group, if any. */
+const ipaOf = (entry) => entry?.groups?.[0]?.ipa?.[0]?.value || '';
 
 /** Head element for one entry: optional "form → ", word, IPA, and unambiguous plain pronunciation. */
 function headOf(entry, fallbackWord = '') {

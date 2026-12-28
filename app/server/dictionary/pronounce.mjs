@@ -254,13 +254,48 @@ export function plainIpa(raw) {
   return out;
 }
 
+// English POS-alternating heteronyms (stress shift, -s/-z voicing, -ate reduction, or vowel shift between noun/adj and verb).
+// When WordNet copies one undifferentiated IPA across both parts of speech (e.g. "use" /juːs/ on verb, "present" /ˈpɹɛzənt/
+// on verb, "produce" /pɹəˈdjuːs/ on noun), we suppress that undifferentiated pronunciation rather than show the wrong one.
+const HETERONYMS = new Set(`
+  abuse alternate animate appropriate approximate articulate associate attribute
+  bow buffet close combat commune compact compound compress concert conduct confine conflict conscript console construct consummate content contest contract contrast converse convert convict coordinate
+  degenerate deliberate delegate descant desert desolate detail diffuse digest discount duplicate
+  elaborate envelop escort estimate excuse exploit export extract
+  ferment frequent graduate house
+  impact implant import incense incline increase insert insult intimate invalid
+  lead live minute misconduct moderate
+  object overthrow
+  perfect permit pervert polish predicate present proceeds produce progress project protest
+  read rebel recess record recount redo refuse refund reject relay repeat research resume row
+  second segment separate sow subject survey suspect
+  tear torment transfer transport upset use wind wound
+`.trim().split(/\s+/));
+
+/**
+ * True when `entry` is a known POS-alternating heteronym whose WordNet groups all carry the exact same undifferentiated
+ * IPA string (meaning the dictionary did not distinguish noun/adj vs verb pronunciations).
+ */
+export function hasUndifferentiatedHeteronymIpa(entry) {
+  if (!entry?.groups || entry.groups.length < 2) return false;
+  if (!HETERONYMS.has(String(entry.word || '').toLowerCase())) return false;
+  const posList = new Set(entry.groups.map((g) => g.pos));
+  if (posList.size < 2) return false;
+  const sigs = entry.groups
+    .map((g) => (g.ipa || []).map((x) => x.value).filter(Boolean).sort().join('|'))
+    .filter(Boolean);
+  return sigs.length >= 2 && new Set(sigs).size === 1;
+}
+
 /**
  * Picks an unambiguous plain pronunciation for the selected primary group after POS ordering.
  * Returns null if competing IPA variants disagree on which syllable carries primary stress (e.g. "object"
- * /ˈɒb.dʒɛkt/ vs /əbˈdʒɛkt/), or if multiple groups of the same POS carry different pronunciations (e.g. "wind").
+ * /ˈɒb.dʒɛkt/ vs /əbˈdʒɛkt/), if multiple groups of the same POS carry different pronunciations (e.g. "wind"),
+ * or if a POS-alternating heteronym carries undifferentiated IPA across parts of speech.
  */
 export function plainForEntry(entry) {
   if (!entry?.groups?.length) return null;
+  if (hasUndifferentiatedHeteronymIpa(entry)) return null;
   const primary = entry.groups[0];
   // Collect all IPA entries across groups that share the selected primary POS (e.g. heteronym noun "wind").
   const samePos = entry.groups.filter((g) => g.pos === primary.pos);
