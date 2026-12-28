@@ -41,7 +41,7 @@ function kindsOf(chars, own) {
   return kinds;
 }
 
-const ORDER = ['rStyle', 'rFonts', 'b', 'bCs', 'i', 'iCs', 'caps', 'smallCaps', 'strike', 'color', 'sz', 'szCs', 'u', 'vertAlign', 'rtl', 'cs', 'em', 'lang'];
+const ORDER = ['rStyle', 'rFonts', 'b', 'bCs', 'i', 'iCs', 'caps', 'smallCaps', 'strike', 'color', 'sz', 'szCs', 'highlight', 'u', 'vertAlign', 'rtl', 'cs', 'em', 'lang'];
 /** The properties of one piece, from those of its run. */
 function propertiesOf(inner, kind, text, known) {
   const has = new Map([...String(inner || '').matchAll(/<w:(\w+)[^>]*\/>/g)].map((m) => [m[1], m[0]]));
