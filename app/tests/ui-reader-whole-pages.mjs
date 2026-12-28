@@ -25,6 +25,12 @@ await check('80-chapter model: monotonic forward, symmetric backward borders, no
   m.record(39, truth[39], 'jump');
   const start40 = m.chapterStart(39);
   ok(start40 > 50 && m.total > start40 + truth[39], `chapter 40 starts mid-book (${start40} of ${m.total})`);
+  equal(m.certain, false, 'total is marked uncertain before all chapters are counted');
+
+  // Unmeasured queue counts chapters BEFORE you first (38 down to 0), then after you (40..79).
+  const order = m.unmeasuredIndices(39);
+  equal(order.slice(0, 39), Array.from({ length: 39 }, (_, k) => 38 - k), 'counts all chapters before current first');
+  equal(order.slice(39), Array.from({ length: 40 }, (_, k) => 40 + k), 'then counts chapters after current');
 
   // Idle refinement of chapters 0..38 must NEVER move chapter 40's displayed start page under the reader's eyes.
   for (let i = 0; i < 39; i++) m.record(i, truth[i], 'idle');
@@ -47,11 +53,11 @@ await check('80-chapter model: monotonic forward, symmetric backward borders, no
   }
   equal(prevEnd, m.total, 'last page of chapter 80 is exactly N of N');
 
-  // Cache snapshot restores all 80 exact counts immediately on reopen.
+  // Cache snapshot restores all 80 exact counts immediately on reopen with certain=true.
   const snap = m.snapshot();
   const m2 = createPageModel(variedChapters, { geoCpp: 1600 });
   m2.reset({ cpp: 1600, cached: snap });
-  equal(m2.complete, true, 'cached book has all 80 chapters exact at once');
+  equal([m2.complete, m2.certain], [true, true], 'cached book has all 80 chapters exact and certain at once');
   equal(m2.total, truth.reduce((a, b) => a + b, 0), 'cached total equals exact sum of all 80 chapters');
 });
 
@@ -114,53 +120,73 @@ await check('80-chapter book: whole-book foot & folios in facing, scrolled, full
     }
   });
 
-  // Scrolled mode: whole-book count visible at foot with chapter name beside it.
-  await p.waitForFunction(() => /^\d+ of \d+$/.test(document.querySelector('.read-n')?.textContent || ''));
+  // Scrolled mode: whole-book count visible at foot with chapter name beside it (with ~ while counting).
+  await p.waitForFunction(() => /^[\d,]+ of ~?[\d,]+$/.test(document.querySelector('.read-n')?.textContent || ''));
   const scrolled = await p.evaluate(() => {
-    const n = document.querySelector('.read-n'), name = document.querySelector('.read-name');
-    const [cur, tot] = n.textContent.split(' of ').map(Number);
-    return { cur, tot, visible: n.getBoundingClientRect().width > 0, name: name?.textContent || '' };
+    const n = document.querySelector('.read-n'), name = document.querySelector('.read-name'), left = document.querySelector('.read-left');
+    const raw = n.textContent;
+    const [cur, tot] = raw.replace(/[,~]/g, '').split(' of ').map(Number);
+    return { raw, cur, tot, visible: n.getBoundingClientRect().width > 0, name: name?.textContent || '', left: left?.hidden ? '' : left?.textContent || '' };
   });
   ok(scrolled.visible && scrolled.cur > 20 && scrolled.tot > scrolled.cur + 20, `scrolled shows whole-book count (${JSON.stringify(scrolled)})`);
+  ok(!scrolled.left || /^\d[\d,]* left in this chapter$/.test(scrolled.left), `chapter remainder says "left in this chapter" (${scrolled.left})`);
 
-  // Switch to facing pages (Proof dark 1920x1080): folios are [cur, cur+1], foot shows "cur of tot" ALWAYS in sight, even in full screen / book-away!
+  // Switch to facing pages (Proof dark 1920x1080): Pages and Scrolled agree on the EXACT same page and total!
   await p.click('.read-foot button:text-is("Pages")');
   await p.waitForSelector('.book.turned.spread');
   await p.evaluate(() => document.fonts.ready);
   const facing = await p.evaluate(() => {
-    const n = document.querySelector('.read-n');
-    const [cur, tot] = n.textContent.split(' of ').map(Number);
-    const fl = Number(document.querySelector('.leaf-folio.left')?.textContent);
-    const fr = Number(document.querySelector('.leaf-folio.right')?.textContent);
-    return { cur, tot, fl, fr, footVis: getComputedStyle(n).opacity !== '0' && n.getBoundingClientRect().width > 0 };
+    const n = document.querySelector('.read-n'), left = document.querySelector('.read-left');
+    const raw = n.textContent;
+    const [cur, tot] = raw.replace(/[,~]/g, '').split(' of ').map(Number);
+    const fl = Number((document.querySelector('.leaf-folio.left .folio-num')?.textContent || '').replace(/,/g, ''));
+    const fr = Number((document.querySelector('.leaf-folio.right .folio-num')?.textContent || '').replace(/,/g, ''));
+    return { raw, cur, tot, fl, fr, left: left?.hidden ? '' : left?.textContent || '', footVis: getComputedStyle(n).opacity !== '0' && n.getBoundingClientRect().width > 0 };
   });
+  equal([facing.cur, facing.tot], [scrolled.cur, scrolled.tot], `Pages and Scrolled agree on the same set-page count (${scrolled.raw} vs ${facing.raw})`);
   equal([facing.fl, facing.fr], [facing.cur, facing.cur + 1], `facing folios match whole-book foot (${JSON.stringify(facing)})`);
   ok(facing.footVis, 'whole-book count visible in facing pages foot');
+  ok(!facing.left || /^\d[\d,]* left in this chapter$/.test(facing.left), `facing remainder says "left in this chapter" (${facing.left})`);
 
-  // Turn forward: folios advance by +2; bars hide (book-away) yet foot whole-book count stays in sight!
+  // Turn forward: folios advance by +2; bars hide completely (nothing across spine) while outer folios carry page + chapter name on left and "<page> of <total>" on right!
   await p.keyboard.press('ArrowRight');
   await p.waitForFunction(() => document.body.classList.contains('book-away'));
   const awayFoot = await p.evaluate(() => {
-    const n = document.querySelector('.read-n'), r = n.getBoundingClientRect();
-    const [cur, tot] = n.textContent.split(' of ').map(Number);
-    const fl = Number(document.querySelector('.leaf-folio.left')?.textContent);
-    const fr = Number(document.querySelector('.leaf-folio.right')?.textContent);
-    const actsOp = Math.max(...[...document.querySelectorAll('.read-foot > .acts')].map((a) => parseFloat(getComputedStyle(a).opacity)));
-    return { cur, tot, fl, fr, op: parseFloat(getComputedStyle(n).opacity), actsOp, w: r.width, h: r.height };
+    const footEl = document.querySelector('.read-foot');
+    const flEl = document.querySelector('.leaf-folio.left'), frEl = document.querySelector('.leaf-folio.right');
+    const flNum = flEl.querySelector('.folio-num')?.textContent || '';
+    const flCh = flEl.querySelector('.folio-ch');
+    const frNum = frEl.querySelector('.folio-num')?.textContent || '';
+    const frOf = frEl.querySelector('.folio-of');
+    const mid = innerWidth / 2;
+    return {
+      footOp: parseFloat(getComputedStyle(footEl).opacity),
+      fl: Number(flNum.replace(/,/g, '')),
+      fr: Number(frNum.replace(/,/g, '')),
+      leftChText: flCh?.textContent || '',
+      leftChShown: flCh ? getComputedStyle(flCh).display !== 'none' : false,
+      leftRightEdge: Math.round(flEl.getBoundingClientRect().right),
+      rightOfText: frOf?.textContent || '',
+      rightOfShown: frOf ? getComputedStyle(frOf).display !== 'none' : false,
+      rightLeftEdge: Math.round(frEl.getBoundingClientRect().left),
+      mid,
+    };
   });
-  equal([awayFoot.cur, awayFoot.fl], [facing.cur + 2, facing.cur + 2], `one facing turn advances by +2 (${JSON.stringify(awayFoot)})`);
-  ok(awayFoot.op > 0.5 && awayFoot.w > 20 && awayFoot.h > 8, 'foot whole-book count stays visible when bars hide (full screen / quiet reading)');
-  equal(awayFoot.actsOp, 0, 'foot action buttons truly hide in quiet / full screen mode');
+  equal([awayFoot.fl, awayFoot.fr], [facing.cur + 2, facing.cur + 3], `one facing turn advances folios by +2 (${JSON.stringify(awayFoot)})`);
+  equal(awayFoot.footOp, 0, 'foot bar hides completely in quiet / full screen mode (nothing across spine)');
+  ok(awayFoot.leftChShown && awayFoot.leftChText.includes('Stage 40'), `left outer foot carries chapter name quietly (${JSON.stringify(awayFoot)})`);
+  ok(awayFoot.rightOfShown && /^ of ~?[\d,]+$/.test(awayFoot.rightOfText), `right outer foot carries "of <total>" (${JSON.stringify(awayFoot)})`);
+  ok(awayFoot.leftRightEdge < awayFoot.mid - 16 && awayFoot.rightLeftEdge > awayFoot.mid + 16, `outer-foot folios stay clear of the spine (${JSON.stringify(awayFoot)})`);
 
   // Turn back to start of chapter 40, then turn back over the chapter border into chapter 39: exact -1, never a jump forward!
   await p.keyboard.press('ArrowLeft');
-  await p.waitForFunction((want) => Number(document.querySelector('.leaf-folio.left')?.textContent) === want, facing.cur);
+  await p.waitForFunction((want) => Number((document.querySelector('.leaf-folio.left .folio-num')?.textContent || '').replace(/,/g, '')) === want, facing.cur);
   await p.keyboard.press('ArrowLeft');
   await p.waitForFunction(() => AX.state.page.id === 't-eighty-39');
   const backBorder = await p.evaluate(() => {
-    const [cur, tot] = document.querySelector('.read-n').textContent.split(' of ').map(Number);
-    const fl = Number(document.querySelector('.leaf-folio.left')?.textContent || 0);
-    const fr = Number(document.querySelector('.leaf-folio.right')?.textContent || 0);
+    const [cur, tot] = document.querySelector('.read-n').textContent.replace(/[,~]/g, '').split(' of ').map(Number);
+    const fl = Number((document.querySelector('.leaf-folio.left .folio-num')?.textContent || '0').replace(/,/g, ''));
+    const fr = Number((document.querySelector('.leaf-folio.right .folio-num')?.textContent || '0').replace(/,/g, ''));
     return { cur, tot, fl, fr, lastVisible: fr || fl };
   });
   equal(backBorder.lastVisible, facing.cur - 1, `turning back across chapter border lands on previous whole-book page (${JSON.stringify(backBorder)} vs ${facing.cur})`);
@@ -168,25 +194,25 @@ await check('80-chapter book: whole-book foot & folios in facing, scrolled, full
   // Turn forward back into chapter 40: returns to exact facing.cur!
   await p.keyboard.press('ArrowRight');
   await p.waitForFunction(() => AX.state.page.id === 't-eighty-40');
-  equal(await p.evaluate(() => Number(document.querySelector('.leaf-folio.left')?.textContent)), facing.cur, 'turning forward across chapter border returns to exact same page');
+  equal(await p.evaluate(() => Number((document.querySelector('.leaf-folio.left .folio-num')?.textContent || '').replace(/,/g, ''))), facing.cur, 'turning forward across chapter border returns to exact same page');
 
-  // Narrow window (900x700): whole-book count stays visible and total adapts cleanly to window size!
+  // Narrow window (900x700): whole-book count stays visible on single-page outer foot and adapts cleanly to window size!
   await p.setViewportSize({ width: 900, height: 700 });
   await p.waitForTimeout(160);
   const narrow = await p.evaluate(() => {
-    const n = document.querySelector('.read-n'), r = n.getBoundingClientRect();
-    const [cur, tot] = n.textContent.split(' of ').map(Number);
-    return { cur, tot, w: r.width };
+    const fr = document.querySelector('.leaf-folio.right');
+    const [cur, tot] = document.querySelector('.read-n').textContent.replace(/[,~]/g, '').split(' of ').map(Number);
+    return { cur, tot, frW: fr ? fr.getBoundingClientRect().width : 0 };
   });
-  ok(narrow.w > 20 && narrow.cur >= 1 && narrow.tot >= narrow.cur, `narrow window keeps whole-book count visible (${JSON.stringify(narrow)})`);
+  ok(narrow.frW > 20 && narrow.cur >= 1 && narrow.tot >= narrow.cur, `narrow window keeps whole-book count visible (${JSON.stringify(narrow)})`);
 
   // Type change (Size 20 -> 24): total pages increase cleanly!
   await p.setViewportSize({ width: 1920, height: 1080 });
   await p.waitForTimeout(150);
-  const beforeSize = await p.evaluate(() => Number(document.querySelector('.read-n').textContent.split(' of ')[1]));
+  const beforeSize = await p.evaluate(() => Number(document.querySelector('.read-n').textContent.replace(/[,~]/g, '').split(' of ')[1]));
   await p.evaluate(() => AX.state.page.flow.setType({ size: 24, ownSize: true }));
   await p.waitForTimeout(150);
-  const afterSize = await p.evaluate(() => Number(document.querySelector('.read-n').textContent.split(' of ')[1]));
+  const afterSize = await p.evaluate(() => Number(document.querySelector('.read-n').textContent.replace(/[,~]/g, '').split(' of ')[1]));
   ok(afterSize > beforeSize, `larger type increases whole-book page count (${beforeSize} -> ${afterSize})`);
   await p.evaluate(() => AX.state.page.flow.setType({ size: 20, ownSize: false }));
   await p.waitForTimeout(150);
@@ -196,7 +222,7 @@ await check('80-chapter book: whole-book foot & folios in facing, scrolled, full
   await p.waitForFunction(() => AX.state.page.id === 't-eighty-80');
   await p.keyboard.press('End');
   await p.waitForTimeout(120);
-  const lastTurned = await p.evaluate(() => document.querySelector('.read-n').textContent.split(' of ').map(Number));
+  const lastTurned = await p.evaluate(() => document.querySelector('.read-n').textContent.replace(/[,~]/g, '').split(' of ').map(Number));
   equal(lastTurned[0], lastTurned[1], `last page of chapter 80 in turned mode is N of N (${lastTurned.join(' of ')})`);
 
   // Switch back to scrolled and go to End: last page is also N of N!
@@ -205,7 +231,7 @@ await check('80-chapter book: whole-book foot & folios in facing, scrolled, full
   await p.keyboard.press('End');
   await p.evaluate(() => { const s = document.querySelector('.page-run'); s.scrollTop = s.scrollHeight; });
   await p.waitForTimeout(150);
-  const lastScrolled = await p.evaluate(() => document.querySelector('.read-n').textContent.split(' of ').map(Number));
+  const lastScrolled = await p.evaluate(() => document.querySelector('.read-n').textContent.replace(/[,~]/g, '').split(' of ').map(Number));
   equal(lastScrolled[0], lastScrolled[1], `last page of chapter 80 in scrolled mode is N of N (${lastScrolled.join(' of ')})`);
 
   // Wait for idle refinement to complete and cache in localStorage without long tasks!
@@ -218,9 +244,40 @@ await check('80-chapter book: whole-book foot & folios in facing, scrolled, full
   ok(cacheInfo.hasCache, 'idle refinement persisted chapter page counts in localStorage cache');
 });
 
+await check('Moby-Dick Chapter 42 exact count after all chapters are counted: thousands comma, no tilde, Pages and Scrolled match', async () => {
+  const p = await t.page('#reader/t-moby-dick-42', { w: 1920, h: 1080, query: '?theme=proof&light=night' });
+  await p.waitForFunction(() => AX.state.page.bookPages?.complete, null, { timeout: 15000 });
+  await p.reload();
+  await p.waitForSelector('.book .blk');
+  await p.evaluate(() => document.fonts.ready);
+  await p.waitForFunction(() => AX.state.page.bookPages?.certain, null, { timeout: 5000 });
+  const sc = await p.evaluate(() => ({
+    raw: document.querySelector('.read-n')?.textContent || '',
+    left: document.querySelector('.read-left')?.textContent || '',
+    pct: Math.round(AX.state.page.flow.place().book * 1000) / 10,
+  }));
+  ok(/^[\d,]+ of \d,\d{3}$/.test(sc.raw) && !sc.raw.includes('~'), `exact scrolled count has thousands comma and no tilde: ${sc.raw}`);
+  ok(/^\d+ left in this chapter$/.test(sc.left), `chapter remainder wording: ${sc.left}`);
+
+  await p.click('.read-foot button:text-is("Pages")');
+  await p.waitForSelector('.book.turned.spread');
+  await p.evaluate(() => document.fonts.ready);
+  const pg = await p.evaluate(() => ({
+    raw: document.querySelector('.read-n')?.textContent || '',
+    fl: document.querySelector('.leaf-folio.left .folio-num')?.textContent || '',
+    fr: document.querySelector('.leaf-folio.right .folio-num')?.textContent || '',
+  }));
+  equal(pg.raw, sc.raw, `Pages (${pg.raw}) and Scrolled (${sc.raw}) match exactly on Moby-Dick Ch 42 (thread ${sc.pct}%)`);
+  const [cur, tot] = pg.raw.replace(/,/g, '').split(' of ').map(Number);
+  const pagePct = Math.round((cur / tot) * 1000) / 10;
+  ok(Math.abs(pagePct - sc.pct) < 5, `page share (${pagePct}% = ${pg.raw}) tracks book share (${sc.pct}%) closely`);
+  console.log(`MOBY_CH42_EXACT scrolled="${sc.raw}" pages="${pg.raw}" folios="${pg.fl}/${pg.fr}" pagePct=${pagePct}% bookPct=${sc.pct}%`);
+  await p.close();
+});
+
 await check('Contents, Go to page (G), Search, Bookmarks, Marks, and Key list all use the same whole-book page numbers', async () => {
   const p = await t.page('#reader/t-eighty-10', { w: 1920, h: 1080, query: '?theme=mordant&light=day', init: keepsNothing });
-  await p.waitForFunction(() => /^\d+ of \d+$/.test(document.querySelector('.read-n')?.textContent || ''));
+  await p.waitForFunction(() => /^[\d,]+ of ~?[\d,]+$/.test(document.querySelector('.read-n')?.textContent || ''));
 
   // Key list includes G for Go to page.
   const hasG = await p.evaluate(async () => {
@@ -241,17 +298,19 @@ await check('Contents, Go to page (G), Search, Bookmarks, Marks, and Key list al
   await p.waitForSelector('[data-block="t-eighty-10:1"] mark.hl');
   const ch10Page = await p.evaluate(() => document.querySelector('.read-n').textContent.split(' of ')[0]);
 
-  // Contents shows page number beside every chapter, matching foot for chapter 10.
+  // Contents shows page number beside every chapter, matching foot for chapter 10, with clean left margin.
   await p.keyboard.press('c');
   await p.waitForSelector('.page-panel:not([hidden]) .pp-row.chapter .pp-p');
   const tocInfo = await p.evaluate(() => {
     const rows = [...document.querySelectorAll('.pp-row.chapter')];
-    const pages = rows.map((r) => Number(r.querySelector('.pp-p')?.textContent));
+    const pages = rows.map((r) => Number((r.querySelector('.pp-p')?.textContent || '').replace(/,/g, '')));
     const here = document.querySelector('.pp-row.chapter.here .pp-p')?.textContent;
-    return { count: rows.length, allPositive: pages.every((n) => Number.isInteger(n) && n >= 1), monotonic: pages.every((n, i) => i === 0 || n > pages[i - 1]), here };
+    const nums = [...document.querySelectorAll('.pp-row.chapter .pp-n')].map((n) => Math.round(n.getBoundingClientRect().left));
+    return { count: rows.length, allPositive: pages.every((n) => Number.isInteger(n) && n >= 1), monotonic: pages.every((n, i) => i === 0 || n > pages[i - 1]), here, minNumLeft: Math.min(...nums) };
   });
   equal(tocInfo.count, 80, 'all 80 chapters listed in Contents');
   ok(tocInfo.allPositive && tocInfo.monotonic, 'Contents page numbers are strictly increasing positive integers');
+  ok(tocInfo.minNumLeft >= 12, `Contents chapter numbers keep clean left margin (min left ${tocInfo.minNumLeft}px)`);
   equal(tocInfo.here, ch10Page, 'Contents page for current chapter matches foot');
 
   // Bookmarks and Marks tabs both show matching page number.
@@ -264,11 +323,11 @@ await check('Contents, Go to page (G), Search, Bookmarks, Marks, and Key list al
   await p.fill('.pp-find', 'Beacon50');
   await p.waitForSelector('.pp-row.words .pp-line');
   const hitPage = await p.locator('.pp-row.words .pp-p').first().textContent();
-  ok(Number(hitPage) > Number(ch10Page), `Search hit in chapter 50 shows whole-book page (${hitPage})`);
+  ok(Number(hitPage.replace(/,/g, '')) > Number(ch10Page.replace(/,/g, '')), `Search hit in chapter 50 shows whole-book page (${hitPage})`);
   await p.keyboard.press('Escape');
   await p.waitForSelector('.page-panel', { state: 'hidden' });
 
-  // Go to page (G): type hitPage, Enter -> jumps straight to that page!
+  // Go to page (G): type hitPage, Enter -> jumps straight to that exact page even before idle finishes!
   await p.keyboard.press('g');
   await p.waitForSelector('.goto-line:not([hidden]) .goto-input');
   await p.fill('.goto-input', hitPage);
@@ -288,8 +347,8 @@ await check('Printed page numbers are a choice in Type, off by default, and neve
 
   // Book WITH print pages (iii, iv, 1, 2, 3): starts OFF by default -> digital whole-book pages!
   const p = await t.page('#reader/t-printed-1', { w: 1920, h: 1080, init: keepsNothing });
-  await p.waitForFunction(() => /^\d+ of \d+$/.test(document.querySelector('.read-n')?.textContent || ''));
-  ok(/^\d+ of \d+$/.test(await p.textContent('.read-n')), 'starts in digital whole-book page mode by default (not mixed with roman iii)');
+  await p.waitForFunction(() => /^[\d,]+ of ~?[\d,]+$/.test(document.querySelector('.read-n')?.textContent || ''));
+  ok(/^[\d,]+ of ~?[\d,]+$/.test(await p.textContent('.read-n')), 'starts in digital whole-book page mode by default (not mixed with roman iii)');
 
   // Open Type: Print pages toggle is present and OFF by default.
   await p.keyboard.press('y');

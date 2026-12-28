@@ -1,8 +1,14 @@
-// Captures scrolled, facing pages, full screen (quiet bars with whole-book count), and Contents for visual review.
+// Captures scrolled, facing pages, full screen (outer-foot folios with nothing across the spine), and Contents for visual review.
 export default async ({ page, shot }) => {
   await page.waitForSelector('.book .blk');
   await page.evaluate(() => document.fonts.ready);
-  await page.waitForFunction(() => /^\d+ of \d+$/.test(document.querySelector('.read-n')?.textContent || ''));
+  await page.waitForFunction(() => /^[\d,]+ of ~?[\d,]+$/.test(document.querySelector('.read-n')?.textContent || ''));
+  // Let idle count finish and reload from cache so exact certain counts (no ~) are shown in both scrolled and facing.
+  await page.waitForFunction(() => AX.state.page.bookPages?.complete, null, { timeout: 15000 }).catch(() => {});
+  await page.reload();
+  await page.waitForSelector('.book .blk');
+  await page.evaluate(() => document.fonts.ready);
+  await page.waitForFunction(() => /^[\d,]+ of ~?[\d,]+$/.test(document.querySelector('.read-n')?.textContent || ''));
   await shot('scrolled');
 
   await page.click('.read-foot button:text-is("Pages")');

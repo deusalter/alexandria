@@ -2,7 +2,7 @@
 // The foot says which page of the chapter you are on, also while a way back stands in it, and however long the names are.
 import { equal, ok, openReader } from './helpers/reader.mjs';
 
-const t = await openReader(), { check } = t.runner, foot = (p) => p.evaluate(() => { const pos = AX.state.page.bookPages.position(AX.state.page), n = document.querySelector('.read-n'), box = n?.getBoundingClientRect(), place = document.querySelector('.read-place').getBoundingClientRect(); return { back: document.querySelector('.way-back')?.textContent || '', right: n?.textContent === `${pos.page} of ${pos.total}`, whole: !!box && box.width > 0 && box.left >= place.left - 1 && box.right <= place.right + 1 }; });
+const t = await openReader(), { check } = t.runner, foot = (p) => p.evaluate(() => { const pos = AX.state.page.bookPages.position(AX.state.page), fmt = (v) => Number(v).toLocaleString('en-US'), want = `${fmt(pos.page)} of ${pos.certain ? '' : '~'}${fmt(pos.total)}`, n = document.querySelector('.read-n'), box = n?.getBoundingClientRect(), place = document.querySelector('.read-place').getBoundingClientRect(); return { back: document.querySelector('.way-back')?.textContent || '', right: n?.textContent === want, whole: !!box && box.width > 0 && box.left >= place.left - 1 && box.right <= place.right + 1 }; });
 const there = (p, id) => p.waitForFunction((id) => AX.state.page?.id === id && document.querySelector('.way-back'), id);
 
 await check('a chapter opened from Contents: its pages are counted beside the way back, and the keyboard stays on that', async () => {

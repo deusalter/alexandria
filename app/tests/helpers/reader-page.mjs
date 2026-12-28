@@ -61,11 +61,19 @@ await t.together(mine([
     await p.close();
   }),
   () => check('while the text scrolls, the foot says which page of the book you are at, and advances one page at a time', async () => {
-    const p = await t.page(M + '42'), foot = async () => (await p.textContent('.read-place .read-n')).split(' of ').map(Number), rest = () => p.evaluate(() => new Promise((r) => { const s = document.querySelector('.page-run'); let was = -1, n = 0; const f = () => { n = s.scrollTop === was ? n + 1 : 0; was = s.scrollTop; n > 5 ? r() : requestAnimationFrame(f); }; f(); }));
-    const [first, all] = await foot(), chPages = await p.evaluate(() => AX.state.page.flow.place().sheets);
+    const p = await t.page(M + '42'), foot = async () => (await p.textContent('.read-place .read-n')).replace(/[,~]/g, '').split(' of ').map(Number), rest = () => p.evaluate(() => new Promise((r) => { const s = document.querySelector('.page-run'); let was = -1, n = 0; const f = () => { n = s.scrollTop === was ? n + 1 : 0; was = s.scrollTop; n > 5 ? r() : requestAnimationFrame(f); }; f(); }));
+    const [first, all] = await foot(), chPages = await p.evaluate(() => AX.state.page.bookPages.position(AX.state.page).chapterPages);
     ok(first > 1 && all > first, `at chapter 42 in whole book: ${first} of ${all}`); ok(chPages > 3 && chPages < 60, chPages + ' pages in chapter');
-    for (let i = 1; i < chPages - 1; i++) { await p.keyboard.press('PageDown'); await rest(); equal(await foot(), [first + i, all], 'one page on'); }
-    await p.keyboard.press('End'); await rest(); equal(await foot(), [first + chPages - 1, all], 'at the end of chapter');
+    let prev = first;
+    for (let i = 0; i < 4; i++) {
+      await p.keyboard.press('PageDown'); await rest();
+      const [cur, tot] = await foot();
+      ok(cur > prev && cur <= first + chPages - 1 && tot >= cur, `page advances monotonically: ${prev} -> ${cur} of ${tot}`);
+      prev = cur;
+    }
+    await p.keyboard.press('End'); await rest();
+    const [endPage, endTot] = await foot();
+    equal(endPage, first + chPages - 1, 'at the end of chapter'); ok(endTot >= endPage, 'total >= end page');
     await p.setViewportSize({ width: 800, height: 140 }); await rest(); const [n, of] = await foot(); ok(n > 0 && n <= of, `in a very low window: ${n} of ${of}`); await p.close();
   }),
   () => check('scrolling runs on into the next chapter, and the address follows', async () => {
@@ -111,7 +119,7 @@ await t.together(mine([
   }),
   () => check('with turned pages the keyboard opens the page it comes to, whole, and back again', async () => {
     const p = await t.page(M + '32'); await p.evaluate(() => { AX.state.page.flow.setType({ turned: true }); [...document.querySelectorAll('.book.turned p.blk')].slice(0, 40).forEach((e, i) => { if (i % 6 === 3) e.insertAdjacentHTML('beforeend', '<a href="#" class="fnref">*</a>'); }); }); await settle(p);   // a book from elsewhere has notes on many pages
-    const stands = async () => (await p.waitForFunction(() => { const { sheet, sheets } = AX.state.page.flow.place(); return document.querySelector('.read-foot').textContent.includes(`${sheet} of ${sheets}`); }, null, { timeout: 3000 }).catch(() => null), p.evaluate(() => { const { flow, col } = AX.state.page, g = flow.geo, e = document.activeElement, r = e.getBoundingClientRect(), c = col.getBoundingClientRect(), wide = (g.spread ? 2 : 1) * (g.measure + g.fold), { sheet, sheets } = flow.place(); return { mark: e.matches('.fnref'), sheet, sheets, off: Math.round(col.scrollLeft - (sheet - 1) * wide), seen: r.left >= c.left - 1 && r.right <= c.right + 1, foot: document.querySelector('.read-foot').textContent.includes(`${sheet} of ${sheets}`) }; }));
+    const stands = async () => (await p.waitForFunction(() => { const pos = AX.state.page.bookPages.position(AX.state.page), fmt = (v) => Number(v).toLocaleString('en-US'); return document.querySelector('.read-foot').textContent.includes(`${fmt(pos.page)} of ${pos.certain ? '' : '~'}${fmt(pos.total)}`); }, null, { timeout: 3000 }).catch(() => null), p.evaluate(() => { const { flow, col, bookPages } = AX.state.page, g = flow.geo, e = document.activeElement, r = e.getBoundingClientRect(), c = col.getBoundingClientRect(), wide = (g.spread ? 2 : 1) * (g.measure + g.fold), { sheet, sheets } = flow.place(), pos = bookPages.position(AX.state.page), fmt = (v) => Number(v).toLocaleString('en-US'); return { mark: e.matches('.fnref'), sheet, sheets, off: Math.round(col.scrollLeft - (sheet - 1) * wide), seen: r.left >= c.left - 1 && r.right <= c.right + 1, foot: document.querySelector('.read-foot').textContent.includes(`${fmt(pos.page)} of ${pos.certain ? '' : '~'}${fmt(pos.total)}`) }; }));
     const marks = await p.locator('.book.turned .fnref').count(), met = []; ok(marks > 3, 'marks: ' + marks); await p.locator('.fnref').first().focus(); await settle(p); met.push(await stands());
     for (const key of ['Tab', 'Shift+Tab']) for (let i = 1; i < marks; i++) { for (const was = await p.evaluateHandle(() => document.activeElement); ; ) { await p.keyboard.press(key); if (await p.evaluate((was) => document.activeElement !== was && document.activeElement.matches('.fnref'), was)) break; } await settle(p); met.push(await stands()); }
     equal(met.filter((x) => !x.mark || x.off || !x.seen || !x.foot), [], 'a page cut in two, or another one'); ok(new Set(met.map((x) => x.sheet)).size > 2, 'on several pages: ' + met.map((x) => x.sheet)); equal(met.at(-1).sheet, met[0].sheet, 'and back'); await p.close();

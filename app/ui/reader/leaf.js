@@ -201,14 +201,33 @@ export function makeLeaf(scroller, o) {
     const leftStack = h('div', { class: 'leaf-stack left' });
     const rightStack = h('div', { class: 'leaf-stack right' });
     const fold = h('div', { class: 'leaf-fold' });
-    const folioL = h('span', { class: 'leaf-folio left' });
-    const folioR = h('span', { class: 'leaf-folio right' });
+    const makeFolio = (side) => {
+      const num = h('span', { class: 'folio-num' });
+      const of = h('span', { class: 'folio-of' });
+      const ch = h('span', { class: 'folio-ch' });
+      const f = h('span', { class: 'leaf-folio ' + side }, num, of, ch);
+      f._num = num; f._of = of; f._ch = ch;
+      return f;
+    };
+    const folioL = makeFolio('left');
+    const folioR = makeFolio('right');
     bed = h('div', { class: 'leaf-bed', 'aria-hidden': 'true', hidden: true }, leftStack, fold, rightStack, folioL, folioR);
     bed._left = leftStack; bed._right = rightStack; bed._fold = fold; bed._folioL = folioL; bed._folioR = folioR;
     const hEl = host();
     if (hEl === scroller) scroller.append(bed);
     else hEl.insertBefore(bed, scroller);
     return bed;
+  }
+
+  function setFolio(el, num, of, ch) {
+    if (el._num.textContent !== num) el._num.textContent = num;
+    if (el._of.textContent !== of) el._of.textContent = of;
+    if (el._ch.textContent !== ch) el._ch.textContent = ch;
+    el._num.hidden = !num;
+    el._of.hidden = !of;
+    el._ch.hidden = !ch;
+    el.classList.toggle('ch-only', !num && !!ch);
+    el.hidden = !num && !ch;
   }
 
   function sync() {
@@ -248,9 +267,16 @@ export function makeLeaf(scroller, o) {
     el._left.style.width = `${leftW}px`;
     el._right.style.width = `${rightW}px`;
 
-    const [fl, fr] = folioPair(P, o.sheet?.() ?? 0, b.spread, rtl);
-    el._folioL.textContent = fl; el._folioR.textContent = fr;
-    el._folioL.hidden = !fl; el._folioR.hidden = !fr;
+    const sheetIdx = o.sheet?.() ?? 0;
+    if (o.bedFolios) {
+      const bf = o.bedFolios(P, sheetIdx, b.spread, rtl);
+      setFolio(el._folioL, bf.leftNum || '', bf.leftOf || '', bf.leftCh || '');
+      setFolio(el._folioR, bf.rightNum || '', bf.rightOf || '', bf.rightCh || '');
+    } else {
+      const [fl, fr] = folioPair(P, sheetIdx, b.spread, rtl);
+      setFolio(el._folioL, fl, '', '');
+      setFolio(el._folioR, fr, '', '');
+    }
     syncTurners(P, b, el, rtl);
   }
 

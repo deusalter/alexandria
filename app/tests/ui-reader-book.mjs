@@ -36,7 +36,7 @@ await check('paper fills the window edge-to-edge with classical margins, one gro
       const bedEl = document.querySelector('.leaf-bed');
       const bed = bedEl.getBoundingClientRect();
       const col = f.active.col.getBoundingClientRect();
-      const folios = [document.querySelector('.leaf-folio.left')?.textContent, document.querySelector('.leaf-folio.right')?.textContent];
+      const folios = [document.querySelector('.leaf-folio.left .folio-num')?.textContent || '', document.querySelector('.leaf-folio.right .folio-num')?.textContent || ''];
       const footN = document.querySelector('.read-n')?.textContent || '';
       const folioL = document.querySelector('.leaf-folio.left').getBoundingClientRect();
       const footBar = document.querySelector('.read-foot').getBoundingClientRect();
@@ -68,9 +68,9 @@ await check('paper fills the window edge-to-edge with classical margins, one gro
     ok(m.noteGapText >= 32 && m.noteGapEdge >= 40, `${theme}/${light}: right margin note keeps >=32px from text (${m.noteGapText}) and >=40px from edge (${m.noteGapEdge})`);
     ok(m.folioAboveBar >= 8, `${theme}/${light}: outer-foot folio clears the lower bar by ${m.folioAboveBar}px`);
     equal(m.colBg, 'rgba(0, 0, 0, 0)', `${theme}/${light}: column is transparent over the single sheet ground`);
-    const [bookPage, bookTotal] = m.footN.split(' of ').map(Number);
+    const [bookPage, bookTotal] = m.footN.replace(/[,~]/g, '').split(' of ').map(Number);
     ok(bookPage > 10 && bookTotal > bookPage, `${theme}/${light}: foot shows whole-book page count (${m.footN})`);
-    equal(m.folios, [String(bookPage), String(bookPage + 1)], `${theme}/${light}: outer-foot folio numbers show whole-book spread (${m.folios.join(', ')})`);
+    equal(m.folios.map((s) => Number(s.replace(/,/g, ''))), [bookPage, bookPage + 1], `${theme}/${light}: outer-foot folio numbers show whole-book spread (${m.folios.join(', ')})`);
     ok(m.read >= 23, `${theme}/${light}: type grew into the 1920 room (${m.read}px)`);
     if (theme === 'legenda') equal(m.lgRules, 2, `legenda/${light}: margin hairlines stand beside both pages (got ${m.lgRules})`);
   }
@@ -135,12 +135,12 @@ await check('bars hide on turn and return on edge hover, Escape, Tab, or center 
   await p.waitForFunction(() => !document.body.classList.contains('book-away'));
   await p.mouse.move(960, 540);
 
-  const startFolio = await p.evaluate(() => Number(document.querySelector('.leaf-folio.left')?.textContent));
+  const startFolio = await p.evaluate(() => Number((document.querySelector('.leaf-folio.left .folio-num')?.textContent || '').replace(/,/g, '')));
   await p.keyboard.press('ArrowRight');
   await p.waitForFunction(() => document.body.classList.contains('book-away'));
   const hiddenPos = await pos();
   equal(hiddenPos, before, 'text never moved when bars hid');
-  equal(await p.evaluate(() => [document.querySelector('.leaf-folio.left')?.textContent, document.querySelector('.leaf-folio.right')?.textContent]), [String(startFolio + 2), String(startFolio + 3)], 'folios advance by 2 across whole book');
+  equal(await p.evaluate(() => [document.querySelector('.leaf-folio.left .folio-num')?.textContent, document.querySelector('.leaf-folio.right .folio-num')?.textContent].map((s) => Number((s || '').replace(/,/g, '')))), [startFolio + 2, startFolio + 3], 'folios advance by 2 across whole book');
 
   // Escape brings the bars back without moving text.
   await p.keyboard.press('Escape');
@@ -176,17 +176,19 @@ await check('bars hide on turn and return on edge hover, Escape, Tab, or center 
     const head = document.getElementById('head').getBoundingClientRect();
     const foot = document.querySelector('.read-foot').getBoundingClientRect();
     const panel = document.querySelector('.page-panel').getBoundingClientRect();
-    const col = AX.state.page.col.getBoundingClientRect();
+    const numEl = document.querySelector('.page-panel .pp-row.chapter .pp-n');
+    const numLeft = numEl ? Math.round(numEl.getBoundingClientRect().left) : 20;
     const btn = [...document.querySelectorAll('.read-foot button')].find((b) => b.textContent === 'Contents');
     return {
       barsShown: !document.body.classList.contains('book-away'),
       lit: btn?.getAttribute('aria-expanded') === 'true',
       underHead: panel.top >= head.bottom - 1,
       aboveFoot: panel.bottom <= foot.top + 1,
-      inOuterMargin: panel.right <= col.left + 1,
+      wideEnough: panel.width >= 300,
+      marginClear: numLeft >= 12,
     };
   });
-  ok(panelFit.barsShown && panelFit.lit && panelFit.underHead && panelFit.aboveFoot && panelFit.inOuterMargin, `Contents opened while bars away stands with bars and fits left outer margin (${JSON.stringify(panelFit)})`);
+  ok(panelFit.barsShown && panelFit.lit && panelFit.underHead && panelFit.aboveFoot && panelFit.wideEnough && panelFit.marginClear, `Contents opened while bars away stands with bars, clean margin, and readable width (${JSON.stringify(panelFit)})`);
   await p.keyboard.press('Escape');
   await p.waitForSelector('.page-panel', { state: 'hidden' });
   await p.waitForFunction(() => document.body.classList.contains('book-away'));
