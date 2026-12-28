@@ -14,6 +14,24 @@ async function open(more = {}) {
 }
 
 const checks = [
+  () => check('a plan made while you write leaves its last line above the fade', async () => {
+    const h = held(), a = await open({ wait: h.wait, answer: ['page Plot/The third chapter', 'She counts the baskets again. '.repeat(16), 'say', 'Begin with the tally.', 'end'] }), { p } = a;
+    await a.choose('Ines could not', false);
+    await a.ask('Plan the next chapter from the notes. Save the plan as a note in Plot.');
+    await p.waitForSelector('.thr[data-state=running]');
+    await a.choose('The horse ate', false);
+    await p.keyboard.type('Later. ');
+    h.go();
+    await p.waitForSelector('.thr-sheet');
+    equal(await p.textContent('.thr-title'), 'Plot · The third chapter', 'the folder and the title');
+    await p.waitForFunction(() => {
+      const page = document.querySelector('.writing-page').getBoundingClientRect();
+      return ['Step back', 'Ask another'].every(label => {
+        const rect = [...document.querySelectorAll('.thr-act')].find(b => b.textContent === label)?.getBoundingClientRect();
+        return rect?.height && rect.top > page.top && rect.bottom <= page.bottom - 44;
+      });
+    });
+  }),
   () => check('you point at a name and say what you want: what it is, whom, and what it begins with stand there, and one line goes', async () => {
     const h = held(), a = await open({ wait: h.wait }), { p } = a; await a.choose('Ines'); await p.keyboard.press('Alt+k'); await p.waitForSelector('.thr-with button'); equal(await p.textContent('.thr-asking .thr-name'), 'Ines', 'what it is'); equal(await p.textContent('.thr-with'), 'reads Ines, chapters 1, 2', 'what it begins with');
     await p.keyboard.type('@co Make her reasons hold up.'); equal(await p.textContent('.thr-who [aria-checked=true]'), 'Codex', 'whom'); await a.press('.thr-asking .thr-name'); equal(await p.locator('.thr-could button').allTextContents(), ['Ines', 'The Tally', 'The Salt Assize'], 'or something else'); await p.keyboard.press('Escape'); await a.press('.thr-with >> text=Ines'); await a.press('.thr-nums >> text=1'); equal(await p.textContent('.thr-with button'), 'reads Ines, chapter 2', 'changed'); await p.press('.thr-ask', 'Enter');
@@ -22,7 +40,7 @@ const checks = [
   () => check('it comes back while you write: in the file, in its ink, and one press leads from place to place', async () => {
     const h = held(), a = await open({ wait: h.wait }), { p } = a; await a.choose('Ines could not', true); await a.ask(); await p.waitForSelector('.thr[data-state=running]'); await a.choose('The horse ate', false); await p.keyboard.type('Later. '); h.go(); await p.waitForSelector('.thr[data-state=done]'); await a.back();
     await within(() => a.text(2).includes('“The pans were measured short,” said Ines.') && a.text(2).includes('Later. The horse ate a hat.') && a.text(1).includes('forty and six'), 'both in the files'); ok((await a.doc()).includes('Later. The horse ate a hat.'), 'your words stand'); await within(async () => (await a.inInk()).join('|') === ', forty and six|“The pans were measured short,” said Ines', 'in its ink');
-    ok((await p.textContent('.thr .gloss')).includes('Now it holds.'), 'what it says'); equal(await p.textContent('.thr-sheet .thr-title'), 'What Ines knows', 'its page'); equal(await p.locator('.thr-knot').count(), 2, 'a knot for each place'); await a.press('.thr-knot >> nth=0'); await p.waitForSelector('.ed-hand.here'); await p.waitForSelector('.thr .gloss:has-text("The number she reads later.")'); await p.keyboard.press('Alt+n'); await p.waitForFunction(() => document.querySelector('.ed-hand.here')?.textContent.includes('measured')); await p.waitForSelector('.thr-was:has-text("Ines could not have said why")');
+    ok((await p.textContent('.thr .gloss')).includes('Now it holds.'), 'what it says'); equal(await p.textContent('.thr-sheet .thr-title'), 'People · What Ines knows', 'its page'); equal(await p.locator('.thr-knot').count(), 2, 'a knot for each place'); await a.press('.thr-knot >> nth=0'); await p.waitForSelector('.ed-hand.here'); await p.waitForSelector('.thr .gloss:has-text("The number she reads later.")'); await p.keyboard.press('Alt+n'); await p.waitForFunction(() => document.querySelector('.ed-hand.here')?.textContent.includes('measured')); await p.waitForSelector('.thr-was:has-text("Ines could not have said why")');
   }),
   () => check('your words are saved in the very moment its work is put in: both stand', async () => {
     const h = held(), a = await open({ wait: h.wait }), { p } = a, late = []; let hold = true; await a.choose('Ines could not', true); await a.ask(); await p.waitForSelector('.thr[data-state=running]');
