@@ -55,6 +55,43 @@ try {
   await opened.waitFor({ state: 'detached' });
   assert.deepEqual(await position(), before);
   await shown();
+  // Opening and dismissing a nearby note preserves Forward history.
+  await page.click('#places a[href="#library"]');
+  await page.waitForURL('**#library');
+  await page.click('#back');
+  await page.waitForURL(/#studio/);
+  await page.waitForFunction(() => window.AX?.state.page?.view?.state.doc.toString().includes('Inside was'));
+  await shown();
+  assert.ok(await page.isEnabled('#forward'));
+  await line.click({ timeout: 4000 });
+  await opened.waitFor({ timeout: 5000 });
+  await page.keyboard.press('Escape');
+  await opened.waitFor({ state: 'detached' });
+  assert.ok(await page.isEnabled('#forward'), 'Forward stays enabled after closing nearby note');
+  await page.click('#forward');
+  await page.waitForURL('**#library');
+  await page.click('#back');
+  await page.waitForURL(/#studio/);
+  await shown();
+  // Native browser Forward also advances past a dismissed beside-note entry.
+  await line.click({ timeout: 4000 });
+  await opened.waitFor({ timeout: 5000 });
+  await page.click('#back');
+  await opened.waitFor({ state: 'detached' });
+  await page.goForward();
+  await page.waitForURL('**#library');
+  await page.click('#back');
+  await page.waitForURL(/#studio/);
+  await shown();
+  // Clicking Forward while the nearby note is open navigates cleanly without leaving a ghost entry behind.
+  await line.click({ timeout: 4000 });
+  await opened.waitFor({ timeout: 5000 });
+  await page.click('#forward');
+  await page.waitForURL('**#library');
+  await page.click('#back');
+  await page.waitForURL(/#studio/);
+  assert.ok(!await page.evaluate(() => history.state?.besideNote));
+  await shown();
   await page.keyboard.press('Alt+Shift+w');
   assert.equal(await line.count(), 0);
   assert.deepEqual(errors, []);

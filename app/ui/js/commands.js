@@ -27,6 +27,7 @@ export function run(id, ...given) {
 // ---------- the names of keys ----------
 const NAMES = { ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓', Escape: 'Esc', ' ': 'Space', Backspace: '⌫' };
 const mac = /mac/i.test(navigator.platform) || (typeof window !== 'undefined' && window.alexandriaDesktop?.platform === 'darwin');
+export const isMac = mac;
 
 // ---------- "Alt" ----------
 // The app's letter commands are held with Alt. On a Mac, Option is how letters are typed (ç ł ś, @ on a German keyboard),

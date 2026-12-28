@@ -76,7 +76,7 @@ export async function look(srv, [width, height], least, arranged) {
   }
   await page.addStyleTag({ content: '#ov { visibility: hidden }' });
   const picture = (await page.screenshot()).toString('base64');
-  const under = await page.evaluate(
+  const [under, highest] = await page.evaluate(
     async ([picture, titles]) => {
       const image = new Image();
       image.src = `data:image/png;base64,${picture}`;
@@ -85,17 +85,26 @@ export async function look(srv, [width, height], least, arranged) {
         c = canvas.getContext('2d');
       c.drawImage(image, 0, 0);
       const paper = c.getImageData(2, 2, 1, 1).data;
-      return titles.map(({ name, box: [x0, y0, x1, y1] }) => {
+      const whole = c.getImageData(0, 0, image.width, image.height).data,
+        first = whole.findIndex((_, i) => !(i % 4) && Math.abs(whole[i] - paper[0]) + Math.abs(whole[i + 1] - paper[1]) + Math.abs(whole[i + 2] - paper[2]) > 60) / 4;
+      const inkUnder = titles.map(({ name, box: [x0, y0, x1, y1] }) => {
         const { data } = c.getImageData(x0, y0, x1 - x0, y1 - y0);
         let inked = 0;
         for (let i = 0; i < data.length; i += 4)
           if (Math.abs(data[i] - paper[0]) + Math.abs(data[i + 1] - paper[1]) + Math.abs(data[i + 2] - paper[2]) > 60) inked++;
         return [name, Math.round((inked / (data.length / 4)) * 1000) / 10, `at ${x0},${y0},${x1},${y1}`];
       });
+      return [inkUnder, [first % image.width, Math.floor(first / image.width)]];
     },
     [picture, titles],
   );
   await ctx.close();
+  // The only book is seen whole, with its name in the middle below it.
+  if (titles.length === 1 && shapes.length === 1 && !arranged) {
+    const [{ box }] = titles, [x, y] = shapes[0], [, top] = highest;
+    must(top >= 8, `the hill begins ${top} px from the top of the window`);
+    must(Math.abs((box[0] + box[2]) / 2 - x) < 12 && box[1] > y, `the name stands at ${box}, the hill at ${Math.round(x)},${Math.round(y)}`);
+  }
   const on = under.filter(([, share]) => share > (arranged ? 10 : 4)); // a road that passes behind a title is broken there
   must(!on.length, `a title lies on what is drawn (share of its place that is inked): ${on.map(n => n.join(' ')).join(', ')}`);
   for (const [i, { name, box: a }] of titles.entries())
