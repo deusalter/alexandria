@@ -13,6 +13,7 @@ import { buildClientGraphSource, buildRealGraph, graphToTyped } from '../server/
 import { importEpubBuffer } from '../server/import/epub.mjs';
 import { createManuscript, saveManuscriptChapter, putState } from '../server/writes.mjs';
 import { createSource } from '../server/scholar/sources.mjs';
+import { ring as planetRing } from '../ui/graphs/planet/js/yours.js';
 import { createSampleEpub } from './ui-harness.mjs';
 
 let failed = 0;
@@ -626,6 +627,205 @@ await check('graph cache version bump invalidates stale v17 duplicate folder nam
     try { await closeArchiveIndex(dir); } catch {}
     await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
   }
+});
+
+await check('small archives collapse unmarked borrowed chapters into one work node and highlight marked chapters', () => {
+  const mobyTexts = Array.from({ length: 135 }, (_, c) => ({
+    id: `moby-ch-${c + 1}`,
+    workId: 'w-moby',
+    title: `Chapter ${c + 1}`,
+    order: c + 1,
+  }));
+  const waldenTexts = Array.from({ length: 18 }, (_, c) => ({
+    id: `walden-ch-${c + 1}`,
+    workId: 'w-walden',
+    title: c === 8 ? 'The Ponds' : `Walden ${c + 1}`,
+    order: c + 1,
+  }));
+  const corpusSmall = {
+    meta: { today: '2026-12-26' },
+    works: [
+      { id: 'w-moby', title: 'Moby-Dick', short: 'Moby-Dick', year: 1851, opened: true },
+      { id: 'w-walden', title: 'Walden', short: 'Walden', year: 1854, opened: true },
+    ],
+    texts: [...mobyTexts, ...waldenTexts],
+    annotations: [
+      { id: 'a-ponds', workId: 'w-walden', textId: 'walden-ch-9', target: 'walden-ch-9:1', quote: 'A lake is the landscape’s most beautiful and expressive feature.', note: 'Clear water', created: '2026-12-20', links: [] },
+    ],
+    linkedNotes: [
+      { id: 'note:Fieldnotes/Salt on the Jetty.md', title: 'Salt on the Jetty', folder: 'Fieldnotes', updated: '2026-12-25', words: 120 },
+      { id: 'note:Fieldnotes/Winter Soundings.md', title: 'Winter Soundings', folder: 'Fieldnotes', updated: '2026-12-24', words: 110 },
+    ],
+    noteLinks: [
+      { srcId: 'note:Fieldnotes/Salt on the Jetty.md', targetId: 'note:Fieldnotes/Winter Soundings.md' },
+    ],
+    manuscripts: [
+      {
+        id: 'ms-salt',
+        title: 'The Salt Assize',
+        started: '2026-06-01',
+        lastEditedMs: Date.UTC(2026, 11, 26),
+        chapters: [
+          { id: 'ms-salt/01', n: 1, title: 'Low Water', lastEdited: '2026-12-25' },
+          { id: 'ms-salt/02', n: 2, title: 'The Breakwater', lastEdited: '2026-12-26' },
+        ],
+      },
+    ],
+    memories: [],
+    summons: [],
+    discoveries: [],
+    motifs: [],
+    agents: [],
+  };
+
+  // (a) 1 opened unmarked 135-chapter borrowed book + 2 own linked notes -> 3 nodes total (1 work + 2 notes)
+  const gA = buildRealGraph(
+    { ...corpusSmall, works: [corpusSmall.works[0]], texts: mobyTexts, annotations: [], manuscripts: [] },
+    { seed: 1, precomputedRelations: { links: [], workKeywords: new Map() } },
+  );
+  assert.equal(gA.nodes.length, 3, `Expected 3 nodes (1 work + 2 notes), got ${gA.nodes.length}`);
+  assert.equal(gA.nodes.filter((n) => n.type === 'work').length, 1, 'Moby-Dick must collapse to 1 work node');
+  assert.equal(gA.nodes.filter((n) => n.type === 'note').length, 2, 'Both own notes must appear');
+  assert.equal(gA.workChapters['w-moby']?.length, 135, 'Full 135 chapter list stays available in workChapters');
+  assert.ok(gA.edges.some((e) => e.kind === 'links'), 'Direct link between the two own notes must appear');
+
+  // (b) Marked chapter in Walden stands out beside Walden; Moby-Dick stays 1 node; own novel keeps both chapters
+  const gB = buildRealGraph(corpusSmall, {
+    seed: 1,
+    precomputedRelations: {
+      links: [{ fromId: 'moby-ch-1', toId: 'walden-ch-9', weight: 0.7, shared: ['water', 'soundings'] }],
+      workKeywords: new Map(),
+    },
+  });
+  const mobyNodes = gB.nodes.filter((n) => (n.id === 'w-moby' || n.id.startsWith('moby-ch-')) && !n.id.includes(':'));
+  const waldenNodes = gB.nodes.filter((n) => (n.id === 'w-walden' || n.id.startsWith('walden-ch-')) && !n.id.includes(':'));
+  const msChapters = gB.nodes.filter((n) => n.id.startsWith('ms-salt/'));
+  assert.equal(mobyNodes.length, 1, `Unmarked Moby-Dick should stay 1 node, got ${mobyNodes.length}`);
+  assert.equal(waldenNodes.length, 2, `Walden with 1 marked chapter should show work + marked chapter, got ${waldenNodes.length}`);
+  assert.ok(waldenNodes.some((n) => n.id === 'walden-ch-9'), 'Marked chapter The Ponds must stand out');
+  assert.equal(msChapters.length, 2, 'Own manuscript must retain all its own chapters');
+  assert.ok(
+    gB.edges.some((e) => {
+      const a = gB.nodes[e.source]?.id, b = gB.nodes[e.target]?.id;
+      return (a === 'w-moby' && b === 'walden-ch-9') || (b === 'w-moby' && a === 'walden-ch-9');
+    }),
+    'Collapsed chapter endpoint must roll up to its work node',
+  );
+});
+
+await check('growing from 3 to 30 to 300 things keeps existing clusters and nodes anchored without jumping', () => {
+  const toPrev = (g) => ({
+    clusters: new Map(g.clusters.map((c) => [c.id, { x: c.x, y: c.y, r: c.r }])),
+    nodes: new Map(g.nodes.map((n) => [n.id, { x: n.x, y: n.y, clusterId: g.clusters[n.cluster]?.id }])),
+  });
+
+  const makeStep = (bookCount, noteCount) => {
+    const works = Array.from({ length: bookCount }, (_, i) => ({
+      id: `w-grow-${i + 1}`,
+      title: `Voyage ${i + 1}`,
+      short: `Voyage ${i + 1}`,
+      year: 1850 + i,
+      opened: true,
+    }));
+    const texts = works.flatMap((w) =>
+      Array.from({ length: 10 }, (_, c) => ({ id: `${w.id}-ch-${c + 1}`, workId: w.id, title: `Ch ${c + 1}`, order: c + 1 })),
+    );
+    const folders = ['Fieldnotes', 'Craft', 'Characters', 'Harbours', 'Charts', 'Weather', 'Vessels'];
+    const linkedNotes = Array.from({ length: noteCount }, (_, i) => {
+      const folder = i < 2 ? 'Fieldnotes' : folders[i % folders.length];
+      return { id: `note:${folder}/Note-${i + 1}.md`, title: `Note ${i + 1}`, folder, updated: '2026-12-20', words: 120 };
+    });
+    const noteLinks = [];
+    for (let i = 1; i < noteCount; i++) {
+      noteLinks.push({ srcId: linkedNotes[i - 1].id, targetId: linkedNotes[i].id });
+    }
+    return {
+      meta: { today: '2026-12-26' },
+      works,
+      texts,
+      annotations: [],
+      linkedNotes,
+      noteLinks,
+      manuscripts: [],
+      memories: [],
+      summons: [],
+      discoveries: [],
+      motifs: [],
+      agents: [],
+    };
+  };
+
+  // Stage 1: 3 things (1 book + 2 linked notes)
+  const g3 = buildRealGraph(makeStep(1, 2), { seed: 1, precomputedRelations: { links: [], workKeywords: new Map() } });
+  assert.equal(g3.nodes.length, 3, `Stage 1 should have 3 nodes, got ${g3.nodes.length}`);
+
+  // Stage 2: 30 things (3 books + 27 notes) using prevPositions from Stage 1
+  const g30 = buildRealGraph(makeStep(3, 27), { seed: 1, prevPositions: toPrev(g3), precomputedRelations: { links: [], workKeywords: new Map() } });
+  assert.equal(g30.nodes.length, 30, `Stage 2 should have 30 nodes, got ${g30.nodes.length}`);
+
+  // Stage 3: 300 things (12 books + 288 notes) using prevPositions from Stage 2
+  const g300 = buildRealGraph(makeStep(12, 288), { seed: 1, prevPositions: toPrev(g30), precomputedRelations: { links: [], workKeywords: new Map() } });
+  assert.equal(g300.nodes.length, 300, `Stage 3 should have 300 nodes, got ${g300.nodes.length}`);
+
+  const checkAnchored = (prev, next, label) => {
+    const prevCl = new Map(prev.clusters.map((c) => [c.id, c]));
+    for (const c of next.clusters) {
+      const p = prevCl.get(c.id);
+      if (!p) continue;
+      const move = Math.hypot(c.x - p.x, c.y - p.y);
+      assert.ok(move < 0.02, `${label}: cluster ${c.id} jumped by ${move.toFixed(3)}`);
+    }
+    const prevNd = new Map(prev.nodes.map((n) => [n.id, n]));
+    for (const n of next.nodes) {
+      const p = prevNd.get(n.id);
+      if (!p) continue;
+      if (prev.clusters[p.cluster]?.id !== next.clusters[n.cluster]?.id) continue;
+      const move = Math.hypot(n.x - p.x, n.y - p.y);
+      assert.ok(move < 0.06, `${label}: node ${n.id} jumped by ${move.toFixed(3)}`);
+    }
+  };
+
+  checkAnchored(g3, g30, '3 -> 30');
+  checkAnchored(g30, g300, '30 -> 300');
+});
+
+await check('Planet ring folder positions stay continuous when growing from 39 to 40 notes', () => {
+  const projectFolders = (counts) => {
+    const folders = [];
+    let total = 0;
+    counts.forEach((len, idx) => {
+      const ids = [];
+      for (let q = 0; q < len; q++) ids.push(total++);
+      folders.push({ name: `Folder ${idx + 1}`, notes: ids });
+    });
+    const notes = {
+      count: total,
+      folders,
+      weight: new Float32Array(total).fill(0.5),
+      x: new Float32Array(total),
+      y: new Float32Array(total),
+      r: new Float32Array(total),
+      seen: new Float32Array(total),
+      begun: new Float32Array(folders.length).fill(1),
+    };
+    const S = { vcx: 640, vcy: 400, uiScale: 1, morph: 0, ringed: [] };
+    const C = { R: [1, 0, 0], U: [0, 1, 0], F: [0, 0, -1], Ew: [0, 0, 3.6], fpx: 700, rel: 0.4 };
+    const painter = planetRing({ S, C, reduced: true, names: () => null })(notes);
+    painter.step(0, 0, { w: 1280, h: 800, dpr: 1 });
+    return folders.map((f) => {
+      const mx = f.notes.reduce((s, k) => s + notes.x[k], 0) / f.notes.length;
+      const my = f.notes.reduce((s, k) => s + notes.y[k], 0) / f.notes.length;
+      return { name: f.name, x: mx, y: my };
+    });
+  };
+  const at39 = projectFolders([4, 4, 4, 4, 4, 4, 4, 4, 4, 3]);
+  const at40 = projectFolders([4, 4, 4, 4, 4, 4, 4, 4, 4, 4]);
+  for (let k = 0; k < at39.length; k++) {
+    const shift = Math.hypot(at40[k].x - at39[k].x, at40[k].y - at39[k].y);
+    assert.ok(shift < 45, `Folder ${k + 1} jumped by ${shift.toFixed(1)} px across 39 -> 40 notes`);
+  }
+  const firstShift = Math.hypot(at40[0].x - at39[0].x, at40[0].y - at39[0].y);
+  assert.ok(firstShift < 5, `Primary folder shifted by ${firstShift.toFixed(1)} px across 39 -> 40 notes`);
 });
 
 console.log(`failed: ${failed}`);

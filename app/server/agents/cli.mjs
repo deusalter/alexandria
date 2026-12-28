@@ -352,7 +352,14 @@ async function probeAgent(agentId) {
     .map((l) => l.trim())
     .find(Boolean) || null;
   if (agentId === 'codex') bin.flags = await codexFlags(bin);
+  if (agentId === 'antigravity') bin.flags = { stdin: readsStdin(firstLine) };
   return { id: agentId, installed: true, version: firstLine, bin };
+}
+
+/** Antigravity takes a question from its standard input since 1.1.15. A version that cannot be read is taken for a newer one. */
+export function readsStdin(version) {
+  const [, a, b, c] = /(\d+)\.(\d+)\.(\d+)/.exec(version || '')?.map(Number) || [];
+  return a === undefined || a > 1 || (a === 1 && (b > 1 || (b === 1 && c >= 15)));
 }
 
 // Check the exec subcommand itself. Some releases know only one of the new switches.
@@ -454,7 +461,7 @@ function backWhen(said) {
 }
 
 /** Whether what a program says of its own failure can be shown as it is: words, and no path, code or place in a script. */
-const isPlain = (line) => line.length <= 200 && /\s/.test(line) && !/[{}\\<>]|\w\/\w|https?:|^\s*at\s|\b\w*(?:Error|Exception):|^\[|::|\bthrow\b/.test(line);
+const isPlain = (line) => line.length <= 200 && /\s/.test(line) && !/\bE[A-Z]{5,}\b|^spawn\b/.test(line) && !/[{}\\<>]|\w\/\w|https?:|^\s*at\s|\b\w*(?:Error|Exception):|^\[|::|\bthrow\b/.test(line);
 
 /**
  * Turn raw CLI failures into clear, plain-English errors with actionable next steps
@@ -485,6 +492,13 @@ export function classifyCliError(agentId, { installed = true, code = null, cliEr
     return {
       code: 'outdated',
       message: `The version of ${name} on this computer does not work with Alexandria. Update ${name} and try again.`,
+    };
+  }
+
+  if (/\b(?:enametoolong|e2big)\b|argument list too long|command line is too long/i.test(combined)) {
+    return {
+      code: 'too_long',
+      message: `This is more than ${name} on this computer can take in at once. Update ${name}, or ask another agent.`,
     };
   }
 
@@ -715,6 +729,9 @@ export function buildAgentInvocation(
   }
 
   if (agentId === 'antigravity') {
+    const words = `${picture ? `The picture is the file ${path.basename(picture.path)} in this folder: look at it first, and open nothing else.\n` : ''}${fullPrompt}`;
+    // Through its standard input: Windows takes a command line of 32,767 letters at most, and a chapter is longer.
+    const reads = bin.flags?.stdin !== false;
     const args = [
       ...bin.prefixArgs,
       // Not `--mode plan`: it does nothing beside --disable-slash-commands, and the CLI says so. What keeps the agent
@@ -723,10 +740,11 @@ export function buildAgentInvocation(
       '--disable-slash-commands',
       '--output-format', 'stream-json',
       ...(quick ? ['--effort', 'low'] : []),
+      ...chosen,
       ...mcpArgs,
-      `-p=${picture ? `The picture is the file ${path.basename(picture.path)} in this folder: look at it first, and open nothing else.\n` : ''}${fullPrompt}`,
+      ...(reads ? ['--input-format', 'stream-json'] : [`-p=${words}`]),
     ];
-    return { executable: bin.executable, args, stdinText: null };
+    return { executable: bin.executable, args, stdinText: reads ? JSON.stringify({ event: 'user', message: { role: 'user', content: words } }) + '\n' : null };
   }
 
   throw new Error(`Unsupported agent: ${agentId}`);
@@ -993,7 +1011,12 @@ async function reply({
   const emptyWorkDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-agent-'));
   const childEnv = sanitizeChildEnv(process.env, resolvedArchiveDir);
   // What is wanted quickly is left to the model Codex comes with, which answers at once.
-  const theirs = agent === 'codex' && !quick ? await chosenInCodex(resolvedBin.flags) : [];
+  let theirs = agent === 'codex' && !quick ? await chosenInCodex(resolvedBin.flags) : [];
+  const ownHome = agent === 'antigravity' && homeOfItsOwn;
+  if (ownHome) {
+    const chosen = await modelOfAntigravity();
+    if (chosen) theirs = ['--model', chosen];
+  }
   let mcpSession = null;
   let invocation = null;
   let home = null;
@@ -1031,7 +1054,7 @@ async function reply({
           throw new Error('Refusing to start agent inside the archive directory.');
         }
         for (const arg of invocation.args) {
-          // Antigravity passes the user prompt via -p=<prompt>; check only non-prompt CLI arguments.
+          // An older Antigravity is given the question as -p=<prompt>: only what is no question is looked at.
           if (agent === 'antigravity' && String(arg).startsWith('-p=')) continue;
           const cmp = isWin ? String(arg).toLowerCase() : String(arg);
           if (cmp.includes(normArch) || cmp.includes(normArchFwd)) {
@@ -1047,7 +1070,7 @@ async function reply({
       childEnv.ELECTRON_RUN_AS_NODE = '1';
     }
 
-    const call = (env, args = invocation.args) => new Promise((resolve, reject) => {
+    const call = (env) => new Promise((resolve, reject) => {
       if (signal?.aborted) {
         const err = new Error('Stopped before the reply finished.');
         err.errorCode = 'stopped';
@@ -1059,7 +1082,7 @@ async function reply({
 
       let child;
       try {
-        child = spawn(invocation.executable, args, {
+        child = spawn(invocation.executable, invocation.args, {
           cwd: emptyWorkDir,
           env,
           shell: false,
@@ -1207,15 +1230,15 @@ async function reply({
         finishResolve(fullText);
       });
     });
-    if (agent !== 'antigravity' || !homeOfItsOwn) return await call(childEnv);
+    if (!ownHome) return await call(childEnv);
     home = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-home-'));
-    const chosen = await modelOfAntigravity();
     try {
-      return await call(withHome(childEnv, home), chosen ? [...invocation.args.slice(0, -1), '--model', chosen, invocation.args.at(-1)] : invocation.args);
+      return await call(withHome(childEnv, home));
     } catch (err) {
       if (err?.errorCode !== 'signed_out') throw err;
       // Its tools open once: the token of the first call may be used up.
       await mcpSession.cleanup();
+      theirs = []; // in the home folder it finds it itself
       await prepare();
       const out = await call(childEnv);
       homeOfItsOwn = false; // signed in after all, but only in the home folder
