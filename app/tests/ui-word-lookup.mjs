@@ -17,7 +17,7 @@ const book = (id, language, text, year = null) => {
 book('w-latin', 'Latin', 'Arma virumque cano, Troiae qui primus ab oris.');
 book('w-german', 'German', 'Er war zu einem ungeheueren Ungeziefer verwandelt.');
 book('w-brewer', 'English', 'Of hops and yeast, and of zymurgy in all its parts.');
-book('w-old', 'English', 'Thou belongest to that hopeless, sallow tribe; he carried the victual o’er the sea off lone Fanning’s Island with just-open’d eyes to prevent harm and calm his spleen.', 1851);
+book('w-old', 'English', 'Thou belongest to that hopeless, sallow tribe; he carried the victual o’er the sea off lone Fanning’s Island with just-open’d eyes, fain to calm his spleen; I do not propose to write an ode.', 1851);
 fs.mkdirSync(path.join(t.dir, 'dictionaries', 'la'), { recursive: true });
 fs.writeFileSync(path.join(t.dir, 'dictionaries', 'la', 'small.tsv'), 'uir\ta man, a husband\n');
 
@@ -386,10 +386,16 @@ try {
     equal((await p.locator(`${leaf} .lw-plain`).textContent()).trim(), '· VIT-l');
     await p.keyboard.press('Escape');
 
-    // A book from 1851 shows Webster 1913's distinct sense as a second line with its year.
-    await lookUp(p, 't-old-1:1', 'prevent');
+    // A book from 1851 shows Webster 1913's living distinct sense as a second line with its year,
+    // and skips [Obs.] senses like "To set forth. [Obs.]" on "propose to write" while putting "propose or intend" first.
+    await lookUp(p, 't-old-1:1', 'fain');
     const hist = await p.locator(`${leaf} .lw-hist`).textContent();
-    ok(hist.startsWith('1913:') && /go before/i.test(hist), '1913 line shown: ' + hist);
+    ok(hist.startsWith('1913:') && /Well-pleased; glad/i.test(hist), '1913 line shown: ' + hist);
+    await p.keyboard.press('Escape');
+
+    await lookUp(p, 't-old-1:1', 'propose');
+    ok((await p.locator(`${leaf} .lw-def`).first().textContent()).includes('intend'), 'propose + to + verb puts intend sense first');
+    equal(await p.locator(`${leaf} .lw-hist`).count(), 0, 'obsolete 1913 sense is hidden when a living sense exists');
     await p.keyboard.press('Escape');
 
     // Clickable cross-reference opens the target word in the same leaf with a back link.
