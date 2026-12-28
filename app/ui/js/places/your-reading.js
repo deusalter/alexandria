@@ -60,7 +60,7 @@ export function mount(main, route, ctx) {
     const cloth = A.get(id)?.spineColor || '#80674c';
     return dark ? 'color-mix(in oklab, ' + cloth + ' 65%, var(--ground-ink))' : cloth;
   }
-  let selected, selectedBook, year, rows, brief, data, leaf, tab = 'Year';
+  let selected, selectedBook, year, sessions, data, leaf, tab = 'Year';
   let editing = false, busy = false, trash;
   function undo() {
     return trash && action('Step back', () => change('restore', { trash }));
@@ -117,6 +117,7 @@ export function mount(main, route, ctx) {
     return remove;
   }
   function briefSittings() {
+    const { brief } = data;
     const list = h('section', { class: 'yr-books yr-brief' }, h('h2', null, 'Under a minute'));
     let next = brief.length;
     const more = action('Show more', () => add(true));
@@ -171,7 +172,7 @@ export function mount(main, route, ctx) {
         data.longest > 1 && h('div', null, big(data.longest), ' days in a row', quiet('Longest · ' + date(data.since) + (data.today.slice(0, 4) === data.since.slice(0, 4) ? '' : ' ' + data.since.slice(0, 4)))),
       h('div', null, today ? [big(time(today)), ' today'] : [big(time(data.thisWeek)), ' this week'],
         quiet(today ? [time(data.thisWeek), ' this week'] : '', data.thisWeek !== data.thisYear && [today ? ' · ' : '', time(data.thisYear), ' this year'])),
-      h('div', null, rate(pace(rows))));
+      h('div', null, rate(pace(data.rows))));
     const body = h('div', { class: 'yr-body' + (orbit ? ' yr-orbit' : '') }, art, aside);
     if (orbit) aside.append(stats); else body.prepend(stats);
     page.append(body);
@@ -256,7 +257,7 @@ export function mount(main, route, ctx) {
   }
   function rules() {
     const form = h('div', { class: 'yr-books' });
-    const set = patch => { const next = { ...data.rules, ...patch }; store.set('reading.days', next); data = readingDays(rows, next); show(tab); };
+    const set = patch => { const next = { ...data.rules, ...patch }; store.set('reading.days', next); data = readingDays(sessions, next); show(tab); };
     const opts = (label, key, values, format) => form.append(h('div', { class: 'yr-row' }, label, h('div', { class: 'yr-nav' }, values.map(x => action(format(x), () => set({ [key]: x }), data.rules[key] === x)))));
     opts('A day begins at', 'boundary', [0, 2, 4, 6], x => x ? x + ' am' : 'Midnight');
     opts('A day counts from', 'minutes', [1, 5, 10, 15, 30], x => x + ' min');
@@ -270,10 +271,10 @@ export function mount(main, route, ctx) {
     const focus = page.contains(document.activeElement) && document.activeElement;
     if (name !== tab) editing = false;
     tab = name;
-    if (!rows.length) {
+    if (!data.rows.length) {
       if (editing) page.replaceChildren(h('div', { class: 'yr-head' }, h('h1', null, 'Your reading'), editDay()), briefSittings());
       else page.replaceChildren(nothing('Your reading', h('a', { class: 'word', href: '#library' }, 'Choose a book'),
-        brief.length ? editDay() : undo()));
+        data.brief.length ? editDay() : undo()));
       return;
     }
     const years = [...new Set([...data.days.keys()].map(k => k.slice(0, 4)))];
@@ -290,17 +291,13 @@ export function mount(main, route, ctx) {
     else if (tab === 'Pace') speeds();
     else if (tab === 'Days in a row') rules();
     else calendar(days);
-    if (editing && brief.length) page.append(briefSittings());
+    if (editing && data.brief.length) page.append(briefSittings());
     if (focus) (twin(focus) || page.querySelector('.yr-nav [aria-pressed=true]'))?.focus();
   }
   async function start() {
-    const all = await api('GET', '/api/reading/sessions');
-    // Judge a whole sitting before splitting it at hour or day boundaries.
-    // The original rows remain available to Edit, even on an otherwise empty page.
-    rows = all.rows.filter(r => r.seconds >= 60);
-    brief = all.rows.filter(r => r.seconds < 60);
-    if (!rows.length) return show('Year');
-    data = readingDays(rows, store.get('reading.days', {}));
+    sessions = (await api('GET', '/api/reading/sessions')).rows;
+    data = readingDays(sessions, store.get('reading.days', {}));
+    if (!data.rows.length) return show('Year');
     year ??= [...data.days.keys()].at(-1).slice(0, 4);
     if (state.theme === 'mordant') ({ leaf } = await import('../../themes/mordant/leaf.js'));
     show(tab);

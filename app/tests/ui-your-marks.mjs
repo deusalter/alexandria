@@ -54,6 +54,10 @@ await check('in the book, Find has your notes, the list of them opens at where y
   await p.keyboard.press('Enter'); await p.waitForFunction((b) => document.querySelector('.page-panel').hidden && AX.state.page.flow.place().block === b, moby[10].target);
   await p.keyboard.press('c'); await p.getByRole('tab', { name: 'Notes' }).click(); equal(await p.locator('.pp-row[aria-selected=true]').evaluate((r) => [r.textContent.includes('Fear without a face'), r.getBoundingClientRect().top > r.closest('.pp-list').getBoundingClientRect().top]), [true, true], 'where you are');
   equal(await p.locator('.pp-row').evaluateAll((all) => all.filter((r) => /Snow, and|Fear without/.test(r.textContent)).map((r) => /Snow/.test(r.textContent))), [true, false], 'in the order of the book, whenever you wrote them');
+  equal(await p.locator('.pp-row').count(), 3, 'only written notes');
+  await p.getByRole('tab', { name: 'Marks' }).click();
+  equal(await p.locator('.pp-mark').evaluateAll(rows => rows.map(r => r._place.textId)), moby.slice(0, 10).map(x => x.textId), 'only marks, in book order');
+  equal(await p.locator('.pp-head').count(), 10, 'one heading for each chapter');
   await p.click('.pp-foot >> text=As a page'); await many(p, 13); equal(await p.evaluate(() => location.hash.split('?')[0]), '#human-memory/marks/' + MOBY, 'the page'); await p.close();
 });
 await check('Search finds a mark by a word of your note and one of the book beside it', async () => {
