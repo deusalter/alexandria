@@ -58,6 +58,9 @@ const all = fs.readdirSync(DIR).filter((f) => f.endsWith('.mjs') && !NOT_TESTS.h
 // ALEX_TEST_PART=2/6 runs the second of six parts, as on GitHub, where each part has a machine of its own. The longest
 // suites go first, each to the part with least to do. Seconds as measured on GitHub Actions; the rest are guessed from the name.
 const SECONDS = {
+  // Layout audit split by theme across machines (~2 min each).
+  'ui-crop-proof': 130, 'ui-crop-mordant': 130, 'ui-crop-legenda': 130, 'ui-crop-engine': 130, 'ui-crop-fairsheet': 130, 'ui-crop-glossa': 130,
+  'ui-crop-habitus': 130, 'ui-crop-lucubration': 130, 'ui-crop-selvedge': 130, 'ui-crop-tacet': 130, 'ui-crop-zwischenraum': 130,
   // Cut in halves that share a beginning (helpers/): these were the slowest.
   'ui-pictures-another': 88, 'ui-comes-back-g': 81, 'ui-pictures': 77, 'ui-comes-back-c': 73, 'ui-cloisonne-chosen': 72, 'ui-comes-back-e': 72, 'ui-comes-back-i': 72,
   'ui-graph-planet-books': 70, 'ui-graph-planet-pressed': 70, 'ui-cloisonne-scripts': 69, 'ui-comes-back-a': 69, 'ui-murmuration-under-hand': 67,

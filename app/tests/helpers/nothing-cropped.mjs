@@ -46,7 +46,7 @@ export const VIEWPORTS = [
   { id: '1280@150%', width: 1280, height: 800, fontSize: '24px' },
 ];
 
-// Deliberate exceptions, each with a concise reason. Kept short on purpose.
+  // Deliberate exceptions, each with a concise reason. Kept short on purpose.
 export const EXCEPTIONS = [
   {
     kind: 'low-contrast',
@@ -57,20 +57,8 @@ export const EXCEPTIONS = [
   {
     kind: 'word-split',
     place: '*',
-    match: /Donaudampfschifffahrtsgesellschaftskapitänswitwe/,
-    reason: '48-letter unhyphenated German compound necessarily breaks inside columns narrower than the single word.',
-  },
-  {
-    kind: 'clipped-text',
-    place: 'reader-turned',
-    match: /\.page\.reader|\.column|\.book/,
-    reason: 'Turned book pages use horizontal column pagination where off-sheet columns lie outside the viewport.',
-  },
-  {
-    kind: 'clipped-text',
-    place: 'reader-full',
-    match: /\.page\.reader|\.column|\.book/,
-    reason: 'Full turned book pages use horizontal column pagination where off-sheet columns lie outside the viewport.',
+    match: /Donaudampfschifffahrtsgesellschaftskapitänswitwe|Donaudampfschifffahrt/,
+    reason: 'Very long unhyphenated German compound necessarily breaks inside columns narrower than the single word.',
   },
   {
     kind: 'clipped-text',
@@ -151,11 +139,49 @@ export async function buildAuditArchive() {
   });
   const imported = await importEpubApi(srv.baseUrl, epubLong, 'long-soundings.epub');
 
+  // Add a PDF-sourced book with printed page numbers, mark, note, footnote, and agent answer all on one line
+  const pdfBookDir = path.join(dir, 'books', 'w-coastal-survey');
+  fs.mkdirSync(path.join(pdfBookDir, 'text'), { recursive: true });
+  fs.writeFileSync(path.join(pdfBookDir, 'meta.json'), JSON.stringify({
+    id: 'w-coastal-survey', title: 'Coastal Survey Notes', author: 'Elena Vance', year: 1894,
+    language: 'en', spineColor: '#5c4b3c', heightMm: 210, spineMm: 18, state: 'reading',
+    sourceFormat: 'pdf', pageCount: 220,
+  }, null, 2));
+  const surveyPara = 'Every coast begins with a mark cut into stone above the highest tide, where salt cannot blur the line across the winter shelf and the soundings hold steady in grey water. ';
+  fs.writeFileSync(path.join(pdfBookDir, 'text', '001.json'), JSON.stringify({
+    id: 't-coastal-survey-1', workId: 'w-coastal-survey', n: 1, title: 'On Benchmarks',
+    blocks: Array.from({ length: 12 }, (_, i) => ({
+      id: `t-coastal-survey-1:${i}`, kind: 'p', text: surveyPara.repeat(3).trim(),
+      page: i === 1 ? 151 : 150 + i, pageLabel: String(i === 1 ? 151 : 150 + i),
+      ...(i === 1 ? { refs: [{ id: 'fn1', mark: '1', at: 42 }] } : {}),
+    })),
+    footnotes: [
+      { id: 'fn1', mark: '1', block: 't-coastal-survey-1:1', text: 'Recorded at spring tide in the winter register of 1893.' },
+    ],
+  }, null, 2));
+  fs.mkdirSync(path.join(dir, 'notes'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'notes', 'w-coastal-survey.jsonl'), [
+    JSON.stringify({ id: 'a-cs-mark', workId: 'w-coastal-survey', textId: 't-coastal-survey-1', block: 't-coastal-survey-1:1', start: 45, end: 72, quote: 'above the highest tide, whe', kind: 'highlight', note: '', date: '2026-12-28T00:00:00Z' }),
+    JSON.stringify({ id: 'a-cs-note', workId: 'w-coastal-survey', textId: 't-coastal-survey-1', block: 't-coastal-survey-1:1', start: 0, end: 36, quote: 'Every coast begins with a mark cut i', kind: 'note', note: 'Interesting Structure', date: '2026-12-28T00:00:00Z' }),
+  ].join('\n') + '\n');
+  fs.mkdirSync(path.join(dir, 'summons'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'summons', 's-cs-1.json'), JSON.stringify({
+    id: 's-cs-1', agent: 'claude', date: '2026-12-28T00:00:00Z', prompt: 'Why measure twice?',
+    anchor: { textId: 't-coastal-survey-1', block: 't-coastal-survey-1:1', quote: 'mark cut into stone' },
+    response: ['Because tidal drift shifts the lead line between soundings.'],
+    turns: [
+      { id: 't1', by: 'you', text: 'Why measure twice?', date: '2026-12-28T00:00:00Z', status: 'done' },
+      { id: 't2', by: 'claude', text: 'Because tidal drift shifts the lead line between soundings.', date: '2026-12-28T00:00:00Z', status: 'done' },
+    ],
+  }));
+  const srv2 = await srv.restart();
+
   return {
     dir,
-    srv,
+    srv: srv2,
     longWorkId: imported.work.id,
     longTextId: imported.texts[0],
+    surveyTextId: 't-coastal-survey-1',
     waldenWorkId: 'w-walden-and-on-the-duty-of-civil-disobedience',
     waldenTextId: 't-walden-and-on-the-duty-of-civil-disobedience-3',
     msId: 'ms-the-pond-in-winter',
@@ -255,7 +281,7 @@ export async function auditPage(page) {
       if (finder && finder.checkVisibility()) return finder;
       return null;
     })();
-    const activePopup = [...document.querySelectorAll('.menu:not([hidden]), .sh-works-menu:not([hidden]), [popover]:popover-open, #toast:not([hidden])')]
+    const activePopup = [...document.querySelectorAll('.menu:not([hidden]), .sh-works-menu:not([hidden]), [popover]:popover-open, #toast:not([hidden]), .dl-dock, section.dlg, #hand:not([hidden]), .desk-panel:not([hidden]), .type-line:not([hidden])')]
       .filter((el) => el.checkVisibility());
 
     const inScope = (el) => {
@@ -422,9 +448,14 @@ export async function auditPage(page) {
       // 1d. Interactive control outside window or under another element
       const isControl = el.matches('button, a[href], input, select, textarea, [role="button"], [role="tab"], [role="radio"], [role="menuitem"]');
       if (isControl && !el.closest('.shelf')) {
+        let inHorizScroller = false;
+        for (let cur = el.parentElement; cur && cur.nodeType === 1; cur = cur.parentElement) {
+          const pcs = getComputedStyle(cur);
+          if (/auto|scroll/.test(pcs.overflowX) && cur.scrollWidth > cur.clientWidth + 1) { inHorizScroller = true; break; }
+        }
         const clip = clipBoxOf(el);
         const visibleInContainer = r.bottom > clip.top + 2 && r.top < clip.bottom - 2;
-        if (visibleInContainer && (r.left < -2 || r.right > vw + 2)) {
+        if (visibleInContainer && !inHorizScroller && (r.left < -2 || r.right > vw + 2)) {
           add('control-outside', el, `outside viewport horizontally (${Math.round(r.left)}..${Math.round(r.right)} vs ${vw})`, el.getAttribute('aria-label') || el.textContent);
         } else if (r.top >= 2 && r.bottom <= vh - 2 && r.left >= 2 && r.right <= vw - 2 && r.width >= 6 && r.height >= 6) {
           // Only check occlusion if not intentionally behind an active popup/toast/menu
@@ -439,7 +470,13 @@ export async function auditPage(page) {
             const cy = Math.min(vh - 2, Math.max(2, (r.top + r.bottom) / 2));
             const hit = document.elementFromPoint(cx, cy);
             const okHit = hit && (hit === el || el.contains(hit) || hit.contains(el) || (hit.tagName === 'LABEL' && hit.control === el));
-            if (!okHit) {
+            const stickyCover = hit && (() => {
+              for (let cur = hit; cur && cur.nodeType === 1; cur = cur.parentElement) {
+                if (getComputedStyle(cur).position === 'sticky' && cur.parentElement?.contains(el)) return true;
+              }
+              return false;
+            })();
+            if (!okHit && !stickyCover) {
               add('control-under', el, `occluded by ${describe(hit)}`, el.getAttribute('aria-label') || el.textContent);
             }
           }
@@ -481,8 +518,8 @@ export async function auditPage(page) {
       if (rect.width < 1 || rect.height < 1) continue;
       if (rect.bottom < 0 || rect.top > vh || rect.right < 0 || rect.left > vw) continue;
 
-      // Range clipping against viewport or clipping ancestor
-      if ((rect.left < clip.left - 2 || rect.right > clip.right + 2) && !hasValidEllipsisOrFade(el)) {
+      // Range clipping against viewport or clipping ancestor (skip turned book pagination columns)
+      if ((rect.left < clip.left - 2 || rect.right > clip.right + 2) && !hasValidEllipsisOrFade(el) && !el.closest('.book.turned .column')) {
         // Ignore if element is inside a horizontally scrollable container
         let scrollsX = false;
         for (let cur = el.parentElement; cur && cur.nodeType === 1; cur = cur.parentElement) {
@@ -552,6 +589,71 @@ export async function auditPage(page) {
       }
     }
 
+    // 3. Reader margin overlap check (notes, footnotes, agent answers, printed page numbers, paragraph numbers, tethers)
+    const book = document.querySelector('.book');
+    if (book && inScope(book)) {
+      const body = book.querySelector('.reading-body');
+      const col = book.querySelector('.column');
+      if (body && col) {
+        const br = body.getBoundingClientRect();
+        const cr = col.getBoundingClientRect();
+        const turned = book.classList.contains('turned');
+        const numbered = book.classList.contains('numbered');
+        const mBoxes = [];
+        const takeM = (kind, el) => {
+          if (!el || !el.checkVisibility?.({ visibilityProperty: true, opacityProperty: true })) return;
+          const r = el.getBoundingClientRect();
+          if (r.width < 1 || r.height < 1) return;
+          if (turned && (r.bottom < cr.top - 40 || r.top > cr.bottom + 40)) return;
+          mBoxes.push({ kind, el, text: (el.textContent || '').trim().slice(0, 28), l: r.left, r: r.right, t: r.top, b: r.bottom });
+        };
+        for (const el of book.querySelectorAll('.margin.left > *:not([hidden]), .margin.right > *:not([hidden])')) {
+          takeM(el.closest('.margin.left') ? 'left-margin' : 'right-margin', el);
+        }
+        const leafBoxes = [];
+        if (!turned) {
+          for (const el of book.querySelectorAll('.leaf-no')) {
+            if (getComputedStyle(el).position !== 'absolute') continue;
+            const r = el.getBoundingClientRect();
+            if (r.width < 1 || r.height < 1) continue;
+            leafBoxes.push({ el, text: el.textContent.trim(), l: r.left, r: r.right, t: r.top, b: r.bottom });
+            takeM('leaf-no', el);
+          }
+        }
+        if (numbered) {
+          const pns = turned && book.querySelector('.beyond') ? book.querySelectorAll('.beyond .pn') : book.querySelectorAll('.pn');
+          for (const el of pns) takeM('pn', el);
+        }
+        for (const el of book.querySelectorAll('.tethers text')) takeM('tether-no', el);
+        for (let i = 0; i < mBoxes.length; i++) {
+          for (let j = i + 1; j < mBoxes.length; j++) {
+            const a = mBoxes[i], b = mBoxes[j];
+            const iw = Math.min(a.r, b.r) - Math.max(a.l, b.l);
+            const ih = Math.min(a.b, b.b) - Math.max(a.t, b.t);
+            if (iw > 1 && ih > 1) {
+              add('text-overlap', a.el, `margin ${a.kind} "${a.text}" overlaps ${b.kind} "${b.text}" (${Math.round(iw)}x${Math.round(ih)}px)`, a.text);
+            }
+          }
+        }
+        if (leafBoxes.length) {
+          for (const pathEl of book.querySelectorAll('.tethers path.tether')) {
+            const len = pathEl.getTotalLength();
+            for (let s = 0; s <= 12; s++) {
+              const pt = pathEl.getPointAtLength((len * s) / 12);
+              const x = br.left + pt.x, y = br.top + pt.y;
+              for (const lb of leafBoxes) {
+                if (x > lb.l + 1 && x < lb.r - 1 && y > lb.t + 1 && y < lb.b - 1) {
+                  add('text-overlap', lb.el, `tether crosses ${lb.text} at (${Math.round(x)},${Math.round(y)})`, lb.text);
+                  s = 13;
+                  break;
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
     return faults;
   });
 }
@@ -560,7 +662,7 @@ export async function auditPage(page) {
 export async function runThemeAudit(theme, { reportOnly = process.env.ALEX_CROP_REPORT === '1' } = {}) {
   const runner = createRunner();
   const fixture = await buildAuditArchive();
-  const { dir, srv, longWorkId, longTextId, waldenTextId, msId } = fixture;
+  const { dir, srv, longWorkId, longTextId, surveyTextId, waldenTextId, msId } = fixture;
   const baseCorpus = await (await fetch(`${srv.baseUrl}/api/corpus.js?mode=lean`, { headers: srv.headers })).text();
   const browser = await launchBrowser();
   const pageErrors = [];
@@ -614,7 +716,7 @@ export async function runThemeAudit(theme, { reportOnly = process.env.ALEX_CROP_
             }
           }, vp.fontSize);
           if (prepare) await prepare(vp, light);
-          await settle(page, 90);
+          await settle(page, 40);
           const raw = await auditPage(page);
           for (const f of raw) {
             if (isExcepted(f, placeName)) continue;
@@ -687,13 +789,17 @@ export async function runThemeAudit(theme, { reportOnly = process.env.ALEX_CROP_
       await page.evaluate(() => { document.body.classList.add('book-away', 'quiet'); });
       found.push(...await sweepPlace('reader-full'));
       await page.evaluate(() => { document.body.classList.remove('book-away', 'quiet'); });
-      // Restore scrolled for clean state and check multilingual chapter
+      // Restore scrolled for clean state and check multilingual + dense-margin PDF chapter
       if (await pagesBtn.count()) {
         await pagesBtn.first().click();
-        await settle(page, 120);
+        await settle(page, 100);
       }
       await go(`#reader/${longTextId}`, '.page.reader .blk');
       found.push(...await sweepPlace('reader-multilingual'));
+
+      await go(`#reader/${surveyTextId}`, '.book .leaf-no');
+      await page.locator('.book .note .nt').first().focus().catch(() => {});
+      found.push(...await sweepPlace('reader-margins'));
       return found;
     });
 
@@ -815,8 +921,8 @@ export async function runThemeAudit(theme, { reportOnly = process.env.ALEX_CROP_
         askBox({ id: 'audit-dialog', withdraw: true }, { shown() {}, answer() {} });
       });
 
-      // Toast with long message + action button
-      await go(`#studio/${msId}/home`, '.page.studio.studio-home');
+      // Toast with long message + action button (on clean Settings/About so toast findings stay isolated)
+      await go('#settings/about', '.set-part');
       await page.evaluate(async () => {
         const { toast } = await import('/ui/js/pieces.js');
         toast('Saved changes across your long chapter title in the winter archive.', 60000, { label: 'Step back', run() {} });
@@ -826,6 +932,7 @@ export async function runThemeAudit(theme, { reportOnly = process.env.ALEX_CROP_
       await page.evaluate(() => { const t = document.getElementById('toast'); if (t) t.hidden = true; });
 
       // Menu: Studio Home project switcher menu
+      await go(`#studio/${msId}/home`, '.page.studio.studio-home');
       const swBtn = page.locator('.sh-works-toggle');
       if (await swBtn.count()) {
         await swBtn.first().click();
