@@ -364,6 +364,9 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
   let measuredSinceSave = 0;
   let estimatedInIdle = new Set();
   let seenPrintPages = Boolean(book.work.pageCount) || chapters.some((c) => c.page || c.pageLabel);
+  let breaks = new Map();
+  let breaksSig = new Map();
+  let breaksMode = new Map();
 
   function scrollerReady() {
     const sc = flow.scroller;
@@ -394,10 +397,111 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     if (!layout || layout !== currentKey || !contextKey || (!flushing && !scrollerReady())) return;
     const exact = model.snapshot();
     const pages = model.complete ? exact.slice() : chapters.map((_, i) => model.chapterPages(i));
-    const stamp = JSON.stringify([pages, exact]);
+    const keptBreaks = breaks.size ? Object.fromEntries([...breaks.entries()].slice(-64)) : undefined;
+    const stamp = JSON.stringify([pages, exact, keptBreaks || null]);
     if (stamp === lastSaved) return;
     lastSaved = stamp;
-    keepCount({ id: book.work.id, key: contextKey, layout, pages, exact });
+    keepCount({ id: book.work.id, key: contextKey, layout, pages, exact, ...(keptBreaks ? { breaks: keptBreaks } : {}) });
+  }
+
+  function columnBreaksOf(P) {
+    const g = flow.geo;
+    const blocks = P.chapter?.blocks;
+    if (!g || !blocks?.length || !P.col?.isConnected) return null;
+    const ownPages = Math.max(1, P.wordPages || P.pages || 1);
+    if (ownPages <= 1) return [];
+    const stride = g.measure + g.fold;
+    const cRect = P.col.getBoundingClientRect();
+    const scroll = P.col.scrollLeft;
+    const rtl = getComputedStyle(P.col).direction === 'rtl';
+    const colOf = (r) => {
+      const from = rtl ? cRect.right - r.right - scroll : r.left - cRect.left + scroll;
+      return clamp(Math.floor((from + 2) / stride), 0, ownPages - 1);
+    };
+    const out = new Array(ownPages - 1).fill(null);
+    let nextPage = 1;
+    for (let i = 0; i < blocks.length && nextPage < ownPages; i++) {
+      const entry = P.blocks.get(blocks[i].id);
+      const el = entry?.el;
+      if (!el || entry.skipped) continue;
+      const rects = el.getClientRects();
+      if (!rects.length) continue;
+      const c0 = colOf(rects[0]);
+      const c1 = colOf(rects[rects.length - 1]);
+      while (nextPage < ownPages && c0 >= nextPage) {
+        out[nextPage - 1] = [i, 0];
+        nextPage++;
+      }
+      const textLen = el._text ? el._text.length : 0;
+      while (nextPage < ownPages && c1 >= nextPage) {
+        if (textLen <= 1) {
+          out[nextPage - 1] = [i, 0];
+          nextPage++;
+          continue;
+        }
+        let lo = 0, hi = textLen - 1, ans = textLen - 1;
+        while (lo <= hi) {
+          const mid = (lo + hi) >> 1;
+          const r = rangeOf(el, mid, mid + 1)?.getClientRects()[0];
+          if (r && colOf(r) >= nextPage) { ans = mid; hi = mid - 1; }
+          else lo = mid + 1;
+        }
+        out[nextPage - 1] = [i, ans];
+        nextPage++;
+      }
+    }
+    while (nextPage < ownPages) {
+      out[nextPage - 1] = [blocks.length, 0];
+      nextPage++;
+    }
+    return out;
+  }
+
+  function scrolledBreaksOf(P) {
+    const g = flow.geo;
+    const blocks = P.chapter?.blocks;
+    if (!g || !blocks?.length || !P.page?.isConnected) return null;
+    const idx = model.indexOf(P.id);
+    const chPages = idx >= 0 ? Math.max(1, model.chapterPages(idx)) : 1;
+    if (chPages <= 1) return [];
+    const endH = P.end?.isConnected ? P.end.offsetHeight + g.line * 3 : 0;
+    const far = Math.max(0, P.page.offsetHeight - endH - g.H);
+    if (far <= 0) return null;
+    const out = new Array(chPages - 1).fill(null);
+    let nextPage = 1;
+    for (let i = 0; i < blocks.length && nextPage < chPages; i++) {
+      const entry = P.blocks.get(blocks[i].id);
+      const el = entry?.el;
+      if (!el || entry.skipped) continue;
+      const targetTop = Math.max(0, el.offsetTop - g.H * 0.28);
+      const pg = Math.round(clamp(targetTop / far, 0, 1) * (chPages - 1));
+      while (nextPage < chPages && pg >= nextPage) {
+        out[nextPage - 1] = [i, 0];
+        nextPage++;
+      }
+    }
+    while (nextPage < chPages) {
+      out[nextPage - 1] = [blocks.length, 0];
+      nextPage++;
+    }
+    return out;
+  }
+
+  function capture(P = flow.active) {
+    if (dead || !P?.page?.isConnected || !flow.geo || !scrollerReady()) return;
+    ensureLayout();
+    if (!currentKey) return;
+    const mode = flow.type.turned ? 't' : 's';
+    // Never downgrade exact turned-page column breaks with scrolled estimates.
+    if (mode === 's' && breaksMode.get(P.id) === 't') return;
+    const sig = `${currentKey}|${mode}|${P.wordPages || P.pages || 1}|${P.col?.scrollWidth || 0}|${P.page?.offsetHeight || 0}`;
+    if (breaksSig.get(P.id) === sig) return;
+    const b = mode === 't' ? columnBreaksOf(P) : scrolledBreaksOf(P);
+    if (!b) return;
+    breaks.set(P.id, b);
+    breaksSig.set(P.id, sig);
+    breaksMode.set(P.id, mode);
+    writeCache(currentKey);
   }
 
   function cancelIdle(deferCleanup = false) {
@@ -639,7 +743,10 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     const activeIdx = activeId ? model.indexOf(activeId) : -1;
     contextKey = countKey(book.work);
     const row = cachedCount(book.work, chapters.length, sig);
-    lastSaved = row && JSON.stringify([row.pages, row.exact]);
+    breaks = new Map(Object.entries(row?.breaks || {}));
+    breaksSig = new Map();
+    breaksMode = new Map();
+    lastSaved = row && JSON.stringify([row.pages, row.exact, row.breaks || null]);
     const cached = row?.exact;
     model.reset({ cpp: charsPerPage(book.work), cached, keepIndex: activeIdx });
     return true;
@@ -695,6 +802,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     } else {
       model.recordEstimate(idx, measured.count, kind);
     }
+    if (P.chapter?.marks?.length) capture(P);
     if (model.exactCount !== prevCached || layoutChanged || kind !== 'active') writeCache(currentKey);
     if (!model.complete) scheduleIdle();
   }
@@ -920,6 +1028,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
       sync(P, 'open');
     },
     sync,
+    capture,
     position,
     folioPair,
     bedFolios,
