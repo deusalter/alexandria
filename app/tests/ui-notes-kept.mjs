@@ -550,16 +550,24 @@ await inLanes(runner.check, [/^(a note you|words typed|the window asks|before th
     await open('Attic/Two.md');
     must(!has('Loft'), 'the old folder came back');
     must(fs.readdirSync(path.join(root, 'Attic')).length === 2, 'a copy was made: ' + fs.readdirSync(path.join(root, 'Attic')));
-    // Undo of the trash, pressed from elsewhere
+    // Undo of the trash from another page in Notes brings it back and leaves you where you are; leaving Notes clears the foot toast
+    await page.click('.nc-row .nc-more');
+    await page.click('.mind-menu >> text=Move to the trash');
+    await page.waitForSelector('#toast >> text=Undo');
+    await page.evaluate(() => (location.hash = '#human-memory/daybook'));
+    await page.waitForFunction(() => location.hash === '#human-memory/daybook');
+    await page.click('#toast >> text=Undo');
+    await waitForCondition(() => has('Attic/Two.md'), 'it did not come back');
+    await page.waitForTimeout(300);
+    must((await page.evaluate(() => location.hash)) === '#human-memory/daybook', 'you were taken back from where you were in Notes');
+    await at('/n/Attic/Two.md');
+    await page.waitForSelector('.nc-row .nc-more');
     await page.click('.nc-row .nc-more');
     await page.click('.mind-menu >> text=Move to the trash');
     await page.waitForSelector('#toast >> text=Undo');
     await page.evaluate(() => (location.hash = '#library'));
     await page.waitForFunction(() => !document.querySelector('.nc-tree'));
-    await page.click('#toast >> text=Undo');
-    await waitForCondition(() => has('Attic/Two.md'), 'it did not come back');
-    await page.waitForTimeout(500);
-    must((await page.evaluate(() => location.hash)) === '#library', 'you were taken back to your notes');
+    must(await page.evaluate(() => document.getElementById('toast')?.hidden === true), 'leaving Notes did not clear the foot toast');
   });
 
   // The server has moved it; the answer is held until you say.
