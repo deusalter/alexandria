@@ -131,7 +131,7 @@ await check('a page written with a quotation, and an agent’s edit heard, taken
   await press('Enter');
   await type('Writing is said to weaken memory. ');
   await rest();
-  await press('Alt+b', /Title or author, combobox/);
+  await press('Alt+b', /Title or words, combobox/);
   await type('phaed', /Phaedrus Plato, option/);
   await press('Enter', /Phaedrus, INTRODUCTION, article/, /Phaedrus, .+, article/);
   await rest();

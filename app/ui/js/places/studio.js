@@ -97,7 +97,7 @@ const context = shell => ({
   agents: { ids: AGENTS, nameOf: agentName, hear: askServer },
   agentGloss,
   desk: room => (deskNow = makeDesk({ ...room, A, api, go, store, arrived: () => refresh(), toast, hear: askServer, gloss: agentGloss, agentName, agents: AGENTS, agentsHere, slot, coming, scale: () => scale * textZoom() })),
-  ask: () => openAsk(),
+  ask: () => openAsk({ direct: true }),
   everywhere: words => searchFor(true, false, words),
   letGo: closeAsk,
   opened(P) { if (!now) return; now.page = P; P.lay = () => now?.studio.sides?.place(); },
@@ -162,6 +162,7 @@ export function mount(main, route, shell) {
     settling,
     get page() { return it.page; },
     get desk() { return it.studio.view ? it.studio.beside : null; }, // for the leaves an agent laid beside it (mind/desk.js)
+    ask: () => (it.studio.view ? !!it.studio.ask?.() : false),
     // An answer that came from elsewhere stands beside its words, and a mark in the book beside the manuscript.
     follow() {
       if (it.studio.beginning) { it.studio.follow(A.manuscripts); return; }
