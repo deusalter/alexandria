@@ -1296,7 +1296,7 @@ function placeInscriptions(panels = []) {
     for (let step = 0; step < 3 && !fitsTitle; step++) {
       tfs = Math.max(minTfs, baseTfs * Math.pow(0.88, step));
       lines = titleLines(i, title, tfs, roomW);
-      const maxLines = Math.min(3, Math.max(1, Math.floor((boxH - 8) * maxHFrac / (tfs * 1.18))));
+      const maxLines = Math.min(!q && rpx >= 72 * vps ? 4 : 3, Math.max(1, Math.floor((boxH - 8) * maxHFrac / (tfs * 1.18))));
       if (lines <= maxLines) fitsTitle = true;
       if (tfs <= minTfs + 0.05) break;
     }
