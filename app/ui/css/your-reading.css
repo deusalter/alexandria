@@ -288,6 +288,33 @@ a.cd-cap-book:hover {
 .cd-cap-meta {
   color: var(--ground-soft);
 }
+
+/* First & last words read that evening, set large in the book's face beside the pointed/focused candle */
+.cd-words {
+  position: absolute;
+  width: max-content;
+  margin: 0;
+  padding: 5px 13px;
+  pointer-events: none;
+  z-index: 6;
+  font: clamp(18px, 1.5vw, 26px)/1.34 var(--f-text);
+  color: var(--ground-ink);
+  text-wrap: balance;
+  background: color-mix(in srgb, var(--ground) 86%, transparent);
+  backdrop-filter: blur(2px);
+}
+.cd-words.is-right {
+  border-left: 2px solid color-mix(in srgb, var(--accent) 72%, transparent);
+  text-align: left;
+}
+.cd-words.is-left {
+  border-right: 2px solid color-mix(in srgb, var(--accent) 72%, transparent);
+  text-align: right;
+}
+html[data-theme=engine] .cd-words {
+  background: var(--ground);
+  backdrop-filter: none;
+}
 .cd-silent-note {
   pointer-events: auto;
   font: italic clamp(17px, 1.3vw, 22px)/1.4 var(--f-display);
@@ -459,7 +486,7 @@ html[data-theme=engine] .cd-pop {
 }
 .cd-min-input:focus {
   outline: none;
-  border-bottom-color: var(--accent-ink, var(--accent));
+  border-bottom-color: var(--focus, var(--accent));
 }
 .cd-min-unit {
   font: 13px/1.2 var(--f-you);

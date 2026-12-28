@@ -357,8 +357,10 @@ html[data-theme=zwischenraum] .fe[data-cut] + .fe-tip { margin-right: calc(20 * 
 html[data-theme=zwischenraum] { --title-face: .385; --title-most: calc(232 * var(--u, 1px)); --title-least: calc(58 * var(--u, 1px)); --title-air: 1.9; }
 html[data-theme=zwischenraum] .book :is(.text-title, .book-title) { line-height: .92; }
 html[data-theme=zwischenraum] .book.scrolled .text-head { --title-room: calc(var(--measure) + var(--gutter) + var(--margin-w)); margin-inline-end: calc(-1 * (var(--gutter) + var(--margin-w))); margin-bottom: calc(var(--line) * 3); }
-html[data-theme=zwischenraum] .book.scrolled.narrow .text-head { --title-room: var(--measure); margin-inline-end: 0; }
+html[data-theme=zwischenraum] .book.scrolled:is(.narrow, .title-leaf) .text-head { --title-room: var(--measure); margin-inline-end: 0; }
 html[data-theme=zwischenraum] .book.scrolled :is(.text-title, .book-title) { color: #efe8d8; }
+/* With no byline the pinned sheet begins behind the title itself. */
+html[data-theme=zwischenraum] .book.scrolled.title-leaf .text-head:last-child .text-title { color: var(--ink); }
 html[data-theme=zwischenraum] .book.scrolled .text-head :is(.chap, .book-rest) { color: var(--ground-soft); } html[data-theme=zwischenraum] .book .book-title { --title-most: calc(176 * var(--u, 1px)); }
 /* In the Studio the black cloth shows between two sheets, from edge to edge, and the name you write is thrown on it as you write it. */
 html[data-theme=zwischenraum] .writing-page .cm-content :is(.ed-opening, .ed-part) { color: #efe8d8; padding-bottom: calc(var(--line) * 1.6); border-image: conic-gradient(#0c0c0b 0 0) fill 0 / / 0 100vw; }

@@ -6,6 +6,7 @@ import { h } from './set.js';
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const EPS = 1e-6;
 const SVG = 'http://www.w3.org/2000/svg';
+export const LEAF_TIMING = Object.freeze({ duration: 350, maxDuration: 430 });
 const SKIP_TARGET = 'a, button:not(.turner), input, textarea, select, [contenteditable], .note, .gloss, .fnote, .fnref, .selbar, .page-panel, .type-line, .read-foot, .read-thread, .near-plate, .orig-pane';
 
 /** Clips a convex polygon against half-plane (p - m) · n <= 0 (keepSide = -1) or >= 0 (keepSide = 1). */
@@ -118,9 +119,15 @@ export function makeLeaf(scroller, o) {
   let bed = null;
   let stage = null;
   let mirrorFor = null, mirrorSpread = null, mirrorDirty = true, warmId = 0, warmIdle = false;
-  let activeTurn = null, lastTurnAt = 0, rapidCount = 0;
+  let activeTurn = null, lastTurnAt = -Infinity, rapidCount = 0;
   let drag = null, suppressClickUntil = 0;
   let cursorKey = '', cursorPrev = '', cursorNext = '';
+  const stats = { duration: LEAF_TIMING.duration, maxDuration: LEAF_TIMING.maxDuration, lastDuration: 0, lastWatchdog: 0, initMs: 0, poseCount: 0, maxPoseMs: 0, poseLongTasks: 0, maxTaskMs: 0, longTasks: 0 };
+  function recordTask(ms) {
+    const rounded = Math.round(ms * 100) / 100;
+    if (rounded > stats.maxTaskMs) stats.maxTaskMs = rounded;
+    if (ms > 50) stats.longTasks++;
+  }
   const host = () => scroller.parentElement || scroller;
   const hostEl = host();
   const folioPair = (P, sheetIdx, spread, rtl) => (o.folioPair ? o.folioPair(P, sheetIdx, spread, rtl) : defaultFolioPair(P, sheetIdx, spread, rtl));
@@ -459,6 +466,7 @@ export function makeLeaf(scroller, o) {
 
   // ---- paint one pose of the turning leaf (GPU transform + clip-path + 4-vertex SVG shadow, zero layout reads) ----
   function renderPose(turn, rawTx, rawTy) {
+    const poseStart = performance.now();
     const { box, side, singleBack, cornerY, rtl } = turn;
     const W = box.leafW, H = box.h;
     const fold = solveFold(W, H, rawTx, rawTy, cornerY);
@@ -529,6 +537,10 @@ export function makeLeaf(scroller, o) {
     st._backShade.style.opacity = clamp(0.3 + curl * 0.7, 0, 1).toFixed(3);
 
     st._spineBoost.style.opacity = spread ? clamp(curl * 0.78, 0, 1).toFixed(3) : '0';
+    const poseMs = performance.now() - poseStart;
+    stats.poseCount++;
+    if (poseMs > stats.maxPoseMs) stats.maxPoseMs = Math.round(poseMs * 100) / 100;
+    if (poseMs > 50) stats.poseLongTasks++;
     return fold;
   }
 
@@ -651,22 +663,38 @@ export function makeLeaf(scroller, o) {
     finishTurn(t, t.mode === 'anim' ? t.commit !== false : false);
   }
 
-  function runArc(turn, { fromTx, fromTy, toTx, toTy, lift = 0, duration = 350, commit = true }) {
+  function runArc(turn, { fromTx, fromTy, toTx, toTy, lift = 0, duration = LEAF_TIMING.duration, commit = true, taskStart = null }) {
     turn.mode = 'anim';
     turn.commit = commit;
     const t0 = performance.now();
     const ms = o.calm() ? 0 : duration;
+    const watchdogMs = ms > 0 ? Math.min(LEAF_TIMING.maxDuration, ms + 70) : 0;
+    stats.lastDuration = ms;
+    stats.lastWatchdog = watchdogMs;
+    stats.poseCount = 0;
+    stats.maxPoseMs = 0;
+    stats.poseLongTasks = 0;
+    stats.maxTaskMs = 0;
+    stats.longTasks = 0;
     const ease = (u) => 1 - (1 - u) ** 3;
     clearTimeout(turn.watchdog);
     if (ms > 0) {
       // On a busy computer, drop frames rather than delaying the turn: after half a second the new page stands there.
       turn.watchdog = setTimeout(() => {
-        if (!dead && activeTurn === turn) finishTurn(turn, commit);
-      }, Math.min(430, ms + 70));
+        if (!dead && activeTurn === turn) {
+          const cbStart = performance.now();
+          finishTurn(turn, commit);
+          recordTask(performance.now() - cbStart);
+        }
+      }, watchdogMs);
     }
+    let first = true;
     const step = () => {
       if (dead || activeTurn !== turn) return;
-      const u = ms ? clamp((performance.now() - t0) / ms, 0, 1) : 1;
+      const now = performance.now();
+      const cbStart = first && taskStart != null ? taskStart : now;
+      first = false;
+      const u = ms ? clamp((now - t0) / ms, 0, 1) : 1;
       const k = ease(u);
       const tx = fromTx + (toTx - fromTx) * k;
       const arcSign = turn.cornerY <= turn.box.h / 2 ? 1 : -1;
@@ -675,6 +703,7 @@ export function makeLeaf(scroller, o) {
       renderPose(turn, tx, ty);
       if (u < 1) turn.frame = requestAnimationFrame(step);
       else finishTurn(turn, commit);
+      recordTask(performance.now() - cbStart);
     };
     step();
   }
@@ -687,14 +716,25 @@ export function makeLeaf(scroller, o) {
     else rapidCount = 0;
     lastTurnAt = now;
 
+    const initStart = performance.now();
     o.setSheet(toSheet);
     // Reduced motion or rapid burst (4+ consecutive presses within 420ms) switches immediately.
     if (o.calm() || rapidCount >= 3) {
+      stats.lastDuration = 0;
+      stats.lastWatchdog = 0;
+      stats.poseCount = 0;
+      stats.maxPoseMs = 0;
+      stats.poseLongTasks = 0;
+      stats.maxTaskMs = 0;
+      stats.longTasks = 0;
       o.onStart?.(P);
       P.col.scrollLeft = o.to(P, toSheet);
       o.onFinish?.(P, true);
       sync();
       scheduleWarm();
+      const elapsed = performance.now() - initStart;
+      stats.initMs = Math.round(elapsed * 100) / 100;
+      recordTask(elapsed);
       return;
     }
 
@@ -703,16 +743,18 @@ export function makeLeaf(scroller, o) {
       P.col.scrollLeft = o.to(P, toSheet);
       o.onFinish?.(P, true);
       sync();
+      stats.initMs = Math.round((performance.now() - initStart) * 100) / 100;
       return;
     }
     activeTurn = turn;
     const W = turn.box.leafW, H = turn.box.h;
     const lift = Math.min(H * 0.16, W * 0.24);
-    const duration = rapidCount === 2 ? 130 : rapidCount === 1 ? 210 : 350;
+    const duration = rapidCount === 2 ? 130 : rapidCount === 1 ? 210 : LEAF_TIMING.duration;
+    stats.initMs = Math.round((performance.now() - initStart) * 100) / 100;
     if (turn.singleBack) {
-      runArc(turn, { fromTx: -W + 1, fromTy: H, toTx: W - 0.5, toTy: H, lift: lift * 0.85, duration, commit: true });
+      runArc(turn, { fromTx: -W + 1, fromTy: H, toTx: W - 0.5, toTy: H, lift: lift * 0.85, duration, commit: true, taskStart: initStart });
     } else {
-      runArc(turn, { fromTx: W - 1, fromTy: H, toTx: -W, toTy: H, lift, duration, commit: true });
+      runArc(turn, { fromTx: W - 1, fromTy: H, toTx: -W, toTy: H, lift, duration, commit: true, taskStart: initStart });
     }
   }
 
@@ -902,6 +944,7 @@ export function makeLeaf(scroller, o) {
     invalidate,
     pose,
     get busy() { return !!activeTurn && activeTurn.mode !== 'peek'; },
+    get stats() { return { ...stats }; },
     destroy() {
       dead = true;
       cancelWarm();

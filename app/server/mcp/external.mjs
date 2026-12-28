@@ -13,7 +13,7 @@ import {
 } from '../fs-atomic.mjs';
 import { withArchiveIndex } from '../archive.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
-import { entriesAsked, entriesForRules, footnotesBesideRules, exclusionsForAgents, listOutbound, matchExclusion } from '../memory/privacy.mjs';
+import { entriesAsked, entriesForRules, footnotesBesideRules, exclusionsForAgents, listOutbound, matchExclusion, passageRule } from '../memory/privacy.mjs';
 import { evaluateAgentAccess } from '../notes/privacy.mjs';
 import { sameName } from '../notes/same-name.mjs';
 import { AGENT_DISPLAY_NAME, resolveAgentBinary, listAgents } from '../agents/cli.mjs';
@@ -521,7 +521,7 @@ export async function summarizeReadableArchive(archiveDir) {
         if (!a || !a.id) continue;
         const ex =
           matchExclusion(exclusions, a.id, { workId: a.workId, textId: a.textId, kind: 'note' }, archiveMap) ||
-          (a.target ? matchExclusion(exclusions, a.target, { workId: a.workId, textId: a.textId }, archiveMap) : null);
+          passageRule(a, id => matchExclusion(exclusions, id, { workId: a.workId, textId: a.textId }, archiveMap));
         if (ex) excludedMarginal += 1;
         else marginalNotes += 1;
       } catch {}

@@ -12,7 +12,8 @@ import {
 } from '../fs-atomic.mjs';
 import { momentNumber } from '../given-ids.mjs';
 import { chapterFilesOf } from '../manuscripts/paths.mjs';
-import { chaptersIn, partsOf } from '../import/place-marks.mjs';
+import { figureWords } from '../../ui/reader/annotation-ranges.js';
+import { chaptersIn, partsOf, wordsOf } from '../import/place-marks.mjs';
 import { passageNow, plainOf, wordsOfBook } from '../import/same-words.mjs';
 
 const ARCHIVE_LOCKS = new Map();
@@ -144,10 +145,41 @@ function readerRoute(textId, blockId) {
   return `#reader/${encodeURIComponent(textId)}?at=${encodeURIComponent(blockId).replace(/%3A/gi, ':')}`;
 }
 
+// Count across paragraphs just as the Reader does. A new quotation has to start in the
+// named block and take every word up to its last paragraph. A saved one names both ends.
+function sourceWords(blocks, from, textId, quote, through) {
+  const words = b => figureWords(b) ?? wordsOf(b);
+  const text = words(blocks[from]);
+  if (!through && (typeof quote !== 'string' || !quote.includes('\n\n') || text.includes(quote))) return { text };
+  const first = text.trimEnd(), lines = [first], ends = [];
+  let length = first.length;
+  for (let j = from + 1; j < blocks.length; j++) {
+    const b = blocks[j], line = words(b).trim();
+    if (!line) continue;
+    const id = b.id || `${textId}:${b.n ?? j + 1}`;
+    lines.push(line);
+    length += line.length + 2;
+    if (through) {
+      if (id === through) return { text: lines.join('\n\n'), through };
+    } else {
+      ends.push({ id, length });
+      if (length >= first.length + quote.length) break;
+    }
+  }
+  if (!through) {
+    const joined = lines.join('\n\n'), at = joined.indexOf(quote);
+    if (at >= 0 && at < first.length) {
+      const last = ends.find(e => e.length >= at + quote.length);
+      return { text: joined.slice(0, last.length), through: last.id };
+    }
+  }
+  return { text };
+}
+
 /**
  * Load the verbatim text of a block or footnote from <archive>/books/<workId>/text/*.json.
  */
-export async function loadSourceBlock(archiveDir, { workId, textId, blockId }) {
+export async function loadSourceBlock(archiveDir, { workId, textId, blockId, quote, endBlockId }) {
   if (!workId || !isSafeId(workId)) {
     return { exists: false, reason: 'Invalid or missing workId.' };
   }
@@ -159,7 +191,7 @@ export async function loadSourceBlock(archiveDir, { workId, textId, blockId }) {
   }
 
   if (blockId && meta.moved?.[blockId] && blockId !== meta.moved[blockId]) { // it is in another chapter since the book was read in again
-    const now = meta.moved[blockId], there = await loadSourceBlock(archiveDir, { workId, textId: now.split(':')[0], blockId: now });
+    const now = meta.moved[blockId], there = await loadSourceBlock(archiveDir, { workId, textId: now.split(':')[0], blockId: now, quote, endBlockId: meta.moved[endBlockId] || endBlockId });
     if (there.exists) return there;
   }
   const textDir = safeResolve(bookDir, 'text');
@@ -184,9 +216,8 @@ export async function loadSourceBlock(archiveDir, { workId, textId, blockId }) {
         const bNum = b.n != null ? b.n : bi + 1;
         const bId = b.id || `${resolvedTextId}:${bNum}`;
         if (!blockId || bId === blockId || String(bNum) === String(blockId)) {
-          const text = Array.isArray(b.lines)
-            ? b.lines.map((l) => (typeof l === 'string' ? l : String(l.text || ''))).join('\n')
-            : String(b.text || '');
+          const { text, through } = sourceWords(blocks, bi, resolvedTextId, quote, endBlockId);
+          if (endBlockId && !through) return { exists: false, reason: GONE };
           return {
             exists: true,
             workId,
@@ -194,6 +225,7 @@ export async function loadSourceBlock(archiveDir, { workId, textId, blockId }) {
             textId: resolvedTextId,
             chapterTitle: ch.title || `Chapter ${chNum}`,
             blockId: bId,
+            ...(through && { endBlockId: through }),
             targetType: 'block',
             text,
           };
@@ -259,6 +291,7 @@ export function formatQuotationMarker(record) {
   if (record.workId) attrs.push(`work="${escapeAttr(record.workId)}"`);
   if (record.textId) attrs.push(`text="${escapeAttr(record.textId)}"`);
   if (record.blockId) attrs.push(`block="${escapeAttr(record.blockId)}"`);
+  if (record.endBlockId) attrs.push(`through="${escapeAttr(record.endBlockId)}"`);
   if (record.start != null) attrs.push(`start="${Number(record.start)}"`);
   if (record.end != null) attrs.push(`end="${Number(record.end)}"`);
   if (record.page != null && String(record.page).trim() !== '') {
@@ -285,6 +318,7 @@ export function parseSingleQuotationMarker(markerStr) {
     workId: attrs.work || null,
     textId: attrs.text || null,
     blockId: attrs.block || null,
+    ...(attrs.through && { endBlockId: attrs.through }),
     start: attrs.start != null && /^\d+$/.test(attrs.start) ? Number(attrs.start) : null,
     end: attrs.end != null && /^\d+$/.test(attrs.end) ? Number(attrs.end) : null,
     page: attrs.page || null,
@@ -593,7 +627,7 @@ export async function copyQuotationFromReader(
   }
   if (sourceId != null && sourceId !== '') assertSafeId(sourceId, 'sourceId');
 
-  const block = await loadSourceBlock(archiveDir, { workId, textId, blockId });
+  const block = await loadSourceBlock(archiveDir, { workId, textId, blockId, quote });
   if (!block.exists) {
     throw httpError(404, block.reason);
   }
@@ -654,6 +688,7 @@ export async function copyQuotationFromReader(
       textId: block.textId,
       chapterTitle: block.chapterTitle,
       blockId: block.blockId,
+      ...(block.endBlockId && { endBlockId: block.endBlockId }),
       start: resolvedStart,
       end: resolvedEnd,
       page: cleanPage,
@@ -765,7 +800,7 @@ export function shelfOf(archiveDir) {
 }
 
 /** Whether the marker still says what the record of it says. Changed by hand, it is taken at its word. */
-const samePlace = (ref, rec) => Boolean(rec?.quote) && ref.blockId === rec.blockId && (ref.start ?? null) === (rec.start ?? null) && ref.workId === rec.workId;
+const samePlace = (ref, rec) => Boolean(rec?.quote) && ref.blockId === rec.blockId && ref.endBlockId === rec.endBlockId && (ref.start ?? null) === (rec.start ?? null) && ref.workId === rec.workId;
 
 /**
  * Where the words of a quotation stand now. `quote` are those that were copied; without them only a paragraph that is not here
@@ -775,7 +810,7 @@ async function standsNow(shelf, block, ref, rec, said) {
   if (!ref.workId || !isSafeId(ref.workId) || !ref.blockId) return null;
   const quote = samePlace(ref, rec) ? rec.quote : block.exists ? '' : said; if (!String(quote || '').trim()) return null;
   if (block.exists && ref.start != null && block.blockId === ref.blockId && block.text.startsWith(quote, ref.start)) return null; // where it was
-  const p = passageNow({ block: ref.blockId, start: ref.start, quote }, await shelf(ref.workId)); if (!p || p.table) return { gone: true }; // of a table nothing is quoted
+  const p = passageNow({ block: ref.blockId, start: ref.start, quote }, await shelf(ref.workId)); if (!p) return { gone: true };
   const there = await loadSourceBlock(shelf.archiveDir, { workId: ref.workId, textId: p.textId, blockId: p.target }); if (!there.exists) return { gone: true };
   if (p.apart) return { ...p, block: { ...there, text: p.quote, whole: there.text }, start: 0, end: p.quote.length, at: p.start };
   // The paragraphs of a printed note are further apart here.
@@ -805,7 +840,7 @@ export async function resolveQuotationTarget(archiveDir, idOrMarker) {
     ref = rec = saved;
   }
 
-  let block = await loadSourceBlock(archiveDir, { workId: ref.workId, textId: ref.textId, blockId: ref.blockId });
+  let block = await loadSourceBlock(archiveDir, ref);
   const now = await standsNow(shelfOf(archiveDir), block, ref, rec, '');
   if (now?.gone && block.exists) block = { exists: false, reason: GONE };
   else if (now && !now.gone) { ref = { ...ref, start: now.at ?? now.start, end: now.apart ? now.block.whole.length : now.end }; block = now.apart ? { ...now.block, text: now.block.whole } : now.block; }
@@ -818,6 +853,7 @@ export async function resolveQuotationTarget(archiveDir, idOrMarker) {
     workId: ref.workId,
     textId: resolvedTextId,
     blockId: resolvedBlockId,
+    ...(block.endBlockId && { endBlockId: block.endBlockId }),
     start: ref.start ?? null,
     end: ref.end ?? null,
     page: ref.page ?? null,
@@ -933,11 +969,7 @@ export async function verifyQuotations(
         }
       }
 
-      let block = await loadSourceBlock(archiveDir, {
-        workId: ref.workId,
-        textId: ref.textId,
-        blockId: ref.blockId,
-      });
+      let block = await loadSourceBlock(archiveDir, ref);
       const from = ref, now = await standsNow(shelf, block, ref, savedRecord, marker.extractedQuote);
       if (now?.gone && block.exists) block = { exists: false, reason: GONE };
       else if (now && !now.gone) {
@@ -1072,11 +1104,7 @@ export async function verifyQuotations(
         if (chapterId && rec.chapterId !== chapterId) continue;
         if (seenRecordIds.has(rec.id)) continue;
 
-        let block = await loadSourceBlock(archiveDir, {
-          workId: rec.workId,
-          textId: rec.textId,
-          blockId: rec.blockId,
-        });
+        let block = await loadSourceBlock(archiveDir, rec);
         const now = await standsNow(shelf, block, rec, rec, '');
         if (now?.gone && block.exists) block = { exists: false, reason: GONE };
         else if (now && !now.gone) block = now.block;
