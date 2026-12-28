@@ -1,4 +1,6 @@
 // The first press on Studio, the title of a book, and Back.
+import fs from 'node:fs';
+import path from 'node:path';
 import { openStudio, equal, ok } from './helpers/studio.mjs';
 import { seedFolders } from './helpers/studio-folders.mjs';
 import { noteLabel, planningIndex } from '../ui/studio/table-notes.js';
@@ -84,6 +86,55 @@ await check('the book title leads home, Back keeps the caret, and only writing t
   await p.evaluate(async id => (await import('/ui/js/store.js')).store.set('writtenDay.' + id, 'yesterday'), t.MS);
   await p.click('#places >> text=Studio');
   await p.waitForSelector('.tb-open-sheet');
+  await p.close();
+});
+
+await check('long names stay whole or end in dots, and small buttons can be pressed: the dashboard, Contents and the notes beside a draft', async () => {
+  const long = 'Soundings Under the Ice Sheet and the Longer Account of the Winter Crossing';
+  const a = await t.archive({ title: 'White Ground', chapters: [
+    { n: 1, title: 'The Crossing', text: 'There was no wind on the river.' },
+    { n: 2, title: long, text: 'The ice was thin that year.' },
+    { n: 3, title: 'Antidisestablishmentarianism at Breakwater', text: 'Nobody waited.' },
+  ] });
+  const folder = path.join(a.dir, 'memory', 'notes', 'White Ground');
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(path.join(folder, long + '.md'), '# ' + long + '\n\nA line at the third sluice.\n');
+  await a.api('GET', '/api/notes/tree?sync=1');
+  await a.api('PUT', '/api/manuscripts/' + t.MS + '/belongs', { folders: ['White Ground'] });
+  const p = t.watch(await (await t.context()).newPage()), wrong = [];
+  for (const [w, h] of [[1280, 800], [1920, 1080]]) {
+    await p.setViewportSize({ width: w, height: h });
+    await p.goto(a.base + '/ui/index.html?theme=proof&light=night&nohint#studio/' + t.MS + '/home');
+    await p.waitForSelector('.tb-open-sheet');
+    wrong.push(...await p.evaluate(size => {
+      const out = [], ways = [...document.querySelectorAll('.tb-ways .tb-way')];
+      if (!ways.some(x => x.textContent === 'Notes')) out.push(size + ' has no Notes');
+      for (const x of ways) { const high = x.getBoundingClientRect().height; if (high < 23.5) out.push(`${size} ${x.textContent} is ${Math.round(high)}px high`); }
+      for (const el of document.querySelectorAll('.tb-sheet-title')) {
+        const css = getComputedStyle(el), text = el.textContent, words = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), r = document.createRange();
+        if (css.textOverflow !== 'ellipsis' || el.getBoundingClientRect().right > innerWidth) out.push(size + ' is cut without dots: ' + text);
+        while (words.nextNode()) for (const m of words.currentNode.data.matchAll(/\S+/g)) {
+          r.setStart(words.currentNode, m.index); r.setEnd(words.currentNode, m.index + m[0].length);
+          if (m[0].length < 14 && new Set([...r.getClientRects()].map(x => Math.round(x.top))).size > 1) out.push(size + ' breaks inside a word: ' + m[0]);
+        }
+      }
+      return out;
+    }, w + '×' + h));
+  }
+  await p.setViewportSize({ width: 1024, height: 768 });
+  await p.goto(a.base + '/ui/index.html?theme=proof&light=night&nohint#studio/' + t.MS + '/01');
+  await p.waitForSelector('.writing-page .cm-content');
+  await p.locator('.read-foot').getByRole('button', { name: 'Contents', exact: true }).click();
+  await p.waitForSelector('.desk-panel:not([hidden]) .pp-row');
+  wrong.push(...await p.evaluate(() => [...document.querySelectorAll('.pp-more')].map(b => b.getBoundingClientRect()).filter(r => r.width && (r.width < 23.5 || r.height < 23.5)).map(r => `Contents: a button of ${Math.round(r.width)}×${Math.round(r.height)}`)));
+  await p.keyboard.press('Escape');
+  await p.locator('.read-foot button', { hasText: /^Beside$|^Notes$/ }).click();
+  await p.waitForSelector('.desk-beside:not([hidden]) .beside-book:has-text("Soundings Under the Ice Sheet")');
+  wrong.push(...await p.evaluate(() => {
+    const panel = document.querySelector('.desk-beside').getBoundingClientRect();
+    return [...document.querySelectorAll('.beside-choose :is(.begin-name, .begin-n)')].filter(x => x.getBoundingClientRect().right > panel.right + 1).map(x => 'runs out of the panel: ' + x.textContent);
+  }));
+  equal(wrong, []);
   await p.close();
 });
 await t.finish();
