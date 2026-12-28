@@ -78,8 +78,9 @@ export const routes = [
   {
     method: 'GET',
     path: '/api/agents',
-    async handler(_req, res, { archiveDir, query, sendJson }) {
-      const agents = await listAgents(archiveDir, { force: parseBoolParam(query?.get('refresh')) });
+    async handler(req, res, { archiveDir, query, sendJson }) {
+      const force = parseBoolParam(query?.get('refresh')) || parseBoolParam(req.headers?.['x-alexandria-refresh']);
+      const agents = await listAgents(archiveDir, { force });
       sendJson(res, 200, agents);
     },
   },

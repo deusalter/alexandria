@@ -192,7 +192,7 @@ export function mountPharosSetup(host, { onOpenLibrary, onBringIn } = {}) {
     agentsBox.replaceChildren(...AGENTS.map((id) => {
       const a = list.find((x) => x.id === id) || { id, installed: false, signedIn: false };
       if (!a.installed) {
-        return h('span', { class: 'ph-ag-missing', 'data-agent': id },
+        return h('span', { class: 'ph-agent ph-ag-missing', 'data-agent': id },
           h('span', { class: 'ph-ag-name', 'data-agent': id }, agentName(id)),
           h('span', { class: 'ph-ag-state' }, '· Not installed'),
           getIt(id),
@@ -210,7 +210,7 @@ export function mountPharosSetup(host, { onOpenLibrary, onBringIn } = {}) {
           agentsBox.querySelector(`.ph-ag-toggle[data-agent="${id}"]`)?.focus({ preventScroll: true });
         },
       }, h('span', { class: 'ph-ag-mark', 'aria-hidden': 'true' }), agentName(id));
-      return h('span', { class: 'ph-ag-item' },
+      return h('span', { class: 'ph-agent ph-ag-item', 'data-agent': id },
         btn,
         a.signedIn === false ? h('span', { class: 'ph-ag-state' }, 'Not signed in') : null,
       );

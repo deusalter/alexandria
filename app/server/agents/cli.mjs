@@ -360,17 +360,17 @@ export function parseSignInStatus(agentId, res) {
     }
     if (/\bnot logged in\b|\blogged out\b|\bsigned out\b/i.test(out)) return false;
     if (res.code === 0 && /\blogged in\b/i.test(out)) return true;
-    return res.code === 0 ? null : false;
+    return null;
   }
   if (agentId === 'codex') {
     if (/\bnot logged in\b|\bsigned out\b|\blogin required\b/i.test(out)) return false;
-    if (res.code === 0 && /\blogged in\b/i.test(out)) return true;
-    return res.code === 0 ? true : false;
+    if (res.code === 0) return true;
+    return out ? null : false;
   }
   if (agentId === 'antigravity') {
-    if (/\bnot signed in\b|\bnot logged in\b|\bsigned out\b/i.test(out)) return false;
+    if (/\bnot signed in\b|\bnot logged in\b|\bsigned out\b|\blogin required\b/i.test(out)) return false;
     if (res.code === 0) return true;
-    return false;
+    return out ? null : false;
   }
   return null;
 }

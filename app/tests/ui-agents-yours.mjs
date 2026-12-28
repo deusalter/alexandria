@@ -1,0 +1,208 @@
+#!/usr/bin/env node
+// UI test for PR 1 (agents/yours):
+// - First evening: found+signed-in taken already, found+signed-out untaken, uninstalled shows Not installed + Get it.
+// - Settings -> Agents: only taken rows + Add another; newly installed agent offered once; toggling updates everywhere.
+// - Everywhere else: only taken agents exist; 1 agent shows no chooser row; 0 agents leads to #settings/agents in one line;
+//   @handle ignores untaken agents; taking an agent away leaves its old answers signed as they were.
+import assert from 'node:assert/strict';
+import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, startRealServer } from './ui-harness.mjs';
+
+const runner = createRunner();
+const srv = await startRealServer();
+const browser = await launchBrowser();
+const errors = [];
+
+try {
+  const { work } = await importEpubApi(
+    srv.baseUrl,
+    createSampleEpub({
+      title: 'The Salt Road',
+      author: 'Henry Aldridge',
+      year: '1902',
+      chapters: [{ title: 'Chapter One', body: ['The lighthouse keeper listened for the bell in the fog before lighting the upper lamp.'] }],
+    }),
+    'the-salt-road.epub',
+  );
+  const meta = await (await fetch(`${srv.baseUrl}/api/works/${work.id}`, { headers: srv.headers })).json();
+  const chapterId = meta.anchorTexts?.[0]?.id || meta.texts?.[0]?.id;
+  const { manuscript } = await (await fetch(`${srv.baseUrl}/api/manuscripts`, {
+    method: 'POST',
+    headers: { ...srv.headers, 'content-type': 'application/json' },
+    body: JSON.stringify({ title: 'Harbour Notes', kind: 'novel' }),
+  })).json();
+
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+  await authenticateContext(ctx, srv);
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(12000);
+  page.on('pageerror', (e) => errors.push(e.message));
+
+  let mockAgents = [
+    { id: 'claude', installed: true, signedIn: true, version: '2.1.4' },
+    { id: 'codex', installed: true, signedIn: false, version: '0.118.0' },
+    { id: 'antigravity', installed: false, signedIn: false, version: null },
+  ];
+  await page.route('**/api/agents', (r) => r.fulfill({ json: mockAgents }));
+  await page.route('**/api/import/found*', (r) => r.fulfill({ json: { obsidian: [], calibre: [], zotero: [], books: [] } }));
+  await page.route('**/api/import/calibre/where*', (r) => r.fulfill({ json: { folder: null } }));
+
+  const open = async (hash) => {
+    await page.goto('about:blank');
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#${hash}`);
+  };
+
+  await runner.check('First evening takes found+signed-in agents by default, leaves signed-out untaken, and shows Not installed + Get it for missing', async () => {
+    await open('pharos?station=5');
+    await page.waitForSelector('.ph-setup .ph-ag-toggle');
+    const state = await page.evaluate(() => [...document.querySelectorAll('.ph-agent')].map((el) => {
+      const btn = el.querySelector('.ph-ag-toggle');
+      return {
+        agent: el.dataset.agent,
+        text: el.textContent.trim(),
+        taken: btn ? btn.getAttribute('aria-pressed') === 'true' : null,
+        hasGetIt: !!el.querySelector('a[href^="https:"]'),
+      };
+    }));
+    assert.equal(state.length, 3);
+    assert.equal(state[0].agent, 'claude');
+    assert.equal(state[0].taken, true);
+    assert.equal(state[1].agent, 'codex');
+    assert.equal(state[1].taken, false);
+    assert.match(state[1].text, /Not signed in/);
+    assert.equal(state[2].agent, 'antigravity');
+    assert.equal(state[2].taken, null);
+    assert.equal(state[2].hasGetIt, true);
+    assert.match(state[2].text, /Not installed/);
+
+    // Commit defaults by pressing Open your library
+    await page.locator('.ph-open-lib').click();
+    await page.waitForSelector('.lib-title, .shelf');
+    const saved = await page.evaluate(() => window.AX?.store?.get('agents.yours', null));
+    assert.deepEqual(saved, ['claude']);
+  });
+
+  await runner.check('With one taken agent: no chooser row in Reader Ask or Studio Work, and @handle ignores untaken agents', async () => {
+    const sent = [];
+    await page.route('**/api/summon', async (r) => {
+      const body = r.request().postDataJSON();
+      sent.push(body);
+      const turnId = 'turn-' + sent.length;
+      const threadId = body.threadId || 'conv-yours-1';
+      const sse = [
+        `event: started\ndata: ${JSON.stringify({ threadId, turnId, agent: body.agent })}\n\n`,
+        `event: delta\ndata: ${JSON.stringify({ text: 'The bell warns ships off the shoal.' })}\n\n`,
+        `event: done\ndata: ${JSON.stringify({
+          summon: { id: threadId, agent: body.agent, prompt: body.prompt, response: 'The bell warns ships off the shoal.', anchor: body.anchor, date: '2026-01-01' },
+          thread: {
+            id: threadId,
+            anchor: body.anchor,
+            turns: [
+              { id: 'q-' + sent.length, by: 'you', text: body.prompt, status: 'done' },
+              { id: turnId, by: body.agent, text: 'The bell warns ships off the shoal.', status: 'done' },
+            ],
+          },
+          turn: { id: turnId, by: body.agent, text: 'The bell warns ships off the shoal.', status: 'done' },
+        })}\n\n`,
+      ].join('');
+      await r.fulfill({ status: 200, contentType: 'text/event-stream', body: sse });
+    });
+
+    await open(`reader/${chapterId}`);
+    await page.waitForSelector('[data-block]');
+    await page.keyboard.press('Alt+a');
+    await page.waitForSelector('.dlg .dl-line:focus');
+    assert.equal(await page.locator('.dlg .dl-who').isVisible(), false, 'one taken agent must not show chooser row in Reader Ask');
+
+    // Typing @codex when Codex is not taken must not switch away from Claude Code
+    await page.fill('.dlg .dl-line', '@codex Why does the keeper listen?');
+    await page.press('.dlg .dl-line', 'Enter');
+    await page.waitForSelector('.dlg .dl-a .ans-body');
+    assert.equal(sent[0].agent, 'claude', 'untaken @codex must not route to codex');
+    assert.match(sent[0].prompt, /@codex/, 'untaken @codex stays in prompt text');
+
+    // Studio Work also hides chooser row with 1 taken agent
+    await open(`studio/${manuscript.id}`);
+    await page.waitForSelector('.cm-content');
+    await page.keyboard.press('Alt+k');
+    await page.waitForSelector('.thr-ask');
+    assert.equal(await page.locator('.thr-who').isVisible(), false, 'one taken agent must not show chooser row in Studio Work');
+    await page.keyboard.press('Escape');
+    await page.unroute('**/api/summon');
+  });
+
+  await runner.check('Settings shows taken rows + Add another, offers newly installed agent once, and taking an agent away keeps old answers signed', async () => {
+    // Antigravity is newly installed now
+    mockAgents = [
+      { id: 'claude', installed: true, signedIn: true, version: '2.1.4' },
+      { id: 'codex', installed: true, signedIn: true, version: '0.118.0' },
+      { id: 'antigravity', installed: true, signedIn: true, version: '1.6.4' },
+    ];
+    await open('settings/agents');
+    await page.waitForSelector('.set-agent:not([hidden])');
+    const firstVisit = await page.locator('.set-agent:not([hidden])').evaluateAll((els) => els.map((el) => el.dataset.agent));
+    assert.deepEqual(firstVisit, ['claude', 'antigravity'], 'taken agent + newly installed agent offered once');
+    assert.equal(await page.getByRole('button', { name: 'Add another' }).isVisible(), true);
+
+    // Second visit: newly installed antigravity is NOT offered again unless Add another is pressed
+    await open('library');
+    await page.waitForSelector('.lib-title, .shelf');
+    await open('settings/agents');
+    await page.waitForSelector('.set-agent:not([hidden])');
+    const secondVisit = await page.locator('.set-agent:not([hidden])').evaluateAll((els) => els.map((el) => el.dataset.agent));
+    assert.deepEqual(secondVisit, ['claude'], 'newly installed agent is offered only once');
+
+    // Press Add another -> reveals Codex & Antigravity; take Codex and leave Claude Code
+    await page.getByRole('button', { name: 'Add another' }).click();
+    const afterAdd = await page.locator('.set-agent:not([hidden])').evaluateAll((els) => els.map((el) => el.dataset.agent));
+    assert.deepEqual(afterAdd, ['claude', 'codex', 'antigravity']);
+    await page.locator('.ag-use[data-agent="codex"]').click();
+    await page.locator('.ag-use[data-agent="claude"]').click();
+    assert.equal(await page.locator('.ag-use[data-agent="codex"]').getAttribute('aria-pressed'), 'true');
+    assert.equal(await page.locator('.ag-use[data-agent="claude"]').getAttribute('aria-pressed'), 'false');
+
+    // Leave Codex too -> 0 taken agents -> Ask leads to #settings/agents in one line
+    await page.locator('.ag-use[data-agent="codex"]').click();
+    await open(`reader/${chapterId}`);
+    await page.waitForSelector('[data-block]');
+    await page.keyboard.press('Alt+a');
+    const link = page.locator('.dlg .no-agent-link a');
+    await link.waitFor();
+    assert.equal(await link.getAttribute('href'), '#settings/agents');
+    assert.equal(await page.locator('.dlg .dl-line').isVisible(), false);
+    await link.click();
+    await page.waitForFunction(() => location.hash === '#settings/agents');
+
+    // Take Codex back; verify Claude Code's earlier answer from test 2 stays signed "Claude Code"
+    await page.locator('.ag-use[data-agent="codex"]').click();
+    const conv = {
+      id: 'conv-signed',
+      anchor: { textId: chapterId, block: `${chapterId}:1`, ref: `${chapterId}:1`, quote: 'lighthouse keeper' },
+      turns: [
+        { id: 't1', by: 'you', text: 'Who lit the lamp?', status: 'done' },
+        { id: 't2', by: 'claude', text: 'The keeper did.', status: 'done' },
+      ],
+    };
+    await page.route('**/api/conversations/conv-signed', (r) => r.fulfill({ json: { conversation: conv } }));
+    await open(`reader/${chapterId}`);
+    await page.waitForSelector('[data-block]');
+    await page.evaluate(async (c) => {
+      const { putSummons } = await import('/ui/js/archive.js');
+      const { showQuestion } = await import('/ui/js/ask.js');
+      putSummons(c.id, { id: c.id, agent: 'claude', prompt: 'Who lit the lamp?', response: ['The keeper did.'], anchor: c.anchor, date: '2026-01-01' });
+      await showQuestion(c.id);
+    }, conv);
+    await page.waitForSelector('.dlg .dl-a[data-agent="claude"]');
+    assert.equal(await page.locator('.dlg .dl-a .mk-name').textContent(), 'Claude Code', 'old answer stays signed by removed agent');
+    assert.equal(await page.locator('.dlg .dl-line').isVisible(), true, 'can still reply with remaining taken agent');
+    assert.equal(await page.locator('.dlg .dl-who').isVisible(), false, 'one remaining taken agent shows no chooser row');
+    await page.unroute('**/api/conversations/conv-signed');
+  });
+
+  await runner.check('No page errors occurred', () => {
+    assert.deepEqual(errors, []);
+  });
+} finally {
+  await browser.close();
+  await srv.stop();
+}
+process.exit(runner.finish() ? 1 : 0);

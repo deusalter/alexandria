@@ -16,8 +16,7 @@ export function invalidateAgents() { cache = null; }
 export function fetchAgents({ force = false } = {}) {
   if (!force && cache && Date.now() - cache.at < TTL) return Promise.resolve(cache.list);
   if (!force && inflight) return inflight;
-  const url = force ? '/api/agents?refresh=1' : '/api/agents';
-  const req = api('GET', url).then((data) => {
+  const req = api('GET', '/api/agents', null, force ? { headers: { 'X-Alexandria-Refresh': '1' } } : {}).then((data) => {
     const raw = Array.isArray(data) ? data : data?.agents || [];
     const list = AGENTS.map((id) => {
       const a = raw.find((x) => x.id === id);

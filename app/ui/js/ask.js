@@ -490,8 +490,7 @@ async function errand(o, yes) {
   if (o.view.words.trim()) return;
   o.beforeReading = o.view.agent;
   o.view.words = last.asked.text;
-  const have = installed(known?.map);
-  o.view.draw({ agents: have, agent: have.includes(by) ? by : usualAgent(known?.map) });
+  o.view.draw({ agents: have, agent: have.includes(by) ? by : usualAgent(have) });
   heed(o);
   const gone = () => { if (open === o) closeSent(o); };
   const question = () => withoutHandle(o.view.words, have), anchor = about.chosen ? anchorOf(about) : null;

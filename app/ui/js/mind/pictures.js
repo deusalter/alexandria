@@ -4,7 +4,7 @@
    To have one changed, the same sheet is laid over it like tracing paper: write what should be different.
    A painting you stop at is drawn again as your graph is today. After the paintings come the five drawings as they are. */
 import { A, agentName } from '../archive.js';
-import { agentsHere, NO_AGENT } from '../ask.js';
+import { agentsHere } from '../ask.js';
 import { toAgentsSettings } from '../no-agent.js';
 import { h, picture } from '../dom.js';
 import { onKey } from '../keys.js';

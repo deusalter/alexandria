@@ -134,10 +134,11 @@ function agents(host) {
     const ctrl = h('span', { class: 'ag-ctrl' }), at = h('div', { class: 'set-line set-agent', 'data-agent': id }, h('span', { class: 'set-name voice', 'data-agent': id }, agentName(id)), h('div', { class: 'set-what' }, h('div', { class: 'own-row' }, ctrl)));
     list.append(at); return { id, ctrl, at };
   });
-  let found = null, fresh = [], showAll = false, ownLoaded = false;
+  let found = null, fresh = [], external = [], showAll = false, ownLoaded = false;
   const touched = new Set(); // rows changed on this visit stay in sight so you can press back
   const moreBtn = word('Add another', async () => {
     showAll = true;
+    drawRows();
     try { found = await fetchAgents({ force: true }); } catch {}
     if (list.isConnected) drawRows();
   });
@@ -154,7 +155,7 @@ function agents(host) {
     const taken = new Set(takenIds(found)), usable = usableAgents(found);
     const visible = showAll || !taken.size
       ? AGENTS
-      : AGENTS.filter(id => taken.has(id) || fresh.includes(id) || touched.has(id));
+      : AGENTS.filter(id => taken.has(id) || fresh.includes(id) || external.includes(id) || touched.has(id));
     rows.forEach(({ id, ctrl, at }) => {
       at.hidden = !visible.includes(id);
       const a = found.find(x => x.id === id) || { id, installed: false, signedIn: false };
@@ -196,7 +197,11 @@ function agents(host) {
     list.dataset.here = usable.join(' ') || 'none';
     if (!ownLoaded) {
       ownLoaded = true;
-      ownWindows(own, rows);
+      ownWindows(own, rows, active => {
+        if (!active.length || !list.isConnected) return;
+        external = active;
+        drawRows();
+      });
     }
   }
 
