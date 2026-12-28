@@ -51,7 +51,7 @@ function gather() {
   const out = [], add = x => out.push({ under: '', text: [], ...x });
   for (const m of A.manuscripts) {
     add({ group: 'books', name: m.title, under: 'Yours', hash: openTarget(m.id), you: true, text: msParas(m.premise), quiet: true, piece: m });
-    for (const [i, c] of m.chapters.entries()) add({ group: 'yours', nth: i + 1, name: chapterCalled(m, c), numbered: !c.title && m.kind !== 'essay', under: m.title, hash: '#studio/' + c.id, you: true, text: msParas(c.text) });
+    for (const [i, c] of m.chapters.entries()) add({ group: 'yours', chapterId: c.id, nth: i + 1, name: chapterCalled(m, c), numbered: !c.title && m.kind !== 'essay', under: m.title, hash: '#studio/' + c.id, you: true, text: msParas(c.text) });
   }
   for (const w of A.works) add({ group: 'books', name: w.title, short: w.short, under: joined([w.author, w.yearLabel || w.year]), hash: openTarget(w.id), work: w, text: paras(w.note), quiet: true, shelf: '#library/' + w.id });
   for (const b of theTen()) if (!A.works.some(w => w.id === b.workId || (w.title === b.title && w.author === b.author))) add({ group: 'books', name: b.title, short: b.short, under: joined([b.author, 'Ten classics']), called: b.author, hash: '#library/classics?book=' + b.name, last: true }); // their page is found by its own name, not each of them by it
@@ -125,8 +125,30 @@ async function planHits(words, signal) {
   const res = await api('GET', `/api/search?kind=plan&limit=20&q=${encodeURIComponent(q)}`, null, signal ? { signal } : {});
   return (res.hits || []).map(x => {
     const said = (x.snippet || []).map(s => s[0]).join('').replace(/…$/, '');
-    return { group: 'yours', name: x.title || 'Chapter plan', under: 'Plan', hash: x.open, you: true, line: said, text: said ? [said] : [], rank: 1.5 };
+    return { group: 'yours', plan: true, chapterId: x.textId || null, name: x.title || 'Chapter plan', under: 'Plan', hash: x.open, you: true, line: said, text: said ? [said] : [], rank: 2.8 };
   });
+}
+/** Chapters before their plans; each plan stands beside its chapter, and never pushes chapters out of the first few. */
+function orderYours(items, limit = Infinity) {
+  const chs = [], plans = [], byCh = new Map();
+  for (const x of items) {
+    if (x.plan) { plans.push(x); if (x.chapterId && !byCh.has(x.chapterId)) byCh.set(x.chapterId, x); }
+    else chs.push(x);
+  }
+  if (!plans.length) return items.slice(0, limit);
+  const takeChs = chs.slice(0, limit);
+  let room = Math.max(0, limit - takeChs.length);
+  const used = new Set(), out = [];
+  for (const c of takeChs) {
+    out.push(c);
+    const p = c.chapterId && byCh.get(c.chapterId);
+    if (p && room > 0) { out.push(p); used.add(p); room--; }
+  }
+  for (const p of plans) {
+    if (room <= 0) break;
+    if (!used.has(p)) { out.push(p); room--; }
+  }
+  return out;
 }
 const asTyped = new Set(); // words you have asked for as they are, though hardly anything has them
 /** Whether something the page holds is called your words, or says them: then no others are looked for. */
@@ -386,7 +408,7 @@ function find(typed) {
   }
   for (const id in hits) hits[id].sort((a, b) => !!(a.last || a.work?.guide) - !!(b.last || b.work?.guide) || a.rank - b.rank); // what came with Alexandria after your own
   const { chapters, words: all, total: every, why, earlier: cut = [], plans = [] } = got, notes = isTag && !got.notes.tagged ? [] : got.notes; // only your days have the tag
-  if (plans.length) hits.yours = [...hits.yours, ...plans].sort((a, b) => (a.rank ?? 2) - (b.rank ?? 2));
+  if (plans.length) hits.yours = orderYours([...hits.yours, ...plans]);
   hits.earlier = cut;
   // A book found by its title stands under Books, once: not again among the words in it.
   const inBooks = all.filter(x => x.chapter || !hits.books.some(b => b.work === x.work)); let total = every - (all.length - inBooks.length);
@@ -554,6 +576,7 @@ function prioritize(found, some) {
   function score(x) {
     // Leave page controls, later pages and the attachment list in their original order.
     if (x.expand || x.offset || (x.group === 'notes' && x.rank === 3)) return 3;
+    if (x.plan) return 2.5;
     if (x.near || x.line || !x.name) return 2;
     const names = [x.name, x.short, x.chapter?.title].filter(Boolean).map(nameAs);
     if (names.includes(name)) return x.group === 'books' || x.group === 'folders' || x.project ? -5 : -4;
@@ -574,7 +597,8 @@ function prioritize(found, some) {
     if (id === 'words') continue;
     const all = found.hits[id], ranks = new Map(all.map(x => [x, score(x)]));
     all.sort((a, b) => (notesFirst && id === 'notes' ? !!b.note - !!a.note : 0) || ranks.get(a) - ranks.get(b));
-    best.set(id, ranks.get(all[0]));
+    if (id === 'yours' && all.some(x => x.plan)) found.hits.yours = orderYours(all);
+    best.set(id, ranks.get(found.hits[id][0]));
   }
   some.sort(([a], [b]) => (notesFirst ? (b === 'notes') - (a === 'notes') : 0) || (best.get(a) ?? 2) - (best.get(b) ?? 2));
   return best;
@@ -657,8 +681,9 @@ function look(afresh = true) {
     const all = id === 'words' ? found.hits[id].filter(x => !marks.has(x.block)) : found.hits[id];
     const keep = x => heldRows?.has(idOf(x));
     const before = locked && id !== was?.group && all.some(keep);
-    const first = all.filter(x => keep(x) || (!before && (!exact || !x.longer) && (group >= lastTitle || !x.line)))
-      .slice(0, Math.max(limit, locked ? all.filter(keep).length : 0));
+    const eligible = all.filter(x => keep(x) || (!before && (!exact || !x.longer) && (group >= lastTitle || !x.line)));
+    const cap = Math.max(limit, locked ? all.filter(keep).length : 0);
+    const first = id === 'yours' && !locked ? orderYours(eligible, cap) : eligible.slice(0, cap);
     if (!before && id === 'notes' && all.at(-1)?.expand && !first.includes(all.at(-1))) first.push(all.at(-1));
     if (id === 'marked') for (const x of first) marks.add(x.block);
     return first;
