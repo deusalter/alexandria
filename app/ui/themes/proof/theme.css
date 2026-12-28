@@ -10,6 +10,7 @@ html[data-theme=proof] {
   --p-antigravity: #7A1E7A; --s-antigravity: #A828A8;
   --p-screen: #E03516; --mk: #242120;
   --g-claude: #B5260C; --g-codex: #0B6858; --g-antigravity: #7A1E7A; --on-agent: #242120;
+  --act: #2B3BD9; --on-act: #F4F3EE;
   --pf-sheet: #F4F3EE; --pf-edge: #9B9B90; --pf-shadow: rgba(18, 19, 26, .16); --pf-veil: rgba(22, 23, 30, .14);
   --hl: #EBECB8; --mark-bg: rgba(227, 224, 132, .52); --head-bg: #E9E9E3; --head-ink: #22232A;
   --f-text: "Newsreader", serif; --f-you: "Literata", serif; --f-display: "Newsreader", serif;
@@ -18,7 +19,7 @@ html[data-theme=proof] {
   --f-claude: "Redaction", serif;
   --f-codex: "Commit Mono", monospace;
   --f-antigravity: "Space Grotesk", sans-serif;
-  --label-size: 11px; --label-case: uppercase; --label-track: .04em;
+  --label-size: 13px; --label-case: uppercase; --label-track: .04em;
   --text-size: 20px; --leading: 1.56; --measure: 66ch; --title-size: 60px;
   --dur: 0ms;
   /* three unmistakable screens, readable in monochrome */
@@ -35,6 +36,7 @@ html[data-theme=proof][data-light=night] {
   --p-antigravity: #DF8BFF; --s-antigravity: #D470FF;
   --p-screen: #FF643D; --mk: #E8E3DB; --on-agent: #E8E3DB;
   --g-claude: #FF7A59; --g-codex: #4CE0C2; --g-antigravity: #DF8BFF;
+  --act: #2E40D6; --on-act: #ECEAE2;
   --pf-sheet: #1B1D25; --pf-edge: #484B5C; --pf-shadow: rgba(0, 0, 0, .72); --pf-veil: rgba(7, 8, 12, .50);
   --hl: rgba(228, 231, 154, 0); --mark-bg: rgba(228, 231, 154, .18); --head-bg: #0F1014; --head-ink: #D4D1C6;
 }
@@ -52,7 +54,7 @@ html[data-theme=proof] .place-title .sr { position: absolute; width: 1px; height
 html[data-theme=proof] .where { align-items: flex-end; gap: 22px; }
 html[data-theme=proof] :is(.text-title, .book-title) { font-weight: 400; font-size: 54px; letter-spacing: -.01em; }
 html[data-theme=proof] .column { font-optical-sizing: auto; }
-html[data-theme=proof] .pn { font-family: "Departure Mono"; font-size: 11px; opacity: 1; color: var(--ink-soft); background: var(--leaf); padding: 0 2px; }
+html[data-theme=proof] .pn { font-family: "Departure Mono"; font-size: var(--pf-rt1, 13px); font-size-adjust: none; opacity: 1; color: var(--ink-soft); background: var(--leaf); padding: 0 2px; }
 html[data-theme=proof][data-light=night] mark.hl { background: none; text-decoration: underline 2px #E4E79A; text-underline-offset: 4px; }
 html[data-theme=proof][data-light=night] mark.hl.lit { background: rgb(228 231 154 / .16); }
 html[data-theme=proof] .note .nt { font-family: "Literata"; font-size: 14.5px; color: var(--p-you); }
@@ -283,3 +285,47 @@ html[data-theme=proof] .book :is(.text-title, .book-title), html[data-theme=proo
 html[data-theme=proof] .book p.drop { --initial: 5; }
 html[data-theme=proof] .book p.drop::first-letter { margin-inline-end: .09em; }
 html[data-theme=proof] .book p.drop.own-letter::first-letter { color: transparent; }
+
+/* Departure Mono whole-device-pixel sizing (syncPixelType in theme.js): only when Proof's own Departure Mono is active,
+   never under 13 px, font-size-adjust: none, and no transform blur on centered strips. */
+html[data-theme=proof] body:not([style*="--f-label"]) :is(
+  #head, #head .place, #head .tool, #stamp, #skip,
+  .read-foot button, .read-status, .p-author, .pn, .book .text-head .chap, .writing-page [data-label]::before,
+  .label, .word:not(.lib-details, .lw-folder), .primary, .mbt.main, .live-action,
+  .menu-list, .menu-list button, #hand, #toast,
+  .type-line, .type-line button:where(:not(.faces *)), .pp-tabs button, .pp-count,
+  .lib-by, .lib-of, .lib-trace, .lib-index button, .modes, .choice button,
+  .p-days button, .ocr-notice, .ocr-foot button, .original button,
+  .he-at, .he :is(.hr, .hw, .ho), .hand-part, .pp-sums, .pp-more, .pp-foot, .pp-end, .pp-acts,
+  .note-acts button, .came-from, .selbar, .selbar button, .ask-a, .vb, .name-said, .qbox-kind, .set-by, .set-sheet dd
+) { font-size-adjust: none; }
+
+html[data-theme=proof] body:not([style*="--f-label"]) :is(
+  .p-author, .pp-count, .he-at, .pp-sums, .pp-more, .note-acts button, .came-from, .name-said, .p-days button
+) { font-size: var(--pf-t1, 13px); }
+
+html[data-theme=proof] body:not([style*="--f-label"]) :is(
+  #skip, #stamp, .read-foot button, .read-status, .menu-list, .menu-list button,
+  .type-line, .type-line button:where(:not(.faces *)), .pp-tabs button,
+  .lib-by, .lib-of, .lib-trace, .lib-index button, .ocr-notice, .original button,
+  .he :is(.hr, .hw, .ho), .hand-part, .pp-foot, .pp-end, .pp-acts, .selbar, .selbar button,
+  .qbox-kind, .set-by
+) { font-size: var(--pf-t2, 13px); }
+
+html[data-theme=proof] body:not([style*="--f-label"]) :is(
+  #head, #toast, .word:not(.lib-details, .lw-folder), .choice button, .modes, .set-sheet dd
+) { font-size: var(--pf-t3, 15px); }
+html[data-theme=proof]:not([data-bar="0"], [data-bar="1"]) body:not([style*="--f-label"]) #head { font-size: var(--pf-t2, 13px); }
+html[data-theme=proof]:is([data-bar="5"], [data-bar="6"]) body:not([style*="--f-label"]) #head { font-size: var(--pf-t1, 13px); }
+
+html[data-theme=proof] body:not([style*="--f-label"]) :is(.primary, .mbt.main, .live-action) {
+  font-size: var(--pf-t4, 18px);
+}
+
+html[data-theme=proof] body:not([style*="--f-label"]) .book .text-head .chap { font-size: var(--pf-rt3, 15px); }
+html[data-theme=proof] body:not([style*="--f-label"]) .writing-page [data-label]::before { font-size: var(--pf-rt2, 13px); }
+html[data-theme=proof] body:not([style*="--f-label"]) .book .leaf-no { font-size: var(--pf-rt1, 13px); }
+
+/* Keep centered Departure Mono strips on whole pixels (avoid translateX(-50%) half-pixel blur). */
+html[data-theme=proof] :is(#toast, .type-line:not(.type-sheet)) { left: 0; right: 0; margin-inline: auto; --ov-base: none; }
+html[data-theme=proof] :is(#toast, .type-line:not(.type-sheet)):not(.ov) { transform: none; }
