@@ -1,7 +1,7 @@
 // Puts what stands in the margins beside the line it belongs to. On a facing-page spread, what belongs to the left page
 // stands in the left margin and what belongs to the right page stands in the right one; where the text scrolls or stands
 // on one page, yours and the book's notes stand on the right and agents on the left. Items never overlap. When they would be pushed far from their lines, they fold instead.
-import { wordsIn } from './offsets.js';
+import { rangeOf, wordsIn } from './offsets.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const GAP = 14, FAR = 200, LONG = 500, FEW = 5, ROW = 12;   // as they are at 1280; on a large screen they grow with what stands there
@@ -17,10 +17,19 @@ const grown = (items) => items.find((it) => it._shown)?.el.currentCSSZoom || 1;
 const placeOf = (it) => { const a = it.anchor?.startContainer || it.anchor; return a?.nodeType === 3 ? a.parentElement : a; };
 /** Whether the paragraph it belongs to is folded to a line by an agent (ui/js/mind/fold.js): it goes with it. */
 export const shut = (it) => !!placeOf(it)?.closest('.shut');
-const topOf = (it) => {
+const topOf = (it, view = null) => {
   if (!placeOf(it)?.isConnected || shut(it)) return null;
-  const a = (it.quote && it.anchor._text && wordsIn(it.anchor, it.quote)) || it.anchor;   // beside its words: the paragraph may have begun on the page before
-  const r = a.getClientRects()[0]; return r && (r.width || r.height) ? r : null;
+  if (it.anchorRect) { const r = it.anchorRect(view); return r && (r.width || r.height) ? r : null; }
+  const rectsOf = (x) => { const rs = x ? [...x.getClientRects()].filter((r) => r.width || r.height) : []; return rs.length ? rs : null; };
+  const rects = (Number.isInteger(it.start) && it.anchor._text && rectsOf(rangeOf(it.anchor, it.start, Math.min(it.anchor._text.length, it.start + 1))))
+    || (it.quote && it.anchor._text && rectsOf(wordsIn(it.anchor, it.quote)))
+    || rectsOf(it.anchor);   // beside its words: the paragraph may have begun on the page before
+  if (!rects) return null;
+  if (view && it.wholePage) {
+    const on = rects.find((r) => r.right > view.left + 2 && r.left < view.right - 2 && r.top < view.bottom && r.bottom > view.top);
+    if (on) return on;
+  }
+  return rects[0];
 };
 
 // What is folded can be opened by keyboard too.
@@ -94,14 +103,14 @@ export function layoutMargins(P, { view = null, tethers = true, skipBook = false
   for (const side of ['left', 'right']) for (const it of P.items[side]) {
     // Only a Reader leaf takes its note out of the margin. Studio still lays its notes out here.
     if ((!P.view && it.leaf) || it.el.classList.contains('under') || (skipBook && it.kind === 'book')) continue;
-    const r = topOf(it); it._ar = r;
-    it._shown = !!r && (!view || (r.left >= view.left - 2 && r.left < view.right - 2 && r.top < view.bottom && r.bottom > view.top));
+    const r = topOf(it, view); it._ar = r;
+    it._shown = !!r && (!view || (r.right > view.left + 2 && r.left < view.right - 2 && r.top < view.bottom && r.bottom > view.top));
     if (r && it.rise) it.el.hidden = false; it._y = r ? (it.rise ? it.rise(r.top) : r.top) - body.top : 0; if (!it._shown) it._top = null;   // rise: one that keeps in sight as long as its words are; what stands on another sheet has no place here
     const dest = it.fixedSide
       ? it.fixedSide
       : it._shown && view?.spread
         ? (r.left < view.middle ? 'left' : 'right')
-        : side;
+        : (it.explain ? 'left' : side);
     it._side = dest;
     all[dest].push(it);
   }
