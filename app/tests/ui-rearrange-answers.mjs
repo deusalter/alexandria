@@ -239,7 +239,7 @@ await rearrangeSuite(async ({ check, srv, page, post, send, at, book, ledger, ti
       throw new Error(`in vain: ${what} ${await page.evaluate(() => JSON.stringify({ at: location.hash, card: [...document.querySelectorAll('.dlg')].map(d => [d.hidden, d.style.top, d.className]), marks: [...document.querySelectorAll('.asked')].map(m => [m.textContent.slice(0, 30), Math.round(m.getClientRects()[0]?.left)]) }))}`);
     });
     const open = async () => { await at('reader/' + text.id); await page.waitForSelector('[data-block]'); };
-    const leave = async () => { await page.click('.dlg > .dl-close'); await page.locator('.dlg').waitFor({ state: 'detached' }); };
+    const leave = async () => { await page.click('.dl-leaf > .lf-head > .lf-close:visible, .dlg > .dl-close:visible'); await page.locator('.dlg').waitFor({ state: 'detached' }); };
     let answer = null, sent = null, nth = 0;
     await page.route('**/api/agents', r => r.fulfill({ json: [{ id: 'claude', installed: true }] }));
     await page.route('**/api/summon', async r => {
@@ -309,9 +309,11 @@ await rearrangeSuite(async ({ check, srv, page, post, send, at, book, ledger, ti
     await page.locator('.dlg').waitFor();
     const here = what => page.evaluate(what => {
       const c = AX.state.page.flow.active.col.getBoundingClientRect(), words = document.querySelector('.book .asked:not([data-old])')?.getClientRects()[0], card = [...document.querySelectorAll(what)].at(-1);
-      return { words: !!words && words.left >= c.left - 2 && words.left < c.right, card: !card.hidden && card.checkVisibility() && Math.abs(card.getBoundingClientRect().top - words?.top) < 60 };
+      const leaf = card.closest('.dl-leaf')?.getBoundingClientRect();
+      const beside = leaf ? (leaf.bottom <= words.top + 1 || leaf.top >= words.bottom - 1) && leaf.left < c.right && leaf.right > c.left && leaf.bottom <= innerHeight && leaf.top >= 0 : Math.abs(card.getBoundingClientRect().top - words?.top) < 60;
+      return { words: !!words && words.left >= c.left - 2 && words.left < c.right, card: !card.hidden && card.checkVisibility() && beside };
     }, what);
-    await until('the question beside its words', () => !document.querySelector('.dlg').hidden && document.querySelector('.dlg').style.top);
+    await until('the question beside its words', () => document.querySelector('.dlg')?.checkVisibility() && document.querySelector('.dlg').getBoundingClientRect().height > 0);
     const asked = await here('.dlg');
     must(asked.words && asked.card, 'asked on another page: ' + JSON.stringify(asked));
     await send('And here?');
@@ -327,7 +329,7 @@ await rearrangeSuite(async ({ check, srv, page, post, send, at, book, ledger, ti
       await quiet();
       await page.keyboard.press('@');
       await page.locator('.dlg').waitFor();
-      await until('the question beside ' + what, () => !document.querySelector('.dlg').hidden && document.querySelector('.dlg').style.top);
+      await until('the question beside ' + what, () => document.querySelector('.dlg')?.checkVisibility() && document.querySelector('.dlg').getBoundingClientRect().height > 0);
       let at = await here('.dlg');
       must(at.words && at.card, `${what}: asked on another page: ${JSON.stringify(at)}`);
       await send('And here?');

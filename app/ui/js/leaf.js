@@ -76,7 +76,10 @@ export function openLeaf(o = {}) {
 
   if (o.agent) el.dataset.agent = o.agent;
 
-  const setHead = (...kids) => { titleEl.replaceChildren(...kids.flatMap(asNodes)); };
+  const setHead = (...kids) => {
+    titleEl.replaceChildren(...kids.flatMap(asNodes));
+    el.classList.toggle('lf-untitled', !titleEl.hasChildNodes());
+  };
   const setBody = (...kids) => { bodyEl.replaceChildren(...kids.flatMap(asNodes)); };
   const setFoot = (...kids) => {
     const nodes = kids.flatMap(asNodes);
