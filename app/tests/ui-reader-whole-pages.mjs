@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { openReader, equal, ok, keepsNothing } from './helpers/reader.mjs';
-import { createPageModel } from '../ui/reader/book-pages.js';
+import { createPageModel, makeBookPages } from '../ui/reader/book-pages.js';
 
 // ---- 1. Pure 80-chapter model invariants (monotonicity, zero visible jump, backward border, N of N, cache) ----
 const variedChapters = Array.from({ length: 80 }, (_, i) => {
@@ -68,19 +68,52 @@ await check('80-chapter model: monotonic forward, symmetric backward borders, no
   equal(counted.certain, true, 'counted book stays certain after step-back');
   equal(counted.locatePage(3).index, 2, 'locatePage(3) still maps to chapter 3');
 
-  // Cold open where chapter 0 turns out longer than estimated: stepping back must never increase the page number.
+  // Cold open where chapter 0 turns out longer than estimated: stepping back must never increase the page number,
+  // even across repeated settle/onChapter/onPlace callbacks, and turning forward returns cleanly to the exact page.
   const cold = createPageModel([{ id: 'c1', chars: 4000 }, { id: 'c2', chars: 500 }], { geoCpp: 1600 });
   cold.record(1, 1, 'jump');
   const ch2Start = cold.chapterStart(1);
   cold.record(0, 6, 'idle');
   equal(cold.chapterStart(1), ch2Start, 'idle count of chapter 0 does not move chapter 1');
   cold.record(0, 6, 'step-back');
+  cold.record(0, 6, 'active');
+  cold.record(0, 6, 'active');
   const ch1Last = cold.chapterStart(0) + cold.chapterPages(0) - 1;
-  ok(ch1Last < ch2Start, `cold-open step-back never increases page number (${ch2Start} -> ${ch1Last})`);
+  equal(ch1Last, ch2Start - 1, `cold-open step-back stays at ${ch2Start - 1} across repeated settlement callbacks`);
   equal(cold.certain, false, 'capped cold-open backstep stays marked uncertain (~) until reopen');
+  cold.record(1, 1, 'step-forward');
+  equal(cold.chapterStart(1), ch2Start, 'turning forward again returns cleanly to exact starting page');
   const reopened = createPageModel([{ id: 'c1', chars: 4000 }, { id: 'c2', chars: 500 }], { geoCpp: 1600 });
   reopened.reset({ cpp: 1600, cached: cold.snapshot() });
   equal([reopened.total, reopened.certain], [7, true], 'reopening from cache restores exact 7-page total');
+
+  // Same cold-open backward turn through makeBookPages across count -> onChapter -> onPlace settle callbacks + return turn.
+  const chA = { id: 'c1', chapter: { blocks: [] }, wordPages: 6, pages: 6, sheets: 6, tail: 0 };
+  const chB = { id: 'c2', chapter: { blocks: [] }, wordPages: 1, pages: 1, sheets: 1, tail: 0 };
+  const mockFlow = {
+    active: chB, sheetIndex: 0, type: { turned: true, edge: 'even' },
+    geo: { spread: false, setPage: { read: 20, line: 30, avg: 10, measure: 680, fold: 48, pageH: 900, spread: false, shownChars: 68 }, close: 0 },
+    pageOf: (id) => (id === 'c1' ? chA : chB),
+  };
+  const bp = makeBookPages({
+    book: { work: { id: 'w-cold' }, chapters: [{ id: 'c1', chars: 4000 }, { id: 'c2', chars: 500 }], words: async () => {}, blocksOf: () => [] },
+    flow: mockFlow, faceId: () => '', local: null, isBusy: () => true,
+  });
+  bp.sync(chB, 'open');
+  const openPos = bp.position(chB);
+  // Step back into chA (sheet 5, last page): count -> onChapter -> onPlace all call sync(P, 'settle').
+  mockFlow.active = chA; mockFlow.sheetIndex = 5;
+  bp.sync(chA, 'settle');
+  bp.sync(chA, 'settle');
+  bp.sync(chA, 'settle');
+  const backPos = bp.position(chA);
+  equal([backPos.page, backPos.certain], [openPos.page - 1, false], `makeBookPages backward turn stays at ${openPos.page - 1} after repeated settle (${JSON.stringify(backPos)})`);
+  // Return forward into chB: lands back on exact openPos.page.
+  mockFlow.active = chB; mockFlow.sheetIndex = 0;
+  bp.sync(chB, 'settle');
+  bp.sync(chB, 'settle');
+  equal(bp.position(chB).page, openPos.page, 'makeBookPages return turn restores exact starting page');
+  bp.destroy();
 });
 
 // ---- 2. Seed an 80-chapter book with wildly varying lengths + a book with printed page numbers ----
@@ -403,8 +436,11 @@ await check('Contents, Go to page (G), Search, Bookmarks, Marks, and Key list al
   await p.waitForFunction(() => document.querySelector('.goto-line')?.hidden);
   await p.keyboard.press('p');
   await p.waitForSelector('.book.turned.spread');
-  const switchedSheet = await p.evaluate(() => AX.state.page.flow.sheetIndex);
-  ok(switchedSheet >= 1, `pressing P after scrolled mid-chapter Go to page stays mid-chapter (sheet=${switchedSheet})`);
+  const switched = await p.evaluate(() => ({
+    sheet: AX.state.page.flow.sheetIndex,
+    page: Number(document.querySelector('.read-n').textContent.replace(/[,~]/g, '').split(' of ')[0]),
+  }));
+  ok(switched.sheet >= 1 && Math.abs(switched.page - (ch43Start + 4)) <= 2, `pressing P after scrolled mid-chapter Go to page keeps destination spread (${JSON.stringify(switched)} vs target ${ch43Start + 4})`);
 });
 
 await check('Long >420-block chapter keeps estimate uncertain in Scrolled, then matches exact count after Pages measures it', async () => {

@@ -38,6 +38,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
   let total = C;
   let currentIdx = -1;
   let dirtyBefore = false;
+  let backCap = null;
 
   function calibratedCpp() {
     let sumChars = 0, sumBody = 0;
@@ -132,6 +133,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
     for (let i = 0; i < C; i++) shown[i] = best(i, cal);
     currentIdx = keepIndex >= 0 && keepIndex < C ? keepIndex : -1;
     dirtyBefore = false;
+    backCap = null;
     rebuildPrefix();
   }
 
@@ -151,7 +153,8 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
         return isExact ? prevExact !== n : false;
       }
       if (i === currentIdx) {
-        if (shown[i] !== n) { shown[i] = n; rebuildPrefix(); return true; }
+        const eff = backCap && backCap.idx === i ? Math.min(n, backCap.max) : n;
+        if (shown[i] !== eff) { shown[i] = eff; rebuildPrefix(); return true; }
         return false;
       }
       // Chapters after currentIdx: update shown[i] (does not move current page; refines total).
@@ -166,6 +169,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
     if (kind === 'goto') {
       // Keep the prefix that locatePage() used so Go to page N lands on page N even while counting.
       currentIdx = i;
+      backCap = null;
       shown[i] = n;
       const cal = calibratedCpp();
       for (let j = i + 1; j < C; j++) shown[j] = best(j, cal);
@@ -177,6 +181,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
 
     if (kind === 'jump' || currentIdx < 0) {
       currentIdx = i;
+      backCap = null;
       const cal = calibratedCpp();
       for (let j = 0; j < C; j++) shown[j] = best(j, cal);
       dirtyBefore = false;
@@ -187,6 +192,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
     if (kind === 'step-forward' && i === currentIdx + 1) {
       // Previous chapter ended at starts[i]; next chapter opens at starts[i] + 1 (smooth +1, never jumps back or by 10).
       currentIdx = i;
+      backCap = null;
       shown[i] = n;
       const cal = calibratedCpp();
       for (let j = i + 1; j < C; j++) shown[j] = best(j, cal);
@@ -204,22 +210,27 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
         // cap shown[0] at prevStart so turning back never increases the page number (keeps ~ until reopen/jump).
         shown[0] = prevStart >= 1 ? Math.min(n, prevStart) : n;
         dirtyBefore = shown[0] !== n;
+        backCap = shown[0] < n ? { idx: 0, max: shown[0] } : null;
       } else if (wantStart >= i) {
         shown[i] = n;
+        backCap = null;
         fitPrefix(i, wantStart);
       } else {
         shown[i] = Math.max(1, prevStart - i);
         fitPrefix(i, i);
         dirtyBefore = true;
+        backCap = shown[i] < n ? { idx: i, max: shown[i] } : null;
       }
       rebuildPrefix();
       return true;
     }
 
-    // Active chapter re-measured in place (e.g. font/note settled): update its own count without shifting starts[i].
+    // Active chapter re-measured in place (e.g. font/note settled): update its own count without shifting starts[i],
+    // while preserving any backward-step cap so repeated settlement callbacks never jump forward.
     currentIdx = i;
-    if (shown[i] !== n) {
-      shown[i] = n;
+    const eff = backCap && backCap.idx === i ? Math.min(n, backCap.max) : n;
+    if (shown[i] !== eff) {
+      shown[i] = eff;
       const cal = calibratedCpp();
       if (i === 0) {
         for (let j = 1; j < C; j++) shown[j] = best(j, cal);
