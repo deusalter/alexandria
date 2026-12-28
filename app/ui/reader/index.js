@@ -145,7 +145,7 @@ export function mount(host, route, ctx) {
   const onBookScroll = () => { lastScrollAt = performance.now(); bookPages?.pause(); };
   scroller.addEventListener('scroll', onBookScroll, { passive: true });
   bookPages = makeBookPages({
-    book, flow, faceId, local: ctx.local,
+    book, flow, faceId,
     isBusy: () => flow.leafBusy || (performance.now() - lastScrollAt < 650) || notes.showing || Boolean(root.contains(document.activeElement) && document.activeElement.matches(EDITING)),
     onUpdate: () => { if (!dead) { tellPlace(); flow.syncFolios(); if (panel.open) panel.draw(); } },
   });

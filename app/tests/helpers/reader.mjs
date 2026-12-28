@@ -36,7 +36,7 @@ export async function openReader(books = ['w-moby-dick'], beside = null) {
     },
     // Several checks at once, but only a few copies of the app open at a time.
     async together(checks, most = 4) { const left = checks.slice(); aside = true; try { await Promise.all(Array.from({ length: most }, async () => { while (left.length) await left.shift()(); })); } finally { aside = false; } for (const c of browser.contexts()) await c.close(); },
-    async restart() { srv = await srv.restart(); },
+    async restart(options) { srv = await srv.restart(options); },
     async finish() { if (errors.length) { console.log('FAIL the page raised errors: ' + [...new Set(errors)].slice(0, 3).join(' | ')); } await browser.close(); for (const x of [{ stop: () => srv.stop(false), dir }, ...also]) { await x.stop(); fs.rmSync(x.dir, { recursive: true, force: true }); } process.exit(runner.finish() || errors.length ? 1 : 0); },
   };
   return t;
