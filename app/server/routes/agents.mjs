@@ -78,8 +78,8 @@ export const routes = [
   {
     method: 'GET',
     path: '/api/agents',
-    async handler(_req, res, { archiveDir, sendJson }) {
-      const agents = await listAgents(archiveDir);
+    async handler(_req, res, { archiveDir, query, sendJson }) {
+      const agents = await listAgents(archiveDir, { force: parseBoolParam(query?.get('refresh')) });
       sendJson(res, 200, agents);
     },
   },

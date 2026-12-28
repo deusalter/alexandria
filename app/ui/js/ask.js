@@ -17,6 +17,7 @@ import { offerSkills } from './project-rules.js';
 import { state } from './state.js';
 import { store } from './store.js';
 import { askServer, newRun, stopRun } from './stream.js';
+import { fetchAgents, invalidateAgents, knownAgentList, usableAgents } from './yours.js';
 import { headOf, offsetAt, rangeOf as spanOf, runs } from '../reader/offsets.js';
 
 /* The open dialogue, or null: { about, at, mark, view, id, turns, crux, run, out, from }. about is what it asks about
@@ -27,26 +28,13 @@ let draft = ''; // words you wrote and did not send, until a line has them
 const draftFor = () => { const words = draft; draft = ''; return words; };
 const unsaid = (...words) => { draft = [...words, draft].filter(Boolean).join('\n'); };
 
-// ---------- which agents are installed ----------
-export const NO_AGENT = 'No agent is installed on this computer.'; // and where to get one: no-agent.js
-let known = null; // { at, map: { id: { installed, version } } }
-let asking = null;
-const knownAgents = () => (known && Date.now() - known.at < 15000 ? known.map : null);
-/** Which agents are on this computer. Fails when the server cannot be reached. */
-function findAgents() {
-  asking = asking || api('GET', '/api/agents').then(data => {
-    const list = Array.isArray(data) ? data : data.agents;
-    const map = Object.fromEntries(AGENTS.map(id => [id, list.find(x => x.id === id) || { installed: false }]));
-    known = { at: Date.now(), map };
-    return map;
-  }).finally(() => { asking = null; });
-  return asking;
-}
-const installed = map => AGENTS.filter(id => map && map[id] && map[id].installed === true);
-/** The agents that are on this computer. */
-export const agentsHere = async () => installed(knownAgents() || (await findAgents()));
-function usualAgent(map) {
-  const have = installed(map), last = store.get('lastAgent', null);
+// ---------- which agents are yours ----------
+export const NO_AGENT = 'No agent chosen.';
+const findAgents = (force = false) => fetchAgents({ force });
+/** Your taken agents that are installed on this computer. */
+export const agentsHere = async () => usableAgents(knownAgentList() || (await findAgents()));
+function usualAgent(have) {
+  const last = store.get('lastAgent', null);
   return have.includes(last) ? last : have[0] || null;
 }
 
@@ -439,34 +427,36 @@ function draw(o, notice, shut = null) {
   // Asked on, two answers that faced each other make room for the next one.
   if (o.out && o.out.two !== twoOf(o)) openOut(o, canOpen(o.about) || twoOf(o)); else if (o.out) o.out.draw();
 }
-async function findWho(o) {
-  let map = knownAgents();
-  try { map = map || (await findAgents()); } catch (e) { draw(o, 'The server cannot be reached.'); return; }
-  const have = installed(map), last = lastOf(o);
-  o.view.draw({ agents: have, agent: last && have.includes(last.by) ? last.by : usualAgent(map), notice: have.length ? '' : NO_AGENT, shut: null });
+async function findWho(o, force = false) {
+  let list = force ? null : knownAgentList();
+  try { list = list || (await findAgents(force)); } catch (e) { draw(o, 'The server cannot be reached.'); return; }
+  const have = usableAgents(list), last = lastOf(o);
+  o.view.draw({ agents: have, agent: last && have.includes(last.by) ? last.by : usualAgent(have), notice: '', shut: null });
   draw(o);
 }
 
-// You may have been away to install one: then the line is there, and the keyboard in it if it was in the dialogue.
-addEventListener('focus', async () => {
-  const o = open;
-  if (!known || installed(known.map).length) return;
-  known = null; // whoever asks next looks again
-  if (!o) return;
-  await findWho(o);
-  if (open === o && installed(known?.map).length && o.view.attended) o.view.focus();
+on('agents:yours', () => {
+  if (open) findWho(open);
 });
 
-/** Whoever you name with @ goes, as when you ask. After that the names under the question say who. False if that one is not
-    here: then nobody goes, until you name another or none. Who is here was found out when the question was opened. */
+// You may have been away to install one: then the line is there, and the keyboard in it if it was in the dialogue.
+addEventListener('focus', async () => {
+  const o = open, list = knownAgentList();
+  if (!list || usableAgents(list).length) return;
+  invalidateAgents(); // whoever asks next looks again
+  if (!o) return;
+  await findWho(o, true);
+  if (open === o && usableAgents(knownAgentList() || []).length && o.view.attended) o.view.focus();
+});
+
+/** Whoever you name with @ goes, among your taken agents. After that the names under the question say who. */
 function heed(o) {
-  const named = addressee(o.view.words), have = installed(known?.map), lacks = !!named && !!have.length && !have.includes(named);
-  if (lacks) draw(o, agentName(named) + ' is not installed on this computer.');
-  if (named === o.named && lacks === !!o.lacks) return !lacks;
-  if (named && !lacks) o.view.draw({ agent: named, notice: '' });
-  Object.assign(o, { named, lacks });
+  const have = usableAgents(knownAgentList() || []), named = addressee(o.view.words, have);
+  if (named === o.named && !o.lacks) return true;
+  if (named) o.view.draw({ agent: named, notice: '' });
+  Object.assign(o, { named, lacks: false });
   o.slip?.look();
-  return !lacks;
+  return true;
 }
 function wholeOf(about) {
   const id = about.textId || about.ref, x = A.get(id);
@@ -480,7 +470,7 @@ function through(about) {
 
 /** The question goes off with an agent that reads for it: this book or draft, a shelf, or what you choose on the errands' page. The words you chose go along. */
 async function errand(o, yes) {
-  if (yes && !knownAgents()) { await findAgents().catch(() => {}); if (open !== o || o.slip) return; } // one may have been installed since
+  if (yes && !knownAgentList()) { await findAgents().catch(() => {}); if (open !== o || o.slip) return; } // one may have been installed since
   if (!yes) {
     const original = exchanges(o.turns).at(-1)?.asked?.text;
     o.named = null;
@@ -492,7 +482,8 @@ async function errand(o, yes) {
     return;
   }
   const last = exchanges(o.turns).at(-1);
-  const by = last?.answers.findLast(t => t.status === 'done')?.by;
+  const have = usableAgents(knownAgentList() || []);
+  const by = last?.answers.findLast(t => t.status === 'done' && have.includes(t.by))?.by || have[0];
   const { about } = o, book = wholeOf(about);
   if (!book || !by || !last.asked?.text || open !== o) return;
   if (o.view.words.trim()) return;
@@ -500,7 +491,7 @@ async function errand(o, yes) {
   o.view.draw({ agent: by });
   heed(o);
   const gone = () => { if (open === o) closeSent(o); };
-  const question = () => withoutHandle(o.view.words), anchor = about.chosen ? anchorOf(about) : null;
+  const question = () => withoutHandle(o.view.words, have), anchor = about.chosen ? anchorOf(about) : null;
   const s = o.slip = slip({ book: book.id, anchor, agent: () => (o.lacks ? null : o.view.agent), question, cancel: () => errand(o, false), gone });
   o.view.draw({ slip: s });
   s.focus();
@@ -577,15 +568,15 @@ export function openAsk({ direct = false } = {}) {
 
 /** What you wrote is on its way: true if it could be sent. */
 function send(o, words) {
-  const named = addressee(words), agent = named || o.view.agent, say = withoutHandle(words);
+  const have = usableAgents(knownAgentList() || []);
+  const named = addressee(words, have), agent = named || o.view.agent, say = withoutHandle(words, have);
   if (!say) return false;
   if (!named && !o.turns.length && o.view.two) { askTwo(o, say); return false; }
   if (!agent) { // sent before it was known who is here
     findWho(o).then(() => { if (open === o && o.view.agent) o.view.submit(); });
     return false;
   }
-  const have = installed(knownAgents() || {});
-  if (have.length && !have.includes(agent)) { draw(o, agentName(agent) + ' is not installed on this computer.'); return false; }
+  if (have.length && !have.includes(agent)) { draw(o, agentName(agent) + ' is not among your agents.'); return false; }
   store.set('lastAgent', agent);
   o.view.draw({ agent, notice: '' });
   // In the Graph a request is about the drawing, unless you chose something in it to ask about.

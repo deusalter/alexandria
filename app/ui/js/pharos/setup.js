@@ -10,11 +10,13 @@ import { goOnAdding } from '../adding.js';
 import { A, AGENTS, agentName, api } from '../archive.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
+import { comingBack, getIt } from '../no-agent.js';
 import { toast } from '../pieces.js';
 import { go } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { themes, turn, userSetTheme } from '../themes.js';
+import { commitDefaultTaken, fetchAgents, setAgentTaken, takenIds } from '../yours.js';
 
 const SIX_LOOKS = [
   { id: 'mordant', dayLight: 'day' },
@@ -61,9 +63,10 @@ export function mountPharosSetup(host, { onOpenLibrary, onBringIn } = {}) {
   );
   const looksGrid = h('div', { class: 'ph-looks', role: 'radiogroup', 'aria-label': 'The look' });
 
+  let agentList = null;
   const openBtn = h('button', {
     type: 'button', class: 'primary ph-open-lib',
-    onclick: () => { if (onOpenLibrary) onOpenLibrary(); else go('#library', { replace: true }); },
+    onclick: () => { commitDefaultTaken(agentList); if (onOpenLibrary) onOpenLibrary(); else go('#library', { replace: true }); },
   }, 'Open your library');
 
   const page = h('section', { class: 'ph-setup', 'aria-label': 'Make it yours' },
@@ -181,28 +184,45 @@ export function mountPharosSetup(host, { onOpenLibrary, onBringIn } = {}) {
     }).catch(() => {});
   });
 
-  // ---- Band 2: Who may help (installed agents only, unticked by default) ----
-  const allowed = new Set(store.get('agents.allowed', []) || []);
-  api('GET', '/api/agents').then((res) => {
-    if (!page.isConnected) return;
-    const list = Array.isArray(res) ? res : res?.agents || [];
-    const installed = AGENTS.filter((id) => list.find((a) => a.id === id)?.installed);
-    if (!installed.length) { agentsBand.hidden = true; return; }
+  // ---- Band 2: Who may help (found & signed-in taken already; one press to take or leave; missing says so with Get it) ----
+  const drawAgents = (list) => {
+    agentList = list;
     agentsBand.hidden = false;
-    agentsBox.replaceChildren(...installed.map((id) => {
-      const box = h('input', {
-        type: 'checkbox', checked: allowed.has(id) ? '' : null,
-        onchange: () => {
-          if (box.checked) allowed.add(id); else allowed.delete(id);
-          const next = [...allowed];
-          store.set('agents.allowed', next);
-          if (next.length) store.set('lastAgent', next[0]);
-          else if (store.get('lastAgent', null) === id) store.set('lastAgent', null);
+    const taken = new Set(takenIds(list));
+    agentsBox.replaceChildren(...AGENTS.map((id) => {
+      const a = list.find((x) => x.id === id) || { id, installed: false, signedIn: false };
+      if (!a.installed) {
+        return h('span', { class: 'ph-ag-missing', 'data-agent': id },
+          h('span', { class: 'ph-ag-name', 'data-agent': id }, agentName(id)),
+          h('span', { class: 'ph-ag-state' }, '· Not installed'),
+          getIt(id),
+        );
+      }
+      const onNow = taken.has(id);
+      const btn = h('button', {
+        type: 'button',
+        class: 'ph-ag-toggle',
+        'data-agent': id,
+        'aria-pressed': String(onNow),
+        onclick: () => {
+          setAgentTaken(id, btn.getAttribute('aria-pressed') !== 'true', list);
+          drawAgents(list);
+          agentsBox.querySelector(`.ph-ag-toggle[data-agent="${id}"]`)?.focus({ preventScroll: true });
         },
-      });
-      return h('label', { class: 'ph-agent' }, box, h('span', null, agentName(id)));
+      }, h('span', { class: 'ph-ag-mark', 'aria-hidden': 'true' }), agentName(id));
+      return h('span', { class: 'ph-ag-item' },
+        btn,
+        a.signedIn === false ? h('span', { class: 'ph-ag-state' }, 'Not signed in') : null,
+      );
     }));
+  };
+  const loadAgents = (force = false) => fetchAgents({ force }).then((list) => {
+    if (page.isConnected) drawAgents(list);
   }).catch(() => { agentsBand.hidden = true; });
+  loadAgents(false);
+  const offBack = comingBack(() => {
+    if (page.isConnected && agentList?.some((a) => !a.installed)) loadAgents(true);
+  });
 
   // ---- Band 3: Six real live windows into the person's shelf or the ten classics ----
   const frames = [];
@@ -250,6 +270,7 @@ export function mountPharosSetup(host, { onOpenLibrary, onBringIn } = {}) {
   return {
     focus: () => openBtn,
     destroy() {
+      offBack();
       offTheme();
       ro?.disconnect();
       page.remove();

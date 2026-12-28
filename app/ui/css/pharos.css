@@ -273,9 +273,34 @@ body.in-pharos #main { top: 0; background: #040404; }
 .ph-other { color: var(--ground-soft, var(--ink-soft)); }
 .ph-other:hover { color: var(--ground-ink, var(--ink)); }
 
-.ph-agents { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 32px; }
-.ph-agent { display: inline-flex; align-items: center; gap: 9px; font-size: clamp(16px, 1.05vw, 19px); cursor: pointer; }
-.ph-agent input { width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; }
+.ph-agents { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px 34px; }
+.ph-ag-item { display: inline-flex; align-items: baseline; gap: 10px; }
+.ph-ag-toggle {
+  display: inline-flex; align-items: center; gap: 9px; min-height: 32px;
+  padding: 2px 0 4px; border: 0; border-bottom: 2px solid transparent;
+  background: transparent; cursor: pointer; font-size: clamp(17px, 1.1vw, 20px); line-height: 1.2;
+  color: var(--ground-soft, var(--ink-soft)); transition: color var(--m-1, 120ms), border-color var(--m-1, 120ms);
+}
+.ph-ag-toggle[data-agent=claude] { font-family: var(--f-claude); --ag-ink: var(--v-claude, var(--p-claude)); }
+.ph-ag-toggle[data-agent=codex] { font-family: var(--f-codex); --ag-ink: var(--v-codex, var(--p-codex)); font-size: clamp(15px, 0.98vw, 18px); }
+.ph-ag-toggle[data-agent=antigravity] { font-family: var(--f-antigravity); --ag-ink: var(--v-antigravity, var(--p-antigravity)); }
+.ph-ag-toggle[aria-pressed=true] { color: var(--ag-ink); border-bottom-color: var(--ag-ink); }
+.ph-ag-toggle:hover { color: var(--ag-ink); }
+.ph-ag-mark {
+  display: inline-block; width: 10px; height: 10px; box-sizing: border-box; flex: none;
+  border: 1.5px solid currentColor; background: transparent;
+}
+.ph-ag-toggle[aria-pressed=true] .ph-ag-mark { background: currentColor; }
+.ph-ag-missing { display: inline-flex; align-items: baseline; gap: 10px; min-height: 32px; }
+.ph-ag-name { color: var(--ground-soft, var(--ink-soft)); font-size: clamp(17px, 1.1vw, 20px); }
+.ph-ag-name[data-agent=claude] { font-family: var(--f-claude); }
+.ph-ag-name[data-agent=codex] { font-family: var(--f-codex); font-size: clamp(15px, 0.98vw, 18px); }
+.ph-ag-name[data-agent=antigravity] { font-family: var(--f-antigravity); }
+.ph-ag-state { font-family: var(--f-label); font-size: var(--t-2, 14px); color: var(--ground-soft, var(--ink-soft)); }
+.ph-ag-missing a {
+  font-family: var(--f-label); font-size: var(--t-2, 14px); color: var(--ground-ink, var(--ink));
+  text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 1px;
+}
 
 .ph-band-looks { flex: 1 1 auto; }
 .ph-looks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(10px, 1.4vh, 18px) clamp(14px, 1.6vw, 24px); }
