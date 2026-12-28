@@ -28,6 +28,7 @@ import { isScan, readScan, partsOfScan } from './pdf-scan.mjs';
 import { drawnOn } from './pdf-drawn.mjs';
 import { findTables, goOnOverPages, mayHoldTable, partedByLines, raised, ruler, wordsOf as wordsOfTable } from './pdf-tables.mjs';
 import { findFigures, isFigureCaption } from './pdf-figures.mjs';
+import { promotePlainChapterHeadings } from './plain-chapters.mjs';
 
 const require = createRequire(import.meta.url);
 const { hyphenateSync } = hyphenEnUs;
@@ -2950,6 +2951,42 @@ function splitBlocksIntoSections(rawBlocks, outlineTree, pageCount, pages, short
           blocks: slice,
           outlineNodes: [],
         });
+      }
+    }
+  }
+
+  // Fallback 1b: plain-paragraph chapter headings (repeated speaker names, printed TOC witness, numbered plain lines).
+  if (sections.length === 0) {
+    const promoted = promotePlainChapterHeadings(rawBlocks, { title: shortTitle || '', level: 2 });
+    if (promoted) {
+      const plainIndices = [];
+      for (let i = 0; i < rawBlocks.length; i++) {
+        if (rawBlocks[i].plain && rawBlocks[i].begins) plainIndices.push(i);
+      }
+      if (plainIndices.length >= 3 && plainIndices.length <= 250) {
+        if (plainIndices[0] > 0) {
+          sections.push({
+            title: shortTitle || 'Opening',
+            depth: 0,
+            tocPath: [shortTitle || 'Opening'],
+            blocks: rawBlocks.slice(0, plainIndices[0]),
+            outlineNodes: [],
+          });
+        }
+        for (let i = 0; i < plainIndices.length; i++) {
+          const start = plainIndices[i];
+          const end = i + 1 < plainIndices.length ? plainIndices[i + 1] : rawBlocks.length;
+          const slice = rawBlocks.slice(start, end);
+          if (!slice.length) continue;
+          const title = collapseProseWhitespace(rawBlocks[start].text).slice(0, 120) || `Section ${i + 1}`;
+          sections.push({
+            title,
+            depth: 0,
+            tocPath: [title],
+            blocks: slice,
+            outlineNodes: [],
+          });
+        }
       }
     }
   }

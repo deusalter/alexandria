@@ -33,10 +33,12 @@ function compactKey(s) {
 }
 
 function stripTocPageTrail(line) {
-  return String(line || '')
-    .replace(/\s*(?:\.\s*){2,}\s*(?:\d{1,4}|[ivxlcdm]{1,6})?\s*$/i, '')
-    .replace(/\s+(?:\d{1,4}|[ivxlcdm]{1,6})\s*$/i, '')
-    .trim();
+  let s = String(line || '').replace(/\s*(?:\.\s*){2,}\s*(?:\d{1,4}|[ivxlcdm]{1,6})?\s*$/i, '').trim();
+  const trail = /^(.+?)\s+(?:\d{1,4}|[ivxlcdm]{1,6})\s*$/i.exec(s);
+  if (trail && !/^(?:chapter|chap\.?|part|book|letter|act|scene|canto|stave|section|volume|vol\.?|lecture|sermon)$/i.test(trail[1].trim())) {
+    s = trail[1].trim();
+  }
+  return s;
 }
 
 function closeMatch(a, b, maxDist = 1) {
@@ -188,7 +190,7 @@ function promoteByPrintedToc(items, toc, titleKeys) {
     if (!raw || raw.length > 110) continue;
     // Running head with a page number at start/end is never a chapter opening
     if (/^\d{1,4}\s+\S/.test(raw) || /\S\s+\d{1,4}$/.test(raw)) continue;
-    if (!endsParagraphCleanly(items[i - 1])) continue;
+    if (i > toc.end + 1 && !endsParagraphCleanly(items[i - 1])) continue;
 
     const c = compactKey(raw);
     if (c.length < 3 || titleKeys.has(c)) continue;
