@@ -304,6 +304,10 @@ await check('Moby-Dick Chapter 42 exact count after all chapters are counted: th
   const pagePct = Math.round((cur / tot) * 1000) / 10;
   ok(Math.abs(pagePct - sc.pct) < 5, `page share (${pagePct}% = ${pg.raw}) tracks book share (${sc.pct}%) closely`);
   console.log(`MOBY_CH42_EXACT scrolled="${sc.raw}" pages="${pg.raw}" folios="${pg.fl}/${pg.fr}" pagePct=${pagePct}% bookPct=${sc.pct}%`);
+  // Restore scrolled default in server state so subsequent checks start in scrolled mode.
+  await p.click('.read-foot button:text-is("Pages")');
+  await p.waitForSelector('.book.scrolled');
+  await p.waitForFunction(async () => (await (await fetch('/api/state')).json()).state?.type?.turned === false);
   await p.close();
 });
 
@@ -405,6 +409,7 @@ await check('Contents, Go to page (G), Search, Bookmarks, Marks, and Key list al
 
 await check('Long >420-block chapter keeps estimate uncertain in Scrolled, then matches exact count after Pages measures it', async () => {
   const p = await t.page('#reader/t-yes-1', { w: 1920, h: 1080, query: '?theme=proof&light=night', init: keepsNothing });
+  await p.waitForSelector('.book.scrolled');
   await p.waitForFunction(() => /^[\d,]+ of ~?[\d,]+$/.test(document.querySelector('.read-n')?.textContent || ''));
   const scEst = await p.evaluate(() => ({
     raw: document.querySelector('.read-n').textContent,
