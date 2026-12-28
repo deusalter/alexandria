@@ -153,6 +153,16 @@ html[data-theme=proof] :is(.dl-dock, .menu, .menu-list, .qbox, .summon.composer)
   border-color: var(--pf-edge);
   box-shadow: 0 10px 30px var(--pf-shadow);
 }
+html[data-theme=proof][data-light=night] .reading-host .selbar {
+  --leaf: var(--pf-sheet);
+  background: var(--pf-sheet);
+  color: var(--mk);
+  border: 1px solid var(--pf-edge);
+  box-shadow: 0 10px 30px var(--pf-shadow), 0 2px 8px var(--pf-shadow);
+}
+html[data-theme=proof][data-light=night] .reading-host .selbar button:hover {
+  background: color-mix(in srgb, var(--ink) 12%, transparent);
+}
 html[data-theme=proof] :is(.reading-host:has(> .page-panel:not([hidden], .pp-searching)), .desk-host:has(> .desk-panel:not([hidden], .pp-searching)))::after,
 html[data-theme=proof] body.hand-open :is(.reading-host, .desk-host)::after {
   content: "";
