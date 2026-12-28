@@ -10,10 +10,11 @@ const { hyphenateSync } = hyphenEnUs;
 const KEEP_HYPHEN_PREFIXES = new Set([
   'self', 'non', 'anti', 'semi', 'ex', 'all', 'cross', 'vice', 'quasi', 'pseudo', 'counter', 'half', 'well', 'ill',
 ]);
-const BOUND_HYPHEN_PREFIXES = new Set([
-  'un', 'in', 'im', 'ir', 'il', 're', 'de', 'ex', 'en', 'em', 'be', 'al', 'ad', 'ab', 'at',
-  'co', 'con', 'com', 'dis', 'mis', 'mal', 'non', 'per', 'pre', 'pro', 'sub', 'sup', 'tra', 'trans',
-  'int', 'inter', 'intra', 'over', 'under', 'out', 'fore', 'for', 'up', 'down', 'mid', 'ec', 'multi',
+const FRENCH_STOPWORDS = new Set([
+  'le', 'la', 'les', 'de', 'des', 'du', 'un', 'une', 'et', 'dans', 'sur', 'pour', 'que', 'qui', 'ne', 'pas', 'est', 'sont', 'avec', 'mais', 'ce', 'cette', 'ces', 'nous', 'vous', 'aux', 'au',
+]);
+const ENGLISH_STOPWORDS = new Set([
+  'the', 'of', 'and', 'to', 'in', 'that', 'is', 'was', 'for', 'with', 'are', 'not', 'you', 'they', 'from', 'have', 'had', 'this', 'but',
 ]);
 // Short two-letter words that could meet across broken dialogue ("do- or", "he- at", "be- at"):
 // only join mid-line when TeX hyphenation actually allows a break between them ("in- to" -> "into").
@@ -159,13 +160,26 @@ export function buildBookVocabulary(chapters) {
     }
   }
 
-  const enStop = ['the', 'of', 'and', 'to', 'in'].reduce((s, w) => s + (words.get(w) || 0), 0);
-  const frStop = ['le', 'la', 'de', 'des', 'et', 'les', 'un', 'une'].reduce((s, w) => s + (words.get(w) || 0), 0);
-  const detectedLang = total >= 40
-    ? (frStop > enStop && frStop > total * 0.08 ? 'fr' : enStop > total * 0.08 ? 'en' : null)
+  const enStop = [...ENGLISH_STOPWORDS].reduce((s, w) => s + (words.get(w) || 0), 0);
+  const frStop = [...FRENCH_STOPWORDS].reduce((s, w) => s + (words.get(w) || 0), 0);
+  const detectedLang = total >= 12
+    ? (frStop > enStop * 1.5 && frStop >= Math.max(3, total * 0.08) ? 'fr' : enStop > frStop * 1.5 && enStop >= Math.max(3, total * 0.08) ? 'en' : null)
     : null;
 
   return { words, hyphenated, detectedLang };
+}
+
+function looksFrenchText(raw) {
+  if (!raw || typeof raw !== 'string') return false;
+  let en = 0;
+  let fr = 0;
+  let total = 0;
+  for (const m of raw.toLowerCase().matchAll(/\p{L}{2,}/gu)) {
+    total++;
+    if (FRENCH_STOPWORDS.has(m[0])) fr++;
+    if (ENGLISH_STOPWORDS.has(m[0])) en++;
+  }
+  return total >= 6 && fr >= 2 && fr > en * 1.5;
 }
 
 function makeDictionaryCache() {
@@ -262,10 +276,6 @@ export function decideJoin(left, right, { marker, isEnglish, bookWords, bookHyph
   // Confirmed solid word (in the book itself or in the English dictionary).
   if (inBookJoined || inDictJoined) {
     return 'join';
-  }
-  // Explicit end-of-line compound of two real words ("dark-\nleaved", "blood-\nstains"): keep hyphen, close space.
-  if (isLine && isEnglish && dict.word(l) && dict.word(r) && !BOUND_HYPHEN_PREFIXES.has(l)) {
-    return 'hyphen';
   }
   return 'leave';
 }
@@ -459,8 +469,9 @@ export function mendBrokenWordsInBook(workMeta, builtTexts) {
   const dict = makeDictionaryCache();
 
   const bookExplicitEn = isEnglishLanguage(workMeta.language);
-  const bookIsFrench = isFrenchLanguage(workMeta.language) || (!workMeta.language || /^none$/i.test(workMeta.language) ? vocab.detectedLang === 'fr' : false);
-  const bookIsEnglish = bookExplicitEn !== null ? bookExplicitEn : vocab.detectedLang === 'en';
+  // Plain-text importers default missing language metadata to "English"; vocabulary detection overrides that for French books.
+  const bookIsFrench = isFrenchLanguage(workMeta.language) || vocab.detectedLang === 'fr';
+  const bookIsEnglish = bookIsFrench ? false : (bookExplicitEn !== null ? bookExplicitEn : vocab.detectedLang === 'en');
 
   let totalMends = 0;
   const changedChars = new Map();
@@ -481,7 +492,7 @@ export function mendBrokenWordsInBook(workMeta, builtTexts) {
       const bLang = b.lang || '';
       const bExplicitEn = bLang ? isEnglishLanguage(bLang) : null;
       const isEnglish = bExplicitEn !== null ? bExplicitEn : (bLang ? false : chapIsEnglish);
-      const keepPunctSpace = bLang ? isFrenchLanguage(bLang) : chapIsFrench;
+      const keepPunctSpace = bLang ? isFrenchLanguage(bLang) : (chapIsFrench || looksFrenchText(b.text));
 
       if (b.text) {
         const lineHyphenAt = Array.isArray(b._lineHyphenAt) && b._lineHyphenAt.length ? new Set(b._lineHyphenAt) : null;

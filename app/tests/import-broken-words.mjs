@@ -86,8 +86,8 @@ try {
       'by Clara Vance',
       '',
       'All needless mat-',
-      'ters were settled. The well-known pilot spoke of to-day and to-mor-',
-      'row and of the well- known lantern that burned to-',
+      'ters were settled. The well-known pilot spoke of to-day, to-mor-',
+      'row, and the dark-leaved oaks beside the well- known lantern that burned to-',
       'day by the dark-',
       'leaved pier. The four dis-',
       'tinct bells rang at 7 : 30 ; indeed, the horse-',
@@ -99,7 +99,8 @@ try {
       '',
       'ing tide carry the boat past the wall.',
       '',
-      'She paused: "Wait-" he said. "Wait- what did you mean? I thought- maybe',
+      'She paused: "Wait-" he said. "Wait-',
+      'what did you mean? I thought- maybe',
       'we could do- or not do it, and Wait- John! The rope — old -- and worn - held."',
     ].join('\n');
     const { chapters } = await importAndRead(Buffer.from(txt, 'utf8'), 'harbour.txt');
@@ -107,7 +108,7 @@ try {
     const p0 = texts.find((t) => t.startsWith('All needless'));
     assert.ok(p0.includes('matters were settled.'), p0);
     assert.ok(p0.includes('well-known pilot'), p0);
-    assert.ok(p0.includes('to-day and to-morrow'), p0);
+    assert.ok(p0.includes('to-day, to-morrow'), p0);
     assert.ok(p0.includes('well-known lantern'), p0);
     assert.ok(p0.includes('burned to-day by the dark-leaved pier.'), p0);
     assert.ok(p0.includes('four distinct bells rang at 7:30; indeed, the horseshoe bay'), p0);
@@ -162,6 +163,25 @@ try {
     const { chapters: mixChaps } = await importAndRead(makeEpub('Letters', mixedHtml, { lang: 'en' }), 'letters.epub');
     assert.equal(mixChaps[0].blocks[0].text, 'He replied in French: « Pourquoi pas ? C’est vrai ; allons-y ! »');
     assert.equal(mixChaps[0].blocks[1].text, 'Then he answered in English; indeed, it was late? Yes!');
+    // French TXT without a Language header still preserves French punctuation spacing.
+    const frTxt = 'Le soleil se couche sur la mer ; le vent souffle dans les arbres et les oiseaux se taisent. Pourquoi rester ici ? La nuit tombe et la route est longue ! Nous devons rentrer avant que les enfants ne se mettent en chemin.\n';
+    const { chapters: frTxtChaps } = await importAndRead(Buffer.from(frTxt, 'utf8'), 'soleil.txt');
+    assert.equal(frTxtChaps[0].blocks[0].text, frTxt.trim());
+
+    // A stanza with one hyphenated line still stays verse, and interrupted dialogue across paragraphs stays apart.
+    const poemTxt = 'The moon is high,\nThe sea is still,\nThe well-\nknown path climbs up the hill.\n';
+    const { chapters: stanzaChaps } = await importAndRead(Buffer.from(poemTxt, 'utf8'), 'stanza.txt');
+    assert.equal(stanzaChaps[0].blocks[0].kind, 'verse', 'stanza with one hyphenated line stays verse');
+
+    const cutDialogueHtml = '<p>He asked, "Wait-</p><p>what did you say?"</p>';
+    const { chapters: dlgChaps } = await importAndRead(makeEpub('Dialogue', cutDialogueHtml), 'dialogue.epub');
+    assert.equal(dlgChaps[0].blocks.length, 2, 'interrupted dialogue across paragraphs must not merge');
+    assert.equal(dlgChaps[0].blocks[0].text, 'He asked, "Wait-');
+    assert.equal(dlgChaps[0].blocks[1].text, 'what did you say?"');
+
+    const cutDialogueTxt = 'He asked, "Wait-\nwhat did you say?"\n';
+    const { chapters: dlgTxtChaps } = await importAndRead(Buffer.from(cutDialogueTxt, 'utf8'), 'dialogue.txt');
+    assert.equal(dlgTxtChaps[0].blocks[0].text, 'He asked, "Wait- what did you say?"');
   });
 
   await check('Poetry, plays, tables, and code blocks are never altered', async () => {

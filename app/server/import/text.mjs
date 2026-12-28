@@ -236,11 +236,23 @@ function looksLikeVerseChunk(rawLines, { docNarrowCol = 0 } = {}) {
   }
 
   const pairs = trimmed.length - 1;
-  // Hard-wrapped prose with hyphenated line breaks ("dis-\ntorted") is never verse.
+  // Hard-wrapped prose with hyphenated line breaks ("dis-\ntorted") is not verse, unless
+  // surrounding lines carry clear verse cues (e.g. a stanza with capitalized line starts and only one hyphenated break).
+  let hyphenBreaks = 0;
+  let verseCapStarts = 0;
+  let lowerCont = 0;
   for (let i = 0; i < pairs; i++) {
-    if (/\p{L}[-\u00AC\u00AD\u2010\u2011]$/u.test(trimmed[i]) && !/--$/.test(trimmed[i]) && /^\p{Ll}/u.test(trimmed[i + 1])) {
-      return false;
+    const cur = trimmed[i];
+    const next = trimmed[i + 1];
+    if (/\p{L}[-\u00AC\u00AD\u2010\u2011]$/u.test(cur) && !/--$/.test(cur) && /^\p{Ll}/u.test(next)) {
+      hyphenBreaks++;
     }
+    const nextLead = next.replace(/^["'“‘(\[—–-]+/, '');
+    if (/^\p{Ll}/u.test(nextLead)) lowerCont++;
+    else if (/^\p{Lu}/u.test(nextLead) && !/[.!?]["”’)\]]*$/.test(cur)) verseCapStarts++;
+  }
+  if (hyphenBreaks >= 2 || (hyphenBreaks === 1 && verseCapStarts === 0 && lowerCont >= Math.ceil(pairs / 2))) {
+    return false;
   }
   if (wrappedCount / pairs >= 0.35) return false;
 
