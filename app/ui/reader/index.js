@@ -186,7 +186,9 @@ export function mount(host, route, ctx) {
   let pace, placed = null, marked = null;
   const count = h('span', { class: 'read-n', title: 'Go to page (G)', onclick: () => { if (!scan) toggleGoto(count); } });
   const leftEl = h('span', { class: 'read-left', hidden: true });
-  function tellPlace() {
+  const stateOf = (p = at) => (p ? { block: p.block, at: p.at, ...(scan && original ? { leaf: original.page } : {}), ...visiting() } : null);
+  const fromOf = (p) => (p ? { hash: '#reader/' + p.textId, state: { block: p.block, at: p.at, ...(p.leaf != null ? { leaf: p.leaf } : {}), ...('visit' in p ? { visit: p.visit, sought: p.sought } : {}) } } : null);
+  function tellPlace(jumpedFrom = null) {
     if (!at) return; const c = book.chapter(at.textId), top = at.block == null; original?.follow(leafOf(at));
     if (scan) { at.book = original.page / original.count; for (const b of flow.active?.col.querySelectorAll('.scanned button') || []) { const yes = +b.dataset.leaf === original.page; if (yes !== b.hasAttribute('aria-current')) { b.toggleAttribute('aria-current', yes); if (yes) b.scrollIntoView({ block: 'nearest' }); } } }
     thread.style.setProperty('--at', at.book.toFixed(4));
@@ -216,9 +218,15 @@ export function mount(host, route, ctx) {
     if (gotoOpen) updateGotoHint();
     pace?.moved(); placed = says; const m = !!here(); if (m !== marked) { marked = m; buttons.mark.textContent = m ? 'Bookmarked' : 'Bookmark'; buttons.mark.setAttribute('aria-pressed', String(m)); ribbon.hidden = !m; }
     clearTimeout(sheetKept); rested = null;
+    // Previewing rows in Contents/Search must not overwrite history until you commit the jump.
+    if (panel?.open && panel.from && !jumpedFrom) return;
     // The address you came by stays while its chapter is on its way; one that names a passage, until you read on.
-    if (asked && (asked.coming || (asked.passage === at.textId && !at.read))) return; asked = null;
-    const address = () => { rested = null; if (!dead) ctx.replace?.('#reader/' + (named = at.textId), { state: { block: at.block, at: at.at, ...visiting() } }); };
+    if (!jumpedFrom && asked && (asked.coming || (asked.passage === at.textId && !at.read))) return; asked = null;
+    if (jumpedFrom && ctx.push) {
+      ctx.push('#reader/' + (named = at.textId), { state: stateOf(at), from: fromOf(jumpedFrom) });
+      return;
+    }
+    const address = () => { rested = null; if (!dead) ctx.replace?.('#reader/' + (named = at.textId), { state: stateOf(at) }); };
     if (named !== at.textId) address(); else sheetKept = setTimeout(rested = address, 250);   // the chapter at once, the words when you rest
   }
   const closing = () => { clearTimeout(sheetKept); rested?.(); }; addEventListener('alexandria:closing', closing);   // or when the window closes: the app opens at the address
@@ -243,21 +251,29 @@ export function mount(host, route, ctx) {
   // A place you leave remembers whether it was a passage you had come for: you come back to it as to one. was: you were there, and did not ask for its words;
   // sought: the paragraphs you did ask for, which an agent's fold leaves open (ui/js/mind/fold.js), also when you come back.
   let sought = null;
-  const visiting = () => visit.on ? { visit: visit.began ?? at?.book ?? null, sought } : {}, spot = () => { const p = flow.place(); return p && { textId: p.textId, block: p.block, at: p.at, was: true, ...visiting() }; };
+  const visiting = () => visit.on ? { visit: visit.began ?? at?.book ?? null, sought } : {}, spot = () => { const p = flow.place(); return p && { textId: p.textId, block: p.block, at: p.at, ...(scan && original ? { leaf: original.page } : {}), was: true, ...visiting() }; };
   let cameFor = null;   // the words the address asked for when you came to where you are
-  function leave(to) { const p = spot(); if (p) trail.push({ ...p, to, q: cameFor }); cameFor = null; if (trail.length > 20) trail.shift(); }
+  function leave(to, pushed = false) { const p = spot(); if (p) trail.push({ ...p, to, q: cameFor, pushed }); cameFor = null; if (trail.length > 20) trail.shift(); return p; }
   // False when the chapter could not be brought: you stay where you are, and can try again.
   async function go(p, again = () => go(p)) { const resume = pace?.leaving(); putOut(); plate.close(true); try { const P = await flow.go(p.textId, { block: p.block, at: p.at ?? p.start ?? 0, end: p.end, localPage: p.localPage || 0, localPages: p.localPages || 0, top: p.at != null ? .02 : .3, come: p.sought || (!p.was && [p.block, p.to || p.block]) }); if (P) { bookPages.sync(P, p.goto ? 'goto' : 'jump'); flow.syncFolios(); } return true; } catch (e) { if (!dead) trouble(e, again); return false; } finally { resume?.(); } }
   let stuck = null; function trouble(e, again) { if (flow.active) say(e.message, { word: 'Try again', fn: again }); else { stuck?.remove(); stuck = ctx.stuck(e.message, () => { stuck.remove(); stuck = null; again(); }); scroller.append(stuck); } }
-  const landed = () => { visit.ends(); at = flow.place() || at; tellPlace(); };   // where you went yourself, or came back to your own place, is where you are
-  async function jump(p) { aloud?.away(); leave(p.textId); if (await go(p, () => jump(p))) landed(); else trail.pop(); }
-  async function glance(p) { aloud?.away(); leave(p.textId); visit.comes(true, null); if (await go(p, () => glance(p))) { at = flow.place() || at; visit.arrived(at); tellPlace(); } else { visit.failed(); trail.pop(); } }   // a passage you look back at: your place stays where you were reading
+  const landed = (jumpedFrom = null) => { visit.ends(); at = flow.place() || at; tellPlace(jumpedFrom); };   // where you went yourself, or came back to your own place, is where you are
+  async function jump(p) { aloud?.away(); const from = leave(p.textId, true); if (await go(p, () => jump(p))) landed(from); else trail.pop(); }
+  async function glance(p) { aloud?.away(); const from = leave(p.textId, true); visit.comes(true, null); if (await go(p, () => glance(p))) { at = flow.place() || at; visit.arrived(at); tellPlace(from); } else { visit.failed(); trail.pop(); } }   // a passage you look back at: your place stays where you were reading
   async function comeBack(p, again, rest = null) {
     const passage = 'visit' in p; if (passage) { visit.comes(true, null, p.visit); sought = p.sought || null; }
     if (!await go(p, again)) { if (passage) visit.failed(); return false; }
     if (rest) trail = rest; if (!passage) landed(); else { at = flow.place() || at; visit.arrived(at); tellPlace(); } return true;
   }
-  async function back() { const p = trail.pop(); if (!p) return; const rest = trail; if (!await comeBack(p, back, rest)) { trail = [...rest, p]; return; } home(); }
+  async function back() {
+    const p = trail.at(-1);
+    if (!p) return;
+    if (p.pushed && ctx.canStepBack?.(p.textId)) { ctx.back?.(); return; }
+    trail.pop();
+    const rest = trail;
+    if (!await comeBack(p, back, rest)) { trail = [...rest, p]; return; }
+    home();
+  }
   const home = () => flow.active?.land(flow.place()?.block);
 
   // ---- the line of the book ----
@@ -283,7 +299,12 @@ export function mount(host, route, ctx) {
   thread.addEventListener('pointermove', (e) => { over = e.clientX - root.getBoundingClientRect().left; tellLine(); });
   thread.addEventListener('pointerleave', () => { over = null; label.hidden = true; root.classList.remove('telling'); });
   thread.addEventListener('click', async (e) => {
-    const x = over ?? e.clientX - root.getBoundingClientRect().left; if (scan) { original.go(Math.ceil(x / root.clientWidth * original.count)); return; }
+    const x = over ?? e.clientX - root.getBoundingClientRect().left;
+    if (scan) {
+      const prev = original.page, next = Math.ceil(x / root.clientWidth * original.count);
+      if (next !== prev) { original.go(next); ctx.push?.('#reader/' + flow.active.id, { state: stateOf(at), from: { hash: '#reader/' + flow.active.id, state: { ...stateOf(at), leaf: prev } } }); }
+      return;
+    }
     await book.words().catch(() => {}); if (!dead) jump(wordsAt(x) || { textId: chapterAt(x).id });
   });
 
@@ -413,7 +434,7 @@ export function mount(host, route, ctx) {
       return { textId: loc.textId, localPage: loc.localPage, localPages: loc.localPages, goto: true, page: loc.page, pageLabel: formatPage(loc.page), quote: `Page ${formatPage(loc.page)}` + (ch?.title ? ` · ${ch.title}` : '') };
     },
     go: async (p) => { if (!panel.from) panel.from = spot(); const there = await go(p); highlight(looking); return there; }, back: () => { const p = panel.from; panel.from = null; returning = p && comeBack(p); },
-    stay: () => { const p = panel.from; panel.from = null; if (p) { trail.push({ ...p, to: flow.active.id }); landed(); } },
+    stay: () => { const p = panel.from; panel.from = null; const now = flow.place(); if (p && now && (now.textId !== p.textId || now.block !== p.block || now.at !== p.at)) { trail.push({ ...p, to: flow.active.id, pushed: true }); landed(p); } else if (p) { landed(); } },
     bookmarks: () => bookmarks().sort((a, b) => upTo(a.textId, a.frac) - upTo(b.textId, b.frac)),
     notes: () => book.chapters.flatMap((c) => ctx.A.annotationsOn(c.id).filter((a) => a.quote || a.note).map((a) => ({ textId: c.id, block: a.target, start: a.start, end: a.end, quote: a.quote, note: a.note })).sort((a, b) => numberOf(a.block) - numberOf(b.block) || (a.start || 0) - (b.start || 0))),
     highlight: (q) => { looking = q; highlight(q); }, onClose: (from, to) => { press(buttons.contents, false); press(buttons.search, false); closeRestoreBars(); if (to && flow.active?.id === to.textId) flow.active.land(to.block); else if (!returning) refocus(from);
@@ -710,7 +731,7 @@ export function mount(host, route, ctx) {
     const there = await go(p, again); coming?.remove(); if (dead) return false;
     mine.coming = false; if (!there && asked === mine) asked = null; const now = flow.place(); if (!there) visit.failed();
     if (now) { at = now; const from = there && visit.arrived(now); if (from && !trail.length && book.chapter(from.textId)) trail = [{ textId: from.textId, block: from.block, at: from.at, to: now.textId }]; if (there && !id && !anew) trail = []; tellPlace(); } if (!there) return false;
-    if (scan) { const b = flow.active.blocks.get(p.block)?.b; if (anew) original.go(1); else if (b?.kind === 'pdf-page') original.go(b.page); }
+    if (scan) { const b = flow.active.blocks.get(p.block)?.b; if (anew) original.go(1); else if (r.restored && st?.leaf != null) original.go(st.leaf); else if (b?.kind === 'pdf-page') original.go(b.page); }
     if (p.flash && !light(p)) { const x = flow.active.items.right.find((i) => i.id === p.flash)?.el || flow.active.col.querySelector(`mark[data-a~="${CSS.escape(p.flash)}"]`) || flow.active.blocks.get(p.flash)?.el; x?.classList.add('flash'); }
     if (gone) say('These words are not in the book any more.');
     aloud?.start(); wake(); return true;
@@ -954,12 +975,16 @@ export function mount(host, route, ctx) {
   if (ocrFoot) ready.then(() => { if (!dead) pollOcr(); });
 
   return {
-    ready, flow, notes, key, work: book.work.id, get visiting() { return visit.on; }, get at() { return at; },
+    ready, flow, notes, key, work: book.work.id, get visiting() { return visit.on; }, get at() { return at; }, get leaf() { return scan ? original?.page : null; },
+    snapshot() { const p = flow.place() || at; return p ? { state: stateOf(p) } : null; },
     show(r) { const other = openBook(ctx, r.arg); if (!other || other.work.id !== book.work.id) return false; if (r.arg !== flow.active?.id || r.query?.get?.('at') || r.restored) { clearTimeout(sheetKept); flow.rejoin();
       // Back in the same chapter takes back the step that led to the passage, and is none itself.
-      // So does Back from a second passage to the first: what led on from there is undone.
+      // So does Back from a second passage to the first, or Back across a jump that pushed onto browser history.
       const q = r.query?.get?.('at'), top = trail.at(-1), first = !!top && 'visit' in top && (q ? top.q === q : !!r.state?.block && top.block === r.state.block);
-      const same = r.restored && r.arg === flow.active?.id && (yours(r) || first), hop = () => { let step = null; if (!same) leave(r.arg); else if (trail.at(-1)?.textId === r.arg && trail.at(-1).to === r.arg) step = trail.pop(); show(r, hop).then((there) => { if (there || dead) return; if (!same) trail.pop(); else if (step) trail.push(step); }); }; hop(); } return true; },
+      const same = r.restored && ((r.arg === flow.active?.id && (yours(r) || first)) || (!!top?.pushed && top.textId === r.arg));
+      const isVisit = Boolean(q || (r.state && 'visit' in r.state));
+      const pushTrail = !same && r.dir !== 'back' && (!r.restored || isVisit);
+      const hop = () => { let step = null; if (pushTrail) leave(r.arg); else if (same && trail.at(-1)?.textId === r.arg && (trail.at(-1).to === r.arg || trail.at(-1).pushed)) step = trail.pop(); show(r, hop).then((there) => { if (there || dead) return; if (pushTrail) trail.pop(); else if (step) trail.push(step); }); }; hop(); } return true; },
     // Drawn again in the same place (another theme, a window opened over it): the same words stay under the eye.
     again() { bookPages?.pause(); plate.close(true); const p = at; setFace(); flow.setType(tuned(), p); if (p && p.block == null && !flow.type.turned) flow.edge(false); panel.again(); passage.again(); tellPlace(); paint(); aloud?.draw(); if (flow.active) ctx.opened?.(flow.active); },
     // The archive was read again: marks made, changed or taken away elsewhere, and what agents say, are followed on the pages that are here.
