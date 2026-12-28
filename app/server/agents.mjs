@@ -123,7 +123,8 @@ async function answerAs(run, { res, archiveDir, payload, agent, threadId, retry,
   const explain = payload.explain === true
     ? {}
     : (payload.explain && typeof payload.explain === 'object' && !Array.isArray(payload.explain) ? payload.explain : null);
-  const quick = Boolean(payload.quick);
+  const quick = Boolean(payload.quick) || String(payload.mode || '').trim().toLowerCase() === 'quick';
+  const mode = typeof payload.mode === 'string' && payload.mode.trim() ? payload.mode.trim() : null;
   const horizonHint = payload.horizonHint && typeof payload.horizonHint === 'object' && !Array.isArray(payload.horizonHint)
     ? payload.horizonHint
     : null;
@@ -182,6 +183,7 @@ async function answerAs(run, { res, archiveDir, payload, agent, threadId, retry,
       retryTurnId,
       explain,
       quick,
+      mode,
       horizonHint,
       blind,
     });
@@ -215,6 +217,7 @@ async function answerAs(run, { res, archiveDir, payload, agent, threadId, retry,
       useMcp,
       explain,
       quick,
+      mode,
       horizonHint,
       signal: run.signal,
       runner: extraOpts.runner || null,

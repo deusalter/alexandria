@@ -624,6 +624,60 @@ try {
     const resQuick = await apiCall('POST', '/api/conversations', quickNarrowBody);
     assert.equal(resQuick.status, 200);
     assert.ok(!seenCalls[beforeQuick].prompt.includes('ASK_HORIZON_FACT_ZX77'), 'wider-horizon Ask stays out of Quick prompt');
+
+    // Same-thread replies (ordinary AND quick: true) on the wideRes thread at narrower horizon ch2:3 MUST also exclude ASK_HORIZON_FACT_ZX77!
+    const wideThreadId = parseSse(wideRes.text).find((e) => e.event === 'done')?.data?.thread?.id;
+    assert.ok(wideThreadId, 'captured wide-horizon threadId');
+
+    const beforeReply = seenCalls.length;
+    const resReply = await apiCall('POST', `/api/conversations/${wideThreadId}/turns`, {
+      agent: 'claude',
+      place: 'reader',
+      prompt: 'Follow up at narrower horizon',
+      anchor: { workId: 'w-harbour', textId: 't-harbour-2', block: 't-harbour-2:2' },
+      horizonHint: { pageEnd: { textId: 't-harbour-2', block: 't-harbour-2:3' } },
+    });
+    assert.equal(resReply.status, 200);
+    assert.ok(!seenCalls[beforeReply].prompt.includes('ASK_HORIZON_FACT_ZX77'), 'wider-horizon answer stays out of same-thread ordinary reply');
+
+    const beforeQuickReply = seenCalls.length;
+    const resQuickReply = await apiCall('POST', `/api/conversations/${wideThreadId}/turns`, {
+      agent: 'claude',
+      place: 'reader',
+      quick: true,
+      prompt: 'Quick follow up at narrower horizon',
+      anchor: { workId: 'w-harbour', textId: 't-harbour-2', block: 't-harbour-2:2' },
+      horizonHint: { pageEnd: { textId: 't-harbour-2', block: 't-harbour-2:3' } },
+    });
+    assert.equal(resQuickReply.status, 200);
+    assert.ok(!seenCalls[beforeQuickReply].prompt.includes('ASK_HORIZON_FACT_ZX77'), 'wider-horizon answer stays out of same-thread quick reply');
+
+    // Also verify `mode: 'quick'` spelling (without `quick: true`) omits memory, notes, and sets useMcp=false!
+    const modeQuickBody = {
+      agent: 'claude',
+      place: 'reader',
+      mode: 'quick',
+      useMcp: true,
+      allowRearrange: true,
+      prompt: 'Who is Corvus at the northern berth in Keldris?',
+      anchor: { workId: 'w-harbour', textId: 't-harbour-2', block: 't-harbour-2:2' },
+      horizonHint: { pageEnd: { textId: 't-harbour-2', block: 't-harbour-2:3' } },
+    };
+    const prevModeQuick = await apiCall('POST', '/api/privacy/preview', modeQuickBody);
+    assert.equal(prevModeQuick.status, 200);
+    const prevModeStr = JSON.stringify(prevModeQuick.json);
+    assert.ok(!prevModeStr.includes('QUICKMEMORY_CORVUS_M99'), 'mode: quick preview omits agent work memory');
+    assert.ok(!prevModeStr.includes('QUICKMEMORY_ABOUT_YOU_M98'), 'mode: quick preview omits reader memory');
+    assert.ok(!prevModeStr.includes('MARKER_D_FAR_NOTE'), 'mode: quick preview omits book notes');
+
+    const beforeModeQuick = seenCalls.length;
+    const resModeQuick = await apiCall('POST', '/api/conversations', modeQuickBody);
+    assert.equal(resModeQuick.status, 200);
+    const modeCall = seenCalls[beforeModeQuick];
+    assert.equal(modeCall.useMcp, false, 'mode: quick forces useMcp off');
+    assert.ok(!modeCall.prompt.includes('QUICKMEMORY_CORVUS_M99'), 'mode: quick prompt omits agent work memory');
+    assert.ok(!modeCall.prompt.includes('QUICKMEMORY_ABOUT_YOU_M98'), 'mode: quick prompt omits reader memory');
+    assert.ok(!modeCall.prompt.includes('MARKER_D_FAR_NOTE'), 'mode: quick prompt omits book notes');
   });
 
   await check('Per-book "leave out" removes specific items and categories and can be undone', async () => {

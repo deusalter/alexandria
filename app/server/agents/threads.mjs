@@ -59,6 +59,7 @@ import {
   buildKnowsReceipt,
   defaultExplainPrompt,
   filterMemoryForHorizon,
+  filterTurnsForHorizon,
   gatherContext,
   normalizeExplainInput,
   saveBookStory,
@@ -1127,13 +1128,14 @@ function memoryForQuestion(archiveDir, agent, { prompt, anchor, ctx, thread }) {
  */
 export async function previewConversationOutbound(
   archiveDir,
-  { agent = 'claude', prompt = '', anchor = null, threadId = null, place = 'reader', replyToTurnId = null, retry = false, retryTurnId = null, explain = null, quick = false, horizonHint = null, blind = false } = {}
+  { agent = 'claude', prompt = '', anchor = null, threadId = null, place = 'reader', replyToTurnId = null, retry = false, retryTurnId = null, explain = null, quick = false, mode: rawMode = null, horizonHint = null, blind = false } = {}
 ) {
   const canonicalAgent = normalizeAgentId(agent) || 'claude';
   const existing = threadId ? await getConversation(archiveDir, threadId) : null;
   const resolvedAnchor = normalizeAnchorInput(anchor) || existing?.anchor || null;
   const explainSpec = normalizeExplainInput(explain, existing, prompt);
-  const mode = explainSpec ? 'explain' : (quick ? 'quick' : (existing ? 'reply' : 'ask'));
+  const isQuick = (Boolean(quick) || String(rawMode || '').trim().toLowerCase() === 'quick') && !explainSpec;
+  const mode = explainSpec ? 'explain' : (isQuick ? 'quick' : (existing ? 'reply' : 'ask'));
 
   let effectivePrompt = typeof prompt === 'string' ? prompt : '';
   if (explainSpec && !effectivePrompt.trim()) effectivePrompt = defaultExplainPrompt(explainSpec);
@@ -1170,7 +1172,7 @@ export async function previewConversationOutbound(
       }
     : null;
 
-  const ruleItems = explainSpec || quick
+  const ruleItems = explainSpec || isQuick
     ? []
     : (await projectRules(archiveDir, canonicalAgent, anchorForPreview, effectivePrompt, effectivePrompt)).items;
 
@@ -1426,6 +1428,7 @@ export async function runConversationTurn(
     useMcp = true,
     explain = null,
     quick = false,
+    mode: rawMode = null,
     horizonHint = null,
     signal: externalSignal = null,
     onDelta = null,
@@ -1471,7 +1474,7 @@ export async function runConversationTurn(
 
   // Determine the user prompt text (explicit, Explain default, or from retrying / inviting a second agent on the last reader question).
   const explainSpec = normalizeExplainInput(explain, existingThread, rawPrompt);
-  const isQuick = Boolean(quick) && !explainSpec;
+  const isQuick = (Boolean(quick) || String(rawMode || '').trim().toLowerCase() === 'quick') && !explainSpec;
   const knowsMode = explainSpec ? 'explain' : (isQuick ? 'quick' : (existingThread ? 'reply' : 'ask'));
   if (explainSpec || isQuick) {
     // Hard guard: Explain and Quick never enable archive MCP tools or page rearrangement.
@@ -1840,10 +1843,10 @@ export async function runConversationTurn(
   });
 
   try {
-    // Re-check earlier turns against current privacy exclusions so material marked private
-    // after those turns ran is never sent again in follow-ups.
+    // Re-check earlier turns against current privacy exclusions AND current book reading horizon
+    // so material marked private or answered at a wider horizon is never re-sent in follow-ups.
     const priorPrivacy = await filterPriorTurnsForPrivacy(resolvedArchiveDir, thread, priorTurnsForPrompt);
-    priorTurnsForPrompt = priorPrivacy.allowed;
+    priorTurnsForPrompt = filterTurnsForHorizon(priorPrivacy.allowed, safeKnowsCtx);
 
     // Record exact outbound transmission (including archive context and prior turns) before streaming starts.
     const ledgerItems = [...preview.willSend];

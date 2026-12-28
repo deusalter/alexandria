@@ -937,6 +937,29 @@ async function loadPartD(archiveDir, {
   return { notes: picked, chars };
 }
 
+// ---------- Filter current-thread prior turns against book horizon ----------
+
+export function filterTurnsForHorizon(turns, knowsCtx) {
+  const list = Array.isArray(turns) ? turns : [];
+  if (list.length === 0 || !knowsCtx?.isBook || !knowsCtx.horizon) return list;
+  const horizon = knowsCtx.horizon;
+  const chapters = Array.isArray(knowsCtx.chapters) ? knowsCtx.chapters : [];
+  const chapterIdxById = new Map(chapters.map((c, i) => [c.id, i]));
+  const horizonBlocks = Array.isArray(knowsCtx.horizonChapter?.blocks) ? knowsCtx.horizonChapter.blocks : [];
+
+  return list.filter((pt) => {
+    if (!pt || typeof pt !== 'object') return false;
+    const th = pt.knows?.horizon;
+    if (th && Number.isInteger(th.chapterIdx) && Number.isInteger(th.blockIdx)) {
+      if (comparePos(th, horizon) > 0) return false;
+    }
+    if (pt.text && textCitesAfterHorizon(pt.text, chapterIdxById, horizon, horizonBlocks)) {
+      return false;
+    }
+    return true;
+  });
+}
+
 // ---------- Filter agent own-memory entries against horizon ----------
 
 export function filterMemoryForHorizon(memoryEntries, { workId, chapters, horizon, horizonChapter }) {
