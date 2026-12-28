@@ -17,7 +17,21 @@ import { mendScanFaultsInBook } from './mend-scan.mjs';
 import { mendBrokenWordsInBook } from './mend-words.mjs';
 import { wordsOfBook } from './same-words.mjs';
 import { replayFurtherOnChapter, replayOffsetOnChapter, replaySpanOnChapter } from './mend-places.mjs';
+import {
+  editJsonlLines,
+  makeProposalPlacer,
+  makeQuotationPlacer,
+  makeWordPlacer,
+  placeStoryEntries,
+  proposalAlreadyMatchesNew,
+  quotationAlreadyMatchesNew,
+  undoProposalLines,
+  undoStoryJson,
+  undoWordsLines,
+  wordAlreadyMatchesNew,
+} from './mend-refs.mjs';
 import { archiveQueueKey, enqueueWrite, getState, putState } from '../writes.mjs';
+import { withArchiveLock } from '../memory/lock.mjs';
 import { getExclusions, setExclusion } from '../memory/privacy.mjs';
 import { ranges } from '../../ui/reader/annotation-ranges.js';
 
@@ -243,16 +257,85 @@ export async function scanArchiveBlockReferences(archiveDir, workId, textIds, me
 
   const bookDir = safeResolve(base, 'books', workId);
   const protectedChapters = new Set();
-  // No whole-file rewrites of shared stores to move a single reference.
-  const external = [
-    path.join(bookDir, 'story.json'), path.join(bookDir, 'knows-left-out.json'),
-    safeResolve(base, 'memory', 'yours', 'words.jsonl'), safeResolve(base, 'proposals', 'notes.jsonl'),
-    ...await listJsonFiles(safeResolve(base, 'scholar', 'quotations')),
-  ];
-  for (const file of external) {
+
+  // Remappable non-note stores: moved line-by-line (or per-record) within the same hashed plan.
+  const wordsPath = safeResolve(base, 'memory', 'yours', 'words.jsonl');
+  const wordsRaw = await readTextOrNull(wordsPath);
+  const wordRecords = [];
+  if (wordsRaw) {
+    const lines = wordsRaw.split('\n');
+    for (let li = 0; li < lines.length; li++) {
+      const line = lines[li].replace(/\r$/, '');
+      if (!line.trim()) continue;
+      let obj;
+      try { obj = JSON.parse(line); } catch { continue; }
+      const target = String(obj?.target || obj?.block || '');
+      if (target.includes(':') && textIdSet.has(target.split(':')[0])) {
+        refuseRemove.add(target);
+        wordRecords.push({ lineIdx: li, obj });
+      }
+    }
+  }
+
+  const proposalsPath = safeResolve(base, 'proposals', 'notes.jsonl');
+  const proposalsRaw = await readTextOrNull(proposalsPath);
+  const proposalRecords = [];
+  if (proposalsRaw) {
+    const lines = proposalsRaw.split('\n');
+    for (let li = 0; li < lines.length; li++) {
+      const line = lines[li].replace(/\r$/, '');
+      if (!line.trim()) continue;
+      let obj;
+      try { obj = JSON.parse(line); } catch { continue; }
+      const target = String(obj?.target || '');
+      if (target.includes(':') && textIdSet.has(target.split(':')[0])) {
+        refuseRemove.add(target);
+        proposalRecords.push({ lineIdx: li, obj });
+      }
+    }
+  }
+
+  const quotationRecords = [];
+  const quotFiles = await listJsonFiles(safeResolve(base, 'scholar', 'quotations'));
+  for (const file of quotFiles) {
+    const raw = await readTextOrNull(file);
+    if (!raw) continue;
     const found = new Set();
-    if (blockRe) collectBlockRefsInString(await readTextOrNull(file), blockRe, found);
-    for (const id of found) protectedChapters.add(id.split(':')[0]);
+    collectBlockRefsInString(raw, blockRe, found);
+    if (!found.size) continue;
+    let obj;
+    try { obj = JSON.parse(raw); } catch {
+      for (const id of found) protectedChapters.add(id.split(':')[0]);
+      continue;
+    }
+    const chId = typeof obj?.blockId === 'string' && obj.blockId.includes(':') ? obj.blockId.split(':')[0] : obj?.textId;
+    if (chId && textIdSet.has(chId)) {
+      if (typeof obj.blockId === 'string' && obj.blockId.includes(':')) refuseRemove.add(obj.blockId);
+      if (typeof obj.endBlockId === 'string' && obj.endBlockId.includes(':')) refuseRemove.add(obj.endBlockId);
+      const relPath = path.relative(base, file).replaceAll('\\', '/');
+      quotationRecords.push({ file, relPath, raw, obj });
+    } else {
+      for (const id of found) protectedChapters.add(id.split(':')[0]);
+    }
+  }
+
+  const storyPath = path.join(bookDir, 'story.json');
+  const storyRaw = await readTextOrNull(storyPath);
+  let storyObj = null;
+  if (storyRaw) {
+    try {
+      storyObj = JSON.parse(storyRaw);
+      for (const entry of Array.isArray(storyObj?.entries) ? storyObj.entries : []) {
+        const bid = entry?.horizon?.blockId;
+        if (typeof bid === 'string' && bid.includes(':') && textIdSet.has(bid.split(':')[0])) {
+          refuseRemove.add(bid);
+        }
+      }
+    } catch {
+      const found = new Set();
+      collectBlockRefsInString(storyRaw, blockRe, found);
+      for (const id of found) protectedChapters.add(id.split(':')[0]);
+    }
   }
 
   if (meta?.moved && typeof meta.moved === 'object') {
@@ -261,7 +344,10 @@ export async function scanArchiveBlockReferences(archiveDir, workId, textIds, me
     }
   }
 
-  const readOnlyFiles = await listJsonFiles(safeResolve(base, 'reading', 'sessions'), '.jsonl');
+  const readOnlyFiles = [
+    path.join(bookDir, 'knows-left-out.json'),
+    ...await listJsonFiles(safeResolve(base, 'reading', 'sessions'), '.jsonl'),
+  ];
   for (const dir of ['discoveries', 'summons', 'errands', 'mornings', 'cards']) {
     readOnlyFiles.push(...await listJsonFiles(safeResolve(base, dir)));
   }
@@ -286,7 +372,11 @@ export async function scanArchiveBlockReferences(archiveDir, workId, textIds, me
   }
 
   return { refuseRemove, refuseJoinTarget, excludedBlocks, allowedBlocks, excludedContainers,
-    notesPath, notesRaw, noteRecords, state, protectedChapters };
+    notesPath, notesRaw, noteRecords,
+    wordsPath, wordsRaw, wordRecords,
+    proposalsPath, proposalsRaw, proposalRecords,
+    quotationRecords, storyPath, storyRaw, storyObj,
+    state, protectedChapters };
 }
 
 function makeNotePlacer(opsByChapter, oldBlocksByChapter, newBlocksByChapter, unplaceableChapters = null) {
@@ -410,6 +500,9 @@ async function finishPlannedMend(base, workId, bookDir, plan, backup, { onBefore
   const planPath = path.join(bookDir, PLAN_FILE);
 
   const opsByChapter = new Map(Object.entries(plan.opsByChapter || {}));
+  const textIdSet = new Set(opsByChapter.keys());
+  const oldChaptersById = new Map();
+  const newChaptersById = new Map();
   const oldBlocksByChapter = new Map();
   const newBlocksByChapter = new Map();
   for (const f of plan.files || []) {
@@ -417,10 +510,12 @@ async function finishPlannedMend(base, workId, bookDir, plan, backup, { onBefore
     const oldRaw = backup.chaptersBefore?.[f.filename];
     if (oldRaw) {
       const ch = JSON.parse(oldRaw);
+      oldChaptersById.set(ch.id, ch);
       oldBlocksByChapter.set(ch.id, new Map((ch.blocks || []).map((b) => [b.id, b])));
     }
     if (f.newRaw) {
       const ch = JSON.parse(f.newRaw);
+      newChaptersById.set(ch.id, ch);
       newBlocksByChapter.set(ch.id, new Map((ch.blocks || []).map((b) => [b.id, b])));
     }
   }
@@ -442,24 +537,7 @@ async function finishPlannedMend(base, workId, bookDir, plan, backup, { onBefore
     await withLockRetry(() => atomicWriteFile(absPath, f.newRaw, 'utf8'));
   }
 
-  // 2. Book meta.json.
-  const metaEntry = (plan.files || []).find((f) => f.role === 'meta');
-  if (metaEntry) {
-    const curRaw = await readTextOrNull(metaPath);
-    const curHash = curRaw !== null ? computeSourceHash(curRaw) : null;
-    if (curHash !== metaEntry.afterHash) {
-      if (onBeforeStep) await onBeforeStep('meta');
-      if (curHash === metaEntry.beforeHash) {
-        await withLockRetry(() => atomicWriteFile(metaPath, metaEntry.newRaw, 'utf8'));
-      } else {
-        const curMeta = (await withLockRetry(() => readJsonIfExists(metaPath, null))) || {};
-        const mergedMeta = applyMetaMerge(curMeta, plan.metaChanges);
-        await withLockRetry(() => atomicWriteJson(metaPath, mergedMeta));
-      }
-    }
-  }
-
-  // 3. Book marks (`notes/<workId>.jsonl`): recompute from current file if changed meanwhile; never touch user `note`.
+  // 2. Book marks (`notes/<workId>.jsonl`): recompute from current file if changed meanwhile; never touch user `note`.
   const notesEntry = (plan.files || []).find((f) => f.role === 'notes');
   let notesUpdated = false;
   await enqueueWrite(archiveQueueKey(base, 'notes'), async () => {
@@ -499,7 +577,130 @@ async function finishPlannedMend(base, workId, bookDir, plan, backup, { onBefore
     }
   });
 
-  // 4. State places & bookmarks (`state.json`): recompute from current state if changed meanwhile, never shifting twice.
+  // 4. Looked-up words (`memory/yours/words.jsonl`): line-by-line, other books byte-for-byte untouched.
+  const wordsEntry = (plan.files || []).find((f) => f.role === 'words');
+  let wordsUpdated = false;
+  if (wordsEntry) {
+    const wordsPath = safeResolve(base, 'memory', 'yours', 'words.jsonl');
+    await enqueueWrite(archiveQueueKey(base, 'memory::yours'), async () => {
+      const curRaw = await readTextOrNull(wordsPath);
+      if (curRaw === null) return;
+      const curHash = computeSourceHash(curRaw);
+      if (curHash === wordsEntry.afterHash) return;
+      if (curHash === wordsEntry.beforeHash) {
+        if (wordsEntry.newRaw === curRaw) return;
+        if (onBeforeStep) await onBeforeStep('words');
+        await withLockRetry(() => copyToTrash(base, wordsPath));
+        await withLockRetry(() => atomicWriteFile(wordsPath, wordsEntry.newRaw, 'utf8'));
+        wordsUpdated = true;
+        return;
+      }
+      const placeWord = makeWordPlacer(opsByChapter, oldBlocksByChapter, newBlocksByChapter, { textIdSet, workId, newChaptersById });
+      const edited = editJsonlLines(curRaw, (obj) => (wordAlreadyMatchesNew(obj, newBlocksByChapter) ? { unchanged: true } : placeWord(obj)));
+      if (edited.changed) {
+        if (onBeforeStep) await onBeforeStep('words');
+        await withLockRetry(() => copyToTrash(base, wordsPath));
+        await withLockRetry(() => atomicWriteFile(wordsPath, edited.raw, 'utf8'));
+        wordsUpdated = true;
+      }
+    });
+  }
+
+  // 5. Proposed notes (`proposals/notes.jsonl`): line-by-line, other books byte-for-byte untouched.
+  const proposalsEntry = (plan.files || []).find((f) => f.role === 'proposals');
+  let proposalsUpdated = false;
+  if (proposalsEntry) {
+    const proposalsPath = safeResolve(base, 'proposals', 'notes.jsonl');
+    await withArchiveLock(base, 'proposals', async () => {
+      const curRaw = await readTextOrNull(proposalsPath);
+      if (curRaw === null) return;
+      const curHash = computeSourceHash(curRaw);
+      if (curHash === proposalsEntry.afterHash) return;
+      if (curHash === proposalsEntry.beforeHash) {
+        if (proposalsEntry.newRaw === curRaw) return;
+        if (onBeforeStep) await onBeforeStep('proposals');
+        await withLockRetry(() => copyToTrash(base, proposalsPath));
+        await withLockRetry(() => atomicWriteFile(proposalsPath, proposalsEntry.newRaw, 'utf8'));
+        proposalsUpdated = true;
+        return;
+      }
+      const placeProposal = makeProposalPlacer(opsByChapter, oldBlocksByChapter, newBlocksByChapter, {
+        textIdSet, workId, oldChaptersById, newChaptersById,
+      });
+      const edited = editJsonlLines(curRaw, (obj) => (proposalAlreadyMatchesNew(obj, newBlocksByChapter) ? { unchanged: true } : placeProposal(obj)));
+      if (edited.changed) {
+        if (onBeforeStep) await onBeforeStep('proposals');
+        await withLockRetry(() => copyToTrash(base, proposalsPath));
+        await withLockRetry(() => atomicWriteFile(proposalsPath, edited.raw, 'utf8'));
+        proposalsUpdated = true;
+      }
+    });
+  }
+
+  // 6. Scholar quotations (`scholar/quotations/*.json`).
+  const quotationEntries = (plan.files || []).filter((f) => f.role === 'quotation');
+  let quotationsUpdated = false;
+  if (quotationEntries.length) {
+    const placeQuotation = makeQuotationPlacer(opsByChapter, oldChaptersById, newChaptersById, oldBlocksByChapter, newBlocksByChapter, { textIdSet });
+    await withArchiveLock(base, 'scholar:quotations', async () => {
+      for (const qEntry of quotationEntries) {
+        const absPath = safeResolve(base, ...qEntry.relPath.split('/'));
+        const curRaw = await readTextOrNull(absPath);
+        if (curRaw === null) continue;
+        const curHash = computeSourceHash(curRaw);
+        if (curHash === qEntry.afterHash) continue;
+        if (curHash === qEntry.beforeHash) {
+          if (qEntry.newRaw === curRaw) continue;
+          if (onBeforeStep) await onBeforeStep(`quotation:${qEntry.relPath}`);
+          await withLockRetry(() => copyToTrash(base, absPath));
+          await withLockRetry(() => atomicWriteFile(absPath, qEntry.newRaw, 'utf8'));
+          quotationsUpdated = true;
+          continue;
+        }
+        let curObj;
+        try { curObj = JSON.parse(curRaw); } catch { continue; }
+        if (quotationAlreadyMatchesNew(curObj, newChaptersById, newBlocksByChapter)) continue;
+        const placed = placeQuotation(curObj);
+        if (placed && placed.obj) {
+          if (onBeforeStep) await onBeforeStep(`quotation:${qEntry.relPath}`);
+          await withLockRetry(() => copyToTrash(base, absPath));
+          await withLockRetry(() => atomicWriteFile(absPath, JSON.stringify(placed.obj, null, 2) + '\n', 'utf8'));
+          quotationsUpdated = true;
+        }
+      }
+    });
+  }
+
+  // 7. Book story (`books/<workId>/story.json`).
+  const storyEntry = (plan.files || []).find((f) => f.role === 'story');
+  if (storyEntry) {
+    const storyPath = path.join(bookDir, 'story.json');
+    await withArchiveLock(base, `story:${workId}`, async () => {
+      const curRaw = await readTextOrNull(storyPath);
+      if (curRaw === null) return;
+      const curHash = computeSourceHash(curRaw);
+      if (curHash === storyEntry.afterHash) return;
+      if (curHash === storyEntry.beforeHash) {
+        if (storyEntry.newRaw === curRaw) return;
+        if (onBeforeStep) await onBeforeStep('story');
+        await withLockRetry(() => copyToTrash(base, storyPath));
+        await withLockRetry(() => atomicWriteFile(storyPath, storyEntry.newRaw, 'utf8'));
+        return;
+      }
+      let curObj;
+      try { curObj = JSON.parse(curRaw); } catch { return; }
+      const placed = placeStoryEntries(curObj, {
+        opsByChapter, oldChaptersById, newChaptersById, oldBlocksByChapter, newBlocksByChapter, textIdSet,
+      });
+      if (!placed.unchanged && placed.obj) {
+        if (onBeforeStep) await onBeforeStep('story');
+        await withLockRetry(() => copyToTrash(base, storyPath));
+        await withLockRetry(() => atomicWriteFile(storyPath, JSON.stringify(placed.obj, null, 2) + '\n', 'utf8'));
+      }
+    });
+  }
+
+  // 8. State places & bookmarks (`state.json`): recompute from current state if changed meanwhile, never shifting twice.
   const stateEntry = (plan.files || []).find((f) => f.role === 'state');
   const mapPoint = makeOffsetMapper(opsByChapter, oldBlocksByChapter, newBlocksByChapter);
   const { state: curState } = await withLockRetry(() => getState(base));
@@ -535,9 +736,33 @@ async function finishPlannedMend(base, workId, bookDir, plan, backup, { onBefore
     }
   }
 
+  // 8. Book meta.json (written last, once chapters and all moved references are on disk).
+  const metaEntry = (plan.files || []).find((f) => f.role === 'meta');
+  if (metaEntry) {
+    const curRaw = await readTextOrNull(metaPath);
+    const curHash = curRaw !== null ? computeSourceHash(curRaw) : null;
+    if (curHash !== metaEntry.afterHash) {
+      if (onBeforeStep) await onBeforeStep('meta');
+      if (curHash === metaEntry.beforeHash) {
+        await withLockRetry(() => atomicWriteFile(metaPath, metaEntry.newRaw, 'utf8'));
+      } else {
+        const curMeta = (await withLockRetry(() => readJsonIfExists(metaPath, null))) || {};
+        const mergedMeta = applyMetaMerge(curMeta, plan.metaChanges);
+        await withLockRetry(() => atomicWriteJson(metaPath, mergedMeta));
+      }
+    }
+  }
+
   if (onBeforeStep) await onBeforeStep('remove-plan');
   await fs.rm(planPath, { force: true });
-  await notifyArchiveChanged(base, [`books/${workId}`, ...(notesUpdated || notesEntry ? ['notes'] : []), 'state.json']).catch(() => {});
+  await notifyArchiveChanged(base, [
+    `books/${workId}`,
+    ...(notesUpdated || notesEntry ? ['notes'] : []),
+    ...(wordsUpdated || wordsEntry ? ['memory/yours'] : []),
+    ...(proposalsUpdated || proposalsEntry ? ['proposals'] : []),
+    ...(quotationsUpdated || quotationEntries.length ? ['scholar/quotations'] : []),
+    'state.json',
+  ]).catch(() => {});
 }
 
 export async function recoverPendingMends(archiveDir, { onBeforeStep = null } = {}) {
@@ -636,6 +861,45 @@ async function applyBackupRestore(archiveDir, workId, bookDir, backup, { markDec
     const restored = undoNotes(current, backup);
     if (current !== restored) await withLockRetry(() => atomicWriteFile(notesPath, restored, 'utf8'));
   });
+
+  if (backup.wordsLines && Object.keys(backup.wordsLines).length) {
+    const wordsPath = safeResolve(archiveDir, 'memory', 'yours', 'words.jsonl');
+    await enqueueWrite(archiveQueueKey(archiveDir, 'memory::yours'), async () => {
+      const current = await readTextOrNull(wordsPath);
+      const restored = undoWordsLines(current, backup);
+      if (current !== restored) await withLockRetry(() => atomicWriteFile(wordsPath, restored, 'utf8'));
+    });
+  }
+
+  if (backup.proposalsLines && Object.keys(backup.proposalsLines).length) {
+    const proposalsPath = safeResolve(archiveDir, 'proposals', 'notes.jsonl');
+    await withArchiveLock(archiveDir, 'proposals', async () => {
+      const current = await readTextOrNull(proposalsPath);
+      const restored = undoProposalLines(current, backup);
+      if (current !== restored) await withLockRetry(() => atomicWriteFile(proposalsPath, restored, 'utf8'));
+    });
+  }
+
+  if (backup.quotationsBefore && Object.keys(backup.quotationsBefore).length) {
+    await withArchiveLock(archiveDir, 'scholar:quotations', async () => {
+      for (const [relPath, entry] of Object.entries(backup.quotationsBefore)) {
+        const absPath = safeResolve(archiveDir, ...relPath.split('/'));
+        const current = await readTextOrNull(absPath);
+        if (current !== null && current === entry.afterRaw) {
+          await withLockRetry(() => atomicWriteFile(absPath, entry.beforeRaw, 'utf8'));
+        }
+      }
+    });
+  }
+
+  if (backup.storyBefore) {
+    const storyPath = path.join(bookDir, 'story.json');
+    await withArchiveLock(archiveDir, `story:${workId}`, async () => {
+      const current = await readTextOrNull(storyPath);
+      const restored = undoStoryJson(current, backup.storyBefore);
+      if (current !== restored) await withLockRetry(() => atomicWriteFile(storyPath, restored, 'utf8'));
+    });
+  }
 
   if (backup.stateBefore) {
     for (const [key, value] of Object.entries(backup.stateBefore)) {
@@ -737,7 +1001,10 @@ export async function mendExistingBook(archiveDir, workId, { dryRun = false, for
     }
 
     const blocksByChapter = files => new Map(files.map(({ data }) => [data.id, new Map(data.blocks.map(b => [b.id, b]))]));
+    const chaptersById = files => new Map(files.map(({ data }) => [data.id, data]));
+    const oldChaptersById = chaptersById(origFiles), newChaptersById = chaptersById(builtTexts);
     const oldBlocksByChapter = blocksByChapter(origFiles), newBlocksByChapter = blocksByChapter(builtTexts);
+    const textIdSet = new Set(textIds);
     const unplaceableChapters = new Set(refs.protectedChapters);
     let notesNotPlaceable = 0;
 
@@ -766,7 +1033,36 @@ export async function mendExistingBook(archiveDir, workId, { dryRun = false, for
       }
     }
 
-    // Roll back any chapter that had even one unplaceable mark/note.
+    // Verify looked-up words, proposed notes, scholar quotations, and book story can all be placed;
+    // leave out a chapter only if a pointer truly cannot be placed.
+    const trialWordPlacer = makeWordPlacer(opsByChapter, oldBlocksByChapter, newBlocksByChapter, { textIdSet, workId, newChaptersById });
+    for (const { obj } of refs.wordRecords) {
+      const chId = String(obj.target || obj.block || '').split(':')[0];
+      if (!trialWordPlacer(obj)) unplaceableChapters.add(chId);
+    }
+
+    const trialProposalPlacer = makeProposalPlacer(opsByChapter, oldBlocksByChapter, newBlocksByChapter, {
+      textIdSet, workId, oldChaptersById, newChaptersById,
+    });
+    for (const { obj } of refs.proposalRecords) {
+      const chId = String(obj.target || '').split(':')[0];
+      if (!trialProposalPlacer(obj)) unplaceableChapters.add(chId);
+    }
+
+    const trialQuotationPlacer = makeQuotationPlacer(opsByChapter, oldChaptersById, newChaptersById, oldBlocksByChapter, newBlocksByChapter, { textIdSet });
+    for (const qRec of refs.quotationRecords) {
+      const chId = typeof qRec.obj?.blockId === 'string' && qRec.obj.blockId.includes(':') ? qRec.obj.blockId.split(':')[0] : qRec.obj?.textId;
+      if (!trialQuotationPlacer(qRec.obj)) unplaceableChapters.add(chId);
+    }
+
+    if (refs.storyObj) {
+      const trialStory = placeStoryEntries(refs.storyObj, {
+        opsByChapter, oldChaptersById, newChaptersById, oldBlocksByChapter, newBlocksByChapter, textIdSet,
+      });
+      for (const chId of trialStory.unplaceable) unplaceableChapters.add(chId);
+    }
+
+    // Roll back any chapter that had even one unplaceable mark or reference.
     const changedChapters = [];
     const safeOpsByChapter = {};
     let safeMendCount = 0;
@@ -831,10 +1127,45 @@ export async function mendExistingBook(archiveDir, workId, { dryRun = false, for
     const nextMetaRaw = JSON.stringify(nextMeta, null, 2) + '\n';
 
     const safeOpsMap = new Map(Object.entries(safeOpsByChapter));
+    const safeNewChapters = chaptersById(builtTexts);
     const safeNewBlocks = blocksByChapter(builtTexts);
     const mapPoint = makeOffsetMapper(safeOpsMap, oldBlocksByChapter, safeNewBlocks, unplaceableChapters);
     const statePatch = updateStatePlaces(refs.state, workId, mapPoint);
     const stateBefore = statePatch ? Object.fromEntries(Object.keys(statePatch).map((k) => [k, refs.state[k]])) : null;
+
+    const finalWordPlacer = makeWordPlacer(safeOpsMap, oldBlocksByChapter, safeNewBlocks, {
+      unplaceableChapters, textIdSet, workId, newChaptersById: safeNewChapters,
+    });
+    const wordsEdit = refs.wordsRaw !== null ? editJsonlLines(refs.wordsRaw, finalWordPlacer) : { raw: null, changed: false, changedLines: {} };
+
+    const finalProposalPlacer = makeProposalPlacer(safeOpsMap, oldBlocksByChapter, safeNewBlocks, {
+      unplaceableChapters, textIdSet, workId, oldChaptersById, newChaptersById: safeNewChapters,
+    });
+    const proposalsEdit = refs.proposalsRaw !== null ? editJsonlLines(refs.proposalsRaw, finalProposalPlacer) : { raw: null, changed: false, changedLines: {} };
+
+    const finalQuotationPlacer = makeQuotationPlacer(safeOpsMap, oldChaptersById, safeNewChapters, oldBlocksByChapter, safeNewBlocks, {
+      unplaceableChapters, textIdSet,
+    });
+    const changedQuotations = [];
+    for (const qRec of refs.quotationRecords) {
+      const placed = finalQuotationPlacer(qRec.obj);
+      if (placed && placed.obj) {
+        const newRaw = JSON.stringify(placed.obj, null, 2) + '\n';
+        if (newRaw !== qRec.raw) changedQuotations.push({ relPath: qRec.relPath, oldRaw: qRec.raw, newRaw });
+      }
+    }
+
+    let storyEditRaw = null;
+    if (refs.storyObj && refs.storyRaw !== null) {
+      const placedStory = placeStoryEntries(refs.storyObj, {
+        opsByChapter: safeOpsMap, oldChaptersById, newChaptersById: safeNewChapters,
+        oldBlocksByChapter, newBlocksByChapter: safeNewBlocks, unplaceableChapters, textIdSet,
+      });
+      if (!placedStory.unchanged && placedStory.obj) {
+        const candidate = JSON.stringify(placedStory.obj, null, 2) + '\n';
+        if (candidate !== refs.storyRaw) storyEditRaw = candidate;
+      }
+    }
 
     const notesAfterRaw = safeNoteLines !== null ? safeNoteLines.join('\n') : null;
     const backupPayload = {
@@ -849,6 +1180,10 @@ export async function mendExistingBook(archiveDir, workId, { dryRun = false, for
       chapterHashes,
       notesRawBefore: refs.notesRaw,
       notesAfter: notesAfterRaw,
+      ...(wordsEdit.changed ? { wordsLines: wordsEdit.changedLines } : {}),
+      ...(proposalsEdit.changed ? { proposalsLines: proposalsEdit.changedLines } : {}),
+      ...(changedQuotations.length ? { quotationsBefore: Object.fromEntries(changedQuotations.map((q) => [q.relPath, { beforeRaw: q.oldRaw, afterRaw: q.newRaw }])) } : {}),
+      ...(storyEditRaw ? { storyBefore: { beforeRaw: refs.storyRaw, afterRaw: storyEditRaw } } : {}),
       ...(stateBefore ? { stateBefore, stateAfter: statePatch } : {}),
       ...(exclusionsToAdd.length ? { exclusionsAdded: exclusionsToAdd } : {}),
     };
@@ -878,6 +1213,42 @@ export async function mendExistingBook(archiveDir, workId, { dryRun = false, for
         beforeHash: computeSourceHash(refs.notesRaw),
         afterHash: computeSourceHash(notesAfterRaw),
         newRaw: notesAfterRaw,
+      });
+    }
+    if (wordsEdit.changed) {
+      planFiles.push({
+        role: 'words',
+        relPath: 'memory/yours/words.jsonl',
+        beforeHash: computeSourceHash(refs.wordsRaw),
+        afterHash: computeSourceHash(wordsEdit.raw),
+        newRaw: wordsEdit.raw,
+      });
+    }
+    if (proposalsEdit.changed) {
+      planFiles.push({
+        role: 'proposals',
+        relPath: 'proposals/notes.jsonl',
+        beforeHash: computeSourceHash(refs.proposalsRaw),
+        afterHash: computeSourceHash(proposalsEdit.raw),
+        newRaw: proposalsEdit.raw,
+      });
+    }
+    for (const q of changedQuotations) {
+      planFiles.push({
+        role: 'quotation',
+        relPath: q.relPath,
+        beforeHash: computeSourceHash(q.oldRaw),
+        afterHash: computeSourceHash(q.newRaw),
+        newRaw: q.newRaw,
+      });
+    }
+    if (storyEditRaw) {
+      planFiles.push({
+        role: 'story',
+        relPath: `books/${workId}/story.json`,
+        beforeHash: computeSourceHash(refs.storyRaw),
+        afterHash: computeSourceHash(storyEditRaw),
+        newRaw: storyEditRaw,
       });
     }
     if (statePatch) {
@@ -956,7 +1327,14 @@ export async function restoreBookAsItWas(archiveDir, workId) {
     await applyBackupRestore(base, workId, bookDir, backup, { markDeclined: true });
     await fs.rm(planPath, { force: true });
     await fs.rm(backupPath, { force: true }).catch(() => {});
-    await notifyArchiveChanged(base, [`books/${workId}`, 'notes', 'state.json']).catch(() => {});
+    await notifyArchiveChanged(base, [
+      `books/${workId}`,
+      'notes',
+      ...(backup.wordsLines ? ['memory/yours'] : []),
+      ...(backup.proposalsLines ? ['proposals'] : []),
+      ...(backup.quotationsBefore ? ['scholar/quotations'] : []),
+      'state.json',
+    ]).catch(() => {});
     return { ok: true, restored: true };
   });
 }

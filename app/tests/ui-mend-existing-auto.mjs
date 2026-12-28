@@ -66,15 +66,45 @@ async function seedInventedBook() {
     textId,
     target: `${textId}:1`,
     start: 0,
-    end: 18,
-    quote: b1Orig.slice(0, 18),
+    end: 9,
+    quote: 'Wait\u00AC ing',
     note: 'Keep my own words untouched.',
     kind: 'note',
     date: new Date().toISOString().slice(0, 10),
   };
   await fs.writeFile(path.join(archiveDir, 'notes', `${workId}.jsonl`), JSON.stringify(mark) + '\n', 'utf8');
+  await fs.mkdir(path.join(archiveDir, 'memory', 'yours'), { recursive: true });
+  const fanIdx = b1Orig.indexOf('fanning');
+  await fs.writeFile(path.join(archiveDir, 'memory', 'yours', 'words.jsonl'), [
+    '{"id":"word-other","word":"sea","met":"sea","quote":"By the sea.","workId":"w-other","textId":"t-other-1","target":"t-other-1:1","start":7,"end":10,"date":"2026-04-01T00:00:00.000Z"}',
+    JSON.stringify({ id: 'word-lantern', word: 'fan', met: 'fanning', quote: b1Orig, workId, textId, target: `${textId}:1`, start: fanIdx, end: fanIdx + 7, title: 'The Lantern Quay', date: '2026-04-01T00:00:00.000Z' }),
+  ].join('\n') + '\n', 'utf8');
+  await fs.mkdir(path.join(archiveDir, 'proposals'), { recursive: true });
+  await fs.writeFile(path.join(archiveDir, 'proposals', 'notes.jsonl'), JSON.stringify({
+    id: 'pn-001', date: '2026-04-01', at: '2026-04-01T00:00:00.000Z', agent: 'claude', status: 'pending',
+    target: `${textId}:1`, textId, workId, quote: 'Wait\u00AC ing, fanning', kind: 'note', note: 'A harbour opening.',
+  }) + '\n', 'utf8');
+  await fs.mkdir(path.join(archiveDir, 'scholar', 'quotations'), { recursive: true });
+  await fs.writeFile(path.join(archiveDir, 'scholar', 'quotations', 'q-001.json'), JSON.stringify({
+    id: 'q-001', workId, workTitle: 'The Lantern Quay', textId, chapterTitle: 'Chapter I',
+    blockId: `${textId}:1`, start: 0, end: 18, quote: b1Orig.slice(0, 18),
+    route: `#reader/${textId}?at=${textId}:1`, created: '2026-04-01T00:00:00.000Z',
+  }, null, 2) + '\n', 'utf8');
+  await fs.mkdir(path.join(archiveDir, 'summons'), { recursive: true });
+  const summonsRaw = JSON.stringify({
+    id: 's-lantern-1',
+    date: new Date().toISOString().slice(0, 10),
+    agent: 'claude',
+    surface: 'reader',
+    anchor: { ref: `${textId}:1`, block: `${textId}:1`, textId, quote: 'Wait\u00AC ing, fanning' },
+    prompt: 'Why are they waiting by the harbour wall?',
+    response: 'They watch for the evening bell at the stone quay.',
+    turns: [{ prompt: 'Why are they waiting by the harbour wall?', response: 'They watch for the evening bell at the stone quay.' }],
+  }, null, 2) + '\n';
+  await fs.writeFile(path.join(archiveDir, 'summons', 's-lantern-1.json'), summonsRaw, 'utf8');
   await putState(archiveDir, { key: `place.${workId}`, value: { textId, block: `${textId}:1`, at: 11 } });
   await putState(archiveDir, { key: `bookmarks.${workId}`, value: [{ textId, block: `${textId}:1`, at: 11, label: 'Fanning' }] });
+  return { summonsRaw };
 }
 
 const prevDelay = process.env.ALEXANDRIA_MEND_DELAY_MS;
@@ -83,7 +113,7 @@ process.env.ALEXANDRIA_MEND_DELAY_MS = '120';
 process.env.ALEXANDRIA_MEND_STEP_MS = '20';
 
 try {
-  await seedInventedBook();
+  const { summonsRaw } = await seedInventedBook();
   srv = await startServer({ archiveDir, port: 0 });
   const baseUrl = `http://127.0.0.1:${srv.port}`;
   const headers = { 'X-Alexandria-Token': srv.token, 'X-Alexandria-Client': 'test-reader', 'Content-Type': 'application/json' };
@@ -105,6 +135,20 @@ try {
     assert.equal(ch.blocks[0].text, 'Waiting, fanning themselves by the harbour wall while waiting for the evening bell.');
     assert.equal(ch.blocks[1].text, 'A warming lantern burned near the waiting boatman on the stone quay.');
     assert.equal(ch.blocks[2].text, b3Orig, 'logic expressions must remain untouched');
+
+    // Mark whose quote held "Wait¬ ing" now reads "Waiting"
+    const markAfter = JSON.parse((await fs.readFile(path.join(archiveDir, 'notes', `${workId}.jsonl`), 'utf8')).trim());
+    assert.equal(markAfter.quote, 'Waiting');
+    assert.equal(markAfter.start, 0);
+    assert.equal(markAfter.end, 7);
+
+    // Looked-up word, proposal, and quotation moved; other book line and summons answer stayed verbatim
+    const wordLines = (await fs.readFile(path.join(archiveDir, 'memory', 'yours', 'words.jsonl'), 'utf8')).trimEnd().split('\n');
+    assert.equal(wordLines[0], '{"id":"word-other","word":"sea","met":"sea","quote":"By the sea.","workId":"w-other","textId":"t-other-1","target":"t-other-1:1","start":7,"end":10,"date":"2026-04-01T00:00:00.000Z"}');
+    assert.equal(JSON.parse(wordLines[1]).start, 9);
+    assert.equal(JSON.parse((await fs.readFile(path.join(archiveDir, 'proposals', 'notes.jsonl'), 'utf8')).trim()).quote, 'Waiting, fanning');
+    assert.equal(JSON.parse(await fs.readFile(path.join(archiveDir, 'scholar', 'quotations', 'q-001.json'), 'utf8')).quote, 'Waiting, fanning');
+    assert.equal(await fs.readFile(path.join(archiveDir, 'summons', 's-lantern-1.json'), 'utf8'), summonsRaw, 'summons answer stays as written');
   });
 
   await runner.check('Search and dictionary lookup find the mended whole word', async () => {
@@ -180,19 +224,31 @@ try {
     assert.ok(/wait/i.test(leafText), 'lookup leaf did not resolve Waiting: ' + leafText);
     await page.keyboard.press('Escape');
 
-    // Marks / Daybook shows clean quote and user note, no mend notice.
+    // Marks / Daybook shows clean "Waiting" quote and user note, no mend notice.
     await page.goto(`${baseUrl}/ui/index.html?nohint&theme=mordant&light=day#human-memory/marks`);
     await page.waitForSelector('.mk-book');
     const marksText = await page.textContent('#main');
-    assert.ok(marksText.includes('Waiting, fanning'), 'Marks page missing mended quote');
+    assert.ok(marksText.includes('Waiting') && !marksText.includes('Wait\u00AC'), 'Marks page missing mended Waiting quote');
     assert.ok(marksText.includes('Keep my own words untouched.'), 'Marks page missing user note');
     assert.equal(await page.locator('.bs-mended').count(), 0);
 
     await page.goto(`${baseUrl}/ui/index.html?nohint&theme=mordant&light=day#human-memory/daybook`);
     await page.waitForSelector('.page.days');
     const dayText = await page.textContent('#main');
-    assert.ok(dayText.includes('Waiting, fanning') && dayText.includes('Keep my own words untouched.'), 'Daybook missing mended quote or user note');
+    assert.ok(dayText.includes('Waiting') && !dayText.includes('Wait\u00AC') && dayText.includes('Keep my own words untouched.'), 'Daybook missing mended quote or user note');
     assert.equal(await page.locator('.bs-mended').count(), 0);
+
+    // Opening the untouched summons answer leads straight to paragraph t-lantern-1:1 with the answer beside it.
+    const summonsHref = await page.evaluate(async () => {
+      const r = await import('/ui/js/router.js');
+      return r.hrefFor('s-lantern-1');
+    });
+    assert.equal(summonsHref, `#reader/${textId}?at=${textId}:1`);
+    await page.goto(`${baseUrl}/ui/index.html?nohint&theme=mordant&light=day${summonsHref}`);
+    await page.waitForSelector('.book .blk');
+    await page.waitForSelector('.margin.left .mk-agent');
+    const leftMargin = await page.textContent('.margin.left');
+    assert.ok(leftMargin.includes('evening bell'), 'summons answer did not open beside paragraph 1: ' + leftMargin);
 
     // Library shelf shows no mend notice.
     await page.goto(`${baseUrl}/ui/index.html?nohint&theme=mordant&light=day#library`);
