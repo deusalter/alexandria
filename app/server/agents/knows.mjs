@@ -982,7 +982,7 @@ export function filterTurnsForHorizon(turns, knowsCtx) {
 
 // ---------- Filter agent own-memory entries against horizon ----------
 
-export function filterMemoryForHorizon(memoryEntries, { workId, chapters, horizon, horizonChapter }) {
+export function filterMemoryForHorizon(memoryEntries, { workId, chapters, horizon, horizonChapter, thisBookOnly = false }) {
   const list = Array.isArray(memoryEntries) ? memoryEntries : [];
   if (list.length === 0 || !workId || !horizon) return list;
   const chapterIdxById = new Map(chapters.map((c, i) => [c.id, i]));
@@ -1026,7 +1026,7 @@ export function filterMemoryForHorizon(memoryEntries, { workId, chapters, horizo
         const r = resolveAnchorRef(ev);
         return ev?.workId === workId || r === workId || (r.startsWith('t-') && chapterIdxById.has(r.split(/[:#]/)[0]));
       });
-    if (!touchesThisBook) return false;
+    if (!touchesThisBook) return !thisBookOnly;
     if (targetRef && refExceedsHorizon(targetRef)) return false;
     for (const ev of evList) {
       const r = resolveAnchorRef(ev);
