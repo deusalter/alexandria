@@ -22,8 +22,16 @@ export function makeFlow(scroller, o) {
   let type = { size: 20, leading: 1.56, chars: 66, edge: 'even', turned: false, numbers: false, ...o.type };
   let geo = null, active = null, sheet = 0, dead = false, suspended = false, moving = 0;
   let neighborFrame = 0, neighborFrame2 = 0, neighborTimer = 0;
-  let composeGen = 0, composeTimer = 0, composePending = false, resizeRaf = 0, pendingFaces = false;
+  let composeGen = 0, composeTimer = 0, composePending = false, pendingFaces = false, facesTimer = 0;
   const cancelCompose = () => { composeGen++; clearTimeout(composeTimer); composeTimer = 0; composePending = false; };
+  const hasSelection = (P) => { const s = getSelection?.(); return Boolean(s && !s.isCollapsed && P?.col?.contains(s.anchorNode)); };
+  const flushPendingFaces = () => {
+    if (!pendingFaces || dead || suspended) return;
+    if (leafBed.busy || hasSelection(active)) { clearTimeout(facesTimer); facesTimer = setTimeout(flushPendingFaces, 60); return; }
+    pendingFaces = false;
+    const defer = Boolean(type.turned && isLong(active));
+    reflow(!active ? null : carrying ? heldForActive() : (strayed() ? null : held || (known?.textId !== active.id ? null : known)), Boolean(active) && !carrying && strayed(), { deferCompose: defer, composeDelay: defer ? 30 : 0 });
+  };
   const cancelNeighbors = () => { cancelAnimationFrame(neighborFrame); cancelAnimationFrame(neighborFrame2); clearTimeout(neighborTimer); neighborFrame = neighborFrame2 = neighborTimer = 0; };
   const afterPaint = (fn) => {
     cancelNeighbors();
@@ -221,7 +229,7 @@ export function makeFlow(scroller, o) {
       if (todo.length) {
         for (const _ of lines.steps(P.col, todo, g.letters + ',' + fontGen)) {
           await yieldSlice();
-          while (!dead && !suspended && gen === composeGen && leafBed.busy) await new Promise((r) => setTimeout(r, 40));
+          while (!dead && !suspended && gen === composeGen && (leafBed.busy || hasSelection(P))) await new Promise((r) => setTimeout(r, 40));
           if (dead || suspended || gen !== composeGen || active !== P || g !== geo || !P.page.isConnected) return;
         }
       }
@@ -848,9 +856,8 @@ export function makeFlow(scroller, o) {
       if (committed) { held = null; endCarry(); }
       settle(P); know(); tell();
       if (pendingFaces && !dead && !suspended) {
-        pendingFaces = false;
-        const defer = Boolean(type.turned && isLong(active));
-        reflow(!active ? null : carrying ? heldForActive() : (strayed() ? null : held || (known?.textId !== active.id ? null : known)), Boolean(active) && !carrying && strayed(), { deferCompose: defer, composeDelay: defer ? 30 : 0 });
+        clearTimeout(facesTimer);
+        facesTimer = setTimeout(flushPendingFaces, 0);
       }
     },
   });
@@ -987,22 +994,18 @@ export function makeFlow(scroller, o) {
       }
     }
     fontGen++; if (!dead && geo && !resized()) {   // also before the first page is there: its lines are counted already
-      if (leafBed.busy) { pendingFaces = true; return; }
+      if (leafBed.busy || hasSelection(active)) { pendingFaces = true; clearTimeout(facesTimer); facesTimer = setTimeout(flushPendingFaces, 60); return; }
       const defer = Boolean(type.turned && isLong(active));
       reflow(!active ? null : carrying ? heldForActive() : (strayed() ? null : held || (leafBed.busy || known?.textId !== active.id ? null : known)), Boolean(active) && !carrying && strayed(), { deferCompose: defer, composeDelay: defer ? 30 : 0 });
     }
   }; document.fonts.addEventListener('loadingdone', faces);
-  let size = 0; const ro = new ResizeObserver(() => {
-    if (suspended || dead) return;
-    cancelAnimationFrame(resizeRaf);
-    resizeRaf = requestAnimationFrame(() => { resizeRaf = 0; resized({ fromResize: true }); });
-  });
+  let size = 0; const ro = new ResizeObserver(() => { resized({ fromResize: true }); });
   scroller.parentElement.classList.toggle('turning', type.turned); geo = geometry(); size = scroller.clientWidth * 1e5 + scroller.clientHeight; lie(); ro.observe(scroller);
 
   function suspend() {
     if (suspended || dead) return;
     suspended = true;
-    arrive(); endCarry(); cancelNeighbors(); cancelCompose(); cancelAnimationFrame(resizeRaf); resizeRaf = 0; cancelAnimationFrame(told); clearTimeout(retry);
+    arrive(); endCarry(); cancelNeighbors(); cancelCompose(); clearTimeout(facesTimer); facesTimer = 0; cancelAnimationFrame(told); clearTimeout(retry);
     ro.disconnect(); above.disconnect(); document.fonts.removeEventListener('loadingdone', faces);
     if (!o.beside) { document.documentElement.classList.remove('book-pages', 'book-edge'); }
   }
@@ -1018,5 +1021,5 @@ export function makeFlow(scroller, o) {
   }
 
   return { go, turn, turnSelecting, arrive, ending, edge, place, rejoin, settle, unfold, stay, setType, reflow, reveal, add, drop, swap, replaceBlock, updateChapter, suspend, resume, poseLeaf: (u, d) => leafBed.pose(u, d), get leafStats() { return leafBed.stats; }, syncFolios: () => leafBed.sync(), progressOf: (P) => (P ? progress(P) : 0), get active() { return active; }, get sheetIndex() { return sheet; }, get leafBusy() { return leafBed.busy; }, get type() { return type; }, get geo() { return geo; }, get rtl() { return !!active && rtl(active); }, near, order, pageOf: (id) => { const P = pages.get(id); return P?.page ? P : null; },
-    destroy() { dead = true; suspended = true; cancelNeighbors(); cancelCompose(); cancelAnimationFrame(resizeRaf); resizeRaf = 0; clearTimeout(retry); if (!o.beside) { document.documentElement.classList.remove('book-pages', 'book-edge'); } leafBed.destroy(); endCarry(); clearTimeout(wheelTimer); ro.disconnect(); above.disconnect(); document.fonts.removeEventListener('loadingdone', faces); scroller.removeEventListener('scroll', onScroll); scroller.removeEventListener('focusin', onFocus); scroller.removeEventListener('wheel', onWheel); scroller.removeEventListener('scrollend', onScrollEnd); for (const ev of ['pointerdown', 'touchstart']) scroller.removeEventListener(ev, endCarry); window.removeEventListener('keydown', endCarry); cancelAnimationFrame(told); pages.clear(); } };
+    destroy() { dead = true; suspended = true; cancelNeighbors(); cancelCompose(); clearTimeout(facesTimer); facesTimer = 0; clearTimeout(retry); if (!o.beside) { document.documentElement.classList.remove('book-pages', 'book-edge'); } leafBed.destroy(); endCarry(); clearTimeout(wheelTimer); ro.disconnect(); above.disconnect(); document.fonts.removeEventListener('loadingdone', faces); scroller.removeEventListener('scroll', onScroll); scroller.removeEventListener('focusin', onFocus); scroller.removeEventListener('wheel', onWheel); scroller.removeEventListener('scrollend', onScrollEnd); for (const ev of ['pointerdown', 'touchstart']) scroller.removeEventListener(ev, endCarry); window.removeEventListener('keydown', endCarry); cancelAnimationFrame(told); pages.clear(); } };
 }
