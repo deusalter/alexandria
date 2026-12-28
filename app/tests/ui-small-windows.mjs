@@ -104,6 +104,45 @@ try {
     assert.deepEqual(wrong, []);
   });
 
+  await runner.check('while a voice reads, the foot keeps its buttons and never cuts the page number', async () => {
+    const wrong = [];
+    await Promise.all(['mordant', 'proof', 'fairsheet'].map(async (theme) => {
+      const p = await open([350, 320], theme), foot = p.locator('.read-foot'), button = (name) => foot.getByRole('button', { name, exact: true });
+      const whole = async (what) => {
+        await still(p);
+        wrong.push(...await p.evaluate((what) => {
+          const n = document.querySelector('.read-n'), place = document.querySelector('.read-place').getBoundingClientRect(), r = n.getBoundingClientRect(), bad = [];
+          if (r.width && (r.left < place.left - 1 || r.right > place.right + 1)) bad.push(`${what}: ${n.textContent} is cut`);
+          for (const b of document.querySelectorAll('.read-foot button')) { const x = b.getBoundingClientRect(); if (x.width && (x.left < 0 || x.right > innerWidth + 1)) bad.push(`${what}: ${b.textContent} is cut`); }
+          return bad;
+        }, what));
+      };
+      await go(p, `reader/t-${WALDEN}-3`); await whole(`${theme}, with a voice`); await button('Bookmark').click(); await whole(`${theme}, a page kept`);
+      await p.keyboard.press('l'); await button('Pause').waitFor(); await whole(`${theme}, listening`);
+      for (const name of ['Pause', 'Slower', 'Faster', 'Type']) if (!await button(name).isVisible()) wrong.push(`${theme}, listening: ${name} is not there`);
+      await button('Pause').click(); await button('Bookmarked').waitFor(); await p.setViewportSize({ width: 700, height: 640 });
+      await p.evaluate(() => { document.documentElement.style.fontSize = '200%'; dispatchEvent(new Event('resize')); }); await whole(`${theme}, letters twice as large`);
+      await p.context().close();
+    }));
+    assert.deepEqual(wrong, []);
+  });
+
+  await runner.check('the chapters and the notes in the drawer keep their height in the smallest window and with letters twice as large', async () => {
+    const wrong = [];
+    await Promise.all(['mordant', 'proof', 'fairsheet'].map(async (theme) => {
+      const p = await open([350, 320], theme);
+      const high = async (what, list) => { await still(p); const h = await p.evaluate((list) => { const l = document.querySelector(list), d = l.closest('.desk-panel'); d.scrollTop = d.scrollHeight; const r = l.getBoundingClientRect(), foot = d.querySelector('.pp-foot').getBoundingClientRect(), top = d.getBoundingClientRect().top; return Math.min(r.bottom, foot.top) - Math.max(r.top, top); }, list); if (h < 60) wrong.push(`${theme} ${what}: ${Math.round(h)}px of it`); };
+      for (const size of ['', '200%']) {
+        if (size) { await p.setViewportSize({ width: 700, height: 640 }); await p.evaluate((size) => { document.documentElement.style.fontSize = size; }, size); }
+        await go(p, DRAFT); await p.locator('.read-foot').getByRole('button', { name: 'Contents', exact: true }).click(); await p.waitForSelector('.desk-panel .pp-end');
+        await high('Chapters ' + size, '.desk-panel.pp-toc > .pp-list'); await p.locator('.desk-panel').getByRole('tab', { name: 'Notes', exact: true }).click(); await high('Notes ' + size, '.desk-panel .pp-notes-body');
+        await p.keyboard.press('Escape'); await p.keyboard.press('Escape');
+      }
+      await p.context().close();
+    }));
+    assert.deepEqual(wrong, []);
+  });
+
   await runner.check('the notes beside a draft can be used in the drawer of a low window', async () => {
     const wrong = [];
     for (const i of [1, 4]) { const p = pages[i]; await go(p, DRAFT); await p.locator('.read-foot').getByRole('button', { name: 'Contents', exact: true }).click(); await p.locator('.desk-panel').getByRole('tab', { name: 'Notes', exact: true }).click(); await still(p); const high = await p.evaluate(() => document.querySelector('.pp-notes-pane').getBoundingClientRect().height); if (high < 100) wrong.push(`${SIZES[i].join('×')}: ${high}px`); await p.keyboard.press('Escape'); await p.keyboard.press('Escape'); }
