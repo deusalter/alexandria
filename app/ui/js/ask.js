@@ -260,6 +260,9 @@ function pageBoundsOf(P, about, rect) {
   const host = P.col.closest('.reading-host.turning');
   if (host) {
     const hRect = host.getBoundingClientRect();
+    const footEl = host.querySelector('.read-foot');
+    const footRect = footEl && !footEl.hidden && !document.body.classList.contains('book-away') ? footEl.getBoundingClientRect() : null;
+    const footBottom = footRect && footRect.height > 0 ? footRect.top - 8 : hRect.bottom - 12;
     const mid = hRect.left + hRect.width / 2;
     const cx = rect ? (rect.left + rect.right) / 2 : (colRect.left + colRect.width / 2);
     const onLeft = cx < mid;
@@ -267,7 +270,7 @@ function pageBoundsOf(P, about, rect) {
       left: onLeft ? hRect.left + 12 : mid + 12,
       right: onLeft ? mid - 12 : hRect.right - 12,
       top: hRect.top + 8,
-      bottom: hRect.bottom - 48,
+      bottom: Math.min(hRect.bottom - 12, footBottom),
     };
   }
   return {
@@ -314,6 +317,11 @@ function stand(o) {
       anchor: () => anchorRectOf(o),
       bounds: () => pageBoundsOf(P, o.about, anchorRectOf(o)),
       avoidReading: !o.about.chosen ? () => visibleReadingRects(P) : null,
+      preferMargin: true,
+      marginRects: () => visibleReadingRects(P),
+      fullHeight: true,
+      scrollSelector: '.dl-said',
+      snapLines: true,
       label: 'Ask',
       className: 'dl-leaf',
       agent: o.view.agent || lastOf(o)?.by || null,
