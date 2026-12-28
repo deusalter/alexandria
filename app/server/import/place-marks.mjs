@@ -6,6 +6,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { atomicWriteFile, readJsonIfExists } from '../fs-atomic.mjs';
 import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
+import { figureWords, ranges } from '../../ui/reader/annotation-ranges.js';
 import { wordsOfBook } from './same-words.mjs';
 
 /** What a paragraph says, as the Reader has it: a verse is its lines, and a printed note its paragraphs. */
@@ -34,10 +35,42 @@ async function eachMark(archiveDir, id, change) {
 
 const SHORT = 60; // a paragraph of so few signs may stand more than once, and its number be given to another
 /** What is read, in its order, and then the printed notes. */
-export const partsOf = (texts) => ['blocks', 'footnotes'].flatMap((part) => texts.flatMap((t) => (t[part] || []).map((b) => ({ textId: t.id, id: b.id, words: wordsOf(b), ...(b.kind === 'table' ? { table: true } : {}) })).filter((b) => b.id && b.words)));
-const put = (a, p) => ({ ...a, textId: p.textId, ...(a.target ? { target: p.target } : {}), ...(a.block ? { block: p.target } : {}), start: p.start, end: p.end, quote: p.quote });
+export const partsOf = (texts) => ['blocks', 'footnotes'].flatMap((part) => texts.flatMap((t) => (t[part] || []).map((b) => ({ textId: t.id, id: b.id, words: figureWords(b) ?? wordsOf(b), ...(b.kind === 'table' ? { table: true } : {}) })).filter((b) => b.id && b.words)));
+const put = (a, p) => ({ ...a, ...(p.further ? { further: p.further } : {}), textId: p.textId, ...(a.target ? { target: p.target } : {}), ...(a.block ? { block: p.target } : {}), start: p.start, end: p.end, quote: p.quote });
 /** The place of a mark, to be kept beside another; its quote only where that is written otherwise. */
-const placeOf = (a, quote) => ({ textId: a.textId, target: a.target || a.block, start: a.start, end: a.end, ...(a.quote !== quote ? { quote: a.quote } : {}) });
+const placeOf = (a, quote) => ({ textId: a.textId, target: a.target || a.block, start: a.start, end: a.end, ...(a.further ? { further: a.further } : {}), ...(a.quote !== quote ? { quote: a.quote } : {}) });
+
+// Keep every part of a passage together. If any part is missing, ambiguous or out of order,
+// the original line waits intact, with its quotation, instead of moving the note to a fragment.
+export function passageIn(texts) {
+  const byId = new Map(), all = [];
+  for (const t of texts) for (const b of t.blocks || []) {
+    const row = { block: b.id, textId: t.id, i: all.length, text: figureWords(b) ?? wordsOf(b) };
+    byId.set(b.id, row); all.push(row);
+  }
+  return (a, moved = null) => {
+    const parts = ranges(a); if (!parts) return null;
+    const found = []; let prev;
+    for (const { block, start, quote } of parts) {
+      let row = byId.get(moved?.[block] || block), at = start;
+      if (!row?.text.startsWith(quote, start)) {
+        if (!moved) return null;
+        if (!row?.text.includes(quote)) {
+          const matches = all.filter(r => r.text.includes(quote));
+          if (matches.length !== 1) return null;
+          row = matches[0];
+        }
+        at = row.text.indexOf(quote);
+        if (at !== row.text.lastIndexOf(quote)) return null;
+      }
+      if (prev && (prev.i >= row.i || prev.textId !== row.textId)) return null;
+      found.push({ block: row.block, start: at, end: at + quote.length });
+      prev = row;
+    }
+    const [first, ...further] = found;
+    return { textId: prev.textId, target: first.block, start: first.start, end: first.end, further, quote: a.quote };
+  };
+}
 
 /**
  * Once this book says what `texts` say. before: its chapters as they were, where they are known: then a mark goes to the very
@@ -46,10 +79,21 @@ const placeOf = (a, quote) => ({ textId: a.textId, target: a.target || a.block, 
  * Returns how many went to another paragraph, and how many wait since.
  */
 export async function placeMarks(archiveDir, id, texts, { again = false, moved = {}, before = null } = {}) {
-  const told = { moved: 0, waiting: 0 }; let book = null, old = null;
+  const told = { moved: 0, waiting: 0 }; let book = null, old = null, locate;
   await eachMark(archiveDir, id, (one) => {
     // Where a mark had gone before a step back is of the edition from before.
     const { to: gone, ...kept } = one, a = before && gone ? kept : one, same = a === one ? null : a;
+    if (a.further) {
+      locate ||= passageIn(texts);
+      const { waits, was, to, ...mark } = a;
+      const on = again && to?.further && locate({ ...to, quote: a.quote });
+      if (!on && locate(a)) return waits ? { ...mark, ...(was && { was }) } : same;
+      const back = was?.further && locate({ ...was, quote: a.quote });
+      const next = on || back || locate(a, moved);
+      if (!next) { if (!waits) told.waiting++; return waits ? same : { ...a, waits: 'gone' }; }
+      told.moved++;
+      return { ...put(mark, next), ...(next !== back && { was: placeOf(a, a.quote) }) };
+    }
     book ||= wordsOfBook(partsOf(texts)); old ||= before && wordsOfBook(partsOf(before));
     const { waits, was, to, ...mark } = a, at = a.target || a.block, stands = (id, start, quote) => !!book.wordsAt(id)?.startsWith(quote, start);
     const on = again && to && { ...to, quote: to.quote ?? a.quote }; // where it was before the step back
@@ -73,8 +117,14 @@ export async function placeMarks(archiveDir, id, texts, { again = false, moved =
 
 /** One Step back: each mark that went to another paragraph is where it was, and waits there if its words stand there no more. */
 export async function marksBack(archiveDir, id) {
-  const texts = await chaptersIn(path.join(archiveDir, 'books', id, 'text')); let n = 0, book = null;
+  const texts = await chaptersIn(path.join(archiveDir, 'books', id, 'text')); let n = 0, book = null, locate;
   await eachMark(archiveDir, id, (a) => {
+    if (a.further && a.was?.further) {
+      locate ||= passageIn(texts);
+      const { was, waits, ...mark } = a, back = put(mark, { ...was, quote: a.quote });
+      n++;
+      return { ...back, ...(!locate(back) && { waits: 'back' }), to: placeOf(a, a.quote) };
+    }
     if (!a.was || a.was.target === (a.target || a.block)) return null; book ||= wordsOfBook(partsOf(texts)); n++; const { was, waits, ...mark } = a, back = put(mark, { ...was, quote: was.quote ?? a.quote });
     return { ...back, ...(book.wordsAt(was.target)?.includes(back.quote) ? {} : { waits: 'back' }), to: placeOf(a, back.quote) };
   });

@@ -261,7 +261,7 @@
   /** annotationsOn(id) -> annotations on a work, text, block, footnote or passage, in date order. */
   function annotationsOn(id) {
     return A.annotations.filter(function (a) {
-      return a.target === id || a.textId === id || a.workId === id;
+      return a.target === id || a.textId === id || a.workId === id || a.further?.some(p => p.block === id);
     }).sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
   }
 
