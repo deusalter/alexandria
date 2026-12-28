@@ -83,6 +83,23 @@ await studioSuite(({ t, check, open, here, within }) => [
     await p.waitForFunction(() => AX.state.page?.view && document.querySelector('.writing-page .cm-content'));
     await p.waitForFunction(() => AX.state.page.view.state.doc.toString().includes('External arrival.'), { timeout: 8000 });
     ok(await p.evaluate(() => AX.state.page.view.state.doc.toString().includes('External arrival.')), 'unparked editor catches up with external edit');
+
+    // Return to Dashboard (editor is now parked) and verify an external plan edit still raises a 409 conflict while typing
+    await a.api('PUT', `/api/manuscripts/${t.MS}/plans/8`, { plan: 'Initial plan.' });
+    await p.keyboard.press('Alt+m');
+    await p.waitForSelector('.tb-plan-card .tb-card-readonly');
+    await p.locator('.tb-plan-card .tb-card-readonly').click();
+    await p.waitForSelector('.tb-plan-card .tb-slip-editor');
+    await p.locator('.tb-plan-card .tb-slip-editor').focus();
+    const openN = Number(await p.locator('.tb-open-sheet').getAttribute('data-n'));
+    const curPlan = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans[String(openN).padStart(2, '0')];
+    await a.api('PUT', `/api/manuscripts/${t.MS}/plans/${openN}`, { plan: 'External plan update.', rev: curPlan.rev });
+    await p.waitForTimeout(200);
+    await p.fill('.tb-plan-card .tb-slip-editor', 'My local plan edit.');
+    await p.waitForSelector('.tb-plan-conflict .tb-conflict-btn');
+    ok(await p.locator('.tb-plan-conflict .tb-conflict-btn').first().isVisible(), 'parked editor does not swallow 409 plan conflict on Dashboard');
+    await p.locator('.tb-plan-conflict .tb-conflict-btn', { hasText: 'Keep mine' }).click();
+    await p.waitForSelector('.tb-plan-conflict', { state: 'hidden' });
     await p.close();
   }),
 ]);

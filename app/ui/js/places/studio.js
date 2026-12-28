@@ -80,7 +80,6 @@ on('elsewhere', ({ changes, own }) => {
   }
   if (parked && (!changes || changes.some(c => c.kind === 'manuscript' && c.id === parked.id))) {
     parked.studio.draft?.follow(own);
-    if (!own) parked.studio.reloadPlans?.();
   }
   if (id && (!changes || changes.some(c => c.kind === 'asked' && c.id === id))) deskNow?.asked.load();
   if (id && (!changes || changes.some(c => c.kind === 'note' || c.kind === 'note-doc' || c.kind === 'note-file' || (c.kind === 'manuscript' && c.id === id)))) now.studio.drawer?.refreshNotes?.();
