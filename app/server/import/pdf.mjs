@@ -2320,6 +2320,7 @@ export function joinLinesIntoParagraph(lines, documentHyphenWords, trackPageBrea
     pageLabel: startPageLabel,
     endPage: lastPage,
     pageBreaks,
+    ...(prevEndedSoftHyphen ? { _endsSoftHyphen: true } : {}),
   };
 }
 
@@ -3542,6 +3543,7 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
             ...(rb.strong && rb.strong.length ? { strong: rb.strong } : {}),
             _supers: rb.supers || [],
             ...(rb.indents ? { _indents: rb.indents } : {}),
+            ...(rb._endsSoftHyphen ? { _endsSoftHyphen: true } : {}),
           };
           if (!pageToFirstTextId.has(rb.page)) pageToFirstTextId.set(rb.page, textId);
           return blk;

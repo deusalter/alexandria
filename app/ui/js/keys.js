@@ -2,7 +2,7 @@
    with Ctrl or Alt are heard: Alt with a key does what the key does alone. */
 import { arrangeOpen, closeArrange } from './arrange.js';
 import { askOpen, backOutOfAsk } from './ask.js';
-import { commandFor, commandOf, heldKey, keyName } from './commands.js';
+import { commandFor, commandOf, heldKey, isMac, keyName } from './commands.js';
 import { searchFor, searching } from './search.js';
 import { hand } from './hand.js';
 import { closeGraphSelection, graphHost } from './places/graph.js';
@@ -67,6 +67,7 @@ document.addEventListener('keydown', e => {
   if (name === 'Shift D' && graphHost.shown) { e.preventDefault(); graphHost.forwardD(); return; }
   const c = commandOf(name);
   if (c) { e.preventDefault(); if (number) since = 0; if (c.id.startsWith('go.') && document.activeElement?.closest('#head')) document.activeElement.blur(); /* the keyboard goes there with you */ if (c.slow && !held) later(c.run); else c.run(); return; }
+  if (name === 'Alt ←' || name === 'Alt →' || (isMac && (name === 'Ctrl [' || name === 'Ctrl ]'))) { e.preventDefault(); return; }
   if (e.ctrlKey || e.metaKey) return;
   for (const k of placeKeys) if (k.keys.includes(e.key)) {
     const at = document.activeElement;
