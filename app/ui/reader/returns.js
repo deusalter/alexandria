@@ -3,7 +3,7 @@
 // stays, like anything written in a margin, until you let it go: so the archive is not told that you have seen it, which
 // would put it to rest.
 import { on } from '../js/bus.js';
-import { h } from './set.js';
+import { dropSkip, h } from './set.js';
 import { rangeOf } from './offsets.js';
 
 const MOST = 2, SETTLED = 900;   // how many; how long you are in a chapter before they are asked for
@@ -15,7 +15,7 @@ export function makeReturns(o) {
 
   // The words in this chapter that answer the mark, as the archive found them; a paragraph you linked yourself is meant as a whole.
   function placeIn(P, at) { const b = at && P.blocks.get(at.blockId); return b && { id: at.blockId, el: b.el, at: at.words || [] }; }
-  const light = (place, yes) => { if (!lit) return; lit.clear(); if (yes) for (const [a, b] of place.at) { const r = rangeOf(place.el, a, b); if (r) lit.add(r); } };
+  const light = (place, yes) => { if (!lit) return; lit.clear(); if (yes) for (const [a, b] of place.at) { const start = Math.max(a, dropSkip(place.el)); const r = b > start ? rangeOf(place.el, start, b) : null; if (r) lit.add(r); } };
 
   function item(P, x, place) {
     const here = x.work.id === book.work.id, c = x.chapter || {}, where = here ? c.title || 'Chapter ' + c.n : String(c.page || '').replace(/^\[(.+)\]$/, '$1');   // as printed, without the brackets some books set about it
