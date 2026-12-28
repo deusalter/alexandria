@@ -90,7 +90,11 @@ try {
   report.versions = await inspect(q,'.then-in');
   await q.keyboard.press('Escape');
   await waitForCondition(() => fs.readFileSync(path.join(folder,file),'utf8').includes('At dusk.'), 'The edit did not reach the saved draft.');
-  const api=async(url,opts)=>{const res=await fetch(base+url,{...opts,headers:{...headers,...opts.headers}});if(!res.ok)throw Error(res.status+' '+(await res.text()).slice(0,280));return res;};
+  const api = async (url, opts) => {
+    const res = await fetch(base+url, {...opts, headers:{...headers,...opts.headers}});
+    if (!res.ok) throw Error(res.status+' '+(await res.text()).slice(0,280));
+    return res;
+  };
   const take=async format=>Buffer.from(await (await api('/api/export/manuscript/'+ms,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({format})})).arrayBuffer());
   const word=await take('docx'), xml=new AdmZip(word).readAsText('word/document.xml'), runs=[...xml.matchAll(/<w:r[ >][\s\S]*?<\/w:r>/g)].map(m=>m[0]);
   const docx = {}, styles = {b:'b',i:'i',s:'strike',h:'highlight',u:'u',c:'smallCaps'};
@@ -98,7 +102,8 @@ try {
     const run = runs.find(r => r.includes(w));
     if (run) docx[w] = Object.entries(styles).filter(([,k]) => new RegExp('<w:'+k+'[ />]').test(run)).map(([k]) => k).join('') || '-';
   }
-  docx.break=/Windward[\s\S]*?<w:br\b[\s\S]*?Leeward/.test(xml.slice(xml.indexOf('Windward'),xml.indexOf('Leeward')+7));report.word = docx;
+  docx.break=/Windward[\s\S]*?<w:br\b[\s\S]*?Leeward/.test(xml.slice(xml.indexOf('Windward'),xml.indexOf('Leeward')+7));
+  report.word = docx;
   const returned=(await parseDraftBuffer(word,'Shore.docx')).chapters[0].text;
   const paired=source.replace('*Windward  \nLeeward*','*Windward*  \n*Leeward*').replace('*Breakwater','*Breakwater*')
     .replace('_Cockle_','*Cockle*').replace('<i>Harbour</i>','*Harbour*').replace('<b>Lantern</b>','**Lantern**').replace('<mark>Sunrise</mark>','==Sunrise==');
@@ -115,10 +120,12 @@ try {
   const added=await (await api('/api/import',{method:'POST',headers:{'content-type':'application/epub+zip','x-filename':'Shore.epub'},body:epub})).json();
   const textdir=path.join(dir,'books',added.work.id,'text');
   const chapter=fs.readdirSync(textdir).map(f=>JSON.parse(fs.readFileSync(path.join(textdir,f)))).find(t=>JSON.stringify(t).includes('Windward'));
-  await q.goto(base+'/ui/index.html'+style+'#reader/'+chapter.id);await q.reload();
-  await q.waitForFunction(()=>document.querySelector('.book .column')?.textContent.includes('Windward'));
-  report.reader = await inspect(q,'.book .column');
-  for(const [place,map] of Object.entries(report)){
+  await q.goto(base+'/ui/index.html'+style+'#reader/'+chapter.id);
+  await q.reload();
+  const column = '.book[data-text="' + chapter.id + '"] .column';
+  await q.waitForFunction(selector => document.querySelector(selector)?.textContent.includes('Windward'), column);
+  report.reader = await inspect(q, column);
+  for (const [place,map] of Object.entries(report)) {
     for(const [i,[label,,wanted]] of formats.entries()) assert.equal(map[keys[i]],wanted,place+' '+label);
     assert.equal(map.Leeward,'i',place+' second verse line');
     assert.equal(map.break,true,place+' verse break');
