@@ -178,10 +178,14 @@ function inkOf(el, strength) {
 function barState() {
   const head = document.getElementById('head'), tools = document.getElementById('tools'), body = document.body;
   if (!OWN_EDGE || !head || !tools || !body) return {};
-  const zoom = webFrame.getZoomFactor(), at = tools.getBoundingClientRect(), whole = body.classList.contains('graph-wide');
+  const zoom = webFrame.getZoomFactor(), whole = body.classList.contains('graph-wide');
   const quiet = body.classList.contains('quiet') || body.classList.contains('chrome-quiet');
   const root = document.documentElement, reach = (root.classList.contains('desktop-fullscreen') ? 0 : Math.ceil(BUTTONS / zoom)) + 'px';
   if (root.style.getPropertyValue('--desktop-right') !== reach) root.style.setProperty('--desktop-right', reach);
+  if (root.getAttribute('data-nav') === 'left') {
+    return { barInk: whole ? '' : inkOf(body, quiet ? 0.35 : 0.8), barHeight: Math.round(36 * zoom) };
+  }
+  const at = tools.getBoundingClientRect();
   return { barInk: whole ? '' : inkOf(head, quiet ? 0.35 : 0.8), barHeight: at.height ? Math.round((at.top + at.bottom) * zoom) - 1 : 0 };
 }
 
@@ -845,7 +849,7 @@ window.addEventListener('DOMContentLoaded', () => {
   const attrObserver = new MutationObserver(reportThemeStateAgain);
   attrObserver.observe(document.documentElement, {
     attributes: true,
-    attributeFilter: ['data-light', 'data-theme', 'data-surface', 'style', ...(OWN_EDGE ? ['class', 'data-bar', 'data-lines'] : [])],
+    attributeFilter: ['data-light', 'data-theme', 'data-surface', 'data-nav', 'style', ...(OWN_EDGE ? ['class', 'data-bar', 'data-lines'] : [])],
   });
   if (OWN_EDGE && document.body) {
     new MutationObserver(reportThemeStateAgain).observe(document.body, { attributes: true, attributeFilter: ['class'] });
