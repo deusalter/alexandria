@@ -788,7 +788,19 @@ export function mountHome(host, route, ctx) {
 
     const isSolo = chs.length === 1 && totalWords === 0;
     const continueLabel = isSolo ? 'Write' : stoppedTitle ? `Continue · ${stoppedTitle}` : 'Continue';
-    const continueBtn = h('a', { class: 'sh-write-btn sh-continue-btn', href: writeHref }, continueLabel);
+    const continueBtn = h(
+      'a',
+      {
+        class: 'sh-write-btn sh-continue-btn',
+        href: writeHref,
+        ...(stoppedTitle && !isSolo ? { title: continueLabel } : {}),
+      },
+      h(
+        'span',
+        { class: 'sh-write-label' },
+        ...(isSolo || !stoppedTitle ? [continueLabel] : ['Continue · ', h('bdi', {}, stoppedTitle)])
+      )
+    );
 
     headerEl.replaceChildren(
       h('div', { class: 'sh-head-left' }, titleInput, worksEl, h('span', { class: 'sh-stats' }, statsBits.join(' · '))),
@@ -1655,7 +1667,7 @@ export function mountHome(host, route, ctx) {
       'div',
       { class: 'sh-ch-head' },
       h('div', { class: 'sh-ch-head-main' }, h('span', { class: 'sh-ch-no' }, String(idx + 1)), chTitleInput),
-      showLowerWrite ? h('a', { class: 'sh-write-btn sh-write-btn-sub', href: `#studio/${msId}/${nn(n)}` }, 'Write') : null
+      showLowerWrite ? h('a', { class: 'sh-write-btn sh-write-btn-sub', href: `#studio/${msId}/${nn(n)}` }, h('span', { class: 'sh-write-label' }, 'Write')) : null
     );
 
     const planArea = h('textarea', {
@@ -2618,7 +2630,7 @@ export function mountFolderHome(host, route, ctx) {
     const worksEl = h('div', { class: 'sh-works' }, ...otherProj.slice(0, 1).map((p) => h('a', { class: 'sh-works-btn sh-proj-direct', href: projectHref(p) }, p.title || UNTITLED)), toggleBtn, menu);
     headerEl.replaceChildren(
       h('div', { class: 'sh-head-left' }, h('h1', { class: 'sh-work-title sh-folder-heading' }, folder.split('/').pop() || folder), worksEl, h('span', { class: 'sh-stats' }, plural(pool.length, 'note', 'notes'))),
-      h('div', { class: 'sh-head-right' }, h('button', { type: 'button', class: 'sh-write-btn sh-continue-btn', onclick: beginWriting }, 'Write'))
+      h('div', { class: 'sh-head-right' }, h('button', { type: 'button', class: 'sh-write-btn sh-continue-btn', onclick: beginWriting }, h('span', { class: 'sh-write-label' }, 'Write')))
     );
     panoramaEl.replaceChildren(h('div', { class: 'sh-solo-stage' }, drawWaitingCords(),
       h('div', { class: 'sh-col sh-chapter sh-solo-col is-selected form-thought', tabindex: '0' },
