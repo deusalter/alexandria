@@ -107,15 +107,25 @@ try {
     await page.touchscreen.tap(960, 540);
     await page.waitForFunction(() => document.body.classList.contains('book-away'));
 
-    // Double-click on a word selects it without toggling bars; clicking paper with word chosen only clears selection
+    // Double-click on a real word selects it without toggling bars; clicking paper with word chosen only clears selection
+    await page.waitForFunction(() => !document.querySelector('.leaf-stage.active'));
     const wordPt = await page.evaluate(() => {
-      const p = [...document.querySelectorAll('.book .blk')].find((el) => {
-        const r = el.getBoundingClientRect();
-        return r.left > 160 && r.right < 940 && r.top > 120 && r.bottom < 900 && el.textContent.trim().length > 40;
-      });
-      const r = p.getBoundingClientRect();
-      return { x: Math.round(r.left + 80), y: Math.round(r.top + 14) };
+      const w = document.createTreeWalker(document.querySelector('.book .column'), NodeFilter.SHOW_TEXT);
+      for (let n; (n = w.nextNode());) {
+        if (!n.parentElement?.closest?.('.blk')) continue;
+        const m = /[A-Za-z]{5,}/.exec(n.nodeValue || '');
+        if (!m) continue;
+        const range = document.createRange();
+        range.setStart(n, m.index);
+        range.setEnd(n, m.index + m[0].length);
+        const r = range.getBoundingClientRect();
+        if (r.width > 12 && r.height > 8 && r.left > 160 && r.right < 940 && r.top > 120 && r.bottom < 900) {
+          return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+        }
+      }
+      return null;
     });
+    assert.ok(wordPt, 'visible word on left page must be found for double-click');
     await page.mouse.dblclick(wordPt.x, wordPt.y);
     await page.waitForSelector('.selbar:not([hidden])');
     await page.waitForTimeout(240);
@@ -128,10 +138,10 @@ try {
     const s0 = await page.evaluate(() => AX.state.page.flow.sheetIndex);
     await page.mouse.move(1880, 540, { steps: 6 });
     await page.mouse.click(1880, 540);
-    await page.waitForFunction((n) => AX.state.page.flow.sheetIndex === n + 1, s0);
+    await page.waitForFunction((n) => AX.state.page.flow.sheetIndex === n + 1 && !document.querySelector('.leaf-stage.active'), s0);
     await page.mouse.move(40, 540, { steps: 6 });
     await page.mouse.click(40, 540);
-    await page.waitForFunction((n) => AX.state.page.flow.sheetIndex === n, s0);
+    await page.waitForFunction((n) => AX.state.page.flow.sheetIndex === n && !document.querySelector('.leaf-stage.active'), s0);
 
     // Closing Contents (Esc), Search (x), and Type (x) leaves bars visible until you read on
     await page.keyboard.press('c');
