@@ -52,6 +52,16 @@ try {
         await rows.last().click();
         await page.waitForSelector('[data-block="t-v-2:1"]');
         assert.equal(await page.locator('.text-head:visible').count(), 0);
+        await page.keyboard.press('Escape');
+        await page.keyboard.press('p');
+        await page.waitForSelector('.reading-host.turning');
+        for (let i = 0; i < 2; i++) { // on the pages after its first one the name of a chapter stands at the foot: this one has none
+          await page.keyboard.press('ArrowRight');
+          await page.waitForTimeout(400);
+          assert.doesNotMatch(await page.locator('.reading-host').innerText(), /Pages 41.80/i);
+        }
+        await page.keyboard.press('p');
+        await page.waitForSelector('.reading-host:not(.turning)');
         await page.goto(url + '#library/w-voices/details');
         await page.locator('.bs-chaps .bs-chap').first().waitFor();
         assert.match(await page.locator('.bs-chap-name').last().innerText(), /Pages 41.80/i);

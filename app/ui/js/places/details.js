@@ -1303,7 +1303,7 @@ export function mountDetails(page, app, w) {
       clearKeyBand();
       keyChapIdx = (next + chaps.length) % chaps.length;
       const c = chaps[keyChapIdx];
-      hoverPage = { frac: c.f0, page: c.startPage, chapter: c, label: `${cleanChapterLabel(c.label)} · p. ${pageModel.formatPage(c.startPage)}` };
+      hoverPage = { frac: c.f0, page: c.startPage, chapter: c, label: (pageRange(c.label) ? '' : `${cleanChapterLabel(c.label)} · `) + `p. ${pageModel.formatPage(c.startPage)}` };
       syncChapterHover();
       drawBook();
       liveStatus.textContent = pageRange(c.label) ? hoverPage.label : `${cleanChapterLabel(c.label)}, page ${pageModel.formatPage(c.startPage)}.`;
