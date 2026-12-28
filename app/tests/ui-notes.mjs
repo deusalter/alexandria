@@ -81,7 +81,7 @@ try {
   await runner.check('folders are a page of contents, and a folder opens on its notes', async () => {
     await at('');
     await page.waitForSelector('.nc-dir');
-    must((await page.locator('.db-day.today').count()) === 1, 'your days are not beside the folders');
+    await page.waitForSelector('.fp-newest .fp-row');
     await row('.nc-dir', 'Garden').click();
     await page.waitForSelector('.fp-row');
     must((await page.textContent('.nc-here')).startsWith('Garden'), 'the folder is not named');
@@ -245,7 +245,7 @@ try {
 
   await runner.check('in the smallest window a note and the daybook have room to be read', async () => {
     await page.setViewportSize({ width: 600, height: 800 });
-    for (const [where, sel] of [['', '.nt-leaf .db'], ['/f/Garden', '.nt-leaf .fp'], ['/n/Garden/Diary.md', '.nt-leaf .ns']]) { // the note last: what follows goes on from it
+    for (const [where, sel] of [['/daybook', '.nt-leaf .db'], ['/f/Garden', '.nt-leaf .fp'], ['/n/Garden/Diary.md', '.nt-leaf .ns']]) { // the note last: what follows goes on from it
       await at(where); await page.waitForSelector(sel);
       const wide = await page.locator('.nt-leaf').evaluate((el) => el.clientWidth), broken = await brokenWords(page, '.nts');
       must(wide > 320 && !broken.length, `${sel}: ${wide} wide, ${broken.join(', ')}`);

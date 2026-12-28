@@ -3,7 +3,7 @@ import { agentName, api } from '../archive.js';
 import { nearbyNote } from '../nearby-note.js';
 import { afterYou, emit, on } from '../bus.js';
 import { h, orWords } from '../dom.js';
-import { recall } from '../in-sight.js';
+import { inSight, putBack, recall } from '../in-sight.js';
 import { keyed } from '../commands.js';
 import { nothing, toast } from '../pieces.js';
 import { go, placeName, replace } from '../router.js';
@@ -13,7 +13,7 @@ import { store } from '../store.js';
 import { coming, slot } from '../themes.js';
 import { dayAt, iso, toDay } from './daybook.js';
 import { noteRule } from '../project-rules.js';
-import { HOME, ask, b, called, enc, fileName, forget, isNote, linksFollowed, movesAhead, newName, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote, lastWroteMoved, wasIn, wroteIn, justMade } from './folders.js';
+import { HOME, ask, b, called, enc, fileName, forget, isNote, linksFollowed, movesAhead, newName, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote, lastWroteMoved, wasIn, wroteIn, justMade, savedNoteScroll, saveNoteScroll } from './folders.js';
 import { comeBack, keeps, leaves, patience, renamed, sayIn } from './keeping.js';
 import { margin, sameName } from './margin.js';
 import { FILM, player, SOUND, tableOf, VALUES } from './media.js';
@@ -756,8 +756,24 @@ export async function note(P, at) {
       nowOpen()?.redrawColumn?.(true);
     } catch { /* changed elsewhere or already gone: leave it untouched */ }
   }
-  if (!recall(scroll) && at) arrive(at);
+  if (!recall(scroll)) {
+    if (at) arrive(at);
+    else if (!P.beside && P.path) {
+      const spot = savedNoteScroll(P.path);
+      if (spot && spot.top > 0) putBack(scroll, spot);
+    }
+  }
+  let scrollTimer = 0;
+  if (!P.beside) {
+    scroll.addEventListener('scroll', () => {
+      if (!P.path) return;
+      clearTimeout(scrollTimer);
+      scrollTimer = setTimeout(() => P.path && scroll.isConnected && saveNoteScroll(P.path, inSight(scroll)), 200);
+    }, { passive: true });
+  }
   P.stop.push(() => {
+    clearTimeout(scrollTimer);
+    if (!P.beside && P.path && scroll.isConnected) saveNoteScroll(P.path, inSight(scroll));
     clearTimeout(timer);
     body.close();
     body.destroy();

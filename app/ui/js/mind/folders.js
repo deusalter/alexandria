@@ -143,6 +143,43 @@ export function wasIn(what, before) {
   const all = store.get('lately', []), kind = what[0] === '#' ? what.split('/')[0] + '/' : null;
   let notes = 0; // the two addresses stay, however many notes follow them
   if (all[0] !== what || before) store.set('lately', [what, ...all.filter(x => x !== what && x !== before && !(kind && x.startsWith(kind)))].filter(x => x[0] === '#' || notes++ < 12));
+  if (what[0] !== '#' && isNote(what)) store.set('last.notes', what);
+}
+const SCROLL_KEY = 'note.scroll';
+export function lastOpenedNote() {
+  const saved = store.get('last.notes', undefined);
+  if (saved === null) return null;
+  if (typeof saved === 'string' && saved && isNote(saved)) return saved;
+  return store.get('lately', []).find(x => typeof x === 'string' && x[0] !== '#' && isNote(x)) || null;
+}
+export function clearLastOpened(path) {
+  const saved = store.get('last.notes', undefined);
+  if (typeof saved === 'string' && (!path || saved === path || saved.startsWith(path + '/'))) store.set('last.notes', null);
+  if (path) {
+    const lately = store.get('lately', []);
+    const next = lately.filter(x => x !== path && !x.startsWith(path + '/'));
+    if (next.length !== lately.length) store.set('lately', next);
+    const map = store.get(SCROLL_KEY, null);
+    if (map && typeof map === 'object') {
+      let changed = false;
+      const out = { ...map };
+      for (const k of Object.keys(out)) if (k === path || k.startsWith(path + '/')) { delete out[k]; changed = true; }
+      if (changed) store.set(SCROLL_KEY, out);
+    }
+  }
+}
+export function savedNoteScroll(path) {
+  const all = store.get(SCROLL_KEY, null);
+  return (path && all && typeof all === 'object' && all[path]) || null;
+}
+export function saveNoteScroll(path, spot) {
+  if (!path) return;
+  const all = { ...(store.get(SCROLL_KEY, null) || {}) };
+  delete all[path];
+  if (spot && spot.top > 0) all[path] = spot;
+  const keys = Object.keys(all);
+  for (let i = 0; i < keys.length - 40; i++) delete all[keys[i]];
+  store.set(SCROLL_KEY, all);
 }
 const HEAD = /^---[ \t]*\r?\n(?:[\s\S]*?\r?\n)?---[ \t]*(?=\r?\n|$)/; // its properties
 /** Where you last wrote in a note, { path, at }, or in one of your days, { day, date, at }, for the morning page: the end of what you put in. Nothing once
@@ -167,6 +204,19 @@ export function wroteIn(where, was, text) {
 export function lastWroteMoved(from, to) {
   const last = store.get('last.note', null), path = last?.path && newName(last.path, { from, to });
   if (path) store.set('last.note', { ...last, path });
+  const lastOpened = store.get('last.notes', null), movedOpened = typeof lastOpened === 'string' && newName(lastOpened, { from, to });
+  if (movedOpened) store.set('last.notes', movedOpened);
+  const scrollMap = store.get(SCROLL_KEY, null);
+  if (scrollMap && typeof scrollMap === 'object') {
+    let changed = false;
+    const nextMap = {};
+    for (const [k, v] of Object.entries(scrollMap)) {
+      const nk = newName(k, { from, to });
+      if (nk) { nextMap[nk] = v; changed = true; }
+      else nextMap[k] = v;
+    }
+    if (changed) store.set(SCROLL_KEY, nextMap);
+  }
   const today = store.get('notes.today', null) || [], named = today.map(x => ({ ...x, id: newName(x.id, { from, to }) || x.id }));
   if (named.some((x, i) => x.id !== today[i].id)) store.set('notes.today', named);
   const made = store.get('morning', null), note = made?.page?.note, now = note?.startsWith('note:') && newName(note.slice(5), { from, to }); // or it stands on the page of today (js/morning.js)
@@ -293,8 +343,9 @@ export function column(P) {
         moving
           ? null
           : h('a', {
-              class: 'nc-day' + (!P.path && !P.folder && !/^(trash|notes|marks|words|new|templates|movein)/.test(day) ? ' on' : ''),
-              href: HOME,
+              class: 'nc-day' + (day === 'daybook' || (P.days && !/^(notes|marks)/.test(day)) ? ' on' : ''),
+              href: HOME + '/daybook',
+              'aria-current': day === 'daybook' || (P.days && !/^(notes|marks)/.test(day)) ? 'page' : null,
               onclick: () => { if (hand.layout.lists['human-memory']) hand.userSuperseded('list.arrange', 'human-memory'); },
             }, 'Daybook'),
         moving || !A.annotations.some(a => a.date && (a.quote || a.note)) ? null : h('a', { class: 'nc-day' + (day === 'marks' ? ' on' : ''), href: HOME + '/marks', 'aria-current': day === 'marks' ? 'page' : null }, 'Marks'),
@@ -567,6 +618,7 @@ export async function throwAway(path, then) {
   try {
     await openPage?.save?.();
     const { trashed } = await api('POST', '/api/notes/trash', { path });
+    clearLastOpened(path);
     forget();
     if (openPage === from) go(then, { replace: true });
     sayUndo('In the trash.', async () => {
@@ -804,6 +856,97 @@ export async function contents(P) {
   if (back && P.leaf.children.length === 1) putBack(P.leaf.firstElementChild, opened.get(P.folder)) || toSight(P.leaf.firstElementChild, back);
   else recall(P.leaf.lastElementChild);
   back = 0;
+}
+
+/** Opening Notes without an explicit destination: resume the last note at its place, or show the newest notes beside the tree. */
+export async function openDefault(P, fallbackDaybook) {
+  const last = lastOpenedNote();
+  if (last) {
+    const check = await ask('/api/notes/list', { path: last }).catch(() => null);
+    if (!P.page.isConnected) return;
+    if (check?.notes?.some(n => n.path === last)) {
+      go(toNote(last), { replace: true });
+      return;
+    }
+    clearLastOpened(last);
+  }
+  const got = await ask('/api/notes/list', { sort: 'updated', limit: 60 }).catch(() => null);
+  if (!P.page.isConnected) return;
+  if ((got?.notes || []).some(n => isNote(n.path))) return newestNotes(P, got);
+  fallbackDaybook();
+}
+
+/** The newest notes across all folders, shown when you open Notes without having opened one yet. */
+export async function newestNotes(P, first = null) {
+  const PAGE = 60;
+  P.redrawFolder = async () => {
+    const old = P.leaf.firstElementChild;
+    if (!old || old.matches('.pa') || !getSelection().isCollapsed) return;
+    const top = old.scrollTop, at = top ? spot(old, inSight(old)) : null;
+    await newestNotes(P, null);
+    if (P.leaf.lastElementChild === old) return;
+    const held = old.contains(document.activeElement) && document.activeElement.getAttribute('href');
+    old.remove();
+    const now = P.leaf.firstElementChild;
+    if (!putBack(now, at)) now.scrollTop = top;
+    if (held) [...now.querySelectorAll('a')].find(a => a.getAttribute('href') === held)?.focus({ preventScroll: true });
+  };
+  const part = offset => ask('/api/notes/list', { sort: 'updated', limit: PAGE, offset });
+  const initial = first || await part(0).catch(() => ({ notes: [], total: 0 }));
+  if (!P.page.isConnected) return;
+  let last = '', asked = 0;
+  const rows = ({ notes = [], total = 0 }) => {
+    asked += notes.length;
+    const left = total - asked;
+    return [
+      ...notes
+        .filter(n => isNote(n.path))
+        .map(n => {
+          const now = n.mtimeMs ? when(n.mtimeMs) : '',
+            say = now === last ? '' : now,
+            begins = opening(n.opening || '').trim();
+          last = now;
+          return h(
+            'a',
+            { class: 'fp-row', href: toNote(n.path) },
+            h('span', { class: 'fp-when' }, say),
+            h(
+              'span',
+              null,
+              h('b', null, n.title || stem(n.path)),
+              begins ? h('span', { class: 'fp-opening' }, begins) : null,
+              n.folder ? h('span', { class: 'fp-in' }, n.folder.split('/').join(' › ')) : null,
+            ),
+          );
+        }),
+      left > 0 && notes.length
+        ? b(`${left.toLocaleString()} more`, async e => {
+            const button = e.currentTarget, had = asked;
+            try {
+              const next = await part(had);
+              if (!button.isConnected) return;
+              const box = button.closest('.fp'), some = rows(next);
+              button.replaceWith(...some);
+              if (box && box.scrollHeight > box.clientHeight + 2) box.classList.add('is-long');
+              some[0]?.focus();
+            } catch (x) {
+              if (button.isConnected) failed(x);
+            }
+          })
+        : null,
+    ].filter(Boolean);
+  };
+  const some = rows(initial);
+  const sheet = h(
+    'div',
+    { class: 'fp fp-newest scroller', 'data-held': 'recent-notes' },
+    h('h1', { class: 'ns-title' }, 'Notes'),
+    some,
+    some.length ? null : b('New note', () => newNote(P), 'main big'),
+  );
+  P.leaf.append(sheet);
+  if (sheet.scrollHeight > sheet.clientHeight + 2) sheet.classList.add('is-long');
+  recall(sheet);
 }
 
 // ---------- the trash ----------
