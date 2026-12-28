@@ -579,5 +579,38 @@ check('plain-text Notes adapter handles frontmatter, code fences, tasks, callout
   equal(r4.text.includes('### Harbour'), true, 'second caret mark removes ==');
 });
 
+check('format only prose, preserving destinations, code and table syntax', () => {
+  for (const [kind, left, right] of [['em', '*', '*'], ['strong', '**', '**'], ['underline', '<u>', '</u>'], ['mark', '==', '==']]) {
+    const f = t => left + t + right;
+    const table = '| Left | Right |\n| --- | --- |\n| Red | Blue |';
+    for (const [src, pick, expected = src] of [
+      ['See [[Other]] now.', 'Other', 'See ' + f('[[Other]]') + ' now.'],
+      ['[[Other|the other]]', 'Other'],
+      ['[[Other|the other]]', 'the other', '[[Other|' + f('the other') + ']]'],
+      ['[here](https://a.b/c_d)', 'c_d'],
+      ['See [here](url)', 'See [he', f('See') + ' [' + f('he') + 're](url)'],
+      ['https://a.b/c_d', 'c_d'], ['![alt](pic.png)', 'alt'],
+      ['<span>word</span>', 'span'], ['[^note]', 'note'],
+      [table, table, table.replace(/Left|Right|Red|Blue/g, f)],
+      [table, 'Red | Blue', table.replace(/Red|Blue/g, f)],
+      ['```js\nword\n```', 'word'],
+      ['Use `**foo**` here', 'Use `**foo**` here', f('Use') + ' `**foo**` ' + f('here')],
+      ['%%secret%%', 'secret'], ['A %%secret%% B', 'A %%secret%% B', f('A %%secret%% B')],
+    ]) {
+      const ed = make(src);
+      ed.pick(pick);
+      ed.toggle(kind);
+      equal(ed.text(), expected, kind + ' on ' + src);
+      if (expected !== src) {
+        equal(ed.active()[kind], true, kind + ' active ' + src);
+        ed.toggle(kind);
+        equal(ed.text(), src, kind + ' off ' + src);
+        ed.undo();
+        equal(ed.text(), expected, kind + ' undo ' + src);
+      }
+    }
+  }
+});
+
 console.log(`${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

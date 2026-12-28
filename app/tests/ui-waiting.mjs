@@ -201,11 +201,11 @@ try {
   });
 
   await runner.check('one Step back in its details returns the mark that went, and Undo sends it on', async () => {
-    await open(`#library/${book}/details`); const row = page.locator('.det-row', { hasText: 'moved to its words' }), step = row.getByRole('button', { name: 'Step back' });
+    await open(`#library/${book}/details`); const row = page.locator('.bs-moved', { hasText: 'moved to its words' }), step = row.getByRole('button', { name: 'Step back' });
     await page.route('**/marks', r => r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"The disk is full."}' })); await step.click({ timeout: ms }); await until(() => /disk is full/.test(document.getElementById('toast').textContent)); must(await step.isEnabled(), 'It cannot be tried again'); await page.unroute('**/marks');
     await step.click({ timeout: ms });
-    await until(() => /^Where they were/.test(document.getElementById('toast').textContent) && !/moved to its words/.test(document.querySelector('.det-fields').textContent)); must((await theirs()).every(x => x[2] && !x[3]), JSON.stringify(await theirs()));
-    await page.locator('#toast button').click(); await until(() => /moved to its words/.test(document.querySelector('.det-fields').textContent)); must((await theirs()).some(x => x[0] === STONE && x[3] === 'moved' && !x[2]), JSON.stringify(await theirs()));
+    await until(() => /^Where they were/.test(document.getElementById('toast').textContent) && !/moved to its words/.test(document.querySelector('.bs-under').textContent)); must((await theirs()).every(x => x[2] && !x[3]), JSON.stringify(await theirs()));
+    await page.locator('#toast button').click(); await until(() => /moved to its words/.test(document.querySelector('.bs-under').textContent)); must((await theirs()).some(x => x[0] === STONE && x[3] === 'moved' && !x[2]), JSON.stringify(await theirs()));
   });
 
   await runner.check('no errors on the page', async () => { must(!errors.length, errors.join(' | ')); });

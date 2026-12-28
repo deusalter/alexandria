@@ -39,11 +39,10 @@ export function mount(main, r, ctx) {
   const fetched = (module, run) => module.then(m => page.isConnected && run(m));
   if (kind === 'movein') {
     const draw = m => (moving = m).moveIn({ page, app: ctx });
-    ctx.onKey(['Escape'], () => moving?.backOut());
     // Drawn again it is there at once: a key you press right after a choice is not lost.
     if (moving) draw(moving);
     else fetched(import('../mind/movein.js'), draw);
-    return {};
+    return { closeOne: () => moving?.closeOne?.() || false };
   }
   const folder = kind === 'f' || kind === 'new' ? path : kind === 'n' ? parent(path) : '';
   const P = setOpen({ page, col, leaf, side, folder, path: kind === 'n' ? path : null, stop: [] });

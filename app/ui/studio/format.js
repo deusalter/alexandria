@@ -577,10 +577,69 @@ function endedPaired(before, after, kind) {
 }
 
 // ---- collect formattable line segments for a range [from, to] ----
+// Keep each editable fragment in its original coordinates. A link label has its
+// own delimiters, a destination has none, and an unaliased wiki link is atomic.
+const token = /!?\[\[[^\]\n]+\]\]|!?\[[^\]\n]*\]\((?:[^()\n]|\([^()\n]*\))*\)|\[\^[^\]]+\]|https?:\/\/[^\s<>\]]+|<!--.*?-->|<\/?[a-z][^>]*>|(`+).*?\1|%%.*?%%|\$[^$\n]+\$|(?<!\\)\|/gi;
+const hasToken = new RegExp(token.source, 'i');
+function protectedCaret(text, pos) {
+  if (divider.test(text)) return true;
+  for (const m of text.matchAll(token)) {
+    const t = m[0], i = pos - m.index;
+    if (i < 0 || i >= t.length || /^<\/?u>$/i.test(t)) continue;
+    if (t.startsWith('[[')) return t.includes('|') && i <= t.indexOf('|');
+    if (t.startsWith('[') && t.includes('](')) return i > t.indexOf('](');
+    return true;
+  }
+  return false;
+}
+const divider = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?\s*$/;
+function prose(out, x, base, text, a, b) {
+  if (divider.test(text)) return;
+  let start = 0;
+  function add(lo, hi) {
+    let left = Math.max(lo, a), right = Math.min(hi, b);
+    while (left < right && /\s/.test(text[left])) left++;
+    while (right > left && /\s/.test(text[right - 1])) right--;
+    if (left >= right) return;
+    out.push({ x, contentFrom: base + lo, content: text.slice(lo, hi),
+      a: left - lo, b: right - lo, fragment: lo !== 0 || hi !== text.length });
+  }
+  for (const m of text.matchAll(token)) {
+    const t = m[0], lo = m.index, hi = lo + t.length;
+    if (/^<\/?u>$/i.test(t)) continue;
+    if (t.startsWith('[[') && !t.includes('|')) {
+      if (a < hi && b > lo) { a = Math.min(a, lo); b = Math.max(b, hi); }
+      continue;
+    }
+    if (t.startsWith('%%') && a <= lo && b >= hi) continue;
+    add(start, lo);
+    if (t.startsWith('[[')) add(lo + t.indexOf('|') + 1, hi - 2);
+    else if (t.startsWith('[') && t.includes('](')) add(lo + 1, lo + t.indexOf(']('));
+    start = hi;
+  }
+  add(start, text.length);
+}
+
+function fencedLines(doc, to) {
+  const skip = new Set();
+  let fence = '';
+  const last = doc.lineAt(to).number;
+  for (let n = 1; n <= last; n++) {
+    const t = doc.line(n).text;
+    const run = /^\s*(`{3,}|~{3,})(.*)$/.exec(t);
+    if (!fence && !run) continue;
+    skip.add(n);
+    if (!fence) fence = run[1];
+    else if (run && run[1].startsWith(fence) && !run[2].trim()) fence = '';
+  }
+  return skip;
+}
+
 function segments(st, from, to) {
+  const skip = fencedLines(st.doc, to);
   const out = [];
   for (const x of lines(st, from, to)) {
-    if (x.hidden || x.e || x.line.to < from || x.line.from > to || ['blank', 'break', 'props', 'picture'].includes(x.kind)) continue;
+    if (skip.has(x.line.number) || x.hidden || x.e || x.line.to < from || x.line.from > to || ['blank', 'break', 'props', 'picture'].includes(x.kind)) continue;
     const lead = LEAD[x.kind]?.exec(x.line.text)?.[0].length || 0;
     const contentFrom = x.line.from + lead;
     let a = Math.max(from, contentFrom), b = Math.min(to, x.line.to);
@@ -589,7 +648,7 @@ function segments(st, from, to) {
     while (la < lb && /\s/.test(content[la])) la++;
     while (lb > la && /\s/.test(content[lb - 1])) lb--;
     if (la >= lb) continue;
-    out.push({ x, contentFrom, content, a: la, b: lb });
+    prose(out, x, contentFrom, content, la, lb);
   }
   return out;
 }
@@ -602,13 +661,13 @@ function expandCrossLine(doc, segs) {
   const extraLines = new Map();
   if (!segs.length) return { segs: mapped, extraLines };
 
-  const okLine = (l) => /\S/.test(l.text) && !/^(?:#{1,6}\s|\[\^[^\]\s]+\]:|\uE000)/.test(l.text) && !/^\s*([-*_])(?:\s*\1){2,}\s*$/.test(l.text);
+  const okLine = (l) => !hasToken.test(l.text.replace(/<\/?u>/gi, '')) && /\S/.test(l.text) && !/^(?:#{1,6}\s|\[\^[^\]\s]+\]:|\uE000)/.test(l.text) && !/^\s*([-*_])(?:\s*\1){2,}\s*$/.test(l.text);
   const visited = new Set();
 
   for (let idx = 0; idx < mapped.length; idx++) {
     const seg = mapped[idx];
     const lineNo = seg.x.line.number;
-    if (visited.has(lineNo) || !okLine(seg.x.line)) continue;
+    if (seg.fragment || visited.has(lineNo) || !okLine(seg.x.line)) continue;
     const qMode = seg.x.kind === 'q';
     const sameKind = (l) => okLine(l) && (qMode ? /^>\s?\S/.test(l.text) : !/^>/.test(l.text));
     let top = lineNo, bot = lineNo;
@@ -863,7 +922,7 @@ function segmentsInText(text, from, to) {
     while (lb > la && /\s/.test(content[lb - 1])) lb--;
     if (la >= lb) continue;
     const kind = /^\s*>/.test(r.text) ? 'q' : /^\s*#{1,6}\s/.test(r.text) ? 'h' : 'p';
-    out.push({ x: { kind, line: r }, contentFrom, content, a: la, b: lb });
+    prose(out, { kind, line: r }, contentFrom, content, la, lb);
   }
   return { doc, segs: out };
 }
@@ -909,7 +968,7 @@ export function toggleFormatInText(text, from, to, kind) {
     const l = doc.lineAt(from);
     const lead = TEXT_LEAD.exec(l.text)?.[0].length || 0;
     const isCodeOrSkipped = skip[l.number - 1] && !!l.text.trim();
-    if (isCodeOrSkipped || from < l.from + lead) return null;
+    if (protectedCaret(l.text, from - l.from) || isCodeOrSkipped || from < l.from + lead) return null;
     const contentFrom = l.from + lead;
     const content = l.text.slice(lead);
     const rel = from - contentFrom;
@@ -989,6 +1048,7 @@ export function toggleFormat(kind) {
 
     if (wasEmpty) {
       const all = lines(st, from, from), here = all.at(-1);
+      if (protectedCaret(here.line.text, from - here.line.from) || fencedLines(st.doc, from).has(here.line.number)) return true;
       const lead = LEAD[here.kind]?.exec(here.line.text)?.[0].length || 0;
       const inBody = !here.e && !here.hidden && !['break', 'props', 'picture'].includes(here.kind) && from >= here.line.from + lead;
       if (inBody) {

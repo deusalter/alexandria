@@ -161,6 +161,5 @@ export function mount(main, route, ctx) {
     if (!page.contains(document.activeElement)) side.querySelector('.eg-list').focus({ preventScroll: true });
   }
   start();
-  ctx.onKey(['Escape'], () => ctx.back());
   return { focus: () => page.querySelector('.eg-list, a, button')?.focus(), destroy: () => { gone = true; strip?.destroy(); } };
 }
