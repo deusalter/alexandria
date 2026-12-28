@@ -236,22 +236,22 @@ try {
     assert.equal(await page.locator('.ag-use[data-agent="codex"]').getAttribute('aria-pressed'), 'false');
     assert.equal((await page.locator('.ag-use[data-agent="codex"]').textContent()).trim(), 'Add');
 
-    // Existing archive opened directly in Settings -> Agents persists initial probe too
+    // Existing archive opened directly in Settings -> Agents with only a signed-out agent still persists empty choice
     await page.evaluate(() => {
       window.AX?.store?.set('agents.yours', null);
       window.AX?.store?.set('agents.seen', null);
     });
     await page.unroute('**/api/agents');
     await page.route('**/api/agents', (r) => r.fulfill({ json: [
-      { id: 'claude', installed: true, signedIn: true, version: '2.1.4' },
+      { id: 'claude', installed: true, signedIn: false, version: '2.1.4' },
       { id: 'codex', installed: false, signedIn: false, version: null },
       { id: 'antigravity', installed: false, signedIn: false, version: null },
     ] }));
     await open('settings/agents');
-    await page.waitForSelector('.ag-use[data-agent="claude"][aria-pressed="true"]');
+    await page.waitForSelector('.ag-use[data-agent="claude"][aria-pressed="false"]');
     await page.unroute('**/api/agents');
     await page.route('**/api/agents', (r) => r.fulfill({ json: [
-      { id: 'claude', installed: true, signedIn: true, version: '2.1.4' },
+      { id: 'claude', installed: true, signedIn: false, version: '2.1.4' },
       { id: 'codex', installed: true, signedIn: true, version: '0.118.0' },
       { id: 'antigravity', installed: false, signedIn: false, version: null },
     ] }));

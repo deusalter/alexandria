@@ -30,6 +30,7 @@ html[data-theme=fairsheet] {
   --g-antigravity: #A62F6E;
   --on-agent: #54223F;
   --hl: transparent;
+  --mark-bg: rgba(74, 154, 184, .24);
   --head-bg: #E6E2D0;
   --head-ink: #17212B;
 
@@ -96,6 +97,7 @@ html[data-theme=fairsheet][data-light=night] {
   --g-antigravity: #D478A8;
   --on-agent: #DFB7CB;
   --hl: transparent;
+  --mark-bg: rgba(94, 166, 191, .22);
   --head-bg: #0B151D;
   --head-ink: #D4CEBC;
 

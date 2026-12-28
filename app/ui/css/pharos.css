@@ -254,8 +254,8 @@ body.in-pharos #main { top: 0; background: #040404; }
 .ph-band-label { font-style: italic; font-size: clamp(16px, 1.05vw, 20px); color: var(--ground-soft, var(--ink-soft)); padding-top: 2px; }
 .ph-sources { display: flex; flex-direction: column; }
 .ph-sources-list { display: flex; flex-direction: column; }
-.ph-sources-list.is-open { max-height: min(15vh, 118px); overflow-y: auto; scrollbar-width: thin; padding-right: 4px; }
-@media (min-height: 900px) { .ph-sources-list.is-open { max-height: min(26vh, 240px); } }
+.ph-sources-list.is-open { max-height: min(12vh, 92px); overflow-y: auto; scrollbar-width: thin; padding-right: 4px; }
+@media (min-height: 900px) { .ph-sources-list.is-open { max-height: min(16vh, 140px); } }
 .ph-source-row {
   display: flex; align-items: baseline; justify-content: space-between; gap: 16px;
   padding: 6px 0 8px; border-bottom: 1px solid color-mix(in srgb, var(--rule) 70%, transparent);
