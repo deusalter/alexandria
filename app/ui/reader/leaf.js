@@ -835,9 +835,9 @@ export function makeLeaf(scroller, o) {
       o.setSheet(toSheet);
       P.col.scrollLeft = o.to(P, toSheet);
     }
+    if (o.onFinish) o.onFinish(P, commit);
+    else sync();
     teardownStage();
-    o.onFinish?.(P, commit);
-    sync();
     scheduleWarm();
   }
 
@@ -892,7 +892,7 @@ export function makeLeaf(scroller, o) {
       const arcSign = turn.cornerY <= turn.box.h / 2 ? 1 : -1;
       const ty = fromTy + (toTy - fromTy) * k + arcSign * lift * Math.sin(Math.PI * u);
       turn.tx = tx; turn.ty = ty;
-      renderPose(turn, tx, ty);
+      if (u < 1 || stats.poseCount === 0) renderPose(turn, tx, ty);
       if (u < 1) turn.frame = requestAnimationFrame(step);
       else finishTurn(turn, commit);
       recordTask(performance.now() - cbStart);
@@ -922,8 +922,8 @@ export function makeLeaf(scroller, o) {
       stats.longTasks = 0;
       o.onStart?.(P);
       P.col.scrollLeft = o.to(P, toSheet);
-      o.onFinish?.(P, true);
-      sync();
+      if (o.onFinish) o.onFinish(P, true);
+      else sync();
       scheduleWarm();
       const elapsed = performance.now() - initStart;
       stats.initMs = Math.round(elapsed * 100) / 100;

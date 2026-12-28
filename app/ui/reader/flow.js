@@ -853,8 +853,8 @@ export function makeFlow(scroller, o) {
       o.onTurn?.(P);
     },
     onFinish(P, committed = true) {
-      if (committed) { held = null; endCarry(); }
-      settle(P); know(); tell();
+      if (committed) { held = null; known = null; endCarry(); }
+      settle(P); tell();
       if (pendingFaces && !dead && !suspended) {
         clearTimeout(facesTimer);
         facesTimer = setTimeout(flushPendingFaces, 0);
