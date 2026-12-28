@@ -33,16 +33,9 @@ const textOf = b => Array.isArray(b?.lines)
   ? b.lines.map(l => (typeof l === 'string' ? l : l?.text || '')).join('\n')
   : String(b?.text || '');
 
-const DANGLING_END = new Set([
-  'a', 'an', 'the', 'of', 'to', 'in', 'on', 'at', 'by', 'for', 'with', 'from',
-  'as', 'into', 'onto', 'upon', 'than', 'and', 'or', 'nor', 'but', 'yet', 'so',
-  'if', 'that', 'which', 'who', 'whom', 'whose', 'is', 'am', 'are', 'was', 'were',
-  'be', 'been', 'being', 'my', 'thy', 'his', 'her', 'its', 'our', 'your', 'their',
-  'this', 'these', 'those', 'no', 'not', 'very', 'more', 'most',
-]);
-const DANGLING_START = new Set([
-  'and', 'or', 'nor', 'but', 'yet', 'so', 'than', 'of', 'to', 'for', 'with', 'by',
-]);
+const list = s => new Set(s.split(' '));
+const DANGLING_END = list('a an the of to in on at by for with from as into onto upon than and or nor but yet so if that which who whom whose is am are was were be been being my thy his her its our your their this these those no not very more most');
+const DANGLING_START = list('and or nor but yet so than of to for with by');
 
 const SENTENCE_END = /[.!?。！？]["”’')\]]*$/;
 const CLAUSE_END = /[,;:—–，；：]["”’')\]]*$/;
