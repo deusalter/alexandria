@@ -1,5 +1,6 @@
 /* One floating leaf at the chosen words: under them or above them, on their page, never over them.
    Shared by word lookup, quick questions, and Explain. Styled in css/pieces.css. */
+import { on } from './bus.js';
 import { keyed } from './commands.js';
 import { h } from './dom.js';
 
@@ -95,13 +96,25 @@ export function openLeaf(o = {}) {
   setBody(o.body);
   setFoot(o.foot);
 
+  function headInsets() {
+    const head = document.getElementById('head');
+    if (!head) return { top: EDGE, left: EDGE };
+    const r = head.getBoundingClientRect();
+    const cs = getComputedStyle(head);
+    const open = r.width > 0 && r.height > 0 && parseFloat(cs.opacity) > 0.1 && cs.pointerEvents !== 'none';
+    if (!open) return { top: EDGE, left: EDGE };
+    if (document.documentElement.dataset.nav === 'left') {
+      return { top: EDGE, left: Math.max(EDGE, Math.round(r.right) + 6) };
+    }
+    return { top: Math.max(EDGE, Math.round(r.bottom) + 6), left: EDGE };
+  }
+
   function safeBounds() {
-    const headRect = document.getElementById('head')?.getBoundingClientRect();
-    const headOpen = headRect && headRect.height > 0 && parseFloat(getComputedStyle(document.getElementById('head')).opacity) > 0.1;
+    const hi = headInsets();
     const raw = rectOf(o.bounds);
-    const left = Math.max(EDGE, raw ? raw.left : EDGE);
+    const left = Math.max(hi.left, raw ? raw.left : hi.left);
     const right = Math.min(innerWidth - EDGE, raw ? raw.right : innerWidth - EDGE);
-    const top = Math.max(EDGE, headOpen ? headRect.bottom + 6 : EDGE, raw ? raw.top : EDGE);
+    const top = Math.max(hi.top, raw ? raw.top : hi.top);
     const bottom = Math.min(innerHeight - EDGE, raw ? raw.bottom : innerHeight - EDGE);
     return { left, right: Math.max(left + 120, right), top, bottom: Math.max(top + MIN_H, bottom) };
   }
@@ -121,17 +134,18 @@ export function openLeaf(o = {}) {
 
     const anc = rectOf(o.anchor);
 
-    // Once dragged by the reader, keep their chosen coordinates and only clamp to viewport.
+    // Once dragged by the reader, keep their chosen coordinates and only clamp to viewport (clear of open navigation).
     // If they kept it above the anchor word (e.g. a small horizontal nudge), keep its bottom edge clear of the word when it grows.
     if (dragged && dragPos) {
+      const hi = headInsets();
       const capH = dragPos.aboveAnchor && anc
-        ? Math.max(MIN_H, Math.min(vhCap, Math.floor(anc.top - gap - EDGE)))
-        : Math.max(MIN_H, Math.min(vhCap, innerHeight - 2 * EDGE));
+        ? Math.max(MIN_H, Math.min(vhCap, Math.floor(anc.top - gap - hi.top)))
+        : Math.max(MIN_H, Math.min(vhCap, innerHeight - hi.top - EDGE));
       el.style.maxHeight = capH + 'px';
       const hNow = Math.min(el.offsetHeight || MIN_H, capH);
-      const x = Math.round(clamp(dragPos.x, EDGE, Math.max(EDGE, innerWidth - w - EDGE)));
+      const x = Math.round(clamp(dragPos.x, hi.left, Math.max(hi.left, innerWidth - w - EDGE)));
       const rawY = dragPos.aboveAnchor && anc ? Math.min(dragPos.bottom, anc.top - gap) - hNow : dragPos.y;
-      const y = Math.round(clamp(rawY, EDGE, Math.max(EDGE, innerHeight - hNow - EDGE)));
+      const y = Math.round(clamp(rawY, hi.top, Math.max(hi.top, innerHeight - hNow - EDGE)));
       dragPos = { x, y, bottom: y + hNow, aboveAnchor: dragPos.aboveAnchor };
       el.style.left = x + 'px';
       el.style.top = y + 'px';
@@ -208,8 +222,9 @@ export function openLeaf(o = {}) {
     if (!drag.moved && Math.hypot(dx, dy) < 4) return;
     if (!drag.moved) { drag.moved = true; dragged = true; el.classList.add('is-dragging'); }
     const w = el.offsetWidth, hNow = el.offsetHeight;
-    const x = Math.round(clamp(drag.ox + dx, EDGE, Math.max(EDGE, innerWidth - w - EDGE)));
-    const y = Math.round(clamp(drag.oy + dy, EDGE, Math.max(EDGE, innerHeight - hNow - EDGE)));
+    const hi = headInsets();
+    const x = Math.round(clamp(drag.ox + dx, hi.left, Math.max(hi.left, innerWidth - w - EDGE)));
+    const y = Math.round(clamp(drag.oy + dy, hi.top, Math.max(hi.top, innerHeight - hNow - EDGE)));
     const anc = rectOf(o.anchor);
     dragPos = { x, y, bottom: y + hNow, aboveAnchor: Boolean(anc && y + hNow <= anc.top + 2) };
     el.style.left = x + 'px';
@@ -252,6 +267,8 @@ export function openLeaf(o = {}) {
 
   document.addEventListener('pointerdown', onOutside, true);
   addEventListener('resize', onResize);
+  const offRail = on('rail:layout', onResize);
+  const offNav = on('nav:changed', onResize);
 
   function expand(yes = !expanded) {
     expanded = Boolean(yes);
@@ -262,6 +279,8 @@ export function openLeaf(o = {}) {
   function cleanup() {
     document.removeEventListener('pointerdown', onOutside, true);
     removeEventListener('resize', onResize);
+    offRail();
+    offNav();
   }
 
   function close({ reason = 'api', outside = false, leaving = false, immediate = false } = {}) {

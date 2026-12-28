@@ -274,7 +274,7 @@ export function mount(host, route, ctx) {
   page.addEventListener('wheel', () => { if (type.lone) wake(); }, { passive: true });   // to read again what you wrote is to see it
   // What stands beside the page, and every control in the bar, the foot, or the way back, answers on the first press —
   // even while hidden or coming back into sight. A tap on the paper or hidden margin still only wakes the page.
-  const CHROME = '#head, #ways, .read-foot, .read-thread, .way-back, [data-nav]';
+  const CHROME = '#head, #ways, .read-foot, .read-thread, .way-back, .desk-panel, .page-panel, :not(html)[data-nav]';
   const onChrome = (e) => !!e.target?.closest?.(CHROME);
   let tapped = -Infinity; const twice = (e) => e.timeStamp - tapped < 500, hidden = (e) => root.classList.contains('away') || root.classList.contains('waking') || twice(e), onDown = (e) => { if (onChrome(e)) { wake(); return; } if (hidden(e) && view?.hasFocus && !e.target.closest?.('.cm-content, .desk-beside :is(input, textarea)')) e.preventDefault(); }; document.addEventListener('mousedown', onDown, true);
   let waking = 0; const onTap = (e) => { if (onChrome(e)) { wake(); return; } if (!root.classList.contains('away')) { if (e.detail && twice(e) && !e.target.closest?.('.cm-content, .desk-beside')) { e.preventDefault(); e.stopImmediatePropagation(); } return; } tapped = e.timeStamp; root.classList.add('waking'); clearTimeout(waking); waking = setTimeout(() => root.classList.remove('waking'), 500); wake(); }; document.addEventListener('click', onTap, true);
@@ -357,7 +357,7 @@ export function mount(host, route, ctx) {
   function toggle(what, by, more) {
     if (!view) return; asked = null; if (later[what] && !{ people, versions, days }[what]) { const mine = asked = {}; later[what]().then(() => still(mine) && toggle(what, by, more), () => still(mine) && say((buttons[what]?.textContent || (what[0].toUpperCase() + what.slice(1))) + ' could not be opened.')); return; }
     const x = { contents, people, find, versions, days, type: line, sources: desk?.sources, suggest: desk?.suggest }[what]; if (!x) return;
-    if (what === 'contents' && contents.embedded) { wake(); if (more === 'notes') contents.setTab('notes', true); else if (more) contents.show(by, more); else contents.focus(); return; }
+    if (what === 'contents' && contents.embedded) { wake(); ctx.reveal?.(); if (more === 'notes') contents.setTab('notes', true); else if (more) contents.show(by, more); else contents.focus(); return; }
     if (x.open && !more) return x.close(); shut(x); wake(); x.show(by, more); press(buttons[what], true);
   }
 
