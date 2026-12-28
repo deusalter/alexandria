@@ -367,7 +367,7 @@ export function column(P) {
         P.folder || moving ? null : h('a', { class: 'mbt nc-make', href: HOME + '/movein', 'aria-current': day === 'movein' ? 'page' : null }, 'From Obsidian'),
         (!P.folder || moving) && at.folders.length && at.notes.length ? h('hr') : null,
         ...(!P.folder || moving ? at.notes.map(entry) : []),
-        P.folder || moving ? null : h('div', { class: 'nc-recent' }),
+        P.folder || moving || P.newest ? null : h('div', { class: 'nc-recent' }),
         ...at.files.map(f =>
           h(
             'a',
@@ -381,7 +381,7 @@ export function column(P) {
         ),
       ].filter(Boolean),
     );
-    if (!P.folder && !moving) recent(list.querySelector('.nc-recent'), at, mine);
+    if (!P.folder && !moving && !P.newest) recent(list.querySelector('.nc-recent'), at, mine);
     P.unfold?.(list);
     // You are brought to the page that is open when you open it, and not again when only something in the list has changed.
     const here = list.querySelector('.on'), first = here && brought !== here.getAttribute('href');
@@ -878,6 +878,8 @@ export async function openDefault(P, fallbackDaybook) {
 
 /** The newest notes across all folders, shown when you open Notes without having opened one yet. */
 export async function newestNotes(P, first = null) {
+  P.newest = true;
+  P.col.querySelector('.nc-recent')?.remove();
   const PAGE = 60;
   P.redrawFolder = async () => {
     const old = P.leaf.firstElementChild;

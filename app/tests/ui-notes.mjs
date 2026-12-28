@@ -237,8 +237,8 @@ try {
     must((await page.locator('.nc-heads button').allTextContents()).join() === 'One,Two,Three', 'the headings are not those');
     must((await page.locator('.is-name').count()) === 1 && !(await page.isVisible('.is-name')), 'it says its name twice');
     await at('');
-    await page.waitForSelector('.nc-recent a');
-    must((await page.locator('.nc-recent a').first().textContent()).startsWith('Long'), await page.textContent('.nc-recent'));
+    await page.waitForSelector('.fp-newest .fp-row');
+    must((await page.locator('.fp-newest .fp-row b').first().textContent()).startsWith('Long'), await page.textContent('.fp-newest'));
     await at('/n/Garden/Diary.md');
     await page.waitForSelector('.ns');
   });
