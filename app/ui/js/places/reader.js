@@ -1,3 +1,4 @@
+import '../book-pages-browser.js';
 /* Reader: a book open, with your marks and notes on the right and the agents on the left. The book itself is ui/reader;
    this gives it the archive, the agents' words and an address. */
 import { voice } from '../aloud.js';

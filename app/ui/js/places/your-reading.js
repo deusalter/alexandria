@@ -1,6 +1,7 @@
 // Your reading — Candles on a table. Nothing from this page is put in the corpus.
 import { A, api, openBook, openChapter } from '../archive.js';
 import { on } from '../bus.js';
+import '../book-pages-browser.js';
 import { h } from '../dom.js';
 import { nothing, toast } from '../pieces.js';
 import { scale } from '../scale.js';
