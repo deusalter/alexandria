@@ -61,7 +61,7 @@ function marginLabels(P, col, view) {
   return out;
 }
 
-const SIGNS = '◆●▲◇○△';   // one for each of your notes, so that two on a page are told apart
+const SIGNS = '◆●■◇○□';   // one for each of your notes, so that two on a page are told apart
 
 // view: the part of the column that can be seen when pages are turned (null when it scrolls).
 export function layoutMargins(P, { view = null, tethers = true, skipBook = false } = {}) {
