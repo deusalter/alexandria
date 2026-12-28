@@ -19,17 +19,18 @@ for (const byline of ['Robin Lake', '']) {
     assert.equal(opening.label, 'Chapter 1');
     assert.ok(opening.blocks[0].text.startsWith('Here is the shore.'));
     assert.equal(texts[0].title, 'Shore');
+    assert.equal(texts[0].titlePage, true);
     assert.equal(texts[0].blocks.map(b => b.text).join(''), byline);
     assert.equal(texts[1].id, opening.id);
     assert.equal(texts[2].title, 'Land');
     const {buffer} = await exportManuscriptDocx(dir, 'ms-shore');
     const xml = new AdmZip(buffer).readAsText('word/document.xml');
     const word = xml.replace(/<[^>]+>/g,'');
-    assert.match(word, /Shore.*Chapter 1 .*WaterHere is the shore\./s);
+    assert.match(word, /Shore.*Chapter 1 .*Water\s+Here is the shore\./s);
     if (byline) assert.ok(word.includes(byline));
     const print = (await buildBook(dir, 'ms-shore')).html.replaceAll('\u00ad','');
     assert.match(print, /class="front-title-page"[^]*?Shore/);
-    const chapter = print.slice(print.indexOf('<section data-kind="chapter"')).replace(/<[^>]+>/g,'').trim();
+    const chapter = print.split('<section data-kind="chapter"')[1].slice(0,1200).replace(/^[^>]*>|<[^>]+>/g,'').trim();
     assert.match(chapter, /^Chapter i\s*Water\s*Here is the shore\./i);
   } finally {
     fs.rmSync(dir, {recursive:true,force:true});
