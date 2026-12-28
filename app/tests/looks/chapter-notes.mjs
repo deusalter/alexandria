@@ -41,8 +41,8 @@ export default async function show({ page, shot, empty = false }) {
       first: { ref: id + '/01', n: 1, at: chapter.indexOf(words), words, before: '', after: '' },
       second: { ref: 'note:' + path, title: name, path, words: notes[name], at: 0, before: '', after: '' } };
   });
-  const back = { id: 'a-0001', agent: 'claude', checkNotes: true, state: 'done', found: empty ? [] : found, calls: 1, changes: [], pages: [], gone: [],
-    ask: 'Does this chapter contradict my notes?', about: { n: 1 }, reads: { chapters: [1], notes: Object.keys(notes).map(file) }, thread: { hits: [.5], from: 0, to: 1 } };
+  const back = { id: 'a-0001', agent: 'claude', checkNotes: true, noteCount: empty ? 3 : 59, state: 'done', found: empty ? [] : found, calls: 1, changes: [], pages: [], gone: [],
+    ask: 'Does this chapter contradict my notes?', about: { n: 1 }, reads: { chapters: [1], notes: Object.keys(notes).map(file).concat(empty ? [] : Array.from({ length: 21 }, (_, i) => file('Letter ' + (i + 1)))) }, thread: { hits: [.5], from: 0, to: 1 } };
   let asked = [];
   await page.route('**/api/agents', r => r.fulfill({ json: [{ id: 'claude', installed: true }] }));
   await page.route('**/asked', r => {
