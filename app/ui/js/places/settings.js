@@ -120,7 +120,11 @@ function look(host) {
     button.classList.add('set-face'); faces.push(say);
     return line(label, button);
   });
-  host.append(slot, row, lines(together(line('Light', light), line('Read', mode), line('Opens at', opens)), together(...choices), together(line('Navigation', nav))));
+  const bar = choice('Bar beside chosen words', [['on', 'On'], ['off', 'Off']], store.get('studio.selectionBar', true) ? 'on' : 'off', id => {
+    store.set('studio.selectionBar', id === 'on');
+    markChoice(bar, id);
+  });
+  host.append(slot, row, lines(together(line('Light', light), line('Read', mode), line('Opens at', opens)), together(...choices), together(line('Navigation', nav)), together(line('Bar beside chosen words', bar))));
   draw();
   const stop = on('theme', draw);
   const leave = () => { list?.destroy(); stop(); };
