@@ -1,0 +1,327 @@
+// Pure data model for the Candles view of Your reading.
+// Every height, width, notch, streak link, and unburnt-wax length comes directly from session data.
+import { dateOf, dayOf, pace, shift, sum } from './days.js';
+
+export const MONTHS_SHORT = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
+export const MONTHS_LONG = 'January February March April May June July August September October November December'.split(' ');
+
+const weekday = date => new Date(date + 'T12:00:00').getDay();
+const monday = date => shift(date, -(weekday(date) + 6) % 7);
+const daysBetween = (a, b) => Math.round((Date.parse(b + 'T12:00:00Z') - Date.parse(a + 'T12:00:00Z')) / 86400000);
+const daysInMonth = (y, m) => new Date(y, m, 0).getDate();
+const monthKey = (y, m) => `${y}-${String(m).padStart(2, '0')}`;
+
+/** Computes all unbroken streak chains across the archive using the exact same rules as readingDays(). */
+export function streakChains(days, today, rules) {
+  const { minutes = 5, rest = [], forgive = false } = rules || {};
+  const first = days.keys().next().value;
+  if (!first) return { chains: [], byDate: new Map(), activeChain: null, longestChain: null };
+  const lastDate = [...days.keys()].at(-1);
+  const end = lastDate > today ? lastDate : today;
+  const chains = [];
+  const byDate = new Map();
+  let cur = null, week = null;
+  for (let d = first; d <= end; d = shift(d, 1)) {
+    const day = days.get(d);
+    if (day && day.seconds >= minutes * 60) {
+      if (!cur) { cur = { dates: [], start: d, end: d, active: false }; chains.push(cur); }
+      cur.dates.push(d);
+      cur.end = d;
+      byDate.set(d, cur);
+    } else if (d !== today && cur && !rest.includes(weekday(d))) {
+      if (forgive && week !== monday(d)) week = monday(d);
+      else { cur = null; week = null; }
+    }
+  }
+  const activeChain = cur && cur.dates.length > 0 ? cur : null;
+  if (activeChain) activeChain.active = true;
+  let longestChain = null;
+  for (const c of chains) {
+    if (!longestChain || c.dates.length >= longestChain.dates.length) longestChain = c;
+  }
+  return { chains, byDate, activeChain, longestChain };
+}
+
+/** Observed pages per hour for one evening, honest to its rows. */
+export function dayPph(day, fallbackPph = 32) {
+  const read = day.rows.filter(r => r.kind !== 'aside' && r.words > 0 && r.seconds > 0);
+  if (!read.length) return { pph: fallbackPph, measured: false };
+  const secs = sum(read, 'seconds');
+  const pages = read.reduce((n, r) => n + (r.pages || r.words / 250), 0);
+  if (secs <= 0 || pages <= 0) return { pph: fallbackPph, measured: false };
+  return { pph: Math.max(8, Math.min(95, pages * 3600 / secs)), measured: true };
+}
+
+/** Notches where the reader got up or tabbed out between sittings on the same day. */
+export function dayNotches(day) {
+  const rows = [...day.rows].sort((a, b) => a.start.localeCompare(b.start));
+  const notches = [];
+  const segments = [];
+  const total = day.seconds || 1;
+  let acc = 0;
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    const startFrac = acc / total;
+    acc += row.seconds;
+    const endFrac = Math.min(1, acc / total);
+    segments.push({ row, book: row.book, startFrac, endFrac, seconds: row.seconds });
+    if (i + 1 < rows.length) {
+      const gapMs = Date.parse(rows[i + 1].start) - Date.parse(row.end);
+      if (gapMs >= 60000) {
+        notches.push({ at: endFrac, gapSeconds: Math.round(gapMs / 1000), index: i });
+      }
+    }
+  }
+  return { rows, segments, notches };
+}
+
+/**
+ * Builds the complete table model for a selected year/month (or adaptive single/week view).
+ * `active` is optional live clock state `{ book, chapter, start, seconds }` from `/api/reading/sessions`.
+ */
+export function buildCandleTable(data, { month = null, active = null } = {}) {
+  const { days, books, rows, rules, today } = data;
+  // Clone days map if an active live sitting is currently burning on today's date
+  const allDays = new Map();
+  for (const [k, v] of days) allDays.set(k, v);
+  let liveToday = false;
+  if (active && active.book && active.seconds > 0) {
+    const liveDate = dayOf(active.start || Date.now(), rules.boundary);
+    liveToday = liveDate === today;
+    const prev = allDays.get(liveDate);
+    if (!prev) {
+      const row = {
+        id: 'live', book: active.book, chapter: active.chapter, kind: active.kind || 'read',
+        start: active.start || new Date().toISOString(), end: new Date().toISOString(),
+        seconds: active.seconds, words: 0, pages: 0, printed: false, paceWords: 0, paceSeconds: 0, from: 0, to: 0, live: true,
+      };
+      allDays.set(liveDate, { date: liveDate, rows: [row], seconds: active.seconds, books: new Map([[active.book, active.seconds]]), main: active.book, live: true });
+    } else if (prev.rows.every(r => r.start !== active.start)) {
+      allDays.set(liveDate, { ...prev, live: true });
+    }
+  }
+
+  const dates = [...allDays.keys()].sort();
+  if (!dates.length) return { empty: true, mode: 'empty', slots: [], candles: [], runs: [], months: [], years: [] };
+
+  const firstDate = dates[0], lastDate = dates.at(-1);
+  const totalSpan = daysBetween(firstDate, lastDate > today ? lastDate : today);
+  const allMonths = [...new Set(dates.map(d => d.slice(0, 7)))].sort();
+  const years = [...new Set([...dates.map(d => d.slice(0, 4)), today.slice(0, 4)])].sort();
+
+  // Adaptive framing:
+  // - 1 evening: intimate close-up on that single candle (never a barren 31-day grid)
+  // - First week (<= 7 reading days spanning <= 10 calendar days, same or adjacent month): intimate week table
+  // - Otherwise: full calendar month on the table, with quiet month ribbon across the year
+  let mode = 'month';
+  if (dates.length === 1 && totalSpan <= 1) mode = 'single';
+  else if (dates.length <= 7 && totalSpan <= 9) mode = 'week';
+
+  const activeMonth = month && /^\d{4}-\d{2}$/.test(month) ? month : lastDate.slice(0, 7);
+  const activeYear = activeMonth.slice(0, 4);
+  const overallPace = pace(rows);
+  const fallbackPph = overallPace ? overallPace.pph : 32;
+  const { byDate, activeChain, longestChain } = streakChains(allDays, today, rules);
+
+  // Build ordered slots for the table
+  let slotDates = [];
+  let heading = '';
+  if (mode === 'single') {
+    slotDates = [firstDate];
+    heading = new Date(firstDate + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+  } else if (mode === 'week') {
+    const spanEnd = lastDate > today ? lastDate : today;
+    // Never pad backwards with empty days before the reader began: frame from firstDate to spanEnd.
+    const count = Math.max(2, Math.min(10, daysBetween(firstDate, spanEnd) + 1));
+    for (let i = 0; i < count; i++) slotDates.push(shift(firstDate, i));
+    const a = new Date(slotDates[0] + 'T12:00:00'), b = new Date(slotDates.at(-1) + 'T12:00:00');
+    heading = a.getMonth() === b.getMonth()
+      ? `${a.getDate()}–${b.getDate()} ${MONTHS_LONG[b.getMonth()]} ${b.getFullYear()}`
+      : `${a.getDate()} ${MONTHS_SHORT[a.getMonth()]} – ${b.getDate()} ${MONTHS_SHORT[b.getMonth()]} ${b.getFullYear()}`;
+  } else {
+    const y = +activeMonth.slice(0, 4), m = +activeMonth.slice(5, 7);
+    const n = daysInMonth(y, m);
+    for (let d = 1; d <= n; d++) slotDates.push(`${activeMonth}-${String(d).padStart(2, '0')}`);
+    heading = `${MONTHS_LONG[m - 1]} ${y}`;
+  }
+
+  const litOnTable = slotDates.map(d => allDays.get(d)).filter(Boolean);
+  const peakSeconds = Math.max(0, ...litOnTable.map(d => d.seconds));
+  // For a fresh beginning with short 6-9 min sittings, calibrate cleanly so tapers look like a genuine beginning, not stunted dots.
+  const maxSeconds = mode === 'month'
+    ? Math.max(3600, peakSeconds)
+    : Math.max(peakSeconds, Math.min(2400, Math.max(900, peakSeconds * 1.45)));
+  const yesterday = shift(today, -1);
+
+  const slots = slotDates.map((date, idx) => {
+    const day = allDays.get(date) || null;
+    const isFuture = date > today;
+    if (!day) return { idx, date, day: null, isFuture, isToday: date === today };
+    const { rows: dayRows, segments, notches } = dayNotches(day);
+    const { pph, measured } = dayPph(day, fallbackPph);
+    const heightRatio = Math.max(0.09, Math.min(1, day.seconds / maxSeconds));
+    const widthRatio = Math.max(0, Math.min(1, (pph - 12) / 56));
+    const pages = dayRows.reduce((n, r) => n + (r.pages || r.words / 250), 0);
+    const words = sum(dayRows, 'words');
+    const chain = byDate.get(date) || null;
+    const isToday = date === today;
+    const burning = isToday || Boolean(day.live) || (liveToday && date === today);
+    const ember = !burning && Boolean(chain?.active) && date === chain.end && (date === yesterday || daysBetween(date, today) <= 2);
+    return {
+      idx, date, day, isFuture, isToday,
+      seconds: day.seconds,
+      pages, words, pph: Math.round(pph), pphMeasured: measured,
+      heightRatio, widthRatio,
+      rows: dayRows, segments, notches,
+      mainBook: day.main,
+      chain,
+      burning,
+      ember,
+      live: Boolean(day.live),
+    };
+  });
+
+  // Build visible streak runs across slots on this table
+  const runs = [];
+  const seenChains = new Set();
+  for (const s of slots) {
+    if (!s.chain || seenChains.has(s.chain)) continue;
+    seenChains.add(s.chain);
+    const members = slots.filter(x => x.chain === s.chain);
+    const firstOnTable = members[0].date, lastOnTable = members.at(-1).date;
+    const entersLeft = s.chain.start < firstOnTable;
+    const exitsRight = s.chain.end > lastOnTable;
+    if (members.length >= 2 || entersLeft || exitsRight) {
+      runs.push({
+        chain: s.chain,
+        length: s.chain.dates.length,
+        active: s.chain.active,
+        longest: s.chain === longestChain,
+        members,
+        entersLeft,
+        exitsRight,
+      });
+    }
+  }
+
+  // Build the year's 12-month ribbon (for multi-month archives)
+  const yearNum = +activeYear;
+  const maxMonthInYear = activeYear === today.slice(0, 4) ? +today.slice(5, 7) : 12;
+  const monthStats = [];
+  let maxMonthSeconds = 3600;
+  const booksInYear = new Set();
+  for (let m = 1; m <= 12; m++) {
+    const mk = monthKey(yearNum, m);
+    let secs = 0, eveningCount = 0;
+    for (const [d, day] of allDays) {
+      if (d.startsWith(mk)) {
+        secs += day.seconds;
+        eveningCount++;
+        for (const b of day.books.keys()) booksInYear.add(b);
+      }
+    }
+    if (secs > maxMonthSeconds) maxMonthSeconds = secs;
+    monthStats.push({
+      key: mk, month: m, short: MONTHS_SHORT[m - 1], long: MONTHS_LONG[m - 1],
+      seconds: secs, evenings: eveningCount,
+      active: mk === activeMonth,
+      future: m > maxMonthInYear && secs === 0,
+    });
+  }
+  for (const ms of monthStats) ms.ratio = ms.seconds > 0 ? Math.max(0.14, ms.seconds / maxMonthSeconds) : 0;
+
+  // Detect any multi-month gap before the active month or within the year (for aria/summary honesty)
+  const litMonthsInYear = monthStats.filter(m => m.seconds > 0);
+  const multiMonth = allMonths.length > 1 || mode === 'month';
+
+  // Pick the current book lying at the table's end (most recently read book overall, or live book)
+  const latestRow = active?.book ? { book: active.book, chapter: active.chapter, to: 0 } : rows.at(-1);
+  const currentBookId = latestRow?.book || null;
+  const currentBookRows = currentBookId ? (books.get(currentBookId)?.rows || []) : [];
+  const currentBookPace = pace(currentBookRows) || overallPace;
+
+  const candles = slots.filter(s => s.day);
+  const todaySlot = slots.find(s => s.isToday && s.day) || null;
+  const lastCandleOverall = lastDate;
+
+  return {
+    empty: false,
+    mode,
+    heading,
+    activeMonth,
+    activeYear,
+    years,
+    slots,
+    candles,
+    runs,
+    months: monthStats,
+    multiMonth,
+    litMonthsCount: litMonthsInYear.length,
+    booksInYear: booksInYear.size,
+    totalBooks: books.size,
+    today,
+    todaySlot,
+    lastCandleOverall,
+    activeChain,
+    longestChain,
+    overallPace,
+    currentBook: currentBookId ? {
+      id: currentBookId,
+      lastRow: currentBookRows.at(-1) || latestRow,
+      rows: currentBookRows,
+      pace: currentBookPace,
+      totalSeconds: sum(currentBookRows, 'seconds'),
+    } : null,
+  };
+}
+
+/** Computes how much of the current book remains as unburnt wax, from its actual chapters. */
+export function bookRemaining(chapters, bookInfo) {
+  if (!chapters?.length || !bookInfo?.lastRow) return null;
+  let totalWords = 0, readWords = 0, seenChapter = false;
+  const targetChapter = bookInfo.lastRow.chapter;
+  const targetTo = bookInfo.lastRow.to || 0;
+  for (const ch of chapters) {
+    const w = Number.isFinite(ch?.words) ? ch.words : 0;
+    if (ch?.id === targetChapter) {
+      readWords = totalWords + Math.min(w, Math.max(0, targetTo));
+      seenChapter = true;
+    }
+    totalWords += w;
+  }
+  if (!totalWords) return null;
+  if (!seenChapter) readWords = Math.min(totalWords, sum(bookInfo.rows, 'words'));
+  const remainingWords = Math.max(0, totalWords - readWords);
+  const remainingFrac = Math.max(0, Math.min(1, remainingWords / totalWords));
+  const readFrac = 1 - remainingFrac;
+  const remainingPages = remainingWords > 0 ? Math.max(1, Math.round(remainingWords / 250)) : 0;
+  const rate = bookInfo.pace;
+  const remainingSeconds = rate?.wpm > 0 ? Math.round((remainingWords / rate.wpm) * 60) : null;
+  return {
+    totalWords, readWords, remainingWords,
+    readFrac, remainingFrac,
+    remainingPages, remainingSeconds,
+    finished: remainingWords < 120,
+    pace: rate,
+  };
+}
+
+/** Deterministic integer hash for organic per-candle engraving seed. */
+export function seedOf(str) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+
+/** Formats duration in calm plain words (e.g. "42 min", "1 h 15 min", "6 h 20 min"). */
+export function formatDuration(seconds, { long = false } = {}) {
+  const m = Math.round(seconds / 60);
+  if (m === 0 && seconds > 0) return 'under a minute';
+  if (m < 60) return long ? `${m} ${m === 1 ? 'minute' : 'minutes'}` : `${m}\u00a0min`;
+  const h = Math.floor(m / 60), rest = m % 60;
+  if (long) {
+    const hh = `${h} ${h === 1 ? 'hour' : 'hours'}`;
+    return rest ? `${hh} ${rest} min` : hh;
+  }
+  return `${h}\u00a0h${rest ? ` ${rest}\u00a0min` : ''}`;
+}
