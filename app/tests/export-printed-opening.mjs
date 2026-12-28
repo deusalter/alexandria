@@ -6,18 +6,19 @@ import AdmZip from 'adm-zip';
 import { ensureArchiveLayout, loadArchive } from '../server/archive.mjs';
 import { exportManuscriptDocx } from '../server/export/docx.mjs';
 import { buildBook } from '../server/export/pdf.mjs';
-import { prepare } from './looks/printed-opening.mjs';
+import { novel } from './looks/printed-opening.mjs';
 
 for (const byline of ['Robin Lake', '']) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'opening-'));
   try {
     await ensureArchiveLayout(dir);
-    await prepare(dir, byline);
+    const {work} = await novel(dir, byline);
     const { texts } = await loadArchive(dir);
     const opening = texts.find(t => t.blocks.some(b => b.text?.includes('Here is the shore.')));
     assert.equal(opening.title, 'Water');
     assert.equal(opening.label, 'Chapter 1');
     assert.ok(opening.blocks[0].text.startsWith('Here is the shore.'));
+    assert.equal(work.startTextId, texts[0].id);
     assert.equal(texts[0].title, 'Shore');
     assert.equal(texts[0].titlePage, true);
     assert.equal(texts[0].blocks.map(b => b.text).join(''), byline);

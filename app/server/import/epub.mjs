@@ -2098,7 +2098,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
   const its = titleOf(title, author), own = halfTitles(orderedSections, its), levels = orderedSections.filter((s) => s.heads?.length && !its.own(s.heads[0].text)).map((s) => s.heads[0].level), usual = [...new Set(levels)].find((l) => levels.filter((x) => x === l).length * 2 > levels.length);
   const first = orderedSections.find((s) => s.matter !== 'back' && wordsIn(s.bodyItems) >= 100);
   for (const [sec, is] of orderedSections.map((s) => [s, own(s)])) if (!sec.metaFlags?.titleLeaf) withoutHalfTitle(sec, is, { title: its, usual, first: sec === first });
-  const headingsInfo = orderedSections.map((sec, idx) => sec.metaFlags?.titleLeaf ? { title: sec.leadingHeadings[0] || title, explicitNumber: null } : deriveChapterHeading(sec, idx + 1));
+  const headingsInfo = orderedSections.map((sec, idx) => sec.metaFlags?.titleLeaf ? { title: sec.leadingHeadings[0] || title, label: '', explicitNumber: null } : deriveChapterHeading(sec, idx + 1));
   orderedSections.forEach((sec, i) => { const more = unsaidHeadings(sec, headingsInfo[i]); if (more.length) sec.bodyItems = [...more, ...sec.bodyItems]; });
 
   // Decide whether body chapters use explicit chapter numbers for their IDs (e.g. t-moby-dick-42)
@@ -2588,7 +2588,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
 
   // Resolve startTextId (first real body chapter, preferring OPF bodymatter if it landed in body)
   let startTextId = builtTexts[0].data.id;
-  if (bodymatterPath) {
+  if (bodymatterPath && !builtTexts[0].data.titlePage) {
     const bmId =
       (bodymatterFrag && fileFragToTextId.get(`${bodymatterPath}#${bodymatterFrag}`)) ||
       fileFirstTextId.get(bodymatterPath);
