@@ -44,11 +44,13 @@ export const eyeOf = (r) => (r.state === 'running' && r.eyes ? { has: [...new Ma
 /** For the thread, when the whole of it was read against itself: which places hang together, and how much is read. */
 export const drawnOf = (r) => (!r.against ? {} : { found: still(r).filter((f) => f.first.f != null || f.second?.f != null).map((f) => { const l = [f.first.f, f.second?.f].filter((x) => x != null); return { id: f.id, by: f.by, disputed: f.disputed, first: l[0], second: f.second && l.length > 1 ? l[1] : null }; }), ink: r.agent, done: r.state === 'running' && r.reading && !r.found && r.reading.done < r.reading.of ? r.reading.done / Math.max(1, r.reading.of) : null });
 /** One of several at the same place: what you asked for, who does it, and what came of it. open() shows all of it. */
+const progress = r => `${r.reads.notes.length} of ${r.noteCount ?? r.reads.notes.length} notes`;
 export function inShort(r, agentName, open, act) {
   const button = (label, onclick, cls = 'thr-act') => h('button', { type: 'button', class: cls, onclick }, label);
   function result() {
     if (r.state === 'running') return button('Stop', () => act(r, 'stop'));
     if (r.state !== 'done') return button(r.state === 'back' ? 'Taken back' : 'Stopped', open);
+    if (r.checkNotes && r.noteCount > r.reads.notes.length) return button(progress(r), open);
     const summary = settled(r), pending = toDecide(r);
     if (!pending) return button(summary || 'Answered', open);
     return h('span', { class: 'thr-count' }, summary ? [button(summary, open), ' · '] : '',
@@ -104,14 +106,7 @@ export function makeBack(room) {
   /** What it saw on its way: a line for each, which leads to the place. There it opens, with the words on both sides and what you can do about it. */
   function decisions(r, f) {
     const actions = h('div', { class: 'thr-acts' }, word('Change the chapter', () => room.correct(r, f, 'first')),
-      word('Change the note', () => room.correct(r, f, 'second')), word('It is meant', () => meant(r, f)));
-    const fit = new ResizeObserver(() => requestAnimationFrame(() => {
-      if (!actions.isConnected) return;
-      const need = [...actions.children].reduce((n, b) => n + b.getBoundingClientRect().width, 2 * parseFloat(getComputedStyle(actions).columnGap));
-      actions.classList.toggle('stack', need > actions.getBoundingClientRect().width);
-    }));
-    fit.observe(actions);
-    for (const b of actions.children) fit.observe(b);
+      word('the note', () => room.correct(r, f, 'second'), { 'aria-label': 'Change the note' }), word('It is meant', () => meant(r, f)));
     return actions;
   }
   let on = ''; const key = (r, f) => r.id + '/' + f.id, some = new Set(), meant = async (r, f) => { if (await room.act(r, 'leave', ids([f]))) room.say('Meant so.', { word: 'Undo', fn: () => room.act(r, 'take', ids([f])) }); };
@@ -124,25 +119,32 @@ export function makeBack(room) {
   /** cur: the id of the change you are at. */
   body.open = (id, f) => { on = id + '/' + f; }; return body; function body(r, cur) {
     const c = cur && r.changes.find((x) => x.id === cur), several = !!r.agents, asked = h('p', { class: 'thr-asked' }, questionWords(r.ask, r.skills)), out = [];
+    if (r.checkNotes && (r.noteCount != null || r.state === 'done')) {
+      const pairs = still(r), busy = r.state === 'running', stopped = r.state === 'stopped';
+      const more = r.noteCount > r.reads.notes.length;
+      const names = h('details', { class: 'thr-read-notes' }, h('summary', null, progress(r)),
+        h('div', null, r.reads.notes.map(path => h('div', null, base(path)))));
+      const status = h('div', { class: 'thr-count-notes' }, names,
+        busy ? word('Stop', () => room.act(r, 'stop')) :
+          more || stopped ? word('Read the rest', () => room.act(r, 'go-on')) : '',
+        !busy && pairs.length ? word('Ask another', () => another(r)) : '');
+      return [status,
+        ...(stopped ? [h('p', { class: 'thr-notice' }, r.problem || 'Stopped.')] : []),
+        ...pairs.map(f => h('div', { class: 'thr-pair', 'data-id': f.id,
+          onpointerenter: () => room.pointPair?.(r, f), onfocusin: () => room.pointPair?.(r, f),
+          onpointerleave: e => { if (!e.currentTarget.contains(document.activeElement)) room.pointPair?.(r, null); },
+          onfocusout: e => { if (!e.currentTarget.contains(e.relatedTarget)) room.pointPair?.(r, null); },
+        },
+          h('button', { type: 'button', class: 'thr-pair-open', onclick: () => room.there(r, f.first, f) },
+            h('q', null, f.first.words), h('i', null, f.second.title), h('q', null, f.second.words)),
+          busy ? '' : decisions(r, f))),
+        ...(pairs.length || busy || more || stopped ? [] : [h('p', { class: 'thr-notice' }, 'Nothing found')])];
+    }
     if (r.state === 'running' && r.parts?.length) return [plies(r, asked, room.agentName, room.wide(), (a) => atNow(r.eyes?.[a])), h('div', { class: 'thr-acts' }, word('Stop', () => room.act(r, 'stop')))];
     if (r.state === 'running' && r.reading) return [asked, h('div', { class: 'thr-acts' }, r.agents.map((a) => h('span', { class: 'thr-now' }, named(a), ...(r.found || r.reading.done === r.reading.of ? atNow(r.eyes?.[a]) : []))), r.found || r.reading.done === r.reading.of ? '' : h('span', null, `${r.reading.done} of ${r.reading.of}`), word('Stop', () => room.act(r, 'stop')))];
     if (r.state === 'running') return [asked, h('div', { class: 'thr-acts' }, doing(r, room.agentName), word('Stop', () => room.act(r, 'stop')))];
     if (r.state === 'stopped') return [asked, h('p', { class: 'thr-notice' }, r.problem || 'Stopped.'), h('div', { class: 'thr-acts' }, word('Go on', () => room.act(r, 'go-on')))];
     if (r.state === 'back') return [asked, h('div', { class: 'thr-acts' }, h('span', null, 'Taken back.'), word('Put it in again', () => room.act(r, 'take'))), ...findings(r)];
-    if (r.checkNotes) {
-      const pairs = still(r);
-      return [...pairs.map(f => h('div', { class: 'thr-pair', 'data-id': f.id,
-        onpointerenter: () => room.pointPair?.(r, f), onfocusin: () => room.pointPair?.(r, f),
-        onpointerleave: e => { if (!e.currentTarget.contains(document.activeElement)) room.pointPair?.(r, null); },
-        onfocusout: e => { if (!e.currentTarget.contains(e.relatedTarget)) room.pointPair?.(r, null); },
-      },
-        h('button', { type: 'button', class: 'thr-pair-open', onclick: () => room.there(r, f.first, f) },
-          h('q', null, f.first.words), h('i', null, f.second.title), h('q', null, f.second.words)),
-        decisions(r, f))),
-        ...(pairs.length ? [] : [h('p', { class: 'thr-notice' }, 'Nothing found')]),
-        h('details', { class: 'thr-read-notes' }, h('summary', null, r.reads.notes.length === 1 ? 'Read 1 note' : 'Read ' + r.reads.notes.length + ' notes'),
-          r.reads.notes.map(path => h('div', null, base(path))))];
-    }
     if (r.against) { const l = findings(r); return [...(l.length ? l : [h('p', { class: 'thr-notice' }, r.brought ? 'Nothing is left.' : 'Nothing was found.')]), ...[r.problem, r.unasked].filter(Boolean).map((t) => h('p', { class: 'thr-notice' }, t))]; }
     const open = !c && entries(r).filter(disputed), pages = live(r.pages).filter((p) => p.path !== room.here && !open?.includes?.(p)), notes = live(r.changes).filter((x) => !open?.includes?.(x) && x.path && !x.beyond && (x.path !== room.here || x.state === 'waiting')), lost = r.changes.filter(lostOne).concat(r.dropped || []), homeless = r.pages.filter((p) => p.state === 'lost'), waits = [...pages, ...notes, ...r.changes.filter((x) => x.n && !x.beyond && !x.disputed && !x.suggestion && !x.problem)].filter((x) => x.state === 'waiting');       // cut off while it was put in
     if (!c && pages.length + notes.length) {
