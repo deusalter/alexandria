@@ -31,6 +31,7 @@
  */
 
 import { createPace } from './pace.js';
+import { onGone } from './live.js';
 
 export const FAST = 60;
 const DEFAULT_CALM_SEC = 20;
@@ -90,6 +91,7 @@ export function createRest(opts = {}) {
   let frameFn = null;
   let rafId = 0;
   let inTick = false;
+  let stopped = false;
   let lastNow = 0;
   let needDraw = false;
   let seen = []; // waiting for the next picture to be drawn
@@ -112,7 +114,7 @@ export function createRest(opts = {}) {
   const isHidden = () => docHidden || sleepHidden || ioHidden || frameHidden || sizeHidden;
 
   function schedule() {
-    if (!frameFn || rafId || inTick || isHidden()) return;
+    if (stopped || !frameFn || rafId || inTick || isHidden()) return;
     rafId = requestAnimationFrame(tick);
   }
 
@@ -141,6 +143,7 @@ export function createRest(opts = {}) {
   }
 
   function syncHidden() {
+    if (stopped) { stopNow(); return; }
     docHidden = !!document.hidden;
     frameHidden = checkFrameElementHidden();
     sizeHidden = window.innerWidth <= 0 || window.innerHeight <= 0;
@@ -164,19 +167,21 @@ export function createRest(opts = {}) {
   }
 
   function wake() {
+    if (stopped) return;
     lastWakeAt = performance.now();
     needDraw = true;
     schedule();
   }
 
   function nudge() {
+    if (stopped) return;
     needDraw = true;
     schedule();
   }
 
   function tick(now) {
     rafId = 0;
-    if (isHidden()) {
+    if (stopped || isHidden()) {
       syncHidden();
       return;
     }
@@ -317,10 +322,15 @@ export function createRest(opts = {}) {
     }
   } catch (_) {}
 
-  window.addEventListener('pagehide', () => {
+  function stopForever() {
+    if (stopped) return;
+    stopped = true;
     stopNow();
     for (const fn of cleanups) { try { fn(); } catch (_) {} }
-  });
+    cleanups.length = 0;
+  }
+  onGone(stopForever);
+  window.addEventListener('pagehide', stopForever);
 
   if (reducedMQ && reducedMQ.addEventListener) {
     reducedMQ.addEventListener('change', (e) => {
@@ -342,6 +352,7 @@ export function createRest(opts = {}) {
   return {
     calmSeconds: calmSec,
     loop(fn) {
+      if (stopped) return;
       frameFn = fn;
       lastWakeAt = performance.now();
       windRaw = (!reduced && calmSec > 0) ? 1 : 0;

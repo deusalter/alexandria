@@ -12,7 +12,10 @@ import { createCame, EVER } from '../../came.js';
 import { page } from './yours.js';
 import { lay } from './ways.js';
 import { crossed, pieces, stepAside } from './aside.js';
+import { hostGone, stopGraph } from '../../live.js';
 
+await (async () => {
+if (hostGone()) { stopGraph(); return; }
 const mine = yours(window.ALEXANDRIA), A = mine.archive;   // the books are the blue field; your notes are the page in the middle (yours.js)
 let notesAt = null, pageAt = null, notePlot = null;   // where that page lies in the window, on the map, and its reserved ground
 const Q = new URLSearchParams(location.search);
@@ -464,9 +467,11 @@ let AGG_MS = 0;   // time spent building the aggregates (bundles, traces, curren
 let R;
 try { R = await Renderer.open(); }
 catch (err) {
+  if (hostGone()) { stopGraph(); return; }
   $('#fail').hidden = false; $('#fail .why').textContent = err.message;
   throw err;
 }
+if (hostGone()) { stopGraph(); return; }
 R.setGraph({ N, E, attr, enodes: T.edges, eattr, order: rest, bridges });
 
 // ------------------------------------------------------------------ looking back (../../came.js)
@@ -2343,6 +2348,7 @@ function frame(now, dt, wind, real = dt) {
   const sem = semantics(state.loaded ? r : 1, shownP);
   const v = viewFor(shownP); state.view = v; state.sem = sem; raise(now);
   const fine = grain(shownP), gv = viewFor(fine), gs = printed(sem, shownP); gv.step = stepIn(gv); hill.css = gv.step * bufToCss(gv, 1);   // what the scene is printed with; the names keep to the coarser grain
+  if (!state.loaded && hostGone()) { stopGraph(); return; }
   if (HOSTED && state.loaded && !app) app = joinApp();
   const focusOn = focusActive();
   const marks = [];
@@ -3581,7 +3587,7 @@ mine.place(page({
 const LETTERS = [...new Set(g.nodes.map((n) => n.label || '').concat(g.clusters.map((c) => c.name || '')).join('') + 'Aa')].flatMap((l) => [l, l.toUpperCase()]).join('');
 Promise.race([document.fonts.load('11px "Departure Mono"', LETTERS), new Promise((r) => setTimeout(r, 1500))])
   .then(() => Promise.race([Promise.all([document.fonts.load('12px "Redaction"'), document.fonts.load('700 12px "Redaction"'), document.fonts.load('24px "Redaction 35"'), document.fonts.load('700 24px "Redaction 35"'), document.fonts.load('8px "Tiny5"', LETTERS), document.fonts.load('700 24px "Literata"', LETTERS), document.fonts.load('40px "Redaction 50"'), document.fonts.load('30px "Redaction 10"'), document.fonts.load('17px "Literata"')]), new Promise((r) => setTimeout(r, 1500))]))
-  .then(() => sched.loop(frame));
+  .then(() => { if (hostGone()) { stopGraph(); return; } sched.loop(frame); });
 canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); $('#fail').hidden = false; $('#fail .why').textContent = 'The graphics context was lost. Reload to print the plate again.'; });
 
 // shell control bridge (added for design/shell): { type: 'graph.control', op: 'revert' | 'untouched' | 'stepBack' | 'legend' | 'sleep' | 'late', on } from the
@@ -3601,3 +3607,4 @@ window.addEventListener('message', async (e) => {
   } catch (_) { ok = false; }
   try { e.source.postMessage({ type: 'graph.controlled', op: m.op, ok }, '*'); } catch (_) {}
 });
+})();
