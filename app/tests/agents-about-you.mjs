@@ -10,6 +10,7 @@ import path from 'node:path';
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { getConversation, runConversationTurn, withMemory } from '../server/agents.mjs';
 import { buildConversationPrompt, givenIn } from '../server/agents/prompt.mjs';
+import { setBookLeftOut } from '../server/agents/knows.mjs';
 import { hasWhatWasTold, readsInto, standsIn } from '../server/memory/about-you.mjs';
 import { handleAgentMemoryRead } from '../server/agents/read-me.mjs';
 import { createMcpDispatcher } from '../server/mcp/index.mjs';
@@ -239,6 +240,7 @@ try {
       await fs.writeFile(path.join(dir, 'books', `w-${id}`, 'text', '001.json'), JSON.stringify({ id: `t-${id}-1`, title: 'One', blocks: blocks.map((b, i) => ({ id: `t-${id}-1:${i + 1}`, n: i + 1, text: b })) }));
     }
     const { annotation } = await createAnnotation(dir, { workId: 'w-bay', textId: 't-bay-1', target: 't-bay-1:1', start: 0, end: 11, quote: 'The harbour', note: 'Like mum in the chemo ward.' });
+    const { annotation: farAnnotation } = await createAnnotation(dir, { workId: 'w-far', textId: 't-far-1', target: 't-far-1:1', start: 0, end: 11, quote: 'Snow buried', note: 'Like an uncle in a cedar shed.' });
     await fs.mkdir(path.join(dir, 'memory', 'notes'), { recursive: true });
     await fs.writeFile(path.join(dir, 'memory', 'notes', '2026-12-20.md'), 'Peter told me he has cancer.');
     await fs.writeFile(path.join(dir, 'memory', 'notes', 'Clinic.md'), 'The biopsy is on Tuesday.');
@@ -248,11 +250,16 @@ try {
     const page = { place: 'reader', anchor, state: { supportedVerbs: ['passages.gather', 'desk.set'], openText: { id: 't-bay-1', title: 'One' } } }, bare = { place: 'reader', anchor };
     const keeps = async (claim, more) => { const { turn } = await ask(dir, 'What does this mean?', [note(claim)], more); for (const { id } of turn.memoryUpdates || []) await retractMemoryEntry(dir, 'claude', id, 'Again.'); return Boolean(turn.memoryUpdates); };
     for (const claim of ['The harbour is a threshold between the living and the dead.', 'In this passage the lamp stands for hope.', 'The image of the lamp means hope here.', 'The coast is a promise.']) for (const more of [page, bare]) assert.ok(await keeps(claim, more), claim);
-    const private_ = ['The coast stands for a mother in chemo.', 'The lamp is a cancer.', 'The lamp is cancerous.', 'The coast waits for a biopsy.', 'The coast is a widowhood.', 'The coast is an orchard.'];
+    const private_ = ['The coast stands for a mother in chemo.', 'The lamp is a cancer.', 'The lamp is cancerous.', 'The coast waits for a biopsy.', 'The coast is a widowhood.', 'The coast is an orchard.', 'The coast smells of cedar.'];
     for (const claim of private_) assert.ok(!(await keeps(claim, page)), `from the page: ${claim}`);
+    // This book's own margin note enters the prompt through knows.mjs even on bare, so its words are refused there too.
+    assert.ok(!(await keeps(private_[0], bare)), `from knows context: ${private_[0]}`);
+    // Leaving this book's margin note out of knows.mjs removes it from bare, so bare becomes a clean control unless read by a tool.
+    await setBookLeftOut(dir, 'w-bay', { ref: annotation.id, kind: 'note', leaveOut: true });
     const read = (name, args) => (call) => call(name, args);
     for (const [claim, reads] of [
       [private_[0], read('read_passage', { ref: annotation.id })], [private_[0], read('list_notes', {})], [private_[0], read('search_archive', { query: 'chemo' })],
+      [private_[6], read('read_passage', { ref: farAnnotation.id })], [private_[6], read('list_notes', {})], [private_[6], read('search_archive', { query: 'cedar' })],
       [private_[1], read('read_passage', { ref: 'note:2026-12-20.md' })], [private_[3], read('read_passage', { refs: ['t-bay-1', 'note:Clinic.md'] })],
       ['The lamp is adopted.', read('read_passage', { ref: `${manuscript.id}/01` })], [private_[5], read('read_passage', { ref: 't-far-1' })],
     ]) {
@@ -260,6 +267,7 @@ try {
       assert.ok(await keeps(claim, bare), `only because it read that: ${claim}`);
       assert.ok(await keeps('The lamp stands for hope.', { ...bare, reads }), 'another note is kept beside it');
     }
+    await setBookLeftOut(dir, 'w-bay', { ref: annotation.id, kind: 'note', leaveOut: false });
     // What it said before, what it noted of your draft, and what you answered to a note of its own.
     const { threadId } = await ask(dir, 'What is it?', [], { ...bare, reads: read('read_passage', { ref: 'note:Clinic.md' }) }), file = path.join(dir, 'summons', `${threadId}.json`), thread = JSON.parse(await fs.readFile(file, 'utf8'));
     thread.turns.at(-1).text = 'You wait for a biopsy.';

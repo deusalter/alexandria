@@ -947,6 +947,7 @@ function tellsOtherEditions(sec) {
 }
 
 function classifySectionMatter(sec, bookTitle, bookAuthor, { isBeforeBodymatter, metaFlags }) {
+  if (sec.heads?.[0]?.partHeading) return 'body';
   const pathLower = (sec.fullPath || '').toLowerCase();
   const labelLower = cleanHeadingTitle(sec.tocTitle || '').toLowerCase();
   const headingLower = cleanHeadingTitle((sec.leadingHeadings || []).join(' ')).toLowerCase();
@@ -1306,6 +1307,14 @@ function splitDocumentIntoSections(docData, fullPath, tocEntriesForFile, metaFla
   let before = wordsBefore;
   const validSections = rawSections.flatMap((sec) => {
     const wordsBefore = before; before += wordsIn(sec.items);
+    // A separate part leaf sometimes prints the number above its name as a
+    // paragraph. Keep both lines in the heading and out of the prose.
+    const [number, name] = sec.items;
+    if (number?.kind === 'p' && name?.partHeading && /^part\s/i.test(number.text) &&
+        parseExplicitChapterInfo(number.text, true)?.rest === '') {
+      sec.items[0] = { ...number, kind: 'h', tag: 'h1', level: 1, partHeading: true };
+    }
+    if (sec.items[0]?.partHeading && sec.items.every(it => it.kind === 'h' || it.kind === 'break')) return [sec];
     const nonMeta = (items) => items.filter((it) => !/^(?:fn-inline|chapter-marker|list)$/.test(it.kind));
     if (metaFlags.titleLeaf && sec.items[0]?.kind === 'h') return [sec];
     const ded = promoteHeadingOnlyDedication(sec.items, fullPath, sec.tocTitle, metaFlags);
@@ -2504,6 +2513,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
       ...(chapLabel ? { label: chapLabel } : {}),
       matter: isBack ? 'back' : 'body',
       depth: sec.tocDepth || 0,
+      ...(sec.heads?.[0]?.partHeading ? { partHeading: true } : {}),
       ...(tocPath.length ? { tocPath } : {}),
       ...(chapDir === 'rtl' ? { dir: 'rtl' } : {}),
       ...(sec.docLang && sec.docLang !== rawLang ? { lang: sec.docLang } : {}),
