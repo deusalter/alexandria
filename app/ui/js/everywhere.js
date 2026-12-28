@@ -8,7 +8,7 @@ import { openNoteFinder, searchFor } from './search.js';
 import { guideHere } from './guide.js';
 import { hand } from './hand.js';
 import { graphHost, readLegend } from './places/graph.js';
-import { PLACES, ahead, back, behind, forward, go, lastText } from './router.js';
+import { PLACES, ahead, back, behind, forward, go, goPlace, lastText } from './router.js';
 import { isLeft, toggleFold } from './rail.js';
 import { state } from './state.js';
 import { travel } from './mind/travel.js';
@@ -19,7 +19,7 @@ const piece = () => (state.route?.arg || lastText('studio') || '').split('/')[0]
 
 export function addEverywhere() {
   command({ id: 'go.morning', name: 'Morning page', keys: ['0'], group: 'Go', run: () => go('#morning') });
-  for (const p of PLACES) command({ id: 'go.' + p.id, name: p.name, keys: [p.key], group: 'Go', run: () => go('#' + p.id) });
+  for (const p of PLACES) command({ id: 'go.' + p.id, name: p.name, keys: [p.key], group: 'Go', run: () => goPlace(p.id) });
   const all = [
     { id: 'search', name: 'Search', get keys() { return state.route?.surface === 'reader' ? ['/', 'Ctrl K'] : ['/', 'G', 'Ctrl K']; }, group: 'Go', run: () => searchFor(true) },
     { id: 'open-note', name: 'Open a note', keys: ['Ctrl O'], group: 'Go', run: () => openNoteFinder() },

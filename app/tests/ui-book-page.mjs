@@ -166,11 +166,13 @@ try {
     ok(Math.abs((await list.evaluate(el => el.scrollTop)) - scrolled) < 2, 'hover yanked user scroll');
   });
 
-  await runner.check('uses the same cached whole-book page counts as Reader (ax.bookpages.v1.<workId>)', async () => {
+  await runner.check('uses the same cached whole-book page counts as Reader', async () => {
     const fakeCounts = thickTocs.map((_, i) => 10 + i);
     const expectedTotal = fakeCounts.reduce((a, b) => a + b, 0);
-    await page.evaluate(([id, counts]) => {
-      localStorage.setItem('ax.bookpages.v1.' + id, JSON.stringify({ order: ['test-sig'], map: { 'test-sig': counts } }));
+    await page.evaluate(async ([id, counts]) => {
+      const { countKey } = await import('/ui/js/places/book-pages-count.js');
+      const { api } = await import('/ui/js/archive.js');
+      await api('PUT', '/api/book-pages', { id, key: countKey(window.ALEXANDRIA.get(id)), layout: 'test', exact: counts, pages: counts });
     }, [thick.id, fakeCounts]);
     await open(`library/${thick.id}/details`);
     await page.waitForSelector('.bs-facts');
