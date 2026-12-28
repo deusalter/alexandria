@@ -96,6 +96,25 @@ try {
     must(saved.includes('Grinds crown-glass prisms.'), 'body changed');
   });
 
+  await runner.check('Ctrl+A and Delete in a property take only its own words', async () => {
+    const before = readNote();
+    await page.locator('.md-prop[data-prop-key="role"] .md-prop-val').click();
+    await page.waitForSelector('.md-prop[data-prop-key="role"] input.md-prop-edit:focus');
+    await page.keyboard.press('Control+a');
+    must(await page.locator('.md-prop[data-prop-key="role"] input.md-prop-edit:focus').count(), 'Ctrl+A left the field');
+    await page.keyboard.press('Delete');
+    must(await page.locator('input.md-prop-edit').inputValue() === '', 'the field is not empty');
+    await page.keyboard.type('Glazier');
+    await page.keyboard.press('Enter');
+    await waitForCondition(() => readNote() === before.replace('role: Lens Grinder', 'role: Glazier'), 'more than the property changed: ' + readNote());
+    await page.locator('.md-prop[data-prop-key="role"] .md-prop-val').click();
+    await page.waitForSelector('input.md-prop-edit:focus');
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type('Lens Grinder');
+    await page.keyboard.press('Enter');
+    await waitForCondition(() => readNote() === before, 'the property did not come back: ' + readNote());
+  });
+
   await runner.check('Tab advances to the next property and editing tags keeps inline list syntax', async () => {
     await page.locator('.md-prop[data-prop-key="age"] .md-prop-val').click();
     await page.waitForSelector('input.md-prop-edit:focus');
