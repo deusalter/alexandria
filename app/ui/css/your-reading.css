@@ -425,6 +425,7 @@ html[data-theme=engine] .cd-pop {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  padding-inline-end: var(--s-2); /* room for the hit area of Open beside the scrollbar */
 }
 .cd-pop-row + .cd-pop-row {
   padding-top: 8px;
@@ -432,11 +433,13 @@ html[data-theme=engine] .cd-pop {
 }
 .cd-pop-line {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: 8px;
   font: 14px/1.3 var(--f-text);
 }
 .cd-pop-line strong {
+  overflow-wrap: anywhere;
   font: italic 15.5px/1.25 var(--f-display);
   font-weight: 400;
   color: var(--ink);

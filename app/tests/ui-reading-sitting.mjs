@@ -14,6 +14,7 @@ await t.runner.check('a candle counts the sitting and Edit keeps the original st
   equal(await page.locator('.cd-hit').count(), 1);
   ok(/12\s+min/.test(await page.innerText('.cd-pop-head')), 'all twelve minutes');
   equal(await page.locator('.cd-pop-row').count(), 48);
+  ok(await page.locator('.cd-pop-rows').evaluate(el => el.scrollWidth <= el.clientWidth), 'only scroll down');
   equal(await page.locator('.cd-trim-inline').first().innerText(), '15 sec');
   equal(await page.locator('.cd-min-input').count(), 0, 'no minute invented for each row');
   equal(await page.getByText('Clear brief visits').count(), 0);
