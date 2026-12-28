@@ -1,6 +1,6 @@
 /* Settings: #settings/<part>. Each part is one entry of PARTS and draws itself into the host it is given. */
 import { backup, sizeOf } from '../../desk/backup.js';
-import { fit } from '../../reader/type.js';
+import { fit, makeDial } from '../../reader/type.js';
 import { goOnAdding } from '../adding.js';
 import { openGuide } from '../guide.js';
 import { A, AGENTS, agentName, api, date, hasWords, isChapter, nameless, openChapter } from '../archive.js';
@@ -77,8 +77,25 @@ function look(host) {
     .then(({ words, verse }) => row.querySelectorAll('.look-in').forEach(el => el.append(h('span', { class: 'look-words' + (verse ? ' verse' : '') }, words.split('\n').map(l => h('span', { dir: 'auto' }, l.trim()))))));
   const light = choice('Light', [['day', 'Day'], ['night', 'Night'], ['computer', 'System']], '', light => chooseLight(light, turn));
   const type = fit(store.get('type', {}));
-  row.style.setProperty('--sample-size', type.size);
   row.style.setProperty('--sample-leading', type.leading);
+  const sizeSlot = h('span', { class: 'set-size' });
+  const drawSize = () => {
+    const focused = sizeSlot.contains(document.activeElement);
+    const cur = fit(store.get('type', {}));
+    row.style.setProperty('--sample-size', cur.size);
+    sizeSlot.replaceChildren(makeDial({
+      name: 'Type size',
+      key: 'size',
+      labeled: false,
+      get: () => fit(store.get('type', {})),
+      change: (patch) => {
+        store.set('type', fit({ ...store.get('type', {}), ...patch }));
+        drawSize();
+      },
+    }));
+    if (focused) sizeSlot.querySelector('.dial')?.focus({ preventScroll: true });
+  };
+  drawSize();
   const mode = choice('Read', [['turn', 'Pages'], ['scroll', 'Scroll']], type.turned ? 'turn' : 'scroll', id => {
     store.set('type', { ...store.get('type', {}), turned: id === 'turn' });
     markChoice(mode, id);
@@ -124,7 +141,7 @@ function look(host) {
     store.set('studio.selectionBar', id === 'on');
     markChoice(bar, id);
   });
-  host.append(slot, row, lines(together(line('Light', light), line('Read', mode), line('Opens at', opens)), together(...choices), together(line('Navigation', nav)), together(line('Bar beside chosen words', bar))));
+  host.append(slot, row, lines(together(line('Light', light), line('Read', mode), line('Opens at', opens)), together(...choices), together(line('Type size', sizeSlot)), together(line('Navigation', nav)), together(line('Bar beside chosen words', bar))));
   draw();
   const stop = on('theme', draw);
   const leave = () => { list?.destroy(); stop(); };
