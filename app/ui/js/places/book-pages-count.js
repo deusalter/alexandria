@@ -2,6 +2,10 @@ export const formatPage = n => Math.max(1, Math.round(Number(n) || 1)).toLocaleS
 
 /** Deduplicated chapter list in reading order from a work's toc (or anchorTexts). */
 export function chaptersOf(w) {
+  if (w.pageChapters?.length) {
+    const labels = new Map((w.toc || []).map(t => [t.textId, t.label]));
+    return w.pageChapters.map(([id, chars]) => ({ id, chars, label: labels.get(id) || id }));
+  }
   const seen = new Set();
   const out = [];
   for (const t of w.toc || []) {
@@ -29,11 +33,11 @@ export function configureCounts(current, persist) { settings = current; save = p
 
 export function countKey(w) {
   let hash = 2166136261;
-  for (const t of w.toc || []) {
-    const part = [t.textId, t.chars, t.title, t.rev].join('|');
+  for (const t of chaptersOf(w)) {
+    const part = [t.id, t.chars].join('|');
     for (let i = 0; i < part.length; i++) hash = Math.imul(hash ^ part.charCodeAt(i), 16777619);
   }
-  return JSON.stringify([hash, ...settings(w.id)]);
+  return JSON.stringify([hash, w.fingerprint, ...settings(w.id)]);
 }
 
 export function charsPerPage(w) {

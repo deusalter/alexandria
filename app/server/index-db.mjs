@@ -5805,6 +5805,15 @@ export class ArchiveIndex extends EventEmitter {
       }
     }
 
+    // The light corpus only loads the opening text. Books without a full contents
+    // list still need the same chapter order and lengths as the Reader.
+    const pageChapters = db.prepare('SELECT id, chars FROM texts WHERE dir_name = ? ORDER BY seq, file_name');
+    for (const [dir, w] of workByDir) {
+      if (w.chapterCount && (!w.toc?.length || w.toc.length !== w.chapterCount || w.toc.some(t => !t?.chars))) {
+        w.pageChapters = pageChapters.all(dir).map(t => [t.id, t.chars]);
+      }
+    }
+
     // 3. Annotations (assign fallback a-001.. ids in file naturalSort + row seq order, then sort by date/id)
     const annRows = db.prepare('SELECT file_name, seq, has_explicit_id, data_json FROM annotations').all();
     annRows.sort((a, b) => naturalSort(a.file_name, b.file_name) || a.seq - b.seq);
