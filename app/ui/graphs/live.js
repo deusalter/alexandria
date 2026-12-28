@@ -15,7 +15,6 @@ function markGone() {
 }
 
 addEventListener('pagehide', markGone);
-addEventListener('unload', markGone);
 
 /** True if this page is unloading, its host frame went away before boot finished,
     or (when requireArchive is true) window.ALEXANDRIA.makeGraph is absent. */
@@ -30,7 +29,7 @@ export function hostGone(requireArchive = true) {
       if (host && host.id === 'graph-host' && (!host.classList.contains('on') || fe.hidden)) return true;
     }
   } catch (_) {
-    // Cross-origin frame: rely on pagehide/unload and archive check.
+    // Cross-origin frame: rely on pagehide and the archive check.
   }
   return false;
 }
