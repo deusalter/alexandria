@@ -4,7 +4,7 @@
 import { dec, enc } from './address.js';
 import { A, canOpen, chapterOf, date, defaultChapter, defaultText, firstChapterOf, isChapter, known, openChapter } from './archive.js';
 import { emit, on } from './bus.js';
-import { inSight } from './in-sight.js';
+import { captureHeld, inSight } from './in-sight.js';
 import { toast } from './pieces.js';
 import { through } from './read.js';
 import { state } from './state.js';
@@ -67,6 +67,21 @@ export function placeName(r) {
   else if (r.surface === 'library' && r.arg?.endsWith('/details')) what = bookName(r.arg.split('/')[0]);
   return p.name + (what ? ' · ' + what : '');
 }
+/** What one step in Back/Forward history is called: names the chapter in a book or draft so jumps inside one are distinct. */
+export function stepName(entry) {
+  const hash = typeof entry === 'string' ? entry : entry?.hash;
+  if (!hash) return '';
+  const r = parse(hash);
+  if (r.surface === 'reader' && r.arg && isChapter(r.arg)) {
+    const book = bookName(r.arg), t = known(r.arg), ch = t && (t.title || t.label);
+    if (book && ch && ch !== book) return book + ' · ' + ch;
+  }
+  if (r.surface === 'studio' && r.arg && r.arg.includes('/') && !r.arg.startsWith('folder/') && !r.arg.endsWith('/home')) {
+    const c = A.get(r.arg), m = c && A.get(c.manuscriptId || r.arg.split('/')[0]);
+    if (m && c) return (m.title || 'Studio') + ' · ' + (c.title || 'Chapter ' + c.n);
+  }
+  return placeName(r);
+}
 
 // ---------- history ----------
 // trail mirrors the browser's entries (address, what you had in sight there, and a place's own finer
@@ -74,14 +89,48 @@ export function placeName(r) {
 export const trail = { entries: [], at: 0 };
 const saveTrail = () => { try { sessionStorage.setItem('alexandria.trail', JSON.stringify(trail)); } catch (e) {} };
 /** Where you are in the open place (in-sight.js). The Reader and the Studio know better themselves, and have a number here. */
-export const standing = () => { const s = document.querySelector('#main .scroller'); return !s ? 0 : ['reader', 'studio'].includes(state.route?.surface) ? s.scrollTop : inSight(s); };
-const leaveMark = () => {
+export const standing = () => {
+  const s = document.querySelector('#main .scroller');
+  if (['reader', 'studio'].includes(state.route?.surface)) return s ? s.scrollTop : 0;
+  const held = captureHeld(document.getElementById('main'));
+  if (!s) return held ? { top: 0, seen: [], held } : 0;
+  const at = inSight(s);
+  return held ? { ...at, held } : at;
+};
+const leaveMark = (allowReplace = false) => {
   const cur = trail.entries[trail.at];
-  if (cur && state.route && cur.hash === state.route.hash) cur.scroll = standing();
+  if (!cur || !state.route) return;
+  const snap = state.place?.snapshot?.();
+  if (snap) {
+    if (snap.hash && snap.hash !== cur.hash) {
+      cur.hash = snap.hash;
+      if (allowReplace && !history.state?.besideNote) history.replaceState({ ...history.state, ax: trail.at }, '', snap.hash);
+    }
+    if ('state' in snap) cur.state = snap.state;
+  }
+  if (cur.hash === state.route.hash) cur.scroll = standing();
 };
 const addEntry = hash => { trail.at++; trail.entries.length = trail.at; trail.entries[trail.at] = { hash, scroll: 0 }; };
 /** The entry Back goes to, or null. */
 export const behind = () => trail.entries[trail.at - 1] || null;
+/** The entry Forward goes to, or null. */
+export const ahead = () => trail.entries[trail.at + 1] || null;
+/** Up to `limit` places behind or ahead of where you are, nearest first. */
+export function historyList(dir = 'back', limit = 10) {
+  const out = [];
+  if (dir === 'forward') {
+    for (let i = trail.at + 1; i < trail.entries.length && out.length < limit; i++) {
+      const e = trail.entries[i];
+      if (e) out.push({ index: i, hash: e.hash, label: stepName(e) });
+    }
+  } else {
+    for (let i = trail.at - 1; i >= 0 && out.length < limit; i--) {
+      const e = trail.entries[i];
+      if (e) out.push({ index: i, hash: e.hash, label: stepName(e) });
+    }
+  }
+  return out;
+}
 
 function arrive(restore = null) {
   const r = parse(location.hash);
@@ -97,7 +146,7 @@ export function go(hash, opts = {}) {
   hash = still(hash.startsWith('#') ? hash : '#' + hash);
   if (hash === location.hash && history.state?.besideNote) return back();
   if (hash === location.hash) { state.route = Object.assign(parse(hash), { state: state.route.state }); emit('route'); return; }
-  leaveMark();
+  leaveMark(true);
   if (opts.replace && !history.state?.besideNote) { trail.entries[trail.at] = { hash, scroll: 0 }; history.replaceState({ ax: trail.at }, '', hash); }
   else {
     addEntry(hash);
@@ -124,14 +173,65 @@ export function replace(hash, { state: finer = null } = {}) {
   emit('address');
 }
 
+/** Records a new history step in place without redrawing the screen (e.g. a jump inside a book or manuscript).
+    `from` updates the entry you jumped from (hash and/or finer state) before pushing the destination. */
+export function push(hash, { state: finer = null, from = null } = {}) {
+  hash = still(hash.startsWith('#') ? hash : '#' + hash);
+  const cur = trail.entries[trail.at];
+  if (cur && from) {
+    if (from.hash) cur.hash = still(from.hash.startsWith('#') ? from.hash : '#' + from.hash);
+    if ('state' in from) cur.state = from.state;
+    if (!history.state?.besideNote) history.replaceState({ ...history.state, ax: trail.at }, '', cur.hash);
+  } else {
+    leaveMark(true);
+  }
+  addEntry(hash);
+  trail.entries[trail.at].state = finer;
+  if (history.state?.besideNote) history.replaceState({ ax: trail.at }, '', hash);
+  else history.pushState({ ax: trail.at }, '', hash);
+  saveTrail();
+  state.route = Object.assign(parse(hash), { state: finer });
+  emit('address');
+}
+
 export function back() {
   if (trail.at <= 0 && !history.state?.besideNote) { toast('Nothing to go back to: this is where you started.'); return; }
+  leaveMark(false);
+  saveTrail();
   history.back();
+}
+
+export function forward() {
+  if (!ahead()) { toast('Nothing to go forward to.'); return; }
+  leaveMark(false);
+  saveTrail();
+  history.forward();
+}
+
+/** Jumps directly to an entry in the history trail by index. */
+export function goToTrail(index) {
+  if (!Number.isInteger(index) || index < 0 || index >= trail.entries.length || index === trail.at) return;
+  leaveMark(false);
+  saveTrail();
+  history.go(index - trail.at - (history.state?.besideNote ? 1 : 0));
+}
+
+// Mouse side buttons on Windows can arrive as both Electron `app-command` and DOM `mouseup` button 3/4.
+// Deduplicate cross-source triggers for the same direction within 120ms so one press moves one step.
+let lastStep = { dir: '', via: '', at: 0 };
+const HARDWARE = new Set(['mouse', 'key', 'app-command']);
+export function step(dir, via = 'click') {
+  const now = performance.now();
+  if (HARDWARE.has(via) && HARDWARE.has(lastStep.via) && lastStep.via !== via && lastStep.dir === dir && now - lastStep.at < 120) return;
+  lastStep = { dir, via, at: now };
+  if (dir === 'forward') forward(); else back();
 }
 
 /** Goes back to where you were at an address, as you left it; or there, if you never were. Resolves when you are there. */
 export function backTo(hash) {
   for (let i = trail.at - 1; i >= 0; i--) if (trail.entries[i].hash === hash) {
+    leaveMark(false);
+    saveTrail();
     history.go(i - trail.at - (history.state?.besideNote ? 1 : 0));
     return new Promise(done => { const off = on('route', () => { off(); done(); }); setTimeout(() => { off(); done(); }, 600); });
   }
@@ -210,12 +310,33 @@ export function startRouter({ fresh = false, first = null } = {}) {
   }
   else { trail.entries = [{ hash: here, scroll: 0, state: finer }]; trail.at = 0; history.replaceState({ ax: 0 }, '', here); }
   saveTrail();
-  addEventListener('click', followBeside);
-  addEventListener('popstate', onBrowserMove);
-  addEventListener('hashchange', onBrowserMove);
+  if (!routerWired) {
+    routerWired = true;
+    addEventListener('click', followBeside);
+    addEventListener('popstate', onBrowserMove);
+    addEventListener('hashchange', onBrowserMove);
+    addEventListener('mouseup', onSideButton, true);
+    addEventListener('auxclick', onSideAux, true);
+    addEventListener('keydown', onBrowserNavKey, true);
+  }
   arrive();
   // A reload ends a temporary reading. Its underlying page is already here.
   if (st?.besideNote) history.back();
+}
+let routerWired = false;
+function onSideButton(e) {
+  if (e.button !== 3 && e.button !== 4) return;
+  e.preventDefault();
+  e.stopPropagation();
+  step(e.button === 3 ? 'back' : 'forward', 'mouse');
+}
+function onSideAux(e) {
+  if (e.button === 3 || e.button === 4) e.preventDefault();
+}
+function onBrowserNavKey(e) {
+  if (e.key !== 'BrowserBack' && e.key !== 'BrowserForward') return;
+  e.preventDefault();
+  if (!e.repeat) step(e.key === 'BrowserBack' ? 'back' : 'forward', 'key');
 }
 
 // ---------- the text last open, and where you were in it ----------
