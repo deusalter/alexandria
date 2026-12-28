@@ -234,9 +234,9 @@ html[data-light=night] .leaf-stack { background: repeating-linear-gradient(90deg
 .leaf-folio .folio-ch { display: none; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: italic; opacity: .76; margin-inline-start: var(--s-3); }
 .leaf-folio.ch-only { display: none; }
 .leaf-folio.ch-only .folio-ch { margin-inline-start: 0; }
-body.book-away .leaf-folio.ch-only { display: inline-flex; }
-body.book-away .leaf-folio .folio-of { display: inline; }
-body.book-away .leaf-folio .folio-ch { display: inline; }
+body.book-away .leaf-folio.ch-only:not([hidden]) { display: inline-flex; }
+body.book-away .leaf-folio .folio-of:not([hidden]) { display: inline; }
+body.book-away .leaf-folio .folio-ch:not([hidden]) { display: inline; }
 .leaf-bed.rtl .leaf-folio.right { flex-direction: row-reverse; }
 .leaf-bed.rtl .leaf-folio.right .folio-ch { margin-inline-start: 0; margin-inline-end: var(--s-3); }
 @media (max-width: 440px) { .foot-pages { display: none; } }   /* Type has the same choice */

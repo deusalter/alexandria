@@ -170,6 +170,7 @@ await check('80-chapter book: whole-book foot & folios in facing, scrolled, full
       rightOfText: frOf?.textContent || '',
       rightOfShown: frOf ? getComputedStyle(frOf).display !== 'none' : false,
       rightLeftEdge: Math.round(frEl.getBoundingClientRect().left),
+      rightEdgeDiff: Math.abs(Math.round(frEl.getBoundingClientRect().right - AX.state.page.col.getBoundingClientRect().right)),
       mid,
     };
   });
@@ -178,6 +179,7 @@ await check('80-chapter book: whole-book foot & folios in facing, scrolled, full
   ok(awayFoot.leftChShown && awayFoot.leftChText.includes('Stage 43'), `left outer foot carries chapter name quietly (${JSON.stringify(awayFoot)})`);
   ok(awayFoot.rightOfShown && /^ of ~?[\d,]+$/.test(awayFoot.rightOfText), `right outer foot carries "of <total>" (${JSON.stringify(awayFoot)})`);
   ok(awayFoot.leftRightEdge < awayFoot.mid - 16 && awayFoot.rightLeftEdge > awayFoot.mid + 16, `outer-foot folios stay clear of the spine (${JSON.stringify(awayFoot)})`);
+  ok(awayFoot.rightEdgeDiff <= 2, `right outer foot aligns with the right edge of the text column (diff ${awayFoot.rightEdgeDiff}px)`);
 
   // Turn back to start of chapter 43, then turn back over the chapter border into chapter 42: exact -1, never a jump forward!
   await p.keyboard.press('ArrowLeft');
