@@ -1030,7 +1030,7 @@ function leadsTo(lookup, { target, heading = null, blockId = null, external = fa
   return { resolvedPath: null, status: 'unresolved', matchedBy: null, candidates: [] };
 }
 
-function extractTargetLeafLower(targetRaw) {
+export function extractTargetLeafLower(targetRaw) {
   const clean = String(targetRaw || '').replace(/\\/g, '/').trim();
   if (!clean) return '';
   const lastSlash = clean.lastIndexOf('/');
