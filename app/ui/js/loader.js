@@ -47,7 +47,10 @@ function wanted(name) {
 const needed = link => sheet(link)?.then(() => { if (!isHere(link)) throw new Error(link.dataset.lazy + ' did not come'); });
 
 /** A part of a screen can wait for its own sheet at its usual place in the cascade. */
-export const partSheet = name => needed(document.querySelector(`link[data-lazy="css/${name}.css"]`));
+export const partSheet = name => {
+  const link = document.querySelector(`link[data-lazy="css/${name}.css"]`);
+  return link && needed(link);
+};
 
 /** Brings them: the ones index.html lists where they stand there, and one it does not list as js/dom.js puts it. */
 function dressed(name) {

@@ -269,7 +269,7 @@ function headingsBelow(body, level) {
  * Export a manuscript as Markdown (either a single combined `.md` file or a ZIP of chapter `.md` files).
  * The person's chapter prose is preserved verbatim, but for the level of its headings in a single file.
  */
-export async function exportManuscriptMarkdown(archiveDir, msId, options = {}) {
+export async function exportManuscriptMarkdown(archiveDir, msId, options = {}, preview) {
   const ms = await loadManuscriptForExport(archiveDir, msId, options);
   const layout = options.layout === 'chapters' ? 'chapters' : 'single';
   const includeFrontMatter = options.frontMatter !== false;
@@ -400,6 +400,7 @@ export async function exportManuscriptMarkdown(archiveDir, msId, options = {}) {
     if (includeChapterHeadings && (ch.title || ms.chapters.length > 1)) {
       const headingLevel = partTitles.size > 0 ? '###' : '##';
       const headingLabel = ch.title || `Chapter ${ch.order}`;
+      preview?.chapters.set(sections.length, { file: ch.file, title: headingLabel });
       cleanBody = headingsBelow(cleanBody, headingLevel.length);
       sections.push(cleanBody ? `${headingLevel} ${headingLabel}\n\n${cleanBody}` : `${headingLevel} ${headingLabel}`);
     } else if (cleanBody) {
@@ -415,6 +416,7 @@ export async function exportManuscriptMarkdown(archiveDir, msId, options = {}) {
     sections.push(bibLines.join('\n'));
   }
 
+  if (preview) preview.sections = sections;
   const content = sections.join('\n\n') + '\n';
   // With pictures it is a folder: the text, and beside it the files it names.
   const zipped = ms.pictures.size > 0;

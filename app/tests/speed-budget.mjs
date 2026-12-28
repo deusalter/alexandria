@@ -108,7 +108,6 @@ try {
       'the ordinary shelf fetched another Library page before opening it');
     // What is kept of where you are is sent a moment later, before the count or after it: it is not counted.
     const asked = requests.filter((r) => !kept.has(r));
-    console.log('Opening requests:', asked.length);
     // Every screen needs js/fullscreen.js to follow the desktop window.
     assert.ok(asked.length <= 152, `Open made ${asked.length} requests (limit 152): ${asked.map((r) => r.split('?')[0]).join(' ')}`);
     assert.ok(openScriptMs < 3500, `Open ran ${Math.round(openScriptMs)} ms of renderer script work (limit 3500 ms)`);

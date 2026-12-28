@@ -150,7 +150,8 @@ mark.hl.lit, .flash { outline: 2px solid var(--p-you); outline-offset: 2px; }
 .vb .k { color: inherit; }
 .summon.dismissed .ans-body { text-decoration: line-through; color: var(--ink-soft); }
 .contest { margin-top: 10px; padding: 8px 10px; background: var(--leaf); color: var(--ink-you); font-family: var(--f-you); }
-.selbar { position: absolute; z-index: 25; transform: translateX(-50%); display: flex; background: var(--ink); color: var(--leaf); font: 13px var(--f-label); }
+.selbar { position: absolute; z-index: 25; --ov-base: translateX(-50%); display: flex; background: var(--ink); color: var(--leaf); font: 13px var(--f-label); }
+.selbar:not(.ov) { transform: translateX(-50%); }
 .selbar button { padding: 7px 12px; color: inherit; } .selbar .k { color: inherit; }
 .selbar button:hover { background: color-mix(in srgb, var(--leaf) 18%, transparent); }
 
@@ -292,7 +293,7 @@ html[data-surface=graph] #main { pointer-events: none; }
 .selbar button { min-height: 28px; }
 
 /* the selection bar hides when hidden */
-.selbar[hidden] { display: none !important; }
+.selbar:not(.ov)[hidden] { display: none !important; }
 
 /* Go to (G): one field over everything. Styled by tokens only. */
 
