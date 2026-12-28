@@ -209,7 +209,7 @@ function makeDictionaryCache() {
  * Decide whether a broken word (`left` + marker + `right`) should `'join'` (no hyphen),
  * `'hyphen'` (keep hyphen, close space), or `'leave'` (do nothing).
  */
-export function decideJoin(left, right, { marker, isEnglish, bookWords, bookHyphenated, dict }) {
+export function decideJoin(left, right, { marker, isEnglish, bookWords, bookHyphenated, dict, beforeLeft = '' }) {
   if (!left || !right) return 'leave';
   const l = left.toLowerCase();
   const r = right.toLowerCase();
@@ -257,11 +257,20 @@ export function decideJoin(left, right, { marker, isEnglish, bookWords, bookHyph
   if (right.length < 2) return 'leave';
   if (left.length < 2 && !(isLine && inBookJoined && !SHORT_GUARD_WORDS.has(l))) return 'leave';
 
-  // Guard mid-line broken dialogue between two short function words ("do- or", "he- at", "be- at").
-  if (!isLine && isEnglish && SHORT_GUARD_WORDS.has(l) && SHORT_GUARD_WORDS.has(r)) {
-    let at = 0;
-    const validBreak = hyphenateSync(joined).split('\u00AD').some((p) => (at += p.length) === left.length);
-    if (!validBreak) return 'leave';
+  // Guard broken dialogue / accidental merges when BOTH halves are already standalone real words
+  // (e.g. `"No-\nwhere did you go?"`, `"So-\nme or him?"`, `"Stop-\nwatch the door!"`, `"do- or"`).
+  const bothRealWords = isEnglish
+    ? (dict.word(l) && dict.word(r))
+    : Boolean((bookWords?.get(l) || 0) > 0 && (bookWords?.get(r) || 0) > 0);
+  if (bothRealWords) {
+    const leftCap = /^\p{Lu}/u.test(left) && !leftAllCaps;
+    const afterSpeechOrClause = /(?:^|["“‘'—–,;:!?])[ \t]*$/.test(beforeLeft);
+    if (leftCap || afterSpeechOrClause) return 'leave';
+    if (isEnglish) {
+      let at = 0;
+      const validBreak = hyphenateSync(joined).split('\u00AD').some((p) => (at += p.length) === left.length);
+      if (!validBreak) return 'leave';
+    }
   }
 
   // Real hyphens stay: if the book itself writes this compound hyphenated, keep the hyphen.
@@ -323,12 +332,14 @@ export function mendBlockText(text, { isEnglish, keepPunctSpace, bookWords, book
     const sepStart = m.index + left.length;
     const sepEnd = m.index + m[0].length - right.length;
     const isLine = Boolean(lineHyphenAt && lineHyphenAt.has(sepStart));
+    const beforeLeft = text.slice(Math.max(0, m.index - 4), m.index);
     const action = decideJoin(left, right, {
       marker: isLine ? 'line-hyphen' : 'hyphen-space',
       isEnglish,
       bookWords,
       bookHyphenated,
       dict,
+      beforeLeft,
     });
     if (action === 'join') pushEdit(sepStart, sepEnd, '');
     else if (action === 'hyphen') pushEdit(sepStart, sepEnd, '-');
@@ -566,18 +577,21 @@ export function mendBrokenWordsInBook(workMeta, builtTexts) {
         const curText = cur.text || '';
         let marker = null;
         let left = '';
+        let leftStart = 0;
         let sepLen = 0;
 
         const notM = /(\p{L}+)\u00AC[ \t]*$/u.exec(curText);
         if (notM) {
           marker = 'not';
           left = notM[1];
+          leftStart = notM.index;
           sepLen = curText.length - (notM.index + left.length);
         } else if (cur._endsSoftHyphen) {
           const shyM = /(\p{L}+)$/u.exec(curText);
           if (shyM) {
             marker = 'shy';
             left = shyM[1];
+            leftStart = shyM.index;
             sepLen = 0;
           }
         } else {
@@ -585,6 +599,7 @@ export function mendBrokenWordsInBook(workMeta, builtTexts) {
           if (hyphM) {
             marker = 'line-hyphen';
             left = hyphM[1];
+            leftStart = hyphM.index;
             sepLen = curText.length - (hyphM.index + left.length);
           }
         }
@@ -613,12 +628,14 @@ export function mendBrokenWordsInBook(workMeta, builtTexts) {
         const bExplicitEn = bLang ? isEnglishLanguage(bLang) : null;
         const isEnglish = bExplicitEn !== null ? bExplicitEn : (bLang ? false : chapIsEnglish);
 
+        const beforeLeft = curText.slice(Math.max(0, leftStart - 4), leftStart);
         const action = decideJoin(left, rightM[1], {
           marker,
           isEnglish,
           bookWords: vocab.words,
           bookHyphenated: vocab.hyphenated,
           dict,
+          beforeLeft,
         });
         if (action === 'leave') break;
 

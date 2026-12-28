@@ -182,6 +182,17 @@ try {
     const cutDialogueTxt = 'He asked, "Wait-\nwhat did you say?"\n';
     const { chapters: dlgTxtChaps } = await importAndRead(Buffer.from(cutDialogueTxt, 'utf8'), 'dialogue.txt');
     assert.equal(dlgTxtChaps[0].blocks[0].text, 'He asked, "Wait- what did you say?"');
+
+    // Ambiguous interrupted dialogue whose halves could form a dictionary word stays apart across lines and paragraphs.
+    const noWhereTxt = 'He said, "No-\nwhere did you go?" Then he asked, "So-\nme or him?"\n';
+    const { chapters: nwTxtChaps } = await importAndRead(Buffer.from(noWhereTxt, 'utf8'), 'nowhere.txt');
+    assert.equal(nwTxtChaps[0].blocks[0].text, 'He said, "No- where did you go?" Then he asked, "So- me or him?"');
+
+    const noWhereEpub = makeEpub('NoWhere', '<p>He said, "No-</p><p>where did you go?"</p>');
+    const { chapters: nwEpubChaps } = await importAndRead(noWhereEpub, 'nowhere.epub');
+    assert.equal(nwEpubChaps[0].blocks.length, 2, 'ambiguous dialogue across paragraphs must not merge');
+    assert.equal(nwEpubChaps[0].blocks[0].text, 'He said, "No-');
+    assert.equal(nwEpubChaps[0].blocks[1].text, 'where did you go?"');
   });
 
   await check('Poetry, plays, tables, and code blocks are never altered', async () => {
