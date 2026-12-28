@@ -5,7 +5,7 @@ import { arrangeOnRedraw, arrangeOpen, arrangeState, closeArrange, handName, sho
 import { emit, on, onFiles } from './bus.js';
 import { addressee, blockIn, cameFrom, giveBack, marginPage, settleCard, takeCardAway, unfolds, withoutHandle } from './card.js';
 import { h, lead } from './dom.js';
-import { carried, slip } from './errands.js';
+import { slip } from './errands.js';
 import { hand } from './hand.js';
 import { dialogue, exchanges } from './mind/dialogue.js';
 import { apart, beside, twoOf } from './mind/open-out.js';
@@ -387,6 +387,7 @@ function begin(about, { id = null, turns = [], crux = null } = {}) {
   o.view = dialogue({
     two: true,
     send: words => send(o, words),
+    through: () => through(o.about),
     errand: (yes = true) => errand(o, yes),
     stop: () => stop(o),
     again: t => ask(o, { agent: t.by, retry: t }),
@@ -466,21 +467,42 @@ function heed(o) {
   o.slip?.look();
   return !lacks;
 }
+function wholeOf(about) {
+  const id = about.textId || about.ref, x = A.get(id);
+  const book = x && (/^(work|manuscript)$/.test(A.typeOf(id)) ? x : A.get(x.workId || x.manuscriptId));
+  return book && (book.anchorTexts || book.chapters || []).length ? book : null;
+}
+function through(about) {
+  if (!['reader', 'studio'].includes(about.place) || !wholeOf(about)) return null;
+  return about.place === 'studio' ? 'Look through the whole draft' : 'Look through the whole book';
+}
+
 /** The question goes off with an agent that reads for it: this book or draft, a shelf, or what you choose on the errands' page. The words you chose go along. */
 async function errand(o, yes) {
   if (yes && !knownAgents()) { await findAgents().catch(() => {}); if (open !== o || o.slip) return; } // one may have been installed since
-  if (!yes) o.named = null;
-  if (yes && !heed(o)) return;
-  const { about } = o, id = about.textId || about.ref, x = A.get(id), book = x && (/^(work|manuscript)$/.test(A.typeOf(id)) ? x : A.get(x.workId || x.manuscriptId));
+  if (!yes) {
+    const original = exchanges(o.turns).at(-1)?.asked?.text;
+    o.named = null;
+    o.lacks = false;
+    o.slip = null;
+    if (o.view.words === original) o.view.words = '';
+    o.view.draw({ slip: null, agent: lastOf(o)?.by, notice: '' });
+    o.view.focus();
+    return;
+  }
+  const last = exchanges(o.turns).at(-1);
+  const by = last?.answers.findLast(t => t.status === 'done')?.by;
+  const { about } = o, book = wholeOf(about);
+  if (!book || !by || !last.asked?.text || open !== o) return;
+  if (o.view.words.trim()) return;
+  o.view.words = last.asked.text;
+  o.view.draw({ agent: by });
+  heed(o);
   const gone = () => { if (open === o) closeSent(o); };
   const question = () => withoutHandle(o.view.words), anchor = about.chosen ? anchorOf(about) : null;
-  if (yes && !(book && (book.anchorTexts || book.chapters || []).length)) {
-    Object.assign(carried, { question: question(), works: [], agent: o.view.agent, anchor });
-    gone(); go('#errands/new'); return;
-  }
-  const s = o.slip = yes ? slip({ book: book.id, anchor, agent: () => (o.lacks ? null : o.view.agent), question, cancel: () => errand(o, false), gone }) : null;
+  const s = o.slip = slip({ book: book.id, anchor, agent: () => (o.lacks ? null : o.view.agent), question, cancel: () => errand(o, false), gone });
   o.view.draw({ slip: s });
-  if (s) s.focus(); else o.view.focus();
+  s.focus();
 }
 
 export function openAsk({ direct = false } = {}) {
