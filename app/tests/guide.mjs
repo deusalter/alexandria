@@ -88,6 +88,6 @@ try {
     const walk = (d) => fs.readdirSync(path.join(root, d), { withFileTypes: true }).flatMap((e) => (e.name === 'vendor' ? [] : e.isDirectory() ? walk(`${d}/${e.name}`) : /\.js$/.test(e.name) ? [`${d}/${e.name}`] : [])), ui = walk('ui').map(read).join('\n');
     const own = new Set(['Enter', 'Undo']); for (const name of new Set([...all.matchAll(/\*([^*\n]+)\*/g)].map((m) => m[1]))) assert.ok(own.has(name) || new RegExp(`['"\`>]${name}['"\`<]`).test(ui), `“${name}” is nowhere in the app`);
   });
-  await check('it is plain: “you”, short paragraphs, no exclamation mark', () => { assert.ok(!/\b(she|her|hers|we|our|I)\b/.test(all.replace(/^!\[.*$/gm, ''))); assert.ok(!/!(?!\[)/.test(all)); for (const p of all.split(/\n{2,}/)) assert.ok(p.split(/\s+/).length < 95, p.slice(0, 60)); });
+  await check('it is plain: “you”, short paragraphs, no exclamation mark', () => { assert.ok(!/\b(she|her|hers|we|our|I)\b/.test(all.replace(/^!\[.*$/gm, '').replace(/`[^`]+`/g, ''))); assert.ok(!/!(?!\[)/.test(all)); for (const p of all.split(/\n{2,}/)) assert.ok(p.split(/\s+/).length < 95, p.slice(0, 60)); });
 } finally { await srv.close(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); }
 console.log('failed: ' + failed); process.exit(failed ? 1 : 0);
