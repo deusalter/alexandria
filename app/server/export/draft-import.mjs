@@ -699,7 +699,7 @@ const EXPLICIT_CHAPTER_RE = /^(?:(?:chapter|ch\.?)\s+(?:[ivxlcdm]+|\d+|one|two|t
 
 const STRICT_ROMAN_RE = /^(?:M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3}))$/;
 
-const SCENE_BREAK_RE = /^(?:#|\*{3,}|\*\s+\*\s+\*(?:\s+\*)?|-{3,}|§|❖)$/;
+const SCENE_BREAK_RE = /^(?:#|\*{3,}|\*\s+\*\s+\*(?:\s+\*)?|-{3,}|§|❖|⁂)$/;
 
 function isValidRomanNumeral(str) {
   const s = String(str || '').trim();
@@ -761,6 +761,12 @@ function isExplicitChapterHeading(line) {
     return false;
   }
   return true;
+}
+
+// Studio numbers parts from their place. A bare number is still a name.
+function wordPartName(text) {
+  const part = /^part\s/i.test(text) && PART_HEADING_RE.exec(text);
+  return part?.[1]?.trim() || text;
 }
 
 function isSceneBreakText(text) {
@@ -1666,7 +1672,7 @@ function renderDocxChapterBlocks(paras, notesMap, headingFootnoteIds = [], warni
     }
 
     if (p.isSceneBreak) {
-      chunks.push(p.plainText);
+      chunks.push(/^(?:#|\*\s*\*\s*\*|⁂)$/.test(p.plainText) ? '***' : p.plainText);
       i++;
       continue;
     }
@@ -1698,7 +1704,18 @@ function renderDocxChapterBlocks(paras, notesMap, headingFootnoteIds = [], warni
       continue;
     }
 
-    const rendered = renderInlineTokens(p.tokens, footnoteHandler, { escapeInline: true }).trim();
+    // Word splits a continuous italic span at every manual line break.
+    // Join it only inside a single paragraph, never over a blank line.
+    const tokens = [];
+    for (const tok of p.tokens) {
+      const prev = tokens.at(-2);
+      if (tok.type === 'text' && tok.italic && !tok.code && tokens.at(-1)?.type === 'br' &&
+          prev?.type === 'text' && runKeys.every(key => !!prev[key] === !!tok[key])) {
+        tokens.pop();
+        tokens[tokens.length - 1] = { ...prev, text: prev.text + '\n' + tok.text };
+      } else tokens.push(tok);
+    }
+    const rendered = renderInlineTokens(tokens, footnoteHandler, { escapeInline: true }).trim();
     if (!rendered) {
       i++;
       continue;
@@ -2200,7 +2217,7 @@ function parseDocxBuffer(buffer, filename, options = {}, budget, taken) {
       putAbove(p);
       flushCurrentChapter('Opening');
       const partNum = parts.length + 1;
-      parts.push({ n: partNum, title: p.plainText });
+      parts.push({ n: partNum, title: wordPartName(p.plainText) });
       currentPart = partNum;
       inPartWithH2 = true;
       pendingPartFns.push(...collectTokenFootnoteIds(p.tokens));
@@ -2219,7 +2236,7 @@ function parseDocxBuffer(buffer, filename, options = {}, budget, taken) {
       if (p.headingLevel !== 2 && nextIsSplit && isPartHeading(p.plainText, { asHeading: Boolean(overNext) })) {
         flushCurrentChapter('Opening');
         const partNum = parts.length + 1;
-        parts.push({ n: partNum, title: p.plainText });
+        parts.push({ n: partNum, title: wordPartName(p.plainText) });
         currentPart = partNum;
         pendingPartFns.push(...collectTokenFootnoteIds(p.tokens));
         hasSplit = true;

@@ -125,6 +125,9 @@ async function tell(key, opts) {
   }
 }
 
+const OPAQUE_DISMISS = /^k-[0-9a-f]{16}$/;
+const tidyStored = (k, v) => (k.startsWith('table.dismissed.') && Array.isArray(v) ? v.filter((x) => typeof x === 'string' && OPAQUE_DISMISS.test(x)) : v);
+
 // Recover unconfirmed writes kept in localStorage across a quick reload or reopen, and drop confirmed ones.
 if (!FRESH) {
   const serverKeys = META.keys && typeof META.keys === 'object' ? META.keys : {};
@@ -143,8 +146,14 @@ if (!FRESH) {
       delete pending[k];
       changed = true;
     } else {
-      if ('v' in entry) memory[k] = entry.v;
-      else delete memory[k];
+      if ('v' in entry) {
+        const clean = tidyStored(k, entry.v);
+        if (Array.isArray(entry.v) && Array.isArray(clean) && clean.length !== entry.v.length) {
+          entry.v = clean;
+          changed = true;
+        }
+        memory[k] = clean;
+      } else delete memory[k];
       keySeq[k] = entry.s;
       unsent.add(k);
       replay.push(k);
@@ -172,11 +181,12 @@ if (!FRESH) {
 
 // A new value, remembered here and kept in the browser until the server has it.
 function hold(key, value) {
+  const clean = tidyStored(key, value);
   const seq = nextSeq();
-  if (value === undefined) delete memory[key];
-  else memory[key] = value;
+  if (clean === undefined) delete memory[key];
+  else memory[key] = clean;
   keySeq[key] = seq;
-  savePending(key, value, seq);
+  savePending(key, clean, seq);
   unsent.add(key);
   clearTimeout(timers[key]);
 }
