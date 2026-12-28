@@ -250,8 +250,10 @@ function keepLook(gid, rec) {
 /** The one that is on, if it is of this graph. */
 const due = gid => (dressed()?.graph === gid ? dressed() : null);
 /** Puts it on the graph, or takes it off, before you see it: what there is to wait for, or null when it wears what it should. */
-function dress(gid) {
-  const rec = G.frames[gid], c = due(gid), id = c && pictureOf(c);
+function dress(gid, expected = null) {
+  const rec = G.frames[gid];
+  if (!rec || rec.dead || !rec.frame.isConnected || (expected && rec !== expected)) return null;
+  const c = due(gid), id = c && pictureOf(c);
   if ((rec.wears || null) !== id) {
     rec.wears = id;
     const going = rec.dressing = putOn(rec, c).then(() => { if (rec.dressing === going) rec.dressing = null; });
@@ -265,6 +267,7 @@ async function putOn(rec, c) {
     const wearFn = rec.frame.contentWindow?.graph?.wear;
     if (!wearFn) return;
     await wearFn(made || null);
+    if (rec.dead || !rec.frame.isConnected) return;
     if (c && !made) takesOff(); // its file has gone
   } catch (e) {
     if (rec.dead || !rec.frame.isConnected) return;
@@ -323,7 +326,11 @@ onChange(what => what === 'worn' && G.shown && redraw({ keepScroll: false }));
 async function markReady(gid) {
   const rec = G.frames[gid];
   if (!rec || rec.dead || !rec.frame.isConnected) return;
-  while (dress(gid)) await rec.dressing;
+  while (G.frames[gid] === rec && !rec.dead && rec.frame.isConnected) {
+    const going = dress(gid, rec);
+    if (!going) break;
+    await going;
+  }
   if (rec.dead || G.frames[gid] !== rec || !rec.frame.isConnected) return;
   rec.ready = true;
   room(gid);
@@ -400,10 +407,10 @@ G.show = function (gid) {
   ensureHost();
   G.shown = true; host.classList.add('on');
   load(gid);
-  const rec = G.frames[gid], going = rec?.ready && dress(gid);
+  const rec = G.frames[gid], going = rec?.ready && dress(gid, rec);
   if (going) {
     host.dataset.state = 'loading';
-    going.then(() => { if (G.frame === rec.frame && !rec.dressing) host.dataset.state = 'ready'; });
+    going.then(() => { if (G.frame === rec.frame && !rec.dead && !rec.dressing) host.dataset.state = 'ready'; });
   }
   requestAnimationFrame(place); place();
   if (G.ready) room(gid);

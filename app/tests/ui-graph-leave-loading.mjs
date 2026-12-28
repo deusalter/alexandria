@@ -56,6 +56,12 @@ const hostState = (page) =>
 const waitHash = (page, rx, label) =>
   waitForCondition(async () => rx.test(await page.evaluate(() => location.hash)), label, 12000);
 
+const withTimeout = (promise, label, ms = 12000) =>
+  Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error(`Timed out waiting for ${label}`)), ms)),
+  ]);
+
 try {
   await api('POST', '/api/starters/walden');
   await api('POST', '/api/guide');
@@ -111,14 +117,20 @@ try {
       try {
         await selectGraph(page, gid);
 
-        // Step A: Leave immediately during the veil (open #graph, press F1 at once)
-        await page.route('**/api/graph/sight*', async (r) => {
-          await new Promise((done) => setTimeout(done, 120));
-          await r.continue().catch(() => {});
+        // Step A: Leave during the veil (hold /api/graph/sight until the Guide has opened)
+        let releaseSight = null;
+        const sightHit = new Promise((res) => {
+          page.route('**/api/graph/sight*', async (r) => {
+            res();
+            await new Promise((done) => { releaseSight = done; });
+            await r.continue().catch(() => {});
+          });
         });
         await page.evaluate(() => { location.hash = '#graph'; });
+        await withTimeout(sightHit, `${gid} step A sight request`);
         await page.keyboard.press('F1');
         await waitHash(page, /^#reader\/t-the-guide-/, `${gid} step A did not open guide`);
+        releaseSight?.();
         await page.waitForTimeout(250);
         await page.unroute('**/api/graph/sight*');
         const stA = await hostState(page);
@@ -138,7 +150,7 @@ try {
           });
         });
         await page.evaluate(() => { location.hash = '#graph'; });
-        await htmlHit;
+        await withTimeout(htmlHit, `${gid} step B HTML request`);
         await page.keyboard.press('F1');
         await waitHash(page, /^#reader\/t-the-guide-/, `${gid} step B did not open guide`);
         releaseHtml?.();
@@ -161,7 +173,7 @@ try {
           });
         });
         await page.evaluate(() => { location.hash = '#graph'; });
-        await corpusHit;
+        await withTimeout(corpusHit, `${gid} step C corpus.js request`);
         await page.keyboard.press('F1');
         await waitHash(page, /^#reader\/t-the-guide-/, `${gid} step C did not open guide`);
         releaseCorpus?.();
@@ -171,7 +183,7 @@ try {
         assert.equal(stC.frames, 0, `${gid} step C: frame left behind`);
         assert.equal(stC.readyCount, 0, `${gid} step C: graph reported ready after leaving`);
 
-        // Step D: Leave while main.js is loading / booting
+        // Step D: Leave while main.js is held in flight until the Guide has opened
         await page.evaluate(() => { location.hash = '#human-memory'; });
         await waitHash(page, /^#human-memory/, `${gid} step D reset`);
         let releaseMain = null;
@@ -183,10 +195,10 @@ try {
           });
         });
         await page.evaluate(() => { location.hash = '#graph'; });
-        await mainHit;
-        releaseMain?.();
+        await withTimeout(mainHit, `${gid} step D main.js request`);
         await page.keyboard.press('F1');
         await waitHash(page, /^#reader\/t-the-guide-/, `${gid} step D did not open guide`);
+        releaseMain?.();
         await page.waitForTimeout(350);
         await page.unroute(`**/ui/graphs/${gid}/js/main.js*`);
         const stD = await hostState(page);
@@ -206,6 +218,61 @@ try {
       }
     });
   }
+
+  // 3. Leaving while a saved composition is pending in markReady (GET /api/compositions held)
+  await runner.check('leaving while a saved composition is being applied does not throw or corrupt a reopened graph', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    await authenticateContext(ctx, srv);
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(20000);
+    page.on('pageerror', (e) => errors.push(`composition: ${e.message}`));
+    await page.addInitScript(() => {
+      window.__graphReadyCount = 0;
+      window.addEventListener('message', (ev) => {
+        if (ev.data?.type === 'graph.ready') window.__graphReadyCount++;
+      });
+    });
+    const pendingComp = [];
+    let compHitResolve = null;
+    const compHit = new Promise((res) => { compHitResolve = res; });
+    await page.route('**/api/compositions', async (r) => {
+      if (r.request().method() !== 'GET') return r.continue();
+      compHitResolve?.();
+      await new Promise((done) => pendingComp.push(done));
+      await r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ compositions: [] }) }).catch(() => {});
+    });
+    try {
+      await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#human-memory`, { waitUntil: 'load' });
+      await page.waitForFunction(() => !!window.AX?.state?.route);
+      await page.evaluate(() => {
+        window.AX.store.set('graph.worn', { id: 'comp-missing', graph: 'cloisonne', title: 'Test Plate', agent: 'claude', made: '2026-12-26' });
+        window.AX.store.set('graph.mordant', 'cloisonne');
+        location.hash = '#graph';
+      });
+      await withTimeout(compHit, 'pending /api/compositions');
+      await waitForCondition(async () => (await hostState(page)).readyCount >= 1, 'cloisonne iframe did not post graph.ready', 20000);
+      assert.equal(await page.evaluate(() => document.getElementById('graph-host')?.dataset.state), 'loading', 'veil should still be up while dressing');
+      await page.keyboard.press('F1');
+      await waitHash(page, /^#reader\/t-the-guide-/, 'composition race did not open guide');
+      for (const done of pendingComp.splice(0)) done();
+      await page.waitForTimeout(300);
+      assert.equal((await hostState(page)).frames, 0, 'abandoned composition frame left behind');
+
+      // Reopen graph cleanly once compositions are unblocked
+      await page.unroute('**/api/compositions');
+      await page.evaluate(() => { window.AX.store.set('graph.worn', null); });
+      await page.keyboard.press('F1');
+      await waitHash(page, /^#graph/, 'composition race did not return to graph');
+      await waitForCondition(
+        async () => (await page.evaluate(() => document.getElementById('graph-host')?.dataset.state)) === 'ready',
+        'reopened graph did not become ready',
+        25000,
+      );
+    } finally {
+      for (const done of pendingComp.splice(0)) done();
+      await ctx.close();
+    }
+  });
 
   await runner.check('zero page errors across all five graphs and all loading stages', () => {
     assert.deepEqual([...new Set(errors)], []);
