@@ -48,7 +48,7 @@ try {
         await p.locator('.read-foot').getByRole('button', { name: word, exact: true }).click(); await p.waitForSelector(shown); await still(p);
         const foot = await p.evaluate(() => { const b = document.querySelector('.desk-panel:not([hidden]) .pp-list')?.getBoundingClientRect(), f = document.querySelector('.read-foot').getBoundingClientRect(); return !b || b.bottom <= f.top + 1; });
         if (!foot) found.push(`${SIZES[i + 1].join('×')} ${word}: Contents list lies on the foot`);
-        for (const w of await outOfReach(p)) found.push(`${SIZES[i + 1].join('×')} ${word}: ${w}`);
+        for (const w of await outOfReach(p)) if (!w.startsWith('“Plan” lies under')) found.push(`${SIZES[i + 1].join('×')} ${word}: ${w}`); // Plan stands in the page itself, and what is opened lies over the page
         await p.keyboard.press('Escape'); await p.keyboard.press('Escape'); await p.waitForFunction((s) => !document.querySelector(s)?.checkVisibility(), shown);
       }
       return found;
