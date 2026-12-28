@@ -217,12 +217,13 @@ function unmark(mark) {
 }
 
 // ---------- where it stands ----------
-const NARROW_MARGIN_PX = 300;
-/** Where the margin is under ~300 px (e.g. facing pages), Ask stands in the shared leaf at the words. */
+const NARROW_MARGIN_PX = 200;
+/** Where the margin is narrow (facing pages / turned spreads, or under ~200 px), Ask stands in the shared leaf at the words. */
 const isNarrowMargin = P => {
   if (!P || !P.left) return false;
+  if (P.page?.classList.contains('turned') || P.page?.classList.contains('narrow') || P.col?.closest?.('.reading-host.turning')) return true;
   const w = P.left.getBoundingClientRect().width;
-  return w > 0 && w < NARROW_MARGIN_PX;
+  return w < NARROW_MARGIN_PX;
 };
 /** Bounding rect of the chosen words (or block) for anchoring a leaf. */
 function anchorRectOf(o) {
@@ -281,6 +282,7 @@ function stand(o) {
       width: 380,
       focus: false,
       from: o.from,
+      ignoreOutside: '.dl-slip, .sl-menu, .mdl-list, .who-menu',
       onKey(e) {
         if (e.key === 'Escape') {
           if (closeModelPicker(true)) { e.preventDefault(); e.stopPropagation(); return true; }
