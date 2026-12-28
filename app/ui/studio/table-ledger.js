@@ -10,6 +10,18 @@ const num = (n) => Number(n || 0).toLocaleString('en');
 const plural = (n, one, many) => `${num(n)} ${n === 1 ? one : many}`;
 const AGENT_LABEL = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' };
 
+/** Opaque deterministic 64-bit hex token so dismissed keys never persist raw manuscript or note words. */
+export function digestKey(raw) {
+  const s = String(raw || '');
+  let h1 = 0x811c9dc5, h2 = 0x9e3779b9;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b) >>> 0;
+  }
+  return `k-${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
+}
+
 export function projectLayersOf(words) {
   const w = Number(words || 0);
   return w <= 0 ? 0 : Math.max(1, Math.min(5, Math.round(w / 6000)));
@@ -68,19 +80,28 @@ export function collectOpenMarks(chapters, texts, plansByN, msId, stoppedN, dism
     const n = Number(ch.n), raw = texts?.[nn(n)]?.text || '';
     let m;
     askRe.lastIndex = 0;
-    const found = [];
+    const found = [], seenMark = new Map();
     while ((m = askRe.exec(raw))) {
       const body = m[1].replace(/\s+/g, ' ').trim();
-      if (body) found.push({ key: `open:mark:${n}:${body}`, n, text: body, rawOffset: m.index, kind: 'mark' });
+      if (!body) continue;
+      const occ = (seenMark.get(body) || 0) + 1;
+      seenMark.set(body, occ);
+      found.push({ key: digestKey(`open:mark:${n}:${occ}:${body}`), n, text: body, rawOffset: m.index, kind: 'mark' });
     }
     for (const it of found.reverse()) {
       if (!dismissed?.has(it.key)) items.push({ ...it, href: `#studio/${msId}/${nn(n)}` });
     }
     const plan = plansByN.get(n);
-    for (const q of [...(plan?.questions || [])].reverse()) {
+    const seenQ = new Map();
+    const qs = (plan?.questions || []).map((q) => {
       const clean = String(q || '').trim();
-      const key = `open:plan:${n}:${clean}`;
-      if (clean && !dismissed?.has(key)) items.push({ key, n, text: clean, rawOffset: null, kind: 'plan', href: `#studio/${msId}/${nn(n)}` });
+      if (!clean) return null;
+      const occ = (seenQ.get(clean) || 0) + 1;
+      seenQ.set(clean, occ);
+      return { key: digestKey(`open:plan:${n}:${occ}:${clean}`), n, text: clean, rawOffset: null, kind: 'plan', href: `#studio/${msId}/${nn(n)}?panel=contents` };
+    }).filter(Boolean);
+    for (const it of qs.reverse()) {
+      if (!dismissed?.has(it.key)) items.push(it);
     }
   }
   return items.slice(0, 3);
@@ -94,28 +115,32 @@ export function collectChanges({ msId, stoppedN, asked, suggestions, recentNotes
   for (const r of asked || []) {
     if (r.state !== 'running') continue;
     const who = AGENT_LABEL[r.agent] || r.agent || 'Agent', n = Number(r.about?.n) || stoppedN;
-    take({ key: `chg:run:${r.id || r.ask || n}`, who, agent: r.agent || null, running: true, text: cleanExcerpt(r.ask || 'Working on the draft…', 76), href: `#studio/${msId}/${nn(n)}?panel=ask`, sort: Number.MAX_SAFE_INTEGER });
+    const href = r.id ? `#studio/${msId}/${nn(n)}?asked=${encodeURIComponent(r.id)}` : `#studio/${msId}/${nn(n)}`;
+    take({ key: digestKey(`chg:run:${r.id || n}`), who, agent: r.agent || null, running: true, text: cleanExcerpt(r.ask || 'Working on the draft…', 76), href, sort: Number.MAX_SAFE_INTEGER });
   }
   for (const s of (suggestions || []).slice(0, 3)) {
     const isWord = /word|docx/i.test(String(s.from || s.source || s.by || s.agent || ''));
-    const who = isWord ? 'Word' : (AGENT_LABEL[s.agent] || s.by || s.author || 'Edit'), n = Number(s.n) || stoppedN;
-    const body = cleanExcerpt(s.reason || s.comment || s.instead || s.words || '', 78);
+    const who = isWord ? 'Word' : (AGENT_LABEL[s.agent] || s.by || s.author || 'Edit');
+    const n = Number(s.chapter ?? s.n) || stoppedN;
+    const body = cleanExcerpt(s.why || s.reason || s.comment || s.instead || s.words || '', 78);
     if (!body) continue;
-    take({ key: `chg:sug:${s.id || `${n}:${body}`}`, who: isWord ? `Word · Ch. ${n}` : `${who} · Ch. ${n}`, agent: isWord ? null : (s.agent || null), text: body, href: `#studio/${msId}/${nn(n)}?panel=suggest`, sort: Date.parse(s.date || '') || 0 });
+    const href = `#studio/${msId}/${nn(n)}?panel=suggest${s.id ? '&item=' + encodeURIComponent(s.id) : ''}`;
+    take({ key: digestKey(`chg:sug:${s.id || `${n}:${body}`}`), who: isWord ? `Word · Ch. ${n}` : `${who} · Ch. ${n}`, agent: isWord ? null : (s.agent || null), text: body, href, sort: Date.parse(s.date || '') || 0 });
   }
   for (const r of asked || []) {
     if (r.state !== 'done' && r.state !== 'stopped') continue;
     const who = AGENT_LABEL[r.agent] || r.agent || 'Agent', n = Number(r.about?.n) || stoppedN;
     const summary = cleanExcerpt(r.answer || r.ask || '', 78);
     if (!summary) continue;
-    take({ key: `chg:ask:${r.id || `${who}:${summary}`}`, who, agent: r.agent || null, text: summary, href: `#studio/${msId}/${nn(n)}?panel=ask`, sort: Date.parse(r.at || '') || 0 });
+    const href = r.id ? `#studio/${msId}/${nn(n)}?asked=${encodeURIComponent(r.id)}` : `#studio/${msId}/${nn(n)}`;
+    take({ key: digestKey(`chg:ask:${r.id || `${who}:${n}:${summary}`}`), who, agent: r.agent || null, text: summary, href, sort: Date.parse(r.at || '') || 0 });
   }
   const living = (recentNotes || []).filter((n) => !isOldPaper(n.path, folders || [])).sort((a, b) => (Number(b.mtime_ms) || 0) - (Number(a.mtime_ms) || 0));
   const cap = out.length >= 3 ? 1 : 2;
   for (const note of living) {
     if (out.filter((x) => x.kind === 'note').length >= cap) break;
     const relFolder = String(note.folder || '').split('/').pop() || 'Notes';
-    take({ key: `chg:note:${note.path}`, kind: 'note', who: relFolder, agent: null, text: cleanExcerpt(note.title || UNTITLED, 72), href: `#human-memory/n/${enc(note.path)}`, sort: Number(note.mtime_ms) || 0 });
+    take({ key: digestKey(`chg:note:${note.path}`), kind: 'note', who: relFolder, agent: null, text: cleanExcerpt(note.title || UNTITLED, 72), href: `#human-memory/n/${enc(note.path)}`, sort: Number(note.mtime_ms) || 0 });
   }
 
   const running = out.filter((x) => x.running);
@@ -184,7 +209,7 @@ export function renderLedgerView(ledgerCol, root, { msId, stoppedN, draft, plans
         h('ul', { class: 'tb-ledger-list' }, ...openItems.map((item) => {
           const btn = h(
             'button',
-            { type: 'button', class: 'tb-ledger-row', 'data-item-key': item.key, onclick: () => openChapterAt(item.n, item.rawOffset) },
+            { type: 'button', class: 'tb-ledger-row', 'data-item-key': item.key, onclick: () => openChapterAt(item.n, item.rawOffset, item.kind === 'plan' ? '?panel=contents' : '') },
             h('span', { class: 'tb-row-who' }, `Ch. ${item.n}`),
             h('span', { class: 'tb-row-text is-italic' }, item.text)
           );

@@ -83,17 +83,21 @@ export function makePress(o) {
   const spot = () => [ms.id, form().id, only || 'all'].join(' '), leave = () => { if (info) left.set(spot(), { from: wrote?.n, place: place(), close, side, spot: stage?.spot }); };
   async function load() {
     sheet?.remove(); sheet = null; if (form().id === 'table') { coming++; wait.hidden = true; hold.querySelectorAll('iframe').forEach((f) => f.remove()); frame = stage = info = null; under.hidden = true; root.classList.remove('failed'); sheet = laid(o.table.data, !!chosen().waiting, chosen().file === 'csv'); hold.after(sheet); return; }
-    const mine = ++coming, slow = setTimeout(() => { if (mine === coming) wait.hidden = false; }, 180); await o.written?.(); if (dead || mine !== coming) return clearTimeout(slow); const next = h('iframe', { class: 'press-frame', 'aria-label': 'Pages', tabindex: '-1', 'aria-hidden': 'true' });
-    const q = new URLSearchParams({ format: form().id, ...wanted(form().id, chosen(), ms.kind), ...(only && { chapterNumbers: only }), ...(o.light() === 'night' ? { night: 1 } : {}) });
-    hold.querySelectorAll('.coming').forEach((f) => f.remove()); next.classList.add('coming'); hold.append(next);
+    const mine = ++coming, slow = setTimeout(() => { if (mine === coming) wait.hidden = false; }, 180);
+    let next = null;
     try {
+      const kept = await o.written?.(); if (dead || mine !== coming) return;
+      if (kept === false) throw new Error('Your latest changes could not be saved.');
+      next = h('iframe', { class: 'press-frame', 'aria-label': 'Pages', tabindex: '-1', 'aria-hidden': 'true' });
+      const q = new URLSearchParams({ format: form().id, ...wanted(form().id, chosen(), ms.kind), ...(only && { chapterNumbers: only }), ...(o.light() === 'night' ? { night: 1 } : {}) });
+      hold.querySelectorAll('.coming').forEach((f) => f.remove()); next.classList.add('coming'); hold.append(next);
       const lost = 'Alexandria did not answer.', let_in = await fetch('/api/session/ticket?target=preview', { method: 'POST' }).then((r) => r.json(), () => { throw new Error(lost); }); if (dead || mine !== coming) return; q.set('ticket', let_in.ticket);
       await new Promise((done) => { next.onload = done; next.src = `/api/export/preview/${encodeURIComponent(ms.id)}?${q}`; }); if (dead || mine !== coming) return;
       let s; try { s = next.contentWindow.stage; } catch { throw new Error(lost); } if (!s) { let why = ''; try { why = JSON.parse(next.contentDocument.body.textContent).error; } catch { /* no reason given */ } throw new Error(why || lost); }
       const got = await s.ready; if (dead || mine !== coming) return; const before = info ? null : left.get(spot()), here = before?.from === wrote?.n ? before : null, was = info ? place() : here?.place || (!only && wrote?.file && got.starts.some((s) => s.files?.includes(wrote.file)) ? { file: wrote.file, part: 0 } : null), seen = info ? stage.spot : here?.spot; frame?.remove(); frame = next; stage = s; info = got; drawn = form().id; next.classList.remove('coming'); root.classList.remove('failed');
       at = Math.max(1, Math.min(info.count, was ? back(was) : form().id === 'pdf' ? info.starts[0]?.page ?? 1 : 1)); s.show(at); if (here) ({ close, side } = here); look(close, side); if (close && seen) { const same = seen.side == null || (seen.side === side && Math.abs(seen.seen - s.spot.seen) < .01); s.near(true, { side: seen.side == null ? null : side, x: same ? seen.x : undefined, y: seen.y }); } under.hidden = false; ruler(); tell();
       if (/^The pages/.test(say.textContent)) say.textContent = '';
-    } catch (e) { if (dead || mine !== coming) return; leave(); next.remove(); frame?.remove(); frame = stage = info = null; under.hidden = true; root.classList.add('failed'); say.textContent = 'The pages could not be drawn. ' + e.message; } finally { clearTimeout(slow); if (mine === coming) wait.hidden = true; }
+    } catch (e) { if (dead || mine !== coming) return; leave(); next?.remove(); frame?.remove(); frame = stage = info = null; under.hidden = true; root.classList.add('failed'); say.textContent = 'The pages could not be drawn. ' + e.message; } finally { clearTimeout(slow); if (mine === coming) wait.hidden = true; }
   }
   const still = () => o.still() ? 0 : 420;
   function turn(n, turned = still()) { if (!stage) return; n = Math.max(1, Math.min(info.count, n)); at = n; stage.show(n, { turn: turned }); tell(); if (close && !lies(side)) look(true, 1 - side); }
@@ -147,7 +151,11 @@ export function makePress(o) {
 
   // ---- saving ----
   async function keep() {
-    if (making || !await signed() || !await styled || making) return; await o.written?.(); if (making) return; const id = form().id; making = new AbortController(); const ctl = making; save.disabled = true; stop.hidden = false; say.textContent = ''; root.classList.add('making'); const long = setTimeout(() => { say.textContent = info ? `Setting ${info.count} pages` : 'Setting the pages'; }, 10000);
+    if (making || !await signed() || !await styled || making) return;
+    const kept = await Promise.resolve(o.written?.()).catch(() => false);
+    if (dead || making) return;
+    if (kept === false) { say.textContent = 'Your latest changes could not be saved.'; return; }
+    const id = form().id; making = new AbortController(); const ctl = making; save.disabled = true; stop.hidden = false; say.textContent = ''; root.classList.add('making'); const long = setTimeout(() => { say.textContent = info ? `Setting ${info.count} pages` : 'Setting the pages'; }, 10000);
     try {
       const r = id === 'table' ? await fetch(`${o.table.url}/table/export?format=${chosen().file || 'docx'}&includeProposed=${chosen().waiting ? 1 : 0}`, { signal: ctl.signal }) : await fetch('/api/export/manuscript/' + encodeURIComponent(ms.id), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ format: id, ...wanted(id, chosen(), ms.kind), ...(only && { chapterNumbers: [only] }) }), signal: ctl.signal });
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'The server did not answer.'); const file = await r.blob(), name = nameIn(r), url = URL.createObjectURL(file), a = h('a', { href: url, download: name, hidden: true }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000); say.replaceChildren(h('span', { class: 'sr-only' }, 'Saved '), name);

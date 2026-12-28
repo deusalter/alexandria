@@ -84,7 +84,10 @@
 
 <header id="head" class="even">
   <button id="skip" type="button">Skip to the page</button>
-  <button id="back" type="button"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 3 4.5 8l5 5"/></svg></button>
+  <div id="ways" class="ways" role="group" aria-label="History">
+    <button id="back" type="button" disabled aria-label="Back"><svg viewBox="0 0 20 18" aria-hidden="true"><path d="M16.2 9H4.8M10.2 3.8 4.4 9l5.8 5.2" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <button id="forward" type="button" disabled aria-label="Forward"><svg viewBox="0 0 20 18" aria-hidden="true"><path d="M3.8 9h11.4M9.8 3.8 15.6 9l-5.8 5.2" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+  </div>
   <a class="wordmark" href="#morning">Alexandria</a>
   <nav id="places" aria-label="Places"></nav>
   <div id="stamp" hidden></div>

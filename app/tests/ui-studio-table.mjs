@@ -56,7 +56,7 @@ await check('head links, Proof cobalt primary Write, flush days bars, click-to-c
   const today = dayAgo(0);
   writeFile(a.dir, `manuscripts/${t.MS}/days/${today.slice(0, 4)}.jsonl`, `${dayLine(2, 620)}\n${dayLine(0, 480)}\n`);
   writeFile(a.dir, `manuscripts/${t.MS}/suggestions.json`, JSON.stringify([
-    { id: 's-0001', n: 2, state: 'open', from: 'word', words: 'third sluice', instead: 'stone apron', reason: 'Check whether the bailiffs wait on the apron.', date: new Date().toISOString() },
+    { id: 's-0001', chapter: 2, state: 'open', agent: 'claude', from: 'word', words: 'third sluice', instead: 'stone apron', why: 'Check whether the bailiffs wait on the apron.', date: new Date().toISOString() },
   ]));
 
   const p = await openTable(a, t.MS, { theme: 'proof', light: 'night' });
@@ -89,19 +89,24 @@ await check('head links, Proof cobalt primary Write, flush days bars, click-to-c
   });
   ok(align.dx <= 2 && align.dw <= 2, `days bars flush with sentence (dx=${align.dx}, dw=${align.dw})`);
 
-  // 4. One-key put-away (Delete) + Step back (Ctrl+Z) without mutating archive
+  // 4. One-key put-away (Delete) + opaque key digest + Step back (Ctrl+Z)
   const beforeOpen = await p.locator('.tb-open-marks .tb-ledger-row').count();
   await p.locator('.tb-open-marks .tb-ledger-row').first().focus();
   await p.keyboard.press('Delete');
   await p.waitForFunction((n) => document.querySelectorAll('.tb-open-marks .tb-ledger-row').length === n - 1, beforeOpen);
+  const storedDismissed = await p.evaluate((id) => window.localStorage.getItem('ax:table.dismissed.' + id) || '', t.MS);
+  ok(!storedDismissed.includes('Corviston') && !storedDismissed.includes('Candlemas'), 'dismissal storage keeps opaque keys only');
   ok(await p.locator('.tb-status .tb-status-undo').isVisible(), 'Step back offered after put-away');
   await p.keyboard.press('Control+z');
   await p.waitForFunction((n) => document.querySelectorAll('.tb-open-marks .tb-ledger-row').length === n, beforeOpen);
 
-  // 5. Clicking a Word comment opens ?panel=suggest on that chapter
-  await p.locator('.tb-changes .tb-ledger-row', { hasText: 'bailiffs' }).click();
+  // 5. Clicking a suggestion row opens that chapter with exact suggestion item ID
+  const sugRow = p.locator('.tb-changes .tb-ledger-row', { hasText: 'bailiffs' });
+  ok((await sugRow.textContent()).includes('Ch. 2'), 'suggestion row reads real chapter field');
+  ok((await sugRow.getAttribute('href')).includes('item=s-0001'), 'suggestion row carries item id');
+  await sugRow.click();
   await p.waitForSelector('.writing-page .cm-content');
-  ok(p.url().includes('panel=suggest'), 'Word change opens suggestions panel');
+  ok(p.url().includes('panel=suggest') && p.url().includes('item=s-0001'), 'suggestion opens exact chapter and item');
 
   // 6. Alt+M returns to Table; typing a first letter enters the open chapter at the end
   await p.keyboard.press('Alt+m');
@@ -171,7 +176,7 @@ await check('chapter keyboard reorder + Step back, quiet + new chapter, calm sin
   }
   await p.close();
 
-  // Calm single-chapter book with no plan, no goal, no days, no agents
+  // Calm single-chapter book with no plan, no goal, no days, no agents (and quiet + still reachable)
   const solo = await t.archive({
     title: 'White Ground',
     chapters: [{ n: 1, title: 'Low Water', text: 'White ground held the frost until mid-morning.' }],
@@ -180,7 +185,41 @@ await check('chapter keyboard reorder + Step back, quiet + new chapter, calm sin
   ok(await p2.locator('.page.studio-table.is-single-chapter').isVisible(), 'single-chapter state active');
   equal(await p2.locator('.tb-spread').count(), 0, 'no duplicate chapter card for solo chapter');
   ok(await p2.locator('.tb-ledger').isHidden(), 'empty ledger hidden cleanly');
+  ok(await p2.locator('.tb-add-chapter').isVisible(), 'solo chapter can add chapter 2');
   await p2.close();
+
+  // Multi-part operations: + in Part 1 stays in Part 1, Alt+ArrowRight within Part 1 stays in Part 1, and prologue + 1 part shows both tabs
+  const parted = await t.archive({
+    title: 'The Salt Assize',
+    parts: [{ n: 1, title: 'Part I' }, { n: 2, title: 'Part II' }],
+    chapters: [
+      { n: 1, title: 'Alpha', part: 1, text: 'First words.' },
+      { n: 2, title: 'Beta', part: 1, text: 'Second words.' },
+      { n: 3, title: 'Gamma', part: 2, text: 'Third words.' },
+    ],
+  });
+  const p3 = await openTable(parted, t.MS, { theme: 'mordant', light: 'day' });
+  await p3.locator('.tb-part-tab', { hasText: 'Part I' }).first().click();
+  await p3.locator('.tb-sheet[data-n="1"] .tb-sheet-open').focus();
+  await p3.keyboard.press('Alt+ArrowRight');
+  await p3.waitForFunction(() => [...document.querySelectorAll('.tb-sheet')].map((e) => e.dataset.n).join(',') === '2,1');
+  equal(parted.meta().chapters.map((c) => [c.n, c.part]), [[2, 1], [1, 1], [3, 2]], 'Alt+Right stays in Part I');
+  await p3.click('.tb-add-chapter');
+  await p3.waitForFunction(() => document.querySelectorAll('.tb-sheet').length === 3);
+  equal(parted.meta().chapters.map((c) => c.part), [1, 1, 1, 2], '+ in Part I inserts cleanly inside Part I');
+  await p3.close();
+
+  const prologued = await t.archive({
+    title: 'Prologue Book',
+    parts: [{ n: 1, title: 'Part I' }],
+    chapters: [
+      { n: 1, title: 'Prologue', part: null, text: 'Before the flood.' },
+      { n: 2, title: 'Chapter One', part: 1, text: 'After the flood.' },
+    ],
+  });
+  const p4 = await openTable(prologued, t.MS, { theme: 'mordant', light: 'day' });
+  equal(await p4.locator('.tb-part-tab').count(), 2, 'prologue + single part renders both tabs');
+  await p4.close();
 });
 
 await t.finish();

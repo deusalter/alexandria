@@ -171,11 +171,11 @@ export function mountTable(host, route, ctx) {
     return Number((best || chs[0]).n);
   }
 
-  function openChapterAt(n, rawOffset = null) {
+  function openChapterAt(n, rawOffset = null, suffix = '') {
     const ch = chapterByN(n);
     if (ch && rawOffset != null) ctx.store.set('place.' + msId, placeIn(ch, rawOffset));
     ctx.store.set('last.studio', `${msId}/${nn(n)}`);
-    ctx.go(`#studio/${msId}/${nn(n)}`);
+    ctx.go(`#studio/${msId}/${nn(n)}${suffix}`);
   }
 
   function onDismiss(key, label, originEl) {
@@ -202,14 +202,17 @@ export function mountTable(host, route, ctx) {
       draft.orderRev = res.orderRev;
       for (const [k, rev] of Object.entries(res.revs || {})) { if (draft.texts[k]) draft.texts[k].rev = rev; }
       ctx.kept?.(draft.manuscript);
-      if (prevOrder) pushUndo({ label, undo: () => saveOrder(reconcileOrderForUndo(prevOrder, parts(), chapters()), null, '', focusN) });
+      if (prevOrder) pushUndo({ kind: 'order', label, undo: () => saveOrder(reconcileOrderForUndo(prevOrder, parts(), chapters()), null, '', focusN) });
       renderHeader();
       renderManuscript();
       renderLedger();
       if (focusN != null) manuscriptCol.querySelector(`.tb-sheet[data-n="${focusN}"] .tb-sheet-open`)?.focus({ preventScroll: true });
     } catch (err) {
-      if (err?.status === 409) { await reloadDraft(); setStatus('Chapter order changed elsewhere. Refreshed.'); }
-      else setStatus(err?.message || 'Could not save chapter order.');
+      if (err?.status === 409) {
+        for (let i = undoStack.length - 1; i >= 0; i--) { if (undoStack[i].kind === 'order') undoStack.splice(i, 1); }
+        await reloadDraft();
+        setStatus('Chapter order changed elsewhere. Refreshed.');
+      } else setStatus(err?.message || 'Could not save chapter order.');
     }
   }
   const saveOrder = (...a) => inOrder(() => saveOrderNow(...a));
@@ -222,9 +225,9 @@ export function mountTable(host, route, ctx) {
       const toIdx = fromIdx + delta;
       if (fromIdx < 0 || toIdx < 0 || toIdx >= chs.length || fromIdx === toIdx) return;
       const prevOrder = buildOrderPayload(parts(), chs);
+      const targetPart = chs[toIdx]?.part;
       const [moved] = chs.splice(fromIdx, 1);
-      const neighbor = chs[Math.min(toIdx, chs.length - 1)];
-      if (neighbor && neighbor.part !== undefined) moved.part = neighbor.part;
+      if (targetPart !== undefined) moved.part = targetPart;
       chs.splice(toIdx, 0, moved);
       return saveOrderNow(buildOrderPayload(parts(), chs), prevOrder, 'Moved chapter.', Number(moved.n));
     });
@@ -238,9 +241,10 @@ export function mountTable(host, route, ctx) {
       const toIdx = chs.findIndex((c) => Number(c.n) === Number(targetN));
       if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return;
       const prevOrder = buildOrderPayload(parts(), chs);
+      const targetPart = chs[toIdx]?.part;
       const [moved] = chs.splice(fromIdx, 1);
       const destIdx = chs.findIndex((c) => Number(c.n) === Number(targetN));
-      moved.part = chs[destIdx]?.part ?? moved.part;
+      if (targetPart !== undefined) moved.part = targetPart;
       chs.splice(destIdx, 0, moved);
       return saveOrderNow(buildOrderPayload(parts(), chs), prevOrder, 'Moved chapter.', Number(movingN));
     });
@@ -252,7 +256,14 @@ export function mountTable(host, route, ctx) {
       const chs = chapters();
       const newN = Number(draft.nextN || Math.max(0, ...chs.map((c) => Number(c.n))) + 1);
       const part = activePart != null ? activePart : (parts().length ? Number(parts().at(-1).n) : null);
-      const nextChs = [...chs, { n: newN, title: '', part, words: 0, summary: '' }];
+      const partRank = new Map(parts().map((p, i) => [Number(p.n), i]));
+      const targetRank = part == null ? -1 : (partRank.get(Number(part)) ?? partRank.size);
+      let insertAt = 0;
+      for (let i = 0; i < chs.length; i++) {
+        const r = chs[i].part == null ? -1 : (partRank.get(Number(chs[i].part)) ?? partRank.size);
+        if (r <= targetRank) insertAt = i + 1;
+      }
+      const nextChs = [...chs.slice(0, insertAt), { n: newN, title: '', part, words: 0, summary: '' }, ...chs.slice(insertAt)];
       const base = Object.fromEntries(Object.entries(draft.texts || {}).map(([k, v]) => [k, v.rev]));
       try {
         const res = await ctx.api('PUT', `/api/manuscripts/${encodeURIComponent(msId)}/draft`, {
@@ -268,6 +279,7 @@ export function mountTable(host, route, ctx) {
         renderManuscript();
         manuscriptCol.querySelector(`.tb-sheet[data-n="${newN}"] .tb-sheet-open`)?.focus({ preventScroll: true });
         pushUndo({
+          kind: 'order',
           label: 'Added chapter.',
           undo: () => inOrder(async () => {
             const live = chapterByN(newN);
@@ -383,13 +395,16 @@ export function mountTable(host, route, ctx) {
     };
 
     if (isSingle) {
-      manuscriptCol.replaceChildren(focal);
+      manuscriptCol.replaceChildren(
+        focal,
+        h('div', { class: 'tb-solo-add' }, h('button', { type: 'button', class: 'tb-add-chapter', 'aria-label': essay ? 'New section' : 'New chapter', title: essay ? 'New section' : 'New chapter', onclick: () => addNewChapter() }, '+'))
+      );
       fitNow();
       document.fonts?.ready?.then?.(fitNow);
       return;
     }
 
-    const groups = groupByParts(ps, chs), hasParts = ps.length > 1;
+    const groups = groupByParts(ps, chs), hasParts = groups.length > 1;
     if (hasParts) { if (activePart == null || !groups.some((g) => g.part === activePart)) activePart = openCh.part != null ? Number(openCh.part) : groups[0]?.part ?? null; }
     else activePart = null;
 

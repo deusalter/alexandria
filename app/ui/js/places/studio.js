@@ -9,7 +9,7 @@ import { searchFor, searching } from '../search.js';
 import { hand } from '../hand.js';
 import { toast } from '../pieces.js';
 import { agentGloss, answersFor, drawFurniture, drawOpeningAt } from '../page.js';
-import { go } from '../router.js';
+import { behind, go } from '../router.js';
 import { scale, textZoom } from '../scale.js';
 import { state } from '../state.js';
 import { coming, slot } from '../themes.js';
@@ -20,6 +20,7 @@ import { askServer } from '../stream.js';
 import { mount as openStudio } from '../../studio/index.js';
 import { hasUnsavedPlans, mountFolderHome, mountHome } from '../../studio/home.js';
 import { mountTable } from '../../studio/table.js';
+import { clearTableTyping } from '../../studio/table-plan.js';
 import { mountProjects } from '../../studio/projects.js';
 import { awaited } from '../../studio/sheet.js';
 import '../project-rules.js';
@@ -71,6 +72,7 @@ on('elsewhere', ({ changes, own }) => {
     if ((now.studio.home || now.studio.table) && !own) now.studio.follow?.();
   }
   if (id && (!changes || changes.some(c => c.kind === 'asked' && c.id === id))) deskNow?.asked.load();
+  if (id && (!changes || changes.some(c => c.kind === 'note' || c.kind === 'note-doc' || c.kind === 'note-file' || (c.kind === 'manuscript' && c.id === id)))) now.studio.drawer?.refreshNotes?.();
 });
 
 // Answers you asked agents for here, each beside the words it was about: { n: the chapter, quote, el }.
@@ -85,6 +87,8 @@ const context = shell => ({
   // The Reader beside the manuscript: the same book, the same marks.
   reader: { A, store, api, chapter: openChapter, stuck, announce, go, asset, remember, unsaved, slot, coming, local: window.localStorage, scale: () => scale * textZoom(), selectionActions: () => [readerCopyCitationAction({ api, store, A, style: () => deskNow?.style?.() })], empty() {} },
   scale: () => scale * textZoom(), slot, coming,
+  light: () => state.light,
+  drawerHost: shell.drawerHost || null,
   bring: '#bring-in',
   ways: id => [['Sources', '#sources'], ['Questions', '#questions/' + id], ['Export', '#export/' + id]],
   tuned: () => { const t = hand.layout.tune || {}; return { size: t.size, leading: t.leading, chars: t.measure }; },
@@ -101,10 +105,13 @@ const context = shell => ({
   ask: () => openAsk({ direct: true }),
   everywhere: words => searchFor(true, false, words),
   letGo: closeAsk,
-  opened(P) { if (!now) return; now.page = P; P.lay = () => now?.studio.sides?.place(); },
+  opened(P) { if (!now) return; now.page = P; P.lay = () => now?.studio.sides?.place(); Object.defineProperty(P, 'drawer', { get: () => now?.studio.drawer || null, configurable: true }); },
   /** The blank sheet became a manuscript under your hand. */
   became: studio => { if (now) now.studio = studio; },
-  replace: address => { if (state.route.surface !== 'studio') return; shell.replace(address); if (now) now.arg = state.route.arg; },
+  replace: (address, more) => { if (state.route.surface !== 'studio') return; shell.replace(address, more); if (now) now.arg = state.route.arg; },
+  push: (address, more) => { if (state.route.surface !== 'studio') return; shell.push(address, more); if (now) now.arg = state.route.arg; },
+  back: () => shell.back(),
+  canStepBack: (hash, at) => { const p = behind(); return Boolean(p && p.hash === hash && p.state && p.state.at === at); },
   quiet: yes => document.body.classList.toggle('writing', yes),
   only: yes => document.body.classList.toggle('only-page', yes),
   // A conversation stands beside the writing: Esc closes it and Enter sends in it, every other key is the Studio's.
@@ -137,7 +144,9 @@ export function mount(main, route, shell) {
   const wantOther = wantHome || wantProjects || wantFolder || wantTable;
   if (now) { clearTimeout(now.leaving); main.append(now.host); }
   const at = route.query.get('at') || route.query.get('line');
-  if (!wantOther && now && now.studio.view && !at && (now.arg === route.arg || (!route.arg && now.studio.id))) now.studio.again();
+  const restoringAt = Boolean(route.restored && route.state && typeof route.state.at === 'number');
+  if (wantOther) clearTableTyping();
+  if (!wantOther && now && now.studio.view && !at && !restoringAt && (now.arg === route.arg || (!route.arg && now.studio.id))) now.studio.again();
   else if (!wantOther && now && now.studio.view && now.studio.show(route)) now.arg = route.arg;
   else {
     if (now) close();
@@ -163,6 +172,7 @@ export function mount(main, route, shell) {
   return {
     settling,
     get page() { return it.page; },
+    get drawer() { return it.studio.drawer || null; },
     get desk() { return it.studio.view ? it.studio.beside : null; }, // for the leaves an agent laid beside it (mind/desk.js)
     work: async draft => {
       await it.studio.ready;
@@ -180,6 +190,7 @@ export function mount(main, route, shell) {
     },
     get arriving() { return it.studio.view ? null : it.studio.ready; },
     focus: () => it.studio.view?.contentDOM || it.host.querySelector('.sh-chapter[tabindex="0"], .sp-continue-btn, .blank-text, .page.studio-table') || it.host.querySelector('input, a, button'),
+    snapshot: () => it.studio?.snapshot?.() || null,
     /** Another light, theme or arrangement, and the same manuscript: drawn again where it stands. Whether it could be. */
     again() { const { surface, arg } = state.route; if (now !== it || surface !== 'studio' || !(it.studio.view || it.studio.beginning || it.studio.home || it.studio.projects || it.studio.table) || (arg && arg !== it.arg)) return false; it.studio.again(); return true; },
     destroy() { writing = state.route.surface !== 'studio' && !it.studio.home && !it.studio.beginning && !it.studio.projects && !it.studio.table; it.studio.leave?.(); if (it.studio.draft && !it.studio.draft.settled()) here(); syncLive(); document.body.classList.remove('only-page'); it.leaving = setTimeout(() => { if (now === it) close(); }); },

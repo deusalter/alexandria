@@ -15,6 +15,7 @@ import { equationText } from '../import/docx.mjs';
 import { keepPictures } from '../manuscripts/pictures.mjs';
 import { captioned, FOLDER, pictureIn } from '../../ui/studio/picture.js';
 import { picturesFrom, toldOf, wanted } from './draft-pictures.mjs';
+import { wordNote } from '../../ui/studio/word-note.js';
 import { wordsIn } from '../../ui/studio/count.js';
 
 const MAX_ZIP_ENTRIES = 2000;
@@ -652,6 +653,8 @@ function renderInlineTokens(tokens, footnoteHandler = null, { escapeInline = fal
       } else {
         out += inner;
       }
+    } else if (tok.type === 'comment') {
+      out += tok.text;
     } else if (tok.type === 'footnote') {
       if (typeof footnoteHandler === 'function') {
         out += footnoteHandler(tok.id);
@@ -1120,7 +1123,7 @@ function extractRunTokens(runNode, styles, context, sideEffects) {
     } else if (lname === 'footnoteRef' || lname === 'endnoteRef') {
       // Reference marker inside footnotes.xml / endnotes.xml itself — skipped.
     } else if (lname === 'commentReference') {
-      if (sideEffects) addWarning(sideEffects.warnings, 'Document comments were not imported.');
+      if (child[wordMark]) tokens.push({ type: 'comment', text: child[wordMark] });
     } else if (lname === 'drawing' || lname === 'pict' || lname === 'object' || lname === 'AlternateContent') {
       const kids = nodeChildren(child);
       const inside = nodeChildren(lname === 'AlternateContent' ? findChild(kids, 'Choice') || findChild(kids, 'Fallback') : child);
@@ -1163,6 +1166,7 @@ function extractParagraphTokens(pChildren, styles, rels, baseStyle, sideEffects)
       const tag = nodeTag(node);
       if (!tag) continue;
       const lname = localName(tag);
+      if (node[wordMark]) target.push({ type: 'comment', text: node[wordMark] });
       if (
         lname === 'pPr' ||
         lname === 'del' ||
@@ -1682,9 +1686,14 @@ function renderDocxChapterBlocks(paras, notesMap, headingFootnoteIds = [], warni
     }
 
     if (p.isCode) {
-      const code = p.tokens.map((t) => (t.type === 'br' ? '\n' : t.text || '')).join('');
+      const code = tokensPlainText(p.tokens);
       const fence = '`'.repeat(Math.max(3, ...(code.match(/`+/g) || []).map((x) => x.length + 1)));
       chunks.push(`${fence}\n${code}\n${fence}`);
+      const atCode = p.tokens.filter(t => t.type === 'comment' && !t.text.startsWith('<!-- ax-word-start '));
+      if (atCode.length) {
+        chunks.push(atCode.map(t => t.text).join(''));
+        if (warnings) addWarning(warnings, 'A comment on code follows the code block.');
+      }
       i++;
       continue;
     }
@@ -1834,16 +1843,94 @@ function findPartH1IndicesInDocx(bodyParas) {
 
 const leftOutPictures = (n) => (n === 1 ? 'A picture could not be brought in.' : `${n} pictures could not be brought in.`);
 
+// Attach the marks before chapter detection. A heading, a text box or a deleted
+// passage can disappear from the body, so account for every comment afterwards.
+const wordMark = Symbol('wordMark');
+function readWordComments(zip, body, warnings) {
+  const starts = new Map(), ends = new Map(), references = new Map();
+  for (const [tag, positions] of [['commentRangeStart', starts], ['commentRangeEnd', ends], ['commentReference', references]]) {
+    for (const node of findDescendants(body, tag)) positions.set(getAttr(node, 'id'), node);
+  }
+  const notes = [];
+  const xml = zip.readEntryText('word/comments.xml');
+  if (xml) {
+    const comments = findDescendants(parseOrderedXml(xml, 'word/comments.xml'), 'comment');
+    if (!comments.length) addWarning(warnings, 'The Word comments file contained no readable comments.');
+    const extended = zip.readEntryText('word/commentsExtended.xml');
+    const parents = new Map(), ids = new Map();
+    if (extended) {
+      for (const ex of findDescendants(parseOrderedXml(extended, 'word/commentsExtended.xml'), 'commentEx')) {
+        if (getAttr(ex, 'paraIdParent')) parents.set(getAttr(ex, 'paraId'), getAttr(ex, 'paraIdParent'));
+      }
+    }
+    const paragraphsOf = comments.map(c => findDescendants(nodeChildren(c), 'p'));
+    const keys = paragraphsOf.map((ps, i) => {
+      const key = getAttr(ps.at(-1), 'paraId');
+      if (key) ids.set(key, i);
+      return key;
+    });
+    for (const c of comments) {
+      const key = getAttr(c, 'id'), id = notes.length;
+      const author = getAttr(c, 'author') || '', date = getAttr(c, 'date') || '';
+      const paragraphs = paragraphsOf[id].map((p) => {
+        const content = (nodes) => nodes.map((node) => {
+          const tag = localName(nodeTag(node));
+          if (tag === 't') return collectPlainText(nodeChildren(node));
+          if (tag === 'tab') return '\t';
+          if (tag === 'br' || tag === 'cr') return '\n';
+          return tag === 'del' ? '' : content(nodeChildren(node));
+        }).join('');
+        return content(nodeChildren(p));
+      });
+      if (!paragraphs.join('').trim() || hasDescendant(nodeChildren(c), new Set(['drawing', 'object', 'pict']))) {
+        addWarning(warnings, 'Only the text of a Word comment could be brought in. Keep the original document.');
+      }
+      const parent = ids.get(parents.get(keys[id]));
+      const note = wordNote(id, author, date, paragraphs.join('\n'), parent);
+      notes.push({ ...note, parent, startAt: starts.get(key), endAt: ends.get(key) || references.get(key) });
+      references.delete(key);
+      starts.delete(key);
+      ends.delete(key);
+    }
+  }
+  // A reply may have no anchor in document.xml. It follows the parent at that parent's words.
+  for (const [id, note] of notes.entries()) {
+    const seen = new Set([id]);
+    let root = note;
+    while (root.parent != null && !seen.has(root.parent)) {
+      seen.add(root.parent);
+      root = notes[root.parent];
+    }
+    if (root !== note) root.replies = (root.replies || '') + note.end;
+  }
+  for (const note of notes) {
+    if (note.parent != null || !note.endAt || note.endAt[wordMark]) continue;
+    if (note.startAt) note.startAt[wordMark] = note.start;
+    note.endAt[wordMark] = note.end + (note.replies || '');
+  }
+  if (references.size || starts.size || ends.size) addWarning(warnings, 'A Word comment was marked in the text but its contents were missing.');
+  return (chapters, title) => {
+    const placed = new Set();
+    for (const chapter of chapters) {
+      for (const match of chapter.text.matchAll(/<!-- ax-word-end (\d+) /g)) placed.add(+match[1]);
+    }
+    const lost = notes.filter((_, i) => !placed.has(i));
+    if (lost.length) {
+      addWarning(warnings, 'Some Word comments had no place in the draft. They are at the end of the last chapter.');
+      for (const ch of chapters) ch.text = ch.text.replace(/<!-- ax-word-start (\d+) -->/g, (start, id) => placed.has(+id) ? start : '');
+      if (!chapters.length) chapters.push({ title, text: '' });
+      chapters.at(-1).text += '\n\n' + lost.map(note => note.end).join('');
+    }
+    return finalizeChapters(chapters, title);
+  };
+}
+
 function parseDocxBuffer(buffer, filename, options = {}, budget, taken) {
   const warnings = [];
   const zip = openSafeZip(buffer, budget);
   const docXml = zip.readEntryText('word/document.xml');
   if (!docXml) {
     throw httpError(400, 'Word document is missing word/document.xml.');
-  }
-
-  if (zip.getEntry('word/comments.xml')) {
-    addWarning(warnings, 'Document comments were not imported.');
   }
 
   const docTree = parseOrderedXml(docXml, 'word/document.xml');
@@ -1873,6 +1960,7 @@ function parseDocxBuffer(buffer, filename, options = {}, budget, taken) {
     return picture ? [{ picture, newPage, listInfo: null }] : [];
   };
 
+  const withComments = readWordComments(zip, nodeChildren(bodyEl), warnings);
   readNoteCrossReferences(nodeChildren(bodyEl));
   const allParas = [];
   collectDocxBodyParagraphs(nodeChildren(bodyEl), styles, numbering, docRels, allParas, warnings);
@@ -1989,7 +2077,7 @@ function parseDocxBuffer(buffer, filename, options = {}, budget, taken) {
     if (stays.has(p)) { p.above = carried; carried = []; }
   }
   const last = [...carried, ...waiting];
-  const finalTitle = (typeof options.title === 'string' && options.title.trim()) || title || titleFromFilename(filename);
+  const finalTitle = (typeof options.title === 'string' && options.title.trim()) || title || (options.chapterFile ? chapterFileTitle(filename) : titleFromFilename(filename));
   const finalSubtitle = (typeof options.subtitle === 'string' && options.subtitle.trim()) || subtitle || '';
 
   if (bodyParas.length === 0) {
@@ -2001,15 +2089,7 @@ function parseDocxBuffer(buffer, filename, options = {}, budget, taken) {
       author: byline,
       kind,
       parts: [],
-      chapters: [
-        {
-          n: 1,
-          title: finalTitle,
-          part: 1,
-          text,
-          words: wordsIn(text),
-        },
-      ],
+      chapters: withComments([{ title: finalTitle, part: 1, text }], finalTitle),
       pictures: found.all,
       warnings,
     };
@@ -2024,7 +2104,7 @@ function parseDocxBuffer(buffer, filename, options = {}, budget, taken) {
       author: byline,
       kind,
       parts: [],
-      chapters: finalizeChapters([{ title: finalTitle, part: 1, text }], finalTitle),
+      chapters: withComments([{ title: finalTitle, part: 1, text }], finalTitle),
       pictures: found.all,
       warnings,
     };
@@ -2059,7 +2139,7 @@ function parseDocxBuffer(buffer, filename, options = {}, budget, taken) {
   }
 
   const effectiveFinalTitle =
-    (typeof options.title === 'string' && options.title.trim()) || title || titleFromFilename(filename);
+    (typeof options.title === 'string' && options.title.trim()) || title || finalTitle;
 
   function isSplitHeading(p, idx, inPartWithH2) {
     if (splitMode === 'h1') return p.headingLevel === 1;
@@ -2192,7 +2272,7 @@ function parseDocxBuffer(buffer, filename, options = {}, budget, taken) {
     author: byline,
     kind,
     parts,
-    chapters: finalizeChapters(rawChapters, effectiveFinalTitle),
+    chapters: withComments(rawChapters, effectiveFinalTitle),
     pictures: found.all,
     warnings,
   };
@@ -3870,14 +3950,23 @@ async function parseScrivenerProject(scrivxXml, projectName, readRelativeText, o
   };
 }
 
-function stripLeadingMatchingH1(text, title) {
-  const normalized = normalizeNewlines(text);
-  const firstLine = normalized.split('\n')[0] || '';
-  const m = /^#\s+(.+?)\s*#*\s*$/.exec(firstLine);
-  if (m && title && m[1].trim().toLowerCase() === String(title).trim().toLowerCase()) {
-    return normalized.slice(firstLine.length).replace(/^\n+/, '');
-  }
-  return normalized;
+// A folder sorts by the number at the front of a filename. Once a chapter
+// has a place in the book, Studio supplies that number from its position.
+function chapterFileTitle(file) {
+  const stem = path.posix.basename(file).replace(/\.(?:md|markdown|docx)$/i, '');
+  const unnumbered = stem.replace(/^(?:chapter[ _-]+)?\d{1,3}(?:[.)_-]\s*|\s+[-–—]?\s*)(?=\S)/i, '');
+  return titleFromFilename(unnumbered + '.md');
+}
+
+function chapterFromFile(file, body, supplied) {
+  const key = s => s.normalize('NFC').replace(/[-_\s]+/g, ' ').trim().toLowerCase();
+  const heading = /^(?:[ \t]*\n)* {0,3}(#{1,6})[ \t]+([^\n]+)(?:\n+|$)/.exec(body);
+  const words = heading?.[2].replace(/[ \t]+#+[ \t]*$/, '').trim();
+  const matches = words && (!supplied || key(words) === key(supplied));
+  return {
+    title: supplied || (matches && words) || chapterFileTitle(file),
+    text: matches ? body.slice(heading[0].length) : body,
+  };
 }
 
 /** A path as a text writes it, with its spaces and letters as they are. */
@@ -4028,7 +4117,7 @@ function parseMarkdownZip(zip, filename, options = {}) {
     const entry = zip.getEntry(spec.path);
     if (!entry) continue;
     if (folder && /\.docx$/i.test(spec.path)) {
-      const draft = parseDocxBuffer(zip.readEntryBuffer(entry), path.posix.basename(spec.path), {}, zip.budget, missing);
+      const draft = parseDocxBuffer(zip.readEntryBuffer(entry), path.posix.basename(spec.path), { chapterFile: true }, zip.budget, missing);
       for (const warning of draft.warnings) addWarning(warnings, spec.path + ' — ' + warning);
       for (const [name, picture] of draft.pictures) {
         wordPictures.set(name, picture);
@@ -4040,24 +4129,15 @@ function parseMarkdownZip(zip, filename, options = {}) {
     const raw = normalizeNewlines(decodeTextBuffer(zip.readEntryBuffer(entry), warnings));
     const { fm, body } = extractYamlFrontMatter(raw);
 
-    let chTitle = (typeof fm.title === 'string' && fm.title.trim()) || spec.title || '';
-    let chBody = body;
-    if (!chTitle) {
-      const firstLine = body.trimStart().split('\n')[0] || '';
-      const h1 = /^#\s+(.+?)\s*#*\s*$/.exec(firstLine);
-      if (h1) chTitle = h1[1].trim();
-    }
-    if (chTitle) {
-      chBody = stripLeadingMatchingH1(chBody.trimStart(), chTitle);
-    }
+    const supplied = (typeof fm.title === 'string' && fm.title.trim()) || spec.title;
+    const chapter = chapterFromFile(spec.path, body, supplied);
     const parsedPart = Number(fm.part);
     const part = folder ? partOf(spec.path) : Number.isInteger(parsedPart) && parsedPart >= 1 ? parsedPart : 1;
     seenParts.add(part);
 
     rawChapters.push({
-      title: chTitle || titleFromFilename(path.posix.basename(spec.path)),
+      ...chapter,
       part,
-      text: chBody,
       from: spec.path,
     });
   }
