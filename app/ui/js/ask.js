@@ -809,17 +809,17 @@ async function lay(o, t) {
 }
 
 // ---------- opened out ----------
-const openedOut = () => import('./mind/open-out.js');
+let sides = null; // what draws them: it comes when you first ask
+const openedOut = () => import('./mind/open-out.js').then(m => { sides = m; });
 /** The dialogue on the left and what it is about on the right; or two answers that differ, as two leaves. */
 async function openOut(o, show = true) {
   const now = o.unfolding = {}; // going back meanwhile, or opening it again, is what counts
-  let parts = null;
-  if (show) try { parts = await openedOut(); } catch { toast('That did not open. Try again.'); return; }
+  if (show && !sides) try { await openedOut(); } catch { toast('That did not open. Try again.'); return; }
   if (open !== o || o.unfolding !== now) return;
   if (o.out) o.out.remove();
   o.out = null;
   if (!show) { stand(o); draw(o); o.view.focus(); return; }
-  o.out = twoOf(o) ? parts.apart(o) : parts.beside(o);
+  o.out = twoOf(o) ? sides.apart(o) : sides.beside(o);
   if (o.at.dock) o.at.dock.remove();
   const margin = o.at.P ? o.at.P.items.left : [], mine = margin.indexOf(o.at.item);
   if (mine >= 0) margin.splice(mine, 1); // or the margin takes it back when it is laid out again
