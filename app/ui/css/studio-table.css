@@ -561,7 +561,7 @@ html[data-light=night] .page.studio-table {
 
 .tb-project-piles {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 460px));
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
   gap: 14px 22px;
   padding-bottom: 10px;
 }
@@ -570,6 +570,7 @@ html[data-light=night] .page.studio-table {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  max-width: 460px;
   padding: 10px 14px 11px;
   box-sizing: border-box;
   background: var(--tb-paper);
