@@ -131,7 +131,7 @@ export function makeFlow(scroller, o) {
       }
     }
     const shownChars = Math.round(clamp(Math.round(measure / Math.max(1, avg) / 2) * 2, 56, 72));
-    const g = { W, H, scale, read, line, avg, gutter, measure, chars, shownChars, narrow, spread, open, margin, fold, top, pageH, padOut, padTop, padBot, bookW, edgeBook, fullBook: full, overlayMargin, close, letters: [face, read, avg, close, came].join() };
+    const g = { W, H, scale, read, line, avg, gutter, measure, chars, shownChars, narrow, spread, open, margin, fold, top, pageH, padOut, padTop, padBot, bookW, edgeBook, fullBook: full, overlayMargin, close, letters: [face, read, avg, close].join() };
     syncRootClasses(g);
     return g;
   }
@@ -164,7 +164,7 @@ export function makeFlow(scroller, o) {
     if (setting) set(P, todo); else lines.free(all); for (const el of todo) el._late = false;
   }
   const prose = els => els.filter(el => el._text && el.dataset.shy !== 'own' && el.dir !== 'rtl');
-  const set = (P, els) => lines.set(P.col, prose(els), geo.letters);
+  const set = (P, els) => lines.set(P.col, prose(els), geo.letters + ',' + came);
 
   // The first spread can contain thousands of words beyond its visible edge.
   // Measure in the actual column, but keep the page out of reach until its lines are ready.
@@ -183,7 +183,7 @@ export function makeFlow(scroller, o) {
     scroller.append(P.page);
     try {
       evenHead(P);
-      for (const _ of lines.steps(P.col, els, g.letters)) {
+      for (const _ of lines.steps(P.col, els, g.letters + ',' + came)) {
         await pause();
         if (dead || active || g !== geo || move !== moving) return P;
       }
@@ -771,9 +771,20 @@ export function makeFlow(scroller, o) {
     requestAnimationFrame(() => { if (dead || active !== P || document.activeElement !== el || (!leafBed.busy && Math.abs(P.col.scrollLeft - to(P, sheet)) < 2 && seen(P, el))) return; held = null; reveal(P, el); });
   };
   scroller.addEventListener('focusin', onFocus);
-  // A face that arrives late changes every line: set the page again on the same words.
+  // A face can arrive for the title or even for a different screen. Recheck
+  // the page and its margins, but retain breaks in plain paragraphs whose
+  // font stack cannot use it. Initials and inline styles can use other faces.
   const faces = (e) => {
     if (e?.fontfaces?.length && e.fontfaces.every((f) => /^g_d\d+_/.test(f.family))) return;
+    const family = name => name.trim().replace(/^['"]|['"]$/g, '').toLowerCase();
+    const loaded = new Set(e?.fontfaces?.map(f => family(f.family)));
+    for (const P of pages.values()) {
+      if (!P.page) continue;
+      if (P !== active || !type.turned || !loaded.size) { P.setting = null; continue; }
+      for (const { el } of P.blocks.values()) {
+        if (el.childElementCount || el.classList.contains('drop') || getComputedStyle(el).fontFamily.split(',').some(s => loaded.has(family(s)))) el._late = true;
+      }
+    }
     came++; if (!dead && geo && !resized()) {   // also before the first page is there: its lines are counted already
       reflow(!active ? null : carrying ? heldForActive() : (strayed() ? null : held || (leafBed.busy || known?.textId !== active.id ? null : known)), Boolean(active) && !carrying && strayed());
     }
