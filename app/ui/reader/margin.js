@@ -41,21 +41,22 @@ function inRow(list, near) {
 // Labels standing in the gutter beside the text (printed page numbers, and paragraph numbers when shown).
 function marginLabels(P, col, view) {
   const out = { left: [], right: [] }, page = view ? { left: view.left, right: view.right } : col;
-  const take = (el) => {
+  const take = (el, kind) => {
     const r = el.getBoundingClientRect();
     if (r.width < 1 || r.height < 1) return;
     if (view && (r.bottom < view.top || r.top > view.bottom)) return;
-    if (r.left >= page.right - 2) out.right.push(r);
-    else if (r.right <= page.left + 2) out.left.push(r);
+    const item = { left: r.left, right: r.right, top: r.top, bottom: r.bottom, kind };
+    if (r.left >= page.right - 2) out.right.push(item);
+    else if (r.right <= page.left + 2) out.left.push(item);
   };
   if (!view) {
     for (const el of P.col.querySelectorAll('.leaf-no')) {
-      if (getComputedStyle(el).position === 'absolute') take(el);
+      if (getComputedStyle(el).position === 'absolute') take(el, 'leaf');
     }
   }
   if (P.page.classList.contains('numbered')) {
     const src = view && P.beyond ? P.beyond.querySelectorAll('.pn') : P.col.querySelectorAll('.pn');
-    for (const el of src) take(el);
+    for (const el of src) take(el, 'pn');
   }
   return out;
 }
@@ -64,13 +65,15 @@ function marginLabels(P, col, view) {
 export function layoutMargins(P, { view = null, tethers = true, skipBook = false } = {}) {
   const body = P.body.getBoundingClientRect(), col = P.col.getBoundingClientRect();
   const scaleZ = parseFloat(getComputedStyle(P.page).getPropertyValue('--ax-scale')) || 1;
-  const labels = marginLabels(P, col, view), laneGap = Math.round(24 * scaleZ);
+  const labels = marginLabels(P, col, view);
   for (const [side, prop] of [['right', '--leaf-inset-r'], ['left', '--leaf-inset-l']]) {
     const box = P[side].getBoundingClientRect();
     if (!labels[side].length || box.width <= 0) { P.page.style.setProperty(prop, '0px'); continue; }
-    const raw = side === 'right'
-      ? Math.max(0, Math.max(...labels.right.map((r) => r.right)) + laneGap - box.left)
-      : Math.max(0, box.right - (Math.min(...labels.left.map((r) => r.left)) - laneGap));
+    let raw = 0;
+    for (const r of labels[side]) {
+      const gap = Math.round((r.kind === 'pn' ? 6 : 22) * scaleZ);
+      raw = Math.max(raw, side === 'right' ? r.right + gap - box.left : box.right - (r.left - gap));
+    }
     const cap = Math.max(0, Math.floor(box.width - 120 * scaleZ));
     const inset = Math.min(Math.ceil(raw), cap);
     P.page.style.setProperty(prop, inset > 0 ? Math.ceil(inset / scaleZ) + 'px' : '0px');
