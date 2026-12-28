@@ -132,8 +132,8 @@ export function normalizeAnchorInput(rawAnchor) {
 function threadAnchor(raw, thread) {
   const kept = thread?.anchor, incoming = normalizeAnchorInput(raw);
   if (!incoming) return kept || null;
-  if (kept?.blockRefs && resolveAnchorRef(kept) === incoming.ref && (!incoming.quote || incoming.quote === kept.quote)) {
-    return { ...kept, ...incoming, quote: kept.quote, blockRefs: kept.blockRefs };
+  if (kept && resolveAnchorRef(kept) === incoming.ref && (!incoming.quote || incoming.quote === kept.quote)) {
+    return { ...kept, ...incoming, quote: kept.quote, ...(kept.blockRefs && { blockRefs: kept.blockRefs }) };
   }
   return incoming;
 }
@@ -1449,6 +1449,7 @@ export async function runConversationTurn(
     retryTurnId = null,
     allowRearrange = true,
     useMcp = true,
+    model = null,
     explain = null,
     quick = false,
     mode: rawMode = null,
@@ -1943,6 +1944,7 @@ export async function runConversationTurn(
 
     const fullPrompt = !explainSpec && !isQuick && rules.grant ? buildConversationPrompt({ ...question, project: true }) : basePrompt;
 
+    let reportedModel = null;
     await streamAgentReply({
       agent,
       prompt: fullPrompt, rules,
@@ -1951,7 +1953,9 @@ export async function runConversationTurn(
       outboundId: outboundRecord.id,
       signal: controller.signal,
       onDelta: (chunk) => splitter.push(chunk),
+      onModel: (m) => { reportedModel = m; },
       useMcp,
+      model,
       runner,
     });
 
@@ -2074,6 +2078,7 @@ export async function runConversationTurn(
         at: doneAt,
         status: 'done',
         outboundId: outboundRecord.id,
+        ...(reportedModel ? { model: reportedModel } : {}),
         ...(safeKnowsReceipt ? { knows: safeKnowsReceipt } : {}),
         ...(arrangementRecord ? { arrangementId: arrangementRecord.id } : {}),
         ...(validDirectives.length > 0 ? { directives: validDirectives } : {}),
@@ -2089,6 +2094,7 @@ export async function runConversationTurn(
 
       // Update legacy compatibility fields (response[], followups[], residue).
       const firstAgentTurn = latest.turns.find((t) => t.by !== 'you' && t.status === 'done');
+      if (firstAgentTurn?.model) latest.model = firstAgentTurn.model;
       const paras = splitParagraphs(firstAgentTurn ? firstAgentTurn.text : parsed.prose);
       latest.response = paras;
       latest.residue = {
