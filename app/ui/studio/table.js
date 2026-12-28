@@ -85,7 +85,7 @@ function fitWholeLinesToCaret(proseEl) {
     const first = proseEl.firstElementChild;
     const second = first.nextElementSibling;
     const removedH = second.getBoundingClientRect().top - first.getBoundingClientRect().top;
-    if (proseEl.scrollHeight - removedH >= proseEl.clientHeight - 2) {
+    if (proseEl.scrollHeight - removedH > proseEl.clientHeight + 4) {
       first.remove();
     } else {
       break;
@@ -305,7 +305,8 @@ function collectChanges({ msId, stoppedN, asked, suggestions, recentNotes, folde
   const livingRecent = (recentNotes || [])
     .filter((n) => !isOldPaper(n.path, folders || []))
     .sort((a, b) => (Number(b.mtime_ms) || 0) - (Number(a.mtime_ms) || 0));
-  for (const note of livingRecent.slice(0, 3)) {
+  const noteCap = out.length >= 3 ? 1 : 2;
+  for (const note of livingRecent.slice(0, noteCap)) {
     const relFolder = String(note.folder || '').split('/').pop() || 'Notes';
     out.push({
       who: relFolder,
@@ -316,10 +317,10 @@ function collectChanges({ msId, stoppedN, asked, suggestions, recentNotes, folde
     });
   }
 
-  // Keep running work first, then mix diverse kinds up to 5 real lines
+  // Keep running work first, then mix diverse kinds up to 4 real lines
   const running = out.filter((x) => x.running);
   const rest = out.filter((x) => !x.running).sort((a, b) => b.sort - a.sort);
-  return [...running, ...rest].slice(0, 5);
+  return [...running, ...rest].slice(0, 4);
 }
 
 /**
@@ -648,6 +649,17 @@ export function mountTable(host, route, ctx) {
         ? h('div', { class: 'tb-sheet-slip', 'aria-label': `Plan for ${idx + 1}. ${title}` }, h('span', { class: 'tb-slip-words' }, slipExcerpt))
         : null;
 
+      const compareIcon = isCompared
+        ? '×'
+        : (() => {
+            const svg = shape('svg', { class: 'tb-beside-ico', viewBox: '0 0 10 10', 'aria-hidden': 'true' });
+            svg.append(
+              shape('line', { x1: '3', y1: '1.5', x2: '3', y2: '8.5' }),
+              shape('line', { x1: '7', y1: '1.5', x2: '7', y2: '8.5' })
+            );
+            return svg;
+          })();
+
       const compareBtn = form !== 'empty'
         ? h(
             'button',
@@ -659,7 +671,7 @@ export function mountTable(host, route, ctx) {
               title: isCompared ? 'Put back' : 'Read side by side',
               onclick: (e) => { e.stopPropagation(); toggleCompare(n); },
             },
-            isCompared ? '×' : '∥'
+            compareIcon
           )
         : null;
 
