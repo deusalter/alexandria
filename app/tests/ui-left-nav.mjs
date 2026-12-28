@@ -326,11 +326,14 @@ try {
     await page.waitForSelector('.at-leaf:not([hidden])', { timeout: 10000 });
     const leafGeo = await page.evaluate(() => {
       const h = document.getElementById('head').getBoundingClientRect();
-      const l = document.querySelector('.at-leaf:not([hidden])').getBoundingClientRect();
-      return { headR: Math.round(h.right), left: Math.round(l.left), top: Math.round(l.top), bottom: Math.round(l.bottom), vh: window.innerHeight };
+      const leafEl = document.querySelector('.at-leaf:not([hidden])');
+      const l = leafEl.getBoundingClientRect();
+      const bodyCs = getComputedStyle(leafEl.querySelector('.lf-body'));
+      return { headR: Math.round(h.right), left: Math.round(l.left), top: Math.round(l.top), bottom: Math.round(l.bottom), vh: window.innerHeight, outlineOffset: bodyCs.outlineOffset };
     });
     assert.ok(leafGeo.left >= leafGeo.headR, `Word leaf must not lie under open left column: ${JSON.stringify(leafGeo)}`);
     assert.ok(leafGeo.top >= 0 && leafGeo.bottom <= leafGeo.vh, `Word leaf must stay inside viewport: ${JSON.stringify(leafGeo)}`);
+    assert.ok(parseFloat(leafGeo.outlineOffset) <= 0, `Word leaf focus outline must not stick out over leaf edges: ${JSON.stringify(leafGeo)}`);
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => !document.querySelector('.at-leaf:not([hidden])'), null, { timeout: 4000 });
 
@@ -402,6 +405,8 @@ try {
       const pinRect = pinned?.getBoundingClientRect();
       const projTexts = [...document.querySelectorAll('#rail-here .rh-proj-list .rh-item')].map(x => x.textContent.trim());
       const tabTexts = [...document.querySelectorAll('#rail-here .pp-tabs [role="tab"]')].map(x => x.textContent.trim());
+      const emb = document.querySelector('#rail-here .desk-panel.pp-toc.embedded');
+      const embCs = emb ? getComputedStyle(emb) : null;
       return {
         footBtns,
         tabTexts,
@@ -409,9 +414,13 @@ try {
         chScrolls: !!list && list.scrollHeight > list.clientHeight + 200,
         pinnedInSight: !!pinRect && !!drRect && pinRect.top >= drRect.bottom - 2 && pinRect.bottom <= window.innerHeight + 1,
         projTexts,
+        embBg: embCs?.backgroundColor || '',
+        embBorder: embCs?.borderRightWidth || '',
       };
     });
     assert.ok(desk.tabTexts.some(t => /^Chapters|^Sections/.test(t)) && desk.tabTexts.some(t => /^Notes/.test(t)), `Studio drawer tabs missing: ${desk.tabTexts.join(', ')}`);
+    assert.equal(desk.embBg, 'rgba(0, 0, 0, 0)', `embedded Studio drawer must share column paper, got ${desk.embBg}`);
+    assert.equal(desk.embBorder, '0px', `embedded Studio drawer must not draw a nested box border, got ${desk.embBorder}`);
     assert.equal(desk.chCount, 60, `expected 60 chapters in embedded drawer, got ${desk.chCount}`);
     assert.equal(desk.chScrolls, true, '60 chapters must scroll inside embedded drawer .pp-list');
     assert.equal(desk.pinnedInSight, true, 'Project and Projects must stay in sight below embedded drawer');
@@ -493,11 +502,16 @@ try {
   await runner.check('Notes adopts its live .nt-col into #rail-here with no duplicate left column', async () => {
     await page.locator('#places a[href="#human-memory"]').click();
     await page.waitForSelector('#rail-here.is-notes > .nt-col', { timeout: 15000 });
-    const counts = await page.evaluate(() => ({
-      inRail: document.querySelectorAll('#rail-here > .nt-col').length,
-      inMain: document.querySelectorAll('#main .nt-col').length,
-    }));
-    assert.deepEqual(counts, { inRail: 1, inMain: 0 });
+    const counts = await page.evaluate(() => {
+      const footBtns = [...document.querySelectorAll('#rail-here .nc-foot .mbt')].map(el => el.getBoundingClientRect());
+      return {
+        inRail: document.querySelectorAll('#rail-here > .nt-col').length,
+        inMain: document.querySelectorAll('#main .nt-col').length,
+        footGap: footBtns.length >= 2 ? Math.round(footBtns[1].left - footBtns[0].right) : 99,
+      };
+    });
+    assert.deepEqual({ inRail: counts.inRail, inMain: counts.inMain }, { inRail: 1, inMain: 0 });
+    assert.ok(counts.footGap >= 8, `Notes column foot buttons (Templates / Trash) must have a visible gap, got ${counts.footGap}px`);
   });
 
   await runner.check('Graph shows five drawings in the rail, keeps only Find in the foot while open, and restores on fold', async () => {

@@ -354,6 +354,9 @@ html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded {
   --ink: var(--head-ink, var(--ground-ink));
   --ink-soft: var(--soft);
   color: inherit;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
   flex: 1 1 0;
   min-height: 0;
   display: flex;
@@ -625,7 +628,15 @@ html[data-nav="left"] #rail-here.is-notes .nc-list {
   padding-right: var(--s-2);
 }
 html[data-nav="left"] #rail-here.is-notes .nc-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1) var(--s-3);
+  margin-inline: 0;
   padding: var(--s-2) 0;
+}
+html[data-nav="left"] #rail-here.is-notes .nc-foot .mbt {
+  padding-inline: 0;
 }
 
 /* Notes page without its duplicate left column */
@@ -815,8 +826,6 @@ html[data-nav="left"][data-theme="proof"] #places .place {
   letter-spacing: .04em;
   font-size: var(--t-2);
 }
-html[data-nav="left"][data-theme="proof"] #rail-here.is-notes .nc-foot { margin-inline: 0; }
-html[data-nav="left"][data-theme="proof"] #rail-here.is-notes .nc-foot .mbt { padding-inline: 0; }
 
 /* 2. Mordant — bitten copper plate edge & botanical stem tick along the inner margin */
 html[data-nav="left"][data-theme="mordant"] #head {
