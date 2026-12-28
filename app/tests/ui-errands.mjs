@@ -76,10 +76,22 @@ try {
   let here = ['claude', 'codex'];
   await page.route('**/api/agents', r => r.fulfill({ json: ['claude', 'codex', 'antigravity'].map(id => ({ id, installed: here.includes(id) })) }));
   const open = async (hash, theme = 'mordant') => { await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=day&nohint${hash}`); await page.waitForSelector('#main .page', { timeout: 20_000 }); };   // the whole app again, on a busy machine
-  const readFurther = async () => {
+  const readFurther = async ({ checkFocus = false } = {}) => {
     ok(await page.locator('.dl-errand').isHidden(), 'No long reading before the first reply');
     await answerOnce(page);
     await page.press('.dl-line', 'Enter');
+    if (checkFocus) {
+      await page.locator('.dl-errand').waitFor();
+      const offers = () => page.locator('.dl-foot :is(.dl-open, .dl-errand)').evaluateAll(all => all.map(el => getComputedStyle(el).opacity));
+      await page.mouse.move(1, 1);
+      await page.evaluate(() => document.activeElement.blur());
+      equal(await offers(), ['0', '0'], 'The two offers recede when reading elsewhere');
+      await page.locator('.dl-q').hover();
+      equal(await offers(), ['1', '1'], 'Pointing at the question brings them back');
+      await page.mouse.move(1, 1);
+      await page.locator('.dl-line').focus();
+      equal(await offers(), ['1', '1'], 'Keyboard focus brings them back too');
+    }
     await page.locator('.dl-errand').click();
   };
   const said = () => page.locator('.ec').evaluateAll(all => all.map(x => x.querySelector('.ec-say').textContent));
@@ -125,7 +137,7 @@ try {
     await page.evaluate(() => getSelection().selectAllChildren(document.querySelector('[data-block="t-harbour-1:1"]')));
     await page.keyboard.press('a');
     await page.locator('.dl-line').fill('@codex Why was that?');
-    await readFurther();
+    await readFurther({ checkFocus: true });
     const calls = page.locator('.et-calls', { hasText: '5 calls to Codex' }), missing = page.locator('.dl-notice', { hasText: 'Antigravity is not installed on this computer.' });
     await calls.waitFor();
     equal(await page.locator('.dl-who [aria-pressed=true]').allInnerTexts(), ['Codex'], 'Who is marked');
@@ -141,6 +153,8 @@ try {
     equal((await errandsNow()).length, before, 'Somebody else went');
     // Starting again uses the same question and the agent who answered it.
     await page.getByRole('button', { name: 'Cancel' }).click();
+    equal(await page.inputValue('.dl-line'), '@antigravity Why was that?', 'the words you changed remain');
+    await page.fill('.dl-line', '');
     await page.locator('.dl-errand').click();
     await calls.waitFor();
     await page.locator('.sl-what').click();

@@ -240,7 +240,7 @@ export function dialogue(act) {
     line.placeholder = now.turns.length ? 'Reply' : 'Ask';
     send.textContent = now.turns.length ? 'Send' : 'Ask';
     const answered = last ? last.answers.filter(t => t.status === 'done') : [];
-    sendOff.textContent = act.errand && now.through && !busy && answered.length && last.asked?.text ? now.through : '';
+    sendOff.textContent = !busy && answered.length && last.asked?.text ? act.through?.() || '' : '';
     said.hidden = !!now.slip;
     const others = answered.length ? have.filter(id => !last.answers.some(t => t.by === id)) : [];
     foot.replaceChildren(

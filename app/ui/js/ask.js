@@ -387,6 +387,7 @@ function begin(about, { id = null, turns = [], crux = null } = {}) {
   o.view = dialogue({
     two: true,
     send: words => send(o, words),
+    through: () => through(o.about),
     errand: (yes = true) => errand(o, yes),
     stop: () => stop(o),
     again: t => ask(o, { agent: t.by, retry: t }),
@@ -432,7 +433,7 @@ const canOpen = about => !!(about.P && about.blockId && about.quote);
 function draw(o, notice, shut = null) {
   const { about } = o; // asked beside a new note: once it has a file, that is what the question is about
   if (!about.P && !about.ref && !about.refs && about.of?.ref) { Object.assign(about, { ref: about.of.ref, title: about.of.title }); o.hash = whereOf(about); }
-  o.view.draw({ through: through(about), turns: o.turns, crux: o.crux, title: o.about.P ? null : o.about.title, out: !!o.out, opens: canOpen(o.about) || twoOf(o), ...(notice == null ? {} : { notice, shut }) });
+  o.view.draw({ turns: o.turns, crux: o.crux, title: o.about.P ? null : o.about.title, out: !!o.out, opens: canOpen(o.about) || twoOf(o), ...(notice == null ? {} : { notice, shut }) });
   wear(o);
   // Asked on, two answers that faced each other make room for the next one.
   if (o.out && o.out.two !== twoOf(o)) openOut(o, canOpen(o.about) || twoOf(o)); else if (o.out) o.out.draw();
@@ -480,11 +481,12 @@ function through(about) {
 async function errand(o, yes) {
   if (yes && !knownAgents()) { await findAgents().catch(() => {}); if (open !== o || o.slip) return; } // one may have been installed since
   if (!yes) {
+    const original = exchanges(o.turns).at(-1)?.asked?.text;
     o.named = null;
-    o.view.words = o.beforeReading ?? '';
-    delete o.beforeReading;
-    o.view.draw({ slip: null, agent: lastOf(o)?.by });
+    o.lacks = false;
     o.slip = null;
+    if (o.view.words === original) o.view.words = '';
+    o.view.draw({ slip: null, agent: lastOf(o)?.by, notice: '' });
     o.view.focus();
     return;
   }
@@ -492,15 +494,15 @@ async function errand(o, yes) {
   const by = last?.answers.findLast(t => t.status === 'done')?.by;
   const { about } = o, book = wholeOf(about);
   if (!book || !by || !last.asked?.text || open !== o) return;
-  o.beforeReading = o.view.words;
+  if (o.view.words.trim()) return;
   o.view.words = last.asked.text;
   o.view.draw({ agent: by });
-  if (yes && !heed(o)) return;
+  heed(o);
   const gone = () => { if (open === o) closeSent(o); };
   const question = () => withoutHandle(o.view.words), anchor = about.chosen ? anchorOf(about) : null;
   const s = o.slip = slip({ book: book.id, anchor, agent: () => (o.lacks ? null : o.view.agent), question, cancel: () => errand(o, false), gone });
   o.view.draw({ slip: s });
-  if (s) s.focus(); else o.view.focus();
+  s.focus();
 }
 
 export function openAsk({ direct = false } = {}) {
