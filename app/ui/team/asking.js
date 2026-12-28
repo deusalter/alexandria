@@ -5,7 +5,7 @@ import { addressee, withoutHandle } from '../js/card.js';
 import { h } from '../js/dom.js';
 import { drawWho } from '../js/who.js';
 import { quoted } from './back.js';
-import { comingBack, getOne, NO_AGENT } from '../js/no-agent.js';
+import { comingBack, NO_AGENT, toAgentsSettings } from '../js/no-agent.js';
 import { makeChoices } from './read-picker.js';
 import { makeThread } from './thread.js';
 
@@ -85,7 +85,7 @@ export function makeAsking(o) {
   });
   const el = h('section', { class: 'thr thr-asking even', role: 'group', 'aria-label': both ? 'Ask' : 'Ask for work' }, h('button', { type: 'button', class: 'thr-close', 'aria-label': 'Close', title: 'Close (Esc)', onclick: () => o.close() }), h('div', { class: 'thr-head' }, name), could, thread.el, h('div', { class: 'thr-form' }, line, ...(both ? [answer, go] : [go])), who, told, mode, check, picker, notice, before);
   offerSkills(line, o.id, o.grown);
-  const say = (t) => { notice.replaceChildren(...(t === NO_AGENT ? [t, ' ', getOne()] : [t || ''])); notice.hidden = !t; o.grown(); }, grow = () => { line.style.height = 'auto'; line.style.height = line.scrollHeight + 'px'; before.hidden = !!line.value.trim() || !before.childElementCount; o.grown(); }, hint = () => { const t = against ? WHOLE : what; if (line.placeholder !== t) { line.placeholder = t; grow(); } };
+  const say = (t) => { notice.replaceChildren(...(t === NO_AGENT ? [toAgentsSettings(() => o.close())] : [t || ''])); notice.hidden = !t; o.grown(); }, grow = () => { line.style.height = 'auto'; line.style.height = line.scrollHeight + 'px'; before.hidden = !!line.value.trim() || !before.childElementCount; o.grown(); }, hint = () => { const t = against ? WHOLE : what; if (line.placeholder !== t) { line.placeholder = t; grow(); } };
 
   /** What you began and did not send comes back, to an answer only what was meant for it. Words you were offered and left as they were are not yours. */
   function resume() { if (came || line.value) return; came = true; const here = (x) => x.ms === o.id, of = o.after?.id; let i = unsent.findLastIndex((x) => here(x) && x.of === of); if (i < 0 && !of) i = unsent.findLastIndex(here); if (i >= 0) { const [x] = unsent.splice(i, 1); line.value = x.words; mends = x.mends; source = x.source; actions(); } }
@@ -135,23 +135,24 @@ export function makeAsking(o) {
   }
 
   // ---- who ----
-  async function find() { try { agents = await o.agents(); } catch { agents = []; } if (dead) return; const last = o.store.get('lastAgent', null); agent = agents.includes(agent) ? agent : agents.includes(last) ? last : agents[0] || null; if (!agents.length) say(NO_AGENT); else if (notice.querySelector('.get-one')) say(''); if (team) { team = team.filter((a) => agents.includes(a)); if (team.length < 2) { agent = team[0] || agent; team = null; } } else if ((!both || preferWork) && !o.draft && !source && !o.after && !addressee(line.value) && o.store.get('askedTogether', false) === true && agents.length > 1) team = [...agents]; if (team) look(plan ? {} : begins); whom(); }
+  async function find() { try { agents = await o.agents(); } catch { agents = []; } if (dead) return; const last = o.store.get('lastAgent', null); agent = agents.includes(agent) ? agent : agents.includes(last) ? last : agents[0] || null; if (!agents.length) say(NO_AGENT); else if (notice.querySelector('.no-agent-link')) say(''); if (team) { team = team.filter((a) => agents.includes(a)); if (team.length < 2) { agent = team[0] || agent; team = null; } } else if ((!both || preferWork) && !o.draft && !source && !o.after && !addressee(line.value, agents) && o.store.get('askedTogether', false) === true && agents.length > 1) team = [...agents]; if (team) look(plan ? {} : begins); whom(); }
   const back = comingBack(() => { if (agents && !agents.length) find(); });
   // Chosen with the mouse, you write on in the line; by keyboard you stay among the names.
   /** One of them; or together, where they divide it and question one another. Then a name takes one in or leaves it out. */
-  const pickWho = (id, by) => { if (team) { const next = team.includes(id) ? team.filter((x) => x !== id) : agents.filter((x) => x === id || team.includes(x)); if (next.length === 1) { agent = next[0]; team = null; } else team = next; look(); } else { agent = id; if (against) look(); } if (addressee(line.value)) { line.value = withoutHandle(line.value); grow(); } whom(); (by ? line : who.querySelector(`[data-agent=${team ? id : agent}]`)).focus({ preventScroll: true }); };
-  function joined(by) { team = team ? null : [...agents]; if (addressee(line.value)) { line.value = withoutHandle(line.value); grow(); } whom(); if (team || against) look(); (by ? line : who.querySelector('.thr-together')).focus({ preventScroll: true }); }
+  const pickWho = (id, by) => { if (team) { const next = team.includes(id) ? team.filter((x) => x !== id) : agents.filter((x) => x === id || team.includes(x)); if (next.length === 1) { agent = next[0]; team = null; } else team = next; look(); } else { agent = id; if (against) look(); } if (addressee(line.value, agents || [])) { line.value = withoutHandle(line.value, agents || []); grow(); } whom(); (by ? line : who.querySelector(`[data-agent=${team ? id : agent}]`)).focus({ preventScroll: true }); };
+  function joined(by) { team = team ? null : [...agents]; if (addressee(line.value, agents || [])) { line.value = withoutHandle(line.value, agents || []); grow(); } whom(); if (team || against) look(); (by ? line : who.querySelector('.thr-together')).focus({ preventScroll: true }); }
   function whom() {
     const calls = (team ? plan?.agents?.join() === team.join() : against && plan?.against && !plan.agents) && plan?.calls, at = who.contains(document.activeElement) && (document.activeElement.dataset.agent || 'together');
     drawWho(who, {
       agents: agents || [], agent, team, project: true, name: id => o.agentName(id).replace(/ Code$/, ''),
       pick: pickWho, together: joined, calls: calls && (calls === 1 ? '1 call' : `at most ${calls} calls`),
     });
+    who.hidden = !agents || (agents.length < 2 && !calls);
     showCheck();
     if (at) who.querySelector(at === 'together' ? '.thr-together' : `[data-agent=${at}]`)?.focus({ preventScroll: true }); el.dataset.agent = (team ? team[0] : agent) || '';
     actions();
   }
-  line.addEventListener('input', () => { showCheck(); grow(); const named = addressee(line.value); if (named && agents?.includes(named) && (team || named !== agent)) { agent = named; team = null; whom(); } say(named && agents && !agents.includes(named) ? o.agentName(named) + ' is not installed on this computer.' : agents && !agents.length ? NO_AGENT : ''); });
+  line.addEventListener('input', () => { showCheck(); grow(); const named = addressee(line.value, agents || []); if (named && agents?.includes(named) && (team || named !== agent)) { agent = named; team = null; whom(); } say(agents && !agents.length ? NO_AGENT : ''); });
   async function reply() {
     if (source) return;
     if (!line.value.trim()) return line.focus();
@@ -178,7 +179,10 @@ export function makeAsking(o) {
       return line.focus();
     }
     while (saving) if (!await saving || dead) return;
-    const ask = checkNotes ? 'Does this chapter contradict my notes?' : withoutHandle(line.value) || (against ? WHOLE : ''); if (!ask) return line.focus(); if (busy) return; const named = addressee(line.value); if (!agent && !team || !agents) { await find(); if (dead || busy || !agent) return; if (agents.includes(named)) agent = named; } if (named && !agents.includes(named)) return;
+    if (!agent && !team || !agents) { await find(); if (dead || busy || !agent) return; }
+    const named = addressee(line.value, agents || []);
+    if (named && agents.includes(named)) agent = named;
+    const ask = checkNotes ? 'Does this chapter contradict my notes?' : withoutHandle(line.value, agents || []) || (against ? WHOLE : ''); if (!ask) return line.focus(); if (busy) return;
     busy = go.disabled = line.readOnly = true; say(''); let wrote = false; const on = () => { wrote = true; }; o.back(); addEventListener('keydown', on, true);      // you write on at once: no letter falls into a line that has gone
     if (o.place && !checkNotes && (both || o.draft)) o.store.set(key, 'work');
     if (!team) o.store.set('lastAgent', agent); o.store.set('askedTogether', !!team); try { await o.send({ ...(team ? { agents: team } : { agent }), ask, ...(source && !checkNotes && { source }), ...(checkNotes ? { checkNotes, about: { n: o.about.n } } : { about }), ...(!checkNotes && against && { against }), ...(reads && { reads }), ...(o.after && { after: o.after.id }), ...(mends && { mends }) }); } catch (e) { if (dead) { keep(); o.failed(e.message || 'It could not be asked.'); } else { say(e.message || 'It could not be asked.'); if (!wrote) line.focus({ preventScroll: true }); } } removeEventListener('keydown', on, true); busy = go.disabled = line.readOnly = false;

@@ -1,0 +1,129 @@
+/* Which agents are yours: chosen on the first evening or in Settings, Agents. Everywhere else only the taken
+   ones exist. Taking one away leaves its old answers signed as they were. */
+import { AGENTS, api } from './archive.js';
+import { emit } from './bus.js';
+import { h } from './dom.js';
+import { store } from './store.js';
+
+const TTL = 15_000;
+let cache = null; // { at, list }
+let inflight = null;
+
+/** Drop the cached probe so the next lookup asks the server anew. */
+export function invalidateAgents() { cache = null; }
+
+/** What is on this computer, in canonical order. Fails when the server cannot be reached. */
+export function fetchAgents({ force = false } = {}) {
+  if (!force && cache && Date.now() - cache.at < TTL) return Promise.resolve(cache.list);
+  if (!force && inflight) return inflight;
+  const req = api('GET', '/api/agents', null, force ? { headers: { 'X-Alexandria-Refresh': '1' } } : {}).then((data) => {
+    const raw = Array.isArray(data) ? data : data?.agents || [];
+    const list = AGENTS.map((id) => {
+      const a = raw.find((x) => x.id === id);
+      return a ? { signedIn: null, ...a, id, installed: a.installed === true } : { id, installed: false, signedIn: false, version: null };
+    });
+    cache = { at: Date.now(), list };
+    const atHash = location.hash || '';
+    if (!hasChosenAgents() && !/^#pharos\b/.test(atHash) && (list.some((a) => a.installed) || /^#settings\b/.test(atHash))) {
+      commitDefaultTaken(list);
+    }
+    return list;
+  }).finally(() => { if (inflight === req) inflight = null; });
+  if (!force) inflight = req;
+  return req;
+}
+
+/** Cached probe list, or null when stale/unknown. */
+export const knownAgentList = () => (cache && Date.now() - cache.at < TTL ? cache.list : null);
+
+/** The ones found and signed in on this computer (taken by default before you have chosen). */
+export const defaultTaken = (list) => AGENTS.filter((id) => {
+  const a = list?.find((x) => x.id === id);
+  return Boolean(a && a.installed && a.signedIn !== false);
+});
+
+/** Whether the person has explicitly chosen which agents to use. */
+export const hasChosenAgents = () => Array.isArray(store.get('agents.yours', null));
+
+/** The agents the person has taken, in canonical order (falling back to found + signed-in before first choice). */
+export function takenIds(list) {
+  const saved = store.get('agents.yours', null);
+  if (!Array.isArray(saved)) return defaultTaken(list);
+  return AGENTS.filter((id) => saved.includes(id));
+}
+
+/** Taken agents that are installed on this computer — the only ones that exist outside setup and Settings. */
+export function usableAgents(list) {
+  const taken = takenIds(list);
+  return taken.filter((id) => list?.find((x) => x.id === id)?.installed === true);
+}
+
+/** Agents installed since the person last chose in setup or Settings (offered once in Settings, never in the way). */
+export function newlyInstalled(list) {
+  if (!hasChosenAgents()) return [];
+  const seen = store.get('agents.seen', null);
+  if (!Array.isArray(seen)) return [];
+  const taken = takenIds(list);
+  return AGENTS.filter((id) => {
+    const a = list?.find((x) => x.id === id);
+    return Boolean(a && a.installed && !seen.includes(id) && !taken.includes(id));
+  });
+}
+
+/** Record every currently installed agent as seen so a newly installed one is offered once. */
+export function markInstalledSeen(list) {
+  const installed = AGENTS.filter((id) => list?.find((x) => x.id === id)?.installed === true);
+  const prev = Array.isArray(store.get('agents.seen', null)) ? store.get('agents.seen', []) : [];
+  const next = AGENTS.filter((id) => prev.includes(id) || installed.includes(id));
+  if (JSON.stringify(next) !== JSON.stringify(prev)) store.set('agents.seen', next);
+  return next;
+}
+
+/** Take or leave one agent. Persists the choice and keeps lastAgent valid. */
+export function setAgentTaken(id, on, list) {
+  const current = new Set(takenIds(list));
+  if (on) current.add(id); else current.delete(id);
+  const next = AGENTS.filter((x) => current.has(x));
+  store.set('agents.yours', next);
+  markInstalledSeen(list);
+  const last = store.get('lastAgent', null);
+  const usable = next.filter((x) => !list || list.find((a) => a.id === x)?.installed !== false);
+  if (on && !last) store.set('lastAgent', id);
+  else if (!on && last === id) store.set('lastAgent', usable[0] || null);
+  emit('agents:yours', { taken: next });
+  return next;
+}
+
+/** Persist the initial default selection once the person finishes the first evening without toggling. */
+export function commitDefaultTaken(list) {
+  if (!Array.isArray(list)) {
+    if (!hasChosenAgents()) {
+      fetchAgents().then((resolved) => {
+        if (!hasChosenAgents()) commitDefaultTaken(resolved);
+      }).catch(() => {});
+    }
+    return;
+  }
+  if (!hasChosenAgents()) store.set('agents.yours', defaultTaken(list));
+  markInstalledSeen(list);
+}
+
+/** The agents available to ask right now (taken and installed). */
+export async function yourAgents({ force = false } = {}) {
+  const list = await fetchAgents({ force });
+  return usableAgents(list);
+}
+
+/** One-line link to Settings -> Agents when no agent is taken. */
+export function toAgentsSettings(onLeave) {
+  return h(
+    'span',
+    { class: 'no-agent-link' },
+    'No agent chosen. ',
+    h('a', {
+      href: '#settings/agents',
+      onclick: () => onLeave?.(),
+    }, 'Choose one in Settings'),
+    '.',
+  );
+}

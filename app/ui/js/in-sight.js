@@ -59,6 +59,22 @@ export function remember(root) {
     else if (x.childElementCount) held.delete(x.dataset.held); // you are at its top. One without rows waits for them still: drawn twice at once
   }
 }
+/** Plain object of every [data-held] scroll position inside root, for history entries. */
+export function captureHeld(root) {
+  if (!root) return null;
+  const out = {};
+  let any = false;
+  for (const x of root.querySelectorAll('[data-held]')) {
+    if (x.scrollTop > 0) { out[x.dataset.held] = inSight(x); any = true; }
+  }
+  return any ? out : null;
+}
+/** Seeds recall() from a saved history entry's held scroll map before mounting a restored place. */
+export function seedHeld(map) {
+  held = new Map();
+  if (!map || typeof map !== 'object') return;
+  for (const [k, v] of Object.entries(map)) if (v) held.set(k, v);
+}
 /** Puts a box back, once. Whether it was remembered. */
 export function recall(box) {
   const at = held.get(box.dataset.held);
