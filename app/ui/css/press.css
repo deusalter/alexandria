@@ -16,6 +16,10 @@
 .press-tick { pointer-events: auto; cursor: pointer; padding: 0; background: transparent; position: absolute; inset-block: 0; width: calc(14 * var(--u)); margin-left: calc(-7 * var(--u)); } .press-at { position: absolute; left: calc(var(--at, 0) * 100%); top: 50%; width: 0; color: var(--accent); pointer-events: none; } .press-at svg { inset: 0 auto auto 0; width: 1px; height: 1px; }
 .press-where:has(> span) { display: flex; white-space: pre; }
 .press-where > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 90em) {
+  .press-where:has(> span) { flex-direction: column; line-height: 1.2; }
+  .press-where > span:nth-child(2) { display: none; }
+}
 .press-line { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); column-gap: var(--s-3); align-items: center; font-size: var(--t-2); line-height: var(--l-2); color: var(--ground-soft); } .press-where { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .press-no { white-space: nowrap; text-align: end; font-variant-numeric: lining-nums tabular-nums; }
 .press-near { height: var(--control-h); padding: 0 var(--s-3); color: var(--ground-ink); } .press-near:hover { background: var(--wash-1); }
 /* The choices */

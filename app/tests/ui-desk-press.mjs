@@ -39,6 +39,7 @@ const checks = [
     const both = await names();
     equal(both, 'Mill · Weir', 'both chapters without the repeated numbers');
     equal(await count(), '2–3 of 3', 'the numbers on the Word pages');
+    ok(await p.locator('.press-where > span').evaluateAll(parts => [parts[0], parts.at(-1)].every(s => s.scrollWidth <= s.clientWidth && s.getBoundingClientRect().bottom <= innerHeight)), 'both names fit under the spread');
   }),
   () => check('try three covers and return to the same e-book pages on Escape and on choosing', async () => {
     const { p } = await open(); await ready(p, 'pdf');
