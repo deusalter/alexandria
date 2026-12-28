@@ -33,8 +33,12 @@ const line = (name, ...what) => h('div', { class: 'set-line' }, h('span', { clas
 const word = (label, onclick) => h('button', { type: 'button', class: 'word', onclick }, label);
 
 // ---------- look ----------
+const skinCache = new Map();
 /** A theme's own inks and faces, read from its own style sheet, so that nothing is written twice. */
 function skin(id, light) {
+  const key = id + ':' + light;
+  const cached = skinCache.get(key);
+  if (cached) return cached;
   const own = {};
   const day = `html[data-theme="${id}"]`, night = `${day}[data-light="night"]`;
   const read = rules => { for (const r of rules) {
@@ -43,6 +47,7 @@ function skin(id, light) {
     if (said.includes(day) || (light !== 'day' && said.includes(night)) || said.includes(`${day}[data-light="${light}"]`)) for (const p of r.style) if (p.startsWith('--')) own[p] = r.style.getPropertyValue(p).trim();
   } };
   for (const s of document.styleSheets) if (s.href && s.href.includes('/themes/' + id + '/')) read(s.cssRules);
+  if (Object.keys(own).length) skinCache.set(key, own);
   return own;
 }
 const SKIN = { '--ground': '#fff', '--ground-ink': '#000', '--accent': '#000', '--f-display': 'serif', '--title-style': 'normal', '--title-weight': '400' };
@@ -86,11 +91,16 @@ function look(host) {
   const opens = choice('Opens at', [['morning', 'The morning page'], ['left', 'Where you stopped']], store.get('opens', 'morning'), id => { store.set('opens', id); markChoice(opens, id); });
   const nav = choice('Navigation', [['top', 'Top'], ['left', 'Left']], navMode(), id => { setNavMode(id); markChoice(nav, id); });
   const faces = [];
-  let current;
+  let current, lineRaf = 0;
   const draw = () => {
     row.querySelectorAll('.look').forEach(b => { const s = skin(b.dataset.id, state.light); if (b.dataset.id === state.theme) current = s; for (const k in SKIN) b.style.setProperty(k, s[k] || SKIN[k]); });
     markChoice(row, state.theme); markChoice(light, followsComputer() ? 'computer' : state.light);
-    handLine(row.querySelector('.look[aria-checked=true] i'), 'look');
+    if (lineRaf) cancelAnimationFrame(lineRaf);
+    lineRaf = requestAnimationFrame(() => {
+      lineRaf = 0;
+      const target = row.querySelector('.look[aria-checked=true] i');
+      if (target?.isConnected) handLine(target, 'look');
+    });
     faces.forEach(say => say());
     light.querySelectorAll('[data-id=day], [data-id=night]').forEach(b => { b.disabled = !currentTheme().conditions.includes(b.dataset.id); });
   };
@@ -127,7 +137,7 @@ function look(host) {
   host.append(slot, row, lines(together(line('Light', light), line('Read', mode), line('Opens at', opens)), together(...choices), together(line('Navigation', nav)), together(line('Bar beside chosen words', bar))));
   draw();
   const stop = on('theme', draw);
-  const leave = () => { list?.destroy(); stop(); };
+  const leave = () => { if (lineRaf) cancelAnimationFrame(lineRaf); list?.destroy(); stop(); };
   leave.closeOne = () => { if (!list) return false; list.close(); return true; };
   return leave;
 }
@@ -566,7 +576,15 @@ export function mount(main, route, ctx) {
   const nav = h('nav', { class: 'set-nav', 'aria-label': 'Settings' }, PARTS.map(([p, name]) => h('a', { href: '#settings/' + p, class: p === id ? 'on' : null, 'aria-current': p === id ? 'true' : null,
     onclick: e => { e.preventDefault(); to(p); } }, name)));
   main.append(h('div', { class: 'page settings even' }, h('h1', { class: 'sr-only' }, 'Settings'), nav, h('div', { class: 'scroller' }, host)));
-  const under = () => handLine(nav.querySelector('.on'), id), unlined = on('theme', under); under();
+  let underRaf = 0;
+  const under = () => {
+    if (underRaf) cancelAnimationFrame(underRaf);
+    underRaf = requestAnimationFrame(() => {
+      underRaf = 0;
+      const target = nav.querySelector('.on');
+      if (target?.isConnected) handLine(target, id);
+    });
+  }, unlined = on('theme', under); under();
   const stop = showKeys ? keys(host) : draw(host, route.arg);
   if (!showKeys && ['archive', 'about'].includes(id)) below(host, id);
   if (inNav) { inNav = false; nav.querySelector('.on').focus(); }
@@ -574,5 +592,5 @@ export function mount(main, route, ctx) {
   nav.addEventListener('keydown', e => { if (e.altKey || e.ctrlKey || e.metaKey) return; const by = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]; if (by) { e.preventDefault(); step(by); } });
   ctx.onKey([']'], () => step(1));
   ctx.onKey(['['], () => step(-1));
-  return { destroy: () => { unlined(); if (stop) stop(); }, focus: () => nav.querySelector('.on'), closeOne: () => stop?.closeOne?.() || closeNotice(host) };
+  return { destroy: () => { if (underRaf) cancelAnimationFrame(underRaf); unlined(); if (stop) stop(); }, focus: () => nav.querySelector('.on'), closeOne: () => stop?.closeOne?.() || closeNotice(host) };
 }
