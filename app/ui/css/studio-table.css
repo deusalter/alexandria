@@ -199,17 +199,17 @@ html[data-light=night] .page.studio-table {
 .tb-row-text.is-italic { font-family: var(--f-you); font-style: italic; }
 
 /* 6. Other Projects Shelf */
-.tb-projects-foot { margin-top: auto; flex: 0 0 auto; padding-top: calc(10 * var(--u, 1px)); border-top: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); display: flex; flex-direction: column; gap: 10px; }
-.tb-projects-bar { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
+.tb-projects-foot { margin-top: auto; flex: 0 0 auto; min-width: 0; padding-top: calc(10 * var(--u, 1px)); border-top: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); display: flex; flex-direction: column; gap: 10px; }
+.tb-projects-bar { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 16px; }
 .tb-projects-bar.is-alone { justify-content: flex-start; }
-.tb-foot-acts { display: inline-flex; align-items: baseline; gap: 20px; }
-.tb-foot-link { font-family: var(--f-label); font-size: max(13px, var(--t-1)); color: var(--ink-soft); border-bottom: 1px dotted var(--rule); padding-bottom: 1px; }
+.tb-foot-acts { display: inline-flex; align-items: baseline; gap: 20px; flex: none; padding-inline-end: 0.25em; }
+.tb-foot-link { font-family: var(--f-label); font-size: max(13px, var(--t-1)); color: var(--ink-soft); border-bottom: 1px dotted var(--rule); padding: 0 0.14em 1px 0; white-space: nowrap; }
 .tb-foot-link:hover { color: var(--ink); border-bottom-color: var(--ink); }
 .tb-project-piles { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px 22px; padding-bottom: 10px; }
-.tb-proj-pile { display: flex; flex-direction: column; gap: 4px; max-width: 480px; padding: 16px; box-sizing: border-box; background: var(--tb-paper); border: 1px solid var(--tb-paper-edge); color: var(--ink); transition: border-color var(--dur, 120ms) ease; }
+.tb-proj-pile { display: flex; flex-direction: column; gap: 4px; min-width: 0; max-width: 480px; padding: 16px; box-sizing: border-box; background: var(--tb-paper); border: 1px solid var(--tb-paper-edge); color: var(--ink); transition: border-color var(--dur, 120ms) ease; }
 .tb-proj-pile.is-slip { background: var(--tb-slip-bg); border-color: var(--tb-slip-edge); }
 .tb-proj-pile:hover { border-color: var(--tb-here-ink); }
-.tb-proj-name { font-family: var(--f-display); font-style: var(--title-style, normal); font-size: max(16px, var(--t-3)); line-height: 1.22; color: var(--ink); }
+.tb-proj-name { font-family: var(--f-display); font-style: var(--title-style, normal); font-size: max(16px, var(--t-3)); line-height: 1.22; color: var(--ink); overflow-wrap: anywhere; }
 .tb-proj-line { font-family: var(--f-text); font-size: max(12.5px, var(--t-1)); line-height: 1.38; color: var(--ink-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tb-proj-pile.is-slip .tb-proj-line { font-family: var(--f-you); font-style: italic; color: var(--ink); }
 
@@ -342,5 +342,8 @@ html[data-theme=legenda] .tb-sheet-slip { border-top: 2px solid var(--p-you); }
   .studio-table:has(.tb-notebook.is-band) .tb-ledger { gap:12px; }
   .studio-table:has(.tb-notebook.is-band) .tb-row-text { -webkit-line-clamp:1; }
 }
+
+.tb-empty-start { padding-top: 8px; }
+.tb-empty-start .tb-add-chapter { margin-top: 0; height: auto; min-height: 32px; padding: 4px 12px; border-color: var(--rule); color: var(--ink); }
 
 body.hand-open .page.studio-table { width: calc(100% - var(--hand-w)); margin-inline: 0 auto; }

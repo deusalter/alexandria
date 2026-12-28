@@ -1,5 +1,5 @@
 // Studio Dashboard (#studio/<id>/table):
-//   1. Where you stopped: open sheet with closing whole lines, caret, click-to-caret, first-letter typing, primary Write button.
+//   1. Where you stopped: open sheet with closing whole lines, caret, click-to-caret, primary Write button.
 //   2. The whole book: scaled paper piles in order, parts named, plan slips, bare empty names, drag/keyboard reorder, quiet +.
 //   3. How it is going: flush full-width 28-day writing marks (Days link) + one plain sentence (goal only if set).
 //   4. Since you were last here & 5. Open: clickable to exact place, one-key Delete/Backspace put-away with Step back.
@@ -18,7 +18,6 @@ import {
   hasPlanCardContent,
   openingParagraphs,
   planToCardText,
-  queueTableTyping,
   reconcileOrderForUndo,
   tailParagraphs,
 } from './table-plan.js';
@@ -291,7 +290,7 @@ export function mountTable(host, route, ctx) {
   function addNewChapter() {
     return inOrder(async () => {
       if (dead || !draft) return;
-      const chs = chapters();
+      const chs = chapters(), wasEmpty = !chs.length;
       const newN = Number(draft.nextN || Math.max(0, ...chs.map((c) => Number(c.n))) + 1);
       const part = activePart !== UNSET ? activePart : (parts().length ? Number(parts().at(-1).n) : null);
       const partRank = new Map(parts().map((p, i) => [Number(p.n), i]));
@@ -311,11 +310,13 @@ export function mountTable(host, route, ctx) {
         draft.orderRev = res.orderRev;
         draft.nextN = newN + 1;
         draft.texts[nn(newN)] = { text: '', rev: res.revs?.[nn(newN)] || '' };
+        if (wasEmpty) stoppedN = newN;
         planKeeper.adoptServer(msId, newN, null);
         ctx.kept?.(draft.manuscript);
         renderHeader();
         renderManuscript();
-        manuscriptCol.querySelector(`.tb-sheet[data-n="${newN}"] .tb-sheet-open`)?.focus({ preventScroll: true });
+        manuscriptCol.querySelector(`.tb-sheet[data-n="${newN}"] .tb-sheet-open, .tb-open-sheet[data-n="${newN}"] .tb-open-hit`)?.focus({ preventScroll: true });
+        if (wasEmpty) { setStatus('Added chapter.'); return; }
         const myEpoch = orderEpoch;
         pushUndo({
           kind: 'order',
@@ -517,7 +518,7 @@ export function mountTable(host, route, ctx) {
         h('h2', { class: 'tb-open-title' }, chapterLabel(openCh, openIdx, essay)),
         openBodyEl
       ),
-      openForm === 'empty' && editingPlanN !== openN
+      openForm === 'empty' && editingPlanN !== openN && !planKeeper.conflictOf(msId, openN)
         ? h(
             'div',
             { class: 'tb-empty-pick tb-open-empty-pick' },
@@ -570,7 +571,28 @@ export function mountTable(host, route, ctx) {
     const chs = chapters(), ps = parts(), essay = isEssay();
     notebook.classList.toggle('is-band', chs.length > 12);
     const openCh = chapterByN(stoppedN) || chs[0];
-    if (!openCh) { manuscriptCol.replaceChildren(); return; }
+    if (!openCh) {
+      root.classList.remove('is-single-chapter', 'is-few-chapters');
+      manuscriptCol.replaceChildren(
+        h(
+          'div',
+          { class: 'tb-solo-add tb-empty-start' },
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'tb-add-chapter',
+              'aria-label': essay ? 'New section' : 'New chapter',
+              title: essay ? 'New section' : 'New chapter',
+              onclick: () => addNewChapter(),
+            },
+            essay ? '+ New section' : '+ New chapter'
+          )
+        )
+      );
+      fitNotes();
+      return;
+    }
     const openN = Number(openCh.n), openIdx = chs.findIndex((c) => Number(c.n) === openN), isSingle = chs.length === 1;
     root.classList.toggle('is-single-chapter', isSingle);
     root.classList.toggle('is-few-chapters', chs.length > 1 && chs.length <= 4 && ps.length <= 1);
@@ -627,19 +649,20 @@ export function mountTable(host, route, ctx) {
       const paras = form === 'draft' ? openingParagraphs(proseOf(n), { maxChars: 145, maxParas: 2 }) : [];
       const planText = form === 'plan' ? cleanExcerpt(planToCardText(plan), 145) : '';
       const slipEl = form === 'draft' && hasPlan
-        ? h('button', { type: 'button', class: 'tb-sheet-slip', 'aria-label': `Edit plan for ${idx + 1}. ${title}`, onclick: (e) => { e.stopPropagation(); editingPlanN = n; emptyChoiceN = null; renderManuscript(); } }, h('span', { class: 'tb-slip-words' }, cleanExcerpt(planToCardText(plan), 58)))
+        ? h('button', { type: 'button', class: 'tb-sheet-slip', 'aria-label': `Edit plan for ${idx + 1}. ${title}`, onclick: (e) => { e.stopPropagation(); editingPlanN = n; wantPlanFocus = true; emptyChoiceN = null; renderManuscript(); } }, h('span', { class: 'tb-slip-words' }, cleanExcerpt(planToCardText(plan), 58)))
         : null;
 
-      const inlinePlanEdit = editingPlanN === n && n !== openN
-        ? h('div', { class: 'tb-slot-plan-editor' }, makePlanEditor(n, { autofocus: true, onDone: () => { editingPlanN = null; renderManuscript(); renderLedger(); } }))
+      const hasConflict = Boolean(planKeeper.conflictOf(msId, n));
+      const inlinePlanEdit = (editingPlanN === n || hasConflict) && n !== openN
+        ? h('div', { class: 'tb-slot-plan-editor' }, makePlanEditor(n, { autofocus: wantPlanFocus && editingPlanN === n, onDone: () => { editingPlanN = null; wantPlanFocus = false; renderManuscript(); renderLedger(); } }))
         : null;
 
-      const emptyPick = form === 'empty' && (chs.length <= 4 || emptyChoiceN === n) && editingPlanN !== n
+      const emptyPick = form === 'empty' && (chs.length <= 4 || emptyChoiceN === n) && editingPlanN !== n && !hasConflict
         ? h(
             'div',
             { class: 'tb-empty-pick' },
             h('button', { type: 'button', class: 'tb-empty-act', onclick: () => openChapterAt(n) }, 'Write'),
-            h('button', { type: 'button', class: 'tb-empty-act', onclick: () => { editingPlanN = n; emptyChoiceN = null; renderManuscript(); } }, 'Plan')
+            h('button', { type: 'button', class: 'tb-empty-act', onclick: () => { editingPlanN = n; wantPlanFocus = true; emptyChoiceN = null; renderManuscript(); } }, 'Plan')
           )
         : null;
 
@@ -669,7 +692,7 @@ export function mountTable(host, route, ctx) {
             h('div', { class: 'tb-sheet-title' }, title),
             paras.length ? h('div', { class: 'tb-sheet-excerpt is-prose' }, paras.join(' ')) : planText ? h('div', { class: 'tb-sheet-excerpt is-plan' }, planText) : null
           ),
-          form === 'plan' ? h('button', { type: 'button', class: 'tb-empty-act tb-plan-edit-link', onclick: (e) => { e.stopPropagation(); editingPlanN = n; renderManuscript(); } }, 'Edit plan') : null,
+          form === 'plan' ? h('button', { type: 'button', class: 'tb-empty-act tb-plan-edit-link', onclick: (e) => { e.stopPropagation(); editingPlanN = n; wantPlanFocus = true; renderManuscript(); } }, 'Edit plan') : null,
           emptyPick
         )
       );
@@ -847,15 +870,6 @@ export function mountTable(host, route, ctx) {
         root.focus({ preventScroll: true });
       } else openChapterAt(stoppedN);
       return;
-    }
-    if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing && e.key.length === 1 && /[\p{L}"'“‘]/u.test(e.key)) {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      const openCh = chapterByN(stoppedN) || chapters()[0];
-      if (!openCh) return;
-      const openN = Number(openCh.n);
-      queueTableTyping(msId, openN, e.key);
-      openChapterAt(openN, proseOf(openN).length);
     }
   };
   document.addEventListener('keydown', onKey, true);
