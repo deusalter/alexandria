@@ -110,7 +110,7 @@ export function mountTable(host, route, ctx) {
   let dead = false, draft = null, plansByN = new Map(), daysData = null, askedList = [], suggestionsList = [];
   let recentNotes = [], bookFolders = [], projectsList = [], stoppedN = 1, activePart = UNSET, plansEpoch = 0;
   let draggingN = null, statusTimer = 0, orderLine = Promise.resolve(), orderEpoch = 0, litQuestion = null;
-  let notesLeafOpen = false, editingPlanN = null, emptyChoiceN = null;
+  let notesLeafOpen = false, editingPlanN = null, emptyChoiceN = null, wantPlanFocus = false;
   const inOrder = (fn) => { const p = orderLine.then(fn); orderLine = p.catch(() => {}); return p; };
   const undoStack = [];
   const rawDismissed = ctx.store.get(dismissKey, []);
@@ -145,9 +145,10 @@ export function mountTable(host, route, ctx) {
   const bodyEl = h('div', { class: 'tb-dash-grid' });
   const manuscriptCol = h('main', { class: 'tb-manuscript', 'aria-label': 'Manuscript on the table' });
   const ledgerCol = h('aside', { class: 'tb-ledger', 'aria-label': 'Studio ledger', hidden: true });
+  const notebook = h('section', { class: 'tb-notebook', hidden: true, 'aria-label': 'Planning notes' });
   bodyEl.append(manuscriptCol, ledgerCol);
   const projectsFooter = h('section', { class: 'tb-projects-foot', 'aria-label': 'Other projects' });
-  root.append(headerEl, switcher.thoughtHost, statusEl, bodyEl, projectsFooter);
+  root.append(headerEl, switcher.thoughtHost, statusEl, bodyEl, notebook, projectsFooter);
   host.append(root);
 
   const chapters = () => draft?.manuscript?.chapters || [];
@@ -187,13 +188,14 @@ export function mountTable(host, route, ctx) {
     if (!chs.length) return 1;
     const qCh = Number(route.query?.get?.('ch'));
     if (qCh && chs.some((c) => Number(c.n) === qCh)) return qCh;
+    const eligible = chs.some(c => proseOf(c.n).trim()) ? chs.filter(c => proseOf(c.n).trim()) : chs;
     const kept = ctx.store.get('place.' + msId, null);
-    if (kept?.kind === 'chapter' && chs.some((c) => Number(c.n) === Number(kept.n))) return Number(kept.n);
+    if (kept?.kind === 'chapter' && eligible.some((c) => Number(c.n) === Number(kept.n))) return Number(kept.n);
     const lastCh = Number(lastChStr) || null;
-    if (lastId === msId && lastCh && chs.some((c) => Number(c.n) === lastCh)) return lastCh;
+    if (lastId === msId && lastCh && eligible.some((c) => Number(c.n) === lastCh)) return lastCh;
     let best = null;
     for (const c of chs) { if ((c.words || 0) > 0 && (!best || String(c.lastEdited || '') >= String(best.lastEdited || ''))) best = c; }
-    return Number((best || chs[0]).n);
+    return Number((best || eligible[0]).n);
   }
 
   function openChapterAt(n, rawOffset = null, suffix = '') {
@@ -458,7 +460,7 @@ export function mountTable(host, route, ctx) {
       },
     });
     ta.value = initial;
-    if (autofocus) queueMicrotask(() => { if (ta.isConnected) ta.focus(); });
+    if (autofocus) { wantPlanFocus = false; queueMicrotask(() => { if (ta.isConnected) ta.focus(); }); }
 
     const conflictEl = conflict
       ? h(
@@ -518,7 +520,7 @@ export function mountTable(host, route, ctx) {
             'div',
             { class: 'tb-empty-pick tb-open-empty-pick' },
             h('button', { type: 'button', class: 'tb-empty-act', onclick: () => openChapterAt(openN, 0) }, 'Write'),
-            h('button', { type: 'button', class: 'tb-empty-act', onclick: () => { editingPlanN = openN; renderManuscript(); } }, 'Plan')
+            h('button', { type: 'button', class: 'tb-empty-act', onclick: () => { editingPlanN = openN; wantPlanFocus = true; renderManuscript(); } }, 'Plan')
           )
         : null
     );
@@ -545,8 +547,8 @@ export function mountTable(host, route, ctx) {
           { class: 'tb-plan-card', 'data-card-n': String(openN), 'aria-label': 'Chapter plan' },
           h('div', { class: 'tb-card-top' }, h('span', { class: 'tb-card-label' }, 'Plan')),
           editingPlanN === openN || Boolean(planKeeper.conflictOf(msId, openN))
-            ? makePlanEditor(openN, { autofocus: editingPlanN === openN, onDone: () => { editingPlanN = null; renderManuscript(); renderLedger(); } })
-            : h('button', { type: 'button', class: 'tb-card-readonly', 'aria-label': 'Edit chapter plan', onclick: () => { editingPlanN = openN; renderManuscript(); } }, ...planParts)
+            ? makePlanEditor(openN, { autofocus: wantPlanFocus && editingPlanN === openN, onDone: () => { editingPlanN = null; wantPlanFocus = false; renderManuscript(); renderLedger(); } })
+            : h('button', { type: 'button', class: 'tb-card-readonly', 'aria-label': 'Edit chapter plan', onclick: () => { editingPlanN = openN; wantPlanFocus = true; renderManuscript(); } }, ...planParts)
         )
       : null;
 
@@ -608,7 +610,7 @@ export function mountTable(host, route, ctx) {
         ? h('div', { class: 'tb-slot-plan-editor' }, makePlanEditor(n, { autofocus: true, onDone: () => { editingPlanN = null; renderManuscript(); renderLedger(); } }))
         : null;
 
-      const emptyPick = form === 'empty' && emptyChoiceN === n && editingPlanN !== n
+      const emptyPick = form === 'empty' && (chs.length <= 4 || emptyChoiceN === n) && editingPlanN !== n
         ? h(
             'div',
             { class: 'tb-empty-pick' },
@@ -701,7 +703,27 @@ export function mountTable(host, route, ctx) {
     postRead('/api/studio/notes', { id: msId, others: [], title: '', haystack: '', paths: [], find: true }).catch(() => null).then((r) => {
       if (dead || !r) return;
       bookFolders = r.belongs?.folders || [];
-      recentNotes = r.notes || [];
+      const seen = new Set();
+      const groups = new Map();
+      recentNotes = [];
+      for (const note of (r.notes || []).sort((a, b) => b.mtime_ms - a.mtime_ms)) {
+        const opening = note.opening?.trim();
+        if (!opening || /^<!--\s*[^>]*:/i.test(opening)) continue;
+        const key = JSON.stringify([note.title, opening]);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        recentNotes.push(note);
+        const base = bookFolders.find(f => note.path.startsWith(f + '/')) || '';
+        const name = note.folder.slice(base.length).split('/').filter(Boolean)[0] || base.split('/').pop() || 'Notes';
+        if (!groups.has(name)) groups.set(name, []);
+        groups.get(name).push(note);
+      }
+      notebook.hidden = !groups.size;
+      notebook.classList.toggle('is-band', chapters().length > 12);
+      notebook.replaceChildren(...Array.from(groups, ([name, notes]) => h('div', { class: 'tb-folio' },
+        h('h3', {}, name, h('small', {}, String(notes.length))),
+        ...notes.slice(0, 2).map(note => h('a', { href: '#human-memory/n/' + encodeURIComponent(note.path), title: note.title }, note.title))
+      )));
       if (bookFolders.length && notesLeafOpen) closeNotesLeaf();
       renderHeader();
       renderLedger();
@@ -768,7 +790,7 @@ export function mountTable(host, route, ctx) {
     const activeN = Number(activeTa?.closest?.('[data-plan-n]')?.dataset?.planN || 0);
     if (ev?.kind === 'error') setStatus('Could not save plan. Will try again.');
     if (activeTa && activeN === Number(ev?.n)) {
-      if (ev?.kind === 'conflict') {
+      if (ev?.kind === 'conflict' || ev?.resolvedConflict) {
         const s0 = activeTa.selectionStart, s1 = activeTa.selectionEnd;
         renderManuscript();
         renderLedger();

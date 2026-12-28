@@ -144,7 +144,7 @@ export function collectChanges({ msId, stoppedN, asked, suggestions, recentNotes
   }
 
   const running = out.filter((x) => x.running);
-  const rest = out.filter((x) => !x.running).sort((a, b) => b.sort - a.sort);
+  const rest = out.filter((x) => !x.running).sort((a, b) => Number(a.kind === 'note') - Number(b.kind === 'note') || b.sort - a.sort);
   return [...running, ...rest].slice(0, 4);
 }
 
@@ -248,7 +248,7 @@ export function renderProjectsFooterView(projectsFooter, root, { msId, projectsL
     })),
   ].slice(0, 4);
 
-  const actions = h('div', { class: 'tb-foot-acts' }, h('a', { class: 'tb-foot-link', href: '#studio/new' }, 'New'), h('a', { class: 'tb-foot-link', href: '#bring-in' }, 'Bring in'));
+  const actions = h('div', { class: 'tb-foot-acts' }, h('a', { class: 'tb-foot-link', href: '#studio/new' }, 'New project'), h('a', { class: 'tb-foot-link', href: '#bring-in' }, 'Bring in'));
   if (!cards.length) {
     root.classList.remove('has-other-projects');
     projectsFooter.replaceChildren(h('div', { class: 'tb-projects-bar is-alone' }, actions));

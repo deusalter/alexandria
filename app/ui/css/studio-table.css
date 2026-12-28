@@ -287,3 +287,13 @@ html[data-theme=legenda] .tb-sheet-slip { border-top: 2px solid var(--p-you); }
 }
 @media (max-width: 820px) { .tb-focal { grid-template-columns: 1fr; } }
 @media (prefers-reduced-motion: reduce) { .tb-open-sheet, .tb-sheet, .tb-sheet-words, .tb-open-words, .tb-proj-pile { transition: none; } }
+
+.tb-notebook:not([hidden]) { display:grid; grid-template-columns:repeat(auto-fit,minmax(235px,1fr)); gap:20px 32px; border-top:1px solid var(--rule); padding-top:18px; }
+.tb-notebook.is-band:not([hidden]) { display:flex; overflow-x:auto; }
+.tb-folio { min-width:0; flex:1 0 195px; }
+.tb-folio h3 { margin:0 0 5px; font: 600 16px/1.3 var(--f-text); overflow-wrap:anywhere; }
+.tb-folio small { margin-left:10px; color:var(--dim); font:12px var(--f-mono); }
+.tb-folio a { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; color:var(--ink); font:15px/1.5 var(--f-text); text-decoration:none; }
+.tb-folio a:hover { text-decoration:underline; }
+.page.studio-table .tb-open-sheet.form-empty { height:auto; max-width:340px; }
+.page.studio-table.is-few-chapters .tb-open-sheet.form-draft { max-height:32vh; }
