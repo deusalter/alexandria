@@ -1201,7 +1201,7 @@ export async function gatherContext(
       contextItems: [],
       sizes: { a: 0, b: 0, c: 0, d: 0, e: 0, total: 0 },
       knows: null,
-      leftOutRefs: [...leftOutSet],
+      leftOutRefs: [],
       gatherMs: Math.round((performance.now() - t0) * 10) / 10,
     };
   }
@@ -1222,7 +1222,7 @@ export async function gatherContext(
       contextItems: [],
       sizes: { a: 0, b: 0, c: 0, d: 0, e: 0, total: 0 },
       knows: null,
-      leftOutRefs: [...leftOutSet],
+      leftOutRefs: [],
       gatherMs: Math.round((performance.now() - t0) * 10) / 10,
     };
   }
@@ -1372,7 +1372,7 @@ export async function gatherContext(
       contextItems: [],
       sizes: { a: 0, b: 0, c: 0, d: 0, e: 0, total: 0 },
       knows: null,
-      leftOutRefs: [...leftOutSet],
+      leftOutRefs: [],
       gatherMs: Math.round((performance.now() - t0) * 10) / 10,
     };
   }
