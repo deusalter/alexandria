@@ -1,5 +1,5 @@
 // One reading of the archive's plain files. It runs in a worker (see worker.mjs). It changes nothing but two things:
-// an old unfinished save that is empty or the same as its file goes to the trash, and what was seen is written to
+// an old unfinished save whose contents are accounted for goes to the trash, and what was seen is written to
 // .alexandria/check.json, so that the next reading opens only what changed.
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -17,7 +17,7 @@ import { dayName, nameFor } from './names.mjs';
 import { addCopies, isDay, lookAtDays, mendCopies } from './past.mjs';
 import { ownFileStamp, rebuildParts, sparedIn } from './rebuild.mjs';
 import { findSpoiled, joinWritten, marksOf } from './spoiled.mjs';
-import { UNFINISHED_RE, isOnlineOnly, isSyncedFolder, processIsGone, statOrNull, weighUnfinished } from './files.mjs';
+import { UNFINISHED_RE, isOnlineOnly, isSyncedFolder, checkSave, saveIdle, saveStamp, statOrNull, weighUnfinished } from './files.mjs';
 
 export const STATE_REL = ['.alexandria', 'check.json'];
 const RESTORE_MARKER = ['.trash', '.restore-in-progress.json'];
@@ -324,6 +324,52 @@ async function lookAtPast(base, before, { full, inCloud, now, named }) {
   return { items, arriving: coming.length > 0, past: { at: now, days, lost, backups: known.backups, ...(vanished ? { vanished } : {}) } };
 }
 
+const savedAt = ({ mtime }) => dayName(todayIso(mtime)) + ' at ' + mtime.toTimeString().slice(0, 5);
+
+// A date can settle which settings to keep. For anything that may hold someone's
+// writing, require the entire run of bytes, in order, in the readable original.
+async function unfinishedSave(base, rel, target, it, inCloud, onlyUnfinished) {
+  if (!it || !['spare', 'alone', 'differs'].includes(it.kind) || !saveIdle(base, it.pid)) return null;
+  const stamp = saveStamp(it.stat), targetStamp = saveStamp(it.targetStat);
+  const lastLook = () => checkSave(base, it.file, it.target, stamp, targetStamp);
+  const spare = async () => { await moveToTrash(base, it.file, { lastLook }); return null; };
+  if (it.kind === 'spare') return spare();
+
+  const item = makeItem(it.kind, rel, { target, stamp, targetStamp });
+  const saved = it.targetStat, page = !onlyUnfinished && TEXT.has(path.extname(target).toLowerCase());
+  const settings = target === 'state.json';
+  const machine = settings || CACHES.includes(target) || /^books\/[^/]+\/ocr-state\.json$/.test(target);
+  const local = stat => stat && stat.size <= MOST_BYTES && !isOnlineOnly(stat, inCloud);
+  const read = async (file, stat) => {
+    if (!local(stat) || !isRead(target)) return null;
+    const bytes = await fs.readFile(file);
+    try { UTF8.decode(bytes); } catch { return null; }
+    return faultOf(target, bytes) ? null : bytes;
+  };
+  const real = await read(it.target, saved);
+  if (machine && real && saved.mtimeMs > it.stat.mtimeMs && local(it.stat)) return spare();
+  const copy = await read(it.file, it.stat);
+  if (real && copy && real.includes(copy)) return spare();
+
+  const when = savedAt(it.stat);
+  if (!saved) {
+    item.problem = `Only the copy from ${when} remains.`;
+    if (settings && !copy) item.fix = { kind: 'keep', label: 'Set it aside' };
+  } else {
+    item.problem = `The copy from ${when} differs from the one in use.`;
+    if (page) item.fix = { kind: 'open', label: 'See both', href: '#versions/' + item.id };
+    if (settings && copy && local(saved)) {
+      item.problem = real ? `The copy from ${when} differs from your settings saved on ${savedAt(saved)}.`
+        : `Your settings cannot be read, but the copy from ${when} can.`;
+      item.fix = { kind: 'use', label: 'Use this copy' };
+    }
+  }
+  if (settings && !copy && local(it.stat)) item.problem = `The copy from ${when} cannot be read.`;
+  if (item.fix.kind === 'keep') item.leave = 'Leave it';
+  else item.aside = 'Set it aside';
+  return item;
+}
+
 /**
  * Read the archive. `full` reads every file and asks the databases; otherwise only what changed since the last time,
  * and what was wrong then. `last` is what that time saw, when it could not be written.
@@ -379,16 +425,9 @@ export async function scanArchive(archiveDir, { full = false, databases = [], re
         if (unfinished) {
           if (restoring || arriving(unfinished[1])) continue;
           const it = await weighUnfinished(abs, { synced: inCloud, now });
-          if (it?.kind === 'spare' && processIsGone(it.pid)) await moveToTrash(base, abs);
-          else if (it?.kind === 'alone' || it?.kind === 'differs') {
-            const target = prefix ? `${prefix}/${unfinished[1]}` : unfinished[1];
-            const item = makeItem(it.kind, rel, { target, stamp: [it.stat.size, it.stat.mtimeMs] });
-            // A page of words can be read side by side (the two-versions page); anything else is kept beside its file.
-            if (it.kind === 'differs' && !onlyUnfinished && TEXT.has(path.extname(target).toLowerCase())) {
-              item.fix = { kind: 'open', label: 'See both', href: '#versions/' + item.id };
-            }
-            found.push(item);
-          }
+          const target = prefix ? `${prefix}/${unfinished[1]}` : unfinished[1];
+          const item = await unfinishedSave(base, rel, target, it, inCloud, onlyUnfinished);
+          if (item) found.push(item);
           continue;
         }
         if (isSyncTempFile(entry.name) || parsePlaceholderFilename(entry.name) || !isRead(rel)) continue;
@@ -489,7 +528,9 @@ export async function scanArchive(archiveDir, { full = false, databases = [], re
   const earlier = await offerEarlier(base, found, inCloud);
   for (const item of found) if (item.forgotten) { delete gone[item.known]; delete spoiled[item.known]; }
   const settledNow = {};
+  const usable = found.some(i => i.fix.kind === 'use');
   const open = found.filter((item) => {
+    if (usable && item.file === 'state.json' && item.fix.kind !== 'restore') return false;
     if (item.forgotten || (!item.leave && item.fix.kind !== 'open') || !(item.id in left) || JSON.stringify(left[item.id]) !== JSON.stringify(item.stamp || 0)) return !item.forgotten;
     settledNow[item.id] = left[item.id];
     return false;
@@ -513,8 +554,11 @@ export async function scanArchive(archiveDir, { full = false, databases = [], re
     if (named) Object.assign(item, typeof named === 'string' ? { name: named } : named);
   }));
 
-  const since = new Map(before.items.map((i) => [i.id, i.since]));
-  const items = open.map((i) => ({ ...i, since: since.get(i.id) || new Date(now).toISOString() })).sort(byRisk);
+  const previous = new Map(before.items.map(i => [i.id, i]));
+  const items = open.map(i => {
+    const old = previous.get(i.id);
+    return { ...i, since: old?.since || new Date(now).toISOString(), ...(old?.notified ? { notified: true } : {}) };
+  }).sort(byRisk);
 
   const caches = full ? await checkCaches(base, databases, inCloud) : { databases: [], files: [] };
   const state = { version: 1, fullAt: full ? now : before.fullAt, checkedAt: now, files, items, gone, spoiled, written, leftMarks, books, backups: backups.map((b) => b.file), past: history, left: settledNow };
