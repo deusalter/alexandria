@@ -15,7 +15,7 @@ import { equationText } from '../import/docx.mjs';
 import { keepPictures } from '../manuscripts/pictures.mjs';
 import { captioned, FOLDER, pictureIn } from '../../ui/studio/picture.js';
 import { picturesFrom, toldOf, wanted } from './draft-pictures.mjs';
-import { wordNote } from './word-comments.mjs';
+import { wordNote } from '../../ui/studio/word-note.js';
 import { wordsIn } from '../../ui/studio/count.js';
 
 const MAX_ZIP_ENTRIES = 2000;
@@ -1843,10 +1843,23 @@ function readWordComments(zip, body, warnings) {
   if (xml) {
     const comments = findDescendants(parseOrderedXml(xml, 'word/comments.xml'), 'comment');
     if (!comments.length) addWarning(warnings, 'The Word comments file contained no readable comments.');
+    const extended = zip.readEntryText('word/commentsExtended.xml');
+    const parents = new Map(), ids = new Map();
+    if (extended) {
+      for (const ex of findDescendants(parseOrderedXml(extended, 'word/commentsExtended.xml'), 'commentEx')) {
+        if (getAttr(ex, 'paraIdParent')) parents.set(getAttr(ex, 'paraId'), getAttr(ex, 'paraIdParent'));
+      }
+    }
+    const paragraphsOf = comments.map(c => findDescendants(nodeChildren(c), 'p'));
+    const keys = paragraphsOf.map((ps, i) => {
+      const key = getAttr(ps.at(-1), 'paraId');
+      if (key) ids.set(key, i);
+      return key;
+    });
     for (const c of comments) {
       const key = getAttr(c, 'id'), id = notes.length;
       const author = getAttr(c, 'author') || '', date = getAttr(c, 'date') || '';
-      const paragraphs = findDescendants(nodeChildren(c), 'p').map((p) => {
+      const paragraphs = paragraphsOf[id].map((p) => {
         const content = (nodes) => nodes.map((node) => {
           const tag = localName(nodeTag(node));
           if (tag === 't') return collectPlainText(nodeChildren(node));
@@ -1859,17 +1872,28 @@ function readWordComments(zip, body, warnings) {
       if (!paragraphs.join('').trim() || hasDescendant(nodeChildren(c), new Set(['drawing', 'object', 'pict']))) {
         addWarning(warnings, 'Only the text of a Word comment could be brought in. Keep the original document.');
       }
-      const note = wordNote(id, author, date, paragraphs.join('\n'));
-      const start = starts.get(key), end = ends.get(key) || references.get(key);
-      if (end && !end[wordMark]) {
-        if (start) start[wordMark] = note.start;
-        end[wordMark] = note.end;
-      }
-      notes.push(note);
+      const parent = ids.get(parents.get(keys[id]));
+      const note = wordNote(id, author, date, paragraphs.join('\n'), parent);
+      notes.push({ ...note, parent, startAt: starts.get(key), endAt: ends.get(key) || references.get(key) });
       references.delete(key);
       starts.delete(key);
       ends.delete(key);
     }
+  }
+  // A reply may have no anchor in document.xml. It follows the parent at that parent's words.
+  for (const [id, note] of notes.entries()) {
+    const seen = new Set([id]);
+    let root = note;
+    while (root.parent != null && !seen.has(root.parent)) {
+      seen.add(root.parent);
+      root = notes[root.parent];
+    }
+    if (root !== note) root.replies = (root.replies || '') + note.end;
+  }
+  for (const note of notes) {
+    if (note.parent != null || !note.endAt || note.endAt[wordMark]) continue;
+    if (note.startAt) note.startAt[wordMark] = note.start;
+    note.endAt[wordMark] = note.end + (note.replies || '');
   }
   if (references.size || starts.size || ends.size) addWarning(warnings, 'A Word comment was marked in the text but its contents were missing.');
   return (chapters, title) => {

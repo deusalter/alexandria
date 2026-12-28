@@ -44,6 +44,17 @@ try {
   const again = (await read(buffer)).chapters[0].text;
   assert.equal(again.match(/At noon\?/g)?.length, 1);
   assert.match(again, /A point\./);
+  const threaded = word(body, {}, {
+    'word/comments.xml': '<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml">' +
+      comment(0, p(says('First.')).replace('<w:p>', '<w:p w14:paraId="00000001">')) + comment(1, p(says('Second.')).replace('<w:p>', '<w:p w14:paraId="00000002">')) + '</w:comments>',
+    'word/commentsExtended.xml': '<w15:commentsEx xmlns:w15="http://schemas.microsoft.com/office/word/2012/wordml"><w15:commentEx w15:paraId="00000002" w15:paraIdParent="00000001"/></w15:commentsEx>',
+  });
+  const thread = (await read(threaded)).chapters[0].text;
+  assert.match(thread, /First\..*Second\..*reply=0.*was still/);
+  write(thread);
+  const reply = (await exportManuscriptDocx(dir, id)).buffer;
+  assert.match(new AdmZip(reply).readAsText('word/commentsExtended.xml'), /w15:paraIdParent="00000001"/);
+  assert.equal((await read(reply)).chapters[0].text, thread);
   const orphan = await read(draft(p(says('One.')), comment(5, p(says('Lost position.')))));
   assert.match(orphan.chapters[0].text, /Lost position/);
   assert.match(orphan.warnings.join(' '), /comment/i);

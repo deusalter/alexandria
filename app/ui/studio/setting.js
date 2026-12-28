@@ -1,6 +1,7 @@
 // How the words of a manuscript look while they are written: set as they will print. Paragraphs are parted by an empty
 // line in the text and by an indent on the page; the signs behind italics and the rest show only where the caret is. So do
 // the brackets of a link, the sign of a callout and the properties above a chapter. Only the drawing: the text stays.
+import { signedNote } from './word-note.js';
 import { Facet, RangeSet, RangeSetBuilder, RangeValue, StateEffect, Transaction } from '../vendor/codemirror/state.js';
 import { Decoration, EditorView, keymap, ViewPlugin, WidgetType } from '../vendor/codemirror/view.js';
 import { capitals, directionOf, EAST, fitOf, languageOf } from '../js/script.js';
@@ -243,6 +244,7 @@ export function setting(o = {}) {
   const draw = (view, sel, live) => {
     const st = view.state, deco = [], held = [], atoms = new RangeSetBuilder(), over = (at, all) => o.still ? () => false : (a, b) => at.ranges.some((r) => (all || !r.empty) && r.from <= b && r.to >= a), touch = over(st.selection, true), placed = over(sel, live);   // placed: what only a caret you put there opens, and not while the button is down
     const near = view.visibleRanges, from = near[0]?.from ?? 0, to = near.at(-1)?.to ?? 0, all = directions(st, lines(st, from, to)), spread = woven(st.doc, all), others = st.facet(signs).flatMap((f) => f(st));
+    const wordStarts = new Map();
     let hang = [];                                   // how far in the last item stands: its class, and the room for its number
     let start = -1;                                  // the end of the last line that shows, while hidden ones follow it
     let fold = null, call = null;                    // the properties of the chapter we are in, the callout we are in
@@ -284,7 +286,17 @@ export function setting(o = {}) {
       for (const p of parts) if (p.a || p.b || p.kind === 'esc') raised.push(...tight(line.text, { ...p, from: p.from - line.from, to: p.to - line.from }));
       if (raised.length) for (const [a, b] of holds(line.text, lead + off, raised.sort((p, q) => p.from - q.from))) held.push(KEEP.range(line.from + a, line.from + b));
       for (const p of parts) {
-        if (wordAnchor(p)) { atoms.add(p.from, p.to, WHOLE); deco.push(HIDE.range(p.from, p.to)); continue; }
+        if (wordAnchor(p)) {
+          const [, side, id] = /^ax-word-(start|end) (\d+)/.exec(p.text);
+          if (side === 'start') wordStarts.set(id, p.to); else wordStarts.delete(id);
+          atoms.add(p.from, p.to, WHOLE); deco.push(HIDE.range(p.from, p.to)); continue;
+        }
+        if (p.kind === 'note' && p.text.startsWith('Word')) {
+          const signed = signedNote(p.text, line.text.slice(p.to - line.from));
+          if (signed?.parent != null) { atoms.add(p.from, p.to, WHOLE); deco.push(HIDE.range(p.from, p.to)); continue; }
+          const began = signed && wordStarts.get(signed.key);
+          if (began != null && began < p.from) deco.push(Decoration.mark({ class: 'ed-commented' }).range(began, p.from));
+        }
         if ((p.kind === 'note' && !p.text.startsWith('ax-')) || p.kind === 'ref') atoms.add(p.from, p.to, WHOLE);   // the caret goes past it in one step
         if (p.kind === 'note') deco.push(Decoration.replace({ widget: new Sign('ed-mark', '', String(p.from)) }).range(p.from, p.to));
         else if (p.kind === 'ref') deco.push(Decoration.replace({ widget: new Sign('ed-ref' + (/\[\^[^\]\s]+\]$/.test(line.text.slice(0, p.from - line.from)) ? ' ed-and' : ''), o.refs?.(p.id, p.from, st) || p.id, p.id) }).range(p.from, p.to));

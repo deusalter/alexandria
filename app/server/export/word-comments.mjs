@@ -1,25 +1,11 @@
 ﻿import { escapeXml } from './markdown-ast.mjs';
 
-// A margin note stays on one line in the chapter. Keep the signature visible,
-// and keep the two anchors separate so the text between them can be edited.
-const safe = (s) => s.replace(/&(?=#\d+;)|<(?=!--)|(?<=--)>|[\r\n\t|]/g, c => '&#' + c.charCodeAt(0) + ';');
-const read = (s) => s.replace(/&#(38|60|62|13|10|9|124|8629);/g, (_, n) => String.fromCharCode(+n));
-const dateOf = s => /^\d{4}-\d\d-\d\dT[\d:.+-]+Z?$/.test(s) ? s : '';
-const signature = (author, date) => ['Word', author, date.slice(0, 10)].filter(Boolean).join(' · ') + ' — ';
-
-export function wordNote(id, name, when, text) {
-  const author = safe(name), date = dateOf(when);
-  const content = safe(text).replaceAll('↵', '&#8629;').replaceAll('&#10;', ' ↵ ');
-  return {
-    start: `<!-- ax-word-start ${id} -->`,
-    end: `<!-- ${signature(author, date)}${content} --><!-- ax-word-end ${id} ${date || '-'} ${encodeURIComponent(author)} -->`,
-  };
-}
+import { signedNote } from '../../ui/studio/word-note.js';
 
 // Only a Word note with its corresponding signature and end mark goes back.
 // Ordinary notes to self, including a neighbour left after a deletion, stay out.
 export function wordComments(warnings) {
-  const comments = [], starts = new Map(), tokens = new Map();
+  const comments = [], starts = new Map(), tokens = new Map(), byKey = new Map();
   const warn = (message) => { if (!warnings.includes(message)) warnings.push(message); };
   function marker(key) {
     const tag = '\uE002' + tokens.size + '\uE003';
@@ -34,23 +20,18 @@ export function wordComments(warnings) {
       starts.set(start[1], open);
       return marker(open);
     }
-    const end = /^<!-- ax-word-end (\d+) (\S+) (\S*) -->/.exec(line.slice(to));
-    if (!end) return '';
-    if (!own.startsWith('<!-- Word')) {
-      warn('A changed Word comment could not be identified. Its note remains in the draft.');
-      return '';
-    }
-    let author;
-    try { author = decodeURIComponent(end[3]); } catch { return ''; }
-    const date = dateOf(end[2]), prefix = '<!-- ' + signature(author, date);
-    if (!own.startsWith(prefix)) {
+    const after = line.slice(to);
+    if (!after.startsWith('<!-- ax-word-end ')) return '';
+    const signed = signedNote(own.slice(5, -4), after);
+    if (!signed) {
       warn('A changed Word comment signature could not be read. Its note remains in the draft.');
       return '';
     }
-    const id = comments.length, open = starts.get(end[1]);
-    starts.delete(end[1]);
-    if (open) open.xml = `<w:commentRangeStart w:id="${id}"/>`;
-    const note = { author: read(author), date, text: read(own.slice(prefix.length, -4).replaceAll(' ↵ ', '\n')), id };
+    const id = comments.length, open = starts.get(signed.key);
+    starts.delete(signed.key);
+    if (open) open.xml = '<w:commentRangeStart w:id="' + id + '"/>';
+    const note = { ...signed, id, parent: byKey.get(signed.parent) };
+    byKey.set(signed.key, id);
     comments.push(note);
     return marker({ note, open });
   }
@@ -72,11 +53,18 @@ export function wordComments(warnings) {
       warn('A Word comment could not be placed at its words. It is at the end of the document.');
     }
   }
+  const paraId = id => (id + 1).toString(16).padStart(8, '0').toUpperCase();
+  function extended() {
+    return comments.map(c => '<w15:commentEx w15:paraId="' + paraId(c.id) + '"' +
+      (c.parent != null ? ' w15:paraIdParent="' + paraId(c.parent) + '"' : '') + ' w15:done="0"/>').join('');
+  }
+  const replies = () => comments.some(c => c.parent != null);
   function xml() {
+    const threaded = replies();
     return comments.map(({ id, author, date, text }) => {
-      const paragraphs = text.split('\n').map(line => `<w:p><w:r><w:t xml:space="preserve">${escapeXml(line)}</w:t></w:r></w:p>`).join('');
+      const paragraphs = text.split('\n').map((line, i, all) => `<w:p${threaded && i === all.length - 1 ? ' w14:paraId="' + paraId(id) + '"' : ''}><w:r><w:t xml:space="preserve">${escapeXml(line)}</w:t></w:r></w:p>`).join('');
       return `<w:comment w:id="${id}" w:author="${escapeXml(author)}"${date ? ' w:date="' + date + '"' : ''}>${paragraphs}</w:comment>`;
     }).join('');
   }
-  return { take, runs, finish, xml, get any() { return comments.length > 0; } };
+  return { take, runs, finish, xml, extended, get threaded() { return replies(); }, get any() { return comments.length > 0; } };
 }

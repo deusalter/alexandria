@@ -1,5 +1,7 @@
 // What stands beside the manuscript: your notes to self and your footnotes on the right, written where they stand; what
 // agents said on the left. Both are in the text itself (<!-- … -->, [^1]), so they move, undo and are kept with it.
+import { longDate } from '../js/mind/dates.js';
+import { signedNote, wordText } from './word-note.js';
 import { h } from '../reader/set.js';
 import { pattern } from '../reader/book.js';
 import { layoutMargins, move } from '../reader/margin.js';
@@ -52,7 +54,11 @@ export function makeSides(o) {
       if (x.hidden || x.e || x.kind === 'blank' || !/<!--|\[\^|@/.test(x.line.text)) continue;
       for (const c of citedIn(x.line.from, x.line.to)) { const key = 'c' + c.from; if (!c.note || seen.has(key)) continue; seen.add(key); const s = section(st, indexAt(st, c.from)); out.push({ kind: 'cite', key, from: c.from, to: c.to, text: c.html, no: footnotes(st, s, o.printed).cites.get(c.from), missing: c.missing }); }
       for (const p of pieces(x.line.text, x.line.from)) {
-        if (p.kind === 'note') { if (!p.text.startsWith('ax-')) out.push({ kind: 'note', key: 'n' + p.from, from: p.from, to: p.to, text: p.text }); }
+        if (p.kind === 'note') {
+          if (p.text.startsWith('ax-')) continue;
+          const signed = signedNote(p.text, x.line.text.slice(p.to - x.line.from));
+          out.push({ kind: 'note', key: 'n' + p.from, from: p.from, to: p.to, text: signed?.text ?? p.text, signed });
+        }
         else if (p.kind === 'ref') { const s = section(st, indexAt(st, p.from)), key = 'f' + s.n + ':' + p.id, f = footnotes(st, s, o.printed), d = f.defs.get(p.id); if (!seen.has(key)) { seen.add(key); out.push({ kind: 'foot', key, id: p.id, n: s.n, no: f.no.get(p.id), from: p.from, to: p.to, text: d?.text ?? '', def: d, prints: prints(d) }); } }
       }
     }
@@ -68,6 +74,12 @@ export function makeSides(o) {
     if (x.kind === 'cite') { const words = h('div', { class: 'nt' }), el = h('div', { class: 'fnote cited', role: 'button', onclick: (e) => { if (!e.target.closest('.cite-acts')) o.press?.(it.from); } }, h('span', { class: 'fnmark', 'aria-hidden': 'true' }), words), it = { ...x, el, words, block: x.key, kind: 'book', what: 'cite', order: 1 }; it.anchor = at(it); show(it, true); return it; }
     const words = h('div', { class: 'nt', contenteditable: 'plaintext-only', role: 'textbox', spellcheck: 'true', 'aria-label': x.kind === 'note' ? 'Note to self' : 'Footnote' });
     const el = x.kind === 'note' ? h('div', { class: 'note mk-you k-note' }, words) : h('div', { class: 'fnote' }, h('span', { class: 'fnmark', 'aria-hidden': 'true' }), words);
+    if (x.signed) {
+      const by = [x.signed.author, x.signed.date && longDate(x.signed.date)].filter(Boolean).join(', ');
+      words.setAttribute('aria-label', by ? 'Comment by ' + by : 'Comment');
+      if (by) el.append(h('small', { class: 'word-signed' }, by));
+      if (x.signed.parent != null) el.classList.add('word-reply');
+    }
     const it = { ...x, el, words, block: x.key, anchor: null, kind: x.kind === 'note' ? 'yours' : 'book', what: x.kind, order: 1 }; it.anchor = at(it);
     words.addEventListener('input', () => write(it));
     words.addEventListener('focus', () => { it.open = true; show(it); mark(it, true); soon(); });
@@ -86,15 +98,16 @@ export function makeSides(o) {
   function show(it, force) {
     runs(it);
     if (it.what === 'cite') { it.words.innerHTML = it.text; runs(it); it.el.firstChild.textContent = it.no + ' '; it.el.classList.toggle('missing', !!it.missing); return; }
+    if (it.signed) { if (it.words.textContent !== it.text) it.words.textContent = it.text; return; }
     const now = document.activeElement === it.words; if (now && !force) { if (it.words.textContent !== it.text) it.words.textContent = it.text; return; }
     if (now) { it.words.textContent = it.text; getSelection().selectAllChildren(it.words); getSelection().collapseToEnd(); return; }
     const out = []; let i = 0; const signs = [...pieces(it.text).filter((p) => p.kind !== 'cite'), ...(it.def ? citedIn(it.def.start, it.def.to) : []).map((c) => ({ kind: 'cite', from: c.from - it.def.start, to: c.to - it.def.start, c }))].sort((a, b) => a.from - b.from); for (const p of signs) { if (p.from < i || (!p.a && p.kind !== 'cite')) continue; if (p.kind === 'link') { out.push(it.text.slice(i, p.from), it.text.slice(p.from + p.a, p.to - p.b)); i = p.to; continue; } if (p.kind === 'cite') { const s = h('span'); s.innerHTML = inside(p.c, it.text.slice(p.to)); out.push(it.text.slice(i, p.from), s); i = p.to; continue; } out.push(it.text.slice(i, p.from), h(p.kind === 'strong' ? 'strong' : 'em', null, it.text.slice(p.from + p.a, p.to - p.b))); i = p.to; } out.push(it.text.slice(i)); it.words.replaceChildren(...out);
     if (it.what === 'foot') it.el.firstChild.textContent = (it.no ?? '') + ' ';
   }
   function write(it) {
-    const typed = oneLine(it.words.textContent), text = it.what === 'note' ? typed.replaceAll('-->', '→') : typed, st = view.state; if (typed !== it.words.textContent) { it.words.textContent = text; getSelection().selectAllChildren(it.words); getSelection().collapseToEnd(); }
+    const typed = oneLine(it.words.textContent), text = !it.signed && it.what === 'note' ? typed.replaceAll('-->', '→') : typed, st = view.state; if (typed !== it.words.textContent) { it.words.textContent = text; getSelection().selectAllChildren(it.words); getSelection().collapseToEnd(); }
     const at = it.from, here = stands(it);   // one that is gone is put in again, and nothing else is written over
-    if (it.what === 'note') { const insert = `<!-- ${text} -->`; it.text = text; view.dispatch({ changes: { from: at, to: here ? it.to : at, insert }, userEvent: 'input.note' }); it.from = at; it.to = at + insert.length; runs(it); it.key = 'n' + at; return; }
+    if (it.what === 'note') { const insert = '<!-- ' + (it.signed ? it.signed.prefix + wordText(text) : text) + ' -->'; it.text = text; view.dispatch({ changes: { from: at, to: here ? it.to : at, insert }, userEvent: 'input.note' }); it.from = at; it.to = at + insert.length; runs(it); it.key = 'n' + at; return; }
     const s = sectionOf(st, 'chapter', it.n), d = s && footnotes(st, s, o.printed).defs.get(it.id), ref = `[^${it.id}]`; it.text = text; if (!s) return;
     view.dispatch({ changes: [...(here ? [] : [{ from: at, insert: ref }]), d ? { from: d.start, to: d.to, insert: text } : { from: s.end, insert: defLine(st, s, it.id, text) }], userEvent: 'input.note' }); if (!here) { it.from = at; it.to = at + ref.length; } runs(it);
   }
@@ -111,7 +124,7 @@ export function makeSides(o) {
   // ---- laying it out ----
   function place() {
     cancelAnimationFrame(frame); frame = 0; if (dead) return; const st = view.state, narrow = o.narrow(), want = collect(), old = new Map(mine.map((it) => [it.key, it])), next = [];
-    for (const x of want) { const it = old.get(x.key); if (it) { old.delete(x.key); const changed = it.text !== x.text || it.no !== x.no || it.prints !== x.prints; Object.assign(it, { from: x.from, to: x.to, text: x.text, no: x.no, def: x.def, prints: x.prints }); if (changed && document.activeElement !== it.words) show(it); next.push(it); } else { const made = make(x); right.append(made.el); next.push(made); } }
+    for (const x of want) { const it = old.get(x.key); if (it && it.signed?.prefix === x.signed?.prefix && it.signed?.parent === x.signed?.parent) { old.delete(x.key); const changed = it.text !== x.text || it.no !== x.no || it.prints !== x.prints; Object.assign(it, { from: x.from, to: x.to, text: x.text, no: x.no, def: x.def, prints: x.prints }); if (changed && document.activeElement !== it.words) show(it); next.push(it); } else { const made = make(x); right.append(made.el); next.push(made); } }
     for (const it of old.values()) { if (it.el.contains(document.activeElement) && !it.gone) next.push(it); else it.el.remove(); }
     mine = next; body.style.height = view.contentDOM.offsetHeight + 'px'; openings?.place();
     for (const it of mine) { const docked = narrow && it.open && it.what !== 'cite'; if (docked !== (it.el.parentNode === o.dock)) { move(docked ? o.dock : right, it.el); it.el.style.top = ''; it.el.hidden = false; } } const all = [...new Set([...P.items.left, ...said])], open = all.find((it) => talk(it) && it.el.isConnected); if (!narrow || open || !all.some((it) => named(it) === told) || [...o.dock.children].some((e) => !under.has(e) && e !== what())) told = null;
