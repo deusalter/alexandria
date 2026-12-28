@@ -508,26 +508,88 @@ try {
       const head = document.querySelector('.tb-head')?.getBoundingClientRect();
       const railItems = [...document.querySelectorAll('#rail-here .rh-item')].map(x => x.textContent.trim());
       return {
-        toolsVis: vis('.tb-ways'),
+        toolsVis: [...document.querySelectorAll('.tb-ways .tb-way')].some(el => getComputedStyle(el).display !== 'none'),
         sameLine: !!title && !!stats && !!cont && Math.abs(title.top - cont.top) < 28 && Math.abs(stats.bottom - title.bottom) < 24 && head.height < 84,
         railItems,
       };
     });
-    assert.equal(homeOpen.toolsVis, false, 'Studio dashboard .tb-ways must hide while left bar is open');
+    assert.equal(homeOpen.toolsVis, false, 'Studio dashboard .tb-ways links must hide while left bar is open');
     assert.equal(homeOpen.sameLine, true, 'Studio home title, words, and Write must stay on one line');
     for (const needed of ['People', 'Notes', 'Days', 'Versions', 'Sources', 'Questions', 'Export']) {
       assert.ok(homeOpen.railItems.includes(needed), `Studio rail missing ${needed}: ${homeOpen.railItems.join(', ')}`);
     }
 
-    // Folding restores .tb-ways
+    // With no notes folder attached yet, clicking Notes in the bar opens the folder chooser leaf and attaches cleanly
+    await page.waitForSelector('.page.studio-table .tb-way-notes', { state: 'attached', timeout: 8000 });
+    await page.locator('#rail-here .rh-studio-notes').click();
+    await page.waitForSelector('.page.studio-table .tb-notes-leaf:not([hidden]) .tb-new-folder-input', { timeout: 8000 });
+    assert.equal(await page.locator('#rail-here .rh-studio-notes').getAttribute('aria-expanded'), 'true');
+    await page.fill('.tb-new-folder-input', 'Harbour Dossier');
+    await page.click('.tb-new-folder-btn');
+    await page.waitForSelector('.tb-notes-leaf', { state: 'hidden', timeout: 8000 });
+    await page.waitForFunction(() => document.querySelector('#rail-here .rh-studio-notes')?.getAttribute('href')?.includes('Harbour%20Dossier'), null, { timeout: 8000 });
+
+    // Folding restores .tb-ways links
     await page.locator('#rail-fold').click();
     await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
     const homeFolded = await page.evaluate(() => ({
-      toolsVis: getComputedStyle(document.querySelector('.tb-ways')).display !== 'none',
+      toolsVis: [...document.querySelectorAll('.tb-ways .tb-way')].every(el => getComputedStyle(el).display !== 'none'),
     }));
     assert.deepEqual(homeFolded, { toolsVis: true });
     await page.locator('#rail-edge').click();
     await page.waitForFunction(() => !document.documentElement.dataset.railFolded);
+
+    // Blank sheet (no manuscripts yet) counts as writing: starts folded so first typed words do not jump the sheet
+    await page.evaluate(async () => {
+      const { A } = await import('/ui/js/archive.js');
+      window.__savedMs = A.manuscripts;
+      A.manuscripts = [];
+      window.AX.go('#studio/new');
+    });
+    await page.waitForSelector('#main .writing-page.blank-sheet', { timeout: 10000 });
+    await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
+    const blankFolded = await page.evaluate(async () => {
+      const res = {
+        folded: document.documentElement.dataset.railFolded === 'true',
+        mainLeft: Math.round(document.getElementById('main').getBoundingClientRect().left),
+      };
+      if (window.__savedMs) {
+        const { A } = await import('/ui/js/archive.js');
+        A.manuscripts = window.__savedMs;
+        delete window.__savedMs;
+      }
+      return res;
+    });
+    assert.deepEqual(blankFolded, { folded: true, mainLeft: 0 }, 'Blank sheet must start folded at full width');
+
+    // Focusing #ask inside #head while Studio writing opens slowly keeps #head usable & focused (never inert) until focus leaves
+    await page.evaluate(id => window.AX.go(`#studio/${id}/home`), ms1.id);
+    await page.waitForSelector('.page.studio-table .tb-write-btn', { timeout: 10000 });
+    await page.waitForFunction(() => !document.documentElement.dataset.railFolded);
+    let releaseSlow = null;
+    const slowMs = '**/api/manuscripts/ms-sixty-chapters';
+    await page.route(slowMs, async (route) => {
+      await new Promise((resolve) => { releaseSlow = resolve; });
+      await route.continue();
+    });
+    await page.evaluate(h => window.AX.go(h), `#studio/ms-sixty-chapters/01`);
+    await page.waitForFunction(() => !!document.querySelector('#main .reader-place'), null, { timeout: 5000 });
+    await page.locator('#ask').focus();
+    if (releaseSlow) releaseSlow();
+    await page.unroute(slowMs);
+    await page.waitForSelector('.writing-page .cm-content', { timeout: 15000 });
+    await page.waitForTimeout(120);
+    const focusedDuringAutoFold = await page.evaluate(() => ({
+      activeId: document.activeElement?.id || '',
+      headInert: document.getElementById('head').inert,
+      peek: document.documentElement.dataset.railPeek === 'true',
+    }));
+    assert.equal(focusedDuringAutoFold.activeId, 'ask', 'Auto-fold must never steal keyboard focus out of #head');
+    assert.equal(focusedDuringAutoFold.headInert, false, '#head must never become inert while it holds focus');
+    assert.equal(focusedDuringAutoFold.peek, true, '#head must stay visible while focused during auto-fold');
+    // Leaving #head folds the bar softly
+    await page.locator('.writing-page .cm-content').click();
+    await page.waitForFunction(() => !document.documentElement.dataset.railPeek && document.getElementById('head').inert, null, { timeout: 4000 });
   });
 
   await runner.check('Studio writing folds while you write, and when opened embeds Chapters/Notes drawer and stands beside Find, Ask, Contents, Versions and the page', async () => {

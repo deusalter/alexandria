@@ -885,12 +885,17 @@ html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"
   display: none;
 }
 
-/* Studio's first page (both table dashboard and legacy home): hide duplicate tools while bar is open; keep title, count and Write on ONE line */
-html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.studio-table .tb-ways,
+/* Studio's first page (both table dashboard and legacy home): hide duplicate tools while bar is open;
+   keep .tb-notes-anchor mounted so its folder chooser leaf (.tb-notes-leaf) can open from the bar's Notes control. */
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.studio-table .tb-ways > :not(.tb-notes-anchor),
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.studio-table .tb-ways .tb-notes-anchor > .tb-way,
 html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.studio-home .sh-works,
 html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.studio-home .sh-head-left > .sh-works-btn,
 html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.studio-home .sh-tools {
   display: none;
+}
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.studio-table .tb-ways {
+  gap: 0;
 }
 html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.studio-home .sh-head {
   flex-wrap: nowrap;

@@ -85,7 +85,7 @@ export const navMode = () => {
 export const isLeft = () => navMode() === 'left';
 
 const isStudioWriting = () =>
-  state.route?.surface === 'studio' && !!document.querySelector('#main .writing-page:not(.blank-sheet)');
+  state.route?.surface === 'studio' && !!document.querySelector('#main .writing-page');
 const isReaderSurface = () => state.route?.surface === 'reader';
 
 let cachedZoom = 1;
@@ -187,11 +187,14 @@ export function syncRailState() {
   const over = isOverlayMode();
   const auto = isAutoFolded();
   const folded = auto || (writing ? !studioRailOpen : reading ? !readerRailOpen : userFolded);
+  // Never fold or make #head inert while keyboard focus is inside #head (unless explicitly folded).
+  const headFocused = Boolean(head && head.contains(document.activeElement));
   if (!folded) peeking = false;
+  else if (!peeking && headFocused) peeking = true;
   html.dataset.rail = over ? 'over' : 'dock';
   if (folded) html.dataset.railFolded = 'true'; else delete html.dataset.railFolded;
   if (peeking) html.dataset.railPeek = 'true'; else delete html.dataset.railPeek;
-  if (head) head.inert = Boolean(folded && !peeking);
+  if (head) head.inert = Boolean(folded && !peeking && !headFocused);
   const here = document.getElementById('rail-here');
   if (here) here.hidden = false;
   updateFoldButton();
@@ -266,13 +269,13 @@ function setPeek(on, { hold = false, fromEdge = false } = {}) {
   }
   if (peeking === on) return;
   peeking = on;
-  syncRailState();
   if (!peeking && isFolded()) {
     const head = document.getElementById('head');
     if (head?.contains(document.activeElement)) {
       document.getElementById('main')?.focus({ preventScroll: true });
     }
   }
+  syncRailState();
 }
 
 function keepRailOpen({ focus = false } = {}) {
@@ -308,7 +311,7 @@ function keepRailOpen({ focus = false } = {}) {
 
 export function peekRail(on, opts) {
   if (!isLeft()) return;
-  if (!on && peekHold) return;
+  if (!on && (peekHold || document.getElementById('head')?.contains(document.activeElement))) return;
   setPeek(on, opts);
 }
 
@@ -316,7 +319,8 @@ export function peekRail(on, opts) {
 export function foldReaderForOriginal() {
   if (!isLeft()) return;
   readerRailOpen = false;
-  setPeek(false);
+  const head = document.getElementById('head');
+  if (!head?.contains(document.activeElement)) setPeek(false);
   syncRailState();
 }
 
@@ -328,12 +332,17 @@ export function toggleFold(force) {
   clearTimeout(leaveTimer);
   leaveTimer = 0;
   const head = document.getElementById('head');
+  const leaveHeadFocus = () => {
+    if (head?.contains(document.activeElement)) {
+      document.getElementById('main')?.focus({ preventScroll: true });
+    }
+  };
   const auto = isAutoFolded();
   if (auto) {
     const wantOpen = typeof force === 'boolean' ? !force : !peeking;
+    if (!wantOpen) leaveHeadFocus();
     setPeek(wantOpen, { hold: wantOpen });
     if (wantOpen) document.getElementById('places')?.querySelector('a')?.focus({ preventScroll: true });
-    else if (head?.contains(document.activeElement)) document.getElementById('main')?.focus({ preventScroll: true });
     announce(wantOpen ? 'Navigation shown' : 'Navigation hidden');
     return;
   }
@@ -341,10 +350,8 @@ export function toggleFold(force) {
     const nextOpen = typeof force === 'boolean' ? !force : !studioRailOpen;
     studioRailOpen = nextOpen;
     peeking = false;
+    if (!studioRailOpen) leaveHeadFocus();
     syncRailState();
-    if (!studioRailOpen && head?.contains(document.activeElement)) {
-      document.getElementById('main')?.focus({ preventScroll: true });
-    }
     announce(studioRailOpen ? 'Navigation shown' : 'Navigation hidden');
     requestAnimationFrame(() => dispatchEvent(new Event('resize')));
     return;
@@ -353,10 +360,8 @@ export function toggleFold(force) {
     const nextOpen = typeof force === 'boolean' ? !force : !readerRailOpen;
     readerRailOpen = nextOpen;
     peeking = false;
+    if (!readerRailOpen) leaveHeadFocus();
     syncRailState();
-    if (!readerRailOpen && head?.contains(document.activeElement)) {
-      document.getElementById('main')?.focus({ preventScroll: true });
-    }
     announce(readerRailOpen ? 'Navigation shown' : 'Navigation hidden');
     requestAnimationFrame(() => dispatchEvent(new Event('resize')));
     return;
@@ -365,10 +370,8 @@ export function toggleFold(force) {
   userFolded = nextFolded;
   peeking = false;
   store.set(KEY_FOLDED, userFolded);
+  if (userFolded) leaveHeadFocus();
   syncRailState();
-  if (userFolded && head?.contains(document.activeElement)) {
-    document.getElementById('main')?.focus({ preventScroll: true });
-  }
   announce(userFolded ? 'Navigation hidden' : 'Navigation shown');
   requestAnimationFrame(() => dispatchEvent(new Event('resize')));
 }
@@ -715,7 +718,44 @@ function drawStudioRail(host, seq) {
   };
 
   // Project tools (2-column grid so Chapters/Notes keeps generous room even on 1280x800) and other projects stay pinned below.
-  const notesLink = h('a', { href: '#human-memory', class: 'rh-item rh-studio-notes' }, 'Notes');
+  let linkedFolder = '';
+  const notesLink = h('a', {
+    href: '#human-memory',
+    class: 'rh-item rh-studio-notes',
+    onclick: (e) => {
+      if (linkedFolder) return;
+      const chooserBtn = document.querySelector('#main .page.studio-table .tb-way-notes');
+      if (!chooserBtn) return;
+      e.preventDefault();
+      e.stopPropagation();
+      chooserBtn.click();
+      const syncNotesChooser = () => {
+        const leaf = document.querySelector('#main .page.studio-table .tb-notes-leaf');
+        const open = Boolean(leaf && !leaf.hidden);
+        notesLink.setAttribute('aria-expanded', String(open));
+        if (!open) {
+          const attached = document.querySelector('#main .page.studio-table .tb-ways a.tb-way[href*="#human-memory/f/"]');
+          if (attached) {
+            const href = attached.getAttribute('href');
+            linkedFolder = decodeURIComponent(href.replace(/^#human-memory\/f\//, ''));
+            studioExtraCache.set(ms.id, { folders: [linkedFolder], at: Date.now() });
+            notesLink.href = href;
+            notesLink.title = linkedFolder;
+            notesLink.removeAttribute('aria-expanded');
+          }
+        }
+      };
+      syncNotesChooser();
+      const leaf = document.querySelector('#main .page.studio-table .tb-notes-leaf');
+      if (leaf) {
+        const mo = new MutationObserver(() => {
+          syncNotesChooser();
+          if (leaf.hidden) mo.disconnect();
+        });
+        mo.observe(leaf, { attributes: true, attributeFilter: ['hidden'] });
+      }
+    },
+  }, 'Notes');
   const toolsGrid = h('div', { class: 'rh-tools-grid' },
     h('button', { type: 'button', class: 'rh-item', onclick: () => openStudioPanel('people') }, 'People'),
     notesLink,
@@ -806,9 +846,11 @@ function drawStudioRail(host, seq) {
     const folders = extra.folders || [];
     const first = folders[0];
     const folderPath = typeof first === 'string' ? first : first?.path || first?.folder || '';
+    linkedFolder = folderPath;
     if (folderPath) {
       notesLink.href = '#human-memory/f/' + enc(folderPath);
       notesLink.title = folderPath;
+      notesLink.removeAttribute('aria-expanded');
     } else {
       notesLink.href = '#human-memory';
       notesLink.removeAttribute('title');
@@ -1079,17 +1121,23 @@ export function initRail() {
   if (savedRailW >= RAIL_MIN_W) applyRailWidth(savedRailW);
   if (resizeHandle) {
     let dragging = false;
+    let moved = false;
+    let startX = 0;
     resizeHandle.addEventListener('pointerdown', (e) => {
       if (e.button !== 0 || !isLeft()) return;
       e.preventDefault();
       e.stopPropagation();
       dragging = true;
+      moved = false;
+      startX = e.clientX;
       resizeHandle.classList.add('resizing');
       document.documentElement.classList.add('rail-resizing');
       try { resizeHandle.setPointerCapture(e.pointerId); } catch {}
     });
     resizeHandle.addEventListener('pointermove', (e) => {
       if (!dragging) return;
+      if (!moved && Math.abs(e.clientX - startX) <= 2) return;
+      moved = true;
       applyRailWidth(e.clientX);
     });
     const endResize = (e) => {
@@ -1098,7 +1146,7 @@ export function initRail() {
       resizeHandle.classList.remove('resizing');
       document.documentElement.classList.remove('rail-resizing');
       try { resizeHandle.releasePointerCapture(e.pointerId); } catch {}
-      applyRailWidth(e.clientX, { save: true, notify: true });
+      if (moved) applyRailWidth(e.clientX, { save: true, notify: true });
     };
     resizeHandle.addEventListener('pointerup', endResize);
     resizeHandle.addEventListener('pointercancel', () => {
