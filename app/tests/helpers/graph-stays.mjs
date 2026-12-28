@@ -70,13 +70,13 @@ export async function stays(drawings) {
           const maxX = box ? box.x + box.width - 12 : 1268, maxY = box ? box.y + box.height - 70 : 730;
           const spots = await frame().evaluate(() => {
             const out = [];
-            const titles = typeof window.graph?.titles === 'function' ? window.graph.titles() : [];
+            const titles = typeof window.__pf?.titles === 'function' ? window.__pf.titles() : [];
             for (const t of titles) {
               if (Array.isArray(t?.box) && t.box.length === 4) {
                 out.push([(t.box[0] + t.box[2]) / 2, (t.box[1] + t.box[3]) / 2]);
               }
             }
-            const shapes = typeof window.graph?.shapes === 'function' ? window.graph.shapes() : [];
+            const shapes = typeof window.__pf?.shapes === 'function' ? window.__pf.shapes() : [];
             for (const s of shapes) {
               if (Array.isArray(s) && s.length >= 2) {
                 const h = s[2] || 0;
