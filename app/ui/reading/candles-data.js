@@ -238,16 +238,7 @@ export function buildCandleTable(data, { month = null, active = null } = {}) {
   const latestRow = active?.book ? { book: active.book, chapter: active.chapter, to: 0 } : rows.at(-1);
   const currentBookId = latestRow?.book || null;
   const currentBookRows = currentBookId ? (books.get(currentBookId)?.rows || []) : [];
-  const currentBookPace = pace(currentBookRows) || overallPace || (() => {
-    const valid = currentBookRows.filter(r => r.kind !== 'aside' && r.words >= 80 && r.seconds >= 60);
-    if (!valid.length) return null;
-    const secs = sum(valid, 'seconds'), wds = sum(valid, 'words');
-    const pgs = valid.reduce((n, r) => n + (r.pages || r.words / 250), 0);
-    if (secs < 60 || wds < 80) return null;
-    const wpm = Math.round(wds * 60 / secs);
-    if (wpm < 40 || wpm > 900) return null;
-    return { wpm, pph: Math.max(1, Math.round(pgs * 3600 / secs)), printed: valid.every(r => r.printed), tentative: true };
-  })();
+  const currentBookPace = pace(currentBookRows) || overallPace;
 
   const candles = slots.filter(s => s.day);
   const todaySlot = slots.find(s => s.isToday && s.day) || null;

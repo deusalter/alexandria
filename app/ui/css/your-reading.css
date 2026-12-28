@@ -137,10 +137,12 @@
 }
 html[data-theme=legenda] .cd-fl-outer {
   fill: var(--lg-yolk, #F3CD2B);
-  stroke: var(--ground-ink);
+  stroke: var(--p-you, #2438C8);
+  stroke-width: 1.25;
 }
 html[data-theme=legenda][data-light=day] .cd-fl-outer {
   fill: var(--lg-tomato, #E2452B);
+  stroke: var(--p-you, #2438C8);
 }
 html[data-theme=legenda][data-light=day] .cd-fl-inner {
   fill: var(--lg-yolk, #F3CD2B);
@@ -152,23 +154,66 @@ html[data-theme=proof] .cd-fl-outer {
 html[data-theme=proof][data-light=night] .cd-fl-inner {
   fill: #fff4dd;
 }
+html[data-theme=zwischenraum] .cd-fl-outer {
+  fill: none;
+  stroke: none;
+}
+html[data-theme=zwischenraum] .cd-fl-inner {
+  fill: #fff7ea;
+  filter: blur(0.6px);
+}
 html[data-theme=mordant] .cd-fl-outer {
   fill: var(--accent);
   stroke: var(--ground-ink);
   stroke-width: 1.3;
 }
-html[data-theme=lucubration] .cd-fl-outer {
-  fill: #eeac56;
+html[data-theme=mordant][data-light=day] .cd-fl-outer {
+  fill: #e06a24;
+  stroke: #24201C;
+}
+html[data-theme=mordant][data-light=day] .cd-fl-inner {
+  fill: #fff3c4;
+}
+html[data-theme=lucubration][data-light=night] .cd-fl-outer {
+  fill: #ffaa44;
   stroke: none;
+  filter: drop-shadow(0 0 6px rgba(255, 168, 68, 0.72));
+}
+html[data-theme=lucubration][data-light=day] .cd-fl-outer {
+  fill: #d88a28;
+  stroke: rgba(62, 46, 28, 0.45);
+  stroke-width: 0.9;
 }
 html[data-theme=engine] .cd-fl-outer {
   fill: none;
   stroke: var(--accent);
   stroke-width: 1.6;
 }
+html[data-theme=engine] .cd-fl-line {
+  stroke: var(--accent);
+  stroke-width: 0.95;
+}
 html[data-theme=engine] .cd-fl-inner {
   fill: var(--accent);
-  opacity: 0.25;
+  opacity: 0.22;
+}
+html[data-theme=glossa] .cd-fl-outer {
+  fill: var(--p-you, #B8321A);
+  stroke: none;
+}
+html[data-theme=glossa] .cd-fl-line {
+  stroke: var(--leaf);
+  stroke-width: 0.8;
+}
+html[data-theme=habitus] .cd-fl-outer {
+  fill: var(--accent);
+  stroke: var(--ground-ink);
+  stroke-width: 1.1;
+}
+html[data-theme=selvedge] .cd-fl-outer {
+  fill: var(--accent);
+  stroke: var(--ground-ink);
+  stroke-width: 1.1;
 }
 html[data-theme=tacet] .cd-fl-outer {
   fill: var(--p-you, #D23417);

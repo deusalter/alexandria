@@ -391,28 +391,32 @@ export function mount(main, _route, ctx) {
           ? `${formatDuration(slot.seconds)} today${pauses}`
           : `${dateLong(slot.date)} · ${formatDuration(slot.seconds)}${pauses}`;
 
-        // Anchor directly to today's flame:
-        // - If there is clear vertical air over today's flame without crowding a much taller neighbour, center right over the flame.
-        // - If a taller neighbour looms immediately to the left and there is clean open air to the right of today's flame, stand beside the flame to its right.
-        const nearbyLeft = layout.candles.filter(c => c !== todayCandle && c.x < todayCandle.x && todayCandle.x - c.x < 180 * scale);
+        // Anchor directly to today's flame with at least 18 px of clean air above the light/aura
+        // (works whether today's candle is the tallest of the week or a 1-minute stub!).
+        const hasStreak = Boolean(streakText && activeRun?.active);
+        const estCalloutH = (hasStreak ? 70 : 48) * scale;
+        const auraClear = (slot.burning ? 68 : 28) * scale; // >= 48px flame+aura + >= 20px pure air
+        const nearbyLeft = layout.candles.filter(c => c !== todayCandle && c.x < todayCandle.x && todayCandle.x - c.x < 130 * scale);
         const nearbyPeak = nearbyLeft.length ? Math.min(...nearbyLeft.map(c => c.wickY)) : todayCandle.wickY;
-        const leftLooms = nearbyPeak < todayCandle.wickY - 54 * scale;
-        const rightLimit = layout.book ? layout.book.x - 18 * scale : layout.W - 18 * scale;
-        const rightStart = todayCandle.x + Math.max(28, todayCandle.w * 0.65 + 16) * scale;
+        const idealTop = todayCandle.wickY - auraClear - estCalloutH;
+        const threadClears = nearbyPeak >= todayCandle.wickY - 46 * scale;
+        const rightLimit = layout.book ? layout.book.x - 16 * scale : layout.W - 16 * scale;
+        const rightStart = todayCandle.x + Math.max(44, todayCandle.w * 0.65 + 28) * scale;
         const roomRight = rightLimit - rightStart;
 
         let cls = 'cd-note cd-note-today cd-center';
         let lx, ly;
-        if (leftLooms && roomRight >= 195 * scale) {
-          // Place cleanly to the right of today's burning flame — unmistakably tethered to today, clear of every thread
+        if ((idealTop < 4 || !threadClears) && roomRight >= 195 * scale) {
+          // No room above (tallest candle of the week) or taller left neighbour's thread crowds the top:
+          // place cleanly to the right of today's flame with generous air from the light!
           cls = 'cd-note cd-note-today';
           lx = rightStart;
-          ly = Math.max(8, todayCandle.wickY - (streakText && activeRun?.active ? 54 : 38) * scale);
+          ly = Math.max(8, Math.min(layout.tableY - estCalloutH - 20 * scale, todayCandle.wickY - (hasStreak ? 50 : 34) * scale));
         } else {
-          // Center directly over today's flame, high enough to clear the flame and any incoming thread
-          const clearTop = Math.min(todayCandle.wickY - (slot.burning ? 104 : 78) * scale, nearbyPeak - 64 * scale);
+          // Center directly over today's flame with >= 18px of air above the light (and clear of incoming threads)
+          const clearTop = threadClears ? idealTop : Math.min(idealTop, nearbyPeak - estCalloutH - 22 * scale);
           lx = Math.max(150 * scale, Math.min(layout.W - 150 * scale, todayCandle.x));
-          ly = Math.max(6, clearTop);
+          ly = Math.max(4, clearTop);
         }
 
         calloutsLayer.append(h('div', {
