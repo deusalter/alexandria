@@ -48,6 +48,7 @@ await check('Marks appears beside Contents, remembers the tab and opens the chos
   await p.keyboard.press('Escape'); await contents.click();
   equal(await p.getByRole('tab', { selected: true }).textContent(), 'Marks', 'last used');
   equal(await mark.count(), 1, 'one passage');
+  ok(/, page [\d,]+$/.test(await mark.getAttribute('aria-label')), 'the page is named separately');
   equal(await mark.locator('.pp-q').textContent(), words, 'the chosen words');
   ok((await p.textContent('.pp-head')).includes('Loomings'), 'the chapter above them');
   await mark.click();
