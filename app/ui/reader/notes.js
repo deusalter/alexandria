@@ -396,7 +396,7 @@ export function makeNotes(o) {
     onClose: ({ reason }) => {
       bar.hidden = true;
       held = null;
-      if (reason === 'escape') getSelection()?.removeAllRanges();
+      if (reason === 'escape' || reason === 'outside-page') getSelection()?.removeAllRanges();
       if (getSelection()?.isCollapsed) light(null);
     },
   });
