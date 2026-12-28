@@ -370,8 +370,9 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
 
   function scrollerReady() {
     const sc = flow.scroller;
-    if (!sc) return true;
-    return Boolean(sc.isConnected && sc.clientWidth > 0 && sc.clientHeight > 0);
+    if (sc && !sc.isConnected) return false;
+    const g = flow.geo;
+    return Boolean(g && g.W > 0 && g.H > 0);
   }
 
   function setMetrics() {
@@ -654,7 +655,8 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
 
   async function startIdleRefine() {
     const runKey = currentKey;
-    if (!runKey || dead || refining || model.complete) return;
+    const sc = flow.scroller;
+    if (!runKey || dead || refining || model.complete || (sc && (!sc.isConnected || sc.clientWidth < 1 || sc.clientHeight < 1))) return;
     refining = true;
     measuredSinceSave = 0;
     try {
