@@ -106,6 +106,20 @@ try {
       await page.evaluate(count => { ALEXANDRIA.works.find(w => w.title === 'Manners').chapterCount = count; }, saved);
     }
   });
+  await runner.check('an index change during a passage lookup leaves a matching chapter intact', async () => {
+    const passage = /\\/api\\/search\\?kind=passage/;
+    let tries = 0;
+    const busy = route => {
+      tries++;
+      return route.fulfill({ status: 503, json: { error: 'The archive changed while searching.' } });
+    };
+    await page.route(passage, busy);
+    try {
+      await page.fill(field, 'Ma '); await settled();
+      assert.match(await choice.getAttribute('data-id'), /^chapters /);
+      assert.equal(tries, 2);
+    } finally { await page.unroute(passage, busy); }
+  });
   await runner.check('a longer name marks the passage and Enter opens the same note', async () => {
     await page.fill(field, 'Mara'); await settled();
     await page.waitForSelector('.fi-see .sheet mark');

@@ -290,10 +290,22 @@ function askFor(words) {
     inflight = ctrl;
     let got = sofar = { typed: words, chapters: [], notes: [], plans: [], words: [], total: 0 }, left = 3; const many = stood?.words === words ? Math.max(FIRST_PART, Math.min(PART, stood.got.words.length)) : FIRST_PART; // as many as are shown
     const here = part => { if (ctrl.signal.aborted) return; Object.assign(got, part); if (--left && searching() && field.value === words) look(false); };
+    // Indexing can change the snapshot while a passage worker is reading it.
+    // Retry that read once. A busy index must not erase a known chapter name.
+    const read = () => passages(words, 0, many, ctrl.signal, asTyped.has(words) || onPage(words) ? '' : words);
+    const inBooks = async () => {
+      try { return await read(); } catch (e) {
+        if (e.status !== 503 || ctrl.signal.aborted) throw e;
+        try { return await read(); } catch (again) {
+          if (again.status !== 503) throw again;
+          return { hits: [], total: 0, why: again.message };
+        }
+      }
+    };
     try {
       await Promise.all([ // the books are asked first, and do not wait for the notes
         chapters(words, ctrl.signal).then(chapters => here({ chapters })),
-        Promise.all([passages(words, 0, many, ctrl.signal, asTyped.has(words) || onPage(words) ? '' : words), planHits(words, ctrl.signal).catch(() => [])]).then(([found, plans]) => here({ instead: found.instead, guess: found.guess, told: found.told, plans, words: found.hits.map(hitOf), total: found.total })),
+        Promise.all([inBooks(), planHits(words, ctrl.signal).catch(() => [])]).then(([found, plans]) => here({ why: found.why, instead: found.instead, guess: found.guess, told: found.told, plans, words: found.hits.map(hitOf), total: found.total })),
         notes(words, ctrl.signal).catch(() => []).then(yours => here({ notes: yours })), studying,
         // The earlier days may take a second when there are thousands of pages: the rest does not wait for them that long.
         Promise.race([earlier(words, ctrl.signal).catch(() => { if (ctrl.signal.aborted && asked.get(words) === got) asked.delete(words); return []; }).then(cut => { if (ctrl.signal.aborted || !cut.length) return; got.earlier = cut; if (searching() && field.value === words) look(false); }), new Promise(r => setTimeout(r, 300))])]); late = ctrl;
@@ -369,7 +381,7 @@ function find(typed) {
   hits.earlier = cut;
   // A book found by its title stands under Books, once: not again among the words in it.
   const inBooks = all.filter(x => x.chapter || !hits.books.some(b => b.work === x.work)); let total = every - (all.length - inBooks.length);
-  hits.chapters = chapters; hits.words = inBooks; hits.folders = notes.folders || [];
+  hits.chapters = chapters; hits.words = here ? inBooks : inBooks.filter(x => !x.near); hits.folders = notes.folders || [];
   if (!here && !notes.folders && !isTag && titles) {
     const name = nameAs(typed);
     hits.folders = titles.folders.filter(f => f.folded === name).map(folderRow);
@@ -773,7 +785,10 @@ function mark(into = true, moved = false) {
   const was = list.querySelector('[aria-selected=true]'), now = list.querySelector(`[data-i="${chosen}"]`);
   if (was && was !== now) was.setAttribute('aria-selected', 'false');
   if (now) { if (now !== was) { now.setAttribute('aria-selected', 'true'); field.setAttribute('aria-activedescendant', now.id); } if (into) (chosen ? now : list.firstChild).scrollIntoView({ block: 'nearest' }); } else field.removeAttribute('aria-activedescendant');
-  underline(now); aside = null; show(directory ? null : rows[chosen]);
+  // A partial word can still give way to a whole one. Show its line at
+  // once and open the preview once confirmed, or when chosen explicitly.
+  const provisional = rows[chosen]?.longer && asked.get(typed) === null && !selection?.moved;
+  underline(now); aside = null; show(directory || provisional ? null : rows[chosen]);
 }
 /** The chosen row has a line under it in the hand of the theme, thick under what was found. */
 function underline(row, afresh = false) {
