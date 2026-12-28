@@ -185,7 +185,7 @@ try {
     assert.ok(ch1.text.includes('## Survey Details'));
     assert.ok(ch1.text.includes('> The sea keeps no mark of its own.'));
     assert.ok(ch1.text.includes('- First sounding at dawn.\n- Consult the [Admiralty index](https://example.org/charts?a=1&b=2).'));
-    assert.ok(ch1.text.includes('\n\n#\n\n'), 'Scene break # should be preserved verbatim');
+    assert.ok(ch1.text.includes('\n\n***\n\n'), 'The Word scene break becomes a Markdown rule');
     assert.ok(ch1.text.includes('By noon the fog cleared -- leaving only salt.'), 'Double hyphens must not be rewritten');
     assert.ok(ch1.text.includes('[^1]: Admiralty chart no. 114, surveyed in *1853*.'));
     assert.ok(!ch1.text.includes('[^2]:'), 'Chapter 2 footnote must not leak into Chapter 1');

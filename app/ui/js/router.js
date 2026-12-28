@@ -10,6 +10,7 @@ import { through } from './read.js';
 import { state } from './state.js';
 import { store } from './store.js';
 import { followed } from './went.js';
+import { routeTitle } from './where.js';
 
 export const PLACES = [
   { id: 'library', key: '1', name: 'Library' },
@@ -37,7 +38,7 @@ export function bookName(id) {
   const w = (t.workId && A.get(t.workId)) || t;
   return w.short || w.title || '';
 }
-const PARTS = { templates: 'Templates', trash: 'Trash', marks: 'Marks', movein: 'Move in', new: 'New note' };
+const PARTS = { daybook: 'Daybook', templates: 'Templates', trash: 'Trash', marks: 'Marks', movein: 'Move in', new: 'New note' };
 /** What an address in Notes is called: a day, a note or a folder by its name, or one of the pages beside them. */
 function noteName(arg) {
   const m = A.get(arg), [kind, ...rest] = arg.split('/'); if (m) return date(m.date);
@@ -46,26 +47,7 @@ function noteName(arg) {
 }
 /** What an address is called: "Reader · Emma", "Notes · 3 Mar 2026". The book, never a place in it. */
 export function placeName(r) {
-  const p = PLACES.find(x => x.id === r.surface);
-  if (r.surface === 'settings' && r.arg) return 'Settings · ' + r.arg[0].toUpperCase() + r.arg.slice(1);
-  if (!p) return { 'your-reading': 'Your reading', nowhere: 'No such page', morning: 'Morning page', settings: 'Settings', export: 'Export', 'bring-in': 'Your draft', questions: 'Questions', sources: 'Sources', gathered: 'Side by side', versions: 'Two versions', days: 'Earlier days', errands: 'Reading reports', proposed: 'Proposed notes', two: 'Agents together', pharos: 'The Pharos' }[r.surface] || 'Library';
-  let what = (r.surface === 'library' && { classics: 'Ten classics', calibre: 'A Calibre library', waiting: 'Waiting for their book' }[r.arg]) || '';
-  if (r.surface === 'reader') what = bookName(r.arg || lastText('reader'));
-  else if (r.surface === 'studio') {
-    const rawArg = r.arg || lastText('studio');
-    if (rawArg === 'projects') {
-      what = 'All projects';
-    } else if (rawArg && rawArg.startsWith('folder/')) {
-      what = dec(rawArg.slice('folder/'.length));
-    } else {
-      const c = A.get(rawArg) || (rawArg && A.get(rawArg.split('/')[0]));
-      const m = c && (c.manuscriptId ? A.get(c.manuscriptId) : c);
-      what = (m && m.title) || '';
-    }
-  } else if (r.surface === 'graph' && r.arg) what = r.arg === 'days' ? 'Days' : 'Pictures';
-  else if (r.surface === 'human-memory' && r.arg) what = noteName(r.arg);
-  else if (r.surface === 'library' && r.arg?.endsWith('/details')) what = bookName(r.arg.split('/')[0]);
-  return p.name + (what ? ' · ' + what : '');
+  return routeTitle(r, { bookName, noteName, lastText, dec, A });
 }
 /** What one step in Back/Forward history is called: names the chapter in a book or draft so jumps inside one are distinct. */
 export function stepName(entry) {

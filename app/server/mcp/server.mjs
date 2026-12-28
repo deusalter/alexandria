@@ -24,6 +24,7 @@ import {
   entriesAsked,
   loadArchiveExclusionMap,
   matchExclusion,
+  passageRule,
   isMemoryEntryExcluded,
   recordOutbound,
   proposeNote,
@@ -331,7 +332,7 @@ export function createMcpDispatcher({ archiveDir, instructions, agent = 'claude'
     };
   }
 
-  async function loadPrivacyContext({ needFootnotes = false } = {}) {
+  async function loadPrivacyContext({ needFootnotes = false, fresh = false } = {}) {
     const exclusions = await exclusionsForAgents(resolvedArchiveDir);
     if (exclusions.items.length === 0) {
       return { exclusions, archiveMap: null };
@@ -345,7 +346,7 @@ export function createMcpDispatcher({ archiveDir, instructions, agent = 'claude'
     } catch {}
     const now = Date.now();
     if (
-      !needFootnotes &&
+      !fresh && !needFootnotes &&
       cachedPrivacy &&
       cachedPrivacy.exMtime === exMtime &&
       cachedPrivacy.exSize === exSize &&
@@ -389,6 +390,7 @@ export function createMcpDispatcher({ archiveDir, instructions, agent = 'claude'
             workId: a.workId || null,
             textId: a.textId || null,
             target: a.target || null,
+            further: a.further, unplacedBlocks: a.unplacedBlocks,
           });
         }
       }
@@ -456,7 +458,7 @@ export function createMcpDispatcher({ archiveDir, instructions, agent = 'claude'
         if (!ref) return false;
         if (own) nowOf.set(r.entity_id, ref);
         const ex = own ? own.hit : matchExclusion(exclusions, ref, meta, archiveMap) ||
-          (r.kind === 'note' && r.block_id ? matchExclusion(exclusions, r.block_id, { workId: r.work_id, textId: r.text_id }, archiveMap) : null);
+          (r.kind === 'note' && passageRule({ target: r.block_id, further: r.further, unplacedBlocks: r.unplacedBlocks }, id => matchExclusion(exclusions, id, { workId: r.work_id, textId: r.text_id }, archiveMap)));
         if (!ex) return true;
         const named = r.kind === 'book' ? ex.ref : ref;
         if (!refused.has(named)) {
@@ -799,7 +801,7 @@ export function createMcpDispatcher({ archiveDir, instructions, agent = 'claude'
     if (ann) {
       const ex =
         matchExclusion(exclusions, ann.id, { workId: ann.workId, textId: ann.textId, kind: 'note' }, archiveMap) ||
-        (ann.target ? matchExclusion(exclusions, ann.target, { workId: ann.workId, textId: ann.textId }, archiveMap) : null);
+        passageRule(ann, id => matchExclusion(exclusions, id, { workId: ann.workId, textId: ann.textId }, archiveMap));
       if (ex) return await blockAndLog(ann.id, ex, 'This note is marked private and will not be sent to agents.');
       const body = [ann.quote ? `Quote: "${await say.on(ann.textId, ann.quote, false)}"` : null, ann.note ? `Note: ${await say.on(ann.textId, ann.note)}` : null].filter(Boolean).join('\n');
       await went({ items: [{ ref: ann.id, workId: ann.workId, kind: 'note', title: `Note ${ann.id}`, text: body }] });
@@ -845,7 +847,7 @@ export function createMcpDispatcher({ archiveDir, instructions, agent = 'claude'
         if (kind && a.kind !== kind) continue;
         const ex =
           matchExclusion(exclusions, a.id, { workId: a.workId, textId: a.textId, kind: 'note' }, archiveMap) ||
-          (a.target ? matchExclusion(exclusions, a.target, { workId: a.workId, textId: a.textId }, archiveMap) : null);
+          passageRule(a, id => matchExclusion(exclusions, id, { workId: a.workId, textId: a.textId }, archiveMap));
         if (ex) {
           excluded.push({ ref: a.id, matchedExclusion: ex.ref, reason: ex.reason || 'Marked never to be sent.' });
           continue;
@@ -1096,7 +1098,7 @@ export function createMcpDispatcher({ archiveDir, instructions, agent = 'claude'
     // What is about the person is one list, whoever was told, and what they took back of it goes to nobody.
     const entries = [...(args?.kind && args.kind !== 'understanding' ? [] : about.goes), ...all.filter((e) => e.about !== 'you')];
     const needFootnotes = entries.some(entryNeedsFullExclusionMap);
-    const { exclusions, archiveMap } = await loadPrivacyContext({ needFootnotes });
+    const { exclusions, archiveMap } = await loadPrivacyContext({ needFootnotes, fresh: true });
     const open = [];
     const excluded = [];
     for (const e of entries) {
@@ -1128,7 +1130,7 @@ export function createMcpDispatcher({ archiveDir, instructions, agent = 'claude'
 
   // Nothing about the reader: here nobody can look whether they said it. In a conversation in the app their words are there (agents/threads.mjs).
   async function runAddOwnMemory(args) {
-    const note = await noteForTheWork(resolvedArchiveDir, args || {}, await loadPrivacyContext({ needFootnotes: entryNeedsFullExclusionMap(args) }));
+    const note = await noteForTheWork(resolvedArchiveDir, args || {}, await loadPrivacyContext({ fresh: true, needFootnotes: entryNeedsFullExclusionMap(args) }));
     if (note.no) return toolResult(note.no, { isError: true });
     const entry = await addMemoryEntry(resolvedArchiveDir, canonicalAgent, note.entry, { stands: true });
     await recordOutbound(resolvedArchiveDir, {
@@ -1147,7 +1149,7 @@ export function createMcpDispatcher({ archiveDir, instructions, agent = 'claude'
       return toolResult('id is required.', { isError: true });
     }
     const existing = await getMemoryEntry(resolvedArchiveDir, id);
-    const { exclusions, archiveMap } = await loadPrivacyContext({ needFootnotes: entryNeedsFullExclusionMap(existing) || entryNeedsFullExclusionMap(args) });
+    const { exclusions, archiveMap } = await loadPrivacyContext({ fresh: true, needFootnotes: entryNeedsFullExclusionMap(existing) || entryNeedsFullExclusionMap(args) });
     if (existing && exclusions.items.length > 0) {
       const ex = isMemoryEntryExcluded(exclusions, existing, archiveMap);
       if (ex) {

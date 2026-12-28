@@ -531,7 +531,7 @@ html[data-theme=engine] .cd-pop {
 }
 .cd-min-input:focus {
   outline: none;
-  border-bottom-color: var(--accent-ink, var(--accent));
+  border-bottom-color: var(--focus, var(--accent));
 }
 .cd-min-unit {
   font: 13px/1.2 var(--f-you);
