@@ -431,10 +431,13 @@ void main(){
     cc = mix(cc, vec3(0.84, 0.93, 1.0) * (0.55 + 0.45 * smoothstep(-0.2, 0.6, dot(d, uSun))), frs);
     col = mix(col, cc, cl * hatch * (0.42 + 0.10 * alp) * cloudK);
   }
-  // night: the land under no sun, and (decoration) the year's own writing as faint lights on the dark side
-  vec3 nightTint = mix(vec3(0.022, 0.026, 0.048), vec3(0.026, 0.018, 0.056), ecl);
-  nightTint = mix(nightTint, vec3(0.022, 0.024, 0.052), noc);
-  vec3 night = col * mix(0.17, 0.24, noc) + nightTint;
+  // night: the land under moonlit earthshine, and (decoration) the year's own writing as faint lights on the dark side
+  vec3 vdir = normalize(uEye - d);
+  vec3 nightTint = mix(vec3(0.036, 0.044, 0.080), vec3(0.034, 0.024, 0.068), ecl);
+  nightTint = mix(nightTint, vec3(0.026, 0.030, 0.064), noc);
+  float moonRelief = wet ? 1.0 : (0.86 + 0.28 * max(dot(n, vdir), 0.0));
+  float nightGain = wet ? mix(0.38, 0.28, noc) : mix(0.48, 0.34, noc);
+  vec3 night = col * nightGain * moonRelief + nightTint;
   float rec = texture(uF, vec3(tc, float(f))).g;
   // each light is a point, as many as the writing of this year and the last there: a stipple, not a wash
   float dens = 1.0 - exp(-rec * (0.35 + 0.08 * noc + 0.14 * ecl));
@@ -445,9 +448,8 @@ void main(){
   night += vec3(1.0, 0.75, 0.40) * lights * 0.9 * lBoost + vec3(0.92, 0.62, 0.32) * dens * (0.05 + 0.03 * noc + 0.03 * ecl) * uDecor * uNight * (1.0 - isPlate);
   col = mix(night, col, day);
   // the air: at the limb and toward the horizon, Leonardo's haze (decoration; globe only, never washes the flat sheet)
-  vec3 vdir = normalize(uEye - d);
   float rim = pow(1.0 - max(dot(d, vdir), 0.0), 3.0);
-  vec3 airC = mix(vec3(0.62, 0.66, 0.80), vec3(0.95, 0.80, 0.62), pow(max(dot(vdir, uSun), 0.0), 4.0) * 0.4) * max(day, 0.08);
+  vec3 airC = mix(vec3(0.62, 0.66, 0.80), vec3(0.95, 0.80, 0.62), pow(max(dot(vdir, uSun), 0.0), 4.0) * 0.4) * max(day, 0.24);
   airC = mix(airC, mix(vec3(0.96, 0.52, 0.42), vec3(1.0, 0.76, 0.44), smoothstep(-0.2, 0.7, dot(d, uSun))) * max(day, 0.22), alp);
   airC = mix(airC, vec3(0.64, 0.54, 0.84) * 0.65 + vec3(0.95, 0.74, 0.42) * max(day, 0.05) * 0.5, noc);
   airC = mix(airC, vec3(0.68, 0.88, 1.0) * max(day, 0.18), frs);
@@ -557,7 +559,7 @@ void main(){
   airC = mix(airC, mix(vec3(0.46, 0.40, 0.76), vec3(0.98, 0.74, 0.42), dayK), noc);
   airC = mix(airC, vec3(0.64, 0.86, 0.99), frs);
   airC = mix(airC, vec3(0.74, 0.50, 0.96), ecl);
-  float glowK = mix(dayK, max(dayK, 0.38), max(alp, max(noc, ecl)));
+  float glowK = mix(max(dayK, 0.22), max(dayK, 0.38), max(alp, max(noc, ecl)));
   col = mix(col, airC, glow * glowK * (0.85 + 0.10 * alp) * uDecor * (1.0 - isPlate) * (1.0 - uMorph));
   // Codex Swiss vellum atlas plate: engraved double neatline and 15-degree compass degree ticks around the globe
   if (vel > 0.001 && uMorph < 0.99) {
