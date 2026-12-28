@@ -16,6 +16,7 @@ export function margin(P, n, scroll, body, written = () => null) {
     lines = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   let out = [],
     into = [],
+    incomingOnly = false,
     frame = 0,
     held = false, // the mouse is down here: nothing moves, and nothing is drawn anew
     waits = false,
@@ -108,11 +109,17 @@ export function margin(P, n, scroll, body, written = () => null) {
         }, 'mg-more'),
       });
     into.unshift(...drafts);
+    const incomingCount = all.length + days.length;
+    if (!into.length) incomingOnly = false;
+    const shownInto = incomingOnly && out.length
+      ? [{ el: b('← Links out', () => { incomingOnly = false; own = 0; say(last); }, 'mg-switch') }, ...into]
+      : into;
     // Drawn again, the keyboard stays on what it was on, or else where it was, and nothing moves under you.
     const had = document.activeElement,
       at = [...box.querySelectorAll('a, button')].indexOf(had),
       was = at < 0 ? null : [whatIs(had), had.textContent];
-    box.replaceChildren(lines, ...into.map(x => x.el), ...out.map(x => x.el)); // Tab goes to what leads here first
+    box.replaceChildren(lines, ...shownInto.map(x => x.el), ...(incomingOnly ? [] : out.map(x => x.el))); // Tab goes to what leads here first
+    P.onBacklinks?.({ count: incomingCount, backlinks: all, days, incomingOnly });
     // At once, not in the next frame: until then all of it stands at the head of the margin, for whoever asks where it is.
     if (box.isConnected) place();
     else later();
@@ -223,42 +230,45 @@ export function margin(P, n, scroll, body, written = () => null) {
       drawn = Map.groupBy(body && out.length ? body.querySelectorAll('a.wl') : [], hrefOf);
     let end = 30 * u,
       before = {};
-    for (const [i, x] of out.entries()) {
-      // A link you are changing stays where it was until it is saved, and known again.
-      x.at = now && (now.lines[i] || (x.at?.box === now.box ? x.at : null));
-      if (x.at) x.at.box = now.box;
-      const a = x.book ? (x.at ? null : (x.words = standing(body, x))) : drawn.get(x.href)?.find(a => a.getClientRects().length),
-        here = x.at && !(a && a.compareDocumentPosition(now.box) & 4), // 4: the field comes after it
-        r = here ? { top: field + x.at.y, height: x.at.high } : a?.getClientRects()[0];
-      x.el.hidden = !r;
-      x.line = r && r.top + r.height / 2 - top + gone;
+    if (!incomingOnly) {
+      for (const [i, x] of out.entries()) {
+        // A link you are changing stays where it was until it is saved, and known again.
+        x.at = now && (now.lines[i] || (x.at?.box === now.box ? x.at : null));
+        if (x.at) x.at.box = now.box;
+        const a = x.book ? (x.at ? null : (x.words = standing(body, x))) : drawn.get(x.href)?.find(a => a.getClientRects().length),
+          here = x.at && !(a && a.compareDocumentPosition(now.box) & 4), // 4: the field comes after it
+          r = here ? { top: field + x.at.y, height: x.at.high } : a?.getClientRects()[0];
+        x.el.hidden = !r;
+        x.line = r && r.top + r.height / 2 - top + gone;
+      }
+      // The first link to a note can be folded away, and the next one stand further down: they go by where they stand.
+      for (const x of out.filter(x => x.line != null).sort((a, b) => a.line - b.line)) {
+        const { line } = x,
+          want = line - 14 * u;
+        x.el.classList.remove('short');
+        // Two pages of one book after each other: it is named once, as long as both are in sight.
+        x.el.classList.toggle('on-it-goes', !!x.book && before.book === x.book && want - end < 260 * u && !!x.el.querySelector('.mg-say'));
+        before = x;
+        if (end - want > 90 * u) x.el.classList.add('short'); // a line with many links: their names are enough
+        const y = Math.max(want, end);
+        x.el.style.top = y + 'px';
+        end = y + x.el.offsetHeight;
+        taken.push([y, end]);
+        end += x.el.classList.contains('short') ? 6 * u : gap;
+        threads.push([line, y + 14 * u, x.book]);
+      }
     }
-    // The first link to a note can be folded away, and the next one stand further down: they go by where they stand.
-    for (const x of out.filter(x => x.line != null).sort((a, b) => a.line - b.line)) {
-      const { line } = x,
-        want = line - 14 * u;
-      x.el.classList.remove('short');
-      // Two pages of one book after each other: it is named once, as long as both are in sight.
-      x.el.classList.toggle('on-it-goes', !!x.book && before.book === x.book && want - end < 260 * u && !!x.el.querySelector('.mg-say'));
-      before = x;
-      if (end - want > 90 * u) x.el.classList.add('short'); // a line with many links: their names are enough
-      const y = Math.max(want, end);
-      x.el.style.top = y + 'px';
-      end = y + x.el.offsetHeight;
-      taken.push([y, end]);
-      end += x.el.classList.contains('short') ? 6 * u : gap;
-      threads.push([line, y + 14 * u, x.book]);
-    }
-    // What leads here stands together, in the first room that holds all of it.
-    const after = x => (x.el.tagName === 'H3' ? 6 * u : gap),
-      high = into.reduce((n, x) => n + x.el.offsetHeight + after(x), 0);
+    // What leads here stands together, in the first room that holds all of it (or right at the top when toggled).
+    const activeInto = incomingOnly && out.length ? [...box.querySelectorAll(':scope > .mg-switch')].map(el => ({ el })).concat(into) : into;
+    const after = x => (x.el.tagName === 'H3' || x.el.classList.contains('mg-switch') ? 8 * u : gap),
+      high = activeInto.reduce((n, x) => n + x.el.offsetHeight + after(x), 0);
     let y = 30 * u;
-    for (const [a, z] of taken) if (y + high > a && y < z + gap) y = z + 2 * gap;
-    for (const x of into) {
+    if (!incomingOnly) for (const [a, z] of taken) if (y + high > a && y < z + gap) y = z + 2 * gap;
+    for (const x of activeInto) {
       x.el.style.top = y + 'px';
       y += x.el.offsetHeight + after(x);
     }
-    box.style.height = Math.max(y, end) + 'px';
+    box.style.height = Math.max(y, incomingOnly ? 0 : end) + 'px';
     const w = P.side.getBoundingClientRect().left - P.leaf.getBoundingClientRect().right;
     lines.replaceChildren(
       ...threads.map(([from, to, book]) => {
@@ -337,7 +347,64 @@ export function margin(P, n, scroll, body, written = () => null) {
       say(now);
       if (body) quotations();
     },
+    openBacklinks() {
+      if (!into.length) return;
+      if (out.length) {
+        incomingOnly = !incomingOnly;
+        own = 0;
+        say(last);
+        if (incomingOnly) {
+          scroll.scrollTop = 0;
+          follow();
+          box.querySelector('.mg-from, .mg-day, .mg-at')?.focus({ preventScroll: true });
+        }
+      } else {
+        const first = box.querySelector('.mg-from, .mg-day, .mg-at');
+        first?.focus();
+      }
+    },
   };
+}
+/** Renders inline backlinks for narrow viewports and Studio Beside. */
+export function backlinkList(backlinks = [], days = [], onOpenNote = null) {
+  const rows = [];
+  if (backlinks.length) {
+    rows.push(h('h3', null, 'Linked from'));
+    for (const l of backlinks) {
+      rows.push(
+        h(
+          'a',
+          {
+            class: 'ns-bl',
+            href: toNote(l.path),
+            onclick: onOpenNote
+              ? e => {
+                  if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+                  e.preventDefault();
+                  onOpenNote(l.path);
+                }
+              : null,
+          },
+          h('span', { class: 'mg-by' }, l.title || stem(l.path)),
+          onlyLeads(l) ? null : h('span', { class: 'mg-say' }, l.start == null ? plainLinks(l.text) : quoted(l.text, l.start, l.end)),
+        ),
+      );
+    }
+  }
+  if (days.length) {
+    rows.push(h('h3', null, 'Days'));
+    for (const d of days) {
+      rows.push(
+        h(
+          'a',
+          { class: 'ns-bl', href: `${HOME}/${d.id}` },
+          h('span', { class: 'mg-by' }, longDate(d.date)),
+          h('span', { class: 'mg-say' }, quoted(d.text, d.start, d.end)),
+        ),
+      );
+    }
+  }
+  return rows;
 }
 /** A page of a book beside the words you took from it: which it is, and how the book goes on there. */
 function bookPage(p) {
