@@ -160,7 +160,15 @@ export function createPharosSunrise(canvas, { reducedMotion = false } = {}) {
         const env = Math.max(Math.exp(-dx * dx * 1.45), Math.exp(-Math.pow((xm - sunX) / (pathHalfW * 2.1), 2)) * (1 - tp * 0.55) * 0.30);
         if (env > 0.04) {
           const patch = fbm(xm * 0.0045 + 1.7, yBase * 0.015 + 3.2);
-          const gAmt = clamp(env * smoothstep(0.26, 0.68, patch + env * 0.24) * mix(0.84, 1.08, climb), 0, 1);
+          let gAmt = clamp(env * smoothstep(0.26, 0.68, patch + env * 0.24) * mix(0.84, 1.08, climb), 0, 1);
+          if (gAmt > 0.01) {
+            const cueX = W * (W <= 760 ? 0.50 : 0.58), cueY = H - (W <= 760 ? 64 : clamp(H * 0.052, 34, 60) + 14);
+            const cd = Math.hypot((xm - cueX) / 170, (yBase - cueY) / 46);
+            gAmt *= smoothstep(0.42, 1.45, cd);
+            const navX = W - Math.max(56, W * 0.04), navY = H - Math.max(34, H * 0.036);
+            const nd = Math.hypot((xm - navX) / 110, (yBase - navY) / 44);
+            gAmt *= smoothstep(0.42, 1.40, nd);
+          }
           if (gAmt > 0.05) {
             const r = Math.round(mix(216, 255, gAmt)), g = Math.round(mix(126, 242, gAmt)), b = Math.round(mix(96, 196, gAmt));
             const a = clamp(0.16 + gAmt * 0.82, 0.14, 0.96).toFixed(3);

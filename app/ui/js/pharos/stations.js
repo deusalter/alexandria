@@ -204,7 +204,7 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
       }
     };
     flowPages();
-    const onReflow = () => { if (!destroyed && active === 1 && !marked) { flowPages(); updateAim(document.activeElement === spread); } };
+    const onReflow = () => { if (!destroyed && active === 1 && !marked) { flowPages(); updateAim(keyboardAim && document.activeElement === spread); } };
     document.fonts?.ready?.then(onReflow);
     window.addEventListener('resize', onReflow);
     cleanupStation = () => window.removeEventListener('resize', onReflow);
@@ -212,6 +212,7 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
     const visibleSentences = () => sentences.filter((s) => s.el.offsetParent !== null);
     let aimIdx = Math.min(1, Math.max(0, sentences.length - 1));
     let marked = false;
+    let keyboardAim = false;
 
     const updateAim = (show = false) => {
       const vis = visibleSentences();
@@ -268,7 +269,8 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
       const idx = Number(span.dataset.sent);
       if (Number.isFinite(idx) && sentences[idx]) markSentence([sentences[idx]]);
     });
-    spread.addEventListener('focus', () => { if (!marked) updateAim(true); });
+    spread.addEventListener('pointerdown', () => { keyboardAim = false; updateAim(false); });
+    spread.addEventListener('focus', () => { if (!marked && (keyboardAim || spread.matches(':focus-visible'))) updateAim(true); });
     spread.addEventListener('blur', () => updateAim(false));
 
     keyHandler = (e) => {
@@ -276,8 +278,8 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
       const vis = visibleSentences();
       if (!vis.length) return false;
       const pos = Math.max(0, vis.findIndex((s) => s.index === aimIdx));
-      if (e.key === 'ArrowDown' || e.key === 'ArrowRight') { aimIdx = vis[Math.min(vis.length - 1, pos + 1)].index; updateAim(true); return true; }
-      if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') { aimIdx = vis[Math.max(0, pos - 1)].index; updateAim(true); return true; }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowRight') { keyboardAim = true; aimIdx = vis[Math.min(vis.length - 1, pos + 1)].index; updateAim(true); return true; }
+      if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') { keyboardAim = true; aimIdx = vis[Math.max(0, pos - 1)].index; updateAim(true); return true; }
       if (e.key === 'Enter' || e.key === ' ') { if (sentences[aimIdx]?.el.offsetParent !== null) markSentence([sentences[aimIdx]]); return true; }
       return false;
     };
@@ -297,7 +299,7 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
     const ordered = [...others.slice(0, 5), moby, ...others.slice(5)];
     const stoneEls = [];
 
-    const openMarked = () => {
+    const openMarked = (fromKey = false) => {
       if (opened) { enter(3); return; }
       opened = true;
       cue.hidden = true;
@@ -309,7 +311,7 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
       );
       sky.append(card);
       announce('Moby-Dick: ' + markedQuote);
-      if (!autoOpen) requestAnimationFrame(() => { if (!destroyed && active === 2) nextBtn.focus({ preventScroll: true }); });
+      if (!autoOpen && fromKey) requestAnimationFrame(() => { if (!destroyed && active === 2) nextBtn.focus({ preventScroll: true }); });
     };
 
     const placeStones = () => {
@@ -321,16 +323,16 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
       });
     };
 
-    ordered.forEach((book) => {
+    ordered.forEach((book, idx) => {
       const isLit = book === moby;
       const label = book.short || book.title;
       const stone = h('button', {
         type: 'button', class: isLit ? 'ph-stone is-lit' : 'ph-stone',
-        style: { '--stone': book.spineColor || '#4A3E32' },
+        style: { '--stone': book.spineColor || '#4A3E32', '--twinkle': `${(idx * 0.73).toFixed(2)}s` },
         'aria-label': isLit ? `${label}, marked sentence` : label,
         'aria-expanded': isLit ? 'false' : null,
         tabindex: isLit ? '0' : '-1',
-        onclick: () => { if (isLit) openMarked(); },
+        onclick: (e) => { if (isLit) openMarked(e.detail === 0); },
       }, h('span', { class: 'ph-gem', 'aria-hidden': 'true' }), h('span', { class: 'ph-stone-name' }, label));
       if (isLit) litBtn = stone;
       stoneEls.push(stone);
@@ -347,7 +349,7 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
       if (e.target?.closest?.('.ph-nav, .ph-back')) return false;
       if (e.key === 'Enter' || e.key === ' ') {
         if (e.target === nextBtn) return false; // native button click advances once
-        openMarked();
+        openMarked(true);
         return true;
       }
       if (e.key === 'ArrowRight') { enter(3); return true; }
@@ -377,12 +379,14 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
       writeQuoted(markedQuote);
       sheetQuote.hidden = false;
       quoteBtn.classList.add('is-used');
+      quoteBtn.textContent = 'Quoted';
+      carry.classList.add('is-quoted');
       editor.focus({ preventScroll: true });
       announce('Quoted Moby-Dick onto your page.');
     };
 
-    const quoteBtn = h('button', { type: 'button', class: 'ph-quote-btn', onclick: quoteIntoSheet }, 'Quote');
-    const carry = h('aside', { class: 'ph-carry', 'aria-label': 'Marked passage' },
+    const quoteBtn = h('button', { type: 'button', class: quotedOnSheet ? 'ph-quote-btn is-used' : 'ph-quote-btn', onclick: quoteIntoSheet }, quotedOnSheet ? 'Quoted' : 'Quote');
+    const carry = h('aside', { class: quotedOnSheet ? 'ph-carry is-quoted' : 'ph-carry', 'aria-label': 'Marked passage' },
       h('blockquote', { class: 'ph-carry-quote' }, `\u201c${markedQuote}\u201d`),
       h('div', { class: 'ph-carry-foot' }, h('span', { class: 'ph-carry-src' }, 'Moby-Dick \u00b7 Loomings'), quoteBtn),
     );

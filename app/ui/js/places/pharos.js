@@ -76,7 +76,7 @@ export function mount(main, route, ctx) {
       const inArrival = phase === 'night' && stations.active === 0;
       title.style.opacity = inArrival ? String(info.nameAlpha.toFixed(3)) : '0';
       title.toggleAttribute('aria-hidden', !inArrival || info.nameAlpha < 0.05);
-      if (!reduced && pinnedTime == null && pinnedStation == null && !autoEntered && inArrival && t >= 10.6) {
+      if (!reduced && pinnedTime == null && pinnedStation == null && !autoEntered && inArrival && t >= 11.4) {
         autoEntered = true;
         stations.enter(1);
       }
