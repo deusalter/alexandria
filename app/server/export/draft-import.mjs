@@ -2060,7 +2060,7 @@ function parseDocxBuffer(buffer, filename, options = {}) {
   }
 
   const effectiveFinalTitle =
-    (typeof options.title === 'string' && options.title.trim()) || title || titleFromFilename(filename);
+    (typeof options.title === 'string' && options.title.trim()) || title || finalTitle;
 
   function isSplitHeading(p, idx, inPartWithH2) {
     if (splitMode === 'h1') return p.headingLevel === 1;
