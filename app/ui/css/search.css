@@ -5,17 +5,20 @@
   inset: 0;
   z-index: 45;
   display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: start center;
-  padding: clamp(calc(var(--bar-h) + var(--s-4)), 8.5vh, 10vh) var(--edge) clamp(var(--s-4), 6.5vh, 8vh);
-  background: var(--pf-veil, color-mix(in srgb, var(--ground) 36%, transparent));
+  padding: clamp(calc(var(--bar-h) + var(--s-2)), 5.5vh, 8.5vh) var(--edge) clamp(var(--s-3), 4.5vh, 7.5vh);
+  background: var(--pf-veil, color-mix(in srgb, var(--ground-ink) 16%, transparent));
   color: var(--ground-ink);
   font-family: var(--f-label);
+  opacity: 1;
+  transition: opacity var(--m-1, 140ms) var(--ease);
 }
 html[data-light=night] #finder {
-  background: var(--pf-veil, rgba(0, 0, 0, .42));
+  background: var(--pf-veil, color-mix(in srgb, #000 48%, transparent));
 }
 html[data-nav=left] #finder {
-  padding-top: clamp(var(--s-5), 8.5vh, 10vh);
+  padding-top: clamp(var(--s-4), 5.5vh, 8.5vh);
 }
 html[data-nav=left]:not([data-rail=over]):not([data-rail-folded=true]) #finder {
   padding-left: calc(var(--rail-w) + var(--edge));
@@ -28,19 +31,26 @@ html[data-nav=left]:not([data-rail=over]):not([data-rail-folded=true]) #finder {
   display: grid;
   grid-template: var(--s-7) auto minmax(0, 1fr) / minmax(0, 1fr);
   width: min(calc(1040 * var(--u)), 100%);
-  height: min(calc(740 * var(--u)), calc(100vh - var(--bar-h) - 14vh));
+  height: min(calc(760 * var(--u)), 100%);
   padding-top: var(--s-2);
   background: var(--pf-sheet, var(--ground)) var(--paper, none);
   color: var(--ground-ink);
-  border: var(--rule-w, 1px) var(--rule-style, solid) var(--pf-edge, color-mix(in srgb, var(--ground-ink) 28%, var(--rule)));
-  box-shadow: 0 calc(18 * var(--u)) calc(48 * var(--u)) var(--pf-shadow, color-mix(in srgb, #000 18%, transparent)), 0 calc(2 * var(--u)) calc(10 * var(--u)) color-mix(in srgb, #000 10%, transparent);
+  border: var(--rule-w, 1px) var(--rule-style, solid) var(--pf-edge, color-mix(in srgb, var(--ground-ink) 30%, var(--rule)));
+  box-shadow: 0 calc(16 * var(--u)) calc(44 * var(--u)) var(--pf-shadow, color-mix(in srgb, var(--ground-ink) 20%, transparent)), 0 calc(2 * var(--u)) calc(8 * var(--u)) color-mix(in srgb, var(--ground-ink) 10%, transparent);
   overflow: hidden;
+  transform: translate3d(0, 0, 0);
+  transition: transform var(--m-1, 140ms) var(--ease), opacity var(--m-1, 140ms) var(--ease);
 }
 html[data-light=night] .fi-sheet {
-  box-shadow: 0 calc(22 * var(--u)) calc(56 * var(--u)) var(--pf-shadow, rgba(0, 0, 0, .58)), 0 0 0 1px color-mix(in srgb, var(--ground-ink) 12%, transparent);
+  background: var(--pf-sheet, color-mix(in srgb, var(--ground) 92%, var(--ground-ink) 8%)) var(--paper, none);
+  box-shadow: 0 calc(20 * var(--u)) calc(54 * var(--u)) var(--pf-shadow, rgba(0, 0, 0, .62)), 0 0 0 1px color-mix(in srgb, var(--ground-ink) 12%, transparent);
 }
-#finder.fi-start .fi-sheet {
-  height: min(calc(500 * var(--u)), calc(100vh - var(--bar-h) - 18vh));
+@starting-style {
+  #finder:not([hidden]) { opacity: 0; }
+  #finder:not([hidden]) .fi-sheet { opacity: 0; transform: translate3d(0, calc(-6 * var(--u)), 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #finder, .fi-sheet { transition: none; }
 }
 #finder .fi-field input { font-size: min(var(--t-6), 8vw); }
 .fi-field .reading-files { font-family: var(--f-label); font-style: normal; font-variant-numeric: normal; }
@@ -51,7 +61,7 @@ html[data-light=night] .fi-sheet {
 .fi-short .fi-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fi-short .fi-hit { padding-block: var(--s-1) var(--s-2); min-height: var(--row-h); }
 .fi-short .fi-group { padding-top: var(--s-3); }
-.fi-resume { position: relative; height: var(--s-5); margin-block: var(--s-3) var(--s-5); color: var(--accent-ink); }
+.fi-resume { position: relative; height: var(--s-5); margin: var(--s-3) calc(28 * var(--u)) var(--s-5) calc(8 * var(--u)); color: var(--accent-ink); }
 .fi-strand, .fi-strand > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .fi-short.fi-many .fi-group { padding-block: var(--s-1); font-size: var(--t-3); }
 .fi-browse kbd { margin-left: var(--s-2); font: var(--t-1) var(--f-label); color: var(--ground-soft); }
@@ -66,10 +76,11 @@ html[data-light=night] .fi-sheet {
   #finder:not(.fi-start) .fi-body:not(.alone) .fi-hit[data-i="0"] .fi-under { margin-top: var(--s-1); }
   .fi-short .fi-hit[data-i="0"] .fi-name { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 }
-@media (max-width: 47.4375em) {
-  #finder { padding: var(--s-3); align-items: stretch; }
-  html[data-nav=left]:not([data-rail=over]):not([data-rail-folded=true]) #finder { padding-left: var(--s-3); }
-  .fi-sheet, #finder.fi-start .fi-sheet { --fi-pad: var(--s-4); width: 100%; height: 100%; }
+@media (max-width: 47.4375em), (max-height: 39.99375em) {
+  #finder { padding: 0; align-items: stretch; }
+  html[data-nav=left] #finder,
+  html[data-nav=left]:not([data-rail=over]):not([data-rail-folded=true]) #finder { padding: 0; }
+  .fi-sheet { --fi-pad: var(--edge); width: 100%; height: 100%; border: 0; box-shadow: none; }
   #finder .fi-field { gap: var(--s-2); }
   #finder:not(.fi-start) .fi-browse kbd { display: none; }
 }
@@ -127,7 +138,7 @@ html[data-light=night] .fi-sheet {
   .fi-see { margin-top: 0; padding-left: 0; border-left: 0; } .fi-see:not(:empty) { margin-left: calc(var(--fi-pad) * -1); padding-left: var(--fi-pad); }
 }
 .fi-over { margin: 0; font-size: var(--t-2); line-height: var(--l-2); color: var(--ground-soft); }
-.fi-title { width: fit-content; max-width: 100%; margin: calc(2 * var(--u)) 0 0; font: var(--title-style) var(--title-weight) var(--t-7)/1.06 var(--f-display); letter-spacing: -.018em; text-wrap: balance; } .fi-title.long { font-size: var(--t-6); line-height: 1.12; }
+.fi-title { width: fit-content; max-width: 100%; margin: var(--s-2) 0 0; font: var(--title-style) var(--title-weight) var(--t-7)/1.06 var(--f-display); letter-spacing: -.018em; text-wrap: balance; } .fi-title.long { font-size: var(--t-6); line-height: 1.12; }
 /* The whole book, from its first page to its last. */
 .fi-whole { min-height: calc(72 * var(--u)); padding-bottom: var(--s-4); } .fi-whole[hidden] { display: none; }
 .whole-book { position: relative; height: calc(72 * var(--u)); cursor: pointer; touch-action: manipulation; } .whole-line { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; } .whole-own { color: var(--ink-soft); } .whole-here { color: var(--accent); } html[data-theme=mordant] .whole-own { opacity: .5; } /* its leaves have colours of their own: the others step back */

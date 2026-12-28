@@ -99,7 +99,7 @@ try {
   });
   await runner.check('the bar beside a long passage stands in the margin, and Open ends where Close does', async () => {
     await type('lantern'); await page.waitForFunction(() => { const e = document.querySelector('.fi-see'); return e.scrollHeight > e.clientHeight + 40; });
-    const far = await page.evaluate(() => { const right = (e) => e.getBoundingClientRect().right, see = document.querySelector('.fi-see'), open = right(see.querySelector('.fi-go .primary')); return { bar: see.getBoundingClientRect().left + see.clientLeft + see.clientWidth - open, end: right(document.querySelector('.fi-field')) - open, out: right(see) - innerWidth }; });
+    const far = await page.evaluate(() => { const right = (e) => e.getBoundingClientRect().right, sheet = document.querySelector('.fi-sheet'), see = document.querySelector('.fi-see'), open = right(see.querySelector('.fi-go .primary')), sheetInnerRight = right(sheet) - (parseFloat(getComputedStyle(sheet).borderRightWidth) || 0); return { bar: see.getBoundingClientRect().left + see.clientLeft + see.clientWidth - open, end: right(document.querySelector('.fi-field')) - open, out: right(see) - sheetInnerRight }; });
     ok(far.bar >= 20 && Math.abs(far.end) <= 1 && Math.abs(far.out) <= 1, JSON.stringify(far));
     // Nor can it be moved sideways. These browsers draw no bar: an edge as wide takes the same room.
     const aside = await page.evaluate(() => { const see = document.querySelector('.fi-see'); see.style.borderRight = '15px solid transparent'; see.scrollLeft = 50; const by = see.scrollLeft; see.style.borderRight = ''; see.scrollLeft = 0; return by; });
