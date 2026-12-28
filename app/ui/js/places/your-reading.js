@@ -367,7 +367,16 @@ export function mount(main, _route, ctx) {
 
     const list = h('div', { class: 'cd-pop-rows' });
     for (const row of slot.rows) {
-      if (row.live) continue;
+      if (row.live) {
+        list.append(h('div', { class: 'cd-pop-row is-live' },
+          h('div', { class: 'cd-pop-line' },
+            h('strong', null, titleOf(row.book)),
+            h('span', { class: 'cd-pop-at' }, hourOf(row)),
+            h('span', { class: 'cd-trim-inline' }, `${formatDuration(row.seconds)} · reading now`)),
+          A.get(row.book) ? h('div', { class: 'cd-pop-acts' },
+            h('a', { class: 'word cd-open', href: '#reader/' + encodeURIComponent(row.chapter || row.book) }, 'Open')) : null));
+        continue;
+      }
       const { editor, keepBtn } = timeEditor(row);
       const rowEl = h('div', { class: 'cd-pop-row' },
         h('div', { class: 'cd-pop-line' },
@@ -1001,7 +1010,8 @@ export function mount(main, _route, ctx) {
     if (!cur || !A.get(cur.id)) { remaining = null; foreEdge = null; remainingForBook = null; return; }
     const saved = store.get('place.' + cur.id, null)?.book;
     if (Number.isFinite(saved)) cur.placeFrac = Math.max(0, Math.min(1, saved));
-    const key = cur.id + ':' + (cur.lastRow?.chapter || '') + ':' + (cur.lastRow?.to || 0) + ':' + (cur.pace?.wpm || 0) + ':' + (cur.rows?.length || 0) + ':' + (cur.placeFrac ?? '');
+    const overallPace = pace(countedRows(data?.rows || [])) || table?.overallPace || null;
+    const key = cur.id + ':' + (cur.lastRow?.chapter || '') + ':' + (cur.lastRow?.to || 0) + ':' + (cur.pace?.wpm || 0) + ':' + (overallPace?.wpm || 0) + ':' + (cur.rows?.length || 0) + ':' + (cur.placeFrac ?? '');
     if (remainingForBook === key) return;
     remainingForBook = key;
     openBook(cur.id).then(list => {
@@ -1014,7 +1024,8 @@ export function mount(main, _route, ctx) {
         if (ch && !cur.chapterTitle) cur.chapterTitle = ch.title || ch.short || ch.label || '';
         remaining = { remainingFrac: Math.max(0.14, 1 - cur.placeFrac), finished: cur.placeFrac >= 0.985, remainingPages: 0, remainingSeconds: 0 };
       } else {
-        remaining = bookRemaining(chapters, { ...cur, pace: pace(countedRows(cur.rows)) }, model);
+        const bookPace = pace(countedRows(cur.rows)) || overallPace;
+        remaining = bookRemaining(chapters, { ...cur, pace: bookPace }, model);
       }
       const notes = (A.annotations || []).filter(a => a.workId === cur.id);
       foreEdge = buildBookForeEdge(chapters, cur.rows, notes, { id: cur.id, pages: model.total, spineColor: bookColor(cur.id), placeFrac: cur.placeFrac });
