@@ -183,10 +183,15 @@ export function openLeaf(o = {}) {
   function viewportEdges() {
     const headElTop = document.getElementById('head');
     const headRect = headElTop?.getBoundingClientRect();
-    const headOpen = headRect && headRect.height > 0 && parseFloat(getComputedStyle(headElTop).opacity) > 0.1;
+    const headStyle = headElTop && getComputedStyle(headElTop);
     const isLeftBar = document.documentElement.dataset.nav === 'left';
+    const leftRailOpen = isLeftBar && (document.documentElement.dataset.railFolded !== 'true' || document.documentElement.dataset.railPeek === 'true');
+    const headOpen = headRect && headRect.width > 0 && headRect.height > 0 && parseFloat(headStyle.opacity) > 0.1 && headStyle.pointerEvents !== 'none';
+    const leftEdge = leftRailOpen && headElTop
+      ? Math.ceil(Math.max(headRect?.right || 0, headElTop.offsetWidth || 0)) + 8
+      : (headOpen && isLeftBar && headRect.right > EDGE ? Math.ceil(headRect.right) + 8 : EDGE);
     return {
-      left: headOpen && isLeftBar && headRect.right > EDGE ? Math.ceil(headRect.right) + 8 : EDGE,
+      left: leftEdge,
       right: innerWidth - EDGE,
       top: Math.max(EDGE, headOpen && !isLeftBar ? Math.ceil(headRect.bottom) + 6 : EDGE),
       bottom: innerHeight - EDGE,
@@ -227,7 +232,7 @@ export function openLeaf(o = {}) {
         : Math.max(MIN_H, Math.min(vhCap, innerHeight - 2 * EDGE));
       const snappedH = applyMaxHeight(capH, sc);
       const hNow = Math.min(el.offsetHeight || MIN_H, snappedH);
-      const x = Math.round(clamp(dragPos.x, EDGE, Math.max(EDGE, innerWidth - w - EDGE)));
+      const x = Math.round(clamp(dragPos.x, vp.left, Math.max(vp.left, vp.right - w)));
       const rawY = dragPos.aboveAnchor && anc ? Math.min(dragPos.bottom, anc.top - gap) - hNow : dragPos.y;
       const y = Math.round(clamp(rawY, EDGE, Math.max(EDGE, innerHeight - hNow - EDGE)));
       dragPos = { x, y, bottom: y + hNow, aboveAnchor: dragPos.aboveAnchor };
@@ -380,23 +385,34 @@ export function openLeaf(o = {}) {
     if (o.preferMargin && isSpread) {
       const rects = (typeof o.marginRects === 'function' ? o.marginRects() : [])
         .filter((r) => r && r.width > 4 && r.height > 4);
-      const pageRects = rects.filter((r) => (ancOnLeft ? (r.left + r.right) / 2 < mid : (r.left + r.right) / 2 >= mid));
-      const edgeLeft = pageRects.length ? Math.min(anc.left, ...pageRects.map((r) => r.left)) : anc.left;
-      const edgeRight = pageRects.length ? Math.max(anc.right, ...pageRects.map((r) => r.right)) : anc.right;
-      const mLeft = ancOnLeft ? vp.left : edgeRight + gap;
-      const mRight = ancOnLeft ? edgeLeft - gap : vp.right;
-      if (mRight - mLeft >= NARROW_MARGIN_W) {
+      const leftRects = rects.filter((r) => (r.left + r.right) / 2 < mid);
+      const rightRects = rects.filter((r) => (r.left + r.right) / 2 >= mid);
+      const edgeLeft = leftRects.length ? Math.min(ancOnLeft ? anc.left : Infinity, ...leftRects.map((r) => r.left)) : anc.left;
+      const edgeRight = rightRects.length ? Math.max(!ancOnLeft ? anc.right : -Infinity, ...rightRects.map((r) => r.right)) : anc.right;
+      const leftSpace = (edgeLeft - gap) - vp.left;
+      const rightSpace = vp.right - (edgeRight + gap);
+      let mSide = null, mLeft = 0, mRight = 0;
+      if (ancOnLeft && leftSpace >= NARROW_MARGIN_W) {
+        mSide = 'left'; mLeft = vp.left; mRight = edgeLeft - gap;
+      } else if (!ancOnLeft && rightSpace >= NARROW_MARGIN_W) {
+        mSide = 'right'; mLeft = edgeRight + gap; mRight = vp.right;
+      } else if (ancOnLeft && rightSpace >= NARROW_MARGIN_W) {
+        mSide = 'right'; mLeft = edgeRight + gap; mRight = vp.right;
+      } else if (!ancOnLeft && leftSpace >= NARROW_MARGIN_W) {
+        mSide = 'left'; mLeft = vp.left; mRight = edgeLeft - gap;
+      }
+      if (mSide) {
         const mw = Math.round(clamp(prefW, NARROW_MARGIN_W, mRight - mLeft));
         el.classList.toggle('is-narrow', mw < Math.round(270 * sc));
         el.style.width = mw + 'px';
         const snapped = applyMaxHeight(fullCap, sc);
         const actualH = Math.min(el.offsetHeight || naturalH, snapped);
-        const x = ancOnLeft ? Math.round(mRight - mw) : Math.round(mLeft);
+        const x = mSide === 'left' ? Math.round(mRight - mw) : Math.round(mLeft);
         const y = Math.round(clamp(anc.top, box.top, Math.max(box.top, box.bottom - actualH)));
         el.style.left = x + 'px';
         el.style.top = y + 'px';
         el.dataset.side = 'margin';
-        el.style.setProperty('--lf-ox', ancOnLeft ? '100%' : '0%');
+        el.style.setProperty('--lf-ox', mSide === 'left' ? '100%' : '0%');
         el.style.setProperty('--lf-oy', '0%');
         el.style.setProperty('--lf-from-y', '-6px');
         chosenSide = 'margin';
@@ -593,6 +609,13 @@ export function openLeaf(o = {}) {
     for (const [name, fn] of waits) document.addEventListener(name, fn, true);
   };
   const onResize = () => place();
+  const railObserver = new MutationObserver(() => {
+    if (isOpen && el.isConnected) place({ refit: true });
+  });
+  railObserver.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ['data-nav', 'data-rail', 'data-rail-folded', 'data-rail-peek'],
+  });
 
   document.addEventListener('pointerdown', onOutside, true);
   addEventListener('resize', onResize);
@@ -604,6 +627,7 @@ export function openLeaf(o = {}) {
   }
 
   function cleanup() {
+    railObserver.disconnect();
     document.removeEventListener('pointerdown', onOutside, true);
     removeEventListener('resize', onResize);
   }
