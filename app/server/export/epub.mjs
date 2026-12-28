@@ -772,7 +772,7 @@ function renderBlocksHtml(blocks, ctx, chapterFootnotes, { allowFootnotes = true
       afterBreak = true;
     } else if (block.type === 'paragraph') {
       const html = renderInlinesHtml(block.inlines, ctx, chapterFootnotes, allowFootnotes);
-      const cls = afterBreak ? ' class="first-para"' : '';
+      const cls = html.includes('<br/>') ? ' class="line-block"' : afterBreak ? ' class="first-para"' : '';
       parts.push(`<p${cls}${way(block)}>${html}</p>`);
       afterBreak = false;
     }
