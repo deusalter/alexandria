@@ -210,7 +210,7 @@ function updateRow(oldRow, nextRow) {
   const oldM = oldRow.querySelector(':scope > .nc-more'), nextM = nextRow.querySelector(':scope > .nc-more');
   if (oldM && !nextM) oldM.remove();
   else if (!oldM && nextM) oldRow.append(nextM);
-  else if (oldM && nextM) patchAttrs(oldM, nextM);
+  else if (oldM && nextM) { const exp = oldM.getAttribute('aria-expanded'); patchAttrs(oldM, nextM); if (exp === 'true') oldM.setAttribute('aria-expanded', 'true'); }
 }
 const keyedEl = (k, el) => ((el._k = k), el);
 function settle(list, rows) {
