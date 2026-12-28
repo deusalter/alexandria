@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, pressShortcut } from './ui-harness.mjs';
+import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, pressShortcut, nav } from './ui-harness.mjs';
 
 const runner = createRunner();
 const epubDir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-arrange-'));
@@ -54,7 +54,7 @@ const MOCK_AGENTS = [
 ];
 
 async function openAskAndSubmit(page, text, agentId = 'claude') {
-  await page.locator('#ask').click();
+  await nav.clickHead(page, '#ask');
   await page.waitForSelector(`.dl-who button[data-agent="${agentId}"]`, { timeout: 5000 });
   const input = page.locator('.dl-line');
   await input.fill(text);
@@ -335,8 +335,8 @@ try {
 
     try {
       await page.goto(graphUrl, { waitUntil: 'load' });
-      await page.click('.gfoot-which');
-      await page.click('.mind-menu >> text=Uranographia');
+      await page.waitForSelector('.page.graph .gfoot', { timeout: 8000 });
+      await nav.graph(page, 'Uranographia');
 
       await page.waitForFunction(
         () => !!document.querySelector('#graph-host[data-state="ready"][data-graph="celestial"]'),
@@ -584,7 +584,7 @@ try {
     }
 
     // Step back undoes the last batch (leading + chrome quiet) whole, and stays undone after reload.
-    await page.locator('#stamp .st-back').click();
+    await nav.clickHead(page, '#stamp .st-back');
     await page.waitForTimeout(250);
     await page.reload({ waitUntil: 'load' });
     await page.waitForSelector('.page.library .shelf', { timeout: 6000 });
@@ -738,8 +738,8 @@ try {
         { agent: 'codex', verb: 'list.arrange', target: { surface: 'notes' }, params: { list: 'notes' }, reason: 'Notes in books only.' },
       ]);
     });
-    await page.waitForSelector('.page.nts .nc-day', { timeout: 5000 });
-    await page.locator('.page.nts .nc-day').click();
+    await nav.notesCol(page).locator('.nc-day').waitFor({ state: 'visible', timeout: 5000 });
+    await nav.notesCol(page).locator('.nc-day').click();
     await page.waitForSelector('.page.nts .db-day.today textarea, .page.nts .db-day.today [contenteditable]', { timeout: 5000 });
 
     // Apply again and press N: it makes a note, whatever the list is arranged to hold.

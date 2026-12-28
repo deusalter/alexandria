@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // UI test: the Graph place. The line at its foot, the card of a thing and of a link, coming back, the keys,
 // an agent's look and Step back, and an archive with nothing in it.
-import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, waitForCondition, waitInPage } from './ui-harness.mjs';
+import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, waitForCondition, waitInPage, nav } from './ui-harness.mjs';
 
 const PATIENCE = process.env.CI ? 40000 : 12000; // a machine without a graphics card draws slowly
 const runner = createRunner();
@@ -412,9 +412,9 @@ try {
     // Left open, it is closed when you come back.
     await key('l');
     await opens(true);
-    await page.click('#places a[href^="#library"]');
+    await nav.place(page, '#library');
     await page.waitForFunction(() => location.hash.startsWith('#library'));
-    await page.click('#places a[href^="#graph"]');
+    await nav.place(page, '#graph');
     await ready();
     await opens(false);
   });
@@ -438,7 +438,7 @@ try {
     await page.waitForSelector('.gfoot-hits button');
     await page.keyboard.press('Enter');
     await card.waitFor();
-    await page.click('#ask');
+    await nav.clickHead(page, '#ask');
     await page.waitForSelector('.dlg');
     must((await page.locator('.dl-title').textContent()) === book.title, 'it is not about what you chose');
     must(!(await card.isVisible()), 'the card lies under the question');
@@ -456,22 +456,25 @@ try {
       hand.direct([{ agent: 'codex', verb: 'graph.direct', target: { graph: 'celestial' }, params: { list }, reason: 'A paper plate.' }]);
     });
     const stamp = page.locator('#stamp');
+    await nav.show(page);
     await stamp.waitFor();
     must(/Codex/.test(await stamp.textContent()), 'nobody signed it');
+    await nav.hide(page);
     // It is kept while you are at another graph, but not with its key open.
     const legend = open =>
       page.waitForFunction(o => document.querySelector('#graph-host iframe:not([hidden])').contentWindow.graph?.legend() === o, open);
     await key('l');
     await legend(true);
     for (const name of ['Planet', 'Uranographia']) {
-      await page.click('.gfoot-which');
-      await page.click(`.mind-menu >> text=${name}`);
-      await page.waitForSelector(`.gfoot-which >> text=${name}`);
+      await nav.graph(page, name);
+      await page.waitForFunction((n) => document.querySelector('.gfoot-which .gn')?.textContent?.trim() === n, name);
       await ready();
       await legend(false);
     }
+    await nav.show(page);
     await stamp.locator('text=Step back').click();
     await stamp.waitFor({ state: 'hidden' });
+    await nav.hide(page);
   });
 
   await runner.check('a drawing you choose comes before the one an agent chose', async () => {
@@ -522,7 +525,7 @@ try {
 
   await runner.check('Search lets the covered graph rest, then the same drawing wakes up', async () => {
     const frame = await page.locator('#graph-host iframe:not([hidden])').elementHandle();
-    await page.click('#to-search');
+    await nav.clickHead(page, '#to-search');
     await page.waitForSelector('#finder input');
     const stopped = await frame.evaluate(async f => {
       const w = f.contentWindow, { state } = w.__cloisonne, before = state.time;
