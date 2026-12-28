@@ -244,6 +244,10 @@ function updateNode(old, next) {
     reconcile(old, [...next.children]);
     return;
   }
+  if (old.classList.contains('nc-win') && next.classList.contains('nc-win')) {
+    patchAttrs(old, next);
+    return;
+  }
   if (old.classList.contains('nc-recent') || old.classList.contains('project-rules')) return; // manages its own body
   if (old.tagName === next.tagName) {
     patchAttrs(old, next);
@@ -412,10 +416,12 @@ export function column(P) {
   };
   const togglePick = (path, isFolder, visibleEls, e) => {
     if (e.shiftKey) {
-      const ids = visibleEls.map(el => ({ path: el.dataset.id, isFolder: el.classList.contains('nc-dir') }));
+      const ids = flatIndex.length && visibleEls === null
+        ? flatIndex.filter(x => x.id).map(x => ({ path: x.id, isFolder: x.isDir }))
+        : visibleEls.map(el => ({ path: el.dataset.id, isFolder: el.classList.contains('nc-dir') }));
       const toIdx = ids.findIndex(x => x.path === path);
       let fromIdx = anchorPath ? ids.findIndex(x => x.path === anchorPath) : -1;
-      if (fromIdx < 0) fromIdx = visibleEls.findIndex(el => el.classList.contains('on'));
+      if (fromIdx < 0) fromIdx = ids.findIndex(x => x.path === P.path || x.path === P.folder);
       if (fromIdx < 0) fromIdx = toIdx;
       if (!(e.ctrlKey || e.metaKey)) selected.clear();
       const [lo, hi] = fromIdx <= toIdx ? [fromIdx, toIdx] : [toIdx, fromIdx];
@@ -437,8 +443,7 @@ export function column(P) {
       const id = a.dataset.id;
       if (id) {
         e.preventDefault();
-        const visible = [...list.querySelectorAll('.nc-tree a[role="treeitem"]:not(.nc-root)[data-id]')];
-        togglePick(id, a.classList.contains('nc-dir'), visible, e);
+        togglePick(id, a.classList.contains('nc-dir'), null, e);
         return;
       }
     }
@@ -695,13 +700,139 @@ export function column(P) {
   }
   P.syncSelection();
   let placed = false, shownFor = ''; // whether the column has settled for this page, and the words it was last looked through for
+  const VIRT_MIN = 40, OVERSCAN = 12;
+  let windows = [], flatIndex = [], winRaf = 0;
+  const estRowH = isDir => Math.max(24, Math.round((isDir ? 32 : 34) * (parseFloat(getComputedStyle(list).getPropertyValue('--u')) || 1)));
+  function renderWindow(w, { force = false } = {}) {
+    if (!w.el.isConnected) return;
+    if (w.el.querySelector('.nc-name')) return;
+    const total = w.items.length;
+    if (!total) { w.el.replaceChildren(); w.lo = 0; w.hi = -1; return; }
+    const lr = list.getBoundingClientRect();
+    const viewH = list.clientHeight || lr.height || 800;
+    const winTop = w.el.getBoundingClientRect().top - lr.top + list.scrollTop;
+    const relTop = list.scrollTop - winTop;
+    const relBot = relTop + viewH;
+    const rowH = w.rowH || estRowH(w.isDir);
+    const estH = total * rowH;
+    let lo, hi;
+    if (relBot < -OVERSCAN * rowH || relTop > estH + OVERSCAN * rowH) {
+      lo = 0; hi = -1;
+    } else {
+      lo = Math.max(0, Math.floor(relTop / rowH) - OVERSCAN);
+      hi = Math.min(total - 1, Math.ceil(relBot / rowH) + OVERSCAN);
+    }
+    if (w.keepIdx >= 0 && w.keepIdx < total) {
+      if (hi < lo) { lo = Math.max(0, w.keepIdx - OVERSCAN); hi = Math.min(total - 1, w.keepIdx + OVERSCAN); }
+      else { lo = Math.min(lo, w.keepIdx); hi = Math.max(hi, w.keepIdx); }
+    }
+    if (!force && w.lo === lo && w.hi === hi) return;
+    const hadFocus = w.el.contains(document.activeElement) ? document.activeElement.dataset?.id || null : null;
+    const liveHeads = w.el.querySelector(':scope > .nc-heads');
+    if (liveHeads) w.el._heads = liveHeads;
+    const heads = w.activeIdx >= 0 ? w.el._heads : null;
+    const padTop = w.el._padTop || (w.el._padTop = h('div', { class: 'nc-pad-top', 'aria-hidden': 'true' }));
+    const padBot = w.el._padBot || (w.el._padBot = h('div', { class: 'nc-pad-bot', 'aria-hidden': 'true' }));
+    const frag = document.createDocumentFragment();
+    if (hi >= lo) {
+      padTop.style.height = lo * rowH + 'px';
+      padBot.style.height = (total - 1 - hi) * rowH + 'px';
+      frag.append(padTop);
+      for (let i = lo; i <= hi; i++) {
+        const el = w.render(w.items[i]);
+        frag.append(el);
+        if (heads && el.classList.contains('on')) frag.append(heads);
+      }
+      frag.append(padBot);
+    } else {
+      padTop.style.height = estH + 'px';
+      padBot.style.height = '0px';
+      frag.append(padTop, padBot);
+    }
+    w.el.replaceChildren(frag);
+    w.lo = lo; w.hi = hi;
+    if (!w.rowH && hi >= lo) {
+      const mounted = [...w.el.querySelectorAll(':scope > a.nc-note, :scope > .nc-branch')];
+      if (mounted.length) {
+        const avg = mounted.reduce((s, el) => s + el.getBoundingClientRect().height, 0) / mounted.length;
+        if (avg >= 16 && avg <= 96) {
+          w.rowH = Math.round(avg * 2) / 2;
+          padTop.style.height = lo * w.rowH + 'px';
+          padBot.style.height = (total - 1 - hi) * w.rowH + 'px';
+        }
+      }
+    }
+    if (hadFocus) {
+      const same = w.el.querySelector(`a[data-id="${CSS.escape(hadFocus)}"]`);
+      if (same && document.activeElement !== same) same.focus({ preventScroll: true });
+    }
+  }
+  function updateWindows(opts) {
+    if (!windows.length || !list.isConnected) return;
+    let drewDirs = false;
+    for (const w of windows) {
+      const prevLo = w.lo, prevHi = w.hi;
+      renderWindow(w, opts);
+      if (w.isDir && (w.lo !== prevLo || w.hi !== prevHi)) drewDirs = true;
+    }
+    if (drewDirs) hideShortLeaders();
+  }
+  const scheduleWindows = () => {
+    if (!windows.length || winRaf) return;
+    winRaf = requestAnimationFrame(() => { winRaf = 0; updateWindows(); });
+  };
+  list.addEventListener('scroll', scheduleWindows, { passive: true });
+  const scrollToWinItem = (w, idx, offsetTop = null) => {
+    if (!w || !w.el.isConnected || idx < 0 || idx >= w.items.length) return;
+    const id = w.idOf(w.items[idx]);
+    const rowH = w.rowH || estRowH(w.isDir);
+    const lr = list.getBoundingClientRect();
+    const winTop = w.el.getBoundingClientRect().top - lr.top + list.scrollTop;
+    const viewH = list.clientHeight || lr.height || 800;
+    const itemTop = winTop + idx * rowH;
+    if (offsetTop != null) {
+      list.scrollTop = Math.max(0, Math.round(itemTop - offsetTop));
+    } else if (itemTop < list.scrollTop + 24 || itemTop + rowH > list.scrollTop + viewH - 24) {
+      list.scrollTop = Math.max(0, Math.round(itemTop - viewH / 2 + rowH / 2));
+    }
+    w.keepIdx = idx;
+    updateWindows({ force: true });
+    const el = id ? w.el.querySelector(`a[data-id="${CSS.escape(id)}"]`) : null;
+    if (el) {
+      const lr2 = list.getBoundingClientRect(), er = el.getBoundingClientRect();
+      if (offsetTop != null) {
+        const diff = (er.top - lr2.top) - offsetTop;
+        if (Math.abs(diff) > 1) list.scrollTop = Math.max(0, Math.round(list.scrollTop + diff));
+      } else if (er.top < lr2.top + 24 || er.bottom > lr2.bottom - 24) {
+        el.scrollIntoView({ block: 'center' });
+      }
+    }
+    w.keepIdx = -1;
+    updateWindows();
+  };
+  const focusLogical = item => {
+    if (!item) return;
+    if (item.win && item.win.el.isConnected) scrollToWinItem(item.win, item.winIdx);
+    const el = list.querySelector(`.nc-tree a[role="treeitem"][data-id="${CSS.escape(item.id)}"]`);
+    if (el) {
+      el.focus();
+      el.scrollIntoView({ block: 'nearest' });
+    }
+  };
+  P.stepNote = by => {
+    if (!P.path) return null;
+    const notes = flatIndex.filter(x => !x.isDir && x.id);
+    const i = notes.findIndex(x => x.id === P.path);
+    const next = i >= 0 ? notes[i + by] : null;
+    return next ? toNote(next.id) : null;
+  };
   const hideShortLeaders = () => {
     const min = 24 * (parseFloat(getComputedStyle(list).getPropertyValue('--u')) || 1);
     for (const dot of list.querySelectorAll('.nc-dir > i')) dot.classList.toggle('bare', dot.getBoundingClientRect().width < min);
   };
-  const sized = new ResizeObserver(hideShortLeaders);
+  const sized = new ResizeObserver(() => { updateWindows(); hideShortLeaders(); });
   sized.observe(list);
-  P.stop.push(() => { sized.disconnect(); if (!P.find.value.trim() && list.childElementCount) treeSpot = sightOf(list); });
+  P.stop.push(() => { sized.disconnect(); cancelAnimationFrame(winRaf); list.removeEventListener('scroll', scheduleWindows); if (!P.find.value.trim() && list.childElementCount) treeSpot = sightOf(list); });
   const entry = (n, depth) =>
     keyedEl(
       'note:' + n.path,
@@ -798,9 +929,72 @@ export function column(P) {
       curFolder = normFolder(P.folder);
     P.at = levels.get(curFolder) || root;
     const seenFolders = new Set();
-    const branch = (f, depth) => {
+    const nextWindows = [];
+    const nextFlat = [];
+    const existingWin = key => [...list.querySelectorAll('.nc-win')].find(el => el._k === key) || null;
+    const makeWin = (key, items, render, idOf, { isDir = false, activeIdx = -1 } = {}) => {
+      const el = existingWin(key) || keyedEl(key, h('div', { class: 'nc-win', role: 'none', 'data-win': key }));
+      if (activeIdx < 0) el._heads = null;
+      const w = { key, el, items, render, idOf, isDir, activeIdx, keepIdx: -1, lo: 0, hi: -1, rowH: 0 };
+      nextWindows.push(w);
+      return w;
+    };
+    const buildFolderRuns = (folders, depth, parentKey) => {
+      const nodes = [];
+      let run = [], runIdx = 0;
+      const flushRun = () => {
+        if (!run.length) return;
+        if (run.length > VIRT_MIN) {
+          const items = run;
+          const activeIdx = onFolderPage ? items.findIndex(f => normFolder(f.path) === curFolder) : -1;
+          const w = makeWin(`win:dirs:${parentKey}:${runIdx++}`, items, f => branch(f, depth, false), f => f.path, { isDir: true, activeIdx });
+          items.forEach((f, idx) => {
+            seenFolders.add(normFolder(f.path));
+            nextFlat.push({ id: f.path, label: f.name, isDir: true, win: w, winIdx: idx });
+          });
+          nodes.push(w.el);
+        } else {
+          for (const f of run) nodes.push(branch(f, depth, true));
+        }
+        run = [];
+      };
+      for (const f of folders) {
+        const fKey = normFolder(f.path);
+        const isOpen = open.has(fKey);
+        const hasMenu = !moving && curFolder === fKey;
+        if (isOpen || hasMenu) {
+          flushRun();
+          nodes.push(branch(f, depth, true));
+        } else {
+          run.push(f);
+        }
+      }
+      flushRun();
+      return nodes;
+    };
+    const buildLeafNodes = (notes, files, depth, parentKey) => {
+      if (moving) return [];
+      const combined = [...notes.map(n => ({ kind: 'note', x: n })), ...files.map(x => ({ kind: 'file', x }))];
+      if (!combined.length) return [];
+      if (combined.length > VIRT_MIN) {
+        const activeIdx = P.path ? combined.findIndex(c => c.x.path === P.path) : -1;
+        const w = makeWin(`win:leaves:${parentKey}`, combined, c => (c.kind === 'note' ? entry(c.x, depth) : fileEntry(c.x, depth)), c => c.x.path, { isDir: false, activeIdx });
+        combined.forEach((c, idx) => {
+          nextFlat.push({ id: c.x.path, label: c.kind === 'note' ? (c.x.title || stem(c.x.path)) : called(c.x.name), isDir: false, win: w, winIdx: idx });
+        });
+        return [w.el];
+      }
+      return combined.map(c => {
+        nextFlat.push({ id: c.x.path, label: c.kind === 'note' ? (c.x.title || stem(c.x.path)) : called(c.x.name), isDir: false, win: null, winIdx: -1 });
+        return c.kind === 'note' ? entry(c.x, depth) : fileEntry(c.x, depth);
+      });
+    };
+    const branch = (f, depth, record = true) => {
       const fKey = normFolder(f.path);
-      seenFolders.add(fKey);
+      if (record) {
+        seenFolders.add(fKey);
+        nextFlat.push({ id: f.path, label: f.name, isDir: true, win: null, winIdx: -1 });
+      }
       const isOpen = open.has(fKey),
         isHere = onFolderPage && curFolder === fKey,
         hasMenu = !moving && curFolder === fKey,
@@ -863,9 +1057,8 @@ export function column(P) {
         ? h(
             'div',
             { class: 'nc-kids', role: 'group' },
-            ...child.folders.map(sub => branch(sub, depth + 1)),
-            ...(moving ? [] : child.notes.map(n => entry(n, depth + 1))),
-            ...(moving ? [] : child.files.map(x => fileEntry(x, depth + 1))),
+            ...buildFolderRuns(child.folders, depth + 1, fKey),
+            ...buildLeafNodes(child.notes, child.files, depth + 1, fKey),
             !moving && curFolder === fKey ? keyedEl('rules:' + f.path, ruleLine({ folder: f.path })) : null,
           )
         : null;
@@ -873,7 +1066,7 @@ export function column(P) {
     };
     const treeChildren = [
       moving
-        ? keyedEl(
+        ? (nextFlat.push({ id: '', label: 'Notes', isDir: true, win: null, winIdx: -1 }), keyedEl(
             'dir:',
             h(
               'a',
@@ -887,13 +1080,14 @@ export function column(P) {
               },
               h('span', null, 'Notes'),
             ),
-          )
+          ))
         : null,
-      ...root.folders.map(f => branch(f, 0)),
-      ...(moving ? [] : root.notes.map(n => entry(n, 0))),
-      ...(moving ? [] : root.files.map(f => fileEntry(f, 0))),
+      ...buildFolderRuns(root.folders, 0, ''),
+      ...buildLeafNodes(root.notes, root.files, 0, ''),
       !moving && !P.folder ? keyedEl('rules:', ruleLine({ folder: '' })) : null,
     ].filter(Boolean);
+    windows = nextWindows;
+    flatIndex = nextFlat;
     // Prune vanished folders from persisted open set only when their parent loaded cleanly.
     let pruned = false;
     for (const p of [...open]) {
@@ -933,31 +1127,42 @@ export function column(P) {
       ].filter(Boolean),
     );
     if (!P.folder && !moving && !P.newest) recent(list.querySelector('.nc-recent'), root, mine);
-    P.unfold?.(list);
-    hideShortLeaders();
-    P.syncSelection();
+    updateWindows({ force: true });
     // Keep the tree's place across clicks; scroll the active note/folder into sight when it arrived out of view (link, Search, Back).
     if (!placed) {
       placed = true;
-      const on = list.querySelector('.nc-tree .nc-note.on') || list.querySelector('.on');
-      const stayed = !!fromTree && on?.getAttribute('href') === fromTree;
+      const activeWin = windows.find(w => w.activeIdx >= 0);
+      const stayedHref = fromTree;
       fromTree = '';
+      const activeHref = P.path ? toNote(P.path) : (onFolderPage ? toFolder(P.folder) : '');
+      const stayed = !!stayedHref && activeHref === stayedHref;
       const recalled = recall(list);
+      if (recalled) updateWindows({ force: true });
+      if (stayed && activeWin && clickedTop >= 0 && clickedTop < (list.clientHeight || 800)) {
+        scrollToWinItem(activeWin, activeWin.activeIdx, clickedTop);
+      } else if (!stayed && !recalled && activeWin) {
+        if (treeSpot) { toSight(list, treeSpot); updateWindows({ force: true }); }
+        scrollToWinItem(activeWin, activeWin.activeIdx);
+      }
+      const on = list.querySelector('.nc-tree .nc-note.on') || list.querySelector('.on');
       if (list.scrollHeight > list.clientHeight + 1) {
-        // A long branch has estimated heights. Restore the clicked row itself,
-        // since the first visible row may move as its neighbours are laid out.
-        if (stayed && on.dataset.id && clickedTop >= 0 && clickedTop < list.clientHeight) {
+        if (stayed && on?.dataset?.id && clickedTop >= 0 && clickedTop < list.clientHeight) {
           toSight(list, { top: 0, seen: [[on.dataset.id, clickedTop]] }, 'a[data-id]');
-        } else if (!recalled) {
+          updateWindows({ force: true });
+        } else if (!recalled && !activeWin) {
           if (treeSpot) toSight(list, treeSpot);
           if (on) {
             const hr = on.getBoundingClientRect(), lr = list.getBoundingClientRect();
             if (hr.bottom > lr.bottom - 24 || hr.top < lr.top + 24) on.scrollIntoView({ block: 'center' });
           }
+          updateWindows({ force: true });
         }
         treeSpot = sightOf(list);
       }
     }
+    P.unfold?.(list);
+    hideShortLeaders();
+    P.syncSelection();
   }
   /** The notes you wrote on last, in any folder. */
   async function recent(box, at, mine) {
@@ -1098,6 +1303,11 @@ export function column(P) {
       if (at.getAttribute('aria-expanded') === 'false') {
         toggleFolder(folderPath, true);
       } else {
+        const idx = flatIndex.findIndex(x => x.id === folderPath);
+        if (idx >= 0 && idx + 1 < flatIndex.length) {
+          const nextItem = flatIndex[idx + 1];
+          if (nextItem.id.startsWith(folderPath + '/')) { focusLogical(nextItem); return; }
+        }
         const firstChild = at.closest('.nc-branch')?.querySelector(':scope > .nc-kids a[role="treeitem"]');
         if (firstChild) firstChild.focus();
       }
@@ -1124,6 +1334,11 @@ export function column(P) {
       return;
     }
     if ((e.key === 'Home' || e.key === 'End') && isTreeItem && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      if (flatIndex.length) {
+        e.preventDefault();
+        focusLogical(e.key === 'Home' ? flatIndex[0] : flatIndex.at(-1));
+        return;
+      }
       const items = [...list.querySelectorAll('.nc-tree a[role="treeitem"]')];
       if (items.length) {
         e.preventDefault();
@@ -1132,27 +1347,23 @@ export function column(P) {
       return;
     }
     if (isTreeItem && e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.metaKey && !e.altKey) {
-      const items = [...list.querySelectorAll('.nc-tree a[role="treeitem"]')];
-      if (items.length) {
+      if (flatIndex.length) {
         clearTimeout(typeTimer);
         typeTimer = setTimeout(() => (typeBuf = ''), 650);
         const char = fold(e.key),
           sameSingle = typeBuf.length === 1 && typeBuf === char;
         typeBuf = sameSingle ? char : typeBuf + char;
-        const idx = items.indexOf(at),
-          start = sameSingle || typeBuf.length === 1 ? (idx + 1) % items.length : idx;
+        const idx = flatIndex.findIndex(x => x.id === at.dataset.id),
+          start = sameSingle || typeBuf.length === 1 ? (idx + 1) % flatIndex.length : Math.max(0, idx);
         const findFrom = prefix => {
-          for (let n = 0; n < items.length; n++) {
-            const candidate = items[(start + n) % items.length];
-            if (fold(rowText(candidate)).startsWith(prefix)) return candidate;
+          for (let n = 0; n < flatIndex.length; n++) {
+            const candidate = flatIndex[(start + n) % flatIndex.length];
+            if (fold(candidate.label).startsWith(prefix)) return candidate;
           }
           return null;
         };
         const hit = findFrom(typeBuf) || (typeBuf.length > 1 ? ((typeBuf = char), findFrom(char)) : null);
-        if (hit) {
-          hit.focus();
-          hit.scrollIntoView({ block: 'nearest' });
-        }
+        if (hit) focusLogical(hit);
         e.preventDefault();
         e.stopPropagation();
         return;
@@ -1160,6 +1371,17 @@ export function column(P) {
     }
     const s = { ArrowDown: 1, ArrowUp: -1 }[e.key];
     if (!s) return;
+    if (isTreeItem && flatIndex.length) {
+      const idx = flatIndex.findIndex(x => x.id === at.dataset.id);
+      if (idx >= 0) {
+        const nextIdx = idx + s;
+        if (nextIdx >= 0 && nextIdx < flatIndex.length) {
+          e.preventDefault();
+          focusLogical(flatIndex[nextIdx]);
+          return;
+        }
+      }
+    }
     const all = [P.find, ...focusableRows()],
       i = all.indexOf(at);
     if (i < 0) return;

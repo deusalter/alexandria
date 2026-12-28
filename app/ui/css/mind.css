@@ -176,9 +176,11 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .nc-row > .nc-more { flex: none; display: inline-flex; align-items: center; padding: 0 calc(4 * var(--u)); }
 .nc-kids { margin-left: calc(10 * var(--u)); padding-left: calc(4 * var(--u)); border-left: 1px solid color-mix(in srgb, var(--rule) 75%, transparent); }
 .nc-kids .nc-kids .nc-kids .nc-kids .nc-kids { margin-left: calc(6 * var(--u)); padding-left: calc(2 * var(--u)); }
-.nc-kids > .nc-note { padding: calc(5 * var(--u)) calc(4 * var(--u)) calc(5 * var(--u)) calc(12 * var(--u)); }
-.nc-kids > .nc-heads { padding-left: calc(12 * var(--u)); }
+.nc-kids > .nc-note, .nc-kids > .nc-win > .nc-note { padding: calc(5 * var(--u)) calc(4 * var(--u)) calc(5 * var(--u)) calc(12 * var(--u)); }
+.nc-kids > .nc-heads, .nc-kids > .nc-win > .nc-heads { padding-left: calc(12 * var(--u)); }
 .nc-kids > .project-rules { margin-left: calc(12 * var(--u)); }
+.nc-win { display: block; }
+.nc-pad-top, .nc-pad-bot { pointer-events: none; }
 .nc-tree > .nc-root { padding-block: calc(5 * var(--u)); }
 .nc-list .nc-note { font-family: var(--f-you); overflow-wrap: anywhere; text-wrap: pretty; content-visibility: auto; contain-intrinsic-height: auto calc(32 * var(--u)); }
 .nc-list .nc-note.file { font: var(--t-2)/1.5 var(--f-label); color: var(--ground-soft); }
