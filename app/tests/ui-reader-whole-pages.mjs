@@ -741,18 +741,20 @@ await check('doubled TOC entry opened in chapter 5 agrees across Reader foot, Co
   ok(settledRow, 'settled complete row exists on disk');
   for (let i = 0; i < 5; i++) {
     const partialExact = settledRow.exact.map((n, idx) => (idx === 0 ? n : null));
-    const res = await fetch(`${t.base}/api/book-pages`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', 'X-Alexandria-Token': t.token },
-      body: JSON.stringify({
-        id: settledRow.id,
-        key: `[999,"other-fp",${1200 + i * 20},800,1,20,1.56,66]`,
-        layout: `sp:${500 + i * 10}x640:200:310:justified:other${i}:139:1000`,
-        pages: settledRow.pages,
-        exact: partialExact,
-      }),
+    const status = await q2.evaluate(async (payload) =>
+      (await fetch('/api/book-pages', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      })).status,
+    {
+      id: settledRow.id,
+      key: `[999,"other-fp",${1200 + i * 20},800,1,20,1.56,66]`,
+      layout: `sp:${500 + i * 10}x640:200:310:justified:other${i}:139:1000`,
+      pages: settledRow.pages,
+      exact: partialExact,
     });
-    equal(res.status, 200, `partial layout ${i} saved`);
+    equal(status, 200, `partial layout ${i} saved`);
   }
   const afterPartials = JSON.parse(fs.readFileSync(file, 'utf8')).filter(r => r.id === 'w-moby-dick');
   ok(afterPartials.some(r => r.key === settledRow.key && r.exact.every(n => n != null)),
@@ -765,11 +767,14 @@ await check('doubled TOC entry opened in chapter 5 agrees across Reader foot, Co
   skewedExact[ch42Idx] = realCh42 + 1;
   const skewedPages = settledRow.pages.slice();
   skewedPages[ch42Idx] = realCh42 + 1;
-  await fetch(`${t.base}/api/book-pages`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json', 'X-Alexandria-Token': t.token },
-    body: JSON.stringify({ ...settledRow, pages: skewedPages, exact: skewedExact }),
-  });
+  const skewStatus = await q2.evaluate(async (payload) =>
+    (await fetch('/api/book-pages', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })).status,
+  { ...settledRow, pages: skewedPages, exact: skewedExact });
+  equal(skewStatus, 200, 'skewed layout saved');
   await q2.close();
   const q3 = await t.page('#reader/t-moby-dick-42', { w: 1920, h: 1080, query: '?theme=proof&light=night', ready: '.book.turned.spread' });
   await q3.waitForFunction((want) => AX.state.page?.id === 't-moby-dick-42' && AX.state.page.bookPages?.total === want, facingTotal, { timeout: 10000 });
