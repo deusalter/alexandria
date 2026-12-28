@@ -248,6 +248,12 @@ export function makeFlow(scroller, o) {
       const el = (block != null && P.blocks.get(block)?.el) || head.querySelector('.text-title'), at = el?.textContent.trim() ? el : col;
       at.tabIndex = -1; at.focus({ preventScroll: true });
     };
+    // Keep the anchor used by pagination, without an opening or drop capital.
+    if (chapter.range || inf.range) {
+      head.replaceChildren();
+      head.style.display = 'none';
+      col.setAttribute('aria-label', 'Book text');
+    }
     col.append(head);
     const marks = marksByBlock(chapter.marks);
     // Older imported PDFs kept the chapter title as block 0. Hide that duplicate without rewriting archive files,
@@ -263,7 +269,7 @@ export function makeFlow(scroller, o) {
       const leaves = b.kind === 'pdf-page' || b.kind === 'table' || chapter.scan ? [] : [...newLeaf(0, b), ...(b.pageBreaks || []).flatMap((x) => newLeaf(x.offset, x))];
       const el = setBlock(b, { soften: softenOf(P, b, ways[i]), way: ways[i], lang: chapter.lang, marks: marks.get(b.id), asset: o.asset, keys: o.keys, cut: P.cut, n: bn, leaves }); P.blocks.set(b.id, { el, b, n: bn, leaves, way: ways[i] }); els.push(el);
     }
-    markPlay([...P.blocks.values()].map((x) => [x.b, x.el])); if (!chapter.titlePage) markOpening(els); col.append(...els);
+    markPlay([...P.blocks.values()].map((x) => [x.b, x.el])); if (!chapter.range && !chapter.titlePage) markOpening(els); col.append(...els);
     syncColophon(P);
     fillNotes(P); syncEnd(P); above.observe(page); return P;
   }
@@ -344,7 +350,7 @@ export function makeFlow(scroller, o) {
         els.push(el);
       }
       P.blocks = nextMap; tie(P);
-      markPlay([...P.blocks.values()].map((x) => [x.b, x.el])); if (!P.chapter.titlePage && (fromScan || !P.col.querySelector('.first'))) markOpening(els);
+      markPlay([...P.blocks.values()].map((x) => [x.b, x.el])); if (!P.chapter.range && !P.chapter.titlePage && (fromScan || !P.col.querySelector('.first'))) markOpening(els);
       syncColophon(P); syncEnd(P); if (P.page.isConnected) compose(P);
       // Recompute chapter lengths so progress stays accurate
       const inf = info.get(P.id);
