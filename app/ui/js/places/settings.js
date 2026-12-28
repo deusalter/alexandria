@@ -14,6 +14,7 @@ import { dayOf } from '../morning.js';
 import { below, choice, markChoice, roam, toast } from '../pieces.js';
 import { comingBack, getIt } from '../no-agent.js';
 import { fetchAgents, markInstalledSeen, newlyInstalled, setAgentTaken, takenIds, usableAgents } from '../yours.js';
+import { chosenModel, chosenModelLabel, closeModelPicker, openModelPicker } from '../models.js';
 import { PLACES, go, lastText, parse, redraw, trail } from '../router.js';
 import { paragraphs } from './notice.js';
 import { state } from '../state.js';
@@ -177,7 +178,26 @@ function agents(host) {
             ctrl.querySelector('.ag-use')?.focus({ preventScroll: true });
           },
         }, h('span', { class: 'ag-mark', 'aria-hidden': 'true' }), onNow ? 'Using' : isNew ? 'Add' : 'Use');
-        ctrl.replaceChildren(toggle, said);
+        const modelBtn = onNow ? h('button', {
+          type: 'button',
+          class: 'word ag-model',
+          'data-agent': id,
+          'aria-haspopup': 'menu',
+          'aria-expanded': 'false',
+          onclick: e => {
+            openModelPicker({
+              anchor: e.currentTarget,
+              agentId: id,
+              place: null,
+              agentList: found,
+              onPick: () => {
+                drawRows();
+                ctrl.querySelector('.ag-model')?.focus({ preventScroll: true });
+              },
+            });
+          },
+        }, chosenModelLabel(id, chosenModel(id, null), found)) : null;
+        ctrl.replaceChildren(...[toggle, modelBtn, said].filter(Boolean));
       } else {
         said.textContent = 'Not installed';
         const remove = onNow ? h('button', {
@@ -224,7 +244,7 @@ function agents(host) {
       });
     }
   }).catch(e => rows.forEach(r => { r.ctrl.replaceChildren(h('span', { class: 'set-soft' }, e.message)); }));
-  return () => { closed.stop(); went.stop(); away?.(); };
+  return () => { closeModelPicker(false); closed.stop(); went.stop(); away?.(); };
 }
 
 // ---------- archive ----------
