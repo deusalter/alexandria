@@ -52,6 +52,9 @@ try {
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Enter');
     await page.waitForSelector('.ph-s1 .ph-sent.is-marked');
+    if (!(await page.evaluate(() => document.querySelector('.ph-s1 .ph-cue')?.hidden === true))) {
+      throw new Error('Station 1 cue must hide as soon as a sentence is marked');
+    }
     await page.waitForSelector('.ph-s2 .ph-sky .ph-stone.is-lit', { timeout: 6000 });
 
     // Station 2: 10 real books, zero connecting lines, only Moby-Dick burning
@@ -82,12 +85,12 @@ try {
       throw new Error('Station 2 opened card check failed: ' + JSON.stringify(cardCheck));
     }
 
-    // Continue into Station 3: Quote moves passage into sheet and hides right card; Undo brings card back cleanly
+    // Continue into Station 3: Quote moves passage into sheet, hides right card and cue; Undo brings card back cleanly
     await page.locator('.ph-card-next').click();
     await page.waitForSelector('.ph-s3 .ph-editor');
     await page.locator('.ph-quote-btn').click();
-    if (!(await page.evaluate(() => document.querySelector('.ph-carry')?.hidden === true))) {
-      throw new Error('Right quote card should vanish once quoted into the sheet');
+    if (!(await page.evaluate(() => document.querySelector('.ph-carry')?.hidden === true && document.querySelector('.ph-s3 .ph-cue')?.hidden === true))) {
+      throw new Error('Right quote card and Station 3 cue should hide once quoted into the sheet');
     }
     await page.locator('.ph-unquote-btn').click();
     if (!(await page.evaluate(() => document.querySelector('.ph-carry')?.hidden === false && document.querySelector('.ph-sheet-quote')?.hidden === true))) {

@@ -10,7 +10,7 @@ import { goOnAdding } from '../adding.js';
 import { A, AGENTS, agentName, api, refresh } from '../archive.js';
 import { emit, on } from '../bus.js';
 import { h } from '../dom.js';
-import { comingBack, getIt } from '../no-agent.js';
+import { comingBack } from '../no-agent.js';
 import { toast } from '../pieces.js';
 import { go } from '../router.js';
 import { state } from '../state.js';
@@ -33,7 +33,7 @@ const KIND_LABELS = { obsidian: 'Obsidian', calibre: 'Calibre', zotero: 'Zotero'
 function previewUrl(look, isNight, hasBooks) {
   const light = isNight ? 'night' : look.dayLight;
   const route = hasBooks ? '#library' : '#library/classics';
-  return `index.html?preview=1&nohint&theme=${encodeURIComponent(look.id)}&light=${encodeURIComponent(light)}${route}`;
+  return `index.html?preview=1&nohint&nav=top&theme=${encodeURIComponent(look.id)}&light=${encodeURIComponent(light)}${route}`;
 }
 
 let stopPendingBring = null;
@@ -254,20 +254,20 @@ export function mountPharosSetup(host, { onBack, onOpenLibrary, onBringIn } = {}
     }).catch(() => {});
   });
 
-  // ---- Band 2: Who may help (found & signed-in taken already; one press to take or leave; missing says so with Get it) ----
+  // ---- Band 2: Who may help (installed agents only, taken by default; one quiet line for the rest) ----
   const drawAgents = (list) => {
     agentList = list;
     agentsBand.hidden = false;
     const taken = new Set(takenIds(list));
-    agentsBox.replaceChildren(...AGENTS.map((id) => {
+    const installed = [];
+    const missing = [];
+    for (const id of AGENTS) {
       const a = list.find((x) => x.id === id) || { id, installed: false, signedIn: false };
-      if (!a.installed) {
-        return h('span', { class: 'ph-agent ph-ag-missing', 'data-agent': id },
-          h('span', { class: 'ph-ag-name', 'data-agent': id }, agentName(id)),
-          h('span', { class: 'ph-ag-state' }, '· Not installed'),
-          getIt(id),
-        );
-      }
+      if (a.installed) installed.push(a);
+      else missing.push(id);
+    }
+    const items = installed.map((a) => {
+      const id = a.id;
       const onNow = taken.has(id);
       const btn = h('button', {
         type: 'button',
@@ -284,7 +284,18 @@ export function mountPharosSetup(host, { onBack, onOpenLibrary, onBringIn } = {}
         btn,
         a.signedIn === false ? h('span', { class: 'ph-ag-state' }, 'Not signed in') : null,
       );
-    }));
+    });
+    if (missing.length) {
+      const names = missing.map(agentName).join(', ');
+      const restText = installed.length
+        ? `${names} not installed \u00b7 `
+        : 'No assistants installed yet \u00b7 ';
+      items.push(h('span', { class: 'ph-ag-rest' },
+        restText,
+        h('a', { href: '#settings/agents' }, 'Settings'),
+      ));
+    }
+    agentsBox.replaceChildren(...items);
   };
   const loadAgents = (force = false) => fetchAgents({ force }).then((list) => {
     if (page.isConnected) drawAgents(list);
@@ -350,13 +361,18 @@ export function mountPharosSetup(host, { onBack, onOpenLibrary, onBringIn } = {}
     const isNight = state.light === 'night';
     const own = hasBooks();
     let changed = false;
+    let anySelected = false;
     for (const item of frames) {
       const onNow = state.theme === item.look.id;
+      if (onNow) anySelected = true;
       item.btn.setAttribute('aria-checked', String(onNow));
       item.btn.classList.toggle('is-on', onNow);
+      item.btn.tabIndex = onNow ? 0 : -1;
+      item.view.dataset.light = isNight ? 'night' : item.look.dayLight;
       const url = previewUrl(item.look, isNight, own);
       if (item.frame.dataset.src !== url) changed = true;
     }
+    if (!anySelected && frames[0]) frames[0].btn.tabIndex = 0;
     if (changed) {
       const gen = ++paintGen;
       clearTimeout(revealTimer);
@@ -380,18 +396,36 @@ export function mountPharosSetup(host, { onBack, onOpenLibrary, onBringIn } = {}
     syncWindowScale();
   };
 
-  SIX_LOOKS.forEach((look) => {
+  SIX_LOOKS.forEach((look, idx) => {
     const name = themes[look.id]?.name || look.id;
     const frame = h('iframe', {
       class: 'ph-win-frame', title: name, tabindex: '-1', 'aria-hidden': 'true', loading: 'eager',
     });
-    const view = h('div', { class: 'ph-win-view is-painting' }, frame);
+    const view = h('div', { class: 'ph-win-view is-painting', 'data-look': look.id, 'data-light': look.dayLight }, frame);
     const btn = h('button', {
-      type: 'button', class: 'ph-win', role: 'radio', 'aria-checked': 'false', 'data-theme-id': look.id,
+      type: 'button', class: 'ph-win', role: 'radio', 'aria-checked': 'false', tabindex: idx === 0 ? '0' : '-1', 'data-theme-id': look.id,
       onclick: () => userSetTheme(look.id, { quiet: true, show: turn }),
     }, view, h('span', { class: 'ph-win-name' }, name));
     looksGrid.append(btn);
     frames.push({ look, btn, view, frame, painted: false });
+  });
+
+  looksGrid.addEventListener('keydown', (e) => {
+    const cur = frames.findIndex((f) => f.btn === e.target);
+    if (cur < 0) return;
+    const cols = window.innerWidth <= 760 ? 2 : 3;
+    let next = -1;
+    if (e.key === 'ArrowRight') next = (cur + 1) % frames.length;
+    else if (e.key === 'ArrowLeft') next = (cur - 1 + frames.length) % frames.length;
+    else if (e.key === 'ArrowDown') next = (cur + cols) % frames.length;
+    else if (e.key === 'ArrowUp') next = (cur - cols + frames.length) % frames.length;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = frames.length - 1;
+    if (next < 0) return;
+    e.preventDefault();
+    const picked = frames[next];
+    userSetTheme(picked.look.id, { quiet: true, show: turn });
+    picked.btn.focus({ preventScroll: true });
   });
 
   syncWindows();

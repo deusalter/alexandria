@@ -69,6 +69,7 @@ export const isLeft = () => navMode() === 'left';
 export function isOverlayMode() {
   if (!isLeft()) return false;
   const html = document.documentElement, body = document.body;
+  if (body.classList.contains('in-pharos')) return true;
   if (innerWidth <= SMALL_W * textZoom()) return true;
   if (html.classList.contains('book-pages') || body.classList.contains('only-page') || body.classList.contains('graph-wide')) return true;
   const surface = state.route?.surface;
@@ -81,6 +82,7 @@ export function isOverlayMode() {
 export function isAutoFolded() {
   if (!isLeft()) return false;
   const html = document.documentElement, body = document.body;
+  if (body.classList.contains('in-pharos')) return true;
   if (html.classList.contains('book-pages')) return true;
   if (body.classList.contains('only-page')) return true;
   if (body.classList.contains('graph-wide')) return true;
@@ -756,6 +758,7 @@ export function initRail() {
   }
 
   function isBusyReading() {
+    if (document.body.classList.contains('in-pharos')) return true;
     if (pointerDown) return true;
     const now = Date.now();
     if (now - lastReleaseAt < 300) return true;
