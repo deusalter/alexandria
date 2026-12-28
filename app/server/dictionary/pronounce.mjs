@@ -105,6 +105,7 @@ const TOKENS = [
   ['ɚ', 'er', false, false],
   // Short vowels (4th flag = short checked vowel that prefers closing with a single following consonant when stressed)
   ['ɪ', 'i', false, true],
+  ['ɨ', 'i', false, true],
   ['ɛ', 'e', false, true],
   ['æ', 'a', false, true],
   ['ʌ', 'u', false, true],
@@ -251,4 +252,42 @@ export function plainIpa(raw) {
 
   if (!out || out.length > 32 || /--/.test(out) || /^-|-$/.test(out)) return null;
   return out;
+}
+
+/**
+ * Picks an unambiguous plain pronunciation for the selected primary group after POS ordering.
+ * Returns null if competing IPA variants disagree on which syllable carries primary stress (e.g. "object"
+ * /ˈɒb.dʒɛkt/ vs /əbˈdʒɛkt/), or if multiple groups of the same POS carry different pronunciations (e.g. "wind").
+ */
+export function plainForEntry(entry) {
+  if (!entry?.groups?.length) return null;
+  const primary = entry.groups[0];
+  // Collect all IPA entries across groups that share the selected primary POS (e.g. heteronym noun "wind").
+  const samePos = entry.groups.filter((g) => g.pos === primary.pos);
+  const ipas = samePos.flatMap((g) => g.ipa || []).map((x) => x.value).filter(Boolean);
+  if (!ipas.length) return null;
+
+  // Reject if variants carry conflicting primary-stress positions or conflicting monosyllable pronunciations.
+  const stressOf = (v) => {
+    const clean = v.replace(/^\/|\/$/g, '');
+    const p = plainIpa(clean);
+    if (!p) {
+      // Even if plainIpa omits one variant (e.g. /aɪ/), detect stress mismatch or heteronymy by checking stress index.
+      const idx = clean.indexOf('ˈ');
+      return { plain: null, stressPos: idx < 0 ? -1 : idx === 0 ? 0 : 1, raw: clean };
+    }
+    const syls = p.split('-');
+    const stressed = syls.findIndex((s) => s === s.toUpperCase() && /[A-Z]/.test(s));
+    return { plain: p, stressPos: stressed, raw: clean };
+  };
+
+  const analyzed = ipas.map(stressOf);
+  const stressPositions = new Set(analyzed.map((a) => a.stressPos).filter((n) => n >= 0));
+  if (stressPositions.size > 1) return null;
+  // If same-POS groups carry distinct heteronymic pronunciations (one fails plainIpa like /waɪnd/ beside /ˈwɪnd/), omit.
+  if (samePos.length > 1) {
+    const distinctRoots = new Set(analyzed.map((a) => (a.plain || a.raw).toLowerCase().replace(/[^a-z]/g, '')));
+    if (distinctRoots.size > 1) return null;
+  }
+  return analyzed.find((a) => a.plain)?.plain || null;
 }

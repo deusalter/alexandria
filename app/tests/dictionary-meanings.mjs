@@ -64,6 +64,20 @@ await check('sentence context puts the right part of speech first and marks sure
   assert.equal(lets.groups[0].pos, 'verb');
   const archd = lookup('arch’d', { before: 'enter the', after: 'gates of a cemetery' })[0];
   assert.equal(archd.groups[0].pos, 'verb');
+
+  // Prepositional "went to bed/school." stays noun (never confidently verb); progressive "was running/runnin'." promotes verb run.
+  const bed = lookup('bed', { before: 'He went to', after: '.' })[0];
+  assert.equal(bed.groups[0].pos, 'noun');
+  assert.notEqual(bed.surePos, true);
+  const school = lookup('school', { before: 'He went to', after: '.' })[0];
+  assert.equal(school.groups[0].pos, 'noun');
+  assert.notEqual(school.surePos, true);
+  const running = lookup('running', { before: 'He was', after: '.' })[0];
+  assert.equal(running.word, 'run');
+  assert.equal(running.groups[0].pos, 'verb');
+  const runnin = lookup("runnin'", { before: 'He was', after: '.' })[0];
+  assert.equal(runnin.word, 'run');
+  assert.equal(runnin.groups[0].pos, 'verb');
 });
 
 await check('missing IPA is borrowed cleanly from sibling forms and plain letters appear only when unambiguous', () => {
@@ -71,10 +85,27 @@ await check('missing IPA is borrowed cleanly from sibling forms and plain letter
   assert.equal(victual.groups[0].ipa[0]?.value, 'ˈvɪtl̩');
   assert.equal(victual.plain, 'VIT-l');
 
+  // Victual keeps its borrowed IPA and VIT-l plain pronunciation when context picks the verb too.
+  const victualVerb = lookup('victual', { before: 'ordered them to', after: 'the ship' })[0];
+  assert.equal(victualVerb.groups[0].pos, 'verb');
+  assert.equal(victualVerb.groups[0].ipa[0]?.value, 'ˈvɪtl̩');
+  assert.equal(victualVerb.plain, 'VIT-l');
+
   const victualled = lookup('victualled')[0];
   assert.equal(victualled.word, 'victual');
   assert.equal(victualled.groups[0].ipa[0]?.value, 'ˈvɪtl̩');
   assert.equal(victualled.plain, 'VIT-l');
+
+  // Heteronyms derive plain pronunciation AFTER POS ordering, and omit when stress patterns conflict.
+  const refuseVerb = lookup('refuse', { before: 'I', after: 'to go.' })[0];
+  assert.equal(refuseVerb.groups[0].pos, 'verb');
+  assert.equal(refuseVerb.plain, 'ri-FYOOZ');
+  const recordVerb = lookup('record', { before: 'I will', after: 'it.' })[0];
+  assert.equal(recordVerb.groups[0].pos, 'verb');
+  assert.match(recordVerb.plain || '', /^ri-KAW/);
+  const objectVerb = lookup('object', { before: 'I', after: 'to this.' })[0];
+  assert.equal(objectVerb.groups[0].pos, 'verb');
+  assert.equal(objectVerb.plain, undefined, 'competing stress patterns within one group omit plain');
 
   // Guard against bad borrows from misleading siblings.
   const master = lookup('master')[0];
@@ -106,6 +137,11 @@ await check('pre-1930 books carry a distinct Webster 1913 sense matching the par
   const whaleOld = lookup('whale', { before: 'the great', after: 'rose', year: 1851 })[0];
   assert.equal(whaleOld.historical?.year, 1913);
   assert.match(whaleOld.historical?.definition || '', /aquatic mammal|Cetacea/i);
+
+  // Paraphrase of the same leading concept ("air moving..." vs "Air naturally in motion...") does not attach as a distinct 1913 sense.
+  const windOld = lookup('wind', { before: 'The', after: 'blows.', year: 1900 })[0];
+  assert.equal(windOld.historical, undefined, 'same-concept paraphrase is not attached as a distinct 1913 sense');
+  assert.equal(windOld.plain, undefined, 'heteronymic noun wind omits ambiguous plain pronunciation');
 
   // Strict POS match prevents a 1913 verb sense from attaching to a noun ("Cook's" != "cuckoo").
   const cookOld = lookup("Cook's", { before: 'the', after: 'galley', year: 1851 })[0];

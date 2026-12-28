@@ -13,7 +13,10 @@ const CONJ = new Set(`and or but nor yet so that which who whom whose while wher
 const PRON = new Set(`i me my mine you your yours he him his she her hers it its we us our ours they them their theirs thou thee thy thine ye myself yourself himself herself itself ourselves themselves oneself`.split(' '));
 const MID_ADV = new Set(`not never always often seldom rarely sometimes still also just only soon almost scarcely hardly even well already so very quite rather too wholly utterly somewhat`.split(' '));
 const TO_VERB = new Set(`want wants wanted wish wishes wished need needs needed ought used have has had going about fain wont able unable ready eager willing forced bound meant tried try tries begin begins began seem seems seemed appear appears appeared happen happens happened dare dares dared durst choose chooses chose refuse refuses refused promise promises promised fail fails failed seek seeks sought strive strives strove learn learns learned cease ceases ceased continue continues continued start starts started tend tends tended`.split(' '));
-const TO_OBJ = new Set(`the a an my your his her its our their thy this that these those it him them us me you thee oneself himself herself themselves myself yourself in out on off up down through with from by for away back forth together apart`.split(' '));
+const TO_PREP_BEFORE = new Set(`went go goes gone came come comes walk walked walking run ran running return returned back down up over out off near close next from head headed get got brought bring took take sent send driven drove drive led lead carried carry moved move turned turn pointed point looked look listened listen spoke speak talked talk`.split(' '));
+const TO_DET_OBJ = new Set(`the a an my your his her its our their thy this that these those it him them us me you thee oneself himself herself themselves myself yourself`.split(' '));
+const TO_OBJ = new Set([...TO_DET_OBJ, ...`in out on off up down through with from by for away back forth together apart`.split(' ')]);
+const BE_AUX = new Set(`am is are was were be been being`.split(' '));
 const PASSIVE_AFTER = new Set(`by with for in from to at on of into upon out up off away`.split(' '));
 const CONTRACTIONS_S = new Set(`let's it's he's she's that's there's what's who's where's here's now's how's more's 'tis`.split(' '));
 const ARCHAIC_VERBS = new Set(`spake durst quoth wist hath doth dost hast wast wert shalt wilt canst couldst wouldst shouldst mayst mightst`.split(' '));
@@ -90,11 +93,16 @@ export function inferPos(word, before, after, can, hasPos) {
     if (/(?:ed|en|'d)$/.test(w)) return { pos: 'verb', sure: true };
   }
 
-  // 4. Infinitive "to" + verb ("to victual the ship", "fain to button").
-  if (!hasComma && prev === 'to' && can.has('verb')) {
-    if (TO_VERB.has(prev2) || TO_OBJ.has(next) || nextPunct) return { pos: 'verb', sure: true };
-    if (!can.has('noun')) return { pos: 'verb', sure: true };
-    return { pos: 'verb', sure: false };
+  // 4. Infinitive "to" + verb ("to victual the ship", "fain to button"), while keeping prepositional phrases
+  // ("went to bed.", "went to school.") as nouns rather than verbs.
+  if (!hasComma && prev === 'to') {
+    if (TO_PREP_BEFORE.has(prev2) && (nextPunct || !TO_DET_OBJ.has(next))) {
+      if (can.has('noun')) return { pos: 'noun', sure: false };
+    } else if (can.has('verb')) {
+      if (TO_VERB.has(prev2) || TO_DET_OBJ.has(next)) return { pos: 'verb', sure: true };
+      if (!can.has('noun')) return { pos: 'verb', sure: true };
+      return { pos: 'verb', sure: false };
+    }
   }
 
   // 5. Subject pronoun directly before verb ("I ply my own shuttle", "they scud").
@@ -111,8 +119,12 @@ export function inferPos(word, before, after, can, hasPos) {
     if (can.has('adverb') && !nextIsNoun) return { pos: 'adverb', sure: true };
   }
 
-  // 7. Linking verbs ("The ship was victualled for...", "We were fain to", "he was sallow").
+  // 7. Linking / progressive verbs ("The ship was victualled for...", "He was running.", "We were fain to", "he was sallow").
   if (!hasComma && LINK.has(prevBase)) {
+    if (/(?:ing|in')$/.test(w) && BE_AUX.has(prevBase)) {
+      if (can.has('verb')) return { pos: 'verb', sure: false };
+      return { pos: null, sure: false };
+    }
     if (/(?:ed|'d)$/.test(w) && can.has('verb') && (PASSIVE_AFTER.has(next) || nextPunct)) {
       return { pos: 'verb', sure: true };
     }
@@ -141,4 +153,14 @@ export function inferPos(word, before, after, can, hasPos) {
   }
 
   return { pos: null, sure: false };
+}
+
+/** True when `before` ends with a progressive be-auxiliary ("He was |running|.", "She is not |talking|."). */
+export function isProgressiveBe(before) {
+  const { tokens, hasComma } = beforeTokens(before);
+  if (hasComma || !tokens.length) return false;
+  const prev = tokens.at(-1) || '';
+  const prev2 = tokens.at(-2) || '';
+  const base = MID_ADV.has(prev) ? prev2 : prev;
+  return BE_AUX.has(base);
 }

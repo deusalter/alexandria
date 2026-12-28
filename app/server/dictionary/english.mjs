@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import { unpack } from './packed.mjs';
 import { fold } from './fold.mjs';
 import { contraction, guesses } from './endings.mjs';
-import { inferPos } from './context.mjs';
-import { borrowIpa, plainIpa } from './pronounce.mjs';
+import { inferPos, isProgressiveBe } from './context.mjs';
+import { borrowIpa, plainForEntry } from './pronounce.mjs';
 
 const FILE = new URL('./english.bin', import.meta.url);
 const IDLE = 10 * 60 * 1000;
@@ -200,16 +200,20 @@ function websterBrief(texts, wantPos = null, strictPos = false) {
   return null;
 }
 
-const STOP = new Set('a an the of to in on at by for with from as is are was were be been being or and not that which who whose it its this these those one any some such having made used into over under about'.split(' '));
-const contentWords = (s) => new Set(String(s || '').toLowerCase().replace(/[^a-z]+/g, ' ').trim().split(/\s+/).filter((w) => w.length > 2 && !STOP.has(w)));
+const STOP = new Set('a an the of to in on at by for with from as is are was were be been being or and not that which who whose it its this these those one any some such having made used into over under about naturally'.split(' '));
+const stemWord = (w) => w.replace(/(?:ing|ed|es|s|ly)$/, '');
+const contentList = (s) => String(s || '').replace(/^\([^)]+\)\s*/, '').toLowerCase().replace(/[^a-z]+/g, ' ').trim().split(/\s+/).filter((w) => w.length > 2 && !STOP.has(w));
 
 /** True when Webster's 1913 first sense carries a genuinely distinct meaning from WordNet's first sense. */
 function differsFrom(wbDef, wnDef) {
   if (!wbDef || !wnDef) return false;
   // Skip bare cross-references or grammar pointers ("See Dare", "imp. of ...", "A contr. of ...").
   if (/^(?:see |same as |(?:a\s+)?contr\.?\s+of |(?:archaic\s+)?(?:imp|p\.\s*p|pl|obs\.?\s*form)\.?\s+of )/i.test(wbDef)) return false;
-  const a = contentWords(wbDef), b = contentWords(wnDef);
-  if (a.size < 2 || b.size < 2) return false;
+  const aList = contentList(wbDef), bList = contentList(wnDef);
+  if (aList.length < 2 || bList.length < 2) return false;
+  // Same leading head noun/concept (e.g. "air moving..." vs "Air naturally in motion...") is a paraphrase, not a distinct sense.
+  if (stemWord(aList[0]) === stemWord(bList[0])) return false;
+  const a = new Set(aList.map(stemWord)), b = new Set(bList.map(stemWord));
   let shared = 0;
   for (const w of a) if (b.has(w)) shared += 1;
   if (Math.min(a.size, b.size) <= 4) return shared === 0;
@@ -259,20 +263,16 @@ function entriesAt(dict, key, spelled, form = null) {
       }),
     }));
     // Borrow missing IPA from an inflected sibling in the dictionary (e.g. "victual" <- "victuals" /ˈvɪtl̩z/).
-    let firstIpa = built.flatMap((g) => g.ipa)[0]?.value || '';
-    if (!firstIpa && built.length) {
+    // Attach to every group when the word had no IPA at all, so reordering POS (noun vs verb) keeps the pronunciation.
+    const hasIpa = built.some((g) => g.ipa.length > 0);
+    if (!hasIpa && built.length) {
       const borrowed = borrowIpa(dict, word);
-      if (borrowed) {
-        built[0].ipa = [borrowed];
-        firstIpa = borrowed.value;
-      }
+      if (borrowed) for (const g of built) g.ipa = [borrowed];
     }
-    const plain = firstIpa ? plainIpa(firstIpa) : null;
     return {
       word,
       source: wordnet.name,
       groups: built,
-      ...(plain ? { plain } : {}),
     };
   });
   // Webster gives a word an entry for each part of speech: they are read as one, in the book's order.
@@ -319,10 +319,28 @@ export function lookup(spelled, opts = null) {
   const year = opts?.year != null && opts.year !== '' && Number.isFinite(Number(opts.year)) ? Number(opts.year) : null;
   const hasContext = Boolean(before || after);
   const hasPos = (w, kind) => isA(dict, fold(w), kind, true);
+  const foldedSpelled = fold(spelled);
+
+  // Progressive "-ing" / "-in'" after a be-auxiliary ("He was running.", "He was runnin'."): promote the competing
+  // verb lemma ("run") ahead of the participial noun/adjective entry ("running").
+  if (hasContext && /(?:ing|in')$/.test(foldedSpelled) && isProgressiveBe(before)) {
+    const verbIdx = ordered.findIndex((e) => e.form && e.groups?.some((g) => g.pos === 'verb'));
+    if (verbIdx > 0 && ordered[0]?.groups && !ordered[0].groups.some((g) => g.pos === 'verb')) {
+      const [verbEntry] = ordered.splice(verbIdx, 1);
+      const vGroupIdx = verbEntry.groups.findIndex((g) => g.pos === 'verb');
+      if (vGroupIdx > 0) {
+        const [vg] = verbEntry.groups.splice(vGroupIdx, 1);
+        verbEntry.groups.unshift(vg);
+      }
+      verbEntry.matchedPos = 'verb';
+      ordered.unshift(verbEntry);
+    }
+  }
 
   // Apply sentence-context POS ordering when context is supplied (or possessive/archaic morphology is unambiguous).
   // Skip split parts of an unlisted hyphenated compound ("well-fill'd" -> "well" + "fill") since each part has its own role.
-  if (hasContext || /(?:'s|s'|eth|'st|'dst|edst)$/i.test(fold(spelled))) {
+  const wnCount = ordered.filter((e) => e.groups?.length).length;
+  if (hasContext || /(?:'s|s'|eth|'st|'dst|edst)$/i.test(foldedSpelled)) {
     for (const entry of ordered) {
       if (entry.form && spelled.includes('-') && !entry.word.includes('-')) continue;
       if (entry.groups?.length > 1) {
@@ -335,7 +353,8 @@ export function lookup(spelled, opts = null) {
             entry.groups.unshift(picked);
           }
           entry.matchedPos = pos;
-          if (sure) entry.surePos = true;
+          // Only mark surePos when no competing WordNet lemma could claim another POS for this spelling.
+          if (sure && wnCount === 1) entry.surePos = true;
         }
       } else if (entry.texts?.length > 1 && hasContext) {
         const can = new Set(['noun', 'verb', 'adjective', 'adverb'].filter((p) => entry.texts.some((t) => WB_POS_MATCH[p].test(t.trim()))));
@@ -354,6 +373,13 @@ export function lookup(spelled, opts = null) {
         }
       }
     }
+  }
+
+  // Derive plain readable pronunciation AFTER POS reordering, from the selected primary group only, and omit when ambiguous.
+  for (const entry of ordered) {
+    if (!entry.groups?.length) continue;
+    const plain = plainForEntry(entry);
+    if (plain) entry.plain = plain;
   }
 
   // For books from 1930 or earlier, when Webster 1913's first sense genuinely differs from WordNet's, attach it as
