@@ -193,12 +193,13 @@ export function mount(host, route, ctx) {
   let pace, placed = null, marked = null, countShown = '';
   const count = h('span', { class: 'read-n', title: 'Go to page (G)', onclick: () => { if (!scan) toggleGoto(count); } });
   const leftEl = h('span', { class: 'read-left', hidden: true });
-  const FOOT_MODES = ['foot-no-left', 'foot-wide', 'foot-no-time', 'foot-compact', 'foot-no-name'];
+  const FOOT_MODES = ['foot-no-left', 'foot-wide', 'foot-no-time', 'foot-compact', 'foot-no-name', 'foot-least', 'foot-page-only', 'foot-no-page'];
   // Order of giving way when the foot is tight (at any window width or text scale):
   // 1) "N left in this chapter" goes first, 2) unequal 1fr slack yields to auto,
   // 3) reading time / year link goes before the chapter name shortens,
   // 4) the name / way-back shortens with ellipsis, 5) Pages/Full yield to Type and padding tightens,
-  // 6) last resort hides the name — the page number (.read-n) is never cut.
+  // 6) the name goes, 7) Listen steps aside: it has its key, 8) the page stands without "of N".
+  // The page number (.read-n) is never cut: with no room for it at all, it is not there.
   let fitFrame = 0;
   function fitFoot() {
     if (!dead && !fitFrame) fitFrame = requestAnimationFrame(() => {
@@ -232,6 +233,9 @@ export function mount(host, route, ctx) {
       foot.classList.add('foot-compact');
     }
     if (numCut()) foot.classList.add('foot-no-name');
+    if (numCut() || actsNear.getBoundingClientRect().right > actsFar.getBoundingClientRect().left + 0.5 || actsFar.getBoundingClientRect().right > f.right + 0.5) foot.classList.add('foot-least');
+    if (numCut()) foot.classList.add('foot-page-only');
+    if (numCut()) foot.classList.add('foot-no-page');
     if (prevFocus && prevFocus.isConnected && document.activeElement !== prevFocus && getComputedStyle(prevFocus).display !== 'none') {
       prevFocus.focus({ preventScroll: true });
     }
@@ -267,8 +271,8 @@ export function mount(host, route, ctx) {
     const changed = countKey !== countShown || leftEl.textContent !== leftText || placed !== says;
     if (countKey !== countShown) {
       countShown = countKey;
-      if (approx) count.replaceChildren(`${formatPage(pos.page)} of `, h('span', { class: 'read-approx', 'aria-hidden': 'true' }), formatPage(pos.total));
-      else count.textContent = where;
+      const [page, total] = where.split(' of ');
+      count.replaceChildren(page, ...(total ? [h('span', { class: 'read-of' }, ' of ', ...(approx ? [h('span', { class: 'read-approx', 'aria-hidden': 'true' })] : []), total)] : []));
     }
     if (leftEl.textContent !== leftText) leftEl.textContent = leftText;
     const pagesLeft = leftText ? String(pos.leftInChapter) : '';
@@ -577,7 +581,7 @@ export function mount(host, route, ctx) {
   // Pictures of pages say nothing: a scan is read aloud from when its text has been read.
   function hear() {
     if (aloud || scan || !ctx.voice) return; spoken = bookText(book, store);
-    aloud = makeReading({ voice: ctx.voice, text: spoken, say, key: 'L', page: bookPage({ voice: ctx.voice, text: spoken, store, scroller, foot, flow: () => flow, chosen: () => notes.current()?.parts[0] }), root, near, onVoice: () => { if (line.open) line.draw(); } });
+    aloud = makeReading({ voice: ctx.voice, text: spoken, say, key: 'L', page: bookPage({ voice: ctx.voice, text: spoken, store, scroller, foot, flow: () => flow, chosen: () => notes.current()?.parts[0] }), root, near, onFoot: fitFoot, onVoice: () => { if (line.open) line.draw(); } });
   }
   hear();
   function toggleType(by) { if (line.open) return line.close({ reason: 'toggle', restoreFocus: true }); withBars(() => { closeGoto(true); look?.close(); panel.close(); notes.hide(); line.show(by); press(buttons.type, true); }); }

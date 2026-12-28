@@ -346,6 +346,8 @@ body .reading-host.turning > .page-run { overflow: hidden; height: 100%; -webkit
 .reading-host:not(.desk-host) > .read-foot.foot-compact .acts.far { margin-inline-end: calc(-1 * var(--s-1)); }
 .reading-host:not(.desk-host) > .read-foot.foot-compact .acts button, .reading-host:not(.desk-host) > .read-foot.foot-compact .way-back { padding: 0 var(--s-1); }
 .reading-host:not(.desk-host) > .read-foot.foot-no-name { padding: 0 var(--s-2); column-gap: var(--s-1); }
+.reading-host:not(.desk-host) > .read-foot.foot-least .acts > .listen { display: none; }
+.reading-host:not(.desk-host) > .read-foot.foot-page-only .read-of, .reading-host:not(.desk-host) > .read-foot.foot-no-page .read-n { display: none; }
 .reading-host:not(.desk-host) > .read-foot.foot-no-name .read-place > :is(.read-name, .way-back) { display: none; }
 .reading-host:not(.desk-host) > .read-foot.foot-no-name .read-n { margin-inline-start: 0; }
 .read-name { unicode-bidi: isolate; font-style: italic; } .read-name + .read-n { margin-inline-start: var(--s-3); } .way-back + .read-n { margin-inline-start: var(--s-2); } .read-place, .read-status { transition: opacity var(--m-1, 120ms); }
@@ -431,11 +433,11 @@ html[data-theme] .reading-host .selbar button { min-height: calc(32 * var(--u, 1
 .page-panel { position: absolute; z-index: 24; top: 0; left: 0; bottom: calc(48 * var(--u, 1px)); display: flex; flex-direction: column; contain: layout style; background: var(--leaf); color: var(--ink); border-right: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); --soft: var(--ink-soft); --edge: var(--s-6); }
 .page-panel[hidden], .type-line[hidden] { display: none; }
 .reading-host:has(> .page-panel:not([hidden])) :is(.margin.left, .tether.agent) { visibility: hidden; }   /* it lies under the panel: neither cut in half, nor a place the keyboard goes to unseen */
-.page-panel > .pp-top:not(.lw-top) { display: flex; align-items: center; gap: var(--s-1); }
-.page-panel > .pp-top:not(.lw-top) .pp-find { flex: 1; min-width: 0; }
-.page-panel > .pp-top:not(.lw-top) .pp-count { position: static; flex: none; padding-inline-start: var(--s-1); background: none; }
-.page-panel > .pp-top:not(.lw-top) .pp-count:empty { display: none; }
-.page-panel > .pp-top:not(.lw-top) .ov-close { margin-inline-end: calc(-1 * var(--s-2)); }
+.page-panel > .pp-top:not(.lw-top, .pp-toc-top) { display: flex; align-items: center; gap: var(--s-1); }
+.page-panel > .pp-top:not(.lw-top, .pp-toc-top) .pp-find { flex: 1; min-width: 0; }
+.page-panel > .pp-top:not(.lw-top, .pp-toc-top) .pp-count { position: static; flex: none; padding-inline-start: var(--s-1); background: none; }
+.page-panel > .pp-top:not(.lw-top, .pp-toc-top) .pp-count:empty { display: none; }
+.page-panel > .pp-top:not(.lw-top, .pp-toc-top) .ov-close { margin-inline-end: calc(-1 * var(--s-2)); }
 .pp-top { position: relative; margin: var(--s-4) var(--s-4) var(--s-2) var(--edge, 52px); }
 .pp-find { width: 100%; height: var(--control-h, 36px); border: 0; border-bottom: 1px solid var(--rule); background: none; color: var(--ink); font-family: var(--f-text); font-size: var(--t-3); padding: 0 var(--s-1); margin-inline-start: calc(-1 * var(--s-1)); } .pp-find::placeholder { color: var(--ink-soft); opacity: 1; }
 /* A field of a panel says that you are in it by the line under it. Who asks for more contrast has the whole outline. */
