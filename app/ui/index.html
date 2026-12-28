@@ -9,6 +9,7 @@
 <link rel="stylesheet" href="css/shell.css">
 <link rel="stylesheet" href="css/scale.css">
 <link rel="stylesheet" href="css/bar.css">
+<link rel="stylesheet" href="css/rail.css">
 <link rel="stylesheet" href="css/pieces.css">
 <link rel="stylesheet" data-lazy="themes/mordant/theme.css" blocking="render">
 <link rel="stylesheet" data-lazy="themes/zwischenraum/theme.css" blocking="render">
@@ -89,7 +90,9 @@
     <button id="forward" type="button" disabled aria-label="Forward"><svg viewBox="0 0 20 18" aria-hidden="true"><path d="M3.8 9h11.4M9.8 3.8 15.6 9l-5.8 5.2" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
   </div>
   <a class="wordmark" href="#morning">Alexandria</a>
+  <button id="rail-fold" type="button" hidden aria-label="Hide navigation"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5v11M12.5 8H6.2M9.2 4.8 6 8l3.2 3.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
   <nav id="places" aria-label="Places"></nav>
+  <section id="rail-here" aria-label="In this place" hidden></section>
   <div id="stamp" hidden></div>
   <div id="tools">
     <a id="unsent" class="tool" hidden></a>
@@ -100,12 +103,14 @@
     <a id="to-settings" class="tool" href="#settings">Settings</a>
   </div>
 </header>
+<button id="rail-edge" type="button" aria-label="Show navigation" hidden></button>
+<div id="win-drag" aria-hidden="true"></div>
 
 <main id="main" tabindex="-1"></main>
 
 <aside id="hand" class="even" hidden tabindex="-1" aria-label="The agents' hand"></aside>
 <div id="finder" role="dialog" aria-modal="true" aria-label="Search" hidden></div>
-<div id="toast" hidden></div>
+<div id="toast" class="ov" data-ov-from="foot" data-ov-pace="quick" hidden></div>
 <div id="say" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
 </body>
 </html>

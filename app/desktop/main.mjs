@@ -71,24 +71,37 @@ function getAppVersion() {
 }
 
 const FOCUS_MODE_CSS = `
-html.desktop-focus-mode #head { display: none !important; }
-html.desktop-focus-mode #main { top: 0 !important; }
+html.desktop-focus-mode :is(#head, #rail-edge, #win-drag) { display: none !important; }
+html.desktop-focus-mode #main { top: 0 !important; left: 0 !important; }
 html.desktop-focus-mode[data-surface="graph"] .graph-bar { display: none !important; }
 `;
 
 const MAC_CHROME_CSS = `
-html.desktop-mac #head {
+html.desktop-mac:not([data-nav="left"]) #head {
   -webkit-app-region: drag;
   padding-left: max(var(--edge), 84px);
 }
-html.desktop-mac #skip {
+html.desktop-mac[data-nav="left"] #head {
+  -webkit-app-region: drag;
+  padding-top: calc(var(--s-4) + 28px);
+}
+html.desktop-mac[data-nav="left"] #win-drag {
+  pointer-events: auto;
+  -webkit-app-region: drag;
+  left: 84px;
+}
+html.desktop-mac[data-nav="left"].desktop-fullscreen #head {
+  padding-top: var(--s-4);
+}
+html.desktop-mac:not([data-nav="left"]) #skip {
   left: max(var(--edge), 84px);
 }
 html.desktop-mac #head a,
 html.desktop-mac #head button,
 html.desktop-mac #head input,
 html.desktop-mac #head [role="button"],
-html.desktop-mac #head [tabindex] {
+html.desktop-mac #head [tabindex],
+html.desktop-mac[data-nav="left"] #rail-here {
   -webkit-app-region: no-drag;
 }
 html.desktop-mac body.graph-wide #head,

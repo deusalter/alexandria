@@ -920,7 +920,9 @@ export async function listNotes(
     where.push("f.folder = ''");
   }
 
-  if (kind) {
+  if (kind === 'note') {
+    where.push("f.kind IN ('markdown', 'text')");
+  } else if (kind) {
     where.push('f.kind = ?');
     params.push(String(kind));
   }
