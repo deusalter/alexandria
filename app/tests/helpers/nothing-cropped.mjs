@@ -55,6 +55,18 @@ export const EXCEPTIONS = [
     reason: 'Intentionally dimmed inactive/unowned items (hover/selection restores full contrast).',
   },
   {
+    kind: 'low-contrast',
+    place: '*',
+    match: /\.m-spine|\.m-title|\.m-author/,
+    reason: 'Mordant book spines and faces are painted onto a sibling watercolour <canvas>, invisible to CSS backgroundColor.',
+  },
+  {
+    kind: 'text-overlap',
+    place: '*',
+    match: /p\.blk\.first\.drop/,
+    reason: 'Chromium Range.getClientRects()[0] on initial-letter:5 drop caps reports an offset box above line 1 while the visual initial aligns to line 1.',
+  },
+  {
     kind: 'word-split',
     place: '*',
     match: /Donaudampfschifffahrtsgesellschaftskapitänswitwe|Donaudampfschifffahrt/,
@@ -270,6 +282,10 @@ export async function auditPage(page) {
       if (!el || el.nodeType !== 1) return true;
       if (el.closest('[aria-hidden="true"], [inert], .sr-only, .sr, #skip, #say, #graph-host, #ornament, svg, template, script, style, noscript')) return true;
       if (!el.checkVisibility || !el.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return true;
+      const cs = getComputedStyle(el);
+      if (cs.clipPath === 'inset(50%)') return true;
+      const r = el.getBoundingClientRect();
+      if (r.width <= 1.5 && r.height <= 1.5 && /hidden|clip/.test(cs.overflow)) return true;
       return false;
     };
 
@@ -341,10 +357,22 @@ export async function auditPage(page) {
       for (let cur = el; cur && cur.nodeType === 1; cur = cur.parentElement) chain.push(cur);
       let bg = [255, 255, 255, 1];
       for (let i = chain.length - 1; i >= 0; i--) {
-        const cs = getComputedStyle(chain[i]);
-        const c = parseColor(cs.backgroundColor);
+        const node = chain[i];
+        const cs = getComputedStyle(node);
         const op = parseFloat(cs.opacity);
-        if (c[3] > 0) bg = composite([c[0], c[1], c[2], c[3] * (Number.isFinite(op) ? op : 1)], bg);
+        const effOp = Number.isFinite(op) ? op : 1;
+        const c = parseColor(cs.backgroundColor);
+        if (c[3] > 0) bg = composite([c[0], c[1], c[2], c[3] * effOp], bg);
+        const before = getComputedStyle(node, '::before');
+        if (before && before.content !== 'none' && before.position === 'absolute') {
+          const bc = parseColor(before.backgroundColor);
+          const nr = node.getBoundingClientRect();
+          const bw = parseFloat(before.width) || 0, bh = parseFloat(before.height) || 0;
+          if (bc[3] > 0 && bw >= nr.width * 0.75 && bh >= nr.height * 0.75) {
+            const bop = parseFloat(before.opacity);
+            bg = composite([bc[0], bc[1], bc[2], bc[3] * effOp * (Number.isFinite(bop) ? bop : 1)], bg);
+          }
+        }
       }
       return bg;
     };
@@ -357,9 +385,9 @@ export async function auditPage(page) {
       return op;
     };
 
-    const clipBoxOf = (el) => {
+    const clipBoxOf = (el, includeSelf = false) => {
       let left = 0, top = 0, right = vw, bottom = vh;
-      for (let cur = el.parentElement; cur && cur.nodeType === 1; cur = cur.parentElement) {
+      for (let cur = includeSelf ? el : el.parentElement; cur && cur.nodeType === 1; cur = cur.parentElement) {
         const cs = getComputedStyle(cur);
         if (/hidden|clip|auto|scroll/.test(cs.overflowX)) {
           const r = cur.getBoundingClientRect();
@@ -458,25 +486,29 @@ export async function auditPage(page) {
         if (visibleInContainer && !inHorizScroller && (r.left < -2 || r.right > vw + 2)) {
           add('control-outside', el, `outside viewport horizontally (${Math.round(r.left)}..${Math.round(r.right)} vs ${vw})`, el.getAttribute('aria-label') || el.textContent);
         } else if (r.top >= 2 && r.bottom <= vh - 2 && r.left >= 2 && r.right <= vw - 2 && r.width >= 6 && r.height >= 6) {
+          const cx = Math.min(vw - 2, Math.max(2, (r.left + r.right) / 2));
+          const cy = Math.min(vh - 2, Math.max(2, (r.top + r.bottom) / 2));
+          // Skip controls scrolled outside their own scrollable clipping container
+          if (cx < clip.left + 2 || cx > clip.right - 2 || cy < clip.top + 2 || cy > clip.bottom - 2) continue;
           // Only check occlusion if not intentionally behind an active popup/toast/menu
           const coveredByPopup = activePopup.some((p) => {
             if (p.contains(el)) return false;
             const pr = p.getBoundingClientRect();
-            const cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2;
             return cx >= pr.left && cx <= pr.right && cy >= pr.top && cy <= pr.bottom;
           });
           if (!coveredByPopup) {
-            const cx = Math.min(vw - 2, Math.max(2, (r.left + r.right) / 2));
-            const cy = Math.min(vh - 2, Math.max(2, (r.top + r.bottom) / 2));
             const hit = document.elementFromPoint(cx, cy);
             const okHit = hit && (hit === el || el.contains(hit) || hit.contains(el) || (hit.tagName === 'LABEL' && hit.control === el));
-            const stickyCover = hit && (() => {
-              for (let cur = hit; cur && cur.nodeType === 1; cur = cur.parentElement) {
-                if (getComputedStyle(cur).position === 'sticky' && cur.parentElement?.contains(el)) return true;
-              }
-              return false;
-            })();
-            if (!okHit && !stickyCover) {
+            const chromeCover = hit && (
+              (el.closest('.page-run, .book') && hit.closest('.read-foot, #head')) ||
+              (() => {
+                for (let cur = hit; cur && cur.nodeType === 1; cur = cur.parentElement) {
+                  if (getComputedStyle(cur).position === 'sticky' && cur.parentElement?.contains(el)) return true;
+                }
+                return false;
+              })()
+            );
+            if (!okHit && !chromeCover) {
               add('control-under', el, `occluded by ${describe(hit)}`, el.getAttribute('aria-label') || el.textContent);
             }
           }
@@ -531,15 +563,16 @@ export async function auditPage(page) {
         }
       }
 
-      // Collect per-line rects for text-overlap detection (clipped to visible region)
+      // Collect per-line rects for text-overlap detection (clipped to visible region including element's own overflow clip)
+      const selfClip = clipBoxOf(el, true);
       const clientRects = [...range.getClientRects()];
       const layer = activePopup.findIndex((p) => p.contains(el));
       for (const cr of clientRects) {
         if (cr.width < 2 || cr.height < 2) continue;
-        const l = Math.max(cr.left, clip.left);
-        const t = Math.max(cr.top, clip.top);
-        const ri = Math.min(cr.right, clip.right);
-        const b = Math.min(cr.bottom, clip.bottom);
+        const l = Math.max(cr.left, selfClip.left);
+        const t = Math.max(cr.top, selfClip.top);
+        const ri = Math.min(cr.right, selfClip.right);
+        const b = Math.min(cr.bottom, selfClip.bottom);
         if (ri - l < 2 || b - t < 2) continue;
         textRuns.push({ el, l, t, r: ri, b, h: b - t, layer, txt: txt.trim().slice(0, 30) });
       }
@@ -836,6 +869,8 @@ export async function runThemeAudit(theme, { reportOnly = process.env.ALEX_CROP_
           found.push(...await sweepPlace(placeKey));
           await page.keyboard.press('Escape');
           await page.keyboard.press('Escape');
+          const shutBtn = page.locator('.beside-shut:visible');
+          if (await shutBtn.count()) await shutBtn.first().click().catch(() => {});
           await settle(page, 80);
         }
       }
