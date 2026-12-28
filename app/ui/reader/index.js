@@ -134,9 +134,12 @@ export function mount(host, route, ctx) {
     onTurn() { bookPages?.pause(); if (flow.type.turned) away(true); },
     onSet(gone) { bookPages?.sync(flow.active, 'reflow'); flow.syncFolios(); panel.resize(); passage.set(gone); },   // a face that came late moves the margin the panel stands on
   });
+  let lastScrollAt = 0;
+  const onBookScroll = () => { lastScrollAt = performance.now(); bookPages?.pause(); };
+  scroller.addEventListener('scroll', onBookScroll, { passive: true });
   bookPages = makeBookPages({
     book, flow, faceId, local: ctx.local,
-    isBusy: () => flow.leafBusy || notes.showing || Boolean(root.contains(document.activeElement) && document.activeElement.matches(EDITING)),
+    isBusy: () => flow.leafBusy || (performance.now() - lastScrollAt < 650) || notes.showing || Boolean(root.contains(document.activeElement) && document.activeElement.matches(EDITING)),
     onUpdate: () => { if (!dead) { tellPlace(); flow.syncFolios(); if (panel.open) panel.draw(); } },
   });
   const notes = makeNotes({ host: root, scroller, flow: () => flow, ctx, byKey: () => passage.on, say, hush, lookUp: ctx.api && ((sel) => lookUp(sel)) }), returns = import('./returns.js').then((m) => dead ? null : m.makeReturns({ ctx, flow: () => flow, book, say }), () => null), quoting = import('./quoting.js').then((m) => dead || !ctx.api ? null : m.makeQuoting({ ctx, flow: () => flow }), () => null);   // they come a while after the chapter does
@@ -938,6 +941,6 @@ export function mount(host, route, ctx) {
     follow() { flow.stay(() => { for (const c of book.chapters) { const P = flow.pageOf(c.id); if (P) { notes.follow(P, book.marks(P.id, P.chapter.blocks)); if (voices(P)) flow.settle(P); } } }); aloud?.draw(); },
     retune() { setFace(); flow.setType(tuned(), at); }, relayout() { flow.reflow(); },
     focus() { (flow.active?.col || scroller).focus({ preventScroll: true }); },
-    destroy() { dead = true; bookPages?.destroy(); pace?.destroy(); leaveFullReader?.(); removeEventListener('alexandria:closing', closing); document.removeEventListener('focusin', onFocusChrome); scroller.removeEventListener('pointerdown', onBookDown); scroller.removeEventListener('pointerup', onBookUp); if (!ctx.quote) document.body.classList.remove('book-away'); for (const b of bars) b.removeEventListener('wheel', overBar); clearTimeout(resting); clearTimeout(sheetKept); clearTimeout(sayTimer); clearTimeout(ocrPollTimer); hideCrop(); if (at) keep(); document.removeEventListener('pointermove', onMove); ro.disconnect(); clearTimeout(dimmed); if (words) CSS.highlights.delete('page-find'); if (came) CSS.highlights.delete('page-came'); gotoEl.remove(); passage.destroy(); notes.destroy(); returns.then((r) => r?.destroy()); quoting.then((q) => q?.destroy()); aloud?.destroy(); panel.destroy(); look?.destroy(); line.destroy(); plate.destroy(); original?.destroy(); flow.destroy(); ctx.quiet?.(false); root.remove(); },
+    destroy() { dead = true; scroller.removeEventListener('scroll', onBookScroll); bookPages?.destroy(); pace?.destroy(); leaveFullReader?.(); removeEventListener('alexandria:closing', closing); document.removeEventListener('focusin', onFocusChrome); scroller.removeEventListener('pointerdown', onBookDown); scroller.removeEventListener('pointerup', onBookUp); if (!ctx.quote) document.body.classList.remove('book-away'); for (const b of bars) b.removeEventListener('wheel', overBar); clearTimeout(resting); clearTimeout(sheetKept); clearTimeout(sayTimer); clearTimeout(ocrPollTimer); hideCrop(); if (at) keep(); document.removeEventListener('pointermove', onMove); ro.disconnect(); clearTimeout(dimmed); if (words) CSS.highlights.delete('page-find'); if (came) CSS.highlights.delete('page-came'); gotoEl.remove(); passage.destroy(); notes.destroy(); returns.then((r) => r?.destroy()); quoting.then((q) => q?.destroy()); aloud?.destroy(); panel.destroy(); look?.destroy(); line.destroy(); plate.destroy(); original?.destroy(); flow.destroy(); ctx.quiet?.(false); root.remove(); },
   };
 }

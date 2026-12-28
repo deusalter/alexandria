@@ -6,7 +6,7 @@ import { rangeOf } from './offsets.js';
 
 const CACHE_PREFIX = 'ax.bookpages.v1.';
 const CACHE_LIMIT = 4;
-const IDLE_DELAY = 900;
+const IDLE_DELAY = 1500;
 const SLICE_BUDGET_MS = 12;
 const MAX_DOM_BLOCKS = 220;
 
@@ -94,7 +94,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
   }
 
   function reset({ cpp = baseCpp, cached = null, keepIndex = -1 } = {}) {
-    baseCpp = Math.max(200, cpp);
+    baseCpp = Number.isFinite(cpp) ? Math.max(200, cpp) : 1800;
     exact = new Array(C).fill(null);
     if (Array.isArray(cached) && cached.length === C) {
       for (let i = 0; i < C; i++) {
@@ -299,6 +299,7 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
   let idleTimer = 0;
   let idleHandle = 0;
   let idleUsingRic = false;
+  let removeBoxTimer = 0;
   let measureBox = null;
   let refining = false;
   let measuredSinceSave = 0;
@@ -309,8 +310,10 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
     if (!g) return 1800;
     const stepH = t.turned ? g.pageH : Math.max(g.line, g.H - g.line * 3);
     const lines = Math.max(6, Math.floor(stepH / Math.max(1, g.line)));
-    const cpl = Math.max(20, (g.letters || 60) * 0.88);
-    return Math.max(200, lines * cpl);
+    const charsPerLine = Number(g.shownChars) || Number(g.chars) || (g.measure / Math.max(1, g.avg || 10)) || 60;
+    const cpl = Math.max(20, charsPerLine * 0.88);
+    const cpp = lines * cpl;
+    return Number.isFinite(cpp) ? Math.max(200, cpp) : 1800;
   }
 
   function layoutKey() {
@@ -354,7 +357,7 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
     } catch {}
   }
 
-  function cancelIdle() {
+  function cancelIdle(deferCleanup = false) {
     clearTimeout(idleTimer);
     idleTimer = 0;
     if (idleHandle) {
@@ -363,10 +366,17 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
       idleHandle = 0;
     }
     refining = false;
-    removeMeasureBox();
+    if (deferCleanup) {
+      clearTimeout(removeBoxTimer);
+      removeBoxTimer = setTimeout(() => { removeBoxTimer = 0; if (!refining) removeMeasureBox(); }, 600);
+    } else {
+      removeMeasureBox();
+    }
   }
 
   function removeMeasureBox() {
+    clearTimeout(removeBoxTimer);
+    removeBoxTimer = 0;
     if (measureBox) {
       measureBox.remove();
       measureBox = null;
@@ -374,6 +384,8 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
   }
 
   function ensureMeasureBox() {
+    clearTimeout(removeBoxTimer);
+    removeBoxTimer = 0;
     if (measureBox && measureBox.isConnected) return measureBox;
     const g = flow.geo, t = flow.type;
     const col = h('article', { class: 'column' });
@@ -757,6 +769,12 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
     return model.locatePage(pageNum);
   }
 
+  function pause() {
+    const hadWork = Boolean(refining || idleHandle || idleTimer);
+    cancelIdle(true);
+    if (!dead && !model.complete && (hadWork || chapters.length > 1)) scheduleIdle();
+  }
+
   return {
     sync,
     position,
@@ -770,7 +788,7 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
     get total() { ensureLayout(); return model.total; },
     get complete() { return model.complete; },
     get exactCount() { return model.exactCount; },
-    pause: cancelIdle,
-    destroy() { dead = true; cancelIdle(); },
+    pause,
+    destroy() { dead = true; cancelIdle(false); },
   };
 }
