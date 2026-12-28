@@ -4,6 +4,7 @@
 import { directionOf } from '../js/script.js';
 import { h } from '../reader/set.js';
 import { pictureIn } from './picture.js';
+import { pieces, shownName } from './setting.js';
 import { markOf } from './text.js';
 
 export const WIDE = 58, LONG = 31, SUNK = 7, TALL = 1.44;   // letters in a line, lines on a page, lines above a chapter's name, how much higher than wide
@@ -11,9 +12,21 @@ const LOOSE = [92, 78, 66, 56, 47, 40], GATHERED = [78, 66, 56, 50, 44, 40], SMA
 const BREAK = /^\s*(?:(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,})$/, DEF = /^\[\^[^\]\s]+\]:/, LEAD = /^\s*(#{1,6}\s+|>\s?|[-*+]\s+|\d{1,9}[.)]\s+)?/;
 const RULED = /^(?=.*\|)(?=.*-)[\s:|-]+$/, FROM_RIGHT = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff\ud83a]/;   // the line under the head of a table; letters that may run from the right
 const east = (c) => c >= 0x3040 && (c <= 0x30ff || (c >= 0x3400 && c <= 0x9fff) || (c >= 0xf900 && c <= 0xfaff));   // written without spaces, and twice as wide
-const plain = (t) => t.replace(/\\([^\w\s])|\[\^[^\]\s]+\]|\*+/g, '$1'), gone = (m) => '\u0001'.repeat(m.length);
+const plain = (t) => shownName(t);
 // Signs that are not read are \u0001 here, and your notes to yourself \0: they take no room, and every letter stays where it is counted from.
-export const quiet = (t) => !/[*[\\]/.test(t) ? t : t.replace(/\[([^[\]]*)\]\([^()\s]*\)/g, (m, said) => said ? '\u0001' + said + gone(m.slice(said.length + 1)) : m).replace(/\\([^\w\s\u0001])|\[\^[^\]\s]+\]|\*+/g, (m, c) => c ? '\u0001' + c : gone(m));
+export const quiet = (t) => {
+  if (!/[*_=~<[\\]/.test(t)) return t;
+  const a = t.split('');
+  for (const p of pieces(t, 0, [], { open: true })) {
+    if (p.kind === 'esc') a[p.from] = '\u0001';
+    else if (p.kind === 'note' || p.kind === 'ref') for (let i = p.from; i < p.to; i++) a[i] = '\u0001';
+    else if (p.a || p.b) {
+      for (let i = p.from; i < p.from + p.a; i++) a[i] = '\u0001';
+      for (let i = p.to - p.b; i < p.to; i++) a[i] = '\u0001';
+    }
+  }
+  return a.join('');
+};
 export const unsaid = (text) => text.replace(/<!--[\s\S]*?(?:-->|$)/g, (m) => '\0'.repeat(m.length));
 
 // The words of a chapter -> its pages: [{ from: where in the words it begins, lines: [{ in, words: [lengths], at, to: where they stand, kind }] }]

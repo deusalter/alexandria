@@ -10,7 +10,7 @@ html[data-theme=proof] {
   --p-antigravity: #7A1E7A; --s-antigravity: #A828A8;
   --p-screen: #E03516; --mk: #242120;
   --g-claude: #B5260C; --g-codex: #0B6858; --g-antigravity: #7A1E7A; --on-agent: #242120;
-  --hl: #EBECB8; --head-bg: #E9E9E3; --head-ink: #22232A;
+  --hl: #EBECB8; --mark-bg: rgba(227, 224, 132, .52); --head-bg: #E9E9E3; --head-ink: #22232A;
   --f-text: "Newsreader", serif; --f-you: "Literata", serif; --f-display: "Newsreader", serif;
   --f-label: "Departure Mono", monospace; --f-mono: "Departure Mono", monospace;
   /* three unmistakable faces from design/shared/fonts/ */
@@ -34,7 +34,7 @@ html[data-theme=proof][data-light=night] {
   --p-antigravity: #DF8BFF; --s-antigravity: #D470FF;
   --p-screen: #FF643D; --mk: #E8E3DB; --on-agent: #E8E3DB;
   --g-claude: #FF7A59; --g-codex: #4CE0C2; --g-antigravity: #DF8BFF;
-  --hl: rgba(228, 231, 154, 0); --head-bg: #0F1014; --head-ink: #D4D1C6;
+  --hl: rgba(228, 231, 154, 0); --mark-bg: rgba(228, 231, 154, .18); --head-bg: #0F1014; --head-ink: #D4D1C6;
 }
 html[data-theme=proof] { font-synthesis: none; }
 /* keep every key glyph >= 10px and full contrast */
