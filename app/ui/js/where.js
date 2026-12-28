@@ -71,7 +71,7 @@ export const WHERE = {
       if (!isLibrarySub(r)) return null;
       const prev = ctx?.behind?.();
       if (r.arg?.endsWith('/details')) {
-        if (prev && /^#library(\/|$)/.test(prev.hash) && !prev.hash.endsWith('/details')) return 'back';
+        if (prev && (/^#reader(\/|$)/.test(prev.hash) || (/^#library(\/|$)/.test(prev.hash) && !prev.hash.endsWith('/details')))) return 'back';
         return '#library/' + r.arg.split('/')[0];
       }
       if (prev && /^#library(\/|$)/.test(prev.hash) && prev.hash !== r.hash) return 'back';
