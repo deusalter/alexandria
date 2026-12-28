@@ -123,11 +123,11 @@ function makeManuscript(dir, id, title, count, { withParts = false, withHistory 
     const dDir = path.join(msDir, 'days');
     fs.mkdirSync(dDir, { recursive: true });
     fs.writeFileSync(
-      path.join(dDir, '2026-10.jsonl'),
+      path.join(dDir, '2026.jsonl'),
       [
-        JSON.stringify({ day: '2026-10-12', written: 420, words: 420 }),
-        JSON.stringify({ day: '2026-10-14', written: 610, words: 1030 }),
-        JSON.stringify({ day: '2026-10-18', written: 540, words: 1570 }),
+        JSON.stringify({ id: 'desk', from: '2026-10-12T18:00:00Z', at: '2026-10-12T19:10:00Z', day: '2026-10-12', written: 420, out: 0, before: 0, words: 420 }),
+        JSON.stringify({ id: 'desk', from: '2026-10-14T18:00:00Z', at: '2026-10-14T19:30:00Z', day: '2026-10-14', written: 610, out: 0, before: 420, words: 1030 }),
+        JSON.stringify({ id: 'desk', from: '2026-10-18T18:00:00Z', at: '2026-10-18T19:45:00Z', day: '2026-10-18', written: 540, out: 0, before: 1030, words: 1570 }),
       ].join('\n') + '\n',
       'utf8'
     );
@@ -135,7 +135,7 @@ function makeManuscript(dir, id, title, count, { withParts = false, withHistory 
 }
 
 function writeNote(dir, relPath, title, body) {
-  const full = path.join(dir, 'notes', relPath);
+  const full = path.join(dir, 'memory', 'notes', relPath);
   fs.mkdirSync(path.dirname(full), { recursive: true });
   fs.writeFileSync(full, `# ${title}\n\n${body}\n`, 'utf8');
 }
@@ -147,7 +147,7 @@ export function prepare(dir) {
   fs.mkdirSync(msRoot, { recursive: true });
 
   // 1) 3 chapters, 0 notes (explicitly bound to an empty folder so it has 0 book notes)
-  makeManuscript(dir, 'ms-salt-3', 'The Salt Weighbridge (Short)', 3, { withParts: false, withHistory: false });
+  makeManuscript(dir, 'ms-salt-3', 'Low Water', 3, { withParts: false, withHistory: false });
   fs.writeFileSync(path.join(msRoot, 'ms-salt-3', 'belongs.json'), JSON.stringify({ folders: ['Empty Book Folder'] }), 'utf8');
 
   // 2) 12 chapters, 24 notes, versions + days + people
@@ -171,7 +171,7 @@ export function prepare(dir) {
   }
 
   // 3) 40 chapters, 800 notes across realistic living + archive folders
-  makeManuscript(dir, 'ms-salt-40', 'The Salt Weighbridge (Full)', 40, { withParts: true, withHistory: true });
+  makeManuscript(dir, 'ms-salt-40', 'Harbour of Salt', 40, { withParts: true, withHistory: true });
   fs.writeFileSync(path.join(msRoot, 'ms-salt-40', 'belongs.json'), JSON.stringify({ folders: ['Salt Forty'] }), 'utf8');
   const dist800 = [
     ['Characters', 42],
@@ -226,12 +226,12 @@ export default async function ({ page, shot }) {
   await page.waitForTimeout(200);
   await shot('02-3ch-0notes-drawer');
 
-  // 2) 12 chapters — Left drawer open on Chapters (with first words, parts, drawer foot) + Plan tab tucked quietly above Chapter 1
-  await page.evaluate(() => { location.hash = '#studio/ms-salt-12/01?panel=contents'; });
+  // 2) 12 chapters — Left drawer open on Chapters (with first words, parts, drawer foot) + Plan tab tucked quietly above Chapter 3
+  await page.evaluate(() => { location.hash = '#studio/ms-salt-12/03?panel=contents'; });
   await waitStudio(page);
   await page.waitForSelector('.pp-toc:not([hidden]) .pp-row.chapter', { timeout: 15000 });
   await page.waitForSelector('.pp-drawer-foot:not([hidden])', { timeout: 10000 }).catch(() => {});
-  await page.waitForTimeout(320);
+  await page.waitForTimeout(350);
   await shot('03-12ch-chapters');
 
   // 3) 12 chapters — Project switcher unfolded under title + a note opened beside the page

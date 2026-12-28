@@ -464,7 +464,7 @@ export function makeContents(o) {
     toolsChecked = true;
     const [vers, ppl, dys] = await Promise.all([
       draft.versions().catch(() => []),
-      o.api('GET', `/api/manuscripts/${encodeURIComponent(o.msId)}/people`).catch(() => null),
+      o.total() > 0 ? o.api('GET', `/api/manuscripts/${encodeURIComponent(o.msId)}/people?now=1`).catch(() => null) : Promise.resolve(null),
       draft.days().catch(() => null),
     ]);
     hasTool.versions = Array.isArray(vers) && vers.length > 0;
