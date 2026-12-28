@@ -51,6 +51,8 @@ await Promise.all([
     }, work.id);
     for (const x of [p, q]) {
       await x.waitForFunction(() => /^1 of [\d,]+$/.test(document.querySelector('.read-n')?.textContent));
+      // The foot has a number before every chapter is counted. The finished count is the one that is kept.
+      await x.waitForFunction(id => localStorage['ax.bookpages.v1.' + id], work.id);
       await list(x, .4);
     }
     await fish(p); equal(await said(p), await said(q));
