@@ -16,6 +16,14 @@
 /* The book in hand: what it is, what you said of it, and the way in. */
 .lib-hand { flex: none; position: relative; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 4fr) auto; grid-template-rows: minmax(0, 1fr); gap: var(--s-6); align-items: start; height: calc(164 * var(--u)); padding: var(--s-4) var(--edge) var(--s-4); }
 .lib-hand[hidden] { display: none; } .lib-hand:not(:has(.lib-said)) { grid-template-columns: minmax(0, 1fr) auto; }
+.lib-hand:not(:has(.lib-go)) { grid-template-columns: minmax(0, 1fr); }
+.lib-hand:not(:has(.lib-go)):has(.lib-said) { grid-template-columns: minmax(0, 5fr) minmax(0, 4fr); }
+.lib-title-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s-3); min-width: 0; max-width: 100%; }
+.lib-title-row > .lib-title { flex: 0 1 auto; min-width: 0; max-width: 100%; }
+.lib-about { flex: none; font-size: var(--t-2); line-height: var(--l-2); color: var(--ground-soft); white-space: nowrap; }
+.lib-about:hover, .lib-about:focus-visible { color: var(--ground-ink); text-decoration: underline; text-underline-offset: .2em; }
+.lib-journal .lib-about { color: var(--ink-soft); }
+.lib-journal .lib-about:hover, .lib-journal .lib-about:focus-visible { color: var(--ink); }
 .lib-hand::before { content: ""; position: absolute; top: 0; left: var(--edge); right: var(--edge); height: 1px; background: currentColor; opacity: .4; }
 .lib-hand p { margin: 0; } .lib-by, .lib-of { font-size: var(--t-2); line-height: var(--l-2); color: var(--ground-soft); font-style: var(--bar-style, normal); }
 .lib-title { margin: calc(2 * var(--u)) 0 var(--s-1); font: var(--title-style) var(--title-weight) var(--t-6)/1.2 var(--f-display); letter-spacing: -.012em; text-wrap: balance; }
@@ -24,11 +32,14 @@
 .lib-said { max-height: 100%; overflow-y: auto; font-family: var(--f-you); color: var(--ink-on-ground, var(--ground-ink)); line-height: 1.5; }
 .lib-go { display: flex; flex-direction: column; align-items: flex-end; gap: var(--s-2); }
 .page.library[data-shelf=case] .lib-hand { height: calc(92 * var(--u)); grid-template-columns: minmax(0, 1fr) auto; align-items: center; padding-top: 0; padding-bottom: 0; }
+.page.library[data-shelf=case] .lib-hand:not(:has(.lib-go)) { grid-template-columns: minmax(0, 1fr); }
 .page.library[data-shelf=case] .lib-book { display: flex; align-items: baseline; gap: var(--s-4); white-space: nowrap; overflow: hidden; }
+.page.library[data-shelf=case] .lib-hand:not(.lib-journal) .lib-title-row { order: -1; display: contents; }
 .page.library[data-shelf=case] .lib-title { order: -1; margin: 0; overflow-wrap: break-word; text-wrap: nowrap; font-size: var(--t-5); line-height: var(--l-5); } .page.library[data-shelf=case] .lib-book > p { flex: none; }
+.page.library[data-shelf=case] .lib-hand:not(.lib-journal) .lib-about { order: 2; }
 .page.library[data-shelf=case] .lib-title.long { font-size: var(--t-4); line-height: var(--l-4); } .page.library[data-shelf=case] .lib-title.longer { font-size: var(--t-3); line-height: var(--l-3); text-wrap: balance; white-space: normal; }
 .page.library[data-shelf=case] .lib-title.longest { flex: 0 0 100%; font-size: var(--t-2); line-height: var(--l-2); text-wrap: wrap; white-space: normal; } .page.library[data-shelf=case] .lib-book:has(.longest) { flex-wrap: wrap; row-gap: 0; }
-.page.library[data-shelf=case] .lib-book:has(.longest) > .lib-by { max-width: 100%; height: 1lh; white-space: normal; overflow: hidden; } .page.library[data-shelf=case] .lib-book:has(.longest) > .lib-by > .lib-who { display: inline-block; max-width: 100%; white-space: pre; overflow: hidden; text-overflow: ellipsis; vertical-align: top; }
+.page.library[data-shelf=case] .lib-book:has(.longest) > .lib-by { flex: 0 1 auto; min-width: 0; max-width: 100%; height: 1lh; white-space: normal; overflow: hidden; } .page.library[data-shelf=case] .lib-book:has(.longest) > .lib-by > .lib-who { display: inline-block; max-width: 100%; white-space: pre; overflow: hidden; text-overflow: ellipsis; vertical-align: top; }
 .page.library[data-shelf=case] :where(.lib-hand) .lib-said { display: none; }
 .page.library[data-shelf=case] .lib-go { flex-direction: row-reverse; align-items: center; gap: var(--s-5); }
 
@@ -110,9 +121,13 @@
 .library .lib-details:hover, .lib-ties a:hover, .lib-mark:hover q, .lib-near button:hover { text-decoration: underline; }
 .page.library .lib-journal.lib-hand { grid-template-columns: minmax(0, 1fr) auto; align-items: center; height: calc(164 * var(--u)); padding: var(--s-2) var(--edge); gap: var(--s-5); background: var(--leaf) var(--paper, none); color: var(--ink); box-shadow: inset 0 1px var(--rule), 0 -5px 16px #2718040c; }
 .page.library .lib-journal::before { display: none; }
-.page.library .lib-journal:is(:has(.lib-margin),:has(.lib-said)) { grid-template-columns: minmax(0, 42fr) minmax(0, 49fr) auto; }
-.page.library .lib-journal:has(.lib-ties) { grid-template-columns: minmax(0, 60fr) minmax(0, 30fr) auto; }
-.page.library .lib-journal:has(.lib-ties):is(:has(.lib-margin),:has(.lib-said)) { grid-template-columns: minmax(0, 35fr) minmax(0, 39fr) minmax(0, 18fr) auto; }
+.page.library .lib-journal:not(:has(.lib-go)) { grid-template-columns: minmax(0, 1fr); }
+.page.library .lib-journal:not(:has(.lib-go)):is(:has(.lib-margin),:has(.lib-said)) { grid-template-columns: minmax(0, 44fr) minmax(0, 56fr); }
+.page.library .lib-journal:not(:has(.lib-go)):has(.lib-ties) { grid-template-columns: minmax(0, 64fr) minmax(0, 36fr); }
+.page.library .lib-journal:not(:has(.lib-go)):has(.lib-ties):is(:has(.lib-margin),:has(.lib-said)) { grid-template-columns: minmax(0, 38fr) minmax(0, 42fr) minmax(0, 20fr); }
+.page.library .lib-journal:is(:has(.lib-margin),:has(.lib-said)):has(.lib-go) { grid-template-columns: minmax(0, 42fr) minmax(0, 49fr) auto; }
+.page.library .lib-journal:has(.lib-ties):has(.lib-go) { grid-template-columns: minmax(0, 60fr) minmax(0, 30fr) auto; }
+.page.library .lib-journal:has(.lib-ties):is(:has(.lib-margin),:has(.lib-said)):has(.lib-go) { grid-template-columns: minmax(0, 35fr) minmax(0, 39fr) minmax(0, 18fr) auto; }
 .page.library .lib-journal .lib-book { display: block; white-space: normal; max-width: 100%; }
 .page.library .lib-journal .lib-title { min-width: 0; margin: 0; font-size: var(--t-6); line-height: 1.1; white-space: normal; text-wrap: balance; }
 .page.library .lib-journal .lib-title.long { font-size: var(--t-5); }

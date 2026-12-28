@@ -2,7 +2,8 @@
    in what order, the strip below it holds the book you chose. */
 import { addFrom, addingLine, howMany, takeDrops, urlLine, waitsFor } from '../adding.js';
 import { besideBooks, shelfAccess } from '../library-passage.js';
-import { bind, findBook, journal, takeDown } from '../library-leaf.js';
+import { bind, findBook, journal } from '../library-leaf.js';
+import { openMenu } from '../menu.js';
 import { A, defaultWork } from '../archive.js';
 import { on } from '../bus.js';
 import { h, md } from '../dom.js';
@@ -115,7 +116,9 @@ function plainShelf(el, ctx) {
   const list = h('div', { class: 'plain-shelf' });
   el._update = () => list.replaceChildren(...ctx.all.map(w => h('button', {
     type: 'button', role: 'option', id: 'book-' + w.id, 'aria-selected': String(w.id === ctx.selected), class: (w.id === ctx.selected ? 'on' : '') + (ctx.matches && !ctx.matches.has(w.id) ? ' dim' : ''),
-    onclick: () => ctx.select(w.id), ondblclick: () => ctx.open(w.id) }, w.title || w.id)));
+    onclick: e => (ctx.press ? ctx.press(w.id, e) : ctx.select(w.id)),
+    ondblclick: () => { if (!ctx.press) ctx.open(w.id); },
+    oncontextmenu: e => ctx.menu?.(w.id, e) }, w.title || w.id)));
   el._update();
   el.append(list);
 }
@@ -146,10 +149,12 @@ export function inHand(w, open, more = null) {
 
 /** The title in the strip on one line if it will go on one, else on two smaller ones, else smaller still. It is never cut. */
 export function fitTitle(strip) {
-  const title = strip.querySelector('.lib-title'), book = title.parentElement, lines = () => title.offsetHeight / parseFloat(getComputedStyle(title).lineHeight), inCase = strip.closest('.page').dataset.shelf === 'case' && !strip.classList.contains('lib-journal');
+  const title = strip.querySelector('.lib-title'), book = title?.closest('.lib-book') || title?.parentElement;
+  if (!title || !book) return;
+  const lines = () => title.offsetHeight / parseFloat(getComputedStyle(title).lineHeight), inCase = strip.closest('.page').dataset.shelf === 'case' && !strip.classList.contains('lib-journal');
   for (const size of ['', 'long', 'longer', 'longest']) {
     title.className = 'lib-title ' + size;
-    if (inCase ? book.scrollWidth <= book.clientWidth && title.offsetHeight <= strip.clientHeight : Math.round(lines()) <= (size ? 2 : 1)) break;
+    if (inCase ? book.scrollWidth <= book.clientWidth && book.scrollHeight <= book.clientHeight + 1 && title.offsetHeight <= strip.clientHeight : Math.round(lines()) <= (size ? 2 : 1) && book.scrollHeight <= book.clientHeight + 1) break;
   }
 }
 
@@ -207,7 +212,7 @@ export function shelve(page, shelf, app, ctx, held, label, more) {
   app.onKey(['PageUp'], () => jump(groupAt(ctx.selected) - (ctx.selected === groups[groupAt(ctx.selected)].ids[0] ? 1 : 0)));
   app.onKey(['Home'], () => ctx.select(order[0]));
   app.onKey(['End'], () => ctx.select(order.at(-1)));
-  app.onKey(['Enter'], () => (ctx.take || ctx.open)(ctx.selected));
+  app.onKey(['Enter'], () => ctx.open(ctx.selected));
   return { hold, draw, told: said.told, leave: () => { leaveShelf(shelf); said.stop(); } };
 }
 let stood = [], laid = ''; // the books as they stand on the shelf, or stood when you left it, and what they were chosen and ordered by
@@ -281,48 +286,80 @@ export function mount(main, r, app) {
 
   // ----- the shelf -----
   const as = [show[0], sort, shelves?.title, pulled && libraryPull.label].join('|'); if (as !== laid) { leaveShelf(); laid = as; unseen = null; }
-  let rules;
+  let rules, hovered = null;
   const access = () => rules ||= shelfAccess();
+  const shownId = () => (hovered && A.get(hovered) ? hovered : ctx.selected);
+  const aboutHref = id => '#library/' + id + '/details';
   const ctx = {
     all, groups, works: all.filter(w => !isManuscript(w)), sort, selected, unseen, matches: pulled, access, bind: (it, w, b) => bind(it, w, b, access), roomOrder,
-    select(id) { if (!A.get(id)) return; if (id !== named) unname(); const other = id !== ctx.selected; ctx.selected = id; store.set('libSel', id); draw(); const w = A.get(id); if (other) told(w.title || w.id, linesOf(w).by); },
-    open(id) { const to = openTarget(id); if (to) opens(page.querySelector('.lib-down[open] .lib-cover') || document.getElementById('book-' + id), () => app.go(to)); },
+    select(id) { if (!A.get(id)) return; hovered = null; if (id !== named) unname(); const other = id !== ctx.selected; ctx.selected = id; store.set('libSel', id); draw(); const w = A.get(id); if (other) told(w.title || w.id, linesOf(w).by); },
+    open(id) { const to = openTarget(id); if (to) opens(document.getElementById('book-' + id), () => app.go(to)); },
+    press(id, e) {
+      if (e && (e.ctrlKey || e.metaKey || e.shiftKey)) { ctx.select(id); return; }
+      if (!A.get(id)) return;
+      hovered = null;
+      if (id !== named) unname();
+      ctx.selected = id;
+      store.set('libSel', id);
+      ctx.open(id);
+    },
+    menu(id, e) {
+      const w = A.get(id);
+      if (!w) return;
+      e.preventDefault();
+      ctx.select(id);
+      const anchor = e.currentTarget || document.getElementById('book-' + id);
+      const items = [
+        { label: openLabel(w), act: () => ctx.open(id) },
+        ...(!isManuscript(w) ? [{ label: 'About', act: () => app.go(aboutHref(id)) }] : []),
+      ];
+      openMenu(anchor, items, { label: w.title || id });
+    },
   };
 
   lead.querySelector('.lib-do').before(findBook(app, ctx, shelf));
   const sample = everything().length <= 6 && !shelves && !pulled && besideBooks(page, shelf, ctx);
   const leaf = journal();
-  const details = w => isManuscript(w) ? null : h('a', { class: 'word lib-details', 'aria-label': 'Details for ' + (w.title || w.id), href: '#library/' + w.id + '/details' }, w.title || w.id);
-  ctx.take = takeDown(page, shelf, ctx, leaf, w => ({ ...linesOf(w), word: openLabel(w), said: inHand(w, ctx.open)[1], more: details(w) }));
-  const hold = () => {
-    state.about = { ref: ctx.selected, title: A.label(ctx.selected) }; // Ask is about the book in hand
-    const at = document.activeElement, on = strip.contains(at) && (at.matches('.primary') ? '.primary' : '.lib-details, .lib-go .word');
-    const w = A.get(ctx.selected), [book, said, actions] = inHand(w, ctx.open, isManuscript(w) && naming(w));
-    if (!isManuscript(w)) {
-      const heading = book.querySelector('h2'); heading.setAttribute('aria-label', heading.textContent); heading.replaceChildren(details(w));
-    }
+  const aboutLink = w => isManuscript(w) ? naming(w) : h('a', { class: 'word lib-about', 'aria-label': 'About ' + (w.title || w.id), href: aboutHref(w.id) }, 'About');
+  const hold = (id = shownId()) => {
+    const w = A.get(id) || A.get(ctx.selected);
+    if (!w) return;
+    state.about = { ref: w.id, title: A.label(w.id) }; // Ask is about the book you point at or have chosen
+    const at = document.activeElement, keepAbout = strip.contains(at) && at.matches('.lib-about, .word');
+    const title = w.title || w.id, { by, of } = linesOf(w), said = isManuscript(w) ? w.premise || w.synopsis : w.note;
+    const about = aboutLink(w);
+    const titleEl = h('h2', { class: 'lib-title', ...capitals(title) }, title);
+    const headRow = h('div', { class: 'lib-title-row' }, titleEl, about);
+    const book = h('div', { class: 'lib-book' }, h('p', { class: 'lib-by' }, wholes(by)), headRow, of ? h('p', { class: 'lib-of' }, of) : null);
+    const saidEl = said ? h('p', { class: 'lib-said mk-you', html: md(said) }) : null;
     if (sample) sample.show(w);
     const { thread, draw, margin, ties } = leaf(w);
     const large = page.clientHeight - shelf.offsetTop >= 445 * U();
     strip.classList.toggle('lib-journal', large);
     if (large) book.append(thread);
-    strip.replaceChildren(...[actions, book, said || large && margin, large && ties].filter(Boolean));
+    strip.replaceChildren(...[book, saidEl || large && margin, large && ties].filter(Boolean));
     fitTitle(strip);
     if (large) draw();
-    if (on) strip.querySelector(on)?.focus({ preventScroll: true }); // drawn again under your hand
+    if (keepAbout) strip.querySelector('.lib-about, .word')?.focus({ preventScroll: true });
   };
-  const { draw, told, leave } = shelve(page, shelf, app, ctx, hold, 'Your books', w => { const { by, of } = linesOf(w); return isManuscript(w) ? joined([by, of]) : of; });
+  shelf.addEventListener('pointerover', e => {
+    const opt = e.target.closest?.('[role=option][id^="book-"]');
+    if (!opt) return;
+    const id = opt.id.slice(5);
+    if (id && id !== hovered && A.get(id)) { hovered = id; hold(id); }
+  });
+  const { draw, told, leave } = shelve(page, shelf, app, ctx, () => hold(), 'Your books', w => { const { by, of } = linesOf(w); return isManuscript(w) ? joined([by, of]) : of; });
   const shelfScrollEl = () => shelf.querySelector('.st-case, .plain-shelf') || shelf;
   if (r.restored && typeof r.state?.shelfTop === 'number' && r.state.shelfTop > 0) {
     const savedTop = r.state.shelfTop;
     delete r.state.shelfTop;
     requestAnimationFrame(() => { const s = shelfScrollEl(); if (s && s.isConnected) s.scrollTop = savedTop; });
   }
-  if (closed === ctx.selected) strip.querySelector('.primary')?.focus({ preventScroll: true }); // back from its details, you are at the book
+  if (closed === ctx.selected) shelf.focus({ preventScroll: true }); // back from its book page, you are at the book
   const offRules = on('elsewhere', ({ changes }) => {
     if (changes?.some(c => c.kind === 'rules')) redraw();
   });
-  const unhear = on('archive:named', hold); // the chapter you left off at has its name now
+  const unhear = on('archive:named', () => hold()); // the chapter you left off at has its name now
   const size = new ResizeObserver(() => {
     if (page.isConnected && strip.classList.contains('lib-journal') !== (page.clientHeight - shelf.offsetTop >= 445 * U())) hold();
     else if (page.isConnected) fitTitle(strip);
@@ -330,10 +367,10 @@ export function mount(main, r, app) {
   size.observe(strip); size.observe(page); size.observe(lead);
 
   // ----- keys -----
-  app.onKey(['e', 'E'], () => { if (!isManuscript(A.get(ctx.selected))) app.go(`#library/${ctx.selected}/details`); });
+  app.onKey(['e', 'E'], () => { const id = shownId(); if (!isManuscript(A.get(id))) app.go(aboutHref(id)); });
   return {
     snapshot: () => ({ state: { selected: ctx.selected, shelfTop: shelfScrollEl().scrollTop } }),
     destroy: () => { if (sample) sample.leave(); size.disconnect(); unseen = !shelf.dataset.mode ? ctx.unseen : movedOn(shelf, ctx.selected) ? ctx.selected : null; setTimeout(() => { unseen = null; }); adding.leave(); leave(); unhear(); offRules(); },
-    focus: () => strip.querySelector('.primary'),
+    focus: () => shelf,
   };
 }
