@@ -1380,34 +1380,57 @@ export function buildRealGraph(corpusData, opts = {}) {
     }
   }
 
-  // Determine which chapters to keep when thinning large archives (never drop notes, drafts, memories, or discoveries)
+  // Determine which chapters of borrowed books carry marks or links of the person's own (or active agent findings).
+  // A borrowed book stays one thing until the person goes near or opens it; only chapters with marks or links of theirs stand out.
   const textById = new Map();
   for (const t of texts) textById.set(t.id, t);
-  const priorityTextIds = new Set();
+  const userTiedTextIds = new Set();
   const annCountByText = new Map();
   for (const a of keptAnnotations) {
-    const tid = a.textId || (a.target && a.target.includes(':') ? a.target.split(':')[0] : null);
+    const tid = a.textId || (a.target ? (a.target.includes(':') ? a.target.split(':')[0] : (textById.has(a.target) ? a.target : null)) : null);
     if (tid) {
-      priorityTextIds.add(tid);
+      userTiedTextIds.add(tid);
       annCountByText.set(tid, (annCountByText.get(tid) || 0) + 1);
     }
     for (const l of a.links || []) {
       if (typeof l === 'string' && l) {
         const ltid = l.includes(':') ? l.slice(0, l.lastIndexOf(':')) : l;
-        priorityTextIds.add(ltid);
+        userTiedTextIds.add(ltid);
       }
+    }
+  }
+  for (const h of memories) {
+    for (const l of h.links || []) {
+      if (typeof l === 'string' && l) userTiedTextIds.add(l.includes(':') ? l.slice(0, l.lastIndexOf(':')) : l);
     }
   }
   for (const s of summons) {
     const r = s.anchor && s.anchor.ref;
-    if (r) priorityTextIds.add(r.includes(':') ? r.split(':')[0] : r);
+    if (r) userTiedTextIds.add(r.includes(':') ? r.split(':')[0] : r);
+    if (s.residue && Array.isArray(s.residue.crossrefs)) {
+      for (const c of s.residue.crossrefs) {
+        if (c.from) userTiedTextIds.add(c.from.includes(':') ? c.from.split(':')[0] : c.from);
+        if (c.to) userTiedTextIds.add(c.to.includes(':') ? c.to.split(':')[0] : c.to);
+      }
+    }
   }
   for (const d of discoveries) {
     if (d.status === 'dismissed') continue;
     for (const dn of d.nodes || []) {
-      if (dn.ref) priorityTextIds.add(dn.ref.includes(':') ? dn.ref.split(':')[0] : dn.ref);
+      if (dn.ref) userTiedTextIds.add(dn.ref.includes(':') ? dn.ref.split(':')[0] : dn.ref);
     }
   }
+  for (const l of noteLinks) {
+    if (l && l.targetId && textById.has(l.targetId)) userTiedTextIds.add(l.targetId);
+    if (l && l.srcId && textById.has(l.srcId)) userTiedTextIds.add(l.srcId);
+  }
+  for (const l of noteTermLinks) {
+    if (l && l.targetId && textById.has(l.targetId)) userTiedTextIds.add(l.targetId);
+  }
+  for (const c of manuscriptCitations) {
+    if (c && c.textId && textById.has(c.textId)) userTiedTextIds.add(c.textId);
+  }
+  const priorityTextIds = new Set(userTiedTextIds);
   for (const lnk of textualLinks) {
     priorityTextIds.add(lnk.fromId);
     priorityTextIds.add(lnk.toId);
@@ -1518,65 +1541,33 @@ export function buildRealGraph(corpusData, opts = {}) {
     });
   }
 
-  // On scaled archives, keep only tied chapters + up to 4 evenly spaced anchor chapters per lit book.
-  const collapseUnreadChapters = scaleBooks && (activeTexts.length > 80 || linkedNotes.length > 100);
-  let keptTextIds = null;
-  let omittedChapters = 0;
-  if (collapseUnreadChapters || activeTexts.length > chapterBudget) {
-    keptTextIds = new Set();
-    const byWorkAll = new Map();
-    for (const t of activeTexts) {
-      if (!byWorkAll.has(t.workId)) byWorkAll.set(t.workId, []);
-      byWorkAll.get(t.workId).push(t);
-    }
-    const hardPriority = new Set();
-    for (const s of summons) {
-      const r = s.anchor && s.anchor.ref;
-      if (r) hardPriority.add(r.includes(':') ? r.split(':')[0] : r);
-    }
-    for (const d of discoveries) {
-      if (d.status === 'dismissed') continue;
-      for (const dn of d.nodes || []) {
-        if (dn.ref) hardPriority.add(dn.ref.includes(':') ? dn.ref.split(':')[0] : dn.ref);
-      }
-    }
-    for (const t of activeTexts) {
+  // When the person has their own writing, a borrowed book stays one thing until opened; only chapters with marks or links stand out.
+  // Without own writing (or during group drill-down), chapters populate up to chapterBudget as before.
+  const hasOwnWriting = linkedNotes.length > 0 || manuscripts.length > 0;
+  const collapseBorrowedChapters = hasOwnWriting && !opts.expandChapters;
+  const keptTextIds = new Set();
+  if (collapseBorrowedChapters) {
+    const tiedTexts = activeTexts.filter((t) => userTiedTextIds.has(t.id));
+    tiedTexts.sort((a, b) => (annCountByText.get(b.id) || 0) - (annCountByText.get(a.id) || 0) || (a.id < b.id ? -1 : 1));
+    for (const t of tiedTexts) {
       if (keptTextIds.size >= chapterBudget) break;
-      if (hardPriority.has(t.id)) keptTextIds.add(t.id);
+      keptTextIds.add(t.id);
     }
-    if (keptTextIds.size < chapterBudget && annCountByText.size > 0) {
-      const annotatedTexts = activeTexts
-        .filter((t) => annCountByText.has(t.id) && !keptTextIds.has(t.id))
-        .sort((a, b) => (annCountByText.get(b.id) || 0) - (annCountByText.get(a.id) || 0));
-      for (const t of annotatedTexts) {
-        if (keptTextIds.size >= chapterBudget) break;
-        keptTextIds.add(t.id);
-      }
-    }
-    for (const t of activeTexts) {
+  } else if (activeTexts.length <= chapterBudget) {
+    for (const t of activeTexts) keptTextIds.add(t.id);
+  } else {
+    const rankedTexts = activeTexts.slice().sort(
+      (a, b) =>
+        (priorityTextIds.has(b.id) ? 1 : 0) - (priorityTextIds.has(a.id) ? 1 : 0) ||
+        (annCountByText.get(b.id) || 0) - (annCountByText.get(a.id) || 0) ||
+        (a.id < b.id ? -1 : 1),
+    );
+    for (const t of rankedTexts) {
       if (keptTextIds.size >= chapterBudget) break;
-      if (priorityTextIds.has(t.id)) keptTextIds.add(t.id);
+      keptTextIds.add(t.id);
     }
-    if (keptTextIds.size < chapterBudget && byWorkAll.size > 0) {
-      const remaining = chapterBudget - keptTextIds.size;
-      const perWork = collapseUnreadChapters
-        ? Math.min(4, Math.max(1, Math.floor(remaining / byWorkAll.size)))
-        : Math.max(1, Math.floor(remaining / byWorkAll.size));
-      for (const list of byWorkAll.values()) {
-        if (keptTextIds.size >= chapterBudget) break;
-        let added = 0;
-        const step = list.length > perWork ? list.length / perWork : 1;
-        for (let k = 0; k < list.length && added < perWork && keptTextIds.size < chapterBudget; k = Math.floor((added + 1) * step)) {
-          const cand = list[Math.min(list.length - 1, k)];
-          if (!keptTextIds.has(cand.id)) {
-            keptTextIds.add(cand.id);
-          }
-          added += 1;
-        }
-      }
-    }
-    omittedChapters = activeTexts.length - keptTextIds.size;
   }
+  const omittedChapters = Math.max(0, activeTexts.length - keptTextIds.size);
 
   // 3. Chapters (texts) + marked/referenced blocks & footnotes + sequential chapter edges
   const textsByWork = new Map();
@@ -1832,12 +1823,17 @@ export function buildRealGraph(corpusData, opts = {}) {
     }
   }
 
-  // 11. Computed cross-work textual relations (distinctive shared vocabulary)
+  // 11. Computed cross-work textual relations (distinctive shared vocabulary; roll collapsed chapters up to their work node)
+  const resolveEnd = (id) => {
+    if (byId[id] !== undefined) return byId[id];
+    const wid = textWorkById.get(id);
+    return wid && byId[wid] !== undefined ? byId[wid] : undefined;
+  };
   for (let i = 0; i < textualLinks.length; i++) {
     const lnk = textualLinks[i];
-    const aIdx = byId[lnk.fromId];
-    const bIdx = byId[lnk.toId];
-    if (aIdx === undefined || bIdx === undefined) continue;
+    const aIdx = resolveEnd(lnk.fromId);
+    const bIdx = resolveEnd(lnk.toId);
+    if (aIdx === undefined || bIdx === undefined || aIdx === bIdx) continue;
     addEdge(aIdx, bIdx, lnk.kind, lnk.weight, 'book', 1, lnk.why);
   }
 
@@ -1883,13 +1879,13 @@ export function buildRealGraph(corpusData, opts = {}) {
     addEdge(srcIdx, tgtIdx, 'links', 0.85, 'human', 1, `Links to ${tgtLabel}`);
   }
 
-  // Shared distinctive rare-term ties between linked notes and books or manuscript drafts
+  // Shared distinctive rare-term ties between linked notes and books or manuscript drafts (roll collapsed chapters up to their book)
   for (let i = 0; i < noteTermLinks.length; i++) {
     const l = noteTermLinks[i];
     if (!l || !l.noteId || !l.targetId) continue;
     const srcIdx = byId[l.noteId];
-    const tgtIdx = byId[l.targetId];
-    if (srcIdx === undefined || tgtIdx === undefined) continue;
+    const tgtIdx = resolveEnd(l.targetId);
+    if (srcIdx === undefined || tgtIdx === undefined || srcIdx === tgtIdx) continue;
     addEdge(srcIdx, tgtIdx, 'echoes', l.weight || 0.65, 'human', 1, l.why || 'Both use similar words.');
   }
 
