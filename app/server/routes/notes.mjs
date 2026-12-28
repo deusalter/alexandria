@@ -105,7 +105,8 @@ export const routes = [
       const includeAttachments = parseBoolParam(query.get('includeAttachments'), true);
       const sync = parseBoolParam(query.get('sync'), false);
       const forAgents = parseBoolParam(query.get('forAgents'), false);
-      const result = await getNotesTree(archiveDir, { folder, includeAttachments, sync, forAgents, partial: true });
+      const allFolders = parseBoolParam(query.get('allFolders'), false);
+      const result = await getNotesTree(archiveDir, { folder, includeAttachments, sync, forAgents, partial: true, allFolders });
       sendJson(res, 200, result);
     },
   },

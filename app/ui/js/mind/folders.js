@@ -51,19 +51,53 @@ export const nowMade = path => (made = path),
   justMade = path => path != null && path === made && ((made = null), true);
 
 const levels = new Map(); // folder → what is in it, as last read
+let allFolderList = null; // cached list of every folder path for the move picker
 /** One folder has changed, or any of them may have. */
 export const forget = folder => {
   if (folder == null) levels.clear();
   else levels.delete(folder);
+  allFolderList = null;
   emit('notes:changed'); // Search asks again
 };
-let moving = null,
+let moving = null, // array of { path, isFolder } being moved, or null
+  movingFocusDest = false,
+  movingQuery = '',
   sought = '';
-let movingFolder = false;
-export const startMoving = (path, isFolder = false) => {
-  moving = path;
-  movingFolder = isFolder;
-  go(toFolder(parent(path)));
+const selected = new Map(); // path → { path, isFolder }
+let anchorPath = null;
+let dragItems = null; // [{ path, isFolder }] currently being dragged
+const pruneNested = items => {
+  const dirs = items.filter(x => x.isFolder).map(x => normFolder(x.path));
+  return items.filter(x => {
+    const p = normFolder(x.path);
+    return !dirs.some(d => d !== p && p.startsWith(d + '/'));
+  });
+};
+const canDropInto = (items, dest) => {
+  if (!items || !items.length) return false;
+  const d = normFolder(dest);
+  for (const it of items) {
+    const p = normFolder(it.path);
+    if (it.isFolder && (d === p || d.startsWith(p + '/'))) return false;
+  }
+  return items.some(it => normFolder(parent(it.path)) !== d);
+};
+export const clearSelection = () => {
+  if (!selected.size && !anchorPath) return;
+  selected.clear();
+  anchorPath = null;
+  openPage?.syncSelection?.();
+};
+export const startMoving = (pathOrItems, isFolder = false, opts = {}) => {
+  const raw = Array.isArray(pathOrItems)
+    ? pathOrItems.map(x => (typeof x === 'string' ? { path: x, isFolder: false } : { path: x.path, isFolder: !!x.isFolder }))
+    : [{ path: pathOrItems, isFolder: !!isFolder }];
+  const items = pruneNested(raw.filter(x => x && x.path));
+  if (!items.length) return;
+  moving = items;
+  movingFocusDest = !!opts.focusDest;
+  movingQuery = '';
+  redraw();
 };
 // Another window, an agent or your own editor wrote among your notes.
 let heard = null,
@@ -282,9 +316,57 @@ export function column(P) {
   });
   const seek = on => P.page.classList.toggle('seeking', !!((seekingAt = on ? location.hash : null) && sought.trim()));
   seek(seekingAt === location.hash);
+  const pickedCount = h('span', { class: 'nc-picked-n' });
+  const pickedBar = h(
+    'div',
+    { class: 'nc-picked', role: 'group', 'aria-label': 'Selected notes', hidden: true },
+    pickedCount,
+    b('Move', () => startMoving([...selected.values()], false, { focusDest: true }), 'main'),
+    b('Clear', () => clearSelection()),
+  );
+  P.syncSelection = () => {
+    const n = selected.size;
+    pickedBar.hidden = !n || !!moving;
+    if (n) pickedCount.textContent = `${n} selected`;
+    for (const el of P.page.querySelectorAll('.nc-tree a[data-id], .fp a.fp-row[data-id]')) {
+      const on = selected.has(el.dataset.id);
+      el.classList.toggle('is-picked', on);
+      if (el.getAttribute('role') === 'treeitem') el.setAttribute('aria-selected', on ? 'true' : 'false');
+    }
+  };
+  const togglePick = (path, isFolder, visibleEls, e) => {
+    if (e.shiftKey) {
+      const ids = visibleEls.map(el => ({ path: el.dataset.id, isFolder: el.classList.contains('nc-dir') }));
+      const toIdx = ids.findIndex(x => x.path === path);
+      let fromIdx = anchorPath ? ids.findIndex(x => x.path === anchorPath) : -1;
+      if (fromIdx < 0) fromIdx = visibleEls.findIndex(el => el.classList.contains('on'));
+      if (fromIdx < 0) fromIdx = toIdx;
+      if (!(e.ctrlKey || e.metaKey)) selected.clear();
+      const [lo, hi] = fromIdx <= toIdx ? [fromIdx, toIdx] : [toIdx, fromIdx];
+      for (let i = lo; i <= hi; i++) selected.set(ids[i].path, ids[i]);
+      if (!anchorPath && ids[fromIdx]) anchorPath = ids[fromIdx].path;
+    } else {
+      if (selected.has(path)) selected.delete(path);
+      else selected.set(path, { path, isFolder });
+      anchorPath = path;
+    }
+    P.syncSelection();
+    if (selected.size) announce(`${selected.size} selected`);
+  };
+  P.togglePick = togglePick;
   list.addEventListener('click', e => {
     const a = e.target.closest('a');
     if (!a) return;
+    if (a.closest('.nc-tree') && !moving && !a.classList.contains('nc-root') && (e.ctrlKey || e.metaKey || e.shiftKey)) {
+      const id = a.dataset.id;
+      if (id) {
+        e.preventDefault();
+        const visible = [...list.querySelectorAll('.nc-tree a[role="treeitem"]:not(.nc-root)[data-id]')];
+        togglePick(id, a.classList.contains('nc-dir'), visible, e);
+        return;
+      }
+    }
+    if (selected.size && !e.ctrlKey && !e.metaKey && !e.shiftKey) clearSelection();
     if (a.closest('.nc-tree')) {
       fromTree = a.getAttribute('href') || '';
       treeSpot = sightOf(list);
@@ -292,34 +374,247 @@ export function column(P) {
     seek(false);
     P.page.scrollTop = 0;
   });
-  P.stop.push(() => (clearTimeout(timer), clearTimeout(telling)));
+  let dropTarget = null, expandTimer = 0, expandFor = null;
+  const clearDrop = () => {
+    clearTimeout(expandTimer);
+    expandTimer = 0;
+    expandFor = null;
+    if (dropTarget) { dropTarget.classList.remove('is-drop'); dropTarget = null; }
+  };
+  const endDrag = () => {
+    clearDrop();
+    dragItems = null;
+    list.classList.remove('is-dragging-tree');
+    for (const el of P.page.querySelectorAll('.is-dragging')) el.classList.remove('is-dragging');
+  };
+  P.beginDrag = (e, path, isFolder) => {
+    if (moving) return e.preventDefault();
+    const items = selected.has(path) ? pruneNested([...selected.values()]) : [{ path, isFolder }];
+    dragItems = items;
+    e.dataTransfer.effectAllowed = 'move';
+    try { e.dataTransfer.setData('text/plain', items.map(x => x.path).join('\n')); } catch {}
+    list.classList.add('is-dragging-tree');
+    const paths = new Set(items.map(x => x.path));
+    for (const el of P.page.querySelectorAll('.nc-tree a[data-id], .fp a.fp-row[data-id]')) {
+      if (paths.has(el.dataset.id)) el.classList.add('is-dragging');
+    }
+  };
+  P.endDrag = endDrag;
+  list.addEventListener('dragstart', e => {
+    const a = e.target.closest('.nc-tree a[role="treeitem"]:not(.nc-root)[data-id]');
+    if (!a) return;
+    P.beginDrag(e, a.dataset.id, a.classList.contains('nc-dir'));
+  });
+  list.addEventListener('dragend', endDrag);
+  const dropZoneOf = target => {
+    const rootDrop = target.closest('.nc-root-drop');
+    if (rootDrop) return { el: rootDrop, dest: '', dirLink: null };
+    const row = target.closest('.nc-row');
+    if (row) {
+      const dirLink = row.querySelector(':scope > a.nc-dir');
+      if (dirLink && dirLink.dataset.id != null) return { el: row, dest: dirLink.dataset.id, dirLink };
+    }
+    return null;
+  };
+  list.addEventListener('dragover', e => {
+    if (!dragItems) return;
+    const zone = dropZoneOf(e.target);
+    if (!zone || !canDropInto(dragItems, zone.dest)) {
+      clearDrop();
+      return;
+    }
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    if (dropTarget !== zone.el) {
+      clearDrop();
+      dropTarget = zone.el;
+      dropTarget.classList.add('is-drop');
+    }
+    if (zone.dirLink && zone.dirLink.getAttribute('aria-expanded') === 'false' && expandFor !== zone.dest) {
+      clearTimeout(expandTimer);
+      expandFor = zone.dest;
+      expandTimer = setTimeout(() => {
+        if (dragItems && expandFor === zone.dest) toggleFolder(zone.dest, true);
+      }, 550);
+    }
+  });
+  list.addEventListener('dragleave', e => {
+    if (!dragItems) return;
+    if (!list.contains(e.relatedTarget)) clearDrop();
+  });
+  list.addEventListener('drop', e => {
+    if (!dragItems) return;
+    const zone = dropZoneOf(e.target);
+    const items = dragItems;
+    endDrag();
+    if (!zone || !canDropInto(items, zone.dest)) return;
+    e.preventDefault();
+    clearSelection();
+    void moveMany(items, zone.dest, { stay: true });
+  });
+  P.stop.push(() => (clearTimeout(timer), clearTimeout(telling), endDrag()));
   P.seek = words => {
     told = '';
     P.find.value = sought = words;
     seek(true);
     draw();
   };
+  let destInput = null, destActive = 0, destMatches = [];
+  const moveLabel = () => {
+    if (!moving) return '';
+    return moving.length === 1 ? stem(moving[0].path) : `${moving.length} items`;
+  };
+  const cancelMoving = () => {
+    moving = null;
+    movingFocusDest = false;
+    movingQuery = '';
+    drawnAgain();
+  };
+  const renderDestMatches = async () => {
+    if (!moving || !destInput) return;
+    const q = destInput.value.trim();
+    movingQuery = destInput.value;
+    if (!q) {
+      destMatches = [];
+      destActive = 0;
+      await draw();
+      return;
+    }
+    if (!allFolderList) {
+      const res = await ask('/api/notes/tree', { folder: '', allFolders: 1 }).catch(() => null);
+      if (res && Array.isArray(res.allFolders)) allFolderList = res.allFolders;
+    }
+    if (!P.page.isConnected || !moving) return;
+    const terms = termsOf(q);
+    const candidates = [
+      { path: '', name: 'Notes', trail: '' },
+      ...(allFolderList || []).map(p => ({ path: p, name: p.split('/').pop(), trail: parent(p).split('/').filter(Boolean).join(' › ') })),
+    ].filter(c => canDropInto(moving, c.path));
+    const scored = [];
+    for (const c of candidates) {
+      const fn = fold(c.name), fp = fold(c.path || 'Notes');
+      if (!holds(fp, terms) && !holds(fn, terms)) continue;
+      const rank = fn === fold(q) ? 0 : fn.startsWith(fold(q)) ? 1 : holds(fn, terms) ? 2 : 3;
+      scored.push({ ...c, rank });
+    }
+    scored.sort((a, b) => a.rank - b.rank || counted.compare(a.name, b.name));
+    destMatches = scored.slice(0, 40);
+    if (destActive >= destMatches.length) destActive = 0;
+    const paintDest = () => {
+      if (!destMatches.length) {
+        list.replaceChildren(h('p', { class: 'nc-none' }, 'No matching folders'));
+        return;
+      }
+      list.replaceChildren(
+        ...destMatches.map((c, idx) =>
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'nc-dest-hit' + (idx === destActive ? ' on' : ''),
+              'data-dest': c.path,
+              onclick: () => {
+                const items = moving;
+                moving = null;
+                movingFocusDest = false;
+                movingQuery = '';
+                clearSelection();
+                void moveMany(items, c.path, { stay: true });
+              },
+            },
+            h('span', { class: 'nc-t' }, c.name),
+            c.trail ? h('span', { class: 'nc-in' }, c.trail) : null,
+          ),
+        ),
+      );
+      list.querySelector('.nc-dest-hit.on')?.scrollIntoView({ block: 'nearest' });
+    };
+    paintDest();
+    destInput._paint = paintDest;
+  };
+  if (moving) {
+    destInput = h('input', {
+      class: 'nc-dest',
+      type: 'search',
+      placeholder: 'Find folder',
+      'aria-label': 'Find folder to move to',
+      value: movingQuery,
+      oninput: () => {
+        destActive = 0;
+        void renderDestMatches();
+      },
+      onkeydown: e => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          if (destInput.value) {
+            destInput.value = '';
+            destActive = 0;
+            void renderDestMatches();
+          } else {
+            cancelMoving();
+          }
+          return;
+        }
+        if (e.key === 'ArrowDown' && destMatches.length) {
+          e.preventDefault();
+          destActive = (destActive + 1) % destMatches.length;
+          destInput._paint?.();
+          return;
+        }
+        if (e.key === 'ArrowUp' && destMatches.length) {
+          e.preventDefault();
+          destActive = (destActive - 1 + destMatches.length) % destMatches.length;
+          destInput._paint?.();
+          return;
+        }
+        if (e.key === 'Enter' && destInput.value.trim()) {
+          e.preventDefault();
+          const chosen = destMatches[destActive];
+          if (chosen) {
+            const items = moving;
+            moving = null;
+            movingFocusDest = false;
+            movingQuery = '';
+            clearSelection();
+            void moveMany(items, chosen.path, { stay: true });
+          }
+        }
+      },
+    });
+  }
   const top = moving
     ? h(
         'div',
-        { class: 'nc-top', role: 'group', 'aria-label': 'Move ' + stem(moving) + (P.folder ? ' to ' + stem(P.folder) : '') },
-        h('span', { class: 'nc-moving' }, stem(moving)),
-        b('Put it here', () => putHere(P), 'main'),
-        b('Cancel', () => {
-          moving = null;
-          drawnAgain();
-        }),
+        { class: 'nc-head' },
+        h(
+          'div',
+          { class: 'nc-top', role: 'group', 'aria-label': 'Move ' + moveLabel() + (P.folder ? ' to ' + stem(P.folder) : '') },
+          h('span', { class: 'nc-moving' }, moveLabel()),
+          b('Put it here', () => putHere(P), 'main'),
+          b('Cancel', cancelMoving),
+        ),
+        h('div', { class: 'nc-dest-wrap' }, destInput),
       )
     : h(
         'div',
-        { class: 'nc-top' },
-        P.find,
-        b('New', () => newNote(P), '', keyed('N', 'New note')),
+        { class: 'nc-head' },
+        h(
+          'div',
+          { class: 'nc-top' },
+          P.find,
+          b('New', () => newNote(P), '', keyed('N', 'New note')),
+        ),
+        pickedBar,
       );
   const here = (state.route.arg || '').split('/')[0],
     foot = (to, name) => h('a', { class: 'mbt', href: HOME + '/' + to, 'aria-current': here === to ? 'page' : null }, name);
   P.col.append(top, list, h('div', { class: 'nc-foot' }, foot('templates', 'Templates'), foot('trash', 'Trash')));
-  if (moving) top.querySelector('button').focus({ preventScroll: true }); // you are putting it somewhere: here, or in a folder of the list under this
+  if (moving) {
+    if (movingFocusDest && destInput) destInput.focus({ preventScroll: true });
+    else top.querySelector('.nc-top button').focus({ preventScroll: true }); // you are putting it somewhere: here, or in a folder of the list under this
+  }
+  P.syncSelection();
   let placed = false, shownFor = ''; // whether the column has settled for this page, and the words it was last looked through for
   const hideShortLeaders = () => {
     const min = 24 * (parseFloat(getComputedStyle(list).getPropertyValue('--u')) || 1);
@@ -334,10 +629,12 @@ export function column(P) {
       h(
         'a',
         {
-          class: 'nc-note' + (P.path === n.path ? ' on' : ''),
+          class: 'nc-note' + (P.path === n.path ? ' on' : '') + (selected.has(n.path) ? ' is-picked' : ''),
           role: 'treeitem',
           'aria-level': String(depth + 1),
           'aria-current': P.path === n.path ? 'page' : null,
+          'aria-selected': selected.has(n.path) ? 'true' : 'false',
+          draggable: moving ? 'false' : 'true',
           href: toNote(n.path),
           'data-id': n.path,
         },
@@ -350,10 +647,12 @@ export function column(P) {
       h(
         'a',
         {
-          class: 'nc-note' + (/\.(canvas|base)$/i.test(f.path) ? '' : ' file') + (P.path === f.path ? ' on' : ''),
+          class: 'nc-note' + (/\.(canvas|base)$/i.test(f.path) ? '' : ' file') + (P.path === f.path ? ' on' : '') + (selected.has(f.path) ? ' is-picked' : ''),
           role: 'treeitem',
           'aria-level': String(depth + 1),
           'aria-current': P.path === f.path ? 'page' : null,
+          'aria-selected': selected.has(f.path) ? 'true' : 'false',
+          draggable: moving ? 'false' : 'true',
           href: toNote(f.path),
           'data-id': f.path,
         },
@@ -448,11 +747,13 @@ export function column(P) {
         h(
           'a',
           {
-            class: 'nc-dir' + (isHere ? ' on' : '') + (isOpen ? ' is-open' : ''),
+            class: 'nc-dir' + (isHere ? ' on' : '') + (isOpen ? ' is-open' : '') + (selected.has(f.path) ? ' is-picked' : ''),
             role: 'treeitem',
             'aria-expanded': String(isOpen),
             'aria-level': String(depth + 1),
             'aria-current': isHere ? 'page' : null,
+            'aria-selected': selected.has(f.path) ? 'true' : 'false',
+            draggable: moving ? 'false' : 'true',
             href: toFolder(f.path),
             'data-id': f.path,
             oncontextmenu: e => {
@@ -508,10 +809,10 @@ export function column(P) {
               h('span', null, 'Notes'),
             ),
           )
-        : null,
+        : keyedEl('drop:root', h('div', { class: 'nc-root-drop', 'aria-hidden': 'true' }, 'Notes (root)')),
       ...root.folders.map(f => branch(f, 0)),
-      ...root.notes.map(n => entry(n, 0)),
-      ...root.files.map(f => fileEntry(f, 0)),
+      ...(moving ? [] : root.notes.map(n => entry(n, 0))),
+      ...(moving ? [] : root.files.map(f => fileEntry(f, 0))),
       !moving && !P.folder ? keyedEl('rules:', ruleLine({ folder: '' })) : null,
     ].filter(Boolean);
     // Prune vanished folders from persisted open set only when their parent loaded cleanly.
@@ -554,6 +855,7 @@ export function column(P) {
     if (!P.folder && !moving) recent(list.querySelector('.nc-recent'), root, mine);
     P.unfold?.(list);
     hideShortLeaders();
+    P.syncSelection();
     // Keep the tree's place across clicks; scroll the active note/folder into sight when it arrived out of view (link, Search, Back).
     if (!placed) {
       placed = true;
@@ -643,7 +945,17 @@ export function column(P) {
   const rowText = el => (el.querySelector('span')?.textContent || el.textContent || '').trim();
   const focusableRows = () => [...list.querySelectorAll('a.nc-day, a.nc-book, .nc-tree a.nc-dir, .nc-tree a.nc-note, a.nc-hit')];
   P.col.addEventListener('keydown', e => {
-    if (e.target.classList?.contains('nc-name')) return;
+    if (e.target.classList?.contains('nc-name') || e.target.classList?.contains('nc-dest')) return;
+    if (e.key === 'Escape' && moving) {
+      e.stopPropagation();
+      cancelMoving();
+      return;
+    }
+    if (e.key === 'Escape' && selected.size && !P.find.value) {
+      e.stopPropagation();
+      clearSelection();
+      return;
+    }
     if (e.key === 'Escape' && P.find.value) {
       e.stopPropagation();
       P.find.value = sought = '';
@@ -880,12 +1192,155 @@ export function linksFollowed(done) {
   const more = (done.updatedBeyond || []).length, n = (done.updatedFiles || []).length + more; // more: chapters and days
   if (n) toast(n === 1 ? 'One link follows it.' : `${n} ${more ? 'pages' : 'notes'} link to it. Their links follow.`);
 }
+async function applyMoveRecord({ from, to, isFolder }) {
+  if (isFolder) {
+    const open = readOpen(), next = new Set();
+    for (const p of open) next.add(normFolder(newName(p, { from: normFolder(from), to: normFolder(to) }) || p));
+    for (const anc of ancestorsOf(to)) next.add(anc);
+    writeOpen(next);
+  }
+  lastWroteMoved(from, to);
+  renamed(place => newName(place, { from, to }));
+  casts?.castMoved(from, to);
+}
+async function undoBatch(completed) {
+  const portraits = cast().catch(() => null);
+  await openPage?.save?.();
+  const undone = [];
+  let anyFollowed = false, failedErr = null;
+  for (const it of [...completed].reverse()) {
+    const posted = api('POST', '/api/notes/move', { from: it.to, to: it.from, updateLinks: true }),
+      one = { over: false };
+    one.done = posted.then(() => ((one.over = true), { from: it.to, to: it.from }), () => ((one.over = true), null));
+    moves.push(one);
+    try {
+      const done = await posted;
+      await portraits;
+      await applyMoveRecord({ from: it.to, to: it.from, isFolder: it.isFolder });
+      undone.push({ from: it.to, to: it.from, isFolder: it.isFolder });
+      if (done.followed) anyFollowed = true;
+    } catch (e) {
+      failedErr = e;
+    }
+  }
+  if (!undone.length) {
+    if (failedErr) failed(failedErr);
+    return;
+  }
+  forget();
+  if (anyFollowed) refresh().catch(e => console.error(e));
+  await openPage?.shift?.();
+  const cur = openPage;
+  if (cur && cur.page?.isConnected) {
+    let movedPath = cur.path, movedFolder = cur.folder, pathHit = false, folderHit = false;
+    for (const m of undone) {
+      if (movedPath) {
+        const np = newName(movedPath, m);
+        if (np) { movedPath = np; pathHit = true; }
+      }
+      if (movedFolder && m.isFolder) {
+        const nf = newName(movedFolder, m);
+        if (nf !== null) { movedFolder = nf; folderHit = true; }
+      }
+    }
+    if (pathHit && cur.path !== movedPath) go(toNote(movedPath), { replace: true });
+    else if (!cur.path && folderHit && cur.folder !== movedFolder) go(toFolder(movedFolder), { replace: true });
+    else {
+      await Promise.all([cur.redrawColumn?.(), cur.redrawFolder?.(), cur.redrawAside?.()]).catch(() => {});
+    }
+  }
+  toast(failedErr ? 'Some items could not be put back.' : 'Put back.');
+}
+async function moveMany(items, destFolder, { stay = true, openMoved = false } = {}) {
+  const here = openPage, portraits = cast().catch(() => null);
+  const dest = normFolder(destFolder);
+  const plan = pruneNested(items).filter(it => {
+    const p = normFolder(it.path);
+    if (it.isFolder && (dest === p || dest.startsWith(p + '/'))) return false;
+    return normFolder(parent(it.path)) !== dest;
+  });
+  if (!plan.length) {
+    if (here && here.page?.isConnected) drawnAgain();
+    return [];
+  }
+  await openPage?.save?.(); // the last words go with it
+  const completed = [];
+  let totalLinks = 0, anyBeyond = false, anyFollowed = false, failedErr = null;
+  for (const it of plan) {
+    const name = it.path.split('/').pop(),
+      to = (dest ? dest + '/' : '') + name;
+    const posted = api('POST', '/api/notes/move', { from: it.path, to, updateLinks: true }),
+      one = { over: false };
+    one.done = posted.then(() => ((one.over = true), { from: it.path, to }), () => ((one.over = true), null));
+    moves.push(one);
+    try {
+      const done = await posted;
+      await portraits;
+      await applyMoveRecord({ from: it.path, to, isFolder: it.isFolder });
+      completed.push({ from: it.path, to, isFolder: it.isFolder });
+      const more = (done.updatedBeyond || []).length;
+      totalLinks += (done.updatedFiles || []).length + more;
+      if (more) anyBeyond = true;
+      if (done.followed) anyFollowed = true;
+    } catch (e) {
+      failedErr = e;
+    }
+  }
+  if (!completed.length) {
+    if (failedErr) failed(failedErr);
+    if (here && here.page?.isConnected) drawnAgain();
+    return [];
+  }
+  forget();
+  if (anyFollowed) refresh().catch(e => console.error(e));
+  // The note on screen takes its new name first: what it saves as it closes goes there.
+  await openPage?.shift?.();
+  if (openMoved && completed.length === 1) {
+    const only = completed[0];
+    if (openPage === here) go((only.isFolder ? toFolder : toNote)(only.to), { replace: true });
+    else if (openPage && !openPage.shift) follow(openPage, only);
+    else {
+      openPage?.redrawColumn?.().catch(() => {});
+      openPage?.redrawAside?.().catch(() => {});
+    }
+  } else if (openPage && openPage.page?.isConnected) {
+    let movedPath = openPage.path, movedFolder = openPage.folder, pathHit = false, folderHit = false;
+    for (const m of completed) {
+      if (movedPath) {
+        const np = newName(movedPath, m);
+        if (np) { movedPath = np; pathHit = true; }
+      }
+      if (movedFolder && m.isFolder) {
+        const nf = newName(movedFolder, m);
+        if (nf !== null) { movedFolder = nf; folderHit = true; }
+      }
+    }
+    if (pathHit && openPage.path !== movedPath) go(toNote(movedPath), { replace: true });
+    else if (!openPage.path && folderHit && openPage.folder !== movedFolder) go(toFolder(movedFolder), { replace: true });
+    else if (!stay) drawnAgain();
+    else {
+      await Promise.all([openPage.redrawColumn?.(), openPage.redrawFolder?.(), openPage.redrawAside?.()]).catch(() => {});
+      if (openPage.col?.querySelector('.nc-dest')) drawnAgain();
+    }
+  }
+  const destLabel = dest ? dest.split('/').pop() : 'Notes';
+  const allNotes = completed.every(x => !x.isFolder);
+  let msg = completed.length === 1
+    ? `Moved “${stem(completed[0].from)}” to ${destLabel}.`
+    : `Moved ${completed.length} ${allNotes ? 'notes' : 'items'} to ${destLabel}.`;
+  if (totalLinks) msg += ' ' + (totalLinks === 1 ? 'One link follows.' : `${totalLinks} ${anyBeyond ? 'pages' : 'notes'} link to it. Their links follow.`);
+  if (failedErr) msg += ' Some could not be moved.';
+  toast(msg, 12000, { label: 'Step back', run: () => undoBatch(completed) });
+  return completed;
+}
 async function putHere(P) {
-  const from = moving,
-    name = from.split('/').pop();
+  const items = moving;
   moving = null;
+  movingFocusDest = false;
+  movingQuery = '';
+  clearSelection();
   try {
-    await move(from, (P.folder ? P.folder + '/' : '') + name, movingFolder);
+    await moveMany(items, P.folder || '', { stay: items.length > 1, openMoved: items.length === 1 });
   } catch (e) {
     failed(e);
     if (P.page.isConnected) drawnAgain(); // else you have gone somewhere else
@@ -1067,7 +1522,14 @@ export async function contents(P) {
           last = now;
           return h(
             'a',
-            { class: 'fp-row', href: toNote(n.path) },
+            {
+              class: 'fp-row' + (selected.has(n.path) ? ' is-picked' : ''),
+              href: toNote(n.path),
+              'data-id': n.path,
+              draggable: moving ? 'false' : 'true',
+              ondragstart: e => P.beginDrag?.(e, n.path, false),
+              ondragend: () => P.endDrag?.(),
+            },
             h('span', { class: 'fp-when' }, say),
             h(
               'span',
@@ -1119,6 +1581,16 @@ export async function contents(P) {
         'data-held': 'folder ' + P.folder,
         onclick: e => {
           const row = e.target.closest(ROWS);
+          if (row && row.classList.contains('fp-row') && !moving && (e.ctrlKey || e.metaKey || e.shiftKey)) {
+            const id = row.dataset.id;
+            if (id) {
+              e.preventDefault();
+              const visible = [...e.currentTarget.querySelectorAll('a.fp-row[data-id]')];
+              P.togglePick?.(id, false, visible, e);
+              return;
+            }
+          }
+          if (row && selected.size && !e.ctrlKey && !e.metaKey && !e.shiftKey) clearSelection();
           if (row) opened.set(P.folder, spot(e.currentTarget, row));
         },
       },

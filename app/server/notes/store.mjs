@@ -604,7 +604,7 @@ async function forDisplay(archiveDir, sync, partial) {
  */
 export async function getNotesTree(
   archiveDir,
-  { folder = '', includeAttachments = true, sync = false, forAgents = false, partial = false } = {}
+  { folder = '', includeAttachments = true, sync = false, forAgents = false, partial = false, allFolders: wantAllFolders = false } = {}
 ) {
   const folderNorm = validateRelPath(folder, { allowEmpty: true });
   const { db, folders: allFolders } = await forDisplay(archiveDir, sync, partial && !forAgents);
@@ -779,6 +779,9 @@ export async function getNotesTree(
     allowAgents: currentAllowAgents,
     trail,
     folders: foldersOut,
+    ...(wantAllFolders
+      ? { allFolders: [...knownFolders].filter(Boolean).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })) }
+      : {}),
     files: filesOut,
     tree: {
       path: folderNorm,
