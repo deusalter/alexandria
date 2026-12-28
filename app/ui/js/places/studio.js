@@ -59,6 +59,7 @@ function put({ id, st, title }) {
 }
 on('search:open', () => syncLive());
 on('studio:only', () => now?.studio.only?.());
+on('studio:panel', (what) => now?.studio.panel?.(what));
 on('ask:beside', ({ P }) => { if (P && P === now?.page) now.studio.clear?.(); });
 // A reading may have begun before your last words were saved, and bring the older ones: what stands here, or stood here a moment ago, is newer.
 on('archive:changed', () => { if (left) put(left); syncLive(true); });
@@ -67,6 +68,7 @@ on('elsewhere', ({ changes, own }) => {
   const id = now?.studio.id;
   if (id && (!changes || changes.some(c => c.kind === 'manuscript' && c.id === id))) {
     now.studio.draft?.follow(own);
+    if (!own) now.studio.reloadPlans?.();
     if (now.studio.home && !own) now.studio.follow?.();
   }
   if (id && (!changes || changes.some(c => c.kind === 'asked' && c.id === id))) deskNow?.asked.load();

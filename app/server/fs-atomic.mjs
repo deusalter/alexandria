@@ -195,6 +195,7 @@ export function annotationRevision(ann, fallbackTarget = '') {
     quote,
     start,
     end,
+    ...(Array.isArray(ann.further) ? { further: ann.further.map(p => [p?.block, p?.start, p?.end]) } : {}),
     note: typeof ann.note === 'string' ? ann.note : (ann.note != null ? String(ann.note) : ''),
     motifs: Array.isArray(ann.motifs) ? ann.motifs.map(String) : [],
     links: Array.isArray(ann.links) ? ann.links.map(String) : [],
