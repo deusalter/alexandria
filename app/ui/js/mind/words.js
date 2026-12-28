@@ -166,6 +166,7 @@ export async function words(P, ctx) {
   };
   const onOutside = (e) => {
     if (gone || !run.querySelector('.wd.open')) return;
+    if (e.target?.closest?.('.wd-foot')) return;
     const inside = e.target?.closest?.('.wd.open');
     closeAll({ except: inside || null, restoreFocus: false });
   };
