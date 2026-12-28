@@ -5032,9 +5032,22 @@ export class ArchiveIndex extends EventEmitter {
         if (firstDone) response = splitParagraphs(firstDone.text);
       }
 
+      const turnHorizons = Array.isArray(s.turns)
+        ? s.turns.map((t) => t?.knows?.horizon).filter((h) => h && Number.isInteger(h.chapterIdx) && Number.isInteger(h.blockIdx))
+        : [];
+      const allHorizons = [s.horizon, s.explain?.horizon, ...turnHorizons]
+        .filter((h) => h && Number.isInteger(h.chapterIdx) && Number.isInteger(h.blockIdx));
+      let maxHorizon = null;
+      for (const h of allHorizons) {
+        if (!maxHorizon || h.chapterIdx > maxHorizon.chapterIdx || (h.chapterIdx === maxHorizon.chapterIdx && h.blockIdx > maxHorizon.blockIdx)) {
+          maxHorizon = h;
+        }
+      }
+
       const norm = {
         id: (typeof s.id === 'string' && s.id) || path.basename(fileName, '.json'),
         ...(s.kind === 'explain' ? { kind: 'explain', ...(s.explain && typeof s.explain === 'object' ? { explain: s.explain } : {}) } : {}),
+        ...(maxHorizon ? { horizon: maxHorizon } : {}),
         date: (typeof s.date === 'string' && s.date) || todayIso(),
         surface: (typeof s.surface === 'string' && s.surface) || 'reader',
         agent: (typeof s.agent === 'string' && s.agent) || 'claude',

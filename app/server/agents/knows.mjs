@@ -603,8 +603,10 @@ async function loadPartB(archiveDir, {
     try { data = JSON.parse(row.data_json); } catch { continue; }
     if (!data || typeof data !== 'object') continue;
 
-    // Hard horizon: an Explain thread whose horizon is after ours counts as later and stays out.
-    if (data.explain?.horizon && comparePos(data.explain.horizon, horizon) > 0) continue;
+    // Hard horizon: any earlier thread (Ask, Explain, Quick) whose recorded answer horizon is
+    // after our current horizon counts as later and stays out.
+    const recordedHorizon = data.horizon || data.explain?.horizon || null;
+    if (recordedHorizon && comparePos(recordedHorizon, horizon) > 0) continue;
 
     let bIdx = 0;
     if (cIdx === horizon.chapterIdx) {

@@ -278,12 +278,20 @@ writeFile(dir, 'summons/s-107.json', {
   ],
 });
 
-// Agent's own memory: one citing chapter 1 (allowed), one citing chapter 3 (AFTER horizon — must NOT be sent!).
+// Agent's own memory: one citing chapter 1 (allowed for full mode, MUST stay out for Quick), one citing chapter 3 (AFTER horizon — must NOT be sent!), plus an about:you preference (MUST stay out for Quick).
 await addMemoryEntry(dir, 'claude', {
   kind: 'understanding', about: 'work',
-  claim: 'Corvus sold the northern berth to a merchant from Keldris.',
+  claim: 'QUICKMEMORY_CORVUS_M99: Corvus sold the northern berth to a merchant from Keldris.',
   sure: 0.9,
   evidence: [{ ref: 't-harbour-1:3', workId: 'w-harbour', textId: 't-harbour-1', quote: 'Corvus had already sold the northern berth to a merchant from Keldris.' }],
+}, { stands: true });
+await addMemoryEntry(dir, 'claude', {
+  kind: 'understanding', about: 'you',
+  claim: 'QUICKMEMORY_ABOUT_YOU_M98: Keep answers brief.',
+  sure: 1,
+  at: '2026-12-20T09:00:00Z',
+  asked: true,
+  evidence: [{ ref: 's-100:turn-1', quote: 'Keep answers brief.' }],
 }, { stands: true });
 await addMemoryEntry(dir, 'claude', {
   kind: 'understanding', about: 'work',
@@ -331,6 +339,11 @@ setConversationRunner(async ({ agent, prompt, useMcp, onDelta }) => {
   }
   if (prompt.includes('YOUR TASK (follow-up question)')) {
     const body = 'We have only read up to the upper gangway; nothing further is shown yet.';
+    onDelta?.(body);
+    return body;
+  }
+  if (prompt.includes('ASK_HORIZON_TRIGGER_ZX77')) {
+    const body = 'ASK_HORIZON_FACT_ZX77 The brass astrolabe was laid on the barrel between them.';
     onDelta?.(body);
     return body;
   }
@@ -517,15 +530,14 @@ try {
     assert.ok(doneEv?.data?.knows?.summary, 'Reader Ask returns knows receipt');
   });
 
-  await check('Quick mode gets ONLY part a, current thread, and 2 nearest of part b (no c, d, e, or question list)', async () => {
-    const before = seenCalls.length;
-    const resp = await apiCall('POST', '/api/conversations', {
+  await check('Quick mode gets ONLY part a, current thread, and 2 nearest of part b (no c, d, e, question list, or agent memory)', async () => {
+    const quickBody = {
       agent: 'claude',
       place: 'reader',
       quick: true,
       useMcp: true,
       allowRearrange: true,
-      prompt: 'Who is holding the astrolabe here?',
+      prompt: 'Who is Corvus at the northern berth in Keldris, and who is holding the astrolabe here?',
       anchor: {
         workId: 'w-harbour',
         textId: 't-harbour-2',
@@ -535,12 +547,22 @@ try {
       horizonHint: {
         pageEnd: { textId: 't-harbour-2', block: 't-harbour-2:6' },
       },
-    });
+    };
+    const prev = await apiCall('POST', '/api/privacy/preview', quickBody);
+    assert.equal(prev.status, 200);
+    const prevStr = JSON.stringify(prev.json);
+    assert.ok(!prevStr.includes('QUICKMEMORY_CORVUS_M99'), 'Quick preview omits agent work memory');
+    assert.ok(!prevStr.includes('QUICKMEMORY_ABOUT_YOU_M98'), 'Quick preview omits reader memory');
+
+    const before = seenCalls.length;
+    const resp = await apiCall('POST', '/api/conversations', quickBody);
     assert.equal(resp.status, 200);
     const call = seenCalls[before];
     assert.equal(call.useMcp, false, 'Quick mode keeps MCP off');
     assert.ok(call.prompt.includes('MARKER_A_PASSAGE'), 'Quick mode includes part a passage');
     assert.ok(call.prompt.includes('MARKER_A_BEFORE'), 'Quick mode includes immediate lines before');
+    assert.ok(!call.prompt.includes('QUICKMEMORY_CORVUS_M99'), 'Quick mode omits agent work memory');
+    assert.ok(!call.prompt.includes('QUICKMEMORY_ABOUT_YOU_M98'), 'Quick mode omits reader memory');
     assert.ok(!call.prompt.includes('Story so far (up to here):'), 'Quick mode omits part c story');
     assert.ok(!call.prompt.includes('MARKER_C_STORY_OK'), 'Quick mode omits part c marker');
     assert.ok(!call.prompt.includes('MARKER_D_NEAR_NOTE'), 'Quick mode omits part d notes');
@@ -559,6 +581,49 @@ try {
     assert.equal(knows.sizes.e, 0);
     const bItems = knows.items.filter((it) => it.part === 'b');
     assert.ok(bItems.length >= 1 && bItems.length <= 2, `Quick mode includes at most 2 nearest of b (got ${bItems.length})`);
+  });
+
+  await check('Earlier ordinary Ask answer with wider recorded horizon stays out on an earlier horizon (Ask and Quick)', async () => {
+    // Keep saved place at ch2:3, ask an ordinary question anchored at ch2:2 with pageEnd at ch2:6
+    // whose plain-prose answer contains a fact from ch2:5 without any t-ref citation.
+    writeFile(dir, 'state.json', {
+      'place.w-harbour': { textId: 't-harbour-2', block: 't-harbour-2:3', at: 0 },
+    });
+    const wideRes = await apiCall('POST', '/api/conversations', {
+      agent: 'claude',
+      place: 'reader',
+      prompt: 'ASK_HORIZON_TRIGGER_ZX77 What happens on the gangway?',
+      anchor: { workId: 'w-harbour', textId: 't-harbour-2', block: 't-harbour-2:2' },
+      horizonHint: { pageEnd: { textId: 't-harbour-2', block: 't-harbour-2:6' } },
+    });
+    assert.equal(wideRes.status, 200);
+
+    // Now ask fresh Ask AND fresh Quick at ch2:3 with pageEnd ch2:3 -> the ch2:6-horizon answer MUST stay out!
+    const askNarrowBody = {
+      agent: 'claude',
+      place: 'reader',
+      prompt: 'What is happening on the gangway so far?',
+      anchor: { workId: 'w-harbour', textId: 't-harbour-2', block: 't-harbour-2:3' },
+      horizonHint: { pageEnd: { textId: 't-harbour-2', block: 't-harbour-2:3' } },
+    };
+    const prevAsk = await apiCall('POST', '/api/privacy/preview', askNarrowBody);
+    assert.equal(prevAsk.status, 200);
+    assert.ok(!JSON.stringify(prevAsk.json).includes('ASK_HORIZON_FACT_ZX77'), 'wider-horizon Ask stays out of Ask preview');
+
+    const beforeAsk = seenCalls.length;
+    const resAsk = await apiCall('POST', '/api/conversations', askNarrowBody);
+    assert.equal(resAsk.status, 200);
+    assert.ok(!seenCalls[beforeAsk].prompt.includes('ASK_HORIZON_FACT_ZX77'), 'wider-horizon Ask stays out of Ask prompt');
+
+    const quickNarrowBody = { ...askNarrowBody, quick: true };
+    const prevQuick = await apiCall('POST', '/api/privacy/preview', quickNarrowBody);
+    assert.equal(prevQuick.status, 200);
+    assert.ok(!JSON.stringify(prevQuick.json).includes('ASK_HORIZON_FACT_ZX77'), 'wider-horizon Ask stays out of Quick preview');
+
+    const beforeQuick = seenCalls.length;
+    const resQuick = await apiCall('POST', '/api/conversations', quickNarrowBody);
+    assert.equal(resQuick.status, 200);
+    assert.ok(!seenCalls[beforeQuick].prompt.includes('ASK_HORIZON_FACT_ZX77'), 'wider-horizon Ask stays out of Quick prompt');
   });
 
   await check('Per-book "leave out" removes specific items and categories and can be undone', async () => {

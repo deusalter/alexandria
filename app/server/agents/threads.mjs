@@ -1149,16 +1149,17 @@ export async function previewConversationOutbound(
     filterPriorTurns: filterPriorTurnsForPrivacy,
   });
 
-  const memPrompt = knowsCtx.isBook
-    ? [effectivePrompt, knowsCtx.searchTerms?.query].filter(Boolean).join(' ')
-    : effectivePrompt;
-  const rawMemory = await memoryForQuestion(archiveDir, canonicalAgent, {
-    prompt: memPrompt,
-    anchor: resolvedAnchor,
-    ctx: { workId: knowsCtx.workId },
-    thread: existing,
-  });
-  const memoryEntries = knowsCtx.isBook ? filterMemoryForHorizon(rawMemory, knowsCtx) : rawMemory;
+  const rawMemory = mode === 'quick'
+    ? []
+    : await memoryForQuestion(archiveDir, canonicalAgent, {
+        prompt: knowsCtx.isBook
+          ? [effectivePrompt, knowsCtx.searchTerms?.query].filter(Boolean).join(' ')
+          : effectivePrompt,
+        anchor: resolvedAnchor,
+        ctx: { workId: knowsCtx.workId },
+        thread: existing,
+      });
+  const memoryEntries = knowsCtx.isBook && mode !== 'quick' ? filterMemoryForHorizon(rawMemory, knowsCtx) : rawMemory;
 
   const anchorForPreview = resolvedAnchor
     ? {
@@ -1529,16 +1530,17 @@ export async function runConversationTurn(
     filterPriorTurns: filterPriorTurnsForPrivacy,
   });
   const ctx = { workId: knowsCtx.workId, title: knowsCtx.title, blocks: knowsCtx.contextItems };
-  const memPrompt = knowsCtx.isBook
-    ? [effectivePrompt, knowsCtx.searchTerms?.query].filter(Boolean).join(' ')
-    : effectivePrompt;
-  const rawMemory = await memoryForQuestion(resolvedArchiveDir, agent, {
-    prompt: memPrompt,
-    anchor: resolvedAnchor,
-    ctx: { workId: knowsCtx.workId },
-    thread: existingThread,
-  });
-  const relevantMemory = knowsCtx.isBook ? filterMemoryForHorizon(rawMemory, knowsCtx) : rawMemory;
+  const rawMemory = isQuick
+    ? []
+    : await memoryForQuestion(resolvedArchiveDir, agent, {
+        prompt: knowsCtx.isBook
+          ? [effectivePrompt, knowsCtx.searchTerms?.query].filter(Boolean).join(' ')
+          : effectivePrompt,
+        anchor: resolvedAnchor,
+        ctx: { workId: knowsCtx.workId },
+        thread: existingThread,
+      });
+  const relevantMemory = knowsCtx.isBook && !isQuick ? filterMemoryForHorizon(rawMemory, knowsCtx) : rawMemory;
   const anchorForPreview = resolvedAnchor
     ? {
         ...await pointedAtNow(resolvedArchiveDir, resolvedAnchor),
@@ -1597,8 +1599,8 @@ export async function runConversationTurn(
       })
     : null;
   const explainCtx = explainSpec ? knowsCtx : null;
-  const about = await listAboutYou(resolvedArchiveDir); // it is told when this is not the whole list
-  const keptBack = about.stays.length + about.goes.filter((e) => !safeMemory.some((m) => m.id === e.id)).length;
+  const about = isQuick ? null : await listAboutYou(resolvedArchiveDir); // it is told when this is not the whole list
+  const keptBack = isQuick ? 0 : about.stays.length + about.goes.filter((e) => !safeMemory.some((m) => m.id === e.id)).length;
 
   // Sanitize state against privacy exclusions so excluded openText/lastOpen never leak.
   let safeState = saidByPage(state);
@@ -2081,6 +2083,12 @@ export async function runConversationTurn(
       }));
       if (askForCrux) {
         latest.crux = parsed.crux ? { text: parsed.crux, by: agent } : null;
+      }
+      if (safeKnowsCtx?.horizon) {
+        const prevH = latest.horizon && Number.isInteger(latest.horizon.chapterIdx) && Number.isInteger(latest.horizon.blockIdx) ? latest.horizon : null;
+        if (!prevH || safeKnowsCtx.horizon.chapterIdx > prevH.chapterIdx || (safeKnowsCtx.horizon.chapterIdx === prevH.chapterIdx && safeKnowsCtx.horizon.blockIdx > prevH.blockIdx)) {
+          latest.horizon = safeKnowsCtx.horizon;
+        }
       }
       if (explainSpec && explainCtx) {
         latest.kind = 'explain';
