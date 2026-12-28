@@ -7,22 +7,46 @@ const turnBetween = (from, to) => { let d = (to - from) % TAU; if (d > Math.PI) 
 
 export const ring = ({ S, C, reduced, names = () => null }) => (notes) => {   // names: the boxes the names of the land stand in
   const { count, folders, weight, x, y, r, seen, begun } = notes;
-  const lanes = Math.max(4, Math.min(9, Math.round(2.6 + Math.sqrt(count) / 7)));
+  const lanes = count <= 4 ? 2 : count <= 14 ? 3 : Math.max(4, Math.min(9, Math.round(2.6 + Math.sqrt(count) / 7)));
   const laneR = (l) => INNER + (OUTER - INNER) * (l + 0.5) / lanes;
-  // a stretch for each folder: the small ones get more than their share, or nobody could read their names
+  // With few notes, place them on the front-facing arc of the ring so none hide behind the globe; smoothly unfold to full TAU as the archive grows.
+  const totalArc = count <= 16 ? TAU * 0.48 : count < 40 ? TAU * (0.48 + 0.52 * (count - 16) / 24) : TAU;
   const share = folders.map((f) => Math.sqrt(f.notes.length) + 2), all = share.reduce((a, b) => a + b, 0);
+  const gap = folders.length > 1 ? GAP : 0;
+  const spans = folders.map((_, k) => totalArc * share[k] / all - gap);
   const angle = new Float32Array(count), lane = new Uint8Array(count), arcs = [];
-  let from = FRONT - (TAU * share[0] / all) / 2;
+  // Anchor folder 0 at FRONT and alternate the rest right and left so small archives sit on the front arc and growing to full TAU never jumps.
+  let right = FRONT + (spans[0] || 0) / 2 + gap;
+  let left = FRONT - (spans[0] || 0) / 2 - gap;
   folders.forEach((f, k) => {
-    const span = TAU * share[k] / all - GAP, lines = Array.from({ length: lanes }, () => []);
+    const span = spans[k], lines = Array.from({ length: lanes }, () => []);
+    let from;
+    if (k === 0) {
+      from = FRONT - span / 2;
+    } else if (k % 2 === 1) {
+      from = right;
+      right += span + gap;
+    } else {
+      left -= span;
+      from = left;
+      left -= gap;
+    }
     arcs.push({ from, span, mid: from + span / 2, name: f.name, unnamed: Boolean(f.unnamed) });
-    f.notes.forEach((n, q) => lines[(q * 5 + Math.floor(q / lanes) * 2) % lanes].push(n));
-    lines.forEach((line, l) => {
-      // spaced as words are, wide and narrow, from one end of the line to the other
-      const wide = line.map((n) => 0.45 + ((n * 0.7548776662) % 1) ** 2 * 1.9), full = wide.reduce((a, b) => a + b, 0) || 1; let s = 0;
-      line.forEach((n, q) => { lane[n] = l; angle[n] = from + span * (0.02 + 0.96 * (s + wide[q] / 2) / full); s += wide[q]; });
-    });
-    from += span + GAP;
+    if (count <= 16) {
+      // Spread few notes cleanly across distinct orbital angles so none stack vertically on the same meridian.
+      f.notes.forEach((n, q) => {
+        lane[n] = q % lanes;
+        const frac = f.notes.length === 1 ? 0.5 : (q + 0.5) / f.notes.length;
+        angle[n] = from + span * (0.12 + 0.76 * frac);
+      });
+    } else {
+      f.notes.forEach((n, q) => lines[(q * 5 + Math.floor(q / lanes) * 2) % lanes].push(n));
+      lines.forEach((line, l) => {
+        // spaced as words are, wide and narrow, from one end of the line to the other
+        const wide = line.map((n) => 0.45 + ((n * 0.7548776662) % 1) ** 2 * 1.9), full = wide.reduce((a, b) => a + b, 0) || 1; let s = 0;
+        line.forEach((n, q) => { lane[n] = l; angle[n] = from + span * (0.02 + 0.96 * (s + wide[q] / 2) / full); s += wide[q]; });
+      });
+    }
   });
   let turn = 0, goal = 0, drift = 0, shown = 1, stood = '', last = '', after = null;   // after: what to bring, while the globe comes to rest
   let cx = 0, cy = 0, cz = 3, cc = 9;
@@ -36,7 +60,7 @@ export const ring = ({ S, C, reduced, names = () => null }) => (notes) => {   //
     out[3] = disc > 0 && (pc - Math.sqrt(disc)) / pp < 1 ? 0 : 1;
     return out;
   };
-  const p = [0, 0, 1, 1], size = Math.max(0.9, Math.min(3.1, 13 / Math.pow(count, 0.36)));
+  const p = [0, 0, 1, 1], size = count <= 4 ? 5.6 : count <= 14 ? 4.0 : Math.max(0.9, Math.min(3.1, 13 / Math.pow(count, 0.36)));
   // where the names stand now, in whole pixels, four numbers each
   const taken = () => { const b = names(), out = []; for (let k = 0; b && k < b.n * 4; k++) out.push(Math.round(b.arr[k])); return out; };
   const behind = (k, b) => { for (let i = 0; i < b.length; i += 4) if (x[k] > b[i] - r[k] && x[k] < b[i + 2] + r[k] && y[k] > b[i + 1] - r[k] && y[k] < b[i + 3] + r[k]) return true; return false; };
