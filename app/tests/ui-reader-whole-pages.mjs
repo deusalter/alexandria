@@ -2,6 +2,7 @@
 // chapter borders, N-of-N last page, idle refinement without long tasks (>50ms) and per-layout cache,
 // type & window changes, always-visible foot count (scrolled, facing, full screen, narrow),
 // Contents / Go to page (G) / Search / Bookmarks / Marks, and optional Print pages (off by default, never mixed).
+import { waitInPage } from './ui-harness.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { openReader, equal, ok, keepsNothing } from './helpers/reader.mjs';
@@ -340,7 +341,7 @@ await check('Moby-Dick Chapter 42 exact count after all chapters are counted: th
   // Restore scrolled default in server state so subsequent checks start in scrolled mode.
   await p.click('.read-foot button:text-is("Pages")');
   await p.waitForSelector('.book.scrolled');
-  await p.waitForFunction(async () => (await (await fetch('/api/state')).json()).state?.type?.turned === false);
+  await waitInPage(p, async () => (await (await fetch('/api/state')).json()).state?.type?.turned === false);
   await p.close();
 });
 
