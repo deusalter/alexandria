@@ -5,8 +5,8 @@ const cleanLabel = (raw, id) => {
   return s && s !== id ? s : '';
 };
 
-/** Walk a possibly nested toc tree (entry.children), returning entries in reading order and a textId -> label map. */
-function walkToc(list, labels, entries, parentLabel = '') {
+/** Walk a possibly nested toc tree (entry.children), returning deduplicated entries in reading order and a textId -> label map. */
+function walkToc(list, labels, flatToc, seenToc, parentLabel = '') {
   for (const t of list || []) {
     if (!t) continue;
     const lbl = cleanLabel(t.label, t.textId);
@@ -19,10 +19,13 @@ function walkToc(list, labels, entries, parentLabel = '') {
           !/^\(/.test(lbl) && lbl.toLowerCase().startsWith(parentLabel.toLowerCase());
         if (!prev || refines) labels.set(t.textId, lbl);
       }
-      entries.push(t);
+      if (!seenToc.has(t.textId)) {
+        seenToc.add(t.textId);
+        flatToc.push(t);
+      }
     }
     if (Array.isArray(t.children) && t.children.length) {
-      walkToc(t.children, labels, entries, lbl || parentLabel);
+      walkToc(t.children, labels, flatToc, seenToc, lbl || parentLabel);
     }
   }
 }
@@ -31,30 +34,43 @@ function walkToc(list, labels, entries, parentLabel = '') {
 export function chaptersOf(w) {
   const labels = new Map();
   const flatToc = [];
-  walkToc(w.toc, labels, flatToc);
+  const seenToc = new Set();
+  walkToc(w.toc, labels, flatToc, seenToc);
+  const extra = w._chapterHeadings || null;
   if (w.pageChapters?.length) {
-    return w.pageChapters.map(([id, chars, heading]) => ({
-      id,
-      chars: Math.max(0, Number(chars) || 0),
-      label: cleanLabel(labels.get(id) || heading, id),
-    }));
+    const out = [];
+    for (const entry of w.pageChapters) {
+      if (typeof entry === 'number') {
+        const t = flatToc[entry];
+        if (!t) continue;
+        out.push({
+          id: t.textId,
+          chars: Math.max(0, Number(t.chars) || 0),
+          label: cleanLabel(labels.get(t.textId) || t.label || extra?.[t.textId], t.textId),
+        });
+      } else if (Array.isArray(entry)) {
+        const [id, chars, heading] = entry;
+        if (!id) continue;
+        out.push({
+          id,
+          chars: Math.max(0, Number(chars) || 0),
+          label: cleanLabel(labels.get(id) || heading || extra?.[id], id),
+        });
+      }
+    }
+    return out;
   }
-  const seen = new Set();
-  const out = [];
-  for (const t of flatToc) {
-    if (!t.textId || seen.has(t.textId)) continue;
-    seen.add(t.textId);
-    out.push({
-      id: t.textId,
-      label: cleanLabel(labels.get(t.textId) || t.label, t.textId),
-      chars: Math.max(0, Number(t.chars) || 0),
-    });
-  }
+  const out = flatToc.map(t => ({
+    id: t.textId,
+    label: cleanLabel(labels.get(t.textId) || t.label || extra?.[t.textId], t.textId),
+    chars: Math.max(0, Number(t.chars) || 0),
+  }));
   if (!out.length && Array.isArray(w.anchorTexts)) {
+    const seen = new Set();
     for (const id of w.anchorTexts) {
       if (!id || seen.has(id)) continue;
       seen.add(id);
-      out.push({ id, label: '', chars: 0 });
+      out.push({ id, label: cleanLabel(extra?.[id], id), chars: 0 });
     }
   }
   return out;
