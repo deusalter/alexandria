@@ -41,11 +41,11 @@ export function makeNotes(o) {
 
   // ---- one note in the margin ----
   function item(page, m) {
-    const find = () => page.col.querySelector(`mark[data-a~="${CSS.escape(m.id)}"]`);
+    const find = () => page.col.querySelector(`mark[data-a~="${CSS.escape(m.id)}"]`), marks = () => page.col.querySelectorAll(`mark[data-a~="${CSS.escape(m.id)}"]`);
     const words = h('div', { class: 'nt', contenteditable: 'plaintext-only', dir: 'auto', role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'Your note', 'aria-description': m.quote ? 'on “' + (m.quote.length > 60 ? m.quote.slice(0, 60).replace(/\s+\S*$/, '') + '…' : m.quote) + '”' : null, spellcheck: 'true' }, m.note);
     const el = h('div', { class: 'note mk-you k-note', 'data-a': m.id }, words, h('div', { class: 'note-acts' }, cameFrom(m), h('button', { type: 'button', onclick: () => remove(page, m) }, 'Remove')));
-    const it = { el, find, anchor: find(), last: () => m.further ? find() : [...page.col.querySelectorAll(`mark[data-a~="${CSS.escape(m.id)}"]`)].at(-1), block: m.block, kind: 'yours', id: m.id };
-    const lit = (yes) => page.col.querySelectorAll(`mark[data-a~="${CSS.escape(m.id)}"]`).forEach((x) => x.classList.toggle('lit', yes));
+    const it = { el, find, marks, anchor: find(), last: () => m.further ? find() : [...marks()].at(-1), block: m.block, kind: 'yours', id: m.id };
+    const lit = (yes) => marks().forEach((x) => x.classList.toggle('lit', yes));
     el.addEventListener('pointerenter', () => lit(true)); el.addEventListener('pointerleave', () => lit(false));
     let timer = 0;
     const now = () => words.innerText.replace(/\n$/, ''), keep = (done) => { clearTimeout(timer); unsent.delete(m); return save(page, m, now(), done); };

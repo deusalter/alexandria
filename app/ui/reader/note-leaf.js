@@ -15,15 +15,22 @@ export function noteLeaf(flow) {
     }
     close();
     const printed = it.kind === 'book', { el } = it;
-    const source = () => printed ? ref : it.find() || ref;
-    const line = () => {
-      const rects = [...source().getClientRects()].filter(r => r.right > 0 && r.left < innerWidth && r.width);
+    // A passage with italics in it, or over several paragraphs, is marked in several pieces.
+    const pieces = () => { const all = printed ? [ref] : [...it.marks()]; return all.length ? all : [ref]; };
+    const second = r => flow().geo.spread && (r.left + r.right) / 2 > innerWidth / 2;
+    const foot = () => innerHeight - 54 * flow().geo.scale;
+    const spot = () => {
+      const rects = pieces().flatMap(m => [...m.getClientRects()]).filter(r => r.right > 0 && r.left < innerWidth && r.width);
       const first = rects[0];
       if (!first) return null;
-      const bottom = Math.max(...rects.filter(r => Math.abs(r.left - first.left) < flow().geo.measure).map(r => r.bottom));
-      // Even when a passage fills a page, keep its first line clear.
-      return bottom - first.top < innerHeight * .55 ? { left: first.left, right: first.right, top: first.top, bottom } : first;
+      const here = rects.filter(r => second(r) === second(first));
+      const top = Math.min(...here.map(r => r.top)), bottom = Math.max(...here.map(r => r.bottom));
+      if (Math.max(top - 12, foot() - bottom) >= 200 * flow().geo.scale) return { line: { left: first.left, right: first.right, top, bottom }, right: second(first) };
+      // A passage that fills its page: the leaf goes to the facing one, or at least keeps the first line clear.
+      const free = flow().geo.spread && here.length === rects.length;
+      return { line: first, right: free ? !second(first) : second(first) };
     };
+    const line = () => spot()?.line;
     if (!line()) return false;
     current = it;
     if (it._fold) fold(it, false);
@@ -33,10 +40,9 @@ export function noteLeaf(flow) {
     const leaf = openLeaf({
       host: page.page, anchor: line,
       bounds: () => {
-        const r = line(), middle = innerWidth / 2;
-        if (!flow().geo.spread || !r) return null;
-        return { left: r.left < middle ? 12 : middle + 12, right: r.left < middle ? middle - 12 : innerWidth - 12,
-          top: 12, bottom: innerHeight - 54 * flow().geo.scale };
+        const at = spot(), middle = innerWidth / 2;
+        if (!flow().geo.spread || !at) return null;
+        return { left: at.right ? middle + 12 : 12, right: at.right ? innerWidth - 12 : middle - 12, top: 12, bottom: foot() };
       },
       className: 'reference-leaf', label: note, body: el,
       focus: false, from: ref,

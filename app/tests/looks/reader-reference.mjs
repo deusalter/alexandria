@@ -7,7 +7,7 @@ const text = (n, words) => '<a id="fn-' + n + '" href="ch1.xhtml#fnref-' + n + '
 export const bells = () => createSampleEpub({ title: 'The Bell Book', author: 'Walter Bell', chapters: [
   { title: 'The watch', body: [
     'The bell lay flat in the mud, half full of rain. A kingfisher flew out from under the bridge' + ref(1) + ' and neither of us spoke.' + ref(2),
-    'A line of green paint ran the length of the boat. At dusk we pushed away from the bank and the sound of the river changed.',
+    'A line of <em>green paint</em> ran the length of the boat. At dusk we pushed away from the bank and the sound of the river changed.',
     'All winter the ferryman kept a blue saucer on the windowsill. Into it he dropped the coins that had crossed the water twice.',
     'The last passenger was a boy carrying a clock under one arm. Nobody could remember having seen him on the outward journey.',
     'There were two villages here before the reservoir. They had shared a school, a common pasture and a small cemetery beside the old road.',
