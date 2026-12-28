@@ -716,9 +716,9 @@ function stripTempCodeRanges(builtTexts) {
  * and unambiguous single-reading OCR faults across a newly imported book.
  */
 export function mendScanFaultsInBook(workMeta, builtTexts, options = {}) {
-  const { preserveBlockIds = false, canRemoveBlock = null, canMergeBlocks = null, report = null } = options || {};
+  const { preserveBlockIds = false, canRemoveBlock = null, canMergeBlocks = null, report = null, keepCodeRanges = false } = options || {};
   if (!Array.isArray(builtTexts) || !builtTexts.length || shouldSkipBook(workMeta)) {
-    stripTempCodeRanges(builtTexts);
+    if (!keepCodeRanges) stripTempCodeRanges(builtTexts);
     return { changed: false, count: 0 };
   }
 
@@ -928,6 +928,6 @@ export function mendScanFaultsInBook(workMeta, builtTexts, options = {}) {
   if (changedChars.size > 0 && Array.isArray(workMeta.toc)) {
     updateTocChars(workMeta.toc, changedChars);
   }
-  stripTempCodeRanges(builtTexts);
+  if (!keepCodeRanges) stripTempCodeRanges(builtTexts);
   return { changed: totalMends > 0, count: totalMends };
 }
