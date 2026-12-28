@@ -362,12 +362,14 @@ try {
       ],
     }), 'harbour-watch.epub');
     const rMeta = JSON.parse(await fs.readFile(path.join(srv.archiveDir, 'books', readerBook.id, 'meta.json'), 'utf8'));
-    const ch1 = rMeta.toc[0].textId;
-    const ch2 = rMeta.toc[1].textId;
+    const rChs = rMeta.toc.filter((t, i, arr) => i === arr.findIndex(x => x.textId === t.textId));
+    const ch1 = rChs[0].textId;
+    const ch2 = rChs[1].textId;
 
     // 1. Mid-chapter in chapter 2: click the book name in the Reader foot -> book page -> Back -> exact paragraph
     await open(`reader/${ch2}`, 'proof', 'night');
     await page.waitForSelector('.page.reader .blk');
+    await page.waitForFunction(id => AX.state.page?.id === id, ch2);
     await page.waitForSelector('.read-foot .read-book');
     await page.locator('.page-run').evaluate(el => { el.scrollTop = 950; });
     await page.waitForFunction(() => Boolean(AX.state.page?.flow?.place?.()?.block));
