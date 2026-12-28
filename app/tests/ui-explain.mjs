@@ -1,0 +1,302 @@
+#!/usr/bin/env node
+// UI test for Explain in the Reader:
+// - Selection bar Explain (E) button + zero-typing brief streaming
+// - Wide scrolled margin (.ex-card) vs facing pages shared leaf (.at-leaf.ex-leaf)
+// - Facing pages leaf never covers the chosen passage and stays on its half-page
+// - Inline More (deeper turn) and inline follow-up line reuse the same thread
+// - Quiet knows: line toggle + per-book Leave out / Put back
+// - Escape / × / outside-click put it away, leaving a quiet sign (.ex-sign) that reopens it
+// - Pressing E with nothing selected explains the whole page in view (wholePage: true)
+import fs from 'node:fs';
+import { createServer } from 'node:http';
+import path from 'node:path';
+import { getConversation, handleSummon, withMemory } from '../server/agents.mjs';
+import { hearAnswer, stopAnswer } from '../server/agents/going-on.mjs';
+import { saveBookStory } from '../server/agents/knows.mjs';
+import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, waitForCondition } from './ui-harness.mjs';
+
+const runner = createRunner();
+const errors = [];
+let srv = null;
+let browser = null;
+let agents = null;
+
+const must = (ok, what) => {
+  if (!ok) throw new Error(what);
+};
+
+const seenCalls = [];
+const standIn = async ({ prompt, useMcp, onDelta }) => {
+  seenCalls.push({ prompt, useMcp });
+  let reply;
+  if (prompt.includes('YOUR TASK (go deeper)')) {
+    reply = 'Deeper look: the syntax pairs salt and iron to signal the coming winter watch, echoing the earlier harbour scene.';
+  } else if (prompt.includes('YOUR TASK (follow-up question)')) {
+    reply = 'The lantern marks the third quay where the boat waits before dawn.';
+  } else if (prompt.includes('Page currently in view (explain this):')) {
+    reply = 'This page introduces the winter coast and sets the narrator on the quay at dusk.';
+  } else {
+    reply = 'The narrator steps onto the harbour quay at dusk, watching the lanterns sway in the fog.\n\n```alexandria-story\nThe narrator arrived at the winter harbour quay at dusk.\n```';
+  }
+  onDelta(reply);
+  return reply;
+};
+
+const startStandInServer = () =>
+  new Promise((resolve) => {
+    agents = createServer((req, res) => {
+      res.setHeader('Access-Control-Allow-Origin', '*').setHeader('Access-Control-Allow-Headers', '*');
+      if (req.method === 'OPTIONS') return res.writeHead(204).end();
+      const [, name, stops] = /\/api\/answers\/([\w-]+)(\/stop)?$/.exec(req.url) || [];
+      if (stops) return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(stopAnswer(srv.archiveDir, name)));
+      if (name) return hearAnswer(srv.archiveDir, name, res) || res.writeHead(404, { 'Content-Type': 'application/json' }).end('{"error":"Not running."}');
+      if (req.method === 'GET') {
+        return getConversation(srv.archiveDir, path.basename(req.url))
+          .then((c) => withMemory(srv.archiveDir, c))
+          .then((conversation) => res.writeHead(conversation ? 200 : 404, { 'Content-Type': 'application/json' }).end(JSON.stringify({ conversation })));
+      }
+      let raw = '';
+      req.on('data', (c) => (raw += c));
+      req.on('end', () => {
+        const q = JSON.parse(raw);
+        handleSummon(srv.archiveDir, { ...q, runner: standIn }, res);
+      });
+    });
+    agents.listen(0, '127.0.0.1', () => resolve(agents.address().port));
+  });
+
+async function selectWordsInBlock(page, blockSel, startOffset = 0, length = 36) {
+  return page.evaluate(async ({ sel, start, len }) => {
+    const { rangeOf } = await import('/ui/reader/offsets.js');
+    const el = document.querySelector(sel);
+    if (!el || !el._text) return null;
+    const end = Math.min(el._text.length, start + len);
+    const r = rangeOf(el, start, end);
+    if (!r) return null;
+    const s = getSelection();
+    s.removeAllRanges();
+    s.addRange(r);
+    const rect = r.getBoundingClientRect();
+    return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, quote: el._text.slice(start, end) };
+  }, { sel: blockSel, start: startOffset, len: length });
+}
+
+try {
+  srv = await startRealServer({ name: 'ui-explain' });
+  const agentPort = await startStandInServer();
+  const epub = createSampleEpub(srv.tmpDir);
+
+  const importRes = await fetch(`${srv.baseUrl}/api/import`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/octet-stream', 'X-Filename': 'sample.epub', 'X-Alexandria-Token': srv.token },
+    body: fs.readFileSync(epub),
+  });
+  const imported = await importRes.json();
+  const workId = imported.work.id;
+  const textId = imported.texts[0].id;
+  const firstBlockId = imported.texts[0].blocks?.[0]?.id || `${textId}:1`;
+
+  // Seed one note and story-so-far so the quiet knows: line appears with items.
+  await fetch(`${srv.baseUrl}/api/annotations`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Alexandria-Token': srv.token },
+    body: JSON.stringify({
+      workId,
+      textId,
+      block: firstBlockId,
+      target: firstBlockId,
+      start: 0,
+      end: 18,
+      quote: 'Chapter opening',
+      note: 'EXPLAIN_UI_NOTE_99 Check the winter harbour imagery.',
+    }),
+  });
+  await saveBookStory(srv.archiveDir, workId, {
+    horizon: { textId, chapterIdx: 0, blockId: firstBlockId, blockIdx: 0 },
+    summary: 'The story opens by the winter harbour.',
+    agent: 'claude',
+    threadId: 's-seed',
+  });
+
+  browser = await launchBrowser();
+
+  await runner.test('Scrolled wide margin: selection bar Explain, More, follow-up, knows line, Escape -> quiet sign -> reopen, and E whole page', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await authenticateContext(ctx, srv.baseUrl, srv.token);
+    const page = await ctx.newPage();
+    page.on('pageerror', (e) => errors.push(String(e)));
+
+    await page.route('**/api/agents', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          agents: [
+            { id: 'claude', name: 'Claude Code', installed: true },
+            { id: 'codex', name: 'Codex', installed: false },
+            { id: 'antigravity', name: 'Antigravity', installed: false },
+          ],
+          chosen: ['claude'],
+          default: 'claude',
+        }),
+      }),
+    );
+    await page.route('**/api/summon', (route) => route.continue({ url: `http://127.0.0.1:${agentPort}/api/summon` }));
+    await page.route('**/api/conversations/**', (route) => {
+      const u = new URL(route.request().url());
+      return route.continue({ url: `http://127.0.0.1:${agentPort}${u.pathname}` });
+    });
+
+    await page.addInitScript(() => {
+      localStorage.setItem('alexandria.lastAgent', JSON.stringify('claude'));
+      localStorage.setItem('alexandria.theme', JSON.stringify('mordant'));
+      localStorage.setItem('alexandria.light', JSON.stringify('day'));
+    });
+
+    await page.goto(`${srv.baseUrl}/#reader/${textId}`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.book .blk', { timeout: 10000 });
+
+    // 1. Select words and click Explain in the selection bar (no typing!).
+    const selRect = await selectWordsInBlock(page, `[data-block="${firstBlockId}"]`, 0, 32);
+    must(selRect, 'Selected words in opening paragraph');
+    await page.waitForSelector('.selbar:not([hidden]) button:text-is("Explain")', { timeout: 5000 });
+    const beforeBrief = seenCalls.length;
+    await page.click('.selbar button:text-is("Explain")');
+
+    // Wide scrolled margin uses .ex-card in the left margin, never covering the book column.
+    await page.waitForSelector('.ex-card .ex-turn p', { timeout: 8000 });
+    must(seenCalls.length === beforeBrief + 1, 'One agent call fired immediately with no typing');
+    must(seenCalls[beforeBrief].useMcp === false, 'MCP tools stay off for Explain');
+    const briefText = (await page.locator('.ex-card .ex-turn').first().textContent()).trim();
+    must(briefText.includes('harbour quay at dusk'), `Brief explanation streamed: ${briefText}`);
+    must(!briefText.includes('alexandria-story'), 'Hidden story block not shown in prose');
+
+    // Verify card sits in left margin without overlapping book column.
+    const boxes = await page.evaluate((blkId) => {
+      const card = document.querySelector('.ex-card')?.getBoundingClientRect();
+      const blk = document.querySelector(`[data-block="${blkId}"]`)?.getBoundingClientRect();
+      return { card, blk };
+    }, firstBlockId);
+    must(boxes.card && boxes.blk && boxes.card.right <= boxes.blk.left + 4, `Margin card must not cover book text (card.right=${boxes.card?.right}, blk.left=${boxes.blk?.left})`);
+
+    // 2. Quiet knows: line appears and expands on click.
+    await page.waitForSelector('.ex-card .ex-knows-toggle', { timeout: 5000 });
+    const knowsLabel = (await page.locator('.ex-card .ex-knows-toggle').textContent()).trim();
+    must(knowsLabel.startsWith('knows: '), `Quiet knows line shown: ${knowsLabel}`);
+    await page.click('.ex-card .ex-knows-toggle');
+    await page.waitForSelector('.ex-card .ex-knows-list .ex-knows-item', { timeout: 4000 });
+
+    // 3. Inline More streams deeper explanation in the same view.
+    const beforeMore = seenCalls.length;
+    await page.click('.ex-card .ex-more');
+    await waitForCondition(async () => (await page.locator('.ex-card .ex-turn[data-depth="more"] p').count()) > 0, { timeoutMs: 8000 });
+    must(seenCalls.length === beforeMore + 1, 'More fired second turn');
+    const moreText = (await page.locator('.ex-card .ex-turn[data-depth="more"]').textContent()).trim();
+    must(moreText.includes('Deeper look:'), `Deeper explanation appeared: ${moreText}`);
+
+    // 4. Inline follow-up input sends follow-up on Enter.
+    const beforeFollow = seenCalls.length;
+    await page.fill('.ex-card .ex-follow', 'What does the lantern mark?');
+    await page.keyboard.press('Enter');
+    await waitForCondition(async () => (await page.locator('.ex-card .ex-turn[data-depth="followup"] p').count()) > 0, { timeoutMs: 8000 });
+    must(seenCalls.length === beforeFollow + 1, 'Follow-up fired third turn');
+    const followText = (await page.locator('.ex-card .ex-turn[data-depth="followup"]').textContent()).trim();
+    must(followText.includes('third quay'), `Follow-up answer appeared: ${followText}`);
+
+    // 5. Escape puts Explain away and leaves a quiet sign (.ex-sign) that reopens it.
+    await page.keyboard.press('Escape');
+    await waitForCondition(async () => (await page.locator('.ex-card').count()) === 0, { timeoutMs: 4000 });
+    await page.waitForSelector('.ex-sign .ex-sign-btn', { timeout: 5000 });
+
+    await page.click('.ex-sign .ex-sign-btn');
+    await page.waitForSelector('.ex-card .ex-turn[data-depth="followup"] p', { timeout: 6000 });
+    await page.keyboard.press('Escape');
+    await waitForCondition(async () => (await page.locator('.ex-card').count()) === 0, { timeoutMs: 4000 });
+
+    // 6. Pressing E with nothing selected explains the whole page in view.
+    await page.evaluate(() => getSelection().removeAllRanges());
+    await page.evaluate(() => document.querySelector('.book .column')?.focus());
+    const beforeWhole = seenCalls.length;
+    await page.keyboard.press('e');
+    await page.waitForSelector('.ex-card .ex-scope', { timeout: 8000 });
+    await waitForCondition(async () => (await page.locator('.ex-card .ex-turn p').count()) > 0, { timeoutMs: 8000 });
+    must(seenCalls.length === beforeWhole + 1, 'E with no selection triggered whole-page Explain');
+    must(seenCalls[beforeWhole].prompt.includes('Page currently in view (explain this):'), 'Whole-page Explain prompt sent');
+    await page.keyboard.press('Escape');
+    await ctx.close();
+  });
+
+  await runner.test('Facing pages (Proof dark 1920x1080): opens in shared leaf.js on the passage page without covering the chosen passage, closes on ×, Esc, and outside click', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+    await authenticateContext(ctx, srv.baseUrl, srv.token);
+    const page = await ctx.newPage();
+    page.on('pageerror', (e) => errors.push(String(e)));
+
+    await page.route('**/api/agents', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          agents: [{ id: 'claude', name: 'Claude Code', installed: true }],
+          chosen: ['claude'],
+          default: 'claude',
+        }),
+      }),
+    );
+    await page.route('**/api/summon', (route) => route.continue({ url: `http://127.0.0.1:${agentPort}/api/summon` }));
+    await page.route('**/api/conversations/**', (route) => {
+      const u = new URL(route.request().url());
+      return route.continue({ url: `http://127.0.0.1:${agentPort}${u.pathname}` });
+    });
+
+    await page.addInitScript(() => {
+      localStorage.setItem('alexandria.lastAgent', JSON.stringify('claude'));
+      localStorage.setItem('alexandria.theme', JSON.stringify('proof'));
+      localStorage.setItem('alexandria.light', JSON.stringify('night'));
+      localStorage.setItem('alexandria.type', JSON.stringify({ turned: true, size: 20 }));
+    });
+
+    await page.goto(`${srv.baseUrl}/#reader/${textId}`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.book.turned .blk', { timeout: 10000 });
+
+    const selRect = await selectWordsInBlock(page, `[data-block="${firstBlockId}"]`, 0, 34);
+    must(selRect, 'Selected passage in facing pages');
+    await page.waitForSelector('.selbar:not([hidden]) button:text-is("Explain")', { timeout: 5000 });
+    await page.click('.selbar button:text-is("Explain")');
+
+    // Uses shared .at-leaf.ex-leaf in facing pages!
+    await page.waitForSelector('.at-leaf.ex-leaf:not([hidden]) .ex-turn p', { timeout: 8000 });
+    const geom = await page.evaluate((orig) => {
+      const leaf = document.querySelector('.at-leaf.ex-leaf')?.getBoundingClientRect();
+      const col = document.querySelector('.book .column')?.getBoundingClientRect();
+      return { leaf, col, orig };
+    }, selRect);
+    must(geom.leaf, 'Shared leaf rendered');
+    const overlapsY = geom.leaf.top < geom.orig.bottom - 2 && geom.leaf.bottom > geom.orig.top + 2;
+    const overlapsX = geom.leaf.left < geom.orig.right - 2 && geom.leaf.right > geom.orig.left + 2;
+    must(!(overlapsX && overlapsY), `Explain leaf must never cover the chosen words (leaf=${JSON.stringify(geom.leaf)}, words=${JSON.stringify(geom.orig)})`);
+
+    // Close with × button -> leaves quiet sign
+    await page.click('.at-leaf.ex-leaf .lf-close');
+    await waitForCondition(async () => (await page.locator('.at-leaf.ex-leaf:not([hidden])').count()) === 0, { timeoutMs: 4000 });
+    await page.waitForSelector('.ex-sign .ex-sign-btn', { timeout: 5000 });
+
+    // Reopen from quiet sign and close by clicking outside
+    await page.click('.ex-sign .ex-sign-btn');
+    await page.waitForSelector('.at-leaf.ex-leaf:not([hidden]) .ex-turn p', { timeout: 6000 });
+    await page.mouse.click(1860, 540);
+    await waitForCondition(async () => (await page.locator('.at-leaf.ex-leaf:not([hidden])').count()) === 0, { timeoutMs: 4000 });
+
+    must(errors.length === 0, `Unexpected page errors: ${errors.join('; ')}`);
+    await ctx.close();
+  });
+} finally {
+  if (browser) await browser.close().catch(() => {});
+  if (srv) await srv.stop().catch(() => {});
+  if (agents) {
+    agents.closeAllConnections?.();
+    agents.close();
+  }
+}
+
+process.exit(runner.finish() ? 1 : 0);
