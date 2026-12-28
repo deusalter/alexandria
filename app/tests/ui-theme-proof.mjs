@@ -51,10 +51,18 @@ try {
     await p.evaluate(() => document.fonts.ready);
     const few = await p.evaluate(() => {
       const s = document.querySelector('.shelf'), t = document.querySelector('.p-title'), w = document.querySelector('.p-words');
-      return { cls: s.classList.contains('p-few'), px: parseFloat(getComputedStyle(t).fontSize), wide: w.getBoundingClientRect().width };
+      const a = document.querySelector('.p-author'), by = document.querySelector('.lib-foot .lib-by, .lib-by');
+      return {
+        cls: s.classList.contains('p-few'),
+        px: parseFloat(getComputedStyle(t).fontSize),
+        wide: w.getBoundingClientRect().width,
+        authorPx: a ? parseFloat(getComputedStyle(a).fontSize) : 0,
+        footByPx: by ? parseFloat(getComputedStyle(by).fontSize) : 0,
+      };
     });
     assert.equal(few.cls, true, 'small library must carry p-few');
     assert.ok(few.px >= 30 && few.wide >= 220, `small library title too small or cramped: ${JSON.stringify(few)}`);
+    if (few.authorPx && few.footByPx) assert.ok(Math.abs(few.authorPx - few.footByPx) <= 1, `small library author size must match foot label: ${JSON.stringify(few)}`);
     await p.context().close();
   });
   await runner.check('by night empty-state and morning halftones never print pink where blue and vermilion meet', async () => {
