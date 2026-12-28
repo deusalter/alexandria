@@ -112,6 +112,12 @@ html[data-light=night] .at-leaf { box-shadow: 0 calc(12 * var(--u)) calc(34 * va
   -webkit-mask-image: var(--lf-m);
   mask-image: var(--lf-m);
 }
+.at-leaf:focus-visible,
+.at-leaf > .lf-body:focus-visible {
+  outline: 2px solid var(--focus, var(--accent)) !important;
+  outline-offset: -2px !important;
+  box-shadow: none !important;
+}
 .at-leaf > .lf-foot {
   flex: none; display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--s-2) var(--s-3);
   padding: var(--s-1) var(--s-4) var(--s-2);

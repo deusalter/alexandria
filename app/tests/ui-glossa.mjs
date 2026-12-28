@@ -48,10 +48,10 @@ try {
   for (const [width, height] of [[1280, 800], [1920, 1080], [700, 900]]) await runner.check(`moving in stands on the ruled sheet at ${width}`, async () => {
     const page = await open(width, height, 'human-memory/movein'); await page.waitForSelector('.mv-where'); await page.evaluate(() => document.fonts.ready);
     equal(await page.evaluate(() => {
-      const el = document.querySelector('.mv > .mind-empty'), E = el.getBoundingClientRect(), css = getComputedStyle(el, '::before'), column = getComputedStyle(el, '::after'), end = E.left + parseFloat(column.left) + parseFloat(column.width);
+      const main = document.getElementById('main').getBoundingClientRect(), el = document.querySelector('.mv > .mind-empty'), E = el.getBoundingClientRect(), css = getComputedStyle(el, '::before'), column = getComputedStyle(el, '::after'), end = E.left + parseFloat(column.left) + parseFloat(column.width);
       const words = [...el.querySelectorAll('h1, input, button')].map((x) => { if (x.localName !== 'h1') return x.getBoundingClientRect(); const r = document.createRange(); r.selectNodeContents(x); return r.getBoundingClientRect(); });
-      const markLeft = innerWidth - parseFloat(css.right) - parseFloat(css.width), markTop = parseFloat(css.top);
-      return [css.content.startsWith('"&"'), Math.round(E.left) === 0 && Math.round(E.right) === innerWidth, words.every((r) => r.right <= end && r.left >= 0), words.every((r) => r.right < markLeft || r.bottom - E.top < markTop)];
+      const markLeft = E.right - parseFloat(css.right) - parseFloat(css.width), markTop = parseFloat(css.top);
+      return [css.content.startsWith('"&"'), Math.round(E.left) === Math.round(main.left) && Math.round(E.right) === Math.round(main.right), words.every((r) => r.right <= end && r.left >= E.left), words.every((r) => r.right < markLeft || r.bottom - E.top < markTop)];
     }), [true, true, true, true], 'The mark, the whole window, words inside their column, and none on the mark');
     await page.context().close();
   });

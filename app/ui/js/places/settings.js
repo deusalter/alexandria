@@ -84,7 +84,7 @@ function look(host) {
     markChoice(mode, id);
   });
   const opens = choice('Opens at', [['morning', 'The morning page'], ['left', 'Where you stopped']], store.get('opens', 'morning'), id => { store.set('opens', id); markChoice(opens, id); });
-  const nav = choice('Navigation', [['top', 'Top'], ['left', 'Left']], navMode(), id => { setNavMode(id); markChoice(nav, id); });
+  const nav = choice('Navigation', [['left', 'Left'], ['top', 'Top']], navMode(), id => { setNavMode(id); markChoice(nav, id); });
   const faces = [];
   let current;
   const draw = () => {
