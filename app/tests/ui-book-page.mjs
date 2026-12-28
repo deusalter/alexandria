@@ -529,6 +529,52 @@ try {
     await waitForCondition(() => page.url().includes(`#reader/${ch1}`), `Escape did not return to Reader: ${page.url()}`);
   });
 
+  await runner.check('chapter list and marks list never slice a row horizontally at the bottom edge', async () => {
+    const { work: longBook } = await importEpubApi(
+      srv.baseUrl,
+      createSampleEpub({ title: 'The Long Voyage', author: 'H. Marlowe', year: '1884', chapters: makeChapters(40, 'Voyage') }),
+      'long-voyage.epub',
+    );
+    await patchMeta(longBook.id, { status: 'reading', progress: 0.08, pages: 480 });
+    const checkNoSlice = async (selector, label) => {
+      const sliced = await page.evaluate((sel) => {
+        const sc = document.querySelector(sel === '.bs-chap' ? '.bs-chaps' : '.bs-list');
+        if (!sc) return ['missing scroller'];
+        const sr = sc.getBoundingClientRect();
+        const bad = [];
+        for (const r of sc.querySelectorAll(sel)) {
+          const rr = r.getBoundingClientRect();
+          if (rr.bottom <= sr.top + 1 || rr.top >= sr.bottom - 1) continue;
+          if (rr.top < sr.top - 1 || rr.bottom > sr.bottom + 1) {
+            bad.push(`${r.textContent.trim().slice(0, 30)} (top=${(rr.top - sr.top).toFixed(1)}, bot=${(rr.bottom - sr.top).toFixed(1)}, viewH=${sr.height.toFixed(1)})`);
+          }
+        }
+        return bad;
+      }, selector);
+      ok(!sliced.length, `${label} sliced row(s): ${sliced.join('; ')}`);
+    };
+    for (const [vp, theme, light] of [
+      [{ width: 1920, height: 1080 }, 'proof', 'night'],
+      [{ width: 1280, height: 800 }, 'mordant', 'day'],
+      [{ width: 1280, height: 800 }, 'legenda', 'night'],
+    ]) {
+      await page.setViewportSize(vp);
+      await open(`library/${longBook.id}/details`, theme, light);
+      await page.waitForSelector('.bs-chaps .bs-chap');
+      await page.waitForTimeout(150);
+      await checkNoSlice('.bs-chap', `${theme}/${light} ${vp.width}x${vp.height} chapters`);
+    }
+    // Partial scroll activates soft edge fade; scrolling to end reaches chapter 40
+    await page.locator('.bs-chaps').evaluate((el) => { el.scrollTop = 18; });
+    await page.waitForTimeout(80);
+    const fade = await page.locator('.bs-chaps').evaluate((el) => getComputedStyle(el).getPropertyValue('--bs-top-fade').trim());
+    ok(parseFloat(fade) > 0, `expected soft top fade while mid-row scrolled, got "${fade}"`);
+    await page.locator('.bs-chaps').evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await page.waitForTimeout(80);
+    ok(await page.locator('.bs-chaps .bs-chap').last().isVisible(), 'last chapter not reachable');
+    await page.setViewportSize({ width: 1280, height: 800 });
+  });
+
   await runner.check('zero uncaught page errors', () => ok(!pageErrors.length, pageErrors.join(' | ')));
 } finally {
   await browser.close();
