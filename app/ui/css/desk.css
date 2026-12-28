@@ -332,7 +332,7 @@ html[data-theme] .desk-host .selbar button:focus-visible { outline: 2px solid va
 .pp-notes-pane { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .pp-notes-pane[hidden] { display: none; }
 .pp-notes-search { flex: none; padding: var(--s-2) var(--s-4) var(--s-2) var(--edge, 46px); border-bottom: 1px solid var(--rule); }
-.pp-notes-search:focus-within { border-bottom-color: var(--accent); }
+.pp-notes-search:focus-within { border-bottom-color: var(--focus, var(--accent)); }
 .pp-notes-find { width: 100%; border: 0; background: none; color: var(--ink); font-family: var(--f-text); font-size: var(--t-2); line-height: 1.5; padding: 2px 0; }
 .pp-notes-find:focus, .pp-notes-find:focus-visible { outline: none !important; box-shadow: none !important; }
 .pp-notes-find::placeholder { color: var(--ink-soft); opacity: .78; }
