@@ -247,6 +247,28 @@ try {
     await page.evaluate(async () => (await import('/ui/js/archive.js')).refresh());
     await page.keyboard.press('Escape');
     await slip.waitFor();
+    // Same-frame Escape during a full redraw while opened out lands cleanly on the margin slip (neither closing both nor staying opened out).
+    await page.click('.dl-foot >> text=Open out');
+    await page.waitForSelector('.dl-out');
+    await page.evaluate(async () => {
+      const { redraw } = await import('/ui/js/router.js');
+      redraw({ keepScroll: false });
+      document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    await slip.waitFor();
+    must((await page.locator('.dl-out').count()) === 0, 'opened-out leaf stayed open after same-frame redraw + Esc');
+    // A redraw while opened out keeps the opened-out leaf open so a subsequent Esc returns to the margin slip instead of closing both.
+    await page.click('.dl-foot >> text=Open out');
+    await page.waitForSelector('.dl-out');
+    await page.evaluate(async () => {
+      const { redraw } = await import('/ui/js/router.js');
+      redraw({ keepScroll: false });
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    });
+    await page.waitForSelector('.dl-out');
+    await page.keyboard.press('Escape');
+    await slip.waitFor();
+    must((await page.locator('.dl-out').count()) === 0, 'opened-out leaf stayed open after post-redraw Esc');
     must(
       asked.at(-1).threadId === asked.at(-2).threadId && asked.at(-1).agent === 'claude' && asked.at(-1).prompt === 'Where?',
       'the follow-up',
@@ -1210,6 +1232,80 @@ try {
       }),
     );
     must(JSON.stringify(marks) === JSON.stringify([['It was so. It was so. ', 'It was so.'], ['', 'It was']]), `marked is ${JSON.stringify(marks)}`);
+  });
+  await runner.check('in Library, Graph and Settings, pressing beside or Esc closes Ask softly, keeps typed words, and lets a streaming answer finish', async () => {
+    here = ['claude'];
+    // Library: press beside closes softly, preserves unsent text, and Esc closes
+    await at('library');
+    await page.waitForSelector('.page.library .shelf');
+    await page.locator('#ask').click();
+    await page.waitForSelector('.dl-dock.ov .dl-line:focus');
+    await page.locator('.dl-line').fill('Keep this library draft');
+    await page.mouse.click(120, 420);
+    await page.waitForSelector('.dl-dock', { state: 'detached' });
+    await page.locator('#ask').click();
+    await page.waitForSelector('.dl-dock .dl-line:focus');
+    must((await page.locator('.dl-line').inputValue()) === 'Keep this library draft', 'typed words lost on press beside in Library');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.dl-dock', { state: 'detached' });
+
+    // Streaming answer on Library: press beside closes the box without cancelling the question; answer finishes and is kept
+    let finishStream = null;
+    next = { text: 'The library holds one book on the coast.', after: new Promise(r => (finishStream = r)) };
+    await page.locator('#ask').click();
+    await page.waitForSelector('.dl-dock .dl-line:focus');
+    await page.locator('.dl-line').fill('What is on the shelf?');
+    await page.locator('.dl-line').press('Enter');
+    await page.waitForSelector('.dl-dock .ans-pulse');
+    await page.mouse.click(120, 420);
+    await page.waitForSelector('.dl-dock', { state: 'detached' });
+    finishStream();
+    await waitForCondition(() => page.evaluate(() => {
+      const last = window.AX?.store?.get('lastAnswer', null);
+      return Boolean(last?.id && window.ALEXANDRIA?.get?.(last.id));
+    }), 10000);
+    const savedId = await page.evaluate(() => window.AX.store.get('lastAnswer', null)?.id);
+    must(savedId && /coast/.test(JSON.stringify(kept(savedId))), 'streaming answer did not complete after press beside');
+
+    // Settings: press beside closes and keeps typed words; Esc closes
+    await at('settings/look');
+    await page.waitForSelector('.page.settings');
+    await page.locator('#ask').click();
+    await page.waitForSelector('.dl-dock .dl-line:focus');
+    await page.locator('.dl-line').fill('Settings draft');
+    await page.mouse.click(120, 420);
+    await page.waitForSelector('.dl-dock', { state: 'detached' });
+    await page.locator('#ask').click();
+    await page.waitForSelector('.dl-dock .dl-line:focus');
+    must((await page.locator('.dl-line').inputValue()) === 'Settings draft', 'typed words lost on press beside in Settings');
+    await page.locator('.dl-line').fill('');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.dl-dock', { state: 'detached' });
+
+    // Graph: press on the ground closes Ask softly; Esc from inside Graph closes Ask before Graph uses Esc
+    await at('graph');
+    await page.waitForSelector('#graph-host.on[data-state="ready"]', { timeout: 15000 });
+    await page.locator('#ask').click();
+    await page.waitForSelector('.dl-dock .dl-line:focus');
+    await page.locator('.dl-line').fill('Graph draft');
+    await page.mouse.click(200, 400);
+    await page.waitForSelector('.dl-dock', { state: 'detached' });
+    await page.locator('#ask').click();
+    await page.waitForSelector('.dl-dock .dl-line:focus');
+    must((await page.locator('.dl-line').inputValue()) === 'Graph draft', 'typed words lost on press beside in Graph');
+    // Move focus into the Graph iframe and press Escape: Ask closes first
+    await page.evaluate(() => {
+      const f = document.querySelector('iframe.graph-frame');
+      f?.focus();
+      f?.contentWindow?.focus();
+    });
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.dl-dock', { state: 'detached' });
+    await page.locator('#ask').click();
+    await page.waitForSelector('.dl-dock .dl-line:focus');
+    await page.locator('.dl-line').fill('');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.dl-dock', { state: 'detached' });
   });
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
 } finally {
