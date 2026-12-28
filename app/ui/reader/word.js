@@ -329,7 +329,7 @@ export function makeWord(o) {
       ] : [];
       const far = name && ((focusAll && list.querySelector('.lw-far')) || h('div', { class: 'lw-far' }, soFar()));
       const bodyNodes = [
-        ...(far ? [...renderedEntries, far] : [...none(answer), ...renderedEntries]),
+        ...(far ? [...(answer.properName && !entries.length ? [line('lw-none', 'A name.')] : []), ...renderedEntries, far] : [...none(answer), ...renderedEntries]),
         ...skipped,
         ...elsewhere,
         ...(nameOnly ? [yours] : []),

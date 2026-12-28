@@ -402,7 +402,7 @@ try {
 
     // A mid-sentence proper name without its own entry says plainly "A name." rather than falling back to "fan".
     await lookUp(p, 't-old-1:1', 'Fanning’s');
-    equal(await p.locator(`${leaf} .lw-none`).textContent(), 'A name.');
+    equal(await p.locator(`${leaf} .lw-none`).first().textContent(), 'A name.');
     await p.keyboard.press('Escape');
 
     // An unlisted hyphenated compound says so plainly and shows its parts.
