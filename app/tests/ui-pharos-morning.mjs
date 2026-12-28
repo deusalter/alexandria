@@ -92,6 +92,7 @@ try {
     if (!check1280.openInView) throw new Error('Open your library must fit inside 1280x800 without scrolling');
     if (check1280.leaveAll) throw new Error('Leave all as they are must not appear beside Open your library');
     if (!check1280.sourceText.includes('Field Notes Vault')) throw new Error('Found vault missing: ' + check1280.sourceText);
+    if (!check1280.sourceText.includes('Begin with ten books')) throw new Error('Begin with ten books must remain offered alongside found sources: ' + check1280.sourceText);
 
     // Leaving all agents clears lastAgent.
     await page.locator('.ph-ag-toggle').nth(0).click();
@@ -199,9 +200,11 @@ try {
       }));
       await page.goto(`${foundSrv.baseUrl}/ui/index.html?nohint&theme=mordant&light=day#pharos?station=5`);
       await page.waitForSelector('.ph-more-sources');
-      if (await page.locator('.ph-source-row .ph-bring').count() !== 3) throw new Error('Expected 3 visible sources before expanding');
+      if (await page.locator('.ph-sources-list .ph-bring').count() !== 3) throw new Error('Expected 3 visible discovered sources before expanding');
+      if (await page.locator('.ph-ten-row .ph-bring').count() !== 1) throw new Error('Expected Begin with ten books alongside discovered sources');
       await page.locator('.ph-more-sources').click();
-      if (await page.locator('.ph-source-row .ph-bring').count() !== 24) throw new Error('Expected all 24 sources after Show more');
+      if (await page.locator('.ph-sources-list .ph-bring').count() !== 24) throw new Error('Expected all 24 discovered sources after Show more');
+      if (await page.locator('.ph-ten-row .ph-bring').count() !== 1) throw new Error('Expected Begin with ten books to stay visible after Show more');
       const dupText = await page.locator('.ph-sources').textContent();
       if (!dupText.includes('A / Notes / Research') || !dupText.includes('B / Notes / Research') || !dupText.includes('Documents / Books')) {
         throw new Error('Duplicate source names not disambiguated with ancestors: ' + dupText);
@@ -449,7 +452,11 @@ try {
       await dp.waitForSelector('.ph-s1 .ph-spread');
       if (await dp.locator('.ph-back').isVisible()) throw new Error('Back arrow should hide on Station 1');
 
-      // Return to Setup and press Bring them in: brings the ten books in where you stand and shows them
+      // Return to Setup with a found vault too, and press Bring them in: brings the ten books in place alongside the vault
+      await dp.route('**/api/import/found', (r) => r.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify({ obsidian: [{ kind: 'obsidian', name: 'Field Notes Vault', path: '/tmp/field-notes' }], calibre: [], zotero: [], books: [] }),
+      }));
       await dp.locator('.ph-skip').click();
       await dp.waitForSelector('.ph-s2 .ph-sky');
       await dp.locator('.ph-skip').click();
@@ -457,11 +464,13 @@ try {
       await dp.locator('.ph-skip').click();
       await dp.waitForSelector('.ph-sunrise .ph-sunrise-next');
       await dp.locator('.ph-sunrise-next').click();
-      await dp.waitForSelector('.ph-setup .ph-bring');
-      await dp.locator('.ph-bring', { hasText: 'Bring them in' }).click();
+      await dp.waitForSelector('.ph-setup .ph-ten-row .ph-bring');
+      await dp.locator('.ph-ten-row .ph-bring', { hasText: 'Bring them in' }).click();
       await dp.waitForSelector('.ph-ten-done .ph-ten-shown', { timeout: 25000 });
       const tenText = await dp.locator('.ph-ten-shown').textContent();
+      const srcWithVault = await dp.locator('.ph-sources').textContent();
       if (!tenText?.includes('Moby-Dick') || !tenText?.includes('Phaedrus')) throw new Error('Ten books not shown after Bring them in: ' + tenText);
+      if (!srcWithVault?.includes('Field Notes Vault')) throw new Error('Found vault disappeared after Bring them in: ' + srcWithVault);
       const afterTen = await dp.evaluate(() => ({
         done: window.AX?.store?.get('pharos.done', false),
         hash: location.hash,

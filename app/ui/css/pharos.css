@@ -357,11 +357,11 @@ body.in-pharos #main { top: 0; background: #040404; -webkit-mask: none !importan
 .ph-band-label { font-style: italic; font-size: clamp(16px, 1.05vw, 20px); color: var(--ground-soft, var(--ink-soft)); padding-top: 2px; }
 .ph-sources { display: flex; flex-direction: column; }
 .ph-sources-list { display: flex; flex-direction: column; }
-.ph-sources-list.is-open { max-height: min(12vh, 92px); overflow-y: auto; scrollbar-width: thin; padding-right: 4px; }
-@media (min-height: 900px) { .ph-sources-list.is-open { max-height: min(16vh, 140px); } }
+.ph-sources-list.is-open { max-height: min(10.5vh, 80px); overflow-y: auto; scrollbar-width: thin; padding-right: 4px; }
+@media (min-height: 900px) { .ph-sources-list.is-open { max-height: min(15vh, 132px); } }
 .ph-source-row {
   display: flex; align-items: baseline; justify-content: space-between; gap: 16px;
-  padding: 6px 0 8px; border-bottom: 1px solid color-mix(in srgb, var(--rule) 70%, transparent);
+  padding: 5px 0 6px; border-bottom: 1px solid color-mix(in srgb, var(--rule) 70%, transparent);
 }
 .ph-source-row:first-child { padding-top: 0; }
 .ph-source-other { border-bottom: 0; padding: 8px 0 0; justify-content: flex-start; gap: 22px; }
@@ -443,6 +443,18 @@ body.in-pharos-setup #places a[href="#discovery"] { display: none; }
   .ph-looks { gap: 20px 26px; }
   .ph-win-view { aspect-ratio: 16 / 8.5; }
   .ph-win-frame { height: 685px; }
+}
+
+@media (max-height: 860px) {
+  .ph-setup { padding: 10px clamp(24px, 4.8vw, 84px) 12px; min-height: 0; }
+  .ph-setup-head { margin-bottom: 8px; }
+  .ph-band { padding: 7px 0; }
+  .ph-source-row { padding: 3px 0 4px; }
+  .ph-source-other { padding-top: 5px; }
+  .ph-sources-list.is-open { max-height: 68px; }
+  .ph-looks { gap: 8px 16px; }
+  .ph-win-view { aspect-ratio: 16 / 7.5; }
+  .ph-setup-foot { padding: 8px 0 2px; }
 }
 
 @media (max-width: 760px) {
