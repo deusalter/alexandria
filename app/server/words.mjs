@@ -1,3 +1,4 @@
+import { displayBook } from './book-title.mjs';
 // The words you looked up, each with the sentence it stood in: one line each in memory/yours/words.jsonl. They are for you
 // alone. The index does not have them, so no search, no graph, no discovery and no agent comes upon one, whatever book it is from.
 import crypto from 'node:crypto';
@@ -61,7 +62,7 @@ export async function keepWord(archiveDir, { workId, textId, block, start, end }
   if (/^\p{Lu}[^\p{Lu}]*$/u.test(met) && quote.startsWith(met, first) && !said.entries.some((e) => e.word === met && !/^Webster/.test(e.source))) { const plain = await look(small); if (plain.found) { said = plain; asked = small; } }
   // The word it stands under in a dictionary: the one it is a form of. Webster's writes all of its own with a capital, and so does a sentence its first word.
   const form = said.entries.find((e) => e.form), as = (word) => said.entries.find((e) => e.word === word && !/^Webster/.test(e.source)), entry = as(asked) || as(asked.toLowerCase()) || said.entries.find((e) => e.word === asked) || form || said.entries[0], head = /^Webster/.test(entry.source) && asked === asked.toLowerCase() ? entry.word.toLowerCase() : entry.word;
-  const book = await readJsonIfExists(safeResolve(archiveDir, 'books', workId, 'meta.json'), {}).catch(() => ({}));
+  const book = displayBook(await readJsonIfExists(safeResolve(archiveDir, 'books', workId, 'meta.json'), {}).catch(() => ({})));
   const word = { id: 'word-' + crypto.randomBytes(5).toString('hex'), word: head, met: met.replace(/\s+/g, ' ').trim(), quote, workId, textId, target: block, start, end, title: book.title || '', date: new Date().toISOString() };
   return change(archiveDir, async (file, raw, lines) => {
     const same = lines.find(({ it }) => it?.target === block && it.start === start && it.end === end)?.it; if (same) return { word: same };

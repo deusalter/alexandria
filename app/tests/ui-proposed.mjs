@@ -197,8 +197,8 @@ try {
   await check('in Habitus the light words of Antigravity stand on their dark slip', async () => {
     await page.goto('about:blank');
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=habitus&light=day&nohint#proposed`);
-    await page.locator('.ec.on .ec-say').waitFor();
-    const [ink, slip] = await page.locator('.ec.on .ec-say').evaluate(e => { const s = getComputedStyle(e, '::after'), light = c => c.match(/[\d.]+/g).slice(0, 3).reduce((a, x) => a + +x, 0) / 3; return [light(getComputedStyle(e).color), s.content === 'none' ? 255 : light(s.backgroundColor)]; });
+    // The page may draw itself again while it is being read: look for the words and read them in one go.
+    const [ink, slip] = await (await page.waitForFunction(() => { const e = document.querySelector('.ec.on .ec-say'); if (!e || !getComputedStyle(e).color) return null; const s = getComputedStyle(e, '::after'), light = c => c.match(/[\d.]+/g).slice(0, 3).reduce((a, x) => a + +x, 0) / 3; return [light(getComputedStyle(e).color), s.content === 'none' ? 255 : light(s.backgroundColor)]; })).jsonValue();
     if (ink - slip < 120) throw new Error(`the ink is ${ink}, what it stands on ${slip}`);
   });
   await check('when everything is taken the page says only its name', async () => {

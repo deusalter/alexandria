@@ -4,7 +4,7 @@ import { choose, chosenFace, families, family, names, own, titleOf, voices } fro
 
 const button = (label, onclick, attrs) => h('button', { type: 'button', onclick, ...attrs }, label);
 const classic = 'Call me Ishmael. Some years ago—never mind how long precisely—having little or no money in my purse, and nothing particular to interest me on shore, I thought I would sail about a little and see the watery part of the world.';
-export function faceList({ store, voice, book, words, size, host, preview, done }) {
+export function faceList({ store, voice, book, words, size, host, preview, done, picked }) {
   const styled = looks('faces');
   const settings = !preview, heading = voices[voice];
   let one = book && store.get('face.book.' + book, null) != null, closed = false, local = false, busy = false;
@@ -41,7 +41,8 @@ export function faceList({ store, voice, book, words, size, host, preview, done 
       if (closed) return;
       if (book && !one) store.set('face.book.' + book, null);
       choose(store, voice, scope(), id, face);
-      close(true);
+      if (picked) { picked(); back(); }
+      else close(true);
     } catch { error.textContent = 'Could not keep this face.'; }
     finally { busy = false; }
   }
@@ -119,6 +120,6 @@ export function faceList({ store, voice, book, words, size, host, preview, done 
     buttons[Math.max(0, Math.min(n, buttons.length - 1))]?.focus();
   });
   el.addEventListener('pointerleave', () => tryFace(selected()));
-  draw(); focus();
+  draw(); if (!picked) focus();
   return { el, close: () => close(), destroy: () => close(false, true) };
 }
