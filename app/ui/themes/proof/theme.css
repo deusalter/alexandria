@@ -10,7 +10,7 @@ html[data-theme=proof] {
   --p-antigravity: #7A1E7A; --s-antigravity: #A828A8;
   --p-screen: #E03516; --mk: #242120;
   --g-claude: #B5260C; --g-codex: #0B6858; --g-antigravity: #7A1E7A; --on-agent: #242120;
-  --pf-sheet: #F4F3EE; --pf-edge: #9B9B90; --pf-shadow: rgba(18, 19, 26, .16); --pf-veil: rgba(22, 23, 30, .14); --pf-veil-soft: rgba(22, 23, 30, .06);
+  --pf-sheet: #F4F3EE; --pf-edge: #9B9B90; --pf-shadow: rgba(18, 19, 26, .16); --pf-veil: rgba(22, 23, 30, .14);
   --hl: #EBECB8; --head-bg: #E9E9E3; --head-ink: #22232A;
   --f-text: "Newsreader", serif; --f-you: "Literata", serif; --f-display: "Newsreader", serif;
   --f-label: "Departure Mono", monospace; --f-mono: "Departure Mono", monospace;
@@ -35,7 +35,7 @@ html[data-theme=proof][data-light=night] {
   --p-antigravity: #DF8BFF; --s-antigravity: #D470FF;
   --p-screen: #FF643D; --mk: #E8E3DB; --on-agent: #E8E3DB;
   --g-claude: #FF7A59; --g-codex: #4CE0C2; --g-antigravity: #DF8BFF;
-  --pf-sheet: #1B1D25; --pf-edge: #484B5C; --pf-shadow: rgba(0, 0, 0, .72); --pf-veil: rgba(7, 8, 12, .50); --pf-veil-soft: rgba(7, 8, 12, .26);
+  --pf-sheet: #1B1D25; --pf-edge: #484B5C; --pf-shadow: rgba(0, 0, 0, .72); --pf-veil: rgba(7, 8, 12, .50);
   --hl: rgba(228, 231, 154, 0); --head-bg: #0F1014; --head-ink: #D4D1C6;
 }
 html[data-theme=proof] { font-synthesis: none; }
@@ -170,13 +170,9 @@ html[data-theme=proof] body.hand-open :is(.reading-host, .desk-host)::after {
   pointer-events: none;
   background: var(--pf-veil);
 }
-html[data-theme=proof] .reading-host:has(> .type-sheet:not([hidden]), > .faces:not([hidden]))::after {
-  content: "";
-  position: absolute;
-  inset: 0 0 calc(48 * var(--u, 1px)) 0;
-  z-index: 19;
-  pointer-events: none;
-  background: var(--pf-veil-soft);
+@media (max-width: 87.5em) {
+  html[data-theme=proof] { --pf-veil: rgba(22, 23, 30, .07); }
+  html[data-theme=proof][data-light=night] { --pf-veil: rgba(7, 8, 12, .25); }
 }
 
 /* Facing-pages fore-edge at night: quiet tooth balanced to the page's brightness on both sides. */

@@ -332,10 +332,23 @@ export function mount(host, route, ctx) {
     const start = Math.max(0, blocks.findIndex(el => el.dataset.block === anchor?.block));
     const text = blocks[start]?._text || '', at = anchor?.at || 0;
     // A caret beside a drawn initial may also have passed an opening quote
-    // or the space after a one-letter word. Only rewind the sample.
+    // or the space after a one-letter word. Never start inside a word, and prefer a sentence beginning on the page.
     const initial = /^[\s\p{P}]*[\p{L}\p{N}]\p{M}*\s*/u.exec(text)?.[0].length || 1;
-    let words = text.slice(at <= initial ? 0 : at);
-    for (let i = start + 1; i < blocks.length && words.length < 220; i++) words += ' ' + (blocks[i]._text || '');
+    let from = at <= initial ? 0 : at;
+    if (from > 0 && /[\p{L}\p{N}\p{M}]/u.test(text[from - 1] || '') && /[\p{L}\p{N}\p{M}]/u.test(text[from] || '')) {
+      let next = from;
+      while (next < text.length && !/\s/u.test(text[next])) next++;
+      while (next < text.length && /\s/u.test(text[next])) next++;
+      if (next < text.length) from = next;
+      else while (from > 0 && /[\p{L}\p{N}\p{M}]/u.test(text[from - 1])) from--;
+    } else while (from < text.length && /\s/u.test(text[from])) from++;
+    let words = text.slice(from), tailFrom = start + 1;
+    if (from > 0 && !/[.!?…。！？]["'”’»)\]]*\s*$/u.test(text.slice(0, from))) {
+      const sent = /[.!?…。！？]["'”’»)\]]*\s+(?=\S)/u.exec(words);
+      if (sent && sent.index < 240) words = words.slice(sent.index + sent[0].length);
+      else if (words.length < 320 && blocks[start + 1]?._text?.trim()) { words = blocks[start + 1]._text; tailFrom = start + 2; }
+    }
+    for (let i = tailFrom; i < blocks.length && words.length < 220; i++) words += ' ' + (blocks[i]._text || '');
     return { store, book: book.work.id, voice: 'reading', words, size: flow.geo.read,
       preview(id, cut) { const here = flow.place(); specimen = id ?? ''; setFace(id, cut); flow.setType(tuned(), here); },
       done() { const here = flow.place(); specimen = undefined; setFace(); flow.setType(tuned(), here); tellPlace(); },
