@@ -671,17 +671,20 @@ async function workOn(o, q, a) {
   } catch (e) { if (open === o) draw(o, e.message); else toast(e.message); }
 }
 
-let quickAbout = null, quickAt = '', quickHeld = null; // what the quick question is about, the page it was asked on, and its marked words
+let quickAbout = null, quickAt = '', quickHeld = null, quickTurn = 0; // what the quick question is about, the page it was asked on, and its marked words
 /** Quick Ask (Shift+A in Reader, Alt+Shift+A elsewhere): one line at the chosen words in the shared leaf. */
 export async function openQuickAsk() {
   const about = passage();
   const from = cameFrom();
   closeAsk();
+  // What it needs may take a moment: nothing opens where you have gone on, or begun something else meanwhile.
+  const surface = state.route.surface, mine = ++quickTurn, still = () => mine === quickTurn && !open && state.route.surface === surface && (!about.P || about.P.col.isConnected);
   let list = knownAgentList();
   if (!list) {
     try { list = await findAgents(); } catch { list = []; }
   }
   if (!quick) try { quick = await import('./quick-ask.js'); } catch { toast('That did not open. Try again.'); return; }
+  if (!still()) return;
   const have = usableAgents(list);
   const agent = usualAgent(have);
   let mark = agent ? markWords(about.range, agent) : null;
