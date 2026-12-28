@@ -1,14 +1,13 @@
 /* Asking an agent. A question is asked beside what it is about, the answer comes back there, and the two grow down
    the margin (mind/dialogue.js). Everything said is in the archive's summons/ as it is said; closing loses nothing. */
 import { A, AGENTS, agentName, api, putSummons, refresh } from './archive.js';
-import { arrangeOnRedraw, arrangeOpen, arrangeState, closeArrange, handName, shouldArrange, startArrange, takeUpMorning } from './arrange.js';
+import { arrangeOnRedraw, arrangeOpen, arrangeState, closeArrange, handName, ordersCome, shouldArrange, startArrange, takeUpMorning } from './arrange.js';
 import { emit, on, onFiles } from './bus.js';
 import { addressee, blockIn, cameFrom, giveBack, marginPage, settleCard, takeCardAway, unfolds, withoutHandle } from './card.js';
 import { h, lead } from './dom.js';
 import { slip } from './errands.js';
 import { hand } from './hand.js';
-import { dialogue, exchanges } from './mind/dialogue.js';
-import { apart, beside, twoOf } from './mind/open-out.js';
+import { dialogue, exchanges, twoOf } from './mind/dialogue.js';
 import { travel } from './mind/travel.js';
 import { agentGloss, said } from './page.js';
 import { announce, inOneBreath, toast } from './pieces.js';
@@ -476,6 +475,7 @@ async function letIn(x, then) {
   }
 }
 function begin(about, { id = null, turns = [], crux = null } = {}) {
+  ordersCome(); openedOut().catch(() => {}); // what sending and opening out need, while you write
   uncover(about);
   const o = { about, id, turns, crux, run: null, out: null, mark: null, hash: whereOf(about), from: cameFrom() };
   o.view = dialogue({
@@ -757,6 +757,8 @@ function send(o, words) {
   if (have.length && !have.includes(agent)) { draw(o, agentName(agent) + ' is not among your agents.'); return false; }
   store.set('lastAgent', agent);
   o.view.draw({ agent, notice: '' });
+  const coming = !o.toWork && !o.turns.length && ordersCome();
+  if (coming) { coming.then(() => { if (open === o) o.view.submit(); }); return false; }
   // In the Graph a request is about the drawing, unless you chose something in it to ask about.
   if (!o.toWork && !o.turns.length && shouldArrange(say, o.about.place === 'graph' && (o.about.ref || o.about.refs) ? 'reader' : o.about.place)) {
     closeSent(o);
@@ -978,13 +980,18 @@ async function lay(o, t) {
 }
 
 // ---------- opened out ----------
+const openedOut = () => import('./mind/open-out.js');
 /** The dialogue on the left and what it is about on the right; or two answers that differ, as two leaves. */
-function openOut(o, show = true) {
+async function openOut(o, show = true) {
+  const now = o.unfolding = {}; // going back meanwhile, or opening it again, is what counts
+  let parts = null;
+  if (show) try { parts = await openedOut(); } catch { toast('That did not open. Try again.'); return; }
+  if (open !== o || o.unfolding !== now) return;
   if (o.out) o.out.remove();
   o.out = null;
   if (!show) { stand(o); draw(o); o.view.focus(); return; }
   if (o.leaf) { o.leaf.destroy(); o.leaf = null; }
-  o.out = twoOf(o) ? apart(o) : beside(o);
+  o.out = twoOf(o) ? parts.apart(o) : parts.beside(o);
   if (o.at.dock) o.at.dock.remove();
   const margin = o.at.P ? o.at.P.items.left : [], mine = margin.indexOf(o.at.item);
   if (mine >= 0) margin.splice(mine, 1); // or the margin takes it back when it is laid out again

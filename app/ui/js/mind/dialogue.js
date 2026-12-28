@@ -19,6 +19,13 @@ export const exchanges = turns =>
     else all.at(-1).answers.push(t);
     return all;
   }, []);
+/** The answers to the last question that are done. */
+export const settled = o =>
+  exchanges(o.turns)
+    .at(-1)
+    .answers.filter(t => t.status === 'done');
+/** Two answers to the last question are there to be compared, and no other is coming or has failed. */
+export const twoOf = o => o.turns.length > 0 && settled(o).length > 1 && settled(o).length === exchanges(o.turns).at(-1).answers.length;
 export const paragraphs = text =>
   String(text || '')
     .split(/\n{2,}/)
