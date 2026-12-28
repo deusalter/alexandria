@@ -91,6 +91,21 @@ try {
       await page.evaluate(() => { delete performance.now; });
     }
   });
+  await runner.check('chapter names count even while the catalogue still shows only the first chapter', async () => {
+    const saved = await page.evaluate(() => {
+      const work = ALEXANDRIA.works.find(w => w.title === 'Manners'), count = work.chapterCount;
+      work.chapterCount = 1;
+      return count;
+    });
+    try {
+      await page.fill(field, 'M '); await settled();
+      await page.click('#hits .fi-group[data-kind=chapters]');
+      assert.match(await choice.innerText(), /\bM\b/);
+      await page.getByText('Everything', { exact: true }).click();
+    } finally {
+      await page.evaluate(count => { ALEXANDRIA.works.find(w => w.title === 'Manners').chapterCount = count; }, saved);
+    }
+  });
   await runner.check('a longer name marks the passage and Enter opens the same note', async () => {
     await page.fill(field, 'Mara'); await settled();
     await page.waitForSelector('.fi-see .sheet mark');

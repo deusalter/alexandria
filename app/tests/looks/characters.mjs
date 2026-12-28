@@ -39,7 +39,9 @@ export default async function walk({page,shot,theme,light,size,report=console.lo
       field.value=q;field.dispatchEvent(new Event('input',{bubbles:true}));
     }),q);
     report(JSON.stringify(result));
-    return [q,result.first,result.note||'none',result.settled].join('-');
+    const missing = q === 'Ahab' && !result.hits[0]?.startsWith('chapters:');
+    if (missing) report('Ahab did not open at its own chapter');
+    return [q,result.first,result.note||'none',result.settled].join('-') + (missing ? '-check-chapter' : '');
   };
   if (!(theme === 'mordant' && light === 'day' && size === '1280x800' || theme === 'proof' && light === 'night' && size === '1920x1080')) {
     await measure('Ma');
