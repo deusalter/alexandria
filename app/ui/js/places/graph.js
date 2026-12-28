@@ -572,7 +572,6 @@ export function mount(main, route, app) {
     left = null;
     page.append(days.el);
     onKey([' '], () => days.play());
-    onKey(['Escape'], () => go('#graph'));
   }
   pendingRestore = rs && (rs.view != null || rs.selected) ? { gid, view: rs.view ?? null, away: Boolean(rs.away), selected: rs.selected || null } : null;
   G.show(gid);

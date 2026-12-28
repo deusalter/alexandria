@@ -316,7 +316,7 @@ try {
     here = ['claude', 'codex'];
     await page.evaluate(() => dispatchEvent(new Event('focus')));
     await who.waitFor();
-    await waitForCondition(async () => { await page.keyboard.press('Escape'); await who.click(); return (await page.locator('[role=menuitemradio], [role=menuitem]').allInnerTexts()).join() === 'Claude Code,Codex'; }, 'the one who came is not offered');
+    await waitForCondition(async () => { if (await page.locator('[role=menu]').count()) await page.keyboard.press('Escape'); await who.click(); return (await page.locator('[role=menuitemradio], [role=menuitem]').allInnerTexts()).join() === 'Claude Code,Codex'; }, 'the one who came is not offered');
     await page.keyboard.press('Escape');
     equal((await who.innerText()).trim(), 'Codex', 'It stays with whom you had');
     here = [];
