@@ -389,12 +389,12 @@ try {
     await record('notes folder Reading');
 
     // Step 19: Note inside folder (Classical Dialogues)
-    await pushRoute(page, '#human-memory/n/Reading%2FClassical%20Dialogues.md');
+    await pushRoute(page, '#human-memory/n/Reading/Classical%20Dialogues.md');
     await page.waitForSelector('.ns.scroller');
     await record('notes Classical Dialogues');
 
-    // Step 20: Another Note
-    await pushRoute(page, '#human-memory/n/Reading%2FFog%20Signals.md');
+    // Step 20: Another Note (in Navigation folder)
+    await pushRoute(page, '#human-memory/n/Navigation/Fog%20Signals.md');
     await page.waitForSelector('.ns.scroller');
     await record('notes Fog Signals');
 
