@@ -191,9 +191,17 @@ export function mount(host, route, ctx) {
     const here = () => { left = st().selection.main.head; since = 0; mine = 240; }; if (!mine || !gone()) return here();
     u.changes.iterChanges((a, b, c, d) => { since += Math.max(b - a, d - c); }); if (since > mine) here();
   }
-  function goBack() { const to = gone(); if (!to) return false; shut(null); uncover(); since = 0; go(left, { y: geo.H * .42 }); ctx.announce?.(nameOf(to)); return true; }
+  function goBack() {
+    const to = gone();
+    if (!to) return false;
+    shut(null); uncover(); since = 0;
+    const targetAt = Math.max(0, Math.min(left, st().doc.length) - to.pos);
+    if (to.kind === 'chapter' && ctx.canStepBack?.(`#studio/${ms.id}/${two(to.n)}`, targetAt)) { ctx.announce?.(nameOf(to)); ctx.back?.(); return true; }
+    go(left, { y: geo.H * .42 }); ctx.announce?.(nameOf(to)); return true;
+  }
   const wayBack = (s) => { const says = 'Back to ' + (s.i === now()?.i ? 'where you were' : s.kind === 'chapter' && !essay ? generic(s.i, st()) : nameOf(s)), was = place.querySelector('.way-back'); if (was?.textContent === says) return was; return h('button', { type: 'button', class: 'way-back', ...(keyLabel('Alt ←') === 'Alt ←' ? keyed('Alt ←', nameOf(s)) : { title: nameOf(s) }) /* on a Mac ⌥ ← moves by a word */, onclick: goBack }, says); };
   const keepPlace = (s) => { store.set(PLACE, { n: s.n, kind: s.kind, at: st().selection.main.head - s.pos }); if (mine) store.set(WROTE, inChapter(Math.min(left, st().doc.length))); if (s.kind === 'chapter') store.set('last.studio', ms.id + '/' + two(s.n)); };
+  const stateAt = (pos = st().selection.main.head) => { const s = section(st(), indexAt(st(), Math.min(pos, st().doc.length))); return s ? { hash: `#studio/${ms.id}/${two(s.n)}`, state: { n: s.n, kind: s.kind, at: Math.max(0, Math.min(pos, st().doc.length) - s.pos) } } : null; };
   function tell() {
     if (telling) return; telling = setTimeout(tellNow, 250);
   }
@@ -202,7 +210,7 @@ export function mount(host, route, ctx) {
       telling = 0; if (dead || !view) return; const s = now(); if (!s) return; const t = s.kind === 'chapter' && draft.more.get(s.n)?.target, bits = [], some = chosen(); if (some) bits.push(`${num(some)} chosen`);
       const long = bits.length; if (s.kind === 'chapter') { const n = words(s); bits.push(t ? `${num(n)} of ${num(t)}` : `${num(n)} ${n === 1 ? 'word' : 'words'}`); } const d = share(); if (d && today() !== null) bits.push(`${num(today())} of ${num(d)} today`);
       if (!days?.open) told(nameOf(s), bits.join(AND), [...bits.slice(long)]); paint();
-      keepPlace(s); if (s.kind === 'chapter') ctx.replace?.(`#studio/${ms.id}/${two(s.n)}`);
+      keepPlace(s); if (s.kind === 'chapter') ctx.replace?.(`#studio/${ms.id}/${two(s.n)}`, { state: { n: s.n, kind: s.kind, at: Math.max(0, st().selection.main.head - s.pos) } });
   }
   // What the foot offers goes away with its message: a keyboard that stood on it goes into the panel or line that is open, and to the text when none is.
   const PANELS = '.desk-panel, .sug-line', opened = () => root.querySelector(`:is(${PANELS}):not([hidden])`), stops = (el) => [...el.querySelectorAll('button, input, select, textarea, a[href], summary, [tabindex], [contenteditable]')].filter((x) => (x.tabIndex >= 0 || x.isContentEditable) && !x.disabled && x.checkVisibility({ visibilityProperty: true }));
@@ -220,7 +228,7 @@ export function mount(host, route, ctx) {
   const under = (e) => { const f = (e.clientX - root.getBoundingClientRect().left) / root.clientWidth; return spans.find((x) => f >= x.a && f <= x.b); };
   thread.addEventListener('pointermove', (e) => { const x = under(e); label.hidden = !x; if (!x) return; label.textContent = nameOf(section(st(), x.s.i) || x.s); const r = root.getBoundingClientRect(), w = label.offsetWidth; label.style.left = Math.max(8, Math.min(r.width - w - 8, e.clientX - r.left - w / 2)) + 'px'; });
   thread.addEventListener('pointerleave', () => { label.hidden = true; });
-  thread.addEventListener('click', (e) => { const x = under(e); if (x) onPage(() => go(x.s.body)); });
+  thread.addEventListener('click', (e) => { const x = under(e); if (x) onPage(() => go(x.s.body, { jumpFrom: st().selection.main.head })); });
 
   // ---- going somewhere ----
   // The opening of a chapter comes to the head of the page, with air above its name; a place inside one to its upper third.
@@ -232,9 +240,17 @@ export function mount(host, route, ctx) {
     for (let n = doc.lineAt(Math.max(props, saidTwice(st(), s)?.to ?? 0)).number + 1; n <= end; n++) { const t = doc.line(n).text; if (CALL.test(t)) remark = true; else if (!t.trim()) remark = false; else if (!(remark && t.startsWith('>'))) return doc.line(n).from; }
     return s.end;
   }
-  function go(pos, { focus = true, to = pos, y } = {}) {
+  function go(pos, { focus = true, to = pos, y, jumpFrom = null } = {}) {
     pos = Math.min(pos, st().doc.length); const s = section(st(), indexAt(st(), pos)), opening = s && pos <= s.body, props = s && pos === s.body && to === pos ? propsEnd(st(), s) : 0; if (props) pos = to = wordsFrom(props, s);   // to the words below the properties and the name, which stay folded
-    const a = { pos: opening ? s.pos : pos, how: { y: 'start', yMargin: y ?? (opening ? air(s) : geo.H * .3) } }; view.dispatch({ selection: { anchor: pos, head: Math.min(to, st().doc.length) }, effects: EditorView.scrollIntoView(a.pos, a.how) }); aim(a); if (focus) view.focus(); }
+    const a = { pos: opening ? s.pos : pos, how: { y: 'start', yMargin: y ?? (opening ? air(s) : geo.H * .3) } }; view.dispatch({ selection: { anchor: pos, head: Math.min(to, st().doc.length) }, effects: EditorView.scrollIntoView(a.pos, a.how) }); aim(a); if (focus) view.focus();
+    if (jumpFrom != null && ctx.push) {
+      const from = stateAt(jumpFrom), dest = stateAt(pos);
+      if (from && dest && (from.hash !== dest.hash || Math.abs(pos - jumpFrom) > 120)) {
+        ctx.push(dest.hash, { state: dest.state, from });
+        clearTimeout(telling); tellNow();
+      }
+    }
+  }
   // Coming to the writing with Tab, the caret is where you see it.
   function sight() { if (dead || !shown()) return; const pos = st().selection.main.head, r = view.coordsAtPos(pos), box = page.getBoundingClientRect(); if (r && r.top >= box.top && r.bottom <= box.bottom) return; const a = { pos, how: { y: 'start', yMargin: geo.H * .42 } }; view.dispatch({ effects: EditorView.scrollIntoView(a.pos, a.how) }); aim(a); }
   let kept = null; const spot = () => (kept = { sel: st().selection, top: view.scrollDOM.scrollTop });   // it follows what changes meanwhile
@@ -424,6 +440,14 @@ export function mount(host, route, ctx) {
   // The chapter asked for, or the very place you left. While it opens you may have gone to something else, so then it is
   // the place that says whether the keyboard comes here (focus()).
   function landing(r, focus = true) {
+    if (r.restored && r.state && typeof r.state.at === 'number') {
+      const rs = sectionOf(st(), r.state.kind || 'chapter', r.state.n);
+      if (rs) {
+        const pos = Math.min(rs.end, rs.pos + Math.max(0, r.state.at));
+        go(pos, { focus, y: pos <= rs.body + 1 ? air(rs) : geo.H * .42 });
+        return;
+      }
+    }
     const n = Number(String(r.arg || '').split('/')[1]) || 0, kept = store.get(PLACE, null), k = kept && sectionOf(st(), kept.kind || 'chapter', kept.n), s = n && sectionOf(st(), 'chapter', n); let pos = null, words = r.query?.get?.('at');
     const line = Number(r.query?.get('line'));
     if (s && Number.isSafeInteger(line) && line > 0) {
@@ -439,7 +463,8 @@ export function mount(host, route, ctx) {
 
   return {
     ready, key, entitle, ask: draft => (desk ? (work(draft), true) : false), name: () => toggle('contents', null, 'title'), id: ms.id, get view() { return view; }, get draft() { return draft; }, get sides() { return sides; }, only: onlyPage, clear() { asked = null; for (const x of [contents, people, find, versions, days, desk?.sources]) if (x?.open) x.close(); }, beside: { readAt, quote: (q) => desk?.quote(q), focus: () => view?.focus(), stand }, get book() { return beside; },
-    show(r) { const id = String(r.arg || ms.id).split('/')[0]; if (id !== ms.id) return false; if (r.arg && view) { const s = now(); if (`${ms.id}/${two(s?.n ?? 0)}` !== r.arg || r.query?.get?.('at') || r.query?.get?.('line')) landing({ ...r, fresh: true }); } return true; },
+    snapshot() { const s = view ? stateAt() : null; return s ? { state: s.state } : null; },
+    show(r) { const id = String(r.arg || ms.id).split('/')[0]; if (id !== ms.id) return false; if (r.arg && view) { const s = now(); if (`${ms.id}/${two(s?.n ?? 0)}` !== r.arg || r.query?.get?.('at') || r.query?.get?.('line') || (r.restored && r.state && typeof r.state.at === 'number')) landing({ ...r, fresh: true }); } return true; },
     leave() { if (view) contents?.commit(); if (view && telling && !dead && now()) keepPlace(now()); }, again() { if (!view) return; setFace(); desk?.pictures.back(); aloud?.draw(); contents?.commit(); beside?.resize(); dress(anchored); beside?.again(); sides.remarks(); arranged(); desk?.asked?.again(); ctx.only?.(!!only); }, retune() { setFace(); if (view) dress(); }, focus() { view ? view.focus() : page.focus?.(); }, save: () => { if (!draft || !view) return null; contents?.commit(); const more = desk?.pictures.still(); return more ? draft.last().then(() => more).then(() => draft.last()) : draft.last(); },
     destroy() { if (view) contents?.commit(); removeEventListener('pagehide', going, true); removeEventListener('alexandria:closing', closing); dead = true; const closed = draft?.close(), late = desk?.pictures.leave(closed), left = late ? Promise.all([closed, late]).then(([ok]) => ok) : closed; cancelAnimationFrame(aiming); cancelAnimationFrame(drawing); aloud?.destroy(); clearTimeout(resting); clearTimeout(typing); clearTimeout(telling); clearTimeout(asking); clearTimeout(sayTimer); document.removeEventListener('pointermove', onMove); document.removeEventListener('mousedown', onDown, true); document.removeEventListener('click', onTap, true); clearTimeout(waking); document.removeEventListener('keydown', onKey, true); document.fonts.removeEventListener('loadingdone', faces); ro.disconnect(); full.disconnect(); wider.disconnect(); beside?.destroy(); contents?.destroy(); people?.destroy(); find?.destroy(); versions?.destroy(); days?.destroy(); selection?.destroy(); desk?.destroy(); line.destroy(); sides?.destroy(); ed?.destroy(); ctx.quiet?.(false); ctx.only?.(false); root.remove(); return left; },
   };

@@ -121,8 +121,16 @@ async function answerAs(run, { res, archiveDir, payload, agent, threadId, retry,
   const blind = Boolean(extraOpts.blind || payload.blind);
   const skipCrux = Boolean(extraOpts.skipCrux || payload.skipCrux);
   const rawPrompt = typeof payload.prompt === 'string' ? payload.prompt : '';
+  const explain = payload.explain === true
+    ? {}
+    : (payload.explain && typeof payload.explain === 'object' && !Array.isArray(payload.explain) ? payload.explain : null);
+  const quick = Boolean(payload.quick) || String(payload.mode || '').trim().toLowerCase() === 'quick';
+  const mode = typeof payload.mode === 'string' && payload.mode.trim() ? payload.mode.trim() : null;
+  const horizonHint = payload.horizonHint && typeof payload.horizonHint === 'object' && !Array.isArray(payload.horizonHint)
+    ? payload.horizonHint
+    : null;
 
-  if (!threadId && !rawPrompt.trim()) {
+  if (!threadId && !rawPrompt.trim() && !explain) {
     sendJson(res, 400, { error: 'Prompt must be a non-empty string.' });
     return;
   }
@@ -133,8 +141,8 @@ async function answerAs(run, { res, archiveDir, payload, agent, threadId, retry,
   const state = payload.state && typeof payload.state === 'object' && !Array.isArray(payload.state)
     ? payload.state
     : null;
-  const allowRearrange = payload.allowRearrange !== false;
-  const useMcp = payload.useMcp !== false;
+  let allowRearrange = payload.allowRearrange !== false;
+  let useMcp = payload.useMcp !== false;
   const rawModel = typeof payload.model === 'string' ? payload.model.trim() : '';
   const model = rawModel ? sanitizeModelId(rawModel) : null;
   if (rawModel && !model) {
@@ -151,8 +159,9 @@ async function answerAs(run, { res, archiveDir, payload, agent, threadId, retry,
     return;
   }
 
+  let existing = null;
   if (threadId) {
-    const existing = await getConversation(archiveDir, threadId);
+    existing = await getConversation(archiveDir, threadId);
     if (!existing) {
       sendJson(res, 404, { error: `Conversation "${threadId}" not found.` });
       return;
@@ -163,16 +172,32 @@ async function answerAs(run, { res, archiveDir, payload, agent, threadId, retry,
     }
   }
 
-  const preflight = await previewConversationOutbound(archiveDir, {
-    agent,
-    prompt: rawPrompt,
-    anchor,
-    threadId,
-    place,
-    replyToTurnId,
-    retry,
-    retryTurnId,
-  });
+  if (explain || existing?.kind === 'explain' || quick) {
+    allowRearrange = false;
+    useMcp = false;
+  }
+
+  let preflight;
+  try {
+    preflight = await previewConversationOutbound(archiveDir, {
+      agent,
+      prompt: rawPrompt,
+      anchor,
+      threadId,
+      place,
+      replyToTurnId,
+      retry,
+      retryTurnId,
+      explain,
+      quick,
+      mode,
+      horizonHint,
+      blind,
+    });
+  } catch (err) {
+    sendJson(res, err?.statusCode || 400, { error: err?.message || String(err) });
+    return;
+  }
   if (!preflight.allowed) {
     sendJson(res, 403, { error: preflight.blockedReason || 'This item is marked never to be sent to agents.', ...(preflight.blockedRef ? { private: preflight.blockedRef } : {}) });
     return;
@@ -198,6 +223,10 @@ async function answerAs(run, { res, archiveDir, payload, agent, threadId, retry,
       allowRearrange,
       useMcp,
       model,
+      explain,
+      quick,
+      mode,
+      horizonHint,
       signal: run.signal,
       runner: extraOpts.runner || null,
       onDelta: (text) => sendSse('delta', { text }),
@@ -214,6 +243,8 @@ async function answerAs(run, { res, archiveDir, payload, agent, threadId, retry,
       arrangement: result.arrangement,
       memoryUpdates: result.memoryUpdates,
       outbound: result.outbound,
+      ...(result.knows ? { knows: result.knows } : {}),
+      ...(result.storyUpdated !== undefined ? { storyUpdated: result.storyUpdated } : {}),
       ms: result.ms,
     });
   } catch (err) {

@@ -1,4 +1,3 @@
-import { displayBook, displayChapter } from '../book-title.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
@@ -41,7 +40,6 @@ import {
   matchKept,
   noteIdsBefore,
 } from '../memory/index.mjs';
-import { readAllowedLinkedNote } from '../memory/linked-notes.mjs';
 import { dayOf } from '../manuscripts/days.mjs';
 import { GRAPH_IDS, validateDirectives } from '../vocab/validate.mjs';
 import { loadArchiveRefIndex, buildArchivePromptContext } from '../vocab/archive-index.mjs';
@@ -56,7 +54,16 @@ import {
 import { createActionStreamSplitter } from './stream-splitter.mjs';
 import { wrote } from '../writers.mjs';
 import { projectRules, namedSkills } from './project-rules.mjs';
-import { buildConversationPrompt, buildCruxPrompt, givenAs, givenIn } from './prompt.mjs';
+import { buildConversationPrompt, buildCruxPrompt, buildExplainPrompt, givenAs, givenIn } from './prompt.mjs';
+import {
+  buildKnowsReceipt,
+  defaultExplainPrompt,
+  filterMemoryForHorizon,
+  filterTurnsForHorizon,
+  gatherContext,
+  normalizeExplainInput,
+  saveBookStory,
+} from './knows.mjs';
 
 const VALID_SURFACES = new Set(['reader', 'studio', 'note', 'memory', 'discovery', 'library', 'graph', 'questions', 'sources', 'morning']);
 const ARCHIVE_REF_VERBS = new Set(['passages.gather', 'thread.follow', 'page.fold', 'library.group', 'desk.set', 'morning.compose', 'draft.aim']);
@@ -66,8 +73,6 @@ const SHELL_VERBS = new Set([
   'library.group', 'list.arrange', 'passages.gather', 'thread.follow', 'page.fold',
   'desk.set', 'morning.compose', 'draft.aim', 'graph.direct', 'graph.compose', 'graph.wear', 'view.keep', 'view.revert',
 ]);
-const MAX_BLOCK_CHARS = 2_400;
-const MAX_CONTEXT_CHARS = 12_000;
 
 // The answers being written now, so that they can be stopped. While you change to another archive two are open here,
 // and both have an s-01.
@@ -144,108 +149,8 @@ export function makeGloss(paragraphs) {
 
 export async function loadAnchorContextBlocks(archiveDir, anchor) {
   if (!anchor || typeof anchor !== 'object') return { workId: null, title: null, blocks: [] };
-  const ref = anchor.ref || '';
-
-  if (ref.startsWith('note:')) {
-    try {
-      const exclusions = await exclusionsForAgents(archiveDir);
-      const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(archiveDir) : null;
-      const loaded = await readAllowedLinkedNote(archiveDir, ref, exclusions, archiveMap);
-      if (loaded.note && loaded.note.content.trim()) {
-        const clipped = loaded.note.content.length > MAX_CONTEXT_CHARS
-          ? loaded.note.content.slice(0, MAX_CONTEXT_CHARS)
-          : loaded.note.content;
-        return {
-          workId: null,
-          title: loaded.note.displayTitle,
-          blocks: [{
-            ref: loaded.note.ref,
-            kind: 'linked-note',
-            title: loaded.note.displayTitle,
-            isAnchored: true,
-            text: clipped,
-          }],
-        };
-      }
-    } catch {}
-    return { workId: null, title: null, blocks: [] };
-  }
-
-  const textId = anchor.textId || (ref.startsWith('t-') ? ref.split(/[:#]/)[0] : '');
-  const blockSpec = anchor.block || (ref.includes(':') ? ref : '');
-  const quote = typeof anchor.quote === 'string' ? anchor.quote.trim() : '';
-
-  if (!textId) return { workId: anchor.workId || null, title: null, blocks: [] };
-
-  try {
-    const booksDir = safeResolve(archiveDir, 'books');
-    const workDirs = await fs.readdir(booksDir, { withFileTypes: true }).catch(() => []);
-    for (const dirent of workDirs) {
-      if (!dirent.isDirectory()) continue;
-      const workId = dirent.name;
-      const textDir = safeResolve(booksDir, workId, 'text');
-      const files = await fs.readdir(textDir).catch(() => []);
-      for (const fname of files) {
-        if (!fname.endsWith('.json')) continue;
-        const filePath = safeResolve(textDir, fname);
-        const doc = await readJsonIfExists(filePath, null);
-        if (!doc || doc.id !== textId) continue;
-
-        const raw = await readJsonIfExists(safeResolve(booksDir, workId, 'meta.json'), null);
-        const meta = displayBook(raw), chapter = displayChapter(doc, raw);
-        const blocks = Array.isArray(doc.blocks) ? doc.blocks : [];
-        let idx = -1;
-        if (blockSpec) {
-          const fullBlockId = blockSpec.includes(':') ? blockSpec : `${textId}:${blockSpec}`;
-          const numMatch = blockSpec.match(/(\d+)$/);
-          const blockNum = numMatch ? Number(numMatch[1]) : NaN;
-          // Its own address first: a count is only a guess, and where paragraphs are counted from 0 it finds the one before.
-          idx = blocks.findIndex((b) => b && (b.id === blockSpec || b.id === fullBlockId));
-          if (idx < 0 && !Number.isNaN(blockNum)) idx = blocks.findIndex((b) => b?.n === blockNum);
-          if (idx < 0 && !Number.isNaN(blockNum)) idx = blocks[blockNum - 1] ? blockNum - 1 : -1;
-        }
-        if (idx < 0 && quote) {
-          const needle = quote.replace(/\s+/g, ' ').trim().slice(0, 60);
-          if (needle) {
-            idx = blocks.findIndex((b) => extractBlockText(b).replace(/\s+/g, ' ').includes(needle));
-          }
-        }
-
-        const outBlocks = [];
-        if (blocks.length > 0) {
-          const center = idx >= 0 ? idx : 0;
-          const start = Math.max(0, center - 2);
-          const end = Math.min(blocks.length - 1, center + 2);
-          let totalChars = 0;
-          for (let i = start; i <= end; i++) {
-            const b = blocks[i];
-            const rawText = extractBlockText(b);
-            if (!rawText) continue;
-            const bText = rawText.length > MAX_BLOCK_CHARS ? rawText.slice(0, MAX_BLOCK_CHARS) : rawText;
-            if (totalChars + bText.length > MAX_CONTEXT_CHARS) break;
-            totalChars += bText.length;
-            outBlocks.push({
-              ref: b.id || `${textId}:${b.n ?? i + 1}`,
-              workId: meta?.id || workId,
-              textId,
-              kind: 'block',
-              title: `${meta?.title || workId} · ${chapter.title || textId} · ¶${b.n ?? i + 1}`,
-              isAnchored: i === idx,
-              text: bText,
-            });
-          }
-        }
-
-        return {
-          workId: meta?.id || workId,
-          title: [meta?.title, chapter.title].filter(Boolean).join(' · ') || textId,
-          blocks: outBlocks,
-        };
-      }
-    }
-  } catch {}
-
-  return { workId: anchor.workId || null, title: null, blocks: [] };
+  const gathered = await gatherContext(archiveDir, { mode: 'ask', anchor, filterPriorTurns: filterPriorTurnsForPrivacy });
+  return { workId: gathered.workId || null, title: gathered.title || null, blocks: gathered.blocks || [] };
 }
 
 export const nextThreadId = (archiveDir) => newId(archiveDir, 's', 'summons');
@@ -1223,25 +1128,61 @@ function memoryForQuestion(archiveDir, agent, { prompt, anchor, ctx, thread }) {
  */
 export async function previewConversationOutbound(
   archiveDir,
-  { agent = 'claude', prompt = '', anchor = null, threadId = null, place = 'reader', replyToTurnId = null, includeQuestion = false, retry = false, retryTurnId = null } = {}
+  { agent = 'claude', prompt = '', anchor = null, threadId = null, place = 'reader', replyToTurnId = null, includeQuestion = false, retry = false, retryTurnId = null, explain = null, quick = false, mode: rawMode = null, horizonHint = null, blind = false } = {}
 ) {
   const canonicalAgent = normalizeAgentId(agent) || 'claude';
   const existing = threadId ? await getConversation(archiveDir, threadId) : null;
   const resolvedAnchor = normalizeAnchorInput(anchor) || existing?.anchor || null;
-  const ctx = await loadAnchorContextBlocks(archiveDir, resolvedAnchor);
-  const memoryEntries = await memoryForQuestion(archiveDir, canonicalAgent, { prompt, anchor: resolvedAnchor, ctx, thread: existing });
+  const explainSpec = normalizeExplainInput(explain, existing, prompt);
+  const isQuick = (Boolean(quick) || String(rawMode || '').trim().toLowerCase() === 'quick') && !explainSpec;
+  const mode = explainSpec ? 'explain' : (isQuick ? 'quick' : (existing ? 'reply' : 'ask'));
+
+  let effectivePrompt = typeof prompt === 'string' ? prompt : '';
+  if (explainSpec && !effectivePrompt.trim()) effectivePrompt = defaultExplainPrompt(explainSpec);
+
+  const knowsCtx = await gatherContext(archiveDir, {
+    mode,
+    anchor: resolvedAnchor,
+    prompt: effectivePrompt,
+    explain: explainSpec,
+    thread: existing,
+    horizonHint,
+    blind,
+    filterPriorTurns: filterPriorTurnsForPrivacy,
+  });
+
+  const rawMemory = mode === 'quick'
+    ? []
+    : await memoryForQuestion(archiveDir, canonicalAgent, {
+        prompt: knowsCtx.isBook
+          ? [effectivePrompt, knowsCtx.searchTerms?.query].filter(Boolean).join(' ')
+          : effectivePrompt,
+        anchor: resolvedAnchor,
+        ctx: { workId: knowsCtx.workId },
+        thread: existing,
+      });
+  const memoryEntries = knowsCtx.isBook && mode !== 'quick' ? filterMemoryForHorizon(rawMemory, knowsCtx) : rawMemory;
 
   const anchorForPreview = resolvedAnchor
-    ? { ...await pointedAtNow(archiveDir, resolvedAnchor), workId: resolvedAnchor.workId || ctx.workId || undefined, title: ctx.title || resolvedAnchor.ref || undefined }
+    ? {
+        ...await pointedAtNow(archiveDir, resolvedAnchor),
+        ref: resolvedAnchor.ref || knowsCtx.anchorRef || undefined,
+        workId: knowsCtx.workId || resolvedAnchor.workId || undefined,
+        title: knowsCtx.title || resolvedAnchor.ref || undefined,
+      }
     : null;
+
+  const ruleItems = explainSpec || isQuick
+    ? []
+    : (await projectRules(archiveDir, canonicalAgent, anchorForPreview, effectivePrompt, effectivePrompt)).items;
 
   const preview = await previewOutbound(archiveDir, {
     agent: canonicalAgent,
-    prompt,
-    place,
+    prompt: effectivePrompt,
+    place: explainSpec ? 'reader' : place,
     anchor: anchorForPreview,
     keptAnchor: existing ? existing.createdAt || 'before' : null,
-    contextItems: [...ctx.blocks, ...(await projectRules(archiveDir, canonicalAgent, anchorForPreview, prompt, prompt)).items],
+    contextItems: [...knowsCtx.contextItems, ...ruleItems],
     memoryEntries,
   });
   if (existing && Array.isArray(existing.turns) && existing.turns.length > 0) {
@@ -1489,6 +1430,10 @@ export async function runConversationTurn(
     allowRearrange = true,
     useMcp = true,
     model = null,
+    explain = null,
+    quick = false,
+    mode: rawMode = null,
+    horizonHint = null,
     signal: externalSignal = null,
     onDelta = null,
     onEvent = null,
@@ -1531,7 +1476,16 @@ export async function runConversationTurn(
     if (Array.isArray(existingThread.two)) throw httpError(409, severalAnswer(existingThread));
   }
 
-  // Determine the user prompt text (explicit, or from retrying / inviting a second agent on the last reader question).
+  // Determine the user prompt text (explicit, Explain default, or from retrying / inviting a second agent on the last reader question).
+  const explainSpec = normalizeExplainInput(explain, existingThread, rawPrompt);
+  const isQuick = (Boolean(quick) || String(rawMode || '').trim().toLowerCase() === 'quick') && !explainSpec;
+  const knowsMode = explainSpec ? 'explain' : (isQuick ? 'quick' : (existingThread ? 'reply' : 'ask'));
+  if (explainSpec || isQuick) {
+    // Hard guard: Explain and Quick never enable archive MCP tools or page rearrangement.
+    useMcp = false;
+    allowRearrange = false;
+  }
+
   let effectivePrompt = typeof rawPrompt === 'string' ? rawPrompt.trim() : '';
   let replyToTurn = null;
   let reusedPromptTurn = null;
@@ -1544,13 +1498,19 @@ export async function runConversationTurn(
       }
     }
     if (!effectivePrompt) {
-      reusedPromptTurn = findReusedPromptTurn(existingThread, { retry, retryTurnId, replyToTurn });
-      if (reusedPromptTurn) {
-        effectivePrompt = reusedPromptTurn.text;
-      } else if (replyToTurn) {
-        effectivePrompt = `Respond to ${replyToTurn.by}'s turn above on this question.`;
+      if (explainSpec && !retry) {
+        effectivePrompt = defaultExplainPrompt(explainSpec);
+      } else {
+        reusedPromptTurn = findReusedPromptTurn(existingThread, { retry, retryTurnId, replyToTurn });
+        if (reusedPromptTurn) {
+          effectivePrompt = reusedPromptTurn.text;
+        } else if (replyToTurn) {
+          effectivePrompt = `Respond to ${replyToTurn.by}'s turn above on this question.`;
+        }
       }
     }
+  } else if (!effectivePrompt && explainSpec) {
+    effectivePrompt = defaultExplainPrompt(explainSpec);
   }
 
   if (!effectivePrompt) {
@@ -1558,17 +1518,43 @@ export async function runConversationTurn(
   }
 
   const resolvedAnchor = normalizeAnchorInput(rawAnchor) || existingThread?.anchor || null;
-  const resolvedPlace = typeof place === 'string' && place.trim()
-    ? place.trim()
-    : (existingThread?.place || existingThread?.surface || 'reader');
-  const resolvedGraph = typeof graph === 'string' && graph.trim() ? graph.trim().toLowerCase() : null;
+  const resolvedPlace = explainSpec
+    ? 'reader'
+    : (typeof place === 'string' && place.trim()
+        ? place.trim()
+        : (existingThread?.place || existingThread?.surface || 'reader'));
+  const resolvedGraph = explainSpec ? null : (typeof graph === 'string' && graph.trim() ? graph.trim().toLowerCase() : null);
 
-  // Load anchor context and relevant agent memory, then enforce privacy exclusions BEFORE any CLI starts.
-  const ctx = await loadAnchorContextBlocks(resolvedArchiveDir, resolvedAnchor);
-  const relevantMemory = await memoryForQuestion(resolvedArchiveDir, agent, { prompt: effectivePrompt, anchor: resolvedAnchor, ctx, thread: existingThread });
-
+  // Single unified context gatherer (`knows.mjs`) for Explain, Ask, Reply, and Quick.
+  const knowsCtx = await gatherContext(resolvedArchiveDir, {
+    mode: knowsMode,
+    anchor: resolvedAnchor,
+    prompt: effectivePrompt,
+    explain: explainSpec,
+    thread: existingThread,
+    horizonHint,
+    blind,
+    filterPriorTurns: filterPriorTurnsForPrivacy,
+  });
+  const ctx = { workId: knowsCtx.workId, title: knowsCtx.title, blocks: knowsCtx.contextItems };
+  const rawMemory = isQuick
+    ? []
+    : await memoryForQuestion(resolvedArchiveDir, agent, {
+        prompt: knowsCtx.isBook
+          ? [effectivePrompt, knowsCtx.searchTerms?.query].filter(Boolean).join(' ')
+          : effectivePrompt,
+        anchor: resolvedAnchor,
+        ctx: { workId: knowsCtx.workId },
+        thread: existingThread,
+      });
+  const relevantMemory = knowsCtx.isBook && !isQuick ? filterMemoryForHorizon(rawMemory, knowsCtx) : rawMemory;
   const anchorForPreview = resolvedAnchor
-    ? { ...await pointedAtNow(resolvedArchiveDir, resolvedAnchor), workId: resolvedAnchor.workId || ctx.workId || undefined, title: ctx.title || resolvedAnchor.ref || undefined }
+    ? {
+        ...await pointedAtNow(resolvedArchiveDir, resolvedAnchor),
+        ref: resolvedAnchor.ref || knowsCtx.anchorRef || undefined,
+        workId: knowsCtx.workId || resolvedAnchor.workId || undefined,
+        title: knowsCtx.title || resolvedAnchor.ref || undefined,
+      }
     : null;
 
   const preview = await previewOutbound(resolvedArchiveDir, {
@@ -1589,8 +1575,39 @@ export async function runConversationTurn(
   const allowedRefs = new Set(preview.willSend.map((x) => x.ref).filter(Boolean));
   const safeContextBlocks = ctx.blocks.filter((b) => allowedRefs.has(b.ref));
   const safeMemory = relevantMemory.filter((m) => allowedRefs.has(m.id));
-  const about = await listAboutYou(resolvedArchiveDir); // it is told when this is not the whole list
-  const keptBack = about.stays.length + about.goes.filter((e) => !safeMemory.some((m) => m.id === e.id)).length;
+  const safeKnowsCtx = knowsCtx.isBook
+    ? {
+        ...knowsCtx,
+        beforeBlocks: knowsCtx.beforeBlocks.filter((b) => allowedRefs.has(b.ref)),
+        passageBlocks: knowsCtx.passageBlocks.filter((b) => allowedRefs.has(b.ref)),
+        earlierThreads: knowsCtx.earlierThreads.filter((pt) => allowedRefs.has(pt.ref)),
+        otherQuestions: knowsCtx.otherQuestions.filter((q) => allowedRefs.has(q.ref)),
+        bookNotes: knowsCtx.bookNotes.filter((n) => allowedRefs.has(n.ref)),
+        earlierHits: knowsCtx.earlierHits.filter((h) => allowedRefs.has(h.ref)),
+        storySoFar: preview.willSend.some((x) => x.kind === 'story-so-far') ? knowsCtx.storySoFar : '',
+      }
+    : null;
+  const safeKnowsReceipt = safeKnowsCtx?.knows
+    ? buildKnowsReceipt({
+        workId: safeKnowsCtx.workId,
+        horizon: safeKnowsCtx.horizon,
+        mode: safeKnowsCtx.mode,
+        wholePage: Boolean(explainSpec?.wholePage || horizonHint?.wholePage),
+        anchorChap: safeKnowsCtx.knows.items.find((it) => it.kind === 'chapter')
+          ? { id: safeKnowsCtx.knows.items.find((it) => it.kind === 'chapter').ref, title: safeKnowsCtx.knows.items.find((it) => it.kind === 'chapter').label }
+          : null,
+        anchorStartPos: safeKnowsCtx.anchorRef ? { blockId: safeKnowsCtx.anchorRef } : null,
+        earlierThreads: safeKnowsCtx.earlierThreads,
+        otherQuestions: safeKnowsCtx.otherQuestions,
+        storySoFar: safeKnowsCtx.storySoFar,
+        bookNotes: safeKnowsCtx.bookNotes,
+        earlierHits: safeKnowsCtx.earlierHits,
+        sizes: safeKnowsCtx.sizes,
+      })
+    : null;
+  const explainCtx = explainSpec ? knowsCtx : null;
+  const about = isQuick ? null : await listAboutYou(resolvedArchiveDir); // it is told when this is not the whole list
+  const keptBack = isQuick ? 0 : about.stays.length + about.goes.filter((e) => !safeMemory.some((m) => m.id === e.id)).length;
 
   // Sanitize state against privacy exclusions so excluded openText/lastOpen never leak.
   let safeState = saidByPage(state);
@@ -1646,7 +1663,9 @@ export async function runConversationTurn(
     }
   }
 
-  const named = reusedPromptTurn ? { skills: reusedPromptTurn.skills || [] } : await namedSkills(resolvedArchiveDir, anchorForPreview, effectivePrompt);
+  const named = explainSpec
+    ? {}
+    : (reusedPromptTurn ? { skills: reusedPromptTurn.skills || [] } : await namedSkills(resolvedArchiveDir, anchorForPreview, effectivePrompt));
   // Reserve/create thread + turns atomically before streaming starts.
   const nowIso = new Date().toISOString();
   let thread;
@@ -1658,10 +1677,34 @@ export async function runConversationTurn(
   await withArchiveLock(resolvedArchiveDir, 'summons', async () => {
     if (!existingThread) {
       const id = await nextThreadId(resolvedArchiveDir);
-      const humanTurn = { id: 'turn-1', by: 'you', text: effectivePrompt, ...named, at: nowIso, status: 'done' };
-      agentTurn = { id: 'turn-2', by: agent, text: '', at: nowIso, status: 'streaming' };
+      const humanTurn = {
+        id: 'turn-1',
+        by: 'you',
+        text: effectivePrompt,
+        ...named,
+        ...(explainSpec ? { depth: explainSpec.depth } : {}),
+        at: nowIso,
+        status: 'done',
+      };
+      agentTurn = {
+        id: 'turn-2',
+        by: agent,
+        text: '',
+        ...(explainSpec ? { depth: explainSpec.depth } : {}),
+        at: nowIso,
+        status: 'streaming',
+      };
       thread = {
         id,
+        ...(explainSpec ? {
+          kind: 'explain',
+          explain: {
+            workId: explainCtx.workId,
+            wholePage: explainSpec.wholePage,
+            horizon: explainCtx.horizon,
+            storyUpdated: false,
+          },
+        } : {}),
         date: todayIso(),
         createdAt: nowIso,
         updatedAt: nowIso,
@@ -1731,8 +1774,8 @@ export async function runConversationTurn(
     } else {
       // Determine whether this is a new reader turn OR inviting a second agent on the existing last question.
       const lastTurn = turns[turns.length - 1];
-      const hasNewPromptText = typeof rawPrompt === 'string' && rawPrompt.trim().length > 0;
-      const isInvitingSecondAgent = !hasNewPromptText || Boolean(replyToTurn) || Boolean(blind);
+      const hasNewPromptText = (typeof rawPrompt === 'string' && rawPrompt.trim().length > 0) || Boolean(explainSpec);
+      const isInvitingSecondAgent = !explainSpec && (!hasNewPromptText || Boolean(replyToTurn) || Boolean(blind));
 
       if (blind && !replyToTurn) {
         // Blind second-agent answer ("Ask Codex too"): hide other agents' answers to the current question.
@@ -1753,6 +1796,7 @@ export async function runConversationTurn(
           by: 'you',
           text: effectivePrompt,
           ...named,
+          ...(explainSpec ? { depth: explainSpec.depth } : {}),
           at: nowIso,
           status: 'done',
           ...(replyToTurn ? { replyTo: replyToTurn.id } : {}),
@@ -1770,6 +1814,7 @@ export async function runConversationTurn(
         id: `turn-${turns.length + 1}`,
         by: agent,
         text: '',
+        ...(explainSpec ? { depth: explainSpec.depth } : {}),
         at: nowIso,
         status: 'streaming',
         ...(replyToTurn ? { replyTo: replyToTurn.id } : {}),
@@ -1779,6 +1824,15 @@ export async function runConversationTurn(
       void lastTurn;
     }
 
+    if (explainSpec && explainCtx) {
+      thread.kind = 'explain';
+      thread.explain = {
+        ...(thread.explain || {}),
+        workId: explainCtx.workId,
+        wholePage: explainSpec.wholePage,
+        horizon: explainCtx.horizon,
+      };
+    }
     thread.turns = turns;
     thread.participants = [...new Set([...(thread.participants || []), agent])];
     thread.updatedAt = nowIso;
@@ -1793,10 +1847,10 @@ export async function runConversationTurn(
   });
 
   try {
-    // Re-check earlier turns against current privacy exclusions so material marked private
-    // after those turns ran is never sent again in follow-ups.
+    // Re-check earlier turns against current privacy exclusions AND current book reading horizon
+    // so material marked private or answered at a wider horizon is never re-sent in follow-ups.
     const priorPrivacy = await filterPriorTurnsForPrivacy(resolvedArchiveDir, thread, priorTurnsForPrompt);
-    priorTurnsForPrompt = priorPrivacy.allowed;
+    priorTurnsForPrompt = filterTurnsForHorizon(priorPrivacy.allowed, safeKnowsCtx);
 
     // Record exact outbound transmission (including archive context and prior turns) before streaming starts.
     const ledgerItems = [...preview.willSend];
@@ -1822,17 +1876,36 @@ export async function runConversationTurn(
     if (controller.signal.aborted) {
       throw Object.assign(new Error('Stopped before the reply finished.'), { errorCode: 'stopped', aborted: true });
     }
+    const wantStory = Boolean(
+      safeKnowsCtx?.isBook &&
+      !isQuick &&
+      (explainSpec ? (explainSpec.depth === 'brief' || !safeKnowsCtx.storyMatchesHorizon) : !safeKnowsCtx.storyMatchesHorizon)
+    );
     const question = {
       agent, prompt: effectivePrompt, place: resolvedPlace, graph: resolvedGraph, anchor: anchorForPreview,
-      contextBlocks: safeContextBlocks, relevantMemory: safeMemory, keptBack, priorTurns: priorTurnsForPrompt,
-      replyToTurn, askForCrux, allowRearrange, state: safeState, archiveContext, useMcp,
+      contextBlocks: safeContextBlocks, knowsCtx: safeKnowsCtx, relevantMemory: safeMemory, keptBack, priorTurns: priorTurnsForPrompt,
+      replyToTurn, askForCrux, allowRearrange, state: safeState, archiveContext, useMcp, wantStory,
     };
-    const basePrompt = buildConversationPrompt(question);
-    const rules = await projectRules(resolvedArchiveDir, agent, anchorForPreview, basePrompt, effectivePrompt, named.skills);
+    const basePrompt = explainSpec
+      ? buildExplainPrompt({
+          agent,
+          depth: explainSpec.depth,
+          wholePage: explainSpec.wholePage,
+          prompt: effectivePrompt,
+          anchor: anchorForPreview,
+          knowsCtx: safeKnowsCtx,
+          relevantMemory: safeMemory,
+          priorTurns: priorTurnsForPrompt,
+          wantStory,
+        })
+      : buildConversationPrompt(question);
+    const rules = (explainSpec || isQuick)
+      ? { items: [], text: '' }
+      : await projectRules(resolvedArchiveDir, agent, anchorForPreview, basePrompt, effectivePrompt, named.skills);
     ledgerItems.push(...rules.items);
     outboundRecord = await recordOutbound(resolvedArchiveDir, {
       agent,
-      purpose: 'conversation',
+      purpose: explainSpec ? 'explain' : 'conversation',
       threadId: thread.id,
       place: resolvedPlace,
       items: ledgerItems,
@@ -1849,7 +1922,7 @@ export async function runConversationTurn(
       });
     }
 
-    const fullPrompt = rules.grant ? buildConversationPrompt({ ...question, project: true }) : basePrompt;
+    const fullPrompt = !explainSpec && !isQuick && rules.grant ? buildConversationPrompt({ ...question, project: true }) : basePrompt;
 
     let reportedModel = null;
     await streamAgentReply({
@@ -1946,9 +2019,20 @@ export async function runConversationTurn(
       }
     }
 
+    // Persist "the story so far" with the book whenever an answer returned one (separate from visible prose).
+    let savedStory = null;
+    if (safeKnowsCtx?.isBook && parsed.story) {
+      savedStory = await saveBookStory(resolvedArchiveDir, safeKnowsCtx.workId, {
+        horizon: safeKnowsCtx.horizon,
+        summary: parsed.story,
+        agent,
+        threadId: thread.id,
+      }).catch(() => null);
+    }
+
     // Apply any optional agent-own-memory actions (strictly scoped to `agent`, respecting privacy).
     let memoryResult = { applied: [], refused: [] };
-    if (parsed.memory.length > 0) {
+    if (!explainSpec && !isQuick && parsed.memory.length > 0) {
       const exclusions = await exclusionsForAgents(resolvedArchiveDir);
       const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(resolvedArchiveDir) : null;
       const said = await yourWords(resolvedArchiveDir, thread, agentTurn);
@@ -1975,6 +2059,7 @@ export async function runConversationTurn(
         status: 'done',
         outboundId: outboundRecord.id,
         ...(reportedModel ? { model: reportedModel } : {}),
+        ...(safeKnowsReceipt ? { knows: safeKnowsReceipt } : {}),
         ...(arrangementRecord ? { arrangementId: arrangementRecord.id } : {}),
         ...(validDirectives.length > 0 ? { directives: validDirectives } : {}),
         ...(refusedDirectives.length > 0 ? { refused: refusedDirectives } : {}),
@@ -2011,6 +2096,22 @@ export async function runConversationTurn(
       if (askForCrux) {
         latest.crux = parsed.crux ? { text: parsed.crux, by: agent } : null;
       }
+      if (safeKnowsCtx?.horizon) {
+        const prevH = latest.horizon && Number.isInteger(latest.horizon.chapterIdx) && Number.isInteger(latest.horizon.blockIdx) ? latest.horizon : null;
+        if (!prevH || safeKnowsCtx.horizon.chapterIdx > prevH.chapterIdx || (safeKnowsCtx.horizon.chapterIdx === prevH.chapterIdx && safeKnowsCtx.horizon.blockIdx > prevH.blockIdx)) {
+          latest.horizon = safeKnowsCtx.horizon;
+        }
+      }
+      if (explainSpec && explainCtx) {
+        latest.kind = 'explain';
+        latest.explain = {
+          ...(latest.explain || {}),
+          workId: explainCtx.workId,
+          wholePage: explainSpec.wholePage,
+          horizon: explainCtx.horizon,
+          storyUpdated: Boolean(savedStory || latest.explain?.storyUpdated),
+        };
+      }
       latest.updatedAt = doneAt;
       await saveThreadRecord(resolvedArchiveDir, latest);
       return latest;
@@ -2043,6 +2144,8 @@ export async function runConversationTurn(
       memoryUpdates: memoryResult.applied,
       memoryRefused: memoryResult.refused,
       outbound: outboundRecord,
+      ...(safeKnowsReceipt ? { knows: safeKnowsReceipt } : {}),
+      ...(explainSpec || savedStory ? { storyUpdated: Boolean(savedStory) } : {}),
       ms,
     };
   } catch (err) {

@@ -64,6 +64,7 @@ export function openBook(ctx, id) {
   const texts = (work.anchorTexts?.length ? work.anchorTexts.map((t) => A.get(t)) : A.texts.filter((t) => t.workId === work.id)).filter(Boolean);
   if (!texts.length) return null;
   const chapters = texts.map((t) => ({ id: t.id, title: t.title || t.short || '', label: label(t), depth: Math.max(0, (t.depth ?? t.tocPath?.length ?? 1) - 1), matter: t.matter,
+    ...(t.page ? { page: t.page } : {}), ...(t.pageLabel ? { pageLabel: t.pageLabel } : {}),
     chars: t.chars || (t.blocks || []).reduce((n, b) => n + linesOf(b).length, 0) || (t.words || 1) * 6 }));
 
   // The chapters whose name has these words. "Chapter 4" finds the one that is printed "CHAPTER IV", though only that is shown.
@@ -208,7 +209,50 @@ export function openBook(ctx, id) {
     } }); }
     return out;
   }
-  return { work, lang: written(work.lang || lang(work.language)), chapters, first: hit.workId ? hit.id : null, load, marks, named, find, met, further, share, page, words, chapter: (tid) => chapters.find((c) => c.id === tid) };
+  function blocksOf(tid) {
+    if (whole?.has(tid)) return whole.get(tid);
+    const cached = A.get(tid);
+    return cached?.blocks?.length ? cached.blocks : null;
+  }
+
+  function blockFraction(tid, blockId, at = 0) {
+    if (!blockId) return 0;
+    const blocks = blocksOf(tid);
+    if (blocks?.length) {
+      let total = 0, before = 0, found = false;
+      for (const b of blocks) {
+        const len = Math.max(1, linesOf(b).length);
+        if (!found && b.id === blockId) {
+          before = total + Math.min(len, Math.max(0, at || 0));
+          found = true;
+        }
+        total += len;
+      }
+      if (found && total > 0) return before / total;
+    }
+    return 0;
+  }
+
+  function blockPrintPage(tid, blockId, at = 0) {
+    const blocks = blocksOf(tid);
+    if (!blocks?.length) return '';
+    const b = blockId ? blocks.find((x) => x.id === blockId) : blocks[0];
+    if (!b) return '';
+    const br = (b.pageBreaks || []).findLast((x) => (x.offset || 0) <= (at || 0));
+    return String(br?.pageLabel || br?.page || b.pageLabel || b.page || '');
+  }
+
+  function hasPrintPages() {
+    if (work.pageCount || chapters.some((c) => c.page || c.pageLabel)) return true;
+    if (whole) {
+      for (const bs of whole.values()) {
+        for (const b of bs) if (b.page || b.pageLabel || b.pageBreaks?.length) return true;
+      }
+    }
+    return false;
+  }
+
+  return { work, lang: written(work.lang || lang(work.language)), chapters, first: hit.workId ? hit.id : null, load, marks, named, find, met, further, share, page, words, blocksOf, blockFraction, blockPrintPage, hasPrintPages, chapter: (tid) => chapters.find((c) => c.id === tid) };
 }
 // AR, ar and iw_IL, he-IL are the same languages.
 const written = (code) => { try { return code && Intl.getCanonicalLocales(String(code).trim().replaceAll('_', '-'))[0]; } catch { return code; } };
