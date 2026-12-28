@@ -1306,6 +1306,21 @@ try {
     await page.locator('.dl-line').fill('');
     await page.keyboard.press('Escape');
     await page.waitForSelector('.dl-dock', { state: 'detached' });
+
+    // With normal motion (leaving transition active), @ then Esc at once then / opens Search immediately
+    await at('morning');
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    try {
+      await page.keyboard.press('@');
+      await page.waitForSelector('.dl-dock .dl-line:focus');
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('/');
+      await page.waitForFunction(() => document.activeElement?.matches('#finder input, input'));
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('#finder', { state: 'hidden' });
+    } finally {
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+    }
   });
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
 } finally {
