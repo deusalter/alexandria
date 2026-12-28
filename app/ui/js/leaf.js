@@ -8,6 +8,7 @@ const EDGE = 12;
 const COMPACT_W = 340;
 const EXPANDED_W = 420;
 const MIN_W = 240;
+const NARROW_MARGIN_W = 190;
 const MIN_H = 96;
 const COMFORT_H = 320; // question + at least six lines of answer + last row (at scale 1)
 const activeByHost = new WeakMap();
@@ -231,6 +232,110 @@ export function openLeaf(o = {}) {
     const needH = Math.min(naturalH, floorH);
     const comfy = Math.min(180 * sc, naturalH);
 
+    // Opened from the bar with nothing chosen: stand in an outer margin if there is one,
+    // otherwise in clear whitespace with no words under it, otherwise on the facing page away from the words you are reading.
+    if (typeof o.avoidReading === 'function') {
+      const rects = (o.avoidReading() || []).filter((r) => r && r.width > 4 && r.height > 4);
+      const turning = document.querySelector('.reading-host.turning');
+      const spread = turning?.querySelector('.book.turned.spread');
+      const hRect = spread ? turning.getBoundingClientRect() : null;
+      const isSpread = Boolean(hRect && hRect.width >= 2 * MIN_W + 4 * EDGE);
+      const mid = isSpread ? hRect.left + hRect.width / 2 : 0;
+      const ancOnLeft = isSpread ? (anc.left + anc.right) / 2 < mid : true;
+      const minMarginW = NARROW_MARGIN_W;
+
+      const placeAt = (left, top, width, maxH, side, ox = '50%', oy = '0%', fromY = '-6px') => {
+        el.classList.toggle('is-narrow', side === 'margin' && width < Math.round(270 * sc));
+        el.style.width = Math.round(width) + 'px';
+        el.style.maxHeight = Math.round(maxH) + 'px';
+        const actualH = Math.min(el.offsetHeight || naturalH, maxH);
+        const y = Math.round(clamp(top, box.top, Math.max(box.top, box.bottom - actualH)));
+        el.style.left = Math.round(left) + 'px';
+        el.style.top = y + 'px';
+        el.dataset.side = side;
+        el.style.setProperty('--lf-ox', ox);
+        el.style.setProperty('--lf-oy', oy);
+        el.style.setProperty('--lf-from-y', fromY);
+        chosenSide = side;
+        if (populated) sideLocked = true;
+      };
+
+      if (rects.length) {
+        const textLeft = Math.min(...rects.map((r) => r.left));
+        const textRight = Math.max(...rects.map((r) => r.right));
+        const rMarginW = vp.right - (textRight + gap);
+        const lMarginW = (textLeft - gap) - vp.left;
+
+        // 1. Outer margin beside the text (from ~190 px, using the narrow margin form when < 270 px)
+        if (Math.max(rMarginW, lMarginW) >= minMarginW) {
+          const useRight = rMarginW >= minMarginW;
+          const mLeft = useRight ? textRight + gap : vp.left;
+          const mRight = useRight ? vp.right : textLeft - gap;
+          const mw = clamp(prefW, minMarginW, mRight - mLeft);
+          placeAt(useRight ? mLeft : mRight - mw, box.top + Math.round(12 * sc), mw, fullCap, 'margin', useRight ? '0%' : '100%', '0%', '-6px');
+          return;
+        }
+
+        // 2. Clear empty area on the spread with zero words underneath
+        const clearH = Math.min(naturalH, Math.max(Math.round(220 * sc), floorH));
+        if (isSpread) {
+          const leftRects = rects.filter((r) => (r.left + r.right) / 2 < mid);
+          const rightRects = rects.filter((r) => (r.left + r.right) / 2 >= mid);
+          const rPageL = mid + EDGE, rPageR = Math.min(vp.right, hRect.right - EDGE);
+          const lPageL = Math.max(vp.left, hRect.left + EDGE), lPageR = mid - EDGE;
+          const candidates = [];
+          const addPageZones = (pL, pR, pRects, first) => {
+            if (pR - pL < MIN_W) return;
+            const pw = clamp(prefW, Math.min(MIN_W, pR - pL), pR - pL);
+            const px = first ? pL + Math.min(24 * sc, Math.max(0, (pR - pL - pw) / 2)) : pR - pw - Math.min(24 * sc, Math.max(0, (pR - pL - pw) / 2));
+            if (!pRects.length) {
+              candidates.push({ left: px, top: box.top + Math.round(12 * sc), w: pw, maxH: fullCap, side: 'clear' });
+              return;
+            }
+            const topGap = Math.min(...pRects.map((r) => r.top)) - gap - box.top;
+            const botTop = Math.max(...pRects.map((r) => r.bottom)) + gap;
+            const botGap = box.bottom - botTop;
+            if (botGap >= clearH) candidates.push({ left: px, top: botTop, w: pw, maxH: Math.min(fullCap, botGap), side: 'clear' });
+            if (topGap >= clearH) candidates.push({ left: px, top: box.top, w: pw, maxH: Math.min(fullCap, topGap), side: 'clear' });
+          };
+          // Prefer empty space on the facing page first, then the current page
+          if (ancOnLeft) {
+            addPageZones(rPageL, rPageR, rightRects, true);
+            addPageZones(lPageL, lPageR, leftRects, false);
+          } else {
+            addPageZones(lPageL, lPageR, leftRects, false);
+            addPageZones(rPageL, rPageR, rightRects, true);
+          }
+          if (candidates.length) {
+            const pick = candidates[0];
+            placeAt(pick.left, pick.top, pick.w, pick.maxH, pick.side);
+            return;
+          }
+
+          // 3. Facing page away from the page you are reading (keeping top clear of anchor line)
+          const fLeft = ancOnLeft ? rPageL : lPageL;
+          const fRight = ancOnLeft ? rPageR : lPageR;
+          if (fRight - fLeft >= MIN_W) {
+            const fw = clamp(prefW, Math.min(MIN_W, fRight - fLeft), fRight - fLeft);
+            const inset = Math.min(24 * sc, Math.max(0, (fRight - fLeft - fw) / 2));
+            const fx = ancOnLeft ? fRight - fw : fLeft + inset;
+            const topStart = Math.max(box.top, anc.bottom + gap);
+            placeAt(fx, topStart, fw, Math.min(fullCap, Math.max(floorH, box.bottom - topStart)), 'facing', ancOnLeft ? '0%' : '100%', '0%', '-6px');
+            return;
+          }
+        } else {
+          const topGap = Math.min(...rects.map((r) => r.top)) - gap - box.top;
+          const botTop = Math.max(...rects.map((r) => r.bottom)) + gap;
+          const botGap = box.bottom - botTop;
+          const x = clamp(box.left + (boxW - w) / 2, box.left, Math.max(box.left, box.right - w));
+          if (botGap >= clearH) { placeAt(x, botTop, w, Math.min(fullCap, botGap), 'clear'); return; }
+          if (topGap >= clearH) { placeAt(x, box.top, w, Math.min(fullCap, topGap), 'clear'); return; }
+          placeAt(x, box.bottom - fullCap, w, fullCap, 'over-end', '50%', '100%', '8px');
+          return;
+        }
+      }
+    }
+
     // Tall-choice fallback when neither below nor above has room for the leaf without crushing it:
     // 1. beside the choice in the margin when there is one,
     // 2. otherwise over the facing page of a two-page spread,
@@ -243,7 +348,7 @@ export function openLeaf(o = {}) {
       const isSpread = Boolean(hRect && hRect.width >= 2 * MIN_W + 4 * EDGE);
       const mid = isSpread ? hRect.left + hRect.width / 2 : 0;
       const ancOnLeft = isSpread ? (anc.left + anc.right) / 2 < mid : false;
-      const minMarginW = Math.min(w, Math.round(280 * sc));
+      const minMarginW = NARROW_MARGIN_W;
 
       // 1. Margin beside the choice (outer margin on a spread, or wider side margin on single column)
       let mLeft = 0, mRight = 0, mSide = null;
@@ -261,7 +366,8 @@ export function openLeaf(o = {}) {
         }
       }
       if (mSide) {
-        const mw = Math.round(clamp(prefW, Math.min(MIN_W, mRight - mLeft), mRight - mLeft));
+        const mw = Math.round(clamp(prefW, minMarginW, mRight - mLeft));
+        el.classList.toggle('is-narrow', mw < Math.round(270 * sc));
         el.style.width = mw + 'px';
         el.style.maxHeight = fullCap + 'px';
         const actualH = Math.min(el.offsetHeight || naturalH, fullCap);
@@ -280,6 +386,7 @@ export function openLeaf(o = {}) {
 
       // 2. Facing page of a two-page spread
       if (isSpread) {
+        el.classList.remove('is-narrow');
         const fLeft = ancOnLeft ? mid + EDGE : Math.max(vp.left, hRect.left + EDGE);
         const fRight = ancOnLeft ? Math.min(vp.right, hRect.right - EDGE) : mid - EDGE;
         if (fRight - fLeft >= MIN_W) {
@@ -303,6 +410,7 @@ export function openLeaf(o = {}) {
       }
 
       // 3. Over the part of the choice farthest from its beginning (anchored to bottom of page)
+      el.classList.remove('is-narrow');
       el.style.maxHeight = fullCap + 'px';
       const actualH = Math.min(el.offsetHeight || naturalH, fullCap);
       const x = Math.round(clamp(anc.left - Math.round(16 * sc), box.left, Math.max(box.left, box.right - w)));
@@ -339,6 +447,7 @@ export function openLeaf(o = {}) {
     }
     chosenSide = side;
 
+    el.classList.remove('is-narrow');
     const avail = Math.max(MIN_H, Math.min(vhCap, Math.floor(side === 'below' ? belowRoom : aboveRoom)));
     el.style.maxHeight = avail + 'px';
     const snapped = snapToWhole(avail, sc);

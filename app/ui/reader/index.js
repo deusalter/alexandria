@@ -1066,7 +1066,7 @@ export function mount(host, route, ctx) {
       const s = scroller.getBoundingClientRect(), c = P.col.getBoundingClientRect(), inSight = (e) => [...e.getClientRects()].some((r) => r.bottom > s.top + 24 && r.top < s.bottom - 24 && r.right > c.left + 1 && r.left < c.right - 1);
       const next = [...P.blocks.values()].map((x) => x.el).find((e) => e._text && !e.matches('.shut') && inSight(e)); start = 0; if (next) el = next; else P.unshut?.(el.dataset.block);
     }
-    const end = Math.min(el._text.length, Math.max(1, el._text.indexOf('. ', start) + 1 || el._text.length)), quote = el._text.slice(start, end); return { parts: [{ block: el.dataset.block, el, start, end, quote }], range: rangeOf(el, start, end), quote };
+    const end = Math.min(el._text.length, Math.max(1, el._text.indexOf('. ', start) + 1 || el._text.length)), quote = el._text.slice(start, end); return { parts: [{ block: el.dataset.block, el, start, end, quote }], range: rangeOf(el, start, end), quote, unchosen: true };
   }
 
   // A page turned by a key is seen; this is for who does not see it: where you are, once the page has come to rest.

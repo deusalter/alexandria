@@ -165,6 +165,22 @@ try {
     await page.keyboard.press('Alt+a');
     await page.waitForSelector('.dl-leaf .dlg .dl-line:focus');
 
+    // Opened from the bar / shortcut with nothing chosen in facing pages:
+    // at 1920x1080 (outer margin >= 190px), stands in the outer margin covering ZERO words on either page;
+    // at 1280x800 (outer margin < 190px), stands on the facing page away from the page being read.
+    const barAskInfo = await page.evaluate(() => {
+      const el = document.querySelector('.dl-leaf');
+      const lr = el.getBoundingClientRect();
+      const col = document.querySelector('.book .column').getBoundingClientRect();
+      const allText = [...document.querySelectorAll('.book .column [data-block]')]
+        .flatMap((b) => [...b.getClientRects()])
+        .filter((r) => r.width > 12 && r.height > 8 && r.right > col.left + 1 && r.left < col.right - 1 && r.top >= col.top && r.bottom <= col.bottom);
+      const coversAny = allText.some((r) => lr.left < r.right - 1 && lr.right > r.left + 1 && lr.top < r.bottom - 1 && lr.bottom > r.top + 1);
+      return { side: el.dataset.side, narrow: el.classList.contains('is-narrow'), coversAny, width: Math.round(lr.width), left: Math.round(lr.left), right: Math.round(lr.right) };
+    });
+    assert.equal(barAskInfo.side, 'margin', '1920x1080 unchosen Ask must stand in the empty outer margin: ' + JSON.stringify(barAskInfo));
+    assert.equal(barAskInfo.coversAny, false, '1920x1080 unchosen Ask must cover zero words on either page: ' + JSON.stringify(barAskInfo));
+
     // Opening the model list inside the leaf renders INLINE inside the leaf (never floating over book text)
     await page.locator('.dl-leaf .dl-who [data-agent="claude"]').click();
     await page.waitForSelector('.dl-leaf .mdl-list.is-inline');
@@ -179,7 +195,27 @@ try {
     // Second Escape closes the leaf itself
     await page.keyboard.press('Escape');
     await page.waitForSelector('.dl-leaf', { state: 'detached' });
+
+    // At 1280x800 with facing pages on a short chapter (empty right page), unchosen Ask covers zero words.
     await page.setViewportSize({ width: 1280, height: 800 });
+    await page.waitForTimeout(200);
+    await page.keyboard.press('Alt+a');
+    await page.waitForSelector('.dl-leaf .dlg .dl-line:focus');
+    const narrowVpInfo = await page.evaluate(() => {
+      const el = document.querySelector('.dl-leaf');
+      const lr = el.getBoundingClientRect();
+      const col = document.querySelector('.book .column').getBoundingClientRect();
+      const mid = col.left + col.width / 2;
+      const leftText = [...document.querySelectorAll('.book .column [data-block]')]
+        .flatMap((b) => [...b.getClientRects()])
+        .filter((r) => r.width > 12 && r.height > 8 && r.right > col.left + 1 && r.left < mid - 1 && r.top >= col.top && r.bottom <= col.bottom);
+      const coversLeft = leftText.some((r) => lr.left < r.right - 1 && lr.right > r.left + 1 && lr.top < r.bottom - 1 && lr.bottom > r.top + 1);
+      return { side: el.dataset.side, narrow: el.classList.contains('is-narrow'), coversLeft, width: Math.round(lr.width) };
+    });
+    assert.ok(['margin', 'clear', 'facing'].includes(narrowVpInfo.side), '1280x800 unchosen Ask must stand in margin, clear space, or facing page: ' + JSON.stringify(narrowVpInfo));
+    assert.equal(narrowVpInfo.coversLeft, false, '1280x800 unchosen Ask must never cover the left page being read: ' + JSON.stringify(narrowVpInfo));
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.dl-leaf', { state: 'detached' });
   });
 
   await runner.check('A press beside the question closes it, and it never lies on words that stand in several pieces', async () => {
@@ -295,8 +331,8 @@ try {
     await page.keyboard.press('ArrowLeft');
     await page.waitForFunction(() => !document.querySelector('.leaf-stage.active'));
     const tallChosen = await page.evaluate(() => {
-      const host = document.querySelector('.reading-host.turning').getBoundingClientRect();
-      const mid = host.left + host.width / 2;
+      const col = document.querySelector('.book .column').getBoundingClientRect();
+      const mid = col.left + col.width / 2;
       const probe = document.createRange();
       const leftPts = [];
       const walk = document.createTreeWalker(document.querySelector('.book .column'), NodeFilter.SHOW_TEXT);
@@ -307,7 +343,7 @@ try {
           probe.setStart(n, i);
           probe.setEnd(n, Math.min(n.length, i + 1));
           const r = probe.getClientRects()[0];
-          if (r && r.width > 0 && r.left >= host.left && r.right <= mid - 4 && r.top >= host.top && r.bottom <= host.bottom - 48) {
+          if (r && r.width > 0 && r.left >= col.left && r.right <= mid - 4 && r.top >= col.top && r.bottom <= col.bottom - 48) {
             leftPts.push({ n, i, top: r.top, bottom: r.bottom });
           }
         }
@@ -368,6 +404,29 @@ try {
     assert.ok(tallInfo.height >= 300, 'tall choice leaf must get generous room: ' + JSON.stringify(tallInfo));
     assert.equal(tallInfo.scrolls, true, 'long answer must scroll inside the leaf: ' + JSON.stringify(tallInfo));
     assert.equal(tallInfo.openOutVisible, true, 'last row (Open out) must be reachable and uncut inside the leaf: ' + JSON.stringify(tallInfo));
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.dl-leaf', { state: 'detached' });
+
+    // Full two-page spread at 1280x800 (outer margin < 190px): unchosen Ask falls back cleanly to the facing page, never covering the left page being read.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.waitForTimeout(200);
+    await page.evaluate(() => getSelection().removeAllRanges());
+    await page.keyboard.press('Alt+a');
+    await page.waitForSelector('.dl-leaf .dlg .dl-line:focus');
+    const fullSpread1280 = await page.evaluate(() => {
+      const el = document.querySelector('.dl-leaf');
+      const lr = el.getBoundingClientRect();
+      const col = document.querySelector('.book .column').getBoundingClientRect();
+      const mid = col.left + col.width / 2;
+      const leftText = [...document.querySelectorAll('.book .column [data-block]')]
+        .flatMap((b) => [...b.getClientRects()])
+        .filter((r) => r.width > 12 && r.height > 8 && r.right > col.left + 1 && r.left < mid - 1 && r.top >= col.top && r.bottom <= col.bottom);
+      const coversLeft = leftText.some((r) => lr.left < r.right - 1 && lr.right > r.left + 1 && lr.top < r.bottom - 1 && lr.bottom > r.top + 1);
+      return { side: el.dataset.side, narrow: el.classList.contains('is-narrow'), coversLeft, width: Math.round(lr.width) };
+    });
+    assert.equal(fullSpread1280.side, 'facing', '1280x800 full spread with <190px margin must fall back to facing page: ' + JSON.stringify(fullSpread1280));
+    assert.equal(fullSpread1280.narrow, false, '1280x800 facing-page Ask must use full width, not narrow margin form: ' + JSON.stringify(fullSpread1280));
+    assert.equal(fullSpread1280.coversLeft, false, '1280x800 facing-page Ask must never cover the left page being read: ' + JSON.stringify(fullSpread1280));
     await page.keyboard.press('Escape');
     await page.waitForSelector('.dl-leaf', { state: 'detached' });
 

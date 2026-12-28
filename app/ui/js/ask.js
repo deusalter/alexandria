@@ -278,6 +278,26 @@ function pageBoundsOf(P, about, rect) {
   };
 }
 
+/** Visible text rectangles on the open Reader spread/page so unchosen Ask avoids covering words being read. */
+function visibleReadingRects(P) {
+  if (!P?.col) return [];
+  const col = P.col.getBoundingClientRect();
+  const left = Math.max(0, col.left), right = Math.min(innerWidth, col.right);
+  const top = Math.max(0, col.top), bottom = Math.min(innerHeight, col.bottom);
+  const out = [];
+  for (const el of P.col.querySelectorAll('[data-block], .text-head')) {
+    if (el.matches('.shut')) continue;
+    for (const r of el.getClientRects()) {
+      if (r.width > 4 && r.height > 4 && r.right > left + 1 && r.left < right - 1 && r.bottom > top + 1 && r.top < bottom - 1) {
+        const l = Math.max(left, r.left), ri = Math.min(right, r.right);
+        const t = Math.max(top, r.top), b = Math.min(bottom, r.bottom);
+        if (ri - l > 4 && b - t > 4) out.push({ left: l, right: ri, top: t, bottom: b, width: ri - l, height: b - t });
+      }
+    }
+  }
+  return out;
+}
+
 /** In the left margin beside its words, in the shared leaf when the margin is narrow, or at the right edge when there is no margin. */
 function stand(o) {
   const { P, block } = o.about;
@@ -293,6 +313,7 @@ function stand(o) {
     o.leaf = openLeaf({
       anchor: () => anchorRectOf(o),
       bounds: () => pageBoundsOf(P, o.about, anchorRectOf(o)),
+      avoidReading: !o.about.chosen ? () => visibleReadingRects(P) : null,
       label: 'Ask',
       className: 'dl-leaf',
       agent: o.view.agent || lastOf(o)?.by || null,
@@ -386,7 +407,7 @@ function amongRefused(o, turns) {
 function leave(o, { soft = false } = {}) {
   keepWords(o);
   if (o.dockOverlay) { o.dockOverlay.destroy(); o.dockOverlay = null; }
-  if (o.leaf) { o.leaf.destroy(); o.leaf = null; }
+  if (o.leaf) { if (soft) o.leaf.close({ reason: 'api' }); else o.leaf.destroy(); o.leaf = null; }
   if (o.out) o.out.remove();
   o.out = null;
   if (!open) document.body.classList.remove('asking');
@@ -807,9 +828,10 @@ export async function openQuickAsk() {
   }).leaf;
 }
 
-export function openAsk({ direct = false } = {}) {
+export function openAsk({ direct = false, unchosen = false } = {}) {
   if (!direct && (state.place?.ask?.() || state.about?.ask?.())) return;
   const about = passage(), page = about.P, inEditor = page && page.getEditorSelection && page.getEditorSelection();
+  if (unchosen) delete about.chosen;
   const same = !!open && !!about.quote && about.quote === open.about.quote && about.textId === open.about.textId && about.nth === open.about.nth; // these words, in this place, are asked about already
   const chosen = !same && (!getSelection().isCollapsed || !!(inEditor && inEditor.quote));
   if (open && !chosen) { uncover(open.about); open.view.focus(); keepInView(open); return; }
