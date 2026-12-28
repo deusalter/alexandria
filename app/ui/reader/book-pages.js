@@ -3,8 +3,8 @@
 // and monotonically anchored so the page under your eyes never jumps.
 import { rangeOf } from './offsets.js';
 
-const CACHE_PREFIX = 'ax.bookpages.v1.';
-const CACHE_LIMIT = 4;
+import { cachedCount, calibratedCpp as computeCalibratedCpp, charsPerPage, countKey, estimatePages, keepCount } from '../js/places/book-pages-count.js';
+
 const IDLE_DELAY = 1800;
 const SLICE_BUDGET_MS = 12;
 const MAX_DOM_BLOCKS = 420;
@@ -39,23 +39,12 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
   let backCap = null;
 
   function calibratedCpp() {
-    let sumChars = 0, sumBody = 0;
-    for (let i = 0; i < C; i++) {
-      if (exact[i] != null && exact[i] >= 2) {
-        sumChars += chars[i];
-        sumBody += Math.max(0.5, exact[i] - (i === 0 ? 0.55 : 0.30));
-      }
-    }
-    if (sumBody < 2) return baseCpp;
-    const obs = clamp(sumChars / sumBody, baseCpp * 0.5, baseCpp * 1.8);
-    const w = Math.min(1, sumBody / 12);
-    return baseCpp * (1 - w) + obs * w;
+    return computeCalibratedCpp(chars, exact, baseCpp);
   }
 
   function estimate(i, cpp = calibratedCpp()) {
     if (hint[i] != null) return hint[i];
-    const head = (i === 0 ? 0.55 : 0.35) * cpp;
-    return Math.max(1, Math.ceil((chars[i] + head) / cpp));
+    return estimatePages(chars[i], i, cpp);
   }
 
   function best(i, cpp = calibratedCpp()) {
@@ -354,15 +343,16 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
 }
 
 /**
- * Browser controller wiring createPageModel to flow, localStorage cache, idle offscreen measurement,
+ * Browser controller wiring createPageModel to flow, archive cache, idle offscreen measurement,
  * and printed-page lookup (EPUB page-list / PDF pages).
  */
-export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
+export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
   const chapters = book.chapters;
-  const totalChars = chapters.reduce((s, c) => s + (c.chars || 1), 0);
-  const cacheKey = CACHE_PREFIX + book.work.id;
+  const textLength = () => chapters.reduce((s, c) => s + (c.chars || 1), 0);
+  let contextKey, lastSaved;
   const model = createPageModel(chapters);
   let dead = false;
+  let totalChars = textLength();
   let currentKey = '';
   let lastChapterId = null;
   let idleTimer = 0;
@@ -375,21 +365,19 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
   let estimatedInIdle = new Set();
   let seenPrintPages = Boolean(book.work.pageCount) || chapters.some((c) => c.page || c.pageLabel);
 
+  function scrollerReady() {
+    const sc = flow.scroller;
+    if (sc && !sc.isConnected) return false;
+    const g = flow.geo;
+    return Boolean(g && g.W > 0 && g.H > 0);
+  }
+
   function setMetrics() {
     return flow.geo?.setPage || flow.geo || null;
   }
 
-  function geoCpp() {
-    const sp = setMetrics();
-    if (!sp) return 1800;
-    const lines = Math.max(6, Math.floor(sp.pageH / Math.max(1, sp.line)));
-    const charsPerLine = Number(sp.shownChars) || (sp.measure / Math.max(1, sp.avg || 10)) || 60;
-    const cpl = Math.max(20, charsPerLine * 0.78);
-    const cpp = lines * cpl;
-    return Number.isFinite(cpp) ? Math.max(200, cpp) : 1800;
-  }
-
   function layoutKey() {
+    if (!scrollerReady()) return '';
     const sp = setMetrics(), t = flow.type;
     if (!sp) return '';
     // Shared across Pages, Scrolled, and Full screen: one place, one set-page count at the present type.
@@ -402,33 +390,14 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
     return `${mode}:${mPx}x${hPx}:${r}:${l}:${t.edge}:${face}:${chapters.length}:${totalChars}`;
   }
 
-  function readCache(sig) {
-    if (!local || !sig) return null;
-    try {
-      const raw = local.getItem(cacheKey);
-      if (!raw) return null;
-      const data = JSON.parse(raw);
-      const arr = data?.map?.[sig];
-      return Array.isArray(arr) && arr.length === chapters.length ? arr : null;
-    } catch { return null; }
-  }
-
-  function writeCache(sig) {
-    if (!local || !sig) return;
-    try {
-      let data = { order: [], map: {} };
-      try {
-        const raw = local.getItem(cacheKey);
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (parsed && Array.isArray(parsed.order) && parsed.map) data = parsed;
-        }
-      } catch {}
-      data.map[sig] = model.snapshot();
-      data.order = [sig, ...data.order.filter((k) => k !== sig)].slice(0, CACHE_LIMIT);
-      for (const k of Object.keys(data.map)) if (!data.order.includes(k)) delete data.map[k];
-      local.setItem(cacheKey, JSON.stringify(data));
-    } catch {}
+  function writeCache(layout, { flushing = false } = {}) {
+    if (!layout || layout !== currentKey || !contextKey || (!flushing && !scrollerReady())) return;
+    const exact = model.snapshot();
+    const pages = model.complete ? exact.slice() : chapters.map((_, i) => model.chapterPages(i));
+    const stamp = JSON.stringify([pages, exact]);
+    if (stamp === lastSaved) return;
+    lastSaved = stamp;
+    keepCount({ id: book.work.id, key: contextKey, layout, pages, exact });
   }
 
   function cancelIdle(deferCleanup = false) {
@@ -562,7 +531,7 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
   }
 
   function scheduleIdle() {
-    if (dead || refining || model.complete || chapters.length <= 1 || !hasIdleWork()) return;
+    if (dead || refining || model.complete || !hasIdleWork()) return;
     clearTimeout(idleTimer);
     idleTimer = setTimeout(() => {
       idleTimer = 0;
@@ -582,7 +551,8 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
 
   async function startIdleRefine() {
     const runKey = currentKey;
-    if (!runKey || dead || refining || model.complete) return;
+    const sc = flow.scroller;
+    if (!runKey || dead || refining || model.complete || (sc && (!sc.isConnected || sc.clientWidth < 1 || sc.clientHeight < 1))) return;
     refining = true;
     measuredSinceSave = 0;
     try {
@@ -607,7 +577,7 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
 
     const runSlice = (deadline) => {
       idleHandle = 0;
-      if (dead || runKey !== currentKey) { refining = false; removeMeasureBox(); return; }
+      if (dead || runKey !== currentKey || !scrollerReady()) { refining = false; removeMeasureBox(); return; }
       if (isBusy?.()) {
         // Never measure while a leaf is turning or user is interacting.
         refining = false;
@@ -641,7 +611,7 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
         // Always yield after measuring at least one chapter so frames stay smooth (< 50ms).
         if (performance.now() - sliceStart >= 6) break;
       }
-      if (measuredSinceSave >= 12 || (!queue.length && measuredSinceSave > 0)) {
+      if (queue.length && measuredSinceSave >= 12) {
         writeCache(runKey);
         measuredSinceSave = 0;
       }
@@ -650,8 +620,9 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
       } else {
         refining = false;
         removeMeasureBox();
-        if (model.commitAfter()) onUpdate?.();
-        else onUpdate?.();
+        model.commitAfter();
+        writeCache(runKey);
+        onUpdate?.();
       }
     };
 
@@ -666,17 +637,20 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
     estimatedInIdle = new Set();
     const activeId = flow.active?.id || null;
     const activeIdx = activeId ? model.indexOf(activeId) : -1;
-    const cached = readCache(sig);
-    model.reset({ cpp: geoCpp(), cached, keepIndex: activeIdx });
+    contextKey = countKey(book.work);
+    const row = cachedCount(book.work, chapters.length, sig);
+    lastSaved = row && JSON.stringify([row.pages, row.exact]);
+    const cached = row?.exact;
+    model.reset({ cpp: charsPerPage(book.work), cached, keepIndex: activeIdx });
     return true;
   }
 
   function exactPagesOf(P) {
     if (!P) return { count: 1, exact: false };
-    if (flow.type.turned) return { count: Math.max(1, P.wordPages || P.pages || 1), exact: true };
     const idx = model.indexOf(P.id);
     const cached = idx >= 0 ? model.exactOf(idx) : null;
     if (cached != null) return { count: cached, exact: true };
+    if (flow.type.turned) return { count: Math.max(1, P.wordPages || P.pages || 1), exact: true };
     const sp = setMetrics();
     // Never create or style DOM synchronously on chapter open or mark in scrolled mode:
     // use line-aware block math immediately and refine offscreen during genuine idle time.
@@ -696,7 +670,7 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
   // Called when a chapter becomes active or is measured/settled.
   // reason: 'open' | 'step-forward' | 'step-back' | 'jump' | 'goto' | 'settle' | 'reflow'
   function sync(P = flow.active, reason = 'settle') {
-    if (dead || !P || !flow.geo) return;
+    if (dead || !P || !flow.geo || !scrollerReady()) return;
     detectPrintInPage(P);
     const layoutChanged = ensureLayout();
     const idx = model.indexOf(P.id);
@@ -721,7 +695,7 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
     } else {
       model.recordEstimate(idx, measured.count, kind);
     }
-    if (model.exactCount !== prevCached || (layoutChanged && model.exactCount > 0)) writeCache(currentKey);
+    if (model.exactCount !== prevCached || layoutChanged || kind !== 'active') writeCache(currentKey);
     if (!model.complete) scheduleIdle();
   }
 
@@ -940,6 +914,11 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
   }
 
   return {
+    refreshText(P) {
+      // OCR can replace a picture with words without changing the window or type.
+      totalChars = textLength();
+      sync(P, 'open');
+    },
     sync,
     position,
     folioPair,
@@ -956,6 +935,6 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
     get certain() { return model.certain; },
     get exactCount() { return model.exactCount; },
     pause,
-    destroy() { dead = true; cancelIdle(false); },
+    destroy() { writeCache(currentKey, { flushing: true }); dead = true; cancelIdle(false); },
   };
 }
