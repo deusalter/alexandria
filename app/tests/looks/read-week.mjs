@@ -1,7 +1,7 @@
 // A week in an invented library. Run with look-on-github.mjs library empty do=tests/looks/read-week.mjs.
 import fs from 'node:fs';
 import path from 'node:path';
-import { mock } from 'node:test';
+const realNow = Date.now;
 import { authenticateContext, createSampleEpub, pressShortcut, selectSubstringInBlock } from '../ui-harness.mjs';
 import { pdf } from '../fixtures/vault-of-everything.mjs';
 import { startServer } from '../../server/index.mjs';
@@ -33,21 +33,34 @@ process.once('exit', () => fs.appendFileSync(path.join(out, 'said.txt'), log.joi
 const start = Date.UTC(2026,9,12,19);
 setConversationRunner(async () => 'The coins have crossed the river twice. The ferryman keeps a record of returns, not departures.');
 export default async function walk({page:p, dir, shot}) {
-  await p.clock.install({time:start});
+  await p.clock.setFixedTime(start);
   await p.route('**/api/agents', r => r.fulfill({json:[{id:'claude',installed:true,signedIn:true}]}));
-  p.setDefaultTimeout(4200);
+  p.setDefaultTimeout(6000);
+  p.setDefaultNavigationTimeout(30000);
   const books = files();
+  p.on('pageerror',e=>log.push('app '+e.message.slice(0,170)));
+  const limit = setTimeout(()=>{ fs.writeFileSync(path.join(out,'said.txt'),log.join('\n')+'\n'); process.exit(1); }, 280000);
+  limit.unref();
   for (const [theme,light,width,height] of [['mordant','day',1280,800], ['legenda','night',1920,1080]]) {
     const home = path.join(dir,theme);
     const srv = await startServer({archiveDir:home,port:0}), baseUrl = 'http://' + srv.host + ':' + srv.port;
     let now = start, n = 0;
-    mock.timers.enable({apis:['Date'],now});
-    const at = async time => { now = time; mock.timers.setTime(time); await p.clock.setSystemTime(time); };
-    const read = async () => { await at(now + 27000); await p.clock.fastForward(1200); };
+    let offset = start-realNow();
+    const SystemDate = globalThis.Date;
+    globalThis.Date = class extends SystemDate {
+      static now() { return realNow()+offset; }
+      constructor(...args) { super(...(args.length ? args : [realNow()+offset])); }
+    };
+    const at = async time => { now = time; offset = time-realNow(); await p.clock.setFixedTime(time); };
+    const read = async () => { await at(now + 27000); await p.evaluate(() => new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))); };
     const on = s => p.locator(s).first();
     const key = async k => { ++n; await pressShortcut(p,k,{waitGuard:k.length===1}); };
     const click = async el => { ++n; await el.click(); };
-    const snap = async name => shot(theme+'-'+name+'-'+n);
+    const snap = async name => {
+      log.push('snapshot '+theme+' '+name+' '+n);
+      await p.evaluate(async()=>{ await document.fonts.ready; await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))); });
+      await p.screenshot({path:path.join(out,theme+'-'+name+'-'+n+'.png'),timeout:6000});
+    };
     const info = async stage => log.push([theme,stage,n,await p.evaluate(()=>location.hash+' '+(document.querySelector('.read-foot, .lib-go, .fi-list')?.innerText||'').slice(0,140).replace(/\s+/g,' '))].join(' '));
     const library = async () => {
       if (!await on('.page.library').isVisible()) {
@@ -81,10 +94,11 @@ export default async function walk({page:p, dir, shot}) {
     };
     const find = async q => {
       await key('Control+k'); ++n; await on('#finder input').fill(q);
-      await on('.fi-list[aria-busy=false]').waitFor();
+      await p.waitForFunction(() => document.querySelector('.fi-list[aria-busy=false]') && document.querySelectorAll('.fi-hit, .fi-none').length);
       log.push(theme+' '+q+' '+n+' '+(await on('#finder').innerText()).replace(/\s+/g,' ').slice(0,290));
     };
     const day = async (i,what,fn) => {
+      log.push(theme+' starting '+what);
       const before=n;
       await at(start + i*86400000 + n*60000);
       try { await fn(); await info(what); }
@@ -103,7 +117,7 @@ export default async function walk({page:p, dir, shot}) {
       await day(0,'arrive',async()=>{
         await on('.lib-picker').waitFor({state:'attached'});
         ++n; await p.locator('.lib-picker:not([webkitdirectory])').first().setInputFiles(books);
-        await p.waitForFunction(()=>window.ALEXANDRIA?.works?.filter(w=>!w.guide).length>=6,null,{timeout:38000});
+        await p.waitForFunction(()=>window.ALEXANDRIA?.works?.filter(w=>!w.guide && !w.offered).length>=6,null,{timeout:38000});
         await library(); await snap('shelf');
       });
       log.push(theme+' '+JSON.stringify(await p.evaluate(()=>window.ALEXANDRIA?.works.map(w=>[w.title,w.id]))));
@@ -140,6 +154,7 @@ export default async function walk({page:p, dir, shot}) {
       await day(6,'half',async()=>{await find('blue dish windowsill'); await snap('half'); await key('Escape'); await find('blue saucer'); await snap('found'); await key('Enter'); await read(); await info('found-it');});
       await day(6,'note',async()=>{await find('return ledger'); await snap('ledger'); await key('Enter'); await read(); await snap('note');});
       log.push(theme+' notes '+JSON.stringify(fs.readdirSync(path.join(home,'notes')).map(f=>fs.readFileSync(path.join(home,'notes',f),'utf8').slice(0,460))));
-    } finally { mock.timers.reset(); await srv.close(); }
+    } finally { globalThis.Date = SystemDate; await p.goto('about:blank'); await srv.close(); }
   }
+  clearTimeout(limit);
 }
