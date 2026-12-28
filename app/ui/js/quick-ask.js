@@ -34,7 +34,7 @@ export function closeQuickAsk() {
  *   onKeep        (savedThread) => void — called when the reader clicks Keep
  *   onClose       ({ kept }) => void
  */
-export function startQuickAsk({ agent, anchor, bounds, anchorPayload, place = 'reader', from = null, onKeep, onClose } = {}) {
+export function startQuickAsk({ agent, anchor, bounds, anchorPayload, book, place = 'reader', from = null, onKeep, onClose } = {}) {
   closeQuickAsk();
   closeModelPicker(false);
 
@@ -145,7 +145,7 @@ export function startQuickAsk({ agent, anchor, bounds, anchorPayload, place = 'r
           type: 'button',
           class: 'mbt qk-up',
           onclick: () => {
-            if (lastRoute?.kind) rememberEscalation(lastRoute.kind);
+            if (lastRoute?.kind) rememberEscalation(lastRoute.kind, book);
             escalated = true;
             ask(lastQuestion, { trigger: 'stronger', quick: false });
           },
@@ -218,7 +218,7 @@ export function startQuickAsk({ agent, anchor, bounds, anchorPayload, place = 'r
       quick,
       trigger,
       ephemeral: true,
-      escalatedKinds: escalatedKinds(),
+      escalatedKinds: escalatedKinds(book),
       allowRearrange: false,
       useMcp: false,
     };

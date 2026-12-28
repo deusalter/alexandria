@@ -9,7 +9,7 @@
 import { formatModelLabel } from './models.mjs';
 
 const DEFINE_RE = /^(?:what(?:'s| is| does| do| did| are)?|define|meaning of|etymology of|translate|in english|who(?:'s| is| was| were)?)\b/i;
-const GLOSS_RE = /\b(?:say this (?:more )?simply|in plain (?:english|words)|simpler|paraphrase|sum up|summari[sz]e this (?:sentence|line|passage)|who is speaking|who speaks|what is happening here|briefly|one sentence|short answer|in a word)\b/i;
+const GLOSS_RE = /\b(?:say (?:this|it)(?: sentence| line)? (?:more )?simply|is this ironic|remind me who|in plain (?:english|words)|simpler|paraphrase|sum up|summari[sz]e this (?:sentence|line|passage)|who is speaking|who speaks|what is happening here|briefly|one sentence|short answer|in a word)\b/i;
 const REF_RE = /^(?:when\b|where\b|which\b|what year\b|what century\b|how old\b|how many\b|where does\b|what battle\b|what city\b)/i;
 const DEEP_RE = /\b(?:compar(?:e|ing|ison)|contrast|analy[sz](?:e|is)|critiqu(?:e|ing)|argu(?:e|ment|ing)|thesis|structur(?:e|al)|motif|symbolism|theme(?:s)?\b|across the (?:book|novel|chapter|chapters|draft|work)|whole book|whole draft|contradict(?:s|ion|ions)?|rewrite|rework|revise|restructure|essay|close reading|counterargument|interpret(?:ation)?|implication(?:s)?|philosoph(?:y|ical)|why does the author|how does this relate to|check against|continuity|plot hole|character arc)\b/i;
 
@@ -43,8 +43,8 @@ export function answeredRoute(route, agent, requested, reported) {
   return { ...route, strongerModel: null, strongerLabel: null };
 }
 
-const LIGHT_MODEL_RE = /\b(?:haiku|mini|nano|lite|flash|helium|sol|fast|small|spark)\b/i;
-const STRONG_MODEL_RE = /\b(?:opus|pro|max|ultra|astra|neon|fable|large|heavy)\b/i;
+const LIGHT_MODEL_RE = /\b(?:haiku|mini|nano|light|lite|flash|helium|sol|fast|small|spark)\b/i;
+const STRONG_MODEL_RE = /\b(?:opus|strong|pro|max|ultra|astra|neon|fable|large|heavy)\b/i;
 
 /**
  * Pick a model id for a tier from an agent's locally offered models without hardcoding version numbers.
@@ -67,7 +67,7 @@ export function pickModelForTier(agent, tier, availableModels = []) {
 
   const strong = list.find((m) => STRONG_MODEL_RE.test(m.id) || STRONG_MODEL_RE.test(m.label || '')) || list[0];
   const light = list.find((m) => LIGHT_MODEL_RE.test(m.id) || LIGHT_MODEL_RE.test(m.label || '')) || list.at(-1);
-  const middle = list.find((m) => m.id !== strong.id && m.id !== light.id) || strong;
+  const middle = list.find((m) => m.id !== strong.id && m.id !== light.id) || light;
 
   if (tier === 'quick') {
     const up = strong.id !== light.id ? strong : null;
@@ -114,7 +114,7 @@ export function routeQuestion({
   let reason;
 
   // 1. Work on files, whole-book reading, and chapter checks never go to the small model on their own.
-  if (asksForAction(q) || isWork || wholeBook || isCheck || surface === 'work' || surface === 'errand' || surface === 'check') {
+  if ((trigger !== 'stronger' && asksForAction(q)) || isWork || wholeBook || isCheck || surface === 'work' || surface === 'errand' || surface === 'check') {
     tier = (wholeBook || isCheck || kind === 'deep' || q.length > 220) ? 'strong' : 'normal';
     reason = wholeBook ? 'whole-book' : isCheck ? 'chapter-check' : 'work';
   }
@@ -122,6 +122,10 @@ export function routeQuestion({
   else if (trigger === 'stronger') {
     tier = 'strong';
     reason = 'escalated-by-user';
+  }
+  else if (/\b(?:pace|pacing|structure|several chapters|multiple chapters|other chapters|earlier chapters|rest of the (?:scene|chapter|book))\b/i.test(q) && !/\b(?:compare|contrast|critique|analy[sz]e)\b/i.test(q)) {
+    tier = 'normal';
+    reason = 'wider-context';
   }
   // 3. Explicit Quick Ask key (Shift+A): small & fast unless the question is clearly deep/long or user escalated this kind.
   else if (trigger === 'quick') {
@@ -138,7 +142,7 @@ export function routeQuestion({
   }
   // 4. Normal Ask under "Alexandria chooses".
   else {
-    const readingLike = surface === 'reader' || surface === 'library' || surface === 'note' || surface === 'memory';
+    const readingLike = surface === 'reader' || surface === 'library' || surface === 'note' || surface === 'notes' || surface === 'memory' || (surface === 'studio' && sel.length > 0);
     if (kind === 'deep' || q.length > 220 || sel.length > 1200) {
       tier = 'strong';
       reason = kind === 'deep' ? 'deep-question' : 'long-question-or-selection';
@@ -154,7 +158,8 @@ export function routeQuestion({
     }
   }
 
-  const picked = pickModelForTier(agent, tier, availableModels);
+  const needsStrong = tier === 'normal' && (sel.length > 1200 || /\b(?:compare|contrast|comparison)\b/i.test(q));
+  const picked = pickModelForTier(agent, needsStrong && agent !== 'claude' && availableModels?.length === 2 ? 'strong' : tier, availableModels);
   return {
     tier,
     kind,
