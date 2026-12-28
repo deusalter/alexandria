@@ -433,7 +433,7 @@ export function makeWord(o) {
         if (name.name.toLowerCase() !== word.toLowerCase()) {
           const namedAnswer = await o.api('GET', '/api/dictionary/lookup?' + new URLSearchParams({ word: name.name, ...passage, places: '0' })).catch(() => null);
           if (turn !== asked || !leaf) return;
-          if (namedAnswer) lastAnswer = namedAnswer;
+          if (namedAnswer && (!lastAnswer.properName || namedAnswer.found)) lastAnswer = namedAnswer;
         }
         // For a pure character name (no dictionary entry), gather Elsewhere beside So far before painting so both arrive together.
         if (!lastAnswer.found) {
