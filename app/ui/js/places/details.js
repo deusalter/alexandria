@@ -7,7 +7,7 @@ import { emit, on } from '../bus.js';
 import { h, picture as pictureOf } from '../dom.js';
 import { offer, takesBack } from '../mind/templates.js';
 import { choice, count, markChoice, roam, toast } from '../pieces.js';
-import { tell, youSay } from '../read.js';
+import { lastLineChoice, stillReading, tell, youSay } from '../read.js';
 import { behind, back, go, hrefFor, openLabel, openTarget } from '../router.js';
 import { capitals } from '../script.js';
 import { scale, textZoom } from '../scale.js';
@@ -704,6 +704,10 @@ export function mountDetails(page, app, w) {
     factsEl.hidden = !facts.length;
     factsEl.replaceChildren(...facts.flatMap((f, i) => (i ? [h('span', { class: 'sep', 'aria-hidden': 'true' }, '·'), h('span', null, f)] : [h('span', null, f)])));
 
+    if (lastLineChoice(w) === 'read') factsEl.append(h('span', { class: 'sep', 'aria-hidden': 'true' }, '·'),
+      h('button', { type: 'button', class: 'word still-reading', onclick() {
+        stillReading(w); rebuildData(); renderAll(); openBtn.focus({ preventScroll: true });
+      } }, 'Still reading'));
     const label = openLabel(w);
     openBtn.textContent = label;
     openBtn.setAttribute('aria-label', `${label} ${w.title || w.id}`);

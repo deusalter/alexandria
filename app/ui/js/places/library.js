@@ -8,7 +8,7 @@ import { on } from '../bus.js';
 import { h, md } from '../dom.js';
 import { hand } from '../hand.js';
 import { count, pick } from '../pieces.js';
-import { tellAll } from '../read.js';
+import { lastLineChoice, stillReading, tellAll } from '../read.js';
 import { opens } from '../mind/travel.js';
 import { chapterCount, go, openLabel, openTarget, redraw, replace } from '../router.js';
 import { capitals } from '../script.js';
@@ -299,6 +299,9 @@ export function mount(main, r, app) {
     const at = document.activeElement, on = strip.contains(at) && (at.matches('.primary') ? '.primary' : '.lib-details, .lib-go .word');
     const w = A.get(ctx.selected), [book, said, actions] = inHand(w, ctx.open, isManuscript(w) && naming(w));
     if (!isManuscript(w)) {
+      if (lastLineChoice(w) === 'read') actions.append(h('button', { type: 'button', class: 'word still-reading', onclick() {
+        stillReading(w); redraw();
+      } }, 'Still reading'));
       const heading = book.querySelector('h2'); heading.setAttribute('aria-label', heading.textContent); heading.replaceChildren(details(w));
     }
     if (sample) sample.show(w);
