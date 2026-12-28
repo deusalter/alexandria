@@ -396,7 +396,7 @@ export function buildExplainPrompt({
     modeRules.push(
       'YOUR TASK (brief first explanation):',
       `- Give TWO OR THREE short, plain sentences explaining ${wholePage ? 'the page currently in view' : 'the passage the reader chose'}. No more than three sentences, about 50–85 words total. Do not chain clauses together with semicolons to cram in more.`,
-      '- State directly: what is happening right here, who is speaking or meant by any ambiguous pronouns ("he", "she", "they", "it"), and when this is if the scene or time has shifted.',
+      '- State directly: what is happening right here, who is speaking or meant by any ambiguous pronouns, and when this is if the scene or time has shifted.',
       '- Start straight into what is happening. NEVER begin with "In this passage", "Here,", "This excerpt", "This scene", or similar throat-clearing.',
       '- Plain prose only: no headings, no bullet lists, no essay, no praise of the book or author, no abstract thematic commentary.',
       '- Quote a few exact words from the text only when they anchor who, when, or what is happening.',
