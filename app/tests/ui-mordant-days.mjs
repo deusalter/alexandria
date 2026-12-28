@@ -6,6 +6,7 @@ import path from 'node:path';
 import { equal, ok, openReader, select } from './helpers/reader.mjs';
 
 const iso = (ago) => { const d = new Date(Date.now() - ago * 864e5); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
+const LONG = [3, 4, 5, 6, 7, 8, 9].find((ago) => new Date(iso(ago) + 'T12:00').getDay() === 3); // the most words on a Wednesday, whose name is the longest
 const t = await openReader(['w-moby-dick', 'w-phaedrus']), check = t.runner.check, WORDS = 'The hedge has only now begun to close again. ';
 const day = (ago, text) => { const at = path.join(t.dir, 'memory/yours'); fs.mkdirSync(at, { recursive: true }); fs.writeFileSync(path.join(at, `${iso(ago)}-entry.md`), `---\nid: h-${iso(ago)}\ndate: ${iso(ago)}\ntitle: ${iso(ago)}\nkind: journal\n---\n\n${text}\n`); };
 const flowers = (p) => p.$$eval('.db-day', (rows) => Object.fromEntries(rows.map((r) => { const o = r.querySelector('.m-day .m-open'); return [r.dataset.date, o ? +/scale\(([\d.]+)/.exec(o.getAttribute('transform'))[1] : r.querySelector('.m-day .m-bud') ? 'bud' : r.querySelector('.m-one') ? 'leaf' : '']; }).reverse()));
@@ -13,9 +14,9 @@ const leaves = (p) => p.$$eval('.db-day .m-one', (l) => l.map((e) => [e.dataset.
 const mordant = async (p) => { await p.evaluate(() => AX.userSetTheme('mordant', { quiet: true })); await p.waitForSelector('.db .m-grown', { state: 'attached' }); };
 
 await check('a blossom for every day you wrote, wider for more words; a bud for today; a leaf for each place in a book', async () => {
-  day(1, WORDS); day(2, WORDS.repeat(12)); day(5, WORDS.repeat(120)); await t.restart(); const p = await t.page('#human-memory', { ready: '.db' }); await mordant(p);
+  day(1, WORDS); day(2, WORDS.repeat(12)); day(LONG, WORDS.repeat(120)); await t.restart(); const p = await t.page('#human-memory', { ready: '.db' }); await mordant(p);
   await p.waitForFunction((d) => document.querySelectorAll('.m-day .m-open').length === 3 && document.querySelector(`[data-date="${d}"] .m-bud`), iso(0)).catch(async () => { throw new Error('there is ' + JSON.stringify(await flowers(p))); });
-  const f = await flowers(p); ok(f[iso(1)] < f[iso(2)] && f[iso(2)] < f[iso(5)], 'wider with more words: ' + JSON.stringify(f)); equal(await leaves(p), [], 'no leaves yet'); await p.close();
+  const f = await flowers(p); ok(f[iso(1)] < f[iso(2)] && f[iso(2)] < f[iso(LONG)], 'wider with more words: ' + JSON.stringify(f)); equal(await leaves(p), [], 'no leaves yet'); await p.close();
 });
 await check('today opens while you write, and closes when you take the words out again', async () => {
   const p = await t.page('#human-memory', { ready: '.db' }); await mordant(p); const box = p.locator('.today .db-write'); await box.click(); await p.keyboard.type('Rain.'); await p.waitForSelector('.today .m-open'); await box.fill(''); await p.waitForSelector('.today .m-bud'); await p.close();
