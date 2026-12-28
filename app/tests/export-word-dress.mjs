@@ -16,7 +16,7 @@ import { p, says, word } from './helpers/word-draft.mjs';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'written-')), id = 'ms-a', at = path.join(dir, 'manuscripts', id);
 const prose = ['*Aster* **Pebble** <u>Seaweed</u> ==Beacon== ~~Locket~~', '<span class="smallcaps">Kernel</span>',
   '*Windward  \nLeeward*', '*Breakwater', 'Plain afterward.', '_Cockle_ ***Tern*** <i>Harbour</i> <b>Lantern</b> <mark>Sunrise</mark>',
-  'A midline *star stays.', 'Use '+String.fromCharCode(96)+'<b>code</b>'+String.fromCharCode(96)+' as text.', '<i title="bad">Plain</i>'].join('\n\n');
+  'A midline *star stays.', 'See [chart](https://example.org/) for more.', 'Use '+String.fromCharCode(96)+'<b>code</b>'+String.fromCharCode(96)+' as text.', '<i title="bad">Plain</i>'].join('\n\n');
 try {
   fs.mkdirSync(at, { recursive: true });
   fs.writeFileSync(path.join(at, '01.md'), prose);
@@ -33,11 +33,17 @@ try {
   assert.match(xml, /Windward[\s\S]*?<w:br\/>[\s\S]*?Leeward/);
   const back = (await parseDraftBuffer(buffer, 'Shore.docx')).chapters[0].text;
   for (const s of ['*Breakwater*','*Harbour*','**Lantern**','<u>Seaweed</u>','==Beacon==','==Sunrise==','~~Locket~~','<span class="smallcaps">Kernel</span>','*Windward*  \n*Leeward*']) assert.ok(back.includes(s), s+' in '+back);
+  const print = (await buildBook(dir, id)).html;
+  const issues = [];
+  if (!/span\.lead-in,\s*span\.sc\s*\{\s*font-variant-caps: small-caps/.test(print)) issues.push('Lead-in lost small capitals');
+  if (/span\.lead-in,\s*mark/.test(print)) issues.push('Lead-in highlighted');
+  if (!back.includes('[chart](https://example.org/)')) issues.push('Link changed: ' + back);
+  assert.deepEqual(issues, []);
   const incoming = word(p(says('Before ') + '<w:r><w:rPr><w:u w:val="single"/><w:highlight w:val="yellow"/></w:rPr><w:t>lit</w:t></w:r>' + says(' after.')));
   assert.match((await parseDraftBuffer(incoming,'Other.docx')).chapters[0].text, /Before ==<u>lit<\/u>== after/);
   const book = await exportManuscriptEpub(dir, id), epub = new AdmZip(book.buffer);
   const html = epub.getEntries().filter(e=>e.entryName.endsWith('.xhtml')).map(e=>epub.readAsText(e)).join('\n');
-  for (const page of [html, (await buildBook(dir,id)).html]) {
+  for (const page of [html, print]) {
     const text = page.replaceAll('\u00ad','');
     for (const s of ['<u>Seaweed</u>','<mark>Beacon</mark>','<mark>Sunrise</mark>','<em>Harbour</em>','<strong>Lantern</strong>','<em>Breakwater</em>','&lt;b&gt;code&lt;/b&gt;']) assert.ok(text.includes(s), s);
     assert.match(text, /class="(?:sc|small-caps)">Kernel/);
