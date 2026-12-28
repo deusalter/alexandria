@@ -554,7 +554,7 @@ export const nav = {
     else await page.keyboard.press('Control+\\');
     await page.waitForFunction(() => {
       const h = document.getElementById('head');
-      return Boolean(h && !h.inert && h.getBoundingClientRect().left >= -1);
+      return Boolean(h && !h.inert && getComputedStyle(h).visibility !== 'hidden' && h.getBoundingClientRect().left >= -1);
     }, undefined, { timeout: 6000 });
   },
 
@@ -592,9 +592,9 @@ export const nav = {
   async libraryShow(page, name) {
     const inRail = await page.evaluate(() => {
       const d = document.documentElement.dataset;
-      if (d.nav !== 'left') return false;
+      if (d.nav !== 'left' || (d.railFolded === 'true' && d.railPeek !== 'true')) return false;
       const lead = document.querySelector('.page.library:has(> .shelf) .lib-lead > h1');
-      return Boolean(lead && getComputedStyle(lead).display === 'none');
+      return Boolean(lead && (getComputedStyle(lead).display === 'none' || lead.getBoundingClientRect().width <= 2));
     });
     if (inRail) {
       await nav.show(page);
@@ -627,9 +627,9 @@ export const nav = {
     const leftName = pair ? pair[1] : String(name);
     const inRail = await page.evaluate(() => {
       const d = document.documentElement.dataset;
-      if (d.nav !== 'left') return false;
+      if (d.nav !== 'left' || (d.railFolded === 'true' && d.railPeek !== 'true')) return false;
       const lead = document.querySelector('.page.library:has(> .shelf) .lib-lead > h1');
-      return Boolean(lead && getComputedStyle(lead).display === 'none');
+      return Boolean(lead && (getComputedStyle(lead).display === 'none' || lead.getBoundingClientRect().width <= 2));
     });
     if (inRail) {
       await nav.show(page);
