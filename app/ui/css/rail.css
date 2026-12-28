@@ -14,7 +14,7 @@ html[data-nav="left"] {
 }
 @media (max-width: 1366px) {
   html[data-nav="left"] {
-    --rail-w: calc(232 * var(--u));
+    --rail-w: calc(244 * var(--u));
   }
 }
 
@@ -109,6 +109,10 @@ html[data-nav="left"] #rail-resize::after {
 }
 html[data-nav="left"] #rail-resize:is(:hover, :focus-visible, .resizing)::after {
   opacity: .75;
+}
+html[data-nav="left"] #rail-resize:focus-visible {
+  outline: none !important;
+  box-shadow: none !important;
 }
 html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]) #rail-resize {
   pointer-events: none;
@@ -561,6 +565,11 @@ html[data-nav="left"] #rail-here.is-studio .rh-tools-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0;
+}
+html[data-nav="left"] #rail-here.is-studio .rh-tools-grid .rh-item {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 html[data-nav="left"] #rail-here.is-studio .rh-tools-grid .rh-item:nth-child(even) {
   padding-left: var(--s-2);
@@ -1101,6 +1110,9 @@ html[data-nav="left"][data-theme="glossa"] .place.here::after {
 }
 
 /* 8. Fair Sheet — Admiralty hydrographic chart graduated neat-line border */
+html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"])[data-theme="fairsheet"]:not([data-surface="graph"]) #main {
+  left: var(--rail-w);
+}
 html[data-nav="left"][data-theme="fairsheet"] #head {
   background-color: var(--ground);
   border-right: 1px solid var(--ink);

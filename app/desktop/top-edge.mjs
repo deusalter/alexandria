@@ -73,6 +73,7 @@ html.desktop-win :is(#finder, dialog, [popover], .menu-list) {
 }
 html.desktop-win[data-nav="left"]:not(.desktop-fullscreen) .lib-lead,
 html.desktop-win[data-nav="left"]:not(.desktop-fullscreen) .sh-head,
+html.desktop-win[data-nav="left"]:not(.desktop-fullscreen) .tb-head,
 html.desktop-win[data-nav="left"]:not(.desktop-fullscreen) .cd-head,
 html.desktop-win[data-nav="left"]:not(.desktop-fullscreen) .bs-head {
   padding-right: max(var(--edge), calc(var(--desktop-right, 0px) + var(--s-4)));
