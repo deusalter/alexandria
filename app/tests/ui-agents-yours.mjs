@@ -198,6 +198,45 @@ try {
     await page.unroute('**/api/conversations/conv-signed');
   });
 
+  await runner.check('Finishing first evening while /api/agents is still pending still saves the first probe defaults', async () => {
+    await page.evaluate(() => {
+      window.AX?.store?.set('agents.yours', null);
+      window.AX?.store?.set('agents.seen', null);
+    });
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    await page.unroute('**/api/agents');
+    await page.route('**/api/agents', async (r) => {
+      await gate;
+      await r.fulfill({ json: [
+        { id: 'claude', installed: true, signedIn: true, version: '2.1.4' },
+        { id: 'codex', installed: false, signedIn: false, version: null },
+        { id: 'antigravity', installed: false, signedIn: false, version: null },
+      ] });
+    });
+    await open('pharos?station=5');
+    await page.waitForSelector('.ph-open-lib');
+    await page.locator('.ph-open-lib').click();
+    await page.waitForSelector('.lib-title, .shelf');
+    release();
+    await page.waitForFunction(() => Array.isArray(window.AX?.store?.get('agents.yours', null)));
+    const saved = await page.evaluate(() => window.AX?.store?.get('agents.yours', null));
+    assert.deepEqual(saved, ['claude']);
+
+    // Now Codex is installed too; Settings must offer Codex once with Add, not auto-enable it
+    await page.unroute('**/api/agents');
+    await page.route('**/api/agents', (r) => r.fulfill({ json: [
+      { id: 'claude', installed: true, signedIn: true, version: '2.1.4' },
+      { id: 'codex', installed: true, signedIn: true, version: '0.118.0' },
+      { id: 'antigravity', installed: false, signedIn: false, version: null },
+    ] }));
+    await open('settings/agents');
+    await page.waitForSelector('.ag-use[data-agent="codex"]');
+    assert.equal(await page.locator('.ag-use[data-agent="claude"]').getAttribute('aria-pressed'), 'true');
+    assert.equal(await page.locator('.ag-use[data-agent="codex"]').getAttribute('aria-pressed'), 'false');
+    assert.equal((await page.locator('.ag-use[data-agent="codex"]').textContent()).trim(), 'Add');
+  });
+
   await runner.check('No page errors occurred', () => {
     assert.deepEqual(errors, []);
   });
