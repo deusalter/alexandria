@@ -112,10 +112,11 @@ await studioSuite(({ t, check, open, here }) => [
           gpu: props.every((x) => ['opacity', 'transform', 'display'].includes(x)),
           hasBtn: Boolean(btn && br && br.width >= 24 && br.height >= 24),
           inCorner: Boolean(pr && br && br.right <= pr.right + 2 && br.top >= pr.top - 2 && br.right > pr.left + pr.width * 0.6),
+          lastChild: panel?.lastElementChild === btn,
         };
       }, sel);
       ok(info.ov && info.gpu, `${label}: calm overlay transition (${JSON.stringify(info)})`);
-      ok(info.hasBtn && info.inCorner, `${label}: × close button at top-right corner (${JSON.stringify(info)})`);
+      ok(info.hasBtn && info.inCorner && info.lastChild, `${label}: × close button at top-right corner and last in Tab order (${JSON.stringify(info)})`);
       await p.locator(`${sel} .ov-close`).click();
       await p.waitForSelector(`${sel}[hidden]`, { state: 'attached' });
       const after = await caretLine(p);
@@ -156,12 +157,29 @@ await studioSuite(({ t, check, open, here }) => [
     const p = await open(a, `/${t.MS}/02`, await t.context({ viewport: { width: 1920, height: 1080 } }));
     await here(p);
 
-    // Open Find by mouse, verify × button
+    // Open Find by mouse, verify × button is at top-right corner and does not sit between Find and Replace with in Tab order
     await p.locator('.read-foot button:text-is("Find")').click();
     const findSel = '.desk-panel[aria-label="Find"]';
     await p.waitForSelector(`${findSel}:not([hidden])`);
-    ok(await p.locator(`${findSel} .ov-close`).isVisible(), 'Find has visible × button');
-    await p.locator(`${findSel} input`).first().fill('lantern');
+    const findCorner = await p.evaluate((s) => {
+      const panel = document.querySelector(s);
+      const top = panel?.querySelector('.pp-top');
+      const btn = panel?.querySelector('.ov-close');
+      const pr = panel?.getBoundingClientRect();
+      const tr = top?.getBoundingClientRect();
+      const br = btn?.getBoundingClientRect();
+      return {
+        visible: Boolean(btn && br && br.width >= 24 && br.height >= 24),
+        inCorner: Boolean(pr && br && br.right <= pr.right + 2 && br.top >= pr.top - 2 && br.right > pr.left + pr.width * 0.6),
+        noOverlap: Boolean(tr && br && tr.right <= br.left + 1),
+        lastChild: panel?.lastElementChild === btn,
+      };
+    }, findSel);
+    ok(findCorner.visible && findCorner.inCorner && findCorner.noOverlap && findCorner.lastChild, `Find × in corner, no overlap, last in DOM (${JSON.stringify(findCorner)})`);
+    await p.keyboard.press('Control+h');
+    await p.locator(`${findSel} input[aria-label="Find"]`).fill('lantern');
+    await p.keyboard.press('Tab');
+    equal(await p.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Replace with', 'Tab from Find goes straight to Replace with, not ×');
     await p.waitForTimeout(150);
 
     // Click into the manuscript to edit what was found -> Find MUST stay open!
@@ -337,7 +355,25 @@ await studioSuite(({ t, check, open, here }) => [
         });
 
         await p.keyboard.press('Alt+i');
-        await p.waitForFunction(() => document.activeElement?.matches('.ch-plan-slot[data-chapter="2"].is-open .ch-plan-text'));
+        try {
+          await p.waitForFunction(() => document.activeElement?.matches('.ch-plan-slot[data-chapter="2"].is-open .ch-plan-text'));
+        } catch (err) {
+          const diag = await p.evaluate(() => {
+            const slot = document.querySelector('.ch-plan-slot[data-chapter="2"]');
+            const ae = document.activeElement;
+            const v = AX.state.page?.view;
+            return {
+              active: ae ? `${ae.tagName}.${ae.className}` : null,
+              slotClass: slot?.className || null,
+              slotRect: slot ? slot.getBoundingClientRect() : null,
+              scrollTop: v ? Math.round(v.scrollDOM.scrollTop) : null,
+              head: v?.state.selection.main.head ?? null,
+              vp: v?.viewport ?? null,
+              allSlots: [...document.querySelectorAll('.ch-plan-slot')].map((x) => `${x.dataset.chapter}:${x.className}`),
+            };
+          });
+          throw new Error(`${theme}/${spotLabel} open timeout: ${err.message} diag=${JSON.stringify(diag)}`);
+        }
         await p.waitForTimeout(250);
 
         const opened = await p.evaluate(() => {

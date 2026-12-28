@@ -18,7 +18,7 @@ export function makeVersions(o) {
   const button = (word, fn) => h('button', { type: 'button', onclick: fn }, word), marks = button('Changes', () => { plain = !plain; marks.setAttribute('aria-pressed', String(!plain)); then.classList.toggle('plain', plain); }), one = button('Bring back', () => bring(false)), all = button('All of it', () => bring(true)); all.setAttribute('aria-label', 'Bring back all of it');
   marks.setAttribute('aria-pressed', 'true'); marks.title = 'Off: the words as they were'; const foot = h('div', { class: 'pp-foot', hidden: true }, marks, h('span', { class: 'pp-gapx' }), one, all);
   const closeBtn = closeButton(() => close(), { label: 'Close' });
-  const el = calm(h('aside', { class: 'page-panel even desk-panel', 'aria-label': 'Versions', tabindex: '-1', hidden: true }, h('div', { class: 'pp-top pp-new' }, name, keep, closeBtn), box, foot), { from: 'left' }), then = calm(h('div', { class: 'desk-then', hidden: true, tabindex: '0', role: 'region', 'aria-label': 'The chapter then and now' }), { fadeOnly: true }); o.host.append(el); o.page.append(then);
+  const el = calm(h('aside', { class: 'page-panel even desk-panel', 'aria-label': 'Versions', tabindex: '-1', hidden: true }, h('div', { class: 'pp-top pp-new' }, name, keep), box, foot, closeBtn), { from: 'left' }), then = h('div', { class: 'desk-then', hidden: true, tabindex: '0', role: 'region', 'aria-label': 'The chapter then and now' }); o.host.append(el); o.page.append(then);
 
   // ---- what differs from the present ----
   function differ(v) {

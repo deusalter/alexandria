@@ -375,7 +375,15 @@ export function makePlanCards(o) {
     revTick++;
     o.onOpen?.();
 
-    const margin = 24;
+    const margin = 20;
+    const topEdgeOf = (b) => {
+      const head = document.getElementById('head');
+      if (!head) return b.top + margin;
+      const cs = getComputedStyle(head);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) === 0) return b.top + margin;
+      const hr = head.getBoundingClientRect();
+      return Math.max(b.top, hr.height > 0 ? hr.bottom : b.top) + margin;
+    };
     const focusNow = () => {
       if (dead || !opened.has(num)) return false;
       const cur = domByN.get(num);
@@ -390,60 +398,65 @@ export function makePlanCards(o) {
       const r = el.getBoundingClientRect();
       const b = view.scrollDOM.getBoundingClientRect();
       if (r.height <= 0) return false;
-      if (r.top < b.top + margin) {
-        view.scrollDOM.scrollTop += r.top - (b.top + margin);
+      const topEdge = topEdgeOf(b);
+      if (r.top < topEdge) {
+        view.scrollDOM.scrollTop += r.top - topEdge;
       } else if (r.bottom > b.bottom - margin) {
-        view.scrollDOM.scrollTop += Math.min(r.top - (b.top + margin), r.bottom - (b.bottom - margin));
+        view.scrollDOM.scrollTop += Math.min(r.top - topEdge, r.bottom - (b.bottom - margin));
       }
       return true;
     };
     // Take the caret off the manuscript in this very press before any dispatch or next frame can see a key.
     if (focus && !focusNow() && view?.hasFocus) view.contentDOM.blur();
     if (view && !dead) {
-      view.dispatch({ effects: [UPDATE_PLANS.of(revTick)] });
+      const s = focus ? sectionOf(view.state, 'chapter', num) : null;
+      const mounted = Boolean(domByN.get(num)?.wrap.isConnected);
+      const yMargin = Math.min(380, Math.max(margin + 180, Math.round(view.scrollDOM.clientHeight * 0.45)));
+      const effects = [UPDATE_PLANS.of(revTick)];
+      const scrollViaCm = Boolean(focus && !mounted && s);
+      if (scrollViaCm) effects.push(EditorView.scrollIntoView(s.pos, { y: 'start', yMargin }));
+      view.dispatch({ effects });
       if (focus) {
-        const s = sectionOf(view.state, 'chapter', num);
-        view.requestMeasure({
-          read() {
-            const cur = domByN.get(num);
-            if (cur?.wrap.isConnected) {
-              const r = cur.wrap.getBoundingClientRect();
-              const b = view.scrollDOM.getBoundingClientRect();
-              if (r.height > 0) return { connected: true, top: r.top, bottom: r.bottom, bTop: b.top, bBottom: b.bottom };
-            }
-            if (!s) return { connected: false };
-            const inset = parseFloat(getComputedStyle(view.contentDOM).paddingTop) || 0;
-            const block = view.lineBlockAt(s.pos);
-            const prev = block.top > 0 ? view.lineBlockAtHeight(block.top - 1) : null;
-            const topY = prev && prev.from === s.pos && prev.to === s.pos ? prev.top : Math.max(0, block.top - 40);
-            return { connected: false, estTop: Math.max(0, inset + topY - margin) };
-          },
-          write(m) {
-            if (dead || !opened.has(num)) return;
-            if (m.connected) {
-              if (m.top < m.bTop + margin) {
-                view.scrollDOM.scrollTop += m.top - (m.bTop + margin);
-              } else if (m.bottom > m.bBottom - margin) {
-                view.scrollDOM.scrollTop += Math.min(m.top - (m.bTop + margin), m.bottom - (m.bBottom - margin));
-              }
-              focusNow();
-              return;
-            }
-            if (m.estTop != null) view.scrollDOM.scrollTop = m.estTop;
-            let tries = 0;
-            const settle = () => {
-              if (dead || !opened.has(num)) return;
+        const settle = (tries = 0) => {
+          if (dead || !opened.has(num)) return;
+          const cur = domByN.get(num);
+          if (cur?.wrap.isConnected && cur.wrap.getBoundingClientRect().height > 0) {
+            revealWrap(cur.wrap);
+            if (focusNow()) return;
+          }
+          if (tries === 4 && s) {
+            view.dispatch({ effects: [EditorView.scrollIntoView(s.pos, { y: 'start', yMargin })] });
+          }
+          if (tries < 30) requestAnimationFrame(() => settle(tries + 1));
+        };
+        if (scrollViaCm) {
+          requestAnimationFrame(() => settle(0));
+        } else {
+          view.requestMeasure({
+            read() {
               const cur = domByN.get(num);
-              if (cur?.wrap.isConnected && cur.wrap.getBoundingClientRect().height > 0) {
-                focusNow();
-                revealWrap(cur.wrap);
+              if (cur?.wrap.isConnected) {
+                const r = cur.wrap.getBoundingClientRect();
+                const b = view.scrollDOM.getBoundingClientRect();
+                if (r.height > 0) return { connected: true, top: r.top, bottom: r.bottom, topEdge: topEdgeOf(b), bBottom: b.bottom };
+              }
+              return { connected: false };
+            },
+            write(m) {
+              if (dead || !opened.has(num)) return;
+              if (m.connected) {
+                if (m.top < m.topEdge) {
+                  view.scrollDOM.scrollTop += m.top - m.topEdge;
+                } else if (m.bottom > m.bBottom - margin) {
+                  view.scrollDOM.scrollTop += Math.min(m.top - m.topEdge, m.bottom - (m.bBottom - margin));
+                }
+                if (!focusNow()) requestAnimationFrame(() => settle(0));
                 return;
               }
-              if (++tries < 12) requestAnimationFrame(settle);
-            };
-            requestAnimationFrame(settle);
-          },
-        });
+              requestAnimationFrame(() => settle(0));
+            },
+          });
+        }
       } else {
         view.requestMeasure();
       }

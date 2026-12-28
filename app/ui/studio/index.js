@@ -488,7 +488,7 @@ export function mount(host, route, ctx) {
           if (desk?.citingOpen) return false;
           if (desk?.hushSuggestion?.()) return true;
           const { main } = st().selection, chose = !only && e.target === view.contentDOM && !main.empty;
-          if (chose) { view.dispatch({ selection: { anchor: main.head } }); return true; }
+          if (chose) { view.dispatch({ selection: { anchor: main.head } }); if (root.classList.contains('away')) wake(); return true; }
         }
         if (find?.open) { find.close(true); return true; }
         if (!only && closeLastAside()) { wake(); return true; }
