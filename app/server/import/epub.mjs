@@ -26,6 +26,7 @@ import {
   todayIso,
   wordNumberToInt,
 } from './common.mjs';
+import { promotePlainChaptersInEpubDocs } from './plain-chapters.mjs';
 import {
   FORBIDDEN_TAGS,
   isElement,
@@ -1189,7 +1190,7 @@ function entriesOf(items) {
     while (says(items[i + 1]) && !isWord(items[i + 1])) {
       const it = items[++i], own = it.lines || it.text.split('\n').map((text) => ({ text })), on = /^[,;:.]/.test(it.text) && all.lines.length === 1, at = all.text.length + !on;   // Brine, what it is, 4.
       if (on) all.lines[0].text += own[0].text; all.lines.push(...own.slice(+on).map((l) => ({ ...l, indent: 1 + (l.indent || 0) }))); all.text += (on ? '' : '\n') + it.text;
-      for (const k of ['em', 'strong', 'sc', 'u', 'mark', 'strike']) all[k] = [...(all[k] || []), ...(it[k] || []).map(([s, e, ...more]) => [s + at, e + at, ...more])];
+      for (const k of ['em', 'strong', 'sc', 'u', 'mark', 'strike', '_code']) all[k] = [...(all[k] || []), ...(it[k] || []).map(([s, e, ...more]) => [s + at, e + at, ...more])];
       all.ids = [...(all.ids || []), ...(it.ids || [])]; all.fnHrefs = [...(all.fnHrefs || []), ...(it.fnHrefs || []).map((r) => ({ ...r, at: r.at + at, markerStart: r.markerStart + at, markerEnd: r.markerEnd + at }))];
     }
     out.push(all);
@@ -1940,7 +1941,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     const marks = it.fnHrefs.map((ref) => ({ ...ref, entry: globalFnByFileFrag.get(`${(ref.targetPath || file).toLowerCase()}#${ref.frag}`) }))
       .filter((r) => r.entry && (r.canStripMarker || (r.entry.called && r.mark === r.entry.mark)) && r.markerEnd > r.markerStart).sort((a, b) => b.markerStart - a.markerStart);
     if (!marks.length) continue;
-    const ranges = ['em', 'strong', 'sc', 'u', 'mark', 'strike', 'ruby'].filter((k) => it[k]), own = (list) => (list || []).map((r) => [...r]), was = it.text;
+    const ranges = ['em', 'strong', 'sc', 'u', 'mark', 'strike', '_code', 'ruby'].filter((k) => it[k]), own = (list) => (list || []).map((r) => [...r]), was = it.text;
     it.whole = { text: was, fnHrefs: it.fnHrefs, ...Object.fromEntries(ranges.map((k) => [k, it[k]])) };
     for (const k of ranges) it[k] = own(it[k]);
     withoutMarks(it, marks); it.fnHrefs = [];
@@ -1958,7 +1959,16 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
   };
   captionsUnderPictures(extractedDocs.map((d) => d.docData));
   const ledTo = new Map([...tocByFile].map(([file, entries]) => [file, new Set(entries.map((e) => e.fragment || ''))]));
-  const plainLines = chaptersInPlainLines(extractedDocs, (file) => ledTo.get(file)) || chaptersInBoldLines(extractedDocs, chosenToc.flat.length) || chaptersInEastLines(extractedDocs, chosenToc.flat.length) || chaptersUnderDrawnTitles(extractedDocs);
+  const plainLines = chaptersInPlainLines(extractedDocs, (file) => ledTo.get(file))
+    || chaptersInBoldLines(extractedDocs, chosenToc.flat.length)
+    || chaptersInEastLines(extractedDocs, chosenToc.flat.length)
+    || chaptersUnderDrawnTitles(extractedDocs)
+    || promotePlainChaptersInEpubDocs(extractedDocs, {
+      title: title || '',
+      author: author || '',
+      subjects: subjects || [],
+      tocCount: chosenToc.flat.length,
+    });
 
   // 4. Split documents into sections, merging spine-chunk continuations
   let rawSections = [];
@@ -1986,7 +1996,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     for (let si = 0; si < sections.length; si++) {
       const sec = sections[si];
       sec.isBeforeBodymatter = !passedBodymatter;
-      if (plainLines && sec.leadingHeadings.length && VAGUE_RE.test(cleanHeadingTitle(sec.tocTitle))) sec.tocTitle = '';
+      if (plainLines && sec.leadingHeadings.length && (VAGUE_RE.test(cleanHeadingTitle(sec.tocTitle)) || (sec.tocTitle && sameTitle(sec.tocTitle) === sameTitle(title)))) sec.tocTitle = '';
       const index = rawSections.at(-1), within = inIndex(sec), goesOn = within && index && isIndex(index);
       if (within && !goesOn) {   // the first words of an index whose title has a leaf to itself
         const at = sec.tocAncestors.findIndex((a) => INDEX_RE.test(cleanHeadingTitle(a)));
@@ -2315,12 +2325,14 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
 
       if (item.em && item.em.length) block.em = item.em;
       if (item.strong && item.strong.length) block.strong = item.strong;
-      for (const key of ['sc', 'u', 'mark', 'strike']) if (item[key]?.length) block[key] = item[key];
+      for (const key of ['sc', 'u', 'mark', 'strike', '_code']) if (item[key]?.length) block[key] = item[key];
       if (item.ruby && item.ruby.length) block.ruby = item.ruby;
       if (item.dropcap) block.dropcap = item.dropcap;
       if (item.dir) block.dir = item.dir;
       if (item.lang) block.lang = item.lang;
       if (item.pageLabel) block.pageLabel = item.pageLabel;
+      if (item.endsSoftHyphen) block._endsSoftHyphen = true;
+      if (item.lineHyphenAt && item.lineHyphenAt.length) block._lineHyphenAt = item.lineHyphenAt;
 
       if (block.dir === 'rtl') overallRtlChars++;
       overallTotalBlocks++;
@@ -2366,7 +2378,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
 
           if (block.em) block.em = block.em.filter(([s, e]) => e > s);
           if (block.strong) block.strong = block.strong.filter(([s, e]) => e > s);
-          for (const key of ['sc', 'u', 'mark', 'strike']) if (block[key]) {
+          for (const key of ['sc', 'u', 'mark', 'strike', '_code']) if (block[key]) {
             block[key] = block[key].filter(([s, e]) => e > s);
             if (!block[key].length) delete block[key];
           }
@@ -2449,6 +2461,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
       ...(entry.strong ? { strong: entry.strong } : {}),
       ...(entry.sc ? { sc: entry.sc } : {}),
       ...Object.fromEntries(['u', 'highlight', 'strike'].filter(k => entry[k]).map(k => [k, entry[k]])),
+      ...(entry._code ? { _code: entry._code } : {}),
       ...(entry.ruby ? { ruby: entry.ruby } : {}),
     }));
 
@@ -2546,7 +2559,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     if (INDEX_RE.test(cleanHeadingTitle(node.label))) { resolvedId ||= children.find((c) => c.textId)?.textId; children = []; }
     if (!resolvedId && children.length === 0) return null;
     return {
-      label: EDITIONS_RE.test(node.label) ? 'Other editions' : cleanHeadingTitle((plainLines && VAGUE_RE.test(cleanHeadingTitle(node.label)) && titles.get(resolvedId)) || called(pLower, node.fragment, node.label)) || 'Section',
+      label: EDITIONS_RE.test(node.label) ? 'Other editions' : cleanHeadingTitle((plainLines && (VAGUE_RE.test(cleanHeadingTitle(node.label)) || sameTitle(node.label) === sameTitle(title)) && titles.get(resolvedId)) || called(pLower, node.fragment, node.label)) || 'Section',
       ...(resolvedId ? { textId: resolvedId, chars: charsByTextId.get(resolvedId) ?? 0 } : {}),
       depth: node.depth || 0,
       ...(children.length ? { children } : {}),

@@ -1,25 +1,31 @@
-/* What a book is called, whose it is and how it is bound, for you to put right. Every field keeps itself. */
+/* One book on the table: its true thickness, where you have read, your marks and notes as slips,
+   and every cataloguing detail tucked quietly behind "Edit details". */
 import { A, api, coverOf, nameless, newCover, refresh } from '../archive.js';
 import { marksGo } from '../adding.js';
-import { emit } from '../bus.js';
-import { keyed } from '../commands.js';
+import { askOpen } from '../ask.js';
+import { emit, on } from '../bus.js';
 import { h, picture as pictureOf } from '../dom.js';
 import { offer, takesBack } from '../mind/templates.js';
-import { choice, markChoice, roam, toast } from '../pieces.js';
+import { choice, count, markChoice, roam, toast } from '../pieces.js';
 import { tell, youSay } from '../read.js';
-import { behind, back, go, openTarget } from '../router.js';
+import { behind, back, go, hrefFor, openLabel, openTarget } from '../router.js';
 import { capitals } from '../script.js';
+import { scale, textZoom } from '../scale.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { currentTheme, slot } from '../themes.js';
 import { yearOf } from '../years.js';
-import { fitTitle, inHand, nextTo } from './library.js';
-import { scale, textZoom } from '../scale.js';
+import { createFlatBookRenderer } from './book-draw.js';
+import { buildBlockPositions, createBookPageModel } from './book-pages-count.js';
+import { nextTo } from './library.js';
 
-const CLOTHS = Object.entries({ '#7E1F22': 'Oxblood', '#A3262F': 'Madder', '#B8431F': 'Vermilion', '#A8552D': 'Rust', '#C9952F': 'Ochre', '#D0AE45': 'Straw', '#7C7C38': 'Olive', '#55643A': 'Moss', '#2F4F3A': 'Forest', '#1F3B33': 'Bottle green', '#2A6A6F': 'Teal', '#4F827C': 'Verdigris',
-  '#5C7C90': 'Slate', '#1F3F5F': 'Navy', '#27408B': 'Ultramarine', '#232A4D': 'Midnight', '#4B2A45': 'Plum', '#7A2340': 'Wine', '#9C8BA6': 'Lilac', '#C9B79A': 'Sand', '#E0D6C0': 'Linen', '#EDE6D6': 'Ivory', '#5A3A26': 'Tobacco', '#1A1817': 'Black' });
+const CLOTHS = Object.entries({
+  '#7E1F22': 'Oxblood', '#A3262F': 'Madder', '#B8431F': 'Vermilion', '#A8552D': 'Rust', '#C9952F': 'Ochre', '#D0AE45': 'Straw',
+  '#7C7C38': 'Olive', '#55643A': 'Moss', '#2F4F3A': 'Forest', '#1F3B33': 'Bottle green', '#2A6A6F': 'Teal', '#4F827C': 'Verdigris',
+  '#5C7C90': 'Slate', '#1F3F5F': 'Navy', '#27408B': 'Ultramarine', '#232A4D': 'Midnight', '#4B2A45': 'Plum', '#7A2340': 'Wine',
+  '#9C8BA6': 'Lilac', '#C9B79A': 'Sand', '#E0D6C0': 'Linen', '#EDE6D6': 'Ivory', '#5A3A26': 'Tobacco', '#1A1817': 'Black',
+});
 const list = s => s.split(',').map(x => x.trim()).filter(Boolean);
-/** name, label, what stands in it, and what is written when it changes (null: it may not be empty). */
 const FIELDS = [
   ['title', 'Title', w => w.title, v => (v ? { title: v } : null)],
   ['short', 'Short title', w => w.short, v => ({ short: v })],
@@ -36,6 +42,7 @@ const KEPT = ['title', 'short', 'author', 'authorSort', 'translator', 'year', 'y
 const reading = w => (/reading/i.test(w.status || '') ? 'reading' : /^read$/i.test(w.status || '') ? 'read' : 'unread');
 const same = (a, b) => (a || '').toLowerCase() === (b || '').toLowerCase();
 const light = c => { const n = parseInt(c.slice(1), 16); return (.3 * (n >> 16 & 255) + .59 * (n >> 8 & 255) + .11 * (n & 255)) > 140; };
+
 function ocrLanguageLabel(raw) {
   const s = String(raw || '').trim();
   if (!s) return 'English';
@@ -49,10 +56,51 @@ function ocrLanguageLabel(raw) {
   return s;
 }
 
+const fmtDate = iso => {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+};
+
+const classifyHour = iso => {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'lamp';
+  const hr = d.getHours();
+  if (hr >= 5 && hr < 12) return 'morning';
+  if (hr >= 12 && hr < 18) return 'noon';
+  if (hr >= 18 && hr < 23) return 'lamp';
+  return 'night';
+};
+
+function cleanChapterLabel(label) {
+  let s = String(label || '').replace(/^CHAPTER\s+(\d+)\.\s*/i, 'Ch. $1 · ').trim();
+  const letters = s.replace(/[^A-Za-z]/g, '');
+  // Tone down shouting ALL-CAPS headings from old sources while preserving Roman numerals
+  if (letters.length >= 4 && s === s.toUpperCase() && s !== s.toLowerCase()) {
+    const MINOR = new Set(['a', 'an', 'and', 'as', 'at', 'by', 'for', 'from', 'in', 'of', 'on', 'or', 'the', 'to', 'with']);
+    const ROMAN = /^[IVXLCDM]+$/;
+    s = s.replace(/[A-Za-z]+/g, (word, offset) => {
+      if (ROMAN.test(word) && word.length <= 5) return word;
+      const low = word.toLowerCase();
+      if (offset > 0 && MINOR.has(low)) return low;
+      return low.charAt(0).toUpperCase() + low.slice(1);
+    });
+  }
+  return s;
+}
+const wrapQuote = s => {
+  const t = String(s || '').trim();
+  return /^[“"‘'«]/.test(t) ? t : `“${t}”`;
+};
+
 /** For a theme that cannot draw one book alone. */
 export function plainBook(el, ctx) {
-  el._update = () => { const w = ctx.all[0], c = w.spineColor || '#7a6a58', picture = w.cover && w.binding !== 'cloth';
-    el.replaceChildren(h('div', { class: 'det-book' + (light(c) ? ' light' : ''), style: { background: c } }, picture ? pictureOf(coverOf(w)) : [h('b', capitals(w.short || w.title), w.short || w.title), h('span', null, w.author)])); };
+  el._update = () => {
+    const w = ctx.all[0], c = w.spineColor || '#7a6a58', picture = w.cover && w.binding !== 'cloth';
+    el.replaceChildren(h('div', { class: 'det-book' + (light(c) ? ' light' : ''), style: { background: c } },
+      picture ? pictureOf(coverOf(w)) : [h('b', capitals(w.short || w.title), w.short || w.title), h('span', null, w.author)]));
+  };
   el._update();
 }
 
@@ -60,37 +108,56 @@ export function plainBook(el, ctx) {
 async function remove(w, button, fields, keepAll) {
   button.disabled = true; button.textContent = 'Removing…'; fields.inert = true;
   const stay = () => { button.disabled = fields.inert = false; button.textContent = 'Remove'; };
-  if (!await keepAll()) { stay(); return; } // something you wrote is not kept yet, and says so
+  if (!await keepAll()) { stay(); return; }
   try {
     const next = nextTo(w.id), gone = await api('DELETE', '/api/works/' + encodeURIComponent(w.id));
-    if (next) store.set('libSel', next); // you stay where you were on the shelf
+    if (next) store.set('libSel', next);
     await refresh(); go('#library', { replace: true });
     toast(`Removed “${w.short || w.title}”.`, 12000, { label: 'Undo', run: () => putBack(gone.id) });
   } catch (e) { stay(); toast(e.message, 6000); }
 }
+
 export async function putBack(id) {
-  try { const { work } = await api('POST', `/api/trash/${encodeURIComponent(id)}/restore`); await refresh(); if (state.route.surface === 'library') go('#library/' + work.id, { replace: true }); return work; } catch (e) { toast(e.message, 6000); return null; }
+  try {
+    const { work } = await api('POST', `/api/trash/${encodeURIComponent(id)}/restore`);
+    await refresh();
+    if (state.route.surface === 'library') go('#library/' + work.id, { replace: true });
+    return work;
+  } catch (e) { toast(e.message, 6000); return null; }
 }
 
-export function mountDetails(page, app, w) {
-  const close = () => { const from = behind(); if (from && /^#library(\/|$)/.test(from.hash) && !from.hash.endsWith('/details')) back(); else go('#library/' + w.id, { replace: true }); };
-  const shelf = h('div', { class: 'shelf', 'aria-hidden': 'true' }), strip = h('section', { class: 'lib-hand' }), fields = h('div', { class: 'det-fields' });
-  page.classList.add('details');
-  page.append(h('div', { class: 'lib-lead' }, h('h1', null, 'Details'), h('div', { class: 'lib-do' }, h('button', { type: 'button', class: 'word', ...keyed('Esc', 'Close'), onclick: close }, 'Close'))), h('div', { class: 'det-body' }, shelf, fields), strip);
+/** Build the edit sheet (every existing cataloguing field, Cover/Cloth, Remove) mounted lazily behind "Edit details". */
+function createEditSheet(w, app, onUpdated, onClose) {
+  const sheet = h('div', { class: 'det-sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Edit details', hidden: true });
+  const top = h('div', { class: 'det-sheet-head' },
+    h('h2', null, 'Edit details'),
+    h('button', { type: 'button', class: 'word', onclick: () => closeSheet() }, 'Done'));
+  const shelf = h('div', { class: 'shelf', 'aria-hidden': 'true' });
+  const fields = h('div', { class: 'det-fields' });
+  const foot = h('div', { class: 'det-sheet-foot' });
+  const body = h('div', { class: 'det-body' }, shelf, fields);
+  sheet.append(top, body, foot);
 
-  // ----- keeping -----
-  let writing = Promise.resolve(); // one at a time, in the order you made them
-  const everyCopy = () => new Set([w, A.get(w.id) || w]); // the books may have been read again since, while others were added
+  let writing = Promise.resolve();
+  const everyCopy = () => new Set([w, A.get(w.id) || w]);
   const write = (patch, opts) => {
     const before = Object.fromEntries(Object.keys(patch).map(k => [k, w[k]]));
-    for (const x of everyCopy()) Object.assign(x, patch); // every place shows it at once
+    for (const x of everyCopy()) Object.assign(x, patch);
     const unsay = patch.status && youSay(A.get(w.id) || w, patch.status);
     const done = writing.then(() => api('PATCH', '/api/works/' + encodeURIComponent(w.id), patch, opts)).then(({ work }) => {
       for (const x of everyCopy()) { for (const k of KEPT) if (k in work) x[k] = work[k]; nameless(x); tell(x); }
-      emit('archive:changed', { changes: [{ kind: 'work', action: 'change', id: w.id }] }); draw();
-    }, e => { if (unsay) unsay(); for (const x of everyCopy()) { for (const k in before) if (x[k] === patch[k]) x[k] = before[k]; if (unsay) tell(x); } throw e; });
-    writing = done.catch(() => {}); return done;
+      emit('archive:changed', { changes: [{ kind: 'work', action: 'change', id: w.id }] });
+      drawForm();
+      onUpdated();
+    }, e => {
+      if (unsay) unsay();
+      for (const x of everyCopy()) { for (const k in before) if (x[k] === patch[k]) x[k] = before[k]; if (unsay) tell(x); }
+      throw e;
+    });
+    writing = done.catch(() => {});
+    return done;
   };
+
   const rows = [];
   function field([id, label, of, patchOf]) {
     const text = () => String(of(w) ?? '');
@@ -99,17 +166,28 @@ export function mountDetails(page, app, w) {
     let kept = text(), was = kept, wait = 0;
     box.value = kept;
     const say = (words, name, run) => said.replaceChildren(words, ...(name ? [' ', h('button', { type: 'button', class: 'word', onclick: run }, name)] : []));
-    /** Resolves to false when what you wrote could not be kept. */
     async function keep({ undone = false, ...opts } = {}) {
       clearTimeout(wait);
       const value = id === 'note' ? box.value : box.value.trim(); if (value === kept) return true;
-      const patch = patchOf(value); if (!patch) return true; // emptied: it is put back when you leave it
+      const patch = patchOf(value); if (!patch) return true;
       const before = kept; kept = value;
-      try { await write(patch, opts); if (undone) say('Undone'); else say('Saved', 'Undo', () => { box.value = was; box.dispatchEvent(new Event('input')); keep({ undone: true }); box.focus(); }); return true; }
-      catch (e) { if (kept === value) kept = before; if (said.isConnected) say('Not saved.', 'Try again', () => keep()); else toast(e.message, 6000); return false; }
+      try {
+        await write(patch, opts);
+        if (undone) say('Undone');
+        else say('Saved', 'Undo', () => { box.value = was; box.dispatchEvent(new Event('input')); keep({ undone: true }); box.focus(); });
+        return true;
+      } catch (e) {
+        if (kept === value) kept = before;
+        if (said.isConnected) say('Not saved.', 'Try again', () => keep());
+        else toast(e.message, 6000);
+        return false;
+      }
     }
-    // One line stays one line, whatever is pasted.
-    const flat = () => { if (id === 'note' || !box.value.includes('\n')) return; const line = s => s.replace(/\s*\n\s*/g, ' '), at = line(box.value.slice(0, box.selectionEnd)).length; box.value = line(box.value); box.setSelectionRange(at, at); };
+    const flat = () => {
+      if (id === 'note' || !box.value.includes('\n')) return;
+      const line = s => s.replace(/\s*\n\s*/g, ' '), at = line(box.value.slice(0, box.selectionEnd)).length;
+      box.value = line(box.value); box.setSelectionRange(at, at);
+    };
     box.addEventListener('focus', () => { was = kept; });
     box.addEventListener('input', () => { flat(); said.replaceChildren(); clearTimeout(wait); wait = setTimeout(keep, 900); });
     box.addEventListener('change', () => { if (!box.value.trim() && !patchOf('')) box.value = kept; keep(); });
@@ -117,36 +195,31 @@ export function mountDetails(page, app, w) {
     rows.push({ keep, follow: () => { if (document.activeElement !== box && box.value === kept) box.value = kept = text(); } });
     return h('div', { class: 'det-row' + (id === 'note' ? ' tall' : '') }, h('label', { for: 'det-' + id }, label), box, said, id === 'note' ? bookNames(box) : null);
   }
-  /** An empty note of yours, once you are in it: the templates for a book lie in it, under where you write. Their room is there before, so nothing moves. */
+
   function bookNames(box) {
     let given = null;
     const names = offer('book', {
       empty: () => !box.value.trim(),
       vars: () => ({ book: w.title, author: w.author, bookYear: w.yearLabel || w.year }),
       give: (text, at) => {
-        box.value = text;
-        given = box.value; // as the field holds it, which has one kind of line end
-        box.focus();
+        box.value = text; given = box.value; box.focus();
         const to = text.slice(0, at).replace(/\r\n/g, '\n').length;
-        box.setSelectionRange(to, to);
-        box.dispatchEvent(new Event('input'));
+        box.setSelectionRange(to, to); box.dispatchEvent(new Event('input'));
       },
       back: () => box.focus(),
     });
     takesBack(box, () => given);
     const held = h('div', { class: 'det-names' }, names);
-    box.addEventListener('input', () => {
-      if (!names.hidden) held.style.minHeight = held.offsetHeight + 'px'; // what is around stays where it is while you write
-      names.sync();
-    });
+    box.addEventListener('input', () => { if (!names.hidden) held.style.minHeight = held.offsetHeight + 'px'; names.sync(); });
     box.addEventListener('keydown', e => { if (e.key === 'ArrowDown' && !box.value.trim() && names.first()) e.preventDefault(); });
     return held;
   }
+
   const row = (label, what) => h('div', { class: 'det-row' }, h('span', null, label), what);
-  const set = async (patch, mark) => { mark(); try { await write(patch); } catch (e) { toast(e.message, 6000); draw(); } };
+  const set = async (patch, mark) => { mark(); try { await write(patch); } catch (e) { toast(e.message, 6000); drawForm(); } };
   const status = choice('Reading', [['unread', 'Not begun'], ['reading', 'Reading'], ['read', 'Read']], reading(w), id => set({ status: id }, () => markChoice(status, id)));
   const bound = () => (w.binding === 'cloth' ? 'cloth' : 'picture');
-  let wished = 0; // what you choose while a picture is still coming counts, and not the picture
+  let wished = 0;
   const binding = choice('Cover', [['picture', 'Picture'], ['cloth', 'Cloth']], bound(), id => { wished++; return set({ binding: id }, () => markChoice(binding, id)); });
   const pictures = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', hidden: true, onchange: () => { const [file] = pictures.files; pictures.value = ''; if (file) wearPicture(file); } });
   const another = h('button', { type: 'button', class: 'word', onclick: () => pictures.click() });
@@ -154,63 +227,928 @@ export function mountDetails(page, app, w) {
     another.disabled = true; const mine = ++wished;
     try {
       const { work } = await api('PUT', `/api/works/${encodeURIComponent(w.id)}/cover`, file, { raw: true, headers: { 'Content-Type': file.type || 'application/octet-stream' } });
-      for (const x of everyCopy()) Object.assign(x, { cover: work.cover, spineColor: work.spineColor, coverLost: false }); newCover(w); if (mine === wished) await write({ binding: 'picture' });
+      for (const x of everyCopy()) Object.assign(x, { cover: work.cover, spineColor: work.spineColor, coverLost: false });
+      newCover(w); if (mine === wished) await write({ binding: 'picture' });
     } catch (e) { toast(e.message, 6000); }
-    another.disabled = false; if (document.activeElement === document.body) another.focus({ preventScroll: true }); draw();
+    another.disabled = false; if (document.activeElement === document.body) another.focus({ preventScroll: true });
+    drawForm(); onUpdated();
   }
   const dye = c => set({ spineColor: c }, () => markChoice(cloth, c));
   const cloth = h('div', { class: 'det-cloth', role: 'radiogroup', 'aria-label': 'Cloth' }); roam(cloth, dye);
-  let came = null; // a colour that is none of the cloths: the file's own, or your picture's
+  let came = null;
   function dyes() {
     const known = CLOTHS.find(([c]) => same(c, w.spineColor)), other = !known && w.spineColor;
-    if (!cloth.firstChild || (other && !same(other, came))) { came = other || came;
-      cloth.replaceChildren(...[...(came ? [[came, 'As it came']] : []), ...CLOTHS].map(([c, name]) => h('button', { type: 'button', role: 'radio', 'data-id': c, 'aria-label': name, title: name, style: { '--dye': c }, onclick: () => dye(c) }))); }
-    markChoice(cloth, known ? known[0] : other ? came : null); if (!w.spineColor) cloth.firstChild.tabIndex = 0;
+    if (!cloth.firstChild || (other && !same(other, came))) {
+      came = other || came;
+      cloth.replaceChildren(...[...(came ? [[came, 'As it came']] : []), ...CLOTHS].map(([c, name]) =>
+        h('button', { type: 'button', role: 'radio', 'data-id': c, 'aria-label': name, title: name, style: { '--dye': c }, onclick: () => dye(c) })));
+    }
+    markChoice(cloth, known ? known[0] : other ? came : null);
+    if (!w.spineColor && cloth.firstChild) cloth.firstChild.tabIndex = 0;
   }
-  const made = FIELDS.map(field), clothRow = row('Cloth', cloth), dyed = () => { dyes(); clothRow.firstChild.textContent = w.cover && w.binding !== 'cloth' ? 'Spine' : 'Cloth'; }; // behind a picture only the spine is seen
+
+  const made = FIELDS.map(field), clothRow = row('Cloth', cloth);
+  const dyed = () => { dyes(); clothRow.firstChild.textContent = w.cover && w.binding !== 'cloth' ? 'Spine' : 'Cloth'; };
   const ocrRow = w.machineReading ? row('Text', h('span', { class: 'det-val' }, 'Read by a machine · ' + ocrLanguageLabel(w.ocr?.language || w.language))) : null;
-  // Chapters an earlier version of the app left out, which came since. They can go again, and come back once more.
   const addedRow = row('Added later');
   function sayAdded() {
-    const came = (A.get(w.id) || w).addedLater?.texts || []; addedRow.hidden = !came.length;
-    addedRow.replaceChildren(addedRow.firstChild, h('div', { class: 'det-cover' }, came.map(t => h('a', { class: 'word', href: '#reader/' + t.id }, t.title)), h('button', { type: 'button', class: 'word', onclick: e => addedGo(e.target, 'DELETE') }, 'Take out')));
+    const cameLater = (A.get(w.id) || w).addedLater?.texts || [];
+    addedRow.hidden = !cameLater.length;
+    addedRow.replaceChildren(addedRow.firstChild, h('div', { class: 'det-cover' },
+      cameLater.map(t => h('a', { class: 'word', href: '#reader/' + t.id }, t.title)),
+      h('button', { type: 'button', class: 'word', onclick: e => addedGo(e.target, 'DELETE') }, 'Take out')));
   }
   async function addedGo(button, how) {
     if (button) button.disabled = true;
-    try { await writing; await api(how, `/api/works/${encodeURIComponent(w.id)}/added`); await refresh(); if (how === 'DELETE') toast('Taken out.', 12000, { label: 'Undo', run: () => addedGo(null, 'POST') }); }
-    catch (e) { toast(e.message, 12000, how === 'POST' ? { label: 'Try again', run: () => addedGo(null, how) } : undefined); }
-    if (page.isConnected) { sayAdded(); (button ? status.querySelector('[tabindex="0"]') : addedRow.querySelector('button'))?.focus({ preventScroll: true }); }
+    try {
+      await writing; await api(how, `/api/works/${encodeURIComponent(w.id)}/added`); await refresh();
+      if (how === 'DELETE') toast('Taken out.', 12000, { label: 'Undo', run: () => addedGo(null, 'POST') });
+    } catch (e) { toast(e.message, 12000, how === 'POST' ? { label: 'Try again', run: () => addedGo(null, how) } : undefined); }
+    if (sheet.isConnected) { sayAdded(); (button ? status.querySelector('[tabindex="0"]') : addedRow.querySelector('button'))?.focus({ preventScroll: true }); }
   }
   sayAdded();
-  // Marks that went to their words when the book was read in again.
+
   const moved = A.annotations.filter(a => a.was && a.was.target !== a.target && a.workId === w.id).length;
-  const movedRow = moved ? row('Marks', h('div', { class: 'det-cover' }, h('span', { class: 'det-val' }, `${moved.toLocaleString()} moved to ${moved === 1 ? 'its' : 'their'} words`), h('button', { type: 'button', class: 'word', onclick: async ({ target }) => { target.disabled = true; if (!await marksGo([w.id], 'back')) { target.disabled = false; target.focus(); } } }, 'Step back'))) : null;
-  fields.append(h('div', null, made.slice(0, 7)), h('div', null, row('Reading', status), made.slice(7), ocrRow, addedRow, movedRow, row('Cover', h('div', { class: 'det-cover' }, binding, another, pictures)), clothRow));
+  const movedRow = moved ? row('Marks', h('div', { class: 'det-cover' },
+    h('span', { class: 'det-val' }, `${moved.toLocaleString()} moved to ${moved === 1 ? 'its' : 'their'} words`),
+    h('button', { type: 'button', class: 'word', onclick: async ({ target }) => { target.disabled = true; if (!await marksGo([w.id], 'back')) { target.disabled = false; target.focus(); } } }, 'Step back'))) : null;
 
-  // ----- the book itself, bound as you say -----
-  const U = () => scale * textZoom();
-  const ctx = { alone: true, all: [w], works: [w], groups: [{ name: '', ids: [w.id] }], selected: w.id, matches: null, select() {}, open: () => app.go(openTarget(w.id)), room: () => ({ row: shelf.clientHeight, case: shelf.clientHeight }) };
-  const fit = () => page.style.setProperty('--book-w', Math.min(420 * U(), shelf.clientHeight - 160 * U()) * .66 + 'px');
-  if (currentTheme().outlines) slot('shelf', shelf, ctx, plainBook); else plainBook(shelf, ctx);
-  const removing = h('button', { type: 'button', class: 'word', onclick: () => remove(w, removing, fields, async () => { await writing; return keepAll(); }) }, 'Remove');
+  fields.append(
+    h('div', null, made.slice(0, 7)),
+    h('div', null, row('Reading', status), made.slice(7), ocrRow, addedRow, movedRow, row('Cover', h('div', { class: 'det-cover' }, binding, another, pictures)), clothRow),
+  );
+
   const keepAll = async opts => (await Promise.all(rows.map(r => r.keep(opts)))).every(Boolean);
-  function draw() {
-    if (!page.isConnected) return;
-    rows.forEach(r => r.follow()); dyed(); markChoice(status, reading(w)); binding.hidden = !w.cover; another.textContent = w.cover ? 'Another picture' : 'Choose a picture'; markChoice(binding, bound());
-    if (shelf._update) shelf._update(ctx);
-    // The buttons stay the same ones: one you are pressing must still be there when you let go.
-    const [book, ways] = inHand({ ...w, note: '' }, ctx.open).filter(Boolean), way = strip.querySelector('.primary'); // your note stands in its field
-    if (!way) { ways.append(removing); strip.append(book, ways); } else { strip.firstChild.replaceWith(book); way.ariaLabel = ways.querySelector('.primary').ariaLabel; if (way.textContent !== ways.textContent) way.textContent = ways.textContent; }
-    fitTitle(strip);
-  }
-  fit(); draw();
-  const size = new ResizeObserver(fit); size.observe(shelf);
+  const removing = h('button', { type: 'button', class: 'word', onclick: () => remove(w, removing, fields, async () => { await writing; return keepAll(); }) }, 'Remove');
+  foot.append(removing);
 
-  const leaving = () => keepAll({ keepalive: true });
-  addEventListener('pagehide', leaving);
-  app.onKey(['Escape'], close);
+  let slotted = false;
+  const ctx = { alone: true, all: [w], works: [w], groups: [{ name: '', ids: [w.id] }], selected: w.id, matches: null, select() {}, open: () => app.go(openTarget(w.id)), room: () => ({ row: shelf.clientHeight || 360, case: shelf.clientHeight || 360 }) };
+  const U = () => scale * textZoom();
+  const fit = () => sheet.style.setProperty('--book-w', Math.min(400 * U(), Math.max(220, shelf.clientHeight - 120 * U())) * .66 + 'px');
+  const size = new ResizeObserver(fit);
+
+  function drawForm() {
+    rows.forEach(r => r.follow());
+    dyed();
+    markChoice(status, reading(w));
+    binding.hidden = !w.cover;
+    another.textContent = w.cover ? 'Another picture' : 'Choose a picture';
+    markChoice(binding, bound());
+    if (slotted && shelf._update) shelf._update(ctx);
+  }
+
+  function openSheet() {
+    sheet.hidden = false;
+    if (!slotted) {
+      slotted = true;
+      if (currentTheme().outlines) slot('shelf', shelf, ctx, plainBook); else plainBook(shelf, ctx);
+      size.observe(shelf);
+    }
+    fit();
+    drawForm();
+    fields.querySelector('#det-title')?.focus({ preventScroll: true });
+  }
+
+  async function closeSheet() {
+    if (sheet.hidden) return;
+    await keepAll();
+    sheet.hidden = true;
+    onClose();
+  }
+
   return {
-    destroy: () => { size.disconnect(); removeEventListener('pagehide', leaving); keepAll(); },
-    focus: () => fields.querySelector('textarea'),
+    el: sheet,
+    isOpen: () => !sheet.hidden,
+    open: openSheet,
+    close: closeSheet,
+    keepAll,
+    refresh: drawForm,
+    destroy: () => { size.disconnect(); keepAll(); },
+  };
+}
+
+export function mountDetails(page, app, w) {
+  let dead = false;
+  let pageModel = createBookPageModel(w);
+  let sessions = [];
+  let excerpt = { kind: '', textId: '', title: '', lines: [], loaded: false };
+  let activeSlipIndex = -1;
+  let activeTab = 'marks'; // 'marks' | 'notes' | 'chapters' | 'opening'
+  let hoverPage = null; // { frac, page, chapter, label } | null
+  let userListScrollAt = 0;
+  let pointerInList = false;
+  let revision = 1;
+  const chapterCache = new Map();
+  const blockPositions = new Map();
+  const loadingBlocks = new Set();
+
+  const close = () => {
+    const from = behind();
+    if (from && /^#library(\/|$)/.test(from.hash) && !from.hash.endsWith('/details')) back();
+    else go('#library/' + w.id, { replace: true });
+  };
+
+  page.classList.add('details', 'book-sheet');
+  if (w.dir === 'rtl') page.dataset.dir = 'rtl';
+
+  // ---- Build data model from A.annotations & reading sessions ----
+  const model = {
+    work: w,
+    pageModel,
+    slips: [],
+    sittings: [],
+    progress: 0,
+    currentPage: 1,
+    revision: 1,
+  };
+
+  function rebuildData() {
+    pageModel = createBookPageModel(w);
+    model.pageModel = pageModel;
+    const progress = Math.max(0, Math.min(1, w.progress || 0));
+    model.progress = progress;
+    model.currentPage = pageModel.pageForFraction(progress);
+
+    const rawAnns = (A.annotations || []).filter(a => a.workId === w.id && !a.waits);
+    // Use any already-loaded chapter blocks immediately and track highest block index per chapter for fallback
+    const maxBlockByChapter = new Map();
+    const needChapterIds = [];
+    for (const a of rawAnns) {
+      if (!a.textId) continue;
+      if (!blockPositions.has(a.textId)) {
+        const loaded = chapterCache.get(a.textId) || A.get(a.textId);
+        if (loaded?.blocks?.length) {
+          const pos = buildBlockPositions(loaded.blocks);
+          if (pos) blockPositions.set(a.textId, pos);
+        } else if (!loadingBlocks.has(a.textId)) {
+          loadingBlocks.add(a.textId);
+          needChapterIds.push(a.textId);
+        }
+      }
+      const n = parseInt(String(a.target || '').split(':')[1] || '', 10);
+      if (Number.isFinite(n) && n > (maxBlockByChapter.get(a.textId) || 0)) maxBlockByChapter.set(a.textId, n);
+    }
+    const slips = rawAnns.map((a, idx) => {
+      const loc = pageModel.locateAnnotation(a, idx, rawAnns.length, { blockPositions, maxBlockByChapter });
+      return {
+        ...a,
+        f: loc.f,
+        page: loc.page,
+        chapter: loc.chapter,
+        chapLabel: loc.chapter ? cleanChapterLabel(loc.chapter.label) : '',
+        hasNote: !!(a.note && a.note.trim()),
+      };
+    }).sort((a, b) => a.f - b.f || String(a.date || '').localeCompare(String(b.date || '')));
+    model.slips = slips;
+
+    if (needChapterIds.length) fetchAnnotatedBlocks(needChapterIds);
+
+    // Map reading sessions into [f0, f1] bands using total characters/words
+    const totalChars = pageModel.chapters.reduce((n, c) => n + (c.chars || 0), 0);
+    const totalWords = Math.max(1000, totalChars ? Math.round(totalChars / 5.2) : Math.round((pageModel.total || 200) * 285));
+    model.sittings = sessions.map(s => ({
+      id: s.id,
+      start: s.start,
+      seconds: s.seconds || 0,
+      f0: Math.max(0, Math.min(1, (s.from || 0) / totalWords)),
+      f1: Math.max(0, Math.min(1, (s.to || 0) / totalWords)),
+      light: classifyHour(s.start),
+      kind: s.kind || 'read',
+    })).filter(b => b.f1 > b.f0 || b.seconds > 0);
+
+    if (slips.length) {
+      if (activeSlipIndex < 0 || activeSlipIndex >= slips.length) {
+        const lastNote = slips.findLastIndex(a => a.hasNote);
+        activeSlipIndex = lastNote >= 0 ? lastNote : slips.length - 1;
+      }
+      if (!['marks', 'notes', 'chapters'].includes(activeTab)) activeTab = 'marks';
+      if (activeTab === 'notes' && !slips.some(a => a.hasNote)) activeTab = 'marks';
+    } else {
+      activeSlipIndex = -1;
+      if (pageModel.scanOnly) activeTab = 'chapters';
+      else activeTab = progress > 0 ? 'chapters' : 'opening';
+    }
+    model.revision = ++revision;
+  }
+
+  /** Fetch exact block lengths for annotated chapters so slip positions match page-click positions 1-for-1. */
+  async function fetchAnnotatedBlocks(ids) {
+    const activeId = activeSlipIndex >= 0 ? model.slips[activeSlipIndex]?.id : null;
+    let updated = false;
+    for (let i = 0; i < ids.length; i += 20) {
+      if (dead) return;
+      const chunk = ids.slice(i, i + 20);
+      try {
+        const res = await api('GET', '/api/texts?ids=' + encodeURIComponent(chunk.join(',')));
+        for (const ch of res?.texts || []) {
+          if (ch?.id && ch.blocks?.length) {
+            chapterCache.set(ch.id, ch);
+            const pos = buildBlockPositions(ch.blocks);
+            if (pos) { blockPositions.set(ch.id, pos); updated = true; }
+          }
+        }
+      } catch {
+        // Fallback: fetch individually if batch omits blocks
+        for (const id of chunk) {
+          if (dead) return;
+          try {
+            const ch = await api('GET', '/api/texts/' + encodeURIComponent(id));
+            if (ch?.id && ch.blocks?.length) {
+              chapterCache.set(ch.id, ch);
+              const pos = buildBlockPositions(ch.blocks);
+              if (pos) { blockPositions.set(ch.id, pos); updated = true; }
+            }
+          } catch {}
+        }
+      }
+    }
+    // Check if batch response omitted blocks (lean metadata only); fetch individually if so
+    for (const id of ids) {
+      if (dead || blockPositions.has(id)) continue;
+      try {
+        const ch = await api('GET', '/api/texts/' + encodeURIComponent(id));
+        if (ch?.id && ch.blocks?.length) {
+          chapterCache.set(ch.id, ch);
+          const pos = buildBlockPositions(ch.blocks);
+          if (pos) { blockPositions.set(ch.id, pos); updated = true; }
+        }
+      } catch {}
+    }
+    if (dead || !updated) return;
+    rebuildData();
+    if (activeId) {
+      const nextIdx = model.slips.findIndex(s => s.id === activeId);
+      if (nextIdx >= 0) activeSlipIndex = nextIdx;
+    }
+    renderAll();
+  }
+
+  // ---- DOM Skeleton ----
+  const byEl = h('p', { class: 'bs-by' });
+  const titleEl = h('h1', { class: 'bs-title', dir: 'auto' });
+  const factsEl = h('p', { class: 'bs-facts' });
+  const openBtn = h('button', { type: 'button', class: 'primary', onclick: () => app.go(openTarget(w.id)) });
+  const head = h('header', { class: 'bs-head' },
+    h('div', { class: 'bs-id' }, byEl, titleEl, factsEl),
+    h('div', { class: 'bs-actions' }, openBtn)); // ONE button only at top!
+
+  const canvas = h('canvas', { class: 'bs-canvas', 'aria-hidden': 'true' });
+  const liveStatus = h('span', { class: 'sr', role: 'status', 'aria-live': 'polite' });
+  const bookHit = h('div', {
+    class: 'bs-canvas-wrap',
+    tabindex: '0',
+    role: 'region',
+    'aria-label': 'Book pages and marks',
+  }, canvas, liveStatus);
+
+  const noteEl = h('p', { class: 'bs-book-note', dir: 'auto', hidden: true });
+  const editBtn = h('button', { type: 'button', class: 'word bs-edit-btn', onclick: () => editSheet.open() }, 'Edit details');
+  const metaLine = h('div', { class: 'bs-meta-line' });
+  const underEl = h('div', { class: 'bs-under' }, noteEl, metaLine);
+  const tableEl = h('section', { class: 'bs-table' }, bookHit, underEl);
+
+  const tabsEl = h('div', { class: 'bs-tabs', role: 'tablist', 'aria-label': 'In this book' });
+  const focusEl = h('div', { class: 'bs-focus' });
+  const listWrap = h('div', { class: 'bs-list-wrap' });
+  const marginEl = h('aside', { class: 'bs-margin' }, tabsEl, focusEl, listWrap);
+
+  const stage = h('div', { class: 'bs-stage' }, tableEl, marginEl);
+
+  const editSheet = createEditSheet(
+    w,
+    app,
+    () => { rebuildData(); renderAll(); },
+    () => { editBtn.focus({ preventScroll: true }); },
+  );
+
+  page.append(head, stage, editSheet.el);
+
+  const renderer = createFlatBookRenderer(canvas, page, model);
+
+  // ---- Header & Left Under-Table Rendering ----
+  function renderHeader() {
+    const by = (w.author || '') + (w.translator ? ` · translated by ${w.translator}` : '');
+    byEl.textContent = by;
+    byEl.hidden = !by;
+    titleEl.textContent = w.title || w.id;
+    Object.assign(titleEl.dataset, capitals(w.title || w.id).dataset || {});
+
+    const progress = model.progress;
+    const totalChars = pageModel.chapters.reduce((n, c) => n + (c.chars || 0), 0);
+    const totalWords = totalChars ? Math.round(totalChars / 5.2) : Math.round((pageModel.total || 200) * 285);
+    const wordsLeft = Math.round(totalWords * (1 - progress));
+    const hrsLeft = Math.max(1, Math.round(wordsLeft / (205 * 60)));
+    const pageWord = (pageModel.complete ? '' : '~') + count(pageModel.total, 'page');
+    const isFresh = progress === 0 && !w.lastOpened && !sessions.length && reading(w) === 'unread';
+
+    const facts = [
+      w.yearLabel || w.year,
+      pageWord,
+      pageModel.scanOnly ? 'Pictures only' : null,
+      !pageModel.scanOnly && progress > 0 && progress < 1 ? `${Math.round(progress * 100)}% read` : null,
+      !pageModel.scanOnly && progress >= 1 ? 'Read' : null,
+      !pageModel.scanOnly && progress > 0 && progress < 1 ? `about ${count(hrsLeft, 'hour')} left` : null,
+      !pageModel.scanOnly && progress === 0 ? `about ${count(hrsLeft, 'hour')}` : null,
+      isFresh && w.acquired ? (w.acquired === new Date().toISOString().slice(0, 10) ? 'Added today' : `Added ${fmtDate(w.acquired)}`) : null,
+    ].filter(Boolean);
+
+    factsEl.replaceChildren(...facts.flatMap((f, i) => (i ? [h('span', { class: 'sep', 'aria-hidden': 'true' }, '·'), h('span', null, f)] : [h('span', null, f)])));
+
+    const label = openLabel(w);
+    openBtn.textContent = label;
+    openBtn.setAttribute('aria-label', `${label} ${w.title || w.id}`);
+
+    // Under-table book note + quiet metadata + Edit details at foot of left side
+    if (w.note && w.note.trim()) {
+      noteEl.textContent = wrapQuote(w.note.trim());
+      noteEl.hidden = false;
+    } else {
+      noteEl.hidden = true;
+    }
+
+    const totalSec = sessions.reduce((acc, s) => acc + (s.seconds || 0), 0);
+    const hrs = Math.floor(totalSec / 3600);
+    const mins = Math.round((totalSec % 3600) / 60);
+    const shelfParts = [];
+    if (w.collections?.length) shelfParts.push(w.collections.join(', '));
+    if (w.tags?.length) shelfParts.push(w.tags.join(', '));
+
+    const footParts = [];
+    if (sessions.length) {
+      const dur = hrs ? `${hrs} h ${mins} m read` : `${Math.max(1, mins)} min read`;
+      footParts.push(`${count(sessions.length, 'sitting')} · ${dur}`);
+    }
+    if (w.lastOpened) footParts.push(`Last opened ${fmtDate(w.lastOpened)}`);
+    else if (w.edition && w.edition !== 'EPUB') footParts.push(w.edition.replace(/\s*·\s*Project Gutenberg EPUB/i, ''));
+
+    const rowsMeta = [];
+    if (shelfParts.length) rowsMeta.push(h('p', { class: 'bs-meta-row' }, shelfParts.join(' · ')));
+    rowsMeta.push(h('p', { class: 'bs-meta-row bs-meta-foot' },
+      footParts.length ? h('span', null, footParts.join(' · ')) : null,
+      editBtn));
+    metaLine.replaceChildren(...rowsMeta);
+  }
+
+  // ---- Filtered list of slips for current tab ----
+  function visibleSlips() {
+    if (activeTab === 'notes') return model.slips.map((a, idx) => ({ a, idx })).filter(x => x.a.hasNote);
+    return model.slips.map((a, idx) => ({ a, idx }));
+  }
+
+  // ---- Right-hand Tabs ----
+  function renderTabs() {
+    const slips = model.slips;
+    const noteCount = slips.filter(a => a.hasNote).length;
+    const chCount = pageModel.chapters.length;
+    const items = [];
+    if (slips.length) {
+      items.push(['marks', count(slips.length, 'mark')]);
+      if (noteCount) items.push(['notes', count(noteCount, 'note')]);
+      if (chCount) items.push(['chapters', count(chCount, 'chapter')]);
+    } else if (pageModel.scanOnly) {
+      items.push(['chapters', chCount > 1 ? count(chCount, 'section') : count(pageModel.total, 'page')]);
+    } else if (model.progress > 0) {
+      items.push(['chapters', chCount ? count(chCount, 'chapter') : 'Chapters']);
+    } else {
+      items.push(['opening', 'Opening']);
+      if (chCount) items.push(['chapters', count(chCount, chCount <= 3 ? 'part' : 'chapter')]);
+    }
+
+    tabsEl.replaceChildren(...items.map(([id, label]) =>
+      h('button', {
+        type: 'button',
+        role: 'tab',
+        class: 'bs-tab' + (activeTab === id ? ' on' : ''),
+        'aria-selected': String(activeTab === id),
+        onclick: () => { activeTab = id; renderRight(); },
+      }, label)));
+  }
+
+  // ---- Right-hand Focused Passage (the passage ITSELF is the clickable link — no "Open at this note" button!) ----
+  function renderFocus() {
+    focusEl.hidden = false;
+    const slips = model.slips;
+
+    if ((activeTab === 'marks' || activeTab === 'notes') && slips.length && activeSlipIndex >= 0) {
+      const a = slips[activeSlipIndex];
+      const targetHref = hrefFor(a.id) || `#reader/${a.textId || w.id}`;
+      const where = [a.chapLabel, `p. ${pageModel.formatPage(a.page)}`].filter(Boolean).join(' · ');
+      const link = h('a', { class: 'bs-focus-link', href: targetHref },
+        h('span', { class: 'bs-focus-where' },
+          h('span', null, where),
+          a.date ? h('span', null, fmtDate(a.date)) : null),
+        a.quote ? h('blockquote', { class: 'bs-focus-quote', dir: 'auto' }, wrapQuote(a.quote)) : null,
+        a.hasNote ? h('p', { class: 'bs-focus-note', dir: 'auto' }, a.note) : null);
+      focusEl.replaceChildren(link);
+      return;
+    }
+
+    if (pageModel.scanOnly) {
+      focusEl.replaceChildren(
+        h('a', { class: 'bs-focus-link', href: openTarget(w.id) },
+          h('span', { class: 'bs-focus-where' }, h('span', null, `Pictures only · ${count(pageModel.total, 'page')}`)),
+          h('p', { class: 'bs-opening-scene' }, 'Scanned pages without text.')));
+      return;
+    }
+
+    if (model.progress > 0 && excerpt.lines.length) {
+      const where = ['Where you paused', cleanChapterLabel(excerpt.title), `p. ${pageModel.formatPage(model.currentPage)}`].filter(Boolean).join(' · ');
+      focusEl.replaceChildren(
+        h('a', { class: 'bs-focus-link', href: openTarget(w.id) },
+          h('span', { class: 'bs-focus-where' },
+            h('span', null, where),
+            w.lastOpened ? h('span', null, fmtDate(w.lastOpened)) : null),
+          h('blockquote', { class: 'bs-focus-quote', dir: 'auto' }, excerpt.lines[0])));
+      return;
+    }
+
+    if (activeTab === 'opening' && excerpt.lines.length) {
+      const body = excerpt.lines.map(line => {
+        const scene = /^SCENE:\s*(.*)$/i.exec(line);
+        if (scene) return h('p', { class: 'bs-opening-scene', dir: 'auto' }, scene[1]);
+        const sp = /^([A-Z]{2,}):\s*(.*)$/.exec(line);
+        if (sp) return h('p', { class: 'bs-opening-p', dir: 'auto' }, h('span', { class: 'bs-speaker' }, sp[1]), sp[2]);
+        return h('p', { class: 'bs-opening-p', dir: 'auto' }, line);
+      });
+      focusEl.replaceChildren(h('a', { class: 'bs-focus-link bs-opening-link', href: openTarget(w.id) }, ...body));
+      return;
+    }
+
+    focusEl.hidden = true;
+    focusEl.replaceChildren();
+  }
+
+  // ---- Virtualized / Fast List Renderer (handles 2,000 marks effortlessly + keeps place on hover!) ----
+  const ROW_H_EST = 54;
+  let virtState = null;
+
+  function renderList() {
+    listWrap.replaceChildren();
+    virtState = null;
+
+    if (activeTab === 'marks' || activeTab === 'notes') {
+      const items = visibleSlips();
+      const scroller = h('div', { class: 'bs-list', role: 'list' });
+      scroller.addEventListener('pointerenter', () => { pointerInList = true; });
+      scroller.addEventListener('pointerleave', () => { pointerInList = false; });
+      scroller.addEventListener('wheel', () => { userListScrollAt = Date.now(); }, { passive: true });
+      scroller.addEventListener('touchstart', () => { userListScrollAt = Date.now(); }, { passive: true });
+
+      const buildRow = ({ a, idx }) => {
+        const isAct = idx === activeSlipIndex;
+        const row = h('a', {
+          class: 'bs-item' + (isAct ? ' active' : ''),
+          role: 'listitem',
+          href: hrefFor(a.id) || `#reader/${a.textId || w.id}`,
+          'data-slip-idx': String(idx),
+          onpointerenter: () => setActiveSlip(idx, { fromList: true }),
+          onfocus: () => setActiveSlip(idx, { fromList: true }),
+        },
+        h('span', { class: 'bs-dot' + (a.hasNote ? ' note' : ''), 'aria-hidden': 'true' }),
+        h('span', { class: 'bs-pg' }, `p. ${pageModel.formatPage(a.page)}`),
+        h('span', { class: 'bs-snip' },
+          a.quote ? h('span', { class: 'bs-snip-q', dir: 'auto' }, a.quote) : null,
+          a.hasNote ? h('span', { class: 'bs-snip-n', dir: 'auto' }, a.note) : null));
+        return row;
+      };
+
+      if (items.length <= 240) {
+        scroller.append(...items.map(buildRow));
+        listWrap.append(scroller);
+        virtState = { kind: 'plain', scroller, items };
+        requestAnimationFrame(() => syncActiveRow({ reveal: true }));
+      } else {
+        // Windowed virtual list for 2,000+ marks: fixed-height rows in an absolute stage
+        const rowH = Math.round(ROW_H_EST * scale * textZoom());
+        const spacer = h('div', { class: 'bs-virt-stage', style: { height: (items.length * rowH) + 'px' } });
+        scroller.append(spacer);
+        listWrap.append(scroller);
+
+        const mounted = new Map(); // listPos -> DOM element (reused in place so keyboard focus is never torn out!)
+        const paintWindow = () => {
+          const top = scroller.scrollTop;
+          const viewH = scroller.clientHeight || 500;
+          const start = Math.max(0, Math.floor(top / rowH) - 8);
+          const end = Math.min(items.length, Math.ceil((top + viewH) / rowH) + 8);
+          const keep = new Set();
+          for (let i = start; i < end; i++) keep.add(i);
+          // Always keep a focused row mounted even while scrolling
+          const focused = document.activeElement?.closest?.('.bs-virt-row');
+          for (const [pos, el] of mounted) {
+            if (!keep.has(pos) && el !== focused) { el.remove(); mounted.delete(pos); }
+          }
+          let anchor = null;
+          for (let i = end - 1; i >= start; i--) {
+            let el = mounted.get(i);
+            if (!el) {
+              el = buildRow(items[i]);
+              el.classList.add('bs-virt-row');
+              el.style.top = (i * rowH) + 'px';
+              el.style.height = rowH + 'px';
+              mounted.set(i, el);
+              spacer.insertBefore(el, anchor);
+            } else {
+              el.classList.toggle('active', items[i].idx === activeSlipIndex);
+            }
+            anchor = el;
+          }
+        };
+        scroller.addEventListener('scroll', () => {
+          if (pointerInList) userListScrollAt = Date.now();
+          paintWindow();
+        }, { passive: true });
+        paintWindow();
+        virtState = { kind: 'virt', scroller, items, rowH, paintWindow };
+      }
+      return;
+    }
+
+    // Chapters / sections list
+    const scroller = h('div', { class: 'bs-chaps', role: 'list' });
+    const currentId = store.get('last.' + w.id, null) || store.get('place.' + w.id, null)?.textId;
+    const chaps = pageModel.chapters;
+    if (!chaps.length) {
+      // Picture-only scan without chapter headings: offer evenly spaced page landmarks
+      const step = Math.max(1, Math.round(pageModel.total / 12));
+      for (let p = 1; p <= pageModel.total; p += step) {
+        const frac = (p - 1) / Math.max(1, pageModel.total);
+        scroller.append(h('a', {
+          class: 'bs-chap unread',
+          role: 'listitem',
+          href: openTarget(w.id),
+          onclick: e => { e.preventDefault(); openAtFraction(frac); },
+        }, h('span', { class: 'bs-chap-mark' }), h('span', null, `Page ${pageModel.formatPage(p)}`), h('span', { class: 'bs-pg' }, `p. ${pageModel.formatPage(p)}`)));
+      }
+    } else {
+      // Detect chapters sharing the exact same cleaned title so we can quietly show first words to distinguish them
+      const dupCounts = new Map();
+      for (const c of chaps) {
+        const k = cleanChapterLabel(c.label).toLowerCase();
+        dupCounts.set(k, (dupCounts.get(k) || 0) + 1);
+      }
+      const dupIds = [];
+      for (const c of chaps) {
+        const clean = cleanChapterLabel(c.label);
+        const isDup = (dupCounts.get(clean.toLowerCase()) || 0) > 1;
+        if (isDup) dupIds.push(c.id);
+        const isHere = c.id === currentId || (model.progress > 0 && model.currentPage >= c.startPage && model.currentPage < c.startPage + c.pages);
+        const isRead = model.progress > 0 && c.f0 < model.progress && !isHere;
+        const isHover = hoverPage?.chapter?.id === c.id;
+        const incipit = isDup ? chapterIncipit(c.id) : '';
+        const incipitEl = isDup ? h('span', { class: 'bs-chap-hint', dir: 'auto' }, incipit) : null;
+        scroller.append(h('a', {
+          class: `bs-chap ${isHere ? 'here' : isRead ? 'read' : 'unread'}${isHover ? ' hover-ch' : ''}`,
+          role: 'listitem',
+          'data-ch-id': c.id,
+          href: `#reader/${c.id}`,
+          onpointerenter: () => { hoverPage = { frac: c.f0, page: c.startPage, chapter: c, label: `${clean} · p. ${pageModel.formatPage(c.startPage)}` }; drawBook(); },
+          onpointerleave: () => { hoverPage = null; drawBook(); },
+        },
+        h('span', { class: 'bs-chap-mark', 'aria-hidden': 'true' }),
+        h('span', { class: 'bs-chap-title' },
+          h('span', { class: 'bs-chap-name', dir: 'auto' }, clean),
+          incipitEl),
+        h('span', { class: 'bs-pg' }, `p. ${pageModel.formatPage(c.startPage)}`)));
+      }
+      if (dupIds.length) loadDuplicateIncipits(dupIds, scroller);
+    }
+    listWrap.append(scroller);
+    virtState = { kind: 'chapters', scroller };
+    requestAnimationFrame(() => {
+      const here = scroller.querySelector('.bs-chap.here');
+      if (here && here.offsetTop > scroller.clientHeight * 0.7) {
+        snapWholeRowTop(scroller, '.bs-chap', Math.max(0, here.offsetTop - scroller.clientHeight * 0.35), here.offsetTop);
+      }
+    });
+  }
+
+  function chapterIncipit(textId) {
+    const ch = chapterCache.get(textId);
+    if (!ch?.blocks?.length) return '';
+    const b = ch.blocks.find(x => x.text && x.text.trim().length > 18 && !/^(PERSONS OF THE DIALOGUE|SCENE|CONTENTS):?/i.test(x.text.trim()));
+    if (!b) return '';
+    const words = b.text.trim().replace(/^[A-Z]{2,}:\s*/, '').split(/\s+/).slice(0, 7).join(' ');
+    return words ? words.replace(/[,;:\s]+$/, '') + '…' : '';
+  }
+
+  function loadDuplicateIncipits(ids, scroller) {
+    for (const id of ids) {
+      if (chapterCache.has(id)) continue;
+      api('GET', '/api/texts/' + encodeURIComponent(id)).then(ch => {
+        if (dead || !ch) return;
+        chapterCache.set(id, ch);
+        const hint = scroller.isConnected && scroller.querySelector(`.bs-chap[data-ch-id="${CSS.escape(id)}"] .bs-chap-hint`);
+        if (hint) hint.textContent = chapterIncipit(id);
+      }).catch(() => {});
+    }
+  }
+
+  /** Align scrollTop cleanly to the top edge of a whole row (never cutting a row in half). */
+  function snapWholeRowTop(scroller, selector, idealTop, maxTop) {
+    const all = [...scroller.querySelectorAll(selector)];
+    if (!all.length) { scroller.scrollTop = Math.max(0, idealTop); return; }
+    const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    const ceiling = Math.min(maxTop, maxScroll);
+    let pick = all[0];
+    for (const r of all) {
+      if (r.offsetTop > ceiling) break;
+      pick = r;
+      if (r.offsetTop >= idealTop) break;
+    }
+    scroller.scrollTop = pick.offsetTop;
+  }
+
+  /** Point 5: keep the list in place on slip hover — scroll ONLY if out of view and NEVER while user scrolls! */
+  function syncActiveRow({ reveal = false } = {}) {
+    if (!virtState || (virtState.kind !== 'plain' && virtState.kind !== 'virt')) return;
+    const { scroller, items } = virtState;
+    const pos = items.findIndex(x => x.idx === activeSlipIndex);
+    if (pos < 0) return;
+
+    if (virtState.kind === 'plain') {
+      scroller.querySelector('.bs-item.active')?.classList.remove('active');
+      const row = scroller.querySelector(`.bs-item[data-slip-idx="${activeSlipIndex}"]`);
+      if (row) {
+        row.classList.add('active');
+        if (reveal && !pointerInList && Date.now() - userListScrollAt > 900) {
+          const rTop = row.offsetTop, rBot = rTop + row.offsetHeight;
+          const vTop = scroller.scrollTop, vBot = vTop + scroller.clientHeight;
+          if (rTop < vTop || rBot > vBot) {
+            snapWholeRowTop(scroller, '.bs-item', Math.max(0, rTop - scroller.clientHeight * 0.35), rTop);
+          }
+        }
+      }
+    } else {
+      const { rowH, paintWindow } = virtState;
+      const rTop = pos * rowH, rBot = rTop + rowH;
+      const vTop = scroller.scrollTop, vBot = vTop + scroller.clientHeight;
+      if (reveal && !pointerInList && Date.now() - userListScrollAt > 900 && (rTop < vTop || rBot > vBot)) {
+        const ideal = Math.max(0, rTop - scroller.clientHeight * 0.35);
+        scroller.scrollTop = Math.floor(ideal / rowH) * rowH;
+      }
+      paintWindow();
+    }
+  }
+
+  function syncChapterHover() {
+    if (virtState?.kind !== 'chapters') return;
+    virtState.scroller.querySelector('.bs-chap.hover-ch')?.classList.remove('hover-ch');
+    if (hoverPage?.chapter) {
+      virtState.scroller.querySelector(`.bs-chap[data-ch-id="${CSS.escape(hoverPage.chapter.id)}"]`)?.classList.add('hover-ch');
+    }
+  }
+
+  function setActiveSlip(idx, { fromBook = false, fromList = false, announce = false } = {}) {
+    if (idx === activeSlipIndex) return;
+    activeSlipIndex = idx;
+    renderFocus();
+    syncActiveRow({ reveal: fromBook });
+    drawBook();
+    if (announce && model.slips[idx]) {
+      const a = model.slips[idx];
+      liveStatus.textContent = `${a.hasNote ? 'Note' : 'Mark'}, page ${pageModel.formatPage(a.page)}${a.chapLabel ? ', ' + a.chapLabel : ''}.`;
+    }
+  }
+
+  function renderRight() {
+    renderTabs();
+    renderFocus();
+    renderList();
+  }
+
+  function drawBook() {
+    if (dead || !canvas.isConnected) return;
+    const theme = document.documentElement.dataset.theme || state.theme || 'proof';
+    const dark = (document.documentElement.dataset.light || state.light) === 'night';
+    const u = scale * textZoom();
+    renderer.render({
+      activeSlipIndex: (activeTab === 'marks' || activeTab === 'notes') ? activeSlipIndex : -1,
+      hoverPage,
+      theme,
+      dark,
+      u,
+    });
+  }
+
+  function renderAll() {
+    if (dead || !page.isConnected) return;
+    renderHeader();
+    renderRight();
+    drawBook();
+  }
+
+  // ---- Press on pages → open Reader right at that exact chapter / block / PDF page ----
+  async function openAtFraction(frac) {
+    const loc = pageModel.chapterAtFraction(frac);
+    if (!loc?.chapter) { app.go(openTarget(w.id)); return; }
+    const { chapter, within } = loc;
+    if (within <= 0.04 && !pageModel.scanOnly) {
+      app.go(`#reader/${chapter.id}`);
+      return;
+    }
+    try {
+      let chData = chapterCache.get(chapter.id);
+      if (!chData) {
+        chData = await api('GET', '/api/texts/' + encodeURIComponent(chapter.id));
+        chapterCache.set(chapter.id, chData);
+      }
+      const blocks = chData?.blocks || [];
+      if (blocks.length) {
+        if (pageModel.scanOnly) {
+          const pdfBlocks = blocks.filter(b => b.kind === 'pdf-page');
+          const listB = pdfBlocks.length ? pdfBlocks : blocks;
+          const pick = listB[Math.min(listB.length - 1, Math.floor(within * listB.length))];
+          if (pick?.id) { app.go(`#reader/${chapter.id}?at=${encodeURIComponent(pick.id)}`); return; }
+        }
+        const total = blocks.reduce((n, b) => n + Math.max(1, (b.text || '').length), 0);
+        let acc = 0, pick = blocks[0];
+        for (const b of blocks) {
+          acc += Math.max(1, (b.text || '').length);
+          if (acc / total >= within) { pick = b; break; }
+        }
+        if (pick?.id) { app.go(`#reader/${chapter.id}?at=${encodeURIComponent(pick.id)}`); return; }
+      }
+    } catch {}
+    app.go(`#reader/${chapter.id}`);
+  }
+
+  // ---- Pointer & Keyboard Interaction on the Flat Book ----
+  bookHit.addEventListener('pointermove', e => {
+    const r = canvas.getBoundingClientRect();
+    const hit = renderer.hitTest(e.clientX - r.left, e.clientY - r.top);
+    if (!hit) {
+      bookHit.style.cursor = 'default';
+      if (hoverPage) { hoverPage = null; syncChapterHover(); drawBook(); }
+      return;
+    }
+    bookHit.style.cursor = 'pointer';
+    if (hit.kind === 'slip') {
+      if (hoverPage) { hoverPage = null; syncChapterHover(); }
+      if (activeTab !== 'marks' && activeTab !== 'notes') { activeTab = 'marks'; renderRight(); }
+      setActiveSlip(hit.index, { fromBook: true });
+      return;
+    }
+    if (hit.kind === 'page') {
+      const loc = pageModel.chapterAtFraction(hit.frac);
+      const label = loc?.chapter
+        ? `${cleanChapterLabel(loc.chapter.label)} · p. ${pageModel.formatPage(loc.page)}`
+        : `p. ${pageModel.formatPage(pageModel.pageForFraction(hit.frac))}`;
+      hoverPage = { frac: hit.frac, page: loc?.page || pageModel.pageForFraction(hit.frac), chapter: loc?.chapter || null, label };
+      syncChapterHover();
+      drawBook();
+    }
+  });
+
+  bookHit.addEventListener('pointerleave', () => {
+    if (hoverPage) { hoverPage = null; syncChapterHover(); drawBook(); }
+  });
+
+  bookHit.addEventListener('click', e => {
+    const r = canvas.getBoundingClientRect();
+    const hit = renderer.hitTest(e.clientX - r.left, e.clientY - r.top);
+    if (!hit) return;
+    if (hit.kind === 'slip' && model.slips[hit.index]) {
+      const a = model.slips[hit.index];
+      app.go(hrefFor(a.id) || `#reader/${a.textId || w.id}`);
+      return;
+    }
+    if (hit.kind === 'page') openAtFraction(hit.frac);
+  });
+
+  // Full keyboard navigation across slips & chapters directly on the flat book
+  let keyChapIdx = 0;
+  bookHit.addEventListener('keydown', e => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    const slips = model.slips;
+    if (slips.length) {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
+        e.preventDefault();
+        if (activeTab !== 'marks' && activeTab !== 'notes') { activeTab = 'marks'; renderRight(); }
+        setActiveSlip((activeSlipIndex + 1) % slips.length, { fromBook: true, announce: true });
+      } else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
+        e.preventDefault();
+        if (activeTab !== 'marks' && activeTab !== 'notes') { activeTab = 'marks'; renderRight(); }
+        setActiveSlip((activeSlipIndex - 1 + slips.length) % slips.length, { fromBook: true, announce: true });
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        setActiveSlip(0, { fromBook: true, announce: true });
+      } else if (e.key === 'End') {
+        e.preventDefault();
+        setActiveSlip(slips.length - 1, { fromBook: true, announce: true });
+      } else if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        const a = slips[activeSlipIndex];
+        if (a) app.go(hrefFor(a.id) || `#reader/${a.textId || w.id}`);
+      }
+      return;
+    }
+    // No marks: arrow keys sweep through chapters / pages of the book
+    const chaps = pageModel.chapters;
+    if (!chaps.length) {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); app.go(openTarget(w.id)); }
+      return;
+    }
+    const moveChap = next => {
+      keyChapIdx = (next + chaps.length) % chaps.length;
+      const c = chaps[keyChapIdx];
+      hoverPage = { frac: c.f0, page: c.startPage, chapter: c, label: `${cleanChapterLabel(c.label)} · p. ${pageModel.formatPage(c.startPage)}` };
+      syncChapterHover();
+      drawBook();
+      liveStatus.textContent = `${cleanChapterLabel(c.label)}, page ${pageModel.formatPage(c.startPage)}.`;
+    };
+    if (e.key === 'ArrowDown' || e.key === 'ArrowRight') { e.preventDefault(); moveChap(keyChapIdx + 1); }
+    else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') { e.preventDefault(); moveChap(keyChapIdx - 1); }
+    else if (e.key === 'Home') { e.preventDefault(); moveChap(0); }
+    else if (e.key === 'End') { e.preventDefault(); moveChap(chaps.length - 1); }
+    else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); app.go(`#reader/${chaps[keyChapIdx].id}`); }
+  });
+
+  // ---- Load reading sessions & opening/paused excerpt asynchronously ----
+  rebuildData();
+  renderAll();
+
+  api('GET', '/api/reading/sessions?book=' + encodeURIComponent(w.id)).then(res => {
+    if (dead) return;
+    sessions = Array.isArray(res?.rows) ? res.rows : [];
+    rebuildData();
+    renderAll();
+  }).catch(() => {});
+
+  if (!model.slips.length && !pageModel.scanOnly && pageModel.chapters.length) {
+    const pausedId = model.progress > 0 ? (store.get('last.' + w.id, null) || store.get('place.' + w.id, null)?.textId) : null;
+    const pickChapter = (pausedId && pageModel.byId.get(pausedId))
+      || (model.progress > 0 ? pageModel.chapterAtFraction(model.progress)?.chapter : null)
+      || pageModel.chapters.find(c => !/-pre-|-end-/.test(c.id) && !/^(introduction|preface|foreword|contents|title)/i.test(c.label) && c.chars > 400)
+      || pageModel.chapters.find(c => !/-pre-|-end-/.test(c.id) && c.chars > 400)
+      || pageModel.chapters[0];
+    if (pickChapter) {
+      api('GET', '/api/texts/' + encodeURIComponent(pickChapter.id)).then(ch => {
+        if (dead || !ch?.blocks?.length) return;
+        chapterCache.set(pickChapter.id, ch);
+        const paras = ch.blocks.filter(b => b.text && b.text.trim().length > 20 && !/^PERSONS OF THE DIALOGUE:/i.test(b.text));
+        if (model.progress > 0) {
+          const first = (paras[0]?.text || '').trim();
+          const cut = first.match(/^.{60,220}?[.!?]["”’]?(?=\s|$)/)?.[0] || first.slice(0, 210);
+          excerpt = { kind: 'paused', textId: pickChapter.id, title: ch.title || pickChapter.label, lines: [cut], loaded: true };
+        } else {
+          const picked = [];
+          let totalLen = 0;
+          for (const b of paras.slice(0, 4)) {
+            const t = b.text.trim();
+            if (picked.length && totalLen + t.length > 440) break;
+            picked.push(t.length > 360 ? (t.match(/^.{80,340}?[.!?]["”’]?(?=\s|$)/)?.[0] || t.slice(0, 340) + '…') : t);
+            totalLen += t.length;
+          }
+          excerpt = { kind: 'opening', textId: pickChapter.id, title: ch.title || pickChapter.label, lines: picked, loaded: true };
+        }
+        renderFocus();
+      }).catch(() => {});
+    }
+  }
+
+  // ---- Resize, theme change, and keyboard shortcuts ----
+  const ro = new ResizeObserver(() => { renderer.invalidate(); drawBook(); });
+  ro.observe(bookHit);
+  const offTheme = on('theme', () => { renderer.invalidate(); drawBook(); if (editSheet.isOpen()) editSheet.refresh(); });
+  const offChanged = on('archive:changed', () => { rebuildData(); renderAll(); });
+
+  const leaving = () => editSheet.keepAll({ keepalive: true });
+  addEventListener('pagehide', leaving);
+
+  app.onKey(['Escape'], () => {
+    if (editSheet.isOpen()) editSheet.close();
+    else close();
+  });
+  app.onKey(['e', 'E'], () => {
+    if (!editSheet.isOpen()) editSheet.open();
+  });
+
+  if (state.route?.query?.get('edit') === '1') editSheet.open();
+
+  return {
+    destroy: () => {
+      dead = true;
+      ro.disconnect();
+      offTheme();
+      offChanged();
+      removeEventListener('pagehide', leaving);
+      editSheet.destroy();
+    },
+    key: e => {
+      if (e.key === 'Escape' && editSheet.isOpen()) {
+        const handEl = document.getElementById('hand');
+        if (handEl && !handEl.hidden) return false;
+        if (askOpen()) return false;
+        editSheet.close();
+        return true;
+      }
+      return false;
+    },
+    closeOne: () => {
+      if (editSheet.isOpen()) { editSheet.close(); return true; }
+      return false;
+    },
+    focus: () => (editSheet.isOpen() ? editSheet.el.querySelector('#det-title') : openBtn),
   };
 }

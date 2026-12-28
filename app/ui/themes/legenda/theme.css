@@ -30,7 +30,6 @@ html[data-theme=legenda] {
   --on-agent: #464451;
 
   --hl: rgba(243, 205, 43, .42);
-  --mark-bg: rgba(235, 200, 62, .34);
   --head-bg: #F3F3EE;
   --head-ink: #24232B;
 
@@ -126,7 +125,6 @@ html[data-theme=legenda][data-light=night] {
   --on-agent: #C4BFD0;
 
   --hl: rgba(242, 210, 74, .24);
-  --mark-bg: rgba(232, 200, 78, .20);
   --head-bg: #17151C;
   --head-ink: #D3CCBD;
 
@@ -186,7 +184,7 @@ html[data-theme=legenda] .k {
 }
 
 /* Bodoni draws a cross in hairlines, which vanish at the size of a button: what closes is drawn in the face you write in. */
-html[data-theme=legenda] :is(.ask-close, .dl-close, .ev-shut, .beside-shut, .pp-close, .hand-head .x) { font-family: var(--f-you); }
+html[data-theme=legenda] :is(.ask-close, .dl-close, .ev-shut, .beside-shut, .lf-close, .pp-close, .hand-head .x) { font-family: var(--f-you); }
 
 /* ------------------------------------------------------------------ running head (#head) */
 
@@ -249,6 +247,7 @@ html[data-theme=legenda] .st-book.yours { --genus: var(--p-you); border-color: v
 /* One you may add is faint until you choose it, one nobody knows is in outline. */
 html[data-theme=legenda] .st-book.offered:not(.unknown, [aria-selected=true], :hover) { background: linear-gradient(color-mix(in srgb, var(--leaf) 58%, transparent) 0 0), var(--pen) var(--at) / var(--lg-tile) var(--leaf); border-color: color-mix(in srgb, var(--ink-soft) 50%, transparent); } html[data-theme=legenda] .st-book.offered:not(.unknown, [aria-selected=true], :hover) :is(.lg-beast, .lg-head) { opacity: .42; } html[data-theme=legenda] .st-book.offered:not(.unknown, [aria-selected=true], :hover) :is(.lg-leaf, .st-spine > span) { border-color: color-mix(in srgb, var(--ink-soft) 50%, transparent); }
 html[data-theme=legenda] .st-book.unknown { border-style: dashed; } html[data-theme=legenda] .st-book.unknown .st-spine > span { border-bottom-style: dashed; } .unknown .lg-leaf { border-style: dashed; }
+html[data-theme=legenda] .page.library .lib-journal .lib-title { margin-top: calc(10 * var(--u, 1px)); line-height: 1.24; }
 
 /* ------------------------------------------------------------------ Reader & Studio (Books II & III) */
 html[data-theme=legenda] .page.reading { padding: 0 0 140px; }
@@ -881,3 +880,6 @@ html[data-theme=legenda] { --title-face: .54; --title-most: calc(150 * var(--u, 
 html[data-theme=legenda] .book :is(.text-title, .book-title), html[data-theme=legenda] .writing-page .cm-content .ed-opening { font-family: var(--f-text); font-stretch: 100%; line-height: 1; }
 html[data-theme=legenda] .book p.drop { --initial: 5; }
 html[data-theme=legenda] .book p.drop.own-letter::first-letter { color: transparent; }
+html[data-theme=legenda] .mind .ns-title { line-height: 1.24; padding-block: calc(2 * var(--u, 1px)); }
+html[data-theme=legenda] .db-date b { margin-bottom: calc(6 * var(--u, 1px)); }
+html[data-theme=legenda] .fi-title { margin-top: calc(10 * var(--u, 1px)); line-height: 1.18; }

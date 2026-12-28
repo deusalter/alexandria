@@ -76,7 +76,7 @@ try {
 
   await check('your own notes on this book are among the other places', async () => {
     const p = await t.page('#reader/t-moby-dick-61'); await p.evaluate(async () => { const { api } = await import('/ui/js/archive.js'), b = (await api('GET', '/api/texts/t-moby-dick-27')).blocks.find((x) => x.text.includes('Flask')), start = b.text.indexOf('Flask'); await api('POST', '/api/annotations', { workId: 'w-moby-dick', textId: 't-moby-dick-27', block: b.id, start, end: start + 5, quote: 'Flask', kind: 'note', note: 'The third mate, Flask, is the merry one of them.' }); });
-    await type(p, 'Flask'); await p.waitForSelector(`${far} .pp-row`); await p.waitForFunction(() => [...document.querySelectorAll('.word-panel .lw-list > .pp-row')].some((r) => /the merry one/.test(r.textContent)));
+    await type(p, 'Flask'); await p.waitForSelector(`${far} .pp-row`); await p.click(`${panel} .lw-more`); await p.waitForFunction(() => [...document.querySelectorAll('.word-panel .lw-list > .pp-row')].some((r) => /the merry one/.test(r.textContent)));
   });
 
   await check('at its first place, and before it', async () => {
@@ -88,6 +88,6 @@ try {
   });
 
   await check('a word is looked up as before: its meaning, and its places in the whole book', async () => {
-    const p = await t.page('#reader/t-moby-dick-61'); for (const word of ['whale', 'Captain']) { await type(p, word); await p.waitForSelector(`${panel} .lw-entry`); equal(await p.locator(far).count(), 0, word); ok(await p.locator(`${panel} .pp-row`).count() > 0, word); await p.keyboard.press('Escape'); }
+    const p = await t.page('#reader/t-moby-dick-61'); for (const word of ['whale', 'Captain']) { await type(p, word); await p.waitForSelector(`${panel} .lw-entry`); equal(await p.locator(far).count(), 0, word); await p.click(`${panel} .lw-more`); await p.waitForSelector(`${panel} .pp-row`); ok(await p.locator(`${panel} .pp-row`).count() > 0, word); await p.keyboard.press('Escape'); }
   });
 } finally { await t.finish(); }
