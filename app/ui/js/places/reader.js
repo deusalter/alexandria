@@ -12,7 +12,7 @@ import { agentGloss, answersFor, drawFurniture, drawOpening, said } from '../pag
 import { bookEnd } from './book-end.js';
 import { announce, emptyState, nothing, toast } from '../pieces.js';
 import { readOn } from '../read.js';
-import { go, lastText } from '../router.js';
+import { behind, go, lastText } from '../router.js';
 import { scale, textZoom } from '../scale.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
@@ -118,6 +118,9 @@ const context = shell => ({
   selectionActions: (info) => [readerCopyCitationAction({ api, store, A }), evidence.action(info)],
   opened(P) { if (now) { now.page = P; now.here?.(); if (now.kept?.id !== P.id) { now.kept?.letGo(); now.kept = { id: P.id, letGo: keepChapter(P.id) }; } } P.lay = () => P.flow.settle(P); },
   replace: (address, more) => { if (state.route.surface !== 'reader') return; shell.replace(address, more); if (now) now.arg = state.route.arg; },
+  push: (address, more) => { if (state.route.surface !== 'reader') return; shell.push(address, more); if (now) now.arg = state.route.arg; },
+  back: () => shell.back(),
+  canStepBack: (textId) => { const p = behind(); return Boolean(p && p.hash === '#reader/' + textId); },
   readOn,
   quiet: yes => document.body.classList.toggle('quiet', yes),
   over: e => ['theme-menu', 'hand'].some(isShown) || evidence.isOpen() || (askOpen() && /^([kcx]|escape)$/i.test(e.key)),
@@ -163,7 +166,14 @@ function pageOf(it, id) {
 }
 // Back to where you were in the chapter that is open: a passage of it you looked at in between is left again.
 // The Reader says where you were: the page itself has just been taken off and put back, and stands at its top. An opening has no paragraph (null); an address you left before you had rested there says nothing of it, and only the passage is left.
-const returns = (r, to) => { const st = to.state; return !!to.restored && r.flow.active?.id === to.arg && ((r.visiting && !(st && 'visit' in st)) || (!!st && 'block' in st && r.at?.block !== st.block)); };
+const returns = (r, to) => {
+  const st = to.state;
+  return !!to.restored && r.flow.active?.id === to.arg && (
+    (r.visiting && !(st && 'visit' in st)) ||
+    (!!st && 'leaf' in st && r.leaf !== st.leaf) ||
+    (!!st && 'block' in st && (r.at?.block !== st.block || (st.at != null && r.at?.at !== st.at)))
+  );
+};
 export function mount(main, route, shell) {
   if (now) { clearTimeout(now.leaving); main.append(now.host); if (now.reader?.flow) refold(now.reader.flow, lay); }
   if (now && !now.reader && !now.wordless && now.arg === route.arg) { /* its chapters are on their way */ }
@@ -187,6 +197,7 @@ export function mount(main, route, shell) {
     pageOf: id => pageOf(it, id),
     key: e => (evidence.key(e, it.reader) || (it.reader?.key ? it.reader.key(e) : false)),
     focus: () => it.reader?.flow?.active?.col || it.host.querySelector('button'),
+    snapshot: () => it.reader?.snapshot?.() || null,
     /** Another light, theme or arrangement, and the same book: drawn again where it stands. Whether it could be. */
     again() { const { surface, arg } = state.route, r = it.reader; if (now !== it || surface !== 'reader' || !r?.flow || (arg && ![it.arg, r.work, r.flow.active?.id].includes(arg))) return false; refold(r.flow, lay); r.again(); return true; },
     destroy() { it.leaving = setTimeout(() => { if (now === it) close(); }); },
