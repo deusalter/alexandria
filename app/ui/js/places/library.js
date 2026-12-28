@@ -17,7 +17,7 @@ import { shelfSaid } from '../shelf-said.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { slot } from '../themes.js';
-import { mountClassics } from './classics.js';
+import { partSheet } from '../loader.js';
 import { scale, textZoom } from '../scale.js';
 
 const isManuscript = w => w.id.startsWith('ms-');
@@ -240,10 +240,10 @@ export function mount(main, r, app) {
   takeDrops(page);
   if (r.arg === 'waiting') return later('waiting', () => import('./waiting.js'), m => m.mountWaiting(page, app));
   if (r.arg === 'calibre') return later('calibre', () => import('./calibre.js'), m => m.mountCalibre(page, app, { ORDERS, groupsOf, shelve, fitTitle }));
-  if (r.arg === 'classics' || everything().every(x => x.guide)) return mountClassics(page, app, fitTitle);
+  if (r.arg === 'classics' || everything().every(x => x.guide)) return later('classics', () => import('./classics.js'), m => m.mountClassics(page, app, fitTitle));
   const [about, part] = (r.arg || '').split('/');
   if (part === 'details' && A.get(about) && !isManuscript(A.get(about))) {
-    return later('details', () => import('./details.js'), m => {
+    return later('details', () => Promise.all([import('./details.js'), partSheet('details')]).then(([m]) => m), m => {
       const work = A.get(about);
       if (!work) return go('#library', { replace: true });
       const place = m.mountDetails(page, app, work);
