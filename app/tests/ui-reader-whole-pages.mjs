@@ -4,9 +4,9 @@
 // Contents / Go to page (G) / Search / Bookmarks / Marks, and optional Print pages (off by default, never mixed).
 import { waitInPage } from './ui-harness.mjs';
 import fs from 'node:fs';
+import { waitForCondition, waitInPage } from './ui-harness.mjs';
 import path from 'node:path';
 import { openReader, equal, ok, keepsNothing } from './helpers/reader.mjs';
-import { waitInPage } from './ui-harness.mjs';
 import { createPageModel, makeBookPages } from '../ui/reader/book-pages.js';
 
 // ---- 1. Pure 80-chapter model invariants (monotonicity, zero visible jump, backward border, N of N, cache) ----
@@ -302,14 +302,9 @@ await check('80-chapter book: whole-book foot & folios in facing, scrolled, full
   const lastScrolled = await p.evaluate(() => document.querySelector('.read-n').textContent.replace(/[,~]/g, '').split(' of ').map(Number));
   equal(lastScrolled[0], lastScrolled[1], `last page of chapter 80 in scrolled mode is N of N (${lastScrolled.join(' of ')})`);
 
-  // Wait for idle refinement to complete and cache in localStorage without long tasks!
   await p.waitForFunction(() => AX.state.page.bookPages?.complete, null, { timeout: 15000 });
-  const cacheInfo = await p.evaluate(() => {
-    const raw = localStorage.getItem('ax.bookpages.v1.w-eighty');
-    const parsed = raw ? JSON.parse(raw) : null;
-    return { hasCache: Boolean(parsed?.order?.length), entries: parsed?.order?.length || 0, longTasks: window.__longTasks || [] };
-  });
-  ok(cacheInfo.hasCache, 'idle refinement persisted chapter page counts in localStorage cache');
+  await p.waitForFunction(() => window.ALEXANDRIA_PAGE_COUNTS.some(r => r.id === 'w-eighty' && r.exact.every(Boolean)));
+
 });
 
 await check('Moby-Dick Chapter 42 exact count after all chapters are counted: thousands comma, no tilde, Pages and Scrolled match', async () => {
@@ -523,6 +518,33 @@ await check('Printed page numbers are a choice in Type, off by default, and neve
   await p.keyboard.press('Enter');
   await p.waitForFunction(() => document.querySelector('.goto-line')?.hidden && AX.state.page.id === 't-printed-2');
   ok(/^p\. 2\b/.test(await p.textContent('.read-n')), 'Go to page in Print pages mode jumps to printed page 2');
+});
+
+await check('the Library and Reader use the same settled count after a change of port', async () => {
+  const before = t.base;
+  const p = await t.page('#reader/t-eighty-1', { init: keepsNothing });
+  await p.waitForFunction(() => AX.state.page.bookPages?.certain, null, { timeout: 30000 });
+  const total = await p.evaluate(() => AX.state.page.bookPages.total);
+  const file = path.join(t.dir, '.alexandria', 'book-pages.json');
+  await p.waitForFunction(() => window.ALEXANDRIA_PAGE_COUNTS.some(r => r.id === 'w-eighty' && r.exact.every(Boolean)));
+  const key = await p.evaluate(() => window.ALEXANDRIA_PAGE_COUNTS.find(r => r.id === 'w-eighty').key);
+  await waitForCondition(() => fs.existsSync(file) && JSON.parse(fs.readFileSync(file, 'utf8')).some(r =>
+    r.id === 'w-eighty' && r.key === key && r.exact.every(Boolean)), 'the archive kept the measured layout');
+  await p.close();
+  await t.restart({ newPort: true });
+  ok(t.base !== before, 'different origin');
+  const q = await t.page('#library/w-eighty/details', { ready: '.bs-facts' });
+  const facts = await q.locator('.bs-facts').innerText();
+  const loaded = await q.evaluate(async () => {
+    const { countKey, createBookPageModel } = await import('/ui/js/places/book-pages-count.js');
+    const w = window.ALEXANDRIA.get('w-eighty');
+    return [countKey(w), createBookPageModel(w).total, window.ALEXANDRIA_PAGE_COUNTS.filter(r => r.id === w.id).map(r => [r.key, r.pages.length])];
+  });
+  equal(loaded.slice(0, 2), [key, total], JSON.stringify(loaded));
+  ok(facts.includes(total.toLocaleString('en-US') + ' pages') && !facts.includes('~'), facts);
+  await q.evaluate(() => { location.hash = '#reader/t-eighty-1'; });
+  await q.waitForSelector('.book .blk');
+  equal(await q.evaluate(() => [AX.state.page.bookPages.total, AX.state.page.bookPages.certain]), [total, true], 'exact before idle measurement');
 });
 
 await t.finish();
