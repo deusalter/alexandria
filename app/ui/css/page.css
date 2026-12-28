@@ -424,7 +424,8 @@ html[data-light=night] .ocr-crop canvas { filter: brightness(.8) sepia(.14); }
 .book::highlight(page-line) { background-color: color-mix(in srgb, var(--p-you) 11%, transparent); }
 html[data-theme] .reading-host.passage .book ::selection { background: color-mix(in srgb, var(--p-you) 11%, transparent); color: inherit; }
 .passage-line { position: absolute; width: 0; border-left: 2px solid var(--p-you); pointer-events: none; }
-.book::highlight(page-find) { background-color: color-mix(in srgb, var(--accent) 26%, transparent); }
+.book::highlight(page-find) { background-color: color-mix(in srgb, var(--accent) 24%, transparent); }
+.book::highlight(page-find-here) { background-color: color-mix(in srgb, var(--accent) 44%, transparent); text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 1.5px; text-underline-offset: .18em; }
 /* A drop capital's selection box includes the type above its ink. */
 .book p.drop.chosen-initial { clip-path: inset(0 -100vw -100vh); }
 html[data-theme] .reading-host .selbar, html[data-theme] .reading-host .selbar button { text-transform: none; letter-spacing: normal; font-variant-caps: normal; }
