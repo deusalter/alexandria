@@ -6,7 +6,7 @@
   position: relative;
   height: 100%;
   overflow: auto;
-  padding: 0 var(--edge) var(--s-7);
+  padding: 0 var(--edge) var(--s-5);
   color: var(--ground-ink);
   font-family: var(--f-text);
   display: flex;
@@ -99,7 +99,7 @@
 .tl-layout {
   flex: 1;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(240px, 22%, 330px);
+  grid-template-columns: minmax(0, 1fr) clamp(236px, 21.5%, 326px);
   gap: var(--s-4) clamp(26px, 3.8vw, 64px);
   align-items: start;
   padding-top: var(--s-4);
@@ -107,7 +107,13 @@
 
 .tl-layout-evening {
   align-items: center;
-  min-height: min(68vh, 640px);
+  min-height: calc(100vh - var(--bar-h, 64px) - 110px);
+}
+
+.tl-layout-week {
+  align-items: stretch;
+  min-height: calc(100vh - var(--bar-h, 64px) - 110px);
+  padding-bottom: var(--s-3);
 }
 
 /* ---------- The Ribbon (the page of a strange book) ---------- */
@@ -118,23 +124,25 @@
 }
 
 .tl-scale-evening {
-  --line-base: clamp(22px, 2.25vw, 34px);
+  --line-base: clamp(28px, 3.0vw, 50px);
   gap: var(--s-5);
 }
 
 .tl-scale-week {
-  --line-base: clamp(16px, 1.32vw, 22px);
-  gap: var(--s-4);
+  --line-base: clamp(17px, 1.62vw, 30px);
+  flex: 1;
+  justify-content: space-between;
+  gap: clamp(10px, 1.5vh, 20px);
 }
 
 .tl-scale-month {
-  --line-base: clamp(15px, 1.24vw, 20px);
+  --line-base: clamp(16px, 1.35vw, 24px);
   gap: var(--s-3);
 }
 
 .tl-scale-year {
-  --line-base: clamp(10.5px, 0.70vw, 12.5px);
-  gap: clamp(5px, 0.62vh, 9px);
+  --line-base: clamp(11px, 0.75vw, 13.5px);
+  gap: clamp(4px, 0.52vh, 8px);
 }
 
 /* ---------- Each band (month line in Year, day line in Week / Evening) ---------- */
@@ -152,7 +160,7 @@
 
 .tl-scale-week .tl-band,
 .tl-scale-month .tl-band {
-  grid-template-columns: clamp(64px, 6.2vw, 96px) minmax(0, 1fr);
+  grid-template-columns: clamp(64px, 6.2vw, 94px) minmax(0, 1fr);
 }
 
 .tl-band.is-silent {
@@ -183,13 +191,17 @@
 .tl-folio {
   border: 0;
   background: none;
-  padding: 0.35em 0 2px;
+  padding: 0.4em 0 2px;
   text-align: left;
   color: var(--ground-soft);
   font: var(--t-1)/1.4 var(--f-label);
   text-transform: var(--label-case, none);
   letter-spacing: var(--label-track, 0.04em);
   white-space: nowrap;
+}
+
+.tl-scale-week .tl-folio {
+  padding-top: 0.55em;
 }
 
 button.tl-folio {
@@ -207,6 +219,7 @@ button.tl-folio:focus-visible {
 }
 
 .tl-folio.is-silent {
+  padding-top: 0;
   color: color-mix(in srgb, var(--ground-soft) 68%, transparent);
 }
 
@@ -218,16 +231,20 @@ button.tl-folio:focus-visible {
 /* Running inline typographic flow */
 .tl-flow {
   min-width: 0;
-  line-height: 1.72;
+  line-height: 1.48;
   text-wrap: pretty;
 }
 
+.tl-scale-week .tl-flow {
+  line-height: 1.32;
+}
+
 .tl-scale-year .tl-flow {
-  line-height: 1.38;
+  line-height: 1.44;
 }
 
 .tl-scale-evening .tl-flow {
-  line-height: 1.48;
+  line-height: 1.38;
 }
 
 /* Silent month / silent day hairline */
@@ -256,12 +273,12 @@ button.tl-folio:focus-visible {
   display: inline;
   border: 0;
   background: none;
-  padding: 0.06em 0.1em;
+  padding: 0.05em 0.1em;
   margin: 0;
   font-size: calc(var(--line-base) * var(--sit-size, 1));
   letter-spacing: var(--sit-track, 0);
   word-spacing: var(--sit-word, 0);
-  line-height: 1.32;
+  line-height: 1.24;
   text-align: inherit;
   vertical-align: baseline;
   cursor: pointer;
@@ -272,6 +289,12 @@ button.tl-folio:focus-visible {
     background-color var(--m-1) var(--ease, ease),
     font-size var(--m-2) var(--ease, ease),
     letter-spacing var(--m-2) var(--ease, ease);
+}
+
+.tl-sit.is-tick {
+  font-size: var(--line-base);
+  padding: 0.35em 0.12em;
+  vertical-align: baseline;
 }
 
 .tl-sit[data-hour="dawn"] { color: var(--ink-dawn); }
@@ -296,6 +319,12 @@ button.tl-folio:focus-visible {
   text-decoration-color: var(--accent-ink, var(--accent));
 }
 
+.tl-sit.is-tick:hover,
+.tl-sit.is-tick.is-active,
+.tl-sit.is-tick.is-open {
+  text-decoration: none;
+}
+
 .tl-sit:focus-visible {
   outline: 2px solid var(--focus, var(--accent));
   outline-offset: 2px;
@@ -315,7 +344,7 @@ button.tl-folio:focus-visible {
 .tl-sep {
   color: color-mix(in srgb, var(--ground-soft) 55%, transparent);
   font-size: var(--line-base);
-  padding: 0 0.28em;
+  padding: 0 0.25em;
   user-select: none;
 }
 
@@ -328,10 +357,25 @@ button.tl-folio:focus-visible {
 .tl-gap {
   display: inline-block;
   vertical-align: 0.28em;
-  width: var(--gap-w, 1.5em);
+  width: var(--gap-w, 1.4em);
   height: 1px;
-  margin: 0 0.45em;
-  background: color-mix(in srgb, var(--rule) 70%, var(--ground-soft) 30%);
+  margin: 0 0.42em;
+  background: color-mix(in srgb, var(--rule) 65%, var(--ground-soft) 25%);
+}
+
+/* Brief sitting in Year view: shrunk to an inked hairline with no words */
+.tl-tick {
+  display: inline-block;
+  vertical-align: 0.26em;
+  width: var(--tick-w, 1.8em);
+  height: 1.5px;
+  background: currentColor;
+  opacity: 0.78;
+}
+
+.tl-sit.is-tick:is(:hover, .is-active, .is-open) .tl-tick {
+  height: 2.5px;
+  opacity: 1;
 }
 
 /* Private or closed book: no words, only typographic length (a printer's double rule) */
@@ -350,6 +394,7 @@ button.tl-folio:focus-visible {
 .tl-margin {
   position: sticky;
   top: var(--s-4);
+  align-self: start;
   display: flex;
   flex-direction: column;
   gap: var(--s-4);
@@ -426,7 +471,7 @@ a.tl-gloss-book:focus-visible {
   color: var(--accent-ink, var(--accent));
 }
 
-/* Margin summary: plain words in place, never a tile grid */
+/* Margin summary: only today, this week, pace, days in a row */
 .tl-gloss-sum {
   display: flex;
   flex-direction: column;
@@ -450,12 +495,6 @@ a.tl-gloss-book:focus-visible {
 .tl-quiet {
   font: var(--t-1)/1.38 var(--f-you);
   color: var(--ground-soft);
-}
-
-.tl-gloss-scope {
-  font: var(--t-1)/1.45 var(--f-label);
-  color: var(--ground-soft);
-  padding-top: var(--s-1);
 }
 
 .tl-streak-btn {
@@ -510,36 +549,12 @@ a.tl-gloss-book:focus-visible {
   border-top: 1px solid color-mix(in srgb, var(--rule) 45%, transparent);
 }
 
-.tl-manage {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-2);
-  padding-top: var(--s-2);
-}
-
-.tl-manage-head {
-  font: var(--t-1)/1.35 var(--f-label);
-  color: var(--ground-soft);
-  padding-top: var(--s-1);
-}
-
-.tl-brief-item {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 2px var(--s-2);
-  font: var(--t-1)/1.38 var(--f-you);
-  padding-top: var(--s-1);
-  border-top: 1px solid color-mix(in srgb, var(--rule) 35%, transparent);
-}
-
 /* ---------- Inline Proof Slip (anchored right on the pressed sitting) ---------- */
 .tl-slip {
   position: absolute;
   z-index: 20;
   min-width: min(280px, 84vw);
-  max-width: min(460px, 90vw);
+  max-width: min(440px, 90vw);
   padding: var(--s-3) var(--s-4);
   background: var(--leaf);
   color: var(--ink);
@@ -562,38 +577,74 @@ a.tl-gloss-book:focus-visible {
   letter-spacing: var(--label-track, 0.02em);
 }
 
+/* One-line inline correction: "2 h 18 min, really [ 4 ] min Keep" */
+.tl-slip-really {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.35em;
+  font: var(--t-3)/1.4 var(--f-you);
+  color: var(--ink);
+}
+
+.tl-slip-mins {
+  width: 3.6ch;
+  min-height: 28px;
+  padding: 0 2px;
+  border: 0;
+  border-bottom: 1.5px solid var(--accent);
+  background: transparent;
+  color: var(--accent-ink, var(--accent));
+  font: 500 var(--t-3)/1.3 var(--f-you);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  -moz-appearance: textfield;
+}
+
+.tl-slip-mins::-webkit-inner-spin-button,
+.tl-slip-mins::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.tl-slip-mins:focus-visible {
+  outline: 2px solid var(--focus, var(--accent));
+  outline-offset: 2px;
+}
+
+.tl-slip .tl-slip-keep {
+  margin-left: var(--s-2);
+  color: var(--accent-ink, var(--accent));
+  font: 500 var(--t-2)/1.35 var(--f-you);
+  text-transform: none;
+  letter-spacing: 0;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
 .tl-slip-actions {
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
   flex-wrap: wrap;
-  gap: var(--s-2) var(--s-4);
+  gap: var(--s-1) var(--s-4);
+  padding-top: var(--s-2);
+  border-top: 1px solid color-mix(in srgb, var(--rule) 65%, transparent);
 }
 
 .tl-slip-open {
   color: var(--ink);
-  font: var(--t-3)/1.35 var(--f-you);
+  font: var(--t-2)/1.35 var(--f-you);
   text-decoration: underline;
   text-underline-offset: 0.2em;
   text-decoration-thickness: 1px;
   min-height: 28px;
   display: inline-flex;
-  align-items: baseline;
-  gap: 0.28em;
+  align-items: center;
 }
 
 .tl-slip-open:hover,
 .tl-slip-open:focus-visible {
   color: var(--accent-ink, var(--accent));
-}
-
-.tl-slip-fix {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--s-1) var(--s-3);
-  padding-top: var(--s-2);
-  border-top: 1px solid color-mix(in srgb, var(--rule) 65%, transparent);
 }
 
 .tl-slip .tl-slip-btn {
@@ -617,8 +668,11 @@ a.tl-gloss-book:focus-visible {
 
 /* ---------- Narrow screens ---------- */
 @media (max-width: 960px) {
-  .tl-layout {
+  .tl-layout,
+  .tl-layout-week,
+  .tl-layout-evening {
     grid-template-columns: minmax(0, 1fr);
+    min-height: 0;
     gap: var(--s-5);
   }
   .tl-margin {
@@ -628,7 +682,10 @@ a.tl-gloss-book:focus-visible {
     padding-left: 0;
     padding-top: var(--s-4);
   }
+  .tl-scale-week {
+    --line-base: clamp(17px, 2.6vw, 24px);
+  }
   .tl-scale-year {
-    --line-base: clamp(13px, 1.8vw, 16px);
+    --line-base: clamp(12px, 1.8vw, 15px);
   }
 }

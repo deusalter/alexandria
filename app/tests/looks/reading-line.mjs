@@ -2,7 +2,7 @@
 // Generates four realistic states against any Alexandria archive directory:
 //   'evening' — a single first evening of reading (2 chapters of Moby-Dick)
 //   'week'    — one week across several books with a missed day, varied hours & paces
-//   'year'    — a full year across up to 60 books, varied hours/paces/lengths, 1 private book & 1 away-inflated sitting
+//   'year'    — a full year across up to 60 books with dramatic rhythm (brief dips + landmark evenings), 1 private book & 1 away-inflated sitting
 //   'gap'     — a year with a three-month silence (May, June, July)
 import fs from 'node:fs';
 import path from 'node:path';
@@ -87,7 +87,6 @@ function writePrivateBook(dir, workId) {
   fs.writeFileSync(file, JSON.stringify(doc, null, 2));
 }
 
-// Truthful sitting builder: duration always matches words / wpm unless explicitly inflated ("counted while away").
 function makeSitting({ id, book, chapter, startMs, desiredMins, wpm, from = 0, kind = 'read', inflatedSeconds = null }) {
   const safeFrom = Math.max(0, Math.min(from, Math.max(0, chapter.words - 90)));
   const avail = Math.max(60, chapter.words - safeFrom);
@@ -185,7 +184,8 @@ export function generateReadingState(dir, state = 'year') {
     return { rows, fixedTime: localMs(2026, 12, 26, 22, 30) };
   }
 
-  // 'year' or 'gap' — full 60-book year fitting gracefully as one readable broadside page
+  // 'year' or 'gap' — strong rhythm: ~60% short dips (rendered as inked hairlines in Year),
+  // ~25% medium sittings, and ~15% towering 50–100 min landmark evenings across 60 books.
   const privateBook = catalog.length > 7 ? catalog[7] : null;
   writePrivateBook(dir, privateBook?.id || null);
 
@@ -197,7 +197,7 @@ export function generateReadingState(dir, state = 'year') {
 
   const bookWpm = new Map();
   catalog.forEach((b, i) => {
-    const base = 128 + ((i * 53) % 235); // 128 .. 362 wpm
+    const base = 128 + ((i * 53) % 235);
     bookWpm.set(b.id, base);
   });
 
@@ -205,6 +205,7 @@ export function generateReadingState(dir, state = 'year') {
   let count = 0;
   const totalBooks = Math.min(60, catalog.length);
   const classics = catalog.slice(0, Math.min(10, catalog.length));
+  const longClassics = classics.filter(b => longestChap(b).words >= 4000);
 
   for (let m = 1; m <= 12; m++) {
     if (state === 'gap' && m >= 5 && m <= 7) continue;
@@ -212,7 +213,6 @@ export function generateReadingState(dir, state = 'year') {
     const daysInMonth = new Date(2026, m, 0).getDate();
     const maxDay = m === 12 ? 26 : daysInMonth;
 
-    // 5 books from the 60-book pool each month + 2 classics for long deep sittings
     const monthBooks = [];
     for (let k = 0; k < 5; k++) {
       monthBooks.push(catalog[((m - 1) * 5 + k) % totalBooks]);
@@ -221,70 +221,73 @@ export function generateReadingState(dir, state = 'year') {
     const classicB = classics[(m * 2 + 1) % classics.length];
     const pool = [classicA, monthBooks[0], monthBooks[1], classicB, monthBooks[2], monthBooks[3], monthBooks[4]];
 
-    // ~11–14 reading days per month so all 12 months compose one luminous folio page!
     let day = 1 + Math.floor(rand() * 2);
     let idxInMonth = 0;
     while (day <= maxDay) {
-      const isDecRun = m === 12 && day >= 19;
-      if (!isDecRun && idxInMonth > 0 && rand() < 0.44) {
+      const isDecRun = m === 12 && day >= 20;
+      if (!isDecRun && idxInMonth > 0 && rand() < 0.42) {
         day += 1 + Math.floor(rand() * 3);
         continue;
       }
 
       count++;
-      // Ensure every book in monthBooks appears at least once during the month
-      const book = (m === 12 && day === 26)
+      // Shape rhythm explicitly: 1–2 towering landmark sittings per month, 2–3 medium, rest brief dips
+      const isLandmark = !isDecRun && (idxInMonth === 2 || idxInMonth === 7);
+      const isMedium = !isDecRun && !isLandmark && (idxInMonth === 0 || idxInMonth === 5 || idxInMonth === 9);
+
+      let book = (m === 12 && (day === 26 || day === 24))
         ? catalog[0]
-        : (m === 12 && day === 24)
-          ? catalog[0]
+        : isLandmark && longClassics.length
+          ? longClassics[(m + idxInMonth) % longClassics.length]
           : idxInMonth < 5
             ? monthBooks[idxInMonth]
             : pool[(idxInMonth + m) % pool.length];
 
-      const ch = (m === 12 && day === 26)
+      let ch = (m === 12 && day === 26)
         ? (catalog[0].chapters.find(c => c.id === 't-moby-dick-42') || longestChap(catalog[0]))
         : (m === 12 && day === 24)
           ? (catalog[0].chapters.find(c => c.id === 't-moby-dick-3') || longestChap(catalog[0]))
-          : pickChap(book, Math.floor(idxInMonth + m * 2));
+          : (isLandmark || isMedium)
+            ? longestChap(book)
+            : pickChap(book, Math.floor(idxInMonth + m * 2));
+
+      if (isDecRun && day !== 24 && day !== 26 && ch.words < 1800) {
+        book = classics[(day + m) % classics.length];
+        ch = longestChap(book);
+      }
 
       const r = rand();
       let hour;
       if (m === 12 && day === 26) hour = 20;
-      else if (r < 0.12) hour = 6 + Math.floor(rand() * 3);
-      else if (r < 0.30) hour = 9 + Math.floor(rand() * 5);
-      else if (r < 0.48) hour = 14 + Math.floor(rand() * 4);
-      else if (r < 0.80) hour = 18 + Math.floor(rand() * 4);
+      else if (isLandmark) hour = 20 + Math.floor(rand() * 3);
+      else if (r < 0.14) hour = 6 + Math.floor(rand() * 3);
+      else if (r < 0.34) hour = 9 + Math.floor(rand() * 5);
+      else if (r < 0.54) hour = 14 + Math.floor(rand() * 4);
+      else if (r < 0.82) hour = 18 + Math.floor(rand() * 4);
       else hour = 22 + Math.floor(rand() * 2);
       const minute = (m === 12 && day === 26) ? 18 : Math.floor(rand() * 55);
 
-      const durRoll = rand();
       let desiredMins;
       if (m === 12 && day === 26) desiredMins = 36;
-      else if (ch.words < 900) desiredMins = 3 + Math.floor(rand() * 4);
-      else if (durRoll < 0.30) desiredMins = 8 + Math.floor(rand() * 12);
-      else if (durRoll < 0.72) desiredMins = 22 + Math.floor(rand() * 26);
-      else desiredMins = 48 + Math.floor(rand() * 36);
+      else if (isDecRun) desiredMins = 18 + Math.floor(rand() * 22);
+      else if (isLandmark) desiredMins = 52 + Math.floor(rand() * 46); // 52..97 min towering evenings
+      else if (isMedium) desiredMins = 19 + Math.floor(rand() * 16);   // 19..34 min medium quotes
+      else desiredMins = 4 + Math.floor(rand() * 7);                    // 4..10 min brief hairline dips
 
       const baseWpm = bookWpm.get(book.id) || 225;
-      const wpm = (m === 12 && day === 26) ? 236 : Math.max(105, Math.min(395, Math.round(baseWpm + (rand() - 0.5) * 44)));
+      const wpm = (m === 12 && day === 26) ? 236 : Math.max(110, Math.min(380, Math.round(baseWpm + (rand() - 0.5) * 44)));
 
-      // Vary starting word offset & end position so snippets never repeat identical chapter endings
       const spread = Math.max(0, ch.words - Math.min(ch.words, Math.round(desiredMins * wpm)) - 40);
       const from = (m === 12 && day === 26) ? 0 : (spread > 30 ? Math.floor(rand() * Math.min(spread, 320)) : 0);
-
-      // Ensure Dec 19-26 streak days each exceed 5 minutes so the year view shows a real current run
-      const decStreakBook = isDecRun && ch.words < 1400 ? classics[(day + m) % classics.length] : book;
-      const decStreakChap = isDecRun && ch.words < 1400 ? longestChap(decStreakBook) : ch;
-      const finalMins = isDecRun && desiredMins < 12 ? 14 : desiredMins;
 
       // On Dec 24, plant the realistic "counted while you were away" sitting: 2 h 18 min for ~840 words!
       const awayInflated = (m === 12 && day === 24);
       rows.push(makeSitting({
         id: awayInflated ? `${state}-away` : `${state}-${count}`,
-        book: awayInflated ? book : decStreakBook,
-        chapter: awayInflated ? ch : decStreakChap,
+        book,
+        chapter: ch,
         startMs: localMs(2026, m, day, awayInflated ? 20 : hour, awayInflated ? 10 : minute),
-        desiredMins: awayInflated ? 4 : finalMins,
+        desiredMins: awayInflated ? 4 : desiredMins,
         wpm: awayInflated ? 210 : wpm,
         from: awayInflated ? 120 : from,
         kind: (!awayInflated && rand() < 0.06) ? 'listen' : 'read',
@@ -292,7 +295,7 @@ export function generateReadingState(dir, state = 'year') {
       }));
 
       idxInMonth++;
-      day += isDecRun ? 1 : (1 + (rand() < 0.5 ? 1 : 0));
+      day += isDecRun ? 1 : (1 + (rand() < 0.45 ? 1 : 0));
     }
   }
 

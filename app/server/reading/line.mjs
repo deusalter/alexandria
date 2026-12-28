@@ -31,43 +31,165 @@ const textOf = b => Array.isArray(b?.lines)
   ? b.lines.map(l => (typeof l === 'string' ? l : l?.text || '')).join('\n')
   : String(b?.text || '');
 
-function cleanPhrase(raw, edge) {
+// Function words that read as broken when left dangling at the cut edge of a snippet.
+const DANGLING_END = new Set([
+  'a', 'an', 'the', 'of', 'to', 'in', 'on', 'at', 'by', 'for', 'with', 'from',
+  'as', 'into', 'onto', 'upon', 'than', 'and', 'or', 'nor', 'but', 'yet', 'so',
+  'if', 'that', 'which', 'who', 'whom', 'whose', 'is', 'am', 'are', 'was', 'were',
+  'be', 'been', 'being', 'my', 'thy', 'his', 'her', 'its', 'our', 'your', 'their',
+  'this', 'these', 'those', 'no', 'not', 'very', 'more', 'most',
+]);
+const DANGLING_START = new Set([
+  'and', 'or', 'nor', 'but', 'yet', 'so', 'than', 'of', 'to', 'for', 'with', 'by',
+]);
+
+const SENTENCE_END = /[.!?。！？]["”’')\]]*$/;
+const CLAUSE_END = /[,;:—–，；：]["”’')\]]*$/;
+
+function cleanPhrase(raw, keepSentenceEnd = true) {
   let s = String(raw || '').replace(/\s+/g, ' ').trim();
   if (!s) return '';
-  if (edge === 'open') {
-    s = s.replace(/^[”’"'»›)\]}\-—–,;:.!?…\s]+/, '');
+  s = s.replace(/^[”’"'»›)\]}\-—–,;:.!?…\s]+/, '');
+  if (keepSentenceEnd) {
     s = s.replace(/[,;:\-—–(\[{"'“‘«‹\s]+$/, '');
   } else {
-    s = s.replace(/^[”’"'»›)\]}\-—–,;:.!?…\s]+/, '');
-    s = s.replace(/[,;:\-—–(\[{"'“‘«‹\s]+$/, '');
+    s = s.replace(/[,;:\-—–.!?(\[{"'“‘«‹\s]+$/, '');
   }
+  // Drop an unbalanced stray quote mark at either edge.
+  if ((s.match(/[“"]/g) || []).length === 1 && /^[“"]/.test(s)) s = s.slice(1).trim();
+  if ((s.match(/[”"]/g) || []).length === 1 && /[”"]$/.test(s)) s = s.slice(0, -1).trim();
   return s.trim();
 }
 
-function takeWindow(blockText, starts, fromIdx, toIdx, maxWords, maxChars, fromEnd = false) {
+function punctAfter(blockText, starts, idx) {
+  const wEnd = starts[idx].end;
+  const nextAt = idx + 1 < starts.length ? starts[idx + 1].at : blockText.length;
+  return blockText.slice(wEnd, Math.min(nextAt, wEnd + 4));
+}
+
+function punctBefore(blockText, starts, idx) {
+  const wAt = starts[idx].at;
+  const prevEnd = idx > 0 ? starts[idx - 1].end : 0;
+  return blockText.slice(Math.max(prevEnd, wAt - 4), wAt);
+}
+
+/**
+ * Extract an opening phrase starting at fromIdx, cutting cleanly at a natural
+ * sentence or clause end when one lies within a few words, and never ending on
+ * a dangling article/preposition/conjunction.
+ */
+function takeOpening(blockText, starts, fromIdx, maxWords, maxChars) {
   if (!starts.length) return { text: '', start: 0, end: 0 };
   const lo = Math.max(0, Math.min(starts.length - 1, fromIdx));
-  const hi = Math.max(lo, Math.min(starts.length - 1, toIdx));
-  if (fromEnd) {
-    let a = hi, count = 1;
-    while (a > lo && count < maxWords) {
-      const candidate = blockText.slice(starts[a - 1].at, starts[hi].end).replace(/\s+/g, ' ');
-      if (candidate.length > maxChars && count >= 2) break;
-      a--;
-      count++;
+  const limit = Math.min(starts.length - 1, lo + maxWords + 2);
+
+  let sentenceEnd = -1;
+  let clauseEnd = -1;
+  let fallback = lo;
+
+  for (let i = lo; i <= limit; i++) {
+    const count = i - lo + 1;
+    const tail = punctAfter(blockText, starts, i);
+    const sliceEnd = starts[i].end + (SENTENCE_END.test(tail.trim()) ? tail.trim().length : 0);
+    const len = blockText.slice(starts[lo].at, sliceEnd).replace(/\s+/g, ' ').length;
+    if (len > maxChars && count >= 3) break;
+    if (count <= maxWords) fallback = i;
+
+    const p = tail.trim();
+    if (count >= 2 && SENTENCE_END.test(p)) {
+      sentenceEnd = i;
+      break;
     }
-    const raw = blockText.slice(starts[a].at, starts[hi].end);
-    return { text: cleanPhrase(raw, 'close'), start: starts[a].at, end: starts[hi].end };
+    if (count >= 2 && CLAUSE_END.test(p) && clauseEnd < 0) {
+      clauseEnd = i;
+    }
   }
-  let b = lo, count = 1;
-  while (b < hi && count < maxWords) {
-    const candidate = blockText.slice(starts[lo].at, starts[b + 1].end).replace(/\s+/g, ' ');
-    if (candidate.length > maxChars && count >= 2) break;
-    b++;
-    count++;
+
+  let endIdx = sentenceEnd >= 0 ? sentenceEnd : (clauseEnd >= 0 ? clauseEnd : fallback);
+
+  // If no natural punctuation was found, avoid ending on a dangling function word.
+  if (sentenceEnd < 0 && clauseEnd < 0) {
+    while (endIdx > lo + 1 && DANGLING_END.has(starts[endIdx].word.toLowerCase())) {
+      endIdx--;
+    }
+    // If stepping back made it tiny, try stepping 1 word forward to complete the noun.
+    if (endIdx <= lo && endIdx + 1 < starts.length) endIdx++;
+    while (endIdx + 1 < starts.length && endIdx - lo < maxWords + 1 && DANGLING_END.has(starts[endIdx].word.toLowerCase())) {
+      endIdx++;
+    }
   }
-  const raw = blockText.slice(starts[lo].at, starts[b].end);
-  return { text: cleanPhrase(raw, 'open'), start: starts[lo].at, end: starts[b].end };
+
+  const endTail = punctAfter(blockText, starts, endIdx).trim();
+  const keepMark = SENTENCE_END.test(endTail) ? endTail.replace(/[”’"')\]\s]+$/, '') : '';
+  const rawEnd = starts[endIdx].end + keepMark.length;
+  const raw = blockText.slice(starts[lo].at, rawEnd);
+  return { text: cleanPhrase(raw, true), start: starts[lo].at, end: starts[endIdx].end };
+}
+
+/**
+ * Extract a closing phrase around toIdx, allowing a 1–3 word nudge forward to
+ * finish a clause or sentence if toIdx stopped mid-phrase, and starting after
+ * the nearest natural sentence/clause boundary behind it.
+ */
+function takeClosing(blockText, starts, toIdx, maxWords, maxChars) {
+  if (!starts.length) return { text: '', start: 0, end: 0 };
+  let hi = Math.max(0, Math.min(starts.length - 1, toIdx));
+
+  // If stopping mid-phrase, look up to 3 words ahead for a sentence/clause end or noun completion.
+  const aheadLimit = Math.min(starts.length - 1, hi + 3);
+  let finishedAt = -1;
+  for (let j = hi; j <= aheadLimit; j++) {
+    const p = punctAfter(blockText, starts, j).trim();
+    if (SENTENCE_END.test(p) || CLAUSE_END.test(p)) {
+      finishedAt = j;
+      break;
+    }
+  }
+  if (finishedAt >= 0) {
+    hi = finishedAt;
+  } else {
+    while (hi < aheadLimit && DANGLING_END.has(starts[hi].word.toLowerCase())) hi++;
+    while (hi > 1 && DANGLING_END.has(starts[hi].word.toLowerCase())) hi--;
+  }
+
+  const backLimit = Math.max(0, hi - (maxWords + 2));
+  let sentenceStart = -1;
+  let clauseStart = -1;
+  let fallback = hi;
+
+  for (let i = hi; i >= backLimit; i--) {
+    const count = hi - i + 1;
+    const len = blockText.slice(starts[i].at, starts[hi].end).replace(/\s+/g, ' ').length;
+    if (len > maxChars && count >= 3) break;
+    if (count <= maxWords) fallback = i;
+
+    if (count >= 2 && i > 0) {
+      const prevP = punctBefore(blockText, starts, i).trim();
+      if (SENTENCE_END.test(prevP)) {
+        sentenceStart = i;
+        break;
+      }
+      if (CLAUSE_END.test(prevP) && clauseStart < 0) {
+        clauseStart = i;
+      }
+    } else if (i === 0 && count >= 2) {
+      sentenceStart = 0;
+      break;
+    }
+  }
+
+  let startIdx = sentenceStart >= 0 ? sentenceStart : (clauseStart >= 0 ? clauseStart : fallback);
+
+  if (sentenceStart < 0 && clauseStart < 0) {
+    while (startIdx < hi - 1 && DANGLING_START.has(starts[startIdx].word.toLowerCase())) {
+      startIdx++;
+    }
+  }
+
+  const endTail = punctAfter(blockText, starts, hi).trim();
+  const keepMark = SENTENCE_END.test(endTail) ? endTail.replace(/[”’"')\]\s]+$/, '') : '';
+  const raw = blockText.slice(starts[startIdx].at, starts[hi].end + keepMark.length);
+  return { text: cleanPhrase(raw, true), start: starts[startIdx].at, end: starts[hi].end };
 }
 
 function indexChapter(chapter) {
@@ -161,7 +283,6 @@ export async function readingLine(root, rows) {
     books[workId] = { missing, closed, totalWords, remainingWords: null };
   }
 
-  // Track the furthest/latest position in each book from the chronological rows.
   for (const row of rows) {
     const layout = bookLayouts.get(row.book);
     if (!layout || layout.missing || !layout.totalWords) continue;
@@ -224,15 +345,15 @@ export async function readingLine(root, rows) {
 
     const localStart = fromPos - startEntry.offset;
     const localEnd = endEntry ? toPos - endEntry.offset : localStart;
-    const openFull = takeWindow(startEntry.text, startEntry.starts, localStart, startEntry.starts.length - 1, 5, 38, false);
-    const openShort = takeWindow(startEntry.text, startEntry.starts, localStart, startEntry.starts.length - 1, 2, 16, false);
+    const openFull = takeOpening(startEntry.text, startEntry.starts, localStart, 6, 44);
+    const openShort = takeOpening(startEntry.text, startEntry.starts, localStart, 4, 24);
 
     let closeFull = { text: '' };
     let closeShort = { text: '' };
     const spanWords = Math.max(0, toPos - fromPos);
     if (endEntry && spanWords > 8) {
-      closeFull = takeWindow(endEntry.text, endEntry.starts, 0, localEnd, 5, 38, true);
-      closeShort = takeWindow(endEntry.text, endEntry.starts, 0, localEnd, 2, 16, true);
+      closeFull = takeClosing(endEntry.text, endEntry.starts, localEnd, 6, 44);
+      closeShort = takeClosing(endEntry.text, endEntry.starts, localEnd, 4, 24);
       if (closeFull.text.toLowerCase() === openFull.text.toLowerCase()) closeFull = { text: '' };
       if (closeShort.text.toLowerCase() === openShort.text.toLowerCase()) closeShort = { text: '' };
     }

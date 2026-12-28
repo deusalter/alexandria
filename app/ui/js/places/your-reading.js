@@ -8,7 +8,7 @@ import { hand } from '../hand.js';
 import { nothing, toast } from '../pieces.js';
 import { go } from '../router.js';
 import { store } from '../store.js';
-import { pace, readingDays, sum } from '../../reading/days.js';
+import { pace, readingDays } from '../../reading/days.js';
 import {
   blindWidth,
   bookFace,
@@ -17,24 +17,26 @@ import {
   formatDate,
   formatHour,
   hourBand,
-  lineScale,
+  isYearHairline,
+  likelyMinutes,
   missedDaysBetween,
   MONTH_NAMES,
   plainDuration,
   plainPages,
+  recentWeekDays,
   sittingHref,
   sittingWpm,
   sizeScale,
+  tickWidth,
   timeLeftInBook,
   totalPages,
   trackingFor,
-  trimChoices,
 } from '../../reading/line.js';
 
 const bookTitle = id => A.get(id)?.short || A.get(id)?.title || 'A book no longer here';
 const wordBtn = (label, fn, attrs = {}) => h('button', { type: 'button', class: 'word', ...attrs, onclick: fn }, label);
 
-export function mount(main, _route, ctx) {
+export function mount(main, route, ctx) {
   const page = h('div', { class: 'page even scroller yr-page' });
   main.append(page);
 
@@ -46,6 +48,7 @@ export function mount(main, _route, ctx) {
   let snippets = {};
   let booksMeta = {};
   let data = null;
+  let view = route?.query?.get('view') === 'year' ? 'year' : 'week';
   let year = null;
   let zoomedMonth = null;
   let filterBook = null;
@@ -53,13 +56,12 @@ export function mount(main, _route, ctx) {
   let focusedSittingId = null;
   let hoveredSittingId = null;
   let showRules = false;
-  let showManage = false;
   let busy = false;
   let trash = null;
   let hasEntered = false;
 
   const rowById = new Map();
-  let currentScale = 'year';
+  let currentScale = 'week';
   let marginFocusEl = null;
   let slipEl = null;
 
@@ -75,7 +77,7 @@ export function mount(main, _route, ctx) {
 
   function sittingAriaLabel(row) {
     const closed = isClosed(row);
-    const when = formatDate(row.date || row.start.slice(0, 10), { weekday: true }) + ' at ' + formatHour(row.start);
+    const when = formatDate(row._dayDate || row.start.slice(0, 10), { weekday: true }) + ' at ' + formatHour(row.start);
     const dur = plainDuration(row.seconds);
     if (closed) return `Private book · ${when} · ${dur}`;
     return `${bookTitle(row.book)} · ${when} · ${dur}`;
@@ -98,7 +100,6 @@ export function mount(main, _route, ctx) {
       else toast('Reading restored.');
       if (!page.isConnected) return;
       openSittingId = null;
-      showManage = false;
       await load();
       (page.querySelector('.tl-undo, .tl-sit[tabindex="0"], .nothing a, .nothing button'))?.focus();
     } catch (e) {
@@ -150,6 +151,7 @@ export function mount(main, _route, ctx) {
     if (row.kind === 'listen') whereParts.push('listening');
     else if (row.kind === 'aside') whereParts.push('with notes');
 
+    // In Year view, expand the full opening/closing words in the margin (essential for hairline dips too).
     const quoteEl = (currentScale === 'year' && !closed && (s.open || s.close))
       ? h('p', { class: 'tl-gloss-quote', style: { fontFamily: face }, dir: 'auto' },
           s.open || '',
@@ -157,6 +159,7 @@ export function mount(main, _route, ctx) {
           s.close || '')
       : null;
 
+    // A long sitting without a measured pace says only its duration.
     const measureParts = [plainDuration(row.seconds)];
     if (wpm) measureParts.push(wpm + ' words a minute');
     if (pph && pph > 0) measureParts.push(pph + ' pages an hour');
@@ -209,25 +212,48 @@ export function mount(main, _route, ctx) {
     const closed = isClosed(row);
     const missing = isMissing(row);
     const href = !missing ? sittingHref(row, s) : null;
-    const trims = trimChoices(row, data.rows);
     const bookCount = [...rowById.values()].filter(r => r.book === row.book).length;
+    const maxMins = Math.max(1, Math.round(row.seconds / 60) - 1);
+    const likely = likelyMinutes(row, data.rows);
 
-    const actions = h('div', { class: 'tl-slip-actions' });
-    if (href) {
-      actions.append(h('a', { class: 'tl-slip-open', href },
-        closed ? 'Open there' : ['Open ', h('em', { style: { fontFamily: bookFace(row.book, store) } }, bookTitle(row.book))]));
+    let reallyRow = null;
+    let minsInput = null;
+    if (likely != null && row.seconds >= 120) {
+      const submit = e => {
+        e?.preventDefault();
+        const n = Math.round(Number(minsInput.value));
+        if (!Number.isFinite(n) || n < 1 || n * 60 >= row.seconds) {
+          toast('Choose fewer than ' + plainDuration(row.seconds) + '.');
+          minsInput.focus();
+          minsInput.select();
+          return;
+        }
+        mutate('trim', { id: row.id, seconds: n * 60 });
+      };
+      minsInput = h('input', {
+        type: 'number',
+        class: 'tl-slip-mins',
+        min: '1',
+        max: String(maxMins),
+        step: '1',
+        value: String(likely),
+        'aria-label': 'Minutes actually read',
+      });
+      reallyRow = h('form', { class: 'tl-slip-really', onsubmit: submit },
+        h('span', null, plainDuration(row.seconds, true) + ', really '),
+        minsInput,
+        h('span', null, ' min'),
+        h('button', { type: 'submit', class: 'word tl-slip-keep' }, 'Keep'),
+      );
     }
-    if (bookCount > 1 && !closed) {
-      const filtered = filterBook === row.book;
-      actions.append(wordBtn(filtered ? 'All books' : 'Only this book', () => {
-        filterBook = filtered ? null : row.book;
+
+    const actions = h('div', { class: 'tl-slip-actions' },
+      href ? h('a', { class: 'tl-slip-open', href }, 'Open') : null,
+      bookCount > 1 && !closed ? wordBtn(filterBook === row.book ? 'All books' : 'Only this book', () => {
+        filterBook = filterBook === row.book ? null : row.book;
         openSittingId = null;
         render();
-      }, { class: 'word tl-slip-btn' }));
-    }
-
-    const fixRow = h('div', { class: 'tl-slip-fix' },
-      trims.map(choice => wordBtn(choice.label, () => mutate('trim', { id: row.id, seconds: choice.seconds }), { class: 'word tl-slip-btn' })),
+      }, { class: 'word tl-slip-btn' }) : null,
       wordBtn('Remove', () => mutate('remove', { id: row.id }), {
         class: 'word tl-slip-btn tl-slip-remove',
         'aria-label': 'Remove this sitting · ' + sittingAriaLabel(row),
@@ -237,17 +263,15 @@ export function mount(main, _route, ctx) {
     const meta = [
       formatDate(row._dayDate || row.start.slice(0, 10), { shortMonth: true }),
       formatHour(row.start),
-      plainDuration(row.seconds, true),
     ];
     if (!closed && s.pageLabel) meta.push(s.pageLabel);
 
     slipEl = h('div', { class: 'tl-slip', role: 'dialog', 'aria-label': 'This sitting' },
       h('div', { class: 'tl-slip-meta' }, meta.join(' · ')),
-      actions.childNodes.length ? actions : null,
-      fixRow,
+      reallyRow,
+      actions,
     );
 
-    // Anchor cleanly within the page container right beside the pressed sitting.
     page.append(slipEl);
     const pageRect = page.getBoundingClientRect();
     const rects = anchorEl.getClientRects();
@@ -263,7 +287,8 @@ export function mount(main, _route, ctx) {
     }
     slipEl.style.left = Math.round(left) + 'px';
     slipEl.style.top = Math.round(top) + 'px';
-    (slipEl.querySelector('a, button'))?.focus();
+    if (minsInput) { minsInput.focus(); minsInput.select(); }
+    else (slipEl.querySelector('a, button'))?.focus();
   }
 
   function makeSittingNode(row, scale, indexInView, isFirstFocusable) {
@@ -271,13 +296,14 @@ export function mount(main, _route, ctx) {
     const closed = isClosed(row);
     const missing = isMissing(row);
     const { track, word } = trackingFor(row);
-    const sz = sizeScale(row.seconds);
+    const sz = sizeScale(row.seconds, scale);
     const band = hourBand(row.start);
     const dense = scale === 'year';
 
+    const hairlineDip = isYearHairline(row, scale) && !closed && !missing;
     const openText = dense ? (s.openShort || s.open || '') : (s.open || s.openShort || '');
     const closeText = dense ? (s.closeShort || s.close || '') : (s.close || s.closeShort || '');
-    const showBlind = closed || missing || (!openText && !closeText);
+    const showBlind = closed || missing || (!hairlineDip && !openText && !closeText);
 
     const btn = h('button', {
       type: 'button',
@@ -285,6 +311,7 @@ export function mount(main, _route, ctx) {
         + (row.kind === 'listen' ? ' is-listen' : '')
         + (row.kind === 'aside' ? ' is-aside' : '')
         + (showBlind ? ' is-blind' : '')
+        + (hairlineDip ? ' is-tick' : '')
         + (filterBook && filterBook !== row.book ? ' is-dim' : '')
         + (openSittingId === row.id ? ' is-open' : ''),
       'data-id': row.id,
@@ -295,7 +322,7 @@ export function mount(main, _route, ctx) {
       'aria-expanded': String(openSittingId === row.id),
       tabindex: isFirstFocusable ? '0' : '-1',
       style: {
-        fontFamily: showBlind ? 'var(--f-text)' : bookFace(row.book, store),
+        fontFamily: (showBlind || hairlineDip) ? 'var(--f-text)' : bookFace(row.book, store),
         '--sit-size': String(sz),
         '--sit-track': track,
         '--sit-word': word,
@@ -364,6 +391,12 @@ export function mount(main, _route, ctx) {
         style: { '--blind-w': blindWidth(row) + 'em' },
         'aria-hidden': 'true',
       }));
+    } else if (hairlineDip) {
+      btn.append(h('span', {
+        class: 'tl-tick',
+        style: { '--tick-w': tickWidth(row) + 'em' },
+        'aria-hidden': 'true',
+      }));
     } else {
       btn.append(...[
         h('span', { class: 'tl-open', dir: 'auto' }, openText),
@@ -378,7 +411,7 @@ export function mount(main, _route, ctx) {
 
   function makeGapRule(missedDays) {
     if (missedDays <= 0) return h('span', { class: 'tl-sep', 'aria-hidden': 'true' }, ' · ');
-    const widthEm = Math.min(5.2, 0.9 + missedDays * 0.42);
+    const widthEm = Math.min(4.8, 0.85 + missedDays * 0.38);
     return h('span', {
       class: 'tl-gap',
       style: { '--gap-w': widthEm.toFixed(2) + 'em' },
@@ -398,7 +431,6 @@ export function mount(main, _route, ctx) {
     let idx = 0;
     const allIdsInOrder = [];
 
-    // Pre-register rows in this view for focus stability
     const registerDay = day => {
       for (const row of day.rows) {
         const entry = { ...row, _dayDate: day.date };
@@ -476,7 +508,7 @@ export function mount(main, _route, ctx) {
     }
 
     // Evening, Week, or Zoomed Month — day-by-day lines
-    const lines = buildDayLines(days, zoomedMonth != null ? { month: zoomedMonth, year } : {});
+    const lines = buildDayLines(days);
     for (const l of lines) if (l.day) registerDay(l.day);
     const preferredFocus = (focusedSittingId && rowById.has(focusedSittingId)) ? focusedSittingId : allIdsInOrder.at(-1);
 
@@ -544,57 +576,22 @@ export function mount(main, _route, ctx) {
     return panel;
   }
 
-  function renderManagePanel() {
-    const panel = h('div', { class: 'tl-manage' });
-    const clearRow = h('div', { class: 'tl-manage-clear' });
-    const askClear = () => {
-      const cancel = wordBtn('Cancel', () => { clearRow.replaceChildren(clearBtn); clearBtn.focus(); }, { class: 'word tl-cancel' });
-      clearRow.replaceChildren(
-        h('span', null, 'Move all reading time to trash? '),
-        cancel,
-        wordBtn('Move all', () => mutate('remove', { all: true }), { class: 'word tl-slip-remove' }),
-      );
-      cancel.focus();
-    };
-    const clearBtn = wordBtn('Clear all reading time', askClear, { class: 'word tl-slip-remove' });
-    clearRow.append(clearBtn);
-    panel.append(clearRow);
-
-    if (data.brief.length) {
-      panel.append(h('div', { class: 'tl-manage-head' }, 'Under a minute (' + data.brief.length + ')'));
-      for (const r of data.brief.slice(-15).reverse()) {
-        const when = formatDate(r.start.slice(0, 10), { shortMonth: true }) + ' · ' + formatHour(r.start);
-        panel.append(h('div', { class: 'tl-brief-item' },
-          h('span', null, isClosed(r) ? 'Private book' : bookTitle(r.book)),
-          h('span', { class: 'tl-quiet' }, when),
-          wordBtn('Remove', () => mutate('remove', { id: r.id }), {
-            class: 'word tl-slip-remove',
-            'aria-label': 'Remove this sitting · ' + when,
-          }),
-        ));
-      }
-    }
-    return panel;
-  }
-
   function renderMargin(days, scale) {
     const aside = h('aside', { class: 'tl-margin', 'aria-label': 'Reading gloss' });
     marginFocusEl = h('div', { class: 'tl-gloss-focus' });
     aside.append(marginFocusEl);
 
+    // Keep ONLY: today, this week, pace, days in a row (time left lives in the top focused gloss).
     const summary = h('div', { class: 'tl-gloss-sum' });
 
-    // Today or this week (with pages!)
     const todayDay = data.days.get(data.today);
     const todaySec = todayDay?.seconds || 0;
     const todayPgs = todayDay ? plainPages(totalPages(todayDay.rows)) : '';
-    const weekPgs = plainPages(totalPages(data.rows.filter(r => {
+    const weekRows = data.rows.filter(r => {
       const d = r.start.slice(0, 10);
       return d <= data.today && missedDaysBetween(d, data.today) < 7;
-    })));
-    const yearRows = days.flatMap(d => d.rows);
-    const yearSec = sum(yearRows, 'seconds');
-    const yearPgs = plainPages(totalPages(yearRows));
+    });
+    const weekPgs = plainPages(totalPages(weekRows));
 
     if (todaySec > 0) {
       summary.append(h('div', { class: 'tl-gloss-item' },
@@ -607,15 +604,9 @@ export function mount(main, _route, ctx) {
         h('strong', null, plainDuration(data.thisWeek), ' this week'),
         weekPgs ? h('span', { class: 'tl-quiet' }, weekPgs) : null,
       ));
-    } else if (yearSec > 0) {
-      summary.append(h('div', { class: 'tl-gloss-item' },
-        h('strong', null, plainDuration(yearSec), ' in ', year),
-        yearPgs ? h('span', { class: 'tl-quiet' }, yearPgs) : null,
-      ));
     }
 
-    // Pace (honestly omitted when below threshold)
-    const overallPace = pace(scale === 'evening' ? yearRows : data.rows);
+    const overallPace = pace(scale === 'evening' ? days.flatMap(d => d.rows) : data.rows);
     if (overallPace) {
       summary.append(h('div', { class: 'tl-gloss-item' },
         h('strong', null, overallPace.wpm + ' words a minute'),
@@ -623,49 +614,18 @@ export function mount(main, _route, ctx) {
       ));
     }
 
-    // Days in a row (with inline streak-rule toggle)
-    if (data.run > 1 || data.longest > 1) {
-      const streakLabel = data.run > 1
-        ? data.run + ' days in a row'
-        : 'Longest run · ' + data.longest + ' days';
-      const streakSub = data.run > 1 && data.longest > data.run
-        ? 'longest ' + data.longest + ' days'
-        : data.run <= 1 && data.since
-          ? formatDate(data.since, { withYear: data.today.slice(0, 4) !== data.since.slice(0, 4) })
-          : '';
+    if (data.run > 1) {
       summary.append(h('div', { class: 'tl-gloss-item' },
-        wordBtn(streakLabel, () => { showRules = !showRules; render(); }, {
+        wordBtn(data.run + ' days in a row', () => { showRules = !showRules; render(); }, {
           class: 'word tl-streak-btn',
           'aria-expanded': String(showRules),
         }),
-        streakSub ? h('span', { class: 'tl-quiet' }, streakSub) : null,
         showRules ? renderRulesPanel() : null,
       ));
     }
 
-    // Scope sum for week / year
-    if (days.length > 1) {
-      const bookIds = new Set(yearRows.map(r => r.book));
-      const scopeParts = [
-        plainDuration(yearSec, true),
-        bookIds.size === 1 ? '1 book' : bookIds.size + ' books',
-        days.length + ' days',
-      ];
-      if (yearPgs && scale === 'year') scopeParts.push(yearPgs);
-      summary.append(h('div', { class: 'tl-gloss-item tl-gloss-scope' }, scopeParts.join(' · ')));
-    }
-
-    // Footer utilities: Step back + unobtrusive Manage
-    const foot = h('div', { class: 'tl-margin-foot' },
-      undoBtn(),
-      wordBtn(showManage ? 'Done' : 'Manage', () => { showManage = !showManage; render(); }, {
-        class: 'word tl-manage-btn',
-        'aria-expanded': String(showManage),
-      }),
-    );
-
-    aside.append(summary, foot);
-    if (showManage) aside.append(renderManagePanel());
+    if (summary.childNodes.length) aside.append(summary);
+    if (trash) aside.append(h('div', { class: 'tl-margin-foot' }, undoBtn()));
     return aside;
   }
 
@@ -675,47 +635,61 @@ export function mount(main, _route, ctx) {
     rowById.clear();
 
     if (!data.rows.length) {
-      if (showManage && data.brief.length) {
-        page.replaceChildren(
-          h('header', { class: 'tl-head' },
-            h('h1', null, 'Your reading'),
-            h('div', { class: 'tl-nav' }, undoBtn(), wordBtn('Done', () => { showManage = false; render(); })),
-          ),
-          renderManagePanel(),
-        );
-      } else {
-        page.replaceChildren(nothing('Your reading',
-          h('a', { class: 'word', href: '#library' }, 'Choose a book'),
-          data.brief.length ? wordBtn('Manage', () => { showManage = true; render(); }) : null,
-          undoBtn(),
-        ));
-      }
+      page.replaceChildren(nothing('Your reading',
+        h('a', { class: 'word', href: '#library' }, 'Choose a book'),
+        undoBtn(),
+      ));
       return;
     }
 
-    const years = [...new Set([...data.days.keys()].map(k => k.slice(0, 4)))];
+    const allDays = [...data.days.values()];
+    const years = [...new Set(allDays.map(d => d.date.slice(0, 4)))];
     if (!years.includes(year)) year = years.at(-1);
-    const yearDays = [...data.days.values()].filter(d => d.date.startsWith(year));
-    const shownDays = zoomedMonth != null
-      ? yearDays.filter(d => Number(d.date.slice(5, 7)) - 1 === zoomedMonth)
-      : yearDays;
-    if (zoomedMonth != null && !shownDays.length) zoomedMonth = null;
 
-    const activeDays = zoomedMonth != null ? shownDays : yearDays;
-    const scale = lineScale(activeDays, zoomedMonth);
+    const weekDays = recentWeekDays(allDays);
+    const hasMoreThanWeek = allDays.length > weekDays.length;
+    if (!hasMoreThanWeek && view === 'year') view = 'week';
+
+    let activeDays;
+    let scale;
+    if (allDays.length <= 1) {
+      activeDays = allDays;
+      scale = 'evening';
+    } else if (view === 'week') {
+      activeDays = weekDays;
+      scale = 'week';
+    } else {
+      const yearDays = allDays.filter(d => d.date.startsWith(year));
+      const monthDays = zoomedMonth != null
+        ? yearDays.filter(d => Number(d.date.slice(5, 7)) - 1 === zoomedMonth)
+        : yearDays;
+      if (zoomedMonth != null && !monthDays.length) zoomedMonth = null;
+      activeDays = zoomedMonth != null ? monthDays : yearDays;
+      scale = zoomedMonth != null ? 'month' : 'year';
+    }
     currentScale = scale;
 
     const nav = h('div', { class: 'tl-nav' });
-    if (zoomedMonth != null) {
-      nav.append(wordBtn('← ' + year, () => { zoomedMonth = null; render(); }));
-    }
     if (filterBook) {
       nav.append(wordBtn('All books', () => { filterBook = null; render(); }, { class: 'word tl-filter-clear' }));
     }
-    if (years.length > 1 && zoomedMonth == null) {
+    if (zoomedMonth != null) {
+      nav.append(wordBtn('← ' + year, () => { zoomedMonth = null; render(); }));
+    } else if (hasMoreThanWeek) {
+      nav.append(wordBtn('This week', () => {
+        view = 'week';
+        zoomedMonth = null;
+        openSittingId = null;
+        render();
+      }, { 'aria-pressed': String(view === 'week') }));
       for (const y of years) {
-        nav.append(wordBtn(y, () => { year = y; zoomedMonth = null; filterBook = null; openSittingId = null; render(); },
-          { 'aria-pressed': String(y === year) }));
+        nav.append(wordBtn(y, () => {
+          view = 'year';
+          year = y;
+          zoomedMonth = null;
+          openSittingId = null;
+          render();
+        }, { 'aria-pressed': String(view === 'year' && y === year) }));
       }
     }
     if (trash) nav.append(undoBtn());
@@ -767,7 +741,6 @@ export function mount(main, _route, ctx) {
   ctx.onKey(['Escape'], () => {
     if (slipEl) { closeSlip(); return; }
     if (showRules) { showRules = false; render(); return; }
-    if (showManage) { showManage = false; render(); return; }
     if (filterBook) { filterBook = null; render(); return; }
     if (zoomedMonth != null) { zoomedMonth = null; render(); return; }
     ctx.back();

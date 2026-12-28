@@ -47,22 +47,42 @@ export function bookFace(workId, store) {
   return BOOK_FACES[hash32(String(workId || '')) % BOOK_FACES.length];
 }
 
-/** Font-size multiplier driven strictly by duration of the sitting (seconds). */
-export function sizeScale(seconds) {
+/**
+ * In the Year page, short sittings (under 15 minutes) shrink to an inked
+ * hairline with no words so the long sittings command the page with rhythm.
+ */
+export const YEAR_WORD_FLOOR_SECONDS = 15 * 60;
+export const isYearHairline = (row, scale) => scale === 'year' && (row?.seconds || 0) < YEAR_WORD_FLOOR_SECONDS;
+
+/**
+ * Font-size multiplier driven strictly by duration of the sitting (seconds).
+ * In Year view, amplify contrast strongly so marathon evenings tower over modest sittings.
+ */
+export function sizeScale(seconds, scale = 'week') {
   const mins = Math.max(1, (seconds || 60) / 60);
-  const raw = 0.74 + 0.27 * Math.log2(mins / 3.5 + 1);
-  return Math.max(0.76, Math.min(1.88, Math.round(raw * 1000) / 1000));
+  if (scale === 'year') {
+    // 15 min -> 0.84, 25 min -> 1.12, 45 min -> 1.54, 75 min -> 1.98, 110+ min -> 2.35
+    const t = Math.max(0, (mins - 12) / 95);
+    const raw = 0.78 + Math.pow(t, 0.82) * 1.58;
+    return Math.max(0.78, Math.min(2.35, Math.round(raw * 1000) / 1000));
+  }
+  // Week / Evening / Month: generous readable contrast (0.76 .. 1.38)
+  const raw = 0.74 + 0.21 * Math.log2(mins / 5 + 1);
+  return Math.max(0.76, Math.min(1.40, Math.round(raw * 1000) / 1000));
 }
 
-/** Sitting reading speed in words per minute, or null when unmeasured / aside. */
+/** Width in em for a brief sitting's inked hairline tick in Year view. */
+export function tickWidth(row) {
+  const mins = Math.max(1, (row?.seconds || 60) / 60);
+  const em = 1.0 + Math.min(2.6, mins * 0.18);
+  return Math.round(em * 10) / 10;
+}
+
+/** Sitting reading speed in words per minute, or null when unmeasured / aside / away-inflated. */
 export function sittingWpm(row) {
   if (!row || row.kind === 'aside') return null;
   if (row.paceSeconds >= 30 && row.paceWords >= 30) {
     const w = row.paceWords * 60 / row.paceSeconds;
-    if (w >= 40 && w <= 1000) return Math.round(w);
-  }
-  if (row.seconds >= 60 && row.words >= 40) {
-    const w = row.words * 60 / row.seconds;
     if (w >= 40 && w <= 1000) return Math.round(w);
   }
   return null;
@@ -72,9 +92,9 @@ export function sittingWpm(row) {
 export function trackingFor(row) {
   const wpm = sittingWpm(row);
   if (!wpm) return { track: '0.01em', word: '0.02em' };
-  const t = Math.max(0, Math.min(1, (wpm - 95) / 315)); // 0 = slow (~95 wpm), 1 = fast (~410 wpm)
-  const track = 0.115 - t * 0.155; // +0.115em (slow) -> -0.04em (fast)
-  const word = 0.24 - t * 0.31;    // +0.24em (slow)  -> -0.07em (fast)
+  const t = Math.max(0, Math.min(1, (wpm - 95) / 315));
+  const track = 0.105 - t * 0.145; // +0.105em (slow) -> -0.04em (fast)
+  const word = 0.22 - t * 0.29;    // +0.22em (slow)  -> -0.07em (fast)
   return {
     track: track.toFixed(3) + 'em',
     word: word.toFixed(3) + 'em',
@@ -107,7 +127,7 @@ export function missedDaysBetween(aDate, bDate) {
   return Math.max(0, diff);
 }
 
-/** Plain-English duration ("42 minutes", "1 hour 15 minutes", "2 hours"). */
+/** Plain-English duration ("42 minutes", "1 hour 15 minutes", "2 h 18 min"). */
 export function plainDuration(seconds, short = false) {
   const m = Math.round((seconds || 0) / 60);
   if (m <= 0) return seconds > 0 ? 'under a minute' : '0 minutes';
@@ -146,26 +166,17 @@ export function timeLeftInBook(remainingWords, bookRows, allRows) {
   return 'About ' + hs + rs + ' left at this pace';
 }
 
-/** Suggested trim durations (in seconds) when a sitting counted while you were away. */
-export function trimChoices(row, allRows) {
-  if (!row || row.seconds < 240) return [];
-  const out = [];
+/** Likely true minutes for a sitting that may have counted while away. */
+export function likelyMinutes(row, allRows) {
+  const curMins = Math.round((row?.seconds || 0) / 60);
+  if (curMins <= 1) return null;
   const overall = pace(allRows || []);
   const wpm = overall?.wpm || 220;
-  if (row.words >= 80) {
-    const est = Math.max(60, Math.round((row.words / wpm) * 60 / 60) * 60);
-    if (est >= 60 && est <= row.seconds * 0.65) {
-      out.push({ seconds: est, label: 'Keep ' + plainDuration(est, true) + ' (at pace)' });
-    }
+  if (row.words >= 60) {
+    const est = Math.max(1, Math.round(row.words / wpm));
+    if (est < curMins) return est;
   }
-  for (const mins of [5, 15, 30, 60]) {
-    const sec = mins * 60;
-    if (sec >= row.seconds * 0.85) continue;
-    if (out.some(c => Math.abs(c.seconds - sec) < 180)) continue;
-    out.push({ seconds: sec, label: 'Keep ' + plainDuration(sec, true) });
-    if (out.length >= 3) break;
-  }
-  return out.slice(0, 3);
+  return Math.max(1, Math.min(curMins - 1, Math.round(curMins / 2)));
 }
 
 /** Build the ordered month bands (0..11) for a year, keeping silent months between first & last active month. */
@@ -182,7 +193,6 @@ export function buildYearMonths(year, days, today) {
   const currentMonth = Number(today.slice(5, 7)) - 1;
   const first = indices[0];
   const last = year === currentYear ? Math.max(indices.at(-1), currentMonth) : indices.at(-1);
-  // Show from first active month (or Jan if 6+ months spanned) through last month.
   const startMonth = (last - first >= 5) ? 0 : first;
   const endMonth = (year !== currentYear && last - startMonth >= 5) ? 11 : last;
 
@@ -202,20 +212,17 @@ export function buildYearMonths(year, days, today) {
   return bands;
 }
 
-/** Build the ordered daily sequence for week or single-month close view, including silent hairline days. */
-export function buildDayLines(days, { month = null, year = null } = {}) {
+/** Build the latest 7-day window (for the default Week page), preserving missed days as hairlines. */
+export function recentWeekDays(allDays) {
+  if (!allDays.length) return [];
+  const last = allDays.at(-1).date;
+  const start = shift(last, -6);
+  return allDays.filter(d => d.date >= start && d.date <= last);
+}
+
+/** Build the ordered daily sequence for evening, week, or zoomed month, including silent hairline days. */
+export function buildDayLines(days) {
   if (!days.length) return [];
-  if (month != null && year != null) {
-    const byDate = new Map(days.map(d => [d.date, d]));
-    const first = days[0].date;
-    const last = days.at(-1).date;
-    const out = [];
-    for (let d = first; d <= last; d = shift(d, 1)) {
-      const hit = byDate.get(d);
-      out.push(hit ? { date: d, day: hit, silent: false } : { date: d, day: null, silent: true });
-    }
-    return out;
-  }
   const byDate = new Map(days.map(d => [d.date, d]));
   const first = days[0].date;
   const last = days.at(-1).date;
@@ -225,15 +232,6 @@ export function buildDayLines(days, { month = null, year = null } = {}) {
     out.push(hit ? { date: d, day: hit, silent: false } : { date: d, day: null, silent: true });
   }
   return out;
-}
-
-/** Decide the natural visual scale of the page from the year's reading span. */
-export function lineScale(days, zoomedMonth) {
-  if (zoomedMonth != null) return 'month';
-  if (days.length <= 1) return 'evening';
-  const span = missedDaysBetween(days[0].date, days.at(-1).date) + 2;
-  if (days.length <= 14 && span <= 16) return 'week';
-  return 'year';
 }
 
 /** Format a YYYY-MM-DD key gently. */

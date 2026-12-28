@@ -87,11 +87,13 @@ try {
 
   assert.equal(snippets['sit-moby'].closed, false);
   assert.ok(snippets['sit-moby'].open.includes('Call me Ishmael'), 'opening words extracted');
+  assert.equal(snippets['sit-moby'].open, 'Call me Ishmael.', 'cuts cleanly at natural sentence boundary');
   assert.ok(snippets['sit-moby'].close.length > 0, 'closing words extracted');
-  assert.ok(snippets['sit-moby'].open.length <= 42 && snippets['sit-moby'].close.length <= 42, 'short snippets only');
+  assert.ok(!/\b(a|an|the|of|to|and|or)$/i.test(snippets['sit-moby'].close), 'does not break on dangling function word');
+  assert.ok(snippets['sit-moby'].open.length <= 52 && snippets['sit-moby'].close.length <= 52, 'short snippets only');
   assert.equal(snippets['sit-moby'].block, 't-moby-dick-1:1', 'exact starting block');
   assert.ok(books['w-moby-dick'].remainingWords > 100000, 'remaining words calculated');
-  console.log('PASS short snippets, exact block anchor, and remaining words extracted locally');
+  console.log('PASS short whole-clause snippets, exact block anchor, and remaining words extracted locally');
 
   assert.equal(snippets['sit-walden'].closed, true, 'excluded book is closed');
   assert.equal(snippets['sit-walden'].open, undefined, 'no opening words for private book');
