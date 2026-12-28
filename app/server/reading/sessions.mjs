@@ -100,6 +100,42 @@ export async function removeReading(root, selection) {
   return { trash };
 }
 
+export async function trimReading(root, selection) {
+  const { id, seconds } = selection || {};
+  if (typeof id !== 'string' || !id || !Number.isFinite(seconds) || seconds < 60) throw httpError(400, 'How much reading time?');
+  const kept = Math.round(seconds);
+  const cuts = [], out = [];
+  for (const month of await months(root)) {
+    const source = await read(root, month);
+    let changed = false;
+    const lines = source.lines.map((line, i) => {
+      const row = parse(line);
+      if (!row || row.id !== id) return line;
+      if (kept >= row.seconds) throw httpError(400, 'That sitting is already shorter.');
+      out.push(JSON.stringify({ month, i, line }));
+      changed = true;
+      const startMs = Date.parse(row.start);
+      const ratio = row.paceSeconds > 0 ? Math.min(1, kept / row.paceSeconds) : 0;
+      const next = {
+        ...row,
+        seconds: kept,
+        end: new Date(startMs + kept * 1000).toISOString(),
+        paceSeconds: Math.min(row.paceSeconds, kept),
+        paceWords: row.paceSeconds > 0 ? Math.round(row.paceWords * ratio) : 0,
+      };
+      return JSON.stringify(next);
+    });
+    if (changed) cuts.push({ month, source, lines });
+  }
+  if (!out.length) throw httpError(404, 'That reading is no longer here.');
+  const trash = trashNameStart() + 'reading-sessions.jsonl';
+  await atomicWriteFile(bin(root, trash), out.join('\n') + '\n', { lastLook() { holdsNow(bin(root, trash), null); } });
+  try {
+    for (const { month, source, lines } of cuts) await rewrite(root, month, source, lines);
+  } catch { return { trash, incomplete: true }; }
+  return { trash };
+}
+
 export async function restoreReading(root, trash) {
   const byMonth = new Map();
   try {
@@ -119,9 +155,18 @@ export async function restoreReading(root, trash) {
   }
   for (const [month, back] of byMonth) await untilKept(async () => {
     const source = await read(root, month), { lines } = source;
-    const present = new Set(lines.map(line => parse(line)?.id)), before = lines.length;
-    for (const { i, line } of back) if (!present.has(parse(line).id)) lines.splice(i, 0, line);
-    if (lines.length !== before) await rewrite(root, month, source, lines);
+    let changed = false;
+    for (const { i, line } of back) {
+      const rowId = parse(line).id;
+      const existing = lines.findIndex(l => parse(l)?.id === rowId);
+      if (existing >= 0) {
+        if (lines[existing] !== line) { lines[existing] = line; changed = true; }
+      } else {
+        lines.splice(i, 0, line);
+        changed = true;
+      }
+    }
+    if (changed) await rewrite(root, month, source, lines);
   });
   return { restored: true };
 }
@@ -179,6 +224,9 @@ export async function openClock(root, now = Date.now) {
     pace(book) {
       const t = totals.get(book);
       return t?.seconds >= 60 && t.words >= 60 ? t.words * 60 / t.seconds : null;
+    },
+    current() {
+      return tick.current ? tick.current() : null;
     },
     observe(...args) {
       tick(...args);
