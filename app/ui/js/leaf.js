@@ -82,7 +82,10 @@ export function openLeaf(o = {}) {
 
   if (o.agent) el.dataset.agent = o.agent;
 
-  const setHead = (...kids) => { titleEl.replaceChildren(...kids.flatMap(asNodes)); };
+  const setHead = (...kids) => {
+    titleEl.replaceChildren(...kids.flatMap(asNodes));
+    el.classList.toggle('lf-untitled', !titleEl.hasChildNodes());
+  };
   const setBody = (...kids) => { bodyEl.replaceChildren(...kids.flatMap(asNodes)); };
   const setFoot = (...kids) => {
     const nodes = kids.flatMap(asNodes);
@@ -242,17 +245,19 @@ export function openLeaf(o = {}) {
     if (e.key === 'Escape') handleKey(e);
   };
 
+  // A press beside the leaf only closes it: it neither starts a note in the margin nor turns the page.
+  const beside = (t) => t.classList?.contains('margin') || t.closest?.('.turner');
   const onOutside = (e) => {
     if (!isOpen || el.contains(e.target)) return;
     if (o.ignoreOutside?.(e.target)) return;
-    if (e.target.classList?.contains('margin')) swallowClick = performance.now();
+    if (beside(e.target)) swallowClick = performance.now();
     close({ reason: 'outside', outside: true, leaving: true });
   };
   const onClickAfter = (e) => {
     if (!swallowClick) return;
     const recent = performance.now() - swallowClick < 500;
     swallowClick = 0;
-    if (recent && e.target.classList?.contains('margin')) {
+    if (recent && beside(e.target)) {
       e.preventDefault();
       e.stopPropagation();
     }

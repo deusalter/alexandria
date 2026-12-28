@@ -153,7 +153,7 @@ export async function besideCard(srv, graph) {
     const left = await page.evaluate(() => window.underCard());
     must(!left.length, `${when}, under the card: ${left.join(', ')}`);
   };
-  // on the globe the first click goes down to a mountain, and the next one chooses
+  // The inspect card opens with the right button.
   const chosen = () => page.evaluate(() => window.graph.lit().length);
   for (let i = 0; i < 20 && !(await chosen()); i++) {
     await page.waitForFunction(() => window.graph.resting());
@@ -165,7 +165,7 @@ export async function besideCard(srv, graph) {
       CARD,
     );
     must(places.length, 'nothing is in sight');
-    await page.mouse.click(...places[i % places.length]);
+    await page.mouse.click(...places[i % places.length], { button: 'right' });
   }
   must(await chosen(), 'nothing could be chosen');
   await clear('chosen with a click');

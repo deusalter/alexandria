@@ -90,6 +90,7 @@ export async function words(P, ctx) {
   async function open(w, el, b) {
     if (el.classList.contains('open')) { closeOpen(el, { restoreFocus: false }); return; }
     if (b.ariaBusy) return; b.ariaBusy = 'true';
+    closeAll({ except: el, restoreFocus: false });
     try {
       const ctxWords = aroundWord(w);
       const { entries } = await api('GET', '/api/dictionary/lookup?' + new URLSearchParams({
@@ -166,7 +167,7 @@ export async function words(P, ctx) {
   };
   const onOutside = (e) => {
     if (gone || !run.querySelector('.wd.open')) return;
-    if (e.target?.closest?.('.wd-foot')) return;
+    if (e.target?.closest?.('.wd-foot, .wd-word')) return;
     const inside = e.target?.closest?.('.wd.open');
     closeAll({ except: inside || null, restoreFocus: false });
   };

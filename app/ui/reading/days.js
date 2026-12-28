@@ -55,15 +55,34 @@ function split(row) {
   return out;
 }
 
+export const sittingGapMs = 5 * 60 * 1000;
+
+// The clock changes rows at a note, a turn back or a new chapter. Follow
+// each book in start order, just as when only that book's history is loaded.
+// A pause can join two stretches, but adds no time to either one.
+function sittings(sessions) {
+  const latest = new Map();
+  return sessions.map(row => {
+    let visit = latest.get(row.book);
+    if (!visit || Date.parse(row.start) - visit.end > sittingGapMs) {
+      visit = { seconds: 0 };
+      latest.set(row.book, visit);
+    }
+    visit.seconds += row.seconds;
+    visit.end = Date.parse(row.end);
+    return visit;
+  });
+}
+
 export function readingDays(sessions, settings = {}, now = Date.now()) {
   const rules = { ...defaults, ...settings }, today = dayOf(now, rules.boundary), week = monday(today);
   const days = new Map(), books = new Map(), hours = new Map();
   let thisWeek = 0, thisYear = 0, evening;
-  const rows = [], brief = [];
-  for (const row of sessions) {
+  const rows = [], brief = [], visits = sittings(sessions);
+  for (const [i, row] of sessions.entries()) {
     // Judge the whole sitting before splitting it at an hour or day boundary.
     // Short visits are still available to Edit, even on an otherwise empty page.
-    if (row.seconds < 60) { brief.push(row); continue; }
+    if (visits[i].seconds < 60) { brief.push(row); continue; }
     rows.push(row);
     const book = books.get(row.book) || { id: row.book, rows: [], days: new Set() };
     books.set(row.book, book); book.rows.push(row);
@@ -88,5 +107,5 @@ export function readingDays(sessions, settings = {}, now = Date.now()) {
       if (!evening || day.seconds > evening.seconds) evening = day;
     }
   }
-  return { rows, brief, days, books, hours, rules, today, thisWeek, thisYear, evening, ...streak(days, today, rules) };
+  return { sessions, now, rows, brief, days, books, hours, rules, today, thisWeek, thisYear, evening, ...streak(days, today, rules) };
 }

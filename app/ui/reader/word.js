@@ -213,7 +213,7 @@ export function makeWord(o) {
 
   // A name, up to where you are in the book.
   function soFar(all = false) {
-    if (!name.before.length) return [line('lw-none', chosen || name.here ? 'First met here.' : 'Not met yet.')];
+    if (!name.before.length) return [line('lw-none', (chosen && o.inBook !== false) || name.here ? 'First met here.' : 'Not met yet.')];
     const rows = all ? name.before : name.few;
     return [h('h3', { class: 'pp-head lw-elsewhere' }, 'So far'), ...rows.map(place), rows.length < name.before.length ? h('button', { type: 'button', class: 'word lw-all', onclick(e) {
       const part = e.target.parentNode; part.replaceChildren(...soFar(true)); leaf?.place(); part.querySelectorAll('.pp-row')[1]?.focus({ preventScroll: true });
@@ -483,6 +483,7 @@ export function makeWord(o) {
       head: typedMode ? [field, language] : [headOf(null, cleaned), language],
       focus: typedMode ? field : true,
       from,
+      coexist: typeof o.coexist === 'function' ? Boolean(o.coexist()) : Boolean(o.coexist),
       ignoreOutside: (target) => Boolean(target.closest?.('.selbar')),
       onKey: (e) => {
         const alt = altKey(e);

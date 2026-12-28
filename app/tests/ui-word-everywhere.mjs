@@ -62,7 +62,7 @@ const { check } = t.runner;
     },
     turns: [
       { id: 't1', by: 'you', text: 'Why this image?', at: '2026-12-10T10:00:00.000Z' },
-      { id: 't2', by: 'claude', status: 'done', text: 'Melville paints Manhattan as a maritime archipelago ringed with wharves.', at: '2026-12-10T10:01:00.000Z' },
+      { id: 't2', by: 'claude', status: 'done', text: 'Melville paints Manhattan as a maritime archipelago ringed with wharves, hinting at Fedallah and the white whale.', at: '2026-12-10T10:01:00.000Z' },
     ],
   }));
 }
@@ -73,7 +73,9 @@ const { check } = t.runner;
   fs.mkdirSync(wordsDir, { recursive: true });
   fs.writeFileSync(path.join(wordsDir, 'words.jsonl'), [
     JSON.stringify({ id: 'w-ev-1', word: 'victual', met: 'victual', quote: 'He brought the victual aboard the ship.', workId: 'w-moby-dick', textId: 't-moby-dick-1', target: 't-moby-dick-1:2', start: 0, end: 7, title: 'Moby-Dick', date: '2026-12-12T10:00:00.000Z' }),
-    JSON.stringify({ id: 'w-ev-2', word: 'insular', met: 'insular', quote: 'There now is your insular city of the Manhattoes.', workId: 'w-moby-dick', textId: 't-moby-dick-1', target: 't-moby-dick-1:2', start: 18, end: 25, title: 'Moby-Dick', date: '2026-12-11T10:00:00.000Z' }),
+    JSON.stringify({ id: 'w-ev-2', word: 'bark', met: 'bark', quote: 'Peeling birch bark beside the stream.', workId: 'w-moby-dick', textId: 't-moby-dick-1', target: 't-moby-dick-1:2', start: 14, end: 18, title: 'Moby-Dick', date: '2026-12-11T10:00:00.000Z' }),
+    JSON.stringify({ id: 'w-ev-3', word: 'lead', met: 'lead', quote: 'They dropped a heavy lead weight to measure the shoal.', workId: 'w-moby-dick', textId: 't-moby-dick-1', target: 't-moby-dick-1:2', start: 21, end: 25, title: 'Moby-Dick', date: '2026-12-10T10:00:00.000Z' }),
+    JSON.stringify({ id: 'w-ev-4', word: 'insular', met: 'insular', quote: 'There now is your insular city of the Manhattoes.', workId: 'w-moby-dick', textId: 't-moby-dick-1', target: 't-moby-dick-1:2', start: 18, end: 25, title: 'Moby-Dick', date: '2026-12-09T10:00:00.000Z' }),
   ].join('\n') + '\n');
 }
 
@@ -212,6 +214,46 @@ try {
     equal(await p.locator(leaf).count(), 0, 'word leaf closed');
     equal(await p.locator('.dlg').count(), 1, 'Ask dialogue stayed open');
     ok(await p.evaluate(() => !!document.activeElement?.closest('.ans-body')), 'focus returned to the agent answer');
+
+    // Spoiler-free Elsewhere in Ask dialogue on Chapter 1: "whale" never reveals later chapters of Moby-Dick.
+    await selectText(p, '.dlg .ans-body', 'whale');
+    await p.waitForSelector('.dl-selbar:not([hidden]) button:text-is("Look up")');
+    await p.click('.dl-selbar button:text-is("Look up")');
+    await p.waitForSelector(`${leaf} .lw-entry`);
+    if (await p.locator(`${leaf} .lw-more`).count()) {
+      await p.click(`${leaf} .lw-more`);
+      await p.waitForFunction(() => document.querySelector('.word-leaf .lw-more')?.textContent === 'Less');
+    }
+    const whaleWhere = await p.locator(`${leaf} .lw-where`).allTextContents();
+    equal(whaleWhere.some((w) => /Chapter (?:[2-9]|[1-9]\d+)\b/.test(w)), false, 'Ask answer whale lookup never spoils later chapters: ' + JSON.stringify(whaleWhere));
+    await p.keyboard.press('Escape');
+
+    // A character name that comes later ("Fedallah") inside an Ask answer on Chapter 1 shows "Not met yet." and no later passages.
+    await selectText(p, '.dlg .ans-body', 'Fedallah');
+    await p.waitForSelector('.dl-selbar:not([hidden]) button:text-is("Look up")');
+    await p.click('.dl-selbar button:text-is("Look up")');
+    await p.waitForSelector(`${leaf} .lw-none`);
+    const fedallahText = await p.locator(`${leaf} .lf-body`).textContent();
+    ok(fedallahText.includes('Not met yet'), 'Fedallah in Chapter 1 Ask answer says Not met yet: ' + fedallahText);
+    equal((await p.locator(`${leaf} .lw-where`).allTextContents()).some((w) => /Moby-Dick/.test(w)), false, 'Fedallah reveals no later Moby-Dick passages');
+    await p.keyboard.press('Escape');
+
+    // On facing pages (1920x1080) where Ask sits in a leaf (.dl-leaf), Escape closes ONLY the word leaf and returns focus to .ans-body.
+    const pf = await t.page('#reader/t-moby-dick-1', { w: 1920, h: 1080 });
+    if (!(await pf.locator('.book.turned.spread').count())) await pf.click('.read-foot button:text-is("Pages")');
+    await pf.waitForSelector('.book.turned.spread');
+    await pf.waitForSelector('.gloss .gloss-toggle');
+    await pf.click('.gloss .gloss-toggle');
+    await pf.waitForSelector('.dlg .ans-body');
+    await selectText(pf, '.dlg .ans-body', 'maritime');
+    await pf.waitForSelector('.dl-selbar:not([hidden]) button:text-is("Look up")');
+    await pf.click('.dl-selbar button:text-is("Look up")');
+    await pf.waitForSelector(`${leaf} .lw-entry`);
+    await pf.keyboard.press('Escape');
+    equal(await pf.locator(leaf).count(), 0, 'facing-pages Ask word leaf closed');
+    equal(await pf.locator('.dlg .ans-body').count(), 1, 'facing-pages Ask dialogue stayed open');
+    ok(await pf.evaluate(() => !!document.activeElement?.closest('.ans-body')), 'facing-pages Ask Escape returned focus to .ans-body');
+    await pf.close();
   });
 
   await check('Studio Beside looks up a word inside the right-hand pane and Escape keeps Beside open', async () => {
@@ -280,6 +322,17 @@ try {
     await p.waitForSelector('.wd-means .lw-entry');
     await p.mouse.click(900, 650);
     await p.waitForFunction(() => !document.querySelector('.wd-means'));
+
+    // Clicking another word while one is open switches cleanly on click without collapsing and shifting on pointerdown.
+    const bark = p.locator('.wd-word:text-is("bark")');
+    const lead = p.locator('.wd-word:text-is("lead")');
+    await bark.click();
+    await p.waitForSelector('.wd.open .wd-means .lw-entry');
+    equal(await bark.getAttribute('aria-expanded'), 'true');
+    await lead.click();
+    await p.waitForFunction(() => document.querySelector('.wd.open .wd-word')?.textContent === 'lead' && document.querySelector('.wd.open .wd-means .lw-entry'));
+    equal(await lead.getAttribute('aria-expanded'), 'true', 'clicked second word opened directly');
+    equal(await bark.getAttribute('aria-expanded'), 'false', 'first word closed cleanly');
 
     // Reduced motion has 0s transition.
     const pr = await t.page('#human-memory/words', { w: 1280, h: 800, ready: '.wd-word', reduced: true });

@@ -4,6 +4,7 @@ import { equal, ok, openReader } from './helpers/reader.mjs';
 
 const moby = 'w-moby-dick', walden = 'w-walden-and-on-the-duty-of-civil-disobedience', frank = 'w-frankenstein';
 const t = await openReader([moby, walden, frank]);
+t.timezoneId = 'UTC';
 const folder = path.join(t.dir, 'reading', 'sessions');
 fs.mkdirSync(folder, { recursive: true });
 
@@ -33,6 +34,15 @@ await t.runner.check('one evening frames a single candle calmly without an empty
   ok((await p.innerText('.cd-callouts')).includes('Walden'), 'names the book');
 });
 
+await t.runner.check('the Reader door to Your reading appears from the first evening even in another book', async () => {
+  const p = await t.page('#reader/t-moby-dick-42');
+  await p.waitForSelector('.read-door .read-year.is-alone');
+  ok((await p.innerText('.read-door')).includes('Your reading'), 'plain door label');
+  await p.click('.read-door .read-year');
+  await p.waitForSelector('.cd-hit');
+  equal(await p.locator('.cd-hit').count(), 1, 'opens Your reading directly');
+});
+
 rows.unshift(sitting(moby, 22, 17, 0), sitting(moby, 24, 18, 100));
 rows.push(sitting(frank, 23, 19, 0));
 save();
@@ -51,11 +61,14 @@ await t.runner.check('a three-day beginning renders cleanly across all eleven th
       await p.evaluate(async ([th, lt]) => {
         await window.AX.userSetTheme(th);
         await window.AX.setLight(lt);
-        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
       }, [theme, light]);
-      const geom = await p.evaluate(() => {
+      // Theme changes can remount the page. Measure the same frame that is ready.
+      const frame = await p.waitForFunction(([th, lt]) => {
+        const { theme, light } = document.documentElement.dataset;
+        if (theme !== th || light !== lt) return false;
         const page = document.querySelector('.cd-page');
         const canvas = document.querySelector('.cd-canvas');
+        if (!canvas?.width || !canvas.height || document.querySelectorAll('.cd-hit').length !== 3) return false;
         const info = document.querySelector('.cd-book-info')?.getBoundingClientRect();
         return {
           theme: document.documentElement.dataset.theme,
@@ -65,7 +78,9 @@ await t.runner.check('a three-day beginning renders cleanly across all eleven th
           fits: !info || info.bottom <= window.innerHeight + 2,
           noXOverflow: page.scrollWidth <= page.clientWidth + 2,
         };
-      });
+      }, [theme, light]);
+      const geom = await frame.jsonValue();
+      await frame.dispose();
       equal(geom.theme, theme, `theme ${theme}`);
       equal(geom.light, light, `light ${light}`);
       ok(geom.w > 200 && geom.h > 200 && geom.fits && geom.noXOverflow, `${theme}/${light}: ${JSON.stringify(geom)}`);
