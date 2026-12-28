@@ -48,7 +48,7 @@ try {
           };
         }
       });
-      await page.goto(`${srv.baseUrl}/ui/graphs/${name}/index.html?embed=1&hosted=1&calm=0&zoom=mid`, { waitUntil: 'commit' });
+      await page.goto(`${srv.baseUrl}/ui/graphs/${name}/index.html?embed=1&hosted=1&calm=0&zoom=mid&hour=12`, { waitUntil: 'commit' });
       const said = () => page.evaluate(() => [...window.written, ...document.body.innerText.split('\n')].map(s => s.trim()));
       await page.waitForFunction(() => window.graph?.resting?.());
       // From half way Planet names the summits only, and so small a book has one: it goes to a chapter, as from the app.
