@@ -278,9 +278,9 @@ html[data-light=night] .page.studio-table {
   flex-direction: column;
   text-align: left;
   width: 100%;
-  min-height: clamp(256px, 34vh, 340px);
-  max-height: clamp(320px, 44vh, 450px);
-  padding: clamp(20px, 2.2vw, 32px) clamp(24px, 2.8vw, 44px) clamp(20px, 2vw, 28px);
+  min-height: clamp(248px, 32vh, 300px);
+  max-height: clamp(296px, 38vh, 360px);
+  padding: clamp(20px, 2vw, 30px) clamp(24px, 2.6vw, 42px) clamp(18px, 1.8vw, 26px);
   box-sizing: border-box;
   background: var(--tb-paper);
   border: 1px solid var(--tb-paper-edge);
@@ -291,8 +291,8 @@ html[data-light=night] .page.studio-table {
 
 @media (min-width: 1500px) and (min-height: 900px) {
   .tb-open-sheet {
-    min-height: clamp(330px, 37vh, 410px);
-    max-height: 460px;
+    min-height: 312px;
+    max-height: 372px;
   }
 }
 
@@ -343,7 +343,7 @@ html[data-light=night] .page.studio-table {
 .tb-open-sheet:focus-visible {
   outline: none !important;
   border-color: var(--focus, var(--accent));
-  border-width: 2px;
+  border-width: 1.5px;
 }
 
 .tb-open-top {
@@ -400,8 +400,8 @@ html[data-light=night] .page.studio-table {
 }
 
 .tb-open-prose.is-continued {
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 18%, #000 100%);
-  mask-image: linear-gradient(to bottom, transparent 0%, #000 18%, #000 100%);
+  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.45) 0%, #000 12%, #000 100%);
+  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.45) 0%, #000 12%, #000 100%);
 }
 
 .tb-open-prose.is-plan-only {
@@ -453,8 +453,12 @@ html[data-light=night] .page.studio-table {
   box-sizing: border-box;
   margin-top: 8px;
   min-height: 220px;
-  max-height: 452px;
+  max-height: 364px;
   box-shadow: 0 8px 20px -16px var(--tb-paper-shadow);
+}
+
+.page.studio-table.is-blank-table .tb-plan-card {
+  margin-top: 0;
 }
 
 .tb-plan-card.is-pinned-other {
@@ -698,14 +702,14 @@ html[data-light=night] .page.studio-table {
 }
 
 .tb-spread.is-compact .tb-sheets {
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(260px, 380px));
 }
 
 .tb-sheet {
   position: relative;
   display: flex;
   flex-direction: column;
-  min-height: 138px;
+  min-height: 134px;
   box-sizing: border-box;
   color: var(--ink);
   transition: transform var(--dur, 120ms) ease, border-color var(--dur, 120ms) ease;
@@ -713,7 +717,7 @@ html[data-light=night] .page.studio-table {
 
 @media (min-width: 1500px) and (min-height: 900px) {
   .tb-sheet {
-    min-height: 156px;
+    min-height: 146px;
   }
 }
 

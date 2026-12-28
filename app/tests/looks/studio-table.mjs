@@ -115,21 +115,21 @@ function seed800Notes(dir) {
   write('Plot/Candlemas Notch.md', '# Candlemas Notch\n\nThe winter mark was pared half a hand lower to alter the parish salt tax.');
 
   const spec = [
-    ['Characters', 62, 'Assessor witness from the outer marshes.'],
-    ['Places', 48, 'Tidal landmark along the salt flats and causeway.'],
-    ['Plot', 39, 'Sequence note for the salt assize hearings.'],
-    ['World', 56, 'Customary tidal law and drying-pan measures.'],
-    ['Themes', 24, 'Measure, memory, and the weight of old custom.'],
-    ['History', 55, 'Parish registers and earlier winter tides.'],
-    ['Research', 190, 'Archival extract on coastal salt pans and tallies.'],
-    ['Archive/superseded-drafts', 180, 'Older outline fragment kept for reference.'],
-    ['Reports/2026-09-14-notes', 140, 'Session log from earlier planning passes.'],
+    ['Characters', 'Witness', 62, 'Assessor witness from the outer marshes.'],
+    ['Places', 'Landmark', 48, 'Tidal landmark along the salt flats and causeway.'],
+    ['Plot', 'Sequence', 39, 'Sequence note for the salt assize hearings.'],
+    ['World', 'Custom', 56, 'Customary tidal law and drying-pan measures.'],
+    ['Themes', 'Motif', 24, 'Measure, memory, and the weight of old custom.'],
+    ['History', 'Register', 55, 'Parish registers and earlier winter tides.'],
+    ['Research', 'Extract', 190, 'Archival extract on coastal salt pans and tallies.'],
+    ['Archive/superseded-drafts', 'Draft', 180, 'Older outline fragment kept for reference.'],
+    ['Reports/2026-09-14-notes', 'Session', 140, 'Session log from earlier planning passes.'],
   ];
 
   let count = 6;
-  for (const [folder, target, line] of spec) {
+  for (const [folder, prefix, target, line] of spec) {
     for (let i = 1; i <= target && count < 800; i++) {
-      const name = `${folder.split('/')[0]} ${String(i).padStart(3, '0')}`;
+      const name = `${prefix} ${String(i).padStart(3, '0')}`;
       write(`${folder}/${name}.md`, `# ${name}\n\n${line}`);
       count++;
     }
@@ -250,4 +250,6 @@ export default async function visit({ page, shot }) {
   await page.waitForSelector('.tb-open-sheet[data-n="14"]');
   await page.waitForSelector('.tb-part-tab.is-on:has-text("Part II")');
   await page.waitForSelector('.tb-folder-row:has-text("Characters")');
+  await page.click('.tb-folder-row:has-text("Characters")');
+  await page.waitForSelector('.tb-note-row:has-text("Ines")');
 }

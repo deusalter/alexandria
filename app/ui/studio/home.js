@@ -814,7 +814,7 @@ export function mountHome(host, route, ctx) {
     if (cardN == null || !chapterByN(cardN)) cardN = openN;
 
     // 1. Focal Stage: The Open Sheet (one click -> writing where you stopped) + Pinned Plan Card
-    const tail = openForm === 'draft' ? tailParagraphs(openProse, { maxChars: 840, maxParas: 4 }) : null;
+    const tail = openForm === 'draft' ? tailParagraphs(openProse, { maxChars: 540, maxParas: 2 }) : null;
     const openPlanPreview = openForm === 'plan' ? cleanExcerpt(planToCardText(openPlan), 420) : '';
 
     let openBodyEl;
