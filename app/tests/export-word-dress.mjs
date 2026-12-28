@@ -2,6 +2,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { ensureArchiveLayout, loadArchive } from '../server/archive.mjs';
+import { importEpubBuffer } from '../server/epub.mjs';
 import AdmZip from 'adm-zip';
 import { parseDraftBuffer } from '../server/export/draft-import.mjs';
 import { exportManuscriptDocx } from '../server/export/docx.mjs';
@@ -33,7 +35,7 @@ try {
   for (const s of ['*Breakwater*','*Harbour*','**Lantern**','<u>Seaweed</u>','==Beacon==','==Sunrise==','~~Locket~~','<span class="smallcaps">Kernel</span>','*Windward*  \n*Leeward*']) assert.ok(back.includes(s), s+' in '+back);
   const incoming = word(p(says('Before ') + '<w:r><w:rPr><w:u w:val="single"/><w:highlight w:val="yellow"/></w:rPr><w:t>lit</w:t></w:r>' + says(' after.')));
   assert.match((await parseDraftBuffer(incoming,'Other.docx')).chapters[0].text, /Before ==<u>lit<\/u>== after/);
-  const epub = new AdmZip((await exportManuscriptEpub(dir, id)).buffer);
+  const book = await exportManuscriptEpub(dir, id), epub = new AdmZip(book.buffer);
   const html = epub.getEntries().filter(e=>e.entryName.endsWith('.xhtml')).map(e=>epub.readAsText(e)).join('\n');
   for (const page of [html, (await buildBook(dir,id)).html]) {
     const text = page.replaceAll('\u00ad','');
@@ -47,4 +49,17 @@ try {
   const md = (await exportManuscriptMarkdown(dir, id)).buffer.toString();
   assert.ok(md.includes(prose));
   assert.equal(fs.readFileSync(path.join(at,'01.md'),'utf8'),prose);
+
+  const library = path.join(dir, 'library');
+  await ensureArchiveLayout(library);
+  await importEpubBuffer(library, book.buffer, book.filename);
+  const blocks = (await loadArchive(library)).texts.flatMap(t => t.blocks);
+  for (const [key, word] of [['u', 'Seaweed'], ['mark', 'Beacon'], ['strike', 'Locket'], ['sc', 'Kernel'], ['em', 'Breakwater']]) {
+    const block = blocks.find(b => b.text?.includes(word));
+    assert.ok(block?.[key]?.some(([a, b]) => block.text.slice(a, b) === word), word + ' in Reader');
+  }
+  const verse = blocks.find(b => b.text?.includes('Windward'));
+  assert.equal(verse.text, 'Windward\nLeeward');
+  assert.equal(verse.em.map(([a,b]) => verse.text.slice(a,b)).join(' '), 'Windward Leeward');
 } finally { fs.rmSync(dir,{recursive:true,force:true}); }
+console.log('failed: 0');
