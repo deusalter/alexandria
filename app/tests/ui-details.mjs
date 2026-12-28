@@ -153,7 +153,7 @@ try {
     await page.evaluate(() => document.fonts.ready);
     const gap = await page.evaluate(() => {
       const who = document.querySelector('.lib-journal .lib-by .lib-who');
-      const det = document.querySelector('.lib-journal .lib-details');
+      const det = document.querySelector('.lib-journal .lib-title');
       const rng = document.createRange();
       rng.selectNodeContents(who); const wr = rng.getBoundingClientRect();
       rng.selectNodeContents(det); const dr = rng.getBoundingClientRect();
