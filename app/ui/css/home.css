@@ -368,12 +368,12 @@ html[data-light=night] .page.studio-table {
 
 @media (min-width: 1500px) and (min-height: 900px) {
   .tb-open-sheet {
-    min-height: 404px;
-    max-height: 434px;
+    min-height: 412px;
+    max-height: 446px;
   }
   .page.studio-table.is-few-chapters .tb-open-sheet {
-    min-height: 444px;
-    max-height: 510px;
+    min-height: 448px;
+    max-height: 516px;
   }
 }
 
@@ -537,7 +537,7 @@ html[data-light=night] .page.studio-table {
 .tb-open-prose {
   flex: 1 1 auto;
   overflow: hidden;
-  max-width: 82ch;
+  max-width: 86ch;
   font-family: var(--f-text);
   font-size: clamp(15.5px, calc(16.5 * var(--u, 1px)), 18px);
   line-height: 1.5;
@@ -550,7 +550,7 @@ html[data-light=night] .page.studio-table {
 @media (min-width: 1500px) and (min-height: 900px) {
   .tb-open-prose {
     font-size: clamp(17.5px, calc(18 * var(--u, 1px)), 19.5px);
-    line-height: 1.5;
+    line-height: 1.48;
   }
 }
 

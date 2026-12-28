@@ -850,7 +850,7 @@ export function mountHome(host, route, ctx) {
     // 1. Focal Stage: The Open Sheet (one click -> writing where you stopped) + Narrow Plan Slip when present
     const wideView = typeof window !== 'undefined' && window.innerWidth >= 1500 && window.innerHeight >= 900;
     const tail = openForm === 'draft'
-      ? tailParagraphs(openProse, wideView ? { maxChars: 1120, maxParas: 4 } : { maxChars: 680, maxParas: 3 })
+      ? tailParagraphs(openProse, wideView ? { maxChars: 1350, maxParas: 4 } : { maxChars: 880, maxParas: 3 })
       : null;
     const openPlanPreview = openForm === 'plan' ? cleanExcerpt(planToCardText(openPlan), 520) : '';
 
@@ -1139,6 +1139,17 @@ export function mountHome(host, route, ctx) {
     );
 
     manuscriptCol.replaceChildren(focalSection, spreadSection);
+    // Guarantee the closing line and caret are never clipped below the open sheet in any theme or font:
+    const fitProse = () => {
+      if (dead) return;
+      const proseEl = manuscriptCol.querySelector('.tb-open-prose:not(.is-plan-only)');
+      if (!proseEl || proseEl.clientHeight <= 0) return;
+      while (proseEl.children.length > 1 && proseEl.scrollHeight > proseEl.clientHeight + 2) {
+        proseEl.firstElementChild.remove();
+      }
+    };
+    fitProse();
+    document.fonts?.ready?.then?.(fitProse);
   }
 
   // ---------- Right Rail: Notes of this book (folders, find, read beside without leaving) ----------
