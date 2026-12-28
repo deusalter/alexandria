@@ -430,7 +430,16 @@ export function mount(main, _route, ctx) {
     }
   }
 
+  let monthsRaf = 0;
+  function scheduleMonthsCanvas() {
+    if (monthsRaf || dead || !monthsCanvas || !monthsNav || !table?.multiMonth) return;
+    monthsRaf = requestAnimationFrame(() => {
+      monthsRaf = 0;
+      if (!dead) redrawMonthsCanvas();
+    });
+  }
   function redrawMonthsCanvas() {
+    if (monthsRaf) { cancelAnimationFrame(monthsRaf); monthsRaf = 0; }
     if (!monthsCanvas || !monthsNav || !table?.multiMonth || !monthsNav.isConnected) return;
     renderMonthStubs(monthsCanvas, monthsNav, {
       months: table.months,
@@ -936,7 +945,22 @@ export function mount(main, _route, ctx) {
     paintDynamic(rendered.layout);
   }
 
+  let lastStageW = 0, lastStageH = 0;
+  let redrawRaf = 0, redrawNeedFull = false;
+  function scheduleStage(full = true) {
+    if (full) redrawNeedFull = true;
+    if (redrawRaf || dead) return;
+    redrawRaf = requestAnimationFrame(() => {
+      redrawRaf = 0;
+      const doFull = redrawNeedFull;
+      redrawNeedFull = false;
+      if (dead || !stage.isConnected) return;
+      if (doFull || !lastLayout) redrawStage();
+      else repaintPointer();
+    });
+  }
   function redrawStage() {
+    if (redrawRaf) { cancelAnimationFrame(redrawRaf); redrawRaf = 0; redrawNeedFull = false; }
     if (!table || table.empty || !stage.isConnected) return;
     const pointedDate = editingDate ? null : (hoverDate || focusedKeyboardDate);
     const rendered = renderCandlesCanvas(canvas, stage, {
@@ -953,6 +977,8 @@ export function mount(main, _route, ctx) {
     if (!rendered) return;
     const { layout } = rendered;
     lastLayout = layout;
+    lastStageW = layout.W;
+    lastStageH = layout.H;
     const focusedElDate = groupLayer.contains(document.activeElement) ? document.activeElement.dataset?.date || null : null;
     const existingPop = popLayer.firstElementChild;
     const keepPop = Boolean(editingDate && existingPop && existingPop.dataset?.date === editingDate);
@@ -1084,7 +1110,7 @@ export function mount(main, _route, ctx) {
       groupLayer.querySelector(`.cd-hit[data-date="${focusedElDate}"]`)?.focus({ preventScroll: true });
     }
 
-    redrawMonthsCanvas();
+    scheduleMonthsCanvas();
   }
 
   // ---------- Month ribbon with larger engraved candle stubs & theme label typography ----------
@@ -1178,7 +1204,7 @@ export function mount(main, _route, ctx) {
         remaining.finished = through(w);
         if (foreEdge) foreEdge.finished = remaining.finished;
       }
-      if (lastLayout) repaintPointer(); else redrawStage();
+      scheduleStage(!lastLayout);
     }).catch(() => {});
   }
 
@@ -1190,11 +1216,18 @@ export function mount(main, _route, ctx) {
     if (!missing.size) return;
     await Promise.allSettled([...missing].map(openBook));
     if (dead || current !== table) return;
+    let changed = false;
     for (const slot of current.candles) {
       const speed = dayPph({ rows: countedRows(slot.rows) });
-      if (speed.measured) slot.widthRatio = Math.max(0, Math.min(1, (speed.pph - 12) / 56));
+      if (speed.measured) {
+        const next = Math.max(0, Math.min(1, (speed.pph - 12) / 56));
+        if (Math.abs(next - (slot.widthRatio ?? -1)) > 1e-4) {
+          slot.widthRatio = next;
+          changed = true;
+        }
+      }
     }
-    redrawStage();
+    if (changed) scheduleStage(true);
   }
 
   function rebuild() {
@@ -1254,7 +1287,7 @@ export function mount(main, _route, ctx) {
       flamesLayer.replaceChildren();
       ticksLayer.replaceChildren();
       calloutsLayer.replaceChildren();
-      requestAnimationFrame(redrawStage);
+      scheduleStage(true);
     }
   }
 
@@ -1297,7 +1330,12 @@ export function mount(main, _route, ctx) {
   };
   page.addEventListener('click', onDocClick);
 
-  resizeObs = new ResizeObserver(() => { if (!dead) redrawStage(); });
+  resizeObs = new ResizeObserver(() => {
+    if (dead || !stage.isConnected) return;
+    const w = stage.clientWidth, h = stage.clientHeight;
+    if (!w || !h || (w === lastStageW && h === lastStageH)) return;
+    redrawStage();
+  });
   resizeObs.observe(stage);
   const offTheme = on('theme', () => { if (!dead) requestAnimationFrame(redrawStage); });
 
@@ -1316,6 +1354,8 @@ export function mount(main, _route, ctx) {
     destroy() {
       dead = true;
       clearInterval(liveTimer);
+      if (redrawRaf) cancelAnimationFrame(redrawRaf);
+      if (monthsRaf) cancelAnimationFrame(monthsRaf);
       resizeObs?.disconnect();
       offTheme();
       page.removeEventListener('click', onDocClick);
