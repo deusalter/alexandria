@@ -48,21 +48,27 @@ export function moveIn(P) {
     underWay();
   }
 }
-/** Esc: one step back. A copy goes on until you stop it. */
-export function backOut() {
-  if (S && S.run) return;
+/** In-page step back (or hold while copying); returns false when Escape should leave #human-memory/movein. */
+export function closeOne() {
+  if (S && S.run) return true;
   if (S?.in && !S.report) {
     S.hand = idOf(S.in); // the one you were in
     S.in = up(S.in);
-    return redraw();
+    redraw();
+    return true;
   }
   if (S && S.folders && !S.report) {
     S = { path: S.path };
     redraw();
-  } else {
-    S = null;
-    go(HOME);
+    return true;
   }
+  S = null;
+  return false;
+}
+
+/** Esc: one step back. A copy goes on until you stop it. */
+export function backOut() {
+  if (!closeOne()) go(HOME);
 }
 
 // ---------- where it is ----------
@@ -147,10 +153,7 @@ function where(page) {
     look(box);
   });
   form.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && e.target === box) {
-      e.stopPropagation();
-      backOut();
-    } else if (e.key === 'Enter' && manualHost.hidden && Array.isArray(at.found) && at.found.length === 1 && !e.target.closest('button')) {
+    if (e.key === 'Enter' && manualHost.hidden && Array.isArray(at.found) && at.found.length === 1 && !e.target.closest('button')) {
       e.preventDefault();
       box.value = at.found[0].path;
       look(box);

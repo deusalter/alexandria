@@ -146,7 +146,7 @@ export function mount(host, route, ctx) {
   scroller.addEventListener('scroll', onBookScroll, { passive: true });
   bookPages = makeBookPages({
     book, flow, faceId, local: ctx.local,
-    isBusy: () => flow.leafBusy || (performance.now() - lastScrollAt < 650) || notes.showing || Boolean(root.contains(document.activeElement) && document.activeElement.matches(EDITING)),
+    isBusy: () => flow.leafBusy || ctx.voice?.now?.on || (performance.now() - lastScrollAt < 650) || notes.showing || Boolean(root.contains(document.activeElement) && document.activeElement.matches(EDITING)),
     onUpdate: () => { if (!dead) { tellPlace(); flow.syncFolios(); if (panel.open) panel.draw(); } },
   });
   const notes = makeNotes({ host: root, scroller, flow: () => flow, ctx, byKey: () => passage.on, say, hush, lookUp: ctx.api && ((sel) => lookUp(sel)) }), returns = import('./returns.js').then((m) => dead ? null : m.makeReturns({ ctx, flow: () => flow, book, say }), () => null), quoting = import('./quoting.js').then((m) => dead || !ctx.api ? null : m.makeQuoting({ ctx, flow: () => flow }), () => null);   // they come a while after the chapter does
@@ -477,10 +477,23 @@ export function mount(host, route, ctx) {
     const start = Math.max(0, blocks.findIndex(el => el.dataset.block === anchor?.block));
     const text = blocks[start]?._text || '', at = anchor?.at || 0;
     // A caret beside a drawn initial may also have passed an opening quote
-    // or the space after a one-letter word. Only rewind the sample.
+    // or the space after a one-letter word. Never start inside a word, and prefer a sentence beginning on the page.
     const initial = /^[\s\p{P}]*[\p{L}\p{N}]\p{M}*\s*/u.exec(text)?.[0].length || 1;
-    let words = text.slice(at <= initial ? 0 : at);
-    for (let i = start + 1; i < blocks.length && words.length < 220; i++) words += ' ' + (blocks[i]._text || '');
+    let from = at <= initial ? 0 : at;
+    if (from > 0 && /[\p{L}\p{N}\p{M}]/u.test(text[from - 1] || '') && /[\p{L}\p{N}\p{M}]/u.test(text[from] || '')) {
+      let next = from;
+      while (next < text.length && !/\s/u.test(text[next])) next++;
+      while (next < text.length && /\s/u.test(text[next])) next++;
+      if (next < text.length) from = next;
+      else while (from > 0 && /[\p{L}\p{N}\p{M}]/u.test(text[from - 1])) from--;
+    } else while (from < text.length && /\s/u.test(text[from])) from++;
+    let words = text.slice(from), tailFrom = start + 1;
+    if (from > 0 && !/[.!?…。！？]["'”’»)\]]*\s*$/u.test(text.slice(0, from))) {
+      const sent = /[.!?…。！？]["'”’»)\]]*\s+(?=\S)/u.exec(words);
+      if (sent && sent.index < 240) words = words.slice(sent.index + sent[0].length);
+      else if (words.length < 320 && blocks[start + 1]?._text?.trim()) { words = blocks[start + 1]._text; tailFrom = start + 2; }
+    }
+    for (let i = tailFrom; i < blocks.length && words.length < 220; i++) words += ' ' + (blocks[i]._text || '');
     return { store, book: book.work.id, voice: 'reading', words, size: flow.geo.read,
       preview(id, cut) { const here = flow.place(); specimen = id ?? ''; setFace(id, cut); flow.setType(tuned(), here); },
       done() { const here = flow.place(); specimen = undefined; setFace(); flow.setType(tuned(), here); tellPlace(); },

@@ -6,6 +6,7 @@ import { nothing, toast } from '../pieces.js';
 import { scale } from '../scale.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
+import { lastLineChoice, stillReading } from '../read.js';
 import { readingDays } from '../../reading/days.js';
 import { bookRemaining, buildCandleTable, formatDuration } from '../../reading/candles-data.js';
 import { flameSvg, renderCandlesCanvas, renderMonthStubs } from '../../reading/candles-art.js';
@@ -17,7 +18,9 @@ const titleOf = id => A.get(id)?.short || A.get(id)?.title || 'A book no longer 
 const dateLong = key => new Date(key + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
 const weekdayOf = key => new Date(key + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'long' });
 const weekdayShort = key => new Date(key + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric' });
-const hourOf = iso => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).toLowerCase();
+const hourOf = row => new Date(row.start).toLocaleTimeString('en-US', {
+  hour: 'numeric', minute: '2-digit', second: row.seconds < 60 ? '2-digit' : undefined,
+}).toLowerCase();
 const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 
 // Until whole-book page numbers land, report the chapter title only (unless the book carries real printed page numbers).
@@ -123,8 +126,12 @@ export function mount(main, _route, ctx) {
 
   function ensurePhrases(slot) {
     if (!slot?.rows?.length) return;
-    const ids = slot.rows.filter(r => !r.live && r.id && !phraseCache.has(r.id) && !phraseInFlight.has(r.id)).map(r => r.id);
-    if (!ids.length) return;
+    const pending = slot.rows.filter(r => !r.live && r.kind !== 'aside' && r.id && !phraseCache.has(r.id) && !phraseInFlight.has(r.id)).map(r => r.id);
+    // A single evening can now have more rows than the phrases endpoint accepts.
+    for (let i = 0; i < pending.length; i += 40) fetchPhrases(slot, pending.slice(i, i + 40));
+  }
+
+  function fetchPhrases(slot, ids) {
     for (const id of ids) phraseInFlight.add(id);
     const q = encodeURIComponent(ids.join(','));
     api('GET', '/api/reading/phrases?ids=' + q).then(res => {
@@ -221,7 +228,7 @@ export function mount(main, _route, ctx) {
     pop.style.width = Math.round(popW) + 'px';
   }
 
-  /** Direct-on-candle correction: one line per sitting with minutes editable in place (`46 min`) + Remove. */
+  /** Keep corrections tied to individual saved rows, even when several count together. */
   function buildPopover(candle, layout) {
     const { slot } = candle;
     const pop = h('div', {
@@ -247,10 +254,10 @@ export function mount(main, _route, ctx) {
         onclick: () => { editingDate = null; redrawStage(); focusCandle(slot.date); },
       }, '×')));
 
-    const list = h('div', { class: 'cd-pop-rows' });
-    for (const row of slot.rows) {
-      if (row.live) continue;
-      const origMins = Math.max(1, Math.round(row.seconds / 60));
+    function timeEditor(row) {
+      // Trimming keeps at least one minute. A shorter row can only be removed.
+      if (row.seconds < 60) return { editor: h('span', { class: 'cd-trim-inline' }, (Math.round(row.seconds) || '<1') + ' sec') };
+      const origMins = Math.round(row.seconds / 60);
       let currentMins = origMins;
 
       const input = h('input', {
@@ -260,7 +267,7 @@ export function mount(main, _route, ctx) {
         max: origMins,
         step: 1,
         value: String(origMins),
-        'aria-label': `Minutes for ${titleOf(row.book)} at ${hourOf(row.start)}`,
+        'aria-label': `Minutes for ${titleOf(row.book)} at ${hourOf(row)}`,
       });
       const keepBtn = h('button', {
         type: 'button',
@@ -309,17 +316,23 @@ export function mount(main, _route, ctx) {
       }, '+');
 
       const editor = h('span', { class: 'cd-trim-inline' }, minus, input, plus, h('span', { class: 'cd-min-unit' }, 'min'));
+      return { editor, keepBtn };
+    }
 
+    const list = h('div', { class: 'cd-pop-rows' });
+    for (const row of slot.rows) {
+      if (row.live) continue;
+      const { editor, keepBtn } = timeEditor(row);
       const rowEl = h('div', { class: 'cd-pop-row' },
         h('div', { class: 'cd-pop-line' },
           h('strong', null, titleOf(row.book)),
-          h('span', { class: 'cd-pop-at' }, hourOf(row.start)),
+          h('span', { class: 'cd-pop-at' }, hourOf(row)),
           editor),
         h('div', { class: 'cd-pop-acts' },
           keepBtn,
           actionBtn('Remove', () => mutate('remove', { id: row.id }), {
             class: 'word cd-danger',
-            'aria-label': `Remove ${titleOf(row.book)} at ${hourOf(row.start)}`,
+            'aria-label': `Remove ${titleOf(row.book)} at ${hourOf(row)}`,
           }),
           A.get(row.book) ? h('a', { class: 'word cd-open', href: '#reader/' + encodeURIComponent(row.chapter) }, 'Open') : null));
       list.append(rowEl);
@@ -564,7 +577,8 @@ export function mount(main, _route, ctx) {
       const b = layout.book;
       const cur = table.currentBook;
       const bookExists = Boolean(A.get(cur.id));
-      const href = '#reader/' + encodeURIComponent(cur.lastRow.chapter || cur.id);
+      const choice = bookExists && lastLineChoice(A.get(cur.id)), done = choice === 'read';
+      const href = '#reader/' + (done ? encodeURIComponent(cur.id) + '?from=start' : encodeURIComponent(cur.lastRow.chapter || cur.id));
       const bookName = titleOf(cur.id);
 
       if (bookExists) {
@@ -582,7 +596,7 @@ export function mount(main, _route, ctx) {
         }));
       }
 
-      const leftText = remaining
+      const leftText = choice === 'reading' ? 'Reading' : remaining
         ? (remaining.finished
           ? 'Finished'
           : [remaining.remainingSeconds ? `${formatDuration(remaining.remainingSeconds)} left` : '',
@@ -602,7 +616,12 @@ export function mount(main, _route, ctx) {
       bookExists
         ? h('a', { class: 'cd-book-title', href }, bookName)
         : h('div', { class: 'cd-book-title' }, bookName),
-      leftText ? h('div', { class: 'cd-book-left' }, leftText) : null,
+      leftText ? h('div', { class: 'cd-book-left' }, leftText,
+        done ? h('button', {
+          type: 'button', class: 'word still-reading', onclick() {
+            stillReading(A.get(cur.id)); remainingForBook = null; loadBookRemaining();
+          },
+        }, 'Still reading') : null) : null,
       paceLine ? h('div', { class: 'cd-book-pace' }, paceLine) : null));
     }
   }
@@ -850,6 +869,11 @@ export function mount(main, _route, ctx) {
       remaining = bookRemaining(chapters, cur);
       const notes = (A.annotations || []).filter(a => a.workId === cur.id);
       foreEdge = buildBookForeEdge(chapters, cur.rows, notes, { id: cur.id, spineColor: bookColor(cur.id) });
+      const choice = w && lastLineChoice(w);
+      if (choice && remaining) {
+        remaining.finished = choice === 'read';
+        if (foreEdge) foreEdge.finished = remaining.finished;
+      }
       if (lastLayout) repaintPointer(); else redrawStage();
     }).catch(() => {});
   }
@@ -937,21 +961,18 @@ export function mount(main, _route, ctx) {
   resizeObs.observe(stage);
   const offTheme = on('theme', () => { if (!dead) requestAnimationFrame(redrawStage); });
 
-  ctx.onKey(['Escape'], () => {
-    if (editingDate) {
-      const was = editingDate;
-      editingDate = null;
-      redrawStage();
-      focusCandle(was);
-      return;
-    }
-    return ctx.back();
-  });
-
   retry();
 
   return {
     focus() { (page.querySelector('.cd-hit[tabindex="0"], button, a'))?.focus(); },
+    closeOne() {
+      if (!editingDate) return false;
+      const was = editingDate;
+      editingDate = null;
+      redrawStage();
+      focusCandle(was);
+      return true;
+    },
     destroy() {
       dead = true;
       clearInterval(liveTimer);

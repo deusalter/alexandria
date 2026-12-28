@@ -53,7 +53,8 @@ async function choose() {
 function showChoice() {
   const question = 'Back up this archive daily?';
   const actions = [{ label: 'Choose a folder', run: choose }, { label: 'Close', run: () => {} }];
-  if (state.route?.surface !== 'library' || /details$|^calibre$/.test(state.route.arg || '')) return toast(question, 20000, actions);
+  const inLine = () => toast(question, 20000, actions);
+  if (state.route?.surface !== 'library' || /details$|^(?:calibre|classics|waiting)$/.test(state.route.arg || '')) return inLine();
   let strip = document.querySelector('#main .page.library > .lib-hand');
   // Reserve a row between shelf and title, including when a long title takes the whole strip.
   const row = h('div', { class: 'lib-backup' }, question, actions.map(a => h('button', {
@@ -69,6 +70,8 @@ function showChoice() {
   const leave = on('route', () => { if (state.route?.surface !== 'library') stop(); });
   function stop() { off(); leave(); }
   strip?.before(row);
+  // A page of the Library without the strip of a book has no place for the row: then it is said in the line at the foot.
+  if (!strip) setTimeout(() => { if (!row.isConnected && !strip) { stop(); inLine(); } }, 1500);
   announce(question + ' Choose a folder. Close.');
 }
 

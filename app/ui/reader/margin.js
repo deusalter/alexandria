@@ -66,9 +66,11 @@ export function layoutMargins(P, { view = null, tethers = true, skipBook = false
   const body = P.body.getBoundingClientRect(), col = P.col.getBoundingClientRect();
   const scaleZ = parseFloat(getComputedStyle(P.page).getPropertyValue('--ax-scale')) || 1;
   const labels = marginLabels(P, col, view);
+  // Only the notes on this side inherit its inset. Setting it on the page
+  // makes the browser style the entire chapter again for each margin.
   for (const [side, prop] of [['right', '--leaf-inset-r'], ['left', '--leaf-inset-l']]) {
     const box = P[side].getBoundingClientRect();
-    if (!labels[side].length || box.width <= 0) { P.page.style.setProperty(prop, '0px'); continue; }
+    if (!labels[side].length || box.width <= 0) { P[side].style.removeProperty(prop); continue; }
     let raw = 0;
     for (const r of labels[side]) {
       const gap = Math.round((r.kind === 'pn' ? 6 : 22) * scaleZ);
@@ -76,7 +78,8 @@ export function layoutMargins(P, { view = null, tethers = true, skipBook = false
     }
     const cap = Math.max(0, Math.floor(box.width - 120 * scaleZ));
     const inset = Math.min(Math.ceil(raw), cap);
-    P.page.style.setProperty(prop, inset > 0 ? Math.ceil(inset / scaleZ) + 'px' : '0px');
+    if (inset > 0) P[side].style.setProperty(prop, Math.ceil(inset / scaleZ) + 'px');
+    else P[side].style.removeProperty(prop);
   }
   const height = view ? view.bottom - body.top : Infinity, all = { left: [], right: [] };
   // read everything first, write afterwards
