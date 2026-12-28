@@ -1307,7 +1307,6 @@ function splitDocumentIntoSections(docData, fullPath, tocEntriesForFile, metaFla
   let before = wordsBefore;
   const validSections = rawSections.flatMap((sec) => {
     const wordsBefore = before; before += wordsIn(sec.items);
-    const nonMeta = (items) => items.filter((it) => !/^(?:fn-inline|chapter-marker|list)$/.test(it.kind));
     // A separate part leaf sometimes prints the number above its name as a
     // paragraph. Keep both lines in the heading and out of the prose.
     const [number, name] = sec.items;
@@ -1316,6 +1315,7 @@ function splitDocumentIntoSections(docData, fullPath, tocEntriesForFile, metaFla
       sec.items[0] = { ...number, kind: 'h', tag: 'h1', level: 1, partHeading: true };
     }
     if (sec.items[0]?.partHeading && sec.items.every(it => it.kind === 'h' || it.kind === 'break')) return [sec];
+    const nonMeta = (items) => items.filter((it) => !/^(?:fn-inline|chapter-marker|list)$/.test(it.kind));
     const ded = promoteHeadingOnlyDedication(sec.items, fullPath, sec.tocTitle, metaFlags);
     if (ded) {
       return [{ ...sec, items: ded.items, tocTitle: sec.tocTitle || ded.defaultTitle }];
@@ -2498,10 +2498,10 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
       n: i + 1,
       title: info.title,
       short: chapLabel || info.title,
-      ...(sec.heads?.[0]?.partHeading ? { partHeading: true } : {}),
       ...(chapLabel ? { label: chapLabel } : {}),
       matter: isBack ? 'back' : 'body',
       depth: sec.tocDepth || 0,
+      ...(sec.heads?.[0]?.partHeading ? { partHeading: true } : {}),
       ...(tocPath.length ? { tocPath } : {}),
       ...(chapDir === 'rtl' ? { dir: 'rtl' } : {}),
       ...(sec.docLang && sec.docLang !== rawLang ? { lang: sec.docLang } : {}),
