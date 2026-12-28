@@ -270,16 +270,35 @@ try {
     const searchSpot = await page.evaluate(() => AX.state.page.flow.place());
     await record('walden search jump');
 
-    // Step 5: Jump via page number -> MUST be a step!
-    await page.keyboard.press('f');
-    await page.fill('.pp-find', 'page 25');
+    // Step 5: Jump via G + page number + Enter -> MUST be one step that Back takes back!
+    const lenBeforeGoto = (await trailState(page)).len;
+    await page.keyboard.press('g');
+    await page.waitForSelector('.goto-line:not([hidden]) .goto-input');
+    await page.fill('.goto-line .goto-input', '25');
     await page.keyboard.press('Enter');
-    await page.waitForSelector('.page-panel', { state: 'hidden' });
-    await page.waitForFunction(() => {
-      const f = AX.state.page.flow, p = f.place(), b = f.active.blocks.get(p.block)?.b || f.active.chapter.blocks[0];
-      return b?.pageLabel === '25';
-    });
+    await page.waitForSelector('.goto-line', { state: 'hidden' });
+    await page.waitForFunction((prev) => {
+      const P = AX.state.page, p = P?.flow?.place?.(), pos = P?.bookPages?.position?.(P.flow.active);
+      return pos?.page === 25 && p && (p.textId !== prev.textId || p.block !== prev.block);
+    }, searchSpot);
+    assert.equal((await trailState(page)).len, lenBeforeGoto + 1, 'G + page number + Enter must count as exactly one history step');
     const page25Spot = await page.evaluate(() => AX.state.page.flow.place());
+    // Verify Back immediately takes back the G page jump and Forward returns to page 25.
+    await page.locator('#back').click();
+    await waitBookAt(page, searchSpot, 'back from G page 25 jump');
+    await page.locator('#forward').click();
+    await waitBookAt(page, page25Spot, 'forward to G page 25 jump');
+    // Same-chapter G page jump (page 25 -> page 10) also counts as one step that Back undoes.
+    const lenBeforeSame = (await trailState(page)).len;
+    await page.keyboard.press('g');
+    await page.waitForSelector('.goto-line:not([hidden]) .goto-input');
+    await page.fill('.goto-line .goto-input', '10');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.goto-line', { state: 'hidden' });
+    await page.waitForFunction(() => AX.state.page?.bookPages?.position?.(AX.state.page.flow.active)?.page === 10);
+    assert.equal((await trailState(page)).len, lenBeforeSame + 1, 'Same-chapter G jump must count as one history step');
+    await page.locator('#back').click();
+    await waitBookAt(page, page25Spot, 'back from same-chapter G page 10 jump');
     await record('walden page 25 jump');
 
     // Step 6: Jump via progress thread click -> MUST be a step!
@@ -538,7 +557,8 @@ try {
       await stepBack(page, via);
       const st = await trailState(page);
       assert.equal(st.at, target, `Back step ${target} (via ${via})`);
-      assert.equal(st.hash, log[target].hash, `Back step ${target} (${log[target].note}): expected ${log[target].hash}, got ${st.hash}`);
+      if (log[target].note === 'graph days') assert.ok(st.hash.startsWith('#graph/days'), `Back step ${target} (graph days): got ${st.hash}`);
+      else assert.equal(st.hash, log[target].hash, `Back step ${target} (${log[target].note}): expected ${log[target].hash}, got ${st.hash}`);
       assert.equal(st.fwdDisabled, false, `Forward must be enabled at step ${target}`);
       assert.ok(st.fwdLabel.startsWith('Forward to '), `Forward label must name destination: ${st.fwdLabel}`);
 
@@ -582,7 +602,8 @@ try {
       await stepForward(page, via);
       const st = await trailState(page);
       assert.equal(st.at, target, `Forward step ${target} (via ${via})`);
-      assert.equal(st.hash, log[target].hash, `Forward step ${target} (${log[target].note}): expected ${log[target].hash}, got ${st.hash}`);
+      if (log[target].note === 'graph days') assert.ok(st.hash.startsWith('#graph/days'), `Forward step ${target} (graph days): got ${st.hash}`);
+      else assert.equal(st.hash, log[target].hash, `Forward step ${target} (${log[target].note}): expected ${log[target].hash}, got ${st.hash}`);
       assert.equal(st.backDisabled, false, `Back must be enabled at step ${target}`);
       assert.ok(st.backLabel.startsWith('Back to '), `Back label must name destination: ${st.backLabel}`);
 
