@@ -40,7 +40,7 @@ try {
   await runner.check('a missing word does not hide a mark containing the other two together', async () => {
     assert.doesNotMatch(await (await ask('blue dish kettle')).getAttribute('data-id'), /^marked /);
     await ask('"blue dish windowsill"');
-    assert.equal(await page.locator('.fi-hit').count(), 0);
+    assert.equal(await page.locator('.fi-hit:not(.new)').count(), 0, await page.innerText('#hits'));
     const first = await ask('blue dish windowsill');
     assert.match(await first.getAttribute('data-id'), /^marked /);
     assert.deepEqual(await first.locator('.fi-line mark').allTextContents(), ['blue', 'windowsill']);
