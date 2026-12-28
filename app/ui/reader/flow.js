@@ -248,7 +248,7 @@ export function makeFlow(scroller, o) {
     const P = { page, furniture, body, col, left, right, tethers, id: chapter.id, chapter, own, soften, items: { left: [], right: [] }, notes: new Map(), blocks: new Map(), pages: 1 }; P.seen = (el) => seen(P, el);
     const inf = info.get(chapter.id) || {}, title = chapter.title || inf.title || '';
     if (chapter.titlePage) page.classList.add('title-leaf');
-    const head = setOpening({ label: chapter.label ?? inf.label, title, lang: chapter.lang, way: differing([title], own)[0], drawn: !theirs(chapter.blocks), book: !chapter.titlePage && chapter.id === order[0] && bookOn(o.book, chapter, title) }); P.title = title; if (!title && !chapter.label && !inf.label) col.setAttribute('aria-label', 'Chapter');
+    const head = setOpening({ label: chapter.label ?? inf.label, title, lang: chapter.lang, way: differing([title], own)[0], drawn: !theirs(chapter.blocks), book: !chapter.titlePage && chapter.id === order[0] && bookOn(o.book, chapter, title), bookHref: o.bookHref, onBookOpen: o.onBookOpen, scanTitle: Boolean(o.scan && o.bookHref && chapter.id === order[0]) }); P.title = title; if (!title && !chapter.label && !inf.label) col.setAttribute('aria-label', 'Chapter');
     // Where the keyboard comes back to: a passage, or the chapter's name. The whole chapter would do for the keys, but a screen reader is silent there.
     const clearQuiet = (at) => {
       delete at.dataset.quietFocus;

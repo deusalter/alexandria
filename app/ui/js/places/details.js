@@ -449,7 +449,7 @@ export function mountDetails(page, app, w) {
 
   const close = () => {
     const from = behind();
-    if (from && /^#library(\/|$)/.test(from.hash) && !from.hash.endsWith('/details')) back();
+    if (from && (/^#reader(\/|$)/.test(from.hash) || (/^#library(\/|$)/.test(from.hash) && !from.hash.endsWith('/details')))) back();
     else go('#library/' + w.id, { replace: true });
   };
 
