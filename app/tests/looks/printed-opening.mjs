@@ -44,6 +44,11 @@ export default async function ({page,dir,shot}) {
     await page.evaluate(()=>document.fonts.ready);
   };
   await open(texts[0]);
-  if (texts[0].id !== chapter.id) { await shot('title'); await open(chapter); }
+  await page.waitForSelector('.book.title-leaf .text-head');
+  if (await page.locator('.book.title-leaf .book-by').count()) throw Error('Repeated byline');
+  await shot('title');
+  await open(chapter);
+  const start = page.locator('.book[data-text="' + chapter.id + '"] .column');
+  if (!/^Chapter 1WaterHere is the shore\./.test((await start.textContent()).replaceAll('\u00ad','').trim())) throw Error('Incorrect chapter opening');
 }
 

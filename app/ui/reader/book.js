@@ -80,7 +80,7 @@ export function openBook(ctx, id) {
     }
     const language = written(t.lang || work.lang || lang(work.language)), dir = t.dir || direction(blocks.map(linesOf), work.dir, language);
     const machineReading = Boolean(t.machineReading || work.machineReading);
-    return { id: textId, title: t.title, label: label(t), lang: language, dir, scan: !!work.scanned && !machineReading, machineReading, ocr: t.ocr || work.ocr || null, blocks: blocks.map((b) => own.has(b.id) || (b.lang && written(b.lang) !== b.lang) ? { ...b, own: own.get(b.id), ...(b.lang && { lang: written(b.lang) }) } : b), footnotes: notes, marks: marks(textId, blocks) };
+    return { id: textId, title: t.title, titlePage: t.titlePage, label: label(t), lang: language, dir, scan: !!work.scanned && !machineReading, machineReading, ocr: t.ocr || work.ocr || null, blocks: blocks.map((b) => own.has(b.id) || (b.lang && written(b.lang) !== b.lang) ? { ...b, own: own.get(b.id), ...(b.lang && { lang: written(b.lang) }) } : b), footnotes: notes, marks: marks(textId, blocks) };
   }
 
   async function load(textId, { fresh = false } = {}) {
