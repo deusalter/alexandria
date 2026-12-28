@@ -44,33 +44,75 @@ try {
     const p = await open(`#library/${id}/details`); await shelf(p); assert.equal(await p.locator('.p-words').count(), 0);
     assert.equal(await p.locator('.st-book').getAttribute('aria-label').then((x) => !!x), true); await p.context().close();
   });
-  await runner.check('Departure Mono uses device-pixel whole multiples where close, never under 13px, and primary actions use Proof cobalt', async () => {
-    for (const [dpr, expectNav] of [[1, 17.09], [1.25, 17.6]]) {
+  await runner.check('Departure Mono stays >= 13px with bars within 2px across 100/125/150/200%, primary actions use Proof cobalt, and other themes are untouched', async () => {
+    for (const dpr of [1, 1.25, 1.5, 2]) {
       const c = await browser.newContext({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: dpr, reducedMotion: 'reduce' });
       await authenticateContext(c, srv);
       const p = await c.newPage(); p.setDefaultTimeout(20000); p.on('pageerror', (e) => errors.push(e.message));
       await p.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#library`, { waitUntil: 'load' });
       await p.waitForSelector('.primary');
+      await p.evaluate(() => document.fonts.ready);
       const lib = await p.evaluate(() => {
-        const nav = getComputedStyle(document.querySelector('#head .place'));
         const act = getComputedStyle(document.querySelector('.primary'));
-        return { navPx: parseFloat(nav.fontSize), navAdj: nav.fontSizeAdjust, actBg: act.backgroundColor, actPx: parseFloat(act.fontSize), actAdj: act.fontSizeAdjust };
+        return { actBg: act.backgroundColor, actFg: act.color, actPx: parseFloat(act.fontSize), actAdj: act.fontSizeAdjust };
       });
-      assert.ok(Math.abs(lib.navPx - expectNav) < .15, `dpr=${dpr} nav size: ${JSON.stringify(lib)}`);
-      assert.equal(lib.navAdj, 'none', `dpr=${dpr} nav font-size-adjust must be none`);
       assert.equal(lib.actBg, 'rgb(46, 64, 214)', `night primary press must be Proof cobalt: ${lib.actBg}`);
+      assert.equal(lib.actFg, 'rgb(236, 234, 226)', `night primary press ink: ${lib.actFg}`);
       assert.equal(lib.actAdj, 'none');
-      if (dpr === 1) assert.equal(lib.actPx, 22, `primary press at 100% snaps to 22px (2x native): ${lib.actPx}`);
+      if (dpr === 1) assert.equal(lib.actPx, 22, `primary press at 100% snaps to 22px: ${lib.actPx}`);
+      await p.evaluate(async () => { (await import('/ui/js/themes.js')).setLight('day', { quiet: true }); });
+      const dayAct = await p.evaluate(() => {
+        const act = getComputedStyle(document.querySelector('.primary'));
+        return { bg: act.backgroundColor, fg: act.color };
+      });
+      assert.equal(dayAct.bg, 'rgb(43, 59, 217)', `day primary press must be Proof cobalt: ${dayAct.bg}`);
+      assert.equal(dayAct.fg, 'rgb(244, 243, 238)', `day primary press ink: ${dayAct.fg}`);
       await p.evaluate(() => { location.hash = '#reader'; });
       await p.waitForSelector('.book .text-head .chap');
-      const read = await p.evaluate(() => {
-        const chap = getComputedStyle(document.querySelector('.book .text-head .chap'));
-        const foot = getComputedStyle(document.querySelector('.read-foot button'));
-        const pn = document.querySelector('.pn') ? parseFloat(getComputedStyle(document.querySelector('.pn')).fontSize) : 13;
-        return { chapPx: parseFloat(chap.fontSize), chapAdj: chap.fontSizeAdjust, footPx: parseFloat(foot.fontSize), pn };
+      await p.evaluate(() => document.fonts.ready);
+      const bars = await p.evaluate(() => {
+        const widths = () => ['#places', '#tools', '.read-foot .acts:not(.far)', '.read-foot .acts.far'].map((s) => document.querySelector(s)?.getBoundingClientRect().width || 0);
+        const now = widths();
+        const dmEls = [...document.querySelectorAll('body *')].filter((e) => {
+          const r = e.getBoundingClientRect(); if (!r.width || !r.height) return false;
+          const txt = [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.data.trim()).join('');
+          return txt && getComputedStyle(e).fontFamily.includes('Departure Mono');
+        });
+        const minPx = Math.min(...dmEls.map((e) => parseFloat(getComputedStyle(e).fontSize)));
+        const navAdj = getComputedStyle(document.querySelector('#head .place')).fontSizeAdjust;
+        const chapAdj = getComputedStyle(document.querySelector('.book .text-head .chap')).fontSizeAdjust;
+        // Compare against un-snapped baseline (font-size-adjust: .47 with standard scale tokens)
+        const base = document.createElement('style');
+        base.textContent = '#head { font-size: var(--t-3) !important; font-size-adjust: .47 !important; } #head .place, #head .tool { font-size: inherit !important; font-size-adjust: inherit !important; } .read-foot button { font-size: var(--t-2) !important; font-size-adjust: .47 !important; }';
+        document.head.append(base);
+        const before = widths();
+        base.remove();
+        return { minPx, navAdj, chapAdj, diffs: now.map((w, i) => +(w - before[i]).toFixed(2)) };
       });
-      assert.ok(read.chapPx >= 13 && read.footPx >= 13 && read.pn >= 13, `nothing in Proof under 13px: ${JSON.stringify(read)}`);
-      assert.equal(read.chapAdj, 'none');
+      assert.ok(bars.minPx >= 13, `dpr=${dpr}: pixel letter under 13px: ${bars.minPx}`);
+      assert.equal(bars.navAdj, 'none', `dpr=${dpr}: nav font-size-adjust`);
+      assert.equal(bars.chapAdj, 'none', `dpr=${dpr}: chap font-size-adjust`);
+      assert.ok(bars.diffs.every((d) => d <= 2), `dpr=${dpr}: bar wider by >2px: ${JSON.stringify(bars.diffs)}`);
+      // Check switching away to every other theme leaves zero Proof overrides behind
+      if (dpr === 1) {
+        await p.evaluate(() => { location.hash = '#library'; });
+        await p.waitForSelector('.primary');
+        const others = ['mordant', 'legenda', 'engine', 'fairsheet', 'glossa', 'habitus', 'lucerna', 'selvedge', 'tacet', 'zwischenraum'];
+        for (const t of others) {
+          const check = await p.evaluate(async (name) => {
+            (await import('/ui/js/themes.js')).setTheme(name, { quiet: true });
+            const root = document.documentElement.style;
+            const left = ['--pf-t1', '--pf-t2', '--pf-t3', '--pf-t4', '--pf-rt1', '--pf-rt2', '--pf-rt3'].filter((k) => root.getPropertyValue(k));
+            const nav = getComputedStyle(document.querySelector('#head .place'));
+            const act = getComputedStyle(document.querySelector('.primary'));
+            return { name, left, navAdj: nav.fontSizeAdjust, actBg: act.backgroundColor };
+          }, t);
+          assert.deepEqual(check.left, [], `${t} kept Proof CSS variables`);
+          assert.equal(check.navAdj, '0.47', `${t} lost font-size-adjust: ${check.navAdj}`);
+          assert.notEqual(check.actBg, 'rgb(46, 64, 214)', `${t} took Proof night cobalt`);
+          assert.notEqual(check.actBg, 'rgb(43, 59, 217)', `${t} took Proof day cobalt`);
+        }
+      }
       await c.close();
     }
   });
