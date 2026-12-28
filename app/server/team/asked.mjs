@@ -9,6 +9,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { AGENT_DISPLAY_NAME, assertAgentAllowedOnArchive, normalizeAgentId, streamAgentReply } from '../agents/cli.mjs';
+import { sanitizeModelId } from '../agents/models.mjs';
 import { projectRules, namedSkills, choices, followRules } from '../agents/project-rules.mjs';
 import { checkChapter, mendPair } from './chapter-notes.mjs';
 import { forgetBylines } from '../connections/margin.mjs';
@@ -278,10 +279,13 @@ export async function askFor(archiveDir, ms, body) {
     if (checkNotes) p.reads = { chapters: [p.about.n], notes: [] };
   }
   const named = await namedSkills(archiveDir, { ref: ms }, ask);
+  const rawModel = typeof body?.model === 'string' ? body.model.trim() : '';
+  const model = rawModel ? sanitizeModelId(rawModel) : null;
+  if (rawModel && !model) throw httpError(400, 'That model name is not valid.');
   const { begins } = theirs(archiveDir); let key; const r = await locked(archiveDir, ms, async () => {
     const last = Math.max(0, ...(await fs.readdir(dirOf(archiveDir, ms)).catch(() => [])).map((f) => Number(/^a-(\d+)\.json$/.exec(f)?.[1]) || 0));
     const id = `a-${String(last + 1).padStart(4, '0')}`; begins.add(key = `${ms}/${id}`);       // whoever reads it before the agent is called sees it at work, not stopped
-    return keep(archiveDir, ms, { id, agent: p.agent, ...(source && { source }), ...(checkNotes && { checkNotes }), ...(correct && { correct: { id: correct.id, side: correct.side } }), ...((against || p.agents) && { agents: all }), ...(most && { most }), ...(against && { against }), asked: now(), ask, ...named, about: against ? { novel: true } : p.about, ...(p.reach.name && { name: p.reach.name }), reads: p.reads, ...(prior && { after: prior.id }), ...(mends && { mends }), state: 'running', calls: 0, changes: [], pages: [], gone: [] });
+    return keep(archiveDir, ms, { id, agent: p.agent, ...(model && { model }), ...(source && { source }), ...(checkNotes && { checkNotes }), ...(correct && { correct: { id: correct.id, side: correct.side } }), ...((against || p.agents) && { agents: all }), ...(most && { most }), ...(against && { against }), asked: now(), ask, ...named, about: against ? { novel: true } : p.about, ...(p.reach.name && { name: p.reach.name }), reads: p.reads, ...(prior && { after: prior.id }), ...(mends && { mends }), state: 'running', calls: 0, changes: [], pages: [], gone: [] });
   }).catch((e) => { begins.delete(key); throw e; });
   try { await begin(archiveDir, ms, r.id); } catch (e) { begins.delete(key); await change(archiveDir, ms, r.id, (x) => { x.state = 'stopped'; }).catch(() => {}); throw e; } begins.delete(key); return getAsked(archiveDir, ms, r.id);
 }
@@ -333,7 +337,7 @@ async function run(archiveDir, ms, id, controller, begun) {
     const eye = { has: now_?.given ? all([], now_.items.map((i) => i.ref)) : given, now: null, hand: null }, sign = new RegExp(`@@${nonce}[ \\t]+(?:change|propose|page)[ \\t]+([^\\n]+)\\n`, 'g'), here = theirs(archiveDir).at, it = here.get(`${ms}/${id}`); (it.agents ||= new Set()).add(who); let saving = Promise.resolve(), said = '', over = 0;
     const show = (more) => { Object.assign(eye, more); const e = more && structuredClone(eye); saving = saving.then(() => change(archiveDir, ms, id, (x) => { if (x.state === 'running' && !agents) x.eye = e; else if (x.state === 'running') { x.eyes = { ...x.eyes, [who]: e }; if (!e) delete x.eyes[who]; } })).catch(() => {}); }; show({});
     const stop = await watchReading(archiveDir, { agent: who, after: out.id, tell(refs) { if ([...here.values()].filter((x) => x.agents?.has(who)).length > 1) return; const l = refs.map((x) => (x.startsWith('note:') ? withoutPlace(x) : x.split('/').slice(0, 2).join('/'))).filter((x) => may.has(x)); if (l.length) { show({ has: all(eye.has, l), now: l.at(-1) }); clearTimeout(over); over = setTimeout(() => show({ now: null }), READS); } } });       // a chapter is read in a moment; after that it thinks, with all of them before it
-    let raw; try { raw = await streamAgentReply({ agent: who, prompt, rules, typed: r.ask, archiveDir, outboundId: out.id, signal: controller.signal, useMcp: !now_?.given, timeoutMs: PATIENCE, onDelta(more) { said += more; const hand = [...said.matchAll(sign)].at(-1)?.[1].replace(/^[[<]|[\]>`*]+$/g, '').trim(); if (hand && hand !== eye.hand) show({ hand }); } }); } finally { clearTimeout(over); stop(); it.agents.delete(who); if (agents) show(null); await saving; } if (controller.signal.aborted) throw new Error('Stopped.');
+    let raw; try { raw = await streamAgentReply({ agent: who, ...(r.model && !agents ? { model: r.model } : {}), prompt, rules, typed: r.ask, archiveDir, outboundId: out.id, signal: controller.signal, useMcp: !now_?.given, timeoutMs: PATIENCE, onDelta(more) { said += more; const hand = [...said.matchAll(sign)].at(-1)?.[1].replace(/^[[<]|[\]>`*]+$/g, '').trim(); if (hand && hand !== eye.hand) show({ hand }); } }); } finally { clearTimeout(over); stop(); it.agents.delete(who); if (agents) show(null); await saving; } if (controller.signal.aborted) throw new Error('Stopped.');
     const since = (x) => Number(x.id.slice(4)) > Number(out.id.slice(4)), fetched = (await listOutbound(archiveDir, { agent: who, limit: 1000 })).filter((x) => x.place === 'mcp' && since(x)).flatMap((x) => x.items.map((i) => i.ref)).filter(Boolean); if (fetched.length) await change(archiveDir, ms, id, (x) => { x.within.read = all(x.within.read, fetched); });       // what it fetched with its tools, also outside this novel
     return raw || '';
   };

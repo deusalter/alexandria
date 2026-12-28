@@ -61,7 +61,7 @@
 .set-find input { background: transparent; color: inherit; font: inherit; padding: var(--s-2) 0; width: min(100%, calc(330 * var(--u))); border: 0; border-bottom: 1px solid var(--rule); }
 .set-find input::placeholder { color: var(--ground-soft); }
 .set-places { grid-area: 1 / 2 / 4; display: grid; justify-items: start; font: var(--t-4)/var(--l-4) var(--f-text); }
-.set-places button { min-height: var(--control-h); padding: var(--s-1) 0; color: var(--ground-soft); text-align: left; }
+.set-places button { min-width: calc(28 * var(--u)); min-height: var(--control-h); padding: var(--s-1) 0; color: var(--ground-soft); text-align: left; }
 .set-places button:hover, .set-places [aria-pressed=true] { color: var(--ground-ink); text-decoration: underline; text-underline-offset: .22em; }
 .set-shortcuts { --before: 28%; }
 .set-shortcuts h3 { margin: var(--s-3) 0 var(--s-1); color: var(--ground-soft); font: inherit; }
