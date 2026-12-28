@@ -883,8 +883,10 @@ function commandsPage() {
   look(); field.focus(); field.select();
 }
 
+let savedSearch = null;
 /** Opens the quick note switcher (Ctrl+O): notes first, and in Studio opens the chosen note beside the page. */
 export function openNoteFinder() {
+  if (!notesFirst && !savedSearch) savedSearch = { typed, only, chosen };
   notesFirst = true;
   typed = ''; only = 'all'; chosen = 0;
   if (!host.hidden) {
@@ -908,7 +910,7 @@ export function searchFor(show = host.hidden, keepFocus = false, words = null, f
   if (show && words != null) { typed = words; only = 'all'; chosen = 0; }
   if (show === !host.hidden) { if (show) { field.placeholder = notesFirst ? 'Open a note' : 'Search'; look(); field.select(); } return; }
   for (const id of ['head', 'main']) document.getElementById(id).inert = show;
-  if (!show) { notesFirst = false; if (directory) { ({ typed, only, chosen } = directory); directory = null; } host.hidden = true; plates?.disconnect(); stood = null; cancelAsking(); host.replaceChildren(); if (!keepFocus && from && from.isConnected) from.focus({ preventScroll: true }); return; }
+  if (!show) { notesFirst = false; if (directory) { ({ typed, only, chosen } = directory); directory = null; } if (savedSearch) { ({ typed, only, chosen } = savedSearch); savedSearch = null; } host.hidden = true; plates?.disconnect(); stood = null; cancelAsking(); host.replaceChildren(); if (!keepFocus && from && from.isConnected) from.focus({ preventScroll: true }); return; }
   emit('search:open'); inHand(() => {});
   host.hidden = false;
   from = document.activeElement;

@@ -268,7 +268,7 @@ export function column(P) {
   let turn = 0,
     timer = null,
     telling = null;
-  if (P.folder !== searchFolder) { searchFolder = P.folder || ''; searchAll = false; }
+  if (!sought.trim()) { searchFolder = P.folder || ''; searchAll = false; }
   P.find = h('input', {
     class: 'nc-find',
     type: 'search',
@@ -276,8 +276,10 @@ export function column(P) {
     'aria-label': 'Find in your notes',
     value: sought,
     oninput: () => {
+      const wasEmpty = !sought.trim();
       sought = P.find.value;
-      if (!sought.trim()) searchAll = false;
+      if (!sought.trim()) { searchFolder = P.folder || ''; searchAll = false; }
+      else if (wasEmpty) { searchFolder = P.folder || ''; searchAll = false; }
       seek(true);
       clearTimeout(timer);
       clearTimeout(telling); // you have not stopped typing
@@ -588,15 +590,15 @@ export function column(P) {
     ]);
   }
   async function results(q, mine) {
-    const scoped = !!P.folder && !searchAll;
+    const scoped = !!searchFolder && !searchAll;
     let found;
     try {
-      found = await ask('/api/notes/list', scoped ? { q, folder: P.folder, recursive: true, limit: 60 } : { q, limit: 60 });
+      found = await ask('/api/notes/list', scoped ? { q, folder: searchFolder, recursive: true, limit: 60 } : { q, limit: 60 });
     } catch (e) {
       return;
     }
     if (mine !== turn) return;
-    const scopeKey = q + '\0' + (scoped ? P.folder : '*');
+    const scopeKey = q + '\0' + (scoped ? searchFolder : '*');
     const held = list.contains(document.activeElement) && document.activeElement.getAttribute('href'), stood = scopeKey === shownFor && sightOf(list, 'a');
     shownFor = scopeKey;
     placed = false; // when you have looked, clearing Find restores the tree's place and brings the open note into sight
@@ -635,8 +637,9 @@ export function column(P) {
         days.map(m => h('a', { class: 'nc-hit', href: `${HOME}/${m.id}` }, h('span', { class: 'nc-t' }, longDate(m.date)), say((m.text || []).join('\n\n')))),
       )
       .concat(last);
-    const folderLabel = P.folder ? P.folder.split('/').pop() : '';
-    const scopeBar = P.folder
+    const activeFolder = scoped ? searchFolder : (P.folder || searchFolder);
+    const folderLabel = activeFolder ? activeFolder.split('/').pop() : '';
+    const scopeBar = activeFolder
       ? h(
           'div',
           { class: 'nc-scope' },
@@ -647,7 +650,12 @@ export function column(P) {
               type: 'button',
               class: 'word nc-scope-btn',
               onclick: () => {
-                searchAll = !searchAll;
+                if (scoped) {
+                  searchAll = true;
+                } else {
+                  searchFolder = P.folder || searchFolder;
+                  searchAll = false;
+                }
                 told = '';
                 draw();
                 P.find.focus();
@@ -676,6 +684,7 @@ export function column(P) {
     if (e.key === 'Escape' && P.find.value) {
       e.stopPropagation();
       P.find.value = sought = '';
+      searchFolder = P.folder || '';
       searchAll = false;
       seek(false);
       draw();

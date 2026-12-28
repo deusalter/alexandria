@@ -105,7 +105,7 @@ try {
     must(!scoped.titles.includes('Optics') && !scoped.titles.includes('Old Beacon'), 'leaked notes outside folder: ' + JSON.stringify(scoped.titles));
     must(!/---/.test(scoped.text), 'table separator dashes leaked into search snippets: ' + scoped.text);
 
-    // One press on All notes expands to all folders
+    // One press on All notes expands to all folders, and clicking a hit in another folder keeps All notes active
     await page.locator('.nc-scope button').click();
     await waitForCondition(async () => {
       const titles = await page.locator('.nc-hit .nc-t').allInnerTexts();
@@ -113,12 +113,19 @@ try {
     }, 'All notes did not expand search to all folders');
     must((await page.textContent('.nc-scope button')).trim() === 'In Characters', 'button did not flip back to In Characters');
 
-    // One press back narrows to Characters again
+    // Click Optics (in Research): search results must stay in All notes, not narrow to Research!
+    await page.locator('.nc-hit', { hasText: 'Optics' }).first().click();
+    await page.waitForFunction(() => decodeURIComponent(location.hash).endsWith('/Research/Optics.md'));
+    await page.waitForTimeout(250);
+    const afterClick = await page.locator('.nc-hit .nc-t').allInnerTexts();
+    must(afterClick.includes('Clara') && afterClick.includes('Old Beacon') && afterClick.includes('Optics'), 'clicking a hit narrowed active All notes search: ' + JSON.stringify(afterClick));
+
+    // One press narrows to the current folder (Research)
     await page.locator('.nc-scope button').click();
     await waitForCondition(async () => {
       const titles = await page.locator('.nc-hit .nc-t').allInnerTexts();
-      return titles.includes('Clara') && !titles.includes('Optics');
-    }, 'toggling back to In Characters failed');
+      return titles.includes('Optics') && !titles.includes('Clara');
+    }, 'toggling to In Research failed');
   });
 
   await runner.check('no page errors', async () => must(!errors.length, errors.join(' | ')));
