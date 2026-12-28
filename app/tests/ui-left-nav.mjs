@@ -247,16 +247,57 @@ try {
     await page.waitForFunction(() => document.body.classList.contains('book-away') && !document.documentElement.dataset.railPeek);
     const sheetBeforeEdge = await page.evaluate(() => window.AX.state.page.flow.sheetIndex);
 
-    // Mouse click on #rail-edge opens and holds; moving mouse away keeps it open until next press beside
-    await page.locator('#rail-edge').click();
-    await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true');
-    await page.mouse.move(960, 540, { steps: 6 });
-    await page.waitForTimeout(260);
-    assert.equal(await page.evaluate(() => document.documentElement.dataset.railPeek), 'true', 'mouse press on #rail-edge must keep bar open until dismissed');
+    // Mouse: move slowly to edge, wait for bar to slide out under resting pointer, click there over a row ->
+    // keeps bar open without triggering the row, stays open when moving away, and leaves on press beside / Esc / fold / Ctrl+\
+    const hashBeforeEdge = await page.evaluate(() => location.hash);
+    await page.mouse.move(4, 540, { steps: 10 });
+    await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' && document.getElementById('head').getBoundingClientRect().left >= -1, null, { timeout: 2500 });
+    await page.mouse.click(4, 540);
+    await page.mouse.move(960, 540, { steps: 10 });
+    await page.waitForTimeout(320);
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.railPeek), 'true', 'mouse press at edge after peek slid out must keep bar open when pointer moves away');
+    assert.equal(await page.evaluate(() => location.hash), hashBeforeEdge, 'first press after peek slid in must not trigger a row underneath');
     await page.mouse.click(960, 540);
     await page.waitForFunction(() => !document.documentElement.dataset.railPeek);
     assert.equal(await page.evaluate(() => document.getElementById('head').contains(document.activeElement)), false, 'press beside must move focus out of hidden #head');
     assert.equal(await page.evaluate(() => window.AX.state.page.flow.sheetIndex), sheetBeforeEdge, 'press beside must not turn the page');
+
+    // Same at 1280x800 directly over another chapter link: first press keeps bar open without switching chapters,
+    // and pressing the outer left margin outside the compact handle still turns the page back.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.waitForTimeout(150);
+    await page.keyboard.press('ArrowRight');
+    await page.waitForFunction(() => document.body.classList.contains('book-away') && !document.documentElement.dataset.railPeek);
+    const chY = await page.evaluate(() => {
+      const other = [...document.querySelectorAll('#rail-here .rh-ch:not(.on)')].find((el) => {
+        const r = el.getBoundingClientRect();
+        return r.height > 0 && r.top > 260 && r.bottom < 700;
+      });
+      if (!other) return 460;
+      const r = other.getBoundingClientRect();
+      return Math.round((r.top + r.bottom) / 2);
+    });
+    const hashBefore1280 = await page.evaluate(() => location.hash);
+    await page.mouse.move(4, chY, { steps: 10 });
+    await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' && document.getElementById('head').getBoundingClientRect().left >= -1, null, { timeout: 2500 });
+    await page.mouse.click(4, chY);
+    await page.mouse.move(640, 400, { steps: 10 });
+    await page.waitForTimeout(320);
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.railPeek), 'true', '1280x800 press at edge over chapter row must keep bar open');
+    assert.equal(await page.evaluate(() => location.hash), hashBefore1280, '1280x800 first press after peek slid in must not open chapter underneath');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.documentElement.dataset.railPeek);
+
+    // Pressing left outer margin outside the centered handle turns the page back at 1280x800
+    const sheetBeforeBackTurn = await page.evaluate(() => window.AX.state.page.flow.sheetIndex);
+    if (sheetBeforeBackTurn > 0) {
+      await page.mouse.click(24, 150);
+      await page.waitForFunction((prev) => window.AX.state.page.flow.sheetIndex < prev, sheetBeforeBackTurn, { timeout: 4000 });
+      assert.equal(await page.evaluate(() => !!document.documentElement.dataset.railPeek), false, 'back-turn press on outer margin must not open rail');
+    }
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await page.waitForTimeout(150);
+    const sheetBeforeTouch = await page.evaluate(() => window.AX.state.page.flow.sheetIndex);
 
     // Touch tap on #rail-edge opens; next touch tap beside closes
     const edgeBox = await page.locator('#rail-edge').boundingBox();
@@ -265,7 +306,7 @@ try {
     await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true');
     await page.touchscreen.tap(960, 540);
     await page.waitForFunction(() => !document.documentElement.dataset.railPeek);
-    assert.equal(await page.evaluate(() => window.AX.state.page.flow.sheetIndex), sheetBeforeEdge, 'touch tap beside must not turn the page');
+    assert.equal(await page.evaluate(() => window.AX.state.page.flow.sheetIndex), sheetBeforeTouch, 'touch tap beside must not turn the page');
 
     // Keyboard activation of #rail-edge opens with focus in #head; next press beside closes
     await page.evaluate(() => document.getElementById('rail-edge').focus());
@@ -355,9 +396,29 @@ try {
     assert.equal(foldedStart.mainLeft, 0, 'Studio writing starts at left: 0 while folded');
     assert.ok(foldedStart.footBtns.includes('Contents') && foldedStart.footBtns.includes('Ask'), `folded Studio foot must show Contents and Ask: ${foldedStart.footBtns.join(', ')}`);
 
-    // Opening with #rail-edge docks beside #main (60 chapters scroll, Project/Projects stay pinned, duplicate foot buttons hide)
-    await page.locator('#rail-edge').click();
+    // Peeking by resting pointer at the left edge moves 0px of the writing column; moving away folds back with 0px shift
+    const colBeforePeek = await page.evaluate(() => Math.round(document.querySelector('.writing-page .cm-content').getBoundingClientRect().x));
+    await page.mouse.move(4, 420, { steps: 10 });
+    await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true', null, { timeout: 2500 });
+    await page.waitForTimeout(160);
+    const colDuringPeek = await page.evaluate(() => Math.round(document.querySelector('.writing-page .cm-content').getBoundingClientRect().x));
+    assert.equal(colDuringPeek, colBeforePeek, `peeking in Studio must move writing column 0px (was ${colBeforePeek}, now ${colDuringPeek})`);
+    await page.mouse.move(960, 540, { steps: 10 });
+    await page.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 4000 });
+    const colAfterFold = await page.evaluate(() => Math.round(document.querySelector('.writing-page .cm-content').getBoundingClientRect().x));
+    assert.equal(colAfterFold, colBeforePeek, `folding peek back in Studio must move writing column 0px (was ${colBeforePeek}, now ${colAfterFold})`);
+
+    // Human hand: move slowly to edge over a chapter row, wait for peek, click right there, move away ->
+    // keeps bar open (docked beside #main) and never opens the chapter underneath
+    const studioHashBefore = await page.evaluate(() => location.hash);
+    await page.mouse.move(4, 460, { steps: 10 });
+    await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' && document.getElementById('head').getBoundingClientRect().left >= -1, null, { timeout: 2500 });
+    await page.mouse.click(4, 460);
     await page.waitForFunction(() => !document.documentElement.dataset.railFolded && document.documentElement.dataset.rail === 'dock');
+    await page.mouse.move(960, 540, { steps: 10 });
+    await page.waitForTimeout(320);
+    assert.equal(await page.evaluate(() => !document.documentElement.dataset.railFolded), true, 'mouse press at edge after peek slid out in Studio must keep bar open when moving away');
+    assert.equal(await page.evaluate(() => location.hash), studioHashBefore, 'Studio edge press after peek slid in must not open chapter underneath');
 
     const desk = await page.evaluate(() => {
       const head = document.getElementById('head').getBoundingClientRect();
@@ -392,6 +453,14 @@ try {
 
     const assertBesideRail = async (sel, label) => {
       await page.waitForSelector(sel, { timeout: 10000 });
+      await page.waitForFunction((s) => {
+        const el = document.querySelector(s);
+        if (!el) return false;
+        const head = document.getElementById('head').getBoundingClientRect();
+        const r = el.getBoundingClientRect();
+        const anims = typeof el.getAnimations === 'function' ? el.getAnimations() : [];
+        return r.width > 0 && r.left >= head.right - 1 && anims.every((a) => a.playState !== 'running');
+      }, sel, { timeout: 4000 });
       const box = await page.evaluate((s) => {
         const head = document.getElementById('head').getBoundingClientRect();
         const el = document.querySelector(s)?.getBoundingClientRect();
