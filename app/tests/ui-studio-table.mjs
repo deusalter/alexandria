@@ -1,7 +1,8 @@
 // Studio Dashboard (#studio/<id>/table): head links, primary Write button (Proof cobalt),
-// flush writing-day marks, click-to-caret, first-letter typing, clickable Changes/Open with
-// one-key put-away & Step back, chapter reorder (drag + keyboard) & + new chapter,
-// calm single-chapter layout, zero-jump slow notes stream, and 1280/1920/2560 layouts.
+// flush writing-day marks, click-to-caret, global shortcuts (D/T) without text injection,
+// clickable Changes/Open with one-key put-away & Step back, chapter reorder (drag + keyboard),
+// zero-chapter + New chapter, calm single-chapter layout, zero-jump slow notes stream,
+// Legenda night 1920 footer clearance, and 1280/1920/2560 layouts.
 import fs from 'node:fs';
 import path from 'node:path';
 import { openStudio, equal, ok } from './helpers/studio.mjs';
@@ -36,7 +37,7 @@ async function openTable(a, msId = t.MS, { theme = 'proof', light = 'night', wid
   return p;
 }
 
-await check('head links, Proof cobalt primary Write, flush days bars, click-to-caret and first-letter typing', async () => {
+await check('head links, Proof cobalt primary Write, flush days bars, click-to-caret, and D/T shortcuts without injecting text', async () => {
   const a = await t.archive({
     title: 'The Salt Assize',
     chapters: [
@@ -117,31 +118,31 @@ await check('head links, Proof cobalt primary Write, flush days bars, click-to-c
   await p.waitForSelector('.sug.here[data-id="s-0001"]');
   ok(p.url().includes('#studio/' + t.MS + '/02'), 'suggestion opens exact chapter and item');
 
-  // 6. Alt+M returns to Table; cancelled load before leaving to Library does not inject a letter on a later visit
+  // 6. Alt+M returns to Table; global shortcuts D and T win, and plain letters never open or alter the manuscript
   await p.keyboard.press('Alt+m');
   await p.waitForSelector('.page.studio-table .tb-open-sheet');
-  let releaseSlowDraft;
-  const slowDraft = new Promise((r) => { releaseSlowDraft = r; });
-  await p.route(`**/api/manuscripts/${t.MS}/draft`, async (r) => {
-    if (r.request().method() === 'GET') await slowDraft;
-    await r.continue();
-  });
-  await p.keyboard.press('Q');
-  await p.evaluate(() => { window.location.hash = '#library'; });
-  await p.waitForSelector('.page.library');
-  releaseSlowDraft();
-  await p.unroute(`**/api/manuscripts/${t.MS}/draft`);
-  await p.evaluate((id) => { window.location.hash = `#studio/${id}/02?line=1`; }, t.MS);
-  await p.waitForSelector('.writing-page .cm-content');
-  const afterCancel = await p.evaluate(() => window.AX?.state?.page?.view?.state?.doc?.toString() || '');
-  ok(!afterCancel.includes('QHale') && !afterCancel.includes('flats.Q'), 'cancelled load does not inject stale letter');
+  const ch2Before = fs.readFileSync(a.file(2), 'utf8');
+  const lightBefore = await p.evaluate(() => document.documentElement.dataset.light);
+  await p.keyboard.press('d');
+  await p.waitForFunction((prev) => document.documentElement.dataset.light !== prev, lightBefore);
+  ok(await p.locator('.page.studio-table').isVisible(), 'D toggles day/night without leaving the dashboard');
 
-  // 7. Alt+M returns to Table; typing a first letter enters the open chapter at the end
-  await p.keyboard.press('Alt+m');
-  await p.waitForSelector('.page.studio-table .tb-open-sheet');
-  await p.keyboard.press('Z');
+  const themeBefore = await p.evaluate(() => document.documentElement.dataset.theme);
+  await p.locator('.tb-title-text').click();
+  await p.keyboard.press('t');
+  await p.waitForFunction((prev) => document.documentElement.dataset.theme !== prev, themeBefore);
+  ok(await p.locator('.page.studio-table').isVisible(), 'T switches theme without leaving the dashboard');
+
+  await p.keyboard.press('z');
+  await p.keyboard.press('Q');
+  await p.waitForTimeout(150);
+  ok(await p.locator('.page.studio-table').isVisible(), 'typing letters stays on the dashboard');
+  equal(await p.locator('.writing-page .cm-content').count(), 0, 'typing letters never opens the manuscript editor');
+  equal(fs.readFileSync(a.file(2), 'utf8'), ch2Before, 'dashboard keystrokes never alter manuscript file');
+  await p.click('.tb-write-btn');
   await p.waitForSelector('.writing-page .cm-content');
-  await p.waitForFunction(() => window.AX?.state?.page?.view?.state?.doc?.toString()?.includes('flats.Z'));
+  const docAfter = await p.evaluate(() => window.AX?.state?.page?.view?.state?.doc?.toString() || '');
+  ok(!docAfter.includes('flats.z') && !docAfter.includes('flats.Q') && !docAfter.includes('flats.d') && !docAfter.includes('flats.t'), 'opening the manuscript later injects no queued dashboard letters');
   await p.close();
 });
 
@@ -261,6 +262,189 @@ await check('chapter keyboard reorder + Step back, quiet + new chapter, calm sin
   await p4.locator('.tb-part-tab', { hasText: 'Part I' }).click();
   await p4.waitForFunction(() => [...document.querySelectorAll('.tb-sheet')].map((e) => e.dataset.n).join(',') === '2');
   await p4.close();
+});
+
+await check('zero-chapter manuscript offers New chapter in the middle and Legenda night 1920 footer leaves Bring in unclipped', async () => {
+  const emptyBook = await t.archive({ title: 'Untouched Notebook', chapters: [] });
+  const pEmpty = t.watch(await (await t.context()).newPage());
+  await pEmpty.setViewportSize({ width: 1280, height: 800 });
+  await pEmpty.goto(`${emptyBook.base}/ui/index.html?theme=mordant&light=day&nohint#studio/${t.MS}/table`, { timeout: 45000 });
+  await pEmpty.waitForSelector('.page.studio-table .tb-empty-start .tb-add-chapter');
+  equal((await pEmpty.locator('.tb-empty-start .tb-add-chapter').textContent()).trim(), '+ New chapter', 'zero-chapter manuscript shows + New chapter in the middle');
+  await pEmpty.click('.tb-empty-start .tb-add-chapter');
+  await pEmpty.waitForSelector('.page.studio-table .tb-open-sheet[data-n="1"]');
+  equal(emptyBook.meta().chapters.length, 1, 'clicking + New chapter creates chapter 1');
+  await pEmpty.close();
+
+  const legendaBook = await t.archive({
+    title: 'The Salt Line',
+    chapters: [
+      { n: 1, title: 'Harbour', text: 'A cold wind came off the flats.' },
+      { n: 2, title: 'Low Tide', text: 'At low tide the mud shone like pewter.' },
+    ],
+  });
+  await legendaBook.api('POST', '/api/manuscripts', { title: 'Winter Letters' });
+  await legendaBook.api('POST', '/api/manuscripts', { title: 'UnbrokenTitleWithoutAnySpacesToTestGridClampingAtWideViewport' });
+  const pLeg = await openTable(legendaBook, t.MS, { theme: 'legenda', light: 'night', width: 1920, height: 1080 });
+  await pLeg.waitForSelector('.tb-proj-pile');
+  const footMetrics = await pLeg.evaluate(() => {
+    const root = document.querySelector('.page.studio-table');
+    const foot = document.querySelector('.tb-projects-foot');
+    const bring = [...document.querySelectorAll('.tb-foot-link')].find((el) => el.textContent.trim() === 'Bring in');
+    const range = document.createRange();
+    range.selectNodeContents(bring);
+    const rr = root.getBoundingClientRect();
+    const fr = foot.getBoundingClientRect();
+    const br = bring.getBoundingClientRect();
+    const tr = range.getBoundingClientRect();
+    return {
+      overflowX: root.scrollWidth - root.clientWidth,
+      rectsCount: range.getClientRects().length,
+      insideRoot: (rr.left + root.clientWidth) - br.right,
+      linkRightPad: br.right - tr.right,
+      footRightClear: fr.right - tr.right,
+    };
+  });
+  ok(footMetrics.overflowX <= 1, `Legenda night 1920 no horizontal overflow (${footMetrics.overflowX})`);
+  equal(footMetrics.rectsCount, 1, 'Bring in stays on a single line');
+  ok(footMetrics.insideRoot >= 40, `Bring in stays inside page right edge (${footMetrics.insideRoot})`);
+  ok(footMetrics.linkRightPad >= 1.5, `Bring in keeps right-edge glyph clearance inside its box (${footMetrics.linkRightPad})`);
+  ok(footMetrics.footRightClear >= 4, `Bring in keeps right-edge clearance inside footer (${footMetrics.footRightClear})`);
+  await pLeg.close();
+});
+
+await check('immediate Back after typing + Ctrl+I (including 1s held-up save), live later updates, immediate editor foot words, and formatted chapter lines', async () => {
+  const baseWords = 'One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty twentyone twentytwo twentythree twentyfour twentyfive twentysix twentyseven twentyeight.';
+  const a = await t.archive({
+    title: 'The Salt Assize',
+    chapters: [
+      { n: 1, title: 'Low Tide', text: 'A *salt* wind, **strong** and <u>clear</u>, ==marked here==, ~~crossed~~, and <span class="smallcaps">noon</span>. <!-- private note -->' },
+      { n: 2, title: 'Harbour', text: baseWords },
+    ],
+  });
+  const other = await a.api('POST', '/api/manuscripts', { title: 'Winter Letters', kind: 'essay' });
+  const otherId = other.manuscript.id;
+  const otherDraft = await a.api('GET', `/api/manuscripts/${encodeURIComponent(otherId)}/draft`);
+  await a.api('PUT', `/api/manuscripts/${encodeURIComponent(otherId)}/draft`, {
+    base: Object.fromEntries(Object.entries(otherDraft.texts || {}).map(([k, v]) => [k, v.rev])),
+    orderRev: otherDraft.orderRev,
+    order: [{ n: 1, title: '' }],
+    texts: { '01': 'A *distant* bell across the harbour.' },
+  });
+
+  const p = await openTable(a, t.MS, { theme: 'legenda', light: 'night', width: 1920, height: 1080 });
+  await p.waitForSelector('.tb-open-sheet[data-n="2"]');
+  await p.waitForSelector('.tb-proj-pile .tb-proj-line');
+
+  // Formatted chapter pile & Other projects line render inline styles with no raw signs
+  const pileFormat = await p.evaluate(() => {
+    const ex = document.querySelector('.tb-sheet[data-n="1"] .tb-sheet-excerpt');
+    const proj = document.querySelector('.tb-proj-pile .tb-proj-line');
+    return {
+      em: ex?.querySelector('em')?.textContent || '',
+      emStyle: ex?.querySelector('em') ? getComputedStyle(ex.querySelector('em')).fontStyle : '',
+      strong: ex?.querySelector('strong')?.textContent || '',
+      u: ex?.querySelector('u')?.textContent || '',
+      mark: ex?.querySelector('mark')?.textContent || '',
+      text: ex?.textContent || '',
+      projText: proj?.textContent || '',
+    };
+  });
+  equal(pileFormat.em, 'salt', 'chapter pile renders italic');
+  equal(pileFormat.emStyle, 'italic', 'chapter pile italic uses italic style');
+  equal(pileFormat.strong, 'strong', 'chapter pile renders bold');
+  equal(pileFormat.u, 'clear', 'chapter pile renders underline');
+  equal(pileFormat.mark, 'marked here', 'chapter pile renders mark');
+  ok(!/[*]|==|<u>|~~|<!--|<span/.test(pileFormat.text), `chapter pile hides all raw signs (${pileFormat.text})`);
+  ok(pileFormat.projText.includes('distant') && !pileFormat.projText.includes('*'), 'Other projects line hides raw signs');
+
+  // Open chapter 2 from the dashboard, type an 8-word sentence (28 -> 36 words), press Ctrl+I on a word
+  const statsBefore = await p.locator('.tb-stats').textContent();
+  const totalBefore = Number(/(\d+)\s+words/.exec(statsBefore)?.[1] || 0);
+  ok(totalBefore >= 28, `initial dashboard word count shown (${statsBefore})`);
+  await p.click('.tb-write-btn');
+  await p.waitForSelector('.writing-page .cm-content');
+  await p.keyboard.press('End');
+  await p.keyboard.type(' The lantern burned slowly along the salt wall.');
+  // Move caret onto the word "wall" and italicize it with Ctrl+I
+  await p.keyboard.press('ArrowLeft');
+  await p.keyboard.press('ArrowLeft');
+  await p.keyboard.press('Control+i');
+
+  // Editor foot word count must update immediately (36 words, never late at 28)
+  const footWordsNow = await p.locator('.read-foot .read-n').textContent();
+  ok(footWordsNow.includes('36 words'), `editor foot updates immediately to 36 words (got: ${footWordsNow})`);
+
+  // Hold up the parting PUT /draft for 1 second, then press Back at once
+  let putSeen = false;
+  await p.route(`**/api/manuscripts/${t.MS}/draft`, async (r) => {
+    if (r.request().method() === 'PUT') {
+      putSeen = true;
+      await new Promise((res) => setTimeout(res, 1000));
+    }
+    await r.continue();
+  });
+  await p.click('#back');
+  await p.waitForSelector('.page.studio-table .tb-open-prose em', { timeout: 15000 });
+  ok(putSeen, 'parting save was intercepted and held up for 1s');
+  await p.unroute(`**/api/manuscripts/${t.MS}/draft`);
+
+  const openAfterBack = await p.evaluate(() => {
+    const prose = document.querySelector('.tb-open-prose');
+    const em = prose?.querySelector('em');
+    const stats = document.querySelector('.tb-stats')?.textContent || '';
+    const openWords = document.querySelector('.tb-open-words')?.textContent || '';
+    return {
+      text: prose?.textContent || '',
+      emText: em?.textContent || '',
+      emStyle: em ? getComputedStyle(em).fontStyle : '',
+      stats,
+      openWords,
+    };
+  });
+  ok(openAfterBack.text.includes('The lantern burned slowly along the salt wall.'), 'dashboard shows the sentence written right before immediate Back');
+  equal(openAfterBack.emText, 'wall', 'open sheet shows Ctrl+I word in italics');
+  equal(openAfterBack.emStyle, 'italic', 'open sheet italic word is styled italic');
+  ok(!openAfterBack.text.includes('*'), 'open sheet shows no raw * signs');
+  equal(openAfterBack.openWords, '36 words', 'open sheet chapter word count updated to 36 words');
+  ok(openAfterBack.stats.includes(`${totalBefore + 8} words`), `dashboard total word count includes the new 8 words (${openAfterBack.stats})`);
+
+  // While the dashboard remains open, take in a later save with italic, bold, underline, and mark
+  const curDraft = await a.api('GET', `/api/manuscripts/${t.MS}/draft`);
+  await a.api('PUT', `/api/manuscripts/${t.MS}/draft`, {
+    base: Object.fromEntries(Object.entries(curDraft.texts || {}).map(([k, v]) => [k, v.rev])),
+    orderRev: curDraft.orderRev,
+    order: curDraft.manuscript.chapters.map((c) => ({ n: c.n, title: c.title || '' })),
+    texts: {
+      '02': `${curDraft.texts['02'].text}\n\nLater came **bright** <u>tide</u> and ==amber== *glass*.`,
+    },
+  });
+  await p.waitForFunction(() => document.querySelector('.tb-open-prose mark')?.textContent === 'amber', { timeout: 10000 });
+  const liveAfter = await p.evaluate(() => {
+    const prose = document.querySelector('.tb-open-prose');
+    return {
+      strong: prose.querySelector('strong')?.textContent || '',
+      strongWeight: prose.querySelector('strong') ? Number(getComputedStyle(prose.querySelector('strong')).fontWeight) : 0,
+      u: prose.querySelector('u')?.textContent || '',
+      uDeco: prose.querySelector('u') ? getComputedStyle(prose.querySelector('u')).textDecorationLine : '',
+      mark: prose.querySelector('mark')?.textContent || '',
+      markBg: prose.querySelector('mark') ? getComputedStyle(prose.querySelector('mark')).backgroundColor : '',
+      emAll: [...prose.querySelectorAll('em')].map((e) => e.textContent),
+      text: prose.textContent || '',
+      stats: document.querySelector('.tb-stats')?.textContent || '',
+    };
+  });
+  equal(liveAfter.strong, 'bright', 'live update renders bold on open sheet');
+  ok(liveAfter.strongWeight >= 600, `bold font-weight is bold (${liveAfter.strongWeight})`);
+  equal(liveAfter.u, 'tide', 'live update renders underline on open sheet');
+  ok(liveAfter.uDeco.includes('underline'), `underline decoration applied (${liveAfter.uDeco})`);
+  equal(liveAfter.mark, 'amber', 'live update renders mark on open sheet');
+  ok(liveAfter.markBg && liveAfter.markBg !== 'rgba(0, 0, 0, 0)' && liveAfter.markBg !== 'transparent', `mark has visible background (${liveAfter.markBg})`);
+  ok(liveAfter.emAll.includes('glass'), 'live update renders italic on open sheet');
+  ok(!/[*]|==|<u>|<\/u>/.test(liveAfter.text), `open sheet shows no raw signs (${liveAfter.text})`);
+  const totalAfterLive = a.meta().chapters.reduce((s, c) => s + (c.words || 0), 0);
+  ok(liveAfter.stats.includes(`${totalAfterLive} words`), `dashboard word count updates live (${liveAfter.stats})`);
+  await p.close();
 });
 
 await t.finish();
