@@ -621,9 +621,9 @@ export function mount(host, route, ctx) {
     const P = flow.active, g = flow.geo, hostRect = root.getBoundingClientRect();
     const headEl = document.getElementById('head');
     const headRect = headEl?.getBoundingClientRect();
-    const headVisible = Boolean(headRect && headRect.height > 0 && parseFloat(getComputedStyle(headEl).opacity) > 0.1);
+    const headVisible = Boolean(!document.body.classList.contains('book-away') && headRect && headRect.height > 0);
     const footRect = foot.getBoundingClientRect();
-    const footVisible = !document.body.classList.contains('book-away') && parseFloat(getComputedStyle(foot).opacity) > 0.1;
+    const footVisible = Boolean(!document.body.classList.contains('book-away') && footRect.height > 0 && !foot.hidden);
     const top = Math.max(hostRect.top, headVisible ? headRect.bottom : 0) + 8;
     const bottom = (footVisible ? Math.min(hostRect.bottom, footRect.top) : hostRect.bottom) - 8;
     if (P && g?.spread && flow.type.turned) {
