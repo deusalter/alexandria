@@ -404,6 +404,7 @@ export function makeNotes(o) {
     handleFocus: false,
     isOpen: () => !bar.hidden,
     onClose: ({ reason }) => {
+      bar.onkeydown = null;
       bar.hidden = true;
       held = null;
       if (reason === 'escape' || reason === 'outside-page') getSelection()?.removeAllRanges();
@@ -487,7 +488,7 @@ export function makeNotes(o) {
     initial = el;
     initial?.classList.add('chosen-initial');
   }
-  function hide() { if (!barReg.close({ reason: 'program', restoreFocus: false })) { bar.hidden = true; held = null; if (getSelection()?.isCollapsed) light(null); } }
+  function hide() { if (!barReg.close({ reason: 'program', restoreFocus: false })) { bar.onkeydown = null; bar.hidden = true; held = null; if (getSelection()?.isCollapsed) light(null); } }
   function current() { return P() && selected(o.scroller); }
   function selectAll() {
     const els = [...P().col.querySelectorAll('[data-block]:not(.shut)')].filter(el => el._text?.trim());
