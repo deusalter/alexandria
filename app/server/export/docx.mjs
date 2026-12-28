@@ -51,7 +51,7 @@ function approximateWords(n) {
   return `about ${rounded.toLocaleString('en-US')} words`;
 }
 
-function renderRunProperties({ rStyle, bold, italic, strike, font, sz, color, caps, smallCaps, underline, vertAlign } = {}) {
+function renderRunProperties({ rStyle, bold, italic, strike, font, sz, color, caps, smallCaps, highlight, underline, vertAlign } = {}) {
   const parts = [];
   if (rStyle) parts.push(`<w:rStyle w:val="${escapeXml(rStyle)}"/>`);
   if (font) {
@@ -65,6 +65,7 @@ function renderRunProperties({ rStyle, bold, italic, strike, font, sz, color, ca
   if (strike) parts.push('<w:strike/>');
   if (color) parts.push(`<w:color w:val="${escapeXml(color)}"/>`);
   if (sz) parts.push(`<w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/>`);
+  if (highlight) parts.push('<w:highlight w:val="yellow"/>');
   if (underline) parts.push(`<w:u w:val="${escapeXml(underline)}"/>`);
   if (vertAlign) parts.push(`<w:vertAlign w:val="${escapeXml(vertAlign)}"/>`);
   return parts.length ? `<w:rPr>${parts.join('')}</w:rPr>` : '';
@@ -232,6 +233,8 @@ function renderInlines(inlines, ctx, chapterFootnotes, styleState = {}, allowFoo
       xml += renderInlines(node.children, ctx, chapterFootnotes, { ...styleState, smallCaps: true }, allowFootnotes);
     } else if (node.type === 'superscript') {
       xml += renderInlines(node.children, ctx, chapterFootnotes, { ...styleState, vertAlign: 'superscript' }, allowFootnotes);
+    } else if (node.type === 'underline' || node.type === 'highlight') {
+      xml += renderInlines(node.children, ctx, chapterFootnotes, { ...styleState, [node.type]: node.type === 'underline' ? 'single' : true }, allowFootnotes);
     } else if (node.type === 'strike') {
       xml += renderInlines(node.children, ctx, chapterFootnotes, { ...styleState, strike: true }, allowFootnotes);
     } else if (node.type === 'code') {
