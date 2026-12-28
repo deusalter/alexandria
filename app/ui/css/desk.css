@@ -378,6 +378,13 @@ html[data-theme] .desk-host .selbar button:focus-visible { outline: 2px solid va
 .writing-page .cm-content.ed:has(> .ch-plan-slot:first-child) { padding-top: calc(var(--line) * 1.4); }
 .ch-plan-slot { padding: calc(var(--line) * 3) 6px 0; position: relative; z-index: 2; transition: opacity var(--m-2, 240ms) var(--ease, ease); }
 .cm-content.ed > .ch-plan-slot:first-child { padding-top: 0; }
+.cm-content.ed > .ch-plan-slot:first-child { padding-top: 0; min-height: calc(var(--line) * 1.6); }
+.cm-content.ed > .ch-plan-slot:first-child { padding-top: 0; min-height: calc(var(--line) * 1.6); }
+.writing-page .cm-content.ed > .ch-plan-slot:first-child + .cm-line.ed-opening {
+  padding-top: calc(var(--line) * max(0, var(--title-air, 5) - 3));
+  padding-bottom: calc(var(--line) * 2);
+}
+
 .writing-page .cm-content .ed-part + .ch-plan-slot { padding-top: calc(var(--line) * .5); }
 .writing-page .cm-content .ch-plan-slot + .ed-opening { padding-top: calc(var(--line) * .75); padding-bottom: calc(var(--line) * 1.15); }
 .desk-host.only .ch-plan-slot:not(.is-open) { visibility: hidden; pointer-events: none; }
