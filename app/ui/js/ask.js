@@ -408,6 +408,7 @@ function leave(o, { soft = false } = {}) {
       const dock = o.at.dock;
       o.at.dock = null;
       o.view.el.removeAttribute('role');
+      if (dock.contains(document.activeElement)) document.activeElement.blur();
       leaveAndRemove(dock);
     } else {
       takeCardAway(o.at);
