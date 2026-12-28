@@ -4,6 +4,7 @@
 // and whose character offsets align strictly with ALEXANDRIA.textOf(ref).
 
 import crypto from 'node:crypto';
+import { passageBlocks } from '../passage-blocks.mjs';
 import {
   isLinkedNoteRef,
   resolveLinkedNoteRefSync,
@@ -174,6 +175,7 @@ function buildAnnotationUnit(all, workById) {
     workId: hasUserNote ? `notes:${a.workId || 'archive'}` : (a.workId || 'notes:archive'),
     sourceWorkId: a.workId || null,
     targetRef: a.target || null,
+    ...(a.further && { targetRefs: passageBlocks(a) }),
     textId: a.textId || null,
     workTitle: hasUserNote
       ? (w ? `Your note on ${w.short || w.title}` : 'Your note')
@@ -769,6 +771,7 @@ export function resolveArchiveRefText(archive, ref, archiveDir = null) {
         workId: hasUserNote ? `notes:${a.workId || 'archive'}` : (a.workId || 'notes:archive'),
         sourceWorkId: a.workId || null,
         targetRef: a.target || null,
+        ...(a.further && { targetRefs: passageBlocks(a) }),
         textId: a.textId || null,
         workTitle: hasUserNote
           ? (w ? `Your note on ${w.short || w.title}` : 'Your note')

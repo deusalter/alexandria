@@ -146,7 +146,7 @@ async function gather(archiveDir, archive, state, day, { asked = false } = {}) {
   const byBlock = new Map((archive.texts || []).flatMap((t) => (t.blocks || []).map((b) => [b.id, figureWords(b) ?? b.text ?? ''])));
   const marks = (own.annotations || []).filter((a) => (a.quote || '').split(/\s+/).length > 5 && open(a.id) && !passageRule(a, id => !open(id)) && ranges(a)?.every(p => byBlock.get(p.block)?.includes(p.quote))).sort((a, b) => (String(a.date) < String(b.date) ? 1 : -1));
   const older = marks.slice(6), turn = older.length ? hash(day) % older.length : 0;
-  for (const a of [...marks.slice(0, 6), ...older.slice(turn), ...older.slice(0, turn)].slice(0, 14)) if ((room -= a.note ? 2 : 1) >= 0) put({ kind: 'passage', ref: a.target, title: archive.works.find((w) => w.id === a.workId)?.title || '', marked: a.quote, what: 'Marked by them in a book' }, [{ ref: a.target, text: cut(a.quote, 600) }, ...(a.note ? ['\n(They wrote beside it: ', { ref: a.id, text: cut(a.note, 300) }, ')'] : [])]);
+  for (const a of [...marks.slice(0, 6), ...older.slice(turn), ...older.slice(0, turn)].slice(0, 14)) if ((room -= a.note ? 2 : 1) >= 0) put({ kind: 'passage', ref: a.target, ...(a.further && { blockRefs: passageBlocks(a) }), title: archive.works.find((w) => w.id === a.workId)?.title || '', marked: a.quote, what: 'Marked by them in a book' }, [{ ref: a.target, text: cut(a.quote, 600) }, ...(a.note ? ['\n(They wrote beside it: ', { ref: a.id, text: cut(a.note, 300) }, ')'] : [])]);
   for (const m of notes) put({ kind: 'note', ref: m.id, title: `${m.title || ''}, ${m.date}`, what: 'From their own notes' }, [{ ref: m.id, text: cut([].concat(m.text || []).join('\n'), 700) }]);
   const pieces = [];
   for (const i of items) i.told = number(i.runs, pieces);
@@ -258,12 +258,18 @@ function standsNow(standing, items) {
   return things.map(({ kind, ref, words }, i) => `${i ? 'under it' : 'leads'}: ${kind}${inBrief(items, ref) && kind === 'question' ? ` [${ref}]${typeof words === 'string' ? `, asked by an agent: “${words.slice(0, 200)}”` : ''}` : ''}`).join('\n');
 }
 
+// Keep one copy of the words, with every place they came from.
+const briefItems = items => items.flatMap(({ ref, blockRefs, kind, title, text }) => [
+  { ref, kind, title, text },
+  ...(blockRefs || []).slice(1).map(id => ({ ref: id, kind, title, text: '' })),
+]);
+
 /** For an agent that is asked for a page (server/arrange.mjs): the same brief, so that it need not go and look, what is in it for the record of what was sent, how its question gets the words it is about, and the second look at it. */
 export async function morningBrief(archiveDir, { now = Date.now(), standing = null } = {}) {
   const day = dayOf(now), { items, kinds, pieces } = await gather(archiveDir, await loadArchive(archiveDir), await theState(archiveDir), day, { asked: true });
   if (!items.length) return null;
   const has = standsNow(standing, items);
-  return { text: `${brief({ items, kinds, now: has, before: await stood(archiveDir, day, items) })}\n\nThis is all the page needs. Look something up only when the request names what is not here.`, beside: (q) => besideWords(q, pieces), look: (directive, ask) => lookedAt(directive, items, ask), items: [...(has ? [{ ref: 'morning-page', kind: 'state', title: 'What stands on the morning page', text: has }] : []), ...items.map(({ ref, kind, title, text }) => ({ ref, kind, title, text }))] };
+  return { text: `${brief({ items, kinds, now: has, before: await stood(archiveDir, day, items) })}\n\nThis is all the page needs. Look something up only when the request names what is not here.`, beside: (q) => besideWords(q, pieces), look: (directive, ask) => lookedAt(directive, items, ask), items: [...(has ? [{ ref: 'morning-page', kind: 'state', title: 'What stands on the morning page', text: has }] : []), ...briefItems(items)] };
 }
 
 /** Nobody is asked any more: you came back, or the limit is reached. */
@@ -280,7 +286,7 @@ export async function composeMorning(archiveDir, { day, agent = 'claude', date, 
     const slot = await reserveUsageSlot(archiveDir, { agent, purpose: 'morning', date });
     if (!slot.allowed) throw new Stop('The limit for today is reached.');
     try {
-      return (await invokeAgentWithAudit({ archiveDir, agentId: agent, purpose: 'morning', place: 'morning', prompt, runner, signal, runnerMeta: { purpose: 'morning', extra: { day, ...extra } }, items: items.map(({ ref, kind, title, text }) => ({ ref, kind, title, text })) })).raw;
+      return (await invokeAgentWithAudit({ archiveDir, agentId: agent, purpose: 'morning', place: 'morning', prompt, runner, signal, runnerMeta: { purpose: 'morning', extra: { day, ...extra } }, items: briefItems(items) })).raw;
     } catch (e) {
       if (e?.dispatched === false) await releaseUsageSlot(archiveDir, slot.slotId);
       throw e;
