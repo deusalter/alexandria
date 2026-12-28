@@ -60,7 +60,7 @@ function onDisk(dir,ms) {
   const meta = JSON.parse(fs.readFileSync(path.join(folder,'manuscript.json')));
   const content = meta.chapters.map(c=>fs.readFileSync(path.join(folder,c.file),'utf8')).join('\n\n');
   const paras = content.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);
-  const plain = paras.filter(l=>!l.startsWith('[^') && !/^\*\s*\*\s*\*$/.test(l)).map(l=>l.replace(/\[\^[^\]]+\]/g,'').replaceAll('*',''));
+  const plain = paras.filter(l=>!l.startsWith('[^') && !/^\*\s*\*\s*\*$/.test(l)).map(l=>l.replace(/<!--.*?-->/g,'').replace(/\[\^[^\]]+\]/g,'').replaceAll('*',''));
   console.log('WALK disk',meta.title,meta.parts?.length,meta.chapters.length,meta.chapters.map(c=>c.title).join('|'));
   return {lines:plain,other:plain.filter(t=>!starts.test(t)),notes:paras.filter(l=>l.startsWith('[^')).map(l=>l.replace(/^.*?\]:\s*/,'')),italics:(content.match(/\*Remember the tide\*/g)||[]).length,comments:(content.match(/Check the tide/g)||[]).length,scenes:paras.filter(l=>/^\*\s*\*\s*\*$/.test(l)).length};
 }
@@ -125,19 +125,9 @@ export default async function walk({page:q,dir,shot=async()=>{}}) {
       }
       await q.waitForSelector('.bring-none');
       if(md) {
-        const zip = new AdmZip();
-        for(const c of chs){const file=pathFor(folder,c);fs.writeFileSync(file,chapterMd(c));zip.addLocalFile(file);}
-        await open('Choose a Scrivener project', folder); await result(); log('folder',await read());
+        for(const c of chs)fs.writeFileSync(pathFor(folder,c),chapterMd(c));
+        await open('Bring in a folder', folder); await result(); log('folder',await read());
         await stageShot('folder');
-        mark('zip');
-        await open('Choose a file',{name:'The Second Bank.zip',mimeType:'application/zip',buffer:zip.toBuffer()}); await result();
-        log('zip',await read());
-        if(!await q.locator('.bring-row').count()) {
-          await stageShot('zip');
-          mark('combined file');
-          const combined='# The Second Bank\n\n'+fs.readdirSync(folder).sort().map(f=>fs.readFileSync(path.join(folder,f),'utf8')).join('\n\n');
-          await open('Choose a file',{name:'The Second Bank.md',mimeType:'text/markdown',buffer:Buffer.from(combined)});
-        }
       } else await open('Choose a file',{name:'The Ferry Register.docx',mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',buffer:asWord(chs)});
       await q.waitForSelector('.bring-row');
       log(label,'preview',await q.locator('.bring-row').count(),'parts',await q.locator('.bring-part').count(),'warnings',await q.locator('.bring-warn').allTextContents());
@@ -147,7 +137,7 @@ export default async function walk({page:q,dir,shot=async()=>{}}) {
       const ms=await q.evaluate(()=>location.hash.split('/')[1]);
       checkWords(label+' imported',onDisk(dir,ms),chs,false);
       mark('chapter 23');
-      await press('Alt+c','2','3'); log('23',await current());if(md)await stageShot('repeated');await press('Enter'); await waitBook();
+      await press('Alt+c','2','3'); log('23',await current());if(md)await stageShot('one-name');await press('Enter'); await waitBook();
       mark('move two');
       await press('Alt+c');log('move from',await current());
       await press('Alt+ArrowDown');log('move to',await current());

@@ -49,6 +49,7 @@ async function inspect(page,scope,html) {
   },{scope,html,keys});
 }
 export default async function run({page:q,dir,base,headers,shot}){
+  const style = new URL(q.url()).search;
   const z = new AdmZip();
   z.addFile('01 Water.md',Buffer.from(source)); z.addFile('02 Land.md',Buffer.from('All was quiet.'));
   await q.setInputFiles('.bringin input[type=file]',{name:'Shore.zip',mimeType:'application/zip',buffer:z.toBuffer()});
@@ -68,6 +69,7 @@ export default async function run({page:q,dir,base,headers,shot}){
   });
   log('copy',await inspect(q,'body',html));log('rich',html.slice(0,1400));
   await q.keyboard.press('Control+Home');await q.keyboard.press('Alt+b');
+  await q.click('.beside-kinds button:text-is("Chapters")');
   await q.locator('.beside-book').filter({hasText:'Water'}).first().click();
   await q.waitForSelector('.second .cm-content');
   log('beside',await inspect(q,'.second .cm-content'));
@@ -87,14 +89,14 @@ export default async function run({page:q,dir,base,headers,shot}){
   log('epub',await inspect(q,'body',zip.readAsText(part)));
   const print=await buildBook(dir,ms); log('print',await inspect(q,'body',print.html));
   const pdf=await take('pdf');log('pdfSize',pdf.length);
-  await q.goto(base+'/ui/index.html?theme=mordant&nohint#export/'+ms);
+  await q.goto(base+'/ui/index.html'+style+'#export/'+ms);
   await q.click('.press-kinds [data-id=pdf]');await q.waitForFunction(()=>document.querySelector('.press-frame:not(.coming)')?.src.includes('format=pdf')&&AX.state.place.press.info);
   const frame=await (await q.waitForSelector('.press-frame:not(.coming)')).contentFrame();
   log('preview',await inspect(frame,'body'));
   const added=await (await api('/api/import',{method:'POST',headers:{'content-type':'application/epub+zip','x-filename':'Shore.epub'},body:epub})).json();
   const textdir=path.join(dir,'books',added.work.id,'text');
   const chapter=fs.readdirSync(textdir).map(f=>JSON.parse(fs.readFileSync(path.join(textdir,f)))).find(t=>JSON.stringify(t).includes('Windward'));
-  await q.goto(base+'/ui/index.html?theme=mordant&nohint#reader/'+chapter.id);await q.reload();
+  await q.goto(base+'/ui/index.html'+style+'#reader/'+chapter.id);await q.reload();
   await q.waitForFunction(()=>document.querySelector('.book .column')?.textContent.includes('Windward'));
   log('reader',await inspect(q,'.book .column'));
   for(const [i,[label,,wanted]] of formats.entries()){
