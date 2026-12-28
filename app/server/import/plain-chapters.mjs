@@ -265,24 +265,27 @@ function isNameHeadingCandidate(text, { allCapsOnly = false, titleKeys }) {
   return false;
 }
 
-/**
- * Strategy 2: Repeated standalone speaker/voice names in capitals (or uniform Title Case) above prose.
- * Designed for multi-voice novels (e.g. 59 chapters named after 15 repeated speakers, including
- * single-appearance speakers and an occasional very short chapter).
- */
-function promoteByRepeatedNames(items, startFrom, titleKeys) {
-  // Guard against plays: reject if the book has play structure (Act/Scene headings, stage directions, or colon speeches).
+function looksLikePlayScript(items) {
   let playCues = 0;
   let stageDirs = 0;
   let actScenes = 0;
   for (const it of items) {
     const raw = String(it.text || '').trim();
     if (!raw) continue;
-    if (it.kind === 'h' && PLAY_UNIT_RE.test(raw)) actScenes++;
-    if (it.kind === 'p' && /^[A-Z][A-Z\s]{1,20}:\s+\S/.test(raw)) playCues++;
+    if ((it.kind === 'h' || it.kind === 'p') && PLAY_UNIT_RE.test(raw) && raw.length <= 40) actScenes++;
+    if (it.kind === 'p' && /^[A-Z][A-Z\s.'-]{1,24}:\s+\S/.test(raw)) playCues++;
     if ((it.kind === 'p' || it.kind === 'quote') && STAGE_DIR_RE.test(raw)) stageDirs++;
   }
-  if (playCues >= 6 || stageDirs >= 4 || actScenes >= 2) return null;
+  return playCues >= 6 || stageDirs >= 4 || actScenes >= 2;
+}
+
+/**
+ * Strategy 2: Repeated standalone speaker/voice names in capitals (or uniform Title Case) above prose.
+ * Designed for multi-voice novels (e.g. 59 chapters named after 15 repeated speakers, including
+ * single-appearance speakers and an occasional very short chapter).
+ */
+function promoteByRepeatedNames(items, startFrom, titleKeys) {
+  if (looksLikePlayScript(items)) return null;
 
   const tryMode = (allCapsOnly) => {
     // Reject any candidate key that ever appears mid-sentence (a repeating running head, not a chapter name).
@@ -425,6 +428,8 @@ function promoteByAllCapsTitles(items, startFrom, titleKeys) {
     if (!endsParagraphCleanly(items[i - 1])) continue;
     const next = items[i + 1];
     if (!next || (next.kind !== 'p' && next.kind !== 'quote')) continue;
+    const nextText = String(next.text || '').trim();
+    if (!nextText || /^[\[(]/.test(nextText) || /^\p{Ll}/u.test(nextText)) continue;
     cands.push(i);
   }
   if (cands.length < 3) return null;
@@ -442,10 +447,11 @@ export function promotePlainChapterHeadings(items, { title = '', author = '', ki
   const k = String(kind || '').toLowerCase();
   if (k === 'poetry' || k === 'drama') return false;
 
-  // Never touch poetry or verse-dominated books.
+  // Never touch poetry, verse-dominated books, or play scripts.
   const verseBlocks = items.filter((it) => it.kind === 'verse').length;
   const textBlocks = items.filter((it) => it.kind === 'p' || it.kind === 'quote' || it.kind === 'verse').length;
   if (textBlocks > 0 && verseBlocks / textBlocks >= 0.35) return false;
+  if (looksLikePlayScript(items)) return false;
 
   // Never override a document that already has >= 3 real headings (outside a printed TOC).
   const toc = findPrintedToc(items);

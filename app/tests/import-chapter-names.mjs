@@ -155,6 +155,21 @@ try {
     const { chapters: playChaps } = await importAndRead(Buffer.from(playTxt, 'utf8'), 'play.txt');
     assert.equal(playChaps.length, 1, 'play script must not split into per-speech chapters');
 
+    // Play with long monologues and stage directions, or ALL-CAPS scene titles over colon dialogue, must not split via ALL-CAPS fallback.
+    const stagePlayHtml = ['ANNA', 'BOB', 'CARL', 'ANNA', 'BOB', 'CARL']
+      .map((name, i) => `<p>${name}</p><p>[Enter ${name}]</p><p>${makeParagraph(i, 9)}</p>`)
+      .join('');
+    const { chapters: stagePlayChaps } = await importAndRead(makeEpub('The Orchard', stagePlayHtml), 'orchard.epub');
+    assert.equal(stagePlayChaps.length, 1, 'play with stage directions must not split via all-caps fallback');
+
+    const colonPlayHtml = ['THE GARDEN', 'THE PARLOUR', 'THE TERRACE']
+      .map((scene) => `<p>${scene}</p>` + Array.from({ length: 12 }, (_, k) =>
+        `<p>${k % 2 === 0 ? 'ANNA' : 'BOB'}: ${makeParagraph(k, 1)}</p>`
+      ).join(''))
+      .join('');
+    const { chapters: colonPlayChaps } = await importAndRead(makeEpub('The Terrace', colonPlayHtml), 'terrace.epub');
+    assert.equal(colonPlayChaps.length, 1, 'play with colon dialogue cues must not split via all-caps fallback');
+
     // Poetry book is never split by plain-chapter heuristics.
     const poemHtml = ['ALDEN', 'MARTHA', 'CALEB', 'ALDEN', 'MARTHA', 'CALEB']
       .map((s, i) => `<p>${s}</p><p>${makeParagraph(i, 6)}</p>`).join('\n');
