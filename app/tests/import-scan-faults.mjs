@@ -8,7 +8,9 @@ import os from 'node:os';
 import path from 'node:path';
 import AdmZip from 'adm-zip';
 import { importBuffer } from '../server/import/index.mjs';
+import { IMPORT_LIMITS } from '../server/import-guard.mjs';
 import { mendScanFaultsInBook } from '../server/import/mend-scan.mjs';
+import { buildBookVocabulary, mendBrokenWordsInBook } from '../server/import/mend-words.mjs';
 
 let failed = 0;
 async function check(name, fn) {
@@ -228,6 +230,50 @@ try {
     assert.equal(built[0].data.blocks[1].text, 'Tlie \uFB01rst cell');
     assert.equal(built[0].data.blocks[2].text, 'const x = tlie + 1;');
     assert.equal(built[0].data.blocks[3].text, 'The first house which stood there.');
+  });
+
+  await check('Linear-time mending on 60k unique short blocks and a 1 MB dense-fault paragraph, and limits before mending', async () => {
+    const blocks = [];
+    for (let i = 0; i < 60000; i++) {
+      blocks.push({ id: `t-perf-1:${i + 1}`, n: i + 1, kind: 'p', text: `p${i.toString(36)} ${(i * 7919 % 65536).toString(16)}` });
+    }
+    const dense = '"Stop- watch  the  \uFB01re , please!" '.repeat(8000);
+    blocks.push({ id: 't-perf-1:60001', n: 60001, kind: 'p', text: dense, em: [[1, 12], [dense.length - 20, dense.length - 2]] });
+    const meta = { title: 'Linear Check', language: 'English', kind: 'novel', toc: [] };
+    const built = [{ filename: '001.json', data: { id: 't-perf-1', title: 'Ch 1', form: 'prose', blocks, footnotes: [] } }];
+
+    let vocabBuilds = 0;
+    let vocab = null;
+    const getVocab = () => {
+      if (!vocab) {
+        vocabBuilds++;
+        vocab = buildBookVocabulary(built.map((t) => t.data));
+      }
+      return vocab;
+    };
+
+    const t0 = Date.now();
+    const scanRes = mendScanFaultsInBook(meta, built, { getVocab });
+    const wordRes = mendBrokenWordsInBook(meta, built, { getVocab });
+    const elapsed = Date.now() - t0;
+
+    assert.ok(elapsed < 10_000, `60k blocks + dense paragraph took too long (${elapsed} ms)`);
+    assert.equal(vocabBuilds, 1, 'Book vocabulary must be built at most once across scan and broken-word passes');
+    assert.equal(scanRes.count, 8000, 'All 8,000 ligatures mended');
+    assert.ok(wordRes.count >= 16000, 'Double spaces and punctuation spaces mended linearly');
+    const lastBlock = built[0].data.blocks.at(-1);
+    assert.ok(!lastBlock.text.includes('\uFB01'), 'Ligatures removed');
+    assert.ok(!lastBlock.text.includes('  '), 'Double spaces collapsed');
+    assert.ok(lastBlock.text.includes('"Stop- watch'), 'Interrupted dialogue inside open quote stays untouched');
+    assert.ok(!lastBlock.text.includes('stopwatch'), 'No false join inside open quote');
+
+    // Oversized plain-text document (> maxExtractedBlocks) must fail with 413 before plain-chapter / mending passes.
+    const hugeTxt = Buffer.from('x\n\n'.repeat(IMPORT_LIMITS.maxExtractedBlocks + 5), 'utf8');
+    await assert.rejects(
+      () => importBuffer(root, hugeTxt, 'too-many-blocks.txt'),
+      (err) => err && err.statusCode === 413,
+      'Plain text exceeding maxExtractedBlocks must be rejected with 413'
+    );
   });
 } finally {
   await fs.rm(root, { recursive: true, force: true });

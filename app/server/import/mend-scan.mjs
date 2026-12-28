@@ -3,6 +3,7 @@
 // Never alters poetry, plays, verse, tables, code, or ambiguous text.
 import { lookup } from '../dictionary/english.mjs';
 import { countTextWords, normalizeRanges, normalizeReadings } from './common.mjs';
+import { applyEdits, buildBookVocabulary } from './mend-words.mjs';
 
 const PROSE_KINDS = new Set(['p', 'quote', 'h', 'letter']);
 const LIGATURE_MAP = {
@@ -57,37 +58,6 @@ function isEnglishLanguage(lang) {
   const s = String(lang || '').trim().toLowerCase();
   if (!s || s === 'none' || s === 'und' || s === 'unknown') return null;
   return s === 'en' || s === 'eng' || s.startsWith('en-') || s.startsWith('en_') || /^english\b/.test(s);
-}
-
-function applyEdits(text, rawEdits) {
-  if (!rawEdits || !rawEdits.length) return { text, mapOffset: (p) => p };
-  const edits = rawEdits.slice().sort((a, b) => a.start - b.start || a.end - b.end);
-  const kept = [];
-  let cursor = 0;
-  let out = '';
-  for (const e of edits) {
-    if (e.start < cursor || e.start > e.end || e.end > text.length) continue;
-    out += text.slice(cursor, e.start) + e.replace;
-    kept.push(e);
-    cursor = e.end;
-  }
-  out += text.slice(cursor);
-
-  const mapOffset = (pos, side = 'start') => {
-    let delta = 0;
-    for (const e of kept) {
-      if (pos <= e.start) return pos + delta;
-      const oldLen = e.end - e.start;
-      const newLen = e.replace.length;
-      if (pos >= e.end) delta += newLen - oldLen;
-      else {
-        const base = e.start + delta;
-        return side === 'end' ? base + newLen : base + Math.min(pos - e.start, newLen);
-      }
-    }
-    return pos + delta;
-  };
-  return { text: out, mapOffset };
 }
 
 function remapBlockRanges(block, mapOffset, newLength) {
@@ -173,7 +143,8 @@ function closeCore(a, b, maxDist = 1) {
 
 /** Parse a standalone block as a running-head candidate: `{ core, pageNum, hasNum, isAllCaps }` or null. */
 function parseStandaloneHead(raw) {
-  const s = String(raw || '').trim();
+  if (!raw || typeof raw !== 'string' || raw.length > 85) return null;
+  const s = raw.trim();
   if (!s || s.length > 75) return null;
   if (/^["'“‘«_].*["'”’»_]$/.test(s)) return null;
   if (STRUCTURAL_HEAD_RE.test(s)) return null;
@@ -215,8 +186,11 @@ function parseStandaloneHead(raw) {
  * Returns `{ core, pageNum, prefixLen }` or null.
  */
 function parsePrependedHead(raw) {
-  const s = String(raw || '');
-  if (s.length < 40) return null;
+  if (!raw || typeof raw !== 'string' || raw.length < 40) return null;
+  const c0 = raw.charCodeAt(0);
+  // Fast reject unless first char is ASCII digit, uppercase letter, or OCR digit lookalike (`l`, `o`).
+  if (!((c0 >= 48 && c0 <= 57) || (c0 >= 65 && c0 <= 90) || c0 === 108 || c0 === 111)) return null;
+  const s = raw.length > 180 ? raw.slice(0, 180) : raw;
   // Pattern 1: leading page number (or OCR'd digits like `lo`, `l6o`) + ALL CAPS head (incl. spaced caps) + mixed-case prose
   const m1 = /^((?:\d{1,4}|[lIoO][0-9oO]{1,3})[ \t]+([A-Z][A-Z'’.-]*(?:[ \t]+[A-Z][A-Z'’.-]*){0,16})[,.:]?[ \t]+)(?=[a-z“"‘'(]|[A-Z][a-z])/.exec(s);
   if (m1) {
@@ -238,32 +212,71 @@ function parsePrependedHead(raw) {
   return null;
 }
 
-/** Collect confirmed repeating running-head cores across all chapters of the book. */
+/** Add a core and all of its 1-char deletions into a lookup map for O(L) edit-distance-1 matching. */
+function indexOneDeletions(map, core, value) {
+  const push = (k) => {
+    let list = map.get(k);
+    if (!list) {
+      list = [];
+      map.set(k, list);
+    }
+    if (list.length < 8 && !list.includes(value)) list.push(value);
+  };
+  push(core);
+  if (core.length >= 6 && core.length <= 64) {
+    for (let i = 0; i < core.length; i++) {
+      push(core.slice(0, i) + core.slice(i + 1));
+    }
+  }
+}
+
+/** Find a 1-edit match for `core` in a 1-deletion index in O(core.length) time. */
+function lookupCloseInIndex(map, core, getCore) {
+  const tryKey = (k) => {
+    const list = map.get(k);
+    if (!list) return null;
+    for (const item of list) {
+      if (closeCore(getCore(item), core, 1)) return item;
+    }
+    return null;
+  };
+  const direct = tryKey(core);
+  if (direct) return direct;
+  if (core.length >= 6 && core.length <= 64) {
+    for (let i = 0; i < core.length; i++) {
+      const hit = tryKey(core.slice(0, i) + core.slice(i + 1));
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+/** Collect confirmed repeating running-head cores across all chapters of the book in strictly linear time. */
 function detectRunningHeadCores(workMeta, chapters) {
   const knownTitles = new Set();
   for (const t of [workMeta.title, workMeta.short, workMeta.author]) {
     const c = normalizeHeadCore(t);
-    if (c.length >= 4) knownTitles.add(c);
+    if (c.length >= 4 && c.length <= 64) knownTitles.add(c);
   }
   for (const ch of chapters) {
+    if (knownTitles.size >= 200) break;
     const c = normalizeHeadCore(ch.title);
-    if (c.length >= 4 && !STRUCTURAL_HEAD_RE.test(ch.title || '')) knownTitles.add(c);
+    if (c.length >= 4 && c.length <= 64 && !STRUCTURAL_HEAD_RE.test(ch.title || '')) knownTitles.add(c);
   }
 
-  // Group candidate cores (merging 1-edit OCR typos into their canonical core when >= 6 chars).
-  const groups = []; // [{ core, count, numberedCount, distinctNums: Set, nonOpeningCount }]
-  const findGroup = (core) => groups.find((g) => g.core === core || closeCore(g.core, core, 1));
+  // Pass 1 (O(N)): Count exact candidate cores in a Map.
+  const exact = new Map(); // core -> { core, count, numberedCount, distinctNums: Set, nonOpeningCount }
   const record = (core, pageNum, isOpening) => {
-    let g = findGroup(core);
+    let g = exact.get(core);
     if (!g) {
       g = { core, count: 0, numberedCount: 0, distinctNums: new Set(), nonOpeningCount: 0 };
-      groups.push(g);
+      exact.set(core, g);
     }
     g.count++;
     if (!isOpening) g.nonOpeningCount++;
     if (pageNum !== null) {
       g.numberedCount++;
-      if (pageNum > 0) g.distinctNums.add(pageNum);
+      if (pageNum > 0 && g.distinctNums.size < 5) g.distinctNums.add(pageNum);
     }
   };
 
@@ -287,34 +300,115 @@ function detectRunningHeadCores(workMeta, chapters) {
     }
   }
 
-  const confirmed = [];
+  // Pass 2: Seed canonical groups from repeating cores (count >= 2) and known titles (capped to avoid quadratic work).
+  const seeds = [];
+  const seededCores = new Set();
+  for (const g of exact.values()) {
+    if (g.count >= 2 || knownTitles.has(g.core)) {
+      seeds.push(g);
+      seededCores.add(g.core);
+    }
+  }
+  if (seeds.length > 200) {
+    seeds.sort((a, b) => b.count - a.count);
+    seeds.length = 200;
+    seededCores.clear();
+    for (const s of seeds) seededCores.add(s.core);
+  } else {
+    seeds.sort((a, b) => b.count - a.count);
+  }
+  for (const t of knownTitles) {
+    if (seeds.length >= 250) break;
+    if (!seededCores.has(t)) {
+      seeds.push({ core: t, count: 0, numberedCount: 0, distinctNums: new Set(), nonOpeningCount: 0 });
+      seededCores.add(t);
+    }
+  }
+  if (!seeds.length) return { list: [], set: new Set(), delIndex: new Map() };
+
+  const mergeInto = (dst, src) => {
+    dst.count += src.count;
+    dst.numberedCount += src.numberedCount;
+    dst.nonOpeningCount += src.nonOpeningCount;
+    for (const n of src.distinctNums) {
+      if (dst.distinctNums.size >= 5) break;
+      dst.distinctNums.add(n);
+    }
+  };
+
+  // Merge 1-edit OCR variations among canonical seeds using a 1-deletion index.
+  const groups = [];
+  const seedDelIndex = new Map();
+  const seedLengths = new Set();
+  for (const s of seeds) {
+    const existing = lookupCloseInIndex(seedDelIndex, s.core, (g) => g.core);
+    if (existing) {
+      mergeInto(existing, s);
+    } else {
+      const copy = {
+        core: s.core,
+        count: s.count,
+        numberedCount: s.numberedCount,
+        distinctNums: new Set(s.distinctNums),
+        nonOpeningCount: s.nonOpeningCount,
+      };
+      groups.push(copy);
+      indexOneDeletions(seedDelIndex, copy.core, copy);
+      seedLengths.add(copy.core.length - 1);
+      seedLengths.add(copy.core.length);
+      seedLengths.add(copy.core.length + 1);
+    }
+  }
+
+  // Fold any singleton 1-edit OCR variants (count === 1) into their matching seed group in O(L) each.
+  for (const g of exact.values()) {
+    if (seededCores.has(g.core)) continue;
+    if (g.core.length < 6 || !seedLengths.has(g.core.length)) continue;
+    const hit = lookupCloseInIndex(seedDelIndex, g.core, (x) => x.core);
+    if (hit) mergeInto(hit, g);
+  }
+
+  const titleDelIndex = new Map();
+  for (const t of knownTitles) indexOneDeletions(titleDelIndex, t, t);
+
+  const confirmedList = [];
+  const confirmedSet = new Set();
+  const confirmedDelIndex = new Map();
   for (const g of groups) {
-    const matchesKnownTitle = [...knownTitles].some((t) => g.core === t || closeCore(g.core, t, 1));
+    if (confirmedList.length >= 50) break;
+    const matchesKnownTitle = knownTitles.has(g.core) || Boolean(lookupCloseInIndex(titleDelIndex, g.core, (t) => t));
     const hasIncreasingNums = g.distinctNums.size >= 3;
     const isConfirmed =
       (hasIncreasingNums && g.count >= 3) ||
       (matchesKnownTitle && g.count >= 3 && g.nonOpeningCount >= 2);
-    if (isConfirmed) confirmed.push(g.core);
+    if (isConfirmed) {
+      confirmedList.push(g.core);
+      confirmedSet.add(g.core);
+      indexOneDeletions(confirmedDelIndex, g.core, g.core);
+    }
   }
-  return confirmed;
+  return { list: confirmedList, set: confirmedSet, delIndex: confirmedDelIndex };
 }
 
-function matchesConfirmedCore(core, confirmedCores) {
-  return confirmedCores.some((c) => c === core || closeCore(c, core, 1));
+function matchesConfirmedCore(core, confirmedHeads) {
+  if (!confirmedHeads || !confirmedHeads.list.length) return false;
+  if (confirmedHeads.set.has(core)) return true;
+  return Boolean(lookupCloseInIndex(confirmedHeads.delIndex, core, (c) => c));
 }
 
 /**
  * Decide which standalone numeric blocks are true repeating page numbers (strictly guarding
  * against numbered chapter titles or isolated years like `1908`).
  */
-function findStandalonePageNumberBlocks(chapters, confirmedHeads = []) {
+function findStandalonePageNumberBlocks(chapters, confirmedHeads = null) {
+  const hasConfirmedHeads = Boolean(confirmedHeads && confirmedHeads.list && confirmedHeads.list.length > 0);
   const candidates = []; // [{ ch, bi, num, block, explicitLabel, isYear, splitsSentence }]
   for (const ch of chapters) {
     if (ch.form === 'verse') continue;
     const blocks = ch.blocks || [];
     for (let bi = 0; bi < blocks.length; bi++) {
       const b = blocks[bi];
-      if ((b.kind !== 'p' && b.kind !== 'h') || !b.text) continue;
+      if ((b.kind !== 'p' && b.kind !== 'h') || !b.text || b.text.length > 32) continue;
       if (b.kind === 'h' && bi === 0) continue; // never strip a chapter's opening heading
       if ((b.fn && b.fn.length) || (b.refs && b.refs.length)) continue;
       const m = BARE_PAGE_NUM_RE.exec(b.text);
@@ -328,8 +422,8 @@ function findStandalonePageNumberBlocks(chapters, confirmedHeads = []) {
         prev && next && prev.kind === 'p' && next.kind === 'p' &&
         prev.text && next.text &&
         prev.text.length >= 25 &&
-        /(?:\p{L}|[,;]["”’]?)$/u.test(prev.text.trim()) &&
-        /^\p{Ll}/u.test(next.text.trim())
+        /(?:\p{L}|[,;]["”’]?)\s*$/u.test(prev.text.slice(-32)) &&
+        /^\s*\p{Ll}/u.test(next.text.slice(0, 16))
       );
       const isYear = !explicitLabel && num >= 1500 && num <= 2100;
       candidates.push({ ch, bi, num, block: b, explicitLabel, isYear, splitsSentence });
@@ -359,7 +453,7 @@ function findStandalonePageNumberBlocks(chapters, confirmedHeads = []) {
     const runSplits = run.filter((c) => c.splitsSentence && !c.isYear).length;
     const runMin = run[0].num;
     const runHasSequence = run.length >= 3;
-    const runHasEvidence = runExplicit >= 2 || runSplits >= 1 || confirmedHeads.length > 0;
+    const runHasEvidence = runExplicit >= 2 || runSplits >= 1 || hasConfirmedHeads;
 
     for (const c of run) {
       if (c.explicitLabel && (runExplicit >= 2 || c.splitsSentence)) {
@@ -390,28 +484,41 @@ function isUniqueCaretWord(left, right, bookWords, isEnglish, isDictWord) {
   return true;
 }
 
+function overlapsProtected(protectedRanges, s, e) {
+  if (!protectedRanges || !protectedRanges.length) return false;
+  let lo = 0;
+  let hi = protectedRanges.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (protectedRanges[mid][1] <= s) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo < protectedRanges.length && protectedRanges[lo][0] < e;
+}
+
 function mendInlineScanFaults(text, { isEnglish, bookWords, isDictWord, protectedRanges = null }) {
   if (!text || typeof text !== 'string') return { text: text || '', edits: [], count: 0, mapOffset: (p) => p };
   const edits = [];
-  const covered = Array.isArray(protectedRanges) ? protectedRanges.map(([a, b]) => [a, b]) : [];
-  const overlaps = (s, e) => covered.some(([a, b]) => s < b && e > a);
   const pushEdit = (start, end, replace) => {
-    if (overlaps(start, end)) return;
-    covered.push([start, end]);
+    if (overlapsProtected(protectedRanges, start, end)) return;
     edits.push({ start, end, replace });
   };
 
   // 1. Latin presentation ligatures (ﬁ ﬂ ﬀ ﬃ ﬄ ﬅ ﬆ) -> plain letters.
   if (LIGATURE_RE.test(text)) {
     LIGATURE_RE.lastIndex = 0;
-    for (const m of text.matchAll(LIGATURE_RE)) {
+    let m;
+    while ((m = LIGATURE_RE.exec(text)) !== null) {
       pushEdit(m.index, m.index + 1, LIGATURE_MAP[m[0]]);
     }
   }
 
   // 2. Stray OCR caret inside a word (`w^hich` -> `which`, `Eur^ope` -> `Europe`) ONLY when uniquely a word.
-  if (text.includes('^')) {
-    for (const m of text.matchAll(/(?<![\p{L}\p{N}])(\p{L}+)\^(\p{L}+)(?![\p{L}\p{N}])/gu)) {
+  if (text.includes('^') && bookWords && isDictWord) {
+    const caretRe = /(?<![\p{L}\p{N}])(\p{L}+)\^(\p{L}+)(?![\p{L}\p{N}])/gu;
+    let m;
+    while ((m = caretRe.exec(text)) !== null) {
+      if (m[1].length + m[2].length > 48) continue;
       if (isUniqueCaretWord(m[1], m[2], bookWords, isEnglish, isDictWord)) {
         const caretPos = m.index + m[1].length;
         pushEdit(caretPos, caretPos + 1, '');
@@ -421,12 +528,15 @@ function mendInlineScanFaults(text, { isEnglish, bookWords, isDictWord, protecte
 
   // 3. English-only unambiguous OCR words (`tlie` -> `the`, `"1 don't"` -> `"I don't"`).
   if (isEnglish) {
-    for (const m of text.matchAll(UNAMBIGUOUS_OCR_RE)) {
+    UNAMBIGUOUS_OCR_RE.lastIndex = 0;
+    let m;
+    while ((m = UNAMBIGUOUS_OCR_RE.exec(text)) !== null) {
       const target = UNAMBIGUOUS_OCR_WORDS.get(m[1].toLowerCase());
       if (target) pushEdit(m.index, m.index + m[1].length, matchCase(m[1], target));
     }
     if (text.includes('1')) {
-      for (const m of text.matchAll(PRONOUN_ONE_RE)) {
+      PRONOUN_ONE_RE.lastIndex = 0;
+      while ((m = PRONOUN_ONE_RE.exec(text)) !== null) {
         const before = text.slice(Math.max(0, m.index - 32), m.index);
         if (!PRONOUN_ONE_BEFORE_RE.test(before)) continue;
         const after = text.slice(m.index + 1, m.index + 8);
@@ -450,17 +560,19 @@ function shouldMergeCutParagraphs(prev, next) {
   if (prev.kind !== 'p' && prev.kind !== 'quote') return false;
   // Leave a soft-hyphenated paragraph split (`Wait\u00AD` / `ing`) to `mendBrokenWordsInBook` so no space is inserted inside the word.
   if (prev._endsSoftHyphen) return false;
-  const a = (prev.text || '').trimEnd();
-  const b = (next.text || '').trimStart();
-  if (a.length < 30 || b.length < 4) return false;
-  // Never merge ALL CAPS headings/bylines (including spaced caps) or author lines ("by Mary Shelley").
-  if (a === a.toUpperCase() && /[A-Z]{3,}/.test(a.replace(/\s+/g, ''))) return false;
-  if (/^by\s+\p{Lu}/u.test(b)) return false;
-  // `prev` must clearly end mid-sentence (letter, comma, or semicolon; never `.!?…:—–)` or digits).
-  if (!/(?:\p{L}|[,;]["”’]?)$/u.test(a)) return false;
-  // `next` must begin with a lowercase letter (and not a list label like `a)` or `i.`).
-  if (!/^\p{Ll}/u.test(b)) return false;
-  if (/^(?:[a-z]|[ivx]{1,4})[.)]\s+/u.test(b)) return false;
+  const rawA = prev.text || '';
+  const rawB = next.text || '';
+  if (rawA.length < 30 || rawB.length < 4) return false;
+  // Check edges first in O(1) before inspecting whole paragraphs.
+  const bHead = rawB.slice(0, 32).trimStart();
+  if (bHead.length < 4 || !/^\p{Ll}/u.test(bHead)) return false;
+  if (/^by\s+\p{Lu}/u.test(bHead)) return false;
+  if (/^(?:[a-z]|[ivx]{1,4})[.)]\s+/u.test(bHead)) return false;
+  const aTail = rawA.slice(-32).trimEnd();
+  if (!/(?:\p{L}|[,;]["”’]?)$/u.test(aTail)) return false;
+  if (rawA.trimEnd().length < 30) return false;
+  // Never merge ALL CAPS headings/bylines (including spaced caps): exits at first lowercase letter in O(1).
+  if (!/\p{Ll}/u.test(rawA) && /[A-Z]{3,}/.test(rawA.slice(0, 200).replace(/\s+/g, ''))) return false;
   return true;
 }
 
@@ -520,23 +632,6 @@ function mergeParagraphPair(prev, next) {
   }
 }
 
-function buildQuickVocab(chapters) {
-  const words = new Map();
-  let total = 0;
-  for (const ch of chapters) {
-    for (const b of ch.blocks || []) {
-      if (b.kind === 'image' || b.kind === 'break' || b.kind === 'code') continue;
-      for (const m of (b.text || '').toLowerCase().matchAll(/\p{L}{2,}/gu)) {
-        words.set(m[0], (words.get(m[0]) || 0) + 1);
-        total++;
-      }
-    }
-  }
-  const enStop = ['the', 'of', 'and', 'to', 'in'].reduce((s, w) => s + (words.get(w) || 0), 0);
-  const detectedEn = total >= 40 && enStop > total * 0.08;
-  return { words, detectedEn };
-}
-
 function updateTocChars(nodes, charsById) {
   if (!Array.isArray(nodes)) return;
   for (const n of nodes) {
@@ -559,7 +654,7 @@ function stripTempCodeRanges(builtTexts) {
  * Mend repeating running heads, repeating standalone page numbers, cut paragraphs, ligatures,
  * and unambiguous single-reading OCR faults across a newly imported book.
  */
-export function mendScanFaultsInBook(workMeta, builtTexts) {
+export function mendScanFaultsInBook(workMeta, builtTexts, options = {}) {
   if (!Array.isArray(builtTexts) || !builtTexts.length || shouldSkipBook(workMeta)) {
     stripTempCodeRanges(builtTexts);
     return { changed: false, count: 0 };
@@ -567,13 +662,14 @@ export function mendScanFaultsInBook(workMeta, builtTexts) {
 
   const chapters = builtTexts.map((t) => t.data);
   const confirmedHeads = detectRunningHeadCores(workMeta, chapters);
+  const hasConfirmedHeads = confirmedHeads.list.length > 0;
   const pageNumBlocks = findStandalonePageNumberBlocks(chapters, confirmedHeads);
 
-  // Lazy vocab + dictionary only if needed for inline OCR mends or language fallback.
-  let vocab = null;
+  // Lazy shared vocab + dictionary only if needed for `^` carets or unknown-language fallback.
+  let vocab = options.vocab || null;
   let isDictWord = null;
   const ensureVocab = () => {
-    if (!vocab) vocab = buildQuickVocab(chapters);
+    if (!vocab) vocab = typeof options.getVocab === 'function' ? options.getVocab() : buildBookVocabulary(chapters);
     if (!isDictWord) isDictWord = makeWordChecker();
   };
 
@@ -604,7 +700,7 @@ export function mendScanFaultsInBook(workMeta, builtTexts) {
         continue;
       }
 
-      if (!hasNotes && !isOpening && PROSE_KINDS.has(b.kind) && confirmedHeads.length) {
+      if (!hasNotes && !isOpening && PROSE_KINDS.has(b.kind) && hasConfirmedHeads) {
         const standalone = parseStandaloneHead(b.text);
         if (standalone && matchesConfirmedCore(standalone.core, confirmedHeads)) {
           totalMends++;
@@ -614,7 +710,7 @@ export function mendScanFaultsInBook(workMeta, builtTexts) {
         }
       }
 
-      if (b.kind === 'p' && b.text && confirmedHeads.length) {
+      if (b.kind === 'p' && b.text && hasConfirmedHeads) {
         const prep = parsePrependedHead(b.text);
         if (prep && matchesConfirmedCore(prep.core, confirmedHeads)) {
           const { text, mapOffset } = applyEdits(b.text, [{ start: 0, end: prep.prefixLen, replace: '' }]);
@@ -650,17 +746,26 @@ export function mendScanFaultsInBook(workMeta, builtTexts) {
     const chapExplicitEn = chapLang ? isEnglishLanguage(chapLang) : explicitEn;
     for (const b of merged) {
       if (!PROSE_KINDS.has(b.kind) || !b.text) continue;
-      const needsScan = LIGATURE_RE.test(b.text) || b.text.includes('^') || b.text.includes('1') || UNAMBIGUOUS_OCR_RE.test(b.text);
+      const hasLig = LIGATURE_RE.test(b.text);
       LIGATURE_RE.lastIndex = 0;
+      const hasCaret = b.text.includes('^');
+      const hasOne = b.text.includes('1');
+      const hasOcr = UNAMBIGUOUS_OCR_RE.test(b.text);
       UNAMBIGUOUS_OCR_RE.lastIndex = 0;
-      if (!needsScan) continue;
+      if (!(hasLig || hasCaret || hasOne || hasOcr)) continue;
 
-      ensureVocab();
       const bLang = b.lang || '';
       const bExplicitEn = bLang ? isEnglishLanguage(bLang) : chapExplicitEn;
+      if (!hasLig && !hasCaret && bExplicitEn === false) continue;
+      if (hasCaret || bExplicitEn === null) ensureVocab();
       const isEnglish = bExplicitEn !== null ? bExplicitEn : vocab.detectedEn;
 
-      const res = mendInlineScanFaults(b.text, { isEnglish, bookWords: vocab.words, isDictWord, protectedRanges: b._code });
+      const res = mendInlineScanFaults(b.text, {
+        isEnglish,
+        bookWords: vocab ? vocab.words : null,
+        isDictWord,
+        protectedRanges: b._code,
+      });
       if (res.count > 0) {
         b.text = res.text;
         remapBlockRanges(b, res.mapOffset, b.text.length);
@@ -674,13 +779,22 @@ export function mendScanFaultsInBook(workMeta, builtTexts) {
       if (!Array.isArray(fn.paragraphs)) continue;
       for (let pi = 0; pi < fn.paragraphs.length; pi++) {
         const p = fn.paragraphs[pi];
-        const needsScan = LIGATURE_RE.test(p) || p.includes('^') || p.includes('1') || UNAMBIGUOUS_OCR_RE.test(p);
+        const hasLig = LIGATURE_RE.test(p);
         LIGATURE_RE.lastIndex = 0;
+        const hasCaret = p.includes('^');
+        const hasOne = p.includes('1');
+        const hasOcr = UNAMBIGUOUS_OCR_RE.test(p);
         UNAMBIGUOUS_OCR_RE.lastIndex = 0;
-        if (!needsScan) continue;
-        ensureVocab();
+        if (!(hasLig || hasCaret || hasOne || hasOcr)) continue;
+        if (!hasLig && !hasCaret && chapExplicitEn === false) continue;
+        if (hasCaret || chapExplicitEn === null) ensureVocab();
         const isEnglish = chapExplicitEn !== null ? chapExplicitEn : vocab.detectedEn;
-        const res = mendInlineScanFaults(p, { isEnglish, bookWords: vocab.words, isDictWord, protectedRanges: fn._code?.[pi] });
+        const res = mendInlineScanFaults(p, {
+          isEnglish,
+          bookWords: vocab ? vocab.words : null,
+          isDictWord,
+          protectedRanges: fn._code?.[pi],
+        });
         if (res.count > 0) {
           fn.paragraphs[pi] = res.text;
           remapParallelRanges(fn, pi, res.mapOffset, res.text.length);
