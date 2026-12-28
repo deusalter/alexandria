@@ -510,6 +510,7 @@ html[data-theme=glossa] .mind .ns-title { padding-top: .16em; margin-top: -.16em
 
 /* A folder: the text, the rules, and across them its commentary (commentary.js). The text stands where it stood; the page goes on to the window's edge. */
 @media (min-width: 860px) {
+  html[data-theme=glossa] .nts .fp > .fp-row { content-visibility: visible; }
   html[data-theme=glossa] .nts.gl-noted {
     --text: min(calc(800 * var(--u)), calc(100% - 244 * var(--u) - var(--s-6)));
     & > .nt-side { display: none; }
