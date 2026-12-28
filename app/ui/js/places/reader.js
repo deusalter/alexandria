@@ -41,6 +41,7 @@ function takenNote(x) {
 }
 const beside = P => id => (P.blocks.has(id) ? id : id === P.id ? P.chapter.blocks[0]?.id : (P.chapter.footnotes || []).find(f => f.id === id && P.blocks.has(f.block))?.block);
 on('taken', () => {
+  if (now?.suspended) { now.dirty = true; return; }
   const flow = now?.reader?.flow, work = flow && A.get(now.reader.work);
   if (work) flow.stay(() => {
     for (const P of (work.anchorTexts || []).map(id => flow.pageOf(id)).filter(Boolean)) {
@@ -66,7 +67,39 @@ function saidBeside(P) {
   }));
 }
 
-on('archive:changed', () => now?.reader?.flow?.ending());
+function bookStamp(workId) {
+  const w = workId && A.get(workId);
+  if (!w || !canOpen(workId)) return '';
+  const ids = w.anchorTexts || [];
+  return [
+    w.title || '', w.author || '', w.machineReading ? 1 : 0, w.pageCount || 0, w.sourceFormat || '', ids.length,
+    ...ids.map((id) => {
+      const c = A.get(id);
+      return `${id}\x1f${c?.title || ''}\x1f${c?.label || ''}\x1f${c?.chars || 0}\x1f${c?.words || 0}`;
+    }),
+  ].join('\x1e');
+}
+
+on('archive:changed', ({ changes } = {}) => {
+  if (now?.suspended) {
+    const workId = now.reader?.work;
+    const structural = !workId || !canOpen(workId) || bookStamp(workId) !== now.stamp
+      || (Array.isArray(changes) && changes.some((c) => {
+        if (!c) return false;
+        if (typeof c === 'string') return c.includes(workId);
+        return c.kind !== 'annotation' && c.kind !== 'summons' && c.kind !== 'memory' && c.kind !== 'word'
+          && (!c.workId || c.workId === workId || c.id === workId);
+      }));
+    if (structural) close();
+    else now.dirty = true;
+    return;
+  }
+  now?.reader?.flow?.ending();
+});
+
+for (const ev of ['alexandria:closing', 'pagehide']) {
+  window.addEventListener(ev, () => { if (now?.suspended) close(); });
+}
 
 // Your marks change in memory at once.
 export const remember = (action, a) => putNote(a.id, action === 'remove' ? null : a);
@@ -196,17 +229,47 @@ const returns = (r, to) => {
   );
 };
 export function mount(main, route, shell) {
-  if (now) { clearTimeout(now.leaving); main.append(now.host); if (now.reader?.flow) refold(now.reader.flow, lay); }
-  if (now && !now.reader && !now.wordless && now.arg === route.arg) { /* its chapters are on their way */ }
-  else if (now?.reader?.flow && !returns(now.reader, route) && !(now.reader.visiting && route.arg === now.reader.work) /* the book itself, while you look something up in it: where you were reading */ && (!route.query.get('at') && !route.query.get('from') && (now.arg === route.arg || (!route.arg && !A.get(now.reader.work)?.guide /* from the guide, the Reader is your own book */) || now.reader.work === route.arg || now.reader.flow.active?.id === route.arg))) now.reader.again();
-  else if (!now?.reader?.flow || !now.reader.show(route)) {
-    if (now) close();
-    const it = now = { host: h('div', { class: 'reader-place' }), arg: route.arg, reader: null, page: null, arriving: null, leaving: 0 };
+  const sameView = (r, to) => !returns(r, to) && !(r.visiting && to.arg === r.work) /* the book itself, while you look something up in it: where you were reading */ && (!to.query.get('at') && !to.query.get('from') && (now.arg === to.arg || (!to.arg && !A.get(r.work)?.guide /* from the guide, the Reader is your own book */) || r.work === to.arg || r.flow.active?.id === to.arg));
+  if (now) {
+    clearTimeout(now.leaving);
+    const wanted = toOpen(route.arg), wantedWork = wanted && (A.get(wanted)?.workId || wanted);
+    if (now.suspended && (!now.reader || !canOpen(now.reader.work) || bookStamp(now.reader.work) !== now.stamp || (wantedWork && wantedWork !== now.reader.work))) close();
+  }
+  if (now?.suspended) {
+    main.append(now.host);
+    now.suspended = false;
+    if (sameView(now.reader, route)) {
+      const fast = now.reader.resume();
+      if (!fast) { refold(now.reader.flow, lay); now.reader.again(); }
+      if (now.dirty) { now.dirty = false; now.reader.follow?.(); now.reader.flow?.ending?.(); }
+      now.arg = route.arg;
+    } else if (route.query.get('from') || route.query.get('at')) {
+      close();
+    } else {
+      const fast = now.reader.resume();
+      if (now.reader.show(route)) {
+        if (!fast) { refold(now.reader.flow, lay); now.reader.again(); }
+        if (now.dirty) { now.dirty = false; now.reader.follow?.(); now.reader.flow?.ending?.(); }
+        now.arg = route.arg;
+      } else {
+        close();
+      }
+    }
+  } else if (now) {
+    main.append(now.host);
+    if (now.reader?.flow) refold(now.reader.flow, lay);
+    if (!now.reader && !now.wordless && now.arg === route.arg) { /* its chapters are on their way */ }
+    else if (now.reader?.flow && sameView(now.reader, route)) now.reader.again();
+    else if (!now.reader?.flow || !now.reader.show(route)) close();
+    else now.arg = route.arg;
+  }
+  if (!now) {
+    const it = now = { host: h('div', { class: 'reader-place' }), arg: route.arg, reader: null, page: null, arriving: null, leaving: 0, suspended: false, dirty: false, stamp: '' };
     main.append(it.host);
     open(it, route, shell);
     // Fetched late, at the start, the chapters can be here already: the keyboard goes to the page as it does when they are not.
     if (shell.from) focusHere(it);
-  } else now.arg = route.arg;
+  }
   const it = now, asked = toOpen(route.arg);
   // What wants to stand beside the words of this chapter waits until they are here, however often you have to try again.
   if (!it.page || (it.page.id !== asked && isChapter(asked))) it.arriving ||= new Promise(done => { it.here = () => { it.arriving = null; done(); }; });
@@ -221,7 +284,16 @@ export function mount(main, route, shell) {
     snapshot: () => it.reader?.snapshot?.() || null,
     /** Another light, theme or arrangement, and the same book: drawn again where it stands. Whether it could be. */
     again() { const { surface, arg } = state.route, r = it.reader; if (now !== it || surface !== 'reader' || !r?.flow || (arg && ![it.arg, r.work, r.flow.active?.id].includes(arg))) return false; refold(r.flow, lay); r.again(); return true; },
-    destroy() { it.leaving = setTimeout(() => { if (now === it) close(); }); },
+    destroy() {
+      if (now === it && it.reader?.canSuspend?.()) {
+        evidence.close();
+        it.suspended = true;
+        it.stamp = bookStamp(it.reader.work);
+        it.reader.suspend();
+      } else {
+        it.leaving = setTimeout(() => { if (now === it) close(); });
+      }
+    },
   };
 }
 function close() {
