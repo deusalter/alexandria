@@ -1588,7 +1588,8 @@ export function extractFootnoteEntry(fnNode, { sourcePath = '', cssHints = null,
     ...(hasEm ? { em: cleaned.map((p) => p.em) } : {}),
     ...(hasStrong ? { strong: cleaned.map((p) => p.strong) } : {}),
     ...(hasSc ? { sc: cleaned.map((p) => p.sc) } : {}),
-    ...Object.fromEntries(decorations.filter(k => cleaned.some(p => p[k]?.length)).map(k => [k, cleaned.map(p => p[k] || [])])),
+    // A footnote's mark is its label. Keep any highlighted text separately.
+    ...Object.fromEntries(decorations.filter(k => cleaned.some(p => p[k]?.length)).map(k => [k === 'mark' ? 'highlight' : k, cleaned.map(p => p[k] || [])])),
     ...(hasRuby ? { ruby: cleaned.map((p) => p.ruby) } : {}),
   };
 }
