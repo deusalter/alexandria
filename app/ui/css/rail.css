@@ -542,7 +542,7 @@ html[data-nav="left"] .page.settings > .set-nav {
 
 /* Library: only "Find a book" (and active import status) stays above the shelf */
 html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.library:has(> .shelf) .lib-lead > h1,
-html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.library:has(> .shelf) .lib-lead > a[href="#your-reading"],
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.library:has(> .shelf) .lib-lead > .lib-reading,
 html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.library:has(> .shelf) .lib-lead .lib-from {
   display: none;
 }
