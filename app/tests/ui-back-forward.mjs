@@ -228,7 +228,7 @@ try {
     // Step 1: Select a specific book in Library, then open its Details
     await page.locator('#book-w-' + WALDEN).click();
     await pushRoute(page, `#library/w-${WALDEN}/details`);
-    await page.waitForSelector('.det-body');
+    await page.waitForSelector('.page.book-sheet .bs-title');
     await record('walden details');
 
     // Step 2: Open Reader on Walden chapter 2
@@ -397,7 +397,7 @@ try {
     await record('export');
 
     // Step 17: Notes Daybook (scrolled down!)
-    await pushRoute(page, '#human-memory');
+    await pushRoute(page, '#human-memory/daybook');
     await page.waitForSelector('.page.days .scroller');
     await page.waitForFunction(() => document.querySelector('.page.days .scroller').scrollHeight > document.querySelector('.page.days .scroller').clientHeight + 100);
     const daybookScroll = await page.evaluate(() => { const s = document.querySelector('.page.days .scroller'); s.scrollTop = 360; return s.scrollTop; });

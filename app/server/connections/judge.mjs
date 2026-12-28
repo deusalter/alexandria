@@ -108,6 +108,19 @@ function exclusionMetaFor(item, resolved = null) {
   return { workId, textId, manuscriptId, kind };
 }
 
+const targetsOf = (entry, resolved) => entry.targetRefs || resolved?.targetRefs || [entry.targetRef || resolved?.targetRef];
+
+function entryRule(exclusions, archiveMap, entry, resolved, ref) {
+  const meta = exclusionMetaFor(entry, resolved);
+  const own = matchExclusion(exclusions, ref, meta, archiveMap);
+  if (own) return own;
+  for (const target of targetsOf(entry, resolved)) {
+    const hit = target && matchExclusion(exclusions, target, { workId: meta.workId, textId: meta.textId }, archiveMap);
+    if (hit) return hit;
+  }
+  return null;
+}
+
 function owningContainerForSpecificRef(ref, textToWork) {
   if (typeof ref !== 'string') return null;
   const clean = ref.trim();
@@ -271,14 +284,7 @@ export async function buildPrivacyChecker(archiveDir, archive = null) {
       const resolved = (!hasInlineMeta && archive)
         ? resolveArchiveRefText(archive, rawRef, archiveDir)
         : null;
-      const meta = exclusionMetaFor(entry, resolved);
-      let hit = matchExclusion(exclusions, rawRef, meta, archiveMap);
-      if (!hit) {
-        const targetRef = entry.targetRef || resolved?.targetRef || null;
-        if (targetRef) {
-          hit = matchExclusion(exclusions, targetRef, { workId: meta.workId, textId: meta.textId }, archiveMap);
-        }
-      }
+      const hit = entryRule(exclusions, archiveMap, entry, resolved, rawRef);
       if (hit) {
         detail = {
           ref: rawRef,
@@ -350,15 +356,7 @@ export async function checkRefsPrivacy(archiveDir, entries = [], { archive = nul
     }
 
     const resolved = archive ? resolveArchiveRefText(archive, rawRef, archiveDir) : null;
-    const meta = exclusionMetaFor(entry, resolved);
-    const map = await getArchiveMap();
-    let hit = matchExclusion(exclusions, rawRef, meta, map);
-    if (!hit) {
-      const targetRef = entry.targetRef || resolved?.targetRef || null;
-      if (targetRef) {
-        hit = matchExclusion(exclusions, targetRef, { workId: meta.workId, textId: meta.textId }, map);
-      }
-    }
+    const hit = entryRule(exclusions, await getArchiveMap(), entry, resolved, rawRef);
     if (hit) {
       excluded.push({
         ref: rawRef,
@@ -961,7 +959,7 @@ export function validateJudgementOutput(parsed, candidate, archive, {
   if (!leftSrc || !rightSrc) {
     return { accepted: false, malformed: true, reason: 'One or both referenced passages could not be resolved in the archive.' };
   }
-  if (leftSrc.targetRef === rightRef || rightSrc.targetRef === leftRef) {
+  if (targetsOf(leftSrc).includes(rightRef) || targetsOf(rightSrc).includes(leftRef)) {
     return { accepted: false, malformed: true, reason: 'A note cannot be paired with the exact block it already annotates.' };
   }
   if (
@@ -1042,9 +1040,9 @@ export function validateJudgementOutput(parsed, candidate, archive, {
   ].filter((w) => w && !String(w).startsWith('notes:') && !String(w).startsWith('memory:')))];
 
   const sourceRefs = [...new Set([
-    leftSrc.targetRef,
+    ...targetsOf(leftSrc),
     leftSrc.textId,
-    rightSrc.targetRef,
+    ...targetsOf(rightSrc),
     rightSrc.textId,
   ].filter((r) => typeof r === 'string' && r.trim()))];
 

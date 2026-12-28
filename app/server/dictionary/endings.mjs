@@ -91,6 +91,8 @@ function others(word) {
       { base: `${dStem}ed`, kinds: '', unlessForm: dStem },
     ] : []),
     ...swap(word, "in'", 'ing', '', 2),
+    ...(word.endsWith("in'") && word.length >= 5 ? inflections(`${word.slice(0, -3)}ing`, false) : []),
+    ...stems(word, 'er', 'nv', 3),
     ...swap(word, 'ly', '', 'a', 3),
     ...swap(word, 'ily', 'y', 'a', 2),
     ...swap(word, 'our', 'or', '', 2),
@@ -116,15 +118,24 @@ function others(word) {
 }
 
 // Two words written as one. Each half is answered; "'d" and "'dst" are had or would, so only the pronoun is.
-const NOT = new Map([["won't", 'will'], ["can't", 'can'], ["shan't", 'shall']]);
+const NOT = new Map([["won't", 'will'], ["can't", 'can'], ["shan't", 'shall'], ["warn't", 'be'], ["wa'n't", 'be'], ["ha'n't", 'have']]);
 const HELPERS = new Set('do does did is are was were have has had could would should must need dare might may'.split(' '));
 const PERSONS = 'i|you|he|she|it|we|they|thou|ye|who|that|there|what';
 const SECOND = new Map([['ll', 'will'], ['re', 'are'], ['ve', 'have'], ['m', 'am']]);
 const THOU_SECOND = new Map([['lt', 'will'], ['rt', 'be'], ['st', 'have']]);
+// Leading-apostrophe aphaeresis common in older novels and dialogue (only when no closing quote apostrophe is attached).
+const APHAERESIS = new Map(Object.entries({
+  "'bout": ['about'], "'round": ['around'], "'gainst": ['against'], "'twixt": ['betwixt'],
+  "'neath": ['beneath'], "'fore": ['before'], "'mid": ['amid'], "'midst": ['amidst'],
+  "'mong": ['among'], "'mongst": ['amongst'], "'scape": ['escape'], "'scaped": ['escape'],
+  "'cause": ['because'], "'til": ['until'], "'till": ['until'], "'pon": ['upon'], "'tween": ['between'],
+}));
 
 /** The words a contraction is made of, or null. */
 export function contraction(word) {
+  if (word === "let's") return ['let', 'us'];
   if (NOT.has(word)) return [NOT.get(word), 'not'];
+  if (APHAERESIS.has(word)) return APHAERESIS.get(word);
   if (word === "d'ye") return ['do', 'you'];
   const not = /^(.+)n't$/.exec(word);
   if (not) return HELPERS.has(not[1]) ? [not[1], 'not'] : null;
@@ -137,10 +148,15 @@ export function contraction(word) {
   return null;
 }
 
-// The old second and third persons that no ending rule reads rightly: "canst" is not from "cane".
+// The old second and third persons and dialect spellings that no ending rule reads rightly: "canst" is not from "cane",
+// "saw'st" is from "see" (not "saw"), and "thoo" is northern dialect for "thou".
 const OLD_VERBS = new Map(Object.entries({ art: 'be', wast: 'be', wert: 'be', hast: 'have', hadst: 'have', hath: 'have', dost: 'do',
   didst: 'do', doth: 'do', canst: 'can', couldst: 'can', wilt: 'will', wouldst: 'will', shalt: 'shall', shouldst: 'shall',
-  mayst: 'may', mightst: 'may', saith: 'say', "mad'st": 'make', madest: 'make' }));
+  mayst: 'may', mightst: 'may', saith: 'say', "mad'st": 'make', madest: 'make',
+  "saw'st": 'see', sawest: 'see', "cam'st": 'come', camest: 'come', "gav'st": 'give', gavest: 'give',
+  "spak'st": 'speak', spakest: 'speak', "took'st": 'take', tookest: 'take', "knew'st": 'know', knewest: 'know',
+  thoo: 'thou', yer: 'your', "not'ing": 'nothing', summat: 'somewhat', nowt: 'nothing', owt: 'aught',
+  "mother-o'-pearl": 'mother-of-pearl' }));
 
 export function guesses(word, known) {
   if (OLD_VERBS.has(word)) return [{ base: OLD_VERBS.get(word), kinds: '' }];

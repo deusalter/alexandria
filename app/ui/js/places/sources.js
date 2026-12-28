@@ -34,7 +34,6 @@ export function mount(main, route, ctx) {
   const styled = () => loadStyles().then((changed) => { if (changed) page.draw(); });
   styled();
   const stop = onFiles('research', () => { page.follow(); styled(); });
-  ctx.onKey(['Escape'], () => ctx.back());
   /** Another light or theme is the stylesheet's affair: it stays as it is, with what you are writing. */
   const again = () => { const same = state.route.surface === 'sources' && state.route.arg === route.arg; if (same) page.look(); return same; };
   return { focus: page.focus, again, destroy() { stop(); near.disconnect(); page.destroy(); } };

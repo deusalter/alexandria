@@ -1,5 +1,6 @@
-/* Notes: your own words. Your days on a page (mind/daybook.js), your folders beside it (mind/folders.js).
-     #human-memory                 your days, open at today
+/* Notes: your own words. Your folders beside them (mind/folders.js), your notes (mind/note.js), and your days (mind/daybook.js).
+     #human-memory                 your last note at its place, or your newest notes beside your folders
+     #human-memory/daybook         your days, newest first
      #human-memory/h-…             your days, at that entry
      #human-memory/notes           what you wrote beside your books
      #human-memory/notes/w-…       what you wrote in that book
@@ -13,16 +14,15 @@
      #human-memory/trash           what you threw away
      #human-memory/movein          moving in from Obsidian (mind/movein.js) */
 import { dec } from '../address.js';
-import { askOpen } from '../ask.js';
 import { h, looks } from '../dom.js';
 import { hand } from '../hand.js';
 import { daybook } from '../mind/daybook.js';
-import { column, contents, lookFor, newNote, nowOpen, parent, setOpen, trash } from '../mind/folders.js';
+import { column, contents, hasDaybookEntries, isMoving, knownHasNotes, lastOpenedNote, lookFor, newNote, nowOpen, openDefault, parent, setOpen, trash } from '../mind/folders.js';
 import { note } from '../mind/note.js';
 import { placeName } from '../router.js';
-import { searching } from '../search.js';
-
-let came = null; // the way here that was drawn last: drawn again, the page leaves the caret where it is
+import { state } from '../state.js';
+import { decorate } from '../themes.js';
+import { adoptNotesCol, isLeft, releaseNotesCol } from '../rail.js';
 
 let moving = null; // mind/movein.js, once it is fetched
 
@@ -39,35 +39,50 @@ export function mount(main, r, ctx) {
   const fetched = (module, run) => module.then(m => page.isConnected && run(m));
   if (kind === 'movein') {
     const draw = m => (moving = m).moveIn({ page, app: ctx });
-    ctx.onKey(['Escape'], () => moving?.backOut());
     // Drawn again it is there at once: a key you press right after a choice is not lost.
     if (moving) draw(moving);
     else fetched(import('../mind/movein.js'), draw);
-    return {};
+    return { closeOne: () => moving?.closeOne?.() || false };
   }
   const folder = kind === 'f' || kind === 'new' ? path : kind === 'n' ? parent(path) : '';
-  let settling = null; // until the caret is on today's page
   const P = setOpen({ page, col, leaf, side, folder, path: kind === 'n' ? path : null, stop: [] });
   if (r.query.has('find')) { if (!r.restored) lookFor(r.query.get('find')); r.query.delete('find'); } // once: what you type after that stays
+  const mountDaybook = () => {
+    const asked = hand.layout.lists['human-memory'] || {}, // how an agent put them, when one did
+      beside = kind === 'notes' || kind === 'marks',
+      entry = !kind || kind === 'daybook' || beside ? null : kind;
+    P.days = true;
+    page.classList.add('days');
+    daybook(P, {
+      entry,
+      book: (beside && path) || null,
+      only: beside ? kind : (!kind || kind === 'daybook' ? asked.list || null : null),
+      order: kind === 'marks' ? null : asked.order, // an agent puts your days in order, not your marks
+    });
+  };
   column(P);
+  if (isLeft()) adoptNotesCol(col);
   if (kind === 'n' || kind === 'new') note(P, r.query.get('at'));
   else if (kind === 'trash') trash(P);
   else if (kind === 'templates') fetched(import('../mind/template-page.js'), m => m.templates(P, path, r.query.has('name')));
   else if (kind === 'words') fetched(Promise.all([import('../mind/words.js'), looks('words')]).then(([m]) => m), m => m.words(P, ctx));
   else if (kind === 'f') contents(P);
-  else {
-    const asked = hand.layout.lists['human-memory'] || {}, // how an agent put them, when one did
-      beside = kind === 'notes' || kind === 'marks';
-    P.days = true;
-    page.classList.add('days');
-    const days = daybook(P, {
-      entry: beside ? null : kind,
-      book: (beside && path) || null,
-      only: beside ? kind : (kind ? null : asked.list || null),
-      order: kind === 'marks' ? null : asked.order, // an agent puts your days in order, not your marks
-    });
-    // You go to your days to write, unless you came for an earlier one, or back to where you were, or are putting a note in its place.
-    if (!kind && came !== r && !r.restored && !searching() && !askOpen() && !col.contains(document.activeElement)) settling = days.begin();
+  else if (!kind && !hand.layout.lists['human-memory']) {
+    if (!isMoving() && knownHasNotes() === false && !lastOpenedNote() && hasDaybookEntries()) {
+      mountDaybook();
+      const dayLink = P.col.querySelector('.nc-day');
+      if (dayLink) { dayLink.classList.add('on'); dayLink.setAttribute('aria-current', 'page'); }
+    } else {
+      openDefault(P, () => {
+        if (!P.page.isConnected) return;
+        mountDaybook();
+        const dayLink = P.col.querySelector('.nc-day');
+        if (dayLink) { dayLink.classList.add('on'); dayLink.setAttribute('aria-current', 'page'); }
+        decorate(document.getElementById('main'), { surface: 'human-memory', light: state.light });
+      });
+    }
+  } else {
+    mountDaybook();
   }
   ctx.onKey(['n', 'N'], () => newNote(P));
   ctx.onKey(['f', 'F'], () => P.find.focus());
@@ -78,11 +93,10 @@ export function mount(main, r, ctx) {
   };
   ctx.onKey([']'], () => turn(1));
   ctx.onKey(['['], () => turn(-1));
-  came = r;
   return {
-    settling,
     leaf: own ? leaf : null,
     destroy() {
+      releaseNotesCol(col);
       for (const f of P.stop) f();
       if (nowOpen() === P) setOpen(null);
     },

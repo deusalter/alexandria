@@ -1,3 +1,4 @@
+import { ranges, span } from '../ui/reader/annotation-ranges.js';
 import { given } from '../ui/desk/withheld.js'; // an id goes to agents, so it is made of the title as they are given it
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -444,6 +445,12 @@ export async function createAnnotation(archiveDir, body) {
       // The id may change in a sync. This never does.
       uids: [crypto.randomUUID()],
     };
+
+    if (body.further !== undefined) {
+      const parts = ranges({ ...annotation, further: body.further });
+      if (!parts || parts.length < 2) throw httpError(400, 'The ranges do not match the passage.');
+      annotation.further = parts.slice(1).map(span);
+    }
 
     const notesPath = safeResolve(archiveDir, 'notes', `${workId}.jsonl`);
     const raw = await readTextIfExists(notesPath);

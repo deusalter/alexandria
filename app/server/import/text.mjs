@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { IMPORT_LIMITS } from '../import-guard.mjs';
 import {
   httpError,
   stripSoftHyphens,
@@ -627,6 +628,9 @@ export async function importTextBuffer(archiveDir, buffer, filename = 'document.
   const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer || '');
   if (buf.length === 0) {
     throw httpError(400, 'The file is empty.');
+  }
+  if (buf.length > IMPORT_LIMITS.maxArchiveBytes) {
+    throw httpError(413, 'The text file exceeds the maximum allowed size.');
   }
   if (looksLikeBinaryPayload(buf)) {
     throw httpError(400, 'This file is binary and not plain text.');

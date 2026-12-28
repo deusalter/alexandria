@@ -770,7 +770,7 @@ await inLanes(runner.check, [/^(a note you|words typed|the window asks|before th
     await page.unroute('**/api/notes/file');
     must((await keep()) === 'kept' && has('Garden/Only a name.md'), 'the name was not kept');
     // today, which is tried once
-    await at('');
+    await at('/daybook');
     let tries = 0;
     await page.route('**/api/memory', r => (tries++, r.abort()));
     await page.locator('.today .db-write').fill('Not yet.');

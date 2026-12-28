@@ -197,9 +197,10 @@ try {
         await r.fulfill({ response });
         answered++;
       });
-      await page.goto(page.url().replace(/#.*/, '#human-memory'));
+      await page.goto(page.url().replace(/#.*/, '#human-memory/daybook'));
       await page.reload();
       await page.locator('.db-day.today .db-then').waitFor({ state: 'attached' });
+      await page.locator('.db-day.today .sheet p').first().click();
       await waitForCondition(() => asked >= late || (answered && page.locator('.db-day.today .md-edit:focus').count()), 'today was not asked for');
       await page.locator('.db-day.today .db-then').press('Enter');
       await page.waitForSelector('.menu-list button:focus');
