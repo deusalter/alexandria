@@ -195,7 +195,9 @@ try {
     const openState = await page.evaluate(() => {
       const vis = sel => {
         const el = document.querySelector(sel);
-        return !!el && getComputedStyle(el).display !== 'none';
+        if (!el) return false;
+        const cs = getComputedStyle(el);
+        return cs.display !== 'none' && cs.clipPath !== 'inset(50%)';
       };
       return {
         items: [...document.querySelectorAll('#rail-here .rh-item')].map(x => x.textContent.trim()),
@@ -219,7 +221,9 @@ try {
     const foldedState = await page.evaluate(() => {
       const vis = sel => {
         const el = document.querySelector(sel);
-        return !!el && getComputedStyle(el).display !== 'none';
+        if (!el) return false;
+        const cs = getComputedStyle(el);
+        return cs.display !== 'none' && cs.clipPath !== 'inset(50%)';
       };
       return {
         h1Vis: vis('.page.library .lib-lead > h1'),
@@ -405,15 +409,37 @@ try {
     await page.waitForFunction(() => !document.body.classList.contains('book-away'));
   });
 
-  await runner.check('Reader scrolled starts folded for full reading width, opens cleanly, Contents focuses bar, and folding moves 0px of text', async () => {
+  await runner.check('Reader scrolled starts folded for full reading width, hover-peek moves 0px, and keeping it open docks panels and text clear of the bar', async () => {
     await page.locator('.read-foot button.foot-pages:has-text("Pages")').click();
     await page.waitForSelector('.book.scrolled .blk', { timeout: 15000 });
     await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
-    // Opening with #rail-edge pins it open for scrolled reading
+
+    // Hover-peek overlays without moving text
+    const foldedBefore = await page.evaluate(() => {
+      const r = document.querySelector('.book .blk').getBoundingClientRect();
+      return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) };
+    });
+    await page.mouse.move(2, 420);
+    await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true', null, { timeout: 2500 });
+    const duringPeek = await page.evaluate(() => {
+      const r = document.querySelector('.book .blk').getBoundingClientRect();
+      return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) };
+    });
+    assert.deepEqual(duringPeek, foldedBefore, 'hover-peek in scrolled Reader must move 0px of text');
+    await page.mouse.move(960, 540);
+    await page.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 4000 });
+
+    // Opening with #rail-edge pins it open and docks #main cleanly beside the bar
     await page.locator('#rail-edge').click();
-    await page.waitForFunction(() => !document.documentElement.dataset.railFolded);
+    await page.waitForFunction(() => !document.documentElement.dataset.railFolded && document.getElementById('head').getBoundingClientRect().left >= -1, null, { timeout: 3000 });
     const hasLink = await page.locator('#rail-here .rh-link:has-text("Notes on this book")').isVisible();
     assert.equal(hasLink, true);
+    const dockedGeo = await page.evaluate(() => {
+      const h = document.getElementById('head').getBoundingClientRect();
+      const m = document.getElementById('main').getBoundingClientRect();
+      return { headR: Math.round(h.right), mainL: Math.round(m.left) };
+    });
+    assert.ok(Math.abs(dockedGeo.mainL - dockedGeo.headR) <= 2, `kept-open scrolled Reader must dock beside bar: ${JSON.stringify(dockedGeo)}`);
 
     // Pressing Contents in the foot while left bar is open focuses the bar's contents instead of opening a sheet over it
     await page.locator('.read-foot button:has-text("Contents")').click();
@@ -458,17 +484,10 @@ try {
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => !document.querySelector('.at-leaf:not([hidden])'), null, { timeout: 4000 });
 
-    const before = await page.evaluate(() => {
-      const r = document.querySelector('.book .blk').getBoundingClientRect();
-      return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) };
-    });
     await page.locator('#rail-fold').click();
     await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
-    const after = await page.evaluate(() => {
-      const r = document.querySelector('.book .blk').getBoundingClientRect();
-      return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) };
-    });
-    assert.deepEqual(after, before);
+    const backToFull = await page.evaluate(() => Math.round(document.getElementById('main').getBoundingClientRect().left));
+    assert.equal(backToFull, 0, 'folding scrolled Reader restores full width');
     await page.locator('#rail-edge').click();
     await page.waitForFunction(() => !document.documentElement.dataset.railFolded);
   });
@@ -479,7 +498,9 @@ try {
     const homeOpen = await page.evaluate(() => {
       const vis = sel => {
         const el = document.querySelector(sel);
-        return !!el && getComputedStyle(el).display !== 'none';
+        if (!el) return false;
+        const cs = getComputedStyle(el);
+        return cs.display !== 'none' && cs.clipPath !== 'inset(50%)';
       };
       const title = document.querySelector('.tb-title-text')?.getBoundingClientRect();
       const stats = document.querySelector('.tb-stats')?.getBoundingClientRect();
