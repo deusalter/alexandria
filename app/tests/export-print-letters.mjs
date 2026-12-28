@@ -6,9 +6,7 @@ import os from 'node:os';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { closePdfWorkers, exportManuscriptPdf } from '../server/export/pdf.mjs';
 import { ensureArchiveLayout } from '../server/archive.mjs';
-import { FORMATS } from '../ui/desk/press.js';
-
-const fonts = FORMATS.find(f=>f.id==='pdf').asks.find(a=>a[0]==='font')[2].map(([font])=>font);
+const fonts = ['EB Garamond','Libertinus Serif','Libre Caslon Text','Source Serif 4','Literata','Newsreader','Crimson Pro'];
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'letters-'));
 const id='ms-letters', root=path.join(dir,'manuscripts',id);
 const sample='They offered different fish and flowers at the office. A ruffled quill. Quick! The Queen acts first. Th ct st Qu ff fi fl ffi ffl fj ft fb fh fk ffb fff ffh ffr tt ch ck tz sp sk ss sh sl Œuvre Æsir.';
