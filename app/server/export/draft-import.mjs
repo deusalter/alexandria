@@ -1989,7 +1989,7 @@ function parseDocxBuffer(buffer, filename, options = {}, budget, taken) {
     if (stays.has(p)) { p.above = carried; carried = []; }
   }
   const last = [...carried, ...waiting];
-  const finalTitle = (typeof options.title === 'string' && options.title.trim()) || title || chapterFileTitle(filename);
+  const finalTitle = (typeof options.title === 'string' && options.title.trim()) || title || (options.chapterFile ? chapterFileTitle(filename) : titleFromFilename(filename));
   const finalSubtitle = (typeof options.subtitle === 'string' && options.subtitle.trim()) || subtitle || '';
 
   if (bodyParas.length === 0) {
@@ -4037,7 +4037,7 @@ function parseMarkdownZip(zip, filename, options = {}) {
     const entry = zip.getEntry(spec.path);
     if (!entry) continue;
     if (folder && /\.docx$/i.test(spec.path)) {
-      const draft = parseDocxBuffer(zip.readEntryBuffer(entry), path.posix.basename(spec.path), {}, zip.budget, missing);
+      const draft = parseDocxBuffer(zip.readEntryBuffer(entry), path.posix.basename(spec.path), { chapterFile: true }, zip.budget, missing);
       for (const warning of draft.warnings) addWarning(warnings, spec.path + ' — ' + warning);
       for (const [name, picture] of draft.pictures) {
         wordPictures.set(name, picture);

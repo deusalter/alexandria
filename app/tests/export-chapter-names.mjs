@@ -19,6 +19,12 @@ assert.deepEqual(draft.chapters.map(c => [c.title, c.text]), [
   ['The ferry', 'They came.'], ['The Sound', 'They left.'], ['Wind', 'Not a duplicate.'],
   ['Rain', 'It rained.'], ['Light', 'At noon.'], ['A Road', '## A Road\n\nTwice.'], ['07 June', 'A date.'], ['Bell', 'A sound.'], ['1984', 'A year.'],
 ]);
-const ferry = await parseDraftBuffer(word(p(says('The tide was up.'))), '2 Ferry.docx');
-assert.equal(ferry.chapters[0].title, 'Ferry');
+const prose = word(p(says('The tide was up.')));
+const standalone = await parseDraftBuffer(prose, '100 Years.docx');
+assert.equal(standalone.title, '100 Years');
+const folder = new AdmZip();
+folder.addFile('2 Ferry.docx', prose);
+folder.addFile('10 Bell.md', Buffer.from('A sound.'));
+const mixed = await parseDraftBuffer(folder.toBuffer(), 'River.folder.zip');
+assert.deepEqual(mixed.chapters.map(c => c.title), ['Ferry', 'Bell']);
 console.log('failed: 0');
