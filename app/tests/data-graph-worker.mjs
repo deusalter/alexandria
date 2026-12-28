@@ -7,6 +7,7 @@ import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { generateSyntheticArchive } from '../scripts/seed-generator.mjs';
 import { retainArchiveIndex, releaseArchiveIndex } from '../server/archive.mjs';
+import { buildCorpusScript } from '../server/corpus.mjs';
 import { getCachedGraph } from '../server/graph-cache.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
 
@@ -51,6 +52,44 @@ try {
   assert.equal(idx.db.prepare('SELECT count(*) AS n FROM graph_cache').get().n, 0);
   stale = false;
   assert.deepEqual(comparable(await getCachedGraph(dir)), comparable(direct));
+  // On the live path the worker hands back bytes. Pending requests must
+  // get a turn before the graph is decoded, before the first lookup for
+  // its openings, and between writing the two large JSON values.
+  clear();
+  const { parse, stringify } = JSON;
+  const revision = idx.getRevision;
+  const phases = [];
+  let decoded = false, turn = 0;
+  const later = () => setImmediate(() => turn++);
+  const graph = value => Array.isArray(value?.nodes) && Array.isArray(value?.clusters);
+  const previous = Worker.prototype.emit;
+  Worker.prototype.emit = function (event, data, ...rest) {
+    if (event === 'message' && data?.value?.parts instanceof Map) later();
+    return previous.call(this, event, data, ...rest);
+  };
+  try {
+    JSON.parse = function (...args) {
+      const value = parse(...args);
+      if (graph(value)) { phases.push(['decode', turn]); decoded = true; later(); }
+      return value;
+    };
+    idx.getRevision = function () {
+      if (decoded) { decoded = false; phases.push(['openings', turn]); }
+      return revision.call(this);
+    };
+    JSON.stringify = function (value, ...args) {
+      if (graph(value)) { phases.push(['graph', turn]); later(); }
+      if (value?.meta?.graphOnDemand === false && value.linkedNotes) phases.push(['corpus', turn]);
+      return stringify(value, ...args);
+    };
+    await buildCorpusScript(dir, { mode: 'graph' });
+  } finally {
+    JSON.parse = parse;
+    JSON.stringify = stringify;
+    idx.getRevision = revision;
+    Worker.prototype.emit = previous;
+  }
+  assert.deepEqual(phases, [['decode', 1], ['openings', 2], ['graph', 2], ['corpus', 3]]);
   console.log('failed: 0');
 } finally {
   Worker.prototype.emit = emit;
