@@ -337,7 +337,8 @@ try {
   });
 
   await runner.check('books under an hour show minutes instead of about 1 hour, while longer books stay in hours', async () => {
-    await open(`library/${thin.id}/details`, 'proof', 'night');
+    const { work: shortWork } = await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Short Pamphlet', author: 'A. Bellamy', year: '1904', chapters: makeChapters(2, 'Short') }), 'short-pamphlet.epub');
+    await open(`library/${shortWork.id}/details`, 'proof', 'night');
     await page.waitForSelector('.bs-facts');
     const thinFacts = await page.locator('.bs-facts').innerText();
     ok(/about \d+ minutes?\b/.test(thinFacts) && !thinFacts.includes('hour'), `short unread book should show minutes: ${thinFacts}`);
