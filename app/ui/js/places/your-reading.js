@@ -1,3 +1,4 @@
+import { pageRange } from '../page-range.js';
 // Your reading — Candles on a table. Nothing from this page is put in the corpus.
 import { A, api, openBook, openChapter } from '../archive.js';
 import { on } from '../bus.js';
@@ -28,7 +29,7 @@ async function resolvePassage(row) {
   }
   const chapter = A.get(row.chapter);
   if (!chapter || chapter.workId !== row.book) return null;
-  const chTitle = chapter.title || chapter.short || chapter.label || '';
+  const chTitle = pageRange(chapter.title || chapter.short || chapter.label) ? '' : chapter.title || chapter.short || chapter.label || '';
   let pages = '';
   if (row.printed && row.words > 0 && row.to > row.from) {
     try {
