@@ -1,6 +1,6 @@
 // Pure data model for the Candles view of Your reading.
 // Every height, width, notch, streak link, and unburnt-wax length comes directly from session data.
-import { dateOf, dayOf, pace, shift, sum } from './days.js';
+import { pace, readingDays, shift, sittingGapMs, sum } from './days.js';
 
 export const MONTHS_SHORT = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
 export const MONTHS_LONG = 'January February March April May June July August September October November December'.split(' ');
@@ -67,7 +67,7 @@ export function dayNotches(day) {
     segments.push({ row, book: row.book, startFrac, endFrac, seconds: row.seconds });
     if (i + 1 < rows.length) {
       const gapMs = Date.parse(rows[i + 1].start) - Date.parse(row.end);
-      if (gapMs >= 60000) {
+      if (gapMs > sittingGapMs) {
         notches.push({ at: endFrac, gapSeconds: Math.round(gapMs / 1000), index: i });
       }
     }
@@ -75,33 +75,31 @@ export function dayNotches(day) {
   return { rows, segments, notches };
 }
 
+// The live clock includes any checkpoint already on disk for this stretch.
+// Count it once, together with earlier short rows, before dividing into days.
+function withLiveClock(data, active) {
+  if (!active?.book || !(active.seconds > 0)) return data;
+  const sessions = data.sessions.slice();
+  const start = active.start || new Date(data.now - active.seconds * 1000).toISOString();
+  const i = sessions.findLastIndex(r => r.book === active.book && r.start === start);
+  const saved = sessions[i];
+  const seconds = Math.max(active.seconds, saved?.seconds || 0);
+  const row = {
+    id: 'live', book: active.book, chapter: active.chapter, kind: active.kind || 'read',
+    words: 0, pages: 0, printed: false, paceWords: 0, paceSeconds: 0, from: 0, to: 0,
+    ...saved, live: true, seconds, start, end: new Date(Date.parse(start) + seconds * 1000).toISOString(),
+  };
+  if (saved) sessions[i] = row;
+  else sessions.push(row);
+  return readingDays(sessions, data.rules, data.now);
+}
+
 /**
  * Builds the complete table model for a selected year/month (or adaptive single/week view).
  * `active` is optional live clock state `{ book, chapter, start, seconds }` from `/api/reading/sessions`.
  */
 export function buildCandleTable(data, { month = null, active = null } = {}) {
-  const { days, books, rows, rules, today } = data;
-  // Clone days map if an active live sitting is currently burning on today's date
-  const allDays = new Map();
-  for (const [k, v] of days) allDays.set(k, v);
-  let liveDate = null;
-  if (active && active.book && active.seconds > 0) {
-    const ld = dayOf(active.start || Date.now(), rules.boundary);
-    const prev = allDays.get(ld);
-    if ((prev?.seconds || 0) + active.seconds >= 60) {
-      liveDate = ld;
-      if (!prev) {
-        const row = {
-          id: 'live', book: active.book, chapter: active.chapter, kind: active.kind || 'read',
-          start: active.start || new Date().toISOString(), end: new Date().toISOString(),
-          seconds: active.seconds, words: 0, pages: 0, printed: false, paceWords: 0, paceSeconds: 0, from: 0, to: 0, live: true,
-        };
-        allDays.set(liveDate, { date: liveDate, rows: [row], seconds: active.seconds, books: new Map([[active.book, active.seconds]]), main: active.book, live: true });
-      } else if (prev.rows.every(r => r.start !== active.start)) {
-        allDays.set(liveDate, { ...prev, live: true });
-      }
-    }
-  }
+  const { days: allDays, books, rows, rules, today } = withLiveClock(data, active);
 
   const dates = [...allDays.keys()].sort();
   if (!dates.length) return { empty: true, mode: 'empty', slots: [], candles: [], runs: [], months: [], years: [] };
@@ -179,7 +177,7 @@ export function buildCandleTable(data, { month = null, active = null } = {}) {
       chain,
       burning,
       ember,
-      live: Boolean(day.live),
+      live: isToday && dayRows.some(row => row.live),
     };
   });
 
@@ -237,7 +235,7 @@ export function buildCandleTable(data, { month = null, active = null } = {}) {
   const multiMonth = allMonths.length > 1 || mode === 'month';
 
   // Pick the current book lying at the table's end (most recently read book overall, or live book)
-  const latestRow = active?.book ? { book: active.book, chapter: active.chapter, to: 0 } : rows.at(-1);
+  const latestRow = rows.at(-1);
   const currentBookId = latestRow?.book || null;
   const currentBookRows = currentBookId ? (books.get(currentBookId)?.rows || []) : [];
   const currentBookPace = pace(currentBookRows) || overallPace;
