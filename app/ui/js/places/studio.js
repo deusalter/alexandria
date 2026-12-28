@@ -59,6 +59,7 @@ function put({ id, st, title }) {
 }
 on('search:open', () => syncLive());
 on('studio:only', () => now?.studio.only?.());
+on('studio:panel', (what) => now?.studio.panel?.(what));
 on('ask:beside', ({ P }) => { if (P && P === now?.page) now.studio.clear?.(); });
 // A reading may have begun before your last words were saved, and bring the older ones: what stands here, or stood here a moment ago, is newer.
 on('archive:changed', () => { if (left) put(left); syncLive(true); });
@@ -67,9 +68,11 @@ on('elsewhere', ({ changes, own }) => {
   const id = now?.studio.id;
   if (id && (!changes || changes.some(c => c.kind === 'manuscript' && c.id === id))) {
     now.studio.draft?.follow(own);
+    if (!own) now.studio.reloadPlans?.();
     if (now.studio.home && !own) now.studio.follow?.();
   }
   if (id && (!changes || changes.some(c => c.kind === 'asked' && c.id === id))) deskNow?.asked.load();
+  if (id && (!changes || changes.some(c => c.kind === 'note' || c.kind === 'note-doc' || c.kind === 'note-file' || (c.kind === 'manuscript' && c.id === id)))) now.studio.drawer?.refreshNotes?.();
 });
 
 // Answers you asked agents for here, each beside the words it was about: { n: the chapter, quote, el }.
@@ -84,6 +87,8 @@ const context = shell => ({
   // The Reader beside the manuscript: the same book, the same marks.
   reader: { A, store, api, chapter: openChapter, stuck, announce, go, asset, remember, unsaved, slot, coming, local: window.localStorage, scale: () => scale * textZoom(), selectionActions: () => [readerCopyCitationAction({ api, store, A, style: () => deskNow?.style?.() })], empty() {} },
   scale: () => scale * textZoom(), slot, coming,
+  light: () => state.light,
+  drawerHost: shell.drawerHost || null,
   bring: '#bring-in',
   ways: id => [['Sources', '#sources'], ['Questions', '#questions/' + id], ['Export', '#export/' + id]],
   tuned: () => { const t = hand.layout.tune || {}; return { size: t.size, leading: t.leading, chars: t.measure }; },
@@ -100,7 +105,7 @@ const context = shell => ({
   ask: () => openAsk({ direct: true }),
   everywhere: words => searchFor(true, false, words),
   letGo: closeAsk,
-  opened(P) { if (!now) return; now.page = P; P.lay = () => now?.studio.sides?.place(); },
+  opened(P) { if (!now) return; now.page = P; P.lay = () => now?.studio.sides?.place(); Object.defineProperty(P, 'drawer', { get: () => now?.studio.drawer || null, configurable: true }); },
   /** The blank sheet became a manuscript under your hand. */
   became: studio => { if (now) now.studio = studio; },
   replace: (address, more) => { if (state.route.surface !== 'studio') return; shell.replace(address, more); if (now) now.arg = state.route.arg; },
@@ -161,6 +166,7 @@ export function mount(main, route, shell) {
   return {
     settling,
     get page() { return it.page; },
+    get drawer() { return it.studio.drawer || null; },
     get desk() { return it.studio.view ? it.studio.beside : null; }, // for the leaves an agent laid beside it (mind/desk.js)
     work: async draft => {
       await it.studio.ready;

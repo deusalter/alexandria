@@ -1,6 +1,6 @@
 import { realQuote } from '../agents/quotes.mjs';
 import { loadArchive } from '../archive.mjs';
-import { exclusionsForAgents, loadArchiveExclusionMap, matchExclusion } from '../memory/privacy.mjs';
+import { exclusionsForAgents, loadArchiveExclusionMap, matchExclusion, passageRule } from '../memory/privacy.mjs';
 import { listAllowedLinkedNotes, readAllowedLinkedNote } from '../memory/linked-notes.mjs';
 import { asGiven } from '../memory/as-given.mjs';
 import { given as bare } from '../../ui/desk/withheld.js';
@@ -430,7 +430,7 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
   const visibleNotes = archive.annotations.filter(
     (a) =>
       !isExcluded(a.id, { workId: a.workId, textId: a.textId, kind: 'note' }) &&
-      !(a.target && isExcluded(a.target, { workId: a.workId, textId: a.textId }))
+      !passageRule(a, id => isExcluded(id, { workId: a.workId, textId: a.textId }))
   );
   if (visibleNotes.length > 0) {
     push('Recent notes in books:', maxChars, APP);

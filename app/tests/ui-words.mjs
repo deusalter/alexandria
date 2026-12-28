@@ -28,6 +28,7 @@ try {
     await p.keyboard.press('Escape'); await saved(p, () => lookUp(p, 'wharves'));
     await p.keyboard.press('Escape'); await p.keyboard.press('w'); await p.keyboard.type('lantern'); await p.keyboard.press('Enter'); await p.waitForFunction((s) => document.querySelector(s + ' .lw-head')?.textContent.startsWith('lantern'), panel);
     equal(kept().map((w) => w.word), ['insular', 'wharf']);
+    await p.click(`${panel} .lw-more`);
     await p.click(`${panel} a:text-is("Your words")`); await p.waitForSelector('.wd-word');
     equal(await shown(p), ['wharf', 'insular'], 'the newest first');
     equal(await p.locator('.nc-day.on').textContent(), 'Words');

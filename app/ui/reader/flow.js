@@ -5,6 +5,7 @@ import { SHY, hyphenatorFor, hyphenatorHere, keyOf } from './hyphenate.js';
 import { differing } from '../js/script.js';
 import { fold, layoutMargins, move, shut } from './margin.js';
 import { offsetAt, rangeOf, headOf, blockAt } from './offsets.js';
+import { marksByBlock } from './annotation-ranges.js';
 import { makeLeaf } from './leaf.js';
 
 const SAMPLE = 'the whole of that afternoon was spent by the window, and when the light went nobody got up to find the lamp but they sat on ';
@@ -240,14 +241,15 @@ export function makeFlow(scroller, o) {
     page.append(furniture, body);
     const P = { page, furniture, body, col, left, right, tethers, id: chapter.id, chapter, own, soften, items: { left: [], right: [] }, notes: new Map(), blocks: new Map(), pages: 1 }; P.seen = (el) => seen(P, el);
     const inf = info.get(chapter.id) || {}, title = chapter.title || inf.title || '';
-    const head = setOpening({ label: chapter.label ?? inf.label, title, lang: chapter.lang, way: differing([title], own)[0], drawn: !theirs(chapter.blocks), book: chapter.id === order[0] && bookOn(o.book, chapter, title) }); P.title = title; if (!title && !chapter.label && !inf.label) col.setAttribute('aria-label', 'Chapter');
+    if (chapter.titlePage) page.classList.add('title-leaf');
+    const head = setOpening({ label: chapter.label ?? inf.label, title, lang: chapter.lang, way: differing([title], own)[0], drawn: !theirs(chapter.blocks), book: !chapter.titlePage && chapter.id === order[0] && bookOn(o.book, chapter, title) }); P.title = title; if (!title && !chapter.label && !inf.label) col.setAttribute('aria-label', 'Chapter');
     // Where the keyboard comes back to: a passage, or the chapter's name. The whole chapter would do for the keys, but a screen reader is silent there.
     P.land = (block) => {
       const el = (block != null && P.blocks.get(block)?.el) || head.querySelector('.text-title'), at = el?.textContent.trim() ? el : col;
       at.tabIndex = -1; at.focus({ preventScroll: true });
     };
     col.append(head);
-    const marks = Map.groupBy(chapter.marks || [], (m) => m.target || m.block);
+    const marks = marksByBlock(chapter.marks);
     // Older imported PDFs kept the chapter title as block 0. Hide that duplicate without rewriting archive files,
     // unless a mark, note, or footnote is anchored to it.
     const titleNorm = normHead(title);
@@ -261,7 +263,7 @@ export function makeFlow(scroller, o) {
       const leaves = b.kind === 'pdf-page' || b.kind === 'table' || chapter.scan ? [] : [...newLeaf(0, b), ...(b.pageBreaks || []).flatMap((x) => newLeaf(x.offset, x))];
       const el = setBlock(b, { soften: softenOf(P, b, ways[i]), way: ways[i], lang: chapter.lang, marks: marks.get(b.id), asset: o.asset, keys: o.keys, cut: P.cut, n: bn, leaves }); P.blocks.set(b.id, { el, b, n: bn, leaves, way: ways[i] }); els.push(el);
     }
-    markPlay([...P.blocks.values()].map((x) => [x.b, x.el])); markOpening(els); col.append(...els);
+    markPlay([...P.blocks.values()].map((x) => [x.b, x.el])); if (!chapter.titlePage) markOpening(els); col.append(...els);
     syncColophon(P);
     fillNotes(P); syncEnd(P); above.observe(page); return P;
   }
@@ -290,7 +292,7 @@ export function makeFlow(scroller, o) {
     const apply = () => {
       lines.free([...P.blocks.values()].map((x) => x.el)); divide(P); P.setting = null;
       P.chapter = nextChapter; P.own = own; P.page.lang = own.lang; P.page.dir = own.dir;
-      const marks = Map.groupBy(nextChapter.marks || [], (m) => m.target || m.block);
+      const marks = marksByBlock(nextChapter.marks);
       const titleNorm = normHead(P.title);
       const first = nextChapter.blocks.find((b) => !b.picture);   // a cover may stand before it
       const skipFirstHead = nextChapter.blocks.length > 1 && (first?.duplicateTitle || (first?.kind === 'h' && Boolean(titleNorm) && normHead(first.text) === titleNorm)) && !(marks.get(first.id)?.length) && !(first.refs?.length);
@@ -342,7 +344,7 @@ export function makeFlow(scroller, o) {
         els.push(el);
       }
       P.blocks = nextMap; tie(P);
-      markPlay([...P.blocks.values()].map((x) => [x.b, x.el])); if (fromScan || !P.col.querySelector('.first')) markOpening(els);
+      markPlay([...P.blocks.values()].map((x) => [x.b, x.el])); if (!P.chapter.titlePage && (fromScan || !P.col.querySelector('.first'))) markOpening(els);
       syncColophon(P); syncEnd(P); if (P.page.isConnected) compose(P);
       // Recompute chapter lengths so progress stays accurate
       const inf = info.get(P.id);
@@ -386,9 +388,9 @@ export function makeFlow(scroller, o) {
   // What stood beside a block that was set again stands beside the new one.
   function tie(P) { for (const s of ['left', 'right']) for (const it of P.items[s]) if (!(it.anchor?.startContainer || it.anchor)?.isConnected) it.anchor = it.kind === 'book' ? P.col.querySelector(`.fnref[data-note="${CSS.escape(it.id)}"]`) : it.find?.() || P.blocks.get(it.block)?.el || null; }
 
-  function replaceBlock(P, id) {                   // after a mark is made or removed: only this block is set again
+  function replaceBlock(P, id, marks = marksByBlock(P.chapter.marks)) {                   // after a mark is made or removed: only this block is set again
     const x = P.blocks.get(id); if (!x || x.skipped) return;
-    const el = setBlock(x.b, { soften: softenOf(P, x.b, x.way), way: x.way, lang: P.chapter.lang, marks: (P.chapter.marks || []).filter((m) => (m.target || m.block) === id), asset: o.asset, keys: o.keys, cut: P.cut, n: x.n, leaves: x.leaves });
+    const el = setBlock(x.b, { soften: softenOf(P, x.b, x.way), way: x.way, lang: P.chapter.lang, marks: marks.get(id), asset: o.asset, keys: o.keys, cut: P.cut, n: x.n, leaves: x.leaves });
     const is = ['first', 'drop', 'speech', 'stage', 'own-letter', 'on-colour'].filter((c) => x.el.classList.contains(c)); if (is.length) opening(el, ...is);
     const had = x.el === document.activeElement; x.el.replaceWith(el); const was = (P.kept || []).filter((k) => k.el === x.el); x.el = el; if (was.length) { P.kept = P.kept.filter((k) => !was.includes(k)); for (const off of new Set(was.map((k) => k.off))) whole(P, el, off); } if (had) P.land(id);
     if (P.setting && el.matches('p.blk, .blk-quote')) set(P, [el]);
@@ -831,6 +833,37 @@ export function makeFlow(scroller, o) {
     if (e?.fontfaces?.length && e.fontfaces.every((f) => /^g_d\d+_/.test(f.family))) return;
     const family = name => name.trim().replace(/^['"]|['"]$/g, '').toLowerCase();
     const loaded = new Set(e?.fontfaces?.map(f => family(f.family)));
+    // In scrolling mode one event used to compose the neighbouring
+    // chapters too. Inspect the actual stacks, including headings, initials,
+    // inline styles and margins. An unnamed event still gets a full pass.
+    if (!type.turned && active?.page.isConnected && loaded.size) {
+      // Idle loading asks for regular and italic together. A different
+      // style can still be the fallback, unless a matching cut already
+      // covers the same weight, stretch and characters.
+      const available = [...document.fonts].filter(f => f.status === 'loaded' && loaded.has(family(f.family)));
+      const cuts = e.fontfaces.map(f => ({
+        name: family(f.family), style: f.style,
+        alternatives: available.filter(other => family(other.family) === family(f.family) &&
+          other.weight === f.weight && other.stretch === f.stretch && other.unicodeRange === f.unicodeRange),
+      }));
+      const uses = style => style.fontFamily.split(',').some(name => {
+        const key = family(name);
+        return loaded.has(key) && cuts.some(c => c.name === key &&
+          (c.style === style.fontStyle || !c.alternatives.some(f => f.style === style.fontStyle)));
+      });
+      const inBook = () => {
+        for (const el of scroller.querySelectorAll('.book, .book *')) {
+          if (uses(getComputedStyle(el))) return true;
+          if (el.classList.contains('drop') && uses(getComputedStyle(el, '::first-letter'))) return true;
+        }
+        return false;
+      };
+      if (!inBook()) {
+        came++;
+        for (const P of pages.values()) if (P.page && !P.page.isConnected) P.setting = null;
+        return;
+      }
+    }
     for (const P of pages.values()) {
       if (!P.page) continue;
       if (P !== active || !type.turned || !loaded.size) { P.setting = null; continue; }
@@ -845,6 +878,6 @@ export function makeFlow(scroller, o) {
   let size = 0; const ro = new ResizeObserver(() => { resized(); });
   scroller.parentElement.classList.toggle('turning', type.turned); geo = geometry(); size = scroller.clientWidth * 1e5 + scroller.clientHeight; lie(); ro.observe(scroller);
 
-  return { go, turn, arrive, ending, edge, place, rejoin, settle, unfold, stay, setType, reflow, reveal, add, drop, swap, replaceBlock, updateChapter, poseLeaf: (u, d) => leafBed.pose(u, d), syncFolios: () => leafBed.sync(), progressOf: (P) => (P ? progress(P) : 0), get active() { return active; }, get sheetIndex() { return sheet; }, get leafBusy() { return leafBed.busy; }, get type() { return type; }, get geo() { return geo; }, get rtl() { return !!active && rtl(active); }, near, order, pageOf: (id) => { const P = pages.get(id); return P?.page ? P : null; },
+  return { go, turn, arrive, ending, edge, place, rejoin, settle, unfold, stay, setType, reflow, reveal, add, drop, swap, replaceBlock, updateChapter, poseLeaf: (u, d) => leafBed.pose(u, d), get leafStats() { return leafBed.stats; }, syncFolios: () => leafBed.sync(), progressOf: (P) => (P ? progress(P) : 0), get active() { return active; }, get sheetIndex() { return sheet; }, get leafBusy() { return leafBed.busy; }, get type() { return type; }, get geo() { return geo; }, get rtl() { return !!active && rtl(active); }, near, order, pageOf: (id) => { const P = pages.get(id); return P?.page ? P : null; },
     destroy() { dead = true; if (!o.beside) { document.documentElement.classList.remove('book-pages', 'book-edge'); } leafBed.destroy(); endCarry(); clearTimeout(wheelTimer); ro.disconnect(); above.disconnect(); document.fonts.removeEventListener('loadingdone', faces); scroller.removeEventListener('scroll', onScroll); scroller.removeEventListener('focusin', onFocus); scroller.removeEventListener('wheel', onWheel); scroller.removeEventListener('scrollend', onScrollEnd); for (const ev of ['pointerdown', 'touchstart']) scroller.removeEventListener(ev, endCarry); window.removeEventListener('keydown', endCarry); cancelAnimationFrame(told); pages.clear(); } };
 }

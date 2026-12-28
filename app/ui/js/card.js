@@ -8,13 +8,13 @@ import { state } from './state.js';
 
 // ---------- @handles ----------
 const HANDLE = /^@([a-zA-Z]+)\s*/;
-/** The agent a line is addressed to ("@cl what is this" is Claude), or null. */
-export function addressee(line) {
-  const m = HANDLE.exec(line), name = m && m[1].toLowerCase();
-  return (m && AGENTS.find(id => id === name || (name.length >= 2 && id.startsWith(name)))) || null;
+/** The agent a line is addressed to ("@cl what is this" is Claude), among those allowed, or null. */
+export function addressee(line, allowed = AGENTS) {
+  const m = HANDLE.exec(line), name = m && m[1].toLowerCase(), pool = Array.isArray(allowed) ? allowed : AGENTS;
+  return (m && pool.find(id => id === name || (name.length >= 2 && id.startsWith(name)))) || null;
 }
-/** The line without the handle at its start. A name that is no agent's stays: it is part of the words. */
-export const withoutHandle = line => (addressee(line) ? line.replace(HANDLE, '') : line).trim();
+/** The line without the handle at its start. A name that is no allowed agent's stays: it is part of the words. */
+export const withoutHandle = (line, allowed = AGENTS) => (addressee(line, allowed) ? line.replace(HANDLE, '') : line).trim();
 
 // ---------- where it stands ----------
 /** The open page, if it has a left margin to stand something in. */

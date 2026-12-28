@@ -13,6 +13,7 @@
 //   tacet       — Engraved musical score on a five-line staff, notehead bases, legato slurs, caesura // & fermata
 import { dice, drift } from '../js/nothing.js';
 import { seedOf } from './candles-data.js';
+import { paintRestingBook, restingBookHeight } from './flat-book.js';
 
 const TAU = Math.PI * 2;
 const B8 = [
@@ -270,7 +271,7 @@ export function readPalette(el, themeId, night) {
  * Deterministic scene layout shared by the canvas renderer and the accessible DOM overlay.
  * Table sits low (~82-83% of stage), candles rise tall (~1.4x), aligned to the page edge (--edge).
  */
-export function computeLayout(table, W, H, u = 1, remaining = null) {
+export function computeLayout(table, W, H, u = 1, remaining = null, foreEdge = null) {
   const tableLeft = 0;
   const tableRight = W;
   const tableW = tableRight - tableLeft;
@@ -325,7 +326,7 @@ export function computeLayout(table, W, H, u = 1, remaining = null) {
   let book = null;
   if (hasBook) {
     const bw = Math.round(Math.min(bookZoneW * 0.62, 185 * u));
-    const bh = Math.round(Math.max(24, Math.min(34 * u, bw * 0.19)));
+    const bh = foreEdge?.pages ? restingBookHeight(foreEdge.pages, u) : Math.round(Math.max(24, Math.min(34 * u, bw * 0.19)));
     const remFrac = remaining ? (remaining.finished ? 0.05 : Math.max(0.14, remaining.remainingFrac)) : 0.55;
     const waxMaxH = Math.round(maxCandleH * 0.9);
     const waxH = Math.round(Math.max(36 * u, remFrac * waxMaxH));
@@ -524,7 +525,7 @@ function drawFourPointStar(ctx, x, y, r) {
 // =================================================================================================
 // 1. PROOF — Bayer 8x8 halftone risograph press plate (loose arc in week, embers-only in month)
 // =================================================================================================
-function drawProof(ctx, layout, table, pal, bookColorFn, { hoverDate, selectedDate }) {
+function drawProof(ctx, layout, table, pal, bookColorFn, { hoverDate, selectedDate, foreEdge }) {
   const { W, H, u, tableLeft, tableRight, tableY, tableThickness, candles, empties, book } = layout;
   const dot = Math.max(2, Math.round(2 * u));
   const GW = Math.ceil(W / dot), GH = Math.ceil(H / dot);
@@ -741,20 +742,9 @@ function drawProof(ctx, layout, table, pal, bookColorFn, { hoverDate, selectedDa
     }
   }
 
-  // Book & Unburnt Wax
+  // Unburnt wax column in Bayer halftone (resting book painted below with true thickness & read stripes)
   if (book) {
     const bookWax = waxInkForBook(table.currentBook.id, bookColorFn, pal, 'proof');
-    const bx0 = Math.floor(book.x / dot), bx1 = Math.ceil((book.x + book.w) / dot);
-    const by0 = Math.floor(book.y / dot), by1 = Math.floor(book.tableY / dot);
-    const bh = Math.max(4, by1 - by0);
-    for (let gy = by0; gy <= by1; gy++) {
-      const f = (gy - by0) / bh;
-      const isCover = f < 0.22 || f > 0.8;
-      for (let gx = bx0; gx <= bx1; gx++) {
-        if (isCover) setPx(gx, gy, 0.3, 0, 0.92, bookWax);
-        else setPx(gx, gy, 0.18, 0, gy % 2 === 0 ? 0.6 : 0.2, pal.ink);
-      }
-    }
     const ux0 = Math.floor((book.waxX - book.waxW / 2) / dot);
     const ux1 = Math.ceil((book.waxX + book.waxW / 2) / dot);
     const uyTop = Math.floor(book.waxTopY / dot), uyBot = Math.floor(book.waxBaseY / dot);
@@ -806,6 +796,10 @@ function drawProof(ctx, layout, table, pal, bookColorFn, { hoverDate, selectedDa
   ctx.drawImage(off, 0, 0, GW * dot, GH * dot);
   ctx.restore();
 
+  if (book) {
+    paintRestingBook(ctx, foreEdge, book, { themeId: 'proof', pal, bookColorStr: bookColorFn(table.currentBook.id), u });
+  }
+
   const focusCandle = candles.find(c => c.slot.date === (hoverDate || selectedDate));
   if (focusCandle) {
     ctx.save();
@@ -823,7 +817,7 @@ function drawProof(ctx, layout, table, pal, bookColorFn, { hoverDate, selectedDa
 // =================================================================================================
 // 2. ZWISCHENRAUM — ONLY light and its afterglow (gelatin-silver darkroom photogram & chinagraph red)
 // =================================================================================================
-function drawZwischenraum(ctx, layout, table, pal, bookColorFn, { hoverDate, selectedDate }) {
+function drawZwischenraum(ctx, layout, table, pal, bookColorFn, { hoverDate, selectedDate, foreEdge }) {
   const { W, H, u, tableLeft, tableRight, tableY, candles, empties, book } = layout;
   const burning = candles.find(c => c.slot.burning) || null;
   const night = pal.night;
@@ -1086,20 +1080,7 @@ function drawZwischenraum(ctx, layout, table, pal, bookColorFn, { hoverDate, sel
       ctx.stroke();
       ctx.beginPath(); ctx.moveTo(book.waxX, uy0); ctx.lineTo(book.waxX, uy0 - 8 * u); ctx.stroke();
     }
-    const { x, y, w, h } = book;
-    const bg = ctx.createLinearGradient(x, y, x, y + h);
-    bg.addColorStop(0, rgbStr(silver, 0.42));
-    bg.addColorStop(0.25, rgbStr(silver, 0.14));
-    bg.addColorStop(0.75, rgbStr(silver, 0.1));
-    bg.addColorStop(1, rgbStr(silver, 0.32));
-    ctx.fillStyle = bg;
-    ctx.fillRect(x, y, w, h);
-    ctx.strokeStyle = rgbStr(silver, 0.55);
-    ctx.lineWidth = 1 * u;
-    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + w, y); ctx.stroke();
-    ctx.strokeStyle = rgbStr(red, 0.85);
-    ctx.lineWidth = 1.6 * u;
-    ctx.beginPath(); ctx.moveTo(x + w * 0.74, y + h * 0.5); ctx.quadraticCurveTo(x + w * 0.8, y + h + 8 * u, x + w * 0.76, y + h + 14 * u); ctx.stroke();
+    paintRestingBook(ctx, foreEdge, book, { themeId: 'zwischenraum', pal, bookColorStr: bookColorFn(table.currentBook.id), u });
   }
   ctx.restore();
 }
@@ -1308,7 +1289,7 @@ function drawFairsheetChart(ctx, layout, pal, burning) {
 // =================================================================================================
 // 6. ALL OTHER 9 ENGRAVED / ILLUMINATED / ARTISANAL THEMES (each with its own engraver's hand)
 // =================================================================================================
-function drawArtisanal(ctx, themeId, layout, table, pal, bookColorFn, { hoverDate, selectedDate }) {
+function drawArtisanal(ctx, themeId, layout, table, pal, bookColorFn, { hoverDate, selectedDate, foreEdge }) {
   const { W, H, u, tableLeft, tableRight, tableY, tableThickness, candles, empties, book } = layout;
   const isMordant = themeId === 'mordant';
   const isLegenda = themeId === 'legenda';
@@ -2429,7 +2410,7 @@ function drawArtisanal(ctx, themeId, layout, table, pal, bookColorFn, { hoverDat
 
   // 4. Resting book & unburnt wax column at the table's right end
   if (book) {
-    drawBookAndUnburntWax(ctx, themeId, book, pal, bookColorFn(table.currentBook.id), u);
+    drawBookAndUnburntWax(ctx, themeId, book, pal, bookColorFn(table.currentBook.id), u, foreEdge);
   }
 }
 
@@ -2588,7 +2569,7 @@ function drawEngravedFlameAura(ctx, themeId, x, wickY, scale, pal) {
   ctx.restore();
 }
 
-function drawBookAndUnburntWax(ctx, themeId, book, pal, bookColorStr, u) {
+function drawBookAndUnburntWax(ctx, themeId, book, pal, bookColorStr, u, foreEdge = null) {
   const isEngine = themeId === 'engine';
   const isMordant = themeId === 'mordant';
   const isLegenda = themeId === 'legenda';
@@ -2667,34 +2648,8 @@ function drawBookAndUnburntWax(ctx, themeId, book, pal, bookColorStr, u) {
     ctx.stroke();
   }
 
-  // Resting book lying horizontally on the table's right end
-  const { x, y, w, h } = book;
-  if (!isEngine && themeId !== 'glossa' && themeId !== 'tacet') {
-    ctx.fillStyle = rgbStr(pal.isDark ? [0, 0, 0] : pal.ink, pal.isDark ? 0.45 : 0.16);
-    ctx.fillRect(x + 4, y + h - 1, w - 4, 4 * u);
-  }
-  const boardH = Math.max(4, Math.round(h * 0.2));
-  ctx.fillStyle = rgbStr(pal.isDark ? mixRgb(pal.ink, pal.ground, 0.25) : pal.leaf, 1);
-  ctx.fillRect(x + 4, y + boardH, w - 8, h - boardH * 2);
-  ctx.strokeStyle = rgbStr(pal.soft, 0.45);
-  ctx.lineWidth = 0.7 * u;
-  for (let py = y + boardH + 3; py < y + h - boardH - 1; py += 3 * u) {
-    ctx.beginPath(); ctx.moveTo(x + 6, py); ctx.lineTo(x + w - 6, py); ctx.stroke();
-  }
-  const coverCol = isEngine ? pal.ink : (isLegenda ? pal.gold : mixRgb(cloth, pal.isDark ? pal.ink : pal.table, pal.isDark ? 0.18 : 0.25));
-  ctx.fillStyle = rgbStr(coverCol, isEngine ? 0.12 : 0.92);
-  ctx.fillRect(x, y, w, boardH);
-  ctx.fillRect(x, y + h - boardH, w, boardH);
-  ctx.fillRect(x, y, Math.max(7, 9 * u), h);
-  ctx.strokeStyle = rgbStr(isLegenda ? pal.you : pal.ink, pal.isDark ? 0.72 : 0.86);
-  ctx.lineWidth = Math.max(1.1, 1.3 * u);
-  ctx.strokeRect(x, y, w, h);
-  ctx.strokeStyle = rgbStr(pal.accent, 0.9);
-  ctx.lineWidth = Math.max(1.8, 2 * u);
-  ctx.beginPath();
-  ctx.moveTo(x + w * 0.76, y + h * 0.5);
-  ctx.quadraticCurveTo(x + w * 0.82, y + h + 7 * u, x + w * 0.78, y + h + 13 * u);
-  ctx.stroke();
+  // Resting book lying horizontally at the table's right end with true thickness & read stripes
+  paintRestingBook(ctx, foreEdge, book, { themeId, pal, bookColorStr, u });
   ctx.restore();
 }
 
@@ -2833,7 +2788,7 @@ export function renderMonthStubs(canvas, host, { months, themeId, night, u = 1 }
   ctx.restore();
 }
 
-export function renderCandlesCanvas(canvas, el, { table, themeId, night, u = 1, remaining = null, bookColorFn, hoverDate = null, selectedDate = null }) {
+export function renderCandlesCanvas(canvas, el, { table, themeId, night, u = 1, remaining = null, foreEdge = null, bookColorFn, hoverDate = null, selectedDate = null }) {
   const W = el.clientWidth, H = el.clientHeight;
   if (!W || !H) return null;
   const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -2849,14 +2804,14 @@ export function renderCandlesCanvas(canvas, el, { table, themeId, night, u = 1, 
   ctx.clearRect(0, 0, W, H);
 
   const pal = readPalette(el, themeId, night);
-  const layout = computeLayout(table, W, H, u, remaining);
+  const layout = computeLayout(table, W, H, u, remaining, foreEdge);
 
   if (themeId === 'proof') {
-    drawProof(ctx, layout, table, pal, bookColorFn, { hoverDate, selectedDate });
+    drawProof(ctx, layout, table, pal, bookColorFn, { hoverDate, selectedDate, foreEdge });
   } else if (themeId === 'zwischenraum') {
-    drawZwischenraum(ctx, layout, table, pal, bookColorFn, { hoverDate, selectedDate });
+    drawZwischenraum(ctx, layout, table, pal, bookColorFn, { hoverDate, selectedDate, foreEdge });
   } else {
-    drawArtisanal(ctx, themeId, layout, table, pal, bookColorFn, { hoverDate, selectedDate });
+    drawArtisanal(ctx, themeId, layout, table, pal, bookColorFn, { hoverDate, selectedDate, foreEdge });
   }
   ctx.restore();
   return { layout, pal };
