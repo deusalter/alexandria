@@ -161,7 +161,7 @@ html[data-light=night] .page.studio-table {
 .tb-sheet-words { opacity: 0; white-space: nowrap; transition: opacity var(--dur, 120ms) ease; }
 .tb-sheet:hover .tb-sheet-words, .tb-sheet:focus-within .tb-sheet-words { opacity: 1; }
 .tb-sheet-title { font-family: var(--f-text); font-size: max(14px, var(--t-2)); font-weight: 500; line-height: 1.22; color: var(--ink); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; text-overflow: ellipsis; overflow-wrap: break-word; word-break: normal; }
-.tb-sheet-excerpt { margin-top: 1px; font-family: var(--f-text); font-size: max(12px, var(--t-1)); line-height: 1.38; color: var(--ink-soft); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.tb-sheet-excerpt { margin-top: 1px; font-family: var(--f-text); font-size: max(12px, var(--t-1)); line-height: 1.42; max-height: 2.84em; color: var(--ink-soft); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .tb-sheet-excerpt.is-plan { font-family: var(--f-you); font-style: italic; color: var(--ink); }
 
 .tb-slot.form-add { align-items: flex-start; justify-content: flex-start; }
@@ -345,5 +345,19 @@ html[data-theme=legenda] .tb-sheet-slip { border-top: 2px solid var(--p-you); }
 
 .tb-empty-start { padding-top: 8px; }
 .tb-empty-start .tb-add-chapter { margin-top: 0; height: auto; min-height: 32px; padding: 4px 12px; border-color: var(--rule); color: var(--ink); }
+
+/* Formatted chapter prose on the open sheet, chapter piles, and Other projects */
+:is(.tb-open-prose, .tb-sheet-excerpt, .tb-proj-line) em { font-style: italic; }
+:is(.tb-open-prose, .tb-sheet-excerpt, .tb-proj-line) em em,
+:is(.tb-open-prose.is-plan-only, .tb-sheet-excerpt.is-plan, .tb-proj-pile.is-slip .tb-proj-line) em { font-style: normal; }
+:is(.tb-open-prose, .tb-sheet-excerpt, .tb-proj-line) strong { font-weight: 700; }
+:is(.tb-open-prose, .tb-sheet-excerpt, .tb-proj-line) u { text-decoration-line: underline; text-decoration-thickness: 1px; text-underline-offset: .18em; }
+:is(.tb-open-prose, .tb-sheet-excerpt, .tb-proj-line) :is(u s, s u) { text-decoration-line: underline line-through; }
+:is(.tb-open-prose, .tb-sheet-excerpt, .tb-proj-line) mark { background: var(--mark-bg); color: inherit; padding: .04em 0; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.tb-sheet-excerpt mark { background: linear-gradient(transparent 20%, var(--mark-bg) 20% 90%, transparent 90%); padding: 0; }
+:is(.tb-open-prose, .tb-sheet-excerpt, .tb-proj-line) .sc { font-variant-caps: small-caps; }
+@media (forced-colors: active) {
+  .page.studio-table mark { background: Mark !important; color: MarkText !important; forced-color-adjust: none; }
+}
 
 body.hand-open .page.studio-table { width: calc(100% - var(--hand-w)); margin-inline: 0 auto; }

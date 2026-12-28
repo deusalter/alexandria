@@ -313,4 +313,138 @@ await check('zero-chapter manuscript offers New chapter in the middle and Legend
   await pLeg.close();
 });
 
+await check('immediate Back after typing + Ctrl+I (including 1s held-up save), live later updates, immediate editor foot words, and formatted chapter lines', async () => {
+  const baseWords = 'One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty twentyone twentytwo twentythree twentyfour twentyfive twentysix twentyseven twentyeight.';
+  const a = await t.archive({
+    title: 'The Salt Assize',
+    chapters: [
+      { n: 1, title: 'Low Tide', text: 'A *salt* wind, **strong** and <u>clear</u>, ==marked here==, ~~crossed~~, and <span class="smallcaps">noon</span>. <!-- private note -->' },
+      { n: 2, title: 'Harbour', text: baseWords },
+    ],
+  });
+  const other = await a.api('POST', '/api/manuscripts', { title: 'Winter Letters', kind: 'essay' });
+  const otherId = other.manuscript.id;
+  const otherDraft = await a.api('GET', `/api/manuscripts/${encodeURIComponent(otherId)}/draft`);
+  await a.api('PUT', `/api/manuscripts/${encodeURIComponent(otherId)}/draft`, {
+    base: Object.fromEntries(Object.entries(otherDraft.texts || {}).map(([k, v]) => [k, v.rev])),
+    orderRev: otherDraft.orderRev,
+    order: [{ n: 1, title: '' }],
+    texts: { '01': 'A *distant* bell across the harbour.' },
+  });
+
+  const p = await openTable(a, t.MS, { theme: 'legenda', light: 'night', width: 1920, height: 1080 });
+  await p.waitForSelector('.tb-open-sheet[data-n="2"]');
+  await p.waitForSelector('.tb-proj-pile .tb-proj-line');
+
+  // Formatted chapter pile & Other projects line render inline styles with no raw signs
+  const pileFormat = await p.evaluate(() => {
+    const ex = document.querySelector('.tb-sheet[data-n="1"] .tb-sheet-excerpt');
+    const proj = document.querySelector('.tb-proj-pile .tb-proj-line');
+    return {
+      em: ex?.querySelector('em')?.textContent || '',
+      emStyle: ex?.querySelector('em') ? getComputedStyle(ex.querySelector('em')).fontStyle : '',
+      strong: ex?.querySelector('strong')?.textContent || '',
+      u: ex?.querySelector('u')?.textContent || '',
+      mark: ex?.querySelector('mark')?.textContent || '',
+      text: ex?.textContent || '',
+      projText: proj?.textContent || '',
+    };
+  });
+  equal(pileFormat.em, 'salt', 'chapter pile renders italic');
+  equal(pileFormat.emStyle, 'italic', 'chapter pile italic uses italic style');
+  equal(pileFormat.strong, 'strong', 'chapter pile renders bold');
+  equal(pileFormat.u, 'clear', 'chapter pile renders underline');
+  equal(pileFormat.mark, 'marked here', 'chapter pile renders mark');
+  ok(!/[*]|==|<u>|~~|<!--|<span/.test(pileFormat.text), `chapter pile hides all raw signs (${pileFormat.text})`);
+  ok(pileFormat.projText.includes('distant') && !pileFormat.projText.includes('*'), 'Other projects line hides raw signs');
+
+  // Open chapter 2 from the dashboard, type an 8-word sentence (28 -> 36 words), press Ctrl+I on a word
+  const statsBefore = await p.locator('.tb-stats').textContent();
+  const totalBefore = Number(/(\d+)\s+words/.exec(statsBefore)?.[1] || 0);
+  ok(totalBefore >= 28, `initial dashboard word count shown (${statsBefore})`);
+  await p.click('.tb-write-btn');
+  await p.waitForSelector('.writing-page .cm-content');
+  await p.keyboard.press('End');
+  await p.keyboard.type(' The lantern burned slowly along the salt wall.');
+  // Move caret onto the word "wall" and italicize it with Ctrl+I
+  await p.keyboard.press('ArrowLeft');
+  await p.keyboard.press('ArrowLeft');
+  await p.keyboard.press('Control+i');
+
+  // Editor foot word count must update immediately (36 words, never late at 28)
+  const footWordsNow = await p.locator('.read-foot .read-n').textContent();
+  ok(footWordsNow.includes('36 words'), `editor foot updates immediately to 36 words (got: ${footWordsNow})`);
+
+  // Hold up the parting PUT /draft for 1 second, then press Back at once
+  let putSeen = false;
+  await p.route(`**/api/manuscripts/${t.MS}/draft`, async (r) => {
+    if (r.request().method() === 'PUT') {
+      putSeen = true;
+      await new Promise((res) => setTimeout(res, 1000));
+    }
+    await r.continue();
+  });
+  await p.click('#back');
+  await p.waitForSelector('.page.studio-table .tb-open-prose em', { timeout: 15000 });
+  ok(putSeen, 'parting save was intercepted and held up for 1s');
+  await p.unroute(`**/api/manuscripts/${t.MS}/draft`);
+
+  const openAfterBack = await p.evaluate(() => {
+    const prose = document.querySelector('.tb-open-prose');
+    const em = prose?.querySelector('em');
+    const stats = document.querySelector('.tb-stats')?.textContent || '';
+    const openWords = document.querySelector('.tb-open-words')?.textContent || '';
+    return {
+      text: prose?.textContent || '',
+      emText: em?.textContent || '',
+      emStyle: em ? getComputedStyle(em).fontStyle : '',
+      stats,
+      openWords,
+    };
+  });
+  ok(openAfterBack.text.includes('The lantern burned slowly along the salt wall.'), 'dashboard shows the sentence written right before immediate Back');
+  equal(openAfterBack.emText, 'wall', 'open sheet shows Ctrl+I word in italics');
+  equal(openAfterBack.emStyle, 'italic', 'open sheet italic word is styled italic');
+  ok(!openAfterBack.text.includes('*'), 'open sheet shows no raw * signs');
+  equal(openAfterBack.openWords, '36 words', 'open sheet chapter word count updated to 36 words');
+  ok(openAfterBack.stats.includes(`${totalBefore + 8} words`), `dashboard total word count includes the new 8 words (${openAfterBack.stats})`);
+
+  // While the dashboard remains open, take in a later save with italic, bold, underline, and mark
+  const curDraft = await a.api('GET', `/api/manuscripts/${t.MS}/draft`);
+  await a.api('PUT', `/api/manuscripts/${t.MS}/draft`, {
+    base: Object.fromEntries(Object.entries(curDraft.texts || {}).map(([k, v]) => [k, v.rev])),
+    orderRev: curDraft.orderRev,
+    order: curDraft.manuscript.chapters.map((c) => ({ n: c.n, title: c.title || '' })),
+    texts: {
+      '02': `${curDraft.texts['02'].text}\n\nLater came **bright** <u>tide</u> and ==amber== *glass*.`,
+    },
+  });
+  await p.waitForFunction(() => document.querySelector('.tb-open-prose mark')?.textContent === 'amber', { timeout: 10000 });
+  const liveAfter = await p.evaluate(() => {
+    const prose = document.querySelector('.tb-open-prose');
+    return {
+      strong: prose.querySelector('strong')?.textContent || '',
+      strongWeight: prose.querySelector('strong') ? Number(getComputedStyle(prose.querySelector('strong')).fontWeight) : 0,
+      u: prose.querySelector('u')?.textContent || '',
+      uDeco: prose.querySelector('u') ? getComputedStyle(prose.querySelector('u')).textDecorationLine : '',
+      mark: prose.querySelector('mark')?.textContent || '',
+      markBg: prose.querySelector('mark') ? getComputedStyle(prose.querySelector('mark')).backgroundColor : '',
+      emAll: [...prose.querySelectorAll('em')].map((e) => e.textContent),
+      text: prose.textContent || '',
+      stats: document.querySelector('.tb-stats')?.textContent || '',
+    };
+  });
+  equal(liveAfter.strong, 'bright', 'live update renders bold on open sheet');
+  ok(liveAfter.strongWeight >= 600, `bold font-weight is bold (${liveAfter.strongWeight})`);
+  equal(liveAfter.u, 'tide', 'live update renders underline on open sheet');
+  ok(liveAfter.uDeco.includes('underline'), `underline decoration applied (${liveAfter.uDeco})`);
+  equal(liveAfter.mark, 'amber', 'live update renders mark on open sheet');
+  ok(liveAfter.markBg && liveAfter.markBg !== 'rgba(0, 0, 0, 0)' && liveAfter.markBg !== 'transparent', `mark has visible background (${liveAfter.markBg})`);
+  ok(liveAfter.emAll.includes('glass'), 'live update renders italic on open sheet');
+  ok(!/[*]|==|<u>|<\/u>/.test(liveAfter.text), `open sheet shows no raw signs (${liveAfter.text})`);
+  const totalAfterLive = a.meta().chapters.reduce((s, c) => s + (c.words || 0), 0);
+  ok(liveAfter.stats.includes(`${totalAfterLive} words`), `dashboard word count updates live (${liveAfter.stats})`);
+  await p.close();
+});
+
 await t.finish();
