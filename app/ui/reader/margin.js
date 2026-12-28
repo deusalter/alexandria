@@ -100,6 +100,8 @@ export function layoutMargins(P, { view = null, tethers = true, skipBook = false
     const items = all[side], off = P[side].getBoundingClientRect().top - body.top;   // the margin may begin below the body's edge
     items.forEach((it) => { if (it.el.hidden === it._shown) it.el.hidden = !it._shown; if (it._shown && it._fold) fold(it, false); });
     const z = grown(items), shown = inRow(items.filter((it) => it._shown).sort((a, b) => a._y - b._y || (a.order || 0) - (b.order || 0)), ROW * z), gap = GAP * z;
+    // Studio has exact document offsets. Raised references can differ in height even on one line.
+    if (P.view && side === 'right' && shown.every(it => it.from != null)) shown.sort((a, b) => a.from - b.from);
     // A footnote longer than the page, or than most of the window, does not take the whole margin until it is asked for.
     shown.forEach((it) => it.el.style.removeProperty('--lines')); shown.filter((it) => it.kind === 'book' && !it.open && tall(it) > (view ? height - off : LONG * z)).forEach((it) => fold(it, true));
     // On a spread your notes and marks for the left page stand across the right one: a sign joins them to their words.
