@@ -16,7 +16,7 @@ const mordant = async (p) => { await p.evaluate(() => AX.userSetTheme('mordant',
 await check('a blossom for every day you wrote, wider for more words; a bud for today; a leaf for each place in a book', async () => {
   day(1, WORDS); day(2, WORDS.repeat(12)); day(LONG, WORDS.repeat(120)); await t.restart(); const p = await t.page('#human-memory', { ready: '.db' }); await mordant(p);
   await p.waitForFunction((d) => document.querySelectorAll('.m-day .m-open').length === 3 && document.querySelector(`[data-date="${d}"] .m-bud`), iso(0)).catch(async () => { throw new Error('there is ' + JSON.stringify(await flowers(p))); });
-  const f = await flowers(p); ok(f[iso(1)] < f[iso(2)] && f[iso(2)] < f[iso(LONG)], 'wider with more words: ' + JSON.stringify(f)); equal(await leaves(p), [], 'no leaves yet'); await p.close();
+  equal(await p.evaluate(() => [...document.querySelectorAll('.db-day')].filter((r) => { const top = r.getBoundingClientRect().top - parseFloat(getComputedStyle(r).overflowClipMargin); return [...r.querySelectorAll('.m-open path')].some((e) => e.getBoundingClientRect().top < top); }).map((r) => r.dataset.date)), [], 'petals cut off at the top'); const f = await flowers(p); ok(f[iso(1)] < f[iso(2)] && f[iso(2)] < f[iso(LONG)], 'wider with more words: ' + JSON.stringify(f)); equal(await leaves(p), [], 'no leaves yet'); await p.close();
 });
 await check('today opens while you write, and closes when you take the words out again', async () => {
   const p = await t.page('#human-memory', { ready: '.db' }); await mordant(p); const box = p.locator('.today .db-write'); await box.click(); await p.keyboard.type('Rain.'); await p.waitForSelector('.today .m-open'); await box.fill(''); await p.waitForSelector('.today .m-bud'); await p.close();
