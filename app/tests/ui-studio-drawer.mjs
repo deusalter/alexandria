@@ -144,9 +144,9 @@ await studioSuite(({ t, check, open, here, put, settle }) => [
       ],
     });
     await a.api('POST', `/api/manuscripts/${t.MS}/versions`, { label: 'First cut' });
-    const year = new Date().getFullYear();
+    const year = new Date().getFullYear(), nowIso = new Date().toISOString();
     fs.mkdirSync(path.join(a.dir, 'manuscripts', t.MS, 'days'), { recursive: true });
-    fs.writeFileSync(path.join(a.dir, 'manuscripts', t.MS, 'days', `${year}.jsonl`), JSON.stringify({ id: t.MS, from: 'writing', at: new Date().toISOString(), day: `${year}-01-01`, written: 120, out: 0, before: 0, words: 120 }) + '\n', 'utf8');
+    fs.writeFileSync(path.join(a.dir, 'manuscripts', t.MS, 'days', `${year}.jsonl`), JSON.stringify({ id: `${year}-01-01-test`, from: nowIso, at: nowIso, day: `${year}-01-01`, written: 120, out: 0 }) + '\n', 'utf8');
 
     const p = await open(a, `/${t.MS}/01`);
     await here(p);
