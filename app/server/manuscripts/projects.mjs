@@ -3,7 +3,8 @@ import fs from 'node:fs/promises';
 import { readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 import { wordsIn } from '../../ui/studio/count.js';
 import { castFor } from '../people/index.mjs';
-import { everyNote, inFolders, novelOf } from '../team/novel.mjs';
+import { projectNotes } from '../notes/store.mjs';
+import { inFolders, isLivingCore, isOldPaper, novelOf } from '../team/novel.mjs';
 import { formatChapterKey, isManuscriptId, listDirSafe, manuscriptDir, manuscriptMetaPath } from './paths.mjs';
 import { listPlans } from './plans.mjs';
 
@@ -182,7 +183,7 @@ async function readWorkSummary(archiveDir, msId, allNotes, nowMs, savedN = null)
 export async function listStudioProjects(archiveDir, { now = Date.now(), places = null } = {}) {
   const entries = await listDirSafe(safeResolve(archiveDir, 'manuscripts'));
   const msIds = entries.filter((e) => e.isDirectory() && isManuscriptId(e.name)).map((e) => e.name);
-  const allNotes = await everyNote(archiveDir).catch(() => []);
+  const allNotes = await projectNotes(archiveDir).catch(() => []);
   const placeMap = places instanceof Map ? places : new Map();
   const works = (await Promise.all(msIds.map((id) => readWorkSummary(archiveDir, id, allNotes, now, placeMap.get(id) ?? null)))).filter(Boolean);
 
@@ -213,6 +214,7 @@ export async function listStudioProjects(archiveDir, { now = Date.now(), places 
   });
 
   const projects = [];
+  const claimedFolders = new Set();
   for (const g of groups.values()) {
     const chosen = [...g.works].sort((a, b) => String(b.lastEdited).localeCompare(String(a.lastEdited)) || b.words - a.words)[0];
     g.works.sort((a, b) => workOrderKey(a).localeCompare(workOrderKey(b), undefined, { numeric: true }));
@@ -220,13 +222,54 @@ export async function listStudioProjects(archiveDir, { now = Date.now(), places 
     const primaryFolder = topFolder || null;
     const title = g.works.length === 1 ? chosen.title : (primaryFolder ? primaryFolder.split('/').pop() : chosen.title);
     const key = primaryFolder ? `folder:${primaryFolder.toLowerCase()}` : `work:${chosen.id}`;
-    const noteCount = g.folders.length ? allNotes.filter((n) => inFolders(n.path, g.folders)).length : 0;
+    for (const f of g.folders) {
+      claimedFolders.add(f.toLowerCase());
+      const topSeg = f.split('/')[0]?.toLowerCase();
+      if (topSeg) claimedFolders.add(topSeg);
+    }
+    const projNotes = g.folders.length ? allNotes.filter((n) => inFolders(n.path, g.folders)) : [];
+    const oldPaperCount = projNotes.filter((n) => isOldPaper(n.path, g.folders)).length;
+    const livingNoteCount = projNotes.length - oldPaperCount;
+    const noteCount = projNotes.length;
     const totalWords = g.works.reduce((s, w) => s + w.words, 0), totalChapters = g.works.reduce((s, w) => s + w.chapterCount, 0);
     const stage = g.works.some((w) => w.stage === 'active') ? 'active' : g.works.every((w) => w.stage === 'finished') ? 'finished' : 'resting';
-    projects.push({ id: chosen.id, chosenWorkId: chosen.id, key, title, folder: primaryFolder, folders: g.folders, noteCount, totalWords, totalChapters, stage, lastEdited: chosen.lastEdited, leadWork: chosen, works: g.works });
+    projects.push({ id: chosen.id, chosenWorkId: chosen.id, notesOnly: false, key, title, folder: primaryFolder, folders: g.folders, noteCount, livingNoteCount, oldPaperCount, totalWords, totalChapters, stage, lastEdited: chosen.lastEdited, leadWork: chosen, works: g.works });
+  }
+
+  // Notes-only projects: unclaimed top-level note folders that already hold a living-core structure (characters, world, plot, ...)
+  const byTop = new Map();
+  for (const n of allNotes) {
+    const seg = String(n.folder || '').split('/').filter(Boolean)[0];
+    if (!seg || claimedFolders.has(seg.toLowerCase())) continue;
+    const k = seg.toLowerCase();
+    if (!byTop.has(k)) byTop.set(k, { folder: seg, notes: [] });
+    byTop.get(k).notes.push(n);
+  }
+  for (const { folder, notes } of byTop.values()) {
+    const hasCore = notes.some((n) => isLivingCore(n.path, [folder]));
+    if (!hasCore) continue;
+    const oldPaperCount = notes.filter((n) => isOldPaper(n.path, [folder])).length;
+    const livingNotes = notes.filter((n) => !isOldPaper(n.path, [folder]));
+    const firstThought = cleanText(livingNotes[0]?.opening || livingNotes[0]?.title || notes[0]?.opening || notes[0]?.title || '', 200);
+    const lastEdited = notes.reduce((best, n) => {
+      const d = n.mtime_ms ? new Date(n.mtime_ms).toISOString().slice(0, 10) : '';
+      return d > best ? d : best;
+    }, '');
+    const leadWork = {
+      id: null, title: folder, kind: 'novel', words: 0, targetWords: null, chapterCount: 0,
+      draftedCount: 0, plannedCount: 0, thoughtCount: 1, gatherings: [], strands: [],
+      lastPage: firstThought ? [firstThought] : [], lastPageKind: 'thought',
+      stoppedN: 1, stoppedTitle: '', lastEdited, stage: 'active', folders: [folder], guessedFolder: false,
+    };
+    projects.push({
+      id: null, chosenWorkId: null, notesOnly: true, key: `folder:${folder.toLowerCase()}`,
+      title: folder, folder, folders: [folder], noteCount: notes.length,
+      livingNoteCount: livingNotes.length, oldPaperCount, totalWords: 0, totalChapters: 0,
+      stage: 'active', lastEdited, leadWork, works: [],
+    });
   }
 
   const stageRank = { active: 0, resting: 1, finished: 2 };
-  projects.sort((a, b) => (stageRank[a.stage] ?? 1) - (stageRank[b.stage] ?? 1) || String(b.lastEdited).localeCompare(String(a.lastEdited)) || b.totalWords - a.totalWords || a.title.localeCompare(b.title));
+  projects.sort((a, b) => (stageRank[a.stage] ?? 1) - (stageRank[b.stage] ?? 1) || String(b.lastEdited).localeCompare(String(a.lastEdited)) || Number(a.notesOnly) - Number(b.notesOnly) || b.totalWords - a.totalWords || a.title.localeCompare(b.title));
   return { projects, totalWorks: works.length };
 }

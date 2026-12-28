@@ -6,6 +6,8 @@ A new piece begins on the name of its first chapter, which stands there faintly 
 
 Write. After a few seconds everything but the words leaves the window, and it returns when you move the pointer.
 
+Select words in one chapter and pause. Choose *Ask* to work on those words, *Note* to write beside them, or *Copy*. Press `Tab` to reach the choices and use the arrow keys to move between them. With *Change it*, edits outside the selection still wait for you.
+
 ![The Studio, with a chapter open.](pictures/desk.webp)
 
 `Alt C` opens the contents, which show how the piece is built: parts, chapters and scenes, each with its length drawn as a line. Move a chapter there and its text moves with it. One *Undo* puts it back. *Manuscripts*, at the foot, leads to your other pieces and begins a new one. When you have gone to look at an older chapter, the foot of the page leads back to where you were writing.

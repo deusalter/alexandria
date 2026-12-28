@@ -49,7 +49,7 @@ export async function winter(dir) {
   return { root, id, rel, chapter, note, excerpt };
 }
 
-export default async function show({ page, dir, theme, light, place }) {
+export default async function show({ page, dir, theme, light, place, shot }) {
   const { root } = await winter(dir);
   const srv = await startServer({ archiveDir: root, port: 0 });
   try {
@@ -66,5 +66,9 @@ export default async function show({ page, dir, theme, light, place }) {
       });
     }
     await page.locator('.nearby-note').waitFor({ timeout: 12000 });
+    await shot('beside');
+    await page.click('button.nearby-note');
+    await page.waitForSelector('.nearby-open mark');
+    await page.mouse.move(300, 150);
   } finally { await srv.close(); }
 }

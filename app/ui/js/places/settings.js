@@ -1,5 +1,7 @@
 /* Settings: #settings/<part>. Each part is one entry of PARTS and draws itself into the host it is given. */
 import { backup, sizeOf } from '../../desk/backup.js';
+import { fit } from '../../reader/type.js';
+import { goOnAdding } from '../adding.js';
 import { openGuide } from '../guide.js';
 import { A, AGENTS, agentName, api, date, hasWords, isChapter, nameless, openChapter } from '../archive.js';
 import { on } from '../bus.js';
@@ -11,7 +13,7 @@ import { HELD, PLACE_KEYS } from '../everywhere.js';
 import { dayOf } from '../morning.js';
 import { below, choice, markChoice, roam, toast } from '../pieces.js';
 import { comingBack, getIt, whoIs } from '../no-agent.js';
-import { PLACES, lastText, redraw } from '../router.js';
+import { PLACES, go, lastText, parse, redraw, trail } from '../router.js';
 import { paragraphs } from './notice.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
@@ -23,6 +25,7 @@ import { checkList } from './check-list.js';
 import { putBack } from './details.js';
 
 const lines = (...kids) => h('div', { class: 'set-lines' }, kids);
+const together = (...kids) => h('div', { class: 'set-together' }, kids);
 const line = (name, ...what) => h('div', { class: 'set-line' }, h('span', { class: 'set-name' }, name), h('div', { class: 'set-what' }, what));
 const word = (label, onclick) => h('button', { type: 'button', class: 'word', onclick }, label);
 
@@ -39,7 +42,7 @@ function skin(id, light) {
   for (const s of document.styleSheets) if (s.href && s.href.includes('/themes/' + id + '/')) read(s.cssRules);
   return own;
 }
-const SKIN = { '--ground': '#fff', '--ground-ink': '#000', '--accent': '#000', '--f-display': 'serif', '--f-text': 'serif', '--title-style': 'normal', '--title-weight': '400' };
+const SKIN = { '--ground': '#fff', '--ground-ink': '#000', '--accent': '#000', '--f-display': 'serif', '--title-style': 'normal', '--title-weight': '400' };
 // Before you have a book open: the first lines of the Divine Comedy that comes with Alexandria.
 const FIRST = { verse: true, words: 'Midway upon the journey of our life\nI found myself within a forest dark,\nFor the straightforward pathway had been lost.\nAh me! how hard a thing it is to say\nWhat was this forest savage, rough, and stern,\nWhich in the very thought renews the fear.' };
 /** Words from the book you were reading, so that you judge a theme by it: the first chapter from where you
@@ -66,25 +69,39 @@ function look(host) {
   let list;
   const row = h('div', { class: 'looks', role: 'radiogroup', 'aria-label': 'Theme' }, themeOrder.map(id => h('button', { type: 'button', class: 'look', role: 'radio', 'data-id': id, 'aria-label': themes[id].name, onclick: () => userSetTheme(id, { quiet: true, show: turn }) },
     h('span', { class: 'look-name', 'aria-hidden': 'true' }, themes[id].name),
-    h('span', { class: 'look-in', 'aria-hidden': 'true' }, h('b', null, themes[id].name)))));
+    h('span', { class: 'look-in', 'aria-hidden': 'true' }, h('b', null, themes[id].name), h('i')))));
   sample().catch(e => { if (e.message !== 'Chapter not found.') console.error(e); return FIRST; }) // the book you read last may have been removed
     .then(({ words, verse }) => row.querySelectorAll('.look-in').forEach(el => el.append(h('span', { class: 'look-words' + (verse ? ' verse' : '') }, words.split('\n').map(l => h('span', { dir: 'auto' }, l.trim()))))));
-  const light = choice('Light', [['day', 'Day'], ['night', 'Night'], ['computer', 'As the computer']], '', light => chooseLight(light, turn));
+  const light = choice('Light', [['day', 'Day'], ['night', 'Night'], ['computer', 'System']], '', light => chooseLight(light, turn));
+  const type = fit(store.get('type', {}));
+  row.style.setProperty('--sample-size', type.size);
+  row.style.setProperty('--sample-leading', type.leading);
+  const mode = choice('Read', [['turn', 'Pages'], ['scroll', 'Scroll']], type.turned ? 'turn' : 'scroll', id => {
+    store.set('type', { ...store.get('type', {}), turned: id === 'turn' });
+    markChoice(mode, id);
+  });
   const opens = choice('Opens at', [['morning', 'The morning page'], ['left', 'Where you stopped']], store.get('opens', 'morning'), id => { store.set('opens', id); markChoice(opens, id); });
+  const faces = [];
+  let current;
   const draw = () => {
-    row.querySelectorAll('.look').forEach(b => { const s = skin(b.dataset.id, state.light); for (const k in SKIN) b.style.setProperty(k, s[k] || SKIN[k]); });
+    row.querySelectorAll('.look').forEach(b => { const s = skin(b.dataset.id, state.light); if (b.dataset.id === state.theme) current = s; for (const k in SKIN) b.style.setProperty(k, s[k] || SKIN[k]); });
     markChoice(row, state.theme); markChoice(light, followsComputer() ? 'computer' : state.light);
+    handLine(row.querySelector('.look[aria-checked=true] i'), 'look');
+    faces.forEach(say => say());
     light.querySelectorAll('[data-id=day], [data-id=night]').forEach(b => { b.disabled = !currentTheme().conditions.includes(b.dataset.id); });
   };
   roam(row, id => userSetTheme(id, { quiet: true, show: turn }));
-  draw();
   const slot = h('div');
   const choices = Object.entries(voices).map(([voice, label]) => {
     const say = () => {
-      const id = chosenFace(store, voice), name = titleOf(id);
+      const id = chosenFace(store, voice), cut = family(id);
+      const key = { reading: '--f-text', writing: '--f-you', interface: '--f-label' }[voice];
+      // Legenda supplies signs separately from the letters of its labels.
+      const name = cut ? titleOf(id) : (current[key] || 'serif').split(',').map(s => s.trim().replace(/["']/g, '')).find(s => !s.endsWith(' signs'));
       button.textContent = name;
       button.setAttribute('aria-label', label + ' · ' + name);
-      button.style.setProperty('--cut', family(id));
+      button.style.setProperty('--cut', cut || 'var(' + key + ')');
+      if (voice === 'reading') row.style.setProperty('--sample-face', cut ? cut + ',' : '');
       resolveFace(id, say);
     };
     const button = word('', () => {
@@ -96,10 +113,11 @@ function look(host) {
       } });
       host.parentNode.scrollTop = 0;
     });
-    button.classList.add('set-face'); say();
+    button.classList.add('set-face'); faces.push(say);
     return line(label, button);
   });
-  host.append(slot, row, lines(line('Light', light), ...choices, line('Opens at', opens)));
+  host.append(slot, row, lines(together(line('Light', light), line('Read', mode), line('Opens at', opens)), together(...choices)));
+  draw();
   const stop = on('theme', draw);
   const leave = () => { list?.destroy(); stop(); };
   leave.closeOne = () => { if (!list) return false; list.close(); return true; };
@@ -132,7 +150,37 @@ function agents(host) {
 }
 
 // ---------- archive ----------
-function archive(host) {
+// Looking for a Zotero library is separate from bringing one in.
+function zotero() {
+  const list = h('div', { class: 'set-found', hidden: true, role: 'status' });
+  const show = word('Zotero', async () => {
+    list.hidden = !list.hidden;
+    show.setAttribute('aria-expanded', String(!list.hidden));
+    if (list.hidden || list.querySelector('button')) return;
+    list.textContent = 'Looking…';
+    try {
+      const found = await api('GET', '/api/import/found?only=zotero');
+      list.replaceChildren(...found.zotero.map(({ path }) => {
+        const take = word('Bring in', async () => {
+          take.disabled = true; take.textContent = 'Bringing in…';
+          try {
+            const { items } = await api('POST', '/api/import/found/bring', { kind: 'zotero', path });
+            if (items.length) goOnAdding();
+            if (take.isConnected) go(items.length ? '#library' : '#sources');
+          } catch (e) {
+            take.disabled = false; take.textContent = 'Bring in'; toast(e.message);
+          }
+        });
+        return h('div', null, h('span', { class: 'set-path' }, path), take);
+      }));
+      if (!list.childElementCount) list.textContent = 'No Zotero library found.';
+    } catch (e) { list.textContent = e.message; }
+  });
+  show.setAttribute('aria-expanded', 'false');
+  return [show, list];
+}
+
+function archive(host, part) {
   const where = h('span', { class: 'set-path' }), holds = h('span'), desktop = window.alexandriaDesktop;
   const inFolder = desktop?.revealArchive ? [word('Open', () => desktop.revealArchive()), word('Choose another', () => desktop.switchArchive())] : [];
   const words = choice('Words you look up', [['yes', 'Keep'], ['no', 'Do not keep']], store.get('words.keep', true) ? 'yes' : 'no', id => { store.set('words.keep', id === 'yes'); markChoice(words, id); });
@@ -144,8 +192,14 @@ function archive(host) {
     });
     time.replaceChildren(row);
   }).catch(e => { time.textContent = e.message; });
-  host.append(lines(line('Folder', where, ...inFolder), line('Holds', holds), line('Words you look up', words), line('Reading time', time), line('Earlier days', h('a', { class: 'word', href: '#days' }, 'Go back')), line('Obsidian', h('a', { class: 'word', href: '#human-memory/movein' }, 'Move in'))));
+  const info = lines(line('Archive', where, ...inFolder), line('Holds', holds),
+    together(line('Words you look up', words), line('Reading time', time)),
+    line('Earlier days', h('a', { class: 'word', href: '#days' }, 'Go back')),
+    line('Bring in', word('Books', () => run('add-books')), h('a', { class: 'word', href: '#human-memory/movein' }, 'Obsidian'), zotero()));
   const stop = checkList(host);
+  const last = h('div');
+  host.prepend(last); host.append(info);
+  const stopBackup = backup(last, { api, summary: part !== 'backup', again: () => location.reload() });
   const n = (count, one, many = one + 's') => count ? count.toLocaleString() + ' ' + (count === 1 ? one : many) : null;
   const count = () => api('GET', '/api/health').then(x => {
     where.textContent = x.archive;
@@ -153,13 +207,13 @@ function archive(host) {
   }).catch(e => { where.textContent = e.message; });
   count();
   // What you removed can be put back.
-  const removed = h('div', { class: 'set-removed' }), kept = line('Removed', removed); kept.hidden = true; host.lastChild.append(kept);
+  const removed = h('div', { class: 'set-removed' }), kept = line('Removed', removed); kept.hidden = true; info.append(kept);
   api('GET', '/api/trash').then(({ items }) => {
     kept.hidden = !items.length;
     removed.append(...items.map(x => { const at = h('div', null, h('span', null, x.title, h('span', { class: 'set-soft' }, [nameless(x).author, date(dayOf(x.trashedAt))].filter(Boolean).map(s => '  ' + s))),
       h('button', { type: 'button', class: 'word', onclick: async e => { e.target.disabled = true; if (await putBack(x.id)) { const by = at.nextElementSibling || at.previousElementSibling; at.remove(); if (document.activeElement === document.body) (by?.querySelector('button') || document.querySelector('.set-nav .on')).focus({ preventScroll: true }); count(); kept.hidden = !removed.children.length; toast(`“${x.title}” is back in your Library.`); } else e.target.disabled = false; } }, 'Put back')); return at; }));
   }).catch(() => {});
-  return stop;
+  return () => { stop(); stopBackup(); };
 }
 
 // ---------- keys ----------
@@ -260,13 +314,71 @@ function keys(host) {
     host.append(lines(line('Note from anywhere', valueBtn, note)));
   }
 
-  const group = (name, rows) => h('section', null, h('h2', null, name), h('dl', null, rows.map(([key, what]) => h('div', null, h('dt', null, what), h('dd', { class: /^.$/u.test(keyLabel(key)) && !/[^\x20-\x7e]/.test(keyLabel(key)) ? 'one' : null }, keyLabel(key).split(/ {2,}/).flatMap((k, i) => [i ? h('span', { class: 'sr-only' }, ' ') : null, h('i', null, k)]))))));
+  host.prepend(shortcuts());
+  return stopCapture;
+}
+
+function shortcuts() {
   const typing = whileTyping();
   const said = g => every().filter(c => c.group === g && c.keys).map(c => [c.keys.join('   '), c.name]);
-  host.append(h('div', { class: 'set-sheet' }, group('Go', said('Go')),
-    group('Everywhere', [...said('Everywhere'), ['Hold ' + HELD.key, HELD.name], ['Esc', 'Close'], [typing[0], h('span', null, typing[1], h('span', { class: 'sr-only' }, ', or read with a screen reader'))]]),
-    [...PLACES, { id: 'errands', name: 'Errands' }, { id: 'proposed', name: 'Proposed notes' }, { id: 'two', name: 'Agents together' }].filter(p => PLACE_KEYS[p.id]).map(p => group(p.name, PLACE_KEYS[p.id]))));
-  return stopCapture;
+  const places = [...PLACES, { id: 'errands', name: 'Errands' }, { id: 'proposed', name: 'Proposed notes' }, { id: 'two', name: 'Agents together' }];
+  const groups = [
+    { id: 'go', name: 'Go', rows: said('Go') },
+    { id: 'everywhere', name: 'Everywhere', rows: [...said('Everywhere'), ['Hold ' + HELD.key, HELD.name], ['Esc', 'Close'],
+      [typing[0], h('span', null, typing[1], h('span', { class: 'sr-only' }, ', or read with a screen reader'))]] },
+    ...places.filter(p => PLACE_KEYS[p.id]).map(p => ({ ...p, rows: PLACE_KEYS[p.id] })),
+  ];
+  const from = trail.entries.slice(0, trail.at).findLast(e => !e.hash.startsWith('#settings'));
+  const surface = from && parse(from.hash).surface;
+  let here = groups.find(g => g.id === surface) || groups[0];
+  const title = h('h2'), find = h('input', { 'aria-label': 'Find a shortcut', placeholder: 'Find a shortcut', autocomplete: 'off', spellcheck: 'false' });
+  const chapters = h('nav', { class: 'set-places', 'aria-label': 'Keys' });
+  const page = h('div', { class: 'set-shortcuts' });
+  for (const g of groups) {
+    g.pick = h('button', { type: 'button', onclick: () => { here = g; find.value = ''; show(0); } }, g.name);
+    chapters.append(g.pick);
+    g.heading = h('h3', null, g.name);
+    g.rows = g.rows.map(([key, what]) => {
+      const label = keyLabel(key), one = /^.$/u.test(label) && !/^[ -~]$/.test(label);
+      const keys = label.split(/ {2,}/).flatMap((k, i) => [i ? h('span', { class: 'sr-only' }, ' ') : null, h('i', null, k.split(/([←→↑↓]+)/).map((s, j) => j % 2 ? h('span', { class: 'set-arrow' }, s) : s))]);
+      const row = h('div', null, h('dt', null, what), h('dd', { class: one ? 'one' : null }, keys));
+      return { row, words: (row.firstChild.textContent + ' ' + label).toLowerCase() };
+    });
+    g.section = h('section', { 'aria-label': g.name }, g.heading, h('dl', null, g.rows.map(r => r.row)));
+    page.append(g.section);
+  }
+  const limit = 12, count = h('span', { role: 'status' });
+  let start = 0;
+  const prev = word('Previous', () => show(start - limit)), next = word('Next', () => show(start + limit));
+  const footer = h('div', { class: 'set-turn' }, prev, count, next);
+  function show(at) {
+    const terms = find.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    start = at;
+    title.textContent = terms.length ? 'Keys' : here.name;
+    let n = 0;
+    for (const g of groups) {
+      g.pick.setAttribute('aria-pressed', String(!terms.length && g === here));
+      g.heading.hidden = !terms.length;
+      g.section.hidden = true;
+      for (const { row, words } of g.rows) {
+        const match = terms.length ? terms.every(t => words.includes(t)) : g === here;
+        row.hidden = !match || n < start || n >= start + limit;
+        if (match) n++;
+        if (!row.hidden) g.section.hidden = false;
+      }
+    }
+    // The page announces itself on arrival. Only speak the range after a choice or a search.
+    if (count.isConnected) count.textContent = !n ? 'No shortcuts found' : title.textContent + ', ' + (start + 1) + '–' + Math.min(n, start + limit) + ' of ' + n;
+    count.className = n ? 'sr-only' : '';
+    prev.hidden = !start;
+    next.hidden = start + limit >= n;
+    if (!next.hidden) next.textContent = 'Next ' + Math.min(limit, n - start - limit);
+    if (document.activeElement === next && next.hidden) prev.focus();
+    if (document.activeElement === prev && prev.hidden) next.focus();
+  }
+  find.addEventListener('input', () => show(0));
+  show(0);
+  return h('div', { class: 'set-sheet' }, h('div', { class: 'set-find' }, title, find), chapters, page, footer);
 }
 
 // ---------- about ----------
@@ -330,23 +442,26 @@ function about(host) {
   const desktop = window.alexandriaDesktop, news = desktop?.getUpdateState ? newVersions(desktop) : null, version = A.meta && A.meta.version;
   const guide = line('The guide', word('Read', () => openGuide()));
   api('GET', '/api/starters').then(got => { if (got.guide.newer) guide.lastElementChild.append(word('Add the new one', () => openGuide({ beside: true }))); }).catch(() => {});
-  host.append(h('p', { class: 'set-title' }, 'Alexandria'), lines(guide, line('The Pharos', h('a', { class: 'word', href: '#pharos?from=settings' }, 'Open')), version ? line('Version', version) : null, news && news.row, desktop?.revealLogs ? line('Logs', word('Open', () => desktop.revealLogs())) : null), builtWith());
+  host.append(h('p', { class: 'set-title' }, 'Alexandria'), lines(guide, line('Keys', h('a', { class: 'word', href: '#settings/keys' }, 'Open')), line('The Pharos', h('a', { class: 'word', href: '#pharos?from=settings' }, 'Open')), version ? line('Version', version) : null, news && news.row, desktop?.revealLogs ? line('Logs', word('Open', () => desktop.revealLogs())) : null), builtWith());
   return news && news.stop;
 }
 
 let inNav = false; // the focus was in the list of parts, and stays there
-const PARTS = [['look', 'Look', look], ['agents', 'Agents', agents], ['archive', 'Archive', archive], ['backup', 'Backup', host => backup(host, { api, again: () => location.reload() })], ['keys', 'Keys', keys], ['about', 'About', about]];
+const PARTS = [['look', 'Look', look], ['agents', 'Agents', agents], ['archive', 'Archive', archive], ['about', 'About', about]];
 
 export function mount(main, route, ctx) {
   const to = p => { inNav = nav.contains(document.activeElement); ctx.go('#settings/' + p, { replace: true }); };
-  const [id, , draw] = PARTS.find(p => p[0] === route.arg) || PARTS[0];
-  const host = h('div', { class: 'set-part set-' + id });
+  const part = route.arg === 'backup' ? 'archive' : route.arg === 'keys' ? 'about' : route.arg;
+  const [id, , draw] = PARTS.find(p => p[0] === part) || PARTS[0];
+  const showKeys = route.arg === 'keys';
+  const host = h('div', { class: 'set-part set-' + (showKeys ? 'keys' : id) });
+  if (id === 'archive') host.classList.add('set-backup');
   const nav = h('nav', { class: 'set-nav', 'aria-label': 'Settings' }, PARTS.map(([p, name]) => h('a', { href: '#settings/' + p, class: p === id ? 'on' : null, 'aria-current': p === id ? 'true' : null,
     onclick: e => { e.preventDefault(); to(p); } }, name)));
   main.append(h('div', { class: 'page settings even' }, h('h1', { class: 'sr-only' }, 'Settings'), nav, h('div', { class: 'scroller' }, host)));
   const under = () => handLine(nav.querySelector('.on'), id), unlined = on('theme', under); under();
-  const stop = draw(host);
-  if (['archive', 'backup', 'about'].includes(id)) below(host, id);
+  const stop = showKeys ? keys(host) : draw(host, route.arg);
+  if (!showKeys && ['archive', 'about'].includes(id)) below(host, id);
   if (inNav) { inNav = false; nav.querySelector('.on').focus(); }
   const step = by => to(PARTS[(PARTS.findIndex(p => p[0] === id) + by + PARTS.length) % PARTS.length][0]);
   nav.addEventListener('keydown', e => { const by = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]; if (by) { e.preventDefault(); step(by); } });

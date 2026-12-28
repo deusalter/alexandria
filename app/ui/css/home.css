@@ -2,6 +2,10 @@
    Geometry and typography only; every ink, paper, face and rule comes from the active theme.
    Square corners throughout, nothing under 13 px, no all-caps labels, no coloured left-edge boxes. */
 
+html:has(.studio-home) {
+  --sh-leaf-ink: var(--ink);
+  --sh-leaf-soft: var(--ink-soft);
+}
 .page.studio-home {
   --ink: var(--ground-ink);
   --ink-soft: var(--ground-soft);
@@ -25,8 +29,8 @@
 }
 
 html[data-light=night] .page.studio-home {
-  --sh-draft-paper: color-mix(in srgb, var(--leaf) 82%, var(--ink) 10%);
-  --sh-draft-edge: color-mix(in srgb, var(--ink) 24%, var(--rule));
+  --sh-draft-paper: var(--leaf);
+  --sh-draft-edge: color-mix(in srgb, var(--sh-leaf-ink) 28%, var(--rule));
   --sh-draft-shadow: rgba(0, 0, 0, .42);
 }
 
@@ -68,11 +72,18 @@ html[data-light=night] .page.studio-home {
   outline-offset: 2px;
 }
 .sh-chapter:focus-visible {
-  outline: none;
+  outline: none !important;
+  box-shadow: none !important;
 }
 .sh-chapter:focus-visible .sh-sheet {
   outline: 2px solid var(--focus, var(--accent));
   outline-offset: 2px;
+}
+/* When open (selected) and keyboard focus fall on the same chapter, show one crisp mark instead of two nested frames */
+.sh-chapter.is-selected:focus-visible .sh-sheet {
+  outline: none !important;
+  border-color: var(--focus, var(--accent));
+  border-width: 2px;
 }
 
 /* ---------- Header ---------- */
@@ -80,8 +91,8 @@ html[data-light=night] .page.studio-home {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: var(--s-3);
-  flex-wrap: nowrap;
+  gap: 6px var(--s-3);
+  flex-wrap: wrap;
   padding-bottom: calc(12 * var(--u, 1px));
   border-bottom: var(--rule-w, 1px) var(--rule-style, solid) var(--rule);
 }
@@ -89,14 +100,15 @@ html[data-light=night] .page.studio-home {
 .sh-head-left {
   display: flex;
   align-items: baseline;
-  gap: var(--s-3);
-  flex-wrap: nowrap;
+  gap: 4px var(--s-3);
+  flex-wrap: wrap;
   min-width: 0;
   flex: 1 1 auto;
 }
 
 /* Title of the book: no underline at rest; hairline appears only on hover or focus */
 .sh-work-title {
+  flex: 0 0 auto;
   font-family: var(--f-display);
   font-weight: var(--title-weight, 400);
   font-style: var(--title-style, normal);
@@ -120,7 +132,24 @@ html[data-light=night] .page.studio-home {
 
 .sh-works {
   position: relative;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
 }
+.sh-proj-direct {
+  max-width: 15ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sh-folder-heading {
+  margin: 0;
+  border-bottom-color: transparent;
+}
+.sh-quick-host[hidden] { display: none; }
+.page.studio-home .sh-desk.sh-desk-folder { grid-template-columns: minmax(0, 720px); justify-content: center; }
+.page.studio-home .sh-pane-notes.sh-folder-pane { border-left: 0; padding-left: 0; }
+.sh-folder-line-item.is-old .sh-folder-name { color: var(--ink-soft); font-style: italic; }
 .sh-works-btn {
   font-family: var(--f-label);
   font-size: max(13.5px, var(--t-2));
@@ -144,6 +173,8 @@ html[data-light=night] .page.studio-home {
   left: 0;
   z-index: 25;
   min-width: 220px;
+  --ink: var(--sh-leaf-ink);
+  --ink-soft: var(--sh-leaf-soft);
   background: var(--leaf);
   color: var(--ink);
   border: 1px solid var(--ink);
@@ -532,6 +563,9 @@ html[data-light=night] .page.studio-home {
 
 /* 1. Draft: real gathering — lighter opaque paper, soft ambient shadow, word-proportional pile up to ~14px */
 .sh-sheet.form-draft {
+  --ink: var(--sh-leaf-ink);
+  --ink-soft: var(--sh-leaf-soft);
+  color: var(--ink);
   background: var(--sh-draft-paper);
   border: 1px solid var(--sh-draft-edge);
   box-shadow: 0 8px 18px -12px var(--sh-draft-shadow);
@@ -614,10 +648,10 @@ html[data-light=night] .page.studio-home {
   transform: translateY(1px);
 }
 
-/* 4. Empty: dashed outline with only its chapter number */
+/* 4. Empty: pencilled dashed outline with only its chapter number */
 .sh-sheet.form-empty {
   background: transparent;
-  border: 1px dashed color-mix(in srgb, var(--rule) 95%, transparent);
+  border: 1px dashed color-mix(in srgb, var(--ink-soft) 45%, var(--rule));
   box-shadow: none;
 }
 
@@ -674,6 +708,113 @@ html[data-light=night] .page.studio-home {
 .sh-sheet-body.is-thought {
   font-style: italic;
   color: var(--ink);
+}
+
+/* Early book (up to 4 chapters): open non-empty chapter takes the room as a real book leaf, companions beside it */
+.sh-panorama.is-early {
+  --sh-sheet-h: clamp(290px, 36vh, 336px);
+}
+@media (min-width: 1500px) and (min-height: 900px) {
+  .sh-panorama.is-early {
+    --sh-sheet-h: clamp(396px, 40vh, 456px);
+  }
+}
+.sh-panorama.is-early .sh-track {
+  overflow-x: hidden;
+  scrollbar-width: none;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+.sh-strip.is-early {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding-left: 2px;
+  padding-right: 16px;
+}
+.sh-strip.is-early .sh-act {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+.sh-strip.is-early .sh-act-row {
+  width: 100%;
+  gap: clamp(20px, 2vw, 30px);
+}
+.sh-strip.is-early .sh-chapter.is-early-lead {
+  flex: 2.25 1 0%;
+  width: auto;
+  min-width: 0;
+  max-width: 1180px;
+}
+.sh-strip.is-early[data-early-count="1"] .sh-chapter.is-early-lead {
+  max-width: 820px;
+}
+.sh-strip.is-early .sh-chapter:not(.is-early-lead) {
+  flex: 1 1 0%;
+  width: auto;
+  min-width: 0;
+  max-width: 540px;
+}
+.sh-strip.is-early[data-early-count="3"] .sh-chapter:not(.is-early-lead),
+.sh-strip.is-early[data-early-count="4"] .sh-chapter:not(.is-early-lead) {
+  max-width: 340px;
+}
+.sh-sheet.is-early-lead {
+  padding: clamp(20px, 2.2vw, 32px) clamp(24px, 3.4vw, 54px) clamp(14px, 1.5vw, 20px);
+  gap: 10px;
+}
+.sh-sheet-body.is-book-page {
+  flex: 1 1 auto;
+  margin-bottom: 0;
+  max-height: none;
+  max-width: 84ch;
+  display: block;
+  overflow: hidden;
+  -webkit-line-clamp: unset;
+  font-family: var(--f-text);
+  font-size: clamp(15.5px, calc(17 * var(--u, 1px)), 18.5px);
+  line-height: 1.62;
+  color: var(--ink);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 84%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 84%, transparent 100%);
+}
+.sh-leaf-head {
+  font-family: var(--f-display);
+  font-style: var(--title-style, normal);
+  font-weight: var(--title-weight, 400);
+  font-size: clamp(19px, calc(22 * var(--u, 1px)), 25px);
+  line-height: 1.2;
+  letter-spacing: -.01em;
+  color: var(--ink);
+  margin: 0 0 12px;
+}
+.sh-leaf-p {
+  margin: 0;
+  text-indent: 0;
+}
+.sh-leaf-p + .sh-leaf-p {
+  margin-top: 0.45em;
+  text-indent: 1.4em;
+}
+.sh-sheet.is-early-lead .sh-sheet-body.is-early-plan {
+  flex: 1 1 auto;
+  margin-bottom: 0;
+  max-height: none;
+  max-width: 62ch;
+  font-size: clamp(14.5px, calc(15.5 * var(--u, 1px)), 16.5px);
+  line-height: 1.58;
+  -webkit-line-clamp: 9;
+}
+.sh-strip.is-early .sh-sheet.form-empty {
+  border-width: 1.5px;
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--ink-soft) 44%, transparent);
+}
+.sh-strip.is-early .sh-chapter.is-selected.form-empty:focus-visible .sh-sheet {
+  outline: none !important;
+  border-width: 2px;
+  border-style: dashed;
+  border-color: var(--focus, var(--accent));
 }
 
 .sh-sheet-foot {
@@ -781,6 +922,9 @@ html[data-light=night] .page.studio-home {
   height: auto;
   min-height: calc(210 * var(--u, 1px));
   padding: calc(24 * var(--u, 1px)) calc(28 * var(--u, 1px));
+  --ink: var(--sh-leaf-ink);
+  --ink-soft: var(--sh-leaf-soft);
+  color: var(--ink);
   background: color-mix(in srgb, var(--leaf) 48%, #fffdf6);
   border: 1px solid color-mix(in srgb, var(--ink) 22%, var(--rule));
   box-shadow:

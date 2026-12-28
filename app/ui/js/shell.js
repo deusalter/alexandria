@@ -28,7 +28,7 @@ import { store } from './store.js';
 import { placesFollow } from './went.js';
 import { decorate, drew, lightFor, slot, themeOrder, themes, wear } from './themes.js';
 import { drawUnsent, startUnsent } from './unsent.js';
-import { look } from './versions.js';
+import { watchVersions } from './versions.js';
 
 // ---------- the bar ----------
 // Whatever a theme's faces do, the bar fits: it is measured as drawn and takes the first step that holds (bar.css).
@@ -99,6 +99,16 @@ function leave(main) {
   clearPlaceKeys();
   for (const x of [...main.childNodes]) if (!x.matches?.('.dl-dock')) x.remove();
 }
+// Leave the first frame and its entrance to the page. This also runs if
+// the first place could not load and we showed the retry button instead.
+async function afterOpening(runs = []) {
+  if (document.body.classList.contains('in-preview')) return;
+  await Promise.allSettled(runs.map(run => run.finished));
+  await new Promise(requestAnimationFrame);
+  if (window.requestIdleCallback) window.requestIdleCallback(watchVersions, { timeout: 600 });
+  else requestAnimationFrame(watchVersions);
+}
+
 /** A page is seen when its faces are here, and the first one when its words are too, with the bar: nothing then changes its shape before your
     eyes. It is there meanwhile, with the keyboard in it, and nothing holds it longer than a moment. */
 let seeing = 0;
@@ -110,7 +120,7 @@ async function whole(main, ornament, another) {
   if (first) {
     if (state.place.late) return; // drawn again when it is here
     await Promise.race([arriving.then(() => facesHere(600)).then(() => new Promise(requestAnimationFrame)).then(() => facesHere(200)), within(900)]);
-    if (mine !== seeing) return; // drawn again meanwhile, which sees to it
+    if (mine !== seeing || !root.hasAttribute('data-first')) return; // drawn again meanwhile, which sees to it
     fitHead(); delete root.dataset.first;
   } else {
     void main.offsetWidth;
@@ -123,7 +133,7 @@ async function whole(main, ornament, another) {
     all.forEach(el => el.classList.remove('unseen')); runs.forEach(run => run.play());
     return;
   }
-  comes(...all);
+  afterOpening(comes(...all));
 }
 let drawing = 0, rested = false, drawn = null; // drawn: the screen that stands now
 /** A screen or a theme that is not here yet. The screen you left goes at once; the one you are on stays as it is.
@@ -142,7 +152,10 @@ function whenHere(main, name, coming, options) {
     // Whether the server is away or only this page did not come.
     const there = await fetch('icon.png', { method: 'HEAD', cache: 'no-store', signal: AbortSignal.timeout(800) }).then(r => r.ok, () => false);
     if (mine !== drawing) return;
-    delete document.documentElement.dataset.first; // what went wrong is seen
+    if (document.documentElement.hasAttribute('data-first')) {
+      delete document.documentElement.dataset.first; // what went wrong is seen
+      afterOpening();
+    }
     const asking = main.querySelector(':scope > .dl-dock'); // a question beside the place stays, with what you have typed in it
     const says = there ? 'This page could not be opened.' : 'Could not reach the local server.', again = () => { render({ ...options, retrying: true, from, said }); };
     const stood = main.querySelector(':scope > .err');
@@ -374,7 +387,6 @@ export async function start() {
   takeUp().catch(e => console.error(e));
   goOnAdding();
   if (store.get('ten.coming', []).length) import('./places/classics.js').then(m => m.goOnWithTheTen()).catch(() => { /* at the next start */ }); // those of the ten that had not come when the window closed
-  look();
   renewGuide();
   turnDays();
 }

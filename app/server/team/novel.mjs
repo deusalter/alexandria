@@ -8,11 +8,13 @@ import { getDraft } from '../manuscripts/draft.mjs';
 import { assertManuscriptId, formatChapterId, formatChapterKey, manuscriptDir, manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
 import { agentAccess } from '../notes/privacy.mjs';
 import { filterOutboundItems } from '../memory/privacy.mjs';
-import { listNotes, validateRelPath } from '../notes/store.mjs';
+import { listNotes, projectNotes, validateRelPath } from '../notes/store.mjs';
 import { castFor } from '../people/index.mjs';
 import { keyOf } from '../people/cast.mjs';
 import { cutBy, plain, takesOut } from './hand.mjs';
 import { closed, struck } from '../../ui/desk/withheld.js';
+import { compareNoteOrder, folderTier, isLivingCore, isOldPaper } from '../../ui/studio/living.js';
+export { compareNoteOrder, folderTier, isLivingCore, isOldPaper };
 
 const filePath = (archiveDir, id) => safeResolve(manuscriptDir(archiveDir, id), 'belongs.json');
 const under = (path, folder) => path.toLowerCase().startsWith(folder.toLowerCase() + '/');
@@ -30,7 +32,7 @@ export async function novelOf(archiveDir, id, notes = null) {
   const { title } = await metaOf(archiveDir, id); let said = null;
   try { const o = JSON.parse(await fs.readFile(filePath(archiveDir, id), 'utf8')); if (o && Array.isArray(o.folders)) said = o; } catch (e) { if (e.code !== 'ENOENT' && !(e instanceof SyntaxError)) throw e; }
   if (said) return { id, title, folders: said.folders.filter((f) => typeof f === 'string' && f), showFirst: said.showFirst === true, guessed: false };
-  const like = foldersOf(notes || await everyNote(archiveDir)).filter((f) => keyOf(nameOf(f)) === keyOf(title || '')).sort((a, b) => a.length - b.length);
+  const like = foldersOf(notes || await projectNotes(archiveDir, { foldersOnly: true })).filter((f) => keyOf(nameOf(f)) === keyOf(title || '')).sort((a, b) => a.length - b.length);
   return { id, title, folders: like.slice(0, 1), showFirst: false, guessed: true };
 }
 
@@ -97,17 +99,19 @@ export async function reachOf(archiveDir, novel, about) {
   const its = notes.filter((n) => inFolders(n.path, novel.folders)).map((n) => ({ path: n.path, title: n.title || nameOf(n.path).replace(/\.md$/i, ''), also: n.aliases || [], words: n.words, open: n.allowAgents && access(n.path).allowed }));
   const page = about.path && its.find((n) => n.path.toLowerCase() === about.path.toLowerCase()), called = about.name || page?.title || '';
   const texts = new Map(draft.manuscript.chapters.map((c) => [c.n, plain(draft.texts[formatChapterKey(c.n)]?.text || '')])), line = lineOf(cast, called, texts);
-  const own = page || (called && (its.find((n) => [n.title, ...n.also].some((s) => keyOf(s) === keyOf(called))) || its.find((n) => alike(n.title, called)))) || null;
+  const ranked = [...its].sort((a, b) => folderTier(a.path, novel.folders) - folderTier(b.path, novel.folders));
+  const own = page || (called && (ranked.find((n) => [n.title, ...n.also].some((s) => keyOf(s) === keyOf(called))) || ranked.find((n) => alike(n.title, called)))) || null;
   const thread = threadOf(cast, line, about);
   const where = line ? Object.keys(line.at).map(Number).sort((a, b) => a - b).filter((n) => chapters.some((c) => c.n === n && c.open)) : [];
-  return { draft, cast, texts, thread, much: (n) => line?.at[n]?.length || 0, chapters, notes: its, name: line?.name || about.name || null, names: [about.name, line?.name, ...(line?.also || []), ...(called && own ? [own.title, ...own.also] : [])].filter(Boolean), page: own?.open ? own.path : null, where: about.n && !where.includes(about.n) ? [about.n, ...where] : where };
+  return { draft, cast, texts, thread, folders: novel.folders || [], much: (n) => line?.at[n]?.length || 0, chapters, notes: its, name: line?.name || about.name || null, names: [about.name, line?.name, ...(line?.also || []), ...(called && own ? [own.title, ...own.also] : [])].filter(Boolean), page: own?.open ? own.path : null, where: about.n && !where.includes(about.n) ? [about.n, ...where] : where };
 }
 
-/** The notes that name them, the one that does it most first; their own page is not among them. What you wrote to yourself in one is not looked at. */
+/** The notes that name them, living folders before old paper and the one that does it most first; their own page is not among them. What you wrote to yourself in one is not looked at. */
 export async function namingThem(archiveDir, reach, most = 12) {
   const others = new Set((reach.cast.lines || []).map((l) => [l.name, ...l.also]).filter((l) => !l.some((n) => reach.names.includes(n))).flatMap((l) => l.flatMap(partsOf))), forms = [...new Set(reach.names.flatMap((n) => [n, ...partsOf(n).filter((w) => !others.has(w))]))]; if (!forms.length) return [];
-  const got = await Promise.all(reach.notes.filter((n) => n.open && n.path !== reach.page).map(async (n) => { const text = closed(struck(plain(await fs.readFile(safeResolve(archiveDir, 'memory', 'notes', ...n.path.split('/')), 'utf8').catch(() => '')))); return [n.path, Math.max(...forms.map((s) => times(s, text)))]; }));
-  return got.filter(([, n]) => n).sort((a, b) => b[1] - a[1]).slice(0, most).map(([path]) => path);
+  const roots = reach.folders || [];
+  const got = await Promise.all(reach.notes.filter((n) => n.open && n.path !== reach.page).map(async (n) => { const text = closed(struck(plain(await fs.readFile(safeResolve(archiveDir, 'memory', 'notes', ...n.path.split('/')), 'utf8').catch(() => '')))); return [n.path, Math.max(...forms.map((s) => times(s, text))), folderTier(n.path, roots)]; }));
+  return got.filter(([, n]) => n).sort((a, b) => a[2] - b[2] || b[1] - a[1]).slice(0, most).map(([path]) => path);
 }
 
 // ---- what goes further than you asked ----
@@ -156,7 +160,7 @@ export function threadOf(cast, line, about) {
 /** What you may have meant, the likeliest first: [{ kind: name | words | chapter | note | novel, title, about }]. near: the paragraph you are in. */
 export function couldBe(reach, novel, about, near = '') {
   const { cast, chapters } = reach;
-  const said = about.part?.words.trim() || '', named = (l, text) => [l.name, ...l.also].some((s) => { const i = text.indexOf(s); return i >= 0 && !/[\p{L}\p{N}]/u.test((text[i - 1] || '') + (text[i + s.length] || '')); }), is = (l, text) => [l.name, ...l.also].some((s) => keyOf(s) === keyOf(text)), meant = said && nameFor(said, reach), exact = meant ? [{ name: meant }] : cast.lines.filter((l) => is(l, said)), page = about.path?.split('/').at(-1).replace(/\.md$/i, '');
+  const said = about.part?.words.trim() || '', named = (l, text) => [l.name, ...l.also].some((s) => { const i = text.indexOf(s); return i >= 0 && !/[\p{L}\p{N}]/u.test((text[i - 1] || '') + (text[i + s.length] || '')); }), is = (l, text) => [l.name, ...l.also].some((s) => keyOf(s) === keyOf(text)), meant = said && nameFor(said, reach), exact = about.selectionOnly ? [] : meant ? [{ name: meant }] : cast.lines.filter((l) => is(l, said)), page = about.path?.split('/').at(-1).replace(/\.md$/i, '');
   const much = (l) => Object.values(l.at).reduce((n, x) => n + x.length, 0), people = (text) => cast.lines.filter((l) => l.kind !== 'threads' && !(page && is(l, page)) && text && named(l, text)).sort((a, b) => much(b) - much(a)).map((l) => nameFor(l.name, reach) || l.name), names = [...new Set([...exact.map((l) => l.name), ...people(said), ...people(near)])].slice(0, 4).map((name) => ({ kind: 'name', title: name, about: { ...about, name } }));
   const { name: _, ...bare } = about, words = about.part && !exact.length ? [{ kind: 'words', title: short(said, 60), about: bare }] : [], c = chapters.find((x) => x.n === about.n), chapter = c ? [{ kind: 'chapter', title: c.title || `Chapter ${chapters.indexOf(c) + 1}`, about: { n: c.n } }] : page ? [{ kind: 'note', title: page, about: { path: about.path } }] : [];
   return [...(exact.length ? names : [...words, ...(words.length ? names : [])]), ...chapter, ...(exact.length || words.length ? [] : names), { kind: 'novel', title: novel.title, about: {} }];
