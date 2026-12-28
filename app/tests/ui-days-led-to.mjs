@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // UI test: years of days. A link to a day goes to that very day and stays at it; a tag in a day finds the others; today takes a
 // daily template as a page, with its properties and the days beside it, and offers the names of your notes after [[.
+import { notesAt } from './helpers/daybook.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -23,7 +24,7 @@ try {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, reducedMotion: 'reduce' });
   await authenticateContext(ctx, srv);
   const page = await ctx.newPage(); page.setDefaultTimeout(patient(12000)); page.on('pageerror', e => errors.push(e.message));
-  const at = async hash => { await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory${hash}`); await page.waitForSelector('.db.scroller .db-day'); };
+  const at = async hash => { await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant${notesAt(hash)}`); await page.waitForSelector('.db.scroller .db-day'); };
   /** How far under the top of the page this day begins, once the typefaces are here and nothing moves any more. */
   const top = id => page.evaluate(async id => {
     await document.fonts.ready;
