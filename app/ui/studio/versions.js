@@ -52,10 +52,24 @@ export function makeVersions(o) {
     if (!key) o.announce?.(diff.length ? 'Changed since: ' + diff.map((x) => x.name).join(', ') + '.' : 'Nothing has changed since.');
   }
   let shown = null;
-  const own = (k) => k === 'q' || k === 'li', draws = { picture: (p) => h('span', { class: 'picture' }, p.text), note: (p) => h('span', { class: 'ed-mark', title: p.text }), ref: (p) => h('span', { class: 'ed-ref' }, p.text), em: (p) => h('em', null, p.text), strong: (p) => h('strong', null, p.text), 'em strong': (p) => h('em', null, h('strong', null, p.text)) };
+  const own = (k) => k === 'q' || k === 'li', special = { picture: (p) => h('span', { class: 'picture' }, p.text), note: (p) => h('span', { class: 'ed-mark', title: p.text }), ref: (p) => h('span', { class: 'ed-ref' }, p.text) };
+  const dress = (p) => {
+    if (!p.c) return p.text;
+    if (special[p.c]) return special[p.c](p);
+    let node = p.text;
+    for (const k of p.c.split(' ')) {
+      if (k === 'em') node = h('em', null, node);
+      else if (k === 'strong') node = h('strong', null, node);
+      else if (k === 'u') node = h('u', null, node);
+      else if (k === 'mark') node = h('mark', null, node);
+      else if (k === 'strike') node = h('s', null, node);
+      else if (k === 'sc') node = h('span', { class: 'sc' }, node);
+    }
+    return node;
+  };
   function page(c) {
     if (!c) { then.hidden = true; then.replaceChildren(); return; }
-    const paint = (l) => l.parts.map((p) => { const x = draws[p.c]?.(p) || p.text; return p.op ? h(p.op < 0 ? 'del' : 'ins', null, x) : x; }), out = []; let before = '';
+    const paint = (l) => l.parts.map((p) => { const x = dress(p); return p.op ? h(p.op < 0 ? 'del' : 'ins', null, x) : x; }), out = []; let before = '';
     if (!c.order) { const t = compare(c.w?.title || '', c.s ? c.s.title : c.w.title, true)[0]; out.push(h('div', { class: 'ed-opening' }, t ? paint(t) : c.name)); before = 'opening'; }
     const [then0, now0] = c.order ? [c.then, c.now] : [unheaded(c.then, c.w?.title || ''), unheaded(c.now, c.s?.title || '')];
     for (const l of compare(then0, now0, !!c.order)) {
