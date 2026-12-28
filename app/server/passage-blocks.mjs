@@ -18,7 +18,8 @@ const name = id => typeof id === 'string' && id.trim() === id && !!id;
 // Each paragraph belongs to its own chapter, even if the question starts in another.
 export function anchorPlaces(anchor, first, archiveMap) {
   if (!anchor?.quote || !/^t-[^:]+:/.test(first)) return first ? [{ ref: first, textId: anchor?.textId }] : [];
-  const blocks = !anchor.blockRefs && archiveMap ? archiveMap.anchorBlocks || [] : null;
+  const foot = archiveMap?.anchorFootnotes?.get(first);
+  const blocks = !anchor.blockRefs && archiveMap ? (foot ? [foot] : archiveMap.anchorBlocks || []) : null;
   const ids = passageBlocks({ ...anchor, ref: first }, blocks);
   return ids?.map(ref => ({ ref, textId: ref.split(':')[0] })) ?? null;
 }

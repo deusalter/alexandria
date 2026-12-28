@@ -101,9 +101,10 @@ export function resolveAnchorRef(anchor) {
  * Scan the archive on disk to build exact textId -> workId and annotationId -> { workId, textId } maps,
  * covering preface texts (`t-<slug>-pre-1`), suffixed duplicate IDs (`t-<slug>-3-2`), and custom IDs.
  */
+// Pass a block for a single earlier question or a work id for all the questions in a book.
 export async function loadArchiveExclusionMap(archiveDir, first = null) {
   const anchorText = first?.split(':')[0];
-  let anchorBlocks;
+  const anchorBlocks = first ? [] : undefined, anchorFootnotes = first ? new Map() : undefined;
   const textToWork = new Map();
   const annotationToWork = new Map();
   const footnoteToBlock = new Map();
@@ -136,23 +137,20 @@ export async function loadArchiveExclusionMap(archiveDir, first = null) {
 
     const textDir = safeResolve(bookDir, 'text');
     const textFiles = await fs.readdir(textDir).catch(() => []);
-    let following = false;
+    let following = first === workId;
     for (const f of anchorText ? textFiles.sort(naturalSort) : textFiles) {
       if (!f.endsWith('.json')) continue;
       if (isSyncTempFile(f) || parseConflictFilename(f, textFiles, { allowAmbiguous: true }) !== null) continue;
       const doc = await readJsonIfExists(safeResolve(textDir, f), null);
       if (doc && typeof doc.id === 'string' && doc.id.trim()) {
         textToWork.set(doc.id.trim(), workId);
-        if (doc.id === anchorText) {
-          const foot = Array.isArray(doc.footnotes) && doc.footnotes.find(fn => fn?.id === first);
-          if (foot) anchorBlocks = [{ id: first, text: (foot.paragraphs || []).join('\n\n') }];
-          else { following = true; anchorBlocks = []; }
-        }
+        if (doc.id === anchorText) following = true;
         if (following && Array.isArray(doc.blocks)) for (const b of doc.blocks) anchorBlocks.push(b);
         if (Array.isArray(doc.footnotes)) {
           for (const fn of doc.footnotes) {
             if (fn && typeof fn.id === 'string' && fn.id.trim() && typeof fn.block === 'string' && fn.block.trim()) {
               footnoteToBlock.set(fn.id.trim(), fn.block.trim());
+              if (following) anchorFootnotes.set(fn.id, { id: fn.id, text: Array.isArray(fn.paragraphs) ? fn.paragraphs.join('\n\n') : fn.text });
             }
           }
         }
@@ -187,7 +185,7 @@ export async function loadArchiveExclusionMap(archiveDir, first = null) {
   const entries = await entriesForRules(archiveDir, rules);
   const chapters = await chaptersForRules(archiveDir, rules);
   const former = await formerRefs(archiveDir);
-  return { textToWork, annotationToWork, footnoteToBlock, knownWorks, entries, chapters, former, anchorBlocks };
+  return { textToWork, annotationToWork, footnoteToBlock, knownWorks, entries, chapters, former, anchorBlocks, anchorFootnotes };
 }
 
 /** Which chapters shared a number, for the `chapters` of a map given to `matchExclusion`; null when no rule is about a chapter. */

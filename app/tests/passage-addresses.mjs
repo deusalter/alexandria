@@ -7,6 +7,7 @@ import { ensureArchiveLayout, loadArchive } from '../server/archive.mjs';
 import { ArchiveIndex } from '../server/index-db.mjs';
 import { previewOutbound, setAllowance, setExclusion } from '../server/memory/privacy.mjs';
 import { filterPriorTurnsForPrivacy, previewConversationOutbound, saveThreadRecord } from '../server/agents/threads.mjs';
+import { gatherContext } from '../server/agents/knows.mjs';
 import { passageBlocks } from '../server/passage-blocks.mjs';
 
 const work = 'w-bell', one = 't-bell-1', two = 't-bell-2', rang = 'The bell rang.';
@@ -33,6 +34,7 @@ try {
   await write('books/w-bell/text/002.json', { id: two, workId: work, n: 2, title: 'By day', blocks: more, footnotes: [] });
   const threadId = 's-12';
   await saveThreadRecord(dir, { id: threadId, surface: 'reader', prompt: 'What day?', anchor: across, turns: [] });
+  await saveThreadRecord(dir, { id: 's-13', surface: 'reader', prompt: 'When?', anchor: saw(last, across.quote), turns: [] });
   await write('notes/w-bell.jsonl', { id: 'a-1', workId: work, textId: one, target: first, start: 0, end: 1, quote: rang + '\n\n' + rang, further: [{ block: second, start: 0, end: rang.length }] });
   const index = new ArchiveIndex(dir).open();
   try {
@@ -42,7 +44,15 @@ try {
   } finally { index.close(); }
   const archive = await loadArchive(dir);
   assert.deepEqual(archive.annotations[0].unplacedBlocks, [second]);
-  assert.deepEqual(archive.summons[0].anchor.blockRefs, [last, next]);
+  assert.deepEqual(archive.summons.find(s => s.id === threadId).anchor.blockRefs, [last, next]);
+  const earlier = async mode => {
+    const context = await gatherContext(dir, { mode, anchor: { textId: two, block: two + ':2' } });
+    return context.earlierThreads.map(t => t.id).sort();
+  };
+  assert.deepEqual(await earlier('ask'), ['s-12', 's-13']);
+  await setExclusion(dir, next, true);
+  for (const mode of ['ask', 'explain']) assert.deepEqual(await earlier(mode), []);
+  await setExclusion(dir, next, false);
   for (const gap of [' ', '\n\n']) {
     assert.deepEqual(passageBlocks(saw(first, [rang, rang].join(gap)), blocks), [first, second]);
     assert.deepEqual(passageBlocks(saw(one + ':3', ['alpha', 'beta alpha', 'beta'].join(gap)), blocks), blocks.slice(2, 5).map(b => b.id));

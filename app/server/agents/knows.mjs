@@ -27,6 +27,7 @@ import {
 } from '../memory/index.mjs';
 import { readAllowedLinkedNote } from '../memory/linked-notes.mjs';
 import { askedFor, findPassages } from '../search.mjs';
+import { anchorPlaces, bookWords, notePlace } from '../passage-blocks.mjs';
 import { AGENT_DISPLAY_NAME } from './cli.mjs';
 import { given } from '../../ui/desk/withheld.js';
 
@@ -112,11 +113,7 @@ function extractBlockText(block, { withEmphasis = false } = {}) {
         text = out;
       }
     }
-  } else if (Array.isArray(block.lines)) {
-    text = block.lines
-      .map((l) => (typeof l === 'string' ? l : (l && typeof l.text === 'string' ? l.text : '')))
-      .join('\n');
-  }
+  } else text = bookWords(block);
   if (block.speaker) text = `${block.speaker}: ${text}`;
   return text.trim();
 }
@@ -630,10 +627,11 @@ async function loadPartB(archiveDir, {
       bIdx = m ? Math.max(0, Number(m[1]) - 1) : 0;
     }
 
-    // Privacy check on anchor ref & chapter/work.
-    if (exclusions.items.length > 0) {
-      if (matchExclusion(exclusions, aRef, { workId, textId }, archiveMap)) continue;
-    }
+    const places = anchorPlaces({ ...data.anchor, quote: row.anchor_quote }, aRef, archiveMap);
+    if (!places || places.some(({ ref, textId: chapter }) =>
+      leftOutSet.has(ref) || leftOutSet.has(chapter) ||
+      matchExclusion(exclusions, ref, { workId, textId: chapter || textId }, archiveMap) ||
+      (ref !== aRef && textCitesAfterHorizon(ref, chapterIdxById, horizon, horizonBlocks)))) continue;
 
     const rawPrompt = given(String(row.prompt || data.prompt || '')).trim();
     const rawResp = Array.isArray(data.response) ? data.response.join(' ') : String(data.response || '');
@@ -874,6 +872,10 @@ async function loadPartD(archiveDir, {
 
     const annRef = typeof row.id === 'string' && row.id.trim() ? row.id.trim() : target || textId;
     if (leftOutSet.has(annRef) || (target && leftOutSet.has(target)) || leftOutSet.has(textId)) continue;
+    const parts = notePlace(row);
+    if (parts.unplacedBlocks || parts.further?.some(({ block }) =>
+      leftOutSet.has(block) || textCitesAfterHorizon(block, chapterIdxById, horizon, horizonBlocks) ||
+      matchExclusion(exclusions, block, { workId, textId, kind: 'block' }, archiveMap))) continue;
 
     if (exclusions.items.length > 0) {
       if (matchExclusion(exclusions, annRef, { workId, textId, kind: 'note' }, archiveMap)) continue;
@@ -1396,7 +1398,7 @@ export async function gatherContext(
     exclusionsForAgents(resolvedArchiveDir),
     readBookLeftOut(resolvedArchiveDir, workId),
   ]);
-  const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(resolvedArchiveDir) : null;
+  const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(resolvedArchiveDir, summonRows.length ? workId : null) : null;
   const leftOutSet = new Set(leftOutDoc.leftOut.map((x) => x.ref));
   const isRefExcluded = (ref, meta = {}) => (
     exclusions.items.length > 0 && Boolean(matchExclusion(exclusions, ref, { workId, ...meta }, archiveMap))
