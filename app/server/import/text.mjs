@@ -109,7 +109,30 @@ function isUnderlinedHeadingChunk(rawLines) {
 }
 
 function unwrapProseLines(lines) {
-  return collapseProseWhitespace(joinWrappedLines(lines.map((l) => l.trim())));
+  const trimmed = lines.map((l) => l.trim()).filter(Boolean);
+  if (!trimmed.length) return { text: '', endsSoftHyphen: false, lineHyphenAt: [] };
+  const endsSoftHyphen = /\p{L}\u00AD$/u.test(trimmed[trimmed.length - 1]);
+  const lineHyphenAt = [];
+  let text = '';
+  for (let i = 0; i < trimmed.length; i++) {
+    const part = collapseProseWhitespace(trimmed[i]);
+    if (!part) continue;
+    if (!text) {
+      text = part;
+      continue;
+    }
+    const prevEndedSoft = /\p{L}\u00AD$/u.test(trimmed[i - 1]);
+    if (prevEndedSoft && /^\p{L}/u.test(part)) {
+      text += part;
+      continue;
+    }
+    const joined = joinWrappedLines([text, part]);
+    if (/\p{L}[-\u2010\u2011]$/u.test(text) && !/--$/.test(text) && /^\p{L}/u.test(part) && joined.charAt(text.length) === ' ') {
+      lineHyphenAt.push(text.length - 1);
+    }
+    text = joined;
+  }
+  return { text, endsSoftHyphen, lineHyphenAt };
 }
 
 const DANGLING_PROSE_END_RE =
@@ -213,6 +236,12 @@ function looksLikeVerseChunk(rawLines, { docNarrowCol = 0 } = {}) {
   }
 
   const pairs = trimmed.length - 1;
+  // Hard-wrapped prose with hyphenated line breaks ("dis-\ntorted") is never verse.
+  for (let i = 0; i < pairs; i++) {
+    if (/\p{L}[-\u00AC\u00AD\u2010\u2011]$/u.test(trimmed[i]) && !/--$/.test(trimmed[i]) && /^\p{Ll}/u.test(trimmed[i + 1])) {
+      return false;
+    }
+  }
   if (wrappedCount / pairs >= 0.35) return false;
 
   if (classifyNarrowWrappedProse(trimmed, { docNarrowCol }).isNarrowProse) {
@@ -320,8 +349,15 @@ function parsePlainTextItems(bodyText) {
     // 4. Markdown-style `>` quoted lines in plain text
     if (rawLines.every((l) => /^ {0,3}>\s?/.test(l))) {
       const stripped = rawLines.map((l) => l.replace(/^ {0,3}>\s?/, ''));
-      const text = unwrapProseLines(stripped);
-      if (text) items.push({ kind: 'quote', text });
+      const unwrapped = unwrapProseLines(stripped);
+      if (unwrapped.text) {
+        items.push({
+          kind: 'quote',
+          text: unwrapped.text,
+          ...(unwrapped.endsSoftHyphen ? { endsSoftHyphen: true } : {}),
+          ...(unwrapped.lineHyphenAt.length ? { lineHyphenAt: unwrapped.lineHyphenAt } : {}),
+        });
+      }
       continue;
     }
 
@@ -345,8 +381,15 @@ function parsePlainTextItems(bodyText) {
           });
         }
       } else {
-        const text = unwrapProseLines(rawLines);
-        if (text) items.push({ kind: 'quote', text });
+        const unwrapped = unwrapProseLines(rawLines);
+        if (unwrapped.text) {
+          items.push({
+            kind: 'quote',
+            text: unwrapped.text,
+            ...(unwrapped.endsSoftHyphen ? { endsSoftHyphen: true } : {}),
+            ...(unwrapped.lineHyphenAt.length ? { lineHyphenAt: unwrapped.lineHyphenAt } : {}),
+          });
+        }
       }
       continue;
     }
@@ -371,9 +414,14 @@ function parsePlainTextItems(bodyText) {
     }
 
     // 7. Normal prose paragraph (unwrap hard-wrapped lines cleanly!)
-    const text = unwrapProseLines(rawLines);
-    if (text) {
-      items.push({ kind: 'p', text });
+    const unwrapped = unwrapProseLines(rawLines);
+    if (unwrapped.text) {
+      items.push({
+        kind: 'p',
+        text: unwrapped.text,
+        ...(unwrapped.endsSoftHyphen ? { endsSoftHyphen: true } : {}),
+        ...(unwrapped.lineHyphenAt.length ? { lineHyphenAt: unwrapped.lineHyphenAt } : {}),
+      });
     }
   }
 
@@ -572,8 +620,8 @@ export async function importTextBuffer(archiveDir, buffer, filename = 'document.
     throw httpError(400, 'This file is binary and not plain text.');
   }
 
-  const rawText = stripSoftHyphens(decodeTextBuffer(buf)).replace(/\r\n?/g, '\n');
-  if (!rawText.trim()) {
+  const rawText = decodeTextBuffer(buf).replace(/\r\n?/g, '\n');
+  if (!stripSoftHyphens(rawText).trim()) {
     throw httpError(400, 'The text file contains no readable text.');
   }
 
