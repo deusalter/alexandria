@@ -12,6 +12,10 @@ export function prepare(dir) {
       kind: 'read', start: new Date(d).toISOString(), end: new Date(d + 1500000).toISOString(),
       from, to: from + 4500, seconds: 1500, words: 4500, paceWords: 4500, paceSeconds: 1500, pages: 18, printed: false };
   });
+  // A brief return at noon must not turn six evenings into seven days.
+  const noon = +new Date(2026, 9, 23, 12);
+  rows.push({ ...rows[5], id: 'brief-return', start: new Date(noon).toISOString(), end: new Date(noon + 20000).toISOString(),
+    from: 0, to: 60, seconds: 20, words: 60, paceSeconds: 20, paceWords: 60, pages: .24 });
   fs.writeFileSync(path.join(folder, '2026-10.jsonl'), rows.map(r => JSON.stringify(r)).join('\n') + '\n');
 }
 

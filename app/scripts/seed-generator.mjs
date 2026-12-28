@@ -2207,13 +2207,27 @@ export async function generateSyntheticArchive(options) {
     await atomicWriteFile(notesPath, payload, 'utf8');
   });
 
-  await runPool(plan.manuscriptPlans, concurrency, async (msPlan) => {
+  const msBaseMs = Date.UTC(2025, 0, 1);
+  const msCount = plan.manuscriptPlans.length;
+  const indexedMsPlans = plan.manuscriptPlans.map((msPlan, msIdx) => ({ msPlan, msIdx }));
+  await runPool(indexedMsPlans, concurrency, async ({ msPlan, msIdx }) => {
     const msDir = safeResolve(archiveDir, 'manuscripts', msPlan.msId);
     await ensureDir(msDir);
-    for (const cf of msPlan.chFiles) {
-      await atomicWriteFile(safeResolve(msDir, cf.file), cf.content, 'utf8');
+    const dirBaseMs = msBaseMs + (msCount - 1 - msIdx) * 86400_000;
+    let latestMs = dirBaseMs;
+    for (let idx = 0; idx < msPlan.chFiles.length; idx++) {
+      const cf = msPlan.chFiles[idx];
+      const chPath = safeResolve(msDir, cf.file);
+      await atomicWriteFile(chPath, cf.content, 'utf8');
+      const tMs = dirBaseMs + (idx + 1) * 1000;
+      latestMs = tMs;
+      const tSec = tMs / 1000;
+      await fs.utimes(chPath, tSec, tSec);
     }
-    await atomicWriteJson(safeResolve(msDir, 'manuscript.json'), msPlan.meta);
+    const metaPath = safeResolve(msDir, 'manuscript.json');
+    await atomicWriteJson(metaPath, msPlan.meta);
+    const metaSec = latestMs / 1000;
+    await fs.utimes(metaPath, metaSec, metaSec);
   });
 
   await runPool(plan.memoryPlans, concurrency, async (memPlan) => {
