@@ -923,7 +923,12 @@ export function searchFor(show = host.hidden, keepFocus = false, words = null, f
   make = h('button', { type: 'button', class: 'fi-make', 'aria-label': 'New note', hidden: true, ...keyed('Shift Enter'), onclick: toNamed });
   chips = h('div', { class: 'fi-chips' }); list = h('div', { class: 'fi-list', id: 'hits', role: 'listbox', 'aria-label': 'Found' }); see = h('div', { class: 'fi-see', tabindex: -1 });
   browse = h('button', { type: 'button', class: 'word fi-browse', ...keyed('F2'), onclick: commandsPage }, 'Commands', h('kbd', { 'aria-hidden': 'true' }, 'F2'));
-  host.append(h('div', { class: 'fi-field' }, field, browse, h('button', { type: 'button', class: 'word', onclick: () => searchFor(false) }, 'Close')), chips, h('div', { class: 'fi-body' }, list, see));
+  const sheet = h('div', { class: 'fi-sheet' },
+    h('div', { class: 'fi-field' }, field, browse, h('button', { type: 'button', class: 'word', onclick: () => searchFor(false) }, 'Close')),
+    chips,
+    h('div', { class: 'fi-body' }, list, see),
+  );
+  host.append(sheet);
   const got = asked.get(typed); asked.clear(); if (got) stood = { words: typed, got }; // since you closed it, something may have been written or taken out
   study(); look(); field.focus(); field.select();
   lastNotes().then(got => {
@@ -954,7 +959,11 @@ export function searchFor(show = host.hidden, keepFocus = false, words = null, f
 const staying = () => { if (!host.contains(document.activeElement)) field.focus({ preventScroll: true }); };
 export const searching = () => !host.hidden;
 
-host.addEventListener('click', () => { if (searching() && document.activeElement === document.body) field.focus(); });
+host.addEventListener('click', e => {
+  if (!searching()) return;
+  if (e.target === host) { searchFor(false); return; }
+  if (document.activeElement === document.body) field.focus();
+});
 host.addEventListener('keydown', e => {
   if (e.key.length > 1 && e.key !== 'Escape') upToDate();
   const inField = e.target === field, place = e.target.closest('.fi-place'), page = Math.max(1, Math.floor(list.clientHeight / 60)), by = { ArrowDown: 1, ArrowUp: -1, PageDown: page, PageUp: -page }[e.key];
