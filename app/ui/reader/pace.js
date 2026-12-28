@@ -72,10 +72,12 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
     if (keep !== true) shown = null;
     draw();
   }
-  function noteSign() {
+  function noteSign(schedule = false) {
     lastSign = Date.now();
     if (idle) {
       idle = false;
+      moved();
+    } else if (schedule) {
       moved();
     }
   }
@@ -93,6 +95,13 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
     const part = inSight(flow, sight(), speaking);
     if (!part) return pause();
     const next = { book: id, ...part, kind: speaking ? 'listen' : aside() ? 'aside' : 'read' };
+    const viewChanged = !shown || shown.from !== next.from || shown.to !== next.to || shown.chapter !== next.chapter || shown.kind !== next.kind;
+    if (viewChanged || skip) {
+      lastSign = Date.now();
+      idle = false;
+    } else if (idle) {
+      return;
+    }
     const changed = !sent || sent.from !== next.from || sent.to !== next.to || sent.chapter !== next.chapter || sent.kind !== next.kind;
     if (pulse && !changed && !skip && !speaking) {
       const away = Date.now() - lastSign;
@@ -115,9 +124,11 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
   }
   function moved(jump = false) {
     if (dead) return;
-    lastSign = Date.now();
-    idle = false;
-    if (jump === true) skip = true;
+    if (jump === true) {
+      lastSign = Date.now();
+      idle = false;
+      skip = true;
+    }
     clearTimeout(timer);
     timer = setTimeout(() => { timer = null; sample(); }, flow.type.turned ? 260 : 180);
     draw();
@@ -128,10 +139,10 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
   for (const name of ['blur', 'pagehide', 'alexandria:closing']) window.addEventListener(name, () => pause(), options);
   window.addEventListener('focus', wake, options);
   document.addEventListener('visibilitychange', visibility, options);
-  for (const name of ['click', 'keyup', 'focusin']) document.addEventListener(name, moved, options);
-  for (const name of ['keydown', 'pointerdown', 'pointermove', 'wheel']) document.addEventListener(name, noteSign, { ...options, passive: true });
-  const unhear = ctx.voice?.hear(what => { if (what === 'state' || what === 'sentence') moved(); });
-  root.addEventListener('scroll', moved, { ...options, capture: true });
+  for (const name of ['click', 'keyup', 'focusin']) document.addEventListener(name, () => noteSign(true), options);
+  for (const name of ['keydown', 'pointerdown', 'pointermove', 'wheel']) document.addEventListener(name, () => noteSign(false), { ...options, passive: true });
+  const unhear = ctx.voice?.hear(what => { if (what === 'state' || what === 'sentence') noteSign(true); });
+  root.addEventListener('scroll', () => noteSign(true), { ...options, capture: true });
   const timerId = setInterval(() => { if (!timer) sample(true); }, 5000);
   moved();
   return {

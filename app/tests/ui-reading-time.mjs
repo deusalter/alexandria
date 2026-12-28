@@ -72,20 +72,28 @@ await check('idle threshold scales with spread size and pace, never under two mi
   ok(limits.fastSpread > 120_000 && limits.fastSpread < limits.slowSpread, 'scales with pace');
   equal(limits.listening, Infinity, 'listening aloud never idles');
 
-  // Verify live pace.js behavior with a fake clock installed BEFORE mount so setInterval uses fake time.
+  // Verify live pace.js behavior with a paused fake clock installed BEFORE mount so setInterval uses fake time.
   const p2 = await t.page(chapter, { init: () => {
     window.__clockCalls = [];
+    window.__clockPace = null;
     const orig = window.fetch;
-    window.fetch = (u, o) => {
+    window.fetch = async (u, o) => {
+      const res = await orig.call(window, u, o);
       if (String(u?.url ?? u).includes('/api/reading/clock') && o?.body) {
-        try { window.__clockCalls.push(JSON.parse(o.body)); } catch {}
+        try {
+          window.__clockCalls.push(JSON.parse(o.body));
+          const ans = await res.clone().json();
+          if (ans?.pace) window.__clockPace = ans.pace;
+        } catch {}
       }
-      return orig.call(window, u, o);
+      return res;
     };
   } });
   await p2.clock.install({ time: new Date('2026-12-26T20:00:00Z') });
+  await p2.clock.pauseAt(new Date('2026-12-26T20:00:00Z'));
   await p2.reload();
   await p2.waitForSelector('.book .blk');
+  await p2.evaluate(() => document.fonts.ready);
   const waitClock = async (pred, msg) => {
     for (let i = 0; i < 40; i++) {
       const calls = await p2.evaluate(() => window.__clockCalls.slice());
@@ -94,22 +102,25 @@ await check('idle threshold scales with spread size and pace, never under two mi
     }
     throw new Error(msg + ': ' + JSON.stringify(await p2.evaluate(() => window.__clockCalls.slice(-6))));
   };
-  await p2.clock.fastForward(1000);
+  await p2.clock.runFor(1000);
   await waitClock(cs => cs.some(c => c.event === 'focus'), 'initial focus');
-  // Find the exact threshold for the currently visible words (at least 120s)
+  // Let any initial post-mount layout settle finish its debounce before measuring the idle window.
+  await p2.clock.runFor(500);
+  // Find the exact threshold for the currently visible words at the reader's own pace (at least 120s).
   const thresholdMs = await p2.evaluate(async () => {
     const { idleLimit } = await import('/ui/reader/pace.js');
     const last = window.__clockCalls.findLast(c => c.view);
     const words = last?.view ? last.view.to - last.view.from : 200;
-    return idleLimit(words, null, 'read');
+    return idleLimit(words, window.__clockPace, 'read');
   });
   ok(thresholdMs >= 120_000, 'threshold never under two minutes: ' + thresholdMs);
   await p2.evaluate(() => { window.__clockCalls.length = 0; });
-  // Advance just under threshold: pulses still fire while within threshold
-  await p2.clock.fastForward(thresholdMs - 10_000);
+  // Advance in steps up to just under threshold: pulses still fire while within threshold.
+  await p2.clock.fastForward(Math.floor(thresholdMs / 2));
   await waitClock(cs => cs.some(c => c.event === 'pulse'), 'pulses while active within threshold');
-  // Advance past threshold with zero input: emits idle blur and then stops pulsing
-  await p2.clock.fastForward(25_000);
+  await p2.clock.fastForward(thresholdMs - Math.floor(thresholdMs / 2) - 10_000);
+  // Advance past threshold with zero input: emits idle blur and then stops pulsing.
+  await p2.clock.fastForward(20_000);
   const afterIdle = await waitClock(
     cs => cs.some(c => c.event === 'blur' && c.idle >= Math.floor(thresholdMs / 1000)),
     'emits idle blur with elapsed seconds since last sign',
@@ -117,15 +128,15 @@ await check('idle threshold scales with spread size and pace, never under two mi
   const idleBlur = afterIdle.find(c => c.event === 'blur' && c.idle >= Math.floor(thresholdMs / 1000));
   const blurIdx = afterIdle.indexOf(idleBlur);
   equal(afterIdle.slice(blurIdx + 1).filter(c => c.event === 'pulse').length, 0, 'no pulses after idle blur');
-  // Advance another 30s while still idle: remains completely silent (zero pulses)
+  // Advance another 30s while still idle: remains completely silent (zero pulses).
   const countAtBlur = afterIdle.length;
   await p2.clock.fastForward(30_000);
   await new Promise(r => setTimeout(r, 150));
   equal(await p2.evaluate(() => window.__clockCalls.length), countAtBlur, 'remains completely silent while idle');
-  // Turning the page counts as reading and resumes immediately
+  // Turning the page counts as reading and resumes immediately.
   await p2.evaluate(() => { window.__clockCalls.length = 0; });
   await p2.keyboard.press('ArrowRight');
-  await p2.clock.fastForward(1000);
+  await p2.clock.runFor(1000);
   await waitClock(cs => cs.some(c => c.event === 'focus' || c.event === 'move'), 'page turn resumes clock');
 });
 await check('one choice stops the clock across windows', async () => {
