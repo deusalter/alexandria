@@ -1,5 +1,6 @@
 // library empty do=tests/looks/reader-reference.mjs
-import { createSampleEpub, selectSubstringInBlock } from '../ui-harness.mjs';
+import { createSampleEpub } from '../ui-harness.mjs';
+import { select } from '../helpers/reader.mjs';
 
 const ref = n => '<a href="ch2.xhtml#fn-' + n + '" id="fnref-' + n + '" role="doc-noteref"><sup>' + n + '</sup></a>';
 const text = (n, words) => '<a id="fn-' + n + '" href="ch1.xhtml#fnref-' + n + '">[' + n + ']</a> ' + words;
@@ -16,10 +17,11 @@ export const bells = () => createSampleEpub({ title: 'The Bell Book', author: 'W
 ] });
 
 export async function write(p) {
-  await p.evaluate(() => AX.state.page.flow.setType({ turned: true, size: 20 }));
+  if (!await p.evaluate(() => AX.state.page.flow.type.turned)) await p.keyboard.press('Alt+p');
   await p.waitForSelector('.book.turned .fnref');
   await p.evaluate(() => document.fonts.ready);
-  await selectSubstringInBlock(p, '.column .blk:has(.fnref)', 'kingfisher flew out');
+  const block = await p.locator('.column .blk:has(.fnref)').first().getAttribute('data-block');
+  await select(p, block, 'kingfisher flew out');
   await p.locator('.selbar:visible').getByRole('button', { name: 'Note', exact: true }).click();
   await p.waitForFunction(() => document.activeElement?.matches('.nt'));
   await p.keyboard.insertText('Is the bell still there?');

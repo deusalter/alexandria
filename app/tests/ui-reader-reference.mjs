@@ -9,13 +9,19 @@ await t.runner.check('narrow facing pages lend the words to one leaf and return 
   const p = await t.page('#reader/' + work.id, { query: '?theme=proof&light=night&nohint' });
   const leaf = p.locator('.reference-leaf:not([hidden])'), refs = p.locator('.column .fnref'), mark = p.locator('mark.hl').first();
   const clear = async el => {
-    await leaf.waitFor();
+    await leaf.waitFor({ timeout: 3000 }).catch(async () => {
+      throw Error(JSON.stringify(await p.evaluate(() => ({
+        url: location.hash, narrow: AX.state.page.flow.geo.narrow, turned: AX.state.page.flow.type.turned,
+        focus: document.activeElement.className, refs: [...document.querySelectorAll('.fnref')].map(e => e.dataset.note),
+        items: AX.state.page.items.right.map(it => [it.kind, it.id, it.open, it.el.hidden]),
+      }))));
+    });
     const box = await leaf.boundingBox(), r = await el.boundingBox();
     ok(box.y >= r.y + r.height || box.y + box.height <= r.y, JSON.stringify({ box, r }));
     ok(box.x >= 0 && box.x + box.width <= 1281 && box.y >= 0 && box.y + box.height <= 801, JSON.stringify(box));
     ok(await leaf.evaluate(el => /^rgb\(/.test(getComputedStyle(el).backgroundColor)), 'opaque paper');
   };
-  await write(p); await clear(mark);
+  await write(p); await clear(mark); console.log('opened the editor');
   await p.keyboard.press('Escape'); await leaf.waitFor({ state: 'hidden' });
   await p.waitForFunction(() => document.querySelector('mark.hl')?.dataset.a && !document.querySelector('mark.hl').dataset.a.includes('draft-'));
   equal(await refs.allTextContents(), ['1', '2']);
@@ -23,14 +29,14 @@ await t.runner.check('narrow facing pages lend the words to one leaf and return 
   await refs.first().click(); await clear(refs.first());
   ok((await leaf.innerText()).includes('chapel bell'), 'first note');
   await refs.nth(1).click(); await clear(refs.nth(1));
-  ok((await leaf.innerText()).includes('17 March'), 'second note');
+  ok((await leaf.innerText()).includes('17 March'), 'second note'); console.log('opened both references');
   await refs.nth(1).click(); await leaf.waitFor({ state: 'hidden' });
   await mark.click(); await clear(mark);
   equal(await leaf.locator('.nt').innerText(), 'Is the bell still there?');
   await leaf.locator('.lf-close').click(); await leaf.waitFor({ state: 'hidden' });
   await refs.first().click(); await leaf.waitFor(); await p.mouse.click(100, 120);
   await leaf.waitFor({ state: 'hidden' });
-  await p.keyboard.press('Control+k'); await p.locator('#finder input').fill('bell still there');
+  console.log('dismissed the saved note'); await p.keyboard.press('Control+k'); await p.locator('#finder input').fill('bell still there');
   await p.waitForFunction(() => document.querySelector('.fi-list[aria-busy=false]')?.innerText.includes('Is the bell still there?'));
   await p.keyboard.press('Enter'); await clear(mark);
   equal(await leaf.locator('.nt').innerText(), 'Is the bell still there?');

@@ -31,7 +31,14 @@ export function noteLeaf(flow) {
     it.open = true;
     const note = printed ? 'Note ' + ref.textContent : 'Your note';
     const leaf = openLeaf({
-      host: page.page, anchor: line, className: 'reference-leaf', label: note, body: el,
+      host: page.page, anchor: line,
+      bounds: () => {
+        const r = line(), middle = innerWidth / 2;
+        if (!geo.spread || !r) return null;
+        return { left: r.left < middle ? 12 : middle + 12, right: r.left < middle ? middle - 12 : innerWidth - 12,
+          top: 12, bottom: innerHeight - 54 * geo.scale };
+      },
+      className: 'reference-leaf', label: note, body: el,
       focus: false, from: ref,
       ignoreOutside: target => printed ? ref.contains(target) : target.closest?.('mark[data-a]')?.dataset.a.split(' ').includes(it.id),
       onClose({ from }) {
