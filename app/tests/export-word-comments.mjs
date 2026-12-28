@@ -62,5 +62,19 @@ try {
   assert.match(missing.warnings.join(' '), /comment/i);
   write('Nothing to send.<!-- For myself. -->');
   assert.equal(new AdmZip((await exportManuscriptDocx(dir, id)).buffer).getEntry('word/comments.xml'), null);
+  const issues = [];
+  const ticks = await read(draft(p(says('Before ') + ref(0) + says('the tide') + ref(1) + says(' and after.')), comment(0,p(says('One `'))) + comment(1,p(says('Two `')))));
+  write(ticks.chapters[0].text);
+  const tickDoc = new AdmZip((await exportManuscriptDocx(dir, id)).buffer);
+  const sent = tickDoc.readAsText('word/comments.xml');
+  if (!sent.includes('One `') || !sent.includes('Two `') || !tickDoc.readAsText('word/document.xml').includes('the tide')) issues.push('literal backticks');
+  const code = await read(draft(p(says('return ') + '<w:commentRangeStart w:id="0"/>' + says('x;') + '<w:commentRangeEnd w:id="0"/>' + ref(0), 'CodeBlock') + p(says('Prose.')), comment(0,p(says('Review.')))));
+  if (!code.chapters[0].text.includes('```\nreturn x;\n```')) issues.push('code changed');
+  write(code.chapters[0].text);
+  const codeDoc = new AdmZip((await exportManuscriptDocx(dir, id)).buffer);
+  if (!codeDoc.readAsText('word/comments.xml').includes('Review.')) issues.push('missing comment on code');
+  const outside = await read(draft(p(says('First ') + '<w:commentRangeStart w:id="0"/>' + says('here.')) + '<w:commentRangeEnd w:id="0"/>' + p(says('Later.')), comment(0,p(says('Look.')))));
+  if (outside.chapters[0].text.includes('ax-word-start') || !outside.warnings.length) issues.push('stale start');
+  assert.deepEqual(issues, []);
 } finally { fs.rmSync(dir, {recursive:true,force:true}); }
 console.log('failed: 0');

@@ -1,7 +1,7 @@
 ﻿// bring-in empty do=tests/looks/word-comments.mjs
 import { p, says, word, head } from '../helpers/word-draft.mjs';
 
-export default async ({ page }) => {
+export default async ({ page, shot }) => {
   const range = '<w:commentRangeStart w:id="0"/>' + says('the last boat') + '<w:commentRangeEnd w:id="0"/><w:r><w:commentReference w:id="0"/></w:r>';
   const body = head('Landfall') + p(says('It was already dark by the time we reached the harbour. We could see the lights of ') + range + says(' moving towards the point.')) +
     p(says('For the first time since our arrival the tide was running out. To the west a narrow strip of sand was already visible beneath the cliffs.'));
@@ -19,4 +19,11 @@ export default async ({ page }) => {
   const words = (await page.locator('.ed-commented').allTextContents()).join('');
   if (words !== 'the last boat') throw Error('Passage: ' + JSON.stringify(words));
   if (await page.locator('.writing-page .ed-mark').count() !== 1) throw Error('One mark per comment');
+  await shot('margin');
+  await page.setViewportSize({ width: 640, height: 800 });
+  await page.waitForSelector('.writing-page.narrow .ed-mark');
+  await page.click('.writing-page.narrow .ed-mark');
+  await page.waitForSelector('.desk-dock .word-reply .nt:has-text("just before dawn")', { timeout: 4000 });
+  const by = await page.locator('.desk-dock .word-signed').allTextContents();
+  if (by.join('|') !== 'An Editor, 17 May 2021|A Reader, 18 May 2021') throw Error('Signatures: ' + by.join('|'));
 };
