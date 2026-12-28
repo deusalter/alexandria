@@ -1393,8 +1393,10 @@ export async function writeImportedWork(archiveDir, {
   signal = null,
   builtOnly = false, // read the source and hand back its chapters, cover and pictures; nothing is written
 }) {
-  mendBrokenWordsInBook(workMeta, builtTexts);
-  if (builtOnly) return { workMeta, builtTexts, cover, assets };
+  if (builtOnly) {
+    mendBrokenWordsInBook(workMeta, builtTexts);
+    return { workMeta, builtTexts, cover, assets };
+  }
   const checkAbort = () => {
     if (signal && signal.aborted) throw makeWriteAbortError();
   };
@@ -1409,6 +1411,7 @@ export async function writeImportedWork(archiveDir, {
   const workId = workMeta.id;
   const bookDir = safeResolve(archiveDir, 'books', workId);
   const existedBefore = await pathExists(bookDir);
+  mendBrokenWordsInBook(workMeta, builtTexts);
   const kept = await keepNumbers(archiveDir, workMeta, builtTexts); // null for a book that is new here
   if (kept) ({ meta: workMeta, texts: builtTexts } = kept);
   const metaPath = safeResolve(bookDir, 'meta.json');
