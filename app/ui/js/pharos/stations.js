@@ -234,6 +234,7 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
       if (marked || !picked.length) return;
       marked = true;
       didMark = true;
+      cue.hidden = true;
       const quote = picked.map((s) => s.text).join(' ').trim();
       markedQuote = quote;
       quotedOnSheet = false;
@@ -487,6 +488,7 @@ function engravedStar(name, isLit) {
       carry.hidden = false;
       quoteBtn.classList.remove('is-used');
       quoteBtn.textContent = 'Quote';
+      syncCue();
       editor.focus({ preventScroll: true });
       announce('Returned quotation to card.');
     };
@@ -500,7 +502,7 @@ function engravedStar(name, isLit) {
     );
     const editor = h('textarea', { class: 'ph-editor', rows: '9', 'aria-label': 'Write a line', placeholder: '' });
     editor.value = draftText;
-    editor.addEventListener('input', () => { draftText = editor.value; writeDraft(draftText); errEl.hidden = true; errEl.textContent = ''; });
+    editor.addEventListener('input', () => { draftText = editor.value; writeDraft(draftText); errEl.hidden = true; errEl.textContent = ''; syncCue(); });
 
     const quoteIntoSheet = () => {
       if (saving) return;
@@ -510,6 +512,7 @@ function engravedStar(name, isLit) {
       desk.classList.add('is-quoted');
       carry.hidden = true;
       quoteBtn.classList.add('is-used');
+      syncCue();
       editor.focus({ preventScroll: true });
       announce('Quoted Moby-Dick onto your page.');
     };
@@ -563,6 +566,12 @@ function engravedStar(name, isLit) {
     const sheet = h('div', { class: 'ph-sheet' }, sheetQuote, editor, h('div', { class: 'ph-sheet-foot' }, errEl, continueBtn));
     const desk = h('div', { class: quotedOnSheet ? 'ph-desk is-quoted' : 'ph-desk' }, sheet, carry);
     const cue = h('p', { class: 'ph-cue' }, 'Now write.');
+    const syncCue = () => {
+      const acted = quotedOnSheet || draftText.trim().length > 0;
+      cue.hidden = acted;
+      continueBtn.classList.toggle('is-ready', acted);
+    };
+    syncCue();
     const wrap = h('div', { class: 'ph-station ph-s3' }, desk, cue);
     layer.append(wrap);
 

@@ -60,9 +60,12 @@ try {
         return {
           text: el.textContent.trim(),
           taken: btn ? btn.getAttribute('aria-pressed') === 'true' : null,
-          getIt: !!el.querySelector('a[href^="https:"]'),
         };
       });
+      const rest = document.querySelector('.ph-ag-rest');
+      const restText = rest ? rest.textContent.trim() : '';
+      const restSettings = Boolean(rest?.querySelector('a[href="#settings/agents"]'));
+      const externalInstalls = document.querySelectorAll('.ph-agents a[href^="https:"]').length;
       const openBtn = document.querySelector('.ph-open-lib');
       const r = openBtn.getBoundingClientRect();
       const winH = document.querySelector('.ph-win-view').getBoundingClientRect().height;
@@ -70,25 +73,25 @@ try {
       const sourceText = document.querySelector('.ph-sources')?.textContent || '';
       const isLeft = document.documentElement.dataset.nav === 'left';
       return {
-        isLeft, head, headH: headRect.height, headW: headRect.width, brandW, bareHead, winCount: wins.length, winH, frames, agents, leaveAll, sourceText,
+        isLeft, head, headH: headRect.height, headW: headRect.width, brandW, bareHead, winCount: wins.length, winH, frames, agents, restText, restSettings, externalInstalls, leaveAll, sourceText,
         openInView: r.bottom <= window.innerHeight + 1 && r.top >= 0 && r.height >= 28,
       };
     });
     if (check1280.head === 'none' || check1280.bareHead || (check1280.isLeft ? check1280.headW < 200 || check1280.headH < 700 : check1280.headH > 70) || check1280.brandW < 40) {
       throw new Error('Navigation bar collapsed after Sunrise -> Make it yours: ' + JSON.stringify(check1280));
     }
-    if (check1280.winCount !== 6 || !check1280.frames.every((u) => u.includes('preview=1'))) {
+    if (check1280.winCount !== 6 || !check1280.frames.every((u) => u.includes('preview=1') && u.includes('nav=top'))) {
       throw new Error('Expected 6 live preview windows: ' + JSON.stringify(check1280));
     }
     if (
-      check1280.agents.length !== 3 ||
+      check1280.agents.length !== 2 ||
       check1280.agents[0].taken !== true ||
       check1280.agents[1].taken !== true ||
-      check1280.agents[2].taken !== null ||
-      !check1280.agents[2].getIt ||
-      !/Not installed/i.test(check1280.agents[2].text)
+      check1280.externalInstalls !== 0 ||
+      !check1280.restSettings ||
+      !/Antigravity/i.test(check1280.restText)
     ) {
-      throw new Error('Who may help must take found signed-in agents by default and show Not installed + Get it for missing ones: ' + JSON.stringify(check1280.agents));
+      throw new Error('Who may help must show only installed agents plus one quiet line to Settings for missing ones: ' + JSON.stringify(check1280));
     }
     if (!check1280.openInView) throw new Error('Open your library must fit inside 1280x800 without scrolling');
     if (check1280.leaveAll) throw new Error('Leave all as they are must not appear beside Open your library');
@@ -112,10 +115,15 @@ try {
       throw new Error('1920x1080 look windows or bottom air off: ' + JSON.stringify({ check1280: check1280.winH, check1920 }));
     }
 
-    // Clicking a look changes the whole page theme immediately without remounting setup
+    // Clicking a look changes the whole page theme immediately without remounting setup; arrow keys move through radiogroup
     await page.locator('.ph-win[data-theme-id="legenda"]').click();
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'legenda');
     if (!(await page.locator('.ph-setup').isVisible())) throw new Error('Theme click tore down Make it yours');
+    await page.locator('.ph-win[data-theme-id="legenda"]').focus();
+    await page.keyboard.press('ArrowRight');
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'tacet');
+    await page.keyboard.press('ArrowLeft');
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'legenda');
 
     // Switching to night turns BOTH the page and ALL six preview windows to night, with strong button contrast in Legenda night
     await page.evaluate(() => window.AX.setLight('night'));
@@ -481,6 +489,47 @@ try {
         throw new Error('Bring them in should stay on Setup, mark pharos.done, and update preview shelves to #library: ' + JSON.stringify(afterTen));
       }
       await darkCtx.close();
+
+      // Left-bar navigation mode (?nav=left): stations stay full-bleed with left rail hidden, Setup & Library land cleanly beside the left rail
+      const leftCtx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'reduce' });
+      await authenticateContext(leftCtx, freshSrv);
+      const lp = await leftCtx.newPage();
+      lp.setDefaultTimeout(process.env.CI ? 30000 : 15000);
+      await lp.route('**/api/import/found', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '{"obsidian":[],"calibre":[],"zotero":[],"books":[]}' }));
+      await lp.goto(`${freshSrv.baseUrl}/ui/index.html?nohint&nav=left#pharos?station=1`);
+      await lp.waitForSelector('.ph-s1 .ph-spread .ph-sent');
+      const leftNight = await lp.evaluate(() => {
+        const mr = document.getElementById('main').getBoundingClientRect();
+        const head = getComputedStyle(document.getElementById('head')).display;
+        return { left: Math.round(mr.left), w: Math.round(mr.width), vw: window.innerWidth, head };
+      });
+      if (leftNight.left !== 0 || leftNight.w !== leftNight.vw || leftNight.head !== 'none') {
+        throw new Error('Left bar leaked into Pharos night station: ' + JSON.stringify(leftNight));
+      }
+      await lp.goto(`${freshSrv.baseUrl}/ui/index.html?nohint&nav=left#pharos?station=4`);
+      await lp.waitForSelector('.ph-sunrise .ph-sunrise-next');
+      await lp.locator('.ph-sunrise-next').click();
+      await lp.waitForSelector('.ph-setup .ph-open-lib');
+      const leftSetup = await lp.evaluate(() => {
+        const hr = document.getElementById('head').getBoundingClientRect();
+        const mr = document.getElementById('main').getBoundingClientRect();
+        const or = document.querySelector('.ph-open-lib').getBoundingClientRect();
+        return { headW: Math.round(hr.width), mainLeft: Math.round(mr.left), openInView: or.bottom <= window.innerHeight + 1 };
+      });
+      if (leftSetup.headW < 200 || leftSetup.mainLeft < 200 || !leftSetup.openInView) {
+        throw new Error('Left bar Setup landing broken at 1920x1080: ' + JSON.stringify(leftSetup));
+      }
+      await lp.locator('.ph-open-lib').click();
+      await lp.waitForSelector('.page.library', { timeout: 10000 });
+      const leftLib = await lp.evaluate(() => ({
+        nav: document.documentElement.dataset.nav,
+        headW: Math.round(document.getElementById('head').getBoundingClientRect().width),
+        inPharos: document.body.classList.contains('in-pharos') || document.body.classList.contains('in-pharos-setup'),
+      }));
+      if (leftLib.nav !== 'left' || leftLib.headW < 200 || leftLib.inPharos) {
+        throw new Error('Library arrival with left bar broken: ' + JSON.stringify(leftLib));
+      }
+      await leftCtx.close();
     } finally {
       await freshSrv.stop(true).catch(() => {});
     }
