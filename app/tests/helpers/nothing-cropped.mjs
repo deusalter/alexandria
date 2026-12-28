@@ -46,19 +46,13 @@ export const VIEWPORTS = [
   { id: '1280@150%', width: 1280, height: 800, fontSize: '24px' },
 ];
 
-  // Deliberate exceptions, each with a concise reason. Kept short on purpose.
+// Deliberate exceptions, each with a concise reason. Kept short on purpose.
 export const EXCEPTIONS = [
   {
     kind: 'low-contrast',
     place: '*',
     match: /\.sh-chapter\.is-dim|\.yr-dim|\.st-book\.dim|\.offered/,
     reason: 'Intentionally dimmed inactive/unowned items (hover/selection restores full contrast).',
-  },
-  {
-    kind: 'low-contrast',
-    place: '*',
-    match: /\.m-spine|\.m-title|\.m-author/,
-    reason: 'Mordant book spines and faces are painted onto a sibling watercolour <canvas>, invisible to CSS backgroundColor.',
   },
   {
     kind: 'text-overlap',
@@ -352,17 +346,31 @@ export async function auditPage(page) {
       const l1 = relLum(c1), l2 = relLum(c2);
       return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
     };
-    const effectiveBg = (el) => {
-      const chain = [];
-      for (let cur = el; cur && cur.nodeType === 1; cur = cur.parentElement) chain.push(cur);
+    const effectiveBg = (el, r) => {
+      const cx = Math.min(vw - 2, Math.max(2, (Math.max(0, r.left) + Math.min(vw, r.right)) / 2));
+      const cy = Math.min(vh - 2, Math.max(2, (Math.max(0, r.top) + Math.min(vh, r.bottom)) / 2));
+      const hitStack = document.elementsFromPoint(cx, cy);
+      const idx = hitStack.findIndex((n) => n === el || n.contains(el));
+      const chain = idx >= 0 ? hitStack.slice(idx) : [];
+      if (!chain.length) {
+        for (let cur = el; cur && cur.nodeType === 1; cur = cur.parentElement) chain.push(cur);
+      }
       let bg = [255, 255, 255, 1];
+      let painted = false;
       for (let i = chain.length - 1; i >= 0; i--) {
         const node = chain[i];
+        if (node.tagName === 'CANVAS' || node.tagName === 'IMG') { painted = true; continue; }
         const cs = getComputedStyle(node);
         const op = parseFloat(cs.opacity);
         const effOp = Number.isFinite(op) ? op : 1;
         const c = parseColor(cs.backgroundColor);
-        if (c[3] > 0) bg = composite([c[0], c[1], c[2], c[3] * effOp], bg);
+        if (c[3] > 0) {
+          bg = composite([c[0], c[1], c[2], c[3] * effOp], bg);
+          if (c[3] * effOp >= 0.95) painted = false;
+        }
+        if (c[3] < 0.5 && cs.backgroundImage && cs.backgroundImage !== 'none' && node !== document.body && node !== document.documentElement) {
+          painted = true;
+        }
         const before = getComputedStyle(node, '::before');
         if (before && before.content !== 'none' && before.position === 'absolute') {
           const bc = parseColor(before.backgroundColor);
@@ -371,10 +379,11 @@ export async function auditPage(page) {
           if (bc[3] > 0 && bw >= nr.width * 0.75 && bh >= nr.height * 0.75) {
             const bop = parseFloat(before.opacity);
             bg = composite([bc[0], bc[1], bc[2], bc[3] * effOp * (Number.isFinite(bop) ? bop : 1)], bg);
+            if (bc[3] * effOp * (Number.isFinite(bop) ? bop : 1) >= 0.95) painted = false;
           }
         }
       }
-      return bg;
+      return painted ? null : bg;
     };
     const effectiveOpacity = (el) => {
       let op = 1;
@@ -520,11 +529,16 @@ export async function auditPage(page) {
         if (r.bottom > 0 && r.top < vh && r.right > 0 && r.left < vw) {
           const fgRaw = parseColor(cs.color);
           const op = effectiveOpacity(el);
-          const bg = effectiveBg(el);
-          const fg = composite([fgRaw[0], fgRaw[1], fgRaw[2], fgRaw[3] * op], bg);
-          const ratio = contrastRatio(fg, bg);
-          if (ratio < 4.45) {
-            add('low-contrast', el, `contrast ${ratio.toFixed(2)}:1 (< 4.5, ${Math.round(parseFloat(cs.fontSize))}px)`, el.textContent);
+          // Skip transparent-fill text (background-clip:text / SVG stitch overlays) and faded-out chrome
+          if (fgRaw[3] >= 0.05 && op >= 0.05) {
+            const bg = effectiveBg(el, r);
+            if (bg) {
+              const fg = composite([fgRaw[0], fgRaw[1], fgRaw[2], fgRaw[3] * op], bg);
+              const ratio = contrastRatio(fg, bg);
+              if (ratio < 4.45) {
+                add('low-contrast', el, `contrast ${ratio.toFixed(2)}:1 (< 4.5, ${Math.round(parseFloat(cs.fontSize))}px)`, el.textContent);
+              }
+            }
           }
         }
       }
@@ -550,8 +564,8 @@ export async function auditPage(page) {
       if (rect.width < 1 || rect.height < 1) continue;
       if (rect.bottom < 0 || rect.top > vh || rect.right < 0 || rect.left > vw) continue;
 
-      // Range clipping against viewport or clipping ancestor (skip turned book pagination columns)
-      if ((rect.left < clip.left - 2 || rect.right > clip.right + 2) && !hasValidEllipsisOrFade(el) && !el.closest('.book.turned .column')) {
+      // Range clipping against viewport or clipping ancestor (skip turned book pagination columns & off-edge shelf items)
+      if ((rect.left < clip.left - 2 || rect.right > clip.right + 2) && !hasValidEllipsisOrFade(el) && !el.closest('.book.turned .column') && !el.closest('.shelf')) {
         // Ignore if element is inside a horizontally scrollable container
         let scrollsX = false;
         for (let cur = el.parentElement; cur && cur.nodeType === 1; cur = cur.parentElement) {
@@ -577,8 +591,8 @@ export async function auditPage(page) {
         textRuns.push({ el, l, t, r: ri, b, h: b - t, layer, txt: txt.trim().slice(0, 30) });
       }
 
-      // Word-split check: only inspect text nodes that actually wrapped across 2+ lines
-      if (clientRects.length >= 2) {
+      // Word-split check: only inspect text nodes that actually wrapped across 2+ lines (skip CSS auto-hyphenation)
+      if (clientRects.length >= 2 && cs.hyphens !== 'auto') {
         let m;
         wordRe.lastIndex = 0;
         while ((m = wordRe.exec(txt))) {
