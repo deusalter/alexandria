@@ -37,3 +37,6 @@ const none = ({ last }) => import('./no-backup.js').then(m => m.remind(last)).ca
 
 on('check', announce);
 on('backup', none);
+on('import:kept', () => {
+  if (window.alexandriaDesktop?.chooseFolder) import('./no-backup.js').then(m => m.offerBackup()).catch(() => {});
+});

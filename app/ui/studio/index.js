@@ -191,6 +191,8 @@ export function mount(host, route, ctx) {
     if (left === null) return; const moved = u.transactions.some((t) => t.annotation(structural));
     if (u.docChanged) left = moved ? stands(inChapter(Math.min(left, u.startState.doc.length), u.startState), u.state) ?? Math.min(left, u.state.doc.length) : u.changes.mapPos(left, 1);
     if (moved || !u.docChanged || !u.transactions.some((t) => (t.isUserEvent('input') && !t.isUserEvent('input.replace')) || t.isUserEvent('delete'))) return;   // a word replaced everywhere is not written here
+    const today = new Date().toDateString();
+    if (store.get('writtenDay.' + ms.id, '') !== today) store.set('writtenDay.' + ms.id, today);
     const here = () => { left = st().selection.main.head; since = 0; mine = 240; }; if (!mine || !gone()) return here();
     u.changes.iterChanges((a, b, c, d) => { since += Math.max(b - a, d - c); }); if (since > mine) here();
   }

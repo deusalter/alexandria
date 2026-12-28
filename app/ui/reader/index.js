@@ -133,16 +133,16 @@ export function mount(host, route, ctx) {
     bedFolios: (P, sheetIdx, spread, rtl) => {
       if (!bookPages) return { leftNum: '', leftOf: '', leftCh: '', rightNum: '', rightOf: '', rightCh: '' };
       const c = book.chapter(P.id);
-      const chName = sheetIdx === 0 ? '' : printed(c?.title || c?.label || '', book.lang);
+      const chName = sheetIdx === 0 || c?.range ? '' : printed(c?.title || c?.label || '', book.lang);
       return bookPages.bedFolios(P, sheetIdx, spread, rtl, { printMode: usingPrintPages(), chapterName: chName });
     },
     onCount(P) { if (P === flow.active) bookPages?.sync(P, 'settle'); },
     onReflow(P) { if (P) { bookPages?.sync(P, 'reflow'); flow.syncFolios(); } },
-    onChapter(P) { if (flow.type.turned) ctx.closeExplain?.({ silent: true }); P.flow = flow; P.bookPages = bookPages; bookPages?.sync(P, 'settle'); setTimeout(() => { if (!dead) original?.leaves(P.col); }); setTimeout(notes.left); returns.then((r) => r?.opened(P)); quoting.then((q) => q?.opened(P)); for (const b of file ? P.chapter.blocks : []) for (const x of [b, ...(b.pageBreaks || [])]) if (x.page && x.pageLabel) leaves.set(x.page, x.pageLabel); ctx.opened?.(P); if (visit.on) late = true; else opened(P.id); if (trail.length && trail.at(-1).to !== P.id) { if (visit.on) trail.at(-1).to = P.id; else trail = []; } paint(); },
+    onChapter(P) { if (flow.type.turned) ctx.closeExplain?.({ silent: true }); notes.leaf.close(); P.flow = flow; P.bookPages = bookPages; bookPages?.sync(P, 'settle'); setTimeout(() => { if (!dead) original?.leaves(P.col); }); setTimeout(notes.left); returns.then((r) => r?.opened(P)); quoting.then((q) => q?.opened(P)); for (const b of file ? P.chapter.blocks : []) for (const x of [b, ...(b.pageBreaks || [])]) if (x.page && x.pageLabel) leaves.set(x.page, x.pageLabel); ctx.opened?.(P); if (visit.on) late = true; else opened(P.id); if (trail.length && trail.at(-1).to !== P.id) { if (visit.on) trail.at(-1).to = P.id; else trail = []; } paint(); },
     // Reading on puts the app's bar out of the way; turning back brings it. Being put somewhere is neither.
     onPlace(p, went) { if (!flow.type.turned) { if (p.read && at && p.book !== at.book) ctx.quiet?.(p.block != null && p.book > at.book); else if (p.block == null) ctx.quiet?.(false); } at = p; bookPages?.sync(flow.active, 'settle'); passage.moved(went); tellPlace(); }, onTrouble: (e, again) => trouble(e, again),
-    onTurn() { ctx.closeExplain?.({ silent: true }); look?.close(); noteActivity(); if (flow.type.turned) away(true); },
-    onSet(gone) { noteActivity(); panel.resize(); look?.resize(); passage.set(gone); fitFoot(); },   // a face that came late moves the margin the panel stands on
+    onTurn() { ctx.closeExplain?.({ silent: true }); notes.leaf.close(); look?.close(); noteActivity(); if (flow.type.turned) away(true); },
+    onSet(gone) { notes.leaf.resize(); noteActivity(); panel.resize(); look?.resize(); passage.set(gone); fitFoot(); },   // a face that came late moves the margin the panel stands on
   });
   let lastActiveAt = performance.now();
   const noteActivity = () => { lastActiveAt = performance.now(); bookPages?.pause(); };
@@ -260,11 +260,11 @@ export function mount(host, route, ctx) {
       where = `${formatPage(pos.page)} of ${formatPage(pos.total)}`;
       approx = !pos.certain;
     }
-    const leftText = !scan && !usingPrintPages() && !pos.inEnd && pos.chapterPages > 1 && pos.leftInChapter > 0
+    const leftText = !c.range && !scan && !usingPrintPages() && !pos.inEnd && pos.chapterPages > 1 && pos.leftInChapter > 0
       ? `${formatPage(pos.leftInChapter)} left in this chapter`
       : '';
-    const name = top ? '' : c.title || c.label;
-    const from = trail.at(-1), to = from && 'Back to ' + (from.textId === from.to ? 'where you were' : printed(book.chapter(from.textId).label || book.chapter(from.textId).title, book.lang)), says = to || name;
+    const name = top || c.range ? '' : c.title || c.label;
+    const from = trail.at(-1), to = from && 'Back to ' + (from.textId === from.to || book.chapter(from.textId)?.range ? 'where you were' : printed(book.chapter(from.textId).label || book.chapter(from.textId).title, book.lang)), says = to || name;
     // Set only when it says something else: each word put on the page is work for all of it, and a button you stand on stays.
     if (says !== placed && to) place.replaceChildren(h('button', { type: 'button', class: 'way-back', ...keyed('Alt ←'), onclick: back }, to), count, leftEl);
     else if (says !== placed) place.replaceChildren(...(name ? [h('bdi', { class: 'read-name' + (capitals(name) ? ' capitals' : '') }, printed(name, book.lang))] : []), count, leftEl);
@@ -495,7 +495,7 @@ export function mount(host, route, ctx) {
     digitalPage: (n) => {
       if (scan || !Number.isInteger(n) || n < 1 || n > bookPages.total) return null;
       const loc = bookPages.locatePage(n), ch = book.chapter(loc.textId);
-      return { textId: loc.textId, localPage: loc.localPage, localPages: loc.localPages, goto: true, page: loc.page, pageLabel: formatPage(loc.page), quote: `Page ${formatPage(loc.page)}` + (ch?.title ? ` · ${ch.title}` : '') };
+      return { textId: loc.textId, localPage: loc.localPage, localPages: loc.localPages, goto: true, page: loc.page, pageLabel: formatPage(loc.page), quote: `Page ${formatPage(loc.page)}` + (ch?.title && !ch.range ? ` · ${ch.title}` : '') };
     },
     go: async (p) => { if (!panel.from) panel.from = spot(); const there = await go(p); highlight(looking); return there; }, back: () => { const p = panel.from; panel.from = null; returning = p && comeBack(p); },
     stay: () => { const p = panel.from; panel.from = null; const now = flow.place(); if (p && now && (now.textId !== p.textId || now.block !== p.block || now.at !== p.at)) { trail.push({ ...p, to: flow.active.id, pushed: true }); landed(p); } else if (p) { landed(); } },
@@ -779,7 +779,7 @@ export function mount(host, route, ctx) {
   root.addEventListener('click', (e) => {
     const a = e.target.closest?.('.fnref'); if (!a) return; e.preventDefault();
     const P = flow.active, it = P?.items.right.find((x) => x.kind === 'book' && x.id === a.dataset.note), el = it?.el || P?.notes.get(a.dataset.note); if (!el) return;
-    if (it) { if (flow.geo.fullBook && flow.geo.narrow) for (const x of P.items.right) if (x.kind === 'book' && x !== it) x.open = false; it.open = true; flow.settle(P); bring(it.el); } else el.scrollIntoView({ block: 'nearest' }); el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash');
+    if (it) { if (notes.leaf.show(P, it, a, true)) { if (!it.leaf) return; } else { it.open = true; flow.settle(P); bring(it.el); } } else el.scrollIntoView({ block: 'nearest' }); el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash');
     ctx.announce?.('Note ' + ([...el.querySelectorAll('.fpara')].map((p) => p.textContent).join(' ') || el.textContent));   // the flash says nothing to who does not see it
   });
 
@@ -837,6 +837,7 @@ export function mount(host, route, ctx) {
     if (performance.now() - lookDismissedAt < 80) { tapAt = null; return; }
     if (notes.showing && !e.target.closest?.('.selbar')) { tapAt = null; return; }
     if (gotoOpen && !e.target.closest?.('.goto-line, .read-n')) closeGoto(true);
+    if (e.target.closest?.('.reference-leaf')) { tapAt = null; return; }
     if (flow.geo.fullBook && flow.geo.narrow && !e.target.closest?.('.fnote, .fnref, .note, mark.hl')) {
       const openOverlay = flow.active?.items.right.filter((x) => (x.kind === 'book' || x.kind === 'yours') && x.open);
       if (openOverlay?.length) { for (const x of openOverlay) x.open = false; flow.settle(flow.active); }
@@ -899,7 +900,7 @@ export function mount(host, route, ctx) {
     if (e.ctrlKey && e.altKey) return;   // AltGr: a sign is being typed
     if (e.altKey && k === 'ArrowLeft' && trail.length && !(typing && optionWrites(e))) { done(); back(); return; }
     if (typing && !((alt || e.altKey && !e.ctrlKey && !optionWrites(e)) && letters[low])) return;
-    if (k === 'Escape') { const openRight = flow.geo.fullBook && flow.geo.narrow && flow.active?.items.right.find((x) => (x.kind === 'book' || x.kind === 'yours') && x.open); if (ctx.explainKey?.(e)) { done(); } else if (!ocrCrop.hidden) { done(); hideCrop(); } else if (!ocrNotice.hidden) { done(); hideOcrNotice(); } else if (gotoOpen) { done(); closeGoto(); } else if (openRight) { done(); openRight.open = false; flow.settle(flow.active); } else if (passage.letGo()) done(); else if (notes.showing) { done(); notes.hide(); getSelection().removeAllRanges(); } else if (line.open) { done(); line.close({ reason: 'escape', restoreFocus: true }); } else if (look?.open) { done(); look.close(); } else if (panel.open) { done(); panel.close(undefined, { reason: 'escape', restoreFocus: true }); } else if (putOut()) done(); else if (original?.key(e)) done(); else if (fullscreen.on && !ctx.quote) { done(); setFull(false); wake(); } else if (flow.type.turned && !ctx.quote && document.body.classList.contains('book-away')) { done(); wake(); } return; }
+    if (k === 'Escape') { const openRight = flow.geo.fullBook && flow.geo.narrow && flow.active?.items.right.find((x) => (x.kind === 'book' || x.kind === 'yours') && x.open); if (ctx.explainKey?.(e)) { done(); } else if (!ocrCrop.hidden) { done(); hideCrop(); } else if (!ocrNotice.hidden) { done(); hideOcrNotice(); } else if (gotoOpen) { done(); closeGoto(); } else if (openRight?.leaf) { done(); openRight.leaf.close(); } else if (openRight) { done(); openRight.open = false; flow.settle(flow.active); } else if (passage.letGo()) done(); else if (notes.showing) { done(); notes.hide(); getSelection().removeAllRanges(); } else if (line.open) { done(); line.close({ reason: 'escape', restoreFocus: true }); } else if (look?.open) { done(); look.close(); } else if (panel.open) { done(); panel.close(undefined, { reason: 'escape', restoreFocus: true }); } else if (putOut()) done(); else if (original?.key(e)) done(); else if (fullscreen.on && !ctx.quote) { done(); setFull(false); wake(); } else if (flow.type.turned && !ctx.quote && document.body.classList.contains('book-away')) { done(); wake(); } return; }
     if (!typing && flow.type.turned && e.target.closest?.('.ex-card, .ex-leaf') && !e.altKey && !e.shiftKey && /^Arrow(Left|Right)$/.test(k)) { done(); return turned((k === 'ArrowRight') !== flow.rtl ? 1 : -1); }
     if (root.contains(e.target) && e.target.closest('.page-panel, .at-leaf, .ex-card, .type-line, .goto-line') && !e.altKey && !alt) return;
     if (e.target.closest?.('button, a, summary') && (k === ' ' || k === 'Enter')) return;
@@ -911,6 +912,7 @@ export function mount(host, route, ctx) {
     if (!flow.type.turned && !e.shiftKey && !e.altKey && (k === 'ArrowDown' || k === 'ArrowUp')) { done(); away(true); scroller.scrollBy({ top: (k === 'ArrowDown' ? 2 : -2) * flow.geo.line }); return; }
     if ((k === 'Home' || k === 'End') && !e.shiftKey) { done(); if (flow.type.turned) passage.letGo(); pace?.moved(true); flow.edge(k === 'End'); return; }
     if (e.shiftKey && (low === 'j' || low === 'k')) { done(); passage.choose(low === 'j' ? 1 : -1, true); return; }
+    if (e.shiftKey && low === 'a' && !ctx.quote && ctx.quickAsk) { done(); ctx.closeExplain?.({ silent: true }); ctx.quickAsk(chosen() || sentence()); return; }
     if (letters[low] && !e.shiftKey) { done(); if (!e.repeat || low === 'j' || low === 'k') letters[low](); }   // a key held down goes through sentences, and marks one once
   }
   let rolled = 0, rolledAt = 0;
@@ -954,13 +956,18 @@ export function mount(host, route, ctx) {
     else if (visited) p = { ...visited, was: true };
     else if (kept && book.chapter(kept.textId) && (!id || (id === kept.textId && id === last && !r.fresh))) p = { ...kept, was: true };
     p ||= { textId: id || book.chapters[0].id }; sought = p.sought || null;
-    let coming = null; if (!flow.active) { const c = book.chapter(p.textId); scroller.append(coming = waiting(c.title || c.label, book.work.title)); }
+    let coming = null; if (!flow.active) { const c = book.chapter(p.textId); scroller.append(coming = waiting(c.range ? null : c.title || c.label, book.work.title)); }
     const said = q && r.query.get('words'), gone = said && !p.was && await itsWords(p, said); if (said && (dead || asked !== mine)) { coming?.remove(); return false; }
     const there = await go(p, again); coming?.remove(); if (dead) return false;
     mine.coming = false; if (!there && asked === mine) asked = null; const now = flow.place(); if (!there) visit.failed();
     if (now) { at = now; const from = there && visit.arrived(now); if (from && !trail.length && book.chapter(from.textId)) trail = [{ textId: from.textId, block: from.block, at: from.at, to: now.textId }]; if (there && !id && !anew) trail = []; tellPlace(); } if (!there) return false;
     if (scan) { const b = flow.active.blocks.get(p.block)?.b; if (anew) original.go(1); else if (r.restored && st?.leaf != null) original.go(st.leaf); else if (b?.kind === 'pdf-page') original.go(b.page); }
-    if (p.flash && !light(p)) { const x = flow.active.items.right.find((i) => i.id === p.flash)?.el || flow.active.col.querySelector(`mark[data-a~="${CSS.escape(p.flash)}"]`) || flow.active.blocks.get(p.flash)?.el; x?.classList.add('flash'); }
+    if (p.flash && !light(p)) {
+      const item = flow.active.items.right.find(i => i.id === p.flash && i.kind === 'yours');
+      if (!item || !notes.leaf.show(flow.active, item, item.find())) {
+        const x = item?.el || flow.active.col.querySelector(`mark[data-a~="${CSS.escape(p.flash)}"]`) || flow.active.blocks.get(p.flash)?.el; x?.classList.add('flash');
+      }
+    }
     if (gone) say('These words are not in the book any more.');
     aloud?.start(); wake(); return true;
   }

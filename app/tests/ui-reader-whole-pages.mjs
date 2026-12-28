@@ -2,10 +2,10 @@
 // chapter borders, N-of-N last page, idle refinement without long tasks (>50ms) and per-layout cache,
 // type & window changes, always-visible foot count (scrolled, facing, full screen, narrow),
 // Contents / Go to page (G) / Search / Bookmarks / Marks, and optional Print pages (off by default, never mixed).
+import { waitInPage } from './ui-harness.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { openReader, equal, ok, keepsNothing } from './helpers/reader.mjs';
-import { waitInPage } from './ui-harness.mjs';
 import { createPageModel, makeBookPages } from '../ui/reader/book-pages.js';
 
 // ---- 1. Pure 80-chapter model invariants (monotonicity, zero visible jump, backward border, N of N, cache) ----

@@ -45,7 +45,7 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
     draw();
   } });
   function left(which) {
-    if (!shown || !rate || shown.kind !== 'read') return '';
+    if (!shown || !rate || shown.kind !== 'read' || book.chapter?.(shown.chapter)?.range) return '';
     let words = shown.length - shown.from;
     if (which === 'page') words = shown.to - shown.from;
     if (which === 'book') {

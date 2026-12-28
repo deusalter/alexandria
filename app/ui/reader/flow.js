@@ -248,6 +248,12 @@ export function makeFlow(scroller, o) {
       const el = (block != null && P.blocks.get(block)?.el) || head.querySelector('.text-title'), at = el?.textContent.trim() ? el : col;
       at.tabIndex = -1; at.focus({ preventScroll: true });
     };
+    // Keep the anchor used by pagination, without an opening or drop capital.
+    if (chapter.range || inf.range) {
+      head.replaceChildren();
+      head.style.display = 'none';
+      col.setAttribute('aria-label', 'Book text');
+    }
     col.append(head);
     const marks = marksByBlock(chapter.marks);
     // Older imported PDFs kept the chapter title as block 0. Hide that duplicate without rewriting archive files,
@@ -263,7 +269,7 @@ export function makeFlow(scroller, o) {
       const leaves = b.kind === 'pdf-page' || b.kind === 'table' || chapter.scan ? [] : [...newLeaf(0, b), ...(b.pageBreaks || []).flatMap((x) => newLeaf(x.offset, x))];
       const el = setBlock(b, { soften: softenOf(P, b, ways[i]), way: ways[i], lang: chapter.lang, marks: marks.get(b.id), asset: o.asset, keys: o.keys, cut: P.cut, n: bn, leaves }); P.blocks.set(b.id, { el, b, n: bn, leaves, way: ways[i] }); els.push(el);
     }
-    markPlay([...P.blocks.values()].map((x) => [x.b, x.el])); if (!chapter.titlePage) markOpening(els); col.append(...els);
+    markPlay([...P.blocks.values()].map((x) => [x.b, x.el])); if (!chapter.range && !chapter.titlePage) markOpening(els); col.append(...els);
     syncColophon(P);
     fillNotes(P); syncEnd(P); above.observe(page); return P;
   }
@@ -344,7 +350,7 @@ export function makeFlow(scroller, o) {
         els.push(el);
       }
       P.blocks = nextMap; tie(P);
-      markPlay([...P.blocks.values()].map((x) => [x.b, x.el])); if (!P.chapter.titlePage && (fromScan || !P.col.querySelector('.first'))) markOpening(els);
+      markPlay([...P.blocks.values()].map((x) => [x.b, x.el])); if (!P.chapter.range && !P.chapter.titlePage && (fromScan || !P.col.querySelector('.first'))) markOpening(els);
       syncColophon(P); syncEnd(P); if (P.page.isConnected) compose(P);
       // Recompute chapter lengths so progress stays accurate
       const inf = info.get(P.id);
@@ -381,7 +387,7 @@ export function makeFlow(scroller, o) {
     it.el.addEventListener('click', unfold); it.el.addEventListener('keydown', unfold);
     return it;
   }
-  function drop(P, el) { for (const s of ['left', 'right']) P.items[s] = P.items[s].filter((i) => i.el !== el); P.recount ||= el.classList.contains('under'); el.remove(); if (type.turned && P === active) leafBed.invalidate(); }
+  function drop(P, el) { P.items.right.find(it => it.el === el)?.leaf?.close({ leaving: true }); for (const s of ['left', 'right']) P.items[s] = P.items[s].filter((i) => i.el !== el); P.recount ||= el.classList.contains('under'); el.remove(); if (type.turned && P === active) leafBed.invalidate(); }
   // The same thing says something else now: it stays where it stood.
   function swap(P, it, el) { const under = it.el.classList.contains('under'); P.recount ||= under; el.classList.toggle('under', under); it.el.replaceWith(el); it.el = el; if (type.turned && P === active) leafBed.invalidate(); foldable(P, it); }
 
@@ -427,7 +433,7 @@ export function makeFlow(scroller, o) {
     for (const side of ['left', 'right']) {
       const below = (!geo.fullBook && geo.narrow) || (side === 'right' && o.notesUnder?.());
       for (const it of P.items[side]) {
-        if (it.beside) continue;   // stands beside the text or not at all
+        if (it.beside || it.leaf) continue;   // stands beside the text or not at all
         if (geo.fullBook && geo.narrow && it.kind === 'book') {
           if (it.el.classList.contains('under')) { it.el.classList.remove('under'); move(P[side], it.el); moved = true; }
           const gone = !it.open;
@@ -454,7 +460,7 @@ export function makeFlow(scroller, o) {
       layoutMargins(P, { view: view(P), tethers: false, skipBook: true });
       // On narrow full-book pages, keep closed saved notes out of the text overlay until their mark is clicked (preserving _shown/_top for themes).
       for (const it of P.items.right) {
-        if (it.kind !== 'yours' || it.el.classList.contains('under')) continue;
+        if (it.kind !== 'yours' || it.leaf || it.el.classList.contains('under')) continue;
         if (!it._shown && !it.el.contains(document.activeElement)) it.open = false;
         if (!it.open && !it.el.contains(document.activeElement) && !it.el.querySelector('.note-conflict')) it.el.hidden = true;
       }
