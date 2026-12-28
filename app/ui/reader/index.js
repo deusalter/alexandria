@@ -1016,7 +1016,7 @@ export function mount(host, route, ctx) {
           }
           for (const b of fresh.blocks) for (const x of [b, ...(b.pageBreaks || [])]) if (x.page && x.pageLabel) leaves.set(x.page, x.pageLabel);
           const P = flow.pageOf(chId);
-          if (P) flow.updateChapter(P, fresh, { fromScan: wasScan });
+          if (P) { flow.updateChapter(P, fresh, { fromScan: wasScan }); bookPages.refreshText(P); flow.syncFolios(); }
           if (wasScan) {
             flow.setType(tuned());
             syncPages();

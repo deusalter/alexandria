@@ -2,6 +2,7 @@ import { pageRange } from '../page-range.js';
 // Your reading — Candles on a table. Nothing from this page is put in the corpus.
 import { A, api, openBook } from '../archive.js';
 import { on } from '../bus.js';
+import '../book-pages-browser.js';
 import { h } from '../dom.js';
 import { nothing, toast } from '../pieces.js';
 import { openTarget } from '../router.js';

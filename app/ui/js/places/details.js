@@ -5,6 +5,7 @@ import { A, api, coverOf, nameless, newCover, refresh } from '../archive.js';
 import { marksGo } from '../adding.js';
 import { askOpen } from '../ask.js';
 import { emit, on } from '../bus.js';
+import '../book-pages-browser.js';
 import { h, picture as pictureOf } from '../dom.js';
 import { offer, takesBack } from '../mind/templates.js';
 import { choice, count, markChoice, roam, toast } from '../pieces.js';

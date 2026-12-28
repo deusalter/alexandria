@@ -259,10 +259,11 @@ await check('1280x800 fits two facing pages at default size, keeps manual size, 
   equal(await p.locator('.margin.right .note:not([hidden])').count(), 0, 'turning away and back does not restore note obstruction');
   // Clicking the mark reopens the saved note cleanly without moving the text; Escape dismisses it again.
   await p.locator('.book mark.hl[data-a]').first().click();
-  await p.waitForSelector('.margin.right .note:not([hidden])');
+  const savedNote = '.reference-leaf .note:not([hidden]), .margin.right .note:not([hidden])';
+  await p.waitForSelector(savedNote);
   equal(await colPos(), beforeNote, 'reopening saved note overlay does not shift book text');
   await p.keyboard.press('Escape');
-  await p.waitForFunction(() => !document.querySelector('.margin.right .note:not([hidden])'));
+  await p.waitForSelector(savedNote, { state: 'hidden' });
 
   // Choosing a larger font size by hand keeps it and switches to one page when 50 letters no longer fit on two.
   await p.keyboard.press('y');

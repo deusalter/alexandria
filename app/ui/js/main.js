@@ -21,20 +21,8 @@ import { start } from './shell.js';
 import { state } from './state.js';
 import { store } from './store.js';
 import { back, forward, go, redraw, step } from './router.js';
-import { api, refresh } from './archive.js';
+import { refresh } from './archive.js';
 import { setLight, toggleLight, userSetTheme } from './themes.js';
-
-import { configureCounts } from './places/book-pages-count.js';
-import { hand } from './hand.js';
-import { chosenFace } from './typefaces.js';
-import { scale, textZoom } from './scale.js';
-
-configureCounts(id => {
-  const t = store.get('type', {}), tune = hand.layout.tune || {};
-  return [innerWidth, innerHeight, scale * textZoom(), tune.size ?? t.size ?? 20,
-    tune.leading ?? t.leading ?? 1.56, tune.measure ?? t.chars ?? 66, t.edge || 'even',
-    chosenFace(store, 'reading', id), document.documentElement.dataset.theme, !!t.ownChars, !!t.ownSize];
-}, row => api('PUT', '/api/book-pages', row, { keepalive: true }));
 
 // A file let go where nothing takes it: the browser would leave the app to show it.
 for (const kind of ['dragover', 'drop']) addEventListener(kind, (e) => { if (!e.defaultPrevented && e.dataTransfer?.types.includes('Files')) { e.preventDefault(); e.dataTransfer.dropEffect = 'none'; } });
