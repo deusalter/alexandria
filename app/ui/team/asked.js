@@ -17,6 +17,7 @@ import { isIn, placeOf as near } from './near.js';
 import { makeThread } from './thread.js';
 import { leave } from './told.js';
 
+const EDGE = 52; // Keep the finished slip clear of both fades on the writing page.
 const LOOKED = 1600, NEAR = 2400;   // as many letters as a window shows of a page
 // room: { id, api, root, store, view(), sides(), save(), follow(), say(text, act, long), to(pos), title(), worked(n), agents, agentName, gloss, go, slot, coming, scale(), narrow() }
 export function makeAsked(room) {
@@ -117,14 +118,19 @@ export function makeAsked(room) {
   function make(r) {
     const it = { id: r.id, r }; it.thread = makeThread({ slot: room.slot, coming: room.coming, press: (id) => { const c = it.r.changes.find((x) => x.id === id); if (c) go(r, c); } });
     it.name = h('span', { class: 'thr-name' }); it.body = h('div', { class: 'thr-body', onscroll: () => it.body.classList.toggle('down', it.body.scrollTop > 2) }); it.el = h('section', { class: 'thr even', 'data-work': room.id + '/' + r.id, role: 'group', tabindex: '-1' }, h('button', { type: 'button', class: 'thr-close', 'aria-label': 'Put away', title: 'Put away', onclick: () => away(it.r) }), it.head = h('div', { class: 'thr-head' }, it.name, it.said = h('p', { class: 'thr-said', hidden: true })), it.thread.el, it.body, it.foot = h('div', { class: 'thr-foot' }));
-    const own = room.sides().P.rise(it.el, () => under(r.id)), high = (x) => x.item.el.getBoundingClientRect().height + 14;       // a line under another follows it, also when that one rises
+    const own = room.sides().P.rise(it.el, () => under(r.id), EDGE), high = (x) => x.item.el.getBoundingClientRect().height + 14;       // a line under another follows it, also when that one rises
     const rise = (top) => { const over = it.under && (it.under === 'asking' ? asking : out.get(it.under)); return over ? [...out.values()].reduce((y, x) => (x.under === it.under && x.item.order < it.item.order ? y + high(x) : y), over.item.rise(top) + high(over)) : own(top); };
     it.item = { id: r.id, el: it.el, kind: 'agent', agent: r.agent, fold: false, rise }; if (r.checkNotes) it.item.tether = () => {
       const view = room.view(), seen = view.state.field(field).find(x => x.seen === r.id);
       const pos = seen?.from ?? spotOfFirst(it.r);
       return pos == null ? it.item._ar : view.coordsAtPos(pos);
     };
-    it.el.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (it.r.checkNotes && it.r.state === 'done') away(it.r); else room.view().focus(); } }); new ResizeObserver(() => { if (!it.fits && it.body.offsetHeight) soon(); }).observe(it.body); return it;
+    it.el.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (it.r.checkNotes && it.r.state === 'done') away(it.r); else room.view().focus(); } }); new ResizeObserver(() => {
+      if (dead || !it.el.isConnected || !it.body.offsetHeight || it.under) return;
+      it.fits = '';
+      soon();
+      room.sides()?.soon();
+    }).observe(it.el); return it;
   }
   const called = (r) => r.checkNotes && r.state === 'done' ? r.ask : calledBy(r, room.title), standsAt = (r) => stands(r) ?? room.view().state.selection.main.head;
   /** Where several stand at one place, one of them is open: what you are asking for, or else what you opened, the change you are at, what is about this place before what only came along to it, what came first. The others are a line each under it. */
@@ -139,7 +145,7 @@ export function makeAsked(room) {
     if (!it.body.offsetHeight) { it.fits = ''; return false; }       // not on the page yet: it is measured when it is
     // In the smaller margin, let the chapter begin above its comparison.
     const box = room.view().scrollDOM.getBoundingClientRect();
-    const room_ = Math.round((it.r.checkNotes && box.width <= 1280 ? box.height * .62 : box.height - 64) - under(it.id).reduce((n, e) => n + 14 + e.getBoundingClientRect().height, 0)), key = room_ + it.key; if (it.fits === key) { shows(it); return false; } it.fits = key; const { body, foot } = it, tall = it.el.offsetHeight, down = body.scrollTop, acts = foot.firstChild; body.classList.remove('more', 'down'); if (acts) move(body, acts, body.querySelector(':scope > :is(.thr-further, .thr-finds)'));
+    const room_ = Math.round((it.r.checkNotes && box.width <= 1280 ? box.height * .62 : box.height - 2 * EDGE) - under(it.id).reduce((n, e) => n + 14 + e.getBoundingClientRect().height, 0)), key = room_ + it.key; if (it.fits === key) { shows(it); return false; } it.fits = key; const { body, foot } = it, tall = it.el.offsetHeight, down = body.scrollTop, acts = foot.firstChild; body.classList.remove('more', 'down'); if (acts) move(body, acts, body.querySelector(':scope > :is(.thr-further, .thr-finds)'));
     let high = Math.max(160, room_ / (room.scale?.() || 1) - body.offsetTop), last = body.querySelector(':scope > .thr-acts'); if (body.offsetHeight > high) { if (last) { move(foot, last); high -= foot.offsetHeight; } body.style.setProperty('--high', high + 'px'); body.classList.add('more'); body.scrollTop = down; body.classList.toggle('down', down > 2); }
     shows(it); return it.el.offsetHeight !== tall;
   }
