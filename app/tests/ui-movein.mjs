@@ -49,6 +49,8 @@ try {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
   await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
+  // Exercise manual entry independently of any vaults found on this computer.
+  await page.route('**/api/import/found*', r => r.fulfill({ json: { obsidian: [] } }));
   page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
   page.on('pageerror', e => errors.push(e.message));
   const at = place => page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#${place}`);
@@ -331,7 +333,8 @@ try {
   });
 
   await runner.check('looking again says it is here already, and Esc goes back', async () => {
-    await page.goto(`${srv.baseUrl}/ui/index.html?nohint#human-memory/movein`);
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint#settings/archive`);
+    await page.click('a[href="#human-memory/movein"]');
     await page.waitForSelector('.mv-where');
     must((await page.inputValue('.mv-where')) === vault, 'where it was is forgotten');
     await start();
@@ -340,7 +343,10 @@ try {
     await page.keyboard.press('Escape');
     await page.waitForSelector('.mv-where');
     await page.keyboard.press('Escape');
-    await page.waitForSelector('.nt-col');
+    must(await page.inputValue('.mv-where') === vault, 'Escape lost the path');
+    must(!await page.locator('.mv-where').evaluate(el => el === document.activeElement), 'Escape left the path focused');
+    await page.keyboard.press('Escape');
+    await page.waitForURL('**#settings/archive');
   });
 
   // A folder of notes with your days and what is yours alone in it: on the shelf they stand beside it.

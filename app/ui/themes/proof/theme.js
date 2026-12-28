@@ -11,7 +11,7 @@ const ink = () => tok('--p-you', '#2B3BD9');
 // At night the inks are the light, and blue makes room for vermilion: the two together would be pink.
 function print(c, tone, night) {
   const { width: W, height: H } = c, g = c.getContext('2d'), out = g.createImageData(W, H), hex = v => [1, 3, 5].map(i => parseInt(v.slice(i, i + 2), 16));
-  const paper = hex(tok('--leaf', '#E9E9E3')), blue = hex(ink()), red = hex(tok('--s-claude', '#E03516')), both = night ? blue.map((v, i) => Math.max(v, red[i])) : blue.map((v, i) => Math.round(v * red[i] / 255 * .7 + 14));
+  const paper = hex(tok('--leaf', '#E9E9E3')), blue = hex(ink()), red = hex(tok('--s-claude', '#E03516')), both = night ? red : blue.map((v, i) => Math.round(v * red[i] / 255 * .7 + 14));
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const [dark, warm] = tone(x, y), a = (night ? dark * Math.max(0, 1 - warm * 1.4) : dark) > bayer(x, y), b = warm > bayer(x + 3, y + 5), v = a && b ? both : a ? blue : b ? red : paper, i = (y * W + x) * 4;
     out.data[i] = v[0]; out.data[i + 1] = v[1]; out.data[i + 2] = v[2]; out.data[i + 3] = 255;
