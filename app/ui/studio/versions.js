@@ -101,7 +101,7 @@ export function makeVersions(o) {
   box.addEventListener('keydown', (e) => { const its = e.key === 'Enter' && e.target === line() && box.querySelector('.vs-ch[aria-pressed=true]'); if (its) { e.preventDefault(); e.stopPropagation(); its.focus({ preventScroll: true }); } }, true);
   el.addEventListener('keydown', keys); then.addEventListener('keydown', keys);
   function shut(focusBack = true) { if (!open) return; open = false; asked++; turn++; strip?.destroy(); strip = null; el.hidden = then.hidden = true; then.replaceChildren(); shown = null; o.onClose(focusBack ? from : null, { focus: focusBack }); }
-  const reg = registerOverlay({ el, group: 'panel', dismissOutside: true, handleFocus: false, isOpen: () => open, onClose: ({ reason }) => shut(reason !== 'outside-control') });
+  const reg = registerOverlay({ el, group: 'panel', dismissOutside: true, ignoreOutside: (target) => !then.hidden && then.contains(target), handleFocus: false, isOpen: () => open, onClose: ({ reason }) => shut(reason !== 'outside-control') });
   function resize() { if (open) el.style.width = o.width() + 'px'; }
   function show(by, more = null) { from = by || null; wanted = more; open = true; el.hidden = false; reg.open({ from }); got.clear(); on = null; list = []; strip?.destroy(); strip = null; box.replaceChildren(); foot.hidden = true; resize(); load(); el.focus({ preventScroll: true }); }
   function close() { if (!open) return; if (!reg.close({ reason: 'program' })) shut(true); }
