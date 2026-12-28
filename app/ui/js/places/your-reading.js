@@ -937,21 +937,18 @@ export function mount(main, _route, ctx) {
   resizeObs.observe(stage);
   const offTheme = on('theme', () => { if (!dead) requestAnimationFrame(redrawStage); });
 
-  ctx.onKey(['Escape'], () => {
-    if (editingDate) {
-      const was = editingDate;
-      editingDate = null;
-      redrawStage();
-      focusCandle(was);
-      return;
-    }
-    return ctx.back();
-  });
-
   retry();
 
   return {
     focus() { (page.querySelector('.cd-hit[tabindex="0"], button, a'))?.focus(); },
+    closeOne() {
+      if (!editingDate) return false;
+      const was = editingDate;
+      editingDate = null;
+      redrawStage();
+      focusCandle(was);
+      return true;
+    },
     destroy() {
       dead = true;
       clearInterval(liveTimer);

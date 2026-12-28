@@ -63,7 +63,6 @@ function where(page, close) {
     h('h1', null, 'A Calibre library'), box, S?.error ? h('p', { role: 'alert' }, S.error) : null,
     S?.busy ? h('p', { role: 'status' }, 'Looking…') : h('div', null, h('button', { type: 'button', class: 'word', onclick: close }, 'Close'), chooser ? h('button', { type: 'button', class: 'word', onclick: async () => { const at = await chooser(box.value); if (at) open(at); } }, 'Choose') : null, h('button', { type: 'submit', class: 'primary' }, 'Look inside'))));
   if (!S?.busy && nowhere()) box.focus();
-  box.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
   return { focus: () => box };
 }
 
@@ -74,7 +73,6 @@ const why = b => (b.state === 'missing' ? 'Its file is not in the Calibre librar
 /** kit: what the Library lends: { ORDERS, groupsOf, shelve, fitTitle }. */
 export function mountCalibre(page, app, { ORDERS, groupsOf, shelve, fitTitle }) {
   const close = () => { const from = behind(); if (from && /^#library(\/|$)/.test(from.hash) && from.hash !== HERE) back(); else go('#library', { replace: true }); };
-  app.onKey(['Escape'], close);
   if (!S?.books) return where(page, close);
 
   const by = ORDERS.author[1], last = key => (a, b) => !a[key] - !b[key];

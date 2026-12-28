@@ -5,12 +5,12 @@
      { type:'graph.direct', list } → { type:'graph.directed', ok, applied, refused:[{index, verb, reason}] }
      { type:'graph.control', op:'revert'|'untouched'|'stepBack'|'legend', on } → { type:'graph.controlled', op, ok }
    A graph's frame is made the first time it is shown and kept after that, hidden, so coming back is instant. */
-import { askOpen, backOutOfAsk, openAsk } from '../ask.js';
+import { askOpen, openAsk } from '../ask.js';
 import { A, agentName, api } from '../archive.js';
 import { emit, on as heed } from '../bus.js';
 import { h, picture } from '../dom.js';
 import { watchNames } from '../names.js';
-import { searchFor, searching } from '../search.js';
+import { searchFor } from '../search.js';
 import { hand } from '../hand.js';
 import { commandFor, keyName, optionWrites, run } from '../commands.js';
 import { onKey } from '../keys.js';
@@ -189,6 +189,19 @@ const putDown = () => {
 };
 // The card stands on the right and the line at the foot: what the graph shows you comes into the rest. By night its key is dark.
 const speaks = () => (G.ready ? G.api() : null);
+function openNode(hash, id, message = {}) {
+  pendingOpenSnap = {
+    gid: G.gid,
+    view: message.view !== undefined ? message.view : (G.api()?.view?.() ?? null),
+    away: message.away !== undefined ? !!message.away : !!G.api()?.away?.(),
+    selected: null,
+    flashId: id,
+    day: days ? days.now() : null,
+  };
+  // Opening consumes the card. A visit elsewhere keeps an intentional selection.
+  putDown();
+  go(hash);
+}
 const room = gid => {
   const stage = document.querySelector('.graph-stage')?.getBoundingClientRect(),
     foot = document.querySelector('.gfoot')?.getBoundingClientRect();
@@ -234,17 +247,7 @@ window.addEventListener('message', ev => {
   if (m.type === 'graph.found') find.found(m);
   else if (m.type === 'graph.open') {
     const hash = addressOf(m.id);
-    if (hash) {
-      pendingOpenSnap = {
-        gid: G.gid,
-        view: m.view !== undefined ? m.view : (G.api()?.view?.() ?? null),
-        away: m.away !== undefined ? !!m.away : !!G.api()?.away?.(),
-        selected: null,
-        flashId: m.id,
-        day: days ? days.now() : null,
-      };
-      go(hash);
-    }
+    if (hash) openNode(hash, m.id, m);
   }
 });
 let pendingOpenSnap = null;
@@ -401,10 +404,9 @@ function forwardKeys(win) {
     if (e.key === '?') { stop(e); run('keys'); return; }
     if (e.key === 'F1') { stop(e); run('guide'); return; }
     if (e.key === 'Escape') {
-      if (askOpen()) { stop(e); backOutOfAsk(); return; }
-      if (closeGraphSelection()) { stop(e); return; }
-      if (searching()) { stop(e); searchFor(false); return; }
-      if (!document.getElementById('hand').hidden) { stop(e); hand.toggle(false); return; }
+      stop(e);
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: e.key, bubbles: true, cancelable: true }));
+      return;
     }
     if ((e.key === 'u' || e.key === 'U') && hand.anyActive()) { stop(e); if (!e.repeat) hand.untouched(true); return; }
     if ((e.key === 'h' || e.key === 'H') && !e.altKey) { stop(e); hand.toggle(); return; }
@@ -416,7 +418,6 @@ function forwardKeys(win) {
     if ((e.key === 'p' || e.key === 'P') && !e.altKey) { stop(e); go(PICTURES); return; }
     if ((e.key === 'y' || e.key === 'Y') && !e.altKey) { stop(e); go(days ? '#graph' : DAYS); return; }
     if (days && e.key === ' ' && !e.altKey && !e.target.closest?.('button')) { stop(e); if (!e.repeat) days.play(); return; }
-    if (days && e.key === 'Escape') { stop(e); go('#graph'); return; }
     if (e.key === '@' && !e.altKey) { stop(e); if (G.frame) G.frame.blur(); window.focus(); openAsk(); return; }
     if ((e.key === 'l' || e.key === 'L') && !e.altKey) { stop(e); readLegend(); return; }
     if ((e.key === 'i' || e.key === 'I') && !e.altKey && !e.ctrlKey && !e.metaKey) { stop(e); tell({ op: 'inspect' }); return; }
@@ -560,7 +561,7 @@ export function mount(main, route, app) {
   if (!pictures) picturesHere().catch(() => {}); // asked again when they are opened
   if (!dayByDay) daysHere().catch(() => {});
   const rs = route.restored && route.state && typeof route.state === 'object' ? route.state : null;
-  if (rs) route.restored = false;
+  if (rs) route.restored = false; // Back applies once. A redraw follows your next choice.
   const gid = (rs?.gid && GRAPHS[rs.gid]) ? rs.gid : shownNow(), made = due(gid) ? dressed() : null;
   const which = h(
     'button',
@@ -578,18 +579,9 @@ export function mount(main, route, app) {
   main.append(page);
   all().catch(() => {}); // an agent may be asked to put one of them on
   card = graphCard(stage, tell, {
+    openNode,
     index: () => (G.gid && G.frames[G.gid] && G.frames[G.gid].index) || [],
     onCloseFocus: () => which.focus({ preventScroll: true }),
-    onOpen: id => {
-      pendingOpenSnap = {
-        gid: G.gid,
-        view: G.api()?.view?.() ?? null,
-        away: !!G.api()?.away?.(),
-        selected: null,
-        flashId: id,
-        day: days ? days.now() : null,
-      };
-    },
   });
   find = bare ? null : graphFind(line, tell);
   let tall = 0; // the line is higher in a large window, and in some themes
@@ -607,7 +599,6 @@ export function mount(main, route, app) {
     left = null;
     page.append(days.el);
     onKey([' '], () => days.play());
-    onKey(['Escape'], () => go('#graph'));
   }
   pendingRestore = rs && (rs.view != null || rs.selected || rs.flashId) ? { gid, view: rs.view ?? null, away: Boolean(rs.away), selected: rs.selected || null, flashId: rs.flashId || null } : null;
   G.show(gid);
@@ -651,7 +642,6 @@ export function mount(main, route, app) {
       if (e.key === '-') { tell({ op: 'further' }); return true; }
       if (e.key === '0') { tell({ op: 'whole' }); return true; }
       if (e.key === 'i' || e.key === 'I') { tell({ op: 'inspect' }); return true; }
-      if (e.key === 'Escape') return closeGraphSelection();
       if (!e.shiftKey && (/^(Arrow(Up|Down|Left|Right)|Page(Up|Down))$/.test(e.key) || (days && ENDS.test(e.key)))) {
         if (t && t.closest?.('#head')) return false;
         return along(e.key);

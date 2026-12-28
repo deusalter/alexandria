@@ -1206,7 +1206,9 @@ export async function getCachedGraph(archiveDir, { encoded = false, seed = 1, gr
     if (!result || rules !== await privacyVersion(archiveDir) || idx.closed ||
         getActiveArchiveIndex(archiveDir) !== idx || rev !== idx.getRevision()) {
       if (retry && !idx.closed && getActiveArchiveIndex(archiveDir) === idx) return build(false);
-      throw httpError(503, 'The archive changed while the graph was being made.');
+      const error = httpError(503, 'The archive changed while the graph was being made.');
+      error.code = 'GRAPH_SNAPSHOT_CHANGED';
+      throw error;
     }
     for (const [key, bytes] of result.parts) saveGraphPart(idx, plan, key, bytes);
     return result.graph && Buffer.from(result.graph.buffer);

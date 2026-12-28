@@ -126,8 +126,28 @@ export async function putBack(id) {
   } catch (e) { toast(e.message, 6000); return null; }
 }
 
+/** Offer book note templates inside a note textarea (shared by the book page and Edit details). */
+function makeBookNames(w, box, cls) {
+  let given = null;
+  const names = offer('book', {
+    empty: () => !box.value.trim(),
+    vars: () => ({ book: w.title, author: w.author, bookYear: w.yearLabel || w.year }),
+    give: (text, at) => {
+      box.value = text; given = box.value; box.focus();
+      const to = text.slice(0, at).replace(/\r\n/g, '\n').length;
+      box.setSelectionRange(to, to); box.dispatchEvent(new Event('input'));
+    },
+    back: () => box.focus(),
+  });
+  takesBack(box, () => given);
+  const held = h('div', { class: cls }, names);
+  box.addEventListener('input', () => { if (!names.hidden) held.style.minHeight = held.offsetHeight + 'px'; names.sync(); });
+  box.addEventListener('keydown', e => { if (e.key === 'ArrowDown' && !box.value.trim() && names.first()) e.preventDefault(); });
+  return { el: held, sync: () => names.sync() };
+}
+
 /** Build the edit sheet (every existing cataloguing field, Cover/Cloth, Remove) mounted lazily behind "Edit details". */
-function createEditSheet(w, app, onUpdated, onClose) {
+function createEditSheet(w, app, { write, writingDone, addedGo, onUpdated, onClose }) {
   const sheet = h('div', { class: 'det-sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Edit details', hidden: true });
   const top = h('div', { class: 'det-sheet-head' },
     h('h2', null, 'Edit details'),
@@ -138,25 +158,7 @@ function createEditSheet(w, app, onUpdated, onClose) {
   const body = h('div', { class: 'det-body' }, shelf, fields);
   sheet.append(top, body, foot);
 
-  let writing = Promise.resolve();
   const everyCopy = () => new Set([w, A.get(w.id) || w]);
-  const write = (patch, opts) => {
-    const before = Object.fromEntries(Object.keys(patch).map(k => [k, w[k]]));
-    for (const x of everyCopy()) Object.assign(x, patch);
-    const unsay = patch.status && youSay(A.get(w.id) || w, patch.status);
-    const done = writing.then(() => api('PATCH', '/api/works/' + encodeURIComponent(w.id), patch, opts)).then(({ work }) => {
-      for (const x of everyCopy()) { for (const k of KEPT) if (k in work) x[k] = work[k]; nameless(x); tell(x); }
-      emit('archive:changed', { changes: [{ kind: 'work', action: 'change', id: w.id }] });
-      drawForm();
-      onUpdated();
-    }, e => {
-      if (unsay) unsay();
-      for (const x of everyCopy()) { for (const k in before) if (x[k] === patch[k]) x[k] = before[k]; if (unsay) tell(x); }
-      throw e;
-    });
-    writing = done.catch(() => {});
-    return done;
-  };
 
   const rows = [];
   function field([id, label, of, patchOf]) {
@@ -192,27 +194,9 @@ function createEditSheet(w, app, onUpdated, onClose) {
     box.addEventListener('input', () => { flat(); said.replaceChildren(); clearTimeout(wait); wait = setTimeout(keep, 900); });
     box.addEventListener('change', () => { if (!box.value.trim() && !patchOf('')) box.value = kept; keep(); });
     if (id !== 'note') box.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); keep(); } });
-    rows.push({ keep, follow: () => { if (document.activeElement !== box && box.value === kept) box.value = kept = text(); } });
-    return h('div', { class: 'det-row' + (id === 'note' ? ' tall' : '') }, h('label', { for: 'det-' + id }, label), box, said, id === 'note' ? bookNames(box) : null);
-  }
-
-  function bookNames(box) {
-    let given = null;
-    const names = offer('book', {
-      empty: () => !box.value.trim(),
-      vars: () => ({ book: w.title, author: w.author, bookYear: w.yearLabel || w.year }),
-      give: (text, at) => {
-        box.value = text; given = box.value; box.focus();
-        const to = text.slice(0, at).replace(/\r\n/g, '\n').length;
-        box.setSelectionRange(to, to); box.dispatchEvent(new Event('input'));
-      },
-      back: () => box.focus(),
-    });
-    takesBack(box, () => given);
-    const held = h('div', { class: 'det-names' }, names);
-    box.addEventListener('input', () => { if (!names.hidden) held.style.minHeight = held.offsetHeight + 'px'; names.sync(); });
-    box.addEventListener('keydown', e => { if (e.key === 'ArrowDown' && !box.value.trim() && names.first()) e.preventDefault(); });
-    return held;
+    const tpl = id === 'note' ? makeBookNames(w, box, 'det-names') : null;
+    rows.push({ keep, follow: () => { if (document.activeElement !== box && box.value === kept) { box.value = kept = text(); tpl?.sync(); } } });
+    return h('div', { class: 'det-row' + (id === 'note' ? ' tall' : '') }, h('label', { for: 'det-' + id }, label), box, said, tpl ? tpl.el : null);
   }
 
   const row = (label, what) => h('div', { class: 'det-row' }, h('span', null, label), what);
@@ -256,22 +240,19 @@ function createEditSheet(w, app, onUpdated, onClose) {
     addedRow.hidden = !cameLater.length;
     addedRow.replaceChildren(addedRow.firstChild, h('div', { class: 'det-cover' },
       cameLater.map(t => h('a', { class: 'word', href: '#reader/' + t.id }, t.title)),
-      h('button', { type: 'button', class: 'word', onclick: e => addedGo(e.target, 'DELETE') }, 'Take out')));
-  }
-  async function addedGo(button, how) {
-    if (button) button.disabled = true;
-    try {
-      await writing; await api(how, `/api/works/${encodeURIComponent(w.id)}/added`); await refresh();
-      if (how === 'DELETE') toast('Taken out.', 12000, { label: 'Undo', run: () => addedGo(null, 'POST') });
-    } catch (e) { toast(e.message, 12000, how === 'POST' ? { label: 'Try again', run: () => addedGo(null, how) } : undefined); }
-    if (sheet.isConnected) { sayAdded(); (button ? status.querySelector('[tabindex="0"]') : addedRow.querySelector('button'))?.focus({ preventScroll: true }); }
+      h('button', { type: 'button', class: 'word', onclick: e => addedGo(e.target, 'DELETE', { fromSheet: true }) }, 'Take out')));
   }
   sayAdded();
 
-  const moved = A.annotations.filter(a => a.was && a.was.target !== a.target && a.workId === w.id).length;
-  const movedRow = moved ? row('Marks', h('div', { class: 'det-cover' },
-    h('span', { class: 'det-val' }, `${moved.toLocaleString()} moved to ${moved === 1 ? 'its' : 'their'} words`),
-    h('button', { type: 'button', class: 'word', onclick: async ({ target }) => { target.disabled = true; if (!await marksGo([w.id], 'back')) { target.disabled = false; target.focus(); } } }, 'Step back'))) : null;
+  const movedRow = row('Marks');
+  function sayMoved() {
+    const moved = A.annotations.filter(a => a.was && a.was.target !== a.target && a.workId === w.id).length;
+    movedRow.hidden = !moved;
+    movedRow.replaceChildren(movedRow.firstChild, h('div', { class: 'det-cover' },
+      h('span', { class: 'det-val' }, `${moved.toLocaleString()} moved to ${moved === 1 ? 'its' : 'their'} words`),
+      h('button', { type: 'button', class: 'word', onclick: async ({ target }) => { target.disabled = true; if (!await marksGo([w.id], 'back')) { target.disabled = false; target.focus(); } } }, 'Step back')));
+  }
+  sayMoved();
 
   fields.append(
     h('div', null, made.slice(0, 7)),
@@ -279,7 +260,7 @@ function createEditSheet(w, app, onUpdated, onClose) {
   );
 
   const keepAll = async opts => (await Promise.all(rows.map(r => r.keep(opts)))).every(Boolean);
-  const removing = h('button', { type: 'button', class: 'word', onclick: () => remove(w, removing, fields, async () => { await writing; return keepAll(); }) }, 'Remove');
+  const removing = h('button', { type: 'button', class: 'word', onclick: () => remove(w, removing, fields, async () => { await writingDone(); return keepAll(); }) }, 'Remove');
   foot.append(removing);
 
   let slotted = false;
@@ -291,6 +272,8 @@ function createEditSheet(w, app, onUpdated, onClose) {
   function drawForm() {
     rows.forEach(r => r.follow());
     dyed();
+    sayAdded();
+    sayMoved();
     markChoice(status, reading(w));
     binding.hidden = !w.cover;
     another.textContent = w.cover ? 'Another picture' : 'Choose a picture';
@@ -324,6 +307,8 @@ function createEditSheet(w, app, onUpdated, onClose) {
     close: closeSheet,
     keepAll,
     refresh: drawForm,
+    focusFallback: () => status.querySelector('[tabindex="0"]'),
+    focusAdded: () => addedRow.querySelector('button'),
     destroy: () => { size.disconnect(); keepAll(); },
   };
 }
@@ -336,6 +321,7 @@ export function mountDetails(page, app, w) {
   let activeSlipIndex = -1;
   let activeTab = 'marks'; // 'marks' | 'notes' | 'chapters' | 'opening'
   let hoverPage = null; // { frac, page, chapter, label } | null
+  let hoverBand = null; // { id, label, band } | null
   let userListScrollAt = 0;
   let pointerInList = false;
   let revision = 1;
@@ -360,12 +346,39 @@ export function mountDetails(page, app, w) {
     sittings: [],
     progress: 0,
     currentPage: 1,
+    coverUrl: '',
     revision: 1,
   };
+
+  function formatBandEvening(band) {
+    const day = fmtDate(band.start);
+    const mins = Math.max(1, Math.round((band.seconds || 0) / 60));
+    const dur = mins >= 60
+      ? (mins % 60 ? `${Math.floor(mins / 60)} h ${mins % 60} min` : `${Math.floor(mins / 60)} h`)
+      : `${mins} min`;
+    let span = '';
+    if (pageModel.hasPages) {
+      let p0, p1;
+      const ch = band.inChapter && band.chapter ? pageModel.byId.get(band.chapter) : null;
+      if (ch) {
+        p0 = ch.startPage + Math.min(ch.pages - 1, Math.floor(Math.max(0, Math.min(0.9999, band.u0)) * ch.pages));
+        p1 = ch.startPage + Math.min(ch.pages - 1, Math.floor(Math.max(0, Math.min(0.9999, band.u1)) * ch.pages));
+      } else {
+        p0 = pageModel.pageForFraction(band.f0);
+        p1 = pageModel.pageForFraction(band.f1);
+      }
+      if (p1 < p0) p1 = p0;
+      span = p0 === p1
+        ? `p. ${pageModel.formatPage(p0)}`
+        : `p. ${pageModel.formatPage(p0)}–${pageModel.formatPage(p1)}`;
+    }
+    return [day, dur, span].filter(Boolean).join(' · ');
+  }
 
   function rebuildData() {
     pageModel = createBookPageModel(w);
     model.pageModel = pageModel;
+    model.coverUrl = (w.cover && !w.coverLost && w.binding !== 'cloth') ? coverOf(w) : '';
     const progress = Math.max(0, Math.min(1, w.progress || 0));
     model.progress = progress;
     model.currentPage = pageModel.pageForFraction(progress);
@@ -404,18 +417,47 @@ export function mountDetails(page, app, w) {
 
     if (needChapterIds.length) fetchAnnotatedBlocks(needChapterIds);
 
-    // Map reading sessions into [f0, f1] bands using total characters/words
+    // Map reading sessions into [f0, f1] bands using each session's recorded chapter and chapter-relative [from, to) words
     const totalChars = pageModel.chapters.reduce((n, c) => n + (c.chars || 0), 0);
     const totalWords = Math.max(1000, totalChars ? Math.round(totalChars / 5.2) : Math.round((pageModel.total || 200) * 285));
-    model.sittings = sessions.map(s => ({
-      id: s.id,
-      start: s.start,
-      seconds: s.seconds || 0,
-      f0: Math.max(0, Math.min(1, (s.from || 0) / totalWords)),
-      f1: Math.max(0, Math.min(1, (s.to || 0) / totalWords)),
-      light: classifyHour(s.start),
-      kind: s.kind || 'read',
-    })).filter(b => b.f1 > b.f0 || b.seconds > 0);
+    model.sittings = sessions.map(s => {
+      const ch = s.chapter ? pageModel.byId.get(s.chapter) : null;
+      const rawFrom = Math.max(0, Number(s.from) || 0);
+      const rawTo = Math.max(rawFrom, Number(s.to) || rawFrom);
+      let f0, f1, u0 = 0, u1 = 0, inChapter = false;
+      if (ch) {
+        const metaCh = A.get(ch.id);
+        const chWords = Math.max(1, Number(metaCh?.words) || (ch.chars ? Math.round(ch.chars / 5.2) : Math.round(ch.pages * 285)));
+        // server/reading/clock.mjs records word offsets from the start of s.chapter; fall back only if offsets far exceed the chapter
+        if (rawFrom <= chWords * 1.5 && rawTo <= chWords * 2) {
+          u0 = Math.max(0, Math.min(1, rawFrom / chWords));
+          u1 = Math.max(u0, Math.min(1, rawTo / chWords));
+          f0 = ch.f0 + (ch.f1 - ch.f0) * u0;
+          f1 = ch.f0 + (ch.f1 - ch.f0) * u1;
+          inChapter = true;
+        } else {
+          f0 = Math.max(0, Math.min(1, rawFrom / totalWords));
+          f1 = Math.max(f0, Math.min(1, rawTo / totalWords));
+        }
+      } else {
+        f0 = Math.max(0, Math.min(1, rawFrom / totalWords));
+        f1 = Math.max(f0, Math.min(1, rawTo / totalWords));
+      }
+      return {
+        id: s.id,
+        chapter: s.chapter || null,
+        inChapter,
+        u0,
+        u1,
+        start: s.start,
+        seconds: s.seconds || 0,
+        f0,
+        f1,
+        light: classifyHour(s.start),
+        kind: s.kind || 'read',
+      };
+    }).filter(b => b.f1 > b.f0 || b.seconds > 0)
+      .sort((a, b) => a.f0 - b.f0 || String(a.start || '').localeCompare(String(b.start || '')));
 
     if (slips.length) {
       if (activeSlipIndex < 0 || activeSlipIndex >= slips.length) {
@@ -476,13 +518,42 @@ export function mountDetails(page, app, w) {
       } catch {}
     }
     if (dead || !updated) return;
+    // Preserve keyboard focus if the reader was already tabbing inside the marks list or focused passage
+    const prevFocus = document.activeElement;
+    const wasOnFocusLink = prevFocus && focusEl.contains(prevFocus);
+    const wasListItemIdx = prevFocus?.closest?.('.bs-item')?.dataset?.slipIdx ?? null;
     rebuildData();
     if (activeId) {
       const nextIdx = model.slips.findIndex(s => s.id === activeId);
       if (nextIdx >= 0) activeSlipIndex = nextIdx;
     }
     renderAll();
+    if (wasOnFocusLink) focusEl.querySelector('.bs-focus-link')?.focus({ preventScroll: true });
+    else if (wasListItemIdx != null) {
+      const targetIdx = activeId ? activeSlipIndex : Number(wasListItemIdx);
+      listWrap.querySelector(`.bs-item[data-slip-idx="${targetIdx}"]`)?.focus({ preventScroll: true });
+    }
   }
+
+  // ---- Shared work writer (used by both the on-page note and Edit details) ----
+  let writing = Promise.resolve();
+  const everyCopy = () => new Set([w, A.get(w.id) || w]);
+  const write = (patch, opts) => {
+    const before = Object.fromEntries(Object.keys(patch).map(k => [k, w[k]]));
+    for (const x of everyCopy()) Object.assign(x, patch);
+    const unsay = patch.status && youSay(A.get(w.id) || w, patch.status);
+    const done = writing.then(() => api('PATCH', '/api/works/' + encodeURIComponent(w.id), patch, opts)).then(({ work }) => {
+      for (const x of everyCopy()) { for (const k of KEPT) if (k in work) x[k] = work[k]; nameless(x); tell(x); }
+      emit('archive:changed', { changes: [{ kind: 'work', action: 'change', id: w.id }] });
+      if (!dead) { editSheet.refresh(); rebuildData(); renderAll(); }
+    }, e => {
+      if (unsay) unsay();
+      for (const x of everyCopy()) { for (const k in before) if (x[k] === patch[k]) x[k] = before[k]; if (unsay) tell(x); }
+      throw e;
+    });
+    writing = done.catch(() => {});
+    return done;
+  };
 
   // ---- DOM Skeleton ----
   const byEl = h('p', { class: 'bs-by' });
@@ -494,7 +565,7 @@ export function mountDetails(page, app, w) {
     h('div', { class: 'bs-actions' }, openBtn)); // ONE button only at top!
 
   const canvas = h('canvas', { class: 'bs-canvas', 'aria-hidden': 'true' });
-  const liveStatus = h('span', { class: 'sr', role: 'status', 'aria-live': 'polite' });
+  const liveStatus = h('span', { class: 'bs-sr', role: 'status', 'aria-live': 'polite' });
   const bookHit = h('div', {
     class: 'bs-canvas-wrap',
     tabindex: '0',
@@ -502,10 +573,84 @@ export function mountDetails(page, app, w) {
     'aria-label': 'Book pages and marks',
   }, canvas, liveStatus);
 
-  const noteEl = h('p', { class: 'bs-book-note', dir: 'auto', hidden: true });
+  // Your note on the book — writable right on the page in one press, with book templates on focus
+  const noteBox = h('textarea', { id: 'bs-note', class: 'bs-note-box', placeholder: 'Your note', 'aria-label': 'Your note', autocomplete: 'off', spellcheck: 'true', rows: 1, dir: 'auto' });
+  const noteSaid = h('span', { class: 'bs-note-said', role: 'status' });
+  let noteKept = String(w.note ?? ''), noteWas = noteKept, noteWait = 0;
+  noteBox.value = noteKept;
+  const noteSay = (words, name, run) => noteSaid.replaceChildren(words, ...(name ? [' ', h('button', { type: 'button', class: 'word', onclick: run }, name)] : []));
+  async function keepNote({ undone = false, ...opts } = {}) {
+    clearTimeout(noteWait);
+    const value = noteBox.value;
+    if (value === noteKept) return true;
+    const before = noteKept; noteKept = value;
+    try {
+      await write({ note: value }, opts);
+      if (undone) noteSay('Undone');
+      else noteSay('Saved', 'Undo', () => { noteBox.value = noteWas; noteBox.dispatchEvent(new Event('input')); keepNote({ undone: true }); noteBox.focus(); });
+      return true;
+    } catch (e) {
+      if (noteKept === value) noteKept = before;
+      if (noteSaid.isConnected) noteSay('Not saved.', 'Try again', () => keepNote());
+      else toast(e.message, 6000);
+      return false;
+    }
+  }
+  noteBox.addEventListener('focus', () => { noteWas = noteKept; });
+  noteBox.addEventListener('input', () => { noteSaid.replaceChildren(); clearTimeout(noteWait); noteWait = setTimeout(keepNote, 900); });
+  noteBox.addEventListener('change', () => { keepNote(); });
+  const noteTpl = makeBookNames(w, noteBox, 'bs-names');
+  const noteWrap = h('div', { class: 'bs-note-wrap' }, noteBox, noteSaid, noteTpl.el);
+  const followNote = () => {
+    const cur = String(w.note ?? '');
+    if (document.activeElement !== noteBox && noteBox.value === noteKept) {
+      noteBox.value = noteKept = cur;
+      noteTpl.sync();
+    }
+  };
+
+  // Reversible / provenance rows visible directly on the book page itself (Added later · Take out, Marks moved · Step back)
+  const addedRow = h('div', { class: 'bs-action-row bs-added', hidden: true });
+  const movedRow = h('div', { class: 'bs-action-row bs-moved', hidden: true });
+  async function addedGo(button, how, { fromSheet = false } = {}) {
+    if (button) button.disabled = true;
+    try {
+      await writing; await api(how, `/api/works/${encodeURIComponent(w.id)}/added`); await refresh();
+      if (how === 'DELETE') toast('Taken out.', 12000, { label: 'Undo', run: () => addedGo(null, 'POST', { fromSheet }) });
+    } catch (e) { toast(e.message, 12000, how === 'POST' ? { label: 'Try again', run: () => addedGo(null, how, { fromSheet }) } : undefined); }
+    if (!dead && page.isConnected) {
+      sayPageAdded();
+      editSheet.refresh();
+      const target = fromSheet && editSheet.isOpen()
+        ? (button ? editSheet.focusFallback() : editSheet.focusAdded())
+        : (button ? editBtn : addedRow.querySelector('button'));
+      target?.focus({ preventScroll: true });
+    }
+  }
+  function sayPageAdded() {
+    const cameLater = (A.get(w.id) || w).addedLater?.texts || [];
+    addedRow.hidden = !cameLater.length;
+    if (!cameLater.length) { addedRow.replaceChildren(); return; }
+    addedRow.replaceChildren(
+      h('span', { class: 'bs-action-label' }, 'Added later'),
+      h('div', { class: 'bs-action-items' },
+        cameLater.map(t => h('a', { class: 'word', href: '#reader/' + t.id }, t.title)),
+        h('button', { type: 'button', class: 'word', onclick: e => addedGo(e.target, 'DELETE') }, 'Take out')));
+  }
+  function sayPageMoved() {
+    const moved = (A.annotations || []).filter(a => a.was && a.was.target !== a.target && a.workId === w.id).length;
+    movedRow.hidden = !moved;
+    if (!moved) { movedRow.replaceChildren(); return; }
+    movedRow.replaceChildren(
+      h('span', { class: 'bs-action-label' }, 'Marks'),
+      h('div', { class: 'bs-action-items' },
+        h('span', { class: 'bs-action-val' }, `${moved.toLocaleString()} moved to ${moved === 1 ? 'its' : 'their'} words`),
+        h('button', { type: 'button', class: 'word', onclick: async ({ target }) => { target.disabled = true; if (!await marksGo([w.id], 'back')) { target.disabled = false; target.focus(); } } }, 'Step back')));
+  }
+
   const editBtn = h('button', { type: 'button', class: 'word bs-edit-btn', onclick: () => editSheet.open() }, 'Edit details');
   const metaLine = h('div', { class: 'bs-meta-line' });
-  const underEl = h('div', { class: 'bs-under' }, noteEl, metaLine);
+  const underEl = h('div', { class: 'bs-under' }, noteWrap, addedRow, movedRow, metaLine);
   const tableEl = h('section', { class: 'bs-table' }, bookHit, underEl);
 
   const tabsEl = h('div', { class: 'bs-tabs', role: 'tablist', 'aria-label': 'In this book' });
@@ -515,16 +660,17 @@ export function mountDetails(page, app, w) {
 
   const stage = h('div', { class: 'bs-stage' }, tableEl, marginEl);
 
-  const editSheet = createEditSheet(
-    w,
-    app,
-    () => { rebuildData(); renderAll(); },
-    () => { editBtn.focus({ preventScroll: true }); },
-  );
+  const editSheet = createEditSheet(w, app, {
+    write,
+    writingDone: () => writing,
+    addedGo,
+    onUpdated: () => { rebuildData(); renderAll(); },
+    onClose: () => { editBtn.focus({ preventScroll: true }); },
+  });
 
   page.append(head, stage, editSheet.el);
 
-  const renderer = createFlatBookRenderer(canvas, page, model);
+  const renderer = createFlatBookRenderer(canvas, page, model, () => drawBook());
 
   // ---- Header & Left Under-Table Rendering ----
   function renderHeader() {
@@ -536,10 +682,12 @@ export function mountDetails(page, app, w) {
 
     const progress = model.progress;
     const totalChars = pageModel.chapters.reduce((n, c) => n + (c.chars || 0), 0);
-    const totalWords = totalChars ? Math.round(totalChars / 5.2) : Math.round((pageModel.total || 200) * 285);
+    const totalWords = pageModel.hasPages
+      ? (totalChars ? Math.round(totalChars / 5.2) : Math.round(pageModel.total * 285))
+      : 0;
     const wordsLeft = Math.round(totalWords * (1 - progress));
-    const hrsLeft = Math.max(1, Math.round(wordsLeft / (205 * 60)));
-    const pageWord = (pageModel.complete ? '' : '~') + count(pageModel.total, 'page');
+    const hrsLeft = totalWords ? Math.max(1, Math.round(wordsLeft / (205 * 60))) : 0;
+    const pageWord = pageModel.hasPages ? ((pageModel.complete ? '' : '~') + count(pageModel.total, 'page')) : null;
     const isFresh = progress === 0 && !w.lastOpened && !sessions.length && reading(w) === 'unread';
 
     const facts = [
@@ -548,24 +696,22 @@ export function mountDetails(page, app, w) {
       pageModel.scanOnly ? 'Pictures only' : null,
       !pageModel.scanOnly && progress > 0 && progress < 1 ? `${Math.round(progress * 100)}% read` : null,
       !pageModel.scanOnly && progress >= 1 ? 'Read' : null,
-      !pageModel.scanOnly && progress > 0 && progress < 1 ? `about ${count(hrsLeft, 'hour')} left` : null,
-      !pageModel.scanOnly && progress === 0 ? `about ${count(hrsLeft, 'hour')}` : null,
+      !pageModel.scanOnly && hrsLeft && progress > 0 && progress < 1 ? `about ${count(hrsLeft, 'hour')} left` : null,
+      !pageModel.scanOnly && hrsLeft && progress === 0 ? `about ${count(hrsLeft, 'hour')}` : null,
       isFresh && w.acquired ? (w.acquired === new Date().toISOString().slice(0, 10) ? 'Added today' : `Added ${fmtDate(w.acquired)}`) : null,
     ].filter(Boolean);
 
+    factsEl.hidden = !facts.length;
     factsEl.replaceChildren(...facts.flatMap((f, i) => (i ? [h('span', { class: 'sep', 'aria-hidden': 'true' }, '·'), h('span', null, f)] : [h('span', null, f)])));
 
     const label = openLabel(w);
     openBtn.textContent = label;
     openBtn.setAttribute('aria-label', `${label} ${w.title || w.id}`);
 
-    // Under-table book note + quiet metadata + Edit details at foot of left side
-    if (w.note && w.note.trim()) {
-      noteEl.textContent = wrapQuote(w.note.trim());
-      noteEl.hidden = false;
-    } else {
-      noteEl.hidden = true;
-    }
+    // Sync writable note + reversible action rows + quiet metadata + Edit details at foot of left side
+    followNote();
+    sayPageAdded();
+    sayPageMoved();
 
     const totalSec = sessions.reduce((acc, s) => acc + (s.seconds || 0), 0);
     const hrs = Math.floor(totalSec / 3600);
@@ -583,6 +729,7 @@ export function mountDetails(page, app, w) {
     else if (w.edition && w.edition !== 'EPUB') footParts.push(w.edition.replace(/\s*·\s*Project Gutenberg EPUB/i, ''));
 
     const rowsMeta = [];
+    if (w.machineReading) rowsMeta.push(h('p', { class: 'bs-meta-row bs-ocr' }, 'Read by a machine · ' + ocrLanguageLabel(w.ocr?.language || w.language)));
     if (shelfParts.length) rowsMeta.push(h('p', { class: 'bs-meta-row' }, shelfParts.join(' · ')));
     rowsMeta.push(h('p', { class: 'bs-meta-row bs-meta-foot' },
       footParts.length ? h('span', null, footParts.join(' · ')) : null,
@@ -606,15 +753,16 @@ export function mountDetails(page, app, w) {
       items.push(['marks', count(slips.length, 'mark')]);
       if (noteCount) items.push(['notes', count(noteCount, 'note')]);
       if (chCount) items.push(['chapters', count(chCount, 'chapter')]);
-    } else if (pageModel.scanOnly) {
+    } else if (pageModel.scanOnly && pageModel.hasPages) {
       items.push(['chapters', chCount > 1 ? count(chCount, 'section') : count(pageModel.total, 'page')]);
-    } else if (model.progress > 0) {
+    } else if (model.progress > 0 && (chCount || pageModel.hasPages)) {
       items.push(['chapters', chCount ? count(chCount, 'chapter') : 'Chapters']);
-    } else {
+    } else if (chCount || excerpt.lines.length) {
       items.push(['opening', 'Opening']);
       if (chCount) items.push(['chapters', count(chCount, chCount <= 3 ? 'part' : 'chapter')]);
     }
 
+    tabsEl.hidden = !items.length;
     tabsEl.replaceChildren(...items.map(([id, label]) =>
       h('button', {
         type: 'button',
@@ -705,7 +853,7 @@ export function mountDetails(page, app, w) {
           onpointerenter: () => setActiveSlip(idx, { fromList: true }),
           onfocus: () => setActiveSlip(idx, { fromList: true }),
         },
-        h('span', { class: 'bs-dot' + (a.hasNote ? ' note' : ''), 'aria-hidden': 'true' }),
+        h('span', { class: 'bs-dot' + (a.hasNote ? ' is-note' : ''), 'aria-hidden': 'true' }),
         h('span', { class: 'bs-pg' }, `p. ${pageModel.formatPage(a.page)}`),
         h('span', { class: 'bs-snip' },
           a.quote ? h('span', { class: 'bs-snip-q', dir: 'auto' }, a.quote) : null,
@@ -769,6 +917,7 @@ export function mountDetails(page, app, w) {
     const currentId = store.get('last.' + w.id, null) || store.get('place.' + w.id, null)?.textId;
     const chaps = pageModel.chapters;
     if (!chaps.length) {
+      if (!pageModel.hasPages) return;
       // Picture-only scan without chapter headings: offer evenly spaced page landmarks
       const step = Math.max(1, Math.round(pageModel.total / 12));
       for (let p = 1; p <= pageModel.total; p += step) {
@@ -912,6 +1061,16 @@ export function mountDetails(page, app, w) {
   }
 
   function renderRight() {
+    const bare = !model.slips.length && !pageModel.chapters.length && !pageModel.hasPages && !excerpt.lines.length;
+    stage.classList.toggle('is-bare', bare);
+    marginEl.hidden = bare;
+    if (bare) {
+      tabsEl.replaceChildren();
+      focusEl.replaceChildren();
+      listWrap.replaceChildren();
+      virtState = null;
+      return;
+    }
     renderTabs();
     renderFocus();
     renderList();
@@ -925,6 +1084,7 @@ export function mountDetails(page, app, w) {
     renderer.render({
       activeSlipIndex: (activeTab === 'marks' || activeTab === 'notes') ? activeSlipIndex : -1,
       hoverPage,
+      hoverBand,
       theme,
       dark,
       u,
@@ -938,11 +1098,9 @@ export function mountDetails(page, app, w) {
     drawBook();
   }
 
-  // ---- Press on pages → open Reader right at that exact chapter / block / PDF page ----
-  async function openAtFraction(frac) {
-    const loc = pageModel.chapterAtFraction(frac);
-    if (!loc?.chapter) { app.go(openTarget(w.id)); return; }
-    const { chapter, within } = loc;
+  // ---- Press on pages or sitting bands → open Reader right at that exact chapter / block / PDF page ----
+  async function openChapterAt(chapter, within) {
+    if (!chapter) { app.go(openTarget(w.id)); return; }
     if (within <= 0.04 && !pageModel.scanOnly) {
       app.go(`#reader/${chapter.id}`);
       return;
@@ -973,23 +1131,61 @@ export function mountDetails(page, app, w) {
     app.go(`#reader/${chapter.id}`);
   }
 
+  async function openAtFraction(frac) {
+    const loc = pageModel.chapterAtFraction(frac);
+    if (!loc?.chapter) { app.go(openTarget(w.id)); return; }
+    await openChapterAt(loc.chapter, loc.within);
+  }
+
+  async function openBand(band) {
+    if (!band) return;
+    const ch = band.inChapter && band.chapter ? pageModel.byId.get(band.chapter) : null;
+    if (ch) { await openChapterAt(ch, band.u0); return; }
+    await openAtFraction(band.f0);
+  }
+
   // ---- Pointer & Keyboard Interaction on the Flat Book ----
   bookHit.addEventListener('pointermove', e => {
     const r = canvas.getBoundingClientRect();
     const hit = renderer.hitTest(e.clientX - r.left, e.clientY - r.top);
     if (!hit) {
       bookHit.style.cursor = 'default';
-      if (hoverPage) { hoverPage = null; syncChapterHover(); drawBook(); }
+      delete bookHit.dataset.bandLabel;
+      if (hoverPage || hoverBand) { hoverPage = null; hoverBand = null; syncChapterHover(); drawBook(); }
       return;
     }
     bookHit.style.cursor = 'pointer';
+    if (hit.kind === 'cover') {
+      delete bookHit.dataset.bandLabel;
+      if (hoverPage || hoverBand) { hoverPage = null; hoverBand = null; syncChapterHover(); drawBook(); }
+      return;
+    }
     if (hit.kind === 'slip') {
-      if (hoverPage) { hoverPage = null; syncChapterHover(); }
+      delete bookHit.dataset.bandLabel;
+      if (hoverPage || hoverBand) { hoverPage = null; hoverBand = null; syncChapterHover(); }
       if (activeTab !== 'marks' && activeTab !== 'notes') { activeTab = 'marks'; renderRight(); }
       setActiveSlip(hit.index, { fromBook: true });
       return;
     }
     if (hit.kind === 'page') {
+      if (hit.band) {
+        const label = formatBandEvening(hit.band);
+        if (hoverBand?.id !== hit.band.id || hoverBand?.label !== label) {
+          hoverBand = { id: hit.band.id, label, band: hit.band };
+          hoverPage = null;
+          bookHit.dataset.bandLabel = label;
+          liveStatus.textContent = label;
+          syncChapterHover();
+          drawBook();
+        }
+        return;
+      }
+      delete bookHit.dataset.bandLabel;
+      hoverBand = null;
+      if (!pageModel.hasPages) {
+        if (hoverPage) { hoverPage = null; syncChapterHover(); drawBook(); }
+        return;
+      }
       const loc = pageModel.chapterAtFraction(hit.frac);
       const label = loc?.chapter
         ? `${cleanChapterLabel(loc.chapter.label)} · p. ${pageModel.formatPage(loc.page)}`
@@ -1001,40 +1197,93 @@ export function mountDetails(page, app, w) {
   });
 
   bookHit.addEventListener('pointerleave', () => {
-    if (hoverPage) { hoverPage = null; syncChapterHover(); drawBook(); }
+    delete bookHit.dataset.bandLabel;
+    if (hoverPage || hoverBand) { hoverPage = null; hoverBand = null; keyBandIdx = -1; syncChapterHover(); drawBook(); }
+  });
+
+  bookHit.addEventListener('blur', () => {
+    if (keyBandIdx >= 0) {
+      keyBandIdx = -1;
+      delete bookHit.dataset.bandLabel;
+      hoverBand = null;
+      drawBook();
+    }
   });
 
   bookHit.addEventListener('click', e => {
     const r = canvas.getBoundingClientRect();
     const hit = renderer.hitTest(e.clientX - r.left, e.clientY - r.top);
     if (!hit) return;
+    if (hit.kind === 'cover') {
+      app.go(openTarget(w.id));
+      return;
+    }
     if (hit.kind === 'slip' && model.slips[hit.index]) {
       const a = model.slips[hit.index];
       app.go(hrefFor(a.id) || `#reader/${a.textId || w.id}`);
       return;
     }
-    if (hit.kind === 'page') openAtFraction(hit.frac);
+    if (hit.kind === 'page') {
+      if (hit.band) openBand(hit.band);
+      else openAtFraction(hit.frac);
+    }
   });
 
-  // Full keyboard navigation across slips & chapters directly on the flat book
+  // Full keyboard navigation across slips (Up/Down), sitting bands (Left/Right), & chapters on the flat book
   let keyChapIdx = 0;
+  let keyBandIdx = -1;
+  const selectBandByIndex = idx => {
+    const sittings = model.sittings;
+    if (!sittings.length) return;
+    keyBandIdx = (idx + sittings.length) % sittings.length;
+    const band = sittings[keyBandIdx];
+    const label = formatBandEvening(band);
+    hoverBand = { id: band.id, label, band };
+    hoverPage = null;
+    bookHit.dataset.bandLabel = label;
+    liveStatus.textContent = label;
+    syncChapterHover();
+    drawBook();
+  };
+  const clearKeyBand = () => {
+    if (keyBandIdx < 0 && !hoverBand) return;
+    keyBandIdx = -1;
+    hoverBand = null;
+    delete bookHit.dataset.bandLabel;
+  };
   bookHit.addEventListener('keydown', e => {
     if (e.altKey || e.ctrlKey || e.metaKey) return;
     const slips = model.slips;
+    const sittings = model.sittings;
+    if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && sittings.length) {
+      e.preventDefault();
+      if (keyBandIdx < 0) selectBandByIndex(e.key === 'ArrowRight' ? 0 : sittings.length - 1);
+      else selectBandByIndex(keyBandIdx + (e.key === 'ArrowRight' ? 1 : -1));
+      return;
+    }
+    if ((e.key === 'Enter' || e.key === ' ') && hoverBand?.band) {
+      e.preventDefault();
+      openBand(hoverBand.band);
+      return;
+    }
     if (slips.length) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
         e.preventDefault();
+        clearKeyBand();
         if (activeTab !== 'marks' && activeTab !== 'notes') { activeTab = 'marks'; renderRight(); }
         setActiveSlip((activeSlipIndex + 1) % slips.length, { fromBook: true, announce: true });
       } else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
         e.preventDefault();
+        clearKeyBand();
         if (activeTab !== 'marks' && activeTab !== 'notes') { activeTab = 'marks'; renderRight(); }
         setActiveSlip((activeSlipIndex - 1 + slips.length) % slips.length, { fromBook: true, announce: true });
       } else if (e.key === 'Home') {
         e.preventDefault();
+        clearKeyBand();
         setActiveSlip(0, { fromBook: true, announce: true });
       } else if (e.key === 'End') {
         e.preventDefault();
+        clearKeyBand();
         setActiveSlip(slips.length - 1, { fromBook: true, announce: true });
       } else if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
@@ -1050,6 +1299,7 @@ export function mountDetails(page, app, w) {
       return;
     }
     const moveChap = next => {
+      clearKeyBand();
       keyChapIdx = (next + chaps.length) % chaps.length;
       const c = chaps[keyChapIdx];
       hoverPage = { frac: c.f0, page: c.startPage, chapter: c, label: `${cleanChapterLabel(c.label)} · p. ${pageModel.formatPage(c.startPage)}` };
@@ -1111,9 +1361,9 @@ export function mountDetails(page, app, w) {
   const ro = new ResizeObserver(() => { renderer.invalidate(); drawBook(); });
   ro.observe(bookHit);
   const offTheme = on('theme', () => { renderer.invalidate(); drawBook(); if (editSheet.isOpen()) editSheet.refresh(); });
-  const offChanged = on('archive:changed', () => { rebuildData(); renderAll(); });
+  const offChanged = on('archive:changed', () => { rebuildData(); renderAll(); editSheet.refresh(); });
 
-  const leaving = () => editSheet.keepAll({ keepalive: true });
+  const leaving = () => { keepNote({ keepalive: true }); editSheet.keepAll({ keepalive: true }); };
   addEventListener('pagehide', leaving);
 
   app.onKey(['Escape'], () => {
@@ -1133,6 +1383,7 @@ export function mountDetails(page, app, w) {
       offTheme();
       offChanged();
       removeEventListener('pagehide', leaving);
+      keepNote();
       editSheet.destroy();
     },
     key: e => {

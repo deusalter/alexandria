@@ -29,7 +29,7 @@ try {
   });
 
   await runner.check('The cloths of a book have their colours, and the one it has is framed', async () => {
-    await go(`#library/${work.id}/details`, '.det-cloth button'); const all = await looks('.det-cloth button', 'backgroundColor'); ok(new Set(all).size > 15, `${new Set(all).size} colours`);
+    await go(`#library/${work.id}/details?edit=1`, '.det-cloth button'); const all = await looks('.det-cloth button', 'backgroundColor'); ok(new Set(all).size > 15, `${new Set(all).size} colours`);
     ok((await looks('.det-cloth [aria-checked=true]', 'outlineStyle')).join() === 'solid', 'the frame');
   });
 

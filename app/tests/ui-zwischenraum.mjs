@@ -36,7 +36,7 @@ try {
   });
   const id = JSON.parse(fs.readFileSync(path.join(dir, 'books', fs.readdirSync(path.join(dir, 'books'))[0], 'meta.json'), 'utf8')).id;
   for (const [w, h] of [[1280, 800], [1280, 1080], [1920, 1080], [2560, 1440]]) await runner.check(`a book keeps clear of its details, and is not marked as chosen, at ${w}×${h}`, async () => {
-    const p = await open(`library/${id}/details`, w, h); await p.waitForSelector('.det-body .z-photo');
+    const p = await open(`library/${id}/details?edit=1`, w, h); await p.waitForSelector('.det-body .z-photo');
     const [gap, ring] = await p.evaluate(() => [document.querySelector('.det-fields').getBoundingClientRect().left - document.querySelector('.z-photo').getBoundingClientRect().right, getComputedStyle(document.querySelector('.det-body .st-book')).boxShadow]);
     ok(gap >= 28, `${gap} between them`); ok(ring === 'none', ring); await p.context().close();
   });
