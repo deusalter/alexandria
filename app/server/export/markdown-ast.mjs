@@ -1117,7 +1117,7 @@ export function stripHtmlComments(text, { keepScholar = false, wordComment = nul
       }
 
       if (line.startsWith('<!--', i)) {
-        const isScholar = keepScholar && /^<!--\s*ax-/.test(line.slice(i));
+        const isScholar = keepScholar && /^<!--\s*ax-(?!word-)/.test(line.slice(i));
         const sameLine = findCommentCloseOnLine(line, i + 4, 1, false, false);
         const isBlockStart = line.slice(0, i).trim() === '';
         if (sameLine.end !== -1) {

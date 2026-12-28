@@ -40,6 +40,7 @@ try {
   assert.doesNotMatch(xml + comments, /Keep this to myself|ax-word/);
   assert.doesNotMatch(xml, /Check the tide/);
   assert.doesNotMatch((await exportManuscriptMarkdown(dir, id)).buffer.toString(), /Check the tide|ax-word|Keep this to myself/);
+  assert.doesNotMatch((await exportManuscriptMarkdown(dir, id, { preserveQuoteMarkers: true })).buffer.toString(), /An Editor|ax-word/);
   const again = (await read(buffer)).chapters[0].text;
   assert.equal(again.match(/At noon\?/g)?.length, 1);
   assert.match(again, /A point\./);

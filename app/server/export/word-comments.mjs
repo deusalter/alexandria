@@ -3,13 +3,13 @@
 // A margin note stays on one line in the chapter. Keep the signature visible,
 // and keep the two anchors separate so the text between them can be edited.
 const safe = (s) => s.replace(/&(?=#\d+;)|<(?=!--)|(?<=--)>|[\r\n\t|]/g, c => '&#' + c.charCodeAt(0) + ';');
-const read = (s) => s.replace(/&#(38|60|62|13|10|9|124);/g, (_, n) => String.fromCharCode(+n));
+const read = (s) => s.replace(/&#(38|60|62|13|10|9|124|8629);/g, (_, n) => String.fromCharCode(+n));
 const dateOf = s => /^\d{4}-\d\d-\d\dT[\d:.+-]+Z?$/.test(s) ? s : '';
 const signature = (author, date) => ['Word', author, date.slice(0, 10)].filter(Boolean).join(' · ') + ' — ';
 
 export function wordNote(id, name, when, text) {
   const author = safe(name), date = dateOf(when);
-  const content = safe(text).replaceAll('&#10;', ' ↵ ');
+  const content = safe(text).replaceAll('↵', '&#8629;').replaceAll('&#10;', ' ↵ ');
   return {
     start: `<!-- ax-word-start ${id} -->`,
     end: `<!-- ${signature(author, date)}${content} --><!-- ax-word-end ${id} ${date || '-'} ${encodeURIComponent(author)} -->`,
@@ -35,7 +35,11 @@ export function wordComments(warnings) {
       return marker(open);
     }
     const end = /^<!-- ax-word-end (\d+) (\S+) (\S*) -->/.exec(line.slice(to));
-    if (!end || !own.startsWith('<!-- Word')) return '';
+    if (!end) return '';
+    if (!own.startsWith('<!-- Word')) {
+      warn('A changed Word comment could not be identified. Its note remains in the draft.');
+      return '';
+    }
     let author;
     try { author = decodeURIComponent(end[3]); } catch { return ''; }
     const date = dateOf(end[2]), prefix = '<!-- ' + signature(author, date);

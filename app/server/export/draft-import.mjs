@@ -2051,15 +2051,7 @@ function parseDocxBuffer(buffer, filename, options = {}) {
       author: byline,
       kind,
       parts: [],
-      chapters: [
-        {
-          n: 1,
-          title: finalTitle,
-          part: 1,
-          text,
-          words: wordsIn(text),
-        },
-      ],
+      chapters: withComments([{ title: finalTitle, part: 1, text }], finalTitle),
       pictures: found.all,
       warnings,
     };
