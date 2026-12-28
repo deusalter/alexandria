@@ -164,29 +164,34 @@ function websterBriefFrom(text) {
   if (parts.length > 1 && (/Etym:|^(?:v|n|a|adv|prep|conj|interj|pron)\.\s*/i.test(parts[0]) || /^imp\.$|^p\.\s*p\.$/i.test(parts[0]))) {
     parts = parts.slice(1);
   }
-  // Merge standalone short sense/domain headers like "1. (Anat.)" or "2. (Naut.)" with the next paragraph.
+  // Merge standalone short sense/domain/grammar headers like "1. (Anat.)" or "archaic" with the next paragraph.
   let first = parts[0] || '';
-  if (parts.length > 1 && /^(?:\d+\.\s*)?(?:\([^)]{1,28}\)\s*\.?\s*)$/.test(first)) {
+  if (parts.length > 1 && (/^(?:\d+\.\s*)?(?:\([^)]{1,28}\)\s*\.?\s*)$/.test(first) || /^(?:archaic|imp\.?|p\.\s*p\.?|pl\.?)$/i.test(first))) {
     first = `${first} ${parts[1]}`;
   }
   // If no double-newline split the etymology from the definition, strip the leading POS + Etym: [...] header cleanly.
   if (rawParts.length === 1) {
     const afterEtym = first.replace(/^(?:[a-z.,&\s]{1,40})?(?:\[[^\]]*\]\s*)?Etym:\s*\[[^\]]*\]\s*/i, '');
     if (afterEtym && afterEtym !== first) first = afterEtym;
-    else first = first.replace(/^(?:n|v\. t\. & i|v\. t|v\. i|a|adv|prep|conj|pron|interj)(?:\.\s*(?:&\s*(?:adv|conj|prep|n|v|a)\.)?)?\s+/i, '');
+    else first = first.replace(/^(?:v\.\s*t\.\s*&\s*i|v\.\s*t|v\.\s*i|n|a|adv|prep|conj|pron|interj)\.(?:\s*(?:&\s*(?:adv|conj|prep|n|v|a)\.))?\s+/i, '');
   }
-  // Take only the definition line (before Webster's quotation lines on subsequent \n lines).
-  const defLine = first.split('\n')[0].trim().replace(/^\d+\.\s*/, '');
+  // Take the definition line (before Webster's quotation lines on subsequent \n lines); join if line 1 is just a short grammar stub.
+  const lines = first.split('\n').map((l) => l.trim()).filter(Boolean);
+  let defLine = (lines[0] || '').replace(/^\d+\.\s*/, '');
+  if (lines.length > 1 && defLine.length <= 16 && /^(?:archaic|imp\.?|p\.\s*p\.?|pl\.?|\([^)]+\))$/i.test(defLine)) {
+    defLine = `${defLine} ${lines[1]}`;
+  }
   if (!defLine) return null;
   const tag = senseTag(defLine) || senseTag(text.slice(0, 120));
   return { definition: defLine, pos, tag };
 }
 
-/** Picks the best Webster 1913 brief for an entry, preferring the requested part of speech when known. */
-function websterBrief(texts, wantPos = null) {
+/** Picks the best Webster 1913 brief for an entry. When `strictPos` is true, only considers texts matching `wantPos`. */
+function websterBrief(texts, wantPos = null, strictPos = false) {
   if (!texts?.length) return null;
-  const ordered = wantPos && WB_POS_MATCH[wantPos]
-    ? [...texts.filter((t) => WB_POS_MATCH[wantPos].test(t.trim())), ...texts.filter((t) => !WB_POS_MATCH[wantPos].test(t.trim()))]
+  const matcher = wantPos && WB_POS_MATCH[wantPos];
+  const ordered = matcher
+    ? (strictPos ? texts.filter((t) => matcher.test(t.trim())) : [...texts.filter((t) => matcher.test(t.trim())), ...texts.filter((t) => !matcher.test(t.trim()))])
     : texts;
   for (const t of ordered) {
     const b = websterBriefFrom(t);
@@ -207,12 +212,12 @@ function differsFrom(wbDef, wnDef) {
   if (a.size < 2 || b.size < 2) return false;
   let shared = 0;
   for (const w of a) if (b.has(w)) shared += 1;
-  const overlap = shared / Math.min(a.size, b.size);
-  return overlap < 0.35;
+  if (Math.min(a.size, b.size) <= 4) return shared === 0;
+  return (shared / Math.min(a.size, b.size)) < 0.25;
 }
 
 /** Extracts verifiable cross-reference target words from Webster texts ("See An't", "contr. of Over", "Same as ..."). */
-const REF_RE = /\b(?:See|Same as|contr\.\s+of|of)\s+([A-Z][a-z']{1,24})\b/g;
+const REF_RE = /\b(?:See|Same as|contr\.?\s+of|(?:archaic\s+)?(?:imp|p\.\s*p|pl|obs\.?\s*form)\.?\s+of)\s+([A-Z][a-z']{1,24})\b/g;
 function refsIn(dict, texts, selfKey) {
   const out = [];
   const seen = new Set([selfKey]);
@@ -315,8 +320,10 @@ export function lookup(spelled, opts = null) {
   const hasPos = (w, kind) => isA(dict, fold(w), kind, true);
 
   // Apply sentence-context POS ordering when context is supplied (or possessive/archaic morphology is unambiguous).
+  // Skip split parts of an unlisted hyphenated compound ("well-fill'd" -> "well" + "fill") since each part has its own role.
   if (hasContext || /(?:'s|s'|eth|'st|'dst|edst)$/i.test(spelled)) {
     for (const entry of ordered) {
+      if (entry.form && spelled.includes('-') && !entry.word.includes('-')) continue;
       if (entry.groups?.length > 1) {
         const can = new Set(entry.groups.map((g) => g.pos));
         const { pos, sure } = inferPos(spelled, before, after, can, hasPos);
@@ -356,7 +363,7 @@ export function lookup(spelled, opts = null) {
     const wbEntry = ordered.find((e) => e.source === webster.name && e.word.toLowerCase() === primary.word.toLowerCase());
     if (wbEntry) {
       const wantPos = primary.matchedPos || primary.groups[0]?.pos || null;
-      const wb = websterBrief(wbEntry.texts, wantPos);
+      const wb = websterBrief(wbEntry.texts, wantPos, Boolean(wantPos));
       const wnDef = primary.groups[0]?.senses?.[0]?.definition || '';
       if (wb?.definition && differsFrom(wb.definition, wnDef)) {
         primary.historical = {

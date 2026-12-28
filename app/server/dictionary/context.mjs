@@ -15,7 +15,7 @@ const MID_ADV = new Set(`not never always often seldom rarely sometimes still al
 const TO_VERB = new Set(`want wants wanted wish wishes wished need needs needed ought used have has had going about fain wont able unable ready eager willing forced bound meant tried try tries begin begins began seem seems seemed appear appears appeared happen happens happened dare dares dared durst choose chooses chose refuse refuses refused promise promises promised fail fails failed seek seeks sought strive strives strove learn learns learned cease ceases ceased continue continues continued start starts started tend tends tended`.split(' '));
 const TO_OBJ = new Set(`the a an my your his her its our their thy this that these those it him them us me you thee oneself himself herself themselves myself yourself in out on off up down through with from by for away back forth together apart`.split(' '));
 const PASSIVE_AFTER = new Set(`by with for in from to at on of into upon out up off away`.split(' '));
-const CONTRACTIONS_S = new Set(`let's it's he's she's that's there's what's who's where's here's now's how's 'tis`.split(' '));
+const CONTRACTIONS_S = new Set(`let's it's he's she's that's there's what's who's where's here's now's how's more's 'tis`.split(' '));
 const ARCHAIC_VERBS = new Set(`spake durst quoth wist hath doth dost hast wast wert shalt wilt canst couldst wouldst shouldst mayst mightst`.split(' '));
 
 const CLOSED = new Set([...DET, ...MODALS, ...HAVE, ...LINK, ...PREPS, ...CONJ, ...PRON, 'to', 'not', 'there', 'here', 'then', 'now']);
@@ -61,18 +61,19 @@ export function inferPos(word, before, after, can, hasPos) {
   const w = clean(word).trim().toLowerCase();
   if (!w || can.size <= 1) return { pos: null, sure: false };
 
+  const { tokens, hasComma } = beforeTokens(before);
+  const { next, nextPunct } = afterInfo(after);
+  const prev = tokens.at(-1) || '';
+  const prev2 = tokens.at(-2) || '';
+
   // 1. Morphological signals on the word itself.
-  if ((w.endsWith("'s") || w.endsWith("s'")) && !CONTRACTIONS_S.has(w) && can.has('noun')) {
+  if (CONTRACTIONS_S.has(w)) return { pos: null, sure: false };
+  if ((w.endsWith("'s") || w.endsWith("s'")) && prev !== 'to' && can.has('noun')) {
     return { pos: 'noun', sure: true };
   }
   if ((/(?:eth|'st|'dst|edst)$/.test(w) || ARCHAIC_VERBS.has(w)) && can.has('verb')) {
     return { pos: 'verb', sure: true };
   }
-
-  const { tokens, hasComma } = beforeTokens(before);
-  const { next, nextPunct } = afterInfo(after);
-  const prev = tokens.at(-1) || '';
-  const prev2 = tokens.at(-2) || '';
   const prevBase = (!hasComma && MID_ADV.has(prev)) ? prev2 : prev;
   const nextClosesNp = nextPunct || PREPS.has(next) || CONJ.has(next) || MODALS.has(next) || HAVE.has(next) || LINK.has(next) || PRON.has(next) || next === 'to';
   const nextIsNoun = Boolean(next) && !CLOSED.has(next) && hasPos(next, 'n') && !(next.endsWith('ly') && hasPos(next, 'r'));
@@ -120,10 +121,11 @@ export function inferPos(word, before, after, can, hasPos) {
   }
 
   // 8. Inside a determiner phrase ("the victual in...", "that hopeless, sallow tribe", "your insular city").
+  const isParticiple = /(?:ed|'d|ing)$/.test(w);
   if (DET.has(prev) || hasDeterminerInPhrase(tokens, hasPos)) {
-    if (nextClosesNp && can.has('noun')) return { pos: 'noun', sure: true };
+    if (nextClosesNp && can.has('noun') && !isParticiple) return { pos: 'noun', sure: true };
     if (nextIsNoun && can.has('adjective')) return { pos: 'adjective', sure: true };
-    if (can.has('noun')) return { pos: 'noun', sure: false };
+    if (can.has('noun') && !isParticiple) return { pos: 'noun', sure: false };
   }
 
   // 9. After a preposition ("of spleen", "in sallow light", "with countenance").
