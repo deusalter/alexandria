@@ -181,16 +181,18 @@ export function makeFlow(scroller, o) {
     P.page.style.visibility = 'hidden';
     P.page.classList.add('reading-now');
     scroller.append(P.page);
+    let ready = false;
     try {
       evenHead(P);
       for (const _ of lines.steps(P.col, els, g.letters + ',' + came)) {
         await pause();
         if (dead || active || g !== geo || move !== moving) return P;
       }
-      P.setting = g.letters + g.measure;
       await pause();
+      if (g === geo) P.setting = g.letters + g.measure;
+      ready = !dead && !active && move === moving;
     } finally {
-      if (dead || active || move !== moving) P.page.remove();
+      if (!ready) P.page.remove();
       P.page.inert = false;
       P.page.style.removeProperty('visibility');
     }
