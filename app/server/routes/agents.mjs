@@ -39,7 +39,8 @@ import {
   updateProposedNoteStatus,
   deleteProposedNote,
 } from '../memory/index.mjs';
-import { getTextById, loadArchive } from '../archive.mjs';
+import { getTextById, getWorkById, loadArchive } from '../archive.mjs';
+import { readBookLeftOut, readBookStory, setBookLeftOut } from '../agents/knows.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
 import { ofErrand } from '../../ui/desk/passage.js';
 import { chapterOfNote, placeOf } from '../../ui/desk/proposed-place.js';
@@ -259,6 +260,47 @@ export const routes = [
       const body = await readOptionalJsonBody(req, readRawBody, httpError);
       const resCrux = await computeCrux(archiveDir, params.id, { agent: body.agent || null });
       sendJson(res, 200, { crux: resCrux.crux, conversation: resCrux.thread });
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/works/:id/story',
+    async handler(_req, res, { archiveDir, params, sendJson, httpError }) {
+      const work = await getWorkById(archiveDir, params.id);
+      if (!work) throw httpError(404, `Book "${params.id}" not found.`);
+      sendJson(res, 200, await readBookStory(archiveDir, work.id));
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/works/:id/knows',
+    async handler(_req, res, { archiveDir, params, sendJson, httpError }) {
+      const work = await getWorkById(archiveDir, params.id);
+      if (!work) throw httpError(404, `Book "${params.id}" not found.`);
+      const [leftOut, story] = await Promise.all([
+        readBookLeftOut(archiveDir, work.id),
+        readBookStory(archiveDir, work.id),
+      ]);
+      sendJson(res, 200, { workId: work.id, leftOut: leftOut.leftOut, story });
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/works/:id/knows/leave-out',
+    async handler(req, res, { archiveDir, params, readJsonBody, sendJson, httpError }) {
+      const work = await getWorkById(archiveDir, params.id);
+      if (!work) throw httpError(404, `Book "${params.id}" not found.`);
+      const body = await readJsonBody(req);
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        throw httpError(400, 'Request body must be a JSON object.');
+      }
+      const updated = await setBookLeftOut(archiveDir, work.id, {
+        ref: body.ref,
+        kind: body.kind,
+        label: body.label,
+        leaveOut: body.leaveOut !== false,
+      });
+      sendJson(res, 200, updated);
     },
   },
 
