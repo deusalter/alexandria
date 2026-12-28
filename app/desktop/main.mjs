@@ -4,6 +4,7 @@ import os from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { atomicWriteJson, ensureDir, readJsonIfExists } from '../server/fs-atomic.mjs';
 import path from 'node:path';
+import { savedExports } from './saved-exports.mjs';
 import { fileURLToPath } from 'node:url';
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeTheme, powerMonitor, screen, session, shell } from 'electron';
 import {
@@ -1397,7 +1398,10 @@ function getUpdater() {
   return updater;
 }
 
+const exportsOnDisk = savedExports((file) => shell.showItemInFolder(file));
+
 function registerIpcHandlers() {
+  ipcMain.handle('desktop:reveal-export', (event, url) => isMainSender(event) && exportsOnDisk.reveal(event, url));
   // The archive knows only a random key. Even a chosen installed name stays on this device.
   const ownFaces = path.join(getUserDataDir(), 'typefaces');
   ipcMain.handle('desktop:keep-face', async (event, name, data) => {
@@ -2064,6 +2068,7 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
   });
 
   mainWindow = win;
+  exportsOnDisk.observe(win, allowedOrigin);
 
   if (smokeTest) {
     runSmokeTest(win, serverInfo, startUrl);

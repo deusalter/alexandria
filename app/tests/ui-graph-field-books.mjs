@@ -88,7 +88,7 @@ try {
     must(other.length < labels.length / 4, `${other.length} of ${labels.length} names are not of books: ${other.map(l => l.name).join(', ')}`);
   });
 
-  await runner.check('Escape takes you back to the whole, and so does the sea around the land', async () => {
+  await runner.check('Escape takes you back to the whole, while pressing empty sea does not jump away', async () => {
     await page.keyboard.press('Escape');
     await zoomed(true, 'Escape leaves you there');
     await page.mouse.click(...land);
@@ -97,7 +97,10 @@ try {
     for (let i = 0; i < 12; i++) await page.keyboard.press('ArrowLeft');
     await page.waitForFunction(() => window.graph.resting());
     await page.mouse.click(8, H / 2);
-    await zoomed(true, 'pressing the sea leaves you there');
+    await page.waitForFunction(() => window.graph.resting());
+    must((await zoom()) > 1.8, 'pressing empty sea jumped back to whole');
+    await page.keyboard.press('Escape');
+    await zoomed(true, 'Escape after pressing sea leaves you there');
   });
 
   await runner.check('Escape first lets go of what you chose', async () => {

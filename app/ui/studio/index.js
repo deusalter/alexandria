@@ -4,6 +4,7 @@ import { chosenFace, family, resolveFace } from '../js/typefaces.js';
 import { StateEffect, Transaction } from '../vendor/codemirror/state.js';
 import { EditorView } from '../vendor/codemirror/view.js';
 import { redo, undo } from '../vendor/codemirror/commands.js';
+import { fitLow } from '../js/scale.js';
 import { altKey, keyLabel, macsPress, keyed, optionWrites } from '../js/commands.js';
 import { openMenu } from '../js/menu.js';
 import { looks, quoted } from '../js/dom.js';
@@ -64,7 +65,7 @@ export function mount(host, route, ctx) {
     insert: h('button', { type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: (e) => insertMenu(e.currentTarget) }, 'Insert'),
     type: word('Type', 'Alt Y', (b) => toggle('type', b)),
   };
-  const far = h('div', { class: 'acts far' }, buttons.find, buttons.insert, buttons.type), foot = h('div', { class: 'read-foot even' }, h('div', { class: 'acts' }, buttons.contents, buttons.beside, ...(ctx.desk ? [buttons.ask, buttons.suggest] : [])), h('div', { class: 'middle' }, place, status), far); const spare = [];
+  const far = h('div', { class: 'acts far' }, buttons.find, buttons.insert, buttons.type), foot = h('div', { class: 'read-foot even' }, h('div', { class: 'acts' }, buttons.contents, buttons.beside, ...(ctx.desk ? [buttons.ask, buttons.suggest] : [])), h('div', { class: 'middle' }, place, status), far); const spare = [buttons.find];
   const label = h('div', { class: 'thread-label', hidden: true }), thread = h('div', { class: 'read-thread', 'aria-hidden': 'true' }), named = h('h1', { class: 'sr-only' }, ms.title), root = h('div', { class: 'reading-host desk-host' }, named, page, dock, foot, thread, label); host.append(root);
 
 
@@ -103,7 +104,7 @@ export function mount(host, route, ctx) {
   // The words of the foot have the room they need: in a small window, or with a book beside it, they stand closer, and then
   // one after another steps aside, no more than must, until there is more of it (they have their keys).
   function roomy() {
-    if (!geo) return; const small = geo.W < 860 * geo.scale; if (foot.classList.contains('saying')) return void (small && root.classList.add('tight'));
+    fitLow(); if (!geo) return; const small = geo.W < 860 * geo.scale; if (foot.classList.contains('saying')) return void (small && root.classList.add('tight'));
     root.classList.remove('closer'); for (const b of spare) b.classList.remove('aside'); root.classList.toggle('tight', small); const wordsRoom = 24 + least() / geo.scale, middle = Math.max(120, wordsRoom), [near, , far] = foot.children, wide = (el) => { const l = [...el.children].filter((b) => b.offsetWidth); return l.length ? l.at(-1).offsetLeft + l.at(-1).offsetWidth - l[0].offsetLeft : 0; };
     for (const more of ['tight', 'closer', ...spare]) { const css = getComputedStyle(foot), out = parseFloat(getComputedStyle(near).marginInlineStart) + parseFloat(getComputedStyle(far).marginInlineEnd); if (wide(near) + wide(far) + (root.classList.contains('closer') ? 6 : root.classList.contains('tight') ? wordsRoom : middle) * geo.scale <= foot.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight) - out) return; if (more.classList) more.classList.add('aside'); else root.classList.add(more); }   // out: the words begin at the edge, so the room around the first and the last stands outside it
   }
@@ -190,6 +191,8 @@ export function mount(host, route, ctx) {
     if (left === null) return; const moved = u.transactions.some((t) => t.annotation(structural));
     if (u.docChanged) left = moved ? stands(inChapter(Math.min(left, u.startState.doc.length), u.startState), u.state) ?? Math.min(left, u.state.doc.length) : u.changes.mapPos(left, 1);
     if (moved || !u.docChanged || !u.transactions.some((t) => (t.isUserEvent('input') && !t.isUserEvent('input.replace')) || t.isUserEvent('delete'))) return;   // a word replaced everywhere is not written here
+    const today = new Date().toDateString();
+    if (store.get('writtenDay.' + ms.id, '') !== today) store.set('writtenDay.' + ms.id, today);
     const here = () => { left = st().selection.main.head; since = 0; mine = 240; }; if (!mine || !gone()) return here();
     u.changes.iterChanges((a, b, c, d) => { since += Math.max(b - a, d - c); }); if (since > mine) here();
   }
@@ -463,6 +466,7 @@ export function mount(host, route, ctx) {
     voicePage = draftPage({ voice, text, store, foot, view: () => view, bring(pos) { const a = { pos, how: { y: 'start', yMargin: geo.H * .3 } }; view.dispatch({ effects: EditorView.scrollIntoView(a.pos, a.how) }); aim(a); } });
     const { free } = voicePage; voicePage.free = () => { if (!voice.now?.on || voice.now.text.key !== text.key) uncover(); free(); };   // begun or gone on with, it reads where you can follow it
     aloud = makeReading({ voice, text, say, page: voicePage, key: 'Alt R', root, near, onVoice() { if (line.open) line.draw(); } });
+    spare.unshift(near.lastElementChild);   // Listen is the first to step aside, then Find: both have their keys
   }
 
   // ---- opening it ----

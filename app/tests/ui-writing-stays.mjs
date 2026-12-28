@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // You are writing, and the light, the theme or the arrangement changes: nothing you type is lost, and the caret stays where it is.
+import { DAYBOOK } from './helpers/daybook.mjs';
 import { dressAll, startRealServer, launchBrowser, authenticateContext, createRunner, createSampleEpub, importEpubApi, waitForCondition } from './ui-harness.mjs';
 
 const { check, finish } = createRunner(), errors = [], ok = (cond, msg) => { if (!cond) throw new Error(msg); };
@@ -94,7 +95,7 @@ const within = (name, fn) => checks.push(() => check(name, async () => {
   });
 
   within('in a field of any other place, by an agent', async ({ open, light, theme, through, ask, work, ms, draft, field }) => {
-    for (const [hash, at, surface] of [['#human-memory', '.db-write', 'human-memory'], [`#library/${work.id}/details`, '#bs-note', 'library']]) {
+    for (const [hash, at, surface] of [[DAYBOOK, '.db-write', 'human-memory'], [`#library/${work.id}/details`, '#bs-note', 'library']]) {
       const p = await open(hash); await p.locator(at).click(); await p.evaluate(() => { document.querySelector('#main .page').old = true; }); const was = await field(p);
       for (const d of [{ verb: 'theme.switch', params: { theme: 'fairsheet' } }, { verb: 'tokens.tune', target: { surface }, params: { leading: 1.74 } }]) { await p.keyboard.type('Before it ', { delay: 8 }); const going = p.evaluate((x) => window.alexandria.direct([{ agent: 'claude', reason: 'You asked for it.', ...x }])[0].status, d); await p.keyboard.type('and after it. ', { delay: 8 }); ok(await going === 'applied', d.verb + ': ' + await going); }
       await p.waitForTimeout(900); ok(await field(p) === was + 'Before it and after it. '.repeat(2), `${hash}: ${JSON.stringify(await field(p))}`); ok(await theme(p) === 'fairsheet', 'the colours wait too');
@@ -109,7 +110,7 @@ const within = (name, fn) => checks.push(() => check(name, async () => {
 
   // Other fields: the place is drawn again when you have left them.
   within('in a field of any other place, by a change of light', async ({ open, light, theme, through, ask, work, ms, draft, field }) => {
-    for (const [hash, field, reach] of [['#human-memory', '.db-write'], [`#library/${work.id}/details`, '#bs-note']]) {
+    for (const [hash, field, reach] of [[DAYBOOK, '.db-write'], [`#library/${work.id}/details`, '#bs-note']]) {
       const p = await open(hash); await p.locator(field).click(); await p.evaluate(() => { document.querySelector('#main .page').old = true; }); await p.keyboard.type('Before it after it.', { delay: 8 }); for (let i = 0; i < 9; i++) await p.keyboard.press('ArrowLeft'); const going = p.emulateMedia({ colorScheme: 'dark' }); await p.keyboard.type('and ', { delay: 30 }); await going;
       await waitForCondition(async () => await light(p) === 'night', 'not dark'); await p.waitForTimeout(1300); const got = await p.evaluate(() => document.activeElement.value); ok(got === 'Before it and after it.', `${hash}: ${JSON.stringify(got)}`);
       await p.evaluate(() => document.activeElement.blur()); await waitForCondition(() => p.evaluate(() => !document.querySelector('#main .page').old), hash + ': not drawn again afterwards'); await waitForCondition(() => p.evaluate(() => { const m = document.querySelector('#main'); return [m.innerText, ...[...m.querySelectorAll('textarea')].map((x) => x.value)].join().includes('Before it and after it.'); }), hash + ': gone afterwards'); await p.context().close();

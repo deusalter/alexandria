@@ -37,13 +37,18 @@ await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
 
 const msDir = path.join(srv.archiveDir, 'manuscripts', 'ms-crop');
 await fs.mkdir(msDir, { recursive: true });
-await fs.writeFile(path.join(msDir, '01.md'), 'A short chapter for export layout verification.\n', 'utf8');
+const longCh = 'The river ran past the weir in winter fog while the soundings were entered in pencil. '.repeat(24);
+await fs.writeFile(path.join(msDir, '01.md'), Array.from({ length: 6 }, () => longCh).join('\n\n') + '\n', 'utf8');
+await fs.writeFile(path.join(msDir, '02.md'), Array.from({ length: 6 }, () => longCh).join('\n\n') + '\n', 'utf8');
 await fs.writeFile(path.join(msDir, 'manuscript.json'), JSON.stringify({
   id: 'ms-crop',
   title: 'Short Export',
   kind: 'novel',
   parts: [],
-  chapters: [{ id: 'ms-crop/01', n: 1, title: 'Opening', file: '01.md' }],
+  chapters: [
+    { id: 'ms-crop/01', n: 1, title: 'An Account of the Soundings Undertaken Across the Northern Estuary During the Winter Solstice', file: '01.md' },
+    { id: 'ms-crop/02', n: 2, title: 'The Outer Channel and Winter Benchmarks', file: '02.md' },
+  ],
 }), 'utf8');
 
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
@@ -124,21 +129,21 @@ try {
     }
   });
 
-  await runner.check('Export .press-return button has at least 24px width', async () => {
-    await open('proof', 'night', 'export/ms-crop', { width: 1024, height: 768 });
-    await page.waitForSelector('.page.press');
-    const w = await page.evaluate(() => {
-      const existing = document.querySelector('.press-return');
-      if (existing) return existing.getBoundingClientRect().width;
-      const probe = document.createElement('button');
-      probe.className = 'press-return';
-      probe.textContent = '←';
-      document.querySelector('.page.press').appendChild(probe);
-      const width = probe.getBoundingClientRect().width;
-      probe.remove();
-      return width;
-    });
-    assert.ok(w >= 23.5, `Export .press-return width is ${w.toFixed(1)}px (< 24px)`);
+  await runner.check('Export .press-return button is rendered and at least 24px wide alongside a long chapter title', async () => {
+    for (const cfg of [
+      { width: 1024, height: 768, fontPct: '' },
+      { width: 1280, height: 800, fontPct: '150%' },
+    ]) {
+      await open('proof', 'night', 'export/ms-crop', cfg);
+      await page.waitForSelector('.press-return:not([hidden])');
+      const box = await page.evaluate(() => {
+        const btn = document.querySelector('.press-return:not([hidden])');
+        const r = btn.getBoundingClientRect();
+        return { text: btn.textContent.trim(), width: r.width, height: r.height };
+      });
+      assert.ok(box.text.length > 0, `Export .press-return has no label at ${cfg.width}/${cfg.fontPct}`);
+      assert.ok(box.width >= 23.5 && box.height >= 23.5, `Export .press-return "${box.text}" is ${box.width.toFixed(1)}x${box.height.toFixed(1)}px (< 24px) at ${cfg.width}/${cfg.fontPct}`);
+    }
   });
 
   assert.equal(pageErrors.length, 0, `unexpected page errors: ${pageErrors.join('; ')}`);
