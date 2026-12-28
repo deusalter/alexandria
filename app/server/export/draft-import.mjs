@@ -1981,7 +1981,7 @@ function parseDocxBuffer(buffer, filename, options = {}) {
     if (stays.has(p)) { p.above = carried; carried = []; }
   }
   const last = [...carried, ...waiting];
-  const finalTitle = (typeof options.title === 'string' && options.title.trim()) || title || titleFromFilename(filename);
+  const finalTitle = (typeof options.title === 'string' && options.title.trim()) || title || chapterFileTitle(filename);
   const finalSubtitle = (typeof options.subtitle === 'string' && options.subtitle.trim()) || subtitle || '';
 
   if (bodyParas.length === 0) {
@@ -3864,16 +3864,19 @@ async function parseScrivenerProject(scrivxXml, projectName, readRelativeText, o
 
 // A folder sorts by the number at the front of a filename. Once a chapter
 // has a place in the book, Studio supplies that number from its position.
-function chapterFromFile(file, body, supplied) {
-  const stem = path.posix.basename(file).replace(/\.(?:md|markdown)$/i, '');
+function chapterFileTitle(file) {
+  const stem = path.posix.basename(file).replace(/\.(?:md|markdown|docx)$/i, '');
   const unnumbered = stem.replace(/^(?:chapter[ _-]+)?\d{1,3}(?:[.)_-]\s*|\s+[-–—]?\s*)(?=\S)/i, '');
+  return titleFromFilename(unnumbered + '.md');
+}
+
+function chapterFromFile(file, body, supplied) {
   const key = s => s.normalize('NFC').replace(/[-_\s]+/g, ' ').trim().toLowerCase();
   const heading = /^(?:[ \t]*\n)* {0,3}(#{1,6})[ \t]+([^\n]+)(?:\n+|$)/.exec(body);
   const words = heading?.[2].replace(/[ \t]+#+[ \t]*$/, '').trim();
-  const matches = words && (supplied ? key(words) === key(supplied)
-    : heading[1] === '#' || key(words) === key(unnumbered) || key(words) === key(stem));
+  const matches = words && (!supplied || key(words) === key(supplied));
   return {
-    title: supplied || (matches && words) || titleFromFilename(unnumbered + '.md'),
+    title: supplied || (matches && words) || chapterFileTitle(file),
     text: matches ? body.slice(heading[0].length) : body,
   };
 }

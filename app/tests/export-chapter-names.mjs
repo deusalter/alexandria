@@ -11,11 +11,11 @@ for (const [file, text] of [
   ['05 Light.md', '---\ntitle: Light\n---\n\n### Light\n\nAt noon.'],
   ['06 A Road.md', '## A Road\n\n## A Road\n\nTwice.'],
   ['07 June.md', '## 07 June\n\nA date.'],
-  ['1984.md', 'A year.'],
+  ['10 Bell.md', 'A sound.'], ['1984.md', 'A year.'],
 ]) zip.addFile(file, Buffer.from(text));
 const draft = await parseDraftBuffer(zip.toBuffer(), 'Shore.zip');
 assert.deepEqual(draft.chapters.map(c => [c.title, c.text]), [
-  ['The ferry', 'They came.'], ['The Sound', 'They left.'], ['Tide', '## Wind\n\nNot a duplicate.'],
-  ['Rain', 'It rained.'], ['Light', 'At noon.'], ['A Road', '## A Road\n\nTwice.'], ['07 June', 'A date.'], ['1984', 'A year.'],
+  ['The ferry', 'They came.'], ['The Sound', 'They left.'], ['Wind', 'Not a duplicate.'],
+  ['Rain', 'It rained.'], ['Light', 'At noon.'], ['A Road', '## A Road\n\nTwice.'], ['07 June', 'A date.'], ['Bell', 'A sound.'], ['1984', 'A year.'],
 ]);
 console.log('failed: 0');
