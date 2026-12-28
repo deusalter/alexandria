@@ -86,5 +86,11 @@ await t.runner.check('the note keeps clear of every piece of its passage, and a 
     await p.waitForTimeout(400);
     equal(await left(), was, 'the page stays');
   }
+  // On wide facing pages both stand in the margin, each with its own sign at its words.
+  await p.setViewportSize({ width: 1920, height: 1080 });
+  await p.waitForFunction(() => document.querySelectorAll('.margin.right .note[data-no]').length > 1);
+  const signs = await p.evaluate(() => [...document.querySelectorAll('.margin.right .note[data-no]')].map(n => [n.dataset.no, [...document.querySelectorAll('.column mark[data-a~="' + n.dataset.a + '"][data-no]')].map(m => m.dataset.no)]));
+  equal(new Set(signs.map(x => x[0])).size, signs.length, 'signs ' + JSON.stringify(signs));
+  for (const [sign, at] of signs) equal(at, [sign], 'at its words ' + JSON.stringify(signs));
 });
 await t.finish();
