@@ -4,6 +4,7 @@ import { equal, ok, openReader } from './helpers/reader.mjs';
 import { readings } from './looks/reading-year.mjs';
 
 const t = await openReader(), { check } = t.runner;
+t.timezoneId = 'UTC';
 
 await check('the Library opens an empty history without guessing reading days', async () => {
   const p = await t.page('#library', { ready: '.lib-lead' });

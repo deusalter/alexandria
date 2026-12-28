@@ -330,7 +330,7 @@ export async function lastNotes() {
 }
 
 /** What the column looks for when it is next drawn. */
-export const lookFor = words => ((seekingAt = location.hash), (sought = words));
+export const lookFor = words => ((seekingAt = location.hash), (searchAll = true), (sought = words));
 let seekingAt = null; // the page on which you look for something: in a very narrow window what is found stands above it there, and under what you open from it
 let told = ''; // what was looked for when it was last said how much there is: not again beside every note you open from there
 export function column(P) {

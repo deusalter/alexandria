@@ -91,6 +91,24 @@ try {
     for (const theme of ['proof', 'glossa', 'fairsheet']) { const p = await open([466, 426], theme); for (const to of ['library', `library/w-${WALDEN}/details`, 'human-memory', 'sources', 'settings/agents', DRAFT]) { await go(p, to); for (const w of await outOfReach(p)) wrong.push(`${theme} ${to}: ${w}`); } await p.context().close(); }
     assert.deepEqual(wrong, []);
   });
+  await runner.check('every word of the foot is whole in the smallest window and with letters twice as large, with a page kept and an edit waiting', async () => {
+    const wrong = [];
+    await Promise.all(['proof', 'fairsheet', 'habitus'].map(async (theme) => {
+      const p = await open([350, 320], theme);
+      const foot = async (what) => { await still(p); wrong.push(...await p.evaluate((what) => { const f = document.querySelector('.read-foot'), host = f.parentElement.getBoundingClientRect(); return [...f.querySelectorAll('button')].filter((b) => b.checkVisibility() && b.getBoundingClientRect().width).filter((b) => { const r = b.getBoundingClientRect(); return r.right > Math.min(innerWidth, host.right) + 1 || r.left < host.left - 1; }).map((b) => what + ': ' + b.textContent); }, what)); };
+      await go(p, `reader/t-${WALDEN}-3`); await foot(`${theme} Reader`); await p.locator('.read-foot').getByRole('button', { name: 'Bookmark', exact: true }).click(); await foot(`${theme} Reader, a page kept`);
+      await go(p, DRAFT); await foot(`${theme} Studio`);
+      await p.setViewportSize({ width: 700, height: 640 }); await p.evaluate(() => { document.documentElement.style.fontSize = '200%'; dispatchEvent(new Event('resize')); }); await foot(`${theme} Studio at 200%`); await go(p, `reader/t-${WALDEN}-3`); await foot(`${theme} Reader at 200%`);
+      await p.context().close();
+    }));
+    assert.deepEqual(wrong, []);
+  });
+
+  await runner.check('the notes beside a draft can be used in the drawer of a low window', async () => {
+    const wrong = [];
+    for (const i of [1, 4]) { const p = pages[i]; await go(p, DRAFT); await p.locator('.read-foot').getByRole('button', { name: 'Contents', exact: true }).click(); await p.locator('.desk-panel').getByRole('tab', { name: 'Notes', exact: true }).click(); await still(p); const high = await p.evaluate(() => document.querySelector('.pp-notes-pane').getBoundingClientRect().height); if (high < 100) wrong.push(`${SIZES[i].join('×')}: ${high}px`); await p.keyboard.press('Escape'); await p.keyboard.press('Escape'); }
+    assert.deepEqual(wrong, []);
+  });
   await runner.check('no page threw an error', () => assert.deepEqual(errors, []));
 } finally {
   await browser?.close(); await srv?.stop(false); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });

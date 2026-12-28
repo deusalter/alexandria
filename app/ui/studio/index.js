@@ -64,7 +64,7 @@ export function mount(host, route, ctx) {
     insert: h('button', { type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: (e) => insertMenu(e.currentTarget) }, 'Insert'),
     type: word('Type', 'Alt Y', (b) => toggle('type', b)),
   };
-  const far = h('div', { class: 'acts far' }, buttons.find, buttons.insert, buttons.type), foot = h('div', { class: 'read-foot even' }, h('div', { class: 'acts' }, buttons.contents, buttons.beside, ...(ctx.desk ? [buttons.ask, buttons.suggest] : [])), h('div', { class: 'middle' }, place, status), far); const spare = [];
+  const far = h('div', { class: 'acts far' }, buttons.find, buttons.insert, buttons.type), foot = h('div', { class: 'read-foot even' }, h('div', { class: 'acts' }, buttons.contents, buttons.beside, ...(ctx.desk ? [buttons.ask, buttons.suggest] : [])), h('div', { class: 'middle' }, place, status), far); const spare = [buttons.find];
   const label = h('div', { class: 'thread-label', hidden: true }), thread = h('div', { class: 'read-thread', 'aria-hidden': 'true' }), named = h('h1', { class: 'sr-only' }, ms.title), root = h('div', { class: 'reading-host desk-host' }, named, page, dock, foot, thread, label); host.append(root);
 
 
@@ -463,7 +463,7 @@ export function mount(host, route, ctx) {
     voicePage = draftPage({ voice, text, store, foot, view: () => view, bring(pos) { const a = { pos, how: { y: 'start', yMargin: geo.H * .3 } }; view.dispatch({ effects: EditorView.scrollIntoView(a.pos, a.how) }); aim(a); } });
     const { free } = voicePage; voicePage.free = () => { if (!voice.now?.on || voice.now.text.key !== text.key) uncover(); free(); };   // begun or gone on with, it reads where you can follow it
     aloud = makeReading({ voice, text, say, page: voicePage, key: 'Alt R', root, near, onVoice() { if (line.open) line.draw(); } });
-    spare.push(near.lastElementChild);   // Listen is the first to step aside: it has its key
+    spare.unshift(near.lastElementChild);   // Listen is the first to step aside, then Find: both have their keys
   }
 
   // ---- opening it ----
