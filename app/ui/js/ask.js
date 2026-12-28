@@ -466,7 +466,7 @@ function begin(about, { id = null, turns = [], crux = null } = {}) {
     again: t => ask(o, { agent: t.by, retry: t }),
     againAsDefault: t => ask(o, { agent: t.by, retry: t, model: '' }),
     stronger: t => {
-      if (t.route?.kind) rememberEscalation(t.route.kind);
+      if (t.route?.kind) rememberEscalation(t.route.kind, wholeOf(o.about)?.id);
       const q = exchanges(o.turns).find(x => x.answers.includes(t))?.asked?.text || '';
       if (q) ask(o, { agent: t.by, prompt: q, trigger: 'stronger', model: t.route?.strongerModel || 'auto' });
     },
@@ -667,6 +667,7 @@ export async function openQuickAsk() {
     agent,
     anchor: () => anchorRectOf(holder),
     bounds: () => pageBoundsOf(about.P, about, anchorRectOf(holder)),
+    book: wholeOf(about)?.id,
     anchorPayload: anchorOf(about),
     place: about.place,
     from,
@@ -855,7 +856,7 @@ function ask(o, { agent, prompt = '', blind = false, retry = null, model = undef
   const chosen = model !== undefined ? model : chosenModel(agent, about.place);
   const name = newRun();
   const horizonHint = readerHorizonHint(about);
-  hear(o, { turn, question, before, name, url: '/api/summon', payload: { run: name, agent, ...(chosen ? { model: chosen } : {}), ...(trigger !== 'normal' ? { trigger } : {}), ...(chosen === 'auto' ? { escalatedKinds: escalatedKinds() } : {}), prompt: question && question.unsent ? question.text : '', anchor: anchorOf(about), place: about.place, threadId: o.id, blind, retry: known, retryTurnId: known ? retry.id : null, allowRearrange: !o.toWork, ...(horizonHint ? { horizonHint } : {}), ...rearrangeable(about.place) } });
+  hear(o, { turn, question, before, name, url: '/api/summon', payload: { run: name, agent, ...(chosen ? { model: chosen } : {}), ...(trigger !== 'normal' ? { trigger } : {}), ...(chosen === 'auto' ? { escalatedKinds: escalatedKinds(wholeOf(about)?.id) } : {}), prompt: question && question.unsent ? question.text : '', anchor: anchorOf(about), place: about.place, threadId: o.id, blind, retry: known, retryTurnId: known ? retry.id : null, allowRearrange: !o.toWork, ...(horizonHint ? { horizonHint } : {}), ...rearrangeable(about.place) } });
 }
 /** Hears an answer that is on its way already: asked for in another window, or in this one before it was closed or loaded again.
     own: nobody else hears it. It is shown as it comes, and what it would lay on the page waits in it until you press it. */

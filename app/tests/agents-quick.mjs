@@ -331,4 +331,25 @@ await runner.check('Quick answers disclose ignored actions in the leaf and in a 
   }
 });
 
+await runner.check('Local questions take the small model in Studio and Notes, wider questions keep context', () => {
+  for (const place of ['studio', 'note']) {
+    for (const prompt of ['Translate this.', 'Who is Cato?', 'Say it more simply.', 'Is this ironic?', 'Remind me who Vance is.', 'What does halcyon mean?']) {
+      assert.equal(routeQuestion({ place, prompt, quote: 'The halcyon days.' }).model, 'haiku', prompt);
+    }
+    for (const prompt of ['What about the pacing?', 'What is the structure?', 'Who appears in several chapters?']) {
+      assert.equal(routeQuestion({ place, prompt, quote: 'The halcyon days.' }).tier, 'normal', prompt);
+    }
+  }
+});
+
+await runner.check('Two models keep standard inexpensive and leave a stronger choice', () => {
+  const opts = { agent: 'codex', availableModels: ['pro', 'mini'], place: 'studio', prompt: 'How is the pacing?' };
+  assert.equal(routeQuestion(opts).model, 'mini');
+  assert.equal(pickModelForTier('antigravity', 'normal', ['light', 'strong']).model, 'light');
+  assert.equal(routeQuestion(opts).strongerModel, 'pro');
+  assert.equal(routeQuestion({ ...opts, quote: 'x'.repeat(1201) }).model, 'pro');
+  assert.equal(routeQuestion({ ...opts, prompt: 'Compare these scenes.', trigger: 'quick' }).model, 'pro');
+  assert.equal(routeQuestion({ ...opts, prompt: 'Who is Cato?', quote: 'Cato', escalatedKinds: ['define'] }).model, 'mini');
+});
+
 process.exit(runner.finish() ? 1 : 0);
