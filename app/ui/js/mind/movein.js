@@ -74,6 +74,7 @@ export function backOut() {
 // ---------- where it is ----------
 function where(page) {
   const at = S;
+  const hasChooser = typeof window.alexandriaDesktop?.chooseFolder === 'function';
   const box = h('input', {
     class: 'mv-where',
     value: S.path,
@@ -85,23 +86,26 @@ function where(page) {
   });
   const pickFolder = async () => {
     const chooser = window.alexandriaDesktop?.chooseFolder;
-    if (chooser) {
-      const chosenPath = await chooser(box.value);
-      if (chosenPath && box.isConnected) {
-        box.value = chosenPath;
-        look(box);
-      }
-      return;
+    if (!chooser) return;
+    const chosenPath = await chooser(box.value);
+    if (chosenPath && box.isConnected) {
+      box.value = chosenPath;
+      look(box);
     }
-    box.focus();
-    box.select();
   };
   const foundHost = h('div', { class: 'mv-found', hidden: true });
-  const row = h('div', { class: 'mv-row' }, box, b('Choose a folder', pickFolder, 'mv-choose', { disabled: !!S.busy }));
+  const chooseBtn = hasChooser ? b('Choose a folder', pickFolder, 'main big mv-choose', { disabled: !!S.busy }) : null;
+  const lookBtn = b('Look inside', null, hasChooser ? 'mv-go' : 'main big mv-go', { type: 'submit', hidden: !box.value.trim() });
+  box.addEventListener('input', () => { lookBtn.hidden = !box.value.trim(); });
+  const pathRow = h('div', { class: 'mv-row' }, box, hasChooser ? lookBtn : null);
   const acts = S.busy
     ? h('span', { class: 'mv-wait', role: 'status' }, 'Reading the folder')
-    : h('div', { class: 'mv-acts' }, b('Look inside', null, 'main big', { type: 'submit' }));
-  const manualHost = h('div', { class: 'mv-manual' }, row, acts);
+    : hasChooser
+      ? null
+      : h('div', { class: 'mv-acts' }, lookBtn);
+  const manualHost = hasChooser
+    ? h('div', { class: 'mv-manual has-chooser' }, S.busy ? acts : chooseBtn, pathRow)
+    : h('div', { class: 'mv-manual' }, box, acts);
   const otherBtn = h(
     'button',
     {
@@ -182,7 +186,7 @@ function where(page) {
         at.found = [];
       });
   }
-  if (!manualHost.hidden) box.focus();
+  if (!manualHost.hidden) (hasChooser && !S.error && !box.value.trim() ? chooseBtn : box)?.focus();
 }
 async function look(box) {
   const at = { path: box.value.trim().replace(/^"|"$/g, ''), busy: true };
