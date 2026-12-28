@@ -24,10 +24,46 @@ await check('a first sitting shows one lit candle, aligns with the top bar, and 
   equal(await p.locator('.cd-flame').count(), 1, 'today flame');
   const text = await p.innerText('.cd-callouts');
   ok(text.includes('42\u00a0min today'), 'today duration');
-  ok(!/pages\s+1\s+to/i.test(text), 'no chapter-local page count');
   const headEdge = await p.evaluate(() => parseFloat(getComputedStyle(document.querySelector('#head')).paddingLeft));
   const titleLeft = await p.locator('.cd-head h1').boundingBox();
   ok(Math.abs(headEdge - titleLeft.x) <= 2, 'shares one left edge with top bar');
+});
+
+await check('whole-book pages show cleanly, omit page-range chapter titles, and clear a tall neighbour candle', async () => {
+  const folder = path.join(t.dir, 'reading', 'sessions');
+  fs.mkdirSync(folder, { recursive: true });
+  const two = [
+    { id: 'tall-1', book: 'w-moby-dick', chapter: 't-moby-dick-41', start: '2026-12-25T19:00:00Z', end: '2026-12-25T20:30:00Z', kind: 'read', from: 0, to: 18000, seconds: 5400, words: 18000, paceWords: 18000, paceSeconds: 5400, pages: 72, printed: false },
+    { id: 'short-2', book: 'w-moby-dick', chapter: 't-moby-dick-42', start: '2026-12-26T21:00:00Z', end: '2026-12-26T21:14:00Z', kind: 'read', from: 0, to: 3000, seconds: 840, words: 3000, paceWords: 3000, paceSeconds: 840, pages: 12, printed: false },
+  ];
+  fs.writeFileSync(path.join(folder, '2026-12.jsonl'), two.map(r => JSON.stringify(r)).join('\n') + '\n');
+  const p = await t.page('#library', { ready: '.lib-lead', w: 1920, h: 1080, query: '?theme=proof&light=night' });
+  await p.clock.setFixedTime(new Date('2026-12-26T22:00:00Z'));
+  await p.evaluate(() => { location.hash = '#your-reading'; });
+  await p.waitForSelector('.cd-hit');
+  await p.waitForFunction(() => /p\.\s*\d+\s+to\s+\d+/i.test(document.querySelector('.cd-note-today')?.innerText || ''));
+  const note = await p.innerText('.cd-note-today');
+  const m = /p\.\s*([\d,]+)\s+to\s+([\d,]+)/i.exec(note);
+  ok(m && Number(m[1].replace(/,/g, '')) > 100, 'whole-book start page > 100: ' + note);
+  ok(note.includes('The Whiteness of the Whale'), 'real chapter name kept: ' + note);
+  // Today's callout must never touch the tall candle beside it on the left
+  const gap = await p.evaluate(() => {
+    const tall = document.querySelectorAll('.cd-hit')[0].getBoundingClientRect();
+    const call = document.querySelector('.cd-note-today').getBoundingClientRect();
+    return { horiz: call.left - tall.right, above: tall.top - call.bottom };
+  });
+  ok(gap.horiz >= 12 || gap.above >= 10, `today callout clears tall neighbour (${JSON.stringify(gap)})`);
+  ok((await p.innerText('.cd-wax-left')).includes('left'), 'time left stands over the unlit candle');
+  const chCheck = await p.evaluate(async () => {
+    const { realChapterName } = await import('/ui/reading/candles-data.js');
+    return [
+      realChapterName('Pages 1–40', 'As I Lay Dying'),
+      realChapterName('Pages 41-80', 'As I Lay Dying'),
+      realChapterName('As I Lay Dying', 'As I Lay Dying'),
+      realChapterName('The Whiteness of the Whale', 'Moby-Dick'),
+    ];
+  });
+  equal(chCheck, ['', '', '', 'The Whiteness of the Whale'], 'synthetic page-range chapter names omitted');
 });
 
 readings(t.dir, 7, 120);

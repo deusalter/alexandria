@@ -33,6 +33,15 @@ await t.runner.check('one evening frames a single candle calmly without an empty
   ok((await p.innerText('.cd-callouts')).includes('Walden'), 'names the book');
 });
 
+await t.runner.check('the Reader door to Your reading appears from the first evening even in another book', async () => {
+  const p = await t.page('#reader/t-moby-dick-42');
+  await p.waitForSelector('.read-door .read-year.is-alone');
+  ok((await p.innerText('.read-door')).includes('Your reading'), 'plain door label');
+  await p.click('.read-door .read-year');
+  await p.waitForSelector('.cd-hit');
+  equal(await p.locator('.cd-hit').count(), 1, 'opens Your reading directly');
+});
+
 rows.unshift(sitting(moby, 22, 17, 0), sitting(moby, 24, 18, 100));
 rows.push(sitting(frank, 23, 19, 0));
 save();

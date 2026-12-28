@@ -307,6 +307,15 @@ export function bookRemaining(chapters, bookInfo) {
 }
 
 /** Deterministic integer hash for organic per-candle engraving seed. */
+/** Omits synthetic page-range labels from converted books ("Pages 1–40") or duplicates of the book title. */
+export function realChapterName(title, bookTitle = '') {
+  const t = String(title || '').trim();
+  if (!t) return '';
+  if (/^(?:pages?|pp?\.?)\s*\d+(?:\s*(?:[-–—]|to)\s*\d+)?$/i.test(t)) return '';
+  if (bookTitle && t.toLowerCase() === String(bookTitle).trim().toLowerCase()) return '';
+  return t;
+}
+
 export function seedOf(str) {
   let h = 2166136261;
   for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619);

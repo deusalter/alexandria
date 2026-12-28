@@ -9,17 +9,27 @@ const file = path.join(t.dir, 'reading', 'sessions', '2026-12.jsonl');
 const brief = fs.readFileSync(file, 'utf8').trim().split('\n').map(s => JSON.parse(s));
 const read = p => p.evaluate(async () => (await (await import('/ui/js/archive.js')).api('GET', '/api/reading/sessions')).rows.length);
 
-await t.runner.check('a pair of thirteen-second openings stays on disk, draws no candles, and clears with Step back', async () => {
+await t.runner.check('a pair of thirteen-second openings stays on disk, draws no candles, and lays the table when a book is open', async () => {
   const p = await t.page('#your-reading', { ready: '.cd-page .nothing' });
   equal(await p.locator('.cd-hit').count(), 0, 'no candles');
-  equal(await p.locator('.nothing a[href="#library"]').innerText(), 'Choose a book', 'first evening still ahead');
+  equal(await p.locator('.nothing a[href="#library"]').innerText(), 'Choose a book', 'first evening still ahead when no book opened');
+  equal(await p.getByRole('button', { name: 'Clear brief visits' }).count(), 0, 'no Clear brief visits button in empty state');
   equal(await read(p), 2, 'kept on disk');
-  await p.locator('.cd-page').getByRole('button', { name: 'Clear brief visits', exact: true }).click();
-  await p.waitForFunction(() => document.querySelector('.nothing')?.innerText.includes('Step back'));
-  equal(await read(p), 0, 'cleared');
-  await p.locator('.cd-page').getByRole('button', { name: 'Step back', exact: true }).click();
-  await p.waitForFunction(() => document.querySelector('.nothing')?.innerText.includes('Clear brief visits'));
-  equal(await read(p), 2, 'restored');
+
+  // Once a book is open in progress (10% read) without a full sitting yet, lay the table with Continue <book>
+  await p.evaluate(() => {
+    window.AX.store.set('place.w-moby-dick', { textId: 't-moby-dick-10', block: 't-moby-dick-10:3', at: 0, book: 0.10 });
+    window.AX.store.set('last.w-moby-dick', 't-moby-dick-10');
+    location.hash = '#library';
+  });
+  await p.waitForSelector('.lib-lead');
+  await p.evaluate(() => { location.hash = '#your-reading'; });
+  await p.waitForSelector('.cd-laid-go');
+  equal(await p.locator('.cd-hit').count(), 0, 'still no lit candle');
+  equal(await p.locator('.cd-laid-go').innerText(), 'Continue Moby-Dick', 'offers to continue the open book');
+  ok((await p.innerText('.cd-laid-ch')).includes('10%'), 'shows current place');
+  equal(await p.getByText('Choose a book').count(), 0, 'does not tell a reader in a book to choose one');
+  equal(await p.getByRole('button', { name: 'Clear brief visits' }).count(), 0, 'still no Clear brief visits');
 });
 
 function sitting(day, seconds, words, n) {

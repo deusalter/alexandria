@@ -14,10 +14,12 @@ await check('time beside the place uses only this book, cycles by keyboard and c
   await p.keyboard.press('Space');
   ok((await text()).endsWith('on this page'), await text());
   await p.click('.read-time');
+  equal(await p.locator('.read-door .read-year').count(), 1, 'time left and Your reading share one door');
   await p.keyboard.press('y');
   await p.click('[data-k="time"]');
   await p.keyboard.press('Escape');
   equal(await p.locator('.read-time').count(), 0, 'hidden');
+  equal(await p.locator('.read-door .read-year.is-alone').count(), 1, 'door to Your reading stays when time left is hidden');
   await p.keyboard.press('y');
   await p.click('[data-k="time"]');
   await p.keyboard.press('Escape');
@@ -148,5 +150,6 @@ await check('one choice stops the clock across windows', async () => {
   const off = await other.evaluate(async () => (await import('/ui/js/archive.js')).api('POST', '/api/reading/clock', { event: 'focus' }));
   equal(off, { off: true }, 'no clock');
   equal(await other.locator('.read-time').count(), 0, 'no pace');
+  equal(await other.locator('.read-door').count(), 0, 'no door when recording is off');
 });
 await t.finish();

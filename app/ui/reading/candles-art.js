@@ -279,7 +279,7 @@ export function computeLayout(table, W, H, u = 1, remaining = null, foreEdge = n
   const tableThickness = Math.max(10, Math.round(14 * u));
   const hasBook = Boolean(table.currentBook);
 
-  const bookZoneW = hasBook ? Math.max(210, Math.min(350 * u, tableW * 0.24)) : 0;
+  const bookZoneW = hasBook ? Math.max(232, Math.min(375 * u, tableW * 0.255)) : 0;
   const bookZoneX = hasBook ? tableRight - bookZoneW : tableRight;
   const candleLeft = tableLeft + Math.max(14, Math.round(tableW * 0.015));
   const candleRight = hasBook ? bookZoneX - Math.max(30, Math.round(tableW * 0.036)) : tableRight - Math.max(18, Math.round(tableW * 0.02));
@@ -325,15 +325,24 @@ export function computeLayout(table, W, H, u = 1, remaining = null, foreEdge = n
 
   let book = null;
   if (hasBook) {
-    const bw = Math.round(Math.min(bookZoneW * 0.62, 185 * u));
-    const bh = foreEdge?.pages ? restingBookHeight(foreEdge.pages, u) : Math.round(Math.max(24, Math.min(34 * u, bw * 0.19)));
+    const laid = table.mode === 'laid';
+    const bw = laid
+      ? Math.round(Math.min(W * 0.22, 260 * u))
+      : Math.round(Math.min(bookZoneW * 0.62, 185 * u));
+    const bh = foreEdge?.pages
+      ? restingBookHeight(foreEdge.pages, laid ? u * 1.15 : u)
+      : Math.round(Math.max(24, Math.min(34 * u, bw * 0.19)));
     const remFrac = remaining ? (remaining.finished ? 0.05 : Math.max(0.14, remaining.remainingFrac)) : 0.55;
-    const waxMaxH = Math.round(maxCandleH * 0.9);
-    const waxH = Math.round(Math.max(36 * u, remFrac * waxMaxH));
-    const waxW = Math.round(Math.max(24, Math.min(44 * u, bookZoneW * 0.17)));
-    const gap = Math.round(Math.max(12, 16 * u));
+    const waxMaxH = Math.round(maxCandleH * (laid ? 0.72 : 0.9));
+    const waxH = Math.round(Math.max(laid ? 110 * u : 36 * u, remFrac * waxMaxH));
+    const waxW = laid
+      ? Math.round(Math.max(32, Math.min(48 * u, W * 0.03)))
+      : Math.round(Math.max(24, Math.min(44 * u, bookZoneW * 0.17)));
+    const gap = Math.round(Math.max(laid ? 34 : 26, (laid ? 44 : 32) * u));
     const groupW = bw + gap + waxW;
-    const groupX = Math.round(bookZoneX + (bookZoneW - groupW) * 0.5);
+    const groupX = laid
+      ? Math.round((W - groupW) * 0.5)
+      : Math.round(bookZoneX + (bookZoneW - groupW) * 0.5);
     const bookTopY = tableY - bh;
     book = {
       x: groupX,
