@@ -346,13 +346,15 @@ try {
       // Opening Moby-Dick by workId (not chapter id) lands directly on Loomings with the marked sentence highlighted
       await page.evaluate((id) => window.AX.go('#reader/' + id), noteInfo.mobyId);
       await page.waitForSelector('mark.hl', { timeout: 12000 });
-      const opened = await page.evaluate(() => ({
-        bodyText: document.querySelector('.page.reader')?.textContent || '',
-        hl: [...document.querySelectorAll('mark.hl')].map((m) => m.textContent).join('').replace(/\u00AD/g, '').replace(/\u00A0/g, ' ').trim(),
-      }));
+      const opened = await page.evaluate(() => {
+        const clean = (s) => String(s || '').replace(/\u00AD/g, '').replace(/\u00A0/g, ' ').replace(/\s+/g, ' ').trim();
+        const hostText = clean(document.querySelector('.reading-host, .page.reader, #main')?.textContent);
+        const hl = clean([...document.querySelectorAll('mark.hl')].map((m) => m.textContent).join(''));
+        return { hostText, hl };
+      });
       const expected = 'Some years ago\u2014never mind how long precisely\u2014having little or no money in my purse, and nothing particular to interest me on shore, I thought I would sail about a little and see the watery part of the world.';
-      if (!opened.bodyText.includes('Call me Ishmael') || opened.hl !== expected) {
-        throw new Error('Moby-Dick did not open at Loomings with deferred mark: ' + JSON.stringify({ hl: opened.hl, hasIshmael: opened.bodyText.includes('Call me Ishmael') }));
+      if (!/Call\s*me\s*Ishmael/i.test(opened.hostText) || !/Loomings/i.test(opened.hostText) || opened.hl !== expected) {
+        throw new Error('Moby-Dick did not open at Loomings with deferred mark: ' + JSON.stringify({ hl: opened.hl, sample: opened.hostText.slice(0, 120) }));
       }
       await ctx.close();
     } finally {
