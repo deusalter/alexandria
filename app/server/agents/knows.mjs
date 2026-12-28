@@ -1230,7 +1230,8 @@ export async function gatherContext(
   const hint = horizonHint && typeof horizonHint === 'object' ? horizonHint : {};
   const pageStartRef = explainSpec?.pageStart || normalizePlaceRef(hint.pageStart);
   const pageEndRef = explainSpec?.pageEnd || normalizePlaceRef(hint.pageEnd);
-  const passageEndRef = explainSpec?.passageEnd || normalizePlaceRef(hint.passageEnd);
+  const selected = Array.isArray(anchor?.blockRefs) && anchor.blockRefs.length > 1 ? anchor.blockRefs : [];
+  const passageEndRef = normalizePlaceRef(selected.at(-1)) || explainSpec?.passageEnd || normalizePlaceRef(hint.passageEnd);
   const clientFurthestRef = explainSpec?.furthest || normalizePlaceRef(hint.furthest);
   const wholePage = Boolean(explainSpec?.wholePage || hint.wholePage);
 
@@ -1327,9 +1328,14 @@ export async function gatherContext(
     const effectiveEndPos = wholePage && pageEndPos && comparePos(pageEndPos, anchorStartPos) >= 0
       ? pageEndPos
       : (comparePos(passageEndPos, anchorStartPos) >= 0 ? passageEndPos : anchorStartPos);
-    const endChapter = effectiveEndPos.textId !== effectiveAnchorTextId
-      ? await loadChap(effectiveEndPos.textId)
-      : anchorChap;
+    const passageChapters = [anchorChap];
+    if (effectiveEndPos.chapterIdx > anchorChapIdx) {
+      const touched = new Set(selected.map(ref => normalizePlaceRef(ref)?.textId));
+      for (let i = anchorChapIdx + 1; i <= effectiveEndPos.chapterIdx; i++) {
+        const id = chapters[i].id;
+        if (touched.has(id) || id === effectiveEndPos.textId) passageChapters.push(await loadChap(id));
+      }
+    }
 
     // Fast SQLite read of all summons anchored to chapters of this book (even 400+ rows takes ~2ms!).
     let summonRows = [];
@@ -1356,7 +1362,7 @@ export async function gatherContext(
       horizon,
       horizonChapter,
       prevChapter,
-      endChapter,
+      passageChapters,
       summonRows,
     };
   });
@@ -1389,7 +1395,7 @@ export async function gatherContext(
     horizon,
     horizonChapter,
     prevChapter,
-    endChapter,
+    passageChapters,
     summonRows,
   } = loaded;
 
@@ -1529,9 +1535,11 @@ export async function gatherContext(
     }
     appendPassageFromChapter(anchorChap, anchorChapIdx, startIdx, endIdx);
   } else {
-    appendPassageFromChapter(anchorChap, anchorChapIdx, passageStartPos.blockIdx, (anchorChap.blocks?.length || 1) - 1);
-    if (endChapter && endChapter.id !== anchorChap.id) {
-      appendPassageFromChapter(endChapter, chapterIdxById.get(endChapter.id), 0, passageEndPos.blockIdx);
+    for (const doc of passageChapters) {
+      if (!doc) continue;
+      const from = doc.id === passageStartPos.textId ? passageStartPos.blockIdx : 0;
+      const to = doc.id === passageEndPos.textId ? passageEndPos.blockIdx : (doc.blocks?.length || 0) - 1;
+      appendPassageFromChapter(doc, chapterIdxById.get(doc.id), from, to);
     }
   }
 

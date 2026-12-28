@@ -8,6 +8,7 @@ import { ArchiveIndex } from '../server/index-db.mjs';
 import { previewOutbound, setAllowance, setExclusion } from '../server/memory/privacy.mjs';
 import { filterPriorTurnsForPrivacy, previewConversationOutbound, saveThreadRecord } from '../server/agents/threads.mjs';
 import { gatherContext } from '../server/agents/knows.mjs';
+import { buildConversationPrompt } from '../server/agents/prompt.mjs';
 import { passageBlocks } from '../server/passage-blocks.mjs';
 
 const work = 'w-bell', one = 't-bell-1', two = 't-bell-2', rang = 'The bell rang.';
@@ -20,6 +21,7 @@ const blocks = chapter(one, [
   'A late arrival.', 'All was quiet again.', 'The ferryman looked up.',
 ]);
 const more = chapter(two, ['It was Sunday morning.', 'He went back to sleep.']);
+const three = 't-bell-3', dawn = chapter(three, ['The first boat had come.', 'No one stepped ashore.']);
 const foot = { id: one + ':fn1', mark: '1', block: one + ':6', paragraphs: ['A sailor\'s account of the storm.'] };
 const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-bell-'));
 const write = (file, value) => fs.writeFile(path.join(dir, file), JSON.stringify(value));
@@ -29,9 +31,10 @@ const preview = async anchor => (await previewOutbound(dir, { anchor })).allowed
 try {
   await ensureArchiveLayout(dir);
   await fs.mkdir(path.join(dir, 'books', work, 'text'), { recursive: true });
-  await write('books/w-bell/meta.json', { id: work, title: 'The bell', textIds: [one, two] });
+  await write('books/w-bell/meta.json', { id: work, title: 'The bell', textIds: [one, two, three] });
   await write('books/w-bell/text/001.json', { id: one, workId: work, n: 1, title: 'At night', blocks, footnotes: [foot] });
   await write('books/w-bell/text/002.json', { id: two, workId: work, n: 2, title: 'By day', blocks: more, footnotes: [] });
+  await write('books/w-bell/text/003.json', { id: three, workId: work, n: 3, title: 'The ferry', blocks: dawn, footnotes: [] });
   const threadId = 's-12';
   await saveThreadRecord(dir, { id: threadId, surface: 'reader', prompt: 'What day?', anchor: across, turns: [] });
   await saveThreadRecord(dir, { id: 's-13', surface: 'reader', prompt: 'When?', anchor: saw(last, across.quote), turns: [] });
@@ -45,6 +48,18 @@ try {
   const archive = await loadArchive(dir);
   assert.deepEqual(archive.annotations[0].unplacedBlocks, [second]);
   assert.deepEqual(archive.summons.find(s => s.id === threadId).anchor.blockRefs, [last, next]);
+  // Ask over three paragraphs sends three, also when the passage crosses chapters.
+  for (const chosen of [blocks.slice(-3), [blocks.at(-1), ...more], [blocks.at(-1), ...more, dawn[0]]]) {
+    const refs = chosen.map(b => b.id);
+    const anchor = saw(refs[0], chosen.map(b => b.text).join('\n\n'), refs);
+    const knowsCtx = await gatherContext(dir, { mode: 'ask', anchor, blind: true });
+    assert.deepEqual(knowsCtx.passageBlocks.map(b => b.ref), refs);
+    const ask = ctx => buildConversationPrompt({ agent: 'claude', prompt: 'When?', anchor, knowsCtx: ctx });
+    const prompt = ask(knowsCtx).split('Anchored passage:').at(-1);
+    for (const b of chosen) assert.ok(prompt.includes(b.text));
+    assert.ok(!prompt.includes(dawn[1].text));
+    assert.ok(ask({ ...knowsCtx, passageBlocks: knowsCtx.passageBlocks.slice(0, 1) }).includes(anchor.quote));
+  }
   const earlier = async mode => {
     const context = await gatherContext(dir, { mode, anchor: { textId: two, block: two + ':2' } });
     return context.earlierThreads.map(t => t.id).sort();
@@ -71,6 +86,9 @@ try {
   await setExclusion(dir, one, false);
   await setExclusion(dir, two, true);
   assert.equal(await preview(saw(last, across.quote)), false);
+  assert.equal(await preview(saw(last, '', [last, next])), false, 'a passage given by its blocks keeps all of them');
+  const reply = await previewConversationOutbound(dir, { threadId: 's-13', anchor: { ref: last }, prompt: 'And then?' });
+  assert.equal(reply.allowed, false, 'a follow-up keeps the whole passage');
   await setExclusion(dir, two, false);
   await setExclusion(dir, work, true);
   await setAllowance(dir, one, true);

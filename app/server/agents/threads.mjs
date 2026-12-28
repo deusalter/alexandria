@@ -132,8 +132,8 @@ export function normalizeAnchorInput(rawAnchor) {
 function threadAnchor(raw, thread) {
   const kept = thread?.anchor, incoming = normalizeAnchorInput(raw);
   if (!incoming) return kept || null;
-  if (kept?.blockRefs && resolveAnchorRef(kept) === incoming.ref && (!incoming.quote || incoming.quote === kept.quote)) {
-    return { ...kept, ...incoming, quote: kept.quote, blockRefs: kept.blockRefs };
+  if (kept && resolveAnchorRef(kept) === incoming.ref && (!incoming.quote || incoming.quote === kept.quote)) {
+    return { ...kept, ...incoming, quote: kept.quote, ...(kept.blockRefs && { blockRefs: kept.blockRefs }) };
   }
   return incoming;
 }
