@@ -1161,7 +1161,8 @@ try {
     for (const backwards of [false, true]) {
       await open(lamp, 'the tide ran');
       await choose(['lamp went', 'lamp'], ['the tide ran', 'day'], backwards);
-      const { quote, textId } = await asks('What was it?');
+      const { quote, textId, blockRefs } = await asks('What was it?');
+      must(blockRefs?.length === 4 && blockRefs[0].startsWith(lamp + ':') && blockRefs.at(-1).startsWith(tide + ':'), JSON.stringify(blockRefs));
       must(quote === 'lamp went out.\n\nOil\ttwo jars\nWick\tone\n\nNo one came.\n\nThen it was day', `sent${backwards ? ', drawn from the end' : ''}: ${JSON.stringify(quote)}`);
       must(textId === lamp, 'it is kept in the chapter where it ends');
     }

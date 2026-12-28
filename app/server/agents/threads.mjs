@@ -14,6 +14,7 @@ import { discoverUnlistedChapters, findChapterFileOnDisk, numberInName } from '.
 import { closedBy, onDisk, wholeRef } from '../notes/same-name.mjs';
 import { originalNameOf } from '../sync/names.mjs';
 import { besideWhichKept, copyOfChapter, isKeptFromObsidian, originalsOfNote } from '../sync/pages.mjs';
+import { bookWords } from '../passage-blocks.mjs';
 import { pointedAtNow, saidByPage } from '../memory/as-given.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import {
@@ -93,13 +94,7 @@ export function normalizeSurface(place) {
 
 function extractBlockText(block) {
   if (!block || typeof block !== 'object') return '';
-  let text = '';
-  if (typeof block.text === 'string') text = block.text;
-  else if (Array.isArray(block.lines)) {
-    text = block.lines
-      .map((l) => (typeof l === 'string' ? l : (l && typeof l.text === 'string' ? l.text : '')))
-      .join('\n');
-  }
+  let text = bookWords(block);
   if (block.speaker) text = `${block.speaker}: ${text}`;
   return text.trim();
 }
@@ -115,6 +110,7 @@ export function normalizeAnchorInput(rawAnchor) {
     ref: ref || null,
     quote: typeof rawAnchor.quote === 'string' ? rawAnchor.quote : '',
   };
+  if (rawAnchor.blockRefs !== undefined) out.blockRefs = Array.isArray(rawAnchor.blockRefs) ? rawAnchor.blockRefs : [];
   if (Number.isInteger(rawAnchor.start)) out.start = rawAnchor.start;
   if (Number.isInteger(rawAnchor.end)) out.end = rawAnchor.end;
   if (typeof rawAnchor.textId === 'string' && rawAnchor.textId.trim()) out.textId = rawAnchor.textId.trim();
@@ -517,7 +513,7 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
       }
       if (!matched) {
         for (const chunk of chunks) {
-          if (chunk.length >= 20 && cand.normTurn.includes(chunk) && !isOpen(chunk)) {
+          if ((chunk.length >= 20 || cand.normTurn === chunk) && cand.normTurn.includes(chunk) && !isOpen(chunk)) {
             matched = true;
             break;
           }

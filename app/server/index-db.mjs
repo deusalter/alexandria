@@ -10,7 +10,8 @@ import { Worker } from 'node:worker_threads';
 import { annotationRevision, slugify, todayIso, wordCount } from './fs-atomic.mjs';
 import { askedBy, stateOf, takeWriter } from './writers.mjs';
 import { apart, bare, withJoined } from './bare.mjs';
-import { ranges, span } from '../ui/reader/annotation-ranges.js';
+import { notePlace } from './passage-blocks.mjs';
+import { span } from '../ui/reader/annotation-ranges.js';
 import { UNSPACED } from '../ui/js/match.js';
 import { nameOfNote, parseMarkdown } from './notes/markdown.mjs';
 import { wordsOnly } from '../ui/js/mind/drawing-read.js';
@@ -4132,7 +4133,9 @@ export class ArchiveIndex extends EventEmitter {
       ...(Array.isArray(a.uids) && a.uids.length > 0 ? { uids: a.uids } : {}),
       ...(typeof a.waits === 'string' ? { waits: a.waits } : {}), ...(typeof a.was?.target === 'string' ? { was: a.was } : {}), // its book was read in again: see import/place-marks.mjs
     };
-    if (a.further && ranges({ ...norm, further: a.further })) norm.further = a.further.map(span);
+    const place = notePlace({ ...norm, further: a.further });
+    if (place.further) norm.further = place.further.map(span);
+    if (place.unplacedBlocks) norm.unplacedBlocks = place.unplacedBlocks;
     norm.rev = annotationRevision(norm, fileWorkId);
     if (typeof a.source === 'string' && a.source) norm.source = a.source; // where it was made, when that was not here
     return {

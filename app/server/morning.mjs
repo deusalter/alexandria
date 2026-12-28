@@ -9,6 +9,7 @@ import { atomicWriteJson, ensureDir, readJsonIfExists, safeResolve } from './fs-
 import { buildPrivacyChecker, extractJsonObjectWithPredicate, invokeAgentWithAudit } from './connections/judge.mjs';
 import { A_LOOK } from './connections/reads.mjs';
 import { releaseUsageSlot, reserveUsageSlot } from './connections/store.mjs';
+import { passageBlocks } from './passage-blocks.mjs';
 import { parseSingleQuotationMarker } from './scholar/quotations.mjs';
 import { closed, given, NOTES, struck } from '../ui/desk/withheld.js';
 import { asGiven } from './memory/as-given.mjs';
@@ -64,10 +65,15 @@ const theState = async (archiveDir) => (await getState(archiveDir)).state || {};
 const stands = (state) => JSON.stringify([...(state['last.note'] ? [state['last.note']] : []), state['last.studio'] ?? null, state['last.reader'] ?? null, ...Object.keys(state).filter((k) => k.startsWith('place.')).sort().map((k) => [k, state[k]?.textId ?? state[k]?.n ?? null, state[k]?.block ?? null, state[k]?.at ?? null])]);
 
 /** A chapter without your notes to yourself, and without the paragraphs that quote something you keep from agents. What is taken out keeps its place until `closed`. */
-function forAgents(body, open) {
+function forAgents(body, open, texts) {
   const quoted = body.split(/(\n[ \t\r]*\n)/).map((part) => {
     const from = (part.match(/<!--\s*ax-quote\s[\s\S]*?-->/g) || []).map(parseSingleQuotationMarker).filter(Boolean);
-    return from.every((q) => [q.workId, q.textId, q.blockId].filter(Boolean).every(open)) ? part : '\0'.repeat(part.length);
+    const stands = q => {
+      const blocks = q.endBlockId && texts.find(t => t.id === q.textId)?.blocks;
+      const refs = q.blockId ? passageBlocks(q, blocks) : q.endBlockId ? null : [];
+      return refs && [q.workId, q.textId, ...refs].filter(Boolean).every(open);
+    };
+    return from.every(stands) ? part : '\0'.repeat(part.length);
   }).join('');
   // Each is found in the words as they stand: a note may begin in a paragraph that is left out, and end below it.
   return struck(body, NOTES).replace(/[^\0]+/g, (part, at) => quoted.slice(at, at + part.length));
@@ -121,7 +127,7 @@ async function gather(archiveDir, archive, state, day, { asked = false } = {}) {
     if (body && open(c.id) && open(ms.id)) {
       // The Studio counts from the head of the chapter: its mark, its name and the line they stand on.
       const at = kept?.n === c.n && Number.isFinite(kept.at) ? kept.at - String(c.n).length - 4 - (c.title || '').length : body.length, to = at > 0 && /[\p{L}\p{N}]/u.test(body.slice(0, at)) ? Math.min(at, body.length) : body.length;
-      const text = closed(forAgents(body, open).slice(Math.max(0, to - 2400), to)).trim();
+      const text = closed(forAgents(body, open, archive.texts).slice(Math.max(0, to - 2400), to)).trim();
       if (text) put({ kind: 'writing', ref: c.id, title: `${given(ms.title)}, ${given(c.title) || c.n}`, what: 'What they are writing, up to where they stopped' }, [{ ref: c.id, text: to > 2400 ? `[…] ${text}` : text }]);
     }
   }

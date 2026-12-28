@@ -390,7 +390,7 @@ export function createMcpDispatcher({ archiveDir, instructions, agent = 'claude'
             workId: a.workId || null,
             textId: a.textId || null,
             target: a.target || null,
-            further: a.further,
+            further: a.further, unplacedBlocks: a.unplacedBlocks,
           });
         }
       }
@@ -458,7 +458,7 @@ export function createMcpDispatcher({ archiveDir, instructions, agent = 'claude'
         if (!ref) return false;
         if (own) nowOf.set(r.entity_id, ref);
         const ex = own ? own.hit : matchExclusion(exclusions, ref, meta, archiveMap) ||
-          (r.kind === 'note' && passageRule({ target: r.block_id, further: r.further }, id => matchExclusion(exclusions, id, { workId: r.work_id, textId: r.text_id }, archiveMap)));
+          (r.kind === 'note' && passageRule({ target: r.block_id, further: r.further, unplacedBlocks: r.unplacedBlocks }, id => matchExclusion(exclusions, id, { workId: r.work_id, textId: r.text_id }, archiveMap)));
         if (!ex) return true;
         const named = r.kind === 'book' ? ex.ref : ref;
         if (!refused.has(named)) {

@@ -12,6 +12,7 @@ import {
 } from '../fs-atomic.mjs';
 import { withArchiveLock } from './lock.mjs';
 import { rulesChanged } from './rules-changed.mjs';
+import { notePlace, passageBlocks } from '../passage-blocks.mjs';
 import { idBeside } from '../note-ids.mjs';
 import { markUids } from '../sync/merge.mjs';
 import { isSyncTempFile, parseConflictFilename } from '../sync/names.mjs';
@@ -100,7 +101,8 @@ export function resolveAnchorRef(anchor) {
  * Scan the archive on disk to build exact textId -> workId and annotationId -> { workId, textId } maps,
  * covering preface texts (`t-<slug>-pre-1`), suffixed duplicate IDs (`t-<slug>-3-2`), and custom IDs.
  */
-export async function loadArchiveExclusionMap(archiveDir) {
+export async function loadArchiveExclusionMap(archiveDir, anchorText = null) {
+  let anchorBlocks;
   const textToWork = new Map();
   const annotationToWork = new Map();
   const footnoteToBlock = new Map();
@@ -139,6 +141,7 @@ export async function loadArchiveExclusionMap(archiveDir) {
       const doc = await readJsonIfExists(safeResolve(textDir, f), null);
       if (doc && typeof doc.id === 'string' && doc.id.trim()) {
         textToWork.set(doc.id.trim(), workId);
+        if (doc.id === anchorText && Array.isArray(doc.blocks)) anchorBlocks = doc.blocks;
         if (Array.isArray(doc.footnotes)) {
           for (const fn of doc.footnotes) {
             if (fn && typeof fn.id === 'string' && fn.id.trim() && typeof fn.block === 'string' && fn.block.trim()) {
@@ -166,7 +169,7 @@ export async function loadArchiveExclusionMap(archiveDir) {
             workId: obj.workId || fileWorkId,
             textId: obj.textId || null,
             target: obj.target || obj.block || null,
-            further: obj.further,
+            ...notePlace(obj),
           });
         }
       } catch {}
@@ -177,7 +180,7 @@ export async function loadArchiveExclusionMap(archiveDir) {
   const entries = await entriesForRules(archiveDir, rules);
   const chapters = await chaptersForRules(archiveDir, rules);
   const former = await formerRefs(archiveDir);
-  return { textToWork, annotationToWork, footnoteToBlock, knownWorks, entries, chapters, former };
+  return { textToWork, annotationToWork, footnoteToBlock, knownWorks, entries, chapters, former, anchorBlocks };
 }
 
 /** Which chapters shared a number, for the `chapters` of a map given to `matchExclusion`; null when no rule is about a chapter. */
@@ -1005,13 +1008,14 @@ export async function listAlike(archiveDir, exclusionsData, entryIds = []) {
 // A margin note belongs to every paragraph it covers. A saved reference and a freshly
 // read row use the same rule, even when the latter arrived after the reference map.
 export function passageRule(a, match) {
-  const first = a?.target || a?.block;
-  if (typeof first !== 'string') return null;
-  let hit = match(first);
-  if (!hit && Array.isArray(a.further)) for (const part of a.further) {
-    if (typeof part?.block === 'string' && (hit = match(part.block))) break;
+  if (!a?.target && !a?.block && !a?.further && !a?.unplacedBlocks) return null;
+  const ids = passageBlocks(a);
+  if (!ids) return { ref: a.id || a.target || a.block, reason: 'The whole passage could not be found.' };
+  for (const id of ids) {
+    const hit = match(id);
+    if (hit) return hit;
   }
-  return hit || null;
+  return null;
 }
 
 /**
@@ -1072,7 +1076,7 @@ export function matchExclusion(exclusionsData, ref, meta = {}, archiveMap = null
     if (exHit) {
       return exHit;
     }
-    const besideHit = at === 0 && beside && (beside.further?.length || !findAllowed(candidate)) ? passageRule(beside, atBlock) : null;
+    const besideHit = at === 0 && beside && (beside.further?.length || beside.unplacedBlocks || !findAllowed(candidate)) ? passageRule(beside, atBlock) : null;
     if (besideHit) {
       return besideHit;
     }
@@ -1309,7 +1313,10 @@ export async function previewOutbound(
   } = {}
 ) {
   const exclusions = await exclusionsForAgents(archiveDir);
-  const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(archiveDir) : null;
+  const first = resolveAnchorRef(anchor);
+  const reader = anchor?.quote && /^t-[^:]+:/.test(first) && !anchor.refs;
+  const legacy = reader && !anchor.blockRefs && exclusions.items.some(x => /^t-[^:]+:/.test(x.ref));
+  const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(archiveDir, legacy ? first.split(':')[0] : null) : null;
   const willSend = [];
   const excluded = [];
   let allowed = true;
@@ -1317,11 +1324,14 @@ export async function previewOutbound(
   let blockedRef = null; // what the question is about, when that is private: it can be opened where you asked
 
   if (anchor && typeof anchor === 'object') {
-    const anchorRefs = Array.isArray(anchor.refs)
-      ? anchor.refs.map(normalizeRef).filter(Boolean)
-      : [resolveAnchorRef(anchor)].filter(Boolean);
+    const anchorRefs = Array.isArray(anchor.refs) ? anchor.refs.map(normalizeRef).filter(Boolean)
+      : reader ? passageBlocks({ ...anchor, ref: first }, legacy ? archiveMap.anchorBlocks || [] : null)
+        : [first].filter(Boolean);
 
-    if (anchorRefs.length > 0) {
+    if (!anchorRefs) {
+      allowed = false;
+      blockedReason = 'The whole passage could not be found.';
+    } else if (anchorRefs.length > 0) {
       for (const anchorRef of anchorRefs) {
         const anchorHit = (keptAnchor ? matchKept : matchExclusion)(
           exclusions,
@@ -1349,7 +1359,8 @@ export async function previewOutbound(
             reason,
           });
         } else {
-          const text = String(anchor.quote || '');
+          // Count the words once. Keep all their addresses with the question.
+          const text = reader && anchorRef !== first ? '' : String(anchor.quote || '');
           willSend.push({
             ref: anchorRef || null,
             workId: anchor.workId || null,
@@ -1379,6 +1390,7 @@ export async function previewOutbound(
     }
   }
 
+  if (!allowed) willSend.length = 0;
   for (const item of Array.isArray(contextItems) ? contextItems : []) {
     if (!item || typeof item !== 'object') continue;
     const ref = normalizeRef(item.ref || item.textId || '');
