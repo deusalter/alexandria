@@ -63,6 +63,7 @@ try {
       const s = blk._text.indexOf('insular');
       const wordRect = rangeOf(blk, s, s + 7).getBoundingClientRect();
       const el = document.querySelector('.word-leaf:not([hidden])');
+      await Promise.allSettled((el.getAnimations?.() || []).map((a) => a.finished));
       const leafRect = el.getBoundingClientRect();
       const col = document.querySelector('.book.turned .column').getBoundingClientRect();
       const mid = col.left + col.width / 2;
@@ -104,7 +105,7 @@ try {
     await p.click(`${leaf} .lw-more`);
     await p.waitForSelector(`${leaf} .lw-elsewhere`);
     const expandedBelow = await p.locator(leaf).boundingBox();
-    ok(Math.abs(expandedBelow.x - geom.leafRect.left) <= 1 && Math.abs(expandedBelow.y - geom.leafRect.top) <= 1, 'More keeps top-left corner where it is when below');
+    ok(Math.abs(expandedBelow.x - geom.leafRect.left) <= 1 && Math.abs(expandedBelow.y - geom.leafRect.top) <= 1, 'More keeps top-left corner where it is when below: ' + JSON.stringify({ before: geom.leafRect, after: expandedBelow }));
     ok(expandedBelow.height > geom.leafRect.height, 'More grows the leaf');
     await p.click(`${leaf} .lw-more`);
 
