@@ -27,6 +27,8 @@ import {
   demotePrintedTocHeadings,
   promotePlainChapterHeadings,
 } from './plain-chapters.mjs';
+import { mendScanFaultsInBook } from './mend-scan.mjs';
+import { mendBrokenWordsInBook } from './mend-words.mjs';
 
 // 24 distinct bookcloth hues for title-hashed spines when no cover image is available.
 export const BOOKCLOTH_PALETTE = [
@@ -121,7 +123,11 @@ export function httpError(statusCode, message) {
 }
 
 export function stripSoftHyphens(text) {
-  return String(text || '').replace(/\u00AD/g, '');
+  return String(text || '')
+    .replace(/(?<=\p{L})\u00AD[ \t]*(?:\r\n|\r|\n)[ \t]*(?=\p{L})/gu, '')
+    .replace(/(?<=\p{L})\u00AD[ \t]+(?=\p{Ll})/gu, '')
+    .replace(/(?<=\p{Lu}{2})\u00AD[ \t]+(?=\p{Lu})/gu, '')
+    .replace(/\u00AD/g, '');
 }
 
 // Chinese and Japanese are written without spaces: where a source file only broke its line between two of their
@@ -1392,7 +1398,11 @@ export async function writeImportedWork(archiveDir, {
   signal = null,
   builtOnly = false, // read the source and hand back its chapters, cover and pictures; nothing is written
 }) {
-  if (builtOnly) return { workMeta, builtTexts, cover, assets };
+  if (builtOnly) {
+    mendScanFaultsInBook(workMeta, builtTexts);
+    mendBrokenWordsInBook(workMeta, builtTexts);
+    return { workMeta, builtTexts, cover, assets };
+  }
   const checkAbort = () => {
     if (signal && signal.aborted) throw makeWriteAbortError();
   };
@@ -1407,6 +1417,8 @@ export async function writeImportedWork(archiveDir, {
   const workId = workMeta.id;
   const bookDir = safeResolve(archiveDir, 'books', workId);
   const existedBefore = await pathExists(bookDir);
+  mendScanFaultsInBook(workMeta, builtTexts);
+  mendBrokenWordsInBook(workMeta, builtTexts);
   const kept = await keepNumbers(archiveDir, workMeta, builtTexts); // null for a book that is new here
   if (kept) ({ meta: workMeta, texts: builtTexts } = kept);
   const metaPath = safeResolve(bookDir, 'meta.json');
@@ -2181,6 +2193,7 @@ export async function finalizeDocumentWork(archiveDir, {
         ...(fnData.strong && fnData.strong.some((r) => r.length > 0) ? { strong: fnData.strong } : {}),
         ...(fnData.sc && fnData.sc.some((r) => r.length > 0) ? { sc: fnData.sc } : {}),
         ...(fnData.strike && fnData.strike.some((r) => r.length > 0) ? { strike: fnData.strike } : {}),
+        ...(fnData._code && fnData._code.some((r) => r.length > 0) ? { _code: fnData._code } : {}),
         ...(fnData.ruby && fnData.ruby.some((r) => r.length > 0) ? { ruby: fnData.ruby } : {}),
       });
       return fnId;
@@ -2250,16 +2263,20 @@ export async function finalizeDocumentWork(archiveDir, {
       if (item.strong && item.strong.length) block.strong = normalizeRanges(item.strong, block.text.length);
       if (item.sc && item.sc.length) block.sc = normalizeRanges(item.sc, block.text.length);
       if (item.strike && item.strike.length) block.strike = normalizeRanges(item.strike, block.text.length);
+      if (item._code && item._code.length) block._code = normalizeRanges(item._code, block.text.length);
       if (block.em && !block.em.length) delete block.em;
       if (block.strong && !block.strong.length) delete block.strong;
       if (block.sc && !block.sc.length) delete block.sc;
       if (block.strike && !block.strike.length) delete block.strike;
+      if (block._code && !block._code.length) delete block._code;
       const readings = normalizeReadings(item.ruby, block.text.length);
       if (readings.length) block.ruby = readings;
       if (item.dropcap) block.dropcap = item.dropcap;
       if (item.dir) block.dir = item.dir;
       if (item.lang) block.lang = item.lang;
       if (item.pageLabel) block.pageLabel = item.pageLabel;
+      if (item.endsSoftHyphen) block._endsSoftHyphen = true;
+      if (item.lineHyphenAt && item.lineHyphenAt.length) block._lineHyphenAt = item.lineHyphenAt;
 
       // Resolve footnote references attached to this item (either direct `refMarks` or custom callback)
       if (typeof sec.resolveBlockFootnotes === 'function') {
