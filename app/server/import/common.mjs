@@ -23,6 +23,12 @@ import {
 } from '../import-guard.mjs';
 import { keepNumbers } from './keep-numbers.mjs';
 import { placeMarks } from './place-marks.mjs';
+import {
+  demotePrintedTocHeadings,
+  promotePlainChapterHeadings,
+} from './plain-chapters.mjs';
+import { mendScanFaultsInBook } from './mend-scan.mjs';
+import { buildBookVocabulary, mendBrokenWordsInBook } from './mend-words.mjs';
 
 // 24 distinct bookcloth hues for title-hashed spines when no cover image is available.
 export const BOOKCLOTH_PALETTE = [
@@ -117,7 +123,11 @@ export function httpError(statusCode, message) {
 }
 
 export function stripSoftHyphens(text) {
-  return String(text || '').replace(/\u00AD/g, '');
+  return String(text || '')
+    .replace(/(?<=\p{L})\u00AD[ \t]*(?:\r\n|\r|\n)[ \t]*(?=\p{L})/gu, '')
+    .replace(/(?<=\p{L})\u00AD[ \t]+(?=\p{Ll})/gu, '')
+    .replace(/(?<=\p{Lu}{2})\u00AD[ \t]+(?=\p{Lu})/gu, '')
+    .replace(/\u00AD/g, '');
 }
 
 // Chinese and Japanese are written without spaces: where a source file only broke its line between two of their
@@ -1376,6 +1386,36 @@ export async function recoverInterruptedReplaces(archiveDir) {
   }
 }
 
+function assertWithinImportLimits(builtTexts) {
+  let blocks = 0;
+  let chars = 0;
+  for (const t of builtTexts || []) {
+    const ch = t?.data;
+    if (!ch) continue;
+    for (const b of ch.blocks || []) {
+      blocks++;
+      if (b.text) chars += b.text.length;
+    }
+    if (blocks > IMPORT_LIMITS.maxExtractedBlocks) {
+      throw httpError(413, 'Document exceeds the maximum allowed number of blocks.');
+    }
+    if (chars > IMPORT_LIMITS.maxExtractedChars) {
+      throw httpError(413, 'Document exceeds the maximum allowed extracted text size.');
+    }
+  }
+}
+
+function mendImportedTexts(workMeta, builtTexts) {
+  assertWithinImportLimits(builtTexts);
+  let cachedVocab = null;
+  const getVocab = () => {
+    if (!cachedVocab) cachedVocab = buildBookVocabulary(builtTexts.map((t) => t.data));
+    return cachedVocab;
+  };
+  mendScanFaultsInBook(workMeta, builtTexts, { getVocab });
+  mendBrokenWordsInBook(workMeta, builtTexts, { getVocab });
+}
+
 export async function writeImportedWork(archiveDir, {
   workMeta,
   sourceBuffer,
@@ -1388,7 +1428,10 @@ export async function writeImportedWork(archiveDir, {
   signal = null,
   builtOnly = false, // read the source and hand back its chapters, cover and pictures; nothing is written
 }) {
-  if (builtOnly) return { workMeta, builtTexts, cover, assets };
+  if (builtOnly) {
+    mendImportedTexts(workMeta, builtTexts);
+    return { workMeta, builtTexts, cover, assets };
+  }
   const checkAbort = () => {
     if (signal && signal.aborted) throw makeWriteAbortError();
   };
@@ -1403,6 +1446,7 @@ export async function writeImportedWork(archiveDir, {
   const workId = workMeta.id;
   const bookDir = safeResolve(archiveDir, 'books', workId);
   const existedBefore = await pathExists(bookDir);
+  mendImportedTexts(workMeta, builtTexts);
   const kept = await keepNumbers(archiveDir, workMeta, builtTexts); // null for a book that is new here
   if (kept) ({ meta: workMeta, texts: builtTexts } = kept);
   const metaPath = safeResolve(bookDir, 'meta.json');
@@ -1833,16 +1877,27 @@ export const SCENE_BREAK_TEXT_RE =
  *   blocks inside their H2 chapter.
  * - Else -> single chapter.
  */
-export function splitBlocksIntoChapters(items, { fallbackTitle = 'Untitled', explicitTitle = '' } = {}) {
+export function splitBlocksIntoChapters(items, { fallbackTitle = 'Untitled', explicitTitle = '', author = '', kind = '' } = {}) {
   const nonEmpty = items.filter((it) => {
     if (!it) return false;
     if (it.kind === 'break' || it.kind === 'image' || it.kind === 'table' || it.kind === 'fn-inline') return true;
     return Boolean(it.text && it.text.trim());
   });
+  if (nonEmpty.length > IMPORT_LIMITS.maxExtractedBlocks) {
+    throw httpError(413, 'Document exceeds the maximum allowed number of blocks.');
+  }
+  let totalChars = 0;
+  for (const it of nonEmpty) {
+    if (it.text) totalChars += it.text.length;
+    if (totalChars > IMPORT_LIMITS.maxExtractedChars) {
+      throw httpError(413, 'Document exceeds the maximum allowed extracted text size.');
+    }
+  }
 
   // Extract optional leading document title H1 if there is only one H1 in the whole document
   let detectedDocTitle = '';
   let working = nonEmpty;
+  demotePrintedTocHeadings(working);
   const h1Indices = [];
   for (let i = 0; i < working.length; i++) {
     if (working[i].kind === 'h' && working[i].level === 1) h1Indices.push(i);
@@ -1895,6 +1950,21 @@ export function splitBlocksIntoChapters(items, { fallbackTitle = 'Untitled', exp
   } else if (remainingH1 === 1 && remainingH2 === 0 && h3Count >= 2) {
     topLevel = 1;
     subLevel = 3;
+  }
+
+  // If no explicit multi-section heading split applies, try plain-paragraph chapter detection
+  // (printed TOC witness, repeated speaker/voice names in capitals, sequential numbered lines, or ALL-CAPS titles).
+  if (!topLevel) {
+    const promoted = promotePlainChapterHeadings(working, {
+      title: explicitTitle || detectedDocTitle || fallbackTitle,
+      author,
+      kind,
+      level: 2,
+    });
+    if (promoted) {
+      topLevel = 2;
+      subLevel = 0;
+    }
   }
 
   // If no multi-section heading split applies, return a single chapter
@@ -2161,6 +2231,7 @@ export async function finalizeDocumentWork(archiveDir, {
         ...(fnData.strong && fnData.strong.some((r) => r.length > 0) ? { strong: fnData.strong } : {}),
         ...(fnData.sc && fnData.sc.some((r) => r.length > 0) ? { sc: fnData.sc } : {}),
         ...(fnData.strike && fnData.strike.some((r) => r.length > 0) ? { strike: fnData.strike } : {}),
+        ...(fnData._code && fnData._code.some((r) => r.length > 0) ? { _code: fnData._code } : {}),
         ...(fnData.ruby && fnData.ruby.some((r) => r.length > 0) ? { ruby: fnData.ruby } : {}),
       });
       return fnId;
@@ -2230,16 +2301,20 @@ export async function finalizeDocumentWork(archiveDir, {
       if (item.strong && item.strong.length) block.strong = normalizeRanges(item.strong, block.text.length);
       if (item.sc && item.sc.length) block.sc = normalizeRanges(item.sc, block.text.length);
       if (item.strike && item.strike.length) block.strike = normalizeRanges(item.strike, block.text.length);
+      if (item._code && item._code.length) block._code = normalizeRanges(item._code, block.text.length);
       if (block.em && !block.em.length) delete block.em;
       if (block.strong && !block.strong.length) delete block.strong;
       if (block.sc && !block.sc.length) delete block.sc;
       if (block.strike && !block.strike.length) delete block.strike;
+      if (block._code && !block._code.length) delete block._code;
       const readings = normalizeReadings(item.ruby, block.text.length);
       if (readings.length) block.ruby = readings;
       if (item.dropcap) block.dropcap = item.dropcap;
       if (item.dir) block.dir = item.dir;
       if (item.lang) block.lang = item.lang;
       if (item.pageLabel) block.pageLabel = item.pageLabel;
+      if (item.endsSoftHyphen) block._endsSoftHyphen = true;
+      if (item.lineHyphenAt && item.lineHyphenAt.length) block._lineHyphenAt = item.lineHyphenAt;
 
       // Resolve footnote references attached to this item (either direct `refMarks` or custom callback)
       if (typeof sec.resolveBlockFootnotes === 'function') {

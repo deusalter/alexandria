@@ -8,11 +8,11 @@ const HAND = '"La Belle Aurore", "Redaction", cursive';
    view { x, y, w, h }, x and y its middle; ink(): the palette; bring(points, free);
    lies(where, onMap): given once, where() is the page in the window now [x0, y0, x1, y1], or null: no other name is written over it; onMap() is
    where it lies among the books, and no way crosses it */
-export const page = ({ eye, clouds, sea, ink, bring, lies, plot = () => null }) => (notes) => {
+export const page = ({ eye, clouds, sea, ink, bring, lies, plot = () => null, foot = () => null }) => (notes) => {
   const { count, folders, x, y, r, seen, begun } = notes;
   const measure = document.createElement('canvas').getContext('2d'), long = new Float32Array(count);
   const X = new Float32Array(count), Y = new Float32Array(count), L = new Float32Array(count);
-  let sheet = null, heads = [], unit = 0, last = '', view = null, laid = 1, mid = null; // laid: pixels to a unit when the page was laid out; mid: where it stands when it is alone
+  let sheet = null, heads = [], drawnHeads = [], headBoxes = [], unit = 0, last = '', view = null, laid = 1, mid = null; // laid: pixels to a unit when the page was laid out; mid: where it stands when it is alone
   // The largest page that fits between the clouds, as near the middle as there is room for one. Without a cloud it is all there is.
   function room(all, z) {
     const reserved = plot?.();
@@ -45,13 +45,22 @@ export const page = ({ eye, clouds, sea, ink, bring, lies, plot = () => null }) 
       const pre = `${name.slice(0, atSep).trim()} ·`, main = name.slice(atSep + 3).trim();
       return [{ text: cut(pre, px * 0.78, room), small: true }, { text: cut(main, px, room), small: false }];
     }
-    const bits = name.split(/(?<=[\s/_–-])/).flatMap((w) => wideAt(w.trim(), px) > room ? [...new Intl.Segmenter().segment(w)].map((g) => g.segment) : [w]), lines = ['']; let more = false;
-    for (const b of bits) {
-      if (!lines.at(-1) || wideAt((lines.at(-1) + b).trim(), px) <= room) lines[lines.length - 1] += b;
-      else if (lines.length < 2) lines.push(b);
+    // Keep single words whole: shrink slightly before truncating, and never split a word into orphan characters across lines.
+    const words = name.split(/(?<=[\s/_–-])/).filter(Boolean);
+    let fitPx = px;
+    const minPx = Math.max(12, Math.floor(px * 0.72));
+    while (fitPx > minPx && words.some((w) => wideAt(w.trim(), fitPx) > room)) fitPx -= 1;
+    const fit = fitPx / px;
+    if (words.length <= 1) {
+      return [{ text: cut(name.trim(), fitPx, room), small: false, fit }];
+    }
+    const lines = ['']; let more = false;
+    for (const w of words) {
+      if (!lines.at(-1) || wideAt((lines.at(-1) + w).trim(), fitPx) <= room) lines[lines.length - 1] += w;
+      else if (lines.length < 2) lines.push(w);
       else { more = true; break; }
     }
-    return lines.map((l, i) => ({ text: cut(l.trim(), px, room, more && i === lines.length - 1), small: false }));
+    return lines.map((l, i) => ({ text: cut(l.trim(), fitPx, room, more && i === lines.length - 1), small: false, fit }));
   }
   function lay(all, z) {
     laid = z; measure.font = `100px ${HAND}`; for (let k = 0; k < count; k++) long[k] = measure.measureText(notes.title(k)).width / 100 * 1.5;
@@ -86,7 +95,7 @@ export const page = ({ eye, clouds, sea, ink, bring, lies, plot = () => null }) 
     if (all.length) return;
     // Alone, what is written stands in the middle, however short its lines are.
     const left = sheet.x - sheet.w / 2; let right = left; for (let k = 0; k < count; k++) right = Math.max(right, X[k] + L[k] / 2);
-    for (const h of heads) for (const line of h.lines) right = Math.max(right, h.x + (line.pre ? wideAt(line.pre, line.prePx) + wideAt(line.main, h.px) : wideAt(line.text, line.small ? h.px * 0.78 : h.px)) / z);
+    for (const h of heads) for (const line of h.lines) right = Math.max(right, h.x + (line.pre ? wideAt(line.pre, line.prePx) + wideAt(line.main, h.px) : wideAt(line.text, line.fit ? h.px * line.fit : (line.small ? h.px * 0.78 : h.px))) / z);
     const dx = sheet.x - (left + right) / 2; sheet.w = right - left; for (let k = 0; k < count; k++) X[k] += dx; for (const h of heads) h.x += dx;
   }
   const at = (wx, wy) => [view.w / 2 + (wx - view.x) * view.z, view.h / 2 + (wy - view.y) * view.z];
@@ -127,26 +136,39 @@ export const page = ({ eye, clouds, sea, ink, bring, lies, plot = () => null }) 
       }
       pen.globalAlpha = 1;
     },
+    others: () => headBoxes.slice(),
+    drawn: () => drawnHeads.slice(),
     names(pen, shade) {
+      drawnHeads = []; headBoxes = [];
       if (!view) return; pen.imageSmoothingEnabled = false;
+      const fb = foot?.();
+      const hitsFoot = (x0, y0, x1, y1) => fb && x0 < fb[2] && x1 > fb[0] && y0 < fb[3] && y1 > fb[1];
       for (const h of heads) {
         if (!h.lines.length) continue;
         // nearer, a name grows less than its column; in a window that has become smaller it shrinks with it
         const [a, b] = at(h.x, h.y), near = view.z / laid, px = Math.min(46, h.px * (near > 1 ? Math.pow(near, 0.7) : near)), k = 1.5;
+        const keptLines = [];
         h.lines.forEach((line, i) => {
           const yLine = b + i * px * 1.06;
           if (line.pre) {
             const pPx = Math.max(6, Math.floor(px * 0.78)), mPx = Math.max(6, Math.floor(px));
             const c1 = plate(line.pre, pPx, ink().ink), c2 = plate(line.main, mPx, ink().ink);
-            pen.globalAlpha = shade(h.f) * 0.86; pen.drawImage(c1, Math.round(a - 3), Math.round(yLine - c1.height * k / 2 + px * 0.04), c1.width * k, c1.height * k);
+            const x0 = Math.round(a - 3), y0 = Math.round(yLine - Math.max(c1.height, c2.height) * k / 2), x1 = x0 + (c1.width - 3 + c2.width) * k, y1 = y0 + Math.max(c1.height, c2.height) * k;
+            if (hitsFoot(x0, y0, x1, y1)) return;
+            pen.globalAlpha = shade(h.f) * 0.86; pen.drawImage(c1, x0, Math.round(yLine - c1.height * k / 2 + px * 0.04), c1.width * k, c1.height * k);
             pen.globalAlpha = shade(h.f); pen.drawImage(c2, Math.round(a - 3 + (c1.width - 3) * k), Math.round(yLine - c2.height * k / 2), c2.width * k, c2.height * k);
+            headBoxes.push([x0, y0, x1, y1]); keptLines.push(`${line.pre} ${line.main}`);
           } else {
-            const lPx = Math.max(6, Math.floor(line.small ? px * 0.78 : px));
+            const lPx = Math.max(6, Math.floor(line.fit ? px * line.fit : (line.small ? px * 0.78 : px)));
             const c = plate(line.text, lPx, ink().ink);
+            const x0 = Math.round(a - 3), y0 = Math.round(yLine - c.height * k / 2);
+            if (hitsFoot(x0, y0, x0 + c.width * k, y0 + c.height * k)) return;
             pen.globalAlpha = shade(h.f) * (line.small ? 0.86 : 1);
-            pen.drawImage(c, Math.round(a - 3), Math.round(yLine - c.height * k / 2), c.width * k, c.height * k);
+            pen.drawImage(c, x0, y0, c.width * k, c.height * k);
+            headBoxes.push([x0, y0, x0 + c.width * k, y0 + c.height * k]); keptLines.push(line.text);
           }
         });
+        if (keptLines.length) drawnHeads.push(keptLines.join('\n'));
       }
       pen.imageSmoothingEnabled = true; pen.globalAlpha = 1;
     },

@@ -392,7 +392,7 @@ try {
 
   await runner.check('daybook entries render math and Mermaid immediately in reading mode without clicking to edit', async () => {
     const before = fs.readFileSync(dayEntryFile, 'utf8');
-    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory`);
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/daybook`);
     await page.waitForSelector('.db-day[data-date="2026-04-02"] .md-math.is-rendered math');
     await page.waitForSelector('.db-day[data-date="2026-04-02"] pre.md-mermaid svg');
     must(fs.readFileSync(dayEntryFile, 'utf8') === before, 'rendering daybook math/mermaid modified the file');

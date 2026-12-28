@@ -395,8 +395,8 @@ export function yours(archive) {
     else if (ambientSmall) list.push(...Array.from({ length: notes.count }, (_, k) => k).sort((a, b) => notes.weight[b] - notes.weight[a]));
     names = [];
     if (!list.length) return spots.clear();
-    const free = mine.held && app?.free(),
-      foot = free && [0, free.y + free.h, free.line, size.h],
+    const free = app?.free(),
+      foot = free && free.line > 0 ? [0, free.y + free.h - 4, free.line + 8, size.h] : null,
       noteDots = ambientSmall
         ? Array.from({ length: notes.count }, (_, m) => notes.seen[m] >= 0.3 && [notes.x[m] - notes.r[m] - 5, notes.y[m] - notes.r[m] - 5, notes.x[m] + notes.r[m] + 5, notes.y[m] + notes.r[m] + 5]).filter(Boolean)
         : [],
