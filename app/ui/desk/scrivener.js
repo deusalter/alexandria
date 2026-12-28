@@ -17,11 +17,30 @@ export const chosen = (files) => [...files].map((f) => ({ path: f.webkitRelative
 
 /** all: [{ path, file() }] of one folder -> the project in it as a file, zipped, under its own name. */
 export async function projectIn(all) {
-  const lists = all.filter((x) => isList(clean(x.path))); if (!lists.length) throw new Error('There is no Scrivener project in it.'); if (lists.length > 1) throw new Error('There is more than one Scrivener project in it.');
+  const lists = all.filter((x) => isList(clean(x.path))); if (!lists.length) return chaptersIn(all); if (lists.length > 1) throw new Error('There is more than one Scrivener project in it.');
   const path = clean(lists[0].path), home = path.slice(0, path.lastIndexOf('/') + 1), name = (nameOf(home.slice(0, -1)) || nameOf(path)).replace(/\.scrivx?$/i, '');
   const own = all.filter((x) => x === lists[0] || (clean(x.path).startsWith(home) && PIECE.test(clean(x.path).slice(home.length))));
   const parts = await Promise.all(own.map(async (x) => ({ name: `${name}.scriv/${x === lists[0] ? nameOf(path) : clean(x.path).slice(home.length)}`, bytes: new Uint8Array(await (await x.file()).arrayBuffer()) })));
   return new File([zipped(parts)], name + '.scriv.zip');
+}
+
+// A folder of chapters uses the same picker and preview as a project.
+// Ignore hidden folders and temporary copies while they are still only names.
+async function chaptersIn(all) {
+  const entries = all.filter(x => !clean(x.path).split('/').some(k => /^(?:\.|~\$|__MACOSX$)/i.test(k)));
+  const chapters = entries.filter(x => /\.(md|markdown|docx)$/i.test(x.path));
+  if (!chapters.length) throw new Error('There are no Markdown or Word files or Scrivener project in it.');
+  const home = clean(chapters[0].path).split('/')[0];
+  const parts = [];
+  let size = 0;
+  for (const x of entries) {
+    if (!/\.(md|markdown|docx|png|jpe?g|gif|webp)$/i.test(x.path)) continue;
+    const file = await x.file();
+    size += file.size;
+    if (size > 100 * 1024 * 1024 || parts.length >= 2000) throw new Error('Choose a smaller folder.');
+    parts.push({ name: clean(x.path).slice(home.length + 1), bytes: new Uint8Array(await file.arrayBuffer()) });
+  }
+  return new File([zipped(parts)], home + '.folder.zip');
 }
 
 // ---- a zip whose files are only put one after the other ----
