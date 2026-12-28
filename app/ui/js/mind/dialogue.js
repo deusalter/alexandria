@@ -43,7 +43,10 @@ export function dialogue(act) {
     knowsOpen = new Set(),
     leftOut = new Map(), // workId -> Set(ref)
     bodies = new WeakMap(); // turn → where its words stand
-  let now = { turns: [], agents: null };
+  let now = { turns: [], agents: null },
+    moreOpen = false,
+    lastWriting = null,
+    footState = null;
   const title = h('p', { class: 'dl-title', hidden: true }),
     said = h('div', { class: 'dl-said' });
   const line = h('textarea', { class: 'dl-line mk-you', rows: 1, placeholder: 'Ask', 'aria-label': 'Your question' });
@@ -60,7 +63,7 @@ export function dialogue(act) {
     const its = AGENTS.filter(x => now.two.includes(x) !== (x === id));
     return its.length > 1 ? { two: its } : { two: null, agent: its[0] };
   };
-  const sendOff = h('button', { type: 'button', class: 'mbt dl-errand', hidden: true, onclick: () => act.errand() });
+  const sendOff = h('button', { type: 'button', class: 'mbt dl-errand', hidden: true, onclick: () => { moreOpen = false; act.errand(); } });
   const form = h('form', { class: 'dl-form' }, line, send),
     beside = h('div', { class: 'dl-beside', hidden: true });
   const close = h(
@@ -100,6 +103,7 @@ export function dialogue(act) {
     if (!words) line.focus();
     else if (now.slip) now.slip.off();
     else if (!running() && act.send(words)) {
+      moreOpen = false;
       line.value = '';
       grow();
     }
@@ -245,7 +249,12 @@ export function dialogue(act) {
       if (wordLook?.open) { wordLook.close(); e.stopPropagation(); return; }
       if (!selBar.hidden) { hideSelBar(); getSelection()?.removeAllRanges(); e.stopPropagation(); return; }
       if (now.slip) act.errand(false);
-      else if (running()) act.stop();
+      else if (moreOpen) {
+        moreOpen = false;
+        renderFoot();
+        foot.querySelector('.dl-more')?.focus({ preventScroll: true });
+        if (act.grown) act.grown();
+      } else if (running()) act.stop();
       else { cleanupWordLook(); act.close(); }
     }
     // The keys of the page are not for somebody writing; what is held and leads elsewhere from everywhere, such as Ctrl K, is.
@@ -257,9 +266,66 @@ export function dialogue(act) {
   const hold = () => el.focus({ preventScroll: true });
 
   // One row under the line: while you write, who will answer; otherwise what else can be done.
+  function renderFoot() {
+    if (!footState) return;
+    const { busy, answered, last, others, upLabel, latestAns } = footState;
+    const inLeaf = Boolean(el.closest('.at-leaf'));
+    const writing = !!now.slip || !!line.value.trim() || !now.turns.length;
+    lastWriting = writing;
+    if (busy) {
+      moreOpen = false;
+      sendOff.hidden = true;
+      foot.replaceChildren(...(inLeaf ? [] : [sendOff]), button('Stop', act.stop));
+      return;
+    }
+    const upBtn = upLabel && act.stronger ? button(upLabel, () => { moreOpen = false; act.stronger(latestAns); }, { class: 'mbt dl-stronger' }) : null;
+    const workBtn = answered.length && now.canWork ? button('Work on this', () => { moreOpen = false; act.work(last.asked, answered.at(-1)); }, { class: 'mbt dl-work' }) : null;
+    const otherBtns = others.map(id => button(plain(id) + ' too', () => { moreOpen = false; act.too(id); }, { class: 'mbt mk-name', 'data-agent': id }));
+    const openBtn = answered.length && now.opens && !now.out ? button('Open out', () => { moreOpen = false; act.out(); }, { class: 'mbt dl-open' }) : null;
+    const errandReady = Boolean(sendOff.textContent && !now.slip && !writing && !line.disabled);
+    if (!inLeaf) {
+      moreOpen = false;
+      sendOff.hidden = !errandReady;
+      foot.replaceChildren(sendOff, ...[upBtn, workBtn, ...otherBtns, openBtn].filter(Boolean));
+      return;
+    }
+    sendOff.hidden = !errandReady;
+    const all = [upBtn, workBtn, ...otherBtns, openBtn, errandReady ? sendOff : null].filter(Boolean);
+    const shown = [];
+    const lead = upBtn || workBtn || otherBtns[0];
+    if (lead) shown.push(lead);
+    if (openBtn && !shown.includes(openBtn)) shown.push(openBtn);
+    const rest = all.filter(b => !shown.includes(b));
+    while (shown.length < 2 && rest.length) shown.push(rest.shift());
+    if (!rest.length) {
+      moreOpen = false;
+      foot.replaceChildren(...shown);
+      return;
+    }
+    const moreBtn = button(
+      'More',
+      () => {
+        moreOpen = !moreOpen;
+        renderFoot();
+        foot.querySelector(moreOpen ? '.dl-more-tray button' : '.dl-more')?.focus({ preventScroll: true });
+        if (act.grown) act.grown();
+      },
+      { class: 'mbt dl-more', 'aria-expanded': String(moreOpen) },
+    );
+    const tray = h('div', { class: 'dl-more-tray', hidden: !moreOpen }, ...rest);
+    foot.replaceChildren(...shown, moreBtn, tray);
+  }
   function rows() {
     const writing = !!now.slip || !!line.value.trim() || !now.turns.length;
+    const inLeaf = Boolean(el.closest('.at-leaf'));
     who.hidden = running() || who.childElementCount < 2 || !writing;
+    if (inLeaf) {
+      if (writing !== lastWriting) renderFoot();
+      send.hidden = !!now.slip;
+      if (now.slip) now.slip.ready();
+      foot.hidden = foot.childElementCount === 0 || !!now.slip || (!who.hidden && !!now.turns.length);
+      return;
+    }
     sendOff.hidden = !sendOff.textContent || !!now.slip || writing || line.disabled;
     send.hidden = !!now.slip;
     if (now.slip) now.slip.ready();
@@ -462,18 +528,8 @@ export function dialogue(act) {
     const upLabel = latestAns?.route?.strongerModel && (latestAns.route.tier === 'quick' || latestAns.by !== 'claude')
       ? (latestAns.route.strongerLabel ? `Ask ${latestAns.route.strongerLabel}` : 'Ask a stronger one')
       : null;
-    foot.replaceChildren(
-      sendOff,
-      ...(busy
-        ? [button('Stop', act.stop)]
-        : [
-            upLabel && act.stronger ? button(upLabel, () => act.stronger(latestAns), { class: 'mbt dl-stronger' }) : null,
-            answered.length && now.canWork ? button('Work on this', () => act.work(last.asked, answered.at(-1)), { class: 'mbt dl-work' }) : null,
-            ...others.map(id => button(plain(id) + ' too', () => act.too(id), { class: 'mbt mk-name', 'data-agent': id })),
-            answered.length && now.opens && !now.out ? button('Open out', act.out, { class: 'mbt dl-open' }) : null,
-          ]
-      ).filter(Boolean),
-    );
+    footState = { busy, answered, last, others, upLabel, latestAns };
+    renderFoot();
     rows();
     if (now.notice && notice.textContent !== now.notice) announce(now.notice);
     if (turned) grow(); // the question has more room beside it, or less
