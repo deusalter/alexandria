@@ -960,6 +960,7 @@ export async function exportManuscriptEpub(archiveDir, msId, options = {}) {
 
     const titleXhtml = wrapXhtml({
       title: displayTitle,
+      bodyClass: String(ms.kind || 'novel').toLowerCase() === 'novel' ? 'novel-title-page' : '',
       lang, dir,
       bodyHtml: `<section class="titlepage" epub:type="titlepage">\n${titleBits.join('\n')}\n</section>`,
     });
@@ -1066,6 +1067,7 @@ export async function exportManuscriptEpub(archiveDir, msId, options = {}) {
 
     const chapterXhtml = wrapXhtml({
       title: tocLabel,
+      bodyClass: isNovel ? 'novel-chapter' : '',
       lang, dir,
       bodyHtml: `<section class="chapter" epub:type="chapter" role="doc-chapter">\n<header class="chapter-head">\n  ${headerParts.join('\n  ')}\n</header>\n${bodyContent || '<p class="first-para">&#160;</p>'}\n${fnHtml}\n</section>`,
     });
