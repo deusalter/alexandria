@@ -4425,10 +4425,13 @@ const joinApp = () => mine.join({
   giveBack: (v) => { hostFree = null; st.dome = v.k > 0.5; st.hostOff = v.off ? v.off.slice() : [0, 0]; turnTo(lookUpQ(v.F, v.U), v.s, 1.0, v.k, st.hostOff.slice()); },
   restore: (v) => {
     hostFree = null; aside = null; afterwards = null; cam.fly = null; cam.anchor = null; cam.omega = null;
+    clearHover();
     st.dome = v.k > 0.5; cam.k = v.k || 0;
     st.hostOff = v.off ? v.off.slice() : [0, 0]; cam.off = st.hostOff.slice();
+    lastOffT0 = cam.off[0]; lastOffT1 = cam.off[1];
     cam.q = lookUpQ(v.F, v.U); cam.logS = cam.logST = Math.log(v.s);
     basis();
+    sched.wake();
   },
   move(dx, dy) { cam.fly = null; cam.anchor = null; basis(); const cx = W / 2 + cam.off[0], cy = H / 2 - cam.off[1]; pin(unproject(cx, cy), cx - dx * W, cy - dy * H); },
   zoom: (times) => zoomBy(Math.log(times)),

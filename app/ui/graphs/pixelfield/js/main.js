@@ -1653,14 +1653,15 @@ function click(sx, sy) {
       }
       app.pressed(tgt.node, sx, sy, { size: tgt.size }); return;
     }
-    if (mine.held || selected >= 0 || linkEdge >= 0 || pickLink(sx, sy) >= 0) { app.pressed(-1, sx, sy); return; }
     if (tgt.book >= 0 && (tgt.named || hasTitle(tgt.cluster) || ratio() >= 2.2)) { app.pressed(tgt.book, sx, sy, { size: tgt.size }); return; }
+    if (ratio() >= 2.2 && !mine.held && selected < 0 && linkEdge < 0) {
+      const lu = landUnder(sx, sy);
+      if (lu && lu.i >= 0) { app.pressed(lu.i, sx, sy); return; }
+    }
+    if (mine.held || selected >= 0 || linkEdge >= 0 || pickLink(sx, sy) >= 0) { app.pressed(-1, sx, sy); return; }
     if (tgt.cluster >= 0 && ratio() < 2.2) { app.went(); flyCluster(tgt.cluster); return; }
     const lu = landUnder(sx, sy);
-    if (lu && lu.i >= 0) {
-      if (ratio() < 2.2) { app.went(); flyCluster(comm[lu.i]); return; }
-      app.pressed(lu.i, sx, sy); return;
-    }
+    if (lu && lu.i >= 0 && ratio() < 2.2) { app.went(); flyCluster(comm[lu.i]); return; }
     return;
   }
   if (mine.pressed(sx, sy)) return;
