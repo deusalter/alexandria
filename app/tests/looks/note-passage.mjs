@@ -49,7 +49,8 @@ export default async ({ page, shot }) => {
   await shot('chosen');
   await page.click('.selbar button:text-is("Note")');
   await page.keyboard.insertText('The river is a calendar here. The names appear as the water falls.');
-  await page.keyboard.press('Escape');
+  // On a narrow spread Escape folds a saved note out of sight.
+  if (!await page.locator('.book.narrow').count()) await page.keyboard.press('Escape');
   await page.waitForSelector('.note[data-a^="a-"]');
   await page.mouse.move(15, 200);
 };
