@@ -23,6 +23,9 @@ html[data-nav="left"] #main {
 html[data-nav="left"]:is([data-rail="over"], [data-rail-folded="true"]) #main {
   left: 0;
 }
+html[data-nav="left"][data-rail="dock"][data-rail-peek="true"] #main:has(.writing-page:not(.blank-sheet)) {
+  left: var(--rail-w);
+}
 
 /* Keep the agents' hand full-height too when navigation is at the left. */
 html[data-nav="left"] #hand { top: 0; }

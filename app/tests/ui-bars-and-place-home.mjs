@@ -211,7 +211,7 @@ try {
       await page.keyboard.type(' ');
       if (await page.evaluate(() => document.documentElement.dataset.railFolded === 'true')) {
         await page.mouse.move(16, 200, { steps: 6 });
-        await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true');
+        await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' && document.getElementById('head').getBoundingClientRect().left >= -1);
       }
       await moveAndClick(page, page.locator('#places a[href="#studio"]'));
       await page.waitForSelector('.page.studio-table');
