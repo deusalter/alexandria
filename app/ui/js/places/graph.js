@@ -19,7 +19,7 @@ import { slashTo } from '../mind/find-key.js';
 import { all, onChange, pictureOf, wear, worn } from '../mind/compositions.js';
 import { addressOf, graphCard, graphFind } from '../mind/graph-card.js';
 import { toast } from '../pieces.js';
-import { PLACES, back, go, redraw } from '../router.js';
+import { PLACES, back, go, redraw, replace } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { currentTheme, nextTheme, toggleLight } from '../themes.js';
@@ -171,7 +171,13 @@ let before = null; // where the keyboard was: it goes back there
 export const closeGraphSelection = () => {
   if (find && legendOpen() && !document.getElementById('hand').hidden) return hand.toggle(false), true; // the changes lie before it
   if (find && legendOpen()) return readLegend(false), true;
-  return !!find?.close() || putDown();
+  if (find?.close()) return true;
+  if (putDown()) return true;
+  if (G.shown && G.ready && G.api()?.away?.()) {
+    tell({ op: 'whole' });
+    return true;
+  }
+  return false;
 };
 const putDown = () => {
   if (!card || !card.close()) return false;
@@ -226,9 +232,25 @@ window.addEventListener('message', ev => {
   if (m.type === 'graph.found') find.found(m);
   else if (m.type === 'graph.open') {
     const hash = addressOf(m.id);
-    if (hash) go(hash);
+    if (hash) {
+      const ret = {
+        gid: G.gid,
+        view: m.view !== undefined ? m.view : (G.api()?.view?.() ?? null),
+        away: m.away !== undefined ? !!m.away : !!G.api()?.away?.(),
+        openedId: m.id,
+      };
+      replace(state.route.hash, { state: { ...(state.route.state || {}), graphReturn: ret } });
+      go(hash);
+    }
   }
 });
+let pendingRestore = null;
+function applyPendingRestore(gid) {
+  if (!pendingRestore || (pendingRestore.gid && pendingRestore.gid !== gid)) return;
+  const ret = pendingRestore;
+  pendingRestore = null;
+  G.post({ type: 'graph.control', op: 'restore', view: ret.view, away: ret.away, flashId: ret.openedId }, gid);
+}
 // ---------- until it is drawn ----------
 /** The last picture of a plain graph, or your books in pencil the first time (mind/first-sight.js, fetched when the graph is opened). */
 const firstSight = () => import('../mind/first-sight.js');
@@ -338,6 +360,7 @@ async function markReady(gid) {
   hand.replayGraph(gid);
   if (G.gid !== gid) return;
   G.ready = true; host.dataset.state = 'ready'; hand.redraw();
+  applyPendingRestore(gid);
   days?.ready();
   keepLook(gid, rec);
 }
@@ -391,7 +414,15 @@ function forwardKeys(win) {
     if (days && e.key === 'Escape') { stop(e); go('#graph'); return; }
     if (e.key === '@' && !e.altKey) { stop(e); if (G.frame) G.frame.blur(); window.focus(); openAsk(); return; }
     if ((e.key === 'l' || e.key === 'L') && !e.altKey) { stop(e); readLegend(); return; }
+    if ((e.key === 'i' || e.key === 'I') && !e.altKey && !e.ctrlKey && !e.metaKey) { stop(e); tell({ op: 'inspect' }); return; }
     if (e.target.closest?.('#legend')) return; // its own keys scroll it
+    if (e.key === 'Tab' && !e.altKey && !e.ctrlKey && !e.metaKey && card) {
+      stop(e);
+      if (G.frame) G.frame.blur();
+      window.focus();
+      along(e.shiftKey ? 'PageUp' : 'PageDown');
+      return;
+    }
     if (!e.shiftKey && !e.altKey && !e.ctrlKey && (/^(Arrow(Up|Down|Left|Right)|Page(Up|Down))$/.test(e.key) || (days && ENDS.test(e.key))) && card) {
       stop(e);
       if (G.frame) G.frame.blur();
@@ -516,7 +547,8 @@ export function mount(main, route, app) {
   if (past && !dayByDay) return late(main, app, daysHere());
   if (!pictures) picturesHere().catch(() => {}); // asked again when they are opened
   if (!dayByDay) daysHere().catch(() => {});
-  const gid = shownNow(), made = due(gid) ? dressed() : null;
+  const backReturn = !past && state.route.restored && state.route.state?.graphReturn ? state.route.state.graphReturn : null;
+  const gid = backReturn?.gid && GRAPHS[backReturn.gid] ? backReturn.gid : shownNow(), made = due(gid) ? dressed() : null;
   const which = h(
     'button',
     { type: 'button', class: 'mbt gfoot-which', onclick: e => openMenu(e.currentTarget, drawings()) },
@@ -554,7 +586,9 @@ export function mount(main, route, app) {
     onKey([' '], () => days.play());
     onKey(['Escape'], () => go('#graph'));
   }
+  if (backReturn) pendingRestore = backReturn;
   G.show(gid);
+  if (G.ready) applyPendingRestore(gid);
   if (G.ready && !(G.frames[gid]?.index || []).length) tell({ op: 'index' });
   const slash = slashTo(() => find);
   let { theme, light } = state;
@@ -574,9 +608,12 @@ export function mount(main, route, app) {
       if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.closest?.('.mind-menu, .menu-list, #finder, .dlg, #hand'))) return false;
       if (e.ctrlKey || e.metaKey || e.altKey) return false;
       if (e.shiftKey && PAN[e.key]) { const [dx, dy] = PAN[e.key]; tell({ op: 'pan', dx, dy }); return true; }
-      if (e.key === '+' || e.key === '=') { tell({ op: 'nearer' }); return true; }
+      if (e.key === '+') { tell({ op: 'nearer' }); return true; }
+      if (e.key === '=') { tell({ op: 'nearer' }); return true; }
       if (e.key === '-') { tell({ op: 'further' }); return true; }
       if (e.key === '0') { tell({ op: 'whole' }); return true; }
+      if (e.key === 'i' || e.key === 'I') { tell({ op: 'inspect' }); return true; }
+      if (e.key === 'Escape') return closeGraphSelection();
       if (!e.shiftKey && (/^(Arrow(Up|Down|Left|Right)|Page(Up|Down))$/.test(e.key) || (days && ENDS.test(e.key)))) {
         if (t && t.closest?.('#head')) return false;
         return along(e.key);

@@ -105,6 +105,7 @@ export const page = ({ eye, clouds, sea, ink, bring, lies, plot = () => null }) 
     get ink() { return ink().ink; }, get halo() { return ink().paper; }, get thread() { return ink().ink; }, titleSize: 21, world: true,
     font: (px) => `400 ${px}px ${HAND}`,
     near: (k, px, py) => Math.max(0, Math.abs(px - x[k]) - L[k] * view.z / 2) + Math.max(0, Math.abs(py - y[k]) - unit * view.z / 2),
+    sizeOf: () => (view ? unit * view.z * 1.5 : 0),
     step(dt, wind, win) {
       const v = eye(), anew = !sheet || Math.abs(v.home / laid - 1) > 0.15, all = anew ? clouds() : null; // a page for this window
       if (all) { heads = []; lay(all, v.home); last = ''; } else if (!sheet) return false;
