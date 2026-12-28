@@ -168,7 +168,7 @@ await check('bars hide on turn and return on edge hover, Escape, Tab, or center 
   await p.waitForFunction(() => document.body.classList.contains('book-away'));
   equal(await pos(), before, 'text never moved when clicking edge turner');
 
-  // Opening Contents by keyboard while bars are away brings both bars back (with Contents lit), fits on the left outer margin at 1920, and hides bars again on close.
+  // Opening Contents by keyboard while bars are away brings both bars back (with Contents lit), fits on the left outer margin at 1920, and leaves bars visible on close until you read on.
   await p.mouse.move(960, 540);
   await p.keyboard.press('c');
   await p.waitForSelector('.page-panel:not([hidden])');
@@ -191,11 +191,9 @@ await check('bars hide on turn and return on edge hover, Escape, Tab, or center 
   ok(panelFit.barsShown && panelFit.lit && panelFit.underHead && panelFit.aboveFoot && panelFit.wideEnough && panelFit.marginClear, `Contents opened while bars away stands with bars, clean margin, and readable width (${JSON.stringify(panelFit)})`);
   await p.keyboard.press('Escape');
   await p.waitForSelector('.page-panel', { state: 'hidden' });
-  await p.waitForFunction(() => document.body.classList.contains('book-away'));
+  equal(await p.evaluate(() => document.body.classList.contains('book-away')), false, 'closing Contents by Escape leaves bars visible until you read on');
 
   // Search panel stays below the top bar so its input is uncovered and clickable.
-  await p.keyboard.press('Escape');
-  await p.waitForFunction(() => !document.body.classList.contains('book-away'));
   await p.click('.read-foot button:text-is("Search")');
   await p.waitForSelector('.page-panel:not([hidden]) .pp-find');
   const findClear = await p.evaluate(() => {
