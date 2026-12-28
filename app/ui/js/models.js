@@ -245,8 +245,8 @@ export function openModelPicker({ anchor, agentId, place = null, agentList = [],
     list.style.position = 'fixed';
     list.style.left = Math.max(12, Math.min(r.left, innerWidth - 252)) + 'px';
     const estH = list.offsetHeight || (items.length + 1) * 32 + 12;
-    const below = innerHeight - r.bottom - 12;
-    const above = r.top - 12;
+    const below = innerHeight - r.bottom - 64;
+    const above = r.top - 56;
     if (below >= estH || below >= above) {
       list.style.top = (r.bottom + 4) + 'px';
       list.style.bottom = '';
