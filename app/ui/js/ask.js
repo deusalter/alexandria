@@ -322,7 +322,7 @@ function stand(o) {
     const item = (o.at && o.at.P === P && o.at.item) || P.items.left.find(i => o.id && i.summons === o.id) || {};
     if (item.el) item.el.remove();
     if (!P.items.left.includes(item)) P.items.left.push(item);
-    Object.assign(item, { el: o.view.el, anchor: o.mark || block, agent: o.view.agent, open: true }); // you opened it: it is not folded away when the margin is full
+    Object.assign(item, { el: o.view.el, anchor: o.mark || block, block: o.about.blockId, agent: o.view.agent, open: true }); // you opened it: it is not folded away when the margin is full
     P.left.append(item.el);
     o.at = { P, item, dock: null };
   } else {
@@ -399,6 +399,7 @@ function leave(o, { soft = false } = {}) {
     item.whole = () => wholeGloss(o.id);
     item.el?.remove();
     item.anchor = o.mark || o.about.block;
+    item.block = o.about.blockId;
     item.start = o.about.from;
     item.el = glossOf({ id: o.id, turns: o.turns, crux: o.crux, anchor: { ...anchorOf(o.about), chosen: o.about.chosen } });
     P.left.append(item.el);
