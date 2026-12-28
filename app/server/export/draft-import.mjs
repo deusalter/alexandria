@@ -550,6 +550,7 @@ function openSafeZip(buffer, budget = { remaining: MAX_ZIP_UNCOMPRESSED_BYTES })
 function escapeMarkdownInlineLiteral(text) {
   let s = String(text || '');
   s = s.replace(/\*/g, '\\*').replace(/\](?=\()/g, '\\]'); // `[1](x)` is no link here
+  s = s.replace(/==(?=[^=\s])|~~|<(?=(?:i|b|u|em|strong|s|del|mark|span class=["']small-?caps["'])>)/gi, (sign) => '\\' + sign);
   // Escape underscores at emphasis boundaries while leaving intra-word underscores untouched.
   s = s.replace(/(?<![\p{L}\p{N}_\\])_(?=\S)/gu, '\\_');
   s = s.replace(/(?<=\S)_(?=$|[\s.,;:!?)\]}"'\u201D\u2019])/g, '\\_');
@@ -590,10 +591,10 @@ function wrapCode(text) {
   return ticks + room + text + room + ticks;
 }
 
-function wrapStyledText(text, bold, italic, strike = false, escapeInline = false) {
+function wrapStyledText(text, { bold, italic, strike, underline, highlight, smallCaps }, escapeInline = false) {
   if (!text) return '';
   const body = escapeInline ? escapeMarkdownInlineLiteral(text) : text;
-  if (!bold && !italic && !strike) return body;
+  if (!bold && !italic && !strike && !underline && !highlight && !smallCaps) return body;
   if (!body.trim()) return body;
 
   const leading = body.match(/^\s*/)[0];
@@ -612,8 +613,13 @@ function wrapStyledText(text, bold, italic, strike = false, escapeInline = false
   if (strike) {
     out = `~~${out}~~`;
   }
+  if (underline) out = '<u>' + out + '</u>';
+  if (highlight) out = '==' + out + '==';
+  if (smallCaps) out = '<span class="smallcaps">' + out + '</span>';
   return `${leading}${out}${trailing}`;
 }
+
+const runKeys = ['bold', 'italic', 'strike', 'underline', 'highlight', 'smallCaps', 'code'];
 
 function renderInlineTokens(tokens, footnoteHandler = null, { escapeInline = false } = {}) {
   const merged = [];
@@ -622,24 +628,10 @@ function renderInlineTokens(tokens, footnoteHandler = null, { escapeInline = fal
     if (tok.type === 'text') {
       if (!tok.text) continue;
       const prev = merged[merged.length - 1];
-      if (
-        prev &&
-        prev.type === 'text' &&
-        prev.bold === Boolean(tok.bold) &&
-        prev.italic === Boolean(tok.italic) &&
-        prev.strike === Boolean(tok.strike) &&
-        Boolean(prev.code) === Boolean(tok.code)
-      ) {
+      if (prev?.type === 'text' && runKeys.every((key) => !!prev[key] === !!tok[key])) {
         prev.text += tok.text;
       } else {
-        merged.push({
-          type: 'text',
-          text: tok.text,
-          bold: Boolean(tok.bold),
-          italic: Boolean(tok.italic),
-          strike: Boolean(tok.strike),
-          code: Boolean(tok.code),
-        });
+        merged.push({ ...tok });
       }
     } else {
       merged.push(tok);
@@ -649,7 +641,7 @@ function renderInlineTokens(tokens, footnoteHandler = null, { escapeInline = fal
   let out = '';
   for (const tok of merged) {
     if (tok.type === 'text') {
-      out += tok.code ? wrapStyledText(wrapCode(tok.text), tok.bold, tok.italic, tok.strike) : wrapStyledText(tok.text, tok.bold, tok.italic, tok.strike, escapeInline);
+      out += tok.code ? wrapStyledText(wrapCode(tok.text), tok) : wrapStyledText(tok.text, tok, escapeInline);
     } else if (tok.type === 'link') {
       const inner = renderInlineTokens(tok.children || [], footnoteHandler, { escapeInline });
       const label = inner.trim();
@@ -825,6 +817,17 @@ function drawnPictures(nodes, out = [], above = { mirror: false, turn: 0 }) {
   return out;
 }
 
+// A direct “none” cancels an inherited setting. With no setting the parent still applies.
+function runMarks(children, parent = {}) {
+  const flag = (name) => parseXmlFlag(findChild(children, name));
+  const marks = { ...parent };
+  for (const [key, tag] of Object.entries({ underline: 'u', strike: 'strike', highlight: 'highlight', smallCaps: 'smallCaps' })) {
+    const on = flag(tag);
+    if (on !== null) marks[key] = on;
+  }
+  return marks;
+}
+
 function parseXmlFlag(el) {
   if (!el) return null;
   const val = getAttr(el, 'val');
@@ -904,6 +907,7 @@ function parseDocxStyles(zip) {
       outlineLvl,
       jc,
       hasNumPr,
+      marks: rPr ? runMarks(nodeChildren(rPr)) : {},
       bold,
       italic,
     });
@@ -957,6 +961,7 @@ function parseDocxStyles(zip) {
       isList,
       isOrderedList,
       jc: raw.jc ?? (parent ? parent.jc : null),
+      marks: { ...parent?.marks, ...raw.marks },
       bold: raw.bold !== null ? raw.bold : (parent ? parent.bold : null),
       italic: raw.italic !== null ? raw.italic : (parent ? parent.italic : null),
     };
@@ -1044,7 +1049,7 @@ function extractRunTokens(runNode, styles, context, sideEffects) {
   const rPr = findChild(children, 'rPr');
   let bold = Boolean(context.baseBold);
   let italic = Boolean(context.baseItalic);
-  let strike = false;
+  let marks = context.marks;
   let code = false;
 
   if (rPr) {
@@ -1055,16 +1060,19 @@ function extractRunTokens(runNode, styles, context, sideEffects) {
     if (rStyleEl) {
       const charStyle = styles.get(getAttr(rStyleEl, 'val') || '');
       if (charStyle) {
+        // Word supplies the rule beneath a link. Only a direct underline belongs to its words.
+        const under = marks?.underline;
+        marks = { ...marks, ...charStyle.marks };
+        if (/^(?:Followed)?Hyperlink$/i.test(charStyle.id) || /^(?:Followed ?)?Hyperlink$/i.test(charStyle.name)) marks.underline = under;
         if (charStyle.bold !== null) bold = charStyle.bold;
         if (charStyle.italic !== null) italic = charStyle.italic;
       }
     }
     const bEl = findChild(rPrKids, 'b');
     const iEl = findChild(rPrKids, 'i');
-    const strikeEl = findChild(rPrKids, 'strike');
+    marks = runMarks(rPrKids, marks);
     if (bEl) bold = parseXmlFlag(bEl);
     if (iEl) italic = parseXmlFlag(iEl);
-    if (strikeEl) strike = parseXmlFlag(strikeEl);
     // Scripts without a slant: a dot at each letter in the East, and the app's own heavier words in the others.
     const dots = getAttr(findChild(rPrKids, 'em'), 'val');
     if (dots && dots !== 'none') italic = true;
@@ -1084,12 +1092,12 @@ function extractRunTokens(runNode, styles, context, sideEffects) {
     if (lname === 't') {
       const text = collectPlainText(nodeChildren(child));
       if (text) {
-        tokens.push({ type: 'text', text, bold, italic, strike, code });
+        tokens.push({ type: 'text', text, bold, italic, ...marks, code });
       }
     } else if (lname === 'tab') {
       tokens.push({ type: 'text', text: '\t', bold: false, italic: false, strike: false });
     } else if (lname === 'noBreakHyphen') {
-      tokens.push({ type: 'text', text: '-', bold, italic, strike });
+      tokens.push({ type: 'text', text: '-', bold, italic, ...marks });
     } else if (lname === 'br') {
       const brType = (getAttr(child, 'type') || '').toLowerCase();
       if (brType === 'page') {
@@ -1131,7 +1139,7 @@ function extractRunTokens(runNode, styles, context, sideEffects) {
       if (ch && /^[0-9a-f]+$/i.test(ch)) {
         const code = parseInt(ch, 16);
         if (code >= 0x20 && code <= 0xffff) {
-          tokens.push({ type: 'text', text: String.fromCharCode(code), bold, italic, strike });
+          tokens.push({ type: 'text', text: String.fromCharCode(code), bold, italic, ...marks });
         }
       }
     }
@@ -1145,6 +1153,7 @@ const asElement = (node) => (node['#text'] !== undefined ? { type: 'text', data:
 function extractParagraphTokens(pChildren, styles, rels, baseStyle, sideEffects) {
   const tokens = [];
   const context = {
+    marks: baseStyle?.headingLevel || baseStyle?.isTitle ? {} : baseStyle?.marks,
     baseBold: Boolean(baseStyle && baseStyle.bold && !baseStyle.headingLevel && !baseStyle.isTitle),
     baseItalic: Boolean(baseStyle && baseStyle.italic && !baseStyle.headingLevel && !baseStyle.isTitle && !baseStyle.isQuote),
   };
