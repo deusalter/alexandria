@@ -74,16 +74,10 @@ try {
   await runner.check('backlinks show and open inside Studio Beside', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=proof&light=night#studio/ms-harbour/01`);
     await page.waitForSelector('.cm-content');
-    // Follow [[Clara]] in the Studio editor or open Beside
-    await page.evaluate(async () => {
-      const { state } = await import('/ui/js/state.js');
-      state.place?.desk?.showNote?.('Characters/Clara.md');
-    });
-    // Fallback if showNote is on another branch: click the wikilink in the editor
-    const hasBeside = await page.locator('.note-beside').count();
-    if (!hasBeside) {
-      await page.locator('.cm-content').getByText('Clara').first().click();
-    }
+    // Open Beside via Alt+b, then pick Clara from Notes
+    await page.keyboard.press('Alt+b');
+    await page.waitForSelector('.desk-beside:not([hidden]) .beside-book');
+    await page.locator('.beside-book', { hasText: 'Clara' }).first().click();
     await page.waitForSelector('.note-beside .ns-back-count');
     must((await page.textContent('.note-beside .ns-back-count')).trim() === '3 backlinks', 'missing count in Beside');
     await page.waitForSelector('.note-beside .ns-backlinks .ns-bl');
