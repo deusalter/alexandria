@@ -351,6 +351,7 @@ body .reading-host.turning > .page-run { overflow: hidden; height: 100%; -webkit
 .reading-host:not(.desk-host) > .read-foot.foot-compact .acts button, .reading-host:not(.desk-host) > .read-foot.foot-compact .way-back { padding: 0 var(--s-1); }
 .reading-host:not(.desk-host) > .read-foot.foot-no-name { padding: 0 var(--s-2); column-gap: var(--s-1); }
 .reading-host:not(.desk-host) > .read-foot.foot-least .acts > .listen { display: none; }
+.reading-host:not(.desk-host) > .read-foot.foot-least .acts:has(.aloud-act) > :not(.aloud-act) { display: none; }
 .reading-host:not(.desk-host) > .read-foot.foot-page-only .read-of, .reading-host:not(.desk-host) > .read-foot.foot-no-page .read-n { display: none; }
 .reading-host:not(.desk-host) > .read-foot.foot-no-name .read-place > :is(.read-name, .way-back) { display: none; }
 .reading-host:not(.desk-host) > .read-foot.foot-no-name .read-n { margin-inline-start: 0; }
