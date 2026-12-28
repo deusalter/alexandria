@@ -1,0 +1,306 @@
+/* One floating leaf at the chosen words: under them or above them, on their page, never over them.
+   Shared by word lookup, quick questions, and Explain. Styled in css/pieces.css. */
+import { keyed } from './commands.js';
+import { h } from './dom.js';
+
+const GAP = 10;
+const EDGE = 12;
+const COMPACT_W = 340;
+const EXPANDED_W = 420;
+const MIN_W = 240;
+const MIN_H = 96;
+
+/** Resolves an anchor or bounds argument (DOMRect, Element, Range, or function returning one) into a viewport rect. */
+function rectOf(target) {
+  const v = typeof target === 'function' ? target() : target;
+  if (!v) return null;
+  if (typeof v.getBoundingClientRect === 'function') {
+    const r = v.getBoundingClientRect();
+    return (r.width || r.height) ? r : null;
+  }
+  if (typeof v.left === 'number' && typeof v.top === 'number') {
+    const width = v.width ?? Math.max(0, (v.right ?? v.left) - v.left);
+    const height = v.height ?? Math.max(0, (v.bottom ?? v.top) - v.top);
+    return { left: v.left, top: v.top, right: v.right ?? v.left + width, bottom: v.bottom ?? v.top + height, width, height };
+  }
+  return null;
+}
+
+const scaleOf = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ax-scale')) || 1;
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const asNodes = (v) => (v == null ? [] : Array.isArray(v) ? v.filter((x) => x != null && x !== false) : [v]);
+
+/**
+ * Opens one leaf anchored at the chosen words.
+ *
+ * Options:
+ *   host          where the element is mounted (default document.body)
+ *   anchor        DOMRect | Element | Range | () => ... of the chosen words (null centers calmly)
+ *   bounds        DOMRect | Element | () => ... of the page column / safe region (stays on that page)
+ *   label         aria-label of the dialog
+ *   className     extra classes for the leaf element
+ *   agent         optional agent id ('claude' | 'codex' | 'antigravity') for its ink hairline
+ *   head          initial node(s) in the top bar beside the × close button
+ *   body          initial node(s) in the scrollable body
+ *   foot          initial node(s) in the pinned bottom row (hidden while empty)
+ *   width         preferred width in px (at scale 1; scaled automatically)
+ *   maxHeight     optional max height in px (defaults to min(60vh, available room on chosen side))
+ *   focus         true (focus body/leaf) | Element | false
+ *   from          element to return focus to on keyboard/button close (default document.activeElement)
+ *   ignoreOutside (target) => boolean; pointerdown on matching targets does not close the leaf
+ *   onKey         (e) => boolean; runs BEFORE built-in Escape handling; return true or preventDefault to keep open
+ *   onClose       ({ reason, outside, leaving, from }) => void
+ */
+export function openLeaf(o = {}) {
+  const host = o.host || document.body;
+  const from = o.from !== undefined ? o.from : document.activeElement;
+  let isOpen = true, expanded = false, dragged = false, chosenSide = null, dragPos = null, swallowClick = 0;
+
+  const titleEl = h('div', { class: 'lf-title' });
+  const closeBtn = h('button', {
+    type: 'button',
+    class: 'lf-close pp-close',
+    'aria-label': 'Close',
+    ...keyed('Esc', 'Close'),
+    onclick: () => close({ reason: 'button' }),
+  }, '×');
+  const headEl = h('div', { class: 'lf-head' }, titleEl, closeBtn);
+  const bodyEl = h('div', { class: 'lf-body', tabindex: '-1' });
+  const footEl = h('div', { class: 'lf-foot', hidden: true });
+  const el = h('aside', {
+    class: ['at-leaf', 'even', o.className || ''].filter(Boolean).join(' '),
+    role: 'dialog',
+    'aria-label': o.label || 'Note',
+    tabindex: '-1',
+  }, headEl, bodyEl, footEl);
+
+  if (o.agent) el.dataset.agent = o.agent;
+
+  const setHead = (...kids) => { titleEl.replaceChildren(...kids.flatMap(asNodes)); };
+  const setBody = (...kids) => { bodyEl.replaceChildren(...kids.flatMap(asNodes)); };
+  const setFoot = (...kids) => {
+    const nodes = kids.flatMap(asNodes);
+    footEl.replaceChildren(...nodes);
+    footEl.hidden = nodes.length === 0;
+  };
+  const setAgent = (id) => {
+    if (id) el.dataset.agent = id;
+    else delete el.dataset.agent;
+  };
+
+  setHead(o.head);
+  setBody(o.body);
+  setFoot(o.foot);
+
+  function safeBounds() {
+    const headRect = document.getElementById('head')?.getBoundingClientRect();
+    const headOpen = headRect && headRect.height > 0 && parseFloat(getComputedStyle(document.getElementById('head')).opacity) > 0.1;
+    const raw = rectOf(o.bounds);
+    const left = Math.max(EDGE, raw ? raw.left : EDGE);
+    const right = Math.min(innerWidth - EDGE, raw ? raw.right : innerWidth - EDGE);
+    const top = Math.max(EDGE, headOpen ? headRect.bottom + 6 : EDGE, raw ? raw.top : EDGE);
+    const bottom = Math.min(innerHeight - EDGE, raw ? raw.bottom : innerHeight - EDGE);
+    return { left, right: Math.max(left + 120, right), top, bottom: Math.max(top + MIN_H, bottom) };
+  }
+
+  function place({ refit = false } = {}) {
+    if (!isOpen || !el.isConnected) return;
+    const sc = scaleOf();
+    const gap = Math.round(GAP * sc);
+    const box = safeBounds();
+    const boxW = box.right - box.left;
+    const boxH = box.bottom - box.top;
+    const prefW = o.width ? o.width * sc : (expanded ? EXPANDED_W : COMPACT_W) * sc;
+    const w = Math.round(clamp(prefW, Math.min(MIN_W, boxW), Math.max(MIN_W, Math.min(boxW, innerWidth - 2 * EDGE))));
+    el.style.width = w + 'px';
+
+    const vhCap = o.maxHeight ? o.maxHeight * sc : Math.round(innerHeight * 0.6);
+
+    // Once dragged by the reader, keep their chosen coordinates and only clamp to viewport.
+    if (dragged && dragPos) {
+      el.style.maxHeight = Math.max(MIN_H, Math.min(vhCap, innerHeight - 2 * EDGE)) + 'px';
+      const hNow = el.offsetHeight || MIN_H;
+      const x = Math.round(clamp(dragPos.x, EDGE, Math.max(EDGE, innerWidth - w - EDGE)));
+      const y = Math.round(clamp(dragPos.y, EDGE, Math.max(EDGE, innerHeight - hNow - EDGE)));
+      dragPos = { x, y };
+      el.style.left = x + 'px';
+      el.style.top = y + 'px';
+      return;
+    }
+
+    const anc = rectOf(o.anchor);
+    if (!anc) {
+      const cap = Math.max(MIN_H, Math.min(vhCap, boxH));
+      el.style.maxHeight = cap + 'px';
+      const x = Math.round(clamp(box.left + (boxW - w) / 2, box.left, Math.max(box.left, box.right - w)));
+      const y = Math.round(clamp(box.top + Math.min(48 * sc, boxH * 0.14), box.top, Math.max(box.top, box.bottom - (el.offsetHeight || MIN_H))));
+      el.style.left = x + 'px';
+      el.style.top = y + 'px';
+      el.style.setProperty('--lf-ox', '50%');
+      el.style.setProperty('--lf-oy', '0%');
+      el.style.setProperty('--lf-from-y', '-8px');
+      return;
+    }
+
+    // Measure natural height up to vhCap so we know whether it fits cleanly below or above.
+    el.style.maxHeight = Math.max(MIN_H, Math.min(vhCap, boxH)) + 'px';
+    const naturalH = el.offsetHeight || MIN_H;
+
+    const belowRoom = box.bottom - (anc.bottom + gap);
+    const aboveRoom = (anc.top - gap) - box.top;
+
+    // Choose side once (or on explicit refit); keep side stable during streaming unless clipped badly.
+    let side = chosenSide;
+    if (!side || refit) {
+      if (belowRoom >= naturalH || (belowRoom >= Math.min(170 * sc, naturalH) && belowRoom >= aboveRoom)) side = 'below';
+      else if (aboveRoom >= belowRoom) side = 'above';
+      else side = 'below';
+    } else if (side === 'below' && belowRoom < MIN_H && aboveRoom > belowRoom + 32) {
+      side = 'above';
+    } else if (side === 'above' && aboveRoom < MIN_H && belowRoom > aboveRoom + 32) {
+      side = 'below';
+    }
+    chosenSide = side;
+
+    const avail = Math.max(MIN_H, Math.min(vhCap, Math.floor(side === 'below' ? belowRoom : aboveRoom)));
+    el.style.maxHeight = avail + 'px';
+    const actualH = Math.min(el.offsetHeight || naturalH, avail);
+
+    // Align leaf left edge slightly before the word's start, strictly clamped inside the word's page bounds.
+    const x = Math.round(clamp(anc.left - Math.round(16 * sc), box.left, Math.max(box.left, box.right - w)));
+    const y = side === 'below'
+      ? Math.round(anc.bottom + gap)
+      : Math.round(Math.max(box.top, anc.top - gap - actualH));
+
+    el.style.left = x + 'px';
+    el.style.top = y + 'px';
+    el.dataset.side = side;
+
+    const oxPct = clamp(((anc.left + anc.width / 2 - x) / Math.max(1, w)) * 100, 8, 92);
+    el.style.setProperty('--lf-ox', oxPct.toFixed(1) + '%');
+    el.style.setProperty('--lf-oy', side === 'below' ? '0%' : '100%');
+    el.style.setProperty('--lf-from-y', side === 'below' ? '-8px' : '8px');
+  }
+
+  // ---- dragging by the head ----
+  let drag = null;
+  headEl.addEventListener('pointerdown', (e) => {
+    if (!isOpen || e.button !== 0 || e.target.closest?.('button, input, a, textarea, select, [contenteditable]')) return;
+    const r = el.getBoundingClientRect();
+    drag = { id: e.pointerId, sx: e.clientX, sy: e.clientY, ox: r.left, oy: r.top, moved: false };
+    headEl.setPointerCapture?.(e.pointerId);
+  });
+  headEl.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;
+    if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+    if (!drag.moved) { drag.moved = true; dragged = true; el.classList.add('is-dragging'); }
+    const w = el.offsetWidth, hNow = el.offsetHeight;
+    const x = Math.round(clamp(drag.ox + dx, EDGE, Math.max(EDGE, innerWidth - w - EDGE)));
+    const y = Math.round(clamp(drag.oy + dy, EDGE, Math.max(EDGE, innerHeight - hNow - EDGE)));
+    dragPos = { x, y };
+    el.style.left = x + 'px';
+    el.style.top = y + 'px';
+  });
+  const endDrag = (e) => {
+    if (!drag || (e && e.pointerId !== drag.id)) return;
+    if (drag.moved) el.classList.remove('is-dragging');
+    drag = null;
+  };
+  headEl.addEventListener('pointerup', endDrag);
+  headEl.addEventListener('pointercancel', endDrag);
+
+  // ---- keyboard and press beside it ----
+  el.addEventListener('keydown', (e) => {
+    if (!isOpen) return;
+    if (o.onKey?.(e) || e.defaultPrevented) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      close({ reason: 'escape' });
+    }
+  });
+
+  const onOutside = (e) => {
+    if (!isOpen || el.contains(e.target)) return;
+    if (o.ignoreOutside?.(e.target)) return;
+    if (e.target.classList?.contains('margin')) swallowClick = performance.now();
+    close({ reason: 'outside', outside: true, leaving: true });
+  };
+  const onClickAfter = (e) => {
+    if (!swallowClick) return;
+    const recent = performance.now() - swallowClick < 500;
+    swallowClick = 0;
+    if (recent && e.target.classList?.contains('margin')) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  };
+  const onResize = () => place();
+
+  document.addEventListener('pointerdown', onOutside, true);
+  document.addEventListener('click', onClickAfter, true);
+  addEventListener('resize', onResize);
+
+  function expand(yes = !expanded) {
+    expanded = Boolean(yes);
+    el.classList.toggle('is-expanded', expanded);
+    place({ refit: !dragged });
+  }
+
+  function cleanup() {
+    document.removeEventListener('pointerdown', onOutside, true);
+    document.removeEventListener('click', onClickAfter, true);
+    removeEventListener('resize', onResize);
+  }
+
+  function close({ reason = 'api', outside = false, leaving = false, immediate = false } = {}) {
+    if (!isOpen) return;
+    isOpen = false;
+    cleanup();
+    el.inert = true;
+    el.hidden = true;
+    if (el.contains(document.activeElement)) document.activeElement.blur();
+    const removeNow = () => { if (!isOpen) el.remove(); };
+    if (immediate || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      removeNow();
+    } else {
+      const anims = el.getAnimations?.() || [];
+      if (anims.length) Promise.allSettled(anims.map((a) => a.finished)).then(removeNow);
+      else setTimeout(removeNow, 180);
+    }
+    o.onClose?.({ reason, outside, leaving, from: leaving ? null : from });
+  }
+
+  function destroy() {
+    if (isOpen) {
+      isOpen = false;
+      cleanup();
+    }
+    el.remove();
+  }
+
+  host.append(el);
+  place({ refit: true });
+  if (o.focus instanceof HTMLElement) o.focus.focus({ preventScroll: true });
+  else if (o.focus !== false) bodyEl.focus({ preventScroll: true });
+
+  return {
+    el,
+    headEl,
+    bodyEl,
+    footEl,
+    closeBtn,
+    place,
+    expand,
+    setHead,
+    setBody,
+    setFoot,
+    setAgent,
+    close,
+    destroy,
+    get open() { return isOpen; },
+    get expanded() { return expanded; },
+    get dragged() { return dragged; },
+  };
+}
