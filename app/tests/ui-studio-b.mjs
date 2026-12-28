@@ -113,6 +113,15 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
     for (const [theme, paper] of [['zwischenraum', '.z-leaf'], ['habitus', '.hb-leaf']]) { await p.evaluate((x) => AX.userSetTheme(x), theme); await p.waitForFunction((s) => { const l = document.querySelector('.writing-page ' + s)?.getBoundingClientRect(), c = document.querySelector('.writing-page .cm-content').getBoundingClientRect(); return document.querySelector('.writing-page.narrow') && l && l.left < c.left && l.right > c.right - 1; }, paper); }   // the paper of a theme lies under all of the text
     await p.keyboard.press('Alt+b'); await p.waitForSelector('.desk-beside', { state: 'hidden' });
   }),
+  () => check('a chapter’s name the edge cuts comes whole into view when something opens beside the page, and stays so', async () => {
+    const text = Array.from({ length: 60 }, (_, i) => `Paragraph ${i} goes on for a while, as paragraphs do when they are written.`).join('\n\n'), a = await t.archive({ title: 'Lamps', chapters: [{ n: 1, title: 'The quay', text }] }), p = await open(a, `/${t.MS}/01`); await here(p); await p.locator('.writing-page .cm-content').press('Control+Home');
+    const top = () => p.evaluate(() => { const v = AX.state.page.view; return Math.round(v.coordsAtPos(v.posAtDOM(v.contentDOM.querySelector('.ed-opening'))).top - v.scrollDOM.getBoundingClientRect().top); });
+    const cut = async () => { const by = (await top()) + 20; await p.evaluate((by) => { AX.state.page.view.scrollDOM.scrollTop += by; }, by); await settle(p); const is = await top(); ok(is < -10, 'the name is cut first: ' + is); };
+    await cut(); await p.keyboard.press('Alt+b'); await p.waitForSelector('.desk-beside:not([hidden]) .beside-book'); await settle(p); const whole = await top(); ok(whole >= 0, 'whole beside the notes: ' + whole);
+    await p.setViewportSize({ width: 1240, height: 800 }); await settle(p); ok(await top() >= 0, 'and still so when the window changes');
+    await p.keyboard.press('Alt+b'); await p.waitForSelector('.desk-beside', { state: 'hidden' });
+    await cut(); await p.setViewportSize({ width: 1280, height: 800 }); await settle(p); ok(await top() < 0, 'a new width alone leaves the page where you have it');
+  }),
   () => check('the writing foot has Contents, Notes, Ask, Insert and Type; Notes keeps words and chapter title in view; top-bar Ask uses the same panel', async () => {
     const a = await t.archive();
     await a.api('POST', '/api/notes/file', { folder: 'Fieldnotes', title: 'Weighbridge Note', content: 'For The Weighbridge: check the scales.\n' });
