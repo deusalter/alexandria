@@ -310,7 +310,7 @@ function archive(host, part) {
   const n = (count, one, many = one + 's') => count ? count.toLocaleString() + ' ' + (count === 1 ? one : many) : null;
   const count = () => api('GET', '/api/health').then(x => {
     where.textContent = x.archive;
-    holds.textContent = [n(x.counts.works, 'book'), n(x.counts.manuscripts, 'manuscript'), n(x.counts.annotations, 'mark'), n(x.counts.memory, 'note'), n(x.counts.summons, 'answer')].filter(Boolean).join(', ') || 'Nothing yet';
+    holds.textContent = [n(x.counts.works, 'book'), n(x.counts.manuscripts, 'manuscript'), n(x.counts.annotations, 'mark'), n((x.counts.memory || 0) + (x.counts.notes || 0), 'note'), n(x.counts.summons, 'answer')].filter(Boolean).join(', ') || 'Nothing yet';
   }).catch(e => { where.textContent = e.message; });
   count();
   // What you removed can be put back.

@@ -5472,6 +5472,7 @@ export class ArchiveIndex extends EventEmitter {
         annotations: countOf('annotations'),
         manuscripts: countOf('manuscripts'),
         memory: countOf('memories'),
+        notes: countOf('linked_notes'),
         summons: countOf('summons'),
       },
     };

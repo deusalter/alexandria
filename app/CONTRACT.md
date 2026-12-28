@@ -117,7 +117,7 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 
 | Method and path | Body | Answer |
 | --- | --- | --- |
-| `GET /api/health` | | `{ ok, archive, counts: { works, texts, annotations, manuscripts, memory, summons } }` |
+| `GET /api/health` | | `{ ok, archive, counts: { works, texts, annotations, manuscripts, memory, notes, summons } }` |
 | `GET /api/history/days` | | Lists all captured days and named checkpoints (newest first): `{ days: [{ id, day, at, name, auto, machineTag, source, counts, totalBytes, changed }], stats: { totalDays, objectBytes, maxBytes } }`. `changed` is how many pages of words were added, changed or taken away since the newest copy of an earlier day (not settings, privacy, book files or the order of a draft's chapters); `null` when there is no earlier copy, or the copy is from before this was counted. |
 | `POST /api/history/snapshot` | `{ name?, auto?, day? }` | Captures an incremental plain-file snapshot (reusing unchanged files by `size` + `mtimeMs`, recording `books/*/source.*` by hash only, and enforcing retention/byte bounds); returns `201 { snapshot }` with `captureStats`. |
 | `GET /api/history/days/:id` | `?q=&domain=` | Inspects the archive as it stood on that day/checkpoint: `{ snapshot, files: [{ path, domain, title, openRoute, size, words, sha256, referenceOnly, status, name?, of? }], diffSummary }`. A page that has changed or is gone has a `name` where its file says little (a book, its marks, a source, a question, a quotation, a conversation, a discovery), as it is now or was on that day, and `of`, what it belongs to. |
