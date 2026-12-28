@@ -371,7 +371,7 @@ try {
     await page.waitForSelector('.page.reader .blk');
     await page.waitForFunction(id => AX.state.page?.id === id, ch2);
     await page.waitForSelector('.read-foot .read-book');
-    await page.locator('.page-run').evaluate(el => { el.scrollTop = 950; });
+    await page.locator('.page-run').evaluate(el => { el.scrollTop += 950; });
     await page.waitForFunction(() => Boolean(AX.state.page?.flow?.place?.()?.block));
     await page.waitForTimeout(320);
     const spot = await page.evaluate(() => AX.state.page.flow.place());
