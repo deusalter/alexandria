@@ -144,7 +144,7 @@ export function dialogue(act) {
     if (busy) {
       moreOpen = false;
       sendOff.hidden = true;
-      foot.replaceChildren(button('Stop', act.stop));
+      foot.replaceChildren(...(inLeaf ? [] : [sendOff]), button('Stop', act.stop));
       return;
     }
     const upBtn = upLabel && act.stronger ? button(upLabel, () => { moreOpen = false; act.stronger(latestAns); }, { class: 'mbt dl-stronger' }) : null;
