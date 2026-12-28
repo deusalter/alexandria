@@ -127,10 +127,10 @@ const spansFor = (text, kind) => (isStar(kind) ? parseStars(text) : parsePaired(
 
 // Check whether every non-whitespace content char in [a, b] on a line has `kind`.
 function lineHas(text, a, b, kind) {
-  const spans = spansFor(text, kind);
+  const allSpans = [...parseStars(text), ...parsePaired(text, 'underline'), ...parsePaired(text, 'mark')];
   const delims = new Uint8Array(text.length);
   const on = new Uint8Array(text.length);
-  for (const s of spans) {
+  for (const s of allSpans) {
     for (let i = s.openStart; i < s.openEnd; i++) delims[i] = 1;
     for (let i = s.closeStart; i < s.closeEnd; i++) delims[i] = 1;
     if (s.kind === kind) {
@@ -446,41 +446,143 @@ function segments(st, from, to) {
   return out;
 }
 
-// Detect cross-line emphasis (*a\nb*) that encloses the selection inside a soft-broken paragraph.
-function crossLineHit(st, segs, kind) {
-  if (!isStar(kind) || !segs.length) return null;
-  // Walk up and down from segs to gather the full contiguous soft-broken paragraph (p/line/q/li).
-  const firstNo = segs[0].x.line.number, lastNo = segs.at(-1).x.line.number;
-  for (let i = 1; i < segs.length; i++) {
-    if (segs[i].x.line.number !== segs[i - 1].x.line.number + 1) return null;
-  }
+// Normalize any cross-line spans (*a\nb*, **a\nb**, <u>a\nb</u>, ==a\nb==, or unclosed openers)
+// touched by `segs` into per-line closed pairs so every line can be inspected and rewritten cleanly.
+// Returns { segs: mappedSegs, extraLines: Map<lineNumber, { contentFrom, origContent, normContent }> }.
+function expandCrossLine(st, segs) {
+  const mapped = segs.map((s) => ({ ...s, origContent: s.content, origToNorm: (pos) => pos, normalized: false }));
+  const extraLines = new Map();
+  if (!segs.length) return { segs: mapped, extraLines };
+
   const doc = st.doc;
   const okLine = (l) => /\S/.test(l.text) && !/^(?:#{1,3}\s|\[\^[^\]\s]+\]:|\uE000)/.test(l.text) && !/^\s*\*\s?\*\s?\*\s*$/.test(l.text);
-  const qMode = segs[0].x.kind === 'q';
-  const sameKind = (l) => okLine(l) && (qMode ? /^>\s?\S/.test(l.text) : !/^>/.test(l.text));
-  let top = firstNo, bot = lastNo;
-  while (top > 1 && sameKind(doc.line(top - 1))) top--;
-  while (bot < doc.lines && sameKind(doc.line(bot + 1))) bot++;
-  if (bot <= top) return null;
+  const visited = new Set();
 
-  const para = [];
-  for (let n = top; n <= bot; n++) {
-    const l = doc.line(n);
-    const lead = qMode ? (/^>\s?/.exec(l.text)?.[0].length || 0) : (LEAD.li.exec(l.text)?.[0].length || 0);
-    para.push({ line: l, contentFrom: l.from + lead, content: l.text.slice(lead) });
+  for (let idx = 0; idx < mapped.length; idx++) {
+    const seg = mapped[idx];
+    const lineNo = seg.x.line.number;
+    if (visited.has(lineNo) || !okLine(seg.x.line)) continue;
+    const qMode = seg.x.kind === 'q';
+    const sameKind = (l) => okLine(l) && (qMode ? /^>\s?\S/.test(l.text) : !/^>/.test(l.text));
+    let top = lineNo, bot = lineNo;
+    while (top > 1 && sameKind(doc.line(top - 1))) top--;
+    while (bot < doc.lines && sameKind(doc.line(bot + 1))) bot++;
+    for (let n = top; n <= bot; n++) visited.add(n);
+    if (bot <= top) continue;
+
+    const para = [];
+    for (let n = top; n <= bot; n++) {
+      const l = doc.line(n);
+      const lead = qMode ? (/^>\s?/.exec(l.text)?.[0].length || 0) : (LEAD.li.exec(l.text)?.[0].length || 0);
+      para.push({ line: l, contentFrom: l.from + lead, content: l.text.slice(lead) });
+    }
+    const parts = across(para.map((p) => p.content));
+    if (!parts) continue;
+
+    // Group cross-line spans by their whole [from, to] identity (outermost-first).
+    const groups = [];
+    const byWhole = new Map();
+    for (const p of parts) {
+      if (!p.whole) continue;
+      const key = p.whole[0] + ':' + p.whole[1] + ':' + p.kind;
+      let g = byWhole.get(key);
+      if (!g) { g = []; byWhole.set(key, g); groups.push(g); }
+      g.push(p);
+    }
+    if (!groups.length) continue;
+
+    const paraSegs = mapped.filter((s) => s.x.line.number >= top && s.x.line.number <= bot);
+    const touched = new Set();
+    for (let gi = 0; gi < groups.length; gi++) {
+      const g = groups[gi];
+      const hit = g.some((p) => paraSegs.some((s) => s.x.line.number === top + p.i && p.from <= s.b + 1 && p.to >= s.a - 1));
+      if (hit) touched.add(gi);
+    }
+    if (!touched.size) continue;
+
+    // Transitively include any cross-line span overlapping a touched cross-line span so tags never cross.
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (let gi = 0; gi < groups.length; gi++) {
+        if (touched.has(gi)) continue;
+        const overlapsTouched = groups[gi].some((p) => [...touched].some((ti) => groups[ti].some((q) => q.i === p.i && p.from <= q.to && p.to >= q.from)));
+        if (overlapsTouched) { touched.add(gi); grew = true; }
+      }
+    }
+
+    const lineIns = para.map(() => []);
+    for (let gi = 0; gi < groups.length; gi++) {
+      if (!touched.has(gi)) continue;
+      const g = groups[gi];
+      const first = g[0];
+      const rawOpen = first.a ? para[first.i].content.slice(first.from, first.from + first.a) : '';
+      const pair = first.kind === 'em' ? (rawOpen === '_' ? ['_', '_'] : ['*', '*'])
+        : first.kind === 'strong' ? ['**', '**']
+        : first.kind === 'both' ? ['***', '***']
+        : first.kind === 'u' ? ['<u>', '</u>']
+        : first.kind === 'mark' ? ['==', '==']
+        : first.kind === 'strike' ? ['~~', '~~']
+        : first.kind === 'sc' ? ['<span class="smallcaps">', '</span>']
+        : null;
+      if (!pair) continue;
+      const [o, c] = pair;
+      for (const p of g) {
+        const r = para[p.i].content;
+        let pf = p.from, pt = p.to;
+        if (!p.a) while (pf < pt - p.b && /\s/.test(r[pf])) pf++;
+        if (!p.b) while (pt > pf + p.a && /\s/.test(r[pt - 1])) pt--;
+        if (pt <= pf + p.a + p.b) continue;
+        if (!p.a) lineIns[p.i].push({ pos: pf, side: 'open', text: o });
+        if (!p.b) lineIns[p.i].push({ pos: pt, side: 'close', text: c });
+      }
+    }
+
+    const segByLine = new Map(paraSegs.map((s) => [s.x.line.number, s]));
+    for (let i = 0; i < para.length; i++) {
+      const ins = lineIns[i];
+      if (!ins.length) continue;
+      const orig = para[i].content;
+      const byPos = new Map();
+      for (const item of ins) {
+        let bucket = byPos.get(item.pos);
+        if (!bucket) { bucket = { opens: [], closes: [] }; byPos.set(item.pos, bucket); }
+        (item.side === 'open' ? bucket.opens : bucket.closes).push(item.text);
+      }
+      const spots = [...byPos.keys()].sort((a, b) => a - b);
+      let norm = '', last = 0;
+      const chunks = [];
+      for (const pos of spots) {
+        norm += orig.slice(last, pos);
+        const { opens, closes } = byPos.get(pos);
+        // Inner closes first (reverse of outermost-first), then outer opens first.
+        const added = closes.toReversed().join('') + opens.join('');
+        chunks.push({ pos, len: added.length });
+        norm += added;
+        last = pos;
+      }
+      norm += orig.slice(last);
+      const origToNorm = (pos, bias = 0) => {
+        let shift = 0;
+        for (const ch of chunks) {
+          if (ch.pos < pos || (ch.pos === pos && bias > 0)) shift += ch.len;
+        }
+        return pos + shift;
+      };
+
+      const targetSeg = segByLine.get(top + i);
+      if (targetSeg) {
+        targetSeg.content = norm;
+        targetSeg.a = origToNorm(targetSeg.a, 1);
+        targetSeg.b = origToNorm(targetSeg.b, -1);
+        targetSeg.origToNorm = origToNorm;
+        targetSeg.normalized = true;
+      } else {
+        extraLines.set(top + i, { contentFrom: para[i].contentFrom, origContent: orig, normContent: norm });
+      }
+    }
   }
-  const parts = across(para.map((p) => p.content));
-  if (!parts) return null;
-  // Check whether every selected segment lies inside the same cross-line span of `kind`.
-  const segStartIdx = firstNo - top;
-  const firstHit = parts.find((p) => p.whole && p.i === segStartIdx && (p.kind === kind || p.kind === 'both') && p.from <= segs[0].a && p.to >= segs[0].b);
-  if (!firstHit) return null;
-  const involved = parts.filter((p) => p.whole && p.whole[0] === firstHit.whole[0] && p.whole[1] === firstHit.whole[1]);
-  for (let k = 0; k < segs.length; k++) {
-    const p = involved.find((x) => x.i === segStartIdx + k);
-    if (!p || segs[k].a < p.from || segs[k].b > p.to) return null;
-  }
-  return { para, involved, segStartIdx, n: kind === 'strong' ? 2 : 1 };
+  return { segs: mapped, extraLines };
 }
 
 /** Which formats are currently active across the whole selection. */
@@ -488,10 +590,10 @@ export function activeFormats(st) {
   const { from, to } = st.selection.main;
   const out = { em: false, strong: false, underline: false, mark: false };
   if (from === to) return out;
-  const segs = segments(st, from, to);
-  if (!segs.length) return out;
+  const rawSegs = segments(st, from, to);
+  if (!rawSegs.length) return out;
+  const { segs } = expandCrossLine(st, rawSegs);
   for (const { kind } of FORMATS) {
-    if (crossLineHit(st, segs, kind)) { out[kind] = true; continue; }
     out[kind] = segs.every((s) => lineHas(s.content, s.a, s.b, kind));
   }
   return out;
@@ -543,97 +645,68 @@ export function toggleFormat(kind) {
       }
     }
 
-    const segs = segments(st, from, to);
-    if (!segs.length) return true;
+    const rawSegs = segments(st, from, to);
+    if (!rawSegs.length) return true;
 
-    // Unwrapping or splitting an existing multi-line *a\nb* emphasis span.
-    const cross = crossLineHit(st, segs, kind);
-    if (cross) {
-      const { para, involved, segStartIdx, n } = cross;
-      const sign = '*'.repeat(n);
-      const firstPart = involved[0], lastPart = involved.at(-1);
-      const specs = [];
-      // Remove outer opening and closing stars of the cross-line span, and close/reopen any kept prefix/suffix per line.
-      const selMap = new Map(segs.map((s, k) => [segStartIdx + k, s]));
-      for (const p of involved) {
-        const row = para[p.i];
-        const s = selMap.get(p.i);
-        const start = p.from + (p === firstPart ? p.a : 0);
-        const end = p.to - (p === lastPart ? p.b : 0);
-        if (!s) {
-          // Entire line stays formatted: ensure it has its own closed pair.
-          let a = start, b = end;
-          while (a < b && /\s/.test(row.content[a])) a++;
-          while (b > a && /\s/.test(row.content[b - 1])) b--;
-          if (a < b) {
-            if (!p.a) specs.push({ from: row.contentFrom + a, insert: sign });
-            if (!p.b) specs.push({ from: row.contentFrom + b, insert: sign });
-          } else {
-            if (p.a) specs.push({ from: row.contentFrom + p.from, to: row.contentFrom + p.from + n, insert: '' });
-            if (p.b) specs.push({ from: row.contentFrom + p.to - n, to: row.contentFrom + p.to, insert: '' });
-          }
-          continue;
-        }
-        // Selected line: remove its outer delimiter(s) and wrap any unselected prefix/suffix on this line.
-        let preA = start, preB = Math.max(start, s.a);
-        while (preA < preB && /\s/.test(row.content[preA])) preA++;
-        while (preB > preA && /\s/.test(row.content[preB - 1])) preB--;
-        let sufA = Math.min(end, s.b), sufB = end;
-        while (sufA < sufB && /\s/.test(row.content[sufA])) sufA++;
-        while (sufB > sufA && /\s/.test(row.content[sufB - 1])) sufB--;
-        if (preA < preB) {
-          if (!p.a) specs.push({ from: row.contentFrom + preA, insert: sign });
-          specs.push({ from: row.contentFrom + preB, insert: sign });
-        } else if (p.a) {
-          specs.push({ from: row.contentFrom + p.from, to: row.contentFrom + p.from + n, insert: '' });
-        }
-        if (sufA < sufB) {
-          specs.push({ from: row.contentFrom + sufA, insert: sign });
-          if (!p.b) specs.push({ from: row.contentFrom + sufB, insert: sign });
-        } else if (p.b) {
-          specs.push({ from: row.contentFrom + p.to - n, to: row.contentFrom + p.to, insert: '' });
-        }
-      }
-      specs.sort((x, y) => x.from - y.from);
-      const tr = st.update({ changes: specs });
-      dispatch(st.update({
-        changes: specs,
-        selection: wasEmpty ? { anchor: tr.changes.mapPos(origCaret, 1) } : st.selection.map(tr.changes),
-        userEvent: 'input.format',
-      }));
-      return true;
-    }
-
+    const { segs, extraLines } = expandCrossLine(st, rawSegs);
     const allOn = segs.every((s) => lineHas(s.content, s.a, s.b, kind));
     const want = !allOn;
-    const specs = [];
-    const results = [];
 
+    // Collect every line touched (both selected segments and companion lines normalized from a cross-line span)
+    // in document order so edits are disjoint and selection offsets stay exact.
+    const entries = [];
+    for (const [lineNo, extra] of extraLines) {
+      entries.push({ lineNo, extra });
+    }
     for (const s of segs) {
-      const res = rewriteLine(s.content, s.a, s.b, kind, want);
-      if (!res) continue;
-      if (res.insert !== s.content.slice(res.from, res.to)) {
-        specs.push({ from: s.contentFrom + res.from, to: s.contentFrom + res.to, insert: res.insert });
+      entries.push({ lineNo: s.x.line.number, s, res: rewriteLine(s.content, s.a, s.b, kind, want) });
+    }
+    entries.sort((a, b) => a.lineNo - b.lineNo);
+
+    const specs = [];
+    let delta = 0, firstSel = null, lastSel = null, caretSel = null;
+
+    for (const entry of entries) {
+      if (entry.extra) {
+        const { contentFrom, origContent, normContent } = entry.extra;
+        if (normContent !== origContent) {
+          specs.push({ from: contentFrom, to: contentFrom + origContent.length, insert: normContent });
+          delta += normContent.length - origContent.length;
+        }
+        continue;
       }
-      results.push({ s, res });
+      const { s, res } = entry;
+      const base = s.contentFrom + delta;
+      if (s.normalized) {
+        const finalContent = res
+          ? s.content.slice(0, res.from) + res.insert + s.content.slice(res.to)
+          : s.content;
+        if (wasEmpty) {
+          const normCaret = s.origToNorm(origCaret - s.contentFrom, 1);
+          caretSel = base + (res ? res.mapCaret(normCaret) : normCaret);
+        } else {
+          if (firstSel === null) firstSel = base + (res ? res.selFrom : s.a);
+          lastSel = base + (res ? res.selTo : s.b);
+        }
+        if (finalContent !== s.origContent) {
+          specs.push({ from: s.contentFrom, to: s.contentFrom + s.origContent.length, insert: finalContent });
+          delta += finalContent.length - s.origContent.length;
+        }
+      } else if (res) {
+        const changed = res.insert !== s.content.slice(res.from, res.to);
+        if (wasEmpty) {
+          caretSel = base + res.mapCaret(origCaret - s.contentFrom);
+        } else {
+          if (firstSel === null) firstSel = base + res.selFrom;
+          lastSel = base + res.selTo;
+        }
+        if (changed) {
+          specs.push({ from: s.contentFrom + res.from, to: s.contentFrom + res.to, insert: res.insert });
+          delta += res.insert.length - (res.to - res.from);
+        }
+      }
     }
     if (!specs.length) return true;
-
-    // Compute exact mapped selection after all edits (tracking cumulative offset delta).
-    let delta = 0, firstSel = null, lastSel = null, caretSel = null;
-    for (const { s, res } of results) {
-      const oldLen = res.to - res.from;
-      const newLen = res.insert.length;
-      const changed = res.insert !== s.content.slice(res.from, res.to);
-      const base = s.contentFrom + delta;
-      if (wasEmpty) {
-        caretSel = base + res.mapCaret(origCaret - s.contentFrom);
-      } else {
-        if (firstSel === null) firstSel = base + res.selFrom;
-        lastSel = base + res.selTo;
-      }
-      if (changed) delta += newLen - oldLen;
-    }
 
     const selection = wasEmpty
       ? EditorSelection.cursor(caretSel)

@@ -161,6 +161,74 @@ check('verse with single line breaks wraps each line cleanly and unwraps/splits 
   equal(ed3.text(), '*Salt went out of the water,*\nand it lay a year\n*and a day.*', 'middle line split out cleanly');
   ed3.undo();
   equal(ed3.text(), cross, 'one undo');
+
+  // Extending past a cross-line closing star leaves no unmatched stars and toggles cleanly back off.
+  const partial = 'START *silver\nwater* flows END';
+  const ed4 = make(partial);
+  ed4.pick('water', 'flows');
+  equal(ed4.active().em, false, 'partial cross-line overlap is not fully italic');
+  ed4.toggle('em');
+  equal(ed4.text(), 'START *silver*\n*water flows* END', 'extends through flows, leaving END outside and both lines closed');
+  equal(ed4.active().em, true, 'selection now italic');
+  ed4.toggle('em');
+  equal(ed4.text(), 'START *silver*\nwater flows END', 'second toggle removes italic cleanly without stray stars');
+  ed4.undo();
+  equal(ed4.text(), 'START *silver*\n*water flows* END', 'undo restores extended italics');
+  ed4.undo();
+  equal(ed4.text(), partial, 'second undo restores original cross-line span');
+
+  // Toggling bold twice across a cross-line italic span preserves italics on every line.
+  const ed5 = make(partial);
+  ed5.pick('silver', 'water');
+  equal(ed5.active().em, true, 'cross-line italic active across silver/water');
+  ed5.toggle('strong');
+  equal(ed5.text(), 'START ***silver***\n***water*** flows END', 'bold added while keeping italics on both lines');
+  equal(ed5.active(), { em: true, strong: true, underline: false, mark: false }, 'both em and strong active');
+  ed5.toggle('strong');
+  equal(ed5.text(), 'START *silver*\n*water* flows END', 'bold removed without losing original italics');
+  equal(ed5.active(), { em: true, strong: false, underline: false, mark: false }, 'em still active');
+  ed5.undo();
+  ed5.undo();
+  equal(ed5.text(), partial, 'two undos restore original cross-line span');
+
+  // Cross-line <u> and == also normalize cleanly when partially overlapped or styled with another format.
+  const uCross = 'START <u>silver\nwater</u> flows END';
+  const ed6 = make(uCross);
+  ed6.pick('water', 'flows');
+  ed6.toggle('underline');
+  equal(ed6.text(), 'START <u>silver</u>\n<u>water flows</u> END', 'cross-line underline extends cleanly');
+  ed6.toggle('underline');
+  equal(ed6.text(), 'START <u>silver</u>\nwater flows END', 'cross-line underline toggles off cleanly');
+
+  const mCross = 'START ==silver\nwater== flows END';
+  const ed7 = make(mCross);
+  ed7.pick('silver', 'water');
+  equal(ed7.active().mark, true, 'cross-line mark detected');
+  ed7.toggle('em');
+  equal(ed7.text(), 'START ==*silver*==\n==*water*== flows END', 'italic inside cross-line mark keeps mark intact');
+  ed7.toggle('em');
+  equal(ed7.text(), 'START ==silver==\n==water== flows END', 'italic removed cleanly from cross-line mark');
+
+  // Caret inside a word of a cross-line italic span preserves the companion line.
+  const ed8 = make(partial);
+  ed8.caret('water', 2);
+  ed8.toggle('strong');
+  equal(ed8.text(), 'START *silver*\n***water*** flows END', 'caret bold on cross-line italic word keeps companion closed');
+  ed8.toggle('strong');
+  equal(ed8.text(), 'START *silver*\n*water* flows END', 'second caret bold restores italics on both lines');
+  ed8.undo();
+  ed8.undo();
+  equal(ed8.text(), partial, 'undo restores original cross-line span');
+
+  // Unclosed paragraph-start star across verse lines closes companion line when splitting.
+  const openVerse = '*silver\nwater flows';
+  const ed9 = make(openVerse);
+  ed9.pick('water');
+  equal(ed9.active().em, true, 'unclosed cross-line italic detected on second line');
+  ed9.toggle('em');
+  equal(ed9.text(), '*silver*\nwater *flows*', 'splitting unclosed cross-line italic preserves surrounding italics');
+  ed9.undo();
+  equal(ed9.text(), openVerse, 'one undo restores unclosed cross-line italic');
 });
 
 check('half-overlapping and adjacent dress is merged, never ****', () => {
