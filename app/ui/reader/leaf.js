@@ -6,6 +6,7 @@ import { h } from './set.js';
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const EPS = 1e-6;
 const SVG = 'http://www.w3.org/2000/svg';
+const WARM_SLICE_MS = 10;
 export const LEAF_TIMING = Object.freeze({ duration: 350, maxDuration: 430 });
 const SKIP_TARGET = 'a, button:not(.turner), input, textarea, select, [contenteditable], .note, .gloss, .fnote, .fnref, .selbar, .page-panel, .type-line, .read-foot, .read-thread, .near-plate, .orig-pane';
 
@@ -88,16 +89,37 @@ function copyCanvases(src, dst) {
   }
 }
 
-function cloneColumn(col) {
-  const copy = col.cloneNode(true);
+function createColumnShell(col) {
+  const copy = col.cloneNode(false);
   copy.removeAttribute('id');
   copy.removeAttribute('tabindex');
   copy.setAttribute('aria-hidden', 'true');
   copy.classList.add('leaf-col');
-  for (const el of copy.querySelectorAll('[id], [data-block], [tabindex]')) {
-    el.removeAttribute('id'); el.removeAttribute('data-block'); el.removeAttribute('tabindex');
+  return copy;
+}
+
+function copyOneCanvas(src, dst) {
+  if (!src.width || !src.height) return;
+  dst.width = src.width; dst.height = src.height;
+  try { dst.getContext('2d')?.drawImage(src, 0, 0); } catch {}
+}
+
+function cloneChildInto(srcChild, dst) {
+  const c = srcChild.cloneNode(true);
+  if (c.nodeType === 1) {
+    c.removeAttribute('id'); c.removeAttribute('data-block'); c.removeAttribute('tabindex');
+    for (const el of c.querySelectorAll('[id], [data-block], [tabindex]')) {
+      el.removeAttribute('id'); el.removeAttribute('data-block'); el.removeAttribute('tabindex');
+    }
+    if (srcChild.tagName === 'CANVAS') copyOneCanvas(srcChild, c);
+    else copyCanvases(srcChild, c);
   }
-  copyCanvases(col, copy);
+  dst.append(c);
+}
+
+function cloneColumn(col) {
+  const copy = createColumnShell(col);
+  for (const child of col.childNodes) cloneChildInto(child, copy);
   return copy;
 }
 
@@ -118,11 +140,17 @@ export function makeLeaf(scroller, o) {
   let dead = false;
   let bed = null;
   let stage = null;
-  let mirrorFor = null, mirrorSpread = null, mirrorDirty = true, warmId = 0, warmIdle = false;
+  let mirrorFor = null, mirrorSpread = null, mirrorDirty = true, mirrorReady = false;
+  let warmId = 0, warmKind = '', warmGen = 0, prepainting = false;
   let activeTurn = null, lastTurnAt = -Infinity, rapidCount = 0;
   let drag = null, suppressClickUntil = 0;
   let cursorKey = '', cursorPrev = '', cursorNext = '';
-  const stats = { duration: LEAF_TIMING.duration, maxDuration: LEAF_TIMING.maxDuration, lastDuration: 0, lastWatchdog: 0, initMs: 0, poseCount: 0, maxPoseMs: 0, poseLongTasks: 0, maxTaskMs: 0, longTasks: 0 };
+  const stats = { duration: LEAF_TIMING.duration, maxDuration: LEAF_TIMING.maxDuration, lastDuration: 0, lastWatchdog: 0, initMs: 0, poseCount: 0, maxPoseMs: 0, poseLongTasks: 0, maxTaskMs: 0, longTasks: 0, warmSlices: 0, maxWarmSliceMs: 0 };
+  function recordWarmSlice(ms) {
+    const rounded = Math.round(ms * 100) / 100;
+    stats.warmSlices++;
+    if (rounded > stats.maxWarmSliceMs) stats.maxWarmSliceMs = rounded;
+  }
   function recordTask(ms) {
     const rounded = Math.round(ms * 100) / 100;
     if (rounded > stats.maxTaskMs) stats.maxTaskMs = rounded;
@@ -346,9 +374,14 @@ export function makeLeaf(scroller, o) {
     });
     if (st._underCol) Object.assign(st._underCol.style, { left: `${box.colX}px`, top: `${box.colY}px`, height: `${box.colH}px` });
     if (st._backCol) Object.assign(st._backCol.style, { top: `${box.colY}px`, height: `${box.colH}px` });
+    const diag = Math.round(Math.hypot(box.w, box.h) * 2.2);
+    for (const sh of [st._underShade, st._frontShade, st._backShade]) {
+      sh.style.width = '100px';
+      sh.style.height = `${diag}px`;
+    }
   }
 
-  function buildStage(P) {
+  function ensureStageShell() {
     if (!stage?.isConnected) {
       const underFold = h('div', { class: 'leaf-fold leaf-under-fold' });
       const underFolioL = h('span', { class: 'leaf-folio left' });
@@ -382,6 +415,10 @@ export function makeLeaf(scroller, o) {
       edgeSvg.append(aaPoly, edgePoly, creaseLine);
       stage = h('div', { class: 'page reading reader book even leaf-stage leaf-turned', 'aria-hidden': 'true', inert: '' },
         underWrap, frontWrap, castWrap, shadowSvg, backWrap, edgeSvg);
+      for (const sh of [underShade, frontShade, backShade]) {
+        sh.style.width = '100px';
+        sh.style.opacity = '0';
+      }
       Object.assign(stage, {
         _under: underWrap, _underFold: underFold, _underFolioL: underFolioL, _underFolioR: underFolioR, _underShade: underShade,
         _front: frontWrap, _frontShade: frontShade, _spineBoost: spineBoost,
@@ -394,6 +431,30 @@ export function makeLeaf(scroller, o) {
       if (hEl === scroller) scroller.append(stage);
       else scroller.after(stage);
     }
+    return stage;
+  }
+
+  function clearPrepaint() {
+    if (!prepainting) return;
+    prepainting = false;
+    if (stage && !activeTurn) {
+      stage._under.style.clipPath = '';
+      stage._front.style.clipPath = '';
+      stage._back.style.clipPath = '';
+      stage._backLeaf.style.transform = '';
+      for (const sh of [stage._underShade, stage._frontShade, stage._backShade]) {
+        sh.style.opacity = '0';
+        sh.style.transform = '';
+      }
+      stage._shadowPoly.setAttribute('points', '');
+      stage._aaPoly.setAttribute('points', '');
+      stage._edgePoly.setAttribute('points', '');
+      stage._creaseLine.style.opacity = '0';
+    }
+  }
+
+  function buildStage(P) {
+    ensureStageShell();
     const g = o.geo();
     if (mirrorDirty || mirrorFor !== P.id || mirrorSpread !== g.spread || !stage._underCol) {
       copyPageVars(P, stage);
@@ -404,51 +465,168 @@ export function makeLeaf(scroller, o) {
       stage._backCol = cloneColumn(P.col);
       stage._backLeaf.insertBefore(stage._backCol, stage._backFolio);
       stage._frontCol = g.spread ? null : cloneColumn(P.col);
-      mirrorFor = P.id; mirrorSpread = g.spread; mirrorDirty = false;
+      mirrorFor = P.id; mirrorSpread = g.spread; mirrorDirty = false; mirrorReady = true;
     }
     return stage;
   }
 
   function cancelWarm() {
+    warmGen++;
+    clearPrepaint();
     if (!warmId) return;
-    if (warmIdle && typeof globalThis.cancelIdleCallback === 'function') globalThis.cancelIdleCallback(warmId);
+    if (warmKind === 'ric' && typeof globalThis.cancelIdleCallback === 'function') globalThis.cancelIdleCallback(warmId);
+    else if (warmKind === 'raf') cancelAnimationFrame(warmId);
     else clearTimeout(warmId);
-    warmId = 0; warmIdle = false;
+    warmId = 0; warmKind = '';
   }
 
-  function scheduleWarm() {
+  function scheduleWarm({ delay = 0 } = {}) {
     cancelWarm();
     if (dead || !o.turned() || o.calm()) return;
-    const run = () => {
-      warmId = 0; warmIdle = false;
-      if (dead || !o.turned() || activeTurn) return;
-      const P = o.active();
+    const gen = warmGen;
+    const stale = () => dead || gen !== warmGen || !o.turned() || o.calm() || activeTurn;
+    const nextIdle = (fn) => {
+      if (stale()) return;
+      if (typeof globalThis.requestIdleCallback === 'function') {
+        warmKind = 'ric';
+        warmId = globalThis.requestIdleCallback(() => { warmId = 0; warmKind = ''; if (!stale()) fn(); }, { timeout: 80 });
+      } else {
+        warmKind = 'to';
+        warmId = setTimeout(() => { warmId = 0; warmKind = ''; if (!stale()) fn(); }, 0);
+      }
+    };
+    const nextFrame = (fn) => {
+      if (stale()) return;
+      warmKind = 'raf';
+      warmId = requestAnimationFrame(() => { warmId = 0; warmKind = ''; if (!stale()) fn(); });
+    };
+
+    const prepaint = (P, box, rtl) => {
+      if (stale() || !stage?.isConnected || !box) return;
+      // Render one invisible pose at 0.001 opacity behind the text column while idle so Chromium uploads
+      // the mirror tiles, clip-paths, shade gradients, and blur filter before the reader presses a key.
+      prepainting = true;
+      stage.classList.add('warm');
+      const side = rtl ? 'left' : 'right';
+      const diag = Math.round(Math.hypot(box.w, box.h) * 2.2);
+      renderPose({ box, side, singleBack: false, cornerY: box.h, rtl, diag, warm: true }, box.leafW * 0.88, box.h * 0.94);
+      nextFrame(() => nextFrame(() => {
+        if (gen === warmGen && !activeTurn) clearPrepaint();
+      }));
+    };
+
+    const start = () => {
+      const P = o.active(), g = o.geo();
       const box = P?.page?.isConnected ? boxOf(P) : null;
-      if (!box) return;
-      const st = buildStage(P);
-      layoutStageBox(st, P, box, o.rtl());
-      // Pre-position mirrors on the next spread while idle so the first frame of a turn does zero cloning or reflow.
+      if (!box || !g) return;
+      const rtl = o.rtl();
       const nextSheet = clamp(o.sheet() + 1, 0, Math.max(0, (P.sheets || 1) - 1));
       const destScroll = o.to(P, nextSheet);
-      st._underCol.scrollLeft = destScroll;
-      st._backCol.style.left = `${box.colX}px`;
-      st._backCol.scrollLeft = destScroll;
+
+      // Mirrors already built for this chapter/spread: only pre-scroll to the next spread and warm GPU tiles.
+      if (!mirrorDirty && mirrorReady && mirrorFor === P.id && mirrorSpread === g.spread && stage?._underCol) {
+        layoutStageBox(stage, P, box, rtl);
+        stage._underCol.scrollLeft = destScroll;
+        stage._backCol.style.left = `${box.colX}px`;
+        stage._backCol.scrollLeft = destScroll;
+        prepaint(P, box, rtl);
+        return;
+      }
+
+      const st = ensureStageShell();
+      copyPageVars(P, st);
+      st._boxKey = '';
+      layoutStageBox(st, P, box, rtl);
+      const srcNodes = [...P.col.childNodes];
+      const targets = [createColumnShell(P.col), createColumnShell(P.col), ...(g.spread ? [] : [createColumnShell(P.col)])];
+      stats.warmSlices = 0;
+      stats.maxWarmSliceMs = 0;
+      let ti = 0, ni = 0;
+
+      const stepClone = () => {
+        if (stale() || o.active() !== P || o.geo() !== g) return;
+        const sliceStart = performance.now();
+        while (ti < targets.length) {
+          const dst = targets[ti];
+          while (ni < srcNodes.length) {
+            cloneChildInto(srcNodes[ni++], dst);
+            if (performance.now() - sliceStart >= WARM_SLICE_MS) {
+              recordWarmSlice(performance.now() - sliceStart);
+              nextIdle(stepClone);
+              return;
+            }
+          }
+          ti++;
+          ni = 0;
+        }
+        recordWarmSlice(performance.now() - sliceStart);
+        nextFrame(attachUnder);
+      };
+
+      const attachUnder = () => {
+        if (stale() || o.active() !== P || o.geo() !== g) return;
+        const sliceStart = performance.now();
+        const curBox = boxOf(P);
+        if (!curBox) return;
+        st._underCol?.remove(); st._backCol?.remove(); st._frontCol?.remove();
+        st._underCol = targets[0];
+        st._underCol.classList.remove('leaf-col');
+        Object.assign(st._underCol.style, { position: 'absolute', margin: '0', left: `${curBox.colX}px`, top: `${curBox.colY}px`, height: `${curBox.colH}px` });
+        st._under.insertBefore(st._underCol, st._underFolioL);
+        recordWarmSlice(performance.now() - sliceStart);
+        nextFrame(attachBack);
+      };
+
+      const attachBack = () => {
+        if (stale() || o.active() !== P || o.geo() !== g) return;
+        const sliceStart = performance.now();
+        const curBox = boxOf(P);
+        if (!curBox) return;
+        st._backCol = targets[1];
+        st._backCol.classList.remove('leaf-col');
+        Object.assign(st._backCol.style, { position: 'absolute', margin: '0', left: `${curBox.colX}px`, top: `${curBox.colY}px`, height: `${curBox.colH}px` });
+        st._frontCol = targets[2] || null;
+        st._backLeaf.insertBefore(st._backCol, st._backFolio);
+        recordWarmSlice(performance.now() - sliceStart);
+        nextFrame(positionMirrors);
+      };
+
+      const positionMirrors = () => {
+        if (stale() || o.active() !== P || o.geo() !== g) return;
+        const sliceStart = performance.now();
+        const curBox = boxOf(P);
+        if (!curBox) return;
+        const curRtl = o.rtl();
+        st._underCol.classList.add('leaf-col');
+        st._backCol.classList.add('leaf-col');
+        mirrorFor = P.id; mirrorSpread = g.spread; mirrorDirty = false; mirrorReady = true;
+        layoutStageBox(st, P, curBox, curRtl);
+        const ns = clamp(o.sheet() + 1, 0, Math.max(0, (P.sheets || 1) - 1));
+        const ds = o.to(P, ns);
+        st._underCol.scrollLeft = ds;
+        st._backCol.style.left = `${curBox.colX}px`;
+        st._backCol.scrollLeft = ds;
+        recordWarmSlice(performance.now() - sliceStart);
+        nextFrame(() => prepaint(P, curBox, curRtl));
+      };
+      nextIdle(stepClone);
     };
-    if (typeof globalThis.requestIdleCallback === 'function') {
-      warmIdle = true;
-      warmId = globalThis.requestIdleCallback(run, { timeout: 24 });
+
+    // Wait until the page is still (after paint) before starting idle slices.
+    if (delay > 0) {
+      warmKind = 'to';
+      warmId = setTimeout(() => { warmId = 0; warmKind = ''; nextFrame(() => nextFrame(start)); }, delay);
     } else {
-      warmIdle = false;
-      warmId = setTimeout(run, 10);
+      nextFrame(() => nextFrame(start));
     }
   }
 
   function clearStage() {
     cancelWarm();
-    mirrorFor = null; mirrorDirty = true;
+    mirrorFor = null; mirrorDirty = true; mirrorReady = false;
     elevateHost(false);
     if (stage) {
-      stage.classList.remove('active', 'spread', 'single');
+      stage.classList.remove('active', 'warm', 'spread', 'single');
       stage._front?.classList.remove('single-back');
       stage._underCol?.remove(); stage._underCol = null;
       stage._backCol?.remove(); stage._backCol = null;
@@ -458,9 +636,18 @@ export function makeLeaf(scroller, o) {
     }
   }
 
-  function invalidate() {
+  function invalidate({ defer = false, delay = 0 } = {}) {
+    cancelWarm();
     mirrorDirty = true;
-    if (o.turned()) { sync(); scheduleWarm(); }
+    mirrorReady = false;
+    if (!activeTurn && stage) {
+      stage.classList.remove('warm');
+      // Detach stale clones immediately so resize/reflow never lays out three copies of a long chapter.
+      stage._underCol?.remove(); stage._underCol = null;
+      stage._backCol?.remove(); stage._backCol = null;
+      stage._frontCol?.remove(); stage._frontCol = null;
+    }
+    if (o.turned()) { sync(); if (!defer) scheduleWarm({ delay }); }
     else { if (bed) bed.hidden = true; clearStage(); }
   }
 
@@ -537,14 +724,17 @@ export function makeLeaf(scroller, o) {
     st._backShade.style.opacity = clamp(0.3 + curl * 0.7, 0, 1).toFixed(3);
 
     st._spineBoost.style.opacity = spread ? clamp(curl * 0.78, 0, 1).toFixed(3) : '0';
-    const poseMs = performance.now() - poseStart;
-    stats.poseCount++;
-    if (poseMs > stats.maxPoseMs) stats.maxPoseMs = Math.round(poseMs * 100) / 100;
-    if (poseMs > 50) stats.poseLongTasks++;
+    if (!turn.warm) {
+      const poseMs = performance.now() - poseStart;
+      stats.poseCount++;
+      if (poseMs > stats.maxPoseMs) stats.maxPoseMs = Math.round(poseMs * 100) / 100;
+      if (poseMs > 50) stats.poseLongTasks++;
+    }
     return fold;
   }
 
   function prepareTurn(P, fromSheet, toSheet, d, { cornerY, mode = 'anim' } = {}) {
+    cancelWarm();
     const box = boxOf(P);
     if (!box) return null;
     const rtl = o.rtl();
@@ -572,10 +762,6 @@ export function makeLeaf(scroller, o) {
     st._underFolioL.hidden = !ul; st._underFolioR.hidden = !ur;
 
     const diag = Math.round(Math.hypot(box.w, box.h) * 2.2);
-    for (const sh of [st._underShade, st._frontShade, st._backShade]) {
-      sh.style.width = '100px';
-      sh.style.height = `${diag}px`;
-    }
 
     if (box.spread) {
       if (st._backCol.classList.contains('leaf-bleed-through')) st._backCol.classList.remove('leaf-bleed-through');
@@ -622,7 +808,7 @@ export function makeLeaf(scroller, o) {
       stage._back.style.clipPath = '';
       stage._backLeaf.style.transform = '';
       for (const sh of [stage._underShade, stage._frontShade, stage._backShade]) {
-        sh.style.height = '0px';
+        sh.style.opacity = '0';
         sh.style.transform = '';
       }
       stage._shadowPoly.setAttribute('points', '');
@@ -657,6 +843,7 @@ export function makeLeaf(scroller, o) {
 
   /** Immediately lands any in-flight turn (e.g. on jump, resize, or rapid key press). */
   function arrive() {
+    if (drag?.started) drag = null;
     if (!activeTurn) return;
     if (activeTurn.mode === 'peek') { clearPeek(); return; }
     const t = activeTurn;
@@ -688,13 +875,18 @@ export function makeLeaf(scroller, o) {
         }
       }, watchdogMs);
     }
-    let first = true;
+    let first = true, lastPoseAt = 0;
     const step = () => {
       if (dead || activeTurn !== turn) return;
       const now = performance.now();
       const cbStart = first && taskStart != null ? taskStart : now;
-      first = false;
       const u = ms ? clamp((now - t0) / ms, 0, 1) : 1;
+      if (!first && u < 1 && lastPoseAt && now - lastPoseAt < 7.5) {
+        turn.frame = requestAnimationFrame(step);
+        return;
+      }
+      first = false;
+      lastPoseAt = now;
       const k = ease(u);
       const tx = fromTx + (toTx - fromTx) * k;
       const arcSign = turn.cornerY <= turn.box.h / 2 ? 1 : -1;
@@ -718,8 +910,9 @@ export function makeLeaf(scroller, o) {
 
     const initStart = performance.now();
     o.setSheet(toSheet);
-    // Reduced motion or rapid burst (4+ consecutive presses within 420ms) switches immediately.
-    if (o.calm() || rapidCount >= 3) {
+    const ready = mirrorReady && !mirrorDirty && mirrorFor === P.id && mirrorSpread === o.geo()?.spread && Boolean(stage?._underCol);
+    // Reduced motion, rapid burst (4+ consecutive presses within 420ms), or a press before idle warm finishes: switch at once without cloning on the press.
+    if (o.calm() || rapidCount >= 3 || !ready) {
       stats.lastDuration = 0;
       stats.lastWatchdog = 0;
       stats.poseCount = 0;
@@ -855,6 +1048,7 @@ export function makeLeaf(scroller, o) {
     if (e.pointerType !== 'mouse' || e.buttons || o.calm() || (activeTurn && activeTurn.mode !== 'peek')) return;
     if (e.target.closest?.(SKIP_TARGET)) { clearPeek(); return; }
     const P = o.active();
+    if (!P || !mirrorReady || mirrorDirty || mirrorFor !== P.id || mirrorSpread !== o.geo()?.spread) return;
     const box = boxOf(P);
     if (!box) { clearPeek(); return; }
     const hr = host().getBoundingClientRect();

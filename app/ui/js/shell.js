@@ -344,7 +344,12 @@ function wireHead() {
   }, true);
   document.addEventListener('mousemove', e => { if (!isLeft() && e.clientY < id('head').offsetHeight + 6) document.body.classList.remove('quiet'); });
   id('head').addEventListener('focusin', () => document.body.classList.remove('quiet'));
-  addEventListener('resize', () => { fitScale(); fitHead(); });
+  let headResizeRaf = 0;
+  addEventListener('resize', () => {
+    fitScale();
+    cancelAnimationFrame(headResizeRaf);
+    headResizeRaf = requestAnimationFrame(() => { headResizeRaf = 0; fitHead(); });
+  });
   // A theme's faces may come after it is put on, and are wider or narrower than what stood in for them.
   document.fonts.addEventListener('loadingdone', fitHead);
   new MutationObserver(fitHead).observe(id('stamp'), { childList: true }); // an agent's name came, or went
