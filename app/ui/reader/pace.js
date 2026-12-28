@@ -21,13 +21,23 @@ function duration(words, rate) {
   return Math.floor(minutes / 60) + ' h' + (minutes % 60 ? ' ' + minutes % 60 + ' min' : '');
 }
 
-export function readingTime({ ctx, book, flow, root, sight, place, blocked, choosing, aside }) {
+const FLAME_SVG = '<svg class="read-year-mark" viewBox="0 0 12 16" aria-hidden="true">'
+  + '<path d="M6 1.2C7.8 4.4 10.2 6.8 10.2 9.9C10.2 12.2 8.35 13.8 6 13.8C3.65 13.8 1.8 12.2 1.8 9.9C1.8 6.8 4.2 4.4 6 1.2Z" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/>'
+  + '<path d="M6 6.8C6.95 8.5 7.7 9.6 7.7 10.8C7.7 11.75 6.95 12.4 6 12.4C5.05 12.4 4.3 11.75 4.3 10.8C4.3 9.6 5.05 8.5 6 6.8Z" fill="currentColor" opacity="0.55"/>'
+  + '<line x1="6" y1="13.8" x2="6" y2="15.3" stroke="currentColor" stroke-width="1.15" stroke-linecap="round"/>'
+  + '</svg>';
+
+export function readingTime({ ctx, book, flow, root, sight, place, blocked, choosing, aside, onDraw }) {
   if (ctx.quote || book.work.guide || !ctx.api) return null;
   const id = book.work.id, key = 'reading.left';
+  const door = h('span', { class: 'read-door' });
+  const history = h('a', { class: 'read-year', href: '#your-reading', 'aria-label': 'Your reading', title: 'Your reading' });
+  history.innerHTML = FLAME_SVG;
+  const historyLabel = h('span', { class: 'read-year-label' }, 'Your reading');
+  history.append(historyLabel);
+  let mode = ctx.store.get(key, 'chapter'), rate, hasAny = false, shown, sent, dead, timer, skip, off, idle = false, lastSign = Date.now(), sending = Promise.resolve();
   const end = book.chapters[endsWith(book.chapters)]?.id;
   const last = lastView(end, () => sample(), () => ctx.readThrough?.(book.work));
-  const history = h('a', { class: 'read-year', href: '#your-reading', 'aria-label': 'Your reading' });
-  let mode = ctx.store.get(key, 'chapter'), rate, shown, sent, dead, timer, skip, off, idle = false, lastSign = Date.now(), sending = Promise.resolve();
   const button = h('button', { class: 'read-time', type: 'button', onclick() {
     const order = ['chapter', 'book', 'page'].filter(k => left(k));
     mode = order[(order.indexOf(mode) + 1) % order.length] || 'chapter';
@@ -47,13 +57,41 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
       }
     }
     const time = duration(words, rate);
-    return time && time + (which === 'page' ? ' left on this page' : ' left in this ' + which);
+    if (!time) return '';
+    if (which === 'chapter') {
+      const leftEl = place.querySelector('.read-left');
+      const pages = leftEl && !leftEl.hidden ? Number(leftEl.dataset.pages) : 0;
+      if (pages > 0) {
+        return { text: `${pages.toLocaleString('en-US')} ${pages === 1 ? 'page' : 'pages'}, ${time} left in this chapter`, merged: true };
+      }
+    }
+    return { text: time + (which === 'page' ? ' left on this page' : ' left in this ' + which), merged: false };
   }
   function draw() {
-    const text = mode !== 'off' && (left(mode) || left('chapter'));
-    if (!text) { button.remove(); history.remove(); return; }
-    if (button.textContent !== text) button.textContent = text;
-    if (button.parentNode !== place) place.append(button, history);
+    const out = !off && mode !== 'off' && (left(mode) || left('chapter'));
+    const text = out ? out.text : '';
+    const showDoor = !off && (Boolean(text) || hasAny);
+    if (!showDoor) {
+      if (door.parentNode) { door.remove(); onDraw?.(); }
+      return;
+    }
+    const merged = Boolean(out?.merged);
+    if (door.parentNode === place && history.classList.contains('is-alone') === !text &&
+        (!text || (button.textContent === text && Boolean(button.dataset.merged) === merged))) return;
+    if (text) {
+      if (button.textContent !== text) button.textContent = text;
+      if (out.merged) button.dataset.merged = '1';
+      else delete button.dataset.merged;
+      if (button.parentNode !== door) door.prepend(button);
+      history.classList.remove('is-alone');
+    } else {
+      delete button.dataset.merged;
+      button.remove();
+      history.classList.add('is-alone');
+    }
+    if (history.parentNode !== door) door.append(history);
+    if (door.parentNode !== place) place.append(door);
+    onDraw?.();
   }
   function tell(event, view, idleSeconds) {
     // In order even across a very short visit to another window. No text, no keystrokes.
@@ -62,8 +100,15 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
       .then(answer => {
         if (dead) return;
         if (event === 'blur') flow.active?.end?.refreshTime?.();
-        if (answer.off || answer.paused) { sent = null; off = answer.off; rate = null; }
-        else if (answer.pace) rate = answer.pace;
+        if (answer.off || answer.paused) {
+          sent = null;
+          off = Boolean(answer.off);
+          rate = null;
+          if (answer.off) hasAny = false;
+        } else {
+          if (answer.pace) rate = answer.pace;
+          if (typeof answer.any === 'boolean') hasAny = answer.any;
+        }
         draw();
       }).catch(() => { sent = null; });
   }
