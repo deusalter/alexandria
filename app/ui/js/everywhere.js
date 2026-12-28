@@ -29,7 +29,7 @@ export function addEverywhere() {
     { id: 'add-books', name: 'Add books', group: 'Everywhere', run: chooseFiles },
     { id: 'bring-in', name: 'Bring in a draft', group: 'Everywhere', run: () => go('#bring-in') },
     { id: 'questions', name: 'Questions', group: 'Everywhere', run: () => { const id = ((state.route?.surface === 'studio' ? state.route?.arg : lastText('studio')) || '').split('/')[0]; go(/^ms-[^/]+$/.test(id) ? '#questions/' + id : '#questions'); } },
-    { id: 'errands', name: 'Errands', group: 'Everywhere', run: () => go('#errands') },
+    { id: 'errands', name: 'Reading reports', group: 'Everywhere', run: () => go('#errands') },
     { id: 'proposed', name: 'Proposed notes', group: 'Everywhere', run: () => go('#proposed') },
     { id: 'days', name: 'Earlier days', group: 'Everywhere', run: () => go('#days') },
     { id: 'classics', name: 'Ten classics', group: 'Go', run: () => go('#library/classics') },
