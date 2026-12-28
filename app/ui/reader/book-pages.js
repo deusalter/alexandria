@@ -482,6 +482,7 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
     col.style.fontSize = sp.read + 'px';
     col.style.lineHeight = sp.line + 'px';
     col.style.fontWeight = cs?.fontWeight || '400';
+    if (cs?.fontSizeAdjust && cs.fontSizeAdjust !== 'none') col.style.fontSizeAdjust = cs.fontSizeAdjust;
     col.style.letterSpacing = cs?.letterSpacing || 'normal';
     col.style.wordSpacing = cs?.wordSpacing || 'normal';
     col.style.textAlign = t.edge === 'ragged' ? 'start' : 'justify';
@@ -520,7 +521,7 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
     const ch = chapters[idx];
     const frag = document.createDocumentFragment();
     const head = document.createElement('div');
-    const headLines = idx === 0 ? 5 : 3;
+    const headLines = idx === 0 ? 7 : 5;
     const headH = Math.max(sp.line * headLines, Math.round(sp.line * (headLines + (ch.title && ch.title.length > 36 ? 1 : 0))));
     head.style.cssText = `height:${headH}px;margin:0 0 ${sp.line}px;break-inside:avoid;`;
     frag.append(head);

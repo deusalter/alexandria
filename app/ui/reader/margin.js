@@ -67,16 +67,22 @@ export function layoutMargins(P, { view = null, tethers = true, skipBook = false
   const scaleZ = parseFloat(getComputedStyle(P.page).getPropertyValue('--ax-scale')) || 1;
   const labels = marginLabels(P, col, view);
   for (const [side, prop] of [['right', '--leaf-inset-r'], ['left', '--leaf-inset-l']]) {
-    const box = P[side].getBoundingClientRect();
-    if (!labels[side].length || box.width <= 0) { P.page.style.setProperty(prop, '0px'); continue; }
-    let raw = 0;
-    for (const r of labels[side]) {
-      const gap = Math.round((r.kind === 'pn' ? 6 : 22) * scaleZ);
-      raw = Math.max(raw, side === 'right' ? r.right + gap - box.left : box.right - (r.left - gap));
+    const target = P[side], box = target.getBoundingClientRect();
+    let val = '';
+    if (labels[side].length && box.width > 0) {
+      let raw = 0;
+      for (const r of labels[side]) {
+        const gap = Math.round((r.kind === 'pn' ? 6 : 22) * scaleZ);
+        raw = Math.max(raw, side === 'right' ? r.right + gap - box.left : box.right - (r.left - gap));
+      }
+      const cap = Math.max(0, Math.floor(box.width - 120 * scaleZ));
+      const inset = Math.min(Math.ceil(raw), cap);
+      if (inset > 0) val = Math.ceil(inset / scaleZ) + 'px';
     }
-    const cap = Math.max(0, Math.floor(box.width - 120 * scaleZ));
-    const inset = Math.min(Math.ceil(raw), cap);
-    P.page.style.setProperty(prop, inset > 0 ? Math.ceil(inset / scaleZ) + 'px' : '0px');
+    if (target.style.getPropertyValue(prop) !== val) {
+      if (val) target.style.setProperty(prop, val);
+      else target.style.removeProperty(prop);
+    }
   }
   const height = view ? view.bottom - body.top : Infinity, all = { left: [], right: [] };
   // read everything first, write afterwards

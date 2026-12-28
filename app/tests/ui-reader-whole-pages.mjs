@@ -378,7 +378,7 @@ await check('Contents, Go to page (G), Search, Bookmarks, Marks, and Key list al
     const pages = rows.map((r) => Number((r.querySelector('.pp-p')?.dataset.page || '').replace(/,/g, '')));
     const here = document.querySelector('.pp-row.chapter.here .pp-p')?.dataset.page;
     const hereDesc = document.querySelector('.pp-row.chapter.here')?.getAttribute('aria-description') || '';
-    const glued = rows.some((r) => { const pg = r.querySelector('.pp-p')?.dataset.page; return pg && r.textContent.endsWith(pg); });
+    const glued = rows.some((r) => { const n = r.querySelector('.pp-n')?.textContent || '', t = r.querySelector('.pp-t')?.textContent || ''; return r.textContent !== n + t; });
     const nums = [...document.querySelectorAll('.pp-row.chapter .pp-n')].map((n) => Math.round(n.getBoundingClientRect().left));
     return { count: rows.length, allPositive: pages.every((n) => Number.isInteger(n) && n >= 1), monotonic: pages.every((n, i) => i === 0 || n > pages[i - 1]), here, hereDesc, glued, minNumLeft: Math.min(...nums) };
   });
@@ -456,22 +456,24 @@ await check('Long >420-block chapter keeps estimate uncertain in Scrolled, then 
   await p.waitForFunction(() => /^[\d,]+ of ~?[\d,]+$/.test(document.querySelector('.read-n')?.textContent || ''));
   const scEst = await p.evaluate(() => ({
     raw: document.querySelector('.read-n').textContent,
+    approx: document.querySelector('.read-n .read-approx') !== null,
     certain: AX.state.page.bookPages.certain,
     total: AX.state.page.bookPages.total,
   }));
   equal(scEst.certain, false, 'scrolled >420-block chapter does not pretend an estimate is exact');
-  ok(scEst.raw.includes('~') && scEst.total >= 14, `421 short paragraphs produce realistic uncertain estimate (${JSON.stringify(scEst)})`);
+  ok(scEst.approx && scEst.total >= 14, `421 short paragraphs produce realistic uncertain estimate (${JSON.stringify(scEst)})`);
 
   // Switch to Pages: count(P) measures exact pages -> certain becomes true and tilde drops.
   await p.click('.read-foot button:text-is("Pages")');
   await p.waitForSelector('.book.turned.spread');
   const pgExact = await p.evaluate(() => ({
     raw: document.querySelector('.read-n').textContent,
+    approx: document.querySelector('.read-n .read-approx') !== null,
     certain: AX.state.page.bookPages.certain,
     total: AX.state.page.bookPages.total,
   }));
   equal(pgExact.certain, true, 'Pages mode measures >420-block chapter exactly');
-  ok(!pgExact.raw.includes('~') && pgExact.total >= 14, `exact Pages total (${JSON.stringify(pgExact)})`);
+  ok(!pgExact.approx && pgExact.total >= 14, `exact Pages total (${JSON.stringify(pgExact)})`);
 
   // Switch back to Scrolled: reuses exact measured count from Pages and stays certain.
   await p.keyboard.press('p');

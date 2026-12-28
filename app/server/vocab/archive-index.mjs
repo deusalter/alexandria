@@ -1,6 +1,6 @@
 import { realQuote } from '../agents/quotes.mjs';
 import { loadArchive } from '../archive.mjs';
-import { exclusionsForAgents, loadArchiveExclusionMap, matchExclusion } from '../memory/privacy.mjs';
+import { exclusionsForAgents, loadArchiveExclusionMap, matchExclusion, passageRule } from '../memory/privacy.mjs';
 import { listAllowedLinkedNotes, readAllowedLinkedNote } from '../memory/linked-notes.mjs';
 import { asGiven } from '../memory/as-given.mjs';
 import { given as bare } from '../../ui/desk/withheld.js';
@@ -295,7 +295,7 @@ function createIndexApi(byRef, textBlocks, workAndManuscriptIds, chapterIds, tex
  * library.group, or desk.set.
  */
 /** given: takes each line as `{ text, work }`, work being the book whose own words it has; without one it may be the person's. The app's headings are left out. */
-export async function buildArchivePromptContext(archiveDir, { place = 'reader', state = null, maxChars = 14500, given = null } = {}) {
+export async function buildArchivePromptContext(archiveDir, { place = 'reader', state = null, maxChars = 14500, given = null, knowsCtx = null } = {}) {
   const [archive, exclusions] = await Promise.all([
     loadArchive(archiveDir).then(asGiven),
     exclusionsForAgents(archiveDir),
@@ -303,6 +303,26 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
   const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(archiveDir) : null;
   const isExcluded = (ref, meta) =>
     exclusions.items.length > 0 && Boolean(matchExclusion(exclusions, ref, meta, archiveMap));
+  const knowsWorkId = knowsCtx?.isBook ? knowsCtx.workId : null;
+  const knowsHorizon = knowsCtx?.isBook ? knowsCtx.horizon : null;
+  const knowsLeftOut = new Set(Array.isArray(knowsCtx?.leftOutRefs) ? knowsCtx.leftOutRefs : []);
+  const knowsChapterIdx = new Map((Array.isArray(knowsCtx?.chapters) ? knowsCtx.chapters : []).map((c, i) => [c.id, i]));
+  const knowsHorizonBlocks = Array.isArray(knowsCtx?.horizonChapter?.blocks) ? knowsCtx.horizonChapter.blocks : [];
+  const knowsHorizonBlockIdx = new Map(knowsHorizonBlocks.map((b, i) => [b?.id, i]));
+  const beyondKnowsHorizon = (workId, textId, blockRef = null) => {
+    if (!knowsWorkId || !knowsHorizon || workId !== knowsWorkId) return false;
+    const tid = textId || (typeof blockRef === 'string' && blockRef.startsWith('t-') ? blockRef.split(/[:#]/)[0] : '');
+    if (!tid || !knowsChapterIdx.has(tid)) return false;
+    const cIdx = knowsChapterIdx.get(tid);
+    if (cIdx > knowsHorizon.chapterIdx) return true;
+    if (cIdx === knowsHorizon.chapterIdx && blockRef && String(blockRef).includes(':')) {
+      const bIdx = knowsHorizonBlockIdx.has(blockRef)
+        ? knowsHorizonBlockIdx.get(blockRef)
+        : Math.max(0, Number(String(blockRef).match(/(\d+)$/)?.[1] || 1) - 1);
+      return bIdx > knowsHorizon.blockIdx;
+    }
+    return false;
+  };
   const lines = [], APP = 'the app';
   let used = 0;
 
@@ -318,9 +338,12 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
   // Prioritize the open chapter's blocks first so page.fold sees every block in long chapters.
   const openTextId = state?.openText?.id || null;
   const openText = openTextId ? archive.texts.find((t) => t.id === openTextId) : null;
-  if (openText && !isExcluded(openText.id, { workId: openText.workId, textId: openText.id, kind: 'text' })) {
+  if (openText && !isExcluded(openText.id, { workId: openText.workId, textId: openText.id, kind: 'text' }) && !beyondKnowsHorizon(openText.workId, openText.id) && !(knowsWorkId === openText.workId && knowsLeftOut.has(openText.id))) {
     const allBlocks = (openText.blocks || []).filter(
-      (b) => !isExcluded(b.id, { workId: openText.workId, textId: openText.id, kind: 'block' })
+      (b) =>
+        !isExcluded(b.id, { workId: openText.workId, textId: openText.id, kind: 'block' }) &&
+        !beyondKnowsHorizon(openText.workId, openText.id, b.id) &&
+        !(knowsWorkId === openText.workId && knowsLeftOut.has(b.id))
     );
     const openBudget = Math.floor(maxChars * 0.72);
     const idOverhead = openText.id.length + 10;
@@ -337,13 +360,21 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
     // Also list sibling chapters of the open book so thread.follow can trace chapters where an argument turns.
     if (openText.workId) {
       const siblingTexts = archive.texts.filter(
-        (t) => t.workId === openText.workId && !isExcluded(t.id, { workId: t.workId, textId: t.id, kind: 'text' })
+        (t) =>
+          t.workId === openText.workId &&
+          !isExcluded(t.id, { workId: t.workId, textId: t.id, kind: 'text' }) &&
+          !beyondKnowsHorizon(t.workId, t.id) &&
+          !(knowsWorkId === t.workId && knowsLeftOut.has(t.id))
       );
       if (siblingTexts.length > 1) {
         push(`Chapters of open book (${openText.workId}):`, maxChars, APP);
         for (const st of siblingTexts.slice(0, 30)) {
           const firstB = (st.blocks || []).find(
-            (b) => blockPlainText(b).trim().length > 10 && !isExcluded(b.id, { workId: st.workId, textId: st.id, kind: 'block' })
+            (b) =>
+              blockPlainText(b).trim().length > 10 &&
+              !isExcluded(b.id, { workId: st.workId, textId: st.id, kind: 'block' }) &&
+              !beyondKnowsHorizon(st.workId, st.id, b.id) &&
+              !(knowsWorkId === st.workId && knowsLeftOut.has(b.id))
           );
           const snip = firstB ? `: ${clipVerbatim(blockPlainText(firstB), 55)}` : '';
           if (!push(`- ${st.id} (${clipText(st.title, 45)})${snip}`, maxChars, st.workId)) break;
@@ -430,7 +461,11 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
   const visibleNotes = archive.annotations.filter(
     (a) =>
       !isExcluded(a.id, { workId: a.workId, textId: a.textId, kind: 'note' }) &&
-      !(a.target && isExcluded(a.target, { workId: a.workId, textId: a.textId }))
+      !passageRule(a, id => isExcluded(id, { workId: a.workId, textId: a.textId }) ||
+        beyondKnowsHorizon(a.workId, a.textId, id) ||
+        (knowsWorkId && a.workId === knowsWorkId && knowsLeftOut.has(id))) &&
+      !beyondKnowsHorizon(a.workId, a.textId, a.target) &&
+      !(knowsWorkId && a.workId === knowsWorkId && (knowsLeftOut.has('kind:notes') || knowsLeftOut.has(a.id) || (a.target && knowsLeftOut.has(a.target)) || (a.textId && knowsLeftOut.has(a.textId))))
   );
   if (visibleNotes.length > 0) {
     push('Recent notes in books:', maxChars, APP);

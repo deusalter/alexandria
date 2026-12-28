@@ -86,6 +86,26 @@ try {
     }
   });
 
+  await runner.check('Studio starts bringing its editor before the place module arrives', async () => {
+    const { ctx, page, asked } = await open('#library');
+    const place = '/ui/js/places/studio.js', commands = '/ui/vendor/codemirror/commands.js';
+    let release;
+    const held = new Promise(resolve => { release = resolve; });
+    try {
+      await page.route('**' + place, async route => { await held; await route.continue(); });
+      const both = Promise.all([place, commands].map(url => page.waitForRequest('**' + url, { timeout: 10000 })));
+      await page.evaluate(() => window.AX.go('#studio'));
+      await both;
+      assert.equal(await page.locator('.studio-home').count(), 0);
+      release();
+      await drawn(page, 'studio');
+      assert.equal(asked.filter(p => p === commands).length, 1);
+    } finally {
+      release();
+      await ctx.close();
+    }
+  });
+
   const screens = ['library', 'morning', `reader/${work}`, 'studio', 'human-memory', 'graph', // side by side needs an agent's table: ui-arrange opens it
     'settings', 'settings/agents', `export/${manuscript}`, 'bring-in', 'sources', `questions/${manuscript}`, 'versions/none', 'days/memory/notes/none', 'days', 'settings/archive', 'errands', 'two/none'];
   await runner.check('every screen opened straight away has the sheets it needs', async () => {
@@ -192,6 +212,29 @@ try {
     assert.deepEqual(await page.evaluate(() => window.bare), []);
     assert.equal(await page.evaluate(() => document.activeElement.textContent.trim()), 'Add', 'the keyboard stays where it was');
     await ctx.close();
+  });
+
+  for (const changed of [false, true]) await runner.check('Notes reads the first folder alongside its module' + (changed ? ' and drops a stale reply' : ' only once'), async () => {
+    const { ctx, page } = await open('#library');
+    let release, requests = 0;
+    const held = new Promise(resolve => { release = resolve; });
+    try {
+      await page.route('**/ui/js/places/your-memory.js', async route => { await held; await route.continue(); });
+      await page.route('**/api/notes/tree?folder=', route => {
+        const name = ++requests === 1 ? 'Garden' : 'Harbour';
+        return route.fulfill({ json: { files: [], folders: [{ name, path: name }] } });
+      });
+      const tree = page.waitForResponse('**/api/notes/tree?folder=', { timeout: 10000 });
+      await page.evaluate(() => window.AX.go('#human-memory'));
+      await tree;
+      if (changed) await page.evaluate(async () => (await import('/ui/js/mind/folders.js')).forget());
+      release();
+      await page.locator('.nc-dir').filter({ hasText: changed ? 'Harbour' : 'Garden' }).first().waitFor();
+      assert.equal(requests, changed ? 2 : 1);
+    } finally {
+      release();
+      await ctx.close();
+    }
   });
 
   await runner.check('a screen that could not be fetched comes by itself once it can', async () => {

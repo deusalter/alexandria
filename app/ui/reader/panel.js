@@ -26,7 +26,14 @@ export function makePanel(o) {
     return r;
   };
   const pageBadge = (label) => (label ? h('span', { class: 'pp-p', 'data-page': label, 'aria-hidden': 'true' }) : null);
-  const chapterRow = (c) => row({ textId: c.id }, 'chapter', c.label ? h('span', { class: 'pp-n' }, short(c.label)) : null, h('span', { class: 'pp-t' + (capitals(c.title || c.label || '') ? ' capitals' : ''), ...runs(c.title), style: c.depth ? `padding-left:${c.depth}em` : null }, printed(c.title || c.label || '', o.book.lang)), pageBadge(o.chapterPage?.(c.id)));
+  const chapterRow = c => {
+    const part = c.partHeading || /^part\s/i.test(c.label || '') || /^part\s+(?:\d+|[ivxlcdm]+)\b/i.test(c.title || '');
+    const text = part ? [c.label, c.title].filter(Boolean).join(' · ') : c.title || c.label || '';
+    return row({ textId: c.id }, part ? 'chapter pp-part' : 'chapter',
+      c.label && !part ? h('span', { class: 'pp-n' }, short(c.label)) : null,
+      h('span', { class: 'pp-t' + (capitals(text) ? ' capitals' : ''), ...runs(text), style: c.depth ? 'padding-left:' + c.depth + 'em' : null }, printed(text, o.book.lang)),
+      pageBadge(o.chapterPage?.(c.id)));
+  };
   const short = (l) => l.replace(/^(chapter|canto|letter|part|book|scene|act)\s+/i, '');
 
   function draw() {

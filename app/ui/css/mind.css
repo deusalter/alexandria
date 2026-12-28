@@ -197,7 +197,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .nc-list .nc-hit .nc-say.mk-book { font-family: var(--f-text); } .nc-list .nc-all { font: var(--t-2)/1.5 var(--f-label); color: var(--ground-soft); padding: var(--s-2) var(--s-3); }
 .nc-in { font: var(--t-1)/1.5 var(--f-label); color: var(--ground-soft); }
 .nt-leaf { position: relative; container: nts-leaf / inline-size; background: var(--leaf); color: var(--ink); --soft: var(--ink-soft); margin: calc(28 * var(--u)) 0 0; min-width: 0; min-height: 0; box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 13%, transparent); overflow: hidden; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
-@container nts-leaf (max-width: 34rem) {
+@container nts-leaf (max-width: 22rem) {
   .nts .db { padding-inline: var(--s-4); } .mind.nts :is(.db-month, .db-book) { margin-left: 0; } .nts .db-day { grid-template-columns: minmax(0, 1fr); row-gap: var(--s-1); }
   .nts .db-date { display: flex; align-items: baseline; gap: var(--s-2); padding: 0; text-align: start; } .nts .db-day > :first-child:has(> .db-then:not(.is-day)) { min-height: calc(24 * var(--u)); }
   .mind.nts .db.is-first .db-month, .nts .db.is-first .db-day, .nts .fp > .tp-sheets { margin-inline: 0; }
@@ -464,7 +464,9 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .mg-draft :is(ol, p) { margin: 0; padding: 0; list-style: none; font: var(--t-3)/1.45 var(--f-you); font-variant-numeric: oldstyle-nums; }
 .mg-draft i { display: inline-block; min-width: calc(22 * var(--u)); font-style: normal; color: var(--ground-soft); }
 .mg-draft a:hover { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
-.mg-more, .mg-link { justify-content: flex-start; margin-left: calc(-1 * var(--s-3)); color: var(--ground-soft); }
+.mg-more, .mg-link, .mg-switch { justify-content: flex-start; margin-left: calc(-1 * var(--s-3)); color: var(--ground-soft); }
+.mg-switch { font: var(--t-1)/1.4 var(--f-label); color: var(--accent); padding-block: var(--s-1); }
+.mg-switch:hover { text-decoration: underline; text-underline-offset: 3px; }
 /* What only names this note is not a link yet: the line is under what you press, and goes to the words after. */
 .mg-named u { text-decoration: none; }
 .mg-link { text-decoration-line: underline; text-decoration-color: var(--p-you); text-underline-offset: 3px; }
@@ -582,6 +584,15 @@ html[data-theme=legenda] .skill-list button:not([aria-selected=true]) span:last-
 .pr-row button { flex: none; max-width: 55%; text-align: end; }
 .project-rules input { font: inherit; color: inherit; width: 100%; background: none; padding: var(--s-2) 0; border: 0; border-bottom: 1px solid var(--rule); }
 .ns-head .ns-rule { font: var(--t-2)/1 var(--f-label); margin-top: var(--s-2); min-height: calc(32 * var(--u)); }
+.ns-head .ns-back-count { flex: none; background: none; border: 0; padding: var(--s-1) 0; margin-top: var(--s-2); min-height: calc(32 * var(--u)); font: var(--t-1)/1 var(--f-label); color: var(--ink-soft); cursor: pointer; white-space: nowrap; }
+.ns-head .ns-back-count:hover, .ns-head .ns-back-count[aria-pressed=true] { color: var(--accent-ink); text-decoration: underline; text-underline-offset: 3px; }
+.ns-backlinks { max-width: calc(640 * var(--u)); margin-top: var(--s-6); padding-top: var(--s-4); border-top: 1px solid var(--rule); }
+.ns-backlinks[hidden] { display: none; }
+.mind .ns-backlinks h3 { font: var(--t-1)/1.4 var(--f-label); color: var(--ink-soft); margin: 0 0 var(--s-3); }
+.ns-backlinks h3 + h3, .ns-bl + h3 { margin-top: var(--s-4); }
+.ns-bl { display: block; text-decoration: none; color: inherit; padding: var(--s-2) 0; }
+.ns-bl:hover .mg-by { text-decoration: underline; text-underline-offset: 3px; }
+.ns-bl .mg-say { color: var(--ink-soft); }
 /* a note */
 .ns-body .is-name { display: none; } /* a first heading that only repeats the name above it */
 .ns { padding: var(--s-6) var(--s-6) var(--s-7); }
@@ -942,6 +953,20 @@ html :is(.dl-a, .dl-side) .ans-body p:where(:not(:first-child)) { margin-top: .6
 .dl-kept { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s-3); }
 .dl-kept q { min-width: 0; }
 .dl-kept .mbt { margin-left: calc(-1 * var(--s-3)); }
+/* Quiet context receipt under an answer ("knows: this chapter, 3 earlier questions, 2 notes") with links and per-book leave-out. */
+.dl-knows { margin-top: var(--s-2); font: var(--t-1)/1.4 var(--f-label); color: var(--ink-soft); }
+.dl-knows-toggle { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.dl-knows-toggle:hover, .dl-knows-toggle:focus-visible, .dl-knows.is-open > .dl-knows-toggle { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
+.dl-knows-list { list-style: none; margin: var(--s-2) 0 0; padding: var(--s-2) 0 0; border-top: 1px solid var(--rule); display: grid; gap: var(--s-1); }
+.dl-knows-item { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-2); min-width: 0; }
+.dl-knows-item[data-left-out="true"] .dl-knows-what { opacity: .48; text-decoration: line-through; }
+.dl-knows-what { min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s-2); overflow-wrap: anywhere; }
+.dl-knows-link { color: var(--ink); text-decoration: none; }
+.dl-knows-link:hover, .dl-knows-link:focus-visible { text-decoration: underline; text-underline-offset: 2px; }
+.dl-knows-name { color: var(--ink); }
+.dl-knows-place { color: var(--ink-soft); }
+.dl-knows-out { flex: none; padding: 0; border: 0; background: none; color: var(--ink-soft); font: inherit; cursor: pointer; white-space: nowrap; }
+.dl-knows-out:hover, .dl-knows-out:focus-visible { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
 .dl-crux { font: var(--title-weight, 400) var(--t-4)/1.25 var(--f-display); font-style: var(--title-style); text-wrap: balance; padding: var(--s-1) 0; }
 .dl-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; border-bottom: 1px solid var(--ink); }
 .dl-form:focus-within { border-color: var(--focus, var(--accent)); box-shadow: 0 1px 0 var(--focus, var(--accent)); }
