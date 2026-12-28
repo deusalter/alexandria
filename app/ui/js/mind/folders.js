@@ -54,8 +54,19 @@ const levels = new Map(); // folder → what is in it, as last read
 let hasAnyNotes = null;
 export const knownHasNotes = () => hasAnyNotes;
 export const hasDaybookEntries = () => A.memories.length > 0 || A.annotations.some(a => a.date && (a.note || '').trim());
+// When Notes is still loading, read its first folder alongside the page. Only
+// the visit that asked for it can use the reply, and only until a change.
+let firstFolder = null;
+on('route', () => {
+  const r = state.route;
+  if (firstFolder?.route === r) return;
+  firstFolder = r?.surface === 'human-memory' && !r.arg && !levels.has('')
+    ? { route: r, tree: ask('/api/notes/tree', { folder: '' }).catch(() => null) }
+    : null;
+});
 /** One folder has changed, or any of them may have. */
 export const forget = folder => {
+  firstFolder = null;
   if (folder == null) { levels.clear(); hasAnyNotes = null; }
   else levels.delete(folder);
   emit('notes:changed'); // Search asks again
@@ -90,10 +101,11 @@ async function afresh(ready = false) {
 }
 /** A change of a note, or of another file among them (a canvas); without a name when some news was missed. */
 export const ofNotes = c => c.kind === 'note-doc' || c.kind === 'note-file';
-on('reading:done', () => { if (openPage) { clearTimeout(heard); void afresh(true); } });
+on('reading:done', () => { firstFolder = null; if (openPage) { clearTimeout(heard); void afresh(true); } });
 on('elsewhere', ({ changes, own }) => {
   const notes = changes && changes.filter(ofNotes);
   if (notes && !notes.length) return;
+  firstFolder = null;
   const P = openPage;
   if (P?.path && (!notes || notes.some(c => !c.relPath || c.relPath === P.path))) P.follow?.(); // also after your own save: what another wrote right after it is told of as yours
   if (own) return;
@@ -122,7 +134,11 @@ async function level(folder, again) {
   const key = normFolder(folder);
   if (!again && levels.has(key)) return levels.get(key);
   // The tree already includes every direct file, its title and access.
-  const tree = await ask('/api/notes/tree', { folder });
+  const early = !folder && !again && firstFolder;
+  const reply = early && await early.tree;
+  const current = early && early === firstFolder;
+  if (current) firstFolder = null;
+  const tree = (current && reply) || await ask('/api/notes/tree', { folder });
   const it = {
     trail: tree.trail || [],
     folders: [...(tree.folders || [])].sort((a, b) => onlyPictures(a) - onlyPictures(b)), // those after the ones with something to read
