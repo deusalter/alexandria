@@ -113,7 +113,7 @@ try {
     must(all.find((n) => n.path === 'Garden/202611201530.md').title === 'A thought about frost', 'a row of digits is no name');
     await at('#human-memory/f/Garden');
     const row = page.locator('.fp-row', { hasText: 'Kitchen garden' });
-    await row.waitFor();
+    await row.locator('.fp-opening').waitFor();
     const said = (await row.innerText()).replace(/\s+/g, ' ');
     must(said.includes('Peas want cool nights, says the almanac in its own way.'), said);
     await at('#human-memory');
