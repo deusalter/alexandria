@@ -10,6 +10,8 @@ import { announce } from '../js/pieces.js';
 const line = (cls, ...kids) => h('p', { class: cls }, ...kids);
 const blank = (s) => !s || !String(s).trim();
 export const cleanWord = (w) => String(w || '').replace(/\s+/g, ' ').trim().replace(/^[^\p{L}\p{N}'’]+|[^\p{L}\p{M}\p{N}'’.]+$/gu, '').replace(/\.$/, '');
+const tagNode = (tag) => (tag ? h('span', { class: 'lw-tag' }, ` · ${tag}`) : null);
+const articlePos = (pos) => (/^[aeiou]/i.test(pos) ? `an ${pos}` : `a ${pos}`);
 
 /** Short source label for the compact leaf foot; the full name stands in the expanded entry. */
 export const shortSource = (src) => {
@@ -19,10 +21,55 @@ export const shortSource = (src) => {
   return src;
 };
 
-// Open English WordNet: by part of speech, each meaning with its examples and the other words for it.
-const senses = (entry) => entry.groups.flatMap((g) => [line('lw-pos', g.pos), h('ol', null, g.senses.map((s) => h('li', null, s.definition,
-  s.examples.map((x) => h('span', { class: 'lw-ex' }, '“' + x + '”')),
-  s.synonyms.length ? h('span', { class: 'lw-also' }, s.synonyms.join(', ')) : null)))]);
+/** Turns verified cross-reference headwords ("See An't", "contr. of Over", "Same as ...") into quiet inline buttons. */
+function linkRefs(text, refs, onRef) {
+  if (!text || !refs?.length || !onRef) return [text];
+  const escaped = refs.map((r) => r.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  const re = new RegExp(`(\\b(?:See|Same as|contr\\.?\\s+of|(?:archaic\\s+)?(?:imp|p\\.\\s*p|pl|obs\\.?\\s*form)\\.?\\s+of)\\s+)(${escaped})(?![A-Za-z'])`, 'g');
+  const out = [];
+  let at = 0;
+  for (const m of text.matchAll(re)) {
+    const start = m.index + m[1].length;
+    if (start > at) out.push(text.slice(at, start));
+    const target = m[2];
+    out.push(h('button', { type: 'button', class: 'word lw-ref', onclick: () => onRef(target) }, target));
+    at = start + target.length;
+  }
+  if (at < text.length) out.push(text.slice(at));
+  return out.length ? out : [text];
+}
+
+// Open English WordNet: one part-of-speech group with its numbered senses, examples, synonyms, and any explicit register tag.
+const renderGroup = (g) => [
+  line('lw-pos', g.pos),
+  h('ol', null, g.senses.map((s) => h('li', null,
+    s.definition,
+    tagNode(s.tag),
+    s.examples.map((x) => h('span', { class: 'lw-ex' }, '“' + x + '”')),
+    s.synonyms.length ? h('span', { class: 'lw-also' }, s.synonyms.join(', ')) : null))),
+];
+
+// Open English WordNet: when sentence context is sure, other parts of speech fold quietly behind "also a verb" (etc.).
+function senses(entry, onResize = null) {
+  if (entry.surePos && entry.groups.length > 1) {
+    const [primary, ...rest] = entry.groups;
+    const label = `also ${rest.map((g) => articlePos(g.pos)).join(', ')}`;
+    const extra = h('div', { class: 'lw-other', hidden: true }, ...rest.flatMap(renderGroup));
+    const toggle = h('button', {
+      type: 'button',
+      class: 'word lw-also-pos',
+      'aria-expanded': 'false',
+      onclick() {
+        const open = extra.hidden;
+        extra.hidden = !open;
+        toggle.setAttribute('aria-expanded', String(open));
+        onResize?.();
+      },
+    }, label);
+    return [...renderGroup(primary), toggle, extra];
+  }
+  return entry.groups.flatMap(renderGroup);
+}
 
 // Webster's and your own: paragraphs and lines as they are kept. Webster's quotations stand in under their sense,
 // and its grammar and derivation, which it puts first, wait until after the meanings.
@@ -35,51 +82,63 @@ function textParts(entry) {
   });
 }
 
-function texts(entry) {
+function texts(entry, onRef = null) {
   const webster = /^Webster/.test(entry.source);
-  return textParts(entry).map((p) => line('lw-text', p.split('\n').map((l, i) => h('span', { class: webster && i ? 'lw-quote' : 'lw-line' }, l))));
+  return textParts(entry).map((p) => line('lw-text', p.split('\n').map((l, i) => h('span', { class: webster && i ? 'lw-quote' : 'lw-line' }, ...linkRefs(l, entry.refs, onRef)))));
 }
 
-/** First IPA string on an entry, if any. */
-const ipaOf = (entry) => entry?.groups?.flatMap((g) => g.ipa || [])[0]?.value || '';
+/** First IPA string on the entry's selected primary part-of-speech group, if any. */
+const ipaOf = (entry) => entry?.groups?.[0]?.ipa?.[0]?.value || '';
 
-/** Head element for one entry: optional "form → ", word, and IPA. */
+/** Head element for one entry: optional "form → ", word, IPA, and unambiguous plain pronunciation. */
 function headOf(entry, fallbackWord = '') {
   if (!entry) return h('h3', { class: 'lw-head' }, fallbackWord);
   const said = ipaOf(entry);
+  const plain = entry.plain || '';
   return h('h3', { class: 'lw-head' },
     entry.form && entry.form.toLowerCase() !== entry.word.toLowerCase() ? h('span', { class: 'lw-of' }, entry.form + ' → ') : null,
-    entry.word, said ? h('span', { class: 'lw-ipa' }, ' /' + said + '/') : null);
+    entry.word,
+    said ? h('span', { class: 'lw-ipa' }, ' /' + said + '/') : null,
+    plain ? h('span', { class: 'lw-plain' }, ' · ' + plain) : null);
 }
 
 /** What one dictionary says of a word. bare: without the word, where that stands there already. */
-export function meaning(entry, bare = false) {
-  const body = h('div', { class: 'lw-body' }, entry.groups ? senses(entry) : texts(entry));
+export function meaning(entry, bare = false, onRef = null, onResize = null) {
+  const body = h('div', { class: 'lw-body' }, entry.groups ? senses(entry, onResize) : texts(entry, onRef));
   return h('article', { class: 'lw-entry' }, bare ? null : headOf(entry), body, h('div', { class: 'lw-foot' }, h('span', { class: 'lw-src' }, entry.source)));
 }
 
 /** Compact view of the primary entry: kind of word, the sense that fits, and at most one more line. */
-function brief(entry, withHead = false) {
+function brief(entry, withHead = false, onRef = null) {
   const head = withHead ? headOf(entry) : null;
   if (entry.groups?.length) {
     const g = entry.groups[0], s = g.senses[0];
-    const second = s?.examples?.[0]
-      ? h('p', { class: 'lw-ex lw-one' }, '“' + s.examples[0] + '”')
-      : s?.synonyms?.length
-        ? h('p', { class: 'lw-also lw-one' }, s.synonyms.slice(0, 4).join(', '))
-        : g.senses[1]
-          ? h('p', { class: 'lw-def lw-one' }, g.senses[1].definition)
-          : null;
+    // Show a distinct 1913 sense when present; else if multiple senses exist and the sentence didn't uniquely pin sense 1,
+    // show sense 2 so the reader sees the second meaning without pressing More; otherwise show an example or synonyms.
+    const second = entry.historical?.definition
+      ? h('p', { class: 'lw-hist' }, h('span', { class: 'lw-year' }, `${entry.historical.year}: `), ...linkRefs(entry.historical.definition, entry.historical.refs, onRef))
+      : (!entry.matchedSense && g.senses[1])
+        ? h('p', { class: 'lw-def lw-two' }, g.senses[1].definition)
+        : s?.examples?.[0]
+          ? h('p', { class: 'lw-ex lw-one' }, '“' + s.examples[0] + '”')
+          : s?.synonyms?.length
+            ? h('p', { class: 'lw-also lw-one' }, s.synonyms.slice(0, 4).join(', '))
+            : g.senses[1]
+              ? h('p', { class: 'lw-def lw-two' }, g.senses[1].definition)
+              : null;
     return h('article', { class: 'lw-entry lw-brief' },
       head,
-      line('lw-pos', g.pos),
+      line('lw-pos', g.pos, tagNode(s?.tag)),
       s ? line('lw-def', s.definition) : null,
       second);
   }
   const parts = textParts(entry);
-  const first = parts[0] || '';
-  const firstLine = first.split('\n')[0] || first;
-  return h('article', { class: 'lw-entry lw-brief' }, head, line('lw-text lw-clip', firstLine));
+  const first = entry.brief || (parts[0] || '').split('\n')[0] || parts[0] || '';
+  const posLine = (entry.pos || entry.tag) ? line('lw-pos', entry.pos || '', entry.pos ? tagNode(entry.tag) : (entry.tag || '')) : null;
+  return h('article', { class: 'lw-entry lw-brief' },
+    head,
+    posLine,
+    line('lw-text lw-clip', ...linkRefs(first, entry.refs, onRef)));
 }
 
 /** Whether there is more in the full view than the compact leaf shows. */
@@ -89,7 +148,7 @@ function hasMore(answer, places, yours) {
   const [first] = answer.entries || [];
   if (!first) return false;
   if (first.groups) {
-    if (first.groups.length > 1) return true;
+    if (first.groups.length > 1 || first.historical) return true;
     const s = first.groups[0]?.senses || [];
     if (s.length > 1) return true;
     if ((s[0]?.examples?.length || 0) > 1) return true;
@@ -115,7 +174,7 @@ export function fold(article, turned = null) {
 // o: { host, api(method, url), go(hit, met), light(word), met(word, chosen), found(), yours(), onClose(from, info) }
 export function makeWord(o) {
   let leaf = null, asked = 0, passage = {}, from = null, came = '', chosen = '', current = '', typedMode = false, expanded = false;
-  let name = null, lastAnswer = null, placesData = null, morePlaces = false, placesAll = false, loadingPlaces = false;
+  let name = null, lastAnswer = null, placesData = null, morePlaces = false, placesAll = false, loadingPlaces = false, history = [];
 
   const field = h('input', { type: 'text', class: 'pp-find lw-word', 'aria-label': 'Word to look up', placeholder: 'A word', maxlength: '80', autocomplete: 'off', spellcheck: 'false' });
   const language = h('span', { class: 'pp-count lw-lang', role: 'status' });
@@ -147,7 +206,9 @@ export function makeWord(o) {
   function none(answer) {
     const { name: langName, code } = answer.language;
     if (!answer.dictionary) return [line('lw-none', `No ${langName} dictionary.`), code ? folder(code) : null];
-    return answer.found ? [] : [line('lw-none', langName === 'English' ? 'Not in the dictionary.' : `Not in your ${langName} dictionaries.`)];
+    if (answer.found) return [];
+    if (answer.properName) return [line('lw-none', 'A name.')];
+    return [line('lw-none', langName === 'English' ? 'Not in the dictionary.' : `Not in your ${langName} dictionaries.`)];
   }
 
   // A name, up to where you are in the book.
@@ -159,6 +220,22 @@ export function makeWord(o) {
     } }, `All ${name.before.length}`) : null].filter(Boolean);
   }
 
+  const followRef = (target) => {
+    if (!target) return;
+    if (current) history.push({ word: chosen || current, passage: { ...passage } });
+    passage = Object.fromEntries(Object.entries(passage).filter(([k]) => k !== 'before' && k !== 'after'));
+    field.value = target;
+    ask(target, { fromRef: true });
+  };
+
+  const stepBack = () => {
+    const prev = history.pop();
+    if (!prev) return;
+    passage = prev.passage;
+    field.value = prev.word;
+    ask(prev.word, { fromRef: true });
+  };
+
   // The first meaning and how many there are, and of a name where it was met first; the whole of it is in the leaf.
   const told = (answer) => [name && !answer.entries.length ? '' : meant(answer), name && metAt()].filter(Boolean).join(' ');
   function metAt() {
@@ -168,7 +245,7 @@ export function makeWord(o) {
   function meant(answer) {
     const [first] = answer.entries, meanings = answer.entries.flatMap((e) => (e.groups ? e.groups.flatMap((g) => g.senses) : e.texts));
     if (!first) return [...(leaf?.bodyEl.querySelectorAll('.lw-none, .lw-how') || [])].map((x) => x.textContent).join(' ');
-    const what = first.groups ? `${first.groups[0].pos}, ${first.groups[0].senses[0].definition}` : leaf?.bodyEl.querySelector('.lw-text')?.textContent;
+    const what = first.groups ? `${first.groups[0].pos}, ${first.groups[0].senses[0].definition}` : (first.brief || leaf?.bodyEl.querySelector('.lw-text')?.textContent);
     const short = what?.length > 160 ? what.slice(0, 160).replace(/\s+\S*$/, '') + ' …' : String(what || '').replace(/\.$/, '') + '.';
     return `${first.word}, ${short}${meanings.length > 1 ? ` ${meanings.length} meanings.` : ''}`;
   }
@@ -182,6 +259,10 @@ export function makeWord(o) {
       return;
     }
     const [first] = answer?.entries || [];
+    if (first?.compound) {
+      leaf.setHead(headOf(null, chosen || current), language);
+      return;
+    }
     leaf.setHead(headOf(first, chosen || current), language);
   }
 
@@ -196,16 +277,30 @@ export function makeWord(o) {
     const places = placesData || [];
     const skipped = (answer.skipped || []).map((s) => line('lw-how', `${s.file}: ${s.reason}`));
     const yours = o.yours() ? h('a', { class: 'word lw-yours', href: '#human-memory/words' }, 'Your words') : null;
+    const backBtn = history.length ? h('button', { type: 'button', class: 'word lw-back', onclick: stepBack }, `← ${history.at(-1).word}`) : null;
 
     // A character name with no dictionary entry shows "So far" directly, plus any other books/notes under Elsewhere.
     const nameOnly = Boolean(name && !entries.length);
     const showFull = expanded || nameOnly;
 
     if (!showFull) {
-      const primary = entries[0] ? brief(entries[0], typedMode) : null;
+      let primaryNodes = [];
+      if (entries.length && entries[0].compound) {
+        // An unlisted hyphenated compound split into its parts: say so plainly and show each distinct part.
+        const seenParts = new Set();
+        const partEntries = entries.filter((e) => {
+          const k = e.word.toLowerCase();
+          if (seenParts.has(k)) return false;
+          seenParts.add(k);
+          return true;
+        }).slice(0, 3);
+        primaryNodes = [line('lw-how lw-parts-note', 'Not listed as one word — its parts:'), ...partEntries.map((e) => brief(e, true, followRef))];
+      } else if (entries.length) {
+        primaryNodes = [brief(entries[0], typedMode, followRef)];
+      }
       const far = name ? h('div', { class: 'lw-far' }, soFar()) : null;
       const bodyNodes = [
-        ...(entries.length ? [primary] : none(answer)),
+        ...(entries.length ? primaryNodes : none(answer)),
         far,
         ...skipped,
       ].filter(Boolean);
@@ -219,9 +314,12 @@ export function makeWord(o) {
         onclick: () => toggleExpand(true),
       }, 'More') : null;
       const src = entries[0] ? h('span', { class: 'lw-src', title: entries[0].source }, shortSource(entries[0].source)) : null;
-      leaf.setFoot(...[moreBtn, src].filter(Boolean));
+      leaf.setFoot(...[backBtn, moreBtn, src].filter(Boolean));
     } else {
-      const renderedEntries = entries.map((e, i) => meaning(e, !typedMode && i === 0));
+      const renderedEntries = [
+        ...(entries[0]?.compound ? [line('lw-how lw-parts-note', 'Not listed as one word — its parts:')] : []),
+        ...entries.map((e, i) => meaning(e, !typedMode && i === 0 && !e.compound, followRef, () => leaf?.place())),
+      ];
       const elsewhere = places.length ? [
         h('h3', { class: 'pp-head lw-elsewhere' }, 'Elsewhere'),
         ...places.map(place),
@@ -231,7 +329,7 @@ export function makeWord(o) {
       ] : [];
       const far = name && ((focusAll && list.querySelector('.lw-far')) || h('div', { class: 'lw-far' }, soFar()));
       const bodyNodes = [
-        ...(far ? [...renderedEntries, far] : [...none(answer), ...renderedEntries]),
+        ...(far ? [...(answer.properName && !entries.length ? [line('lw-none', 'A name.')] : []), ...renderedEntries, far] : [...none(answer), ...renderedEntries]),
         ...skipped,
         ...elsewhere,
         ...(nameOnly ? [yours] : []),
@@ -239,7 +337,7 @@ export function makeWord(o) {
       leaf.setBody(...bodyNodes);
 
       if (nameOnly) {
-        leaf.setFoot();
+        leaf.setFoot(...[backBtn].filter(Boolean));
       } else {
         const lessBtn = h('button', {
           type: 'button',
@@ -247,7 +345,7 @@ export function makeWord(o) {
           'aria-expanded': 'true',
           onclick: () => toggleExpand(false),
         }, 'Less');
-        leaf.setFoot(...[lessBtn, yours].filter(Boolean));
+        leaf.setFoot(...[backBtn, lessBtn, yours].filter(Boolean));
       }
     }
 
@@ -272,9 +370,10 @@ export function makeWord(o) {
     if (!word) return;
     loadingPlaces = true;
     try {
+      const basePassage = Object.fromEntries(Object.entries(passage).filter(([k]) => k !== 'before' && k !== 'after'));
       const query = new URLSearchParams({
         word,
-        ...passage,
+        ...basePassage,
         ...(name && { outside: passage.workId }),
         ...(all && { places: 'all' }),
       });
@@ -290,13 +389,17 @@ export function makeWord(o) {
     }
   }
 
-  async function ask(rawWord) {
+  async function ask(rawWord, { fromRef = false } = {}) {
     const word = cleanWord(rawWord);
     const turn = ++asked;
     current = word.toLowerCase();
     language.textContent = '';
     name = null; lastAnswer = null; placesData = null; morePlaces = false; placesAll = false; expanded = false; loadingPlaces = false;
     if (word !== chosen) chosen = '';
+    if (!fromRef && typedMode) {
+      passage = Object.fromEntries(Object.entries(passage).filter(([k]) => k !== 'before' && k !== 'after'));
+      history = [];
+    }
     o.light(word);
     if (!leaf) return;
     leaf.expand(false);
@@ -307,7 +410,7 @@ export function makeWord(o) {
 
     const slow = setTimeout(() => { if (turn === asked && leaf) language.replaceChildren(h('span', { 'aria-hidden': 'true' }, '…')); }, 300);
     // Start character-name lookup in parallel with the fast dictionary lookup (places=0) so ordinary words render in <60ms.
-    const mightBeName = Boolean((/\p{Lu}/u.test(word) || !chosen) && o.met);
+    const mightBeName = Boolean(!fromRef && (/\p{Lu}/u.test(word) || !chosen) && o.met);
     const maybeName = mightBeName
       ? Promise.resolve(o.met(word, word === chosen)).catch(() => null)
       : Promise.resolve(null);
@@ -327,7 +430,7 @@ export function makeWord(o) {
       if (it) {
         name = it;
         o.light(name.name);
-        if (name.name.toLowerCase() !== word.toLowerCase()) {
+        if (!lastAnswer.properName && name.name.toLowerCase() !== word.toLowerCase()) {
           const namedAnswer = await o.api('GET', '/api/dictionary/lookup?' + new URLSearchParams({ word: name.name, ...passage, places: '0' })).catch(() => null);
           if (turn !== asked || !leaf) return;
           if (namedAnswer) lastAnswer = namedAnswer;
@@ -359,11 +462,12 @@ export function makeWord(o) {
     }
   }
 
-  /** word: as selected, or '' to type one. where: { workId, textId, blockId }. origin: anchor rect/fn. bounds: page bounds rect/fn. */
+  /** word: as selected, or '' to type one. where: { workId, textId, blockId, before?, after? }. origin: anchor rect/fn. bounds: page bounds rect/fn. */
   function show(word, where, back, origin = null, bounds = null) {
     if (leaf) { leaf.destroy(); leaf = null; }
     from = back || document.activeElement;
     passage = Object.fromEntries(Object.entries(where).filter(([, v]) => v));
+    history = [];
     const cleaned = cleanWord(word);
     typedMode = !cleaned;
     came = chosen = cleaned;
@@ -393,6 +497,7 @@ export function makeWord(o) {
         leaf = null;
         asked++;
         current = '';
+        history = [];
         o.light('');
         o.onClose(leaving ? null : backEl, { outside });
       },
