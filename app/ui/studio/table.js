@@ -422,6 +422,7 @@ export function mountTable(host, route, ctx) {
           h('span', { class: 'tb-notes-anchor' }, notesEl, notesLeafEl),
           h('a', { class: 'tb-way', href: `#studio/${msId}/${chCode}?panel=sources` }, 'Sources'),
           h('a', { class: 'tb-way', href: `#studio/${msId}/${chCode}?panel=versions` }, 'Versions'),
+          h('a', { class: 'tb-way', href: `#questions/${msId}` }, 'Questions'),
           h('a', { class: 'tb-way', href: `#export/${msId}` }, 'Export')
         )
       ),

@@ -390,17 +390,22 @@ try {
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#studio/ms-tide/01`).then(() => page.reload());
     const names = page.locator('.writing-page .cm-content .tp-names'), stands = () => page.evaluate(() => { const n = getSelection().anchorNode; return (n.nodeType === 1 ? n : n.parentElement).closest('.cm-line')?.textContent ?? null; });
     const writing = () => page.evaluate(() => document.activeElement.classList.contains('cm-content'));
-    await names.getByRole('button', { name: 'Scene' }).waitFor();
+    const scene = step => names.getByRole('button', { name: 'Scene' }).waitFor().catch(async e => {
+      throw new Error(step + ' at ' + await stands() + ' with focus on ' + await focused() + ': ' + e.message);
+    });
+    await scene('arrival');
     must((await names.count()) === 1, 'more than the chapter the caret stands in has them: ' + await names.count());
     must((await writing()) && (await stands()) === '', 'the caret is not on the empty line');
     const y = async l => (await l.boundingBox()).y, next = page.locator('.writing-page .ed-opening', { hasText: 'Ebb' });
+    const nextPlan = page.locator('.ch-plan-slot[data-chapter="2"]');
+    must((await y(names)) < (await y(nextPlan)), 'the next plan comes before the current templates');
     must((await y(names)) < (await y(next)), 'the names do not lie before the next chapter');
     await page.keyboard.press('ArrowDown');
     must((await writing()) && (await stands()) === 'Ebb', 'Down did not go on to the next chapter: ' + await stands() + ' | ' + await focused());
     await names.waitFor({ state: 'hidden' });
     await page.keyboard.press('ArrowUp');
     must((await writing()) && (await stands()) === '', 'Up did not come back to the empty line: ' + await stands() + ' | ' + await focused());
-    await names.getByRole('button', { name: 'Scene' }).waitFor();
+    await scene('ArrowUp');
     // A click in the chapter below moves nothing, while the button is down or after: the room stays.
     const ebb = page.locator('.writing-page .cm-line', { hasText: 'The water went.' }), was = await y(ebb);
     const box = await ebb.evaluate(e => { const r = document.createRange(); r.selectNodeContents(e); const { x, y, height } = r.getClientRects()[0]; return { x, y, height }; }); // its words, not the air around them
@@ -413,18 +418,18 @@ try {
     must((await page.evaluate(() => getSelection().toString())) === '', 'a click selected words: ' + await page.evaluate(() => getSelection().toString()));
     await names.waitFor({ state: 'hidden' });
     await page.locator('.writing-page .cm-line.ed-blank').first().click(); // and back
-    await names.getByRole('button', { name: 'Scene' }).waitFor();
+    await scene('click');
     const word = await ebb.evaluate(line => { const r = document.createRange(), t = document.createTreeWalker(line, NodeFilter.SHOW_TEXT).nextNode(), at = t.data.indexOf('water'); r.setStart(t, at); r.setEnd(t, at + 5); const b = r.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; });
     await page.mouse.dblclick(word.x, word.y);
     must((await page.evaluate(() => getSelection().toString())) === 'water', 'a double click took other words: ' + await page.evaluate(() => getSelection().toString()));
     await page.locator('.writing-page .cm-line.ed-blank').first().click();
-    await names.getByRole('button', { name: 'Scene' }).waitFor();
+    await scene('double click');
     await page.keyboard.type('The ebb.'); // words typed here are this chapter's, though another follows
     await until(() => chapter('01') === 'The ebb.' && chapter('02') === 'The water went.', 'the typing went astray: ' + JSON.stringify([chapter('01'), chapter('02')]));
     await names.waitFor({ state: 'hidden' });
     await page.keyboard.press('Control+a');
     await page.keyboard.press('Backspace');
-    await names.getByRole('button', { name: 'Scene' }).waitFor();
+    await scene('clear');
     await page.waitForSelector('.desk-host.away'); // you have written and stopped: the first Esc is still the names’
     await page.keyboard.press('Tab');
     must((await focused()) === 'Scene', 'Tab did not go to the names: ' + await focused());
@@ -444,7 +449,7 @@ try {
     await page.keyboard.press('Control+z'); // what you typed, not the template with it
     await until(() => chapter('01').startsWith('Where: Low\n') && !chapter('01').includes('X'), 'one Ctrl+Z took the template with your words: ' + JSON.stringify(chapter('01')));
     await page.keyboard.press('Control+End'); // the last chapter, also empty
-    await names.getByRole('button', { name: 'Scene' }).waitFor();
+    await scene('last chapter');
     await page.keyboard.type('o');
     await names.waitFor({ state: 'hidden' });
     await until(() => chapter('03') === 'o', 'the names became text: ' + JSON.stringify(chapter('03')));

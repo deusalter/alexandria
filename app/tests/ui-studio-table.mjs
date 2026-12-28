@@ -66,12 +66,13 @@ await check('head links, Proof cobalt primary Write, flush days bars, click-to-c
 
   // 1. Head links all present with real routes
   const ways = await p.locator('.tb-ways .tb-way').evaluateAll((els) => els.map((e) => [e.textContent, e.getAttribute('href')]));
-  equal(ways.map(([w]) => w), ['People', 'Notes', 'Sources', 'Versions', 'Export'], 'all five head links shown');
+  equal(ways.map(([w]) => w), ['People', 'Notes', 'Sources', 'Versions', 'Questions', 'Export'], 'all six head links shown');
   ok(ways[0][1].includes('?panel=people'), 'People opens panel=people');
   ok(ways[1][1].includes('#human-memory/f/Salt%20Notes'), 'Notes opens book folder');
   ok(ways[2][1].includes('?panel=sources'), 'Sources opens panel=sources');
   ok(ways[3][1].includes('?panel=versions'), 'Versions opens panel=versions');
-  equal(ways[4][1], `#export/${t.MS}`, 'Export leads to book export');
+  equal(ways[4][1], `#questions/${t.MS}`, 'Questions leads to the book');
+  equal(ways[5][1], `#export/${t.MS}`, 'Export leads to book export');
 
   // 2. Write is the shared .primary button in Proof cobalt
   const writeStyle = await p.locator('.tb-write-btn.primary').evaluate((el) => {
