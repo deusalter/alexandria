@@ -304,8 +304,7 @@ try {
     // keeps bar open without triggering the row, stays open when moving away, and leaves on press beside / Esc / fold / Ctrl+\
     const hashBeforeEdge = await page.evaluate(() => location.hash);
     await page.mouse.move(4, 540, { steps: 10 });
-    await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true', null, { timeout: 2500 });
-    await page.waitForTimeout(160);
+    await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' && document.getElementById('head').getBoundingClientRect().left >= -1, null, { timeout: 2500 });
     await page.mouse.click(4, 540);
     await page.mouse.move(960, 540, { steps: 10 });
     await page.waitForTimeout(320);
@@ -333,8 +332,7 @@ try {
     });
     const hashBefore1280 = await page.evaluate(() => location.hash);
     await page.mouse.move(4, chY, { steps: 10 });
-    await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true', null, { timeout: 2500 });
-    await page.waitForTimeout(160);
+    await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' && document.getElementById('head').getBoundingClientRect().left >= -1, null, { timeout: 2500 });
     await page.mouse.click(4, chY);
     await page.mouse.move(640, 400, { steps: 10 });
     await page.waitForTimeout(320);
@@ -501,8 +499,7 @@ try {
     // keeps bar open (docked beside #main), embeds Chapters/Notes drawer via placeIn, and never opens the chapter underneath
     const studioHashBefore = await page.evaluate(() => location.hash);
     await page.mouse.move(4, 460, { steps: 10 });
-    await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true', null, { timeout: 2500 });
-    await page.waitForTimeout(160);
+    await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' && document.getElementById('head').getBoundingClientRect().left >= -1, null, { timeout: 2500 });
     await page.mouse.click(4, 460);
     await page.waitForFunction(() => !document.documentElement.dataset.railFolded && document.documentElement.dataset.rail === 'dock');
     await page.waitForSelector('#rail-here .pp-toc.embedded .pp-tabs', { timeout: 10000 });
