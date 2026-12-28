@@ -12,8 +12,17 @@ export function notePlace(a) {
   return { unplacedBlocks: Array.isArray(a.further) ? a.further.map(p => p?.block).filter(id => typeof id === 'string') : [] };
 }
 
-const flat = text => String(text).replaceAll('\u00ad', '').replace(/\s+/g, ' ').trim();
+const flat = text => String(text).replaceAll('\u00ad', '').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replaceAll('–', '-').replace(/\s+/g, ' ').trim();
 const name = id => typeof id === 'string' && id.trim() === id && !!id;
+
+// Each paragraph belongs to its own chapter, even if the question starts in another.
+export function anchorPlaces(anchor, first, archiveMap) {
+  if (!anchor?.quote || !/^t-[^:]+:/.test(first)) return first ? [{ ref: first, textId: anchor?.textId }] : [];
+  const foot = archiveMap?.anchorFootnotes?.get(first);
+  const blocks = !anchor.blockRefs && archiveMap ? (foot ? [foot] : archiveMap.anchorBlocks || []) : null;
+  const ids = passageBlocks({ ...anchor, ref: first }, blocks);
+  return ids?.map(ref => ({ ref, textId: ref.split(':')[0] })) ?? null;
+}
 
 // null means that the passage cannot be placed as a whole.
 export function passageBlocks(a, blocks) {
@@ -39,7 +48,7 @@ export function passageBlocks(a, blocks) {
   // Earlier questions and errands kept just the first address and sometimes
   // folded all the line breaks to spaces. Find the words in reading order.
   const quote = flat(a.quote).replace(/ …$/, ''), start = flat(bookWords(blocks[at]));
-  if (!quote || start.includes(quote)) return [first];
+  if (!quote) return [first];
   const lines = [start], ids = [first];
   let length = start.length;
   for (let i = at + 1; i < blocks.length && length < start.length + quote.length; i++) {
@@ -48,12 +57,19 @@ export function passageBlocks(a, blocks) {
     if (!name(blocks[i].id)) return null;
     ids.push(blocks[i].id); lines.push(text); length += text.length + 1;
   }
-  const joined = lines.join(' '), i = joined.indexOf(quote);
-  if (i < 0 || i >= start.length) return null;
+  // All readings begin in the same paragraph. The last possible start reaches
+  // furthest and includes every paragraph touched by the earlier readings too.
+  const joined = lines.join(' '), last = joined.lastIndexOf(quote, start.length - 1);
+  if (last < 0 || last >= start.length) return null;
+  const stops = [];
   let end = 0;
-  for (let j = 0; j < lines.length; j++) {
-    end += lines[j].length + (j ? 1 : 0);
-    if (end >= i + quote.length) return ids.slice(0, j + 1);
+  for (const line of lines) { end += line.length; stops.push(end); end++; }
+  const cut = /\n\s*\n/.exec(a.quote);
+  if (cut) {
+    const boundary = flat(a.quote.slice(0, cut.index)).length;
+    const expected = start.length - boundary;
+    // A stanza can itself contain a blank line.
+    if (expected < 0 || (!joined.startsWith(quote, expected) && !/\n\s*\n/.test(bookWords(blocks[at])))) return null;
   }
-  return null;
+  return ids.slice(0, stops.findIndex(pos => pos >= last + quote.length) + 1);
 }

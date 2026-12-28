@@ -43,96 +43,107 @@ export function makeFlow(scroller, o) {
     let gutter = Math.round((W < 1200 ? 30 : 46) * scale), measure = Math.round(avg * type.chars), chars = type.chars;
     const css = getComputedStyle(scroller), rail = Math.max(parseFloat(css.getPropertyValue('--rail-l')) || 0, parseFloat(css.getPropertyValue('--rail-r')) || 0) * scale;   // what the theme draws at the window's edge
     const least = 188 * scale, edge = 24 * scale + rail;
+    const baseRead = read, baseLine = line, baseAvg = avg;
+    const manualSize = Boolean(type.ownSize) || type.size !== 20;
+    const manualWidth = Boolean(type.ownChars) || type.chars !== 66;
+    function turnedBox(boxW, boxH, fullMode) {
+      let r = baseRead, l = baseLine, a = baseAvg, m = Math.round(baseAvg * type.chars);
+      let gtr = Math.round((boxW < 1200 ? 30 : 46) * scale);
+      let nar = boxW - 2 * edge < m + 2 * (gtr + least);
+      let fld = Math.round(76 * scale), spr = false, pOut = 0, pTop = 0, pBot = 0, eBook = false, bW = boxW, ovM = 0, op, mg, pH, tp;
+      if (fullMode) {
+        bW = boxW / Math.max(1, boxH) > 2.2 ? Math.round(boxH * 2.2) : boxW;
+        eBook = bW >= boxW - 2;
+        const leafW = bW / 2;
+        const minInner = Math.round(clamp(leafW * 0.075, 36 * scale, 72 * scale));
+        const minOuter = Math.round(clamp(leafW * 0.135, 58 * scale, 130 * scale));
+        const availCol = leafW - minInner - minOuter;
+        if (availCol >= a * 50) {
+          spr = true;
+          if (!manualSize) {
+            const targetChars = manualWidth ? clamp(type.chars, 56, 72) : clamp(type.chars, 60, 62);
+            const grown = clamp(Math.round(((leafW * 0.64) / (60 * avgRatio)) * 2) / 2, r, Math.round(28 * scale));
+            if (grown > r + 0.25 && targetChars <= 72) {
+              r = grown;
+              l = Math.round(r * type.leading);
+              a = avgRatio * r;
+            }
+          }
+          const cap = boxW >= 1500 && !manualWidth ? Math.round(leafW * 0.69) : availCol;
+          const wantChars = manualWidth ? clamp(type.chars, 56, 72) : clamp(type.chars, 56, 60);
+          m = Math.round(Math.min(a * wantChars, cap, availCol));
+          const slack = Math.max(0, leafW - m);
+          const inner = Math.round(clamp(slack * 0.24, minInner, 84 * scale));
+          fld = inner * 2;
+          pOut = Math.round(leafW - m - inner);
+        } else {
+          const minSide = Math.round(clamp(bW * 0.09, 28 * scale, 120 * scale));
+          m = Math.max(120, Math.round(Math.min(a * type.chars, bW - 2 * minSide)));
+          pOut = Math.round(Math.max(minSide, (bW - m) / 2));
+          fld = Math.round(48 * scale);
+        }
+        op = spr ? m * 2 + fld : m;
+        const outerEdge = Math.round(36 * scale);
+        const textGap = Math.round(30 * scale);
+        const roomSide = pOut - outerEdge - textGap;
+        nar = roomSide < Math.round(120 * scale);
+        ovM = nar ? 0 : Math.min(roomSide, Math.round(220 * scale));
+        mg = ovM;
+        gtr = Math.round(14 * scale);
+        const baseTop = Math.round(clamp(boxH * 0.082, 54 * scale, 92 * scale));
+        const baseBot = Math.round(clamp(boxH * 0.118, 74 * scale, 132 * scale));
+        pH = Math.max(l * 8, Math.floor((boxH - baseTop - baseBot) / l) * l);
+        const extra = Math.max(0, boxH - baseTop - baseBot - pH);
+        pTop = Math.round(baseTop + extra * 0.36);
+        pBot = Math.round(baseBot + extra * 0.64);
+        tp = pTop;
+      } else {
+        if (nar) m = Math.max(120, Math.min(m, boxW - 2 * edge - 60));
+        fld = Math.round(64 * scale);
+        const spreadOut = Math.round(clamp(boxW * 0.032, 48 * scale, 62 * scale));
+        const spreadGutter = Math.max(gtr, spreadOut + Math.round(12 * scale));
+        const room = (boxW - 2 * edge - fld - 2 * (spreadGutter + least)) / 2;
+        if (room >= a * 42) {
+          spr = true; pOut = spreadOut; gtr = spreadGutter; m = Math.round(Math.min(m, room));
+        } else {
+          pOut = nar ? Math.round(clamp(boxW * 0.024, 16 * scale, 24 * scale)) : Math.round(clamp(boxW * 0.032, 32 * scale, 52 * scale));
+          if (!nar) gtr = Math.max(gtr, pOut + Math.round(12 * scale));
+        }
+        op = spr ? m * 2 + fld : m;
+        mg = Math.round(clamp((boxW - op) / 2 - gtr - edge, 0, 320 * scale));
+        const bookGap = Math.round(clamp(boxH * 0.013, 10 * scale, 14 * scale));
+        const baseTop = Math.round(clamp(boxH * 0.036, 26 * scale, 36 * scale));
+        const baseBot = Math.round(clamp(boxH * 0.058, 42 * scale, 60 * scale));
+        const over = bookGap + baseTop, foot = 52 * scale + baseBot;
+        pH = Math.max(l * 8, Math.floor((boxH - over - foot) / l) * l);
+        const extra = Math.max(0, boxH - over - foot - pH);
+        pTop = Math.round(baseTop + extra * 0.32);
+        pBot = Math.round(baseBot + extra * 0.68);
+        tp = bookGap + pTop;
+      }
+      const sChars = Math.round(clamp(Math.round(m / Math.max(1, a) / 2) * 2, 56, 72));
+      return { read: r, line: l, avg: a, measure: m, fold: fld, pageH: pH, spread: spr, shownChars: sChars, padOut: pOut, padTop: pTop, padBot: pBot, bookW: bW, edgeBook: eBook, open: op, margin: mg, gutter: gtr, narrow: nar, overlayMargin: ovM, top: tp };
+    }
     let narrow = W - 2 * edge < measure + 2 * (gutter + least);
     let fold = Math.round(76 * scale), spread = false, padOut = 0, padTop = 0, padBot = 0, edgeBook = false, bookW = W, overlayMargin = 0;
-    let open, margin, pageH, top;
-    if (full) {
-      // Full-window open book: fills edge-to-edge up to 2.2:1; wider screens keep a quiet desk at the sides.
-      bookW = W / Math.max(1, H) > 2.2 ? Math.round(H * 2.2) : W;
-      edgeBook = bookW >= W - 2;
-      const leafW = bookW / 2;
-      const minInner = Math.round(clamp(leafW * 0.075, 36 * scale, 72 * scale));
-      const minOuter = Math.round(clamp(leafW * 0.135, 58 * scale, 130 * scale));
-      const availCol = leafW - minInner - minOuter;
-      if (availCol >= avg * 50) {
-        spread = true;
-        // Let default type grow into a large window while keeping 60-72 letters per line and generous margins.
-        const manualSize = Boolean(type.ownSize) || type.size !== 20;
-        const manualWidth = Boolean(type.ownChars) || type.chars !== 66;
-        if (!manualSize) {
-          const targetChars = manualWidth ? clamp(type.chars, 56, 72) : clamp(type.chars, 60, 62);
-          const grown = clamp(Math.round(((leafW * 0.64) / (60 * avgRatio)) * 2) / 2, read, Math.round(28 * scale));
-          if (grown > read + 0.25 && targetChars <= 72) {
-            read = grown;
-            line = Math.round(read * type.leading);
-            avg = avgRatio * read;
-          }
-        }
-        const cap = W >= 1500 && !manualWidth ? Math.round(leafW * 0.69) : availCol;
-        const wantChars = manualWidth ? clamp(type.chars, 56, 72) : clamp(type.chars, 56, 60);
-        measure = Math.round(Math.min(avg * wantChars, cap, availCol));
-        const slack = Math.max(0, leafW - measure);
-        const inner = Math.round(clamp(slack * 0.24, minInner, 84 * scale));
-        fold = inner * 2;
-        padOut = Math.round(leafW - measure - inner);
-      } else {
-        // One page that fills the window with classical margins.
-        const minSide = Math.round(clamp(bookW * 0.09, 28 * scale, 120 * scale));
-        measure = Math.max(120, Math.round(Math.min(avg * type.chars, bookW - 2 * minSide)));
-        padOut = Math.round(Math.max(minSide, (bookW - measure) / 2));
-        fold = Math.round(48 * scale);
-      }
-      open = spread ? measure * 2 + fold : measure;
-      // Keep margin notes >= 32px from the text and >= 40px from the outer paper edge; tuck inline when narrower.
-      const outerEdge = Math.round(36 * scale);
-      const textGap = Math.round(30 * scale);
-      const roomSide = padOut - outerEdge - textGap;
-      narrow = roomSide < Math.round(120 * scale);
-      overlayMargin = narrow ? 0 : Math.min(roomSide, Math.round(220 * scale));
-      margin = overlayMargin;
-      gutter = Math.round(14 * scale);
-      // Classical vertical margins: deeper foot than head, clearing overlaid bars cleanly.
-      const baseTop = Math.round(clamp(H * 0.082, 54 * scale, 92 * scale));
-      const baseBot = Math.round(clamp(H * 0.118, 74 * scale, 132 * scale));
-      pageH = Math.max(line * 8, Math.floor((H - baseTop - baseBot) / line) * line);
-      const extra = Math.max(0, H - baseTop - baseBot - pageH);
-      padTop = Math.round(baseTop + extra * 0.36);
-      padBot = Math.round(baseBot + extra * 0.64);
-      top = padTop;
+    let open, margin, pageH, top, setPage;
+    if (type.turned) {
+      const tb = turnedBox(W, H, full);
+      ({ read, line, avg, measure, fold, pageH, spread, padOut, padTop, padBot, bookW, edgeBook, open, margin, gutter, narrow, overlayMargin, top } = tb);
+      setPage = { read: tb.read, line: tb.line, avg: tb.avg, measure: tb.measure, fold: tb.fold, pageH: tb.pageH, spread: tb.spread, shownChars: tb.shownChars };
     } else {
       if (narrow) measure = Math.max(120, Math.min(measure, W - 2 * edge - 60));
-      fold = Math.round((type.turned ? 64 : 76) * scale);
-      if (type.turned) {
-        const spreadOut = Math.round(clamp(W * 0.032, 48 * scale, 62 * scale));
-        const spreadGutter = Math.max(gutter, spreadOut + Math.round(12 * scale));
-        const room = (W - 2 * edge - fold - 2 * (spreadGutter + least)) / 2;
-        if (room >= avg * 42) {
-          spread = true; padOut = spreadOut; gutter = spreadGutter; measure = Math.round(Math.min(measure, room));
-        } else {
-          padOut = narrow ? Math.round(clamp(W * 0.024, 16 * scale, 24 * scale)) : Math.round(clamp(W * 0.032, 32 * scale, 52 * scale));
-          if (!narrow) gutter = Math.max(gutter, padOut + Math.round(12 * scale));
-        }
-      }
-      open = spread ? measure * 2 + fold : measure;
+      open = measure;
       margin = Math.round(clamp((W - open) / 2 - gutter - edge, 0, 320 * scale));
-      if (type.turned) {
-        const bookGap = Math.round(clamp(H * 0.013, 10 * scale, 14 * scale));
-        const baseTop = Math.round(clamp(H * 0.036, 26 * scale, 36 * scale));
-        const baseBot = Math.round(clamp(H * 0.058, 42 * scale, 60 * scale));
-        const over = bookGap + baseTop, foot = 52 * scale + baseBot;
-        pageH = Math.max(line * 8, Math.floor((H - over - foot) / line) * line);
-        const extra = Math.max(0, H - over - foot - pageH);
-        padTop = Math.round(baseTop + extra * 0.32);
-        padBot = Math.round(baseBot + extra * 0.68);
-        top = bookGap + padTop;
-      } else {
-        const foot = 56 * scale;
-        pageH = Math.max(line * 8, Math.floor((H - foot) / line) * line);
-        top = 0;
-      }
+      const foot = 56 * scale;
+      pageH = Math.max(line * 8, Math.floor((H - foot) / line) * line);
+      top = 0;
+      const canFull = !o.beside && !scroller.parentElement?.classList.contains('beside');
+      const sp = turnedBox(canFull ? window.innerWidth : W, canFull ? window.innerHeight : H, canFull);
+      setPage = { read: sp.read, line: sp.line, avg: sp.avg, measure: sp.measure, fold: sp.fold, pageH: sp.pageH, spread: sp.spread, shownChars: sp.shownChars };
     }
     const shownChars = Math.round(clamp(Math.round(measure / Math.max(1, avg) / 2) * 2, 56, 72));
-    const g = { W, H, scale, read, line, avg, gutter, measure, chars, shownChars, narrow, spread, open, margin, fold, top, pageH, padOut, padTop, padBot, bookW, edgeBook, fullBook: full, overlayMargin, close, letters: [face, read, avg, close].join() };
+    const g = { W, H, scale, read, line, avg, gutter, measure, chars, shownChars, narrow, spread, open, margin, fold, top, pageH, padOut, padTop, padBot, bookW, edgeBook, fullBook: full, overlayMargin, close, setPage, letters: [face, read, avg, close].join() };
     syncRootClasses(g);
     return g;
   }
@@ -436,6 +447,7 @@ export function makeFlow(scroller, o) {
     under(P); P.page.classList.toggle('folded-left', !!o.foldLeft?.());
     for (const it of P.items.right) if ((!geo.fullBook && geo.narrow) || it.el.classList.contains('under')) { delete it.el.dataset.no; const m = it.last?.(); if (m) delete m.dataset.no; }   // under its line it needs no number
     for (const it of P.items.left) if ((!geo.fullBook && geo.narrow) || it.el.classList.contains('under')) it.el.querySelector('.who-no')?.remove();
+    outside(P);
     if (!geo.narrow) layoutMargins(P, { view: view(P) });
     else if (geo.fullBook) {
       layoutMargins(P, { view: view(P), tethers: false, skipBook: true });
@@ -448,7 +460,7 @@ export function makeFlow(scroller, o) {
       P.tethers.replaceChildren();
     }
     else P.tethers.replaceChildren();
-    P.furniture.replaceChildren(); P.progress = progress(P); o.furniture?.(P); outside(P); o.opens?.(P); P.end?.placed();
+    P.furniture.replaceChildren(); P.progress = progress(P); o.furniture?.(P); o.opens?.(P); P.end?.placed();
     // What a theme fixes to the window's edge is there for one chapter at a time: the one you read.
     for (const e of P.furniture.children) e.classList.toggle('at-edge', getComputedStyle(e).position === 'fixed');
     if (P === active) leafBed.sync();
@@ -546,8 +558,28 @@ export function makeFlow(scroller, o) {
     P.col.querySelector(':scope > .blank')?.remove(); P.page.style.removeProperty('--sink'); P.end?.classList.remove('alone'); anew(P); large(P); filled(P); pictures(P); level(P); keepWhole(P); pictures(P, true);
     if (P.end) { const up = [...(P.end.previousElementSibling?.getClientRects() || [])].at(-1); P.end.classList.toggle('alone', !!up && Math.abs(up.left - P.end.getBoundingClientRect().left) >= geo.measure); }
     const one = geo.measure + geo.fold; let n = Math.max(1, Math.round((P.col.scrollWidth + geo.fold) / one));
+    if (geo.spread && n === 2) {
+      const cRect = P.col.getBoundingClientRect();
+      let maxFrom = -1;
+      for (const el of P.col.children) {
+        if (el.classList.contains('blank')) continue;
+        for (const r of el.getClientRects()) {
+          if (!r.width && !r.height) continue;
+          const from = rtl(P) ? cRect.right - r.right - P.col.scrollLeft : r.left - cRect.left + P.col.scrollLeft;
+          if (from > maxFrom) maxFrom = from;
+        }
+      }
+      if (maxFrom >= 0 && maxFrom < geo.measure + geo.fold / 2) n = 1;
+    }
     if (geo.spread && n % 2) P.col.append(h('div', { class: 'blank' }));
-    P.pages = n; const sheets = geo.spread ? Math.ceil(n / 2) : n, last = P.end && [...(P.end.previousElementSibling?.getClientRects() || [])].at(-1); P.sheets = sheets; P.tail = last ? sheets - 1 - sheetOf(P, last) : 0; return sheets;
+    P.pages = n; const sheets = geo.spread ? Math.ceil(n / 2) : n, last = P.end && [...(P.end.previousElementSibling?.getClientRects() || [])].at(-1); P.sheets = sheets; P.tail = last ? sheets - 1 - sheetOf(P, last) : 0;
+    if (P.tail > 0 && last) {
+      const cRect = P.col.getBoundingClientRect();
+      const from = rtl(P) ? cRect.right - last.right - P.col.scrollLeft : last.left - cRect.left + P.col.scrollLeft;
+      P.wordPages = clamp(Math.floor((from + 2) / one) + 1, 1, n);
+    } else P.wordPages = n;
+    o.onCount?.(P);
+    return sheets;
   }
   const words = (P) => P.sheets - (P.tail || 0), high = (P) => P.page.offsetHeight - (P.end?.isConnected ? P.end.offsetHeight + geo.line * 3 : 0);   // what the chapter itself takes, in sheets or in pixels
   const progress = (P) => type.turned ? (words(P) > 1 ? Math.min(1, sheet / (words(P) - 1)) : sheet ? 1 : 0) : clamp((scroller.scrollTop - P.page.offsetTop) / Math.max(1, high(P) - geo.H), 0, 1);
@@ -649,17 +681,34 @@ export function makeFlow(scroller, o) {
     else { const y = scroller.scrollTop + first.top - scroller.getBoundingClientRect().top - geo.H * top; scroller.scrollTop = y; short = y - scroller.scrollTop; if (carrying) { still = scroller.scrollTop; into = still - active.page.offsetTop; } }   // set again while held: held where it is now
     if (P === active) know(); tell();
   }
-  async function go(id, { block, at = 0, end = at, start = !block, top = .28, come = null } = {}) {   // come: the first and the last paragraph of what you came for
+  async function go(id, { block, at = 0, end = at, start = !block, top = .28, come = null, localPage = 0, localPages = 0 } = {}) {   // come: the first and the last paragraph of what you came for
     const move = ++moving; arrive(); const P = await open(id); if (dead || move !== moving) return null; held = null;   // not before: when it cannot be brought, you are still at the same words
     if (come) P.come?.(...come);
     const momentum = wheeling || carrying; endCarry();
     const switched = !type.turned && !P.page.isConnected;
     if (switched) { for (const [, Q] of pages) Q.page?.remove(); scroller.append(P.page); dress(P); }
     active = null; setActive(P);
-    if (start) { sheet = 0; if (type.turned) P.col.scrollLeft = 0; else scroller.scrollTop = P.page.offsetTop; }
+    if (localPage > 1 && !block) {
+      if (type.turned) {
+        const ownPages = Math.max(1, P.wordPages || P.pages || 1);
+        const target = clamp(Math.round(localPage), 1, ownPages);
+        sheet = clamp(geo.spread ? Math.floor((target - 1) / 2) : target - 1, 0, Math.max(0, words(P) - 1));
+        P.col.scrollLeft = to(P, sheet);
+      } else {
+        const far = Math.max(0, high(P) - geo.H);
+        const ownPages = localPages > 1 ? localPages : (1 + Math.round(far / pageStep()));
+        const target = clamp(Math.round(localPage), 1, ownPages);
+        scroller.scrollTop = P.page.offsetTop + (ownPages > 1 ? far * ((target - 1) / (ownPages - 1)) : 0);
+      }
+    } else if (start) { sheet = 0; if (type.turned) P.col.scrollLeft = 0; else scroller.scrollTop = P.page.offsetTop; }
     settle(P);
     if (block && P.blocks.has(block)) { const el = P.blocks.get(block).el; reveal(P, el._text ? rangeOf(el, at, Math.max(at + 1, end)) || el : el, { top }); }
-    hold({ textId: id, block: block && P.blocks.has(block) ? block : null, at, top });
+    if (localPage > 1 && !block) {
+      const landed = place();
+      hold({ textId: id, block: landed?.block || null, at: landed?.at || 0, top: .02, ...(landed?.mid && { mid: landed.mid }) });
+    } else {
+      hold({ textId: id, block: block && P.blocks.has(block) ? block : null, at, top });
+    }
     if (momentum && !type.turned) carry();   // also when the chapter was on the page already
     tell(); return P;
   }
@@ -692,6 +741,8 @@ export function makeFlow(scroller, o) {
     setSheet: (n) => { sheet = clamp(n, 0, Math.max(0, (active?.sheets || 1) - 1)); },
     to,
     calm,
+    folioPair: o.folioPair,
+    bedFolios: o.bedFolios,
     canTurn: (d) => Boolean(active && ((sheet + d >= 0 && sheet + d < active.sheets) || near(active.id, d))),
     bookProgress: () => (active ? bookPlace() : 0),
     onStart(P) {
@@ -714,7 +765,7 @@ export function makeFlow(scroller, o) {
     o.onSet?.(gone); if (!at) return;
     const P = active; active = null;
     if (!type.turned && !P.page.isConnected) scroller.append(P.page);
-    setActive(P, true); for (const [, Q] of pages) if (Q.page) settle(Q);
+    setActive(P, true); o.onReflow?.(P); for (const [, Q] of pages) if (Q.page) settle(Q);
     if (type.turned && at.behind && P.tail) { sheet = P.sheets - 1; P.col.scrollLeft = to(P, sheet); settle(P); know(); tell(); return; }   // you stay on the page behind the last words
     const words = (p) => { const x = p?.block && P.blocks.get(p.block); return x && (x.el._text ? rangeOf(x.el, p.at, p.at + 1) || x.el : x.el); }, x = words(at), mid = type.turned && x && words(at.mid);
     // A line less above, and the first words of the page you turned to stand at the foot of the one before: it stays open all the same.
@@ -795,6 +846,6 @@ export function makeFlow(scroller, o) {
   let size = 0; const ro = new ResizeObserver(() => { resized(); });
   scroller.parentElement.classList.toggle('turning', type.turned); geo = geometry(); size = scroller.clientWidth * 1e5 + scroller.clientHeight; lie(); ro.observe(scroller);
 
-  return { go, turn, arrive, ending, edge, place, rejoin, settle, unfold, stay, setType, reflow, reveal, add, drop, swap, replaceBlock, updateChapter, poseLeaf: (u, d) => leafBed.pose(u, d), get active() { return active; }, get type() { return type; }, get geo() { return geo; }, get rtl() { return !!active && rtl(active); }, near, order, pageOf: (id) => { const P = pages.get(id); return P?.page ? P : null; },
+  return { go, turn, arrive, ending, edge, place, rejoin, settle, unfold, stay, setType, reflow, reveal, add, drop, swap, replaceBlock, updateChapter, poseLeaf: (u, d) => leafBed.pose(u, d), syncFolios: () => leafBed.sync(), progressOf: (P) => (P ? progress(P) : 0), get active() { return active; }, get sheetIndex() { return sheet; }, get leafBusy() { return leafBed.busy; }, get type() { return type; }, get geo() { return geo; }, get rtl() { return !!active && rtl(active); }, near, order, pageOf: (id) => { const P = pages.get(id); return P?.page ? P : null; },
     destroy() { dead = true; if (!o.beside) { document.documentElement.classList.remove('book-pages', 'book-edge'); } leafBed.destroy(); endCarry(); clearTimeout(wheelTimer); ro.disconnect(); above.disconnect(); document.fonts.removeEventListener('loadingdone', faces); scroller.removeEventListener('scroll', onScroll); scroller.removeEventListener('focusin', onFocus); scroller.removeEventListener('wheel', onWheel); scroller.removeEventListener('scrollend', onScrollEnd); for (const ev of ['pointerdown', 'touchstart']) scroller.removeEventListener(ev, endCarry); window.removeEventListener('keydown', endCarry); cancelAnimationFrame(told); pages.clear(); } };
 }

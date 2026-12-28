@@ -27,6 +27,7 @@ html[data-theme=glossa] {
 
   /* Zero highlight box: your marks use Wuxing vermilion emphasis dots */
   --hl: transparent;
+  --mark-bg: rgba(214, 166, 68, .26);
   --head-bg: #F5F1E6;
   --head-ink: #1B1A17;
 
@@ -72,6 +73,7 @@ html[data-theme=glossa][data-light=night] {
   --ground: #171614;
   --ground-2: #211F1C;
   --leaf: #171614;
+  --mark-bg: rgba(218, 166, 74, .20);
   --ink: #CFC8B8;
   --ink-soft: #A19A8B;
   --rule: #4A463D;

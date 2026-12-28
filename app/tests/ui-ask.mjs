@@ -159,7 +159,7 @@ try {
     await rests();
     const q = asked.at(-1);
     must(q.agent === 'claude' && q.prompt === 'What is this about?' && !q.threadId, `sent ${JSON.stringify(q)}`);
-    must(q.anchor.chosen && q.anchor.quote.trim() === quote && q.anchor.block && q.anchor.textId === book.text, `anchor ${JSON.stringify(q.anchor)}`);
+    must(q.anchor.chosen && q.anchor.quote.trim() === quote && q.anchor.block && q.anchor.blockRefs?.[0] === q.anchor.block && q.anchor.textId === book.text, `anchor ${JSON.stringify(q.anchor)}`);
     must((await page.locator('.asked').textContent()).replaceAll('\u00AD', '').replaceAll('\u00A0', ' ').trim() === quote, 'the words are not marked');
     const near = await page.evaluate(() =>
       Math.abs(document.querySelector('.dlg').getBoundingClientRect().top - document.querySelector('.asked').getBoundingClientRect().top),
@@ -1166,6 +1166,15 @@ try {
       must(quote === 'lamp went out.\n\nOil\ttwo jars\nWick\tone\n\nNo one came.\n\nThen it was day', `sent${backwards ? ', drawn from the end' : ''}: ${JSON.stringify(quote)}`);
       must(textId === lamp, 'it is kept in the chapter where it ends');
     }
+    await open(lamp, 'the tide ran');
+    await page.evaluate(() => {
+      getSelection().removeAllRanges();
+      for (const b of document.querySelectorAll('.column [data-block]')) {
+        const extra = document.createElement('span'); extra.dataset.x = ''; extra.textContent = 'NOTPRINTED'; b.prepend(extra);
+      }
+    });
+    const hereAt = await asks('Which page?');
+    must(hereAt.block && hereAt.blockRefs?.[0] === hereAt.block && !hereAt.quote.includes('NOTPRINTED'), JSON.stringify(hereAt));
     await open(lamp, 'the tide ran');
     const table = await page.evaluate(() => {
       const b = document.querySelector('.column .table[data-block]'), r = document.createRange();
