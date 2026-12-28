@@ -76,66 +76,25 @@ function charKinds(len, { hardRanges, bridgeRanges }) {
   return kind;
 }
 
-// ---- star spans (*, **, ***) and _ spans on a single line ----
-function parseStars(text) {
-  const opaque = PROTECTED(text);
-  const runs = [];
-  for (const m of text.matchAll(/\*+/g)) {
-    const pos = m.index, len = m[0].length;
-    if (insideOpaque(opaque, pos, pos + len)) continue;
-    const prev = pos > 0 ? text[pos - 1] : '', next = pos + len < text.length ? text[pos + len] : '';
-    const canOpen = !!next && !/\s/.test(next);
-    const canClose = !!prev && !/\s/.test(prev);
-    if (!canOpen && !canClose) continue;
-    runs.push({ pos, len, open: len, close: len, canOpen, canClose });
+// What the page shows as formatted: read by setting.js itself, so that the keys and the page never disagree about which sign
+// belongs to which. Signs in code, addresses, comments and tags are none.
+function masked(text) {
+  const { hardRanges, bridgeRanges, wikiRanges } = tokenMasks(text), chars = text.split('');
+  for (const [lo, hi] of [...hardRanges, ...bridgeRanges, ...wikiRanges]) for (let i = lo; i < hi; i++) if (/[*_=~<>\\]/.test(chars[i])) chars[i] = 'x';
+  return chars.join('');
+}
+function allSpansOf(text) {
+  const spans = [], add = (kind, p, a, b, skip = 0) => spans.push({
+    kind, openStart: p.from + skip, openEnd: p.from + skip + a, closeStart: p.to - (p.b ? skip + b : 0), closeEnd: p.to - (p.b ? skip : 0),
+    ...(kind === 'em' && { delim: text[p.from] }), ...(p.open && { unclosed: true }),
+  });
+  for (const p of pieces(masked(text), 0, [], { open: true })) {
+    if (p.kind === 'em' || p.kind === 'strong' || p.kind === 'mark') add(p.kind, p, p.a, p.b);
+    else if (p.kind === 'u') add('underline', p, p.a, p.b);
+    else if (p.kind === 'both') { add('em', p, 1, 1); add('strong', p, 2, 2, 1); }
   }
-  const stack = [], spans = [];
-  for (const r of runs) {
-    let k = r.len, usedClose = 0;
-    if (r.canClose && stack.length) {
-      for (let i = stack.length - 1; i >= 0 && k > 0; i--) {
-        const o = stack[i];
-        // Match bold (2) with 2 or 3, italic (1) with 1 or 3.
-        while (k > 0 && o.left > 0) {
-          const take = k >= 2 && o.left >= 2 ? 2 : 1;
-          const kind = take === 2 ? 'strong' : 'em';
-          // Inner edge of opener, outer edge of closer.
-          const openStart = o.pos + o.left - take, openEnd = o.pos + o.left;
-          const closeStart = r.pos + usedClose, closeEnd = closeStart + take;
-          spans.push({ kind, openStart, openEnd, closeStart, closeEnd, delim: '*' });
-          o.left -= take;
-          k -= take;
-          usedClose += take;
-          if (o.left === 0) stack.splice(i, 1);
-        }
-      }
-    }
-    if (k > 0 && r.canOpen) {
-      stack.push({ pos: r.pos + usedClose, left: k });
-    }
-  }
-  // Unclosed openers at the start of a paragraph cover through the end of the line (matching setting.js).
-  for (const o of stack) {
-    if (o.pos !== 0) continue;
-    let left = o.left, at = o.pos;
-    while (left > 0) {
-      const take = left >= 2 ? 2 : 1;
-      spans.push({
-        kind: take === 2 ? 'strong' : 'em',
-        openStart: at, openEnd: at + take,
-        closeStart: text.length, closeEnd: text.length,
-        delim: '*', unclosed: true,
-      });
-      at += take;
-      left -= take;
-    }
-  }
-  // Also recognize _..._ italic spans when not intraword.
-  for (const m of text.matchAll(/(?<![\p{L}\p{N}_])_(?=[^\s_])([^_\n]+?)(?<=[^\s\\])_(?![\p{L}\p{N}_])/gu)) {
-    const pos = m.index, end = pos + m[0].length;
-    if (insideOpaque(opaque, pos, pos + 1) || insideOpaque(opaque, end - 1, end)) continue;
-    spans.push({ kind: 'em', openStart: pos, openEnd: pos + 1, closeStart: end - 1, closeEnd: end, delim: '_' });
-  }
+  // A <u> or == that begins the paragraph and is never closed shows as signs; the keys still take it away.
+  for (const kind of ['underline', 'mark']) for (const s of parsePaired(text, kind)) if (s.unclosed && !spans.some((x) => x.openStart === s.openStart)) spans.push(s);
   return spans;
 }
 
@@ -180,7 +139,6 @@ function parsePaired(text, kind, openAny = false) {
 }
 
 const isStar = (kind) => kind === 'em' || kind === 'strong';
-const allSpansOf = (text) => [...parseStars(text), ...parsePaired(text, 'underline'), ...parsePaired(text, 'mark')];
 const sameFamily = (a, b) => a === b || (isStar(a) && isStar(b));
 
 // Check whether every editable non-whitespace content char in [a, b] on a line has `kind`.
@@ -475,7 +433,8 @@ function widenToWords(lineText, a, b, spans) {
 // images, non-<u> tags) stays unformatted; bridgeable tokens (footnotes, comments) bridge only when formatted
 // prose stands on both sides without an unformatted editable char or hard barrier between them.
 function reconcileProtected(plain, arr, masks, pkind, bridgeWs = true, other = null) {
-  for (const [lo, hi] of masks.hardRanges) {
+  // The other format of a line is only joined again where the taken one stood; round a link it stays one span.
+  if (!other) for (const [lo, hi] of masks.hardRanges) {
     for (let i = lo; i < hi; i++) arr[i] = 0;
   }
   for (const [lo, hi] of masks.bridgeRanges) {
@@ -652,6 +611,10 @@ function rewriteLine(lineText, a, b, kind, want, widened = false) {
   }
   const emDelim = !want && sawUnder && !sawStar && !intraword ? '_' : '*';
   let emitted = emitAll(plain, em, st, u, mk, emDelim, prevCh, nextCh);
+  if (!emitted.clean && kind === 'em' && !want) {   // bold that cannot stay one span round a link is written on both sides of it
+    reconcileProtected(plain, st, plainMasks, pkind, false);
+    emitted = emitAll(plain, em, st, u, mk, emDelim, prevCh, nextCh);
+  }
   if (!emitted.clean && !widened) {
     const [wa, wb] = widenToWords(lineText, a, b, spans);
     if (wa < a || wb > b) return rewriteLine(lineText, wa, wb, kind, want, true);

@@ -683,6 +683,52 @@ check('review regressions: outer dress over protected tokens, money vs math, URL
   }
 });
 
+check('the second press takes off what the first put on, in a link, a named wiki link and quotes inside a longer span', () => {
+  for (const [line, from] of [
+    ['**Read [this chronicle](https://example.org/chronicle_2) carefully.**', 'this chronicle'],
+    ['**See [[Harbour|the northern quay]] tonight.**', 'the northern quay'],
+    ['Read **[this chronicle](https://example.org/chronicle_2)** carefully.', 'Read **[this'],
+    ['**dark [[Harbour|<u>dark water</u>]] quay**.', 'dark water'],
+  ]) {
+    const ed = make(line); ed.pick(from); ed.toggle('em');
+    const on = ed.text(); if (on === line) throw new Error('nothing happened: ' + line);
+    ed.toggle('em'); equal(ed.text(), line, 'after ' + on);
+  }
+  for (const line of ['**Read (*this chronicle*) carefully.**', '**He said “*dark water*” softly.**', '*Read (**this chronicle**) carefully.*']) {
+    const inner = /\((.*)\)|“(.*)”/.exec(line), words = (inner[1] || inner[2]).replaceAll('*', ''), ed = make(line);
+    ed.pick(words); ed.toggle(line.startsWith('**') ? 'em' : 'strong');
+    equal(ed.text(), line.replace(inner[1] || inner[2], words), 'the inner signs go, the outer stay');
+  }
+});
+
+check('two thousand made-up lines: no press ever shows a sign, changes a letter, or touches the other formats', () => {
+  let seed = 11; const rnd = (n) => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) % n; };
+  const one = (a) => a[rnd(a.length)], W = ['Read', 'this', 'chronicle', 'dark', 'water', 'quay', 'tonight', 'softly'], words = (n) => Array.from({ length: n }, () => one(W)).join(' ');
+  const wraps = ['', '*', '**', '***', '<u>', '=='].map((x) => (s) => x + s + x.replace('<', '</')), own = () => one(wraps)(words(2));
+  const middle = [() => words(2), () => `[${own()}](https://e.org/a_2)`, () => `[[Harbour|${own()}]]`, () => `(${own()})`, () => `“${own()}”`];
+  const shown = (t) => {
+    const hid = new Uint8Array(t.length), on = Array.from(t, () => new Set());
+    for (const p of pieces(t, 0, [], { open: true })) {
+      hid.fill(1, p.from, p.from + (p.a || 0)); hid.fill(1, p.to - (p.b || 0), p.to);
+      for (const k of p.kind === 'both' ? ['em', 'strong'] : [p.kind]) for (let i = p.from + (p.a || 0); i < p.to - (p.b || 0); i++) on[i].add(k);
+    }
+    const at = [...t].flatMap((c, i) => hid[i] ? [] : [i]);
+    return { words: at.map((i) => t[i]).join(''), on: at.map((i) => ['em', 'strong', 'u', 'mark'].filter((k) => on[i].has(k))) };
+  };
+  for (let n = 0; n < 2000; n++) {
+    const p = [words(1), one(middle)(), words(1)], line = one([() => one(wraps)(p.join(' ')), () => p[0] + ' ' + one(wraps)(p[1]) + ' ' + p[2], () => one(wraps)(p[0] + ' ' + p[1]) + ' ' + p[2]])() + '.', was = shown(line);
+    if (/\*|==|<\/?u>/.test(was.words)) continue;
+    const at = [...line.matchAll(/[A-Za-z]+/g)].filter((m) => W.includes(m[0])), i = rnd(at.length), j = Math.min(at.length - 1, i + rnd(3)), kind = one(['em', 'strong', 'underline', 'mark']), key = kind === 'underline' ? 'u' : kind;
+    const ed = make(line), steps = [line]; ed.pickRange(at[i].index, at[j].index + at[j][0].length);
+    for (let k = 0; k < 3; k++) {
+      ed.toggle(kind); steps.push(ed.text()); const now = shown(ed.text()), said = steps.join('  →  ');
+      equal(now.words, was.words, kind + ': ' + said);
+      const rest = (x) => x.on.flatMap((all, q) => /[a-z]/i.test(x.words[q]) ? [all.filter((f) => f !== key).join()] : []);
+      equal(rest(now), rest(was), kind + ', the other formats: ' + said);
+    }
+  }
+});
+
 check('property: 64 lines across all four formats round-trip letter for letter and never alter protected syntax', () => {
   // Each row: [label, src, selOrCaret, protectedSubstrings]
   // selOrCaret: string to select, or [needle, offset] for caret-only mode
