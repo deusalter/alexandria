@@ -454,10 +454,11 @@ export function yours(archive) {
           [-gap - wide, px * 0.95],
           [-wide / 2, -up - high],
           [-wide / 2, up + high],
+          ...(first ? [[gap, -2 * high], [gap, 2 * high], [-gap - wide, -2 * high], [-gap - wide, 2 * high]] : []),
           ...(ambientSmall ? [[gap + 14, -up], [gap + 14, up], [-gap - wide - 14, -up], [-gap - wide - 14, up]] : []),
         ];
       let box = null,
-        least = first ? Infinity : 1; // only the one you chose or point at is written over something, where it is least
+        least = first ? Infinity : 1; // only a pointed or selected name can cover dots
       const had = spots.get(k) ?? 0;
       const otherDots = ambientSmall ? noteDots.filter((_, m) => m !== k) : [];
       for (const p of [had, ...places.keys()]) {
@@ -469,8 +470,9 @@ export function yours(archive) {
         if (x < 8 || x + wide > size.w - 8 || y < px + 4 || y > size.h - px - 4) continue;
         // beside the card rather than under it, though it may end above
         const hitTaken = taken.filter(t => b[0] < t[2] + padX && t[0] < b[2] + padX && b[1] < t[3] + padY && t[1] < b[3] + padY).length;
+        if (hitTaken) continue;
         const hitDots = otherDots.filter(t => b[0] < t[2] && t[0] < b[2] && b[1] < t[3] && t[1] < b[3]).length;
-        const cost = hitTaken + hitDots + (free && b[2] > free.x + free.w ? 0.5 : 0);
+        const cost = hitDots + (free && b[2] > free.x + free.w ? 0.5 : 0);
         if (cost >= least) continue;
         least = cost;
         box = b;
