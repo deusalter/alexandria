@@ -320,7 +320,7 @@ body .reading-host.turning > .page-run { overflow: hidden; height: 100%; -webkit
 :is(.read-n, .read-left):not([hidden]):not(:empty) + .read-time::before { content: '·'; margin-inline-end: var(--s-2); }
 .read-n { flex: none; cursor: pointer; }
 .read-n:hover { color: var(--ground-ink); }
-.read-left { flex: none; color: var(--ground-soft); opacity: .76; white-space: nowrap; }
+.read-left { flex: none; color: var(--ground-soft); white-space: nowrap; }
 .read-left[hidden] { display: none; }
 .read-n:not([hidden]):not(:empty) + .read-left:not([hidden]):not(:empty)::before { content: '·'; margin-inline: var(--s-2); }
 @media (max-width: 1080px) { .read-foot .read-left { display: none; } }

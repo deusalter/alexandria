@@ -38,3 +38,4 @@
 @media (forced-colors: active) { .press-own { color: CanvasText; } .press-lit { color: Highlight; } .press-at { color: Highlight; } .press-kinds svg { color: Highlight; } }
 /* In a very narrow window the pages stand above the choices, and all of it scrolls as one. */
 @media (max-width: 34.9375em) { .page.press { display: block; overflow: hidden auto; } .press-stage { height: calc(320 * var(--u)); } .press-side { overflow: visible; } }
+.press-return { min-width: calc(24 * var(--u)); }
