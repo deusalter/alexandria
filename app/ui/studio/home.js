@@ -848,14 +848,17 @@ export function mountHome(host, route, ctx) {
     if (cardN == null || !chapterByN(cardN)) cardN = openN;
 
     // 1. Focal Stage: The Open Sheet (one click -> writing where you stopped) + Narrow Plan Slip when present
-    const tail = openForm === 'draft' ? tailParagraphs(openProse, { maxChars: 1480, maxParas: 4 }) : null;
+    const wideView = typeof window !== 'undefined' && window.innerWidth >= 1500 && window.innerHeight >= 900;
+    const tail = openForm === 'draft'
+      ? tailParagraphs(openProse, wideView ? { maxChars: 1120, maxParas: 4 } : { maxChars: 680, maxParas: 3 })
+      : null;
     const openPlanPreview = openForm === 'plan' ? cleanExcerpt(planToCardText(openPlan), 520) : '';
 
     let openBodyEl;
     if (tail?.paragraphs?.length) {
       openBodyEl = h(
         'div',
-        { class: 'tb-open-prose' + (tail.fromMiddle ? ' is-continued' : '') },
+        { class: 'tb-open-prose' },
         ...tail.paragraphs.map((para, i) => {
           const isLast = i === tail.paragraphs.length - 1;
           return h('p', { class: 'tb-open-p' }, para, isLast ? h('span', { class: 'tb-caret', 'aria-hidden': 'true' }) : null);
@@ -869,31 +872,39 @@ export function mountHome(host, route, ctx) {
 
     const openTitle = openCh.title?.trim() || (isBlankTable ? '' : chapterLabel(openCh, openIdx, essay));
     const openLayers = openForm === 'draft' ? `layers-${draftLayersOf(openCh)}` : '';
+    const isFewChapters = chs.length <= 4 && ps.length <= 1;
+    root.classList.toggle('is-few-chapters', isFewChapters && !isBlankTable);
 
     const openSheetBtn = h(
-      'button',
+      'div',
       {
-        type: 'button',
         class: `tb-open-sheet form-${openForm} ${openLayers}`.trim(),
         'data-n': String(openN),
-        'aria-label': `Open ${chapterLabel(openCh, openIdx, essay)} to write`,
-        onclick: () => openChapterForWriting(openN),
       },
       h('span', { class: 'tb-reg is-tl', 'aria-hidden': 'true' }),
       h('span', { class: 'tb-reg is-br', 'aria-hidden': 'true' }),
       h(
-        'div',
-        { class: 'tb-open-top' },
+        'button',
+        {
+          type: 'button',
+          class: 'tb-open-hit',
+          'aria-label': `Open ${chapterLabel(openCh, openIdx, essay)} to write`,
+          onclick: () => openChapterForWriting(openN),
+        },
         h(
-          'span',
-          { class: 'tb-open-folio' },
-          h('span', { class: 'tb-folio-no' }, String(openIdx + 1)),
-          openPartObj ? h('span', { class: 'tb-folio-part' }, openPartObj.title) : null
+          'div',
+          { class: 'tb-open-top' },
+          h(
+            'span',
+            { class: 'tb-open-folio' },
+            h('span', { class: 'tb-folio-no' }, String(openIdx + 1)),
+            openPartObj ? h('span', { class: 'tb-folio-part' }, openPartObj.title) : null
+          ),
+          (openCh.words || 0) > 0 ? h('span', { class: 'tb-open-words' }, plural(openCh.words, 'word', 'words')) : null
         ),
-        (openCh.words || 0) > 0 ? h('span', { class: 'tb-open-words' }, plural(openCh.words, 'word', 'words')) : null
-      ),
-      openTitle ? h('h2', { class: 'tb-open-title' }, openTitle) : null,
-      openBodyEl
+        openTitle ? h('h2', { class: 'tb-open-title' }, openTitle) : null,
+        openBodyEl
+      )
     );
 
     const activeCardPlan = planNow(cardN);
@@ -1579,7 +1590,7 @@ export function mountHome(host, route, ctx) {
       reloadPlans();
     },
     focus() {
-      manuscriptCol.querySelector('.tb-open-sheet')?.focus({ preventScroll: true });
+      manuscriptCol.querySelector('.tb-open-hit')?.focus({ preventScroll: true });
     },
     async save() {
       await planLine;

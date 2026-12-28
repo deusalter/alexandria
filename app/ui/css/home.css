@@ -18,11 +18,11 @@
   width: 100%;
   min-height: calc(100vh - var(--bar-h, 64px));
   /* Exact same left and right edge as #head ("Alexandria" and its rule) */
-  padding: calc(14 * var(--u, 1px)) var(--edge) calc(24 * var(--u, 1px));
+  padding: calc(12 * var(--u, 1px)) var(--edge) calc(18 * var(--u, 1px));
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  gap: calc(16 * var(--u, 1px));
+  gap: calc(13 * var(--u, 1px));
   color: var(--ink);
 }
 
@@ -268,7 +268,7 @@ html[data-light=night] .page.studio-table {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: clamp(18px, 2vh, 26px);
+  gap: clamp(16px, 1.8vh, 22px);
 }
 
 .page.studio-table.is-blank-empty .tb-manuscript {
@@ -335,11 +335,9 @@ html[data-light=night] .page.studio-table {
   position: relative;
   display: flex;
   flex-direction: column;
-  text-align: left;
   width: 100%;
-  min-height: clamp(280px, 37vh, 345px);
-  max-height: clamp(355px, 46vh, 410px);
-  padding: clamp(18px, 2vw, 30px) clamp(22px, 2.8vw, 44px) clamp(18px, 1.8vw, 28px);
+  min-height: clamp(268px, 34vh, 326px);
+  max-height: clamp(320px, 41vh, 370px);
   box-sizing: border-box;
   background: var(--tb-paper);
   border: 1px solid var(--tb-paper-edge);
@@ -347,10 +345,31 @@ html[data-light=night] .page.studio-table {
   transition: border-color var(--dur, 120ms) ease;
 }
 
+.tb-open-hit {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+  width: 100%;
+  min-height: 0;
+  padding: clamp(16px, 1.6vw, 24px) clamp(22px, 2.5vw, 40px) clamp(16px, 1.5vw, 22px);
+  box-sizing: border-box;
+}
+
+.tb-open-hit:focus-visible {
+  outline: 2px solid var(--focus, var(--tb-here-ink)) !important;
+  outline-offset: -3px !important;
+  box-shadow: none !important;
+}
+
 @media (min-width: 1500px) and (min-height: 900px) {
   .tb-open-sheet {
-    min-height: 416px;
-    max-height: 472px;
+    min-height: 368px;
+    max-height: 412px;
+  }
+  .page.studio-table.is-few-chapters .tb-open-sheet {
+    min-height: 430px;
+    max-height: 500px;
   }
 }
 
@@ -358,6 +377,9 @@ html[data-light=night] .page.studio-table {
   flex: 1 1 auto;
   min-height: clamp(440px, 68vh, 760px);
   max-height: none;
+}
+
+.page.studio-table.is-blank-empty .tb-open-hit {
   padding: clamp(32px, 4.4vh, 56px) clamp(32px, 4.8vw, 72px);
 }
 
@@ -493,17 +515,17 @@ html[data-light=night] .page.studio-table {
 }
 
 .tb-open-sheet:hover .tb-open-words,
-.tb-open-sheet:focus-visible .tb-open-words {
+.tb-open-hit:focus-visible .tb-open-words {
   opacity: 1;
 }
 
 .tb-open-title {
-  margin: 0 0 12px;
+  margin: 0 0 10px;
   font-family: var(--f-display);
   font-style: var(--title-style, normal);
   font-weight: var(--title-weight, 400);
-  font-size: clamp(21px, calc(26 * var(--u, 1px)), 31px);
-  line-height: 1.18;
+  font-size: clamp(20px, calc(24 * var(--u, 1px)), 29px);
+  line-height: 1.16;
   letter-spacing: -0.01em;
   color: var(--ink);
 }
@@ -511,26 +533,21 @@ html[data-light=night] .page.studio-table {
 .tb-open-prose {
   flex: 1 1 auto;
   overflow: hidden;
-  max-width: 66ch;
+  max-width: 74ch;
   font-family: var(--f-text);
-  font-size: clamp(16.5px, calc(18 * var(--u, 1px)), 20.5px);
-  line-height: 1.6;
+  font-size: clamp(15.5px, calc(16.5 * var(--u, 1px)), 18.5px);
+  line-height: 1.52;
   color: var(--ink);
   display: flex;
   flex-direction: column;
-  justify-content: flex-end;
+  justify-content: flex-start;
 }
 
 @media (min-width: 1500px) and (min-height: 900px) {
   .tb-open-prose {
-    font-size: clamp(18px, calc(19.5 * var(--u, 1px)), 21.5px);
-    line-height: 1.62;
+    font-size: clamp(17.5px, calc(18.5 * var(--u, 1px)), 20px);
+    line-height: 1.54;
   }
-}
-
-.tb-open-prose.is-continued {
-  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.35) 0%, #000 10%, #000 100%);
-  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.35) 0%, #000 10%, #000 100%);
 }
 
 .tb-open-prose.is-plan-only {
@@ -545,7 +562,7 @@ html[data-light=night] .page.studio-table {
 }
 
 .tb-open-p + .tb-open-p {
-  margin-top: 0.56em;
+  margin-top: 0.46em;
   text-indent: 1.4em;
 }
 
@@ -810,7 +827,7 @@ html[data-light=night] .page.studio-table {
 .tb-sheets {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(198px, 1fr));
-  gap: 8px 20px;
+  gap: 4px 20px;
   align-items: start;
 }
 
@@ -822,27 +839,27 @@ html[data-light=night] .page.studio-table {
 /* Each slot reserves clean top headspace for sticking-out plan slips and bottom-right room for thick paper piles */
 .tb-slot {
   position: relative;
-  padding: 0 9px 18px 0;
+  padding: 0 9px 15px 0;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
 }
 
 .tb-spread.has-slips .tb-slot {
-  padding-top: 23px;
+  padding-top: 25px;
 }
 
 /* Plan slip sticking cleanly out from behind the top edge of a written chapter pile */
 .tb-sheet-slip {
   position: absolute;
   top: 0;
-  left: 18px;
+  left: 16px;
   right: 16px;
-  height: 27px;
+  height: 29px;
   z-index: 1;
   display: flex;
   align-items: flex-start;
-  padding: 4px 8px 0;
+  padding: 4px 9px 0;
   box-sizing: border-box;
   background: var(--tb-slip-bg);
   border: 1px solid var(--tb-slip-edge);
@@ -915,7 +932,7 @@ html[data-light=night] .page.studio-table {
   z-index: 2;
   display: flex;
   flex-direction: column;
-  min-height: 124px;
+  min-height: 112px;
   box-sizing: border-box;
   color: var(--ink);
   transition: border-color var(--dur, 120ms) ease;
@@ -923,7 +940,7 @@ html[data-light=night] .page.studio-table {
 
 @media (min-width: 1500px) and (min-height: 900px) {
   .tb-sheet {
-    min-height: 132px;
+    min-height: 118px;
   }
 }
 
@@ -1176,14 +1193,14 @@ html[data-theme=proof] .tb-open-sheet .tb-reg.is-br {
 }
 
 html[data-theme=proof] .tb-sheet.form-draft .tb-reg.is-sheet {
-  display: block;
-  position: static;
+  display: inline-block;
+  position: relative;
   flex: none;
   width: 8px;
   height: 8px;
   margin-left: auto;
   color: var(--p-you);
-  opacity: 0.55;
+  opacity: 0.6;
 }
 
 html[data-theme=proof] .tb-sheet.form-draft .tb-reg.is-sheet::before {
@@ -1208,8 +1225,11 @@ html[data-theme=proof] .tb-sheet.form-draft:focus-within .tb-reg.is-sheet {
 
 /* Halftone dot-screen press edge on Proof sheets (never behind text) */
 html[data-theme=proof] .tb-open-sheet {
-  padding-left: clamp(28px, 3vw, 48px);
   border-color: color-mix(in srgb, var(--p-screen) 62%, var(--rule));
+}
+
+html[data-theme=proof] .tb-open-sheet .tb-open-hit {
+  padding-left: clamp(28px, 3vw, 48px);
 }
 
 html[data-theme=proof] .tb-open-sheet::before {
