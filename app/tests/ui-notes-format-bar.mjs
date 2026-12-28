@@ -104,6 +104,7 @@ try {
       await p.keyboard.press('ArrowRight');
       equal(await p.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Bold', 'ArrowRight moves to Bold');
       await p.keyboard.press('Enter');
+      equal(await p.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Bold', 'Enter stays on Bold');
       equal(await p.getAttribute(BAR + ' button[aria-label="Bold"]', 'aria-pressed'), 'false', 'Enter toggles Bold off');
       must((await box.inputValue()).includes('*<u>==loaded with salt==</u>*'), 'Bold removed cleanly');
       await p.keyboard.press('Escape');
@@ -190,7 +191,7 @@ try {
         el.dispatchEvent(new Event('select', { bubbles: true }));
       });
       await p.waitForSelector(BAR + ':not([hidden])');
-      await p.click(BAR + ' button[aria-label="Bold"]');
+      await p.click(BAR + ':not([hidden]) button[aria-label="Bold"]');
       must((await oldBox.inputValue()).includes('**river**'), 'older day bolded via shared bar');
     } finally {
       await ctx.close();

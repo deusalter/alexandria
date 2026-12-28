@@ -597,6 +597,12 @@ check('format only prose, preserving destinations, code and table syntax', () =>
       ['Use `**foo**` here', 'Use `**foo**` here', f('Use') + ' `**foo**` ' + f('here')],
       ['%%secret%%', 'secret'], ['A %%secret%% B', 'A %%secret%% B', f('A %%secret%% B')],
     ]) {
+      const start = src.indexOf(pick);
+      const on = toggleFormatInText(src, start, start + pick.length, kind);
+      equal(on?.text ?? src, expected, kind + ' Notes on ' + src);
+      if (expected !== src) {
+        equal(toggleFormatInText(on.text, on.from, on.to, kind)?.text, src, kind + ' Notes off ' + src);
+      }
       const ed = make(src);
       ed.pick(pick);
       ed.toggle(kind);

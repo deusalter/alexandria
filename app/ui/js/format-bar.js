@@ -66,7 +66,10 @@ export function formatBar({
         if (!enabled() || !hasSelection()) return hide();
         const fromBar = bar.contains(document.activeElement);
         toggling = true;
-        try { toggle(f.kind, { fromBar }); } finally { toggling = false; }
+        try {
+          toggle(f.kind, { fromBar });
+          if (fromBar) btn.focus({ preventScroll: true });
+        } finally { toggling = false; }
         sync();
         move();
       },
@@ -82,8 +85,8 @@ export function formatBar({
     onpointerdown: (e) => e.preventDefault(),
     onclick() {
       const valid = hasSelection();
-      hide();
       focusBack?.();
+      hide();
       if (valid) fn();
     },
   }, label);
@@ -303,7 +306,7 @@ export function formatBar({
     if (at < 0 && !editorFocused()) return false;
     if (at < 0 && e.key === 'Escape') { hide(); return false; }
     if (e.key === 'Escape' || (at >= 0 && e.key === 'Tab' && (e.shiftKey ? at === 0 : at === buttons.length - 1))) {
-      hide(); focusBack?.(); return true;
+      focusBack?.(); hide(); return true;
     }
     if (at < 0 && e.key === 'Tab' && !e.shiftKey) { buttons[0].focus({ preventScroll: true }); return true; }
     if (at >= 0 && ['ArrowRight', 'ArrowLeft'].includes(e.key)) {
