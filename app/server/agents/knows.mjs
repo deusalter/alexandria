@@ -19,7 +19,7 @@ import { STOP_WORDS } from '../connections/text-utils.mjs';
 import { atomicWriteJson, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 import { inspectOwnPlansDir } from '../manuscripts/chapter-ties.mjs';
 import { closedNames, withoutNames } from '../memory/closed-names.mjs';
-import { pointedAtNow } from '../memory/as-given.mjs';
+import { pointedAtNow, stillQuoted } from '../memory/as-given.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import {
   exclusionsForAgents,
@@ -1362,11 +1362,15 @@ async function loadEarlierThreadsForRef(archiveDir, {
   const verifyThreadPrivacy = async (cand) => {
     let out = cand;
     if (out.rawQuote) {
-      const checkedQuote = await pointedAtNow(archiveDir, { ref: out.ref, quote: out.rawQuote }).catch(() => ({ quote: '' }));
-      // If the anchored passage was hidden in %%...%% / <!-- ... --> comments or removed, omit the entire thread
-      // so neither its question nor its earlier answer can leak the now-withheld words.
-      if (!checkedQuote?.quote) return null;
-      out = { ...out, quote: clipText(checkedQuote.quote, 90) };
+      // Require the original note/draft anchor to remain visibly open (`how === 'open'`).
+      // If it was hidden in comments (even while edited), changed away, or deleted, omit the entire thread
+      // so neither its question nor its earlier answer can leak the removed or withheld words.
+      const [kept] = await stillQuoted(archiveDir, [{
+        claim: out.rawQuote,
+        evidence: [{ ref: out.ref, quote: out.rawQuote }],
+      }]).catch(() => [null]);
+      if (!kept || !kept.evidence?.[0]?.quote) return null;
+      out = { ...out, quote: clipText(kept.evidence[0].quote, 90) };
     }
     if (exclusions.items.length === 0 || typeof filterPriorTurns !== 'function') return out;
     const filePath = safeResolve(archiveDir, 'summons', `${out.id}.json`);
@@ -1637,7 +1641,8 @@ export async function gatherContext(
                 : [];
             })
           : [];
-        const searchTerms = extractSearchTerms(clipped.slice(0, 1200), '', prompt, anchor?.quote || '');
+        const noteQuote = typeof anchor?.quote === 'string' ? anchor.quote.trim() : '';
+        const searchTerms = extractSearchTerms(isQuick && noteQuote ? '' : clipped.slice(0, 1200), '', prompt, noteQuote);
         const bBudget = isQuick
           ? Math.min(QUICK_B_CAP, Math.max(0, maxTotalChars - clipped.length))
           : Math.min(CAP_B, Math.max(0, maxTotalChars - clipped.length));
@@ -1872,7 +1877,8 @@ export async function gatherContext(
       }
     }
 
-    const searchTerms = extractSearchTerms(combinedText, '', prompt, typeof anchor?.quote === 'string' ? anchor.quote : '');
+    const msQuote = typeof anchor?.quote === 'string' ? anchor.quote.trim() : '';
+    const searchTerms = extractSearchTerms(isQuick && msQuote ? '' : combinedText, '', prompt, msQuote);
     const bBudget = isQuick
       ? Math.min(QUICK_B_CAP, Math.max(0, maxTotalChars - aChars))
       : Math.min(CAP_B, SHARE_B + Math.max(0, aBudget - aChars), Math.max(0, maxTotalChars - aChars));

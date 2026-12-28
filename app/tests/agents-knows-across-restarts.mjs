@@ -371,7 +371,7 @@ try {
       assert.ok(!call.prompt.includes('PRIVATE_NOTE_Q'), 'Notes Ask never leaks private folder question');
     });
 
-    await check('Notes Quick omits an earlier thread whose anchored sentence was later hidden in %% comments', async () => {
+    await check('Notes Quick omits an earlier thread when its anchored sentence is hidden, edited while hidden, or deleted', async () => {
       writeFile(tmpRoot, 'memory/notes/CompassNote.md',
         '---\ntitle: CompassNote\n---\nVisible compass.\n\nThe compass points toward HIDDENZEBRA across the harbour.\n');
       await ensureNoteIndexReady(tmpRoot, { force: true });
@@ -384,42 +384,42 @@ try {
       });
       assert.equal(first.status, 200);
 
-      // Now wrap the second sentence in %%...%% comments.
-      writeFile(tmpRoot, 'memory/notes/CompassNote.md',
-        '---\ntitle: CompassNote\n---\nVisible compass.\n\n%%The compass points toward HIDDENZEBRA across the harbour.%%\n');
-      await ensureNoteIndexReady(tmpRoot, { force: true });
+      for (const [label, body] of [
+        ['wrapped in %%', 'Visible compass.\n\n%%The compass points toward HIDDENZEBRA across the harbour.%%\n'],
+        ['edited while wrapped in %%', 'Visible compass.\n\n%%The compass points toward HIDDENZEBRA.%%\n'],
+        ['deleted entirely', 'Visible compass.\n'],
+      ]) {
+        writeFile(tmpRoot, 'memory/notes/CompassNote.md', `---\ntitle: CompassNote\n---\n${body}`);
+        await ensureNoteIndexReady(tmpRoot, { force: true });
 
-      const idx = captured.length;
-      const second = await srv2.postJson('/api/conversations', {
-        agent: 'codex',
-        place: 'notes',
-        quick: true,
-        prompt: 'Explain the compass',
-        anchor: { ref: 'note:CompassNote.md', quote: 'Visible compass.' },
-      });
-      assert.equal(second.status, 200);
-      const call = captured[idx];
-      assert.ok(!call.prompt.includes('HIDDENZEBRA'), 'earlier answer quoting now-hidden sentence must not leak');
-      assert.ok(!call.prompt.includes('HIDDENZEBRA_Q'), 'thread anchored on now-hidden sentence is omitted');
+        const idx = captured.length;
+        const second = await srv2.postJson('/api/conversations', {
+          agent: 'codex',
+          place: 'notes',
+          quick: true,
+          prompt: 'Explain the compass',
+          anchor: { ref: 'note:CompassNote.md', quote: 'Visible compass.' },
+        });
+        assert.equal(second.status, 200);
+        const call = captured[idx];
+        assert.ok(!call.prompt.includes('HIDDENZEBRA'), `${label}: earlier answer must not leak hidden/deleted words`);
+        assert.ok(!call.prompt.includes('HIDDENZEBRA_Q'), `${label}: affected thread is omitted`);
+      }
     });
 
     await check('Quick matches -ies plurals ("berries" matches "berry") and drops unrelated weather thread', async () => {
       writeFile(tmpRoot, 'memory/notes/Berries.md',
-        '---\ntitle: Berries\n---\nberry and weather.\n');
+        '---\ntitle: Berries\n---\nWild berry and cold weather.\n\nFresh berries on the dike.\n');
       await ensureNoteIndexReady(tmpRoot, { force: true });
 
       assert.equal((await srv2.postJson('/api/conversations', {
         agent: 'claude', place: 'notes', prompt: 'BERRY_Q berry?',
-        anchor: { ref: 'note:Berries.md', quote: 'berry' },
+        anchor: { ref: 'note:Berries.md', quote: 'Wild berry' },
       })).status, 200);
       assert.equal((await srv2.postJson('/api/conversations', {
         agent: 'claude', place: 'notes', prompt: 'WEATHER_Q weather?',
-        anchor: { ref: 'note:Berries.md', quote: 'weather' },
+        anchor: { ref: 'note:Berries.md', quote: 'cold weather' },
       })).status, 200);
-
-      writeFile(tmpRoot, 'memory/notes/Berries.md',
-        '---\ntitle: Berries\n---\nberries\n');
-      await ensureNoteIndexReady(tmpRoot, { force: true });
 
       const idx = captured.length;
       assert.equal((await srv2.postJson('/api/conversations', {
