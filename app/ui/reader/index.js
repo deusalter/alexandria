@@ -218,8 +218,8 @@ export function mount(host, route, ctx) {
     if (gotoOpen) updateGotoHint();
     pace?.moved(); placed = says; const m = !!here(); if (m !== marked) { marked = m; buttons.mark.textContent = m ? 'Bookmarked' : 'Bookmark'; buttons.mark.setAttribute('aria-pressed', String(m)); ribbon.hidden = !m; }
     clearTimeout(sheetKept); rested = null;
-    // Previewing rows in Contents/Search must not overwrite history until you commit the jump.
-    if (panel?.open && panel.from && !jumpedFrom) return;
+    // Previewing rows in Contents/Search or an in-flight jump must not overwrite history until the jump lands.
+    if ((jumping || (panel?.open && panel.from)) && !jumpedFrom) return;
     // The address you came by stays while its chapter is on its way; one that names a passage, until you read on.
     if (!jumpedFrom && asked && (asked.coming || (asked.passage === at.textId && !at.read))) return; asked = null;
     if (jumpedFrom && ctx.push) {
@@ -258,7 +258,16 @@ export function mount(host, route, ctx) {
   async function go(p, again = () => go(p)) { const resume = pace?.leaving(); putOut(); plate.close(true); try { const P = await flow.go(p.textId, { block: p.block, at: p.at ?? p.start ?? 0, end: p.end, localPage: p.localPage || 0, localPages: p.localPages || 0, top: p.at != null ? .02 : .3, come: p.sought || (!p.was && [p.block, p.to || p.block]) }); if (P) { bookPages.sync(P, p.goto ? 'goto' : 'jump'); flow.syncFolios(); } return true; } catch (e) { if (!dead) trouble(e, again); return false; } finally { resume?.(); } }
   let stuck = null; function trouble(e, again) { if (flow.active) say(e.message, { word: 'Try again', fn: again }); else { stuck?.remove(); stuck = ctx.stuck(e.message, () => { stuck.remove(); stuck = null; again(); }); scroller.append(stuck); } }
   const landed = (jumpedFrom = null) => { visit.ends(); at = flow.place() || at; tellPlace(jumpedFrom); };   // where you went yourself, or came back to your own place, is where you are
-  async function jump(p) { aloud?.away(); const from = leave(p.textId, true); if (await go(p, () => jump(p))) landed(from); else trail.pop(); }
+  let jumping = false;
+  async function jump(p) {
+    aloud?.away();
+    const from = leave(p.textId, true);
+    jumping = true;
+    try {
+      if (await go(p, () => jump(p))) { jumping = false; landed(from); }
+      else { jumping = false; trail.pop(); }
+    } catch (e) { jumping = false; throw e; }
+  }
   async function glance(p) { aloud?.away(); const from = leave(p.textId, true); visit.comes(true, null); if (await go(p, () => glance(p))) { at = flow.place() || at; visit.arrived(at); tellPlace(from); } else { visit.failed(); trail.pop(); } }   // a passage you look back at: your place stays where you were reading
   async function comeBack(p, again, rest = null) {
     const passage = 'visit' in p; if (passage) { visit.comes(true, null, p.visit); sought = p.sought || null; }
