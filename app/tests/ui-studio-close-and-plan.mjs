@@ -337,7 +337,25 @@ await studioSuite(({ t, check, open, here }) => [
         });
 
         await p.keyboard.press('Alt+i');
-        await p.waitForFunction(() => document.activeElement?.matches('.ch-plan-slot[data-chapter="2"].is-open .ch-plan-text'));
+        try {
+          await p.waitForFunction(() => document.activeElement?.matches('.ch-plan-slot[data-chapter="2"].is-open .ch-plan-text'));
+        } catch (err) {
+          const diag = await p.evaluate(() => {
+            const slot = document.querySelector('.ch-plan-slot[data-chapter="2"]');
+            const ae = document.activeElement;
+            const v = AX.state.page?.view;
+            return {
+              active: ae ? `${ae.tagName}.${ae.className}` : null,
+              slotClass: slot?.className || null,
+              slotRect: slot ? slot.getBoundingClientRect() : null,
+              scrollTop: v ? Math.round(v.scrollDOM.scrollTop) : null,
+              head: v?.state.selection.main.head ?? null,
+              vp: v?.viewport ?? null,
+              allSlots: [...document.querySelectorAll('.ch-plan-slot')].map((x) => `${x.dataset.chapter}:${x.className}`),
+            };
+          });
+          throw new Error(`${theme}/${spotLabel} open timeout: ${err.message} diag=${JSON.stringify(diag)}`);
+        }
         await p.waitForTimeout(250);
 
         const opened = await p.evaluate(() => {
