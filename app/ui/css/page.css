@@ -565,7 +565,7 @@ html[data-theme] .scan .text-title { font-size: calc(var(--t-5) * .84); line-hei
 /* Reading type. The open book keeps its measure while you adjust it. */
 .reading-host > .type-sheet {
   display: flex; flex-flow: column nowrap; align-items: stretch; justify-content: safe center; contain: layout style;
-  inset: 0 0 calc(48 * var(--u)) auto; --ov-base: none; width: max(41%, 450px);
+  inset: 0 0 calc(48 * var(--u)) auto; --ov-base: initial; width: max(41%, 450px);
   max-width: 100%; border: 0; border-left: 1px solid var(--rule); background: var(--leaf) var(--paper, none);
   padding: var(--s-3) 3.3%; gap: var(--s-3); overflow: auto;
 }
