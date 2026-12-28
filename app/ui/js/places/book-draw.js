@@ -1,12 +1,16 @@
-/* Theme-native Canvas renderer for one closed book lying flat on a table at true thickness.
-   Top = front cover (p. 1), bottom = back cover (last page).
-   RTL books mirror physically: curved cloth spine on the right, fore-edge and protruding slips on the left.
-   Mediums:
-     - Proof:   Proof's own two spot inks (--p-you blue, --s-claude vermilion) & 8x8 Bayer halftone (denser = longer)
-     - Mordant: copperplate etching (burin lines, cross-hatched spine, damp-paper aquatint wash)
-     - Legenda: wax coloured pencil hatching & fountain-pen ink contour
-     - Others:  crisp bookbinder ink & wash in each theme's palette
-   Caches the static book + slips base layer offscreen so hovering across 2,000 marks stays 60fps. */
+/* Theme-native Canvas renderer for one book on the table:
+   - Standing cover behind the lying book, leaning subtly against nothing you can see, large,
+     in the theme's own hand (cover picture if present, else dyed cloth with title & author).
+   - Closed flat book lying in front on the exact same table line at true thickness.
+   - Top = front cover (p. 1), bottom = back cover (last page). RTL mirrors spine to right, fore-edge to left.
+   - Mediums:
+       * Proof:   Proof's two spot inks (--p-you blue, --s-claude vermilion) & 8x8 Bayer halftone (denser = longer)
+       * Mordant: copperplate etching (burin lines, cross-hatched spine, damp-paper aquatint wash)
+       * Legenda: wax coloured pencil hatching & fountain-pen ink contour
+       * Others:  crisp bookbinder ink & wash in each theme's palette
+   Caches the static cover + book + slips base layer offscreen so hovering across 2,000 marks stays 60fps. */
+
+import { picture } from '../dom.js';
 
 const B8 = [
   0, 32, 8, 40, 2, 34, 10, 42,
@@ -85,6 +89,7 @@ function paletteFor(el, theme, dark) {
   const soft = readCssColor(el, '--ground-soft', dark ? [148, 146, 138] : [108, 100, 88]);
   const rule = readCssColor(el, '--rule', dark ? [52, 54, 62] : [206, 196, 178]);
   const ground = readCssColor(el, '--ground', dark ? [15, 16, 20] : [243, 237, 221]);
+  const leafBg = readCssColor(el, '--leaf', ground);
 
   if (dark) {
     const paper = theme === 'mordant' ? [202, 189, 164] : theme === 'legenda' ? [204, 199, 187] : [206, 201, 189];
@@ -92,7 +97,7 @@ function paletteFor(el, theme, dark) {
       paper, paperHi: mix(paper, [255, 252, 244], 0.28), paperLo: mix(paper, [20, 18, 16], 0.22),
       leaf: mix(ground, [10, 10, 14], 0.45), outline: mix(ink, [240, 236, 226], 0.15), shadow: [4, 5, 8],
       slip: [232, 228, 218], slipWarm: [214, 208, 192], slipMark: [222, 184, 66],
-      accent, you, secondInk, ink, soft, rule, ground,
+      accent, you, secondInk, ink, soft, rule, ground, leafBg,
     };
   }
   const paper = theme === 'mordant' ? [249, 244, 230] : theme === 'proof' ? [245, 244, 237] : [248, 246, 238];
@@ -100,7 +105,7 @@ function paletteFor(el, theme, dark) {
     paper, paperHi: mix(paper, [255, 255, 252], 0.55), paperLo: mix(paper, [160, 146, 124], 0.22),
     leaf: mix(ink, [46, 36, 24], 0.35), outline: mix(ink, [40, 34, 26], 0.25), shadow: [30, 24, 16],
     slip: [255, 253, 245], slipWarm: [241, 234, 216], slipMark: [208, 150, 36],
-    accent, you, secondInk, ink, soft, rule, ground,
+    accent, you, secondInk, ink, soft, rule, ground, leafBg,
   };
 }
 
@@ -205,6 +210,313 @@ function fillPencilBand(ctx, x, y, w, h, color, deepColor, rng, dense = false) {
   ctx.restore();
 }
 
+/** Word-wrap title onto a cloth cover, returning lines that fit cleanly within `maxW` and `maxLines`. */
+function wrapCoverText(ctx, text, maxW, maxLines) {
+  const words = String(text || '').trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  const lines = [];
+  let cur = '';
+  for (const w of words) {
+    const next = cur ? cur + ' ' + w : w;
+    if (cur && ctx.measureText(next).width > maxW) {
+      lines.push(cur);
+      cur = w;
+      if (lines.length >= maxLines - 1) break;
+    } else {
+      cur = next;
+    }
+  }
+  if (cur && lines.length < maxLines) lines.push(cur);
+  // Ellipsize last line if still overflowing or truncated
+  const usedWords = lines.join(' ').split(/\s+/).length;
+  let last = lines[lines.length - 1] || '';
+  if (usedWords < words.length || ctx.measureText(last).width > maxW) {
+    while (last.length > 3 && ctx.measureText(last + '…').width > maxW) last = last.slice(0, -1).trimEnd();
+    lines[lines.length - 1] = last + '…';
+  }
+  return lines;
+}
+
+/** Print a cover image through Proof's exact two-ink Bayer 8x8 halftone separation (blue + vermilion). */
+function makeProofCoverCanvas(img, W, H, pal, dark) {
+  const dot = W > 180 ? 2 : 1;
+  const cw = Math.max(40, Math.round(W / dot));
+  const ch = Math.max(60, Math.round(H / dot));
+  const src = document.createElement('canvas');
+  src.width = cw;
+  src.height = ch;
+  const sg = src.getContext('2d', { willReadFrequently: true });
+  const k = Math.max(cw / img.naturalWidth, ch / img.naturalHeight);
+  const dw = img.naturalWidth * k, dh = img.naturalHeight * k;
+  sg.imageSmoothingQuality = 'high';
+  sg.drawImage(img, (cw - dw) / 2, (ch - dh) / 2, dw, dh);
+  const d = sg.getImageData(0, 0, cw, ch).data;
+
+  const l = new Float32Array(cw * ch);
+  for (let i = 0; i < l.length; i++) l[i] = (d[i * 4] * 0.3 + d[i * 4 + 1] * 0.59 + d[i * 4 + 2] * 0.11) / 255;
+  const sorted = [...l].sort((a, b) => a - b);
+  const lo = sorted[Math.floor(sorted.length * 0.03)];
+  const hi = Math.max(lo + 0.15, sorted[Math.floor(sorted.length * 0.97)]);
+
+  const out = document.createElement('canvas');
+  out.width = cw;
+  out.height = ch;
+  const og = out.getContext('2d');
+  const imgData = og.createImageData(cw, ch);
+  const paper = pal.leafBg, blue = pal.you, red = pal.secondInk;
+  const both = dark
+    ? blue.map((v, i) => Math.max(v, red[i]))
+    : blue.map((v, i) => Math.round(v * red[i] / 255 * 0.7 + 14));
+
+  for (let y = 0; y < ch; y++) {
+    for (let x = 0; x < cw; x++) {
+      const idx = y * cw + x;
+      const v = clamp((l[idx] - lo) / (hi - lo), 0, 1);
+      const warm = Math.max(0, (d[idx * 4] - (d[idx * 4 + 1] + d[idx * 4 + 2]) / 2) / 255 * 1.5);
+      const darkTone = dark ? v : 1 - v;
+      const warmTone = dark ? warm * (0.4 + 0.6 * v) : warm;
+      const a = (dark ? darkTone * Math.max(0, 1 - warmTone * 1.4) : darkTone) > bayer(x, y);
+      const b = warmTone > bayer(x + 3, y + 5);
+      const c = a && b ? both : a ? blue : b ? red : paper;
+      const o = idx * 4;
+      imgData.data[o] = c[0];
+      imgData.data[o + 1] = c[1];
+      imgData.data[o + 2] = c[2];
+      imgData.data[o + 3] = 255;
+    }
+  }
+  og.putImageData(imgData, 0, 0);
+  return out;
+}
+
+/** Paint the large standing cover behind the lying book, resting on the exact same table line. */
+function drawStandingCover(ctx, g, { work, coverImg, theme, dark, pal, hostEl, rng }) {
+  const { coverX, coverY, coverW, coverH, isRtl, u, rnd } = g;
+  const isProof = theme === 'proof';
+  const isMordant = theme === 'mordant';
+  const isLegenda = theme === 'legenda';
+  const hasPic = !!(coverImg && coverImg.complete && coverImg.naturalWidth > 0 && work.binding !== 'cloth');
+
+  const cloth = clothTone(work.spineColor, dark);
+  const clothDark = mix(cloth, [10, 10, 14], 0.42);
+  const clothHi = mix(cloth, [248, 244, 234], dark ? 0.34 : 0.26);
+
+  // Subtle poised lean ("leaning against nothing you can see"), pivoted from its resting corner on the table line
+  const leanRad = isRtl ? 0.032 : -0.032;
+  const pivotX = isRtl ? (coverX + coverW) : coverX;
+  const pivotY = coverY + coverH;
+
+  ctx.save();
+  // Grounded contact shadow on the table line beneath the standing cover
+  const csh = ctx.createLinearGradient(coverX, pivotY - 2, coverX, pivotY + 8);
+  csh.addColorStop(0, rgb(pal.shadow, dark ? 0.56 : 0.24));
+  csh.addColorStop(1, rgb(pal.shadow, 0));
+  ctx.fillStyle = csh;
+  ctx.fillRect(coverX - 8, pivotY - 1, coverW + 16, 9);
+
+  ctx.translate(pivotX, pivotY);
+  ctx.rotate(leanRad);
+  ctx.translate(-pivotX, -pivotY);
+
+  // Soft ambient drop shadow cast sideways behind the standing cover
+  ctx.save();
+  ctx.fillStyle = rgb(pal.shadow, dark ? 0.48 : 0.16);
+  ctx.fillRect(coverX + (isRtl ? -7 : 7), coverY + 5, coverW, coverH - 5);
+  ctx.restore();
+
+  // Subtle physical board side thickness edge (left side for LTR, right for RTL)
+  const edgeW = Math.max(4, Math.round(5 * u));
+  const edgeX = isRtl ? (coverX + coverW) : (coverX - edgeW);
+  ctx.fillStyle = rgb(clothDark, 0.92);
+  ctx.fillRect(edgeX, coverY + 1, edgeW, coverH - 1);
+  ctx.fillStyle = rgb(clothHi, 0.28);
+  ctx.fillRect(edgeX + (isRtl ? edgeW - 1 : 0), coverY + 1, 1, coverH - 1);
+
+  // Cover board face
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(coverX, coverY, coverW, coverH);
+  ctx.clip();
+
+  if (hasPic) {
+    if (isProof) {
+      const printed = makeProofCoverCanvas(coverImg, coverW, coverH, pal, dark);
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(printed, coverX, coverY, coverW, coverH);
+      ctx.imageSmoothingEnabled = true;
+    } else {
+      const k = Math.max(coverW / coverImg.naturalWidth, coverH / coverImg.naturalHeight);
+      const dw = coverImg.naturalWidth * k, dh = coverImg.naturalHeight * k;
+      ctx.drawImage(coverImg, coverX + (coverW - dw) / 2, coverY + (coverH - dh) / 2, dw, dh);
+      if (isMordant) {
+        // Subtle warm paper wash vignette along cover edges
+        const vig = ctx.createLinearGradient(coverX, coverY, coverX + coverW, coverY);
+        vig.addColorStop(0, rgb(pal.shadow, 0.18));
+        vig.addColorStop(0.08, rgb(pal.shadow, 0));
+        vig.addColorStop(0.92, rgb(pal.shadow, 0));
+        vig.addColorStop(1, rgb(pal.shadow, 0.14));
+        ctx.fillStyle = vig;
+        ctx.fillRect(coverX, coverY, coverW, coverH);
+      }
+    }
+  } else {
+    // Cloth board in the book's colour with the title & author set cleanly in the upper half (visible above even thick books!)
+    if (isProof) {
+      // Proof: press-plate cloth in Proof's Bayer halftone
+      ctx.fillStyle = rgb(pal.leafBg);
+      ctx.fillRect(coverX, coverY, coverW, coverH);
+      const clothSpot = lum(cloth) < 0.35 ? pal.you : cloth;
+      ctx.fillStyle = rgb(clothSpot, dark ? 0.24 : 0.20);
+      ctx.fillRect(coverX, coverY, coverW, coverH);
+      fillHalftone(ctx, coverX, coverY, coverW, coverH, clothSpot, dark ? 0.42 : 0.36, 2, 0, 0);
+      // Crisp top/bottom accent press bars
+      fillHalftone(ctx, coverX + 12, coverY + 12, coverW - 24, 5, pal.secondInk, 0.78, 2, 3, 5);
+    } else if (isMordant) {
+      // Mordant: damp-paper cloth wash + binder's etched frame
+      const bg = ctx.createLinearGradient(coverX, coverY, coverX + coverW, coverY + coverH);
+      bg.addColorStop(0, rgb(mix(cloth, clothHi, 0.16)));
+      bg.addColorStop(0.65, rgb(cloth));
+      bg.addColorStop(1, rgb(mix(cloth, clothDark, 0.22)));
+      ctx.fillStyle = bg;
+      ctx.fillRect(coverX, coverY, coverW, coverH);
+      for (let i = 0; i < 90; i++) {
+        const px = coverX + rng() * coverW, py = coverY + rng() * coverH;
+        ctx.fillStyle = rgb(rng() < 0.5 ? clothDark : clothHi, 0.05 + rng() * 0.06);
+        ctx.beginPath();
+        ctx.ellipse(px, py, 3 + rng() * 8, 1.5 + rng() * 4, rng() * Math.PI, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (isLegenda) {
+      // Legenda: wax coloured-pencil hatched cloth
+      ctx.fillStyle = rgb(mix(cloth, pal.leafBg, dark ? 0.35 : 0.25));
+      ctx.fillRect(coverX, coverY, coverW, coverH);
+      fillPencilBand(ctx, coverX, coverY, coverW, coverH, cloth, clothDark, rng, false);
+    } else {
+      // Other 8 themes: crisp dyed cloth with subtle linen sheen
+      const bg = ctx.createLinearGradient(coverX, coverY, coverX + coverW, coverY);
+      bg.addColorStop(0, rgb(mix(cloth, clothDark, 0.16)));
+      bg.addColorStop(0.10, rgb(mix(cloth, clothHi, 0.10)));
+      bg.addColorStop(0.88, rgb(cloth));
+      bg.addColorStop(1, rgb(mix(cloth, clothDark, 0.14)));
+      ctx.fillStyle = bg;
+      ctx.fillRect(coverX, coverY, coverW, coverH);
+    }
+
+    // Subtle spine hinge groove along the binding side
+    const hingeX = isRtl ? (coverX + coverW - 12 * u) : (coverX + 12 * u);
+    ctx.strokeStyle = rgb(clothDark, 0.45);
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(hingeX, coverY);
+    ctx.lineTo(hingeX, coverY + coverH);
+    ctx.stroke();
+
+    // Lettering colour with guaranteed legibility on the cloth
+    const bgLum = isProof ? lum(pal.leafBg) : lum(cloth);
+    const onCloth = isProof
+      ? pal.ink
+      : (bgLum > 0.50 ? [28, 24, 20] : [244, 238, 224]);
+    const onClothSoft = mix(onCloth, isProof ? pal.leafBg : cloth, 0.34);
+
+    // Classic binder's stamped inner frame
+    const pad = Math.round(18 * u);
+    const fx = coverX + (isRtl ? pad : pad + 5 * u);
+    const fw = coverW - pad * 2 - 5 * u;
+    const fy = coverY + pad;
+    const fh = coverH - pad * 2;
+    ctx.strokeStyle = rgb(onCloth, isMordant ? 0.48 : isLegenda ? 0.56 : 0.36);
+    ctx.lineWidth = isLegenda ? 1.1 : 0.9;
+    if (isMordant) {
+      etchedLine(ctx, fx, fy, fx + fw, fy, rnd, 0.4, 14);
+      etchedLine(ctx, fx, fy + 4, fx + fw, fy + 4, rnd, 0.35, 14);
+      etchedLine(ctx, fx, fy + fh, fx + fw, fy + fh, rnd, 0.4, 14);
+    } else if (!isProof) {
+      ctx.strokeRect(fx + 0.5, fy + 0.5, fw - 1, fh - 1);
+      if (isLegenda) ctx.strokeRect(fx + 4.5, fy + 4.5, fw - 9, fh - 9);
+    }
+
+    // Display title & author set cleanly in the upper clear area above the lying book!
+    const css = getComputedStyle(hostEl);
+    const displayFace = css.getPropertyValue('--f-display').trim() || 'serif';
+    const labelFace = css.getPropertyValue('--f-label').trim() || 'sans-serif';
+    const titleStyle = css.getPropertyValue('--title-style').trim() || 'normal';
+    const titleWeight = css.getPropertyValue('--title-weight').trim() || '400';
+
+    const titleText = work.short || work.title || '';
+    const textW = fw - 14 * u;
+    const textX = fx + fw / 2;
+    let titlePx = clamp(Math.round(coverW * 0.135), 18, 32);
+    ctx.font = `${titleStyle} ${titleWeight} ${titlePx}px ${displayFace}`;
+    let lines = wrapCoverText(ctx, titleText, textW, 3);
+    if (lines.length >= 3 && titleText.length > 26) {
+      titlePx = Math.max(16, Math.round(titlePx * 0.80));
+      ctx.font = `${titleStyle} ${titleWeight} ${titlePx}px ${displayFace}`;
+      lines = wrapCoverText(ctx, titleText, textW, 3);
+    }
+
+    // Back plate behind Proof title so text stays razor-sharp over halftone
+    const topStart = fy + Math.round(24 * u);
+    const lineH = Math.round(titlePx * 1.16);
+    if (isProof) {
+      const boxH = lines.length * lineH + (work.author ? 28 * u : 12 * u);
+      ctx.fillStyle = rgb(pal.leafBg, 0.86);
+      ctx.fillRect(fx + 2, topStart - 10 * u, fw - 4, boxH + 10 * u);
+    }
+
+    ctx.fillStyle = rgb(onCloth, 0.96);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    lines.forEach((line, i) => {
+      ctx.fillText(line, textX, topStart + i * lineH);
+    });
+
+    if (work.author) {
+      const auPx = Math.max(12, Math.round(12.5 * u));
+      ctx.font = `400 ${auPx}px ${labelFace}`;
+      ctx.fillStyle = rgb(onClothSoft, 0.92);
+      const auY = topStart + lines.length * lineH + Math.round(10 * u);
+      const auLines = wrapCoverText(ctx, work.author, textW, 1);
+      if (auLines[0]) ctx.fillText(auLines[0], textX, auY);
+    }
+  }
+
+  // Subtle shadow cast upward by the lying book resting right in front of the cover
+  const frontTop = g.boardTopY;
+  if (frontTop < coverY + coverH && frontTop > coverY) {
+    const fgSh = ctx.createLinearGradient(0, frontTop - 16, 0, frontTop + 2);
+    fgSh.addColorStop(0, rgb(pal.shadow, 0));
+    fgSh.addColorStop(1, rgb(pal.shadow, dark ? 0.55 : 0.24));
+    ctx.fillStyle = fgSh;
+    ctx.fillRect(coverX, frontTop - 16, coverW, 20);
+  }
+  ctx.restore(); // end cover clip
+
+  // Outer cover contour in each theme's hand
+  ctx.save();
+  if (isProof) {
+    ctx.strokeStyle = rgb(pal.secondInk, 0.92);
+    ctx.lineWidth = 1.6;
+    ctx.strokeRect(coverX + 0.5, coverY + 0.5, coverW - 1, coverH - 1);
+  } else if (isMordant) {
+    ctx.strokeStyle = rgb(pal.outline, dark ? 0.45 : 0.62);
+    ctx.lineWidth = 1.05;
+    etchedLine(ctx, coverX, coverY, coverX + coverW, coverY, rnd, 0.45, 16);
+    etchedLine(ctx, coverX + coverW, coverY, coverX + coverW, coverY + coverH, rnd, 0.45, 22);
+    etchedLine(ctx, coverX, coverY, coverX, coverY + coverH, rnd, 0.45, 22);
+  } else if (isLegenda) {
+    ctx.strokeStyle = rgb(pal.you, dark ? 0.85 : 0.72);
+    ctx.lineWidth = 1.4;
+    ctx.strokeRect(coverX + 0.5, coverY + 0.5, coverW - 1, coverH - 1);
+  } else {
+    ctx.strokeStyle = rgb(pal.outline, dark ? 0.34 : 0.28);
+    ctx.lineWidth = 1;
+    ctx.strokeRect(coverX + 0.5, coverY + 0.5, coverW - 1, coverH - 1);
+  }
+  ctx.restore();
+
+  ctx.restore(); // end lean transform
+}
+
 /** Draw one paper slip sticking out of the fore-edge (right for LTR, left for RTL). */
 function drawSlip(ctx, { edgeX, sy, len, thick, tilt, isRtl, isAct, hasNote, stackCount, sRng, pal }) {
   const dir = isRtl ? -1 : 1;
@@ -213,7 +525,6 @@ function drawSlip(ctx, { edgeX, sy, len, thick, tilt, isRtl, isAct, hasNote, sta
   const notch = dir * 2.0;
 
   ctx.save();
-  // Contact shadow (slightly deeper when representing a dense cluster in a 2,000-mark book)
   ctx.fillStyle = rgb(pal.shadow, pal.ground[0] < 100 ? (isAct ? 0.72 : 0.48) : (isAct ? 0.30 : 0.18));
   ctx.beginPath();
   ctx.moveTo(sx, sy - thick / 2 + 1.8);
@@ -223,7 +534,6 @@ function drawSlip(ctx, { edgeX, sy, len, thick, tilt, isRtl, isAct, hasNote, sta
   ctx.closePath();
   ctx.fill();
 
-  // Paper slip body
   ctx.beginPath();
   ctx.moveTo(sx, sy - thick / 2);
   ctx.lineTo(ex, sy - thick / 2 + tilt);
@@ -234,7 +544,6 @@ function drawSlip(ctx, { edgeX, sy, len, thick, tilt, isRtl, isAct, hasNote, sta
   ctx.fillStyle = rgb(body, isAct ? 1 : 0.96);
   ctx.fill();
 
-  // Tip accent: written note = --p-you; highlight = warm brass/gold; active = --accent
   const tipW = isAct ? 12 : hasNote ? 7.5 : 4.5;
   const tipCol = isAct ? pal.accent : hasNote ? pal.you : pal.slipMark;
   ctx.save();
@@ -248,7 +557,6 @@ function drawSlip(ctx, { edgeX, sy, len, thick, tilt, isRtl, isAct, hasNote, sta
   ctx.lineWidth = isAct ? 1.25 : 0.7;
   ctx.stroke();
 
-  // Subtle double-sheet edge when multiple slips share the exact pixel bin
   if (!isAct && stackCount > 1) {
     ctx.strokeStyle = rgb(pal.leaf, 0.28);
     ctx.lineWidth = 0.6;
@@ -263,44 +571,90 @@ function drawSlip(ctx, { edgeX, sy, len, thick, tilt, isRtl, isAct, hasNote, sta
 }
 
 /**
- * Create a cached renderer for one flat closed book.
- * Call `renderer.render({ activeSlipIndex, hoverPage, hoverBandId })` on interaction (O(1) overlay!).
+ * Create a cached renderer for one book (standing cover behind + flat closed book on the same table line).
+ * Call `renderer.render({ activeSlipIndex, hoverPage, hoverBandId, theme, dark, u })` on interaction.
  */
-export function createFlatBookRenderer(canvas, hostEl, model) {
+export function createFlatBookRenderer(canvas, hostEl, model, onCoverLoaded = null) {
   const offscreen = document.createElement('canvas');
   let baseKey = '';
   let geom = null;
   let slipBoxes = [];
   let bandBoxes = [];
 
+  // Async cover image loader (invalidates cache cleanly when image arrives or changes)
+  let coverUrl = '';
+  let coverImg = null;
+  let coverState = 0; // increments when image finishes loading or errors
+  function syncCoverImage() {
+    const url = model.coverUrl || '';
+    if (url === coverUrl) return;
+    coverUrl = url;
+    coverImg = null;
+    if (!url) { coverState++; return; }
+    const img = picture(url, {
+      onload: () => {
+        if (coverUrl !== url) return;
+        coverImg = img;
+        coverState++;
+        baseKey = '';
+        onCoverLoaded?.();
+      },
+      onerror: () => {
+        if (coverUrl !== url) return;
+        coverImg = null;
+        coverState++;
+        baseKey = '';
+        onCoverLoaded?.();
+      },
+    });
+    if (img.complete && img.naturalWidth > 0) {
+      coverImg = img;
+      coverState++;
+      baseKey = '';
+    }
+  }
+
   function computeGeom(W, H, u) {
     const { work, pageModel } = model;
     const isRtl = work.dir === 'rtl';
-    const spineMm = work.spineMm || Math.max(8, Math.round((pageModel.total || 200) * 0.06));
-    const maxBlock = Math.max(64, Math.min(Math.round(280 * u), H - Math.round(130 * u)));
-    const scaleMm = clamp(5.2 * u, 3.6, 6.0);
-    const blockH = clamp(Math.round(spineMm * scaleMm), Math.round(44 * u), maxBlock);
-    const boardH = clamp(Math.round((6 + spineMm * 0.07) * u), 6, 10);
-    const spineW = clamp(Math.round((22 + spineMm * 0.25) * u), 20, 38);
-    const overhang = Math.round(12 * u);
+    const spineMm = work.spineMm || (pageModel.hasPages ? Math.max(8, Math.round(pageModel.total * 0.06)) : 14);
+    const bottomPad = Math.min(Math.round(H * 0.16), Math.max(52, Math.round(58 * u)));
+    const tableY = Math.round(H - bottomPad);
 
-    const tickPad = Math.min(Math.round(W * 0.22), Math.max(66, Math.round(68 * u))); // room for >=13px "p. 1" / "p. 769"
-    const slipRoom = Math.min(Math.round(W * 0.28), Math.max(64, Math.round(138 * u)));
-    const bookW = clamp(W - tickPad - slipRoom, 120, Math.round(700 * u));
+    const tickPad = pageModel.hasPages
+      ? Math.min(Math.round(W * 0.16), Math.max(78, Math.round(74 * u)))
+      : Math.round(16 * u);
+    const slipRoom = Math.min(Math.round(W * 0.24), Math.max(108, Math.round(136 * u)));
+    const bookW = clamp(W - tickPad - slipRoom, 120, Math.round(700 * Math.min(u, 1.35)));
     const bookX = isRtl ? (W - tickPad - bookW) : tickPad;
 
-    const tableY = Math.round(H - Math.max(64, Math.round(74 * u)));
-    const yBot = tableY;
-    const boardBotY = yBot - boardH;
-    const pageBotY = boardBotY;
-    const pageTopY = pageBotY - blockH;
-    const boardTopY = pageTopY - boardH;
-
+    const spineW = clamp(Math.round((22 + spineMm * 0.22) * Math.min(u, 1.35)), 20, 36);
+    const overhang = Math.round(12 * Math.min(u, 1.35));
     const pageW = Math.max(80, bookW - spineW - overhang);
     const pageX = isRtl ? (bookX + overhang) : (bookX + spineW);
     const spineX = isRtl ? (bookX + bookW - spineW) : bookX;
     const boardLeft = isRtl ? bookX : pageX - 1;
     const boardRight = isRtl ? (pageX + pageW + 1) : (bookX + bookW);
+
+    // Standing cover behind the lying book: shares the exact same tableY baseline,
+    // sized tall enough so ~two-thirds rises clearly above even thick tomes (e.g. 1280x800).
+    const coverH = clamp(Math.round(tableY - Math.round(10 * Math.min(u, 1.3))), Math.min(Math.round(tableY - 8), 180), Math.round(480 * Math.min(u, 1.35)));
+    const coverW = Math.min(Math.round(pageW * 0.62), Math.round(coverH * 0.67));
+    const coverX = Math.round(pageX + (pageW - coverW) * (isRtl ? 0.56 : 0.44));
+    const coverY = tableY - coverH;
+
+    // Lying book: true-to-scale thickness capped to ~1/3 of coverH so upper cover title is never cut in half!
+    const boardH = clamp(Math.round((5.5 + spineMm * 0.055) * Math.min(u, 1.3)), 5, 9);
+    const maxBlock = Math.max(48, Math.min(Math.round(180 * Math.min(u, 1.35)), Math.round(coverH * 0.35) - boardH * 2));
+    const minBlock = Math.max(24, Math.min(Math.round(30 * Math.min(u, 1.25)), Math.round(maxBlock * 0.45)));
+    const scaleMm = maxBlock / 48;
+    const blockH = clamp(Math.round(spineMm * scaleMm), minBlock, maxBlock);
+
+    const yBot = tableY;
+    const boardBotY = yBot - boardH;
+    const pageBotY = boardBotY;
+    const pageTopY = pageBotY - blockH;
+    const boardTopY = pageTopY - boardH;
 
     const seed = seedOf(work.id);
     const rnd = wander(seed % 9973);
@@ -315,9 +669,10 @@ export function createFlatBookRenderer(canvas, hostEl, model) {
     };
 
     return {
-      W, H, u, isRtl, spineMm, blockH, boardH, spineW, overhang,
+      W, H, u, isRtl, spineMm, blockH, boardH, spineW, overhang, bottomPad,
       bookW, bookX, tableY, yBot, boardBotY, pageBotY, pageTopY, boardTopY,
       pageX, pageW, spineX, boardLeft, boardRight,
+      coverX, coverY, coverW, coverH,
       seed, rnd, sigCount, foreEdgeAt,
     };
   }
@@ -343,7 +698,7 @@ export function createFlatBookRenderer(canvas, hostEl, model) {
     const labelFont = getComputedStyle(hostEl).getPropertyValue('--f-label').trim() || 'sans-serif';
     const pageFontPx = Math.max(13, Math.round(13 * u));
 
-    // Table surface line
+    // Table surface line (shared by standing cover and lying book)
     ctx.save();
     ctx.strokeStyle = rgb(pal.rule, 0.85);
     ctx.lineWidth = 1;
@@ -353,7 +708,10 @@ export function createFlatBookRenderer(canvas, hostEl, model) {
     else { ctx.beginPath(); ctx.moveTo(lineL, g.tableY + 0.5); ctx.lineTo(lineR, g.tableY + 0.5); ctx.stroke(); }
     ctx.restore();
 
-    // 1. Contact shadow beneath back cover
+    // 0. Standing cover behind the lying book (both resting on tableY!)
+    drawStandingCover(ctx, g, { work, coverImg, theme, dark, pal, hostEl, rng });
+
+    // 1. Contact shadow beneath back cover of the lying book
     ctx.save();
     const shGrad = ctx.createLinearGradient(g.bookX, g.yBot, g.bookX, g.yBot + 11);
     shGrad.addColorStop(0, rgb(pal.shadow, dark ? 0.62 : 0.24));
@@ -362,7 +720,6 @@ export function createFlatBookRenderer(canvas, hostEl, model) {
     ctx.fillRect(g.bookX, g.yBot, g.bookW + 2, 11);
     ctx.restore();
 
-    // Page-block clipping path (deckled uneven fore-edge on right for LTR, left for RTL)
     const tracePageBlock = () => {
       const steps = g.sigCount * 2;
       ctx.beginPath();
@@ -399,8 +756,7 @@ export function createFlatBookRenderer(canvas, hostEl, model) {
     ctx.fillStyle = pGrad;
     ctx.fillRect(g.pageX - 8, g.pageTopY, g.pageW + 16, g.blockH);
 
-    // Leaf striations
-    const leafStep = clamp(g.blockH / Math.min(pageModel.total || 200, 96), 2.1, 3.6);
+    const leafStep = clamp(g.blockH / Math.min(pageModel.total || 48, 96), 2.1, 3.6);
     const leafCount = Math.max(4, Math.floor(g.blockH / leafStep));
     const sigEvery = Math.max(4, Math.round(leafCount / g.sigCount));
     for (let i = 1; i < leafCount; i++) {
@@ -420,21 +776,42 @@ export function createFlatBookRenderer(canvas, hostEl, model) {
       }
     }
 
-    // Sitting bands (TOP = p. 1 downward)
     const maxSec = Math.max(2400, ...sittings.map(s => s.seconds || 0));
-    sittings.forEach((band, idx) => {
+    // Lay out bands with a >= 4.5px minimum height and separate adjacent/clustered sittings so each owns its own pointer target
+    const MIN_BAND_H = 4.5;
+    const laidBands = sittings.map(band => {
       const y1 = g.pageTopY + band.f0 * g.blockH;
       const y2 = g.pageTopY + band.f1 * g.blockH;
-      const hBand = Math.max(5, Math.abs(y2 - y1));
-      const bTop = clamp(Math.min(y1, y2), g.pageTopY, g.pageBotY - hBand);
+      const h = Math.max(MIN_BAND_H, Math.abs(y2 - y1));
+      const y0 = clamp(Math.min(y1, y2), g.pageTopY, Math.max(g.pageTopY, g.pageBotY - h));
+      return { band, y0, h, y1: y0 + h };
+    });
+    for (let i = 1; i < laidBands.length; i++) {
+      if (laidBands[i].y0 < laidBands[i - 1].y1) {
+        laidBands[i].y0 = laidBands[i - 1].y1;
+        laidBands[i].y1 = laidBands[i].y0 + laidBands[i].h;
+      }
+    }
+    if (laidBands.length && laidBands[laidBands.length - 1].y1 > g.pageBotY) {
+      laidBands[laidBands.length - 1].y1 = g.pageBotY;
+      laidBands[laidBands.length - 1].y0 = Math.max(g.pageTopY, laidBands[laidBands.length - 1].y1 - laidBands[laidBands.length - 1].h);
+      for (let i = laidBands.length - 2; i >= 0; i--) {
+        if (laidBands[i].y1 > laidBands[i + 1].y0) {
+          laidBands[i].y1 = laidBands[i + 1].y0;
+          laidBands[i].y0 = Math.max(g.pageTopY, laidBands[i].y1 - laidBands[i].h);
+        }
+      }
+    }
+
+    laidBands.forEach(({ band, y0: bTop, y1: bBot }, idx) => {
+      const hBand = Math.max(1, bBot - bTop);
       const bx = g.pageX - 5, bw = g.pageW + 10;
 
       if (isProof) {
-        // Proof's own TWO spot inks (--p-you blue & --s-claude vermilion) + Bayer 8x8 halftone: denser = longer!
         const isWarm = band.light === 'morning' || band.light === 'lamp' ? true : band.light === 'noon' || band.light === 'night' ? false : idx % 2 === 0;
         const spot = isWarm ? pal.secondInk : pal.you;
         const durRatio = clamp((band.seconds || 900) / maxSec, 0, 1);
-        const density = 0.20 + durRatio * 0.62; // denser screen = longer sitting!
+        const density = 0.20 + durRatio * 0.62;
         ctx.fillStyle = rgb(spot, dark ? 0.10 + durRatio * 0.10 : 0.08 + durRatio * 0.10);
         ctx.fillRect(bx, bTop, bw, hBand);
         fillHalftone(ctx, bx, bTop, bw, hBand, spot, density, 2, isWarm ? 3 : 0, isWarm ? 5 : 0);
@@ -447,7 +824,6 @@ export function createFlatBookRenderer(canvas, hostEl, model) {
         const lSpec = LIGHTS[band.light] || LIGHTS.lamp;
         fillPencilBand(ctx, bx, bTop, bw, hBand, dark ? lSpec.night : lSpec.day, lSpec.deep, rng, false);
       } else {
-        // All other 8 themes: subtle theme-native mineral wash using accent & you inks
         const useAccent = idx % 2 === 0;
         const base = useAccent ? pal.accent : pal.you;
         const durRatio = clamp((band.seconds || 900) / maxSec, 0, 1);
@@ -457,10 +833,9 @@ export function createFlatBookRenderer(canvas, hostEl, model) {
         ctx.fillRect(bx, bTop, bw, 0.8);
       }
 
-      bandBoxes.push({ band, y0: bTop, y1: bTop + hBand });
+      bandBoxes.push({ band, y0: bTop, y1: bBot });
     });
 
-    // Under-board shadow + spine crease shadow
     const topShH = Math.min(6, g.blockH * 0.16);
     if (isProof) {
       fillHalftone(ctx, g.pageX - 4, g.pageTopY, g.pageW + 8, topShH, [12, 13, 18], dark ? 0.24 : 0.15, 2, 1, 1);
@@ -564,7 +939,6 @@ export function createFlatBookRenderer(canvas, hostEl, model) {
     ctx.beginPath(); ctx.moveTo(hiJointX, g.boardTopY + 1); ctx.lineTo(hiJointX, g.yBot - 1); ctx.stroke();
     ctx.restore();
 
-    // Woven headband ticks
     const hbX = g.isRtl ? (g.pageX + g.pageW - 2) : (g.pageX - 1);
     ctx.fillStyle = rgb(pal.slip, 0.85);
     ctx.fillRect(hbX, g.pageTopY, 3, 3.5);
@@ -601,7 +975,7 @@ export function createFlatBookRenderer(canvas, hostEl, model) {
       const rx = g.isRtl ? (g.pageX + g.pageW * 0.26) : (g.pageX + g.pageW * 0.74);
       const swayDir = g.isRtl ? -1 : 1;
       const ribW = 8.5;
-      const rEndY = g.yBot + Math.round(42 * u);
+      const rEndY = g.yBot + Math.min(Math.round((g.bottomPad || 58) * 0.68), Math.round(38 * u));
       const ribCol = isProof ? pal.you : isMordant ? [156, 46, 36] : pal.accent;
       const ribDark = mix(ribCol, [10, 8, 14], 0.38);
 
@@ -633,27 +1007,27 @@ export function createFlatBookRenderer(canvas, hostEl, model) {
       ctx.lineWidth = 0.8;
       ctx.stroke();
 
-      // Ribbon page number (>= 13px!)
-      ctx.font = `${pageFontPx}px ${labelFont}`;
-      ctx.fillStyle = rgb(pal.soft, 0.95);
-      ctx.textBaseline = 'middle';
-      ctx.textAlign = g.isRtl ? 'right' : 'left';
-      ctx.fillText(`p. ${pageModel.formatPage(currentPage)}`, rx + swayDir * 24, rEndY - 7);
+      if (pageModel.hasPages) {
+        ctx.font = `${pageFontPx}px ${labelFont}`;
+        ctx.fillStyle = rgb(pal.soft, 0.95);
+        ctx.textBaseline = 'middle';
+        ctx.textAlign = g.isRtl ? 'right' : 'left';
+        ctx.fillText(`p. ${pageModel.formatPage(currentPage)}`, rx + swayDir * 24, rEndY - 7);
+      }
       ctx.restore();
     }
 
-    // 6. Protruding paper slips (bucketed cleanly at 2px when dense so 2,000 marks stays crisp & 60fps!)
+    // 6. Protruding paper slips
     slipBoxes = [];
     if (slips.length > 0) {
       const bins = new Map();
-      const binSize = slips.length > 120 ? 2 : 0; // exact for <=120 marks, 2px bucketed for 2,000 marks
+      const binSize = slips.length > 120 ? 2 : 0;
       slips.forEach((a, idx) => {
         const sy = g.pageTopY + a.f * g.blockH;
         const key = binSize ? Math.round(sy / binSize) : idx;
         const prev = bins.get(key);
-        if (!prev) {
-          bins.set(key, { a, idx, sy, count: 1, indices: [idx] });
-        } else {
+        if (!prev) bins.set(key, { a, idx, sy, count: 1, indices: [idx] });
+        else {
           prev.count++;
           prev.indices.push(idx);
           if (a.hasNote && !prev.a.hasNote) { prev.a = a; prev.idx = idx; }
@@ -683,26 +1057,29 @@ export function createFlatBookRenderer(canvas, hostEl, model) {
       }
     }
 
-    // 7. Page-edge ticks beside the spine (>= 13px!)
-    ctx.save();
-    ctx.font = `${pageFontPx}px ${labelFont}`;
-    ctx.fillStyle = rgb(pal.soft, 0.90);
-    ctx.textAlign = g.isRtl ? 'left' : 'right';
-    const tickX = g.isRtl ? (g.bookX + g.bookW + 12) : (g.bookX - 12);
-    ctx.textBaseline = 'top';
-    ctx.fillText('p. 1', tickX, g.pageTopY);
-    ctx.textBaseline = 'bottom';
-    const endLabel = (pageModel.complete ? '' : '~') + 'p. ' + pageModel.formatPage(pageModel.total);
-    ctx.fillText(endLabel, tickX, g.pageBotY);
-    ctx.restore();
+    // 7. Page-edge ticks beside the spine (>= 13px; omitted when a book has no pages yet)
+    if (pageModel.hasPages) {
+      ctx.save();
+      ctx.font = `${pageFontPx}px ${labelFont}`;
+      ctx.fillStyle = rgb(pal.soft, 0.90);
+      ctx.textAlign = g.isRtl ? 'left' : 'right';
+      const tickX = g.isRtl ? (g.bookX + g.bookW + 12) : (g.bookX - 12);
+      ctx.textBaseline = 'top';
+      ctx.fillText('p. 1', tickX, g.pageTopY);
+      ctx.textBaseline = 'bottom';
+      const endLabel = (pageModel.complete ? '' : '~') + 'p. ' + pageModel.formatPage(pageModel.total);
+      ctx.fillText(endLabel, tickX, g.pageBotY);
+      ctx.restore();
+    }
   }
 
-  function render({ activeSlipIndex = -1, hoverPage = null, theme = 'proof', dark = false, u = 1 } = {}) {
+  function render({ activeSlipIndex = -1, hoverPage = null, hoverBand = null, theme = 'proof', dark = false, u = 1 } = {}) {
+    syncCoverImage();
     const rect = canvas.getBoundingClientRect();
     const W = Math.max(260, Math.round(rect.width));
-    const H = Math.max(180, Math.round(rect.height));
+    const H = Math.max(240, Math.round(rect.height));
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const key = [W, H, dpr, theme, dark, u.toFixed(2), model.revision].join('|');
+    const key = [W, H, dpr, theme, dark, u.toFixed(2), model.revision, coverState].join('|');
 
     if (key !== baseKey) {
       baseKey = key;
@@ -724,8 +1101,76 @@ export function createFlatBookRenderer(canvas, hostEl, model) {
     const labelFont = getComputedStyle(hostEl).getPropertyValue('--f-label').trim() || 'sans-serif';
     const pageFontPx = Math.max(13, Math.round(13 * u));
 
-    // Overlay 1: Hovered page slice ("a press on the pages opens at that place")
-    if (hoverPage && typeof hoverPage.frac === 'number') {
+    // Overlay 1: Sitting band under the pointer ("17 Dec, 48 min, p. 205 to 262")
+    if (hoverBand && hoverBand.id) {
+      const box = bandBoxes.find(b => b.band.id === hoverBand.id);
+      if (box) {
+        const yMid = (box.y0 + box.y1) / 2;
+        const feTop = geom.foreEdgeAt(box.y0), feBot = geom.foreEdgeAt(box.y1);
+        const sx0 = geom.isRtl ? Math.min(feTop, feBot) : geom.pageX;
+        const sx1 = geom.isRtl ? (geom.pageX + geom.pageW) : Math.max(feTop, feBot);
+
+        ctx.save();
+        ctx.fillStyle = rgb(pal.accent, dark ? 0.16 : 0.12);
+        ctx.fillRect(sx0, box.y0, sx1 - sx0, box.y1 - box.y0);
+        ctx.strokeStyle = rgb(pal.accent, 0.95);
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(sx0, Math.round(box.y0) + 0.5);
+        ctx.lineTo(sx1, Math.round(box.y0) + 0.5);
+        ctx.moveTo(sx0, Math.round(box.y1) - 0.5);
+        ctx.lineTo(sx1, Math.round(box.y1) - 0.5);
+        ctx.stroke();
+
+        // Crisp evening readout placed cleanly above the lying book's top edge (never colliding with slips!)
+        if (hoverBand.label) {
+          const text = hoverBand.label;
+          ctx.font = `${pageFontPx}px ${labelFont}`;
+          const tw = ctx.measureText(text).width;
+          const padX = 8, padY = 4;
+          const chipH = pageFontPx + padY * 2;
+          const chipW = tw + padX * 2;
+          const dir = geom.isRtl ? -1 : 1;
+          // Anchor right beside the fore-edge if room, else cleanly at the top-right shoulder of the lying book
+          const feMid = geom.foreEdgeAt(yMid);
+          const roomRight = geom.isRtl ? (feMid - 14) : (W - feMid - 14);
+          let cx, cy;
+          if (roomRight >= chipW + 16 && !model.slips.length) {
+            cx = geom.isRtl ? (feMid - 16 - chipW) : (feMid + 16);
+            cy = clamp(yMid - chipH / 2, geom.pageTopY - 4, geom.pageBotY - chipH + 4);
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(feMid + dir * 2, Math.round(yMid) + 0.5);
+            ctx.lineTo(feMid + dir * 16, Math.round(yMid) + 0.5);
+            ctx.stroke();
+          } else {
+            // Sit cleanly right above the fore-edge end of the top cover, clear of slips & standing cover
+            const wantX = geom.isRtl ? geom.bookX : Math.max(geom.coverX + geom.coverW + 12, geom.boardRight - chipW);
+            cx = clamp(wantX, 6, Math.max(6, W - chipW - 6));
+            cy = Math.max(8, geom.boardTopY - chipH - 10);
+            ctx.lineWidth = 1;
+            ctx.setLineDash([2, 3]);
+            ctx.beginPath();
+            const stemX = clamp(cx + chipW * 0.5, geom.pageX + 20, geom.pageX + geom.pageW - 8);
+            ctx.moveTo(stemX, cy + chipH);
+            ctx.lineTo(stemX, box.y0);
+            ctx.stroke();
+            ctx.setLineDash([]);
+          }
+          ctx.fillStyle = rgb(pal.ground, 0.94);
+          ctx.fillRect(cx, cy, chipW, chipH);
+          ctx.strokeStyle = rgb(pal.accent, 0.72);
+          ctx.lineWidth = 1;
+          ctx.strokeRect(cx + 0.5, cy + 0.5, chipW - 1, chipH - 1);
+          ctx.fillStyle = rgb(pal.ink, 0.98);
+          ctx.textBaseline = 'middle';
+          ctx.textAlign = 'left';
+          ctx.fillText(text, cx + padX, cy + chipH / 2 + 0.5);
+        }
+        ctx.restore();
+      }
+    } else if (hoverPage && typeof hoverPage.frac === 'number') {
+      // Overlay 1b: Hovered unread/plain page slice
       const hy = geom.pageTopY + clamp(hoverPage.frac, 0, 1) * geom.blockH;
       const fe = geom.foreEdgeAt(hy);
       const sx = geom.isRtl ? fe : geom.pageX;
@@ -749,14 +1194,12 @@ export function createFlatBookRenderer(canvas, hostEl, model) {
 
       if (hoverPage.label) {
         ctx.font = `${pageFontPx}px ${labelFont}`;
-        ctx.fillStyle = rgb(pal.ink, 0.96);
         ctx.textBaseline = 'middle';
         ctx.textAlign = geom.isRtl ? 'right' : 'left';
         const tx = tagEnd + dir * 6;
-        // Subtle background halo so hover text never fights slips
         const tw = ctx.measureText(hoverPage.label).width;
         const bx = geom.isRtl ? tx - tw - 6 : tx - 4;
-        ctx.fillStyle = rgb(pal.ground, 0.88);
+        ctx.fillStyle = rgb(pal.ground, 0.90);
         ctx.fillRect(bx, hy - pageFontPx * 0.72, tw + 10, pageFontPx * 1.44);
         ctx.fillStyle = rgb(pal.ink, 0.96);
         ctx.fillText(hoverPage.label, tx, hy + 0.5);
@@ -806,7 +1249,7 @@ export function createFlatBookRenderer(canvas, hostEl, model) {
 
   function hitTest(px, py) {
     if (!geom) return null;
-    // 1. Check protruding slips first (closest vertical match within slip region)
+    // 1. Check protruding slips first
     if (slipBoxes.length) {
       let best = null, bestDist = Infinity;
       for (const sb of slipBoxes) {
@@ -818,21 +1261,42 @@ export function createFlatBookRenderer(canvas, hostEl, model) {
       if (best) return { kind: 'slip', index: best.index };
     }
 
-    // 2. Check page block (clicking/hovering pages opens at that exact place)
+    // 2. Check lying book page block (bands + pages)
     if (py >= geom.pageTopY && py <= geom.pageBotY) {
       const fe = geom.foreEdgeAt(py);
       const minX = geom.isRtl ? fe : geom.pageX;
       const maxX = geom.isRtl ? (geom.pageX + geom.pageW) : fe;
       if (px >= minX && px <= maxX) {
         const frac = clamp((py - geom.pageTopY) / Math.max(1, geom.blockH), 0, 1);
-        const hitBand = bandBoxes.find(b => py >= b.y0 && py <= b.y1)?.band || null;
+        // First check direct containment inside each separated band (>= 4.5px each); only if between bands, allow 2px slack
+        let hitBand = null, bestDist = Infinity;
+        for (const b of bandBoxes) {
+          if (py >= b.y0 && py <= b.y1) {
+            const d = Math.abs(py - (b.y0 + b.y1) * 0.5);
+            if (d < bestDist) { bestDist = d; hitBand = b.band; }
+          }
+        }
+        if (!hitBand) {
+          for (const b of bandBoxes) {
+            if (py >= b.y0 - 2 && py <= b.y1 + 2) {
+              const d = Math.abs(py - (b.y0 + b.y1) * 0.5);
+              if (d < bestDist) { bestDist = d; hitBand = b.band; }
+            }
+          }
+        }
         return { kind: 'page', frac, band: hitBand };
       }
     }
+
+    // 3. Check standing cover behind the lying book (clicking it opens the book!)
+    if (py >= geom.coverY && py <= geom.boardTopY && px >= geom.coverX && px <= geom.coverX + geom.coverW) {
+      return { kind: 'cover' };
+    }
+
     return null;
   }
 
   function invalidate() { baseKey = ''; }
 
-  return { render, hitTest, invalidate, get geom() { return geom; } };
+  return { render, hitTest, invalidate, get geom() { return geom; }, get bandBoxes() { return bandBoxes; } };
 }
