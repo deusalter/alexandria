@@ -850,7 +850,9 @@ export function mount(host, route, ctx) {
       // So does Back from a second passage to the first, or Back across a jump that pushed onto browser history.
       const q = r.query?.get?.('at'), top = trail.at(-1), first = !!top && 'visit' in top && (q ? top.q === q : !!r.state?.block && top.block === r.state.block);
       const same = r.restored && ((r.arg === flow.active?.id && (yours(r) || first)) || (!!top?.pushed && top.textId === r.arg));
-      const hop = () => { let step = null; if (!same) leave(r.arg); else if (trail.at(-1)?.textId === r.arg && (trail.at(-1).to === r.arg || trail.at(-1).pushed)) step = trail.pop(); show(r, hop).then((there) => { if (there || dead) return; if (!same) trail.pop(); else if (step) trail.push(step); }); }; hop(); } return true; },
+      const isVisit = Boolean(q || (r.state && 'visit' in r.state));
+      const pushTrail = !same && r.dir !== 'back' && (!r.restored || isVisit);
+      const hop = () => { let step = null; if (pushTrail) leave(r.arg); else if (same && trail.at(-1)?.textId === r.arg && (trail.at(-1).to === r.arg || trail.at(-1).pushed)) step = trail.pop(); show(r, hop).then((there) => { if (there || dead) return; if (pushTrail) trail.pop(); else if (step) trail.push(step); }); }; hop(); } return true; },
     // Drawn again in the same place (another theme, a window opened over it): the same words stay under the eye.
     again() { plate.close(true); const p = at; setFace(); flow.setType(tuned(), p); if (p && p.block == null && !flow.type.turned) flow.edge(false); panel.again(); passage.again(); tellPlace(); paint(); aloud?.draw(); if (flow.active) ctx.opened?.(flow.active); },
     // The archive was read again: marks made, changed or taken away elsewhere, and what agents say, are followed on the pages that are here.

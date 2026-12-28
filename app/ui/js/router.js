@@ -126,11 +126,12 @@ export function historyList(dir = 'back', limit = 10) {
   return out;
 }
 
-function arrive(restore = null) {
+function arrive(restore = null, dir = null) {
   const r = parse(location.hash);
   if (state.route && state.route.hash === r.hash && restore == null) return;
   r.state = trail.entries[trail.at].state || null;
   r.restored = restore != null; // you were here before, and are put back where you were
+  r.dir = dir;
   state.route = r;
   emit('route', { restore });
 }
@@ -255,8 +256,9 @@ function onBrowserMove() {
   }
   if (known && known.hash === here) {
     if (st.ax === trail.at && state.route && state.route.hash === here) return;
+    const dir = st.ax < trail.at ? 'back' : 'forward';
     leaveMark(); trail.at = st.ax; saveTrail();
-    arrive(known.scroll || 0);
+    arrive(known.scroll || 0, dir);
     return;
   }
   if (state.route && state.route.hash === here) return;
