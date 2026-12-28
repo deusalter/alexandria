@@ -45,8 +45,13 @@ export default async function visit({ page: p, shot }) {
   await p.locator('.nc-list .nc-note[data-id]').last().click();
   await p.waitForSelector('.sheet .md-block');
   await p.waitForFunction(() => document.querySelector('.nc-list')?.scrollTop > 0);
-  assert.equal(await p.locator('.nc-up a').count(), 4);
-  assert.ok(await p.locator('.nc-here').evaluate(el => el.getBoundingClientRect().top > 0));
+  for (const anc of ['The Tidal Atlas', 'The Tidal Atlas/Research', 'The Tidal Atlas/Research/Charts', 'The Tidal Atlas/Research/Charts/Admiralty', 'The Tidal Atlas/Research/Charts/Admiralty/Estuaries']) {
+    assert.equal(await p.locator(`.nc-tree a.nc-dir[data-id="${anc}"]`).getAttribute('aria-expanded'), 'true');
+  }
+  assert.ok(await p.locator('.nc-tree .nc-note.on').evaluate(el => {
+    const r = el.getBoundingClientRect(), lr = document.querySelector('.nc-list').getBoundingClientRect();
+    return r.top >= lr.top - 2 && r.bottom <= lr.bottom + 2;
+  }));
   await go('studio/' + ms + '/03');
   await p.waitForFunction(() => window.AX?.state.page?.view);
   await p.evaluate(() => AX.state.page.view.focus());

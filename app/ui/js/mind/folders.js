@@ -108,6 +108,7 @@ const ancestorsOf = folder => {
   return out;
 };
 let autoExpandedFor = null; // route key whose ancestors were already expanded on navigation
+let treeSpot = null, fromTree = ''; // kept across navigations so clicking in the tree does not jump it
 
 const onlyPictures = f => !f.notes && f.pictures > 0 && f.pictures === f.attachments;
 const counted = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' }), // Day 2 comes before Day 10, and apple before Zoo
@@ -279,7 +280,16 @@ export function column(P) {
   });
   const seek = on => P.page.classList.toggle('seeking', !!((seekingAt = on ? location.hash : null) && sought.trim()));
   seek(seekingAt === location.hash);
-  list.addEventListener('click', e => e.target.closest('a') && (seek(false), (P.page.scrollTop = 0)));
+  list.addEventListener('click', e => {
+    const a = e.target.closest('a');
+    if (!a) return;
+    if (a.closest('.nc-tree')) {
+      fromTree = a.getAttribute('href') || '';
+      treeSpot = sightOf(list);
+    }
+    seek(false);
+    P.page.scrollTop = 0;
+  });
   P.stop.push(() => (clearTimeout(timer), clearTimeout(telling)));
   P.seek = words => {
     told = '';
@@ -308,7 +318,14 @@ export function column(P) {
     foot = (to, name) => h('a', { class: 'mbt', href: HOME + '/' + to, 'aria-current': here === to ? 'page' : null }, name);
   P.col.append(top, list, h('div', { class: 'nc-foot' }, foot('templates', 'Templates'), foot('trash', 'Trash')));
   if (moving) top.querySelector('button').focus({ preventScroll: true }); // you are putting it somewhere: here, or in a folder of the list under this
-  let brought = '', shownFor = ''; // the page the list has brought you to, and the words it was last looked through for
+  let placed = false, shownFor = ''; // whether the column has settled for this page, and the words it was last looked through for
+  const hideShortLeaders = () => {
+    const min = 24 * (parseFloat(getComputedStyle(list).getPropertyValue('--u')) || 1);
+    for (const dot of list.querySelectorAll('.nc-dir > i')) dot.classList.toggle('bare', dot.getBoundingClientRect().width < min);
+  };
+  const sized = new ResizeObserver(hideShortLeaders);
+  sized.observe(list);
+  P.stop.push(() => { sized.disconnect(); if (!P.find.value.trim() && list.childElementCount) treeSpot = sightOf(list); });
   const entry = (n, depth) =>
     keyedEl(
       'note:' + n.path,
@@ -531,12 +548,21 @@ export function column(P) {
     );
     if (!P.folder && !moving) recent(list.querySelector('.nc-recent'), root, mine);
     P.unfold?.(list);
-    // You are brought to the page that is open when you open it, and not again when only something in the list has changed.
-    const here = list.querySelector('.on'), first = here && brought !== here.getAttribute('href');
-    if (here) brought = here.getAttribute('href');
-    if (!recall(list) && first && list.scrollHeight > list.clientHeight + 1) {
-      const hr = here.getBoundingClientRect(), lr = list.getBoundingClientRect();
-      if (hr.bottom > lr.bottom - 48 || hr.top < lr.top + 24) here.scrollIntoView({ block: 'center' });
+    hideShortLeaders();
+    // Keep the tree's place across clicks; scroll the active note/folder into sight when it arrived out of view (link, Search, Back).
+    if (!placed) {
+      placed = true;
+      const on = list.querySelector('.on');
+      const stayed = !!fromTree && on?.getAttribute('href') === fromTree;
+      fromTree = '';
+      if (!recall(list) && list.scrollHeight > list.clientHeight + 1) {
+        if (treeSpot) toSight(list, treeSpot);
+        if (on && !stayed) {
+          const hr = on.getBoundingClientRect(), lr = list.getBoundingClientRect();
+          if (hr.bottom > lr.bottom - 24 || hr.top < lr.top + 24) on.scrollIntoView({ block: 'center' });
+        }
+        treeSpot = sightOf(list);
+      }
     }
   }
   /** The notes you wrote on last, in any folder. */
@@ -561,7 +587,7 @@ export function column(P) {
     if (mine !== turn) return;
     const held = list.contains(document.activeElement) && document.activeElement.getAttribute('href'), stood = q === shownFor && sightOf(list, 'a');
     shownFor = q;
-    brought = ''; // when you have looked, it brings you back to the page that is open
+    placed = false; // when you have looked, clearing Find restores the tree's place and brings the open note into sight
     const terms = termsOf(q),
       { tags, rest } = tagsAsked(q),
       asWords = m => holds(fold(entire(m.title + ' \n ' + (m.text || []).join(' \n '))), terms), // each of the words, wherever it stands, as in a note
@@ -624,6 +650,11 @@ export function column(P) {
     const at = document.activeElement;
     const isTreeItem = at?.matches?.('.nc-tree a[role="treeitem"]');
     const isDir = isTreeItem && at.classList.contains('nc-dir') && !at.classList.contains('nc-root');
+    if (isTreeItem && e.key === 'Enter' && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      fromTree = at.getAttribute('href') || '';
+      treeSpot = sightOf(list);
+      return;
+    }
     if (isDir && e.key === 'ArrowRight' && !e.altKey && !e.ctrlKey && !e.metaKey) {
       e.preventDefault();
       const folderPath = at.dataset.id;
@@ -1051,8 +1082,9 @@ export async function contents(P) {
                 if (document.activeElement === document.body) P.leaf.querySelectorAll('a.fp-row')[stood]?.focus({ preventScroll: true });
                 return;
               }
-              const some = rows(next);
+              const box = button.closest('.fp'), some = rows(next);
               button.replaceWith(...some);
+              if (box && !box.classList.contains('cs') && box.scrollHeight > box.clientHeight + 2) box.classList.add('is-long');
               some[0]?.focus();
             } catch (x) {
               if (button.isConnected) failed(x); // else the page has them by now, or you have gone on
@@ -1106,6 +1138,7 @@ export async function contents(P) {
     ),
   );
   const sheet = P.leaf.lastElementChild;
+  if (!shown && sheet.scrollHeight > sheet.clientHeight + 2) sheet.classList.add('is-long');
   ask('/api/notes/put-away', { folder: P.folder, summary: 1 }).then(async info => {
     if (sheet.isConnected && info.root === P.folder && (deep.total || info.back)) {
       const { filingActions } = await import('./put-away.js');

@@ -19,13 +19,18 @@ try {
     fs.writeFileSync(abs, text);
   };
 
-  put('Novel/Characters/Principals/Guild/Clara.md', '# Clara\n\nMaster lens grinder.\n');
+  put('Novel/Characters/Principals/Guild/Clara.md', '# Clara\n\nMaster lens grinder. See [[Early]] and [[Log 30]].\n');
   put('Novel/Characters/Principals/Guild/Soren.md', '# Soren\n\nApprentice.\n');
   put('Novel/Characters/Principals/Port/Henrik.md', '# Henrik\n\nHydrographer.\n');
   put('Novel/Characters/Minor/Maren.md', '# Maren\n\nSounding mate.\n');
   put('Novel/Places/Harbours/North Quay.md', '# North Quay\n\nGranite wharf.\n');
   put('Research/Optics/Prisms.md', '# Prisms\n\nCrown glass.\n');
-  put('Archive/Early.md', '# Early\n\nOld draft.\n');
+  put('Archive/Early.md', '# Early\n\nOld draft referring to [[Log 30]].\n');
+  put('A Very Long Folder Name That Wraps Across Two Lines/One.md', '# One\n\nFirst.\n');
+  for (let i = 1; i <= 32; i++) {
+    const n = String(i).padStart(2, '0');
+    put(`Zeta/Log ${n}.md`, `# Log ${n}\n\nLong enough opening text to span more than one line on the folder page when every note has a summary line beneath its title. Entry ${n} links back to [[Clara]].\n`);
+  }
 
   must((await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers })).ok, 'tree sync failed');
 
@@ -118,11 +123,11 @@ try {
     await page.waitForSelector('.nc-branch[data-branch="Novel/Characters"]');
     must((await page.evaluate(() => location.hash)) === '#human-memory', 'Space navigated away');
 
-    // End jumps to last visible tree item (Research), Home jumps back to first (Archive)
+    // End jumps to last visible tree item (Zeta), Home jumps back to first
     await page.keyboard.press('End');
-    must((await page.evaluate(() => document.activeElement?.dataset?.id)) === 'Research', 'End did not focus last item');
+    must((await page.evaluate(() => document.activeElement?.dataset?.id)) === 'Zeta', 'End did not focus last item');
     await page.keyboard.press('Home');
-    must((await page.evaluate(() => document.activeElement?.dataset?.id)) === 'Archive', 'Home did not focus first item');
+    must((await page.evaluate(() => document.activeElement?.dataset?.id)) === 'A Very Long Folder Name That Wraps Across Two Lines', 'Home did not focus first item');
 
     // Type-ahead 'r' jumps to Research, Enter opens the Research folder page on the right
     await page.keyboard.press('r');
@@ -143,6 +148,78 @@ try {
     await page.keyboard.press('Enter');
     await waitForCondition(() => fs.existsSync(path.join(root, 'Research', 'Charts')), 'Charts subfolder not created');
     await page.waitForSelector('.nc-branch[data-branch="Research/Charts"]');
+  });
+
+  await runner.check('wrapping folder name hides short dotted leader crumb under 24 px', async () => {
+    await go('', true);
+    await page.waitForSelector('.nc-tree a.nc-dir[data-id="A Very Long Folder Name That Wraps Across Two Lines"]');
+    const leader = await page.evaluate(() => {
+      const i = document.querySelector('.nc-tree a.nc-dir[data-id="A Very Long Folder Name That Wraps Across Two Lines"] > i');
+      return i ? { width: i.getBoundingClientRect().width, bare: i.classList.contains('bare') } : null;
+    });
+    must(leader && leader.width < 24 && leader.bare, 'short leader was not marked bare: ' + JSON.stringify(leader));
+  });
+
+  await runner.check('long folder page clamps openings to one line while short folder keeps two', async () => {
+    await go('/f/Zeta', true);
+    await page.waitForSelector('.fp .fp-row');
+    const longInfo = await page.evaluate(() => {
+      const fp = document.querySelector('.fp');
+      const op = fp?.querySelector('.fp-opening');
+      return { isLong: fp?.classList.contains('is-long'), clamp: op && getComputedStyle(op).webkitLineClamp };
+    });
+    must(longInfo.isLong && longInfo.clamp === '1', 'long folder did not clamp openings to 1 line: ' + JSON.stringify(longInfo));
+
+    await go('/f/' + encodeURIComponent('Research/Optics'), true);
+    await page.waitForSelector('.fp .fp-row');
+    const shortIsLong = await page.evaluate(() => document.querySelector('.fp')?.classList.contains('is-long'));
+    must(!shortIsLong, 'short folder should not be marked is-long');
+  });
+
+  await runner.check('tree keeps scroll on tree clicks and scrolls active note into sight from links and Back', async () => {
+    await go('/n/' + encodeURIComponent('Zeta/Log 30.md'), true);
+    await page.waitForSelector('.nc-tree .nc-note.on');
+    await page.waitForSelector('.sheet a.wl');
+    // Pick a note already visible inside the scrolled tree (so clicking it does not need to scroll it into view)
+    const { beforeY, targetId } = await page.evaluate(() => {
+      const list = document.querySelector('.nc-list');
+      list.scrollTop = Math.max(80, list.scrollHeight - list.clientHeight - 120);
+      const lr = list.getBoundingClientRect();
+      const visible = [...list.querySelectorAll('.nc-tree a.nc-note:not(.on)')].filter(a => {
+        const r = a.getBoundingClientRect();
+        return r.top >= lr.top + 30 && r.bottom <= lr.bottom - 30;
+      });
+      const pick = visible.at(-1);
+      return { beforeY: pick?.getBoundingClientRect().top, targetId: pick?.dataset.id };
+    });
+    must(targetId, 'no visible sibling note found in tree');
+    await page.locator(`.nc-tree a.nc-note[data-id="${targetId}"]`).click();
+    await page.waitForFunction(id => decodeURIComponent(location.hash).endsWith('/' + id), targetId);
+    await page.waitForSelector(`.nc-tree a.nc-note.on[data-id="${targetId}"]`);
+    const afterY = await page.evaluate(id => document.querySelector(`.nc-tree a.nc-note[data-id="${id}"]`)?.getBoundingClientRect().top, targetId);
+    must(Math.abs(afterY - beforeY) <= 2, `tree jumped on direct tree click: y ${beforeY} -> ${afterY}`);
+
+    // Now follow [[Clara]] link from the note body: Clara is above the current scroll view and must scroll into sight
+    await page.locator('.sheet a.wl', { hasText: 'Clara' }).first().click();
+    await page.waitForFunction(() => decodeURIComponent(location.hash).endsWith('/Clara.md'));
+    await page.waitForSelector('.nc-tree a.nc-note.on[data-id="Novel/Characters/Principals/Guild/Clara.md"]');
+    const claraInSight = await page.evaluate(() => {
+      const list = document.querySelector('.nc-list'), on = list.querySelector('.nc-note.on');
+      const lr = list.getBoundingClientRect(), hr = on.getBoundingClientRect();
+      return hr.top >= lr.top - 2 && hr.bottom <= lr.bottom + 2;
+    });
+    must(claraInSight, 'active note opened via link was not scrolled into sight');
+
+    // Going Back returns to targetId and scrolls it back into sight in the tree
+    await page.goBack();
+    await page.waitForFunction(id => decodeURIComponent(location.hash).endsWith('/' + id), targetId);
+    await page.waitForSelector(`.nc-tree a.nc-note.on[data-id="${targetId}"]`);
+    const backInSight = await page.evaluate(() => {
+      const list = document.querySelector('.nc-list'), on = list.querySelector('.nc-note.on');
+      const lr = list.getBoundingClientRect(), hr = on.getBoundingClientRect();
+      return hr.top >= lr.top - 2 && hr.bottom <= lr.bottom + 2;
+    });
+    must(backInSight, 'active note reached via Back was not scrolled into sight');
   });
 
   await runner.check('no page errors', async () => must(!errors.length, errors.join(' | ')));
