@@ -209,12 +209,14 @@ export function selectionBar({ root, view, ask, note, say, enabled = () => true 
       return Math.max(minX, Math.min(maxX, midX - width / 2));
     };
 
-    // 2. When neither margin fits, prefer the line's own free end (no words covered).
+    // 2. When neither margin fits, prefer the line's own free end (no words covered; allow thin leading overhang).
     const activeRowGlyphs = textLines.filter(({ r }) => r.top < activeEdge.bottom && r.bottom > activeEdge.top && r.left >= col.left - 4 && r.right <= col.right + 4);
     if (activeRowGlyphs.length) {
       const lineEndX = Math.max(...activeRowGlyphs.map(({ r }) => r.right)) + MARGIN_GAP;
       const endCand = makeBox(lineEndX, midY);
-      if (inBox(endCand) && clearOfText(endCand, 3) && clearOfSel(endCand) && clearOf(endCand, rightObs, 6) && clearOf(endCand, headings, 3)) {
+      const trimY = Math.max(0, (height - (activeEdge.bottom - activeEdge.top)) / 2 + 2);
+      const endCore = { left: endCand.left, right: endCand.right, top: endCand.top + trimY, bottom: endCand.bottom - trimY };
+      if (inBox(endCand) && clearOfText(endCore, 3) && clearOfSel(endCand) && clearOf(endCand, rightObs, 6) && clearOf(endCore, headings, 3)) {
         return setPos(endCand, host, 'end');
       }
     }

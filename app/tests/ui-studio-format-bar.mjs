@@ -165,7 +165,7 @@ await check('keyboard-only flow, Only the page suppression, tight/free-end place
       const s = v.coordsAtPos(from), e = v.coordsAtPos(to);
       return { place: document.querySelector(sel).dataset.place, clear: b.left >= e.right || b.right <= s.left || b.top >= e.bottom || b.bottom <= s.top };
     }, BAR);
-    ok(['end', 'below', 'left', 'right'].includes(shortCheck.place) && shortCheck.clear, 'short line clear: ' + JSON.stringify(shortCheck));
+    ok(shortCheck.place === 'end' && shortCheck.clear, 'short line uses its own free end: ' + JSON.stringify(shortCheck));
     await p.keyboard.press('Alt+b');
     await p.waitForSelector('.desk-beside', { state: 'hidden' });
 
