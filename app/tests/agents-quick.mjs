@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { classifyQuestionKind, pickModelForTier, routeQuestion } from '../server/agents/route-model.mjs';
+import { answeredRoute, classifyQuestionKind, pickModelForTier, routeQuestion } from '../server/agents/route-model.mjs';
 import { countTodayUsage, formatTodayUsage } from '../server/agents/usage-today.mjs';
 import { buildConversationPrompt, buildQuickPrompt } from '../server/agents/prompt.mjs';
 import { buildAgentInvocation, resetConversationRunner, setConversationRunner } from '../server/agents/cli.mjs';
@@ -302,6 +302,33 @@ await runner.check('Today usage counts format in plain words from our own outbou
   assert.equal(counts.claude.label, '3 questions, 2 of them large');
   assert.equal(counts.codex.label, '1 large question');
   assert.equal(counts.antigravity.label, '');
+});
+
+await runner.check('Action requests bypass Quick, including Shift+A', () => {
+  for (const prompt of ['Remember that I like maps.', 'Forget that.', 'Correct that memory.', 'Change the page.', 'Rearrange the graph.', 'Edit my files.']) {
+    for (const trigger of ['normal', 'quick']) assert.equal(routeQuestion({ prompt, trigger }).quickContext, false, prompt);
+  }
+  const route = routeQuestion({ prompt: 'Who?' });
+  assert.equal(answeredRoute(route, 'claude', 'opus', null).strongerModel, null);
+  assert.equal(answeredRoute(route, 'claude', 'haiku', 'claude-opus').strongerModel, null);
+  assert.equal(routeQuestion({ agent: 'codex', availableModels: ['only'], prompt: 'Who?' }).strongerModel, null);
+});
+
+await runner.check('Quick answers disclose ignored actions in the leaf and in a conversation', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-quick-actions-'));
+  try {
+    setConversationRunner(async ({ onDelta }) => {
+      onDelta('Done.\n\n```alexandria-actions\n{"memory":[{"action":"withdraw","id":"cl-h-99"}]}\n```');
+    });
+    for (const ephemeral of [true, false]) {
+      const result = await runConversationTurn(dir, { agent: 'claude', model: 'auto', prompt: 'Who?', ephemeral, place: 'reader' });
+      assert.match(result.turn.text, /Nothing was changed/);
+      assert.doesNotMatch(result.turn.text, /cl-h-99/);
+    }
+  } finally {
+    resetConversationRunner();
+    await fs.rm(dir, { recursive: true, force: true });
+  }
 });
 
 process.exit(runner.finish() ? 1 : 0);

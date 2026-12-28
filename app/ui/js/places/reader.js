@@ -1,8 +1,9 @@
 /* Reader: a book open, with your marks and notes on the right and the agents on the left. The book itself is ui/reader;
    this gives it the archive, the agents' words and an address. */
+import { openQuickAsk } from '../ask.js';
 import { voice } from '../aloud.js';
 import { A, agentName, api, canOpen, defaultText, isChapter, keepChapter, openBook, openChapter, putNote } from '../archive.js';
-import { askOpen, openAsk, openQuickAsk } from '../ask.js';
+import { askOpen, openAsk } from '../ask.js';
 import { on } from '../bus.js';
 import { h, lead, looks } from '../dom.js';
 import { takenBeside } from '../errands.js';
@@ -104,6 +105,14 @@ async function missing(id, e) {
 const isShown = id => { const el = document.getElementById(id); return el && !el.hidden; };
 const evidence = createEvidencePicker({ A, api, store, go });
 const context = shell => ({
+  quickAsk(sel) {
+    if (sel?.range) {
+      const selection = getSelection();
+      selection.removeAllRanges();
+      selection.addRange(sel.range);
+    }
+    openQuickAsk();
+  },
   A, store, api, voice, chapter: id => openChapter(id).catch(e => missing(id, e)), stuck, announce, remember, glosses: P => { fold(P, lay); return saidBeside(P); }, go, original, local: window.localStorage, unsaved,
   scale: () => scale * textZoom(),
   tuned: () => { const t = hand.layout.tune || {}; return { size: t.size, leading: t.leading, chars: t.measure }; },
@@ -114,7 +123,6 @@ const context = shell => ({
   furniture: P => { if (state.route.surface === 'reader') drawFurniture(P); },
   opens: (P, work, part) => { if (state.route.surface === 'reader') drawOpening(P, work, part); },
   ask: sel => { const s = getSelection(); s.removeAllRanges(); s.addRange(sel.range); openAsk(); },
-  quickAsk: sel => { if (sel?.range) { const s = getSelection(); s.removeAllRanges(); s.addRange(sel.range); } openQuickAsk(); },
   selectionActions: (info) => [readerCopyCitationAction({ api, store, A }), evidence.action(info)],
   opened(P) { if (now) { now.page = P; now.here?.(); if (now.kept?.id !== P.id) { now.kept?.letGo(); now.kept = { id: P.id, letGo: keepChapter(P.id) }; } } P.lay = () => P.flow.settle(P); },
   replace: (address, more) => { if (state.route.surface !== 'reader') return; shell.replace(address, more); if (now) now.arg = state.route.arg; },

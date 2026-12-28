@@ -315,7 +315,7 @@ export function dialogue(act) {
     said.hidden = !!now.slip;
     const others = answered.length ? have.filter(id => !last.answers.some(t => t.by === id)) : [];
     const latestAns = answered.at(-1);
-    const upLabel = latestAns?.route?.tier === 'quick'
+    const upLabel = latestAns?.route?.tier === 'quick' && latestAns.route.strongerModel
       ? (latestAns.route.strongerLabel ? `Ask ${latestAns.route.strongerLabel}` : 'Ask a stronger one')
       : null;
     foot.replaceChildren(

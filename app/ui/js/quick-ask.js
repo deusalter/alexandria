@@ -138,7 +138,7 @@ export function startQuickAsk({ agent, anchor, bounds, anchorPayload, place = 'r
     if (run) {
       acts.push(h('button', { type: 'button', class: 'mbt', onclick: stopActive }, 'Stop'));
     } else if (lastAnswer) {
-      if (!escalated && lastRoute?.tier !== 'strong') {
+      if (!escalated && lastRoute?.strongerModel) {
         const upLabel = lastRoute?.strongerLabel ? `Ask ${lastRoute.strongerLabel}` : 'Ask a stronger one';
         acts.push(h('button', {
           type: 'button',

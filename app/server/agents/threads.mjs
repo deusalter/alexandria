@@ -58,7 +58,7 @@ import { createActionStreamSplitter } from './stream-splitter.mjs';
 import { wrote } from '../writers.mjs';
 import { projectRules, namedSkills } from './project-rules.mjs';
 import { buildConversationPrompt, buildQuickPrompt, buildCruxPrompt, buildExplainPrompt, givenAs, givenIn } from './prompt.mjs';
-import { routeQuestion } from './route-model.mjs';
+import { answeredRoute, asksForAction, routeQuestion } from './route-model.mjs';
 import { sanitizeModelId } from './models.mjs';
 import {
   buildKnowsReceipt,
@@ -1157,7 +1157,7 @@ export async function previewConversationOutbound(
   const existing = threadId ? await getConversation(archiveDir, threadId) : null;
   const resolvedAnchor = threadAnchor(anchor, existing);
   const explainSpec = normalizeExplainInput(explain, existing, prompt);
-  const isQuick = (Boolean(quick) || String(rawMode || '').trim().toLowerCase() === 'quick') && !explainSpec;
+  const isQuick = !asksForAction(prompt) && (Boolean(quick) || String(rawMode || '').trim().toLowerCase() === 'quick') && !explainSpec;
   const mode = explainSpec ? 'explain' : (isQuick ? 'quick' : (existing ? 'reply' : 'ask'));
 
   let effectivePrompt = typeof prompt === 'string' ? prompt : '';
@@ -1439,6 +1439,13 @@ async function saveUnifiedArrangement(archiveDir, { agent, place, graph, scope, 
 /** Its turns have claims and a word on each of them: only two.mjs writes them. */
 const severalAnswer = (thread) => (thread.two.length > 2 ? 'Three agents answer in this conversation. Reply to all of them.' : 'Two agents answer in this conversation. Reply to both.');
 
+function finishReadOnly(parsed) {
+  if (parsed.memory.length || parsed.do.length) {
+    parsed.prose = [parsed.prose, 'Nothing was changed. Use Ask to make changes.'].filter(Boolean).join('\n\n');
+  }
+  return parsed;
+}
+
 export async function runConversationTurn(
   archiveDir,
   {
@@ -1555,13 +1562,14 @@ export async function runConversationTurn(
   const resolvedGraph = explainSpec ? null : (typeof graph === 'string' && graph.trim() ? graph.trim().toLowerCase() : null);
 
   // Resolve plain-rules routing when "Alexandria chooses" ('auto') or explicit quick/stronger trigger is used.
-  const shouldRoute = !explainSpec && (model === 'auto' || explicitQuick || trigger === 'quick' || trigger === 'stronger');
+  const brief = explainSpec?.depth === 'brief' && model === 'auto';
+  const shouldRoute = brief || !explainSpec && (model === 'auto' || explicitQuick || trigger === 'quick' || trigger === 'stronger');
   let route = null;
   if (shouldRoute) {
     const probed = await probeSingleAgent(agent, false).catch(() => null);
     route = routeQuestion({
-      trigger: explicitQuick && trigger === 'normal' ? 'quick' : trigger,
-      prompt: effectivePrompt,
+      trigger: brief || explicitQuick && trigger === 'normal' ? 'quick' : trigger,
+      prompt: brief ? '' : effectivePrompt,
       quote: resolvedAnchor?.quote || '',
       place: resolvedPlace,
       escalatedKinds,
@@ -1572,7 +1580,7 @@ export async function runConversationTurn(
   const effectiveModel = model === 'auto'
     ? (route?.model || null)
     : (trigger === 'stronger' && route?.model ? route.model : (model && model !== 'auto' ? model : null));
-  const isQuick = !explainSpec && Boolean(explicitQuick || (model === 'auto' && route?.quickContext));
+  const isQuick = !explainSpec && Boolean(route?.quickContext && (explicitQuick || model === 'auto'));
   const useQuickContext = isQuick;
   const knowsMode = explainSpec ? 'explain' : (isQuick ? 'quick' : (existingThread ? 'reply' : 'ask'));
   const effectiveEffort = (isQuick || (model === 'auto' && route?.effort === 'low')) ? 'low' : null;
@@ -1771,7 +1779,7 @@ export async function runConversationTurn(
     if (typeof onEvent === 'function') {
       onEvent('started', { threadId: null, turnId: quickTurnId, agent, outboundId: outboundRecord.id });
     }
-    let text = '';
+    const readOnly = createActionStreamSplitter(chunk => onDelta?.(chunk));
     let reportedModel = null;
     await streamAgentReply({
       agent,
@@ -1780,7 +1788,7 @@ export async function runConversationTurn(
       archiveDir: resolvedArchiveDir,
       outboundId: outboundRecord.id,
       signal: controller.signal,
-      onDelta: (chunk) => { text += chunk; if (typeof onDelta === 'function') onDelta(chunk); },
+      onDelta: chunk => readOnly.push(chunk),
       onModel: (m) => { reportedModel = m; },
       useMcp: false,
       model: effectiveModel,
@@ -1788,6 +1796,7 @@ export async function runConversationTurn(
       quick: useQuickContext,
       runner,
     });
+    const text = finishReadOnly(readOnly.finish()).prose;
     return {
       thread: null,
       turn: {
@@ -1799,7 +1808,7 @@ export async function runConversationTurn(
         ...(reportedModel ? { model: reportedModel } : {}),
         ...(safeKnowsReceipt ? { knows: safeKnowsReceipt } : {}),
       },
-      route,
+      route: answeredRoute(route, agent, effectiveModel, reportedModel),
       ...(safeKnowsReceipt ? { knows: safeKnowsReceipt } : {}),
       outbound: outboundRecord,
       ms: Date.now() - startedAt,
@@ -2087,6 +2096,7 @@ export async function runConversationTurn(
     });
 
     const parsed = splitter.finish();
+    if (isQuick) finishReadOnly(parsed);
     const ms = Date.now() - startedAt;
 
     // Validate any emitted rearrangement directives.
@@ -2168,7 +2178,7 @@ export async function runConversationTurn(
 
     // Persist "the story so far" with the book whenever an answer returned one (separate from visible prose).
     let savedStory = null;
-    if (safeKnowsCtx?.isBook && parsed.story) {
+    if (!isQuick && safeKnowsCtx?.isBook && parsed.story) {
       savedStory = await saveBookStory(resolvedArchiveDir, safeKnowsCtx.workId, {
         horizon: safeKnowsCtx.horizon,
         summary: parsed.story,
@@ -2285,7 +2295,7 @@ export async function runConversationTurn(
     return {
       thread: finalThread,
       turn: finalTurn,
-      route,
+      route: answeredRoute(route, agent, effectiveModel, reportedModel),
       arrangement: arrangementRecord,
       do: validDirectives,
       refused: refusedDirectives,

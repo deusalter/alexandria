@@ -27,6 +27,22 @@ export function classifyQuestionKind(prompt) {
   return 'general';
 }
 
+// A false positive costs context. A false negative can lose a requested edit.
+export function asksForAction(prompt) {
+  return /\b(?:remember|forget|memorize|memorise|unlearn|correct|update|change|save|keep|store|delete|remove|add|create|make|write|edit|rewrite|revise|rename|move|copy|replace|insert|append|erase|clear|undo|restore|open|close|show|hide|draw|arrange|rearrange|organize|organise|sort|filter|group|pin|highlight|mark|bookmark|connect|link|zoom|export|import|send|run|work on|take (?:a )?note|go to|switch|turn|set|put|fix|amend|record|note down|bring up|lay out)\b/i.test(prompt);
+}
+
+// A model list alone doesn't establish an ordering.
+export function answeredRoute(route, agent, requested, reported) {
+  if (!route?.strongerModel) return route;
+  const knownLower = id => agent === 'claude'
+    ? /\b(?:haiku|sonnet)\b/i.test(id)
+    : LIGHT_MODEL_RE.test(id) && STRONG_MODEL_RE.test(route.strongerModel);
+  if (knownLower(requested || '') && (!reported || knownLower(reported)) &&
+      requested !== route.strongerModel && reported !== route.strongerModel) return route;
+  return { ...route, strongerModel: null, strongerLabel: null };
+}
+
 const LIGHT_MODEL_RE = /\b(?:haiku|mini|nano|lite|flash|helium|sol|fast|small|spark)\b/i;
 const STRONG_MODEL_RE = /\b(?:opus|pro|max|ultra|astra|neon|fable|large|heavy)\b/i;
 
@@ -98,7 +114,7 @@ export function routeQuestion({
   let reason;
 
   // 1. Work on files, whole-book reading, and chapter checks never go to the small model on their own.
-  if (isWork || wholeBook || isCheck || surface === 'work' || surface === 'errand' || surface === 'check') {
+  if (asksForAction(q) || isWork || wholeBook || isCheck || surface === 'work' || surface === 'errand' || surface === 'check') {
     tier = (wholeBook || isCheck || kind === 'deep' || q.length > 220) ? 'strong' : 'normal';
     reason = wholeBook ? 'whole-book' : isCheck ? 'chapter-check' : 'work';
   }
