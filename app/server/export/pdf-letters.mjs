@@ -22,7 +22,8 @@ function objectsOf(pdf) {
   for (const [i,obj] of list.entries()) {
     const end = list[i+1]?.start ?? at;
     obj.bytes = pdf.subarray(obj.start, end);
-    const head = obj.bytes.subarray(0,4096).toString('latin1');
+    const marker = obj.bytes.indexOf('stream');
+    const head = obj.bytes.subarray(0,marker < 0 ? end - obj.start : marker + 8).toString('latin1');
     const stream = /\bstream\r?\n/.exec(head);
     obj.header = stream ? head.slice(0,stream.index) : head;
     obj.from = stream ? stream.index + stream[0].length : 0;
@@ -44,9 +45,28 @@ function objectsOf(pdf) {
 
 function read(obj) {
   if (!obj?.from || !/\/FlateDecode\b/.test(obj.header)) return '';
-  const length = Number(/\/Length\s+(\d+)/.exec(obj.header)?.[1]);
+  const length = Number(/\/Length\s+(\d+)\b(?!\s+\d+\s+R)/.exec(obj.header)?.[1]);
   if (!length || obj.from + length > obj.bytes.length) return '';
-  return inflateSync(obj.bytes.subarray(obj.from,obj.from+length)).toString('latin1');
+  try { return inflateSync(obj.bytes.subarray(obj.from,obj.from+length)).toString('latin1'); }
+  catch { return ''; } // Never prevent a save for a stream we cannot read.
+}
+
+const pairs = /<([\da-f]+)>\s*<([\da-f]+)>/gi;
+const ranges = /<([\da-f]+)>\s*<([\da-f]+)>\s*(<[\da-f]+>|\[[^\]]*\])/gi;
+const hex = (n,width=4) => n.toString(16).padStart(width,'0').toUpperCase();
+const letters = ['ff','fi','fl','ffi','ffl','st','st'].map(word =>
+  [...word].map(c => hex(c.charCodeAt(0))).join(''));
+const spelling = n => letters[n - 0xfb00] ?? hex(n);
+
+// A CMap range can name its first destination or list all its destinations.
+// Keep one range and the same count even when several glyphs need two letters.
+function expandRange(old,lo,hi,value) {
+  if (value.startsWith('[')) return value.replace(/<FB0([0-6])>/gi, (_,i) => '<'+letters[i]+'>');
+  if (value.length !== 6) return old;
+  const start = parseInt(value.slice(1),16), span = parseInt(hi,16) - parseInt(lo,16);
+  if (start > 0xfb06 || start + span < 0xfb00 || span > 255) return old;
+  const array = Array.from({length:span+1}, (_,i) => '<'+spelling(start+i)+'>');
+  return '<'+lo+'> <'+hi+'> ['+array.join(' ')+']';
 }
 
 // Skia can print a single ligature over a discretionary hyphen in "offered"
@@ -63,41 +83,52 @@ export function printedLetters(pdf) {
         const cmap = objects.byId.get(+id), text = read(cmap);
         const missing = new Map(), spaces = new Set();
         for (const [,chars] of text.matchAll(/beginbfchar([^]*?)endbfchar/g)) {
-          for (const [,key] of chars.matchAll(/<([\da-f]+)>\s*<(?:0020|00ad)>/gi)) spaces.add(key.toUpperCase());
-          for (const [,key] of chars.matchAll(/<([\da-f]+)>\s*<0000>/gi)) missing.set(key.toUpperCase(),new Set());
+          for (const [,key,dest] of chars.matchAll(pairs)) {
+            if (/^(0020|00ad)$/i.test(dest)) spaces.add(key.toUpperCase());
+            if (dest === '0000') missing.set(key.toUpperCase(),new Set());
+          }
         }
         // In some subsets the space is the first character of a range
         // instead of a separate mapping (Libertinus Serif, for instance).
-        for (const [,ranges] of text.matchAll(/beginbfrange([^]*?)endbfrange/g)) {
-          for (const [,lo,hi,base] of ranges.matchAll(/<([\da-f]+)>\s*<([\da-f]+)>\s*<([\da-f]{4})>/gi)) {
+        for (const [,block] of text.matchAll(/beginbfrange([^]*?)endbfrange/g)) {
+          for (const [,lo,hi,value] of block.matchAll(ranges)) {
+            if (value.startsWith('[') || value.length !== 6) continue;
             for (const point of [0x20,0xad]) {
-              const key = parseInt(lo,16) + point - parseInt(base,16);
-              if (key >= parseInt(lo,16) && key <= parseInt(hi,16)) spaces.add(key.toString(16).padStart(lo.length,'0').toUpperCase());
+              const key = parseInt(lo,16) + point - parseInt(value.slice(1),16);
+              if (key >= parseInt(lo,16) && key <= parseInt(hi,16)) spaces.add(hex(key,lo.length));
             }
           }
         }
-        maps.set(id,{cmap,text,missing,spaces});
+        const width = /begincodespacerange\s*<([\da-f]+)>/i.exec(text)?.[1].length;
+        maps.set(id,{cmap,text,missing,spaces,width});
       }
       fonts.set(obj.id,maps.get(id));
     }
     if (/\/Type\s*\/Page\b/.test(obj.header)) pages.push(obj);
   }
-  if (![...maps.values()].some(m=>m.missing.size)) return pdf;
-  for (const page of pages) {
+  const needsSource = [...maps.values()].some(m=>m.missing.size);
+  for (const page of needsSource ? pages : []) {
     const resources = /\/Resources\s+(\d+) 0 R/.exec(page.header);
     const dict = resources ? objects.byId.get(+resources[1])?.header : page.header;
     const local = new Map();
     for (const [,name,id] of (dict||'').matchAll(/\/(F\d+)\s+(\d+) 0 R/g)) local.set(name,fonts.get(+id));
     const contents = read(objects.byId.get(Number(/\/Contents\s+(\d+) 0 R/.exec(page.header)?.[1])));
     let font, actual, glyphs;
-    for (const m of contents.matchAll(/\/(F\d+)\s+[\d.]+ Tf|\/ActualText\s*<FEFF([\da-f]+)>\s*>>\s*BDC|<([\da-f]+)>\s*Tj|\bEMC\b/gi)) {
+    for (const m of contents.matchAll(/\/(F\d+)\s+[\d.]+ Tf|\/ActualText\s*<FEFF([\da-f]+)>\s*>>\s*BDC|(<[\da-f]+>|\[[^\]]*\])\s*Tj|\bEMC\b/gi)) {
       if (m[1]) font = local.get(m[1]);
       else if (m[2]) {
         actual = m[2].toUpperCase().match(/.{4}/g)?.filter(c=>c!=='00AD').join('');
         glyphs = [];
       } else if (m[3]) {
-        const key = m[3].toUpperCase();
-        if (actual && !font?.spaces.has(key)) glyphs.push(font?.missing.get(key));
+        if (!actual) continue;
+        if (!font || m[3].includes('(')) { actual = null; continue; }
+        for (const [,codes] of m[3].matchAll(/<([\da-f]+)>/gi)) {
+          const width = font.width || codes.length;
+          for (let i=0; i<codes.length; i+=width) {
+            const key = codes.slice(i,i+width).toUpperCase();
+            if (!font.spaces.has(key)) glyphs.push(font.missing.get(key));
+          }
+        }
       } else if (actual) {
         // Never guess from a font name or glyph number. The cluster must
         // identify one missing glyph and spell letters in the source.
@@ -111,10 +142,11 @@ export function printedLetters(pdf) {
   }
   let changed = false;
   for (const {cmap,text,missing} of maps.values()) {
-    const fixed = text.replace(/beginbfchar([^]*?)endbfchar/g, chunk=>chunk.replace(/<([\da-f]+)>\s*<0000>/gi,(old,key)=>{
-      const words = missing.get(key.toUpperCase());
+    const fixed = text.replace(/beginbfchar([^]*?)endbfchar/g, chunk=>chunk.replace(pairs,(old,key,dest)=>{
+      if (/^FB0[0-6]$/i.test(dest)) return '<'+key+'> <'+spelling(parseInt(dest,16))+'>';
+      const words = dest === '0000' && missing.get(key.toUpperCase());
       return words?.size===1 ? '<'+key+'> <'+[...words][0]+'>' : old;
-    }));
+    })).replace(/beginbfrange([^]*?)endbfrange/g, chunk=>chunk.replace(ranges,expandRange));
     if (fixed===text) continue;
     const compressed = deflateSync(Buffer.from(fixed,'latin1'));
     const header = cmap.header.replace(/\/Length\s+\d+/, '/Length '+compressed.length);
