@@ -6,7 +6,7 @@ A new piece begins on the name of its first chapter, which stands there faintly 
 
 Write. After a few seconds everything but the words leaves the window, and it returns when you move the pointer.
 
-Select words in one chapter and pause. Choose *Ask* to work on those words, *Note* to write beside them, or *Copy*. Press `Tab` to reach the choices and use the arrow keys to move between them. With *Change it*, edits outside the selection still wait for you.
+Select words in one chapter and pause. You can make them italic (`Ctrl I`), bold (`Ctrl B`), underlined (`Ctrl U`), or marked (`Ctrl Shift H`), or choose *Ask* to work on those words, *Note* to write beside them, or *Copy*. With nothing chosen, the same keys act on the word at the caret. Press `Tab` to reach the bar and use the arrow keys to move between its buttons. You can turn the bar off under *Settings* (*Bar beside chosen words*), and the keys still work. With *Change it*, edits outside the selection still wait for you.
 
 ![The Studio, with a chapter open.](pictures/desk.webp)
 

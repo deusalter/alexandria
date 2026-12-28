@@ -1,0 +1,331 @@
+// Formatting words in the Studio: *, **, <u>…</u>, ==…==, across paragraphs, verse,
+// headings, partial overlaps, splitting, unclosed openers, caret word, and single-step undo.
+import { EditorSelection, EditorState } from '../ui/vendor/codemirror/state.js';
+import { history, undo } from '../ui/vendor/codemirror/commands.js';
+import { bodyOf, join, manuscript, section } from '../ui/studio/text.js';
+import { activeFormats, toggleFormat } from '../ui/studio/format.js';
+
+let passed = 0, failed = 0;
+function equal(a, b, what) {
+  if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: ${JSON.stringify(a)} instead of ${JSON.stringify(b)}`);
+}
+function check(name, fn) {
+  try {
+    fn();
+    passed++;
+    console.log('ok   ' + name);
+  } catch (e) {
+    failed++;
+    console.log('FAIL ' + name + ' — ' + e.message);
+  }
+}
+
+function make(body, title = 'Salt') {
+  const doc = join([{ kind: 'chapter', n: 1, title }], { '01': body });
+  let state = EditorState.create({ doc, extensions: [manuscript, history()] });
+  const dispatch = (tr) => { state = tr.state; };
+  const bodyStart = () => section(state, 0).body;
+  return {
+    get state() { return state; },
+    text: () => bodyOf(state, section(state, 0)),
+    sel: () => {
+      const { from, to } = state.selection.main;
+      return state.sliceDoc(from, to);
+    },
+    pick(needle, endNeedle) {
+      const b = bodyOf(state, section(state, 0));
+      const a = b.indexOf(needle);
+      if (a < 0) throw new Error('missing: ' + needle);
+      const z = endNeedle ? b.indexOf(endNeedle, a) + endNeedle.length : a + needle.length;
+      if (z < a) throw new Error('missing end: ' + endNeedle);
+      const off = bodyStart();
+      state = state.update({ selection: EditorSelection.range(off + a, off + z) }).state;
+    },
+    pickRange(a, b) {
+      const off = bodyStart();
+      state = state.update({ selection: EditorSelection.range(off + a, off + b) }).state;
+    },
+    caret(needle, delta = 0) {
+      const b = bodyOf(state, section(state, 0));
+      const a = b.indexOf(needle);
+      if (a < 0) throw new Error('missing: ' + needle);
+      const off = bodyStart();
+      state = state.update({ selection: EditorSelection.cursor(off + a + delta) }).state;
+    },
+    toggle(kind) { toggleFormat(kind)({ state, dispatch }); },
+    active: () => activeFormats(state),
+    undo() { undo({ state, dispatch }); },
+  };
+}
+
+check('each of the four signs wraps, reports active, unwraps, and undoes in one step', () => {
+  for (const [kind, open, close] of [['em', '*', '*'], ['strong', '**', '**'], ['underline', '<u>', '</u>'], ['mark', '==', '==']]) {
+    const ed = make('The carts stood ready.');
+    ed.pick('carts');
+    equal(ed.active()[kind], false, kind + ' starts off');
+    ed.toggle(kind);
+    equal(ed.text(), `The ${open}carts${close} stood ready.`, kind + ' wrapped');
+    equal(ed.sel(), 'carts', kind + ' keeps words selected');
+    equal(ed.active()[kind], true, kind + ' active');
+    ed.toggle(kind);
+    equal(ed.text(), 'The carts stood ready.', kind + ' unwrapped');
+    equal(ed.active()[kind], false, kind + ' off again');
+    ed.undo();
+    equal(ed.text(), `The ${open}carts${close} stood ready.`, kind + ' undo unwrap');
+    ed.undo();
+    equal(ed.text(), 'The carts stood ready.', kind + ' undo wrap');
+  }
+});
+
+check('combining all four dresses on one phrase toggles each independently', () => {
+  const ed = make('The carts stood ready.');
+  ed.pick('carts stood');
+  for (const k of ['em', 'strong', 'underline', 'mark']) ed.toggle(k);
+  equal(ed.active(), { em: true, strong: true, underline: true, mark: true }, 'all four active');
+  ed.toggle('underline');
+  equal(ed.active(), { em: true, strong: true, underline: false, mark: true }, 'underline off');
+  ed.toggle('strong');
+  equal(ed.active(), { em: true, strong: false, underline: false, mark: true }, 'bold off');
+  ed.toggle('mark');
+  equal(ed.active(), { em: true, strong: false, underline: false, mark: false }, 'mark off');
+  equal(ed.text(), 'The *carts stood* ready.', 'only italic remains');
+  ed.toggle('em');
+  equal(ed.text(), 'The carts stood ready.', 'all off');
+
+  const ed2 = make('Hello *world*');
+  ed2.pick('Hello *world*');
+  ed2.toggle('underline');
+  equal(ed2.text(), '<u>Hello *world*</u>', 'wrapping italic with underline never crosses tags');
+  ed2.pick('world');
+  ed2.toggle('underline');
+  equal(ed2.text(), '<u>Hello</u> *world*', 'splitting underline at italic boundary never crosses tags');
+});
+
+check('spaces at the edges stay outside every sign', () => {
+  for (const [kind, open, close] of [['em', '*', '*'], ['strong', '**', '**'], ['underline', '<u>', '</u>'], ['mark', '==', '==']]) {
+    const ed = make('Before  carts stood  after.');
+    ed.pick('  carts stood  ');
+    ed.toggle(kind);
+    equal(ed.text(), `Before  ${open}carts stood${close}  after.`, kind + ' spaces outside');
+  }
+});
+
+check('over several paragraphs every paragraph gets its own pair and one undo reverts all', () => {
+  const src = 'First paragraph here.\n\nSecond paragraph here.\n\nThird.';
+  for (const [kind, open, close] of [['em', '*', '*'], ['strong', '**', '**'], ['underline', '<u>', '</u>'], ['mark', '==', '==']]) {
+    const ed = make(src);
+    ed.pick('First', 'Third.');
+    ed.toggle(kind);
+    equal(ed.text(), `${open}First paragraph here.${close}\n\n${open}Second paragraph here.${close}\n\n${open}Third.${close}`, kind + ' per paragraph');
+    equal(ed.active()[kind], true, kind + ' active across all paragraphs');
+    ed.undo();
+    equal(ed.text(), src, kind + ' one undo reverts all paragraphs');
+  }
+});
+
+check('mixed paragraphs turn all on first, then all off, without doubling the already formatted one', () => {
+  const ed = make('*First paragraph.*\n\nSecond paragraph.');
+  ed.pick('First', 'Second paragraph.');
+  equal(ed.active().em, false, 'mixed is not active');
+  ed.toggle('em');
+  equal(ed.text(), '*First paragraph.*\n\n*Second paragraph.*', 'no doubled stars');
+  equal(ed.active().em, true, 'all active now');
+  ed.toggle('em');
+  equal(ed.text(), 'First paragraph.\n\nSecond paragraph.', 'both cleared');
+  ed.undo();
+  equal(ed.text(), '*First paragraph.*\n\n*Second paragraph.*', 'one undo');
+});
+
+check('verse with single line breaks wraps each line cleanly and unwraps/splits existing cross-line italics', () => {
+  const verse = 'Salt went out of the water,\nand it lay a year\nand a day.';
+  const ed = make(verse);
+  ed.pick('Salt', 'a day.');
+  ed.toggle('em');
+  equal(ed.text(), '*Salt went out of the water,*\n*and it lay a year*\n*and a day.*', 'each verse line wrapped');
+  ed.undo();
+  equal(ed.text(), verse, 'one undo');
+
+  const cross = '*Salt went out of the water,\nand it lay a year\nand a day.*';
+  const ed2 = make(cross);
+  ed2.pick('Salt', 'a day.');
+  equal(ed2.active().em, true, 'cross-line italic detected');
+  ed2.toggle('em');
+  equal(ed2.text(), verse, 'cross-line italic unwrapped cleanly');
+  ed2.undo();
+  equal(ed2.text(), cross, 'one undo');
+
+  const ed3 = make(cross);
+  ed3.pick('and it lay a year');
+  equal(ed3.active().em, true, 'middle line of cross-line italic detected');
+  ed3.toggle('em');
+  equal(ed3.text(), '*Salt went out of the water,*\nand it lay a year\n*and a day.*', 'middle line split out cleanly');
+  ed3.undo();
+  equal(ed3.text(), cross, 'one undo');
+});
+
+check('half-overlapping and adjacent dress is merged, never ****', () => {
+  const ed1 = make('one **two three** four');
+  ed1.pick('three** four');
+  ed1.toggle('strong');
+  equal(ed1.text(), 'one **two three four**', 'half-overlap bold merged');
+  ed1.undo();
+  equal(ed1.text(), 'one **two three** four', 'one undo');
+
+  const ed2 = make('**one**two');
+  ed2.pick('two');
+  ed2.toggle('strong');
+  equal(ed2.text(), '**onetwo**', 'adjacent bold merged, never ****');
+
+  const ed3 = make('one *two three* four');
+  ed3.pick('one *two');
+  ed3.toggle('em');
+  equal(ed3.text(), '*one two three* four', 'half-overlap italic merged');
+
+  const ed4 = make('one <u>two three</u> four');
+  ed4.pick('three</u> four');
+  ed4.toggle('underline');
+  equal(ed4.text(), 'one <u>two three four</u>', 'half-overlap underline merged');
+
+  const ed5 = make('one ==two three== four');
+  ed5.pick('three== four');
+  ed5.toggle('mark');
+  equal(ed5.text(), 'one ==two three four==', 'half-overlap mark merged');
+});
+
+check('taking dress off part of a longer passage splits it properly with spaces outside', () => {
+  const ed1 = make('*one two three*');
+  ed1.pick('two');
+  equal(ed1.active().em, true, 'middle active');
+  ed1.toggle('em');
+  equal(ed1.text(), '*one* two *three*', 'italic split middle');
+  ed1.undo();
+  equal(ed1.text(), '*one two three*', 'one undo');
+
+  const ed2 = make('*one two three*');
+  ed2.pick('one');
+  ed2.toggle('em');
+  equal(ed2.text(), 'one *two three*', 'italic split start');
+
+  const ed3 = make('*one two three*');
+  ed3.pick('three');
+  ed3.toggle('em');
+  equal(ed3.text(), '*one two* three', 'italic split end');
+
+  const ed4 = make('<u>one two three</u>');
+  ed4.pick('two');
+  ed4.toggle('underline');
+  equal(ed4.text(), '<u>one</u> two <u>three</u>', 'underline split');
+
+  const ed5 = make('==one two three==');
+  ed5.pick('two');
+  ed5.toggle('mark');
+  equal(ed5.text(), '==one== two ==three==', 'mark split');
+
+  const ed6 = make('***one two***');
+  ed6.pick('two');
+  ed6.toggle('em');
+  equal(ed6.text(), '***one*** **two**', 'bold+italic split avoids broken ***one* two**');
+});
+
+check('half of a word that is slanted already splits or extends cleanly', () => {
+  const ed1 = make('*unbelievable*');
+  ed1.pick('believ');
+  equal(ed1.active().em, true, 'inside slanted word is active');
+  ed1.toggle('em');
+  equal(ed1.text(), '*un*believ*able*', 'half of slanted word split cleanly');
+  ed1.undo();
+  equal(ed1.text(), '*unbelievable*', 'one undo');
+
+  const ed2 = make('*hello* world');
+  ed2.pick('llo* wor');
+  equal(ed2.active().em, false, 'half slanted + half plain is not active');
+  ed2.toggle('em');
+  equal(ed2.text(), '*hello wor*ld', 'half of slanted word extended cleanly');
+
+  const ed3 = make('_unbelievable_');
+  ed3.pick('believ');
+  ed3.toggle('em');
+  equal(ed3.text(), '*un*believ*able*', 'underscore split intraword switches to valid *');
+});
+
+check('unclosed star or sign at the beginning of a chosen paragraph is used or removed, never doubled', () => {
+  const ed1 = make('*The rain fell all night.');
+  ed1.pick('The rain fell all night.');
+  equal(ed1.active().em, true, 'unclosed star detected as italic');
+  ed1.toggle('em');
+  equal(ed1.text(), 'The rain fell all night.', 'lone star removed, not doubled');
+  ed1.undo();
+  equal(ed1.text(), '*The rain fell all night.', 'one undo');
+
+  const ed2 = make('*The rain fell all night.');
+  ed2.pick('all night.');
+  ed2.toggle('em');
+  equal(ed2.text(), '*The rain fell* all night.', 'lone star used to close earlier words');
+
+  const ed3 = make('*The rain fell.\n\nThe wind rose.');
+  ed3.pick('The rain', 'The wind rose.');
+  ed3.toggle('em');
+  equal(ed3.text(), '*The rain fell.*\n\n*The wind rose.*', 'lone star used and closed across paragraphs');
+
+  const ed4 = make('**Bold never closed.');
+  ed4.pick('Bold never closed.');
+  ed4.toggle('strong');
+  equal(ed4.text(), 'Bold never closed.', 'unclosed ** removed');
+
+  const ed5 = make('<u>Under never closed.');
+  ed5.pick('Under never closed.');
+  ed5.toggle('underline');
+  equal(ed5.text(), 'Under never closed.', 'unclosed <u> removed');
+
+  const ed6 = make('==Mark never closed.');
+  ed6.pick('Mark never closed.');
+  ed6.toggle('mark');
+  equal(ed6.text(), 'Mark never closed.', 'unclosed == removed');
+});
+
+check('headings, quotes, lists, breaks, and unrelated spans on the same line stay intact', () => {
+  const ed1 = make('## The Harbour\n\n> Quoted line\n\n- List item\n\n***\n\nPlain.');
+  ed1.pick('Harbour');
+  ed1.toggle('em');
+  equal(ed1.text().split('\n')[0], '## The *Harbour*', 'heading words formatted without breaking ##');
+  ed1.undo();
+  ed1.pick('The Harbour', 'Plain.');
+  ed1.toggle('underline');
+  equal(ed1.text(), '## <u>The Harbour</u>\n\n> <u>Quoted line</u>\n\n- <u>List item</u>\n\n***\n\n<u>Plain.</u>', 'block signs and break preserved');
+
+  const ed2 = make('She read _Ulysses_ and 5 * 3 and \\*star\\* and the shore.');
+  ed2.pick('the shore');
+  ed2.toggle('em');
+  equal(ed2.text(), 'She read _Ulysses_ and 5 * 3 and \\*star\\* and *the shore*.', 'unrelated spans and math untouched');
+});
+
+check('with nothing chosen, keys act on the word at the caret or insert a pair at empty space', () => {
+  for (const [kind, open, close] of [['em', '*', '*'], ['strong', '**', '**'], ['underline', '<u>', '</u>'], ['mark', '==', '==']]) {
+    const ed = make('First paragraph.');
+    ed.caret('First', 2);
+    ed.toggle(kind);
+    equal(ed.text(), `${open}First${close} paragraph.`, kind + ' word at caret on');
+    equal(ed.state.selection.main.empty, true, kind + ' caret stays collapsed');
+    ed.toggle(kind);
+    equal(ed.text(), 'First paragraph.', kind + ' word at caret off');
+    ed.undo();
+    equal(ed.text(), `${open}First${close} paragraph.`, kind + ' undo');
+  }
+  // Inserting empty pair at space and closing on second press for underline and mark.
+  const edU = make('One ');
+  edU.caret('One ', 4);
+  edU.toggle('underline');
+  equal(edU.text(), 'One <u></u>', 'empty underline pair');
+  edU.toggle('underline');
+  equal(edU.text(), 'One ', 'empty underline pair removed on second press');
+
+  const edM = make('One ');
+  edM.caret('One ', 4);
+  edM.toggle('mark');
+  equal(edM.text(), 'One ====', 'empty mark pair');
+  edM.toggle('mark');
+  equal(edM.text(), 'One ', 'empty mark pair removed on second press');
+});
+
+console.log(`${passed} passed, ${failed} failed`);
+process.exit(failed ? 1 : 0);
