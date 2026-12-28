@@ -181,7 +181,7 @@ function whenHere(main, name, coming, options) {
     }
     setTimeout(() => { if (mine === drawing) again(); }, 2000); // the server may only have been away; what it says stays meanwhile
   });
-  if (drawn !== name) { if (!options.retrying) leave(main); drawn = null; state.place = { late: true, arriving: done }; drawHead(); }
+  if (drawn !== name) { if (!options.retrying) leave(main); clearToastOnSurface(name); drawn = null; state.place = { late: true, arriving: done }; drawHead(); }
   return done;
 }
 /** A field of yours has the keyboard, or you are pressing something, or words stand in a field that nothing keeps until you send them
