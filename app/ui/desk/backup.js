@@ -28,8 +28,8 @@ export function backup(host, o) {
   const see = h('a', { class: 'word', href: '#settings/backup', hidden: true }, 'See backups');
   const root = h('div', { class: 'back set-lines', hidden: true }, line('Last backup', h('div', { class: 'back-do' }, when, go, see)), say, place, every, restore); host.append(root);
 
-  const shut = () => { form.hidden = true; path.hidden = pick.hidden = false; pick.focus(); };
-  async function ask() { if (busy) return; if (chooser) { const to = await chooser(set?.folder || ''); if (to && !dead) use(to); return; } typed.value = set?.folder || ''; form.hidden = false; path.hidden = pick.hidden = true; typed.focus(); typed.select(); }
+  const shut = () => { form.hidden = true; place.hidden = path.hidden = !set.folder; pick.hidden = false; pick.focus(); };
+  async function ask() { if (busy) return; if (chooser) { const to = await chooser(set?.folder || ''); if (to && !dead) use(to); return; } typed.value = set?.folder || ''; place.hidden = form.hidden = false; path.hidden = pick.hidden = true; typed.focus(); typed.select(); }
   // The first folder chosen is also the first backup, and one a day from then on.
   const use = (folder) => run(async () => { const first = !set.folder; set = (await o.api('PUT', '/api/backup/settings', { folder, ...(first ? { enabled: true } : {}) })).settings; if (!form.hidden) shut(); await read(); if (!list.length) await now(); });
   async function daily(enabled) {
@@ -52,6 +52,10 @@ export function backup(host, o) {
   async function read() { list = []; gone = false; unread = !!set.folder; if (set.folder) { const got = await o.api('GET', '/api/backup/list'); list = got.backups; gone = !!got.missing; if (gone) say.textContent ||= AWAY; else if (say.textContent === AWAY) say.textContent = ''; } unread = false; if (!list.some((b) => b.path === open)) open = ''; }
   function draw() {
     root.hidden = false; when.textContent = broken ? 'A restore was cut short' : list.length ? saidOf(list[0].mtime) : gone && set.lastBackupAt ? saidOf(set.lastBackupAt) : unread || gone ? 'Not known' : 'Never'; go.textContent = broken ? 'Put it back' : 'Back up now'; path.textContent = set.folder || ''; path.hidden = !form.hidden || !set.folder; pick.textContent = set.folder ? 'Change' : 'Choose a folder'; pick.disabled = broken || !!making; go.disabled = busy || !!making; go.hidden = !broken && !set.folder; every.hidden = !set.folder; restore.hidden = o.summary || !list.length;
+    // Before the first backup, the choice belongs beside ?Never?.
+    place.hidden = !set.folder && form.hidden && !broken;
+    if (place.hidden && pick.parentNode !== when.parentNode) when.after(pick);
+    if (set.folder && pick.parentNode !== path.parentNode) path.after(pick);
     see.hidden = !o.summary || !list.length;
     days.querySelectorAll('button').forEach((b) => { const is = b.dataset.on === String(set.enabled); b.setAttribute('aria-checked', String(is)); b.tabIndex = is ? 0 : -1; });
     if (o.summary) return;
