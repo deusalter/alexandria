@@ -361,13 +361,13 @@ html[data-theme=tacet] mark.hl.lit {
 }
 
 /* ---------- Your notes (RIGHT margin — vermilion legato bar + Alegreya italic) ---------- */
-html[data-theme=tacet] .margin.right .note {
+html[data-theme=tacet] .margin .note {
   padding: 2px 0 4px 14px;
   border-left: 3.5px solid var(--p-you);
 }
 
 /* Horizontal tenuto entry cap at the head of your legato bar */
-html[data-theme=tacet] .margin.right .note::before {
+html[data-theme=tacet] .margin .note::before {
   content: "";
   position: absolute;
   left: -6px;
