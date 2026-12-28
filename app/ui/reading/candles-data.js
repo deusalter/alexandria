@@ -84,10 +84,9 @@ export function buildCandleTable(data, { month = null, active = null } = {}) {
   // Clone days map if an active live sitting is currently burning on today's date
   const allDays = new Map();
   for (const [k, v] of days) allDays.set(k, v);
-  let liveToday = false;
+  let liveDate = null;
   if (active && active.book && active.seconds > 0) {
-    const liveDate = dayOf(active.start || Date.now(), rules.boundary);
-    liveToday = liveDate === today;
+    liveDate = dayOf(active.start || Date.now(), rules.boundary);
     const prev = allDays.get(liveDate);
     if (!prev) {
       const row = {
@@ -100,6 +99,8 @@ export function buildCandleTable(data, { month = null, active = null } = {}) {
       allDays.set(liveDate, { ...prev, live: true });
     }
   }
+  // Only one evening may ever burn: today (or the live sitting's day if a live sitting is open).
+  const burningDate = liveDate || today;
 
   const dates = [...allDays.keys()].sort();
   if (!dates.length) return { empty: true, mode: 'empty', slots: [], candles: [], runs: [], months: [], years: [] };
@@ -164,8 +165,8 @@ export function buildCandleTable(data, { month = null, active = null } = {}) {
     const pages = dayRows.reduce((n, r) => n + (r.pages || r.words / 250), 0);
     const words = sum(dayRows, 'words');
     const chain = byDate.get(date) || null;
-    const isToday = date === today;
-    const burning = isToday || Boolean(day.live) || (liveToday && date === today);
+    const isToday = date === burningDate;
+    const burning = isToday;
     const ember = !burning && Boolean(chain?.active) && date === chain.end && (date === yesterday || daysBetween(date, today) <= 2);
     return {
       idx, date, day, isFuture, isToday,

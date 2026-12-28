@@ -575,9 +575,10 @@ export function mount(main, _route, ctx) {
       if (todayCandle) {
         const { slot } = todayCandle;
         const pauses = slot.notches.length === 1 ? ' · got up once' : slot.notches.length > 1 ? ` · got up ${slot.notches.length} times` : '';
+        const dayGap = Math.round((Date.parse(table.today + 'T12:00:00Z') - Date.parse(slot.date + 'T12:00:00Z')) / 86400000);
         const whenLine = slot.isToday
           ? `${formatDuration(slot.seconds)} today${pauses}`
-          : `${dateLong(slot.date)} · ${formatDuration(slot.seconds)}${pauses}`;
+          : `${dayGap > 0 && dayGap <= 6 ? weekdayOf(slot.date) : dateLong(slot.date)}, ${formatDuration(slot.seconds)}${pauses}`;
 
         // Anchor to today's flame with >= 18px air above the light AND >= 22px horizontal air from any neighbour candle.
         // Wraps cleanly to two lines or shifts to the free side so words never touch a taller candle beside today's.

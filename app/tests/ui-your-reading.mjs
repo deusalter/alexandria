@@ -64,6 +64,16 @@ await check('whole-book pages show cleanly, omit page-range chapter titles, and 
     ];
   });
   equal(chCheck, ['', '', '', 'The Whiteness of the Whale'], 'synthetic page-range chapter names omitted');
+
+  // Two days after the last evening (Monday 28 Dec): no candle burns and the callout says "Saturday", never "today"
+  const p2 = await t.page('#library', { ready: '.lib-lead', w: 1920, h: 1080, query: '?theme=proof&light=night' });
+  await p2.clock.setFixedTime(new Date('2026-12-28T21:00:00Z'));
+  await p2.evaluate(() => { location.hash = '#your-reading'; });
+  await p2.waitForSelector('.cd-hit');
+  equal(await p2.locator('.cd-flame').count(), 0, 'no candle burns two days after the last evening');
+  const later = await p2.innerText('.cd-note-today');
+  ok(!/\btoday\b/i.test(later), 'earlier evening is never called today: ' + later);
+  ok(/Saturday,\s*14\s+min/i.test(later), 'earlier evening names its day ("Saturday, 14 min"): ' + later);
 });
 
 readings(t.dir, 7, 120);

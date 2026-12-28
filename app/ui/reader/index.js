@@ -214,6 +214,7 @@ export function mount(host, route, ctx) {
     else if (says !== placed) place.replaceChildren(...(name ? [h('bdi', { class: 'read-name' + (capitals(name) ? ' capitals' : '') }, printed(name, book.lang))] : []), count, leftEl);
     if (count.textContent !== where) count.textContent = where;
     if (leftEl.textContent !== leftText) leftEl.textContent = leftText;
+    leftEl.dataset.pages = leftText ? String(pos.leftInChapter) : '';
     leftEl.hidden = !leftText;
     if (gotoOpen) updateGotoHint();
     pace?.moved(); placed = says; const m = !!here(); if (m !== marked) { marked = m; buttons.mark.textContent = m ? 'Bookmarked' : 'Bookmark'; buttons.mark.setAttribute('aria-pressed', String(m)); ribbon.hidden = !m; }

@@ -53,17 +53,29 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
       }
     }
     const time = duration(words, rate);
-    return time && time + (which === 'page' ? ' left on this page' : ' left in this ' + which);
+    if (!time) return '';
+    if (which === 'chapter') {
+      const leftEl = place.querySelector('.read-left');
+      const pages = leftEl && !leftEl.hidden ? Number(leftEl.dataset.pages) : 0;
+      if (pages > 0) {
+        return { text: `${pages.toLocaleString('en-US')} ${pages === 1 ? 'page' : 'pages'}, ${time} left in this chapter`, merged: true };
+      }
+    }
+    return { text: time + (which === 'page' ? ' left on this page' : ' left in this ' + which), merged: false };
   }
   function draw() {
-    const text = !off && mode !== 'off' && (left(mode) || left('chapter'));
+    const out = !off && mode !== 'off' && (left(mode) || left('chapter'));
+    const text = out ? out.text : '';
     const showDoor = !off && (Boolean(text) || hasAny);
-    if (!showDoor) { button.remove(); history.remove(); door.remove(); return; }
+    if (!showDoor) { delete button.dataset.merged; button.remove(); history.remove(); door.remove(); return; }
     if (text) {
       if (button.textContent !== text) button.textContent = text;
+      if (out.merged) button.dataset.merged = '1';
+      else delete button.dataset.merged;
       if (button.parentNode !== door) door.prepend(button);
       history.classList.remove('is-alone');
     } else {
+      delete button.dataset.merged;
       button.remove();
       history.classList.add('is-alone');
     }

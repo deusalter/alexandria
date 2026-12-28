@@ -8,6 +8,11 @@ await check('time beside the place uses only this book, cycles by keyboard and c
   const p = await t.page(chapter);
   const text = () => p.textContent('.read-time');
   ok((await text()).endsWith('in this chapter'), await text());
+  // When both chapter pages and chapter time are known, they combine into one phrase without repeating "left in this chapter"
+  if (await p.locator('.read-time[data-merged]').count()) {
+    ok(/\d+\s+pages?,\s+.+left in this chapter$/.test(await text()), 'merged pages + time: ' + await text());
+    equal(await p.locator('.read-left:visible').count(), 0, 'separate chapter remainder hidden when merged');
+  }
   await p.focus('.read-time');
   await p.keyboard.press('Enter');
   ok((await text()).endsWith('in this book'), await text());
