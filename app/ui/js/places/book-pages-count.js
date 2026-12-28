@@ -46,6 +46,25 @@ function readCachedPages(workId, chapterCount) {
   }
 }
 
+/** Compute exact cumulative-character midpoint fractions [0..1] for every block in a chapter. */
+export function buildBlockPositions(blocks) {
+  if (!Array.isArray(blocks) || !blocks.length) return null;
+  let total = 0;
+  const lens = blocks.map(b => {
+    const len = Math.max(1, String(b.text || '').length);
+    total += len;
+    return len;
+  });
+  const byId = new Map();
+  let acc = 0;
+  for (let i = 0; i < blocks.length; i++) {
+    const b = blocks[i];
+    if (b?.id) byId.set(b.id, (acc + lens[i] * 0.5) / Math.max(1, total));
+    acc += lens[i];
+  }
+  return { total, byId };
+}
+
 /** Build a pure whole-book page model matching Reader's book-pages.js. */
 export function createBookPageModel(w) {
   const chapters = chaptersOf(w);
@@ -125,18 +144,25 @@ export function createBookPageModel(w) {
     return { chapter: found, page, within };
   }
 
-  function locateAnnotation(a, idx, allLen) {
+  function locateAnnotation(a, idx, allLen, { blockPositions = null, maxBlockByChapter = null } = {}) {
     const ch = a.textId ? byId.get(a.textId) : null;
     if (!ch) {
       const f = allLen > 1 ? idx / (allLen - 1) : 0.15;
       return { f, page: pageForFraction(f), chapter: null };
     }
-    const blkRaw = String(a.target || '').split(':')[1] || '';
-    const blkNum = parseInt(blkRaw, 10);
-    const estBlocks = Math.max(6, Math.round((ch.chars || 1200) / 360));
-    const within = Number.isFinite(blkNum) && blkNum > 0
-      ? Math.max(0.03, Math.min(0.96, (blkNum - 0.5) / Math.max(estBlocks, blkNum + 1)))
-      : 0.25;
+    const exact = blockPositions?.get(ch.id)?.byId?.get(a.target);
+    let within;
+    if (typeof exact === 'number') {
+      within = Math.max(0, Math.min(0.9999, exact));
+    } else {
+      const blkRaw = String(a.target || '').split(':')[1] || '';
+      const blkNum = parseInt(blkRaw, 10);
+      const seenMax = maxBlockByChapter?.get(ch.id) || 0;
+      const estBlocks = Math.max(6, seenMax, Math.round((ch.chars || 1200) / 360));
+      within = Number.isFinite(blkNum) && blkNum > 0
+        ? Math.max(0.005, Math.min(0.995, (blkNum - 0.5) / estBlocks))
+        : 0.25;
+    }
     const f = ch.f0 + (ch.f1 - ch.f0) * within;
     const page = ch.startPage + Math.min(ch.pages - 1, Math.floor(within * ch.pages));
     return { f, page, chapter: ch };

@@ -16,7 +16,7 @@ import { store } from '../store.js';
 import { currentTheme, slot } from '../themes.js';
 import { yearOf } from '../years.js';
 import { createFlatBookRenderer } from './book-draw.js';
-import { createBookPageModel } from './book-pages-count.js';
+import { buildBlockPositions, createBookPageModel } from './book-pages-count.js';
 import { nextTo } from './library.js';
 
 const CLOTHS = Object.entries({
@@ -340,6 +340,8 @@ export function mountDetails(page, app, w) {
   let pointerInList = false;
   let revision = 1;
   const chapterCache = new Map();
+  const blockPositions = new Map();
+  const loadingBlocks = new Set();
 
   const close = () => {
     const from = behind();
@@ -369,8 +371,26 @@ export function mountDetails(page, app, w) {
     model.currentPage = pageModel.pageForFraction(progress);
 
     const rawAnns = (A.annotations || []).filter(a => a.workId === w.id && !a.waits);
+    // Use any already-loaded chapter blocks immediately and track highest block index per chapter for fallback
+    const maxBlockByChapter = new Map();
+    const needChapterIds = [];
+    for (const a of rawAnns) {
+      if (!a.textId) continue;
+      if (!blockPositions.has(a.textId)) {
+        const loaded = chapterCache.get(a.textId) || A.get(a.textId);
+        if (loaded?.blocks?.length) {
+          const pos = buildBlockPositions(loaded.blocks);
+          if (pos) blockPositions.set(a.textId, pos);
+        } else if (!loadingBlocks.has(a.textId)) {
+          loadingBlocks.add(a.textId);
+          needChapterIds.push(a.textId);
+        }
+      }
+      const n = parseInt(String(a.target || '').split(':')[1] || '', 10);
+      if (Number.isFinite(n) && n > (maxBlockByChapter.get(a.textId) || 0)) maxBlockByChapter.set(a.textId, n);
+    }
     const slips = rawAnns.map((a, idx) => {
-      const loc = pageModel.locateAnnotation(a, idx, rawAnns.length);
+      const loc = pageModel.locateAnnotation(a, idx, rawAnns.length, { blockPositions, maxBlockByChapter });
       return {
         ...a,
         f: loc.f,
@@ -381,6 +401,8 @@ export function mountDetails(page, app, w) {
       };
     }).sort((a, b) => a.f - b.f || String(a.date || '').localeCompare(String(b.date || '')));
     model.slips = slips;
+
+    if (needChapterIds.length) fetchAnnotatedBlocks(needChapterIds);
 
     // Map reading sessions into [f0, f1] bands using total characters/words
     const totalChars = pageModel.chapters.reduce((n, c) => n + (c.chars || 0), 0);
@@ -408,6 +430,58 @@ export function mountDetails(page, app, w) {
       else activeTab = progress > 0 ? 'chapters' : 'opening';
     }
     model.revision = ++revision;
+  }
+
+  /** Fetch exact block lengths for annotated chapters so slip positions match page-click positions 1-for-1. */
+  async function fetchAnnotatedBlocks(ids) {
+    const activeId = activeSlipIndex >= 0 ? model.slips[activeSlipIndex]?.id : null;
+    let updated = false;
+    for (let i = 0; i < ids.length; i += 20) {
+      if (dead) return;
+      const chunk = ids.slice(i, i + 20);
+      try {
+        const res = await api('GET', '/api/texts?ids=' + encodeURIComponent(chunk.join(',')));
+        for (const ch of res?.texts || []) {
+          if (ch?.id && ch.blocks?.length) {
+            chapterCache.set(ch.id, ch);
+            const pos = buildBlockPositions(ch.blocks);
+            if (pos) { blockPositions.set(ch.id, pos); updated = true; }
+          }
+        }
+      } catch {
+        // Fallback: fetch individually if batch omits blocks
+        for (const id of chunk) {
+          if (dead) return;
+          try {
+            const ch = await api('GET', '/api/texts/' + encodeURIComponent(id));
+            if (ch?.id && ch.blocks?.length) {
+              chapterCache.set(ch.id, ch);
+              const pos = buildBlockPositions(ch.blocks);
+              if (pos) { blockPositions.set(ch.id, pos); updated = true; }
+            }
+          } catch {}
+        }
+      }
+    }
+    // Check if batch response omitted blocks (lean metadata only); fetch individually if so
+    for (const id of ids) {
+      if (dead || blockPositions.has(id)) continue;
+      try {
+        const ch = await api('GET', '/api/texts/' + encodeURIComponent(id));
+        if (ch?.id && ch.blocks?.length) {
+          chapterCache.set(ch.id, ch);
+          const pos = buildBlockPositions(ch.blocks);
+          if (pos) { blockPositions.set(ch.id, pos); updated = true; }
+        }
+      } catch {}
+    }
+    if (dead || !updated) return;
+    rebuildData();
+    if (activeId) {
+      const nextIdx = model.slips.findIndex(s => s.id === activeId);
+      if (nextIdx >= 0) activeSlipIndex = nextIdx;
+    }
+    renderAll();
   }
 
   // ---- DOM Skeleton ----
@@ -651,20 +725,34 @@ export function mountDetails(page, app, w) {
         scroller.append(spacer);
         listWrap.append(scroller);
 
+        const mounted = new Map(); // listPos -> DOM element (reused in place so keyboard focus is never torn out!)
         const paintWindow = () => {
           const top = scroller.scrollTop;
           const viewH = scroller.clientHeight || 500;
           const start = Math.max(0, Math.floor(top / rowH) - 8);
           const end = Math.min(items.length, Math.ceil((top + viewH) / rowH) + 8);
-          const frag = document.createDocumentFragment();
-          for (let i = start; i < end; i++) {
-            const el = buildRow(items[i]);
-            el.classList.add('bs-virt-row');
-            el.style.top = (i * rowH) + 'px';
-            el.style.height = rowH + 'px';
-            frag.append(el);
+          const keep = new Set();
+          for (let i = start; i < end; i++) keep.add(i);
+          // Always keep a focused row mounted even while scrolling
+          const focused = document.activeElement?.closest?.('.bs-virt-row');
+          for (const [pos, el] of mounted) {
+            if (!keep.has(pos) && el !== focused) { el.remove(); mounted.delete(pos); }
           }
-          spacer.replaceChildren(frag);
+          let anchor = null;
+          for (let i = end - 1; i >= start; i--) {
+            let el = mounted.get(i);
+            if (!el) {
+              el = buildRow(items[i]);
+              el.classList.add('bs-virt-row');
+              el.style.top = (i * rowH) + 'px';
+              el.style.height = rowH + 'px';
+              mounted.set(i, el);
+              spacer.insertBefore(el, anchor);
+            } else {
+              el.classList.toggle('active', items[i].idx === activeSlipIndex);
+            }
+            anchor = el;
+          }
         };
         scroller.addEventListener('scroll', () => {
           if (pointerInList) userListScrollAt = Date.now();

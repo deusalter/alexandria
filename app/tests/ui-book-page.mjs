@@ -201,6 +201,39 @@ try {
     await page.keyboard.press('Home');
     await page.keyboard.press('ArrowDown');
     ok(await page.locator('.bs-focus-quote').isVisible(), 'keyboard stepping failed at 2,000 marks');
+    // Tabbing through virtualized rows keeps keyboard focus on the next link (never drops to body)
+    await page.locator('.bs-list .bs-item').first().focus();
+    await page.keyboard.press('Tab');
+    ok(await page.evaluate(() => document.activeElement?.classList.contains('bs-item')), 'Tab in 2,000-mark list lost focus');
+  });
+
+  await runner.check('200 short paragraphs marked evenly distribute across all pages instead of piling on the last page', async () => {
+    const shortBody = Array.from({ length: 200 }, (_, i) => `Short paragraph ${String(i + 1).padStart(3, '0')}: the lantern swings softly in the dark wind across the cold deck tonight.`);
+    const { work: dense } = await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Short Lines', author: 'A. Poet', year: '1901', chapters: [{ title: 'Chapter 1', body: shortBody }] }), 'short-lines.epub');
+    const dm = JSON.parse(await fs.readFile(path.join(srv.archiveDir, 'books', dense.id, 'meta.json'), 'utf8'));
+    const chId = dm.toc[0].textId;
+    const marks = Array.from({ length: 200 }, (_, i) => ({
+      id: `a-sl-${i}`,
+      date: '2026-12-21T18:00:00Z',
+      kind: 'highlight',
+      workId: dense.id,
+      textId: chId,
+      target: `${chId}:${i + 1}`,
+      targetType: 'block',
+      quote: shortBody[i].slice(0, 40),
+      start: 0,
+      end: 40,
+      note: '',
+    }));
+    await fs.writeFile(path.join(notesDir, `${dense.id}.jsonl`), marks.map(a => JSON.stringify(a)).join('\n') + '\n');
+    await open(`library/${dense.id}/details`);
+    await page.waitForSelector('.bs-list .bs-item');
+    await waitForCondition(async () => {
+      const pgs = await page.locator('.bs-list .bs-pg').evaluateAll(els => els.map(e => parseInt(e.textContent.replace(/\D/g, ''), 10)));
+      const mid = pgs[Math.floor(pgs.length / 2)];
+      const max = Math.max(...pgs);
+      return max >= 8 && mid >= 4 && mid <= max - 3;
+    }, 'short-paragraph marks piled onto the final page');
   });
 
   await runner.check('RTL book, book with no marks (just brought in), scanned book without words, and reduced motion', async () => {
