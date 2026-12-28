@@ -49,7 +49,7 @@ function exact(item, words, originals) {
 const overlaps = (s, t) => s && t && s.ref === t.ref &&
   (s.words.includes(t.words) || t.words.includes(s.words) || (s.at < t.at + t.words.length && t.at < s.at + s.words.length));
 
-export async function checkChapter({ r, ms, reach, was, pairs, fence, call }) {
+export async function checkChapter({ r, ms, reach, was, pairs, fence, call, save }) {
   const c = reach.chapters.find(x => x.n === r.about.n && x.open);
   const text = forAgents(was.get(c.ref) || '');
   const notes = rank(text, reach.notes.filter(n => n.open && was.has('note:' + n.path))
@@ -59,40 +59,57 @@ export async function checkChapter({ r, ms, reach, was, pairs, fence, call }) {
   // Offsets in earlier decisions belong to the draft at the time of the decision.
   const here = s => s && { ...s, at: standsOpen(was.get(s.ref), s) };
   const meant = pairs.map(f => ({ first: here(f.first), second: here(f.second) }));
-  const seen = new Set(), found = [];
-  let start = 0;
-  while (start < text.length) {
-    let items;
-    const raw = await call(r.agent, room => {
-      if (room < 1000) throw new Error('There is no room for a note with this chapter.');
-      const end = Math.min(text.length, start + Math.floor(room * .6));
-      const chapter = { ref: c.ref, kind: 'chapter', manuscriptId: ms, title: c.title, text: text.slice(Math.max(0, start - 400), end) };
-      items = [chapter];
-      let left = room - chapter.text.length;
-      for (const n of notes) {
-        const take = Math.min(n.text.length, Math.max(1600, Math.floor(room / 6)), left - n.title.length - 64);
-        if (take <= 0 || (take < 400 && take < n.text.length)) break;
-        items.push({ ref: n.ref, kind: 'note', title: n.title, text: n.text.slice(0, take) });
-        left -= take + n.title.length + 64;
-        if (items.length === 25) break;
+  // A first look at the likeliest notes. Only an explicit continuation pays for the rest.
+  // Finish each batch against the entire chapter before crediting a note, even across Stop.
+  const firstLook = r.noteCount == null;
+  const seen = new Set(r.reads.notes), found = [...(r.found || [])];
+  const pending = notes.filter(n => !seen.has(n.path));
+  let offset = 0;
+  while (pending.length) {
+    let batch, start = 0;
+    while (start < text.length) {
+      let items;
+      const raw = await call(r.agent, room => {
+        if (room < 1000) throw new Error('There is no room for a note with this chapter.');
+        const from = Math.max(0, start - 400);
+        const chapter = { ref: c.ref, kind: 'chapter', manuscriptId: ms, title: c.title,
+          text: text.slice(from, from + Math.floor(room * .6)) };
+        let left = room - chapter.text.length;
+        const pieces = [];
+        for (const n of batch || pending) {
+          const body = batch || pieces.length ? n.text : n.text.slice(offset);
+          const take = left - n.title.length - 64;
+          if (take < body.length && (pieces.length || batch)) break;
+          if (take < 1 || (take < 500 && take < body.length)) break;
+          pieces.push({ ref: n.ref, kind: 'note', title: n.title, text: body.slice(0, take) });
+          left -= n.title.length + 64 + body.length;
+          if (firstLook && pieces.length === 24) break;
+        }
+        if (!pieces.length || (batch && pieces.length !== batch.length)) throw new Error('There is no room for a note with this chapter.');
+        items = [chapter, ...pieces];
+        const material = items.map((i, n) => (n ? '[Note ' + n + '] ' + i.title : '[Chapter]') + '\n' + i.text).join('\n\n');
+        return { given: true, items, how: [conflicts], more: [fence('compare', material)], form: format };
+      });
+      batch = items.slice(1);
+      let complete = false;
+      for (const row of replies(raw)) {
+        if (row?.end === true) { complete = true; break; }
+        if (!Number.isInteger(row?.note) || row.note < 1 || !items[row.note]) continue;
+        const first = exact(items[0], row.sentence, was), second = exact(items[row.note], row.words, was);
+        if (!first || !second || [...meant, ...found].some(f => overlaps(f.first, first) && overlaps(f.second, second))) continue;
+        found.push({ id: 'f' + (found.length + 1), state: 'open', kind: 'contradiction', by: r.agent, first, second, why: 'The two passages disagree.' });
       }
-      if (items.length === 1) throw new Error('There is no room for a note with this chapter.');
-      const material = items.map((i, n) => (n ? '[Note ' + n + '] ' + i.title : '[Chapter]') + '\n' + i.text).join('\n\n');
-      return { given: true, items, how: [conflicts], more: [fence('compare', material)], form: format };
-    });
-    for (const n of items.slice(1)) seen.add(n.ref.slice(5));
-    let complete = false;
-    for (const row of replies(raw)) {
-      if (row?.end === true) { complete = true; break; }
-      if (!Number.isInteger(row?.note) || row.note < 1 || !items[row.note]) continue;
-      const first = exact(items[0], row.sentence, was), second = exact(items[row.note], row.words, was);
-      if (!first || !second || [...meant, ...found].some(f => overlaps(f.first, first) && overlaps(f.second, second))) continue;
-      found.push({ id: 'f' + (found.length + 1), state: 'open', kind: 'contradiction', by: r.agent, first, second, why: 'The two passages disagree.' });
+      if (!complete) throw new Error('The answer broke off. Try the check again.');
+      start = Math.max(0, start - 400) + items[0].text.length;
     }
-    if (!complete) throw new Error('The answer broke off. Try the check again.');
-    start = Math.max(0, start - 400) + items[0].text.length;
+    for (const piece of batch) {
+      if (offset + piece.text.length < pending[0].text.length) offset += piece.text.length - 400;
+      else { seen.add(pending.shift().path); offset = 0; }
+    }
+    await save({ found: found.sort((a, b) => a.first.at - b.first.at), noteCount: notes.length,
+      reads: { chapters: [c.n], notes: [...seen] } });
+    if (firstLook) break;
   }
-  return { found: found.sort((a, b) => a.first.at - b.first.at), reads: { chapters: [c.n], notes: [...seen] } };
 }
 
 export async function mendPair({ r, ms, was, prior, call, fence }) {

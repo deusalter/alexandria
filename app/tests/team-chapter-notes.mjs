@@ -18,13 +18,21 @@ fs.appendFileSync(file('The Winter Post/Alma.md'), '\n\n[[The crossing]]\n');
 for (let i = 0; i < 210; i++) fs.writeFileSync(file('The Winter Post/Account ' + i + '.md'), 'The old post office was on the river bank.');
 fs.writeFileSync(file('The Winter Post/Secret.md'), 'A closed account of the crossing.');
 await setExclusion(dir, 'note:The Winter Post/Secret.md', true);
+const late = 'The postmaster retired before the crossing.', later = 'He had come, he said, about a letter.';
+fs.writeFileSync(file('The Winter Post/Zed.md'), late);
 const seen = [];
-setConversationRunner(async ({ prompt }) => {
+let hold;
+setConversationRunner(async ({ prompt, signal }) => {
+  if (hold && prompt.includes(late)) {
+    hold();
+    return new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+  }
   seen.push(prompt);
   const fenced = row => '```json\n' + JSON.stringify(row, null, 2) + '\n```';
   if (prompt.includes('<pair-')) return fenced({ replacement: prompt.includes('Change the note to agree') ? 'The ferry office has a brass lock.' : 'Inside was the brass key to the post office.' });
   const n = Number(/\[Note (\d+)\] The crossing/.exec(prompt)?.[1]);
-  return [{ note: n, sentence, words }, { note: n, sentence, words: 'The gate was open.' },
+  const z = Number(/\[Note (\d+)\] Zed/.exec(prompt)?.[1]);
+  return [{ note: z, sentence: later, words: late }, { note: n, sentence, words }, { note: n, sentence, words: 'The gate was open.' },
     { note: n, sentence: 'He took a golden key.', words }, { note: 500, sentence, words },
     { change: 'never applied' }, { end: true }].map(fenced).join('\n');
 });
@@ -40,6 +48,9 @@ const call = async (end, body) => {
 };
 const ask = async (body = { about: { n: 1 }, checkNotes: true }) => {
   let r = await call('', { agent: 'claude', ask: 'Does this chapter contradict my notes?', ...body });
+  return done(r);
+};
+async function done(r) {
   const end = Date.now() + 30000;
   while (r.state === 'running' && Date.now() < end) {
     await new Promise(resolve => setTimeout(resolve, 40));
@@ -51,7 +62,10 @@ const ask = async (body = { about: { n: 1 }, checkNotes: true }) => {
 try {
   const r = await ask();
   assert.deepEqual(r.reads.notes.slice(0, 2), ['The Winter Post/Alma.md', note]);
-  assert.ok(r.reads.notes.length < 30);
+  assert.equal(r.reads.notes.length, 24);
+  assert.equal(r.noteCount, 214);
+  assert.equal(seen.length, 1);
+  assert.ok(!seen[0].includes(late));
   assert.deepEqual(r.found.map(f => [f.first.words, f.second.title, f.second.words]), [[sentence, 'The crossing', words]]);
   assert.equal(fs.readFileSync(chapterFile, 'utf8'), original);
   assert.equal(fs.readFileSync(file(note), 'utf8'), crossing);
@@ -67,9 +81,32 @@ try {
     assert.equal(fs.readFileSync(chapterFile, 'utf8'), original);
     assert.equal(fs.readFileSync(file(note), 'utf8'), crossing);
   }
+  const rest = await done(await call('/' + r.id + '/go-on', {}));
+  assert.equal(rest.id, r.id);
+  assert.equal(rest.calls, 2, 'all remaining short notes fit together');
+  assert.equal(new Set(rest.reads.notes).size, 214);
+  assert.deepEqual(rest.found.map(f => f.second.words), [words, late]);
+  assert.doesNotMatch(seen.at(-1), /\[Note \d+\] The crossing/);
   await call('/' + r.id + '/leave', { only: [pair.id] });
   fs.writeFileSync(chapterFile, original.replace('A little water ran out.', 'A little water ran out. He waited.'));
-  assert.deepEqual((await ask()).found, []);
+  const again = await ask();
+  assert.deepEqual(again.found, []);
+  const started = new Promise(resolve => { hold = resolve; });
+  await call('/' + again.id + '/go-on', {});
+  await started;
+  const paused = await call('/' + again.id + '/stop', {});
+  assert.equal(paused.state, 'stopped');
+  assert.deepEqual(paused.reads, again.reads);
+  hold = null;
+  const resumed = await done(await call('/' + again.id + '/go-on', {}));
+  assert.equal(resumed.reads.notes.length, 214);
+  assert.deepEqual(resumed.found.map(f => f.second.words), [late]);
+
+  const beforeClosing = await ask();
+  await setExclusion(dir, 'note:The Winter Post/Zed.md', true);
+  const calls = seen.length;
+  await assert.rejects(call('/' + beforeClosing.id + '/go-on', {}), /not for agents/);
+  assert.equal(seen.length, calls);
   assert.doesNotMatch(seen.join('\n'), /Secret|closed account/);
   const sent = await listOutbound(dir, { agent: 'claude', limit: 100 });
   assert.ok(sent.some(x => x.items.some(i => i.ref === 'note:' + note)));

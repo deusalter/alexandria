@@ -26,7 +26,7 @@ const LARGE_SAMPLE_PER_WORK = 5;
 const LARGE_MAX_TERMS_PER_CHAPTER = 50;
 const MAX_NOTE_TERM_DOCS = 800;
 const MAX_LINKS_PER_NOTE_TERM = 3;
-const GRAPH_CACHE_VERSION = 18;
+const GRAPH_CACHE_VERSION = 19;
 const MAX_LINKS_LIMIT = 100;
 const DEFAULT_LINKS_LIMIT = 50;
 const GRAPH_OPENING_CHARS = 400;
@@ -1455,6 +1455,7 @@ async function assembleGraph(idx, plan, prepared, keep) {
 
     const groupGraph = buildRealGraph(subCorpus, {
       seed: 1,
+      expandChapters: true,
       precomputedRelations: { links: subLinks, workKeywords: kwMap },
       noteTermLinks: subNoteTermLinks,
       totalLinkedNotes: subCorpus.linkedNotes.length,

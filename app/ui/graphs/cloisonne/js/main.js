@@ -9,8 +9,9 @@ import { writeKey } from '../../key.js';
 import { fitName, ownName } from '../../title.js';
 import { composeFor, facts, strength } from '../../composed.js';
 import { plainWords } from './words.js';
+import { hostGone, onGone, stopGraph } from '../../live.js';
 
-const A = window.ALEXANDRIA;
+let A = window.ALEXANDRIA;
 const Q = new URLSearchParams(location.search);
 const MAXN = 20000;
 const askedN = parseInt(Q.get('n') || '5000', 10) || 5000;
@@ -60,31 +61,45 @@ const arr = {
 // The window is laid out and cut in a worker. While it works, the main thread draws the glazier's cartoon:
 // every record as a chalk circle of its true size, settling into its bloom, the blooms packing into the window.
 // Then the glass is cut, leaded, and glazed in the order the archive was made.
-let ready = false, glazier = null, readyResolve = null;
+let ready = false, glazier = null, activeWorker = null, bootTimer = 0, fallbackTimer = 0, readyResolve = null;
 const whenReady = new Promise((r) => { readyResolve = r; });
+onGone(() => {
+  clearTimeout(bootTimer);
+  clearTimeout(fallbackTimer);
+  cartoon.stop();
+  if (activeWorker) { try { activeWorker.terminate(); } catch (_) {} activeWorker = null; }
+  if (glazier) { try { glazier.terminate(); } catch (_) {} glazier = null; }
+});
 function boot() {
+  A = window.ALEXANDRIA;
+  if (hostGone()) { stopGraph(); return; }
   const tb = performance.now();
   if (!HOSTED) cartoon.start();   // the app shows the window once it is glazed
   let worker = null;
   const fallback = (why) => {
+    if (hostGone()) { stopGraph(); return; }
     if (why) console.warn('[cloisonne] building on the main thread:', why);
     cartoon.stage('cutting the glass');
-    setTimeout(() => { finish(buildWorld(A, { n: PARAM.n, seed: PARAM.seed }), tb).catch((e) => { console.error(e); cartoon.stage('the window could not be leaded: ' + e.message); }); }, 30);
+    fallbackTimer = setTimeout(() => {
+      if (hostGone()) { stopGraph(); return; }
+      finish(buildWorld(A, { n: PARAM.n, seed: PARAM.seed }), tb).catch((e) => { if (hostGone()) return; console.error(e); cartoon.stage('the window could not be leaded: ' + e.message); });
+    }, 30);
   };
-  try { worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' }); } catch (e) { return fallback(e.message); }
+  try { worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' }); activeWorker = worker; } catch (e) { return fallback(e.message); }
   worker.onmessage = (ev) => {
+    if (hostGone()) { stopGraph(); return; }
     const m = ev.data;
     if (m.type === 'done') {
       glazier = worker;                                       // kept: an agent's re-leading is cut here too
       const Wd = m.W;
       Wd.g = g;
       Wd.leadClass = makeLeadClass(Wd);
-      finish(Wd, tb).catch((e) => console.error(e));
+      finish(Wd, tb).catch((e) => { if (!hostGone()) console.error(e); });
     } else if (m.type === 'releaded') onReleaded(m);
-    else if (m.type === 'error') { if (m.id) onReleadFailed(m); else { worker.terminate(); fallback(m.message); } }
+    else if (m.type === 'error') { if (m.id) onReleadFailed(m); else { worker.terminate(); activeWorker = null; fallback(m.message); } }
     else cartoon.msg(m);
   };
-  worker.onerror = (e) => { e.preventDefault(); if (ready) { console.warn('[cloisonne] glazier failed', e.message); return; } worker.terminate(); fallback(e.message || 'worker failed'); };
+  worker.onerror = (e) => { e.preventDefault(); if (hostGone()) { stopGraph(); return; } if (ready) { console.warn('[cloisonne] glazier failed', e.message); return; } worker.terminate(); activeWorker = null; fallback(e.message || 'worker failed'); };
   // What the layout reads of the graph, so that the archive is not read a second time.
   const g = A.makeGraph({ nodes: PARAM.n, seed: PARAM.seed }), dates = {};
   for (const { ref } of g.nodes) if (ref) dates[ref] = A.dateOf(ref);
@@ -92,10 +107,12 @@ function boot() {
   worker.postMessage({ cmd: 'build', n: PARAM.n, seed: PARAM.seed, graph, typed: A.graphToTyped(g), dates });
 }
 async function finish(world, tb) {
+  if (hostGone()) { stopGraph(); return; }
   W = world;
   W.yearF = W.yearF || new Float32Array(W.N);
   $('#scrub .from').textContent = String(FIRST_YEAR); $('#scrub .to').textContent = String(LAST_YEAR);
   R = await createRenderer();
+  if (hostGone()) { stopGraph(); return; }
   if (!R) { $('#nogl').hidden = false; cartoon.stop(); return; }
   R.upload(W);
   initFocus();
@@ -850,6 +867,28 @@ function buildBloomSeams() {
       }
     }
   }
+  // On a small window (few things), solder every real link between panes directly so links are visible at first sight.
+  if (W.N <= 36 && W.E > 0) {
+    const seenPair = new Set(list.map((s) => (s.from < s.to ? `${s.from}:${s.to}` : `${s.to}:${s.from}`)));
+    const byFrom = new Map();
+    for (let e = 0; e < W.E; e++) {
+      const a = W.src[e], b = W.dst[e];
+      if (a === b || W.ek[e] === KIND.contains) continue;
+      const key = a < b ? `${a}:${b}` : `${b}:${a}`;
+      if (seenPair.has(key)) continue;
+      seenPair.add(key);
+      if (!byFrom.has(a)) byFrom.set(a, []);
+      byFrom.get(a).push({ to: b, e });
+    }
+    for (const [a, targets] of byFrom) {
+      const routes = routeFrom(W, a, targets.map((t) => t.to));
+      for (const { to, e } of targets) {
+        const p = routes.get(to); if (!p) continue;
+        const [style, width] = kindStyle(W.ek[e]);
+        list.push({ path: p, from: a, to, style, metal: metalOf(W.ep[e]), width: Math.max(2.2, width * 1.15), conf: W.econf[e], studFrom: true, studTo: true, e, smooth: true });
+      }
+    }
+  }
   bloomSeams = list;
   const [segs, studs] = seamGeometry(list, SEAM_BASE.bloom);
   R.setSeams('bloom', segs, studs); soldered.bloom = { list, segs, studs };
@@ -1148,6 +1187,14 @@ function placeNames(occupied, alpha, panels = []) {
     };
     const last = nameAt[c] < anchors.length ? nameAt[c] : 0;   // it stays where it stands while that is free
     let ok = null;
+    // On a small archive where every note pane already displays its own title, perch the folder plate on the outer rim first.
+    if (p.yours && W.N <= 36 && !away) {
+      for (let a = inside; a < anchors.length && !ok; a++) {
+        const fs = Math.max(minFs, baseFs * 0.85);
+        const two = ref.twoHtml && ref.w1 * (fs / 20) > Rpx * 1.55;
+        ok = fits(a, form(fs, !!two));
+      }
+    }
     // in the round pane of the book itself, where it has room there without getting small
     const room = !away && hub >= 0 && W.isHead[hub] ? W.incR[hub] * state.zoom * 0.94 : 0;
     for (let step = 0; step < 3 && !ok; step++) for (const wrap of ref.twoHtml ? [false, true] : [false]) {
@@ -1266,7 +1313,7 @@ function placeInscriptions(panels = []) {
     for (let step = 0; step < 3 && !fitsTitle; step++) {
       tfs = Math.max(minTfs, baseTfs * Math.pow(0.88, step));
       lines = titleLines(i, title, tfs, roomW);
-      const maxLines = Math.min(3, Math.max(1, Math.floor((boxH - 8) * maxHFrac / (tfs * 1.18))));
+      const maxLines = Math.min(!q && rpx >= 72 * vps ? 4 : 3, Math.max(1, Math.floor((boxH - 8) * maxHFrac / (tfs * 1.18))));
       if (lines <= maxLines) fitsTitle = true;
       if (tfs <= minTfs + 0.05) break;
     }
@@ -3391,7 +3438,8 @@ addEventListener('message', async (ev) => {
   }
 });
 
-setTimeout(boot, 30);
+if (!hostGone()) bootTimer = setTimeout(boot, 30);
+else stopGraph();
 
 // shell control bridge: { type: 'graph.control', op: 'revert' | 'untouched' | 'stepBack' | 'legend' | 'sleep', on } from the
 // parent window -> { type: 'graph.controlled', op, ok }.

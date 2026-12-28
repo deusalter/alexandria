@@ -304,8 +304,10 @@ try {
     await page.waitForSelector('.writing-page .cm-content');
     await page.keyboard.press('Alt+c');
     await page.waitForSelector('.desk-panel .pp-row.here');
+    await page.keyboard.press('F2');
     must(!(await inCard.isVisible()), 'the names lie in a chapter with words');
     await page.locator('.desk-panel .pp-row.chapter', { hasText: 'Toll' }).click();
+    await page.locator('.desk-panel .pp-row[aria-selected=true] .pp-more').click();
     await inCard.click();
     await until(() => chapter('02').replaceAll('\r', '').startsWith('Where: Toll'), 'the chapter was not filled: ' + list(ms));
     must(!(await inCard.isVisible()), 'the names stayed over a filled chapter');
@@ -319,7 +321,9 @@ try {
     await page.waitForSelector('.writing-page .cm-content');
     await page.keyboard.press('Alt+c');
     await page.waitForSelector('.desk-panel .pp-row.here');
+    await page.keyboard.press('F2');
     await page.waitForFunction(() => document.querySelector('.pp-card .tp-names button'));
+    await page.keyboard.press('Escape');
     await page.keyboard.press('Insert');
     await until(() => list(ms).some(f => f.startsWith('03') && chapter('03').startsWith('Where:')), 'a new chapter did not start with it: ' + list(ms));
     const who = await page.evaluate(() => document.activeElement.className);
@@ -352,8 +356,8 @@ try {
     await page.route('**/api/templates/render', async r => (++asked === 1 ? (await held, r.continue()) : r.continue()));
     await page.keyboard.press('Alt+c');
     await page.waitForSelector('.desk-panel .pp-row.here');
-    await page.locator('.pp-foot').getByRole('button', { name: 'New chapter' }).click();
-    await page.locator('.pp-foot').getByRole('button', { name: 'New chapter' }).click();
+    await page.locator('.pp-end').getByRole('button', { name: 'New chapter' }).click();
+    await page.locator('.pp-end').getByRole('button', { name: 'New chapter' }).click();
     await until(() => list(ms).some(f => f.startsWith('06') && chapter('06').startsWith('Where:')), 'the second new chapter did not start with it: ' + list(ms));
     goOn();
     await until(() => chapter('05').startsWith('Where:'), 'the first of two new chapters is empty');
@@ -363,7 +367,7 @@ try {
     let comes = null;
     const late = new Promise(r => (comes = r));
     await page.route('**/api/templates/render', async r => (await late, r.continue()));
-    await page.locator('.pp-foot').getByRole('button', { name: 'New chapter' }).click();
+    await page.locator('.pp-end').getByRole('button', { name: 'New chapter' }).click();
     await page.waitForFunction(() => document.activeElement.className.includes('pp-name') && !document.activeElement.value);
     await page.keyboard.type('Cove');
     await page.keyboard.press('Enter');
