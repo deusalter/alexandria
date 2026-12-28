@@ -251,4 +251,5 @@ html[data-theme=proof] body:not([style*="--f-label"]) .writing-page [data-label]
 html[data-theme=proof] body:not([style*="--f-label"]) .book .leaf-no { font-size: var(--pf-rt1, 13px); }
 
 /* Keep centered Departure Mono strips on whole pixels (avoid translateX(-50%) half-pixel blur). */
-html[data-theme=proof] :is(#toast, .type-line:not(.type-sheet)) { left: 0; right: 0; margin-inline: auto; transform: none; }
+html[data-theme=proof] :is(#toast, .type-line:not(.type-sheet)) { left: 0; right: 0; margin-inline: auto; --ov-base: none; }
+html[data-theme=proof] :is(#toast, .type-line:not(.type-sheet)):not(.ov) { transform: none; }

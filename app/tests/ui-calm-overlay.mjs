@@ -39,8 +39,12 @@ try {
       const order = page.getByRole('button', { name: /^Order/ });
       await order.click();
       const info = await page.evaluate(() => {
+        const btn = [...document.querySelectorAll('button')].find((b) => /^Order/.test(b.textContent.trim()));
         const el = document.querySelector('.menu-list[role=menu]');
+        const row = el.querySelector('button');
         const cs = getComputedStyle(el);
+        const btnTextX = btn.getBoundingClientRect().left + (parseFloat(getComputedStyle(btn).paddingLeft) || 0) + (parseFloat(getComputedStyle(btn).borderLeftWidth) || 0);
+        const rowTextX = row.getBoundingClientRect().left + (parseFloat(getComputedStyle(row).paddingLeft) || 0);
         return {
           ov: el.classList.contains('ov'),
           pace: el.dataset.ovPace,
@@ -49,14 +53,14 @@ try {
           oy: el.style.getPropertyValue('--ov-oy'),
           prop: cs.transitionProperty,
           dur: cs.transitionDuration,
-          outVar: cs.getPropertyValue('--ov-out').trim(),
-          inVar: cs.getPropertyValue('--ov-in').trim(),
+          alignDiff: Math.abs(rowTextX - btnTextX),
         };
       });
       ok(info.ov, `${theme}: missing .ov`);
       is(info.pace, 'quick', `${theme}: menu pace`);
       is(info.from, 'down', `${theme}: menu direction below button`);
       is(info.oy, '0%', `${theme}: menu origin edge`);
+      ok(info.alignDiff <= 3, `${theme}: menu text should align under button text (diff=${info.alignDiff.toFixed(1)}px)`);
       const props = info.prop.split(',').map((s) => s.trim());
       ok(props.every((p) => ['opacity', 'transform', 'display'].includes(p)), `${theme}: non-GPU transition props: ${info.prop}`);
       const inMs = parseMs(info.dur);
