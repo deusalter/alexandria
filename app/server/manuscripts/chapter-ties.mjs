@@ -15,6 +15,7 @@ import {
 import { FIRST, numberOf } from './chapter-numbers.mjs';
 import { chapterFileName, formatChapterKey, manuscriptDir } from './paths.mjs';
 import { formatPlan, parsePlan } from './plans.mjs';
+import { remapOutlineLinks } from './outline.mjs';
 import { findLatestTrashedPlan } from './trash.mjs';
 
 const PLANS_DIR = 'plans';
@@ -146,21 +147,24 @@ export async function syncPlansForChapters(
   }
 
   // 1. Renumbering (e.g. Obsidian re-import shifting chapter numbers)
-  if (from && to && from !== to && Array.isArray(chapters) && chapters.length > 0 && dirInfo.exists) {
-    const files = await listSafePlanFiles(dir);
-    if (files.length > 0) {
-      const oldToNew = new Map();
-      const takenNewNs = new Set();
-      for (const c of chapters) {
-        const newN = Number(numberOf(c.ref));
-        if (Number.isInteger(newN) && newN >= 1) takenNewNs.add(newN);
-        if (c.was) {
-          const oldN = Number(numberOf(c.was));
-          if (Number.isInteger(oldN) && oldN >= 1 && Number.isInteger(newN) && newN >= 1) {
-            oldToNew.set(oldN, { newN, label: c.label || '' });
-          }
+  if (from && to && from !== to && Array.isArray(chapters) && chapters.length > 0) {
+    const oldToNew = new Map();
+    const takenNewNs = new Set();
+    for (const c of chapters) {
+      const newN = Number(numberOf(c.ref));
+      if (Number.isInteger(newN) && newN >= 1) takenNewNs.add(newN);
+      if (c.was) {
+        const oldN = Number(numberOf(c.was));
+        if (Number.isInteger(oldN) && oldN >= 1 && Number.isInteger(newN) && newN >= 1) {
+          oldToNew.set(oldN, { newN, label: c.label || '' });
         }
       }
+    }
+    if (oldToNew.size) {
+      await remapOutlineLinks(archiveDir, msId, oldToNew).catch(() => {});
+    }
+    const files = dirInfo.exists ? await listSafePlanFiles(dir) : [];
+    if (files.length > 0) {
 
       const moves = [];
       const toTrash = [];
@@ -240,10 +244,13 @@ export async function syncPlansForChapters(
     }
   }
 
-  // 2. Removal: move matching real plan files for removed chapters to `.trash/`
+  // 2. Removal: move matching real plan files for removed chapters to `.trash/` and prune outline links
   const removeSet = new Set(
     [...removedNs].map(Number).filter((n) => Number.isInteger(n) && n >= 1)
   );
+  if (removeSet.size > 0) {
+    await remapOutlineLinks(archiveDir, msId, null, [...removeSet]).catch(() => {});
+  }
   if (removeSet.size > 0 && dirInfo.exists) {
     const files = await listSafePlanFiles(dir);
     for (const f of files) {

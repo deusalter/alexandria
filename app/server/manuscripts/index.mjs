@@ -44,6 +44,13 @@ export {
 } from './plans.mjs';
 
 export {
+  listOutlineNotes,
+  previewOutline,
+  applyOutline,
+  undoOutline,
+} from './outline.mjs';
+
+export {
   getDraft,
   saveDraft,
   patchManuscript,
