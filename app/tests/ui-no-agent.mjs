@@ -13,7 +13,11 @@ const page = await browser.newPage({ viewport: { width: 1280, height: 800 } }); 
 await authenticateContext(page.context(), srv);
 await page.route('**/api/agents', (r) => r.fulfill({ json: ['claude', 'codex', 'antigravity'].map((id) => ({ id, installed: here.includes(id), signedIn: here.includes(id), version: '1' })) }));
 const asked = []; await page.context().route(/^https?:\/\/(?!127\.0\.0\.1)/, (r) => { asked.push(r.request().url()); return r.abort(); });
-const open = async (hash) => { await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#${hash}`); };
+const open = async (hash) => {
+  await page.goto('about:blank');
+  await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#${hash}`);
+  await page.evaluate(() => { window.AX?.store?.set('agents.yours', null); window.AX?.store?.set('agents.seen', null); });
+};
 const back = () => page.evaluate(() => dispatchEvent(new Event('focus')));
 /** One line leads to Settings, Agents when no agent is chosen. */
 const toSettings = async (el) => {

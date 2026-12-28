@@ -10,24 +10,27 @@ import { store } from './store.js';
 const WRITING_PLACES = new Set(['studio', 'note', 'memory', 'questions', 'sources']);
 export const placeGroup = (place) => (WRITING_PLACES.has(String(place || '').toLowerCase()) ? 'writing' : 'reading');
 
+const VALID_MODEL_RE = /^[a-z0-9][a-z0-9._:/ ()[\]-]{0,79}$/i;
+
 /** Format a CLI-reported model string cleanly (never guesses a version not in raw). */
 export function formatModelName(raw) {
   const s = typeof raw === 'string' ? raw.trim() : '';
   if (!s) return '';
-  const claudeNew = /^claude[-_](haiku|sonnet|opus|fable)[-_](\d+)(?:[-_.](\d+))?(?:[-_]\d{6,8})?$/i.exec(s);
+  const base = s.replace(/[-_]\d{8}$/, '');
+  const claudeNew = /^claude[-_](haiku|sonnet|opus|fable)[-_](\d+)(?:[-_.](\d+))?$/i.exec(base);
   if (claudeNew) {
     const fam = claudeNew[1][0].toUpperCase() + claudeNew[1].slice(1).toLowerCase();
     return claudeNew[3] ? `${fam} ${claudeNew[2]}.${claudeNew[3]}` : `${fam} ${claudeNew[2]}`;
   }
-  const claudeOld = /^claude[-_](\d+)(?:[-_.](\d+))?[-_](haiku|sonnet|opus|fable)(?:[-_]\d{6,8})?$/i.exec(s);
+  const claudeOld = /^claude[-_](\d+)(?:[-_.](\d+))?[-_](haiku|sonnet|opus|fable)$/i.exec(base);
   if (claudeOld) {
     const fam = claudeOld[3][0].toUpperCase() + claudeOld[3].slice(1).toLowerCase();
     return claudeOld[2] ? `${fam} ${claudeOld[1]}.${claudeOld[2]}` : `${fam} ${claudeOld[1]}`;
   }
-  if (/^(haiku|sonnet|opus|fable)$/i.test(s)) {
-    return s[0].toUpperCase() + s.slice(1).toLowerCase();
+  if (/^(haiku|sonnet|opus|fable)$/i.test(base)) {
+    return base[0].toUpperCase() + base.slice(1).toLowerCase();
   }
-  const clean = s.replace(/-\d{8}$/, '');
+  const clean = base;
   if (/\s/.test(clean) || /[A-Z]/.test(clean)) {
     return clean.replace(/^(GPT-\d+(?:\.\d+)?)-([A-Z])/i, '$1 $2');
   }
@@ -60,7 +63,7 @@ export function customModels(agentId) {
 /** Keep a model typed under "Another model…" so it appears in the list from then on. */
 export function rememberCustomModel(agentId, raw) {
   const id = String(raw || '').trim();
-  if (!id || id.startsWith('-') || id.length > 80) return null;
+  if (!id || id.startsWith('-') || id.length > 80 || !VALID_MODEL_RE.test(id)) return null;
   const prev = customModels(agentId);
   if (!prev.includes(id)) store.set(`agents.customModels.${agentId}`, [...prev, id]);
   return id;
@@ -195,15 +198,24 @@ export function openModelPicker({ anchor, agentId, place = null, agentList = [],
       autocomplete: 'off',
       spellcheck: 'false',
     });
+    const err = h('p', { class: 'mdl-err', role: 'alert', hidden: true });
+    input.addEventListener('input', () => { err.hidden = true; err.textContent = ''; });
     const form = h('form', {
       class: 'mdl-custom',
       onsubmit: (e) => {
         e.preventDefault();
-        const saved = rememberCustomModel(agentId, input.value);
-        if (!saved) { input.focus(); return; }
+        const raw = input.value.trim();
+        if (!raw) { input.focus(); return; }
+        const saved = rememberCustomModel(agentId, raw);
+        if (!saved) {
+          err.textContent = 'That model name is not valid.';
+          err.hidden = false;
+          input.focus();
+          return;
+        }
         pick(saved);
       },
-    }, input, h('button', { type: 'submit', class: 'mdl-use' }, 'Use'));
+    }, h('div', { class: 'mdl-custom-row' }, input, h('button', { type: 'submit', class: 'mdl-use' }, 'Use')), err);
     otherBtn.replaceWith(form);
     input.focus({ preventScroll: true });
   }

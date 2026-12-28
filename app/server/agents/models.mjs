@@ -19,7 +19,7 @@ export function sanitizeModelId(raw) {
   if (typeof raw !== 'string') return null;
   const s = raw.trim();
   if (!s || s.startsWith('-') || s.length > 80) return null;
-  if (!/^[a-z0-9][a-z0-9._:/ ()-]{0,79}$/i.test(s)) return null;
+  if (!/^[a-z0-9][a-z0-9._:/ ()[\]-]{0,79}$/i.test(s)) return null;
   return s;
 }
 
@@ -32,23 +32,25 @@ export function formatModelLabel(raw) {
   const s = typeof raw === 'string' ? raw.trim() : '';
   if (!s) return null;
 
-  // Claude: claude-haiku-5-5-20260401, claude-sonnet-5-6, claude-3-5-sonnet-20241022, or short alias "haiku"
-  const claudeNew = /^claude[-_](haiku|sonnet|opus|fable)[-_](\d+)(?:[-_.](\d+))?(?:[-_]\d{6,8})?$/i.exec(s);
+  // Strip trailing YYYYMMDD stamp before parsing major/minor versions
+  const base = s.replace(/[-_]\d{8}$/, '');
+
+  // Claude: claude-haiku-5-5, claude-sonnet-4, claude-3-5-sonnet, or short alias "haiku"
+  const claudeNew = /^claude[-_](haiku|sonnet|opus|fable)[-_](\d+)(?:[-_.](\d+))?$/i.exec(base);
   if (claudeNew) {
     const fam = claudeNew[1][0].toUpperCase() + claudeNew[1].slice(1).toLowerCase();
     return claudeNew[3] ? `${fam} ${claudeNew[2]}.${claudeNew[3]}` : `${fam} ${claudeNew[2]}`;
   }
-  const claudeOld = /^claude[-_](\d+)(?:[-_.](\d+))?[-_](haiku|sonnet|opus|fable)(?:[-_]\d{6,8})?$/i.exec(s);
+  const claudeOld = /^claude[-_](\d+)(?:[-_.](\d+))?[-_](haiku|sonnet|opus|fable)$/i.exec(base);
   if (claudeOld) {
     const fam = claudeOld[3][0].toUpperCase() + claudeOld[3].slice(1).toLowerCase();
     return claudeOld[2] ? `${fam} ${claudeOld[1]}.${claudeOld[2]}` : `${fam} ${claudeOld[1]}`;
   }
-  if (/^(haiku|sonnet|opus|fable)$/i.test(s)) {
-    return s[0].toUpperCase() + s.slice(1).toLowerCase();
+  if (/^(haiku|sonnet|opus|fable)$/i.test(base)) {
+    return base[0].toUpperCase() + base.slice(1).toLowerCase();
   }
 
-  // Strip trailing YYYYMMDD stamp when present on slug-like names
-  const clean = s.replace(/-\d{8}$/, '');
+  const clean = base;
 
   // Already human-formatted (contains spaces or uppercase letters like "Gemini Neon" or "GPT-6.3-Astra")
   if (/\s/.test(clean) || /[A-Z]/.test(clean)) {
@@ -88,9 +90,10 @@ export function parseCodexModelsCache(rawText, limit = 6) {
   const items = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.models) ? parsed.models : []);
   const seen = new Set();
   const out = [];
+  const prio = (x) => (x !== null && x !== undefined && x !== '' && Number.isFinite(Number(x)) ? Number(x) : 999);
   const sorted = items
     .filter((m) => m && typeof m === 'object' && m.visibility !== 'hide')
-    .sort((a, b) => (Number(a.priority) || 999) - (Number(b.priority) || 999));
+    .sort((a, b) => prio(a.priority) - prio(b.priority));
   for (const m of sorted) {
     const id = sanitizeModelId(m.slug || m.id || '');
     if (!id || seen.has(id)) continue;
