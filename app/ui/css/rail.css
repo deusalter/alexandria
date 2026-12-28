@@ -361,6 +361,8 @@ html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded {
   padding: 0;
 }
 html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-top.pp-toc-top {
+  display: block;
+  margin: 0;
   padding: 0 var(--rail-pad) 0;
 }
 html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-book-home {
