@@ -5,10 +5,15 @@ import path from 'node:path';
 import { exportManuscriptDocx } from '../server/export/docx.mjs';
 import { parseDraftBuffer } from '../server/export/draft-import.mjs';
 import { head, p, says, word } from './helpers/word-draft.mjs';
+import AdmZip from 'adm-zip';
+import { ensureArchiveLayout } from '../server/archive.mjs';
+import { exportManuscriptEpub } from '../server/export/epub.mjs';
+import { importEpubBuffer } from '../server/epub.mjs';
 import { writeNovel } from './looks/novel-parts.mjs';
 
 const root=fs.mkdtempSync(path.join(os.tmpdir(),'parts-'));
 try {
+  await ensureArchiveLayout(root);
   const {meta,chapters}=writeNovel(root);
   const {buffer}=await exportManuscriptDocx(root,meta.id);
   const back=await parseDraftBuffer(buffer,'Tide.docx');
@@ -29,5 +34,16 @@ try {
     assert.equal(draft.parts[0].title,part==='Part 1'?part:'Coast');
     assert.equal(draft.chapters[0].text,'Before.'+'\n\n***\n\nAfter.'.repeat(4));
   }
+  // A publisher may mark a leaf as a part with no number in its heading.
+  const epub = await exportManuscriptEpub(root,meta.id);
+  const zip = new AdmZip(epub.buffer);
+  const leaf = zip.getEntries().find(e=>e.entryName.endsWith('/part-02.xhtml'));
+  zip.updateFile(leaf.entryName, Buffer.from(zip.readAsText(leaf).replace(/<p class="part-num">.*?<\/p>/,'')));
+  const {work}=await importEpubBuffer(root,zip.toBuffer(),epub.filename);
+  const folder=path.join(root,'books',work.id,'text');
+  const texts=fs.readdirSync(folder).filter(f=>f.endsWith('.json')).sort().map(f=>JSON.parse(fs.readFileSync(path.join(folder,f))));
+  const parts=texts.filter(t=>t.partHeading);
+  assert.deepEqual(parts.map(t=>t.title),['Coast','Inland','Return']);
+  for (const t of parts) assert.equal(t.blocks.length,0,'The part name should not be repeated in the text.');
 } finally { fs.rmSync(root,{recursive:true,force:true}); }
 console.log('failed: 0');

@@ -28,7 +28,7 @@ const chapters = names.map((name,i) => [
 
 const note = wordNote(0, 'Editor', '2020-05-03T12:00:00Z', 'Check the crossing.');
 chapters[3] += '\n\nThe '+note.start+'ferry'+note.end+' stopped.';
-chapters[7] += '\n\n> Dear Nell,\n> I kept the letter.\n> Yours, Robin'.replaceAll('\n','  \n');
+chapters[7] += '\n\n> Dear Nell,  \n> I kept the letter.  \n> Yours, Robin';
 chapters[10] += '\n\n| The wind was fair,\n| The sea was still.';
 chapters[17] += '\n\nAt the gate.[^1]\n\n[^1]: The old ferry gate.';
 const id = 'ms-tide';

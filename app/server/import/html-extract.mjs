@@ -2986,10 +2986,15 @@ export function extractHtmlDocument(html, {
   }
 
   // A part can have a name alone, without "Part" in the words of its heading.
+  const namedParts = new WeakSet();
   function partHeading(node) {
     for (let el = node; isElement(el); el = el.parent) {
       const types = getEpubType(el);
-      if (types.includes('part') || getAttr(el, 'role') === 'doc-part') return true;
+      if (types.includes('part') || getAttr(el, 'role') === 'doc-part') {
+        if (namedParts.has(el)) return false;
+        namedParts.add(el);
+        return true;
+      }
       if (types.includes('chapter') || getAttr(el, 'role') === 'doc-chapter') break;
     }
     return false;

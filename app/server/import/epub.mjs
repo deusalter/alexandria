@@ -1307,6 +1307,13 @@ function splitDocumentIntoSections(docData, fullPath, tocEntriesForFile, metaFla
   const validSections = rawSections.flatMap((sec) => {
     const wordsBefore = before; before += wordsIn(sec.items);
     const nonMeta = (items) => items.filter((it) => !/^(?:fn-inline|chapter-marker|list)$/.test(it.kind));
+    // A separate part leaf sometimes prints the number above its name as a
+    // paragraph. Keep both lines in the heading and out of the prose.
+    const [number, name] = sec.items;
+    if (number?.kind === 'p' && name?.partHeading && /^part\s/i.test(number.text) &&
+        parseExplicitChapterInfo(number.text, true)?.rest === '') {
+      sec.items[0] = { ...number, kind: 'h', tag: 'h1', level: 1, partHeading: true };
+    }
     if (sec.items[0]?.partHeading && sec.items.every(it => it.kind === 'h' || it.kind === 'break')) return [sec];
     const ded = promoteHeadingOnlyDedication(sec.items, fullPath, sec.tocTitle, metaFlags);
     if (ded) {
