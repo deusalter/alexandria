@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { openStudio, equal, ok } from './helpers/studio.mjs';
+import { ALL_THEMES } from './ui-harness.mjs';
 
 const t = await openStudio();
 const { check } = t.runner;
@@ -636,6 +637,121 @@ await check('early book (up to 4 chapters) sets open leaf large without scrollba
     await p.waitForFunction((n) => document.querySelectorAll('.sh-chapter').length === n, want);
   }
   equal(await p.locator('.sh-panorama.is-early').count(), 0, 'five chapters leave early-book mode');
+  await p.close();
+});
+
+await check('Continue button shortens long titles with an end ellipsis and preserves room on both sides in every theme, width and script', async () => {
+  const titles = [
+    { n: 1, label: 'long-en', title: 'A Very Long Chapter Title Across the Winter Estuary and Beyond', expectClip: true },
+    { n: 2, label: 'german', title: 'Donaudampfschifffahrtsgesellschaftskapitänswitwe', expectClip: true },
+    { n: 3, label: 'arabic', title: 'رحلة طويلة عبر المصب الشتوي وما وراءه إلى البحر البعيد', expectClip: true },
+    { n: 4, label: 'chinese', title: '冬日河口漫长航程与远方海岸线上的灯塔守望者', expectClip: true },
+    { n: 5, label: 'devanagari', title: 'शीतकालीन मुहाने के पार दूर समुद्र तट की लंबी यात्रा', expectClip: true },
+    { n: 6, label: 'short', title: 'Toll', expectClip: false },
+  ];
+  const a = await t.archive({
+    title: 'The Salt Assize',
+    parts: [{ n: 1, title: 'Low Water' }],
+    chapters: titles.map((c) => ({ n: c.n, title: c.title, part: 1, text: `Words for chapter ${c.n}.\n` })),
+  });
+  const p = await open(a, `#studio/${t.MS}/home`, 'proof');
+
+  const inspectButton = (expectClip, ctxLabel) => p.evaluate(({ expectClip: shouldClip, label }) => {
+    const head = document.querySelector('.sh-head');
+    const btn = document.querySelector('.sh-continue-btn');
+    const lbl = btn?.querySelector('.sh-write-label');
+    if (!head || !btn || !lbl) return [`${label}: missing continue button or label`];
+    const errs = [];
+    const hr = head.getBoundingClientRect();
+    const br = btn.getBoundingClientRect();
+    const lr = lbl.getBoundingClientRect();
+    const cs = getComputedStyle(btn);
+    const lcs = getComputedStyle(lbl);
+    const padL = parseFloat(cs.paddingLeft) || 0;
+    const padR = parseFloat(cs.paddingRight) || 0;
+    const bl = parseFloat(cs.borderLeftWidth) || 0;
+    const brw = parseFloat(cs.borderRightWidth) || 0;
+    if (br.left < -1 || br.right > window.innerWidth + 1) errs.push(`${label}: outside viewport (${Math.round(br.left)}..${Math.round(br.right)} vs ${window.innerWidth})`);
+    if (br.right > hr.right + 1.5) errs.push(`${label}: past header right (${Math.round(br.right)} > ${Math.round(hr.right)})`);
+    if (br.height < 24) errs.push(`${label}: shorter than 24px (${Math.round(br.height)})`);
+    if (btn.scrollWidth > btn.clientWidth + 1) errs.push(`${label}: button overflows itself (${btn.scrollWidth} > ${btn.clientWidth})`);
+    if (lr.left < br.left + bl + padL - 1.5) errs.push(`${label}: left padding lost (${Math.round(lr.left - br.left)} < ${Math.round(bl + padL)})`);
+    if (br.right - brw - lr.right < padR - 1.5) errs.push(`${label}: right padding lost (${Math.round(br.right - brw - lr.right)} < ${Math.round(padR)})`);
+    const textNode = [...lbl.childNodes].find((n) => n.nodeType === 3 && n.textContent.trim());
+    if (textNode) {
+      const range = document.createRange();
+      range.setStart(textNode, 0);
+      range.setEnd(textNode, 1);
+      const fr = range.getBoundingClientRect();
+      if (fr.left < br.left + bl + padL - 1.5) errs.push(`${label}: start clipped on left (${Math.round(fr.left - br.left)} < ${Math.round(bl + padL)})`);
+    }
+    const clipped = lbl.scrollWidth > lbl.clientWidth + 1;
+    if (shouldClip && !clipped) errs.push(`${label}: expected long title to truncate`);
+    if (!shouldClip && clipped) errs.push(`${label}: short title unexpectedly truncated (${lbl.scrollWidth} > ${lbl.clientWidth})`);
+    if (clipped && (lcs.textOverflow !== 'ellipsis' || lcs.overflowX !== 'hidden')) {
+      errs.push(`${label}: clipped without ellipsis (${lcs.textOverflow}/${lcs.overflowX})`);
+    }
+    for (const tool of document.querySelectorAll('.sh-tools a')) {
+      const tr = tool.getBoundingClientRect();
+      if (tr.right > br.left + 1 && br.right > tr.left + 1 && tr.bottom > br.top + 1 && br.bottom > tr.top + 1) {
+        errs.push(`${label}: overlaps tool link "${tool.textContent.trim()}"`);
+      }
+    }
+    return errs;
+  }, { expectClip, label: ctxLabel });
+
+  // 1. All 11 themes at key widths with long English chapter title
+  await a.api('PUT', '/api/state', { key: `place.${t.MS}`, value: { n: 1 } });
+  await p.goto(`${a.base}/ui/index.html?theme=proof&light=night&nohint#studio/${t.MS}/home`);
+  await p.waitForSelector('.sh-continue-btn .sh-write-label');
+  await p.evaluate(() => document.fonts.ready);
+  equal(await p.locator('.sh-continue-btn').getAttribute('title'), `Continue · ${titles[0].title}`, 'long-en button exposes full title');
+
+  const failures = [];
+  for (const theme of ALL_THEMES) {
+    const lights = ['proof', 'mordant', 'legenda'].includes(theme) ? ['night', 'day'] : ['day'];
+    for (const light of lights) {
+      await p.evaluate(async ([th, li]) => {
+        const { setTheme, setLight } = await import('/ui/js/themes.js');
+        setTheme(th, { transient: true });
+        setLight(li, { transient: true });
+      }, [theme, light]);
+      await p.waitForFunction(([th, li]) => document.documentElement.dataset.theme === th && document.documentElement.dataset.light === li, [theme, light]);
+      await p.evaluate(() => document.fonts.ready);
+      const widths = theme === 'proof' ? [[320, 768], [1024, 768], [1280, 800], [1920, 1080], [2560, 1440]] : [[1024, 768], [1280, 800], [1920, 1080]];
+      for (const [w, h] of widths) {
+        await p.setViewportSize({ width: w, height: h });
+        await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+        failures.push(...await inspectButton(true, `${theme}/${light}/${w}`));
+      }
+    }
+  }
+
+  // 2. 150% text scaling at 1280x800 in Proof dark
+  await p.setViewportSize({ width: 1280, height: 800 });
+  await p.evaluate(async () => {
+    const { setTheme, setLight } = await import('/ui/js/themes.js');
+    setTheme('proof', { transient: true });
+    setLight('night', { transient: true });
+    document.documentElement.style.fontSize = '24px';
+  });
+  await p.waitForFunction(() => document.documentElement.dataset.theme === 'proof' && document.documentElement.dataset.light === 'night');
+  await p.evaluate(() => document.fonts.ready);
+  failures.push(...await inspectButton(true, 'proof/night/1280/150%'));
+  await p.evaluate(() => { document.documentElement.style.fontSize = ''; });
+
+  // 3. German compound, Arabic, Chinese, Devanagari, and short title in Proof dark 1920x1080
+  await p.setViewportSize({ width: 1920, height: 1080 });
+  for (const c of titles.slice(1)) {
+    await a.api('PUT', '/api/state', { key: `place.${t.MS}`, value: { n: c.n } });
+    await p.reload();
+    await p.waitForSelector('.sh-continue-btn .sh-write-label');
+    await p.evaluate(() => document.fonts.ready);
+    equal(await p.locator('.sh-continue-btn').getAttribute('title'), `Continue · ${c.title}`, `${c.label} button exposes full title`);
+    failures.push(...await inspectButton(c.expectClip, `proof/night/1920/${c.label}`));
+  }
+
+  equal(failures, [], 'Continue button geometry across all themes, widths, scaling and scripts');
   await p.close();
 });
 

@@ -215,16 +215,19 @@ html[data-light=night] .page.studio-home {
 .sh-head-right {
   display: flex;
   align-items: center;
-  gap: var(--s-4);
-  flex-wrap: nowrap;
-  flex: none;
+  gap: var(--s-2) var(--s-4);
+  flex-wrap: wrap;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .sh-tools {
   display: flex;
   align-items: center;
   gap: var(--s-1);
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
+  min-width: 0;
 }
 .sh-tools a {
   font-family: var(--f-label);
@@ -248,27 +251,37 @@ html[data-light=night] .page.studio-home {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex: 0 1 auto;
   min-height: var(--control-h, 36px);
-  padding: 0 calc(16 * var(--u, 1px));
+  min-width: 0;
+  max-width: calc(28ch + 32 * var(--u, 1px));
+  padding: calc(4 * var(--u, 1px)) calc(16 * var(--u, 1px));
   background: var(--ink);
   color: var(--ground);
   border: 1px solid var(--ink);
   font-family: var(--f-label);
   font-size: max(14px, var(--t-2));
+  line-height: 1.4;
   font-weight: 500;
   text-transform: none;
   letter-spacing: 0.01em;
   text-decoration: none;
   white-space: nowrap;
-  max-width: 28ch;
+  transition: opacity var(--m-1, 120ms) var(--ease, ease);
+}
+.sh-write-label {
+  display: block;
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  transition: opacity var(--m-1, 120ms) var(--ease, ease);
+  white-space: nowrap;
 }
 .sh-write-btn:hover {
   opacity: .86;
 }
 .sh-write-btn-sub {
+  flex: none;
   background: transparent;
   color: var(--ink);
   border: 1px solid var(--ink);

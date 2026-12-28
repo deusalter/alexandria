@@ -119,7 +119,9 @@ export function faceList({ store, voice, book, words, size, host, preview, done,
     const n = { ArrowUp: i - 1, ArrowDown: i + 1, Home: 0, End: buttons.length - 1 }[e.key];
     buttons[Math.max(0, Math.min(n, buttons.length - 1))]?.focus();
   });
-  el.addEventListener('pointerleave', () => tryFace(selected()));
+  const restore = () => tryFace(picked ? chosenFace(store, voice, book) : selected());
+  el.addEventListener('pointerleave', restore);
+  rows.addEventListener('focusout', e => { if (!busy && !rows.contains(e.relatedTarget)) restore(); });
   draw(); if (!picked) focus();
   return { el, close: () => close(), destroy: () => close(false, true) };
 }
