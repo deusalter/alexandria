@@ -947,6 +947,7 @@ function tellsOtherEditions(sec) {
 }
 
 function classifySectionMatter(sec, bookTitle, bookAuthor, { isBeforeBodymatter, metaFlags }) {
+  if (sec.heads?.[0]?.partHeading) return 'body';
   const pathLower = (sec.fullPath || '').toLowerCase();
   const labelLower = cleanHeadingTitle(sec.tocTitle || '').toLowerCase();
   const headingLower = cleanHeadingTitle((sec.leadingHeadings || []).join(' ')).toLowerCase();
