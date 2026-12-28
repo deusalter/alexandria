@@ -1201,6 +1201,7 @@ export async function gatherContext(
       contextItems: [],
       sizes: { a: 0, b: 0, c: 0, d: 0, e: 0, total: 0 },
       knows: null,
+      leftOutRefs: [...leftOutSet],
       gatherMs: Math.round((performance.now() - t0) * 10) / 10,
     };
   }
@@ -1221,6 +1222,7 @@ export async function gatherContext(
       contextItems: [],
       sizes: { a: 0, b: 0, c: 0, d: 0, e: 0, total: 0 },
       knows: null,
+      leftOutRefs: [...leftOutSet],
       gatherMs: Math.round((performance.now() - t0) * 10) / 10,
     };
   }
@@ -1370,6 +1372,7 @@ export async function gatherContext(
       contextItems: [],
       sizes: { a: 0, b: 0, c: 0, d: 0, e: 0, total: 0 },
       knows: null,
+      leftOutRefs: [...leftOutSet],
       gatherMs: Math.round((performance.now() - t0) * 10) / 10,
     };
   }
@@ -1440,6 +1443,7 @@ export async function gatherContext(
       anchorRef: anchorStartPos.blockId || anchorChap.id,
       sizes: { a: 0, b: 0, c: 0, d: 0, e: 0, total: 0 },
       knows: null,
+      leftOutRefs: [...leftOutSet],
       gatherMs: Math.round((performance.now() - t0) * 10) / 10,
     };
   }
@@ -1539,12 +1543,12 @@ export async function gatherContext(
   let windowStartIdxInAnchorChap = passageStartPos.blockIdx;
 
   const pullBeforeInAnchorChap = (minIdx, charCap) => {
-    if (isRefExcluded(anchorChap.id, { textId: anchorChap.id, kind: 'text' })) return;
+    if (isRefExcluded(anchorChap.id, { textId: anchorChap.id, kind: 'text' }) || leftOutSet.has(anchorChap.id)) return;
     for (let i = windowStartIdxInAnchorChap - 1; i >= Math.max(0, minIdx); i--) {
       if (anchorChapIdx === horizon.chapterIdx && i > horizon.blockIdx) continue;
       const b = anchorBlocksArr[i];
       const ref = b?.id || `${anchorChap.id}:${b?.n ?? i + 1}`;
-      if (passageBlockRefs.has(ref) || isRefExcluded(ref, { textId: anchorChap.id, kind: 'block' })) continue;
+      if (passageBlockRefs.has(ref) || leftOutSet.has(ref) || isRefExcluded(ref, { textId: anchorChap.id, kind: 'block' })) continue;
       const rawText = extractBlockText(b, { withEmphasis: true });
       if (!rawText) continue;
       const text = clipBlock(rawText);
@@ -1663,6 +1667,7 @@ export async function gatherContext(
       anchorRef: anchorStartPos.blockId || anchorChap.id,
       sizes,
       knows,
+      leftOutRefs: [...leftOutSet],
       gatherMs: Math.round((performance.now() - t0) * 10) / 10,
     };
   }
@@ -1859,12 +1864,12 @@ export async function gatherContext(
   if (finalRoom > 200) {
     const earlierRefSet = new Set(earlierHits.map((h) => h.ref));
     const cap = aChars + finalRoom;
-    if (!isRefExcluded(anchorChap.id, { textId: anchorChap.id, kind: 'text' })) {
+    if (!isRefExcluded(anchorChap.id, { textId: anchorChap.id, kind: 'text' }) && !leftOutSet.has(anchorChap.id)) {
       for (let i = windowStartIdxInAnchorChap - 1; i >= 0; i--) {
         if (anchorChapIdx === horizon.chapterIdx && i > horizon.blockIdx) continue;
         const b = anchorBlocksArr[i];
         const ref = b?.id || `${anchorChap.id}:${b?.n ?? i + 1}`;
-        if (passageBlockRefs.has(ref) || earlierRefSet.has(ref) || isRefExcluded(ref, { textId: anchorChap.id, kind: 'block' })) continue;
+        if (passageBlockRefs.has(ref) || earlierRefSet.has(ref) || leftOutSet.has(ref) || isRefExcluded(ref, { textId: anchorChap.id, kind: 'block' })) continue;
         const rawText = extractBlockText(b, { withEmphasis: true });
         if (!rawText) continue;
         const text = clipBlock(rawText);
@@ -1956,6 +1961,7 @@ export async function gatherContext(
     anchorRef: anchorStartPos.blockId || anchorChap.id,
     sizes,
     knows,
+    leftOutRefs: [...leftOutSet],
     gatherMs: Math.round((performance.now() - t0) * 10) / 10,
   };
 }

@@ -394,6 +394,8 @@ function begin(about, { id = null, turns = [], crux = null } = {}) {
     again: t => ask(o, { agent: t.by, retry: t }),
     recall: t => recall(o, t),
     unkeep: (t, id) => unkeep(o, t, id),
+    loadKnows: workId => loadBookKnows(o, workId),
+    leaveOut: (workId, item, out) => toggleBookLeftOut(o, workId, item, out),
     named: shutName,
     open: t => letIn(t, () => { if (open === o) ask(o, { agent: t.by, retry: t }); }),
     openForAll: shut => letIn(shut, () => { if (open === o) { if (o.view.attended) o.view.focus(); o.view.submit(); } }), // the button goes: the keyboard is in the line, also when it is refused once more
@@ -645,6 +647,32 @@ async function unkeep(o, t, id) {
   lookAgain();
 }
 
+async function loadBookKnows(o, workId) {
+  if (!workId || o.knowsLoaded?.has(workId)) return;
+  o.knowsLoaded ||= new Set();
+  o.knowsLoaded.add(workId);
+  try {
+    const res = await api('GET', '/api/works/' + encodeURIComponent(workId) + '/knows');
+    if (open === o) o.view.setLeftOut(workId, (res.leftOut || []).map(x => x.ref));
+  } catch {}
+}
+async function toggleBookLeftOut(o, workId, item, out) {
+  try {
+    const res = await api('POST', '/api/works/' + encodeURIComponent(workId) + '/knows/leave-out', {
+      ref: item.ref,
+      kind: item.kind,
+      label: item.label || '',
+      leaveOut: out,
+    });
+    if (open === o) {
+      o.view.setLeftOut(workId, (res.leftOut || []).map(x => x.ref));
+      announce(out ? 'Left out for this book.' : 'Included again for this book.');
+    }
+  } catch (e) {
+    toast(e.message, 6000);
+  }
+}
+
 const coming = new Set(); // the dialogues, open or closed, in which an answer of this window is on its way
 /** The paragraphs of a text that an answer is on its way about, also before its first word has come. */
 export const comingAbout = textId => [...coming].map(o => o.about).filter(a => a.textId === textId && a.blockId).map(a => a.blockId);
@@ -654,6 +682,23 @@ const anchorOf = about => (about.P ? { textId: about.textId, block: about.blockI
   : about.refs ? { refs: about.refs } : about.ref ? { ref: about.ref, ...(about.quote && { quote: about.quote }) } : null);
 /** What was private when you asked about it, by the name you know it by. */
 const shutName = ref => (ref.startsWith('note:') ? ref.slice(5).split('/').at(-1).replace(/\.md$/i, '') : A.get(ref) ? A.label(ref) : 'This');
+/** Last visible block on the currently open Reader page so the server never reads past what is in sight. */
+function readerHorizonHint(about) {
+  if (!about?.P || about.place !== 'reader') return null;
+  const P = about.P;
+  const scroller = P.col?.closest('.page-run, .scroller');
+  if (!P.col || !scroller) return null;
+  const s = scroller.getBoundingClientRect(), c = P.col.getBoundingClientRect();
+  let lastBlock = null;
+  for (const el of P.col.querySelectorAll('[data-block]')) {
+    const rects = [...el.getClientRects()];
+    if (rects.some(r => r.right > c.left + 1 && r.left < c.right - 1 && r.bottom > s.top + 1 && r.top < s.bottom - 1)) {
+      lastBlock = el.dataset.block;
+    } else if (lastBlock) break;
+  }
+  return lastBlock ? { pageEnd: { textId: P.id, block: lastBlock } } : null;
+}
+
 /** Asks: a question of yours, the same one of a second agent (blind: it does not see the first answer), or once more. */
 function ask(o, { agent, prompt = '', blind = false, retry = null }) {
   const { about } = o;
@@ -671,7 +716,8 @@ function ask(o, { agent, prompt = '', blind = false, retry = null }) {
   }
   const known = !!(retry && o.id && !retry.unsent); // the archive has the question already
   const name = newRun();
-  hear(o, { turn, question, before, name, url: '/api/summon', payload: { run: name, agent, prompt: question && question.unsent ? question.text : '', anchor: anchorOf(about), place: about.place, threadId: o.id, blind, retry: known, retryTurnId: known ? retry.id : null, allowRearrange: !o.toWork, ...rearrangeable(about.place) } });
+  const horizonHint = readerHorizonHint(about);
+  hear(o, { turn, question, before, name, url: '/api/summon', payload: { run: name, agent, prompt: question && question.unsent ? question.text : '', anchor: anchorOf(about), place: about.place, threadId: o.id, blind, retry: known, retryTurnId: known ? retry.id : null, allowRearrange: !o.toWork, ...(horizonHint ? { horizonHint } : {}), ...rearrangeable(about.place) } });
 }
 /** Hears an answer that is on its way already: asked for in another window, or in this one before it was closed or loaded again.
     own: nobody else hears it. It is shown as it comes, and what it would lay on the page waits in it until you press it. */
@@ -734,6 +780,7 @@ function hear(o, { turn, question = null, before = '', name, url, payload = null
         else turn.text = turn.text || answerOf(s);
         const asked = Array.isArray(data && data.do) ? data.do : [];
         if (asked.length) turn.directives = asked;
+        if (data?.knows && !turn.knows) turn.knows = data.knows;
         if (turn.forgot && own) hand.forgot(handName(turn.by), turn.forgot);
         if (o.id && (s.id || Array.isArray(s.turns))) putSummons(o.id, summaryOf(o, s));
         const lays = asked.length > 0 && open === o && !follows; // else it waits in the answer until you press it
@@ -831,7 +878,7 @@ function openThread(s, el, { quietly = false } = {}) {
 async function whole(o, times = 10) {
   clearTimeout(o.later);
   const later = (ms, left) => { o.later = setTimeout(() => { if (open === o && !o.run) whole(o, left); }, ms); };
-  const why = t => (t.status === 'failed' && t.error) || '', seen = x => JSON.stringify([x.turns.map(t => [t.by, t.text, t.status, why(t), t.directives || [], t.kept || [], t.forgot || [], t.skills || []]), x.crux || null]), had = seen(o);
+  const why = t => (t.status === 'failed' && t.error) || '', seen = x => JSON.stringify([x.turns.map(t => [t.by, t.text, t.status, why(t), t.directives || [], t.kept || [], t.forgot || [], t.skills || [], t.knows?.summary || '']), x.crux || null]), had = seen(o);
   try {
     const { conversation: c } = await api('GET', '/api/conversations/' + encodeURIComponent(o.id));
     if (o.run || o.id !== c.id || seen(o) !== had) return; // you have gone on with it here meanwhile

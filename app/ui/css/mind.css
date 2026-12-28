@@ -920,6 +920,20 @@ html :is(.dl-a, .dl-side) .ans-body p:where(:not(:first-child)) { margin-top: .6
 .dl-kept { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s-3); }
 .dl-kept q { min-width: 0; }
 .dl-kept .mbt { margin-left: calc(-1 * var(--s-3)); }
+/* Quiet context receipt under an answer ("knows: this chapter, 3 earlier questions, 2 notes") with links and per-book leave-out. */
+.dl-knows { margin-top: var(--s-2); font: var(--t-1)/1.4 var(--f-label); color: var(--ink-soft); }
+.dl-knows-toggle { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.dl-knows-toggle:hover, .dl-knows-toggle:focus-visible, .dl-knows.is-open > .dl-knows-toggle { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
+.dl-knows-list { list-style: none; margin: var(--s-2) 0 0; padding: var(--s-2) 0 0; border-top: 1px solid var(--rule); display: grid; gap: var(--s-1); }
+.dl-knows-item { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-2); min-width: 0; }
+.dl-knows-item[data-left-out="true"] .dl-knows-what { opacity: .48; text-decoration: line-through; }
+.dl-knows-what { min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s-2); overflow-wrap: anywhere; }
+.dl-knows-link { color: var(--ink); text-decoration: none; }
+.dl-knows-link:hover, .dl-knows-link:focus-visible { text-decoration: underline; text-underline-offset: 2px; }
+.dl-knows-name { color: var(--ink); }
+.dl-knows-place { color: var(--ink-soft); }
+.dl-knows-out { flex: none; padding: 0; border: 0; background: none; color: var(--ink-soft); font: inherit; cursor: pointer; white-space: nowrap; }
+.dl-knows-out:hover, .dl-knows-out:focus-visible { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
 .dl-crux { font: var(--title-weight, 400) var(--t-4)/1.25 var(--f-display); font-style: var(--title-style); text-wrap: balance; padding: var(--s-1) 0; }
 .dl-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; border-bottom: 1px solid var(--ink); }
 .dl-form:focus-within { border-color: var(--focus, var(--accent)); box-shadow: 0 1px 0 var(--focus, var(--accent)); }

@@ -1648,6 +1648,7 @@ export async function runConversationTurn(
       place: resolvedPlace,
       state: safeState,
       given: archiveLines,
+      knowsCtx: safeKnowsCtx,
     });
     if (clientAdvertisesArchiveVerbs && safeState.supportedVerbs.includes('draft.aim')) archiveContext = `${archiveContext}\nToday is ${dayOf(Date.now())}.`.trim();
   }

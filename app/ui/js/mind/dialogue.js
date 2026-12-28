@@ -28,6 +28,8 @@ export const paragraphs = text =>
    { turns, crux, agents, agent, title, notice, shut, out, opens }. shut: { shut }, what is private and kept a question to several from going; opens: whether there is something to open it out beside; agents: the ones on this computer, or null while that is being found out. */
 export function dialogue(act) {
   const unfolded = new Set(),
+    knowsOpen = new Set(),
+    leftOut = new Map(), // workId -> Set(ref)
     bodies = new WeakMap(); // turn → where its words stand
   let now = { turns: [], agents: null };
   const title = h('p', { class: 'dl-title', hidden: true }),
@@ -124,6 +126,68 @@ export function dialogue(act) {
   const button = (label, onclick, attrs) => h('button', { type: 'button', class: 'mbt', onclick, ...attrs }, label);
   const forgets = m => m.action === 'withdraw' || m.action === 'retract';
   const refusedToForget = t => (t.memoryRefused || []).some(forgets) && !(t.memoryUpdates || []).some(forgets);
+  function knowsRow(t) {
+    const k = t.knows;
+    if (t.status !== 'done' || !k || !k.summary) return null;
+    const key = t.id || 'turn';
+    const isOpen = knowsOpen.has(key);
+    const items = Array.isArray(k.items) ? k.items : [];
+    const outSet = leftOut.get(k.workId) || new Set();
+    const toggle = h(
+      'button',
+      {
+        type: 'button',
+        class: 'dl-knows-toggle',
+        'aria-expanded': String(isOpen),
+        onclick: () => {
+          const next = !knowsOpen.has(key);
+          if (next) {
+            knowsOpen.add(key);
+            if (k.workId) act.loadKnows?.(k.workId);
+          } else {
+            knowsOpen.delete(key);
+          }
+          draw();
+          el.querySelector(`.dl-a[data-turn="${CSS.escape(key)}"] .dl-knows-toggle`)?.focus({ preventScroll: true });
+        },
+      },
+      `knows: ${k.summary}`,
+    );
+    if (!isOpen || items.length === 0) return h('div', { class: 'dl-knows' }, toggle);
+    const list = h(
+      'ul',
+      { class: 'dl-knows-list' },
+      items.map(it => {
+        const isOut = Boolean(it.ref && outSet.has(it.ref));
+        const label = it.label || it.ref;
+        const meta = it.place && !label.includes(it.place) ? it.place : '';
+        const nameEl = it.href
+          ? h('a', { class: 'dl-knows-link', href: it.href }, label)
+          : h('span', { class: 'dl-knows-name' }, label);
+        const outBtn = k.workId && it.ref && act.leaveOut
+          ? h(
+              'button',
+              {
+                type: 'button',
+                class: 'dl-knows-out',
+                'data-ref': it.ref,
+                'aria-pressed': String(isOut),
+                onclick: () => act.leaveOut(k.workId, it, !isOut),
+              },
+              isOut ? 'Put back' : 'Leave out',
+            )
+          : null;
+        return h(
+          'li',
+          { class: 'dl-knows-item', ...(isOut ? { 'data-left-out': 'true' } : {}) },
+          h('span', { class: 'dl-knows-what' }, nameEl, meta ? h('span', { class: 'dl-knows-place' }, meta) : null),
+          outBtn,
+        );
+      }),
+    );
+    return h('div', { class: 'dl-knows is-open' }, toggle, list);
+  }
+
   function answer(t) {
     const body = h('div', { class: 'ans-body' }, paragraphs(t.text));
     bodies.set(t, body);
@@ -134,6 +198,7 @@ export function dialogue(act) {
       { class: 'dl-a summon answer mk-agent', 'data-agent': t.by, 'data-turn': t.id },
       h('div', { class: 'who label' }, h('b', { class: 'mk-name' }, agentName(t.by))),
       body,
+      knowsRow(t),
       // It may have said that it forgot something, and nothing came of it.
       refusedToForget(t) ? h('p', { class: 'label dl-unforgotten' }, 'Nothing was forgotten.') : null,
       act.unkeep ? (t.kept || []).map(k => h('p', { class: 'dl-kept' }, h('span', { class: 'label' }, 'Kept'), h('q', null, k.words), button('Step back', () => act.unkeep(t, k.id)))) : null,
@@ -246,6 +311,17 @@ export function dialogue(act) {
       const body = bodies.get(t);
       if (body) body.replaceChildren(...paragraphs(t.text));
       if (act.grown) act.grown();
+    },
+    /** Update the set of left-out refs for a book and redraw. */
+    setLeftOut(workId, refs) {
+      if (!workId) return;
+      const focusedRef = document.activeElement?.closest?.('.dl-knows-out')?.dataset.ref || null;
+      const focusedTurn = document.activeElement?.closest?.('.dl-a')?.dataset.turn || null;
+      leftOut.set(workId, new Set(Array.isArray(refs) ? refs : []));
+      draw();
+      if (focusedRef && focusedTurn) {
+        el.querySelector(`.dl-a[data-turn="${CSS.escape(focusedTurn)}"] .dl-knows-out[data-ref="${CSS.escape(focusedRef)}"]`)?.focus({ preventScroll: true });
+      }
     },
     get agent() {
       return now.agent;
