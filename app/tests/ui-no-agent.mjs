@@ -39,9 +39,9 @@ try {
   });
   await runner.check('so do Work and Edits in the Studio', async () => {
     here = []; await open('studio/' + manuscript.id); await page.waitForSelector('.cm-content'); const foot = (name) => page.locator('.read-foot').getByRole('button', { name, exact: true }).click();
-    const plan = page.waitForResponse('**/asked/plan'); await foot('Work'); await plan; await three(page.locator('.thr-notice')); await page.waitForTimeout(150); await page.keyboard.type('Shorter'); await three(page.locator('.thr-notice'));
+    const plan = page.waitForResponse('**/asked/plan'); await foot('Ask'); await plan; await three(page.locator('.thr-notice')); await page.waitForTimeout(150); await page.keyboard.type('Shorter'); await three(page.locator('.thr-notice'));
     here = ['claude']; await back(); await page.locator('.thr-who [data-agent=claude]').waitFor(); ok(!await page.locator('.thr-notice').isVisible(), 'it still says there is none'); await page.keyboard.press('Escape');
-    here = []; await foot('Edits'); await three(page.locator('.sug-line')); here = ['claude']; await back(); await waitForCondition(async () => !await page.locator('.sug-line .get-one').count(), 'it still says there is none');
+    here = []; await page.keyboard.press('Alt+g'); await three(page.locator('.sug-line')); here = ['claude']; await back(); await waitForCondition(async () => !await page.locator('.sug-line .get-one').count(), 'it still says there is none');
   });
   if (process.platform !== 'win32') await runner.check('one that has just been installed is found at once', async () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-no-agent-')), at = path.join(home, '.local', 'bin'); fs.mkdirSync(at, { recursive: true });

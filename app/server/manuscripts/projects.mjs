@@ -1,13 +1,38 @@
 // Studio Projects: groups works and shared note folders via belongs.json (single binding) for #studio/projects.
 import fs from 'node:fs/promises';
-import { readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
+import { readJsonIfExists, safeResolve, todayIso } from '../fs-atomic.mjs';
 import { wordsIn } from '../../ui/studio/count.js';
 import { castFor } from '../people/index.mjs';
-import { everyNote, inFolders, isLivingCore, isOldPaper, novelOf } from '../team/novel.mjs';
+import { projectNotes } from '../notes/store.mjs';
+import { inFolders, isLivingCore, isOldPaper, novelOf } from '../team/novel.mjs';
 import { formatChapterKey, isManuscriptId, listDirSafe, manuscriptDir, manuscriptMetaPath } from './paths.mjs';
 import { listPlans } from './plans.mjs';
 
 const RESTING_DAYS = 45;
+const SAME_DAY_WINDOW_MS = 30 * 3_600_000;
+const DAY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/**
+ * Resolve a stored date or timestamp to an epoch millisecond moment.
+ * Full ISO timestamps parse directly; local YYYY-MM-DD dates use the real file mtime
+ * whenever it lies within the same calendar window (covering every timezone offset) and
+ * otherwise fall back to local noon on that date so backdated metadata stays honored.
+ */
+export function momentOf(raw, fileMtimeMs = 0) {
+  const s = String(raw || '').trim();
+  const mtime = Number.isFinite(fileMtimeMs) && fileMtimeMs > 0 ? fileMtimeMs : 0;
+  if (s) {
+    const dayMatch = DAY_RE.exec(s);
+    if (dayMatch) {
+      const localNoon = new Date(Number(dayMatch[1]), Number(dayMatch[2]) - 1, Number(dayMatch[3]), 12, 0, 0, 0).getTime();
+      if (mtime > 0 && Math.abs(mtime - localNoon) <= SAME_DAY_WINDOW_MS) return mtime;
+      return Number.isFinite(localNoon) ? localNoon : mtime;
+    }
+    const parsed = Date.parse(s);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return mtime;
+}
 const STOP_WORDS = new Set(['The', 'And', 'But', 'Who', 'What', 'When', 'Where', 'Does', 'Chapter', 'Act', 'Part', 'Low', 'Water', 'Winter', 'Spring', 'White', 'Ground', 'Rain', 'Salt', 'Third', 'North', 'October', 'Monday', 'Every', 'Memory', 'Compare', 'Commissioners', 'Michaelmas', 'Easter']);
 
 function cleanText(raw, maxLen = 280) {
@@ -67,13 +92,15 @@ function previewOf(prose, plan, summary) {
   return { preview: '', previewKind: 'empty' };
 }
 
-function stageOfWork(meta, nowMs) {
+function stageOfWork(meta, lastEditedMs, nowMs) {
   const explicit = String(meta.stage || meta.state || meta.status || '').toLowerCase();
   if (explicit === 'active') return 'active';
   if (explicit === 'finished' || explicit === 'complete' || explicit === 'done' || meta.finished === true) return 'finished';
   if (explicit === 'resting' || explicit === 'paused' || explicit === 'archived' || meta.resting === true) return 'resting';
-  const t = Date.parse(String(meta.lastEdited || meta.updated || meta.started || ''));
-  return Number.isFinite(t) && (nowMs - t) / 86_400_000 > RESTING_DAYS ? 'resting' : 'active';
+  const t = Number.isFinite(lastEditedMs) && lastEditedMs > 0
+    ? lastEditedMs
+    : momentOf(meta.lastEdited || meta.updated || meta.started || '');
+  return t > 0 && (nowMs - t) / 86_400_000 > RESTING_DAYS ? 'resting' : 'active';
 }
 
 const workOrderKey = (w) => {
@@ -119,7 +146,11 @@ function collectStrands(gatherings, plans, cast) {
 
 async function readWorkSummary(archiveDir, msId, allNotes, nowMs, savedN = null) {
   const msPath = manuscriptDir(archiveDir, msId);
-  const meta = await readJsonIfExists(manuscriptMetaPath(archiveDir, msId));
+  const metaFile = manuscriptMetaPath(archiveDir, msId);
+  const [meta, metaStat] = await Promise.all([
+    readJsonIfExists(metaFile),
+    fs.stat(metaFile).catch(() => null),
+  ]);
   if (!meta || typeof meta !== 'object') return null;
 
   const [belongs, plansRes, cast] = await Promise.all([
@@ -128,27 +159,49 @@ async function readWorkSummary(archiveDir, msId, allNotes, nowMs, savedN = null)
     castFor(archiveDir, msId, { now: false }).catch(() => null),
   ]);
   const plans = plansRes?.plans || {}, chapters = Array.isArray(meta.chapters) ? meta.chapters : [];
-  let latestDraftCh = null, latestDraftText = '', latestDate = String(meta.lastEdited || meta.started || ''), totalWords = 0;
+  let latestDraftCh = null, latestDraftText = '', latestDraftMs = -1;
+  let latestDate = String(meta.lastEdited || meta.updated || meta.started || '');
+  let maxFileMtimeMs = metaStat?.mtimeMs || 0;
+  let maxChMs = 0;
+  let totalWords = 0;
   const gatherings = [], proseByN = new Map();
 
   for (let i = 0; i < chapters.length; i++) {
     const ch = chapters[i], n = Number(ch.n) || i + 1, plan = plans[formatChapterKey(n)] || null;
-    let w = Number(ch.words || 0), prose = '';
+    let w = Number(ch.words || 0), prose = '', chMtimeMs = 0;
     if (typeof ch.file === 'string' && ch.file) {
-      prose = await fs.readFile(safeResolve(msPath, ch.file), 'utf8').catch(() => '');
+      const chPath = safeResolve(msPath, ch.file);
+      const [raw, st] = await Promise.all([
+        fs.readFile(chPath, 'utf8').catch(() => ''),
+        fs.stat(chPath).catch(() => null),
+      ]);
+      prose = raw;
+      chMtimeMs = st?.mtimeMs || 0;
+      if (chMtimeMs > maxFileMtimeMs) maxFileMtimeMs = chMtimeMs;
       if (prose && !w) w = wordsIn(prose);
+    }
+    if (plan?.file) {
+      const pStat = await fs.stat(safeResolve(msPath, 'plans', plan.file)).catch(() => null);
+      if (pStat?.mtimeMs > maxFileMtimeMs) maxFileMtimeMs = pStat.mtimeMs;
     }
     if (prose.trim()) proseByN.set(n, prose);
     totalWords += w;
     const form = formOf({ ...ch, words: w }, plan), { preview, previewKind } = previewOf(prose, plan, ch.summary);
     const chDate = String(ch.lastEdited || '');
+    const chMs = momentOf(chDate, chMtimeMs);
+    if (chMs > maxChMs) maxChMs = chMs;
     if (chDate > latestDate) latestDate = chDate;
-    if (w > 0 && prose.trim() && (!latestDraftCh || chDate >= String(latestDraftCh.lastEdited || ''))) {
+    if (w > 0 && prose.trim() && (!latestDraftCh || chMs >= latestDraftMs)) {
       latestDraftCh = { ...ch, n, words: w };
       latestDraftText = prose;
+      latestDraftMs = chMs;
     }
     gatherings.push({ n, index: i + 1, title: ch.title || '', form, words: w, scenesCount: plan?.scenes?.length || 0, thick: form === 'draft' ? draftThickness(w) : 0, preview, previewKind });
   }
+
+  const lastEditedMs = Math.max(momentOf(latestDate, maxFileMtimeMs), maxChMs);
+  const lastEditedAt = lastEditedMs > 0 ? new Date(lastEditedMs).toISOString() : '';
+  const lastEdited = latestDate || (lastEditedMs > 0 ? todayIso(new Date(lastEditedMs)) : String(meta.started || ''));
 
   const savedCh = savedN != null ? chapters.find((c) => Number(c.n) === Number(savedN)) || null : null;
   const stoppedCh = savedCh || latestDraftCh || chapters[0] || null;
@@ -173,7 +226,7 @@ async function readWorkSummary(archiveDir, msId, allNotes, nowMs, savedN = null)
     chapterCount: chapters.length, draftedCount: gatherings.filter((g) => g.form === 'draft').length,
     plannedCount: gatherings.filter((g) => g.form === 'plan').length, thoughtCount: gatherings.filter((g) => g.form === 'thought').length,
     gatherings, strands: collectStrands(gatherings, plans, cast), lastPage, lastPageKind, stoppedN, stoppedTitle,
-    lastEdited: latestDate || String(meta.started || ''), stage: stageOfWork({ ...meta, lastEdited: latestDate }, nowMs),
+    lastEdited, lastEditedAt, lastEditedMs, stage: stageOfWork({ ...meta, lastEdited }, lastEditedMs, nowMs),
     folders: belongs.folders || [], guessedFolder: Boolean(belongs.guessed),
   };
 }
@@ -182,7 +235,7 @@ async function readWorkSummary(archiveDir, msId, allNotes, nowMs, savedN = null)
 export async function listStudioProjects(archiveDir, { now = Date.now(), places = null } = {}) {
   const entries = await listDirSafe(safeResolve(archiveDir, 'manuscripts'));
   const msIds = entries.filter((e) => e.isDirectory() && isManuscriptId(e.name)).map((e) => e.name);
-  const allNotes = await everyNote(archiveDir).catch(() => []);
+  const allNotes = await projectNotes(archiveDir).catch(() => []);
   const placeMap = places instanceof Map ? places : new Map();
   const works = (await Promise.all(msIds.map((id) => readWorkSummary(archiveDir, id, allNotes, now, placeMap.get(id) ?? null)))).filter(Boolean);
 
@@ -215,7 +268,7 @@ export async function listStudioProjects(archiveDir, { now = Date.now(), places 
   const projects = [];
   const claimedFolders = new Set();
   for (const g of groups.values()) {
-    const chosen = [...g.works].sort((a, b) => String(b.lastEdited).localeCompare(String(a.lastEdited)) || b.words - a.words)[0];
+    const chosen = [...g.works].sort((a, b) => (b.lastEditedMs - a.lastEditedMs) || b.words - a.words)[0];
     g.works.sort((a, b) => workOrderKey(a).localeCompare(workOrderKey(b), undefined, { numeric: true }));
     const topFolder = [...g.folderHits.values()].sort((a, b) => b.hits - a.hits)[0]?.name || chosen.folders[0] || null;
     const primaryFolder = topFolder || null;
@@ -232,7 +285,12 @@ export async function listStudioProjects(archiveDir, { now = Date.now(), places 
     const noteCount = projNotes.length;
     const totalWords = g.works.reduce((s, w) => s + w.words, 0), totalChapters = g.works.reduce((s, w) => s + w.chapterCount, 0);
     const stage = g.works.some((w) => w.stage === 'active') ? 'active' : g.works.every((w) => w.stage === 'finished') ? 'finished' : 'resting';
-    projects.push({ id: chosen.id, chosenWorkId: chosen.id, notesOnly: false, key, title, folder: primaryFolder, folders: g.folders, noteCount, livingNoteCount, oldPaperCount, totalWords, totalChapters, stage, lastEdited: chosen.lastEdited, leadWork: chosen, works: g.works });
+    projects.push({
+      id: chosen.id, chosenWorkId: chosen.id, notesOnly: false, key, title, folder: primaryFolder, folders: g.folders,
+      noteCount, livingNoteCount, oldPaperCount, totalWords, totalChapters, stage,
+      lastEdited: chosen.lastEdited, lastEditedAt: chosen.lastEditedAt, lastEditedMs: chosen.lastEditedMs,
+      leadWork: chosen, works: g.works,
+    });
   }
 
   // Notes-only projects: unclaimed top-level note folders that already hold a living-core structure (characters, world, plot, ...)
@@ -250,25 +308,27 @@ export async function listStudioProjects(archiveDir, { now = Date.now(), places 
     const oldPaperCount = notes.filter((n) => isOldPaper(n.path, [folder])).length;
     const livingNotes = notes.filter((n) => !isOldPaper(n.path, [folder]));
     const firstThought = cleanText(livingNotes[0]?.opening || livingNotes[0]?.title || notes[0]?.opening || notes[0]?.title || '', 200);
-    const lastEdited = notes.reduce((best, n) => {
-      const d = String(n.updated || '').slice(0, 10);
-      return d > best ? d : best;
-    }, '');
+    const lastEditedMs = notes.reduce((best, n) => {
+      const t = Number(n.mtime_ms) || 0;
+      return t > best ? t : best;
+    }, 0);
+    const lastEditedAt = lastEditedMs > 0 ? new Date(lastEditedMs).toISOString() : '';
+    const lastEdited = lastEditedMs > 0 ? todayIso(new Date(lastEditedMs)) : '';
     const leadWork = {
       id: null, title: folder, kind: 'novel', words: 0, targetWords: null, chapterCount: 0,
       draftedCount: 0, plannedCount: 0, thoughtCount: 1, gatherings: [], strands: [],
       lastPage: firstThought ? [firstThought] : [], lastPageKind: 'thought',
-      stoppedN: 1, stoppedTitle: '', lastEdited, stage: 'active', folders: [folder], guessedFolder: false,
+      stoppedN: 1, stoppedTitle: '', lastEdited, lastEditedAt, lastEditedMs, stage: 'active', folders: [folder], guessedFolder: false,
     };
     projects.push({
       id: null, chosenWorkId: null, notesOnly: true, key: `folder:${folder.toLowerCase()}`,
       title: folder, folder, folders: [folder], noteCount: notes.length,
       livingNoteCount: livingNotes.length, oldPaperCount, totalWords: 0, totalChapters: 0,
-      stage: 'active', lastEdited, leadWork, works: [],
+      stage: 'active', lastEdited, lastEditedAt, lastEditedMs, leadWork, works: [],
     });
   }
 
   const stageRank = { active: 0, resting: 1, finished: 2 };
-  projects.sort((a, b) => (stageRank[a.stage] ?? 1) - (stageRank[b.stage] ?? 1) || String(b.lastEdited).localeCompare(String(a.lastEdited)) || Number(a.notesOnly) - Number(b.notesOnly) || b.totalWords - a.totalWords || a.title.localeCompare(b.title));
+  projects.sort((a, b) => (stageRank[a.stage] ?? 1) - (stageRank[b.stage] ?? 1) || (b.lastEditedMs - a.lastEditedMs) || Number(a.notesOnly) - Number(b.notesOnly) || b.totalWords - a.totalWords || a.title.localeCompare(b.title));
   return { projects, totalWorks: works.length };
 }

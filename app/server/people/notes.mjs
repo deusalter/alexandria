@@ -26,7 +26,12 @@ function common(name, text) {
 }
 const names = (row) => [row.stem, row.title, ...JSON.parse(row.aliases_json || '[]')].filter((s) => typeof s === 'string' && s.trim());
 /** Your notes by every name they have. */
-async function called(archiveDir) {
+async function called(archiveDir, people = null) {
+  // A chapter asks only about these names. A note asking about all drafts
+  // still needs the whole map. Keep every possible tie for ambiguous names.
+  const wanted = people?.flatMap(l => [l.name, ...l.also]);
+  const keys = wanted && new Set(wanted.map(keyOf));
+  const links = !wanted || wanted.some(name => LINK.test(name));
   const { db } = await ensureNoteIndexReady(archiveDir),
     rows = db.prepare("SELECT path, name, title, aliases_json, frontmatter_json FROM files WHERE kind IN ('markdown', 'text')").all(),
     by = new Map(),
@@ -34,9 +39,13 @@ async function called(archiveDir) {
   for (const row of rows) {
     row.stem = row.name.replace(/\.[^.]+$/, '');
     notes.set(row.path, row);
-    for (const key of new Set(names(row).map(keyOf))) by.set(key, [...(by.get(key) || []), row.path]);
+    for (const key of new Set(names(row).map(keyOf))) {
+      if (keys && !keys.has(key)) continue;
+      if (!by.has(key)) by.set(key, []);
+      by.get(key).push(row.path);
+    }
   }
-  return { by, notes, lookup: getCachedLookup(archiveDir, db), db };
+  return { by, notes, lookup: links ? getCachedLookup(archiveDir, db) : null, db };
 }
 
 /** name of a person → the note, for those lines of a draft that have one. */
@@ -64,10 +73,13 @@ const textOf = ({ manuscript, texts }) => (manuscript.chapters || []).map((c) =>
 
 /** → { notes: { [name]: { path, title, picture } } }, of the people as they were counted last. */
 export async function notesOfPeople(archiveDir, id) {
-  const [cast, draft, mine] = await Promise.all([castFor(archiveDir, id), getDraft(archiveDir, id), called(archiveDir)]),
+  const cast = await castFor(archiveDir, id);
+  const people = cast.lines.filter(l => l.kind === 'people');
+  if (!people.length) return { notes: {} };
+  const [draft, mine] = await Promise.all([getDraft(archiveDir, id), called(archiveDir, people)]),
     face = faces(archiveDir, mine.db);
   return {
-    notes: Object.fromEntries([...tied(cast.lines, mine, textOf(draft))].map(([name, path]) => {
+    notes: Object.fromEntries([...tied(people, mine, textOf(draft))].map(([name, path]) => {
       const row = mine.notes.get(path);
       return [name, { path, title: row.title, picture: face(row) }];
     })),

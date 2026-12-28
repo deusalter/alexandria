@@ -55,11 +55,16 @@ function split(row) {
   return out;
 }
 
-export function readingDays(rows, settings = {}, now = Date.now()) {
+export function readingDays(sessions, settings = {}, now = Date.now()) {
   const rules = { ...defaults, ...settings }, today = dayOf(now, rules.boundary), week = monday(today);
   const days = new Map(), books = new Map(), hours = new Map();
   let thisWeek = 0, thisYear = 0, evening;
-  for (const row of rows) {
+  const rows = [], brief = [];
+  for (const row of sessions) {
+    // Judge the whole sitting before splitting it at an hour or day boundary.
+    // Short visits are still available to Edit, even on an otherwise empty page.
+    if (row.seconds < 60) { brief.push(row); continue; }
+    rows.push(row);
     const book = books.get(row.book) || { id: row.book, rows: [], days: new Set() };
     books.set(row.book, book); book.rows.push(row);
     for (const part of split(row)) {
@@ -83,5 +88,5 @@ export function readingDays(rows, settings = {}, now = Date.now()) {
       if (!evening || day.seconds > evening.seconds) evening = day;
     }
   }
-  return { days, books, hours, rules, today, thisWeek, thisYear, evening, ...streak(days, today, rules) };
+  return { rows, brief, days, books, hours, rules, today, thisWeek, thisYear, evening, ...streak(days, today, rules) };
 }
