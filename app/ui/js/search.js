@@ -326,10 +326,10 @@ function find(typed) {
     const left = [...things, ...studies()].filter(x => !x.quiet && x.inside && !(dated && x.day) && !hits[x.group].some(y => y.hash === x.hash && y.is === x.is && y.name === x.name)), tale = telltale(words, got.told.counts, got.told.all);
     // A word absent from the books can still be in a mark or in your writing.
     // With no useful frequencies, require a majority together in one paragraph.
-    const local = words.length >= 3 && got.told.counts.includes(0)
+    const local = !tale && words.length >= 3 && got.told.counts.includes(0)
       ? { words, weight: words.map(() => 1), total: words.length, close: true } : null;
     if (tale || local) for (const x of left) {
-      const clues = local && (x.group === 'marked' || x.group === 'notes' || x.group === 'yours') ? local : tale;
+      const clues = tale || (x.group === 'marked' || x.group === 'notes' || x.group === 'yours' ? local : null);
       if (!clues) continue;
       const best = nearly(clues, foldAll(x.name + ' ' + x.under), x.inside, foldAll(x.name));
       if (best) hits[x.group].push({ ...x, near: true, less: true, line: best.at < 0 ? '' : x.text[best.at], from: Math.max(0, best.at), rank: 3 + 1 / (1 + best.score), ...(best.at < x.yours && { you: true }), ...(best.at >= x.own && { you: false, agent: null, by: x.agent }) });

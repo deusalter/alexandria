@@ -37,6 +37,10 @@ try {
     await page.waitForSelector('#hits[aria-busy=false]');
     return page.locator('.fi-hit').first();
   };
+  await runner.check('a rare word in a mark still answers alongside the name of its book', async () => {
+    await ask('lodging saucer sundial');
+    assert.equal(await page.locator('.fi-hit[data-id^="marked "]').count(), 1, await page.innerText('#hits'));
+  });
   await runner.check('a missing word does not hide a mark containing the other two together', async () => {
     assert.doesNotMatch(await (await ask('blue dish kettle')).getAttribute('data-id'), /^marked /);
     await ask('"blue dish windowsill"');
