@@ -110,6 +110,9 @@ function remapBlockRanges(block, mapOffset, newLength) {
   if (Array.isArray(block.pageBreaks) && block.pageBreaks.length) {
     block.pageBreaks = block.pageBreaks.map((pb) => ({ ...pb, offset: Math.max(0, Math.min(newLength, mapOffset(pb.offset, 'start'))) }));
   }
+  if (Array.isArray(block._lineHyphenAt) && block._lineHyphenAt.length) {
+    block._lineHyphenAt = block._lineHyphenAt.map((pos) => Math.max(0, Math.min(newLength, mapOffset(pos, 'start'))));
+  }
 }
 
 function remapParallelRanges(container, idx, mapOffset, newLength) {
@@ -445,6 +448,8 @@ function mendInlineScanFaults(text, { isEnglish, bookWords, isDictWord, protecte
 function shouldMergeCutParagraphs(prev, next) {
   if (!prev || !next || prev.kind !== next.kind) return false;
   if (prev.kind !== 'p' && prev.kind !== 'quote') return false;
+  // Leave a soft-hyphenated paragraph split (`Wait\u00AD` / `ing`) to `mendBrokenWordsInBook` so no space is inserted inside the word.
+  if (prev._endsSoftHyphen) return false;
   const a = (prev.text || '').trimEnd();
   const b = (next.text || '').trimStart();
   if (a.length < 30 || b.length < 4) return false;
@@ -506,6 +511,13 @@ function mergeParagraphPair(prev, next) {
   }
 
   prev.text = fullText;
+  prev._endsSoftHyphen = Boolean(next._endsSoftHyphen);
+  if (Array.isArray(next._lineHyphenAt) && next._lineHyphenAt.length) {
+    prev._lineHyphenAt = [
+      ...(Array.isArray(prev._lineHyphenAt) ? prev._lineHyphenAt : []),
+      ...next._lineHyphenAt.map((pos) => pos + offset),
+    ];
+  }
 }
 
 function buildQuickVocab(chapters) {

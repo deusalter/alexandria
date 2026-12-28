@@ -651,6 +651,7 @@ export async function importTextBuffer(archiveDir, buffer, filename = 'document.
   const { detectedDocTitle, sections } = splitBlocksIntoChapters(items, {
     fallbackTitle: headerMeta.title || fileStem || 'Untitled',
     explicitTitle: headerMeta.title || '',
+    author: headerMeta.author || '',
   });
 
   if (sections.length === 0) {
