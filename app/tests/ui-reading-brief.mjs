@@ -4,6 +4,7 @@ import { equal, ok, openReader } from './helpers/reader.mjs';
 import { prepare } from './looks/reading-brief.mjs';
 
 const t = await openReader(['w-moby-dick', 'w-walden-and-on-the-duty-of-civil-disobedience']);
+t.timezoneId = 'UTC';
 prepare(t.dir);
 const file = path.join(t.dir, 'reading', 'sessions', '2026-12.jsonl');
 const brief = fs.readFileSync(file, 'utf8').trim().split('\n').map(s => JSON.parse(s));
