@@ -19,7 +19,7 @@ import { slashTo } from '../mind/find-key.js';
 import { all, onChange, pictureOf, wear, worn } from '../mind/compositions.js';
 import { addressOf, graphCard, graphFind } from '../mind/graph-card.js';
 import { toast } from '../pieces.js';
-import { PLACES, back, forward, go, redraw, step } from '../router.js';
+import { PLACES, back, forward, go, push, redraw, step } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { currentTheme, nextTheme, toggleLight } from '../themes.js';
@@ -481,6 +481,7 @@ const drawings = () => {
     label: g.name,
     on: g.id === cur,
     act: () => {
+      if (g.id !== cur) push(state.route.hash);
       store.set('graph.' + state.theme, g.id);
       hand.graphChosen();
       if (worn()) wear(null);

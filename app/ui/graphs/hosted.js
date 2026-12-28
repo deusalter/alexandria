@@ -487,9 +487,10 @@ export function hosted(g) {
           regionLit = true;
           g.light(new Set(f.members));
         }
-      } else if (m.flashId && where.has(m.flashId)) {
-        flashId = m.flashId;
-        g.light(new Set([where.get(m.flashId)]));
+      } else if (m.flashId && (where.has(m.flashId) || collapsedChapterById.has(m.flashId))) {
+        const index = where.get(m.flashId) ?? collapsedChapterById.get(m.flashId).workIdx;
+        flashId = nodes[index].ref || nodes[index].id;
+        g.light(new Set([index]));
         flashTimer = setTimeout(() => cancelFlash(true), 2200);
       } else {
         g.light(null);
