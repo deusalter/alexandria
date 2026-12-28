@@ -306,9 +306,20 @@ await check('20,000-word chapter turns smoothly within half a second without lon
   await cdp.send('Performance.enable');
   const layoutCount = async () => (await cdp.send('Performance.getMetrics')).metrics.find((m) => m.name === 'LayoutCount')?.value || 0;
 
+  const waitQuiet = async () => {
+    let prev = await layoutCount();
+    for (let i = 0; i < 15; i++) {
+      await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const now = await layoutCount();
+      if (now === prev) return now;
+      prev = now;
+    }
+    return prev;
+  };
+
   // 1. Stepping the leaf across 12 poses in a 20,000-word chapter forces no per-pose layouts and stays well under one frame of JS work.
-  await p.evaluate(() => { AX.state.page.flow.poseLeaf(0.1, 1); return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); });
-  const layoutsBeforePoses = await layoutCount();
+  await p.evaluate(() => { AX.state.page.flow.poseLeaf(0.1, 1); });
+  const layoutsBeforePoses = await waitQuiet();
   const poseWork = await p.evaluate(() => {
     const times = [];
     for (let i = 1; i <= 12; i++) {
@@ -327,7 +338,7 @@ await check('20,000-word chapter turns smoothly within half a second without lon
   ok(poseWork.maxMs < 16 && poseWork.longPoses === 0, `each leaf pose computes well under 16ms (${JSON.stringify(poseWork)})`);
 
   // 2. A real animated turn starts synchronously on the same frame, uses <500ms duration, causes no leaf long tasks (including landing), and lands on sheet 2.
-  const layoutsBeforeTurn = await layoutCount();
+  const layoutsBeforeTurn = await waitQuiet();
   const perf = await p.evaluate(async () => {
     const t0 = performance.now();
     await AX.state.page.flow.turn(1);
