@@ -301,8 +301,9 @@ export const routes = [
         throw httpError(400, 'Both "from" and "to" paths are required.');
       }
       const updateLinks = body.updateLinks !== false;
+      const undoId = typeof body.undoId === 'string' && body.undoId ? body.undoId : null;
       const linkRevisions = new Map();
-      const result = await moveNoteOrFolder(archiveDir, body.from, body.to, { updateLinks, linkRevisions });
+      const result = await moveNoteOrFolder(archiveDir, body.from, body.to, { updateLinks, linkRevisions, undoId });
       if (body.filing && !result.moved.isDir) await learnFolder(archiveDir, result.moved.from, result.moved.to, body.filing).catch(() => {});
       // Discoveries and conversations about it go along, and the work asked of agents on it. The note is in its new place by now, whatever comes of that.
       await followRules(archiveDir, result.moved.from, result.moved.to, null, null, linkRevisions).catch(() => {});

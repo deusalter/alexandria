@@ -384,7 +384,7 @@ export function column(P) {
   const endDrag = () => {
     clearDrop();
     dragItems = null;
-    list.classList.remove('is-dragging-tree');
+    P.col.classList.remove('is-dragging-tree');
     for (const el of P.page.querySelectorAll('.is-dragging')) el.classList.remove('is-dragging');
   };
   P.beginDrag = (e, path, isFolder) => {
@@ -393,7 +393,7 @@ export function column(P) {
     dragItems = items;
     e.dataTransfer.effectAllowed = 'move';
     try { e.dataTransfer.setData('text/plain', items.map(x => x.path).join('\n')); } catch {}
-    list.classList.add('is-dragging-tree');
+    P.col.classList.add('is-dragging-tree');
     const paths = new Set(items.map(x => x.path));
     for (const el of P.page.querySelectorAll('.nc-tree a[data-id], .fp a.fp-row[data-id]')) {
       if (paths.has(el.dataset.id)) el.classList.add('is-dragging');
@@ -416,7 +416,7 @@ export function column(P) {
     }
     return null;
   };
-  list.addEventListener('dragover', e => {
+  P.col.addEventListener('dragover', e => {
     if (!dragItems) return;
     const zone = dropZoneOf(e.target);
     if (!zone || !canDropInto(dragItems, zone.dest)) {
@@ -438,11 +438,11 @@ export function column(P) {
       }, 550);
     }
   });
-  list.addEventListener('dragleave', e => {
+  P.col.addEventListener('dragleave', e => {
     if (!dragItems) return;
-    if (!list.contains(e.relatedTarget)) clearDrop();
+    if (!P.col.contains(e.relatedTarget)) clearDrop();
   });
-  list.addEventListener('drop', e => {
+  P.col.addEventListener('drop', e => {
     if (!dragItems) return;
     const zone = dropZoneOf(e.target);
     const items = dragItems;
@@ -605,6 +605,7 @@ export function column(P) {
           P.find,
           b('New', () => newNote(P), '', keyed('N', 'New note')),
         ),
+        h('div', { class: 'nc-root-drop', 'aria-hidden': 'true' }, 'Drop here for Notes'),
         pickedBar,
       );
   const here = (state.route.arg || '').split('/')[0],
@@ -809,7 +810,7 @@ export function column(P) {
               h('span', null, 'Notes'),
             ),
           )
-        : keyedEl('drop:root', h('div', { class: 'nc-root-drop', 'aria-hidden': 'true' }, 'Notes (root)')),
+        : null,
       ...root.folders.map(f => branch(f, 0)),
       ...(moving ? [] : root.notes.map(n => entry(n, 0))),
       ...(moving ? [] : root.files.map(f => fileEntry(f, 0))),
@@ -1209,7 +1210,7 @@ async function undoBatch(completed) {
   const undone = [];
   let anyFollowed = false, failedErr = null;
   for (const it of [...completed].reverse()) {
-    const posted = api('POST', '/api/notes/move', { from: it.to, to: it.from, updateLinks: true }),
+    const posted = api('POST', '/api/notes/move', { from: it.to, to: it.from, updateLinks: true, ...(it.undoId ? { undoId: it.undoId } : {}) }),
       one = { over: false };
     one.done = posted.then(() => ((one.over = true), { from: it.to, to: it.from }), () => ((one.over = true), null));
     moves.push(one);
@@ -1265,7 +1266,8 @@ async function moveMany(items, destFolder, { stay = true, openMoved = false } = 
   }
   await openPage?.save?.(); // the last words go with it
   const completed = [];
-  let totalLinks = 0, anyBeyond = false, anyFollowed = false, failedErr = null;
+  const updatedNotePaths = new Set(), updatedBeyondPaths = new Set();
+  let anyFollowed = false, failedErr = null;
   for (const it of plan) {
     const name = it.path.split('/').pop(),
       to = (dest ? dest + '/' : '') + name;
@@ -1277,10 +1279,9 @@ async function moveMany(items, destFolder, { stay = true, openMoved = false } = 
       const done = await posted;
       await portraits;
       await applyMoveRecord({ from: it.path, to, isFolder: it.isFolder });
-      completed.push({ from: it.path, to, isFolder: it.isFolder });
-      const more = (done.updatedBeyond || []).length;
-      totalLinks += (done.updatedFiles || []).length + more;
-      if (more) anyBeyond = true;
+      completed.push({ from: it.path, to, isFolder: it.isFolder, undoId: done.undoId || null });
+      for (const f of done.updatedFiles || []) updatedNotePaths.add(f.path);
+      for (const f of done.updatedBeyond || []) updatedBeyondPaths.add(f.path);
       if (done.followed) anyFollowed = true;
     } catch (e) {
       failedErr = e;
@@ -1325,6 +1326,7 @@ async function moveMany(items, destFolder, { stay = true, openMoved = false } = 
   }
   const destLabel = dest ? dest.split('/').pop() : 'Notes';
   const allNotes = completed.every(x => !x.isFolder);
+  const totalLinks = updatedNotePaths.size + updatedBeyondPaths.size, anyBeyond = updatedBeyondPaths.size > 0;
   let msg = completed.length === 1
     ? `Moved “${stem(completed[0].from)}” to ${destLabel}.`
     : `Moved ${completed.length} ${allNotes ? 'notes' : 'items'} to ${destLabel}.`;

@@ -1688,7 +1688,17 @@ async function carry(archiveDir, plan, free) {
  * Rename or move a note, attachment, or folder, surgically updating all wiki-links,
  * embeds, local Markdown links, and Obsidian `.canvas` file nodes across the archive.
  */
-export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks = true, linkRevisions } = {}) {
+// Bounded in-memory snapshots of link-rewritten files so one Step back restores exact original link text verbatim.
+const moveSnapshots = new Map();
+function keepMoveSnapshot(snap) {
+  if (!snap.notes.length && !snap.beyond.length) return null;
+  const id = crypto.randomUUID();
+  moveSnapshots.set(id, snap);
+  while (moveSnapshots.size > 32) moveSnapshots.delete(moveSnapshots.keys().next().value);
+  return id;
+}
+
+export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks = true, linkRevisions, undoId = null } = {}) {
   const requestedFrom = validateRelPath(fromRaw);
   const requestedTo = validateRelPath(toRaw);
   if (!requestedTo.split('/').every(hasRoom)) throw httpError(400, 'That name is too long.');
@@ -1966,6 +1976,21 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       return { path: newCanvasRel, was: contentRevision(rawBuf), text: changes > 0 ? content : null, changes, ...(lost && { skipped: 'unrepresentable-wikilink-target' }) };
     };
     const readIfThere = (rel) => fsp.readFile(safeResolve(root, rel)).catch((err) => { if (err.code === 'ENOENT') return null; throw err; });
+    // If stepping back from a previous move, capture which link-rewritten files are still untouched since that move.
+    const undoSnap = undoId && moveSnapshots.has(undoId) ? moveSnapshots.get(undoId) : null;
+    if (undoId) moveSnapshots.delete(undoId);
+    const restoreNotes = [];
+    const restoreBeyond = [];
+    if (undoSnap) {
+      for (const entry of undoSnap.notes) {
+        const curBuf = await readIfThere(entry.path);
+        if (curBuf && contentRevision(curBuf) === entry.afterRev) restoreNotes.push(entry);
+      }
+      for (const entry of undoSnap.beyond) {
+        const curBuf = await fsp.readFile(safeResolve(archiveDir, ...entry.path.split('/'))).catch(() => null);
+        if (curBuf && contentRevision(curBuf.toString('utf8')) === entry.afterRev) restoreBeyond.push(entry);
+      }
+    }
     const pages = [];
     for (const [rels, work] of [[[...candidateSources].filter(isMarkdownPath), linksIn], [movedMap.size > 0 ? canvasFiles : [], boardOf]]) {
       for (const rel of rels) {
@@ -1983,6 +2008,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
 
     const updatedFiles = [];
     const skippedFiles = [];
+    const snapNotes = [];
     for (const planned of pages) {
       const file = safeResolve(root, planned.path);
       // Another program may write in it meanwhile: then its links are changed in what that one wrote. One that is written
@@ -1993,9 +2019,12 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
           if (!rawBuf) return;
           const page = planned.was === contentRevision(rawBuf) ? planned : planned.work(planned.rel, rawBuf);
           if (page.changes > 0) {
-            await atomicWriteFile(file, page.text, 'utf8', { lastLook: () => holdsNow(file, rawBuf.toString('utf8')) });
-            linkRevisions?.set(page.path, { was: page.was, rev: contentRevision(page.text) });
+            const beforeText = rawBuf.toString('utf8');
+            await atomicWriteFile(file, page.text, 'utf8', { lastLook: () => holdsNow(file, beforeText) });
+            const afterRev = contentRevision(page.text);
+            linkRevisions?.set(page.path, { was: page.was, rev: afterRev });
             updatedFiles.push({ path: page.path, count: page.changes });
+            if (!undoSnap) snapNotes.push({ path: page.path, beforeText, afterRev });
           }
           if (page.skipped) skippedFiles.push({ path: page.path, reason: page.skipped });
         });
@@ -2005,10 +2034,43 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       }
     }
     const others = await relinkBeyond(archiveDir, beyond, inOthers);
+    const snapBeyond = !undoSnap
+      ? beyond
+          .filter((b) => others.updated.some((u) => u.path === b.path))
+          .map((b) => ({ path: b.path, beforeText: b.before, afterRev: contentRevision(b.text) }))
+      : [];
+    const restoredNotePaths = [];
+    if (restoreNotes.length) {
+      for (const entry of restoreNotes) {
+        const targetRel = movedMap.get(entry.path) || entry.path;
+        const targetFile = safeResolve(root, targetRel);
+        const curBuf = await readIfThere(targetRel);
+        if (!curBuf) continue;
+        const curText = curBuf.toString('utf8');
+        if (curText !== entry.beforeText) {
+          await atomicWriteFile(targetFile, entry.beforeText, 'utf8', { lastLook: () => holdsNow(targetFile, curText) });
+          restoredNotePaths.push(targetRel);
+        }
+      }
+    }
+    if (restoreBeyond.length) {
+      const beyondRestores = [];
+      for (const entry of restoreBeyond) {
+        const curBuf = await fsp.readFile(safeResolve(archiveDir, ...entry.path.split('/'))).catch(() => null);
+        if (!curBuf) continue;
+        const curText = curBuf.toString('utf8');
+        if (curText !== entry.beforeText) {
+          beyondRestores.push({ path: entry.path, was: contentRevision(curText), text: entry.beforeText });
+        }
+      }
+      if (beyondRestores.length) await relinkBeyond(archiveDir, beyondRestores, null);
+    }
     await endMove(archiveDir);
+    const nextUndoId = !undoSnap ? keepMoveSnapshot({ notes: snapNotes, beyond: snapBeyond }) : null;
 
     // Update index incrementally for single-note renames and small folder moves (avoids walking 10k+ files)
-    if (movedMap.size + updatedFiles.length <= 100) {
+    const allUpdatedNotePaths = [...new Set([...updatedFiles.map((f) => f.path), ...restoredNotePaths])];
+    if (movedMap.size + allUpdatedNotePaths.length <= 100) {
       const addedFolders = [];
       if (isDir) {
         addedFolders.push(toPath);
@@ -2022,7 +2084,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       }
       await applyMoveIndexUpdate(archiveDir, {
         deletedPaths: [...movedMap.keys()],
-        updatedPaths: [...movedMap.values(), ...updatedFiles.map((f) => f.path)],
+        updatedPaths: [...movedMap.values(), ...allUpdatedNotePaths],
         removedFolderPrefix: isDir ? fromPath : null,
         renamedFolderTo: isDir ? toPath : null,
         addedFolders,
@@ -2034,7 +2096,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       ...movedMap.keys(),
       ...movedMap.values(),
       ...versions.flat(),
-      ...updatedFiles.map((f) => f.path),
+      ...allUpdatedNotePaths,
     ]);
 
     return {
@@ -2045,6 +2107,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
         filesMoved: movedMap.size,
       },
       updatedFiles,
+      ...(nextUndoId ? { undoId: nextUndoId } : {}),
       ...(others.updated.length ? { updatedBeyond: others.updated } : {}), // chapters and days, by their paths in the archive
       ...(skippedFiles.length || others.skipped.length ? { skippedFiles: [...skippedFiles, ...others.skipped] } : {}),
     };

@@ -25,7 +25,9 @@ try {
   put('Inbox/Beta.md', '# Beta\n\nSecond draft.\n');
   put('Inbox/Gamma.md', '# Gamma\n\nThird draft.\n');
   put('Inbox/Delta.md', '# Delta\n\nFourth draft.\n');
-  put('Projects/Deep/Target.md', '# Target\n\nSee [[Alpha]] and [[Beta]].\n');
+  put('Inbox/Ref.md', 'Relative [beta](./Beta.md) and [[inbox/delta]] and [[Alpha]].\n');
+  put('Projects/Alpha.md', '# Alpha\n\nAnother note also called Alpha.\n');
+  put('Projects/Deep/Target.md', '# Target\n\nSee [[Inbox/Alpha]] and [[Beta]].\n');
   put('Archive/Old.md', '# Old\n\nKept here.\n');
 
   must((await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers })).ok, 'tree sync failed');
@@ -67,13 +69,18 @@ try {
     // Stayed on Inbox!
     must(decodeURIComponent(await page.evaluate(() => location.hash)) === '#human-memory/f/Inbox', 'moved navigated away from Inbox: ' + await page.evaluate(() => location.hash));
 
-    // One Step back undoes the whole batch move
+    const refBefore = read('Inbox/Ref.md');
+    const targetBefore = read('Projects/Deep/Target.md');
+    // One Step back undoes the whole batch move and restores rewritten link text verbatim
     const stepBack = page.locator('#toast button', { hasText: 'Step back' });
     await stepBack.waitFor({ state: 'visible' });
     await stepBack.click();
+    await page.locator('#toast', { hasText: 'Put back.' }).waitFor({ state: 'visible' });
     await waitForCondition(() => has('Inbox/Alpha.md') && has('Inbox/Beta.md') && has('Inbox/Delta.md'), 'Step back did not restore all 3 notes');
     must(!has('Projects/Deep/Alpha.md') && !has('Projects/Deep/Beta.md') && !has('Projects/Deep/Delta.md'), 'Step back left copies in Projects/Deep');
     must(decodeURIComponent(await page.evaluate(() => location.hash)) === '#human-memory/f/Inbox', 'Step back navigated away from Inbox');
+    must(read('Inbox/Ref.md') === 'Relative [beta](./Beta.md) and [[inbox/delta]] and [[Alpha]].\n', 'Step back left rewritten links in Inbox/Ref.md: ' + JSON.stringify(read('Inbox/Ref.md')) + ' (was during move: ' + JSON.stringify(refBefore) + ')');
+    must(read('Projects/Deep/Target.md') === '# Target\n\nSee [[Inbox/Alpha]] and [[Beta]].\n', 'Step back left rewritten links in Target.md: ' + JSON.stringify(read('Projects/Deep/Target.md')) + ' (was during move: ' + JSON.stringify(targetBefore) + ')');
   });
 
   await runner.check('dragging one or many notes onto a folder in the tree moves them, stays where you were, and one Step back undoes it', async () => {
