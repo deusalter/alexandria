@@ -271,6 +271,8 @@ export function mount(host, route, ctx) {
       else count.textContent = where;
     }
     if (leftEl.textContent !== leftText) leftEl.textContent = leftText;
+    const pagesLeft = leftText ? String(pos.leftInChapter) : '';
+    if (leftEl.dataset.pages !== pagesLeft) leftEl.dataset.pages = pagesLeft;
     if (leftEl.hidden !== !leftText) leftEl.hidden = !leftText;
     if (gotoOpen) updateGotoHint();
     pace?.moved(); if (changed) fitFoot(); placed = says; const m = !!here(); if (m !== marked) { marked = m; buttons.mark.textContent = m ? 'Bookmarked' : 'Bookmark'; buttons.mark.setAttribute('aria-pressed', String(m)); ribbon.hidden = !m; fitFoot(); }

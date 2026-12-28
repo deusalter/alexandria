@@ -17,7 +17,7 @@ readings(t.dir, 1);
 await t.restart();
 
 async function begin(leave = false) {
-  const p = await t.page('#your-reading', { w: 1920, h: 1080, ready: '.yr-detail a' });
+  const p = await t.page('#your-reading', { w: 1920, h: 1080, ready: '.cd-cap-book' });
   await p.evaluate(leave => {
     AX.store.set('type', { turned: true });
     window.breaks = 0;
@@ -29,7 +29,7 @@ async function begin(leave = false) {
         if (leave) { location.hash = '#your-reading'; await resume(); }
       }
     };
-    document.querySelector('.yr-detail a').click();
+    document.querySelector('.cd-cap-book').click();
   }, leave);
   return p;
 }
@@ -57,7 +57,7 @@ await t.runner.check('from Your reading to a long chapter in facing pages', asyn
 
 await t.runner.check('leaving during composition cannot bring the chapter back', async () => {
   const p = await begin(true);
-  await p.waitForFunction(() => window.breaks && location.hash === '#your-reading' && document.querySelector('.yr-detail a'));
+  await p.waitForFunction(() => window.breaks && location.hash === '#your-reading' && document.querySelector('.cd-cap-book'));
   equal(await p.locator('.book[data-text="t-island"]').count(), 0, 'no stranded page');
 });
 await t.finish();
