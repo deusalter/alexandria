@@ -12,14 +12,69 @@ export const FORMATS = [
   { kind: 'mark', label: 'Mark', glyph: 'M', key: 'Ctrl Shift H', open: '==', close: '==' },
 ];
 
-// Regions whose characters are opaque to inline formatting (escaped signs, comments, footnote refs, code, link URLs).
-const OPAQUE = /\\.|<!--[\s\S]*?-->|\[\^[^\]\s]+\]|`+[^`\n]+`+|\]\((?:[^()\s]|\([^()\s]*\))+\)/g;
-const PROTECTED = (text) => {
-  const ranges = [];
-  for (const m of text.matchAll(OPAQUE)) ranges.push([m.index, m.index + m[0].length]);
-  return ranges;
-};
+// ---- token scanner: single source of truth for protected inline syntax ----
+// Escapes, comments, inline code, real math (not money), images, links, footnotes, bare URLs, non-<u> HTML tags, table pipes.
+const TOKEN_RE = /\\.|<!--[\s\S]*?-->|(`+)(?!`)(?:(?!\1)[^\n])+?\1(?!`)|%%(?:(?!%%)[^\n])+?%%|(?<!\\)\$\$[^$\n]+?\$\$|(?<!\\|\$)\$(?!\s)(?:\\\$|[^$\n])+?(?<!\s|\\)\$(?!\$|\d)|!\[\[[^\]\n]+\]\]|!\[[^\]\n]*\]\((?:[^()\n]|\([^()\n]*\))*\)|\[\[[^\]\n]+\]\]|\[[^\]\n]*\]\((?:[^()\n]|\([^()\n]*\))*\)|\[\^[^\]\s]+\]|https?:\/\/[^\s<>\]]+|<\/?(?!u>)[a-z][^>\n]*>|(?<!\\)\|/gi;
+const divider = /^\s*(?:\|\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?|:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?)\s*$/;
+
+function scanTokens(text, base = 0, out = []) {
+  for (const m of text.matchAll(TOKEN_RE)) {
+    const t = m[0], lo = base + m.index, hi = lo + t.length;
+    if (t[0] === '\\') { out.push({ kind: 'escape', lo, hi }); continue; }
+    if (t === '|') { out.push({ kind: 'pipe', lo, hi }); continue; }
+    if (t.startsWith('<!--') || t.startsWith('%%') || t.startsWith('[^')) { out.push({ kind: 'bridge', lo, hi }); continue; }
+    if (t.startsWith('[[') && !t.startsWith('![[')) {
+      const bar = t.indexOf('|');
+      if (bar >= 0) {
+        const labelLo = lo + bar + 1, labelHi = hi - 2;
+        out.push({ kind: 'wikialias', lo, hi, labelLo, labelHi });
+        if (labelHi > labelLo) scanTokens(text.slice(m.index + bar + 1, m.index + t.length - 2), labelLo, out);
+      } else {
+        out.push({ kind: 'wiki', lo, hi });
+      }
+      continue;
+    }
+    if (t[0] === '[' && t.includes('](')) {
+      const close = t.indexOf('](');
+      const labelLo = lo + 1, labelHi = lo + close;
+      out.push({ kind: 'mdlink', lo, hi, labelLo, labelHi });
+      if (labelHi > labelLo) scanTokens(text.slice(m.index + 1, m.index + close), labelLo, out);
+      continue;
+    }
+    out.push({ kind: 'hard', lo, hi, url: /^https?:\/\//i.test(t) });
+  }
+  return out;
+}
+
+function tokenMasks(text) {
+  const hardRanges = [], bridgeRanges = [], wikiRanges = [], opaqueRanges = [];
+  for (const tok of scanTokens(text)) {
+    if (tok.kind === 'escape') { opaqueRanges.push([tok.lo, tok.hi]); }
+    else if (tok.kind === 'hard' || tok.kind === 'pipe') { hardRanges.push([tok.lo, tok.hi]); opaqueRanges.push([tok.lo, tok.hi]); }
+    else if (tok.kind === 'bridge') { bridgeRanges.push([tok.lo, tok.hi]); opaqueRanges.push([tok.lo, tok.hi]); }
+    else if (tok.kind === 'wiki') { wikiRanges.push([tok.lo, tok.hi]); opaqueRanges.push([tok.lo, tok.hi]); }
+    else if (tok.kind === 'wikialias' || tok.kind === 'mdlink') {
+      hardRanges.push([tok.lo, tok.labelLo], [tok.labelHi, tok.hi]);
+      opaqueRanges.push([tok.lo, tok.labelLo], [tok.labelHi, tok.hi]);
+    }
+  }
+  return { hardRanges, bridgeRanges, wikiRanges, opaqueRanges };
+}
+
+const PROTECTED = (text) => tokenMasks(text).opaqueRanges;
 const insideOpaque = (ranges, pos, end = pos + 1) => ranges.some(([a, b]) => pos < b && end > a);
+const widenWikis = (wikiRanges, a, b) => {
+  for (const [lo, hi] of wikiRanges) {
+    if (a < hi && b > lo) { a = Math.min(a, lo); b = Math.max(b, hi); }
+  }
+  return [a, b];
+};
+function charKinds(len, { hardRanges, bridgeRanges }) {
+  const kind = new Uint8Array(len); // 0 = editable prose, 1 = hard-excluded, 2 = bridgeable
+  for (const [lo, hi] of bridgeRanges) for (let i = lo; i < hi; i++) kind[i] = 2;
+  for (const [lo, hi] of hardRanges) for (let i = lo; i < hi; i++) kind[i] = 1;
+  return kind;
+}
 
 // ---- star spans (*, **, ***) and _ spans on a single line ----
 function parseStars(text) {
@@ -128,8 +183,11 @@ const isStar = (kind) => kind === 'em' || kind === 'strong';
 const allSpansOf = (text) => [...parseStars(text), ...parsePaired(text, 'underline'), ...parsePaired(text, 'mark')];
 const sameFamily = (a, b) => a === b || (isStar(a) && isStar(b));
 
-// Check whether every non-whitespace content char in [a, b] on a line has `kind`.
+// Check whether every editable non-whitespace content char in [a, b] on a line has `kind`.
 function lineHas(text, a, b, kind) {
+  const masks = tokenMasks(text);
+  [a, b] = widenWikis(masks.wikiRanges, a, b);
+  const prot = charKinds(text.length, masks);
   const allSpans = allSpansOf(text);
   const delims = new Uint8Array(text.length);
   const on = new Uint8Array(text.length);
@@ -142,7 +200,7 @@ function lineHas(text, a, b, kind) {
   }
   let saw = false;
   for (let i = a; i < b; i++) {
-    if (delims[i] || /\s/.test(text[i])) continue;
+    if (delims[i] || prot[i] || /\s/.test(text[i])) continue;
     saw = true;
     if (!on[i]) return false;
   }
@@ -174,12 +232,27 @@ function canFlank(prev, next) {
 }
 
 // Verify emitted text round-trips cleanly through setting.js (matching CommonMark/Obsidian/Pandoc):
-// zero leaked delimiter signs, no 4+ star or 3+ equals runs, and every plain char has the exact expected styles.
+// zero leaked delimiter signs, no 4+ star or 3+ equals runs, and every editable plain char has the exact expected styles.
 function verifyEmit(cand, prevCh, nextCh, plain, em, strong, u, mk) {
-  if (/\*{4,}|={3,}/.test(cand)) return false;
   const probe = prevCh + cand + nextCh;
   const off = prevCh.length, end = off + cand.length;
-  const parts = pieces(probe, 0, [], { open: false });
+  const probeMasks = tokenMasks(probe);
+  const probeProt = charKinds(probe.length, probeMasks);
+  // Mask formatting delimiter chars inside opaque tokens (code, math, URLs, comments, links, tags)
+  // so setting.js does not misread literal signs inside them while keeping exact punctuation boundaries.
+  const maskChars = probe.split('');
+  for (const [lo, hi] of probeMasks.hardRanges) {
+    for (let i = lo; i < hi; i++) if (/[*_=~<>\\]/.test(maskChars[i])) maskChars[i] = 'x';
+  }
+  for (const [lo, hi] of probeMasks.bridgeRanges) {
+    for (let i = lo; i < hi; i++) if (/[*_=~<>\\]/.test(maskChars[i])) maskChars[i] = 'x';
+  }
+  for (const [lo, hi] of probeMasks.wikiRanges) {
+    for (let i = lo; i < hi; i++) if (/[*_=~<>\\]/.test(maskChars[i])) maskChars[i] = 'x';
+  }
+  const maskedProbe = maskChars.join('');
+  if (/\*{4,}|={3,}/.test(maskedProbe.slice(off, end))) return false;
+  const parts = pieces(maskedProbe, 0, [], { open: false });
   const hidden = new Uint8Array(probe.length);
   const gotEm = new Uint8Array(probe.length);
   const gotSt = new Uint8Array(probe.length);
@@ -201,7 +274,7 @@ function verifyEmit(cand, prevCh, nextCh, plain, em, strong, u, mk) {
   for (let i = off; i < end; i++) {
     if (hidden[i]) continue;
     if (pi >= plain.length || probe[i] !== plain[pi]) return false;
-    if (!/\s/.test(plain[pi])) {
+    if (!probeProt[i] && !/\s/.test(plain[pi])) {
       if (gotEm[i] !== em[pi] || gotSt[i] !== strong[pi] || gotU[i] !== u[pi] || gotMk[i] !== mk[pi]) return false;
     }
     pi++;
@@ -374,8 +447,9 @@ function emitAll(plain, emArr, strongArr, uArr, mkArr, emDelim = '*', prevCh = '
 }
 
 // Expand `[a, b]` outward to whole word boundaries in `lineText`, stepping across inline format delimiters
-// inside a partially formatted word (e.g. `foo*bar*baz` or `*water* flows`).
+// inside a partially formatted word (e.g. `foo*bar*baz` or `*water* flows`) without crossing protected tokens.
 function widenToWords(lineText, a, b, spans) {
+  const prot = charKinds(lineText.length, tokenMasks(lineText));
   const delims = new Uint8Array(lineText.length);
   for (const s of spans) {
     for (let i = s.openStart; i < s.openEnd; i++) delims[i] = 1;
@@ -385,24 +459,90 @@ function widenToWords(lineText, a, b, spans) {
   while (wa > 0) {
     let k = wa;
     while (k > 0 && delims[k - 1]) k--;
-    if (k > 0 && WORD_CHAR.test(lineText[k - 1])) wa = k - 1;
+    if (k > 0 && !prot[k - 1] && WORD_CHAR.test(lineText[k - 1])) wa = k - 1;
     else break;
   }
   while (wb < lineText.length) {
     let k = wb;
     while (k < lineText.length && delims[k]) k++;
-    if (k < lineText.length && WORD_CHAR.test(lineText[k])) wb = k + 1;
+    if (k < lineText.length && !prot[k] && WORD_CHAR.test(lineText[k])) wb = k + 1;
     else break;
   }
   return [wa, wb];
 }
 
+// Reconcile protected tokens in `arr` after editing: hard-excluded syntax (code, math, URLs, link wrappers,
+// images, non-<u> tags) stays unformatted; bridgeable tokens (footnotes, comments) bridge only when formatted
+// prose stands on both sides without an unformatted editable char or hard barrier between them.
+function reconcileProtected(plain, arr, masks, pkind, bridgeWs = true, other = null) {
+  for (const [lo, hi] of masks.hardRanges) {
+    for (let i = lo; i < hi; i++) arr[i] = 0;
+  }
+  for (const [lo, hi] of masks.bridgeRanges) {
+    let leftOn = false, rightOn = false;
+    for (let i = lo - 1; i >= 0; i--) {
+      if (pkind[i] === 1) break;
+      if (pkind[i] === 2 || /\s/.test(plain[i])) continue;
+      leftOn = !!arr[i];
+      break;
+    }
+    for (let i = hi; i < plain.length; i++) {
+      if (pkind[i] === 1) break;
+      if (pkind[i] === 2 || /\s/.test(plain[i])) continue;
+      rightOn = !!arr[i];
+      break;
+    }
+    const v = leftOn && rightOn ? 1 : 0;
+    for (let i = lo; i < hi; i++) arr[i] = v;
+  }
+  if (!bridgeWs) return;
+  // Bridge pure whitespace (and bridged tokens) between two active runs of the same kind so
+  // re-toggling a split span (e.g. `**one** *two* **three**`) merges cleanly back to `**one *two* three**`.
+  for (let i = 0; i < plain.length;) {
+    if (!/\s/.test(plain[i]) || arr[i]) { i++; continue; }
+    let j = i;
+    while (j < plain.length && /\s/.test(plain[j]) && !arr[j]) j++;
+    let li = -1, ri = -1;
+    for (let k = i - 1; k >= 0; k--) {
+      if (pkind[k] === 1) break;
+      if (pkind[k] === 2 || /\s/.test(plain[k])) continue;
+      li = k;
+      break;
+    }
+    for (let k = j; k < plain.length; k++) {
+      if (pkind[k] === 1) break;
+      if (pkind[k] === 2 || /\s/.test(plain[k])) continue;
+      ri = k;
+      break;
+    }
+    if (li >= 0 && ri >= 0 && arr[li] && arr[ri] && (!other || !!other[li] !== !!other[ri])) {
+      for (let k = i; k < j; k++) arr[k] = 1;
+    }
+    i = j;
+  }
+}
+
 // Apply `kind` -> `want` (true = turn on, false = turn off) on a single line's content slice `[a, b]`
 // (all coordinates relative to `lineText`, which starts at `contentOffset` past any block lead).
 function rewriteLine(lineText, a, b, kind, want, widened = false) {
+  const lineToks = scanTokens(lineText);
+  const lineMasks = tokenMasks(lineText);
+  [a, b] = widenWikis(lineMasks.wikiRanges, a, b);
   const spans = allSpansOf(lineText);
+  const lineDelims = new Uint8Array(lineText.length);
+  for (const s of spans) {
+    for (let i = s.openStart; i < s.openEnd; i++) lineDelims[i] = 1;
+    for (let i = s.closeStart; i < s.closeEnd; i++) lineDelims[i] = 1;
+  }
+  const linePkind = charKinds(lineText.length, lineMasks);
+  const gapOnlySpaceOrBridge = (from, to) => {
+    if (from >= to) return true;
+    for (let i = from; i < to; i++) if (!lineDelims[i] && linePkind[i] !== 2 && !/\s/.test(lineText[i])) return false;
+    return true;
+  };
   // Find the minimal window [winFrom, winTo] containing [a, b], every overlapping span of ANY kind
-  // (so tags never cross), and every touching span of the same family (so adjacent spans merge).
+  // (so tags never cross), every touching span of the same family (so adjacent spans merge),
+  // and every overlapping inline token (so links, code, comments, footnotes are never sliced in half).
   let winFrom = a, winTo = b, grew = true;
   while (grew) {
     grew = false;
@@ -410,9 +550,20 @@ function rewriteLine(lineText, a, b, kind, want, widened = false) {
       const hit = sameFamily(s.kind, kind)
         ? (s.openStart <= winTo && s.closeEnd >= winFrom)
         : (s.openStart < winTo && s.closeEnd > winFrom);
-      if (hit) {
+      const mergeSame = (want ? s.kind === kind : kind === 'em' && s.kind === 'strong') && (
+        (s.closeEnd <= winFrom && gapOnlySpaceOrBridge(s.closeEnd, winFrom)) ||
+        (s.openStart >= winTo && gapOnlySpaceOrBridge(winTo, s.openStart))
+      );
+      if (hit || mergeSame) {
         if (s.openStart < winFrom) { winFrom = s.openStart; grew = true; }
         if (s.closeEnd > winTo) { winTo = s.closeEnd; grew = true; }
+      }
+    }
+    for (const tok of lineToks) {
+      if (tok.kind === 'escape' || tok.kind === 'pipe') continue;
+      if (tok.lo < winTo && tok.hi > winFrom) {
+        if (tok.lo < winFrom) { winFrom = tok.lo; grew = true; }
+        if (tok.hi > winTo) { winTo = tok.hi; grew = true; }
       }
     }
   }
@@ -474,8 +625,18 @@ function rewriteLine(lineText, a, b, kind, want, widened = false) {
   while (pb > pa && /\s/.test(plain[pb - 1])) pb--;
   if (pa >= pb) return null;
 
+  const plainMasks = tokenMasks(plain);
+  const pkind = charKinds(plain.length, plainMasks);
+  let hasEditable = false;
+  for (let i = pa; i < pb; i++) {
+    if (pkind[i] === 0 && !/\s/.test(plain[i])) { hasEditable = true; break; }
+  }
+  if (!hasEditable) return null;
+
   const target = kind === 'em' ? em : kind === 'strong' ? st : kind === 'underline' ? u : mk;
-  for (let i = pa; i < pb; i++) target[i] = want ? 1 : 0;
+  for (let i = pa; i < pb; i++) if (pkind[i] === 0) target[i] = want ? 1 : 0;
+  reconcileProtected(plain, target, plainMasks, pkind, want);
+  if (kind === 'em' && !want) reconcileProtected(plain, st, plainMasks, pkind, true, em);
 
   // Only preserve `_` if no resulting italic run starts/ends intraword (where `_` is not valid Markdown).
   const prevCh = winFrom > 0 ? lineText[winFrom - 1] : '';
@@ -500,9 +661,9 @@ function rewriteLine(lineText, a, b, kind, want, widened = false) {
   if (!emitted.clean) {
     const arrays = [em, st, u, mk];
     for (let i = 0; i < plain.length;) {
-      if (!WORD_CHAR.test(plain[i])) { i++; continue; }
+      if (pkind[i] !== 0 || !WORD_CHAR.test(plain[i])) { i++; continue; }
       let j = i;
-      while (j < plain.length && WORD_CHAR.test(plain[j])) j++;
+      while (j < plain.length && pkind[j] === 0 && WORD_CHAR.test(plain[j])) j++;
       if (j > pa && i < pb) {
         const activeCount = arrays.filter((arr) => {
           for (let k = i; k < j; k++) if (arr[k]) return true;
@@ -518,12 +679,16 @@ function rewriteLine(lineText, a, b, kind, want, widened = false) {
       }
       i = j;
     }
+    reconcileProtected(plain, target, plainMasks, pkind);
     emitted = emitAll(plain, em, st, u, mk, '*', prevCh, nextCh);
   }
   if (!emitted.clean) return null;
 
-  const newFrom = winFrom + emitted.map[pa];
-  const newTo = winFrom + emitted.map[pb - 1] + 1;
+  let sa = pa, sb = pb;
+  while (sa < sb && (pkind[sa] !== 0 || /\s/.test(plain[sa]))) sa++;
+  while (sb > sa && (pkind[sb - 1] !== 0 || /\s/.test(plain[sb - 1]))) sb--;
+  const newFrom = winFrom + emitted.map[sa];
+  const newTo = winFrom + emitted.map[sb - 1] + 1;
   const mapPlain = (pi) => (pi < plain.length ? winFrom + emitted.map[pi] : winFrom + (plain.length ? emitted.map[plain.length - 1] + 1 : 0));
   return {
     from: winFrom,
@@ -568,47 +733,53 @@ function endedPaired(before, after, kind) {
 }
 
 // ---- collect formattable line segments for a range [from, to] ----
-// Keep each editable fragment in its original coordinates. A link label has its
-// own delimiters, a destination has none, and an unaliased wiki link is atomic.
-const token = /!?\[\[[^\]\n]+\]\]|!?\[[^\]\n]*\]\((?:[^()\n]|\([^()\n]*\))*\)|\[\^[^\]]+\]|https?:\/\/[^\s<>\]]+|<!--.*?-->|<\/?[a-z][^>]*>|(`+).*?\1|%%.*?%%|\$[^$\n]+\$|(?<!\\)\|/gi;
-const hasToken = new RegExp(token.source, 'i');
+// Only unescaped table pipes split a line into independent cells; inline protected tokens stay
+// inside their line so outer formatting spans (*, **, <u>, ==) wrapping them are never severed.
 function protectedCaret(text, pos) {
   if (divider.test(text)) return true;
-  for (const m of text.matchAll(token)) {
-    const t = m[0], i = pos - m.index;
-    if (i < 0 || i >= t.length || /^<\/?u>$/i.test(t)) continue;
-    if (t.startsWith('[[')) return t.includes('|') && i <= t.indexOf('|');
-    if (t.startsWith('[') && t.includes('](')) return i > t.indexOf('](');
-    return true;
+  for (const tok of scanTokens(text)) {
+    if (tok.kind === 'escape' || tok.kind === 'pipe' || tok.kind === 'wiki') continue;
+    if (tok.kind === 'wikialias' || tok.kind === 'mdlink') {
+      if (pos > tok.lo && pos < tok.labelLo) return true;
+      if (pos > tok.labelHi && pos < tok.hi) return true;
+      continue;
+    }
+    if (tok.url) {
+      if (pos >= tok.lo && pos <= tok.hi) return true;
+      continue;
+    }
+    if (pos > tok.lo && pos < tok.hi) return true;
   }
   return false;
 }
-const divider = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?\s*$/;
+
+function hasEditableIn(text, a, b) {
+  const masks = tokenMasks(text);
+  [a, b] = widenWikis(masks.wikiRanges, a, b);
+  const prot = charKinds(text.length, masks);
+  for (let i = a; i < b; i++) if (prot[i] === 0 && !/\s/.test(text[i])) return true;
+  return false;
+}
+
 function prose(out, x, base, text, a, b) {
   if (divider.test(text)) return;
-  let start = 0;
-  function add(lo, hi) {
+  const cuts = [0];
+  for (const tok of scanTokens(text)) {
+    if (tok.kind === 'pipe') cuts.push(tok.lo, tok.hi);
+  }
+  cuts.push(text.length);
+  for (let i = 0; i < cuts.length; i += 2) {
+    const lo = cuts[i], hi = cuts[i + 1];
+    if (hi <= lo) continue;
     let left = Math.max(lo, a), right = Math.min(hi, b);
     while (left < right && /\s/.test(text[left])) left++;
     while (right > left && /\s/.test(text[right - 1])) right--;
-    if (left >= right) return;
-    out.push({ x, contentFrom: base + lo, content: text.slice(lo, hi),
+    if (left >= right) continue;
+    const cell = text.slice(lo, hi);
+    if (!hasEditableIn(cell, left - lo, right - lo)) continue;
+    out.push({ x, contentFrom: base + lo, content: cell,
       a: left - lo, b: right - lo, fragment: lo !== 0 || hi !== text.length });
   }
-  for (const m of text.matchAll(token)) {
-    const t = m[0], lo = m.index, hi = lo + t.length;
-    if (/^<\/?u>$/i.test(t)) continue;
-    if (t.startsWith('[[') && !t.includes('|')) {
-      if (a < hi && b > lo) { a = Math.min(a, lo); b = Math.max(b, hi); }
-      continue;
-    }
-    if (t.startsWith('%%') && a <= lo && b >= hi) continue;
-    add(start, lo);
-    if (t.startsWith('[[')) add(lo + t.indexOf('|') + 1, hi - 2);
-    else if (t.startsWith('[') && t.includes('](')) add(lo + 1, lo + t.indexOf(']('));
-    start = hi;
-  }
-  add(start, text.length);
 }
 
 function fencedLines(doc, to) {
@@ -618,10 +789,15 @@ function fencedLines(doc, to) {
   for (let n = 1; n <= last; n++) {
     const t = doc.line(n).text;
     const run = /^\s*(`{3,}|~{3,})(.*)$/.exec(t);
-    if (!fence && !run) continue;
-    skip.add(n);
-    if (!fence) fence = run[1];
-    else if (run && run[1].startsWith(fence) && !run[2].trim()) fence = '';
+    if (!fence) {
+      if (!run) continue;
+      if (run[1][0] === '`' && run[2].includes('`')) continue; // inline triple-backtick code span, not a fence
+      skip.add(n);
+      fence = run[1];
+    } else {
+      skip.add(n);
+      if (run && run[1][0] === fence[0] && run[1].length >= fence.length && !run[2].trim()) fence = '';
+    }
   }
   return skip;
 }
@@ -653,7 +829,8 @@ function expandCrossLine(st, segs) {
   if (!segs.length) return { segs: mapped, extraLines };
 
   const doc = st.doc;
-  const okLine = (l) => !hasToken.test(l.text.replace(/<\/?u>/gi, "")) && /\S/.test(l.text) && !/^(?:#{1,3}\s|\[\^[^\]\s]+\]:|\uE000)/.test(l.text) && !/^\s*\*\s?\*\s?\*\s*$/.test(l.text);
+  const hasPipe = (s) => scanTokens(s).some((tok) => tok.kind === 'pipe');
+  const okLine = (l) => !divider.test(l.text) && !hasPipe(l.text) && /\S/.test(l.text) && !/^(?:#{1,3}\s|\[\^[^\]\s]+\]:|\uE000)/.test(l.text) && !/^\s*\*\s?\*\s?\*\s*$/.test(l.text);
   const visited = new Set();
 
   for (let idx = 0; idx < mapped.length; idx++) {

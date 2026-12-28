@@ -562,5 +562,238 @@ check('format only prose, preserving destinations, code and table syntax', () =>
   }
 });
 
+check('review regressions: outer dress over protected tokens, money vs math, URL caret, 1-col tables, inline triple backticks', () => {
+  // 1. Existing outer formatting wrapping footnote, link, inline code, margin note
+  {
+    const ed = make('*The sea was calm[^1] all night long.*');
+    ed.pick('*The sea was calm[^1] all night long.*');
+    equal(ed.active().em, true, 'outer em over footnote active');
+    ed.toggle('em');
+    equal(ed.text(), 'The sea was calm[^1] all night long.', 'outer em over footnote removed cleanly');
+    ed.toggle('em');
+    equal(ed.text(), '*The sea was calm[^1] all night long.*', 're-toggling em over footnote restores cleanly');
+  }
+  {
+    const ed = make('**Read [this chronicle](https://example.org/chronicle_2) carefully.**');
+    ed.pick('**Read [this chronicle](https://example.org/chronicle_2) carefully.**');
+    equal(ed.active().strong, true, 'outer strong over link active');
+    ed.toggle('strong');
+    equal(ed.text(), 'Read [this chronicle](https://example.org/chronicle_2) carefully.', 'outer strong over link removed cleanly');
+  }
+  {
+    const ed = make('*Use `foo` here.*');
+    ed.pick('*Use `foo` here.*');
+    equal(ed.active().em, true, 'outer em over inline code active');
+    ed.toggle('em');
+    equal(ed.text(), 'Use `foo` here.', 'outer em over inline code removed cleanly');
+  }
+  {
+    const ed = make('<u>The sea[^1] was calm</u>');
+    ed.pick('was calm');
+    equal(ed.active().underline, true, 'partial underline after footnote active');
+    ed.toggle('underline');
+    equal(ed.text(), '<u>The sea</u>[^1] was calm', 'partial underline after footnote splits without doubling <u>');
+  }
+  {
+    const ed = make('==The sea<!-- note --> was calm==');
+    ed.pick('was calm');
+    equal(ed.active().mark, true, 'partial mark after margin note active');
+    ed.toggle('mark');
+    equal(ed.text(), '==The sea==<!-- note --> was calm', 'partial mark after margin note splits cleanly');
+  }
+  {
+    const ed = make('<u>Read [this chronicle](https://example.org/chronicle_2) carefully.</u>');
+    ed.pick('carefully.');
+    ed.toggle('underline');
+    equal(ed.text(), '<u>Read</u> [<u>this chronicle</u>](https://example.org/chronicle_2) carefully.', 'partial underline off after link never crosses link brackets');
+  }
+
+  // 2. Two dollar amounts on one line are money, not math
+  {
+    const line = 'She paid $5 for the salt and $10 for the bread before winter.';
+    for (const [kind, l, r] of [['em', '*', '*'], ['strong', '**', '**'], ['underline', '<u>', '</u>'], ['mark', '==', '==']]) {
+      const ed = make(line);
+      ed.pick('salt');
+      ed.toggle(kind);
+      equal(ed.text(), line.replace('salt', l + 'salt' + r), kind + ' on word between dollar amounts');
+      ed.toggle(kind);
+      equal(ed.text(), line, kind + ' off word between dollar amounts');
+    }
+    const edAll = make(line);
+    edAll.pick(line);
+    edAll.toggle('em');
+    equal(edAll.text(), '*' + line + '*', 'whole line with two dollar amounts wraps cleanly');
+    edAll.toggle('em');
+    equal(edAll.text(), line, 'whole line with two dollar amounts unwraps cleanly');
+  }
+
+  // 3. Caret at end of URL ending in / never corrupts URL
+  {
+    const line = 'Visit https://example.org/harbour/ when the fog lifts.';
+    for (const kind of ['em', 'strong', 'underline', 'mark']) {
+      const ed = make(line);
+      ed.caret('harbour/', 'harbour/'.length);
+      ed.toggle(kind);
+      equal(ed.text(), line, kind + ' at end of URL ending in / leaves line unchanged');
+    }
+  }
+
+  // 4. One-column Markdown table divider is never formatted
+  {
+    const tbl = '| SingleCol |\n| --- |\n| Alone |';
+    const ed = make(tbl);
+    ed.pick(tbl);
+    ed.toggle('em');
+    equal(ed.text(), '| *SingleCol* |\n| --- |\n| *Alone* |', 'one-column table divider untouched');
+    ed.toggle('em');
+    equal(ed.text(), tbl, 'one-column table round-trips');
+  }
+
+  // 5. Inline triple-backtick code span at start of line does not open a fence
+  {
+    const doc = '```code```\nNormal prose on the next line';
+    const ed = make(doc);
+    ed.pick('Normal');
+    ed.toggle('em');
+    equal(ed.text(), '```code```\n*Normal* prose on the next line', 'prose after inline triple backticks formats');
+    ed.toggle('em');
+    equal(ed.text(), doc, 'prose after inline triple backticks unformats');
+  }
+
+  // 6. Caret immediately before aliased wiki link and at end of word before pipe in unspaced table cell
+  {
+    const ed1 = make('[[Other|the other]]');
+    ed1.caret('[[Other', 0);
+    ed1.toggle('em');
+    equal(ed1.text(), '**[[Other|the other]]', 'caret before aliased wiki link inserts empty pair');
+    ed1.toggle('em');
+    equal(ed1.text(), '[[Other|the other]]', 'second press removes empty pair before aliased wiki link');
+
+    const ed2 = make('|Red|Blue|');
+    ed2.caret('Red', 3);
+    ed2.toggle('em');
+    equal(ed2.text(), '|*Red*|Blue|', 'caret before pipe in unspaced table formats word');
+    ed2.undo();
+    equal(ed2.text(), '|Red|Blue|', 'undo restores unspaced table');
+    ed2.caret('Red', 2);
+    ed2.toggle('em');
+    equal(ed2.text(), '|*Red*|Blue|', 'caret inside word before pipe formats');
+    ed2.toggle('em');
+    equal(ed2.text(), '|Red|Blue|', 'second press unformats word before pipe');
+  }
+});
+
+check('property: 64 lines across all four formats round-trip letter for letter and never alter protected syntax', () => {
+  // Each row: [label, src, selOrCaret, protectedSubstrings]
+  // selOrCaret: string to select, or [needle, offset] for caret-only mode
+  const ROWS = [
+    // Footnotes
+    ['plain with mid footnote', 'The sea was calm[^1] all night.', 'The sea was calm[^1] all night.', ['[^1]']],
+    ['plain with double footnote', 'The sea[^1][^2] was calm.', 'The sea[^1][^2] was calm.', ['[^1]', '[^2]']],
+    ['plain with trailing footnote', 'The sea was calm[^1]', 'The sea was calm[^1]', ['[^1]']],
+    ['footnote alone', 'Note[^ref] here.', '[^ref]', ['[^ref]']],
+    ['footnote caret inside', 'Note[^ref] here.', ['ref', 1], ['[^ref]']],
+    ['word before footnote caret', 'Calm[^1] night.', ['Calm', 2], ['[^1]']],
+    ['partial before footnote', 'The calm[^1] sea.', 'calm', ['[^1]']],
+    ['partial after footnote', 'The calm[^1] sea.', 'sea', ['[^1]']],
+    // Links
+    ['markdown link whole line', 'Read [this chronicle](https://example.org/chronicle_2) carefully.', 'Read [this chronicle](https://example.org/chronicle_2) carefully.', ['[', '](https://example.org/chronicle_2)']],
+    ['markdown link label only', 'Read [this chronicle](https://example.org/chronicle_2) carefully.', 'this chronicle', ['[', '](https://example.org/chronicle_2)']],
+    ['markdown link partial crossing bracket', 'See [here](https://a.b/c_d) now.', 'See [he', ['[', '](https://a.b/c_d)']],
+    ['markdown link destination selected', 'See [here](https://a.b/c_d) now.', 'c_d', ['[here](https://a.b/c_d)']],
+    ['markdown link with parens in url', 'See [map](https://example.org/a_(b)) here.', 'See [map](https://example.org/a_(b)) here.', ['[', '](https://example.org/a_(b))']],
+    ['markdown link with code in label', 'See [`foo` bar](https://example.org/x) now.', 'See [`foo` bar](https://example.org/x) now.', ['`foo`', '](https://example.org/x)']],
+    ['wiki link unaliased whole', 'See [[Harbour]] tonight.', 'See [[Harbour]] tonight.', ['[[Harbour]]']],
+    ['wiki link unaliased inner pick', 'See [[Harbour]] tonight.', 'Harbour', ['[[Harbour]]']],
+    ['wiki link aliased whole line', 'See [[Harbour|the northern quay]] tonight.', 'See [[Harbour|the northern quay]] tonight.', ['[[Harbour|', ']]']],
+    ['wiki link aliased label only', 'See [[Harbour|the northern quay]] tonight.', 'northern quay', ['[[Harbour|', ']]']],
+    ['wiki link aliased dest only', 'See [[Harbour|the northern quay]] tonight.', 'Harbour', ['[[Harbour|the northern quay]]']],
+    ['wiki link aliased caret before', '[[Harbour|the quay]]', ['[[Harbour', 0], ['[[Harbour|the quay]]']],
+    ['wiki link aliased caret in label', '[[Harbour|the quay]]', ['quay', 2], ['[[Harbour|', ']]']],
+    ['wiki link aliased caret in dest', '[[Harbour|the quay]]', ['Harbour', 3], ['[[Harbour|the quay]]']],
+    // Code
+    ['inline code single backtick', 'Use `foo` here.', 'Use `foo` here.', ['`foo`']],
+    ['inline code with stars inside', 'Use `**foo**` and `****` here.', 'Use `**foo**` and `****` here.', ['`**foo**`', '`****`']],
+    ['inline code double backtick', 'Run ``a ` b`` today.', 'Run ``a ` b`` today.', ['``a ` b``']],
+    ['inline triple backtick then prose', '```code```\nNormal prose below.', 'Normal prose', ['```code```']],
+    ['fenced backtick block', '```js\nconst a = 1;\n```\nAfter.', 'const a', ['```js\nconst a = 1;\n```']],
+    ['fenced tilde block', '~~~\nraw line\n~~~\nAfter.', 'raw line', ['~~~\nraw line\n~~~']],
+    ['caret inside inline code', 'Use `foo` here.', ['foo', 1], ['`foo`']],
+    // Margin notes and Obsidian comments
+    ['margin note mid line', 'The sea<!-- check tide --> was calm.', 'The sea<!-- check tide --> was calm.', ['<!-- check tide -->']],
+    ['margin note alone', 'The sea<!-- check tide --> was calm.', 'check tide', ['<!-- check tide -->']],
+    ['margin note caret inside', 'The sea<!-- check tide --> was calm.', ['check', 2], ['<!-- check tide -->']],
+    ['obsidian comment mid line', 'A %%hidden note%% B', 'A %%hidden note%% B', ['%%hidden note%%']],
+    ['obsidian comment alone', 'A %%hidden note%% B', 'hidden', ['%%hidden note%%']],
+    // Money vs mathematics
+    ['two dollar amounts mid word', 'She paid $5 for the salt and $10 for the bread.', 'salt', ['$5', '$10']],
+    ['two dollar amounts whole line', 'She paid $5 for the salt and $10 for the bread.', 'She paid $5 for the salt and $10 for the bread.', ['$5', '$10']],
+    ['dollar range with hyphen', 'Tickets cost $5-$10 at the pier.', 'Tickets cost $5-$10 at the pier.', ['$5-$10']],
+    ['three dollar amounts', 'Save $5.00, spend $10.00, keep $15.00.', 'spend $10.00', ['$5.00', '$10.00', '$15.00']],
+    ['inline math simple', 'Formula $x + y = z$ holds.', 'Formula $x + y = z$ holds.', ['$x + y = z$']],
+    ['inline math with stars and underscores', 'Check $a_1 * b_2$ carefully.', 'Check $a_1 * b_2$ carefully.', ['$a_1 * b_2$']],
+    ['inline math selected inside', 'Formula $x + y = z$ holds.', 'x + y', ['$x + y = z$']],
+    ['inline math caret inside', 'Formula $x + y = z$ holds.', ['x + y', 2], ['$x + y = z$']],
+    ['display math inline', 'Value $$E = mc^2$$ stands.', 'Value $$E = mc^2$$ stands.', ['$$E = mc^2$$']],
+    ['money and math on same line', 'Paid $5 for $x + y$ and $10 for $z$.', 'Paid $5 for $x + y$ and $10 for $z$.', ['$x + y$', '$z$']],
+    ['escaped dollars', 'Cost \\$5 and \\$10 today.', 'Cost \\$5 and \\$10 today.', ['\\$5', '\\$10']],
+    // Addresses (URLs)
+    ['url mid line whole selection', 'Visit https://example.org/harbour/ when ready.', 'Visit https://example.org/harbour/ when ready.', ['https://example.org/harbour/']],
+    ['url with underscore selected', 'See https://a.b/c_d_e now.', 'c_d_e', ['https://a.b/c_d_e']],
+    ['url caret after trailing slash', 'Visit https://example.org/harbour/ when ready.', ['harbour/', 8], ['https://example.org/harbour/']],
+    ['url caret at end no slash', 'Visit https://example.org/harbour when ready.', ['harbour', 7], ['https://example.org/harbour']],
+    ['url caret right before https', 'Visit https://example.org/harbour/ when ready.', ['https://', 0], ['https://example.org/harbour/']],
+    // Italics inside bold & nested existing dress
+    ['italic inside bold word', '**one *two* three**', 'two', []],
+    ['bold inside italic word', '*one **two** three*', 'two', []],
+    ['italic inside bold outer word', '**one *two* three**', 'one', []],
+    ['nested underline and italic', '<u>one *two* three</u>', 'two', []],
+    ['nested mark and bold', '==one **two** three==', 'two', []],
+    // Accents, Unicode, punctuation
+    ['accented words selection', 'The café served crème brûlée and naïve prose.', 'café served crème brûlée', []],
+    ['accented word caret', 'The résumé arrived at noon.', ['résumé', 3], []],
+    ['curly quotes and em dash', '“Wait”—she said—before dawn.', '“Wait”—she said', []],
+    // Two paragraphs, verse, tables, HTML, images
+    ['two paragraphs with footnote and link', 'First para[^1] here.\n\nSecond [link](https://example.org/p) there.', 'First para[^1] here.\n\nSecond [link](https://example.org/p) there.', ['[^1]', '](https://example.org/p)']],
+    ['two-line verse with footnote', 'Rain fell on the wall[^1],\nthe wick drew thin.', 'Rain fell on the wall[^1],\nthe wick drew thin.', ['[^1]']],
+    ['one-column table whole', '| Header |\n| --- |\n| Body |', '| Header |\n| --- |\n| Body |', ['| --- |']],
+    ['two-column table with link and code', '| See [[A|one]] | Use `x` |\n| --- | --- |\n| Red | Blue |', '| See [[A|one]] | Use `x` |\n| --- | --- |\n| Red | Blue |', ['[[A|', ']]', '`x`', '| --- | --- |']],
+    ['unspaced table caret inside before pipe', '|Red|Blue|', ['Red', 2], ['|']],
+    ['html span and image', 'Look <span>quiet</span> and ![pic](a.png) now.', 'Look <span>quiet</span> and ![pic](a.png) now.', ['<span>', '</span>', '![pic](a.png)']],
+  ];
+
+  equal(ROWS.length >= 60, true, 'at least 60 property cases (' + ROWS.length + ')');
+
+  for (const [label, src, target, prot] of ROWS) {
+    for (const kind of ['em', 'strong', 'underline', 'mark']) {
+      const ed = make(src);
+      const isCaret = Array.isArray(target);
+      if (isCaret) ed.caret(target[0], target[1]);
+      else ed.pick(target);
+      const wasActive = !isCaret && ed.active()[kind];
+      ed.toggle(kind);
+      const after1 = ed.text();
+      for (const p of prot) {
+        if (!after1.includes(p)) throw new Error(`${label} [${kind}]: protected ${JSON.stringify(p)} altered in ${JSON.stringify(after1)}`);
+      }
+      if (after1 !== src) {
+        if (!isCaret) {
+          equal(ed.active()[kind], !wasActive, `${label} [${kind}]: active flipped after first toggle (got ${JSON.stringify(after1)})`);
+        }
+        ed.toggle(kind);
+        const after2 = ed.text();
+        equal(after2, src, `${label} [${kind}]: on-and-off round-trip failed (after1=${JSON.stringify(after1)}, after2=${JSON.stringify(after2)})`);
+        for (const p of prot) {
+          if (!after2.includes(p)) throw new Error(`${label} [${kind}]: protected ${JSON.stringify(p)} lost after second toggle`);
+        }
+        ed.undo();
+        equal(ed.text(), after1, `${label} [${kind}]: undo restores first toggle`);
+        ed.undo();
+        equal(ed.text(), src, `${label} [${kind}]: second undo restores original`);
+      }
+    }
+  }
+});
+
 console.log(`${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
