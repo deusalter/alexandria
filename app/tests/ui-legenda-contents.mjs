@@ -2,7 +2,7 @@
 // Legenda, the contents of a book: a fish hangs down them. Each chapter is a bone as long as the chapter is, coloured as far as
 // you have read; the head has its colour when you have read the book; and it goes with the list, the theme and the page.
 import { equal, ok, openStudio } from './helpers/studio.mjs';
-import { createSampleEpub, importEpubApi } from './ui-harness.mjs';
+import { createSampleEpub, importEpubApi, waitInPage } from './ui-harness.mjs';
 
 const t = await openStudio(), check = t.runner.check, a = await t.archive();
 const LONG = [900, 100, 400, 25, 900, 225], word = 'stone ', chapters = LONG.map((n, i) => ({ title: ['The Road', 'Salt', 'A name long enough to go over more than one line of the list', 'Ash', 'Harbours', 'Home'][i], body: [word.repeat(n).trim() + '.'] }));
@@ -52,7 +52,7 @@ await Promise.all([
     for (const x of [p, q]) {
       await x.waitForFunction(() => /^1 of [\d,]+$/.test(document.querySelector('.read-n')?.textContent));
       // The foot has a number before every chapter is counted. The finished count is the one that is kept.
-      await x.waitForFunction(id => localStorage['ax.bookpages.v1.' + id], work.id);
+      await waitInPage(x, async id => (await import('/ui/js/places/book-pages-count.js')).createBookPageModel(ALEXANDRIA.get(id)).complete, work.id, 'every chapter is counted');
       await list(x, .4);
     }
     await fish(p); equal(await said(p), await said(q));
