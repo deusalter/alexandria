@@ -5,16 +5,11 @@ import { StateEffect, StateField } from '../vendor/codemirror/state.js';
 import { Decoration, EditorView, WidgetType } from '../vendor/codemirror/view.js';
 import { h } from '../reader/set.js';
 import { planKeeper } from './plan-keeper.js';
-import { sections } from './text.js';
+import { sectionOf, sections } from './text.js';
 
 const EXPLICIT_HEADING_RE = /^##[ \t]+(scenes|lines|open)[ \t]*#*[ \t]*$/i;
 const BARE_HEADING_RE = /^(scenes|lines|open)[ \t]*$/i;
 const UPDATE_PLANS = StateEffect.define();
-
-function unwrapCurly(s) {
-  const t = String(s || '').trim();
-  return t.startsWith('“') && t.endsWith('”') && t.length >= 2 ? t.slice(1, -1).trim() : t;
-}
 
 /** Format a structured chapter plan into one readable plain page of text. */
 export function planToText(plan, fallbackSummary = '') {
@@ -30,7 +25,7 @@ export function planToText(plan, fallbackSummary = '') {
   }
 
   if (scenes.length) blocks.push('Scenes\n' + scenes.map((s) => '- ' + s).join('\n'));
-  if (lines.length) blocks.push('Lines\n' + lines.map((s) => (s.startsWith('“') && s.endsWith('”') ? s : '“' + s + '”')).join('\n'));
+  if (lines.length) blocks.push('Lines\n' + lines.map((s) => '> ' + s).join('\n'));
   if (questions.length) blocks.push('Open\n' + questions.map((s) => '- ' + s).join('\n'));
 
   return blocks.join('\n\n');
@@ -58,7 +53,7 @@ export function textToPlan(raw) {
     } else {
       if (!trimmed) continue;
       if (mode === 'lines') {
-        buckets.lines.push(unwrapCurly(trimmed.replace(/^(?:>[ \t]?|[-*+•][ \t]+)/, '').trim()));
+        buckets.lines.push(trimmed.replace(/^(?:>[ \t]?|[-*+•][ \t]+)/, '').trim());
       } else {
         buckets[mode].push(trimmed.replace(/^[-*+•][ \t]+/, '').trim());
       }
@@ -111,6 +106,7 @@ export function makePlanCards(o) {
   let revTick = 0;
   let dead = false;
   let loaded = false;
+  let knownEmptyRev = '';
 
   const sendPlan = (id, n, payload) =>
     api('PUT', `/api/manuscripts/${encodeURIComponent(id)}/plans/${Number(n)}`, payload);
@@ -121,6 +117,16 @@ export function makePlanCards(o) {
     return draft?.more?.get(Number(n))?.summary || '';
   };
   const planOf = (n) => planKeeper.planOf(msId, Number(n));
+
+  // A chapter created after initial load (e.g. Ctrl+Enter split) has no baseRev yet; seed it with
+  // the verified emptyRev so edits save cleanly (and 409 safely if a file already exists on disk).
+  function ensureChapterKnown(n) {
+    const num = Number(n);
+    if (!loaded || !knownEmptyRev) return;
+    if (!planOf(num)?.rev && !planKeeper.isDirty(msId, num)) {
+      planKeeper.observeRead(msId, num, null, { emptyRev: knownEmptyRev, fieldFocused: false, send: sendPlan });
+    }
+  }
 
   function notifyEditor() {
     revTick++;
@@ -153,9 +159,10 @@ export function makePlanCards(o) {
     entry.sheet.hidden = !isOpen;
 
     if (isOpen) {
-      if (document.activeElement !== entry.area && !planKeeper.isDirty(msId, n)) {
+      if (!entry.seeded || (document.activeElement !== entry.area && !planKeeper.isDirty(msId, n))) {
         const nextText = planToText(plan, sum);
         if (entry.area.value !== nextText) entry.area.value = nextText;
+        entry.seeded = true;
       }
       entry.conflictBar.hidden = !conflict;
       requestAnimationFrame(() => autoHeight(entry.area));
@@ -163,6 +170,7 @@ export function makePlanCards(o) {
   }
 
   function ensureCardDom(n) {
+    ensureChapterKnown(n);
     let entry = domByN.get(n);
     if (entry) {
       syncCardDom(n);
@@ -195,6 +203,7 @@ export function makePlanCards(o) {
       autocomplete: 'off',
       oninput: () => {
         autoHeight(area);
+        ensureChapterKnown(n);
         const parsed = textToPlan(area.value);
         planKeeper.type(msId, n, parsed, sendPlan, { delayMs: 650 });
         syncCardDom(n);
@@ -270,7 +279,7 @@ export function makePlanCards(o) {
     wrap.addEventListener('mousedown', (e) => e.stopPropagation());
     wrap.addEventListener('pointerdown', (e) => e.stopPropagation());
 
-    entry = { wrap, tabBtn, tabSnippet, sheet, area, conflictBar };
+    entry = { wrap, tabBtn, tabSnippet, sheet, area, conflictBar, seeded: false };
     domByN.set(n, entry);
     syncCardDom(n);
     return wrap;
@@ -329,19 +338,33 @@ export function makePlanCards(o) {
 
   function open(n, focus = true) {
     const num = Number(n);
+    ensureChapterKnown(num);
     opened.add(num);
     ensureCardDom(num);
     syncCardDom(num);
-    notifyEditor();
+    revTick++;
+    const view = o.view?.();
+    if (view && !dead) {
+      const s = sectionOf(view.state, 'chapter', num);
+      const effects = [UPDATE_PLANS.of(revTick)];
+      if (s && focus) effects.push(EditorView.scrollIntoView(s.pos, { y: 'start', yMargin: 48 }));
+      view.dispatch({ effects });
+    }
+    o.onPlansChange?.();
     if (focus) {
-      requestAnimationFrame(() => {
+      let tries = 0;
+      const focusArea = () => {
+        if (dead || !opened.has(num)) return;
         const entry = domByN.get(num);
-        if (entry && !dead) {
-          autoHeight(entry.area);
-          entry.area.focus({ preventScroll: true });
-          entry.area.setSelectionRange(entry.area.value.length, entry.area.value.length);
+        if (!entry?.area.isConnected) {
+          if (++tries < 12) requestAnimationFrame(focusArea);
+          return;
         }
-      });
+        autoHeight(entry.area);
+        entry.area.focus({ preventScroll: true });
+        entry.area.setSelectionRange(entry.area.value.length, entry.area.value.length);
+      };
+      requestAnimationFrame(focusArea);
     }
   }
 
@@ -367,17 +390,19 @@ export function makePlanCards(o) {
       const res = await api('GET', `/api/manuscripts/${encodeURIComponent(msId)}/plans`);
       if (dead || !res) return;
       const emptyRev = res.emptyRev || '';
-      if (emptyRev) planKeeper.setEmptyRev(msId, emptyRev);
+      if (emptyRev) { knownEmptyRev = emptyRev; planKeeper.setEmptyRev(msId, emptyRev); }
       const plans = res.plans || {};
       const seen = new Set();
       const prevSigs = new Map();
       for (const n of domByN.keys()) prevSigs.set(n, widgetSig(n));
+      let changed = false;
       for (const [k, p] of Object.entries(plans)) {
         const n = Number(p?.n ?? k);
         if (!Number.isInteger(n) || n < 1) continue;
         seen.add(n);
         const focused = domByN.get(n)?.area === document.activeElement;
         planKeeper.observeRead(msId, n, p, { emptyRev, fieldFocused: focused, send: sendPlan, readEpoch: epochs.get(n) });
+        if (planKeeper.conflictOf(msId, n) && !opened.has(n)) { opened.add(n); changed = true; }
       }
       const view = o.view?.();
       if (view) {
@@ -386,10 +411,10 @@ export function makePlanCards(o) {
           const n = Number(s.n);
           const focused = domByN.get(n)?.area === document.activeElement;
           planKeeper.observeRead(msId, n, null, { emptyRev, fieldFocused: focused, send: sendPlan, readEpoch: epochs.get(n) });
+          if (planKeeper.conflictOf(msId, n) && !opened.has(n)) { opened.add(n); changed = true; }
         }
       }
       loaded = true;
-      let changed = false;
       for (const n of domByN.keys()) {
         syncCardDom(n);
         if (prevSigs.get(n) !== widgetSig(n)) changed = true;

@@ -23,6 +23,7 @@ A second paragraph of notes stays together.
 
 ## Lines
 > Nobody weighs the fog.
+> “Stay.”
 > "Keep straight quotes intact."
 
 ## Open
@@ -38,7 +39,7 @@ await studioSuite(({ t, check, open, here, within }) => [
     const sample = {
       plan: 'First paragraph.\n\nSecond paragraph.',
       scenes: ['Lorries line up along the quay', 'The gate opens late'],
-      lines: ['Nobody weighs the fog.', '"Keep straight quotes intact."'],
+      lines: ['Nobody weighs the fog.', '“Stay.”', '"Keep straight quotes intact."'],
       questions: ['Who owns the third lorry?', 'Does the watchman leave early?'],
     };
     const formatted = planToText(sample);
@@ -77,6 +78,7 @@ await studioSuite(({ t, check, open, here, within }) => [
       loaded.includes('The weighbridge holds its breath before dawn.') &&
       loaded.includes('Lorries line up along the quay') &&
       loaded.includes('Nobody weighs the fog.') &&
+      loaded.includes('“Stay.”') &&
       loaded.includes('"Keep straight quotes intact."') &&
       loaded.includes('Who owns the third lorry?'),
       'all existing sections appear in the Plan slip: ' + loaded
@@ -106,6 +108,7 @@ await studioSuite(({ t, check, open, here, within }) => [
       'A second paragraph of notes stays together.',
       '- Steam rises from the scales',
       '> Nobody weighs the fog.',
+      '> “Stay.”',
       '> "Keep straight quotes intact."',
       '- Where is the ledger?',
       '## Research Notes',
@@ -151,14 +154,21 @@ await studioSuite(({ t, check, open, here, within }) => [
     await p.waitForSelector('.ch-plan-slot[data-chapter="1"] .ch-plan-conflict', { state: 'hidden' });
     equal(await p.inputValue('.ch-plan-slot[data-chapter="1"] .ch-plan-text'), 'Changed on disk.', 'Use other adopted disk text');
 
-    // Trigger another conflict and resolve with Keep mine
+    // Trigger another conflict, leave to Library and return -> local draft is preserved in the newly mounted textarea
     fs.writeFileSync(file, '---\nstatus: planned\ncustom: yes\n---\nChanged again on disk.\n', 'utf8');
     await p.fill('.ch-plan-slot[data-chapter="1"] .ch-plan-text', 'Keep my version.');
     await p.locator('.ch-plan-slot[data-chapter="1"] .ch-plan-text').blur();
     await p.waitForSelector('.ch-plan-slot[data-chapter="1"] .ch-plan-conflict:not([hidden])');
+    await p.evaluate(() => { location.hash = '#library'; });
+    await p.waitForSelector('.page.library');
+    await p.evaluate((id) => { location.hash = `#studio/${id}/01`; }, t.MS);
+    await here(p);
+    await p.waitForSelector('.ch-plan-slot[data-chapter="1"].is-open .ch-plan-conflict:not([hidden])');
+    equal(await p.inputValue('.ch-plan-slot[data-chapter="1"] .ch-plan-text'), 'Keep my version.', 'returning to unresolved conflict preserves local draft');
+    await p.fill('.ch-plan-slot[data-chapter="1"] .ch-plan-text', 'Keep my version. Plus return edit.');
     await p.locator('.ch-plan-slot[data-chapter="1"] .ch-plan-conflict button', { hasText: 'Keep mine' }).click();
     await p.waitForSelector('.ch-plan-slot[data-chapter="1"] .ch-plan-conflict', { state: 'hidden' });
-    await within(() => fs.readFileSync(file, 'utf8').includes('Keep my version.'), 'Keep mine saved local text');
+    await within(() => fs.readFileSync(file, 'utf8').includes('Keep my version. Plus return edit.'), 'Keep mine saved local text after return');
     ok(fs.readFileSync(file, 'utf8').includes('status: planned') && fs.readFileSync(file, 'utf8').includes('custom: yes'), 'Keep mine kept frontmatter');
 
     // ax:save settles a freshly typed debounced plan edit
@@ -176,6 +186,48 @@ await studioSuite(({ t, check, open, here, within }) => [
     });
     equal(saved, 'yes', 'ax:save settled unsaved plan edit');
     ok(fs.readFileSync(file, 'utf8').includes('Settled before close.'), 'settled plan written to disk');
+
+    // Splitting a new chapter with Ctrl+Enter after load saves its plan cleanly on ax:save
+    await p.evaluate(() => { const v = AX.state.page.view; v.dispatch({ selection: { anchor: v.state.doc.length } }); v.focus(); });
+    await p.keyboard.press('Control+Enter');
+    await p.waitForSelector('.ch-plan-slot[data-chapter="2"]');
+    await p.click('.ch-plan-slot[data-chapter="2"] .ch-plan-tab');
+    await p.waitForSelector('.ch-plan-slot[data-chapter="2"].is-open .ch-plan-text');
+    await p.fill('.ch-plan-slot[data-chapter="2"] .ch-plan-text', 'Plan for the freshly split chapter.');
+    await p.keyboard.press('Escape');
+    const savedNew = await p.evaluate(async () => {
+      document.documentElement.dataset.saved = '';
+      dispatchEvent(new Event('ax:save'));
+      for (let i = 0; i < 100; i++) {
+        if (document.documentElement.dataset.saved === 'yes' || document.documentElement.dataset.saved === 'error') {
+          return document.documentElement.dataset.saved;
+        }
+        await new Promise((r) => setTimeout(r, 40));
+      }
+      return document.documentElement.dataset.saved;
+    });
+    equal(savedNew, 'yes', 'ax:save succeeds for newly split chapter plan');
+    ok(fs.readdirSync(plansDir).some((f) => f.startsWith('02-') && fs.readFileSync(path.join(plansDir, f), 'utf8').includes('freshly split chapter')), 'new chapter plan written to disk');
+    await p.close();
+  }),
+
+  () => check('Alt+I from deep in a long chapter scrolls the Plan slip into view and focuses it instead of typing into the draft', async () => {
+    const body = Array.from({ length: 90 }, (_, i) => `Paragraph ${i + 1} continues across the cold causeway until the ferry lamps appear.`).join('\n\n');
+    const a = await t.archive({ title: 'Long Chapter', kind: 'novel', chapters: [{ n: 1, title: 'Causeway', text: body }] });
+    const p = await open(a, `/${t.MS}/01`);
+    await here(p);
+    await p.evaluate(() => {
+      const v = AX.state.page.view;
+      v.dispatch({ selection: { anchor: v.state.doc.length }, scrollIntoView: true });
+      v.focus();
+    });
+    await p.waitForFunction(() => AX.state.page.view.scrollDOM.scrollTop > 1000);
+    const docBefore = await p.evaluate(() => AX.state.page.view.state.doc.toString());
+    await p.keyboard.press('Alt+i');
+    await p.waitForFunction(() => document.activeElement?.matches('.ch-plan-slot[data-chapter="1"].is-open .ch-plan-text'));
+    await p.keyboard.type('From the bottom of a long chapter.');
+    equal(await p.inputValue('.ch-plan-slot[data-chapter="1"] .ch-plan-text'), 'From the bottom of a long chapter.', 'typed text went into Plan slip');
+    equal(await p.evaluate(() => AX.state.page.view.state.doc.toString()), docBefore, 'manuscript prose untouched');
     await p.close();
   }),
 ]);
