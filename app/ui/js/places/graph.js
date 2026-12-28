@@ -70,6 +70,8 @@ function ensureHost() {
   host = h('div', { id: 'graph-host', 'aria-hidden': 'true' }, veil = h('div', { class: 'graph-veil', 'aria-hidden': 'true' }, h('span', { class: 'gv-name' })));
   document.body.append(host);
   addEventListener('resize', () => { if (G.shown) { place(); room(); } });
+  heed('rail:layout', () => { if (G.shown) { place(); room(); } });
+  heed('nav:changed', () => { if (G.shown) requestAnimationFrame(() => { place(); room(); }); });
 }
 function place() {
   const st = document.querySelector('.graph-stage'); if (!st) return;

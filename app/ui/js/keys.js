@@ -6,6 +6,7 @@ import { commandFor, commandOf, heldKey, isMac, keyName } from './commands.js';
 import { searchFor, searching } from './search.js';
 import { hand } from './hand.js';
 import { closeMenu, menuOpen } from './menu.js';
+import { closeTopOverlay } from './overlay.js';
 import { closeGraphSelection, graphHost } from './places/graph.js';
 import { back, behind, go, trail } from './router.js';
 import { state } from './state.js';
@@ -60,12 +61,14 @@ function leavePage() {
 /** Esc closes the last thing that opened, whatever it is, and says whether there was one. */
 function closeOne() {
   const changes = document.getElementById('hand');
+  if (closeTopOverlay('menu')) return true;
   if (menuOpen()) closeMenu();
   else if (searching()) searchFor(false);
   else if (changes.contains(document.activeElement)) hand.toggle(false); // opened from a question, it lies over that
   else if (askOpen()) backOutOfAsk();
   else if (closeGraphSelection()) return true;
   else if (!changes.hidden) hand.toggle(false);
+  else if (closeTopOverlay()) return true;
   else if (state.place?.closeOne?.()) return true; // what is open in the place itself
   else if (leavePage()) return true; // leave any page that is not one of the main places
   else return false;

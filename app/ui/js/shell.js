@@ -29,6 +29,7 @@ import { store } from './store.js';
 import { placesFollow } from './went.js';
 import { decorate, drew, lightFor, slot, themeOrder, themes, wear } from './themes.js';
 import { drawUnsent, startUnsent } from './unsent.js';
+import { drawRailContext, initRail, isLeft, syncRailHighlight, syncRailState } from './rail.js';
 import { watchVersions } from './versions.js';
 import { drawWays, paintWays, wireWays } from './ways.js';
 
@@ -36,6 +37,12 @@ import { drawWays, paintWays, wireWays } from './ways.js';
 // Whatever a theme's faces do, the bar fits: it is measured as drawn and takes the first step that holds (bar.css).
 function fitHead() {
   const html = document.documentElement, head = document.getElementById('head');
+  if (isLeft()) {
+    delete html.dataset.hangs; delete html.dataset.lines; delete html.dataset.bar;
+    html.style.removeProperty('--bar-h');
+    syncRailState();
+    return;
+  }
   const last = document.getElementById('to-settings'), room = el => parseFloat(getComputedStyle(el).paddingRight);
   delete html.dataset.hangs; delete html.dataset.lines;
   html.style.removeProperty('--bar-h');
@@ -64,7 +71,7 @@ function fitHead() {
 
 const FOUND = 'graph'; // a space before it: what you read, write and note, and what is found in it
 const put = (el, given) => { for (const k in given) el.setAttribute(k, given[k]); };
-function drawHead() {
+function drawHead({ light = false } = {}) {
   const owned = placeOf(state.route, { trail }), bar = document.getElementById('places');
   const here = (el, on) => { if (!el || on === el.hasAttribute('aria-current')) return; el.classList.toggle('here', on); if (on) el.setAttribute('aria-current', 'page'); else el.removeAttribute('aria-current'); };
   document.documentElement.dataset.place = owned || '';
@@ -79,6 +86,8 @@ function drawHead() {
   document.title = title ? title + ' — Alexandria' : 'Alexandria';
   drawUnsent();
   fitHead();
+  if (light) syncRailHighlight();
+  else drawRailContext();
 }
 
 // ---------- drawing a place ----------
@@ -312,6 +321,7 @@ function wireHead() {
   const id = x => document.getElementById(x);
   addEverywhere();
   wireWays();
+  initRail();
   for (const [button, name] of [['to-search', 'search'], ['ask', 'ask']]) id(button).onclick = e => { e.stopPropagation(); run(name); };
   for (const [button, name] of [['to-search', 'search'], ['ask', 'ask'], ['to-settings', 'settings']]) put(id(button), keyed(commands().find(c => c.id === name).keys.at(-1), id(button).textContent));
   // Skip to the page: past the head, to where the place's work is (the Open button, the evidence, the text).
@@ -331,7 +341,7 @@ function wireHead() {
     if (s.scrollTop === s._placed) { s._placed = null; return; }
     document.body.classList.toggle('quiet', s.scrollTop > 140 && !up);
   }, true);
-  document.addEventListener('mousemove', e => { if (e.clientY < id('head').offsetHeight + 6) document.body.classList.remove('quiet'); });
+  document.addEventListener('mousemove', e => { if (!isLeft() && e.clientY < id('head').offsetHeight + 6) document.body.classList.remove('quiet'); });
   id('head').addEventListener('focusin', () => document.body.classList.remove('quiet'));
   addEventListener('resize', () => { fitScale(); fitHead(); });
   // A theme's faces may come after it is put on, and are wider or narrower than what stood in for them.
@@ -405,8 +415,9 @@ export async function start() {
     lost?.stop(); render(o);
   });
   on('route', rememberPlace);
-  on('archive:named', drawHead);
-  on('address', () => { drawHead(); rememberPlace(); });
+  on('archive:named', () => drawHead({ light: true }));
+  on('address', () => { drawHead({ light: true }); rememberPlace(); });
+  on('nav:changed', fitHead);
   on('theme', () => {
     paintWays(state.theme);
     if (state.route.surface === 'settings' || (state.route.surface === 'pharos' && document.querySelector('.ph-setup'))) { drawOrnament(); fitHead(); }

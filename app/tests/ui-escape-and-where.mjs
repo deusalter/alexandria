@@ -28,7 +28,7 @@ async function goRoute(page, hash) {
 
 async function navState(page) {
   return page.evaluate(async () => {
-    const { trail, behind, parse, placeName } = await import('/ui/js/router.js');
+    const { trail, behind, placeName, stepName } = await import('/ui/js/router.js');
     const { placeOf, escapeTarget, isMainPlace } = await import('/ui/js/where.js');
     const route = AX.state.route;
     const activePlaces = [...document.querySelectorAll('#places .place.here')].map(el => el.getAttribute('href')?.slice(1));
@@ -47,7 +47,7 @@ async function navState(page) {
       title: document.title,
       expectedTitle: placeName(route) + ' — Alexandria',
       backLabel,
-      expectedBack: prev ? 'Back to ' + placeName(parse(prev.hash)) : 'Back',
+      expectedBack: prev ? 'Back to ' + stepName(prev) : 'Back',
       activePlaces,
       askHere,
       settingsHere,
@@ -59,9 +59,7 @@ async function navState(page) {
 function assertBarMatches(st, label) {
   assert.equal(st.dataPlace, st.tablePlace, `${label}: html[data-place] must match table (${st.dataPlace} vs ${st.tablePlace})`);
   assert.equal(st.title, st.expectedTitle, `${label}: document.title must match table`);
-  if (st.expectedBack !== 'Back') {
-    assert.ok(st.backLabel.startsWith('Back to '), `${label}: Back label must name destination (${st.backLabel})`);
-  }
+  assert.equal(st.backLabel, st.expectedBack, `${label}: Back label must match exact destination`);
   const expectedPlace = st.tablePlace;
   if (['library', 'reader', 'studio', 'human-memory', 'graph'].includes(expectedPlace)) {
     assert.deepEqual(st.activePlaces, [expectedPlace], `${label}: #places must highlight ${expectedPlace}`);
@@ -98,6 +96,7 @@ try {
   const page = await ctx.newPage();
   page.setDefaultTimeout(20000);
   page.on('pageerror', (e) => errors.push(e.message));
+  await page.route('**/api/import/found*', r => r.fulfill({ json: { obsidian: [] } }));
 
   await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night#library`, { waitUntil: 'load', timeout: 45000 });
   await page.waitForSelector('.page.library');
@@ -135,6 +134,7 @@ try {
       { from: '#library', to: '#library/classics', expectPlace: 'library', wait: '.page.library' },
       { from: '#library', to: '#library/waiting', expectPlace: 'library', wait: '.page.library' },
       { from: '#library', to: '#library/calibre', expectPlace: 'library', wait: '.page.library' },
+      { from: '#human-memory', to: '#human-memory/movein', expectPlace: 'human-memory', wait: '.mv-where' },
       { from: '#library', to: '#errands', expectPlace: 'ask', wait: '.page.errands' },
       { from: '#library', to: '#errands/new', expectPlace: 'ask', wait: '.page.errands' },
       { from: '#library', to: '#proposed', expectPlace: 'ask', wait: '.page.proposed' },
@@ -222,6 +222,20 @@ try {
     assert.equal(await field2.inputValue(), 'Unsent question text');
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => location.hash === '#library');
+
+    // Notes -> From Obsidian (#human-memory/movein): typed vault path is kept on first Escape; second Escape leaves.
+    await goRoute(page, '#human-memory');
+    await page.waitForSelector('.page.nts');
+    await goRoute(page, '#human-memory/movein');
+    await page.waitForSelector('.mv-where');
+    const vaultBox = page.locator('.mv-where');
+    await vaultBox.fill('review-folder');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.activeElement?.classList.contains('mv-where'));
+    assert.equal(await page.evaluate(() => location.hash), '#human-memory/movein', 'First Escape must not discard typed vault path');
+    assert.equal(await vaultBox.inputValue(), 'review-folder');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => location.hash === '#human-memory');
   });
 
   await runner.check('zero uncaught page errors', () => assert.deepEqual(errors, []));
