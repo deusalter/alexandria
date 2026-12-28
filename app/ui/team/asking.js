@@ -163,18 +163,18 @@ export function makeAsking(o) {
   async function send(checkNotes = false) {
     // Enter while Studio saves the chapter still means Work. Never switch the request
     // to Answer when the plan fails, or send words edited while we were waiting.
-    if (both && plan === undefined) {
+    if ((both || source) && plan === undefined) {
       const words = line.value;
       while (!dead && plan === undefined) await planned;
       if (dead || words !== line.value) return;
     }
-    if ((both || source) && !plan) return;
+    if (dead || busy || ((both || source) && !plan)) return;
     if (!checkNotes && line.value.trim().length > line.maxLength) {
       say(`Shorten your request to ${line.maxLength} characters.`);
       return line.focus();
     }
     while (saving) if (!await saving || dead) return;
-    const ask = checkNotes ? 'Does this chapter contradict my notes?' : withoutHandle(line.value) || (against ? WHOLE : ''); if (!ask) return line.focus(); if (busy) return; const named = addressee(line.value); if (!agent && !team || !agents) { await find(); if (!agent) return; if (agents.includes(named)) agent = named; } if (named && !agents.includes(named)) return;
+    const ask = checkNotes ? 'Does this chapter contradict my notes?' : withoutHandle(line.value) || (against ? WHOLE : ''); if (!ask) return line.focus(); if (busy) return; const named = addressee(line.value); if (!agent && !team || !agents) { await find(); if (dead || busy || !agent) return; if (agents.includes(named)) agent = named; } if (named && !agents.includes(named)) return;
     busy = go.disabled = line.readOnly = true; say(''); let wrote = false; const on = () => { wrote = true; }; o.back(); addEventListener('keydown', on, true);      // you write on at once: no letter falls into a line that has gone
     if (o.place && !checkNotes && (both || o.draft)) o.store.set(key, 'work');
     if (!team) o.store.set('lastAgent', agent); o.store.set('askedTogether', !!team); try { await o.send({ ...(team ? { agents: team } : { agent }), ask, ...(source && !checkNotes && { source }), ...(checkNotes ? { checkNotes, about: { n: o.about.n } } : { about }), ...(!checkNotes && against && { against }), ...(reads && { reads }), ...(o.after && { after: o.after.id }), ...(mends && { mends }) }); } catch (e) { if (dead) { keep(); o.failed(e.message || 'It could not be asked.'); } else { say(e.message || 'It could not be asked.'); if (!wrote) line.focus({ preventScroll: true }); } } removeEventListener('keydown', on, true); busy = go.disabled = line.readOnly = false;

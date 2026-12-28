@@ -531,9 +531,9 @@ async function workOn(o, q, a) {
     if (o.toWork) return o.toWork(draft);
     go('#studio/' + project.id + (project.chapter ? '/' + project.chapter : ''));
     // On a first visit the Studio module itself may still be loading.
-    const { route } = state;
     await state.place?.arriving;
-    if (route !== state.route || !await state.place?.work?.({ ...draft, id: project.id })) {
+    // Studio can fill in its chapter in the address. The mounted project checks its own id.
+    if (state.route.surface !== 'studio' || !await state.place?.work?.({ ...draft, id: project.id })) {
       unsaid(typed);
       toast('The project could not be opened.');
     }
