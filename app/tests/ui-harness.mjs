@@ -211,6 +211,7 @@ export async function startRealServer({ archiveDir, port = 0, keepArchive = fals
   if (!fs.existsSync(SERVER_ENTRY)) {
     throw new Error('app/server/index.mjs does not exist yet');
   }
+  if (env === process.env) env = { ...env, ALEXANDRIA_AGENTS: 'none' }; // nobody's own agent is asked: who needs one brings a stand-in and an environment
   const ownsArchive = !archiveDir && !keepArchive;
   const dir = archiveDir || fs.mkdtempSync(path.join(os.tmpdir(), 'alex-ui-archive-'));
   let chosenPort = port;
