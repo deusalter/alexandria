@@ -263,16 +263,16 @@ export function makeContents(o) {
     const k = e.key, inList = e.target === list, done = () => { e.preventDefault(); e.stopPropagation(); };
     if (k === 'Escape') { done(); if (drag) return drop(false); if (switching) { setSwitching(false); switchBtn.focus({ preventScroll: true }); return; } if (editingBook && bookEdit.contains(e.target)) { setBookEdit(false); list.focus({ preventScroll: true }); return; } if (editingKey && card.contains(e.target)) { closeEdit(true); return; } if (tab === 'notes' && notes.clearQuery()) return; if (embedded) { view.focus(); return; } if (was) o.back(was); was = null; return close(); }
     if ((e.ctrlKey || e.metaKey) && /^[zy]$/i.test(k) && inList) { done(); const on2 = k.toLowerCase() === 'y' || e.shiftKey; if ((on2 ? o.redo : o.undo)()) o.announce?.(on2 ? 'Done again.' : 'Undone.'); const key = wound(); if (key) beIn(key); draw(key || rows[on]?.key); return; }
-    if (k === 'Enter' && e.target.matches('input') && e.target !== notes.search) { done(); e.target.blur(); if (e.target === name) { was = null; editingKey = null; const r = rows[on], f = openedAt; if (!embedded) close(true); else placeCard(); o.go(into(r), { jumpFrom: f }); } else if (bookEdit.contains(e.target)) { list.focus({ preventScroll: true }); } else closeEdit(true); return; }
-    if (!inList) return; const d = { ArrowDown: 1, ArrowUp: -1, PageDown: 10, PageUp: -10 }[k]; if (d || k === 'Home' || k === 'End') was ||= o.spot();
+    if (k === 'Enter' && e.target.matches('input') && e.target !== notes.search) { done(); e.target.blur(); if (e.target === name) { was = null; editingKey = null; const r = rows[on], f = origin(); if (!embedded) close(true); else { placeCard(); openedAt = null; } o.go(into(r), { jumpFrom: f }); } else if (bookEdit.contains(e.target)) { list.focus({ preventScroll: true }); } else closeEdit(true); return; }
+    if (!inList) return; const d = { ArrowDown: 1, ArrowUp: -1, PageDown: 10, PageUp: -10 }[k]; if (d || k === 'Home' || k === 'End') { if (embedded && openedAt == null) openedAt = st().selection.main.head; was ||= o.spot(); }
     if (d && e.altKey) { done(); if (Math.abs(d) === 1) shift(d); } else if (d) { done(); step(on + d); } else if (k === 'Home' || k === 'End') { done(); step(k === 'Home' ? 0 : rows.length - 1); }
-    else if (k === 'Enter') { done(); const r = rows[on], f = openedAt; was = null; if (!embedded) close(true); o.go(into(r), { jumpFrom: f }); } else if (k === 'Delete') { done(); take(); } else if (k === 'Insert') { done(); fresh('chapter'); } else if (k === 'F2') { done(); openEdit(rows[on]); }
-    else if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing && (/^[\p{L}\p{N}]$/u.test(k) || (k === ' ' && typed && Date.now() - since < 1000))) { done(); was ||= o.spot(); seek(k); }
+    else if (k === 'Enter') { done(); const r = rows[on], f = origin(); was = null; if (!embedded) close(true); else openedAt = null; o.go(into(r), { jumpFrom: f }); } else if (k === 'Delete') { done(); take(); } else if (k === 'Insert') { done(); fresh('chapter'); } else if (k === 'F2') { done(); openEdit(rows[on]); }
+    else if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing && (/^[\p{L}\p{N}]$/u.test(k) || (k === ' ' && typed && Date.now() - since < 1000))) { done(); if (embedded && openedAt == null) openedAt = st().selection.main.head; was ||= o.spot(); seek(k); }
   });
   // Pressed twice, it goes there and closes. The first press draws the list anew, so what was pressed is known by its name.
   let pressed = null, twice = null; list.addEventListener('mousedown', (e) => { if (e.target.closest('.pp-more, .pp-edit, .pp-end')) return; twice = e.detail === 2 ? pressed : null; if (e.detail === 1) pressed = null; });
   // Where the chapter above has folded in between, the second press meets no row, or the wrong one.
-  list.addEventListener('dblclick', (e) => { if (e.target.closest('.pp-more, .pp-edit, .pp-end')) return; const r = open && twice && rows.find((x) => x.key === twice); if (r) { const f = openedAt; if (!embedded) close(true); o.go(into(r), { jumpFrom: f }); } });
+  list.addEventListener('dblclick', (e) => { if (e.target.closest('.pp-more, .pp-edit, .pp-end')) return; const r = open && twice && rows.find((x) => x.key === twice); if (r) { const f = origin(); if (!embedded) close(true); else openedAt = null; o.go(into(r), { jumpFrom: f }); } });
   list.addEventListener('pointerdown', (e) => { if (e.target.closest('.pp-more, .pp-edit, .pp-end')) return; const r = e.target.closest('.pp-row')?._r; if (!r || e.button) return; list.focus({ preventScroll: true }); drag = { r, y: e.clientY, id: e.pointerId, on: false, to: null }; addEventListener('pointerup', () => { if (drag && !drag.on) drop(false); }, { once: true }); });   // let go beside the list: nothing was pressed
   list.addEventListener('pointermove', (e) => {
     if (!drag) return; if (!e.buttons) return drop(false); if (!drag.on) { if (Math.abs(e.clientY - drag.y) < 5) return; drag.on = true; list.setPointerCapture(drag.id); drag.r.el.classList.add('dragged'); }
@@ -294,7 +294,7 @@ export function makeContents(o) {
     const end = (heads ? rows.findLast((x) => x.inner && x.pos <= heads[near.at(-1)].to) : drag.r.inner ? rows.findLast((x) => x.inner) : rows.at(-1)).el, y = next ? next.el.offsetTop : end.offsetTop + end.offsetHeight; gap.hidden = !!into; gap.style.top = y + 'px';
   }
   function drop(yes) {
-    const g = drag; drag = null; gap.hidden = true; cancelAnimationFrame(g?.roll); if (!g) return; g.r.el.classList.remove('dragged'); g.into?.el.classList.remove('into'); if (!g.on) { if (yes) { const same = twice && rows.find((x) => x.key === twice), r = same || g.r; pressed = r.key; was = null; choose(rows.indexOf(r)); if (same) { const f = openedAt; if (!embedded) close(true); o.go(into(r), { jumpFrom: f }); } else { see(r); draw(r.key); } } return; }   // a click goes there; looking around with the arrows can be taken back with Escape
+    const g = drag; drag = null; gap.hidden = true; cancelAnimationFrame(g?.roll); if (!g) return; g.r.el.classList.remove('dragged'); g.into?.el.classList.remove('into'); if (!g.on) { if (yes) { const same = twice && rows.find((x) => x.key === twice), r = same || g.r; pressed = r.key; was = null; choose(rows.indexOf(r)); if (same) { const f = origin(); if (!embedded) close(true); else openedAt = null; o.go(into(r), { jumpFrom: f }); } else if (embedded) { const f = origin(); openedAt = null; o.go(head(r), { focus: false, y: r.inner ? 60 : undefined, jumpFrom: f }); draw(r.key); } else { see(r); draw(r.key); } } return; }   // a click goes there; looking around with the arrows can be taken back with Escape
     if (!yes || !g.at) return;
     const state = st(), l = state.field(places);
     if (g.into) { const c = section(state, g.into.i), at = scenes(state, c).length, t = carryScene(state, section(state, g.r.i), g.r.scene, c, at); if (t) { send(t, g.r); draw(`s${c.n}.${at}`); see(rows[on]); } return; }
@@ -304,16 +304,18 @@ export function makeContents(o) {
   }
   list.addEventListener('pointerup', () => drop(true)); list.addEventListener('pointercancel', () => drop(false));
   list.addEventListener('focus', () => { gap.hidden = true; });
+  list.addEventListener('blur', () => { if (embedded) openedAt = null; });
 
   let openedAt = null;
+  const origin = () => (openedAt ?? st().selection.main.head);
   function resize() { if (open && !embedded) el.style.width = o.width() + 'px'; }
   function placeIn(target) {
     if (dead) return;
     if (target) {
-      embedded = true; el.classList.add('embedded'); el.style.width = ''; target.append(el); open = true; el.hidden = false; o.onLayout?.();
+      embedded = true; openedAt = null; el.classList.add('embedded'); el.style.width = ''; target.append(el); open = true; el.hidden = false; o.onLayout?.();
       rows = []; draw(); o.noteDay(); probeTools(); notes.ensure();
     } else if (embedded) {
-      embedded = false; el.classList.remove('embedded'); o.host.append(el); open = false; el.hidden = true; o.onLayout?.();
+      embedded = false; openedAt = null; el.classList.remove('embedded'); o.host.append(el); open = false; el.hidden = true; o.onLayout?.();
     }
   }
   function show(by, at) {

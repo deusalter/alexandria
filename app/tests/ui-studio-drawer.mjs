@@ -231,11 +231,20 @@ await studioSuite(({ t, check, open, here, put, settle }) => [
   }),
 
   () => check('drawer can be placed inside an external column via placeIn and restored cleanly', async () => {
-    const a = await t.archive({ title: 'Side Column', kind: 'novel', chapters: [{ n: 1, title: 'Opening', text: 'Text here.' }] });
+    const a = await t.archive({
+      title: 'Side Column',
+      kind: 'novel',
+      chapters: [
+        { n: 1, title: 'Opening', text: 'First paragraph.\n\nExact line to return to.' },
+        { n: 2, title: 'Harbour', text: 'Second chapter words.' },
+      ],
+    });
     await a.api('POST', '/api/notes/file', { folder: 'Side', title: 'Margin Idea', content: 'Embedded note.' });
     await a.api('PUT', `/api/manuscripts/${t.MS}/belongs`, { folders: ['Side'] });
     const p = await open(a, `/${t.MS}/01`);
     await here(p);
+    await put(p, 'Exact line');
+    const ch1Head = await p.evaluate(() => AX.state.page.view.state.selection.main.head);
 
     const mounted = await p.evaluate(() => {
       const col = document.createElement('div');
@@ -251,6 +260,15 @@ await studioSuite(({ t, check, open, here, put, settle }) => [
       };
     });
     equal(mounted, { inCol: true, embedded: true, noShift: true }, 'drawer mounts embedded into external column without shifting desk');
+
+    // Jumping to chapter 2 from the embedded drawer pushes Back/Forward history back to the exact line
+    await p.locator('#ext-left-col .pp-row.chapter', { hasText: 'Harbour' }).click();
+    await p.waitForFunction((id) => location.hash === `#studio/${id}/02`, t.MS);
+    await p.click('#back');
+    await p.waitForFunction((id) => location.hash === `#studio/${id}/01`, t.MS);
+    equal(await p.evaluate(() => AX.state.page.view.state.selection.main.head), ch1Head, 'Back returns to exact line left in embedded drawer');
+    await p.click('#forward');
+    await p.waitForFunction((id) => location.hash === `#studio/${id}/02`, t.MS);
 
     // Tabs and Notes work inside the embedded container
     await p.locator('#ext-left-col .pp-tab', { hasText: 'Notes' }).click();
