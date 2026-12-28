@@ -9,7 +9,7 @@ import { searchFor, searching } from '../search.js';
 import { hand } from '../hand.js';
 import { toast } from '../pieces.js';
 import { agentGloss, answersFor, drawFurniture, drawOpeningAt } from '../page.js';
-import { go } from '../router.js';
+import { behind, go } from '../router.js';
 import { scale, textZoom } from '../scale.js';
 import { state } from '../state.js';
 import { coming, slot } from '../themes.js';
@@ -103,7 +103,10 @@ const context = shell => ({
   opened(P) { if (!now) return; now.page = P; P.lay = () => now?.studio.sides?.place(); },
   /** The blank sheet became a manuscript under your hand. */
   became: studio => { if (now) now.studio = studio; },
-  replace: address => { if (state.route.surface !== 'studio') return; shell.replace(address); if (now) now.arg = state.route.arg; },
+  replace: (address, more) => { if (state.route.surface !== 'studio') return; shell.replace(address, more); if (now) now.arg = state.route.arg; },
+  push: (address, more) => { if (state.route.surface !== 'studio') return; shell.push(address, more); if (now) now.arg = state.route.arg; },
+  back: () => shell.back(),
+  canStepBack: (hash, at) => { const p = behind(); return Boolean(p && p.hash === hash && p.state && p.state.at === at); },
   quiet: yes => document.body.classList.toggle('writing', yes),
   only: yes => document.body.classList.toggle('only-page', yes),
   // A conversation stands beside the writing: Esc closes it and Enter sends in it, every other key is the Studio's.
@@ -133,7 +136,8 @@ export function mount(main, route, shell) {
   const wantHome = !wantProjects && !wantFolder && !begun && isHomeRoute(route, A.manuscripts);
   if (now) { clearTimeout(now.leaving); main.append(now.host); }
   const at = route.query.get('at') || route.query.get('line');
-  if (!wantHome && !wantProjects && !wantFolder && now && now.studio.view && !at && (now.arg === route.arg || (!route.arg && now.studio.id))) now.studio.again();
+  const restoringAt = Boolean(route.restored && route.state && typeof route.state.at === 'number');
+  if (!wantHome && !wantProjects && !wantFolder && now && now.studio.view && !at && !restoringAt && (now.arg === route.arg || (!route.arg && now.studio.id))) now.studio.again();
   else if (!wantHome && !wantProjects && !wantFolder && now && now.studio.view && now.studio.show(route)) now.arg = route.arg;
   else {
     if (now) close();
@@ -174,6 +178,7 @@ export function mount(main, route, shell) {
     },
     get arriving() { return it.studio.view ? null : it.studio.ready; },
     focus: () => it.studio.view?.contentDOM || it.host.querySelector('.sh-chapter[tabindex="0"], .sp-continue-btn, .blank-text') || it.host.querySelector('input, a, button'),
+    snapshot: () => it.studio?.snapshot?.() || null,
     /** Another light, theme or arrangement, and the same manuscript: drawn again where it stands. Whether it could be. */
     again() { const { surface, arg } = state.route; if (now !== it || surface !== 'studio' || !(it.studio.view || it.studio.beginning || it.studio.home || it.studio.projects) || (arg && arg !== it.arg)) return false; it.studio.again(); return true; },
     destroy() { writing = state.route.surface !== 'studio' && !it.studio.home && !it.studio.beginning && !it.studio.projects; it.studio.leave?.(); if (it.studio.draft && !it.studio.draft.settled()) here(); syncLive(); document.body.classList.remove('only-page'); it.leaving = setTimeout(() => { if (now === it) close(); }); },
