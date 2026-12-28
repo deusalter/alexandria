@@ -75,7 +75,7 @@ try {
       const footFirst = el.querySelector('.lw-more');
       const headLeft = headEl.getBoundingClientRect().left;
       const bodyLeft = bodyFirst.getBoundingClientRect().left;
-      const footLeft = footFirst.getBoundingClientRect().left;
+      const footLeft = footFirst.getBoundingClientRect().left + parseFloat(getComputedStyle(footFirst).paddingLeft);
       return {
         wordOnRight: wordRect.left > mid,
         leafOnRight: leafRect.left >= mid - 2,
