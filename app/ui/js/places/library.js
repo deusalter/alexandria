@@ -212,7 +212,7 @@ export function shelve(page, shelf, app, ctx, held, label, more) {
   app.onKey(['PageUp'], () => jump(groupAt(ctx.selected) - (ctx.selected === groups[groupAt(ctx.selected)].ids[0] ? 1 : 0)));
   app.onKey(['Home'], () => ctx.select(order[0]));
   app.onKey(['End'], () => ctx.select(order.at(-1)));
-  app.onKey(['Enter'], () => ctx.open(ctx.selected));
+  app.onKey(['Enter'], () => ctx.enter ? ctx.enter() : ctx.open(ctx.selected));
   return { hold, draw, told: said.told, leave: () => { leaveShelf(shelf); said.stop(); } };
 }
 let stood = [], laid = ''; // the books as they stand on the shelf, or stood when you left it, and what they were chosen and ordered by
@@ -286,15 +286,17 @@ export function mount(main, r, app) {
 
   // ----- the shelf -----
   const as = [show[0], sort, shelves?.title, pulled && libraryPull.label].join('|'); if (as !== laid) { leaveShelf(); laid = as; unseen = null; }
-  let rules, hovered = null;
+  let rules, hovered = null, preview;
   const access = () => rules ||= shelfAccess();
   const shownId = () => (hovered && A.get(hovered) ? hovered : ctx.selected);
   const aboutHref = id => '#library/' + id + '/details';
   const ctx = {
     all, groups, works: all.filter(w => !isManuscript(w)), sort, selected, unseen, matches: pulled, access, bind: (it, w, b) => bind(it, w, b, access), roomOrder,
-    select(id) { if (!A.get(id)) return; hovered = null; if (id !== named) unname(); const other = id !== ctx.selected; ctx.selected = id; store.set('libSel', id); draw(); const w = A.get(id); if (other) told(w.title || w.id, linesOf(w).by); },
+    select(id) { if (!A.get(id)) return; clearTimeout(preview); hovered = null; if (id !== named) unname(); const other = id !== ctx.selected; ctx.selected = id; store.set('libSel', id); draw(); const w = A.get(id); if (other) told(w.title || w.id, linesOf(w).by); },
     open(id) { const to = openTarget(id); if (to) opens(document.getElementById('book-' + id), () => app.go(to)); },
+    enter() { ctx.press(shownId()); },
     press(id, e) {
+      clearTimeout(preview);
       if (e && (e.ctrlKey || e.metaKey || e.shiftKey)) { ctx.select(id); return; }
       if (!A.get(id)) return;
       hovered = null;
@@ -308,7 +310,7 @@ export function mount(main, r, app) {
       if (!w) return;
       e.preventDefault();
       ctx.select(id);
-      const anchor = e.currentTarget || document.getElementById('book-' + id);
+      const anchor = document.getElementById('book-' + id) || e.currentTarget;
       const items = [
         { label: openLabel(w), act: () => ctx.open(id) },
         ...(!isManuscript(w) ? [{ label: 'About', act: () => app.go(aboutHref(id)) }] : []),
@@ -342,12 +344,21 @@ export function mount(main, r, app) {
     if (large) draw();
     if (keepAbout) strip.querySelector('.lib-about, .word')?.focus({ preventScroll: true });
   };
-  shelf.addEventListener('pointerover', e => {
+  // Preview only after the pointer settles. Crossing other spines on the way
+  // to About, or a redraw under a stationary mouse, must not change its target.
+  shelf.addEventListener('pointermove', e => {
+    clearTimeout(preview);
+    if (e.pointerType === 'touch' || e.buttons) return;
     const opt = e.target.closest?.('[role=option][id^="book-"]');
-    if (!opt) return;
-    const id = opt.id.slice(5);
-    if (id && id !== hovered && A.get(id)) { hovered = id; hold(id); }
+    const id = opt?.id.slice(5);
+    if (!id || id === shownId()) return;
+    preview = setTimeout(() => {
+      if (!opt.isConnected || !opt.matches(':hover') || !A.get(id)) return;
+      hovered = id;
+      hold();
+    }, 150);
   });
+  shelf.addEventListener('pointerleave', () => clearTimeout(preview));
   const { draw, told, leave } = shelve(page, shelf, app, ctx, () => hold(), 'Your books', w => { const { by, of } = linesOf(w); return isManuscript(w) ? joined([by, of]) : of; });
   const shelfScrollEl = () => shelf.querySelector('.st-case, .plain-shelf') || shelf;
   if (r.restored && typeof r.state?.shelfTop === 'number' && r.state.shelfTop > 0) {
@@ -370,7 +381,7 @@ export function mount(main, r, app) {
   app.onKey(['e', 'E'], () => { const id = shownId(); if (!isManuscript(A.get(id))) app.go(aboutHref(id)); });
   return {
     snapshot: () => ({ state: { selected: ctx.selected, shelfTop: shelfScrollEl().scrollTop } }),
-    destroy: () => { if (sample) sample.leave(); size.disconnect(); unseen = !shelf.dataset.mode ? ctx.unseen : movedOn(shelf, ctx.selected) ? ctx.selected : null; setTimeout(() => { unseen = null; }); adding.leave(); leave(); unhear(); offRules(); },
+    destroy: () => { clearTimeout(preview); if (sample) sample.leave(); size.disconnect(); unseen = !shelf.dataset.mode ? ctx.unseen : movedOn(shelf, ctx.selected) ? ctx.selected : null; setTimeout(() => { unseen = null; }); adding.leave(); leave(); unhear(); offRules(); },
     focus: () => shelf,
   };
 }

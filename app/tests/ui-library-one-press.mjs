@@ -63,7 +63,13 @@ try {
     assert.equal(await about.getAttribute('href'), `#library/w-${MOBY}/details`);
 
     // Clicking About opens that book's page directly.
-    await about.click();
+    const target = await about.boundingBox();
+    const cross = await page.locator('#book-w-' + WALDEN).boundingBox();
+    await page.mouse.move(cross.x + cross.width / 2, cross.y + cross.height / 2);
+    await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 24 });
+    assert.equal(await about.getAttribute('href'), '#library/w-' + MOBY + '/details');
+    await page.mouse.down();
+    await page.mouse.up();
     await page.waitForFunction((id) => location.hash === `#library/w-${id}/details`, MOBY);
     await page.waitForSelector('.page.book-sheet .bs-title');
   });
@@ -98,6 +104,21 @@ try {
     await page.locator('.shelf').focus();
     await page.keyboard.press('Enter');
     await page.waitForFunction((id) => location.hash.startsWith(`#reader/t-${id}`), MOBY);
+  });
+
+  await runner.check('Enter opens the preview, and arrows take over from a resting pointer', async () => {
+    await page.goto(srv.baseUrl + '/ui/index.html?nohint&theme=mordant#library');
+    await page.locator('#book-w-' + WALDEN).click({ modifiers: ['Control'] });
+    const moby = page.locator('#book-w-' + MOBY);
+    await moby.hover();
+    await page.waitForSelector('.lib-about[href="#library/w-' + MOBY + '/details"]');
+    await page.keyboard.press('ArrowRight');
+    await page.waitForFunction(() => document.querySelector('.lib-about')?.hash === '#library/' + document.querySelector('.shelf [aria-selected=true]').id.slice(5) + '/details');
+    await page.locator('#book-w-' + WALDEN).click({ modifiers: ['Control'] });
+    await moby.hover();
+    await page.waitForSelector('.lib-about[href="#library/w-' + MOBY + '/details"]');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(id => location.hash.startsWith('#reader/t-' + id), MOBY);
   });
 
   await runner.check('works in Mordant day and Legenda night as well', async () => {
