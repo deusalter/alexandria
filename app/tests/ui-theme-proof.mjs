@@ -248,6 +248,38 @@ try {
       body: JSON.stringify({ type: { turned: false } }),
     });
   });
+  await runner.check('Reader selection bar in Proof night belongs to the dark sheets with crisp contrast, leaving Proof day unchanged', async () => {
+    const readBar = async (mode) => {
+      const p = await open(`#reader/${srv._sheetsTextId}`, mode, [1920, 1080]);
+      await p.waitForSelector('.book .blk');
+      await p.evaluate(() => {
+        const b = document.querySelector('.book .blk');
+        const w = document.createTreeWalker(b, NodeFilter.SHOW_TEXT), n = w.nextNode(), r = document.createRange();
+        r.setStart(n, 0); r.setEnd(n, Math.min(8, n.length));
+        const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+      });
+      await p.waitForSelector('.reading-host .selbar:not([hidden])');
+      const info = await p.evaluate(() => {
+        const bar = document.querySelector('.reading-host .selbar');
+        const btn = bar.querySelector('button');
+        const cs = getComputedStyle(bar), bcs = getComputedStyle(btn);
+        const parse = (s) => s.match(/\d+/g).map(Number).slice(0, 3);
+        const lum = ([r, g, b]) => [r, g, b].map((v) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
+        const bg = parse(cs.backgroundColor), fg = parse(bcs.color);
+        const l1 = Math.max(lum(bg), lum(fg)), l2 = Math.min(lum(bg), lum(fg));
+        return { bg, fg, border: cs.borderTopWidth, ratio: (l1 + 0.05) / (l2 + 0.05) };
+      });
+      await p.context().close();
+      return info;
+    };
+    const night = await readBar('night');
+    assert.deepEqual(night.bg, [27, 29, 37], `Proof night selbar must use dark sheet stock: ${JSON.stringify(night)}`);
+    assert.equal(night.border, '1px', `Proof night selbar must carry sheet edge border: ${JSON.stringify(night)}`);
+    assert.ok(night.ratio >= 10, `Proof night selbar contrast must stay >= 10:1, got ${night.ratio.toFixed(2)}`);
+    const day = await readBar('day');
+    assert.ok(day.bg[0] < 60 && day.ratio >= 10, `Proof day selbar stays dark ink on proof stock: ${JSON.stringify(day)}`);
+  });
+
   await runner.check('no page threw an error', async () => assert.deepEqual(errors, []));
 } finally { await browser.close(); await srv.stop(); }
 process.exit(runner.finish() ? 1 : 0);
