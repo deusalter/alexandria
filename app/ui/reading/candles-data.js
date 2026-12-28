@@ -47,9 +47,9 @@ export function dayPph(day, fallbackPph = 32) {
   const read = day.rows.filter(r => r.kind !== 'aside' && r.words > 0 && r.seconds > 0);
   if (!read.length) return { pph: fallbackPph, measured: false };
   const secs = sum(read, 'seconds');
-  const pages = read.reduce((n, r) => n + (r.pages || r.words / 250), 0);
+  const pages = read.reduce((n, r) => n + (r.pages || 0), 0);
   if (secs <= 0 || pages <= 0) return { pph: fallbackPph, measured: false };
-  return { pph: Math.max(8, Math.min(95, pages * 3600 / secs)), measured: true };
+  return { pph: pages * 3600 / secs, measured: true };
 }
 
 /** Notches where the reader got up or tabbed out between sittings on the same day. */
@@ -102,8 +102,6 @@ export function buildCandleTable(data, { month = null, active = null } = {}) {
       }
     }
   }
-  // Only one evening may ever burn: today (or the live sitting's day if a live sitting is open).
-  const burningDate = liveDate || today;
 
   const dates = [...allDays.keys()].sort();
   if (!dates.length) return { empty: true, mode: 'empty', slots: [], candles: [], runs: [], months: [], years: [] };
@@ -124,7 +122,7 @@ export function buildCandleTable(data, { month = null, active = null } = {}) {
   const activeMonth = month && /^\d{4}-\d{2}$/.test(month) ? month : lastDate.slice(0, 7);
   const activeYear = activeMonth.slice(0, 4);
   const overallPace = pace(rows);
-  const fallbackPph = overallPace ? overallPace.pph : 32;
+  const fallbackPph = overallPace?.pph || 32;
   const { byDate, activeChain, longestChain } = streakChains(allDays, today, rules);
 
   // Build ordered slots for the table
@@ -165,10 +163,10 @@ export function buildCandleTable(data, { month = null, active = null } = {}) {
     const { pph, measured } = dayPph(day, fallbackPph);
     const heightRatio = Math.max(0.09, Math.min(1, day.seconds / maxSeconds));
     const widthRatio = Math.max(0, Math.min(1, (pph - 12) / 56));
-    const pages = dayRows.reduce((n, r) => n + (r.pages || r.words / 250), 0);
+    const pages = dayRows.reduce((n, r) => n + (r.pages || 0), 0);
     const words = sum(dayRows, 'words');
     const chain = byDate.get(date) || null;
-    const isToday = date === burningDate;
+    const isToday = date === today;
     const burning = isToday;
     const ember = !burning && Boolean(chain?.active) && date === chain.end && (date === yesterday || daysBetween(date, today) <= 2);
     return {
@@ -280,25 +278,27 @@ export function buildCandleTable(data, { month = null, active = null } = {}) {
 }
 
 /** Computes how much of the current book remains as unburnt wax, from its actual chapters. */
-export function bookRemaining(chapters, bookInfo) {
+export function bookRemaining(chapters, bookInfo, model) {
   if (!chapters?.length || !bookInfo?.lastRow) return null;
-  let totalWords = 0, readWords = 0, seenChapter = false;
+  let totalWords = 0, readWords = 0, chapterFraction = null;
   const targetChapter = bookInfo.lastRow.chapter;
   const targetTo = bookInfo.lastRow.to || 0;
   for (const ch of chapters) {
     const w = Number.isFinite(ch?.words) ? ch.words : 0;
     if (ch?.id === targetChapter) {
       readWords = totalWords + Math.min(w, Math.max(0, targetTo));
-      seenChapter = true;
+      chapterFraction = Math.min(1, Math.max(0, targetTo) / Math.max(1, w));
     }
     totalWords += w;
   }
   if (!totalWords) return null;
-  if (!seenChapter) readWords = Math.min(totalWords, sum(bookInfo.rows, 'words'));
+  if (chapterFraction === null) readWords = Math.min(totalWords, sum(bookInfo.rows, 'words'));
   const remainingWords = Math.max(0, totalWords - readWords);
   const remainingFrac = Math.max(0, Math.min(1, remainingWords / totalWords));
   const readFrac = 1 - remainingFrac;
-  const remainingPages = remainingWords > 0 ? Math.max(1, Math.round(remainingWords / 250)) : 0;
+  const entry = model.byId.get(targetChapter);
+  const position = entry && chapterFraction !== null ? entry.f0 + (entry.f1 - entry.f0) * chapterFraction : readFrac;
+  const remainingPages = remainingWords > 0 ? Math.max(0, model.total - model.pageForFraction(position)) : 0;
   const rate = bookInfo.pace;
   const remainingSeconds = rate?.wpm > 0 ? Math.round((remainingWords / rate.wpm) * 60) : null;
   return {

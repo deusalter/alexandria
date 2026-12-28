@@ -45,14 +45,27 @@ await check('whole-book pages show cleanly, omit page-range chapter titles, and 
   const note = await p.innerText('.cd-note-today');
   const m = /p\.\s*([\d,]+)\s+to\s+([\d,]+)/i.exec(note);
   ok(m && Number(m[1].replace(/,/g, '')) > 100, 'whole-book start page > 100: ' + note);
+  const readerStart = await p.evaluate(async () => {
+    const { A } = await import('/ui/js/archive.js');
+    const { createBookPageModel } = await import('/ui/js/places/book-pages-count.js');
+    return createBookPageModel(A.get('w-moby-dick')).chapterStart('t-moby-dick-42');
+  });
+  equal(Number(m[1].replace(/,/g, '')), readerStart, 'evening begins on the same page as the Reader');
   ok(note.includes('The Whiteness of the Whale'), 'real chapter name kept: ' + note);
+  await p.evaluate(async () => {
+    const { A } = await import('/ui/js/archive.js');
+    A.get('w-moby-dick').short = 'The Very Long Voyage of the Pequod Across the Pacific Ocean and Beyond';
+    window.dispatchEvent(new Event('resize'));
+  });
+  await p.setViewportSize({ width: 1919, height: 1080 });
+  await p.waitForFunction(() => document.querySelector('.cd-note-today')?.innerText.includes('Pequod'));
   // Today's callout must never touch the tall candle beside it on the left
   const gap = await p.evaluate(() => {
     const tall = document.querySelectorAll('.cd-hit')[0].getBoundingClientRect();
     const call = document.querySelector('.cd-note-today').getBoundingClientRect();
     return { horiz: call.left - tall.right, above: tall.top - call.bottom };
   });
-  ok(gap.horiz >= 12 || gap.above >= 10, `today callout clears tall neighbour (${JSON.stringify(gap)})`);
+  ok(gap.horiz >= 24 || gap.above >= 24, `today callout clears tall neighbour (${JSON.stringify(gap)})`);
   ok((await p.innerText('.cd-wax-left')).includes('left'), 'time left stands over the unlit candle');
   const chCheck = await p.evaluate(async () => {
     const { realChapterName } = await import('/ui/reading/candles-data.js');
@@ -198,8 +211,8 @@ await check('resting book thickness scales with real book length and reads strip
       id, chapter: ch, from, to, kind: 'read',
       start: `2026-12-20T${String(h).padStart(2, '0')}:00:00Z`,
     });
-    const thin = buildBookForeEdge(shortCh, [row('a', 'c1', 0, 6000, 9)], [], { id: 'w-thin' });
-    const thick = buildBookForeEdge(longCh, [row('b1', 'c1', 0, 80000, 20), row('b2', 'c1', 40000, 90000, 23)], [], { id: 'w-thick' });
+    const thin = buildBookForeEdge(shortCh, [row('a', 'c1', 0, 6000, 9)], [], { id: 'w-thin', pages: 48 });
+    const thick = buildBookForeEdge(longCh, [row('b1', 'c1', 0, 80000, 20), row('b2', 'c1', 40000, 90000, 23)], [], { id: 'w-thick', pages: 960 });
     return {
       thinH: restingBookHeight(thin.pages, 1),
       thickH: restingBookHeight(thick.pages, 1),

@@ -1723,9 +1723,9 @@ function drawArtisanal(ctx, themeId, layout, table, pal, bookColorFn, { hoverDat
       ctx.fillStyle = rgbStr(pal.leaf, 1);
       ctx.fillRect(c.x - c.w, c.topY - 6, c.w * 2, c.h + 12);
       const pattern = seedOf(c.slot.mainBook || 'book') % 5;
-      ctx.strokeStyle = rgbStr(pal.ink, 0.76);
-      ctx.fillStyle = rgbStr(pal.ink, 0.76);
-      ctx.lineWidth = Math.max(0.75, 0.82 * u);
+      const burin = pal.isDark ? mixRgb(pal.ink, [255, 228, 182], 0.38) : pal.ink;
+      ctx.strokeStyle = ctx.fillStyle = rgbStr(burin, pal.isDark ? 0.98 : 0.84);
+      ctx.lineWidth = Math.max(0.9, (pal.isDark ? 1.22 : 0.96) * u);
       const sp = Math.max(3.2, 4.0 * u);
       const xL = c.x - c.w / 2, xR = c.x + c.w / 2;
       if (pattern === 0) {
@@ -1768,6 +1768,14 @@ function drawArtisanal(ctx, themeId, layout, table, pal, bookColorFn, { hoverDat
       // Always deepen the shadow flank with crisp vertical burin lines
       ctx.globalAlpha = 0.58;
       for (let x = c.x + c.w * 0.14; x < xR; x += Math.max(2.4, 2.8 * u)) {
+        ctx.beginPath(); ctx.moveTo(x, c.topY); ctx.lineTo(x, c.y); ctx.stroke();
+      }
+      // Leave a double copper line on the lit edge of the engraved cylinder.
+      const rim = lightSide > 0 ? xR : xL;
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = rgbStr(mixRgb(burin, pal.flame, c.slot.burning ? 0.8 : 0.24), 0.94);
+      for (const inset of [1.5, 4]) {
+        const x = rim + (lightSide > 0 ? -1 : 1) * inset * u;
         ctx.beginPath(); ctx.moveTo(x, c.topY); ctx.lineTo(x, c.y); ctx.stroke();
       }
       // Caliper 15-min graduation ticks along the left inner spine in red/ink
@@ -1913,8 +1921,16 @@ function drawArtisanal(ctx, themeId, layout, table, pal, bookColorFn, { hoverDat
       const xL = c.x - c.w / 2, xR = c.x + c.w / 2;
       ctx.fillStyle = rgbStr(pal.leaf, 1);
       ctx.fillRect(xL - 2, c.topY - 2, c.w + 4, c.h + 4);
-      ctx.fillStyle = rgbStr(waxCol, pal.isDark ? 0.24 : 0.16);
+      ctx.fillStyle = rgbStr(waxCol, pal.isDark ? 0.46 : 0.26);
       ctx.fillRect(xL, c.topY, c.w, c.h);
+      // A second pass of the pen leaves a narrow strip of bare vellum beside the rubric.
+      const right = lightSide > 0 && !c.slot.burning;
+      const edge = right ? xR : xL;
+      const dir = right ? -1 : 1;
+      ctx.fillStyle = rgbStr(pal.wax, pal.isDark ? 0.66 : 0.9);
+      ctx.fillRect(edge + dir * 3 * u, c.topY, dir * 2.2 * u, c.h);
+      ctx.fillStyle = rgbStr(waxCol, 0.48);
+      ctx.fillRect(edge + dir * c.w * 0.72, c.topY, dir * c.w * 0.28, c.h);
       if (c.slot.segments.length > 1) {
         for (const seg of c.slot.segments) {
           if (seg.book === c.slot.mainBook) continue;
@@ -1926,7 +1942,7 @@ function drawArtisanal(ctx, themeId, layout, table, pal, bookColorFn, { hoverDat
       ctx.strokeStyle = rgbStr(pal.ink, pal.isDark ? 0.34 : 0.28);
       ctx.lineWidth = 0.7 * u;
       for (let y = c.y - 6 * u; y > c.topY + 8 * u; y -= Math.max(4.5, 5.5 * u)) {
-        ctx.beginPath(); ctx.moveTo(xL + 5 * u, y); ctx.lineTo(xR - 5 * u, y); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(edge + dir * 6 * u, y); ctx.lineTo(edge + dir * c.w * (0.74 + 0.17 * Math.sin(y * 0.31)), y); ctx.stroke();
       }
       const barX = lightSide > 0 && !c.slot.burning ? xR - 3 * u : xL;
       ctx.fillStyle = rgbStr(c.slot.burning ? pal.flame : waxCol, 0.86);
@@ -2611,8 +2627,8 @@ function drawBookAndUnburntWax(ctx, themeId, book, pal, bookColorStr, u, foreEdg
     if (isEngine) {
       ctx.fillStyle = rgbStr(pal.leaf, 1);
       ctx.fillRect(ux0, uy0, book.waxW, book.waxH);
-      ctx.strokeStyle = rgbStr(pal.ink, 0.34);
-      ctx.lineWidth = 0.75 * u;
+      ctx.strokeStyle = rgbStr(pal.ink, pal.isDark ? 0.68 : 0.46);
+      ctx.lineWidth = 1.05 * u;
       for (let y = uy0 + 6; y < book.waxBaseY - 3; y += 6 * u) {
         ctx.beginPath(); ctx.moveTo(book.waxX + 2, y); ctx.lineTo(ux0 + book.waxW, y); ctx.stroke();
       }

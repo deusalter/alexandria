@@ -1,5 +1,5 @@
 // Your reading — Candles on a table. Nothing from this page is put in the corpus.
-import { A, api, openBook, openChapter } from '../archive.js';
+import { A, api, openBook } from '../archive.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
 import { nothing, toast } from '../pieces.js';
@@ -7,12 +7,10 @@ import { openTarget } from '../router.js';
 import { scale } from '../scale.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
-import { readingDays } from '../../reading/days.js';
-import { bookRemaining, buildCandleTable, formatDuration, realChapterName } from '../../reading/candles-data.js';
+import { readingDays, pace } from '../../reading/days.js';
+import { dayPph, bookRemaining, buildCandleTable, formatDuration, realChapterName } from '../../reading/candles-data.js';
 import { flameSvg, renderCandlesCanvas, renderMonthStubs } from '../../reading/candles-art.js';
 import { buildBookForeEdge } from '../../reading/flat-book.js';
-import { wordsAt } from '../../studio/count.js';
-import { textOf } from '../../reader/set.js';
 import { createBookPageModel, formatPage } from './book-pages-count.js';
 
 const titleOf = id => A.get(id)?.short || A.get(id)?.title || 'A book no longer here';
@@ -23,7 +21,18 @@ const hourOf = iso => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric
 const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 const pageSpan = (a, b) => (a === b ? `p. ${a}` : `p. ${a} to ${b}`);
 
-// Whole-book page numbers matching the Reader (book-pages-count.js), or printed pages when the book carries them.
+// Whole-book page numbers matching the Reader (book-pages-count.js).
+function countedRows(rows) {
+  const models = new Map();
+  return rows.map(row => {
+    const work = A.get(row.book), words = A.get(row.chapter)?.words;
+    if (!work || !words) return { ...row, pages: 0 };
+    if (!models.has(work)) models.set(work, createBookPageModel(work));
+    const chapter = models.get(work).byId.get(row.chapter);
+    return { ...row, pages: chapter ? chapter.pages * row.words / words : 0 };
+  });
+}
+
 async function resolvePassage(row) {
   const work = A.get(row.book);
   if (!work) return null;
@@ -34,31 +43,14 @@ async function resolvePassage(row) {
   if (!chapter || chapter.workId !== row.book) return null;
   const chTitle = chapter.title || chapter.short || chapter.label || '';
   let pages = '', p0 = null, p1 = null;
-  if (row.printed && row.words > 0 && row.to > row.from) {
-    try {
-      if (!A.isTextLoaded(row.chapter)) await openChapter(row.chapter);
-      let offset = 0, a = null, b = null;
-      for (const block of A.get(row.chapter)?.blocks || []) {
-        if (['image', 'pdf-page', 'table'].includes(block.kind)) continue;
-        const starts = wordsAt(textOf(block)), breaks = block.pageBreaks || [];
-        const at = n => breaks.findLast(x => x.offset <= starts[n].at) || block;
-        const label = x => x.pageLabel || x.page;
-        if (row.from >= offset && row.from < offset + starts.length) a = label(at(row.from - offset));
-        if (row.to > offset && row.to <= offset + starts.length) { b = label(at(row.to - offset - 1)); break; }
-        offset += starts.length;
-      }
-      if (a && b) pages = pageSpan(a, b);
-    } catch {}
-  } else if (row.to > row.from) {
+  if (row.to > row.from) {
     const model = createBookPageModel(work);
     if (model.byId.has(row.chapter)) {
-      const startPage = model.chapterStart(row.chapter);
-      const chPages = model.chapterPages(row.chapter);
-      const chWords = Math.max(1, Number(chapter.words) || Number(row.to) || 1);
-      const f0 = Math.max(0, Math.min(0.9999, (row.from || 0) / chWords));
-      const f1 = Math.max(f0, Math.min(0.9999, Math.max(row.from || 0, (row.to || 1) - 1) / chWords));
-      p0 = startPage + Math.min(chPages - 1, Math.floor(f0 * chPages));
-      p1 = startPage + Math.min(chPages - 1, Math.floor(f1 * chPages));
+      const ch = model.byId.get(row.chapter);
+      const at = word => model.pageForFraction(ch.f0 + (ch.f1 - ch.f0) *
+        Math.min(1, (word + 0.5) / Math.max(1, chapter.words || row.to)));
+      p0 = at(row.from);
+      p1 = at(row.to - 1);
       pages = pageSpan(formatPage(p0), formatPage(p1));
     }
   }
@@ -151,9 +143,7 @@ export function mount(main, _route, ctx) {
         toast('Sitting trimmed.', 5000, trash ? { label: 'Step back', run: () => mutate('restore', { trash }) } : null);
       } else if (op === 'remove') {
         toast('Moved to the trash.', 5000, trash ? { label: 'Step back', run: () => mutate('restore', { trash }) } : null);
-      } else if (table.mode === 'laid') {
-      // Laid table before the first evening: no candle callout above the unlit wax.
-    } else {
+      } else {
         toast('Reading restored.');
       }
       if (dead || !page.isConnected) return;
@@ -231,7 +221,7 @@ export function mount(main, _route, ctx) {
     }).catch(() => {});
   }
 
-  /** Renders concise book + chapter + whole-book (or printed) pages for one evening slot. */
+  /** Renders concise book + chapter + whole-book pages for one evening slot. */
   function eveningBooksNodes(slot) {
     const byBook = [];
     for (const row of slot.rows) {
@@ -441,6 +431,7 @@ export function mount(main, _route, ctx) {
   }
 
   function paintDynamic(layout) {
+    const clearance = Math.max(26, 22 * scale);
     if (!layout || !table || table.empty) return;
     const pointedCandle = editingDate ? null : (
       (hoverDate && layout.candles.find(c => c.slot.date === hoverDate))
@@ -494,7 +485,8 @@ export function mount(main, _route, ctx) {
       {
         const { slot } = pc;
         const notes = [];
-        if (slot.pphMeasured && slot.words >= 120) notes.push(`${slot.pph} pages an hour`);
+        const speed = dayPph({ rows: countedRows(slot.rows) });
+        if (speed.measured && slot.words >= 120) notes.push(Math.round(speed.pph) + ' pages an hour');
         if (slot.notches.length === 1) notes.push('got up once');
         else if (slot.notches.length > 1) notes.push(`got up ${slot.notches.length} times`);
         if (slot.burning && slot.live) notes.push('burning now');
@@ -524,8 +516,8 @@ export function mount(main, _route, ctx) {
           const boxW = Math.min(340 * scale, Math.max(210, layout.W * 0.21));
           const estH = 104 * scale;
           const rightEdge = layout.book ? layout.book.x - 16 * scale : layout.W - 14 * scale;
-          const rightX = pc.x + pc.w / 2 + 22 * scale;
-          const leftX = pc.x - pc.w / 2 - 22 * scale - boxW;
+          const rightX = pc.x + pc.w / 2 + clearance;
+          const leftX = pc.x - pc.w / 2 - clearance - boxW;
           // Always stay cleanly below the centered date/book header (.cd-follow)
           const minY = capY + 62 * scale;
           const baseY = Math.max(minY, Math.min(layout.tableY - estH - 18 * scale, pc.topY + 12 * scale));
@@ -554,7 +546,7 @@ export function mount(main, _route, ctx) {
           }
           const style = placeRight
             ? { left: Math.round(wx) + 'px', top: Math.round(wy) + 'px', maxWidth: Math.round(boxW) + 'px' }
-            : { right: Math.round(layout.W - (pc.x - pc.w / 2 - 22 * scale)) + 'px', top: Math.round(wy) + 'px', maxWidth: Math.round(boxW) + 'px' };
+            : { right: Math.round(layout.W - (pc.x - pc.w / 2 - clearance)) + 'px', top: Math.round(wy) + 'px', maxWidth: Math.round(boxW) + 'px' };
           calloutsLayer.append(h('blockquote', {
             class: 'cd-words' + (placeRight ? ' is-right' : ' is-left'),
             style,
@@ -580,26 +572,26 @@ export function mount(main, _route, ctx) {
           ? `${formatDuration(slot.seconds)} today${pauses}`
           : `${dayGap > 0 && dayGap <= 6 ? weekdayOf(slot.date) : dateLong(slot.date)}, ${formatDuration(slot.seconds)}${pauses}`;
 
-        // Anchor to today's flame with >= 18px air above the light AND >= 22px horizontal air from any neighbour candle.
+        // Anchor to today's flame with >= 18px air above the light AND >= 24px horizontal air from any neighbour candle.
         // Wraps cleanly to two lines or shifts to the free side so words never touch a taller candle beside today's.
         const hasStreak = Boolean(streakText && activeRun?.active);
         const estCalloutH = (hasStreak ? 84 : 62) * scale;
         const auraClear = (slot.burning ? 68 : 28) * scale;
         const idealBottom = todayCandle.wickY - auraClear;
         const idealTop = idealBottom - estCalloutH;
-        const rightLimit = layout.book ? layout.book.x - 22 * scale : layout.W - 14 * scale;
+        const rightLimit = layout.book ? layout.book.x - clearance : layout.W - 14 * scale;
         const rightStart = todayCandle.x + Math.max(44, todayCandle.w * 0.65 + 28) * scale;
         const roomRight = rightLimit - rightStart;
 
         // Find any neighbour candles whose wick/flame rises into the callout's vertical band
-        const blockers = layout.candles.filter(c => c !== todayCandle && c.wickY - 22 * scale < idealBottom);
+        const blockers = layout.candles.filter(c => c !== todayCandle && c.wickY - clearance < idealBottom);
         const leftBlockers = blockers.filter(c => c.x < todayCandle.x);
         const rightBlockers = blockers.filter(c => c.x > todayCandle.x);
         const corridorL = leftBlockers.length
-          ? Math.max(...leftBlockers.map(c => c.x + c.w / 2 + 22 * scale))
+          ? Math.max(...leftBlockers.map(c => c.x + c.w / 2 + clearance))
           : 12 * scale;
         const corridorR = rightBlockers.length
-          ? Math.min(rightLimit, ...rightBlockers.map(c => c.x - c.w / 2 - 22 * scale))
+          ? Math.min(rightLimit, ...rightBlockers.map(c => c.x - c.w / 2 - clearance))
           : rightLimit;
         const corridorW = corridorR - corridorL;
         const maxHalf = Math.min(todayCandle.x - corridorL, corridorR - todayCandle.x);
@@ -615,7 +607,7 @@ export function mount(main, _route, ctx) {
           cls = 'cd-note cd-note-today';
           maxW = Math.round(Math.min(265 * scale, roomRight));
           lx = rightStart;
-          ly = Math.max(12, Math.min(layout.tableY - estCalloutH - 22 * scale, todayCandle.wickY - (hasStreak ? 68 : 46) * scale));
+          ly = Math.max(12, Math.min(layout.tableY - estCalloutH - clearance, todayCandle.wickY - (hasStreak ? 68 : 46) * scale));
         } else if (idealTop >= 4 && maxHalf >= 115 * scale) {
           // Plenty of clear air on both sides: center over today's flame, bounded so it never touches a neighbour
           maxW = Math.round(Math.min(280 * scale, maxHalf * 2));
@@ -638,16 +630,23 @@ export function mount(main, _route, ctx) {
           const highWick = blockers.length ? Math.min(...blockers.map(c => c.wickY)) : todayCandle.wickY;
           maxW = Math.round(Math.min(280 * scale, layout.W - 32));
           lx = Math.max(maxW / 2 + 12, Math.min(layout.W - maxW / 2 - 12, todayCandle.x));
-          ly = Math.max(4, Math.min(idealTop, highWick - estCalloutH - 22 * scale));
+          ly = Math.max(4, Math.min(idealTop, highWick - estCalloutH - clearance));
         }
 
-        calloutsLayer.append(h('div', {
+        const note = h('div', {
           class: cls,
           style: { left: Math.round(lx) + 'px', top: Math.round(ly) + 'px', maxWidth: maxW + 'px' },
         },
         streakText && activeRun?.active ? h('div', { class: 'cd-note-streak' }, streakText) : null,
         h('div', { class: 'cd-note-time' }, whenLine),
-        h('div', { class: 'cd-note-book' }, ...eveningBooksNodes(slot))));
+        h('div', { class: 'cd-note-book' }, ...eveningBooksNodes(slot)));
+        calloutsLayer.append(note);
+        // Fit the actual wrapped title, including late chapter and page labels.
+        const bottom = Math.min(...layout.candles.filter(c =>
+          c.x + c.w / 2 + 25 > lx - (cls.includes('cd-center') ? note.offsetWidth / 2 : 0) &&
+          c.x - c.w / 2 - 25 < lx + (cls.includes('cd-center') ? note.offsetWidth / 2 : note.offsetWidth)
+        ).map(c => c.wickY - (c.slot.burning ? auraClear : 26)));
+        if (ly + note.offsetHeight > bottom) note.style.top = Math.max(0, Math.floor(bottom - note.offsetHeight)) + 'px';
       }
       if (streakText && activeRun && !activeRun.active) {
         const runCandles = activeRun.members.map(m => layout.candles.find(c => c.slot.date === m.date)).filter(Boolean);
@@ -721,7 +720,7 @@ export function mount(main, _route, ctx) {
               ? `${plural(remaining.remainingPages, 'page')}${waxTimeText ? '' : ' left'}`
               : '')
           : '';
-        const p = cur.pace;
+        const p = remaining?.pace;
         const paceLine = p ? `${p.pph} pages an hour · ${p.wpm} words a minute` : '';
 
         const boxW = Math.max(b.w + 72, 230);
@@ -983,22 +982,39 @@ export function mount(main, _route, ctx) {
     openBook(cur.id).then(list => {
       if (dead || remainingForBook !== key) return;
       const w = A.get(cur.id);
+      const model = createBookPageModel(w);
       const chapters = w?.anchorTexts?.length ? w.anchorTexts.map(id => A.get(id)).filter(Boolean) : list;
       if (cur.placeFrac && !cur.rows?.length) {
         const ch = cur.lastRow?.chapter ? A.get(cur.lastRow.chapter) : null;
         if (ch && !cur.chapterTitle) cur.chapterTitle = ch.title || ch.short || ch.label || '';
         remaining = { remainingFrac: Math.max(0.14, 1 - cur.placeFrac), finished: cur.placeFrac >= 0.985, remainingPages: 0, remainingSeconds: 0 };
       } else {
-        remaining = bookRemaining(chapters, cur);
+        remaining = bookRemaining(chapters, { ...cur, pace: pace(countedRows(cur.rows)) }, model);
       }
       const notes = (A.annotations || []).filter(a => a.workId === cur.id);
-      foreEdge = buildBookForeEdge(chapters, cur.rows, notes, { id: cur.id, spineColor: bookColor(cur.id), placeFrac: cur.placeFrac || 0 });
+      foreEdge = buildBookForeEdge(chapters, cur.rows, notes, { id: cur.id, pages: model.total, spineColor: bookColor(cur.id), placeFrac: cur.placeFrac || 0 });
       if (lastLayout) repaintPointer(); else redrawStage();
     }).catch(() => {});
   }
 
+  // Only fetch chapter metadata for books visible this month. The archive loads
+  // chapter lists lazily, so a cold start may have no word counts yet.
+  async function measureVisible(current) {
+    const rows = current.candles.flatMap(c => c.rows);
+    const missing = new Set(rows.filter(r => A.get(r.book) && !A.get(r.chapter)).map(r => r.book));
+    if (!missing.size) return;
+    await Promise.allSettled([...missing].map(openBook));
+    if (dead || current !== table) return;
+    for (const slot of current.candles) {
+      const speed = dayPph({ rows: countedRows(slot.rows) });
+      if (speed.measured) slot.widthRatio = Math.max(0, Math.min(1, (speed.pph - 12) / 56));
+    }
+    redrawStage();
+  }
+
   function rebuild() {
     table = buildCandleTable(data, { month: activeMonth, active: activeLive });
+    if (!table.empty) measureVisible(table);
     if (table.empty) {
       const open = findOpenBook();
       if (!open) {
@@ -1061,7 +1077,7 @@ export function mount(main, _route, ctx) {
     const res = await api('GET', '/api/reading/sessions');
     sessions = res.rows || [];
     activeLive = res.active || null;
-    data = readingDays(sessions, store.get('reading.days', {}));
+    data = readingDays(countedRows(sessions), store.get('reading.days', {}));
     if (dead || !page.isConnected) return;
     rebuild();
     scheduleLiveRefresh();

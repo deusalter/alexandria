@@ -72,7 +72,7 @@ export function coverageOf(bands) {
  * Builds the flat resting-book model (true page thickness, honest [f0, f1] read stripes,
  * reread overlaps, and protruding mark/note slips) strictly from recorded sessions & chapters.
  */
-export function buildBookForeEdge(chapters, rows, annotations = [], { id = '', spineColor = '#705c48', placeFrac = 0 } = {}) {
+export function buildBookForeEdge(chapters, rows, annotations = [], { id = '', spineColor = '#705c48', pages, placeFrac = 0 } = {}) {
   if (!chapters?.length) return null;
   const chMap = new Map();
   let totalWords = 0;
@@ -118,7 +118,6 @@ export function buildBookForeEdge(chapters, rows, annotations = [], { id = '', s
   }
   slips.sort((a, b) => a.f - b.f);
 
-  const pages = Math.max(24, Math.round(totalWords / 250));
   return { id, pages, spineColor, sittings, reread, slips, highestFrac, finished: highestFrac >= 0.985 };
 }
 
