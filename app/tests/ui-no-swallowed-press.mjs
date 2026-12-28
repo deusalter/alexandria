@@ -86,9 +86,23 @@ try {
     await page.waitForSelector('.page.library');
   });
 
-  await runner.check('Reader (Facing Pages): first press on the bar, the foot, and the way back works while bars are hidden, while pressing paper toggles bars', async () => {
+  await runner.check('Reader: invisible bars in Pages never catch blind clicks; waking bars, keys/focus, and faded Scrolled foot answer on the first press', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=proof&light=night#reader/t-${WALDEN}-2`, { waitUntil: 'load' });
     await page.waitForFunction((id) => AX.state.page?.id === id && AX.state.page?.flow?.place(), `t-${WALDEN}-2`);
+
+    // Scrolled mode: when the foot fades during reading (.away, still visible), first press on Contents, .way-back, and bar works immediately.
+    await page.keyboard.press('ArrowDown');
+    await page.waitForSelector('.reading-host.away');
+    await tapCenter(page, page.locator('.read-foot button', { hasText: 'Contents' }));
+    await page.waitForSelector('.page-panel:not([hidden])');
+    await page.locator('.page-panel .pp-row.chapter').nth(5).click();
+    await page.waitForFunction((prev) => AX.state.page?.id !== prev, `t-${WALDEN}-2`);
+    await page.waitForSelector('.read-foot .way-back');
+    await page.keyboard.press('ArrowDown');
+    await page.waitForSelector('.reading-host.away');
+    await tapCenter(page, page.locator('.read-foot .way-back'));
+    await page.waitForFunction((id) => AX.state.page?.id === id, `t-${WALDEN}-2`);
+
     await page.keyboard.press('p'); // Facing Pages mode
     await page.waitForFunction(() => AX.state.page?.flow?.type?.turned === true);
 
@@ -98,16 +112,22 @@ try {
       await page.waitForFunction(() => document.body.classList.contains('book-away'));
     };
 
-    // 1. Pressing on the paper wakes bars without turning the page.
+    // 1. Clicking where invisible Library (#head) or Contents (.read-foot) sit while book-away must NOT fire invisible controls.
+    await hideBookBars();
+    await clickCenter(page, page.locator('#places a[href="#library"]'));
+    await page.waitForTimeout(120);
+    assert.equal(await page.evaluate(() => location.hash.startsWith('#reader/')), true, 'invisible top bar must not navigate out of Reader');
+    await hideBookBars();
+    await clickCenter(page, page.locator('.read-foot button', { hasText: 'Contents' }));
+    await page.waitForTimeout(120);
+    assert.equal(await page.locator('.page-panel:not([hidden])').count(), 0, 'invisible foot bar must not open Contents');
+
+    // 2. Pressing on the paper wakes bars without turning the page; first press while waking opens Contents immediately.
     await hideBookBars();
     const spotBefore = await page.evaluate(() => AX.state.page.flow.place().block);
     await page.mouse.click(640, 400);
     await page.waitForFunction(() => !document.body.classList.contains('book-away'));
     assert.equal(await page.evaluate(() => AX.state.page.flow.place().block), spotBefore, 'paper press wakes bars without turning page');
-
-    // 2. First press on Contents in the foot while book-away opens Contents immediately.
-    await hideBookBars();
-    assert.equal(await page.evaluate(() => document.body.classList.contains('book-away')), true);
     await clickCenter(page, page.locator('.read-foot button', { hasText: 'Contents' }));
     await page.waitForSelector('.page-panel:not([hidden])');
     // Jump via Contents to chapter 6 so .way-back appears in the foot.
@@ -115,15 +135,17 @@ try {
     await page.waitForFunction((prev) => AX.state.page?.id !== prev, `t-${WALDEN}-2`);
     await page.waitForSelector('.read-foot .way-back');
 
-    // 3. First press on .way-back while book-away jumps back immediately.
+    // 3. Keyboard focus (focusin) and Tab/Escape wake hidden bars, and first press on .way-back works immediately.
     await hideBookBars();
-    assert.equal(await page.evaluate(() => document.body.classList.contains('book-away')), true);
+    await page.evaluate(() => document.querySelector('.read-foot .way-back')?.focus());
+    await page.waitForFunction(() => !document.body.classList.contains('book-away'));
     await clickCenter(page, page.locator('.read-foot .way-back'));
     await page.waitForFunction((id) => AX.state.page?.id === id, `t-${WALDEN}-2`);
 
-    // 4. First press on the top bar while book-away navigates immediately.
+    // 4. Tab wakes hidden bars, and first press on top bar navigates immediately.
     await hideBookBars();
-    assert.equal(await page.evaluate(() => document.body.classList.contains('book-away')), true);
+    await page.keyboard.press('Tab');
+    await page.waitForFunction(() => !document.body.classList.contains('book-away'));
     await clickCenter(page, page.locator('#places a[href="#library"]'));
     await page.waitForSelector('.page.library');
   });

@@ -262,12 +262,12 @@ export async function startRealServer({ archiveDir, port = 0, keepArchive = fals
           }
           if (removeArchive) fs.rmSync(dir, { recursive: true, force: true });
         },
-        async restart() {
+        async restart({ newPort = false } = {}) {
           if (proc.exitCode === null) {
             proc.kill();
             await new Promise(r => proc.once('exit', r));
           }
-          return startRealServer({ archiveDir: dir, port: chosenPort, keepArchive: !ownsArchive, env });
+          return startRealServer({ archiveDir: dir, port: newPort ? 0 : chosenPort, keepArchive: !ownsArchive, env });
         },
       };
     }
