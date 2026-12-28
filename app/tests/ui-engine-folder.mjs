@@ -100,7 +100,7 @@ try {
   await runner.check('it does not outlast the theme, and comes back with it', async () => {
     await page.evaluate(() => AX.userSetTheme('mordant')); await page.waitForFunction(() => document.documentElement.dataset.theme === 'mordant' && document.querySelector('a.fp-row') && !document.querySelector('.pe-folder-wrap'));
     await page.evaluate(() => AX.userSetTheme('engine')); await page.waitForSelector('.pe-folder .f-hand'); same(await page.locator('.pe-folder').count(), 1, 'wheels');
-    await page.evaluate(() => AX.go('#human-memory')); await page.waitForSelector('.db'); same(await page.locator('.pe-folder').count(), 0, 'wheels beside the days');
+    await page.evaluate(() => AX.go('#human-memory/daybook')); await page.waitForSelector('.db'); same(await page.locator('.pe-folder').count(), 0, 'wheels beside the days');
   });
   same(errors, [], 'errors');
 } catch (e) { await runner.check('the suite ran', () => { throw e; }); } finally { await browser?.close(); await srv?.stop(); }
