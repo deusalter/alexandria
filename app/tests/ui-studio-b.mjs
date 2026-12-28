@@ -209,6 +209,20 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
     ok(await newBtn.isVisible() && await p.locator('.pp-end button:text-is("New part")').isVisible(), 'New chapter and New part reachable at end');
     await newBtn.click();
     await p.waitForSelector('.pp-edit:not([hidden]) .pp-name:focus');
+    // Typing and deleting in chapter 1's summary/goal then clicking chapter 2 must not overwrite chapter 2
+    const a2 = await t.archive({ title: 'Two Chapters', kind: 'novel', chapters: [{ n: 1, title: 'Harbour', summary: '', text: 'First words.' }, { n: 2, title: 'Causeway', summary: 'Keep this summary.', target: 1200, text: 'Second words.' }] });
+    const p2 = await open(a2, `/${t.MS}/01`); await here(p2);
+    await p2.click('.read-foot button:text-is("Contents")'); await p2.waitForSelector('.desk-panel[aria-label="Contents"]:not([hidden])');
+    await p2.keyboard.press('F2'); await p2.waitForSelector('.pp-edit:not([hidden]) .pp-about');
+    await p2.fill('.pp-edit .pp-about', 'draft note');
+    await p2.fill('.pp-edit .pp-about', '');
+    await p2.fill('.pp-edit .pp-goal', '500');
+    await p2.fill('.pp-edit .pp-goal', '');
+    await p2.locator('.desk-panel .pp-row.chapter', { hasText: 'Causeway' }).click();
+    await p2.keyboard.press('F2'); await p2.waitForSelector('.pp-edit:not([hidden]) .pp-about');
+    equal(await p2.inputValue('.pp-edit .pp-name'), 'Causeway', 'chapter 2 title kept');
+    equal(await p2.inputValue('.pp-edit .pp-about'), 'Keep this summary.', 'chapter 2 summary kept');
+    equal(await p2.inputValue('.pp-edit .pp-goal'), '1,200', 'chapter 2 goal kept');
     // Clicking the book title leads back to Studio Home
     await p.click('.pp-book-home');
     await p.waitForFunction((id) => location.hash === `#studio/${id}/home`, t.MS);
