@@ -238,8 +238,9 @@ html[data-theme] .desk-host .selbar, html[data-theme] .desk-host .selbar button 
 .writing-page .cm-content.ed:has(> .ch-plan-slot:first-child) { padding-top: calc(var(--line) * 1.4); }
 .ch-plan-slot { padding: 0 6px; margin: calc(var(--line) * 3) 0 0; position: relative; z-index: 2; transition: opacity var(--m-2, 240ms) var(--ease, ease); }
 .cm-content.ed > .ch-plan-slot:first-child { margin-top: 0; }
+.writing-page .cm-content .ed-part + .ch-plan-slot { margin-top: calc(var(--line) * .5); }
 .writing-page .cm-content .ch-plan-slot + .ed-opening { padding-top: calc(var(--line) * .75); padding-bottom: calc(var(--line) * 1.15); }
-.desk-host.only .ch-plan-slot { display: none; }
+.desk-host.only .ch-plan-slot { visibility: hidden; pointer-events: none; }
 .desk-host.away .ch-plan-slot:not(.is-open) { opacity: 0; pointer-events: none; }
 .ch-plan-tab { display: flex; align-items: baseline; gap: var(--s-2); width: 100%; padding: 6px 2px 7px; border: 0; border-bottom: 1px solid color-mix(in srgb, var(--rule) 65%, transparent); background: none; color: var(--ink-soft); text-align: start; cursor: pointer; transition: background var(--m-1, 140ms) var(--ease, ease), color var(--m-1, 140ms) var(--ease, ease); }
 .ch-plan-tab:hover { color: var(--ink); border-bottom-color: var(--rule); }
