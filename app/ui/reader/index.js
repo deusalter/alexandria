@@ -13,7 +13,7 @@ import { makeNotes } from './notes.js';
 import { makePassage } from './passage.js';
 import { daysHref } from '../js/edge.js';
 import { makePanel, numberOf } from './panel.js';
-import { makeWord } from './word.js';
+import { makeWord, cleanWord } from './word.js';
 import { makeTypeLine, fit, fits } from './type.js';
 import { makeOriginal } from './original.js';
 import { makeVisit } from './visit.js';
@@ -397,6 +397,7 @@ export function mount(host, route, ctx) {
     if (chosen && !/\p{Lu}/u.test(word)) return null; const spot = chosen && lookedAt && flow.pageOf(lookedAt.textId)?.blocks.has(lookedAt.block) ? lookedAt : lastSeen();   // words of a printed note stand in no paragraph
     await book.words(); return book.met(word, [store.get(KEY.place, null), trail[0]].reduce(book.further, spot));
   };
+  let lookDismissedAt = 0;
   const look = ctx.api && makeWord({ host: root, api: ctx.api, width: sideWidth, light: lit, met, found: keepWord, yours: () => !!ctx.A.meta.words,
     go: async (hit, met) => {
       // In another book the address says which words to light.
@@ -404,14 +405,29 @@ export function mount(host, route, ctx) {
       await (hit.before ? glance : jump)({ textId: hit.textId, block: hit.block, start: hit.start });
       lit(met); atPlace = true;
     },
-    onClose: (from) => { closeRestoreBars(); if (from) home(); } });
+    onClose: (from, { outside } = {}) => {
+      if (outside) lookDismissedAt = performance.now();
+      closeRestoreBars();
+      if (!from) return;
+      if (lookedAt?.block && flow.active?.id === lookedAt.textId && flow.active.blocks.has(lookedAt.block)) flow.active.land(lookedAt.block);
+      else if (foot.contains(from)) refocus(from);
+      else home();
+    } });
   function lookUp(sel) {
     if (!look || !flow.active) return;
+    const raw = sel && !sel.other && sel.quote.trim().length <= 80 ? sel.quote : '';
+    const cleaned = cleanWord(raw);
+    if (look.open && (!cleaned || cleaned.toLowerCase() === look.word)) {
+      getSelection().removeAllRanges();
+      look.close();
+      return;
+    }
+    const origin = sel?.parts?.length ? rangeOf(sel.parts[0].el, sel.parts[0].start, sel.parts[0].end)?.getBoundingClientRect() : null;
     withBars(() => {
       panel.close(); line.close(); notes.hide();
-      const block = sel ? sel.parts[0].block : flow.place()?.block, textId = sel?.parts[0].el.closest('.book')?.dataset.text || flow.active.id, word = sel && !sel.other && sel.quote.trim().length <= 80 ? sel.quote : '';
+      const block = sel ? sel.parts[0].block : flow.place()?.block, textId = sel?.parts[0].el.closest('.book')?.dataset.text || flow.active.id, word = raw;
       getSelection().removeAllRanges(); lookedUp = word && sel.parts.length === 1 ? { workId: book.work.id, textId, block, start: sel.parts[0].start, end: sel.parts[0].end } : null; lookedAt = word ? { textId, block, start: sel.parts[0].start } : null;
-      look.show(word, { workId: book.work.id, textId, blockId: block }, flow.active.col);
+      look.show(word, { workId: book.work.id, textId, blockId: block }, flow.active.col, origin);
     });
   }
 
@@ -481,6 +497,7 @@ export function mount(host, route, ctx) {
   let tapAt = null;
   const onBookDown = (e) => {
     armFullGesture();
+    if (performance.now() - lookDismissedAt < 80) { tapAt = null; return; }
     if (flow.geo.fullBook && flow.geo.narrow && !e.target.closest?.('.fnote, .fnref, .note, mark.hl')) {
       const openOverlay = flow.active?.items.right.filter((x) => (x.kind === 'book' || x.kind === 'yours') && x.open);
       if (openOverlay?.length) { for (const x of openOverlay) x.open = false; flow.settle(flow.active); }

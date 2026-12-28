@@ -46,6 +46,7 @@ const $ = (id) => document.getElementById(id);
 const body = document.body;
 if (EMBED) body.classList.add('embed');
 if (HOSTED) body.classList.add('hosted');
+let footBottom = HOSTED ? 64 : 0, footLine = HOSTED ? 440 : 0;
 const canvas = $('gl'), ink = $('ink'), ctx = ink.getContext('2d');
 const dissolveEl = $('dissolve'), dctx = dissolveEl ? dissolveEl.getContext('2d') : null;
 const toastEl = $('toast');
@@ -1940,22 +1941,45 @@ function planNames(pole, plateR, fontOf, exclBoxes = [], canonical = false) {
       const m = arcMeasure(pText, font, nameTrack(pText, fs, true));
       let bestPole = null;
       const maxRr = Math.max(fs * 3.5, plateR - fs * 1.15);
-      for (const rm of [1.10, 1.24, 1.38, 1.50]) for (const mid of [-Math.PI / 2, -Math.PI / 2 + 0.28, -Math.PI / 2 - 0.28, Math.PI / 2]) {
-        const flp = mid > 0, rr = Math.min(maxRr, R * rm + fs * 0.45);
+      const candR = [R * 1.10 + fs * 0.45, R * 1.24 + fs * 0.45, R * 1.38 + fs * 0.45, R * 1.50 + fs * 0.45];
+      if (river.band) {
+        const b0 = river.band.read(0);
+        const inClear = b0[0] * sc - fs * 0.85;
+        const outClear = b0[1] * sc + fs * 0.95;
+        if (inClear >= Math.max(fs * 2.4, R * 0.56)) candR.push(inClear, Math.max(fs * 2.4, inClear - fs * 0.55));
+        if (outClear <= maxRr) candR.push(outClear, Math.min(maxRr, outClear + fs * 0.55));
+      }
+      const poleMids = [-Math.PI / 2, -Math.PI / 2 + 0.28, -Math.PI / 2 - 0.28, Math.PI / 2, Math.PI / 2 - 0.28, Math.PI / 2 + 0.28];
+      for (const rawRr of candR) for (const mid of poleMids) {
+        const flp = mid > 0, rr = Math.min(maxRr, Math.max(fs * 2.4, rawRr));
         const cand = arcLayoutPre(m, p.x, p.y, rr, mid, flp);
-        let cost = Math.abs(rm - 1.16) * 2.2 + Math.abs(mid + Math.PI / 2) * 1.8 + (flp ? 3.0 : 0);
+        if (cand.span > 2.35) continue;
+        const gbs = arcGlyphBoxes(cand, fs, 6, true);
+        let hitExcl = false;
+        for (const a of gbs) {
+          for (const b of placedGlyphs) if (a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1]) { hitExcl = true; break; }
+          if (hitExcl) break;
+        }
+        if (hitExcl) continue;
+        const rm = rr / Math.max(1, R);
+        let cost = Math.abs(rm - 1.16) * 2.2 + Math.abs(mid + Math.PI / 2) * 1.4 + (flp ? 2.4 : 0);
         for (const [, gx, gy] of cand.out) {
           cost += starCost(gx, gy - fs * 0.3, fs) * 1.4;
           const w = unprojP(gx, gy - fs * 0.3);
           const f = figAt(pc, w, canonical);
-          if (f > 0.16) cost += 12 * Math.min(1, (f - 0.16) * 3.5);
+          if (f > 0.16) cost += 14 * Math.min(1, (f - 0.16) * 3.5);
+          if (river.band) {
+            const thW = Math.acos(Math.max(-1, Math.min(1, w[2])));
+            const band = river.band.read(Math.atan2(w[1], w[0]));
+            if (thW > band[0] - (fs * 0.5) / sc && thW < band[1] + (fs * 0.5) / sc) cost += 48;
+          }
         }
-        if (!bestPole || cost < bestPole.cost) bestPole = { cost, rm, mid, flp, cand };
+        if (!bestPole || cost < bestPole.cost) bestPole = { cost, rr, rm, mid, flp, cand };
       }
       if (bestPole) {
         const pad = Math.max(16, Math.round(fs * 0.95));
         for (const gb of arcGlyphBoxes(bestPole.cand, fs, pad, true)) placedGlyphs.push(gb);
-        plan.set(pc, { poleRm: bestPole.rm, poleMid: bestPole.mid, poleFlp: bestPole.flp, cost: bestPole.cost });
+        plan.set(pc, { poleRr: bestPole.rr, poleScale: sc, poleRm: bestPole.rm, poleMid: bestPole.mid, poleFlp: bestPole.flp, cost: bestPole.cost });
       }
     }
   }
@@ -2319,8 +2343,8 @@ function drawOverlay() {
     const flatK = cam.k < 1e-3 ? 0 : 1;
     const isCleanFlat = flatK === 0 && stereoShown < 1e-3 && !rimInfo && !orderBy && !nameKey() && st.epochShown > (TODAY_EPOCH - 0.95) && B.F[2] > 0.995;
     const key = isCleanFlat
-      ? [made ? 'painted' : 'clean', Math.round(scale() * 20), Math.round(us * 100), mirror()].join('|')
-      : [made ? 'painted' : '', Math.round(scale() * 20), Math.round(us * 100), mirror(), Math.round(stereoShown * 50), Array.from({ length: C }, (_, c) => { const q = project(...sky.centre[c], {}); return Math.sin(Math.atan2(q.y - pole.y, q.x - pole.x)) > 0.05 ? 1 : 0; }).join(''), st.epochShown > (TODAY_EPOCH - 0.95) ? 1 : Math.floor(st.epochShown), orderBy || 'year', nameKey(), rimInfo ? rimInfo.key : '', flatK].join('|');
+      ? [made ? 'painted' : 'clean', Math.round(scale() * 20), Math.round(us * 100), mirror(), HOSTED ? `${footBottom}:${footLine}` : '', river.band ? 'mw' : ''].join('|')
+      : [made ? 'painted' : '', Math.round(scale() * 20), Math.round(us * 100), mirror(), Math.round(stereoShown * 50), Array.from({ length: C }, (_, c) => { const q = project(...sky.centre[c], {}); return Math.sin(Math.atan2(q.y - pole.y, q.x - pole.x)) > 0.05 ? 1 : 0; }).join(''), st.epochShown > (TODAY_EPOCH - 0.95) ? 1 : Math.floor(st.epochShown), orderBy || 'year', nameKey(), rimInfo ? rimInfo.key : '', flatK, HOSTED ? `${footBottom}:${footLine}` : '', river.band ? 'mw' : ''].join('|');
     if (isCleanFlat && cleanPlanCache.has(key)) {
       if (!namePlan || namePlan.key !== key) namePlan = { key, ver: orderVersion, plan: cleanPlanCache.get(key) };
     } else {
@@ -2328,9 +2352,10 @@ function drawOverlay() {
       const settled = flatK === 0 && !cam.fly && !cam.dragging && Math.abs(cam.logST - cam.logS) < 0.003 && Math.abs(stereoTarget - stereoShown) < 0.002 && (isCleanFlat || reduceMotion || nowMs - orderMovedAt > 120) && nowMs - wheelGesture.lastT > 280;
       if (!namePlan || (namePlan.key !== key && settled)) {
         const plateScale = Math.max(0.84, Math.min(1, Math.min(W, H) / 900));
-        const fontOf = (c) => { const big = sky.pole >= 0 && sky.rho[sky.pole] > 0 ? Math.sqrt(sky.rho[c] / sky.rho[sky.pole]) : 1; const txt = nameText(c); const lenScale = txt.length > 18 ? 0.88 : 1; const fs = Math.round(Math.max(9.5, Math.min(32, (7.5 + 8 * big) * lenScale * plateScale * us * Math.min(2.15, 1 + 0.30 * Math.max(0, zl))))); return { fs, font: `${fs}px "IM Fell English SC"` }; };
+        const fontOf = (c) => { const big = sky.pole >= 0 && sky.rho[sky.pole] > 0 ? Math.sqrt(sky.rho[c] / sky.rho[sky.pole]) : 1; const txt = nameText(c); const lenScale = txt.length > 18 ? 0.88 : 1; const cp = c === sky.pole && (C <= 2 || sky.rho[c] < 0.30); const fs = Math.round(Math.max(cp ? 15 : 9.5, Math.min(32, (7.5 + 8 * big) * lenScale * plateScale * us * Math.min(2.15, 1 + 0.30 * Math.max(0, zl))))); return { fs, font: `${fs}px "IM Fell English SC"` }; };
         const flatPlateR = tm * scale();
-        const plan = planNames(pole, flatPlateR, fontOf, isCleanFlat ? [] : rimExclBoxes, isCleanFlat);
+        const planExcl = HOSTED ? [...(isCleanFlat ? [] : rimExclBoxes), ...uiBoxes] : (isCleanFlat ? [] : rimExclBoxes);
+        const plan = planNames(pole, flatPlateR, fontOf, planExcl, isCleanFlat);
         namePlan = { key, ver: orderVersion, plan };
         if (isCleanFlat) cleanPlanCache.set(key, plan);
       }
@@ -2339,8 +2364,8 @@ function drawOverlay() {
   const al = alone(), alC = al ? new Set([...al].map((i) => comm[i])) : null;
   const aCur = arrNow();
   const byRho = Array.from({ length: C }, (_, c) => c).sort((x, y) => {
-    const fx = (x === st.focusCluster ? 4 : 0) + (aCur.names[x] ? 2 : 0);
-    const fy = (y === st.focusCluster ? 4 : 0) + (aCur.names[y] ? 2 : 0);
+    const fx = (x === sky.pole ? 8 : 0) + (x === st.focusCluster ? 4 : 0) + (aCur.names[x] ? 2 : 0);
+    const fy = (y === sky.pole ? 8 : 0) + (y === st.focusCluster ? 4 : 0) + (aCur.names[y] ? 2 : 0);
     return (fy - fx) || (sky.rho[y] - sky.rho[x]);
   });
   for (const c of byRho) {
@@ -2371,12 +2396,16 @@ function drawOverlay() {
       const pl = namePlan.plan.get(c);
       const m = arcMeasure(text, font, nameTrack(text, fs, true));
       const maxRr = Math.max(fs * 3.5, plateR - fs * 1.15);
-      const minCompactRr = compactPole ? Math.max(R * 1.28 + fs * 0.65, fs * 3.2) : 0;
-      const rr = Math.min(maxRr, Math.max(minCompactRr, R * pl.poleRm + fs * 0.45));
-      const cand = arcLayoutPre(m, p.x, p.y, rr, pl.poleMid, pl.poleFlp);
-      const gb = arcGlyphBoxes(cand, fs, 6, true);
-      const tb = arcGlyphBoxes(cand, fs, Math.max(16, Math.round(fs * 0.95)), true);
-      if (arcFree(gb) && titleFree(tb)) { L = cand; gBoxes = gb; tBoxes = tb; bestRr = rr; bestMid = pl.poleMid; bestFlip = pl.poleFlp; }
+      const minCompactRr = compactPole && !pl.poleRr ? Math.max(R * 1.28 + fs * 0.65, fs * 3.2) : 0;
+      const baseRr = pl.poleRr ? pl.poleRr * (scale() / Math.max(1, pl.poleScale || scale())) : R * pl.poleRm + fs * 0.45;
+      const rr = Math.min(maxRr, Math.max(minCompactRr, baseRr));
+      const tries = [[rr, pl.poleMid, pl.poleFlp], [rr, -pl.poleMid, !pl.poleFlp], [Math.min(maxRr, R * 1.1 + fs * 0.45), -Math.PI / 2, false], [Math.min(maxRr, R * 1.1 + fs * 0.45), Math.PI / 2, true]];
+      for (const [tr, tm0, tf] of tries) {
+        const cand = arcLayoutPre(m, p.x, p.y, tr, tm0, tf);
+        const gb = arcGlyphBoxes(cand, fs, 6, true);
+        const tb = arcGlyphBoxes(cand, fs, Math.max(16, Math.round(fs * 0.95)), true);
+        if (arcFree(gb) && titleFree(tb)) { L = cand; gBoxes = gb; tBoxes = tb; bestRr = tr; bestMid = tm0; bestFlip = tf; break; }
+      }
     } else if (alongParallels && c !== sky.pole) {
       const dx = p.x - pole.x, dy = p.y - pole.y, dist = Math.hypot(dx, dy), ang = Math.atan2(dy, dx);
       const pl = namePlan && namePlan.plan.get(c);
@@ -3282,7 +3311,11 @@ function closedSmooth(P) {
   return out;
 }
 function uiExclusionBoxes() {
-  if (HOSTED) return [];
+  if (HOSTED) {
+    if (footBottom <= 0) return [];
+    const fw = Math.max(footLine || Math.min(460, W * 0.45), 180) + 12;
+    return [[0, H - footBottom - 6, fw, H]];
+  }
   const now = performance.now();
   const wheeling = (now - wheelGesture.lastT) < 350;
   if (!uiBoxesDirty && (wheeling || (now - uiBoxesAt) < 350)) return uiBoxesCache;
@@ -4340,6 +4373,10 @@ function letBack() { if (aside && aside.to === st.hostOff) st.hostOff = aside.fr
 const joinApp = () => mine.join({
   graph: g, sched, pickLink, ink: () => made && [made.letters.ink, made.letters.halo],
   freed,
+  below: (px, line = 0) => {
+    if (px === footBottom && line === footLine) return;
+    footBottom = px; footLine = line; uiBoxesDirty = true; namePlan = null; sched.wake();
+  },
   choose: (i) => { if (i < 0) letBack(); st.sel = i; st.focusCluster = i >= 0 ? comm[i] : -1; setFocus(i); },
   chooseLink: (e) => { if (e < 0) letBack(); st.link = e; st.focusCluster = -1; setFocus(-1); },
   light: (set) => { st.lit = set; setFocus(-1); },
@@ -4354,7 +4391,7 @@ const joinApp = () => mine.join({
 basis(); projectAll();
 mine.place(milkyWay({
   light: () => (made && !made.letters.dark ? made.letters : null),
-  sky, project, edge: thetaMax, bring: bringPoints, taken: () => titles.boxes, stand: (names) => { folderNames = names; }, river,
+  sky, project, edge: thetaMax, bring: bringPoints, taken: () => [...titles.boxes, ...uiExclusionBoxes()], stand: (names) => { folderNames = names; }, river,
   view: () => ({ key: [...cam.q.map((v) => v.toFixed(6)), cam.logS.toFixed(4), cam.k.toFixed(3), cam.off[0].toFixed(1), cam.off[1].toFixed(1), st.sky, titles.turn].join(), scale: scale(), zoom: Math.max(1, scale() / scaleFar()) }),
 }), { after: canvas, sched });
 if (hostGone()) { stopGraph(); return; }

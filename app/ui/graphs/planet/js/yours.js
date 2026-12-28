@@ -5,7 +5,7 @@ const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
 const TAU = Math.PI * 2, FRONT = -Math.PI / 2;
 const turnBetween = (from, to) => { let d = (to - from) % TAU; if (d > Math.PI) d -= TAU; if (d < -Math.PI) d += TAU; return d; };
 
-export const ring = ({ S, C, reduced, names = () => null }) => (notes) => {   // names: the boxes the names of the land stand in
+export const ring = ({ S, C, reduced, names = () => null, foot = () => null }) => (notes) => {   // names: the boxes the names of the land stand in
   const { count, folders, weight, x, y, r, seen, begun } = notes;
   const lanes = count <= 4 ? 2 : count <= 14 ? 3 : Math.max(4, Math.min(9, Math.round(2.6 + Math.sqrt(count) / 7)));
   const laneR = (l) => INNER + (OUTER - INNER) * (l + 0.5) / lanes;
@@ -130,6 +130,8 @@ export const ring = ({ S, C, reduced, names = () => null }) => (notes) => {   //
       const px = Math.round(21 * S.uiScale), prePx = Math.max(12, Math.round(px * 0.78));
       const mainFont = this.font(px), preFont = this.font(prePx);
       pen.textBaseline = 'alphabetic'; pen.lineJoin = 'round';
+      const fb = foot?.();
+      const hitsFoot = (x0, y0, x1, y1) => fb && x0 < fb.right && x1 > fb.left && y0 < fb.bottom && y1 > fb.top;
       arcs.forEach((a, f) => {
         if (a.unnamed) return;
         const R = OUTER + 0.055;
@@ -155,7 +157,9 @@ export const ring = ({ S, C, reduced, names = () => null }) => (notes) => {   //
         }
         if (!whole) return;
         const drop = above ? 0 : px * 0.72;
-        if (shown > 0.3) for (const [, gx, gy, rot, w] of glyphs) { const cx = gx - Math.sin(rot) * drop, cy = gy + Math.cos(rot) * drop; S.ringed.push([cx - w / 2 - 5, cy - px * 0.8, cx + w / 2 + 5, cy + px * 0.4]); }
+        const boxes = glyphs.map(([, gx, gy, rot, w]) => { const bx = gx - Math.sin(rot) * drop, by = gy + Math.cos(rot) * drop; return [bx - w / 2 - 5, by - px * 0.8, bx + w / 2 + 5, by + px * 0.4]; });
+        if (fb && boxes.some((b) => hitsFoot(b[0], b[1], b[2], b[3]))) return;
+        if (shown > 0.3) S.ringed.push(...boxes);
         for (const pass of [0, 1]) for (const [c, gx, gy, rot, w, pre] of glyphs) {
           pen.save(); pen.translate(gx, gy); pen.rotate(rot); pen.globalAlpha = shown * shade(f) * (pre ? 0.86 : 1);
           pen.font = pre ? preFont : mainFont;

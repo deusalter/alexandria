@@ -465,7 +465,7 @@ export function hosted(g) {
       // The page's own leaves, such as the legend, end above what the app shows at the foot.
       document.documentElement.style.setProperty('--foot', `${room.bottom}px`);
       document.documentElement.dataset.light = m.night ? 'night' : 'day';
-      g.below?.(room.bottom);
+      g.below?.(room.bottom, room.line);
       beside();
       freed();
     },
