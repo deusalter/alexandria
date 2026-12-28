@@ -61,7 +61,7 @@ const spelling = n => letters[n - 0xfb00] ?? hex(n);
 // A CMap range can name its first destination or list all its destinations.
 // Keep one range and the same count even when several glyphs need two letters.
 function expandRange(old,lo,hi,value) {
-  if (value.startsWith('[')) return value.replace(/<FB0([0-6])>/gi, (_,i) => '<'+letters[i]+'>');
+  if (value.startsWith('[')) return old.slice(0,old.indexOf('[')) + value.replace(/<FB0([0-6])>/gi, (_,i) => '<'+letters[i]+'>');
   if (value.length !== 6) return old;
   const start = parseInt(value.slice(1),16), span = parseInt(hi,16) - parseInt(lo,16);
   if (start > 0xfb06 || start + span < 0xfb00 || span > 255) return old;
