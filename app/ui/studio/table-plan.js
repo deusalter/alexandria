@@ -1,16 +1,140 @@
-// Pure helpers for the Studio Dashboard: excerpting, caret offset tracking,
+// Pure helpers for the Studio Dashboard: excerpting, inline prose rendering, caret offset tracking,
 // first-letter typing handoff, plan text formatting, and safe chapter-order payloads.
+import { h } from '../js/dom.js';
+import { pieces } from './setting.js';
+
+const SCENE_BREAK = /^\s*(?:(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,}|#)\s*$/;
+const FOOTNOTE_DEF = /^\[\^[^\]\s]+\]:/;
+
+function cleanBlockLines(block) {
+  return String(block || '')
+    .split(/\r?\n/)
+    .filter((l) => !FOOTNOTE_DEF.test(l) && !SCENE_BREAK.test(l))
+    .map((l) => l.replace(/^#{1,6}\s+/, '').replace(/^(?:>\s?)+/, ''))
+    .join('\n')
+    .trim();
+}
+
+function collectPlain(text, open) {
+  let out = '', i = 0;
+  for (const p of pieces(text, 0, [], { open })) {
+    if (p.from < i) continue;
+    if (p.from > i) out += text.slice(i, p.from);
+    i = p.to;
+    if (p.kind === 'esc') out += text.slice(p.from + 1, p.to);
+    else if (p.kind === 'note' || p.kind === 'ref') continue;
+    else if (p.kind === 'cite') out += p.text;
+    else out += collectPlain(text.slice(p.from + p.a, p.to - p.b), false);
+  }
+  if (i < text.length) out += text.slice(i);
+  return out;
+}
 
 export function stripMarkdownInline(text) {
-  return String(text || '')
+  const s = String(text || '').replace(/\r\n?/g, '\n');
+  return collectPlain(s, true)
     .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/\[\[[^\]|]+\|([^\]]+)\]\]/g, '$1')
-    .replace(/\[\[([^\]]+)\]\]/g, '$1')
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
     .replace(/\[\^[^\]]+\]/g, '')
-    .replace(/[*_`~]/g, '')
+    .replace(/`([^`\n]+)`/g, '$1')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+/**
+ * Render chapter prose inline formatting (italic, bold, underline, mark, strike, smallcaps)
+ * with all raw signs removed, optionally truncated cleanly on a word boundary.
+ */
+export function renderFormattedInline(text, { maxChars = Infinity, open = true } = {}) {
+  const src = String(text || '').replace(/\r\n?/g, '\n');
+  const state = { left: maxChars, cut: false, started: false, pendingSpace: false };
+  const TIGHT_PUNCT = /^[.,;:!?\])”’»…]/;
+
+  const appendText = (parent, raw) => {
+    if (!raw || state.cut) return;
+    const flat = raw.replace(/\s+/g, ' ');
+    const leadSpace = flat.startsWith(' ');
+    const trailSpace = flat.endsWith(' ');
+    const core = flat.trim();
+    if (!core) {
+      if (state.started) state.pendingSpace = true;
+      return;
+    }
+    const needSpace = state.started && (state.pendingSpace || leadSpace) && !TIGHT_PUNCT.test(core);
+    state.pendingSpace = false;
+    const chunk = (needSpace ? ' ' : '') + core;
+    if (chunk.length <= state.left) {
+      parent.append(document.createTextNode(chunk));
+      state.left -= chunk.length;
+      state.started = true;
+      if (trailSpace) state.pendingSpace = true;
+      return;
+    }
+    const avail = Math.max(0, state.left - (needSpace ? 1 : 0));
+    if (avail > 0) {
+      const cut = core.slice(0, avail);
+      const sp = cut.lastIndexOf(' ');
+      const head = (sp > Math.floor(avail * 0.45) ? cut.slice(0, sp) : cut).replace(/[.,;:!?—–-]+$/, '');
+      if (head) {
+        parent.append(document.createTextNode((needSpace ? ' ' : '') + head + '…'));
+        state.started = true;
+      } else if (state.started) {
+        parent.append(document.createTextNode('…'));
+      }
+    } else if (state.started) {
+      parent.append(document.createTextNode('…'));
+    }
+    state.left = 0;
+    state.cut = true;
+  };
+
+  const walk = (parent, str, isOpen) => {
+    let i = 0;
+    for (const p of pieces(str, 0, [], { open: isOpen })) {
+      if (state.cut) return;
+      if (p.from < i) continue;
+      if (p.from > i) appendText(parent, str.slice(i, p.from));
+      if (state.cut) return;
+      i = p.to;
+      if (p.kind === 'esc') { appendText(parent, str.slice(p.from + 1, p.to)); continue; }
+      if (p.kind === 'note' || p.kind === 'ref') continue;
+      if (p.kind === 'cite') { appendText(parent, p.text); continue; }
+      const innerStr = str.slice(p.from + p.a, p.to - p.b);
+      if (p.kind === 'link') { walk(parent, innerStr, false); continue; }
+      const hadSpace = state.pendingSpace, wasStarted = state.started;
+      const spaceCost = wasStarted && hadSpace ? 1 : 0;
+      if (spaceCost && Number.isFinite(state.left)) state.left = Math.max(0, state.left - spaceCost);
+      state.pendingSpace = false;
+      const innerFrag = document.createDocumentFragment();
+      const prevStarted = state.started;
+      state.started = false;
+      walk(innerFrag, innerStr, false);
+      const emitted = innerFrag.childNodes.length > 0;
+      const trailAfter = state.pendingSpace;
+      state.started = prevStarted || emitted;
+      if (!emitted) {
+        if (spaceCost && Number.isFinite(state.left)) state.left += spaceCost;
+        state.pendingSpace = hadSpace || trailAfter;
+        continue;
+      }
+      const needsLead = spaceCost && !TIGHT_PUNCT.test(innerFrag.textContent || '');
+      if (needsLead) parent.append(document.createTextNode(' '));
+      else if (spaceCost && Number.isFinite(state.left)) state.left += spaceCost;
+      let el;
+      if (p.kind === 'both') el = h('strong', null, h('em', null, innerFrag));
+      else if (p.kind === 'sc') el = h('span', { class: 'sc' }, innerFrag);
+      else {
+        const tag = { em: 'em', strong: 'strong', u: 'u', mark: 'mark', strike: 's' }[p.kind];
+        el = tag ? h(tag, null, innerFrag) : innerFrag;
+      }
+      parent.append(el);
+      state.pendingSpace = trailAfter;
+    }
+    if (!state.cut && i < str.length) appendText(parent, str.slice(i));
+  };
+
+  const frag = document.createDocumentFragment();
+  walk(frag, src, open);
+  return frag;
 }
 
 export function truncateOnWordBoundary(s, maxChars) {
@@ -25,18 +149,25 @@ export function truncateOnWordBoundary(s, maxChars) {
 export function cleanExcerpt(text, maxChars = 160) {
   const flat = String(text || '')
     .replace(/^---[\s\S]*?---\s*/, '')
-    .replace(/^#+\s+.*$/gm, '')
     .split(/\r?\n/)
-    .map((l) => l.trim())
+    .filter((l) => !FOOTNOTE_DEF.test(l) && !SCENE_BREAK.test(l))
+    .map((l) => l.replace(/^#{1,6}\s+/, '').replace(/^(?:>\s?)+/, '').trim())
     .filter(Boolean)
     .join(' ');
   return truncateOnWordBoundary(stripMarkdownInline(flat), maxChars);
 }
 
+export function openingProseRaw(text, { maxParas = 2 } = {}) {
+  const body = String(text || '').replace(/^---[\s\S]*?---\s*/, '').trim();
+  if (!body) return '';
+  const paras = body.split(/\n\s*\n+/).map(cleanBlockLines).filter((p) => stripMarkdownInline(p));
+  return paras.slice(0, maxParas).join(' ');
+}
+
 export function openingParagraphs(text, { maxChars = 160, maxParas = 2 } = {}) {
   const body = String(text || '').replace(/^---[\s\S]*?---\s*/, '').trim();
   if (!body) return [];
-  const rawParas = body.split(/\n\s*\n+/).map((p) => stripMarkdownInline(p.replace(/^#+\s+.*$/gm, ''))).filter(Boolean);
+  const rawParas = body.split(/\n\s*\n+/).map((p) => stripMarkdownInline(cleanBlockLines(p))).filter(Boolean);
   const out = [];
   let used = 0;
   for (const p of rawParas) {
@@ -64,8 +195,9 @@ export function tailParagraphs(text, { maxChars = 2600, maxParas = 7 } = {}) {
   while ((m = re.exec(raw))) {
     const rawFrom = m.index;
     const rawTo = m.index + m[0].length;
-    const cleaned = stripMarkdownInline(m[0].replace(/^#+\s+.*$/gm, ''));
-    if (cleaned) blocks.push({ text: cleaned, rawFrom, rawTo });
+    const blockRaw = cleanBlockLines(m[0]);
+    const cleaned = blockRaw ? stripMarkdownInline(blockRaw) : '';
+    if (cleaned) blocks.push({ text: cleaned, raw: blockRaw, rawFrom, rawTo });
   }
   if (!blocks.length) return { paragraphs: [], trimmedTop: false };
   const picked = [];
