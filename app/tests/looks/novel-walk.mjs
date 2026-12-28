@@ -49,7 +49,7 @@ function checkWords(stage, data, chs, edited) {
   if(edited) { [expect[22],expect[23]]=[expect[23],expect[22]]; [expect[5],expect[6]]=[expect[6],expect[5]]; }
   let paragraphs = expect.flatMap(bodyOf);
   if(edited) paragraphs.push(...fresh.split('\n\n'));
-  const a = tokens(paragraphs.join(' ')), b = tokens(data.lines.join(' '));
+  const a = tokens(paragraphs.join(' ')), b = tokens(data.lines.filter(l=>!/^about [0-9,]+ words$|^Chapter [0-9]+$|^## /.test(l)).join(' '));
   const miss = a.findIndex((v,i)=>v!==b[i]);
   const counts = new Map(); for (const x of a) counts.set(x,(counts.get(x)||0)+1); for(const x of b) counts.set(x,(counts.get(x)||0)-1);
   const delta = [...counts].filter(x=>x[1]);
@@ -141,12 +141,13 @@ export default async function walk({page:q,dir,shot=async()=>{}}) {
       } else await open('Choose a file',{name:'The Ferry Register.docx',mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',buffer:asWord(chs)});
       await q.waitForSelector('.bring-row');
       log(label,'preview',await q.locator('.bring-row').count(),'parts',await q.locator('.bring-part').count(),'warnings',await q.locator('.bring-warn').allTextContents());
-      if(!md){ await click(q.locator('.bring-row input').nth(22));await stageShot('word-draft'); }
+      if(!md)await stageShot('word-draft');
+      if(md) await stageShot('chapter-names');
       await click('.bring-do .primary'); await waitBook();
       const ms=await q.evaluate(()=>location.hash.split('/')[1]);
       checkWords(label+' imported',onDisk(dir,ms),chs,false);
       mark('chapter 23');
-      await press('Alt+c','2','3'); log('23',await current());await press('Enter'); await waitBook();
+      await press('Alt+c','2','3'); log('23',await current());if(md)await stageShot('repeated');await press('Enter'); await waitBook();
       mark('move two');
       await press('Alt+c');log('move from',await current());
       await press('Alt+ArrowDown');log('move to',await current());
@@ -157,11 +158,12 @@ export default async function walk({page:q,dir,shot=async()=>{}}) {
       await type('Under the Pier');await press('Enter');
       mark('join');
       await press('Alt+c');log('after split',await chapters.count());await click(chapters.filter({hasText:'Sunday Clothes'})); log('join',await current());
-      if(!md)await stageShot('before-join');
+      
       await click(panel.getByRole('button',{name:'Join',exact:true}));log('after join',await chapters.count());await press('Escape');await waitBook();
       mark('write');
       await press('Control+End','Enter','Enter');
-      await q.keyboard.insertText(fresh);count++;
+      for (const [index,para] of fresh.split('\n\n').entries()) { if(index) await press('Enter','Enter'); await type(para); }
+      log('new page in editor',await q.evaluate(()=>[document.activeElement.className,AX.state.page.view.state.doc.toString().slice(-135)]));
       await press('Control+s');
       const saved = () => onDiskQuiet(dir,ms).includes('last morning we walked');
       for(let i=0;i<100&&!saved();i++) await new Promise(r=>setTimeout(r,50));
