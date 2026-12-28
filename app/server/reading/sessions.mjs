@@ -100,17 +100,67 @@ export async function removeReading(root, selection) {
   return { trash };
 }
 
+export async function trimReading(root, selection) {
+  const { id, seconds } = selection || {};
+  if (typeof id !== 'string' || !id || !Number.isFinite(seconds) || seconds < 60) throw httpError(400, 'How long was this sitting?');
+  const nextSeconds = Math.round(seconds);
+  const cuts = [], out = [];
+  let latest = null, latestRaw = null, targetMonth = null;
+  for (const month of await months(root)) {
+    const source = await read(root, month);
+    const matching = [];
+    source.lines.forEach((line, i) => {
+      const row = parse(line);
+      if (!row || row.id !== id) return;
+      matching.push({ i, line, row });
+      if (!latest || latest.end < row.end || (latest.end === row.end && latest.paceSeconds < row.paceSeconds)) {
+        latest = row; latestRaw = JSON.parse(line); targetMonth = month;
+      }
+    });
+    if (matching.length) cuts.push({ month, source, matching });
+  }
+  if (!latest) throw httpError(404, 'That reading is no longer here.');
+  if (nextSeconds >= Math.round(latest.seconds)) throw httpError(400, 'Choose a shorter length than the recorded sitting.');
+  const nextEnd = new Date(Date.parse(latest.start) + nextSeconds * 1000).toISOString();
+  const nextPaceSeconds = latest.paceSeconds > 0 ? Math.min(latest.paceSeconds, nextSeconds) : 0;
+  const trimmedRaw = { ...latestRaw, seconds: nextSeconds, end: nextEnd, paceSeconds: nextPaceSeconds };
+  const trimmedLine = JSON.stringify(trimmedRaw);
+  const trimmedRow = parse(trimmedLine);
+  if (!trimmedRow) throw httpError(400, 'How long was this sitting?');
+  const writes = [];
+  for (const { month, source, matching } of cuts) {
+    for (const { i, line } of matching) out.push(JSON.stringify({ month, i, line, replaced: true }));
+    const firstIdx = matching[0].i;
+    const lines = [];
+    source.lines.forEach((line, i) => {
+      const row = parse(line);
+      if (row && row.id === id) {
+        if (month === targetMonth && i === firstIdx) lines.push(trimmedLine);
+        return;
+      }
+      lines.push(line);
+    });
+    writes.push({ month, source, lines });
+  }
+  const trash = trashNameStart() + 'reading-sessions.jsonl';
+  await atomicWriteFile(bin(root, trash), out.join('\n') + '\n', { lastLook() { holdsNow(bin(root, trash), null); } });
+  try {
+    for (const { month, source, lines } of writes) await rewrite(root, month, source, lines);
+  } catch { return { trash, row: trimmedRow, incomplete: true }; }
+  return { trash, row: trimmedRow };
+}
+
 export async function restoreReading(root, trash) {
   const byMonth = new Map();
   try {
     const raw = await fs.readFile(bin(root, trash), 'utf8');
     for (const text of raw.trimEnd().split('\n')) {
-      const { month, i, line } = JSON.parse(text);
+      const { month, i, line, replaced } = JSON.parse(text);
       if (typeof month !== 'string' || !Number.isSafeInteger(i) || i < 0 || typeof line !== 'string' || /[\n\ufffd]/.test(line) || !parse(line))
         throw httpError(409, 'This reading cannot be restored.');
       location(root, month);
       if (!byMonth.has(month)) byMonth.set(month, []);
-      byMonth.get(month).push({ i, line });
+      byMonth.get(month).push({ i, line, replaced: replaced === true });
     }
   } catch (e) {
     if (e.statusCode) throw e;
@@ -118,10 +168,20 @@ export async function restoreReading(root, trash) {
     throw httpError(409, 'This reading cannot be restored.');
   }
   for (const [month, back] of byMonth) await untilKept(async () => {
-    const source = await read(root, month), { lines } = source;
-    const present = new Set(lines.map(line => parse(line)?.id)), before = lines.length;
-    for (const { i, line } of back) if (!present.has(parse(line).id)) lines.splice(i, 0, line);
-    if (lines.length !== before) await rewrite(root, month, source, lines);
+    const source = await read(root, month), lines = [...source.lines];
+    const replacedIds = new Set(back.filter(b => b.replaced).map(b => parse(b.line).id));
+    if (replacedIds.size) {
+      const alreadyExact = back.every(b => !b.replaced || lines.includes(b.line));
+      if (!alreadyExact) {
+        for (let k = lines.length - 1; k >= 0; k--) {
+          if (replacedIds.has(parse(lines[k])?.id)) lines.splice(k, 1);
+        }
+      }
+    }
+    const present = new Set(lines.map(line => parse(line)?.id));
+    for (const { i, line } of back) if (!present.has(parse(line).id)) lines.splice(Math.min(i, lines.length), 0, line);
+    const same = lines.length === source.lines.length && lines.every((l, idx) => l === source.lines[idx]);
+    if (!same) await rewrite(root, month, source, lines);
   });
   return { restored: true };
 }

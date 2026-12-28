@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { removeReading, restoreReading, sessions } from '../server/reading/sessions.mjs';
+import { removeReading, restoreReading, sessions, trimReading } from '../server/reading/sessions.mjs';
 import { resetAtomicFsHooks, setAtomicFsHooks } from '../server/fs-atomic.mjs';
 
 const root = await fs.mkdtemp(path.join(os.tmpdir(), 'reading-removal-'));
@@ -26,6 +26,24 @@ try {
   await restoreReading(root, single.trash);
   assert.equal(await read('01'), jan);
   console.log('PASS remove one sitting, restore original line and preserve unknown fields and lines');
+
+  const longRow = JSON.stringify({ id: 'away', book: 'w-ponds', chapter: 't-ponds-1', kind: 'read',
+    start: '2026-02-12T20:00:00Z', end: '2026-02-12T21:00:00Z',
+    from: 0, to: 3000, words: 3000, seconds: 3600, pages: 12, paceWords: 3000, paceSeconds: 3600, extra: 'kept' }) + '\n';
+  await fs.appendFile(file('02'), longRow);
+  const febBeforeTrim = await read('02');
+  await assert.rejects(trimReading(root, { id: 'away', seconds: 30 }));
+  await assert.rejects(trimReading(root, { id: 'away', seconds: 3600 }));
+  const trimmed = await trimReading(root, { id: 'away', seconds: 900 });
+  assert.equal(trimmed.row.seconds, 900);
+  assert.equal(trimmed.row.paceSeconds, 900);
+  assert.equal(trimmed.row.end, '2026-02-12T20:15:00.000Z');
+  assert.ok((await read('02')).includes('"extra":"kept"'), 'preserves extra fields on trim');
+  await restoreReading(root, trimmed.trash);
+  await restoreReading(root, trimmed.trash);
+  assert.equal(await read('02'), febBeforeTrim, 'Step back restores original untrimmed sitting');
+  await fs.writeFile(file('02'), feb);
+  console.log('PASS trim sitting, preserve unknown fields, and restore original with Step back');
 
   let writes = 0;
   setAtomicFsHooks({ writeAll: async (fh, buf) => {

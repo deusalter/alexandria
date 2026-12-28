@@ -1,6 +1,6 @@
 // One foreground reader per server. No clock or history on the general archive response.
 import { getState, putState } from '../writes.mjs';
-import { openClock, removeReading, restoreReading, sessions } from '../reading/sessions.mjs';
+import { openClock, removeReading, restoreReading, sessions, trimReading } from '../reading/sessions.mjs';
 
 const live = new Map(), paused = new Set();
 export function powerForReading(monitor) {
@@ -61,13 +61,15 @@ export const routes = [
     });
     sendJson(res, 200, { rows });
   } },
-  ...['remove', 'restore'].map(action => ({
+  ...['remove', 'trim', 'restore'].map(action => ({
     method: 'POST', path: '/api/reading/sessions/' + action,
     async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
       const body = await readJsonBody(req), entry = reader(req, archiveDir);
       const result = await entry.run(async () => {
         await entry.close();
-        return action === 'remove' ? removeReading(archiveDir, body) : restoreReading(archiveDir, body?.trash);
+        if (action === 'remove') return removeReading(archiveDir, body);
+        if (action === 'trim') return trimReading(archiveDir, body);
+        return restoreReading(archiveDir, body?.trash);
       });
       sendJson(res, 200, result);
     },
