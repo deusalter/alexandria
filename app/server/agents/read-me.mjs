@@ -14,6 +14,7 @@ import {
   exclusionsForAgents,
   loadArchiveExclusionMap,
   matchExclusion,
+  passageRule,
   isMemoryEntryExcluded,
   recordOutbound,
 } from '../memory/index.mjs';
@@ -284,7 +285,7 @@ export async function handleAgentMemoryRead(req, res, archiveDir, body, extraOpt
     for (const a of archive.annotations.slice(-12)) {
       const ex =
         (exclusions.items.length > 0 && matchExclusion(exclusions, a.id, { workId: a.workId, textId: a.textId, kind: 'note' }, archiveMap)) ||
-        (a.target && exclusions.items.length > 0 && matchExclusion(exclusions, a.target, { workId: a.workId, textId: a.textId }, archiveMap));
+        passageRule(a, id => matchExclusion(exclusions, id, { workId: a.workId, textId: a.textId }, archiveMap));
       if (ex) {
         excludedRecords.push({ ref: a.id, matchedExclusion: ex.ref, reason: ex.reason || 'Marked never to be sent.' });
         continue;
