@@ -7,6 +7,7 @@ import { askOpen } from '../ask.js';
 import { emit, on } from '../bus.js';
 import '../book-pages-browser.js';
 import { h, picture as pictureOf } from '../dom.js';
+import { iso as localIso, localDate } from '../mind/dates.js';
 import { offer, takesBack } from '../mind/templates.js';
 import { choice, count, markChoice, roam, toast } from '../pieces.js';
 import { lastLineChoice, stillReading, tell, through, youSay } from '../read.js';
@@ -58,15 +59,16 @@ function ocrLanguageLabel(raw) {
   return s;
 }
 
-const fmtDate = iso => {
-  if (!iso) return '';
-  const d = new Date(iso);
+const fmtDate = raw => {
+  if (!raw) return '';
+  const d = localDate(raw);
   if (Number.isNaN(d.getTime())) return '';
   return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 };
 
-const classifyHour = iso => {
-  const d = new Date(iso);
+const classifyHour = raw => {
+  if (!raw || (typeof raw === 'string' && /^\d{4}-\d\d-\d\d$/.test(raw.trim()))) return 'lamp';
+  const d = new Date(raw);
   if (Number.isNaN(d.getTime())) return 'lamp';
   const hr = d.getHours();
   if (hr >= 5 && hr < 12) return 'morning';
@@ -329,7 +331,121 @@ export function mountDetails(page, app, w) {
   let revision = 1;
   const chapterCache = new Map();
   const blockPositions = new Map();
+  const breaksByChapter = new Map();
   const loadingBlocks = new Set();
+
+  /** Offscreen column measurement matching reader/book-pages.js for chapters not yet opened in the Reader. */
+  function measureChapterBreaks(chId, blocks) {
+    if (!blocks?.length || blocks.length > 420) return null;
+    const chInfo = pageModel?.byId?.get(chId);
+    const idx = chInfo ? chInfo.index : 0;
+    const m = /^(sp|sg):(\d+)x(\d+):(\d+):(\d+):([^:]*)/.exec(pageModel?.cachedLayout || '');
+    const sc = scale * textZoom();
+    const t = store.get('type', {});
+    const read = m ? +m[4] / 10 : (t.size ?? 20) * sc;
+    const line = m ? +m[5] / 10 : read * (t.leading ?? 1.56);
+    const edge = m ? (m[6] || 'even') : (t.edge || 'even');
+    const measure = m ? +m[2] : Math.max(240, Math.round(Math.min((t.chars ?? 66) * read * 0.48, (innerWidth >= 1100 * sc ? innerWidth / 2 : innerWidth) - 96 * sc)));
+    const pageH = m ? +m[3] : Math.max(240, Math.round(innerHeight - 120 * sc));
+    const fold = 32;
+    const cs = getComputedStyle(document.documentElement);
+    const fontFamily = cs.getPropertyValue('--f-text').trim() || 'serif';
+    const box = document.createElement('div');
+    const col = document.createElement('div');
+    box.setAttribute('aria-hidden', 'true');
+    box.inert = true;
+    box.style.cssText = 'position:fixed;left:-100000px;top:-100000px;visibility:hidden;pointer-events:none;contain:strict;z-index:-1;overflow:hidden;';
+    box.style.width = measure + 'px';
+    box.style.height = pageH + 'px';
+    col.style.cssText = 'box-sizing:border-box;margin:0;padding:0;column-fill:auto;word-break:normal;overflow-wrap:break-word;';
+    col.style.width = measure + 'px';
+    col.style.height = pageH + 'px';
+    col.style.columnWidth = measure + 'px';
+    col.style.columnGap = fold + 'px';
+    col.style.fontFamily = fontFamily;
+    col.style.fontSize = read + 'px';
+    col.style.lineHeight = line + 'px';
+    col.style.textAlign = edge === 'ragged' ? 'start' : 'justify';
+    col.style.hyphens = edge === 'ragged' ? 'none' : 'auto';
+    const frag = document.createDocumentFragment();
+    const head = document.createElement('div');
+    const headLines = idx === 0 ? 7 : 5;
+    const titleStr = chInfo?.label || '';
+    const headH = Math.max(line * headLines, Math.round(line * (headLines + (titleStr.length > 36 ? 1 : 0))));
+    head.style.cssText = `height:${headH}px;margin:0 0 ${line}px;break-inside:avoid;`;
+    frag.append(head);
+    const els = new Array(blocks.length).fill(null);
+    let firstPara = true;
+    for (let i = 0; i < blocks.length; i++) {
+      const b = blocks[i];
+      if (!b || b.duplicateTitle) continue;
+      const txt = Array.isArray(b.lines)
+        ? b.lines.map(l => (typeof l === 'string' ? l : l?.text || '')).join('\n')
+        : String(b.text || '');
+      let el;
+      if (b.kind === 'h') {
+        el = document.createElement('div');
+        el.style.cssText = `margin:${line}px 0 ${Math.round(line * 0.5)}px;font-weight:600;break-after:avoid;`;
+        el.textContent = txt;
+      } else if (b.kind === 'verse' || Array.isArray(b.lines)) {
+        el = document.createElement('div');
+        el.style.cssText = `margin:${Math.round(line * 0.5)}px 0;white-space:pre-wrap;`;
+        el.textContent = txt;
+      } else if (b.picture || b.kind === 'fig' || b.kind === 'pdf-page') {
+        el = document.createElement('div');
+        el.style.cssText = `margin:${line}px 0;height:${Math.min(pageH * 0.65, 320)}px;break-inside:avoid;`;
+      } else {
+        el = document.createElement('p');
+        el.style.cssText = firstPara ? 'margin:0;text-indent:0;' : 'margin:0;text-indent:1.5em;';
+        firstPara = false;
+        el.textContent = txt;
+      }
+      els[i] = el;
+      frag.append(el);
+    }
+    col.append(frag);
+    box.append(col);
+    document.body.append(box);
+    try {
+      const stride = measure + fold;
+      const ownPages = Math.max(1, Math.round((col.scrollWidth + fold) / stride));
+      if (ownPages <= 1) return [];
+      const cRect = col.getBoundingClientRect();
+      const colOf = r => Math.max(0, Math.min(ownPages - 1, Math.floor((r.left - cRect.left + 2) / stride)));
+      const out = new Array(ownPages - 1).fill(null);
+      let nextPage = 1;
+      const range = document.createRange();
+      for (let i = 0; i < els.length && nextPage < ownPages; i++) {
+        const el = els[i];
+        if (!el) continue;
+        const rects = el.getClientRects();
+        if (!rects.length) continue;
+        const c0 = colOf(rects[0]);
+        const c1 = colOf(rects[rects.length - 1]);
+        while (nextPage < ownPages && c0 >= nextPage) { out[nextPage - 1] = [i, 0]; nextPage++; }
+        const tn = el.firstChild;
+        const textLen = tn && tn.nodeType === 3 ? tn.length : 0;
+        while (nextPage < ownPages && c1 >= nextPage) {
+          if (textLen <= 1) { out[nextPage - 1] = [i, 0]; nextPage++; continue; }
+          let lo = 0, hi = textLen - 1, ans = textLen - 1;
+          while (lo <= hi) {
+            const mid = (lo + hi) >> 1;
+            range.setStart(tn, mid);
+            range.setEnd(tn, mid + 1);
+            const r = range.getClientRects()[0];
+            if (r && colOf(r) >= nextPage) { ans = mid; hi = mid - 1; }
+            else lo = mid + 1;
+          }
+          out[nextPage - 1] = [i, ans];
+          nextPage++;
+        }
+      }
+      while (nextPage < ownPages) { out[nextPage - 1] = [blocks.length, 0]; nextPage++; }
+      return out;
+    } finally {
+      box.remove();
+    }
+  }
 
   const close = () => {
     const from = behind();
@@ -396,8 +512,13 @@ export function mountDetails(page, app, w) {
       if (!blockPositions.has(a.textId)) {
         const loaded = chapterCache.get(a.textId) || A.get(a.textId);
         if (loaded?.blocks?.length) {
-          const pos = buildBlockPositions(loaded.blocks);
+          const chInfo = pageModel.byId.get(a.textId);
+          const pos = buildBlockPositions(loaded.blocks, { chapterIndex: chInfo?.index || 0 });
           if (pos) blockPositions.set(a.textId, pos);
+          if (!pageModel.cachedBreaks?.[a.textId] && !breaksByChapter.has(a.textId)) {
+            const b = measureChapterBreaks(a.textId, loaded.blocks);
+            if (b) breaksByChapter.set(a.textId, b);
+          }
         } else if (!loadingBlocks.has(a.textId)) {
           loadingBlocks.add(a.textId);
           needChapterIds.push(a.textId);
@@ -407,7 +528,7 @@ export function mountDetails(page, app, w) {
       if (Number.isFinite(n) && n > (maxBlockByChapter.get(a.textId) || 0)) maxBlockByChapter.set(a.textId, n);
     }
     const slips = rawAnns.map((a, idx) => {
-      const loc = pageModel.locateAnnotation(a, idx, rawAnns.length, { blockPositions, maxBlockByChapter });
+      const loc = pageModel.locateAnnotation(a, idx, rawAnns.length, { blockPositions, maxBlockByChapter, breaksByChapter });
       return {
         ...a,
         f: loc.f,
@@ -490,8 +611,13 @@ export function mountDetails(page, app, w) {
         for (const ch of res?.texts || []) {
           if (ch?.id && ch.blocks?.length) {
             chapterCache.set(ch.id, ch);
-            const pos = buildBlockPositions(ch.blocks);
+            const chInfo = pageModel.byId.get(ch.id);
+            const pos = buildBlockPositions(ch.blocks, { chapterIndex: chInfo?.index || 0 });
             if (pos) { blockPositions.set(ch.id, pos); updated = true; }
+            if (!pageModel.cachedBreaks?.[ch.id] && !breaksByChapter.has(ch.id)) {
+              const b = measureChapterBreaks(ch.id, ch.blocks);
+              if (b) { breaksByChapter.set(ch.id, b); updated = true; }
+            }
           }
         }
       } catch {
@@ -502,8 +628,13 @@ export function mountDetails(page, app, w) {
             const ch = await api('GET', '/api/texts/' + encodeURIComponent(id));
             if (ch?.id && ch.blocks?.length) {
               chapterCache.set(ch.id, ch);
-              const pos = buildBlockPositions(ch.blocks);
+              const chInfo = pageModel.byId.get(ch.id);
+              const pos = buildBlockPositions(ch.blocks, { chapterIndex: chInfo?.index || 0 });
               if (pos) { blockPositions.set(ch.id, pos); updated = true; }
+              if (!pageModel.cachedBreaks?.[ch.id] && !breaksByChapter.has(ch.id)) {
+                const b = measureChapterBreaks(ch.id, ch.blocks);
+                if (b) { breaksByChapter.set(ch.id, b); updated = true; }
+              }
             }
           } catch {}
         }
@@ -516,8 +647,13 @@ export function mountDetails(page, app, w) {
         const ch = await api('GET', '/api/texts/' + encodeURIComponent(id));
         if (ch?.id && ch.blocks?.length) {
           chapterCache.set(ch.id, ch);
-          const pos = buildBlockPositions(ch.blocks);
+          const chInfo = pageModel.byId.get(ch.id);
+          const pos = buildBlockPositions(ch.blocks, { chapterIndex: chInfo?.index || 0 });
           if (pos) { blockPositions.set(ch.id, pos); updated = true; }
+          if (!pageModel.cachedBreaks?.[ch.id] && !breaksByChapter.has(ch.id)) {
+            const b = measureChapterBreaks(ch.id, ch.blocks);
+            if (b) { breaksByChapter.set(ch.id, b); updated = true; }
+          }
         }
       } catch {}
     }
@@ -703,7 +839,7 @@ export function mountDetails(page, app, w) {
       !pageModel.scanOnly && progress >= 1 ? 'Read' : null,
       !pageModel.scanOnly && minsLeft && progress > 0 && progress < 1 ? `about ${leftPhrase} left` : null,
       !pageModel.scanOnly && minsLeft && progress === 0 ? `about ${leftPhrase}` : null,
-      isFresh && w.acquired ? (w.acquired === new Date().toISOString().slice(0, 10) ? 'Added today' : `Added ${fmtDate(w.acquired)}`) : null,
+      isFresh && w.acquired ? (w.acquired === localIso() ? 'Added today' : `Added ${fmtDate(w.acquired)}`) : null,
     ].filter(Boolean);
 
     factsEl.hidden = !facts.length;
