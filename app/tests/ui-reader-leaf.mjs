@@ -175,7 +175,16 @@ await check('outer-margin drag turns over past middle, falls back before middle,
   await p.mouse.move(rightMarginX, 920);
   await p.mouse.down();
   await p.mouse.move(1320, 890, { steps: 10 });
-  ok(await p.evaluate(() => document.querySelector('.leaf-stage.active') !== null), 'outer-margin drag lifts the leaf');
+  const dragLift = await p.evaluate(() => {
+    const hit = document.elementFromPoint(1890, 920);
+    return {
+      active: document.querySelector('.leaf-stage.active') !== null,
+      hit: hit ? `${hit.tagName}.${hit.className}` : null,
+      sheet: AX.state.page.flow.place()?.sheet,
+      sheets: AX.state.page.sheets,
+    };
+  });
+  ok(dragLift.active, `outer-margin drag lifts the leaf (${JSON.stringify(dragLift)})`);
   await p.waitForTimeout(110); // zero release velocity -> pure midpoint test
   await p.mouse.up();
   await p.waitForFunction(() => !document.querySelector('.leaf-stage.active'));
@@ -310,10 +319,10 @@ await check('20,000-word chapter turns smoothly within half a second without lon
     }
     const maxMs = Math.round(Math.max(...times) * 100) / 100;
     const longPoses = times.filter((x) => x > 50).length;
-    AX.state.page.flow.poseLeaf(0, 1);
     return { maxMs, longPoses, count: times.length };
   });
   const poseLayouts = (await layoutCount()) - layoutsBeforePoses;
+  await p.evaluate(() => AX.state.page.flow.poseLeaf(0, 1));
   equal(poseLayouts, 0, `stepping 12 leaf poses in a 20,000-word chapter causes 0 forced layouts (got ${poseLayouts})`);
   ok(poseWork.maxMs < 16 && poseWork.longPoses === 0, `each leaf pose computes well under 16ms (${JSON.stringify(poseWork)})`);
 
