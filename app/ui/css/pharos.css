@@ -62,26 +62,27 @@ body.in-pharos #main { top: 0; background: #040404; }
   pointer-events: none; white-space: nowrap;
 }
 
-/* Station 1: Open two-page Reader book illuminated by the beam */
+/* Station 1: Open two-page Reader book illuminated by the beam — opaque paper, clean bottom margins */
 .ph-s1 {
-  align-items: flex-end; justify-content: center; padding: 4vh 5vw 10vh 32vw; box-sizing: border-box;
+  align-items: flex-end; justify-content: center; padding: 3.5vh 5vw 12vh 32vw; box-sizing: border-box;
   transition: opacity 560ms ease, transform 620ms cubic-bezier(0.4, 0, 0.2, 1);
 }
 .ph-s1.is-sinking { opacity: 0; transform: translateY(84px) scale(0.97); }
 .ph-spread {
   --pad-top: clamp(28px, 2.8vh, 44px); --pad-bot: clamp(36px, 4.2vh, 56px);
   position: relative; pointer-events: auto; display: grid; grid-template-columns: 1fr 26px 1fr;
-  width: min(1100px, 62vw); height: min(760px, 76vh); overflow: hidden;
+  width: min(1100px, 62vw); height: min(740px, 73vh); overflow: hidden;
   padding: var(--pad-top) clamp(26px, 2.5vw, 42px) var(--pad-bot); box-sizing: border-box; color: #211c16;
-  background:
-    linear-gradient(108deg, rgba(255, 248, 230, 0.42) 0%, rgba(255, 246, 224, 0.08) 46%, rgba(16, 11, 6, 0.14) 100%),
-    radial-gradient(ellipse 78% 88% at 22% 24%, #fbf5e6 0%, #f3ead4 52%, #e6d8ba 86%, #d4c3a0 100%);
+  background-color: #f4ebd6;
+  background-image:
+    linear-gradient(108deg, rgba(255, 250, 236, 0.45) 0%, rgba(255, 248, 228, 0.08) 46%, rgba(24, 18, 10, 0.08) 100%),
+    radial-gradient(ellipse 84% 92% at 22% 24%, #fcf6e8 0%, #f4ebd6 56%, #ebe0c6 100%);
   box-shadow:
     -3px 0 0 #d8c8a8, -6px 1px 0 #b8a584,
     3px 0 0 #cbb996, 6px 1px 0 #9f8d6e,
     0 3px 0 #c9b794, 0 6px 0 #978566,
     0 26px 76px rgba(0, 0, 0, 0.80), 0 0 96px rgba(244, 198, 120, 0.18),
-    inset 0 0 26px rgba(28, 20, 12, 0.22);
+    inset 0 0 18px rgba(28, 20, 12, 0.14);
   border-radius: 2px; cursor: text;
 }
 @media (forced-colors: none) {
@@ -92,12 +93,12 @@ body.in-pharos #main { top: 0; background: #040404; }
       3px 0 0 #cbb996, 6px 1px 0 #9f8d6e,
       0 3px 0 #c9b794, 0 6px 0 #978566,
       0 26px 76px rgba(0, 0, 0, 0.80), 0 0 0 1px rgba(244, 207, 134, 0.45), 0 0 100px rgba(244, 198, 120, 0.24),
-      inset 0 0 26px rgba(28, 20, 12, 0.22) !important;
+      inset 0 0 18px rgba(28, 20, 12, 0.14) !important;
   }
 }
 .ph-spread::after {
   content: ""; position: absolute; inset: 0; pointer-events: none;
-  background: radial-gradient(ellipse 96% 96% at 30% 30%, transparent 72%, rgba(16, 11, 6, 0.24) 100%);
+  background: radial-gradient(ellipse 100% 100% at 32% 30%, transparent 78%, rgba(16, 11, 6, 0.14) 100%);
 }
 .ph-gutter {
   position: relative; margin: calc(-1 * var(--pad-top)) 0 calc(-1 * var(--pad-bot));
@@ -142,67 +143,37 @@ body.in-pharos #main { top: 0; background: #040404; }
 }
 .ph-spark.is-rising { transform: translate(-50%, -260px) scale(1.45); opacity: 0; }
 
-/* Station 2: Ten books in the sky — brass-rimmed enamel & celestial astrolabe medallions (zero connecting lines) */
+/* Station 2: Ten books in the sky — Uranographia engraved star figures in warm ink (zero connecting lines, no glossy spheres) */
 .ph-sky { position: absolute; inset: 0; pointer-events: none; }
 .ph-stone {
   position: absolute; transform: translate(-50%, -50%); display: inline-flex; flex-direction: column;
-  align-items: center; gap: 10px; padding: 6px 10px; border: 0; background: transparent;
-  color: rgba(236, 222, 196, 0.68); font-family: "Newsreader", Georgia, serif;
-  font-size: clamp(14.5px, 0.92vw, 16.5px); letter-spacing: 0.015em; line-height: 1.2; cursor: default; pointer-events: none;
+  align-items: center; gap: 6px; padding: 4px 10px; border: 0; background: transparent;
+  color: rgba(232, 214, 178, 0.56); font-family: "Newsreader", Georgia, serif;
+  font-size: clamp(13.5px, 0.86vw, 15.5px); letter-spacing: 0.025em; line-height: 1.2; cursor: default; pointer-events: none;
 }
 .ph-gem {
-  position: relative; width: 28px; height: 28px; border-radius: 50%;
-  background:
-    radial-gradient(circle at 32% 28%, rgba(255, 248, 226, 0.42) 0%, transparent 44%),
-    radial-gradient(circle at 50% 52%, var(--stone, #4a3e32) 34%, color-mix(in srgb, var(--stone, #4a3e32) 48%, #090706) 82%, #0e0b08 100%);
-  border: 1px solid rgba(226, 194, 138, 0.44);
-  box-shadow:
-    inset 0 0 0 2.5px rgba(10, 8, 6, 0.52),
-    inset 0 0 0 3.5px rgba(232, 198, 138, 0.24),
-    0 0 18px rgba(236, 194, 124, 0.14),
-    0 4px 16px rgba(0, 0, 0, 0.78);
-  animation: ph-twinkle 5.6s ease-in-out var(--twinkle, 0s) infinite;
+  position: relative; display: grid; place-items: center; width: 40px; height: 40px;
+  color: rgba(234, 212, 168, 0.72);
+  animation: ph-twinkle 6.4s ease-in-out var(--twinkle, 0s) infinite;
 }
-.ph-gem::before {
-  content: ""; position: absolute; inset: -6px; border-radius: 50%; pointer-events: none;
-  border: 1px solid rgba(228, 196, 138, 0.14);
-}
-.ph-gem::after {
-  content: ""; position: absolute; left: 26%; top: 22%; width: 5px; height: 5px; border-radius: 50%;
-  background: radial-gradient(circle, rgba(255, 250, 232, 0.78), transparent 72%); pointer-events: none;
-}
+.ph-star-svg { display: block; width: 100%; height: 100%; overflow: visible; }
 @keyframes ph-twinkle {
-  0%, 100% { filter: brightness(0.94); }
-  50% { filter: brightness(1.18); }
+  0%, 100% { opacity: 0.76; }
+  50% { opacity: 1; }
 }
-.ph-sky[data-graph="pixelfield"] .ph-gem, .ph-sky[data-graph="pixelfield"] .ph-gem::before { border-radius: 2px; }
-.ph-sky[data-graph="celestial"] .ph-gem { width: 18px; height: 18px; box-shadow: 0 0 14px rgba(242, 226, 190, 0.42); }
 .ph-stone-name { white-space: nowrap; text-shadow: 0 1px 12px rgba(0, 0, 0, 0.96), 0 0 18px rgba(0, 0, 0, 0.75); }
-.ph-stone.is-lit { pointer-events: auto; cursor: pointer; color: #fff8e6; z-index: 3; gap: 14px; }
+.ph-stone.is-lit { pointer-events: auto; cursor: pointer; color: #fff8e6; z-index: 3; gap: 8px; }
 .ph-stone.is-lit .ph-gem {
-  width: 46px; height: 46px; border: 1.5px solid #fff2c8; animation: ph-burn 3.2s ease-in-out infinite;
-  background:
-    radial-gradient(circle at 36% 32%, #ffffff 0%, #fff6d6 26%, #f6c96c 54%, #c67628 84%, #6a3610 100%);
-  box-shadow:
-    inset 0 0 0 3px rgba(255, 248, 220, 0.42),
-    0 0 28px 8px rgba(252, 206, 112, 0.74),
-    0 0 76px 22px rgba(244, 172, 70, 0.34);
+  width: 72px; height: 72px; color: #fae09e; opacity: 1;
+  filter: drop-shadow(0 0 12px rgba(252, 214, 128, 0.62)) drop-shadow(0 0 32px rgba(244, 178, 76, 0.34));
+  animation: ph-burn 3.4s ease-in-out infinite;
 }
-.ph-stone.is-lit .ph-gem::before {
-  inset: -13px; border: 1px dashed rgba(252, 222, 158, 0.56);
-  box-shadow: 0 0 24px rgba(248, 198, 108, 0.24);
-  animation: ph-orbit 34s linear infinite;
-}
-.ph-stone.is-lit .ph-gem::after {
-  inset: -24px; left: auto; top: auto; width: auto; height: auto;
-  border: 1px solid rgba(248, 212, 146, 0.22);
-  background: radial-gradient(circle, rgba(255, 224, 148, 0.16) 0%, transparent 68%);
-}
+.ph-stone.is-lit .ph-st-orbit { transform-origin: 0 0; animation: ph-orbit 42s linear infinite; }
 .ph-stone.is-lit:hover .ph-gem { transform: scale(1.06); }
 @keyframes ph-orbit { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 @keyframes ph-burn {
-  0%, 100% { box-shadow: inset 0 0 0 3px rgba(255, 248, 220, 0.42), 0 0 26px 7px rgba(250, 204, 108, 0.68), 0 0 68px 18px rgba(244, 174, 72, 0.28); }
-  50% { box-shadow: inset 0 0 0 3px rgba(255, 250, 228, 0.58), 0 0 36px 11px rgba(255, 224, 144, 0.88), 0 0 92px 28px rgba(246, 186, 86, 0.42); }
+  0%, 100% { filter: drop-shadow(0 0 10px rgba(252, 214, 128, 0.54)) drop-shadow(0 0 28px rgba(244, 178, 76, 0.28)); }
+  50% { filter: drop-shadow(0 0 16px rgba(255, 228, 152, 0.82)) drop-shadow(0 0 42px rgba(246, 188, 88, 0.44)); }
 }
 .ph-stone.is-lit .ph-stone-name {
   font-family: "IM Fell Double Pica", "Newsreader", Georgia, serif;
@@ -211,7 +182,10 @@ body.in-pharos #main { top: 0; background: #040404; }
 }
 @media (forced-colors: none) {
   .page.pharos .ph-stone.is-lit:is(:focus, :focus-visible) { outline: none !important; box-shadow: none !important; }
-  .page.pharos .ph-stone.is-lit:focus-visible .ph-gem { box-shadow: 0 0 0 3px rgba(255, 240, 194, 0.92), 0 0 32px 10px rgba(250, 204, 108, 0.82), 0 0 84px 22px rgba(244, 174, 72, 0.38); }
+  .page.pharos .ph-stone.is-lit:focus-visible .ph-gem {
+    filter: drop-shadow(0 0 0 rgba(0,0,0,0)) drop-shadow(0 0 14px rgba(255, 236, 174, 0.96)) drop-shadow(0 0 36px rgba(248, 194, 96, 0.56));
+    outline: 1.5px solid rgba(255, 240, 194, 0.82); outline-offset: 6px; border-radius: 50%;
+  }
 }
 
 .ph-stone-card {
@@ -243,10 +217,12 @@ body.in-pharos #main { top: 0; background: #040404; }
   pointer-events: auto; display: grid; grid-template-columns: minmax(0, 1.42fr) minmax(220px, 0.64fr);
   gap: clamp(22px, 2.4vw, 36px); align-items: start; width: min(980px, 59vw);
 }
+.ph-desk.is-quoted { grid-template-columns: minmax(0, 1fr); width: min(740px, 48vw); }
 .ph-sheet {
   display: flex; flex-direction: column; max-height: 76vh; box-sizing: border-box;
   padding: clamp(24px, 2.6vw, 42px) clamp(24px, 2.8vw, 44px) 20px;
-  background: radial-gradient(ellipse 84% 88% at 24% 22%, #fcf6e8 0%, #f3e9d4 58%, #e4d5b7 100%);
+  background-color: #f4ebd6;
+  background-image: radial-gradient(ellipse 84% 88% at 24% 22%, #fcf6e8 0%, #f3e9d4 58%, #e6d8bc 100%);
   color: #1f1a15; border-radius: 2px;
   box-shadow:
     3px 0 0 #cfbe9c, 0 3px 0 #c9b794,
@@ -261,12 +237,21 @@ body.in-pharos #main { top: 0; background: #040404; }
 }
 .ph-sheet-quote {
   flex: 0 1 auto; max-height: min(26vh, 175px); overflow-y: auto; scrollbar-width: thin;
-  margin: 0 0 14px; padding: 2px 6px 2px 16px; border-left: 2px solid rgba(169, 62, 25, 0.52);
+  margin: 0 0 14px; padding: 2px 6px 2px 16px; border-left: 2px solid rgba(169, 62, 25, 0.56);
   font-family: var(--f-text, "Newsreader", Georgia, serif); color: #261f18;
+  animation: ph-quote-arrive 260ms ease-out;
 }
+@keyframes ph-quote-arrive { from { opacity: 0; transform: translateX(18px); } to { opacity: 1; transform: none; } }
 .ph-sheet-quote[hidden] { display: none; }
 .ph-sq-text { margin: 0 0 6px; font-style: italic; font-size: clamp(15.5px, 1.05vw, 20px); line-height: 1.5; }
+.ph-sq-foot { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .ph-sq-src { margin: 0; font-size: clamp(14px, 0.9vw, 16px); color: #6b5842; }
+.ph-unquote-btn {
+  padding: 2px 0; border: 0; background: transparent; color: #7a5c40;
+  font-family: "Newsreader", Georgia, serif; font-size: 13.5px; cursor: pointer;
+  text-decoration: underline; text-underline-offset: 3px; text-decoration-color: rgba(122, 92, 64, 0.45);
+}
+.ph-unquote-btn:hover { color: #8f3516; text-decoration-color: #8f3516; }
 .ph-editor {
   flex: 1 1 130px; width: 100%; min-height: clamp(100px, 20vh, 300px); border: 0; outline: 0; resize: none; background: transparent;
   color: #1e1914; font-family: var(--f-you, "Newsreader", Georgia, serif);
@@ -291,10 +276,8 @@ body.in-pharos #main { top: 0; background: #040404; }
   padding: 16px 18px; background: linear-gradient(155deg, #f9f2e1 0%, #ede0c4 100%);
   border-left: 3px solid #a93e19; color: #211b15; border-radius: 2px;
   box-shadow: 0 16px 42px rgba(0, 0, 0, 0.68), 0 0 38px rgba(244, 198, 120, 0.16);
-  transition: opacity 280ms ease, transform 280ms ease;
 }
-.ph-carry.is-quoted { opacity: 0.42; transform: translateY(4px) scale(0.97); }
-.ph-carry.is-quoted:hover, .ph-carry.is-quoted:focus-within { opacity: 0.84; }
+.ph-carry[hidden] { display: none; }
 .ph-carry-quote {
   margin: 0 0 12px; font-family: "Newsreader", Georgia, serif; font-style: italic;
   font-size: clamp(14.5px, 0.92vw, 16.5px); line-height: 1.5; color: #241e17;
@@ -315,11 +298,11 @@ body.in-pharos #main { top: 0; background: #040404; }
   .ph-s1, .ph-s3 { align-items: center; padding: 5vh 4vw 13vh 4vw; }
   .ph-spread { grid-template-columns: 1fr; width: 92vw; max-height: 72vh; padding: 22px 20px; }
   .ph-gutter, .ph-page-right { display: none; }
-  .ph-stone { font-size: 13px; padding: 3px 6px; gap: 4px; }
-  .ph-gem { width: 16px; height: 16px; }
-  .ph-stone.is-lit .ph-gem { width: 26px; height: 26px; }
+  .ph-stone { font-size: 13px; padding: 3px 6px; gap: 3px; }
+  .ph-gem { width: 26px; height: 26px; }
+  .ph-stone.is-lit .ph-gem { width: 46px; height: 46px; }
   .ph-stone-card { left: 50%; top: 44%; width: 86vw; max-height: 25vh; }
-  .ph-desk { grid-template-columns: 1fr; width: 92vw; gap: 14px; }
+  .ph-desk, .ph-desk.is-quoted { grid-template-columns: 1fr; width: 92vw; gap: 14px; }
   .ph-sheet { max-height: 62vh; }
   .ph-editor { min-height: 90px; }
 }
@@ -466,6 +449,6 @@ body.in-pharos-setup #places a[href="#discovery"] { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ph-station, .ph-stone-card, .ph-gem, .ph-stone.is-lit .ph-gem, .ph-stone.is-lit .ph-gem::before, .ph-sunrise { animation: none; }
-  .ph-s1, .ph-spark, .ph-win-frame, .ph-carry { transition: none; }
+  .ph-station, .ph-stone-card, .ph-gem, .ph-stone.is-lit .ph-gem, .ph-stone.is-lit .ph-st-orbit, .ph-sheet-quote, .ph-sunrise { animation: none; }
+  .ph-s1, .ph-spark, .ph-win-frame { transition: none; }
 }

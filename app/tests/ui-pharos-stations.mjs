@@ -82,9 +82,17 @@ try {
       throw new Error('Station 2 opened card check failed: ' + JSON.stringify(cardCheck));
     }
 
-    // Continue into Station 3: Quote renders a rich quote block (no Markdown signs) and fits cleanly at 960x640
+    // Continue into Station 3: Quote moves passage into sheet and hides right card; Undo brings card back cleanly
     await page.locator('.ph-card-next').click();
     await page.waitForSelector('.ph-s3 .ph-editor');
+    await page.locator('.ph-quote-btn').click();
+    if (!(await page.evaluate(() => document.querySelector('.ph-carry')?.hidden === true))) {
+      throw new Error('Right quote card should vanish once quoted into the sheet');
+    }
+    await page.locator('.ph-unquote-btn').click();
+    if (!(await page.evaluate(() => document.querySelector('.ph-carry')?.hidden === false && document.querySelector('.ph-sheet-quote')?.hidden === true))) {
+      throw new Error('Undo in the sheet did not bring back the quote card');
+    }
     await page.locator('.ph-quote-btn').click();
     await page.setViewportSize({ width: 960, height: 640 });
     const s3Quote = await page.evaluate(() => {

@@ -449,7 +449,13 @@ export function createPharosScene(canvas, opts = {}) {
           const rMask = smoothstep(0.22, 0.68, ripple + lit * 0.12);
           let gAmt = clamp((lit - 0.08) * 1.32 * pMask * rMask, 0, 1);
           if (gAmt > 0.01) {
-            if (station > 0) {
+            if (station === 1 && W > 760) {
+              // Paper is opaque: keep sea glitter clear of the open book's footprint (even during fade-in),
+              // leaving only a soft warm reflection below the book's lower edge.
+              const bookL = W * 0.34, bookR = W * 0.96, bookBot = H * 0.875;
+              if (xm > bookL && xm < bookR && yBase < bookBot) gAmt = 0;
+            }
+            if (station > 0 && gAmt > 0.01) {
               const cueX = W * (W <= 760 ? 0.50 : 0.58), cueY = H - (W <= 760 ? 70 : clamp(H * 0.046, 28, 58) + 16);
               const cd = Math.hypot((xm - cueX) / (W <= 760 ? 175 : 250), (yBase - cueY) / 50);
               gAmt *= smoothstep(0.50, 1.55, cd);
