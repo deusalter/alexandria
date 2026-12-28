@@ -118,7 +118,9 @@ await check('a speech keeps its speaker whatever else the block is called, a not
   const v = setBlock({ kind: 'verse', lines: ['First line', 'Second line'], refs: [{ at: 11, id: 'f', mark: '1' }] }), e = setBlock({ kind: 'verse', text: 'abc\n\ndef' }), r = rangeOf(e, 4, 5);
   const letter = setBlock({ kind: 'letter', dateline: 'London', salutation: 'Dear Sir,', signature: 'J.', text: 'London\nDear Sir,\nWords.\nJ.' }), table = setBlock({ kind: 'table', text: 'a b', rows: [['a', 'b']] });
   const book = document.createElement('div'); book.className = 'book'; book.append(letter); document.body.append(book); const lines = [...letter.children].map((x) => x.getBoundingClientRect()), date = getComputedStyle(letter.children[0]).textAlign; book.remove(); if (date !== 'end' || !lines.every((x, i) => !i || x.top >= lines[i - 1].bottom - 1)) return 'lines of a letter run together';
-  if (letter.textContent !== 'LondonDear Sir,Words.J.' || letter.children[0].className !== 'line dateline' || table._text !== '') return [letter.outerHTML, table._text];
+  if (letter.textContent !== 'LondonDear Sir,Words.J.' || letter.children[0].className !== 'line dateline') return letter.outerHTML;
+  // Both cells can be marked, in the offsets of the original block.
+  if (table._text !== 'a\tb' || rangeOf(table, 2, 3).toString() !== 'b') return [table.outerHTML, table._text];
   return [speech.className, speech.querySelector('.speaker').textContent, v.children[1].firstElementChild.className, offsetAt(v, v.children[1], 0), offsetAt(v, v.children[0], v.children[0].childNodes.length), r.collapsed, offsetAt(e, r.startContainer, r.startOffset)];
 }, ['blk speech', 'Socrates ', 'fnref', 11, 10, true, 5]);
 

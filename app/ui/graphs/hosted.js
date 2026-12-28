@@ -54,7 +54,7 @@ const legend = () => {
   const l = document.getElementById('legend');
   return l && !l.hidden && getComputedStyle(l).pointerEvents !== 'none' ? l : null;
 };
-const OURS = ['light', 'find', 'go', 'link', 'clear', 'room', 'whole', 'nearer', 'further', 'index', 'pan', 'restore'];
+const OURS = ['light', 'find', 'go', 'link', 'clear', 'room', 'whole', 'nearer', 'further', 'index', 'pan', 'restore', 'inspect'];
 if (HOSTED) {
   addEventListener('keydown', e => {
     if (!e.isTrusted) return;
@@ -176,7 +176,31 @@ export function hosted(g) {
     regionLit = false,
     before = null, // the view you had when you began to follow something
     away = false, // you went somewhere in it, by hand or by what you chose
-    pushed = null; // where the pointer went down
+    pushed = null, // where the pointer went down
+    opening = null, // { id, timer } while easing slightly nearer before opening
+    flashId = null, // briefly lit item after returning via Back
+    flashTimer = null;
+  const OPEN_KINDS = new Set(['work', 'manuscript', 'note', 'passage', 'scene', 'memory', 'character']);
+  const isOpenable = i => i >= 0 && i < nodes.length && OPEN_KINDS.has(nodes[i].type) && Boolean(nodes[i].ref || nodes[i].id);
+  const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const cancelOpening = () => {
+    if (!opening) return;
+    clearTimeout(opening.timer);
+    opening = null;
+  };
+  const cancelFlash = (clearLight = false) => {
+    if (flashTimer) {
+      clearTimeout(flashTimer);
+      flashTimer = null;
+    }
+    if (flashId) {
+      flashId = null;
+      if (clearLight && !regionLit && chosen < 0 && chosenLink < 0) {
+        g.light(null);
+        wake();
+      }
+    }
+  };
 
   const about = i => {
     const n = nodes[i];
@@ -229,17 +253,35 @@ export function hosted(g) {
     freed();
     home();
   };
-  const went = () => (away = true);
+  const went = () => {
+    cancelFlash(true);
+    away = true;
+  };
   const move = (dx, dy) => (went(), g.move(dx, dy)),
     zoom = times => (went(), g.zoom(times));
+  const zoomNear = (times, x, y) => {
+    went();
+    if (g.zoomAt && x != null && y != null) g.zoomAt(times, x, y);
+    else g.zoom(times);
+    wake();
+  };
   addEventListener('wheel', went, { capture: true, passive: true });
-  addEventListener('pointerdown', e => (pushed = e.button ? null : [e.clientX, e.clientY]), true);
+  addEventListener(
+    'pointerdown',
+    e => {
+      cancelFlash(true);
+      pushed = e.button ? null : [e.clientX, e.clientY];
+    },
+    true,
+  );
   addEventListener('pointermove', e => pushed && e.buttons & 1 && Math.hypot(e.clientX - pushed[0], e.clientY - pushed[1]) > 4 && went(), true);
   addEventListener('resize', freed);
   // The app's card is there while something is chosen: the legend stands beside it.
   const beside = () => document.documentElement.style.setProperty('--beside', `${chosen >= 0 || chosenLink >= 0 ? room.right : 0}px`);
 
   function choose(i, seek = false) {
+    cancelOpening();
+    cancelFlash(false);
     chosenChapter = null;
     if (chosenLink >= 0) g.chooseLink((chosenLink = -1));
     g.choose((chosen = i));
@@ -332,6 +374,8 @@ export function hosted(g) {
     say({ type: 'graph.select', node: { ...about(i), tied: allTies.length, ties: allTies.slice(0, TIES) } });
   }
   function chooseLink(k) {
+    cancelOpening();
+    cancelFlash(false);
     chosenChapter = null;
     if (chosen >= 0) g.choose((chosen = -1));
     g.chooseLink((chosenLink = k));
@@ -341,11 +385,14 @@ export function hosted(g) {
   }
   /** Lets go of what is chosen. True if something was. */
   function clear({ back = false, quiet = false } = {}) {
-    const had = chosen >= 0 || chosenLink >= 0 || regionLit;
+    cancelOpening();
+    const hadFlash = !!flashId;
+    cancelFlash(false);
+    const had = chosen >= 0 || chosenLink >= 0 || regionLit || hadFlash;
     chosenChapter = null;
     if (chosenLink >= 0) g.chooseLink((chosenLink = -1));
     if (chosen >= 0) g.choose((chosen = -1));
-    if (regionLit) {
+    if (regionLit || hadFlash) {
       regionLit = false;
       g.light(null);
     }
@@ -385,13 +432,92 @@ export function hosted(g) {
       el.style.boxShadow = `inset 0 0 0 1.5px ${inks[1]}, inset 0 0 0 3px ${inks[0]}, inset 0 0 0 4.5px ${inks[1]}`;
     });
   }
-  const open = i => i >= 0 && say({ type: 'graph.open', id: about(i).id });
+  function openWithMotion(i, x = null, y = null, { instant = false } = {}) {
+    if (i < 0 || i >= nodes.length) return false;
+    const id = about(i).id;
+    if (opening && opening.id === id) return true;
+    cancelOpening();
+    cancelFlash(false);
+    const snap = { view: g.view(), away };
+    if (instant || reducedMotion()) {
+      say({ type: 'graph.open', id, view: snap.view, away: snap.away });
+      return true;
+    }
+    g.light(new Set([i]));
+    const pt = x != null && y != null ? [x, y] : g.at(i);
+    if (g.nearerTo) g.nearerTo(i, pt?.[0], pt?.[1], 220);
+    else if (g.zoomAt && pt) g.zoomAt(1.24, pt[0], pt[1]);
+    else g.zoom(1.24);
+    wake();
+    const timer = setTimeout(() => {
+      opening = null;
+      say({ type: 'graph.open', id, view: snap.view, away: snap.away });
+    }, 220);
+    opening = { id, timer };
+    return true;
+  }
+  const open = (i, x = null, y = null) => openWithMotion(i, x, y);
 
   does = {
     light(m) {
+      cancelFlash(false);
       const lit = Array.isArray(m.ids) ? new Set(m.ids.map(id => where.get(id)).filter(i => i !== undefined)) : null;
       g.light(lit);
       return !m.ids || lit.size > 0;
+    },
+    restore(m) {
+      cancelOpening();
+      cancelFlash(false);
+      chosenChapter = null;
+      if (chosenLink >= 0) g.chooseLink((chosenLink = -1));
+      if (chosen >= 0) g.choose((chosen = -1));
+      regionLit = false;
+      before = null;
+      beside();
+      if (m.view != null) {
+        if (g.restore) g.restore(m.view);
+        else g.giveBack(m.view);
+      }
+      away = Boolean(m.away);
+      if (m.selected && where.has(m.selected)) {
+        choose(where.get(m.selected), false);
+      } else if (m.selected && folderById.has(m.selected)) {
+        const f = folderById.get(m.selected);
+        if (f && f.members.length) {
+          regionLit = true;
+          g.light(new Set(f.members));
+        }
+      } else if (m.flashId && (where.has(m.flashId) || collapsedChapterById.has(m.flashId))) {
+        const index = where.get(m.flashId) ?? collapsedChapterById.get(m.flashId).workIdx;
+        flashId = nodes[index].ref || nodes[index].id;
+        g.light(new Set([index]));
+        flashTimer = setTimeout(() => cancelFlash(true), 2200);
+      } else {
+        g.light(null);
+      }
+      if (!away) home();
+      return true;
+    },
+    inspect() {
+      if (chosen >= 0 || chosenLink >= 0) {
+        clear({ back: true });
+        return true;
+      }
+      const h = g.hovered?.() ?? -1;
+      if (h >= 0) {
+        choose(h, false);
+        return true;
+      }
+      if (flashId && where.has(flashId)) {
+        choose(where.get(flashId), false);
+        return true;
+      }
+      const top = indexNodes()[0];
+      if (top && where.has(top.id)) {
+        choose(where.get(top.id), true);
+        return true;
+      }
+      return false;
     },
     find(m) {
       const words = plain(m.text).split(' ').filter(Boolean);
@@ -474,21 +600,6 @@ export function hosted(g) {
     further: () => zoom(1 / 1.5),
     index: () => void say({ type: 'graph.index', nodes: indexNodes() }),
     pan: m => void move(Number(m.dx) || 0, Number(m.dy) || 0),
-    restore(m) {
-      if (m.view != null) {
-        g.giveBack(m.view);
-        away = Boolean(m.away);
-      }
-      if (m.selected && where.has(m.selected)) {
-        choose(where.get(m.selected), false);
-      } else if (m.selected && folderById.has(m.selected)) {
-        const f = folderById.get(m.selected);
-        if (f && f.members.length) {
-          regionLit = true;
-          g.light(new Set(f.members));
-        }
-      }
-    },
   };
   const STEPS = { ArrowLeft: [-0.12, 0], ArrowRight: [0.12, 0], ArrowUp: [0, -0.12], ArrowDown: [0, 0.12] };
   answer = e => {
@@ -496,11 +607,19 @@ export function hosted(g) {
     else if (e.key === '+' || e.key === '=') zoom(1.35);
     else if (e.key === '-') zoom(1 / 1.35);
     else if (e.key === '0') whole();
+    else if (e.key === 'i' || e.key === 'I') does.inspect();
     else if (e.key === 'Enter' && (chosenChapter || chosen >= 0)) {
-      if (chosenChapter) say({ type: 'graph.open', id: chosenChapter });
-      else open(chosen);
+      if (chosenChapter) say({ type: 'graph.open', id: chosenChapter, view: g.view(), away });
+      else openWithMotion(chosen);
     }
-    else if (e.key === 'Escape') return clear({ back: true });
+    else if (e.key === 'Escape') {
+      if (clear({ back: true })) return true;
+      if (away) {
+        whole();
+        return true;
+      }
+      return false;
+    }
     else return false;
     wake();
     return true;
@@ -512,19 +631,60 @@ export function hosted(g) {
     resting: g.sched.isResting,
     legend: () => !!legend(),
     away: () => away,
+    flashing: () => flashId,
+    openThreshold: 6,
     picture: how => pictureOf(g.sched, how),
-    lit: () => (chosenLink >= 0 ? [about(edges[chosenLink].source), about(edges[chosenLink].target)] : chosen >= 0 ? [about(chosen)] : []),
+    lit: () => (chosenLink >= 0 ? [about(edges[chosenLink].source), about(edges[chosenLink].target)] : chosen >= 0 ? [about(chosen)] : flashId && where.has(flashId) ? [about(where.get(flashId))] : []),
   });
   say({ type: 'graph.ready', index: indexNodes() });
   return {
-    /** The pointer went down and up on node i, or on none: then a link under it, or nothing, which lets go. */
-    pressed(i, x, y) {
-      if (i >= 0) return choose(i);
+    /** Single press: opens openable targets >= 6 px directly; zooms nearer for < 6 px dots; inspects links or clears on empty space. */
+    pressed(i, x, y, opts = {}) {
+      cancelFlash(true);
+      if (i >= 0) {
+        if (opts.size != null && opts.size < 6 && !g.atMaxZoom?.()) {
+          zoomNear(1.85, x, y);
+          return;
+        }
+        if (opts.openable !== false && isOpenable(i)) {
+          openWithMotion(i, x, y);
+          return;
+        }
+        return choose(i);
+      }
       const k = g.pickLink(x, y);
       if (k >= 0) chooseLink(k);
       else clear();
     },
-    opened: open,
+    /** Right press: opens the inspect card for a thing or link without navigating away. */
+    inspect(i, x, y) {
+      cancelOpening();
+      cancelFlash(false);
+      if (i >= 0) {
+        choose(i);
+        wake();
+        return;
+      }
+      const k = g.pickLink(x, y);
+      if (k >= 0) chooseLink(k);
+      else clear();
+      wake();
+    },
+    /** Double press: opens an openable target (no duplicate open), or zooms nearer on clusters/empty space (resets at max zoom). */
+    doublePressed(i, x, y, opts = {}) {
+      if (opening) return;
+      if (i >= 0 && opts.openable !== false && isOpenable(i) && !(opts.size != null && opts.size < 6)) {
+        openWithMotion(i, x, y, { instant: true });
+        return;
+      }
+      if (g.atMaxZoom?.()) {
+        whole();
+        wake();
+        return;
+      }
+      zoomNear(1.85, x, y);
+    },
+    opened: (i, x, y) => openWithMotion(i, x, y, { instant: true }),
     /** A press that chooses nothing took you somewhere. */
     went,
     /** Another one took you back to where you see all of it. */
