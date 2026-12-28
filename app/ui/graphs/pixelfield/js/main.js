@@ -537,23 +537,23 @@ const foot = () => (HOSTED ? Math.min(64, Hc * 0.12) : 0);   // the app's line s
 let below = 0, belowLine = 0;   // how much of the foot the app says it covers
 /** How large the title of a large shape is written, in the window's pixels. */
 const titlePx = (share) => Math.max(22, Math.round(Math.min(Wc, Hc) * share));
-/** What the only book covers on the map, from the tip of its hill to the last ring on the water round it. */
+/** What the hills cover on the map, from the tip of its hill to the last ring on the water round it. */
 let only = null;
-function reachOfOnly() {
+function shoreline() {
   const { D, m, wide } = ground(), r = [Infinity, Infinity, -Infinity, -Infinity];
   for (let y = 0; y < m; y++) for (let x = 0; x < m; x++) {
     const d = D[y * m + x]; if (d < 0.0041) continue;   // where the swell ends (gl.js)
     const wx = bounds[0] + x * wide, wy = bounds[1] + y * wide;
     r[0] = Math.min(r[0], wx); r[1] = Math.min(r[1], wy - stepOf(1 - Math.exp(-d)) / 6 * high); r[2] = Math.max(r[2], wx); r[3] = Math.max(r[3], wy);
   }
-  return only = r[0] <= r[2] ? [r[0] - wide, r[1] - wide, r[2] + wide, r[3] + wide] : null;   // it ends somewhere before the next point of the grid
+  return r[0] <= r[2] ? [r[0] - wide, r[1] - wide, r[2] + wide, r[3] + wide] : null;   // it ends somewhere before the next point of the grid
 }
 /** One book fills the window by itself: seen whole, with its name on a line of its own between it and what the app covers at the foot. */
 function fitOnly() {
   const top = 12, floor = Math.max(foot(), below) + 4, name = Math.ceil(1.35 * titlePx(0.035)) + 26;
   for (const again of [false, true]) {
     if (again) measureHigh(); else high = 0;
-    const own = reachOfOnly(); if (!own) return false;
+    const own = only = shoreline(); if (!own) return false;
     let [x0, y0, x1, y1] = own, line = name;
     if (notePlot) { x0 = Math.min(x0, world.mx0); y0 = Math.min(y0, world.my0); x1 = Math.max(x1, world.mx1); if (world.my1 > y1) { line = Math.max(0, name - (world.my1 - y1) * z0); y1 = world.my1; } }
     const free = Hc - top - floor - line;
@@ -575,6 +575,20 @@ function fit(snap) {
     : Math.min((Wc - padX) / (w * 1.04), (Hc - padY) / (h * 1.05));
   home = { x: (x0 + x1) / 2 + (EMBED ? 0 : 8 / z0), y: (y0 + y1) / 2 - (EMBED ? 0 : 4 / z0) + footGap / 2 / z0, z: z0 };
   if (EMBED && C === 1) fitOnly();
+  else if (EMBED && !snap && C > 1 && Wc >= 1440 && Hc >= 800) {
+    // The layout bounds include empty space around each hill. Fit the visible shore instead.
+    measureHigh();
+    const r = shoreline();
+    if (r) {
+      if (notePlot) {
+        const { x, y, w, h } = notePlot;
+        r[0] = Math.min(r[0], x - w / 2); r[2] = Math.max(r[2], x + w / 2);
+        r[1] = Math.min(r[1], y - h / 2); r[3] = Math.max(r[3], y + h / 2);
+      }
+      z0 = Math.min((Wc - 180) / (r[2] - r[0]), (Hc - 180) / (r[3] - r[1]));
+      home = { x: (r[0] + r[2]) / 2, y: (r[1] + r[3]) / 2, z: z0 };
+    }
+  }
   if (snap) { cam.x = home.x; cam.y = home.y; cam.logZ = cam.tLogZ = Math.log(z0); }
 }
 const ratio = () => zoom() / z0;
