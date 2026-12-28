@@ -47,13 +47,13 @@ export function faces(archiveDir, db) {
     shown = db.prepare(
       `SELECT l.resolved_path AS path FROM links l JOIN files f ON f.path = l.resolved_path
        WHERE l.source_path = ? AND f.kind = 'image' AND l.line <= ? ORDER BY l.line, l.id LIMIT 1`,
-    ),
-    lookup = getCachedLookup(archiveDir, db);
+    );
+  let lookup; // Only a named picture in the properties needs the link resolver.
   return (r) => {
     const properties = r.properties || json(r.frontmatter_json, {}),
       named = fileIn(said(properties, PICTURE))
         .filter(Boolean)
-        .map((target) => resolveLinkTarget(lookup, { target }, r.path).resolvedPath)
+        .map((target) => resolveLinkTarget(lookup ||= getCachedLookup(archiveDir, db), { target }, r.path).resolvedPath)
         .find(isPicture),
       head = JSON.stringify(properties, null, 1).split('\n').length; // about as many lines as its properties take
     return named || shown.get(r.path, head + TOP)?.path || null;

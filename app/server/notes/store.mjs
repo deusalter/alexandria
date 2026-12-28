@@ -796,6 +796,19 @@ export async function getNotesTree(
   };
 }
 
+// Projects use the same first 5,000 files as listNotes, filtering by kind
+// after the limit. Unlike the live chapter view, they need a complete list.
+// These rows are for the person's window only. They carry no permissions.
+export async function projectNotes(archiveDir, { foldersOnly = false } = {}) {
+  const { db } = await ensureNoteIndexReady(archiveDir);
+  const fields = foldersOnly ? 'folder' : 'path, folder, title, opening, mtime_ms';
+  return db.prepare(`
+    SELECT ${fields} FROM
+      (SELECT path, folder, title, opening, mtime_ms, kind FROM files ORDER BY path LIMIT 5000)
+    WHERE kind = 'markdown' ORDER BY path
+  `).all();
+}
+
 // Keep the same page and order as the former Studio request, without
 // serialising every field for notes outside the selected chapter.
 export async function studioNotes(archiveDir) {
