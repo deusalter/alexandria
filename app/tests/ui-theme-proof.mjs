@@ -46,70 +46,6 @@ try {
     const p = await open(`#library/${id}/details`); await shelf(p); assert.equal(await p.locator('.p-words').count(), 0);
     assert.equal(await p.locator('.st-book').getAttribute('aria-label').then((x) => !!x), true); await p.context().close();
   });
-  await runner.check('sheets carry lighter stock with a veil behind Contents, none behind Type, whole-sentence samples, inset Contents numbers, and a quiet night fore-edge', async () => {
-    const para = 'At North Breakwater, Aldous Fen paused beside the granite wall and examined the salt-warped ledger while the tide receded across the shingle. Across the sound the signal-house kept its watch through the long January darkness, recording every brigantine in a narrow ledger bound in oiled canvas beside the brass chronometer.';
-    const longBook = createSampleEpub({
-      title: 'The Winter Meridian', author: 'Harriet Oakhurst',
-      chapters: Array.from({ length: 14 }, (_, i) => ({ title: `Chapter ${i + 1}. Sounding ${i + 1}`, body: Array(16).fill(para) })),
-    });
-    const imported = await importEpubApi(srv.baseUrl, longBook, 'meridian-sheets.epub', srv.token);
-    await fetch(srv.baseUrl + '/api/state', {
-      method: 'PATCH', headers: { ...srv.headers, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ theme: 'proof', light: 'night', type: { size: 20, leading: 1.56, chars: 66, edge: 'even', turned: true, numbers: false } }),
-    });
-    const p = await open(`#reader/${imported.texts[1]}`, 'night', [1920, 1080]);
-    await p.waitForSelector('.book .blk');
-    if (!await p.evaluate(() => document.querySelector('.book')?.classList.contains('turned'))) {
-      await p.locator('button.foot-pages:not(.foot-full)').first().click();
-      await p.waitForSelector('.book.turned .blk');
-    }
-    await p.keyboard.press('ArrowRight');
-    await p.waitForTimeout(200);
-    const fore = await p.evaluate(() => {
-      const s = document.querySelector('.leaf-stack.right');
-      return s ? { w: s.getBoundingClientRect().width, bg: getComputedStyle(s).backgroundImage } : null;
-    });
-    assert.ok(fore && fore.w > 0 && fore.bg.includes('rgb(22, 24, 30)') && fore.bg.includes('rgb(9, 10, 13)'), `quiet night fore-edge expected: ${JSON.stringify(fore)}`);
-    // Type sheet: distinct lighter stock, NO veil over the page, sample starts on a whole sentence
-    await p.keyboard.press('y');
-    await p.waitForSelector('.type-sheet:not([hidden]) .face-option b');
-    const typeCheck = await p.evaluate(() => {
-      const host = document.querySelector('.reading-host'), sheet = document.querySelector('.type-sheet');
-      const pageBg = getComputedStyle(document.body).backgroundColor, sheetBg = getComputedStyle(sheet).backgroundColor;
-      const veil = getComputedStyle(host, '::after').content;
-      const sample = document.querySelector('.type-sheet .face-option b')?.textContent?.trim() || '';
-      return { pageBg, sheetBg, veil, sample };
-    });
-    assert.notEqual(typeCheck.sheetBg, typeCheck.pageBg, `Type sheet must use lighter stock: ${JSON.stringify(typeCheck)}`);
-    assert.equal(typeCheck.veil, 'none', `Type sheet must not veil the page behind: ${JSON.stringify(typeCheck)}`);
-    assert.ok(/^(At North Breakwater|Across the sound)/.test(typeCheck.sample), `Type sample must start at a sentence beginning: ${JSON.stringify(typeCheck.sample)}`);
-    await p.keyboard.press('Escape');
-    await p.waitForSelector('.type-sheet', { state: 'hidden' });
-    // Contents at 1920 then 1280: veil steps back (half as strong at 1280), numbers inset >= 20px, current-row bar at 0px
-    await p.keyboard.press('c');
-    await p.waitForSelector('.page-panel:not([hidden]) .pp-n');
-    const veilWide = await p.evaluate(() => getComputedStyle(document.querySelector('.reading-host'), '::after').backgroundColor);
-    await p.setViewportSize({ width: 1280, height: 800 });
-    await p.waitForTimeout(200);
-    const contents1280 = await p.evaluate(() => {
-      const host = document.querySelector('.reading-host'), panel = document.querySelector('.page-panel');
-      const veil = getComputedStyle(host, '::after').backgroundColor;
-      const ten = [...panel.querySelectorAll('.pp-n')].find((x) => x.textContent.trim() === '10');
-      const here = panel.querySelector('.pp-row.here');
-      return {
-        panelBg: getComputedStyle(panel).backgroundColor,
-        pageBg: getComputedStyle(document.body).backgroundColor,
-        veil,
-        tenLeft: ten ? Math.round(ten.getBoundingClientRect().left) : -1,
-        hereLeft: here ? Math.round(here.getBoundingClientRect().left) : -1,
-      };
-    });
-    assert.notEqual(contents1280.panelBg, contents1280.pageBg, 'Contents sheet must differ from page ground');
-    assert.ok(veilWide.includes('0.5') && contents1280.veil.includes('0.25'), `veil must halve at 1280: wide=${veilWide} narrow=${contents1280.veil}`);
-    assert.ok(contents1280.tenLeft >= 20, `Contents number "10" must be inset at 1280: ${JSON.stringify(contents1280)}`);
-    assert.equal(contents1280.hereLeft, 0, `current-row bar stays at left edge: ${JSON.stringify(contents1280)}`);
-    await p.context().close();
-  });
   await runner.check('the opening initial stands flush left and clear below, and short-title plates keep clear of the label above', async () => {
     const longPara = 'At North Breakwater, Aldous Fen paused beside the granite wall and examined the salt-warped ledger while the tide receded across the shingle. Nothing in the harbor moved except the pale lanterns reflected in the black water, and Bramwell waited by the slipway with a folded chart tucked beneath one arm. For three winters they had recorded every sounding along the eastern reach, trusting only the marks cut directly into stone where no storm could shift a fathom.';
     const shyPara = 'When the extraordinary circumstances surrounding the disappearance became clear he paused beside the granite wall and examined the salt-warped ledger while the tide receded across the shingle. Nothing in the harbor moved except the pale lanterns reflected in the black water, and Bramwell waited by the slipway with a folded chart tucked beneath one arm.';
@@ -214,6 +150,74 @@ try {
     assert.equal(studioCheck.ink, 0, `title plate overlaps Studio CHAPTER 1 label: ${studioCheck.ink}`);
     assert.ok(studioCheck.labelNums.includes('lining-nums'), `Studio uppercase chapter label must use lining-nums: ${studioCheck.labelNums}`);
     await p.context().close();
+  });
+  await runner.check('sheets carry lighter stock with a veil behind Contents, none behind Type, whole-sentence samples, inset Contents numbers, and a quiet night fore-edge', async () => {
+    const para = 'At North Breakwater, Aldous Fen paused beside the granite wall and examined the salt-warped ledger while the tide receded across the shingle. Across the sound the signal-house kept its watch through the long January darkness, recording every brigantine in a narrow ledger bound in oiled canvas beside the brass chronometer.';
+    const longBook = createSampleEpub({
+      title: 'The Winter Meridian', author: 'Harriet Oakhurst',
+      chapters: Array.from({ length: 14 }, (_, i) => ({ title: `Chapter ${i + 1}. Sounding ${i + 1}`, body: Array(16).fill(para) })),
+    });
+    const imported = await importEpubApi(srv.baseUrl, longBook, 'meridian-sheets.epub');
+    await fetch(srv.baseUrl + '/api/state', {
+      method: 'PATCH', headers: { ...srv.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ theme: 'proof', light: 'night', type: { size: 20, leading: 1.56, chars: 66, edge: 'even', turned: true, numbers: false } }),
+    });
+    const p = await open(`#reader/${imported.texts[1]}`, 'night', [1920, 1080]);
+    await p.waitForSelector('.book .blk');
+    if (!await p.evaluate(() => document.querySelector('.book')?.classList.contains('turned'))) {
+      await p.locator('button.foot-pages:not(.foot-full)').first().click();
+      await p.waitForSelector('.book.turned .blk');
+    }
+    await p.keyboard.press('ArrowRight');
+    await p.waitForTimeout(200);
+    const fore = await p.evaluate(() => {
+      const s = document.querySelector('.leaf-stack.right');
+      return s ? { w: s.getBoundingClientRect().width, bg: getComputedStyle(s).backgroundImage } : null;
+    });
+    assert.ok(fore && fore.w > 0 && fore.bg.includes('rgb(22, 24, 30)') && fore.bg.includes('rgb(9, 10, 13)'), `quiet night fore-edge expected: ${JSON.stringify(fore)}`);
+    // Type sheet: distinct lighter stock, NO veil over the page, sample starts on a whole sentence
+    await p.keyboard.press('y');
+    await p.waitForSelector('.type-sheet:not([hidden]) .face-option b');
+    const typeCheck = await p.evaluate(() => {
+      const host = document.querySelector('.reading-host'), sheet = document.querySelector('.type-sheet');
+      const pageBg = getComputedStyle(document.body).backgroundColor, sheetBg = getComputedStyle(sheet).backgroundColor;
+      const veil = getComputedStyle(host, '::after').content;
+      const sample = document.querySelector('.type-sheet .face-option b')?.textContent?.trim() || '';
+      return { pageBg, sheetBg, veil, sample };
+    });
+    assert.notEqual(typeCheck.sheetBg, typeCheck.pageBg, `Type sheet must use lighter stock: ${JSON.stringify(typeCheck)}`);
+    assert.equal(typeCheck.veil, 'none', `Type sheet must not veil the page behind: ${JSON.stringify(typeCheck)}`);
+    assert.ok(/^(At North Breakwater|Across the sound)/.test(typeCheck.sample), `Type sample must start at a sentence beginning: ${JSON.stringify(typeCheck.sample)}`);
+    await p.keyboard.press('Escape');
+    await p.waitForSelector('.type-sheet', { state: 'hidden' });
+    // Contents at 1920 then 1280: veil steps back (half as strong at 1280), numbers inset >= 20px, current-row bar at 0px
+    await p.keyboard.press('c');
+    await p.waitForSelector('.page-panel:not([hidden]) .pp-n');
+    const veilWide = await p.evaluate(() => getComputedStyle(document.querySelector('.reading-host'), '::after').backgroundColor);
+    await p.setViewportSize({ width: 1280, height: 800 });
+    await p.waitForTimeout(200);
+    const contents1280 = await p.evaluate(() => {
+      const host = document.querySelector('.reading-host'), panel = document.querySelector('.page-panel');
+      const veil = getComputedStyle(host, '::after').backgroundColor;
+      const ten = [...panel.querySelectorAll('.pp-n')].find((x) => x.textContent.trim() === '10');
+      const here = panel.querySelector('.pp-row.here');
+      return {
+        panelBg: getComputedStyle(panel).backgroundColor,
+        pageBg: getComputedStyle(document.body).backgroundColor,
+        veil,
+        tenLeft: ten ? Math.round(ten.getBoundingClientRect().left) : -1,
+        hereLeft: here ? Math.round(here.getBoundingClientRect().left) : -1,
+      };
+    });
+    assert.notEqual(contents1280.panelBg, contents1280.pageBg, 'Contents sheet must differ from page ground');
+    assert.ok(veilWide.includes('0.5') && contents1280.veil.includes('0.25'), `veil must halve at 1280: wide=${veilWide} narrow=${contents1280.veil}`);
+    assert.ok(contents1280.tenLeft >= 20, `Contents number "10" must be inset at 1280: ${JSON.stringify(contents1280)}`);
+    assert.equal(contents1280.hereLeft, 0, `current-row bar stays at left edge: ${JSON.stringify(contents1280)}`);
+    await p.context().close();
+    await fetch(srv.baseUrl + '/api/state', {
+      method: 'PATCH', headers: { ...srv.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: { turned: false } }),
+    });
   });
   await runner.check('no page threw an error', async () => assert.deepEqual(errors, []));
 } finally { await browser.close(); await srv.stop(); }
