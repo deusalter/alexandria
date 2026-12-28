@@ -100,17 +100,56 @@ export async function removeReading(root, selection) {
   return { trash };
 }
 
+// Shorten a sitting that counted while you were away. The original line is saved
+// in the archive trash first so one Step back restores it verbatim.
+export async function trimReading(root, selection) {
+  const { id, seconds } = selection || {};
+  if (typeof id !== 'string' || !id) throw httpError(400, 'Which sitting?');
+  if (!Number.isFinite(seconds) || seconds < 60) throw httpError(400, 'Choose at least a minute.');
+  const nextSeconds = Math.round(seconds);
+  const cuts = [], out = [];
+  for (const month of await months(root)) {
+    const source = await read(root, month);
+    let changed = false;
+    const lines = source.lines.map((line, i) => {
+      const row = parse(line);
+      if (!row || row.id !== id) return line;
+      if (nextSeconds >= row.seconds) throw httpError(400, 'That sitting is already shorter.');
+      out.push(JSON.stringify({ month, i, line, replaced: true }));
+      let raw = {};
+      try { raw = JSON.parse(line); } catch {}
+      const trimmed = {
+        ...raw,
+        seconds: nextSeconds,
+        end: new Date(Date.parse(row.start) + nextSeconds * 1000).toISOString(),
+        paceWords: 0,
+        paceSeconds: 0,
+      };
+      changed = true;
+      return JSON.stringify(trimmed);
+    });
+    if (changed) cuts.push({ month, source, lines });
+  }
+  if (!out.length) throw httpError(404, 'That reading is no longer here.');
+  const trash = trashNameStart() + 'reading-sessions.jsonl';
+  await atomicWriteFile(bin(root, trash), out.join('\n') + '\n', { lastLook() { holdsNow(bin(root, trash), null); } });
+  try {
+    for (const { month, source, lines } of cuts) await rewrite(root, month, source, lines);
+  } catch { return { trash, incomplete: true }; }
+  return { trash };
+}
+
 export async function restoreReading(root, trash) {
   const byMonth = new Map();
   try {
     const raw = await fs.readFile(bin(root, trash), 'utf8');
     for (const text of raw.trimEnd().split('\n')) {
-      const { month, i, line } = JSON.parse(text);
+      const { month, i, line, replaced } = JSON.parse(text);
       if (typeof month !== 'string' || !Number.isSafeInteger(i) || i < 0 || typeof line !== 'string' || /[\n\ufffd]/.test(line) || !parse(line))
         throw httpError(409, 'This reading cannot be restored.');
       location(root, month);
       if (!byMonth.has(month)) byMonth.set(month, []);
-      byMonth.get(month).push({ i, line });
+      byMonth.get(month).push({ i, line, replaced: replaced === true });
     }
   } catch (e) {
     if (e.statusCode) throw e;
@@ -119,9 +158,18 @@ export async function restoreReading(root, trash) {
   }
   for (const [month, back] of byMonth) await untilKept(async () => {
     const source = await read(root, month), { lines } = source;
-    const present = new Set(lines.map(line => parse(line)?.id)), before = lines.length;
-    for (const { i, line } of back) if (!present.has(parse(line).id)) lines.splice(i, 0, line);
-    if (lines.length !== before) await rewrite(root, month, source, lines);
+    let changed = false;
+    for (const { i, line, replaced } of back) {
+      const id = parse(line).id;
+      const at = lines.findIndex(existing => parse(existing)?.id === id);
+      if (replaced && at >= 0) {
+        if (lines[at] !== line) { lines[at] = line; changed = true; }
+      } else if (at < 0) {
+        lines.splice(Math.min(i, lines.length), 0, line);
+        changed = true;
+      }
+    }
+    if (changed) await rewrite(root, month, source, lines);
   });
   return { restored: true };
 }

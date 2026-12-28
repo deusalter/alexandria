@@ -1,317 +1,781 @@
-// Your reading. Nothing from this page is put in the corpus.
-import { A, api, openBook, openChapter } from '../archive.js';
-import { h, shape, twin } from '../dom.js';
-import { nothing, toast } from '../pieces.js';
-import { state } from '../state.js';
+// Your reading — The Line You Read.
+// Pure typography: the opening and closing words of every sitting you read,
+// set in each book's own face, sized by time, tracked by pace, inked by hour,
+// sinking to a hairline across days without reading.
+import { A, api } from '../archive.js';
+import { h, twin } from '../dom.js';
 import { hand } from '../hand.js';
+import { nothing, toast } from '../pieces.js';
+import { go } from '../router.js';
 import { store } from '../store.js';
-import { currentTheme } from '../themes.js';
-import { readingDays, pace, sum } from '../../reading/days.js';
-import { firstDays } from '../../reading/first-days.js';
-import { draw, months } from '../../reading/drawing.js';
+import { pace, readingDays, sum } from '../../reading/days.js';
+import {
+  blindWidth,
+  bookFace,
+  buildDayLines,
+  buildYearMonths,
+  formatDate,
+  formatHour,
+  hourBand,
+  lineScale,
+  missedDaysBetween,
+  MONTH_NAMES,
+  plainDuration,
+  plainPages,
+  sittingHref,
+  sittingWpm,
+  sizeScale,
+  timeLeftInBook,
+  totalPages,
+  trackingFor,
+  trimChoices,
+} from '../../reading/line.js';
 
-import { wordsAt } from '../../studio/count.js';
-import { textOf } from '../../reader/set.js';
+const bookTitle = id => A.get(id)?.short || A.get(id)?.title || 'A book no longer here';
+const wordBtn = (label, fn, attrs = {}) => h('button', { type: 'button', class: 'word', ...attrs, onclick: fn }, label);
 
-const title = id => A.get(id)?.short || A.get(id)?.title || 'A book no longer here';
-const date = key => new Date(key + 'T12:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
-const hour = iso => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).toLowerCase();
-const time = seconds => {
-  const m = Math.round(seconds / 60);
-  return m === 0 && seconds ? 'under a minute' : m < 60 ? m + ' min' : Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + m % 60 + ' min' : '');
-};
-async function reached(row, el) {
-  if (!A.get(row.book)) return;
-  if (!A.get(row.chapter)) await openBook(row.book);
-  const chapter = A.get(row.chapter);
-  if (!chapter || chapter.workId !== row.book) return;
-  const title = chapter.title || chapter.short || chapter.label || '';
-  el.textContent = title;
-  if (!row.words || row.from === row.to) return;
-  let a = Math.floor(row.from / 250) + 1, b = Math.ceil(row.to / 250);
-  if (row.printed) {
-    if (!A.isTextLoaded(row.chapter)) await openChapter(row.chapter);
-    let offset = 0;
-    a = b = null;
-    for (const block of A.get(row.chapter)?.blocks || []) {
-      if (['image', 'pdf-page', 'table'].includes(block.kind)) continue;
-      const starts = wordsAt(textOf(block)), breaks = block.pageBreaks || [];
-      const at = n => breaks.findLast(x => x.offset <= starts[n].at) || block;
-      const label = x => x.pageLabel || x.page;
-      if (row.from >= offset && row.from < offset + starts.length) a = label(at(row.from - offset));
-      if (row.to > offset && row.to <= offset + starts.length) { b = label(at(row.to - offset - 1)); break; }
-      offset += starts.length;
-    }
-  }
-  if (a && b) el.textContent = [title, a === b ? 'page ' + a : 'pages ' + a + ' to ' + b].filter(Boolean).join(', ');
-}
-
-const quiet = (...s) => h('div', { class: 'yr-quiet' }, s);
-const big = n => h('em', null, String(n));
-const action = (s, fn, on) => h('button', { type: 'button', class: 'word', 'aria-pressed': on == null ? null : String(on), onclick: fn }, s);
-const rate = p => p ? [big(p.wpm), ' words a minute', quiet(p.pph + ' pages an hour', p.printed ? '' : ' · 250 words to a page')] : [];
-
-export function mount(main, route, ctx) {
+export function mount(main, _route, ctx) {
   const page = h('div', { class: 'page even scroller yr-page' });
   main.append(page);
+
   const ground = hand.hex2rgb(getComputedStyle(page).getPropertyValue('--ground'));
   const dark = hand.ratio(ground, [255, 255, 255]) > hand.ratio(ground, [0, 0, 0]);
-  function colour(id) {
-    const cloth = A.get(id)?.spineColor || '#80674c';
-    return dark ? 'color-mix(in oklab, ' + cloth + ' 65%, var(--ground-ink))' : cloth;
+  page.classList.toggle('is-dark', dark);
+
+  let sessions = [];
+  let snippets = {};
+  let booksMeta = {};
+  let data = null;
+  let year = null;
+  let zoomedMonth = null;
+  let filterBook = null;
+  let openSittingId = null;
+  let focusedSittingId = null;
+  let hoveredSittingId = null;
+  let showRules = false;
+  let showManage = false;
+  let busy = false;
+  let trash = null;
+  let hasEntered = false;
+
+  const rowById = new Map();
+  let currentScale = 'year';
+  let marginFocusEl = null;
+  let slipEl = null;
+
+  function isClosed(row) {
+    const s = snippets[row.id];
+    return Boolean(s?.closed || booksMeta[row.book]?.closed);
   }
-  let selected, selectedBook, year, sessions, data, leaf, tab = 'Year';
-  let editing = false, busy = false, trash;
-  function undo() {
-    return trash && action('Step back', () => change('restore', { trash }));
+
+  function isMissing(row) {
+    const s = snippets[row.id];
+    return Boolean(s?.missing || booksMeta[row.book]?.missing || !A.get(row.book));
   }
-  async function change(op, body) {
+
+  function sittingAriaLabel(row) {
+    const closed = isClosed(row);
+    const when = formatDate(row.date || row.start.slice(0, 10), { weekday: true }) + ' at ' + formatHour(row.start);
+    const dur = plainDuration(row.seconds);
+    if (closed) return `Private book · ${when} · ${dur}`;
+    return `${bookTitle(row.book)} · ${when} · ${dur}`;
+  }
+
+  function undoBtn() {
+    if (!trash) return null;
+    return wordBtn('Step back', () => mutate('restore', { trash }), { class: 'word tl-undo' });
+  }
+
+  async function mutate(op, body) {
     if (busy) return;
     busy = true;
     try {
       const result = await api('POST', '/api/reading/sessions/' + op, body);
-      trash = result.trash;
-      if (result.incomplete) toast('Some readings could not be moved. Step back to restore the others.', 10000);
-      else if (trash) toast('Moved to the trash.');
+      trash = op === 'restore' ? null : result.trash;
+      if (result.incomplete) toast('Some readings could not be changed. Step back to restore the others.', 10000);
+      else if (op === 'remove') toast('Moved to the trash.');
+      else if (op === 'trim') toast('Sitting shortened.');
       else toast('Reading restored.');
       if (!page.isConnected) return;
-      editing = false;
-      await retry();
-      (page.querySelector('.yr-edit button, .nothing button') || page.querySelector('.yr-nav button'))?.focus();
-    } catch (e) { toast(e.message); }
-    finally { busy = false; }
-  }
-  function editDay(day) {
-    const controls = h('div', { class: 'yr-edit' });
-    function toggle() {
-      editing = !editing;
-      selected = day;
-      show(tab);
-      page.querySelector('.yr-edit button')?.focus();
-    }
-    function confirm() {
-      const cancel = action('Cancel', () => { controls.replaceWith(editDay(day)); page.querySelector('.yr-edit button')?.focus(); });
-      cancel.classList.add('yr-cancel');
-      controls.replaceChildren('Move all reading time to the trash?', cancel, action('Move all', () => change('remove', { all: true })));
-      cancel.focus();
-    }
-    controls.append(action(editing ? 'Done' : 'Edit', toggle));
-    if (editing) controls.append(action('Remove all reading time', confirm));
-    if (trash) controls.append(undo());
-    return controls;
-  }
-  const orbit = (currentTheme().readingShape || (['legenda', 'lucubration', 'zwischenraum', 'engine'].includes(state.theme) ? 'orbit' : 'garden')) === 'orbit';
-  const named = d => new Date(d + 'T12:00').toLocaleDateString('en-GB', { weekday: 'long' }) + ' ' + date(d);
-  const describe = day => named(day.date) + ' · ' + [...day.books.keys()].map(title).join(', ') + ' · ' + time(day.seconds);
-  function light(id) {
-    for (const g of page.querySelectorAll('.yr-mark')) {
-      g.classList.toggle('yr-dim', !!id && !data.days.get(g.dataset.date).books.has(id));
+      openSittingId = null;
+      showManage = false;
+      await load();
+      (page.querySelector('.tl-undo, .tl-sit[tabindex="0"], .nothing a, .nothing button'))?.focus();
+    } catch (e) {
+      toast(e.message);
+    } finally {
+      busy = false;
     }
   }
-  const name = id => h('span', { class: 'yr-title', onpointerenter: () => light(id), onpointerleave: () => light(null) },
-    h('i', { style: { backgroundColor: colour(id) } }), title(id));
-  function removeSitting(row) {
-    if (!editing) return null;
-    const remove = action('Remove this sitting', () => change('remove', { id: row.id }));
-    remove.setAttribute('aria-label', 'Remove this sitting · ' + title(row.book) + ' · ' + hour(row.start));
-    return remove;
+
+  function closeSlip() {
+    if (slipEl) { slipEl.remove(); slipEl = null; }
+    const prev = openSittingId;
+    openSittingId = null;
+    for (const el of page.querySelectorAll('.tl-sit.is-open')) {
+      el.classList.remove('is-open');
+      el.setAttribute('aria-expanded', 'false');
+    }
+    if (prev) page.querySelector(`.tl-sit[data-id="${CSS.escape(prev)}"]`)?.focus();
   }
-  function briefSittings() {
-    const { brief } = data;
-    const list = h('section', { class: 'yr-books yr-brief' }, h('h2', null, 'Under a minute'));
-    let next = brief.length;
-    const more = action('Show more', () => add(true));
-    function add(focus) {
-      let first;
-      for (const row of brief.slice(Math.max(0, next - 50), next).reverse()) {
-        const when = new Date(row.start).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) + ' · ' + hour(row.start);
-        const remove = removeSitting(row);
-        remove.setAttribute('aria-label', 'Remove this sitting · ' + title(row.book) + ' · ' + when);
-        first ??= remove;
-        list.append(h('div', { class: 'yr-row' }, h('span', null, title(row.book)), quiet(when), remove));
+
+  function renderGloss(row) {
+    if (!marginFocusEl) return;
+    if (!row) { marginFocusEl.replaceChildren(); return; }
+    const s = snippets[row.id] || {};
+    const closed = isClosed(row);
+    const missing = isMissing(row);
+    const face = closed ? 'var(--f-text)' : bookFace(row.book, store);
+    const href = !missing ? sittingHref(row, s) : null;
+    const bookRows = data.books.get(row.book)?.rows || [row];
+    const wpm = sittingWpm(row);
+    const pph = wpm && row.words > 0 ? Math.round((row.pages || row.words / 250) / (row.seconds / 3600)) : null;
+    const pagesText = s.pageLabel || plainPages(row.pages || row.words / 250);
+    const remWords = Number.isFinite(s.remainingWords) ? s.remainingWords : booksMeta[row.book]?.remainingWords;
+    const leftText = !missing ? timeLeftInBook(remWords, bookRows, data.rows) : '';
+    const dateKey = row._dayDate || row.start.slice(0, 10);
+
+    const heading = closed
+      ? h('div', { class: 'tl-gloss-book is-private' }, 'Private book')
+      : href
+        ? h('a', { class: 'tl-gloss-book', href, style: { fontFamily: face } }, bookTitle(row.book))
+        : h('div', { class: 'tl-gloss-book', style: { fontFamily: face } }, bookTitle(row.book));
+
+    const whenLine = h('div', { class: 'tl-gloss-when', 'data-hour': hourBand(row.start) },
+      formatDate(dateKey, { weekday: true }), ' · ', formatHour(row.start));
+
+    const whereParts = [];
+    if (!closed && s.chapterTitle) whereParts.push(s.chapterTitle);
+    if (pagesText) whereParts.push(pagesText);
+    if (row.kind === 'listen') whereParts.push('listening');
+    else if (row.kind === 'aside') whereParts.push('with notes');
+
+    const quoteEl = (currentScale === 'year' && !closed && (s.open || s.close))
+      ? h('p', { class: 'tl-gloss-quote', style: { fontFamily: face }, dir: 'auto' },
+          s.open || '',
+          s.open && s.close ? h('span', { class: 'tl-bridge', 'aria-hidden': 'true' }, ' … ') : null,
+          s.close || '')
+      : null;
+
+    const measureParts = [plainDuration(row.seconds)];
+    if (wpm) measureParts.push(wpm + ' words a minute');
+    if (pph && pph > 0) measureParts.push(pph + ' pages an hour');
+
+    const isPreview = Boolean(hoveredSittingId && hoveredSittingId !== (openSittingId || focusedSittingId));
+    marginFocusEl.classList.toggle('is-preview', isPreview);
+    marginFocusEl.replaceChildren(...[
+      heading,
+      whenLine,
+      whereParts.length ? h('div', { class: 'tl-gloss-where' }, whereParts.join(' · ')) : null,
+      quoteEl,
+      h('div', { class: 'tl-gloss-measure' }, measureParts.join(' · ')),
+      leftText ? h('div', { class: 'tl-gloss-left' }, leftText) : null,
+    ].filter(Boolean));
+  }
+
+  function activeRow() {
+    const id = hoveredSittingId || openSittingId || focusedSittingId;
+    if (id && rowById.has(id)) return rowById.get(id);
+    return [...rowById.values()].at(-1) || null;
+  }
+
+  function updateFocusVisuals() {
+    const id = hoveredSittingId || openSittingId || focusedSittingId;
+    const active = id ? rowById.get(id) : null;
+    for (const el of page.querySelectorAll('.tl-sit')) {
+      const same = el.dataset.id === id;
+      const sameBook = filterBook ? el.dataset.book === filterBook : false;
+      el.classList.toggle('is-active', same);
+      el.classList.toggle('is-dim', Boolean(filterBook) && !sameBook);
+    }
+    renderGloss(active || [...rowById.values()].at(-1) || null);
+  }
+
+  function openSlipFor(row, anchorEl) {
+    if (openSittingId === row.id) { closeSlip(); return; }
+    if (slipEl) { slipEl.remove(); slipEl = null; }
+    for (const el of page.querySelectorAll('.tl-sit.is-open')) {
+      el.classList.remove('is-open');
+      el.setAttribute('aria-expanded', 'false');
+    }
+
+    openSittingId = row.id;
+    focusedSittingId = row.id;
+    anchorEl.classList.add('is-open');
+    anchorEl.setAttribute('aria-expanded', 'true');
+    updateFocusVisuals();
+
+    const s = snippets[row.id] || {};
+    const closed = isClosed(row);
+    const missing = isMissing(row);
+    const href = !missing ? sittingHref(row, s) : null;
+    const trims = trimChoices(row, data.rows);
+    const bookCount = [...rowById.values()].filter(r => r.book === row.book).length;
+
+    const actions = h('div', { class: 'tl-slip-actions' });
+    if (href) {
+      actions.append(h('a', { class: 'tl-slip-open', href },
+        closed ? 'Open there' : ['Open ', h('em', { style: { fontFamily: bookFace(row.book, store) } }, bookTitle(row.book))]));
+    }
+    if (bookCount > 1 && !closed) {
+      const filtered = filterBook === row.book;
+      actions.append(wordBtn(filtered ? 'All books' : 'Only this book', () => {
+        filterBook = filtered ? null : row.book;
+        openSittingId = null;
+        render();
+      }, { class: 'word tl-slip-btn' }));
+    }
+
+    const fixRow = h('div', { class: 'tl-slip-fix' },
+      trims.map(choice => wordBtn(choice.label, () => mutate('trim', { id: row.id, seconds: choice.seconds }), { class: 'word tl-slip-btn' })),
+      wordBtn('Remove', () => mutate('remove', { id: row.id }), {
+        class: 'word tl-slip-btn tl-slip-remove',
+        'aria-label': 'Remove this sitting · ' + sittingAriaLabel(row),
+      }),
+    );
+
+    const meta = [
+      formatDate(row._dayDate || row.start.slice(0, 10), { shortMonth: true }),
+      formatHour(row.start),
+      plainDuration(row.seconds, true),
+    ];
+    if (!closed && s.pageLabel) meta.push(s.pageLabel);
+
+    slipEl = h('div', { class: 'tl-slip', role: 'dialog', 'aria-label': 'This sitting' },
+      h('div', { class: 'tl-slip-meta' }, meta.join(' · ')),
+      actions.childNodes.length ? actions : null,
+      fixRow,
+    );
+
+    // Anchor cleanly within the page container right beside the pressed sitting.
+    page.append(slipEl);
+    const pageRect = page.getBoundingClientRect();
+    const rects = anchorEl.getClientRects();
+    const anchorRect = rects.length ? rects[0] : anchorEl.getBoundingClientRect();
+    const lastRect = rects.length ? rects[rects.length - 1] : anchorRect;
+    const slipRect = slipEl.getBoundingClientRect();
+    let left = anchorRect.left - pageRect.left + page.scrollLeft;
+    const maxLeft = page.scrollLeft + page.clientWidth - slipRect.width - 24;
+    left = Math.max(page.scrollLeft + 24, Math.min(left, maxLeft));
+    let top = lastRect.bottom - pageRect.top + page.scrollTop + 6;
+    if (lastRect.bottom + slipRect.height + 20 > pageRect.bottom && anchorRect.top - slipRect.height - 12 > pageRect.top) {
+      top = anchorRect.top - pageRect.top + page.scrollTop - slipRect.height - 6;
+    }
+    slipEl.style.left = Math.round(left) + 'px';
+    slipEl.style.top = Math.round(top) + 'px';
+    (slipEl.querySelector('a, button'))?.focus();
+  }
+
+  function makeSittingNode(row, scale, indexInView, isFirstFocusable) {
+    const s = snippets[row.id] || {};
+    const closed = isClosed(row);
+    const missing = isMissing(row);
+    const { track, word } = trackingFor(row);
+    const sz = sizeScale(row.seconds);
+    const band = hourBand(row.start);
+    const dense = scale === 'year';
+
+    const openText = dense ? (s.openShort || s.open || '') : (s.open || s.openShort || '');
+    const closeText = dense ? (s.closeShort || s.close || '') : (s.close || s.closeShort || '');
+    const showBlind = closed || missing || (!openText && !closeText);
+
+    const btn = h('button', {
+      type: 'button',
+      class: 'tl-sit'
+        + (row.kind === 'listen' ? ' is-listen' : '')
+        + (row.kind === 'aside' ? ' is-aside' : '')
+        + (showBlind ? ' is-blind' : '')
+        + (filterBook && filterBook !== row.book ? ' is-dim' : '')
+        + (openSittingId === row.id ? ' is-open' : ''),
+      'data-id': row.id,
+      'data-book': row.book,
+      'data-date': row._dayDate,
+      'data-hour': band,
+      'aria-label': sittingAriaLabel(row),
+      'aria-expanded': String(openSittingId === row.id),
+      tabindex: isFirstFocusable ? '0' : '-1',
+      style: {
+        fontFamily: showBlind ? 'var(--f-text)' : bookFace(row.book, store),
+        '--sit-size': String(sz),
+        '--sit-track': track,
+        '--sit-word': word,
+      },
+      onpointerenter() {
+        if (openSittingId) return;
+        hoveredSittingId = row.id;
+        updateFocusVisuals();
+      },
+      onpointerleave() {
+        if (hoveredSittingId === row.id) {
+          hoveredSittingId = null;
+          updateFocusVisuals();
+        }
+      },
+      onfocus() {
+        focusedSittingId = row.id;
+        updateFocusVisuals();
+      },
+      onclick(e) {
+        e.stopPropagation();
+        if (e.metaKey || e.ctrlKey) {
+          const href = !missing ? sittingHref(row, s) : null;
+          if (href) { go(href); return; }
+        }
+        openSlipFor(row, btn);
+      },
+      ondblclick(e) {
+        e.stopPropagation();
+        const href = !missing ? sittingHref(row, s) : null;
+        if (href) go(href);
+      },
+      onkeydown(e) {
+        if (e.key === 'o' || e.key === 'O') {
+          const href = !missing ? sittingHref(row, s) : null;
+          if (href) { e.preventDefault(); go(href); }
+          return;
+        }
+        const all = [...page.querySelectorAll('.tl-sit')];
+        const i = all.indexOf(btn);
+        let next = null;
+        if (e.key === 'ArrowRight') next = all[i + 1];
+        else if (e.key === 'ArrowLeft') next = all[i - 1];
+        else if (e.key === 'Home') next = all[0];
+        else if (e.key === 'End') next = all.at(-1);
+        else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          const myBand = btn.closest('.tl-band');
+          const bands = [...page.querySelectorAll('.tl-band:has(.tl-sit)')];
+          const bi = bands.indexOf(myBand);
+          const targetBand = bands[bi + (e.key === 'ArrowDown' ? 1 : -1)];
+          next = targetBand?.querySelector('.tl-sit') || null;
+        }
+        if (next) {
+          e.preventDefault();
+          e.stopPropagation();
+          btn.tabIndex = -1;
+          next.tabIndex = 0;
+          next.focus();
+        }
+      },
+    });
+
+    if (showBlind) {
+      btn.append(h('span', {
+        class: 'tl-blind',
+        style: { '--blind-w': blindWidth(row) + 'em' },
+        'aria-hidden': 'true',
+      }));
+    } else {
+      btn.append(...[
+        h('span', { class: 'tl-open', dir: 'auto' }, openText),
+        closeText ? h('span', { class: 'tl-bridge', 'aria-hidden': 'true' }, ' … ') : null,
+        closeText ? h('span', { class: 'tl-close', dir: 'auto' }, closeText) : null,
+      ].filter(Boolean));
+    }
+
+    btn.dataset.idx = String(indexInView);
+    return btn;
+  }
+
+  function makeGapRule(missedDays) {
+    if (missedDays <= 0) return h('span', { class: 'tl-sep', 'aria-hidden': 'true' }, ' · ');
+    const widthEm = Math.min(5.2, 0.9 + missedDays * 0.42);
+    return h('span', {
+      class: 'tl-gap',
+      style: { '--gap-w': widthEm.toFixed(2) + 'em' },
+      title: missedDays === 1 ? '1 day without reading' : missedDays + ' days without reading',
+      'aria-hidden': 'true',
+    });
+  }
+
+  function renderRibbon(days, scale) {
+    const ribbon = h('div', {
+      class: 'tl-ribbon tl-scale-' + scale + (hasEntered ? '' : ' is-entering'),
+      role: 'region',
+      'aria-label': 'The line you read',
+    });
+
+    let focusAssigned = false;
+    let idx = 0;
+    const allIdsInOrder = [];
+
+    // Pre-register rows in this view for focus stability
+    const registerDay = day => {
+      for (const row of day.rows) {
+        const entry = { ...row, _dayDate: day.date };
+        rowById.set(row.id, entry);
+        allIdsInOrder.push(row.id);
       }
-      next = Math.max(0, next - 50);
-      if (next) list.append(more); else more.remove();
-      if (focus) first.focus();
-    }
-    add(false);
-    return list;
-  }
-  function detail(day) {
-    const el = h('div', { class: 'yr-detail' });
-    el.append(h('div', null, h('div', { class: 'yr-date' }, date(day.date)), quiet(new Date(day.date + 'T12:00').toLocaleDateString('en', { weekday: 'long' }) + (day.rows.length > 1 ? ' · ' + time(day.seconds) : ''))));
-    el.firstElementChild.append(editDay(day));
-    for (const row of day.rows) {
-      const where = quiet();
-      reached(row, where).catch(() => {});
-      const link = h('a', { href: '#reader/' + encodeURIComponent(row.chapter) }, name(row.book));
-      const remove = removeSitting(row);
-      el.append(h('div', null, A.get(row.book) ? link : name(row.book),
-        quiet(hour(row.start), ' · ' + time(row.seconds), row.kind === 'read' ? '' : row.kind === 'listen' ? ' listening' : ' with notes'),
-        where, remove));
-    }
-    return el;
-  }
-  function calendar(days) {
-    if (data.days.size <= 6) {
-      const choose = (day, book) => {
-        selected = day;
-        selectedBook = book;
-        show(tab);
-        page.querySelector(book ? '.yr-volume.yr-chosen' : '.yr-mark[tabindex="0"]')?.focus();
-      };
-      page.append(firstDays({ days, selected, selectedBook, choose, run: data.run, orbit, leaf, colour,
-        describe, title, named, time, hour, reached, editDay, removeSitting, rate }));
-      return;
-    }
-    const svg = shape('svg', { role: 'group', 'aria-label': 'Reading days' });
-    const art = h('div', { class: 'yr-art' }, svg), aside = h('div', { class: 'yr-aside' });
-    const today = data.days.get(data.today)?.seconds || 0;
-    const stats = h('div', { class: 'yr-stats' },
-      data.run > 1 ? h('div', null, big(data.run), ' days in a row', quiet('Longest · ' + data.longest)) :
-        data.longest > 1 && h('div', null, big(data.longest), ' days in a row', quiet('Longest · ' + date(data.since) + (data.today.slice(0, 4) === data.since.slice(0, 4) ? '' : ' ' + data.since.slice(0, 4)))),
-      h('div', null, today ? [big(time(today)), ' today'] : [big(time(data.thisWeek)), ' this week'],
-        quiet(today ? [time(data.thisWeek), ' this week'] : '', data.thisWeek !== data.thisYear && [today ? ' · ' : '', time(data.thisYear), ' this year'])),
-      h('div', null, rate(pace(data.rows))));
-    const body = h('div', { class: 'yr-body' + (orbit ? ' yr-orbit' : '') }, art, aside);
-    if (orbit) aside.append(stats); else body.prepend(stats);
-    page.append(body);
-    let hovered;
-    function preview(day) {
-      if (editing) return;
-      clearTimeout(hovered);
-      hovered = setTimeout(() => showDay(day || selected, !!day && day !== selected), day ? 60 : 0);
-    }
-    function showDay(day, light) {
-      aside.classList.toggle('yr-preview', light);
-      aside.querySelector('.yr-detail')?.remove();
-      aside.append(detail(day));
-    }
-    function select(day, focus) {
-      clearTimeout(hovered);
-      selected = day;
-      showDay(day, false);
-      for (const g of svg.querySelectorAll('.yr-mark')) {
-        const on = g.dataset.date === day.date;
-        g.setAttribute('aria-pressed', String(on)); g.tabIndex = on ? 0 : -1;
-        if (on && focus) g.focus();
-      }
-    }
-    draw(svg, { days, today: data.today, colour, orbit, night: state.light === 'night', leaf, preview, select, describe, time, active: selected });
-    select(selected);
-  }
-  function books(days) {
-    const list = h('div', { class: 'scroller yr-list' });
-    const axis = h('div', { class: 'yr-row yr-axis' }, h('span'), h('div', { class: 'yr-trace' }, months.map(m => h('span', null, m))));
-    page.append(h('div', { class: 'yr-books yr-bindings' }, list, axis));
-    const first = Date.UTC(+year, 0, 1), span = Date.UTC(+year + 1, 0, 1) - first;
-    for (const b of data.books.values()) {
-      const found = days.filter(d => d.books.has(b.id));
-      if (!found.length) continue;
-      const trace = h('div', { class: 'yr-trace' });
-      // The buttons are wider than a day's ink. Where they overlap, use the nearest date.
-      const points = found.map(d => (Date.parse(d.date) + 43200000 - first) / span);
-      function nearest(e) {
-        const { left, width } = trace.getBoundingClientRect(), x = (e.clientX - left) / width;
-        return points.reduce((a, v, i) => Math.abs(v - x) < Math.abs(points[a] - x) ? i : a, 0);
-      }
-      let over;
-      function hover(mark) {
-        if (over === mark) return;
-        over?.classList.remove('yr-near');
-        over = mark;
-        over?.classList.add('yr-near');
-      }
-      trace.onpointermove = e => hover(e.target === trace ? null : trace.children[nearest(e)]);
-      trace.onpointerleave = () => hover(null);
-      const link = A.get(b.id) ? h('a', { href: '#reader/' + encodeURIComponent(b.id) }, name(b.id)) : name(b.id);
-      list.append(h('div', { class: 'yr-row' }, h('div', null, link, quiet(time(found.reduce((n, d) => n + d.books.get(b.id), 0)))), trace));
-      for (const [i, d] of found.entries()) {
-        const pos = points[i];
-        const mark = h('button', { type: 'button', 'aria-label': named(d.date) + ' · ' + title(b.id) + ' · ' + time(d.books.get(b.id)),
-          class: orbit ? 'yr-stroke' : 'yr-leaf', tabindex: i === 0 ? 0 : -1,
-          style: { color: colour(b.id), left: pos * 100 + '%', '--height': Math.min(90, 20 + d.books.get(b.id) / 45) + '%', '--right': pos < .5 ? 'auto' : '0' },
-          onkeydown(e) {
-            const to = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: found.length - 1 }[e.key];
-            if (to == null) return;
-            e.preventDefault(); e.stopPropagation();
-            const next = trace.children[Math.max(0, Math.min(found.length - 1, to))];
-            mark.tabIndex = -1; next.tabIndex = 0; next.focus();
+    };
+
+    if (scale === 'year') {
+      const bands = buildYearMonths(year, days, data.today);
+      for (const b of bands) for (const d of b.days) registerDay(d);
+      const preferredFocus = (focusedSittingId && rowById.has(focusedSittingId)) ? focusedSittingId : allIdsInOrder.at(-1);
+
+      let silentRun = 0;
+      for (let bi = 0; bi < bands.length; bi++) {
+        const b = bands[bi];
+        if (b.silent) {
+          silentRun++;
+          const nextSilent = bands[bi + 1]?.silent;
+          let quietNote = null;
+          if (!nextSilent) {
+            const totalSilentDays = bands.slice(bi - silentRun + 1, bi + 1).reduce((n, x) => n + x.daysInMonth, 0);
+            quietNote = h('span', { class: 'tl-silent-note' },
+              silentRun === 1 ? b.name + ' · quiet' : totalSilentDays + ' quiet days');
+          }
+          ribbon.append(h('div', {
+            class: 'tl-band is-silent',
+            style: { '--band-i': String(bi) },
           },
-          onclick(e) { selected = e.detail ? found[nearest(e)] : d; selectedBook = b.id; show('Year'); page.querySelector('.yr-mark[tabindex="0"]')?.focus(); } });
-        trace.append(mark);
+            h('span', { class: 'tl-folio is-silent' }, b.short),
+            h('div', { class: 'tl-flow is-silent' },
+              h('span', { class: 'tl-silent-rule', 'aria-hidden': 'true' }),
+              quietNote,
+            ),
+          ));
+          continue;
+        }
+        silentRun = 0;
+
+        const flow = h('div', { class: 'tl-flow' });
+        let prevDate = null;
+        for (const day of b.days) {
+          if (prevDate) flow.append(makeGapRule(missedDaysBetween(prevDate, day.date)));
+          else {
+            const firstDom = Number(day.date.slice(8, 10));
+            if (firstDom > 4) flow.append(makeGapRule(firstDom - 1));
+          }
+          for (let ri = 0; ri < day.rows.length; ri++) {
+            const row = rowById.get(day.rows[ri].id);
+            if (ri > 0) flow.append(h('span', { class: 'tl-breath', 'aria-hidden': 'true' }, ' '));
+            const isFocus = !focusAssigned && row.id === preferredFocus;
+            if (isFocus) focusAssigned = true;
+            flow.append(makeSittingNode(row, scale, idx++, isFocus));
+          }
+          prevDate = day.date;
+        }
+        const lastDom = Number(prevDate.slice(8, 10));
+        if (b.daysInMonth - lastDom > 4 && year + '-' + String(b.month + 1).padStart(2, '0') !== data.today.slice(0, 7)) {
+          flow.append(makeGapRule(b.daysInMonth - lastDom));
+        }
+
+        const folio = wordBtn(b.short, () => {
+          zoomedMonth = b.month;
+          openSittingId = null;
+          render();
+          page.querySelector('.tl-sit[tabindex="0"]')?.focus();
+        }, { class: 'tl-folio', 'aria-label': 'Read ' + b.name + ' up close' });
+
+        ribbon.append(h('div', {
+          class: 'tl-band',
+          style: { '--band-i': String(bi) },
+        }, folio, flow));
       }
+      return ribbon;
     }
-  }
-  function speeds() {
-    const list = h('div', { class: 'yr-books' });
-    for (const [k, group] of [['By book', [...data.books.values()].map(b => [name(b.id), b.rows])],
-      ['By hour', [...data.hours].sort((a, b) => a[0] - b[0]).map(([n, l]) => [hour(new Date(2000, 0, 1, n)), l])]]) {
-      list.append(h('h2', null, k));
-      for (const [label, all] of group) {
-        const p = pace(all), voice = pace(all, 'listen');
-        list.append(h('div', { class: 'yr-row' }, label, h('div', null, p ? rate(p) : time(sum(all, 'seconds')), voice && quiet('Listening · ' + voice.wpm + ' words a minute'))));
+
+    // Evening, Week, or Zoomed Month — day-by-day lines
+    const lines = buildDayLines(days, zoomedMonth != null ? { month: zoomedMonth, year } : {});
+    for (const l of lines) if (l.day) registerDay(l.day);
+    const preferredFocus = (focusedSittingId && rowById.has(focusedSittingId)) ? focusedSittingId : allIdsInOrder.at(-1);
+
+    lines.forEach((line, li) => {
+      const label = scale === 'evening'
+        ? formatDate(line.date, { weekday: true })
+        : formatDate(line.date, { shortMonth: true });
+      if (line.silent) {
+        ribbon.append(h('div', {
+          class: 'tl-band is-silent',
+          style: { '--band-i': String(li) },
+        },
+          h('span', { class: 'tl-folio is-silent' }, label),
+          h('div', { class: 'tl-flow is-silent' }, h('span', { class: 'tl-silent-rule', 'aria-hidden': 'true' })),
+        ));
+        return;
       }
-    }
-    page.append(list);
+      const flow = h('div', { class: 'tl-flow' });
+      line.day.rows.forEach((r, ri) => {
+        const row = rowById.get(r.id);
+        if (ri > 0) flow.append(h('span', { class: 'tl-sep', 'aria-hidden': 'true' }, ' · '));
+        const isFocus = !focusAssigned && row.id === preferredFocus;
+        if (isFocus) focusAssigned = true;
+        flow.append(makeSittingNode(row, scale, idx++, isFocus));
+      });
+      ribbon.append(h('div', {
+        class: 'tl-band',
+        style: { '--band-i': String(li) },
+      },
+        h('span', { class: 'tl-folio' }, label),
+        flow,
+      ));
+    });
+
+    return ribbon;
   }
-  function rules() {
-    const form = h('div', { class: 'yr-books' });
-    const set = patch => { const next = { ...data.rules, ...patch }; store.set('reading.days', next); data = readingDays(sessions, next); show(tab); };
-    const opts = (label, key, values, format) => form.append(h('div', { class: 'yr-row' }, label, h('div', { class: 'yr-nav' }, values.map(x => action(format(x), () => set({ [key]: x }), data.rules[key] === x)))));
-    opts('A day begins at', 'boundary', [0, 2, 4, 6], x => x ? x + ' am' : 'Midnight');
-    opts('A day counts from', 'minutes', [1, 5, 10, 15, 30], x => x + ' min');
-    opts('Forgive one missed day a week', 'forgive', [true, false], x => x ? 'Yes' : 'No');
+
+  function renderRulesPanel() {
+    const panel = h('div', { class: 'tl-rules' });
+    const set = patch => {
+      const next = { ...data.rules, ...patch };
+      store.set('reading.days', next);
+      data = readingDays(sessions, next);
+      render();
+    };
+    const row = (label, key, values, fmt) => panel.append(
+      h('div', { class: 'tl-rule-row' },
+        h('span', { class: 'tl-rule-k' }, label),
+        h('div', { class: 'tl-rule-v' }, values.map(v =>
+          wordBtn(fmt(v), () => set({ [key]: v }), { 'aria-pressed': String(data.rules[key] === v) }),
+        )),
+      ),
+    );
+    row('Day begins', 'boundary', [0, 2, 4, 6], x => x ? x + ' am' : 'Midnight');
+    row('Counts from', 'minutes', [1, 5, 10, 15, 30], x => x + ' min');
+    row('Forgive a day', 'forgive', [true, false], x => x ? 'Yes' : 'No');
     const rest = data.rules.rest;
-    form.append(h('div', { class: 'yr-row' }, 'Rest on', h('div', { class: 'yr-nav' }, 'Sun Mon Tue Wed Thu Fri Sat'.split(' ').map((d, i) =>
-      action(d, () => set({ rest: rest.includes(i) ? rest.filter(x => x !== i) : rest.concat(i) }), rest.includes(i))))));
-    page.append(form);
+    panel.append(h('div', { class: 'tl-rule-row' },
+      h('span', { class: 'tl-rule-k' }, 'Rest'),
+      h('div', { class: 'tl-rule-v' }, 'Sun Mon Tue Wed Thu Fri Sat'.split(' ').map((d, i) =>
+        wordBtn(d, () => set({ rest: rest.includes(i) ? rest.filter(x => x !== i) : rest.concat(i) }),
+          { 'aria-pressed': String(rest.includes(i)) }),
+      )),
+    ));
+    return panel;
   }
-  function show(name) {
-    const focus = page.contains(document.activeElement) && document.activeElement;
-    if (name !== tab) editing = false;
-    tab = name;
+
+  function renderManagePanel() {
+    const panel = h('div', { class: 'tl-manage' });
+    const clearRow = h('div', { class: 'tl-manage-clear' });
+    const askClear = () => {
+      const cancel = wordBtn('Cancel', () => { clearRow.replaceChildren(clearBtn); clearBtn.focus(); }, { class: 'word tl-cancel' });
+      clearRow.replaceChildren(
+        h('span', null, 'Move all reading time to trash? '),
+        cancel,
+        wordBtn('Move all', () => mutate('remove', { all: true }), { class: 'word tl-slip-remove' }),
+      );
+      cancel.focus();
+    };
+    const clearBtn = wordBtn('Clear all reading time', askClear, { class: 'word tl-slip-remove' });
+    clearRow.append(clearBtn);
+    panel.append(clearRow);
+
+    if (data.brief.length) {
+      panel.append(h('div', { class: 'tl-manage-head' }, 'Under a minute (' + data.brief.length + ')'));
+      for (const r of data.brief.slice(-15).reverse()) {
+        const when = formatDate(r.start.slice(0, 10), { shortMonth: true }) + ' · ' + formatHour(r.start);
+        panel.append(h('div', { class: 'tl-brief-item' },
+          h('span', null, isClosed(r) ? 'Private book' : bookTitle(r.book)),
+          h('span', { class: 'tl-quiet' }, when),
+          wordBtn('Remove', () => mutate('remove', { id: r.id }), {
+            class: 'word tl-slip-remove',
+            'aria-label': 'Remove this sitting · ' + when,
+          }),
+        ));
+      }
+    }
+    return panel;
+  }
+
+  function renderMargin(days, scale) {
+    const aside = h('aside', { class: 'tl-margin', 'aria-label': 'Reading gloss' });
+    marginFocusEl = h('div', { class: 'tl-gloss-focus' });
+    aside.append(marginFocusEl);
+
+    const summary = h('div', { class: 'tl-gloss-sum' });
+
+    // Today or this week (with pages!)
+    const todayDay = data.days.get(data.today);
+    const todaySec = todayDay?.seconds || 0;
+    const todayPgs = todayDay ? plainPages(totalPages(todayDay.rows)) : '';
+    const weekPgs = plainPages(totalPages(data.rows.filter(r => {
+      const d = r.start.slice(0, 10);
+      return d <= data.today && missedDaysBetween(d, data.today) < 7;
+    })));
+    const yearRows = days.flatMap(d => d.rows);
+    const yearSec = sum(yearRows, 'seconds');
+    const yearPgs = plainPages(totalPages(yearRows));
+
+    if (todaySec > 0) {
+      summary.append(h('div', { class: 'tl-gloss-item' },
+        h('strong', null, plainDuration(todaySec), ' today'),
+        todayPgs ? h('span', { class: 'tl-quiet' }, todayPgs) : null,
+        data.thisWeek > todaySec ? h('span', { class: 'tl-quiet' }, plainDuration(data.thisWeek, true) + ' this week') : null,
+      ));
+    } else if (data.thisWeek > 0) {
+      summary.append(h('div', { class: 'tl-gloss-item' },
+        h('strong', null, plainDuration(data.thisWeek), ' this week'),
+        weekPgs ? h('span', { class: 'tl-quiet' }, weekPgs) : null,
+      ));
+    } else if (yearSec > 0) {
+      summary.append(h('div', { class: 'tl-gloss-item' },
+        h('strong', null, plainDuration(yearSec), ' in ', year),
+        yearPgs ? h('span', { class: 'tl-quiet' }, yearPgs) : null,
+      ));
+    }
+
+    // Pace (honestly omitted when below threshold)
+    const overallPace = pace(scale === 'evening' ? yearRows : data.rows);
+    if (overallPace) {
+      summary.append(h('div', { class: 'tl-gloss-item' },
+        h('strong', null, overallPace.wpm + ' words a minute'),
+        h('span', { class: 'tl-quiet' }, overallPace.pph + ' pages an hour'),
+      ));
+    }
+
+    // Days in a row (with inline streak-rule toggle)
+    if (data.run > 1 || data.longest > 1) {
+      const streakLabel = data.run > 1
+        ? data.run + ' days in a row'
+        : 'Longest run · ' + data.longest + ' days';
+      const streakSub = data.run > 1 && data.longest > data.run
+        ? 'longest ' + data.longest + ' days'
+        : data.run <= 1 && data.since
+          ? formatDate(data.since, { withYear: data.today.slice(0, 4) !== data.since.slice(0, 4) })
+          : '';
+      summary.append(h('div', { class: 'tl-gloss-item' },
+        wordBtn(streakLabel, () => { showRules = !showRules; render(); }, {
+          class: 'word tl-streak-btn',
+          'aria-expanded': String(showRules),
+        }),
+        streakSub ? h('span', { class: 'tl-quiet' }, streakSub) : null,
+        showRules ? renderRulesPanel() : null,
+      ));
+    }
+
+    // Scope sum for week / year
+    if (days.length > 1) {
+      const bookIds = new Set(yearRows.map(r => r.book));
+      const scopeParts = [
+        plainDuration(yearSec, true),
+        bookIds.size === 1 ? '1 book' : bookIds.size + ' books',
+        days.length + ' days',
+      ];
+      if (yearPgs && scale === 'year') scopeParts.push(yearPgs);
+      summary.append(h('div', { class: 'tl-gloss-item tl-gloss-scope' }, scopeParts.join(' · ')));
+    }
+
+    // Footer utilities: Step back + unobtrusive Manage
+    const foot = h('div', { class: 'tl-margin-foot' },
+      undoBtn(),
+      wordBtn(showManage ? 'Done' : 'Manage', () => { showManage = !showManage; render(); }, {
+        class: 'word tl-manage-btn',
+        'aria-expanded': String(showManage),
+      }),
+    );
+
+    aside.append(summary, foot);
+    if (showManage) aside.append(renderManagePanel());
+    return aside;
+  }
+
+  function render() {
+    const prevFocus = page.contains(document.activeElement) ? document.activeElement : null;
+    if (slipEl) { slipEl.remove(); slipEl = null; }
+    rowById.clear();
+
     if (!data.rows.length) {
-      if (editing) page.replaceChildren(h('div', { class: 'yr-head' }, h('h1', null, 'Your reading'), editDay()), briefSittings());
-      else page.replaceChildren(nothing('Your reading', h('a', { class: 'word', href: '#library' }, 'Choose a book'),
-        data.brief.length ? editDay() : undo()));
+      if (showManage && data.brief.length) {
+        page.replaceChildren(
+          h('header', { class: 'tl-head' },
+            h('h1', null, 'Your reading'),
+            h('div', { class: 'tl-nav' }, undoBtn(), wordBtn('Done', () => { showManage = false; render(); })),
+          ),
+          renderManagePanel(),
+        );
+      } else {
+        page.replaceChildren(nothing('Your reading',
+          h('a', { class: 'word', href: '#library' }, 'Choose a book'),
+          data.brief.length ? wordBtn('Manage', () => { showManage = true; render(); }) : null,
+          undoBtn(),
+        ));
+      }
       return;
     }
+
     const years = [...new Set([...data.days.keys()].map(k => k.slice(0, 4)))];
     if (!years.includes(year)) year = years.at(-1);
-    const days = [...data.days.values()].filter(d => d.date.startsWith(year));
-    const to = i => { year = years[i]; selected = selectedBook = null; show(tab); };
-    const at = years.indexOf(year);
-    selected = days.find(d => d.date === selected?.date) || days.at(-1);
-    page.replaceChildren(h('div', { class: 'yr-head' }, h('h1', null, 'Your reading'),
-      h('div', { class: 'yr-nav' }, at > 0 && action('‹ ' + years[at - 1], () => to(at - 1)),
-        ['Year', 'Pace', 'Books', 'Days in a row'].map(t => action(t === 'Year' ? year : t, () => show(t), t === tab)),
-        at + 1 < years.length && action(years[at + 1] + ' ›', () => to(at + 1)))));
-    if (tab === 'Books') books(days);
-    else if (tab === 'Pace') speeds();
-    else if (tab === 'Days in a row') rules();
-    else calendar(days);
-    if (editing && data.brief.length) page.append(briefSittings());
-    if (focus) (twin(focus) || page.querySelector('.yr-nav [aria-pressed=true]'))?.focus();
+    const yearDays = [...data.days.values()].filter(d => d.date.startsWith(year));
+    const shownDays = zoomedMonth != null
+      ? yearDays.filter(d => Number(d.date.slice(5, 7)) - 1 === zoomedMonth)
+      : yearDays;
+    if (zoomedMonth != null && !shownDays.length) zoomedMonth = null;
+
+    const activeDays = zoomedMonth != null ? shownDays : yearDays;
+    const scale = lineScale(activeDays, zoomedMonth);
+    currentScale = scale;
+
+    const nav = h('div', { class: 'tl-nav' });
+    if (zoomedMonth != null) {
+      nav.append(wordBtn('← ' + year, () => { zoomedMonth = null; render(); }));
+    }
+    if (filterBook) {
+      nav.append(wordBtn('All books', () => { filterBook = null; render(); }, { class: 'word tl-filter-clear' }));
+    }
+    if (years.length > 1 && zoomedMonth == null) {
+      for (const y of years) {
+        nav.append(wordBtn(y, () => { year = y; zoomedMonth = null; filterBook = null; openSittingId = null; render(); },
+          { 'aria-pressed': String(y === year) }));
+      }
+    }
+    if (trash) nav.append(undoBtn());
+
+    const titleText = zoomedMonth != null ? MONTH_NAMES[zoomedMonth] + ' ' + year : 'Your reading';
+    const head = h('header', { class: 'tl-head' },
+      h('h1', null, titleText),
+      nav.childNodes.length ? nav : null,
+    );
+
+    const ribbon = renderRibbon(activeDays, scale);
+    const margin = renderMargin(activeDays, scale);
+    const body = h('div', { class: 'tl-layout tl-layout-' + scale }, ribbon, margin);
+
+    page.replaceChildren(head, body);
+    hasEntered = true;
+    renderGloss(activeRow());
+
+    if (prevFocus) {
+      const same = twin(prevFocus);
+      if (same) same.focus();
+    }
   }
-  async function start() {
-    sessions = (await api('GET', '/api/reading/sessions')).rows;
-    data = readingDays(sessions, store.get('reading.days', {}));
-    if (!data.rows.length) return show('Year');
-    year ??= [...data.days.keys()].at(-1).slice(0, 4);
-    if (state.theme === 'mordant') ({ leaf } = await import('../../themes/mordant/leaf.js'));
-    show(tab);
-  }
-  function retry() {
-    page.replaceChildren();
-    return start().catch(e => { page.append(nothing('Your reading', action('Try again', retry), undo())); toast(e.message); });
-  }
-  retry();
-  ctx.onKey(['Escape'], () => {
-    if (!editing) return ctx.back();
-    const cancel = page.querySelector('.yr-cancel');
-    if (cancel) cancel.click();
-    else page.querySelector('.yr-edit button')?.click();
+
+  page.addEventListener('click', e => {
+    if (slipEl && !slipEl.contains(e.target) && !e.target.closest('.tl-sit')) closeSlip();
   });
-  return { focus() { page.querySelector('button, a')?.focus(); } };
+
+  async function load() {
+    const res = await api('GET', '/api/reading/line');
+    sessions = res.rows || [];
+    snippets = res.snippets || {};
+    booksMeta = res.books || {};
+    data = readingDays(sessions, store.get('reading.days', {}));
+    if (data.rows.length && !year) year = [...data.days.keys()].at(-1).slice(0, 4);
+    render();
+  }
+
+  function start() {
+    page.replaceChildren();
+    return load().catch(e => {
+      page.replaceChildren(nothing('Your reading', wordBtn('Try again', start), undoBtn()));
+      toast(e.message);
+    });
+  }
+
+  start();
+
+  ctx.onKey(['Escape'], () => {
+    if (slipEl) { closeSlip(); return; }
+    if (showRules) { showRules = false; render(); return; }
+    if (showManage) { showManage = false; render(); return; }
+    if (filterBook) { filterBook = null; render(); return; }
+    if (zoomedMonth != null) { zoomedMonth = null; render(); return; }
+    ctx.back();
+  });
+
+  return {
+    focus() {
+      (page.querySelector('.tl-sit[tabindex="0"], button, a'))?.focus();
+    },
+  };
 }

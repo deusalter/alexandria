@@ -1,6 +1,7 @@
 // One foreground reader per server. No clock or history on the general archive response.
 import { getState, putState } from '../writes.mjs';
-import { openClock, removeReading, restoreReading, sessions } from '../reading/sessions.mjs';
+import { openClock, removeReading, restoreReading, sessions, trimReading } from '../reading/sessions.mjs';
+import { readingLine } from '../reading/line.mjs';
 
 const live = new Map(), paused = new Set();
 export function powerForReading(monitor) {
@@ -61,13 +62,25 @@ export const routes = [
     });
     sendJson(res, 200, { rows });
   } },
-  ...['remove', 'restore'].map(action => ({
+  { method: 'GET', path: '/api/reading/line', async handler(req, res, { archiveDir, sendJson }) {
+    const entry = reader(req, archiveDir);
+    const data = await entry.run(async () => {
+      await entry.clock?.flush();
+      const rows = await sessions(archiveDir);
+      const { snippets, books } = await readingLine(archiveDir, rows);
+      return { rows, snippets, books };
+    });
+    sendJson(res, 200, data);
+  } },
+  ...['remove', 'trim', 'restore'].map(action => ({
     method: 'POST', path: '/api/reading/sessions/' + action,
     async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
       const body = await readJsonBody(req), entry = reader(req, archiveDir);
       const result = await entry.run(async () => {
         await entry.close();
-        return action === 'remove' ? removeReading(archiveDir, body) : restoreReading(archiveDir, body?.trash);
+        if (action === 'remove') return removeReading(archiveDir, body);
+        if (action === 'trim') return trimReading(archiveDir, body);
+        return restoreReading(archiveDir, body?.trash);
       });
       sendJson(res, 200, result);
     },
