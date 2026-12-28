@@ -37,11 +37,11 @@ on('errands', () => drawLink?.());
 /** The way to them, with how many are back that you have not looked at. */
 export function errandsLink() {
   const n = h('span', { class: 'n' }),
-    el = h('a', { class: 'mbt', href: '#errands' }, 'Errands ', n);
+    el = h('a', { class: 'mbt', href: '#errands' }, 'Reading reports ', n);
   const draw = () => {
     const back = (errands.list || []).filter(e => e.isNew).length;
     n.textContent = back || '';
-    el.setAttribute('aria-label', back ? `Errands, ${back} back` : 'Errands');
+    el.setAttribute('aria-label', back ? `Reading reports, ${back} back` : 'Reading reports');
   };
   drawLink = draw;
   if (!errands.list) loadErrands();
