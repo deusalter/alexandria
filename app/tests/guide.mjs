@@ -32,7 +32,14 @@ try {
   await check('a newer edition takes the place of the older one, and every mark stays at its words; one whose words are gone is kept with them', async () => {
     const id = (await api('GET', '/api/starters')).body.guide.workId, now = metaOf(id).guide, t = older(id); assert.equal((await api('PATCH', '/api/works/' + id, { spineColor: '#445566' })).status, 200); older(id); // twice: every paragraph stands two places further on
     const three = blocksOf(id).find((b) => b.text?.startsWith('Your books stand')); assert.equal((await mark(three, 'bound in a cloth of its own', 'Mine is green.')).status, 201); assert.equal((await mark(blocksOf(id)[0], 'another beginning')).status, 201);
+    const [left, right] = blocksOf(id).filter(b => b.id.startsWith(t.id + ':') && b.n > 2 && b.text);
+    const quote = left.text + '\n\n' + right.text;
+    assert.equal((await api('POST', '/api/annotations', { textId: t.id, block: left.id, start: 0, end: left.text.length,
+      further: [{ block: right.id, start: 0, end: right.text.length }], quote, note: 'Across the two.' })).status, 201);
     const { status, body } = await api('POST', '/api/guide'); assert.equal(status, 200, JSON.stringify(body)); assert.equal(body.work.id, id); assert.equal(metaOf(id).guide, now); assert.equal(metaOf(id).spineColor, '#445566', 'your cloth is gone'); assert.deepEqual(fs.readdirSync(path.join(dir, 'books')), [id]);
+    const span = marks(id).find(a => a.note === 'Across the two.');
+    assert.equal(span.waits, undefined);
+    assert.equal([span.target, span.further[0].block].map(ref => blocksOf(id).find(b => b.id === ref).text).join('\n\n'), quote);
     const [note, lost] = marks(id), at = blocksOf(id).find((b) => b.id === note.target); assert.equal(at.text.slice(note.start, note.end), 'bound in a cloth of its own'); assert.equal(note.note, 'Mine is green.'); assert.equal(at.id, three.id, 'the paragraph has another number'); assert.notEqual(at.n, three.n);
     assert.equal(lost.quote, 'another beginning'); assert.equal(lost.target, t.id, 'it is drawn at words that are not its own'); assert.equal(lost.textId, t.id); assert.ok((await api('GET', '/api/texts/' + t.id)).body.annotations.some((x) => x.id === lost.id), 'the Reader does not list it');
   });

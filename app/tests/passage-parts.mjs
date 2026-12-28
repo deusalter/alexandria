@@ -6,7 +6,7 @@ import os from 'node:os';
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { createAnnotation } from '../server/writes.mjs';
 import { createMcpDispatcher } from '../server/mcp/server.mjs';
-import { setExclusion } from '../server/memory/index.mjs';
+import { filterOutboundItems, setExclusion } from '../server/memory/index.mjs';
 import { buildArchivePromptContext } from '../server/vocab/archive-index.mjs';
 import { checkRefsPrivacy } from '../server/connections/judge.mjs';
 import { filterPriorTurnsForPrivacy } from '../server/agents/threads.mjs';
@@ -42,6 +42,7 @@ try {
         if (!wanted && what !== 'context') for (const p of ending) assert.ok(!text.includes(p));
       }
       assert.equal((await checkRefsPrivacy(dir, [ref])).allowed, wanted);
+      assert.equal((await filterOutboundItems(dir, [{ ...ref, kind: 'note', text: note }])).allowed.length, Number(wanted));
       const turns = [{ id: 'one', by: 'you', text: note }, { id: 'two', by: 'you', text: 'Go on with [' + a.id + '].' }];
       assert.deepEqual((await filterPriorTurnsForPrivacy(dir, null, turns)).allowed.map(t => t.id), wanted ? ['one', 'two'] : []);
     };
@@ -78,3 +79,4 @@ try {
 } finally {
   await fs.rm(root, { recursive: true, force: true });
 }
+console.log('failed: 0');
