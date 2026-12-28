@@ -24,6 +24,12 @@ const book = ([title, count]) =>
   });
 export const SMALL = [1280, 800],
   LARGE = [1920, 1080];
+// what the app leaves the graph of these windows, below its bar, and what its line at the foot covers of that
+const IN_APP = [
+    [1280, 725],
+    [1920, 1005],
+  ],
+  FOOT = 74;
 // two shapes an agent pushes together, whose titles then want the same free place
 export const TOGETHER = ['gather', 'part'].map(verb => ({
   agent: 'claude',
@@ -33,7 +39,8 @@ export const TOGETHER = ['gather', 'part'].map(verb => ({
   reason: 'A test.',
 }));
 const SHELVES = {
-  'one large book': { books: [['The Northern Soundings', 100]], sizes: [SMALL, LARGE] },
+  'one large book': { books: [['The Northern Soundings', 100]], sizes: IN_APP },
+  'one small book': { books: [['Notes on Fog', 3]], sizes: IN_APP },
   'two books': {
     books: [
       ['The Northern Soundings', 60],
@@ -58,8 +65,13 @@ export async function look(srv, [width, height], least, arranged) {
   await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
   page.setDefaultTimeout(90000);
-  await page.goto(`${srv.baseUrl}/ui/graphs/pixelfield/index.html?embed=1&hosted=1&deco=0`); // without the dust and the swell on the water
+  const alone = least === 1; // the only book is looked at as the app shows it, with the swell on the water and the app's line at the foot
+  await page.goto(`${srv.baseUrl}/ui/graphs/pixelfield/index.html?embed=1&hosted=1${alone ? '' : '&deco=0'}`);
   await page.waitForFunction(n => window.graph?.resting?.() && window.__pf.titles().length >= n, least);
+  if (alone) {
+    await page.evaluate(bottom => window.postMessage({ type: 'graph.control', op: 'room', bottom }, '*'), FOOT);
+    await page.waitForFunction(foot => window.graph.resting() && window.__pf.titles().some(t => t.box[3] <= innerHeight - foot), FOOT);
+  }
   if (arranged) {
     must(
       await page.evaluate(list => window.graph.direct(list).then(done => done.refused === 0 || done.refused?.length === 0), arranged),
@@ -76,6 +88,7 @@ export async function look(srv, [width, height], least, arranged) {
   }
   await page.addStyleTag({ content: '#ov { visibility: hidden }' });
   const picture = (await page.screenshot()).toString('base64');
+  if (alone) titles.push({ name: 'the edge of the window', of: -1, box: [Math.round(shapes[0][0]) - 120, 0, Math.round(shapes[0][0]) + 120, 8] });
   const under = await page.evaluate(
     async ([picture, titles]) => {
       const image = new Image();
@@ -96,6 +109,12 @@ export async function look(srv, [width, height], least, arranged) {
     [picture, titles],
   );
   await ctx.close();
+  // The only book is seen whole, with its name in the middle below it.
+  if (alone) {
+    const [{ box }] = titles,
+      [x, y] = shapes[0];
+    must(Math.abs((box[0] + box[2]) / 2 - x) < 12 && box[1] > y, `the name stands at ${box}, the hill at ${Math.round(x)},${Math.round(y)}`);
+  }
   const on = under.filter(([, share]) => share > (arranged ? 10 : 4)); // a road that passes behind a title is broken there
   must(!on.length, `a title lies on what is drawn (share of its place that is inked): ${on.map(n => n.join(' ')).join(', ')}`);
   for (const [i, { name, box: a }] of titles.entries())
