@@ -1042,7 +1042,7 @@ function hasClosingCommentAhead(lines, startLineIdx, isBlockComment, initialDept
  * - Look-ahead and stripping share the exact same closer finder (skipping inline code spans).
  * Set `keepScholar: true` to keep `<!-- ax-... -->` comments while stripping notes to self.
  */
-export function stripHtmlComments(text, { keepScholar = false } = {}) {
+export function stripHtmlComments(text, { keepScholar = false, wordComment = null } = {}) {
   const lines = String(text ?? '').replace(/\r\n?/g, '\n').split('\n');
   const out = [];
   let inFence = false;
@@ -1122,6 +1122,7 @@ export function stripHtmlComments(text, { keepScholar = false } = {}) {
         const isBlockStart = line.slice(0, i).trim() === '';
         if (sameLine.end !== -1) {
           if (isScholar) res += line.slice(i, sameLine.end + 3);
+          else if (wordComment) res += wordComment(line, i, sameLine.end + 3);
           i = sameLine.end + 3;
         } else if (hasClosingCommentAhead(lines, lineIdx + 1, isBlockStart, sameLine.depth, sameLine.sawNested)) {
           commentDepth = sameLine.depth;
@@ -1153,8 +1154,8 @@ export function stripHtmlComments(text, { keepScholar = false } = {}) {
 /**
  * Parse a chapter's Markdown into `{ blocks, footnotes }`.
  */
-export function parseMarkdown(raw, { smartTypography = true, pictures = null } = {}) {
-  const normalized = stripHtmlComments(String(raw ?? '').replace(/\r\n?/g, '\n'));
+export function parseMarkdown(raw, { smartTypography = true, pictures = null, wordComment = null } = {}) {
+  const normalized = stripHtmlComments(raw, { wordComment });
   const lines = normalized.split('\n');
   const { bodyLines, footnoteRaw } = extractFootnoteDefinitions(lines);
   const blocks = parseBlocksFromLines(bodyLines, { smartTypography, pictures });

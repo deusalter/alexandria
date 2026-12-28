@@ -15,6 +15,7 @@ import { equationText } from '../import/docx.mjs';
 import { keepPictures } from '../manuscripts/pictures.mjs';
 import { captioned, FOLDER, pictureIn } from '../../ui/studio/picture.js';
 import { picturesFrom, toldOf, wanted } from './draft-pictures.mjs';
+import { wordNote } from './word-comments.mjs';
 import { wordsIn } from '../../ui/studio/count.js';
 
 const MAX_ZIP_ENTRIES = 2000;
@@ -661,6 +662,8 @@ function renderInlineTokens(tokens, footnoteHandler = null, { escapeInline = fal
       } else {
         out += inner;
       }
+    } else if (tok.type === 'comment') {
+      out += tok.text;
     } else if (tok.type === 'footnote') {
       if (typeof footnoteHandler === 'function') {
         out += footnoteHandler(tok.id);
@@ -1113,7 +1116,7 @@ function extractRunTokens(runNode, styles, context, sideEffects) {
     } else if (lname === 'footnoteRef' || lname === 'endnoteRef') {
       // Reference marker inside footnotes.xml / endnotes.xml itself — skipped.
     } else if (lname === 'commentReference') {
-      if (sideEffects) addWarning(sideEffects.warnings, 'Document comments were not imported.');
+      if (child[wordMark]) tokens.push({ type: 'comment', text: child[wordMark] });
     } else if (lname === 'drawing' || lname === 'pict' || lname === 'object' || lname === 'AlternateContent') {
       const kids = nodeChildren(child);
       const inside = nodeChildren(lname === 'AlternateContent' ? findChild(kids, 'Choice') || findChild(kids, 'Fallback') : child);
@@ -1155,6 +1158,7 @@ function extractParagraphTokens(pChildren, styles, rels, baseStyle, sideEffects)
       const tag = nodeTag(node);
       if (!tag) continue;
       const lname = localName(tag);
+      if (node[wordMark]) target.push({ type: 'comment', text: node[wordMark] });
       if (
         lname === 'pPr' ||
         lname === 'del' ||
@@ -1826,16 +1830,69 @@ function findPartH1IndicesInDocx(bodyParas) {
 
 const leftOutPictures = (n) => (n === 1 ? 'A picture could not be brought in.' : `${n} pictures could not be brought in.`);
 
+// Attach the marks before chapter detection. A heading, a text box or a deleted
+// passage can disappear from the body, so account for every comment afterwards.
+const wordMark = Symbol('wordMark');
+function readWordComments(zip, body, warnings) {
+  const starts = new Map(), ends = new Map(), references = new Map();
+  for (const [tag, positions] of [['commentRangeStart', starts], ['commentRangeEnd', ends], ['commentReference', references]]) {
+    for (const node of findDescendants(body, tag)) positions.set(getAttr(node, 'id'), node);
+  }
+  const notes = [];
+  const xml = zip.readEntryText('word/comments.xml');
+  if (xml) {
+    const comments = findDescendants(parseOrderedXml(xml, 'word/comments.xml'), 'comment');
+    if (!comments.length) addWarning(warnings, 'The Word comments file contained no readable comments.');
+    for (const c of comments) {
+      const key = getAttr(c, 'id'), id = notes.length;
+      const author = getAttr(c, 'author') || '', date = getAttr(c, 'date') || '';
+      const paragraphs = findDescendants(nodeChildren(c), 'p').map((p) => {
+        const content = (nodes) => nodes.map((node) => {
+          const tag = localName(nodeTag(node));
+          if (tag === 't') return collectPlainText(nodeChildren(node));
+          if (tag === 'tab') return '\t';
+          if (tag === 'br' || tag === 'cr') return '\n';
+          return tag === 'del' ? '' : content(nodeChildren(node));
+        }).join('');
+        return content(nodeChildren(p));
+      });
+      if (!paragraphs.join('').trim() || hasDescendant(nodeChildren(c), new Set(['drawing', 'object', 'pict']))) {
+        addWarning(warnings, 'Only the text of a Word comment could be brought in. Keep the original document.');
+      }
+      const note = wordNote(id, author, date, paragraphs.join('\n'));
+      const start = starts.get(key), end = ends.get(key) || references.get(key);
+      if (end && !end[wordMark]) {
+        if (start) start[wordMark] = note.start;
+        end[wordMark] = note.end;
+      }
+      notes.push(note);
+      references.delete(key);
+      starts.delete(key);
+      ends.delete(key);
+    }
+  }
+  if (references.size || starts.size || ends.size) addWarning(warnings, 'A Word comment was marked in the text but its contents were missing.');
+  return (chapters, title) => {
+    const placed = new Set();
+    for (const chapter of chapters) {
+      for (const match of chapter.text.matchAll(/<!-- ax-word-end (\d+) /g)) placed.add(+match[1]);
+    }
+    const lost = notes.filter((_, i) => !placed.has(i));
+    if (lost.length) {
+      addWarning(warnings, 'Some Word comments had no place in the draft. They are at the end of the last chapter.');
+      if (!chapters.length) chapters.push({ title, text: '' });
+      chapters.at(-1).text += '\n\n' + lost.map(note => note.end).join('');
+    }
+    return finalizeChapters(chapters, title);
+  };
+}
+
 function parseDocxBuffer(buffer, filename, options = {}) {
   const warnings = [];
   const zip = openSafeZip(buffer);
   const docXml = zip.readEntryText('word/document.xml');
   if (!docXml) {
     throw httpError(400, 'Word document is missing word/document.xml.');
-  }
-
-  if (zip.getEntry('word/comments.xml')) {
-    addWarning(warnings, 'Document comments were not imported.');
   }
 
   const docTree = parseOrderedXml(docXml, 'word/document.xml');
@@ -1865,6 +1922,7 @@ function parseDocxBuffer(buffer, filename, options = {}) {
     return picture ? [{ picture, newPage, listInfo: null }] : [];
   };
 
+  const withComments = readWordComments(zip, nodeChildren(bodyEl), warnings);
   readNoteCrossReferences(nodeChildren(bodyEl));
   const allParas = [];
   collectDocxBodyParagraphs(nodeChildren(bodyEl), styles, numbering, docRels, allParas, warnings);
@@ -2016,7 +2074,7 @@ function parseDocxBuffer(buffer, filename, options = {}) {
       author: byline,
       kind,
       parts: [],
-      chapters: finalizeChapters([{ title: finalTitle, part: 1, text }], finalTitle),
+      chapters: withComments([{ title: finalTitle, part: 1, text }], finalTitle),
       pictures: found.all,
       warnings,
     };
@@ -2184,7 +2242,7 @@ function parseDocxBuffer(buffer, filename, options = {}) {
     author: byline,
     kind,
     parts,
-    chapters: finalizeChapters(rawChapters, effectiveFinalTitle),
+    chapters: withComments(rawChapters, effectiveFinalTitle),
     pictures: found.all,
     warnings,
   };
