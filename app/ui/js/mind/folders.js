@@ -161,7 +161,7 @@ const ancestorsOf = folder => {
   return out;
 };
 let autoExpandedFor = null; // route key whose ancestors were already expanded on navigation
-let treeSpot = null, fromTree = ''; // kept across navigations so clicking in the tree does not jump it
+let treeSpot = null, fromTree = '', clickedTop = 0; // kept across navigations so clicking in the tree does not jump it
 
 const onlyPictures = f => !f.notes && f.pictures > 0 && f.pictures === f.attachments;
 const counted = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' }), // Day 2 comes before Day 10, and apple before Zoo
@@ -445,6 +445,7 @@ export function column(P) {
     if (selected.size && !e.ctrlKey && !e.metaKey && !e.shiftKey) clearSelection();
     if (a.closest('.nc-tree')) {
       fromTree = a.getAttribute('href') || '';
+      clickedTop = a.getBoundingClientRect().top - list.getBoundingClientRect().top;
       treeSpot = sightOf(list);
     }
     seek(false);
@@ -938,14 +939,21 @@ export function column(P) {
     // Keep the tree's place across clicks; scroll the active note/folder into sight when it arrived out of view (link, Search, Back).
     if (!placed) {
       placed = true;
-      const on = list.querySelector('.on');
+      const on = list.querySelector('.nc-tree .nc-note.on') || list.querySelector('.on');
       const stayed = !!fromTree && on?.getAttribute('href') === fromTree;
       fromTree = '';
-      if (!recall(list) && list.scrollHeight > list.clientHeight + 1) {
-        if (treeSpot) toSight(list, treeSpot);
-        if (on && !stayed) {
-          const hr = on.getBoundingClientRect(), lr = list.getBoundingClientRect();
-          if (hr.bottom > lr.bottom - 24 || hr.top < lr.top + 24) on.scrollIntoView({ block: 'center' });
+      const recalled = recall(list);
+      if (list.scrollHeight > list.clientHeight + 1) {
+        // A long branch has estimated heights. Restore the clicked row itself,
+        // since the first visible row may move as its neighbours are laid out.
+        if (stayed && on.dataset.id && clickedTop >= 0 && clickedTop < list.clientHeight) {
+          toSight(list, { top: 0, seen: [[on.dataset.id, clickedTop]] }, 'a[data-id]');
+        } else if (!recalled) {
+          if (treeSpot) toSight(list, treeSpot);
+          if (on) {
+            const hr = on.getBoundingClientRect(), lr = list.getBoundingClientRect();
+            if (hr.bottom > lr.bottom - 24 || hr.top < lr.top + 24) on.scrollIntoView({ block: 'center' });
+          }
         }
         treeSpot = sightOf(list);
       }
@@ -1080,6 +1088,7 @@ export function column(P) {
     const isDir = isTreeItem && at.classList.contains('nc-dir') && !at.classList.contains('nc-root');
     if (isTreeItem && e.key === 'Enter' && !e.altKey && !e.ctrlKey && !e.metaKey) {
       fromTree = at.getAttribute('href') || '';
+      clickedTop = at.getBoundingClientRect().top - list.getBoundingClientRect().top;
       treeSpot = sightOf(list);
       return;
     }
