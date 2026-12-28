@@ -131,7 +131,7 @@ export function makeFlow(scroller, o) {
       }
     }
     const shownChars = Math.round(clamp(Math.round(measure / Math.max(1, avg) / 2) * 2, 56, 72));
-    const g = { W, H, scale, read, line, avg, gutter, measure, chars, shownChars, narrow, spread, open, margin, fold, top, pageH, padOut, padTop, padBot, bookW, edgeBook, fullBook: full, overlayMargin, close, letters: [face, read, avg, close, came].join() };
+    const g = { W, H, scale, read, line, avg, gutter, measure, chars, shownChars, narrow, spread, open, margin, fold, top, pageH, padOut, padTop, padBot, bookW, edgeBook, fullBook: full, overlayMargin, close, letters: [face, read, avg, close].join() };
     syncRootClasses(g);
     return g;
   }
@@ -163,7 +163,41 @@ export function makeFlow(scroller, o) {
     const setting = type.edge === 'ragged' || rtl(P) ? '' : geo.letters + geo.measure, other = P.setting !== setting, todo = all.filter((el) => (el._late = other || el._late || el._held === undefined || split.has(el)) && !folded(el)); P.setting = setting;
     if (setting) set(P, todo); else lines.free(all); for (const el of todo) el._late = false;
   }
-  const set = (P, els) => lines.set(P.col, els.filter((el) => el._text && el.dataset.shy !== 'own' && el.dir !== 'rtl'), geo.letters);
+  const prose = els => els.filter(el => el._text && el.dataset.shy !== 'own' && el.dir !== 'rtl');
+  const set = (P, els) => lines.set(P.col, prose(els), geo.letters + ',' + came);
+
+  // The first spread can contain thousands of words beyond its visible edge.
+  // Measure in the actual column, but keep the page out of reach until its lines are ready.
+  async function prepare(P, move) {
+    if (dead || move !== moving || active || !type.turned || type.edge === 'ragged' || !lines.steps || P.own.dir === 'rtl') return P;
+    const els = prose([...P.blocks.values()].map(x => x.el).filter(el => el.matches('p.blk, .blk-quote') && !folded(el)));
+    if (els.reduce((n, el) => n + el._text.length, 0) < 12000) return P;
+    const g = geo;
+    const pause = () => globalThis.scheduler?.yield?.() ?? new Promise(resolve => setTimeout(resolve, 0));
+    await pause();
+    if (dead || active || g !== geo || move !== moving) return P;
+    dress(P);
+    P.page.inert = true;
+    P.page.style.visibility = 'hidden';
+    P.page.classList.add('reading-now');
+    scroller.append(P.page);
+    let ready = false;
+    try {
+      evenHead(P);
+      for (const _ of lines.steps(P.col, els, g.letters + ',' + came)) {
+        await pause();
+        if (dead || active || g !== geo || move !== moving) return P;
+      }
+      await pause();
+      if (g === geo) P.setting = g.letters + g.measure;
+      ready = !dead && !active && move === moving;
+    } finally {
+      if (!ready) P.page.remove();
+      P.page.inert = false;
+      P.page.style.removeProperty('visibility');
+    }
+    return P;
+  }
 
   const normHead = (s) => String(s || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
@@ -526,7 +560,8 @@ export function makeFlow(scroller, o) {
 
   async function open(id) {
     if (pages.has(id)) return pages.get(id);
-    const job = (async () => { const c = await o.load(id); const [hy] = await Promise.all([...[c.lang, ...(c.blocks || []).map((b) => b.lang).filter(Boolean)].map(hyphenatorFor), compositor()]); return makePage(c, hy.soften); })();
+    const move = moving;
+    const job = (async () => { const c = await o.load(id); const [hy] = await Promise.all([...[c.lang, ...(c.blocks || []).map((b) => b.lang).filter(Boolean)].map(hyphenatorFor), compositor()]); return prepare(makePage(c, hy.soften), move); })();
     pages.set(id, job); try { const P = await job; pages.set(id, P); return P; } catch (e) { pages.delete(id); throw e; }   // asked for again the next time
   }
   const near = (id, d) => order[order.indexOf(id) + d];
@@ -739,9 +774,20 @@ export function makeFlow(scroller, o) {
     requestAnimationFrame(() => { if (dead || active !== P || document.activeElement !== el || (!leafBed.busy && Math.abs(P.col.scrollLeft - to(P, sheet)) < 2 && seen(P, el))) return; held = null; reveal(P, el); });
   };
   scroller.addEventListener('focusin', onFocus);
-  // A face that arrives late changes every line: set the page again on the same words.
+  // A face can arrive for the title or even for a different screen. Recheck
+  // the page and its margins, but retain breaks in plain paragraphs whose
+  // font stack cannot use it. Initials and inline styles can use other faces.
   const faces = (e) => {
     if (e?.fontfaces?.length && e.fontfaces.every((f) => /^g_d\d+_/.test(f.family))) return;
+    const family = name => name.trim().replace(/^['"]|['"]$/g, '').toLowerCase();
+    const loaded = new Set(e?.fontfaces?.map(f => family(f.family)));
+    for (const P of pages.values()) {
+      if (!P.page) continue;
+      if (P !== active || !type.turned || !loaded.size) { P.setting = null; continue; }
+      for (const { el } of P.blocks.values()) {
+        if (el.querySelector(':scope > :not(.pn)') || el.classList.contains('drop') || getComputedStyle(el).fontFamily.split(',').some(s => loaded.has(family(s)))) el._late = true;
+      }
+    }
     came++; if (!dead && geo && !resized()) {   // also before the first page is there: its lines are counted already
       reflow(!active ? null : carrying ? heldForActive() : (strayed() ? null : held || (leafBed.busy || known?.textId !== active.id ? null : known)), Boolean(active) && !carrying && strayed());
     }

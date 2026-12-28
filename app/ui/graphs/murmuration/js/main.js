@@ -18,7 +18,10 @@ import { lanterns } from './yours.js';
 import { createCame, EVER, ALWAYS } from '../../came.js';
 import { wornAs, wardrobe, dress, facts, lettering, moments, shade, spots, strength, tiesOf, STILL } from '../../composed.js';
 import * as SH from './shaders.js';
+import { hostGone, stopGraph } from '../../live.js';
 
+await (async () => {
+if (hostGone()) { stopGraph(); return; }
 const mine = yours(window.ALEXANDRIA), A = mine.archive;   // the books are the flocks; your notes are the lights on the water (yours.js)
 const Q = new URLSearchParams(location.search);
 const qn = (k, d) => (Q.has(k) && Q.get(k) !== '' && isFinite(parseFloat(Q.get(k))) ? parseFloat(Q.get(k)) : d);
@@ -441,6 +444,7 @@ gl.bindTexture(gl.TEXTURE_2D, st[0].tex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 
 gl.bindTexture(gl.TEXTURE_2D, st[1].tex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, TEXW, TEXW, RGBA, F, state0);
 
 let { sim: pSim, flight: pFlight, bird: pBird, edge: pEdge, bundle: pBun, sky: pSky, composite: pComp } = await programs.ready();
+if (hostGone()) { stopGraph(); return; }
 /* What an agent composed (../../composed.js), worn instead of the dusk: the same birds, drawn by its formulas. */
 let made = null, worn = null;
 const plain = { pFlight, pBird, pEdge, pBun, pComp };
@@ -562,7 +566,7 @@ function computeFit() {
   if (!cl.length) { fitZoom = 0.5; FIT_X = 0; FIT_Y = 0; return; }
   const top = EMBEDQ ? Math.max(46, H * 0.068) : Math.max(68, Math.min(108, H * 0.078));
   const bot = Math.max(118, H * (mine.count ? 0.31 : 0.236));   // your notes want more water
-  const side = EMBEDQ ? Math.max(60, W * 0.055) : Math.max(42, W * 0.038);
+  const side = mine.count > 0 && C <= 6 ? Math.max(128, W * 0.105) : (EMBEDQ ? Math.max(60, W * 0.055) : Math.max(42, W * 0.038));
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const k of cl) {
     const e = k.r * k.fscale * FLIGHT_E * Math.sqrt(k.stretch) + k.wander * k.r * 1.05;
@@ -1845,10 +1849,18 @@ function placeYears(dt) {
     if (lastIdx < 0 || xs[k] - xs[lastIdx] >= minGap) { keep[k] = true; lastIdx = k; }
     else if (k === yearTicks.length - 1 && lastIdx > 0) { keep[lastIdx] = false; keep[k] = true; lastIdx = k; }
   }
+  const waterBoxes = [];
+  const written = window.graph?.written?.();
+  if (written?.names) for (const n of written.names) if (n?.box) waterBoxes.push(n.box);
+  if (written?.others) for (const b of written.others) if (Array.isArray(b) && b.length >= 4) waterBoxes.push(b);
+  const yearTop = Math.min(HORIZON_Y + 12, H - (EMBEDQ ? 58 : 76));
+  const yearBot = yearTop + 22;
   yearTicks.forEach(([, el], k) => {
-    const disp = keep[k] && standsAt(yearTicks[k][0]) ? '' : 'none', tr = `translate3d(${xs[k].toFixed(1)}px,0,0) translate(-50%,0)`;
+    const xk = xs[k];
+    const hitsWater = waterBoxes.some((b) => b[0] < xk + 26 && b[2] > xk - 26 && b[1] < yearBot + 4 && b[3] > yearTop - 4);
+    const disp = keep[k] && !hitsWater && standsAt(yearTicks[k][0]) ? '' : 'none', tr = `translate3d(${xk.toFixed(1)}px,0,0) translate(-50%,0)`;
     if (el._disp !== disp) { el.style.display = disp; el._disp = disp; }
-    if (keep[k] && el._tr !== tr) { el.style.transform = tr; el._tr = tr; }
+    if (keep[k] && !hitsWater && el._tr !== tr) { el.style.transform = tr; el._tr = tr; }
   });
 }
 
@@ -2884,7 +2896,8 @@ sched = createRest({
   travels: () => !!(cam.fly || cam.dragging || cam.keys.size > 0 || Math.abs(cam.targetLogZ - cam.logZ) > 0.004 || (Math.abs(cam.vx) + Math.abs(cam.vy)) * cam.zoom > FAST),
   onGrain: (k) => { grain = k; pixels(); },
 });
-mine.place(lanterns({ dusk: () => made?.dusk || ['46, 30, 66', '22, 16, 44'], sky: () => ({ horizon: 1e9, ...skyCam }), home: () => lookUp(FIT_X, FIT_Y, 1), there: () => lookUp(farX, farY, 1), night: glow, reduced: REDUCED, corner: HOSTEDQ ? [370, 72] : [0, 0], years: () => (yearsVisible < 0.05 ? [] : yearTicks.map(([, el]) => el.getBoundingClientRect()).filter((r) => r.width).map((r) => [r.left, r.top, r.right, r.bottom])) }), { after: canvas, sched });
+mine.place(lanterns({ dusk: () => made?.dusk || ['46, 30, 66', '22, 16, 44'], sky: () => ({ horizon: 1e9, ...skyCam }), home: () => lookUp(FIT_X, FIT_Y, 1), there: () => lookUp(farX, farY, 1), night: glow, reduced: REDUCED, corner: HOSTEDQ ? [370, 72] : [0, 0], years: () => (yearsVisible < 0.05 ? [] : yearTicks.map(([, el]) => el.getBoundingClientRect()).filter((r) => r.width).map((r) => [r.left - 12, r.top - 10, r.right + 12, r.bottom + 16])) }), { after: canvas, sched });
+if (hostGone()) { stopGraph(); return; }
 sched.loop(frame);
 
 // for the capture tool / tour
@@ -3014,3 +3027,4 @@ window.addEventListener('message', (e) => {
   const origin = e.origin && e.origin !== 'null' ? e.origin : '*';
   try { e.source.postMessage({ type: 'graph.controlled', op: m.op, ok }, origin); } catch (_) {}
 });
+})();
