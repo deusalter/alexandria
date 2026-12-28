@@ -71,7 +71,8 @@ export function makeBringIn(o) {
   const kind = () => kinds.querySelectorAll('button').forEach((b) => { const is = b.dataset.id === d.kind; b.setAttribute('aria-checked', String(is)); b.tabIndex = is ? 0 : -1; });
   kinds.addEventListener('keydown', (e) => { if (!/^Arrow/.test(e.key)) return; e.preventDefault(); d.kind = d.kind === 'novel' ? 'essay' : 'novel'; kind(); kinds.querySelector('[tabindex="0"]').focus(); });
   const fit = () => title.classList.toggle('long', title.value.length > 36);
-  const words = (p) => { if (!counted.has(p)) counted.set(p, wordsIn(p.text)); return counted.get(p); };
+  const prose = s => s.replace(/<!-- ax-word-start \d+ -->|<!-- Word(?: · [^\n]*?)? — .*? --><!-- ax-word-end \d+ [^\n]*? -->/g, '');
+  const words = (p) => { if (!counted.has(p)) counted.set(p, wordsIn(prose(p.text))); return counted.get(p); };
   // A draft that is not cut yet is one line, from edge to edge of the window. It swells where the file you hold will fall.
   const thread = h('i', { class: 'bring-thread', 'aria-hidden': 'true' }); let held = .74;
   const lay = () => thread.isConnected && handLine(thread, 'draft', { at: [-.03, -.018, -.008, 0, .008, .018, .03].map((x) => held + x), size: 5.4 });
@@ -102,7 +103,7 @@ export function makeBringIn(o) {
   }
   function section(p, no) {
     let el = drawn.get(p); if (!el) {
-      const gaps = gapsOf(p.text), cuts = [[0, 0], ...gaps]; el = h('section', { class: 'bring-piece' }, h('h2'), p.text.trim() ? cuts.map(([, from], k) => { const s = p.text.slice(from, gaps[k]?.[0] ?? p.text.length), plate = plateOf(s), hd = /^#{1,6}\s+(.*)$/.exec(s.trim()); const x = plate || h('p', { class: hd ? 'hd' : /^\s*([*#•\-–—]\s*){1,5}$/.test(s) ? 'brk' : null }, hd ? hd[1] : s); x._gap = k ? gaps[k - 1] : null; return x; }) : h('p', { class: 'bring-void' }, 'Empty')); drawn.set(p, el); el._piece = p;
+      const gaps = gapsOf(p.text), cuts = [[0, 0], ...gaps]; el = h('section', { class: 'bring-piece' }, h('h2'), p.text.trim() ? cuts.map(([, from], k) => { const s = prose(p.text.slice(from, gaps[k]?.[0] ?? p.text.length)), plate = plateOf(s), hd = /^#{1,6}\s+(.*)$/.exec(s.trim()); const x = plate || h('p', { class: hd ? 'hd' : /^\s*([*#•\-–—]\s*){1,5}$/.test(s) ? 'brk' : null }, hd ? hd[1] : s); x._gap = k ? gaps[k - 1] : null; return x; }) : h('p', { class: 'bring-void' }, 'Empty')); drawn.set(p, el); el._piece = p;
     }
     el.querySelector('h2').textContent = p.title || (no ? 'Chapter ' + no : ''); el.classList.toggle('out', !!p.out); return el;
   }

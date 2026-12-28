@@ -1678,9 +1678,14 @@ function renderDocxChapterBlocks(paras, notesMap, headingFootnoteIds = [], warni
     }
 
     if (p.isCode) {
-      const code = p.tokens.map((t) => (t.type === 'br' ? '\n' : t.text || '')).join('');
+      const code = tokensPlainText(p.tokens);
       const fence = '`'.repeat(Math.max(3, ...(code.match(/`+/g) || []).map((x) => x.length + 1)));
       chunks.push(`${fence}\n${code}\n${fence}`);
+      const atCode = p.tokens.filter(t => t.type === 'comment' && !t.text.startsWith('<!-- ax-word-start '));
+      if (atCode.length) {
+        chunks.push(atCode.map(t => t.text).join(''));
+        if (warnings) addWarning(warnings, 'A comment on code follows the code block.');
+      }
       i++;
       continue;
     }
@@ -1904,6 +1909,7 @@ function readWordComments(zip, body, warnings) {
     const lost = notes.filter((_, i) => !placed.has(i));
     if (lost.length) {
       addWarning(warnings, 'Some Word comments had no place in the draft. They are at the end of the last chapter.');
+      for (const ch of chapters) ch.text = ch.text.replace(/<!-- ax-word-start (\d+) -->/g, (start, id) => placed.has(+id) ? start : '');
       if (!chapters.length) chapters.push({ title, text: '' });
       chapters.at(-1).text += '\n\n' + lost.map(note => note.end).join('');
     }

@@ -30,7 +30,7 @@ export function wordComments(warnings) {
     const id = comments.length, open = starts.get(signed.key);
     starts.delete(signed.key);
     if (open) open.xml = '<w:commentRangeStart w:id="' + id + '"/>';
-    const note = { ...signed, id, parent: byKey.get(signed.parent) };
+    const note = { ...signed, id, open, parent: byKey.get(signed.parent) };
     byKey.set(signed.key, id);
     comments.push(note);
     return marker({ note, open });
@@ -49,6 +49,10 @@ export function wordComments(warnings) {
   }
   function finish(body) {
     for (const note of comments) if (!note.seen) {
+      if (note.open?.seen) {
+        const at = body.findIndex(p => p.includes(note.open.xml));
+        if (at >= 0) body[at] = body[at].replace(note.open.xml, '');
+      }
       body.push('<w:p>' + reference(note.id) + '</w:p>');
       warn('A Word comment could not be placed at its words. It is at the end of the document.');
     }

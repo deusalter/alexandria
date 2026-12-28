@@ -83,7 +83,7 @@ export function makeSides(o) {
     const it = { ...x, el, words, block: x.key, anchor: null, kind: x.kind === 'note' ? 'yours' : 'book', what: x.kind, order: 1 }; it.anchor = at(it);
     words.addEventListener('input', () => write(it));
     words.addEventListener('focus', () => { it.open = true; show(it); mark(it, true); soon(); });
-    words.addEventListener('blur', () => { it.open = false; mark(it, false); if (!dead) { if (!it.text.trim() && !it.gone) remove(it); show(it); soon(); } });
+    words.addEventListener('blur', () => { it.open = false; mark(it, false); if (!dead) { if (!it.text.trim() && !it.gone && !it.signed) remove(it); show(it); soon(); } });
     const step = (again) => { (again ? redo : undo)(view); it.gone = !stands(it); place(); if (it.gone) view.focus(); else show(it, true); };
     // The browser would undo in a note you have left, out of sight, or against the text. There is one history, the manuscript's.
     words.addEventListener('beforeinput', (e) => { if (!/^history/.test(e.inputType)) return; e.preventDefault(); if (document.activeElement === words) step(e.inputType === 'historyRedo'); });
@@ -105,7 +105,7 @@ export function makeSides(o) {
     if (it.what === 'foot') it.el.firstChild.textContent = (it.no ?? '') + ' ';
   }
   function write(it) {
-    const typed = oneLine(it.words.textContent), text = !it.signed && it.what === 'note' ? typed.replaceAll('-->', '→') : typed, st = view.state; if (typed !== it.words.textContent) { it.words.textContent = text; getSelection().selectAllChildren(it.words); getSelection().collapseToEnd(); }
+    const typed = it.signed ? it.words.textContent : oneLine(it.words.textContent), text = !it.signed && it.what === 'note' ? typed.replaceAll('-->', '→') : typed, st = view.state; if (typed !== it.words.textContent) { it.words.textContent = text; getSelection().selectAllChildren(it.words); getSelection().collapseToEnd(); }
     const at = it.from, here = stands(it);   // one that is gone is put in again, and nothing else is written over
     if (it.what === 'note') { const insert = '<!-- ' + (it.signed ? it.signed.prefix + wordText(text) : text) + ' -->'; it.text = text; view.dispatch({ changes: { from: at, to: here ? it.to : at, insert }, userEvent: 'input.note' }); it.from = at; it.to = at + insert.length; runs(it); it.key = 'n' + at; return; }
     const s = sectionOf(st, 'chapter', it.n), d = s && footnotes(st, s, o.printed).defs.get(it.id), ref = `[^${it.id}]`; it.text = text; if (!s) return;
@@ -127,7 +127,28 @@ export function makeSides(o) {
     for (const x of want) { const it = old.get(x.key); if (it && it.signed?.prefix === x.signed?.prefix && it.signed?.parent === x.signed?.parent) { old.delete(x.key); const changed = it.text !== x.text || it.no !== x.no || it.prints !== x.prints; Object.assign(it, { from: x.from, to: x.to, text: x.text, no: x.no, def: x.def, prints: x.prints }); if (changed && document.activeElement !== it.words) show(it); next.push(it); } else { const made = make(x); right.append(made.el); next.push(made); } }
     for (const it of old.values()) { if (it.el.contains(document.activeElement) && !it.gone) next.push(it); else it.el.remove(); }
     mine = next; body.style.height = view.contentDOM.offsetHeight + 'px'; openings?.place();
-    for (const it of mine) { const docked = narrow && it.open && it.what !== 'cite'; if (docked !== (it.el.parentNode === o.dock)) { move(docked ? o.dock : right, it.el); it.el.style.top = ''; it.el.hidden = false; } } const all = [...new Set([...P.items.left, ...said])], open = all.find((it) => talk(it) && it.el.isConnected); if (!narrow || open || !all.some((it) => named(it) === told) || [...o.dock.children].some((e) => !under.has(e) && e !== what())) told = null;
+    // The dock displays one item. Keep a comment and its replies together
+    // while the keyboard moves between them, then restore their margin places.
+    const roots = new Map(), active = new Set();
+    if (narrow) {
+      const chain = new Map();
+      let end;
+      for (const it of mine) {
+        if (!it.signed) continue;
+        if (it.from !== end) chain.clear();
+        const root = chain.get(it.signed.parent) || it;
+        chain.set(it.signed.key, root);
+        roots.set(it, root);
+        if (it.open) active.add(root);
+        end = it.to + it.signed.endLength;
+      }
+    }
+    for (const it of mine) {
+      const root = roots.get(it);
+      const host = active.has(root) ? (root === it ? o.dock : root.el) : narrow && it.open && it.what !== 'cite' ? o.dock : right;
+      if (it.el.parentNode !== host) { move(host, it.el); it.el.style.top = ''; it.el.hidden = false; }
+    }
+    const all = [...new Set([...P.items.left, ...said])], open = all.find((it) => talk(it) && it.el.isConnected); if (!narrow || open || !all.some((it) => named(it) === told) || [...o.dock.children].some((e) => !under.has(e) && e !== what())) told = null;
     for (const it of all) { const docked = narrow && (talk(it) || (told && named(it) === told)); if (it.el && (said.includes(it) && !talk(it) || (it.el.isConnected && (talk(it) || named(it)))) && docked !== (it.el.parentNode === o.dock)) { move(docked ? o.dock : left, it.el); it.el.style.top = ''; it.el.hidden = false; } } const foot = [...o.dock.children], fresh = foot.filter((e) => !came.includes(e)), on = document.activeElement, none = on === document.body || foot.some((e) => e.hidden && e.contains(on)), here = foot.find((e) => !e.hidden && e.contains(on)) || (none && foot.find((e) => !e.hidden && came.includes(e) && e.matches('.note, .fnote, .dlg, .thr-asking'))) || null, asked = fresh.includes(here) && here.matches('.note, .fnote, .dlg, .thr-asking') ? null : fresh.findLast((e) => e.matches('.note, .fnote, .dlg, .thr-asking')); came = [...came.filter((e) => foot.includes(e)), ...fresh]; const top = asked || here || what() || came.at(-1); if (open?.el.parentNode === o.dock && open.el !== top && top.matches('.sug')) queueMicrotask(() => { if (!dead && open.el.hidden) o.letGo?.(); }); for (const e of foot) e.hidden = e !== top; o.dock.hidden = !foot.length;   // one thing at a time: what you have just opened, what you are in (also while the keyboard is on its way there), or the newest; a question you left for an edit is closed, and its words are kept. An edit that has only just been drawn is not something you have opened, also with the keyboard on it
     const v = view.viewport; for (const it of said) { const s = sectionOf(st, 'chapter', it.n), show = !!s && it.from >= v.from && it.from <= v.to; if (show && !it.el.isConnected) left.append(it.el); else if (!show && it.el.parentNode === left && !talk(it)) it.el.remove(); it.on = show || talk(it); it.anchor = at(it); }
     const others = P.items.left.filter((it) => !said.includes(it) && it.el?.isConnected); for (const it of others) { it.from ??= P.asked ?? st.selection.main.head; it.anchor = at(it); } P.items.left = [...others, ...said.filter((it) => it.on)]; P.items.right = mine.filter((it) => it.el.parentNode === right);

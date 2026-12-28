@@ -11,6 +11,8 @@ export default async ({ page, shot }) => {
   const replies = '<w15:commentsEx xmlns:w15="http://schemas.microsoft.com/office/word/2012/wordml"><w15:commentEx w15:paraId="00000002" w15:paraIdParent="00000001"/></w15:commentsEx>';
   const buffer = word(body, {}, { 'word/comments.xml': comments, 'word/commentsExtended.xml': replies });
   await page.setInputFiles('.bringin input[type=file]', { name: 'The Sound.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', buffer });
+  await page.waitForSelector('.bring-piece');
+  if ((await page.locator('.bring-text').innerText()).includes('ax-word-')) throw Error('Raw anchors in preview');
   await page.click('.bring-do .primary');
   await page.waitForSelector('.writing-page .margin.right .nt:has-text("the boat they saw")');
   await page.waitForSelector('.word-reply .nt:has-text("just before dawn")');

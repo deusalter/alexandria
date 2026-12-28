@@ -1,7 +1,7 @@
 ﻿// A margin note stays on one line in the chapter. Keep the signature visible,
 // and keep the two anchors separate so the text between them can be edited.
-const safe = (s) => s.replace(/&(?=#\d+;)|<(?=!--)|(?<=--)>|[\r\n\t|]/g, c => '&#' + c.charCodeAt(0) + ';');
-const read = (s) => s.replace(/&#(38|60|62|13|10|9|124|8629);/g, (_, n) => String.fromCharCode(+n));
+const safe = (s) => s.replace(/&(?=#\d+;)|<(?=!--)|(?<=--)>|[\r\n\t|`]/g, c => '&#' + c.charCodeAt(0) + ';');
+const read = (s) => s.replace(/&#(38|60|62|13|10|9|96|124|8629);/g, (_, n) => String.fromCharCode(+n));
 const dateOf = s => /^\d{4}-\d\d-\d\dT[\d:.+-]+Z?$/.test(s) ? s : '';
 const signature = (author, date) => ['Word', author, date.slice(0, 10)].filter(Boolean).join(' · ') + ' — ';
 
@@ -22,6 +22,7 @@ export function signedNote(text, after) {
   let name;
   try { name = decodeURIComponent(end[3]); } catch { return null; }
   const date = dateOf(end[2]), prefix = signature(name, date);
+  if (text === prefix.trimEnd()) text = prefix;
   if (!text.startsWith(prefix)) return null;
-  return { key: end[1], parent: end[4], author: read(name), date, prefix, text: read(text.slice(prefix.length).replaceAll(' ↵ ', '\n')) };
+  return { key: end[1], endLength: end[0].length, parent: end[4], author: read(name), date, prefix, text: read(text.slice(prefix.length).replaceAll(' ↵ ', '\n')) };
 }
