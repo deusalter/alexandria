@@ -35,8 +35,8 @@ html[data-nav="left"] .summon.changed.summon-bar { top: var(--s-4); }
 /* Keep theme side rails clear of the top edge (there is no top bar now). */
 html[data-nav="left"] .pe-wheel-wrap { top: 0; }
 html[data-nav="left"] .p-bar { top: 50%; }
-/* On Reader scrolled and Studio writing, keep foot actions clear of a pinned left bar. */
-html[data-nav="left"][data-rail="over"]:not([data-rail-folded="true"]) .reading-host:not(.full-book) > .read-foot {
+/* On Reader, keep foot actions clear whenever the overlaid left bar is open or peeking. */
+html[data-nav="left"][data-rail="over"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .reading-host > .read-foot {
   padding-left: calc(var(--rail-w) + var(--s-4));
 }
 
@@ -531,12 +531,12 @@ html[data-nav="left"][data-theme="proof"] body:not(.hand-open) .nts.has-range:no
   grid-column: 1 / -1;
 }
 
-/* Settings page without its duplicate left column */
-html[data-nav="left"] .page.settings {
+/* Settings page without its duplicate left column while the left bar is open or peeking */
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.settings {
   grid-template-columns: minmax(0, 1fr);
   padding-top: var(--s-5);
 }
-html[data-nav="left"] .page.settings > .set-nav {
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.settings > .set-nav {
   display: none;
 }
 
@@ -696,7 +696,7 @@ html[data-nav="left"][data-theme="proof"] #places .place {
   letter-spacing: .04em;
   font-size: var(--t-2);
 }
-html[data-nav="left"][data-theme="proof"] #rail-here.is-notes .nc-foot { margin-inline: 0; }
+html[data-nav="left"][data-theme="proof"] #rail-here.is-notes .nc-foot { display: flex; flex-wrap: wrap; gap: 0 var(--s-3); margin-inline: 0; }
 html[data-nav="left"][data-theme="proof"] #rail-here.is-notes .nc-foot .mbt { padding-inline: 0; }
 
 /* 2. Mordant — bitten copper plate edge & botanical stem tick along the inner margin */

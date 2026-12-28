@@ -250,6 +250,13 @@ try {
     // Mouse click on #rail-edge opens and holds; moving mouse away keeps it open until next press beside
     await page.locator('#rail-edge').click();
     await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true');
+    // Reader foot controls stand clear of the open left bar
+    const footClear = await page.evaluate(() => {
+      const h = document.getElementById('head').getBoundingClientRect();
+      const btn = document.querySelector('.reading-host > .read-foot .acts button');
+      return { headRight: Math.round(h.right), btnLeft: btn ? Math.round(btn.getBoundingClientRect().left) : -1 };
+    });
+    assert.ok(footClear.btnLeft >= footClear.headRight - 1, 'Reader foot controls must stay clear of open left bar: ' + JSON.stringify(footClear));
     await page.mouse.move(960, 540, { steps: 6 });
     await page.waitForTimeout(260);
     assert.equal(await page.evaluate(() => document.documentElement.dataset.railPeek), 'true', 'mouse press on #rail-edge must keep bar open until dismissed');
@@ -458,11 +465,34 @@ try {
   await runner.check('Notes adopts its live .nt-col into #rail-here with no duplicate left column', async () => {
     await page.locator('#places a[href="#human-memory"]').click();
     await page.waitForSelector('#rail-here.is-notes > .nt-col', { timeout: 15000 });
-    const counts = await page.evaluate(() => ({
+    const counts = await page.evaluate(() => {
+      const footBtns = [...document.querySelectorAll('#rail-here .nc-foot button, #rail-here .nc-foot a')].filter(b => b.offsetParent !== null);
+      const footGap = footBtns.length >= 2 ? Math.round(footBtns[1].getBoundingClientRect().left - footBtns[0].getBoundingClientRect().right) : null;
+      return {
+        inRail: document.querySelectorAll('#rail-here > .nt-col').length,
+        inMain: document.querySelectorAll('#main .nt-col').length,
+        footGap,
+      };
+    });
+    assert.deepEqual({ inRail: counts.inRail, inMain: counts.inMain }, { inRail: 1, inMain: 0 });
+    assert.ok(counts.footGap == null || counts.footGap >= 8, `Notes rail foot buttons must have clear spacing in Proof: ${JSON.stringify(counts)}`);
+
+    // On a small window (1100x700) when folded, Notes restores its folder column on the page and Settings restores .set-nav
+    await page.setViewportSize({ width: 1100, height: 700 });
+    await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
+    const notesSmall = await page.evaluate(() => ({
+      inMain: document.querySelectorAll('#main .nts > .nt-col').length,
       inRail: document.querySelectorAll('#rail-here > .nt-col').length,
-      inMain: document.querySelectorAll('#main .nt-col').length,
     }));
-    assert.deepEqual(counts, { inRail: 1, inMain: 0 });
+    assert.deepEqual(notesSmall, { inMain: 1, inRail: 0 }, 'folded small-window Notes must restore .nt-col on the page');
+    await page.evaluate(() => window.AX.go('#settings/look'));
+    await page.waitForSelector('.page.settings .looks', { timeout: 15000 });
+    const setNavSmall = await page.evaluate(() => getComputedStyle(document.querySelector('.page.settings > .set-nav')).display);
+    assert.notEqual(setNavSmall, 'none', 'folded small-window Settings must keep .set-nav visible');
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await page.waitForFunction(() => !document.documentElement.dataset.railFolded);
+    await page.locator('#places a[href="#human-memory"]').click();
+    await page.waitForSelector('#rail-here.is-notes > .nt-col', { timeout: 15000 });
   });
 
   await runner.check('Graph shows five drawings in the rail, keeps only Find in the foot while open, and restores on fold', async () => {
