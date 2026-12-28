@@ -71,7 +71,46 @@ const SEED = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'd
     ],
   };
   assert.equal(extractPhrases(licenceChap, { from: 0, to: 15 }), null, 'licence block returns null');
-  console.log('PASS front matter and licence text yield nothing');
+
+  // Named multi-paragraph licence (e.g. The MIT License) returns null for every paragraph
+  const mitChap = {
+    title: 'The MIT License',
+    blocks: [
+      { id: 'a', kind: 'p', text: 'Copyright 2026 Example' },
+      { id: 'b', kind: 'p', text: 'Permission is hereby granted, free of charge, to any person obtaining a copy.' },
+    ],
+  };
+  assert.equal(extractPhrases(mitChap, { from: 0, to: 16 }), null, 'named multi-paragraph licence returns null');
+
+  // Untitled multi-paragraph licence body returns null too
+  const untitledLicence = {
+    title: 'Section 1',
+    blocks: [
+      { id: 'a', kind: 'p', text: 'Copyright 2026 Example' },
+      { id: 'b', kind: 'p', text: 'Permission is hereby granted, free of charge, to any person obtaining a copy.' },
+    ],
+  };
+  assert.equal(extractPhrases(untitledLicence, { from: 0, to: 16 }), null, 'untitled multi-paragraph licence returns null');
+
+  // Editorial/publisher front matter titles return null
+  assert.equal(isFrontOrLicenceChapter({ id: 't-book-1', title: "PUBLISHERS' NOTE", matter: 'body' }), true);
+  assert.equal(isFrontOrLicenceChapter({ id: 't-book-2', title: 'TO THE READER', matter: 'body' }), true);
+  assert.equal(isFrontOrLicenceChapter({ id: 't-book-3', title: 'Epigraph', matter: 'body' }), true);
+
+  // Abbreviations like "Mrs." do not cut a sentence prematurely
+  const abbrevChap = {
+    id: 't-letter-1',
+    title: 'Letter 1',
+    matter: 'body',
+    blocks: [
+      { id: 'a', kind: 'p', text: 'To Mrs. Saville, England.' },
+      { id: 'b', kind: 'p', text: 'You will rejoice to hear that no disaster has accompanied the commencement of an enterprise.' },
+    ],
+  };
+  const abbrevHit = extractPhrases(abbrevChap, { from: 0, to: 20 });
+  assert.ok(abbrevHit);
+  assert.equal(abbrevHit.open, 'To Mrs. Saville, England.', 'abbreviation period does not end phrase early');
+  console.log('PASS front matter, multi-paragraph licences, and abbreviations handled cleanly');
 }
 
 // 3. Archive-level sittingPhrases: real book, private book, private chapter, private block, gone book, front matter
@@ -79,6 +118,8 @@ const root = await fs.mkdtemp(path.join(os.tmpdir(), 'reading-phrases-'));
 try {
   await fs.cp(path.join(SEED, 'w-moby-dick'), path.join(root, 'books', 'w-moby-dick'), { recursive: true });
   await fs.cp(path.join(SEED, 'w-walden-and-on-the-duty-of-civil-disobedience'), path.join(root, 'books', 'w-walden-and-on-the-duty-of-civil-disobedience'), { recursive: true });
+  await fs.cp(path.join(SEED, 'w-essays-by-ralph-waldo-emerson'), path.join(root, 'books', 'w-essays-by-ralph-waldo-emerson'), { recursive: true });
+  await fs.cp(path.join(SEED, 'w-frankenstein'), path.join(root, 'books', 'w-frankenstein'), { recursive: true });
 
   await fs.mkdir(path.join(root, 'privacy'), { recursive: true });
   await fs.writeFile(
@@ -97,6 +138,8 @@ try {
 
   const rows = [
     { id: 'open-ok', book: 'w-moby-dick', chapter: 't-moby-dick-1', from: 0, to: 400 },
+    { id: 'frankenstein-l1', book: 'w-frankenstein', chapter: 't-frankenstein-1', from: 0, to: 100 },
+    { id: 'emerson-pub-note', book: 'w-essays-by-ralph-waldo-emerson', chapter: 't-essays-by-ralph-waldo-emerson-1', from: 0, to: 100 },
     { id: 'front-pre', book: 'w-moby-dick', chapter: 't-moby-dick-pre-1', from: 0, to: 100 },
     { id: 'private-book', book: 'w-walden-and-on-the-duty-of-civil-disobedience', chapter: 't-walden-and-on-the-duty-of-civil-disobedience-1', from: 0, to: 300 },
     { id: 'private-chap', book: 'w-moby-dick', chapter: 't-moby-dick-2', from: 0, to: 300 },
@@ -110,6 +153,10 @@ try {
   assert.ok(found['open-ok'].close.length > 0);
   assert.equal(found['open-ok'].block, 't-moby-dick-1:1');
 
+  assert.ok(found['frankenstein-l1'], 'Frankenstein Letter 1 returned');
+  assert.equal(found['frankenstein-l1'].open, 'To Mrs. Saville, England.');
+
+  assert.equal('emerson-pub-note' in found, false, 'seeded Emerson publishers note front matter omitted');
   assert.equal('front-pre' in found, false, 'front matter omitted');
   assert.equal('private-book' in found, false, 'private book returns nothing at all');
   assert.equal('private-chap' in found, false, 'private chapter returns nothing at all');
