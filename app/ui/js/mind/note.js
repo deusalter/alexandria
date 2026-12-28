@@ -3,7 +3,7 @@ import { agentName, api } from '../archive.js';
 import { nearbyNote } from '../nearby-note.js';
 import { afterYou, emit, on } from '../bus.js';
 import { h, orWords } from '../dom.js';
-import { recall } from '../in-sight.js';
+import { inSight, putBack, recall } from '../in-sight.js';
 import { keyed } from '../commands.js';
 import { nothing, toast } from '../pieces.js';
 import { go, placeName, replace } from '../router.js';
@@ -13,9 +13,9 @@ import { store } from '../store.js';
 import { coming, slot } from '../themes.js';
 import { dayAt, iso, toDay } from './daybook.js';
 import { noteRule } from '../project-rules.js';
-import { HOME, ask, b, called, enc, fileName, forget, isNote, linksFollowed, movesAhead, newName, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote, lastWroteMoved, wasIn, wroteIn, justMade } from './folders.js';
+import { HOME, ask, b, called, enc, fileName, forget, isNote, linksFollowed, movesAhead, newName, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote, lastWroteMoved, wasIn, wroteIn, justMade, savedNoteScroll, saveNoteScroll } from './folders.js';
 import { comeBack, keeps, leaves, patience, renamed, sayIn } from './keeping.js';
-import { margin, sameName } from './margin.js';
+import { backlinkList, margin, sameName } from './margin.js';
 import { FILM, player, SOUND, tableOf, VALUES } from './media.js';
 import { daysHref } from '../edge.js';
 import { folderWord } from './filing.js';
@@ -67,7 +67,7 @@ export async function note(P, at) {
   if (n.frontMatter?.['excalidraw-plugin'] && !mine && (await asDrawing(P, n))) return;
   if (P.path) wasIn(P.path);
   // Ask is about it, under the name it has by then.
-  if (!P.beside) state.about = { get ref() { return P.path && P.page.isConnected ? 'note:' + P.path : null; }, get title() { return P.path ? stem(P.path) : ''; } };
+  if (!P.beside) state.about = { ask: () => P.work?.ask(), get ref() { return P.path && P.page.isConnected ? 'note:' + P.path : null; }, get title() { return P.path ? stem(P.path) : ''; } };
   const madeHere = !P.path;
   let { mtime, rev, saved } = mine || { mtime: n.mtimeMs, rev: n.rev || null, saved: n.content },
     back = null,
@@ -643,6 +643,36 @@ export async function note(P, at) {
   }, { beside: P.beside });
   const rule = P.beside ? null : noteRule(P, () => rev);
   const worked = h('button', { type: 'button', class: 'ns-work', hidden: true, onmousedown: e => e.preventDefault(), onclick: () => P.work?.begin(), ...keyed('Alt K', 'Ask for work') }, 'Work');
+  const inlineBacklinks = h('section', { class: 'ns-backlinks', 'aria-label': 'Linked from', hidden: true });
+  const backCount = h('button', {
+    type: 'button',
+    class: 'ns-back-count',
+    hidden: true,
+    'aria-pressed': P.beside ? null : 'false',
+    onclick: () => {
+      if (P.beside || !P.side.offsetWidth) {
+        if (!P.beside) inlineBacklinks.hidden = !inlineBacklinks.hidden;
+        if (!inlineBacklinks.hidden) {
+          inlineBacklinks.scrollIntoView({ block: 'nearest' });
+          inlineBacklinks.querySelector('a')?.focus({ preventScroll: true });
+        }
+      } else {
+        aside.openBacklinks();
+      }
+    },
+  });
+  P.onBacklinks = ({ count, backlinks, days, incomingOnly }) => {
+    backCount.hidden = !count;
+    backCount.textContent = count === 1 ? '1 backlink' : `${count} backlinks`;
+    if (!P.beside) backCount.setAttribute('aria-pressed', String(!!incomingOnly));
+    if (count) {
+      inlineBacklinks.replaceChildren(...backlinkList(backlinks, days, P.beside ? path => lead(path) : null));
+      if (P.beside) inlineBacklinks.hidden = false;
+    } else {
+      inlineBacklinks.replaceChildren();
+      inlineBacklinks.hidden = true;
+    }
+  };
   const scroll = h(
     'div',
     { class: 'ns scroller', 'data-held': P.beside ? null : 'note ' + P.path },
@@ -652,6 +682,7 @@ export async function note(P, at) {
       heading,
       title,
       rule?.mark,
+      backCount,
       locationWord.word,
       !P.beside && worked,
       !P.beside && h(
@@ -691,6 +722,7 @@ export async function note(P, at) {
       ),
     ),
     h('div', { class: 'ns-body' }, body.el, names),
+    inlineBacklinks,
   );
   P.leaf.append(scroll);
   // Its height is measured again whenever it has another width: a narrower window, or a word that has come to stand beside it.
@@ -715,9 +747,9 @@ export async function note(P, at) {
     });
     P.stop.push(local.destroy);
     // Work asked of an agent on this note, and what came back of it (team/noted.js).
-    Promise.all([import('../../team/noted.js'), import('../ask.js'), import('../page.js')]).then(([team, { agentsHere }, { agentGloss }]) => {
+    Promise.all([import('../../team/noted.js'), import('../ask.js'), import('../page.js')]).then(([team, { agentsHere, answerHere }, { agentGloss }]) => {
       if (left || !P.page.isConnected) return;
-      P.work = team.makeNoted({ api, col: P.col, body, scroll, path: () => P.path, save: () => P.save(), follow: async () => { await P.follow(); await aside.refresh().catch(() => {}); }, belongs: yes => { worked.hidden = !yes; }, home: () => (worked.hidden ? body.el : worked), agentsHere, agentName, gloss: agentGloss, store, slot, coming, go, say: (text, act) => toast(text, act ? 9000 : 5000, act && { label: act.word, run: act.fn }) });
+      P.work = team.makeNoted({ answer: answerHere, api, col: P.col, body, scroll, path: () => P.path, save: () => P.save(), follow: async () => { await P.follow(); await aside.refresh().catch(() => {}); }, belongs: yes => { worked.hidden = !yes; }, home: () => (worked.hidden ? body.el : worked), agentsHere, agentName, gloss: agentGloss, store, slot, coming, go, say: (text, act) => toast(text, act ? 9000 : 5000, act && { label: act.word, run: act.fn }) });
       P.stop.push(P.work.destroy, on('elsewhere', ({ changes }) => (!changes || changes.some(c => c.kind === 'asked')) && P.work.load()));
     }, () => {});
   }
@@ -756,8 +788,24 @@ export async function note(P, at) {
       nowOpen()?.redrawColumn?.(true);
     } catch { /* changed elsewhere or already gone: leave it untouched */ }
   }
-  if (!recall(scroll) && at) arrive(at);
+  if (!recall(scroll)) {
+    if (at) arrive(at);
+    else if (!P.beside && P.path) {
+      const spot = savedNoteScroll(P.path);
+      if (spot && spot.top > 0) putBack(scroll, spot);
+    }
+  }
+  let scrollTimer = 0;
+  if (!P.beside) {
+    scroll.addEventListener('scroll', () => {
+      if (!P.path) return;
+      clearTimeout(scrollTimer);
+      scrollTimer = setTimeout(() => P.path && scroll.isConnected && saveNoteScroll(P.path, inSight(scroll)), 200);
+    }, { passive: true });
+  }
   P.stop.push(() => {
+    clearTimeout(scrollTimer);
+    if (!P.beside && P.path && scroll.isConnected) saveNoteScroll(P.path, inSight(scroll));
     clearTimeout(timer);
     body.close();
     body.destroy();

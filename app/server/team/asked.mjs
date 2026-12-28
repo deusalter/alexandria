@@ -9,6 +9,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { AGENT_DISPLAY_NAME, assertAgentAllowedOnArchive, normalizeAgentId, streamAgentReply } from '../agents/cli.mjs';
+import { sanitizeModelId } from '../agents/models.mjs';
 import { projectRules, namedSkills, choices, followRules } from '../agents/project-rules.mjs';
 import { checkChapter, mendPair } from './chapter-notes.mjs';
 import { forgetBylines } from '../connections/margin.mjs';
@@ -38,7 +39,7 @@ import { against, asItWas, besideWords, changeIn, find, formFor, layIn, plain, r
 import { closedNow } from './last-look.mjs';
 import { gathered, mostCalls, together } from './several.mjs';
 import { planReading, readAgainst } from './reading.mjs';
-import { forAgents, gateOf, heldIn, saysToo, standsOpen } from './since.mjs';
+import { answerOpen, forAgents, gateOf, heldIn, saysToo, standsOpen } from './since.mjs';
 import { couldBe, everyNote, folderRenamed, foldersOf, inFolders, lineOf, markBeyond, namingThem, novelOf, placesIn, reachOf, renamed, threadOf } from './novel.mjs';
 
 const MOST_ASKED = 4_000, PATIENCE = 20 * 60_000, READS = 4_000, AT_ONCE = 4, TRIES = 4;
@@ -259,15 +260,17 @@ async function gateNow(archiveDir, ms, novel, reach) {
 const RESTS = 'What this rests on is not for agents any more. Say it in your own words.', SHUT = 'Something that was read for this is no longer open to agents.';
 /** What was asked, before it goes out once more, or with the reason that "Mend it" began your line with: only while what it rests on is open. */
 async function reasonOpen(archiveDir, ms, { ask, mends, ...r }) {
-  const b = mends && await getAsked(archiveDir, ms, mends).catch(() => null), l = [r.calls && { ask, mends, ...r }, b].filter(Boolean); if (!l.length) return;
-  const novel = await novelOf(archiveDir, ms), gate = await gateNow(archiveDir, ms, novel, await reachOf(archiveDir, novel, l[0].about)); for (const x of l) if ((x !== b || b.found?.some((f) => saysToo(ask, f.why))) && !await gate.open(x)) throw httpError(409, x.against ? 'Something in it is not for agents any more. Ask anew: what has been read is kept.' : RESTS);
+  const b = mends && await getAsked(archiveDir, ms, mends).catch(() => null), l = [r.calls && { ask, mends, ...r }, b].filter(Boolean); if (!l.length && !r.source) return;
+  const novel = await novelOf(archiveDir, ms), gate = await gateNow(archiveDir, ms, novel, await reachOf(archiveDir, novel, l[0]?.about || r.about)); for (const x of l) if ((x !== b || b.found?.some((f) => saysToo(ask, f.why))) && !await gate.open(x)) throw httpError(409, x.against ? 'Something in it is not for agents any more. Ask anew: what has been read is kept.' : RESTS);
   if ((await gate.closed())(ask, [gate.list], r.within?.said).size) throw httpError(409, RESTS);
 }
 export async function askFor(archiveDir, ms, body) {
   const ask = typeof body?.ask === 'string' ? body.ask.trim() : ''; if (!ask) throw httpError(400, 'Say what you want.'); if (ask.length > MOST_ASKED) throw httpError(413, `At most ${MOST_ASKED} characters.`);
   const free = () => { const room = theirs(archiveDir); if (room.closing) throw httpError(503, 'Alexandria is closing.'); if (room.at.size >= AT_ONCE) throw httpError(409, `${AT_ONCE} are at work already.`); return room; }; free();
+  const source = body.source && { threadId: body.source.threadId, replyToTurnId: body.source.replyToTurnId };
+  if (source && !await answerOpen(archiveDir, source)) throw httpError(403, 'This answer is private.');
   const prior = body.after ? await getAsked(archiveDir, ms, body.after) : null, p = await prepared(archiveDir, ms, prior ? { ...(!body.agent && { agent: prior.agent, agents: prior.agents }), about: prior.about, reads: prior.reads, ...body } : body, false, prior);
-  const mends = typeof body.mends === 'string' && ID.test(body.mends) && await read(archiveDir, ms, body.mends).catch(() => null) ? body.mends : null; await reasonOpen(archiveDir, ms, { ask, mends });
+  const mends = typeof body.mends === 'string' && ID.test(body.mends) && await read(archiveDir, ms, body.mends).catch(() => null) ? body.mends : null; await reasonOpen(archiveDir, ms, { ask, mends, source, about: p.about });
   const against = body.against === true, all = p.agents || [p.agent], most = against ? (await planReading(archiveDir, ms, sourcesOf(p.reach, await textsOf(archiveDir, p.reach)), all)).calls : p.agents && mostCalls(p.agents);
   const checkNotes = body.checkNotes === true, correct = body.correct;
   if (checkNotes || correct) {
@@ -276,10 +279,13 @@ export async function askFor(archiveDir, ms, body) {
     if (checkNotes) p.reads = { chapters: [p.about.n], notes: [] };
   }
   const named = await namedSkills(archiveDir, { ref: ms }, ask);
+  const rawModel = typeof body?.model === 'string' ? body.model.trim() : '';
+  const model = rawModel ? sanitizeModelId(rawModel) : null;
+  if (rawModel && !model) throw httpError(400, 'That model name is not valid.');
   const { begins } = theirs(archiveDir); let key; const r = await locked(archiveDir, ms, async () => {
     const last = Math.max(0, ...(await fs.readdir(dirOf(archiveDir, ms)).catch(() => [])).map((f) => Number(/^a-(\d+)\.json$/.exec(f)?.[1]) || 0));
     const id = `a-${String(last + 1).padStart(4, '0')}`; begins.add(key = `${ms}/${id}`);       // whoever reads it before the agent is called sees it at work, not stopped
-    return keep(archiveDir, ms, { id, agent: p.agent, ...(checkNotes && { checkNotes }), ...(correct && { correct: { id: correct.id, side: correct.side } }), ...((against || p.agents) && { agents: all }), ...(most && { most }), ...(against && { against }), asked: now(), ask, ...named, about: against ? { novel: true } : p.about, ...(p.reach.name && { name: p.reach.name }), reads: p.reads, ...(prior && { after: prior.id }), ...(mends && { mends }), state: 'running', calls: 0, changes: [], pages: [], gone: [] });
+    return keep(archiveDir, ms, { id, agent: p.agent, ...(model && { model }), ...(source && { source }), ...(checkNotes && { checkNotes }), ...(correct && { correct: { id: correct.id, side: correct.side } }), ...((against || p.agents) && { agents: all }), ...(most && { most }), ...(against && { against }), asked: now(), ask, ...named, about: against ? { novel: true } : p.about, ...(p.reach.name && { name: p.reach.name }), reads: p.reads, ...(prior && { after: prior.id }), ...(mends && { mends }), state: 'running', calls: 0, changes: [], pages: [], gone: [] });
   }).catch((e) => { begins.delete(key); throw e; });
   try { await begin(archiveDir, ms, r.id); } catch (e) { begins.delete(key); await change(archiveDir, ms, r.id, (x) => { x.state = 'stopped'; }).catch(() => {}); throw e; } begins.delete(key); return getAsked(archiveDir, ms, r.id);
 }
@@ -307,7 +313,7 @@ async function run(archiveDir, ms, id, controller, begun) {
     return { reach, was, may: new Set(was.keys()), gate, pairs, meant: pairs.flatMap((f) => [f.first, f.second].filter(Boolean)) };
   };
   // Several take their time, and you write on. What goes to one of them is the novel as it stands when that call begins; and what the others made of it goes along by the same gate as what was said before.
-  const first = await look(reach); let last = first; const mine = r.within ? r.within.said || [] : r.mends ? [] : [...(await first.gate.closed())([r.ask, r.name].join('\n'), [first.gate.list])]; await change(archiveDir, ms, id, (x) => { x.within.said = mine; });       // closed words that you said yourself when you asked are yours to say
+  const first = await look(reach); let last = first; const mine = r.source || r.mends ? [] : r.within ? r.within.said || [] : [...(await first.gate.closed())([r.ask, r.name].join('\n'), [first.gate.list])]; await change(archiveDir, ms, id, (x) => { x.within.said = mine; });       // only words you said yourself can be yours to repeat
   const again = async (own, alone) => {
     const here = await workReach(archiveDir, await novelOf(archiveDir, ms), own.about), at = last = await look(here); if (!alone && !await at.gate.open(own)) throw new Error(SHUT);
     const about = { ...own.about }; pointsAt(about, at.was.get(about.path ? `note:${about.path}` : formatChapterId(ms, about.n || 0)) || '', true); const { reads } = own, now = (p) => (own.moved || []).reduce((x, [from, to]) => renamed(x, from, to), p);
@@ -315,6 +321,7 @@ async function run(archiveDir, ms, id, controller, begun) {
   };
   /** One call. step(room) says what it is for when several share the work; room is how much may go along. alone: nothing goes along that one of them made. */
   const call = async (who, step = null, alone = false) => {
+    if (r.source && !await answerOpen(archiveDir, r.source)) throw new Error(SHUT);
     const own = step && (await read(archiveDir, ms, id)), { at, it: asks } = own?.parts?.length || own?.against || (own?.checkNotes && own.calls) ? await again(own, alone) : { at: first, it: r }, { may, gate } = at, closed = await gate.closed(), hits = (s) => closed(s, [gate.list]);
     const rules = await projectRules(archiveDir, who, { ref: ms }, '', r.ask, r.skills || []);
     let text, items, given, meant, prompt, now_; for (let room = ROOM[who]; ; room = Math.floor(room * .7)) { now_ = step?.(room, (s) => hits(s).size > 0) || null; meant = now_?.given ? [] : at.meant; ({ text, items, given } = now_?.given ? { text: '', items: [...now_.items], given: [] } : material(asks, at.reach, novel, at.was, room)); items.push(...meant.map((s) => ({ ref: s.ref, kind: s.ref.startsWith('note:') ? 'note' : 'chapter', ...(!s.ref.startsWith('note:') && { manuscriptId: ms }), title: 'What you said is meant', text: s.words }))); const earlier = await before(chain, { ...at.reach, id: ms }, Math.min(6000, room), gate, hits, who); items.push(...earlier.items); prompt = promptFor({ ...asks, agent: who }, at.reach, novel, { text, nonce, earlier: earlier.text, given, meant }, now_); if (who !== 'antigravity' || roomOf(rules.text + prompt) < LONGEST_LINE || room < 1000) break; }
@@ -330,7 +337,7 @@ async function run(archiveDir, ms, id, controller, begun) {
     const eye = { has: now_?.given ? all([], now_.items.map((i) => i.ref)) : given, now: null, hand: null }, sign = new RegExp(`@@${nonce}[ \\t]+(?:change|propose|page)[ \\t]+([^\\n]+)\\n`, 'g'), here = theirs(archiveDir).at, it = here.get(`${ms}/${id}`); (it.agents ||= new Set()).add(who); let saving = Promise.resolve(), said = '', over = 0;
     const show = (more) => { Object.assign(eye, more); const e = more && structuredClone(eye); saving = saving.then(() => change(archiveDir, ms, id, (x) => { if (x.state === 'running' && !agents) x.eye = e; else if (x.state === 'running') { x.eyes = { ...x.eyes, [who]: e }; if (!e) delete x.eyes[who]; } })).catch(() => {}); }; show({});
     const stop = await watchReading(archiveDir, { agent: who, after: out.id, tell(refs) { if ([...here.values()].filter((x) => x.agents?.has(who)).length > 1) return; const l = refs.map((x) => (x.startsWith('note:') ? withoutPlace(x) : x.split('/').slice(0, 2).join('/'))).filter((x) => may.has(x)); if (l.length) { show({ has: all(eye.has, l), now: l.at(-1) }); clearTimeout(over); over = setTimeout(() => show({ now: null }), READS); } } });       // a chapter is read in a moment; after that it thinks, with all of them before it
-    let raw; try { raw = await streamAgentReply({ agent: who, prompt, rules, typed: r.ask, archiveDir, outboundId: out.id, signal: controller.signal, useMcp: !now_?.given, timeoutMs: PATIENCE, onDelta(more) { said += more; const hand = [...said.matchAll(sign)].at(-1)?.[1].replace(/^[[<]|[\]>`*]+$/g, '').trim(); if (hand && hand !== eye.hand) show({ hand }); } }); } finally { clearTimeout(over); stop(); it.agents.delete(who); if (agents) show(null); await saving; } if (controller.signal.aborted) throw new Error('Stopped.');
+    let raw; try { raw = await streamAgentReply({ agent: who, ...(r.model && !agents ? { model: r.model } : {}), prompt, rules, typed: r.ask, archiveDir, outboundId: out.id, signal: controller.signal, useMcp: !now_?.given, timeoutMs: PATIENCE, onDelta(more) { said += more; const hand = [...said.matchAll(sign)].at(-1)?.[1].replace(/^[[<]|[\]>`*]+$/g, '').trim(); if (hand && hand !== eye.hand) show({ hand }); } }); } finally { clearTimeout(over); stop(); it.agents.delete(who); if (agents) show(null); await saving; } if (controller.signal.aborted) throw new Error('Stopped.');
     const since = (x) => Number(x.id.slice(4)) > Number(out.id.slice(4)), fetched = (await listOutbound(archiveDir, { agent: who, limit: 1000 })).filter((x) => x.place === 'mcp' && since(x)).flatMap((x) => x.items.map((i) => i.ref)).filter(Boolean); if (fetched.length) await change(archiveDir, ms, id, (x) => { x.within.read = all(x.within.read, fetched); });       // what it fetched with its tools, also outside this novel
     return raw || '';
   };

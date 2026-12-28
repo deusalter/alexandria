@@ -107,6 +107,15 @@ export function clientOf([file, ...args], { cwd, env = process.env } = {}) {
 export function run(id, args, home) {
   const say = (text, code = 0) => { (code ? process.stderr : process.stdout).write(`${text}\n`); process.exitCode = code; };
   if (args[0] === '--version') return say(id === 'claude' ? '2.1.4 (Claude Code)' : id === 'codex' ? 'codex-cli 0.180.0' : '1.4.2');
+  if ((id === 'claude' && args[0] === 'auth' && args[1] === 'status') ||
+      (id === 'codex' && args[0] === 'login' && args[1] === 'status') ||
+      (id === 'antigravity' && args[0] === 'login' && args.includes('--status'))) {
+    return say(id === 'claude' ? '{"loggedIn":true}' : 'Logged in');
+  }
+  if ((id === 'codex' && args[0] === 'exec' && args.includes('--help')) ||
+      (id === 'antigravity' && (args[0] === 'models' || args[0] === '--help'))) {
+    return say('');
+  }
   if (args[0] !== 'mcp') return say('This stand-in only knows mcp.', 2);
   const all = read(home, id), [, what, ...rest] = args;
   let no = {}; try { no = JSON.parse(fs.readFileSync(path.join(home, `${id}.says.json`), 'utf8')); } catch {}

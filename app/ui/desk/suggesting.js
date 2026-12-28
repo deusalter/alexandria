@@ -7,7 +7,8 @@ import { Decoration, EditorView, ViewPlugin, WidgetType } from '../vendor/codemi
 import { invertedEffects, isolateHistory } from '../vendor/codemirror/commands.js';
 import { altKey, keyLabel, keyed } from '../js/commands.js';
 import { h, quoted } from '../js/dom.js';
-import { comingBack, getOne, NO_AGENT } from '../js/no-agent.js';
+import { comingBack, NO_AGENT, toAgentsSettings } from '../js/no-agent.js';
+import { yourAgents } from '../js/yours.js';
 import { announce } from '../js/pieces.js';
 import { newRun, stopRun } from '../js/stream.js';
 import { indexAt, section, sectionOf, sections, structural } from '../studio/text.js';
@@ -126,12 +127,12 @@ export function makeSuggesting(room) {
     function draw() {
       if (!isOpen) return; const { state } = room.view(), chosen = !state.selection.main.empty, n = open(state).length, ready = open(state).filter((x) => x.ok && !x.beyond).length, many_ = sections(state).filter((s) => s.kind === 'chapter').length > 1, scopes = [...(chosen ? [['words', 'These words']] : []), ['chapter', many_ ? 'This chapter' : 'All of it'], ...(many_ ? [['draft', 'The whole draft']] : [])]; if (!scopes.some((x) => x[0] === scope)) scope = 'chapter';
       const key = JSON.stringify([scopes, scope, agents, agent, n, ready, !!run, trouble, run?.text]); if (key === drew) return; drew = key; const k = rest.contains(document.activeElement) && document.activeElement.dataset.k;
-      go.textContent = run ? 'Stop' : 'Ask'; go.disabled = !run && !agent; said.replaceChildren(...(!run && trouble === NO_AGENT ? [NO_AGENT, ' ', getOne()] : [run ? run.text : trouble]));
-      rest.replaceChildren(h('div', { class: 'sug-row' }, picks('Where', scope, scopes, (x) => { scope = x; }), agents?.length ? picks('Who', agent, agents.map((a) => [a, room.agentName(a)]), (x) => { agent = x; room.store.set('lastAgent', x); }) : ''), n ? h('div', { class: 'sug-row sug-left' }, h('span', { class: 'sug-n' }, many(n, 'suggestion')), h('button', { type: 'button', 'data-k': 'next', ...keyed('Alt N'), onclick: () => { close(true); next(1); } }, 'Next'), ready ? h('button', { type: 'button', 'data-k': 'take', onclick: () => { const ids = open(room.view().state).filter((x) => !x.beyond).map((x) => x.id); close(true); take(ids); } }, 'Take all') : '', h('button', { type: 'button', 'data-k': 'leave', onclick: () => { const ids = open(room.view().state).map((x) => x.id); close(true); leave(ids); } }, 'Leave all')) : '');
+      go.textContent = run ? 'Stop' : 'Ask'; go.disabled = !run && !agent; said.replaceChildren(...(!run && trouble === NO_AGENT ? [toAgentsSettings(() => strip.close())] : [run ? run.text : trouble]));
+      rest.replaceChildren(h('div', { class: 'sug-row' }, picks('Where', scope, scopes, (x) => { scope = x; }), agents?.length > 1 ? picks('Who', agent, agents.map((a) => [a, room.agentName(a)]), (x) => { agent = x; room.store.set('lastAgent', x); }) : ''), n ? h('div', { class: 'sug-row sug-left' }, h('span', { class: 'sug-n' }, many(n, 'suggestion')), h('button', { type: 'button', 'data-k': 'next', ...keyed('Alt N'), onclick: () => { close(true); next(1); } }, 'Next'), ready ? h('button', { type: 'button', 'data-k': 'take', onclick: () => { const ids = open(room.view().state).filter((x) => !x.beyond).map((x) => x.id); close(true); take(ids); } }, 'Take all') : '', h('button', { type: 'button', 'data-k': 'leave', onclick: () => { const ids = open(room.view().state).map((x) => x.id); close(true); leave(ids); } }, 'Leave all')) : '');
       if (k) (rest.querySelector(`[data-k="${k}"]`) || field).focus({ preventScroll: true });
     }
-    async function who() { try { const r = await room.api('GET', '/api/agents'), all = Array.isArray(r) ? r : r.agents; agents = room.agents.filter((id) => all.find((a) => a.id === id)?.installed); } catch { agents = []; } const last = room.store.get('lastAgent', null); agent = agents.includes(agent) ? agent : agents.includes(last) ? last : agents[0] || null; if (!agents.length) trouble = NO_AGENT; else if (trouble === NO_AGENT) trouble = ''; draw(); }
-    const back = comingBack(() => { if (isOpen && !agents?.length) who(); });
+    async function who(force = true) { try { const have = await yourAgents({ force }); agents = room.agents.filter((id) => have.includes(id)); } catch { agents = []; } const last = room.store.get('lastAgent', null); agent = agents.includes(agent) ? agent : agents.includes(last) ? last : agents[0] || null; if (!agents.length) trouble = NO_AGENT; else if (trouble === NO_AGENT) trouble = ''; draw(); }
+    const back = comingBack(() => { if (isOpen && !agents?.length) who(true); });
     function show(from) { by = from || document.activeElement; isOpen = true; drew = ''; trouble = ''; if (!room.view().state.selection.main.empty) scope = 'words'; else if (scope === 'words') scope = 'chapter'; const sel = getSelection(); if (scope === 'words' && sel.rangeCount && room.view().contentDOM.contains(sel.anchorNode)) CSS.highlights?.set('edited', new Highlight(sel.getRangeAt(0).cloneRange())); /* still seen while you write in the field */ el.hidden = false; draw(); who(); field.focus({ preventScroll: true }); field.select(); }
     function close(quiet) { if (!isOpen) return; isOpen = false; el.hidden = true; CSS.highlights?.delete('edited'); room.closed(quiet === true ? null : by, 'suggest'); }
     return { el, field, draw, show, close, back, get open() { return isOpen; }, focus: () => field.focus() };
@@ -160,10 +161,14 @@ export function makeSuggesting(room) {
     it.end = () => ctrl.abort(); return it;
   }
 
-  async function start() {
-    let list, asked; try { ({ suggestions: list, asked } = await room.api('GET', url)); } catch { return; } const view = room.view(); if (dead || !view) return; if (asked && !run) hear(asked.agent, room.id).begin(null, '/api/answers/' + encodeURIComponent(room.id)); const there = new Set(list.map((x) => x.id)), gone = open(view.state).filter((x) => !there.has(x.id)).map((x) => x.id); if (!list.length && !gone.length) return; view.dispatch({ effects: put.of({ items: list, gone }) });
-    // Taken, but the window closed before that was written down: the new words stand where the old ones were.
-    const done = open(view.state).filter((x) => { const s = !x.ok && x.instead && sectionOf(view.state, 'chapter', x.chapter); return s && locate(view.state.doc.sliceString(s.body, s.end), { ...x, words: x.instead }) >= 0; }); if (done.length) view.dispatch({ effects: put.of({ items: [], gone: done.map((x) => x.id) }) }), tell(done.map((x) => [x.id, 'taken']));
+  let readyP = null;
+  function start() {
+    return readyP = (async () => {
+      let list, asked; try { ({ suggestions: list, asked } = await room.api('GET', url)); } catch { return; } const view = room.view(); if (dead || !view) return; if (asked && !run) hear(asked.agent, room.id).begin(null, '/api/answers/' + encodeURIComponent(room.id)); const there = new Set(list.map((x) => x.id)), gone = open(view.state).filter((x) => !there.has(x.id)).map((x) => x.id); if (!list.length && !gone.length) return; view.dispatch({ effects: put.of({ items: list, gone }) });
+      // Taken, but the window closed before that was written down: the new words stand where the old ones were.
+      const done = open(view.state).filter((x) => { const s = !x.ok && x.instead && sectionOf(view.state, 'chapter', x.chapter); return s && locate(view.state.doc.sliceString(s.body, s.end), { ...x, words: x.instead }) >= 0; }); if (done.length) view.dispatch({ effects: put.of({ items: [], gone: done.map((x) => x.id) }) }), tell(done.map((x) => [x.id, 'taken']));
+    })();
   }
-  return { extensions: [field, decided, shown, press, watch], start, strip, get count() { return Math.max(0, count); }, again: soon, destroy() { dead = true; strip.back(); run?.end?.(); clearTimeout(retry); CSS.highlights?.delete('edited'); if (owed.size) { telling = null; send(); } room.root.removeEventListener('keydown', onKey); strip.el.remove(); } };
+  const focusId = (id) => { const view = room.view(); const x = view && open(view.state).find((y) => y.id === id); if (!x) return false; see(x); return true; };
+  return { extensions: [field, decided, shown, press, watch], start, ready: () => readyP || start(), strip, focusId, get count() { return Math.max(0, count); }, again: soon, destroy() { dead = true; strip.back(); run?.end?.(); clearTimeout(retry); CSS.highlights?.delete('edited'); if (owed.size) { telling = null; send(); } room.root.removeEventListener('keydown', onKey); strip.el.remove(); } };
 }

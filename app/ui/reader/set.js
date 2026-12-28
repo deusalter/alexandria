@@ -1,5 +1,6 @@
 // Sets a book's blocks as a page. Takes the shapes the importers write and returns elements; knows nothing of
 // themes, servers or scrolling. The text of a block is never changed: `el._text` is the book's, letter for letter.
+import { figureWords } from './annotation-ranges.js';
 import { orWords } from '../js/dom.js';
 import { SHY } from './hyphenate.js';
 import { canRun, capitals as legible, differing, directionOf, fitOf, together } from '../js/script.js';
@@ -54,7 +55,7 @@ function runsInto(parent, text, from, to, spans, points, soften, readings = []) 
   }
 }
 
-const STYLES = [['em', 'em', null, 1], ['strong', 'strong', null, 2], ['sc', 'span', 'sc', 3], ['strike', 's', null, 3]];
+const STYLES = [['em', 'em', null, 1], ['strong', 'strong', null, 2], ['sc', 'span', 'sc', 3], ['u', 'u', null, 3], ['strike', 's', null, 3], ['mark', 'mark', 'tx-mark', 4]];
 
 function spansFor(b, marks, textLen = 0, keys = null) {
   const out = [];
@@ -132,7 +133,7 @@ const goesOver = (lines) => new Set(overOf(lines).filter((i) => SMALL.test(bareO
 // b: a block. o: { cut: its chapter has lines of verse that were cut (cutVerse), marks, soften, lang: that of the chapter (a typewriter's marks are drawn as a printer's), asset(src), n, leaves: [{ at, page, label }], where a printed page begins in it,
 //   keys: in the guide, where what is strong is a key, how this computer's keyboard writes it }
 export function setBlock(b, o = {}) {
-  const kind = kindOf(b), text = textOf(b), as = (t) => o.lang && t ? printed(t, b.lang || o.way?.lang || o.lang) : t, shown = as(text), marks = (o.marks || []).filter((m) => m.end > m.start && m.end <= text.length);
+  const kind = kindOf(b), text = figureWords(b) ?? textOf(b), as = (t) => o.lang && t ? printed(t, b.lang || o.way?.lang || o.lang) : t, shown = as(text), marks = (o.marks || []).filter((m) => m.end > m.start && m.end <= text.length);
   const soften = kind === 'verse' || kind === 'h' || text.includes(SHY) ? (t) => t : o.soften || ((t) => t);
   const spans = spansFor(b, marks, text.length, o.keys), says = kind === 'p' && SAYS.exec(text); if (says) spans.push({ s: 0, e: says[1].length, tag: 'span', cls: 'says', rank: 3 });
   spans.push(...dashes(shown));
@@ -182,11 +183,19 @@ export function setBlock(b, o = {}) {
     // There is more of it to see than the column shows: it can be brought nearer (plate.js). An ornament stays an ornament.
     const drawn = /\.svgz?$/i.test(b.src || '');
     pic.addEventListener('load', () => { if (drawn ? !(b.width > 0 && b.width < 200) : Math.max(pic.naturalWidth, pic.naturalHeight) > 640) { if (drawn) pic.dataset.drawn = ''; pic.tabIndex = 0; pic.setAttribute('role', 'button'); pic.setAttribute('aria-haspopup', 'dialog'); if (!b.alt) pic.setAttribute('aria-label', b.caption || 'Picture'); } });
-    el = h('figure', { class: 'blk plate' + (room ? ' sized' : ''), style: room }, pic, b.caption ? h('figcaption', { 'data-x': '' }, as(b.caption)) : null);
+    el = h('figure', { class: 'blk plate' + (room ? ' sized' : ''), style: room }, pic, b.caption ? put(h('figcaption')) : null);
   } else if (kind === 'table') {
-    const row = (cells, tag) => h('tr', null, cells.map((c) => h(tag, { dir: directionOf(String(c)) }, typeof c === 'string' ? as(c) : c)));
+    let at = 0;
+    const cell = (c, tag) => {
+      const el = h(tag, { dir: directionOf(String(c)) });
+      el._cell = at;
+      put(el, at, at + String(c).length);
+      at += String(c).length + 1;
+      return el;
+    };
+    const row = (cells, tag) => h('tr', null, cells.map(c => cell(c, tag)));
     el = h('figure', { class: 'blk table', tabindex: '0' }, h('table', null,
-      b.caption ? h('caption', { 'data-x': '' }, as(b.caption)) : null,
+      b.caption ? cell(b.caption, 'caption') : null,
       b.headers?.length ? h('thead', null, b.headers.map((r) => row(r, 'th'))) : null,
       h('tbody', null, (b.rows || []).map((r) => row(r, 'td')))));
   } else if (kind === 'break') el = h('div', { class: 'blk break' + (text ? '' : ' bare'), role: 'separator' }, text ? put(h('span')) : '');
@@ -196,7 +205,7 @@ export function setBlock(b, o = {}) {
   if (text.includes(SHY)) el.dataset.shy = 'own';
   turn(el, b, o.way);
   if (b.id) el.dataset.block = b.id;
-  el._text = kind === 'table' || kind === 'image' || kind === 'pdf-page' ? '' : text;   // what cannot be marked by its letters
+  el._text = kind === 'pdf-page' ? '' : text;   // what cannot be marked by its letters
   // The number goes in front: after the last word it makes Chromium justify the last line too.
   if (o.n != null && !['h', 'break', 'image', 'pdf-page', 'table'].includes(kind)) el.prepend(h('span', { class: 'pn', 'data-x': '', 'aria-hidden': 'true' }, String(o.n)));
   return el;
@@ -291,7 +300,7 @@ export function setNote(f, o = {}) {
       if (i === 0) el.append(h('span', { class: 'fnmark', 'data-x': '' }, (f.mark || '*') + ' '));
       const pick = (k) => { const v = f[k]; return v && Array.isArray(v[i]) && Array.isArray(v[i][0]) ? v[i] : i === 0 && v && typeof v[0]?.[0] === 'number' ? v : []; };
       const shown = as(p, ways[i]?.lang || own.lang);
-      runsInto(el, shown, 0, p.length, [...spansFor({ em: pick('em'), strong: pick('strong'), sc: pick('sc'), strike: pick('strike') }, []), ...dashes(shown, NAMED)], [], o.soften || ((t) => t), pick('ruby'));
+      runsInto(el, shown, 0, p.length, [...spansFor({ em: pick('em'), strong: pick('strong'), sc: pick('sc'), u: pick('u'), strike: pick('strike'), mark: pick('highlight') }, []), ...dashes(shown, NAMED)], [], o.soften || ((t) => t), pick('ruby'));
       return el; }));
 }
 

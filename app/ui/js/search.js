@@ -82,7 +82,11 @@ async function bringStudied(isLast) {
   }
   for (const s of sources) out.push({ group: 'sources', of: s.workId, name: s.title, under: joined([s.author, s.year]), hash: '#sources/' + encodeURIComponent(s.id), text: s.text.flatMap(paras), folded: foldAll([s.title, s.short, s.author, s.year].join(' ')) });
   for (const x of out) x.inside = x.text.map(fold);
-  studied = out; if (searching() && field.value.trim()) look(false);
+  const changed = studied.length || out.length;
+  studied = out;
+  // A pending first letter will draw these results. An empty reply can also
+  // remove old results, but two empty lists have nothing to redraw.
+  if (changed && !soon && searching() && field.value.trim()) look(false);
 }
 const studies = () => studied.filter(x => !x.of || !A.get(x.of)); // a source that is a book in the Library is found as the book
 /** What you can do: the places, and the commands. */
@@ -91,7 +95,7 @@ const doable = () => [...PLACES.map(p => ({ name: p.name, key: p.key, run: () =>
 /** What stands inside a place, and has a name you would look for: name, where, how to get there, and what else it is called. The name of the place helps to find it, and does not find it alone. */
 const inside = () => [
   ['Your reading', 'Library', '#your-reading', 'pace streak time history pages words days in a row'],
-  ['Look', 'Settings', '#settings/look', 'themes dark mode'], ['Agents', 'Settings', '#settings/agents', AGENTS.map(agentName).join(' ')], ['Archive', 'Settings', '#settings/archive', 'removed trash'], ['Backup', 'Settings', '#settings/backup', 'restore'], ['About', 'Settings', '#settings/about', 'version updates'],
+  ['Look', 'Settings', '#settings/look', 'themes dark mode'], ['Bar beside chosen words', 'Settings', '#settings/look', 'format bar selection italic bold underline mark writing'], ['Agents', 'Settings', '#settings/agents', AGENTS.map(agentName).join(' ')], ['Archive', 'Settings', '#settings/archive', 'removed trash'], ['Backup', 'Settings', '#settings/backup', 'restore'], ['About', 'Settings', '#settings/about', 'version updates'],
   ['Move in from Obsidian', 'Notes', '#human-memory/movein', 'vault'], ['Templates', 'Notes', '#human-memory/templates'], ['Trash', 'Notes', '#human-memory/trash', 'removed'],
   ...SOURCES.filter(Boolean).map(x => [x.label, 'Add from', x.act]),
   ...(state.route?.surface === 'studio' ? [] : A.manuscripts.map(m => ['Export', m.title, '#export/' + m.id])),
@@ -404,6 +408,16 @@ function thingAt(hash) {
   return null;
 }
 function lately(full) {
+  if (notesFirst && !full) {
+    const seen = new Set(), out = [];
+    for (const n of [...recent, ...newest]) {
+      if (!n?.path || seen.has(n.path) || !isNote(n.path)) continue;
+      seen.add(n.path);
+      out.push({ is: n.path, group: 'Notes', name: n.title || stem(n.path), under: n.folder || '', hash: toNote(n.path), note: n.path, you: true, text: [] });
+      if (out.length >= 12) break;
+    }
+    return out;
+  }
   const last = store.get('lastAnswer', null), here = state.route && thingAt(state.route.hash), seen = new Set([here ? here.is : state.route && placeName(state.route)]);
   let out = [];
   const add = x => { if (!seen.has(x.is || x.name)) { seen.add(x.is || x.name); out.push({ ...x, group: 'Lately' }); } };
@@ -426,7 +440,7 @@ function lately(full) {
 }
 
 // ---------- the screen ----------
-let directory = null, browse; // on the commands page, keep the search to return to
+let directory = null, browse, notesFirst = false, newest = []; // on the commands page, keep the search to return to; notesFirst: Ctrl+O opens notes first
 let groups = [], field, make, chips, list, see, from = null;        // its parts, and what had the focus before
 let typed = '', only = 'all', terms = [], nearTerms = [], rows = [], shown = 0, chosen = 0; // what it says; it says it again when it is opened again
 let asks = false; // you have typed since it was opened, or said where to look
@@ -481,6 +495,12 @@ function prioritize(found, some) {
     else if (!first.near && !first.line && first.name) best.set(id, first.rank ?? 1);
   }
   some.sort(([a], [b]) => (best.get(a) ?? 2) - (best.get(b) ?? 2));
+  if (notesFirst) {
+    if (found.hits.notes?.length) {
+      found.hits.notes.sort((a, b) => (!!b.note - !!a.note) || (!!a.line - !!b.line) || ((a.rank ?? 2) - (b.rank ?? 2)));
+    }
+    some.sort(([a], [b]) => (b === 'notes') - (a === 'notes'));
+  }
 }
 
 /** Shorten the deepest groups first. Keep their headings even when only the name and count will fit. */
@@ -522,7 +542,7 @@ function look(afresh = true) {
   for (const x of found.hits.books) if (x.work) x.passage = sampleOf(x.work, passages.get(x.work));
   const marks = new Set(); // the paragraphs that stand under Marked, so that they do not come again under In books
   rows = !terms.length ? lately(!!directory) : only !== 'all' ? found.hits[only] : some.flatMap(([id, , few]) => {
-    const limit = Math.min(few, some.length === 1 ? 10 : 4);
+    const limit = notesFirst && id === 'notes' ? 10 : Math.min(few, some.length === 1 ? 10 : 4);
     const all = id === 'words' ? found.hits[id].filter(x => !marks.has(x.block)) : found.hits[id], first = (exact ? all.filter(x => !x.longer) : all).slice(0, limit);
     if (id === 'notes' && all.at(-1)?.expand && !first.includes(all.at(-1))) first.push(all.at(-1));
     if (id === 'marked') for (const x of first) marks.add(x.block);
@@ -800,9 +820,10 @@ function showIt(x, failed) {
   const keys = () => [...see.querySelectorAll('button, a[href], .whole-book')], held = was ? keys().indexOf(document.activeElement) : -1, hold = () => { const to = keys()[held]; if (!to) return; if (to.matches('.fi-place')) for (const x of to.parentNode.children) x.tabIndex = x === to ? 0 : -1; to.focus({ preventScroll: true }); }; // the keyboard stays on Open, or where it was
   standing = { x, typed };
   const said = !x.asked && !x.quoted && (x.by || x.agent), named = (name) => h('h2', { class: 'fi-title' + (String(name).length > 26 ? ' long' : '') + (x.asked ? ' mk-you' : said ? ' voice' : ''), 'data-agent': said || null, ...capitals(name) }, name); // a question is yours, whoever answered it
+  const openBeside = notesFirst && x.note && state.route?.surface === 'studio' && !!state.place?.desk?.showNote;
   const header = () => h('header', null,
     h('div', null, h('p', { class: 'fi-over' }, x.chapter ? joined([book.author, book.short || book.title]) : x.under), named(x.chapter ? x.chapter.title : x.name || (book && (book.short || book.title)) || '')),
-    h('div', { class: 'fi-go' }, h('button', { type: 'button', class: 'primary', onclick: () => open(x) }, (book && x.group === 'books') || x.piece ? openLabel(x.piece || book) : !terms.length ? (book ? 'Read' : x.you ? 'Write' : 'Open') : 'Open'), x.shelf ? h('button', { type: 'button', class: 'word', onclick: () => open({ hash: x.shelf }) }, 'On the shelf') : null));
+    h('div', { class: 'fi-go' }, h('button', { type: 'button', class: 'primary', onclick: () => open(x) }, openBeside ? 'Beside' : (book && x.group === 'books') || x.piece ? openLabel(x.piece || book) : !terms.length ? (book ? 'Read' : x.you ? 'Write' : 'Open') : 'Open'), x.shelf ? h('button', { type: 'button', class: 'word', onclick: () => open({ hash: x.shelf }) }, 'On the shelf') : null));
   if (!terms.length && x.group === 'Lately' && (x.work || x.you && !x.note)) {
     see.replaceChildren(header(), ...resume(x, read)); hold(); return;
   }
@@ -845,9 +866,11 @@ function toWords(x) {
 function open(x) {
   if (!x) return;
   if (x.expand) return x.expand();
+  const inStudioBeside = notesFirst && x.note && state.route?.surface === 'studio' && state.place?.desk?.showNote;
   const was = from, at = location.hash;
   const lost = () => { const a = document.activeElement; return !a || a === document.body || a.id === 'main'; };
   searchFor(false, true);
+  if (inStudioBeside) { inStudioBeside(x.note); return; }
   if (x.run && !x.hash) { x.run(); if (location.hash === at && lost()) twin(was)?.focus({ preventScroll: true }); } // done where you are: so you are still there
   else if (x.back) history.go(-x.back);
   else { go(x.group === 'books' && x.work && !x.chapter ? openTarget(x.work.id) : foundBy(x, () => toWords(x))); if (location.hash === at && lost()) twin(was)?.focus({ preventScroll: true }); }
@@ -859,21 +882,43 @@ function commandsPage() {
   } else {
     directory = { typed, only, chosen }; typed = ''; only = 'all'; chosen = 0;
   }
-  field.value = typed; field.placeholder = directory ? 'Commands' : 'Search';
+  field.value = typed; field.placeholder = directory ? 'Commands' : notesFirst ? 'Open a note' : 'Search';
   browse.firstChild.textContent = directory ? 'Back' : 'Commands';
   look(); field.focus(); field.select();
 }
 
+let savedSearch = null;
+/** Opens the quick note switcher (Ctrl+O): notes first, and in Studio opens the chosen note beside the page. */
+export function openNoteFinder() {
+  if (!notesFirst && !savedSearch) savedSearch = { typed, only, chosen };
+  notesFirst = true;
+  typed = ''; only = 'all'; chosen = 0;
+  if (!host.hidden) {
+    if (directory) { directory = null; browse.firstChild.textContent = 'Commands'; }
+    field.value = '';
+    field.placeholder = 'Open a note';
+    look();
+    field.focus();
+  } else {
+    searchFor(true, false, null, true);
+  }
+  api('GET', '/api/notes/list?sort=updated&limit=30').then(({ notes: got = [] }) => {
+    newest = got.filter(n => isNote(n.path));
+    if (searching() && notesFirst && !terms.length) look(false);
+  }).catch(() => {});
+}
+
 /** Opens or closes it. keepFocus: leave the focus where what was chosen puts it. words: what to look for, brought from elsewhere. */
-export function searchFor(show = host.hidden, keepFocus = false, words = null) {
+export function searchFor(show = host.hidden, keepFocus = false, words = null, forNotes = false) {
+  if (show) notesFirst = !!forNotes;
   if (show && words != null) { typed = words; only = 'all'; chosen = 0; }
-  if (show === !host.hidden) { if (show) field.select(); return; }
+  if (show === !host.hidden) { if (show) { field.placeholder = notesFirst ? 'Open a note' : 'Search'; look(); field.select(); } return; }
   for (const id of ['head', 'main']) document.getElementById(id).inert = show;
-  if (!show) { if (directory) { ({ typed, only, chosen } = directory); directory = null; } host.hidden = true; plates?.disconnect(); stood = null; cancelAsking(); host.replaceChildren(); if (!keepFocus && from && from.isConnected) from.focus({ preventScroll: true }); return; }
+  if (!show) { notesFirst = false; if (directory) { ({ typed, only, chosen } = directory); directory = null; } if (savedSearch) { ({ typed, only, chosen } = savedSearch); savedSearch = null; } host.hidden = true; plates?.disconnect(); stood = null; cancelAsking(); host.replaceChildren(); if (!keepFocus && from && from.isConnected) from.focus({ preventScroll: true }); return; }
   emit('search:open'); inHand(() => {});
   host.hidden = false;
   from = document.activeElement;
-  field = h('input', { type: 'text', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'hits', placeholder: 'Search', autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'go' });
+  field = h('input', { type: 'text', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'hits', placeholder: notesFirst ? 'Open a note' : 'Search', autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'go' });
   field.value = typed;
   make = h('button', { type: 'button', class: 'fi-make', 'aria-label': 'New note', hidden: true, ...keyed('Shift Enter'), onclick: toNamed });
   chips = h('div', { class: 'fi-chips' }); list = h('div', { class: 'fi-list', id: 'hits', role: 'listbox', 'aria-label': 'Found' }); see = h('div', { class: 'fi-see', tabindex: -1 });
@@ -881,7 +926,11 @@ export function searchFor(show = host.hidden, keepFocus = false, words = null) {
   host.append(h('div', { class: 'fi-field' }, field, browse, h('button', { type: 'button', class: 'word', onclick: () => searchFor(false) }, 'Close')), chips, h('div', { class: 'fi-body' }, list, see));
   const got = asked.get(typed); asked.clear(); if (got) stood = { words: typed, got }; // since you closed it, something may have been written or taken out
   study(); look(); field.focus(); field.select();
-  lastNotes().then(got => { recent = got; if (searching() && !terms.length) look(false); }).catch(() => {});
+  lastNotes().then(got => {
+    const changed = recent.length || got.length;
+    recent = got;
+    if (changed && !soon && searching() && !terms.length) look(false);
+  }).catch(() => {});
 
   asks = false;
   field.addEventListener('input', () => {
@@ -909,7 +958,8 @@ host.addEventListener('click', () => { if (searching() && document.activeElement
 host.addEventListener('keydown', e => {
   if (e.key.length > 1 && e.key !== 'Escape') upToDate();
   const inField = e.target === field, place = e.target.closest('.fi-place'), page = Math.max(1, Math.floor(list.clientHeight / 60)), by = { ArrowDown: 1, ArrowUp: -1, PageDown: page, PageUp: -page }[e.key];
-  if ((e.key === 'F2' && !e.altKey && !e.ctrlKey && !e.metaKey) || (directory && e.key === 'Escape')) { if (!e.repeat) commandsPage(); }
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'o') { openNoteFinder(); }
+  else if ((e.key === 'F2' && !e.altKey && !e.ctrlKey && !e.metaKey) || (directory && e.key === 'Escape')) { if (!e.repeat) commandsPage(); }
   else if (e.key === 'Escape') searchFor(false);
   else if (e.target.matches('.fi-group') && /^Arrow/.test(e.key)) {
     const all = groups.map(g => g.id), by = /Right|Down/.test(e.key) ? 1 : -1;
