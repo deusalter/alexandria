@@ -202,6 +202,7 @@ function agents(host) {
             });
           },
         }, chosenModelLabel(id, chosenModel(id, null), found)) : null;
+        ctrl.after(said);
         ctrl.replaceChildren(...[toggle, modelBtn].filter(Boolean));
       } else {
         said.textContent = 'Not installed';
@@ -214,7 +215,7 @@ function agents(host) {
             drawRows();
           },
         }, 'Remove') : null;
-        ctrl.replaceChildren(...[remove, getIt(id)].filter(Boolean));
+        ctrl.replaceChildren(...[said, remove, getIt(id)].filter(Boolean));
       }
     });
     addRow.hidden = showAll || visible.length >= AGENTS.length;
