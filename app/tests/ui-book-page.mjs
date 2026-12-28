@@ -465,6 +465,18 @@ try {
     await page.waitForSelector('.bs-facts');
     const longFacts = await page.locator('.bs-facts').innerText();
     ok(/about 3 hours\b/.test(longFacts), `long book should show hours: ${longFacts}`);
+
+    const almostId = 'w-almost-done-book';
+    await fs.mkdir(path.join(srv.archiveDir, 'books', almostId), { recursive: true });
+    await fs.writeFile(path.join(srv.archiveDir, 'books', almostId, 'meta.json'), JSON.stringify({
+      id: almostId, title: 'Almost Finished', author: 'E. Finch', year: '1921',
+      status: 'reading', progress: 0.996, pages: 6, toc: [], anchorTexts: [],
+    }, null, 2));
+    await open(`library/${almostId}/details`, 'proof', 'night');
+    await page.waitForSelector('.bs-facts');
+    const almostFacts = await page.locator('.bs-facts').innerText();
+    ok(almostFacts.includes('99% read') && !almostFacts.includes('100% read'), `unfinished book must never say 100% read: ${almostFacts}`);
+    ok(almostFacts.includes('about 1 minute left'), `almost-done book keeps remaining time: ${almostFacts}`);
   });
 
   await runner.check('zero uncaught page errors', () => ok(!pageErrors.length, pageErrors.join(' | ')));

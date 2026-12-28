@@ -403,6 +403,130 @@ try {
     assert.ok(day.bg[0] < 60 && day.ratio >= 10, `Proof day selbar stays dark ink on proof stock: ${JSON.stringify(day)}`);
   });
 
+  await runner.check('Proof small shelf: one very long word breaks or shrinks by itself without shrinking neighbouring titles below author size', async () => {
+    const fewSrv = await startRealServer();
+    try {
+      await importEpubApi(fewSrv.baseUrl, createSampleEpub({ title: 'A Short Treatise on Sea Soundings', author: 'A. Bellamy' }), 'soundings.epub');
+      await importEpubApi(fewSrv.baseUrl, createSampleEpub({ title: 'Moby-Dick', author: 'H. Melville' }), 'moby.epub');
+      const measureShelf = async (light, size) => {
+        const c = await browser.newContext({ viewport: { width: size[0], height: size[1] }, reducedMotion: 'reduce' });
+        await authenticateContext(c, fewSrv);
+        const p = await c.newPage();
+        p.on('pageerror', (e) => errors.push(e.message));
+        await p.goto(`${fewSrv.baseUrl}/ui/index.html?theme=proof&light=${light}&nohint#library`);
+        await shelf(p);
+        await p.evaluate(() => document.fonts.ready);
+        const books = await p.evaluate(() => [...document.querySelectorAll('.st-book')].map((b) => {
+          const t = b.querySelector('.p-title'), a = b.querySelector('.p-author'), w = b.querySelector('.p-words');
+          return {
+            title: t?.textContent?.trim() || '',
+            titlePx: t ? parseFloat(getComputedStyle(t).fontSize) : 0,
+            authorPx: a ? parseFloat(getComputedStyle(a).fontSize) : 0,
+            overflowX: w ? t.getBoundingClientRect().right - w.getBoundingClientRect().right : 0,
+          };
+        }));
+        await c.close();
+        return books;
+      };
+      await importEpubApi(fewSrv.baseUrl, createSampleEpub({ title: 'Über die Brücke zur Donaudampfschifffahrtsgesellschaft und weiter hinaus in die Nacht', author: 'K. Lindemann' }), 'longword.epub');
+      for (const [light, size] of [['night', [1920, 1080]], ['day', [1280, 800]]]) {
+        const books = await measureShelf(light, size);
+        assert.equal(books.length, 3, `expected 3 books on p-few shelf (${size})`);
+        for (const b of books) {
+          assert.ok(b.titlePx > b.authorPx, `title must stay larger than author (${size}): ${JSON.stringify(b)}`);
+          assert.ok(b.overflowX <= 2, `long-word title must not overflow its column (${size}): ${JSON.stringify(b)}`);
+        }
+        const normal = books.filter((b) => !b.title.includes('Donaudampf'));
+        assert.ok(normal.every((b) => b.titlePx >= (size[0] >= 1920 ? 24 : 20)), `neighbouring titles must keep display size (${size}): ${JSON.stringify(books)}`);
+      }
+    } finally {
+      await fewSrv.stop(true);
+    }
+  });
+
+  await runner.check('Reader Search restores veil when cleared, wheel in Scrolled mode clears lit hits, and leaving removes page-find-here', async () => {
+    await fetch(srv.baseUrl + '/api/state', {
+      method: 'PATCH', headers: { ...srv.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ theme: 'proof', light: 'night', type: { size: 20, leading: 1.56, chars: 66, edge: 'even', turned: false, numbers: false } }),
+    });
+    const p = await open(`#reader/${srv._sheetsTextId}`, 'night', [1920, 1080]);
+    await p.waitForSelector('.book .blk');
+
+    // Open Search (no veil), type "ledger" (no veil), clear input -> veil comes back with Contents/tabs
+    await p.keyboard.press('f');
+    await p.waitForSelector('.page-panel:not([hidden]) .pp-find');
+    await p.fill('.pp-find', 'ledger');
+    await p.waitForSelector('.page-panel .pp-row.words');
+    assert.equal(await p.evaluate(() => getComputedStyle(document.querySelector('.reading-host'), '::after').content), 'none', 'Search with query has no veil');
+    await p.fill('.pp-find', '');
+    await p.waitForFunction(() => !document.querySelector('.page-panel')?.classList.contains('pp-searching'));
+    assert.notEqual(await p.evaluate(() => getComputedStyle(document.querySelector('.reading-host'), '::after').content), 'none', 'Emptying Search must restore Proof veil');
+
+    // Search in Scrolled mode, click a hit -> lit; scroll with wheel -> clears both highlights
+    await p.fill('.pp-find', 'ledger');
+    await p.waitForSelector('.page-panel .pp-row.words');
+    await p.locator('.page-panel .pp-row.words').first().click();
+    await p.waitForSelector('.page-panel', { state: 'hidden' });
+    const litBefore = await p.evaluate(() => ({ find: CSS.highlights?.get('page-find')?.size || 0, here: CSS.highlights?.get('page-find-here')?.size || 0 }));
+    assert.ok(litBefore.here === 1 && litBefore.find >= 1, `expected lit search hits in Scrolled mode: ${JSON.stringify(litBefore)}`);
+    await p.mouse.move(960, 500);
+    await p.mouse.wheel(0, 900);
+    await p.waitForTimeout(150);
+    const litAfterWheel = await p.evaluate(() => ({ find: CSS.highlights?.get('page-find')?.size || 0, here: CSS.highlights?.get('page-find-here')?.size || 0 }));
+    assert.deepEqual(litAfterWheel, { find: 0, here: 0 }, `wheel scroll in Scrolled mode must clear search highlights: ${JSON.stringify(litAfterWheel)}`);
+
+    // Light again, then leave the book -> both page-find and page-find-here are deleted from CSS.highlights
+    await p.keyboard.press('f');
+    await p.waitForSelector('.page-panel:not([hidden]) .pp-row.words');
+    await p.locator('.page-panel .pp-row.words').first().click();
+    await p.waitForSelector('.page-panel', { state: 'hidden' });
+    await p.evaluate(() => { location.hash = '#library'; });
+    await p.waitForSelector('.page.library');
+    const leftover = await p.evaluate(() => ({
+      hasFind: CSS.highlights?.has('page-find') || false,
+      hasHere: CSS.highlights?.has('page-find-here') || false,
+    }));
+    assert.deepEqual(leftover, { hasFind: false, hasHere: false }, `leaving Reader must delete both search highlights: ${JSON.stringify(leftover)}`);
+    await p.context().close();
+  });
+
+  await runner.check('Type sheet keeps its Proof paper, full-book position, and face specimens while sliding away', async () => {
+    const c = await browser.newContext({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'no-preference' });
+    await authenticateContext(c, srv);
+    const p = await c.newPage();
+    p.setDefaultTimeout(20000);
+    p.on('pageerror', (e) => errors.push(e.message));
+    await p.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#reader/${srv._sheetsTextId}`);
+    await p.waitForSelector('.book .blk');
+    if (!await p.evaluate(() => document.querySelector('.reading-host')?.classList.contains('full-book'))) {
+      await p.locator('button.foot-pages:not(.foot-full)').first().click();
+      await p.waitForSelector('.reading-host.full-book .book.turned .blk');
+    }
+    await p.keyboard.press('y');
+    await p.waitForSelector('.type-sheet:not([hidden]) .face-option');
+    await p.waitForTimeout(260);
+    const result = await p.evaluate(async () => {
+      const sheet = document.querySelector('.type-sheet');
+      const openBg = getComputedStyle(sheet).backgroundColor;
+      const openTop = getComputedStyle(sheet).top;
+      const openFaces = sheet.querySelectorAll('.face-option').length;
+      sheet.querySelector('.type-top .ov-close').click();
+      const closingHidden = sheet.hidden;
+      const closingBg = getComputedStyle(sheet).backgroundColor;
+      const closingTop = getComputedStyle(sheet).top;
+      const closingFaces = sheet.querySelectorAll('.face-option').length;
+      await new Promise((r) => setTimeout(r, 360));
+      const afterFaces = sheet.querySelectorAll('.face-option').length;
+      return { openBg, openTop, openFaces, closingHidden, closingBg, closingTop, closingFaces, afterFaces };
+    });
+    assert.equal(result.closingHidden, true, 'Type sheet should begin closing immediately');
+    assert.equal(result.closingBg, result.openBg, `Type sheet lost Proof paper while sliding away: ${JSON.stringify(result)}`);
+    assert.equal(result.closingTop, result.openTop, `Type sheet jumped vertically while sliding away: ${JSON.stringify(result)}`);
+    assert.equal(result.closingFaces, result.openFaces, `Type sheet emptied its faces before finishing slide-out: ${JSON.stringify(result)}`);
+    assert.equal(result.afterFaces, 0, `Type sheet must clean up leaving faces after exit completes: ${JSON.stringify(result)}`);
+    await c.close();
+  });
+
   await runner.check('no page threw an error', async () => assert.deepEqual(errors, []));
 } finally { await browser.close(); await srv.stop(); }
 process.exit(runner.finish() ? 1 : 0);

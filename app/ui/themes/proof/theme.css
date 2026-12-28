@@ -133,7 +133,7 @@ html[data-theme=proof] :is(.page-panel, .reading-host.turning.full-book > .page-
   border-right: 1px solid var(--pf-edge);
   box-shadow: 18px 0 44px var(--pf-shadow), 3px 0 10px var(--pf-shadow);
 }
-html[data-theme=proof] :is(.reading-host > .type-sheet:not([hidden]), .reading-host > .faces, #hand) {
+html[data-theme=proof] :is(.reading-host > .type-sheet, .reading-host > .faces, #hand) {
   --leaf: var(--pf-sheet);
   background: var(--pf-sheet);
   border-top: 1px solid color-mix(in srgb, var(--pf-edge) 55%, transparent);
@@ -206,6 +206,7 @@ html[data-theme=proof] .page.memory .entry { zoom: var(--ax-scale, 1); }
 /* a press sheet: covers in two inks, titles beside them */
 html[data-theme=proof] .st-book { display: flex; gap: calc(12 * var(--u)); }
 html[data-theme=proof] .p-few .st-book { gap: calc(20 * var(--u)); align-items: start; }
+html[data-theme=proof] .p-few .p-title { overflow-wrap: anywhere; hyphens: auto; }
 html[data-theme=proof] .p-few .p-author { margin-top: calc(10 * var(--u)); font-size: var(--t-2); line-height: var(--l-2); }
 html[data-theme=proof] body:not([style*="--f-label"]) .p-few .p-author { font-size: var(--pf-t2, var(--t-2)); }
 .p-plate { flex: none; image-rendering: pixelated; } .p-words { min-width: 0; flex: 1; }

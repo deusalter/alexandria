@@ -159,7 +159,7 @@ kit.registerTheme({
         tall: few ? (w => Math.min(w * .66, 390)) : (w => (w - beside) * 1.2),
         good: plate, // the larger pictures, then the wider words
         title: (w, high) => few
-          ? { wide: w - plate(w, high) - 24, high: high * .78, leading: 1.08, lines: 5, sizes: [44, 38, 34, 30, 26, 22, 19, 16, 14] }
+          ? { wide: w - plate(w, high) - 24, high: high * .78, leading: 1.08, lines: 5, sizes: [44, 38, 34, 30, 26, 22, 20, 18], breakLong: true, each: true }
           : { wide: w - plate(w, high) - 18, high: high * .72, leading: 1.1, lines: 5 },
         draw(w, b, { u, night, size, name: nameOf }) {
           const mine = w.id.startsWith('ms-'), name = nameOf(w), dot = b.h > 260 * u ? 2 : 1, wide = plate(b.w / u, b.h / u) * u;

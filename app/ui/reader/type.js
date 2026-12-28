@@ -1,7 +1,7 @@
 // The Reader keeps the specimens between the two groups of controls. Studio has a line above the foot.
 import { looks } from '../js/dom.js';
 import { faceList } from '../js/face-list.js';
-import { calm, closeButton, registerOverlay } from '../js/overlay.js';
+import { calm, closeButton, prefersReducedMotion, registerOverlay } from '../js/overlay.js';
 import { warmFaces } from '../js/typefaces.js';
 import { h } from './set.js';
 
@@ -16,7 +16,12 @@ export function fit(t) {
 export const READING = [['edge', ['even', 'Even'], ['ragged', 'Ragged']], ['turned', [false, 'Scroll'], [true, 'Turn']], ['numbers', 'Numbers']];
 // o: { host, get(), set(type), onClose(from), choices: [[key, [value, name], …] or [key, name]], more(): what else stands on it }
 export function makeTypeLine(o) {
-  let open = false, from = null, list, sheetOpts = null;
+  let open = false, from = null, list, leaving = null, leaveTimer = 0, leaveEnd = null, sheetOpts = null;
+  const clearLeaving = () => {
+    clearTimeout(leaveTimer); leaveTimer = 0;
+    if (leaveEnd) { el.removeEventListener('transitionend', leaveEnd); leaveEnd = null; }
+    if (leaving) { const l = leaving; leaving = null; l.destroy(); }
+  };
   const el = calm(h('div', { class: 'type-line even', role: 'group', 'aria-label': 'Type', hidden: true }), { from: o.sheet ? 'right' : 'bottom' }); o.host.append(el);
   const closeBtn = closeButton(() => close({ reason: 'close-button', restoreFocus: true }), { label: 'Close', compact: !o.sheet });
   const dials = h('div', { class: 'type-dials' }), choices = h('div', { class: 'type-choices' });
@@ -60,13 +65,29 @@ export function makeTypeLine(o) {
   function shut({ restoreFocus = true, reason = 'program' } = {}) {
     if (!open) return;
     open = false;
+    el.hidden = true;
     if (list) {
       const l = list, opts = sheetOpts;
       list = null; sheetOpts = null;
-      l.destroy();
-      if (o.sheet) opts?.done(false);
+      if (o.sheet) {
+        opts?.done(false);
+        clearLeaving();
+        if (prefersReducedMotion()) {
+          l.destroy();
+        } else {
+          leaving = l;
+          l.el.inert = true;
+          leaveEnd = (e) => { if (e.target === el && (e.propertyName === 'transform' || e.propertyName === 'opacity')) clearLeaving(); };
+          el.addEventListener('transitionend', leaveEnd);
+          const raw = getComputedStyle(el).transitionDuration;
+          const ms = Math.max(0, ...String(raw || '').split(',').map((s) => { const n = parseFloat(s); return Number.isFinite(n) && n > 0 ? (/ms$/i.test(s.trim()) ? n : n * 1000) : 0; }));
+          if (ms <= 0) clearLeaving();
+          else leaveTimer = setTimeout(clearLeaving, Math.ceil(ms) + 60);
+        }
+      } else {
+        l.destroy();
+      }
     }
-    el.hidden = true;
     o.onClose(from, { restoreFocus, reason });
   }
   const reg = registerOverlay({
@@ -80,6 +101,7 @@ export function makeTypeLine(o) {
     onClose: (info) => shut(info),
   });
   function show(by) {
+    clearLeaving();
     from = by || document.activeElement;
     const opts = o.sheet && o.face();
     sheetOpts = opts || null;
@@ -99,7 +121,7 @@ export function makeTypeLine(o) {
     if (!reg.close({ reason, restoreFocus })) shut({ reason, restoreFocus: restoreFocus ?? true });
   }
   el.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close({ reason: 'escape', restoreFocus: true }); } });
-  return { el, show, close, draw, get open() { return open; }, destroy() { clearTimeout(warmTimer); reg.destroy(); list?.destroy(); foot.disconnect(); el.remove(); } };
+  return { el, show, close, draw, get open() { return open; }, destroy() { clearTimeout(warmTimer); clearLeaving(); reg.destroy(); list?.destroy(); foot.disconnect(); el.remove(); } };
 }
 
 // A message that is wider than the room between the buttons stands on a line of its own above them.

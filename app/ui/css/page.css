@@ -571,7 +571,7 @@ html[data-theme] .scan .text-title { font-size: calc(var(--t-5) * .84); line-hei
 }
 .reading-host > .type-sheet[hidden] { display: none; }
 .desk-beside .reading-host > .type-sheet { width: 100%; border-left: 0; }
-.reading-host.full-book > .type-sheet:not([hidden]) { top: var(--bar-h); }
+.reading-host.full-book > .type-sheet { top: var(--bar-h); }
 .type-sheet .faces { min-height: calc(200 * var(--u)); }
 .type-dials, .type-choices { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; }
 .type-dials .dial { display: grid; grid-template-columns: auto auto auto; justify-items: center; }
