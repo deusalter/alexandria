@@ -74,5 +74,45 @@ await t.together([
     }
     equal(wrong, []); await p.close();
   })),
+  () => check('Proof opening returns pixel-identical plates from cache and redraws on light change', async () => {
+    const p = await t.page('#reader/t-moby-dick-1');
+    await p.evaluate(async () => { const { chooseLight } = await import('/ui/js/themes.js'); AX.userSetTheme('proof'); chooseLight('night'); AX.state.page.flow.setType({ turned: true }); });
+    const waitProof = () => p.waitForFunction(() => document.querySelector('.book[data-text="t-moby-dick-1"] .opens canvas.pf-plates')?.width > 0);
+    await waitProof();
+    const snap = () => p.evaluate(() => {
+      const c = document.querySelector('.book[data-text="t-moby-dick-1"] .opens canvas.pf-plates');
+      const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      let nonZero = 0, hash = 2166136261;
+      for (let i = 0; i < d.length; i++) {
+        if (d[i]) nonZero++;
+        hash = Math.imul(hash ^ d[i], 16777619) >>> 0;
+      }
+      return { w: c.width, h: c.height, nonZero, hash };
+    });
+    const first = await snap();
+    ok(first.nonZero > 1000, 'Proof opening drew visible plates');
+    // Force a redraw of the same chapter opening (exercises the bounded LRU cache hit)
+    await p.evaluate(() => {
+      const o = document.querySelector('.book[data-text="t-moby-dick-1"] .opens');
+      o.replaceChildren(); delete o._key;
+      AX.state.page.flow.settle(AX.state.page.flow.active);
+    });
+    await waitProof();
+    const second = await snap();
+    equal(second, first, 'cached Proof opening matches first draw pixel for pixel');
+    // Switching from night to day must not serve the night plate from cache
+    await p.evaluate(async () => { const { chooseLight } = await import('/ui/js/themes.js'); chooseLight('day'); });
+    await p.waitForFunction((h) => {
+      const c = document.querySelector('.book[data-text="t-moby-dick-1"] .opens canvas.pf-plates');
+      if (!c || !c.width) return false;
+      const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      let hash = 2166136261;
+      for (let i = 0; i < d.length; i++) hash = Math.imul(hash ^ d[i], 16777619) >>> 0;
+      return hash !== h;
+    }, first.hash);
+    const day = await snap();
+    ok(day.nonZero > 1000 && day.hash !== first.hash, 'day plate redrawn distinctly from night plate');
+    await p.close();
+  }),
 ]);
 await t.finish();
