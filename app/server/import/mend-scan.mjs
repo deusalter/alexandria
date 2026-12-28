@@ -693,6 +693,7 @@ function stripTempCodeRanges(builtTexts) {
  * and unambiguous single-reading OCR faults across a newly imported book.
  */
 export function mendScanFaultsInBook(workMeta, builtTexts, options = {}) {
+  const { preserveBlockIds = false, canRemoveBlock = null, canMergeBlocks = null, report = null } = options || {};
   if (!Array.isArray(builtTexts) || !builtTexts.length || shouldSkipBook(workMeta)) {
     stripTempCodeRanges(builtTexts);
     return { changed: false, count: 0 };
@@ -731,7 +732,11 @@ export function mendScanFaultsInBook(workMeta, builtTexts, options = {}) {
       const isOpening = bi === 0 || (bi === 1 && blocks[0]?.kind === 'h');
       const hasNotes = Boolean((b.fn && b.fn.length) || (b.refs && b.refs.length));
 
-      if (!hasNotes && pageNumBlocks.has(b)) {
+      if (!hasNotes && pageNumBlocks.has(b) && (!canRemoveBlock || canRemoveBlock(b))) {
+        if (report) {
+          report.removed.add(b.id);
+          report.ops.push({ type: 'remove', chId: ch.id, blockId: b.id });
+        }
         totalMends++;
         chapChanged = true;
         structureChanged = true;
@@ -740,7 +745,11 @@ export function mendScanFaultsInBook(workMeta, builtTexts, options = {}) {
 
       if (!hasNotes && !isOpening && PROSE_KINDS.has(b.kind) && hasConfirmedHeads) {
         const standalone = parseStandaloneHead(b.text);
-        if (standalone && matchesConfirmedCore(standalone.core, confirmedHeads)) {
+        if (standalone && matchesConfirmedCore(standalone.core, confirmedHeads) && (!canRemoveBlock || canRemoveBlock(b))) {
+          if (report) {
+            report.removed.add(b.id);
+            report.ops.push({ type: 'remove', chId: ch.id, blockId: b.id });
+          }
           totalMends++;
           chapChanged = true;
           structureChanged = true;
@@ -751,9 +760,11 @@ export function mendScanFaultsInBook(workMeta, builtTexts, options = {}) {
       if (b.kind === 'p' && b.text && hasConfirmedHeads) {
         const prep = parsePrependedHead(b.text);
         if (prep && matchesConfirmedCore(prep.core, confirmedHeads)) {
-          const { text, mapOffset } = applyEdits(b.text, [{ start: 0, end: prep.prefixLen, replace: '' }]);
+          const editList = [{ start: 0, end: prep.prefixLen, replace: '' }];
+          const { text, mapOffset } = applyEdits(b.text, editList);
           b.text = text;
           remapBlockRanges(b, mapOffset, b.text.length);
+          if (report) report.ops.push({ type: 'edit', chId: ch.id, blockId: b.id, edits: editList });
           totalMends++;
           chapChanged = true;
         }
@@ -768,11 +779,17 @@ export function mendScanFaultsInBook(workMeta, builtTexts, options = {}) {
     for (let i = 0; i < kept.length; i++) {
       const first = kept[i];
       const chain = [first];
+      let chainLength = first.text?.length || 0;
       while (
         i + 1 < kept.length &&
+        (!canMergeBlocks || canMergeBlocks(first, kept[i + 1])) &&
         shouldMergeCutParagraphs(chain[chain.length - 1], kept[i + 1], { alreadyChained: chain.length > 1 })
       ) {
         const next = kept[++i];
+        if (report) {
+          report.ops.push({ type: 'merge', chId: ch.id, fromId: next.id, intoId: first.id, offset: chainLength + 1, clampPrev: chainLength });
+          chainLength += 1 + next.text.length;
+        }
         chain.push(next);
         oldIdToNewBlock.set(next.id, first);
         totalMends++;
@@ -811,6 +828,7 @@ export function mendScanFaultsInBook(workMeta, builtTexts, options = {}) {
       if (res.count > 0) {
         b.text = res.text;
         remapBlockRanges(b, res.mapOffset, b.text.length);
+        if (report) report.ops.push({ type: 'edit', chId: ch.id, blockId: b.id, edits: res.edits });
         totalMends += res.count;
         chapChanged = true;
       }
@@ -850,7 +868,7 @@ export function mendScanFaultsInBook(workMeta, builtTexts, options = {}) {
       const idRemap = new Map();
       for (let bi = 0; bi < merged.length; bi++) {
         const b = merged[bi];
-        const newId = `${ch.id}:${bi + 1}`;
+        const newId = preserveBlockIds ? b.id : `${ch.id}:${bi + 1}`;
         idRemap.set(b.id, newId);
         b.n = bi + 1;
         b.id = newId;
