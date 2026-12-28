@@ -441,8 +441,13 @@ try {
     });
     assert.ok(Math.abs(dockedGeo.mainL - dockedGeo.headR) <= 2, `kept-open scrolled Reader must dock beside bar: ${JSON.stringify(dockedGeo)}`);
 
-    // Pressing Contents in the foot while left bar is open focuses the bar's contents instead of opening a sheet over it
-    await page.locator('.read-foot button:has-text("Contents")').click();
+    // While the left bar is open, Reader foot hides duplicate Contents; pressing C focuses the bar's contents without laying a sheet over it
+    const footContentsHidden = await page.evaluate(() => {
+      const btn = document.querySelector('.reading-host > .read-foot button[title^="Contents"]');
+      return !btn || getComputedStyle(btn).display === 'none';
+    });
+    assert.equal(footContentsHidden, true, 'Reader foot Contents button must hide while left bar is open');
+    await page.keyboard.press('c');
     const contentsState = await page.evaluate(() => ({
       panelOpen: Boolean(document.querySelector('.page-panel:not([hidden])')),
       focusInRail: Boolean(document.getElementById('rail-here')?.contains(document.activeElement)),
@@ -567,15 +572,18 @@ try {
     await page.waitForSelector('.page.studio-table .tb-write-btn', { timeout: 10000 });
     await page.waitForFunction(() => !document.documentElement.dataset.railFolded);
     let releaseSlow = null;
-    const slowMs = '**/api/manuscripts/ms-sixty-chapters';
+    let slowHit = null;
+    const hitPromise = new Promise((resolve) => { slowHit = resolve; });
+    const slowMs = '**/api/manuscripts/ms-sixty-chapters*';
     await page.route(slowMs, async (route) => {
+      slowHit();
       await new Promise((resolve) => { releaseSlow = resolve; });
       await route.continue();
     });
     await page.evaluate(h => window.AX.go(h), `#studio/ms-sixty-chapters/01`);
-    await page.waitForFunction(() => !!document.querySelector('#main .reader-place'), null, { timeout: 5000 });
+    await hitPromise;
     await page.locator('#ask').focus();
-    if (releaseSlow) releaseSlow();
+    releaseSlow();
     await page.unroute(slowMs);
     await page.waitForSelector('.writing-page .cm-content', { timeout: 15000 });
     await page.waitForTimeout(120);
@@ -886,8 +894,19 @@ try {
       reason: 'Quiet chrome while reading.',
     }]));
     await page.waitForFunction(() => document.body.classList.contains('chrome-quiet') && document.documentElement.dataset.railFolded === 'true');
-    assert.equal(await page.evaluate(() => document.getElementById('stamp').hidden), false);
-    await page.evaluate(() => window.alexandria.direct([{ agent: 'claude', verb: 'view.revert', target: {}, params: { to: 'last' }, reason: 'Step back.' }]));
+    const stampState = await page.evaluate(() => {
+      const s = document.getElementById('stamp');
+      const r = s.getBoundingClientRect();
+      const cs = getComputedStyle(s);
+      return {
+        hidden: s.hidden,
+        floating: s.parentElement === document.body && s.classList.contains('stamp-floating'),
+        visible: cs.visibility === 'visible' && parseFloat(cs.opacity) > 0.9 && r.width > 40 && r.height > 16,
+        inert: Boolean(s.closest('[inert]')),
+      };
+    });
+    assert.deepEqual(stampState, { hidden: false, floating: true, visible: true, inert: false }, 'Signed stamp and Step back must stay visible & reachable while bar is folded');
+    await page.locator('#stamp .st-back').click();
     await page.waitForFunction(() => !document.body.classList.contains('chrome-quiet') && !document.documentElement.dataset.railFolded);
   });
 
