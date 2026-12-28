@@ -72,7 +72,7 @@ try {
   const ms1 = corpus.manuscripts.find(m => m.id !== 'ms-letters-north' && m.id !== 'ms-sixty-chapters') || corpus.manuscripts[0];
   const ms1Ch1 = `${ms1.id}/${String(ms1.chapters?.[0]?.n || 1).padStart(2, '0')}`;
 
-  const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+  const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, hasTouch: true });
   await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
   page.on('pageerror', e => errors.push('pageerror: ' + e.message));
@@ -241,6 +241,50 @@ try {
 
     await page.mouse.move(960, 540);
     await page.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 4000 });
+
+    // 4. Press on #rail-edge opens the bar by mouse, touch, and keyboard; next press beside closes it without turning the page
+    await page.keyboard.press('ArrowRight');
+    await page.waitForFunction(() => document.body.classList.contains('book-away') && !document.documentElement.dataset.railPeek);
+    const sheetBeforeEdge = await page.evaluate(() => window.AX.state.page.flow.sheetIndex);
+
+    // Mouse click on #rail-edge opens and holds; moving mouse away keeps it open until next press beside
+    await page.locator('#rail-edge').click();
+    await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true');
+    // Reader foot controls stand clear of the open left bar
+    const footClear = await page.evaluate(() => {
+      const h = document.getElementById('head').getBoundingClientRect();
+      const btn = document.querySelector('.reading-host > .read-foot .acts button');
+      return { headRight: Math.round(h.right), btnLeft: btn ? Math.round(btn.getBoundingClientRect().left) : -1 };
+    });
+    assert.ok(footClear.btnLeft >= footClear.headRight - 1, 'Reader foot controls must stay clear of open left bar: ' + JSON.stringify(footClear));
+    await page.mouse.move(960, 540, { steps: 6 });
+    await page.waitForTimeout(260);
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.railPeek), 'true', 'mouse press on #rail-edge must keep bar open until dismissed');
+    await page.mouse.click(960, 540);
+    await page.waitForFunction(() => !document.documentElement.dataset.railPeek);
+    assert.equal(await page.evaluate(() => document.getElementById('head').contains(document.activeElement)), false, 'press beside must move focus out of hidden #head');
+    assert.equal(await page.evaluate(() => window.AX.state.page.flow.sheetIndex), sheetBeforeEdge, 'press beside must not turn the page');
+
+    // Touch tap on #rail-edge opens; next touch tap beside closes
+    const edgeBox = await page.locator('#rail-edge').boundingBox();
+    assert.ok(edgeBox && edgeBox.width > 0, '#rail-edge must be visible when folded');
+    await page.touchscreen.tap(Math.max(2, edgeBox.x + edgeBox.width / 2), edgeBox.y + edgeBox.height / 2);
+    await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true');
+    await page.touchscreen.tap(960, 540);
+    await page.waitForFunction(() => !document.documentElement.dataset.railPeek);
+    assert.equal(await page.evaluate(() => window.AX.state.page.flow.sheetIndex), sheetBeforeEdge, 'touch tap beside must not turn the page');
+
+    // Keyboard activation of #rail-edge opens with focus in #head; next press beside closes
+    await page.evaluate(() => document.getElementById('rail-edge').focus());
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true');
+    assert.equal(await page.evaluate(() => document.getElementById('head').contains(document.activeElement)), true, 'keyboard #rail-edge must move focus into #head');
+    await page.mouse.click(960, 540);
+    await page.waitForFunction(() => !document.documentElement.dataset.railPeek);
+
+    // Bring foot bar back into view for the next check
+    await page.mouse.move(960, 1060, { steps: 6 });
+    await page.waitForFunction(() => !document.body.classList.contains('book-away'));
   });
 
   await runner.check('Reader scrolled shows contents & book notes link, folding moves 0px of text', async () => {
@@ -303,11 +347,29 @@ try {
     await page.waitForFunction(() => !document.documentElement.dataset.railFolded);
   });
 
-  await runner.check('Studio writing hides Contents & Ask in the foot, keeps the rest, and handles 60 chapters + long names', async () => {
+  await runner.check('Studio writing folds while you write, and when opened stands beside Find, Ask, Contents, Versions and the page', async () => {
     await page.evaluate(h => window.AX.go(h), `#studio/ms-sixty-chapters/01`);
     await page.waitForSelector('.writing-page .cm-content', { timeout: 15000 });
+    await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
+
+    // Starts folded while you write: full-width page and Contents/Ask remain in the foot
+    const foldedStart = await page.evaluate(() => ({
+      folded: document.documentElement.dataset.railFolded === 'true',
+      mainLeft: Math.round(document.getElementById('main').getBoundingClientRect().left),
+      footBtns: [...document.querySelectorAll('.desk-host > .read-foot button')].filter(b => getComputedStyle(b).display !== 'none' && !b.hidden).map(b => b.textContent.trim()),
+    }));
+    assert.equal(foldedStart.folded, true, 'Studio writing must start folded');
+    assert.equal(foldedStart.mainLeft, 0, 'Studio writing starts at left: 0 while folded');
+    assert.ok(foldedStart.footBtns.includes('Contents') && foldedStart.footBtns.includes('Ask'), `folded Studio foot must show Contents and Ask: ${foldedStart.footBtns.join(', ')}`);
+
+    // Opening with #rail-edge docks beside #main (60 chapters scroll, Project/Projects stay pinned, duplicate foot buttons hide)
+    await page.locator('#rail-edge').click();
+    await page.waitForFunction(() => !document.documentElement.dataset.railFolded && document.documentElement.dataset.rail === 'dock');
 
     const desk = await page.evaluate(() => {
+      const head = document.getElementById('head').getBoundingClientRect();
+      const main = document.getElementById('main').getBoundingClientRect();
+      const pageEl = document.querySelector('.writing-page').getBoundingClientRect();
       const footBtns = [...document.querySelectorAll('.desk-host > .read-foot button')].filter(b => getComputedStyle(b).display !== 'none' && !b.hidden).map(b => b.textContent.trim());
       const chapters = document.querySelector('#rail-here .rh-chapters');
       const pinned = document.querySelector('#rail-here .rh-pinned');
@@ -315,6 +377,9 @@ try {
       const pinRect = pinned?.getBoundingClientRect();
       const projTexts = [...document.querySelectorAll('#rail-here .rh-proj-list .rh-item')].map(x => x.textContent.trim());
       return {
+        headRight: Math.round(head.right),
+        mainLeft: Math.round(main.left),
+        pageLeft: Math.round(pageEl.left),
         footBtns,
         chCount: document.querySelectorAll('#rail-here .rh-ch').length,
         chScrolls: !!chapters && chapters.scrollHeight > chapters.clientHeight + 200,
@@ -322,26 +387,61 @@ try {
         projTexts,
       };
     });
+    assert.ok(desk.mainLeft >= desk.headRight - 1, `open Studio bar must dock beside #main, not cover it: ${JSON.stringify(desk)}`);
+    assert.ok(desk.pageLeft >= desk.headRight - 1, `writing page must stand beside open bar: ${JSON.stringify(desk)}`);
     assert.equal(desk.chCount, 60, `expected 60 chapters in rail, got ${desk.chCount}`);
     assert.equal(desk.chScrolls, true, '60 chapters must scroll inside their own pane');
     assert.equal(desk.pinnedInSight, true, 'Project and Projects must stay in sight below scrolling chapters');
     assert.ok(desk.projTexts.includes('Letters from the Northern Archipelago in Late Winter'), `long project title missing or cut: ${desk.projTexts.join(', ')}`);
-    assert.equal(desk.footBtns.some(t => /^Contents\b/.test(t)), false, `Contents should hide in Studio foot: ${desk.footBtns.join(', ')}`);
-    assert.equal(desk.footBtns.some(t => /^Ask\b/.test(t)), false, `Ask should hide in Studio foot: ${desk.footBtns.join(', ')}`);
+    assert.equal(desk.footBtns.some(t => /^Contents\b/.test(t)), false, `Contents should hide in Studio foot while bar is open: ${desk.footBtns.join(', ')}`);
+    assert.equal(desk.footBtns.some(t => /^Ask\b/.test(t)), false, `Ask should hide in Studio foot while bar is open: ${desk.footBtns.join(', ')}`);
     assert.ok(desk.footBtns.includes('Notes') && desk.footBtns.includes('Find') && desk.footBtns.includes('Insert') && desk.footBtns.includes('Type'), `expected foot buttons missing: ${desk.footBtns.join(', ')}`);
 
-    // Folding with Ctrl+\ moves 0px of writing column and brings Contents & Ask back
-    const before = await page.evaluate(() => Math.round(document.querySelector('.writing-page .cm-content').getBoundingClientRect().x));
-    await page.keyboard.press('Control+\\');
-    await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
-    const folded = await page.evaluate(() => ({
-      x: Math.round(document.querySelector('.writing-page .cm-content').getBoundingClientRect().x),
-      footBtns: [...document.querySelectorAll('.desk-host > .read-foot button')].filter(b => getComputedStyle(b).display !== 'none' && !b.hidden).map(b => b.textContent.trim()),
-    }));
-    assert.equal(folded.x, before);
-    assert.ok(folded.footBtns.includes('Contents') && folded.footBtns.includes('Ask'));
-    await page.keyboard.press('Control+\\');
-    await page.waitForFunction(() => !document.documentElement.dataset.railFolded);
+    const assertBesideRail = async (sel, label) => {
+      await page.waitForSelector(sel, { timeout: 10000 });
+      const box = await page.evaluate((s) => {
+        const head = document.getElementById('head').getBoundingClientRect();
+        const el = document.querySelector(s)?.getBoundingClientRect();
+        return { headRight: Math.round(head.right), left: el ? Math.round(el.left) : -1, width: el ? Math.round(el.width) : 0 };
+      }, sel);
+      assert.ok(box.width > 0 && box.left >= box.headRight - 1, `${label} must stand beside open bar, not under it: ${JSON.stringify(box)}`);
+    };
+
+    // Find stands beside the open bar
+    await page.keyboard.press('Control+f');
+    await assertBesideRail('.desk-panel:not([hidden])', 'Studio Find');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('.desk-panel:not([hidden])'));
+
+    // Contents stands beside the open bar
+    await page.keyboard.press('Alt+c');
+    await assertBesideRail('.desk-panel.pp-toc:not([hidden])', 'Studio Contents');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('.desk-panel:not([hidden])'));
+
+    // Ask stands beside the open bar
+    await page.keyboard.press('Alt+k');
+    await assertBesideRail('.thr-asking:not([hidden])', 'Studio Ask');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('.thr-asking:not([hidden])'));
+
+    // Clicking People, Days, Versions in the column opens them in 1 click, beside the open bar
+    await page.locator('#rail-here button:has-text("People")').click();
+    await assertBesideRail('.people-page:not([hidden])', 'Studio People');
+    await page.keyboard.press('Escape');
+    await page.locator('#rail-here button:has-text("Days")').click();
+    await assertBesideRail('.desk-days:not([hidden])', 'Studio Days');
+    await page.keyboard.press('Escape');
+    await page.locator('#rail-here button:has-text("Versions")').click();
+    await assertBesideRail('.ver-panel:not([hidden]), .desk-panel:not([hidden])', 'Studio Versions');
+    await page.keyboard.press('Escape');
+
+    // At 1280x800, opening Find with the bar open still stands beside the bar
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.keyboard.press('Control+f');
+    await assertBesideRail('.desk-panel:not([hidden])', 'Studio Find at 1280x800');
+    await page.keyboard.press('Escape');
+    await page.setViewportSize({ width: 1920, height: 1080 });
 
     // Only the page auto-folds and restores
     await page.keyboard.press('Alt+p');
@@ -349,26 +449,50 @@ try {
     await page.keyboard.press('Alt+p');
     await page.waitForFunction(() => !document.body.classList.contains('only-page') && !document.documentElement.dataset.railFolded);
 
-    // Clicking People, Days, Versions in the column opens them in 1 click
-    await page.locator('#rail-here button:has-text("People")').click();
-    await page.waitForSelector('.people-page:not([hidden])', { timeout: 10000 });
-    await page.keyboard.press('Escape');
-    await page.locator('#rail-here button:has-text("Days")').click();
-    await page.waitForSelector('.desk-days:not([hidden])', { timeout: 10000 });
-    await page.keyboard.press('Escape');
-    await page.locator('#rail-here button:has-text("Versions")').click();
-    await page.waitForSelector('.ver-panel:not([hidden]), .desk-panel:not([hidden])', { timeout: 10000 });
-    await page.keyboard.press('Escape');
+    // Folding with Ctrl+\ restores full width and foot buttons
+    await page.keyboard.press('Control+\\');
+    await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
+    const foldedAfter = await page.evaluate(() => ({
+      mainLeft: Math.round(document.getElementById('main').getBoundingClientRect().left),
+      footBtns: [...document.querySelectorAll('.desk-host > .read-foot button')].filter(b => getComputedStyle(b).display !== 'none' && !b.hidden).map(b => b.textContent.trim()),
+    }));
+    assert.equal(foldedAfter.mainLeft, 0);
+    assert.ok(foldedAfter.footBtns.includes('Contents') && foldedAfter.footBtns.includes('Ask'));
+    await page.keyboard.press('Control+\\');
+    await page.waitForFunction(() => !document.documentElement.dataset.railFolded);
   });
 
   await runner.check('Notes adopts its live .nt-col into #rail-here with no duplicate left column', async () => {
     await page.locator('#places a[href="#human-memory"]').click();
     await page.waitForSelector('#rail-here.is-notes > .nt-col', { timeout: 15000 });
-    const counts = await page.evaluate(() => ({
+    const counts = await page.evaluate(() => {
+      const footBtns = [...document.querySelectorAll('#rail-here .nc-foot button, #rail-here .nc-foot a')].filter(b => b.offsetParent !== null);
+      const footGap = footBtns.length >= 2 ? Math.round(footBtns[1].getBoundingClientRect().left - footBtns[0].getBoundingClientRect().right) : null;
+      return {
+        inRail: document.querySelectorAll('#rail-here > .nt-col').length,
+        inMain: document.querySelectorAll('#main .nt-col').length,
+        footGap,
+      };
+    });
+    assert.deepEqual({ inRail: counts.inRail, inMain: counts.inMain }, { inRail: 1, inMain: 0 });
+    assert.ok(counts.footGap == null || counts.footGap >= 8, `Notes rail foot buttons must have clear spacing in Proof: ${JSON.stringify(counts)}`);
+
+    // On a small window (1100x700) when folded, Notes restores its folder column on the page and Settings restores .set-nav
+    await page.setViewportSize({ width: 1100, height: 700 });
+    await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
+    const notesSmall = await page.evaluate(() => ({
+      inMain: document.querySelectorAll('#main .nts > .nt-col').length,
       inRail: document.querySelectorAll('#rail-here > .nt-col').length,
-      inMain: document.querySelectorAll('#main .nt-col').length,
     }));
-    assert.deepEqual(counts, { inRail: 1, inMain: 0 });
+    assert.deepEqual(notesSmall, { inMain: 1, inRail: 0 }, 'folded small-window Notes must restore .nt-col on the page');
+    await page.evaluate(() => window.AX.go('#settings/look'));
+    await page.waitForSelector('.page.settings .looks', { timeout: 15000 });
+    const setNavSmall = await page.evaluate(() => getComputedStyle(document.querySelector('.page.settings > .set-nav')).display);
+    assert.notEqual(setNavSmall, 'none', 'folded small-window Settings must keep .set-nav visible');
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await page.waitForFunction(() => !document.documentElement.dataset.railFolded);
+    await page.locator('#places a[href="#human-memory"]').click();
+    await page.waitForSelector('#rail-here.is-notes > .nt-col', { timeout: 15000 });
   });
 
   await runner.check('Graph shows five drawings in the rail, keeps only Find in the foot while open, and restores on fold', async () => {

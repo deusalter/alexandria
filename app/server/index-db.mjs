@@ -5805,6 +5805,19 @@ export class ArchiveIndex extends EventEmitter {
       }
     }
 
+    // The light corpus only loads the opening text. Books whose contents list omits,
+    // duplicates, reorders, or miscounts any chapter still need the Reader's exact chapter list.
+    const pageChapters = db.prepare('SELECT id, chars FROM texts WHERE dir_name = ? ORDER BY seq ASC, file_name ASC');
+    for (const [dir, w] of workByDir) {
+      if (!w.chapterCount) continue;
+      const rows = pageChapters.all(dir);
+      const matchesToc = Array.isArray(w.toc) && w.toc.length === rows.length &&
+        rows.every((r, i) => w.toc[i]?.textId === r.id && (Number(w.toc[i]?.chars) || 0) === (Number(r.chars) || 0));
+      if (!matchesToc) {
+        w.pageChapters = rows.map(t => [t.id, t.chars]);
+      }
+    }
+
     // 3. Annotations (assign fallback a-001.. ids in file naturalSort + row seq order, then sort by date/id)
     const annRows = db.prepare('SELECT file_name, seq, has_explicit_id, data_json FROM annotations').all();
     annRows.sort((a, b) => naturalSort(a.file_name, b.file_name) || a.seq - b.seq);

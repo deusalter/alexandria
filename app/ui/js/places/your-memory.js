@@ -79,7 +79,7 @@ export function mount(main, r, ctx) {
         const dayLink = P.col.querySelector('.nc-day');
         if (dayLink) { dayLink.classList.add('on'); dayLink.setAttribute('aria-current', 'page'); }
         decorate(document.getElementById('main'), { surface: 'human-memory', light: state.light });
-      });
+      }, { front: !!r.state?.front });
     }
   } else {
     mountDaybook();
