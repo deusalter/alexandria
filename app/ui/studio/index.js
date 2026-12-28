@@ -106,6 +106,8 @@ export function mount(host, route, ctx) {
     for (const more of ['tight', 'closer', ...spare]) { const css = getComputedStyle(foot), out = parseFloat(getComputedStyle(near).marginInlineStart) + parseFloat(getComputedStyle(far).marginInlineEnd); if (wide(near) + wide(far) + (root.classList.contains('closer') ? 6 : root.classList.contains('tight') ? wordsRoom : middle) * geo.scale <= foot.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight) - out) return; if (more.classList) more.classList.add('aside'); else root.classList.add(more); }   // out: the words begin at the edge, so the room around the first and the last stands outside it
   }
   const full = new ResizeObserver(() => { if (!dead) { roomy(); brief(); } }); full.observe(foot.children[0]); full.observe(far);
+  // Only while the notes come to stand beside the page: at any other time a new width or a new face leaves the page where you have it.
+  let making = false;
   function keepHeadingInView() {
     if (!view || !shown()) return;
     const s = now();
@@ -119,7 +121,7 @@ export function mount(host, route, ctx) {
   }
   function dress(where) { if (!view) { measure(); return; } requestAnimationFrame(() => fits(foot, status)); if (aimed) return again(); const { from, off } = where?.from <= st().doc.length ? where : stood(); anchored = { top: view.scrollDOM.scrollTop, from, off }; dressing = true; measure(); view.requestMeasure(); view.dispatch({ effects: EditorView.scrollIntoView(from, { y: 'start', yMargin: 0 }) });
     // At once, not only with the next frame: a press in between would find the words of another place under it.
-    const rest = () => { if (from > st().doc.length) return; view.scrollDOM.scrollTop = view.lineBlockAt(from).top + inset() + off * geo.line; anchored = { top: view.scrollDOM.scrollTop, from, off }; keepHeadingInView(); }; if (shown()) { view.coordsAtPos(from); rest(); }
+    const rest = () => { if (from > st().doc.length) return; view.scrollDOM.scrollTop = view.lineBlockAt(from).top + inset() + off * geo.line; anchored = { top: view.scrollDOM.scrollTop, from, off }; if (making) keepHeadingInView(); }; if (shown()) { view.coordsAtPos(from); rest(); }
     requestAnimationFrame(() => { if (dead) return; dressing = false; if (!aimed) rest(); sides.dress(); sides.soon(); panelWidth(); paint(); days?.draw(); }); }
   // Where the page is on its way to, until it is there: a face or a new width that comes in between does not lead it back.
   let aimed = null, aiming = 0, glances = 0;
@@ -319,7 +321,7 @@ export function mount(host, route, ctx) {
   // where there is room for the book and the page, as when the Studio opens. The room is measured around the Studio: what the
   // book comes back for still takes some of it.
   function stand(yes, both = false) { if (!view || !beside || beside.open === yes || (yes && both && host.parentElement.clientWidth < 1000 * (ctx.scale?.() || 1))) return false; const held = document.activeElement, there = beside.el.contains(held); if (yes) next(null, there); else beside.close(); if (!there) held?.focus?.({ preventScroll: true }); return true; }
-  function next(by, to) { if (!view) return; if (beside.open) { beside.close(); return ctx.announce?.('The notes are closed.'); } shut(null); wake(); beside.show(by, to, { fresh: by === buttons.beside }); press(buttons.beside, true); store.set('beside.' + ms.id, true); requestAnimationFrame(() => !dead && keepHeadingInView()); }
+  function next(by, to) { if (!view) return; if (beside.open) { beside.close(); return ctx.announce?.('The notes are closed.'); } shut(null); wake(); making = true; beside.show(by, to, { fresh: by === buttons.beside }); press(buttons.beside, true); store.set('beside.' + ms.id, true); requestAnimationFrame(() => requestAnimationFrame(() => { if (!dead) keepHeadingInView(); making = false; })); }
   // A quotation goes in where the caret is: within the line when it is short, on its own when it is long or verse.
   function take({ text }) {
     const long = /\n/.test(text) || text.split(/\s+/).length > 40; let at = st().selection.main.to; const s = section(st(), indexAt(st(), at)); if (s.kind !== 'chapter') return say('A part has no text of its own.'); let gap = ''; if (at < s.body) ({ at, gap } = begun(st(), s)); let insert = '“' + text + '”';
