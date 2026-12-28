@@ -365,11 +365,18 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
   let estimatedInIdle = new Set();
   let seenPrintPages = Boolean(book.work.pageCount) || chapters.some((c) => c.page || c.pageLabel);
 
+  function scrollerReady() {
+    const sc = flow.scroller;
+    if (!sc) return true;
+    return Boolean(sc.isConnected && sc.clientWidth > 0 && sc.clientHeight > 0);
+  }
+
   function setMetrics() {
     return flow.geo?.setPage || flow.geo || null;
   }
 
   function layoutKey() {
+    if (!scrollerReady()) return '';
     const sp = setMetrics(), t = flow.type;
     if (!sp) return '';
     // Shared across Pages, Scrolled, and Full screen: one place, one set-page count at the present type.
@@ -382,8 +389,8 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     return `${mode}:${mPx}x${hPx}:${r}:${l}:${t.edge}:${face}:${chapters.length}:${totalChars}`;
   }
 
-  function writeCache(layout) {
-    if (!layout || layout !== currentKey || !contextKey) return;
+  function writeCache(layout, { flushing = false } = {}) {
+    if (!layout || layout !== currentKey || !contextKey || (!flushing && !scrollerReady())) return;
     const exact = model.snapshot();
     const pages = model.complete ? exact.slice() : chapters.map((_, i) => model.chapterPages(i));
     const stamp = JSON.stringify([pages, exact]);
@@ -568,7 +575,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
 
     const runSlice = (deadline) => {
       idleHandle = 0;
-      if (dead || runKey !== currentKey) { refining = false; removeMeasureBox(); return; }
+      if (dead || runKey !== currentKey || !scrollerReady()) { refining = false; removeMeasureBox(); return; }
       if (isBusy?.()) {
         // Never measure while a leaf is turning or user is interacting.
         refining = false;
@@ -661,7 +668,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
   // Called when a chapter becomes active or is measured/settled.
   // reason: 'open' | 'step-forward' | 'step-back' | 'jump' | 'goto' | 'settle' | 'reflow'
   function sync(P = flow.active, reason = 'settle') {
-    if (dead || !P || !flow.geo) return;
+    if (dead || !P || !flow.geo || !scrollerReady()) return;
     detectPrintInPage(P);
     const layoutChanged = ensureLayout();
     const idx = model.indexOf(P.id);
@@ -926,6 +933,6 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     get certain() { return model.certain; },
     get exactCount() { return model.exactCount; },
     pause,
-    destroy() { writeCache(currentKey); dead = true; cancelIdle(false); },
+    destroy() { writeCache(currentKey, { flushing: true }); dead = true; cancelIdle(false); },
   };
 }

@@ -112,7 +112,8 @@ try {
       await page.waitForFunction(() => document.body.classList.contains('book-away'));
     };
 
-    // 1. Clicking where invisible Library (#head) or Contents (.read-foot) sit while book-away must NOT fire invisible controls.
+    // 1. Clicking or tapping where invisible Library (#head), Contents (.read-foot), or .read-thread (bottom 12 px) sit
+    // while book-away must NOT fire invisible controls; the press that wakes the bars does nothing else.
     await hideBookBars();
     await clickCenter(page, page.locator('#places a[href="#library"]'));
     await page.waitForTimeout(120);
@@ -121,6 +122,21 @@ try {
     await clickCenter(page, page.locator('.read-foot button', { hasText: 'Contents' }));
     await page.waitForTimeout(120);
     assert.equal(await page.locator('.page-panel:not([hidden])').count(), 0, 'invisible foot bar must not open Contents');
+
+    // Bottom 12 px mouse click while book-away: wakes bars without moving invisible .read-thread.
+    await hideBookBars();
+    const idBeforeBottom = await page.evaluate(() => AX.state.page?.id);
+    await page.mouse.click(640, 796);
+    await page.waitForFunction(() => !document.body.classList.contains('book-away'));
+    await page.waitForTimeout(120);
+    assert.equal(await page.evaluate(() => AX.state.page?.id), idBeforeBottom, 'mouse click in bottom 12 px while hidden must not jump via .read-thread');
+
+    // Bottom 12 px touch tap while book-away: wakes bars without moving invisible .read-thread.
+    await hideBookBars();
+    await page.touchscreen.tap(640, 796);
+    await page.waitForFunction(() => !document.body.classList.contains('book-away'));
+    await page.waitForTimeout(120);
+    assert.equal(await page.evaluate(() => AX.state.page?.id), idBeforeBottom, 'touch tap in bottom 12 px while hidden must not jump via .read-thread');
 
     // 2. Pressing on the paper wakes bars without turning the page; first press while waking opens Contents immediately.
     await hideBookBars();

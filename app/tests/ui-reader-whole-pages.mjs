@@ -656,7 +656,86 @@ await check('doubled TOC entry opened in chapter 5 agrees across Reader foot, Co
   ok(t.base !== prevOrigin, 'restarted on a new port');
   const q = await t.page('#library/w-moby-dick/details', { w: 1920, h: 1080, query: '?theme=proof&light=night', ready: '.bs-facts' });
   await checkEverywhere(q, 'after restart');
+
+  // Leaving the Reader in Facing Pages for Library, the book's page, or Your reading must never overwrite cached counts
+  // from a detached 0x0 scroller — neither in memory nor across a restart on a new port.
+  await q.evaluate(() => { location.hash = '#reader/t-moby-dick-42'; });
+  await q.waitForFunction(() => AX.state.page?.id === 't-moby-dick-42');
+  await q.click('.read-foot button:text-is("Pages")');
+  await q.waitForSelector('.book.turned.spread');
+  await q.waitForFunction(() => AX.state.page.bookPages?.complete && AX.state.page.bookPages?.certain, null, { timeout: 25000 });
+  const facingTotal = await q.evaluate(() => AX.state.page.bookPages.total);
+  const facingStr = facingTotal.toLocaleString('en-US');
+  await waitForCondition(() => JSON.parse(fs.readFileSync(file, 'utf8')).some(r =>
+    r.id === 'w-moby-dick' && r.exact.every(Boolean) && r.exact.reduce((a, b) => a + b, 0) === facingTotal), 'facing count persisted');
+
+  for (const [label, dest, waitSel] of [
+    ['Library shelf', '#library', '.page.library .lib-title'],
+    ['book page', '#library/w-moby-dick/details', '.bs-facts'],
+    ['Your reading', '#your-reading', '.cd-book-title'],
+  ]) {
+    await q.evaluate((h) => { location.hash = h; }, dest);
+    await q.waitForSelector(waitSel);
+    await q.waitForTimeout(150);
+    const snap = await q.evaluate(async () => {
+      const { createBookPageModel } = await import('/ui/js/places/book-pages-count.js');
+      const pm = createBookPageModel(window.ALEXANDRIA.get('w-moby-dick'));
+      const rows = window.ALEXANDRIA_PAGE_COUNTS.filter(r => r.id === 'w-moby-dick');
+      return {
+        total: pm.total,
+        complete: pm.complete,
+        anyTinyLayout: rows.some(r => /:120x/.test(r.layout)),
+        facts: document.querySelector('.bs-facts')?.innerText || '',
+      };
+    });
+    equal([snap.total, snap.complete, snap.anyTinyLayout], [facingTotal, true, false],
+      `leaving Facing Pages to ${label} keeps exact count intact (${JSON.stringify(snap)})`);
+    if (dest.endsWith('/details')) ok(snap.facts.includes(`${facingStr} pages`) && !snap.facts.includes('~'), `book page shows ${facingStr} pages (${snap.facts})`);
+    // Return to Facing Pages before testing the next destination.
+    await q.evaluate(() => { location.hash = '#reader/t-moby-dick-42'; });
+    await q.waitForSelector('.book.turned.spread');
+    await q.waitForFunction((want) => AX.state.page?.id === 't-moby-dick-42' && AX.state.page.bookPages?.total === want && AX.state.page.bookPages?.certain, facingTotal);
+  }
+
+  // Going from a chapter in Facing Pages to Notes and pressing Back must keep the exact same spread numbers.
+  await q.keyboard.press('ArrowRight');
+  await q.waitForFunction(() => AX.state.page.flow.sheetIndex === 1 && !AX.state.page.flow.leafBusy);
+  const spreadBefore = await q.evaluate(() => ({
+    sheet: AX.state.page.flow.sheetIndex,
+    fl: document.querySelector('.leaf-folio.left .folio-num')?.textContent || '',
+    fr: document.querySelector('.leaf-folio.right .folio-num')?.textContent || '',
+    foot: document.querySelector('.read-n')?.textContent || '',
+  }));
+  await q.evaluate(() => { location.hash = '#human-memory'; });
+  await q.waitForSelector('.page.mind.nts');
+  await q.waitForTimeout(150);
+  await q.goBack();
+  await q.waitForSelector('.book.turned.spread');
+  await q.waitForFunction(() => AX.state.page?.id === 't-moby-dick-42' && AX.state.page.bookPages?.certain);
+  const spreadAfter = await q.evaluate(() => ({
+    sheet: AX.state.page.flow.sheetIndex,
+    fl: document.querySelector('.leaf-folio.left .folio-num')?.textContent || '',
+    fr: document.querySelector('.leaf-folio.right .folio-num')?.textContent || '',
+    foot: document.querySelector('.read-n')?.textContent || '',
+  }));
+  equal(spreadAfter, spreadBefore, `Notes -> Back keeps the exact same spread and page numbers (${JSON.stringify(spreadBefore)} vs ${JSON.stringify(spreadAfter)})`);
   await q.close();
+
+  // Disk cache must still hold the exact facing layout after leaving, and agree after a new-port restart.
+  const savedAfterLeave = JSON.parse(fs.readFileSync(file, 'utf8')).filter(r => r.id === 'w-moby-dick');
+  ok(savedAfterLeave.length > 0 && savedAfterLeave.every(r => !/:120x/.test(r.layout)),
+    `no detached 0x0 layout saved on disk (${JSON.stringify(savedAfterLeave.map(r => r.layout))})`);
+  const originBefore2 = t.base;
+  await t.restart({ newPort: true });
+  ok(t.base !== originBefore2, 'restarted on another new port');
+  const q2 = await t.page('#library/w-moby-dick/details', { w: 1920, h: 1080, query: '?theme=proof&light=night', ready: '.bs-facts' });
+  const afterFacts = await q2.locator('.bs-facts').innerText();
+  ok(afterFacts.includes(`${facingStr} pages`) && !afterFacts.includes('~'), `after restart, book page still shows exact ${facingStr} pages (${afterFacts})`);
+  await q2.evaluate(() => { location.hash = '#reader/t-moby-dick-42'; });
+  await q2.waitForSelector('.book.turned.spread');
+  equal(await q2.evaluate(() => [AX.state.page.bookPages.total, AX.state.page.bookPages.certain]), [facingTotal, true],
+    'after restart, Facing Pages hits exact cache immediately');
+  await q2.close();
 });
 
 await t.finish();
