@@ -24,7 +24,7 @@ const hourOf = row => new Date(row.start).toLocaleTimeString('en-US', {
   hour: 'numeric', minute: '2-digit', second: row.seconds < 60 ? '2-digit' : undefined,
 }).toLowerCase();
 const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
-const pageSpan = (a, b) => (a === b ? `p. ${a}` : `p. ${a} to ${b}`);
+const pageSpan = (a, b) => (a === b ? `p.\u00a0${a}` : `p.\u00a0${a} to ${b}`);
 
 // Whole-book page numbers matching the Reader (book-pages-count.js).
 function countedRows(rows) {
