@@ -57,15 +57,16 @@ try {
     assert.equal(blocks[3].text, 'He stood by the lamp and was Waiting for the bell to ring.');
     assert.equal(blocks[4].text, 'In logic, \u00ACp means not p.');
 
-    // Cut paragraph merged before a soft-hyphenated paragraph split carries `_endsSoftHyphen` forward.
+    // Only the second boundary has evidence of a split word. Keep the first break.
     const threeParaHtml = `
       <p>It was getting late in the evening and</p>
       <p>he stood by the lamp and was Wait\u00AD</p>
       <p>ing for the bell to ring.</p>
     `;
     const { chapters: threeChaps } = await importAndRead(makeEpub('Evening', threeParaHtml), 'evening.epub');
-    assert.equal(threeChaps[0].blocks.length, 1);
-    assert.equal(threeChaps[0].blocks[0].text, 'It was getting late in the evening and he stood by the lamp and was Waiting for the bell to ring.');
+    assert.equal(threeChaps[0].blocks.length, 2);
+    assert.equal(threeChaps[0].blocks[0].text, 'It was getting late in the evening and');
+    assert.equal(threeChaps[0].blocks[1].text, 'he stood by the lamp and was Waiting for the bell to ring.');
   });
 
   await check('EPUB: inline ranges (em, strong) and footnote refs shift accurately on within-block and cross-block mends', async () => {
