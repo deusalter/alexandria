@@ -25,7 +25,7 @@ import {
   translateWriteError,
   wordCount,
 } from '../fs-atomic.mjs';
-import { parseMarkdown, rewriteLinksInMarkdown } from './markdown.mjs';
+import { parseMarkdown, renameLeadingHeading, rewriteLinksInMarkdown } from './markdown.mjs';
 import { pagesBeyond, relinkBeyond } from './beyond.mjs';
 import {
   classifyExtension,
@@ -1817,8 +1817,13 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
     }
 
     // Identify candidate referencing files BEFORE moving on disk
+    const isNoteRename = !isDir && isMarkdownPath(fromPath) && isMarkdownPath(toPath);
+    const fromStem = isNoteRename ? stripMarkdownExt(path.posix.basename(fromPath)) : '';
+    const toStem = isNoteRename ? stripMarkdownExt(path.posix.basename(toPath)) : '';
+    const syncHeading = isNoteRename && fromStem.normalize('NFC') !== toStem.normalize('NFC');
     const candidateSources = new Set();
     const canvasFiles = [];
+    if (syncHeading) candidateSources.add(fromPath);
     if (updateLinks) {
       const byResolvedStmt = db.prepare('SELECT DISTINCT source_path FROM links WHERE resolved_path = ?');
       for (const oldRel of movedMap.keys()) {
@@ -1975,8 +1980,23 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       const decoded = decodeStrictUtf8(rawBuf);
       if (!decoded.ok) return { path: newSourceRel, skipped: 'non-utf8' };
       let lost = false;
-      const { content, changes } = rewriteLinksInMarkdown(decoded.text, following(oldSourceRel, () => (lost = true)));
-      return { path: newSourceRel, was: contentRevision(rawBuf), text: changes > 0 ? content : null, changes, ...(lost && { skipped: 'unrepresentable-wikilink-target' }) };
+      let text = decoded.text;
+      let changes = 0;
+      if (updateLinks) {
+        const rw = rewriteLinksInMarkdown(text, following(oldSourceRel, () => (lost = true)));
+        text = rw.content;
+        changes = rw.changes;
+      }
+      let headingChanged = false;
+      if (syncHeading && oldSourceRel === fromPath) {
+        const rh = renameLeadingHeading(text, fromStem, toStem);
+        if (rh.changed) {
+          text = rh.content;
+          headingChanged = true;
+        }
+      }
+      const dirty = changes > 0 || headingChanged;
+      return { path: newSourceRel, was: contentRevision(rawBuf), text: dirty ? text : null, changes, headingChanged, dirty, ...(lost && { skipped: 'unrepresentable-wikilink-target' }) };
     };
     const boardOf = (oldCanvasRel, rawBuf) => {
       const newCanvasRel = movedMap.get(oldCanvasRel) || oldCanvasRel;
@@ -2002,7 +2022,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
         const page = rawBuf && work(rel, rawBuf);
         const old = originals.get(rel);
         if (old && rawBuf && contentRevision(rawBuf) === old.afterRev) {
-          pages.push({ path: movedMap.get(rel) || rel, was: old.afterRev, text: old.beforeText, changes: page?.changes || 1, rel, work });
+          pages.push({ path: movedMap.get(rel) || rel, was: old.afterRev, text: old.beforeText, changes: page?.changes || (old.headingChanged ? 0 : 1), headingChanged: !!(page?.headingChanged || old.headingChanged), dirty: true, rel, work });
         } else if (page) pages.push({ ...page, rel, work });
       }
     }
@@ -2015,10 +2035,12 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       else if (planned.was === old.afterRev) planned.text = old.beforeText;
     }
     const versions = isDir ? [] : await versionsBeside(root, fromPath, toPath);
-    const plan = { from: fromPath, to: toPath, isDir, versions, writes: pages.filter((p) => p.changes > 0).map((p) => ({ path: p.path, was: p.was, text: p.text })), beyond };
+    const plan = { from: fromPath, to: toPath, isDir, versions, writes: pages.filter((p) => p.dirty || p.changes > 0).map((p) => ({ path: p.path, was: p.was, text: p.text })), beyond };
     await carry(archiveDir, plan, free);
 
     const updatedFiles = [];
+    const writtenPaths = new Set();
+    let headingUpdated = false;
     const skippedFiles = [];
     const snapNotes = [];
     for (const planned of pages) {
@@ -2030,13 +2052,15 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
           const rawBuf = await readIfThere(planned.path);
           if (!rawBuf) return;
           const page = planned.was === contentRevision(rawBuf) ? planned : planned.work(planned.rel, rawBuf);
-          if (page?.changes > 0) {
+          if (page?.dirty || page?.changes > 0) {
             const beforeText = rawBuf.toString('utf8');
             await atomicWriteFile(file, page.text, 'utf8', { lastLook: () => holdsNow(file, beforeText) });
             const afterRev = contentRevision(page.text);
             linkRevisions?.set(page.path, { was: page.was, rev: afterRev });
-            updatedFiles.push({ path: page.path, count: page.changes });
-            if (!undoSnap) snapNotes.push({ path: page.path, beforeText, afterRev });
+            writtenPaths.add(page.path);
+            if (page.changes > 0) updatedFiles.push({ path: page.path, count: page.changes });
+            if (page.headingChanged) headingUpdated = true;
+            if (!undoSnap) snapNotes.push({ path: page.path, beforeText, afterRev, ...(page.headingChanged ? { headingChanged: true } : {}) });
           }
           if (page?.skipped) skippedFiles.push({ path: page.path, reason: page.skipped });
         });
@@ -2056,7 +2080,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
     const nextUndoId = !undoSnap ? keepMoveSnapshot({ archiveDir, from: fromPath, to: toPath, notes: snapNotes, beyond: snapBeyond }) : null;
 
     // Update index incrementally for single-note renames and small folder moves (avoids walking 10k+ files)
-    const allUpdatedNotePaths = [...new Set(updatedFiles.map((f) => f.path))];
+    const allUpdatedNotePaths = [...writtenPaths];
     if (movedMap.size + allUpdatedNotePaths.length <= 100) {
       const addedFolders = [];
       if (isDir) {
@@ -2094,6 +2118,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
         filesMoved: movedMap.size,
       },
       updatedFiles,
+      ...(headingUpdated ? { headingUpdated: true } : {}),
       ...(nextUndoId ? { undoId: nextUndoId } : {}),
       ...(others.updated.length ? { updatedBeyond: others.updated } : {}), // chapters and days, by their paths in the archive
       ...(skippedFiles.length || others.skipped.length ? { skippedFiles: [...skippedFiles, ...others.skipped] } : {}),
