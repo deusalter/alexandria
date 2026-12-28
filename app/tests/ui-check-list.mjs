@@ -85,7 +85,7 @@ try {
     await fs.rename(lost, back);
     for (let i = 1; i <= 5; i++) await fs.writeFile(path.join(dir, `summons/s-${i}.json`), '{}');
     await check();
-    await open('settings/archive'); await page.waitForSelector('.set-part .set-path');
+    await open('settings/archive'); await page.waitForSelector('.set-part .set-path:visible');
     await page.waitForResponse((r) => r.url().endsWith('/api/archive/check'), { timeout: 3000 }).catch(() => {});
     ok(await page.locator('.set-wrong').isHidden(), 'something is said');
   });

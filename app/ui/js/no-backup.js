@@ -26,6 +26,6 @@ export function remind(last) {
   if (Date.now() - told < AGAIN * DAY || !late(last)) return;
   if (writing()) { if (!waits) { waits = true; afterwards(); } return; }
   try { localStorage.setItem(TOLD, String(Date.now())); } catch { /* said again */ }
-  if (state.route?.hash?.startsWith('#settings/backup')) return; // it is in front of you
+  if (/^#settings\/(backup|archive)\b/.test(state.route?.hash)) return; // it is in front of you
   toast(saysLate(last), 8000, { label: 'See it', run: () => go('#settings/backup') });
 }

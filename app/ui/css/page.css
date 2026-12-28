@@ -370,6 +370,13 @@ html[data-light=night] .ocr-crop canvas { filter: brightness(.8) sepia(.14); }
 html[data-theme] .reading-host.passage .book ::selection { background: color-mix(in srgb, var(--p-you) 11%, transparent); color: inherit; }
 .passage-line { position: absolute; width: 0; border-left: 2px solid var(--p-you); pointer-events: none; }
 .book::highlight(page-find) { background-color: color-mix(in srgb, var(--accent) 26%, transparent); }
+/* A drop capital's selection box includes the type above its ink. */
+.book p.drop.chosen-initial { clip-path: inset(0 -100vw -100vh); }
+html[data-theme] .reading-host .selbar, html[data-theme] .reading-host .selbar button { text-transform: none; letter-spacing: normal; font-variant-caps: normal; }
+.reading-host .selbar [hidden] { display: none; }
+.sel-rest { display: flex; }
+.sel-more::before { content: ""; display: inline-block; width: .45em; height: .45em; border-top: 1.5px solid; border-right: 1.5px solid; transform: rotate(45deg); }
+.sel-more[aria-expanded=true]::before { transform: rotate(-135deg); }
 html[data-theme] .reading-host .selbar { padding: var(--s-1); gap: 0; font-size-adjust: .47; font-size: var(--t-2); }
 html[data-theme] .reading-host .selbar button { min-height: calc(32 * var(--u, 1px)); padding: 0 var(--s-3); font-size: var(--t-2); line-height: var(--l-2); font-family: var(--f-label); white-space: nowrap; border: 0; }
 .folded-left .margin.left > .gloss > :not(.who, .gx) { display: none; }
@@ -387,13 +394,14 @@ html[data-theme] .reading-host .selbar button { min-height: calc(32 * var(--u, 1
   .pp-field:focus-visible, .pp-about:focus-visible { outline: none !important; box-shadow: 0 2px 0 var(--focus, var(--accent)) !important; }
 }
 .pp-count { position: absolute; right: 5px; top: 5px; line-height: calc(var(--control-h, 36px) - 10px); font-size: var(--t-1); font-family: var(--f-label); color: var(--ink-soft); font-variant-numeric: lining-nums; background: var(--leaf); padding-inline-start: var(--s-2); }
-.pp-tabs { display: flex; gap: var(--s-3); margin: 0 var(--s-4) var(--s-1) var(--edge, 52px); } .pp-tabs[hidden] { display: none; } .pp-tabs button { font-family: var(--f-label); font-size: var(--t-2); line-height: var(--control-h, 36px); color: var(--ink-soft); } .pp-tabs button[aria-selected=true] { color: var(--ink); box-shadow: inset 0 -2px 0 var(--accent); }
+.pp-tabs { display: flex; flex-wrap: wrap; gap: 0 var(--s-3); margin: 0 var(--s-4) var(--s-1) var(--edge, 52px); } .pp-tabs[hidden] { display: none; } .pp-tabs button { font-family: var(--f-label); font-size: var(--t-2); line-height: var(--control-h, 36px); color: var(--ink-soft); } .pp-tabs button[aria-selected=true] { color: var(--ink); box-shadow: inset 0 -2px 0 var(--accent); }
 .pp-list { flex: 1; min-height: 0; overflow: hidden auto; padding: var(--s-2) 0 var(--s-5); outline: none; scrollbar-width: thin; scroll-padding: var(--s-2) 0 var(--s-4); --m: linear-gradient(transparent, #000 var(--s-2), #000 calc(100% - var(--s-4)), transparent); -webkit-mask-image: var(--m); mask-image: var(--m); }
 .pp-row { padding: var(--s-2) var(--s-4) var(--s-2) var(--edge, 52px); cursor: pointer; font-family: var(--f-text); position: relative; } .pp-row:hover { background: var(--wash-1); } .pp-row[aria-selected=true] { background: var(--wash-2); --ink-soft: color-mix(in srgb, var(--ink) 78%, var(--leaf)); }
 .pp-row.here::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--accent); }
 .pp-row.chapter { font-size: var(--t-3); line-height: 1.3; display: flex; } .pp-n { position: absolute; left: 0; width: calc(var(--edge, 52px) - var(--s-2)); text-align: end; color: var(--ink-soft); font-size: var(--t-2); line-height: calc(17 * var(--u, 1px) * 1.3); font-variant-numeric: oldstyle-nums tabular-nums; }
 .pp-row.words { font-size: var(--t-2); line-height: 1.45; } :is(.pp-line, .pp-note) b { font-weight: inherit; background: color-mix(in srgb, var(--accent) 24%, transparent); } .pp-row :is(.pp-t, .pp-note, .pp-q, .pp-line) { text-align: left; }   /* a list begins at one edge, whichever way its words run */
 .pp-note { display: block; font-family: var(--f-you); font-style: italic; font-size: var(--t-3); line-height: var(--l-3); color: var(--ink-you); } .pp-note + .pp-q { color: var(--ink-soft); display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pp-mark .pp-q { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
 .pp-head { padding: var(--s-4) var(--s-4) var(--s-1) var(--edge, 52px); font-family: var(--f-text); font-style: italic; font-size: var(--t-2); line-height: 1.3; color: var(--ink-soft); }
 
 /* A word looked up, in the same place: the word, what each dictionary says, and where else it stands. */
@@ -442,9 +450,28 @@ html[data-theme] .scan .text-title { font-size: calc(var(--t-5) * .84); line-hei
 
 /* The setting of the type, on one line. */
 .type-line { position: absolute; z-index: 23; left: 50%; transform: translateX(-50%); bottom: calc(48 * var(--u, 1px)); display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: var(--s-1) var(--s-5); max-width: calc(100% - 2 * var(--s-3)); max-height: calc(100% - 48 * var(--u, 1px)); box-sizing: border-box; overflow: hidden auto; scrollbar-width: thin; width: max-content; padding: var(--s-2) var(--s-4); background: var(--leaf); color: var(--ink); border: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); font-family: var(--f-label); font-size: var(--t-2); }
-.type-line button { min-height: var(--control-h, 36px); min-width: calc(30 * var(--u, 1px)); padding: 0 var(--s-2); font: inherit; font-size-adjust: inherit; } .type-line button:hover:not(:disabled) { background: var(--wash-1); } .type-line button:disabled { color: var(--ink-soft); opacity: .5; cursor: default; }
+.type-line button:where(:not(.faces *)) { min-height: var(--control-h, 36px); min-width: calc(30 * var(--u, 1px)); padding: 0 var(--s-2); font: inherit; font-size-adjust: inherit; } .type-line button:hover:not(:disabled) { background: var(--wash-1); } .type-line button:disabled { color: var(--ink-soft); opacity: .5; cursor: default; }
 .dial { display: flex; align-items: center; white-space: nowrap; } .dial-n { margin-inline-end: var(--s-1); color: var(--ink-soft); } .dial-v { min-width: 2.2em; text-align: center; font-variant-numeric: lining-nums tabular-nums; }
-.picks { display: flex; } .type-line [aria-checked=true], .type-line [aria-pressed=true] { background: var(--wash-2); box-shadow: inset 0 -2px 0 var(--accent); }
+.picks { display: flex; } .type-line [aria-checked=true], .type-line [aria-pressed=true]:where(:not(.faces *)) { background: var(--wash-2); box-shadow: inset 0 -2px 0 var(--accent); }
+/* Reading type. The open book keeps its measure while you adjust it. */
+.reading-host > .type-sheet:not([hidden]) {
+  display: flex; flex-flow: column nowrap; align-items: stretch; justify-content: center;
+  inset: 0 0 calc(48 * var(--u)) auto; transform: none; width: max(41%, 450px);
+  max-width: 100%; border: 0; border-left: 1px solid var(--rule); background: var(--leaf) var(--paper, none);
+  padding: var(--s-3) 3.3%; gap: var(--s-3); overflow: auto; justify-content: safe center;
+}
+.reading-host.full-book > .type-sheet:not([hidden]) { top: var(--bar-h); }
+.type-sheet .faces { min-height: calc(200 * var(--u)); }
+.type-dials, .type-choices { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.type-dials .dial { display: grid; grid-template-columns: auto auto auto; justify-items: center; }
+.type-dials .dial-n { grid-column: 1/-1; margin-inline: 0; }
+.type-dials .dial-v { font: var(--t-4)/1 var(--f-text); }
+.type-choices { padding-top: var(--s-2); border-top: 1px solid var(--rule); color: var(--ink-soft); gap: var(--s-1); }
+.type-choices button { padding-inline: var(--s-1); }
+.type-choices button:is([aria-checked=true],[aria-pressed=true]) { background: none; box-shadow: none; color: var(--accent-ink); text-decoration: underline; text-underline-offset: .24em; }
+@media (min-width: 62em) {
+  .reading-host:not(.turning,.beside):has(> .type-sheet:not([hidden])) > .page-run { width: min(59%, 100% - 450px); }
+}
 @media print { .original, .leaf-no, .read-foot, .read-thread, .page-panel, .type-line, .selbar, .ocr-notice, .ocr-crop { display: none; } }
 
 /* After the last words: what to read next, bound as the theme binds it (js/places/book-end.js). */

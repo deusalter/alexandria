@@ -19,7 +19,7 @@ import { parsePlan } from './manuscripts/plans.mjs';
 import { FIRST, numberingOf } from './manuscripts/chapter-numbers.mjs';
 import { inspectPlansDirAt, listSafePlanFiles, recoverPendingPlanRenames } from './manuscripts/chapter-ties.mjs';
 import { wordsIn } from '../ui/studio/count.js';
-import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
+import { buildSiblingLookup, detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 import { AGENT_DISPLAY_NAME } from './agents/cli.mjs';
 import { copiesLeftAlone, copyIn, copyOfChapter, copyOfEntry, copyOfNote, entriesInOrder, giveIds, isKeptFromObsidian, naturalSort } from './sync/pages.mjs';
 export { naturalSort };
@@ -1522,7 +1522,10 @@ export class ArchiveIndex extends EventEmitter {
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `),
 
-      getManuscriptByDir: db.prepare('SELECT id FROM manuscripts WHERE dir_name = ?'),
+      getManuscriptByDir: db.prepare('SELECT id, title FROM manuscripts WHERE dir_name = ?'),
+      countMsChapters: db.prepare('SELECT count(*) AS n FROM manuscript_chapters WHERE dir_name = ?'),
+      wordsForText: db.prepare('SELECT words FROM manuscript_chapters WHERE dir_name = ? AND seq = ? AND raw_text = ?'),
+      sameMsChapter: db.prepare('SELECT 1 FROM manuscript_chapters WHERE dir_name = ? AND seq = ? AND data_json = ?'),
       deleteManuscriptByDir: db.prepare('DELETE FROM manuscripts WHERE dir_name = ?'),
       deleteMsChaptersByDir: db.prepare('DELETE FROM manuscript_chapters WHERE dir_name = ?'),
       upsertManuscript: db.prepare(`
@@ -3134,8 +3137,9 @@ export class ArchiveIndex extends EventEmitter {
     const allNoteNames = (await safeReadDir(notesBase))
       .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.jsonl'))
       .map((d) => d.name);
+    const siblings = buildSiblingLookup(allNoteNames);
     const diskNoteFiles = allNoteNames
-      .filter((name) => !isSyncTempFile(name) && !detectCloudPlaceholder(name) && parseConflictFilename(name, allNoteNames, { allowAmbiguous: true }) === null)
+      .filter((name) => !isSyncTempFile(name) && !detectCloudPlaceholder(name) && parseConflictFilename(name, siblings, { allowAmbiguous: true }) === null)
       .sort(naturalSort);
     const diskNoteSet = new Set(diskNoteFiles);
     const indexedNoteFiles = new Set();
@@ -3149,7 +3153,7 @@ export class ArchiveIndex extends EventEmitter {
         const st = this._deleteNoteFileFromDb(fileName);
         scanned += 1; removed += st.removed; changes.push(...st.changes);
       } else if (!isSameStat(await safeStat(path.join(notesBase, fileName)), existingFiles.get(`notes/${fileName}`))) {
-        const st = await this._syncSingleNoteFile(fileName, existingFiles);
+        const st = await this._syncSingleNoteFile(fileName, existingFiles, siblings);
         scanned += st.scanned; updated += st.updated; removed += st.removed; changes.push(...st.changes);
       } else {
         scanned += 1;
@@ -3369,6 +3373,7 @@ export class ArchiveIndex extends EventEmitter {
     for (const [rel, row] of existingFiles) {
       if (row.kind === 'notes') indexedNoteFiles.add(rel.slice('notes/'.length));
     }
+    const siblings = buildSiblingLookup(diskNoteFiles);
     const allNoteFiles = new Set([...diskNoteFiles, ...indexedNoteFiles]);
     for (const fileName of allNoteFiles) {
       if (!diskNoteSet.has(fileName)) {
@@ -3377,7 +3382,7 @@ export class ArchiveIndex extends EventEmitter {
         filesRemoved += st.removed;
         changes.push(...st.changes);
       } else if (!isSameStat(await safeStat(path.join(notesBase, fileName)), existingFiles.get(`notes/${fileName}`))) {
-        const st = await this._syncSingleNoteFile(fileName, existingFiles);
+        const st = await this._syncSingleNoteFile(fileName, existingFiles, siblings);
         filesScanned += st.scanned;
         filesUpdated += st.updated;
         filesRemoved += st.removed;
@@ -4193,10 +4198,12 @@ export class ArchiveIndex extends EventEmitter {
     return changes;
   }
 
-  async _syncSingleNoteFile(fileName, existingFiles) {
+  // A scan has the names for conflict detection already. A single edit
+  // needs a fresh listing. Neither keeps the directory across scans.
+  async _syncSingleNoteFile(fileName, existingFiles, siblings = null) {
     const rel = `notes/${fileName}`;
     const notesDir = path.join(this.archiveDir, 'notes');
-    const siblingNames = (await safeReadDir(notesDir)).filter((d) => d.isFile()).map((d) => d.name);
+    const siblingNames = siblings ?? (await safeReadDir(notesDir)).filter((d) => d.isFile()).map((d) => d.name);
     if (isSyncTempFile(fileName) || detectCloudPlaceholder(fileName) || parseConflictFilename(fileName, siblingNames, { allowAmbiguous: true }) !== null) {
       return { scanned: 1, updated: 0, removed: 0, changes: [] };
     }
@@ -4376,7 +4383,8 @@ export class ArchiveIndex extends EventEmitter {
         }
       }
     }
-    if (!anyChanged && this.getMeta('drafts_counted') === '1') {
+    const counted = this.getMeta('drafts_counted') === '1';
+    if (!anyChanged && counted) {
       return { scanned, updated: 0, removed: 0, changes: [] };
     }
 
@@ -4433,7 +4441,10 @@ export class ArchiveIndex extends EventEmitter {
 
       if (matchedFile) usedMdFiles.add(matchedFile);
       const paragraphs = splitParagraphs(rawMarkdown);
-      const words = wordsIn(rawMarkdown);
+      // Still read the file. Only its exact text, under the current counting
+      // rules, can spare a recount. A date or a revision alone cannot.
+      const prior = counted && this._stmts.wordsForText.get(dirName, chapters.length, rawMarkdown);
+      const words = prior ? prior.words : wordsIn(rawMarkdown);
 
       chapters.push({
         id: chId,
@@ -4579,10 +4590,16 @@ export class ArchiveIndex extends EventEmitter {
     const msFilePrefix = `manuscripts/${dirName}/`;
     this._runTx(() => {
       const oldMs = this._stmts.getManuscriptByDir.get(dirName);
-      this._stmts.deleteSearchByPrefix.run(msChPrefix, msChPrefix);
+      // Search keys follow array positions. A shorter book must leave no
+      // tail behind, and its title belongs to every search result.
+      const keep = counted && oldMs?.id === msId && oldMs.title === msMetaObj.title &&
+        this._stmts.countMsChapters.get(dirName).n === chapters.length;
+      if (!keep) {
+        this._stmts.deleteSearchByPrefix.run(msChPrefix, msChPrefix);
+        this._stmts.deleteMsChaptersByDir.run(dirName);
+      }
       this._stmts.deleteSearchByPrefix.run(msPlanPrefix, msPlanPrefix);
       this._stmts.deleteSearchByKey.run(`ms-dir:${dirName}`);
-      this._stmts.deleteMsChaptersByDir.run(dirName);
       this._stmts.deleteManuscriptByDir.run(dirName);
       this._stmts.deleteFilesByPrefix.run(msFilePrefix);
 
@@ -4611,7 +4628,11 @@ export class ArchiveIndex extends EventEmitter {
       );
 
       for (let i = 0; i < chapters.length; i++) {
-        const ch = chapters[i];
+        const ch = chapters[i], data = JSON.stringify(ch);
+        // Compare all the fields, including order-dependent ids, summaries
+        // for empty chapters, and the text itself, inside the transaction.
+        if (keep && this._stmts.sameMsChapter.get(dirName, i, data) &&
+            this._stmts.getSearchDocId.get(msChPrefix + i)) continue;
         this._stmts.upsertMsChapter.run(
           sqlStr(dirName),
           sqlInt(i),
@@ -4622,7 +4643,7 @@ export class ArchiveIndex extends EventEmitter {
           sqlStr(ch.title),
           sqlInt(ch.words),
           sqlStr(ch.lastEdited),
-          JSON.stringify(ch),
+          data,
           sqlStr(ch.rawText)
         );
         this._stmts.upsertSearch.run(

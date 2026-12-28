@@ -215,7 +215,7 @@ try {
   await runner.check('the bar’s buttons open what they say', async () => {
     await open(page, '#library'); await page.click('#to-search'); await page.waitForSelector('#finder:not([hidden]) input'); await page.keyboard.press('Escape');
     await page.click('#to-settings'); await page.waitForSelector('.page.settings'); await page.click('.set-nav >> text=Archive');
-    await page.waitForFunction((dir) => document.querySelector('.set-path')?.textContent === dir, srv.archiveDir);
+    await page.waitForFunction((dir) => document.querySelector('.set-archive > .set-lines:not(.set-wrong) .set-path')?.textContent === dir, srv.archiveDir);
     ok(/1 book/.test(await page.locator('.set-archive').innerText()), 'the archive does not say what it holds');
   });
 
@@ -234,10 +234,12 @@ try {
 
   await runner.check('the parts of Settings are gone through with the arrows, and the page under them wears the new theme too', async () => {
     await open(page, '#settings/look'); await page.locator('.set-nav .on').focus();
-    for (const part of ['agents', 'archive', 'backup', 'keys']) { await page.keyboard.press('ArrowDown'); await page.waitForFunction((p) => location.hash === '#settings/' + p && document.activeElement.classList.contains('on') && !!document.activeElement.closest('.set-nav'), part); }
+    for (const part of ['agents', 'archive', 'about']) { await page.keyboard.press('ArrowDown'); await page.waitForFunction((p) => location.hash === '#settings/' + p && document.activeElement.classList.contains('on') && !!document.activeElement.closest('.set-nav'), part); }
+    await page.click('.set-about a[href="#settings/keys"]');
+    await page.locator('.set-places').getByText('Go', { exact: true }).click();
     ok(/Back/.test(await page.locator('.set-sheet').innerText()), 'Back is missing from the keys');
     const close = await page.evaluate(async () => { const { themeOrder, wear } = await import('./js/themes.js'), { theme, light } = document.documentElement.dataset, out = [];
-      for (const id of themeOrder) { await wear(id, light); await document.fonts.ready; for (const dd of document.querySelectorAll('.set-sheet dd')) { const at = [...dd.querySelectorAll('i')].map((i) => i.getBoundingClientRect()), size = parseFloat(getComputedStyle(dd).fontSize); if (at.some((r, i) => i && r.left - at[i - 1].right < size * .5)) out.push(`${id}: ${dd.textContent} runs together`); if (at[0].left < dd.closest('section').getBoundingClientRect().left - 1) out.push(`${id}: ${dd.textContent} reaches out of its column`); } }
+      for (const id of themeOrder) { await wear(id, light); await document.fonts.ready; for (const dd of document.querySelectorAll('.set-sheet dd')) { if (!dd.getClientRects().length) continue; const at = [...dd.querySelectorAll('i')].map((i) => i.getBoundingClientRect()), size = parseFloat(getComputedStyle(dd).fontSize); if (at.some((r, i) => i && r.left - at[i - 1].right < size * .5)) out.push(`${id}: ${dd.textContent} runs together`); if (at[0].left < dd.closest('section').getBoundingClientRect().left - 1) out.push(`${id}: ${dd.textContent} reaches out of its column`); } }
       await wear(theme, light); return out; }); ok(!close.length, close.join('; '));
     await open(page, '#settings/look'); await page.locator('.look[data-id="mordant"]').click(); await page.waitForFunction(() => document.documentElement.dataset.theme === 'mordant'); const before = await page.locator('#ornament').innerHTML();
     await page.locator('.look[data-id="tacet"]').click(); await page.waitForFunction(() => document.documentElement.dataset.theme === 'tacet'); ok(before !== await page.locator('#ornament').innerHTML(), 'the ornament of the old theme is still there');

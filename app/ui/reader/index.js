@@ -298,7 +298,7 @@ export function mount(host, route, ctx) {
     if (hide && flow.type.turned && !ctx.quote && !foot.matches(':hover') && !document.getElementById('head')?.matches(':hover')) { clearTimeout(resting); away(true); }
     else wake();
   }
-  const panel = makePanel({ host: root, book, here: () => at, width: sideWidth, earlier: book.work.guide || ctx.quote ? null : daysHref(`notes/${book.work.id}.jsonl`), page: book.work.guide || ctx.quote ? null : `#human-memory/marks/${book.work.id}?find=`,
+  const panel = makePanel({ host: root, book, store, here: () => at, width: sideWidth, earlier: book.work.guide || ctx.quote ? null : daysHref(`notes/${book.work.id}.jsonl`), page: book.work.guide || ctx.quote ? null : `#human-memory/marks/${book.work.id}?find=`,
     go: async (p) => { if (!panel.from) panel.from = spot(); const there = await go(p); highlight(looking); return there; }, back: () => { const p = panel.from; panel.from = null; returning = p && comeBack(p); },
     stay: () => { const p = panel.from; panel.from = null; if (p) { trail.push({ ...p, to: flow.active.id }); landed(); } },
     bookmarks: () => bookmarks().sort((a, b) => upTo(a.textId, a.frac) - upTo(b.textId, b.frac)),
@@ -330,7 +330,11 @@ export function mount(host, route, ctx) {
   function faceOptions() {
     const anchor = flow.place(), blocks = [...(flow.active?.blocks.values() || [])].map(x => x.el);
     const start = Math.max(0, blocks.findIndex(el => el.dataset.block === anchor?.block));
-    let words = (blocks[start]?._text || '').slice(anchor?.at || 0);
+    const text = blocks[start]?._text || '', at = anchor?.at || 0;
+    // A caret beside a drawn initial may also have passed an opening quote
+    // or the space after a one-letter word. Only rewind the sample.
+    const initial = /^[\s\p{P}]*[\p{L}\p{N}]\p{M}*\s*/u.exec(text)?.[0].length || 1;
+    let words = text.slice(at <= initial ? 0 : at);
     for (let i = start + 1; i < blocks.length && words.length < 220; i++) words += ' ' + (blocks[i]._text || '');
     return { store, book: book.work.id, voice: 'reading', words, size: flow.geo.read,
       preview(id, cut) { specimen = id ?? ''; setFace(id, cut); flow.setType(tuned(), anchor); },
@@ -339,7 +343,7 @@ export function mount(host, route, ctx) {
   }
   const line = makeTypeLine({
     host: root,
-    face: faceOptions,
+    face: faceOptions, sheet: true, sampleSize: () => flow.geo.read,
     more: () => [...(aloud?.choice() || []), ...(pace ? [pace.choice()] : [])],
     get: () => ({ ...(!type.ownChars && flow.geo?.fullBook && flow.geo.shownChars ? { ...type, chars: flow.geo.shownChars } : type), edge: edge() }),
     set: (t, patch) => {
