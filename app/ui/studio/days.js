@@ -1,5 +1,6 @@
 // What you wrote on each day: the manuscript as an open book, a leaf for every page you wrote, in the order you wrote them.
 // The arrows go from day to day and from month to month, Enter opens the manuscript as that day began.
+import { calm, closeButton, registerOverlay } from '../js/overlay.js';
 import { h } from '../reader/set.js';
 import { around, bind, dayAt, held, leafAt } from './book.js';
 
@@ -11,7 +12,8 @@ const smooth = (x) => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 *
 export function makeDays(o) {
   let open = false, from = null, data = null, book = null, place = null, on = -1, moved = false, asked = 0, going = 0, spread = 1, colours = null, marks = [];
   const leaves = h('canvas', { class: 'days-leaves', 'aria-hidden': 'true' }), over = s('svg', { class: 'days-over', 'aria-hidden': 'true' }), words = h('p', { class: 'days-words', 'aria-hidden': 'true' }), said = h('p', { class: 'days-words days-said', 'aria-hidden': 'true' }), list = h('div', { class: 'days-list', role: 'listbox', tabindex: '0', 'aria-label': 'Days', 'aria-orientation': 'horizontal' });
-  const el = h('div', { class: 'desk-days', role: 'region', 'aria-label': 'What you wrote on each day', hidden: true }, leaves, over, words, said, list); o.host.append(el);
+  const closeBtn = closeButton(() => close(), { label: 'Close' });
+  const el = calm(h('div', { class: 'desk-days', role: 'region', 'aria-label': 'What you wrote on each day', hidden: true }, leaves, over, words, said, list, closeBtn), { fadeOnly: true }); o.host.append(el);
 
   // ---- a day in words ----
   const long = (day) => new Date(day + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', ...((data.days[0].day.slice(0, 4) !== data.today.slice(0, 4)) && { year: 'numeric' }) });
@@ -97,10 +99,12 @@ export function makeDays(o) {
     const go = { ArrowRight: () => step(1), ArrowLeft: () => step(-1), ArrowDown: () => month(1), ArrowUp: () => month(-1), PageDown: () => month(1), PageUp: () => month(-1), Home: () => step(-on), End: () => step(data.days.length - 1 - on), Enter: enter }[k]; if (go) { done(); go(); }
   });
   const under = (e) => { if (!book || !place || spread < 1) return -1; const r = el.getBoundingClientRect(); return dayAt(book, place, e.clientX - r.left, e.clientY - r.top); };
-  el.addEventListener('pointermove', (e) => { const i = under(e); el.classList.toggle('over', i >= 0); if (i >= 0 && i !== on) step(i - on); });
-  el.addEventListener('click', (e) => { const i = under(e); if (i < 0) return list.focus({ preventScroll: true }); choose(i); enter(); });
+  el.addEventListener('pointermove', (e) => { if (e.target.closest('.ov-close')) { el.classList.remove('over'); return; } const i = under(e); el.classList.toggle('over', i >= 0); if (i >= 0 && i !== on) step(i - on); });
+  el.addEventListener('click', (e) => { if (e.target.closest('.ov-close')) return; const i = under(e); if (i < 0) return list.focus({ preventScroll: true }); choose(i); enter(); });
 
-  function show(by, day) { from = by || null; open = true; moved = !!day; el.hidden = false; o.foot('', ''); if (data) { fill(day); spread = 1; draw(); } list.focus({ preventScroll: true }); load(day); }
-  function close() { if (!open) return; open = false; asked++; cancelAnimationFrame(going); el.hidden = true; o.foot(); o.onClose(from); }
-  return { el, show, close, draw, again: () => { if (open) load(); }, get open() { return open; }, destroy() { open = false; cancelAnimationFrame(going); el.remove(); } };
+  function shut() { if (!open) return; open = false; asked++; cancelAnimationFrame(going); el.hidden = true; o.foot(); o.onClose(from); }
+  const reg = registerOverlay({ el, group: 'panel', dismissOutside: false, handleFocus: false, isOpen: () => open, onClose: () => shut() });
+  function show(by, day) { from = by || null; open = true; moved = !!day; el.hidden = false; reg.open({ from }); o.foot('', ''); if (data) { fill(day); spread = 1; draw(); } list.focus({ preventScroll: true }); load(day); }
+  function close() { if (!open) return; if (!reg.close({ reason: 'program' })) shut(); }
+  return { el, show, close, draw, again: () => { if (open) load(); }, get open() { return open; }, destroy() { reg.destroy(); open = false; cancelAnimationFrame(going); el.remove(); } };
 }

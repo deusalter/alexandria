@@ -110,6 +110,7 @@ export function makePlanCards(o) {
   const domByN = new Map();
   const knownChapters = new Set();
   const deferredReads = new Map();
+  const returnSpots = new Map();
   let revTick = 0;
   let dead = false;
   let loaded = false;
@@ -359,26 +360,22 @@ export function makePlanCards(o) {
 
   function open(n, focus = true) {
     const num = Number(n);
+    const wasOpen = opened.has(num);
+    const view = o.view?.();
+    if (focus && !wasOpen && view) {
+      returnSpots.set(num, {
+        pos: view.state.selection.main.head,
+        snap: view.scrollSnapshot(),
+      });
+    }
     ensureChapterKnown(num);
     opened.add(num);
     ensureCardDom(num);
     syncCardDom(num);
     revTick++;
-    const view = o.view?.();
-    const entry = domByN.get(num);
-    const inView = (el) => {
-      if (!el?.isConnected || !view) return false;
-      const r = el.getBoundingClientRect();
-      const b = view.scrollDOM.getBoundingClientRect();
-      return r.height > 0 && r.top >= b.top + 8 && r.bottom <= b.bottom - 8;
-    };
-    const revealWrap = (el) => {
-      if (!el?.isConnected || !view) return;
-      const r = el.getBoundingClientRect();
-      const b = view.scrollDOM.getBoundingClientRect();
-      if (r.top < b.top + 16) view.scrollDOM.scrollTop += r.top - (b.top + 16);
-      else if (r.bottom > b.bottom - 16) view.scrollDOM.scrollTop += r.bottom - (b.bottom - 16);
-    };
+    o.onOpen?.();
+
+    const margin = 24;
     const focusNow = () => {
       if (dead || !opened.has(num)) return false;
       const cur = domByN.get(num);
@@ -388,39 +385,75 @@ export function makePlanCards(o) {
       cur.area.setSelectionRange(cur.area.value.length, cur.area.value.length);
       return document.activeElement === cur.area;
     };
+    const revealWrap = (el) => {
+      if (!el?.isConnected || !view) return false;
+      const r = el.getBoundingClientRect();
+      const b = view.scrollDOM.getBoundingClientRect();
+      if (r.height <= 0) return false;
+      if (r.top < b.top + margin) {
+        view.scrollDOM.scrollTop += r.top - (b.top + margin);
+      } else if (r.bottom > b.bottom - margin) {
+        view.scrollDOM.scrollTop += Math.min(r.top - (b.top + margin), r.bottom - (b.bottom - margin));
+      }
+      return true;
+    };
     // Take the caret off the manuscript in this very press before any dispatch or next frame can see a key.
-    const alreadySeen = inView(entry?.wrap);
     if (focus && !focusNow() && view?.hasFocus) view.contentDOM.blur();
     if (view && !dead) {
-      const s = sectionOf(view.state, 'chapter', num);
       view.dispatch({ effects: [UPDATE_PLANS.of(revTick)] });
-      view.requestMeasure();
-      if (s && focus && !alreadySeen) {
-        if (o.scrollTo) o.scrollTo(s.pos);
-        else view.dispatch({ effects: [EditorView.scrollIntoView(s.pos, { y: 'start', yMargin: 48 })] });
+      if (focus) {
+        const s = sectionOf(view.state, 'chapter', num);
+        view.requestMeasure({
+          read() {
+            const cur = domByN.get(num);
+            if (cur?.wrap.isConnected) {
+              const r = cur.wrap.getBoundingClientRect();
+              const b = view.scrollDOM.getBoundingClientRect();
+              if (r.height > 0) return { connected: true, top: r.top, bottom: r.bottom, bTop: b.top, bBottom: b.bottom };
+            }
+            if (!s) return { connected: false };
+            const inset = parseFloat(getComputedStyle(view.contentDOM).paddingTop) || 0;
+            const block = view.lineBlockAt(s.pos);
+            const prev = block.top > 0 ? view.lineBlockAtHeight(block.top - 1) : null;
+            const topY = prev && prev.from === s.pos && prev.to === s.pos ? prev.top : Math.max(0, block.top - 40);
+            return { connected: false, estTop: Math.max(0, inset + topY - margin) };
+          },
+          write(m) {
+            if (dead || !opened.has(num)) return;
+            if (m.connected) {
+              if (m.top < m.bTop + margin) {
+                view.scrollDOM.scrollTop += m.top - (m.bTop + margin);
+              } else if (m.bottom > m.bBottom - margin) {
+                view.scrollDOM.scrollTop += Math.min(m.top - (m.bTop + margin), m.bottom - (m.bBottom - margin));
+              }
+              focusNow();
+              return;
+            }
+            if (m.estTop != null) view.scrollDOM.scrollTop = m.estTop;
+            let tries = 0;
+            const settle = () => {
+              if (dead || !opened.has(num)) return;
+              const cur = domByN.get(num);
+              if (cur?.wrap.isConnected && cur.wrap.getBoundingClientRect().height > 0) {
+                focusNow();
+                revealWrap(cur.wrap);
+                return;
+              }
+              if (++tries < 12) requestAnimationFrame(settle);
+            };
+            requestAnimationFrame(settle);
+          },
+        });
+      } else {
+        view.requestMeasure();
       }
     }
     o.onPlansChange?.();
-    if (focus) {
-      if (focusNow()) {
-        revealWrap(domByN.get(num)?.wrap);
-      } else {
-        let tries = 0;
-        const focusArea = () => {
-          if (dead || !opened.has(num)) return;
-          if (!focusNow()) {
-            if (++tries < 12) requestAnimationFrame(focusArea);
-            return;
-          }
-          revealWrap(domByN.get(num)?.wrap);
-        };
-        requestAnimationFrame(focusArea);
-      }
-    }
   }
 
   function closeAll() {
     if (!opened.size) return;
+    returnSpots.clear();
     for (const num of [...opened]) {
       planKeeper.flush(msId, num, sendPlan);
       opened.delete(num);
@@ -433,12 +466,23 @@ export function makePlanCards(o) {
   function close(n, returnFocus = false) {
     const num = Number(n);
     if (!opened.has(num)) return;
+    const spot = returnSpots.get(num);
+    returnSpots.delete(num);
     planKeeper.flush(msId, num, sendPlan);
     opened.delete(num);
     syncCardDom(num);
-    notifyEditor();
-    o.view?.()?.requestMeasure();
+    revTick++;
+    const view = o.view?.();
+    const restore = Boolean(returnFocus && spot?.snap && view && view.state.selection.main.head === spot.pos);
+    if (restore) o.onOpen?.();
+    if (view && !dead) {
+      const effects = [UPDATE_PLANS.of(revTick)];
+      if (restore) effects.push(spot.snap);
+      view.dispatch({ effects });
+      if (!restore) view.requestMeasure();
+    }
     if (returnFocus) o.onReturnFocus?.();
+    o.onPlansChange?.();
   }
 
   function toggle(n, focus = true) {
