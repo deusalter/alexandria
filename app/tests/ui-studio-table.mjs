@@ -22,6 +22,11 @@ const dayAgo = (n) => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
+const dayLine = (daysAgo, written) => {
+  const day = dayAgo(daysAgo);
+  return JSON.stringify({ id: `${day}-test`, day, written, out: 0, from: `${day}T09:00:00.000Z`, at: `${day}T11:30:00.000Z` });
+};
+
 async function openTable(a, msId = t.MS, { theme = 'proof', light = 'night', width = 1920, height = 1080 } = {}) {
   const p = t.watch(await (await t.context()).newPage());
   await p.setViewportSize({ width, height });
@@ -45,12 +50,11 @@ await check('head links, Proof cobalt primary Write, flush days bars, click-to-c
     plan: 'Let the bailiffs watch Ines fold the brass rule.',
     questions: ['Did Hale tell Corviston before noon?'],
   });
-  await a.api('PUT', `/api/manuscripts/${t.MS}/belongs`, { folders: ['Salt Notes'] });
   writeFile(a.dir, 'memory/notes/Salt Notes/Ines.md', '# Ines\nParish assessor.\n');
   await a.api('GET', '/api/notes/tree?sync=1');
+  await a.api('PUT', `/api/manuscripts/${t.MS}/belongs`, { folders: ['Salt Notes'] });
   const today = dayAgo(0);
-  writeFile(a.dir, `manuscripts/${t.MS}/days/${today.slice(0, 4)}.jsonl`,
-    `${JSON.stringify({ day: dayAgo(2), written: 620 })}\n${JSON.stringify({ day: today, written: 480 })}\n`);
+  writeFile(a.dir, `manuscripts/${t.MS}/days/${today.slice(0, 4)}.jsonl`, `${dayLine(2, 620)}\n${dayLine(0, 480)}\n`);
   writeFile(a.dir, `manuscripts/${t.MS}/suggestions.json`, JSON.stringify([
     { id: 's-0001', n: 2, state: 'open', from: 'word', words: 'third sluice', instead: 'stone apron', reason: 'Check whether the bailiffs wait on the apron.', date: new Date().toISOString() },
   ]));
@@ -118,10 +122,10 @@ await check('chapter keyboard reorder + Step back, quiet + new chapter, calm sin
     ],
   });
   const today = dayAgo(0);
-  writeFile(a.dir, `manuscripts/${t.MS}/days/${today.slice(0, 4)}.jsonl`, `${JSON.stringify({ day: today, written: 320 })}\n`);
-  await a.api('PUT', `/api/manuscripts/${t.MS}/belongs`, { folders: ['Salt Notes'] });
+  writeFile(a.dir, `manuscripts/${t.MS}/days/${today.slice(0, 4)}.jsonl`, `${dayLine(0, 320)}\n`);
   writeFile(a.dir, 'memory/notes/Salt Notes/Ines.md', '# Ines\nAssessor.\n');
   await a.api('GET', '/api/notes/tree?sync=1');
+  await a.api('PUT', `/api/manuscripts/${t.MS}/belongs`, { folders: ['Salt Notes'] });
 
   // Zero-jump test: hold /api/studio/notes for 800ms and verify open sheet box does not shift when it arrives
   const p = t.watch(await (await t.context()).newPage());
@@ -179,4 +183,4 @@ await check('chapter keyboard reorder + Step back, quiet + new chapter, calm sin
   await p2.close();
 });
 
-await t.done();
+await t.finish();

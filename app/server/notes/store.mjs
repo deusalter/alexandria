@@ -814,8 +814,8 @@ export async function projectNotes(archiveDir, { foldersOnly = false } = {}) {
 export async function studioNotes(archiveDir) {
   const { db } = await forDisplay(archiveDir, false, true);
   return db.prepare(`
-    SELECT path, folder, title, opening, words, aliases_json FROM
-      (SELECT path, folder, title, opening, words, aliases_json, kind FROM files ORDER BY path LIMIT 5000)
+    SELECT path, folder, title, opening, words, aliases_json, mtime_ms FROM
+      (SELECT path, folder, title, opening, words, aliases_json, mtime_ms, kind FROM files ORDER BY path LIMIT 5000)
     WHERE kind = 'markdown' ORDER BY path
   `).all();
 }
