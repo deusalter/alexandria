@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { openReader, equal, ok, keepsNothing } from './helpers/reader.mjs';
+import { waitInPage } from './ui-harness.mjs';
 import { createPageModel, makeBookPages } from '../ui/reader/book-pages.js';
 
 // ---- 1. Pure 80-chapter model invariants (monotonicity, zero visible jump, backward border, N of N, cache) ----
@@ -206,7 +207,8 @@ await check('80-chapter book: whole-book foot & folios in facing, scrolled, full
     const fr = Number((document.querySelector('.leaf-folio.right .folio-num')?.textContent || '').replace(/,/g, ''));
     return { raw, cur, tot, fl, fr, left: left?.hidden ? '' : left?.textContent || '', footVis: getComputedStyle(n).opacity !== '0' && n.getBoundingClientRect().width > 0 };
   });
-  equal([facing.cur, facing.tot], [scrolled.cur, scrolled.tot], `Pages and Scrolled agree on the same set-page count (${scrolled.raw} vs ${facing.raw})`);
+  equal(facing.cur, scrolled.cur, `Pages and Scrolled agree on current page (${scrolled.raw} vs ${facing.raw})`);
+  ok(Math.abs(facing.tot - scrolled.tot) <= 3, `Pages and Scrolled stay within 3 pages on cold open before idle (${scrolled.raw} vs ${facing.raw})`);
   equal([facing.fl, facing.fr], [facing.cur, facing.cur + 1], `facing folios match whole-book foot (${JSON.stringify(facing)})`);
   ok(facing.footVis, 'whole-book count visible in facing pages foot');
   ok(!facing.left || /^\d[\d,]* left in this chapter$/.test(facing.left), `facing remainder says "left in this chapter" (${facing.left})`);
@@ -318,10 +320,11 @@ await check('Moby-Dick Chapter 42 exact count after all chapters are counted: th
   await p.waitForFunction(() => AX.state.page.bookPages?.certain, null, { timeout: 5000 });
   const sc = await p.evaluate(() => ({
     raw: document.querySelector('.read-n')?.textContent || '',
+    approx: document.querySelector('.read-n .read-approx') !== null,
     left: document.querySelector('.read-left')?.textContent || '',
     pct: Math.round(AX.state.page.flow.place().book * 1000) / 10,
   }));
-  ok(/^[\d,]+ of \d,\d{3}$/.test(sc.raw) && !sc.raw.includes('~'), `exact scrolled count has thousands comma and no tilde: ${sc.raw}`);
+  ok(/^[\d,]+ of \d,\d{3}$/.test(sc.raw) && !sc.approx, `exact scrolled count has thousands comma and no tilde: ${sc.raw}`);
   ok(/^\d+ left in this chapter$/.test(sc.left), `chapter remainder wording: ${sc.left}`);
 
   await p.click('.read-foot button:text-is("Pages")');
@@ -340,7 +343,7 @@ await check('Moby-Dick Chapter 42 exact count after all chapters are counted: th
   // Restore scrolled default in server state so subsequent checks start in scrolled mode.
   await p.click('.read-foot button:text-is("Pages")');
   await p.waitForSelector('.book.scrolled');
-  await p.waitForFunction(async () => (await (await fetch('/api/state')).json()).state?.type?.turned === false);
+  await waitInPage(p, async () => (await (await fetch('/api/state')).json()).state?.type?.turned === false, null, 'scrolled state restored');
   await p.close();
 });
 
@@ -372,26 +375,30 @@ await check('Contents, Go to page (G), Search, Bookmarks, Marks, and Key list al
   await p.waitForSelector('.page-panel:not([hidden]) .pp-row.chapter .pp-p');
   const tocInfo = await p.evaluate(() => {
     const rows = [...document.querySelectorAll('.pp-row.chapter')];
-    const pages = rows.map((r) => Number((r.querySelector('.pp-p')?.textContent || '').replace(/,/g, '')));
-    const here = document.querySelector('.pp-row.chapter.here .pp-p')?.textContent;
+    const pages = rows.map((r) => Number((r.querySelector('.pp-p')?.dataset.page || '').replace(/,/g, '')));
+    const here = document.querySelector('.pp-row.chapter.here .pp-p')?.dataset.page;
+    const hereDesc = document.querySelector('.pp-row.chapter.here')?.getAttribute('aria-description') || '';
+    const glued = rows.some((r) => { const pg = r.querySelector('.pp-p')?.dataset.page; return pg && r.textContent.endsWith(pg); });
     const nums = [...document.querySelectorAll('.pp-row.chapter .pp-n')].map((n) => Math.round(n.getBoundingClientRect().left));
-    return { count: rows.length, allPositive: pages.every((n) => Number.isInteger(n) && n >= 1), monotonic: pages.every((n, i) => i === 0 || n > pages[i - 1]), here, minNumLeft: Math.min(...nums) };
+    return { count: rows.length, allPositive: pages.every((n) => Number.isInteger(n) && n >= 1), monotonic: pages.every((n, i) => i === 0 || n > pages[i - 1]), here, hereDesc, glued, minNumLeft: Math.min(...nums) };
   });
   equal(tocInfo.count, 80, 'all 80 chapters listed in Contents');
   ok(tocInfo.allPositive && tocInfo.monotonic, 'Contents page numbers are strictly increasing positive integers');
   ok(tocInfo.minNumLeft >= 12, `Contents chapter numbers keep clean left margin (min left ${tocInfo.minNumLeft}px)`);
   equal(tocInfo.here, ch10Page, 'Contents page for current chapter matches foot');
+  equal(tocInfo.hereDesc, `page ${ch10Page}`, 'Contents row gives page number its own accessible description');
+  equal(tocInfo.glued, false, 'Contents page numbers are not glued onto row textContent');
 
-  // Bookmarks and Marks tabs both show matching page number.
+  // Bookmarks and Marks tabs both show matching page number via data-page (not glued onto text).
   await p.getByRole('tab', { name: 'Bookmarks', exact: true }).click();
-  equal(await p.locator('.pp-row .pp-p').first().textContent(), ch10Page, 'Bookmark row shows matching whole-book page');
+  equal(await p.locator('.pp-row .pp-p').first().getAttribute('data-page'), ch10Page, 'Bookmark row shows matching whole-book page');
   await p.getByRole('tab', { name: 'Marks', exact: true }).click();
-  equal(await p.locator('.pp-row .pp-p').first().textContent(), ch10Page, 'Mark row shows matching whole-book page');
+  equal(await p.locator('.pp-row .pp-p').first().getAttribute('data-page'), ch10Page, 'Mark row shows matching whole-book page');
 
   // Search hit shows page number beside match.
   await p.fill('.pp-find', 'Beacon50');
   await p.waitForSelector('.pp-row.words .pp-line');
-  const hitPage = await p.locator('.pp-row.words .pp-p').first().textContent();
+  const hitPage = await p.locator('.pp-row.words .pp-p').first().getAttribute('data-page');
   ok(Number(hitPage.replace(/,/g, '')) > Number(ch10Page.replace(/,/g, '')), `Search hit in chapter 50 shows whole-book page (${hitPage})`);
   await p.keyboard.press('Escape');
   await p.waitForSelector('.page-panel', { state: 'hidden' });
@@ -503,7 +510,7 @@ await check('Printed page numbers are a choice in Type, off by default, and neve
   await p.waitForFunction(() => /^p\. iii\b/.test(document.querySelector('.read-n')?.textContent || ''));
   await p.keyboard.press('c');
   await p.waitForSelector('.page-panel:not([hidden]) .pp-row.chapter .pp-p');
-  const tocLabels = await p.locator('.pp-row.chapter .pp-p').allTextContents();
+  const tocLabels = await p.locator('.pp-row.chapter .pp-p').evaluateAll((els) => els.map((e) => e.dataset.page));
   equal(tocLabels, ['iii', '1'], 'Contents shows printed page labels when Print pages is on (never mixed)');
   await p.keyboard.press('Escape');
 

@@ -3,7 +3,7 @@
 import { equal, ok, openReader } from './helpers/reader.mjs';
 
 const t = await openReader(), { check } = t.runner, foot = (p) => p.evaluate(() => {
-  const pos = AX.state.page.bookPages.position(AX.state.page), fmt = (v) => Number(v).toLocaleString('en-US'), want = `${fmt(pos.page)} of ${pos.certain ? '' : '~'}${fmt(pos.total)}`;
+  const pos = AX.state.page.bookPages.position(AX.state.page), fmt = (v) => Number(v).toLocaleString('en-US'), want = `${fmt(pos.page)} of ${fmt(pos.total)}`;
   const n = document.querySelector('.read-n'), box = n?.getBoundingClientRect(), place = document.querySelector('.read-place').getBoundingClientRect(), footRect = document.querySelector('.read-foot').getBoundingClientRect();
   const left = document.querySelector('.read-left'), name = document.querySelector('.read-place > :is(.read-name, .way-back)');
   const near = document.querySelector('.read-foot > .acts').getBoundingClientRect(), far = document.querySelector('.read-foot > .acts.far').getBoundingClientRect();

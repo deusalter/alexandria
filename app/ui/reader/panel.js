@@ -16,8 +16,16 @@ export function makePanel(o) {
   const el = h('aside', { class: 'page-panel even', 'aria-label': 'Contents', hidden: true }, h('div', { class: 'pp-top' }, field, count), tabs, list, ...(foot ? [foot] : [])); o.host.append(el);
   const NAMES = { contents: 'Contents', marks: 'Marks', notes: 'Notes', bookmarks: 'Bookmarks' };
 
-  const row = (place, cls, ...kids) => { const r = h('div', { class: 'pp-row ' + cls, role: 'option', id: 'pp-' + rows.length, 'aria-selected': 'false' }, ...kids); r._place = place; r.addEventListener('click', () => choose(rows.indexOf(r)).then(arrived)); rows.push(r); return r; };
-  const pageBadge = (label) => (label ? h('span', { class: 'pp-p' }, label) : null);
+  const row = (place, cls, ...kids) => {
+    const r = h('div', { class: 'pp-row ' + cls, role: 'option', id: 'pp-' + rows.length, 'aria-selected': 'false' }, ...kids);
+    const pg = kids.find((k) => k?.dataset?.page)?.dataset.page;
+    if (pg) r.setAttribute('aria-description', 'page ' + pg);
+    r._place = place;
+    r.addEventListener('click', () => choose(rows.indexOf(r)).then(arrived));
+    rows.push(r);
+    return r;
+  };
+  const pageBadge = (label) => (label ? h('span', { class: 'pp-p', 'data-page': label, 'aria-hidden': 'true' }) : null);
   const chapterRow = (c) => row({ textId: c.id }, 'chapter', c.label ? h('span', { class: 'pp-n' }, short(c.label)) : null, h('span', { class: 'pp-t' + (capitals(c.title || c.label || '') ? ' capitals' : ''), ...runs(c.title), style: c.depth ? `padding-left:${c.depth}em` : null }, printed(c.title || c.label || '', o.book.lang)), pageBadge(o.chapterPage?.(c.id)));
   const short = (l) => l.replace(/^(chapter|canto|letter|part|book|scene|act)\s+/i, '');
 
