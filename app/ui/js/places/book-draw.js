@@ -777,11 +777,34 @@ export function createFlatBookRenderer(canvas, hostEl, model, onCoverLoaded = nu
     }
 
     const maxSec = Math.max(2400, ...sittings.map(s => s.seconds || 0));
-    sittings.forEach((band, idx) => {
+    // Lay out bands with a >= 4.5px minimum height and separate adjacent/clustered sittings so each owns its own pointer target
+    const MIN_BAND_H = 4.5;
+    const laidBands = sittings.map(band => {
       const y1 = g.pageTopY + band.f0 * g.blockH;
       const y2 = g.pageTopY + band.f1 * g.blockH;
-      const hBand = Math.max(5, Math.abs(y2 - y1));
-      const bTop = clamp(Math.min(y1, y2), g.pageTopY, g.pageBotY - hBand);
+      const h = Math.max(MIN_BAND_H, Math.abs(y2 - y1));
+      const y0 = clamp(Math.min(y1, y2), g.pageTopY, Math.max(g.pageTopY, g.pageBotY - h));
+      return { band, y0, h, y1: y0 + h };
+    });
+    for (let i = 1; i < laidBands.length; i++) {
+      if (laidBands[i].y0 < laidBands[i - 1].y1) {
+        laidBands[i].y0 = laidBands[i - 1].y1;
+        laidBands[i].y1 = laidBands[i].y0 + laidBands[i].h;
+      }
+    }
+    if (laidBands.length && laidBands[laidBands.length - 1].y1 > g.pageBotY) {
+      laidBands[laidBands.length - 1].y1 = g.pageBotY;
+      laidBands[laidBands.length - 1].y0 = Math.max(g.pageTopY, laidBands[laidBands.length - 1].y1 - laidBands[laidBands.length - 1].h);
+      for (let i = laidBands.length - 2; i >= 0; i--) {
+        if (laidBands[i].y1 > laidBands[i + 1].y0) {
+          laidBands[i].y1 = laidBands[i + 1].y0;
+          laidBands[i].y0 = Math.max(g.pageTopY, laidBands[i].y1 - laidBands[i].h);
+        }
+      }
+    }
+
+    laidBands.forEach(({ band, y0: bTop, y1: bBot }, idx) => {
+      const hBand = Math.max(1, bBot - bTop);
       const bx = g.pageX - 5, bw = g.pageW + 10;
 
       if (isProof) {
@@ -810,7 +833,7 @@ export function createFlatBookRenderer(canvas, hostEl, model, onCoverLoaded = nu
         ctx.fillRect(bx, bTop, bw, 0.8);
       }
 
-      bandBoxes.push({ band, y0: bTop, y1: bTop + hBand });
+      bandBoxes.push({ band, y0: bTop, y1: bBot });
     });
 
     const topShH = Math.min(6, g.blockH * 0.16);
@@ -1245,18 +1268,19 @@ export function createFlatBookRenderer(canvas, hostEl, model, onCoverLoaded = nu
       const maxX = geom.isRtl ? (geom.pageX + geom.pageW) : fe;
       if (px >= minX && px <= maxX) {
         const frac = clamp((py - geom.pageTopY) / Math.max(1, geom.blockH), 0, 1);
-        // Pick the closest sitting band within a >= 6px hit envelope (so even 1-minute sittings are easy to hit)
-        let hitBand = null, bestDist = Infinity, bestHeight = Infinity;
+        // First check direct containment inside each separated band (>= 4.5px each); only if between bands, allow 2px slack
+        let hitBand = null, bestDist = Infinity;
         for (const b of bandBoxes) {
-          const mid = (b.y0 + b.y1) * 0.5;
-          const half = Math.max(3, (b.y1 - b.y0) * 0.5);
-          if (py >= mid - half && py <= mid + half) {
-            const d = Math.abs(py - mid);
-            const bh = b.y1 - b.y0;
-            if (d < bestDist - 0.5 || (Math.abs(d - bestDist) <= 0.5 && bh < bestHeight)) {
-              bestDist = d;
-              bestHeight = bh;
-              hitBand = b.band;
+          if (py >= b.y0 && py <= b.y1) {
+            const d = Math.abs(py - (b.y0 + b.y1) * 0.5);
+            if (d < bestDist) { bestDist = d; hitBand = b.band; }
+          }
+        }
+        if (!hitBand) {
+          for (const b of bandBoxes) {
+            if (py >= b.y0 - 2 && py <= b.y1 + 2) {
+              const d = Math.abs(py - (b.y0 + b.y1) * 0.5);
+              if (d < bestDist) { bestDist = d; hitBand = b.band; }
             }
           }
         }

@@ -373,8 +373,16 @@ export function mountDetails(page, app, w) {
       : `${mins} min`;
     let span = '';
     if (pageModel.hasPages) {
-      const p0 = pageModel.pageForFraction(band.f0);
-      const p1 = pageModel.pageForFraction(band.f1);
+      let p0, p1;
+      const ch = band.inChapter && band.chapter ? pageModel.byId.get(band.chapter) : null;
+      if (ch) {
+        p0 = ch.startPage + Math.min(ch.pages - 1, Math.floor(Math.max(0, Math.min(0.9999, band.u0)) * ch.pages));
+        p1 = ch.startPage + Math.min(ch.pages - 1, Math.floor(Math.max(0, Math.min(0.9999, band.u1)) * ch.pages));
+      } else {
+        p0 = pageModel.pageForFraction(band.f0);
+        p1 = pageModel.pageForFraction(band.f1);
+      }
+      if (p1 < p0) p1 = p0;
       span = p0 === p1
         ? `p. ${pageModel.formatPage(p0)}`
         : `p. ${pageModel.formatPage(p0)}–${pageModel.formatPage(p1)}`;
@@ -424,18 +432,46 @@ export function mountDetails(page, app, w) {
 
     if (needChapterIds.length) fetchAnnotatedBlocks(needChapterIds);
 
-    // Map reading sessions into [f0, f1] bands using total characters/words
+    // Map reading sessions into [f0, f1] bands using each session's recorded chapter and chapter-relative [from, to) words
     const totalChars = pageModel.chapters.reduce((n, c) => n + (c.chars || 0), 0);
     const totalWords = Math.max(1000, totalChars ? Math.round(totalChars / 5.2) : Math.round((pageModel.total || 200) * 285));
-    model.sittings = sessions.map(s => ({
-      id: s.id,
-      start: s.start,
-      seconds: s.seconds || 0,
-      f0: Math.max(0, Math.min(1, (s.from || 0) / totalWords)),
-      f1: Math.max(0, Math.min(1, (s.to || 0) / totalWords)),
-      light: classifyHour(s.start),
-      kind: s.kind || 'read',
-    })).filter(b => b.f1 > b.f0 || b.seconds > 0)
+    model.sittings = sessions.map(s => {
+      const ch = s.chapter ? pageModel.byId.get(s.chapter) : null;
+      const rawFrom = Math.max(0, Number(s.from) || 0);
+      const rawTo = Math.max(rawFrom, Number(s.to) || rawFrom);
+      let f0, f1, u0 = 0, u1 = 0, inChapter = false;
+      if (ch) {
+        const metaCh = A.get(ch.id);
+        const chWords = Math.max(1, Number(metaCh?.words) || (ch.chars ? Math.round(ch.chars / 5.2) : Math.round(ch.pages * 285)));
+        // server/reading/clock.mjs records word offsets from the start of s.chapter; fall back only if offsets far exceed the chapter
+        if (rawFrom <= chWords * 1.5 && rawTo <= chWords * 2) {
+          u0 = Math.max(0, Math.min(1, rawFrom / chWords));
+          u1 = Math.max(u0, Math.min(1, rawTo / chWords));
+          f0 = ch.f0 + (ch.f1 - ch.f0) * u0;
+          f1 = ch.f0 + (ch.f1 - ch.f0) * u1;
+          inChapter = true;
+        } else {
+          f0 = Math.max(0, Math.min(1, rawFrom / totalWords));
+          f1 = Math.max(f0, Math.min(1, rawTo / totalWords));
+        }
+      } else {
+        f0 = Math.max(0, Math.min(1, rawFrom / totalWords));
+        f1 = Math.max(f0, Math.min(1, rawTo / totalWords));
+      }
+      return {
+        id: s.id,
+        chapter: s.chapter || null,
+        inChapter,
+        u0,
+        u1,
+        start: s.start,
+        seconds: s.seconds || 0,
+        f0,
+        f1,
+        light: classifyHour(s.start),
+        kind: s.kind || 'read',
+      };
+    }).filter(b => b.f1 > b.f0 || b.seconds > 0)
       .sort((a, b) => a.f0 - b.f0 || String(a.start || '').localeCompare(String(b.start || '')));
 
     if (slips.length) {
@@ -984,11 +1020,9 @@ export function mountDetails(page, app, w) {
     drawBook();
   }
 
-  // ---- Press on pages → open Reader right at that exact chapter / block / PDF page ----
-  async function openAtFraction(frac) {
-    const loc = pageModel.chapterAtFraction(frac);
-    if (!loc?.chapter) { app.go(openTarget(w.id)); return; }
-    const { chapter, within } = loc;
+  // ---- Press on pages or sitting bands → open Reader right at that exact chapter / block / PDF page ----
+  async function openChapterAt(chapter, within) {
+    if (!chapter) { app.go(openTarget(w.id)); return; }
     if (within <= 0.04 && !pageModel.scanOnly) {
       app.go(`#reader/${chapter.id}`);
       return;
@@ -1017,6 +1051,19 @@ export function mountDetails(page, app, w) {
       }
     } catch {}
     app.go(`#reader/${chapter.id}`);
+  }
+
+  async function openAtFraction(frac) {
+    const loc = pageModel.chapterAtFraction(frac);
+    if (!loc?.chapter) { app.go(openTarget(w.id)); return; }
+    await openChapterAt(loc.chapter, loc.within);
+  }
+
+  async function openBand(band) {
+    if (!band) return;
+    const ch = band.inChapter && band.chapter ? pageModel.byId.get(band.chapter) : null;
+    if (ch) { await openChapterAt(ch, band.u0); return; }
+    await openAtFraction(band.f0);
   }
 
   // ---- Pointer & Keyboard Interaction on the Flat Book ----
@@ -1098,7 +1145,10 @@ export function mountDetails(page, app, w) {
       app.go(hrefFor(a.id) || `#reader/${a.textId || w.id}`);
       return;
     }
-    if (hit.kind === 'page') openAtFraction(hit.frac);
+    if (hit.kind === 'page') {
+      if (hit.band) openBand(hit.band);
+      else openAtFraction(hit.frac);
+    }
   });
 
   // Full keyboard navigation across slips (Up/Down), sitting bands (Left/Right), & chapters on the flat book
@@ -1135,7 +1185,7 @@ export function mountDetails(page, app, w) {
     }
     if ((e.key === 'Enter' || e.key === ' ') && hoverBand?.band) {
       e.preventDefault();
-      openAtFraction(hoverBand.band.f0);
+      openBand(hoverBand.band);
       return;
     }
     if (slips.length) {
