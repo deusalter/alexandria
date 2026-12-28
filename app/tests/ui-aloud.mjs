@@ -77,7 +77,7 @@ const checks = [
     await p.keyboard.press('l');
     await until(p, () => { const f = AX.state.page.flow; return f.place().block && +f.place().block.split(':')[1] >= 3; });
     await p.evaluate(() => { window.__hold = true; });
-    await until(p, () => window.__held);
+    await waitInPage(p, async () => window.__held && !!(await import('/ui/js/aloud.js')).voice.now?.place?.block);
     const readingAt = await now(p);
     // Scroll away while reading, then press × in the foot -> stops and brings you back to the last-read sentence.
     await p.evaluate(() => { document.querySelector('.page-run').scrollTop = 0; });
@@ -106,7 +106,11 @@ const checks = [
     await p.waitForSelector('#heard:not([hidden]) .heard-stop');
     const beforeStop = (await said(p)).length;
     await count(p, beforeStop + 2);
+    await waitInPage(p, async () => !!(await import('/ui/js/aloud.js')).voice.now?.place?.block);
+    await p.evaluate(() => { window.__hold = true; });
+    await waitInPage(p, async () => window.__held && !!(await import('/ui/js/aloud.js')).voice.now?.place?.block);
     const awayAt = await now(p);
+    equal(awayAt?.on, true, 'still actively playing when pressing × in #heard');
     await p.click('#heard .heard-stop');
     equal([await now(p), await p.locator('#heard').isVisible()], [null, false], '× beside Pause stops directly');
     await p.evaluate(() => AX.go('#reader'));
