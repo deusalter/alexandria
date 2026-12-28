@@ -333,7 +333,7 @@ try {
     assert.equal(message.content[0].source.data, JPEG.toString('base64'));
     assert.equal(message.content[1].text, 'Look.');
     assert.equal(of('codex').args[of('codex').args.indexOf('-i') + 1], picture.path);
-    assert.match(of('antigravity').args.at(-1), /^-p=The picture is the file graph\.jpg/);
+    assert.match(JSON.parse(of('antigravity').stdinText).message.content, /^The picture is the file graph\.jpg.*\nLook\.$/);
     const session = await prepareIsolatedMcpInvocation('antigravity', dir, { workDir: work, useMcp: false, mayRead: picture.path });
     try {
       const guard = (name, args) =>

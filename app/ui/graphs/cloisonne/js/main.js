@@ -850,6 +850,28 @@ function buildBloomSeams() {
       }
     }
   }
+  // On a small window (few things), solder every real link between panes directly so links are visible at first sight.
+  if (W.N <= 36 && W.E > 0) {
+    const seenPair = new Set(list.map((s) => (s.from < s.to ? `${s.from}:${s.to}` : `${s.to}:${s.from}`)));
+    const byFrom = new Map();
+    for (let e = 0; e < W.E; e++) {
+      const a = W.src[e], b = W.dst[e];
+      if (a === b || W.ek[e] === KIND.contains) continue;
+      const key = a < b ? `${a}:${b}` : `${b}:${a}`;
+      if (seenPair.has(key)) continue;
+      seenPair.add(key);
+      if (!byFrom.has(a)) byFrom.set(a, []);
+      byFrom.get(a).push({ to: b, e });
+    }
+    for (const [a, targets] of byFrom) {
+      const routes = routeFrom(W, a, targets.map((t) => t.to));
+      for (const { to, e } of targets) {
+        const p = routes.get(to); if (!p) continue;
+        const [style, width] = kindStyle(W.ek[e]);
+        list.push({ path: p, from: a, to, style, metal: metalOf(W.ep[e]), width: Math.max(2.2, width * 1.15), conf: W.econf[e], studFrom: true, studTo: true, e, smooth: true });
+      }
+    }
+  }
   bloomSeams = list;
   const [segs, studs] = seamGeometry(list, SEAM_BASE.bloom);
   R.setSeams('bloom', segs, studs); soldered.bloom = { list, segs, studs };
@@ -1148,6 +1170,14 @@ function placeNames(occupied, alpha, panels = []) {
     };
     const last = nameAt[c] < anchors.length ? nameAt[c] : 0;   // it stays where it stands while that is free
     let ok = null;
+    // On a small archive where every note pane already displays its own title, perch the folder plate on the outer rim first.
+    if (p.yours && W.N <= 36 && !away) {
+      for (let a = inside; a < anchors.length && !ok; a++) {
+        const fs = Math.max(minFs, baseFs * 0.85);
+        const two = ref.twoHtml && ref.w1 * (fs / 20) > Rpx * 1.55;
+        ok = fits(a, form(fs, !!two));
+      }
+    }
     // in the round pane of the book itself, where it has room there without getting small
     const room = !away && hub >= 0 && W.isHead[hub] ? W.incR[hub] * state.zoom * 0.94 : 0;
     for (let step = 0; step < 3 && !ok; step++) for (const wrap of ref.twoHtml ? [false, true] : [false]) {
@@ -1266,7 +1296,7 @@ function placeInscriptions(panels = []) {
     for (let step = 0; step < 3 && !fitsTitle; step++) {
       tfs = Math.max(minTfs, baseTfs * Math.pow(0.88, step));
       lines = titleLines(i, title, tfs, roomW);
-      const maxLines = Math.min(3, Math.max(1, Math.floor((boxH - 8) * maxHFrac / (tfs * 1.18))));
+      const maxLines = Math.min(!q && rpx >= 72 * vps ? 4 : 3, Math.max(1, Math.floor((boxH - 8) * maxHFrac / (tfs * 1.18))));
       if (lines <= maxLines) fitsTitle = true;
       if (tfs <= minTfs + 0.05) break;
     }
