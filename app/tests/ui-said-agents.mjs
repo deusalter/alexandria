@@ -27,7 +27,7 @@ try {
   const headings = () => page.evaluate(() => [...document.querySelectorAll('h1, [role=heading][aria-level="1"]')].filter((e) => e.getClientRects().length).map((e) => e.textContent));
 
   await runner.check('A new errand, an errand and a conversation that are not there have a heading', async () => {
-    for (const [hash, sel, name] of [['#errands/new', '.en-ask', 'New errand'], ['#errands/e-gone', '.nothing', 'That errand is not here'], ['#two/c-gone', '.nothing', 'That conversation is not here']]) { await go(hash, sel); equal(await headings(), [name], hash); }
+    for (const [hash, sel, name] of [['#errands/new', '.en-ask', 'New report'], ['#errands/e-gone', '.nothing', 'That report is not here'], ['#two/c-gone', '.nothing', 'That conversation is not here']]) { await go(hash, sel); equal(await headings(), [name], hash); }
   });
 
   await runner.check('No errors in the page', async () => equal(errors, [], 'errors'));

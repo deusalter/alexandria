@@ -198,6 +198,35 @@ await studioSuite(({ t, check, open, here, put, settle }) => [
     await p.keyboard.press('Escape');
     await p.waitForSelector('.desk-export', { state: 'detached' });
     equal(await p.evaluate(() => ({ caret: AX.state.page.view.state.selection.main.head, focused: !!document.activeElement?.closest('.cm-content'), doc: AX.state.page.view.state.doc.toString() })), { caret: caretBefore, focused: true, doc: docBefore }, 'closing Export restores draft caret, focus, and text');
+
+    // If saving the draft fails after removing sensitive words, Export refuses to export stale text and succeeds on retry
+    await p.route('**/draft', (r) => (r.request().method() === 'PUT' ? r.fulfill({ status: 500, json: { error: 'disk full' } }) : r.continue()));
+    let exportCalls = 0;
+    await p.route('**/api/export/manuscript/*', (r) => { exportCalls++; return r.continue(); });
+    await p.evaluate(() => {
+      const v = AX.state.page.view, s = v.state.doc.toString(), i = s.indexOf('Second line of prose.');
+      v.dispatch({ changes: { from: i, to: i + 'Second line of prose.'.length, insert: 'Clean final line.' }, userEvent: 'delete' });
+    });
+    await p.keyboard.press('Alt+c');
+    await p.waitForSelector('.pp-drawer-foot button:has-text("Export")');
+    await p.locator('.pp-drawer-foot button', { hasText: 'Export' }).click();
+    await p.waitForSelector('.desk-export-body button:has-text("Save")');
+    await p.waitForFunction(() => document.querySelector('.desk-export-body')?.textContent.includes('could not be saved'));
+    await p.locator('.desk-export-body [role="radio"]', { hasText: 'Markdown' }).click();
+    await p.locator('.desk-export-body button', { hasText: 'Save' }).click();
+    await p.waitForFunction(() => document.querySelector('.desk-export-body')?.textContent.includes('Your latest changes could not be saved.'));
+    equal(exportCalls, 0, 'Export makes no download request while draft save fails');
+
+    // Unroute failure -> retry Save exports the edited Markdown without the removed sentence
+    await p.unroute('**/draft');
+    const [dl] = await Promise.all([
+      p.waitForEvent('download'),
+      p.locator('.desk-export-body button', { hasText: 'Save' }).click(),
+    ]);
+    ok(exportCalls >= 1, 'retry Save hits export endpoint once draft saves');
+    const exportedText = fs.readFileSync(await dl.path(), 'utf8');
+    ok(!exportedText.includes('Second line of prose.') && exportedText.includes('Clean final line.'), 'exported Markdown has edited text without removed sentence');
+    await p.keyboard.press('Escape');
     await p.close();
   }),
 

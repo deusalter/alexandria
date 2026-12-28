@@ -1,7 +1,7 @@
 /* Studio: a manuscript open where you left it, saved as you write. The writing itself is ui/studio; this gives it the
    archive, what agents said about it, and an address. */
 import { A, AGENTS, agentName, api, openChapter, refresh } from '../archive.js';
-import { agentsHere, askOpen, closeAsk, openAsk } from '../ask.js';
+import { agentsHere, answerHere, askOpen, closeAsk, openAsk } from '../ask.js';
 import { emit, on } from '../bus.js';
 import { h } from '../dom.js';
 import { announce } from '../pieces.js';
@@ -70,7 +70,7 @@ on('elsewhere', ({ changes, own }) => {
     if (now.studio.home && !own) now.studio.follow?.();
   }
   if (id && (!changes || changes.some(c => c.kind === 'asked' && c.id === id))) deskNow?.asked.load();
-  if (id && (!changes || changes.some(c => c.kind === 'note' || (c.kind === 'manuscript' && c.id === id)))) now.studio.drawer?.refreshNotes?.();
+  if (id && (!changes || changes.some(c => c.kind === 'note' || c.kind === 'note-doc' || c.kind === 'note-file' || (c.kind === 'manuscript' && c.id === id)))) now.studio.drawer?.refreshNotes?.();
 });
 
 // Answers you asked agents for here, each beside the words it was about: { n: the chapter, quote, el }.
@@ -99,7 +99,7 @@ const context = shell => ({
   near: READY,
   agents: { ids: AGENTS, nameOf: agentName, hear: askServer },
   agentGloss,
-  desk: room => (deskNow = makeDesk({ ...room, A, api, go, store, arrived: () => refresh(), toast, hear: askServer, gloss: agentGloss, agentName, agents: AGENTS, agentsHere, slot, coming, scale: () => scale * textZoom() })),
+  desk: room => (deskNow = makeDesk({ ...room, answer: answerHere, A, api, go, store, arrived: () => refresh(), toast, hear: askServer, gloss: agentGloss, agentName, agents: AGENTS, agentsHere, slot, coming, scale: () => scale * textZoom() })),
   ask: () => openAsk({ direct: true }),
   everywhere: words => searchFor(true, false, words),
   letGo: closeAsk,
@@ -162,6 +162,11 @@ export function mount(main, route, shell) {
     get page() { return it.page; },
     get drawer() { return it.studio.drawer || null; },
     get desk() { return it.studio.view ? it.studio.beside : null; }, // for the leaves an agent laid beside it (mind/desk.js)
+    work: async draft => {
+      await it.studio.ready;
+      if (now !== it || !it.studio.view || draft.id !== it.studio.id) return false;
+      return it.studio.ask({ ...draft, point: { about: {}, from: it.studio.view.state.selection.main.head } });
+    },
     ask: () => (it.studio.view ? !!it.studio.ask?.() : false),
     // An answer that came from elsewhere stands beside its words, and a mark in the book beside the manuscript.
     follow() {

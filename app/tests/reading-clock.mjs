@@ -16,7 +16,7 @@ function reader(date = '2026-04-12T22:00:00Z') {
   let t = Date.parse(date);
   const rows = new Map(), now = () => t;
   const observe = readingClock({ now, save: (row, withdraw) => withdraw ? rows.delete(row.id) : rows.set(row.id, row) });
-  const see = (event, view, win = 'one') => observe(win, event, view);
+  const see = (event, view, win = 'one', idle) => observe(win, event, view, idle);
   const pass = seconds => { t += seconds * 1000; };
   function read(seconds, win) {
     while (seconds >= 5) { pass(5); see('pulse', null, win); seconds -= 5; }
@@ -143,6 +143,34 @@ for (const event of ['blur', 'end']) {
   const { see, read, truth } = reader();
   see('focus', page(0)); read(30); see('move', page(0, 480)); read(90); see('end');
   truth('widening the window', 120, 480, 240);
+}
+{
+  // Idle on the very first page with no sign since opening withdraws all speculative time.
+  const { see, read, truth } = reader();
+  see('focus', page(0, 240));
+  read(120);
+  see('blur', null, 'one', 120);
+  truth('idle from opening counts zero', 0, 0);
+}
+{
+  // Read two pages, read 20s into page 3 (last sign), then sit idle for 2 minutes: only up to last sign counts.
+  const { see, read, truth } = reader();
+  see('focus', page(0, 240)); read(60);
+  see('move', page(240, 240)); read(60);
+  see('move', page(480, 240)); read(20); // last sign at t=140s
+  read(120); // unattended for 2 min
+  see('blur', null, 'one', 120);
+  const [row] = truth('idle mid-sitting discards time since last sign', 140, 480 + Math.round(240 * 20 / (240 * 60 / 240)), 240);
+  assert.equal(row.end, '2026-04-12T22:02:20.000Z');
+}
+{
+  // Even on a short page whose server limit expires before the 2-minute idle blur, idle rewinds to the last sign.
+  const { see, read, truth } = reader();
+  see('focus', page(0, 240)); read(60);
+  see('move', page(240, 100)); read(120);
+  see('blur', null, 'one', 120);
+  const [row] = truth('idle after short-page limit discards unattended page', 60, 240, 240);
+  assert.equal(row.end, '2026-04-12T22:01:00.000Z');
 }
 const root = await fs.mkdtemp(path.join(os.tmpdir(), 'reading-'));
 try {
