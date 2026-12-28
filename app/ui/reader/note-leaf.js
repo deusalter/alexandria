@@ -20,7 +20,7 @@ export function noteLeaf(flow) {
       const rects = [...source().getClientRects()].filter(r => r.right > 0 && r.left < innerWidth && r.width);
       const first = rects[0];
       if (!first) return null;
-      const bottom = Math.max(...rects.filter(r => Math.abs(r.left - first.left) < geo.measure).map(r => r.bottom));
+      const bottom = Math.max(...rects.filter(r => Math.abs(r.left - first.left) < flow().geo.measure).map(r => r.bottom));
       // Even when a passage fills a page, keep its first line clear.
       return bottom - first.top < innerHeight * .55 ? { left: first.left, right: first.right, top: first.top, bottom } : first;
     };
@@ -34,9 +34,9 @@ export function noteLeaf(flow) {
       host: page.page, anchor: line,
       bounds: () => {
         const r = line(), middle = innerWidth / 2;
-        if (!geo.spread || !r) return null;
+        if (!flow().geo.spread || !r) return null;
         return { left: r.left < middle ? 12 : middle + 12, right: r.left < middle ? middle - 12 : innerWidth - 12,
-          top: 12, bottom: innerHeight - 54 * geo.scale };
+          top: 12, bottom: innerHeight - 54 * flow().geo.scale };
       },
       className: 'reference-leaf', label: note, body: el,
       focus: false, from: ref,
@@ -62,5 +62,10 @@ export function noteLeaf(flow) {
     (printed ? leaf.bodyEl : el.querySelector('.nt')).focus({ preventScroll: true });
     return true;
   }
-  return { show, close };
+  function resize() {
+    if (!current) return;
+    if (!flow().geo.fullBook || !flow().geo.narrow) close();
+    else requestAnimationFrame(() => current?.leaf?.place({ refit: true }));
+  }
+  return { show, close, resize };
 }
