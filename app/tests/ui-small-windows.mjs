@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import * as filled from '../scripts/look-full.mjs';
 import { outOfReach } from './helpers/in-reach.mjs';
+import { voices } from './helpers/voices.mjs';
 import { REPO_ROOT, authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
 
 const runner = createRunner(), app = path.join(REPO_ROOT, 'app'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-small-')), errors = [];
@@ -24,7 +25,7 @@ const PLACES = {
 let srv = null, browser = null;
 const still = (p) => p.evaluate(() => new Promise((done) => { let at = performance.now(); const from = at, w = new MutationObserver(() => { at = performance.now(); }); w.observe(document.body, { subtree: true, childList: true, attributes: true }); (function look() { const now = performance.now(); if ((document.fonts.status === 'loaded' && now - at > 200) || now - from > 5000) { w.disconnect(); done(); } else setTimeout(look, 40); })(); }));
 async function open([width, height], theme = 'mordant') {
-  const c = await browser.newContext({ viewport: { width, height }, reducedMotion: 'reduce' }); await authenticateContext(c, srv);
+  const c = await browser.newContext({ viewport: { width, height }, reducedMotion: 'reduce' }); await c.addInitScript(voices()); await authenticateContext(c, srv);   // with a voice there is one word more in the foot
   const p = await c.newPage(); p.setDefaultTimeout(20000); p.on('pageerror', (e) => errors.push(e.message));
   await p.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=${theme}&light=day#library`, { timeout: 45000 }); await p.waitForSelector('.page.library'); return p;
 }

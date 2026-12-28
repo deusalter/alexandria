@@ -328,6 +328,8 @@ body .reading-host.turning > .page-run { overflow: hidden; height: 100%; -webkit
 .read-year::before { content: ""; display: block; width: .75em; height: .47em; border: 1px solid; border-radius: 100% 0; transform: rotate(-18deg); }
 .read-year:hover::before, .read-year:focus-visible::before { background: currentColor; }
 @media (max-width: 900px) { .read-foot .read-time, .read-year { display: none; } }
+/* In a very narrow window the words of the Reader's foot stand closer, so the last of them is still whole. */
+@media (max-width: 520px) { .reading-host:not(.desk-host) > .read-foot:not(.saying) { grid-template-columns: auto auto; justify-content: space-between; column-gap: 0; } .reading-host:not(.desk-host) > .read-foot:not(.saying) .middle { display: none; } .reading-host:not(.desk-host) > .read-foot .acts { margin-inline-start: calc(-4 * var(--u, 1px)); } .reading-host:not(.desk-host) > .read-foot .acts.far { margin-inline: 0 calc(-4 * var(--u, 1px)); } .reading-host:not(.desk-host) > .read-foot .acts button { padding-inline: calc(4 * var(--u, 1px)); } }
 .read-foot button[aria-pressed=true] { color: var(--p-you); }
 .read-foot .middle { min-width: 0; display: grid; justify-items: center; } .read-foot .middle > * { grid-area: 1 / 1; }
 .read-place { font-family: var(--f-text); font-size: var(--t-2); line-height: var(--l-2); font-variant-numeric: oldstyle-nums; color: var(--ground-soft); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }

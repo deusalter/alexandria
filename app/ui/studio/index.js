@@ -463,6 +463,7 @@ export function mount(host, route, ctx) {
     voicePage = draftPage({ voice, text, store, foot, view: () => view, bring(pos) { const a = { pos, how: { y: 'start', yMargin: geo.H * .3 } }; view.dispatch({ effects: EditorView.scrollIntoView(a.pos, a.how) }); aim(a); } });
     const { free } = voicePage; voicePage.free = () => { if (!voice.now?.on || voice.now.text.key !== text.key) uncover(); free(); };   // begun or gone on with, it reads where you can follow it
     aloud = makeReading({ voice, text, say, page: voicePage, key: 'Alt R', root, near, onVoice() { if (line.open) line.draw(); } });
+    spare.push(near.lastElementChild);   // Listen is the first to step aside: it has its key
   }
 
   // ---- opening it ----
