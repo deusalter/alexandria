@@ -418,7 +418,7 @@ export function column(P) {
           href: toNote(n.path),
           'data-id': n.path,
         },
-        n.title || stem(n.path),
+        h('span', { class: 'nc-label' }, n.title || stem(n.path)),
       ),
     );
   const fileEntry = (f, depth) =>

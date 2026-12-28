@@ -457,9 +457,12 @@ function standing(body, x) {
   return r;
 }
 /** A note that opens with its own name as a heading says it once. */
+const titleKey = text => text.normalize('NFC').toLowerCase().replace(/[-\s]+/g, ' ');
 export function sameName(body, P) {
   const first = body.querySelector('.md-block:not(.md-front)'),
-    same = !!first && first.tagName === 'H2' && !!P.path && first.textContent.trim() === stem(P.path);
+    name = first?.tagName === 'H2' && first.textContent.trim(),
+    same = name && P.path && (name === stem(P.path) || (P.showHeading && titleKey(name) === titleKey(stem(P.path))));
+  P.showHeading?.(same ? name : '');
   for (const x of body.querySelectorAll('.is-name')) if (x !== first || !same) x.classList.remove('is-name');
   if (same) first.classList.add('is-name');
 }

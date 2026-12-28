@@ -197,6 +197,16 @@ export async function note(P, at) {
   });
   title.value = untitled ? P.called || '' : stem(P.path);
   const heading = h('h1', { class: 'sr-only', id: 'note-name' }, title.value || 'Untitled'); // the name is a field, so the page has its heading beside it
+  // Only the display changes. The rename field always contains the file name.
+  let opening = '';
+  P.showHeading = name => {
+    opening = name;
+    const show = !!name && name !== title.value && P.path && title.value === stem(P.path);
+    heading.classList.toggle('sr-only', !show);
+    heading.classList.toggle('ns-opening', !!show);
+    const label = show ? name : title.value.trim() || title.placeholder;
+    if (heading.textContent !== label) heading.textContent = label;
+  };
   const fit = () => {
     const hint = untitled && !title.value.trim() ? suggestedName(body?.text?.() || '') : '';
     title.placeholder = hint || 'Untitled';
@@ -211,7 +221,7 @@ export async function note(P, at) {
       title.style.height = '0';
       title.style.height = title.scrollHeight + 'px';
     }
-    heading.textContent = title.value.trim() || hint || 'Untitled';
+    P.showHeading(opening);
   };
   const body = sheet({
     text: mine ? mine.text : n.content,
@@ -679,8 +689,7 @@ export async function note(P, at) {
     h(
       'header',
       { class: 'ns-head' },
-      heading,
-      title,
+      h('div', { class: 'ns-name' }, heading, title),
       rule?.mark,
       backCount,
       locationWord.word,
