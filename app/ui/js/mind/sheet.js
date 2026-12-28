@@ -682,7 +682,8 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
     draws: () => el.querySelectorAll(':scope > .md-block'),
   });
   el.addEventListener('keydown', e => {
-    if (open || chosen.key(e) || !(e.ctrlKey || e.metaKey) || e.altKey) return;
+    // In the field of a property the keys are for its words, not for the page around it.
+    if (open || activeProp || chosen.key(e) || !(e.ctrlKey || e.metaKey) || e.altKey) return;
     const key = e.key.toLowerCase();
     if (key === 'z' && !e.shiftKey) {
       e.preventDefault();
