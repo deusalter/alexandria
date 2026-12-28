@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // One chapter of a novel by itself: from the keyboard in the Studio and out of the list on Export, with the number it has in
-// the whole and without the pages at the front of a book. Export keeps the chapter you were writing in one press away.
+// the whole and without the pages at the front of a book. Export opens at the chapter you were writing in.
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -48,11 +48,11 @@ try {
   const pages = async (which) => { await p.waitForFunction((which) => new RegExp(which).test(document.querySelector('.press-where')?.textContent || '') && !document.querySelector('.press-frame.coming'), which); return p.locator('.press-asks .menu-word > button').first().innerText().then((x) => x.replace(/\s+/g, ' ')); };
   const studio = async (n) => { await p.goto(`${base}/ui/index.html?theme=mordant&light=day&nohint#studio/${MS}/${n}`); await p.waitForSelector('.cm-content:focus'); };
 
-  await check('Ctrl P in the Studio opens the chapter you are in, and All brings the whole with a way back to that chapter', async () => {
+  await check('Ctrl P in the Studio opens the chapter you are in, and All brings the whole, still at that chapter', async () => {
     await studio('04'); await p.keyboard.press('Control+p'); await pages('Of Lamps');
     equal([await p.locator('.press-no').innerText(), await p.evaluate(() => { const b = document.querySelector('.press-ask.one button'); return b.getBoundingClientRect().height < 40; })], ['1 of 5', true], 'Its pages, and its long name on one line');
     await p.locator('.press-ask.one button').click(); await p.getByRole('menuitemradio', { name: 'All', exact: true }).click();
-    await p.waitForFunction(() => /of (\d+)/.exec(document.querySelector('.press-no').textContent)?.[1] > 9); await p.click('.press-return'); equal(await pages('Of Lamps'), 'Chapters: All', 'What is chosen');
+    await p.waitForFunction(() => /of (\d+)/.exec(document.querySelector('.press-no').textContent)?.[1] > 9); equal(await pages('Of Lamps'), 'Chapters: All', 'What is chosen');
   });
 
   await check('what you wrote last is on the pages, also when you ask for them in the same breath', async () => {
@@ -60,8 +60,8 @@ try {
     await p.keyboard.type('Zebras. '); await p.keyboard.press('Control+p'); await pages('Morning'); const seen = await p.evaluate(() => document.querySelector('.press-frame').contentDocument.body.textContent.replaceAll('\u00ad', '').includes('Zebras')); equal(seen, true, 'The first words'); await p.unroute('**/api/manuscripts/*/draft');
   });
 
-  await check('Ctrl E opens the whole at the beginning, and a chapter chosen there is what Save saves', async () => {
-    await studio('02'); await p.keyboard.press('Control+e'); await p.waitForSelector('.press-return'); equal(await p.locator('.press-track').getAttribute('aria-valuenow'), '1', 'the beginning'); await p.click('.press-return'); equal(await pages('The Glass'), 'Chapters: All', 'What is chosen');
+  await check('Ctrl E opens the whole where you were writing, and a chapter chosen there is what Save saves', async () => {
+    await studio('02'); await p.keyboard.press('Control+e'); equal(await pages('The Glass'), 'Chapters: All', 'What is chosen');
     await p.locator('.press-ask.one button').click(); await p.getByRole('menuitemradio', { name: 'Chapter 3', exact: true }).click(); await p.waitForFunction(() => /of [1-9]$/.test(document.querySelector(".press-no").textContent));
     const asked = p.waitForRequest((r) => r.method() === 'POST' && r.url().includes('/api/export/manuscript/')); await p.route('**/api/export/manuscript/**', (r) => r.fulfill({ status: 200, body: 'x' })); await p.getByRole('button', { name: 'Save', exact: true }).click();
     equal(JSON.parse((await asked).postData()).chapterNumbers, [9], 'What is saved');

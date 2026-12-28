@@ -14,14 +14,14 @@ export async function prepare(dir) {
   fs.writeFileSync(path.join(at, 'manuscript.json'), JSON.stringify({ id, chapters, title: 'The Sound', byline: 'Robin Lake', kind: 'novel' }));
 }
 export default async ({ page }) => {
-  await page.evaluate(async id => {
-    (await import('/ui/js/store.js')).store.set('last.studio', id + '/02');
-    location.hash = '#export/' + id;
+  await page.evaluate(id => { location.hash = '#studio/' + id + '/02'; }, id);
+  await page.waitForSelector('.cm-content:focus'); await page.keyboard.press('Control+e');
+  await page.evaluate(() => {
     window.alexandriaDesktop = {
       onExportFinished(url, done) { window.complete = done; return () => {}; },
       async revealExport() { return true; },
     };
-  }, id);
+  });
   await page.waitForSelector('.press-return:visible');
   const [file] = await Promise.all([page.waitForEvent('download'), page.click('.press-do .primary')]);
   await file.path();

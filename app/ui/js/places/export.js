@@ -5,12 +5,18 @@ import { A, api } from '../archive.js';
 import { h } from '../dom.js';
 import { nothing } from '../pieces.js';
 import { state } from '../state.js';
+import { behind, parse } from '../router.js';
 import { store } from '../store.js';
 import { emit, on } from '../bus.js';
 import { handLine, handMark } from '../whole.js';
 
-/** The number of the chapter that you were in last in the Studio. */
-const writing = (id) => { const [of, n] = String(store.get('last.studio', '') || '').split('/'); return of === id ? Number(n) || null : null; };
+/** A book opened from its list has no Studio chapter to return to. */
+function writing(id) {
+  const hash = behind()?.hash, from = hash && parse(hash);
+  if (from && from.surface !== 'studio') return null;
+  const [of, n] = String(from?.arg || store.get('last.studio', '') || '').split('/');
+  return of === id ? Number(n) || null : null;
+}
 
 export function mount(main, route, ctx) {
   const ms = route.arg && A.get(route.arg);

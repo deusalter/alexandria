@@ -21,17 +21,18 @@ const press = (p) => p.evaluate(() => { const { at, info } = AX.state.place.pres
 const saved = async (p) => { const [d] = await Promise.all([p.waitForEvent('download', { timeout: 60000 }), p.click('.press-do .primary')]); return { name: d.suggestedFilename(), head: fs.readFileSync(await d.path()).subarray(0, 5).toString('latin1') }; };
 
 const checks = [
-  () => check('the beginning in every format, then the same chapter even across formats and a fresh visit', async () => {
-    const { p } = await open(LONG, {}, '#library');
-    await p.evaluate(async id => { (await import('/ui/js/store.js')).store.set('last.studio', id + '/02'); location.hash = '#export/' + id; }, MS);
-    await ready(p, 'pdf');
+  () => check('the chapter you came from, the beginning in one press, then the same place even across formats and a fresh visit', async () => {
+    const { p } = await open(LONG, {}, '#studio/' + MS + '/02');
+    await p.waitForSelector('.cm-content:focus'); await p.keyboard.press('Control+e'); await ready(p, 'pdf');
     const select = async id => { await p.click('.press-kinds [data-id=' + id + ']'); await ready(p, id); };
-    for (const id of ['pdf', 'epub', 'docx', 'markdown']) {
-      await select(id); equal((await press(p)).at, 1, id + ' begins at the beginning');
-      equal(await p.locator('.press-return:visible').textContent(), '↩ Mill', 'a way to the draft in ' + id);
-    }
-    await p.focus('.press-return'); await p.keyboard.press('Enter');
     const chapter = () => p.evaluate(() => { const { info, at } = AX.state.place.press; return info.starts.findLast(s => s.page <= at)?.files; });
+    for (const id of ['pdf', 'epub', 'docx', 'markdown']) {
+      await select(id); equal(await chapter(), ['02.md'], 'the Studio chapter in ' + id);
+      equal(await p.locator('.press-return:visible').textContent(), 'Beginning', 'one press to the start in ' + id);
+      await p.focus('.press-return'); await p.keyboard.press('Enter');
+      equal((await press(p)).at, 1, id + ' begins at the beginning');
+      await p.click('.press-return');
+    }
     for (const id of ['markdown', 'docx', 'epub', 'pdf']) {
       await select(id); equal(await chapter(), ['02.md'], 'brought along to ' + id);
     }
@@ -59,8 +60,8 @@ const checks = [
     await p.focus('.press-say button'); await p.keyboard.press('Enter');
     ok(await p.evaluate(() => window.shown === window.pending.url && window.shown.startsWith('blob:')), 'the completed download');
   }),
-  () => check('the book lies open at its half title, and turns by key, by hand and along its length', async () => {
-    const { p } = await open(); await ready(p, 'pdf'); let x = await press(p); equal(x.starts, ['Rain', 'Mill', 'Weir'], 'chapters'); equal(x.over, 0, 'nothing runs off a page'); equal([x.at, await p.textContent('.press-where')], [1, ''], 'before the first chapter'); const was = x.at;
+  () => check('the book lies open at its first chapter, and turns by key, by hand and along its length', async () => {
+    const { p } = await open(); await ready(p, 'pdf'); let x = await press(p); equal(x.starts, ['Rain', 'Mill', 'Weir'], 'chapters'); equal(x.over, 0, 'nothing runs off a page'); equal(await p.textContent('.press-where'), 'Rain', 'where'); const was = x.at;
     await p.keyboard.press('ArrowRight'); equal((await press(p)).at, was + 1, 'on'); await p.keyboard.press('End'); equal((await press(p)).at, x.count, 'the end'); await p.keyboard.press('Home'); equal((await press(p)).at, 1, 'the start');
     const box = await p.locator('.press-hold').boundingBox(); await p.mouse.click(box.x + box.width * .8, box.y + 200); equal((await press(p)).at, 2, 'a page pressed'); const r = await p.locator('.press-track').boundingBox(); await p.mouse.click(r.x + r.width - 1, r.y + r.height / 2); equal((await press(p)).at, x.count, 'along it');
     const seen = () => p.evaluate(() => document.querySelector('.press-frame').checkVisibility({ opacityProperty: true })); await p.keyboard.press('z'); equal([await p.textContent('.press-near'), await seen()], ['Whole', true], 'closer, and there to be seen'); await p.keyboard.press('Escape'); equal(await p.textContent('.press-near'), 'Enlarge', 'Esc steps back'); ok(await p.evaluate(() => location.hash.startsWith('#export')), 'and stays');
@@ -68,7 +69,6 @@ const checks = [
   () => check('the length of the book is one line in the hand of the theme: it swells where a chapter begins, and the one you are at has the colour', async () => {
     const { p } = await open(); await ready(p, 'pdf'); await p.waitForSelector('.press-own path', { state: 'attached' }); await p.waitForSelector('.press-kinds [data-id=pdf] path', { state: 'attached' });
     const lit = () => p.evaluate(() => { const { info } = AX.state.place.press, s = getComputedStyle(document.querySelector('.press-track')), near = (x, k) => { const by = (x.page - 1) / (info.count - 1) - s.getPropertyValue(k); return by > 0 && by < .05; }, at = info.starts.findIndex((x) => near(x, '--from')), next = info.starts[at + 1]; return [info.starts[at]?.title, next ? near(next, '--to') : s.getPropertyValue('--to') > 1]; });
-    await p.focus('.press-track'); while (!await p.textContent('.press-where')) await p.keyboard.press('ArrowRight');
     equal(await lit(), ['Rain', true], 'the first'); await p.keyboard.press('End'); equal(await lit(), ['Weir', true], 'the last, to the end of the book'); await p.keyboard.press('Home'); equal(await lit(), [undefined, false], 'before the first none has it');
     const wide = await p.evaluate(() => { const a = document.querySelector('.press-track').getBoundingClientRect(), b = document.querySelector('.press-hold').getBoundingClientRect(); return [Math.abs(a.left - b.left) < 1, Math.abs(a.right - b.right) < 1]; }); equal(wide, [true, true], 'as long as the table the book lies on');
     const drawn = () => p.evaluate(() => [document.querySelector('.press-own').innerHTML, document.querySelector('.press-kinds [aria-checked=true] svg').innerHTML, document.querySelector('.press-at').innerHTML]), was = await drawn(); await p.evaluate(async () => (await import('/ui/js/themes.js')).setTheme('tacet'));
@@ -221,7 +221,6 @@ const checks = [
       chapters: [{ n: 1, title: LONG_NAME, text: 'The sounding lead came up coated with pale clay. '.repeat(35) }],
     });
     await ready(p, 'pdf');
-    await p.focus('.press-track'); await p.keyboard.press('End');
     await p.waitForFunction(() => document.querySelector('.press-where')?.textContent?.includes('Soundings'));
     for (const [w, h, fsPx] of [[1024, 768, ''], [1280, 800, ''], [1280, 800, '20px'], [1280, 800, '24px']]) {
       await p.setViewportSize({ width: w, height: h });
