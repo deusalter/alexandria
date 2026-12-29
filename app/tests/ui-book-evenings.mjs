@@ -3,13 +3,15 @@ import { book, last, prepare, finish } from './looks/book-evenings.mjs';
 
 const t = await openReader([book, 'w-phaedrus', 'w-moby-dick', 'w-frankenstein']);
 const open = () => t.page('#reader/' + last);
-async function absent(p) {
+async function absent(p, off = false) {
   await p.keyboard.press('Home');
   await p.waitForSelector('.book-end[inert]', { state: 'attached' });
   const [response] = await Promise.all([
     p.waitForResponse(r => r.url().includes('/api/reading/sessions?book=' + book)), finish(p),
   ]);
-  equal(await response.json(), { rows: [] });
+  const { rows, active } = await response.json();
+  equal(rows, []);
+  if (off) equal(active, null);
   equal(await p.locator('.be-time:not(:empty)').count(), 0);
 }
 await t.runner.check('no reading time is inferred from opening the end', async () => {
@@ -49,6 +51,6 @@ await t.runner.check('turning to the suggestions keeps the line on their page an
 await t.runner.check('the private line stays away when recording is off', async () => {
   const p = await open();
   await p.evaluate(async () => (await import('/ui/js/archive.js')).api('PUT', '/api/reading/keep', { keep: false }));
-  await absent(p);
+  await absent(p, true);
 });
 await t.finish();
