@@ -46,6 +46,25 @@ try {
     const p = await open(`#library/${id}/details?edit=1`); await shelf(p); assert.equal(await p.locator('.p-words').count(), 0);
     assert.equal(await p.locator('.st-book').getAttribute('aria-label').then((x) => !!x), true); await p.context().close();
   });
+  await runner.check('with one to four books the shelf uses a broadsheet setting with display-sized titles', async () => {
+    const p = await open('#library', 'night', [1920, 1080]); await shelf(p);
+    await p.evaluate(() => document.fonts.ready);
+    const few = await p.evaluate(() => {
+      const s = document.querySelector('.shelf'), t = document.querySelector('.p-title'), w = document.querySelector('.p-words');
+      const a = document.querySelector('.p-author'), by = document.querySelector('.lib-foot .lib-by, .lib-by');
+      return {
+        cls: s.classList.contains('p-few'),
+        px: parseFloat(getComputedStyle(t).fontSize),
+        wide: w.getBoundingClientRect().width,
+        authorPx: a ? parseFloat(getComputedStyle(a).fontSize) : 0,
+        footByPx: by ? parseFloat(getComputedStyle(by).fontSize) : 0,
+      };
+    });
+    assert.equal(few.cls, true, 'small library must carry p-few');
+    assert.ok(few.px >= 30 && few.wide >= 220, `small library title too small or cramped: ${JSON.stringify(few)}`);
+    if (few.authorPx && few.footByPx) assert.ok(Math.abs(few.authorPx - few.footByPx) <= 1, `small library author size must match foot label: ${JSON.stringify(few)}`);
+    await p.context().close();
+  });
   await runner.check('by night empty-state and morning halftones never print pink where blue and vermilion meet', async () => {
     const p = await open('#errands', 'night', [1920, 1080]);
     await p.waitForSelector('canvas.no-proof');
