@@ -156,8 +156,8 @@ export function makePlanCards(o) {
     area.dispatchEvent(new Event('input', { bubbles: true }));
   }
 
-  const sendPlan = (id, n, payload) =>
-    api('PUT', `/api/manuscripts/${encodeURIComponent(id)}/plans/${Number(n)}`, payload);
+  const sendPlan = (id, n, payload, opts) =>
+    api('PUT', `/api/manuscripts/${encodeURIComponent(id)}/plans/${Number(n)}`, payload, opts);
 
   const summaryOf = (n) => {
     const p = planKeeper.planOf(msId, Number(n));

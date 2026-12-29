@@ -798,6 +798,8 @@ a.fp-row:hover b { text-decoration: underline; text-underline-offset: 3px; text-
 /* ---------- the Graph ---------- */
 .mind.graph { overflow: visible; }
 .mind .graph-stage { height: 100%; }
+.mind .graph-stage:focus:not(:focus-visible) { outline: none; }
+.mind .graph-stage:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: -2px; }
 html[data-surface=graph] #main :is(.gfoot, .gc, .gc-over, .no-words) { pointer-events: auto; }
 body.graph-wide #head { pointer-events: none; background: none; }
 body.graph-wide #head::after, body.graph-wide #head > :not(#stamp) { display: none; }
