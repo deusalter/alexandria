@@ -179,7 +179,15 @@ export function makeAsked(room) {
     const at = Math.max(0, Math.min(text.length, sel.head - s.body)), p = text.lastIndexOf('\n\n', Math.max(0, at - 1)), q = text.indexOf('\n\n', at); return { about: { n: s.n }, near: text.slice(p < 0 ? 0 : p, q < 0 ? text.length : q), from: Math.max(s.body, sel.head) };
   }
   /** The line you began stands far from here: to it, with what you wrote. */
-  function back(it) { room.to(it.item.from); const there = (n) => requestAnimationFrame(() => { if (dead || asking !== it) return; it.item.el.hidden = false; room.sides()?.place(); if (!it.item.el.hidden || !n) it.form.focus(); else there(n - 1); }); there(20); }
+  function back(it) {
+    room.see(it.item.from);
+    it.item.el.hidden = false;
+    room.sides()?.place();
+    if (!it.item.el.hidden) { it.form.focus(); return; }
+    if (room.view()?.hasFocus) room.view().contentDOM.blur();
+    const there = (n) => requestAnimationFrame(() => { if (dead || asking !== it) return; it.item.el.hidden = false; room.sides()?.place(); if (!it.item.el.hidden || !n) it.form.focus(); else there(n - 1); });
+    there(20);
+  }
   /** What you have just called for stands before you: the page comes to it as far as it must, and no further. */
   function show(it) {
     const { el } = it.item, page = room.view().scrollDOM, a = el.getBoundingClientRect(), b = page.getBoundingClientRect(), over = a.top - b.top - 34, by = room.narrow() ? 0 : over < 0 ? over : Math.max(0, Math.min(over, a.bottom - b.bottom + 26));
