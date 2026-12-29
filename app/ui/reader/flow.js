@@ -907,7 +907,7 @@ export function makeFlow(scroller, o) {
     if (type.turned || !active?.page.isConnected || strayed()) return; const d = active.page.offsetTop + into - scroller.scrollTop;
     if (Math.abs(d) > 2) { scroller.scrollTop += d; still = scroller.scrollTop; tall = scroller.scrollHeight; }
   }
-  const above = new ResizeObserver(() => { if (!dead && !suspended) pin(); });
+  const above = new ResizeObserver(() => { if (!dead && !suspended && !resized()) pin(); });
   function setActive(P, again) {
     if (active === P) return; active = P; cancelNeighbors(); for (const Q of pages.values()) Q.page?.classList.toggle('reading-now', Q === P);
     if (type.turned) {
