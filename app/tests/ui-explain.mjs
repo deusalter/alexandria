@@ -1033,6 +1033,116 @@ try {
     must(errors.length === 0, `Unexpected page errors: ${errors.join('; ')}`);
     await ctx.close();
   });
+
+  await runner.check('Crowded margin (5 and 12 signs): Explain takes the leaf in view in scrolled and facing modes at 1920 and 1280', async () => {
+    const targetBlock = longText2Blocks[0];
+    const seedExplain = async (i) => {
+      const start = Math.min(i * 12, Math.max(0, targetBlock.text.length - 16));
+      const quote = targetBlock.text.slice(start, start + 14).trim() || 'harbour';
+      const res = await fetch(`http://127.0.0.1:${agentPort}/api/summon`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Alexandria-Token': srv.token },
+        body: JSON.stringify({
+          agent: 'claude',
+          place: 'reader',
+          anchor: { workId: longWorkId, textId: longText2Id, block: targetBlock.id, start, quote, chosen: true },
+          explain: { depth: 'brief', wholePage: false },
+        }),
+      });
+      await res.text();
+    };
+
+    const verifyAt = async ({ signCount, mode, width, height }) => {
+      const ctx = await browser.newContext({ viewport: { width, height } });
+      await authenticateContext(ctx, srv);
+      const page = await ctx.newPage();
+      page.setDefaultTimeout(6000);
+      page.on('pageerror', (e) => errors.push(String(e)));
+
+      await page.route('**/api/agents', (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify([{ id: 'claude', name: 'Claude Code', installed: true }]),
+        }),
+      );
+      await page.route('**/api/summon', (route) => route.continue({ url: `http://127.0.0.1:${agentPort}/api/summon` }));
+      await page.route('**/api/conversations/**', (route) => {
+        const u = new URL(route.request().url());
+        return route.continue({ url: `http://127.0.0.1:${agentPort}${u.pathname}` });
+      });
+
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&theme=proof&light=night#reader/${longText2Id}`, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('.book .blk', { timeout: 10000 });
+      const wantTurned = mode === 'facing';
+      if (wantTurned !== (await page.locator('.book.turned').count()) > 0) {
+        await page.keyboard.press('p');
+      }
+      await page.waitForSelector(wantTurned ? '.book.turned .blk' : '.book.scrolled .blk', { timeout: 10000 });
+      await waitForCondition(async () => (await page.locator('.ex-sign').count()) >= signCount, `At least ${signCount} signs in ${mode} ${width}x${height}`, 8000);
+
+      const selRect = await selectWordsInBlock(page, `[data-block="${targetBlock.id}"]`, 20, 26);
+      must(selRect, `Selected words in ${mode} ${width}x${height} (${signCount} signs)`);
+      await page.waitForSelector('.selbar:not([hidden]) button:text-is("Explain")', { timeout: 5000 });
+      await page.click('.selbar button:text-is("Explain")');
+
+      // Must take the shared leaf and stay completely inside the window.
+      await page.waitForSelector('.at-leaf.ex-leaf:not([hidden]) .ex-turn p', { timeout: 8000 });
+      const geom = await page.evaluate((orig) => {
+        const el = document.querySelector('.at-leaf.ex-leaf');
+        const r = el?.getBoundingClientRect();
+        const foot = document.querySelector('.read-foot')?.getBoundingClientRect();
+        return {
+          inDom: Boolean(el),
+          cardCount: document.querySelectorAll('.ex-card').length,
+          r: r ? { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height } : null,
+          footTop: foot && foot.height > 0 ? foot.top : window.innerHeight,
+          innerWidth: window.innerWidth,
+          innerHeight: window.innerHeight,
+          orig,
+        };
+      }, selRect);
+      const label = `${signCount} signs, ${mode}, ${width}x${height}`;
+      must(geom.inDom && geom.r, `Expected .at-leaf.ex-leaf (${label}): ${JSON.stringify(geom)}`);
+      must(geom.cardCount === 0, `Crowded margin must use leaf, not .ex-card (${label})`);
+      must(geom.r.top >= 0 && geom.r.bottom <= geom.innerHeight + 1 && geom.r.bottom <= geom.footTop + 2, `Leaf vertically inside window (${label}): ${JSON.stringify(geom)}`);
+      must(geom.r.left >= 0 && geom.r.right <= geom.innerWidth + 1 && geom.r.height >= 80, `Leaf horizontally inside window and tall enough (${label}): ${JSON.stringify(geom)}`);
+      const overlapsY = geom.r.top < geom.orig.bottom - 2 && geom.r.bottom > geom.orig.top + 2;
+      const overlapsX = geom.r.left < geom.orig.right - 2 && geom.r.right > geom.orig.left + 2;
+      must(!(overlapsX && overlapsY), `Leaf must not cover the chosen words (${label}): ${JSON.stringify(geom)}`);
+
+      await page.keyboard.press('Escape');
+      await waitForCondition(async () => (await page.locator('.at-leaf.ex-leaf:not([hidden])').count()) === 0, `Closed leaf (${label})`, 4000);
+
+      // Reopening an existing sign from the crowded margin also opens the leaf in view.
+      await page.locator('.ex-sign .ex-sign-btn:visible').first().click();
+      await page.waitForSelector('.at-leaf.ex-leaf:not([hidden]) .ex-turn p', { timeout: 6000 });
+      const reopened = await page.evaluate(() => {
+        const r = document.querySelector('.at-leaf.ex-leaf')?.getBoundingClientRect();
+        return r ? { top: r.top, bottom: r.bottom, left: r.left, right: r.right, h: r.height, iw: window.innerWidth, ih: window.innerHeight } : null;
+      });
+      must(reopened && reopened.top >= 0 && reopened.bottom <= reopened.ih + 1 && reopened.left >= 0 && reopened.right <= reopened.iw + 1 && reopened.h >= 80,
+        `Reopened sign must be inside window (${label}): ${JSON.stringify(reopened)}`);
+      await page.keyboard.press('Escape');
+      await ctx.close();
+    };
+
+    for (let i = 0; i < 5; i++) await seedExplain(i);
+    for (const [width, height] of [[1920, 1080], [1280, 800]]) {
+      for (const mode of ['scrolled', 'facing']) {
+        await verifyAt({ signCount: 5, mode, width, height });
+      }
+    }
+
+    for (let i = 5; i < 12; i++) await seedExplain(i);
+    for (const [width, height] of [[1920, 1080], [1280, 800]]) {
+      for (const mode of ['scrolled', 'facing']) {
+        await verifyAt({ signCount: 12, mode, width, height });
+      }
+    }
+
+    must(errors.length === 0, `Unexpected page errors: ${errors.join('; ')}`);
+  });
 } finally {
   if (browser) await browser.close().catch(() => {});
   if (srv) await srv.stop().catch(() => {});
