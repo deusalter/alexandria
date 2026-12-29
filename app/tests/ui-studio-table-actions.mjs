@@ -304,6 +304,7 @@ await check('Notes chooser opened from the left bar anchors beside the bar inste
   const p = t.watch(await (await t.context()).newPage());
   await p.setViewportSize({ width: 1920, height: 1080 });
   await p.goto(`${a.base}/ui/index.html?theme=proof&light=night&nohint&nav=left#studio/${t.MS}/table`, { timeout: 45000 });
+  await p.waitForSelector('.tb-way-notes', { state: 'attached' });
   await p.waitForSelector('#rail-here.is-studio .rh-studio-notes');
   await p.click('#rail-here.is-studio .rh-studio-notes');
   await p.waitForSelector('.tb-notes-leaf:not([hidden]) .tb-notes-leaf-item');
