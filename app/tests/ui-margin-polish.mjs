@@ -309,6 +309,171 @@ try {
     }
   });
 
+  await runner.check('Focused margin note written while Explain stands stays visible and clear of the Explain leaf', async () => {
+    for (const [theme, light] of [['proof', 'night'], ['legenda', 'night']]) {
+      await page.setViewportSize({ width: 1920, height: 1080 });
+      await page.goto(`${base}/ui/index.html?fresh&theme=${theme}&light=${light}#reader/${textId}`, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('.book .blk');
+      if (!await page.locator('.book.turned').count()) {
+        await page.keyboard.press('p');
+        await page.waitForSelector('.book.turned .blk');
+      }
+      await page.keyboard.press('ArrowRight');
+      await page.waitForTimeout(150);
+
+      // Find two distinct visible blocks on the left page of the spread.
+      const blocks = await page.evaluate(() => {
+        const col = document.querySelector('.book .column').getBoundingClientRect();
+        const mid = col.left + col.width / 2;
+        return [...document.querySelectorAll('.book [data-block]')]
+          .filter((b) => {
+            const r = b.getBoundingClientRect();
+            return r.width > 40 && r.height > 20 && r.left >= col.left - 2 && r.right < mid - 4 && r.top >= col.top && r.bottom <= col.bottom;
+          })
+          .map((b) => b.dataset.block);
+      });
+      assert.ok(blocks.length >= 2, `${theme}: need >=2 visible left-page blocks: ${JSON.stringify(blocks)}`);
+
+      const selectBlock = (blockId, offset = 0) => page.evaluate(([id, off]) => {
+        const b = document.querySelector(`[data-block="${id}"]`);
+        const w = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);
+        while (w.nextNode()) {
+          const n = w.currentNode;
+          if (n.length >= off + 18 && !n.parentElement.closest('.pn')) {
+            const r = document.createRange();
+            r.setStart(n, off); r.setEnd(n, off + 16);
+            const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+            return true;
+          }
+        }
+        return false;
+      }, [blockId, offset]);
+
+      assert.equal(await selectBlock(blocks[0], 0), true, `${theme}: select first block`);
+      await page.waitForSelector('.selbar:not([hidden]) button:text-is("Explain")');
+      await page.click('.selbar button:text-is("Explain")');
+      await page.waitForSelector('.ex-leaf .ex-turn p');
+
+      // Select words in the second block and click Note in .selbar with the mouse while Explain stands.
+      assert.equal(await selectBlock(blocks[1], 6), true, `${theme}: select second block`);
+      await page.waitForSelector('.selbar:not([hidden]) button:text-is("Note")');
+      const noteBtnBox = await page.locator('.selbar button:text-is("Note")').boundingBox();
+      await page.mouse.click(noteBtnBox.x + noteBtnBox.width / 2, noteBtnBox.y + noteBtnBox.height / 2);
+      await page.waitForFunction(() => document.activeElement?.matches('.book .margin .note .nt'));
+      await page.keyboard.type('Visible while Explain stands.');
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+
+      const state = await page.evaluate(() => {
+        const nt = document.activeElement;
+        const note = nt?.closest('.note');
+        const leaf = document.querySelector('.ex-leaf:not([hidden])');
+        const nr = note?.getBoundingClientRect();
+        const lr = leaf?.getBoundingClientRect();
+        const overlaps = Boolean(nr && lr && nr.left < lr.right - 1 && nr.right > lr.left + 1 && nr.top < lr.bottom - 1 && nr.bottom > lr.top + 1);
+        return {
+          text: nt?.innerText?.trim() || '',
+          opacity: note ? parseFloat(getComputedStyle(note).opacity) : 0,
+          hasAside: Boolean(note?.classList.contains('leaf-aside')),
+          leafOpen: Boolean(leaf),
+          overlaps,
+          nr: nr ? { l: Math.round(nr.left), t: Math.round(nr.top), r: Math.round(nr.right), b: Math.round(nr.bottom) } : null,
+          lr: lr ? { l: Math.round(lr.left), t: Math.round(lr.top), r: Math.round(lr.right), b: Math.round(lr.bottom) } : null,
+        };
+      });
+      assert.equal(state.text, 'Visible while Explain stands.', `${theme}: note has typed text: ${JSON.stringify(state)}`);
+      assert.equal(state.hasAside, false, `${theme}: focused note must never get leaf-aside: ${JSON.stringify(state)}`);
+      assert.equal(state.opacity, 1, `${theme}: focused note must remain fully visible (opacity 1): ${JSON.stringify(state)}`);
+      assert.equal(state.overlaps, false, `${theme}: Explain leaf must move clear of focused note: ${JSON.stringify(state)}`);
+
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(100);
+      if (await page.locator('.ex-leaf').count()) {
+        await page.keyboard.press('Escape');
+        await page.waitForSelector('.ex-leaf', { state: 'detached' });
+      }
+    }
+  });
+
+  await runner.check('Quick Ask in narrow margin: close button never covers Ask, placeholder fits, and real mouse press in middle of Ask submits', async () => {
+    for (const [theme, light, width, height] of [
+      ['proof', 'night', 1920, 1080],
+      ['mordant', 'day', 1920, 1080],
+      ['legenda', 'night', 1920, 1080],
+      ['proof', 'night', 1280, 800],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await page.goto(`${base}/ui/index.html?fresh&theme=${theme}&light=${light}#reader/${textId}`, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('.book .blk');
+      if (!await page.locator('.book.turned').count()) {
+        await page.keyboard.press('p');
+        await page.waitForSelector('.book.turned .blk');
+      }
+      await page.keyboard.press('ArrowRight');
+      await page.waitForTimeout(150);
+
+      const picked = await page.evaluate(() => {
+        const col = document.querySelector('.book .column').getBoundingClientRect();
+        const mid = col.left + col.width / 2;
+        for (const b of document.querySelectorAll('.book [data-block]')) {
+          const w = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);
+          while (w.nextNode()) {
+            const n = w.currentNode;
+            if (n.length < 30 || n.parentElement.closest('.pn')) continue;
+            const r = document.createRange();
+            r.setStart(n, 0); r.setEnd(n, 20);
+            const br = r.getBoundingClientRect();
+            if (br.width > 20 && br.left >= col.left && br.right < mid - 8 && br.top >= col.top && br.bottom <= col.bottom) {
+              const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+              return true;
+            }
+          }
+        }
+        return false;
+      });
+      assert.equal(picked, true, `${theme} ${width}: select words on left page`);
+      await page.keyboard.press('Shift+A');
+      await page.waitForSelector('.qk-leaf:not([hidden]) .qk-line');
+
+      const geom = await page.evaluate(() => {
+        const leaf = document.querySelector('.qk-leaf:not([hidden])');
+        const closeBtn = leaf.querySelector('.lf-close');
+        const askBtn = leaf.querySelector('.qk-send');
+        const input = leaf.querySelector('.qk-line');
+        const cr = closeBtn.getBoundingClientRect();
+        const ar = askBtn.getBoundingClientRect();
+        const ir = input.getBoundingClientRect();
+        const overlaps = cr.left < ar.right - 0.5 && cr.right > ar.left + 0.5 && cr.top < ar.bottom - 0.5 && cr.bottom > ar.top + 0.5;
+        const centerHit = document.elementFromPoint(ar.left + ar.width / 2, ar.top + ar.height / 2);
+        // Measure placeholder text width in the input's exact font.
+        const cs = getComputedStyle(input);
+        const canvas = document.createElement('canvas').getContext('2d');
+        canvas.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+        const phW = Math.ceil(canvas.measureText(input.placeholder || '').width);
+        const innerW = Math.floor(ir.width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight));
+        return {
+          narrow: leaf.classList.contains('is-narrow'),
+          overlaps,
+          hitIsAsk: Boolean(centerHit && (centerHit === askBtn || askBtn.contains(centerHit))),
+          phW,
+          innerW,
+          askCenter: { x: ar.left + ar.width / 2, y: ar.top + ar.height / 2 },
+        };
+      });
+      assert.equal(geom.overlaps, false, `${theme} ${width}: close button must not overlap Ask: ${JSON.stringify(geom)}`);
+      assert.equal(geom.hitIsAsk, true, `${theme} ${width}: middle of Ask must hit Ask, not close: ${JSON.stringify(geom)}`);
+      assert.ok(geom.innerW >= geom.phW - 2, `${theme} ${width}: placeholder must fit inside input (${geom.phW}px vs ${geom.innerW}px)`);
+
+      await page.keyboard.type('What is the tide doing?');
+      await page.mouse.click(geom.askCenter.x, geom.askCenter.y);
+      await page.waitForSelector('.qk-leaf:not([hidden]) .qk-ans p', { timeout: 10000 });
+      const ans = await page.locator('.qk-leaf .qk-ans').innerText();
+      assert.ok(ans.trim().length > 0, `${theme} ${width}: real mouse click on Ask must submit and return an answer`);
+
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.qk-leaf', { state: 'detached' });
+    }
+  });
+
   await runner.check('zero uncaught page errors', () => assert.equal(errors.length, 0, errors.join(' | ')));
   await ctx.close();
 } finally {
