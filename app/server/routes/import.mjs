@@ -141,7 +141,8 @@ async function handleQueueEnqueue(req, res, { archiveDir, query, httpError, read
       : 'book.epub';
   const into = (query.get('in') || '').trim();
   const collections = into ? [into] : parseCollectionsHeader(req.headers['x-collections']);
-  const item = await queue.enqueueBuffer(buf, filename, { collections });
+  const item = await queue.enqueueBuffer(buf, filename, { collections, upload: req.headers['x-upload-id'] });
+  if (!item) return sendJson(res, 200, { item: null, items: [], cancelled: true });
   sendJson(res, 202, { item, items: [item] });
 }
 
@@ -386,6 +387,7 @@ export const routes = [
     path: '/api/import/cancel-all',
     async handler(req, res, { archiveDir, readRawBody, httpError, sendJson }) {
       const raw = await readRawBody(req, 64 * 1024);
+      let upload;
       let includeReading = false;
       let dismiss = false;
       const txt = raw.toString('utf8').trim();
@@ -401,12 +403,13 @@ export const routes = [
           if (!body || typeof body !== 'object' || Array.isArray(body)) {
             throw httpError(400, 'Request body must be a JSON object.');
           }
+          upload = body.upload;
           includeReading = Boolean(body.includeReading);
           dismiss = Boolean(body.dismiss);
         }
       }
       const queue = getImportQueue(archiveDir);
-      const result = await queue.cancelAllWaiting({ includeReading, dismiss });
+      const result = await queue.cancelAllWaiting({ includeReading, dismiss, upload });
       sendJson(res, 200, result);
     },
   },
