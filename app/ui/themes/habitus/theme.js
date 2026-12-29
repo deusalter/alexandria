@@ -118,7 +118,8 @@ kit.registerTheme({
             }
           }
           if (far(w) > 0) book.append(h('i', { class: 'hb-far', 'aria-hidden': 'true', style: { width: Math.round(far(w) * 100) + '%' } }));
-          if (!w.offered && (far(w) > 0 || /reading|read/i.test(w.status || ''))) book.append(h('i', { class: 'hb-mark hb-h', 'aria-hidden': 'true' }));
+          const opened = Math.max(Date.parse(w.lastOpened) || 0, kit.store.when('place.' + w.id) || 0, kit.store.when('last.' + w.id) || 0);
+          if (!w.offered && (far(w) > 0 || /^(?:reading|read)$/i.test(w.status || '') || (opened > 0 && (Date.now() - opened) / 864e5 <= 21))) book.append(h('i', { class: 'hb-mark hb-h', 'aria-hidden': 'true' }));
         },
         row: (at, { floor }) => { if (!ctx.plate && !ctx.alone) at.append(h('i', { class: 'hb-shelf-rule', style: { top: floor + 'px' } })); },
       });
