@@ -148,6 +148,12 @@ function isHomeRoute(route, manuscripts) {
   return !arg && manuscripts?.length && !(manuscripts.some(m => m.id === id) && store.get('writtenDay.' + id, '') === new Date().toDateString());
 }
 
+const homeManuscriptId = () => {
+  const ids = (A.manuscripts || []).map(m => m.id);
+  const lastId = String(store.get('last.studio', '') || '').split('/')[0];
+  return (lastId && ids.includes(lastId) && lastId) || ids[0] || '';
+};
+
 export function mount(main, route, shell) {
   let settling = null; // until the writing, or the title of a new piece, has the caret
   const wantProjects = isProjectsRoute(route);
@@ -157,6 +163,13 @@ export function mount(main, route, shell) {
   const begun = route.arg ? null : awaited(A.manuscripts, store);
   if (begun) store.set('last.studio', begun.id + '/' + nn(1));
   const wantHome = !wantProjects && !wantFolder && !wantTable && !begun && isHomeRoute(route, A.manuscripts);
+  if (wantHome && !route.arg) {
+    const msId = homeManuscriptId();
+    if (msId) {
+      shell.replace('#studio/' + msId + '/home');
+      route = state.route;
+    }
+  }
   const wantOther = wantHome || wantProjects || wantFolder || wantTable;
   if (now) { clearTimeout(now.leaving); main.append(now.host); }
   const at = route.query.get('at') || route.query.get('line');

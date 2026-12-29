@@ -69,12 +69,14 @@ export function mount(main, r, ctx) {
   else if (kind === 'f') contents(P);
   else if (!kind && !hand.layout.lists['human-memory']) {
     if (!isMoving() && knownHasNotes() === false && !lastOpenedNote() && hasDaybookEntries()) {
+      ctx.replace('#human-memory', { state: { front: true } });
       mountDaybook();
       const dayLink = P.col.querySelector('.nc-day');
       if (dayLink) { dayLink.classList.add('on'); dayLink.setAttribute('aria-current', 'page'); }
     } else {
       openDefault(P, () => {
         if (!P.page.isConnected) return;
+        ctx.replace('#human-memory', { state: { front: true } });
         mountDaybook();
         const dayLink = P.col.querySelector('.nc-day');
         if (dayLink) { dayLink.classList.add('on'); dayLink.setAttribute('aria-current', 'page'); }
