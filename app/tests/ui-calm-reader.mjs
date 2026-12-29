@@ -125,7 +125,7 @@ try {
     // Press beside on Search button in .read-foot while Contents is open switches straight to Search on one press
     await btn.click();
     await page.waitForSelector('.page-panel:not([hidden])');
-    await page.locator('.read-foot button', { hasText: 'Search' }).click();
+    await page.locator('.read-foot button', { hasText: 'Find' }).click();
     const afterSearchSwitch = await page.evaluate(() => ({
       contentsHidden: document.querySelector('.page-panel:not(.word-panel)').hidden,
       searchExpanded: document.querySelectorAll('.read-foot button')[1]?.getAttribute('aria-expanded'),

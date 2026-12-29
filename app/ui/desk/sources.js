@@ -42,7 +42,7 @@ export function makeSources(given) {
   const field = h('input', { type: 'text', class: 'pp-find', 'aria-label': 'Find or add a source', placeholder: 'Find, DOI or ISBN', autocomplete: 'off', spellcheck: 'false', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'src-list' });
   const styled = h('div', { class: 'src-style' }), top = h('div', { class: 'pp-top' }, field, styled), rows = h('div', { class: 'pp-list', id: 'src-list', role: 'listbox', tabindex: '-1', 'aria-label': 'Sources' });
   const file = h('input', { type: 'file', multiple: true, hidden: true, accept: '.bib,.ris,.json,.zip,.csl,.txt', onchange: () => { bring([...file.files]); file.value = ''; } });
-  const act = (word, fn) => h('button', { type: 'button', onclick: fn }, word), foot = h('div', { class: 'pp-foot' }, act('New', () => fresh()), act('Import', () => file.click()), act('Export', () => out()), file), taking = foot.children[2];
+  const act = (word, fn) => h('button', { type: 'button', onclick: fn }, word), foot = h('div', { class: 'pp-foot' }, act('New', () => fresh()), act('Import', () => file.click()), act('Bibliography', () => out()), file), taking = foot.children[2];
   const lacking = h('button', { type: 'button', class: 'src-lacking', 'aria-pressed': 'false', hidden: true, onclick: () => { unfinished = !unfinished; chosen = null; draw(); } }), said = h('p', { class: 'src-said', role: 'status' });
   const el = o.page ? h('div', { class: 'page sources even' }, h('aside', { class: 'src-side', 'aria-label': 'Sources' }, h('h1', null, 'Sources'), top, lacking, foot, said), rows)
     : h('aside', { class: 'page-panel even desk-panel src-panel', 'aria-label': 'Sources', tabindex: '-1', hidden: true }, top, rows, foot);

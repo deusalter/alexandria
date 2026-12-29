@@ -112,29 +112,48 @@ function showMenu(btn, dir) {
 }
 
 let paintedTheme = '';
-const waysEls = (root = document) => [root.querySelector('#back'), root.querySelector('#forward')];
+const waysPairs = (root = document) => {
+  if (root === document) {
+    const out = [];
+    const main = [document.getElementById('back'), document.getElementById('forward')];
+    if (main[0] || main[1]) out.push(main);
+    const rail = [document.getElementById('rail-back'), document.getElementById('rail-forward')];
+    if (rail[0] || rail[1]) out.push(rail);
+    return out;
+  }
+  const b = root.querySelector('#back, #rail-back'), f = root.querySelector('#forward, #rail-forward');
+  return b || f ? [[b, f]] : [];
+};
 
 /** Draws the Back and Forward glyphs in the active theme's manner. */
 export function paintWays(theme, root = document) {
   const name = theme || document.documentElement.dataset.theme || 'mordant';
-  const [b, f] = waysEls(root);
-  if (root === document && name === paintedTheme && b?.firstElementChild && f?.firstElementChild) return;
+  const pairs = waysPairs(root);
+  if (root === document && name === paintedTheme && pairs.length && pairs.every(([b, f]) => (!b || b.firstElementChild) && (!f || f.firstElementChild))) return;
   if (root === document) paintedTheme = name;
-  if (b) b.replaceChildren(makeSvg(name, 'back'));
-  if (f) f.replaceChildren(makeSvg(name, 'forward'));
+  for (const [b, f] of pairs) {
+    if (b) b.replaceChildren(makeSvg(name, 'back'));
+    if (f) f.replaceChildren(makeSvg(name, 'forward'));
+  }
 }
 
 /** Updates Back and Forward enabled state, hover titles, and screen-reader labels. */
 export function drawWays(root = document) {
-  const [b, f] = waysEls(root);
-  if (!b || !f) return;
+  const pairs = waysPairs(root);
+  if (!pairs.length) return;
   const prev = behind(), next = ahead(), beside = Boolean(history.state?.besideNote);
-  b.disabled = !prev && !beside;
   const backLabel = beside ? 'Back to ' + (trail.entries[trail.at] ? stepName(trail.entries[trail.at]) : 'page') : prev ? 'Back to ' + stepName(prev) : 'Back';
-  put(b, { ...keyed(navKey('back'), backLabel), 'aria-label': backLabel });
-  f.disabled = !next;
   const fwdLabel = next ? 'Forward to ' + stepName(next) : 'Forward';
-  put(f, { ...keyed(navKey('forward'), fwdLabel), 'aria-label': fwdLabel });
+  for (const [b, f] of pairs) {
+    if (b) {
+      b.disabled = !prev && !beside;
+      put(b, { ...keyed(navKey('back'), backLabel), 'aria-label': backLabel });
+    }
+    if (f) {
+      f.disabled = !next;
+      put(f, { ...keyed(navKey('forward'), fwdLabel), 'aria-label': fwdLabel });
+    }
+  }
 }
 
 let observingTheme = false;
@@ -168,8 +187,8 @@ export function wireWays(root = document) {
     observingTheme = true;
     new MutationObserver(() => paintWays(document.documentElement.dataset.theme)).observe(document.documentElement, { attributeFilter: ['data-theme'] });
   }
-  for (const [id, dir, act] of [['back', 'back', back], ['forward', 'forward', forward]]) {
-    const btn = root.querySelector('#' + id);
+  const pairs = waysPairs(root);
+  for (const [b, f] of pairs) for (const [btn, dir, act] of [[b, 'back', back], [f, 'forward', forward]]) {
     if (!btn || btn._waysWired) continue;
     btn._waysWired = true;
     let hold = 0, start = null, held = false;

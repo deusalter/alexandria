@@ -238,7 +238,7 @@ await studioSuite(({ t, check, open, here }) => [
     };
 
     // 1. Open Notes beside, then Ask -> both stay open while typing in manuscript; Esc closes Ask first, then Notes beside
-    await p.locator('.read-foot button:text-is("Notes")').click();
+    await p.locator('.read-foot button:text-is("Reference")').click();
     await p.waitForSelector('.desk-beside:not([hidden])');
     ok(await p.locator('.desk-beside .beside-shut').isVisible(), 'Notes beside has ×');
     await p.locator('.read-foot button:text-is("Ask")').click();
@@ -258,7 +258,7 @@ await studioSuite(({ t, check, open, here }) => [
     // 2. Reverse order: open Ask, then Notes beside -> Esc closes Notes beside first, then Ask
     await p.locator('.read-foot button:text-is("Ask")').click();
     await p.waitForSelector('.thr-asking');
-    await p.locator('.read-foot button:text-is("Notes")').click();
+    await p.locator('.read-foot button:text-is("Reference")').click();
     await p.waitForSelector('.desk-beside:not([hidden])');
     await focusEd();
     await p.keyboard.press('Escape');
@@ -270,7 +270,7 @@ await studioSuite(({ t, check, open, here }) => [
 
     // 3. Nearer overlays take Esc first while Notes beside is open:
     // (a) Insert menu
-    await p.locator('.read-foot button:text-is("Notes")').click();
+    await p.locator('.read-foot button:text-is("Reference")').click();
     await p.waitForSelector('.desk-beside:not([hidden])');
     await focusEd();
     await p.locator('.read-foot button:text-is("Insert")').click();
@@ -312,7 +312,7 @@ await studioSuite(({ t, check, open, here }) => [
     await p.waitForSelector('.desk-beside[hidden]', { state: 'attached' });
 
     // Mouse × closes Ask and Notes beside
-    await p.locator('.read-foot button:text-is("Notes")').click();
+    await p.locator('.read-foot button:text-is("Reference")').click();
     await p.waitForSelector('.desk-beside:not([hidden])');
     await p.locator('.desk-beside .beside-shut').click();
     await p.waitForSelector('.desk-beside[hidden]', { state: 'attached' });

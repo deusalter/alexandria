@@ -73,7 +73,7 @@ export function mount(host, route, ctx) {
   // ---- the parts ----
   const scroller = h('div', { class: 'page-run', tabindex: '-1' }), place = h('div', { class: 'read-place' }), status = h('div', { class: 'read-status', role: 'status' });
   const word = (name, key, fn) => h('button', { type: 'button', title: `${name} (${key})`, 'aria-description': '', 'aria-keyshortcuts': ariaKeys('Alt ' + key), onclick: (e) => fn(e.currentTarget) }, name);
-  const buttons = { contents: word('Contents', 'C', (b) => togglePanel('contents', b)), search: word('Search', 'F', (b) => togglePanel('search', b)), mark: word('Bookmark', 'B', () => bookmark()), pages: word('Pages', 'P', () => togglePages()), ...(!ctx.quote && { full: word('Full', 'F11', () => toggleFull()) }), type: word('Type', 'Y', (b) => toggleType(b)) };
+  const buttons = { contents: word('Contents', 'C', (b) => togglePanel('contents', b)), search: word('Find', 'F', (b) => togglePanel('search', b)), mark: word('Bookmark', 'B', () => bookmark()), pages: word('Pages', 'P', () => togglePages()), ...(!ctx.quote && { full: word('Full', 'F11', () => toggleFull()) }), type: word('Type', 'Y', (b) => toggleType(b)) };
   const file = ctx.original?.(book.work) || null;
   let scan = !!file?.scan;
   buttons.pages.classList.add('foot-pages');
@@ -914,15 +914,22 @@ export function mount(host, route, ctx) {
     const hPx = Math.max(48, Math.ceil(r.height || foot.offsetHeight || 48));
     return r.height > 0 ? Math.min(r.top, innerHeight - hPx) : innerHeight - hPx;
   };
-  const barStripAt = (y) => {
+  const topCornerAt = (x, y) => {
+    const html = document.documentElement;
+    if (html.dataset.nav !== 'left' || html.dataset.railFolded !== 'true' || html.dataset.railPeek) return false;
+    const z = ctx.scale?.() || 1;
+    return x >= 0 && x <= Math.round(128 * z) && y >= 0 && y <= Math.round(58 * z);
+  };
+  const barStripAt = (x, y) => {
     const topH = topStripH();
     if (topH > 0 && y <= topH) return 'top';
+    if (topCornerAt(x, y)) return 'corner';
     if (y >= footStripTop()) return 'foot';
     return null;
   };
   const away = (yes) => {
     const hide = Boolean(yes && !ctx.quote && flow.type.turned && !panel.open && !look?.open && !line.open && !gotoOpen && !foot.classList.contains('saying'));
-    const inStrip = hide && !ignoreBarRest && px >= 0 && Boolean(barStripAt(py));
+    const inStrip = hide && !ignoreBarRest && px >= 0 && Boolean(barStripAt(px, py));
     root.classList.toggle('away', yes);
     if (!ctx.quote && flow.type.turned) {
       document.body.classList.toggle('book-away', hide);
@@ -956,7 +963,7 @@ export function mount(host, route, ctx) {
     if (stay) return;
     barsHeld = false;
     resting = setTimeout(() => {
-      if (!dead && !flow.leafBusy && !panel.open && !look?.open && !ctx.explainOpen?.() && !line.open && !gotoOpen && !foot.classList.contains('saying') && !foot.matches(':hover') && !foot.querySelector(':focus-visible') && !document.getElementById('head')?.matches(':hover') && !document.getElementById('head')?.querySelector(':focus-visible')) away(true);
+      if (!dead && !flow.leafBusy && !panel.open && !look?.open && !ctx.explainOpen?.() && !line.open && !gotoOpen && !foot.classList.contains('saying') && !foot.matches(':hover') && !foot.querySelector(':focus-visible') && !document.getElementById('head')?.matches(':hover') && !document.getElementById('head')?.querySelector(':focus-visible') && !document.getElementById('rail-ways')?.matches(':hover') && !document.getElementById('rail-ways')?.querySelector(':focus-visible') && !document.getElementById('rail-edge')?.matches(':hover')) away(true);
     }, flow.type.turned ? REST_BOOK : REST);
   }
   const onMove = (e) => {
@@ -964,7 +971,7 @@ export function mount(host, route, ctx) {
     if (px >= 0 && Math.abs(e.clientX - px) + Math.abs(e.clientY - py) <= 3) return;
     px = e.clientX; py = e.clientY;
     if (flow.type.turned && !ctx.quote) {
-      const strip = barStripAt(e.clientY);
+      const strip = barStripAt(e.clientX, e.clientY);
       if (ignoreBarRest) {
         // Ignore synthetic resize moves or tiny jitter on the clicked button until the pointer moves cleanly away or into a strip.
         if (performance.now() < settleUntil) return;
@@ -983,14 +990,14 @@ export function mount(host, route, ctx) {
   document.addEventListener('pointermove', onMove, { passive: true });
   const onDocPointerDown = (e) => {
     downWhileAway = flow.type.turned && !ctx.quote && document.body.classList.contains('book-away');
-    downInStrip = Boolean(downWhileAway && e.button === 0 && barStripAt(e.clientY) && !e.target?.closest?.('#finder, .menu, .ask-box, .dl-dock, .near-plate, .page-panel, .type-line, .goto-line, .word-leaf'));
+    downInStrip = Boolean(downWhileAway && e.button === 0 && barStripAt(e.clientX, e.clientY) && !e.target?.closest?.('#finder, .menu, .ask-box, .dl-dock, .near-plate, .page-panel, .type-line, .goto-line, .word-leaf'));
     if (downInStrip && !edgeWakeRaf) {
       edgeWakeRaf = requestAnimationFrame(() => { edgeWakeRaf = 0; if (!dead) wake({ stay: true }); });
     }
   };
   const onDocChromeClick = (e) => {
     if (!downWhileAway) return;
-    if (e.target?.closest?.('#head, .read-foot, .read-thread') || (downInStrip && e.target?.closest?.('.turner'))) {
+    if (e.target?.closest?.('#head, #rail-ways, #rail-edge, .read-foot, .read-thread') || (downInStrip && e.target?.closest?.('.turner'))) {
       downWhileAway = false;
       downInStrip = false;
       e.preventDefault();
@@ -1017,7 +1024,7 @@ export function mount(host, route, ctx) {
       const openOverlay = flow.active?.items.right.filter((x) => (x.kind === 'book' || x.kind === 'yours') && x.open);
       if (openOverlay?.length) { for (const x of openOverlay) x.open = false; flow.settle(flow.active); }
     }
-    if (!flow.type.turned || ctx.quote || e.button !== 0 || panel.open || line.open || look?.open || gotoOpen || !getSelection()?.isCollapsed || barStripAt(e.clientY) || e.target.closest?.('a, button, mark, summary, input, select, textarea, img, [role="button"], [role="link"], .note, .gloss, .ex-card, .ex-sign, .at-leaf, .fnote, .fnref, .plate, .selbar, .page-panel, .type-line, .goto-line, .read-foot, [contenteditable]')) { tapAt = null; return; }
+    if (!flow.type.turned || ctx.quote || e.button !== 0 || panel.open || line.open || look?.open || gotoOpen || !getSelection()?.isCollapsed || barStripAt(e.clientX, e.clientY) || e.target.closest?.('a, button, mark, summary, input, select, textarea, img, [role="button"], [role="link"], .note, .gloss, .ex-card, .ex-sign, .at-leaf, .fnote, .fnref, .plate, .selbar, .page-panel, .type-line, .goto-line, .read-foot, #rail-ways, #rail-edge, [contenteditable]')) { tapAt = null; return; }
     tapAt = { x: e.clientX, y: e.clientY, t: performance.now(), touch: e.pointerType === 'touch', inText: Boolean(e.target.closest?.('.blk, .text-head')) };
   };
   const toggleBars = () => {
@@ -1043,7 +1050,7 @@ export function mount(host, route, ctx) {
   };
   scroller.addEventListener('pointerdown', onBookDown, { passive: true });
   scroller.addEventListener('pointerup', onBookUp, { passive: true });
-  const onFocusChrome = (e) => { if (flow.type.turned && !ctx.quote && (foot.contains(e.target) || document.getElementById('head')?.contains(e.target))) wake(); };
+  const onFocusChrome = (e) => { if (flow.type.turned && !ctx.quote && (foot.contains(e.target) || document.getElementById('head')?.contains(e.target) || document.getElementById('rail-ways')?.contains(e.target) || document.getElementById('rail-edge')?.contains(e.target))) wake(); };
   document.addEventListener('focusin', onFocusChrome);
 
   // ---- keys ----

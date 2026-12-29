@@ -5,7 +5,7 @@
    Every one of the eleven themes draws this column in its own material, never a generic grey panel. */
 
 /* Inactive in top-bar mode */
-html:not([data-nav="left"]) :is(#rail-fold, #rail-here, #rail-edge, #rail-resize, #rail-face, #win-drag, .rail-resume, .rail-fill) { display: none !important; }
+html:not([data-nav="left"]) :is(#rail-fold, #rail-here, #rail-edge, #rail-ways, #rail-resize, #rail-face, #win-drag, .rail-resume, .rail-fill) { display: none !important; }
 
 /* ---------- Base left column geometry ---------- */
 html[data-nav="left"] {
@@ -266,7 +266,7 @@ html[data-nav="left"] #rail-edge:is(:hover, :focus-visible)::after {
   width: calc(4 * var(--u));
   opacity: .9;
 }
-/* Quiet unfold glyph matching #rail-fold in the top-left corner while awake; hides in facing pages and while reading/writing quietly. */
+/* Quiet unfold glyph matching #rail-fold in the top-left corner while awake; hides while reading/writing quietly. */
 html[data-nav="left"] #rail-edge svg {
   position: fixed;
   top: calc(var(--s-4) + 1 * var(--u));
@@ -279,7 +279,7 @@ html[data-nav="left"] #rail-edge svg {
   opacity: .52;
   cursor: pointer;
   pointer-events: auto;
-  transition: opacity var(--m-2), background-color var(--m-1);
+  transition: opacity var(--m-1, 120ms) var(--ease), background-color var(--m-1, 120ms);
 }
 html.desktop-mac[data-nav="left"]:not(.desktop-fullscreen) #rail-edge svg {
   top: calc(var(--s-4) + 29 * var(--u));
@@ -296,11 +296,71 @@ html[data-nav="left"] #rail-edge:focus-visible svg {
   outline-offset: 2px;
 }
 html[data-nav="left"][data-rail-peek="true"] #rail-edge svg,
-html[data-nav="left"].book-pages #rail-edge svg,
 html[data-nav="left"] body.only-page #rail-edge svg {
   display: none;
 }
 html[data-nav="left"] body:is(.writing, .quiet, .chrome-quiet, .book-away) #rail-edge:not(:hover):not(:focus-visible) svg {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Folded-corner Back & Forward beside the unfold glyph in Reader and Studio writing; pure paper when quiet/away. */
+html[data-nav="left"] #rail-ways {
+  position: fixed;
+  top: calc(var(--s-4) + 1 * var(--u));
+  left: calc(44 * var(--u));
+  z-index: 33;
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+  color: var(--ground-ink, var(--ink));
+  transition: opacity var(--m-1, 120ms) var(--ease);
+}
+html.desktop-mac[data-nav="left"]:not(.desktop-fullscreen) #rail-ways {
+  top: calc(var(--s-4) + 29 * var(--u));
+}
+html[data-nav="left"] #rail-ways[hidden],
+html[data-nav="left"][data-rail-peek="true"] #rail-ways {
+  display: none;
+}
+html[data-nav="left"] #rail-ways button {
+  width: calc(28 * var(--u));
+  min-width: 28px;
+  height: calc(30 * var(--u));
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  opacity: .52;
+  transition: opacity var(--m-1, 120ms), background-color var(--m-1, 120ms);
+}
+html[data-nav="left"] #rail-ways button svg {
+  width: calc(18 * var(--u));
+  height: calc(16 * var(--u));
+  display: block;
+}
+html[data-nav="left"] #rail-ways button:not(:disabled):is(:hover, :focus-visible) {
+  opacity: .92;
+  background: var(--wash-1);
+}
+html[data-nav="left"] #rail-ways button:disabled {
+  opacity: .24;
+  cursor: default;
+  background: none;
+}
+html[data-nav="left"] #rail-ways button:focus-visible {
+  outline: 2px solid var(--focus, var(--accent));
+  outline-offset: 2px;
+}
+html[data-nav="left"] body.only-page #rail-ways {
+  visibility: hidden;
+  pointer-events: none;
+}
+html[data-nav="left"] body:is(.writing, .quiet, .chrome-quiet, .book-away) #rail-ways:not(:hover):not(:focus-within) {
   opacity: 0;
   pointer-events: none;
 }

@@ -286,6 +286,13 @@ function updateFoldButton() {
     edgeBtn.setAttribute('aria-label', 'Show navigation');
     edgeBtn.setAttribute('aria-keyshortcuts', info['aria-keyshortcuts']);
   }
+  const railWays = document.getElementById('rail-ways');
+  if (railWays) {
+    const showCornerWays = left && isFolded() && !peeking
+      && (isReaderSurface() || isStudioWriting())
+      && !document.body.classList.contains('in-pharos');
+    railWays.hidden = !showCornerWays;
+  }
 }
 
 let lastLayoutSig = '';
@@ -1106,7 +1113,7 @@ function drawReaderRail(host, seq) {
     h('div', { class: 'rh-title', title: work.title }, work.short || work.title),
     h('div', { class: 'rh-links' },
       h('a', { href: '#human-memory/notes/' + work.id, class: 'rh-link' }, 'Notes on this book'),
-      !work.guide ? h('a', { href: '#library/' + work.id + '/details', class: 'rh-link' }, 'Details') : null,
+      !work.guide ? h('a', { href: '#library/' + work.id + '/details', class: 'rh-link' }, 'About') : null,
     ),
   );
 
@@ -1244,7 +1251,8 @@ function drawStudioRail(host, seq) {
     } else {
       const ch = lastChapterOf(ms) || chapters[0];
       const chN = ch?.n || 1;
-      go(`#studio/${ms.id}/${String(chN).padStart(2, '0')}?panel=${which}`);
+      const fromHome = state.route?.surface === 'studio' && !document.querySelector('#main .writing-page:not(.blank-sheet)');
+      go(`#studio/${ms.id}/${String(chN).padStart(2, '0')}?panel=${which}${fromHome ? '&from=home' : ''}`);
     }
     if (isOverlayMode()) setPeek(false);
   };
@@ -1869,7 +1877,7 @@ export function initRail() {
       return;
     }
     const bookPages = isLeft() && isFolded() && document.documentElement.classList.contains('book-pages');
-    railDownWhileAway = Boolean(bookPages && !peeking && e.button === 0 && inHandleBand(e.clientY) && e.clientX <= handleBandW() && !e.target?.closest?.('#finder, .menu, .ask-box, .dl-dock, .near-plate, .page-panel, .type-line, .goto-line, .word-leaf'));
+    railDownWhileAway = Boolean(bookPages && !peeking && e.button === 0 && inHandleBand(e.clientY) && e.clientX <= handleBandW() && !e.target?.closest?.('#rail-ways, #finder, .menu, .ask-box, .dl-dock, .near-plate, .page-panel, .type-line, .goto-line, .word-leaf'));
     if (railDownWhileAway) {
       cancelAnimationFrame(railWakeRaf);
       railWakeRaf = requestAnimationFrame(() => { railWakeRaf = 0; setPeek(true, { hold: true }); });
