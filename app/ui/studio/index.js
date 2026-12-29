@@ -207,14 +207,21 @@ export function mount(host, route, ctx) {
   const wayBack = (s) => { const says = 'Back to ' + (s.i === now()?.i ? 'where you were' : s.kind === 'chapter' && !essay ? generic(s.i, st()) : nameOf(s)), was = place.querySelector('.way-back'); if (was?.textContent === says) return was; return h('button', { type: 'button', class: 'way-back', ...(keyLabel('Alt ←') === 'Alt ←' ? keyed('Alt ←', nameOf(s)) : { title: nameOf(s) }) /* on a Mac ⌥ ← moves by a word */, onclick: goBack }, says); };
   const keepPlace = (s) => { store.set(PLACE, { n: s.n, kind: s.kind, at: st().selection.main.head - s.pos }); if (mine) store.set(WROTE, inChapter(Math.min(left, st().doc.length))); if (s.kind === 'chapter') store.set('last.studio', ms.id + '/' + two(s.n)); };
   const stateAt = (pos = st().selection.main.head) => { const s = section(st(), indexAt(st(), Math.min(pos, st().doc.length))); return s ? { hash: `#studio/${ms.id}/${two(s.n)}`, state: { n: s.n, kind: s.kind, at: Math.max(0, Math.min(pos, st().doc.length) - s.pos) } } : null; };
+  function tellFoot() {
+    if (dead || !view) return;
+    const s = now(); if (!s) return;
+    const t = s.kind === 'chapter' && draft.more.get(s.n)?.target, bits = [], some = chosen(); if (some) bits.push(`${num(some)} chosen`);
+    const long = bits.length; if (s.kind === 'chapter') { const n = words(s); bits.push(t ? `${num(n)} of ${num(t)}` : `${num(n)} ${n === 1 ? 'word' : 'words'}`); }
+    const d = share(); if (d && today() !== null) bits.push(`${num(today())} of ${num(d)} today`);
+    if (!days?.open) told(nameOf(s), bits.join(AND), [...bits.slice(long)]);
+  }
   function tell() {
     if (telling) return; telling = setTimeout(tellNow, 250);
   }
   const closing = () => { if (telling) { clearTimeout(telling); tellNow(); } }; addEventListener('alexandria:closing', closing);   // store.js
   function tellNow() {
-      telling = 0; if (dead || !view) return; const s = now(); if (!s) return; const t = s.kind === 'chapter' && draft.more.get(s.n)?.target, bits = [], some = chosen(); if (some) bits.push(`${num(some)} chosen`);
-      const long = bits.length; if (s.kind === 'chapter') { const n = words(s); bits.push(t ? `${num(n)} of ${num(t)}` : `${num(n)} ${n === 1 ? 'word' : 'words'}`); } const d = share(); if (d && today() !== null) bits.push(`${num(today())} of ${num(d)} today`);
-      if (!days?.open) told(nameOf(s), bits.join(AND), [...bits.slice(long)]); paint();
+      telling = 0; if (dead || !view) return; const s = now(); if (!s) return;
+      tellFoot(); paint();
       keepPlace(s); if (s.kind === 'chapter') ctx.replace?.(`#studio/${ms.id}/${two(s.n)}`, { state: { n: s.n, kind: s.kind, at: Math.max(0, st().selection.main.head - s.pos) } });
   }
   // What the foot offers goes away with its message: a keyboard that stood on it goes into the panel or line that is open, and to the text when none is.
@@ -553,7 +560,7 @@ export function mount(host, route, ctx) {
     keepUp(u);
     if ((asked || days?.open || versions?.covers) && u.transactions.some(seen)) uncover();
     if (u.docChanged && draft && chapterless()) queueMicrotask(aChapter); // an undo history kept from before it was so
-    draft.changed(u); draftVoice?.changed(u); if (aloud && !drawing) drawing = requestAnimationFrame(() => { drawing = 0; if (!dead) aloud.draw(); }); sides?.update(u); if (view && u.selectionSet) atName(); if (u.transactions.some((t) => t.scrollIntoView)) aim({ pos: st().selection.main.head, how: { y: 'nearest', yMargin: u.transactions.some((t) => t.isUserEvent('structure')) ? 96 : 5 } }); if (u.docChanged || u.selectionSet) tell();
+    draft.changed(u); draftVoice?.changed(u); if (aloud && !drawing) drawing = requestAnimationFrame(() => { drawing = 0; if (!dead) aloud.draw(); }); sides?.update(u); if (view && u.selectionSet) atName(); if (u.transactions.some((t) => t.scrollIntoView)) aim({ pos: st().selection.main.head, how: { y: 'nearest', yMargin: u.transactions.some((t) => t.isUserEvent('structure')) ? 96 : 5 } }); if (u.docChanged || u.selectionSet) { const s = now(); if (s && s.end - s.body < 60000) tellFoot(); tell(); }
     if (u.docChanged) { contents?.later(); find?.later(); if (u.transactions.some((t) => t.isUserEvent('input') || t.isUserEvent('delete') || t.isUserEvent('undo') || t.isUserEvent('redo'))) { wrote(); voicePage?.wrote(); } }
     if (type.held && u.transactions.some((t) => t.isUserEvent('input') || t.isUserEvent('delete') || (t.isUserEvent('select') && !t.isUserEvent('select.pointer')))) requestAnimationFrame(() => !dead && !find.open && hold());
   }

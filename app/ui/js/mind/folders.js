@@ -1742,8 +1742,8 @@ export async function contents(P) {
 }
 
 /** Opening Notes without an explicit destination: resume the last note at its place, or show the newest notes beside the tree. */
-export async function openDefault(P, fallbackDaybook) {
-  if (!moving) {
+export async function openDefault(P, fallbackDaybook, { front = false } = {}) {
+  if (!moving && !front) {
     const last = lastOpenedNote();
     if (last) {
       const check = await ask('/api/notes/list', { path: last }).catch(() => null);

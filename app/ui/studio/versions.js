@@ -7,7 +7,7 @@ import { h } from '../reader/set.js';
 import { compare, same } from './diff.js';
 import { bodyOf, entries, indexAt, nn, putBack, replace, section, sections, unheaded, wordsIn } from './text.js';
 
-const day = (d) => { const a = new Date(d), b = new Date(), k = (x) => x.toDateString(), y = new Date(b); y.setDate(b.getDate() - 1); return k(a) === k(b) ? 'Today' : k(a) === k(y) ? 'Yesterday' : a.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', ...(a.getFullYear() !== b.getFullYear() && { year: 'numeric' }) }); };
+const day = (d) => { const a = typeof d === 'string' && /^\d{4}-\d\d-\d\d$/.test(d.trim()) ? new Date(d.trim() + 'T12:00:00') : new Date(d), b = new Date(), k = (x) => x.toDateString(), y = new Date(b); y.setDate(b.getDate() - 1); return k(a) === k(b) ? 'Today' : k(a) === k(y) ? 'Yesterday' : a.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', ...(a.getFullYear() !== b.getFullYear() && { year: 'numeric' }) }); };
 const time = (d) => new Date(d).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 
 // o: { host, page, view, draft, width(), go(pos), nameOf(section), num(n), say(text, act), announce(words), undo(), onClose(from) }
