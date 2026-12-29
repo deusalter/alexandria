@@ -4,7 +4,7 @@ import '../book-pages-browser.js';
 import { openQuickAsk } from '../ask.js';
 import { voice } from '../aloud.js';
 import { A, agentName, api, canOpen, defaultText, isChapter, keepChapter, openBook, openChapter, putNote } from '../archive.js';
-import { askOpen, closeAsk, openAsk } from '../ask.js';
+import { askOpen, closeAsk, openAsk, openQuestionHere } from '../ask.js';
 import { closeExplain, explainActiveId, explainGloss, explainKey, explainOpen, openExplain } from '../explain.js';
 import { on } from '../bus.js';
 import { h, lead, looks } from '../dom.js';
@@ -15,7 +15,7 @@ import { agentGloss, answersFor, drawFurniture, drawOpening, said } from '../pag
 import { bookEnd } from './book-end.js';
 import { announce, emptyState, nothing, toast } from '../pieces.js';
 import { readOn, readThrough } from '../read.js';
-import { behind, go, lastText } from '../router.js';
+import { behind, go, readableId, readerTarget } from '../router.js';
 import { scale, textZoom } from '../scale.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
@@ -172,6 +172,13 @@ const context = shell => ({
   furniture: P => { if (state.route.surface === 'reader') drawFurniture(P); },
   opens: (P, work, part) => { if (state.route.surface === 'reader') drawOpening(P, work, part); },
   ask: sel => { closeExplain({ silent: true }); const s = getSelection(); s.removeAllRanges(); s.addRange(sel.range); openAsk({ unchosen: Boolean(sel.unchosen) }); },
+  openQuestion: saved => {
+    if (!saved) return;
+    if (saved.two) { go('#two/' + saved.id); return; }
+    if (saved.kind === 'explain') { closeAsk(); now?.reader?.explainSaved?.(saved); return; }
+    closeExplain({ silent: true });
+    openQuestionHere(saved);
+  },
   explain: opts => { closeAsk(); return openExplain(opts); },
   explainOpen,
   explainId: explainActiveId,
@@ -191,10 +198,8 @@ const context = shell => ({
 
 // ---------- what to open ----------
 /** What an address opens: the chapter or book it names, else the chapter you had last, else the first book with chapters. */
-const chaptersIn = work => work.chapterCount ?? (work.anchorTexts || []).length;
-const indexing = () => Boolean(A.meta && A.meta.indexing && A.meta.indexing.active);
-const readable = id => canOpen(id) && (isChapter(id) || (A.typeOf(id) === 'work' && (chaptersIn(A.get(id)) > 0 || (indexing() && !A.isWorkTextsLoaded(id)))));
-const toOpen = arg => [arg, lastText('reader'), defaultText(), ...A.works.map(w => w.id)].find(readable) || null;
+const readable = readableId;
+const toOpen = arg => readerTarget(arg)?.id || (readable(arg) ? arg : null);
 /** A book that is here, but without a word in it. No other book is opened in its place. */
 const wordless = id => A.typeOf(id) === 'work' && !!A.get(id) && !readable(id);
 /** Whether the list of its book's chapters is here. */
@@ -288,6 +293,7 @@ export function mount(main, route, shell) {
     get page() { return it.page; },
     follow: () => it.reader?.follow?.(),
     explainSaved: saved => it.reader?.explainSaved?.(saved),
+    pageLabelFor: place => it.reader?.pageLabelFor?.(place) || '',
     pageAt: el => pageOf(it, el.closest('.book')?.dataset.text),
     pageOf: id => pageOf(it, id),
     key: e => (explainKey(e) || evidence.key(e, it.reader) || (it.reader?.key ? it.reader.key(e) : false)),

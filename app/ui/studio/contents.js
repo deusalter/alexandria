@@ -51,19 +51,25 @@ export function makeContents(o) {
     bookEditBtn.setAttribute('aria-expanded', String(yes));
     if (yes) { sums(); if (focusTitle) title.focus({ preventScroll: true }); }
   }
-  // An empty chapter has your chapter templates lying in its card. n: a chapter just made, wherever you have gone since.
+  // An empty chapter has your chapter templates lying in its card. Lazy so a warm parked editor never fetches templates until needed.
   const chapter = (n) => { if (n) return sectionOf(st(), 'chapter', n); const r = rows[on]; return r && !r.inner && r.s.kind === 'chapter' ? section(st(), r.i) : null; };
-  const names = offer('chapter', {
-    empty: (n) => { const s = chapter(n); return !!s && !bodyOf(st(), s).trim(); },
-    vars: () => ({ chapter: OPEN.chapter, manuscript: o.meta().title }),
-    give: (text, at, own, n) => {
-      const s = chapter(n); if (!s) return;
-      const { head } = st().selection.main; writeIn(view, s, text, at, { here: !own || (head >= s.body && head <= s.end) }); // at its name you stay there, and Enter goes on
-      draw(rows[on]?.key); if (!own) list.focus({ preventScroll: true });
-    },
-    back: () => list.focus({ preventScroll: true }),
-  });
-  card.append(names);
+  let names = null;
+  const getNames = () => {
+    if (!names) {
+      names = offer('chapter', {
+        empty: (n) => { const s = chapter(n); return !!s && !bodyOf(st(), s).trim(); },
+        vars: () => ({ chapter: OPEN.chapter, manuscript: o.meta().title }),
+        give: (text, at, own, n) => {
+          const s = chapter(n); if (!s) return;
+          const { head } = st().selection.main; writeIn(view, s, text, at, { here: !own || (head >= s.body && head <= s.end) }); // at its name you stay there, and Enter goes on
+          draw(rows[on]?.key); if (!own) list.focus({ preventScroll: true });
+        },
+        back: () => list.focus({ preventScroll: true }),
+      });
+      card.append(names);
+    }
+    return names;
+  };
   const notes = makeDrawerNotes({ api: o.api, msId: o.msId, num: o.num, say: o.say, openNote: o.openNote, newNote: o.newNote, bringNotes: o.bringNotes, isOpen: () => open, onCount: (n) => { notesTabCount.textContent = n > 0 ? o.num(n) : ''; notesTabCount.hidden = n <= 0; } });
   const footBtns = {
     sources: h('button', { type: 'button', onclick: () => o.openTool?.('sources') }, 'Sources'),
@@ -207,7 +213,8 @@ export function makeContents(o) {
       if (document.activeElement !== about) about.value = (ch && m?.summary) || '';
       if (ch) long.textContent = o.num(o.words(r.s)) + ' words';
       chapterGoal.sync();
-      names.sync();
+      if (ch && !bodyOf(st(), ch).trim()) getNames().sync();
+      else if (names) names.sync();
       runOn.hidden = !ch || section(st(), r.i - 1)?.kind !== 'chapter';
       off.hidden = ch && st().field(places).filter((e) => e.kind === 'chapter').length < 2;
     }
@@ -249,7 +256,7 @@ export function makeContents(o) {
   function leap(d) { if (!open || document.activeElement !== list || rows[on]?.scene == null) return false; was ||= o.spot(); shift(d, true); return true; }
   function fresh(kind) {
     const r = rows[on], state = st(), l = state.field(places); let after = r ? r.i : l.length - 1; if (kind === 'chapter' && r?.s.kind === 'part') after += reach(state, r.i) - 1; if (kind === 'part') while (after + 1 < l.length && l[after + 1].kind === 'chapter') after++;
-    const n = kind === 'part' ? draft.newPart() : draft.newN(); view.dispatch(add(state, after, kind, n)); draw((kind === 'part' ? 'p' : 'c') + n); see(rows[on]); openEdit(rows[on]); if (kind === 'chapter') names.fill(n);
+    const n = kind === 'part' ? draft.newPart() : draft.newN(); view.dispatch(add(state, after, kind, n)); draw((kind === 'part' ? 'p' : 'c') + n); see(rows[on]); openEdit(rows[on]); if (kind === 'chapter') getNames().fill(n);
   }
   // The word that was pressed goes away with its message: the list has the keys again.
   const undone = (key) => { o.undo(); wound(); if (open) { draw(key); list.focus({ preventScroll: true }); } };
@@ -344,8 +351,16 @@ export function makeContents(o) {
     if (target) {
       embedded = true; reg.close({ reason: 'program', restoreFocus: false }); closeBtn.hidden = true; el.classList.remove('ov');
       openedAt = null; el.classList.add('embedded'); el.style.width = ''; target.append(el); open = true; el.hidden = false; o.onLayout?.();
-      rows = []; draw(); o.noteDay(); probeTools(); notes.ensure();
+      rows = []; draw();
+      cancelAnimationFrame(postShowFrame);
+      postShowFrame = requestAnimationFrame(() => {
+        postShowFrame = 0;
+        if (dead || !open) return;
+        if (tab !== 'notes') rows[on]?.el.scrollIntoView({ block: 'center' });
+        o.noteDay(); probeTools(); notes.ensure();
+      });
     } else if (embedded) {
+      cancelAnimationFrame(postShowFrame); postShowFrame = 0;
       embedded = false; closeBtn.hidden = false; calm(el, { from: 'left' });
       openedAt = null; el.classList.remove('embedded'); o.host.append(el); open = false; el.hidden = true; o.onLayout?.();
     }
@@ -377,7 +392,7 @@ export function makeContents(o) {
     if (!reg.close({ reason, restoreFocus })) shut({ reason, restoreFocus: restoreFocus ?? true });
   }
   // A chapter begun where you were writing starts with your template too.
-  const started = (n) => { draw('c' + n); names.fill(n); };
+  const started = (n) => { draw('c' + n); getNames().fill(n); };
   if (o.embedded && (o.embedHost || o.host)) placeIn(o.embedHost || o.host);
   return { el, show, close, draw, leap, sums, later, resize, commit, started, setTab, placeIn, refreshNotes: () => notes.refresh(), focus: () => (tab === 'notes' ? notes.search : list).focus({ preventScroll: true }), get open() { return open; }, get embedded() { return embedded; }, get tab() { return tab; }, destroy() { dead = true; cancelAnimationFrame(postShowFrame); reg.destroy(); clearTimeout(wait); removeEventListener('pagehide', onPageHide); document.removeEventListener('visibilitychange', onVis); notes.destroy(); el.remove(); } };
 }

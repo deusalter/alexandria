@@ -744,9 +744,17 @@ export function mount(main, _route, ctx) {
       };
 
       leaf.classList.add(best.align);
-      if (best.overlap > 0) leaf.classList.add('has-ground');
       leaf.style.left = Math.round(best.x) + 'px';
       leaf.style.top = Math.round(best.y) + 'px';
+      const placedBox = {
+        x0: Math.round(best.x),
+        x1: Math.round(best.x) + leaf.offsetWidth,
+        y0: Math.round(best.y),
+        y1: Math.round(best.y) + leaf.offsetHeight,
+      };
+      if (best.overlap > 0 || obstacleOverlap(placedBox, { pad: 10, ignore: pc, includeBook: true }) > 0) {
+        leaf.classList.add('has-ground');
+      }
     } else if (table.mode === 'laid') {
       // Laid table before the first evening: no candle callout above the unlit wax.
     } else {
@@ -1054,9 +1062,10 @@ export function mount(main, _route, ctx) {
     const focusedElDate = groupLayer.contains(document.activeElement) ? document.activeElement.dataset?.date || null : null;
     const existingPop = popLayer.firstElementChild;
     const keepPop = Boolean(editingDate && existingPop && existingPop.dataset?.date === editingDate);
+    const existingFlames = new Map([...flamesLayer.querySelectorAll('.cd-flame')].map(el => [el.dataset.date, el]));
+    const keptFlames = new Set();
 
     groupLayer.replaceChildren();
-    flamesLayer.replaceChildren();
     if (!keepPop) popLayer.replaceChildren();
 
     const dates = layout.candles.map(c => c.slot.date);
@@ -1146,18 +1155,31 @@ export function mount(main, _route, ctx) {
       if (slot.burning) {
         const fw = Math.round((table.mode === 'single' ? 30 : 21) * scale);
         const fh = Math.round(fw * 34 / 24);
-        flamesLayer.append(h('span', {
-          class: 'cd-flame',
-          'aria-hidden': 'true',
-          html: flameSvg(state.theme),
-          style: {
-            left: Math.round(c.x - fw / 2) + 'px',
-            top: Math.round(c.wickY - fh + 4 * scale) + 'px',
-            width: fw + 'px',
-            height: fh + 'px',
-          },
-        }));
+        const leftPx = Math.round(c.x - fw / 2) + 'px';
+        const topPx = Math.round(c.wickY - fh + 4 * scale) + 'px';
+        const prev = existingFlames.get(slot.date);
+        if (prev && prev.dataset.theme === state.theme) {
+          prev.style.left = leftPx;
+          prev.style.top = topPx;
+          prev.style.width = fw + 'px';
+          prev.style.height = fh + 'px';
+          keptFlames.add(prev);
+        } else {
+          const el = h('span', {
+            class: 'cd-flame',
+            'data-date': slot.date,
+            'data-theme': state.theme,
+            'aria-hidden': 'true',
+            html: flameSvg(state.theme),
+            style: { left: leftPx, top: topPx, width: fw + 'px', height: fh + 'px' },
+          });
+          flamesLayer.append(el);
+          keptFlames.add(el);
+        }
       }
+    }
+    for (const el of existingFlames.values()) {
+      if (!keptFlames.has(el)) el.remove();
     }
 
     paintDynamic(layout);
@@ -1411,6 +1433,8 @@ export function mount(main, _route, ctx) {
   });
   resizeObs.observe(stage);
   const offTheme = on('theme', () => { if (!dead) requestAnimationFrame(redrawStage); });
+  const onFonts = () => { if (!dead && lastLayout) scheduleStage(false); };
+  document.fonts?.addEventListener?.('loadingdone', onFonts);
 
   retry();
 
@@ -1431,6 +1455,7 @@ export function mount(main, _route, ctx) {
       if (monthsRaf) cancelAnimationFrame(monthsRaf);
       resizeObs?.disconnect();
       offTheme();
+      document.fonts?.removeEventListener?.('loadingdone', onFonts);
       page.removeEventListener('click', onDocClick);
     },
   };

@@ -238,7 +238,7 @@ await studioSuite(({ t, check, open, here }) => [
     };
 
     // 1. Open Notes beside, then Ask -> both stay open while typing in manuscript; Esc closes Ask first, then Notes beside
-    await p.locator('.read-foot button:text-is("Notes")').click();
+    await p.locator('.read-foot button:text-is("Beside")').click();
     await p.waitForSelector('.desk-beside:not([hidden])');
     ok(await p.locator('.desk-beside .beside-shut').isVisible(), 'Notes beside has ×');
     await p.locator('.read-foot button:text-is("Ask")').click();
@@ -258,7 +258,7 @@ await studioSuite(({ t, check, open, here }) => [
     // 2. Reverse order: open Ask, then Notes beside -> Esc closes Notes beside first, then Ask
     await p.locator('.read-foot button:text-is("Ask")').click();
     await p.waitForSelector('.thr-asking');
-    await p.locator('.read-foot button:text-is("Notes")').click();
+    await p.locator('.read-foot button:text-is("Beside")').click();
     await p.waitForSelector('.desk-beside:not([hidden])');
     await focusEd();
     await p.keyboard.press('Escape');
@@ -270,7 +270,7 @@ await studioSuite(({ t, check, open, here }) => [
 
     // 3. Nearer overlays take Esc first while Notes beside is open:
     // (a) Insert menu
-    await p.locator('.read-foot button:text-is("Notes")').click();
+    await p.locator('.read-foot button:text-is("Beside")').click();
     await p.waitForSelector('.desk-beside:not([hidden])');
     await focusEd();
     await p.locator('.read-foot button:text-is("Insert")').click();
@@ -312,7 +312,7 @@ await studioSuite(({ t, check, open, here }) => [
     await p.waitForSelector('.desk-beside[hidden]', { state: 'attached' });
 
     // Mouse × closes Ask and Notes beside
-    await p.locator('.read-foot button:text-is("Notes")').click();
+    await p.locator('.read-foot button:text-is("Beside")').click();
     await p.waitForSelector('.desk-beside:not([hidden])');
     await p.locator('.desk-beside .beside-shut').click();
     await p.waitForSelector('.desk-beside[hidden]', { state: 'attached' });
@@ -390,6 +390,7 @@ await studioSuite(({ t, check, open, here }) => [
           const sr = slot?.getBoundingClientRect();
           const tr = ta?.getBoundingClientRect();
           const head = document.querySelector('#head')?.getBoundingClientRect();
+          const topEdge = document.documentElement.dataset.nav === 'left' ? 0 : (head?.bottom || 0);
           const scroller = AX.state.page.view.scrollDOM.getBoundingClientRect();
           const log = window.__scrollLog || [];
           // Check monotonic (never jumps one way and back) and at most 1 scroll event when connected
@@ -399,13 +400,13 @@ await studioSuite(({ t, check, open, here }) => [
             if ((d1 > 2 && d2 < -2) || (d1 < -2 && d2 > 2)) reversals++;
           }
           return {
-            inSight: Boolean(sr && head && sr.top >= head.bottom - 1 && sr.top >= scroller.top - 1 && sr.bottom <= scroller.bottom + 1),
-            taInSight: Boolean(tr && head && tr.top >= head.bottom && tr.bottom <= scroller.bottom),
+            inSight: Boolean(sr && sr.top >= topEdge - 1 && sr.top >= scroller.top - 1 && sr.bottom <= scroller.bottom + 1),
+            taInSight: Boolean(tr && tr.top >= topEdge && tr.bottom <= scroller.bottom),
             focused: document.activeElement === ta,
             scrollEvents: log.length,
             reversals,
             sr: sr ? { top: Math.round(sr.top), bottom: Math.round(sr.bottom) } : null,
-            headBottom: Math.round(head?.bottom || 0),
+            headBottom: Math.round(topEdge),
           };
         });
         ok(opened.inSight && opened.taInSight && opened.focused, `${theme}/${spotLabel}: Plan card open in sight below bar with caret (${JSON.stringify(opened)})`);

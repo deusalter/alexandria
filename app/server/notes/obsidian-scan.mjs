@@ -67,7 +67,6 @@ const SOURCES_FOLDER_RE = /^(?:sources?|references?|bibliography|bib|books?|libr
 const READING_FOLDER_RE = /^(?:readings?|reading notes|read|books|library|sources|references|research|clippings)$/i;
 /** And here the notes on them lie, one for each book, when they are written as notes are. */
 const BOOK_NOTES_FOLDER_RE = /^(?:books?|library|readings?)$/i;
-const CLIPPINGS_FOLDER_RE = /^clippings?$/i;
 const FIRST_LINE_LINK_RE = /^(?:<https?:\/\/\S+>|https?:\/\/\S+|\[[^\]]*\]\(https?:\/\/[^)\s]+\))$/i;
 const A_TEXT = 3000; // words: longer than this on the average, they are the texts themselves
 
@@ -1059,14 +1058,14 @@ function suggestFolderAction(folderPath, directFiles, subtreeFiles, keepsDays = 
   }
 
   // 4. Explicit Sources / References / Bibliography / Books / Reading / Clippings folder name:
-  //    short Markdown files are notes unless they are clippings whose files mostly name their source;
+  //    short Markdown files are notes unless they mostly name where they come from (source:/url: or a first-line link);
   //    EPUB/PDF/DOCX and long texts go to the Library by themselves.
   if (SOURCES_FOLDER_RE.test(unnumbered(leafName)) && (noteFiles.length > 0 || binarySourceFiles.length > 0)) {
     const words = noteFiles.reduce((n, f) => n + f.words, 0);
     const longTexts = noteFiles.length > 0 && words / noteFiles.length >= A_TEXT;
-    const clippedSources = CLIPPINGS_FOLDER_RE.test(unnumbered(leafName)) && noteFiles.length > 0 &&
+    const sourcedNotes = noteFiles.length > 0 &&
       noteFiles.filter((f) => f.hasSource).length / noteFiles.length > 0.5;
-    return { suggest: binarySourceFiles.length > 0 || longTexts || clippedSources ? 'sources' : 'notes', chapters: null };
+    return { suggest: binarySourceFiles.length > 0 || longTexts || sourcedNotes ? 'sources' : 'notes', chapters: null };
   }
 
   return { suggest: 'notes', chapters: null };

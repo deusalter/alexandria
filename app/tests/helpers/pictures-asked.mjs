@@ -58,14 +58,16 @@ export async function askedFor(checks, { kept = false } = {}) {
       });
     const asked = n => until(`question ${n}`, n => window.asked.length === n, n).then(() => page.evaluate(() => window.asked.at(-1)));
     const says = data => page.evaluate(d => window.says(d), data);
+    const GRAPH_TITLES = new Set(['Uranographia', 'Cloisonné', 'Murmuration', 'Pixelfield', 'Planet']);
     const shows = async (title, graph) => {
+      const isPlain = GRAPH_TITLES.has(title);
       await until(
         `the graph as ${title}`,
-        ([t, g]) =>
+        ([t, g, plain]) =>
           location.hash === '#graph' &&
-          document.querySelector('.gfoot-which .gn')?.textContent === t &&
+          (plain ? !document.querySelector('.gfoot-which') : document.querySelector('.gfoot-which .gn')?.textContent === t) &&
           document.querySelector(`#graph-host[data-state=ready][data-graph=${g}]`),
-        [title, graph],
+        [title, graph, isPlain],
       );
       // all of what it says: at 900 pixels the bar may leave out what was done
       return page.locator('#stamp').evaluate(el => [...el.children].map(c => c.textContent).join('\n'));

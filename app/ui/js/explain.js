@@ -134,6 +134,12 @@ export function explainGloss(s, onOpen) {
   const firstAns = turns.find((t) => t.by !== 'you' && t.text) || turns.find((t) => t.by !== 'you');
   const by = firstAns?.by || s.agent || 'claude';
   const snippet = firstWords(firstAns?.text || s.residue?.gloss || '', 18);
+  const rawPrompt = String(s.prompt || '').replace(/\s+/g, ' ').trim();
+  const quote = String(s.anchor?.quote || '').replace(/\u00ad/g, '').replace(/\s+/g, ' ').trim();
+  const genericExplain = !rawPrompt || /^explain this (passage|page)\.?$/i.test(rawPrompt);
+  const question = genericExplain && quote
+    ? `Explain “${firstWords(quote, 10)}”`
+    : (rawPrompt || (s.explain?.wholePage ? 'Explain this page' : 'Explain this passage'));
   const el = h(
     'div',
     { class: 'gloss ex-sign mk-agent', 'data-agent': by, 'data-explain': s.id },
@@ -142,13 +148,15 @@ export function explainGloss(s, onOpen) {
       {
         type: 'button',
         class: 'ex-sign-btn',
-        'aria-label': `Open explanation by ${agentName(by)}`,
+        title: question,
+        'aria-label': question,
         onclick: (e) => {
           e.stopPropagation();
           onOpen?.(s, el);
         },
       },
       h('span', { class: 'who ex-sign-who' }, h('b', { class: 'mk-name' }, agentName(by).replace(/ Code$/, '')), ' · Explained'),
+      h('span', { class: 'ex-sign-q mk-asked' }, question),
       snippet ? h('span', { class: 'gx ex-sign-lead' }, snippet) : null,
     ),
   );

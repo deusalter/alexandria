@@ -40,7 +40,7 @@ export const fold = (it, yes) => {
   const { el } = it; el.classList.toggle('folded', yes); it._fold = yes;
   if (yes) {
     el._was ||= { role: el.getAttribute('role'), 'aria-label': el.getAttribute('aria-label') }; el.tabIndex = 0; el.setAttribute('role', 'group');
-    el.setAttribute('aria-label', (it.kind === 'yours' ? 'Your note' : it.kind === 'book' ? 'The book’s note' : el.querySelector('.who')?.textContent || 'A note') + ', folded');
+    el.setAttribute('aria-label', (it.kind === 'yours' ? 'Your note' : it.kind === 'book' ? 'The book’s note' : el.querySelector('.mk-asked')?.textContent?.trim() || el.querySelector('.who')?.textContent?.trim() || 'A note') + ', folded');
   } else {
     el.tabIndex = -1; for (const [name, was] of Object.entries(el._was || {})) { if (was === null) el.removeAttribute(name); else el.setAttribute(name, was); } el._was = null;   // what it was belongs to it, and not to what stands in its place later
   }

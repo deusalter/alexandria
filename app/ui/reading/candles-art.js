@@ -579,8 +579,10 @@ function acquireProofPool(GW, GH) {
 
 function drawProof(ctx, layout, table, pal, bookColorFn, { hoverDate, selectedDate, foreEdge }) {
   const { W, H, u, tableLeft, tableRight, tableY, tableThickness, candles, empties, book } = layout;
-  const dot = Math.max(2, Math.round(2 * u));
-  const GW = Math.ceil(W / dot), GH = Math.ceil(H / dot);
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const dotPx = Math.max(2, Math.round(2 * u * dpr));
+  const dot = dotPx / dpr;
+  const GW = Math.ceil(W * dpr / dotPx), GH = Math.ceil(H * dpr / dotPx);
   const pool = acquireProofPool(GW, GH);
   const { off, og, img, blueBuf, redBuf, waxBuf, waxR, waxG, waxB, coreBuf } = pool;
   const data = img.data;
@@ -914,8 +916,9 @@ function drawProof(ctx, layout, table, pal, bookColorFn, { hoverDate, selectedDa
   og.putImageData(img, 0, 0);
 
   ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(off, 0, 0, GW * dot, GH * dot);
+  ctx.drawImage(off, 0, 0, GW * dotPx, GH * dotPx);
   ctx.restore();
 
   if (book) {
@@ -2711,6 +2714,7 @@ function drawBookAndUnburntWax(ctx, themeId, book, pal, bookColorStr, u, foreEdg
   const isEngine = themeId === 'engine';
   const isMordant = themeId === 'mordant';
   const isLegenda = themeId === 'legenda';
+  const isLucubration = themeId === 'lucubration';
   const isHabitus = themeId === 'habitus';
   const isSelvedge = themeId === 'selvedge';
   const cloth = parseRgb(bookColorStr, pal.accent);
@@ -2755,6 +2759,103 @@ function drawBookAndUnburntWax(ctx, themeId, book, pal, bookColorStr, u, foreEdg
         if (r() > uq * 0.9) continue;
         ctx.fillRect(ux0 + uq * book.waxW, uy0 + r() * book.waxH, 1.0 * u, 1.0 * u);
       }
+    } else if (isLegenda) {
+      // LEGENDA: Carta-nera / salt-pan body hatched in diagonal warm-ochre & Admiralty-blue coloured pencil with gold-leaf foot band.
+      ctx.fillStyle = rgbStr(pal.leaf, 1);
+      ctx.fillRect(ux0, uy0, book.waxW, book.waxH);
+      const r = dice(419);
+      const gap = Math.max(3.2, 3.8 * u);
+      const rise = book.waxW * 0.95;
+      const basePencil = pal.isDark ? mixRgb(pal.ink, pal.gold, 0.34) : mixRgb(pal.unburnt, pal.gold, 0.24);
+      ctx.lineCap = 'round';
+      for (let y = uy0; y < book.waxBaseY + rise; y += gap) {
+        ctx.strokeStyle = rgbStr(basePencil, (pal.isDark ? 0.30 : 0.42) + 0.24 * r());
+        ctx.lineWidth = Math.max(1.0, (1.05 + 0.65 * r()) * u);
+        ctx.beginPath();
+        ctx.moveTo(ux0 - 2, y + (r() - 0.5) * 2.2);
+        ctx.lineTo(ux0 + book.waxW + 2, y - rise + (r() - 0.5) * 2.2);
+        ctx.stroke();
+      }
+      // Admiralty-blue cross-pencilled shadow flank on the right
+      const crossDrop = book.waxW * 0.58;
+      for (let y = uy0 - crossDrop * 0.5; y < book.waxBaseY + 4; y += gap * 1.45) {
+        ctx.strokeStyle = rgbStr(pal.you, pal.isDark ? 0.38 : 0.28);
+        ctx.lineWidth = Math.max(0.9, 1.0 * u);
+        ctx.beginPath();
+        ctx.moveTo(book.waxX - book.waxW * 0.06, y);
+        ctx.lineTo(ux0 + book.waxW + 2, y + crossDrop);
+        ctx.stroke();
+      }
+      // Warm gold-yolk pencil rim along the left edge + reading ticks
+      ctx.strokeStyle = rgbStr(pal.gold, pal.isDark ? 0.58 : 0.65);
+      ctx.lineWidth = Math.max(0.85, 0.95 * u);
+      for (let y = book.waxBaseY - 14 * u; y > uy0 + coneH + 6 * u; y -= 16 * u) {
+        ctx.beginPath(); ctx.moveTo(ux0 + book.waxW * 0.64, y); ctx.lineTo(ux0 + book.waxW, y); ctx.stroke();
+      }
+      if (book.waxH > 32 * u) {
+        const bandH = Math.max(4.5, 5.5 * u), bandY = book.waxBaseY - Math.min(18 * u, book.waxH * 0.16);
+        const gg = ctx.createLinearGradient(ux0, 0, ux0 + book.waxW, 0);
+        gg.addColorStop(0, rgbStr(mixRgb(pal.gold, pal.table, 0.32), 0.9));
+        gg.addColorStop(0.4, rgbStr([255, 244, 174], 0.94));
+        gg.addColorStop(1, rgbStr(mixRgb(pal.gold, pal.table, 0.44), 0.9));
+        ctx.fillStyle = gg;
+        ctx.fillRect(ux0 - 2, bandY, book.waxW + 4, bandH);
+        ctx.strokeStyle = rgbStr(pal.you, 0.8);
+        ctx.lineWidth = 0.85 * u;
+        ctx.beginPath();
+        ctx.moveTo(ux0, bandY); ctx.lineTo(ux0 + book.waxW, bandY);
+        ctx.moveTo(ux0, bandY + bandH); ctx.lineTo(ux0 + book.waxW, bandY + bandH);
+        ctx.stroke();
+      }
+    } else if (isLucubration) {
+      // LUCUBRATION: Sculpted beeswax raked by upper-right lamplight over velvet mezzotint shadow and dipped rings.
+      const waxMid = pal.isDark ? mixRgb(pal.unburnt, [186, 134, 78], 0.55) : mixRgb(pal.unburnt, [214, 186, 138], 0.4);
+      const waxLit = pal.isDark ? mixRgb(pal.accent, [252, 232, 192], 0.45) : mixRgb(waxMid, [255, 250, 238], 0.55);
+      const waxDark = pal.isDark ? [24, 19, 17] : mixRgb(waxMid, [96, 74, 52], 0.35);
+      const ug = ctx.createLinearGradient(ux0, 0, ux0 + book.waxW, 0);
+      if (pal.isDark) {
+        ug.addColorStop(0, rgbStr(waxDark, 1));
+        ug.addColorStop(0.26, rgbStr(mixRgb(waxDark, waxMid, 0.45), 1));
+        ug.addColorStop(0.64, rgbStr(waxMid, 1));
+        ug.addColorStop(0.86, rgbStr(waxLit, 1));
+        ug.addColorStop(1, rgbStr(mixRgb(waxMid, [46, 26, 16], 0.52), 1));
+      } else {
+        ug.addColorStop(0, rgbStr(waxDark, 0.95));
+        ug.addColorStop(0.32, rgbStr(waxLit, 1));
+        ug.addColorStop(0.72, rgbStr(waxMid, 1));
+        ug.addColorStop(1, rgbStr(waxDark, 0.95));
+      }
+      ctx.fillStyle = ug;
+      ctx.fillRect(ux0, uy0, book.waxW, book.waxH);
+      // Hand-dipped beeswax rings (matching Lucubration's crafted candles)
+      const darkRing = pal.isDark ? 'rgba(18, 12, 14, 0.36)' : 'rgba(72, 54, 34, 0.2)';
+      const litRing = pal.isDark ? 'rgba(255, 224, 168, 0.24)' : 'rgba(255, 252, 242, 0.46)';
+      for (let y = uy0 + coneH + book.waxW * 0.42; y < book.waxBaseY - 4; y += Math.max(10 * u, book.waxW * 0.44)) {
+        for (const [dy, col] of [[0, darkRing], [1.2 * u, litRing]]) {
+          ctx.strokeStyle = col;
+          ctx.lineWidth = Math.max(0.9, book.waxW * 0.036);
+          ctx.beginPath();
+          ctx.ellipse(book.waxX, y + dy, book.waxW * 0.52, book.waxW * 0.11, 0, 0, Math.PI);
+          ctx.stroke();
+        }
+      }
+      // Subtle mezzotint burr grain + chiaroscuro settling at the base by night
+      const r = dice(733);
+      const specks = Math.min(340, Math.max(90, Math.round((book.waxW * book.waxH) / 14)));
+      for (let k = 0; k < specks; k++) {
+        const uq = r(), vq = r();
+        ctx.fillStyle = uq > 0.62
+          ? rgbStr(pal.accent, pal.isDark ? 0.16 : 0.1)
+          : (pal.isDark ? 'rgba(10, 8, 12, 0.28)' : 'rgba(48, 36, 24, 0.12)');
+        ctx.fillRect(ux0 + uq * book.waxW, uy0 + vq * book.waxH, 1.1 * u, 1.1 * u);
+      }
+      if (pal.isDark) {
+        const bDark = ctx.createLinearGradient(0, uy0 + book.waxH * 0.38, 0, book.waxBaseY);
+        bDark.addColorStop(0, 'rgba(16, 12, 18, 0)');
+        bDark.addColorStop(1, 'rgba(12, 9, 14, 0.58)');
+        ctx.fillStyle = bDark;
+        ctx.fillRect(ux0, uy0 + book.waxH * 0.38, book.waxW, book.waxH * 0.62);
+      }
     } else {
       const ug = ctx.createLinearGradient(ux0, 0, ux0 + book.waxW, 0);
       const rawA = pal.isDark ? mixRgb(pal.unburnt, [255, 252, 246], 0.16) : mixRgb(pal.unburnt, [255, 255, 252], 0.58);
@@ -2764,8 +2865,8 @@ function drawBookAndUnburntWax(ctx, themeId, book, pal, bookColorStr, u, foreEdg
       ug.addColorStop(1, rgbStr(rawB, 0.94));
       ctx.fillStyle = ug;
       ctx.fillRect(ux0, uy0, book.waxW, book.waxH);
-      if (isMordant || isLegenda || isSelvedge) {
-        ctx.strokeStyle = rgbStr(isLegenda ? pal.gold : pal.ink, isLegenda ? 0.55 : 0.24);
+      if (isMordant || isSelvedge) {
+        ctx.strokeStyle = rgbStr(pal.ink, 0.24);
         ctx.lineWidth = 0.85 * u;
         for (let y = book.waxBaseY - 14 * u; y > uy0 + coneH + 6 * u; y -= 16 * u) {
           ctx.beginPath(); ctx.moveTo(ux0 + book.waxW * 0.64, y); ctx.lineTo(ux0 + book.waxW, y); ctx.stroke();
@@ -2774,9 +2875,18 @@ function drawBookAndUnburntWax(ctx, themeId, book, pal, bookColorStr, u, foreEdg
     }
     ctx.restore();
 
-    ctx.strokeStyle = rgbStr(isLegenda ? pal.you : pal.ink, pal.isDark ? 0.58 : 0.78);
-    ctx.lineWidth = Math.max(1.0, 1.2 * u);
-    ctx.stroke(shoulder);
+    if (isLegenda) {
+      const pts = [
+        [ux0, book.waxBaseY], [ux0, uy0 + coneH], [ux0 + book.waxW * 0.22, uy0],
+        [ux0 + book.waxW * 0.78, uy0], [ux0 + book.waxW, uy0 + coneH], [ux0 + book.waxW, book.waxBaseY],
+        [ux0, book.waxBaseY],
+      ];
+      wetPenStroke(ctx, pts, 1.45, u, 421, rgbStr(pal.you, pal.isDark ? 0.82 : 0.86));
+    } else {
+      ctx.strokeStyle = rgbStr(isLucubration && pal.isDark ? pal.accent : pal.ink, isLucubration && pal.isDark ? 0.32 : (pal.isDark ? 0.58 : 0.78));
+      ctx.lineWidth = Math.max(1.0, 1.2 * u);
+      ctx.stroke(shoulder);
+    }
 
     ctx.strokeStyle = rgbStr(pal.soft, 0.85);
     ctx.lineWidth = Math.max(1.1, 1.3 * u);

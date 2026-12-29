@@ -12,7 +12,7 @@ import { count, pick, shelfSaid } from '../pieces.js';
 import { lastLineChoice, stillReading, tellAll } from '../read.js';
 import { opens } from '../mind/travel.js';
 import { chapterCount, go, openLabel, openTarget, redraw, replace } from '../router.js';
-import { capitals } from '../script.js';
+import { capitals, runs } from '../script.js';
 import { leaveShelf, movedOn } from '../shelf-plan.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
@@ -71,11 +71,13 @@ function eras(books) {
   if (rest.length) groups.push({ name: 'No year', ids: rest.map(w => w.id) });
   return groups;
 }
+const everything = () => [...A.works, ...A.manuscripts];
+const isReading = w => !isManuscript(w) && (w.progress || 0) < 1 && (/reading/i.test(w.status || '') || w.progress > 0);
 function byShelf(books) {
   const reading = [], finished = [], waiting = [], rest = [], yours = [];
   for (const w of books) {
     if (isManuscript(w)) yours.push(w);
-    else if (w.progress > 0 && w.progress < 1 || w.status === 'reading') (reading.length < 4 ? reading : rest).push(w);
+    else if (isReading(w)) reading.push(w);
     else if (w.progress === 1 || w.status === 'read') (finished.length < 5 ? finished : rest).push(w);
     else (waiting.length < 6 ? waiting : rest).push(w);
   }
@@ -89,13 +91,12 @@ function byShelf(books) {
     ...eras(rest),
   ];
 }
-const everything = () => [...A.works, ...A.manuscripts];
 /** What the shelf can be narrowed to. Only what would show something is offered. */
 function narrowings() {
   const named = [...new Set(A.works.flatMap(w => w.collections || []))].sort((a, b) => a.localeCompare(b));
   return [
     ['all', 'All books', () => true],
-    ['reading', 'Being read', w => /reading/i.test(w.status || '')],
+    ['reading', 'Being read', isReading],
     ['marked', 'Marked', w => w.annotationCount > 0],
     ['unread', 'Not opened yet', w => !isManuscript(w) && fresh(w)],
     ['mine', 'Manuscripts', isManuscript],
@@ -139,7 +140,7 @@ export function inHand(w, open, more = null) {
   const said = isManuscript(w) ? w.premise || w.synopsis : w.note, title = w.title || w.id, { by, of } = linesOf(w);
   const [word, ...at] = openLabel(w).split(', '); // the chapter you are in, where there is room for it
   return [
-    h('div', { class: 'lib-book' }, h('p', { class: 'lib-by' }, wholes(by)), h('h2', { class: 'lib-title', ...capitals(title) }, title), of ? h('p', { class: 'lib-of' }, of) : null),
+    h('div', { class: 'lib-book' }, h('p', { class: 'lib-by', ...runs(by, w.lang) }, wholes(by)), h('h2', { class: 'lib-title', ...capitals(title), ...runs(title, w.lang) }, title), of ? h('p', { class: 'lib-of' }, of) : null),
     said ? h('p', { class: 'lib-said mk-you', html: md(said) }) : null,
     h('div', { class: 'lib-go' }, h('button', { type: 'button', class: 'primary', 'aria-label': openLabel(w) + ' ' + title, onclick: () => open(w.id) }, word, at.length ? h('span', { class: 'lib-at' }, ', ' + at.join(', ')) : null), more),
   ];
@@ -176,7 +177,7 @@ export function shelve(page, shelf, app, ctx, held, label, more) {
     if (!on) return 0;
     Object.assign(index.style, { top: shelf.offsetTop + 'px', height: ctx.room().case + 'px' });
     const every = Math.ceil(groups.length * 19 * U() / index.clientHeight); // as many as there is room to read
-    index.replaceChildren(...groups.map((g, i) => [g, i]).filter(([, i]) => i % every === 0).map(([g, i]) => h('button', { type: 'button', tabindex: '-1', 'data-from': i, onclick: () => jump(i) }, g.name)));
+    index.replaceChildren(...groups.map((g, i) => [g, i]).filter(([, i]) => i % every === 0).map(([g, i]) => h('button', { type: 'button', tabindex: '-1', 'data-from': i, ...runs(g.name), onclick: () => jump(i) }, g.name)));
     for (const b of index.children) if (b.scrollWidth > b.clientWidth) b.title = b.textContent; // cut short: the whole name
     markIndex();
     return index.offsetWidth;
@@ -341,14 +342,15 @@ export function mount(main, r, app) {
     const at = document.activeElement, keepWord = strip.contains(at) && at.matches('.word');
     const title = w.title || w.id, { by, of } = linesOf(w), said = isManuscript(w) ? w.premise || w.synopsis : w.note;
     const about = aboutLink(w);
-    const titleEl = h('h2', { class: 'lib-title', ...capitals(title) }, title);
+    const titleRun = runs(title, w.lang), byRun = runs(by, w.lang);
+    const titleEl = h('h2', { class: 'lib-title', ...capitals(title), ...titleRun }, title);
     const undo = !isManuscript(w) && lastLineChoice(w) === 'read' ? h('button', {
       type: 'button', class: 'word still-reading lib-title-action', 'data-book': w.id, 'aria-label': 'Still reading ' + title,
       onfocus: () => clearTimeout(preview),
       onclick() { stillReading(w); redraw(); },
     }, 'Still reading') : null;
-    const headRow = h('div', { class: 'lib-title-row' }, titleEl, about, undo);
-    const book = h('div', { class: 'lib-book' }, h('p', { class: 'lib-by' }, wholes(by)), headRow, of ? h('p', { class: 'lib-of' }, of) : null);
+    const headRow = h('div', { class: 'lib-title-row', dir: titleRun.dir === 'rtl' ? 'rtl' : null }, titleEl, about, undo);
+    const book = h('div', { class: 'lib-book' }, h('p', { class: 'lib-by', ...byRun }, wholes(by)), headRow, of ? h('p', { class: 'lib-of' }, of) : null);
     const saidEl = said ? h('p', { class: 'lib-said mk-you', html: md(said) }) : null;
     if (sample) sample.show(w);
     const { thread, draw, margin, ties } = leaf(w);

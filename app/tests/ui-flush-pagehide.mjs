@@ -217,6 +217,7 @@ try {
     await page.waitForSelector('.selbar:not([hidden]) button:text-is("Note")', { timeout: 6000 });
     await page.click('.selbar button:text-is("Note")');
     await page.waitForSelector('.note .nt', { timeout: 6000 });
+    await page.locator('.note .nt').first().click();
     await page.keyboard.type(marker, { delay: 8 });
     // Close immediately (well before 700ms debounce) without beforeunload
     await page.close({ runBeforeUnload: false });
@@ -250,26 +251,92 @@ try {
     }, 'Studio chapter Plan saved on pagehide', 5000);
   });
 
-  await runner.check('Studio People: typed alias flushes to people.json on pagehide without beforeunload', async () => {
-    const alias = 'Lantern Keeper ' + Date.now();
+  await runner.check('New note reload at 0.1s, 1s, and 3s (with follow-up typing) creates exactly one file', async () => {
+    for (const [label, delayMs, extra] of [
+      ['0.1s', 100, ''],
+      ['1s', 1000, ' plus mid-save words'],
+      ['3s', 3000, ' plus late words'],
+    ]) {
+      const folder = `Reload_${label.replace('.', '_')}_${Date.now()}`;
+      const folderDir = path.join(srv.archiveDir, 'memory', 'notes', folder);
+      await fs.mkdir(folderDir, { recursive: true });
+      const firstLine = `Signal line ${label}`;
+      const fullLine = firstLine + extra;
+      const { ctx, page } = await openAuthedPage();
+      await page.goto(`${srv.baseUrl}/ui/index.html#human-memory/new/${encodeURIComponent(folder)}`, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('.sheet-end', { timeout: 10000 });
+      await page.click('.sheet-end');
+      await page.keyboard.type(firstLine, { delay: 6 });
+      await page.waitForTimeout(delayMs);
+      if (extra) await page.keyboard.type(extra, { delay: 6 });
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.waitForTimeout(600);
+      await ctx.close();
+
+      await waitForCondition(async () => {
+        const files = (await fs.readdir(folderDir)).filter((f) => f.endsWith('.md'));
+        if (files.length !== 1) return false;
+        const body = await fs.readFile(path.join(folderDir, files[0]), 'utf8');
+        return body.includes(fullLine);
+      }, `New note reload (${label}) keeps exactly 1 file with full text`, 5000);
+      const filesAfter = (await fs.readdir(folderDir)).filter((f) => f.endsWith('.md'));
+      must(filesAfter.length === 1, `Expected 1 file for ${label} reload, got ${filesAfter.length}: ${filesAfter.join(', ')}`);
+    }
+  });
+
+  await runner.check('Studio People: hiding does not commit unfinished name or alias, and keeps draft across hide and reload', async () => {
     const { ctx, page } = await openAuthedPage();
     await page.goto(`${srv.baseUrl}/ui/index.html#studio/${msId}/01`, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => Boolean(window.AX?.state?.page?.view), { timeout: 10000 });
     await page.evaluate(() => window.AX.state.page.view.focus());
     await page.keyboard.press('Alt+o');
     await page.waitForSelector('.people-page:not([hidden]) .pl-name', { timeout: 10000 });
-    await page.click('.pl-line:has(.pl-name:text-is("Elena")) .pl-name');
-    await page.waitForSelector('.people-page .pl-add', { timeout: 6000 });
-    await page.fill('.people-page .pl-add', alias);
-    // Close immediately without pressing Enter and without beforeunload
-    await page.close({ runBeforeUnload: false });
-    await ctx.close();
 
+    // Type half a thread name ("Zebed") and hide without pressing Enter
+    const newInput = page.locator('.people-page .pl-new').first();
+    await newInput.waitFor({ timeout: 6000 });
+    await newInput.fill('Zebed');
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await page.waitForTimeout(400);
+    const afterHide = await fetch(`${srv.baseUrl}/api/manuscripts/${msId}/people?now=1`, { headers: srv.headers }).then((r) => r.json());
+    must(!(afterHide.lines || []).some((l) => l.name === 'Zebed'), `Half-typed name "Zebed" must not be committed on hide: ${JSON.stringify(afterHide.lines)}`);
+    must((await newInput.inputValue()) === 'Zebed', 'Unfinished name stays in field after hide');
+
+    // Reloading preserves the draft without committing it; finishing "iah" + Enter commits only "Zebediah"
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => Boolean(window.AX?.state?.page?.view), { timeout: 10000 });
+    await page.evaluate(() => window.AX.state.page.view.focus());
+    await page.keyboard.press('Alt+o');
+    await page.waitForSelector('.people-page:not([hidden]) .pl-new', { timeout: 10000 });
+    must((await page.locator('.people-page .pl-new').first().inputValue()) === 'Zebed', 'Unfinished name survives reload as a draft');
+    await page.locator('.people-page .pl-new').first().click();
+    await page.keyboard.press('End');
+    await page.keyboard.type('iah');
+    await page.keyboard.press('Enter');
     await waitForCondition(async () => {
       const res = await fetch(`${srv.baseUrl}/api/manuscripts/${msId}/people?now=1`, { headers: srv.headers }).then((r) => r.json());
-      const elena = (res.lines || []).find((l) => l.name === 'Elena');
-      return Boolean(elena && (elena.also || []).includes(alias));
-    }, 'Studio People alias saved on pagehide', 5000);
+      const names = (res.lines || []).map((l) => l.name);
+      return names.includes('Zebediah') && !names.includes('Zebed');
+    }, 'Finishing name commits only Zebediah, never Zebed', 5000);
+
+    // Partial alias in "Also called" is also never committed on hide, and survives reload as a draft
+    await page.click('.pl-line:has(.pl-name:text-is("Elena")) .pl-name');
+    await page.waitForSelector('.people-page .pl-add', { timeout: 6000 });
+    await page.fill('.people-page .pl-add', 'El');
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await page.waitForTimeout(400);
+    const aliasAfterHide = await fetch(`${srv.baseUrl}/api/manuscripts/${msId}/people?now=1`, { headers: srv.headers }).then((r) => r.json());
+    const elena = (aliasAfterHide.lines || []).find((l) => l.name === 'Elena');
+    must(!(elena?.also || []).includes('El'), `Partial alias "El" must not be committed on hide: ${JSON.stringify(elena)}`);
+    await ctx.close();
   });
 
   await runner.check('Questions evidence note and Book Details note flush on pagehide without beforeunload', async () => {
@@ -307,6 +374,265 @@ try {
       const w = (corpus.works || []).find((x) => x.id === workId);
       return String(w?.note || '').includes(bMarker);
     }, 'Book Details note saved on pagehide', 5000);
+  });
+
+  await runner.check('Stale keepalive writes never overwrite newer edits from another window or agent', async () => {
+    // 1. Notes: another window/agent edits Quay.md while this window has unsaved edits -> pagehide keeps newer file intact (writes beside instead)
+    const newerNote = '# Quay\n\nNEWER_NOTE_FROM_OTHER_WINDOW\n';
+    const staleNote = 'STALE_NOTE_FROM_CLOSING_TAB';
+    {
+      const { ctx, page } = await openAuthedPage();
+      await page.goto(`${srv.baseUrl}/ui/index.html#human-memory/n/Field/Quay.md`, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('.sheet-end', { timeout: 10000 });
+      await page.click('.sheet-end');
+      await page.keyboard.type(` ${staleNote}`, { delay: 8 });
+      // Another window/agent writes newer text directly before this tab hides
+      const cur = await fetch(`${srv.baseUrl}/api/notes/file?path=${encodeURIComponent('Field/Quay.md')}`, { headers: srv.headers }).then((r) => r.json());
+      await fetch(`${srv.baseUrl}/api/notes/file`, {
+        method: 'PUT',
+        headers: { ...srv.headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: 'Field/Quay.md', content: newerNote, expectedRev: cur.note.rev }),
+      });
+      await page.close({ runBeforeUnload: false });
+      await ctx.close();
+    }
+    await new Promise((r) => setTimeout(r, 400));
+    const diskNote = await fs.readFile(existingNoteFile, 'utf8');
+    must(diskNote.includes('NEWER_NOTE_FROM_OTHER_WINDOW') && !diskNote.includes(staleNote), `Stale note overwrote newer note: ${diskNote}`);
+
+    // 2. Questions evidence note: newer edit wins over stale keepalive flush
+    const newerEv = 'NEWER_EVIDENCE_FROM_OTHER_WINDOW';
+    const staleEv = 'STALE_EVIDENCE_FROM_CLOSING_TAB';
+    {
+      const { ctx, page } = await openAuthedPage();
+      await page.goto(`${srv.baseUrl}/ui/index.html#questions/${msId}`, { waitUntil: 'domcontentloaded' });
+      const ta = page.locator(`.ask-one textarea[data-key="evidence:${evidenceId}"]`).first();
+      await ta.waitFor({ timeout: 10000 });
+      await ta.fill(staleEv);
+      await fetch(`${srv.baseUrl}/api/scholar/projects/${encodeURIComponent(projectId)}/notes/${encodeURIComponent(evidenceId)}`, {
+        method: 'PATCH',
+        headers: { ...srv.headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: newerEv }),
+      });
+      await page.close({ runBeforeUnload: false });
+      await ctx.close();
+    }
+    await new Promise((r) => setTimeout(r, 400));
+    const evList = await fetch(`${srv.baseUrl}/api/scholar/projects/${encodeURIComponent(projectId)}/notes`, { headers: srv.headers }).then((r) => r.json());
+    const evNow = (evList.notes || []).find((n) => n.id === evidenceId);
+    must(evNow?.title === newerEv, `Stale evidence note overwrote newer edit: ${JSON.stringify(evNow)}`);
+
+    // 3. Book Details note: newer edit wins over stale keepalive flush
+    const newerBook = 'NEWER_BOOK_NOTE_FROM_OTHER_WINDOW';
+    const staleBook = 'STALE_BOOK_NOTE_FROM_CLOSING_TAB';
+    {
+      const { ctx, page } = await openAuthedPage();
+      await page.goto(`${srv.baseUrl}/ui/index.html#library/${workId}/details`, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('#bs-note', { timeout: 10000 });
+      await page.fill('#bs-note', staleBook);
+      await fetch(`${srv.baseUrl}/api/works/${workId}`, {
+        method: 'PATCH',
+        headers: { ...srv.headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ note: newerBook }),
+      });
+      await page.close({ runBeforeUnload: false });
+      await ctx.close();
+    }
+    await new Promise((r) => setTimeout(r, 400));
+    const corpusAfter = await fetch(`${srv.baseUrl}/api/corpus.json`, { headers: srv.headers }).then((r) => r.json());
+    const workAfter = (corpusAfter.works || []).find((x) => x.id === workId);
+    must(workAfter?.note === newerBook, `Stale book note overwrote newer edit: ${JSON.stringify(workAfter?.note)}`);
+
+    // 4. Book Details: keepalive on hide never jumps ahead of an older in-flight write
+    {
+      const { ctx, page } = await openAuthedPage();
+      await page.goto(`${srv.baseUrl}/ui/index.html#library/${workId}/details`, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('#bs-note', { timeout: 10000 });
+      let releaseFirst = null;
+      const firstArrived = new Promise((resolve) => {
+        page.route(`**/api/works/${workId}`, async (route) => {
+          if (route.request().method() !== 'PATCH') return route.continue();
+          const body = route.request().postDataJSON?.() || {};
+          if (body.note === 'OLDER_IN_FLIGHT_BOOK_NOTE') {
+            resolve();
+            await new Promise((r) => { releaseFirst = r; });
+          }
+          return route.continue();
+        });
+      });
+      await page.fill('#bs-note', 'OLDER_IN_FLIGHT_BOOK_NOTE');
+      await page.locator('#bs-note').dispatchEvent('change');
+      await firstArrived;
+      await page.fill('#bs-note', 'NEWER_QUEUED_BOOK_NOTE');
+      await page.evaluate(() => {
+        Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await page.waitForTimeout(250);
+      releaseFirst();
+      await waitForCondition(async () => {
+        const c = await fetch(`${srv.baseUrl}/api/corpus.json`, { headers: srv.headers }).then((r) => r.json());
+        return (c.works || []).find((x) => x.id === workId)?.note === 'NEWER_QUEUED_BOOK_NOTE';
+      }, 'Newer book note stays after older in-flight write completes', 5000);
+      await page.waitForTimeout(300);
+      const finalC = await fetch(`${srv.baseUrl}/api/corpus.json`, { headers: srv.headers }).then((r) => r.json());
+      must((finalC.works || []).find((x) => x.id === workId)?.note === 'NEWER_QUEUED_BOOK_NOTE', 'Older in-flight write never overwrote newer note');
+      await ctx.close();
+    }
+  });
+
+  await runner.check('Notes: keepaliveSent resets on edits (returning to earlier text flushes on hide) while DELETE and MOVE stay deduplicated', async () => {
+    const file = path.join(notesDir, 'KeepaliveReset.md');
+    await fs.writeFile(file, '', 'utf8');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+
+    const { ctx, page } = await openAuthedPage();
+    await page.goto(`${srv.baseUrl}/ui/index.html#human-memory/n/Field/KeepaliveReset.md`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.sheet-end', { timeout: 10000 });
+
+    const setVis = (state) => page.evaluate((s) => {
+      Object.defineProperty(document, 'visibilityState', { value: s, configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, state);
+
+    // Type "alpha", hide -> flushed with keepalive
+    await page.click('.sheet-end');
+    await page.keyboard.type('alpha', { delay: 6 });
+    await setVis('hidden');
+    await waitForCondition(async () => (await fs.readFile(file, 'utf8')).trim() === 'alpha', 'initial alpha saved on hide', 5000);
+
+    // Come back, type " beta", wait until saved on disk
+    await setVis('visible');
+    await page.keyboard.type(' beta', { delay: 6 });
+    await waitForCondition(async () => (await fs.readFile(file, 'utf8')).trim() === 'alpha beta', 'alpha beta saved on disk', 5000);
+
+    // Delete " beta" back to "alpha", hide at once -> MUST still flush "alpha"
+    for (let i = 0; i < 5; i++) await page.keyboard.press('Backspace');
+    await setVis('hidden');
+    await waitForCondition(async () => (await fs.readFile(file, 'utf8')).trim() === 'alpha', 'reverted alpha flushed on hide', 5000);
+
+    // Verify MOVE deduplication when beforeunload + pagehide fire back-to-back with no edit in between
+    await setVis('visible');
+    let moveCalls = 0;
+    await page.route('**/api/notes/move', async (route) => {
+      moveCalls++;
+      await route.continue();
+    });
+    await page.fill('.ns-title', 'KeepaliveRenamed');
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+      window.dispatchEvent(new Event('pagehide'));
+    });
+    await page.waitForTimeout(300);
+    must(moveCalls === 1, `Expected 1 deduplicated MOVE on beforeunload+pagehide, got ${moveCalls}`);
+    await page.unroute('**/api/notes/move');
+    await ctx.close();
+  });
+
+  await runner.check('Notes: last word typed during an in-flight rename or filing survives reload after accepting Leave site', async () => {
+    // 1. Slowed rename (POST /api/notes/move) in flight while typing the final word and reloading
+    {
+      const folder = `InFlightMove_${Date.now()}`;
+      const folderDir = path.join(srv.archiveDir, 'memory', 'notes', folder);
+      await fs.mkdir(folderDir, { recursive: true });
+      const { ctx, page } = await openAuthedPage();
+      page.on('dialog', (d) => d.accept().catch(() => {}));
+      await page.goto(`${srv.baseUrl}/ui/index.html#human-memory/new/${encodeURIComponent(folder)}`, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('.sheet-end', { timeout: 10000 });
+      await page.click('.sheet-end');
+      await page.keyboard.type('Harbour watch', { delay: 6 });
+      // Wait for initial creation so P.path is set
+      await waitForCondition(async () => (await fs.readdir(folderDir)).some((f) => f.endsWith('.md')), 'initial note created', 5000);
+
+      let releaseMove = null;
+      const moveStarted = new Promise((resolve) => {
+        page.route('**/api/notes/move', async (route) => {
+          resolve();
+          await new Promise((r) => { releaseMove = r; });
+          await route.continue().catch(() => {});
+        });
+      });
+      await page.fill('.ns-title', 'Harbour Renamed');
+      await page.click('.sheet-end'); // blurs title -> starts rename()
+      await moveStarted;
+      await page.keyboard.type(' lantern', { delay: 6 });
+      const reloading = page.reload({ waitUntil: 'domcontentloaded' }).catch(() => {});
+      await page.waitForTimeout(120);
+      releaseMove?.();
+      await reloading;
+      await ctx.close();
+
+      await waitForCondition(async () => {
+        const files = (await fs.readdir(folderDir)).filter((f) => f.endsWith('.md'));
+        if (files.length !== 1) return false;
+        const body = await fs.readFile(path.join(folderDir, files[0]), 'utf8');
+        return body.includes('Harbour watch') && body.includes('lantern');
+      }, 'Last word kept across reload during in-flight rename', 5000);
+    }
+
+    // 2. Slowed filing (POST /api/notes/filing) in flight while typing the final word and reloading
+    {
+      const folder = `InFlightFiling_${Date.now()}`;
+      const folderDir = path.join(srv.archiveDir, 'memory', 'notes', folder);
+      await fs.mkdir(folderDir, { recursive: true });
+      const { ctx, page } = await openAuthedPage();
+      page.on('dialog', (d) => d.accept().catch(() => {}));
+      await page.goto(`${srv.baseUrl}/ui/index.html#human-memory/new/${encodeURIComponent(folder)}`, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('.sheet-end', { timeout: 10000 });
+      await page.click('.sheet-end');
+      await page.keyboard.type('Tide table', { delay: 6 });
+      await waitForCondition(async () => (await fs.readdir(folderDir)).some((f) => f.endsWith('.md')), 'initial note created for filing check', 5000);
+
+      let releaseFiling = null;
+      const filingStarted = new Promise((resolve) => {
+        page.route('**/api/notes/filing', async (route) => {
+          resolve();
+          await new Promise((r) => { releaseFiling = r; });
+          await route.continue().catch(() => {});
+        });
+      });
+      await page.keyboard.type(' mark', { delay: 6 });
+      await filingStarted;
+      await page.keyboard.type(' dusk', { delay: 6 });
+      const reloading = page.reload({ waitUntil: 'domcontentloaded' }).catch(() => {});
+      await page.waitForTimeout(120);
+      releaseFiling?.();
+      await reloading;
+      await ctx.close();
+
+      await waitForCondition(async () => {
+        const files = (await fs.readdir(folderDir)).filter((f) => f.endsWith('.md'));
+        if (files.length !== 1) return false;
+        const body = await fs.readFile(path.join(folderDir, files[0]), 'utf8');
+        return body.includes('Tide table') && body.includes('dusk');
+      }, 'Last word kept across reload during in-flight filing', 5000);
+    }
+
+    // 3. Natural timing: new note in folder, type a few words, wait 1.5s, type one more word, reload within 1s and accept
+    for (let i = 0; i < 3; i++) {
+      const folder = `NaturalReload_${i}_${Date.now()}`;
+      const folderDir = path.join(srv.archiveDir, 'memory', 'notes', folder);
+      await fs.mkdir(folderDir, { recursive: true });
+      const { ctx, page } = await openAuthedPage();
+      page.on('dialog', (d) => d.accept().catch(() => {}));
+      await page.goto(`${srv.baseUrl}/ui/index.html#human-memory/new/${encodeURIComponent(folder)}`, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('.sheet-end', { timeout: 10000 });
+      await page.click('.sheet-end');
+      await page.keyboard.type(`Beacon log ${i}`, { delay: 6 });
+      await page.waitForTimeout(1500);
+      await page.keyboard.type(' kept', { delay: 6 });
+      await page.waitForTimeout(150);
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.waitForTimeout(300);
+      await ctx.close();
+
+      await waitForCondition(async () => {
+        const files = (await fs.readdir(folderDir)).filter((f) => f.endsWith('.md'));
+        if (files.length !== 1) return false;
+        const body = await fs.readFile(path.join(folderDir, files[0]), 'utf8');
+        return body.includes(`Beacon log ${i}`) && body.includes('kept');
+      }, `Natural 1.5s reload kept final word (run ${i + 1})`, 5000);
+    }
   });
 
   must(errors.length === 0, `Unexpected page errors: ${errors.join('; ')}`);

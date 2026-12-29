@@ -175,12 +175,16 @@ html[data-theme=mordant][data-light=night] #ornament, html[data-light=night] .pa
 .m-shelf.live .m-stage > .m-book, .m-shelf.live .m-paint { transition: transform var(--m-3) cubic-bezier(.3, .7, .2, 1); } .m-shelf.live .turned { animation: m-turn var(--m-3) cubic-bezier(.3, .7, .2, 1); }
 @keyframes m-turn { from { opacity: .35; } }
 .m-book::after { content: ""; position: absolute; inset: 0; transition: background-color var(--m-1); } .m-book:hover::after { background: rgba(255, 255, 255, .1); } .m-book.dark:hover::after, .m-book.bare:hover::after { background: rgba(0, 0, 0, .06); }
+.m-stage > :is(.m-book, .m-paint).dim { opacity: .32; }
+.m-row > .m-book.dim { background: color-mix(in srgb, var(--ground) 68%, transparent); }
+.m-row > .m-book.dim > * { opacity: .45; }
 .m-spine { position: absolute; inset: calc(9 * var(--u)) 0; display: grid; justify-content: start; align-content: center; writing-mode: vertical-rl; text-orientation: sideways; font-family: "Libre Caslon Text", serif; line-height: 1.12; text-wrap: balance; overflow-wrap: anywhere; overflow: hidden; }
 .m-book.face { display: flex; flex-direction: column; padding: calc(38 * var(--u)) calc(24 * var(--u)) calc(34 * var(--u)) calc(36 * var(--u)); box-sizing: border-box; }
 .m-title { position: relative; font-family: "IM Fell Double Pica", serif; font-style: italic; line-height: 1.06; letter-spacing: -.012em; text-wrap: balance; overflow-wrap: anywhere; }
 .m-author { position: relative; margin-top: auto; font: italic 400 var(--t-2)/var(--l-2) "Alegreya", serif; }
 .m-book.face img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; mix-blend-mode: multiply; } html[data-light=night] .m-book.face img { mix-blend-mode: normal; filter: brightness(.72); }
 .m-under { position: absolute; left: 0; top: calc(-3 * var(--u)); height: calc(4 * var(--u)); background: var(--accent); z-index: 1; } .m-under[hidden] { display: none; }
+.m-book.flat[aria-selected=true] { box-shadow: inset calc(5 * var(--u)) 0 0 var(--accent), inset 0 0 0 calc(1.5 * var(--u)) var(--accent); }
 .m-shelf.live .m-stage > .m-under { transition: transform var(--m-3) cubic-bezier(.3, .7, .2, 1), width var(--m-3); }
 .m-name { position: absolute; white-space: nowrap; font: italic 400 var(--t-2)/var(--l-2) "Alegreya", serif; color: var(--ground-soft); }
 
@@ -215,3 +219,30 @@ html[data-theme=mordant] .book p.drop { --initial: 5; }
 html[data-theme=mordant] .book p.drop::first-letter { color: #8E2F12; margin-inline-end: .1em; }
 html[data-theme=mordant][data-light=night] .book p.drop::first-letter { color: var(--accent); } html[data-theme=mordant][data-light=night] .book p.drop.on-colour::first-letter { color: #8E2F12; }
 .m-colour { opacity: 0; transition: opacity .5s ease-out; } .m-colour.is-wet { opacity: 1; }
+
+/* Left navigation bar face (bar.js): damp paper & living copperplate vine. */
+html[data-nav="left"][data-theme=mordant] #head {
+  background: var(--ground) var(--paper, none);
+  border-right: 1px solid color-mix(in srgb, var(--ink) 16%, transparent);
+  box-shadow: inset -1px 0 0 color-mix(in srgb, #fff 50%, transparent);
+}
+html[data-nav="left"][data-theme=mordant][data-light=night] #head {
+  background:
+    repeating-linear-gradient(0deg, rgba(255, 236, 210, .012) 0 1px, transparent 1px 3px),
+    #15100D;
+  border-right: 1.5px solid #6d4a33;
+  box-shadow: inset -1px 0 0 rgba(233, 163, 107, .14), 3px 0 0 #100C0A, 4px 0 0 rgba(109, 74, 51, .4);
+}
+html[data-nav="left"][data-theme=mordant] #places { border-bottom-color: transparent; }
+html[data-nav="left"][data-theme=mordant] #tools { border-top-color: transparent; }
+html[data-nav="left"][data-theme=mordant] #places .place { font-style: italic; }
+html[data-nav="left"][data-theme=mordant] #places .place.here { color: #8E2F10; background: transparent; }
+html[data-nav="left"][data-theme=mordant][data-light=night] #places .place.here { color: #F2C98A; }
+html[data-nav="left"][data-theme=mordant] #places .place.here::after { display: none; }
+html[data-nav="left"][data-theme=mordant] #rail-face .m-bar-glide { transition: transform 240ms var(--ease); }
+@media (prefers-reduced-motion: reduce) {
+  html[data-nav="left"][data-theme=mordant] #rail-face .m-bar-glide { transition: none; }
+}
+@media (forced-colors: active) {
+  html[data-nav="left"][data-theme=mordant] #places .place.here::after { display: block; }
+}
