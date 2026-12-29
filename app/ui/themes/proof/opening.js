@@ -143,12 +143,14 @@ export function opening(el, ctx) {
         bx - 1, by - 1, bx + w + 1, by + hi + 1);
     }
     g.clearRect(x0, yi, w, hi);
-    const d = Math.max(1, Math.round(1.6 * u)), nx = Math.floor(w / d), ny = Math.floor(hi / d);
+    const dPx = Math.max(1, Math.round(1.6 * u * dpr)), d = dPx / dpr;
+    const bx0 = Math.round(x0 * dpr) / dpr, by0 = Math.round(yi * dpr) / dpr;
+    const nx = Math.max(1, Math.floor((x0 + w - bx0) / d)), ny = Math.max(1, Math.floor((yi + hi - by0) / d));
     g.fillStyle = night ? '#3F4768' : '#22232A';
     for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) {
       const grad = (x / nx) * .35 + (y / ny) * .65;
       const tone = night ? .38 + .52 * grad : .5 + .62 * grad;
-      if (tone > (BAYER[(y % 8) * 8 + x % 8] + .5) / 64) g.fillRect(x0 + x * d, yi + y * d, d, d);
+      if (tone > (BAYER[(y % 8) * 8 + x % 8] + .5) / 64) g.fillRect(bx0 + x * d, by0 + y * d, d, d);
     }
     g.font = face(ctx, 100); const m = g.measureText(I.letter), gw = m.actualBoundingBoxLeft + m.actualBoundingBoxRight, gh = m.actualBoundingBoxAscent + m.actualBoundingBoxDescent, px = 100 * Math.min(w * .78 / gw, hi * .78 / gh); g.font = face(ctx, px); const n = g.measureText(I.letter);
     g.fillStyle = night ? '#D4D1C6' : '#E9E9E3'; g.letterSpacing = '0px'; g.fillText(I.letter, x0 + w / 2 - (n.actualBoundingBoxRight - n.actualBoundingBoxLeft) / 2, yi + hi / 2 + (n.actualBoundingBoxAscent - n.actualBoundingBoxDescent) / 2); ctx.letter('own-letter');

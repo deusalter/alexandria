@@ -719,6 +719,38 @@ try {
     await c.close();
   });
 
+  await runner.check('dithered covers and screens align to whole device pixels at 1x, 1.25x, 1.5x and 2x', async () => {
+    for (const dpr of [1, 1.25, 1.5, 2]) {
+      const c = await browser.newContext({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: dpr });
+      await authenticateContext(c, srv);
+      const p = await c.newPage();
+      p.on('pageerror', (e) => errors.push(e.message));
+      await p.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#library`);
+      await p.waitForSelector('canvas.p-plate');
+      const plates = await p.evaluate(() => {
+        const d = window.devicePixelRatio || 1;
+        return [...document.querySelectorAll('canvas.p-plate')].slice(0, 6).map((el) => {
+          const r = el.getBoundingClientRect();
+          const sx = (r.width * d) / el.width, sy = (r.height * d) / el.height;
+          return { w: el.width, h: el.height, sx: +sx.toFixed(4), sy: +sy.toFixed(4), offX: +Math.abs(sx - Math.round(sx)).toFixed(4), offY: +Math.abs(sy - Math.round(sy)).toFixed(4) };
+        });
+      });
+      assert.ok(plates.length > 0, `no covers drawn at dpr ${dpr}`);
+      for (const pl of plates) {
+        assert.ok(pl.offX < 0.02 && pl.offY < 0.02, `cover plate fractional dot at dpr ${dpr}: ${JSON.stringify(pl)}`);
+      }
+      await p.evaluate(() => { location.hash = '#errands'; });
+      await p.waitForSelector('canvas.no-proof');
+      const screenDot = await p.evaluate(() => {
+        const d = window.devicePixelRatio || 1, el = document.querySelector('canvas.no-proof'), r = el.getBoundingClientRect();
+        const sx = (r.width * d) / el.width, sy = (r.height * d) / el.height;
+        return { sx: +sx.toFixed(4), sy: +sy.toFixed(4), offX: +Math.abs(sx - Math.round(sx)).toFixed(4), offY: +Math.abs(sy - Math.round(sy)).toFixed(4) };
+      });
+      assert.ok(screenDot.offX < 0.02 && screenDot.offY < 0.02, `no-proof screen fractional dot at dpr ${dpr}: ${JSON.stringify(screenDot)}`);
+      await c.close();
+    }
+  });
+
   await runner.check('no page threw an error', async () => assert.deepEqual(errors, []));
 } finally { await browser.close(); await srv.stop(); }
 process.exit(runner.finish() ? 1 : 0);
