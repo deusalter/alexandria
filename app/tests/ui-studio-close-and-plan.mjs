@@ -69,16 +69,24 @@ const caretLine = (p) => p.evaluate(() => {
   return { head, line, scrollTop: Math.round(v.scrollDOM.scrollTop), focused: v.hasFocus };
 });
 
+const wearTheme = async (p, theme, light) => {
+  await p.evaluate(([th, lt]) => {
+    AX.userSetTheme(th, { quiet: true });
+    AX.setLight(lt, { transient: true });
+  }, [theme, light]);
+  await p.waitForFunction(([th, lt]) =>
+    document.documentElement.dataset.theme === th && document.documentElement.dataset.light === lt,
+    [theme, light]
+  );
+  await p.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
+};
+
 await studioSuite(({ t, check, open, here }) => [
   () => check('People, Days and Versions close by ×, Esc from anywhere, and press beside Versions, restoring chapter line and caret', async () => {
     const a = await makeNovel(t);
     const p = await open(a, `/${t.MS}/02`, await t.context({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'no-preference' }));
     await here(p);
-    await p.evaluate(async () => {
-      document.documentElement.dataset.theme = 'proof';
-      document.documentElement.dataset.light = 'night';
-      await document.fonts.ready;
-    });
+    await wearTheme(p, 'proof', 'night');
     await p.waitForTimeout(200);
 
     // Place caret in paragraph 6 of chapter 2 and make a small edit so Versions has a diff too
@@ -330,11 +338,7 @@ await studioSuite(({ t, check, open, here }) => [
     await here(p);
 
     for (const [theme, light] of [['proof', 'night'], ['mordant', 'day'], ['legenda', 'night']]) {
-      await p.evaluate(async ([th, lt]) => {
-        document.documentElement.dataset.theme = th;
-        document.documentElement.dataset.light = lt;
-        await document.fonts.ready;
-      }, [theme, light]);
+      await wearTheme(p, theme, light);
       await p.waitForTimeout(100);
 
       for (const [spotLabel, needle, closeBy] of [
