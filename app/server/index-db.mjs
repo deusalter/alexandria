@@ -5823,10 +5823,20 @@ export class ArchiveIndex extends EventEmitter {
     // Chapters already present in the contents tree with matching length are referenced
     // by index rather than duplicated; headings for chapters outside the contents load
     // on demand when the book's own page is opened.
-    const pageChapters = db.prepare('SELECT id, chars FROM texts WHERE dir_name = ? ORDER BY seq ASC, file_name ASC');
+    const chaptersByDir = new Map();
+    if (totalTextCount > 0) {
+      const allChapterRows = db
+        .prepare('SELECT dir_name, id, chars FROM texts ORDER BY dir_name ASC, seq ASC, file_name ASC')
+        .all();
+      for (const r of allChapterRows) {
+        let arr = chaptersByDir.get(r.dir_name);
+        if (!arr) { arr = []; chaptersByDir.set(r.dir_name, arr); }
+        arr.push(r);
+      }
+    }
     for (const [dir, w] of workByDir) {
       if (!w.chapterCount) continue;
-      const rows = pageChapters.all(dir);
+      const rows = chaptersByDir.get(dir) || [];
       const flatToc = [];
       const tocIdx = new Map();
       const walk = (list) => {
