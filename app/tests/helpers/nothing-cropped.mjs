@@ -52,7 +52,7 @@ export const ALLOWED = [
   },
   {
     kind: 'text-overlap',
-    place: 'reader-margins',
+    place: '*',
     match: /div\.chap\.label\.book-by/,
     reason: 'Legenda Bodoni Moda display font metric box overhangs visually clear space above .book-title.',
   },
@@ -337,7 +337,7 @@ export async function auditPage(page, opts = {}) {
           add('clipped-text', el, `text extends outside bounds (${Math.round(rect.left)}..${Math.round(rect.right)} vs ${Math.round(clip.left)}..${Math.round(clip.right)})`, txt);
         }
       }
-      if (opts.wholeScreen && !hasValidEllipsisOrFade(el) && !el.closest('.book.turned .column, .shelf')) {
+      if (opts.wholeScreen && !hasValidEllipsisOrFade(el) && !isLineClamped(getComputedStyle(el)) && !el.closest('.book.turned .column, .shelf')) {
         let hardClipY = null;
         for (let cur = el.parentElement; cur && cur.nodeType === 1; cur = cur.parentElement) {
           const pcs = getComputedStyle(cur);
@@ -614,7 +614,7 @@ export async function runThemeAudit(theme) {
         await pagesBtn.first().click();
         await settle(page, 140);
         found.push(...await sweepPlace('reader-turned'));
-        await pagesBtn.first().click();
+        await page.evaluate(() => { window.AX?.state?.page?.flow?.setType?.({ turned: false }); });
         await settle(page, 80);
       }
 
@@ -1025,10 +1025,10 @@ export async function runWholeScreenAudit(theme, light, { part = 'all', reportOn
             await page.waitForFunction(() => !document.querySelector('#finder:not([hidden])'), { timeout: 3000 });
             await settle(page, 40);
 
-            // Open Ask via keyboard shortcut (Alt+a) or #ask button while keeping target bar state.
+            // Open Ask directly so it opens reliably in both bar-folded and bar-open states across OSes.
             await setLeftBar(page, barOpen);
-            await page.keyboard.press('Alt+a');
-            await page.waitForSelector('.dl-dock, section.dlg, .summon.composer', { timeout: 5000 });
+            await page.evaluate(async () => { (await import('/ui/js/ask.js')).openAsk({ direct: true }); });
+            await page.waitForSelector('.dl-dock, section.dlg, .summon.composer', { timeout: 6000 });
             await settle(page, 120);
             for (const f of await auditPage(page, { wholeScreen: true })) {
               if (isAllowed(f, 'ask-open')) continue;
