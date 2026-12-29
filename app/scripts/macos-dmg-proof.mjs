@@ -371,17 +371,17 @@ try {
   assert.ok(barMetrics.foldTop >= 42, `Expected #rail-fold below traffic lights (top >= 42), got ${barMetrics.foldTop}`);
   assert.ok(barMetrics.forwardRight <= barMetrics.wordmarkLeft, `Expected #forward (${barMetrics.forwardRight}) not to overlap wordmark (${barMetrics.wordmarkLeft})`);
 
-  await page.screenshot({ path: path.join(outDir, '01-library-day.png') });
-  try {
-    execFileSync('screencapture', ['-x', path.join(outDir, '01-library-day-screen.png')], { stdio: 'ignore' });
-  } catch {
-    // Screen recording permission may be unavailable on headless/locked macOS CI; Playwright screenshots always succeed.
+  await snap('01-library-day', true);
+  if (await page.evaluate(() => document.documentElement.dataset.railPeek === 'true')) {
+    await page.mouse.click(640, 400);
+    await page.waitForFunction(() => document.documentElement.dataset.railPeek !== 'true', null, { timeout: 10000, polling: 50 });
+    await page.waitForTimeout(200);
   }
 
   // 6. Reader (day) screenshot + verify folded left bar, panel clearance, peeked #back, and top drag strip.
   await page.evaluate((id) => { window.location.hash = `#reader/${id}`; }, work.id);
   await page.waitForFunction(
-    () => document.documentElement.getAttribute('data-surface') === 'reader' && (document.getElementById('main')?.innerText.trim().length || 0) > 60,
+    () => document.documentElement.getAttribute('data-surface') === 'reader' && Boolean(document.querySelector('.book .blk')) && (document.getElementById('main')?.innerText.trim().length || 0) > 60,
     null,
     { timeout: 30000, polling: 50 }
   );
@@ -400,18 +400,23 @@ try {
   assert.ok(readerFolded.winDragLeft >= 80, `Expected #win-drag left >= 80 in Reader, got ${readerFolded.winDragLeft}`);
 
   // Opening Search panel while folded must stay clear below macOS traffic lights.
+  await page.locator('.read-foot button', { hasText: 'Search' }).waitFor({ state: 'visible', timeout: 10000 });
   await page.locator('.read-foot button', { hasText: 'Search' }).click();
   await page.waitForSelector('.page-panel:not([hidden]) .pp-top');
   const readerPanelTop = await page.evaluate(() => document.querySelector('.page-panel:not([hidden]) .pp-top')?.getBoundingClientRect().top || 0);
   console.log('macOS Reader folded panel top:', readerPanelTop);
-  assert.ok(readerPanelTop >= 42, `Expected folded Reader .page-panel .pp-top >= 42 to clear traffic lights, got ${readerPanelTop}`);
-  await page.screenshot({ path: path.join(outDir, '02b-reader-panel-day.png') });
+  assert.ok(readerPanelTop >= 52, `Expected folded Reader .page-panel .pp-top >= 52 to clear traffic lights, got ${readerPanelTop}`);
+  await snap('02b-reader-panel-day', true);
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => !document.querySelector('.page-panel:not([hidden])'), null, { timeout: 10000, polling: 50 });
 
-  // Peeking the left bar in Reader shows enabled #back clear below traffic lights.
+  // Opening the left bar in Reader shows enabled #back clear below traffic lights.
   await page.locator('#rail-edge').click();
-  await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true', null, { timeout: 10000, polling: 50 });
+  await page.waitForFunction(
+    () => document.documentElement.dataset.railPeek === 'true' || document.documentElement.dataset.railFolded !== 'true',
+    null,
+    { timeout: 10000, polling: 50 }
+  );
   await page.waitForTimeout(260);
   const backMetrics = await page.evaluate(() => {
     const back = document.getElementById('back');
@@ -426,13 +431,18 @@ try {
       wordmarkLeft: markRect ? markRect.left : 0,
     };
   });
-  console.log('macOS peeked back button metrics:', backMetrics);
+  console.log('macOS Reader bar back button metrics:', backMetrics);
   assert.equal(backMetrics.disabled, false, '#back must be enabled after navigating to Reader');
-  assert.ok(backMetrics.top >= 42, `Expected peeked #back below traffic lights (top >= 42), got ${backMetrics.top}`);
-  assert.ok(backMetrics.wordmarkTop >= 42, `Expected peeked wordmark below traffic lights (top >= 42), got ${backMetrics.wordmarkTop}`);
+  assert.ok(backMetrics.top >= 42, `Expected #back below traffic lights (top >= 42), got ${backMetrics.top}`);
+  assert.ok(backMetrics.wordmarkTop >= 42, `Expected wordmark below traffic lights (top >= 42), got ${backMetrics.wordmarkTop}`);
   assert.ok(backMetrics.forwardRight <= backMetrics.wordmarkLeft, `Expected #forward (${backMetrics.forwardRight}) not to overlap wordmark (${backMetrics.wordmarkLeft})`);
-  await page.mouse.click(640, 400);
-  await page.waitForFunction(() => document.documentElement.dataset.railPeek !== 'true', null, { timeout: 10000, polling: 50 });
+  if (await page.evaluate(() => document.documentElement.dataset.railPeek === 'true')) {
+    await page.mouse.click(640, 400);
+    await page.waitForFunction(() => document.documentElement.dataset.railPeek !== 'true', null, { timeout: 10000, polling: 50 });
+  } else {
+    await page.locator('#rail-fold').click();
+    await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true', null, { timeout: 10000, polling: 50 });
+  }
   await page.waitForTimeout(260);
 
   await page.screenshot({ path: path.join(outDir, '02-reader-day.png') });
@@ -560,10 +570,12 @@ try {
   await page.waitForFunction(() => document.documentElement.classList.contains('desktop-fullscreen'), null, { timeout: 20000, polling: 50 });
   const fsMetrics = await page.evaluate(() => {
     const head = document.getElementById('head');
+    const main = document.getElementById('main');
     const winDrag = document.getElementById('win-drag');
     const hs = head ? getComputedStyle(head) : null;
     const ds = winDrag ? getComputedStyle(winDrag) : null;
     return {
+      mainTop: main ? Math.round(main.getBoundingClientRect().top) : -1,
       paddingLeft: hs ? parseFloat(hs.paddingLeft) : -1,
       paddingTop: hs ? parseFloat(hs.paddingTop) : -1,
       headDrag: hs ? hs.webkitAppRegion : '',
@@ -571,6 +583,7 @@ try {
     };
   });
   console.log('macOS fullscreen left-bar metrics:', fsMetrics);
+  assert.equal(fsMetrics.mainTop, 0, `Fullscreen must reset #main top to 0, got ${fsMetrics.mainTop}`);
   assert.ok(fsMetrics.paddingLeft <= 24, `Fullscreen left bar must not inherit top-bar edge padding-left, got ${fsMetrics.paddingLeft}`);
   assert.ok(fsMetrics.paddingTop <= 24, `Fullscreen left bar should collapse traffic-light top padding, got ${fsMetrics.paddingTop}`);
   assert.equal(fsMetrics.headDrag, 'no-drag', 'Fullscreen must disable #head drag region');
