@@ -71,11 +71,13 @@ function eras(books) {
   if (rest.length) groups.push({ name: 'No year', ids: rest.map(w => w.id) });
   return groups;
 }
+const everything = () => [...A.works, ...A.manuscripts];
+const isReading = w => !isManuscript(w) && (w.progress || 0) < 1 && (/reading/i.test(w.status || '') || w.progress > 0);
 function byShelf(books) {
   const reading = [], finished = [], waiting = [], rest = [], yours = [];
   for (const w of books) {
     if (isManuscript(w)) yours.push(w);
-    else if (w.progress > 0 && w.progress < 1 || w.status === 'reading') (reading.length < 4 ? reading : rest).push(w);
+    else if (isReading(w)) reading.push(w);
     else if (w.progress === 1 || w.status === 'read') (finished.length < 5 ? finished : rest).push(w);
     else (waiting.length < 6 ? waiting : rest).push(w);
   }
@@ -89,8 +91,6 @@ function byShelf(books) {
     ...eras(rest),
   ];
 }
-const everything = () => [...A.works, ...A.manuscripts];
-const isReading = w => !isManuscript(w) && (w.progress || 0) < 1 && (/reading/i.test(w.status || '') || w.progress > 0);
 /** What the shelf can be narrowed to. Only what would show something is offered. */
 function narrowings() {
   const named = [...new Set(A.works.flatMap(w => w.collections || []))].sort((a, b) => a.localeCompare(b));
