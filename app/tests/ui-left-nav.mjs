@@ -837,7 +837,14 @@ try {
 
   await runner.check('Graph shows views in the rail, keeps only Find in the foot while open, and restores on fold', async () => {
     await page.locator('#places a[href="#graph"]').click();
-    await page.waitForSelector('#graph-host.on', { timeout: 15000 });
+    await page.waitForFunction(() => {
+      const host = document.getElementById('graph-host');
+      const items = [...document.querySelectorAll('#rail-here .rh-item')].map(x => x.textContent.trim());
+      return Boolean(host?.classList.contains('on'))
+        && items.includes('Pictures')
+        && items.includes('Days')
+        && document.querySelectorAll('.gfoot > *').length > 0;
+    }, null, { timeout: 15000 });
     const info = await page.evaluate(() => {
       const head = document.getElementById('head').getBoundingClientRect();
       const host = document.getElementById('graph-host').getBoundingClientRect();
