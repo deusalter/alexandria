@@ -46,8 +46,8 @@ try {
       assert.equal(await p.evaluate(() => document.activeElement.dataset.id), 'proof'); await p.keyboard.press('ArrowRight'); await p.waitForFunction(() => document.documentElement.dataset.theme !== 'proof'); await rests(p); assert.equal(await p.evaluate(() => document.activeElement.dataset.id === document.documentElement.dataset.theme && document.activeElement.getAttribute('aria-checked')), 'true'); await p.context().close();
     }),
     runner.check('a book opens out of the place where it stands', async () => {
-      const at = '[role=option][aria-selected=true]';
-      const p = await open(); await p.waitForSelector(at); await rests(p); await p.waitForFunction((at) => !document.querySelector(at).getAnimations().length, at); const book = await p.evaluate((at) => { const r = document.querySelector(at).getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); }, at);
+      const at = BOOK + '[aria-selected=true]';   // the draft another window writes in may be the chosen one just now: then the book is chosen first
+      const p = await open(); await p.waitForSelector(BOOK); await rests(p); if (!await p.locator(at).count()) await p.click(BOOK, { modifiers: ['Control'] }); await p.waitForSelector(at); await rests(p); await p.waitForFunction((at) => !document.querySelector(at).getAnimations().length, at); const book = await p.evaluate((at) => { const r = document.querySelector(at).getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); }, at);
       await p.click(at); await p.waitForSelector('.reader .blk'); await rests(p); const said = await p.evaluate(() => window.moved); assert.equal(said.length, 1, `${said}`); assert.match(said[0], /^book /); said[0].slice(5).split(' ').forEach((x, i) => assert.ok(Math.abs(parseFloat(x) - book[i]) < 40, `${said[0]} for a book at ${book}`)); assert.equal(await p.evaluate(() => document.documentElement.style.viewTransitionName), ''); await p.context().close();
     }),
     runner.check('with less motion it just happens, and so it does over the Graph', async () => {
