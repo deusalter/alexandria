@@ -289,4 +289,35 @@ await check('dashboard plan card closes and keeps changes on a press beside, whi
   await p.close();
 });
 
+await check('Notes chooser opened from the left bar anchors beside the bar instead of floating detached over the manuscript', async () => {
+  const a = await t.archive({
+    title: 'The Salt Clock',
+    chapters: [{ n: 1, title: 'Low Water', text: 'Maren stood by the pilings.' }],
+  });
+  writeFile(a.dir, 'memory/notes/plot/Act One.md', '# Act One\nNotes.\n');
+  await a.api('GET', '/api/notes/tree?sync=1');
+
+  const p = t.watch(await (await t.context()).newPage());
+  await p.setViewportSize({ width: 1920, height: 1080 });
+  await p.goto(`${a.base}/ui/index.html?theme=proof&light=night&nohint&nav=left#studio/${t.MS}/table`, { timeout: 45000 });
+  await p.waitForSelector('#rail-here.is-studio .rh-studio-notes');
+  await p.click('#rail-here.is-studio .rh-studio-notes');
+  await p.waitForSelector('.tb-notes-leaf:not([hidden]) .tb-notes-leaf-item');
+
+  const box = await p.evaluate(() => {
+    const head = document.getElementById('head').getBoundingClientRect();
+    const btn = document.querySelector('#rail-here.is-studio .rh-studio-notes').getBoundingClientRect();
+    const leaf = document.querySelector('.tb-notes-leaf').getBoundingClientRect();
+    return { headRight: head.right, btnTop: btn.top, leafLeft: leaf.left, leafTop: leaf.top, leafRight: leaf.right, leafBottom: leaf.bottom, vw: innerWidth, vh: innerHeight };
+  });
+  ok(Math.abs(box.leafLeft - (box.headRight + 8)) <= 4, `chooser not beside left rail: ${JSON.stringify(box)}`);
+  ok(Math.abs(box.leafTop - box.btnTop) <= 180, `chooser vertically detached from Notes button: ${JSON.stringify(box)}`);
+  ok(box.leafRight <= box.vw - 8 && box.leafBottom <= box.vh - 8 && box.leafTop >= 8, `chooser clipped outside viewport: ${JSON.stringify(box)}`);
+
+  await p.click('.tb-notes-leaf-item');
+  await p.waitForSelector('.tb-notes-leaf', { state: 'hidden' });
+  equal(await p.evaluate(() => document.querySelector('.tb-notes-leaf')?.style.position || ''), '', 'inline fixed positioning cleared on close');
+  await p.close();
+});
+
 await t.finish();

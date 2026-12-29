@@ -944,11 +944,32 @@ function drawStudioRail(host, seq) {
       e.preventDefault();
       e.stopPropagation();
       chooserBtn.click();
+      const placeLeaf = (leaf) => {
+        if (!leaf || leaf.hidden) return;
+        const headR = document.getElementById('head')?.getBoundingClientRect();
+        const btnR = notesLink.getBoundingClientRect();
+        leaf.style.position = 'fixed';
+        leaf.style.zIndex = '42';
+        leaf.style.right = 'auto';
+        leaf.style.bottom = 'auto';
+        const w = leaf.offsetWidth || 260, h = leaf.offsetHeight || 160;
+        const left = Math.min(window.innerWidth - w - 12, Math.max(12, Math.round((headR ? headR.right : btnR.right) + 8)));
+        const top = Math.min(window.innerHeight - h - 12, Math.max(12, Math.round(btnR.top - 8)));
+        leaf.style.left = left + 'px';
+        leaf.style.top = top + 'px';
+      };
+      const clearLeafPos = (leaf) => {
+        if (!leaf) return;
+        for (const prop of ['position', 'left', 'top', 'right', 'bottom', 'zIndex']) leaf.style[prop] = '';
+      };
       const syncNotesChooser = () => {
         const leaf = document.querySelector('#main .page.studio-table .tb-notes-leaf');
         const open = Boolean(leaf && !leaf.hidden);
         notesLink.setAttribute('aria-expanded', String(open));
-        if (!open) {
+        if (open) {
+          placeLeaf(leaf);
+        } else {
+          clearLeafPos(leaf);
           const attached = document.querySelector('#main .page.studio-table .tb-ways a.tb-way[href*="#human-memory/f/"]');
           if (attached) {
             const href = attached.getAttribute('href');
@@ -967,7 +988,7 @@ function drawStudioRail(host, seq) {
           syncNotesChooser();
           if (leaf.hidden) mo.disconnect();
         });
-        mo.observe(leaf, { attributes: true, attributeFilter: ['hidden'] });
+        mo.observe(leaf, { attributes: true, attributeFilter: ['hidden'], childList: true });
       }
     },
   }, 'Notes');
