@@ -11,7 +11,8 @@ import { drawWho } from '../who.js';
 import { announce, whyNow } from '../pieces.js';
 import { chosenModel, chosenModelLabel, closeModelPicker, openModelPicker, signatureParts } from '../models.js';
 import { knownAgentList, toAgentsSettings } from '../yours.js';
-import { makeWord } from '../../reader/word.js';
+
+let wordModPromise = null;
 
 const plain = by => agentName(by).replace(/ Code$/, '');
 /** The turns of a conversation as questions, each with its answers. */
@@ -174,11 +175,13 @@ export function dialogue(act) {
   }
 
   let lastAnswerTurnId = null;
-  function lookUpAnswer(sel) {
+  async function lookUpAnswer(sel) {
     if (!sel) return;
     hideSelBar();
     lastAnswerTurnId = sel.turnId || null;
     if (!wordLook) {
+      const { makeWord } = await (wordModPromise ||= import('../../reader/word.js'));
+      if (!el.isConnected) return;
       wordLook = makeWord({
         host: document.body,
         api,
