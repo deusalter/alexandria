@@ -21,13 +21,19 @@ function buildActive(w, u, active, pal) {
     el('line', { x1: 11.2, y1: -hh + 2, x2: 11.2, y2: hh - 2, stroke: pal.accent, 'stroke-width': '0.85', opacity: '0.78' }),
   );
   const nx0 = Math.max(active.textRight + Math.round(14 * u), Math.round(114 * u));
-  const nx1 = rx - Math.round(11 * u);
-  if (nx1 > nx0 + 12) {
+  const nx1 = Math.min(rx - Math.round(11 * u), active.resumeLeft != null ? active.resumeLeft - 8 : rx);
+  if (nx1 > nx0 + 12 && active.resumeLeft == null) {
     g.append(
       el('line', { x1: nx0 + 3, y1: 0, x2: nx1 - 6, y2: 0, stroke: pal.accent, 'stroke-width': '1.1', opacity: '0.88' }),
       el('polygon', { points: `${rx - 1},0 ${nx1 - 8},-4 ${nx1 - 5},0 ${nx1 - 8},4`, fill: pal.accent }),
       el('circle', { cx: nx0, cy: 0, r: 2.6, fill: pal.ground, stroke: pal.accent, 'stroke-width': '1.1' }),
       el('circle', { cx: nx0, cy: 0, r: 0.9, fill: pal.accent }),
+    );
+  } else if (nx1 > nx0 + 12) {
+    g.append(
+      el('line', { x1: nx0 + 3, y1: 0, x2: nx1 - 4, y2: 0, stroke: pal.accent, 'stroke-width': '1.1', opacity: '0.88' }),
+      el('polygon', { points: `${nx1},0 ${nx1 - 6},-3.5 ${nx1 - 3.5},0 ${nx1 - 6},3.5`, fill: pal.accent }),
+      el('circle', { cx: nx0, cy: 0, r: 2.4, fill: pal.ground, stroke: pal.accent, 'stroke-width': '1.1' }),
     );
   }
   return g;
