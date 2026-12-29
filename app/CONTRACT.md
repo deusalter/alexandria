@@ -22,7 +22,7 @@ Plain files a person or a coding agent can read without the app. Every write is 
   books/<work-id>/cover.<ext>        extracted cover image, when present
   books/<work-id>/assets/<name>      extracted book illustrations (SVG sanitized), when present
   books/<work-id>/meta.json          title, author, year, language, acquired (the day it was added to this archive), addedAt (the moment, for the order within a day; older books have none), spine colour and size, state, tags, collections, note
-  books/<work-id>/text/<nnn>.json    one per chapter: { id, title, blocks: [{ id, kind, text, ... }], footnotes }
+  books/<work-id>/text/<nnn>.json    one per chapter: { id, title, titlePage? (the separate title leaf of an exported novel), blocks: [{ id, kind, text, ... }], footnotes }
                                      a block may carry em, strong, sc, u (underlined), mark (highlighted), strike (crossed out): [[start, end]] and ruby: [[start, end, reading]], in letters of its text
                                      a footnote keeps mark for its label and highlight for the ranges in each paragraph, e.g. [[[0, 4]], []]
   books/<work-id>/story.json         "the story so far" kept with the book (renewed for free with an answer): `{ version, workId, entries: [{ horizon: { textId, chapterIdx, blockId, blockIdx }, summary, agent, threadId, updatedAt }] }`, never beyond the furthest read place
