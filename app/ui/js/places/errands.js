@@ -18,7 +18,7 @@ import { closed, pile, spine } from '../mind/pile.js';
 import { sayUndo } from '../mind/undo.js';
 import { dayOf } from '../morning.js';
 import { newest } from '../newest.js';
-import { comingBack, getOne, NO_AGENT, whoIs } from '../no-agent.js';
+import { comingBack, toAgentsSettings, whoIs } from '../no-agent.js';
 import { count, nothing, toast } from '../pieces.js';
 import { go, hrefFor, replace } from '../router.js';
 import { store } from '../store.js';
@@ -52,7 +52,7 @@ export function mount(main, r) {
   };
 }
 const failed = (page, again) =>
-  page.replaceChildren(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('p', { role: 'heading', 'aria-level': '1' }, 'Your errands could not be read.'), b('Try again', again, 'main big')));
+  page.replaceChildren(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('p', { role: 'heading', 'aria-level': '1' }, 'Your reading reports could not be opened.'), b('Try again', again, 'main big')));
 
 /** "Walden, chapters 3 and 7; Emerson, Essays, chapter 2": what a claim rests on, for who cannot see its strokes. */
 function restsOn(evidence) {
@@ -122,7 +122,7 @@ function all(page) {
     if (now === was) return;
     was = now;
     if (!errands.list.length) {
-      page.replaceChildren(nothing('Errands', h('a', { class: 'primary', href: '#errands/new' }, 'Send an agent off'), proposedLink()));
+      page.replaceChildren(nothing('Reading reports', h('a', { class: 'primary', href: '#errands/new' }, 'Send an agent off'), proposedLink()));
       return;
     }
     const held = document.activeElement?.closest?.('.ea-row')?.dataset.id,
@@ -132,7 +132,7 @@ function all(page) {
       h(
         'div',
         { class: 'ea scroller' },
-        h('header', { class: 'ea-head' }, h('h1', null, 'Errands'), proposedLink(), h('a', { class: 'mbt main', href: '#errands/new' }, 'New errand')),
+        h('header', { class: 'ea-head' }, h('h1', null, 'Reading reports'), proposedLink(), h('a', { class: 'mbt main', href: '#errands/new' }, 'New report')),
         rows.map(e =>
           h(
             'article',
@@ -181,7 +181,7 @@ function one(page, id, chosenId, note, place = 1) {
       r => page.isConnected && take(r),
       err => {
         if (!page.isConnected) return;
-        if (err.status === 404) page.replaceChildren(nothing(err.message.replace(/\.$/, ''), err.data?.removed ? h('button', { type: 'button', class: 'primary', onclick: bringBack }, 'Bring it back') : h('a', { class: 'primary', href: '#errands' }, 'Errands')));
+        if (err.status === 404) page.replaceChildren(nothing(err.message.replace(/\.$/, ''), err.data?.removed ? h('button', { type: 'button', class: 'primary', onclick: bringBack }, 'Bring it back') : h('a', { class: 'primary', href: '#errands' }, 'Reading reports')));
         else if (!e) failed(page, fetchIt);
       },
     );
@@ -372,7 +372,7 @@ function one(page, id, chosenId, note, place = 1) {
       showLeaf(node);
     }
     foot.replaceChildren(
-      h('a', { class: 'mbt', href: '#errands' }, 'Errands'),
+      h('a', { class: 'mbt', href: '#errands' }, 'Reading reports'),
       e.answer && items.length > 1
         ? h('div', { class: 'fd-step' }, b('←', () => step(-1), '', { 'aria-label': 'Previous claim' }), h('span', null, `${items.indexOf(chosen) + 1} of ${items.length}`), b('→', () => step(1), '', { 'aria-label': 'Next claim' }))
         : h('span'),
@@ -441,7 +441,7 @@ function compose(page) {
     sets = shelves(),
     all = [...drafts, ...books];
   if (!all.length) {
-    page.append(nothing('Errands', h('a', { class: 'primary', href: '#library' }, 'Add a book')));
+    page.append(nothing('Reading reports', h('a', { class: 'primary', href: '#library' }, 'Add a book')));
     return;
   }
   carried.works = carried.works.filter(id => all.some(w => w.id === id));
@@ -492,7 +492,8 @@ function compose(page) {
   const drawWho = () => {
     who.closest('.en')?.setAttribute('data-agent', carried.agent || '');
     if (!here) return who.replaceChildren();
-    if (!here.length) return who.replaceChildren(NO_AGENT + ' ', getOne());
+    if (!here.length) return who.replaceChildren(toAgentsSettings());
+    if (here.length === 1) return who.replaceChildren();
     who.replaceChildren(
       b(
         [agentName(carried.agent), ' ', arrow()],
@@ -526,7 +527,7 @@ function compose(page) {
   }
   const about = h('p', { class: 'en-about' });
   if (carried.anchor) about.append(aboutWords(carried.anchor), b('×', () => ((carried.anchor = null), about.replaceChildren(), line.look(), q.focus(), tie()), '', { 'aria-label': 'Without these words' }));
-  const spread = h('section', { class: 'join choosing en', 'data-agent': carried.agent || '' }, h('h1', { class: 'sr-only' }, 'New errand'), stack, h('div', { class: 'en-ask' }, q, about, line, h('div', { class: 'en-acts' }, send, who)), canvas);
+  const spread = h('section', { class: 'join choosing en', 'data-agent': carried.agent || '' }, h('h1', { class: 'sr-only' }, 'New report'), stack, h('div', { class: 'en-ask' }, q, about, line, h('div', { class: 'en-acts' }, send, who)), canvas);
   offerSkills(q, () => {
     const drafts = carried.works.filter(isDraft);
     return drafts.length === 1 ? drafts[0] : carried.anchor?.ref || carried.anchor?.textId;

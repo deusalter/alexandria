@@ -1,5 +1,6 @@
 // A question to an agent is asked where you see it: with a panel open over the margin what you type goes into the question,
 // and never into the manuscript, where it would take the place of the words you had chosen.
+import { answerOnce } from './helpers/short-answer.mjs';
 import { openStudio, equal, ok } from './helpers/studio.mjs';
 
 const t = await openStudio(), { check } = t.runner;
@@ -42,7 +43,7 @@ checks.push(() => check('the words still chosen, Alt A goes back to the question
 checks.push(() => check('with no agent on this computer the words you chose stay as they are', async () => {
   const { a, p, text } = await open(false), before = await text(), was = a.files()['01'];
   for (const key of [null, null, 'Alt+c']) {   // the first time it is still being found out, then it is known
-    if (key) await panel(p, key); await put(p, 'Line 2', true); await p.keyboard.press('Alt+a'); await p.keyboard.type('Why'); await p.waitForSelector('.dlg .dl-notice:text-is("No agent is installed on this computer.")'); await p.keyboard.type('Why');
+    if (key) await panel(p, key); await put(p, 'Line 2', true); await p.keyboard.press('Alt+a'); await p.keyboard.type('Why'); await p.waitForSelector('.dlg .no-agent-link'); await p.keyboard.type('Why');
     equal([await within(p), await text() === before], [true, true], 'the keys are the dialogue\'s, ' + (key || 'no panel')); await p.keyboard.press('Escape'); await p.waitForSelector('.dlg', { state: 'detached' });
   }
   equal(a.files()['01'], was, 'and in the file');
@@ -50,7 +51,7 @@ checks.push(() => check('with no agent on this computer the words you chose stay
 checks.push(() => check('only words you chose go with an errand, not the sentence you are in', async () => {
   const { p } = await open();
   for (const chosen of [true, false]) {
-    await put(p, 'Line 2', chosen); await asks(p, 'Why'); await p.click('.dl-errand'); equal(await p.getAttribute('.dl-slip .sl-what', 'aria-label'), 'Reads The Salt Road', 'your draft, unless you say something else');
+    await put(p, 'Line 2', chosen); await asks(p, 'Why'); await answerOnce(p); await p.press('.dl-line', 'Enter'); await p.click('.dl-errand'); equal(await p.getAttribute('.dl-slip .sl-what', 'aria-label'), 'Reads The Salt Road', 'your draft, unless you say something else');
     await p.click('.dl-slip .sl-what'); await p.click('text=Some books…'); await p.waitForFunction(() => location.hash === '#errands/new');
     equal(await p.evaluate(async () => { const { question, anchor, works } = (await import('/ui/js/errands.js')).carried; return [question, anchor?.quote ?? null, works.length]; }), ['Why', chosen ? 'Line 2' : null, 1], chosen ? 'the words chosen' : 'nothing chosen');
     await p.goBack(); await p.waitForFunction(() => window.AX?.state.page?.view);

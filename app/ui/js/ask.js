@@ -5,7 +5,7 @@ import { arrangeOnRedraw, arrangeOpen, arrangeState, closeArrange, handName, sho
 import { emit, on, onFiles } from './bus.js';
 import { addressee, blockIn, cameFrom, giveBack, marginPage, settleCard, takeCardAway, unfolds, withoutHandle } from './card.js';
 import { h, lead } from './dom.js';
-import { carried, slip } from './errands.js';
+import { slip } from './errands.js';
 import { hand } from './hand.js';
 import { dialogue, exchanges } from './mind/dialogue.js';
 import { apart, beside, twoOf } from './mind/open-out.js';
@@ -17,6 +17,7 @@ import { offerSkills } from './project-rules.js';
 import { state } from './state.js';
 import { store } from './store.js';
 import { askServer, newRun, stopRun } from './stream.js';
+import { fetchAgents, invalidateAgents, knownAgentList, usableAgents } from './yours.js';
 import { headOf, offsetAt, rangeOf as spanOf, runs } from '../reader/offsets.js';
 
 /* The open dialogue, or null: { about, at, mark, view, id, turns, crux, run, out, from }. about is what it asks about
@@ -27,26 +28,13 @@ let draft = ''; // words you wrote and did not send, until a line has them
 const draftFor = () => { const words = draft; draft = ''; return words; };
 const unsaid = (...words) => { draft = [...words, draft].filter(Boolean).join('\n'); };
 
-// ---------- which agents are installed ----------
-export const NO_AGENT = 'No agent is installed on this computer.'; // and where to get one: no-agent.js
-let known = null; // { at, map: { id: { installed, version } } }
-let asking = null;
-const knownAgents = () => (known && Date.now() - known.at < 15000 ? known.map : null);
-/** Which agents are on this computer. Fails when the server cannot be reached. */
-function findAgents() {
-  asking = asking || api('GET', '/api/agents').then(data => {
-    const list = Array.isArray(data) ? data : data.agents;
-    const map = Object.fromEntries(AGENTS.map(id => [id, list.find(x => x.id === id) || { installed: false }]));
-    known = { at: Date.now(), map };
-    return map;
-  }).finally(() => { asking = null; });
-  return asking;
-}
-const installed = map => AGENTS.filter(id => map && map[id] && map[id].installed === true);
-/** The agents that are on this computer. */
-export const agentsHere = async () => installed(knownAgents() || (await findAgents()));
-function usualAgent(map) {
-  const have = installed(map), last = store.get('lastAgent', null);
+// ---------- which agents are yours ----------
+export const NO_AGENT = 'No agent chosen.';
+const findAgents = (force = false) => fetchAgents({ force });
+/** Your taken agents that are installed on this computer. */
+export const agentsHere = async () => usableAgents(knownAgentList() || (await findAgents()));
+function usualAgent(have) {
+  const last = store.get('lastAgent', null);
   return have.includes(last) ? last : have[0] || null;
 }
 
@@ -293,7 +281,7 @@ function leave(o) {
     item.el.remove();
     item.anchor = o.mark || o.about.block;
     item.start = o.about.from;
-    item.el = glossOf({ id: o.id, turns: o.turns, crux: o.crux, anchor: { textId: o.about.textId, block: o.about.blockId, quote: o.about.quote } });
+    item.el = glossOf({ id: o.id, turns: o.turns, crux: o.crux, anchor: { ...anchorOf(o.about), chosen: o.about.chosen } });
     P.left.append(item.el);
     unfolds(o.at);
   } else takeCardAway(o.at);
@@ -386,7 +374,9 @@ function begin(about, { id = null, turns = [], crux = null } = {}) {
   const o = { about, id, turns, crux, run: null, out: null, mark: null, hash: whereOf(about), from: cameFrom() };
   o.view = dialogue({
     two: true,
+    work: (q, a) => workOn(o, q, a),
     send: words => send(o, words),
+    through: () => through(o.about),
     errand: (yes = true) => errand(o, yes),
     stop: () => stop(o),
     again: t => ask(o, { agent: t.by, retry: t }),
@@ -432,59 +422,141 @@ const canOpen = about => !!(about.P && about.blockId && about.quote);
 function draw(o, notice, shut = null) {
   const { about } = o; // asked beside a new note: once it has a file, that is what the question is about
   if (!about.P && !about.ref && !about.refs && about.of?.ref) { Object.assign(about, { ref: about.of.ref, title: about.of.title }); o.hash = whereOf(about); }
-  o.view.draw({ turns: o.turns, crux: o.crux, title: o.about.P ? null : o.about.title, out: !!o.out, opens: canOpen(o.about) || twoOf(o), ...(notice == null ? {} : { notice, shut }) });
+  o.view.draw({ canWork: !!o.id && (o.toWork || (about.place === 'reader' && lastProject())) && !shut, turns: o.turns, crux: o.crux, title: o.about.P ? null : o.about.title, out: !!o.out, opens: canOpen(o.about) || twoOf(o), ...(notice == null ? {} : { notice, shut }) });
   wear(o);
   // Asked on, two answers that faced each other make room for the next one.
   if (o.out && o.out.two !== twoOf(o)) openOut(o, canOpen(o.about) || twoOf(o)); else if (o.out) o.out.draw();
 }
-async function findWho(o) {
-  let map = knownAgents();
-  try { map = map || (await findAgents()); } catch (e) { draw(o, 'The server cannot be reached.'); return; }
-  const have = installed(map), last = lastOf(o);
-  o.view.draw({ agents: have, agent: last && have.includes(last.by) ? last.by : usualAgent(map), notice: have.length ? '' : NO_AGENT, shut: null });
+async function findWho(o, force = false) {
+  let list = force ? null : knownAgentList();
+  try { list = list || (await findAgents(force)); } catch (e) { draw(o, 'The server cannot be reached.'); return; }
+  const have = usableAgents(list), last = lastOf(o);
+  o.view.draw({ agents: have, agent: last && have.includes(last.by) ? last.by : usualAgent(have), notice: '', shut: null });
   draw(o);
 }
 
-// You may have been away to install one: then the line is there, and the keyboard in it if it was in the dialogue.
-addEventListener('focus', async () => {
-  const o = open;
-  if (!known || installed(known.map).length) return;
-  known = null; // whoever asks next looks again
-  if (!o) return;
-  await findWho(o);
-  if (open === o && installed(known?.map).length && o.view.attended) o.view.focus();
+on('agents:yours', () => {
+  if (open) findWho(open);
 });
 
-/** Whoever you name with @ goes, as when you ask. After that the names under the question say who. False if that one is not
-    here: then nobody goes, until you name another or none. Who is here was found out when the question was opened. */
+// You may have been away to install one: then the line is there, and the keyboard in it if it was in the dialogue.
+addEventListener('focus', async () => {
+  const o = open, list = knownAgentList();
+  if (!list || usableAgents(list).length) return;
+  invalidateAgents(); // whoever asks next looks again
+  if (!o) return;
+  await findWho(o, true);
+  if (open === o && usableAgents(knownAgentList() || []).length && o.view.attended) o.view.focus();
+});
+
+/** Whoever you name with @ goes, among your taken agents. After that the names under the question say who. */
 function heed(o) {
-  const named = addressee(o.view.words), have = installed(known?.map), lacks = !!named && !!have.length && !have.includes(named);
-  if (lacks) draw(o, agentName(named) + ' is not installed on this computer.');
-  if (named === o.named && lacks === !!o.lacks) return !lacks;
-  if (named && !lacks) o.view.draw({ agent: named, notice: '' });
-  Object.assign(o, { named, lacks });
+  const have = usableAgents(knownAgentList() || []), named = addressee(o.view.words, have);
+  if (named === o.named && !o.lacks) return true;
+  if (named) o.view.draw({ agent: named, notice: '' });
+  Object.assign(o, { named, lacks: false });
   o.slip?.look();
-  return !lacks;
+  return true;
 }
+function wholeOf(about) {
+  const id = about.textId || about.ref, x = A.get(id);
+  const book = x && (/^(work|manuscript)$/.test(A.typeOf(id)) ? x : A.get(x.workId || x.manuscriptId));
+  return book && (book.anchorTexts || book.chapters || []).length ? book : null;
+}
+function through(about) {
+  if (!['reader', 'studio'].includes(about.place) || !wholeOf(about)) return null;
+  return about.place === 'studio' ? 'Look through the whole draft' : 'Look through the whole book';
+}
+
 /** The question goes off with an agent that reads for it: this book or draft, a shelf, or what you choose on the errands' page. The words you chose go along. */
 async function errand(o, yes) {
-  if (yes && !knownAgents()) { await findAgents().catch(() => {}); if (open !== o || o.slip) return; } // one may have been installed since
-  if (!yes) o.named = null;
-  if (yes && !heed(o)) return;
-  const { about } = o, id = about.textId || about.ref, x = A.get(id), book = x && (/^(work|manuscript)$/.test(A.typeOf(id)) ? x : A.get(x.workId || x.manuscriptId));
-  const gone = () => { if (open === o) closeSent(o); };
-  const question = () => withoutHandle(o.view.words), anchor = about.chosen ? anchorOf(about) : null;
-  if (yes && !(book && (book.anchorTexts || book.chapters || []).length)) {
-    Object.assign(carried, { question: question(), works: [], agent: o.view.agent, anchor });
-    gone(); go('#errands/new'); return;
+  if (yes && !knownAgentList()) { await findAgents().catch(() => {}); if (open !== o || o.slip) return; } // one may have been installed since
+  if (!yes) {
+    const original = exchanges(o.turns).at(-1)?.asked?.text;
+    o.named = null;
+    o.lacks = false;
+    o.slip = null;
+    if (o.view.words === original) o.view.words = '';
+    o.view.draw({ slip: null, agent: o.beforeReading, notice: '' });
+    delete o.beforeReading;
+    o.view.focus();
+    return;
   }
-  const s = o.slip = yes ? slip({ book: book.id, anchor, agent: () => (o.lacks ? null : o.view.agent), question, cancel: () => errand(o, false), gone }) : null;
+  const last = exchanges(o.turns).at(-1);
+  const have = usableAgents(knownAgentList() || []);
+  const by = last?.answers.findLast(t => t.status === 'done' && have.includes(t.by))?.by || have[0];
+  const { about } = o, book = wholeOf(about);
+  if (!book || !by || !last.asked?.text || open !== o) return;
+  if (o.view.words.trim()) return;
+  o.beforeReading = o.view.agent;
+  o.view.words = last.asked.text;
+  o.view.draw({ agents: have, agent: have.includes(by) ? by : usualAgent(have) });
+  heed(o);
+  const gone = () => { if (open === o) closeSent(o); };
+  const question = () => withoutHandle(o.view.words, have), anchor = about.chosen ? anchorOf(about) : null;
+  const s = o.slip = slip({ book: book.id, anchor, agent: () => (o.lacks ? null : o.view.agent), question, cancel: () => errand(o, false), gone });
   o.view.draw({ slip: s });
-  if (s) s.focus(); else o.view.focus();
+  s.focus();
+}
+
+// Take the place before the writer moves into the field. The dialogue uses
+// the same read-only route as any other question.
+export function answerHere() {
+  const here = passage();
+  return ({ words, agent, reads, about, quote }, resume) => {
+    closeAsk();
+    if (about.path) {
+      here.ref = 'note:' + about.path;
+      here.quote = quote || '';
+    }
+    const o = begin(here);
+    o.toWork = draft => resume({ ...draft, reads, about });
+    o.view.words = words;
+    o.view.draw({ agent });
+    o.view.focus();
+    findWho(o).then(() => {
+      if (open !== o) return;
+      o.view.draw({ agent });
+      o.view.submit();
+    });
+  };
+}
+
+function lastProject() {
+  const [id, chapter] = String(store.get('last.studio', '') || '').split('/');
+  const ms = A.manuscripts.find(m => m.id === id) || A.manuscripts[0];
+  return ms && { id: ms.id, chapter: ms.id === id && /^\d+$/.test(chapter) ? chapter : null };
+}
+
+async function workOn(o, q, a) {
+  if (open !== o || !o.id || !q?.text || !a?.text) return;
+  const project = !o.toWork && lastProject();
+  if (!o.toWork && !project) return;
+  const source = { threadId: o.id, replyToTurnId: a.id };
+  try {
+    const preview = await api('POST', '/api/privacy/preview', { ...source, agent: a.by, includeQuestion: true });
+    if (open !== o) return;
+    if (!preview.allowed) return draw(o, 'This answer is private.');
+    const typed = o.view.words;
+    const draft = {
+      agent: a.by, source,
+      words: [typed, q.text, o.about.quote && '“' + o.about.quote + '”', agentName(a.by) + ' — ' + a.text].filter(Boolean).join('\n\n'),
+    };
+    closeSent(o);
+    if (o.toWork) return o.toWork(draft);
+    go('#studio/' + project.id + (project.chapter ? '/' + project.chapter : ''));
+    // On a first visit the Studio module itself may still be loading.
+    await state.place?.arriving;
+    // Studio can fill in its chapter in the address. The mounted project checks its own id.
+    if (state.route.surface !== 'studio' || !await state.place?.work?.({ ...draft, id: project.id })) {
+      unsaid(typed);
+      toast('The project could not be opened.');
+    }
+  } catch (e) { if (open === o) draw(o, e.message); else toast(e.message); }
 }
 
 export function openAsk({ direct = false } = {}) {
-  if (!direct && state.place?.ask?.()) return;
+  if (!direct && (state.place?.ask?.() || state.about?.ask?.())) return;
   const about = passage(), page = about.P, inEditor = page && page.getEditorSelection && page.getEditorSelection();
   const same = !!open && !!about.quote && about.quote === open.about.quote && about.textId === open.about.textId && about.nth === open.about.nth; // these words, in this place, are asked about already
   const chosen = !same && (!getSelection().isCollapsed || !!(inEditor && inEditor.quote));
@@ -498,19 +570,19 @@ export function openAsk({ direct = false } = {}) {
 
 /** What you wrote is on its way: true if it could be sent. */
 function send(o, words) {
-  const named = addressee(words), agent = named || o.view.agent, say = withoutHandle(words);
+  const have = usableAgents(knownAgentList() || []);
+  const named = addressee(words, have), agent = named || o.view.agent, say = withoutHandle(words, have);
   if (!say) return false;
   if (!named && !o.turns.length && o.view.two) { askTwo(o, say); return false; }
   if (!agent) { // sent before it was known who is here
     findWho(o).then(() => { if (open === o && o.view.agent) o.view.submit(); });
     return false;
   }
-  const have = installed(knownAgents() || {});
-  if (have.length && !have.includes(agent)) { draw(o, agentName(agent) + ' is not installed on this computer.'); return false; }
+  if (have.length && !have.includes(agent)) { draw(o, agentName(agent) + ' is not among your agents.'); return false; }
   store.set('lastAgent', agent);
   o.view.draw({ agent, notice: '' });
   // In the Graph a request is about the drawing, unless you chose something in it to ask about.
-  if (!o.turns.length && shouldArrange(say, o.about.place === 'graph' && (o.about.ref || o.about.refs) ? 'reader' : o.about.place)) {
+  if (!o.toWork && !o.turns.length && shouldArrange(say, o.about.place === 'graph' && (o.about.ref || o.about.refs) ? 'reader' : o.about.place)) {
     closeSent(o);
     startArrange({ agent, request: say, place: o.about.place, blockId: o.about.blockId, lost: () => unsaid(words.trim()) });
   } else ask(o, { agent, prompt: say });
@@ -569,7 +641,7 @@ export const comingAbout = textId => [...coming].map(o => o.about).filter(a => a
 let letGoBy = 0; // until then an answer you have just stopped may still be ending on the server
 const letGo = new Map(); // conversation → the answer you stopped in it last, its words, and until when that may be so
 const anchorOf = about => (about.P ? { textId: about.textId, block: about.blockId, quote: about.quote }
-  : about.refs ? { refs: about.refs } : about.ref ? { ref: about.ref } : null);
+  : about.refs ? { refs: about.refs } : about.ref ? { ref: about.ref, ...(about.quote && { quote: about.quote }) } : null);
 /** What was private when you asked about it, by the name you know it by. */
 const shutName = ref => (ref.startsWith('note:') ? ref.slice(5).split('/').at(-1).replace(/\.md$/i, '') : A.get(ref) ? A.label(ref) : 'This');
 /** Asks: a question of yours, the same one of a second agent (blind: it does not see the first answer), or once more. */
@@ -589,7 +661,7 @@ function ask(o, { agent, prompt = '', blind = false, retry = null }) {
   }
   const known = !!(retry && o.id && !retry.unsent); // the archive has the question already
   const name = newRun();
-  hear(o, { turn, question, before, name, url: '/api/summon', payload: { run: name, agent, prompt: question && question.unsent ? question.text : '', anchor: anchorOf(about), place: about.place, threadId: o.id, blind, retry: known, retryTurnId: known ? retry.id : null, allowRearrange: true, ...rearrangeable(about.place) } });
+  hear(o, { turn, question, before, name, url: '/api/summon', payload: { run: name, agent, prompt: question && question.unsent ? question.text : '', anchor: anchorOf(about), place: about.place, threadId: o.id, blind, retry: known, retryTurnId: known ? retry.id : null, allowRearrange: !o.toWork, ...rearrangeable(about.place) } });
 }
 /** Hears an answer that is on its way already: asked for in another window, or in this one before it was closed or loaded again.
     own: nobody else hears it. It is shown as it comes, and what it would lay on the page waits in it until you press it. */
@@ -629,6 +701,8 @@ function hear(o, { turn, question = null, before = '', name, url, payload = null
     ctrl.abort(); stopRun(name).catch(e => toast(e.message, 6000));
     letGoBy = performance.now() + 10000; if (o.id) letGo.set(o.id, { id: /^theirs-/.test(turn.id) ? null : turn.id, text: turn.text || before, by: letGoBy }); ended('stopped');
   };
+  // A sentence near the caret and words selected by the writer may have the same quote.
+  if (payload?.anchor && o.about.chosen) payload.anchor.chosen = true;
   askServer(url, payload, {
     ctrl, otherwise: 'delta', letGoBy,
     onFail: (message, said) => {
@@ -731,7 +805,7 @@ function openThread(s, el, { quietly = false } = {}) {
   const blockId = known ? known.dataset.block : a.block || a.ref, quote = a.quote || (saved.anchor || {}).quote || '';
   const block = P && blockOf(P, blockId, { textId: a.textId || (saved.anchor || {}).textId, quote });
   if (item) { item.summons = s.id; if (item.anchor && item.anchor.matches('.asked')) unmark(item.anchor); }
-  const from = item?.start, about = { P: block ? P : null, block, blockId, quote, from, range: wordsIn(P, block, { quote, from }), textId: a.textId || lastText(state.route.surface), place: state.route.surface,
+  const from = item?.start, about = { P: block ? P : null, block, blockId, quote, chosen: !!(a.chosen || saved.anchor?.chosen), from, range: wordsIn(P, block, { quote, from }), textId: a.textId || lastText(state.route.surface), place: state.route.surface,
     ref: a.ref, refs: a.refs, title: block ? '' : [a.ref, ...(a.refs || [])].filter(ref => A.get(ref) || /^t-.+:/.test(ref || '')).map(A.label).join(', ') };
   const live = [...coming].find(o => o.id === s.id); // its answer is still coming: it goes on where it was
   if (live) { uncover(about); show(Object.assign(live, { about, hash: whereOf(about), from: cameFrom() })); }

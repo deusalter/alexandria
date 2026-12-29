@@ -1,3 +1,4 @@
+import { wordComments } from './word-comments.mjs';
 import { fileNameFor } from '../fs-atomic.mjs';
 import {
   escapeXml,
@@ -50,7 +51,7 @@ function approximateWords(n) {
   return `about ${rounded.toLocaleString('en-US')} words`;
 }
 
-function renderRunProperties({ rStyle, bold, italic, strike, font, sz, color, caps, smallCaps, underline, vertAlign } = {}) {
+function renderRunProperties({ rStyle, bold, italic, strike, font, sz, color, caps, smallCaps, highlight, underline, vertAlign } = {}) {
   const parts = [];
   if (rStyle) parts.push(`<w:rStyle w:val="${escapeXml(rStyle)}"/>`);
   if (font) {
@@ -64,6 +65,7 @@ function renderRunProperties({ rStyle, bold, italic, strike, font, sz, color, ca
   if (strike) parts.push('<w:strike/>');
   if (color) parts.push(`<w:color w:val="${escapeXml(color)}"/>`);
   if (sz) parts.push(`<w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/>`);
+  if (highlight) parts.push('<w:highlight w:val="yellow"/>');
   if (underline) parts.push(`<w:u w:val="${escapeXml(underline)}"/>`);
   if (vertAlign) parts.push(`<w:vertAlign w:val="${escapeXml(vertAlign)}"/>`);
   return parts.length ? `<w:rPr>${parts.join('')}</w:rPr>` : '';
@@ -220,7 +222,7 @@ function renderInlines(inlines, ctx, chapterFootnotes, styleState = {}, allowFoo
   let xml = '';
   for (const node of inlines || []) {
     if (node.type === 'text') {
-      xml += renderTextRun(node.text, styleState);
+      xml += ctx.comments.runs(node.text, styleState, renderTextRun);
     } else if (node.type === 'em') {
       xml += renderInlines(node.children, ctx, chapterFootnotes, { ...styleState, italic: !styleState.italic }, allowFootnotes);
     } else if (node.type === 'strong') {
@@ -231,6 +233,8 @@ function renderInlines(inlines, ctx, chapterFootnotes, styleState = {}, allowFoo
       xml += renderInlines(node.children, ctx, chapterFootnotes, { ...styleState, smallCaps: true }, allowFootnotes);
     } else if (node.type === 'superscript') {
       xml += renderInlines(node.children, ctx, chapterFootnotes, { ...styleState, vertAlign: 'superscript' }, allowFootnotes);
+    } else if (node.type === 'underline' || node.type === 'highlight') {
+      xml += renderInlines(node.children, ctx, chapterFootnotes, { ...styleState, [node.type]: node.type === 'underline' ? 'single' : true }, allowFootnotes);
     } else if (node.type === 'strike') {
       xml += renderInlines(node.children, ctx, chapterFootnotes, { ...styleState, strike: true }, allowFootnotes);
     } else if (node.type === 'code') {
@@ -1042,6 +1046,8 @@ function buildContentTypesXml(ctx) {
   <Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>
   <Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>
   <Override PartName="/word/fontTable.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.fontTable+xml"/>
+  ${ctx.comments.threaded ? '<Override PartName="/word/commentsExtended.xml" ContentType="application/vnd.ms-word.commentsExtended+xml"/>' : ''}
+  ${ctx.comments.any ? '<Override PartName="/word/comments.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml"/>' : ''}
   <Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/>
   <Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>
   <Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>
@@ -1077,6 +1083,8 @@ function buildDocumentRelsXml(ctx) {
     `<Relationship Id="rId6" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>`,
     `<Relationship Id="rId7" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>`,
   ];
+  if (ctx.comments.threaded) rels.push('<Relationship Id="rIdReplies" Type="http://schemas.microsoft.com/office/2011/relationships/commentsExtended" Target="commentsExtended.xml"/>');
+  if (ctx.comments.any) rels.push('<Relationship Id="rIdComments" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="comments.xml"/>');
   for (const p of ctx.pictures.values()) {
     rels.push(`<Relationship Id="${p.rId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/${p.file}"/>`);
   }
@@ -1255,6 +1263,7 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
     space: { wide: (paper.width - 2 * sideMargin) / 1440, high: (paper.height - 2880) / 1440 * 0.68 },
   });
   const warnings = [...(citePlan.warnings || [])];
+  ctx.comments = wordComments(warnings);
 
   const restartBodyPageNum = preset === 'manuscript' && includeTitlePage;
   const buildBodySectPr = ({ isFirstSection = false, continuous = false, from = '' } = {}) => `<w:sectPr>
@@ -1296,7 +1305,7 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
     ctx.setChapterCitations(chPlan ? chPlan.citationMap : null);
     const { blocks: rawBlocks, footnotes: chapterFootnotes } = parseMarkdown(
       chPlan ? chPlan.splicedMarkdown : ch.rawText,
-      { smartTypography, pictures: ms.pictures }
+      { smartTypography, pictures: ms.pictures, wordComment: ctx.comments.take }
     );
     const { blocks, headingInlines } = stripDuplicateChapterHeading(rawBlocks, ch.title, smartTypography);
     setChapterWays({ blocks, footnotes: chapterFootnotes }, book);
@@ -1411,6 +1420,7 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
     from: counted ? '<w:numStart w:val="1"/>' : '',
   });
 
+  ctx.comments.finish(bodyParas);
   const documentXml = `${XML_HEADER}<w:document xmlns:w="${W_NS}" xmlns:r="${R_NS}"${ctx.pictures.size ? ' xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"' : ''}>\n<w:body>\n${ctx.markReferred(bodyParas.join('\n'))}\n${sectPr}\n</w:body>\n</w:document>\n`;
 
   const footnotesXml = buildFootnotesXml(ctx);
@@ -1424,6 +1434,8 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
     { name: 'word/settings.xml', data: buildSettingsXml(restart) },
     { name: 'word/fontTable.xml', data: buildFontTableXml(font) },
     { name: 'word/footnotes.xml', data: footnotesXml },
+    ...(ctx.comments.threaded ? [{ name: 'word/commentsExtended.xml', data: XML_HEADER + '<w15:commentsEx xmlns:w15="http://schemas.microsoft.com/office/word/2012/wordml">' + ctx.comments.extended() + '</w15:commentsEx>' }] : []),
+    ...(ctx.comments.any ? [{ name: 'word/comments.xml', data: XML_HEADER + '<w:comments xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" xmlns:w="' + W_NS + '">' + ctx.comments.xml() + '</w:comments>' }] : []),
     ...(ctx.footnoteHyperlinks.length ? [{ name: 'word/_rels/footnotes.xml.rels', data: buildFootnotesRelsXml(ctx) }] : []),
     ...[...ctx.pictures.values()].map((p) => ({ name: `word/media/${p.file}`, data: p.data })),
     { name: 'word/header1.xml', data: buildHeaderXml({ preset, ms, citationStyle }) },
