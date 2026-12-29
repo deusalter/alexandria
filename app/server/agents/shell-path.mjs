@@ -20,10 +20,10 @@ export const usualFolders = (home) => [
   posix.join(home, '.npm-global/bin'), posix.join(home, '.bun/bin'), posix.join(home, '.volta/bin'), posix.join(home, '.cargo/bin'), posix.join(home, 'bin'),
 ];
 
-/** What the shell printed between the two marks; a greeting of its own may stand around it. */
+/** What the shell printed between the two marks; a greeting of its own may stand around it. Cut off halfway, it counts for nothing. */
 export function pathFrom(printed) {
-  const said = String(printed || '').split(MARK)[1];
-  return said ? said.trim().split(':').filter((dir) => dir.startsWith('/')) : [];
+  const parts = String(printed || '').split(MARK);
+  return parts.length > 2 ? parts[1].trim().split(':').filter((dir) => dir.startsWith('/')) : [];
 }
 
 function askShell(shell, env, timeoutMs) {
@@ -35,6 +35,7 @@ function askShell(shell, env, timeoutMs) {
       // printenv and not "$PATH": every shell can start a program, and each writes a variable in its own way.
       child = spawn(shell, ['-ilc', `printf ${MARK}; /usr/bin/printenv PATH; printf ${MARK}`], { env: { ...env, DISABLE_AUTO_UPDATE: 'true' }, stdio: ['ignore', 'pipe', 'ignore'], detached: true });
     } catch { return done(); }
+    child.stdout.setEncoding('utf8');
     child.stdout.on('data', (part) => { if (printed.length < 65_536) printed += part; });
     child.on('error', done);
     child.on('close', done);

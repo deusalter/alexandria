@@ -15,6 +15,7 @@ await check('only the PATH of the Finder is made wider', () => {
 await check('what the shell says of itself around its PATH is left out', () => {
   assert.deepEqual(pathFrom(`Welcome back\n${M}/opt/homebrew/bin:/usr/bin\n${M}Bye`), ['/opt/homebrew/bin', '/usr/bin']);
   assert.deepEqual(pathFrom('no such thing'), []);
+  assert.deepEqual(pathFrom(`${M}/opt/homeb`), []);
   assert.deepEqual(pathFrom(`${M}relative:/a:.:/b\n${M}`), ['/a', '/b']);
 });
 await check('the order of the shell comes first, nothing stands there twice', async () => {
@@ -48,5 +49,5 @@ if (process.platform !== 'win32') {
     const own = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-shell-')), slow = path.join(own, 'slow'); fs.writeFileSync(slow, '#!/bin/sh\nsleep 30\n', { mode: 0o755 }); const t = Date.now();
     try { assert.ok((await widerPath({ env: { PATH: FINDER, SHELL: slow }, home: own, timeoutMs: 400 })).startsWith(FINDER)); assert.ok(Date.now() - t < 3000); } finally { fs.rmSync(own, { recursive: true, force: true }); }
   });
-}
+} else console.log('SKIP a real login shell: Windows has none');
 console.log('failed:', failed); process.exit(failed ? 1 : 0);
