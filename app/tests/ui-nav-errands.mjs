@@ -122,9 +122,11 @@ try {
     await page.waitForSelector('.page.library .shelf');
     assert.equal(await page.evaluate(() => location.hash), '#library');
 
-    // Forward returns to Reader
+    // Forward returns to Reader; moving pointer out onto the page lets the peeking bar withdraw cleanly
     await moveAndClick(page, page.locator('#forward'));
     await page.waitForSelector('.book.turned.spread');
+    await page.mouse.move(960, 540, { steps: 4 });
+    await page.waitForFunction(() => !document.documentElement.dataset.railPeek);
   });
 
   await runner.check('One word for one thing: Reader foot Find & rail About, Studio foot Beside (not Notes), Sources foot Bibliography', async () => {
