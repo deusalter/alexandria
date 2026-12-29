@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 // Runs some suites on a machine at GitHub instead of here, and says what came of it.
-//   node scripts/on-github.mjs ui-studio any-day     words from their names, as with tests/run.mjs
+//   node scripts/on-github.mjs [--mac] ui-studio any-day     words from their names, as with tests/run.mjs
 // It runs what is pushed, so push first; a draft may do this too. Usually two to five minutes.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 
-const names = process.argv.slice(2);
+const raw = process.argv.slice(2);
+const mac = raw.includes('--mac');
+const names = raw.filter((a) => a !== '--mac');
 if (!names.length || names.some((n) => !/^[a-z0-9][\w.-]*$/i.test(n))) {
-  console.log('Which suites? node scripts/on-github.mjs ui-studio any-day');
+  console.log('Which suites? node scripts/on-github.mjs [--mac] ui-studio any-day');
   process.exit(2);
 }
 const suites = fs.readdirSync(new URL('../tests/', import.meta.url)).filter((f) => f.endsWith('.mjs'));
@@ -60,12 +62,12 @@ const open = out('git', 'status', '--porcelain', '--untracked-files=no');
 if (open) console.log(`Not committed, so GitHub does not have it:\n${open}\n`);
 
 const mark = `${Date.now().toString(36)}-${process.pid}`;
-out('gh', 'workflow', 'run', 'suites.yml', '--ref', branch, '-f', `names=${names.join(' ')}`, '-f', `mark=${mark}`);
+out('gh', 'workflow', 'run', 'suites.yml', '--ref', branch, '-f', `names=${names.join(' ')}`, '-f', `mark=${mark}`, ...(mac ? ['-f', 'machine=macos-latest'] : []));
 let id;
 for (let i = 0; !id && i < 30; i++) {
   await wait(3);
   const runs = JSON.parse(await ask('run', 'list', '--workflow', 'suites.yml', '--branch', branch, '--limit', '10', '--json', 'databaseId,displayTitle'));
-  id = runs.find((r) => r.displayTitle.endsWith(mark))?.databaseId;
+  id = runs.find((r) => r.displayTitle.includes(mark))?.databaseId;
 }
 if (!id) { console.log('GitHub took the question but shows no run for it.'); process.exit(1); }
 console.log(`running on GitHub: ${await ask('run', 'view', String(id), '--json', 'url', '--jq', '.url')}`);
