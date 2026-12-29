@@ -1776,6 +1776,7 @@ export async function contents(P) {
 
 /** Opening Notes without an explicit destination: resume the last note at its place, or show the newest notes beside the tree. */
 export async function openDefault(P, fallbackDaybook, { front = false } = {}) {
+  let transientError = false;
   if (!moving && !front) {
     const last = lastOpenedNote();
     if (last) {
@@ -1783,7 +1784,9 @@ export async function openDefault(P, fallbackDaybook, { front = false } = {}) {
       if (!P.page.isConnected) return;
       // Cancelling a move, or trying to put a note back where it is, returns focus to the list.
       // Do not take it away again when the last note has been found.
-      if (check && !P.col.contains(document.activeElement)) {
+      if (!check) {
+        transientError = true;
+      } else if (!P.col.contains(document.activeElement)) {
         if (check.notes?.some(n => n.path === last)) {
           hasAnyNotes = true;
           go(toNote(last), { replace: true });
@@ -1798,7 +1801,7 @@ export async function openDefault(P, fallbackDaybook, { front = false } = {}) {
   const any = (got?.notes || []).some(n => isNote(n.path));
   hasAnyNotes = any;
   if (!any && !moving && hasDaybookEntries()) return fallbackDaybook();
-  if (!state.route?.arg && !state.route?.state?.front) replace(HOME, { state: { front: true } });
+  if (!transientError && !state.route?.arg && !state.route?.state?.front) replace(HOME, { state: { front: true } });
   return newestNotes(P, got);
 }
 

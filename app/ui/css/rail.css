@@ -954,6 +954,10 @@ html[data-nav="left"] .nts:not(:has(> .nt-col)) {
     display: none;
   }
 }
+html[data-nav="left"][data-theme="proof"] body:not(.hand-open) .nts.has-range:not(:has(> .nt-col)) {
+  grid-template-columns: minmax(0, 1fr);
+  justify-content: stretch;
+}
 html[data-nav="left"][data-theme="proof"] body:not(.hand-open) .nts.has-range:not(:has(> .nt-col)) > .nt-leaf {
   grid-column: 1 / -1;
 }
@@ -1044,8 +1048,8 @@ html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"
   white-space: nowrap;
 }
 
-/* Graph: the foot keeps only Find (and "Add a book" when bare) */
-html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.graph .gfoot > :is(.gfoot-which, a[href="#graph/pictures"], a[href="#graph/days"], a[href="#graph"]) {
+/* Graph: the foot keeps Find (and a worn painting's name, or "Add a book" when bare) */
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.graph .gfoot > :is(a[href="#graph/pictures"], a[href="#graph/days"], a[href="#graph"]) {
   display: none;
 }
 
