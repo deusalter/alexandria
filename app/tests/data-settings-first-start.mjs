@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ensureArchiveLayout } from '../server/archive.mjs';
+import { seedStarterBooks } from '../desktop/archives.mjs';
 import { atomicWriteFile, atomicWriteJson } from '../server/fs-atomic.mjs';
 import { startServer } from '../server/index.mjs';
 import { isExcluded, previewOutbound } from '../server/memory/privacy.mjs';
@@ -224,6 +225,53 @@ try {
     assert.equal(metaSome.settings.count, 1);
     assert.equal(await settingsPending(oldWithRules), false);
     assert.equal(await isNoteAllowedForAgents(oldWithRules, 'ArchiveBox/Log.md'), false);
+  });
+
+  await check('newcomer brand-new archive inside OneDrive/Documents never waits (with starter books or empty start)', async () => {
+    // A. First-run with starter books seeded before startServer, inside OneDrive/Documents/Alexandria
+    const seededDir = path.join(root, 'OneDrive', 'Documents', 'Alexandria-Seeded');
+    const starterDir = path.join(APP_DIR, 'starter-library');
+    await seedStarterBooks(seededDir, { starterDir });
+    const srvSeeded = await startServer({ archiveDir: seededDir, port: 0 });
+    servers.push(srvSeeded);
+    const seededApi = makeClient(srvSeeded);
+    const writeNoteA = await seededApi('POST', '/api/notes/file', {
+      path: 'First.md',
+      content: '# First\n\nNewcomer note written right after starter books.\n',
+    });
+    assert.equal(writeNoteA.status, 201);
+    assert.equal(await settingsPending(seededDir), false, 'seeded newcomer archive in OneDrive must not wait');
+    const prevA = await seededApi('POST', '/api/privacy/preview', { prompt: 'Summarize', place: 'library' });
+    assert.equal(prevA.data.allowed, true);
+    assert.notEqual(prevA.data.blockedReason, SETTINGS_ARRIVING_MESSAGE);
+    const secondA = await runSecondProcessCheck(seededDir);
+    assert.equal(secondA.pending, false);
+
+    // B. First-run empty archive inside OneDrive/Documents, then adding 10 books and a note immediately
+    const freshDir = path.join(root, 'OneDrive', 'Documents', 'Alexandria-Fresh');
+    const srvFresh = await startServer({ archiveDir: freshDir, port: 0 });
+    servers.push(srvFresh);
+    const freshApi = makeClient(srvFresh);
+    for (let i = 1; i <= 10; i += 1) {
+      await atomicWriteJson(path.join(freshDir, 'books', `w-new-${i}`, 'meta.json'), {
+        id: `w-new-${i}`,
+        title: `New Book ${i}`,
+        author: 'Author',
+        textIds: [],
+      });
+    }
+    const writeNoteB = await freshApi('POST', '/api/notes/file', {
+      path: 'Welcome.md',
+      content: '# Welcome\n\nNote written in the first minute.\n',
+    });
+    assert.equal(writeNoteB.status, 201);
+    clearSettingsPendingCache(freshDir);
+    assert.equal(await settingsPending(freshDir), false, 'brand-new archive in OneDrive must never wait after adding books and notes');
+    const prevB = await freshApi('POST', '/api/privacy/preview', { prompt: 'Summarize', place: 'library' });
+    assert.equal(prevB.data.allowed, true);
+    assert.notEqual(prevB.data.blockedReason, SETTINGS_ARRIVING_MESSAGE);
+    const secondB = await runSecondProcessCheck(freshDir);
+    assert.equal(secondB.pending, false);
   });
 
   await check('synced folder with files only (no peers, no placeholders, old preserved mtimes) waits full wall-clock quiet period and never writes count 0 archive.json', async () => {
