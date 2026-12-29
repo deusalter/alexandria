@@ -57,7 +57,7 @@ async function chosen(name, made, whose, id) {
       });
     });
   try {
-    await page.goto(`${srv.baseUrl}/ui/graphs/${name}/index.html?embed=1&hosted=1&calm=0`, { waitUntil: 'commit' });
+    await page.goto(`${srv.baseUrl}/ui/graphs/${name}/index.html?embed=1&hosted=1&calm=0&hour=12`, { waitUntil: 'commit' });
     await page.waitForFunction(() => window.isReady && window.graph?.wear);
     must((await page.evaluate(m => window.graph.wear(m).catch(e => e.message), { graph: name, ...made })) === true, 'it was not worn');
     const rests = () => page.waitForFunction(() => document.fonts.status === 'loaded' && window.graph.resting());
