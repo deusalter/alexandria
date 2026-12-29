@@ -140,8 +140,8 @@ try {
         { timeout: 6000 }
       );
 
-      // Go to (G) offers Last answer and opens it
-      await pressShortcut(page, 'g', { waitGuard: true });
+      // Search offers Last answer. G in the Reader goes to a page.
+      await page.keyboard.press('Control+k');
       await page.waitForSelector('#finder:not([hidden]) .fi-hit', { timeout: 5000 });
       const gotoText = await page.locator('#finder').innerText();
       if (!/Last answer/i.test(gotoText)) {
