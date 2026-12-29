@@ -45,6 +45,7 @@ export {
   setUnisolatedAgentAllowance,
   getArchiveSensitivity,
   matchExclusion,
+  passageRule,
   matchKept,
   isMemoryEntryExcluded,
   isExcluded,
