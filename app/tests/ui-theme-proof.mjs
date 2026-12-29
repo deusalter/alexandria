@@ -73,6 +73,8 @@ try {
       await p.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#library`, { waitUntil: 'load' });
       await p.waitForSelector('#to-search');
       await p.locator('#to-search').click();
+      await p.waitForSelector('#finder:not([hidden]) input');
+      await p.locator('#finder input').first().fill('Soundings');
       await p.waitForSelector('#finder .fi-go .primary');
       await p.evaluate(() => document.fonts.ready);
       const lib = await p.evaluate(() => {
@@ -123,6 +125,8 @@ try {
         await p.evaluate(() => { location.hash = '#library'; });
         await p.waitForSelector('#to-search');
         await p.locator('#to-search').click();
+        await p.waitForSelector('#finder:not([hidden]) input');
+        await p.locator('#finder input').first().fill('Soundings');
         await p.waitForSelector('#finder .fi-go .primary');
         const others = ['mordant', 'legenda', 'engine', 'fairsheet', 'glossa', 'habitus', 'lucubration', 'selvedge', 'tacet', 'zwischenraum'];
         for (const t of others) {
