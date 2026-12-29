@@ -251,7 +251,7 @@ export function shelf(el, ctx) {
   const isDim = (id) => id !== now.selected && !!now.matches && !now.matches.has(id);
   function buttonOf(w, b, d) {
     const u = look.u, bare = d.bare ? ' bare' : d.dark ? ' dark' : '';
-    const it = h('div', { class: 'm-book' + (b.face ? ' face' : '') + bare + (w.offered ? ' offered' : '') + (isDim(w.id) ? ' dim' : ''), role: 'option', id: 'book-' + w.id, 'aria-label': [w.title, w.author].filter(Boolean).join(', '), 'aria-selected': String(w.id === now.selected),
+    const it = h('div', { class: 'm-book' + (b.face ? ' face' : '') + (b.flat ? ' flat' : '') + bare + (w.offered ? ' offered' : '') + (isDim(w.id) ? ' dim' : ''), role: 'option', id: 'book-' + w.id, 'aria-label': [w.title, w.author].filter(Boolean).join(', '), 'aria-selected': String(w.id === now.selected),
       style: { width: b.w + 'px', height: b.h + 'px' },
       onclick: e => (now.press ? now.press(w.id, e) : now.select(w.id)),
       ondblclick: () => { if (!now.press) now.open(w.id); },
