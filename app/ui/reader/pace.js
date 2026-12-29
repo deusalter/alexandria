@@ -40,12 +40,14 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
   const last = lastView(end, () => sample(), () => ctx.readThrough?.(book.work));
   const button = h('button', { class: 'read-time', type: 'button', onclick() {
     const order = ['chapter', 'book', 'page'].filter(k => left(k));
-    mode = order[(order.indexOf(mode) + 1) % order.length] || 'chapter';
+    const cur = left(mode) ? mode : order[0];
+    mode = order[(order.indexOf(cur) + 1) % order.length] || 'chapter';
     ctx.store.set(key, mode);
     draw();
   } });
   function left(which) {
-    if (!shown || !rate || shown.kind !== 'read' || book.chapter?.(shown.chapter)?.range) return '';
+    if (!shown || !rate || shown.kind !== 'read') return '';
+    if (which === 'chapter' && book.chapter?.(shown.chapter)?.range) return '';
     let words = shown.length - shown.from;
     if (which === 'page') words = shown.to - shown.from;
     if (which === 'book') {
@@ -68,7 +70,7 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
     return { text: time + (which === 'page' ? ' left on this page' : ' left in this ' + which), merged: false };
   }
   function draw() {
-    const out = !off && mode !== 'off' && (left(mode) || left('chapter'));
+    const out = !off && mode !== 'off' && (left(mode) || left('chapter') || left('book') || left('page'));
     const text = out ? out.text : '';
     const showDoor = !off && (Boolean(text) || hasAny);
     if (!showDoor) {
