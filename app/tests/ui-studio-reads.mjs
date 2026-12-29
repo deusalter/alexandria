@@ -50,7 +50,7 @@ await readsSuite(({ check, open }) => [
   await p.mouse.up();
   await p.waitForFunction(() => [...document.querySelectorAll('.writing-page .cm-line')].some((l) => l.textContent.includes('[[People/Tam Reed]]')));
   await p.evaluate(() => { const v = AX.state.page.view, d = v.state.doc.toString(), a = d.indexOf('[[Ilse Varnham|'), b = d.indexOf('stood at'); v.dispatch({ selection: { anchor: a, head: b + 5 } }); v.focus(); });
-  await p.keyboard.press('Control+c');
+  await p.keyboard.press(process.platform === 'darwin' ? 'Meta+c' : 'Control+c');
   equal(await p.evaluate(() => navigator.clipboard.readText()), '[[Ilse Varnham|Ilse]] stood', 'copied as in the file');
 }),
 
