@@ -55,28 +55,21 @@ try {
     await page.waitForSelector('.book.turned.spread');
     await page.keyboard.press('ArrowRight');
     await page.waitForFunction(() => document.body.classList.contains('book-away') && document.documentElement.dataset.railFolded === 'true');
-    await page.waitForFunction(() => parseFloat(getComputedStyle(document.getElementById('rail-ways')).opacity) === 0 && parseFloat(getComputedStyle(document.querySelector('#rail-edge svg')).opacity) === 0);
+    await page.waitForFunction(() => parseFloat(getComputedStyle(document.getElementById('rail-ways')).opacity) === 0);
 
-    // Pure paper when away: #rail-ways and #rail-edge svg have opacity 0 and pointer-events none
+    // Pure paper when away: #rail-ways has opacity 0 and pointer-events none
     const awayState = await page.evaluate(() => {
       const rw = document.getElementById('rail-ways');
-      const es = document.querySelector('#rail-edge svg');
-      const rcs = getComputedStyle(rw), ecs = getComputedStyle(es);
+      const rcs = getComputedStyle(rw);
       return {
         rwHidden: rw.hidden,
         rwOpacity: parseFloat(rcs.opacity),
         rwPe: rcs.pointerEvents,
-        esDisplay: ecs.display,
-        esOpacity: parseFloat(ecs.opacity),
-        esPe: ecs.pointerEvents,
       };
     });
     assert.equal(awayState.rwHidden, false, '#rail-ways is mounted for folded Reader');
     assert.equal(awayState.rwOpacity, 0, '#rail-ways invisible while book-away');
     assert.equal(awayState.rwPe, 'none', '#rail-ways non-interactive while book-away');
-    assert.notEqual(awayState.esDisplay, 'none', '#rail-edge svg stays available in facing pages');
-    assert.equal(awayState.esOpacity, 0, '#rail-edge svg invisible while book-away');
-    assert.equal(awayState.esPe, 'none', '#rail-edge svg non-interactive while book-away');
 
     // Blind touch tap in top-left corner while away only wakes bars and does not navigate
     const beforeBlind = await page.evaluate(() => location.hash);
@@ -99,30 +92,30 @@ try {
 
     const awakeState = await page.evaluate(() => {
       const rw = document.getElementById('rail-ways');
+      const ro = document.getElementById('rail-open');
       const rb = document.getElementById('rail-back');
       const rf = document.getElementById('rail-forward');
-      const es = document.querySelector('#rail-edge svg');
-      const rbr = rb.getBoundingClientRect(), esr = es.getBoundingClientRect();
+      const rbr = rb.getBoundingClientRect(), ror = ro.getBoundingClientRect();
       const dur = Math.max(...getComputedStyle(rw).transitionDuration.split(',').map((s) => parseFloat(s) * (s.includes('ms') ? 1 : 1000)));
       return {
         dur,
-        hasSvg: Boolean(rb.querySelector('svg') && rf.querySelector('svg')),
+        hasSvg: Boolean(ro.querySelector('svg') && rb.querySelector('svg') && rf.querySelector('svg')),
         backDisabled: rb.disabled,
         backLabel: rb.getAttribute('aria-label'),
-        clearOfUnfold: rbr.left >= esr.right - 1,
+        clearOfUnfold: rbr.left >= ror.right - 1,
       };
     });
     assert.ok(awakeState.dur <= 150, `corner ways transition must be <=150ms (${awakeState.dur})`);
-    assert.equal(awakeState.hasSvg, true, '#rail-back and #rail-forward carry theme glyphs');
+    assert.equal(awakeState.hasSvg, true, '#rail-open, #rail-back, and #rail-forward carry theme glyphs');
     assert.equal(awakeState.backDisabled, false, '#rail-back is enabled');
     assert.match(awakeState.backLabel, /^Back to Library/, `expected Back to Library label, got ${awakeState.backLabel}`);
-    assert.equal(awakeState.clearOfUnfold, true, '#rail-back stands clear of #rail-edge unfold glyph');
+    assert.equal(awakeState.clearOfUnfold, true, '#rail-back stands clear of #rail-open unfold glyph');
 
     // Right-click on #rail-back opens the history menu
     await page.locator('#rail-back').click({ button: 'right' });
-    await page.waitForSelector('.menu [role="menuitem"]');
+    await page.waitForSelector('[role="menu"] [role="menuitem"]');
     await page.keyboard.press('Escape');
-    await page.waitForSelector('.menu', { state: 'detached' });
+    await page.waitForSelector('[role="menu"]', { state: 'detached' });
 
     // One click on #rail-back returns straight to Library without unfolding the rail
     await moveAndClick(page, page.locator('#rail-back'));
@@ -228,11 +221,11 @@ try {
       await page.mouse.move(60, 32, { steps: 4 });
       await page.waitForFunction(() => !document.body.classList.contains('book-away'));
       const geo = await page.evaluate(() => {
-        const es = document.querySelector('#rail-edge svg').getBoundingClientRect();
+        const ro = document.getElementById('rail-open').getBoundingClientRect();
         const rw = document.getElementById('rail-ways').getBoundingClientRect();
         const blk = document.querySelector('.book .blk').getBoundingClientRect();
         return {
-          inView: es.left >= 0 && es.top >= 0 && rw.left >= es.right - 1 && rw.top >= 0,
+          inView: ro.left >= 0 && ro.top >= 0 && rw.left >= 0 && rw.top >= 0,
           clearOfText: rw.bottom <= blk.top + 4 || rw.right <= blk.left + 4,
         };
       });

@@ -307,6 +307,8 @@ html[data-nav="left"] #rail-edge:focus-visible svg {
   outline-offset: 2px;
 }
 html[data-nav="left"][data-rail-peek="true"] #rail-edge svg,
+html[data-nav="left"].book-pages #rail-edge svg,
+html[data-nav="left"] #rail-edge:has(+ #rail-ways:not([hidden])) svg,
 html[data-nav="left"] body.only-page #rail-edge svg {
   display: none;
 }
@@ -315,11 +317,11 @@ html[data-nav="left"] body:is(.writing, .quiet, .chrome-quiet, .book-away) #rail
   pointer-events: none;
 }
 
-/* Folded-corner Back & Forward beside the unfold glyph in Reader and Studio writing; pure paper when quiet/away. */
+/* Folded-corner Unfold + Back & Forward in Reader and Studio writing; pure paper when quiet/away. */
 html[data-nav="left"] #rail-ways {
   position: fixed;
   top: calc(var(--s-4) + 1 * var(--u));
-  left: calc(44 * var(--u));
+  left: calc(10 * var(--u));
   z-index: 33;
   display: inline-flex;
   align-items: center;
@@ -348,6 +350,16 @@ html[data-nav="left"] #rail-ways button {
   cursor: pointer;
   opacity: .52;
   transition: opacity var(--m-1, 120ms), background-color var(--m-1, 120ms);
+}
+html[data-nav="left"] #rail-ways #rail-open {
+  width: calc(30 * var(--u));
+  min-width: 28px;
+  margin-right: calc(4 * var(--u));
+}
+html[data-nav="left"] #rail-ways #rail-open svg {
+  width: calc(16 * var(--u));
+  height: calc(16 * var(--u));
+  display: block;
 }
 html[data-nav="left"] #rail-ways button svg {
   width: calc(18 * var(--u));

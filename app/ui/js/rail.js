@@ -210,7 +210,7 @@ const isStudioWriting = () => {
   if (state.route?.surface !== 'studio') return false;
   if (document.querySelector('#main .writing-page')) return true;
   const arg = String(state.route.arg || '');
-  return !!arg && arg !== 'projects' && arg !== 'new' && !arg.startsWith('folder/') && !arg.endsWith('/table');
+  return !!arg && arg !== 'projects' && arg !== 'new' && !arg.startsWith('folder/') && !arg.endsWith('/table') && !arg.endsWith('/home');
 };
 const isReaderSurface = () => state.route?.surface === 'reader';
 
@@ -284,6 +284,13 @@ function updateFoldButton() {
       && (isReaderSurface() || isStudioWriting())
       && !document.body.classList.contains('in-pharos');
     railWays.hidden = !showCornerWays;
+    const openBtn = document.getElementById('rail-open');
+    if (openBtn) {
+      const info = keyed('Ctrl \\', 'Show navigation');
+      openBtn.title = info.title;
+      openBtn.setAttribute('aria-label', 'Show navigation');
+      openBtn.setAttribute('aria-keyshortcuts', info['aria-keyshortcuts']);
+    }
   }
 }
 
@@ -1789,6 +1796,18 @@ export function initRail() {
   }
   if (edgeBtn) {
     edgeBtn.onclick = (e) => {
+      e.stopPropagation();
+      clearTimeout(enterTimer);
+      enterTimer = 0;
+      cancelAnimationFrame(railWakeRaf);
+      railWakeRaf = 0;
+      railDownWhileAway = false;
+      toggleFold(false);
+    };
+  }
+  const openBtn = document.getElementById('rail-open');
+  if (openBtn) {
+    openBtn.onclick = (e) => {
       e.stopPropagation();
       clearTimeout(enterTimer);
       enterTimer = 0;
