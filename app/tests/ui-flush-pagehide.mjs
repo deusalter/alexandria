@@ -481,6 +481,160 @@ try {
     }
   });
 
+  await runner.check('Notes: keepaliveSent resets on edits (returning to earlier text flushes on hide) while DELETE and MOVE stay deduplicated', async () => {
+    const file = path.join(notesDir, 'KeepaliveReset.md');
+    await fs.writeFile(file, '', 'utf8');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+
+    const { ctx, page } = await openAuthedPage();
+    await page.goto(`${srv.baseUrl}/ui/index.html#human-memory/n/Field/KeepaliveReset.md`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.sheet-end', { timeout: 10000 });
+
+    const setVis = (state) => page.evaluate((s) => {
+      Object.defineProperty(document, 'visibilityState', { value: s, configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, state);
+
+    // Type "alpha", hide -> flushed with keepalive
+    await page.click('.sheet-end');
+    await page.keyboard.type('alpha', { delay: 6 });
+    await setVis('hidden');
+    await waitForCondition(async () => (await fs.readFile(file, 'utf8')).trim() === 'alpha', 'initial alpha saved on hide', 5000);
+
+    // Come back, type " beta", wait until saved on disk
+    await setVis('visible');
+    await page.keyboard.type(' beta', { delay: 6 });
+    await waitForCondition(async () => (await fs.readFile(file, 'utf8')).trim() === 'alpha beta', 'alpha beta saved on disk', 5000);
+
+    // Delete " beta" back to "alpha", hide at once -> MUST still flush "alpha"
+    for (let i = 0; i < 5; i++) await page.keyboard.press('Backspace');
+    await setVis('hidden');
+    await waitForCondition(async () => (await fs.readFile(file, 'utf8')).trim() === 'alpha', 'reverted alpha flushed on hide', 5000);
+
+    // Verify MOVE deduplication when beforeunload + pagehide fire back-to-back with no edit in between
+    await setVis('visible');
+    let moveCalls = 0;
+    await page.route('**/api/notes/move', async (route) => {
+      moveCalls++;
+      await route.continue();
+    });
+    await page.fill('.ns-title', 'KeepaliveRenamed');
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+      window.dispatchEvent(new Event('pagehide'));
+    });
+    await page.waitForTimeout(300);
+    must(moveCalls === 1, `Expected 1 deduplicated MOVE on beforeunload+pagehide, got ${moveCalls}`);
+    await page.unroute('**/api/notes/move');
+    await ctx.close();
+  });
+
+  await runner.check('Notes: last word typed during an in-flight rename or filing survives reload after accepting Leave site', async () => {
+    // 1. Slowed rename (POST /api/notes/move) in flight while typing the final word and reloading
+    {
+      const folder = `InFlightMove_${Date.now()}`;
+      const folderDir = path.join(srv.archiveDir, 'memory', 'notes', folder);
+      await fs.mkdir(folderDir, { recursive: true });
+      const { ctx, page } = await openAuthedPage();
+      page.on('dialog', (d) => d.accept().catch(() => {}));
+      await page.goto(`${srv.baseUrl}/ui/index.html#human-memory/new/${encodeURIComponent(folder)}`, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('.sheet-end', { timeout: 10000 });
+      await page.click('.sheet-end');
+      await page.keyboard.type('Harbour watch', { delay: 6 });
+      // Wait for initial creation so P.path is set
+      await waitForCondition(async () => (await fs.readdir(folderDir)).some((f) => f.endsWith('.md')), 'initial note created', 5000);
+
+      let releaseMove = null;
+      const moveStarted = new Promise((resolve) => {
+        page.route('**/api/notes/move', async (route) => {
+          resolve();
+          await new Promise((r) => { releaseMove = r; });
+          await route.continue().catch(() => {});
+        });
+      });
+      await page.fill('.ns-title', 'Harbour Renamed');
+      await page.click('.sheet-end'); // blurs title -> starts rename()
+      await moveStarted;
+      await page.keyboard.type(' lantern', { delay: 6 });
+      const reloading = page.reload({ waitUntil: 'domcontentloaded' }).catch(() => {});
+      await page.waitForTimeout(120);
+      releaseMove?.();
+      await reloading;
+      await ctx.close();
+
+      await waitForCondition(async () => {
+        const files = (await fs.readdir(folderDir)).filter((f) => f.endsWith('.md'));
+        if (files.length !== 1) return false;
+        const body = await fs.readFile(path.join(folderDir, files[0]), 'utf8');
+        return body.includes('Harbour watch') && body.includes('lantern');
+      }, 'Last word kept across reload during in-flight rename', 5000);
+    }
+
+    // 2. Slowed filing (POST /api/notes/filing) in flight while typing the final word and reloading
+    {
+      const folder = `InFlightFiling_${Date.now()}`;
+      const folderDir = path.join(srv.archiveDir, 'memory', 'notes', folder);
+      await fs.mkdir(folderDir, { recursive: true });
+      const { ctx, page } = await openAuthedPage();
+      page.on('dialog', (d) => d.accept().catch(() => {}));
+      await page.goto(`${srv.baseUrl}/ui/index.html#human-memory/new/${encodeURIComponent(folder)}`, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('.sheet-end', { timeout: 10000 });
+      await page.click('.sheet-end');
+      await page.keyboard.type('Tide table', { delay: 6 });
+      await waitForCondition(async () => (await fs.readdir(folderDir)).some((f) => f.endsWith('.md')), 'initial note created for filing check', 5000);
+
+      let releaseFiling = null;
+      const filingStarted = new Promise((resolve) => {
+        page.route('**/api/notes/filing', async (route) => {
+          resolve();
+          await new Promise((r) => { releaseFiling = r; });
+          await route.continue().catch(() => {});
+        });
+      });
+      await page.keyboard.type(' mark', { delay: 6 });
+      await filingStarted;
+      await page.keyboard.type(' dusk', { delay: 6 });
+      const reloading = page.reload({ waitUntil: 'domcontentloaded' }).catch(() => {});
+      await page.waitForTimeout(120);
+      releaseFiling?.();
+      await reloading;
+      await ctx.close();
+
+      await waitForCondition(async () => {
+        const files = (await fs.readdir(folderDir)).filter((f) => f.endsWith('.md'));
+        if (files.length !== 1) return false;
+        const body = await fs.readFile(path.join(folderDir, files[0]), 'utf8');
+        return body.includes('Tide table') && body.includes('dusk');
+      }, 'Last word kept across reload during in-flight filing', 5000);
+    }
+
+    // 3. Natural timing: new note in folder, type a few words, wait 1.5s, type one more word, reload within 1s and accept
+    for (let i = 0; i < 3; i++) {
+      const folder = `NaturalReload_${i}_${Date.now()}`;
+      const folderDir = path.join(srv.archiveDir, 'memory', 'notes', folder);
+      await fs.mkdir(folderDir, { recursive: true });
+      const { ctx, page } = await openAuthedPage();
+      page.on('dialog', (d) => d.accept().catch(() => {}));
+      await page.goto(`${srv.baseUrl}/ui/index.html#human-memory/new/${encodeURIComponent(folder)}`, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('.sheet-end', { timeout: 10000 });
+      await page.click('.sheet-end');
+      await page.keyboard.type(`Beacon log ${i}`, { delay: 6 });
+      await page.waitForTimeout(1500);
+      await page.keyboard.type(' kept', { delay: 6 });
+      await page.waitForTimeout(150);
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.waitForTimeout(300);
+      await ctx.close();
+
+      await waitForCondition(async () => {
+        const files = (await fs.readdir(folderDir)).filter((f) => f.endsWith('.md'));
+        if (files.length !== 1) return false;
+        const body = await fs.readFile(path.join(folderDir, files[0]), 'utf8');
+        return body.includes(`Beacon log ${i}`) && body.includes('kept');
+      }, `Natural 1.5s reload kept final word (run ${i + 1})`, 5000);
+    }
+  });
+
   must(errors.length === 0, `Unexpected page errors: ${errors.join('; ')}`);
 } finally {
   if (browser) await browser.close().catch(() => {});

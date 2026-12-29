@@ -11,7 +11,7 @@ Trouble codes: **(a)** must look for the way, **(b)** Back does not do what you 
 2. **Find what I marked last week in another book and quote it in my Studio chapter** *(and open a book/note beside a draft)*
    - **Clicks:** 9–11 clicks via `Notes → Marks` (no direct copy on a mark row, so you leave Marks for Reader, re-select, copy, wake folded rail, return to Studio, paste), or blocked by guessing in Studio's foot.
    - **Trouble:** **(d)** In Studio writing with the left bar open, the single word **`Notes`** appears four times meaning four different things: `#places` (`#human-memory`), Studio drawer tab (project notes), Studio rail `Project` grid (linked Notes folder), and Studio foot (`Alt B`, which actually opens **Books**, Chapters, Notes, or Questions side-by-side to quote from). Nobody trying to quote from another book beside a chapter guesses `Notes`. **(d)** Reader's foot says `Search` alongside the rail's `Search`; Sources says `Export` alongside Studio's `Export` (`#export/<id>`); Reader's rail says `Details` where Library says `About`. **(a)** Marks in `#human-memory/marks` offer only `Edit` and `Delete`, with no one-click copy.
-   - **Best mend:** One word for one thing — Studio foot `Notes` → **`Reference`**, Reader foot `Search` → **`Find`**, Reader rail `Details` → **`About`**, Sources foot `Export` → **`Bibliography`**. *(Mended in this PR; direct `Copy` on Marks stays a clear next follow-up.)*
+   - **Best mend:** One word for one thing — Reader foot `Search` → **`Find`**, Reader rail `Details` → **`About`**, Sources foot `Export` → **`Bibliography`** (alongside `trial/next`'s `Beside` and `Note folder` in Studio). *(Mended in this PR; direct `Copy` on Marks stays a clear next follow-up.)*
 
 3. **Studio dashboard → open Project 2 → inspect People / Days / Versions / Sources → return to the dashboard**
    - **Clicks:** 5–6 clicks, plus an extra `Studio` click to recover after closing `People`, `Days`, or `Versions`.
@@ -34,9 +34,9 @@ Trouble codes: **(a)** must look for the way, **(b)** Back does not do what you 
    - **Best mend:** Mend 1 restores the top-left unfold icon and 1-click Back right beside it when bars wake in facing pages.
 
 7. **Studio writing → open another book or chapter beside the draft → quote → Back to dashboard**
-   - **Clicks:** 4–5 clicks once you know the button (`Reference` → `Books` → book → select & quote → `Studio` / `Back`).
-   - **Trouble:** **(d)** Foot button was named `Notes` (4-way collision, hiding `Books` and `Chapters`). **(a)** In folded Studio writing, `#back` was hidden off-screen until the left edge was hovered or clicked.
-   - **Best mend:** Mends 1 and 2 (`Reference` in the foot + folded-corner `← →` at top-left when awake).
+   - **Clicks:** 4–5 clicks once you know the button (`Beside` → `Books` → book → select & quote → `Studio` / `Back`).
+   - **Trouble:** **(d)** Foot button collided with `Notes` (now `Beside` on `trial/next`, paired with `Note folder` in the rail). **(a)** In folded Studio writing, `#back` was hidden off-screen until the left edge was hovered or clicked.
+   - **Best mend:** Mend 1 (folded-corner `← →` at top-left when awake).
 
 8. **Change type size while reading (facing pages) and keep reading on the same page**
    - **Clicks:** 4 clicks (click page center → `Type` → `+` → `×` or click outside).

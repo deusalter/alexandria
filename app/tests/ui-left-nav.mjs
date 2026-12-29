@@ -554,7 +554,7 @@ try {
     });
     assert.equal(homeOpen.toolsVis, false, 'Studio dashboard .tb-ways links must hide while left bar is open');
     assert.equal(homeOpen.sameLine, true, 'Studio home title, words, and Write must stay on one line');
-    for (const needed of ['People', 'Notes', 'Days', 'Versions', 'Sources', 'Questions', 'Export']) {
+    for (const needed of ['People', 'Note folder', 'Days', 'Versions', 'Sources', 'Questions', 'Export']) {
       assert.ok(homeOpen.railItems.includes(needed), `Studio rail missing ${needed}: ${homeOpen.railItems.join(', ')}`);
     }
 
@@ -715,13 +715,30 @@ try {
     assert.ok(desk.projTexts.includes('Letters from the Northern Archipelago in Late Winter'), `long project title missing or cut: ${desk.projTexts.join(', ')}`);
     assert.equal(desk.footBtns.some(t => /^Contents\b/.test(t)), false, `Contents should hide in Studio foot while bar is open: ${desk.footBtns.join(', ')}`);
     assert.equal(desk.footBtns.some(t => /^Ask\b/.test(t)), false, `Ask should hide in Studio foot while bar is open: ${desk.footBtns.join(', ')}`);
-    assert.ok(desk.footBtns.includes('Notes') && desk.footBtns.includes('Find') && desk.footBtns.includes('Insert') && desk.footBtns.includes('Type'), `expected foot buttons missing: ${desk.footBtns.join(', ')}`);
+    assert.ok(desk.footBtns.includes('Beside') && desk.footBtns.includes('Find') && desk.footBtns.includes('Insert') && desk.footBtns.includes('Type'), `expected foot buttons missing: ${desk.footBtns.join(', ')}`);
 
     // Switching to Notes tab inside the embedded Studio left column works cleanly
     await page.locator('#rail-here .pp-tabs button:has-text("Notes")').click();
     await page.waitForSelector('#rail-here .pp-notes-pane:not([hidden])', { timeout: 5000 });
     await page.locator('#rail-here .pp-tabs button:has-text("Chapters")').click();
     await page.waitForSelector('#rail-here .pp-list:not([hidden])', { timeout: 5000 });
+
+    // Opening the left bar on a later chapter scrolls the active chapter into view inside #rail-here
+    await page.locator('#rail-fold').click();
+    await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
+    const msId = await page.evaluate(() => location.hash.split('/')[1]);
+    await page.evaluate((id) => { location.hash = `#studio/${id}/35`; }, msId);
+    await page.waitForFunction(() => location.hash.endsWith('/35'));
+    await page.locator('#rail-edge').click();
+    await page.waitForSelector('#rail-here.is-studio .pp-list .pp-row.here');
+    await page.waitForFunction(() => {
+      const list = document.querySelector('#rail-here.is-studio .pp-list');
+      const row = list?.querySelector('.pp-row.here');
+      if (!list || !row) return false;
+      const lr = list.getBoundingClientRect();
+      const rr = row.getBoundingClientRect();
+      return rr.height > 0 && rr.top >= lr.top - 2 && rr.bottom <= lr.bottom + 2;
+    }, null, { timeout: 4000 });
 
     // #1539 Insert menu stays clear of the open left column and closes cleanly
     await page.locator('.desk-host > .read-foot button:has-text("Insert")').click();
@@ -989,25 +1006,28 @@ try {
     }
   });
 
-  await runner.check('At 1366x768 Library fits shelves and order without clipping and overflowing Studio lists fade softly', async () => {
-    await page.setViewportSize({ width: 1366, height: 768 });
-    for (const [theme, light] of [['mordant', 'day'], ['proof', 'night']]) {
-      await page.evaluate(([th, lt]) => { window.AX.userSetTheme(th, { quiet: true }); window.AX.setLight(lt); }, [theme, light]);
-      await page.goto(`${srv.baseUrl}/ui/index.html#library`);
-      await page.waitForSelector('#rail-here .rh-scroll', { timeout: 15000 });
-      await page.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
-      const lib = await page.evaluate(() => {
-        const sc = document.querySelector('#rail-here .rh-scroll');
-        const sr = sc.getBoundingClientRect();
-        const clipped = [...sc.querySelectorAll('.rh-item')].filter((el) => {
-          const r = el.getBoundingClientRect();
-          return r.top < sr.bottom - 1 && r.bottom > sr.bottom + 1;
-        }).map((el) => el.textContent.trim());
-        return { overflow: sc.scrollHeight - sc.clientHeight, clipped };
-      });
-      assert.ok(lib.overflow <= 2, `${theme}/${light} 1366x768 Library rail overflowed by ${lib.overflow}px`);
-      assert.deepEqual(lib.clipped, [], `${theme}/${light} 1366x768 Library rail clipped items: ${lib.clipped}`);
+  await runner.check('At 1366x768 and 1280x800 Library fits shelves and order without clipping and overflowing Studio lists fade softly', async () => {
+    for (const [vw, vh] of [[1366, 768], [1280, 800]]) {
+      await page.setViewportSize({ width: vw, height: vh });
+      for (const [theme, light] of [['mordant', 'day'], ['proof', 'night'], ['legenda', 'night'], ['lucubration', 'night']]) {
+        await page.evaluate(([th, lt]) => { window.AX.userSetTheme(th, { quiet: true }); window.AX.setLight(lt); }, [theme, light]);
+        await page.goto(`${srv.baseUrl}/ui/index.html#library`);
+        await page.waitForSelector('#rail-here .rh-scroll', { timeout: 15000 });
+        await page.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
+        const lib = await page.evaluate(() => {
+          const sc = document.querySelector('#rail-here .rh-scroll');
+          const sr = sc.getBoundingClientRect();
+          const clipped = [...sc.querySelectorAll('.rh-item')].filter((el) => {
+            const r = el.getBoundingClientRect();
+            return r.top < sr.bottom - 1 && r.bottom > sr.bottom + 1;
+          }).map((el) => el.textContent.trim());
+          return { overflow: sc.scrollHeight - sc.clientHeight, clipped };
+        });
+        assert.ok(lib.overflow <= 2, `${theme}/${light} ${vw}x${vh} Library rail overflowed by ${lib.overflow}px`);
+        assert.deepEqual(lib.clipped, [], `${theme}/${light} ${vw}x${vh} Library rail clipped items: ${lib.clipped}`);
+      }
     }
+    await page.setViewportSize({ width: 1366, height: 768 });
 
     await page.goto(`${srv.baseUrl}/ui/index.html#studio/ms-sixty-chapters/1`);
     await page.waitForSelector('.writing-page .cm-content', { timeout: 15000 });

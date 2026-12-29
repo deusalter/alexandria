@@ -1050,7 +1050,7 @@ export function mount(host, route, ctx) {
   };
   scroller.addEventListener('pointerdown', onBookDown, { passive: true });
   scroller.addEventListener('pointerup', onBookUp, { passive: true });
-  const onFocusChrome = (e) => { if (flow.type.turned && !ctx.quote && (foot.contains(e.target) || document.getElementById('head')?.contains(e.target) || document.getElementById('rail-ways')?.contains(e.target) || document.getElementById('rail-edge')?.contains(e.target))) wake(); };
+  const onFocusChrome = (e) => { if (flow.type.turned && !ctx.quote && (foot.contains(e.target) || document.getElementById('head')?.contains(e.target) || document.getElementById('rail-ways')?.contains(e.target))) wake(); };
   document.addEventListener('focusin', onFocusChrome);
 
   // ---- keys ----

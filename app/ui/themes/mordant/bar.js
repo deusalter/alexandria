@@ -103,11 +103,22 @@ function positionActive(svg, ctx) {
     return;
   }
   const y = active.mid;
-  const bx = vineX(w, u, y) - Math.round(12 * u);
+  let bx = vineX(w, u, y) - Math.round(12 * u);
+  let showBloom = true;
+  if (active.resumeLeft != null) {
+    const clearBx = active.resumeLeft - Math.round(18 * u);
+    if (clearBx > active.textRight + Math.round(16 * u)) {
+      bx = Math.min(bx, clearBx);
+    } else {
+      showBloom = false;
+    }
+  }
   for (const node of [washG, bloomG, budG]) {
     node.classList.toggle('m-bar-glide', !reducedMotion);
-    node.style.opacity = '1';
   }
+  washG.style.opacity = '1';
+  budG.style.opacity = '1';
+  bloomG.style.opacity = showBloom ? '1' : '0';
   washG.style.transform = `translate3d(0, ${y}px, 0)`;
   bloomG.style.transform = `translate3d(${n1(bx)}px, ${y}px, 0)`;
   budG.style.transform = `translate3d(0, ${y}px, 0)`;

@@ -69,16 +69,26 @@ const caretLine = (p) => p.evaluate(() => {
   return { head, line, scrollTop: Math.round(v.scrollDOM.scrollTop), focused: v.hasFocus };
 });
 
+const wearTheme = async (p, theme, light) => {
+  await p.evaluate(([th, lt]) => {
+    AX.userSetTheme(th, { quiet: true });
+    AX.setLight(lt, { transient: true });
+  }, [theme, light]);
+  await p.waitForFunction(([th, lt]) =>
+    document.documentElement.dataset.theme === th && document.documentElement.dataset.light === lt,
+    [theme, light]
+  );
+  await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+    .then(() => document.fonts.ready)
+    .then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
+};
+
 await studioSuite(({ t, check, open, here }) => [
   () => check('People, Days and Versions close by ×, Esc from anywhere, and press beside Versions, restoring chapter line and caret', async () => {
     const a = await makeNovel(t);
     const p = await open(a, `/${t.MS}/02`, await t.context({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'no-preference' }));
     await here(p);
-    await p.evaluate(async () => {
-      document.documentElement.dataset.theme = 'proof';
-      document.documentElement.dataset.light = 'night';
-      await document.fonts.ready;
-    });
+    await wearTheme(p, 'proof', 'night');
     await p.waitForTimeout(200);
 
     // Place caret in paragraph 6 of chapter 2 and make a small edit so Versions has a diff too
@@ -238,7 +248,7 @@ await studioSuite(({ t, check, open, here }) => [
     };
 
     // 1. Open Notes beside, then Ask -> both stay open while typing in manuscript; Esc closes Ask first, then Notes beside
-    await p.locator('.read-foot button:text-is("Reference")').click();
+    await p.locator('.read-foot button:text-is("Beside")').click();
     await p.waitForSelector('.desk-beside:not([hidden])');
     ok(await p.locator('.desk-beside .beside-shut').isVisible(), 'Notes beside has ×');
     await p.locator('.read-foot button:text-is("Ask")').click();
@@ -258,7 +268,7 @@ await studioSuite(({ t, check, open, here }) => [
     // 2. Reverse order: open Ask, then Notes beside -> Esc closes Notes beside first, then Ask
     await p.locator('.read-foot button:text-is("Ask")').click();
     await p.waitForSelector('.thr-asking');
-    await p.locator('.read-foot button:text-is("Reference")').click();
+    await p.locator('.read-foot button:text-is("Beside")').click();
     await p.waitForSelector('.desk-beside:not([hidden])');
     await focusEd();
     await p.keyboard.press('Escape');
@@ -270,7 +280,7 @@ await studioSuite(({ t, check, open, here }) => [
 
     // 3. Nearer overlays take Esc first while Notes beside is open:
     // (a) Insert menu
-    await p.locator('.read-foot button:text-is("Reference")').click();
+    await p.locator('.read-foot button:text-is("Beside")').click();
     await p.waitForSelector('.desk-beside:not([hidden])');
     await focusEd();
     await p.locator('.read-foot button:text-is("Insert")').click();
@@ -312,7 +322,7 @@ await studioSuite(({ t, check, open, here }) => [
     await p.waitForSelector('.desk-beside[hidden]', { state: 'attached' });
 
     // Mouse × closes Ask and Notes beside
-    await p.locator('.read-foot button:text-is("Reference")').click();
+    await p.locator('.read-foot button:text-is("Beside")').click();
     await p.waitForSelector('.desk-beside:not([hidden])');
     await p.locator('.desk-beside .beside-shut').click();
     await p.waitForSelector('.desk-beside[hidden]', { state: 'attached' });
@@ -330,11 +340,7 @@ await studioSuite(({ t, check, open, here }) => [
     await here(p);
 
     for (const [theme, light] of [['proof', 'night'], ['mordant', 'day'], ['legenda', 'night']]) {
-      await p.evaluate(async ([th, lt]) => {
-        document.documentElement.dataset.theme = th;
-        document.documentElement.dataset.light = lt;
-        await document.fonts.ready;
-      }, [theme, light]);
+      await wearTheme(p, theme, light);
       await p.waitForTimeout(100);
 
       for (const [spotLabel, needle, closeBy] of [

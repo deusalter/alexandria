@@ -171,6 +171,7 @@ export function syncPlaceResumes({ verifyNotes = true, forceNotes = false } = {}
     : '';
   if (!lastPath || lastPath === curNotePath) {
     setPlaceResume(bar, 'human-memory', null);
+    if (isRailOpen()) queueRailFace();
     return;
   }
   const verified = forceNotes ? null : peekLastNote();
@@ -181,9 +182,11 @@ export function syncPlaceResumes({ verifyNotes = true, forceNotes = false } = {}
       label,
       title: verified.folder ? `${label} — ${verified.folder}` : label,
     });
+    if (isRailOpen()) queueRailFace();
     return;
   }
   setPlaceResume(bar, 'human-memory', null);
+  if (isRailOpen()) queueRailFace();
   if (verifyNotes) verifyNotesResume(forceNotes);
 }
 
@@ -203,8 +206,12 @@ export const navMode = () => {
 
 export const isLeft = () => navMode() === 'left';
 
-const isStudioWriting = () =>
-  state.route?.surface === 'studio' && !!document.querySelector('#main .writing-page');
+const isStudioWriting = () => {
+  if (state.route?.surface !== 'studio') return false;
+  if (document.querySelector('#main .writing-page')) return true;
+  const arg = String(state.route.arg || '');
+  return !!arg && arg !== 'projects' && arg !== 'new' && !arg.startsWith('folder/') && !arg.endsWith('/table');
+};
 const isReaderSurface = () => state.route?.surface === 'reader';
 
 let cachedZoom = 1;
@@ -326,6 +333,19 @@ function drawRailFace() {
   const rr = hereEl?.getBoundingClientRect();
   const tr = toolsEl?.getBoundingClientRect();
   let active = null;
+  const resumeLeftOf = (placeEl) => {
+    const nxt = placeEl?.nextElementSibling;
+    if (!nxt || !nxt.classList?.contains('rail-resume') || nxt.hidden) return null;
+    const label = nxt.firstElementChild || nxt;
+    if (!label.textContent?.trim()) return null;
+    const nr = label.getBoundingClientRect();
+    if (nr.width <= 0 || nr.height <= 0) return null;
+    const rg = document.createRange();
+    rg.selectNodeContents(label);
+    const tr = rg.getBoundingClientRect();
+    const x = tr.width > 0 ? Math.max(nr.left, tr.left) : nr.left;
+    return Math.round(x - hr.left);
+  };
   if (activeEl) {
     const ar = activeEl.getBoundingClientRect();
     if (ar.height > 0) {
@@ -341,10 +361,14 @@ function drawRailFace() {
         height: Math.round(ar.height),
         textLeft: tx.width > 0 ? Math.round(tx.left - hr.left) : Math.round(ar.left - hr.left + 20),
         textRight: tx.width > 0 ? Math.round(tx.right - hr.left) : Math.round(ar.left - hr.left + 90),
+        resumeLeft: resumeLeftOf(activeEl),
         text: activeEl.textContent?.trim() || '',
       };
     }
   }
+  const resumesSig = placesEl
+    ? [...placesEl.querySelectorAll('.place')].map((p) => resumeLeftOf(p) ?? '').join(',')
+    : '';
   const places = { top: pr ? Math.round(pr.top - hr.top) : 56, bottom: pr ? Math.round(pr.bottom - hr.top) : 230 };
   const here = { top: rr ? Math.round(rr.top - hr.top) : places.bottom, bottom: rr ? Math.round(rr.bottom - hr.top) : h - 56 };
   const tools = { top: tr ? Math.round(tr.top - hr.top) : h - 56 };
@@ -365,7 +389,7 @@ function drawRailFace() {
 
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const surface = state.route?.surface || '';
-  const sig = `${themeId}|${light}|${surface}|${w}|${h}|${u.toFixed(2)}|${active ? `${active.top}:${active.bottom}:${active.textLeft}:${active.textRight}` : ''}|${places.bottom}|${tools.top}|${reducedMotion ? 1 : 0}`;
+  const sig = `${themeId}|${light}|${surface}|${w}|${h}|${u.toFixed(2)}|${active ? `${active.top}:${active.bottom}:${active.textLeft}:${active.textRight}:${active.resumeLeft ?? ''}` : ''}|${resumesSig}|${places.bottom}|${tools.top}|${reducedMotion ? 1 : 0}`;
   if (sig === lastFaceSig) return;
 
   let face = document.getElementById('rail-face');
@@ -1082,7 +1106,10 @@ function drawReaderRail(host, seq) {
   } else if ((A.summons || []).length) {
     bookQuestionsLoading ||= import('./book-questions.js').then((m) => {
       bookQuestionsMod = m;
-      if (state.route?.surface === 'reader') drawReaderRail(host, contextSeq);
+      if (state.route?.surface === 'reader') {
+        if (isRailOpen()) drawReaderRail(host, contextSeq);
+        else deferredRailDraw = true;
+      }
     }).catch(() => { bookQuestionsLoading = null; });
   }
   const bookmarks = store.get('bookmarks.' + work.id, []) || [];
@@ -1301,7 +1328,7 @@ function drawStudioRail(host, seq) {
         mo.observe(leaf, { attributes: true, attributeFilter: ['hidden'], childList: true });
       }
     },
-  }, 'Notes');
+  }, 'Note folder');
   const toolsGrid = h('div', { class: 'rh-tools-grid' },
     h('button', { type: 'button', class: 'rh-item', onclick: () => openStudioPanel('people') }, 'People'),
     notesLink,
@@ -1517,6 +1544,10 @@ function drawMorningRail(host) {
 export function syncRailHighlight() {
   if (!isLeft()) return;
   syncPlaceResumes();
+  if (!isRailOpen()) {
+    deferredRailDraw = true;
+    return;
+  }
   const host = document.getElementById('rail-here');
   if (!host) return;
   const r = state.route;
@@ -1528,7 +1559,11 @@ export function syncRailHighlight() {
     for (const a of list.querySelectorAll('.rh-ch')) {
       const on = a.dataset.text === activeTextId;
       a.classList.toggle('on', on);
-      if (on) a.setAttribute('aria-current', 'location'); else a.removeAttribute('aria-current');
+      if (on) {
+        if (a.getAttribute('aria-current') !== 'location') a.setAttribute('aria-current', 'location');
+      } else if (a.hasAttribute('aria-current')) {
+        a.removeAttribute('aria-current');
+      }
     }
   } else if (r.surface === 'studio') {
     const ms = activeManuscriptForStudio();
@@ -1542,7 +1577,11 @@ export function syncRailHighlight() {
     for (const a of scroll.querySelectorAll('.rh-ch')) {
       const on = chN !== '' && a.dataset.ch === chN;
       a.classList.toggle('on', on);
-      if (on) a.setAttribute('aria-current', 'location'); else a.removeAttribute('aria-current');
+      if (on) {
+        if (a.getAttribute('aria-current') !== 'location') a.setAttribute('aria-current', 'location');
+      } else if (a.hasAttribute('aria-current')) {
+        a.removeAttribute('aria-current');
+      }
     }
   }
 }

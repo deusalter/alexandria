@@ -3,7 +3,7 @@
 // 1. Folded Reader (facing pages & scrolled) and Studio writing keep Back/Forward (#rail-ways) and unfold (#rail-edge svg)
 //    at the top-left corner while awake (pure paper while quiet/away; 1-click Back/Forward; top-left corner hover wake;
 //    right-click history menu; no blind unseen click; hidden when unfolded or in top bar).
-// 2. One word for one thing: Reader foot "Find", Reader rail "About", Studio foot "Reference", Sources foot "Bibliography".
+// 2. One word for one thing: Reader foot "Find", Reader rail "About", Studio foot "Beside" (not "Notes"), Sources foot "Bibliography".
 // 3. Studio dashboard -> People / Days / Versions / Sources returns cleanly to the dashboard on x or Escape unless you jumped into the chapter.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -55,6 +55,7 @@ try {
     await page.waitForSelector('.book.turned.spread');
     await page.keyboard.press('ArrowRight');
     await page.waitForFunction(() => document.body.classList.contains('book-away') && document.documentElement.dataset.railFolded === 'true');
+    await page.waitForFunction(() => parseFloat(getComputedStyle(document.getElementById('rail-ways')).opacity) === 0 && parseFloat(getComputedStyle(document.querySelector('#rail-edge svg')).opacity) === 0);
 
     // Pure paper when away: #rail-ways and #rail-edge svg have opacity 0 and pointer-events none
     const awayState = await page.evaluate(() => {
@@ -133,7 +134,7 @@ try {
     await page.waitForSelector('.book.turned.spread');
   });
 
-  await runner.check('One word for one thing: Reader foot Find & rail About, Studio foot Reference, Sources foot Bibliography', async () => {
+  await runner.check('One word for one thing: Reader foot Find & rail About, Studio foot Beside (not Notes), Sources foot Bibliography', async () => {
     // Reader foot says Find (not Search) and opens in-book Find; Reader rail says About (not Details)
     await page.mouse.move(60, 32, { steps: 6 });
     await page.waitForFunction(() => !document.body.classList.contains('book-away'));
@@ -152,16 +153,16 @@ try {
     assert.ok(railLinks.includes('About'), `Reader rail must say About: ${railLinks.join(', ')}`);
     assert.equal(railLinks.includes('Details'), false, `Reader rail must not say Details: ${railLinks.join(', ')}`);
 
-    // Studio writing: foot says Reference (not Notes) and folded corner Back returns in 1 click
+    // Studio writing: foot has no duplicate Notes button and folded corner Back returns in 1 click
     await moveAndClick(page, page.locator('#places .rail-resume[data-resume="studio"]'));
     await page.waitForSelector('.writing-page .cm-content');
     await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
     const studioFoot = await page.evaluate(() => [...document.querySelectorAll('.desk-host > .read-foot button')].filter(b => !b.hidden).map(b => b.textContent.trim()));
-    assert.ok(studioFoot.includes('Reference'), `Studio foot must say Reference: ${studioFoot.join(', ')}`);
+    assert.ok(studioFoot.includes('Beside'), `Studio foot must say Beside: ${studioFoot.join(', ')}`);
     assert.equal(studioFoot.includes('Notes'), false, `Studio foot must not say Notes: ${studioFoot.join(', ')}`);
-    await moveAndClick(page, page.locator('.desk-host > .read-foot button', { hasText: 'Reference' }));
+    await moveAndClick(page, page.locator('.desk-host > .read-foot button', { hasText: 'Beside' }));
     await page.waitForSelector('.desk-beside:not([hidden])');
-    await page.keyboard.press('Escape');
+    await moveAndClick(page, page.locator('.desk-beside .beside-shut'));
     await page.waitForSelector('.desk-beside[hidden]', { state: 'attached' });
 
     // Folded Studio corner Back works in 1 click

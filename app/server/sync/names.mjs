@@ -34,8 +34,6 @@ const ONEDRIVE_NAMED_MAC_CONFLICT_RE =
 // The model of a Mac is also a word in titles (`Setup-iMac.md` beside `Setup.md`), so bare model names are ambiguous.
 const ONEDRIVE_MAC_CONFLICT_RE =
   /^(.+?)-((?:MacBook(?:-?(?:Pro|Air))?|iMac(?:-?Pro)?|Mac-?(?:Mini|Studio|Pro))(?:-?\d{1,2})?)(\.[^.]+)?$/;
-// Custom uppercase PC hostnames (e.g. `HOME-PC`, `WORKSTATION`, `OFFICE-01`) in structured archive directories only.
-const ONEDRIVE_CUSTOM_HOST_RE = /^(.+?)-((?=[A-Z0-9_-]*[A-Z][A-Z0-9_-]*[A-Z])[A-Z][A-Z0-9_-]{2,24})(\.[^.]+)?$/;
 const ONEDRIVE_COPY_CONFLICT_RE = /^(.+?) - Copy(?: \((\d+)\))?(\.[^.]+)?$/i;
 const ONEDRIVE_PAREN_CONFLICT_RE = /^(.+?) \((\d{1,2})\)(\.[^.]+)?$/;
 const ICLOUD_CONFLICT_RE = /^(.+?) ([2-9]|[1-9]\d)(\.[^.]+)?$/;
@@ -192,7 +190,7 @@ export function originalNameOf(fileName) {
  * Returns `null` for ordinary files, or:
  * `{ provider, originalName, matchedSibling, device, timestamp, detail, unambiguous }`
  */
-export function parseConflictFilename(fileName, siblingNames = null, { allowAmbiguous = false, anyStem = false } = {}) {
+export function parseConflictFilename(fileName, siblingNames = null, { allowAmbiguous = false, anyStem = false, knownHosts = null } = {}) {
   const base = path.posix.basename(String(fileName || '').replace(/\\/g, '/'));
   if (!base || base.startsWith('.')) return null;
 
@@ -291,9 +289,13 @@ export function parseConflictFilename(fileName, siblingNames = null, { allowAmbi
   // are never mistaken for conflict copies.
   if (!siblingNames) return null;
 
-  // 5a. OneDrive hostname suffix: default Windows (`DESKTOP-XXXXXXX`) matches beside its sibling anywhere;
-  // named Mac (`<Name>-MacBook-Pro`), bare Mac model names, and custom uppercase PC hostnames require
-  // `allowAmbiguous: true` (structured dirs, or content/peer-verified checks in `memory/notes/`).
+  // 5a. OneDrive hostname suffix:
+  // - Standard Windows maker names (`DESKTOP-XXXXXXX`, `LAPTOP-XXXXXXXX`, `WIN-XXXXXXXXXXX`) match beside a sibling anywhere.
+  // - Custom computer names match ONLY when that computer is known here (`knownHosts`: this machine's hostname,
+  //   `.alexandria/peers/`, or `history/days/`), so endings like `-DRAFT`, `-VIII`, `-OLD`, `-FINAL`, `-MACBOOK`
+  //   (without a peer of that name) are never mistaken for conflict copies.
+  // - Named Mac (`<Name>-MacBook-Pro`) and bare Mac model names require `allowAmbiguous: true`
+  //   (structured dirs, or known-host / strict body-likeness checks in `memory/notes/`).
   const oneDrivePatterns = [
     [ONEDRIVE_WINDOWS_CONFLICT_RE, true],
     ...(allowAmbiguous
@@ -301,7 +303,6 @@ export function parseConflictFilename(fileName, siblingNames = null, { allowAmbi
           [ONEDRIVE_NAMED_MAC_CONFLICT_RE, false],
           [ONEDRIVE_HOST_CONFLICT_RE, false],
           [ONEDRIVE_MAC_CONFLICT_RE, false],
-          [ONEDRIVE_CUSTOM_HOST_RE, false],
         ]
       : []),
   ];
@@ -320,6 +321,32 @@ export function parseConflictFilename(fileName, siblingNames = null, { allowAmbi
         unambiguous,
         detail: `OneDrive conflict copy from ${m[2]}`,
       };
+    }
+  }
+
+  if (knownHosts && knownHosts.size > 0) {
+    const ext = path.posix.extname(base);
+    const stem = ext ? base.slice(0, -ext.length) : base;
+    for (let idx = stem.lastIndexOf('-'); idx > 0; idx = stem.lastIndexOf('-', idx - 1)) {
+      const prefix = stem.slice(0, idx);
+      const suffix = stem.slice(idx + 1);
+      if (!suffix || suffix.length < 2) continue;
+      const norm = suffix.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+      if (!norm || !knownHosts.has(norm)) continue;
+      const candidate = `${prefix}${ext}`;
+      const sib = findSibling(candidate);
+      if (sib && canonicalPathKey(sib) !== canonicalPathKey(base)) {
+        return {
+          provider: 'onedrive',
+          originalName: sib,
+          matchedSibling: sib,
+          device: suffix,
+          timestamp: null,
+          unambiguous: false,
+          knownHost: true,
+          detail: `OneDrive conflict copy from ${suffix}`,
+        };
+      }
     }
   }
 

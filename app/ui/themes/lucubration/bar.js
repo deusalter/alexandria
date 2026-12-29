@@ -39,20 +39,21 @@ function buildActive(w, u, night, active, pal) {
     el('rect', { x: seamX - 1.2, y: -hh - 2, width: 2.4, height: (hh + 2) * 2, rx: 1, fill: pal.emberHi }),
   );
 
-  if (seamX > lx0 + 14) {
-    // Radiant study-lamp rays fanning strictly inside [lx0, seamX], echoing Lucubration's opening rays
+  if (active.resumeLeft == null && seamX > lx0 + 14) {
+    // Radiant study-lamp rays fanning strictly inside the active row's own horizontal corridor [lx0, seamX]
     const span = seamX - lx0;
+    const halfBand = Math.max(7, Math.round(active.height / 2 - 4));
     const rays = el('g', { opacity: night ? '0.68' : '0.54' });
-    const angles = [-28, -16, -7, 7, 16, 28];
+    const angles = [-18, -10, -4, 4, 10, 18];
     for (const deg of angles) {
       const rad = (deg * Math.PI) / 180;
-      const len = Math.min(span * (Math.abs(deg) > 20 ? 0.58 : Math.abs(deg) > 10 ? 0.80 : 0.94), 120 * u);
+      const len = Math.min(span * (Math.abs(deg) > 14 ? 0.56 : Math.abs(deg) > 7 ? 0.78 : 0.94), 116 * u);
       const x2 = Math.max(lx0, seamX - Math.cos(rad) * len);
-      const y2 = Math.sin(rad) * len * 0.62;
+      const y2 = Math.max(-halfBand, Math.min(halfBand, Math.sin(rad) * len * 0.36));
       rays.append(el('line', {
         x1: seamX - 1, y1: 0, x2: x2.toFixed(1), y2: y2.toFixed(1),
         stroke: 'url(#lu-bar-ray)',
-        'stroke-width': Math.abs(deg) < 10 ? '1.05' : '0.75',
+        'stroke-width': Math.abs(deg) < 8 ? '1.05' : '0.75',
         'stroke-linecap': 'round',
       }));
     }
@@ -62,6 +63,12 @@ function buildActive(w, u, night, active, pal) {
       el('line', { x1: lx0, y1: 0, x2: seamX - 2, y2: 0, stroke: 'url(#lu-bar-ember)', 'stroke-width': '1.6', 'stroke-linecap': 'round' }),
       el('circle', { cx: lx0, cy: 0, r: 1.5, fill: pal.accent, opacity: '0.75' }),
       el('circle', { cx: seamX - 0.5, cy: 0, r: 2.5, fill: pal.emberCore }),
+    );
+  } else if (active.resumeLeft != null && active.resumeLeft - 8 > lx0 + 12) {
+    const endX = active.resumeLeft - 8;
+    g.append(
+      el('line', { x1: lx0, y1: 0, x2: endX, y2: 0, stroke: 'url(#lu-bar-ember)', 'stroke-width': '1.4', 'stroke-linecap': 'round' }),
+      el('circle', { cx: endX, cy: 0, r: 1.8, fill: pal.emberHi }),
     );
   }
   return g;

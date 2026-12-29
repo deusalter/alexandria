@@ -66,16 +66,31 @@ export function contents(host, coloursOf) {
     pending.push([row, it, el]);
   }, (row) => { const it = rows.get(row); if (it) it.drawn = null; row.querySelector('.lg-bone')?.remove(); });
   const clear = () => { near.stop(); pending = []; for (const row of rows.keys()) row.querySelector('.lg-bone')?.remove(); rows = new Map(); list.classList.remove('lg-fish'); };
-  function draw() {
-    clear(); const all = [...list.children], texts = all.map((x) => kit.A.get(x._place?.textId)), work = kit.A.get(texts[0]?.workId);
-    if (list.getAttribute('aria-label') !== 'Chapters' || !work || !texts.every((t) => t?.workId === work.id)) return;
-    tell(work); const chars = texts.map((t) => t.chars || (t.words || 1) * 6), sum = chars.reduce((a, b) => a + b, 0), most = Math.max(...chars), far = Math.max(0, Math.min(1, work.progress || 0)) * sum, colours = coloursOf(work); let before = 0;
-    all.forEach((row, i) => { rows.set(row, { i, long: Math.sqrt(chars[i] / most), read: Math.max(0, Math.min(1, (far - before) / chars[i])), first: !i, last: i === all.length - 1, done: far >= sum, colours }); before += chars[i]; });
-    list.classList.add('lg-fish'); for (const row of all) near.watch(row);
+  const sameBone = (a, b) => Boolean(a && a.i === b.i && a.first === b.first && a.last === b.last && a.done === b.done && Math.abs(a.long - b.long) < 1e-4 && Math.abs(a.read - b.read) < 1e-4 && a.colours.length === b.colours.length && a.colours.every((x, i) => x === b.colours[i]));
+  function draw(force = false) {
+    const all = [...list.children], texts = all.map((x) => kit.A.get(x._place?.textId)), work = kit.A.get(texts[0]?.workId);
+    if (list.getAttribute('aria-label') !== 'Chapters' || !work || !texts.every((t) => t?.workId === work.id)) { clear(); return; }
+    tell(work); const chars = texts.map((t) => t.chars || (t.words || 1) * 6), sum = chars.reduce((a, b) => a + b, 0), most = Math.max(...chars), far = Math.max(0, Math.min(1, work.progress || 0)) * sum, colours = coloursOf(work);
+    const reuse = !force && list.classList.contains('lg-fish') && all.length === rows.size && all.every((row) => rows.has(row));
+    if (!reuse) clear();
+    let before = 0;
+    all.forEach((row, i) => {
+      const next = { i, long: Math.sqrt(chars[i] / most), read: Math.max(0, Math.min(1, (far - before) / chars[i])), first: !i, last: i === all.length - 1, done: far >= sum, colours };
+      before += chars[i];
+      if (reuse) {
+        const prev = rows.get(row);
+        if (sameBone(prev, next)) { if (prev.drawn !== wide || !row.querySelector('.lg-bone')) near.again(row); return; }
+        rows.set(row, next);
+        near.again(row);
+      } else {
+        rows.set(row, next);
+      }
+    });
+    if (!reuse) { list.classList.add('lg-fish'); for (const row of all) near.watch(row); }
   }
-  const listed = new MutationObserver(draw), sized = new ResizeObserver(() => { wide = list.clientWidth; for (const row of rows.keys()) near.again(row); });
+  const listed = new MutationObserver(() => draw(false)), sized = new ResizeObserver(() => { wide = list.clientWidth; for (const row of rows.keys()) near.again(row); });
   listed.observe(list, { childList: true }); sized.observe(list);
   // The reader stays on the page while the theme changes: then the fish goes, and in another light it is drawn anew.
-  const off = on('theme', () => { if (kit.state.theme === 'legenda' && list.isConnected) { requestAnimationFrame(draw); return; } off(); held.delete(list); listed.disconnect(); sized.disconnect(); clear(); });
-  draw();
+  const off = on('theme', () => { if (kit.state.theme === 'legenda' && list.isConnected) { requestAnimationFrame(() => draw(true)); return; } off(); held.delete(list); listed.disconnect(); sized.disconnect(); clear(); });
+  draw(false);
 }
