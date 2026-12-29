@@ -3,12 +3,12 @@
 import { chooseFiles } from './adding.js';
 import { openAsk } from './ask.js';
 import { emit } from './bus.js';
-import { command } from './commands.js';
+import { command, isMac } from './commands.js';
 import { searchFor } from './search.js';
 import { guideHere } from './guide.js';
 import { hand } from './hand.js';
 import { graphHost, readLegend } from './places/graph.js';
-import { PLACES, back, behind, go, lastText } from './router.js';
+import { PLACES, ahead, back, behind, forward, go, lastText } from './router.js';
 import { state } from './state.js';
 import { travel } from './mind/travel.js';
 import { currentTheme, nextTheme, toggleLight } from './themes.js';
@@ -34,7 +34,8 @@ export function addEverywhere() {
     { id: 'days', name: 'Earlier days', group: 'Everywhere', run: () => go('#days') },
     { id: 'classics', name: 'Ten classics', group: 'Go', run: () => go('#library/classics') },
     { id: 'guide', name: 'The guide', also: 'help', keys: ['F1'], group: 'Go', run: guideHere },
-    { id: 'back', name: 'Back', keys: ['Alt ←'], group: 'Go', when: () => !!history.state?.besideNote || !!behind(), run: back },
+    { id: 'back', name: 'Back', keys: isMac ? ['Ctrl [', 'Alt ←'] : ['Alt ←'], group: 'Go', when: () => !!history.state?.besideNote || !!behind(), run: back },
+    { id: 'forward', name: 'Forward', keys: isMac ? ['Ctrl ]', 'Alt →'] : ['Alt →'], group: 'Go', when: () => !!ahead(), run: forward },
 
     { id: 'ask', name: 'Ask an agent', keys: ['@'], group: 'Everywhere', run: () => openAsk() },
     { id: 'hand', name: 'Agents’ changes', keys: ['H'], group: 'Everywhere', slow: true, run: () => hand.toggle() },
