@@ -86,6 +86,26 @@ try {
     }
   });
 
+  await runner.check('Studio starts bringing its editor before the place module arrives', async () => {
+    const { ctx, page, asked } = await open('#library');
+    const place = '/ui/js/places/studio.js', commands = '/ui/vendor/codemirror/commands.js';
+    let release;
+    const held = new Promise(resolve => { release = resolve; });
+    try {
+      await page.route('**' + place, async route => { await held; await route.continue(); });
+      const both = Promise.all([place, commands].map(url => page.waitForRequest('**' + url, { timeout: 10000 })));
+      await page.evaluate(() => window.AX.go('#studio'));
+      await both;
+      assert.equal(await page.locator('.studio-home').count(), 0);
+      release();
+      await drawn(page, 'studio');
+      assert.equal(asked.filter(p => p === commands).length, 1);
+    } finally {
+      release();
+      await ctx.close();
+    }
+  });
+
   const screens = ['library', 'morning', `reader/${work}`, 'studio', 'human-memory', 'graph', // side by side needs an agent's table: ui-arrange opens it
     'settings', 'settings/agents', `export/${manuscript}`, 'bring-in', 'sources', `questions/${manuscript}`, 'versions/none', 'days/memory/notes/none', 'days', 'settings/archive', 'errands', 'two/none'];
   await runner.check('every screen opened straight away has the sheets it needs', async () => {

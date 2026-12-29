@@ -15,7 +15,11 @@ export const places = {
   reader: opening(() => import('./reader.js'), 'page', 'desk', 'citing', 'team', 'library', 'stand', 'details',
     'agents-see', 'errands', 'two', 'edge', 'questions'),
   'your-reading': whenOpened(() => import('./your-reading.js'), 'your-reading'),
-  studio: whenOpened(() => import('./studio.js')),
+  // Start the editor and its command tree alongside the place. Otherwise the browser
+  // discovers these imports one request at a time, down through studio/index.js.
+  studio: whenOpened(() => Promise.all([
+    import('./studio.js'), import('../../studio/index.js'), import('../../vendor/codemirror/commands.js'),
+  ]).then(([studio]) => studio)),
   'human-memory': whenOpened(() => import('./your-memory.js')),
   graph: whenOpened(() => import('./graph.js')),
   gathered: whenOpened(() => import('./gathered.js')), // what an agent laid side by side: no place of its own in the bar
