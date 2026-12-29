@@ -598,7 +598,30 @@ export function mount(host, route, ctx) {
     stay: () => { const p = panel.from; panel.from = null; const now = flow.place(); if (p && now && (now.textId !== p.textId || now.block !== p.block || now.at !== p.at)) { trail.push({ ...p, to: flow.active.id, pushed: true }); landed(p); } else if (p) { landed(); } },
     bookmarks: () => bookmarks().sort((a, b) => upTo(a.textId, a.frac) - upTo(b.textId, b.frac)),
     notes: () => book.chapters.flatMap((c) => ctx.A.annotationsOn(c.id).filter((a) => a.quote || a.note).map((a) => ({ textId: c.id, block: a.target, start: a.start, end: a.end, quote: a.quote, note: a.note })).sort((a, b) => numberOf(a.block) - numberOf(b.block) || (a.start || 0) - (b.start || 0))),
-    highlight: (q, focus = null, opts = {}) => { looking = q; lookingAt = focus; highlight(q, focus, opts); }, onClose: (from, to, { restoreFocus = true } = {}) => { panelKind = null; press(buttons.contents, false); press(buttons.search, false); closeRestoreBars(); if (to && flow.active?.id === to.textId) flow.active.land(to.block); else if (!restoreFocus) { returning = null; } else if (!returning) refocus(from);
+    questions: () => {
+      const ids = new Map(book.chapters.map((c, i) => [c.id, i]));
+      const firstId = book.chapters[0]?.id || '';
+      const out = [];
+      for (const s of ctx.A.summons || []) {
+        if (!s?.id) continue;
+        const a = s.anchor || {};
+        const block = a.block || (typeof a.ref === 'string' && /^t-.+:/.test(a.ref) ? a.ref : '');
+        const rawText = a.textId || (block ? block.split(':')[0] : '') || (ids.has(a.ref) ? a.ref : '');
+        if (!ids.has(rawText) && a.workId !== book.work.id && a.ref !== book.work.id) continue;
+        const textId = ids.has(rawText) ? rawText : firstId;
+        const rawResp = Array.isArray(s.response) ? s.response.join('\n\n') : String(s.response || '');
+        const followups = Array.isArray(s.followups) ? s.followups : [];
+        const fullResponse = rawResp.trim() || String(s.parting?.text || followups.find((f) => f?.who !== 'you' && f?.text)?.text || '').trim();
+        const prompt = String(s.prompt || '').replace(/\s+/g, ' ').trim();
+        if (!prompt && !fullResponse) continue;
+        const quote = String(a.quote || '').replace(/\u00ad/g, '').replace(/\s+/g, ' ').trim();
+        const genericExplain = s.kind === 'explain' && /^explain this (passage|page)\.?$/i.test(prompt);
+        const question = genericExplain && quote ? `Explain “${quote.split(/\s+/).slice(0, 10).join(' ')}${quote.split(/\s+/).length > 10 ? '…' : ''}”` : (prompt || quote || 'Question');
+        out.push({ id: s.id, isQuestion: true, agent: s.two ? (s.parting?.by || s.two[0]) : (s.agent || 'claude'), textId, block, start: Number.isInteger(a.start) ? a.start : 0, question, fullResponse, followups, saved: s, _ci: ids.get(textId) ?? ids.size });
+      }
+      return out.sort((x, y) => x._ci - y._ci || numberOf(x.block) - numberOf(y.block) || x.start - y.start);
+    },
+    highlight: (q, focus = null, opts = {}) => { looking = q; lookingAt = focus; highlight(q, focus, opts); }, onClose: (from, to, { restoreFocus = true, reason = 'program' } = {}) => { panelKind = null; press(buttons.contents, false); press(buttons.search, false); closeRestoreBars(); if (to?.isQuestion && reason !== 'escape') { if (flow.active?.id === to.textId) flow.active.land(to.block); returning = null; requestAnimationFrame(() => { if (!dead) ctx.openQuestion?.(to.saved); }); return; } if (to && flow.active?.id === to.textId) flow.active.land(to.block); else if (!restoreFocus) { returning = null; } else if (!returning) refocus(from);
       else { const there = returning; returning = null; if (foot.contains(from)) from.focus({ preventScroll: true }); there.then(() => { const on = document.activeElement; if (!dead && !panel.open && (on === document.body || panel.el.contains(on))) refocus(from); }); } } });   // the page you were on may have gone from the paper meanwhile: the keyboard waits for it. What was just hidden still counts as having it
   const refocus = (from) => { if (from?.isConnected && root.contains(from)) from.focus({ preventScroll: true }); else home(); };
   let panelKind = null;
