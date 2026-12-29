@@ -250,7 +250,40 @@ try {
     await page.keyboard.press('Escape');
     await waitForCondition(async () => (await page.locator('.ex-card').count()) === 0, 'Expected Reader state', 4000);
 
-    // 6. Pressing E with nothing selected explains the whole page in view.
+    // 5b. Asking Explain again on the very same words (same block, same start and end) opens the existing explanation with NO second agent call.
+    const beforeReuse = seenCalls.length;
+    await selectWordsInBlock(page, `[data-block="${firstBlockId}"]`, 0, 32);
+    await page.waitForSelector('.selbar:not([hidden]) button:text-is("Explain")', { timeout: 5000 });
+    await page.click('.selbar button:text-is("Explain")');
+    await page.waitForSelector('.ex-card .ex-turn[data-depth="followup"] p', { timeout: 6000 });
+    must(seenCalls.length === beforeReuse, `Explain on the very same words must not call agent again (was ${beforeReuse}, now ${seenCalls.length})`);
+    // Since More was already used on this explanation, Ask again offers a second look in one press.
+    await page.waitForSelector('.ex-card .ex-again', { timeout: 4000 });
+    await page.click('.ex-card .ex-again');
+    await waitForCondition(async () => seenCalls.length === beforeReuse + 1, 'Ask again starts a fresh explanation', 6000);
+    await page.waitForSelector('.ex-card .ex-turn p', { timeout: 8000 });
+    await page.keyboard.press('Escape');
+    await waitForCondition(async () => (await page.locator('.ex-card').count()) === 0, 'Expected Reader state', 4000);
+
+    // 5c. On a brief explanation without More yet, asking Explain again on the same words reopens it with 0 calls and keeps only More (no extra button).
+    const beforeSpan2 = seenCalls.length;
+    await selectWordsInBlock(page, `[data-block="${firstBlockId}"]`, 6, 18);
+    await page.waitForSelector('.selbar:not([hidden]) button:text-is("Explain")', { timeout: 5000 });
+    await page.click('.selbar button:text-is("Explain")');
+    await page.waitForSelector('.ex-card .ex-more', { timeout: 8000 });
+    must(seenCalls.length === beforeSpan2 + 1, 'Fresh span fired 1 agent call');
+    await page.keyboard.press('Escape');
+    await waitForCondition(async () => (await page.locator('.ex-card').count()) === 0, 'Expected Reader state', 4000);
+    await selectWordsInBlock(page, `[data-block="${firstBlockId}"]`, 6, 18);
+    await page.waitForSelector('.selbar:not([hidden]) button:text-is("Explain")', { timeout: 5000 });
+    await page.click('.selbar button:text-is("Explain")');
+    await page.waitForSelector('.ex-card .ex-more', { timeout: 6000 });
+    must(seenCalls.length === beforeSpan2 + 1, 'Re-explaining brief span must not call agent again');
+    must((await page.locator('.ex-card .ex-more').textContent()).trim() === 'More', 'Brief explanation keeps More as the one second-look button');
+    await page.keyboard.press('Escape');
+    await waitForCondition(async () => (await page.locator('.ex-card').count()) === 0, 'Expected Reader state', 4000);
+
+    // 6. Pressing E with nothing selected explains the whole page in view, with a visible space before "· This page".
     await page.evaluate(() => getSelection().removeAllRanges());
     await page.evaluate(() => document.querySelector('.book .column')?.focus());
     const beforeWhole = seenCalls.length;
@@ -259,6 +292,20 @@ try {
     await waitForCondition(async () => (await page.locator('.ex-card .ex-turn p').count()) > 0, 'Expected Reader state', 8000);
     must(seenCalls.length === beforeWhole + 1, 'E with no selection triggered whole-page Explain');
     must(seenCalls[beforeWhole].prompt.includes('Page currently in view (explain this):'), 'Whole-page Explain prompt sent');
+    const scopeGap = await page.evaluate(() => {
+      const name = document.querySelector('.ex-card .ex-sig .mk-name')?.getBoundingClientRect();
+      const scope = document.querySelector('.ex-card .ex-sig .ex-scope')?.getBoundingClientRect();
+      return name && scope ? Math.round((scope.left - name.right) * 10) / 10 : -1;
+    });
+    must(scopeGap >= 2, `Whole-page signature must keep a visible space before "· This page" (gap=${scopeGap}px)`);
+    await page.keyboard.press('Escape');
+    await waitForCondition(async () => (await page.locator('.ex-card').count()) === 0, 'Expected Reader state', 4000);
+    // Pressing E again on the very same page reopens the existing whole-page explanation without a second call.
+    await page.evaluate(() => getSelection().removeAllRanges());
+    await page.evaluate(() => document.querySelector('.book .column')?.focus());
+    await page.keyboard.press('e');
+    await page.waitForSelector('.ex-card .ex-scope', { timeout: 6000 });
+    must(seenCalls.length === beforeWhole + 1, 'Whole-page Explain on the same page must not call agent again');
     await page.keyboard.press('Escape');
     await ctx.close();
   });

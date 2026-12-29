@@ -84,6 +84,8 @@ const paragraphs = (text) =>
     .map((p) => h('p', { html: md(p).replace(/\n/g, '<br>') }));
 
 const firstWords = (text, n = 22) => lead(String(text || '').replace(/\s+/g, ' ').trim(), n).lead;
+const cleanText = (s) => String(s || '').replace(/\u00ad/g, '');
+const normPassage = (s) => cleanText(s).replace(/\s+/g, ' ').trim();
 const shutName = (ref) => (ref.startsWith('note:') ? ref.slice(5).split('/').at(-1).replace(/\.md$/i, '') : A.get(ref) ? A.label(ref) : 'This');
 const plainAgent = (id) => agentName(id).replace(/ Code$/, '');
 
@@ -190,19 +192,63 @@ export function openExplain(opts = {}) {
     boundsFn = null,
     from = document.activeElement,
     saved = null,
+    forceFresh = false,
     onClose = null,
   } = opts;
 
   const firstPart = sel?.parts?.[0] || null;
   const lastPart = sel?.parts?.at(-1) || firstPart;
-  const textId = saved?.anchor?.textId || firstPart?.el?.closest?.('.book')?.dataset.text || P?.id || visibleRange?.pageStart?.textId || null;
-  const blockId = saved?.anchor?.block || saved?.anchor?.ref || firstPart?.block || visibleRange?.pageStart?.block || P?.chapter?.blocks?.[0]?.id || null;
-  const quote = saved?.anchor?.quote || (!wholePage ? String(sel?.quote || '').trim() : '');
-  const startOffset = Number.isInteger(saved?.anchor?.start)
-    ? saved.anchor.start
-    : (!wholePage && Number.isInteger(firstPart?.start)
-      ? firstPart.start
-      : (wholePage && Number.isInteger(visibleRange?.pageStart?.start) ? visibleRange.pageStart.start : null));
+  const singleBlock = !lastPart || lastPart.block === (firstPart?.block || null);
+  const rawBlockId = firstPart?.block || visibleRange?.pageStart?.block || P?.chapter?.blocks?.[0]?.id || null;
+  const rawQuote = !wholePage ? String(sel?.quote || '').trim() : '';
+  const rawStart = !wholePage && Number.isInteger(firstPart?.start)
+    ? firstPart.start
+    : (wholePage && Number.isInteger(visibleRange?.pageStart?.start) ? visibleRange.pageStart.start : null);
+  const rawEnd = !wholePage && singleBlock && Number.isInteger(lastPart?.end)
+    ? lastPart.end
+    : (!wholePage && Number.isInteger(rawStart) && rawQuote ? rawStart + cleanText(rawQuote).length : null);
+
+  function findExistingExplain() {
+    const list = Array.isArray(A.summons) ? A.summons : [];
+    const wantQuote = normPassage(rawQuote);
+    for (let i = list.length - 1; i >= 0; i--) {
+      const s = list[i];
+      if (!s || s.kind !== 'explain') continue;
+      if (Boolean(s.explain?.wholePage) !== Boolean(wholePage)) continue;
+      const hasAns = Array.isArray(s.turns)
+        ? s.turns.some((t) => t.by !== 'you' && t.status === 'done' && String(t.text || '').trim())
+        : Boolean(Array.isArray(s.response) ? s.response.join('').trim() : String(s.response || '').trim());
+      if (!hasAns) continue;
+      const sa = s.anchor || {};
+      if ((sa.block || sa.ref) !== rawBlockId) continue;
+      if (wholePage) {
+        const sStart = Number.isInteger(sa.start) ? sa.start : null;
+        if (rawStart == null ? sStart == null : sStart === rawStart) return s;
+        continue;
+      }
+      const sStart = Number.isInteger(sa.start) ? sa.start : null;
+      const sQuote = normPassage(sa.quote);
+      const sEnd = Number.isInteger(sa.end)
+        ? sa.end
+        : (sStart != null && sa.quote ? sStart + cleanText(sa.quote).length : null);
+      if (singleBlock) {
+        if (rawStart != null && rawEnd != null && sStart === rawStart && sEnd === rawEnd) return s;
+      } else if (rawStart != null && sStart === rawStart && wantQuote && sQuote === wantQuote) {
+        return s;
+      }
+    }
+    return null;
+  }
+
+  const existingSaved = saved || (!forceFresh ? findExistingExplain() : null);
+
+  const textId = existingSaved?.anchor?.textId || firstPart?.el?.closest?.('.book')?.dataset.text || P?.id || visibleRange?.pageStart?.textId || null;
+  const blockId = existingSaved?.anchor?.block || existingSaved?.anchor?.ref || rawBlockId;
+  const quote = existingSaved?.anchor?.quote || rawQuote;
+  const startOffset = Number.isInteger(existingSaved?.anchor?.start) ? existingSaved.anchor.start : rawStart;
+  const endOffset = Number.isInteger(existingSaved?.anchor?.end)
+    ? existingSaved.anchor.end
+    : (rawEnd != null ? rawEnd : (!wholePage && Number.isInteger(startOffset) && quote ? startOffset + cleanText(quote).length : null));
   const passageEnd = lastPart?.block
     ? { textId: lastPart.el?.closest?.('.book')?.dataset.text || textId, block: lastPart.block }
     : (blockId ? { textId, block: blockId } : null);
@@ -233,11 +279,11 @@ export function openExplain(opts = {}) {
   const isNarrowMargin = () => !session.leaf && marginW < Math.round(260 * scale);
 
   const session = {
-    id: saved?.id || null,
-    workId: saved?.explain?.workId || workId || (textId ? A.get(textId)?.workId : null) || null,
-    agent: saved?.agent || null,
+    id: existingSaved?.id || null,
+    workId: existingSaved?.explain?.workId || workId || (textId ? A.get(textId)?.workId : null) || null,
+    agent: existingSaved?.agent || null,
     model: null,
-    wholePage: Boolean(saved ? saved.explain?.wholePage : wholePage),
+    wholePage: Boolean(existingSaved ? existingSaved.explain?.wholePage : wholePage),
     turns: [],
     knows: null,
     knowsOpen: false,
@@ -256,12 +302,12 @@ export function openExplain(opts = {}) {
     noAgent: false,
   };
 
-  if (saved) {
-    const rawTurns = Array.isArray(saved.turns) && saved.turns.length
-      ? saved.turns.map((t) => ({ ...t }))
+  if (existingSaved) {
+    const rawTurns = Array.isArray(existingSaved.turns) && existingSaved.turns.length
+      ? existingSaved.turns.map((t) => ({ ...t }))
       : [
-          { id: 'turn-1', by: 'you', depth: 'brief', text: saved.prompt || 'Explain this passage', status: 'done' },
-          { id: 'turn-2', by: saved.agent || 'claude', depth: 'brief', text: Array.isArray(saved.response) ? saved.response.join('\n\n') : String(saved.response || ''), status: 'done' },
+          { id: 'turn-1', by: 'you', depth: 'brief', text: existingSaved.prompt || 'Explain this passage', status: 'done' },
+          { id: 'turn-2', by: existingSaved.agent || 'claude', depth: 'brief', text: Array.isArray(existingSaved.response) ? existingSaved.response.join('\n\n') : String(existingSaved.response || ''), status: 'done' },
         ];
     session.turns = rawTurns;
     const lastAgentTurn = [...rawTurns].reverse().find((t) => t.by !== 'you');
@@ -516,7 +562,26 @@ export function openExplain(opts = {}) {
             },
             'More',
           )
-        : null;
+        : h(
+            'button',
+            {
+              type: 'button',
+              class: 'ex-more ex-again',
+              onclick: () => {
+                const freshSel = !session.wholePage
+                  ? (sel || (blockId ? { parts: [{ block: blockId, el: P?.blocks?.get?.(blockId)?.el || null, start: startOffset, end: endOffset, quote }], quote } : null))
+                  : null;
+                openExplain({
+                  ...opts,
+                  sel: freshSel,
+                  saved: null,
+                  forceFresh: true,
+                  wholePage: session.wholePage,
+                });
+              },
+            },
+            'Ask again',
+          );
 
       if (!session.followInput) {
         session.followInput = h('input', {
@@ -652,7 +717,7 @@ export function openExplain(opts = {}) {
       kind: 'explain',
       agent: serverThread?.agent || session.agent || existing.agent || 'claude',
       date: serverThread?.date || existing.date || new Date().toLocaleDateString('sv'),
-      anchor: serverThread?.anchor || existing.anchor || { workId: session.workId, textId, block: blockId, ...(startOffset != null ? { start: startOffset } : {}), quote },
+      anchor: serverThread?.anchor || existing.anchor || { workId: session.workId, textId, block: blockId, ...(startOffset != null ? { start: startOffset } : {}), ...(endOffset != null ? { end: endOffset } : {}), quote },
       explain: serverThread?.explain || existing.explain || { workId: session.workId, wholePage: session.wholePage },
       prompt: serverThread?.prompt || existing.prompt || (session.wholePage ? 'Explain this page' : 'Explain this passage'),
       response: firstAns?.text ? firstAns.text.split(/\n{2,}/) : (existing.response || []),
@@ -674,7 +739,7 @@ export function openExplain(opts = {}) {
       id: session.id,
       kind: 'explain',
       agent: session.agent || 'claude',
-      anchor: { workId: session.workId, textId, block: blockId, ...(startOffset != null ? { start: startOffset } : {}), quote },
+      anchor: { workId: session.workId, textId, block: blockId, ...(startOffset != null ? { start: startOffset } : {}), ...(endOffset != null ? { end: endOffset } : {}), quote },
       explain: { workId: session.workId, wholePage: session.wholePage },
       turns: session.turns.map((t) => ({ ...t })),
     };
@@ -761,6 +826,7 @@ export function openExplain(opts = {}) {
         ...(textId ? { textId } : {}),
         ...(blockId ? { block: blockId, ref: blockId } : {}),
         ...(startOffset != null ? { start: startOffset } : {}),
+        ...(endOffset != null ? { end: endOffset } : {}),
         ...(quote ? { quote, chosen: !session.wholePage } : {}),
       },
       explain: {
@@ -1032,7 +1098,7 @@ export function openExplain(opts = {}) {
   renderBody();
   renderFoot();
 
-  if (saved) {
+  if (existingSaved) {
     // Refresh from server in case more turns or knows receipt exist on disk.
     if (session.id) {
       const count = session.turns.length;
