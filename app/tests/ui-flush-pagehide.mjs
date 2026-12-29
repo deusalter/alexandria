@@ -217,6 +217,7 @@ try {
     await page.waitForSelector('.selbar:not([hidden]) button:text-is("Note")', { timeout: 6000 });
     await page.click('.selbar button:text-is("Note")');
     await page.waitForSelector('.note .nt', { timeout: 6000 });
+    await page.locator('.note .nt').first().click();
     await page.keyboard.type(marker, { delay: 8 });
     // Close immediately (well before 700ms debounce) without beforeunload
     await page.close({ runBeforeUnload: false });
@@ -307,6 +308,74 @@ try {
       const w = (corpus.works || []).find((x) => x.id === workId);
       return String(w?.note || '').includes(bMarker);
     }, 'Book Details note saved on pagehide', 5000);
+  });
+
+  await runner.check('Stale keepalive writes never overwrite newer edits from another window or agent', async () => {
+    // 1. Notes: another window/agent edits Quay.md while this window has unsaved edits -> pagehide keeps newer file intact (writes beside instead)
+    const newerNote = '# Quay\n\nNEWER_NOTE_FROM_OTHER_WINDOW\n';
+    const staleNote = 'STALE_NOTE_FROM_CLOSING_TAB';
+    {
+      const { ctx, page } = await openAuthedPage();
+      await page.goto(`${srv.baseUrl}/ui/index.html#human-memory/n/Field/Quay.md`, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('.sheet-end', { timeout: 10000 });
+      await page.click('.sheet-end');
+      await page.keyboard.type(` ${staleNote}`, { delay: 8 });
+      // Another window/agent writes newer text directly before this tab hides
+      const cur = await fetch(`${srv.baseUrl}/api/notes/file?path=${encodeURIComponent('Field/Quay.md')}`, { headers: srv.headers }).then((r) => r.json());
+      await fetch(`${srv.baseUrl}/api/notes/file`, {
+        method: 'PUT',
+        headers: { ...srv.headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: 'Field/Quay.md', content: newerNote, expectedRev: cur.note.rev }),
+      });
+      await page.close({ runBeforeUnload: false });
+      await ctx.close();
+    }
+    await new Promise((r) => setTimeout(r, 400));
+    const diskNote = await fs.readFile(existingNoteFile, 'utf8');
+    must(diskNote.includes('NEWER_NOTE_FROM_OTHER_WINDOW') && !diskNote.includes(staleNote), `Stale note overwrote newer note: ${diskNote}`);
+
+    // 2. Questions evidence note: newer edit wins over stale keepalive flush
+    const newerEv = 'NEWER_EVIDENCE_FROM_OTHER_WINDOW';
+    const staleEv = 'STALE_EVIDENCE_FROM_CLOSING_TAB';
+    {
+      const { ctx, page } = await openAuthedPage();
+      await page.goto(`${srv.baseUrl}/ui/index.html#questions/${msId}`, { waitUntil: 'domcontentloaded' });
+      const ta = page.locator(`.ask-one textarea[data-key="evidence:${evidenceId}"]`).first();
+      await ta.waitFor({ timeout: 10000 });
+      await ta.fill(staleEv);
+      await fetch(`${srv.baseUrl}/api/scholar/projects/${encodeURIComponent(projectId)}/notes/${encodeURIComponent(evidenceId)}`, {
+        method: 'PATCH',
+        headers: { ...srv.headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: newerEv }),
+      });
+      await page.close({ runBeforeUnload: false });
+      await ctx.close();
+    }
+    await new Promise((r) => setTimeout(r, 400));
+    const evList = await fetch(`${srv.baseUrl}/api/scholar/projects/${encodeURIComponent(projectId)}/notes`, { headers: srv.headers }).then((r) => r.json());
+    const evNow = (evList.notes || []).find((n) => n.id === evidenceId);
+    must(evNow?.title === newerEv, `Stale evidence note overwrote newer edit: ${JSON.stringify(evNow)}`);
+
+    // 3. Book Details note: newer edit wins over stale keepalive flush
+    const newerBook = 'NEWER_BOOK_NOTE_FROM_OTHER_WINDOW';
+    const staleBook = 'STALE_BOOK_NOTE_FROM_CLOSING_TAB';
+    {
+      const { ctx, page } = await openAuthedPage();
+      await page.goto(`${srv.baseUrl}/ui/index.html#library/${workId}/details`, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('#bs-note', { timeout: 10000 });
+      await page.fill('#bs-note', staleBook);
+      await fetch(`${srv.baseUrl}/api/works/${workId}`, {
+        method: 'PATCH',
+        headers: { ...srv.headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ note: newerBook }),
+      });
+      await page.close({ runBeforeUnload: false });
+      await ctx.close();
+    }
+    await new Promise((r) => setTimeout(r, 400));
+    const corpusAfter = await fetch(`${srv.baseUrl}/api/corpus.json`, { headers: srv.headers }).then((r) => r.json());
+    const workAfter = (corpusAfter.works || []).find((x) => x.id === workId);
+    must(workAfter?.note === newerBook, `Stale book note overwrote newer edit: ${JSON.stringify(workAfter?.note)}`);
   });
 
   must(errors.length === 0, `Unexpected page errors: ${errors.join('; ')}`);
