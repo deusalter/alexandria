@@ -221,7 +221,7 @@ export function makeFlow(scroller, o) {
     const all = [...P.blocks.values()].map((x) => x.el).filter((el) => el.matches('p.blk, .blk-quote')), split = new Set((P.kept || []).map((k) => k.el)); lines.free(split); divide(P);
     const setting = type.edge === 'ragged' || rtl(P) ? '' : geo.letters + geo.measure, other = P.setting !== setting, todo = all.filter((el) => (el._late = other || el._late || el._held === undefined || split.has(el)) && !folded(el));
     if (!setting) { P.setting = ''; lines.free(all); for (const el of todo) el._late = false; return false; }
-    if (defer && lines.steps && todo.length && prose(todo).reduce((n, el) => n + el._text.length, 0) >= 8000) {
+    if (defer && lines.steps && todo.length && prose(todo).reduce((n, el) => n + el._text.length, 0) >= 24000) {
       lines.free(todo);
       P.setting = null;
       return true;
