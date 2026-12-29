@@ -21,13 +21,14 @@ import { drawFurniture } from './page.js';
 import { announce, breathing, clearToastOnSurface, nothing } from './pieces.js';
 import { places } from './places/index.js';
 import { dayOf, opensHere } from './morning.js';
-import { PLACES, back, go, goPlace, placeName, push, replace, savedScroll, standing, startRouter, trail } from './router.js';
+import { PLACES, back, go, goPlace, parse, placeName, push, replace, savedScroll, standing, startRouter, trail } from './router.js';
 import { placeOf } from './where.js';
 import { fitScale, textZoom } from './scale.js';
 import { state } from './state.js';
 import { store } from './store.js';
 import { placesFollow } from './went.js';
 import { decorate, drew, lightFor, slot, themeOrder, themes, wear } from './themes.js';
+import { abortTrial, isTrying, wireTrialRenderer } from './try-look.js';
 import { drawUnsent, startUnsent } from './unsent.js';
 import { drawRailContext, initRail, isLeft, syncRailHighlight, syncRailState } from './rail.js';
 import { watchVersions } from './versions.js';
@@ -324,7 +325,7 @@ function render(options = {}) {
 }
 
 function rememberPlace() {
-  if (document.body.classList.contains('in-preview')) return;
+  if (document.body.classList.contains('in-preview') || isTrying()) return;
   const r = state.route;
   if (['settings', 'morning', 'nowhere', 'pharos'].includes(r.surface)) return; // none of them is where you stopped
   if (store.get('lastPlace', null) !== r.hash) store.set('lastPlace', r.hash);
@@ -423,8 +424,27 @@ export async function start() {
   hand.start();
   wireHead();
   startFullscreen();
+  wireTrialRenderer({
+    renderTrial(trialRoute) {
+      lost?.stop();
+      state.route = trialRoute;
+      render({ keepScroll: false });
+    },
+    restoreSettings(focusSel) {
+      lost?.stop();
+      state.route = parse(location.hash);
+      const done = render({ keepScroll: false });
+      const focusBack = () => {
+        const el = focusSel && document.querySelector(focusSel);
+        if (el) el.focus({ preventScroll: true });
+      };
+      if (done && typeof done.then === 'function') done.then(focusBack);
+      else requestAnimationFrame(focusBack);
+    },
+  });
   on('face:bar', fitHead);
   on('route', o => {
+    if (isTrying()) abortTrial();
     fullscreen.flushExit();
     if (!o.keepScroll) document.activeElement?.closest('#places a')?.blur(); // you went somewhere: from the bar the keyboard goes to the page
     if (o.waits) return drawAgain(o);

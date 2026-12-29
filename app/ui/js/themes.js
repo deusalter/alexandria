@@ -72,9 +72,9 @@ export function watched(name, change) {
 
 /** Puts a theme and a light on the page. Remembers nothing and draws nothing. The page changes only once the
     theme's sheet is here, so that it never stands bare. */
-export function wear(id, light) {
+export function wear(id, light, { transient = false } = {}) {
   state.theme = id; state.light = light;
-  const put = () => { Object.assign(document.documentElement.dataset, { theme: state.theme, light: state.light }); faces(); try { localStorage.setItem('alexandria.look', `${state.theme} ${state.light}`); } catch {} };
+  const put = () => { Object.assign(document.documentElement.dataset, { theme: state.theme, light: state.light }); faces(); if (!transient) try { localStorage.setItem('alexandria.look', `${state.theme} ${state.light}`); } catch {} };
   const wait = dress(id);
   if (wait) wait.then(() => { if (state.theme === id) put(); }); else put(); // another may have been chosen meanwhile
 }
@@ -94,7 +94,7 @@ function keepTheme(id) {
 export function setTheme(id, { transient = false, chosen = false } = {}) {
   if (!themes[id]) return false;
   if (!transient) keepTheme(id);
-  wear(id, lightFor(id));
+  wear(id, lightFor(id), { transient: transient && !chosen });
   emit('theme', { id, light: state.light, chosen });
   return true;
 }
