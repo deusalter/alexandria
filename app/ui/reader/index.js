@@ -1485,6 +1485,9 @@ export function mount(host, route, ctx) {
     resting = tapTimer = sheetKept = sayTimer = ocrPollTimer = dimmed = 0;
     downWhileAway = false; downInStrip = false;
     chosenWord?.clear(); words?.clear(); came?.clear();
+    if (words) CSS.highlights.delete('page-find');
+    if (chosenWord) CSS.highlights.delete('page-find-here');
+    if (came) CSS.highlights.delete('page-came');
     ro.disconnect();
     window.removeEventListener('resize', onWinResize);
     document.removeEventListener('selectionchange', onSelClear);
@@ -1506,6 +1509,9 @@ export function mount(host, route, ctx) {
   function resume() {
     if (!suspended || dead) return false;
     suspended = false;
+    if (words) CSS.highlights.set('page-find', words);
+    if (chosenWord) CSS.highlights.set('page-find-here', chosenWord);
+    if (came) CSS.highlights.set('page-came', came);
     leaveFullReader = ctx.quote ? null : fullscreen.enterReader(syncFull);
     window.addEventListener('resize', onWinResize);
     document.addEventListener('selectionchange', onSelClear);
