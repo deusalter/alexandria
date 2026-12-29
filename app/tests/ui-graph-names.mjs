@@ -3,4 +3,4 @@
 // the picture itself, with one large book and with a few. The ten that come with the app are in -b, a chosen one in -c.
 import { atSizes, onShelves } from './helpers/graph-names.mjs';
 
-await onShelves(['one large book', 'two books', 'four books of all sizes'], atSizes);
+await onShelves(['one large book', 'one small book', 'two books', 'four books of all sizes'], atSizes);

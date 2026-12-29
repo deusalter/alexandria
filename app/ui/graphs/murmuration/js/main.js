@@ -1284,6 +1284,7 @@ function pickFlock(px, py) {
 // One occupancy model for everything set in type: chrome first, then captions, then labels.
 const CHROME_IDS = ['#colophon', '#arr-mark', '#hints', '#detail', '#legend', '#ambcap', '#search', '#hud', '#score', '#conduct', '#proposal'];
 let chromeRects = [], chromeClock = 0, ambRect = null, ambInk = 0, ambBusy = 0, ambMoving = false, ambPos = 'bl';
+let footBottom = HOSTEDQ ? 68 : 0, footLine = HOSTEDQ ? 440 : 0;
 function measureChrome() {
   chromeRects = [];
   for (const id of CHROME_IDS) {
@@ -1304,6 +1305,7 @@ function measureChrome() {
     if (f.x > 1) chromeRects.push([0, 0, f.x, H]); if (f.x + f.w < W - 1) chromeRects.push([f.x + f.w, 0, W, H]);
     if (f.y > 1) chromeRects.push([0, 0, W, f.y]); if (f.y + f.h < H - 1) chromeRects.push([0, f.y + f.h, W, H]);
   }
+  if (HOSTEDQ && footBottom > 0) chromeRects.push([0, H - footBottom - 6, Math.max(footLine || Math.min(460, W * 0.45), 180) + 12, H]);
 }
 const hitsAny = (rects, x0, y0, x1, y1) => { for (const p of rects) if (x0 < p[2] && x1 > p[0] && y0 < p[3] && y1 > p[1]) return true; return false; };
 
@@ -2896,7 +2898,7 @@ sched = createRest({
   travels: () => !!(cam.fly || cam.dragging || cam.keys.size > 0 || Math.abs(cam.targetLogZ - cam.logZ) > 0.004 || (Math.abs(cam.vx) + Math.abs(cam.vy)) * cam.zoom > FAST),
   onGrain: (k) => { grain = k; pixels(); },
 });
-mine.place(lanterns({ dusk: () => made?.dusk || ['46, 30, 66', '22, 16, 44'], sky: () => ({ horizon: 1e9, ...skyCam }), home: () => lookUp(FIT_X, FIT_Y, 1), there: () => lookUp(farX, farY, 1), night: glow, reduced: REDUCED, corner: HOSTEDQ ? [370, 72] : [0, 0], years: () => (yearsVisible < 0.05 ? [] : yearTicks.map(([, el]) => el.getBoundingClientRect()).filter((r) => r.width).map((r) => [r.left - 12, r.top - 10, r.right + 12, r.bottom + 16])) }), { after: canvas, sched });
+mine.place(lanterns({ dusk: () => made?.dusk || ['46, 30, 66', '22, 16, 44'], sky: () => ({ horizon: 1e9, ...skyCam }), home: () => lookUp(FIT_X, FIT_Y, 1), there: () => lookUp(farX, farY, 1), night: glow, reduced: REDUCED, corner: () => (HOSTEDQ ? [Math.max(footLine || 440, 180) + 16, Math.max(footBottom || 68, 44) + 12] : [0, 0]), years: () => (yearsVisible < 0.05 ? [] : yearTicks.map(([, el]) => el.getBoundingClientRect()).filter((r) => r.width).map((r) => [r.left - 12, r.top - 10, r.right + 12, r.bottom + 16])) }), { after: canvas, sched });
 if (hostGone()) { stopGraph(); return; }
 sched.loop(frame);
 
@@ -2975,6 +2977,10 @@ if (HOSTED) app = mine.join({
     flyTo(farX, farY, fitZoom, REDUCED ? 0 : 1, null, REDUCED ? 0 : 0.7);
   },
   at(i) { if (i < 0 || i >= N || !isThere(i)) return null; syncFly(); const L = nodeLanded(i) || fTargetG[i] > 0 || !rbReady, [sx, sy] = toScreen(L ? homeX[i] : rbData[i * 4], L ? homeY[i] : rbData[i * 4 + 1]); return sx >= 0 && sx <= W && sy >= 0 && sy <= H ? [sx, sy] : null; },
+  below(px, line = 0) {
+    if (px === footBottom && line === footLine) return;
+    footBottom = px; footLine = line; chromeDirty = true; sched.wake();
+  },
   view: () => { syncFly(); return { x: cam.x, y: cam.y, zoom: cam.zoom }; },
   giveBack: (v) => { giveBack(cameFrom || v); cameFrom = null; },
   move: (dx, dy) => { cam.brought = false; step(dx, dy); },
