@@ -173,30 +173,31 @@ try {
   });
 
   await runner.check('Studio dashboard -> People / Days / Versions / Sources returns cleanly to dashboard on Escape or x', async () => {
+    const waitStudioHome = async () => {
+      await page.waitForSelector('.page.studio-table .tb-write-btn');
+      await page.waitForFunction(() => location.hash.endsWith('/home') && !document.documentElement.dataset.railFolded);
+      await page.waitForSelector('#rail-here .rh-tools-grid button', { state: 'visible' });
+    };
     await page.evaluate((id) => AX.go(`#studio/${id}/home`), MS);
-    await page.waitForSelector('.page.studio-table .tb-write-btn');
-    await page.waitForFunction(() => !document.documentElement.dataset.railFolded);
+    await waitStudioHome();
 
     // 1. People via left rail -> Escape returns straight to dashboard with rail docked
     await moveAndClick(page, page.locator('#rail-here .rh-tools-grid button', { hasText: 'People' }));
     await page.waitForSelector('.people-page:not([hidden])');
     await page.keyboard.press('Escape');
-    await page.waitForSelector('.page.studio-table .tb-write-btn');
-    assert.ok(await page.evaluate(() => location.hash.endsWith('/home') && !document.documentElement.dataset.railFolded), 'Escape from People returns to Studio dashboard with rail open');
+    await waitStudioHome();
 
     // 2. Days via left rail -> Escape returns straight to dashboard
     await moveAndClick(page, page.locator('#rail-here .rh-tools-grid button', { hasText: 'Days' }));
     await page.waitForSelector('.desk-days:not([hidden])');
     await page.keyboard.press('Escape');
-    await page.waitForSelector('.page.studio-table .tb-write-btn');
-    assert.ok(await page.evaluate(() => location.hash.endsWith('/home')), 'Escape from Days returns to Studio dashboard');
+    await waitStudioHome();
 
     // 3. Versions via left rail -> Escape returns straight to dashboard
     await moveAndClick(page, page.locator('#rail-here .rh-tools-grid button', { hasText: 'Versions' }));
     await page.waitForSelector('.desk-panel[aria-label="Versions"]:not([hidden])');
     await page.keyboard.press('Escape');
-    await page.waitForSelector('.page.studio-table .tb-write-btn');
-    assert.ok(await page.evaluate(() => location.hash.endsWith('/home')), 'Escape from Versions returns to Studio dashboard');
+    await waitStudioHome();
 
     // 4. People from dashboard, then clicking into the editor stays in the chapter on close
     await moveAndClick(page, page.locator('#rail-here .rh-tools-grid button', { hasText: 'People' }));

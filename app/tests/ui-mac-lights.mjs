@@ -308,7 +308,7 @@ try {
         }
         await ensureFolded(page);
         await checkHere('reader-scrolled');
-        await page.locator('.read-foot button', { hasText: 'Search' }).click();
+        await page.locator('.read-foot button', { hasText: 'Find' }).click();
         await page.waitForSelector('.page-panel:not([hidden]) .pp-top', { timeout: 6000 });
         await checkHere('reader-scrolled-panel');
         await page.keyboard.press('Escape');

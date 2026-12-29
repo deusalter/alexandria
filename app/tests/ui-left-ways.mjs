@@ -191,7 +191,7 @@ try {
     await page.locator('#places .rail-resume[data-resume="human-memory"]').click();
     await page.waitForSelector('.sheet', { timeout: 15000 });
     await page.waitForFunction(() => decodeURIComponent(location.hash).includes('Fieldwork/Tide Tables.md'), { timeout: 10000 });
-    await page.waitForFunction(() => document.querySelector('#places .rail-resume[data-resume="human-memory"]')?.hidden === true, { timeout: 10000 });
+    await page.waitForFunction(() => document.querySelector('#places .rail-resume[data-resume="human-memory"]')?.hidden === true, null, { timeout: 10000 });
     await page.waitForSelector('#rail-here .nc-recent a', { timeout: 10000 });
     const recentTexts = await page.evaluate(() => [...document.querySelectorAll('#rail-here .nc-recent a')].map(a => a.textContent.trim()));
     assert.ok(recentTexts.includes('Pier Measurements'), `expected Pier Measurements in .nc-recent inside a folder, got ${JSON.stringify(recentTexts)}`);
@@ -220,7 +220,7 @@ try {
     const renamedPath = path.join(notesFolder, 'Tide Charts.md');
     fs.unlinkSync(renamedPath);
     await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
-    await page.waitForFunction(() => document.querySelector('#places .rail-resume[data-resume="human-memory"]')?.hidden === true, { timeout: 10000 });
+    await page.waitForFunction(() => document.querySelector('#places .rail-resume[data-resume="human-memory"]')?.hidden === true, null, { timeout: 10000 });
     // Pressing Notes now opens newest notes instead of a dead link
     await page.locator('#places .place[href="#human-memory"]').click();
     await page.waitForSelector('.fp-newest .fp-row', { timeout: 15000 });
@@ -288,7 +288,7 @@ try {
 
   await runner.check('what you set while the app asks what changed elsewhere stays', async () => {
     let letGo, held; const wait = new Promise(done => { letGo = done; }), there = new Promise(done => { held = done; });
-    await page.route('**/api/state', async route => {
+    await page.route('**/api/state*', async route => {
       if (route.request().method() !== 'GET') return route.continue();
       const answer = await route.fetch(); // what the archive holds now
       held(); await wait;
@@ -299,7 +299,7 @@ try {
     await page.evaluate(async () => { const { store } = await import('/ui/js/store.js'); await store.set('test.words', 'second', { immediate: true }); });
     letGo();
     assert.equal(await page.evaluate(async () => { await window.refreshed; return (await import('/ui/js/store.js')).store.get('test.words'); }), 'second');
-    await page.unroute('**/api/state');
+    await page.unroute('**/api/state*');
   });
 
   await runner.check('a note whose title differs from its file name shows its title in the bar, tree, and Morning at once', async () => {
