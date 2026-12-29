@@ -321,8 +321,13 @@ html[data-theme=proof] body:not([style*="--f-label"]) :is(
 ) { font-size: var(--pf-t3, 15px); }
 html[data-theme=proof]:not([data-nav=left]):not([data-bar="0"], [data-bar="1"]) body:not([style*="--f-label"]) #head { font-size: var(--pf-t2, 13px); }
 html[data-theme=proof]:not([data-nav=left]):is([data-bar="5"], [data-bar="6"]) body:not([style*="--f-label"]) #head { font-size: var(--pf-t1, 13px); }
-html[data-theme=proof][data-nav=left] body:not([style*="--f-label"]) :is(#places .place, #tools .tool, #rail-here .rh-item) {
+html[data-theme=proof][data-nav=left] body:not([style*="--f-label"]) :is(#places .place, #rail-here .rh-item) {
   font-size: var(--pf-t2, 13px);
+  font-size-adjust: none;
+}
+html[data-theme=proof][data-nav=left] body:not([style*="--f-label"]) #tools .tool {
+  font-size: min(var(--pf-t2, 13px), 4.6cqi);
+  letter-spacing: 0;
   font-size-adjust: none;
 }
 html[data-theme=proof][data-nav=left] body:not([style*="--f-label"]) #rail-here .rh-label {
@@ -360,7 +365,6 @@ html[data-nav="left"][data-theme=proof] #places .place {
 html[data-nav="left"][data-theme=proof] #places .place.here { color: var(--ink-you); background: transparent; }
 html[data-nav="left"][data-theme=proof][data-light=night] #places .place.here { color: #FFFFFF; }
 html[data-nav="left"][data-theme=proof] #places .place.here::after { display: none; }
-html[data-nav="left"][data-theme=proof] #tools .tool { font-size: min(var(--t-1), 4.6cqi); letter-spacing: 0; }
 html[data-nav="left"][data-theme=proof] #rail-face canvas { display: block; image-rendering: pixelated; }
 html[data-nav="left"][data-theme=proof] #rail-here.is-notes .nc-foot { display: flex; flex-wrap: wrap; gap: 0 var(--s-3); margin-inline: 0; }
 html[data-nav="left"][data-theme=proof] #rail-here.is-notes .nc-foot .mbt { padding-inline: 0; }

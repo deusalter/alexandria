@@ -442,15 +442,21 @@ try {
     await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
     await page.waitForTimeout(250);
 
-    // Hover-peek overlays without moving text
+    // Hover-peek overlays without moving text (track the same visible paragraph node across peek)
     const foldedBefore = await page.evaluate(() => {
-      const r = document.querySelector('.book .blk').getBoundingClientRect();
+      const el = [...document.querySelectorAll('.book .blk')].find((b) => {
+        const r = b.getBoundingClientRect();
+        return r.top >= 0 && r.bottom <= window.innerHeight && r.height > 10;
+      }) || document.querySelector('.book .blk');
+      window.__peekBlk = el;
+      const r = el.getBoundingClientRect();
       return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) };
     });
     await page.mouse.move(2, 420);
     await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true', null, { timeout: 2500 });
     const duringPeek = await page.evaluate(() => {
-      const r = document.querySelector('.book .blk').getBoundingClientRect();
+      const r = (window.__peekBlk?.isConnected ? window.__peekBlk : document.querySelector('.book .blk')).getBoundingClientRect();
+      delete window.__peekBlk;
       return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) };
     });
     assert.deepEqual(duringPeek, foldedBefore, 'hover-peek in scrolled Reader must move 0px of text');
