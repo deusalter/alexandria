@@ -20,7 +20,7 @@ import { excerptsOf, foldQuote, isLongEnoughToQuote, locateQuote } from '../agen
 import { entryTitle, parseFrontMatter } from '../front-matter.mjs';
 import { copyOfNote, idsOfEntries, naturalSort, originalsOfNote } from '../sync/pages.mjs';
 import { readRules, withRules } from '../sync/rules.mjs';
-import { settingsPending, writeArchiveSettingsMark } from '../sync/archive-meta.mjs';
+import { SETTINGS_ARRIVING_MESSAGE, settingsPending, writeArchiveSettingsMark } from '../sync/archive-meta.mjs';
 import { filesFor, filesOfRule, heldByOthers, idsTaken, learnFiles, ruleOfTwin, rulesOfOthers, withIdOfFile } from './entry-rules.mjs';
 import { formerRefs, learnNoteRules, notesNow } from '../notes/moved-outside.mjs';
 import { withoutHidden } from '../notes/privacy.mjs';
@@ -1331,6 +1331,20 @@ export async function previewOutbound(
     memoryEntries = [],
   } = {}
 ) {
+  if (await settingsPending(path.resolve(archiveDir)).catch(() => true)) {
+    return {
+      allowed: false,
+      blockedReason: SETTINGS_ARRIVING_MESSAGE,
+      blockedRef: null,
+      agent: agent || null,
+      place: place || '',
+      prompt: String(prompt || ''),
+      willSend: [],
+      excluded: [],
+      totalChars: 0,
+      estimatedTokens: 0,
+    };
+  }
   const exclusions = await exclusionsForAgents(archiveDir);
   const first = resolveAnchorRef(anchor);
   const legacy = anchor?.quote && !anchor.blockRefs && !anchor.refs && /^t-[^:]+:/.test(first);
