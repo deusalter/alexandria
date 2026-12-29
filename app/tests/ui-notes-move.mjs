@@ -306,6 +306,45 @@ try {
     await page.waitForSelector('#rail-here .nc-find');
   });
 
+  await runner.check('moving an open note via drag or Move menu triggers no stray 404 on /api/notes/file', async () => {
+    put('Inbox/Tide Table.md', '# Tide Table\n\nSpring tide at dusk.\n');
+    must((await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers })).ok, 'tree sync failed');
+    const dragNote = (fromId, toBranch) => page.evaluate(([srcId, dstBranch]) => {
+      const src = document.querySelector(`.nc-tree a.nc-note[data-id="${CSS.escape(srcId)}"]`);
+      const dst = document.querySelector(`.nc-branch[data-branch="${CSS.escape(dstBranch)}"] > .nc-row`);
+      if (!src || !dst) throw new Error(`missing drag nodes: ${srcId} -> ${dstBranch}`);
+      const dt = new DataTransfer();
+      src.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
+      dst.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
+      dst.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+      src.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    }, [fromId, toBranch]);
+    const stray404 = [];
+    const onResp = (r) => {
+      if (r.status() === 404 && r.url().includes('/api/notes/file')) stray404.push(r.url());
+    };
+    page.on('response', onResp);
+    try {
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night#human-memory/n/Inbox/Tide%20Table.md`);
+      await page.waitForSelector('.ns-head .nc-more');
+      // 1. Drag-move the open note to Archive
+      await dragNote('Inbox/Tide Table.md', 'Archive');
+      await waitForCondition(async () => decodeURIComponent(await page.evaluate(() => location.hash)) === '#human-memory/n/Archive/Tide Table.md', 'drag move did not shift open note');
+      await page.waitForTimeout(350);
+      // 2. Move the open note via Note menu -> Move -> Projects -> Put it here
+      await page.click('.ns-head .nc-more');
+      await page.click('.mind-menu >> text=Move');
+      await page.waitForSelector('#rail-here.is-notes .nc-top-move');
+      await page.locator('#rail-here .nc-folder', { hasText: 'Projects' }).click();
+      await page.locator('#rail-here .nc-move-acts button', { hasText: 'Put it here' }).click();
+      await waitForCondition(async () => decodeURIComponent(await page.evaluate(() => location.hash)) === '#human-memory/n/Projects/Tide Table.md', 'Move menu did not shift open note');
+      await page.waitForTimeout(350);
+      must(stray404.length === 0, `stray 404 on /api/notes/file during note move: ${stray404.join(', ')}`);
+    } finally {
+      page.off('response', onResp);
+    }
+  });
+
   await runner.check('no page errors', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   if (browser) await browser.close();
