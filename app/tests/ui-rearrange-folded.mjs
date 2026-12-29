@@ -191,7 +191,8 @@ await rearrangeSuite(async ({ check, srv, ctx, page, errors, post, at, book, roa
     // A little further, to where a line is what stands at the top of the page.
     await p.mouse.move(640, 400);
     const stood = () => p.evaluate(() => !!AX.state.page.flow.active.blocks.get(AX.state.page.flow.place().block)?.el.matches('.shut'));
-    for (let i = 0; i < 40 && (!i || !(await stood())); i++) { await p.mouse.wheel(0, 9); await p.waitForTimeout(40); }
+    const still = () => p.evaluate(() => new Promise(done => { const s = AX.state.page.flow.scroller; let was = NaN, same = 0; const look = () => { same = s.scrollTop === was ? same + 1 : 0; was = s.scrollTop; if (same > 5) done(); else requestAnimationFrame(look); }; look(); })); // a turn of the wheel goes on for a moment
+    for (let i = 0; i < 40 && (!i || !(await stood())); i++) { await p.mouse.wheel(0, 9); await still(); }
     await until(p, 'the address', id => location.hash === '#reader/' + id, text.id); // the address is written when you rest, and names the passage no more
     must((await stood()) && (await p.evaluate(() => AX.store.get('visiting', null)?.textId)) === text.id, 'no line stands at the top');
     await p.close();
