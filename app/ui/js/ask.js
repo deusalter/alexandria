@@ -377,6 +377,8 @@ function stand(o) {
         }
       },
     });
+    o.leaf.el.classList.toggle('is-bare', o.view.el.classList.contains('is-bare'));
+    o.leaf.el.classList.toggle('has-said', o.view.el.classList.contains('has-said'));
     return;
   }
   if (P) {
