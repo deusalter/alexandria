@@ -501,7 +501,18 @@ try {
         if (summonCalls !== i + 1) throw new Error(`${say}: expected ${i + 1} /api/summon calls, got ${summonCalls}`);
         if (arrangeCalls !== 0) throw new Error(`${say}: expected 0 /api/arrange calls, got ${arrangeCalls}`);
       }
+      // What tells an order from a question does not come: what you say is a question, sent once.
+      let tried = 0;
+      await page.route('**/js/orders.js', route => { tried++; route.fulfill({ status: 500, body: '' }); });
+      await page.goto('about:blank');
+      await page.goto(readerUrl, { waitUntil: 'load' });
+      await page.waitForSelector('.page.reader .blk', { timeout: 6000 });
+      await openAskAndSubmit(page, '@claude What is cut into stone here?');
+      await page.waitForFunction(() => document.querySelector('.margin.left .summon.answer .ans-body')?.innerText.includes('benchmark cut into stone'), undefined, { timeout: 6000 });
+      if (summonCalls !== 4) throw new Error('without orders.js: expected one more /api/summon call, got ' + (summonCalls - 3));
+      if (tried > 3) throw new Error('orders.js was asked for ' + tried + ' times');
     } finally {
+      await page.unroute('**/js/orders.js');
       await page.unroute('**/api/summon');
       await page.unroute('**/api/arrange');
     }
