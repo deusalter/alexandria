@@ -130,7 +130,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     name.classList.remove('apart'); name.remove(); known.set(t, parts); return parts;
   }
   const nameWide = t => Math.ceil(partsOf(t).at(-1)?.at(-1)[1] || 0);
-  let now = { ...ctx }, p = null, look = null, size = '', rows = [], watch = null, shown = new Map(); // id → { el, w, b, key }
+  let now = { ...ctx }, p = null, look = null, size = '', lastU = 0, rows = [], watch = null, shown = new Map(); // id → { el, w, b, key }
   const night = () => document.documentElement.dataset.light === 'night';
   const roomNow = () => (now.room ? now.room() : { row: el.clientHeight, case: el.clientHeight });
   const width = () => { const css = getComputedStyle(el); return el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight); };
@@ -156,6 +156,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
   function layout() {
     known.clear();
     const u = units(), W = width(), room = roomNow(), sag = bend ? bend * W * (1 - Math.cos(.5 / bend)) : 0;
+    lastU = u;
     const books = now.all.map(w => ({ id: w.id, title: spineTitle(titleOf(w)), mm: w.heightMm || (w.id.startsWith('ms-') ? 240 : 0), thick: w.spineMm || (w.id.startsWith('ms-') ? 30 : 0), reading: /reading/i.test(w.status || ''), marks: w.annotationCount, times: w.timesRead, came: w.lastOpened || w.acquired, least: inside || hasPicture(w) ? 0 : 48 * u + Math.max(longest(titleOf(w), word => onCover(word, 16 * u)), longest(w.author || '', word => Math.max(onCover(word, 15 * u), inSmall(word, 15 * u)))) }));
     const at = wide => lay({ books, groups: now.groups || [{ name: '', ids: books.map(b => b.id) }], W: wide, H: room.row - sag, caseH: room.case - sag, u, room: now.roomOrder, journal: !!now.bind, preview: now.preview, chosen: now.selected, still: now.still, air, apart, measure: onSpine, nameWide, partsOf });
     const paired = inside && now.preview && W >= 880 * u && room.row >= 350 * u;
@@ -270,8 +271,14 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     if (!el.isConnected) return;
     if (width() > 0) draw(true); // not shown by now: it is drawn when there is room for it again
     requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('live')));
-    let wait = 0;
-    const measure = new ResizeObserver(() => { if (!el.isConnected) { measure.disconnect(); return; } clearTimeout(wait); wait = setTimeout(() => { if (el.isConnected && width() > 0 && sizeNow() !== size) draw(!p, true); }, 90); });
+    let wait = 0, frame = 0;
+    const redraw = () => { wait = 0; frame = 0; if (el.isConnected && width() > 0 && sizeNow() !== size) draw(!p, true); };
+    const measure = new ResizeObserver(() => {
+      if (!el.isConnected) { measure.disconnect(); return; }
+      clearTimeout(wait); cancelAnimationFrame(frame);
+      if (units() !== lastU) frame = requestAnimationFrame(redraw);
+      else wait = setTimeout(redraw, 90);
+    });
     measure.observe(el);
   });
 }

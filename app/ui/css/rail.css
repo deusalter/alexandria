@@ -375,7 +375,7 @@ html[data-nav="left"] #head .wordmark {
   margin: 0;
   padding: 0 calc(var(--rail-pad) + 32 * var(--u)) 0 calc(var(--rail-pad) + 54 * var(--u));
   font-size: min(var(--t-4), 6.4cqi);
-  line-height: 1;
+  line-height: 1.42;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: clip;
@@ -736,12 +736,14 @@ html[data-nav="left"] #rail-here.is-studio .rh-tools-grid {
   gap: 0;
 }
 html[data-nav="left"] #rail-here.is-studio .rh-tools-grid .rh-item {
+  display: block;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  padding-inline: calc(var(--rail-pad) - var(--s-2)) var(--s-1);
 }
 html[data-nav="left"] #rail-here.is-studio .rh-tools-grid .rh-item:nth-child(even) {
-  padding-left: var(--s-2);
+  padding-inline: var(--s-1) calc(var(--rail-pad) - var(--s-2));
 }
 html[data-nav="left"] #rail-here.is-studio .rh-proj-list {
   display: flex;
