@@ -23,7 +23,7 @@ export function addEverywhere() {
   const all = [
     { id: 'search', name: 'Search', get keys() { return state.route?.surface === 'reader' ? ['/', 'Ctrl K'] : ['/', 'G', 'Ctrl K']; }, group: 'Go', run: () => searchFor(true) },
     { id: 'open-note', name: 'Open a note', keys: ['Ctrl O'], group: 'Go', run: () => openNoteFinder() },
-    { id: 'settings', name: 'Settings', keys: ['Ctrl ,'], group: 'Go', run: () => go('#settings') },
+    { id: 'settings', name: 'Settings', keys: ['Ctrl ,'], group: 'Go', run: () => goPlace('settings') },
     { id: 'export', name: 'Export', keys: ['Ctrl E'], group: 'Everywhere', when: () => state.route?.surface === 'studio' && !!piece(), run: () => go('#export/' + piece()) },
     { id: 'print-chapter', name: 'Print this chapter', keys: ['Ctrl P'], group: 'Everywhere', when: () => state.route?.surface === 'studio' && !!piece(), run: () => { const n = Number((state.route.arg || lastText('studio') || '').split('/')[1]); go('#export/' + piece() + (n ? '?chapter=' + n : '')); } },
     { id: 'only-page', name: 'Only the page', keys: ['Alt P'], group: 'Everywhere', when: () => state.route?.surface === 'studio' && !!document.querySelector('.writing-page:not(.blank-sheet) .cm-content'), run: () => emit('studio:only') },

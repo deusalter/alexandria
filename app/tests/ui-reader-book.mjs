@@ -2,7 +2,7 @@
 // never move the text, whole-screen mode, type growing into the room, outer-foot folios,
 // progress-reflecting fore-edge stacks, and overlaid panels/marks.
 import { openReader, equal, ok, keepsNothing } from './helpers/reader.mjs';
-import { waitInPage } from './ui-harness.mjs';
+import { waitInPage, nav } from './ui-harness.mjs';
 
 const t = await openReader(['w-moby-dick']);
 const { check } = t.runner;
@@ -153,10 +153,11 @@ await check('bars hide on turn and return on edge hover, Escape, Tab, or center 
   await p.mouse.click(960, 540);
   await p.waitForFunction(() => !document.body.classList.contains('book-away'));
 
-  // Moving to the top edge restores hidden bars; Tab restores them too.
+  // Moving to the bar edge restores hidden bars; Tab restores them too.
   await p.mouse.click(960, 540);
   await p.waitForFunction(() => document.body.classList.contains('book-away'));
-  await p.mouse.move(400, 16);
+  const leftBar = await nav.isLeft(p);
+  await p.mouse.move(400, leftBar ? 1076 : 16);
   await p.waitForFunction(() => !document.body.classList.contains('book-away'));
   await p.mouse.click(960, 540);
   await p.waitForFunction(() => document.body.classList.contains('book-away'));
@@ -172,8 +173,9 @@ await check('bars hide on turn and return on edge hover, Escape, Tab, or center 
   await p.mouse.move(960, 540);
   await p.keyboard.press('c');
   await p.waitForSelector('.page-panel:not([hidden])');
-  const panelFit = await p.evaluate(() => {
-    const head = document.getElementById('head').getBoundingClientRect();
+  const panelFit = await p.evaluate(async () => {
+    const { headSpace } = await import('/ui/js/head-space.js');
+    const hs = headSpace();
     const foot = document.querySelector('.read-foot').getBoundingClientRect();
     const panel = document.querySelector('.page-panel').getBoundingClientRect();
     const numEl = document.querySelector('.page-panel .pp-row.chapter .pp-n');
@@ -182,7 +184,7 @@ await check('bars hide on turn and return on edge hover, Escape, Tab, or center 
     return {
       barsShown: !document.body.classList.contains('book-away'),
       lit: btn?.getAttribute('aria-expanded') === 'true',
-      underHead: panel.top >= head.bottom - 1,
+      underHead: panel.top >= hs.top - 1 && panel.left >= hs.left - 1,
       aboveFoot: panel.bottom <= foot.top + 1,
       wideEnough: panel.width >= 300,
       marginClear: numLeft >= 12,
@@ -193,14 +195,15 @@ await check('bars hide on turn and return on edge hover, Escape, Tab, or center 
   await p.waitForSelector('.page-panel', { state: 'hidden' });
   equal(await p.evaluate(() => document.body.classList.contains('book-away')), false, 'closing Contents by Escape leaves bars visible until you read on');
 
-  // Search panel stays below the top bar so its input is uncovered and clickable.
+  // Search panel stays clear of the navigation bar so its input is uncovered and clickable.
   await p.click('.read-foot button:text-is("Search")');
   await p.waitForSelector('.page-panel:not([hidden]) .pp-find');
-  const findClear = await p.evaluate(() => {
-    const head = document.getElementById('head').getBoundingClientRect();
+  const findClear = await p.evaluate(async () => {
+    const { headSpace } = await import('/ui/js/head-space.js');
+    const hs = headSpace();
     const inp = document.querySelector('.page-panel .pp-find').getBoundingClientRect();
     const hit = document.elementFromPoint(inp.left + inp.width / 2, inp.top + inp.height / 2);
-    return { below: inp.top >= head.bottom - 1, hitInput: hit?.matches?.('.pp-find') || false };
+    return { below: inp.top >= hs.top - 1 && inp.left >= hs.left - 1, hitInput: hit?.matches?.('.pp-find') || false };
   });
   ok(findClear.below && findClear.hitInput, `Search field sits clear below top bar (${JSON.stringify(findClear)})`);
   await p.keyboard.press('Escape');
