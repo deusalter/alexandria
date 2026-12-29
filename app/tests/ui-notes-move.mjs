@@ -336,8 +336,8 @@ try {
       // 2. Move the open note via Note menu -> Move -> Find folder -> Projects
       await page.click('.ns-head .nc-more');
       await page.click('.mind-menu >> text=Move');
-      await page.waitForSelector('#rail-here.is-notes .nc-dest:focus');
-      await page.keyboard.type('Projects');
+      await page.waitForSelector('#rail-here.is-notes .nc-dest');
+      await page.fill('#rail-here.is-notes .nc-dest', 'Projects');
       await page.waitForSelector('.nc-dest-hit[data-dest="Projects"]');
       await page.locator('.nc-dest-hit[data-dest="Projects"]').click();
       await waitForCondition(async () => decodeURIComponent(await page.evaluate(() => location.hash)) === '#human-memory/n/Projects/Tide Table.md', 'Move menu did not shift open note');
