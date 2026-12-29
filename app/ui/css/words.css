@@ -1,5 +1,6 @@
 /* The words you looked up (js/mind/words.js): a leaf of a dictionary, in two columns, with the first and the last word of the leaf above them. */
 .nts.is-words { grid-template-columns: calc(240 * var(--u)) minmax(0, calc(1120 * var(--u))); }
+html[data-nav="left"] .nts.is-words:not(:has(> .nt-col)) { grid-template-columns: minmax(0, calc(1120 * var(--u))); }
 .nts.is-words > .nt-side { display: none; }
 @media (max-width: 74.9375em) { .nts.is-words { grid-template-columns: calc(200 * var(--u)) minmax(0, 1fr); } }
 @media (max-width: 53.6875em) { .nts.is-words { grid-template-columns: calc(180 * var(--u)) minmax(0, 1fr); } }

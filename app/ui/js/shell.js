@@ -284,7 +284,10 @@ function render(options = {}) {
         if (done) return;
         const box = main.querySelector('.scroller');
         if (box && box._pin) { stop(); return; }
-        if (box && box.scrollHeight > box.clientHeight + 2) { putBack(box, scroll); box._placed = box.scrollTop; stop(); }
+        if (box && box.scrollHeight > box.clientHeight + 2) {
+          if (!box.hasAttribute('data-held') && !box.scrollTop) { putBack(box, scroll); box._placed = box.scrollTop; }
+          stop();
+        }
       };
       const watch = new MutationObserver(tryPut);
       watch.observe(main, { childList: true, subtree: true });

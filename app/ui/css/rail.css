@@ -14,7 +14,7 @@ html[data-nav="left"] {
 }
 @media (min-width: 1600px) {
   html[data-nav="left"] {
-    --rail-w: min(42vw, max(320px, 20rem));
+    --rail-w: min(42vw, max(calc(286 * var(--u)), 320px, 20rem));
   }
 }
 @media (max-width: 1366px) {
@@ -68,11 +68,17 @@ html[data-nav="left"] .p-bar { top: 50%; }
 html[data-nav="left"][data-rail="over"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .reading-host > .read-foot,
 html[data-nav="left"][data-rail-peek="true"] .reading-host > .read-foot,
 html[data-nav="left"][data-rail-peek="true"] .desk-host > .read-foot {
-  padding-left: calc(var(--rail-w) + var(--s-4));
+  padding-left: calc(var(--rail-peek-w, var(--rail-w)) + var(--s-4));
 }
 html[data-nav="left"]:is([data-rail="over"]:not([data-rail-folded="true"]), [data-rail-peek="true"]) .reading-host > .page-panel {
-  left: var(--rail-w);
-  max-width: calc(100% - var(--rail-w));
+  left: var(--rail-peek-w, var(--rail-w));
+  max-width: calc(100% - var(--rail-peek-w, var(--rail-w)));
+}
+/* In scrolled Reader, fade out left-margin notes while a peeking bar lies over them so no half-cut words stick out. */
+html[data-nav="left"][data-rail-peek="true"] .reading-host:not(.desk-host) .book.scrolled :is(.margin.left, .margin.left > *, .tether.agent) {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--m-1, 120ms) var(--ease);
 }
 
 /* The column itself (#head repurposed vertically) */
@@ -82,6 +88,7 @@ html[data-nav="left"] #head {
   z-index: 34;
   width: var(--rail-w);
   height: 100%;
+  container-type: inline-size;
   padding: var(--s-4) 0 var(--s-3);
   display: grid;
   grid-template:
@@ -99,8 +106,8 @@ html[data-nav="left"] #head {
   transform: translateX(0);
   transition: transform var(--m-2) var(--ease), opacity var(--m-2) var(--ease), box-shadow var(--m-2) var(--ease);
 }
-html[data-nav="left"].rail-resizing #head,
-html[data-nav="left"].rail-resizing #main {
+html[data-nav="left"]:is(.rail-resizing, .rail-instant) #head,
+html[data-nav="left"]:is(.rail-resizing, .rail-instant) #main {
   transition: none !important;
 }
 html[data-nav="left"] #rail-resize {
@@ -253,6 +260,9 @@ html[data-nav="left"] #rail-edge:is(:hover, :focus-visible)::after {
 html[data-nav="left"] #head {
   --rail-pad: var(--s-4);
 }
+html[data-nav="left"][data-rail-narrow="true"] #head {
+  --rail-pad: var(--s-3);
+}
 html[data-nav="left"] #skip {
   left: var(--rail-pad);
   top: var(--s-2);
@@ -266,10 +276,17 @@ html[data-nav="left"] #head > #ways {
   gap: 0;
   z-index: 2;
 }
+html[data-nav="left"][data-rail-narrow="true"] #head > #ways {
+  margin-left: calc(var(--rail-pad) - 4 * var(--u));
+}
 html[data-nav="left"] #head > #ways button {
   width: calc(28 * var(--u));
   min-width: 28px;
   height: calc(32 * var(--u));
+}
+html[data-nav="left"][data-rail-narrow="true"] #head > #ways button {
+  width: calc(24 * var(--u));
+  min-width: 24px;
 }
 /* Fallback when single #back stands directly in #head (before #ways lands) */
 html[data-nav="left"] #head > #back {
@@ -296,14 +313,23 @@ html[data-nav="left"] #head .wordmark {
   align-self: center;
   text-align: center;
   margin: 0;
-  padding: 0 calc(var(--rail-pad) + 34 * var(--u)) 0 calc(var(--rail-pad) + 56 * var(--u));
-  font-size: var(--t-4);
+  padding: 0 calc(var(--rail-pad) + 32 * var(--u)) 0 calc(var(--rail-pad) + 54 * var(--u));
+  font-size: min(var(--t-4), 6.4cqi);
   line-height: 1;
   white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
+  text-overflow: clip;
   max-width: 100%;
   display: block !important;
+}
+html[data-nav="left"][data-rail-narrow="true"] #head .wordmark {
+  font-size: min(var(--t-2), 5.8cqi);
+  letter-spacing: -.015em;
+  padding: 0 calc(var(--rail-pad) + 26 * var(--u)) 0 calc(var(--rail-pad) + 46 * var(--u));
+}
+html[data-nav="left"][data-rail-narrow="true"] #rail-fold {
+  margin-right: calc(var(--rail-pad) - 5 * var(--u));
+  width: calc(26 * var(--u));
 }
 html[data-nav="left"] #rail-fold {
   grid-row: 1;
@@ -995,18 +1021,21 @@ html[data-nav="left"] #tools {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--s-1) var(--s-2);
+  gap: var(--s-1) calc(4 * var(--u));
 }
 html[data-nav="left"] #tools .tool {
   height: calc(34 * var(--u));
-  padding: 0 var(--s-1);
-  font-size: var(--t-2);
+  padding: 0 calc(4 * var(--u));
+  font-size: min(var(--t-2), 5.2cqi);
+  letter-spacing: .01em;
+  white-space: nowrap;
+  flex: 0 0 auto;
 }
-html[data-nav="left"] #tools #to-search { margin-left: calc(-1 * var(--s-1)); }
-html[data-nav="left"] #tools #to-settings { margin-right: calc(-1 * var(--s-1)); }
+html[data-nav="left"] #tools #to-search { margin-left: calc(-4 * var(--u)); }
+html[data-nav="left"] #tools #to-settings { margin-right: calc(-4 * var(--u)); }
 html[data-nav="left"] #tools .tool.here::after {
-  left: var(--s-1);
-  right: var(--s-1);
+  left: calc(4 * var(--u));
+  right: calc(4 * var(--u));
   top: auto;
   bottom: calc(2 * var(--u));
   width: auto;
@@ -1217,7 +1246,10 @@ html[data-nav="left"][data-theme="selvedge"] #head {
   border-right: 1px solid var(--rule);
 }
 html[data-nav="left"][data-theme="selvedge"] #head .wordmark {
-  font-size: max(26px, var(--t-4));
+  font-size: min(max(26px, var(--t-4)), 8.2cqi);
+}
+html[data-nav="left"][data-rail-narrow="true"][data-theme="selvedge"] #head .wordmark {
+  font-size: min(var(--t-2), 6.2cqi);
 }
 html[data-nav="left"][data-theme="selvedge"] #head::before {
   content: "";
