@@ -115,7 +115,7 @@ export function createNames(canvas, { nodes, lands, size, rank }) {
     /** How wide and high the name of a land is in the world, for the place it keeps free. */
     ofLand(l) { return [Math.min(l.em * landWide(l), 1.7 * l.inner), l.em]; },
     /** Returns true while something still comes or goes. */
-    frame({ at, cam, near, lit, seen, dim, focus, hoverLand, dt, tint, n0, keep }) {
+    frame({ at, cam, near, lit, seen, dim, focus, hoverLand, dt, tint, n0, keep, notes = [] }) {
       let moving = false;
       pen.setTransform(1, 0, 0, 1, 0, 0);
       pen.clearRect(0, 0, canvas.width, canvas.height);
@@ -191,6 +191,109 @@ export function createNames(canvas, { nodes, lands, size, rank }) {
           place(i, cam.k > 5, false);
         }
       for (let i = 0; i < shown.length; i++) if (shown[i] > 0 && !want.has(i)) shown[i] = 0;
+      // ---------- agent marks (arrows, rings, gather headings, shut islands)
+      if (notes.length) {
+        const agentInk = by => {
+          const k = by === 'codex' ? 'codex' : by === 'antigravity' ? 'antigravity' : 'claude';
+          const fallback = look.night
+            ? { claude: '#ed9470', codex: '#78d4bd', antigravity: '#a3b5fa' }[k]
+            : { claude: '#a8452b', codex: '#2e7061', antigravity: '#4757ad' }[k];
+          try {
+            const doc = window.parent !== window ? window.parent.document.documentElement : document.documentElement;
+            const v = doc.ownerDocument.defaultView.getComputedStyle(doc).getPropertyValue(`--p-${k}`).trim();
+            return v || fallback;
+          } catch { return fallback; }
+        };
+        const pointsOf = item => {
+          const pts = [];
+          const pushLand = k => {
+            if (k < 0 || k >= lands.length) return;
+            const go = x => { for (const i of lands[x].own) pts.push([X(i), Y(i)]); for (const c of lands[x].kids) go(c); };
+            go(k);
+            if (!pts.length) pts.push([X(n0 + k), Y(n0 + k)]);
+          };
+          if (Array.isArray(item.nodes)) for (const i of item.nodes) pts.push([X(i), Y(i)]);
+          else if (typeof item.node === 'number' && item.node >= 0) pts.push([X(item.node), Y(item.node)]);
+          else if (typeof item.land === 'number' && item.land >= 0) pushLand(item.land);
+          else if (Array.isArray(item.lands)) for (const k of item.lands) pushLand(k);
+          return pts;
+        };
+        pen.save();
+        pen.lineJoin = 'round';
+        pen.lineCap = 'round';
+        for (const item of notes) {
+          if (item.kind === 'island' && typeof item.land === 'number' && item.land >= 0) {
+            const x = X(n0 + item.land), y = Y(n0 + item.land);
+            const rad = Math.max(24, Math.min(54, 18 + Math.sqrt(Math.max(1, item.count || 1)) * 4.5));
+            const col = item.color || tint[item.land] || inks.ink;
+            pen.globalAlpha = 0.94;
+            pen.beginPath(); pen.arc(x, y, rad, 0, Math.PI * 2);
+            pen.fillStyle = hex(look.ground); pen.fill();
+            pen.globalAlpha = 0.16; pen.fillStyle = col; pen.fill();
+            pen.globalAlpha = 0.9; pen.strokeStyle = col; pen.lineWidth = 1.6; pen.stroke();
+            pen.textAlign = 'center'; pen.textBaseline = 'middle';
+            const px = Math.round(13 * unit);
+            pen.font = `500 ${px}px ${look.faces.note}`;
+            pen.fillStyle = hoverLand === item.land ? inks.ink : col;
+            pen.fillText(cut(item.text || '', 22), x, y - 5);
+            pen.font = `500 ${Math.round(10.5 * unit)}px ${look.faces.note}`;
+            pen.fillStyle = inks.soft;
+            pen.fillText(String(item.count || 0), x, y + 10);
+            const box = [item.land, x - rad, y - rad, x + rad, y + rad];
+            boxes.push(box); block(box[1], box[2], box[3], box[4]);
+            continue;
+          }
+          const col = agentInk(item.by);
+          const pts = pointsOf(item);
+          if (!pts.length) continue;
+          if (item.kind === 'ring' || item.kind === 'name') {
+            let cx = 0, cy = 0;
+            for (const [px, py] of pts) { cx += px; cy += py; }
+            cx /= pts.length; cy /= pts.length;
+            let rad = 18;
+            for (const [px, py] of pts) rad = Math.max(rad, Math.hypot(px - cx, py - cy) + 14);
+            pen.globalAlpha = 0.85;
+            pen.strokeStyle = col;
+            pen.lineWidth = item.kind === 'ring' ? 1.6 : 1.1;
+            pen.setLineDash(item.kind === 'ring' ? [5, 4] : [2, 3]);
+            pen.beginPath(); pen.arc(cx, cy, rad, 0, Math.PI * 2); pen.stroke();
+            pen.setLineDash([]);
+            if (item.text) {
+              const px = Math.round(13 * unit);
+              pen.font = `600 ${px}px ${look.faces.note}`;
+              pen.textAlign = 'center'; pen.textBaseline = 'bottom';
+              pen.strokeStyle = inks.halo; pen.lineWidth = 4;
+              pen.strokeText(cut(item.text, 60), cx, cy - rad - 6);
+              pen.fillStyle = col;
+              pen.fillText(cut(item.text, 60), cx, cy - rad - 6);
+            }
+          } else if (item.kind === 'arrow') {
+            const [tx, ty] = pts[0];
+            const r = typeof item.node === 'number' && item.node >= 0 ? size[item.node] * near + 5 : 14;
+            const x1 = tx + r * 0.72, y1 = ty - r * 0.72;
+            const x0 = x1 + 26, y0 = y1 - 24;
+            pen.globalAlpha = 0.96;
+            pen.strokeStyle = col; pen.fillStyle = col; pen.lineWidth = 1.6;
+            pen.beginPath(); pen.moveTo(x0, y0); pen.lineTo(x1, y1); pen.stroke();
+            const ang = Math.atan2(y1 - y0, x1 - x0);
+            pen.beginPath();
+            pen.moveTo(x1, y1);
+            pen.lineTo(x1 - Math.cos(ang - 0.45) * 7, y1 - Math.sin(ang - 0.45) * 7);
+            pen.lineTo(x1 - Math.cos(ang + 0.45) * 7, y1 - Math.sin(ang + 0.45) * 7);
+            pen.closePath(); pen.fill();
+            if (item.text) {
+              const px = Math.round(12.5 * unit);
+              pen.font = `600 ${px}px ${look.faces.note}`;
+              pen.textAlign = 'left'; pen.textBaseline = 'middle';
+              pen.strokeStyle = inks.halo; pen.lineWidth = 4;
+              pen.strokeText(cut(item.text, 90), x0 + 5, y0);
+              pen.fillStyle = col;
+              pen.fillText(cut(item.text, 90), x0 + 5, y0);
+            }
+          }
+        }
+        pen.restore();
+      }
       pen.globalAlpha = 1;
       return moving;
     },

@@ -9,6 +9,7 @@ import { readDress, mix, hex } from './dress.js';
 import { createDraw } from './draw.js';
 import { createNames } from './names.js';
 import { closer, layLands, readLands } from './lands.js';
+import { createArranged } from './arranged.js';
 
 const Q = new URLSearchParams(location.search),
   still = matchMedia('(prefers-reduced-motion: reduce)');
@@ -64,7 +65,7 @@ async function begin() {
   const tops = lands.map((l, k) => k).filter(k => lands[k].parent < 0).sort((a, b) => lands[b].all - lands[a].all);
   const membersOf = k => { const all = [], go = x => { for (const i of lands[x].own) all.push(i); lands[x].kids.forEach(go); }; go(k); return all; };
 
-  let hover = -1, hoverLand = -1, chosen = -1, chosenLink = -1, litSet = null, dimNow = 0, dimGoal = 0, drag = null, app = null;
+  let hover = -1, hoverLand = -1, chosen = -1, chosenLink = -1, litSet = null, dimNow = 0, dimGoal = 0, drag = null, app = null, arranged = null;
 
   // ---------- the scheduler, the view ----------
   const cam = { x: 0, y: 0, k: 0.5 }, to = { x: 0, y: 0, k: 0.5 };
@@ -215,8 +216,14 @@ async function begin() {
       const c = mix(of[l.parent], hue, l.depth === 1 ? 0.10 + 0.10 * (nth % 3) : 0.05);
       of[k] = mix(c, swing > 0 ? look.ink : look.ground, Math.abs(swing) * 0.22);
     });
+    if (arranged) {
+      for (let k = 0; k < lands.length; k++) {
+        const ov = arranged.colorOfLand(k);
+        if (ov) of[k] = ov;
+      }
+    }
     tint = of.map(c => hex(mix(c, look.ink, 0.22)));
-    const how = new Float32Array(N * 4), col = new Float32Array(N * 3), top = new Float32Array(N * 3), colour = i => (landOf[i] < 0 ? look.soft : of[landOf[i]]);
+    const how = new Float32Array(N * 4), col = new Float32Array(N * 3), top = new Float32Array(N * 3), colour = i => arranged?.colorOfNode(i) || (landOf[i] < 0 ? look.soft : of[landOf[i]]);
     for (let i = 0; i < N; i++) {
       how[4 * i] = size[i]; how[4 * i + 1] = KIND[nodes[i].type] || 0;
       col.set(mix(colour(i), look.ink, look.night ? 0.12 : 0.06), 3 * i);
@@ -266,6 +273,7 @@ async function begin() {
     } else if (chosenLink >= 0) (litGoal[edges[chosenLink].source] = litGoal[edges[chosenLink].target] = 1), (dimGoal = 1);
     else if (hoverLand >= 0 && lands.length > 1) { for (const i of membersOf(hoverLand)) litGoal[i] = 1; for (let k = 0; k < lands.length; k++) for (let a = k; a >= 0; a = lands[a].parent) if (a === hoverLand) lands[k].lit = true; dimGoal = 0.72; }
     else if (litSet) { for (const i of litSet) litGoal[i] = 1; dimGoal = 1; }
+    else if (arranged?.litSet()) { for (const i of arranged.litSet()) litGoal[i] = 1; dimGoal = 1; }
     else (dimGoal = 0), litGoal.fill(1);
     sched.wake();
   }
@@ -278,7 +286,7 @@ async function begin() {
     let best = -1, least = Infinity;
     const n = near();
     for (let i = 0; i < N; i++) {
-      if (seen[i] < 0.5) continue;
+      if (seen[i] < 0.5 || arranged?.shutLandOfNode(i) >= 0) continue;
       const d = Math.hypot(X(i) - x, Y(i) - y) - size[i] * n;
       if (d < least) (least = d), (best = i);
     }
@@ -430,18 +438,51 @@ async function begin() {
     const e = 1 - Math.exp(-dt / (dimGoal > dimNow ? 0.07 : 0.13));
     dimNow = Math.abs(dimGoal - dimNow) < 0.01 ? dimGoal : dimNow + (dimGoal - dimNow) * e;
     const age = clock - born, back = came.on, over = chosenLink >= 0 ? new Set([edges[chosenLink].source, edges[chosenLink].target]) : null;
+    const onlySet = arranged?.onlySet() || null;
+    const shutSet = arranged?.shutSet() || null;
+    const hasShut = Boolean(shutSet && shutSet.size > 0);
+    let drawAt = at;
+    if (hasShut) {
+      drawAt = new Float32Array(at);
+      for (let i = 0; i < N; i++) {
+        const sk = arranged.shutLandOfNode(i);
+        if (sk >= 0) {
+          drawAt[2 * i] = at[2 * (N + sk)];
+          drawAt[2 * i + 1] = at[2 * (N + sk) + 1];
+        }
+      }
+    }
     for (let i = 0; i < N; i++) {
       lit[i] += (litGoal[i] - lit[i]) * e;
       let s = back ? came.there(i) : 1;
-      if (age < 3) { const l = landOf[i], cx = l < 0 ? 0 : at[2 * (N + l)], cy = l < 0 ? 0 : at[2 * (N + l) + 1]; s *= step(0, 0.55, age - 0.12 - Math.min(1.1, Math.hypot(at[2 * i] - cx, at[2 * i + 1] - cy) / 420) - (((i * 37) % 17) / 17) * 0.25); }
+      if (onlySet && !onlySet.has(i)) s = 0;
+      if (s > 0 && hasShut) {
+        const sk = arranged.shutLandOfNode(i);
+        if (sk >= 0) {
+          // Keep nodes with links crossing out of the shut island anchored at its centre so edges end at the island.
+          const hasOut = tied[i].some(ei => {
+            const other = edges[ei].source === i ? edges[ei].target : edges[ei].source;
+            return arranged.shutLandOfNode(other) !== sk;
+          });
+          s = hasOut ? 0.85 : 0;
+        }
+      }
+      if (age < 3 && s > 0) { const l = landOf[i], cx = l < 0 ? 0 : at[2 * (N + l)], cy = l < 0 ? 0 : at[2 * (N + l) + 1]; s *= step(0, 0.55, age - 0.12 - Math.min(1.1, Math.hypot(at[2 * i] - cx, at[2 * i + 1] - cy) / 420) - (((i * 37) % 17) / 17) * 0.25); }
       seen[i] = s;
       marks[4 * i] = lit[i] * 255; marks[4 * i + 1] = s * 255; marks[4 * i + 2] = i === chosen || over?.has(i) ? 255 : 0;
     }
-    for (const l of lands) l.there = back || age < 3 ? (l.own.length ? Math.max(...l.own.slice(0, 40).map(i => seen[i])) : Math.max(0, ...l.kids.map(c => lands[c].there))) : 1;
-    if (back || age < 3) for (let k = lands.length - 1; k >= 0; k--) for (const c of lands[k].kids) lands[k].there = Math.max(lands[k].there, lands[c].there);
+    for (let k = 0; k < lands.length; k++) {
+      const l = lands[k];
+      if (hasShut && arranged.shutAncestorOfLand(k) >= 0) { l.there = 0; continue; }
+      l.there = back || onlySet || age < 3 ? (l.own.length ? Math.max(...l.own.slice(0, 40).map(i => seen[i])) : Math.max(0, ...l.kids.map(c => lands[c].there))) : 1;
+    }
+    if (back || onlySet || age < 3) for (let k = lands.length - 1; k >= 0; k--) {
+      if (hasShut && arranged.shutAncestorOfLand(k) >= 0) continue;
+      for (const c of lands[k].kids) lands[k].there = Math.max(lands[k].there, lands[c].there);
+    }
     const n = near(), f = focus();
-    draw.frame({ at, seen: marks, cam, w: W, h: H, dpr, dim: dimNow, time: clock, focus: f, near: n, any: f >= 0 && !still.matches ? dimNow : 0, thin: clamp(0.55 + cam.k * 0.5, 0.6, 1.25) });
-    titlesMove = names.frame({ at, cam, near: n, lit, seen, dim: dimNow, focus: f, hoverLand, dt, tint, n0: N, keep: wayBox ? [wayBox] : [] });
+    draw.frame({ at: drawAt, seen: marks, cam, w: W, h: H, dpr, dim: dimNow, time: clock, focus: f, near: n, any: f >= 0 && !still.matches ? dimNow : 0, thin: clamp(0.55 + cam.k * 0.5, 0.6, 1.25) });
+    titlesMove = names.frame({ at: drawAt, cam, near: n, lit, seen, dim: dimNow, focus: f, hoverLand, dt, tint, n0: N, keep: wayBox ? [wayBox] : [], notes: arranged ? arranged.notesForFrame(tint) : [] });
     crumbs();
     app?.frame?.();
     placeWay();
@@ -484,15 +525,59 @@ async function begin() {
     inspect: h.inspect,
     opened: (i, x, y) => h.opened(i, x, y),
   };
-  Object.assign((window.graph ??= {}), came.door, {
-    wear: async () => {}, direct: async list => list.map(() => ({ ok: false, why: 'The Atlas is not arranged by agents yet.' })),
-    log: () => [], stepBack: () => false, revert() {}, untouched() {},
-    atlas: { nodes, lands, landOf, cam, to, names, size, get at() { return at; }, get moving() { return moving; }, X, Y, noteAt, landAt },
+  arranged = createArranged({
+    nodes, edges, lands, landOf, tied, membersOf,
+    getAt: () => at,
+    getLook: () => look,
+    getView: view,
+    setView: v => v && (mine(), goTo([v.x, v.y, v.k])),
+    frameLand: (k, zoom) => {
+      const f = room();
+      mine();
+      const v = holdingLands([k], { x: f.x + 24, y: f.y + 24, w: f.w - 48, h: f.h - 48 }, 6, 1.04);
+      if (zoom != null) v[2] = clamp(zoom, limit(), NEAREST);
+      goTo(v);
+    },
+    frameNodes: (list, zoom) => {
+      if (!list.length) return;
+      const f = room();
+      mine();
+      const v = around(list.map(i => [at[2 * i], at[2 * i + 1], 14]), f, 4, 1.2);
+      if (zoom != null) v[2] = clamp(zoom, limit(), NEAREST);
+      goTo(v);
+    },
+    frameWhole: () => { follows = true; slow = 0; goTo(whole_()); },
+    holdNode: (i, x, y) => worker.postMessage({ op: 'hold', i, x, y }),
+    dropNode: i => worker.postMessage({ op: 'drop', i }),
+    onVisualChange: ({ colourChanged, lightChanged }) => {
+      if (colourChanged) dress();
+      if (lightChanged) outstanding();
+      sched.wake();
+    },
   });
-  addEventListener('message', ev => {
+  Object.assign((window.graph ??= {}), came.door, {
+    wear: async () => {},
+    direct: list => arranged.direct(list),
+    log: () => arranged.log(),
+    stepBack: () => arranged.stepBack(),
+    revert: () => arranged.revert(),
+    untouched: () => arranged.untouched(),
+    atlas: { nodes, lands, landOf, cam, to, names, size, arranged, get at() { return at; }, get moving() { return moving; }, X, Y, noteAt, landAt },
+  });
+  addEventListener('message', async ev => {
     const m = ev.data;
     if (ev.source !== window.parent || !m) return;
-    if (m.type === 'graph.direct') window.parent.postMessage({ type: 'graph.directed', ok: false, applied: 0, refused: (m.list || []).map((d, index) => ({ index, verb: String(d?.verb || ''), reason: 'The Atlas is not arranged by agents yet.' })) }, location.origin);
-    if (m.type === 'graph.control' && ['legend', 'revert', 'untouched', 'stepBack', 'late'].includes(m.op)) { if (m.op === 'late') dress(); window.parent.postMessage({ type: 'graph.controlled', op: m.op, ok: true }, location.origin); }
+    if (m.type === 'graph.direct') {
+      const res = await arranged.direct(m.list || []);
+      window.parent.postMessage({ type: 'graph.directed', ok: res.ok, applied: res.applied, refused: res.refused }, location.origin);
+    }
+    if (m.type === 'graph.control' && ['legend', 'revert', 'untouched', 'stepBack', 'late'].includes(m.op)) {
+      let ok = true;
+      if (m.op === 'late') dress();
+      else if (m.op === 'stepBack') ok = arranged.stepBack();
+      else if (m.op === 'revert') arranged.revert();
+      else if (m.op === 'untouched') arranged.untouched();
+      window.parent.postMessage({ type: 'graph.controlled', op: m.op, ok }, location.origin);
+    }
   });
 }

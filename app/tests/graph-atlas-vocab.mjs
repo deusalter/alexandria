@@ -10,6 +10,8 @@ import { ensureArchiveLayout, closeArchiveIndex } from '../server/archive.mjs';
 import { startServer } from '../server/index.mjs';
 import { setAgentRunner, resetAgentRunner } from '../server/arrange.mjs';
 import { GRAPH_IDS, loadVocab, validateDirectives } from '../server/vocab/validate.mjs';
+import { getCachedGraph } from '../server/graph-cache.mjs';
+import { createArranged } from '../ui/graphs/atlas/js/arranged.js';
 
 let failed = 0;
 async function check(name, fn) {
@@ -208,6 +210,135 @@ await check('graph.direct and POST /api/arrange validate and sign Atlas directiv
   } finally {
     resetAgentRunner();
     if (srv) await srv.close().catch(() => {});
+    try { closeArchiveIndex(dir); } catch {}
+    await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+// 5. Drawing-side arranged.js executes all 10 verbs, signs batches, and restores cleanly on one Step back and untouched.
+await check('arranged.js executes all 10 Atlas verbs, signs log, and undoes each batch in one Step back', async () => {
+  const nodes = [
+    { id: 'note:Quarry/ridge.md', ref: 'note:Quarry/ridge.md', label: 'Ridge', land: 'Quarry' },
+    { id: 'note:Quarry/chalk.md', ref: 'note:Quarry/chalk.md', label: 'Chalk', land: 'Quarry' },
+    { id: 'note:Harbor/jetty.md', ref: 'note:Harbor/jetty.md', label: 'Jetty', land: 'Harbor' },
+    { id: 'w-salt', ref: 'w-salt', label: 'Salt Roads', land: 'Books' },
+  ];
+  const edges = [{ source: 0, target: 2, kind: 'mentions' }, { source: 2, target: 3, kind: 'links' }];
+  const lands = [
+    { id: 'Quarry', name: 'Quarry', parent: -1, depth: 0, kids: [], own: [0, 1], all: 2 },
+    { id: 'Harbor', name: 'Harbor', parent: -1, depth: 0, kids: [], own: [2], all: 1 },
+    { id: 'Books', name: 'Books', parent: -1, depth: 0, kids: [], own: [3], all: 1 },
+  ];
+  const landOf = new Int32Array([0, 0, 1, 2]);
+  const tied = [[0], [], [0, 1], [1]];
+  const membersOf = k => lands[k].own.slice();
+  const at = new Float32Array([0, 0, 20, 0, 100, 0, 200, 0, 10, 0, 100, 0, 200, 0]);
+  const look = { night: false, ground: [0.95, 0.93, 0.88], ink: [0.14, 0.12, 0.1], accent: [0.65, 0.25, 0.12] };
+  let cam = { x: 0, y: 0, k: 0.5 };
+  const held = new Map();
+  let visualChanges = 0;
+
+  const arr = createArranged({
+    nodes, edges, lands, landOf, tied, membersOf,
+    getAt: () => at,
+    getLook: () => look,
+    getView: () => ({ ...cam }),
+    setView: v => { cam = { ...v }; },
+    frameLand: (k, z) => { cam = { x: at[2 * (nodes.length + k)], y: 0, k: z ?? 1.5 }; },
+    frameNodes: (list, z) => { cam = { x: at[2 * list[0]], y: 0, k: z ?? 2 }; },
+    frameWhole: () => { cam = { x: 0, y: 0, k: 0.5 }; },
+    holdNode: (i, x, y) => held.set(i, [x, y]),
+    dropNode: i => held.delete(i),
+    onVisualChange: () => { visualChanges++; },
+  });
+
+  // Batch 1: colour + light + point + ring + go
+  const b1 = await arr.direct([
+    { agent: 'claude', verb: 'colour', target: { land: 'Quarry' }, params: { colour: 'ochre' }, why: 'Tint Quarry.' },
+    { agent: 'claude', verb: 'light', target: { node: 'note:Quarry/ridge.md' }, params: { neighbours: true } },
+    { agent: 'claude', verb: 'point', target: { node: 'note:Quarry/ridge.md' }, params: { text: 'Start here' } },
+    { agent: 'claude', verb: 'ring', target: { lands: ['Quarry', 'Harbor'] }, params: { label: 'Coastal pair' } },
+    { agent: 'claude', verb: 'go', target: { land: 'Quarry' }, params: { zoom: 2.1 } },
+  ]);
+  assert.equal(b1.ok, true);
+  assert.equal(b1.applied, 5);
+  assert.equal(arr.log().length, 1);
+  assert.equal(arr.log()[0].agent, 'claude');
+  assert.ok(arr.colorOfLand(0), 'Quarry should have ochre tint');
+  assert.ok(arr.litSet().has(0) && arr.litSet().has(2) && !arr.litSet().has(3), 'light with neighbours lights ridge + jetty');
+  assert.equal(cam.k, 2.1);
+  const marks1 = arr.notesForFrame(['#885522', '#225588', '#336633']);
+  assert.ok(marks1.some(m => m.kind === 'arrow' && m.text === 'Start here' && m.by === 'claude'));
+  assert.ok(marks1.some(m => m.kind === 'ring' && m.text === 'Coastal pair' && m.by === 'claude'));
+
+  // Batch 2: gather + shut + only
+  const b2 = await arr.direct([
+    { agent: 'codex', verb: 'gather', target: { nodes: ['note:Quarry/ridge.md', 'note:Harbor/jetty.md'] }, params: { name: 'Crossing' } },
+    { agent: 'codex', verb: 'shut', target: { lands: ['Books'] }, params: {} },
+    { agent: 'codex', verb: 'only', target: { lands: ['Quarry', 'Harbor'] }, params: { neighbours: false } },
+  ]);
+  assert.equal(b2.ok, true);
+  assert.equal(b2.applied, 3);
+  assert.equal(held.size, 2, 'gather holds its two nodes');
+  assert.ok(arr.shutSet().has(2), 'Books is shut');
+  assert.equal(arr.shutLandOfNode(3), 2);
+  assert.ok(arr.onlySet().has(0) && arr.onlySet().has(2) && !arr.onlySet().has(3));
+  const marks2 = arr.notesForFrame(['#885522', '#225588', '#336633']);
+  assert.ok(marks2.some(m => m.kind === 'island' && m.land === 2 && m.count === 1));
+  assert.ok(marks2.some(m => m.kind === 'name' && m.text === 'Crossing' && m.by === 'codex'));
+
+  // Batch 3: open Books
+  const b3 = await arr.direct([{ agent: 'codex', verb: 'open', target: { land: 'Books' }, params: {} }]);
+  assert.equal(b3.ok, true);
+  assert.equal(arr.shutSet().size, 0);
+
+  // One Step back undoes Batch 3 (Books shut again)
+  assert.equal(arr.stepBack(), true);
+  assert.ok(arr.shutSet().has(2));
+
+  // Second Step back undoes Batch 2 (releases gather holds, clears only and shut, keeps Batch 1)
+  assert.equal(arr.stepBack(), true);
+  assert.equal(held.size, 0, 'Step back releases gathered nodes');
+  assert.equal(arr.onlySet(), null);
+  assert.equal(arr.shutSet().size, 0);
+  assert.ok(arr.colorOfLand(0), 'Batch 1 tint stays until undone');
+
+  // Third Step back undoes Batch 1 completely (camera, tint, light, point, ring all restored)
+  assert.equal(arr.stepBack(), true);
+  assert.equal(arr.colorOfLand(0), null);
+  assert.equal(arr.litSet(), null);
+  assert.equal(arr.notesForFrame([]).length, 0);
+  assert.equal(cam.k, 0.5);
+  assert.equal(arr.stepBack(), false, 'no further steps left');
+
+  // Re-apply and test untouched()
+  await arr.direct([{ agent: 'antigravity', verb: 'colour', target: { land: 'Harbor' }, params: { colour: 'verdigris' } }]);
+  assert.ok(arr.colorOfLand(1));
+  arr.untouched();
+  assert.equal(arr.colorOfLand(1), null);
+  assert.equal(arr.log().length, 0);
+  assert.ok(visualChanges > 0);
+});
+
+// 6. Both classic and Atlas graph shapes carry unlinked `mentions` ties.
+await check('both classic and Atlas graph shapes carry unlinked mentions edges', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-atlas-both-mentions-'));
+  try {
+    await ensureArchiveLayout(dir);
+    const noteRoot = path.join(dir, 'memory', 'notes');
+    await fs.mkdir(path.join(noteRoot, 'Quarry'), { recursive: true });
+    await fs.mkdir(path.join(noteRoot, 'Harbor'), { recursive: true });
+    await fs.writeFile(path.join(noteRoot, 'Harbor', 'Salt Bridge.md'), '# Salt Bridge\n\nOld limestone span.\n', 'utf8');
+    await fs.writeFile(path.join(noteRoot, 'Quarry', 'Survey.md'), '# Survey\n\nWe measured the masonry beside Salt Bridge at low tide.\n', 'utf8');
+
+    const classic = await getCachedGraph(dir, { seed: 1 });
+    const atlas = await getCachedGraph(dir, { seed: 1, shape: 'atlas' });
+
+    assert.ok(classic.edges.some(e => e.kind === 'mentions'), 'classic shape must carry mentions');
+    assert.ok(atlas.edges.some(e => e.kind === 'mentions'), 'atlas shape must carry mentions');
+    assert.ok(Array.isArray(atlas.lands) && atlas.lands.length >= 2, 'atlas shape carries unfolded lands');
+    assert.equal(classic.lands, undefined, 'classic shape stays without lands');
+  } finally {
     try { closeArchiveIndex(dir); } catch {}
     await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
   }
