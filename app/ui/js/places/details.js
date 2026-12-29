@@ -826,7 +826,8 @@ export function mountDetails(page, app, w) {
       ? (totalChars ? Math.round(totalChars / 5.2) : Math.round(pageModel.total * 285))
       : 0;
     const wordsLeft = Math.round(totalWords * (1 - progress));
-    const hrsLeft = totalWords ? Math.max(1, Math.round(wordsLeft / (205 * 60))) : 0;
+    const minsLeft = totalWords ? Math.max(1, Math.round(wordsLeft / 205)) : 0;
+    const leftPhrase = minsLeft >= 60 ? count(Math.round(minsLeft / 60), 'hour') : count(minsLeft, 'minute');
     const pageWord = pageModel.hasPages ? ((pageModel.complete ? '' : '~') + count(pageModel.total, 'page')) : null;
     const isFresh = progress === 0 && !w.lastOpened && !sessions.length && reading(w) === 'unread';
 
@@ -836,8 +837,8 @@ export function mountDetails(page, app, w) {
       pageModel.scanOnly ? 'Pictures only' : null,
       !pageModel.scanOnly && progress > 0 && progress < 1 ? `${Math.round(progress * 100)}% read` : null,
       !pageModel.scanOnly && progress >= 1 ? 'Read' : null,
-      !pageModel.scanOnly && hrsLeft && progress > 0 && progress < 1 ? `about ${count(hrsLeft, 'hour')} left` : null,
-      !pageModel.scanOnly && hrsLeft && progress === 0 ? `about ${count(hrsLeft, 'hour')}` : null,
+      !pageModel.scanOnly && minsLeft && progress > 0 && progress < 1 ? `about ${leftPhrase} left` : null,
+      !pageModel.scanOnly && minsLeft && progress === 0 ? `about ${leftPhrase}` : null,
       isFresh && w.acquired ? (w.acquired === localIso() ? 'Added today' : `Added ${fmtDate(w.acquired)}`) : null,
     ].filter(Boolean);
 

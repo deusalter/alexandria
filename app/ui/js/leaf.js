@@ -54,7 +54,7 @@ const asNodes = (v) => (v == null ? [] : Array.isArray(v) ? v.filter((x) => x !=
 export function openLeaf(o = {}) {
   const host = o.host || document.body;
   const from = o.from !== undefined ? o.from : document.activeElement;
-  let isOpen = true, expanded = false, dragged = false, chosenSide = null, sideLocked = false, dragPos = null, swallowClick = 0;
+  let isOpen = true, expanded = false, dragged = false, chosenSide = null, sideLocked = false, dragPos = null;
 
   const titleEl = h('div', { class: 'lf-title' });
   const closeBtn = h('button', {
@@ -90,6 +90,48 @@ export function openLeaf(o = {}) {
     if (id) el.dataset.agent = id;
     else delete el.dataset.agent;
   };
+
+  function syncScrollFade() {
+    if (!isOpen || !el.isConnected) return;
+    const canScroll = bodyEl.scrollHeight > bodyEl.clientHeight + 2;
+    bodyEl.toggleAttribute('data-scroll-top', canScroll && bodyEl.scrollTop > 2);
+    bodyEl.toggleAttribute('data-scroll-bottom', canScroll && bodyEl.scrollHeight - bodyEl.clientHeight - bodyEl.scrollTop > 2);
+  }
+
+  /** When expanded content overflows across a whole-entry boundary, snap max-height to end cleanly after the last complete entry. */
+  function snapToWhole(cap, sc) {
+    if (!o.snapSelector || !expanded || bodyEl.scrollHeight <= bodyEl.clientHeight + 2) return cap;
+    const items = [...bodyEl.querySelectorAll(o.snapSelector)];
+    if (items.length < 2) return cap;
+    const bodyRect = bodyEl.getBoundingClientRect();
+    const maxBodyH = bodyEl.clientHeight;
+    const chromeH = Math.max(0, el.offsetHeight - maxBodyH);
+    let lastWholeBottom = 0;
+    let cutEntry = null;
+    for (const item of items) {
+      const r = item.getBoundingClientRect();
+      const top = r.top - bodyRect.top + bodyEl.scrollTop;
+      const bottom = r.bottom - bodyRect.top + bodyEl.scrollTop;
+      if (bottom <= maxBodyH + 1) {
+        lastWholeBottom = bottom;
+      } else if (top < maxBodyH - 1) {
+        cutEntry = { item, top };
+        break;
+      } else {
+        break;
+      }
+    }
+    if (!cutEntry || lastWholeBottom < Math.min(120 * sc, maxBodyH * 0.45)) return cap;
+    const padBottom = parseFloat(getComputedStyle(bodyEl).paddingBottom) || 0;
+    const cutPadTop = parseFloat(getComputedStyle(cutEntry.item).paddingTop) || 0;
+    const wantBodyH = Math.min(
+      maxBodyH,
+      Math.max(lastWholeBottom + padBottom, cutEntry.top + Math.max(0, cutPadTop - 2)),
+    );
+    return Math.max(MIN_H, Math.min(cap, Math.floor(chromeH + wantBodyH)));
+  }
+
+  bodyEl.addEventListener('scroll', syncScrollFade, { passive: true });
 
   setHead(o.head);
   setBody(o.body);
@@ -128,19 +170,24 @@ export function openLeaf(o = {}) {
         ? Math.max(MIN_H, Math.min(vhCap, Math.floor(anc.top - gap - EDGE)))
         : Math.max(MIN_H, Math.min(vhCap, innerHeight - 2 * EDGE));
       el.style.maxHeight = capH + 'px';
-      const hNow = Math.min(el.offsetHeight || MIN_H, capH);
+      const snappedH = snapToWhole(capH, sc);
+      if (snappedH !== capH) el.style.maxHeight = snappedH + 'px';
+      const hNow = Math.min(el.offsetHeight || MIN_H, snappedH);
       const x = Math.round(clamp(dragPos.x, EDGE, Math.max(EDGE, innerWidth - w - EDGE)));
       const rawY = dragPos.aboveAnchor && anc ? Math.min(dragPos.bottom, anc.top - gap) - hNow : dragPos.y;
       const y = Math.round(clamp(rawY, EDGE, Math.max(EDGE, innerHeight - hNow - EDGE)));
       dragPos = { x, y, bottom: y + hNow, aboveAnchor: dragPos.aboveAnchor };
       el.style.left = x + 'px';
       el.style.top = y + 'px';
+      syncScrollFade();
       return;
     }
 
     if (!anc) {
       const cap = Math.max(MIN_H, Math.min(vhCap, boxH));
       el.style.maxHeight = cap + 'px';
+      const snapped = snapToWhole(cap, sc);
+      if (snapped !== cap) el.style.maxHeight = snapped + 'px';
       const x = Math.round(clamp(box.left + (boxW - w) / 2, box.left, Math.max(box.left, box.right - w)));
       const y = Math.round(clamp(box.top + Math.min(48 * sc, boxH * 0.14), box.top, Math.max(box.top, box.bottom - (el.offsetHeight || MIN_H))));
       el.style.left = x + 'px';
@@ -148,6 +195,7 @@ export function openLeaf(o = {}) {
       el.style.setProperty('--lf-ox', '50%');
       el.style.setProperty('--lf-oy', '0%');
       el.style.setProperty('--lf-from-y', '-8px');
+      syncScrollFade();
       return;
     }
 
@@ -177,7 +225,9 @@ export function openLeaf(o = {}) {
 
     const avail = Math.max(MIN_H, Math.min(vhCap, Math.floor(side === 'below' ? belowRoom : aboveRoom)));
     el.style.maxHeight = avail + 'px';
-    const actualH = Math.min(el.offsetHeight || naturalH, avail);
+    const snapped = snapToWhole(avail, sc);
+    if (snapped !== avail) el.style.maxHeight = snapped + 'px';
+    const actualH = Math.min(el.offsetHeight || naturalH, snapped);
 
     // Align leaf left edge slightly before the word's start, strictly clamped inside the word's page bounds and viewport.
     const x = Math.round(clamp(anc.left - Math.round(16 * sc), box.left, Math.max(box.left, box.right - w)));
@@ -192,6 +242,7 @@ export function openLeaf(o = {}) {
     el.style.setProperty('--lf-ox', oxPct.toFixed(1) + '%');
     el.style.setProperty('--lf-oy', side === 'below' ? '0%' : '100%');
     el.style.setProperty('--lf-from-y', side === 'below' ? '-8px' : '8px');
+    syncScrollFade();
   }
 
   // ---- dragging by the head ----
@@ -239,22 +290,18 @@ export function openLeaf(o = {}) {
   const onOutside = (e) => {
     if (!isOpen || el.contains(e.target)) return;
     if (o.ignoreOutside?.(e.target)) return;
-    if (beside(e.target)) swallowClick = performance.now();
+    if (beside(e.target)) swallowClick();
     close({ reason: 'outside', outside: true, leaving: true });
   };
-  const onClickAfter = (e) => {
-    if (!swallowClick) return;
-    const recent = performance.now() - swallowClick < 500;
-    swallowClick = 0;
-    if (recent && beside(e.target)) {
-      e.preventDefault();
-      e.stopPropagation();
-    }
+  // The click of that same press comes when the leaf is already gone: this waits for it, and no longer than to the next press or key.
+  const swallowClick = () => {
+    const over = () => { for (const [name, fn] of waits) document.removeEventListener(name, fn, true); };
+    const waits = [['click', (e) => { over(); if (beside(e.target)) { e.preventDefault(); e.stopPropagation(); } }], ['pointerdown', over], ['keydown', over]];
+    for (const [name, fn] of waits) document.addEventListener(name, fn, true);
   };
   const onResize = () => place();
 
   document.addEventListener('pointerdown', onOutside, true);
-  document.addEventListener('click', onClickAfter, true);
   addEventListener('resize', onResize);
 
   function expand(yes = !expanded) {
@@ -265,7 +312,6 @@ export function openLeaf(o = {}) {
 
   function cleanup() {
     document.removeEventListener('pointerdown', onOutside, true);
-    document.removeEventListener('click', onClickAfter, true);
     removeEventListener('resize', onResize);
   }
 

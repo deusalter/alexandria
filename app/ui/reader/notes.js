@@ -374,6 +374,7 @@ export function makeNotes(o) {
     const r = document.createRange(); r.selectNodeContents(m._words); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r);
   }
   function ask(sel = current()) { if (sel) { hide(); ctx.ask?.(sel); } }
+  function explain(sel = current()) { if (sel) { hide(); o.explain?.(sel); } }
   async function copy(sel = current()) { if (!sel) return; await navigator.clipboard.writeText(sourced(said(sel))); hide(); o.say('Copied.'); }
   const said = (sel) => sel.other ? asWritten(getSelection().toString()) : sel.quote;   // a selection that also contains material outside the book’s text
   const sourced = (q) => ctx.source && ctx.store?.get('copy.source', false) ? `${q}\n${ctx.source(P()?.id)}` : q;
@@ -404,6 +405,7 @@ export function makeNotes(o) {
   });
   const word = (name, key, fn) => h('button', { type: 'button', title: key ? `${name} (${key})` : null, onpointerdown: (e) => e.preventDefault(), onclick: fn }, name);
   const third = (sel) => ctx.quote ? word('Quote', 'Q', () => quote(sel?.())) : word('Ask', 'A', () => ask(sel?.()));   // beside a manuscript, words are quoted into it
+  const explainBtn = (sel) => (!ctx.quote && o.explain ? [word('Explain', 'E', () => explain(sel?.()))] : []);
   const extra = (selFn, page, rect) => (ctx.selectionActions?.({ page, sel: selFn, rect, host, say: o.say, hide }) || [])
     .map((a) => word(a.label, a.key || null, () => { const s = selFn(); if (s) a.run({ sel: s, page, rect, host, say: o.say, hide }); }));
   function show(rect, words, others, page) {
@@ -496,7 +498,7 @@ export function makeNotes(o) {
     light(!part.start && part.el.matches('p.drop') ? part.el : null);
     const rect = boundsOf(sel.parts) || sel.range.getBoundingClientRect();
     show(rect, [
-      old ? word('Unmark', 'M', () => remove(page, old)) : word('Mark', 'M', () => mark()), word('Note', 'N', () => note()), third(), word('Copy', null, () => copy())], [...extra(current, page, rect), ...look(sel, current)], page);
+      old ? word('Unmark', 'M', () => remove(page, old)) : word('Mark', 'M', () => mark()), word('Note', 'N', () => note()), ...explainBtn(), third(), word('Copy', null, () => copy())], [...extra(current, page, rect), ...look(sel, current)], page);
   }
   let letting = false;                               // this press lets go of what was selected, and does nothing else
   // Hold a selection at the outer edge to turn once. Return to the text to pick
@@ -552,7 +554,7 @@ export function makeNotes(o) {
       return { parts, range, quote: m.quote };
     };
     const rect = boundsOf(sel().parts) || el.getClientRects()[0];
-    show(rect, [cameFrom(m) || '', word('Note', 'N', () => { hide(); begin(page, m); }), third(sel), word('Copy', null, () => copy(sel())), word('Remove', null, () => { hide(); remove(page, m); })], [...extra(sel, page, rect), ...look(sel(), sel)], page);
+    show(rect, [cameFrom(m) || '', word('Note', 'N', () => { hide(); begin(page, m); }), ...explainBtn(sel), third(sel), word('Copy', null, () => copy(sel())), word('Remove', null, () => { hide(); remove(page, m); })], [...extra(sel, page, rect), ...look(sel(), sel)], page);
   });
 
   // ---- the empty margin: right begins a note on that line's sentence, left asks about it ----
@@ -580,7 +582,7 @@ export function makeNotes(o) {
   // What is copied is the book's text: no soft hyphens, no paragraph numbers.
   on(host, 'copy', (e) => { if (e.target.closest?.(EDIT)) return; const sel = current(); if (!sel) return; e.preventDefault(); e.clipboardData.setData('text/plain', sourced(said(sel))); });
 
-  return { items, leaf, follow, selectAll, mark, unmark: remove, marked: (sel) => sel.parts.length === 1 ? same(pageOf(sel.parts[0].el), sel.parts[0]) : null, note, ask, quote, copy, hide, current, undo, open: (page, id) => { const m = page.chapter.marks?.find((x) => x.id === id); if (m?.note) begin(page, m); },
+  return { items, leaf, follow, selectAll, mark, unmark: remove, marked: (sel) => sel.parts.length === 1 ? same(pageOf(sel.parts[0].el), sel.parts[0]) : null, note, ask, explain, quote, copy, hide, current, undo, open: (page, id) => { const m = page.chapter.marks?.find((x) => x.id === id); if (m?.note) begin(page, m); },
     get held() { return held; }, get showing() { return !bar.hidden; }, get trouble() { return trouble(); }, left, retry, recover,
     destroy() { leaf.close(); barReg.destroy(); for (const keep of [...unsent.values()]) keep(true); dead = true; clearTimeout(again); off.forEach((f) => f()); ctx.unsaved?.(); if (glow) CSS.highlights.delete('page-line'); bar.remove(); } };
 
