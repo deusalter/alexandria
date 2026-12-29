@@ -211,6 +211,7 @@ export async function startRealServer({ archiveDir, port = 0, keepArchive = fals
   if (!fs.existsSync(SERVER_ENTRY)) {
     throw new Error('app/server/index.mjs does not exist yet');
   }
+  if (env === process.env) env = { ...env, ALEXANDRIA_AGENTS: 'none' }; // nobody's own agent is asked: who needs one brings a stand-in and an environment
   const ownsArchive = !archiveDir && !keepArchive;
   const dir = archiveDir || fs.mkdtempSync(path.join(os.tmpdir(), 'alex-ui-archive-'));
   let chosenPort = port;
@@ -262,12 +263,12 @@ export async function startRealServer({ archiveDir, port = 0, keepArchive = fals
           }
           if (removeArchive) fs.rmSync(dir, { recursive: true, force: true });
         },
-        async restart() {
+        async restart({ newPort = false } = {}) {
           if (proc.exitCode === null) {
             proc.kill();
             await new Promise(r => proc.once('exit', r));
           }
-          return startRealServer({ archiveDir: dir, port: chosenPort, keepArchive: !ownsArchive, env });
+          return startRealServer({ archiveDir: dir, port: newPort ? 0 : chosenPort, keepArchive: !ownsArchive, env });
         },
       };
     }

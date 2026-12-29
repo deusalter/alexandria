@@ -170,6 +170,10 @@ export function explainGloss(s, onOpen) {
  *   onClose       `({ outside, from }) => void`
  */
 export function openExplain(opts = {}) {
+  if (active && opts.saved?.id && active.id === opts.saved.id && opts.from?.closest?.('.ex-sign.is-sign-open')) {
+    active.close({ reason: 'toggle' });
+    return null;
+  }
   if (active) active.close({ reason: 'replace', silent: true });
 
   const {
@@ -803,14 +807,27 @@ export function openExplain(opts = {}) {
       session.marginItem = null;
       flow.settle(P);
     }
+    if (openSignEl) {
+      openSignEl.classList.remove('is-sign-open');
+      openSignEl.querySelector('.ex-sign-btn')?.setAttribute('aria-expanded', 'false');
+      openSignEl = null;
+    }
     if (session.id) putSignInMargin();
     if (!silent) onClose?.({ reason, outside, from });
   }
 
-  // Drop existing sign for the same saved thread while expanded in either leaf or margin.
+  // On narrow full-book pages, keep the quiet edge sign visible and marked open while its leaf is open.
+  const keepNarrowSign = Boolean(useLeaf && session.id && P?.page?.classList.contains('full-book') && P?.page?.classList.contains('narrow'));
+  let openSignEl = null;
   if (session.id && P && flow) {
     let dropped = false;
     for (const old of [...P.items.left, ...P.items.right].filter((it) => it.summons === session.id || it.el?.dataset?.explain === session.id)) {
+      if (keepNarrowSign && !openSignEl && old.el?.matches?.('.ex-sign')) {
+        openSignEl = old.el;
+        openSignEl.classList.add('is-sign-open');
+        openSignEl.querySelector('.ex-sign-btn')?.setAttribute('aria-expanded', 'true');
+        continue;
+      }
       flow.drop(P, old.el);
       dropped = true;
     }

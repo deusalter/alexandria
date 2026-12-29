@@ -495,9 +495,14 @@ try {
     // Turn forward until a spread starts mid-paragraph (works identically across Windows & Linux font metrics).
     let turnsForward = 0, midPara = null;
     for (let step = 0; step < 3; step++) {
+      const beforeSheet = await page.evaluate(() => window.AX?.state?.page?.flow?.sheetIndex ?? -1);
       await page.keyboard.press('ArrowRight');
       turnsForward += 1;
-      await page.waitForTimeout(350);
+      await page.waitForFunction((was) => {
+        const f = window.AX?.state?.page?.flow;
+        return f && !f.leafBusy && f.sheetIndex !== was;
+      }, beforeSheet, { timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(80);
       midPara = await page.evaluate(() => {
         const col = document.querySelector('.book .column').getBoundingClientRect();
         for (const el of document.querySelectorAll('.book .blk')) {
@@ -526,8 +531,13 @@ try {
 
     // Return to spread 1 and check right-page sign after turn and after full reload (without ?fresh so facing-pages mode persists).
     for (let step = 0; step < turnsForward; step++) {
+      const beforeSheet = await page.evaluate(() => window.AX?.state?.page?.flow?.sheetIndex ?? -1);
       await page.keyboard.press('ArrowLeft');
-      await page.waitForTimeout(250);
+      await page.waitForFunction((was) => {
+        const f = window.AX?.state?.page?.flow;
+        return f && !f.leafBusy && f.sheetIndex !== was;
+      }, beforeSheet, { timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(80);
     }
     await waitForCondition(async () => (await page.locator(`.margin.right .ex-sign[data-explain="${rightId}"]:visible`).count()) === 1, 'Right sign returned in right margin after turn', 5000);
     await page.waitForTimeout(350);

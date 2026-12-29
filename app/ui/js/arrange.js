@@ -25,9 +25,9 @@ export const handName = agent => (agent === 'claude' ? 'claude-code' : agent);
 
 let isOrder = null; // what tells an order from a question: it comes when you first ask
 /** Nothing if it is here, otherwise a promise for it. Without it, what you say is a question. */
-export const ordersCome = () => (isOrder ? null : import('./orders.js').then(m => { isOrder = m.isOrder; }, () => { isOrder = () => false; }));
+export const ordersCome = () => (isOrder ? null : import('./orders.js').then(m => { isOrder = m.isOrder; }, () => {})); // it is asked for again the next time
 /** True when a request is an order to show things otherwise, not something to be answered in words. */
-export const shouldArrange = (request, place) => isOrder(withoutHandle(request), place, themeOrder.flatMap(id => [id, themes[id].name.toLowerCase()]));
+export const shouldArrange = (request, place) => Boolean(isOrder?.(withoutHandle(request), place, themeOrder.flatMap(id => [id, themes[id].name.toLowerCase()])));
 
 // ---------- what the agent is told ----------
 function extractMotifNames(list) {
