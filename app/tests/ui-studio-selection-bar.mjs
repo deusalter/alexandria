@@ -19,17 +19,17 @@ await run([
     const { p } = a;
     await choose(p, 'carts');
     await p.waitForSelector(bar);
-    equal(await p.locator(bar + ' button').allTextContents(), ['Ask', 'Note', 'Copy'], 'the three actions');
+    equal(await p.locator(bar + ' button').allTextContents(), ['I', 'B', 'U', 'M', 'Ask', 'Note', 'Copy'], 'the seven actions');
     ok(await p.evaluate(() => {
       const v = AX.state.page.view, { from, to } = v.state.selection.main;
       const b = document.querySelector('.desk-host .selbar').getBoundingClientRect();
       const start = v.coordsAtPos(from), end = v.coordsAtPos(to);
-      return Math.abs((b.left + b.right - start.left - end.right) / 2) < 5 && (b.bottom <= start.top || b.top >= end.bottom)
-        && [...v.contentDOM.querySelectorAll('.ed-opening')].every(el => {
-          const r = el.getBoundingClientRect();
-          return b.top >= r.bottom || b.bottom <= r.top;
-        });
-    }), 'centred, clear of the title and the words');
+      const clearOfSel = b.right <= start.left || b.left >= end.right || b.bottom <= start.top || b.top >= end.bottom;
+      return clearOfSel && [...v.contentDOM.querySelectorAll('.ed-opening')].every(el => {
+        const r = el.getBoundingClientRect();
+        return b.right <= r.left || b.left >= r.right || b.top >= r.bottom || b.bottom <= r.top;
+      });
+    }), 'clear of the title and the chosen words');
     await p.click(bar + ' >> text=Ask');
     await p.waitForSelector('.thr-with button');
     equal(await p.textContent('.thr-asking .thr-name'), '“carts”', 'the place');
@@ -87,7 +87,9 @@ await run([
     await choose(p, 'ready');
     await p.waitForSelector(bar);
     await p.keyboard.press('Tab');
-    await p.keyboard.press('ArrowRight');
+    await p.keyboard.press('ArrowLeft');
+    await p.keyboard.press('ArrowLeft');
+    equal(await p.evaluate(() => document.activeElement.textContent), 'Note', 'reaches Note by arrow keys');
     await p.keyboard.press('Enter');
     await p.waitForSelector('.note .nt:focus');
     await p.keyboard.type('Which day?');
