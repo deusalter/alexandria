@@ -488,7 +488,7 @@ await check('a bookmark that could not be saved is saved with the next one, also
   equal(got, want, 'both, and the ones there before'); await p.close();
 });
 await check('opened from the Library, a book is where you left it, also after another', async () => {
-  const p = await t.page(M + '55'); await kept(p, '"textId":"t-moby-dick-55"'); const open = async () => { await p.evaluate(() => AX.go('#library')); await p.waitForSelector('.lib-go .primary'); await p.click('.lib-go .primary'); await p.waitForSelector('.book .blk'); };
+  const p = await t.page(M + '55'); await kept(p, '"textId":"t-moby-dick-55"'); const open = async () => { await p.evaluate(() => AX.go('#library')); await p.waitForSelector('.shelf [role=option][aria-selected=true]'); await p.click('.shelf [role=option][aria-selected=true]'); await p.waitForSelector('.book .blk'); };
   await open(); await active(p, 't-moby-dick-55'); await settle(p); equal(await p.evaluate(() => AX.state.page.id), 't-moby-dick-55', 'Read'); await p.close();
 });
 await check('it opens where you left it, on the last screen of a chapter too', async () => {
