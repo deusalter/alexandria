@@ -139,6 +139,8 @@ mark.hl.lit, .flash { outline: 2px solid var(--p-you); outline-offset: 2px; }
 .glosses-folded .gloss .gt, .glosses-folded .gloss .gx, .glosses-folded .gloss .gloss-toggle, .glosses-folded .gloss .gf { display: none; }
 .glosses-folded .gloss { padding: 4px 10px; cursor: pointer; }
 .glosses-folded .gloss:hover .gx { display: block; }
+.glosses-folded .gloss:has(.gf .mk-asked) .who { display: none; }
+.glosses-folded .gloss:has(.gf .mk-asked) .gf { display: block; margin: 0; text-transform: none; letter-spacing: normal; color: inherit; }
 .summon.composer { background: var(--leaf); color: var(--ink); border: 1px solid var(--ink); font-family: var(--f-label); }
 .ask-agents { display: flex; flex-wrap: wrap; gap: 6px 12px; margin: 6px 0 8px; }
 .ask-a { font: 13px var(--f-label); padding: 2px 0; border-bottom: 2px solid transparent; }

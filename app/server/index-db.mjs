@@ -22,11 +22,11 @@ import { FIRST, numberingOf } from './manuscripts/chapter-numbers.mjs';
 import { inspectPlansDirAt, listSafePlanFiles, recoverPendingPlanRenames } from './manuscripts/chapter-ties.mjs';
 import { wordsIn } from '../ui/studio/count.js';
 import { buildSiblingLookup, detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
-import { AGENT_DISPLAY_NAME } from './agents/cli.mjs';
+import { AGENT_DISPLAY_NAME } from './agents/names.mjs';
 import { copiesLeftAlone, copyIn, copyOfChapter, copyOfEntry, copyOfNote, entriesInOrder, giveIds, isKeptFromObsidian, naturalSort } from './sync/pages.mjs';
 export { naturalSort };
 import { invalidateSyncCache, reconcileSyncArchive } from './sync/engine.mjs';
-import { sourceFileChanged } from './scholar/sources.mjs';
+import { notifySourceFileChanged } from './runtime-hooks.mjs';
 import { isAnswering } from './agents/going-on.mjs';
 import { wordsOn } from '../ui/js/mind/words-on.js';
 import { madeOf } from './sync/made.mjs';
@@ -2808,7 +2808,7 @@ export class ArchiveIndex extends EventEmitter {
       );
     }
     // Nobody can say which files the watcher missed: a window reads again what it shows of these.
-    if (missed) await sourceFileChanged(this.archiveDir);
+    if (missed) await notifySourceFileChanged(this.archiveDir);
     const news = missed ? [...TOLD_OF.map(([kind]) => kind), 'note-file'].map((kind) => ({ kind, action: 'updated', id: '' })) : await this._newsBeside(untold);
     if (second) {
       news.push(...(await this._secondVersions([], true)).changes);
@@ -3331,7 +3331,7 @@ export class ArchiveIndex extends EventEmitter {
       if (this._told.get(rel) === now) continue;
       this._told.set(rel, now);
       this._foundBy.add(takeWriter(file, now ?? undefined));
-      if (rel.startsWith(SOURCES)) await sourceFileChanged(this.archiveDir, rel.slice(SOURCES.length)).catch(() => {});
+      if (rel.startsWith(SOURCES)) await notifySourceFileChanged(this.archiveDir, rel.slice(SOURCES.length)).catch(() => {});
       news.push({ kind, action: st ? 'updated' : 'removed', id, relPath: rel });
     }
     return news;

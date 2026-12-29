@@ -17,7 +17,7 @@ import { onKey } from '../keys.js';
 import { arrow, openMenu } from '../menu.js';
 import { all, onChange, pictureOf, wear, worn } from '../mind/compositions.js';
 import { toast } from '../pieces.js';
-import { PLACES, back, forward, go, goPlace, push, redraw, step } from '../router.js';
+import { PLACES, back, forward, go, goPlace, redraw, step } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { currentTheme, nextTheme, toggleLight } from '../themes.js';
@@ -511,24 +511,12 @@ function wide(on) {
   document.body.classList.toggle('graph-wide', on);
   place();
 }
-const drawings = () => {
-  const cur = G.gid || currentGraph();
-  return Object.values(GRAPHS).map(g => ({
-    label: g.name,
-    on: g.id === cur,
-    act: () => {
-      if (g.id !== cur) push(state.route.hash);
-      store.set('graph.' + state.theme, g.id);
-      hand.graphChosen();
-      if (worn()) wear(null);
-      if (state.route) {
-        state.route.restored = false;
-        state.route.state = null;
-      }
-      redraw({ keepScroll: false });
-    },
-  }));
-};
+export function chooseGraph(gid) {
+  if (!GRAPHS[gid]) return;
+  store.set('graph.' + state.theme, gid);
+  hand.graphChosen();
+  if (worn()) wear(null);
+}
 
 // The archive changed: the frames kept from before show the old one, so they go, and the open one is drawn again.
 // While you have chosen something in it, are asking, or have gone nearer or aside in it, it stays as it is until you leave or see
@@ -602,14 +590,24 @@ export function mount(main, route, app) {
   if (!dayByDay) daysHere().catch(() => {});
   const rs = route.restored && route.state && typeof route.state === 'object' ? route.state : null;
   if (rs) route.restored = false; // Back applies once. A redraw follows your next choice.
-  const gid = (rs?.gid && GRAPHS[rs.gid]) ? rs.gid : shownNow(), made = due(gid) ? dressed() : null;
-  const which = h(
-    'button',
-    { type: 'button', class: 'mbt gfoot-which', onclick: e => openMenu(e.currentTarget, drawings()) },
-    h('span', { class: 'gn' }, made ? made.title : GRAPHS[gid].name),
-    made && h('span', { class: 'gn-by mk-name', 'data-agent': made.maker || made.agent }, agentName(made.maker || made.agent)),
-    arrow(),
-  );
+  const gid = shownNow(), made = due(gid) ? dressed() : null;
+  const which = made
+    ? h(
+        'button',
+        {
+          type: 'button',
+          class: 'mbt gfoot-which',
+          'data-worn': 'true',
+          onclick: e => openMenu(e.currentTarget, [{
+            label: hand.layout.laid.worn ? 'Step back' : 'Take off',
+            act: () => (hand.layout.laid.worn ? hand.stepBack() : takesOff()),
+          }]),
+        },
+        h('span', { class: 'gn' }, made.title),
+        h('span', { class: 'gn-by mk-name', 'data-agent': made.maker || made.agent }, agentName(made.maker || made.agent)),
+        arrow(),
+      )
+    : null;
   const more = bare
       ? [h('a', { class: 'mbt main', href: '#library' }, 'Add a book')]
       : [h('a', { class: 'mbt', href: PICTURES }, 'Pictures'), h('a', { class: 'mbt', href: past ? '#graph' : DAYS, 'aria-current': past ? 'page' : null }, 'Days')],
@@ -640,7 +638,8 @@ export function mount(main, route, app) {
     page.append(days.el);
     onKey([' '], () => days.play());
   }
-  pendingRestore = rs && (rs.view != null || rs.selected || rs.flashId) ? { gid, view: rs.view ?? null, away: Boolean(rs.away), selected: rs.selected || null, flashId: rs.flashId || null } : null;
+  const sameGraph = !rs?.gid || rs.gid === gid;
+  pendingRestore = rs && sameGraph && (rs.view != null || rs.selected || rs.flashId) ? { gid, view: rs.view ?? null, away: Boolean(rs.away), selected: rs.selected || null, flashId: rs.flashId || null } : null;
   G.show(gid);
   if (G.ready) {
     if (!(G.frames[gid]?.index || []).length) tell({ op: 'index' });

@@ -4,6 +4,7 @@ import { coverOf, h, onBoard, picture, scale, textZoom } from '../../js/theme-ki
 import { Grow as G } from './grow.js';
 import { Wash } from './wash.js';
 import { beside, longest, plan, restOnRows, seenAt, spineTitle, standAgain, standAt } from '../../js/shelf-plan.js';
+import { runs } from '../../js/script.js';
 
 const INK = { day: { type: '#1f1b17', earth: '#4a2412' }, night: { type: '#6d5a48', earth: '#cdb48e' } }, PALE = '#f3eddd', DRY = { day: { ...INK.day, [PALE]: INK.day.type }, night: INK.night }; // on a board without its colour yet, pale lettering is dark too
 const PIGMENT = { a: [.93, .66, .12], b: [.86, .24, .12], c: [.62, .28, .1], d: [.95, .5, .08], e: [.5, .42, .12] };
@@ -248,16 +249,17 @@ export function shelf(el, ctx) {
   }
   const workOf = (id) => now.all.find((w) => w.id === id);
 
+  const isDim = (id) => id !== now.selected && !!now.matches && !now.matches.has(id);
   function buttonOf(w, b, d) {
     const u = look.u, bare = d.bare ? ' bare' : d.dark ? ' dark' : '';
-    const it = h('div', { class: 'm-book' + (b.face ? ' face' : '') + bare + (w.offered ? ' offered' : ''), role: 'option', id: 'book-' + w.id, 'aria-label': [w.title, w.author].filter(Boolean).join(', '), 'aria-selected': String(w.id === now.selected),
+    const it = h('div', { class: 'm-book' + (b.face ? ' face' : '') + (b.flat ? ' flat' : '') + bare + (w.offered ? ' offered' : '') + (isDim(w.id) ? ' dim' : ''), role: 'option', id: 'book-' + w.id, 'aria-label': [w.title, w.author].filter(Boolean).join(', '), 'aria-selected': String(w.id === now.selected),
       style: { width: b.w + 'px', height: b.h + 'px' },
       onclick: e => (now.press ? now.press(w.id, e) : now.select(w.id)),
       ondblclick: () => { if (!now.press) now.open(w.id); },
       oncontextmenu: e => now.menu?.(w.id, e) });
-    if (b.flat) it.append(h('span', { class: 'lib-flat' }, titleOf(w)));
+    if (b.flat) it.append(h('span', { class: 'lib-flat', ...runs(titleOf(w), w.lang) }, titleOf(w)));
     else if (b.face && hasPicture(w)) it.append(picture(coverOf(w), { draggable: 'false', onerror: () => lost(w) }));
-    else if (b.face) it.append(h('span', { class: 'm-title', style: { fontSize: d.cover.px + 'px' } }, onBoard(titleOf(w), b.w - 62 * u, b.h - 100 * u, u, d.cover.px, (text, px) => widthOf(text, px, 'cover')).replace(/-/g, '\u2011')), h('span', { class: 'm-author' }, w.author || ''));
+    else if (b.face) it.append(h('span', { class: 'm-title', ...runs(titleOf(w), w.lang), style: { fontSize: d.cover.px + 'px' } }, onBoard(titleOf(w), b.w - 62 * u, b.h - 100 * u, u, d.cover.px, (text, px) => widthOf(text, px, 'cover')).replace(/-/g, '\u2011')), h('span', { class: 'm-author', ...runs(w.author || '', w.lang) }, w.author || ''));
     else it.append(h('span', { class: 'm-spine', style: { fontSize: b.px + 'px' } }, spineTitle(titleOf(w))));
     now.bind?.(it, w, b);
     return it;
@@ -267,7 +269,7 @@ export function shelf(el, ctx) {
     for (let x = from; x < to; x += 7) pts.push(x, 8 * u + Math.sin(x / 61) * 1.1 + G.n1(x * .05, 3 + seed) * 1.4, (1.1 + G.n1(x * .03, 9) * 1.3) * u);
     return { stroke: G.S(new Float32Array(pts), 'earth') };
   }
-  const names = (row, top) => (now.groups && now.groups.length > 1 ? row.names.map((n) => h('span', { class: 'm-name', style: { left: n.x + 'px', top: top + 'px' } }, n.name)) : []);
+  const names = (row, top) => (now.groups && now.groups.length > 1 ? row.names.map((n) => h('span', { class: 'm-name', ...runs(n.name), style: { left: n.x + 'px', top: top + 'px' } }, n.name)) : []);
 
   // One row: each book has its own canvas, so that it can move when another turns to face you.
   function drawRow() {
@@ -294,6 +296,9 @@ export function shelf(el, ctx) {
       s.cv.style.transform = `translate(${b.x - s.side}px, ${at - s.head}px)` + lean;
       s.it.style.transform = `translate(${b.x}px, ${at - b.h}px)` + lean;
       s.it.setAttribute('aria-selected', String(b.id === now.selected));
+      const dim = isDim(b.id);
+      s.it.classList.toggle('dim', dim);
+      s.cv.classList.toggle('dim', dim);
       keep.set(b.id, s);
     }
     for (const [id, s] of shown) if (!keep.has(id)) { s.it.remove(); s.cv.remove(); s.cv._paint = null; }
@@ -349,12 +354,24 @@ export function shelf(el, ctx) {
   }
   // A cover whose file has gone: the book is drawn again without one.
   function lost(w) { w.coverLost = true; const r = p.mode === 'case' && rowOf(w.id); if (r) paintCase(r); else if (el.isConnected) draw(); }
+  const syncDim = () => {
+    if (p?.mode === 'case') {
+      for (const r of rows) if (r.done) for (const it of r.el.querySelectorAll('.m-book')) it.classList.toggle('dim', isDim(it.id.slice(5)));
+    } else {
+      for (const [id, s] of shown) { const dim = isDim(id); s.it.classList.toggle('dim', dim); s.cv.classList.toggle('dim', dim); }
+    }
+  };
   el._update = (c) => {
     const was = now, same = c.all === was.all && c.groups === was.groups && c.preview === was.preview; const before = el._chosen;
     now = c; el._chosen = c.selected;
     if (!p) return;
-    if (same && before === c.selected && c.bind && !c.first && sizeNow() === size) return;
-    if (p.mode === 'case' && same) { for (const id of new Set([before, c.selected])) { const r = rowOf(id); if (r && (r.done || id === c.selected)) paintCase(r); } /* the chosen book is there at once, to be said, whether or not its row has been come to */ bringIn(c.selected, true, c.first); } else draw();
+    if (same && before === c.selected && c.matches === was.matches && c.bind && !c.first && sizeNow() === size) return;
+    if (p.mode === 'case' && same) {
+      if (before !== c.selected) for (const id of new Set([before, c.selected])) { const r = rowOf(id); if (r && (r.done || id === c.selected)) paintCase(r); }
+      else { const r = rowOf(c.selected); if (r && !r.done) paintCase(r); }
+      syncDim();
+      bringIn(c.selected, true, c.first);
+    } else draw();
   };
   el._chosen = ctx.selected;
   el._beside = (id, by) => (p ? beside(p, id, by) : null);

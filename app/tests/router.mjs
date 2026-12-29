@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createAppServer, startServer } from '../server/index.mjs';
-import { compileRoute, loadRoutes } from '../server/router.mjs';
+import { compileRoute, loadRoutes, loadRoutesTwoTier, hasRouteMatch } from '../server/router.mjs';
 
 let failed = 0;
 
@@ -244,6 +244,32 @@ export const routes = [
         const rAnn = await fetch(`${base}/api/annotations/a-001`, { method: 'GET', headers: h });
         assert.equal(rAnn.status, 405);
         assert.equal(rAnn.headers.get('allow'), 'PATCH, DELETE');
+      } finally {
+        await srv.close();
+      }
+    });
+
+    // 8. Two-tier route loading serves boot routes immediately and loads deferred routes on demand
+    await check('loadRoutesTwoTier serves boot routes immediately and loads deferred routes cleanly', async () => {
+      const plan = await loadRoutesTwoTier(['data.mjs', 'state.mjs']);
+      assert.equal(plan.fullRoutes, null, 'full routes must not be loaded before loadRest()');
+      assert.equal(hasRouteMatch(plan.bootRoutes, 'GET', '/api/health'), true);
+      assert.equal(hasRouteMatch(plan.bootRoutes, 'GET', '/api/collections'), false);
+      const full = await plan.loadRest();
+      assert.equal(plan.fullRoutes, full);
+      assert.equal(hasRouteMatch(full, 'GET', '/api/collections'), true);
+
+      // Verify startServer serves both a boot route and a deferred route immediately after listening
+      const srv = await startServer({ archiveDir: tmpArchive, port: 0 });
+      try {
+        const base = `http://127.0.0.1:${srv.port}`;
+        const h = { 'X-Alexandria-Token': srv.token };
+        const [rBoot, rDeferred] = await Promise.all([
+          fetch(`${base}/api/health`, { headers: h }),
+          fetch(`${base}/api/collections`, { headers: h }),
+        ]);
+        assert.equal(rBoot.status, 200);
+        assert.equal(rDeferred.status, 200);
       } finally {
         await srv.close();
       }

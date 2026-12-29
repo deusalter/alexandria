@@ -40,6 +40,7 @@ import {
 } from './merge.mjs';
 import { removedFrom } from './removed.mjs';
 import { RULES_REL, settleRules } from './rules.mjs';
+import { initArchiveSettingsMark } from './archive-meta.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { rulesChanged } from '../memory/rules-changed.mjs';
 
@@ -1534,6 +1535,7 @@ export function startSyncMonitor(
 
   state.readyPromise = ensureCacheSyncProtection(base)
     .then(() => writePeerHeartbeat(base, { instanceId, startedAt }))
+    .then(() => initArchiveSettingsMark(base))
     .catch(() => {});
 
   // Defer background reconciliation well past cold startup so cold indexing and initial

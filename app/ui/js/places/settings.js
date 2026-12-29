@@ -21,6 +21,9 @@ import { paragraphs } from './notice.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { handLine } from '../whole.js';
+import { GRAPHS, chooseGraph, currentGraph } from './graph.js';
+import { hand } from '../hand.js';
+import { graphThumb } from '../mind/graph-thumbs.js';
 import { chooseLight, currentTheme, followsComputer, themeOrder, themes, turn, userSetTheme } from '../themes.js';
 import { ownReads, ownWindows, readsAgain } from './agents-own.js';
 import { mayRead, sent, writing } from './agents-see.js';
@@ -80,6 +83,34 @@ function look(host) {
     h('span', { class: 'look-in', 'aria-hidden': 'true' }, h('b', null, themes[id].name), h('i')))));
   sample().catch(e => { if (e.message !== 'Chapter not found.') console.error(e); return FIRST; }) // the book you read last may have been removed
     .then(({ words, verse }) => row.querySelectorAll('.look-in').forEach(el => el.append(h('span', { class: 'look-words' + (verse ? ' verse' : '') }, words.split('\n').map(l => h('span', { dir: 'auto' }, l.trim()))))));
+  const graphIds = Object.keys(GRAPHS);
+  const shownGraph = () => (GRAPHS[hand.layout.graph] ? hand.layout.graph : currentGraph());
+  const pickGraph = id => {
+    chooseGraph(id);
+    markChoice(graphRow, id);
+    handLine(graphRow.querySelector('.set-graph[aria-checked=true] i'), 'graph-look');
+  };
+  const graphRow = h(
+    'div',
+    { class: 'set-graphs', role: 'radiogroup', 'aria-label': 'Graph' },
+    graphIds.map(id =>
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'set-graph',
+          role: 'radio',
+          'data-id': id,
+          'aria-label': GRAPHS[id].name,
+          onclick: () => pickGraph(id),
+        },
+        h('span', { class: 'sg-pic', 'aria-hidden': 'true' }, graphThumb(id)),
+        h('span', { class: 'sg-foot', 'aria-hidden': 'true' }, h('span', { class: 'sg-name' }, GRAPHS[id].name), h('i')),
+      ),
+    ),
+  );
+  roam(graphRow, pickGraph);
+  const graphBlock = h('div', { class: 'set-graph-block' }, h('span', { class: 'set-name' }, 'Graph'), graphRow);
   const light = choice('Light', [['day', 'Day'], ['night', 'Night'], ['computer', 'System']], '', light => chooseLight(light, turn));
   const type = fit(store.get('type', {}));
   row.style.setProperty('--sample-leading', type.leading);
@@ -111,12 +142,14 @@ function look(host) {
   let current, lineRaf = 0;
   const draw = () => {
     row.querySelectorAll('.look').forEach(b => { const s = skin(b.dataset.id, state.light); if (b.dataset.id === state.theme) current = s; for (const k in SKIN) b.style.setProperty(k, s[k] || SKIN[k]); });
-    markChoice(row, state.theme); markChoice(light, followsComputer() ? 'computer' : state.light);
+    markChoice(row, state.theme); markChoice(graphRow, shownGraph()); markChoice(light, followsComputer() ? 'computer' : state.light);
     if (lineRaf) cancelAnimationFrame(lineRaf);
     lineRaf = requestAnimationFrame(() => {
       lineRaf = 0;
       const target = row.querySelector('.look[aria-checked=true] i');
       if (target?.isConnected) handLine(target, 'look');
+      const graphTarget = graphRow.querySelector('.set-graph[aria-checked=true] i');
+      if (graphTarget?.isConnected) handLine(graphTarget, 'graph-look');
     });
     faces.forEach(say => say());
     light.querySelectorAll('[data-id=day], [data-id=night]').forEach(b => { b.disabled = !currentTheme().conditions.includes(b.dataset.id); });
@@ -138,9 +171,10 @@ function look(host) {
     const button = word('', () => {
       list?.destroy();
       row.hidden = true;
+      graphBlock.hidden = true;
       const words = [...row.querySelector('.look-words')?.children || []].map(l => l.textContent).join(' ') || FIRST.words;
       list = faceList({ store, voice, host: slot, words, done() {
-        list = null; row.hidden = false; say(); button.focus();
+        list = null; row.hidden = false; graphBlock.hidden = false; say(); button.focus();
       } });
       host.parentNode.scrollTop = 0;
     });
@@ -151,7 +185,7 @@ function look(host) {
     store.set('studio.selectionBar', id === 'on');
     markChoice(bar, id);
   });
-  host.append(slot, row, lines(together(line('Light', light), line('Read', mode), line('Opens at', opens)), together(...choices), together(line('Type size', sizeSlot)), together(line('Navigation', nav)), together(line('Bar beside chosen words', bar))));
+  host.append(slot, row, graphBlock, lines(together(line('Light', light), line('Read', mode), line('Opens at', opens)), together(...choices), together(line('Type size', sizeSlot)), together(line('Navigation', nav)), together(line('Bar beside chosen words', bar))));
   draw();
   const stop = on('theme', draw);
   const leave = () => { if (lineRaf) cancelAnimationFrame(lineRaf); list?.destroy(); stop(); };
@@ -594,7 +628,7 @@ export function mount(main, route, ctx) {
   const part = route.arg === 'backup' ? 'archive' : route.arg === 'keys' ? 'about' : route.arg;
   const [id, , draw] = PARTS.find(p => p[0] === part) || PARTS[0];
   const showKeys = route.arg === 'keys';
-  if (!showKeys && (!route.arg || route.arg === 'backup')) ctx.replace('#settings/' + id);
+  if (!showKeys && route.arg !== 'backup' && route.arg !== id) ctx.replace('#settings/' + id);
   const host = h('div', { class: 'set-part set-' + (showKeys ? 'keys' : id) });
   if (id === 'archive') host.classList.add('set-backup');
   const nav = h('nav', { class: 'set-nav', 'aria-label': 'Settings' }, PARTS.map(([p, name]) => h('a', { href: '#settings/' + p, class: p === id ? 'on' : null, 'aria-current': p === id ? 'true' : null,

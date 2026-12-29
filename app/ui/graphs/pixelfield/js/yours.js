@@ -86,11 +86,14 @@ export const page = ({ eye, clouds, sea, ink, bring, lies, plot = () => null, fo
     // As many columns as let your notes be largest, but no more than the names have room for; and smaller names rather than a page that
     // is all names. Then the page is as tall as what is written on it, in the middle of its place.
     const most = Math.max(1, Math.min(count <= 4 ? 1 : count <= 20 ? 3 : 4, folders.length)); let best = null;
+    const minColPx = eye().w >= 1600 ? 21 : 15;
     for (cols = 1; cols <= most; cols++) {
-      if (cols > 1 && names.filter((n) => n && wideAt(n, 21) > across(cols) * z).length > names.length / 4) break;
+      if (cols > 1 && (across(cols) * z < 68 || names.filter((n) => n && wideAt(n, minColPx) > across(cols) * z).length > names.length / 4)) break;
       const large = eye().w >= 1600 ? 3 : 0;
       const preferred = (count <= 20 ? 27 : 25) + large;
-      heading(names.every((n) => !n || wideAt(n, preferred) <= across(cols) * z) ? preferred : 22 + large); while (px > 14 && set(1.2 / z) > sheet.h) heading(px - 2);
+      let startPx = names.every((n) => !n || wideAt(n, preferred) <= across(cols) * z) ? preferred : 22 + large;
+      while (startPx > minColPx && names.filter((n) => n && wideAt(n, startPx) > across(cols) * z).length > names.length / 4) startPx -= 2;
+      heading(startPx); while (px > 14 && set(1.2 / z) > sheet.h) heading(px - 2);
       let lo = 0.2 / z, hi = (count <= 20 ? 22 : all.length ? 11 : 15) / z; for (let t = 0; t < 22; t++) { const m = (lo + hi) / 2; if (set(m) <= sheet.h) lo = m; else hi = m; }
       const tall = set(lo); if (!best || lo > best.u * 1.02 || (lo > best.u * 0.98 && tall < best.tall)) best = { u: lo, cols, px, tall };
     }

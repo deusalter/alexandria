@@ -168,9 +168,9 @@ addEventListener('pagehide', e => flushLeaving(e, { allowPrompt: false }));
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'hidden') return;
   for (const k of new Set(kept.values())) {
-    if (unsaved(k) && !k.busy) send(k, { keepalive: true });
+    if (unsaved(k) && !k.busy && k.keepaliveSent !== k.text) send(k, { keepalive: true });
   }
-  if (fresh && !fresh.id && fresh.text.trim() && !fresh.making) begin({ keepalive: true });
+  if (fresh && !fresh.id && fresh.text.trim() && !fresh.making && fresh.keepaliveSent !== fresh.text) begin({ keepalive: true });
 });
 
 const loose = () => [...kept.values()].some(k => k.busy || unsaved(k)) || !!(fresh && !fresh.id && (fresh.text.trim() || fresh.making));

@@ -1,6 +1,7 @@
 /* Progressive Proof — theme manifest and slots. Ported from design/directions/01-dither,
    with a paginated press-galley library and night-aware Pixelfield registration. */
 import * as kit from '../../js/theme-kit.js';
+import { runs } from '../../js/script.js';
 
 const B8 = [0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26, 12, 44, 4, 36, 14, 46, 6, 38, 60, 28, 52, 20, 62, 30, 54, 22, 3, 35, 11, 43, 1, 33, 9, 41, 51, 19, 59, 27, 49, 17, 57, 25, 15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21].map(v => (v + .5) / 64);
 export const bayer = (x, y) => B8[(y & 7) * 8 + (x & 7)];
@@ -138,7 +139,9 @@ function ditherTitle(h1) {
   const agPage = h1.closest('.page.memory.agents');
   const mode = agPage ? (agPage.dataset.agent || 'claude') : 'bayer';
   const { size, cell, pad } = titleMetrics();
-  const key = `${size}:${cell}:${mode}:${document.documentElement.dataset.light || 'day'}`;
+  const dpr = window.devicePixelRatio || 1;
+  const cellPx = Math.max(1, Math.round(cell * dpr)), cellCss = cellPx / dpr;
+  const key = `${size}:${cellPx}:${dpr}:${mode}:${document.documentElement.dataset.light || 'day'}`;
   if (h1.dataset.ditherKey === key && h1.querySelector('canvas')) return;
   h1.dataset.ditherKey = key;
   const fill = agPage
@@ -151,12 +154,19 @@ function ditherTitle(h1) {
     const src = document.createElement('canvas'); src.width = W; src.height = H;
     const s = src.getContext('2d'); s.font = `400 ${size}px Newsreader`; s.fillStyle = '#000'; s.textBaseline = 'alphabetic'; s.fillText(text, pad, size * .86);
     const data = s.getImageData(0, 0, W, H).data;
-    const out = document.createElement('canvas'); const dpr = devicePixelRatio || 1;
-    out.width = Math.round(W * dpr); out.height = Math.round(H * dpr); out.style.width = W + 'px'; out.style.height = H + 'px';
-    const o = out.getContext('2d'); o.scale(dpr, dpr); o.fillStyle = fill;
-    for (let y = 0, cy = 0; y < H; y += cell, cy++) for (let x = 0, cx = 0; x < W; x += cell, cx++) {
-      let a = 0, n = 0; for (let yy = y; yy < Math.min(H, y + cell); yy++) for (let xx = x; xx < Math.min(W, x + cell); xx++) { a += data[(yy * W + xx) * 4 + 3]; n++; }
-      if (a / n / 255 > screenThresh(mode, cx, cy)) o.fillRect(x, y, cell, cell);
+    const cols = Math.ceil(W / cellCss), rows = Math.ceil(H / cellCss);
+    const out = document.createElement('canvas');
+    out.width = cols * cellPx; out.height = rows * cellPx;
+    out.style.width = +(out.width / dpr).toFixed(4) + 'px'; out.style.height = +(out.height / dpr).toFixed(4) + 'px';
+    const o = out.getContext('2d'); o.fillStyle = fill;
+    for (let cy = 0; cy < rows; cy++) {
+      const y0 = Math.floor(cy * cellCss), y1 = Math.min(H, Math.max(y0 + 1, Math.floor((cy + 1) * cellCss)));
+      for (let cx = 0; cx < cols; cx++) {
+        const x0 = Math.floor(cx * cellCss), x1 = Math.min(W, Math.max(x0 + 1, Math.floor((cx + 1) * cellCss)));
+        let a = 0, n = 0;
+        for (let yy = y0; yy < y1; yy++) for (let xx = x0; xx < x1; xx++) { a += data[(yy * W + xx) * 4 + 3]; n++; }
+        if (n && a / n / 255 > screenThresh(mode, cx, cy)) o.fillRect(cx * cellPx, cy * cellPx, cellPx, cellPx);
+      }
     }
     h1.textContent = ''; const sr = document.createElement('span'); sr.className = 'sr'; sr.textContent = text;
     h1.append(sr, out); if (ep) h1.append(ep);
@@ -220,6 +230,7 @@ kit.registerTheme({
   graph: 'pixelfield',
   reading: 'The book is printed in carbon. Your hand is pen blue — continuous tone, never dithered, including your memory. Each machine prints in its own risograph spot ink, screen, and typeface: Claude Code in vermilion halftone dots and Redaction serif, Codex in teal diagonal lines and Commit Mono, Antigravity in plum cross-dither and Space Grotesk. Inferred lines are marked as inferred beside each machine’s name. The colour bar at the right edge prints itself as you read.',
   slots: {
+    bar: kit.later(() => import('./bar.js').then((m) => m.bar)),
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     month: kit.later(() => import('./month.js').then((m) => m.month)),
     day: kit.later(() => Promise.all([import('./number.js'), document.fonts.load('700 100px "Newsreader"', '0123456789')]).then(([m]) => m.day)),
@@ -249,8 +260,12 @@ kit.registerTheme({
           ? { wide: w - plate(w, high) - 24, high: high * .78, leading: 1.08, lines: 5, sizes: [44, 38, 34, 30, 26, 22, 20, 18], breakLong: true, each: true }
           : { wide: w - plate(w, high) - 18, high: high * .72, leading: 1.1, lines: 5 },
         draw(w, b, { u, night, size, name: nameOf }) {
-          const mine = w.id.startsWith('ms-'), name = nameOf(w), dot = b.h > 260 * u ? 2 : 1, wide = plate(b.w / u, b.h / u) * u;
-          const c = h('canvas', { class: 'p-plate', 'data-picture': true, width: Math.round(wide / dot), height: Math.round(wide * 1.5 / dot) }); Object.assign(c.style, { width: c.width * dot + 'px', height: c.height * dot + 'px' });
+          const dpr = window.devicePixelRatio || 1;
+          const mine = w.id.startsWith('ms-'), name = nameOf(w), dotPx = b.h > 260 * u ? Math.max(2, Math.round(2 * dpr)) : Math.max(1, Math.floor(dpr)), wide = plate(b.w / u, b.h / u) * u;
+          const q = Math.round(dpr * 4), g = (a, z) => (z ? g(z, a % z) : a), step = Math.abs(dpr - q / 4) < .01 ? q / g(q, dotPx * 4) : 1;
+          const fit = (px) => Math.max(step, Math.round(px / step) * step);
+          const c = h('canvas', { class: 'p-plate', 'data-picture': true, width: fit(wide * dpr / dotPx), height: fit(wide * 1.5 * dpr / dotPx) });
+          Object.assign(c.style, { width: +(c.width * dotPx / dpr).toFixed(4) + 'px', height: +(c.height * dotPx / dpr).toFixed(4) + 'px' });
           const p = palette(night);
           const seedId = w.offered ? w.id + ' pull' : w.id;
           const hasPic = kit.hasPicture(w);
@@ -281,7 +296,8 @@ kit.registerTheme({
               },
             });
           }
-          return bare ? c : [c, h('span', { class: 'p-words' }, h('span', { class: 'p-title', style: { fontSize: size(w) + 'px' } }, name), mine ? null : h('span', { class: 'p-author' }, (w.authorSort || w.author || '').split(',')[0]))];
+          const authorText = (w.authorSort || w.author || '').split(',')[0];
+          return bare ? c : [c, h('span', { class: 'p-words' }, h('span', { class: 'p-title', ...runs(name, w.lang), style: { fontSize: size(w) + 'px' } }, name), mine ? null : h('span', { class: 'p-author', ...runs(authorText, w.lang) }, authorText))];
         },
         lit: (books, look, chosen) => { for (const { el: it, w } of books) it.querySelector('.p-plate').pull?.(w.id === chosen); },
       });
