@@ -53,7 +53,18 @@ export function makePlate(o) {
   stage.addEventListener('pointermove', (e) => { if (!hand) return; const dx = e.clientX - hand.x, dy = e.clientY - hand.y; hand.x = e.clientX; hand.y = e.clientY; hand.far += Math.abs(dx) + Math.abs(dy); if (k > 1.01 && hand.far > 5) { stage.classList.add('held'); x += dx; y += dy; put(true); } });
   const drop = () => { hand = null; stage.classList.remove('held'); }; stage.addEventListener('pointercancel', drop);
   stage.addEventListener('pointerup', (e) => { if (!hand) return; const { far } = hand; drop(); if (far > 5) return; const px = e.clientX - room.left, py = e.clientY - room.top; if (px >= x && px <= x + w * k && py >= y && py <= y + tall * k) look(px, py); else close(); });
-  stage.addEventListener('wheel', (e) => { if (!own) return; e.preventDefault(); if (e.ctrlKey) return to(k * Math.exp(-e.deltaY * .01), e.clientX - room.left, e.clientY - room.top, true); if (k > 1.01) { x -= e.deltaX; y -= e.deltaY; put(true); } }, { passive: false });
+  el.addEventListener('wheel', (e) => {
+    if (!own) return;
+    e.preventDefault();
+    const unit = [1, 16, 120][e.deltaMode] || 1;
+    const dx = e.deltaX * unit, dy = e.deltaY * unit;
+    if (e.ctrlKey) {
+      const px = clamp(e.clientX - room.left, 0, room.w);
+      const py = clamp(e.clientY - room.top, 0, room.h);
+      return to(k * Math.exp(-dy * .01), px, py, true);
+    }
+    if (k > 1.01) { x -= dx; y -= dy; put(true); }
+  }, { passive: false });
   const ro = new ResizeObserver(() => { if (own && el.classList.contains('here')) { measure(); put(true); } }); ro.observe(stage);
 
   const STEP = { ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };

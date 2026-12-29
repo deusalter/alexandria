@@ -77,36 +77,45 @@ export function makeOriginal(o) {
     return true;
   }
   let rolled = 0, rolledAt = -1e4, turnedDir = 0, lastWheelAt = -1e4, lastDelta = 0, trackpad = false, padLocked = false, pinchAcc = 0;
-  stage.addEventListener('wheel', (e) => {
+  el.addEventListener('wheel', (e) => {
+    if (!open) return;
     if (e.ctrlKey) {
       e.preventDefault();
-      pinchAcc += e.deltaY;
+      const unit = [1, 16, 120][e.deltaMode] || 1;
+      pinchAcc += e.deltaY * unit;
       if (Math.abs(pinchAcc) >= 24) { const step = pinchAcc < 0 ? 1 : -1; pinchAcc = 0; size_(step); }
       return;
     }
+    if (!stage.contains(e.target)) return;
     const unit = [1, 32, stage.clientHeight || 600][e.deltaMode] || 1;
     const dx = e.deltaX * unit, dy = e.deltaY * unit;
-    if (!dy || Math.abs(dx) > Math.abs(dy)) return;
-    const d = dy > 0 ? 1 : -1, t = performance.now();
-    if (!far(d)) { rolled = 0; padLocked = false; return; }
-    const gap = t - lastWheelAt, abs = Math.abs(dy), prevDir = lastDelta > 0 ? 1 : lastDelta < 0 ? -1 : 0, reversed = prevDir !== 0 && d !== prevDir;
+    const horiz = Math.abs(dx) > Math.abs(dy);
+    if (horiz) {
+      if (stage.scrollWidth > stage.clientWidth + 2) return;
+      e.preventDefault();
+    } else if (!dy) return;
+    const delta = horiz ? dx : dy;
+    const d = delta > 0 ? 1 : -1, t = performance.now();
+    if (!horiz && !far(d)) { rolled = 0; padLocked = false; return; }
+    const gap = t - lastWheelAt, abs = Math.abs(delta), prevDir = lastDelta > 0 ? 1 : lastDelta < 0 ? -1 : 0, reversed = prevDir !== 0 && d !== prevDir;
     if (gap >= 360 || (gap >= 160 && (!padLocked || (Math.abs(lastDelta) <= 24 && abs >= Math.abs(lastDelta) * 1.4)))) { rolled = 0; trackpad = false; padLocked = false; lastDelta = 0; }
-    const stepped = e.deltaMode !== 0 || (e.deltaX === 0 && abs >= 80 && Number.isInteger(e.deltaY) && (abs % 50 === 0 || abs % 60 === 0) && (!lastDelta || gap >= 30));
+    const stepped = e.deltaMode !== 0 || (!horiz && e.deltaX === 0 && abs >= 80 && Number.isInteger(e.deltaY) && (abs % 50 === 0 || abs % 60 === 0) && (!lastDelta || gap >= 30));
     if (reversed) { rolled = 0; padLocked = false; }
     if (stepped && !trackpad) {
-      lastWheelAt = t; lastDelta = dy; rolled = 0; rolledAt = t; turnedDir = d; padLocked = true;
-      go(n + d, d);
+      lastWheelAt = t; lastDelta = delta; rolled = 0; rolledAt = t; turnedDir = d; padLocked = true;
+      go(n + d, horiz ? 0 : d);
       return;
     }
     trackpad = true;
     const freshPush = padLocked && !reversed && gap > 90 && abs > Math.abs(lastDelta) * 1.6 && abs >= 24;
     if (freshPush) { padLocked = false; rolled = 0; }
-    lastWheelAt = t; lastDelta = dy;
+    lastWheelAt = t; lastDelta = delta;
     if (padLocked) return;
-    rolled += dy;
-    if (Math.abs(rolled) >= 120 && (d !== turnedDir || t - rolledAt > 220)) {
+    rolled += delta;
+    const thresh = horiz ? 50 : 120;
+    if (Math.abs(rolled) >= thresh && (d !== turnedDir || t - rolledAt > 220)) {
       rolled = 0; rolledAt = t; turnedDir = d; padLocked = true;
-      go(n + d, d);
+      go(n + d, horiz ? 0 : d);
     }
   }, { passive: false });
 
