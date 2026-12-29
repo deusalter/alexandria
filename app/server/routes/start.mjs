@@ -60,28 +60,15 @@ export const routes = [
       const row = await readJsonBody(req);
       if (!valid(row)) return sendJson(res, 400, { error: 'Invalid page counts.' });
       const { id, key, layout, pages, exact } = row;
-      const isComplete = r => Array.isArray(r.exact) && r.exact.length > 0 && r.exact.every(n => n !== null);
       const save = pending.then(async () => {
         const rows = await pageCounts(archiveDir);
-        const incoming = { id, key, layout, pages, exact };
-        const sameAll = [incoming, ...rows.filter(old => old.id === id && old.key !== key)];
-        const sameComplete = sameAll.filter(isComplete).slice(0, 6);
-        const samePartial = sameAll.filter(r => !isComplete(r)).slice(0, Math.max(1, 6 - sameComplete.length));
-        const sameKept = isComplete(incoming)
-          ? [...sameComplete, ...samePartial]
-          : [incoming, ...sameComplete, ...samePartial.filter(r => r !== incoming)].slice(0, Math.max(6, 1 + sameComplete.length));
-        const next = [];
-        let entries = 0;
-        const push = (r) => {
-          if (next.length >= 256 || entries + r.pages.length > 100000) return false;
-          next.push(r);
-          entries += r.pages.length;
-          return true;
-        };
-        for (const r of sameKept) push(r);
+        const next = [{ id, key, layout, pages, exact }];
+        let same = 1, entries = pages.length;
         for (const old of rows) {
-          if (old.id === id) continue;
-          if (!push(old)) break;
+          if (old.id === id && (old.key === key || ++same > 4)) continue;
+          if (next.length >= 256 || entries + old.pages.length > 100000) break;
+          next.push(old);
+          entries += old.pages.length;
         }
         await atomicWriteFile(cacheFile(archiveDir), JSON.stringify(next));
       });

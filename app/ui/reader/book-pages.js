@@ -2,7 +2,6 @@
 // refined smoothly in idle slices (< 50ms, never while a leaf turns), cached per book + type + window,
 // and monotonically anchored so the page under your eyes never jumps.
 import { rangeOf } from './offsets.js';
-import { hyphenatorHere } from './hyphenate.js';
 
 import { cachedCount, calibratedCpp as computeCalibratedCpp, charsPerPage, countKey, estimatePages, keepCount } from '../js/places/book-pages-count.js';
 
@@ -433,22 +432,17 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     if (measureBox && measureBox.isConnected) return measureBox;
     const sp = setMetrics(), t = flow.type;
     const activeCol = flow.active?.col;
-    const activeBlk = activeCol?.querySelector('p.blk') || activeCol;
-    const cs = activeBlk ? getComputedStyle(activeBlk) : null;
+    const cs = activeCol ? getComputedStyle(activeCol) : null;
     const col = document.createElement('div');
     const box = document.createElement('div');
     box.setAttribute('aria-hidden', 'true');
     box.inert = true;
-    const docLang = flow.active?.own?.lang || book.lang || 'en';
-    const docDir = flow.active?.own?.dir || 'ltr';
     // Neutral offscreen container with strict containment and no .page/.book/.blk classes
     // so measuring idle chapters never invalidates theme or :has(.book) rules on the live chapter.
     box.style.cssText = 'position:fixed;left:-100000px;top:-100000px;visibility:hidden;pointer-events:none;contain:strict;z-index:-1;overflow:hidden;';
     box.style.width = sp.measure + 'px';
     box.style.height = sp.pageH + 'px';
-    col.lang = docLang;
-    col.dir = docDir;
-    col.style.cssText = 'box-sizing:border-box;margin:0;padding:0;column-fill:auto;word-break:normal;overflow-wrap:break-word;text-align-last:start;widows:2;orphans:2;';
+    col.style.cssText = 'box-sizing:border-box;margin:0;padding:0;column-fill:auto;word-break:normal;overflow-wrap:break-word;';
     col.style.width = sp.measure + 'px';
     col.style.height = sp.pageH + 'px';
     col.style.columnWidth = sp.measure + 'px';
@@ -458,18 +452,12 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     col.style.lineHeight = sp.line + 'px';
     col.style.fontWeight = cs?.fontWeight || '400';
     if (cs?.fontSizeAdjust && cs.fontSizeAdjust !== 'none') col.style.fontSizeAdjust = cs.fontSizeAdjust;
-    if (cs?.fontOpticalSizing) col.style.fontOpticalSizing = cs.fontOpticalSizing;
-    if (cs?.fontKerning) col.style.fontKerning = cs.fontKerning;
-    if (cs?.fontVariantNumeric && cs.fontVariantNumeric !== 'normal') col.style.fontVariantNumeric = cs.fontVariantNumeric;
-    if (cs?.fontFeatureSettings && cs.fontFeatureSettings !== 'normal') col.style.fontFeatureSettings = cs.fontFeatureSettings;
-    if (cs?.fontVariationSettings && cs.fontVariationSettings !== 'normal') col.style.fontVariationSettings = cs.fontVariationSettings;
     col.style.letterSpacing = cs?.letterSpacing || 'normal';
-    col.style.wordSpacing = t.edge === 'ragged' ? 'normal' : (typeof flow.geo?.close === 'number' ? flow.geo.close + 'em' : (cs?.wordSpacing || 'normal'));
+    col.style.wordSpacing = cs?.wordSpacing || 'normal';
     col.style.textAlign = t.edge === 'ragged' ? 'start' : 'justify';
-    col.style.hyphens = t.edge === 'ragged' ? 'none' : 'manual';
+    col.style.hyphens = t.edge === 'ragged' ? 'none' : 'auto';
     box.append(col);
     box._col = col;
-    box._indent = (cs?.getPropertyValue('--indent') || '').trim() || '1.35em';
     document.body.append(box);
     measureBox = box;
     return box;
@@ -500,57 +488,36 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     const box = ensureMeasureBox();
     const col = box._col;
     const ch = chapters[idx];
-    const chLang = ch.lang || flow.active?.own?.lang || book.lang || 'en';
-    col.lang = chLang;
-    const hy = flow.type.edge === 'ragged' ? null : hyphenatorHere(chLang);
-    const soften = (s) => (hy ? hy.soften(s) : s);
-    const indent = box._indent || '1.35em';
     const frag = document.createDocumentFragment();
     const head = document.createElement('div');
-    const padTop = Math.min(sp.line * 3, sp.pageH * 0.16);
-    const titleLines = ch.title ? Math.max(1, Math.ceil(ch.title.length / 24)) : 1;
-    const rawHead = padTop + sp.line * (idx === 0 ? 7.5 + titleLines : 2.5 + titleLines) + sp.line * 2;
-    const headH = Math.ceil(rawHead / Math.max(1, sp.line)) * sp.line;
-    head.style.cssText = `height:${headH}px;margin:0;break-inside:avoid;`;
+    const headLines = idx === 0 ? 7 : 5;
+    const headH = Math.max(sp.line * headLines, Math.round(sp.line * (headLines + (ch.title && ch.title.length > 36 ? 1 : 0))));
+    head.style.cssText = `height:${headH}px;margin:0 0 ${sp.line}px;break-inside:avoid;`;
     frag.append(head);
 
-    let noIndent = true;
+    let firstPara = true;
     for (const b of blocks) {
       if (b.duplicateTitle) continue;
       if (b.page || b.pageLabel || b.pageBreaks?.length) seenPrintPages = true;
       if (b.kind === 'h') {
         const el = document.createElement('div');
-        el.style.cssText = `margin:${Math.round(sp.line * 1.6)}px 0 ${Math.round(sp.line * 0.4)}px;font-weight:600;text-align:start;text-indent:0;break-after:avoid;`;
+        el.style.cssText = `margin:${sp.line}px 0 ${Math.round(sp.line * 0.5)}px;font-weight:600;break-after:avoid;`;
         el.textContent = blockText(b);
         frag.append(el);
-        noIndent = true;
-      } else if (b.kind === 'break') {
-        const el = document.createElement('div');
-        el.style.cssText = `height:${sp.line * 2}px;`;
-        frag.append(el);
-        noIndent = true;
       } else if (b.kind === 'verse' || Array.isArray(b.lines)) {
         const st = document.createElement('div');
-        st.style.cssText = `margin:${sp.line}px 0;white-space:pre-wrap;text-align:start;text-indent:0;break-inside:avoid;`;
+        st.style.cssText = `margin:${Math.round(sp.line * 0.5)}px 0;white-space:pre-wrap;`;
         st.textContent = (b.lines || []).map((l) => (typeof l === 'string' ? l : l.text || '')).join('\n');
         frag.append(st);
-        noIndent = false;
       } else if (b.picture || b.kind === 'fig' || b.kind === 'pdf-page') {
         const fig = document.createElement('div');
         fig.style.cssText = `margin:${sp.line}px 0;height:${Math.min(sp.pageH * 0.65, 320)}px;break-inside:avoid;`;
         frag.append(fig);
-        noIndent = true;
-      } else if (b.kind === 'quote') {
-        const q = document.createElement('p');
-        q.style.cssText = `margin:${Math.round(sp.line * 0.5)}px 1.9em;font-size:0.94em;text-indent:0;`;
-        q.textContent = soften(blockText(b));
-        frag.append(q);
-        noIndent = false;
       } else {
         const p = document.createElement('p');
-        p.style.cssText = noIndent ? 'margin:0;text-indent:0;' : `margin:0;text-indent:${indent};`;
-        noIndent = false;
-        p.textContent = soften(blockText(b));
+        p.style.cssText = firstPara ? 'margin:0;text-indent:0;' : 'margin:0;text-indent:1.5em;';
+        firstPara = false;
+        p.textContent = blockText(b);
         frag.append(p);
       }
     }
@@ -680,13 +647,10 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
 
   function exactPagesOf(P) {
     if (!P) return { count: 1, exact: false };
-    // A chapter actually laid out in turned pages always gives the real count (replaces any earlier quiet offscreen count).
-    if (flow.type.turned && P.page?.isConnected && (P.wordPages || P.pages)) {
-      return { count: Math.max(1, P.wordPages || P.pages || 1), exact: true };
-    }
     const idx = model.indexOf(P.id);
     const cached = idx >= 0 ? model.exactOf(idx) : null;
     if (cached != null) return { count: cached, exact: true };
+    if (flow.type.turned) return { count: Math.max(1, P.wordPages || P.pages || 1), exact: true };
     const sp = setMetrics();
     // Never create or style DOM synchronously on chapter open or mark in scrolled mode:
     // use line-aware block math immediately and refine offscreen during genuine idle time.
@@ -725,17 +689,13 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     }
     lastChapterId = P.id;
     const prevCached = model.exactCount;
-    const prevExact = model.exactOf(idx);
-    const prevTotal = model.total;
     if (measured.exact) {
       estimatedInIdle.delete(idx);
       model.record(idx, measured.count, kind);
     } else {
       model.recordEstimate(idx, measured.count, kind);
     }
-    const reconciled = measured.exact && prevExact !== measured.count;
-    if (model.exactCount !== prevCached || reconciled || layoutChanged || kind !== 'active') writeCache(currentKey);
-    if (reconciled && model.total !== prevTotal) onUpdate?.();
+    if (model.exactCount !== prevCached || layoutChanged || kind !== 'active') writeCache(currentKey);
     if (!model.complete) scheduleIdle();
   }
 

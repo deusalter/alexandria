@@ -5065,6 +5065,7 @@ export class ArchiveIndex extends EventEmitter {
           ref: anchorRaw.ref || anchorRaw.block || anchorRaw.textId || null,
           ...(typeof anchorRaw.textId === 'string' && { textId: anchorRaw.textId }),
           ...(typeof anchorRaw.block === 'string' && { block: anchorRaw.block }),
+          ...(Number.isInteger(anchorRaw.start) && anchorRaw.start >= 0 && { start: anchorRaw.start }),
           ...(Array.isArray(anchorRaw.blockRefs) && { blockRefs: anchorRaw.blockRefs }),
           ...(anchorRaw.chosen === true && { chosen: true }),
           quote: typeof anchorRaw.quote === 'string' ? anchorRaw.quote : '',
