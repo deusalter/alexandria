@@ -3,6 +3,7 @@
 import { offerSkills, ruleLine } from '../js/project-rules.js';
 import { addressee, withoutHandle } from '../js/card.js';
 import { h } from '../js/dom.js';
+import { drawWho } from '../js/who.js';
 import { quoted } from './back.js';
 import { comingBack, getOne, NO_AGENT } from '../js/no-agent.js';
 import { makeChoices } from './read-picker.js';
@@ -141,8 +142,11 @@ export function makeAsking(o) {
   const pickWho = (id, by) => { if (team) { const next = team.includes(id) ? team.filter((x) => x !== id) : agents.filter((x) => x === id || team.includes(x)); if (next.length === 1) { agent = next[0]; team = null; } else team = next; look(); } else { agent = id; if (against) look(); } if (addressee(line.value)) { line.value = withoutHandle(line.value); grow(); } whom(); (by ? line : who.querySelector(`[data-agent=${team ? id : agent}]`)).focus({ preventScroll: true }); };
   function joined(by) { team = team ? null : [...agents]; if (addressee(line.value)) { line.value = withoutHandle(line.value); grow(); } whom(); if (team || against) look(); (by ? line : who.querySelector('.thr-together')).focus({ preventScroll: true }); }
   function whom() {
-    who.setAttribute('role', team ? 'group' : 'radiogroup'); const calls = (team ? plan?.agents?.join() === team.join() : against && plan?.against && !plan.agents) && plan?.calls, at = who.contains(document.activeElement) && (document.activeElement.dataset.agent || 'together');
-    who.replaceChildren(...(agents || []).map((a) => { const on = team ? team.includes(a) : a === agent; return h('button', { type: 'button', role: team ? 'checkbox' : 'radio', class: 'mk-name', 'data-agent': a, 'aria-checked': String(on), tabindex: team || on ? '0' : '-1', onclick: (e) => pickWho(a, e.detail) }, o.agentName(a).replace(/ Code$/, '')); }), agents?.length > 1 ? h('button', { type: 'button', role: 'switch', class: 'thr-together', 'aria-checked': String(!!team), onclick: (e) => joined(e.detail) }, 'Team') : '', calls ? h('span', { class: 'thr-calls' }, calls === 1 ? '1 call' : `at most ${calls} calls`) : '');
+    const calls = (team ? plan?.agents?.join() === team.join() : against && plan?.against && !plan.agents) && plan?.calls, at = who.contains(document.activeElement) && (document.activeElement.dataset.agent || 'together');
+    drawWho(who, {
+      agents: agents || [], agent, team, project: true, name: id => o.agentName(id).replace(/ Code$/, ''),
+      pick: pickWho, together: joined, calls: calls && (calls === 1 ? '1 call' : `at most ${calls} calls`),
+    });
     showCheck();
     if (at) who.querySelector(at === 'together' ? '.thr-together' : `[data-agent=${at}]`)?.focus({ preventScroll: true }); el.dataset.agent = (team ? team[0] : agent) || '';
     actions();

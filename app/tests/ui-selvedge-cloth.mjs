@@ -25,7 +25,7 @@ try {
 await check('a draft: as deep as each chapter is long, bare below for what is missing, and true again after you write', async () => {
   const p = await open(`studio/${MS}/02`); await until(p, () => window.AX?.state.page?.view); await p.keyboard.press('Alt+c'); await until(p, () => document.querySelector('.sv-cloth')?.dataset.ends);
   let c = await cloth(p); near(c.ends, [1 / 6, 4 / 6, 1], .002, 'the bands'); equal([c.to, c.here, c.hidden], [1, 1, 'true']); equal(Math.round(c.high), Math.round(c.panel), 'from top to bottom'); near(await painted(p, 'here'), [1 / 6, 4 / 6], .01, 'the marigold');
-  await p.fill('[aria-label="Words you want in the whole"]', '1200'); await p.keyboard.press('Tab'); await until(p, () => document.querySelector('.sv-cloth')?.dataset.to === '0.5000'); c = await cloth(p); near(c.ends, [1 / 12, 4 / 12, 6 / 12], .002, 'with 1200 wanted'); near(await painted(p, 'woven'), [0, .5], .01, 'woven');
+  await p.click('.pp-book-more'); await p.fill('[aria-label="Words you want in the whole"]', '1200'); await p.keyboard.press('Tab'); await until(p, () => document.querySelector('.sv-cloth')?.dataset.to === '0.5000'); c = await cloth(p); near(c.ends, [1 / 12, 4 / 12, 6 / 12], .002, 'with 1200 wanted'); near(await painted(p, 'woven'), [0, .5], .01, 'woven');
   await p.evaluate((w) => { const v = AX.state.page.view; v.dispatch({ changes: { from: v.state.doc.toString().indexOf('word'), insert: w + ' ' } }); }, many(300).slice(0, -1)); await until(p, () => document.querySelector('.sv-cloth')?.dataset.to === '0.7500'); c = await cloth(p); near(c.ends, [4 / 12, 7 / 12, 9 / 12], .002, 'after 300 words more in the first');
 });
 
