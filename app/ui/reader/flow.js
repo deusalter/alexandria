@@ -148,7 +148,13 @@ export function makeFlow(scroller, o) {
     return g;
   }
   // How the pages lie, for what stands on them: the ribbon hangs between the words and what is written beside them.
-  function lie() { const s = scroller.parentElement; s.classList.toggle('turning', type.turned); s.classList.toggle('full-book', !!geo.fullBook); s.style.setProperty('--ribbon', Math.round(geo.fullBook ? (geo.W + geo.open) / 2 + 22 * geo.scale : (geo.W + geo.open + (geo.narrow ? 30 : geo.gutter)) / 2) + 'px'); }
+  function lie() {
+    const s = scroller.parentElement; s.classList.toggle('turning', type.turned); s.classList.toggle('full-book', !!geo.fullBook);
+    const rOff = geo.fullBook ? (geo.W + geo.open) / 2 + 22 * geo.scale : (geo.W + geo.open + (geo.narrow ? 30 : geo.gutter)) / 2;
+    const lOff = geo.fullBook ? (geo.W - geo.open) / 2 - 22 * geo.scale : (geo.W - geo.open - (geo.narrow ? 30 : geo.gutter)) / 2;
+    s.style.setProperty('--ribbon', Math.round(rOff) + 'px');
+    s.style.setProperty('--ribbon-left', Math.round(Math.max(12 * geo.scale, lOff)) + 'px');
+  }
   function dress(P) {
     const g = geo, s = P.page.style; s.removeProperty('--sink'); s.setProperty('--close', g.close + 'em');
     s.setProperty('--read', g.read + 'px'); s.setProperty('--line', g.line + 'px'); s.setProperty('--measure', g.measure + 'px');
@@ -244,8 +250,20 @@ export function makeFlow(scroller, o) {
     if (chapter.titlePage) page.classList.add('title-leaf');
     const head = setOpening({ label: chapter.label ?? inf.label, title, lang: chapter.lang, way: differing([title], own)[0], drawn: !theirs(chapter.blocks), book: !chapter.titlePage && chapter.id === order[0] && bookOn(o.book, chapter, title) }); P.title = title; if (!title && !chapter.label && !inf.label) col.setAttribute('aria-label', 'Chapter');
     // Where the keyboard comes back to: a passage, or the chapter's name. The whole chapter would do for the keys, but a screen reader is silent there.
-    P.land = (block) => {
+    const clearQuiet = (at) => {
+      delete at.dataset.quietFocus;
+      if (at._quietWake) { at.removeEventListener('focusout', at._quietWake); at.removeEventListener('keydown', at._quietWake); at._quietWake = null; }
+    };
+    P.land = (block, { quiet = false } = {}) => {
       const el = (block != null && P.blocks.get(block)?.el) || head.querySelector('.text-title'), at = el?.textContent.trim() ? el : col;
+      clearQuiet(at);
+      if (quiet) {
+        at.dataset.quietFocus = '';
+        const wake = (e) => { if (e.type === 'keydown' && /^(Escape|Shift|Control|Alt|Meta)$/.test(e.key)) return; clearQuiet(at); };
+        at._quietWake = wake;
+        at.addEventListener('focusout', wake);
+        at.addEventListener('keydown', wake);
+      }
       at.tabIndex = -1; at.focus({ preventScroll: true });
     };
     // Keep the anchor used by pagination, without an opening or drop capital.
@@ -398,7 +416,7 @@ export function makeFlow(scroller, o) {
     const x = P.blocks.get(id); if (!x || x.skipped) return;
     const el = setBlock(x.b, { soften: softenOf(P, x.b, x.way), way: x.way, lang: P.chapter.lang, marks: marks.get(id), asset: o.asset, keys: o.keys, cut: P.cut, n: x.n, leaves: x.leaves });
     const is = ['first', 'drop', 'speech', 'stage', 'own-letter', 'on-colour'].filter((c) => x.el.classList.contains(c)); if (is.length) opening(el, ...is);
-    const had = x.el === document.activeElement; x.el.replaceWith(el); const was = (P.kept || []).filter((k) => k.el === x.el); x.el = el; if (was.length) { P.kept = P.kept.filter((k) => !was.includes(k)); for (const off of new Set(was.map((k) => k.off))) whole(P, el, off); } if (had) P.land(id);
+    const had = x.el === document.activeElement, wasQuiet = had && x.el.hasAttribute('data-quiet-focus'); x.el.replaceWith(el); const was = (P.kept || []).filter((k) => k.el === x.el); x.el = el; if (was.length) { P.kept = P.kept.filter((k) => !was.includes(k)); for (const off of new Set(was.map((k) => k.off))) whole(P, el, off); } if (had) P.land(id, { quiet: wasQuiet });
     if (P.setting && el.matches('p.blk, .blk-quote')) set(P, [el]);
     for (const s of ['left', 'right']) for (const it of P.items[s]) if (it.block === id) it.anchor = it.find?.() || el; else if (it.kind === 'book' && !it.anchor?.isConnected) it.anchor = P.col.querySelector(`.fnref[data-note="${CSS.escape(it.id)}"]`);
     if (type.turned && P === active) leafBed.invalidate();
@@ -455,8 +473,42 @@ export function makeFlow(scroller, o) {
     for (const it of P.items.right) if ((!geo.fullBook && geo.narrow) || it.el.classList.contains('under')) { delete it.el.dataset.no; const m = it.last?.(); if (m) delete m.dataset.no; }   // under its line it needs no number
     for (const it of P.items.left) if ((!geo.fullBook && geo.narrow) || it.el.classList.contains('under')) it.el.querySelector('.who-no')?.remove();
     outside(P);
-    if (!geo.narrow) layoutMargins(P, { view: view(P) });
-    else if (geo.fullBook) {
+    if (!geo.narrow) {
+      for (const side of ['left', 'right']) for (const it of P.items[side]) {
+        it.el.querySelector(':scope > .edge-sign-btn')?.remove();
+        it.el.classList.remove('is-sign-open');
+        const gt = it.el.querySelector(':scope > .gloss-toggle');
+        if (gt && gt._narrowLabel) { gt.removeAttribute('aria-label'); delete gt._narrowLabel; }
+      }
+      layoutMargins(P, { view: view(P) });
+    } else if (geo.fullBook) {
+      for (const side of ['left', 'right']) for (const it of P.items[side]) {
+        if (it.el.classList.contains('under')) continue;
+        if (it.el.matches('.gloss:is([data-taken], [data-two]), .cf')) {
+          if (!it.el.querySelector(':scope > .edge-sign-btn')) {
+            const who = it.el.querySelector('.who')?.textContent?.trim();
+            const label = it.el.matches('.cf')
+              ? (it.el.getAttribute('aria-label') || 'Open returning note')
+              : (who ? `Open ${who}` : 'Open agent note');
+            const btn = h('button', {
+              type: 'button',
+              class: 'edge-sign-btn',
+              'aria-label': label,
+              'aria-expanded': 'false',
+              title: label,
+              onclick: (e) => { e.stopPropagation(); o.openMarginCard?.(P, it, btn); },
+            });
+            it.el.prepend(btn);
+          }
+        } else if (it.el.matches('.gloss:not(.ex-sign)')) {
+          const gt = it.el.querySelector(':scope > .gloss-toggle');
+          if (gt && !gt.hasAttribute('aria-label')) {
+            const label = gt.title || (it.el.querySelector('.who')?.textContent?.trim() ? `Open ${it.el.querySelector('.who').textContent.trim()}` : 'Open answer');
+            gt.setAttribute('aria-label', label);
+            gt._narrowLabel = true;
+          }
+        }
+      }
       layoutMargins(P, { view: view(P), tethers: false, skipBook: true });
       // On narrow full-book pages, keep closed saved notes out of the text overlay until their mark is clicked (preserving _shown/_top for themes).
       for (const it of P.items.right) {
@@ -466,7 +518,13 @@ export function makeFlow(scroller, o) {
       }
       P.tethers.replaceChildren();
     }
-    else P.tethers.replaceChildren();
+    else {
+      for (const side of ['left', 'right']) for (const it of P.items[side]) {
+        it.el.querySelector(':scope > .edge-sign-btn')?.remove();
+        it.el.classList.remove('is-sign-open');
+      }
+      P.tethers.replaceChildren();
+    }
     P.furniture.replaceChildren(); P.progress = progress(P); o.furniture?.(P); o.opens?.(P); P.end?.placed();
     // What a theme fixes to the window's edge is there for one chapter at a time: the one you read.
     for (const e of P.furniture.children) e.classList.toggle('at-edge', getComputedStyle(e).position === 'fixed');
@@ -654,6 +712,7 @@ export function makeFlow(scroller, o) {
   const hold = (p) => { held = p; still = scroller.scrollTop; tall = scroller.scrollHeight; into = still - active.page.offsetTop; };
   function place() {
     if (!active) return null;
+    if (!scroller.isConnected) return known;
     if (carrying && strayed()) scroller.scrollTop = still;
     if (strayed()) held = null;
     if (held && held.textId === active.id) return { ...held, ...leaf(), book: bookPlace(), title: active.title };
@@ -679,7 +738,7 @@ export function makeFlow(scroller, o) {
   const know = () => { pin(); known = place(); stood = standing(known); still = scroller.scrollTop; tall = scroller.scrollHeight; into = still - active.page.offsetTop; };
   // Taken off the page and put on it again, everything the browser had scrolled is back at its beginning: the reader is not.
   function rejoin() { if (!active) return; if (type.turned) active.col.scrollLeft = to(active, sheet); else if (strayed()) scroller.scrollTop = still; }
-  let told = 0; const tell = () => { cancelAnimationFrame(told); told = requestAnimationFrame(() => { if (dead || !active || resized()) return; const went = strayed(); know(); o.onPlace?.(known, went); }); };   // went: by the reader's own hand since the page was set
+  let told = 0; const tell = () => { cancelAnimationFrame(told); told = requestAnimationFrame(() => { if (dead || !active || !scroller.isConnected || scroller.clientWidth < 1 || scroller.clientHeight < 1 || resized()) return; const went = strayed(); know(); o.onPlace?.(known, went); }); };   // went: by the reader's own hand since the page was set
 
   function sheetOf(P, r) { const c = P.col.getBoundingClientRect(), from = rtl(P) ? c.right - r.right - P.col.scrollLeft : r.left - c.left + P.col.scrollLeft; return clamp(Math.floor((from + 2) / stride()), 0, P.sheets - 1); }
   function reveal(P, range, { top = .28 } = {}) {
@@ -775,6 +834,7 @@ export function makeFlow(scroller, o) {
   function unfold(P) { compose(P); settle(P); }
   // Anything that changes the setting keeps the reader on the same words.
   function reflow(given, gone = false) {   // gone: the reader has just gone on from what was chosen
+    if (!scroller.isConnected || scroller.clientWidth < 1 || scroller.clientHeight < 1) return;
     arrive(); const off = !given && active && strayed() ? into + scroller.scrollTop - still : into, at = given || (active && place()), kept = at?.top !== undefined || scroller.parentElement.classList.contains('turning') ? null : !given ? standing(at) : given === known ? stood : null;   // off: how far into the chapter, also when the reader has just moved and the browser has not said so
     scroller.parentElement.classList.toggle('turning', type.turned); if (type.turned) scroller.scrollTop = 0; geo = geometry(); size = scroller.clientWidth * 1e5 + scroller.clientHeight;   lie();   // measured as it will stand: turned pages are higher than the scrolled one
     leafBed.invalidate();
@@ -818,12 +878,13 @@ export function makeFlow(scroller, o) {
   // meanwhile, and then the page stands at its very end; anywhere else it is you who moved it, in the same moment, and that stands. In a low
   // window the name of a chapter is smaller: the end is then where the text or the window had one of its two heights, whichever came first.
   function resized() {
+    if (!scroller.isConnected || scroller.clientWidth < 1 || scroller.clientHeight < 1) return false;
     const k = scroller.clientWidth * 1e5 + scroller.clientHeight; if (k === size || !geo) return false; const was = size % 1e5; size = k;
     const y = scroller.scrollTop, now = scroller.scrollHeight, high = scroller.clientHeight, cutShort = y < still && (y >= now - high - 2 || [now - was, tall - was, tall - high].some((end) => Math.abs(y - end) < 3));
     reflow(!carrying && strayed() && !cutShort ? null : heldForActive()); return true;
   }
   const onScroll = () => {
-    cut(); if (type.turned) return;
+    cut(); if (type.turned || !scroller.isConnected) return;
     if (resized()) return;
     if (carrying) {
       if (strayed()) scroller.scrollTop = still;
@@ -839,7 +900,8 @@ export function makeFlow(scroller, o) {
   // and the pages stand cut in two. The page it is on is opened instead.
   const onFocus = (e) => {
     const P = active, el = e.target; if (!type.turned || !P || el === P.col || !P.col.contains(el)) return;
-    requestAnimationFrame(() => { if (dead || active !== P || document.activeElement !== el || (!leafBed.busy && Math.abs(P.col.scrollLeft - to(P, sheet)) < 2 && seen(P, el))) return; held = null; reveal(P, el); });
+    const atSheet = sheet;
+    requestAnimationFrame(() => { if (dead || active !== P || document.activeElement !== el || sheet !== atSheet || (!leafBed.busy && Math.abs(P.col.scrollLeft - to(P, sheet)) < 2 && seen(P, el))) return; held = null; reveal(P, el); });
   };
   scroller.addEventListener('focusin', onFocus);
   // A face can arrive for the title or even for a different screen. Recheck
@@ -894,6 +956,6 @@ export function makeFlow(scroller, o) {
   let size = 0; const ro = new ResizeObserver(() => { resized(); });
   scroller.parentElement.classList.toggle('turning', type.turned); geo = geometry(); size = scroller.clientWidth * 1e5 + scroller.clientHeight; lie(); ro.observe(scroller);
 
-  return { go, turn, turnSelecting, arrive, ending, edge, place, rejoin, settle, unfold, stay, setType, reflow, reveal, add, drop, swap, replaceBlock, updateChapter, poseLeaf: (u, d) => leafBed.pose(u, d), get leafStats() { return leafBed.stats; }, syncFolios: () => leafBed.sync(), progressOf: (P) => (P ? progress(P) : 0), get active() { return active; }, get sheetIndex() { return sheet; }, get leafBusy() { return leafBed.busy; }, get type() { return type; }, get geo() { return geo; }, get rtl() { return !!active && rtl(active); }, near, order, pageOf: (id) => { const P = pages.get(id); return P?.page ? P : null; },
+  return { go, turn, turnSelecting, arrive, ending, edge, place, rejoin, settle, unfold, stay, setType, reflow, reveal, add, drop, swap, replaceBlock, updateChapter, poseLeaf: (u, d) => leafBed.pose(u, d), get leafStats() { return leafBed.stats; }, syncFolios: () => leafBed.sync(), progressOf: (P) => (P ? progress(P) : 0), scroller, get active() { return active; }, get sheetIndex() { return sheet; }, get leafBusy() { return leafBed.busy; }, get type() { return type; }, get geo() { return geo; }, get rtl() { return !!active && rtl(active); }, near, order, pageOf: (id) => { const P = pages.get(id); return P?.page ? P : null; },
     destroy() { dead = true; if (!o.beside) { document.documentElement.classList.remove('book-pages', 'book-edge'); } leafBed.destroy(); endCarry(); clearTimeout(wheelTimer); ro.disconnect(); above.disconnect(); document.fonts.removeEventListener('loadingdone', faces); scroller.removeEventListener('scroll', onScroll); scroller.removeEventListener('focusin', onFocus); scroller.removeEventListener('wheel', onWheel); scroller.removeEventListener('scrollend', onScrollEnd); for (const ev of ['pointerdown', 'touchstart']) scroller.removeEventListener(ev, endCarry); window.removeEventListener('keydown', endCarry); cancelAnimationFrame(told); pages.clear(); } };
 }

@@ -3,6 +3,7 @@
 import { enc } from '../js/address.js';
 import { afterYou, onFiles } from '../js/bus.js';
 import { shape } from '../js/dom.js';
+import { calm, closeButton, registerOverlay } from '../js/overlay.js';
 import { h } from '../reader/set.js';
 import { bodyOf, indexAt, section, sectionOf, sections } from './text.js';
 import { stops, thickness, yarn } from './strand.js';
@@ -18,7 +19,8 @@ export function makePeople(o) {
   const st = () => o.view.state, url = `/api/manuscripts/${encodeURIComponent(o.id)}/people`, KEPT = 'people.' + o.id; let open = false, from = null, asked = 0, data = null, rows = [], on = null, stop = 0, drawn = new Set(o.store.get(KEPT, [])), whole = null, geo = null, typed = '', typing = 0, lettered = false, told = false; const before = [];
   const odd = makeDisagreements({ id: o.id, api: o.api, view: o.view, draft: o.draft, store: o.store, agents: o.agents, say: o.say, shown: () => open, drawn: (name) => { if (open && data) { if (name && on === name) { stop = null; small = null; } draw(); } }, see: (name) => { o.open(); odd.load().then(() => { if (open && data) openOne(name); }); } });
   const rule = shape('svg', { class: 'pl-rule', 'aria-hidden': 'true' }), list = h('div', { class: 'pl-list', role: 'listbox', tabindex: '0', 'aria-label': 'People, places and threads' }), tie = shape('svg', { class: 'pl-tie', 'aria-hidden': 'true' }), more = h('div', { class: 'pl-more', hidden: true });
-  const el = h('section', { class: 'people-page even', 'aria-label': 'People', hidden: true }, rule, list, tie, more); o.page.append(el);
+  const closeBtn = closeButton(() => close(), { label: 'Close' });
+  const el = calm(h('section', { class: 'people-page even', 'aria-label': 'People', hidden: true }, rule, list, tie, more, closeBtn), { fadeOnly: true }); o.page.append(el);
 
   // ---- who of them has a note of yours ----
   // The name is the way to it, and its picture stands under the name. Asked again whenever the names have been counted.
@@ -186,7 +188,7 @@ export function makePeople(o) {
   let atFirst = null; const absent = (k) => o.say(`${on} is not in chapter ${k}.`);   // atFirst: where you were before the 1 of 12, which is a chapter too
   const here = (k) => rows.find((x) => !x.run && x.l.name === on)?.hits.some((x) => x.n === geo.chapters[k - 1]?.n);
   el.addEventListener('keydown', (e) => {
-    const k = e.key, inList = e.target === list, done = () => { e.preventDefault(); e.stopPropagation(); }; if (k === 'Escape') { done(); if (!inList) return list.focus({ preventScroll: true }); if (small || on) { point(null); on = null; whole = null; return draw(); } return close(); }
+    const k = e.key, inList = e.target === list, done = () => { e.preventDefault(); e.stopPropagation(); }; if (k === 'Escape') { done(); if (e.target === closeBtn) return close(); if (!inList) return list.focus({ preventScroll: true }); if (small || on) { point(null); on = null; whole = null; return draw(); } return close(); }
     if ((e.ctrlKey || e.metaKey) && k.toLowerCase() === 'z' && !e.target.matches('input')) { done(); return back(); } if (!inList || e.ctrlKey || e.metaKey || e.altKey || !data) return; const r = at();
     if (k === 'Backspace' && lettered) { done(); typed = typed.slice(0, -1); if (typed) jumpTo(typed); return; } if (k.length > 1 && k !== 'Shift') lettered = false; if (/^(?:Arrow|Home$|End$|Enter$)/.test(k)) { clearTimeout(typing); typed = ''; }   // after letters it takes back a letter, and puts nothing away
     if (k === 'ArrowDown' || k === 'ArrowUp') { done(); step(k === 'ArrowDown' ? 1 : -1); } else if (k === 'Home' || k === 'End') { done(); point(null); on = null; step(k === 'Home' ? 1 : -1); }
@@ -198,8 +200,10 @@ export function makePeople(o) {
     const it = e.target.closest('.pl-small')?._it; if (it) return draws(it); const r = e.target.closest('.pl-line')?._r; if (r && r.l.name === on && noteOf(r.l) && e.target.closest('.pl-name')) return more.querySelector('.pl-face')?.click(); if (!r) { const box = o.page.getBoundingClientRect(), k = on && e.clientY - box.top < 70 * geo.u ? geo.chapters.findLastIndex((c) => X(geo.start.get(c.n).from) - 3 * geo.u <= e.clientX - box.left) + 1 : 0; if (k) { if (!chapter(k)) absent(k); return; } /* on the scale of chapters the open one goes to that chapter */ if (!e.target.closest('.pl-run')) { point(null); if (on) { on = null; settle(); } } return; }
     const x = e.clientX - o.page.getBoundingClientRect().left; let near = 0; r.x.forEach((v, i) => { if (Math.abs(v - x) < Math.abs(r.x[near] - x)) near = i; }); const p = r.pairs.find((q) => Math.min(Math.abs(q.x - x), Math.abs(q.far - x)) < 7 * geo.u), to = p || (x < r.x[0] - 4 ? null : near); if (typeof to === 'number') into(r, r.hits[to].n); point(null); openOne(r.l.name, to === null ? null : r.stops.indexOf(to)); list.focus({ preventScroll: true });
   });
+  function shut(quiet) { if (!open) return; open = false; asked++; clearTimeout(typing); el.hidden = true; o.page.classList.remove('names'); o.onClose(quiet ? null : from); }
+  const reg = registerOverlay({ el, group: 'panel', dismissOutside: false, handleFocus: false, isOpen: () => open, onClose: ({ restoreFocus }) => shut(restoreFocus === false) });
   function resize() { if (open) draw(); }
-  function show(by) { from = by || null; open = true; told = false; typed = ''; lettered = false; el.hidden = false; o.page.classList.add('names'); on = making = null; whole = null; small = null; list.replaceChildren(); rule.replaceChildren(); tie.replaceChildren(); more.hidden = true; wanted = [picked(), left && bare(left)]; left = null; if (data) { draw(); meetAgain(); } load(); list.focus({ preventScroll: true }); }
-  function close(quiet) { if (!open) return; open = false; asked++; clearTimeout(typing); el.hidden = true; o.page.classList.remove('names'); o.onClose(quiet ? null : from); }
-  return { el, show, close, resize, get open() { return open; }, destroy() { asked++; heard(); odd.destroy(); clearTimeout(typing); el.remove(); } };
+  function show(by) { from = by || null; open = true; told = false; typed = ''; lettered = false; el.hidden = false; reg.open({ from }); o.page.classList.add('names'); on = making = null; whole = null; small = null; list.replaceChildren(); rule.replaceChildren(); tie.replaceChildren(); more.hidden = true; wanted = [picked(), left && bare(left)]; left = null; if (data) { draw(); meetAgain(); } load(); list.focus({ preventScroll: true }); }
+  function close(quiet) { if (!open) return; if (!reg.close({ reason: 'program', restoreFocus: !quiet })) shut(quiet); }
+  return { el, show, close, resize, get open() { return open; }, destroy() { reg.destroy(); asked++; heard(); odd.destroy(); clearTimeout(typing); el.remove(); } };
 }

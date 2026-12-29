@@ -36,7 +36,7 @@ async function open(name, browser) {
         addEventListener('message', e => heard.push(e.data));
         const send = m => graph().postMessage({ type: 'graph.control', ...m }, location.origin);
         const last = type => heard.findLast(m => m.type === type);
-      </script><iframe id="g" src="/ui/graphs/${name}/index.html?embed=1&hosted=1&calm=0.2" style="position:fixed;inset:0;width:100vw;height:100vh;border:0"></iframe>`,
+      </script><iframe id="g" src="/ui/graphs/${name}/index.html?embed=1&hosted=1&calm=0.2&hour=12" style="position:fixed;inset:0;width:100vw;height:100vh;border:0"></iframe>`,
     }),
   );
   await page.goto(`${srv.baseUrl}/ui/_host.html`, { waitUntil: 'commit' }); // the graph says itself when it is ready

@@ -5,7 +5,7 @@
      { type:'graph.direct', list } → { type:'graph.directed', ok, applied, refused:[{index, verb, reason}] }
      { type:'graph.control', op:'revert'|'untouched'|'stepBack'|'legend', on } → { type:'graph.controlled', op, ok }
    A graph's frame is made the first time it is shown and kept after that, hidden, so coming back is instant. */
-import { askOpen, openAsk } from '../ask.js';
+import { askOpen, backOutOfAsk, closeAskOnOutside, openAsk } from '../ask.js';
 import { A, agentName, api } from '../archive.js';
 import { emit, on as heed } from '../bus.js';
 import { h, picture } from '../dom.js';
@@ -147,6 +147,8 @@ function wire(f, rec) {
   if (!win || !doc || !G.gidOf(win)) return;
   const href = String(win.location?.href || '');
   if (!href || href === 'about:blank') return;
+  if (win.__axWired) return;
+  win.__axWired = true;
   forwardKeys(win);
   watchNames(doc, f);
   for (const what of ['pointermove', 'pointerdown', 'keydown', 'wheel']) win.addEventListener(what, e => emit('here', e), { capture: true, passive: true }); // that you are here is not seen from outside the frame
@@ -229,6 +231,7 @@ window.addEventListener('message', ev => {
   if (m.type === 'graph.ready') {
     const gid = G.gidOf(ev.source);
     if (gid) {
+      wire(G.frames[gid].frame, G.frames[gid]);
       if (Array.isArray(m.index)) G.frames[gid].index = m.index;
       markReady(gid);
     }
@@ -371,6 +374,7 @@ onChange(what => what === 'worn' && G.shown && redraw({ keepScroll: false }));
 async function markReady(gid) {
   const rec = G.frames[gid];
   if (!rec || rec.dead || !rec.frame.isConnected) return;
+  wire(rec.frame, rec);
   while (G.frames[gid] === rec && !rec.dead && rec.frame.isConnected) {
     const going = dress(gid, rec);
     if (!going) break;
@@ -410,7 +414,17 @@ G.forwardD = function () {
 function forwardKeys(win) {
   const typing = t => t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
   const stop = e => { e.preventDefault(); e.stopImmediatePropagation(); };
+  win.addEventListener('pointerdown', e => {
+    if (e.button === 0 && closeAskOnOutside()) stop(e);
+  }, true);
   win.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && askOpen()) {
+      stop(e);
+      if (G.frame) G.frame.blur();
+      window.focus();
+      backOutOfAsk();
+      return;
+    }
     if (forwardingD || (searching() && e.key !== 'Escape')) return;
     if (typing(e.target) && (!e.altKey || optionWrites(e))) return;
     if (e.ctrlKey || e.metaKey) { const c = commandFor(keyName(e)); if (c) { stop(e); if (G.frame) G.frame.blur(); window.focus(); c.run(); } return; }
