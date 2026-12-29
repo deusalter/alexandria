@@ -281,5 +281,45 @@ export async function makeQuestions(o) {
     if (!dead) draw(); if (!dead && !at && o.store?.get('table.' + scopeId, false) && notes.some((n) => n.kind === 'question')) await over();
   }
   catch (e) { if (!dead) { root.classList.add('empty'); main.replaceChildren(h('div', { class: 'ask-none' }, h('h1', null, heading()), say)); say.textContent = 'The questions could not be read. ' + e.message; } }
-  return { focus: () => table ? table.root.querySelector('[data-r][tabindex="0"]') : root.querySelector('.on, .ask-new'), look() { table?.look(); if (beam) beam.draw(); for (const x of main.querySelectorAll('.ask-small')) x._draw(); }, destroy() { heard(); beam?.stop(); table?.destroy(); const at = document.activeElement; if (root.contains(at)) at.blur(); wait(); dead = true; root.remove(); } };
+  const flushUnload = () => {
+    if (dead || !project) return;
+    for (const t of root.querySelectorAll('textarea[data-key]')) {
+      if (t.readOnly) continue;
+      const v = t.value.replace(/\s*\n\s*/g, ' ').trim();
+      if (!v || v === t.defaultValue.replace(/\s*\n\s*/g, ' ').trim()) continue;
+      const k = t.dataset.key;
+      const colon = k.indexOf(':');
+      const kind = colon >= 0 ? k.slice(0, colon) : k;
+      const rest = colon >= 0 ? k.slice(colon + 1) : '';
+      if (kind === 'question' || kind === 'claim' || kind === 'evidence') {
+        const n = notes.find((x) => x.id === rest);
+        if (!n || v === (called(n) || '').trim()) continue;
+        const bodyStr = JSON.stringify({ title: v });
+        if (bodyStr.length < 60000) {
+          t.defaultValue = v;
+          o.api('PATCH', url(n.id), { title: v }, { keepalive: true }).catch(() => {});
+        }
+      } else {
+        let payload = null;
+        if (k === 'new-question') payload = { kind: 'question', title: v };
+        else if (kind === 'new-claim') payload = { kind: 'claim', title: v, parentId: rest.split(':')[0] || null };
+        else if (kind === 'new-supports' || kind === 'new-contradicts') {
+          const [qId, cId] = rest.split(':');
+          const parentId = cId || qId || null;
+          const rel = kind === 'new-supports' ? 'supports' : 'contradicts';
+          if (parentId) payload = { kind: 'evidence', title: v, parentId, links: [{ ref: parentId, relation: rel }] };
+        }
+        if (payload && JSON.stringify(payload).length < 60000) {
+          t.defaultValue = v;
+          o.api('POST', url(), payload, { keepalive: true }).catch(() => {});
+        }
+      }
+    }
+  };
+  const onPageHide = () => flushUnload();
+  const onVis = () => { if (document.visibilityState === 'hidden') flushUnload(); };
+  addEventListener('pagehide', onPageHide);
+  document.addEventListener('visibilitychange', onVis);
+
+  return { focus: () => table ? table.root.querySelector('[data-r][tabindex="0"]') : root.querySelector('.on, .ask-new'), look() { table?.look(); if (beam) beam.draw(); for (const x of main.querySelectorAll('.ask-small')) x._draw(); }, destroy() { removeEventListener('pagehide', onPageHide); document.removeEventListener('visibilitychange', onVis); heard(); beam?.stop(); table?.destroy(); const at = document.activeElement; if (root.contains(at)) at.blur(); wait(); dead = true; root.remove(); } };
 }

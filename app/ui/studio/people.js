@@ -42,13 +42,24 @@ export function makePeople(o) {
   function follow() {
     if (!open || waits) return; const at = document.activeElement;
     if (down || making || (el.contains(at) && at.value)) { waits = true; afterYou(700, () => { waits = false; follow(); }); return; }
-    turn = turn.then(() => (open ? load() : null));
+    const next = (turn || Promise.resolve()).then(() => (open ? load() : null));
+    turn = next;
+    next.finally(() => { if (turn === next) turn = null; });
   }
   // What you say is kept at once, one thing after the other, and counted properly after. Each step back knows what it takes
   // back: when people.json has been changed since by another hand, that stands.
-  let turn = Promise.resolve(); const tell = (says, what, fresh) => { turn = turn.then(() => keep(says(data.said), what, false, fresh)); };
+  let turn = null;
+  const tell = (says, what, fresh) => {
+    const run = () => keep(says(data.said), what, false, fresh);
+    const next = turn ? turn.then(run) : run();
+    turn = next;
+    next.finally(() => { if (turn === next) turn = null; });
+  };
   async function keep(said, what, undoing, fresh) {
-    const was = data.said, mine = ++asked; let r; try { r = await o.api('PUT', url, { rev: data.rev, said }); } catch (e) { o.say(e.status === 409 ? 'This was changed somewhere else.' : 'It could not be kept.'); making = null; load(); return; }
+    const was = data.said, mine = ++asked;
+    const payload = { rev: data.rev, said };
+    const ka = JSON.stringify(payload).length < 60000 ? { keepalive: true } : undefined;
+    let r; try { r = await o.api('PUT', url, payload, ka); } catch (e) { o.say(e.status === 409 ? 'This was changed somewhere else.' : 'It could not be kept.'); making = null; load(); return; }
     data = { ...data, rev: r.rev, said: r.said }; if (!undoing) { before.push({ was, rev: r.rev }); if (what) o.say(what, { word: 'Undo', fn: () => back() }); else o.hush(); /* an Undo that still stood there was for the change before */ } else { const last = before.findLast((s) => !s.back); if (last) last.rev = r.rev; } count(mine, fresh);
   }
   let making = null;   // a thread you have just named: it stays open while its line is looked for
@@ -56,7 +67,11 @@ export function makePeople(o) {
     try { const now = await o.api('GET', url + '?now=1'); if (mine === asked && open) { data = now; meet(); if (!fresh || fresh === making) making = null; if (fresh && !now.lines.some((l) => l.name === fresh && hitsOf(l).length)) o.say(`“${fresh}” is not in the text yet.`); draw(); } } catch { /* the lines stay as they are until the next time */ }
   }
   function back() {
-    turn = turn.then(() => { const step = before.pop(); if (!step) return; o.hush(); if (step.back) return step.back(); if (step.rev === data.rev) return keep(step.was, '', true); before.splice(0, before.length, ...before.filter((s) => s.back)); o.say('This was changed somewhere else.'); }); list.focus({ preventScroll: true });
+    const run = () => { const step = before.pop(); if (!step) return; o.hush(); if (step.back) return step.back(); if (step.rev === data.rev) return keep(step.was, '', true); before.splice(0, before.length, ...before.filter((s) => s.back)); o.say('This was changed somewhere else.'); };
+    const next = turn ? turn.then(run) : Promise.resolve().then(run);
+    turn = next;
+    next.finally(() => { if (turn === next) turn = null; });
+    list.focus({ preventScroll: true });
   }
 
   // The name that is open is never cut short: smaller where the page is narrow, then over two lines.
@@ -205,5 +220,45 @@ export function makePeople(o) {
   function resize() { if (open) draw(); }
   function show(by) { from = by || null; open = true; told = false; typed = ''; lettered = false; el.hidden = false; reg.open({ from }); o.page.classList.add('names'); on = making = null; whole = null; small = null; list.replaceChildren(); rule.replaceChildren(); tie.replaceChildren(); more.hidden = true; wanted = [picked(), left && bare(left)]; left = null; if (data) { draw(); meetAgain(); } load(); list.focus({ preventScroll: true }); }
   function close(quiet) { if (!open) return; if (!reg.close({ reason: 'program', restoreFocus: !quiet })) shut(quiet); }
-  return { el, show, close, resize, get open() { return open; }, destroy() { reg.destroy(); asked++; heard(); odd.destroy(); clearTimeout(typing); el.remove(); } };
+  // Flush any typed alias or new name/thread synchronously with keepalive when the window closes or hides.
+  let flushedSig = null;
+  function flushTyped() {
+    if (!open || !data) return;
+    let nextSaid = data.said;
+    let dirty = false;
+    const addEl = more.querySelector('.pl-add');
+    const addVal = addEl?.value.trim();
+    if (addVal && on) {
+      const l = data.lines.find((x) => x.name === on);
+      if (l) {
+        const other = data.lines.find((x) => x !== l && [x.name, ...x.also].some((n) => same(n, addVal)));
+        nextSaid = other ? areOne(nextSaid, l, other) : alsoCalled(nextSaid, l, addVal);
+        dirty = true;
+      }
+    }
+    const newEl = list.querySelector('.pl-new');
+    const newVal = newEl?.value.trim();
+    if (newVal) {
+      const kind = newEl.placeholder === 'Name' ? 'people' : 'threads';
+      const there = data.lines.find((l) => [l.name, ...l.also].some((n) => same(n, newVal)));
+      if (!there) {
+        nextSaid = isA(nextSaid, { name: newVal, also: [], kind }, kind);
+        dirty = true;
+      }
+    }
+    if (!dirty) return;
+    const payload = { rev: data.rev, said: nextSaid };
+    const sig = JSON.stringify(payload);
+    if (sig === flushedSig || sig.length >= 60000) return;
+    flushedSig = sig;
+    o.api('PUT', url, payload, { keepalive: true }).then((r) => {
+      if (r && data) data = { ...data, rev: r.rev, said: r.said };
+    }).catch(() => {});
+  }
+  const onPageHide = () => flushTyped();
+  const onVis = () => { if (document.visibilityState === 'hidden') flushTyped(); };
+  addEventListener('pagehide', onPageHide);
+  document.addEventListener('visibilitychange', onVis);
+
+  return { el, show, close, resize, get open() { return open; }, destroy() { removeEventListener('pagehide', onPageHide); document.removeEventListener('visibilitychange', onVis); reg.destroy(); asked++; heard(); odd.destroy(); clearTimeout(typing); el.remove(); } };
 }
