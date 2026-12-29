@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { openStudio, equal, ok } from './helpers/studio.mjs';
+import { nav } from './ui-harness.mjs';
 
 const t = await openStudio();
 const { check } = t.runner;
@@ -38,17 +39,20 @@ await check('Notes link without folder opens folder chooser leaf with New folder
   await a.api('PUT', `/api/manuscripts/${t.MS}/belongs`, { showFirst: true });
 
   const p = await openTable(a);
+  const inRail = await nav.isRailOpen(p);
+  const notesSel = inRail ? '#rail-here.is-studio .rh-studio-notes' : '.tb-way-notes';
   // Wait for initial notes check to finish so Notes knows no folder is attached yet
-  await p.waitForSelector('.tb-way-notes');
-  await p.click('.tb-way-notes');
+  await p.waitForSelector('.tb-way-notes', { state: 'attached' });
+  await p.waitForSelector(notesSel);
+  await p.click(notesSel);
   await p.waitForSelector('.tb-notes-leaf:not([hidden]) .tb-notes-leaf-item');
-  equal(await p.getAttribute('.tb-way-notes', 'aria-expanded'), 'true', 'Notes button reports expanded while leaf is open');
+  equal(await p.getAttribute(notesSel, 'aria-expanded'), 'true', 'Notes button reports expanded while leaf is open');
   ok((await p.locator('.tb-notes-leaf-item').first().textContent()).includes('Harbour Notes'), 'lists existing archive folder');
 
   // Create and attach a brand-new folder without inventing any note file
   await p.fill('.tb-new-folder-input', 'Assize Dossier');
   await p.click('.tb-new-folder-btn');
-  await p.waitForSelector('.tb-ways a.tb-way[href*="#human-memory/f/Assize%20Dossier"]');
+  await p.waitForSelector('.tb-ways a.tb-way[href*="#human-memory/f/Assize%20Dossier"]', { state: 'attached' });
   const belongs = await a.api('GET', `/api/manuscripts/${t.MS}/belongs`);
   equal(belongs.folders, ['Assize Dossier'], 'new folder attached in belongs.json');
   equal(belongs.showFirst, true, 'existing showFirst setting preserved');
