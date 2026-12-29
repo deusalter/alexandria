@@ -119,4 +119,22 @@ await runner.check('a group that runs on keeps its name on every wrapped row, al
 await runner.check('up and down go to the nearest book in the next row', () => {
   const p = lay(70), a = p.rows[0].books[5], b = beside(p, a.id, 1); ok(p.rows[1].books.some((x) => x.id === b), 'not in the next row'); ok(beside(p, a.id, -1) === null, 'above the first row'); ok(beside(p, 'nobody', 1) === null, 'unknown');
 });
+await runner.check('a three-thousand-book shelf plans and lays out a grid cleanly without extra work', () => {
+  let leastReads = 0;
+  const books = shelf(3000).map((b) => ({ ...b, get least() { leastReads++; return 95; } }));
+  const groups = Array.from({ length: 26 }, (_, g) => ({ name: String.fromCharCode(65 + g), ids: books.filter((_, i) => i % 26 === g).map((b) => b.id) }));
+  const partsOf = (t) => [[[0, measure(t, 15)]]];
+  const p = plan({ books, groups, W: 1580, H: 800, caseH: 900, u: 1.167, chosen: 'w0', room: false, journal: true, measure });
+  const seen = all(p);
+  ok(seen.length === 3000 && new Set(seen.map((b) => b.id)).size === 3000, `plan placed ${seen.length}`);
+  ok(p.scrolls && leastReads === 0, `expected scrolls and 0 least reads in non-room case, got scrolls=${p.scrolls} leastReads=${leastReads}`);
+  for (const r of p.rows) r.books.forEach((b, i) => { if (i) ok(b.x >= r.books[i - 1].x + r.books[i - 1].w, `${b.id} overlaps`); });
+
+  let linesCalls = 0;
+  const countedParts = (t) => { linesCalls++; return partsOf(t); };
+  const g = layGrid({ books, groups, W: 1580, H: 800, caseH: 900, u: 1.167, least: 176, most: 560, across: 22, down: 14, head: 7, grow: 1.25, tall: (w) => (w - 90) * 1.2, partsOf: countedParts });
+  const gSeen = all(g);
+  ok(gSeen.length === 3000 && new Set(gSeen.map((b) => b.id)).size === 3000, `layGrid placed ${gSeen.length}`);
+  ok(g.scrolls && linesCalls < 1500, `expected scrolls and bounded group probes, got scrolls=${g.scrolls} calls=${linesCalls}`);
+});
 process.exit(runner.finish() ? 1 : 0);
