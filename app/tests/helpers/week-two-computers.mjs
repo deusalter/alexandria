@@ -141,7 +141,7 @@ class SyncStandIn {
       if (!this.online[side] || ops >= budget) continue;
       const local = await scanSyncedFiles(this.dirs[side]);
       const base = this.sideBase[side];
-      const allRels = [...new Set([...local.keys(), ...this.cloud.keys(), ...base.keys()])];
+      const allRels = [...new Set([...local.keys(), ...this.cloud.keys(), ...base.keys()])].sort();
       for (let i = allRels.length - 1; i > 0; i -= 1) {
         const j = Math.floor(this.rng() * (i + 1));
         [allRels[i], allRels[j]] = [allRels[j], allRels[i]];
@@ -174,6 +174,14 @@ class SyncStandIn {
           }
           ops += 1;
         } else if (!localChanged && cloudChanged) {
+          // Re-check current disk bytes right before replacing so a concurrent background
+          // server write (e.g. deferred reconcile) is never blindly overwritten.
+          const currentAbs = path.join(this.dirs[side], ...(loc ? loc.diskRel : rel).split('/'));
+          const liveBuf = await fs.readFile(currentAbs).catch(() => null);
+          const liveHash = liveBuf ? sha256(liveBuf) : null;
+          if (liveHash !== locHash) {
+            continue; // changed concurrently on disk; handle with fresh state on next pass
+          }
           if (cld) {
             const targetRel = side === 'mac' && this.rng() < 0.15 ? rel.normalize('NFD') : rel;
             if (loc && loc.diskRel !== targetRel) {
@@ -197,6 +205,12 @@ class SyncStandIn {
             continue;
           }
           if (loc && cld) {
+            const currentAbs = path.join(this.dirs[side], ...loc.diskRel.split('/'));
+            const liveBuf = await fs.readFile(currentAbs).catch(() => null);
+            const liveHash = liveBuf ? sha256(liveBuf) : null;
+            if (liveHash !== locHash) {
+              continue;
+            }
             let copyRel = conflictRelName(rel, HOST_TAG[side]);
             let guard = 0;
             while ((this.cloud.has(copyRel) || local.has(copyRel)) && guard < 4) {
