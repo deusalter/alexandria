@@ -54,7 +54,7 @@ try {
         headers: { ...srv.headers, 'Content-Type': 'application/json' },
         body: JSON.stringify({ key: 'graph.mordant', value: g.id }),
       });
-      await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#graph`, { waitUntil: 'domcontentloaded' });
+      await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint&g=${g.id}#graph`, { waitUntil: 'domcontentloaded' });
       await page.waitForFunction(
         (gid) => document.getElementById('graph-host')?.dataset.graph === gid && document.getElementById('graph-host')?.dataset.state === 'ready',
         g.id,
@@ -77,7 +77,8 @@ try {
         () => page.evaluate(() => {
           const f = document.querySelector('#graph-host iframe.graph-frame:not([hidden])');
           const y = f?.contentWindow?.graph?.yours?.();
-          const last = window.alexandria.log().at(-1);
+          const log = window.alexandria.log;
+          const last = Array.isArray(log) ? log.at(-1) : null;
           return Boolean(y && Array.isArray(y.agentFocus) && y.agentFocus.length === 3 && last?.status === 'applied');
         }),
         `${g.id} Plot folder focus applied`,
@@ -99,14 +100,50 @@ try {
         () => page.evaluate(() => {
           const f = document.querySelector('#graph-host iframe.graph-frame:not([hidden])');
           const y = f?.contentWindow?.graph?.yours?.();
-          const last = window.alexandria.log().at(-1);
+          const log = window.alexandria.log;
+          const last = Array.isArray(log) ? log.at(-1) : null;
           return Boolean(y && Array.isArray(y.agentFocus) && y.agentFocus.length === 2 && last?.status === 'applied');
         }),
         `${g.id} Characters folder focus applied`,
         10000,
       );
 
-      // One Step back restores Plot (3 notes)
+      // Fold Drafts folder
+      await page.evaluate(() => {
+        window.alexandria.direct([{
+          agent: 'claude',
+          verb: 'graph.direct',
+          target: {},
+          params: { list: [{ verb: 'fold', target: 'Drafts' }] },
+          reason: 'Fold Drafts away.',
+        }]);
+      });
+
+      await waitForCondition(
+        () => page.evaluate(() => {
+          const f = document.querySelector('#graph-host iframe.graph-frame:not([hidden])');
+          const y = f?.contentWindow?.graph?.yours?.();
+          const log = window.alexandria.log;
+          const last = Array.isArray(log) ? log.at(-1) : null;
+          return Boolean(y && Array.isArray(y.agentFolded) && y.agentFolded.length === 1 && last?.status === 'applied');
+        }),
+        `${g.id} Drafts folder fold applied`,
+        10000,
+      );
+
+      // Step back 1: unfolds Drafts (Characters still focused)
+      await page.evaluate(() => window.alexandria.stepBack());
+      await waitForCondition(
+        () => page.evaluate(() => {
+          const f = document.querySelector('#graph-host iframe.graph-frame:not([hidden])');
+          const y = f?.contentWindow?.graph?.yours?.();
+          return Boolean(y && y.agentFolded === null && Array.isArray(y.agentFocus) && y.agentFocus.length === 2);
+        }),
+        `${g.id} Step back unfolded Drafts`,
+        10000,
+      );
+
+      // Step back 2: restores Plot (3 notes)
       await page.evaluate(() => window.alexandria.stepBack());
       await waitForCondition(
         () => page.evaluate(() => {
@@ -114,19 +151,20 @@ try {
           const y = f?.contentWindow?.graph?.yours?.();
           return Boolean(y && Array.isArray(y.agentFocus) && y.agentFocus.length === 3);
         }),
-        `${g.id} first Step back restored Plot`,
+        `${g.id} second Step back restored Plot`,
         10000,
       );
 
-      // Second Step back clears agentFocus completely
+      // Step back 3: clears agentFocus completely
       await page.evaluate(() => window.alexandria.stepBack());
       await waitForCondition(
         () => page.evaluate(() => {
           const f = document.querySelector('#graph-host iframe.graph-frame:not([hidden])');
           const y = f?.contentWindow?.graph?.yours?.();
-          return Boolean(y && y.agentFocus === null && !window.alexandria.anyActive());
+          const active = (window.alexandria.log || []).some(e => e.status === 'applied' || e.status === 'sent');
+          return Boolean(y && y.agentFocus === null && y.agentFolded === null && y.agentSteps === 0 && !active);
         }),
-        `${g.id} second Step back cleared arrangement completely`,
+        `${g.id} third Step back cleared arrangement completely`,
         10000,
       );
     });
