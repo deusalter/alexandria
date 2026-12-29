@@ -699,6 +699,7 @@ export async function reconcileSyncArchive(
           relPath,
           originalRelPath,
           provider: placeholder.provider,
+          openRoute: classifyArchiveFile(originalRelPath).openRoute,
         });
         continue;
       }
