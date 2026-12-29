@@ -574,12 +574,13 @@ try {
     let releaseSlow = null;
     let slowHit = null;
     const hitPromise = new Promise((resolve) => { slowHit = resolve; });
-    const slowMs = '**/api/manuscripts/ms-sixty-chapters*';
+    const slowMs = '**/api/manuscripts/ms-sixty-chapters/draft';
     await page.route(slowMs, async (route) => {
       slowHit();
       await new Promise((resolve) => { releaseSlow = resolve; });
       await route.continue();
-    });
+    }, { times: 1 });
+    await page.locator('#to-settings').focus();
     await page.evaluate(h => window.AX.go(h), `#studio/ms-sixty-chapters/01`);
     await hitPromise;
     await page.locator('#ask').focus();
@@ -598,6 +599,7 @@ try {
     // Leaving #head folds the bar softly
     await page.locator('.writing-page .cm-content').click();
     await page.waitForFunction(() => !document.documentElement.dataset.railPeek && document.getElementById('head').inert, null, { timeout: 4000 });
+    await page.waitForTimeout(450);
   });
 
   await runner.check('Studio writing folds while you write, and when opened embeds Chapters/Notes drawer and stands beside Find, Ask, Contents, Versions and the page', async () => {

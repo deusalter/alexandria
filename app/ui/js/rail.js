@@ -344,11 +344,13 @@ export function syncRailState() {
   const auto = isAutoFolded();
   const folded = auto || (writing ? !studioRailOpen : reading ? !readerRailOpen : userFolded);
   // On a route change into a folded place (e.g. Library -> Reader), move focus to #main first so inert never drops focus to BODY.
-  // When the place did NOT change (e.g. slow Studio mount or resize while focused in #head), keep #head out and usable until focus leaves.
-  let headFocused = Boolean(head && head.contains(document.activeElement));
+  // While the person is using a bar tool (#ask/#to-search) or the place did NOT change (slow Studio mount, resize), keep #head out and usable until focus leaves.
+  const activeEl = document.activeElement;
+  let headFocused = Boolean(head && head.contains(activeEl));
+  const onBarTool = Boolean(activeEl && activeEl.closest?.('#tools'));
   if (!folded) peeking = false;
   else if (!peeking && headFocused) {
-    if (routeChanged) {
+    if (routeChanged && lastRouteHash && !onBarTool) {
       document.getElementById('main')?.focus({ preventScroll: true });
       headFocused = Boolean(head && head.contains(document.activeElement));
     } else {
