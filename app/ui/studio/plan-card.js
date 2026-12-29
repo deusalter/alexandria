@@ -449,10 +449,13 @@ export function makePlanCards(o) {
     }
     if (view && !dead) {
       const s = focus ? sectionOf(view.state, 'chapter', num) : null;
-      const mounted = Boolean(domByN.get(num)?.wrap.isConnected);
+      const curWrap = domByN.get(num)?.wrap;
+      const b0 = view.scrollDOM.getBoundingClientRect();
+      const r0 = curWrap?.isConnected ? curWrap.getBoundingClientRect() : null;
+      const inView = Boolean(r0 && r0.height > 0 && r0.top >= topEdgeOf(b0) && r0.bottom <= b0.bottom - margin);
       const yMargin = Math.min(380, Math.max(margin + 180, Math.round(view.scrollDOM.clientHeight * 0.45)));
       const effects = [UPDATE_PLANS.of(revTick)];
-      const scrollViaCm = Boolean(focus && !mounted && s);
+      const scrollViaCm = Boolean(focus && !inView && s);
       if (scrollViaCm) effects.push(EditorView.scrollIntoView(s.pos, { y: 'start', yMargin }));
       view.dispatch({ effects });
       if (focus) {
@@ -461,7 +464,19 @@ export function makePlanCards(o) {
           const cur = domByN.get(num);
           if (cur?.wrap.isConnected && cur.wrap.getBoundingClientRect().height > 0) {
             revealWrap(cur.wrap);
-            if (focusNow()) return;
+            const r = cur.wrap.getBoundingClientRect(), b = view.scrollDOM.getBoundingClientRect();
+            const visible = r.top >= topEdgeOf(b) - 1 && r.bottom <= b.bottom - margin + 1;
+            if (visible && focusNow()) {
+              view.requestMeasure({
+                read() {
+                  if (dead || !opened.has(num) || !cur.wrap.isConnected) return null;
+                  const rr = cur.wrap.getBoundingClientRect(), bb = view.scrollDOM.getBoundingClientRect();
+                  return rr.top < topEdgeOf(bb) - 1 || rr.bottom > bb.bottom - margin + 1 ? true : null;
+                },
+                write(off) { if (off) revealWrap(cur.wrap); },
+              });
+              return;
+            }
           }
           if (tries === 4 && s) {
             view.dispatch({ effects: [EditorView.scrollIntoView(s.pos, { y: 'start', yMargin })] });

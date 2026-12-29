@@ -58,7 +58,7 @@ try {
   await runner.check('its own button, a press outside, and Search each close it', async () => {
     await order.click(); is(await menus.count(), 1, 'after its button');
     await order.click(); is(await menus.count(), 0, 'after its button again');
-    await order.click(); await page.mouse.click(1000, 70); is(await menus.count(), 0, 'after a press outside');
+    await order.click(); await page.mouse.click(1270, 790); is(await menus.count(), 0, 'after a press outside');
     await order.click(); await page.keyboard.press('Control+k'); await page.waitForSelector('#finder:not([hidden]) input');
     is(await menus.count(), 0, 'behind Search'); await page.keyboard.press('Escape');
   });

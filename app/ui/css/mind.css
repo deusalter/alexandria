@@ -512,6 +512,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .is-pdf > .ns-head { max-width: calc(760 * var(--u)); }
 /* A canvas takes the whole table: the leaf runs to the edge, and nothing stands beside it. */
 .nts:has(.is-canvas) { grid-template-columns: calc(200 * var(--u)) minmax(0, 1fr); }
+html[data-nav="left"] .nts:has(:is(.is-canvas, .cs)):not(:has(> .nt-col)) { grid-template-columns: minmax(0, 1fr); }
 .nts:has(.is-canvas) > .nt-side { display: none; }
 .nts:has(.is-canvas) .nc-foot { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: var(--s-2); margin-inline: 0; } .nts:has(.is-canvas) .nc-foot .mbt { padding-inline: 0; font-size: var(--t-1); }
 .ns.is-canvas { display: flex; flex-direction: column; height: 100%; overflow: hidden; padding: var(--s-4) 0 0; }

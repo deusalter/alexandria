@@ -97,7 +97,9 @@ export function mount(main, r, ctx) {
     leaf: own ? leaf : null,
     destroy() {
       for (const f of P.stop) f();
+      page.remove();
       releaseNotesCol(col);
+      col.remove();
       if (nowOpen() === P) setOpen(null);
     },
   };
