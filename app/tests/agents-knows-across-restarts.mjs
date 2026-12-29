@@ -423,6 +423,18 @@ try {
       }
     });
 
+    await check('What a note to yourself says in few or other words, or without spaces between them, does not go along either', async () => {
+      const { tellsWithheld } = await import('../server/memory/as-given.mjs'), of = async (held, said, open = 'Visible lantern light over the harbour.') => { writeFile(tmpRoot, 'memory/notes/Lantern.md', `---\ntitle: Lantern\n---\n${open}\n\n${held}\n`); await ensureNoteIndexReady(tmpRoot, { force: true }); return tellsWithheld(tmpRoot, 'note:Lantern.md', said); };
+      for (const [held, said] of [
+        ['<!-- it is leaking -->', 'One of the boats may be leaking.'], ['%%lost oars%%', 'It was about the oars that were lost.'], ['%%ask Bo about it%%', 'You should ask Bo.'], ['%%money for the crossing is gone%%', 'The money for a crossing has gone.'],
+        ['%%船长在黎明前离开了港口%%', '第二行说：船长在黎明前离开了港口。'], ['%%灯塔的钥匙%%', '这里提到灯塔的钥匙。'], ['<!-- the debt is 48213 crowns -->', 'You owe 48213 crowns.'],
+      ]) assert.equal(await of(held, ['Which?', said]), true, `${held} | ${said}`);
+      for (const [held, said, open] of [
+        ['%%the captain should leave before dawn, and quietly%%', 'A quiet dawn over the water.'], ['%%船长在黎明前离开了港口%%', '港口的灯光很美。'], ['<!-- slow here: cut the second lantern -->', 'A second light helps the reader.'], ['no note to yourself', 'The lantern is lit.'],
+        ['%%the light over the harbour%%', 'There is light over the harbour.'], ['%%灯光很美%%', '灯光很美。', '港口的灯光很美。'],
+      ]) assert.equal(await of(held, ['Which?', said], open), false, `${held} | ${said}`);
+    });
+
     await check('Quick matches -ies plurals ("berries" matches "berry") and drops unrelated weather thread', async () => {
       writeFile(tmpRoot, 'memory/notes/Berries.md',
         '---\ntitle: Berries\n---\nWild berry and cold weather.\n\nFresh berries on the dike.\n');
