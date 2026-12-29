@@ -22,7 +22,13 @@ export function createCamera(S, W) {
     const hScale = Math.max(0, Math.min(1, ((S.vh || 930) - 700) / 700));
     const base = 2.48 - 0.30 * hScale; // ~2.48 at 1280x800, ~2.38 at 1600x1000, ~2.19 at 2560x1440
     const aspect = (S.vw || 1500) / Math.max(1, S.vh || 930);
-    return aspect < 1.12 ? base * (1.12 / Math.max(0.65, aspect)) : base;
+    let d = aspect < 1.12 ? base * (1.12 / Math.max(0.65, aspect)) : base;
+    if (S.hasRing) {
+      // Frame the full orbital ring (OUTER=1.66 plus outer folder labels) inside narrower left-bar viewports too.
+      const ringD = 5.42 / Math.max(0.65, aspect) - 1;
+      d = Math.max(d, Math.min(3.65, ringD));
+    }
+    return d;
   };
   // viewport-aware full-hemisphere plate distance: frames the globe + engraved bezel with margin at every viewport size
   C.plateD = () => {
@@ -37,7 +43,7 @@ export function createCamera(S, W) {
     return 1.60 / (Math.tan(FOV / 2) * Math.hypot(aspect, 1));
   };
   C.maxD = () => {
-    const baseMax = Math.min(3.2, Math.max(2.9, C.orbitD() * 1.24));
+    const baseMax = Math.max(3.2, C.orbitD() * 1.24);
     const sheetMax = Math.max(5.2, C.sheetD() * 2.2);
     return S.wantSheet || S.morph > 0.01 ? sheetMax : baseMax;
   };

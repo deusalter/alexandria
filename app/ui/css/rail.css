@@ -12,6 +12,10 @@ html[data-nav="left"] {
   --rail-w: min(42vw, max(calc(256 * var(--u)), 16rem));
   --bar-h: 0px;
 }
+/* Safe top band below macOS window buttons (x: 20..80, y: 26..40 -> 52px clears by 12px) when the left bar is folded or peeking. */
+html.desktop-mac[data-nav="left"]:is([data-rail-folded="true"], [data-rail-peek="true"]):not(.desktop-fullscreen) {
+  --bar-h: 52px;
+}
 @media (min-width: 1600px) {
   html[data-nav="left"] {
     --rail-w: min(42vw, max(calc(286 * var(--u)), 320px, 20rem));
@@ -23,9 +27,9 @@ html[data-nav="left"] {
   }
 }
 
-/* Main fills the full height of the window; when docked and open it begins at --rail-w. */
+/* Main fills the window below --bar-h (0px normally; 52px on macOS when folded/peeking); when docked and open it begins at --rail-w. */
 html[data-nav="left"] #main {
-  top: 0;
+  top: var(--bar-h);
   left: var(--rail-w);
   right: 0;
   bottom: 0;
@@ -52,10 +56,10 @@ html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]) .desk-hos
   left: min(var(--panel, 0px), max(0px, 100% - 420px));
 }
 
-/* Keep the agents' hand full-height too when navigation is at the left. */
-html[data-nav="left"] #hand { top: 0; }
+/* Keep the agents' hand aligned with #main when navigation is at the left. */
+html[data-nav="left"] #hand { top: var(--bar-h); }
 html[data-nav="left"] .summon.composer.summon-bar,
-html[data-nav="left"] .summon.changed.summon-bar { top: var(--s-4); }
+html[data-nav="left"] .summon.changed.summon-bar { top: calc(var(--bar-h) + var(--s-4)); }
 html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]) #toast,
 html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]) .summon.changed.summon-bar {
   left: calc(var(--rail-w) + (100vw - var(--rail-w)) / 2);
@@ -531,7 +535,11 @@ html[data-nav="left"] .rh-title {
   font: var(--title-style) var(--title-weight) var(--t-4)/1.2 var(--f-display);
   color: inherit;
   overflow-wrap: anywhere;
-  text-wrap: balance;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 html[data-nav="left"] .rh-title-link {
   display: block;
@@ -637,12 +645,12 @@ html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-book-
   padding: 0;
   margin: 0;
   background: transparent;
-  overflow-wrap: break-word;
-  word-break: normal;
+  overflow-wrap: anywhere;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  text-overflow: ellipsis;
 }
 html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-book-home:hover {
   background: var(--wash-1);
@@ -666,6 +674,8 @@ html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row {
 html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row.chapter {
   font-size: var(--t-2);
   gap: var(--s-2);
+  min-width: 0;
+  overflow: hidden;
 }
 html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row.chapter .pp-n {
   position: static;
@@ -675,12 +685,15 @@ html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row.c
   text-align: left;
   font-size: var(--t-1);
 }
-html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row.chapter .pp-t {
+html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row.chapter .pp-t,
+html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row.part .pp-t {
+  min-width: 0;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  overflow-wrap: break-word;
+  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row .pp-more {
   display: none;
@@ -691,6 +704,7 @@ html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row:i
   pointer-events: auto;
 }
 html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-w {
+  flex: none;
   font-size: var(--t-1);
 }
 html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-end {
@@ -772,6 +786,7 @@ html[data-nav="left"] .rh-item {
   align-items: baseline;
   gap: var(--s-2);
   width: 100%;
+  min-width: 0;
   min-height: calc(30 * var(--u));
   padding: calc(5 * var(--u)) calc(var(--rail-pad) - var(--s-2));
   text-align: left;
@@ -780,6 +795,14 @@ html[data-nav="left"] .rh-item {
   color: inherit;
   overflow-wrap: anywhere;
   transition: background-color var(--m-1);
+}
+html[data-nav="left"] .rh-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  unicode-bidi: plaintext;
 }
 html[data-nav="left"] .rh-item:hover { background: var(--wash-1); }
 html[data-nav="left"] .rh-item.on { background: var(--wash-1); }
@@ -809,7 +832,17 @@ html[data-nav="left"] .rh-ch-n {
   color: var(--soft);
   font-variant-numeric: oldstyle-nums tabular-nums;
 }
-html[data-nav="left"] .rh-ch-t { flex: 1; min-width: 0; overflow-wrap: break-word; }
+html[data-nav="left"] .rh-ch-t {
+  flex: 1;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
+}
 html[data-nav="left"] .rh-bar {
   position: absolute;
   left: calc(var(--rail-pad) - var(--s-2));
@@ -1265,6 +1298,28 @@ html[data-nav="left"] #win-drag {
   html[data-nav="left"] .rh-foot { padding: var(--s-1) var(--rail-pad); }
   html[data-nav="left"] #tools { padding-top: var(--s-2); }
 }
+
+/* Compact vertical rhythm when interface type size is large relative to window height (e.g. 150%-200% zoom) */
+html.low-window[data-nav="left"] #head { padding: var(--s-2) 0 var(--s-1); }
+html.low-window[data-nav="left"] .rail-bar { min-height: calc(30 * var(--u)); }
+html.low-window[data-nav="left"] #places { margin-top: var(--s-1); padding-bottom: var(--s-1); grid-auto-rows: calc(25 * var(--u)); }
+html.low-window[data-nav="left"] #places .place { height: 100%; }
+html.low-window[data-nav="left"] #rail-here { padding-top: var(--s-1); }
+html.low-window[data-nav="left"] .rh-head { padding-bottom: var(--s-1); }
+html.low-window[data-nav="left"] .rh-title,
+html.low-window[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-book-home,
+html.low-window[data-nav="left"] .rh-ch-t,
+html.low-window[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row.chapter .pp-t {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  -webkit-line-clamp: unset;
+}
+html.low-window[data-nav="left"] #rail-here.is-studio .rh-pinned { max-height: 36%; padding-block: var(--s-1); }
+html.low-window[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row { padding-block: calc(3 * var(--u)); }
+html.low-window[data-nav="left"] .rh-item { min-height: calc(22 * var(--u)); padding-block: calc(2 * var(--u)); }
+html.low-window[data-nav="left"] #tools { padding-top: var(--s-1); }
 
 /* ---------- High Contrast & Reduced Motion ---------- */
 @media (forced-colors: active) {
