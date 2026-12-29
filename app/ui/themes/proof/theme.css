@@ -360,6 +360,7 @@ html[data-nav="left"][data-theme=proof] #places .place {
 html[data-nav="left"][data-theme=proof] #places .place.here { color: var(--ink-you); background: transparent; }
 html[data-nav="left"][data-theme=proof][data-light=night] #places .place.here { color: #FFFFFF; }
 html[data-nav="left"][data-theme=proof] #places .place.here::after { display: none; }
+html[data-nav="left"][data-theme=proof] #tools .tool { font-size: min(var(--t-1), 4.6cqi); letter-spacing: 0; }
 html[data-nav="left"][data-theme=proof] #rail-face canvas { display: block; image-rendering: pixelated; }
 html[data-nav="left"][data-theme=proof] #rail-here.is-notes .nc-foot { display: flex; flex-wrap: wrap; gap: 0 var(--s-3); margin-inline: 0; }
 html[data-nav="left"][data-theme=proof] #rail-here.is-notes .nc-foot .mbt { padding-inline: 0; }
