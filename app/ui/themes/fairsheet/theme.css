@@ -834,12 +834,12 @@ html[data-nav="left"][data-theme=fairsheet] #head {
 }
 html[data-nav="left"][data-theme=fairsheet] #places { border-bottom-color: transparent; }
 html[data-nav="left"][data-theme=fairsheet] #tools { border-top-color: transparent; }
-html[data-nav="left"][data-theme=fairsheet] #places .place.here { color: var(--ink); background: transparent; }
-html[data-nav="left"][data-theme=fairsheet] #places .place.here::after { display: none; }
+html[data-nav="left"][data-theme=fairsheet] #places :is(.place, .rail-morning).here { color: var(--ink); background: transparent; }
+html[data-nav="left"][data-theme=fairsheet] #places :is(.place, .rail-morning).here::after { display: none; }
 html[data-nav="left"][data-theme=fairsheet] #rail-face .fs-bar-glide { transition: transform 220ms var(--ease); }
 @media (prefers-reduced-motion: reduce) {
   html[data-nav="left"][data-theme=fairsheet] #rail-face .fs-bar-glide { transition: none; }
 }
 @media (forced-colors: active) {
-  html[data-nav="left"][data-theme=fairsheet] #places .place.here::after { display: block; }
+  html[data-nav="left"][data-theme=fairsheet] #places :is(.place, .rail-morning).here::after { display: block; }
 }

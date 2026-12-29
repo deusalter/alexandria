@@ -953,12 +953,12 @@ html[data-nav="left"][data-rail-narrow="true"][data-theme=selvedge] #head .wordm
 }
 html[data-nav="left"][data-theme=selvedge] #places { border-bottom-color: transparent; }
 html[data-nav="left"][data-theme=selvedge] #tools { border-top-color: transparent; }
-html[data-nav="left"][data-theme=selvedge] #places .place.here { color: var(--ink); background: transparent; }
-html[data-nav="left"][data-theme=selvedge] #places .place.here::after { display: none; }
+html[data-nav="left"][data-theme=selvedge] #places :is(.place, .rail-morning).here { color: var(--ink); background: transparent; }
+html[data-nav="left"][data-theme=selvedge] #places :is(.place, .rail-morning).here::after { display: none; }
 html[data-nav="left"][data-theme=selvedge] #rail-face .sv-bar-glide { transition: transform 220ms var(--ease); }
 @media (prefers-reduced-motion: reduce) {
   html[data-nav="left"][data-theme=selvedge] #rail-face .sv-bar-glide { transition: none; }
 }
 @media (forced-colors: active) {
-  html[data-nav="left"][data-theme=selvedge] #places .place.here::after { display: block; }
+  html[data-nav="left"][data-theme=selvedge] #places :is(.place, .rail-morning).here::after { display: block; }
 }
