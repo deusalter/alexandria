@@ -254,25 +254,67 @@ try {
   const viewMenu = menuSummary.find((m) => m.label === 'View');
   assert.ok(viewMenu?.items.some((i) => i.accelerator === 'Ctrl+Command+F'), 'View must include macOS full screen Ctrl+Command+F');
 
+  const snap = async (name, withScreen = false) => {
+    await page.screenshot({ path: path.join(outDir, `${name}.png`) });
+    if (withScreen) {
+      try {
+        execFileSync('screencapture', ['-x', path.join(outDir, `${name}-screen.png`)], { stdio: 'ignore' });
+      } catch {
+        // Screen recording permission may be unavailable on headless/locked macOS CI; Playwright screenshots always succeed.
+      }
+    }
+  };
+
   // 5. Verify window buttons clearance in #head (left bar default) and take Library (day) screenshot.
   await page.evaluate(() => { window.location.hash = '#library'; });
   await page.waitForFunction(() => document.documentElement.getAttribute('data-surface') === 'library', null, { timeout: 25000, polling: 50 });
   await page.waitForTimeout(600);
 
-  // On narrower displays (e.g. headless 1024x768 CI VM) the left bar auto-folds: check folded Library first, then peek #head.
+  // On narrower displays (e.g. headless 1024x768 CI VM) the left bar auto-folds: check folded Library + classics + Your reading + Notes clearance below traffic lights, then peek #head.
   const libraryInitiallyFolded = await page.evaluate(() => document.documentElement.dataset.railFolded === 'true');
   if (libraryInitiallyFolded) {
     const foldedLib = await page.evaluate(() => {
+      const main = document.getElementById('main');
       const lead = document.querySelector('.lib-lead h1');
+      const edgeSvg = document.querySelector('#rail-edge svg');
       return {
         innerWidth: window.innerWidth,
         innerHeight: window.innerHeight,
-        leadLeft: lead ? lead.getBoundingClientRect().left : 0,
+        mainTop: main ? main.getBoundingClientRect().top : 0,
+        leadTop: lead ? lead.getBoundingClientRect().top : 0,
+        edgeTop: edgeSvg ? edgeSvg.getBoundingClientRect().top : 0,
       };
     });
     console.log('macOS folded Library metrics:', foldedLib);
-    assert.ok(foldedLib.leadLeft >= 90, `Expected folded Library .lib-lead h1 left >= 90 to clear traffic lights, got ${foldedLib.leadLeft}`);
-    await page.screenshot({ path: path.join(outDir, '01b-library-folded-day.png') });
+    assert.ok(foldedLib.mainTop >= 52, `Expected folded #main top >= 52 (>= 12px below traffic lights), got ${foldedLib.mainTop}`);
+    assert.ok(foldedLib.leadTop >= 52, `Expected folded Library .lib-lead h1 top >= 52 to clear traffic lights, got ${foldedLib.leadTop}`);
+    assert.ok(foldedLib.edgeTop >= 40, `Expected #rail-edge svg below traffic lights (top >= 40), got ${foldedLib.edgeTop}`);
+    await snap('01b-library-folded-day', true);
+
+    await page.evaluate(() => { window.location.hash = '#library/classics'; });
+    await page.waitForFunction(() => Boolean(document.querySelector('.lib-lead h1')?.textContent?.includes('Ten classics')), null, { timeout: 15000, polling: 50 });
+    await page.waitForTimeout(400);
+    const classicsTop = await page.evaluate(() => document.querySelector('.lib-lead h1')?.getBoundingClientRect().top || 0);
+    assert.ok(classicsTop >= 52, `Expected Ten classics h1 top >= 52, got ${classicsTop}`);
+    await snap('01c-classics-day', true);
+
+    await page.evaluate(() => { window.location.hash = '#your-reading'; });
+    await page.waitForFunction(() => Boolean(document.querySelector('.cd-head h1, .no-words, #main h1')), null, { timeout: 15000, polling: 50 });
+    await page.waitForTimeout(400);
+    const readingMainTop = await page.evaluate(() => document.getElementById('main')?.getBoundingClientRect().top || 0);
+    assert.ok(readingMainTop >= 52, `Expected Your reading #main top >= 52, got ${readingMainTop}`);
+    await snap('01d-your-reading-day', true);
+
+    await page.evaluate(() => { window.location.hash = '#human-memory'; });
+    await page.waitForFunction(() => document.documentElement.getAttribute('data-surface') === 'human-memory', null, { timeout: 15000, polling: 50 });
+    await page.waitForTimeout(400);
+    const notesMainTop = await page.evaluate(() => document.getElementById('main')?.getBoundingClientRect().top || 0);
+    assert.ok(notesMainTop >= 52, `Expected folded Notes #main top >= 52, got ${notesMainTop}`);
+    await snap('01e-notes-day', true);
+
+    await page.evaluate(() => { window.location.hash = '#library'; });
+    await page.waitForFunction(() => document.documentElement.getAttribute('data-surface') === 'library' && Boolean(document.querySelector('.lib-lead')), null, { timeout: 15000, polling: 50 });
+    await page.waitForTimeout(300);
     await page.locator('#rail-edge').click();
     await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true', null, { timeout: 10000, polling: 50 });
     await page.waitForTimeout(260);
@@ -429,10 +471,10 @@ try {
   if (studioPanelMetrics.hasClose) {
     assert.ok(studioPanelMetrics.closeTop >= 42, `Expected folded Studio .desk-panel > .ov-close >= 42, got ${studioPanelMetrics.closeTop}`);
   }
-  await page.screenshot({ path: path.join(outDir, '03b-studio-panel-day.png') });
+  await snap('03b-studio-panel-day', true);
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => !document.querySelector('.desk-panel:not([hidden])'), null, { timeout: 10000, polling: 50 });
-  await page.screenshot({ path: path.join(outDir, '03-studio-day.png') });
+  await snap('03-studio-day', true);
 
   // 8. Settings -> Keys (day): verify Cmd (⌘) is shown and NOT Ctrl.
   await page.evaluate(() => { window.location.hash = '#settings/keys'; });
@@ -445,9 +487,9 @@ try {
   const keysText = await page.evaluate(() => document.querySelector('.set-sheet')?.innerText || '');
   assert.ok(keysText.includes('⌘'), 'Settings -> Keys must display ⌘ on macOS');
   assert.ok(!/\bCtrl\b/.test(keysText), `Settings -> Keys must not show Ctrl on macOS:\n${keysText}`);
-  await page.screenshot({ path: path.join(outDir, '04-settings-keys-day.png') });
+  await snap('04-settings-keys-day', true);
 
-  // 9. Dark mode check + Library (night) and Settings -> About (night) screenshots.
+  // 9. Dark mode check + Library (night), Settings -> About (night), and Proof night real-window captures.
   await page.evaluate(() => { window.location.hash = '#settings/look'; });
   await page.waitForFunction(() => Boolean(document.querySelector('[data-id="night"]')), null, { timeout: 20000, polling: 50 });
   await page.locator('[data-id="night"]').click();
@@ -459,15 +501,51 @@ try {
   await page.evaluate(() => { window.location.hash = '#library'; });
   await page.waitForFunction(() => document.documentElement.getAttribute('data-surface') === 'library', null, { timeout: 20000, polling: 50 });
   await page.waitForTimeout(500);
-  await page.screenshot({ path: path.join(outDir, '05-library-night.png') });
+  await snap('05-library-night', true);
 
   await page.evaluate(() => { window.location.hash = '#settings/about'; });
   await page.waitForFunction(() => Boolean(document.querySelector('.set-about')), null, { timeout: 20000, polling: 50 });
   await page.waitForTimeout(400);
-  await page.screenshot({ path: path.join(outDir, '06-settings-about-night.png') });
+  await snap('06-settings-about-night', true);
 
-  // Switch back to day mode and verify nativeTheme follows.
+  // Switch to Proof night and capture real macOS 1024px views with traffic lights.
   await page.evaluate(() => { window.location.hash = '#settings/look'; });
+  await page.waitForFunction(() => Boolean(document.querySelector('.look[data-id="proof"]')), null, { timeout: 20000, polling: 50 });
+  await page.locator('.look[data-id="proof"]').click();
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'proof', null, { timeout: 15000, polling: 50 });
+  await page.waitForTimeout(300);
+  await snap('09-proof-night-settings', true);
+
+  await page.evaluate(() => { window.location.hash = '#library'; });
+  await page.waitForFunction(() => document.documentElement.getAttribute('data-surface') === 'library', null, { timeout: 20000, polling: 50 });
+  await page.waitForTimeout(400);
+  await snap('10-proof-night-library', true);
+
+  await page.evaluate(() => { window.location.hash = '#library/classics'; });
+  await page.waitForFunction(() => Boolean(document.querySelector('.lib-lead h1')?.textContent?.includes('Ten classics')), null, { timeout: 15000, polling: 50 });
+  await page.waitForTimeout(400);
+  await snap('11-proof-night-classics', true);
+
+  await page.evaluate(() => { window.location.hash = '#human-memory'; });
+  await page.waitForFunction(() => document.documentElement.getAttribute('data-surface') === 'human-memory', null, { timeout: 15000, polling: 50 });
+  await page.waitForTimeout(400);
+  await snap('12-proof-night-notes', true);
+
+  await page.evaluate((id) => { window.location.hash = `#reader/${id}`; }, work.id);
+  await page.waitForFunction(() => document.documentElement.getAttribute('data-surface') === 'reader', null, { timeout: 20000, polling: 50 });
+  await page.waitForTimeout(400);
+  await snap('13-proof-night-reader', true);
+
+  await page.evaluate((msId) => { window.location.hash = `#studio/${msId}/01`; }, manuscript.id);
+  await page.waitForFunction(() => document.documentElement.getAttribute('data-surface') === 'studio', null, { timeout: 20000, polling: 50 });
+  await page.waitForTimeout(400);
+  await snap('14-proof-night-studio', true);
+
+  // Switch back to Mordant day mode and verify nativeTheme follows.
+  await page.evaluate(() => { window.location.hash = '#settings/look'; });
+  await page.waitForFunction(() => Boolean(document.querySelector('.look[data-id="mordant"]')), null, { timeout: 20000, polling: 50 });
+  await page.locator('.look[data-id="mordant"]').click();
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'mordant', null, { timeout: 15000, polling: 50 });
   await page.waitForFunction(() => Boolean(document.querySelector('[data-id="day"]')), null, { timeout: 20000, polling: 50 });
   await page.locator('[data-id="day"]').click();
   await page.waitForFunction(() => document.documentElement.dataset.light === 'day', null, { timeout: 15000, polling: 50 });
