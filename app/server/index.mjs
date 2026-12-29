@@ -45,6 +45,7 @@ const [
   },
   { attachArchiveEvents, broadcastArchiveChange, closeEventStreams },
   { notePeerActivity, startSyncMonitor, stopSyncMonitor },
+  { clearArchiveOpening, noteArchiveOpening },
   { recordHistoryActivity, startHistoryScheduler, stopHistoryScheduler },
   { finishMove },
   { finishAllRenames },
@@ -53,6 +54,7 @@ const [
   import('./archive.mjs'),
   import('./events.mjs'),
   import('./sync/engine.mjs'),
+  import('./sync/archive-meta.mjs'),
   import('./history/engine.mjs'),
   import('./notes/half-moved.mjs'),
   import('./manuscripts/draft.mjs'),
@@ -440,6 +442,7 @@ export async function startServer({
     recoverPendingMendsIfMarked(resolvedArchiveDir).catch(() => {}),
     finishAllRenames(resolvedArchiveDir).catch(() => {}),
     finishMove(resolvedArchiveDir).catch(() => {}),
+    noteArchiveOpening(resolvedArchiveDir).catch(() => {}),
   ]);
   const archiveIndex = retainArchiveIndex(resolvedArchiveDir, { watch: true });
   let routes = null;
@@ -592,6 +595,7 @@ export async function startServer({
           }
           await noted();
           await stopSyncMonitor(resolvedArchiveDir).catch(() => {});
+      clearArchiveOpening(resolvedArchiveDir);
           await archiveIndex.stopColdWorker().catch(() => {});
           folder.abort();
           await archiveIndex.folderList;
