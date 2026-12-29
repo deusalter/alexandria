@@ -130,17 +130,18 @@ export function chosenModelLabel(agentId, modelId, agentList) {
 }
 
 /** Question kinds where the person previously pressed "Ask <Stronger>" so local rules step up next time. */
-export function escalatedKinds() {
-  const saved = store.get('agents.escalatedKinds', []);
+export function escalatedKinds(book) {
+  if (!book) return [];
+  const saved = store.get('agents.escalatedKinds.' + book, []);
   return Array.isArray(saved) ? saved.filter((x) => typeof x === 'string' && x.trim()) : [];
 }
 
 /** Remember that a question kind needed a stronger answer. */
-export function rememberEscalation(kind) {
+export function rememberEscalation(kind, book) {
   const k = String(kind || '').trim();
-  if (!k) return;
-  const prev = escalatedKinds();
-  if (!prev.includes(k)) store.set('agents.escalatedKinds', [...prev, k]);
+  if (!k || !book) return;
+  const prev = escalatedKinds(book);
+  if (!prev.includes(k)) store.set('agents.escalatedKinds.' + book, [...prev, k]);
 }
 
 let activePicker = null;

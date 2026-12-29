@@ -42,6 +42,7 @@ export const THIRTY_QUESTIONS = [
   { q: 'Who wrote the line quoted here?', place: 'reader', quote: '“Ripeness is all.”', trigger: 'quick', expect: 'quick' },
   { q: 'Remind me who Captain Vance is.', place: 'reader', quote: 'Vance signed the manifest.', trigger: 'quick', expect: 'quick' },
   { q: 'What does "obsequious" mean?', place: 'note', quote: 'obsequious attendant', trigger: 'normal', expect: 'quick' },
+  { q: 'What does "obsequious" mean?', place: 'human-memory', quote: 'obsequious attendant', trigger: 'normal', expect: 'quick' }, // as the page of Notes calls itself
 
   // Usual questions (writing, medium nuance, or Quick key on a long/complex question)
   { q: 'Does this dialogue sound natural for a tired harbor master in winter, or is it too formal for the rest of the scene?', place: 'studio', quote: 'We shall not weigh anchor before daybreak.', trigger: 'normal', expect: 'normal' },
@@ -60,8 +61,8 @@ export const THIRTY_QUESTIONS = [
   { q: 'Who is speaking in this line?', place: 'reader', quote: '“Turn back before the tide rises.”', trigger: 'stronger', expect: 'strong' },
 ];
 
-await runner.check('Plain-rules router routes all 30 example questions accurately with zero model calls', () => {
-  assert.equal(THIRTY_QUESTIONS.length, 30);
+await runner.check('Plain-rules router routes all 31 example questions accurately with zero model calls', () => {
+  assert.equal(THIRTY_QUESTIONS.length, 31);
   for (const row of THIRTY_QUESTIONS) {
     const r = routeQuestion({
       trigger: row.trigger,
@@ -329,6 +330,27 @@ await runner.check('Quick answers disclose ignored actions in the leaf and in a 
     resetConversationRunner();
     await fs.rm(dir, { recursive: true, force: true });
   }
+});
+
+await runner.check('Local questions take the small model in Studio and Notes, wider questions keep context', () => {
+  for (const place of ['studio', 'note']) {
+    for (const prompt of ['Translate this.', 'Who is Cato?', 'Say it more simply.', 'Is this ironic?', 'Remind me who Vance is.', 'What does halcyon mean?']) {
+      assert.equal(routeQuestion({ place, prompt, quote: 'The halcyon days.' }).model, 'haiku', prompt);
+    }
+    for (const prompt of ['What about the pacing?', 'What is the structure?', 'Who appears in several chapters?']) {
+      assert.equal(routeQuestion({ place, prompt, quote: 'The halcyon days.' }).tier, 'normal', prompt);
+    }
+  }
+});
+
+await runner.check('Two models keep standard inexpensive and leave a stronger choice', () => {
+  const opts = { agent: 'codex', availableModels: ['pro', 'mini'], place: 'studio', prompt: 'How is the pacing?' };
+  assert.equal(routeQuestion(opts).model, 'mini');
+  assert.equal(pickModelForTier('antigravity', 'normal', ['light', 'strong']).model, 'light');
+  assert.equal(routeQuestion(opts).strongerModel, 'pro');
+  assert.equal(routeQuestion({ ...opts, quote: 'x'.repeat(1201) }).model, 'pro');
+  assert.equal(routeQuestion({ ...opts, prompt: 'Compare these scenes.', trigger: 'quick' }).model, 'pro');
+  assert.equal(routeQuestion({ ...opts, prompt: 'Who is Cato?', quote: 'Cato', escalatedKinds: ['define'] }).model, 'mini');
 });
 
 process.exit(runner.finish() ? 1 : 0);
