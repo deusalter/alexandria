@@ -198,8 +198,21 @@ try {
     must(menuText.includes('Linked from: Companion'), 'canvas menu missing backlink: ' + menuText);
     await page.keyboard.press('Escape');
 
-    // Pan & zoom controls work without modifying disk
+    // Pan & zoom controls work without modifying disk; trackpad micro-deltas zoom proportionally and horizontal swipes do not zoom
     await page.locator('.cv-tools button[aria-label="Zoom in"]').click();
+    await page.locator('.cv-tools button', { hasText: 'Fit' }).click();
+    const zoomTrackpad = await page.evaluate(() => {
+      const vp = document.querySelector('.cv-viewport');
+      const pct = () => parseInt(document.querySelector('.cv-tools .cv-zoom')?.textContent || '0', 10);
+      const beforeZoom = pct();
+      vp.dispatchEvent(new WheelEvent('wheel', { deltaX: 40, deltaY: 0, bubbles: true, cancelable: true }));
+      const afterHoriz = pct();
+      for (let i = 0; i < 10; i++) vp.dispatchEvent(new WheelEvent('wheel', { deltaY: -4, bubbles: true, cancelable: true }));
+      const afterBurst = pct();
+      return { beforeZoom, afterHoriz, afterBurst };
+    });
+    must(zoomTrackpad.afterHoriz === zoomTrackpad.beforeZoom, 'horizontal wheel must not change canvas zoom: ' + JSON.stringify(zoomTrackpad));
+    must(zoomTrackpad.afterBurst > zoomTrackpad.beforeZoom && zoomTrackpad.afterBurst <= zoomTrackpad.beforeZoom + 12, 'small trackpad wheel burst must zoom proportionally, not jump: ' + JSON.stringify(zoomTrackpad));
     await page.locator('.cv-tools button', { hasText: 'Fit' }).click();
     must(fs.readFileSync(boardFile, 'utf8') === before, 'reading/zooming canvas modified file on disk');
   });
