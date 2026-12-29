@@ -28,6 +28,8 @@ await Promise.all([
   check('each bone is as long as its chapter, and coloured as far as you have read', async () => {
     for (const size of [[1280, 800], [1920, 1080]]) {
       const p = await open({ size }), all = LONG.reduce((x, y) => x + y), far = (900 + 100 + 200) / all; await list(p, far); await fish(p); const got = await look(p); equal(got.length, LONG.length);
+      ok(await p.evaluate(() => [...document.querySelectorAll('.lg-bone')].every(b =>
+        b.getBoundingClientRect().right <= b.parentElement.querySelector('.pp-p').getBoundingClientRect().left + 1)), 'the fish ends before the page numbers');
       const room = 1 - 16 / 250; got.forEach((x, i) => { const due = 1 - room + room * Math.sqrt(LONG[i] / 900); ok(Math.abs(x.long - due) < .06, `chapter ${i + 1} at ${size}: ${x.long.toFixed(2)}, ${due.toFixed(2)} by its length`); });
       ok(got[0].read > .8 && got[1].read > .8, `read: ${got[0].read}, ${got[1].read}`); ok(Math.abs(got[2].read - .5) < .12, `half read: ${got[2].read}`); equal(got.slice(3).map((x) => x.wax), [0, 0, 0], 'not read'); equal(got[5].head, 0, 'the head waits'); await p.context().close();
     }
@@ -51,6 +53,8 @@ await Promise.all([
     }, work.id);
     for (const x of [p, q]) {
       await x.waitForFunction(() => /^1 of [\d,]+$/.test(document.querySelector('.read-n')?.textContent));
+      // The foot has a number before every chapter is counted. The finished count is the one that is kept.
+      await x.waitForFunction(id => localStorage['ax.bookpages.v1.' + id], work.id);
       await list(x, .4);
     }
     await fish(p); equal(await said(p), await said(q));

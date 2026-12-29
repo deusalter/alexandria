@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // UI test: with the letters set larger in the browser itself (Chrome: Settings, Appearance, Font size), a page takes the
 // layout of a smaller window, as it does when it is zoomed. So the styles ask for the window's width in em, not in pixels.
+import { openDaybook } from './helpers/daybook.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -32,7 +33,7 @@ try {
     await runner.check(`letters of ${px}: the page of a note has room, and the shelf ends above the book in hand`, async () => {
       const at = await p.evaluate(() => { const last = Math.max(...[...document.querySelectorAll('.shelf [id^=book-]')].map((b) => b.getBoundingClientRect().bottom)); return { last, strip: document.querySelector('.lib-hand').getBoundingClientRect().top }; });
       assert.ok(at.last <= at.strip + 1, JSON.stringify(at));
-      await p.evaluate(async () => { (await import('/ui/js/router.js')).go('#human-memory'); }); await p.waitForSelector('.nt-leaf .db'); await still(p);
+      await openDaybook(p); await still(p);
       assert.ok(await p.evaluate(() => document.querySelector('.nt-leaf').clientWidth) > 500);
     });
   }));

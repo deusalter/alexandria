@@ -2,6 +2,7 @@ import { stopAnswer } from '../agents/going-on.mjs';
 import {
   listAgents,
   handleSummon,
+  keepQuickAnswer,
   stopConversation,
   computeCrux,
   getConversation,
@@ -162,6 +163,15 @@ export const routes = [
     async handler(req, res, { archiveDir, readJsonBody }) {
       const body = await readJsonBody(req);
       await handleSummon(req, res, archiveDir, body);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/conversations/keep',
+    async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
+      const body = await readJsonBody(req);
+      const thread = await keepQuickAnswer(archiveDir, body);
+      sendJson(res, 200, { conversation: thread, summon: thread });
     },
   },
   {
