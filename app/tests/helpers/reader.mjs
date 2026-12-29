@@ -29,7 +29,7 @@ export async function openReader(books = ['w-moby-dick'], beside = null) {
   const t = {
     dir, browser, runner, errors, also, get base() { return srv.baseUrl; },
     async page(hash, { w = 1280, h = 800, query = '', reduced = true, ready = '.book .blk', init = null } = {}) {
-      const c = await browser.newContext({ viewport: { width: w, height: h }, reducedMotion: reduced ? 'reduce' : 'no-preference', permissions: ['clipboard-read', 'clipboard-write'] });
+      const c = await browser.newContext({ timezoneId: t.timezoneId, viewport: { width: w, height: h }, reducedMotion: reduced ? 'reduce' : 'no-preference', permissions: ['clipboard-read', 'clipboard-write'] });
       own.getStore()?.push(c); if (init) await c.addInitScript(init); await authenticateContext(c, srv); if (aside) await c.addInitScript(keepsNothing); const p = await c.newPage(); p.setDefaultTimeout(patient(15000)); p.on('pageerror', (e) => errors.push(e.message));
       await p.goto(`${srv.baseUrl}/ui/index.html${query}${hash}`, { timeout: 30000 }); await p.waitForSelector(ready); await p.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
       return p;

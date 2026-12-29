@@ -23,7 +23,7 @@ try {
   });
   await runner.check('the blank sheet of the Studio opens without an error', async () => { await go('studio'); await page.waitForSelector('.blank-text:focus'); await page.waitForTimeout(200); ok(!errors.length, errors.join('; ')); });
   await runner.check('an untitled piece is named from the shelf, by keyboard, and one with a title is not asked', async () => {
-    const { id } = await make('Untitled'); await go('library'); await page.locator('.lib-go').getByRole('link', { name: 'Name it' }).click(); await page.waitForSelector('.pp-book:focus');
+    const { id } = await make('Untitled'); await go('library'); await page.locator('.lib-hand').getByRole('link', { name: 'Name it' }).click(); await page.waitForSelector('.pp-book:focus');
     ok(await hash() === '#studio/' + id || (await hash()).startsWith(`#studio/${id}/`), await hash()); await page.keyboard.type('The Fog Ferry'); await page.keyboard.press('Enter');
     await waitForCondition(async () => titled() === 'The Fog Ferry', 'it has no name'); await page.keyboard.press('Escape'); await page.locator('#head').getByText('Library', { exact: true }).click();
     await page.locator('.lib-title', { hasText: 'The Fog Ferry' }).waitFor(); ok(!await page.getByText('Name it').count(), 'it is asked again'); ok((await from()).includes('Ten classics'), 'the ten cannot be found from your own shelf');

@@ -155,7 +155,7 @@ export function inferPos(word, before, after, can, hasPos) {
   return { pos: null, sure: false };
 }
 
-/** True when `before` ends with a progressive be-auxiliary ("He was |running|.", "She is not |talking|."). */
+/** True when `before` ends with a progressive be-auxiliary ("He was |running|.", "He is not |talking|."). */
 export function isProgressiveBe(before) {
   const { tokens, hasComma } = beforeTokens(before);
   if (hasComma || !tokens.length) return false;
