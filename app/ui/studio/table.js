@@ -1083,10 +1083,27 @@ export function mountTable(host, route, ctx) {
     renderLedger();
   });
 
+  let planDownInside = false;
+  const onDocPointerDown = (e) => {
+    planDownInside = Boolean(e.target?.closest?.('.tb-plan-edit-wrap, .tb-plan-card, .tb-slot-plan-editor'));
+  };
   const onDocClick = (e) => {
     switcher.handleDocClick(e);
     if (notesLeafOpen && !e.target?.closest?.('.tb-notes-anchor')) closeNotesLeaf();
+    if (editingPlanN != null && !planDownInside && !planKeeper.conflictOf(msId, editingPlanN)) {
+      const target = e.target;
+      if (target?.isConnected && !target.closest('.tb-plan-edit-wrap, .tb-plan-card, .tb-slot-plan-editor, .tb-empty-act, .tb-sheet-slip, .tb-card-readonly')) {
+        const closingN = editingPlanN;
+        editingPlanN = null;
+        wantPlanFocus = false;
+        planKeeper.flush(msId, closingN, sendPlan);
+        renderManuscript();
+        renderLedger();
+      }
+    }
+    planDownInside = false;
   };
+  document.addEventListener('pointerdown', onDocPointerDown, true);
   document.addEventListener('click', onDocClick);
 
   const onKey = (e) => {
@@ -1149,6 +1166,7 @@ export function mountTable(host, route, ctx) {
       unsubscribeKeeper();
       clearTimeout(resizeTimer);
       clearTimeout(statusTimer);
+      document.removeEventListener('pointerdown', onDocPointerDown, true);
       document.removeEventListener('click', onDocClick);
       document.removeEventListener('keydown', onKey, true);
       window.removeEventListener('resize', onResize);
