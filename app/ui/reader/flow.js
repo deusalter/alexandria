@@ -1201,7 +1201,7 @@ export function makeFlow(scroller, o) {
   function resized() {
     if (suspended || dead || !scroller.isConnected || scroller.clientWidth < 1 || scroller.clientHeight < 1) return false;
     const k = scroller.clientWidth * 1e5 + scroller.clientHeight; if (k === size || !geo) return false; const was = size % 1e5; size = k;
-    const y = scroller.scrollTop, now = scroller.scrollHeight, high = scroller.clientHeight, cutShort = y < still && (y >= now - high - 2 || [now - was, tall - was, tall - high].some((end) => Math.abs(y - end) < 3));
+    const y = scroller.scrollTop, now = scroller.scrollHeight, high = scroller.clientHeight, atEnd = still >= tall - was - 2, cutShort = y < still && (y >= now - high - 2 || [now - was, tall - was, tall - high].some((end) => Math.abs(y - end) < 3) || (atEnd && y >= Math.min(now, tall) - Math.max(high, was) - 2));
     reflow(!carrying && strayed() && !cutShort ? null : heldForActive()); return true;
   }
   const onScroll = () => {
