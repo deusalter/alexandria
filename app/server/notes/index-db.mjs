@@ -16,7 +16,7 @@ import { noticeRenames } from './renamed-outside.mjs';
 import { watchFolder, watchTree } from '../watch-tree.mjs';
 import { wordCount } from '../fs-atomic.mjs';
 import { detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
-import { copyOfNote } from '../sync/pages.mjs';
+import { copyOfNoteOnDisk, knownPeerMachines } from '../sync/pages.mjs';
 import { lookForYours } from '../written-over.mjs';
 
 const SCHEMA_VERSION = 16;
@@ -565,6 +565,7 @@ process.once('beforeExit', closeAllNoteIndexes);
  */
 export async function walkNotesRoot(archiveDir) {
   const root = notesRootDir(archiveDir);
+  const peers = await knownPeerMachines(archiveDir);
   const rawFiles = [];
   const folders = new Set();
 
@@ -583,7 +584,7 @@ export async function walkNotesRoot(archiveDir) {
       const name = entry.name;
       if (name.startsWith('.')) continue;
       if (entry.isSymbolicLink()) continue; // Never follow symlinks inside archive notes
-      if (entry.isFile() && (isSyncTempFile(name) || detectCloudPlaceholder(name) || copyOfNote(name, siblingFileNames))) {
+      if (entry.isFile() && (isSyncTempFile(name) || detectCloudPlaceholder(name) || (await copyOfNoteOnDisk(archiveDir, absDir, name, siblingFileNames, { peers })))) {
         continue;
       }
       const absChild = path.join(absDir, name);
