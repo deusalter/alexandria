@@ -622,6 +622,7 @@ let high = 0, wide = 0; // the list, when all its lines were last cut
 function trimTail(el) {
   if (el.scrollWidth <= el.clientWidth + 1) return;
   const firstMark = el.querySelector('mark');
+  let trimmed = false;
   while (el.scrollWidth > el.clientWidth + 1 && el.lastChild) {
     const node = el.lastChild;
     if (node === firstMark) break;
@@ -642,18 +643,35 @@ function trimTail(el) {
         node.data = part ? part + '…' : '…';
         return;
       }
-      if (firstMark && node.previousSibling) { node.remove(); continue; }
+      if (firstMark && node.previousSibling) { node.remove(); trimmed = true; continue; }
       node.data = raw;
       return;
     }
     if (firstMark && (firstMark.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)) {
       node.remove();
+      trimmed = true;
       continue;
     }
     break;
   }
-  if (el.scrollWidth <= el.clientWidth + 1 && el.lastChild && !String(el.lastChild.textContent || '').endsWith('…')) {
-    el.append('…');
+  if (trimmed && el.lastChild && !String(el.lastChild.textContent || '').endsWith('…')) {
+    const ell = document.createTextNode('…');
+    el.append(ell);
+    while (el.scrollWidth > el.clientWidth + 1 && ell.previousSibling && ell.previousSibling !== firstMark) {
+      const prev = ell.previousSibling;
+      if (prev.nodeType === 3) {
+        const raw = prev.data.replace(/…$/, '');
+        const cuts = [...raw.matchAll(/\s+(?=\S)/g)].map(m => m.index);
+        let best = -1;
+        for (let i = cuts.length - 1; i >= 0; i--) {
+          prev.data = raw.slice(0, cuts[i]).replace(/[,;:\s]+$/, '');
+          if (el.scrollWidth <= el.clientWidth + 1) { best = i; break; }
+        }
+        if (best >= 0) break;
+      }
+      prev.remove();
+    }
+    if (ell.previousSibling?.nodeType === 3) ell.previousSibling.data = ell.previousSibling.data.replace(/[,;:\s]+$/, '');
   }
 }
 /** What was found is in view, however short the line is and however wide its letters: where it would stand past the soft end, the line begins closer to it. */
