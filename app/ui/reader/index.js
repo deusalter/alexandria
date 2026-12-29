@@ -133,7 +133,7 @@ export function mount(host, route, ctx) {
     bedFolios: (P, sheetIdx, spread, rtl) => {
       if (!bookPages) return { leftNum: '', leftOf: '', leftCh: '', rightNum: '', rightOf: '', rightCh: '' };
       const c = book.chapter(P.id);
-      const chName = sheetIdx === 0 ? '' : printed(c?.title || c?.label || '', book.lang);
+      const chName = sheetIdx === 0 || c?.range ? '' : printed(c?.title || c?.label || '', book.lang);
       return bookPages.bedFolios(P, sheetIdx, spread, rtl, { printMode: usingPrintPages(), chapterName: chName });
     },
     onCount(P) { if (P === flow.active) bookPages?.sync(P, 'settle'); },
@@ -259,11 +259,11 @@ export function mount(host, route, ctx) {
       where = `${formatPage(pos.page)} of ${formatPage(pos.total)}`;
       approx = !pos.certain;
     }
-    const leftText = !scan && !usingPrintPages() && !pos.inEnd && pos.chapterPages > 1 && pos.leftInChapter > 0
+    const leftText = !c.range && !scan && !usingPrintPages() && !pos.inEnd && pos.chapterPages > 1 && pos.leftInChapter > 0
       ? `${formatPage(pos.leftInChapter)} left in this chapter`
       : '';
-    const name = top ? '' : c.title || c.label;
-    const from = trail.at(-1), to = from && 'Back to ' + (from.textId === from.to ? 'where you were' : printed(book.chapter(from.textId).label || book.chapter(from.textId).title, book.lang)), says = to || name;
+    const name = top || c.range ? '' : c.title || c.label;
+    const from = trail.at(-1), to = from && 'Back to ' + (from.textId === from.to || book.chapter(from.textId)?.range ? 'where you were' : printed(book.chapter(from.textId).label || book.chapter(from.textId).title, book.lang)), says = to || name;
     // Set only when it says something else: each word put on the page is work for all of it, and a button you stand on stays.
     if (says !== placed && to) place.replaceChildren(h('button', { type: 'button', class: 'way-back', ...keyed('Alt ←'), onclick: back }, to), count, leftEl);
     else if (says !== placed) place.replaceChildren(...(name ? [h('bdi', { class: 'read-name' + (capitals(name) ? ' capitals' : '') }, printed(name, book.lang))] : []), count, leftEl);
@@ -494,7 +494,7 @@ export function mount(host, route, ctx) {
     digitalPage: (n) => {
       if (scan || !Number.isInteger(n) || n < 1 || n > bookPages.total) return null;
       const loc = bookPages.locatePage(n), ch = book.chapter(loc.textId);
-      return { textId: loc.textId, localPage: loc.localPage, localPages: loc.localPages, goto: true, page: loc.page, pageLabel: formatPage(loc.page), quote: `Page ${formatPage(loc.page)}` + (ch?.title ? ` · ${ch.title}` : '') };
+      return { textId: loc.textId, localPage: loc.localPage, localPages: loc.localPages, goto: true, page: loc.page, pageLabel: formatPage(loc.page), quote: `Page ${formatPage(loc.page)}` + (ch?.title && !ch.range ? ` · ${ch.title}` : '') };
     },
     go: async (p) => { if (!panel.from) panel.from = spot(); const there = await go(p); highlight(looking); return there; }, back: () => { const p = panel.from; panel.from = null; returning = p && comeBack(p); },
     stay: () => { const p = panel.from; panel.from = null; const now = flow.place(); if (p && now && (now.textId !== p.textId || now.block !== p.block || now.at !== p.at)) { trail.push({ ...p, to: flow.active.id, pushed: true }); landed(p); } else if (p) { landed(); } },
@@ -842,7 +842,7 @@ export function mount(host, route, ctx) {
     else if (visited) p = { ...visited, was: true };
     else if (kept && book.chapter(kept.textId) && (!id || (id === kept.textId && id === last && !r.fresh))) p = { ...kept, was: true };
     p ||= { textId: id || book.chapters[0].id }; sought = p.sought || null;
-    let coming = null; if (!flow.active) { const c = book.chapter(p.textId); scroller.append(coming = waiting(c.title || c.label, book.work.title)); }
+    let coming = null; if (!flow.active) { const c = book.chapter(p.textId); scroller.append(coming = waiting(c.range ? null : c.title || c.label, book.work.title)); }
     const said = q && r.query.get('words'), gone = said && !p.was && await itsWords(p, said); if (said && (dead || asked !== mine)) { coming?.remove(); return false; }
     const there = await go(p, again); coming?.remove(); if (dead) return false;
     mine.coming = false; if (!there && asked === mine) asked = null; const now = flow.place(); if (!there) visit.failed();
