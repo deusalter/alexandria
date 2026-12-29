@@ -32,7 +32,7 @@ try {
     ok(await page.locator('.bs-title').isVisible(), 'book page closed with edit sheet');
     await page.keyboard.press('Escape'); await page.waitForSelector('.lib-lead .menu-word');
     ok(await page.locator('.lib-title').innerText() === work.title, 'not the same book');
-    await page.getByRole('link', { name: 'Details' }).click(); await page.waitForSelector('.page.book-sheet .bs-title');
+    await page.locator('a.lib-about').click(); await page.waitForSelector('.page.book-sheet .bs-title');
     await openEdit();
   });
   await runner.check('a title keeps itself, shows on the book page at once, and Undo puts the old one back', async () => {
@@ -137,6 +137,7 @@ try {
   await runner.check('cloth swatches are at least 24px, choices wrap inside details at 150% scale, and Legenda author stays clear of title', async () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await open(`library/${work.id}/details`);
+    await openEdit();
     await page.waitForSelector('.det-cloth button');
     const swatchMin = await page.$$eval('.det-cloth button', (els) => Math.min(...els.map((e) => Math.min(e.getBoundingClientRect().width, e.getBoundingClientRect().height))));
     ok(swatchMin >= 23.5, `cloth swatch smaller than 24px (${swatchMin})`);
@@ -153,7 +154,7 @@ try {
     await page.evaluate(() => document.fonts.ready);
     const gap = await page.evaluate(() => {
       const who = document.querySelector('.lib-journal .lib-by .lib-who');
-      const det = document.querySelector('.lib-journal .lib-details');
+      const det = document.querySelector('.lib-journal .lib-title');
       const rng = document.createRange();
       rng.selectNodeContents(who); const wr = rng.getBoundingClientRect();
       rng.selectNodeContents(det); const dr = rng.getBoundingClientRect();

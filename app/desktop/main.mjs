@@ -1219,6 +1219,7 @@ function rebuildMenu() {
       goBack: () => runPageCommand('back', { action: 'go-back' }),
       goForward: () => runPageCommand('forward', { action: 'go-forward' }),
       openGoto: () => runPageCommand('search', { action: 'open-goto' }),
+      openNote: () => runPageCommand('open-note', { action: 'open-note' }),
       openSettings: () => runPageCommand('settings', { action: 'open-settings' }),
       openHelp: () => runPageCommand('keys', { action: 'open-help' }),
       openGuide: () => runPageCommand('guide', { action: 'open-guide' }),
