@@ -295,7 +295,7 @@ export function mount(main, route, shell) {
     /** Another light, theme or arrangement, and the same book: drawn again where it stands. Whether it could be. */
     again() { const { surface, arg } = state.route, r = it.reader; if (now !== it || surface !== 'reader' || !r?.flow || (arg && ![it.arg, r.work, r.flow.active?.id].includes(arg))) return false; refold(r.flow, lay); r.again(); return true; },
     destroy() {
-      if (now === it && it.reader?.canSuspend?.()) {
+      if (now === it && state.route.surface !== 'reader' && it.reader?.canSuspend?.()) {
         evidence.close();
         it.suspended = true;
         it.stamp = bookStamp(it.reader.work);
