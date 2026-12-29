@@ -239,7 +239,7 @@ function buildRichEpub3() {
   <h1>Endnotes</h1>
   <ol epub:type="endnotes">
     <li id="note-1" epub:type="rearnote">
-      <p>The <em>Admiralty</em> chart of 1879 listed this shoal as doubtful.</p>
+      <p>The <em>Admiralty</em> <mark>chart</mark> of 1879 listed this shoal as doubtful.</p>
       <p>Subsequent surveys in 1882 confirmed nine fathoms at low tide. <a href="ch1.xhtml" epub:type="backlink">↩</a></p>
     </li>
     <li id="note-2" epub:type="rearnote">
@@ -375,6 +375,8 @@ async function run() {
       assert.equal(ch1.footnotes[0].paragraphs.length, 2, 'Expected 2-paragraph footnote');
       assert.ok(ch1.footnotes[0].em && ch1.footnotes[0].em[0].length === 1, 'Expected italic range in footnote paragraph 1');
       const fnP0 = ch1.footnotes[0].paragraphs[0];
+      assert.equal(ch1.footnotes[0].mark, p1.refs[0].mark);
+      assert.deepEqual(ch1.footnotes[0].highlight, [[[14, 19]], []]);
       const [fnS, fnE] = ch1.footnotes[0].em[0][0];
       assert.equal(fnP0.slice(fnS, fnE), 'Admiralty');
 

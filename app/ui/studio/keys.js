@@ -124,7 +124,7 @@ const emphasise = (n) => ({ state: st, dispatch }) => {
   for (const x of lines(st, from, to)) {
     if (x.hidden || x.e || x.line.to < from || ['blank', 'break', 'props'].includes(x.kind)) continue; let a = Math.max(from, x.line.from + (LEAD[x.kind]?.exec(x.line.text)?.[0].length || 0)), b = Math.min(to, x.line.to); const t = (p) => st.doc.sliceString(p, p + 1);
     while (a < b && t(a) === ' ') a++; while (b > a && t(b - 1) === ' ') b--; if (a >= b) continue;
-    const has = pieces(x.line.text, x.line.from).find((p) => (p.kind === want || p.kind === 'both') && p.from <= a && p.to >= b);
+    const has = pieces(x.line.text, x.line.from).find((p) => (p.kind === want || p.kind === 'both') && p.a >= n && p.b >= n && st.sliceDoc(p.from, p.from + n) === sign && st.sliceDoc(p.to - n, p.to) === sign && p.from <= a && p.to >= b);
     if (has) specs.push({ from: has.from, to: has.from + n }, { from: has.to - n, to: has.to }); else { specs.push({ from: a, insert: sign }, { from: b, insert: sign }); sel ||= [a + n, b + n]; }
   }
   if (!specs.length) return true;
