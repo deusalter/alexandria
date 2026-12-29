@@ -105,9 +105,9 @@ on('archive:changed', ({ changes } = {}) => {
   now?.reader?.flow?.ending();
 });
 
-for (const ev of ['alexandria:closing', 'pagehide']) {
-  window.addEventListener(ev, () => { if (now?.suspended) close(); });
-}
+// Tear down a suspended Reader only when the page itself unloads; store.settled() dispatches
+// 'alexandria:closing' during routine in-app flushes (e.g. Morning) and suspend() has already flushed state.
+window.addEventListener('pagehide', () => { if (now?.suspended) close(); });
 
 // Your marks change in memory at once.
 export const remember = (action, a) => putNote(a.id, action === 'remove' ? null : a);
