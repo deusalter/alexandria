@@ -104,6 +104,7 @@ export function joinRules(one, other) {
     items: joined.items.sort(byRef),
     allow: joined.allow.sort(byRef),
     allowedUnisolatedAgents: [...new Set(agents[0])].filter((id) => agents[1].includes(id)).sort(),
+    ...(docs.some((doc) => doc.sharedNotesClosedOnce) ? { sharedNotesClosedOnce: true } : {}),
   };
 }
 
