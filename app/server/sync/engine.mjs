@@ -40,6 +40,7 @@ import {
 } from './merge.mjs';
 import { removedFrom } from './removed.mjs';
 import { RULES_REL, settleRules } from './rules.mjs';
+import { writeArchiveSettingsMark } from './archive-meta.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { rulesChanged } from '../memory/rules-changed.mjs';
 
@@ -1534,6 +1535,14 @@ export function startSyncMonitor(
 
   state.readyPromise = ensureCacheSyncProtection(base)
     .then(() => writePeerHeartbeat(base, { instanceId, startedAt }))
+    .then(async () => {
+      const raw = await fs.readFile(safeResolve(base, ...RULES_REL.split('/')), 'utf8').catch(() => null);
+      if (!raw) return;
+      const doc = JSON.parse(raw.replace(/^\uFEFF/, ''));
+      if (Array.isArray(doc?.items) && doc.items.length > 0) {
+        await writeArchiveSettingsMark(base, doc.items.length);
+      }
+    })
     .catch(() => {});
 
   // Defer background reconciliation well past cold startup so cold indexing and initial
