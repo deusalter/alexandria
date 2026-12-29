@@ -201,4 +201,57 @@ await check('legacy plan with status, scenes, lines and questions is readable, u
   await pBlank.close();
 });
 
+await check('dashboard plan card closes and keeps changes on a press beside, while preserving drags and 409 conflicts', async () => {
+  const a = await t.archive({
+    title: 'Press Beside Plan',
+    chapters: [
+      { n: 1, title: 'Low Water', text: 'Ines stood beside the harbour mole.' },
+      { n: 2, title: 'High Water', text: '' },
+    ],
+  });
+  await a.api('PUT', `/api/manuscripts/${t.MS}/plans/1`, { plan: 'Opening note.' });
+
+  const p = await openTable(a);
+  // Focal plan card: edit, press beside on empty header space -> closes and saves.
+  await p.click('.tb-plan-card .tb-card-readonly');
+  await p.waitForSelector('.tb-plan-card .tb-slip-editor');
+  await p.fill('.tb-plan-card .tb-slip-editor', 'Ines checks the outer tide mark.');
+  // Drag starting inside the textarea and releasing outside does NOT close the card.
+  const taBox = await p.locator('.tb-plan-card .tb-slip-editor').boundingBox();
+  await p.mouse.move(taBox.x + 20, taBox.y + 20);
+  await p.mouse.down();
+  await p.mouse.move(taBox.x + taBox.width + 60, taBox.y + 20);
+  await p.mouse.up();
+  equal(await p.locator('.tb-plan-card .tb-slip-editor').count(), 1, 'dragging selection out of textarea keeps plan card open');
+
+  // Press beside on the dashboard header closes and keeps the edited plan.
+  const headBox = await p.locator('.tb-head').boundingBox();
+  await p.mouse.click(headBox.x + headBox.width / 2, headBox.y + headBox.height / 2);
+  await p.waitForSelector('.tb-plan-card .tb-card-readonly');
+  ok((await p.locator('.tb-plan-card .tb-card-readonly').textContent()).includes('Ines checks the outer tide mark.'), 'focal plan card closed and displays saved words');
+  await p.waitForFunction(async (url) => {
+    const r = await fetch(url).then((x) => x.json());
+    return r?.plans?.['01']?.plan?.includes('Ines checks the outer tide mark.');
+  }, `/api/manuscripts/${t.MS}/plans`);
+
+  // Spread chapter inline plan card: open, edit, press beside -> closes and keeps.
+  await p.locator('.tb-slot[data-n="2"] .tb-empty-act', { hasText: 'Plan' }).click();
+  await p.waitForSelector('.tb-slot[data-n="2"] .tb-slip-editor');
+  await p.fill('.tb-slot[data-n="2"] .tb-slip-editor', 'Hale checks the northern sluice.');
+  await p.mouse.click(headBox.x + headBox.width / 2, headBox.y + headBox.height / 2);
+  await p.waitForSelector('.tb-slot[data-n="2"] .tb-slip-editor', { state: 'detached' });
+  ok((await p.locator('.tb-slot[data-n="2"]').textContent()).includes('Hale checks the northern sluice.'), 'spread plan editor closed and shows kept text');
+
+  // When a 409 conflict is shown, pressing beside keeps the editor and conflict alert open.
+  const curPlans = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans['01'];
+  await p.click('.tb-plan-card .tb-card-readonly');
+  await p.waitForSelector('.tb-plan-card .tb-slip-editor');
+  await a.api('PUT', `/api/manuscripts/${t.MS}/plans/1`, { plan: 'Changed elsewhere.', rev: curPlans.rev });
+  await p.fill('.tb-plan-card .tb-slip-editor', 'My conflicting edit.');
+  await p.waitForSelector('.tb-plan-conflict');
+  await p.mouse.click(headBox.x + headBox.width / 2, headBox.y + headBox.height / 2);
+  equal(await p.locator('.tb-plan-conflict').count(), 1, 'pressing beside does not dismiss an unresolved 409 conflict');
+  await p.close();
+});
+
 await t.finish();
