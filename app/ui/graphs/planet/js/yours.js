@@ -48,7 +48,7 @@ export const ring = ({ S, C, reduced, names = () => null, foot = () => null }) =
       });
     }
   });
-  let turn = 0, goal = 0, drift = 0, shown = 1, stood = '', last = '', after = null;   // after: what to bring, while the globe comes to rest
+  let turn = 0, goal = 0, drift = 0, shown = 1, stood = '', last = '', after = null, drawnNames = [];   // after: what to bring, while the globe comes to rest
   let cx = 0, cy = 0, cz = 3, cc = 9;
   const e1 = [Math.cos(ROLL), Math.sin(ROLL), 0], e2 = [-Math.sin(ROLL) * TILT, Math.cos(ROLL) * TILT, Math.sqrt(1 - TILT * TILT)];
   // a place on the ring in the window: [x, y, how large, seen]
@@ -124,18 +124,21 @@ export const ring = ({ S, C, reduced, names = () => null, foot = () => null }) =
     },
     /** Where names stand already, [left, top, right, bottom] each: yours.js writes none over them. */
     others: () => { const b = taken(); return [...(S.ringed || []), ...Array.from({ length: b.length / 4 }, (_, k) => b.slice(4 * k, 4 * k + 4))]; },
+    drawn: () => drawnNames.slice(),
     names(pen, shade) {
       S.ringed = []; // where these stand in the window: the names on the land keep clear of them (labels.js)
+      drawnNames = [];
       if (shown <= 0) return;
-      const px = Math.round(21 * S.uiScale), prePx = Math.max(12, Math.round(px * 0.78));
-      const mainFont = this.font(px), preFont = this.font(prePx);
+      const basePx = Math.round(21 * S.uiScale);
       pen.textBaseline = 'alphabetic'; pen.lineJoin = 'round';
       const fb = foot?.();
       const hitsFoot = (x0, y0, x1, y1) => fb && x0 < fb.right && x1 > fb.left && y0 < fb.bottom && y1 > fb.top;
-      arcs.forEach((a, f) => {
-        if (a.unnamed) return;
+      const margin = 8;
+      const insideView = (b) => b[0] >= margin && b[2] <= S.W - margin && b[1] >= margin && b[3] <= S.H - margin;
+      const tryArc = (a, anchor, px) => {
+        const prePx = Math.max(12, Math.round(px * 0.78));
+        const mainFont = this.font(px), preFont = this.font(prePx);
         const R = OUTER + 0.055;
-        // along the edge of the ring, letter by letter, the way it is read from here
         const atSep = a.name.indexOf(' · '), preEnd = atSep > 0 ? atSep + 3 : 0;
         const letters = [...a.name], widths = [], isPre = [];
         let seenChars = 0;
@@ -146,24 +149,42 @@ export const ring = ({ S, C, reduced, names = () => null, foot = () => null }) =
           seenChars += letters[i].length;
         }
         const full = widths.reduce((s, w) => s + w, 0);
-        const q = [0, 0, 0, 0]; place(a.mid, R, q); const near = [0, 0, 0, 0]; place(a.mid + 0.01, R, near);
-        const speed = Math.hypot(near[0] - q[0], near[1] - q[1]) / 0.01, dir = near[0] < q[0] ? -1 : 1, above = q[1] < S.vcy - cy * C.fpx / cz; if (speed < 1) return;
-        let t = a.mid - dir * full / speed / 2; const glyphs = []; let whole = true;
+        const q = [0, 0, 0, 0]; place(anchor, R, q); const near = [0, 0, 0, 0]; place(anchor + 0.01, R, near);
+        const speed = Math.hypot(near[0] - q[0], near[1] - q[1]) / 0.01, dir = near[0] < q[0] ? -1 : 1, above = q[1] < S.vcy - cy * C.fpx / cz;
+        if (speed < 1) return null;
+        let t = anchor - dir * full / speed / 2; const glyphs = [];
         for (let k = 0; k < letters.length; k++) {
           place(t, R, q); place(t + dir * 0.004, R, near); const v = Math.hypot(near[0] - q[0], near[1] - q[1]) / 0.004;
           const step = dir * widths[k] / Math.max(1, v); place(t + step / 2, R, q); place(t + step / 2 + dir * 0.004, R, near);
-          if (!q[3]) { whole = false; break; }
+          if (!q[3]) return null;
           glyphs.push([letters[k], q[0], q[1], Math.atan2(near[1] - q[1], near[0] - q[0]), widths[k], isPre[k]]); t += step;
         }
-        if (!whole) return;
         const drop = above ? 0 : px * 0.72;
         const boxes = glyphs.map(([, gx, gy, rot, w]) => { const bx = gx - Math.sin(rot) * drop, by = gy + Math.cos(rot) * drop; return [bx - w / 2 - 5, by - px * 0.8, bx + w / 2 + 5, by + px * 0.4]; });
-        if (fb && boxes.some((b) => hitsFoot(b[0], b[1], b[2], b[3]))) return;
-        if (shown > 0.3) S.ringed.push(...boxes);
-        for (const pass of [0, 1]) for (const [c, gx, gy, rot, w, pre] of glyphs) {
+        if (!boxes.every(insideView)) return null;
+        if (fb && boxes.some((b) => hitsFoot(b[0], b[1], b[2], b[3]))) return null;
+        if (S.ringed.length && boxes.some((b) => S.ringed.some((o) => b[0] < o[2] && o[0] < b[2] && b[1] < o[3] && o[1] < b[3]))) return null;
+        return { glyphs, boxes, drop, mainFont, preFont };
+      };
+      const offsets = [0, 0.22, -0.22, 0.38, -0.38];
+      arcs.forEach((a, f) => {
+        if (a.unnamed) return;
+        let placed = null;
+        for (const scale of [1, 0.86]) {
+          const px = Math.max(13, Math.round(basePx * scale));
+          for (const off of offsets) {
+            placed = tryArc(a, a.mid + a.span * off, px);
+            if (placed) break;
+          }
+          if (placed) break;
+        }
+        if (!placed) return;
+        if (shown > 0.3) S.ringed.push(...placed.boxes);
+        drawnNames.push(a.name);
+        for (const pass of [0, 1]) for (const [c, gx, gy, rot, w, pre] of placed.glyphs) {
           pen.save(); pen.translate(gx, gy); pen.rotate(rot); pen.globalAlpha = shown * shade(f) * (pre ? 0.86 : 1);
-          pen.font = pre ? preFont : mainFont;
-          if (pass) { pen.fillStyle = '#fff4d8'; pen.fillText(c, -w / 2, drop); } else { pen.strokeStyle = 'rgba(12, 10, 18, .7)'; pen.lineWidth = pre ? 3.5 : 4; pen.strokeText(c, -w / 2, drop); }
+          pen.font = pre ? placed.preFont : placed.mainFont;
+          if (pass) { pen.fillStyle = '#fff4d8'; pen.fillText(c, -w / 2, placed.drop); } else { pen.strokeStyle = 'rgba(12, 10, 18, .7)'; pen.lineWidth = pre ? 3.5 : 4; pen.strokeText(c, -w / 2, placed.drop); }
           pen.restore();
         }
       });

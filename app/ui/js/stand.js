@@ -122,6 +122,9 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
   /** What the browser keeps together of a group's name: set in no room at all, each part has a line of its own. */
   function partsOf(t) {
     if (known.has(t)) return known.get(t);
+    const r = runs(t);
+    if (r.lang) name.lang = r.lang; else name.removeAttribute('lang');
+    if (r.dir) name.dir = r.dir; else name.removeAttribute('dir');
     el.append(name); name.textContent = t;
     const range = document.createRange(), box = (a, b) => { range.setStart(name.firstChild, a); range.setEnd(name.firstChild, b); return range.getBoundingClientRect(); }, parts = [], half = 10 * units(); let x = 0;
     const letters = [...new Intl.Segmenter().segment(t)].map(({ segment, index }) => { const end = index + segment.length, from = x; x += box(index, end).width; return { index, end, at: [from, x], blank: !segment.trim() }; }).filter(g => !g.blank); // one after the other as they are read, whichever way they run

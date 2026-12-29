@@ -15,7 +15,7 @@ import { hand } from './hand.js';
 import { menuOpen } from './menu.js';
 import { announce } from './pieces.js';
 import { readLegend } from './places/graph.js';
-import { invalidateLastNote, lastOpenedNote, peekLastNote, resolveLastNote, stem, toNote } from './mind/folders.js';
+import { invalidateLastNote, lastNoteKnown, lastOpenedNote, peekLastNote, resolveLastNote, stem, toNote } from './mind/folders.js';
 import { go, goPlace, lastChapterOf, lastText, openTarget, readerTarget, redraw, studioTarget } from './router.js';
 import { textZoom } from './scale.js';
 import { state } from './state.js';
@@ -72,10 +72,12 @@ let studioExtraCache = new Map(); // msId -> { people, folders, at }
 let notesVerifySeq = 0;
 
 function verifyNotesResume(force = false) {
+  // A note that is gone is an answer too. Drawing asks again, so without this the page would never come to rest.
+  if (!force && lastNoteKnown()) return;
   const seq = ++notesVerifySeq;
   resolveLastNote({ force, prune: false })
-    .then(() => {
-      if (seq !== notesVerifySeq || !isLeft()) return;
+    .then(({ status }) => {
+      if (seq !== notesVerifySeq || !isLeft() || status === 'error') return;
       syncPlaceResumes({ verifyNotes: false });
       if (state.route?.surface === 'morning') drawRailContext({ background: true });
     })
@@ -210,7 +212,11 @@ const isStudioWriting = () => {
   if (state.route?.surface !== 'studio') return false;
   if (document.querySelector('#main .writing-page')) return true;
   const arg = String(state.route.arg || '');
-  return !!arg && arg !== 'projects' && arg !== 'new' && !arg.startsWith('folder/') && !arg.endsWith('/table') && !arg.endsWith('/home');
+  if (!arg) {
+    const id = studioTarget()?.ms?.id || '';
+    return Boolean(id && store.get('writtenDay.' + id, '') === new Date().toDateString());
+  }
+  return arg !== 'projects' && arg !== 'new' && !arg.startsWith('folder/') && !arg.endsWith('/home') && !arg.endsWith('/table');
 };
 const isReaderSurface = () => state.route?.surface === 'reader';
 
