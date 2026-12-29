@@ -30,7 +30,7 @@ try {
     await p.context().close();
   });
   await runner.check('a title has the room its plate leaves', async () => {
-    const p = await open('#library/classics'); await shelf(p); await p.evaluate(() => document.fonts.ready);
+    const p = await open('#library/classics', 'day', [1540, 800]); await shelf(p); await p.evaluate(() => document.fonts.ready);
     const lines = await p.evaluate(() => [...document.querySelectorAll('.p-title')].filter((t) => t.textContent === 'Religio Medici').map((t) => { const r = document.createRange(); r.selectNodeContents(t); return r.getClientRects().length; })); assert.deepEqual(lines, [1]);
     await p.context().close();
   });

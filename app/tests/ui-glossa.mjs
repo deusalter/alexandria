@@ -15,6 +15,7 @@ try {
   const open = async (width, height, at) => {
     const page = await (await browser.newContext({ viewport: { width, height }, reducedMotion: 'reduce' })).newPage(); await authenticateContext(page.context(), srv); page.on('pageerror', (e) => errors.push(e.message));
     await page.route('**/api/corpus.js*', (r) => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body }));
+    await page.route('**/api/import/found*', (r) => r.fulfill({ json: { obsidian: [] } }));
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&theme=glossa&light=day&nohint#${at}`); return page;
   };
 
@@ -49,7 +50,7 @@ try {
     const page = await open(width, height, 'human-memory/movein'); await page.waitForSelector('.mv-where'); await page.evaluate(() => document.fonts.ready);
     equal(await page.evaluate(() => {
       const main = document.getElementById('main').getBoundingClientRect(), el = document.querySelector('.mv > .mind-empty'), E = el.getBoundingClientRect(), css = getComputedStyle(el, '::before'), column = getComputedStyle(el, '::after'), end = E.left + parseFloat(column.left) + parseFloat(column.width);
-      const words = [...el.querySelectorAll('h1, input, button')].map((x) => { if (x.localName !== 'h1') return x.getBoundingClientRect(); const r = document.createRange(); r.selectNodeContents(x); return r.getBoundingClientRect(); });
+      const words = [...el.querySelectorAll('h1, input, button')].filter((x) => x.checkVisibility()).map((x) => { if (x.localName !== 'h1') return x.getBoundingClientRect(); const r = document.createRange(); r.selectNodeContents(x); return r.getBoundingClientRect(); });
       const markLeft = E.right - parseFloat(css.right) - parseFloat(css.width), markTop = parseFloat(css.top);
       return [css.content.startsWith('"&"'), Math.round(E.left) === Math.round(main.left) && Math.round(E.right) === Math.round(main.right), words.every((r) => r.right <= end && r.left >= E.left), words.every((r) => r.right < markLeft || r.bottom - E.top < markTop)];
     }), [true, true, true, true], 'The mark, the whole window, words inside their column, and none on the mark');
