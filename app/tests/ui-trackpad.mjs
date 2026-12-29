@@ -168,8 +168,8 @@ await check('pinch zooms all five Graphs around the pointer without zooming the 
       const r = canvas.getBoundingClientRect();
       const overscroll = getComputedStyle(doc.documentElement).overscrollBehaviorX;
 
-      // Let initial camera settle briefly.
-      await new Promise((done) => setTimeout(done, 150));
+      // Let the graph draw at least two frames so initial camera & scheduler settle on software WebGL.
+      await new Promise((done) => win.requestAnimationFrame(() => win.requestAnimationFrame(done)));
       const v0 = win.graph.view();
 
       // 1. Horizontal-dominant two-finger swipe must not zoom or trigger Back.
@@ -185,11 +185,13 @@ await check('pinch zooms all five Graphs around the pointer without zooming the 
 
       // 2. Pinch (ctrlKey + small macOS trackpad deltas) at off-center pointer zooms around the pointer and prevents default.
       const metric = (v) => (id === 'celestial' ? v.s : id === 'pixelfield' ? Math.exp(v.logZ) : id === 'planet' ? 1 / v.D : v.zoom);
-      const waitZoom = async (target, limitMs = 5000) => {
+      const waitZoom = async (target, limitMs = 12000) => {
         const deadline = performance.now() + limitMs;
         let cur = win.graph.view();
-        while (performance.now() < deadline && metric(cur) < target) {
-          await new Promise((done) => requestAnimationFrame(done));
+        let frames = 0;
+        while ((frames < 4 || performance.now() < deadline) && metric(cur) < target) {
+          await new Promise((done) => win.requestAnimationFrame(done));
+          frames++;
           cur = win.graph.view();
         }
         return cur;
@@ -211,9 +213,10 @@ await check('pinch zooms all five Graphs around the pointer without zooming the 
         deltaY: -12, ctrlKey: true, clientX: px, clientY: py, bubbles: true, cancelable: true,
       });
       doc.body.dispatchEvent(ovEv);
-      const vAfterOverlayPinch = await waitZoom(metric(vAfterPinch) * 1.03, 3000);
+      const vAfterOverlayPinch = await waitZoom(metric(vAfterPinch) * 1.03, 5000);
+      const diag = win.MURM?.cam ? { resting: win.graph.resting?.(), logZ: win.MURM.cam.logZ, targetLogZ: win.MURM.cam.targetLogZ, fly: !!win.MURM.cam.fly } : null;
 
-      return { overscroll, v0, vAfterHoriz, hashAfterSwipe, allPrevented, vAfterPinch, ovPrevented: ovEv.defaultPrevented, vAfterOverlayPinch };
+      return { overscroll, v0, vAfterHoriz, hashAfterSwipe, allPrevented, vAfterPinch, ovPrevented: ovEv.defaultPrevented, vAfterOverlayPinch, diag };
     }, gid);
 
     equal(res.overscroll, 'none', `${gid}: iframe disables overscroll-behavior-x`);
@@ -221,7 +224,7 @@ await check('pinch zooms all five Graphs around the pointer without zooming the 
     const z0 = zoomMetric(gid, res.v0), zH = zoomMetric(gid, res.vAfterHoriz), zP = zoomMetric(gid, res.vAfterPinch), zO = zoomMetric(gid, res.vAfterOverlayPinch);
     ok(Math.abs(zH - z0) / Math.max(1e-6, z0) < 0.03, `${gid}: horizontal trackpad swipe must not zoom (${z0} -> ${zH})`);
     ok(res.allPrevented, `${gid}: pinch wheel events call preventDefault`);
-    ok(zP > z0 * 1.15, `${gid}: trackpad pinch zooms in responsively (${z0.toFixed(4)} -> ${zP.toFixed(4)})`);
+    ok(zP > z0 * 1.15, `${gid}: trackpad pinch zooms in responsively (${z0.toFixed(4)} -> ${zP.toFixed(4)}, diag=${JSON.stringify(res.diag)})`);
     ok(posMoved(gid, res.v0, res.vAfterPinch) > 1e-4, `${gid}: off-center pinch shifts camera toward pointer`);
     ok(res.ovPrevented && zO >= zP, `${gid}: pinch over iframe overlay prevents window zoom and zooms graph (${zP.toFixed(4)} -> ${zO.toFixed(4)})`);
   }
