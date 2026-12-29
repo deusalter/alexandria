@@ -39,10 +39,35 @@ await Promise.all([
     await list(p, 0); await fish(p); equal((await look(p)).map((x) => x.wax + (x.head || 0)), LONG.map(() => 0)); await p.context().close();
   }),
   check('the list is the same to a reader of the screen and to the keyboard, and no name stands on the spine', async () => {
-    const p = await open(), q = await open({ theme: 'mordant' }), said = (p) => p.evaluate(() => [...document.querySelectorAll('.pp-list [role=option]')].map((x) => x.textContent + x.getAttribute('aria-selected'))); for (const x of [p, q]) await list(x, .4); await fish(p); equal(await said(p), await said(q));
+    const p = await open(), q = await open({ theme: 'mordant' });
+    // The two typefaces fit different amounts of text on a page. Each must
+    // agree with its own foot and with the book's page after the count settles.
+    const said = x => x.evaluate(async id => {
+      const { createBookPageModel } = await import('/ui/js/places/book-pages-count.js');
+      const book = createBookPageModel(ALEXANDRIA.get(id));
+      return [...document.querySelectorAll('.pp-list [role=option]')].map((r, i) => {
+        const title = r.querySelector('.pp-t').textContent, page = r.querySelector('.pp-p').textContent;
+        if (r.ariaLabel !== title + ', page ' + page || Number(page) !== book.chapterStart(i)) throw Error(JSON.stringify({ title, page, label: r.ariaLabel, book: book.chapterStart(i) }));
+        return [title, r.getAttribute('aria-selected')];
+      });
+    }, work.id);
+    for (const x of [p, q]) {
+      await x.waitForFunction(() => /^1 of [\d,]+$/.test(document.querySelector('.read-n')?.textContent));
+      // The foot has a number before every chapter is counted. The finished count is the one that is kept.
+      await x.waitForFunction(id => localStorage['ax.bookpages.v1.' + id], work.id);
+      await list(x, .4);
+    }
+    await fish(p); equal(await said(p), await said(q));
     ok(await p.evaluate(() => [...document.querySelectorAll('.lg-bone')].every((x) => x.getAttribute('aria-hidden') === 'true' && getComputedStyle(x).pointerEvents === 'none')));
     ok(await p.evaluate(() => { const l = document.querySelector('.pp-list'); return l.scrollWidth <= l.clientWidth && [...l.querySelectorAll('.pp-t')].every((t) => { const r = document.createRange(); r.selectNodeContents(t); return r.getBoundingClientRect().right <= t.closest('.pp-row').getBoundingClientRect().right - 19; }); }));
-    await p.keyboard.press('ArrowDown'); await p.keyboard.press('ArrowDown'); await p.waitForFunction(() => document.querySelectorAll('.pp-row')[2].getAttribute('aria-selected') === 'true'); await p.context().close(); await q.context().close();
+    await p.keyboard.press('ArrowDown'); await p.keyboard.press('ArrowDown'); await p.waitForFunction(() => document.querySelectorAll('.pp-row')[2].getAttribute('aria-selected') === 'true');
+    for (const x of [p, q]) {
+      const row = x.locator('.pp-row.chapter').nth(2), number = await row.locator('.pp-p').textContent();
+      await row.click();
+      await x.waitForFunction(() => document.querySelector('.page-panel')?.hidden);
+      equal((await x.textContent('.read-n')).split(' of ')[0], number, 'chapter opens at its Contents number');
+      await x.context().close();
+    }
   }),
   check('where the list is of something else there is no fish, and in another theme nothing of it stays', async () => {
     const p = await open(); await list(p, .4); await fish(p); await p.keyboard.type('stone'); await p.waitForSelector('.pp-row.words'); await p.waitForFunction(() => !document.querySelector('.lg-bone, .lg-fish')); await p.fill('.pp-find', ''); await fish(p);

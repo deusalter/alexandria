@@ -77,7 +77,7 @@ try {
         .sort((a, b) => b[1][0] - a[1][0])[0],
     );
     const card = 1280 - x + 60;
-    await page.mouse.click(x, y);
+    await page.mouse.click(x, y, { button: 'right' }); // its card, and not the thing itself
     await control('room', { right: card, bottom: 64 });
     const [now] = await page.evaluate(i => window.graph.at(i), i);
     must(now < 1280 - card, `it is at ${Math.round(now)} and the card begins at ${Math.round(1280 - card)}`);
@@ -95,7 +95,7 @@ try {
     );
     const card = 1280 - x + 60,
       at = () => page.evaluate(i => window.graph.at(i), i);
-    await page.mouse.click(x, y);
+    await page.mouse.click(x, y, { button: 'right' }); // its card, and not the thing itself
     await control('room', { right: card, bottom: 64 });
     await control('whole');
     const [now] = await at();

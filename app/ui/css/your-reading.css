@@ -250,6 +250,16 @@ html[data-theme=fairsheet] .cd-fl-outer {
   white-space: nowrap;
   line-height: 1.32;
 }
+.cd-note-today,
+.cd-follow {
+  white-space: normal;
+  text-wrap: balance;
+}
+.cd-note-today .cd-note-streak,
+.cd-note-today .cd-note-time,
+.cd-follow .cd-cap-head {
+  white-space: nowrap;
+}
 .cd-center {
   transform: translateX(-50%);
   text-align: center;
@@ -357,14 +367,50 @@ a.cd-book-title:hover {
   text-decoration: underline;
   text-underline-offset: 0.18em;
 }
-.cd-book-left {
+.cd-book-left,
+.cd-book-pages {
   margin-top: 2px;
   font: max(13.5px, 0.9vw)/1.28 var(--f-you);
   color: var(--ground-ink);
 }
+.cd-wax-left {
+  position: absolute;
+  margin-top: 0;
+  transform: translateX(-50%);
+  text-align: center;
+  white-space: nowrap;
+  pointer-events: none;
+  color: var(--ground-soft);
+}
+.cd-book-left .still-reading { margin-inline-start: .75em; color: inherit; font: inherit; }
 .cd-book-pace {
   margin-top: 1px;
   font: max(12.5px, 0.82vw)/1.28 var(--f-you);
+  color: var(--ground-soft);
+}
+.cd-book-info.is-laid {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+.cd-laid-go {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  font: italic clamp(19px, 1.45vw, 25px)/1.22 var(--f-display);
+  color: var(--ground-ink);
+  text-decoration: underline;
+  text-underline-offset: 0.24em;
+  text-decoration-color: color-mix(in srgb, var(--accent) 70%, transparent);
+}
+.cd-laid-go:hover,
+.cd-laid-go:focus-visible {
+  color: var(--accent-ink, var(--accent));
+  text-decoration-color: currentColor;
+}
+.cd-laid-ch {
+  font: max(13.5px, 0.92vw)/1.3 var(--f-you);
   color: var(--ground-soft);
 }
 
@@ -425,6 +471,7 @@ html[data-theme=engine] .cd-pop {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  padding-inline-end: var(--s-2); /* room for the hit area of Open beside the scrollbar */
 }
 .cd-pop-row + .cd-pop-row {
   padding-top: 8px;
@@ -432,11 +479,13 @@ html[data-theme=engine] .cd-pop {
 }
 .cd-pop-line {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: 8px;
   font: 14px/1.3 var(--f-text);
 }
 .cd-pop-line strong {
+  overflow-wrap: anywhere;
   font: italic 15.5px/1.25 var(--f-display);
   font-weight: 400;
   color: var(--ink);
