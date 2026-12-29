@@ -126,18 +126,52 @@ export function go(hash, opts = {}) {
   if (releasingBeside) { pendingAfterRelease = () => go(hash, opts); return; }
   hash = still(hash.startsWith('#') ? hash : '#' + hash);
   if (hash === location.hash && history.state?.besideNote) return back();
-  if (hash === location.hash) { state.route = Object.assign(parse(hash), { state: state.route.state }); emit('route'); return; }
+  if (hash === location.hash) {
+    if ('state' in opts) trail.entries[trail.at].state = opts.state;
+    state.route = Object.assign(parse(hash), { state: 'state' in opts ? opts.state : state.route.state });
+    emit('route');
+    return;
+  }
   leaveMark();
   besideOpen = false;
-  if (opts.replace && !history.state?.besideNote) { trail.entries[trail.at] = { hash, scroll: 0 }; history.replaceState({ ax: trail.at }, '', hash); }
+  if (opts.replace && !history.state?.besideNote) { trail.entries[trail.at] = { hash, scroll: 0, ...('state' in opts && { state: opts.state }) }; history.replaceState({ ax: trail.at }, '', hash); }
   else {
     addEntry(hash);
+    if ('state' in opts) trail.entries[trail.at].state = opts.state;
     // A reading beside this page gives its temporary entry to the next page.
     if (history.state?.besideNote) history.replaceState({ ax: trail.at }, '', hash);
     else history.pushState({ ax: trail.at }, '', hash);
   }
   saveTrail();
   arrive();
+}
+
+/** Moves keyboard focus into the open page when focus is outside #main, without redrawing or scrolling. */
+function focusPage() {
+  const main = document.getElementById('main');
+  if (!main || document.activeElement?.closest?.('#main')) return;
+  const target = state.place?.leaf || state.place?.focus?.() || main;
+  target?.focus?.({ preventScroll: true });
+  if (!document.activeElement?.closest?.('#main')) main.focus({ preventScroll: true });
+}
+
+/** Opens a place from the navigation bar or its key. Pressing the place you are already in leads to its front page. */
+export function goPlace(id) {
+  const r = state.route;
+  if (id === 'studio' && r?.surface === 'studio') {
+    const arg = String(r.arg || '');
+    const onHome = arg.endsWith('/home') || arg.endsWith('/table') || (!arg && !document.querySelector('#main .writing-page:not(.blank-sheet)'));
+    if (onHome) { focusPage(); return; }
+    const ms = (arg && !arg.startsWith('folder/') && arg !== 'projects' && arg !== 'new' ? arg.split('/')[0] : '') || String(store.get('last.studio', '')).split('/')[0] || A.manuscripts[0]?.id || '';
+    if (ms) return go('#studio/' + ms + '/home');
+  }
+  if (id === 'human-memory' && r?.surface === 'human-memory') {
+    if (r.arg) return go('#human-memory', { state: { front: true } });
+    focusPage();
+    return;
+  }
+  if (id === 'library' && r?.surface === 'library' && !r.arg) { focusPage(); return; }
+  return go('#' + id);
 }
 
 /** Draws the open place again, where you are in it. waits: you did not ask for it yourself (an agent did, or something came), so it is

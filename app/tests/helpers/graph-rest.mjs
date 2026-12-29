@@ -116,7 +116,7 @@ async function testGraph(browser, srv, spec) {
       status: 200,
       contentType: 'text/html; charset=utf-8',
       body: `<!doctype html><html><body style="margin:0;overflow:hidden">
-        <iframe id="g" src="${baseUrl}/ui/graphs/${spec.name}/index.html?embed=1&hosted=1&calm=0.3" hidden
+        <iframe id="g" src="${baseUrl}/ui/graphs/${spec.name}/index.html?embed=1&hosted=1&calm=0.3&hour=12" hidden
           style="position:fixed;inset:0;width:100vw;height:100vh;border:0"></iframe>
       </body></html>`,
     });
