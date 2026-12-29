@@ -90,6 +90,13 @@ function keepTheme(id) {
   const light = yourLight();
   if (light && light !== store.get('light', null)) store.set('light', light);
   store.set('theme', id); leaveAddress('theme', 'light');
+  const prev = store.get('themes.recent', []);
+  const next = [id, ...(Array.isArray(prev) ? prev.filter(x => x !== id && themes[x]) : [])].slice(0, 6);
+  store.set('themes.recent', next);
+}
+export function recentThemes() {
+  const saved = store.get('themes.recent', []);
+  return Array.isArray(saved) ? saved.filter(id => Boolean(themes[id])) : [];
 }
 /** Changes the theme. transient: only shown, not kept. chosen: the person chose it. */
 export function setTheme(id, { transient = false, chosen = false } = {}) {
