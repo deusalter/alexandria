@@ -16,6 +16,18 @@ import { stands } from '../../ui/desk/passage.js';
 import { plain } from './hand.mjs';
 import { keyOf } from './reading.mjs';
 
+// A question and its answer brought to the project by “Work on this”
+// remain subject to the original conversation's permissions.
+export async function answerOpen(archiveDir, source) {
+  if (!source) return true;
+  const { getConversation, previewConversationOutbound } = await import('../agents/threads.mjs');
+  const thread = await getConversation(archiveDir, source.threadId);
+  const answer = thread?.turns?.find(t => t.id === source.replyToTurnId && t.by !== 'you' && t.status === 'done');
+  if (!answer) return false;
+  const preview = await previewConversationOutbound(archiveDir, { threadId: thread.id, replyToTurnId: answer.id, agent: answer.by, includeQuestion: true });
+  return preview.allowed;
+}
+
 export const forAgents = (text) => closed(struck(text));       // notes to yourself stay with you
 /** Where words that were kept stand in a text for everybody to read, or -1. */
 export const standsOpen = (text, kept) => { const i = typeof text === 'string' ? stands(text, kept) : -1; return i >= 0 && !struck(text).slice(i, i + kept.words.length).includes('\0') ? i : -1; };
@@ -79,6 +91,7 @@ export function gateOf(archiveDir, ms, { reach, texts, list, read }) {
     return [...items(own), ...known, ...items(lists.flat().filter((x) => x.place === 'mcp' && x.at >= b.asked && x.at <= until), { own: true })];
   }
   async function decide(b) {
+    if (b.source && !await answerOpen(archiveDir, b.source)) return false;
     const { within } = b; if (!within || !within.chapters.every((n) => chapter({ n })) || ![...reach.chapters, ...reach.notes].every((x) => x.open || within.closed?.includes(x.ref || `note:${x.path}`)) || !(await Promise.all([...within.notes, ...b.pages.filter((p) => p.state === 'made').map((p) => p.path)].map((p) => note(p)))).every(Boolean) || !await stillOpen(archiveDir, within.read || [])) return false;
     const got = await given(b); if (!got) return false; for (const id of new Set([b.mends, ...got.map((i) => /^(a-\d+):request$/.exec(i.ref)?.[1])])) if (id && id < b.id) { const e = await read(id).catch(() => null); if (!e || !await open(e.id, e)) return false; }       // what was said before that went into it
     const mine = []; for (const i of got) { const ref = i.ref.startsWith('note:') ? withoutPlace(i.ref) : i.ref.split('/').slice(0, 2).join('/'), text = i.kind === 'request' || i.kind === 'work' || TOLD.test(i.text) ? null : await textOf(ref); if (text !== null || (ref.startsWith('note:') && i.kind !== 'work')) mine.push({ ...i, ref, now: text }); }       // of your own texts, and not of a book
