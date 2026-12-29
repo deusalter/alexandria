@@ -21,10 +21,11 @@ import { paragraphs } from './notice.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { handLine } from '../whole.js';
-import { GRAPHS, chooseGraph, currentGraph } from './graph.js';
+import { GRAPHS, chooseGraph, currentGraph, showTrialGraph } from './graph.js';
 import { hand } from '../hand.js';
 import { graphThumb } from '../mind/graph-thumbs.js';
 import { chooseLight, currentTheme, followsComputer, themeOrder, themes, turn, userSetTheme } from '../themes.js';
+import { startGraphTrial, startThemeTrial } from '../try-look.js';
 import { ownReads, ownWindows, readsAgain } from './agents-own.js';
 import { mayRead, sent, writing } from './agents-see.js';
 import { checkList } from './check-list.js';
@@ -81,6 +82,17 @@ function look(host) {
   const row = h('div', { class: 'looks', role: 'radiogroup', 'aria-label': 'Theme' }, themeOrder.map(id => h('button', { type: 'button', class: 'look', role: 'radio', 'data-id': id, 'aria-label': themes[id].name, onclick: () => userSetTheme(id, { quiet: true, show: turn }) },
     h('span', { class: 'look-name', 'aria-hidden': 'true' }, themes[id].name),
     h('span', { class: 'look-in', 'aria-hidden': 'true' }, h('b', null, themes[id].name), h('i')))));
+  const tryTheme = (id = state.theme, returnFocus = null) => startThemeTrial(id, { returnFocus });
+  const tryThemeBtn = h('button', { type: 'button', class: 'word look-try', onclick: () => tryTheme(state.theme, '.set-looks-head .look-try') }, 'On your page');
+  const looksHead = h('div', { class: 'set-looks-head' }, tryThemeBtn);
+  row.addEventListener('keydown', e => {
+    if (e.key !== ' ' || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    const radio = e.target.closest?.('.look[role=radio]');
+    if (!radio) return;
+    e.preventDefault();
+    e.stopPropagation();
+    tryTheme(radio.dataset.id, `.looks .look[data-id="${CSS.escape(radio.dataset.id)}"]`);
+  });
   sample().catch(e => { if (e.message !== 'Chapter not found.') console.error(e); return FIRST; }) // the book you read last may have been removed
     .then(({ words, verse }) => row.querySelectorAll('.look-in').forEach(el => el.append(h('span', { class: 'look-words' + (verse ? ' verse' : '') }, words.split('\n').map(l => h('span', { dir: 'auto' }, l.trim()))))));
   const graphIds = Object.keys(GRAPHS);
@@ -90,6 +102,8 @@ function look(host) {
     markChoice(graphRow, id);
     handLine(graphRow.querySelector('.set-graph[aria-checked=true] i'), 'graph-look');
   };
+  const tryGraph = (id = shownGraph(), returnFocus = null) => startGraphTrial(id, { graphs: GRAPHS, chooseGraph, showTrialGraph, returnFocus });
+  const tryGraphBtn = h('button', { type: 'button', class: 'word look-try', onclick: () => tryGraph(shownGraph(), '.set-graph-head .look-try') }, 'On your graph');
   const graphRow = h(
     'div',
     { class: 'set-graphs', role: 'radiogroup', 'aria-label': 'Graph' },
@@ -110,7 +124,15 @@ function look(host) {
     ),
   );
   roam(graphRow, pickGraph);
-  const graphBlock = h('div', { class: 'set-graph-block' }, h('span', { class: 'set-name' }, 'Graph'), graphRow);
+  graphRow.addEventListener('keydown', e => {
+    if (e.key !== ' ' || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    const radio = e.target.closest?.('.set-graph[role=radio]');
+    if (!radio) return;
+    e.preventDefault();
+    e.stopPropagation();
+    tryGraph(radio.dataset.id, `.set-graphs .set-graph[data-id="${CSS.escape(radio.dataset.id)}"]`);
+  });
+  const graphBlock = h('div', { class: 'set-graph-block' }, h('div', { class: 'set-graph-head' }, h('span', { class: 'set-name' }, 'Graph'), tryGraphBtn), graphRow);
   const light = choice('Light', [['day', 'Day'], ['night', 'Night'], ['computer', 'System']], '', light => chooseLight(light, turn));
   const type = fit(store.get('type', {}));
   row.style.setProperty('--sample-leading', type.leading);
@@ -170,11 +192,12 @@ function look(host) {
     };
     const button = word('', () => {
       list?.destroy();
+      looksHead.hidden = true;
       row.hidden = true;
       graphBlock.hidden = true;
       const words = [...row.querySelector('.look-words')?.children || []].map(l => l.textContent).join(' ') || FIRST.words;
       list = faceList({ store, voice, host: slot, words, done() {
-        list = null; row.hidden = false; graphBlock.hidden = false; say(); button.focus();
+        list = null; looksHead.hidden = false; row.hidden = false; graphBlock.hidden = false; say(); button.focus();
       } });
       host.parentNode.scrollTop = 0;
     });
@@ -185,7 +208,7 @@ function look(host) {
     store.set('studio.selectionBar', id === 'on');
     markChoice(bar, id);
   });
-  host.append(slot, row, graphBlock, lines(together(line('Light', light), line('Read', mode), line('Opens at', opens)), together(...choices), together(line('Type size', sizeSlot)), together(line('Navigation', nav)), together(line('Bar beside chosen words', bar))));
+  host.append(slot, looksHead, row, graphBlock, lines(together(line('Light', light), line('Read', mode), line('Opens at', opens)), together(...choices), together(line('Type size', sizeSlot)), together(line('Navigation', nav)), together(line('Bar beside chosen words', bar))));
   draw();
   const stop = on('theme', draw);
   const leave = () => { if (lineRaf) cancelAnimationFrame(lineRaf); list?.destroy(); stop(); };

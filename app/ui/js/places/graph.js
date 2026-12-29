@@ -21,6 +21,7 @@ import { PLACES, back, forward, go, goPlace, redraw, step } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { currentTheme, nextTheme, toggleLight } from '../themes.js';
+import { handleTrialKey, isTrying, trialGraph } from '../try-look.js';
 
 /* "/" goes to the place's own Find while it shows one. Everywhere else it opens Search. */
 const typing = t => t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName);
@@ -296,12 +297,13 @@ function atFirst(gid) {
 }
 /** Keeps what it looks like now that it is drawn, if it is as it always opens. */
 function keepLook(gid, rec) {
+  if (isTrying()) return;
   const plain = () => G.frames[gid] === rec && G.gid === gid && G.shown && !rec.wears && !rec.asked && !hand.graphHeld(gid) && !state.about && !days;
   firstSight().then(m => m.keep(gid, rec.frame.contentWindow, plain)).catch(() => {}); // the next first sight is the one before, or the pencil
 }
 // ---------- the picture it wears ----------
 /** The one that is on, if it is of this graph. */
-const due = gid => (dressed()?.graph === gid ? dressed() : null);
+const due = gid => (trialGraph() ? null : dressed()?.graph === gid ? dressed() : null);
 /** Puts it on the graph, or takes it off, before you see it: what there is to wait for, or null when it wears what it should. */
 function dress(gid, expected = null) {
   const rec = G.frames[gid];
@@ -423,6 +425,13 @@ function forwardKeys(win) {
     if (e.button === 0 && closeAskOnOutside()) stop(e);
   }, true);
   win.addEventListener('keydown', e => {
+    if (isTrying() && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && /^(ArrowLeft|ArrowRight|Enter|Escape)$/.test(e.key)) {
+      stop(e);
+      if (G.frame) G.frame.blur();
+      window.focus();
+      handleTrialKey(e);
+      return;
+    }
     if (e.key === 'Escape' && askOpen()) {
       stop(e);
       if (G.frame) G.frame.blur();
@@ -517,6 +526,10 @@ export function chooseGraph(gid) {
   hand.graphChosen();
   if (worn()) wear(null);
 }
+export function showTrialGraph(gid) {
+  if (!GRAPHS[gid] || !G.shown) return;
+  G.show(gid);
+}
 
 // The archive changed: the frames kept from before show the old one, so they go, and the open one is drawn again.
 // While you have chosen something in it, are asking, or have gone nearer or aside in it, it stays as it is until you leave or see
@@ -565,7 +578,11 @@ heed('notes:changed', ({ words }) => { if (!words) changed(); }); // a word mend
 
 let left = null; // how far the days were when another theme came
 let pendingRestore = null; // saved camera & selection when returning to Graph via Back/Forward
-const shownNow = () => (GRAPHS[hand.layout.graph] ? hand.layout.graph : currentGraph());
+const shownNow = () => {
+  const tg = trialGraph();
+  if (tg && GRAPHS[tg]) return tg;
+  return GRAPHS[hand.layout.graph] ? hand.layout.graph : currentGraph();
+};
 /** The card and Find come with the first visit: the rest of this file is wanted as the app opens. */
 let parts = null;
 export const prepare = () => (parts ? null : import('../mind/graph-card.js').then(m => { parts = m; }));
