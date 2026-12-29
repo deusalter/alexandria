@@ -219,3 +219,30 @@ html[data-theme=mordant] .book p.drop { --initial: 5; }
 html[data-theme=mordant] .book p.drop::first-letter { color: #8E2F12; margin-inline-end: .1em; }
 html[data-theme=mordant][data-light=night] .book p.drop::first-letter { color: var(--accent); } html[data-theme=mordant][data-light=night] .book p.drop.on-colour::first-letter { color: #8E2F12; }
 .m-colour { opacity: 0; transition: opacity .5s ease-out; } .m-colour.is-wet { opacity: 1; }
+
+/* Left navigation bar face (bar.js): damp paper & living copperplate vine. */
+html[data-nav="left"][data-theme=mordant] #head {
+  background: var(--ground) var(--paper, none);
+  border-right: 1px solid color-mix(in srgb, var(--ink) 16%, transparent);
+  box-shadow: inset -1px 0 0 color-mix(in srgb, #fff 50%, transparent);
+}
+html[data-nav="left"][data-theme=mordant][data-light=night] #head {
+  background:
+    repeating-linear-gradient(0deg, rgba(255, 236, 210, .012) 0 1px, transparent 1px 3px),
+    #15100D;
+  border-right: 1.5px solid #6d4a33;
+  box-shadow: inset -1px 0 0 rgba(233, 163, 107, .14), 3px 0 0 #100C0A, 4px 0 0 rgba(109, 74, 51, .4);
+}
+html[data-nav="left"][data-theme=mordant] #places { border-bottom-color: transparent; }
+html[data-nav="left"][data-theme=mordant] #tools { border-top-color: transparent; }
+html[data-nav="left"][data-theme=mordant] #places .place { font-style: italic; }
+html[data-nav="left"][data-theme=mordant] #places .place.here { color: #8E2F10; background: transparent; }
+html[data-nav="left"][data-theme=mordant][data-light=night] #places .place.here { color: #F2C98A; }
+html[data-nav="left"][data-theme=mordant] #places .place.here::after { display: none; }
+html[data-nav="left"][data-theme=mordant] #rail-face .m-bar-glide { transition: transform 240ms var(--ease); }
+@media (prefers-reduced-motion: reduce) {
+  html[data-nav="left"][data-theme=mordant] #rail-face .m-bar-glide { transition: none; }
+}
+@media (forced-colors: active) {
+  html[data-nav="left"][data-theme=mordant] #places .place.here::after { display: block; }
+}

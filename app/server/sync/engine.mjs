@@ -31,7 +31,7 @@ import {
   parseConflictFilename,
 } from './names.mjs';
 import { madeOf, settleMade } from './made.mjs';
-import { copyIn, copyOfNote } from './pages.mjs';
+import { copyIn, copyOfNote, knownPeerMachines } from './pages.mjs';
 import {
   mergeGitConflictedJsonl,
   mergeJsonlContent,
@@ -40,6 +40,7 @@ import {
 } from './merge.mjs';
 import { removedFrom } from './removed.mjs';
 import { RULES_REL, settleRules } from './rules.mjs';
+import { initArchiveSettingsMark } from './archive-meta.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { rulesChanged } from '../memory/rules-changed.mjs';
 
@@ -508,6 +509,8 @@ export async function reconcileSyncArchive(
   }
 
   const visitedDirMtimes = new Map();
+  let peerMachines = null;
+  const getPeerMachines = async () => (peerMachines ||= await knownPeerMachines(base));
   const conflictFileStats = new Map();
 
   const conflicts = [];
@@ -652,7 +655,13 @@ export async function reconcileSyncArchive(
     for (let i = 0; i < fileEntries.length; i++) {
       if (notes && i % batch === 0) {
         const group = fileEntries.slice(i, i + batch);
-        inspected = group.some(e => copyOfNote(e.name, siblingFileNames)) ? null : await Promise.all(group.map(inspectNote));
+        // Fast path skips full sync parse only when no file in the group even looks like a copy.
+        const maybeCopyInGroup = (e) => {
+          if (copyOfNote(e.name, siblingFileNames)) return true;
+          const maybe = parseConflictFilename(e.name, siblingFileNames, { allowAmbiguous: true });
+          return Boolean(maybe && maybe.matchedSibling && maybe.provider === 'onedrive' && maybe.device);
+        };
+        inspected = group.some(maybeCopyInGroup) ? null : await Promise.all(group.map(inspectNote));
       }
       const entry = fileEntries[i], early = inspected?.[i % batch];
       await maybeYieldSlice();
@@ -703,7 +712,10 @@ export async function reconcileSyncArchive(
 
       if (collisionSecondaryNames.has(name)) continue;
 
-      const parsedConflict = inspected ? null : await copyIn(relPrefix, dirAbs, name, siblingFileNames);
+      const parsedConflict = inspected ? null : await copyIn(relPrefix, dirAbs, name, siblingFileNames, {
+        archiveDir: base,
+        peers: `${relPrefix}/`.startsWith('memory/notes/') ? await getPeerMachines() : null,
+      });
       if (parsedConflict) {
         const primaryName = parsedConflict.matchedSibling || parsedConflict.originalName;
         const primaryRel = relPrefix ? `${relPrefix}/${primaryName}` : primaryName;
@@ -1534,6 +1546,7 @@ export function startSyncMonitor(
 
   state.readyPromise = ensureCacheSyncProtection(base)
     .then(() => writePeerHeartbeat(base, { instanceId, startedAt }))
+    .then(() => initArchiveSettingsMark(base))
     .catch(() => {});
 
   // Defer background reconciliation well past cold startup so cold indexing and initial

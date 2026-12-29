@@ -427,7 +427,7 @@ await t.together(mine([
     const p = await t.page(M + '42'); await press(p, 'c'); await p.keyboard.type('byn'); await settle(p); equal([await p.inputValue('.pp-find'), await p.isHidden('.type-line'), await p.isHidden('.ribbon')], ['byn', true, true], 'typing'); await press(p, 'Escape'); ok(await p.isHidden('.page-panel'), 'closed'); ok(await p.evaluate(() => document.activeElement.classList.contains('column') || document.activeElement.closest('.reading-host')), 'focus stays in the page');
   }),
   () => check('copying gives the words of the book, whole', async () => {
-    const p = await t.page(M + '42'); await select(p, 't-moby-dick-42:2', 'some alarm, there was another thought, or rather vague, nameless horror'); await press(p, 'Control+c'); equal(await p.evaluate(() => navigator.clipboard.readText()), 'some alarm, there was another thought, or rather vague, nameless horror', 'copied');
+    const p = await t.page(M + '42'); await select(p, 't-moby-dick-42:2', 'some alarm, there was another thought, or rather vague, nameless horror'); await press(p, process.platform === 'darwin' ? 'Meta+c' : 'Control+c'); equal(await p.evaluate(() => navigator.clipboard.readText()), 'some alarm, there was another thought, or rather vague, nameless horror', 'copied');
   }),
   () => check('the sign of Legenda stands beside the number of a chapter, and a chapter with only a name has none', async () => {
     for (const [to, numbered] of [[M + '42', true], ['#reader/t-phaedrus-1', false]]) {

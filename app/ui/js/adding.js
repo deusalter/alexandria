@@ -219,7 +219,8 @@ async function send() {
       const { item } = await api('POST', `/api/import/queue?name=${encodeURIComponent(file.name)}${into ? '&in=' + encodeURIComponent(into) : ''}`, file, { raw: true, headers: { 'Content-Type': 'application/octet-stream', 'X-Upload-Id': current.upload } });
       if (item) sent(item, before);
     } catch (e) {
-      if (current === onWay) queue.set('unsent-' + ++fails, { id: 'unsent-' + fails, filename: file.name, state: 'failed', error: e.message, file, into });
+      const permanent = e.status === 400 || e.status === 413 || e.status === 415 || e.status === 422;
+      if (current === onWay) queue.set('unsent-' + ++fails, { id: 'unsent-' + fails, filename: file.name, state: 'failed', error: e.message, ...(permanent ? { retryable: false } : {}), file, into });
     }
     if (current !== onWay) return;
     tell();
@@ -489,8 +490,9 @@ export function addingLine() {
     const said = changed
       ? 'Changed since. Take the new one?'
       : ({ waiting: 'Waiting', reading: 'Reading', same: 'You have this already.' }[item.state] || item.error);
-    const key = item.state + '|' + (item.sameReason || '') + '|' + title + '|' + (item.error || ''), had = rows.get(item.id);
+    const key = item.state + '|' + (item.sameReason || '') + '|' + title + '|' + (item.error || '') + '|' + (item.retryable === false ? '0' : '1'), had = rows.get(item.id);
     if (had && had.key === key) return had.el;
+    const canRetry = item.retryable !== false && !/^Unsupported file type/.test(item.error || '');
     const el = h('div', { class: 'adding-row ' + item.state },
       h('p', { class: 'adding-file' }, title),
       h('p', { class: 'adding-said' }, said),
@@ -499,7 +501,7 @@ export function addingLine() {
         : item.state === 'same'
           ? h('div', null, does(item, 'Leave it', 'dismiss'), does(item, 'Replace', 'replace'), does(item, 'Keep both', 'keep-both'))
           : item.state === 'failed'
-            ? h('div', null, does(item, 'Leave it', 'dismiss'), /^Unsupported file type/.test(item.error) ? null : does(item, 'Try again', 'retry')) // the same file stays what it is
+            ? h('div', null, does(item, 'Leave it', 'dismiss'), canRetry ? does(item, 'Try again', 'retry') : null) // the same file stays what it is
             : null);
     rows.set(item.id, { key, el }); return el;
   }
