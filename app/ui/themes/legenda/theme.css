@@ -186,7 +186,7 @@ html[data-theme=legenda] .k {
 }
 
 /* Bodoni draws a cross in hairlines, which vanish at the size of a button: what closes is drawn in the face you write in. */
-html[data-theme=legenda] :is(.ask-close, .dl-close, .ev-shut, .beside-shut, .hand-head .x) { font-family: var(--f-you); }
+html[data-theme=legenda] :is(.ask-close, .dl-close, .ev-shut, .beside-shut, .pp-close, .hand-head .x) { font-family: var(--f-you); }
 
 /* ------------------------------------------------------------------ running head (#head) */
 
@@ -262,7 +262,7 @@ html[data-theme=legenda] .column {
   color: var(--ink);
   text-wrap: pretty;
 }
-html[data-theme=legenda] .text-head { margin-bottom: 42px; }
+html[data-theme=legenda] .text-head { margin-bottom: calc(var(--line) * 2); }
 html[data-theme=legenda] .running { margin-bottom: 18px; color: var(--ink-soft); }
 html[data-theme=legenda] .chap { margin-bottom: 8px; color: var(--ink-soft); }
 html[data-theme=legenda] :is(.text-title, .book-title) {
@@ -403,6 +403,7 @@ html[data-theme=legenda] .note .nt.lg-hand {
   line-height: 1.34;
   letter-spacing: -.005em;
 }
+html[data-theme=legenda] .note:is(:focus-within, .held) .note-acts { margin-top: calc(6 * var(--u, 1px)); }
 html[data-theme=legenda] .note .nl { margin-top: 5px; }
 html[data-theme=legenda] .xref {
   font: italic 400 13px/1.35 var(--f-display);

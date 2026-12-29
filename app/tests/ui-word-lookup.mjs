@@ -42,6 +42,84 @@ try {
     ok(await p.evaluate(() => !!document.activeElement.closest('.column')), 'and back at the page: ' + await focused(p));
   });
 
+  await check('it enters softly from the word (at once with reduced motion) and closes by ×, Escape, a press beside it, or W again', async () => {
+    const p = await t.page('#reader/t-moby-dick-1', { reduced: false });
+    await select(p, 't-moby-dick-1:2', 'insular');
+    await p.click('.selbar .sel-more'); await p.click('.selbar button:text-is("Look up")');
+    await p.waitForSelector(`${panel} .lw-entry`);
+    // Origin is oriented toward the word on the page, and motion runs when not reduced.
+    const motion = await p.evaluate(() => {
+      const el = document.querySelector('.word-panel');
+      const cs = getComputedStyle(el);
+      const shut = el.querySelector('.pp-close');
+      const r = shut.getBoundingClientRect();
+      return {
+        fromX: el.style.getPropertyValue('--lw-from-x').trim(),
+        oy: el.style.getPropertyValue('--lw-oy').trim(),
+        dur: cs.transitionDuration,
+        shutVisible: r.width >= 28 && r.height >= 28,
+        shutLabel: shut.getAttribute('aria-label'),
+      };
+    });
+    equal(motion.fromX, '14px', 'opens from the word side: ' + motion.fromX);
+    ok(/^\d+(\.\d+)?%$/.test(motion.oy), 'origin vertical position follows the word: ' + motion.oy);
+    ok(motion.dur !== '0s', 'animated when motion is allowed: ' + motion.dur);
+    ok(motion.shutVisible, 'close button is visible and at least 28px');
+    equal(motion.shutLabel, 'Close');
+
+    // Close by the × button at its head; focus returns to the page.
+    await p.click(`${panel} .pp-close`);
+    equal(await p.locator(panel).count(), 0);
+    ok(await p.evaluate(() => !!document.activeElement.closest('.column')), '× returns focus to the page');
+
+    // Close by pressing W again when focused in the meanings list.
+    await lookUp(p, 't-moby-dick-1:2', 'insular');
+    await p.keyboard.press('w');
+    equal(await p.locator(panel).count(), 0);
+    ok(await p.evaluate(() => !!document.activeElement.closest('.column')), 'W returns focus to the page');
+
+    // Close by Alt+W while typing in the word field (while plain W still types 'w').
+    await p.keyboard.press('w');
+    await p.waitForSelector(panel);
+    await p.keyboard.type('w');
+    equal(await p.locator(`${panel} .lw-word`).inputValue(), 'w');
+    await p.keyboard.press('Alt+w');
+    equal(await p.locator(panel).count(), 0);
+
+    // Close by the same word again (selecting the same word and pressing W toggles it closed).
+    await lookUp(p, 't-moby-dick-1:2', 'insular');
+    await select(p, 't-moby-dick-1:2', 'insular');
+    await p.evaluate(() => document.querySelector('.column').focus({ preventScroll: true }));
+    await p.keyboard.press('w');
+    equal(await p.locator(panel).count(), 0, 'pressing W on the same word closes the panel');
+
+    // Close by a press beside it (on the text column, and on an empty margin without starting a note).
+    await lookUp(p, 't-moby-dick-1:2', 'insular');
+    const colBox = await p.locator('.column').first().boundingBox();
+    await p.mouse.click(colBox.x + colBox.width * 0.5, colBox.y + 80);
+    equal(await p.locator(panel).count(), 0);
+
+    await lookUp(p, 't-moby-dick-1:2', 'insular');
+    const rightMargin = await p.locator('.margin.right').first().boundingBox();
+    if (rightMargin && rightMargin.width > 20) {
+      await p.mouse.click(rightMargin.x + rightMargin.width * 0.5, rightMargin.y + 80);
+      equal(await p.locator(panel).count(), 0);
+      equal(await p.locator('.margin.right .note').count(), 0, 'pressing beside it does not create a note');
+    }
+
+    // With reduced motion, it appears at once with no transition.
+    await p.emulateMedia({ reducedMotion: 'reduce' });
+    await lookUp(p, 't-moby-dick-1:2', 'insular');
+    const reduced = await p.evaluate(() => {
+      const el = document.querySelector('.word-panel');
+      return { dur: getComputedStyle(el).transitionDuration, anims: el.getAnimations().length };
+    });
+    equal(reduced.dur, '0s', 'no transition under reduced motion: ' + reduced.dur);
+    equal(reduced.anims, 0, 'no running animations under reduced motion');
+    await p.keyboard.press('Escape');
+    equal(await p.locator(panel).count(), 0);
+  });
+
   await check('a passage is not offered to be looked up', async () => {
     const p = await t.page('#reader/t-moby-dick-1');
     await select(p, 't-moby-dick-1:2', 'There now is your insular city');
