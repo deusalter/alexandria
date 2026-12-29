@@ -7,6 +7,7 @@ import path from 'node:path';
 import {
   getNotesTree,
   listNotes,
+  listNoteNames,
   getNote,
   saveNote,
   keepBeside,
@@ -108,6 +109,14 @@ export const routes = [
       const allFolders = parseBoolParam(query.get('allFolders'), false);
       const result = await getNotesTree(archiveDir, { folder, includeAttachments, sync, forAgents, partial: true, allFolders });
       sendJson(res, 200, result);
+    },
+  },
+
+  {
+    method: 'GET',
+    path: '/api/notes/names',
+    async handler(_req, res, { archiveDir, sendJson }) {
+      sendJson(res, 200, await listNoteNames(archiveDir));
     },
   },
 

@@ -403,7 +403,8 @@ canvas.addEventListener('wheel', (e) => {
   state.targetLogZ = Math.log(clampZ(Math.exp(state.targetLogZ - dy * 0.00145)));
   state.anchor = { sx: e.clientX, sy: e.clientY, w: toWorld(e.clientX, e.clientY) };
 }, { passive: false });
-canvas.addEventListener('pointerdown', (e) => { if (!ready || e.button) return; /* the first button takes hold, and no other */ userInput(); state.hoverMoved = false; state.hoverDim = false; if (state.hover >= 0) setHover(-1); state.dragging = true; state.moved = 0; state.vx = state.vy = 0; if (aside && state.fly) aside.held = { cx: state.cx, cy: state.cy, zoom: state.zoom }; state.fly = null; state.anchor = null; canvas.setPointerCapture(e.pointerId); });
+let downX = 0, downY = 0, downMoved = false;
+canvas.addEventListener('pointerdown', (e) => { if (!ready || e.button) return; /* the first button takes hold, and no other */ userInput(); state.hoverMoved = false; state.hoverDim = false; if (state.hover >= 0) setHover(-1); state.dragging = true; downX = e.clientX; downY = e.clientY; downMoved = false; state.moved = 0; state.vx = state.vy = 0; if (aside && state.fly) aside.held = { cx: state.cx, cy: state.cy, zoom: state.zoom }; state.fly = null; state.anchor = null; canvas.setPointerCapture(e.pointerId); });
 canvas.addEventListener('pointermove', (e) => {
   state.mouse = [e.clientX, e.clientY];
   if (state.dragging && !(e.buttons & 1)) letGo();   // it was let go of where nobody could tell us
@@ -414,6 +415,8 @@ canvas.addEventListener('pointermove', (e) => {
   }
   if (state.ambient && performance.now() - state.ambientSince > 1200) userInput();
   if (!state.dragging) return;
+  if (Math.hypot(e.clientX - downX, e.clientY - downY) > 4) downMoved = true;
+  if (!downMoved) return;
   const dx = -e.movementX / state.zoom, dy = e.movementY / state.zoom;
   state.moved += Math.abs(e.movementX) + Math.abs(e.movementY);
   state.cx += dx; state.cy += dy; clampPan();
@@ -423,24 +426,38 @@ canvas.addEventListener('pointermove', (e) => {
 canvas.addEventListener('pointerup', (e) => {
   if (!ready || !state.dragging || e.button) return;
   state.dragging = false;
-  if (state.moved < 5) {
+  if (!downMoved) {
     const s = pickAt(e.clientX, e.clientY);
     if (app) {
       const lk = pickLink(e.clientX, e.clientY), p = s >= 0 ? toScreen(W.incX[s], W.incY[s]) : null;
       const inCore = p && Math.hypot(e.clientX - p[0], e.clientY - p[1]) <= Math.min(10, W.incR[s] * state.zoom * 0.45);
       if (lk >= 0 && !inCore) app.pressed(-1, e.clientX, e.clientY);
-      else if (s >= 0) app.pressed(s, e.clientX, e.clientY);
+      else if (s >= 0) app.pressed(s, e.clientX, e.clientY, { size: 2 * W.incR[s] * state.zoom });
       else if (state.selected >= 0 || state.link >= 0) app.pressed(-1, e.clientX, e.clientY);
     } else if (s >= 0) select(s, true); else deselect();
     state.vx = state.vy = 0;
   }
 });
 // A drag that is taken away (another window comes to the front, the system wants the finger) ends where it is.
-const letGo = () => { state.dragging = false; state.vx = state.vy = 0; state.keys.clear(); };
+const letGo = () => { state.dragging = false; downMoved = false; state.vx = state.vy = 0; state.keys.clear(); };
 canvas.addEventListener('pointercancel', letGo);
 addEventListener('blur', letGo);
 canvas.addEventListener('pointerleave', () => { state.mouse = [-1, -1]; state.hoverMoved = false; });
-canvas.addEventListener('dblclick', (e) => { if (!ready) return; const s = pickAt(e.clientX, e.clientY); if (s >= 0) { if (app) app.opened(s); else flyToCell(s, 1.0); } });
+canvas.addEventListener('contextmenu', (e) => {
+  if (!ready || !app) return;
+  e.preventDefault();
+  const s = pickAt(e.clientX, e.clientY), lk = pickLink(e.clientX, e.clientY), p = s >= 0 ? toScreen(W.incX[s], W.incY[s]) : null;
+  const inCore = p && Math.hypot(e.clientX - p[0], e.clientY - p[1]) <= Math.min(10, W.incR[s] * state.zoom * 0.45);
+  if (lk >= 0 && !inCore) app.inspect(-1, e.clientX, e.clientY);
+  else if (s >= 0) app.inspect(s, e.clientX, e.clientY);
+  else app.inspect(-1, e.clientX, e.clientY);
+});
+canvas.addEventListener('dblclick', (e) => {
+  if (!ready) return;
+  const s = pickAt(e.clientX, e.clientY);
+  if (app) app.doublePressed(s, e.clientX, e.clientY, { size: s >= 0 ? 2 * W.incR[s] * state.zoom : 0 });
+  else if (s >= 0) flyToCell(s, 1.0);
+});
 addEventListener('keydown', (e) => {
   if (!ready) return;
   if (e.target.tagName === 'INPUT') { if (e.key === 'Escape') closeSearch(); else if (e.key === 'Enter') goResult(); else if (e.key === 'ArrowDown') { resultSel = Math.min(results.length - 1, resultSel + 1); drawResults(); e.preventDefault(); } else if (e.key === 'ArrowUp') { resultSel = Math.max(0, resultSel - 1); drawResults(); e.preventDefault(); } return; }
@@ -3407,8 +3424,12 @@ const joinApp = () => hosted({
     if (to && Math.hypot(to.cx - v.cx, to.cy - v.cy) * v.zoom < 2 && Math.abs(to.zoom / v.zoom - 1) < 0.01) v = from;
     aside = wasAside = null; hostFree = null; flyTo(v.cx, v.cy, v.zoom, 0.9);
   },
+  restore: (v) => { aside = wasAside = null; hostFree = null; setView(v.cx, v.cy, v.zoom); },
   move(dx, dy) { state.fly = null; state.anchor = null; state.vx = state.vy = 0; state.cx += dx * state.W / state.zoom; state.cy -= dy * state.H / state.zoom; clampPan(); },
   zoom: (times) => zoomBy(Math.log(times)),
+  zoomAt: (times, sx, sy) => { state.fly = null; state.targetLogZ = Math.log(clampZ(Math.exp(state.targetLogZ + Math.log(times)))); state.anchor = { sx, sy, w: toWorld(sx, sy) }; },
+  atMaxZoom: () => state.zoom >= maxZoom * 0.96,
+  hovered: () => state.hover,
   whole: () => { hostFree = null; restoreYearIfSweeping(true); flyTo(...farView()); },
   below(px, line = 0) { if (px === foot && line === footLine) return; const whole = !state.fly && !hostFree && Math.abs(state.zoom / fitZoom - 1) < 0.01; foot = px; footLine = line; planChrome(); resize(); if (whole) setView(...farView()); sched.wake(); },
 });

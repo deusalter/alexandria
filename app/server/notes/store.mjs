@@ -812,6 +812,17 @@ export async function projectNotes(archiveDir, { foldersOnly = false } = {}) {
   `).all();
 }
 
+// The first letter in Search should not have to wait for a body search.
+export async function listNoteNames(archiveDir) {
+  const { db, folders } = await forDisplay(archiveDir, false, true);
+  const notes = db.prepare(`
+    SELECT path, title FROM files
+    WHERE kind IN ('markdown','text','canvas') OR ext = '.base'
+    ORDER BY mtime_ms DESC, path LIMIT 25000
+  `).all();
+  return { notes, folders: folders.slice(0, 25000) };
+}
+
 // Keep the same page and order as the former Studio request, without
 // serialising every field for notes outside the selected chapter.
 export async function studioNotes(archiveDir) {

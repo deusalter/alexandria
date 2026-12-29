@@ -48,7 +48,8 @@ try {
     await page.getByRole('button', { name: 'Show' }).press('Enter');
     ok(await rows() === 7, 'opened');
     ok((await page.locator('.set-wrong h2').allTextContents()).join() === 'Only an unfinished save is left,Cannot be read', 'one heading over each kind');
-    ok(await page.locator('.set-wrong .set-wrong-said > span:not(.set-path)').count() === 0, 'said again under its heading');
+    ok(await page.locator('.set-wrong .set-wrong-said > span:not(.set-path)').count() === 1, 'only the dated copy needs its own line');
+    ok(await page.getByRole('button', { name: 'Set it aside' }).count() === 1, 'both choices beside the copy');
     ok((await page.locator('.set-wrong').textContent()).includes('“Question 3 about the sea”'), 'called by its number');
     ok(await page.evaluate(() => document.activeElement?.textContent) === 'Fold away', 'the keyboard stays on it');
   });
@@ -74,10 +75,11 @@ try {
     await waitForCondition(async () => !(await whole()), 'not taken back');
   });
   await runner.check('a finding is said once, and never twice', async () => {
-    await page.evaluate(() => localStorage.removeItem('check.seen'));
     await open('library');
     await page.waitForSelector('#toast:not([hidden]) >> text=files need a look');
     await page.click('#toast button'); await page.waitForSelector('.set-wrong .set-line');
+    await page.evaluate(() => localStorage.removeItem('check.seen'));
+    await check();
     await open('library'); await page.waitForSelector('#main .page'); const asked = page.waitForResponse((r) => r.url().endsWith('/api/archive/check')); await pass(page, 7500); await asked;
     ok(await page.locator('#toast:not([hidden]) >> text=need a look').count() === 0, 'said again');
   });
