@@ -1,4 +1,5 @@
 // A book as the Reader needs it: its chapters in order, their text, what you marked, and finding words in it.
+import { figureWords, ranges, span } from './annotation-ranges.js';
 import { HYPHEN, SIGN, SIGNS, dotted, fold, inHebrew, mayPart } from '../js/match.js';
 
 const FOLD = { "'": "['’‘ʼ׳]", '’': "['’‘ʼ]", '‘': "['’‘ʼ]", '"': '["“”„״]', '“': '["“”„]', '”': '["“”„]', '״': '["“”״]', '-': '[-‐‑–—־]', '–': '[-‐‑–—]', '־': '[-‐‑–—־]', '…': '(?:…|\\.\\.\\.)', 'ं': '(?:[ंँ]|[ङञणनम]्)', '्': '्[\\u200c\\u200d]?' };
@@ -103,12 +104,19 @@ export function openBook(ctx, id) {
 
   // Your marks on a chapter, at their words. A mark whose words have moved is found again by them.
   function marks(textId, blocks) {
-    const byId = new Map(blocks.map((b) => [b.id, linesOf(b)])), out = [];
+    const byId = new Map(blocks.map((b) => [b.id, figureWords(b) ?? linesOf(b)])), out = [];
     for (const a of A.annotationsOn(textId)) {
       const block = a.target && byId.has(a.target) ? a.target : byId.has(a.block) ? a.block : null; if (!block || !a.quote) continue;
-      const text = byId.get(block); let { start, end } = a;
-      if (text.slice(start, end) !== a.quote) { start = text.indexOf(a.quote); end = start + a.quote.length; if (start < 0) continue; }
-      out.push({ id: a.id, block, start, end, quote: a.quote, kind: a.kind, note: a.note || '', date: a.date, rev: a.rev || null });
+      const parts = ranges({ ...a, target: block, textId });
+      if (!parts || parts.some(p => {
+        const text = byId.get(p.block);
+        if (!text) return true;
+        if (text.slice(p.start, p.end) === p.quote) return false;
+        p.start = text.indexOf(p.quote); p.end = p.start + p.quote.length;
+        return p.start < 0;
+      })) continue;
+      out.push({ id: a.id, ...span(parts[0]), ...(parts.length > 1 ? { further: parts.slice(1).map(span) } : {}),
+        quote: a.quote, kind: a.kind, note: a.note || '', date: a.date, rev: a.rev || null });
     }
     return out;
   }
