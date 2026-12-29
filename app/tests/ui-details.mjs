@@ -137,6 +137,7 @@ try {
   await runner.check('cloth swatches are at least 24px, choices wrap inside details at 150% scale, and Legenda author stays clear of title', async () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await open(`library/${work.id}/details`);
+    await openEdit();
     await page.waitForSelector('.det-cloth button');
     const swatchMin = await page.$$eval('.det-cloth button', (els) => Math.min(...els.map((e) => Math.min(e.getBoundingClientRect().width, e.getBoundingClientRect().height))));
     ok(swatchMin >= 23.5, `cloth swatch smaller than 24px (${swatchMin})`);
