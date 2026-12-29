@@ -3562,7 +3562,7 @@ const joinApp = () => mine.join({
   chooseLink: (e) => { linkEdge = e; if (e < 0 && selected < 0) lastFree = null; syncFocus(); }, freed: (free) => { lastFree = free; }, light: (set) => { litSet = set; syncFocus(); },
   bring: (list, free) => bringPoints(list.map((i) => [X[i], Y[i]]), free),
   at(i) { if (i < 0 || i >= N || !state.view || !isThere(i)) return null; const v = state.view, [bx, by] = seenAt(v, i), sx = bufToCss(v, bx), sy = bufToCss(v, by); return sx >= 0 && sx <= Wc && sy >= 0 && sy <= Hc ? [sx, sy] : null; },
-  below: (px, line = 0) => { const was = below; below = px; belowLine = line; lastDeclutter = 0; if (only && px !== was) handleResize(); },
+  below: (px, line = 0) => { below = px; belowLine = line; lastDeclutter = 0; },
   view: () => { if (syncFly()) sched.wake(); return { x: cam.x, y: cam.y, logZ: cam.logZ }; },
   giveBack: (v) => { cam.brought = false; lastFree = null; flyTo(v.x, v.y, Math.exp(v.logZ), { ms: 600 }); },
   restore: (v) => { cam.brought = false; cam.fly = null; cam.anchor = null; cam.vx = cam.vy = 0; lastFree = null; cam.x = v.x; cam.y = v.y; cam.logZ = cam.tLogZ = v.logZ; },

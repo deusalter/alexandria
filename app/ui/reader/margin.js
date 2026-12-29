@@ -62,7 +62,7 @@ function marginLabels(P, col, view) {
     if (r.left >= page.right - 2) out.right.push(item);
     else if (r.right <= page.left + 2) out.left.push(item);
   };
-  if (!view) {
+  if (!view && P.page.closest('.reading-host')?.classList.contains('print-pages') !== false) {
     for (const el of P.col.querySelectorAll('.leaf-no')) {
       if (getComputedStyle(el).position === 'absolute') take(el, 'leaf');
     }

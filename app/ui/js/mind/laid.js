@@ -27,7 +27,7 @@ const oneOf = (list, least, most, what) => {
 const titled = p => (typeof p.title === 'string' && p.title.trim() ? null : 'It needs a title.');
 const here = text => state.route.surface === 'reader' && state.route.arg === text;
 const isDay = s => /^\d{4}-\d\d-\d\d$/.test(s) && !Number.isNaN(Date.parse(s)) && new Date(s).toISOString().slice(0, 10) === s;
-const aimed = p => [p.words && `${p.words.toLocaleString('en')} words${p.until ? ' by ' + new Date(p.until + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', ...(p.until.slice(0, 4) !== String(new Date().getFullYear()) && { year: 'numeric' }) }) : ''}`, p.day && `${p.day.toLocaleString('en')} a day`].filter(Boolean);
+const aimed = p => [p.words && `${p.words.toLocaleString('en')} words${p.until ? ' by ' + new Date(p.until + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', ...(p.until.slice(0, 4) !== String(new Date().getFullYear()) && { year: 'numeric' }) }) : ''}`, p.day && `${p.day.toLocaleString('en')} a day`].filter(Boolean);
 const n = (count, one) => `${count} ${one}${count === 1 ? '' : 's'}`;
 
 /* as: its name in hand.layout.laid. check: why it cannot be done, or null. said: in the list of what was done.

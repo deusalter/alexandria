@@ -211,22 +211,23 @@ html[data-theme] .page.memory .mi:not(:has(.md)) .mk,
 /* the one graph frame: outside #main, so it lives on between visits */
 #graph-host { position: fixed; z-index: 0; visibility: hidden; pointer-events: none; background: var(--ground); overflow: hidden; }
 #graph-host.on { visibility: visible; pointer-events: auto; }
-#graph-host .graph-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; opacity: 0; transition: opacity .2s ease; }
-#graph-host[data-state=ready] .graph-frame { opacity: 1; }
+#graph-host .graph-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; opacity: 0; transition: none; }
+#graph-host[data-state=ready] .graph-frame { opacity: 1; transition: opacity .18s ease .13s; }
+#graph-host[data-state=ready]:has(.gv-pic) .graph-frame { transition: opacity .2s ease 0s; }
 #graph-host .graph-frame[hidden] { display: block; visibility: hidden; }
 /* With the hand open, the graph gives it room instead of lying under it. */
 html[data-surface=graph] body.hand-open .graph-stage { margin-right: var(--hand-w); }
-.graph-veil { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; transition: opacity .2s ease; }
-#graph-host[data-state=ready] .graph-veil { opacity: 0; }
+.graph-veil { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; opacity: 1; transition: none; }
+#graph-host[data-state=ready] .graph-veil { opacity: 0; transition: opacity .12s ease 0s; }
 /* The picture it wears stands there until the graph itself does, and goes once that has come over it. */
 .gv-pic { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; }
-#graph-host[data-state=ready] .graph-veil:has(.gv-pic) { transition-delay: .4s; }
+#graph-host[data-state=ready] .graph-veil:has(.gv-pic) { transition: opacity .2s ease .25s; }
 .easel { position: fixed; left: 0; top: 0; border: 0; opacity: 0; pointer-events: none; z-index: -1; }
 .gv-sketch { position: absolute; inset: 0; width: 100%; height: 100%; color: color-mix(in srgb, var(--ground-ink, var(--ink)) 62%, transparent); font-family: var(--f-display); }
 .gv-name { font: 400 calc(var(--title-size) * .9) var(--f-display); color: var(--ground-soft, var(--ink-soft)); opacity: .35; }
 #graph-host.on[data-state=loading] .gv-name { animation: gv-breathe 3.2s ease-in-out infinite; } /* only while you wait: behind the drawing it would keep the window busy */
 @keyframes gv-breathe { 50% { opacity: .14; } }
-@media (prefers-reduced-motion: reduce) { #graph-host.on[data-state=loading] .gv-name { animation: none; } #graph-host .graph-frame, .graph-veil { transition: none; } }
+@media (prefers-reduced-motion: reduce) { #graph-host.on[data-state=loading] .gv-name { animation: none; } #graph-host .graph-frame, #graph-host .graph-veil { transition: none !important; } }
 
 /* ---------- the hand, the stamp, help, toast ---------- */
 /* A place ends where the hand begins, so nothing in it lies under the hand. Words you read or write keep their lines instead:
