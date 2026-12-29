@@ -4,7 +4,8 @@ import '../book-pages-browser.js';
 import { openQuickAsk } from '../ask.js';
 import { voice } from '../aloud.js';
 import { A, agentName, api, canOpen, defaultText, isChapter, keepChapter, openBook, openChapter, putNote } from '../archive.js';
-import { askOpen, openAsk } from '../ask.js';
+import { askOpen, closeAsk, openAsk } from '../ask.js';
+import { closeExplain, explainActiveId, explainGloss, explainKey, explainOpen, openExplain } from '../explain.js';
 import { on } from '../bus.js';
 import { h, lead, looks } from '../dom.js';
 import { takenBeside } from '../errands.js';
@@ -56,7 +57,13 @@ function saidBeside(P) {
   const has = id => P.blocks.has(id), first = P.chapter.blocks[0]?.id, taken = takenBeside(beside(P));
   const asked = answersFor(to => (has(to.ref) ? to.ref : has(to.block) ? to.block : to.textId === P.id ? first : null))
     .filter(x => !taken.some(t => t.from === x.id && (t.target === x.target || t.text === A.get(x.id)?.parting?.text)));
-  return taken.map(takenNote).concat(asked.map(x => ({ ...x, summons: x.id })));
+  return taken.map(takenNote).concat(asked.map(x => {
+    const raw = A.get(x.id);
+    if (raw?.kind === 'explain') {
+      return { ...x, summons: x.id, explain: true, wholePage: Boolean(raw.explain?.wholePage), ...(Number.isInteger(raw.anchor?.start) ? { start: raw.anchor.start } : {}), el: explainGloss(raw, (saved) => now?.reader?.explainSaved?.(saved)) };
+    }
+    return { ...x, summons: x.id };
+  }));
 }
 
 on('archive:changed', () => now?.reader?.flow?.ending());
@@ -123,7 +130,12 @@ const context = shell => ({
   end: bookEnd,
   furniture: P => { if (state.route.surface === 'reader') drawFurniture(P); },
   opens: (P, work, part) => { if (state.route.surface === 'reader') drawOpening(P, work, part); },
-  ask: sel => { const s = getSelection(); s.removeAllRanges(); s.addRange(sel.range); openAsk(); },
+  ask: sel => { closeExplain({ silent: true }); const s = getSelection(); s.removeAllRanges(); s.addRange(sel.range); openAsk(); },
+  explain: opts => { closeAsk(); return openExplain(opts); },
+  explainOpen,
+  explainId: explainActiveId,
+  explainKey,
+  closeExplain,
   selectionActions: (info) => [readerCopyCitationAction({ api, store, A }), evidence.action(info)],
   opened(P) { if (now) { now.page = P; now.here?.(); if (now.kept?.id !== P.id) { now.kept?.letGo(); now.kept = { id: P.id, letGo: keepChapter(P.id) }; } } P.lay = () => P.flow.settle(P); },
   replace: (address, more) => { if (state.route.surface !== 'reader') return; shell.replace(address, more); if (now) now.arg = state.route.arg; },
@@ -204,7 +216,7 @@ export function mount(main, route, shell) {
     follow: () => it.reader?.follow?.(),
     pageAt: el => pageOf(it, el.closest('.book')?.dataset.text),
     pageOf: id => pageOf(it, id),
-    key: e => (evidence.key(e, it.reader) || (it.reader?.key ? it.reader.key(e) : false)),
+    key: e => (explainKey(e) || evidence.key(e, it.reader) || (it.reader?.key ? it.reader.key(e) : false)),
     focus: () => it.reader?.flow?.active?.col || it.host.querySelector('button'),
     snapshot: () => it.reader?.snapshot?.() || null,
     /** Another light, theme or arrangement, and the same book: drawn again where it stands. Whether it could be. */
@@ -213,5 +225,5 @@ export function mount(main, route, shell) {
   };
 }
 function close() {
-  evidence.close(); clearTimeout(now.leaving); now.reader?.destroy(); now.kept?.letGo(); now.host.remove(); now = null;
+  closeExplain({ silent: true }); evidence.close(); clearTimeout(now.leaving); now.reader?.destroy(); now.kept?.letGo(); now.host.remove(); now = null;
 }

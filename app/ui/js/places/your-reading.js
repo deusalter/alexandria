@@ -120,18 +120,16 @@ export function mount(main, _route, ctx) {
     const place = store.get('place.' + w.id, null);
     const chapterId = place?.textId || store.get('last.' + w.id, null) || w.anchorTexts?.[0] || w.toc?.[0]?.textId || '';
     const ch = chapterId ? A.get(chapterId) : null;
-    const tocEntry = chapterId && w.toc ? w.toc.find(t => t.textId === chapterId) : null;
+    const pm = chapterId ? createBookPageModel(w) : null;
+    const pmEntry = pm?.byId.get(chapterId) || null;
     let placeFrac = Number.isFinite(place?.book) && place.book > 0 ? place.book
       : Number.isFinite(w.progress) && w.progress > 0 ? w.progress : 0;
-    if (!placeFrac && chapterId) {
-      const m = createBookPageModel(w);
-      const e = m.byId.get(chapterId);
-      if (e) placeFrac = Math.max(0.02, e.f0);
-    }
+    if (!placeFrac && pmEntry) placeFrac = Math.max(0.02, pmEntry.f0);
+    const rawChTitle = ch?.title || ch?.short || ch?.label || pmEntry?.label || '';
     return {
       work: w,
       chapterId,
-      chapterTitle: ch?.title || ch?.short || ch?.label || tocEntry?.label || '',
+      chapterTitle: rawChTitle && rawChTitle !== chapterId ? rawChTitle : '',
       placeFrac: Math.max(0.02, Math.min(0.98, placeFrac || 0.04)),
       href: openTarget(w.id) || ('#reader/' + encodeURIComponent(chapterId || w.id)),
     };
@@ -262,17 +260,90 @@ export function mount(main, _route, ctx) {
   let lastLayout = null;
 
   function positionPopover(pop, candle, layout) {
-    const popW = Math.min(340, Math.max(270, layout.W * 0.24));
+    const popW = Math.round(Math.min(340, Math.max(270, layout.W * 0.24), Math.max(220, innerWidth - 24)));
+    pop.style.width = popW + 'px';
+    pop.style.maxHeight = '';
+    const sr = stage.getBoundingClientRect();
+    const headEl = document.getElementById('head');
+    const hr = headEl?.getBoundingClientRect();
+    const headVis = Boolean(hr && hr.height > 0 && parseFloat(getComputedStyle(headEl).opacity) > 0.1);
+    const leftBar = document.documentElement.dataset.nav === 'left';
+    const vpLeft = (headVis && leftBar && hr.right > 12 ? Math.ceil(hr.right) + 8 : 12) - sr.left;
+    const vpRight = (innerWidth - 12) - sr.left;
+    const vpTop = Math.max(12, headVis && !leftBar ? Math.ceil(hr.bottom) + 8 : 12) - sr.top;
+    const vpBottom = (innerHeight - 12) - sr.top;
+    const availH = Math.max(120, Math.floor(vpBottom - vpTop));
+    if (pop.offsetHeight > availH) pop.style.maxHeight = availH + 'px';
+
+    const w = pop.offsetWidth || popW;
+    const h = pop.offsetHeight || (56 + candle.slot.rows.length * 64);
+    const minL = Math.max(8, Math.ceil(vpLeft));
+    const maxL = Math.max(minL, Math.floor(Math.min(layout.W - 8, vpRight) - w));
+    const minT = Math.max(8, Math.ceil(vpTop));
+    const maxT = Math.max(minT, Math.floor(Math.min(layout.H - 8, vpBottom) - h));
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+    const PAD = 10;
+    const notes = [...calloutsLayer.querySelectorAll('.cd-note, .cd-follow')]
+      .map(el => el.getBoundingClientRect())
+      .filter(r => r.width > 0 && r.height > 0)
+      .map(r => ({
+        left: r.left - sr.left - PAD,
+        top: r.top - sr.top - PAD,
+        right: r.right - sr.left + PAD,
+        bottom: r.bottom - sr.top + PAD,
+      }));
+    const candleBox = {
+      left: candle.x - candle.w / 2 - 8,
+      top: Math.min(candle.wickY - 24, candle.topY - 8),
+      right: candle.x + candle.w / 2 + 8,
+      bottom: layout.tableY,
+    };
+
+    const overlapArea = (ax, ay, box) => {
+      const ox = Math.max(0, Math.min(ax + w, box.right) - Math.max(ax, box.left));
+      const oy = Math.max(0, Math.min(ay + h, box.bottom) - Math.max(ay, box.top));
+      return ox * oy;
+    };
+
     const preferRight = candle.x < layout.W * 0.56;
-    let left = preferRight ? candle.x + candle.w / 2 + 16 : candle.x - candle.w / 2 - popW - 16;
-    left = Math.max(8, Math.min(layout.W - popW - 8, left));
-    const estH = 56 + candle.slot.rows.length * 64;
-    let top = Math.round(candle.topY - 10);
-    if (top + estH > layout.H - 10) top = Math.max(8, layout.H - estH - 10);
-    if (top < 8) top = 8;
-    pop.style.left = Math.round(left) + 'px';
-    pop.style.top = Math.round(top) + 'px';
-    pop.style.width = Math.round(popW) + 'px';
+    const rightX = clamp(candle.x + candle.w / 2 + 16, minL, maxL);
+    const leftX = clamp(candle.x - candle.w / 2 - w - 16, minL, maxL);
+    const baseY = clamp(Math.round(candle.topY - 10), minT, maxT);
+    const xOrder = preferRight ? [rightX, leftX] : [leftX, rightX];
+
+    const cands = [];
+    const push = (lx, ly) => cands.push({ left: clamp(Math.round(lx), minL, maxL), top: clamp(Math.round(ly), minT, maxT) });
+    for (const x of xOrder) {
+      push(x, baseY);
+      for (const n of notes) {
+        push(x, n.top - h);
+        push(x, n.bottom);
+      }
+      push(x, maxT);
+      push(x, minT);
+    }
+    for (const n of notes) {
+      push(n.left - w, baseY);
+      push(n.right, baseY);
+      push(n.left - w, maxT);
+      push(n.right, maxT);
+      push(candle.x - w / 2, n.top - h);
+      push(candle.x - w / 2, n.bottom);
+    }
+
+    let best = cands[0], bestScore = Infinity;
+    for (let i = 0; i < cands.length; i++) {
+      const c = cands[i];
+      const noteHit = notes.reduce((sum, n) => sum + overlapArea(c.left, c.top, n), 0);
+      const candleHit = overlapArea(c.left, c.top, candleBox);
+      const belowTable = Math.max(0, c.top + h - layout.tableY) * 4;
+      const dist = Math.hypot(c.left - xOrder[0], c.top - baseY);
+      const score = noteHit * 1e6 + (candleHit > 0 ? 1e4 + candleHit : 0) + belowTable + dist + i * 0.1;
+      if (score < bestScore) { bestScore = score; best = c; }
+    }
+    pop.style.left = best.left + 'px';
+    pop.style.top = best.top + 'px';
   }
 
   /** Keep corrections tied to individual saved rows, even when several count together. */
@@ -368,7 +439,16 @@ export function mount(main, _route, ctx) {
 
     const list = h('div', { class: 'cd-pop-rows' });
     for (const row of slot.rows) {
-      if (row.live) continue;
+      if (row.live) {
+        list.append(h('div', { class: 'cd-pop-row is-live' },
+          h('div', { class: 'cd-pop-line' },
+            h('strong', null, titleOf(row.book)),
+            h('span', { class: 'cd-pop-at' }, hourOf(row)),
+            h('span', { class: 'cd-trim-inline' }, `${formatDuration(row.seconds)} · reading now`)),
+          A.get(row.book) ? h('div', { class: 'cd-pop-acts' },
+            h('a', { class: 'word cd-open', href: '#reader/' + encodeURIComponent(row.chapter || row.book) }, 'Open')) : null));
+        continue;
+      }
       const { editor, keepBtn } = timeEditor(row);
       const rowEl = h('div', { class: 'cd-pop-row' },
         h('div', { class: 'cd-pop-line' },
@@ -385,7 +465,6 @@ export function mount(main, _route, ctx) {
       list.append(rowEl);
     }
     pop.append(list);
-    positionPopover(pop, candle, layout);
     return pop;
   }
 
@@ -471,6 +550,78 @@ export function mount(main, _route, ctx) {
     // 2. Plain-word callouts: words follow the candle you point at; nothing repeated at the foot!
     calloutsLayer.replaceChildren();
 
+    // Geometry obstacles in .cd-stage coordinates (y = 0 sits cleanly below .cd-head title & month).
+    const flameW = Math.round((table.mode === 'single' ? 30 : 21) * scale);
+    const flameH = Math.round(flameW * 34 / 24);
+    // Clears the flame SVG plus the largest theme aura/rays/stars/glow above wickY (up to Lucubration's 52u halo & Habitus stipples).
+    const flameClearTop = Math.max(flameH + 28 * scale, (table.mode === 'single' ? 76 : 68) * scale);
+    // Clears Tacet's ±46u acoustic hairpins & Lucubration's ±52u glow horizontally.
+    const flameHalfW = Math.max(flameW / 2 + 24 * scale, 52 * scale);
+    const minTop = Math.round(8 * scale);
+    const maxBottom = Math.round(layout.tableY - 12 * scale);
+
+    const flameBoxes = layout.candles.filter(c => c.slot.burning).map(c => ({
+      c,
+      x0: c.x - flameHalfW,
+      x1: c.x + flameHalfW,
+      y0: c.wickY - flameClearTop,
+      y1: c.wickY + 8 * scale,
+    }));
+    const bookBox = layout.book ? {
+      x0: layout.book.x - 14 * scale,
+      x1: layout.W,
+      y0: Math.min(layout.book.waxTopY - 42 * scale, layout.book.y - 16 * scale),
+      y1: layout.tableY,
+    } : null;
+
+    const hitArea = (a, b) => {
+      const dx = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0);
+      const dy = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
+      return dx > 0 && dy > 0 ? dx * dy : 0;
+    };
+    const hitsAnyFlame = (box) => flameBoxes.some(f => hitArea(box, f) > 0);
+    const candleBoxOf = (c, pad = 10) => ({
+      x0: c.x - c.w / 2 - pad,
+      x1: c.x + c.w / 2 + pad,
+      y0: c.wickY - 14 * scale,
+      y1: layout.tableY,
+    });
+    const hitsCandle = (box, c, pad = 10) => {
+      if (hitArea(box, candleBoxOf(c, pad)) > 0) return true;
+      if (c.slot.burning) {
+        const fb = flameBoxes.find(f => f.c === c);
+        if (fb && hitArea(box, fb) > 0) return true;
+      }
+      return false;
+    };
+    const obstacleOverlap = (box, { pad = 10, ignore = null, includeBook = true } = {}) => {
+      let area = 0;
+      for (const c of layout.candles) {
+        if (c === ignore) continue;
+        area += hitArea(box, candleBoxOf(c, pad));
+      }
+      for (const f of flameBoxes) {
+        if (f.c === ignore) continue;
+        area += hitArea(box, f);
+      }
+      if (includeBook && bookBox) area += hitArea(box, bookBox);
+      return area;
+    };
+    const ceilingInSpan = (x0, x1, { pad = 12, ignore = null, includeBook = true } = {}) => {
+      let top = layout.tableY;
+      for (const c of layout.candles) {
+        if (c === ignore) continue;
+        const half = c.slot.burning ? flameHalfW : c.w / 2 + pad;
+        if (c.x + half > x0 && c.x - half < x1) {
+          top = Math.min(top, c.slot.burning ? c.wickY - flameClearTop : c.wickY - 16 * scale);
+        }
+      }
+      if (includeBook && bookBox && bookBox.x1 > x0 && bookBox.x0 < x1) {
+        top = Math.min(top, bookBox.y0);
+      }
+      return top;
+    };
+
     if (!layout.candles.length && table.mode !== 'laid') {
       const backMonth = table.lastCandleOverall?.slice(0, 7);
       const backLabel = backMonth ? new Date(backMonth + '-15T12:00:00').toLocaleDateString('en-GB', { month: 'long' }) : '';
@@ -485,77 +636,108 @@ export function mount(main, _route, ctx) {
         : null));
     } else if (pointedCandle) {
       const pc = pointedCandle;
-      {
-        const { slot } = pc;
-        const notes = [];
-        const speed = dayPph({ rows: countedRows(slot.rows) });
-        if (speed.measured && slot.words >= 120) notes.push(Math.round(speed.pph) + ' pages an hour');
-        if (slot.notches.length === 1) notes.push('got up once');
-        else if (slot.notches.length > 1) notes.push(`got up ${slot.notches.length} times`);
-        if (slot.burning && slot.live) notes.push('burning now');
+      const { slot } = pc;
+      const notes = [];
+      const speed = dayPph({ rows: countedRows(slot.rows) });
+      const dayPagesHr = speed.measured ? Math.round(speed.pph) : 0;
+      if (dayPagesHr > 0 && slot.words >= 120) notes.push(dayPagesHr + ' pages an hour');
+      if (slot.notches.length === 1) notes.push('got up once');
+      else if (slot.notches.length > 1) notes.push(`got up ${slot.notches.length} times`);
+      if (slot.burning && slot.live) notes.push('burning now');
 
-        const nearTop = Math.min(
-          pc.wickY,
-          ...layout.candles.filter(o => Math.abs(o.x - pc.x) < 120 * scale).map(o => o.wickY)
-        );
-        const capW = Math.round(280 * scale);
-        const capX = Math.max(capW / 2 + 12, Math.min(layout.candleRight - capW / 2 - 12, pc.x));
-        const capY = Math.max(4, nearTop - (slot.burning ? 104 : 80) * scale);
+      const words = eveningWords(slot);
+      const leafMaxW = Math.round(Math.min(340 * scale, Math.max(220, layout.W * 0.24)));
+      const leaf = h('div', {
+        class: 'cd-note cd-follow',
+        style: { left: '0px', top: '0px', maxWidth: leafMaxW + 'px' },
+      },
+      h('div', { class: 'cd-cap-head' },
+        h('span', { class: 'cd-cap-date' }, dateLong(slot.date)),
+        ` · ${formatDuration(slot.seconds, { long: true })}`),
+      h('div', { class: 'cd-cap-sub' },
+        ...eveningBooksNodes(slot),
+        notes.length ? h('span', { class: 'cd-cap-meta' }, ` · ${notes.join(' · ')}`) : null),
+      words ? h('blockquote', { class: 'cd-words' }, words) : null);
+      calloutsLayer.append(leaf);
 
-        calloutsLayer.append(h('div', {
-          class: 'cd-note cd-follow cd-center',
-          style: { left: Math.round(capX) + 'px', top: Math.round(capY) + 'px', maxWidth: capW + 'px' },
-        },
-        h('div', { class: 'cd-cap-head' },
-          h('span', { class: 'cd-cap-date' }, dateLong(slot.date)),
-          ` · ${formatDuration(slot.seconds, { long: true })}`),
-        h('div', { class: 'cd-cap-sub' },
-          ...eveningBooksNodes(slot),
-          notes.length ? h('span', { class: 'cd-cap-meta' }, ` · ${notes.join(' · ')}`) : null)));
+      const lw = leaf.offsetWidth;
+      const lh = leaf.offsetHeight;
+      const edgePad = 10;
+      const clampX = (x) => Math.max(edgePad, Math.min(layout.W - lw - edgePad, x));
+      const clampY = (y) => Math.max(minTop, Math.min(maxBottom - lh, y));
+      const ownSideClear = pc.slot.burning ? flameHalfW + 10 * scale : pc.w / 2 + Math.max(16 * scale, 14);
+      const ownTopClear = pc.slot.burning ? pc.wickY - flameClearTop : pc.wickY - 18 * scale;
 
-        // First & last words read that evening, large in the book's face, placed in open air beside the candle
-        const words = eveningWords(slot);
-        if (words) {
-          const boxW = Math.min(340 * scale, Math.max(210, layout.W * 0.21));
-          const estH = 104 * scale;
-          const rightEdge = layout.book ? layout.book.x - 16 * scale : layout.W - 14 * scale;
-          const rightX = pc.x + pc.w / 2 + clearance;
-          const leftX = pc.x - pc.w / 2 - clearance - boxW;
-          // Always stay cleanly below the centered date/book header (.cd-follow)
-          const minY = capY + 62 * scale;
-          const baseY = Math.max(minY, Math.min(layout.tableY - estH - 18 * scale, pc.topY + 12 * scale));
+      const candidates = [];
+      const tryCand = (x, y, align, pref = 0) => {
+        if (x < edgePad - 1 || x + lw > layout.W - edgePad + 1) return;
+        if (y < minTop - 1 || y + lh > maxBottom + 1) return;
+        const box = { x0: x, x1: x + lw, y0: y, y1: y + lh };
+        if (hitsAnyFlame(box) || hitsCandle(box, pc, 10)) return;
+        const overlap = obstacleOverlap(box, { pad: 10, ignore: pc, includeBook: true });
+        const dx = Math.abs((x + lw / 2) - pc.x);
+        const dy = Math.abs((y + lh / 2) - Math.max(minTop + lh / 2, pc.topY + 24 * scale));
+        candidates.push({ x, y, align, overlap, pref, dx, dy });
+      };
 
-          const overlapAt = (qx, qy) => {
-            if (qx < 8 || qx + boxW > rightEdge) return 1e6;
-            let hit = 0;
-            for (const o of layout.candles) {
-              if (o === pc) continue;
-              const ox0 = o.x - o.w / 2 - 8, ox1 = o.x + o.w / 2 + 8;
-              if (ox1 > qx && ox0 < qx + boxW && o.wickY - 12 < qy + estH) hit += Math.min(ox1, qx + boxW) - Math.max(ox0, qx);
-            }
-            return hit;
-          };
-          const rightScore = overlapAt(rightX, baseY);
-          const leftScore = overlapAt(leftX, baseY);
-          const placeRight = rightScore < leftScore || (rightScore === leftScore && rightX + boxW <= rightEdge);
-          const wx = placeRight ? Math.min(layout.W - boxW - 10, rightX) : Math.max(10, leftX);
-          let wy = baseY;
-          if (Math.min(rightScore, leftScore) > 0) {
-            const blockers = layout.candles.filter(o => o !== pc && o.x + o.w / 2 + 8 > wx && o.x - o.w / 2 - 8 < wx + boxW);
-            if (blockers.length) {
-              const high = Math.min(...blockers.map(o => o.wickY));
-              if (high - estH - 16 * scale >= minY) wy = Math.min(wy, high - estH - 16 * scale);
-            }
+      // 1. Empty sky directly above the pointed candle (lifted above the tallest candle its width would cross).
+      for (const [ax, align, pref] of [
+        [clampX(pc.x - lw / 2), 'is-center', 0],
+        [clampX(pc.x - pc.w / 2), 'is-right', 1],
+        [clampX(pc.x + pc.w / 2 - lw), 'is-left', 1],
+      ]) {
+        const ceil = Math.min(ownTopClear, ceilingInSpan(ax, ax + lw, { pad: 10, ignore: pc }));
+        const ay = ceil - lh - 10 * scale;
+        if (ay >= minTop) tryCand(ax, ay, align, pref);
+      }
+
+      // 2. Beside the pointed candle (right and left): at candle height, lifted above crossed neighbours, or at top clear air.
+      const xRight = pc.x + ownSideClear;
+      const xLeft = pc.x - ownSideClear - lw;
+      const sideBaseY = clampY(Math.min(pc.topY + 4 * scale, pc.wickY - lh * 0.35));
+      for (const [sx, align] of [[xRight, 'is-right'], [xLeft, 'is-left']]) {
+        if (sx < edgePad - 1 || sx + lw > layout.W - edgePad + 1) continue;
+        tryCand(sx, sideBaseY, align, 0);
+        const sideCeil = ceilingInSpan(sx, sx + lw, { pad: 10, ignore: pc });
+        const liftedY = sideCeil - lh - 10 * scale;
+        if (liftedY >= minTop) tryCand(sx, liftedY, align, 1);
+        tryCand(sx, minTop, align, 2);
+      }
+
+      // 3. Fallback when tightly hemmed in (e.g. short viewport): allow horizontal clamp beside pc while staying clear of pc & all flames.
+      if (!candidates.length) {
+        const rightFit = Math.max(xRight, layout.W - lw - edgePad);
+        const leftFit = Math.min(xLeft, edgePad);
+        for (const [sx, align] of [[clampX(xRight), 'is-right'], [clampX(xLeft), 'is-left'], [rightFit, 'is-right'], [leftFit, 'is-left']]) {
+          for (const sy of [minTop, sideBaseY, clampY(pc.topY - lh * 0.5)]) {
+            tryCand(sx, sy, align, 4);
           }
-          const style = placeRight
-            ? { left: Math.round(wx) + 'px', top: Math.round(wy) + 'px', maxWidth: Math.round(boxW) + 'px' }
-            : { right: Math.round(layout.W - (pc.x - pc.w / 2 - clearance)) + 'px', top: Math.round(wy) + 'px', maxWidth: Math.round(boxW) + 'px' };
-          calloutsLayer.append(h('blockquote', {
-            class: 'cd-words' + (placeRight ? ' is-right' : ' is-left'),
-            style,
-          }, words));
         }
       }
+
+      // Prefer zero-overlap empty air first (closest to the candle), otherwise lowest overlap with soft paper ground.
+      candidates.sort((a, b) => {
+        const aClear = a.overlap === 0 ? 0 : 1;
+        const bClear = b.overlap === 0 ? 0 : 1;
+        if (aClear !== bClear) return aClear - bClear;
+        if (a.overlap !== b.overlap) return a.overlap - b.overlap;
+        // Among equally clear spots, prefer ones close vertically & horizontally so the candle stays unmistakably linked.
+        const aScore = a.dy * 0.9 + a.dx * 0.55 + a.pref * 18;
+        const bScore = b.dy * 0.9 + b.dx * 0.55 + b.pref * 18;
+        return aScore - bScore;
+      });
+
+      const best = candidates[0] || {
+        x: clampX(pc.x + ownSideClear <= layout.W - lw - edgePad ? pc.x + ownSideClear : pc.x - ownSideClear - lw),
+        y: minTop,
+        align: pc.x < layout.W / 2 ? 'is-right' : 'is-left',
+        overlap: 1,
+      };
+
+      leaf.classList.add(best.align);
+      if (best.overlap > 0) leaf.classList.add('has-ground');
+      leaf.style.left = Math.round(best.x) + 'px';
+      leaf.style.top = Math.round(best.y) + 'px';
     } else if (table.mode === 'laid') {
       // Laid table before the first evening: no candle callout above the unlit wax.
     } else {
@@ -576,81 +758,108 @@ export function mount(main, _route, ctx) {
           ? `${formatDuration(slot.seconds)} today${pauses}`
           : `${dayGap > 0 && dayGap <= 6 ? weekdayOf(slot.date) : dateLong(slot.date)}, ${formatDuration(slot.seconds)}${pauses}`;
 
-        // Anchor to today's flame with >= 18px air above the light AND >= 24px horizontal air from any neighbour candle.
-        // Wraps cleanly to two lines or shifts to the free side so words never touch a taller candle beside today's.
         const hasStreak = Boolean(streakText && activeRun?.active);
-        const estCalloutH = (hasStreak ? 84 : 62) * scale;
-        const auraClear = (slot.burning ? 68 : 28) * scale;
-        const idealBottom = todayCandle.wickY - auraClear;
-        const idealTop = idealBottom - estCalloutH;
-        const rightLimit = layout.book ? layout.book.x - clearance : layout.W - 14 * scale;
-        const rightStart = todayCandle.x + Math.max(44, todayCandle.w * 0.65 + 28) * scale;
-        const roomRight = rightLimit - rightStart;
-
-        // Find any neighbour candles whose wick/flame rises into the callout's vertical band
-        const blockers = layout.candles.filter(c => c !== todayCandle && c.wickY - clearance < idealBottom);
-        const leftBlockers = blockers.filter(c => c.x < todayCandle.x);
-        const rightBlockers = blockers.filter(c => c.x > todayCandle.x);
-        const corridorL = leftBlockers.length
-          ? Math.max(...leftBlockers.map(c => c.x + c.w / 2 + clearance))
-          : 12 * scale;
-        const corridorR = rightBlockers.length
-          ? Math.min(rightLimit, ...rightBlockers.map(c => c.x - c.w / 2 - clearance))
-          : rightLimit;
-        const corridorW = corridorR - corridorL;
-        const maxHalf = Math.min(todayCandle.x - corridorL, corridorR - todayCandle.x);
-
-        // Check whether a much taller immediate left neighbour casts a steep incoming thread right over today's wick
-        const steepLeftThread = leftBlockers.some(c =>
-          todayCandle.x - c.x < 260 * scale && c.wickY < todayCandle.wickY - 70 * scale);
-
-        let cls = 'cd-note cd-note-today cd-center';
-        let lx, ly, maxW = Math.round(Math.min(280 * scale, Math.max(180 * scale, corridorW)));
-        if (steepLeftThread && roomRight >= 200 * scale && !rightBlockers.length) {
-          // Steep thread drops from a taller candle on the left: stand cleanly in the open air to the right of today's flame
-          cls = 'cd-note cd-note-today';
-          maxW = Math.round(Math.min(265 * scale, roomRight));
-          lx = rightStart;
-          ly = Math.max(12, Math.min(layout.tableY - estCalloutH - clearance, todayCandle.wickY - (hasStreak ? 68 : 46) * scale));
-        } else if (idealTop >= 4 && maxHalf >= 115 * scale) {
-          // Plenty of clear air on both sides: center over today's flame, bounded so it never touches a neighbour
-          maxW = Math.round(Math.min(280 * scale, maxHalf * 2));
-          lx = todayCandle.x;
-          ly = idealTop;
-        } else if (idealTop >= 4 && corridorW >= 185 * scale) {
-          // A taller neighbour crowds one side: stand cleanly in the free corridor with >= 22px air from it
-          cls = 'cd-note cd-note-today';
-          maxW = Math.round(Math.min(270 * scale, corridorW));
-          lx = Math.max(corridorL, Math.min(corridorR - maxW, todayCandle.x - maxW * 0.35));
-          ly = idealTop;
-        } else if (roomRight >= 185 * scale && !rightBlockers.length) {
-          // Today's candle is tall (no headroom above): stand cleanly to the right of today's flame
-          cls = 'cd-note cd-note-today';
-          maxW = Math.round(Math.min(265 * scale, roomRight));
-          lx = rightStart;
-          ly = Math.max(8, Math.min(layout.tableY - estCalloutH - 20 * scale, todayCandle.wickY - (hasStreak ? 54 : 36) * scale));
-        } else {
-          // Hemmed in on both sides: lift cleanly above the tallest nearby blocker
-          const highWick = blockers.length ? Math.min(...blockers.map(c => c.wickY)) : todayCandle.wickY;
-          maxW = Math.round(Math.min(280 * scale, layout.W - 32));
-          lx = Math.max(maxW / 2 + 12, Math.min(layout.W - maxW / 2 - 12, todayCandle.x));
-          ly = Math.max(4, Math.min(idealTop, highWick - estCalloutH - clearance));
-        }
-
+        const maxW = Math.round(Math.min(280 * scale, Math.max(190, layout.W * 0.25)));
         const note = todayNote = h('div', {
-          class: cls,
-          style: { left: Math.round(lx) + 'px', top: Math.round(ly) + 'px', maxWidth: maxW + 'px' },
+          class: 'cd-note cd-note-today',
+          style: { left: '0px', top: '0px', maxWidth: maxW + 'px' },
         },
-        streakText && activeRun?.active ? h('div', { class: 'cd-note-streak' }, streakText) : null,
+        hasStreak ? h('div', { class: 'cd-note-streak' }, streakText) : null,
         h('div', { class: 'cd-note-time' }, whenLine),
         h('div', { class: 'cd-note-book' }, ...eveningBooksNodes(slot)));
         calloutsLayer.append(note);
-        // Fit the actual wrapped title, including late chapter and page labels.
-        const bottom = Math.min(...layout.candles.filter(c =>
-          c.x + c.w / 2 + 25 > lx - (cls.includes('cd-center') ? note.offsetWidth / 2 : 0) &&
-          c.x - c.w / 2 - 25 < lx + (cls.includes('cd-center') ? note.offsetWidth / 2 : note.offsetWidth)
-        ).map(c => c.wickY - (c.slot.burning ? auraClear : 26)));
-        if (ly + note.offsetHeight > bottom) note.style.top = Math.max(0, Math.floor(bottom - note.offsetHeight)) + 'px';
+
+        const nw = note.offsetWidth;
+        const nh = note.offsetHeight;
+        const edgePad = 10;
+        const clampX = (x) => Math.max(edgePad, Math.min(layout.W - nw - edgePad, x));
+        const flameTopY = slot.burning ? todayCandle.wickY - flameClearTop : todayCandle.wickY - 26 * scale;
+        const sideClear = slot.burning ? flameHalfW + 10 * scale : todayCandle.w / 2 + 24 * scale;
+
+        // Check whether a much taller immediate left neighbour casts a steep incoming thread right over today's wick.
+        const steepLeftThread = layout.candles.some(c =>
+          c !== todayCandle && c.x < todayCandle.x &&
+          todayCandle.x - c.x < 260 * scale && c.wickY < todayCandle.wickY - 70 * scale);
+
+        const pickToday = () => {
+          const valid = (x, y, pad = 24) => {
+            if (x < edgePad - 1 || x + nw > layout.W - edgePad + 1) return false;
+            if (y < minTop - 1 || y + nh > maxBottom + 1) return false;
+            const box = { x0: x, x1: x + nw, y0: y, y1: y + nh };
+            if (hitsAnyFlame(box) || hitsCandle(box, todayCandle, 14)) return false;
+            return obstacleOverlap(box, { pad, ignore: todayCandle, includeBook: true }) === 0;
+          };
+
+          // 1. Directly above the flame's highest point and glow (when there is room below the header).
+          const aboveY = flameTopY - nh - 6 * scale;
+          if (aboveY >= minTop && !steepLeftThread) {
+            const cx = clampX(todayCandle.x - nw / 2);
+            if (valid(cx, aboveY, 24)) return { x: cx, y: aboveY, align: 'is-center', overlap: 0 };
+            // Try lifting cleanly above any nearby tall candle crowding one side while staying over today's candle.
+            const ceil = Math.min(flameTopY, ceilingInSpan(cx, cx + nw, { pad: 24, ignore: todayCandle }));
+            const liftedY = ceil - nh - 6 * scale;
+            if (liftedY >= minTop && valid(cx, liftedY, 24)) return { x: cx, y: liftedY, align: 'is-center', overlap: 0 };
+            // Or shift horizontally into the clear corridor directly above the flame.
+            const blockers = layout.candles.filter(c => c !== todayCandle && c.wickY - 24 < flameTopY);
+            const leftB = blockers.filter(c => c.x < todayCandle.x);
+            const rightB = blockers.filter(c => c.x > todayCandle.x);
+            const corL = leftB.length ? Math.max(...leftB.map(c => c.x + c.w / 2 + 24)) : edgePad;
+            const corR = rightB.length ? Math.min(layout.W - edgePad, ...rightB.map(c => c.x - c.w / 2 - 24)) : layout.W - edgePad;
+            if (corR - corL >= nw) {
+              const sx = Math.max(corL, Math.min(corR - nw, todayCandle.x - nw * 0.35));
+              if (valid(sx, aboveY, 24)) return { x: sx, y: aboveY, align: 'is-right', overlap: 0 };
+            }
+          }
+
+          // 2. No room above (or steep thread): move BESIDE the flame (right or left), NEVER under it and NEVER under the header.
+          const xRight = todayCandle.x + sideClear;
+          const xLeft = todayCandle.x - sideClear - nw;
+          // Anchor vertically beside the flame / top of candle, never below the candle top.
+          const besideY = Math.max(minTop, Math.min(maxBottom - nh, Math.min(todayCandle.wickY - nh * 0.55, todayCandle.topY + 8 * scale)));
+          for (const pad of [24, 14]) {
+            const sides = [
+              [xRight, 'is-right'],
+              [xLeft, 'is-left'],
+            ];
+            for (const [sx, align] of sides) {
+              if (valid(sx, besideY, pad)) return { x: sx, y: besideY, align, overlap: 0 };
+              const sideCeil = ceilingInSpan(sx, sx + nw, { pad, ignore: todayCandle });
+              const sideLift = sideCeil - nh - 10 * scale;
+              if (sideLift >= minTop && valid(sx, sideLift, pad)) return { x: sx, y: sideLift, align, overlap: 0 };
+              if (valid(sx, minTop, pad)) return { x: sx, y: minTop, align, overlap: 0 };
+            }
+          }
+
+          // 3. Even if steepLeftThread skipped above, check above with 14px pad before falling back to ground beside.
+          if (aboveY >= minTop) {
+            const cx = clampX(todayCandle.x - nw / 2);
+            if (valid(cx, aboveY, 14)) return { x: cx, y: aboveY, align: 'is-center', overlap: 0 };
+          }
+
+          // 4. Tight viewport fallback: stand beside the flame with minimum neighbour overlap (never crossing any flame!) and soft paper ground.
+          const fallbacks = [];
+          for (const [sx, align] of [[xRight, 'is-right'], [xLeft, 'is-left']]) {
+            if (sx < edgePad - 1 || sx + nw > layout.W - edgePad + 1) continue;
+            for (const sy of [besideY, minTop]) {
+              const box = { x0: sx, x1: sx + nw, y0: sy, y1: sy + nh };
+              if (hitsAnyFlame(box) || hitsCandle(box, todayCandle, 8)) continue;
+              fallbacks.push({ x: sx, y: sy, align, overlap: obstacleOverlap(box, { pad: 8, ignore: todayCandle, includeBook: true }) });
+            }
+          }
+          fallbacks.sort((a, b) => a.overlap - b.overlap);
+          return fallbacks[0] || {
+            x: xRight + nw <= layout.W - edgePad ? xRight : Math.max(edgePad, xLeft),
+            y: minTop,
+            align: xRight + nw <= layout.W - edgePad ? 'is-right' : 'is-left',
+            overlap: 1,
+          };
+        };
+
+        const placed = pickToday();
+        note.classList.add(placed.align);
+        if (placed.overlap > 0) note.classList.add('has-ground');
+        note.style.left = Math.round(placed.x) + 'px';
+        note.style.top = Math.round(placed.y) + 'px';
       }
       if (streakText && activeRun && !activeRun.active) {
         const runCandles = activeRun.members.map(m => layout.candles.find(c => c.slot.date === m.date)).filter(Boolean);
@@ -660,20 +869,31 @@ export function mount(main, _route, ctx) {
           const sx = Math.max(layout.tableLeft + 100, Math.min(layout.candleRight - 100 * scale, midX));
           const streak = h('div', {
             class: 'cd-note cd-note-streak-only cd-center',
-            style: { left: Math.round(sx) + 'px', top: Math.round(Math.max(4, topY - 48 * scale)) + 'px' },
+            style: { left: Math.round(sx) + 'px', top: Math.round(Math.max(minTop, topY - 48 * scale)) + 'px' },
           }, streakText);
           calloutsLayer.append(streak);
-          // Beside today's words there is room for only one of the two: it stands above them, or not at all.
+          const streakBoxAt = (y) => {
+            const sw = streak.offsetWidth, sh = streak.offsetHeight;
+            return { x0: sx - sw / 2, x1: sx + sw / 2, y0: y, y1: y + sh };
+          };
           const touches = () => {
             if (!todayNote) return false;
             const a = streak.getBoundingClientRect(), b = todayNote.getBoundingClientRect();
             return a.left < b.right + 16 && a.right > b.left - 16 && a.top < b.bottom + 6 && a.bottom > b.top - 6;
           };
-          if (touches()) {
-            const top = Math.floor(todayNote.offsetTop - streak.offsetHeight - 10), half = streak.offsetWidth / 2 + 20;
-            const flames = layout.candles.some(c => Math.abs(c.x - sx) < half + c.w / 2 && c.wickY - 40 * scale < top + streak.offsetHeight);
-            if (top >= 4 && !flames) streak.style.top = top + 'px';
-            if (top < 4 || flames || touches()) streak.remove();
+          const badAt = (y) => {
+            if (y < minTop) return true;
+            const box = streakBoxAt(y);
+            return hitsAnyFlame(box) || obstacleOverlap(box, { pad: 10, includeBook: true }) > 0;
+          };
+          let sy = Math.max(minTop, Math.round(topY - 48 * scale));
+          if (touches() || badAt(sy)) {
+            const lifted = todayNote ? Math.floor(todayNote.offsetTop - streak.offsetHeight - 10) : sy;
+            if (!badAt(lifted)) {
+              streak.style.top = lifted + 'px';
+              sy = lifted;
+            }
+            if (badAt(sy) || touches()) streak.remove();
           }
         }
       }
@@ -735,12 +955,16 @@ export function mount(main, _route, ctx) {
         const subText = choice === 'reading' ? 'Reading' : done ? 'Finished' : remaining
           ? (remaining.finished
             ? 'Finished'
-            : remaining.remainingPages
-              ? `${plural(remaining.remainingPages, 'page')}${waxTimeText ? '' : ' left'}`
+            : remaining.remainingPages > 0
+              ? `${plural(remaining.remainingPages, 'page')} left`
               : '')
           : '';
         const p = remaining?.pace;
-        const paceLine = p ? `${p.pph}\u00a0pages\u00a0an\u00a0hour\u00a0· ${p.wpm}\u00a0words\u00a0a\u00a0minute` : '';
+        const paceParts = [
+          p?.pph > 0 ? `${p.pph}\u00a0pages\u00a0an\u00a0hour` : '',
+          p?.wpm > 0 ? `${p.wpm}\u00a0words\u00a0a\u00a0minute` : '',
+        ].filter(Boolean);
+        const paceLine = paceParts.join('\u00a0· ');
 
         const boxW = Math.max(b.w + 72, 230);
         const bookCenterX = b.x + b.w / 2;
@@ -915,8 +1139,9 @@ export function mount(main, _route, ctx) {
     if (editingDate) {
       const candle = layout.candles.find(c => c.slot.date === editingDate);
       if (candle) {
-        if (keepPop) positionPopover(existingPop, candle, layout);
-        else popLayer.append(buildPopover(candle, layout));
+        const pop = keepPop ? existingPop : buildPopover(candle, layout);
+        if (!keepPop) popLayer.append(pop);
+        positionPopover(pop, candle, layout);
       } else if (table.mode === 'laid') {
       // Laid table before the first evening: no candle callout above the unlit wax.
     } else {
@@ -1002,7 +1227,8 @@ export function mount(main, _route, ctx) {
     if (!cur || !A.get(cur.id)) { remaining = null; foreEdge = null; remainingForBook = null; return; }
     const saved = store.get('place.' + cur.id, null)?.book;
     if (Number.isFinite(saved)) cur.placeFrac = Math.max(0, Math.min(1, saved));
-    const key = cur.id + ':' + (cur.lastRow?.chapter || '') + ':' + (cur.lastRow?.to || 0) + ':' + (cur.pace?.wpm || 0) + ':' + (cur.rows?.length || 0) + ':' + (cur.placeFrac ?? '');
+    const overallPace = pace(countedRows(data?.rows || [])) || table?.overallPace || null;
+    const key = cur.id + ':' + (cur.lastRow?.chapter || '') + ':' + (cur.lastRow?.to || 0) + ':' + (cur.pace?.wpm || 0) + ':' + (overallPace?.wpm || 0) + ':' + (cur.rows?.length || 0) + ':' + (cur.placeFrac ?? '');
     if (remainingForBook === key) return;
     remainingForBook = key;
     openBook(cur.id).then(list => {
@@ -1015,7 +1241,8 @@ export function mount(main, _route, ctx) {
         if (ch && !cur.chapterTitle) cur.chapterTitle = ch.title || ch.short || ch.label || '';
         remaining = { remainingFrac: Math.max(0.14, 1 - cur.placeFrac), finished: cur.placeFrac >= 0.985, remainingPages: 0, remainingSeconds: 0 };
       } else {
-        remaining = bookRemaining(chapters, { ...cur, place: store.get('place.' + cur.id, null), pace: pace(countedRows(cur.rows)) }, model);
+        const bookPace = pace(countedRows(cur.rows)) || overallPace;
+        remaining = bookRemaining(chapters, { ...cur, place: store.get('place.' + cur.id, null), pace: bookPace }, model);
       }
       const notes = (A.annotations || []).filter(a => a.workId === cur.id);
       foreEdge = buildBookForeEdge(chapters, cur.rows, notes, { id: cur.id, pages: model.total, spineColor: bookColor(cur.id), placeFrac: cur.placeFrac });

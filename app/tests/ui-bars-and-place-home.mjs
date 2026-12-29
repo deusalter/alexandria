@@ -19,6 +19,8 @@ let srv = null, browser = null;
 
 const rAF2 = (page) => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
 async function moveAndClick(page, loc, steps = 8) {
+  // A sheet slides in from the edge: press once it has come to rest, as a hand would.
+  await loc.evaluate(async (el) => { await Promise.allSettled(document.getAnimations().filter((m) => m.effect?.target?.contains?.(el)).map((m) => m.finished)); });
   const b = await loc.boundingBox();
   assert.ok(b && b.width > 0 && b.height > 0, 'target must have a box');
   await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps });

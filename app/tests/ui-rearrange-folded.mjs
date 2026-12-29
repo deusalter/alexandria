@@ -106,7 +106,7 @@ await rearrangeSuite(async ({ check, srv, ctx, page, errors, post, at, book, roa
       }, lines.at(-1)),
       'what you opened is on another page',
     );
-    must(await page.evaluate(() => { const s = getComputedStyle(document.activeElement); return s.outlineStyle === 'none' && /inset.*inset/.test(s.boxShadow); }), 'where the keyboard is would be cut at the edge of the page');
+    must(await page.evaluate(() => { const s = getComputedStyle(document.activeElement); return s.outlineStyle === 'none' && s.boxShadow === 'none' && /linear-gradient/.test(s.backgroundImage); }), 'where the keyboard is shows a short start mark, not a frame cut at the edge');
     // Another change by an agent leaves open what you opened.
     await direct('tokens.tune', { leading: 1.6 });
     must(
