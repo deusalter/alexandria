@@ -64,7 +64,7 @@ export function openBook(ctx, id) {
   const work = hit.workId ? A.get(hit.workId) : hit; if (!work || !A.isWorkTextsLoaded(work.id)) return null;
   const texts = (work.anchorTexts?.length ? work.anchorTexts.map((t) => A.get(t)) : A.texts.filter((t) => t.workId === work.id)).filter(Boolean);
   if (!texts.length) return null;
-  const chapters = texts.map((t) => ({ id: t.id, title: t.title || t.short || '', label: label(t), depth: Math.max(0, (t.depth ?? t.tocPath?.length ?? 1) - 1), matter: t.matter,
+  const chapters = texts.map((t) => ({ id: t.id, title: t.title || t.short || '', label: label(t), partHeading: t.partHeading, depth: Math.max(0, (t.depth ?? t.tocPath?.length ?? 1) - 1), matter: t.matter,
     ...(t.page ? { page: t.page } : {}), ...(t.pageLabel ? { pageLabel: t.pageLabel } : {}),
     chars: t.chars || (t.blocks || []).reduce((n, b) => n + linesOf(b).length, 0) || (t.words || 1) * 6 }));
 
@@ -82,7 +82,7 @@ export function openBook(ctx, id) {
     }
     const language = written(t.lang || work.lang || lang(work.language)), dir = t.dir || direction(blocks.map(linesOf), work.dir, language);
     const machineReading = Boolean(t.machineReading || work.machineReading);
-    return { id: textId, title: t.title, label: label(t), lang: language, dir, scan: !!work.scanned && !machineReading, machineReading, ocr: t.ocr || work.ocr || null, blocks: blocks.map((b) => own.has(b.id) || (b.lang && written(b.lang) !== b.lang) ? { ...b, own: own.get(b.id), ...(b.lang && { lang: written(b.lang) }) } : b), footnotes: notes, marks: marks(textId, blocks) };
+    return { id: textId, title: t.title, titlePage: t.titlePage, label: label(t), lang: language, dir, scan: !!work.scanned && !machineReading, machineReading, ocr: t.ocr || work.ocr || null, blocks: blocks.map((b) => own.has(b.id) || (b.lang && written(b.lang) !== b.lang) ? { ...b, own: own.get(b.id), ...(b.lang && { lang: written(b.lang) }) } : b), footnotes: notes, marks: marks(textId, blocks) };
   }
 
   async function load(textId, { fresh = false } = {}) {
