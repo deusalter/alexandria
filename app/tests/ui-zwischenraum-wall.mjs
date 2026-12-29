@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
+import { authenticateContext, createRunner, launchBrowser, nav, startRealServer } from './ui-harness.mjs';
 
 const runner = createRunner(), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-wall-')), DAY = 864e5;
 const put = (name, words, ago, links = []) => { const at = path.join(dir, 'memory/notes', name + '.md'), when = new Date(Date.now() - ago * DAY); fs.mkdirSync(path.dirname(at), { recursive: true }); fs.writeFileSync(at, [...Array(words).fill('stone'), ...links.map((l) => `[[${l}]]`)].join(' ') + '\n'); fs.utimesSync(at, when, when); };
@@ -34,9 +34,7 @@ try {
     const marked = () => p.evaluate(() => { const m = document.querySelector('.z-mark').getBBox(); return m.width ? [...document.querySelectorAll('.z-print')].filter((g) => { const r = g.querySelector('.z-paper').getBBox(), x = r.x + r.width / 2, y = r.y + r.height / 2; return x > m.x && x < m.x + m.width && y > m.y && y < m.y + m.height; }).map((g) => g.dataset.path) : []; });
     const until = (want) => p.waitForFunction((on) => !!document.querySelector('.z-mark').getAttribute('d') === on, want);
     assert.deepEqual(await marked(), []); await p.locator('a.fp-row', { hasText: 'Heron' }).hover(); await until(true); assert.deepEqual(await marked(), ['Weir/Heron.md']); assert.equal(await p.locator('.z-tie.on').count(), 2);
-    await p.mouse.move(5, 5); await until(false); await p.locator('.nc-foot a').last().focus();
-    for (let i = 0; i < 10 && !(await p.evaluate(() => document.activeElement?.matches('a.fp-row'))); i++) await p.keyboard.press('Tab');
-    await until(true); assert.deepEqual(await marked(), [(await ofRows(p))[0]]);
+    await p.mouse.move(5, 5); await until(false); await p.locator(await nav.isRailOpen(p) ? '#main' : '.nc-foot a').last().focus(); await p.keyboard.press('Tab'); await until(true); assert.deepEqual(await marked(), [(await ofRows(p))[0]]);
   });
   await runner.check('another note, and the wall has it without a reload', async () => {
     const r = await fetch(srv.baseUrl + '/api/notes/file', { method: 'POST', headers: { ...srv.headers, 'content-type': 'application/json' }, body: JSON.stringify({ path: 'Weir/Sluice.md', content: 'It was open. [[Reeds]]\n' }) }); assert.ok(r.ok, `${r.status}`);

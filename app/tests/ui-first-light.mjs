@@ -25,8 +25,9 @@ async function open(theme, hash, late = 120) {
       const main = document.getElementById('main'), held = main?.getAnimations().some(a => a.playState === 'paused'); // where its movement begins nothing of it is seen
       const words = [...document.querySelectorAll('#head .wordmark, #places a, #tools .tool, #main h1, #main h2, #main .blk, #main .cm-line, #main button, #main a')].filter(el => el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && !(held && main.contains(el)) && el.getClientRects().length).slice(0, 160);
       if (words.length && main?.firstElementChild) window.seenAt ??= performance.now();
+      const head = document.getElementById('head'), headLeft = head ? head.getBoundingClientRect().left : 0;
       for (const el of words) {
-        const r = el.getBoundingClientRect(), now = [r.left, r.width, r.height].map(Math.round), before = was.get(el);
+        const r = el.getBoundingClientRect(), x = head?.contains(el) ? r.left - headLeft : r.left, now = [x, r.width, r.height].map(Math.round), before = was.get(el);
         if (before && now.some((n, i) => Math.abs(n - before[i]) > 1)) told.push(`${el.id || el.className || el.tagName} “${el.textContent.slice(0, 24)}”: ${before} → ${now}`);
         was.set(el, now);
       }
