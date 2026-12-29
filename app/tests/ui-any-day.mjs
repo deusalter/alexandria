@@ -119,7 +119,7 @@ try {
     must(read('Gone') === text('Seven'), 'the file');
   });
   await runner.check('a day of the daybook has earlier days too, without what stands above it in its file', async () => {
-    await goTo('#human-memory');
+    await goTo('#human-memory/daybook');
     await page.locator('.db-day[data-id="h-2026-12-10"] .db-then').press('Enter');
     await page.getByRole('menuitem', { name: 'Earlier days' }).press('Enter');
     await page.waitForSelector('.tw-fork');

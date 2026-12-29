@@ -112,7 +112,7 @@ const keeper = () => import('../reader/keep.js').then(m => (keep ||= m.makeKeep(
 const has = (a, fields) => { Object.assign(a, fields); if (A.get(a.id)) putNote(a.id, fields); };
 /** Words you left in a form go into the archive. Until they are there this window keeps them, and unsent.js sends them again. */
 function sendLeft(a, note) {
-  const words = { textId: a.textId, block: a.target ?? a.block, start: a.start, end: a.end, quote: a.quote, note, ...(a.rev ? { rev: a.rev } : {}) };
+  const words = { textId: a.textId, block: a.target ?? a.block, start: a.start, end: a.end, quote: a.quote, further: a.further, note, ...(a.rev ? { rev: a.rev } : {}) };
   if (!keep) {
     // What keeps them has not come yet, and the window may close before it does: they wait as those of a window that is gone.
     const key = me + ' ' + a.id, stays = keepEntry(local, key, { ...words, id: a.id, from: me, at: Date.now() });

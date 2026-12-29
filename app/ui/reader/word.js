@@ -1,13 +1,23 @@
 // A word looked up: what the dictionaries say of it, and where else it stands in your own books. Of a name in the book it
-// shows where you have met it so far, and nothing of what comes later. It stands where the contents do, over the left
-// margin, and covers none of the text. Everything in it comes from a dictionary or from your archive, so it is all set as text.
+// shows where you have met it so far, and nothing of what comes later. It opens in the shared leaf (js/leaf.js) right beside
+// the word itself: pronunciation, kind, the sense that fits, and at most one more line; "More" opens the whole entry with
+// "Elsewhere" in the same leaf. Everything in it comes from a dictionary or from your archive, so it is all set as text.
 import { h } from './set.js';
-import { altKey, keyed } from '../js/commands.js';
+import { altKey } from '../js/commands.js';
+import { openLeaf } from '../js/leaf.js';
 import { announce } from '../js/pieces.js';
 
 const line = (cls, ...kids) => h('p', { class: cls }, ...kids);
 const blank = (s) => !s || !String(s).trim();
 export const cleanWord = (w) => String(w || '').replace(/\s+/g, ' ').trim().replace(/^[^\p{L}\p{N}'’]+|[^\p{L}\p{M}\p{N}'’.]+$/gu, '').replace(/\.$/, '');
+
+/** Short source label for the compact leaf foot; the full name stands in the expanded entry. */
+export const shortSource = (src) => {
+  if (!src) return '';
+  if (/^Open English WordNet\b/i.test(src)) return 'WordNet';
+  if (/^Webster/i.test(src)) return 'Webster 1913';
+  return src;
+};
 
 // Open English WordNet: by part of speech, each meaning with its examples and the other words for it.
 const senses = (entry) => entry.groups.flatMap((g) => [line('lw-pos', g.pos), h('ol', null, g.senses.map((s) => h('li', null, s.definition,
@@ -16,29 +26,84 @@ const senses = (entry) => entry.groups.flatMap((g) => [line('lw-pos', g.pos), h(
 
 // Webster's and your own: paragraphs and lines as they are kept. Webster's quotations stand in under their sense,
 // and its grammar and derivation, which it puts first, wait until after the meanings.
-function texts(entry) {
+function textParts(entry) {
   const webster = /^Webster/.test(entry.source);
   return entry.texts.flatMap((text) => {
     let parts = text.split(/\n{2,}/).filter((p) => !blank(p));
     if (webster && parts.length > 1 && /Etym:|^(v|n|a|adv|prep|conj|interj|pron)\.\s/.test(parts[0])) parts = [...parts.slice(1), parts[0]];
-    return parts.map((p) => line('lw-text', p.split('\n').map((l, i) => h('span', { class: webster && i ? 'lw-quote' : 'lw-line' }, l))));
+    return parts;
   });
+}
+
+function texts(entry) {
+  const webster = /^Webster/.test(entry.source);
+  return textParts(entry).map((p) => line('lw-text', p.split('\n').map((l, i) => h('span', { class: webster && i ? 'lw-quote' : 'lw-line' }, l))));
+}
+
+/** First IPA string on an entry, if any. */
+const ipaOf = (entry) => entry?.groups?.flatMap((g) => g.ipa || [])[0]?.value || '';
+
+/** Head element for one entry: optional "form → ", word, and IPA. */
+function headOf(entry, fallbackWord = '') {
+  if (!entry) return h('h3', { class: 'lw-head' }, fallbackWord);
+  const said = ipaOf(entry);
+  return h('h3', { class: 'lw-head' },
+    entry.form && entry.form.toLowerCase() !== entry.word.toLowerCase() ? h('span', { class: 'lw-of' }, entry.form + ' → ') : null,
+    entry.word, said ? h('span', { class: 'lw-ipa' }, ' /' + said + '/') : null);
 }
 
 /** What one dictionary says of a word. bare: without the word, where that stands there already. */
 export function meaning(entry, bare = false) {
-  const said = entry.groups?.flatMap((g) => g.ipa || [])[0]?.value;
   const body = h('div', { class: 'lw-body' }, entry.groups ? senses(entry) : texts(entry));
-  const head = h('h3', { class: 'lw-head' },
-    entry.form && entry.form.toLowerCase() !== entry.word.toLowerCase() ? h('span', { class: 'lw-of' }, entry.form + ' → ') : null,
-    entry.word, said ? h('span', { class: 'lw-ipa' }, ' /' + said + '/') : null);
-  return h('article', { class: 'lw-entry' }, bare ? null : head, body, h('div', { class: 'lw-foot' }, h('span', { class: 'lw-src' }, entry.source)));
+  return h('article', { class: 'lw-entry' }, bare ? null : headOf(entry), body, h('div', { class: 'lw-foot' }, h('span', { class: 'lw-src' }, entry.source)));
+}
+
+/** Compact view of the primary entry: kind of word, the sense that fits, and at most one more line. */
+function brief(entry, withHead = false) {
+  const head = withHead ? headOf(entry) : null;
+  if (entry.groups?.length) {
+    const g = entry.groups[0], s = g.senses[0];
+    const second = s?.examples?.[0]
+      ? h('p', { class: 'lw-ex lw-one' }, '“' + s.examples[0] + '”')
+      : s?.synonyms?.length
+        ? h('p', { class: 'lw-also lw-one' }, s.synonyms.slice(0, 4).join(', '))
+        : g.senses[1]
+          ? h('p', { class: 'lw-def lw-one' }, g.senses[1].definition)
+          : null;
+    return h('article', { class: 'lw-entry lw-brief' },
+      head,
+      line('lw-pos', g.pos),
+      s ? line('lw-def', s.definition) : null,
+      second);
+  }
+  const parts = textParts(entry);
+  const first = parts[0] || '';
+  const firstLine = first.split('\n')[0] || first;
+  return h('article', { class: 'lw-entry lw-brief' }, head, line('lw-text lw-clip', firstLine));
+}
+
+/** Whether there is more in the full view than the compact leaf shows. */
+function hasMore(answer, places, yours) {
+  if (places?.length || yours) return true;
+  if ((answer.entries?.length || 0) > 1) return true;
+  const [first] = answer.entries || [];
+  if (!first) return false;
+  if (first.groups) {
+    if (first.groups.length > 1) return true;
+    const s = first.groups[0]?.senses || [];
+    if (s.length > 1) return true;
+    if ((s[0]?.examples?.length || 0) > 1) return true;
+    if (s[0]?.examples?.length && s[0]?.synonyms?.length) return true;
+    return false;
+  }
+  const parts = textParts(first);
+  return parts.length > 1 || (parts[0] || '').includes('\n') || (parts[0] || '').length > 180;
 }
 
 /** A long entry shows its beginning; the rest is one press away. turned: when it has been pressed. */
 export function fold(article, turned = null) {
   const body = article.querySelector('.lw-body');
-  if (body.scrollHeight <= body.clientHeight + 4) return;
+  if (!body || body.scrollHeight <= body.clientHeight + 4) return;
   body.classList.add('cut');
   const more = h('button', { type: 'button', class: 'word lw-more', 'aria-expanded': 'false', onclick() {
     const all = body.classList.toggle('open');
@@ -47,17 +112,24 @@ export function fold(article, turned = null) {
   article.querySelector('.lw-foot').prepend(more);
 }
 
-// o: { host, api(method, url), width(), go(hit), light(word), met(word, chosen) where you have met it when it is a name (book.js), chosen being whether it is the one you chose on the page, found() when a meaning is shown of the word you came with, yours() whether you have words of your own, onClose(from, { outside }?) }
+// o: { host, api(method, url), go(hit, met), light(word), met(word, chosen), found(), yours(), onClose(from, info) }
 export function makeWord(o) {
-  let open = false, asked = 0, passage = {}, from = null, came = '', chosen = '', current = '', name = null, swallowClick = 0;
+  let leaf = null, asked = 0, passage = {}, from = null, came = '', chosen = '', current = '', typedMode = false, expanded = false;
+  let name = null, lastAnswer = null, placesData = null, morePlaces = false, placesAll = false, loadingPlaces = false;
+
   const field = h('input', { type: 'text', class: 'pp-find lw-word', 'aria-label': 'Word to look up', placeholder: 'A word', maxlength: '80', autocomplete: 'off', spellcheck: 'false' });
-  const language = h('span', { class: 'pp-count', role: 'status' });
-  const shut = h('button', { type: 'button', class: 'pp-close', 'aria-label': 'Close', ...keyed('Esc', 'Close'), onclick: () => close() }, '×');
-  const list = h('div', { class: 'pp-list lw-list', tabindex: '-1', role: 'group', 'aria-label': 'Meanings' });
-  const el = h('aside', { class: 'page-panel even word-panel', 'aria-label': 'Look up', hidden: true, inert: true }, h('div', { class: 'pp-top lw-top' }, field, language, shut), list); o.host.append(el);
+  const language = h('span', { class: 'pp-count lw-lang', role: 'status' });
 
   // The words as they stand at the place are lit when you get there: "whale" may have been met as "whales".
-  const place = (hit) => h('button', { type: 'button', class: 'pp-row words', onclick: () => { const met = hit.snippet?.find(([, match]) => match)?.[0] || field.value; close(true); o.go(hit, met.trim()); } },
+  const place = (hit) => h('button', {
+    type: 'button',
+    class: 'pp-row words',
+    onclick: () => {
+      const met = hit.snippet?.find(([, match]) => match)?.[0] || current;
+      close(true);
+      o.go(hit, met.trim());
+    },
+  },
     h('span', { class: 'pp-line' }, (hit.snippet || []).map(([text, match]) => (match ? h('b', null, text) : text))),
     h('span', { class: 'lw-where' }, hit.title || ''));
 
@@ -73,9 +145,9 @@ export function makeWord(o) {
   }
 
   function none(answer) {
-    const { name, code } = answer.language;
-    if (!answer.dictionary) return [line('lw-none', `No ${name} dictionary.`), code ? folder(code) : null];
-    return answer.found ? [] : [line('lw-none', name === 'English' ? 'Not in the dictionary.' : `Not in your ${name} dictionaries.`)];
+    const { name: langName, code } = answer.language;
+    if (!answer.dictionary) return [line('lw-none', `No ${langName} dictionary.`), code ? folder(code) : null];
+    return answer.found ? [] : [line('lw-none', langName === 'English' ? 'Not in the dictionary.' : `Not in your ${langName} dictionaries.`)];
   }
 
   // A name, up to where you are in the book.
@@ -83,123 +155,268 @@ export function makeWord(o) {
     if (!name.before.length) return [line('lw-none', chosen || name.here ? 'First met here.' : 'Not met yet.')];
     const rows = all ? name.before : name.few;
     return [h('h3', { class: 'pp-head lw-elsewhere' }, 'So far'), ...rows.map(place), rows.length < name.before.length ? h('button', { type: 'button', class: 'word lw-all', onclick(e) {
-      const part = e.target.parentNode; part.replaceChildren(...soFar(true)); part.querySelectorAll('.pp-row')[1].focus({ preventScroll: true });
+      const part = e.target.parentNode; part.replaceChildren(...soFar(true)); leaf?.place(); part.querySelectorAll('.pp-row')[1]?.focus({ preventScroll: true });
     } }, `All ${name.before.length}`) : null].filter(Boolean);
   }
 
-  function draw(answer, all) {
-    language.textContent = answer.language.name === 'English' || (name && !answer.entries.length) ? '' : answer.language.name;
-    const entries = answer.entries.map(meaning), places = answer.places || [];
-    const skipped = (answer.skipped || []).map((s) => line('lw-how', `${s.file}: ${s.reason}`));
-    const elsewhere = places.length ? [h('h3', { class: 'pp-head lw-elsewhere' }, 'Elsewhere'), ...places.map(place),
-      !answer.more ? null : all ? line('lw-how', 'There are more.') : h('button', { type: 'button', class: 'word lw-all', onclick: () => ask(true) }, 'All places')] : [];
-    const held = all ? list.scrollTop : 0, far = name && ((all && list.querySelector('.lw-far')) || h('div', { class: 'lw-far' }, soFar()));
-    const yours = o.yours() ? h('a', { class: 'word lw-yours', href: '#human-memory/words' }, 'Your words') : null;
-    list.replaceChildren(...[...(far ? [...entries, far] : [...none(answer), ...entries]), ...skipped, ...elsewhere, yours].filter(Boolean));
-    if (answer.found && came && field.value.trim() === came) { came = ''; o.found(); }
-    for (const article of entries) fold(article);
-    list.scrollTop = held;
-    if (all) list.querySelectorAll(':scope > .pp-row')[5]?.focus({ preventScroll: true });
-    else announce(told(answer));
-  }
-
-  // The first meaning and how many there are, and of a name where it was met first; the whole of it is in the panel.
+  // The first meaning and how many there are, and of a name where it was met first; the whole of it is in the leaf.
   const told = (answer) => [name && !answer.entries.length ? '' : meant(answer), name && metAt()].filter(Boolean).join(' ');
   function metAt() {
-    const [first] = name.few; if (!first) return list.querySelector('.lw-far .lw-none')?.textContent;
+    const [first] = name.few; if (!first) return leaf?.bodyEl.querySelector('.lw-far .lw-none')?.textContent;
     return `${name.name}, ${name.before.length === 1 ? 'one place' : `${name.before.length} places`} so far. ${first.title}: ${first.snippet.map(([text]) => text).join('')}`;
   }
   function meant(answer) {
     const [first] = answer.entries, meanings = answer.entries.flatMap((e) => (e.groups ? e.groups.flatMap((g) => g.senses) : e.texts));
-    if (!first) return [...list.querySelectorAll('.lw-none, .lw-how')].map((x) => x.textContent).join(' ');
-    const what = first.groups ? `${first.groups[0].pos}, ${first.groups[0].senses[0].definition}` : list.querySelector('.lw-text')?.textContent;
+    if (!first) return [...(leaf?.bodyEl.querySelectorAll('.lw-none, .lw-how') || [])].map((x) => x.textContent).join(' ');
+    const what = first.groups ? `${first.groups[0].pos}, ${first.groups[0].senses[0].definition}` : leaf?.bodyEl.querySelector('.lw-text')?.textContent;
     const short = what?.length > 160 ? what.slice(0, 160).replace(/\s+\S*$/, '') + ' …' : String(what || '').replace(/\.$/, '') + '.';
     return `${first.word}, ${short}${meanings.length > 1 ? ` ${meanings.length} meanings.` : ''}`;
   }
 
-  async function ask(all = false) {
-    const word = field.value.trim(), turn = ++asked;
-    if (!all) { current = cleanWord(word).toLowerCase(); language.textContent = ''; list.replaceChildren(); o.light(word); name = null; if (word !== chosen) chosen = ''; }
+  function renderHead(answer) {
+    if (!leaf) return;
+    const langText = !answer || answer.language.name === 'English' || (name && !answer.entries.length) ? '' : answer.language.name;
+    language.textContent = langText;
+    if (typedMode) {
+      leaf.setHead(field, language);
+      return;
+    }
+    const [first] = answer?.entries || [];
+    leaf.setHead(headOf(first, chosen || current), language);
+  }
+
+  function render({ announceNow = false, focusAll = false } = {}) {
+    if (!leaf || !lastAnswer) return;
+    const answer = lastAnswer;
+    renderHead(answer);
+
+    const list = leaf.bodyEl;
+    const held = focusAll ? list.scrollTop : 0;
+    const entries = answer.entries || [];
+    const places = placesData || [];
+    const skipped = (answer.skipped || []).map((s) => line('lw-how', `${s.file}: ${s.reason}`));
+    const yours = o.yours() ? h('a', { class: 'word lw-yours', href: '#human-memory/words' }, 'Your words') : null;
+
+    // A character name with no dictionary entry shows "So far" directly, plus any other books/notes under Elsewhere.
+    const nameOnly = Boolean(name && !entries.length);
+    const showFull = expanded || nameOnly;
+
+    if (!showFull) {
+      const primary = entries[0] ? brief(entries[0], typedMode) : null;
+      const far = name ? h('div', { class: 'lw-far' }, soFar()) : null;
+      const bodyNodes = [
+        ...(entries.length ? [primary] : none(answer)),
+        far,
+        ...skipped,
+      ].filter(Boolean);
+      leaf.setBody(...bodyNodes);
+
+      const canExpand = hasMore(answer, places, Boolean(yours)) || loadingPlaces;
+      const moreBtn = canExpand ? h('button', {
+        type: 'button',
+        class: 'word lw-more',
+        'aria-expanded': 'false',
+        onclick: () => toggleExpand(true),
+      }, 'More') : null;
+      const src = entries[0] ? h('span', { class: 'lw-src', title: entries[0].source }, shortSource(entries[0].source)) : null;
+      leaf.setFoot(...[moreBtn, src].filter(Boolean));
+    } else {
+      const renderedEntries = entries.map((e, i) => meaning(e, !typedMode && i === 0));
+      const elsewhere = places.length ? [
+        h('h3', { class: 'pp-head lw-elsewhere' }, 'Elsewhere'),
+        ...places.map(place),
+        !morePlaces ? null : placesAll
+          ? line('lw-how', 'There are more.')
+          : h('button', { type: 'button', class: 'word lw-all', onclick: () => fetchPlaces(asked, true) }, 'All places'),
+      ] : [];
+      const far = name && ((focusAll && list.querySelector('.lw-far')) || h('div', { class: 'lw-far' }, soFar()));
+      const bodyNodes = [
+        ...(far ? [...renderedEntries, far] : [...none(answer), ...renderedEntries]),
+        ...skipped,
+        ...elsewhere,
+        ...(nameOnly ? [yours] : []),
+      ].filter(Boolean);
+      leaf.setBody(...bodyNodes);
+
+      if (nameOnly) {
+        leaf.setFoot();
+      } else {
+        const lessBtn = h('button', {
+          type: 'button',
+          class: 'word lw-more',
+          'aria-expanded': 'true',
+          onclick: () => toggleExpand(false),
+        }, 'Less');
+        leaf.setFoot(...[lessBtn, yours].filter(Boolean));
+      }
+    }
+
+    list.scrollTop = held;
+    leaf.place();
+    if (focusAll) list.querySelectorAll(':scope > .pp-row')[5]?.focus({ preventScroll: true });
+    else if (announceNow) announce(told(answer));
+  }
+
+  function toggleExpand(yes) {
+    if (!leaf) return;
+    expanded = yes;
+    leaf.expand(yes);
+    render();
+    const btn = leaf.footEl.querySelector('.lw-more');
+    if (yes) leaf.bodyEl.focus({ preventScroll: true });
+    else btn?.focus({ preventScroll: true });
+  }
+
+  async function fetchPlaces(turn, all = false, { paint = true } = {}) {
+    const word = name?.name || current;
     if (!word) return;
-    const slow = setTimeout(() => { if (turn === asked) language.replaceChildren(h('span', { 'aria-hidden': 'true' }, '…')); }, 300);
+    loadingPlaces = true;
     try {
-      if (!all) { const it = await Promise.resolve(o.met?.(word, word === chosen)).catch(() => null); if (turn !== asked || !open) return; name = it; if (name) o.light(name.name); }
-      const query = new URLSearchParams({ word: name?.name || word, ...passage, ...(name && { outside: passage.workId }), ...(all && { places: 'all' }) });
+      const query = new URLSearchParams({
+        word,
+        ...passage,
+        ...(name && { outside: passage.workId }),
+        ...(all && { places: 'all' }),
+      });
       const answer = await o.api('GET', '/api/dictionary/lookup?' + query);
-      if (turn === asked && open) draw(answer, all);
+      if (turn !== asked || !leaf) return;
+      placesData = answer.places || [];
+      morePlaces = Boolean(answer.more);
+      placesAll = all;
+      loadingPlaces = false;
+      if (paint) render({ focusAll: all });
+    } catch {
+      if (turn === asked && leaf) { loadingPlaces = false; if (paint) render(); }
+    }
+  }
+
+  async function ask(rawWord) {
+    const word = cleanWord(rawWord);
+    const turn = ++asked;
+    current = word.toLowerCase();
+    language.textContent = '';
+    name = null; lastAnswer = null; placesData = null; morePlaces = false; placesAll = false; expanded = false; loadingPlaces = false;
+    if (word !== chosen) chosen = '';
+    o.light(word);
+    if (!leaf) return;
+    leaf.expand(false);
+    leaf.setBody();
+    leaf.setFoot();
+    renderHead(null);
+    if (!word) { leaf.place(); return; }
+
+    const slow = setTimeout(() => { if (turn === asked && leaf) language.replaceChildren(h('span', { 'aria-hidden': 'true' }, '…')); }, 300);
+    // Start character-name lookup in parallel with the fast dictionary lookup (places=0) so ordinary words render in <60ms.
+    const mightBeName = Boolean((/\p{Lu}/u.test(word) || !chosen) && o.met);
+    const maybeName = mightBeName
+      ? Promise.resolve(o.met(word, word === chosen)).catch(() => null)
+      : Promise.resolve(null);
+
+    try {
+      const fastQuery = new URLSearchParams({ word, ...passage, places: '0' });
+      const answer = await o.api('GET', '/api/dictionary/lookup?' + fastQuery);
+      if (turn !== asked || !leaf) return;
+      lastAnswer = answer;
+      loadingPlaces = true;
+      if (answer.found && came && word === came) { came = ''; o.found(); }
+      // For a found word, draw immediately (<60ms). For an unknown word that may be a character name, wait for So far first.
+      if (answer.found || !mightBeName) render({ announceNow: true });
+
+      const it = await maybeName;
+      if (turn !== asked || !leaf) return;
+      if (it) {
+        name = it;
+        o.light(name.name);
+        if (name.name.toLowerCase() !== word.toLowerCase()) {
+          const namedAnswer = await o.api('GET', '/api/dictionary/lookup?' + new URLSearchParams({ word: name.name, ...passage, places: '0' })).catch(() => null);
+          if (turn !== asked || !leaf) return;
+          if (namedAnswer) lastAnswer = namedAnswer;
+        }
+        // For a pure character name (no dictionary entry), gather Elsewhere beside So far before painting so both arrive together.
+        if (!lastAnswer.found) {
+          await fetchPlaces(turn, false, { paint: false });
+          if (turn !== asked || !leaf) return;
+          render({ announceNow: true });
+          return;
+        }
+        render({ announceNow: true });
+      } else if (!answer.found && mightBeName) {
+        render({ announceNow: true });
+      }
+
+      // Fetch archive places asynchronously so the meaning never waits on SQLite FTS.
+      fetchPlaces(turn, false);
     } catch (e) {
-      if (turn === asked && open) { language.textContent = ''; list.replaceChildren(line('lw-none', e.message)); announce(e.message); }
+      if (turn === asked && leaf) {
+        language.textContent = '';
+        leaf.setBody(line('lw-none', e.message));
+        leaf.setFoot();
+        leaf.place();
+        announce(e.message);
+      }
     } finally {
       clearTimeout(slow);
     }
   }
 
-  el.addEventListener('keydown', (e) => {
-    const alt = altKey(e);
-    if (e.key === 'Escape' || alt === 'w') { e.preventDefault(); close(); }
-    else if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'w' && e.target !== field) { e.preventDefault(); close(); }
-    else if (e.key === 'Enter' && e.target === field) { e.preventDefault(); ask(); }
-    else return;
-    e.stopPropagation();
-  });
-
-  // A press beside the panel closes it without starting a margin note or stealing focus from what was clicked.
-  const onOutside = (e) => {
-    if (!open || el.contains(e.target)) return;
-    if (e.target.closest?.('.selbar')) return;
-    if (e.target.closest?.('.read-foot button')) return;
-    if (e.target.classList?.contains('margin')) swallowClick = performance.now();
-    close(true, true);
-  };
-  const onClickAfter = (e) => {
-    if (!swallowClick) return;
-    const recent = performance.now() - swallowClick < 500;
-    swallowClick = 0;
-    if (recent && e.target.classList?.contains('margin')) { e.preventDefault(); e.stopPropagation(); }
-  };
-  document.addEventListener('pointerdown', onOutside, true);
-  document.addEventListener('click', onClickAfter, true);
-
-  function setOrigin(origin, width) {
-    const hostRect = o.host.getBoundingClientRect();
-    if (origin && (origin.width || origin.height) && hostRect.height > 0) {
-      const midY = (origin.top + origin.bottom) / 2;
-      const relY = Math.max(0.08, Math.min(0.92, (midY - hostRect.top) / hostRect.height));
-      const rightOfPanel = origin.left >= hostRect.left + width * 0.5;
-      el.style.setProperty('--lw-ox', rightOfPanel ? '100%' : '0%');
-      el.style.setProperty('--lw-oy', (relY * 100).toFixed(1) + '%');
-      el.style.setProperty('--lw-from-x', rightOfPanel ? '14px' : '-14px');
-      el.style.setProperty('--lw-from-y', '0px');
-    } else {
-      el.style.setProperty('--lw-ox', '0%');
-      el.style.setProperty('--lw-oy', '50%');
-      el.style.setProperty('--lw-from-x', '-12px');
-      el.style.setProperty('--lw-from-y', '0px');
-    }
-  }
-
-  /** word: as selected, or '' to type one. where: { workId, textId, blockId } of the passage, whose language it is read in. origin: viewport rect of the word, if any. */
-  function show(word, where, back, origin = null) {
+  /** word: as selected, or '' to type one. where: { workId, textId, blockId }. origin: anchor rect/fn. bounds: page bounds rect/fn. */
+  function show(word, where, back, origin = null, bounds = null) {
+    if (leaf) { leaf.destroy(); leaf = null; }
     from = back || document.activeElement;
     passage = Object.fromEntries(Object.entries(where).filter(([, v]) => v));
-    const width = o.width();
-    el.style.width = width + 'px';
-    setOrigin(origin, width);
-    open = true; el.inert = false; el.hidden = false;
-    field.value = cleanWord(word);
-    came = chosen = field.value;
-    current = came.toLowerCase();
-    // With a word, the keyboard is at what is said of it (arrows scroll, Escape closes); without one, at the line to type in.
-    (field.value ? list : field).focus({ preventScroll: true });
-    ask();
-  }
-  function close(leaving = false, outside = false) {
-    if (!open) return;
-    open = false; asked++; current = ''; el.hidden = true; el.inert = true;
-    if (el.contains(document.activeElement)) document.activeElement.blur();
-    o.light('');
-    o.onClose(leaving ? null : from, { outside });
+    const cleaned = cleanWord(word);
+    typedMode = !cleaned;
+    came = chosen = cleaned;
+    current = cleaned.toLowerCase();
+    field.value = cleaned;
+
+    leaf = openLeaf({
+      host: o.host,
+      anchor: origin,
+      bounds,
+      label: 'Look up',
+      className: 'word-panel word-leaf',
+      head: typedMode ? [field, language] : [headOf(null, cleaned), language],
+      focus: typedMode ? field : true,
+      from,
+      ignoreOutside: (target) => Boolean(target.closest?.('.selbar')),
+      onKey: (e) => {
+        const alt = altKey(e);
+        if (alt === 'w') { e.preventDefault(); e.stopPropagation(); close(); return true; }
+        if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'w' && e.target !== field) {
+          e.preventDefault(); e.stopPropagation(); close(); return true;
+        }
+        if (e.key === 'Enter' && e.target === field) { e.preventDefault(); e.stopPropagation(); ask(field.value); return true; }
+        return false;
+      },
+      onClose: ({ outside, leaving, from: backEl }) => {
+        leaf = null;
+        asked++;
+        current = '';
+        o.light('');
+        o.onClose(leaving ? null : backEl, { outside });
+      },
+    });
+    leaf.bodyEl.classList.add('lw-list');
+    leaf.bodyEl.setAttribute('role', 'group');
+    leaf.bodyEl.setAttribute('aria-label', 'Meanings');
+
+    if (cleaned) ask(cleaned);
+    else leaf.place();
   }
 
-  return { el, show, close, get open() { return open; }, get word() { return current; }, resize() { if (open) el.style.width = o.width() + 'px'; }, destroy() { document.removeEventListener('pointerdown', onOutside, true); document.removeEventListener('click', onClickAfter, true); el.remove(); } };
+  function close(leaving = false) {
+    if (!leaf) return;
+    leaf.close({ reason: 'api', leaving });
+  }
+
+  return {
+    get el() { return leaf?.el || null; },
+    show,
+    close,
+    get open() { return Boolean(leaf?.open); },
+    get word() { return current; },
+    resize() { leaf?.place(); },
+    destroy() { leaf?.destroy(); leaf = null; },
+  };
 }
