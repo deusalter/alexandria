@@ -10,8 +10,8 @@ const size = [['6x9', '6 × 9 in'], ['5.5x8.5', '5½ × 8½ in'], ['5x8', '5 × 
 const faces = ['EB Garamond', 'Libertinus Serif', 'Libre Caslon Text', 'Source Serif 4', 'Literata', 'Newsreader', 'Crimson Pro'].map((f) => [f, f.replace(/ (Text|4)$/, '')]);
 // Three choices for each at most. The first of each list is what you get.
 export const FORMATS = [
-  { id: 'pdf', name: 'Book', asks: [['trimSize', 'Size', size], ['font', 'Face', faces], ['fontSizePt', 'Text', [['', 'Regular'], ['small', 'Small'], ['large', 'Large']]]] },
-  { id: 'epub', name: 'E-book', asks: [['coverStyle', 'Cover', [['classic', 'Cloth'], ['paper', 'Paper'], ['night', 'Slate']]], ['includeTocPage', 'Contents', [[true, 'Shown'], [false, 'Left out']]]] },
+  { id: 'pdf', name: 'Book', suffix: 'PDF', asks: [['trimSize', 'Size', size], ['font', 'Face', faces], ['fontSizePt', 'Text', [['', 'Regular'], ['small', 'Small'], ['large', 'Large']]]] },
+  { id: 'epub', name: 'E-book', suffix: 'EPUB', asks: [['coverStyle', 'Cover', [['classic', 'Cloth'], ['paper', 'Paper'], ['night', 'Slate']]], ['includeTocPage', 'Contents', [[true, 'Shown'], [false, 'Left out']]]] },
   { id: 'docx', name: 'Word', asks: [['preset', 'Layout', [['manuscript', 'Manuscript'], ['essay', 'Essay'], ['paper', 'Term paper']]], ['paperSize', 'Paper', [['letter', 'Letter'], ['a4', 'A4']]], ['font', 'Face', [['auto'], ['Times New Roman', 'Times'], ['Courier Prime', 'Courier'], ['Georgia', 'Georgia'], ['Garamond', 'Garamond']]]] },
   { id: 'markdown', name: 'Markdown', asks: [['layout', 'Files', [['single', 'One'], ['chapters', 'By chapter']]], ['frontMatter', 'Details', [[true, 'At the top'], [false, 'Left out']]], ['preserveQuoteMarkers', 'Quote links', [[false, 'Left out'], [true, 'Kept']]]] },
 ];
@@ -58,7 +58,7 @@ export function makePress(o) {
   } });
   const under = h('div', { class: 'press-under', hidden: true }, track, h('div', { class: 'press-line' }, h('div', { class: 'press-chapters' }, jump, where), nearer, page));
   const by = h('input', { type: 'text', class: 'press-by', 'aria-label': 'Author', placeholder: 'Your name', value: ms.byline || '', autocomplete: 'off', spellcheck: 'false' });
-  const kindOf = (f) => h('button', { type: 'button', role: 'radio', 'data-id': f.id, onclick: () => become(f.id) }, f.name), kinds = h('div', { class: 'press-kinds', role: 'radiogroup', 'aria-label': 'Save as' }, FORMATS.map(kindOf));
+  const kindOf = (f) => h('button', { type: 'button', role: 'radio', 'data-id': f.id, onclick: () => become(f.id) }, f.name, f.suffix && h('small', null, ' ' + f.suffix)), kinds = h('div', { class: 'press-kinds', role: 'radiogroup', 'aria-label': 'Save as' }, FORMATS.map(kindOf));
   const asks = h('div', { class: 'press-asks' }), save = h('button', { type: 'button', class: 'primary', onclick: () => keep() }, 'Save'), stop = h('button', { type: 'button', class: 'word', hidden: true, onclick: () => making?.abort() }, 'Stop');
   const root = h('div', { class: 'page press even' }, h('div', { class: 'press-stage' }, h('div', { class: 'press-view' }, hold, wait), under), h('aside', { class: 'press-side', 'aria-label': 'Export' }, h('h1', null, ms.title), by, kinds, asks, h('div', { class: 'press-do' }, save, stop), say)); o.host.append(root);
 
