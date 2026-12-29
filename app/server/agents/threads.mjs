@@ -1181,7 +1181,9 @@ export async function previewConversationOutbound(
         ctx: { workId: knowsCtx.workId },
         thread: existing,
       });
-  const memoryEntries = knowsCtx.isBook && mode !== 'quick' ? filterMemoryForHorizon(rawMemory, knowsCtx) : rawMemory;
+  const memoryEntries = knowsCtx.isBook && mode !== 'quick'
+    ? filterMemoryForHorizon(rawMemory, { ...knowsCtx, thisBookOnly: Boolean(explainSpec) })
+    : rawMemory;
 
   const anchorForPreview = resolvedAnchor
     ? {
@@ -1567,7 +1569,9 @@ export async function runConversationTurn(
         ctx: { workId: knowsCtx.workId },
         thread: existingThread,
       });
-  const relevantMemory = knowsCtx.isBook && !isQuick ? filterMemoryForHorizon(rawMemory, knowsCtx) : rawMemory;
+  const relevantMemory = knowsCtx.isBook && !isQuick
+    ? filterMemoryForHorizon(rawMemory, { ...knowsCtx, thisBookOnly: Boolean(explainSpec) })
+    : rawMemory;
   const anchorForPreview = resolvedAnchor
     ? {
         ...await pointedAtNow(resolvedArchiveDir, resolvedAnchor),
