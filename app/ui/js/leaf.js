@@ -54,7 +54,7 @@ const asNodes = (v) => (v == null ? [] : Array.isArray(v) ? v.filter((x) => x !=
 export function openLeaf(o = {}) {
   const host = o.host || document.body;
   const from = o.from !== undefined ? o.from : document.activeElement;
-  let isOpen = true, expanded = false, dragged = false, chosenSide = null, sideLocked = false, dragPos = null, swallowClick = 0;
+  let isOpen = true, expanded = false, dragged = false, chosenSide = null, sideLocked = false, dragPos = null;
 
   const titleEl = h('div', { class: 'lf-title' });
   const closeBtn = h('button', {
@@ -290,22 +290,18 @@ export function openLeaf(o = {}) {
   const onOutside = (e) => {
     if (!isOpen || el.contains(e.target)) return;
     if (o.ignoreOutside?.(e.target)) return;
-    if (beside(e.target)) swallowClick = performance.now();
+    if (beside(e.target)) swallowClick();
     close({ reason: 'outside', outside: true, leaving: true });
   };
-  const onClickAfter = (e) => {
-    if (!swallowClick) return;
-    const recent = performance.now() - swallowClick < 500;
-    swallowClick = 0;
-    if (recent && beside(e.target)) {
-      e.preventDefault();
-      e.stopPropagation();
-    }
+  // The click of that same press comes when the leaf is already gone: this waits for it, and no longer than to the next press or key.
+  const swallowClick = () => {
+    const over = () => { for (const [name, fn] of waits) document.removeEventListener(name, fn, true); };
+    const waits = [['click', (e) => { over(); if (beside(e.target)) { e.preventDefault(); e.stopPropagation(); } }], ['pointerdown', over], ['keydown', over]];
+    for (const [name, fn] of waits) document.addEventListener(name, fn, true);
   };
   const onResize = () => place();
 
   document.addEventListener('pointerdown', onOutside, true);
-  document.addEventListener('click', onClickAfter, true);
   addEventListener('resize', onResize);
 
   function expand(yes = !expanded) {
@@ -316,7 +312,6 @@ export function openLeaf(o = {}) {
 
   function cleanup() {
     document.removeEventListener('pointerdown', onOutside, true);
-    document.removeEventListener('click', onClickAfter, true);
     removeEventListener('resize', onResize);
   }
 
