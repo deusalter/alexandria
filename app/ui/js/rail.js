@@ -60,6 +60,7 @@ let lastReleaseAt = 0;
 let lastTurnAt = 0;
 let lastSelAt = 0;
 let wired = false;
+let finderOpen = false;
 let adoptedNotes = null; // { col, host, parent, next }
 let adoptedStudioDrawer = null; // live studio.drawer placed into #rail-here via placeIn()
 let adoptedLibAdd = null; // { btn, btnParent, btnNext, url, urlParent, urlNext }
@@ -333,7 +334,7 @@ export function syncRailState() {
     delete html.dataset.railNarrow;
     html.style.removeProperty('--rail-peek-w');
     peeking = false;
-    if (head) head.inert = false;
+    if (head) head.inert = finderOpen;
     syncStampPlacement(false);
     syncLibraryLeadButtons(false);
     releaseLibraryAdd();
@@ -385,7 +386,7 @@ export function syncRailState() {
   }
   const hiddenBar = Boolean(folded && !peeking && !headFocused);
   syncStampPlacement(hiddenBar);
-  if (head) head.inert = hiddenBar;
+  if (head) head.inert = finderOpen || hiddenBar;
   const here = document.getElementById('rail-here');
   if (here) here.hidden = false;
   updateFoldButton();
@@ -1753,6 +1754,10 @@ export function initRail() {
   });
   on('import:kept', () => {
     if (isLeft() && state.route?.surface === 'library') drawRailContext({ background: true });
+  });
+  on('search:visibility', (open) => {
+    finderOpen = Boolean(open);
+    syncRailState();
   });
   on('archive:changed', () => {
     studioExtraCache.clear();
