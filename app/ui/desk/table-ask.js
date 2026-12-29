@@ -1,6 +1,7 @@
 // Asking an agent to look: you choose cells, see what is sent, and ask; the answers come one by one, each to its own cell.
 // An asking goes on when you open a book meanwhile, until it is done or you stop it.
 import { h } from '../js/dom.js';
+import { toAgentsSettings, yourAgents } from '../js/yours.js';
 
 const runs = new Map(); // by the address of the piece's questions
 const many = (n, one) => `${n.toLocaleString('en')} ${one}${n === 1 ? '' : 's'}`;
@@ -22,11 +23,12 @@ export function makeAsking(o) {
   function show() {
     const run = running(); el.hidden = !on && !run; o.table()?.parentNode.classList.toggle('stripped', !el.hidden); if (el.hidden) return; go.textContent = run ? 'Stop' : 'Ask'; go.disabled = !run && !(agent && seen?.allowed && seen.allowedCount);
     if (run) { text.textContent = `${o.agentName(run.agent)} has read for ${run.done} of ${run.total}.`; rest.replaceChildren(); return; }
-    text.textContent = trouble || (!chosen.size ? 'Nothing chosen' : !seen ? many(chosen.size, 'cell') : !seen.allowed ? seen.blockedReason || 'Nothing may be sent.' : `${many(seen.allowedCount, 'cell')}, ${many(seen.totalChars, 'character')} to ${o.agentName(agent)}`);
+    if (trouble === 'none') text.replaceChildren(toAgentsSettings(() => stop()));
+    else text.textContent = trouble || (!chosen.size ? 'Nothing chosen' : !seen ? many(chosen.size, 'cell') : !seen.allowed ? seen.blockedReason || 'Nothing may be sent.' : `${many(seen.allowedCount, 'cell')}, ${many(seen.totalChars, 'character')} to ${o.agentName(agent)}`);
     const at = rest.contains(document.activeElement) && document.activeElement.dataset.id, books = new Map(); for (const c of seen?.cells || []) for (const w of c.allowed ? (c.willSend || []).map((x) => (x.kind === 'passage' ? { ...x, id: x.workId || c.rowKey, title: c.sourceTitle, excerpts: 1 } : x.kind === 'claim' ? { ...x, of: c.questionId } : x)) : [{ id: c.rowKey, title: c.sourceTitle, shut: c.blockedReason || 'Kept from agents' }]) { const b = books.get(w.id) || { id: w.id, of: w.of, title: w.title, kind: w.kind, chars: 0, excerpts: 0, shut: w.shut }; b.chars += w.chars || 0; b.excerpts += w.excerpts || 0; books.set(w.id, b); }
     // The books first, then each question with its claims.
     const every = [...books.values()], sent = [...every.filter((b) => b.kind !== 'question' && !b.of), ...every.filter((b) => b.kind === 'question').flatMap((q) => [q, ...every.filter((b) => b.of === q.id)])];
-    rest.replaceChildren(h('div', { class: 'sug-row' }, agents?.length ? picks(agents) : '', books.size ? h('button', { type: 'button', class: 'word', 'data-id': 'all', 'aria-expanded': String(all), onclick: () => { all = !all; show(); } }, 'What is sent') : ''), all && books.size ? h('ul', { class: 'rt-sent', tabindex: '0', 'aria-label': 'What is sent' }, sent.map((b) => h('li', { class: b.of ? 'of' : null }, h('span', null, b.title), h('span', null, b.shut || (b.excerpts ? many(b.excerpts, 'passage') + ', ' : '') + many(b.chars, 'character'))))) : '');
+    rest.replaceChildren(h('div', { class: 'sug-row' }, agents?.length > 1 ? picks(agents) : '', books.size ? h('button', { type: 'button', class: 'word', 'data-id': 'all', 'aria-expanded': String(all), onclick: () => { all = !all; show(); } }, 'What is sent') : ''), all && books.size ? h('ul', { class: 'rt-sent', tabindex: '0', 'aria-label': 'What is sent' }, sent.map((b) => h('li', { class: b.of ? 'of' : null }, h('span', null, b.title), h('span', null, b.shut || (b.excerpts ? many(b.excerpts, 'passage') + ', ' : '') + many(b.chars, 'character'))))) : '');
     if (at) rest.querySelector(`[data-id="${at}"]`)?.focus({ preventScroll: true });
   }
 
@@ -41,7 +43,7 @@ export function makeAsking(o) {
   }
   async function start(r, q) {
     if (running() || on || !o.rows().some((x) => x.readable)) return; on = true; o.table()?.querySelector('.rt-whole')?.remove(); all = false; chosen = new Set(); if (r || q) press(r, q); paint();
-    try { const x = await o.api('GET', '/api/agents'), list = Array.isArray(x) ? x : x.agents; agents = o.agents.filter((id) => list.find((a) => a.id === id)?.installed); } catch { agents = []; } if (dead) return; const last = o.store.get('lastAgent', null); agent = agents.includes(last) ? last : agents[0] || null; look(); if (!agent) { trouble = 'No agent is installed on this computer.'; show(); import('../js/no-agent.js').then((m) => { if (text.textContent === m.NO_AGENT) text.append(' ', m.getOne()); }); }
+    try { const have = await yourAgents(); agents = o.agents.filter((id) => have.includes(id)); } catch { agents = []; } if (dead) return; const last = o.store.get('lastAgent', null); agent = agents.includes(last) ? last : agents[0] || null; look(); if (!agent) { trouble = 'none'; show(); }
   }
   function stop() { if (!on) return false; on = false; clearTimeout(timer); turn++; chosen.clear(); paint(); o.closed(); return true; }
 

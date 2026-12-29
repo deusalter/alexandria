@@ -1429,6 +1429,7 @@ export async function runConversationTurn(
     retryTurnId = null,
     allowRearrange = true,
     useMcp = true,
+    model = null,
     explain = null,
     quick = false,
     mode: rawMode = null,
@@ -1923,6 +1924,7 @@ export async function runConversationTurn(
 
     const fullPrompt = !explainSpec && !isQuick && rules.grant ? buildConversationPrompt({ ...question, project: true }) : basePrompt;
 
+    let reportedModel = null;
     await streamAgentReply({
       agent,
       prompt: fullPrompt, rules,
@@ -1931,7 +1933,9 @@ export async function runConversationTurn(
       outboundId: outboundRecord.id,
       signal: controller.signal,
       onDelta: (chunk) => splitter.push(chunk),
+      onModel: (m) => { reportedModel = m; },
       useMcp,
+      model,
       runner,
     });
 
@@ -2054,6 +2058,7 @@ export async function runConversationTurn(
         at: doneAt,
         status: 'done',
         outboundId: outboundRecord.id,
+        ...(reportedModel ? { model: reportedModel } : {}),
         ...(safeKnowsReceipt ? { knows: safeKnowsReceipt } : {}),
         ...(arrangementRecord ? { arrangementId: arrangementRecord.id } : {}),
         ...(validDirectives.length > 0 ? { directives: validDirectives } : {}),
@@ -2069,6 +2074,7 @@ export async function runConversationTurn(
 
       // Update legacy compatibility fields (response[], followups[], residue).
       const firstAgentTurn = latest.turns.find((t) => t.by !== 'you' && t.status === 'done');
+      if (firstAgentTurn?.model) latest.model = firstAgentTurn.model;
       const paras = splitParagraphs(firstAgentTurn ? firstAgentTurn.text : parsed.prose);
       latest.response = paras;
       latest.residue = {
