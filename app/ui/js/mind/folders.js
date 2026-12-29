@@ -757,6 +757,7 @@ export function column(P) {
         const avg = mounted.reduce((s, el) => s + el.getBoundingClientRect().height, 0) / mounted.length;
         if (avg >= 16 && avg <= 96) {
           w.rowH = Math.round(avg * 2) / 2;
+          w.el._rowH = w.rowH;
           padTop.style.height = lo * w.rowH + 'px';
           padBot.style.height = (total - 1 - hi) * w.rowH + 'px';
         }
@@ -809,6 +810,16 @@ export function column(P) {
     }
     w.keepIdx = -1;
     updateWindows();
+  };
+  list._bring = id => {
+    const existing = list.querySelector(`[data-id="${CSS.escape(id)}"]`);
+    if (existing) return existing;
+    const item = flatIndex.find(x => x.id === id);
+    if (!item?.win || !item.win.el.isConnected) return null;
+    item.win.keepIdx = item.winIdx;
+    renderWindow(item.win, { force: true });
+    item.win.keepIdx = -1;
+    return item.win.el.querySelector(`[data-id="${CSS.escape(id)}"]`) || null;
   };
   const focusLogical = item => {
     if (!item) return;
@@ -928,6 +939,7 @@ export function column(P) {
       onFolderPage = day.startsWith('f/'),
       curFolder = normFolder(P.folder);
     P.at = levels.get(curFolder) || root;
+    const prevSight = placed && list.scrollHeight > list.clientHeight + 1 ? sightOf(list) : null;
     const seenFolders = new Set();
     const nextWindows = [];
     const nextFlat = [];
@@ -935,7 +947,7 @@ export function column(P) {
     const makeWin = (key, items, render, idOf, { isDir = false, activeIdx = -1 } = {}) => {
       const el = existingWin(key) || keyedEl(key, h('div', { class: 'nc-win', role: 'none', 'data-win': key }));
       if (activeIdx < 0) el._heads = null;
-      const w = { key, el, items, render, idOf, isDir, activeIdx, keepIdx: -1, lo: 0, hi: -1, rowH: 0 };
+      const w = { key, el, items, render, idOf, isDir, activeIdx, keepIdx: -1, lo: 0, hi: -1, rowH: el._rowH || 0 };
       nextWindows.push(w);
       return w;
     };
@@ -1128,6 +1140,10 @@ export function column(P) {
     );
     if (!P.folder && !moving && !P.newest) recent(list.querySelector('.nc-recent'), root, mine);
     updateWindows({ force: true });
+    if (prevSight) {
+      toSight(list, prevSight);
+      updateWindows({ force: true });
+    }
     // Keep the tree's place across clicks; scroll the active note/folder into sight when it arrived out of view (link, Search, Back).
     if (!placed) {
       placed = true;
