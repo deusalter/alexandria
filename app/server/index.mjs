@@ -82,9 +82,15 @@ const DEFERRED_ROUTE_HINTS = [
   ['/api/notes', 'notes.mjs'],
   ['/api/templates', 'notes.mjs'],
   ['/api/manuscripts', 'manuscripts.mjs'],
+  ['/api/manuscripts', 'asked.mjs'],
   ['/api/studio', 'manuscripts.mjs'],
+  ['/api/studio/notes', 'asked.mjs'],
   ['/api/search', 'search.mjs'],
   ['/api/graph', 'graph.mjs'],
+  ['/api/errands', 'errands.mjs'],
+  ['/api/two', 'two.mjs'],
+  ['/api/agents', 'agents.mjs'],
+  ['/api/conversations', 'agents.mjs'],
 ];
 
 async function hasPath(p) {
@@ -485,13 +491,13 @@ export async function startServer({
     clearTimeout(postListenTimer);
     postListenTimer = null;
   };
-  const releaseIndexOnce = () => {
+  const releaseIndexOnce = ({ closeHooks = true } = {}) => {
     if (releasedIndex) return;
     releasedIndex = true;
     clearPostListen();
     mendScheduler?.stop();
     runShutdownHooks();
-    closeArchiveHooks(resolvedArchiveDir).catch(() => {});
+    if (closeHooks) closeArchiveHooks(resolvedArchiveDir).catch(() => {});
     stopHistoryScheduler(resolvedArchiveDir);
     if (stopBackupFn) stopBackupFn(resolvedArchiveDir);
     if (checkStarted && checkMod) checkMod.stopCheckScheduler(resolvedArchiveDir).catch(() => {});
@@ -527,7 +533,7 @@ export async function startServer({
   } catch (err) {
     // Another Alexandria may have this archive open at that port: what its check found is not written over.
     if (checkStarted && checkMod) await checkMod.stopCheckScheduler(resolvedArchiveDir, { keep: false }).catch(() => {});
-    await releaseIndexOnce();
+    await releaseIndexOnce({ closeHooks: false });
     throw err;
   }
 
@@ -593,9 +599,10 @@ export async function startServer({
           if (typeof server._waitForMutations === 'function') {
             await server._waitForMutations();
           }
+          await Promise.all([closeAnswers(resolvedArchiveDir), closeArchiveHooks(resolvedArchiveDir)]).catch(() => {});
           await noted();
           await stopSyncMonitor(resolvedArchiveDir).catch(() => {});
-      clearArchiveOpening(resolvedArchiveDir);
+          clearArchiveOpening(resolvedArchiveDir);
           await archiveIndex.stopColdWorker().catch(() => {});
           folder.abort();
           await archiveIndex.folderList;
@@ -613,9 +620,9 @@ export async function startServer({
           await entryRules.stop();
           await noteRules.stop();
         } finally {
+          await releaseIndexOnce({ closeHooks: false });
           forgetAnswers(resolvedArchiveDir);
           forgetArchiveHooks(resolvedArchiveDir);
-          await releaseIndexOnce();
         }
         if (err) reject(err);
         else resolve();

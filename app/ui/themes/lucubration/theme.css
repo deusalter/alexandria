@@ -1167,13 +1167,13 @@ html[data-nav="left"][data-theme=lucubration][data-light=night] #head {
 }
 html[data-nav="left"][data-theme=lucubration] #places { border-bottom-color: transparent; }
 html[data-nav="left"][data-theme=lucubration] #tools { border-top-color: transparent; }
-html[data-nav="left"][data-theme=lucubration] #places .place.here { color: var(--accent); background: transparent; }
-html[data-nav="left"][data-theme=lucubration][data-light=night] #places .place.here { color: #F4D19B; }
-html[data-nav="left"][data-theme=lucubration] #places .place.here::after { display: none; }
+html[data-nav="left"][data-theme=lucubration] #places :is(.place, .rail-morning).here { color: var(--accent); background: transparent; }
+html[data-nav="left"][data-theme=lucubration][data-light=night] #places :is(.place, .rail-morning).here { color: #F4D19B; }
+html[data-nav="left"][data-theme=lucubration] #places :is(.place, .rail-morning).here::after { display: none; }
 html[data-nav="left"][data-theme=lucubration] #rail-face .lu-bar-glide { transition: transform 220ms var(--ease); }
 @media (prefers-reduced-motion: reduce) {
   html[data-nav="left"][data-theme=lucubration] #rail-face .lu-bar-glide { transition: none; }
 }
 @media (forced-colors: active) {
-  html[data-nav="left"][data-theme=lucubration] #places .place.here::after { display: block; }
+  html[data-nav="left"][data-theme=lucubration] #places :is(.place, .rail-morning).here::after { display: block; }
 }

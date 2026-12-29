@@ -28,7 +28,7 @@ const FLAME_SVG = '<svg class="read-year-mark" viewBox="0 0 12 16" aria-hidden="
   + '</svg>';
 
 export function readingTime({ ctx, book, flow, root, sight, place, blocked, choosing, aside, onDraw }) {
-  if (ctx.quote || book.work.guide || !ctx.api) return null;
+  if (ctx.quote || ctx.trial || book.work.guide || !ctx.api) return null;
   const id = book.work.id, key = 'reading.left';
   const door = h('span', { class: 'read-door' });
   const history = h('a', { class: 'read-year', href: '#your-reading', 'aria-label': 'Your reading', title: 'Your reading' });

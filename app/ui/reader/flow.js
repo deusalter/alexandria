@@ -1171,8 +1171,33 @@ export function makeFlow(scroller, o) {
     else if (type.turned) { sheet = 0; P.col.scrollLeft = 0; settle(P); tellNow(); } else { scroller.scrollTop = P.page.offsetTop + Math.max(0, off); settle(P); tell(); }
     hold({ textId: P.id, block: at.block, at: at.at, top: at.top, mid: at.mid });
   }
+  const sameType = (a, b) => a.size === b.size && a.leading === b.leading && a.chars === b.chars && a.edge === b.edge && a.turned === b.turned && a.numbers === b.numbers && Boolean(a.ownSize) === Boolean(b.ownSize) && Boolean(a.ownChars) === Boolean(b.ownChars);
+  const sameGeo = (a, b) => Boolean(a && b)
+    && a.read === b.read && a.line === b.line && a.measure === b.measure && a.margin === b.margin
+    && a.gutter === b.gutter && a.open === b.open && a.fold === b.fold && a.pageH === b.pageH
+    && a.top === b.top && a.bookW === b.bookW && a.overlayMargin === b.overlayMargin
+    && a.spread === b.spread && a.narrow === b.narrow && Boolean(a.fullBook) === Boolean(b.fullBook)
+    && a.letters === b.letters && Math.abs(a.close - b.close) < 1e-4 && a.W === b.W && a.H === b.H;
   // The place is read before the setting changes: a turned page is measured differently from a scrolled one.
-  function setType(next, given) { arrive(); const p = given || (active && place()); type = { ...type, ...next }; reflow(p); }
+  // When only colours or ornaments differ (same typography and page geometry), refresh the theme furniture without recomposing the book.
+  function setType(next, given) {
+    arrive();
+    const merged = { ...type, ...next };
+    const unchanged = sameType(type, merged);
+    type = merged;
+    if (unchanged && active?.page?.isConnected && scroller.clientWidth > 0 && scroller.clientHeight > 0) {
+      const nextGeo = geometry();
+      if (sameGeo(geo, nextGeo)) {
+        const P = active;
+        P.furniture.replaceChildren(); o.furniture?.(P); o.opens?.(P); P.end?.placed();
+        for (const e of P.furniture.children) e.classList.toggle('at-edge', getComputedStyle(e).position === 'fixed');
+        leafBed.sync();
+        return;
+      }
+    }
+    const p = given || (active && place());
+    reflow(p);
+  }
 
   // Words cut by the bar end softly. Where a chapter begins there is nothing to cut.
   const cut = () => { const y = scroller.scrollTop; scroller.classList.toggle('cut', !type.turned && y > 2 && ![...pages.values()].some((P) => P.page?.isConnected && Math.abs(P.page.offsetTop - y) < 40)); };

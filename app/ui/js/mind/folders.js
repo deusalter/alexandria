@@ -539,6 +539,9 @@ export function peekLastNote() {
   return verifiedLastNote.status === 'exists' ? verifiedLastNote.note : null;
 }
 
+/** Whether the last-opened note has been asked for already: it is there, or it is gone. */
+export const lastNoteKnown = () => Boolean(verifiedLastNote) && verifiedLastNote.path === lastOpenedNote();
+
 /** Single source for what opening `#human-memory` resumes (and what the left bar names beside Notes). */
 export async function resolveLastNote({ force = false, prune = false } = {}) {
   const last = lastOpenedNote();
@@ -968,7 +971,7 @@ export function column(P) {
           'div',
           { class: 'nc-top' },
           P.find,
-          b('New', () => newNote(P), '', keyed('N', 'New note')),
+          b('New note', () => newNote(P), 'nc-new', keyed('N', 'New note')),
         ),
         h('div', { class: 'nc-root-drop', 'aria-hidden': 'true' }, 'Drop here for Notes'),
         pickedBar,

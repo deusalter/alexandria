@@ -394,17 +394,17 @@ html[data-nav="left"][data-theme=zwischenraum] #head {
 }
 html[data-nav="left"][data-theme=zwischenraum] #places { border-bottom-color: transparent; }
 html[data-nav="left"][data-theme=zwischenraum] #tools { border-top-color: transparent; }
-html[data-nav="left"][data-theme=zwischenraum] #places .place {
+html[data-nav="left"][data-theme=zwischenraum] #places :is(.place, .rail-morning) {
   text-transform: uppercase;
   letter-spacing: .12em;
   font-size: var(--t-2);
 }
-html[data-nav="left"][data-theme=zwischenraum] #places .place.here { color: #F2ECE0; background: transparent; }
-html[data-nav="left"][data-theme=zwischenraum] #places .place.here::after { display: none; }
+html[data-nav="left"][data-theme=zwischenraum] #places :is(.place, .rail-morning).here { color: #F2ECE0; background: transparent; }
+html[data-nav="left"][data-theme=zwischenraum] #places :is(.place, .rail-morning).here::after { display: none; }
 html[data-nav="left"][data-theme=zwischenraum] #rail-face .zw-bar-glide { transition: transform 220ms var(--ease); }
 @media (prefers-reduced-motion: reduce) {
   html[data-nav="left"][data-theme=zwischenraum] #rail-face .zw-bar-glide { transition: none; }
 }
 @media (forced-colors: active) {
-  html[data-nav="left"][data-theme=zwischenraum] #places .place.here::after { display: block; }
+  html[data-nav="left"][data-theme=zwischenraum] #places :is(.place, .rail-morning).here::after { display: block; }
 }
