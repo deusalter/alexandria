@@ -8,6 +8,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { authenticateContext, createRunner, launchBrowser, startRealServer, waitForCondition } from './ui-harness.mjs';
+import { dayOf, shift } from '../ui/reading/days.js';
 
 const runner = createRunner();
 const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'evening-gaps-'));
@@ -71,11 +72,13 @@ try {
   // Seed one established evening yesterday on w-prior (20 min, 4000 words -> 200 wpm)
   // and one brief live/new sitting today on w-new (3 min, 350 words — below w-new's own 5 min & 1000 word threshold).
   const now = new Date();
-  const yesterday = new Date(now.getTime() - 24 * 3600 * 1000);
-  yesterday.setHours(21, 0, 0, 0);
+  const todayKey = dayOf(now);
+  const prevKey = shift(todayKey, -1);
+  const yesterday = new Date(`${prevKey}T21:00:00`);
   const yEnd = new Date(yesterday.getTime() + 1200 * 1000);
-  const todayStart = new Date(now.getTime() - 180 * 1000);
-  const todayEnd = now;
+  const dayFloor = new Date(`${todayKey}T04:01:00`).getTime();
+  const todayStart = new Date(Math.max(now.getTime() - 180 * 1000, dayFloor));
+  const todayEnd = new Date(Math.max(now.getTime(), todayStart.getTime() + 60 * 1000));
 
   const monthKey = (d) => `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
   const sessionsDir = path.join(dir, 'reading', 'sessions');
@@ -171,7 +174,6 @@ try {
 
     // (2) Click today's live-only candle to open Edit popover: must render the live row, not an empty box,
     // and stay strictly inside the window and clear of today's caption at 1920x1080 (Proof night) and 1280x800 (Mordant day & Legenda night).
-    const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
     const checkPopoverGeometry = async (label) => {
       const todayBtn = page.locator(`.cd-hit[data-date="${todayKey}"]`);
       await todayBtn.waitFor({ timeout: 6000 });
@@ -238,6 +240,10 @@ try {
     assert.doesNotMatch(await page.locator('.read-foot').innerText(), /Pages 1-40/i, 'Synthetic range label stays out of the foot');
 
     // First click switches immediately to page time left; second click returns to book time left.
+    // Facing pages fades the foot after a quiet beat (book-away); move into the foot strip to wake it first.
+    const box = await page.locator('.read-foot .read-time').boundingBox();
+    if (box) await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await waitForCondition(() => page.evaluate(() => !document.body.classList.contains('book-away')), 'Foot wakes on pointer move', 4000);
     await page.click('.read-foot .read-time');
     await waitForCondition(async () => /left on this page$/i.test((await page.locator('.read-foot .read-time').textContent()).trim()), 'First click switches to page time left', 4000);
     await page.click('.read-foot .read-time');
