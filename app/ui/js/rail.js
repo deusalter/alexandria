@@ -14,8 +14,7 @@ import { h } from './dom.js';
 import { hand } from './hand.js';
 import { menuOpen } from './menu.js';
 import { announce } from './pieces.js';
-import { GRAPHS, currentGraph, readLegend } from './places/graph.js';
-import { wear, worn } from './mind/compositions.js';
+import { readLegend } from './places/graph.js';
 import { go, lastText, openTarget, redraw } from './router.js';
 import { textZoom } from './scale.js';
 import { state } from './state.js';
@@ -60,6 +59,7 @@ let lastReleaseAt = 0;
 let lastTurnAt = 0;
 let lastSelAt = 0;
 let wired = false;
+let finderOpen = false;
 let adoptedNotes = null; // { col, host, parent, next }
 let adoptedStudioDrawer = null; // live studio.drawer placed into #rail-here via placeIn()
 let adoptedLibAdd = null; // { btn, btnParent, btnNext, url, urlParent, urlNext }
@@ -335,7 +335,7 @@ export function syncRailState() {
     delete html.dataset.railNarrow;
     html.style.removeProperty('--rail-peek-w');
     peeking = false;
-    if (head) head.inert = false;
+    if (head) head.inert = finderOpen;
     syncStampPlacement(false);
     syncLibraryLeadButtons(false);
     releaseLibraryAdd();
@@ -387,7 +387,7 @@ export function syncRailState() {
   }
   const hiddenBar = Boolean(folded && !peeking && !headFocused);
   syncStampPlacement(hiddenBar);
-  if (head) head.inert = hiddenBar;
+  if (head) head.inert = finderOpen || hiddenBar;
   const here = document.getElementById('rail-here');
   if (here) here.hidden = false;
   updateFoldButton();
@@ -1200,26 +1200,8 @@ function populateChapters(container, ms, chapters, activeChN, maxWords) {
 }
 
 function drawGraphRail(host) {
-  const curGid = GRAPHS[hand.layout.graph] ? hand.layout.graph : currentGraph();
   const arg = state.route?.arg;
   const bare = Boolean(document.querySelector('#main .page.graph.bare')) || !(A.works?.length || A.manuscripts?.length || A.counts?.notes);
-  const pickGraph = (gid) => {
-    store.set('graph.' + state.theme, gid);
-    hand.graphChosen();
-    if (worn()) wear(null);
-    if (arg) go('#graph');
-    else redraw({ keepScroll: false });
-  };
-
-  const drawingsGroup = h('div', { class: 'rh-group' },
-    h('h2', { class: 'rh-label' }, 'Drawing'),
-    ...Object.values(GRAPHS).map(g => h('button', {
-      type: 'button',
-      class: 'rh-item' + (!arg && g.id === curGid ? ' on' : ''),
-      'aria-pressed': String(!arg && g.id === curGid),
-      onclick: () => pickGraph(g.id),
-    }, g.name)),
-  );
 
   const viewsGroup = h('div', { class: 'rh-group' },
     h('h2', { class: 'rh-label' }, 'Views'),
@@ -1230,7 +1212,7 @@ function drawGraphRail(host) {
     h('button', { type: 'button', class: 'rh-item rh-sub', onclick: () => readLegend() }, 'Legend'),
   );
 
-  redrawRail(host, [h('div', { class: 'rh-scroll' }, drawingsGroup, viewsGroup)]);
+  redrawRail(host, [h('div', { class: 'rh-scroll' }, viewsGroup)]);
 }
 
 function drawSettingsRail(host) {
@@ -1815,6 +1797,10 @@ export function initRail() {
   });
   on('import:kept', () => {
     if (isLeft() && state.route?.surface === 'library') drawRailContext({ background: true });
+  });
+  on('search:visibility', (open) => {
+    finderOpen = Boolean(open);
+    syncRailState();
   });
   on('archive:changed', () => {
     studioExtraCache.clear();
