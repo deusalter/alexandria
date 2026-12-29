@@ -52,9 +52,10 @@ export function putBack(box, at, rows = ROWS, name = nameOf) {
 /* A place that is drawn again whole may have more boxes that scroll than its page, and some are filled only later. Those that say
    data-held="<a name>" are remembered before it goes, and each is put back by the place itself, once its rows are there. */
 let held = new Map();
+const rootsOf = root => (!root ? [] : Array.isArray(root) ? root : [root]);
 export function remember(root) {
   if (!root) return void (held = new Map());
-  for (const x of root.querySelectorAll('[data-held]')) {
+  for (const r of rootsOf(root)) for (const x of r.querySelectorAll('[data-held]')) {
     if (x.scrollTop > 0) held.set(x.dataset.held, inSight(x));
     else if (x.childElementCount) held.delete(x.dataset.held); // you are at its top. One without rows waits for them still: drawn twice at once
   }
@@ -64,7 +65,7 @@ export function captureHeld(root) {
   if (!root) return null;
   const out = {};
   let any = false;
-  for (const x of root.querySelectorAll('[data-held]')) {
+  for (const r of rootsOf(root)) for (const x of r.querySelectorAll('[data-held]')) {
     if (x.scrollTop > 0) { out[x.dataset.held] = inSight(x); any = true; }
   }
   return any ? out : null;

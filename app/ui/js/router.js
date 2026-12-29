@@ -5,6 +5,7 @@ import { pageRange } from './page-range.js';
 import { dec, enc } from './address.js';
 import { A, canOpen, chapterOf, date, defaultChapter, defaultText, firstChapterOf, isChapter, known, openChapter } from './archive.js';
 import { emit, on } from './bus.js';
+import { pageRoots } from './dom.js';
 import { captureHeld, inSight } from './in-sight.js';
 import { toast } from './pieces.js';
 import { through } from './read.js';
@@ -128,7 +129,7 @@ function collapseDuplicateTop() {
 export const standing = () => {
   const s = document.querySelector('#main .scroller');
   if (['reader', 'studio'].includes(state.route?.surface)) return s ? s.scrollTop : 0;
-  const held = captureHeld(document.getElementById('main'));
+  const held = captureHeld(pageRoots());
   if (!s) return held ? { top: 0, seen: [], held } : 0;
   const at = inSight(s);
   return held ? { ...at, held } : at;

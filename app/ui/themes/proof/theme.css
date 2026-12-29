@@ -10,6 +10,7 @@ html[data-theme=proof] {
   --p-antigravity: #7A1E7A; --s-antigravity: #A828A8;
   --p-screen: #E03516; --mk: #242120;
   --g-claude: #B5260C; --g-codex: #0B6858; --g-antigravity: #7A1E7A; --on-agent: #242120;
+  --act: #2B3BD9; --on-act: #F4F3EE;
   --pf-sheet: #F4F3EE; --pf-edge: #9B9B90; --pf-shadow: rgba(18, 19, 26, .16); --pf-veil: rgba(22, 23, 30, .14);
   --hl: #EBECB8; --mark-bg: rgba(227, 224, 132, .52); --head-bg: #E9E9E3; --head-ink: #22232A;
   --f-text: "Newsreader", serif; --f-you: "Literata", serif; --f-display: "Newsreader", serif;
@@ -35,6 +36,7 @@ html[data-theme=proof][data-light=night] {
   --p-antigravity: #DF8BFF; --s-antigravity: #D470FF;
   --p-screen: #FF643D; --mk: #E8E3DB; --on-agent: #E8E3DB;
   --g-claude: #FF7A59; --g-codex: #4CE0C2; --g-antigravity: #DF8BFF;
+  --act: #2E40D6; --on-act: #ECEAE2;
   --pf-sheet: #1B1D25; --pf-edge: #484B5C; --pf-shadow: rgba(0, 0, 0, .72); --pf-veil: rgba(7, 8, 12, .50);
   --hl: rgba(228, 231, 154, 0); --mark-bg: rgba(228, 231, 154, .18); --head-bg: #0F1014; --head-ink: #D4D1C6;
 }
