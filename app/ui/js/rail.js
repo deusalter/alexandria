@@ -42,6 +42,9 @@ let readerRailOpen = false;
 let wasReader = false;
 let peeking = false;
 let peekHold = false;
+// Back or Forward was pressed with the pointer, and it is still in the bar: a page that folds the bar away (the Reader, a
+// chapter) leaves it out until the pointer goes, so the next press is on the same button and not on nothing.
+let onWays = false;
 let edgeGuard = false;
 let peekOrigin = null;
 let swallowHeadClick = false;
@@ -635,6 +638,7 @@ export function syncRailState() {
       peeking = true;
     }
   }
+  if (folded && !peeking && wasOpen && onWays) peeking = true;
   const instantUnfold = Boolean(nearRoute && wasFolded && !folded && head);
   if (instantUnfold) html.classList.add('rail-instant');
   html.dataset.rail = over ? 'over' : 'dock';
@@ -1876,6 +1880,7 @@ export function initRail() {
     if (lastMouseX >= 0 && Math.abs(e.clientX - lastMouseX) + Math.abs(e.clientY - lastMouseY) <= 3) return;
     lastMouseX = e.clientX;
     lastMouseY = e.clientY;
+    if (onWays && !head.contains(e.target)) onWays = false;
     if (!isLeft() || !isFolded()) { restAfterTurn = null; return; }
     if (peeking && edgeGuard) {
       const edgeOut = Math.max(14, Math.round(14 * currentZoom()));
@@ -1922,6 +1927,7 @@ export function initRail() {
   // Track pointer drags, page turns, and word marking so hover-peek never interrupts them.
   document.addEventListener('pointerdown', (e) => {
     pointerDown = true;
+    onWays = Boolean(e.button === 0 && e.pointerType !== 'touch' && e.target?.closest?.('#back, #forward'));
     cancelEdgeWait();
     railDismissedClick = false;
     swallowHeadClick = false;
@@ -2029,7 +2035,7 @@ export function initRail() {
 
   // Whenever the bar is peeking over the page, anything inside #main (or a dialog/Explain card) taking focus dismisses peek so the bar never covers it.
   document.addEventListener('focusin', (e) => {
-    if (!isLeft() || !peeking) return;
+    if (!isLeft() || !peeking || onWays) return;
     const main = document.getElementById('main');
     if ((e.target && e.target !== main && main?.contains(e.target)) || e.target?.closest?.('.dlg, .dl-dock, .ex-card, .at-leaf')) {
       setPeek(false);
@@ -2049,6 +2055,13 @@ export function initRail() {
       }
     });
   });
+
+  // The bar waits under the pointer after Back or Forward only until you go on by keyboard. What you write in the page is never under it.
+  document.addEventListener('keydown', (e) => {
+    if (!onWays || /^(Shift|Control|Alt|Meta|AltGraph)$/.test(e.key)) return;
+    onWays = false;
+    if (peeking && isLeft() && isFolded() && e.key !== 'Escape' && !e.ctrlKey && !e.metaKey && !e.altKey && !head.contains(e.target)) setPeek(false);
+  }, true);
 
   // Escape dismisses a peeking bar before underlying page handlers (e.g. Reader book-away) consume it.
   document.addEventListener('keydown', (e) => {
