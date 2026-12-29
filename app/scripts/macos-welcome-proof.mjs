@@ -123,7 +123,20 @@ usleep(80_000)
 CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: pt, mouseButton: .left)?.post(tap: .cghidEventTap)
 usleep(60_000)
 CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: pt, mouseButton: .left)?.post(tap: .cghidEventTap)
+usleep(60_000)
+let park = CGPoint(x: 500, y: 400)
+CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: park, mouseButton: .left)?.post(tap: .cghidEventTap)
 print("CLICK_POSTED=true")
+`;
+  return runSwift(swift, [Math.round(x), Math.round(y)]);
+}
+
+function parkCursor(x = 500, y = 400) {
+  const swift = `
+import CoreGraphics
+import Foundation
+let pt = CGPoint(x: Double(CommandLine.arguments[1])!, y: Double(CommandLine.arguments[2])!)
+CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: pt, mouseButton: .left)?.post(tap: .cghidEventTap)
 `;
   return runSwift(swift, [Math.round(x), Math.round(y)]);
 }
@@ -193,6 +206,8 @@ async function toggleFullscreen(inst, page, want, label) {
     await page.waitForFunction((flag) => document.documentElement.classList.contains('desktop-fullscreen') === flag, want, { timeout: 20000, polling: 100 });
   }
   await page.waitForTimeout(900);
+  parkCursor(500, 400);
+  await page.waitForTimeout(250);
   const after = await getWinBounds(inst);
   report.checks[label] = { want, method, cgRes, after };
 }
@@ -212,6 +227,7 @@ try {
   appInst = await launchApp();
   const chooser = await appInst.firstWindow({ timeout: 60000 });
   await chooser.waitForSelector('#path-input', { timeout: 30000 });
+  await chooser.waitForFunction(() => Boolean(document.getElementById('path-input')?.value), null, { timeout: 10000 }).catch(() => {});
   await chooser.waitForTimeout(500);
   const chooserBounds = await getWinBounds(appInst);
   report.checks.display = chooserBounds.display;
@@ -325,12 +341,12 @@ try {
   page2.on('pageerror', (e) => report.pageErrors.push(e.message));
   page2.on('response', (r) => { if (r.status() >= 400) report.failedHttp.push(`${r.status()} ${r.url()}`); });
   await page2.waitForFunction(() => Boolean(window.ALEXANDRIA?.meta?.live), null, { timeout: 60000, polling: 50 });
-  await page2.waitForTimeout(1000);
+  await page2.waitForSelector('.ph-s3 .ph-editor', { timeout: 15000 }).catch(() => {});
   await appInst.evaluate(({ BrowserWindow }) => {
     const win = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed());
     if (win) { win.show(); win.focus(); }
   });
-  await page2.waitForTimeout(400);
+  await page2.waitForTimeout(900);
   const reopenState = await page2.evaluate(async () => {
     const ed = document.querySelector('.ph-s3 .ph-editor');
     const quote = document.querySelector('.ph-sheet-quote');
@@ -362,7 +378,8 @@ try {
   await page2.locator('.ph-sunrise-next').click();
   await page2.waitForSelector('.ph-setup .ph-looks.is-ready', { timeout: 15000 });
   await page2.waitForSelector('.ph-ag-rest', { timeout: 15000 });
-  await page2.waitForTimeout(450);
+  await page2.waitForFunction(() => !document.querySelector('.ph-win-view.is-painting'), null, { timeout: 8000, polling: 150 }).catch(() => {});
+  await page2.waitForTimeout(500);
   const setupMetrics = await page2.evaluate(async () => {
     const agents = await fetch('/api/agents').then((r) => r.json()).catch(() => null);
     const found = await fetch('/api/import/found').then((r) => r.json()).catch(() => null);
@@ -400,22 +417,47 @@ try {
     await obsRow.click();
     await page2.waitForFunction(() => location.hash.startsWith('#human-memory/movein'), null, { timeout: 15000 });
     await page2.waitForSelector('.mv-table, .mv-nb, .mv-go', { timeout: 15000 }).catch(() => {});
-    await page2.waitForTimeout(500);
+    await page2.waitForTimeout(600);
+    const mvHead = await page2.evaluate(() => {
+      const h = document.querySelector('.mv h1, .mv .mv-head, .mind-head h1, .mv-name')?.getBoundingClientRect();
+      return {
+        railFolded: document.documentElement.dataset.railFolded || null,
+        headRect: h ? { left: Math.round(h.left), top: Math.round(h.top), right: Math.round(h.right), bottom: Math.round(h.bottom) } : null,
+      };
+    });
+    report.checks.moveinHeader = mvHead;
     await snap(page2, '14-mac-obsidian-movein');
-    await page2.locator('#back').click();
-    await page2.waitForSelector('.ph-setup .ph-open-lib', { timeout: 15000 });
-    await page2.waitForTimeout(400);
+    // Return to Setup: on narrow displays the left bar auto-folds (#head inert), so use Cmd+[ (real Mac Back) with back-command fallback.
+    await page2.keyboard.press('Meta+BracketLeft');
+    const backOk = await page2.waitForSelector('.ph-setup .ph-open-lib', { timeout: 3000 }).then(() => true).catch(() => false);
+    if (!backOk) {
+      await page2.evaluate(() => window.AX?.commands?.run?.('back') ?? window.history.back());
+      await page2.waitForSelector('.ph-setup .ph-open-lib', { timeout: 15000 });
+    }
+    report.checks.moveinBackViaShortcut = backOk;
+    await page2.waitForTimeout(450);
   }
 
   // 9. Open your library -> final Library arrival on macOS with left bar.
   await page2.locator('.ph-open-lib').click();
   await page2.waitForSelector('.page.library', { timeout: 15000 });
-  await page2.waitForTimeout(500);
+  await page2.waitForTimeout(600);
   await snap(page2, '15-mac-library');
 
   await appInst.close();
   appInst = null;
   report.finishedAt = new Date().toISOString();
+
+  // Verify the core real-Mac acceptance criteria.
+  assert.equal(report.pageErrors.length, 0, 'Page errors: ' + report.pageErrors.join(' | '));
+  assert.equal(report.failedHttp.length, 0, 'Failed HTTP: ' + report.failedHttp.join(' | '));
+  assert.equal(report.checks.arrival?.desktopMac, true, 'Expected desktop-mac class on macOS');
+  assert.equal(report.checks.windowDrag?.moved, true, 'Top sky strip did not drag window');
+  assert.equal(report.checks.station2?.clearOfTL, true, '.ph-back overlapped native traffic lights');
+  assert.equal(report.checks.reopenMidStation3?.editorVal, halfSentence, 'Half-written draft lost across quit/reopen');
+  assert.equal(report.checks.reopenMidStation3?.quotedOnSheet, true, 'Quoted passage lost across quit/reopen');
+  assert.equal(report.checks.station5Setup?.ctrlLeaks?.length, 0, 'Found Ctrl shortcut hints on macOS');
+  assert.equal(report.checks.obsidianDiscovered, true, 'Invented Obsidian vault in ~/Documents was not discovered');
   console.log('MACOS_WELCOME_PROOF_DONE');
 } finally {
   if (appInst) await appInst.close().catch(() => {});
