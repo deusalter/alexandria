@@ -205,16 +205,57 @@ try {
     const afterUp = await p.evaluate(() => ({ res: window.__jumpResult, place: document.querySelector('.read-place')?.textContent, hash: location.hash }));
     ok(afterUp.res && afterUp.res.ms >= 0 && afterUp.res.ms < 100, `Alt+PageUp updated foot chapter name immediately (${JSON.stringify(afterUp)})`);
 
-    // Ordinary typing still keeps its 250 ms debounce before updating the foot word count.
-    const beforeWords = await p.locator('.read-foot .read-n').textContent();
-    await p.evaluate(() => {
+    // On a long chapter (> 60,000 characters), typing keeps its debounce pause before updating the foot word count,
+    // while Alt+PageDown still updates the foot immediately.
+    const longCh = Array.from({ length: 420 }, (_, i) => para(3, i + 1)).join('\n\n');
+    const aLong = await t.archive({
+      title: 'Long Pause',
+      kind: 'novel',
+      chapters: [
+        { n: 1, title: 'Long Chapter', text: longCh },
+        { n: 2, title: 'After Long', text: shortCh(2) },
+      ],
+    });
+    const pLong = t.watch(await (await t.context({ viewport: { width: 1280, height: 800 } })).newPage());
+    await pLong.goto(`${aLong.base}/ui/index.html?theme=proof&light=night&nohint#studio/${t.MS}/1`, { timeout: 45000 });
+    await pLong.waitForFunction(() => AX.state.page?.view);
+    await pLong.waitForFunction(() => document.querySelector('.read-foot .read-name')?.textContent?.includes('Long Chapter'));
+    await pLong.evaluate(() => AX.state.page.view.focus());
+
+    const beforeWords = await pLong.locator('.read-foot .read-n').textContent();
+    await pLong.evaluate(() => {
       const v = AX.state.page.view;
       v.dispatch({ changes: { from: v.state.selection.main.head, insert: ' lantern ' }, userEvent: 'input.type' });
     });
-    const immediatelyAfterType = await p.locator('.read-foot .read-n').textContent();
-    equal(immediatelyAfterType, beforeWords, 'typing keeps the foot word count paused immediately after input');
-    await p.waitForFunction((prev) => document.querySelector('.read-foot .read-n')?.textContent !== prev, beforeWords, { timeout: 2000 });
+    const immediatelyAfterType = await pLong.locator('.read-foot .read-n').textContent();
+    equal(immediatelyAfterType, beforeWords, 'typing in a long chapter keeps the foot word count paused immediately after input');
+    await pLong.waitForFunction((prev) => document.querySelector('.read-foot .read-n')?.textContent !== prev, beforeWords, { timeout: 2000 });
 
+    await pLong.evaluate(() => {
+      const place = document.querySelector('.read-place');
+      window.__jumpResult = null;
+      window.__jumpKeyT0 = null;
+      const onKey = (e) => {
+        if (e.altKey && e.key === 'PageDown') {
+          window.__jumpKeyT0 = performance.now();
+          window.removeEventListener('keydown', onKey, true);
+        }
+      };
+      window.addEventListener('keydown', onKey, true);
+      window.__jumpMo?.disconnect();
+      window.__jumpMo = new MutationObserver(() => {
+        if (location.hash.endsWith('/02')) {
+          window.__jumpResult = { ms: window.__jumpKeyT0 == null ? -1 : performance.now() - window.__jumpKeyT0, text: place.textContent, hash: location.hash };
+          window.__jumpMo.disconnect();
+        }
+      });
+      window.__jumpMo.observe(place, { childList: true, subtree: true, characterData: true });
+    });
+    await pLong.keyboard.press('Alt+PageDown');
+    const afterLongJump = await pLong.evaluate(() => ({ res: window.__jumpResult, place: document.querySelector('.read-place')?.textContent, hash: location.hash }));
+    ok(afterLongJump.res && afterLongJump.res.ms >= 0 && afterLongJump.res.ms < 100, `Alt+PageDown from a long chapter updated foot immediately (${JSON.stringify(afterLongJump)})`);
+
+    await pLong.close();
     await p.close();
   });
 } finally {
