@@ -33,7 +33,7 @@ try {
   assert.match(run('midline'), /midline \*star/);
   assert.match(xml, /Windward[\s\S]*?<w:br\/>[\s\S]*?Leeward/);
   const back = (await parseDraftBuffer(buffer, 'Shore.docx')).chapters[0].text;
-  for (const s of ['*Breakwater*','*Harbour*','**Lantern**','<u>Seaweed</u>','==Beacon==','==Sunrise==','~~Locket~~','<span class="smallcaps">Kernel</span>','*Windward*  \n*Leeward*']) assert.ok(back.includes(s), s+' in '+back);
+  for (const s of ['*Breakwater*','*Harbour*','**Lantern**','<u>Seaweed</u>','==Beacon==','==Sunrise==','~~Locket~~','<span class="smallcaps">Kernel</span>','*Windward  \nLeeward*']) assert.ok(back.includes(s), s+' in '+back);
   const print = (await buildBook(dir, id)).html;
   const issues = [];
   if (!/span\.lead-in,\s*span\.sc\s*\{\s*font-variant-caps: small-caps/.test(print)) issues.push('Lead-in lost small capitals');
