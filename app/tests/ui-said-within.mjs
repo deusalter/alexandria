@@ -42,7 +42,7 @@ try {
   });
 
   await runner.check('Every other page of Notes, a part of Settings and the details of a book are said by their names', async () => {
-    for (const [hash, sel, name] of [['#human-memory', '.db', 'Notes'], ['#human-memory/f/Harbours', '.fp-row', 'Notes · Harbours'], ['#human-memory/templates', '.nt-leaf > *:visible, .nothing h1', 'Notes · Templates'], ['#human-memory/trash', '.nt-leaf > *:visible, .nothing h1', 'Notes · Trash'], ['#settings', '.set-look, .look', 'Settings'], ['#settings/archive', '.page.settings', 'Settings · Archive'], [`#library/${work.id}/details`, '.page.book-sheet .bs-title', 'Library · The Northern Soundings']]) {
+    for (const [hash, sel, name] of [['#human-memory/daybook', '.db', 'Notes · Daybook'], ['#human-memory/f/Harbours', '.fp-row', 'Notes · Harbours'], ['#human-memory/templates', '.nt-leaf > *:visible, .nothing h1', 'Notes · Templates'], ['#human-memory/trash', '.nt-leaf > *:visible, .nothing h1', 'Notes · Trash'], ['#settings', '.set-look, .look', 'Settings'], ['#settings/archive', '.page.settings', 'Settings · Archive'], [`#library/${work.id}/details`, '.page.book-sheet .bs-title', 'Library · The Northern Soundings']]) {
       const lines = await go(hash, sel); ok(lines.includes('¶ ' + name) && !twice(lines).length, `${hash} says ${JSON.stringify(lines)}`);
     }
   });
@@ -70,7 +70,7 @@ try {
   });
 
   await runner.check('A task in the Daybook leaves you on its box the first time too, and Back puts you in the note', async () => {
-    await go('#human-memory', '.db .md-box'); await page.focus('.db .md-box'); await page.keyboard.press('Space'); await page.waitForFunction(() => document.activeElement.matches('.md-box[aria-checked=true]'));
+    await go('#human-memory/daybook', '.db .md-box'); await page.focus('.db .md-box'); await page.keyboard.press('Space'); await page.waitForFunction(() => document.activeElement.matches('.md-box[aria-checked=true]'));
     await go('#human-memory/n/Slack.md', 'textarea.ns-title'); await page.waitForTimeout(750); /* two keys nearer than that are typing */ await page.keyboard.press('1'); await page.waitForSelector('.page.library'); await page.keyboard.press('Alt+ArrowLeft'); await page.waitForFunction(() => document.activeElement.matches('.nt-leaf'));
   });
 
