@@ -151,7 +151,7 @@ export function mountTable(host, route, ctx) {
   const reads = new AbortController();
   const read = (url) => ctx.api('GET', url, null, { signal: reads.signal });
   const postRead = (url, body) => ctx.api('POST', url, body, { signal: reads.signal });
-  const sendPlan = (id, n, payload) => ctx.api('PUT', `/api/manuscripts/${encodeURIComponent(id)}/plans/${n}`, payload);
+  const sendPlan = (id, n, payload, opts) => ctx.api('PUT', `/api/manuscripts/${encodeURIComponent(id)}/plans/${n}`, payload, opts);
   const knownProjects = () => projectsList.length ? projectsList : (ctx.A.manuscripts || []).map((m) => ({
     id: m.id, chosenWorkId: m.id, notesOnly: false, key: `work:${m.id}`, title: m.title || UNTITLED, folder: null,
     works: [{ id: m.id, title: m.title || UNTITLED }], leadWork: { id: m.id, stoppedN: 1 },

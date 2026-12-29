@@ -237,8 +237,8 @@ export const store = {
   },
 };
 
-// The window closes: whatever is still waiting or in flight goes now, and outlives the page.
-if (typeof addEventListener === 'function') addEventListener('pagehide', () => {
+// The window closes or hides: whatever is still waiting or in flight goes now, and outlives the page.
+const flushAll = () => {
   closing();
   for (const key of Object.keys(deeds)) tell(key).catch(() => {});
   for (const key of new Set([...unsent, ...inFlight])) {
@@ -248,4 +248,10 @@ if (typeof addEventListener === 'function') addEventListener('pagehide', () => {
     const payload = seq ? { key, value: memory[key], seq } : { key, value: memory[key] };
     send(key, canKeepalive(payload) ? { keepalive: true } : undefined).catch(() => {});
   }
-});
+};
+if (typeof addEventListener === 'function') {
+  addEventListener('pagehide', flushAll);
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushAll();
+  });
+}
