@@ -41,6 +41,7 @@ try {
 
   await runner.check('The part of Settings, the note and the chapter you are at are to be seen, and where the keyboard is', async () => {
     for (const width of [1280, 800]) {
+      await page.evaluate(() => document.getElementById('main')?.focus());
       await page.setViewportSize({ width, height: 800 }); await go('#settings/look', '.page.settings');
       const navSel = await page.evaluate(() => {
         const s = document.querySelector('.page.settings > .set-nav');

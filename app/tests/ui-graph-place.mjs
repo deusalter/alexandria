@@ -415,20 +415,19 @@ try {
     await nav.place(page, '#library');
     await page.waitForFunction(() => location.hash.startsWith('#library'));
     await nav.place(page, '#graph');
+    await nav.hide(page);
     await ready();
     await opens(false);
   });
 
   await runner.check('the key names only what is in the graph', async () => {
-    await page.click('.gfoot-which');
-    await page.click('.mind-menu >> text=Pixelfield');
+    await nav.graph(page, 'Pixelfield');
     await ready();
     const names = await page.evaluate(() =>
       [...document.querySelector('#graph-host iframe').contentDocument.querySelectorAll('#legend li')].map(l => l.textContent),
     );
     must(names.includes('book') && !names.some(n => /agent|discover|your notes/.test(n)), `a book and nothing else has: ${names}`);
-    await page.click('.gfoot-which');
-    await page.click('.mind-menu >> text=Uranographia');
+    await nav.graph(page, 'Uranographia');
     await ready();
   });
 
@@ -439,6 +438,7 @@ try {
     await page.keyboard.press('Enter');
     await card.waitFor();
     await nav.clickHead(page, '#ask');
+    await nav.hide(page);
     await page.waitForSelector('.dlg');
     must((await page.locator('.dl-title').textContent()) === book.title, 'it is not about what you chose');
     must(!(await card.isVisible()), 'the card lies under the question');

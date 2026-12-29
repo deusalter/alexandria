@@ -493,7 +493,7 @@ try {
         await openAskAndSubmit(page, '@claude ' + say);
 
         await page.waitForFunction(
-          () => document.querySelector('.margin.left .summon.answer .ans-body')?.innerText.includes('benchmark cut into stone'),
+          () => document.querySelector('.summon.answer .ans-body')?.innerText.includes('benchmark cut into stone'),
           undefined,
           { timeout: 6000 }
         );
@@ -508,7 +508,7 @@ try {
       await page.goto(readerUrl, { waitUntil: 'load' });
       await page.waitForSelector('.page.reader .blk', { timeout: 6000 });
       await openAskAndSubmit(page, '@claude What is cut into stone here?');
-      await page.waitForFunction(() => document.querySelector('.margin.left .summon.answer .ans-body')?.innerText.includes('benchmark cut into stone'), undefined, { timeout: 6000 });
+      await page.waitForFunction(() => document.querySelector('.summon.answer .ans-body')?.innerText.includes('benchmark cut into stone'), undefined, { timeout: 6000 });
       if (summonCalls !== 4) throw new Error('without orders.js: expected one more /api/summon call, got ' + (summonCalls - 3));
       if (tried > 3) throw new Error('orders.js was asked for ' + tried + ' times');
     } finally {
