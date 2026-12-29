@@ -1385,7 +1385,7 @@ export async function saveNote(
   archiveDir,
   relPath,
   content,
-  { expectedRev = null, expectedMtimeMs = null, allowEncodingConversion = false } = {}
+  { expectedRev = null, expectedMtimeMs = null, priorContent = null, allowEncodingConversion = false } = {}
 ) {
   const requestedPath = validateRelPath(relPath);
   if (typeof content !== 'string') {
@@ -1436,12 +1436,13 @@ export async function saveNote(
     // The same words are there already: a closing window sends its last ones twice.
     if (existingDecoded.ok && existingDecoded.text === content) return getNote(archiveDir, normPath, { alreadyQueued: true });
 
+    const matchesPrior = typeof priorContent === 'string' && existingDecoded.ok && existingDecoded.text === priorContent;
     if (checkRev) {
-      if (wantedRev !== currentRev) {
+      if (wantedRev !== currentRev && !matchesPrior) {
         throw makeConflict();
       }
     } else if (expectedMtimeMs !== null && expectedMtimeMs !== undefined) {
-      if (Math.abs(prevDiskMs - Number(expectedMtimeMs)) > 5) {
+      if (Math.abs(prevDiskMs - Number(expectedMtimeMs)) > 5 && !matchesPrior) {
         throw makeConflict();
       }
     }
@@ -1450,7 +1451,7 @@ export async function saveNote(
     // page knew if much of it goes.
     const nextRev = contentRevision(content);
     let trashBackupPath = null;
-    const confirmed = checkRev && existingDecoded.ok;
+    const confirmed = (checkRev || matchesPrior) && existingDecoded.ok;
     if (nextRev !== currentRev && !confirmed) {
       trashBackupPath = await copyToTrash(archiveDir, absPath);
     }
@@ -1738,7 +1739,7 @@ function keepMoveSnapshot(snap) {
   return id;
 }
 
-export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks = true, linkRevisions, undoId = null } = {}) {
+export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks = true, linkRevisions, undoId = null, clientKey = null } = {}) {
   const requestedFrom = validateRelPath(fromRaw);
   const requestedTo = validateRelPath(toRaw);
   if (!requestedTo.split('/').every(hasRoom)) throw httpError(400, 'That name is too long.');
@@ -2064,6 +2065,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
     const plan = { from: fromPath, to: toPath, isDir, versions, writes: pages.filter((p) => p.dirty || p.changes > 0).map((p) => ({ path: p.path, was: p.was, text: p.text })), beyond };
     await carry(archiveDir, plan, free);
     rekeyNotePath(archiveDir, fromPath, toPath);
+    if (clientKey && !isDir) rememberClientKey(archiveDir, 'note', clientKey, { path: toPath });
 
     const updatedFiles = [];
     const writtenPaths = new Set();

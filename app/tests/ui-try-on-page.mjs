@@ -97,7 +97,7 @@ try {
 
   await runner.check('theme trial opens last place in book, writes nothing during trial, Esc reverts cleanly', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?nohint#settings/look`, { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('.set-looks-head .look-try');
+    await page.waitForSelector('.look-lectern .look-try');
     await page.waitForTimeout(300);
 
     const beforeLook = await page.evaluate(() => localStorage.getItem('alexandria.look'));
@@ -107,7 +107,7 @@ try {
     watchTrial = true;
 
     // Launch by mouse ("On your page")
-    await page.locator('.set-looks-head .look-try').click();
+    await page.locator('.look-lectern .look-try').click();
     await page.waitForSelector('#try-bar');
     await waitForCondition(
       () => page.evaluate(() => (document.querySelector('.reading-host .column')?.textContent || '').includes('sluice gates')),
@@ -171,8 +171,8 @@ try {
     // Fix a custom reading face so two themes share identical typography/geometry and differ only in colours/ornaments.
     await send('PUT', '/api/state', { key: 'face.reading', value: 'libre-caslon-text' });
     await page.goto(`${srv.baseUrl}/ui/index.html?nohint#settings/look`, { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('.set-looks-head .look-try');
-    await page.locator('.set-looks-head .look-try').click();
+    await page.waitForSelector('.look-lectern .look-try');
+    await page.locator('.look-lectern .look-try').click();
     await page.waitForSelector('#try-bar');
     await waitForCondition(() => page.evaluate(() => Boolean(document.querySelector('.reading-host .column p.blk'))), 'book paragraph rendered');
     await page.waitForTimeout(350);
@@ -263,7 +263,7 @@ try {
 
   await runner.check('graph trial ("On your graph" & Space): steps real graphs, Esc reverts, Keep saves', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?nohint#settings/look`, { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('.set-graph-head .look-try');
+    await page.waitForSelector('.set-graph-plate .look-try');
     await page.waitForTimeout(250);
 
     trialWrites.length = 0;
@@ -289,7 +289,7 @@ try {
     must(readStateJson(srv.archiveDir)['graph.mordant'] === 'celestial', 'Esc changed persisted graph.mordant');
 
     // Launch by mouse ("On your graph"), step twice, press Keep
-    await page.locator('.set-graph-head .look-try').click();
+    await page.locator('.set-graph-plate .look-try').click();
     await page.waitForSelector('#try-bar');
     await page.locator('#try-bar [aria-label="Next graph"]').click();
     await waitForCondition(() => page.evaluate(() => document.querySelector('#graph-host')?.dataset.graph === 'cloisonne'), 'clicked next to cloisonne', 20000);
@@ -311,8 +311,8 @@ try {
 
   await runner.check('without a book, theme trial shows the free classic and Esc returns cleanly', async () => {
     await emptyPage.goto(`${emptySrv.baseUrl}/ui/index.html?nohint&nopharos#settings/look`, { waitUntil: 'domcontentloaded' });
-    await emptyPage.waitForSelector('.set-looks-head .look-try');
-    await emptyPage.locator('.set-looks-head .look-try').click();
+    await emptyPage.waitForSelector('.look-lectern .look-try');
+    await emptyPage.locator('.look-lectern .look-try').click();
     await emptyPage.waitForSelector('#try-bar');
     await waitForCondition(
       () => emptyPage.evaluate(() => Boolean(document.querySelector('.first-book .first-leaf .column'))),

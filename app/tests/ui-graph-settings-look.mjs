@@ -61,7 +61,7 @@ try {
         label: group.getAttribute('aria-label'),
         names: radios.map(r => r.getAttribute('aria-label')),
         ids: radios.map(r => r.dataset.id),
-        svgs: radios.every(r => r.querySelector('.sg-pic svg')),
+        svgs: radios.every(r => r.querySelector('.sg-emb svg')),
         checked: group.querySelector('[aria-checked="true"]')?.dataset.id,
       };
     });

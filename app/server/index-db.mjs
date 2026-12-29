@@ -26,6 +26,7 @@ import { AGENT_DISPLAY_NAME } from './agents/names.mjs';
 import { copiesLeftAlone, copyIn, copyOfChapter, copyOfEntry, copyOfNote, copyOfNoteOnDisk, entriesInOrder, giveIds, isKeptFromObsidian, knownPeerMachines, naturalSort } from './sync/pages.mjs';
 export { naturalSort };
 import { invalidateSyncCache, reconcileSyncArchive } from './sync/engine.mjs';
+import { noteArchiveOpeningSync } from './sync/archive-meta.mjs';
 import { notifySourceFileChanged } from './runtime-hooks.mjs';
 import { isAnswering } from './agents/going-on.mjs';
 import { wordsOn } from '../ui/js/mind/words-on.js';
@@ -1348,6 +1349,9 @@ export class ArchiveIndex extends EventEmitter {
   open() {
     if (this.db && !this.closed) return this;
     this.closed = false;
+    if (!this.inMemory && this.archiveDir) {
+      noteArchiveOpeningSync(this.archiveDir);
+    }
 
     const initDb = (dbPath) => {
       const db = new DatabaseSync(dbPath);
