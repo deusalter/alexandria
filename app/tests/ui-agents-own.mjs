@@ -157,9 +157,13 @@ try {
 
   await check('where nothing can be reached from outside, or no agent is here, nothing is asked', async () => {
     for (const how of ['portable', 'none']) {
-      fresh(); if (how === 'portable') available = false; else installed = []; const got = how === 'portable' ? page.waitForResponse('**/api/mcp/external') : page.waitForResponse('**/api/agents');
+      fresh(); if (how === 'portable') available = false; else installed = [];
+      await page.evaluate(() => { window.AX?.store?.set('agents.yours', null); window.AX?.store?.set('agents.seen', null); });
+      const got = how === 'portable' ? page.waitForResponse('**/api/mcp/external') : page.waitForResponse('**/api/agents');
       await page.goto('about:blank'); await page.goto(srv.baseUrl + '/ui/index.html?theme=mordant&light=day&nohint#settings/agents'); await got; await page.locator('.see-none').first().waitFor();
-      await page.locator('.own-line').waitFor({ state: 'hidden' }); equal(await page.locator('.set-agent').allTextContents(), how === 'portable' ? ['Claude Code2.1.4', 'Codex2.1.4', 'AntigravityNot installedGet it'] : ['Claude CodeNot installedGet it', 'CodexNot installedGet it', 'AntigravityNot installedGet it'], 'Agents');
+      await page.locator('.own-line').waitFor({ state: 'hidden' });
+      const shown = await page.locator('.set-agent:not([hidden])').allTextContents();
+      equal(shown, how === 'portable' ? ['Claude CodeUsing2.1.4', 'CodexUsing2.1.4'] : ['Claude CodeNot installedGet it', 'CodexNot installedGet it', 'AntigravityNot installedGet it'], 'Agents');
     }
   });
 

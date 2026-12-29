@@ -14,7 +14,7 @@ await t.runner.check('what you are in the middle of comes first, and nothing you
 
 await t.runner.check('scrolled: at the last words the book is read, and the books are drawn below', async () => {
   const p = await t.page('#reader/' + LAST); await p.keyboard.press('End'); await p.evaluate(() => { const s = document.querySelector('.page-run'); s.scrollTop = s.scrollHeight; });
-  await p.waitForFunction((b) => AX.store.get('place.' + b, null)?.end, BOOK); const [a, b] = (await number(p)).split(' of '); equal(a, b, 'on its last page');
+  await p.waitForFunction((b) => AX.store.get('place.' + b, null)?.end, BOOK); const [a, b] = (await number(p)).replace(/[~,]/g, '').split(' of '); equal(a, b, 'on its last page');
   await p.waitForFunction(() => document.querySelectorAll('.book-end .mn-plate.is-set').length === 3); equal(await p.locator('.book-end .be-title').allInnerTexts().then((x) => x.every(Boolean)), true, 'with their names'); await p.close();
 });
 
