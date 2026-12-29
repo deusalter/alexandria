@@ -129,7 +129,9 @@ await rearrangeSuite(async ({ check, srv, ctx, page, errors, post, at, book, roa
     await fold();
     await both(false);
     // The empty margin beside a line starts no note on words you cannot see.
-    const line = await page.locator(`[data-block="${far.id}"]`).boundingBox(), column = await page.locator(`.book[data-text="${text.id}"] .margin.right`).boundingBox();
+    const steady = async one => { for (let was = await one.boundingBox(), i = 0; i < 60; i++) { await page.waitForTimeout(60); const now = await one.boundingBox(); if (was && now && was.y === now.y && was.height === now.height) return now; was = now; } throw new Error('the page does not come to rest'); };
+    await page.locator(`[data-block="${far.id}"]`).evaluate(e => e.scrollIntoView({ block: 'center' })); // not under the foot of the page
+    const line = await steady(page.locator(`[data-block="${far.id}"]`)), column = await page.locator(`.book[data-text="${text.id}"] .margin.right`).boundingBox();
     await page.mouse.click(column.x + column.width / 2, line.y + line.height / 2);
     must((await shut(far.id)) === 1 && !(await page.evaluate(() => document.activeElement.closest('.note'))), 'a note was begun beside a folded line');
     // In a narrow window they stand under their paragraph, and go with it too.
