@@ -6,6 +6,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { standsIn } from '../import/own-queue.mjs';
+import { cleanClientKey, lookupClientKey, rememberClientKey, rekeyNotePath } from '../idempotency.mjs';
 import {
   safeResolve,
   todayIso,
@@ -1262,7 +1263,7 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false, writ
 /**
  * Create a new plain Markdown (or text) note atomically without altering content.
  */
-export async function createNote(archiveDir, { path: rawPath, folder = '', title = '', content = '' } = {}) {
+export async function createNote(archiveDir, { path: rawPath, folder = '', title = '', content = '', clientKey = null } = {}) {
   if (rawPath !== undefined && rawPath !== null && typeof rawPath !== 'string') {
     throw httpError(400, 'Note path must be a string.');
   }
@@ -1276,6 +1277,7 @@ export async function createNote(archiveDir, { path: rawPath, folder = '', title
     throw httpError(400, 'Note content must be a string.');
   }
 
+  const cKey = cleanClientKey(clientKey);
   let relPath = null;
   let untitledMode = false;
 
@@ -1294,6 +1296,29 @@ export async function createNote(archiveDir, { path: rawPath, folder = '', title
 
   return enqueueWrite(archiveDir, async () => {
     const root = notesRootDir(archiveDir);
+    if (cKey) {
+      const prev = lookupClientKey(archiveDir, 'note', cKey);
+      if (prev?.path) {
+        const normPrev = await resolveCanonicalRelPath(root, prev.path).catch(() => null);
+        if (normPrev) {
+          const prevAbs = await assertNoSymlinkEscape(root, normPrev);
+          const prevSt = await pathStat(prevAbs);
+          if (prevSt && prevSt.isFile()) {
+            const curRaw = await fsp.readFile(prevAbs, 'utf8').catch(() => null);
+            if (curRaw !== null && content && content !== curRaw && content.length >= curRaw.length) {
+              await wroteHere(archiveDir, normPrev, content).catch(() => {});
+              await atomicWriteFile(prevAbs, content, 'utf8');
+              const writtenMs = Math.round((await fsp.stat(prevAbs)).mtimeMs);
+              await indexSingleFile(archiveDir, normPrev, { reResolveAll: true });
+              const updated = await getNote(archiveDir, normPrev, { alreadyQueued: true, written: { content, mtimeMs: writtenMs } });
+              safeNotifyDataIndex(archiveDir, [normPrev]);
+              return updated;
+            }
+            return getNote(archiveDir, normPrev, { alreadyQueued: true });
+          }
+        }
+      }
+    }
     if (untitledMode) {
       const rawFolder = validateRelPath(folder || '', { allowEmpty: true });
       const folderNorm = rawFolder
@@ -1320,6 +1345,7 @@ export async function createNote(archiveDir, { path: rawPath, folder = '', title
     await wroteHere(archiveDir, relPath, content, { isNew: true }).catch(() => {});
     // Looked at again as the words go into place: another program may have made the file meanwhile.
     await atomicWriteFile(absPath, content, 'utf8', { lastLook: taken });
+    if (cKey) rememberClientKey(archiveDir, 'note', cKey, { path: relPath });
     const writtenMs = Math.round((await fsp.stat(absPath)).mtimeMs);
     await began(archiveDir, absPath, content);
     await indexSingleFile(archiveDir, relPath, { reResolveAll: true });
@@ -2037,6 +2063,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
     const versions = isDir ? [] : await versionsBeside(root, fromPath, toPath);
     const plan = { from: fromPath, to: toPath, isDir, versions, writes: pages.filter((p) => p.dirty || p.changes > 0).map((p) => ({ path: p.path, was: p.was, text: p.text })), beyond };
     await carry(archiveDir, plan, free);
+    rekeyNotePath(archiveDir, fromPath, toPath);
 
     const updatedFiles = [];
     const writtenPaths = new Set();
