@@ -821,6 +821,9 @@ function activeWorkForReader() {
   return null;
 }
 
+let bookQuestionsMod = null;
+let bookQuestionsLoading = null;
+
 function drawReaderRail(host, seq) {
   const work = activeWorkForReader();
   if (!work) {
@@ -835,11 +838,21 @@ function drawReaderRail(host, seq) {
   const allNotes = (A.annotations || []).filter(a => a.workId === work.id);
   const notesList = allNotes.filter(a => a.note && a.note.trim());
   const marksList = allNotes.filter(a => (!a.note || !a.note.trim()) && a.quote && a.quote.trim());
+  let questionsList = [];
+  if (bookQuestionsMod) {
+    questionsList = bookQuestionsMod.bookQuestions(A, work, { chapters });
+  } else if ((A.summons || []).length) {
+    bookQuestionsLoading ||= import('./book-questions.js').then((m) => {
+      bookQuestionsMod = m;
+      if (state.route?.surface === 'reader') drawReaderRail(host, contextSeq);
+    }).catch(() => { bookQuestionsLoading = null; });
+  }
   const bookmarks = store.get('bookmarks.' + work.id, []) || [];
 
   const tabs = [['contents', 'Contents']];
   if (notesList.length) tabs.push(['notes', 'Notes']);
   if (marksList.length) tabs.push(['marks', 'Marks']);
+  if (questionsList.length) tabs.push(['questions', 'Questions']);
   if (bookmarks.length) tabs.push(['bookmarks', 'Bookmarks']);
   if (!tabs.some(([k]) => k === readerTab)) readerTab = 'contents';
 
@@ -893,6 +906,26 @@ function drawReaderRail(host, seq) {
       },
         a.note ? h('span', { class: 'rh-note-txt' }, a.note) : null,
         a.quote ? h('span', { class: 'rh-note-q' }, a.quote) : null,
+      ));
+    }
+  } else if (readerTab === 'questions') {
+    for (const q of questionsList) {
+      const ch = A.get(q.textId);
+      const chName = ch?.title || ch?.label || '';
+      const pg = state.place?.pageLabelFor?.(q) || '';
+      const meta = [chName, pg ? `p.\u00a0${pg}` : ''].filter(Boolean).join(' · ');
+      list.append(h('a', {
+        href: bookQuestionsMod.questionHref(q),
+        class: 'rh-item rh-q-row',
+        onclick: (e) => {
+          e.preventDefault();
+          import('./ask.js').then((m) => m.showQuestion(q.id));
+          if (isOverlayMode()) setPeek(false);
+        },
+      },
+        h('span', { class: 'rh-q-ask' }, q.question),
+        meta ? h('span', { class: 'rh-q-meta' }, meta) : null,
+        q.answer ? h('span', { class: 'rh-q-ans', 'data-agent': q.agent }, q.answer) : null,
       ));
     }
   } else if (readerTab === 'bookmarks') {

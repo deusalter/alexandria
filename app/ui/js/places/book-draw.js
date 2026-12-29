@@ -110,6 +110,11 @@ function paletteFor(el, theme, dark) {
   const accent = readCssColor(el, '--accent', dark ? [140, 154, 255] : [169, 62, 25]);
   const you = readCssColor(el, '--p-you', accent);
   const secondInk = readCssColor(el, '--s-claude', dark ? [255, 100, 61] : [224, 53, 22]);
+  const agents = {
+    claude: readCssColor(el, '--v-claude', readCssColor(el, '--p-claude', secondInk)),
+    codex: readCssColor(el, '--v-codex', readCssColor(el, '--p-codex', accent)),
+    antigravity: readCssColor(el, '--v-antigravity', readCssColor(el, '--p-antigravity', accent)),
+  };
   const ink = readCssColor(el, '--ground-ink', dark ? [212, 209, 198] : [36, 32, 28]);
   const soft = readCssColor(el, '--ground-soft', dark ? [148, 146, 138] : [108, 100, 88]);
   const rule = readCssColor(el, '--rule', dark ? [52, 54, 62] : [206, 196, 178]);
@@ -122,7 +127,7 @@ function paletteFor(el, theme, dark) {
       paper, paperHi: mix(paper, [255, 252, 244], 0.28), paperLo: mix(paper, [20, 18, 16], 0.22),
       leaf: mix(ground, [10, 10, 14], 0.45), outline: mix(ink, [240, 236, 226], 0.15), shadow: [4, 5, 8],
       slip: [232, 228, 218], slipWarm: [214, 208, 192], slipMark: [222, 184, 66],
-      accent, you, secondInk, ink, soft, rule, ground, leafBg,
+      accent, you, secondInk, agents, ink, soft, rule, ground, leafBg,
     };
   }
   const paper = theme === 'mordant' ? [249, 244, 230] : theme === 'proof' ? [245, 244, 237] : [248, 246, 238];
@@ -130,7 +135,7 @@ function paletteFor(el, theme, dark) {
     paper, paperHi: mix(paper, [255, 255, 252], 0.55), paperLo: mix(paper, [160, 146, 124], 0.22),
     leaf: mix(ink, [46, 36, 24], 0.35), outline: mix(ink, [40, 34, 26], 0.25), shadow: [30, 24, 16],
     slip: [255, 253, 245], slipWarm: [241, 234, 216], slipMark: [208, 150, 36],
-    accent, you, secondInk, ink, soft, rule, ground, leafBg,
+    accent, you, secondInk, agents, ink, soft, rule, ground, leafBg,
   };
 }
 
@@ -543,7 +548,7 @@ function drawStandingCover(ctx, g, { work, coverImg, theme, dark, pal, hostEl, r
 }
 
 /** Draw one paper slip sticking out of the fore-edge (right for LTR, left for RTL). */
-function drawSlip(ctx, { edgeX, sy, len, thick, tilt, isRtl, isAct, hasNote, stackCount, sRng, pal }) {
+function drawSlip(ctx, { edgeX, sy, len, thick, tilt, isRtl, isAct, hasNote, isQuestion, agent, stackCount, sRng, pal }) {
   const dir = isRtl ? -1 : 1;
   const sx = edgeX - dir * 2;
   const ex = sx + dir * len;
@@ -569,8 +574,8 @@ function drawSlip(ctx, { edgeX, sy, len, thick, tilt, isRtl, isAct, hasNote, sta
   ctx.fillStyle = rgb(body, isAct ? 1 : 0.96);
   ctx.fill();
 
-  const tipW = isAct ? 12 : hasNote ? 7.5 : 4.5;
-  const tipCol = isAct ? pal.accent : hasNote ? pal.you : pal.slipMark;
+  const tipW = isAct ? 12 : isQuestion ? 9 : hasNote ? 7.5 : 4.5;
+  const tipCol = isAct ? pal.accent : isQuestion ? (pal.agents?.[agent] || pal.secondInk) : hasNote ? pal.you : pal.slipMark;
   ctx.save();
   ctx.clip();
   ctx.fillStyle = rgb(tipCol, isAct ? 0.98 : 0.92);
@@ -1055,15 +1060,16 @@ export function createFlatBookRenderer(canvas, hostEl, model, onCoverLoaded = nu
         else {
           prev.count++;
           prev.indices.push(idx);
-          if (a.hasNote && !prev.a.hasNote) { prev.a = a; prev.idx = idx; }
+          const rank = (x) => (x.hasNote ? 2 : x.isQuestion ? 1 : 0);
+          if (rank(a) > rank(prev.a)) { prev.a = a; prev.idx = idx; }
         }
       });
 
-      const list = [...bins.values()].sort((x, y) => (x.a.hasNote ? 1 : 0) - (y.a.hasNote ? 1 : 0) || x.sy - y.sy);
+      const list = [...bins.values()].sort((x, y) => ((x.a.hasNote ? 2 : x.a.isQuestion ? 1 : 0) - (y.a.hasNote ? 2 : y.a.isQuestion ? 1 : 0)) || x.sy - y.sy);
       for (const item of list) {
         const sRng = makeRng(seedOf(item.a.id));
-        const baseLen = item.a.hasNote ? (34 + sRng() * 16) : (18 + sRng() * 11);
-        const thick = item.a.hasNote ? 4.2 : 2.5;
+        const baseLen = item.a.hasNote ? (34 + sRng() * 16) : item.a.isQuestion ? (28 + sRng() * 14) : (18 + sRng() * 11);
+        const thick = item.a.hasNote ? 4.2 : item.a.isQuestion ? 3.8 : 2.5;
         const tilt = (sRng() - 0.5) * 3.0;
         const box = drawSlip(ctx, {
           edgeX: g.foreEdgeAt(item.sy),
@@ -1074,6 +1080,8 @@ export function createFlatBookRenderer(canvas, hostEl, model, onCoverLoaded = nu
           isRtl: g.isRtl,
           isAct: false,
           hasNote: item.a.hasNote,
+          isQuestion: item.a.isQuestion,
+          agent: item.a.agent,
           stackCount: item.count,
           sRng,
           pal,
@@ -1240,7 +1248,7 @@ export function createFlatBookRenderer(canvas, hostEl, model, onCoverLoaded = nu
       const a = model.slips[activeSlipIndex];
       const sy = geom.pageTopY + a.f * geom.blockH;
       const sRng = makeRng(seedOf(a.id));
-      const baseLen = a.hasNote ? (34 + sRng() * 16) : (18 + sRng() * 11);
+      const baseLen = a.hasNote ? (34 + sRng() * 16) : a.isQuestion ? (28 + sRng() * 14) : (18 + sRng() * 11);
       const box = drawSlip(ctx, {
         edgeX: geom.foreEdgeAt(sy),
         sy,
@@ -1250,6 +1258,8 @@ export function createFlatBookRenderer(canvas, hostEl, model, onCoverLoaded = nu
         isRtl: geom.isRtl,
         isAct: true,
         hasNote: a.hasNote,
+        isQuestion: a.isQuestion,
+        agent: a.agent,
         stackCount: 1,
         sRng,
         pal,
