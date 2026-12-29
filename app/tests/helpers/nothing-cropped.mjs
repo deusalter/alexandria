@@ -615,6 +615,12 @@ export async function runThemeAudit(theme) {
         await settle(page, 140);
         found.push(...await sweepPlace('reader-turned'));
         await page.evaluate(() => { window.AX?.state?.page?.flow?.setType?.({ turned: false }); });
+        await fetch(`${srv.baseUrl}/api/state`, {
+          method: 'PUT',
+          headers: { ...srv.headers, 'content-type': 'application/json' },
+          body: JSON.stringify({ key: 'type', value: { size: 20, leading: 1.56, chars: 66, turned: false } }),
+        });
+        await page.evaluate(() => { window.AX?.store?.set?.('type', { size: 20, leading: 1.56, chars: 66, turned: false }); });
         await settle(page, 80);
       }
 
@@ -928,7 +934,7 @@ export async function runWholeScreenAudit(theme, light, { part = 'all', reportOn
       if (!reportOnly && found.length) throw new Error(`${found.length} layout fault(s):\n${fmt(found)}`);
     });
 
-    if (part === 'a' || part === 'all') {
+    if (part === 'a' || part === 'lib' || part === 'all') {
       await runGroup('Library (1, 12, and 60 books)', async () => {
         const found = [];
         for (const n of [1, 12, 60]) {
@@ -938,7 +944,9 @@ export async function runWholeScreenAudit(theme, light, { part = 'all', reportOn
         await restoreBooks();
         return found;
       });
+    }
 
+    if (part === 'a' || part === 'rs' || part === 'all') {
       await runGroup('Reader (scrolling and facing)', async () => {
         const found = [];
         await fetch(`${srv.baseUrl}/api/state`, {
