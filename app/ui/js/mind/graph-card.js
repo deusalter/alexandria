@@ -144,7 +144,7 @@ export function graphCard(stage, tell, opts = {}) {
     // An archived connection still opens its two passages here in the graph.
     if (n.kind === 'discovery' && n.ties?.length) return h('button', { type: 'button', class: 'mbt main', onclick: () => visitLink(n.ties[0].id, { key: true }) }, 'Open');
     const hash = addressOf(n.id);
-    return hash && h('button', { type: 'button', class: 'mbt main', onclick: () => opts.openNode(hash) }, 'Open');
+    return hash && h('button', { type: 'button', class: 'mbt main', onclick: () => opts.openNode(hash, n.id) }, 'Open');
   };
   const end = n =>
     h(

@@ -3,8 +3,8 @@
 import { at, equal, kept, ok, openReader } from './helpers/reader.mjs';
 
 const BOOK = 'w-heart-of-darkness', T = 't-heart-of-darkness-', t = await openReader([BOOK, 'w-phaedrus', 'w-moby-dick']), { check } = t.runner;
-const go = (p, hash) => p.evaluate((h) => AX.go(h), hash), active = (p, n) => p.waitForFunction((id) => AX.state.page?.id === id, T + n), way = (p) => p.locator('.lib-go .primary');
-const shelf = async (p) => { await go(p, '#library/' + BOOK); await p.waitForSelector('.lib-go .primary'); return way(p).innerText(); }, place = (p) => p.evaluate((b) => AX.store.get('place.' + b, null), BOOK), status = (p) => p.evaluate((b) => ALEXANDRIA.get(b).status, BOOK);
+const go = (p, hash) => p.evaluate((h) => AX.go(h), hash), active = (p, n) => p.waitForFunction((id) => AX.state.page?.id === id, T + n), way = (p, id = BOOK) => p.locator('#book-' + id);
+const shelf = async (p, id = BOOK) => { await go(p, '#library/' + id); await p.waitForSelector(`#book-${id}[aria-selected=true]`); return p.evaluate(async (id) => (await import('/ui/js/router.js')).openLabel(ALEXANDRIA.get(id)), id); }, place = (p) => p.evaluate((b) => AX.store.get('place.' + b, null), BOOK), status = (p) => p.evaluate((b) => ALEXANDRIA.get(b).status, BOOK);
 const toEnd = async (p) => { await go(p, '#reader/' + T + '3'); await active(p, 3); await p.keyboard.press('End'); await p.waitForFunction((b) => AX.store.get('place.' + b, null)?.end, BOOK); };
 const start = async (p) => { await active(p, 1); equal([(await at(p)).block, await p.evaluate(() => document.querySelector('.page-run').scrollTop < 40)], [null, true], 'at the head of the first chapter'); };
 
@@ -40,7 +40,7 @@ await check('on the second quiet morning another book leads the page, and Enter 
   await go(p, '#reader/' + BOOK); await active(p, 3); await p.evaluate((x) => AX.store.set('morning', x), page); await go(p, '#morning'); await p.waitForSelector('.morning.is-set [data-id="morning:shelf"]'); await enter(); await p.close();
 });
 await check('near the end is not the end: in a long book the last chapter goes on where you stopped; its last page counts, scrolled and turned', async () => {
-  const L = 't-moby-dick-135', p = await t.page('#reader/' + L), label = async () => { await go(p, '#library/w-moby-dick'); await p.waitForSelector('.lib-go .primary'); return way(p).innerText(); };
+  const L = 't-moby-dick-135', p = await t.page('#reader/' + L), label = async () => shelf(p, 'w-moby-dick');
   for (let i = 0; i < 3; i++) { const was = (await at(p)).sheet; await p.keyboard.press('PageDown'); await p.waitForFunction((n) => AX.state.page.flow.place().sheet > n, was); }
   const far = await p.evaluate(() => AX.store.get('place.w-moby-dick', null)); ok(far.book > .97 && far.book < .99, JSON.stringify(far)); ok(/^Continue/.test(await label()), 'twenty pages before the end');
   const last = 't-moby-dick-136', note = 't-moby-dick-end-1', open = async (id) => { await go(p, '#reader/' + id); await p.waitForFunction((id) => AX.state.page?.id === id, id); };
@@ -53,7 +53,7 @@ await check('near the end is not the end: in a long book the last chapter goes o
   await p.close();
 });
 await check('read on from the beginning: it is being read, and goes on where you stop, also after a new start', async () => {
-  const p = await t.page('#library', { ready: '.lib-go .primary' }); await go(p, '#library/' + BOOK); equal(await way(p).innerText(), 'Read again', 'at a new start'); await way(p).click(); await start(p);
+  const p = await t.page('#library', { ready: '.shelf [role=option]' }); equal(await shelf(p), 'Read again', 'at a new start'); await way(p).click(); await start(p);
   for (let i = 0; i < 12 && (await place(p)).book > .5; i++) { const was = (await at(p)).sheet; await p.keyboard.press('PageDown'); await p.waitForFunction((n) => AX.state.page.flow.place().sheet > n, was); await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))); } // nobody turns a page before it is drawn, and it is written down when it is
   const here = await place(p); ok(here.textId === T + '1' && here.book < .2, JSON.stringify(here)); equal([/^Continue/.test(await shelf(p)), await status(p)], [true, 'reading'], 'being read');
   await way(p).click(); await active(p, 1); await p.waitForFunction(() => AX.state.page.flow.place().block); equal((await at(p)).block, here.block, 'where you stopped'); await kept(p, here.block); await p.close();
