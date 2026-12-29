@@ -363,8 +363,8 @@ try {
     assert.ok(!mcpAfterRestart.text.includes('Incoming'), 'connector still hides held subfolder after restart');
 
     // 3b. A purely local settings change on this computer (creating an unrelated folder) must NOT release the hold
-    const subApi = makeClient(subSrv);
-    const unrelated = await subApi('POST', '/api/notes/folder', { path: 'UnrelatedLocal' });
+    const localApi = makeClient(subSrv);
+    const unrelated = await localApi('POST', '/api/notes/folder', { path: 'UnrelatedLocal' });
     assert.equal(unrelated.status, 201);
     assert.equal(await isFolderAllowedForAgents(subHoldDir, 'UnrelatedLocal'), true, 'local folder opens immediately');
     assert.equal(await isFolderAllowedForAgents(subHoldDir, 'Reading/Incoming'), false, 'unrelated local settings edit keeps arriving subfolder held');
@@ -381,7 +381,7 @@ try {
     // 4b. Explicitly opening a waiting subfolder in this app releases it immediately
     await atomicWriteFile(path.join(subHoldDir, 'memory', 'notes', 'Reading', 'ManualOpen', 'Page.md'), '# Page\n\nWaiting subfolder.\n', 'utf8');
     assert.equal(await isFolderAllowedForAgents(subHoldDir, 'Reading/ManualOpen'), false, 'new arriving subfolder held');
-    const openNow = await subApi('PUT', '/api/notes/privacy', { folders: [{ folder: 'Reading/ManualOpen', allowAgents: true }] });
+    const openNow = await localApi('PUT', '/api/notes/privacy', { folders: [{ folder: 'Reading/ManualOpen', allowAgents: true }] });
     assert.equal(openNow.status, 200);
     assert.equal(await isFolderAllowedForAgents(subHoldDir, 'Reading/ManualOpen'), true, 'explicit opening releases waiting subfolder');
 
