@@ -58,10 +58,10 @@ await studioSuite(({ t, check, open, here, words, caret, settle, within, put }) 
   }),
   () => check('while it opens slowly, a key meant for what you have gone to meanwhile does not go into the text', async () => {
     const a = await t.archive(), was = a.files()['01'];
-    for (const to of ['#ask', '.read-foot button:text-is("Contents")']) {   // in the bar, and at the Studio's own foot
+    for (const [to, nav] of [['#ask', 'top'], ['.read-foot button:text-is("Contents")', 'left']]) {   // in the bar (the one at the left is folded while a chapter opens), and at the Studio's own foot
       const p = t.watch(await (await t.context()).newPage()); let go; const held = new Promise((r) => { go = r; }); await p.route('**/api/manuscripts/*/draft', async (r) => { await held; await r.continue(); });
-      await p.goto(`${a.base}/ui/index.html?theme=mordant&nohint#studio/${t.MS}/01`, { timeout: 45000 }); await p.focus(to); const on = await p.evaluate(() => document.activeElement.textContent); go();
-      await here(p); await settle(p); equal(await p.evaluate(() => document.activeElement.textContent), on, 'you are where you went'); if (to !== '#ask') { await p.keyboard.press('Enter'); await p.waitForFunction(() => document.activeElement.matches('.desk-panel input, .desk-panel .pp-list, .find input, .pp input')); }
+      await p.goto(`${a.base}/ui/index.html?theme=mordant&nohint&nav=${nav}#studio/${t.MS}/01`, { timeout: 45000 }); await p.locator(to).focus(); ok(await p.locator(to).evaluate((el) => el === document.activeElement), to + ' can be gone to'); go();
+      await here(p); await settle(p); ok(await p.locator(to).evaluate((el) => el === document.activeElement), 'you are where you went: ' + to); if (to.startsWith('.read-foot')) { await p.keyboard.press('Enter'); await p.waitForFunction(() => document.activeElement.matches('.desk-panel input, .desk-panel .pp-list, .find input, .pp input')); }
       await p.waitForTimeout(100); equal(a.files()['01'], was, 'nothing written'); await p.close();
     }
     const q = await open(a, `/${t.MS}/01`); await here(q); await q.waitForFunction(() => document.activeElement?.closest('.cm-content')); await q.close();   // left alone, it is ready to be written in
