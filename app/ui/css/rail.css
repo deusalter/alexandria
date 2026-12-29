@@ -106,7 +106,7 @@ html[data-nav="left"] #head {
   transform: translateX(0);
   transition: transform var(--m-2) var(--ease), opacity var(--m-2) var(--ease), box-shadow var(--m-2) var(--ease);
 }
-html[data-nav="left"] #head > :not(#rail-face):not(#skip):not(#rail-resize) {
+html[data-nav="left"] #head > :where(:not(#rail-face):not(#skip):not(#rail-resize)) {
   position: relative;
   z-index: 2;
 }
@@ -323,7 +323,7 @@ html[data-nav="left"] #head > #ways {
   align-self: center;
   margin: 0 0 0 calc(var(--rail-pad) - 6 * var(--u));
   gap: 0;
-  z-index: 2;
+  z-index: 3;
 }
 html[data-nav="left"][data-rail-narrow="true"] #head > #ways {
   margin-left: calc(var(--rail-pad) - 4 * var(--u));
@@ -347,7 +347,7 @@ html[data-nav="left"] #head > #back {
   margin-left: calc(var(--rail-pad) - 6 * var(--u));
   width: calc(30 * var(--u));
   height: calc(32 * var(--u));
-  z-index: 2;
+  z-index: 3;
 }
 html[data-nav="left"] #head > #back:disabled {
   visibility: visible;
@@ -391,7 +391,7 @@ html[data-nav="left"] #rail-fold {
   display: grid;
   place-items: center;
   color: var(--soft);
-  z-index: 2;
+  z-index: 3;
   transition: background-color var(--m-1), color var(--m-1);
 }
 html[data-nav="left"] #rail-fold:hover { background: var(--wash-1); color: inherit; }
