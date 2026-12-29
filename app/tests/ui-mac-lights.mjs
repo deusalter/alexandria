@@ -301,10 +301,19 @@ try {
         await page.keyboard.press('Escape');
 
         // 11. Reader (scrolled + folded panel + peeking + facing pages + facing pages panel)
+        const clickPages = async () => {
+          const btn = page.locator('.read-foot button', { hasText: 'Pages' });
+          await btn.hover();
+          await page.waitForFunction(() => {
+            const f = document.querySelector('.read-foot');
+            return f && parseFloat(getComputedStyle(f).opacity) > 0.2;
+          }, null, { timeout: 5000 }).catch(() => {});
+          await btn.click();
+        };
         await page.evaluate((id) => { window.location.hash = `#reader/${id}`; }, textId);
         await page.waitForSelector('.book .blk', { timeout: 15000 });
         if (await page.locator('.book.turned').count()) {
-          await page.locator('.read-foot button', { hasText: 'Pages' }).click();
+          await clickPages();
           await page.waitForSelector('.book.scrolled .blk', { timeout: 8000 });
         }
         await ensureFolded(page);
@@ -327,7 +336,7 @@ try {
         await page.mouse.click(w - 100, Math.round(h / 2));
         await page.waitForFunction(() => document.documentElement.dataset.railPeek !== 'true', null, { timeout: 5000 }).catch((e) => { throw new Error(`reader peek did not close: ${e.message}`); });
 
-        await page.locator('.read-foot button', { hasText: 'Pages' }).click();
+        await clickPages();
         await page.waitForSelector('.book.turned', { timeout: 8000 });
         await page.waitForFunction(() => !document.querySelector('.leaf-stage.active'), null, { timeout: 5000 });
         await checkHere('reader-facing-s1');
@@ -340,7 +349,7 @@ try {
         await checkHere('reader-facing-panel');
         await page.keyboard.press('Escape');
         await page.waitForFunction(() => !document.querySelector('.page-panel:not([hidden])'), null, { timeout: 5000 });
-        await page.locator('.read-foot button', { hasText: 'Pages' }).click();
+        await clickPages();
         await page.waitForSelector('.book.scrolled .blk', { timeout: 8000 });
 
         assert.deepEqual(allHits, [], `Found content within 12px of macOS traffic lights:\n${JSON.stringify(allHits, null, 2)}`);
