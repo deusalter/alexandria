@@ -1290,12 +1290,22 @@ export async function showLastAnswer() {
 /** Opens a kept question again: beside what it was about, or where you are if that has no page of its own. */
 export async function showQuestion(id) {
   const saved = A.get(id), { ref, textId, block } = (saved || {}).anchor || {};
-  const atBlock = block || (ref && /^t-.+:/.test(ref) ? ref : null);
-  const chapter = textId && A.typeOf(textId) === 'chapter' ? textId : (atBlock ? atBlock.split(':')[0] : null);
-  const target = chapter
-    ? `#reader/${chapter}${atBlock ? '?at=' + atBlock : ''}`
-    : (A.typeOf(ref) === 'work' ? '#library/' + ref : ref && hrefFor(ref)) || state.route.hash;
-  if (saved) await openAt(target, saved);
+  if (!saved) return;
+  let target;
+  if (A.typeOf(textId) === 'chapter') {
+    target = hrefFor(textId);
+  } else {
+    const bookCh = (textId && (A.typeOf(textId) === 'text' || /^t-/.test(textId)) ? textId : null)
+      || (block && /^t-.+:/.test(block) ? block.split(':')[0] : null)
+      || (ref && /^t-.+:/.test(ref) ? ref.split(':')[0] : null);
+    const atBlock = bookCh
+      ? (block && block.startsWith(bookCh + ':') ? block : ref && ref.startsWith(bookCh + ':') ? ref : null)
+      : null;
+    target = bookCh
+      ? `#reader/${bookCh}${atBlock ? '?at=' + atBlock : ''}`
+      : (A.typeOf(ref) === 'work' ? '#library/' + ref : ref && hrefFor(ref));
+  }
+  await openAt(target || state.route.hash, saved);
 }
 async function openAt(hash, saved) {
   const moved = state.route.hash !== hash;
