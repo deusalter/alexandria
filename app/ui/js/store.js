@@ -253,7 +253,7 @@ function pullState() {
   pulling = (async () => {
     let changed = false;
     try {
-      const asked = { ...keySeq };
+      const asked = { ...keySeq }, onTheWay = new Set([...unsent, ...inFlight]);
       const res = await api('GET', '/api/state?meta=1');
       if (forgot || !res || typeof res.state !== 'object' || !res.state) return false;
       const fresh = res.state;
@@ -265,8 +265,8 @@ function pullState() {
       if (META.lists && typeof META.lists === 'object') Object.assign(META.lists, serverLists);
       const allKeys = new Set([...Object.keys(memory), ...Object.keys(fresh)]);
       for (const k of allKeys) {
-        // What was set here while the answer was on its way is newer than the answer.
-        if (FORBIDDEN.has(k) || keySeq[k] !== asked[k] || unsent.has(k) || inFlight.has(k)) continue;
+        // What was set here while the answer was on its way is newer than the answer, and so is what the archive had not been told when it was asked.
+        if (FORBIDDEN.has(k) || onTheWay.has(k) || keySeq[k] !== asked[k] || unsent.has(k) || inFlight.has(k)) continue;
         if (deeds[k]?.length) {
           if (Array.isArray(fresh[k])) {
             const nextList = laid(fresh[k], serverLists[k], deeds[k]).list;

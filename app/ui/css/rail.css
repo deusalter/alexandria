@@ -314,7 +314,8 @@ html[data-nav="left"] #rail-edge:focus-visible svg {
 html[data-nav="left"][data-rail-peek="true"] #rail-edge svg,
 html[data-nav="left"].book-pages #rail-edge svg,
 html[data-nav="left"] #rail-edge:has(+ #rail-ways:not([hidden])) svg,
-html[data-nav="left"] body.only-page #rail-edge svg {
+html[data-nav="left"] body.only-page #rail-edge svg,
+html[data-nav="left"] body:has(.desk-beside.whole:not([hidden])) #rail-edge svg {   /* what stands beside a draft covers all of a small window */
   display: none;
 }
 html[data-nav="left"] body:is(.writing, .quiet, .chrome-quiet, .book-away) #rail-edge:not(:hover):not(:focus-visible) svg {
@@ -338,7 +339,8 @@ html.desktop-mac[data-nav="left"]:not(.desktop-fullscreen) #rail-ways {
   top: max(calc(var(--s-4) + 29 * var(--u)), var(--bar-h));
 }
 html[data-nav="left"] #rail-ways[hidden],
-html[data-nav="left"][data-rail-peek="true"] #rail-ways {
+html[data-nav="left"][data-rail-peek="true"] #rail-ways,
+html[data-nav="left"] body:has(.desk-beside.whole:not([hidden])) #rail-ways {
   display: none;
 }
 html[data-nav="left"] #rail-ways button {
