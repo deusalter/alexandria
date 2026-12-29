@@ -46,8 +46,10 @@ await check('a press on the line of the book goes to the words it shows, and the
   ok(Math.abs(at.book - .612) < .01, 'at ' + at.book); ok(name.includes(at.name), name + ' / ' + at.name); ok(at.words.startsWith(shown.slice(0, -2)) && /^\s/.test(at.words.slice(shown.length - 2)), 'whole words: ' + at.words.slice(0, 60) + ' / ' + shown);
   await p.click('.way-back'); await p.waitForFunction(() => AX.state.page.id === 't-moby-dick-44'); await p.close();
 });
-await check('Find knows "37%" and "page 214", and says when a book has no such page', async () => {
+await check('Find knows "37%" and printed pages ("page 214") when Print pages is on, and says when a book has no such page', async () => {
   const p = await t.page('#reader/t-moby-dick-44'), find = async (q) => { await p.keyboard.press('f'); await p.fill('.pp-find', q); await p.keyboard.press('Enter'); }, shut = () => p.waitForFunction(() => document.querySelector('.page-panel').hidden), place = () => p.evaluate(() => { const x = AX.state.page.flow.place(), P = AX.state.page.flow.active, b = P.blocks.get(x.block)?.b || P.chapter.blocks[0]; return { book: x.book, at: x.at, label: b.pageLabel }; });
+  // Enable Print pages in Type so printed page queries use the book's printed page labels (never mixed with digital pages).
+  await p.keyboard.press('y'); await p.waitForSelector('.type-line [data-k="printPages"]'); await p.click('.type-line [data-k="printPages"]'); await p.keyboard.press('Escape');
   // Enter at once, before the list has caught up with what was typed, and the first time before the book's words are here.
   await find('37%'); await p.waitForFunction(() => Math.abs(AX.state.page.flow.place().book - .37) < .01); await shut();
   await p.keyboard.press('f'); await p.fill('.pp-find', 'pi'); await p.waitForFunction(() => parseInt(document.querySelector('.pp-count').textContent, 10) > 9 && document.querySelector('.pp-row .pp-line')); await p.keyboard.press('Escape');   // the letters, not page i
@@ -57,7 +59,9 @@ await check('Find knows "37%" and "page 214", and says when a book has no such p
   await find('page 99999'); await p.waitForFunction(() => document.querySelector('.pp-count').textContent === 'Not in this book'); await p.keyboard.press('Escape'); await p.close();
 });
 await check('Enter at once goes to page 9, though a chapter 9 is found sooner', async () => {
-  const p = await t.page('#reader/t-moby-dick-44'); await p.keyboard.press('f'); await p.fill('.pp-find', '9'); await p.keyboard.press('Enter');
+  const p = await t.page('#reader/t-moby-dick-44');
+  await p.keyboard.press('y'); await p.waitForSelector('.type-line [data-k="printPages"]'); if (await p.locator('.type-line [data-k="printPages"]').getAttribute('aria-pressed') !== 'true') await p.click('.type-line [data-k="printPages"]'); await p.keyboard.press('Escape');
+  await p.keyboard.press('f'); await p.fill('.pp-find', '9'); await p.keyboard.press('Enter');
   await p.waitForFunction(() => { const f = AX.state.page.flow; return document.querySelector('.page-panel').hidden && f.active.blocks.get(f.place().block)?.b.pageLabel === '9'; }); await p.close();
 });
 await check('Esc from Contents brings you back from far away, and the keyboard with you', async () => {

@@ -379,13 +379,13 @@
 .det-row textarea:hover { background: var(--wash-1); }
 .det-row textarea:focus { outline: none !important; box-shadow: inset 0 calc(-2 * var(--u)) 0 var(--focus, var(--accent)) !important; background: var(--wash-1); }
 .det-row ::placeholder { color: var(--ground-soft); opacity: .7; font-style: italic; }
-.det-row .choice { margin-left: calc(var(--s-1) * -1); } .det-row .choice button { padding: 0 var(--s-2); } .det-row .choice [aria-checked=true]::after { left: var(--s-2); right: var(--s-2); }
+.det-row .choice { flex-wrap: wrap; margin-left: calc(var(--s-1) * -1); } .det-row .choice button { padding: 0 var(--s-2); } .det-row .choice [aria-checked=true]::after { left: var(--s-2); right: var(--s-2); }
 .det-row:has(.det-said:not(:empty)) textarea { padding-right: calc(150 * var(--u)); }
 .det-cover { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--s-3); padding-left: var(--s-1); } .det-cover .choice[hidden] { display: none; } .det-cover .word { font-size: var(--t-2); margin-left: 0; }
 .det-said { position: absolute; right: var(--s-2); top: 0; height: calc(45 * var(--u)); display: flex; align-items: center; gap: var(--s-3); padding-left: var(--s-3); font-size: var(--t-2); color: var(--ground-soft); }
 .det-said:empty { display: none; } .det-said .word { margin: 0; height: calc(30 * var(--u)); color: var(--ground-ink); }
 .det-cloth { display: flex; flex-wrap: wrap; gap: calc(5 * var(--u)); padding: calc(10 * var(--u)) var(--s-2); }
-.det-cloth button { width: calc(23 * var(--u)); height: calc(23 * var(--u)); padding: 0; background: var(--dye); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ground-ink) 35%, transparent); }
+.det-cloth button { width: calc(24 * var(--u)); height: calc(24 * var(--u)); padding: 0; background: var(--dye); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ground-ink) 35%, transparent); }
 .det-cloth [aria-checked=true] { outline: calc(2 * var(--u)) solid var(--accent); outline-offset: calc(2 * var(--u)); }
 .det-cloth [aria-checked=true]:focus-visible { position: relative; z-index: 1; outline: calc(6 * var(--u)) double var(--focus, var(--accent)) !important; }
 .det-book { position: absolute; left: var(--edge); bottom: calc(40 * var(--u)); width: var(--book-w); aspect-ratio: .66; display: flex; flex-direction: column; justify-content: space-between; box-sizing: border-box; padding: var(--s-4); overflow: hidden; color: #F6F0E2; }

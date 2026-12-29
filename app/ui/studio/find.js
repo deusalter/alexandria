@@ -101,7 +101,7 @@ export function makeFind(o) {
   function choose(i, how = 'nearest') { if (!rows.length) { on = -1; return; } i = Math.max(0, Math.min(rows.length - 1, i)); on = i; only(rows, on); where.textContent = o.num(on + 1) + ' of '; const r = rows[on].el; field.setAttribute('aria-activedescendant', r.id); if (how) r.scrollIntoView({ block: how }); }
   const behind = (x) => x.to + st().sliceDoc(x.to, x.to + 200).indexOf('-->') + 3;
   // Words in a footnote stand in the margin: the page goes to where its number is.
-  function see(x, stay) { let { from, to } = x; if (x.note) from = to = behind(x); /* you stand behind a note, never on it: what you typed then would take its place */ const s = section(st(), indexAt(st(), from)); if (s?.kind === 'chapter' && from >= s.body) for (const [id, d] of footnotes(st(), s).defs) if (from >= d.from && from <= d.to) { const at = st().sliceDoc(s.body, s.end).indexOf(`[^${id}]`); if (at >= 0) { from = s.body + at; to = from; } } o.go(from, { to, focus: !!stay, y: stay ? undefined : view.scrollDOM.clientHeight * .34 }); }
+  function see(x, stay, jumpFrom = null) { let { from, to } = x; if (x.note) from = to = behind(x); /* you stand behind a note, never on it: what you typed then would take its place */ const s = section(st(), indexAt(st(), from)); if (s?.kind === 'chapter' && from >= s.body) for (const [id, d] of footnotes(st(), s).defs) if (from >= d.from && from <= d.to) { const at = st().sliceDoc(s.body, s.end).indexOf(`[^${id}]`); if (at >= 0) { from = s.body + at; to = from; } } o.go(from, { to, focus: !!stay, y: stay ? undefined : view.scrollDOM.clientHeight * .34, jumpFrom }); }
   // The second field points at a change only while you go through them: not at each letter you write in it.
   const step = (i) => { choose(i); moved = true; if (rows[on]) into.setAttribute('aria-activedescendant', rows[on].el.id); clearTimeout(wait); wait = setTimeout(() => { if (open && rows[on]) { see(rows[on].x); mark(); } }, 70); };
   function leave(i) { const r = rows[i]; if (!r) return; left.has(r.key) ? left.delete(r.key) : left.add(r.key); on = i; draw(); into.setAttribute('aria-activedescendant', rows[on].el.id); }
@@ -113,19 +113,20 @@ export function makeFind(o) {
   function next(d) { caughtUp(); if (open && rows.length) { step(moved || d < 0 ? (on + d + rows.length) % rows.length : Math.max(0, on)); return true; } const l = search(st(), field.value, { exact, whole, notes }), r = st().selection.main; if (!l.length) return false; const x = d > 0 ? l.find((y) => y.from >= r.to && y.from > r.from) || l[0] : l.findLast((y) => (y.note ? behind(y) < r.from : y.to <= r.from)) || l.at(-1); see(x, true); return true; }
 
   field.addEventListener('input', () => soon('all', 60)); into.addEventListener('input', () => { into.removeAttribute('aria-activedescendant'); draw(); });
+  let openedAt = null;
   // A press goes there, and the list stays, as in Contents. Pressed twice, it goes there and closes.
-  list.addEventListener('click', (e) => { const r = e.target.closest('.pp-row')?._r; if (!r || !open) return; choose(rows.indexOf(r)); moved = true; if (!replacing) was = null; if (!replacing && e.detail === 2) { close(true); see(r.x, true); } else { see(r.x); mark(); field.focus(); } });
+  list.addEventListener('click', (e) => { const r = e.target.closest('.pp-row')?._r; if (!r || !open) return; choose(rows.indexOf(r)); moved = true; if (!replacing) was = null; if (!replacing && e.detail === 2) { const f = openedAt; close(true); see(r.x, true, f); } else { see(r.x); mark(); field.focus(); } });
   el.addEventListener('keydown', (e) => {
     const k = e.key, d = { ArrowDown: 1, ArrowUp: -1, PageDown: 10, PageUp: -10 }[k], done = () => { e.preventDefault(); e.stopPropagation(); };
     if (d || k === 'Enter') caughtUp(); if (d) { done(); step(moved || d !== 1 ? on + d : Math.max(0, on)); } else if (k === 'Escape') { done(); if (was) o.back(was); was = null; close(); }
-    else if (k === 'Enter' && (e.ctrlKey || e.metaKey) && replacing) { done(); make(); } else if (k === 'Enter' && !e.target.closest('button')) { done(); if (e.target === field && replacing && !into.value) { into.focus(); return; } const x = rows[on]?.x; if (x) { was = null; close(true); see(x, true); } }
+    else if (k === 'Enter' && (e.ctrlKey || e.metaKey) && replacing) { done(); make(); } else if (k === 'Enter' && !e.target.closest('button')) { done(); if (e.target === field && replacing && !into.value) { into.focus(); return; } const x = rows[on]?.x; if (x) { const f = openedAt; was = null; close(true); see(x, true, f); } }
     else if (k === 'Delete' && replacing && e.target !== field && e.target !== into) { done(); leave(on); } else if (e.altKey && k === 'Delete') { done(); leave(on); }
   });
 
   function swap() { replacing = !replacing; second.hidden = !replacing; kinds.querySelector('.pp-swap').hidden = replacing; sift(); draw(); (replacing && field.value ? into : field).focus(); }
   function show(by, how) {
     if (notes) { notes = false; mine.setAttribute('aria-pressed', 'false'); }
-    from = by || null; was = o.spot(); open = true; moved = false; el.hidden = false; el.style.width = o.width() + 'px'; if ((how === 'replace') !== replacing) swap(); const r = st().selection.main, t = st().sliceDoc(r.from, r.to); if (t.trim() && t.length < 80 && !/[\n\uE000]/.test(t)) field.value = t; look(); field.focus({ preventScroll: true }); field.select();
+    from = by || null; was = o.spot(); openedAt = st().selection.main.head; open = true; moved = false; el.hidden = false; el.style.width = o.width() + 'px'; if ((how === 'replace') !== replacing) swap(); const r = st().selection.main, t = st().sliceDoc(r.from, r.to); if (t.trim() && t.length < 80 && !/[\n\uE000]/.test(t)) field.value = t; look(); field.focus({ preventScroll: true }); field.select();
   }
   function close(quiet) { if (!open) return; open = false; due = ''; clearTimeout(wait); el.hidden = true; found = []; mark(); o.onClose(quiet ? null : from); }
   const later = () => { if (open) soon('same', 160); };

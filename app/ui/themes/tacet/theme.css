@@ -40,6 +40,7 @@ html[data-theme=tacet] {
   --v-antigravity: var(--t-ag-t);
 
   --hl: transparent;
+  --mark-bg: rgba(186, 166, 98, .28);
   --head-bg: var(--ground);
   --head-ink: var(--ink);
   --focus: var(--accent);
@@ -83,6 +84,7 @@ html[data-theme=tacet][data-light=night] {
   --ground: #0E1116;
   --ground-2: #14181F;
   --leaf: #14181F;
+  --mark-bg: rgba(214, 184, 108, .20);
   --ink: #E3DFD3;
   --ink-soft: #9AA1AC;
   --rule: #343B49;
