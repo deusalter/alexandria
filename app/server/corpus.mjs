@@ -8,9 +8,11 @@ import { loadAllDiscoveries } from './connections/store.mjs';
 import { todayIso, wordCount } from './fs-atomic.mjs';
 import { buildClientGraphSource } from './graph-real.mjs';
 import { lastArchiveEvent } from './events.mjs';
-import { getCachedGraph, loadGraphLinkedNotes, loadGraphNodeTexts } from './graph-cache.mjs';
 import { VERSION } from './version.mjs';
 import { WORDS } from './sync/removed.mjs';
+
+let graphCacheModPromise = null;
+const loadGraphCache = () => (graphCacheModPromise ||= import('./graph-cache.mjs'));
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const RUNTIME_PATH = path.resolve(HERE, 'client-runtime.js');
@@ -328,6 +330,7 @@ export async function buildCorpusScript(archiveDir, opts = {}) {
     const runtime = getRuntimeSource();
     // A fresh graph arrives as bytes. Give pending requests a turn between
     // saving the worker result, decoding it and looking up the first openings.
+    const { getCachedGraph, loadGraphLinkedNotes, loadGraphNodeTexts } = await loadGraphCache();
     const built = await getCachedGraph(archiveDir, { seed: 1, encoded: true });
     await yieldToRequests();
     const precomputed = Buffer.isBuffer(built) ? JSON.parse(built.toString()) : built;
@@ -366,6 +369,7 @@ ${graphSource}
   const runtime = getRuntimeSource();
   let graphSource;
   if (includeGraph) {
+    const { getCachedGraph } = await loadGraphCache();
     graphSource = buildClientGraphSource(data, { precomputed: await getCachedGraph(archiveDir, { seed: 1 }) });
   } else {
     graphSource = buildClientGraphSource(data, { lazy: true });

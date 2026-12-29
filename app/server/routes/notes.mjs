@@ -35,22 +35,13 @@ import {
 } from '../notes/privacy.mjs';
 import { noteThatWas } from '../history/engine.mjs';
 import { openNoteIndex, syncNoteIndex } from '../notes/index-db.mjs';
-import { renamedInAsked } from '../team/asked.mjs';
 import { inTurn } from '../turns.mjs';
-import {
-  validateObsidianVaultPath,
-  validateFolderChoices,
-  dryRunObsidianVault,
-  importObsidianVault,
-  listObsidianReports,
-  stopObsidianImport,
-  getObsidianImportProgress,
-  registerPendingObsidianImport,
-  releasePendingObsidianImport,
-  recordObsidianImportFailure,
-  movedChapter,
-} from '../notes/obsidian.mjs';
 import { whatArrived } from '../notes/arrival.mjs';
+
+let obsidianModPromise = null;
+const loadObsidian = () => (obsidianModPromise ||= import('../notes/obsidian.mjs'));
+let askedModPromise = null;
+const loadAsked = () => (askedModPromise ||= import('../team/asked.mjs'));
 import {
   listTemplates,
   getTemplate,
@@ -181,7 +172,7 @@ export const routes = [
       const moves = await putAway(archiveDir, await readJsonBody(req, 16 * 1024 * 1024));
       const filing = new Map(moves.map(m => [m.from, m.to]));
       await followRules(archiveDir, filing).catch(() => {});
-      await renamedInAsked(archiveDir, filing).catch(() => {});
+      await loadAsked().then(({ renamedInAsked }) => renamedInAsked(archiveDir, filing)).catch(() => {});
       const told = await refsFollow(archiveDir, { filing }).catch(() => []);
       if (told.length) await notifyArchiveChanged(archiveDir, told).catch(() => {});
       sendJson(res, 200, { count: moves.length });
@@ -316,7 +307,7 @@ export const routes = [
       if (body.filing && !result.moved.isDir) await learnFolder(archiveDir, result.moved.from, result.moved.to, body.filing).catch(() => {});
       // Discoveries and conversations about it go along, and the work asked of agents on it. The note is in its new place by now, whatever comes of that.
       await followRules(archiveDir, result.moved.from, result.moved.to, null, null, linkRevisions).catch(() => {});
-      await renamedInAsked(archiveDir, result.moved.from, result.moved.to).catch(() => {});
+      await loadAsked().then(({ renamedInAsked }) => renamedInAsked(archiveDir, result.moved.from, result.moved.to)).catch(() => {});
       const followed = await refsFollow(archiveDir, result.moved).catch(() => []);
       const told = [...followed, ...(result.updatedBeyond || []).map((f) => f.path)];
       if (told.length) await notifyArchiveChanged(archiveDir, told).catch(() => {});
@@ -438,7 +429,7 @@ export const routes = [
       const sync = parseBoolParam(query.get('sync'), false);
       const result = await resolveLink(archiveDir, target, from, { sync });
       const meant = /^\.\.?\//.test(target) ? path.posix.join(path.posix.dirname(from), target) : target; // from where the link stands
-      const chapter = result.resolvedPath ? null : await movedChapter(archiveDir, meant).catch(() => null);
+      const chapter = result.resolvedPath ? null : await loadObsidian().then(({ movedChapter }) => movedChapter(archiveDir, meant)).catch(() => null);
       sendJson(res, 200, chapter ? { ...result, chapter } : result);
     },
   },
@@ -565,6 +556,7 @@ export const routes = [
       if (typeof body.vaultPath !== 'string' || !body.vaultPath.trim()) {
         throw httpError(400, 'Vault path is required.');
       }
+      const { dryRunObsidianVault } = await loadObsidian();
       const result = await dryRunObsidianVault(archiveDir, { vaultPath: body.vaultPath });
       sendJson(res, 200, result);
     },
@@ -573,6 +565,14 @@ export const routes = [
     method: 'POST',
     path: '/api/notes/import/obsidian/run',
     async handler(req, res, { archiveDir, query, readJsonBody, httpError, sendJson }) {
+      const {
+        recordObsidianImportFailure,
+        registerPendingObsidianImport,
+        validateObsidianVaultPath,
+        validateFolderChoices,
+        releasePendingObsidianImport,
+        importObsidianVault,
+      } = await loadObsidian();
       const body = await readJsonBody(req);
       if (typeof body.vaultPath !== 'string' || !body.vaultPath.trim()) {
         const err = httpError(400, 'Vault path is required.');
@@ -641,6 +641,7 @@ export const routes = [
     method: 'POST',
     path: '/api/notes/import/obsidian/stop',
     async handler(_req, res, { archiveDir, sendJson }) {
+      const { stopObsidianImport } = await loadObsidian();
       const state = stopObsidianImport(archiveDir);
       sendJson(res, 200, state);
     },
@@ -649,6 +650,7 @@ export const routes = [
     method: 'GET',
     path: '/api/notes/import/obsidian/progress',
     async handler(_req, res, { archiveDir, sendJson }) {
+      const { getObsidianImportProgress } = await loadObsidian();
       const progress = getObsidianImportProgress(archiveDir);
       sendJson(res, 200, progress);
     },
@@ -664,6 +666,7 @@ export const routes = [
     method: 'GET',
     path: '/api/notes/import/obsidian/reports',
     async handler(_req, res, { archiveDir, sendJson }) {
+      const { listObsidianReports } = await loadObsidian();
       const reports = await listObsidianReports(archiveDir);
       sendJson(res, 200, { reports });
     },

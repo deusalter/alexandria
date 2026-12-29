@@ -15,6 +15,7 @@ import { checkChapter, mendPair } from './chapter-notes.mjs';
 import { forgetBylines } from '../connections/margin.mjs';
 import { roomOf } from '../agents/errands.mjs';
 import { notifyArchiveChanged, tellOfFiles } from '../archive.mjs';
+import { registerArchiveHook } from '../runtime-hooks.mjs';
 import { enterArchiveRequest } from '../archive-gate.mjs';
 import { atomicWriteJson, copyToTrash, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
@@ -592,3 +593,4 @@ export async function goOnAsked(archiveDir, ms, id) { const r = await getAsked(a
 /** When the app closes: the agents' processes end. */
 export async function closeAsked(archiveDir) { const room = theirs(archiveDir); room.closing = true; for (const it of room.at.values()) it.controller.abort(); await Promise.all([...room.at.values()].map((it) => it.done)); }
 export const forgetAsked = (archiveDir) => { works.delete(path.resolve(archiveDir)); };
+registerArchiveHook('asked', { close: closeAsked, forget: forgetAsked });
