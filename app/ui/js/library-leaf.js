@@ -14,7 +14,14 @@ const normal = s => fold(s).normalize('NFD').replace(/\p{M}/gu, '').replace(/[^\
 export function findBook(app, ctx, shelf) {
   const field = h('input', { placeholder: 'Find a book', 'aria-label': 'Find a book', 'aria-keyshortcuts': 'F', autocomplete: 'off', spellcheck: 'false' });
   const result = h('span', { role: 'status' });
+  const baseMatches = ctx.matches || null;
   let index, matches = [], at = 0;
+  const setMatches = list => {
+    const next = list ? new Set(list.map(x => x.id)) : baseMatches;
+    if (next === ctx.matches) return false;
+    ctx.matches = next;
+    return true;
+  };
   const step = by => {
     at = (at + by + matches.length) % matches.length;
     result.textContent = matches.length ? (at + 1) + ' / ' + matches.length : 'No match';
@@ -23,7 +30,10 @@ export function findBook(app, ctx, shelf) {
   field.addEventListener('input', () => {
     const q = normal(field.value);
     matches = []; at = 0; result.textContent = '';
-    if (!q) return;
+    if (!q) {
+      if (setMatches(null)) shelf._update?.({ ...ctx });
+      return;
+    }
     index ||= ctx.groups.flatMap(g => g.ids).map(id => {
       const w = A.get(id), title = normal(w.title);
       return { id, title, all: title + ' ' + normal([w.short, w.author, w.translator].join(' ')) };
@@ -32,11 +42,17 @@ export function findBook(app, ctx, shelf) {
     matches = index.filter(x => words.every(word => x.all.includes(word)));
     const exact = matches.findIndex(x => x.title === q);
     if (exact > 0) matches.unshift(...matches.splice(exact, 1));
+    setMatches(matches);
     step(0);
+    if (!matches.length) shelf._update?.({ ...ctx });
   });
   field.addEventListener('keydown', e => {
     if (e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return;
-    if (e.key === 'Escape') { field.value = ''; result.textContent = ''; matches = []; shelf.focus(); }
+    if (e.key === 'Escape') {
+      field.value = ''; result.textContent = ''; matches = [];
+      if (setMatches(null)) shelf._update?.({ ...ctx });
+      shelf.focus();
+    }
     else if (e.key === 'Enter') { if (matches.length) ctx.open(matches[at].id); }
     else if (matches.length && /^Arrow(Down|Up)$/.test(e.key)) step(e.key === 'ArrowDown' ? 1 : -1);
     else return;
