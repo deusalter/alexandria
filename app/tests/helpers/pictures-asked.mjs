@@ -1,6 +1,6 @@
 // What the three suites about agents and the pictures of your graph share: a page on a small archive, and an agent that is a
 // stand-in. What it is asked is kept in the page, and says() answers the last question.
-import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, importEpubApi } from '../ui-harness.mjs';
+import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, importEpubApi, nav } from '../ui-harness.mjs';
 import { keepComposition } from '../../server/compositions.mjs';
 
 export const MADE = { graph: 'cloisonne', title: 'Embers Under Glass', colours: { ember: '#e01404' }, pane: { colour: 'ember' } };
@@ -86,7 +86,6 @@ export async function askedFor(checks, { kept = false } = {}) {
 /** The graph, as Murmuration: what an agent puts on it can be told from what was there. */
 export async function atMurmuration({ page, srv, shows }) {
   await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#graph`);
-  await page.click('.gfoot-which');
-  await page.click('.mind-menu >> text=Murmuration');
+  await nav.graph(page, 'Murmuration');
   await shows('Murmuration', 'murmuration');
 }
