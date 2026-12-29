@@ -111,7 +111,11 @@ export function buildConversationPrompt({
   // Place & Anchored passage (fenced as untrusted material).
   const materialLines = knowsCtx?.isBook
     ? formatBookMaterialLines(knowsCtx, { anchor, wholePage: false, forExplain: false })
-    : (() => {
+    : knowsCtx?.isManuscript
+      ? formatManuscriptMaterialLines(knowsCtx, { anchor })
+      : knowsCtx?.isNote
+        ? formatNoteMaterialLines(knowsCtx, { anchor })
+        : (() => {
         const lines = [];
         if (anchor && typeof anchor === 'object') {
           if (anchor.title) lines.push(`Work / Title: ${anchor.title}`);
@@ -362,6 +366,58 @@ function formatBookMaterialLines(knowsCtx, { anchor = null, wholePage = false, f
     for (const b of knowsCtx.passageBlocks) {
       mat.push(`[${b.chapterTitle} · ¶${b.paragraphN}] ${b.text}`);
     }
+  }
+  return mat;
+}
+
+/**
+ * Shared formatter for Studio manuscript context gathered by `knows.mjs`.
+ */
+function formatManuscriptMaterialLines(knowsCtx, { anchor = null } = {}) {
+  if (!knowsCtx || !knowsCtx.isManuscript) return [];
+  const mat = [`Draft: ${knowsCtx.title || knowsCtx.manuscriptId}`];
+  if (anchor?.ref) mat.push(`Anchor ref: ${anchor.ref}`);
+  if (anchor?.quote) mat.push(`Chosen words: "${anchor.quote}"`);
+  if (Array.isArray(knowsCtx.earlierThreads) && knowsCtx.earlierThreads.length > 0) {
+    mat.push('', 'Earlier questions and answers in this draft (build on these, do not start over):');
+    for (const pt of knowsCtx.earlierThreads) mat.push(pt.text);
+  }
+  if (Array.isArray(knowsCtx.otherQuestions) && knowsCtx.otherQuestions.length > 0) {
+    mat.push('', 'Other earlier questions asked in this draft (newest first):');
+    for (const q of knowsCtx.otherQuestions) mat.push(`- ${q.text}`);
+  }
+  if (knowsCtx.chapterPlan?.text) {
+    mat.push('', `${knowsCtx.chapterPlan.title}:`, knowsCtx.chapterPlan.text);
+  }
+  if (Array.isArray(knowsCtx.namedNotes) && knowsCtx.namedNotes.length > 0) {
+    mat.push('', 'Notes named here:');
+    for (const n of knowsCtx.namedNotes) mat.push(`[${n.title}] ${n.text}`);
+  }
+  if (Array.isArray(knowsCtx.blocks) && knowsCtx.blocks.length > 0) {
+    mat.push('', 'Surrounding passages of this chapter:');
+    for (const b of knowsCtx.blocks) mat.push(`[${b.ref}] ${b.text}`);
+  }
+  return mat;
+}
+
+/**
+ * Shared formatter for Notes context gathered by `knows.mjs`.
+ */
+function formatNoteMaterialLines(knowsCtx, { anchor = null } = {}) {
+  if (!knowsCtx || !knowsCtx.isNote) return [];
+  const mat = [`Note: ${knowsCtx.title || anchor?.ref || ''}`];
+  if (anchor?.quote) mat.push(`Chosen words: "${anchor.quote}"`);
+  if (Array.isArray(knowsCtx.earlierThreads) && knowsCtx.earlierThreads.length > 0) {
+    mat.push('', 'Earlier questions and answers on this note (build on these, do not start over):');
+    for (const pt of knowsCtx.earlierThreads) mat.push(pt.text);
+  }
+  if (Array.isArray(knowsCtx.otherQuestions) && knowsCtx.otherQuestions.length > 0) {
+    mat.push('', 'Other earlier questions asked on this note (newest first):');
+    for (const q of knowsCtx.otherQuestions) mat.push(`- ${q.text}`);
+  }
+  if (Array.isArray(knowsCtx.blocks) && knowsCtx.blocks.length > 0) {
+    mat.push('', 'Note text:');
+    for (const b of knowsCtx.blocks) mat.push(`[${b.ref}] ${b.text}`);
   }
   return mat;
 }
