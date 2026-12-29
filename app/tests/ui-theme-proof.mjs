@@ -43,7 +43,7 @@ try {
     }
   });
   await runner.check('beside its details a book is its picture', async () => {
-    const p = await open(`#library/${id}/details`); await shelf(p); assert.equal(await p.locator('.p-words').count(), 0);
+    const p = await open(`#library/${id}/details?edit=1`); await shelf(p); assert.equal(await p.locator('.p-words').count(), 0);
     assert.equal(await p.locator('.st-book').getAttribute('aria-label').then((x) => !!x), true); await p.context().close();
   });
   await runner.check('the opening initial stands flush left and clear below, and short-title plates keep clear of the label above', async () => {

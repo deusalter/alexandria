@@ -82,7 +82,11 @@ async function bringStudied(isLast) {
   }
   for (const s of sources) out.push({ group: 'sources', of: s.workId, name: s.title, under: joined([s.author, s.year]), hash: '#sources/' + encodeURIComponent(s.id), text: s.text.flatMap(paras), folded: foldAll([s.title, s.short, s.author, s.year].join(' ')) });
   for (const x of out) x.inside = x.text.map(fold);
-  studied = out; if (searching() && field.value.trim()) look(false);
+  const changed = studied.length || out.length;
+  studied = out;
+  // A pending first letter will draw these results. An empty reply can also
+  // remove old results, but two empty lists have nothing to redraw.
+  if (changed && !soon && searching() && field.value.trim()) look(false);
 }
 const studies = () => studied.filter(x => !x.of || !A.get(x.of)); // a source that is a book in the Library is found as the book
 /** What you can do: the places, and the commands. */
@@ -922,7 +926,11 @@ export function searchFor(show = host.hidden, keepFocus = false, words = null, f
   host.append(h('div', { class: 'fi-field' }, field, browse, h('button', { type: 'button', class: 'word', onclick: () => searchFor(false) }, 'Close')), chips, h('div', { class: 'fi-body' }, list, see));
   const got = asked.get(typed); asked.clear(); if (got) stood = { words: typed, got }; // since you closed it, something may have been written or taken out
   study(); look(); field.focus(); field.select();
-  lastNotes().then(got => { recent = got; if (searching() && !terms.length) look(false); }).catch(() => {});
+  lastNotes().then(got => {
+    const changed = recent.length || got.length;
+    recent = got;
+    if (changed && !soon && searching() && !terms.length) look(false);
+  }).catch(() => {});
 
   asks = false;
   field.addEventListener('input', () => {

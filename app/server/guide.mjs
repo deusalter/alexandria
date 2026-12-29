@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { passageIn } from './import/place-marks.mjs';
 import { importEpubBuffer } from './epub.mjs';
 import { buildZip } from './export/zip.mjs';
 import { atomicWriteFile, atomicWriteJson, readJsonIfExists } from './fs-atomic.mjs';
@@ -120,8 +121,16 @@ async function follow(archiveDir, id, before, after) {
   const file = path.join(archiveDir, 'notes', id + '.jsonl');
   await enqueueWrite(archiveQueueKey(archiveDir, 'notes'), async () => {
     const lines = (await fs.readFile(file, 'utf8').catch((e) => { if (e.code === 'ENOENT') return ''; throw e; })).split(/\r?\n/).filter((l) => l.trim());
+    let locate;
     const kept = lines.map((line) => {
       let a; try { a = JSON.parse(line); } catch { return line; }
+      if (a.further) {
+        locate ||= passageIn(after);
+        const next = locate(a, went);
+        if (!next) return JSON.stringify({ ...a, waits: 'gone' });
+        const { waits, ...mark } = a;
+        return JSON.stringify({ ...mark, ...next, ...(a.block && { block: next.target }) });
+      }
       const at = [a.target, a.block, a.textId].find((x) => went[x]); if (!at) return line;
       const to = after.find((t) => t.id === went[a.textId]) || after.find((t) => went[at].startsWith(t.id)), all = [...to.blocks.filter((b) => b.id === went[at]), ...to.blocks, ...after.flatMap((t) => t.blocks)];
       const found = a.quote ? all.find((b) => b.text?.includes(a.quote)) : null;
