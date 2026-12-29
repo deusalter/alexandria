@@ -232,6 +232,7 @@ export function makeFlow(scroller, o) {
           if (dead || suspended || gen !== composeGen || active !== P || g !== geo || !P.page.isConnected) return;
         }
       }
+      while (!dead && !suspended && gen === composeGen && (leafBed.busy || hasSelection(P))) await new Promise((r) => setTimeout(r, 40));
       if (dead || suspended || gen !== composeGen || active !== P || g !== geo || !P.page.isConnected) return;
       P.setting = setting;
       for (const el of todo) el._late = false;
