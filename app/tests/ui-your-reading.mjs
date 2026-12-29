@@ -467,6 +467,59 @@ await check('Proof candle canvas reuses buffers cleanly across resize with zero 
   equal(again, first, 'restored viewport matches initial Proof canvas pixel for pixel');
 });
 
+await check('Legenda and Lucubration paint theme-matched unburnt wax at night and day', async () => {
+  const sampleWax = async (theme, light) => {
+    const p = await t.page('#library', { ready: '.lib-lead', w: 1440, h: 900, query: `?theme=${theme}&light=${light}` });
+    await p.clock.setFixedTime(new Date('2026-12-31T22:30:00Z'));
+    await p.evaluate(() => { location.hash = '#your-reading'; });
+    await p.waitForSelector('.cd-hit');
+    await p.waitForSelector('.cd-wax-left');
+    await p.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const stats = await p.evaluate(() => {
+      const c = document.querySelector('.cd-stage canvas');
+      const cr = c.getBoundingClientRect();
+      const lr = document.querySelector('.cd-wax-left').getBoundingClientRect();
+      const sx = c.width / cr.width, sy = c.height / cr.height;
+      const cx = Math.round((lr.left + lr.width / 2 - cr.left) * sx);
+      const y0 = Math.round((lr.bottom + 28 - cr.top) * sy);
+      const y1 = Math.min(c.height - 20, y0 + Math.round(140 * sy));
+      const halfW = Math.max(4, Math.round(12 * sx));
+      const ctx = c.getContext('2d', { willReadFrequently: true });
+      const data = ctx.getImageData(Math.max(0, cx - halfW), y0, halfW * 2, Math.max(10, y1 - y0)).data;
+      let warm = 0, chromaSum = 0, n = 0, lumaMin = 255, lumaMax = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        const a = data[i + 3];
+        if (a < 80) continue;
+        const r = data[i], g = data[i + 1], b = data[i + 2];
+        const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+        if (luma < lumaMin) lumaMin = luma;
+        if (luma > lumaMax) lumaMax = luma;
+        const ch = Math.max(r, g, b) - Math.min(r, g, b);
+        chromaSum += ch;
+        if (r - b >= 18) warm++;
+        n++;
+      }
+      return { n, avgChroma: n ? chromaSum / n : 0, warmFrac: n ? warm / n : 0, lumaSpan: lumaMax - lumaMin };
+    });
+    await p.context().close();
+    return stats;
+  };
+
+  const lgNight = await sampleWax('legenda', 'night');
+  ok(lgNight.n > 200, `Legenda night unburnt wax rendered (${lgNight.n} px)`);
+  ok(lgNight.avgChroma >= 18 && lgNight.lumaSpan >= 45, `Legenda night unburnt wax shows hatched colour & contrast (${JSON.stringify(lgNight)})`);
+
+  const lucNight = await sampleWax('lucubration', 'night');
+  ok(lucNight.n > 200, `Lucubration night unburnt wax rendered (${lucNight.n} px)`);
+  ok(lucNight.warmFrac >= 0.45 && lucNight.lumaSpan >= 55, `Lucubration night unburnt wax shows warm beeswax chiaroscuro (${JSON.stringify(lucNight)})`);
+
+  const lgDay = await sampleWax('legenda', 'day');
+  ok(lgDay.n > 200 && lgDay.avgChroma >= 12, `Legenda day unburnt wax rendered (${JSON.stringify(lgDay)})`);
+
+  const lucDay = await sampleWax('lucubration', 'day');
+  ok(lucDay.n > 200 && lucDay.warmFrac >= 0.35, `Lucubration day unburnt wax rendered (${JSON.stringify(lucDay)})`);
+});
+
 // Clean up any leftover month files created by readings(70)
 fs.rmSync(path.join(t.dir, 'reading', 'sessions'), { recursive: true, force: true });
 await t.finish();
