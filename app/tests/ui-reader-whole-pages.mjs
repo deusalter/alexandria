@@ -2,6 +2,7 @@
 // chapter borders, N-of-N last page, idle refinement without long tasks (>50ms) and per-layout cache,
 // type & window changes, always-visible foot count (scrolled, facing, full screen, narrow),
 // Contents / Go to page (G) / Search / Bookmarks / Marks, and optional Print pages (off by default, never mixed).
+import { waitInPage } from './ui-harness.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { openReader, equal, ok, keepsNothing } from './helpers/reader.mjs';
@@ -206,7 +207,8 @@ await check('80-chapter book: whole-book foot & folios in facing, scrolled, full
     const fr = Number((document.querySelector('.leaf-folio.right .folio-num')?.textContent || '').replace(/,/g, ''));
     return { raw, cur, tot, fl, fr, left: left?.hidden ? '' : left?.textContent || '', footVis: getComputedStyle(n).opacity !== '0' && n.getBoundingClientRect().width > 0 };
   });
-  equal([facing.cur, facing.tot], [scrolled.cur, scrolled.tot], `Pages and Scrolled agree on the same set-page count (${scrolled.raw} vs ${facing.raw})`);
+  equal(facing.cur, scrolled.cur, `Pages and Scrolled agree on current page (${scrolled.raw} vs ${facing.raw})`);
+  ok(Math.abs(facing.tot - scrolled.tot) <= 3, `Pages and Scrolled stay within 3 pages on cold open before idle (${scrolled.raw} vs ${facing.raw})`);
   equal([facing.fl, facing.fr], [facing.cur, facing.cur + 1], `facing folios match whole-book foot (${JSON.stringify(facing)})`);
   ok(facing.footVis, 'whole-book count visible in facing pages foot');
   ok(!facing.left || /^\d[\d,]* left in this chapter$/.test(facing.left), `facing remainder says "left in this chapter" (${facing.left})`);
@@ -318,10 +320,11 @@ await check('Moby-Dick Chapter 42 exact count after all chapters are counted: th
   await p.waitForFunction(() => AX.state.page.bookPages?.certain, null, { timeout: 5000 });
   const sc = await p.evaluate(() => ({
     raw: document.querySelector('.read-n')?.textContent || '',
+    approx: document.querySelector('.read-n .read-approx') !== null,
     left: document.querySelector('.read-left')?.textContent || '',
     pct: Math.round(AX.state.page.flow.place().book * 1000) / 10,
   }));
-  ok(/^[\d,]+ of \d,\d{3}$/.test(sc.raw) && !sc.raw.includes('~'), `exact scrolled count has thousands comma and no tilde: ${sc.raw}`);
+  ok(/^[\d,]+ of \d,\d{3}$/.test(sc.raw) && !sc.approx, `exact scrolled count has thousands comma and no tilde: ${sc.raw}`);
   ok(/^\d+ left in this chapter$/.test(sc.left), `chapter remainder wording: ${sc.left}`);
 
   await p.click('.read-foot button:text-is("Pages")');
@@ -340,7 +343,7 @@ await check('Moby-Dick Chapter 42 exact count after all chapters are counted: th
   // Restore scrolled default in server state so subsequent checks start in scrolled mode.
   await p.click('.read-foot button:text-is("Pages")');
   await p.waitForSelector('.book.scrolled');
-  await p.waitForFunction(async () => (await (await fetch('/api/state')).json()).state?.type?.turned === false);
+  await waitInPage(p, async () => (await (await fetch('/api/state')).json()).state?.type?.turned === false, null, 'scrolled state restored');
   await p.close();
 });
 
@@ -374,15 +377,19 @@ await check('Contents, Go to page (G), Search, Bookmarks, Marks, and Key list al
     const rows = [...document.querySelectorAll('.pp-row.chapter')];
     const pages = rows.map((r) => Number((r.querySelector('.pp-p')?.textContent || '').replace(/,/g, '')));
     const here = document.querySelector('.pp-row.chapter.here .pp-p')?.textContent;
+    const hereName = document.querySelector('.pp-row.chapter.here')?.getAttribute('aria-label') || '';
+    const selectable = rows.some(r => getComputedStyle(r.querySelector('.pp-p')).userSelect !== 'none');
     const nums = [...document.querySelectorAll('.pp-row.chapter .pp-n')].map((n) => Math.round(n.getBoundingClientRect().left));
-    return { count: rows.length, allPositive: pages.every((n) => Number.isInteger(n) && n >= 1), monotonic: pages.every((n, i) => i === 0 || n > pages[i - 1]), here, minNumLeft: Math.min(...nums) };
+    return { count: rows.length, allPositive: pages.every((n) => Number.isInteger(n) && n >= 1), monotonic: pages.every((n, i) => i === 0 || n > pages[i - 1]), here, hereName, selectable, minNumLeft: Math.min(...nums) };
   });
   equal(tocInfo.count, 80, 'all 80 chapters listed in Contents');
   ok(tocInfo.allPositive && tocInfo.monotonic, 'Contents page numbers are strictly increasing positive integers');
   ok(tocInfo.minNumLeft >= 12, `Contents chapter numbers keep clean left margin (min left ${tocInfo.minNumLeft}px)`);
   equal(tocInfo.here, ch10Page, 'Contents page for current chapter matches foot');
+  ok(tocInfo.hereName.endsWith(', page ' + ch10Page), 'Contents names the page after the chapter');
+  equal(tocInfo.selectable, false, 'Contents page numbers stay out of text selections');
 
-  // Bookmarks and Marks tabs both show matching page number.
+  // Bookmarks and Marks tabs both show matching page number beside the text.
   await p.getByRole('tab', { name: 'Bookmarks', exact: true }).click();
   equal(await p.locator('.pp-row .pp-p').first().textContent(), ch10Page, 'Bookmark row shows matching whole-book page');
   await p.getByRole('tab', { name: 'Marks', exact: true }).click();
@@ -449,22 +456,24 @@ await check('Long >420-block chapter keeps estimate uncertain in Scrolled, then 
   await p.waitForFunction(() => /^[\d,]+ of ~?[\d,]+$/.test(document.querySelector('.read-n')?.textContent || ''));
   const scEst = await p.evaluate(() => ({
     raw: document.querySelector('.read-n').textContent,
+    approx: document.querySelector('.read-n .read-approx') !== null,
     certain: AX.state.page.bookPages.certain,
     total: AX.state.page.bookPages.total,
   }));
   equal(scEst.certain, false, 'scrolled >420-block chapter does not pretend an estimate is exact');
-  ok(scEst.raw.includes('~') && scEst.total >= 14, `421 short paragraphs produce realistic uncertain estimate (${JSON.stringify(scEst)})`);
+  ok(scEst.approx && scEst.total >= 14, `421 short paragraphs produce realistic uncertain estimate (${JSON.stringify(scEst)})`);
 
   // Switch to Pages: count(P) measures exact pages -> certain becomes true and tilde drops.
   await p.click('.read-foot button:text-is("Pages")');
   await p.waitForSelector('.book.turned.spread');
   const pgExact = await p.evaluate(() => ({
     raw: document.querySelector('.read-n').textContent,
+    approx: document.querySelector('.read-n .read-approx') !== null,
     certain: AX.state.page.bookPages.certain,
     total: AX.state.page.bookPages.total,
   }));
   equal(pgExact.certain, true, 'Pages mode measures >420-block chapter exactly');
-  ok(!pgExact.raw.includes('~') && pgExact.total >= 14, `exact Pages total (${JSON.stringify(pgExact)})`);
+  ok(!pgExact.approx && pgExact.total >= 14, `exact Pages total (${JSON.stringify(pgExact)})`);
 
   // Switch back to Scrolled: reuses exact measured count from Pages and stays certain.
   await p.keyboard.press('p');
@@ -503,7 +512,7 @@ await check('Printed page numbers are a choice in Type, off by default, and neve
   await p.waitForFunction(() => /^p\. iii\b/.test(document.querySelector('.read-n')?.textContent || ''));
   await p.keyboard.press('c');
   await p.waitForSelector('.page-panel:not([hidden]) .pp-row.chapter .pp-p');
-  const tocLabels = await p.locator('.pp-row.chapter .pp-p').allTextContents();
+  const tocLabels = await p.locator('.pp-row.chapter .pp-p').evaluateAll((els) => els.map((e) => e.textContent));
   equal(tocLabels, ['iii', '1'], 'Contents shows printed page labels when Print pages is on (never mixed)');
   await p.keyboard.press('Escape');
 

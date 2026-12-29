@@ -226,23 +226,32 @@ const isNarrowMargin = P => {
   const w = P.left.getBoundingClientRect().width;
   return w < NARROW_MARGIN_PX;
 };
+const piecesOf = (o, target) => [target, ...(o.mark?.rest || [])].flatMap(m => [...m.getClientRects()]).filter(r => r.width > 0 && r.height > 0);
+/** Pages that are turned stand side by side: the ones before and after the open ones lie beyond the edges of the column. */
+const inSight = (rects, P) => { const col = P.col.getBoundingClientRect(); return rects.filter(r => { const x = (r.left + r.right) / 2; return x > col.left && x < col.right; }); };
 /** Bounding rect of the chosen words (or block) for anchoring a leaf. */
 function anchorRectOf(o) {
   const target = o.mark || o.about?.block;
   if (!target || !target.isConnected) return null;
   // The words can stand in several pieces: the lines of a stanza, or on both sides of a word in italics.
-  let rects = [target, ...(o.mark?.rest || [])].flatMap(m => [...m.getClientRects()]).filter(r => r.width > 0 && r.height > 0);
+  let rects = piecesOf(o, target);
   if (!rects.length) return target.getBoundingClientRect();
   const host = o.about?.P?.col?.closest('.reading-host.turning')?.getBoundingClientRect();
-  if (host) { // of words that run over to the other page, those on the page where they begin
-    const half = host.left + host.width / 2, left = r => (r.left + r.right) / 2 < half;
-    rects = rects.filter(r => left(r) === left(rects[0]));
+  if (host) { // of words that run over to another page, those on the page where they begin, of the two that are open
+    const half = host.left + host.width / 2, left = r => (r.left + r.right) / 2 < half, seen = inSight(rects, o.about.P);
+    if (seen.length) rects = seen.filter(r => left(r) === left(seen[0]));
   }
   const left = Math.min(...rects.map(r => r.left));
   const top = Math.min(...rects.map(r => r.top));
   const right = Math.max(...rects.map(r => r.right));
   const bottom = Math.max(...rects.map(r => r.bottom));
   return { left, top, right, bottom, width: right - left, height: bottom - top };
+}
+/** You have gone on: what it is about stands on neither of the open pages, or not on the page at all any more. */
+function goneFrom(o) {
+  const target = o.mark || o.about?.block, P = o.about?.P;
+  if (!target || !P?.col) return false;
+  return !target.isConnected || Boolean(P.col.closest('.reading-host.turning')) && !inSight(piecesOf(o, target), P).length;
 }
 /** Page column bounds so a leaf in facing pages stays on the page the chosen words stand on. */
 function pageBoundsOf(P, about, rect) {
@@ -433,7 +442,13 @@ export function askOnRedraw(stays) {
 /** The page a dialogue belongs to. Without a margin it belongs to the place, whatever you choose there next. */
 const whereOf = about => state.route.surface + (about.P || about.ref?.startsWith('note:') ? '/' + (state.route.arg || '') : '');
 // A Reader writes its own address as you read on: the page is the same one, and the dialogue still belongs to it.
-on('address', () => { if (open) open.hash = whereOf(open.about); if (quickAbout) quickAt = whereOf(quickAbout); });
+on('address', () => { if (open) open.hash = whereOf(open.about); if (quickAbout) { quickAt = whereOf(quickAbout); goesOn(); } });
+/** You turn the page: a quick question stays with its words, where they go on, and closes when they are gone. */
+function goesOn(e) {
+  if (!quickHeld || e?.target.closest?.('.qk-leaf')) return; // the answer itself is scrolled
+  if (goneFrom(quickHeld)) closeQuickAsk();
+  else if (quickHeld.about.P?.col.closest('.reading-host.turning')) quickHeld.leaf?.place({ refit: true });
+}
 // A note you ask about takes another name: the question is about it as it was, and is asked by that name.
 on('notes:renamed', ({ by }) => {
   const now = ref => { const to = /^note:/.test(ref || '') && by(ref.slice(5)); return to ? 'note:' + to : ref; };
@@ -655,7 +670,7 @@ async function workOn(o, q, a) {
   } catch (e) { if (open === o) draw(o, e.message); else toast(e.message); }
 }
 
-let quickAbout = null, quickAt = ''; // what the quick question is about, and the page it was asked on
+let quickAbout = null, quickAt = '', quickHeld = null; // what the quick question is about, the page it was asked on, and its marked words
 /** Quick Ask (Shift+A in Reader, Alt+Shift+A elsewhere): one line at the chosen words in the shared leaf. */
 export async function openQuickAsk() {
   const about = passage();
@@ -671,8 +686,9 @@ export async function openQuickAsk() {
   if (mark) getSelection().removeAllRanges();
   document.querySelectorAll('.selbar').forEach(b => { b.hidden = true; });
   const holder = { about, mark };
-  quickAbout = about; quickAt = whereOf(about);
-  startQuickAsk({
+  quickAbout = about; quickAt = whereOf(about); quickHeld = holder;
+  document.addEventListener('scroll', goesOn, { capture: true, passive: true });
+  holder.leaf = startQuickAsk({
     agent,
     anchor: () => anchorRectOf(holder),
     bounds: () => pageBoundsOf(about.P, about, anchorRectOf(holder)),
@@ -709,9 +725,10 @@ export async function openQuickAsk() {
       refresh().catch(() => {});
     },
     onClose({ kept }) {
+      if (quickHeld === holder) { quickAbout = quickHeld = null; document.removeEventListener('scroll', goesOn, true); }
       if (!kept && mark) mark = unmark(mark);
     },
-  });
+  }).leaf;
 }
 
 export function openAsk({ direct = false } = {}) {

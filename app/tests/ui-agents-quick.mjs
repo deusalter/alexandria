@@ -230,6 +230,37 @@ try {
     await page.waitForSelector('.qk-leaf');
     await page.evaluate(async () => (await import('/ui/js/router.js')).go('#library'));
     await page.waitForSelector('.qk-leaf', { state: 'detached' });
+
+    // Words at the foot of the right page that go on after you turn it: only those in sight count.
+    const long = await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'A Long Watch', author: 'Ann Pell', chapters: [{ title: 'Night', body: Array.from({ length: 40 }, (_, i) => 'Hour ' + i + ': the lamp was trimmed and the glass was turned, and nobody on the wall had anything to tell the others. '.repeat(4 + i % 3)) }] }), 'watch.epub');
+    await page.evaluate(async id => { await (await import('/ui/js/archive.js')).refresh(); (await import('/ui/js/router.js')).go('#reader/' + id); }, long.work.id);
+    await page.waitForFunction(() => document.querySelector('.book .column')?.innerText.includes('Hour 3'));
+    assert.ok(await page.evaluate(() => {
+      const col = document.querySelector('.book .column').getBoundingClientRect(), all = document.createTreeWalker(document.querySelector('.book .column'), NodeFilter.SHOW_TEXT), r = document.createRange();
+      const left = (n, i) => { r.setStart(n, i); r.setEnd(n, i + 1); return r.getClientRects()[0]?.left ?? -1; };
+      while (all.nextNode()) {
+        const n = all.currentNode; if (n.length < 120 || !n.parentElement.closest('[data-block]')?._text) continue;
+        if (left(n, 0) > col.right || left(n, n.length - 2) < col.right) continue;
+        let at = 0; while (left(n, at) < col.right) at++;
+        if (at < 30 || n.length - at < 30) continue;
+        const range = document.createRange(); range.setStart(n, at - 30); range.setEnd(n, at + 30); const s = getSelection(); s.removeAllRanges(); s.addRange(range); return true;
+      }
+    }), 'a paragraph goes on after the right page');
+    await page.keyboard.press('Shift+A');
+    await page.waitForSelector('.qk-leaf .qk-line:focus');
+    await page.keyboard.type('What is this?');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.qk-leaf .qk-keep');
+    is = await covers('.qk-leaf');
+    const room = await page.evaluate(() => { const b = document.querySelector('.qk-leaf').getBoundingClientRect(); return { high: b.height, side: b.left > innerWidth / 2 }; });
+    assert.ok(!is.over && room.side && room.high > 200, JSON.stringify({ is, room }));
+    // It goes with its words when you turn the page, and closes when they are gone.
+    await page.keyboard.press('ArrowRight');
+    await page.waitForFunction(() => { const b = document.querySelector('.qk-leaf').getBoundingClientRect(); return b.right < innerWidth / 2; });
+    is = await covers('.qk-leaf');
+    assert.ok(!is.over, 'on the next page ' + JSON.stringify(is));
+    await page.keyboard.press('ArrowRight');
+    await page.waitForSelector('.qk-leaf', { state: 'detached' });
     await page.setViewportSize({ width: 1280, height: 800 });
     page.off('pageerror', heard);
     assert.deepEqual(thrown, []);

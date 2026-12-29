@@ -30,9 +30,9 @@ await check('turning leaf shows reverse page on unified ground, anti-aliased cre
     await p.waitForSelector('.book.turned.spread');
     await p.evaluate(() => document.fonts.ready);
     await p.waitForFunction(() => AX.state.page.sheets >= 2);
-    const info = await p.evaluate(async () => {
+    // Inspect the synchronous pose before a font or resize event can land it.
+    const info = await p.evaluate(() => {
       AX.state.page.flow.poseLeaf(0.50, 1);
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       const st = document.querySelector('.leaf-stage');
       const backCol = st.querySelector('.leaf-back-leaf .leaf-col');
       const backLeaf = st.querySelector('.leaf-back-leaf');

@@ -9,7 +9,7 @@ const opening = (load, ...only) => ({ load, only });
 
 export const places = {
   morning: opening(() => import('./morning.js'), 'morning', 'library', 'stand', 'details'), // the page a day can open on: your shelf lies behind it
-  library: opening(() => import('./library.js'), 'library', 'stand', 'details'),
+  library: opening(() => import('./library.js'), 'library', 'stand'),
   // A saved place can open directly in the Reader. Include its side panels,
   // evidence picker and chapter notes even before the first idle callback.
   reader: opening(() => import('./reader.js'), 'page', 'desk', 'citing', 'team', 'library', 'stand', 'details',
