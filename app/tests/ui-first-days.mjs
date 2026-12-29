@@ -2,86 +2,76 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { equal, ok, openReader } from './helpers/reader.mjs';
 
-const moby = 'w-moby-dick', walden = 'w-walden-and-on-the-duty-of-civil-disobedience';
-const frank = 'w-frankenstein';
+const moby = 'w-moby-dick', walden = 'w-walden-and-on-the-duty-of-civil-disobedience', frank = 'w-frankenstein';
 const t = await openReader([moby, walden, frank]);
 const folder = path.join(t.dir, 'reading', 'sessions');
 fs.mkdirSync(folder, { recursive: true });
+
 function sitting(book, day, hour, from) {
   const dir = path.join(t.dir, 'books', book, 'text');
   const chapter = fs.readdirSync(dir).filter(f => f.endsWith('.json'))
     .map(f => JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'))).find(c => c.words > 1200);
   const start = Date.UTC(2026, 11, day, hour);
-  return { id: book + '-' + day + '-' + hour, book, chapter: chapter.id,
-    start: new Date(start).toISOString(), end: new Date(start + 120000).toISOString(),
-    from, to: from + 400, kind: 'read', words: 400, seconds: 120, paceSeconds: 120, paceWords: 400, pages: 1.6, printed: false };
+  return {
+    id: book + '-' + day + '-' + hour, book, chapter: chapter.id,
+    start: new Date(start).toISOString(), end: new Date(start + 420000).toISOString(),
+    from, to: from + 1500, kind: 'read', words: 1500, seconds: 420, paceSeconds: 420, paceWords: 1500, pages: 6, printed: false,
+  };
 }
+
 const rows = [sitting(walden, 24, 19, 0)];
 const save = () => fs.writeFileSync(path.join(folder, '2026-12.jsonl'), rows.map(r => JSON.stringify(r)).join('\n') + '\n');
 save();
-await t.runner.check('one evening names the book and omits the day count', async () => {
-  const p = await t.page('#your-reading', { ready: '.yr-cord' });
-  equal(await p.locator('.yr-band').count(), 1, 'one passage');
-  ok(/2 minutes\s+with Walden/.test(await p.innerText('.yr-sentence')), 'time and book');
-  equal(await p.locator('.yr-dates').count(), 0, 'no date strip');
-  ok(!/\b1 day\b/.test(await p.innerText('.yr-evening')), 'no day count');
+
+await t.runner.check('one evening frames a single candle calmly without an empty calendar', async () => {
+  const p = await t.page('#library', { ready: '.lib-lead' });
+  await p.clock.setFixedTime(new Date('2026-12-24T22:00:00Z'));
+  await p.evaluate(() => { location.hash = '#your-reading'; });
+  await p.waitForSelector('.cd-hit');
+  equal(await p.locator('.cd-hit').count(), 1, 'one candle');
+  equal(await p.locator('.cd-months').count(), 0, 'no month strip');
+  ok((await p.innerText('.cd-callouts')).includes('Walden'), 'names the book');
 });
+
 rows.unshift(sitting(moby, 22, 17, 0), sitting(moby, 24, 18, 100));
-rows.push(sitting(walden, 24, 20, 800));
+rows.push(sitting(frank, 23, 19, 0));
 save();
-await t.runner.check('two days apart, two books one evening and two passages with a gap', async () => {
-  const p = await t.page('#your-reading', { ready: '.yr-cord', query: '?theme=legenda' });
-  const volume = p.locator('.yr-chosen'), sentence = p.locator('.yr-sentence');
-  await p.waitForFunction(() => document.querySelectorAll('.yr-band').length === 3);
-  equal(await volume.locator('.yr-band').count(), 2, 'the unread gap is left blank');
-  ok(/4 minutes\s+with Walden/.test(await sentence.innerText()), 'only time in this book');
-  equal(await p.locator('.yr-dates [aria-pressed=true] span').innerText(), '6 min', 'whole evening');
-  ok(!(await p.innerText('.yr-detail')).includes('words a minute'), 'four minutes do not establish pace');
-  equal(await p.locator('.yr-detail .yr-dates button').count(), 2, 'only reading days, separate from the shelf');
-  const other = p.locator('button.yr-volume');
-  await other.press('Enter');
-  ok(/2 minutes\s+with Moby/.test(await sentence.innerText()), 'other book');
-  await p.locator('.yr-dates [aria-pressed=true]').press('ArrowLeft');
-  ok((await p.innerText('.yr-when')).includes('22 December'), 'previous day');
-  await p.locator('.yr-dates [aria-pressed=true]').press('ArrowRight');
-  ok((await sentence.innerText()).includes('Walden'), 'newest book');
-  const ranges = await p.evaluate(async () => {
-    const { bands } = await import('/ui/reading/first-days.js');
-    const chapters = [{ id: 'a', words: 300 }, { id: 'b', words: 700 }];
-    const row = { chapter: 'b', from: 100, to: 400, words: 300 };
-    return bands(chapters, [row, { ...row, chapter: 'gone' }, { ...row, to: 800 }, { ...row, words: 0 }]);
-  });
-  equal(JSON.stringify(ranges), '[[0.4,0.7]]', 'whole book positions, only known passages');
+
+await t.runner.check('a three-day beginning renders cleanly across all eleven themes without overflow or errors', async () => {
+  const errs = [];
+  const p = await t.page('#library', { ready: '.lib-lead', query: '?theme=proof' });
+  p.on('pageerror', e => errs.push(e.message));
+  await p.clock.setFixedTime(new Date('2026-12-24T22:00:00Z'));
+  await p.evaluate(() => { location.hash = '#your-reading'; });
+  await p.waitForSelector('.cd-hit');
+  equal(await p.locator('.cd-hit').count(), 3, 'three candles');
+
+  for (const theme of ['proof', 'mordant', 'legenda', 'zwischenraum', 'lucubration', 'engine', 'fairsheet', 'glossa', 'habitus', 'selvedge', 'tacet']) {
+    for (const light of ['day', 'night']) {
+      await p.evaluate(async ([th, lt]) => {
+        await window.AX.userSetTheme(th);
+        await window.AX.setLight(lt);
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      }, [theme, light]);
+      const geom = await p.evaluate(() => {
+        const page = document.querySelector('.cd-page');
+        const canvas = document.querySelector('.cd-canvas');
+        const info = document.querySelector('.cd-book-info')?.getBoundingClientRect();
+        return {
+          theme: document.documentElement.dataset.theme,
+          light: document.documentElement.dataset.light,
+          w: canvas?.width || 0,
+          h: canvas?.height || 0,
+          fits: !info || info.bottom <= window.innerHeight + 2,
+          noXOverflow: page.scrollWidth <= page.clientWidth + 2,
+        };
+      });
+      equal(geom.theme, theme, `theme ${theme}`);
+      equal(geom.light, light, `light ${light}`);
+      ok(geom.w > 200 && geom.h > 200 && geom.fits && geom.noXOverflow, `${theme}/${light}: ${JSON.stringify(geom)}`);
+    }
+  }
+  equal(errs.length, 0, 'no page errors: ' + errs.join('; '));
 });
-for (const day of [17, 18, 19, 20]) rows.push(sitting(frank, day, 19, 0));
-save();
-for (const theme of ['mordant', 'legenda', 'habitus', 'glossa', 'tacet', 'engine', 'lucubration', 'proof', 'selvedge', 'fairsheet', 'zwischenraum']) {
-  await t.runner.check('the book and its mark fit beside the sitting in ' + theme, async () => {
-    const p = await t.page('#your-reading', { ready: '.yr-cord', query: '?theme=' + theme });
-    equal(await p.locator('.yr-dates button').count(), 6, 'six dates');
-    equal(await p.locator('.yr-volume').count(), 3, 'one cover per book');
-    const layout = await p.evaluate(async () => {
-      await document.fonts.ready;
-      const rect = s => document.querySelector(s).getBoundingClientRect();
-      const book = rect('.yr-chosen'), mark = rect('.yr-cord [data-book]'), detail = rect('.yr-detail');
-      const title = document.querySelector('button.yr-volume .lib-cover em').firstChild;
-      const at = title.data.indexOf(';'), word = document.createRange();
-      word.setStart(title, 0); word.setEnd(title, at + 1);
-      const label = title.parentElement;
-      const intact = at > 0 && word.getClientRects().length === 1 && word.getBoundingClientRect().width <= label.parentElement.clientWidth;
-      return { theme: document.documentElement.dataset.theme, intact, larger: book.width > rect('button.yr-volume').width,
-        separated: book.right < mark.left && mark.right < detail.left, aboveShelf: mark.bottom <= book.bottom,
-        visible: detail.bottom <= innerHeight };
-    });
-    equal(layout.theme, theme, 'theme');
-    ok(layout.intact && layout.larger && layout.separated && layout.aboveShelf && layout.visible, JSON.stringify(layout));
-  });
-}
-rows.push(sitting(moby, 16, 19, 0));
-save();
-await t.runner.check('seven days use the whole calendar', async () => {
-  const p = await t.page('#your-reading', { ready: '.yr-mark' });
-  equal(await p.locator('.yr-evening').count(), 0, 'no short history');
-  equal(await p.locator('.yr-mark').count(), 7, 'all days present');
-});
+
 await t.finish();
