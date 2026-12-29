@@ -298,7 +298,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     stage.replaceChildren(h('div', { style: { height: (p.over || 0) + 'px' } }), ...rows.map(r => r.el), h('div', { style: { height: look.sag + 'px' } }));
     let top = standAgain(p, was, s);
     if (bring && p.scrolls) {
-      const r = rowByBook.get(now.selected);
+      const r = rowByBook.get(now.selected || now.cursor);
       if (r) { const to = standAt(p, r.i, top); if (to != null) top = to; }
     }
     const viewH = roomNow().case || el.clientHeight;
@@ -326,7 +326,8 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     stood = Math.min(to, el.scrollHeight - el.clientHeight); el.scrollTo({ top: to, behavior: glide ? 'smooth' : 'auto' }); holdStill(); if (!glide) fillNear(stood, H); // no empty shelf for a moment after a jump
   }
   function draw(first, resized) { // in a window of another size you go on seeing what you saw, and the chosen book too if you saw it
-    const was = p, mode = p && p.mode, s = resized ? stood : el.scrollTop, bring = was ? !resized || seenAt(was, now.selected, s) : now.selected !== now.unseen;
+    const focusId = now.selected || now.cursor;
+    const was = p, mode = p && p.mode, s = resized ? stood : el.scrollTop, bring = was ? !resized || seenAt(was, focusId, s) : focusId !== now.unseen;
     layout();
     if (p.mode === 'case') stood = drawCase(was, s, bring);
     else { if (watch) { watch.disconnect(); watch = null; rows = []; rowByEl = new WeakMap(); rowByBook = new Map(); } if (mode === 'case' || first) { stage.replaceChildren(); shown.clear(); } drawRow(); stood = el.scrollTop; }
@@ -340,7 +341,8 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
   el._update = c => {
     const same = c.all === now.all && c.groups === now.groups && c.preview === now.preview; now = c;
     if (!p) return;
-    if (p.mode === 'case' && same && !c.alone) { const r = rowByBook.get(c.selected); if (r && !r.done) fill(r); /* the chosen book is there at once, to be said */ mark(); bringIn(c.selected, true, c.first); } else draw(); // alone: the book beside its details, which change
+    const focusId = c.selected || c.cursor;
+    if (p.mode === 'case' && same && !c.alone) { const r = rowByBook.get(focusId); if (r && !r.done) fill(r); /* the chosen book is there at once, to be said */ mark(); bringIn(focusId, true, c.first); } else draw(); // alone: the book beside its details, which change
   };
   el._beside = (id, by) => (p ? beside(p, id, by) : null);
   el._rows = () => (p && p.mode === 'case' ? { p, rowH: p.rowH, over: p.over || 0 } : null);

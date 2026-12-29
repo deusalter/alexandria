@@ -433,7 +433,7 @@ export function shelf(el, ctx) {
     stage.replaceChildren(h('div', { style: { height: (p.over || 0) + 'px' } }), ...rows.map((r) => r.el));
     let top = standAgain(p, was, s);
     if (bring && p.scrolls) {
-      const r = rowByBook.get(now.selected);
+      const r = rowByBook.get(now.selected || now.cursor);
       if (r) { const to = standAt(p, r.i, top); if (to != null) top = to; }
     }
     const viewH = (now.room ? now.room().case : el.clientHeight) || el.clientHeight;
@@ -462,7 +462,8 @@ export function shelf(el, ctx) {
   }
 
   function draw(first, resized) { // in a window of another size you go on seeing what you saw, and the chosen book too if you saw it
-    const was = p, mode = p && p.mode, s = resized ? stood : el.scrollTop, bring = was ? !resized || seenAt(was, now.selected, s) : now.selected !== now.unseen;
+    const focusId = now.selected || now.cursor;
+    const was = p, mode = p && p.mode, s = resized ? stood : el.scrollTop, bring = was ? !resized || seenAt(was, focusId, s) : focusId !== now.unseen;
     layout();
     if (p.mode === 'case') stood = drawCase(was, s, bring);
     else { if (watch) { watch.disconnect(); watch = null; rows = []; rowByEl = new WeakMap(); rowByBook = new Map(); } if (mode === 'case' || first) stage.replaceChildren(); drawRow(); stood = el.scrollTop; }
@@ -478,18 +479,21 @@ export function shelf(el, ctx) {
     }
   };
   el._update = (c) => {
-    const was = now, same = c.all === was.all && c.groups === was.groups && c.preview === was.preview; const before = el._chosen;
-    now = c; el._chosen = c.selected;
+    const was = now, same = c.all === was.all && c.groups === was.groups && c.preview === was.preview;
+    const before = el._chosen, beforeCursor = el._cursor;
+    const focusId = c.selected || c.cursor;
+    now = c; el._chosen = c.selected; el._cursor = c.cursor;
     if (!p) return;
-    if (same && before === c.selected && c.matches === was.matches && c.bind && !c.first && sizeNow() === size) return;
+    if (same && before === c.selected && beforeCursor === c.cursor && c.matches === was.matches && c.bind && !c.first && sizeNow() === size) return;
     if (p.mode === 'case' && same) {
       if (before !== c.selected) for (const id of new Set([before, c.selected])) { const r = rowOf(id); if (r && (r.done || id === c.selected)) paintCase(r); }
-      else { const r = rowOf(c.selected); if (r && !r.done) paintCase(r); }
+      const r = rowOf(focusId); if (r && !r.done) paintCase(r);
       syncDim();
-      bringIn(c.selected, true, c.first);
+      bringIn(focusId, true, c.first);
     } else draw();
   };
   el._chosen = ctx.selected;
+  el._cursor = ctx.cursor;
   el._beside = (id, by) => (p ? beside(p, id, by) : null);
   el._rows = () => (p && p.mode === 'case' ? { p, rowH: p.rowH, over: p.over || 0 } : null);
 

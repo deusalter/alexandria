@@ -670,7 +670,7 @@ await check('doubled TOC entry opened in chapter 5 agrees across Reader foot, Co
     r.id === 'w-moby-dick' && r.exact.every(Boolean) && r.exact.reduce((a, b) => a + b, 0) === facingTotal), 'facing count persisted');
 
   for (const [label, dest, waitSel] of [
-    ['Library shelf', '#library', '.page.library .lib-title'],
+    ['Library shelf', '#library', '.page.library .shelf [role=option]'],
     ['book page', '#library/w-moby-dick/details', '.bs-facts'],
     ['Your reading', '#your-reading', '.cd-book-title'],
   ]) {

@@ -91,6 +91,7 @@ export function createSampleEpub({
   title = 'The Northern Soundings',
   author = 'Clara Fenwick',
   year = '1894',
+  description = '',
   chapters = [
     {
       title: 'Chapter I. On Benchmarks',
@@ -135,7 +136,7 @@ export function createSampleEpub({
     <dc:title>${title}</dc:title>
     <dc:creator>${author}</dc:creator>
     <dc:language>en</dc:language>
-    <dc:date>${year}</dc:date>
+    <dc:date>${year}</dc:date>${description ? `\n    <dc:description>${description}</dc:description>` : ''}
   </metadata>
   <manifest>
     <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>

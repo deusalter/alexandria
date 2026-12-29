@@ -553,6 +553,9 @@ export function mergePreservedUserMeta(existingMeta, freshMeta) {
     }
   }
 
+  if (!merged.description && typeof existingMeta.description === 'string' && existingMeta.description.trim()) {
+    merged.description = existingMeta.description;
+  }
   if (!hasOwn(existingMeta, 'addedAt')) delete merged.addedAt; // it came before moments were kept, and has only its day
   merged.fingerprint = computeFingerprint(merged.title, merged.author);
   return merged;
