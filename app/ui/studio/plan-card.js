@@ -403,10 +403,12 @@ export function makePlanCards(o) {
     const wasOpen = opened.has(num);
     const view = o.view?.();
     if (focus && !wasOpen && view) {
+      const pos = view.state.selection.main.head;
+      const cr = view.coordsAtPos(pos), b = view.scrollDOM.getBoundingClientRect();
       returnSpots.set(num, {
-        pos: view.state.selection.main.head,
+        pos,
         snap: view.scrollSnapshot(),
-        scrollTop: view.scrollDOM.scrollTop,
+        offset: cr ? Math.max(0, Math.min(b.height - 24, cr.top - b.top)) : null,
       });
     }
     ensureChapterKnown(num);
@@ -550,19 +552,28 @@ export function makePlanCards(o) {
       const effects = [UPDATE_PLANS.of(revTick)];
       if (restore) effects.push(spot.snap);
       view.dispatch({ effects });
-      if (restore) view.scrollDOM.scrollTop = spot.scrollTop;
-      else view.requestMeasure();
+      if (!restore) view.requestMeasure();
     }
     if (returnFocus) o.onReturnFocus?.();
     if (restore && view && !dead) {
-      requestAnimationFrame(() => {
+      const land = (tries = 0) => {
         if (dead || opened.has(num) || view.state.selection.main.head !== spot.pos) return;
-        const r = view.coordsAtPos(spot.pos), b = view.scrollDOM.getBoundingClientRect();
-        const inView = Boolean(r && r.top >= b.top - 2 && r.bottom <= b.bottom + 2);
-        if (!inView || Math.abs(view.scrollDOM.scrollTop - spot.scrollTop) > 40) {
-          view.scrollDOM.scrollTop = spot.scrollTop;
+        const b = view.scrollDOM.getBoundingClientRect();
+        const r = view.coordsAtPos(spot.pos);
+        const want = spot.offset != null ? spot.offset : Math.round(b.height * 0.42);
+        if (!r) {
+          view.dispatch({ effects: [EditorView.scrollIntoView(spot.pos, { y: 'start', yMargin: Math.round(want) })] });
+          if (tries < 3) requestAnimationFrame(() => land(tries + 1));
+          return;
         }
-      });
+        const curOff = r.top - b.top;
+        const inView = r.top >= b.top - 2 && r.bottom <= b.bottom + 2;
+        if (!inView || Math.abs(curOff - want) > 20) {
+          view.scrollDOM.scrollTop += curOff - want;
+          if (tries < 2) requestAnimationFrame(() => land(tries + 1));
+        }
+      };
+      requestAnimationFrame(() => land(0));
     }
     o.onPlansChange?.();
   }
