@@ -167,7 +167,7 @@ export async function words(P, ctx) {
     if (!delta) return;
     const t = performance.now(), gap = t - lastWheelAt, abs = Math.abs(delta), dir = delta > 0 ? 1 : -1;
     const prevDir = lastDelta > 0 ? 1 : lastDelta < 0 ? -1 : 0, reversed = prevDir !== 0 && dir !== prevDir;
-    if (gap >= 260 || (gap >= 160 && (!padLocked || abs > Math.abs(lastDelta)))) { sum = 0; trackpad = false; padLocked = false; lastDelta = 0; }
+    if (gap >= 360 || (gap >= 160 && (!padLocked || abs > Math.abs(lastDelta)))) { sum = 0; trackpad = false; padLocked = false; lastDelta = 0; }
     const stepped = e.deltaMode !== 0 || (!horiz && e.deltaX === 0 && abs >= 80 && Number.isInteger(raw) && (abs % 50 === 0 || abs % 60 === 0) && (!lastDelta || gap >= 30));
     if (reversed) { sum = 0; padLocked = false; }
     if (stepped && !trackpad) {

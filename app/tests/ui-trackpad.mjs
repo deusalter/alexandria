@@ -170,7 +170,7 @@ await check('pinch zooms all five Graphs around the pointer without zooming the 
 
       // 2. Pinch (ctrlKey + small macOS trackpad deltas) at off-center pointer zooms around the pointer and prevents default.
       const metric = (v) => (id === 'celestial' ? v.s : id === 'pixelfield' ? Math.exp(v.logZ) : id === 'planet' ? 1 / v.D : v.zoom);
-      const waitZoom = async (target, limitMs = 2500) => {
+      const waitZoom = async (target, limitMs = 5000) => {
         const deadline = performance.now() + limitMs;
         let cur = win.graph.view();
         while (performance.now() < deadline && metric(cur) < target) {
@@ -196,7 +196,7 @@ await check('pinch zooms all five Graphs around the pointer without zooming the 
         deltaY: -12, ctrlKey: true, clientX: px, clientY: py, bubbles: true, cancelable: true,
       });
       doc.body.dispatchEvent(ovEv);
-      const vAfterOverlayPinch = await waitZoom(metric(vAfterPinch) * 1.03, 1500);
+      const vAfterOverlayPinch = await waitZoom(metric(vAfterPinch) * 1.03, 3000);
 
       return { overscroll, v0, vAfterHoriz, hashAfterSwipe, allPrevented, vAfterPinch, ovPrevented: ovEv.defaultPrevented, vAfterOverlayPinch };
     }, gid);

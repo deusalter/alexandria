@@ -1151,8 +1151,8 @@ export function mount(host, route, ctx) {
     const dir = delta > 0 ? 1 : -1;
     const prevDir = lastDelta > 0 ? 1 : lastDelta < 0 ? -1 : 0;
     const reversed = prevDir !== 0 && dir !== prevDir;
-    // A 160-250ms repaint stall inside a decaying inertia tail stays locked; a true rest or fresh stronger push unlocks.
-    if (gap >= 260 || (gap >= 160 && (!padLocked || abs > Math.abs(lastDelta)))) {
+    // A repaint stall inside a decaying inertia tail stays locked; a true rest or fresh stronger push unlocks.
+    if (gap >= 360 || (gap >= 160 && (!padLocked || abs > Math.abs(lastDelta)))) {
       rolled = 0; trackpad = false; padLocked = false; lastDelta = 0;
     }
 
