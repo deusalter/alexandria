@@ -1,4 +1,4 @@
-/* Selvedge — theme manifest, slots (hanging silk hanks, warp ornament, shuttle furniture)
+/* Selvedge — theme manifest, slots (dyed-silk cloth bindings, warp ornament, shuttle furniture)
    and presentation decorator. Ported from design/directions/09-wildcard. */
 import * as kit from '../../js/theme-kit.js';
 
@@ -8,12 +8,6 @@ const svgEl = (tag, attrs) => {
   const e = document.createElementNS(NS, tag);
   if (attrs) for (const k in attrs) e.setAttribute(k, attrs[k]);
   return e;
-};
-
-// Deterministic PRNG for silk strand organic twist and flyaways
-const mkRnd = s => () => {
-  s = (Math.imul(1664525, s) + 1013904223) >>> 0;
-  return s / 4294967296;
 };
 
 // Authentic 5-stop natural-dyed silk ramps (ported from 09-wildcard/silk.js)
@@ -57,110 +51,36 @@ const KIND_DYE = {
   travel: 'azur', cartography: 'azur',
   'memory arts': 'scarlet', archive: 'scarlet', reference: 'scarlet', art: 'scarlet',
 };
-const kindDye = w => w.mine ? 'rose' : (KIND_DYE[w.kind] || 'lime');
+const kindDye = w => (w.mine || String(w.id || '').startsWith('ms-')) ? 'rose' : (KIND_DYE[w.kind] || 'lime');
 export const dyeOf = w => (w ? kindDye(w) : 'rose');   // a manuscript is yours
 
-// Consistent hank facts derived directly from corpus fields
-function hankFacts(w, refTime) {
-  const pages = w.mine ? (w.words || 18000) / 300 : (w.pages || 240);
-  const notes = w.mine ? (w.chapters ? w.chapters.length * 7 : 36) : (w.annotationCount || 0);
-  const lastIso = w.mine ? (w.repo && w.repo.lastCommit) : w.lastOpened;
-  const months = lastIso ? Math.max(0, (refTime - Date.parse(lastIso)) / 2.63e9) : 6;
-  const wraps = w.mine ? 0 : Math.min(6, w.timesRead || 0);
-  const tie = w.mine
-    ? (w.targetWords ? Math.max(0.08, Math.min(0.95, (w.words || 0) / w.targetWords)) : null)   // without a length of yours there is nothing to be on the way to
-    : (w.status === 'reading' ? Math.max(0.06, Math.min(0.94, w.progress || 0.35)) : null);
-  return {
-    col: kindDye(w),
-    pages,
-    notes,
-    months,
-    wraps,
-    tie,
-    cut: !w.mine && w.status === 'abandoned',
-    twist: !w.mine && w.status === 'reference',
-  };
-}
+// Dyed-silk cloth bindings: rich twill grounds with >= 6:1 ink contrast day & night
+const CLOTH_DAY = {
+  lapis:   { bg: '#1D337A', ink: '#F5F4EE', trim: '#E8A825' },
+  violet:  { bg: '#4E2274', ink: '#F6F3FA', trim: '#E5B24A' },
+  ink:     { bg: '#232645', ink: '#F3F4F1', trim: '#E88800' },
+  sun:     { bg: '#C78E18', ink: '#1B1A2B', trim: '#1C2030' },
+  leaf:    { bg: '#155946', ink: '#F3F7F4', trim: '#E8A825' },
+  azur:    { bg: '#16538A', ink: '#F3F7FA', trim: '#E8A825' },
+  scarlet: { bg: '#96231A', ink: '#FAF4F0', trim: '#F2B84B' },
+  rose:    { bg: '#8C1744', ink: '#FAF3F6', trim: '#F2A71B' },
+  lime:    { bg: '#515714', ink: '#F6F7EE', trim: '#E8B838' },
+};
+const CLOTH_NIGHT = {
+  lapis:   { bg: '#1C2F6B', ink: '#F2F3F7', trim: '#F2A429' },
+  violet:  { bg: '#422063', ink: '#F3EEF9', trim: '#F2A429' },
+  ink:     { bg: '#262847', ink: '#EFEFE9', trim: '#F2A429' },
+  sun:     { bg: '#7D540D', ink: '#FAF5E8', trim: '#F5C451' },
+  leaf:    { bg: '#144D3D', ink: '#EEF6F2', trim: '#F2A429' },
+  azur:    { bg: '#154775', ink: '#EEF5FA', trim: '#F2A429' },
+  scarlet: { bg: '#7D1E18', ink: '#F9F0EC', trim: '#F5B84B' },
+  rose:    { bg: '#7A163D', ink: '#F9EEF3', trim: '#F2A429' },
+  lime:    { bg: '#444A14', ink: '#F3F5E8', trim: '#E8C24A' },
+};
 
 // Among your sources a thread tells how old each one is (ages.js).
 let ages = null;
 async function aged(list) { const { hang } = await (ages ||= import('./ages.js').catch(() => (ages = null, {}))); if (list.isConnected) hang?.(list, tintRgb); }
-
-/** How wide a ticket has to be for a title on one line or two. */
-function ticket(name, px, room, measure) {
-  const words = name.split(/\s+/), wide = list => measure(list.join(' '), px) * 1.04;
-  if (wide(words) <= room) return wide(words);
-  return Math.min(room, ...words.slice(1).map((_, i) => Math.max(wide(words.slice(0, i + 1)), wide(words.slice(i + 1)))));
-}
-
-/** How a hank hangs, on a canvas 150 wide; hem is where it ends, 0 to 1 down the canvas. */
-function hangs(f, cssW, cssH, rodPx) {
-  const CH = 150 * cssH / cssW, rod = rodPx * CH / cssH, drop = f.months < 1.8 ? 0 : Math.min(20, 4 + f.months * .34), top = rod + drop, y0 = top + 12;
-  const half = 24 + 17 * Math.sqrt(Math.min(1, f.notes / 212)), L = (CH - 8 - y0) * (.46 + .54 * Math.sqrt(Math.max(0, Math.min(1, (f.pages - 48) / 900))));
-  return { rod, drop, top, half, y0, L, hem: Math.min(.98, (y0 + L * (f.cut ? .98 : 1) + 1) / CH) };
-}
-
-/** A hank is some four thousand threads. What takes no longer than a blink is painted at once, the rest a few in every frame. */
-const waiting = []; let spent = 0, turn = 0;
-function inTurn() {
-  turn = 0; spent = 0;
-  for (const from = performance.now(); waiting.length && performance.now() - from < 14;) { const { canvas, paint } = waiting.shift(); if (canvas.isConnected) paint(); }
-  if (waiting.length) turn = requestAnimationFrame(inTurn);
-}
-function paintSoon(canvas, paint) {
-  if (waiting.length || spent > 90) waiting.push({ canvas, paint }); else { const from = performance.now(); paint(); spent += performance.now() - from; }
-  turn ||= requestAnimationFrame(inTurn);
-}
-
-/** One hank of dyed silk, twisted as it is sold: longer for a longer book, fuller for more notes, with an ink tie at its
-    neck for each time you read it and a marigold one where you are. */
-// Without a graphics card, threads this fine take the browser seconds: willReadFrequently has the processor paint them.
-function paintHank(canvas, w, seed, cssW, cssH, rodPx, refTime, night) {
-  const dpr = Math.min(2.5, Math.max(2, window.devicePixelRatio || 1)), c = canvas.getContext('2d', { willReadFrequently: true }), CW = 150, CH = CW * cssH / cssW, cx = CW / 2;
-  canvas.width = Math.max(1, Math.round(cssW * dpr)); canvas.height = Math.max(1, Math.round(cssH * dpr));
-  c.setTransform(canvas.width / CW, 0, 0, canvas.height / CH, 0, 0); c.lineCap = c.lineJoin = 'round';
-  const f = hankFacts(w, refTime), r = mkRnd(seed * 97 + 613), clamp = v => Math.max(0, Math.min(.99, v)), soft = x => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); };
-  const lift = night ? (f.col === 'ink' ? .24 : f.col === 'lapis' || f.col === 'violet' ? .1 : .03) : 0;
-  const strand = (pts, tone, width, col = f.col) => { c.strokeStyle = tintRgb(col, clamp(tone + (col === 'ink' && col !== f.col ? (night ? .5 : 0) : lift))); c.lineWidth = width; c.beginPath(); pts.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y))); c.stroke(); };
-
-  const { rod, drop, top, half, y0, L } = hangs(f, cssW, cssH, rodPx);
-  const turns = Math.max(2, Math.round(L / (half * 1.6))) + (f.twist ? 2 : 0), stop = f.cut ? .58 : 1;
-  const wide = s => half * (.4 + .6 * soft(s / .2)) * (s > .84 && !f.cut ? Math.sqrt(1 - ((s - .84) / .185) ** 2) : 1);
-
-  // The cord it slips down when it has not been opened for a while, and its eye round the cord or the rod.
-  if (drop) for (const x of [-1.6, 1.6]) strand([[cx + x, rod - 3], [cx + x * .6, top + 2]], .12, 1.9, 'ink');
-  const crown = drop ? top - 3 : rod - 6.5, n0 = 26;
-  for (let j = 0; j < n0; j++) { const q = .45 + .55 * j / n0, pts = []; for (let i = 0; i <= 14; i++) { const a = Math.PI * i / 14; pts.push([cx - Math.cos(a) * half * .4 * q, y0 + 5 - Math.sin(a) ** .8 * (y0 + 5 - crown) * (.72 + .28 * q)]); } strand(pts, .3 + .3 * Math.sin(Math.PI * j / n0) + (r() - .5) * .1, 1.3); }
-
-  // Two plies wound round each other: first what lies behind, then what lies in front.
-  const parts = [];
-  for (const ply of [0, 1]) for (let k = 0; k <= turns + 1; k++) { const s0 = Math.max(0, (k - .5 - ply) / turns), s1 = Math.min(stop, (k + .5 - ply) / turns); if (s1 > s0) parts.push({ ply, k, s0, s1, back: k % 2 === 1 }); }
-  const n = Math.round(half * 2.9);
-  for (const { ply, k, s0, s1, back } of parts.sort((a, b) => b.back - a.back || a.s0 - b.s0)) for (let j = 0; j < n; j++) {
-    const o = -1 + 2 * (j + .2 + .6 * r()) / n, tone = .31 + .2 * Math.cos(o * 1.5) + .05 * Math.exp(-(((o + .3) / .34) ** 2)) + (r() - .5) * .2 - (back ? .15 : 0), pts = [];
-    for (let i = 0; i <= 9; i++) { const s = s0 + (s1 - s0) * i / 9, a = Math.PI * (turns * s + ply), W = wide(s), t = turns * s + ply - k, v = Math.max(-1, Math.min(1, o + .34 * t)); pts.push([cx + W * (.4 * Math.sin(a) + .54 * v * (.72 + .28 * Math.abs(Math.cos(a)))), y0 + L * s]); }
-    for (const [a, b, dark] of [[0, 3, .07], [2, 8, 0], [7, 10, .07]]) strand(pts.slice(a, b), tone - dark, 1.05);
-  }
-  // Abandoned: cut through, and the ends hang loose.
-  if (f.cut) for (let j = 0, m = n * 2; j < m; j++) { const o = -1 + 2 * j / m, W = wide(stop), y = y0 + L * stop - 3, far = L * (.2 + .2 * r()); strand([[cx + o * W * .9, y], [cx + o * W * 1.02, y + far * .5], [cx + o * W * (1.1 + .3 * r()), y + far]], .28 + .34 * Math.cos(o * 1.4) + (r() - .5) * .2, 1); }
-
-  const tie = (s, col, thick, tone) => { const W = wide(s) * .82 + 1, at = y0 + L * s, line = y => { const pts = []; for (let i = 0; i <= 10; i++) { const x = -1 + i / 5; pts.push([cx + x * W, y + 3 * (1 - x * x)]); } return pts; };
-    c.globalAlpha = .3; strand(line(at + thick * .62), 0, thick * .7, 'ink'); c.globalAlpha = 1;
-    for (let y = -thick / 2; y <= thick / 2; y += 1.1) strand(line(at + y), tone + .2 * Math.cos(y / thick * 3), 1.3, col); };
-  for (let i = 0; i < f.wraps; i++) tie(.03 + i * 6.5 / L, 'ink', 3.4, .02);
-  if (f.tie != null && !f.cut) tie(.26 + .6 * f.tie, 'sun', 7, .42);
-}
-
-/** A hank you do not have yet: where its silk would hang, in running stitch. */
-function outline(w, cssW, cssH, rodPx) {
-  const { y0, L, half } = hangs({ ...hankFacts({ pages: w.pages || 300 }, 0), months: 0 }, cssW, cssH, rodPx), CH = 150 * cssH / cssW, rod = rodPx * CH / cssH, turns = Math.max(2, Math.round(L / (half * 1.6))), n = turns * 12;
-  const wide = s => half * (.4 + .6 * Math.min(1, s / .2)) * (s > .84 ? Math.sqrt(1 - ((s - .84) / .185) ** 2) : 1), out = s => wide(s) * (.4 * Math.abs(Math.sin(Math.PI * turns * s)) + .54 * (.72 + .28 * Math.abs(Math.cos(Math.PI * turns * s))));
-  const at = (x, s) => (75 + x).toFixed(1) + ' ' + (y0 + L * s).toFixed(1), edge = way => 'M' + Array.from({ length: n + 1 }, (_, i) => at(way * out(i / n), i / n)).join('L');
-  // Where one ply passes over the other, from the right edge to the left.
-  let over = ''; for (let k = 0; k < turns; k++) { const a = (k + .12) / turns, b = (k + .88) / turns, m = (a + b) / 2; over += `M${at(out(a) * .86, a)}C${at(out(a) * .7, m)} ${at(-out(b) * .7, m)} ${at(-out(b) * .86, b)}`; }
-  const svg = svgEl('svg', { class: 'sv-outline', viewBox: `0 0 150 ${CH}`, width: cssW, height: cssH, 'aria-hidden': 'true' });
-  svg.append(svgEl('path', { d: `${edge(1)}${edge(-1)}M${at(-half * .3, 0)}C${75 - half * .34} ${rod - 9} ${75 + half * .34} ${rod - 9} ${at(half * .3, 0)}M${at(out(1), 1)}Q${at(0, 1.04)} ${at(-out(1), 1)}${over}` })); return svg;
-}
 
 // Build SVG catenary confidence curve (slack dashed + kink when low, taut continuous when high)
 function buildCatenarySVG(c, agent, isNight) {
@@ -254,11 +174,11 @@ kit.registerTheme({
   name: 'Selvedge',
   short: 'Selvedge',
   origin: '09-wildcard',
-  tagline: 'Dyed-silk hanks, stitched threads and tension lines.',
+  tagline: 'Dyed-silk bindings, stitched threads and tension lines.',
   conditions: ['day', 'night'],
   conditionNames: { day: 'daylight', night: 'loom dusk' },
   epithets: {
-    library: 'Hanks',
+    library: 'Shelf',
     reader: 'Cloth',
     studio: 'Drafting cloth',
     'human-memory': 'Selvedge',
@@ -267,7 +187,7 @@ kit.registerTheme({
   swatch: { ground: '#F3F4F1', leaf: '#F3F4F1', ink: '#1C2030', accent: '#E88800', chips: ['#F3F4F1', '#AD174E', '#E88800'] },
   outlines: true,
   graph: 'cloisonne',
-  reading: 'The book is set in Crimson Pro on calm cloth. Your words stand on the right in Vollkorn with a raspberry crossing stitch. Agents speak on the left, each with its own typeface and stitched edge: IBM Plex Sans with a green loop for Claude Code, IBM Plex Mono with a blue step for Codex, and Archivo with a lilac zig-zag for Antigravity. A slack dashed catenary marks weak inference; a taut continuous thread marks strong confidence. On the shelf, dye colour names the kind of work: lapis blue for novels and plays, violet for poetry and scripture, indigo ink for philosophy and theology, saffron gold for essays, letters, journals and criticism, leaf green for natural history and science, azure for travel and charts, scarlet for memory arts, archives and reference, and rose crimson for your manuscripts. Length is pages; fullness is how many notes you have made in it. Each dark ink tie at the head is one complete reading; a gold marigold tie sits where you stopped in a book you are reading or a manuscript you are drafting. A hank slips lower on its cord the longer it has gone unopened; a tightly twisted hank is kept for reference; a cut, frayed bottom was abandoned.',
+  reading: 'The book is set in Crimson Pro on calm cloth. Your words stand on the right in Vollkorn with a raspberry crossing stitch. Agents speak on the left, each with its own typeface and stitched edge: IBM Plex Sans with a green loop for Claude Code, IBM Plex Mono with a blue step for Codex, and Archivo with a lilac zig-zag for Antigravity. A slack dashed catenary marks weak inference; a taut continuous thread marks strong confidence. On the shelf, books stand in dyed silk cloth bindings coloured by kind: lapis blue for novels and plays, violet for poetry and scripture, indigo ink for philosophy and theology, saffron gold for essays and letters, leaf green for natural history and science, azure for travel, scarlet for reference, and rose crimson for your manuscripts, trimmed with woven bands and a marigold reading ribbon.',
   slots: {
     bar: kit.later(() => import('./bar.js').then((m) => m.bar)),
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing(tintRgb))),
@@ -276,26 +196,36 @@ kit.registerTheme({
     opening: kit.later(() => import('./opening.js').then(m => m.opening)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     here: kit.later(() => import('./strand.js').then((m) => m.here)),
-    // Every book is a hank of dyed silk on a rod, thicker for a longer book, with a ticket for its title.
+    // Dyed-silk cloth bindings on a woven shelf: standing spines and face-out covers with woven bands and a marigold reading ribbon.
     shelf(el, ctx) {
-      const { h } = kit, now = Date.now(), rod = 12; if (ctx.plate) el.dataset.svDye = kindDye(ctx.all[0]);
-      kit.grid(el, ctx, {
-        spine: { font: '500 "Crimson Pro"' },
-        least: 110, most: 380, across: 6, down: 8, head: 6, tall: w => w * 1.12 + 68,
-        title: w => ({ wide: w - 16, high: 44, leading: 1.14, lines: 2 }),
-        draw(w, b, { u, night, measure, size: sizeOf, name: nameOf }) {
-          const mine = kit.A.manuscripts.find(m => m.id === w.id), W = Math.round(b.w * .84), H = Math.round(b.h - 64 * u), name = nameOf(w), size = sizeOf(w), seed = [...w.id].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 997, 7);
-          const silk = h('canvas', { class: 'sv-silk', style: { width: W + 'px', height: H + 'px' } }), out = [];
-          if (!kit.unknown(w)) { const of = mine ? { ...mine, mine: true } : w, hem = hangs(hankFacts(of, now), W, H, rod * u).hem * H; paintSoon(silk, () => paintHank(silk, of, seed, W, H, rod * u, now, night)); out.push(silk, h('i', { class: 'sv-plumb', style: { top: hem + 'px', height: Math.max(0, H - hem) + 'px' } })); }
-          else out.push(outline(w, W, H, rod * u));
-          return [...out, h('span', { class: 'sv-title', 'data-name': true, style: { top: H + 4 * u + 'px', fontSize: size + 'px' } }, h('span', { style: { '--wide': ticket(name, size, b.w - 22 * u, measure) + 'px' } }, name))];
+      const { h } = kit, far = w => Math.max(0, Math.min(1, w.progress || 0));
+      if (ctx.plate && ctx.all[0]) el.dataset.svDye = kindDye(ctx.all[0]);
+      kit.stand(el, ctx, {
+        spine: { font: '500 "Crimson Pro"' }, cover: { font: '600 "Crimson Pro"' }, air: 60,
+        dress(book, w, b, { night }) {
+          const dye = kindDye(w), pal = (night ? CLOTH_NIGHT : CLOTH_DAY)[dye] || (night ? CLOTH_NIGHT : CLOTH_DAY).lapis;
+          book.dataset.svDye = dye;
+          if (kit.unknown(w)) return;
+          book.style.setProperty('--sv-bg', pal.bg);
+          book.style.setProperty('--sv-ink', pal.ink);
+          book.style.setProperty('--sv-trim', pal.trim);
+          if (!w.offered) { book.style.backgroundColor = pal.bg; book.style.color = pal.ink; }
+          const own = b.face && kit.hasPicture(w);
+          if (!own) {
+            book.prepend(h('i', { class: 'sv-head', 'aria-hidden': 'true' }), h('i', { class: 'sv-foot', 'aria-hidden': 'true' }));
+            if (b.face) book.prepend(h('i', { class: 'sv-frame', 'aria-hidden': 'true' }));
+          }
+          if (far(w) > 0) book.append(h('i', { class: 'sv-far', 'aria-hidden': 'true', style: { width: Math.round(far(w) * 100) + '%' } }));
+          const n = Math.min(5, Math.ceil((w.annotationCount || 0) / 40));
+          if (n && !ctx.plate) book.append(h('span', { class: 'sv-stitches', 'aria-hidden': 'true' }, ...Array.from({ length: n }, () => h('i'))));
+          if (/reading/i.test(w.status || '')) book.append(h('i', { class: 'sv-ribbon', 'aria-hidden': 'true' }));
         },
-        row: (at, { u, top }) => at.append(h('i', { class: 'sv-iron-rod', style: { top: top + (rod - 5) * u + 'px' } })),
+        row: (at, { floor }) => { if (!ctx.plate && !ctx.alone) at.append(h('i', { class: 'sv-shelf-rail', style: { top: floor + 'px' } })); },
       });
     },
 
     ornament(el, ctx) {
-      if (ctx.surface === 'graph' || ctx.surface === 'library') return; // in the Library the rods run from edge to edge
+      if (ctx.surface === 'graph' || ctx.surface === 'library') return;
       const selvedge = document.createElement('div');
       selvedge.className = 'sv-orn-selvedge';
       el.append(selvedge);
