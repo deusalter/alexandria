@@ -207,7 +207,7 @@ const isStudioWriting = () => {
   if (state.route?.surface !== 'studio') return false;
   if (document.querySelector('#main .writing-page')) return true;
   const arg = String(state.route.arg || '');
-  return !!arg && arg !== 'projects' && arg !== 'new' && !arg.startsWith('folder/') && !arg.endsWith('/table');
+  return !!arg && arg !== 'projects' && arg !== 'new' && !arg.startsWith('folder/') && !arg.endsWith('/table') && !arg.endsWith('/home');
 };
 const isReaderSurface = () => state.route?.surface === 'reader';
 
@@ -1564,7 +1564,7 @@ function syncRailFades(host = document.getElementById('rail-here')) {
   for (const el of host.querySelectorAll(RAIL_SCROLLERS)) updateFade(el);
 }
 function revealActiveInPane(pane, selector = '.on, .here') {
-  if (!pane || !pane.isConnected) return;
+  if (!pane || !pane.isConnected || !isRailOpen()) return;
   if (pane.scrollHeight <= pane.clientHeight + 2) { updateFade(pane); return; }
   const active = pane.querySelector(selector);
   if (!active || active.offsetParent === null) { updateFade(pane); return; }
