@@ -21,7 +21,7 @@ export function makeFlow(scroller, o) {
   const before = []; let total = 0; for (const c of o.chapters) { before.push(total); total += c.chars || 1; }
   let type = { size: 20, leading: 1.56, chars: 66, edge: 'even', turned: false, numbers: false, ...o.type };
   let geo = null, active = null, sheet = 0, dead = false, suspended = false, moving = 0;
-  let neighborFrame = 0, neighborFrame2 = 0, neighborTimer = 0;
+  let neighborFrame = 0, neighborTimer = 0;
   let pendingFaces = false, facesTimer = 0;
   const activeSteps = new Set();
   const stopSteps = (P) => {
@@ -39,15 +39,12 @@ export function makeFlow(scroller, o) {
     pendingFaces = false;
     reflow(!active ? null : carrying ? heldForActive() : (strayed() ? null : held || (known?.textId !== active.id ? null : known)), Boolean(active) && !carrying && strayed());
   };
-  const cancelNeighbors = () => { cancelAnimationFrame(neighborFrame); cancelAnimationFrame(neighborFrame2); clearTimeout(neighborTimer); neighborFrame = neighborFrame2 = neighborTimer = 0; stopAllSteps(); };
+  const cancelNeighbors = () => { cancelAnimationFrame(neighborFrame); clearTimeout(neighborTimer); neighborFrame = neighborTimer = 0; stopAllSteps(); };
   const afterPaint = (fn) => {
     cancelNeighbors();
     neighborFrame = requestAnimationFrame(() => {
       neighborFrame = 0;
-      neighborFrame2 = requestAnimationFrame(() => {
-        neighborFrame2 = 0;
-        neighborTimer = setTimeout(() => { neighborTimer = 0; if (!dead && !suspended) fn(); }, 30);
-      });
+      neighborTimer = setTimeout(() => { neighborTimer = 0; if (!dead && !suspended) fn(); }, 0);
     });
   };
   // Comes with the first chapter. Without it the browser fills the lines, one after the other.
