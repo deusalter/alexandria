@@ -1191,7 +1191,8 @@ export function mount(host, route, ctx) {
   // The very words you came for are lit for a moment. to: the paragraph they end in, when it is another.
   const came = typeof Highlight === 'function' ? new Highlight() : null; if (came) CSS.highlights.set('page-came', came); let dimmed = 0;
   function light(p) {
-    const P = flow.active, from = P.blocks.get(p.block)?.el, there = p.to ? P.blocks.get(p.to)?.el : from, last = there || from, end = p.end ?? p.until; if (!came || !from?._text || !end || p.flash !== p.block) return false;
+    const P = flow.active; if (!P) return false;
+    const from = P.blocks.get(p.block)?.el, there = p.to ? P.blocks.get(p.to)?.el : from, last = there || from, end = p.end ?? p.until; if (!came || !from?._text || !end || p.flash !== p.block) return false;
     const all = [...P.blocks.values()].map((b) => b.el), some = all.slice(all.indexOf(from), all.indexOf(last) + 1).filter((el) => el._text);
     came.clear(); clearTimeout(dimmed); for (const el of some) { const start = Math.max(el === from ? p.start : 0, dropSkip(el)), stop = el === there ? end : el._text.length; const r = stop > start ? rangeOf(el, start, stop) : null; if (r) came.add(r); el.classList.add('came'); }
     dimmed = setTimeout(() => { came.clear(); for (const el of some) el.classList.remove('came'); }, 1400); return some.length > 0;
@@ -1212,9 +1213,9 @@ export function mount(host, route, ctx) {
     p ||= { textId: id || book.chapters[0].id }; sought = p.sought || null;
     let coming = null; if (!flow.active) { const c = book.chapter(p.textId); scroller.append(coming = waiting(c.range ? null : c.title || c.label, book.work.title)); }
     const said = q && r.query.get('words'), gone = said && !p.was && await itsWords(p, said); if (said && (dead || asked !== mine)) { coming?.remove(); return false; }
-    const there = await go(p, again); coming?.remove(); if (dead) return false;
+    const there = await go(p, again); coming?.remove(); if (dead || suspended || asked !== mine) return false;
     mine.coming = false; if (!there && asked === mine) asked = null; const now = flow.place(); if (!there) visit.failed();
-    if (now) { at = now; const from = there && visit.arrived(now); if (from && !trail.length && book.chapter(from.textId)) trail = [{ textId: from.textId, block: from.block, at: from.at, to: now.textId }]; if (there && !id && !anew) trail = []; tellPlace(); } if (!there) return false;
+    if (now) { at = now; const from = there && visit.arrived(now); if (from && !trail.length && book.chapter(from.textId)) trail = [{ textId: from.textId, block: from.block, at: from.at, to: now.textId }]; if (there && !id && !anew) trail = []; tellPlace(); } if (!there || !flow.active) return false;
     if (scan) { const b = flow.active.blocks.get(p.block)?.b; if (anew) original.go(1); else if (r.restored && st?.leaf != null) original.go(st.leaf); else if (b?.kind === 'pdf-page') original.go(b.page); }
     if (p.flash && !light(p)) {
       const item = flow.active.items.right.find(i => i.id === p.flash && i.kind === 'yours');
