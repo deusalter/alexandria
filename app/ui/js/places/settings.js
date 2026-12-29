@@ -21,7 +21,7 @@ import { paragraphs } from './notice.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { handLine } from '../whole.js';
-import { GRAPHS, chooseGraph, currentGraph, recentGraphs, showTrialGraph } from './graph.js';
+import { GRAPHS, chooseGraph, currentGraph, dressed, recentGraphs, showTrialGraph } from './graph.js';
 import { hand } from '../hand.js';
 import { graphThumb } from '../mind/graph-thumbs.js';
 import { drawGraphPlate } from '../mind/graph-plate.js';
@@ -207,8 +207,9 @@ function look(host) {
   plateSized.observe(plateArt);
   const pickGraph = id => {
     const cur = shownGraph();
-    if (!GRAPHS[id] || id === cur) return;
-    if (!undoing) undoStack.push({ kind: 'graph', prev: cur });
+    if (!GRAPHS[id]) return;
+    if (id === cur && !dressed() && !hand.layout.graph) return;
+    if (!undoing && id !== cur) undoStack.push({ kind: 'graph', prev: cur });
     chooseGraph(id);
     markChoice(graphRow, id);
     drawPlate(id, { animate: true });
