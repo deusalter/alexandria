@@ -2,6 +2,7 @@
 // is. Going through it moves the page behind; moving something in it moves the words. Below it, the one chosen.
 import { offer, OPEN } from '../js/mind/templates.js';
 import { EditorSelection } from '../vendor/codemirror/state.js';
+import { EditorView } from '../vendor/codemirror/view.js';
 import { h } from '../reader/set.js';
 import { inSight, putBack } from '../js/in-sight.js';
 import { lay, mark as only } from './rows.js';
@@ -323,17 +324,14 @@ export function makeContents(o) {
     if (t) {
       if (embedded) {
         const curPos = state.selection.main.head, curCh = section(state, indexAt(state, curPos)), curOff = curCh ? curPos - curCh.pos : 0;
-        const curRel = view.lineBlockAt(curPos).top - view.scrollDOM.scrollTop;
-        const anchorPos = curRel >= 0 && curRel <= view.scrollDOM.clientHeight ? curPos : view.lineBlockAtHeight(view.scrollDOM.scrollTop).from;
-        const anchorCh = section(state, indexAt(state, anchorPos)), anchorOff = anchorCh ? anchorPos - anchorCh.pos : 0;
-        const anchorRel = view.lineBlockAt(anchorPos).top - view.scrollDOM.scrollTop;
-        const preview = state.update({ changes: t.changes });
+        const scRect = view.scrollDOM.getBoundingClientRect(), curCoords = view.coordsAtPos(curPos);
+        const anchorRel = curCoords && curCoords.top >= scRect.top && curCoords.bottom <= scRect.bottom
+          ? Math.max(0, Math.round(curCoords.top - scRect.top))
+          : Math.round(scRect.height * 0.42);
+        const preview = state.update(t);
         const nextCh = curCh && sectionOf(preview.state, curCh.kind, curCh.n);
         const nextPos = nextCh ? Math.min(nextCh.end, nextCh.pos + Math.max(0, curOff)) : preview.changes.mapPos(curPos, 1);
-        send({ ...t, selection: { anchor: nextPos }, scrollIntoView: false }, g.r);
-        const nextAnchorCh = anchorCh && sectionOf(st(), anchorCh.kind, anchorCh.n);
-        const nextAnchorPos = nextAnchorCh ? Math.min(nextAnchorCh.end, nextAnchorCh.pos + Math.max(0, anchorOff)) : nextPos;
-        view.scrollDOM.scrollTop = Math.max(0, view.lineBlockAt(nextAnchorPos).top - anchorRel);
+        send({ ...t, selection: { anchor: nextPos }, effects: EditorView.scrollIntoView(nextPos, { y: 'start', yMargin: anchorRel }), scrollIntoView: false }, g.r);
         draw(g.r.key, true);
         return;
       }
