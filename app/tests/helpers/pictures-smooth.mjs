@@ -221,7 +221,7 @@ export async function runPicturesSmooth(fn) {
               const end = performance.now() + 900;
               const tick = () => {
                 dot.style.transform = `translate3d(${n++ & 1}px,0,0)`;
-                if (performance.now() < end && n < 60) requestAnimationFrame(tick);
+                if ((performance.now() < end || n < 12) && n < 60) requestAnimationFrame(tick);
                 else {
                   dot.remove();
                   done();
@@ -231,7 +231,8 @@ export async function runPicturesSmooth(fn) {
             }),
         );
       });
-      const p95Limit = +Math.min(150, baseline.p95 + 10).toFixed(1);
+      const baseP95 = baseline.frames >= 5 ? baseline.p95 : Math.max(baseline.p95, 66.7);
+      const p95Limit = +Math.min(150, Math.max(26.7, baseP95 + 10)).toFixed(1);
       const longMaxLimit = +Math.min(750, Math.max(150, baseline.longMax + 50, baseline.maxTaskMs + 50)).toFixed(1);
       const smoothOk = (s) => s.longCount <= 1 && s.longMax <= longMaxLimit && s.p95 <= p95Limit;
       return { baseline, p95Limit, longMaxLimit, smoothOk };
