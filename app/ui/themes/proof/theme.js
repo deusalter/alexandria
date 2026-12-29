@@ -220,6 +220,7 @@ kit.registerTheme({
   graph: 'pixelfield',
   reading: 'The book is printed in carbon. Your hand is pen blue — continuous tone, never dithered, including your memory. Each machine prints in its own risograph spot ink, screen, and typeface: Claude Code in vermilion halftone dots and Redaction serif, Codex in teal diagonal lines and Commit Mono, Antigravity in plum cross-dither and Space Grotesk. Inferred lines are marked as inferred beside each machine’s name. The colour bar at the right edge prints itself as you read.',
   slots: {
+    bar: kit.later(() => import('./bar.js').then((m) => m.bar)),
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     month: kit.later(() => import('./month.js').then((m) => m.month)),
     day: kit.later(() => Promise.all([import('./number.js'), document.fonts.load('700 100px "Newsreader"', '0123456789')]).then(([m]) => m.day)),

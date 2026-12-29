@@ -5,7 +5,7 @@
    Every one of the eleven themes draws this column in its own material, never a generic grey panel. */
 
 /* Inactive in top-bar mode */
-html:not([data-nav="left"]) :is(#rail-fold, #rail-here, #rail-edge, #rail-resize, #win-drag) { display: none !important; }
+html:not([data-nav="left"]) :is(#rail-fold, #rail-here, #rail-edge, #rail-resize, #rail-face, #win-drag) { display: none !important; }
 
 /* ---------- Base left column geometry ---------- */
 html[data-nav="left"] {
@@ -105,6 +105,17 @@ html[data-nav="left"] #head {
   border-right: 1px solid color-mix(in srgb, currentColor 18%, transparent);
   transform: translateX(0);
   transition: transform var(--m-2) var(--ease), opacity var(--m-2) var(--ease), box-shadow var(--m-2) var(--ease);
+}
+html[data-nav="left"] #head > :not(#rail-face):not(#skip):not(#rail-resize) {
+  position: relative;
+  z-index: 2;
+}
+html[data-nav="left"] #rail-face {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  overflow: hidden;
 }
 html[data-nav="left"]:is(.rail-resizing, .rail-instant) #head,
 html[data-nav="left"]:is(.rail-resizing, .rail-instant) #main {
@@ -1060,82 +1071,10 @@ html[data-nav="left"] #win-drag {
 }
 
 /* ==========================================================================
-   ELEVEN THEMES: each draws the left column in its own material
+   THEMES: a theme gives the left bar its own face in themes/<id>/theme.css
+   (and optionally slots.bar in theme.js). Proof, Mordant, Legenda and Glossa
+   live in their own theme folders; the remaining seven stay here until theirs move.
    ========================================================================== */
-
-/* 1. Progressive Proof — press-sheet gripper margin with vertical risograph colour patches & register marks */
-html[data-nav="left"][data-theme="proof"] #head {
-  background-color: var(--ground);
-  border-right: 1px solid var(--rule);
-  padding-right: calc(10 * var(--u));
-}
-html[data-nav="left"][data-theme="proof"] #head::before {
-  content: "";
-  position: absolute;
-  right: 0;
-  top: 0;
-  bottom: 0;
-  width: calc(9 * var(--u));
-  pointer-events: none;
-  border-left: 1px solid var(--rule);
-  /* Vertical press-proof colour bar: carbon, pen blue, Claude vermilion, Codex teal, Antigravity plum, proof yellow */
-  background:
-    linear-gradient(var(--ink), var(--ink)) center calc(20 * var(--u)) / calc(5 * var(--u)) calc(5 * var(--u)) no-repeat,
-    linear-gradient(var(--p-you), var(--p-you)) center calc(28 * var(--u)) / calc(5 * var(--u)) calc(5 * var(--u)) no-repeat,
-    linear-gradient(var(--s-claude), var(--s-claude)) center calc(36 * var(--u)) / calc(5 * var(--u)) calc(5 * var(--u)) no-repeat,
-    linear-gradient(var(--s-codex), var(--s-codex)) center calc(44 * var(--u)) / calc(5 * var(--u)) calc(5 * var(--u)) no-repeat,
-    linear-gradient(var(--s-antigravity), var(--s-antigravity)) center calc(52 * var(--u)) / calc(5 * var(--u)) calc(5 * var(--u)) no-repeat,
-    linear-gradient(var(--ink-soft), var(--ink-soft)) center bottom calc(14 * var(--u)) / 1px calc(9 * var(--u)) no-repeat,
-    linear-gradient(var(--ink-soft), var(--ink-soft)) center bottom calc(18 * var(--u)) / calc(7 * var(--u)) 1px no-repeat;
-}
-html[data-nav="left"][data-theme="proof"] #places .place {
-  text-transform: uppercase;
-  letter-spacing: .04em;
-  font-size: var(--t-2);
-}
-html[data-nav="left"][data-theme="proof"] #rail-here.is-notes .nc-foot { display: flex; flex-wrap: wrap; gap: 0 var(--s-3); margin-inline: 0; }
-html[data-nav="left"][data-theme="proof"] #rail-here.is-notes .nc-foot .mbt { padding-inline: 0; }
-
-/* 2. Mordant — bitten copper plate edge & botanical stem tick along the inner margin */
-html[data-nav="left"][data-theme="mordant"] #head {
-  background: var(--ground) var(--paper, none);
-  border-right: 1px solid color-mix(in srgb, var(--ink) 20%, transparent);
-  box-shadow: inset -1px 0 0 color-mix(in srgb, #fff 45%, transparent), 1px 0 0 color-mix(in srgb, var(--ink) 7%, transparent);
-}
-html[data-nav="left"][data-theme="mordant"] #head::before {
-  content: "";
-  position: absolute;
-  right: calc(5 * var(--u));
-  top: var(--s-5);
-  bottom: var(--s-5);
-  width: 1px;
-  pointer-events: none;
-  background: linear-gradient(transparent, color-mix(in srgb, var(--accent) 42%, transparent) 12%, color-mix(in srgb, var(--ink) 18%, transparent) 50%, color-mix(in srgb, var(--accent) 42%, transparent) 88%, transparent);
-}
-html[data-nav="left"][data-theme="mordant"][data-light="night"] #head {
-  background:
-    repeating-linear-gradient(0deg, rgba(255, 236, 210, .012) 0 1px, transparent 1px 3px),
-    #15100D;
-  border-right: 1.5px solid #6d4a33;
-  box-shadow: inset -1px 0 0 rgba(233, 163, 107, .14), 3px 0 0 #100C0A, 4px 0 0 rgba(109, 74, 51, .4);
-}
-html[data-nav="left"][data-theme="mordant"] #places .place { font-style: italic; }
-
-/* 3. Legenda — medieval manuscript pricking margin & double-ruled boundary */
-html[data-nav="left"][data-theme="legenda"] #head {
-  background-color: var(--ground);
-  border-right: 3px double var(--rule);
-}
-html[data-nav="left"][data-theme="legenda"] #head::before {
-  content: "";
-  position: absolute;
-  left: calc(4 * var(--u));
-  top: var(--s-5);
-  bottom: var(--s-5);
-  width: calc(4 * var(--u));
-  pointer-events: none;
-  background: radial-gradient(circle calc(1.1 * var(--u)), color-mix(in srgb, var(--ground-ink) 45%, transparent) 75%, transparent) 0 0 / 100% calc(28 * var(--u)) repeat-y;
-}
 
 /* 4. Zwischenraum — 35mm contact-sheet film rebate with sprocket perforations */
 html[data-nav="left"][data-theme="zwischenraum"] #head {
@@ -1196,23 +1135,6 @@ html[data-nav="left"][data-theme="engine"] #head::before {
   background:
     repeating-linear-gradient(180deg, var(--ink) 0 1px, transparent 1px calc(40 * var(--u))) right top / calc(7 * var(--u)) 100% no-repeat,
     repeating-linear-gradient(180deg, var(--rule) 0 1px, transparent 1px calc(8 * var(--u))) right top / calc(4 * var(--u)) 100% no-repeat;
-}
-
-/* 7. Glossa — Swiss-Talmudic commentary column with architectural nested rules */
-html[data-nav="left"][data-theme="glossa"] #head {
-  background-color: var(--ground);
-  border-right: 1px solid var(--ink);
-  box-shadow: inset -5px 0 0 var(--ground), inset -6px 0 0 var(--rule);
-  padding-right: calc(6 * var(--u));
-}
-html[data-nav="left"][data-theme="glossa"] .place.here::after {
-  width: calc(5 * var(--u));
-  height: calc(5 * var(--u));
-  top: 50%;
-  bottom: auto;
-  left: calc(2 * var(--u));
-  transform: translateY(-50%);
-  border-radius: 50%;
 }
 
 /* 8. Fair Sheet — Admiralty hydrographic chart graduated neat-line border (one neat-line at the seam when docked) */
@@ -1302,7 +1224,8 @@ html[data-nav="left"][data-theme="lucubration"][data-light="night"] #head {
 /* ---------- High Contrast & Reduced Motion ---------- */
 @media (forced-colors: active) {
   html[data-nav="left"] #head { border-right: 2px solid CanvasText; }
-  html[data-nav="left"] #head::before { display: none; }
+  html[data-nav="left"] #head::before,
+  html[data-nav="left"] #rail-face { display: none; }
   html[data-nav="left"] .rh-item.on::before,
   html[data-nav="left"] #rail-edge::after { background: Highlight !important; forced-color-adjust: none; }
 }

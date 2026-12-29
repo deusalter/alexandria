@@ -586,3 +586,17 @@ html[data-theme=glossa] .book .text-head { border-bottom: 0; padding-bottom: 0; 
 html[data-theme=glossa] .writing-page .cm-content .ed-opening[data-label]::before { text-align: center; }
 html[data-theme=glossa] .book p.drop { --initial: 5; }
 html[data-theme=glossa] .book p.drop::first-letter { color: var(--accent); font-weight: 300; }
+
+/* Left navigation bar face (bar.js): nested Talmudic double hairlines & printer's swelled rules. */
+html[data-nav="left"][data-theme=glossa] #head {
+  background-color: var(--ground);
+  border-right: none;
+  padding-right: calc(6 * var(--u));
+}
+html[data-nav="left"][data-theme=glossa] #places { border-bottom-color: transparent; }
+html[data-nav="left"][data-theme=glossa] #tools { border-top-color: transparent; }
+html[data-nav="left"][data-theme=glossa] #places .place.here { color: var(--accent); font-style: italic; background: transparent; }
+html[data-nav="left"][data-theme=glossa] #places .place.here::after { display: none; }
+@media (forced-colors: active) {
+  html[data-nav="left"][data-theme=glossa] #places .place.here::after { display: block; }
+}
