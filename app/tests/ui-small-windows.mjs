@@ -60,7 +60,7 @@ try {
     const p = pages[2]; await go(p, 'human-memory/n/Reading%2FClassical%20Dialogues.md');
     const where = () => p.evaluate(() => { const top = (s) => document.querySelector(s).getBoundingClientRect().top; return { at: document.querySelector('.nts').scrollTop, leaf: top('.nt-leaf'), list: top('.nc-list') }; });
     let w = await where(); assert.equal(w.at, 0); assert.ok(w.leaf < w.list, JSON.stringify(w));
-    await p.fill('.nc-find', 'fog'); await p.locator('.nc-scope-btn', { hasText: 'All notes' }).click(); await p.waitForSelector('.nc-hit'); w = await where(); assert.ok(w.list < w.leaf, JSON.stringify(w));
+    await p.fill('.nc-find', 'fog'); await p.waitForSelector('.nc-hit, .nc-list .nc-note'); w = await where(); assert.ok(w.list < w.leaf, JSON.stringify(w));
     await p.locator('.nc-list a', { hasText: 'Fog Signals' }).first().click(); await p.waitForFunction(() => /Fog/.test(document.querySelector('.nt-leaf .ns-title')?.value || document.querySelector('.nt-leaf .ns-title')?.textContent || '')); await still(p);
     w = await where(); assert.ok(w.at === 0 && w.leaf < 200 && w.leaf < w.list, `what you open stands under what was found: ${JSON.stringify(w)}`); await p.fill('.nc-find', '');
   });
