@@ -1189,6 +1189,7 @@ export function makeFlow(scroller, o) {
         const P = active;
         P.furniture.replaceChildren(); o.furniture?.(P); o.opens?.(P); P.end?.placed();
         for (const e of P.furniture.children) e.classList.toggle('at-edge', getComputedStyle(e).position === 'fixed');
+        if (type.turned) level(P);
         leafBed.sync();
         return;
       }
