@@ -6,6 +6,7 @@ import { asWritten } from './hyphenate.js';
 import { makeKeep } from './keep.js';
 import { bring } from './margin.js';
 import { noteLeaf } from './note-leaf.js';
+import { headSpace } from '../js/head-space.js';
 import { calm, registerOverlay } from '../js/overlay.js';
 import { rangeOf, blockAt, offsetAt, selected, sentenceAt, nearWord, wholeWords } from './offsets.js';
 
@@ -424,13 +425,15 @@ export function makeNotes(o) {
     barReg.open();
     function place() {
       const r = host.getBoundingClientRect(), w = bar.offsetWidth, tall = bar.offsetHeight;
-      const top = Math.max(r.top, document.getElementById('head')?.getBoundingClientRect().bottom || 0);
+      const hs = headSpace();
+      const top = Math.max(r.top, hs.top);
+      const minLeft = Math.max(8, hs.left ? hs.left - r.left + 8 : 8);
       const floor = o.scroller.getBoundingClientRect().bottom - tall - 6;
       const c = page.col.getBoundingClientRect(), below = rect.bottom + 8, above = rect.top - tall - flow().geo.line - 8;
-      let x = Math.max(w / 2 + 8, Math.min(r.width - w / 2 - 8, rect.left + rect.width / 2 - r.left)), y = below;
+      let x = Math.max(w / 2 + minLeft, Math.min(r.width - w / 2 - 8, rect.left + rect.width / 2 - r.left)), y = below;
       if (below > floor) {
         // A long passage can fill the page. Prefer its outer margin, then leave a line clear above.
-        const right = c.right + 12 + w <= r.right - 8, left = c.left - 12 - w >= r.left + 8;
+        const right = c.right + 12 + w <= r.right - 8, left = c.left - 12 - w >= r.left + minLeft;
         if (right || left) {
           x = (left && (!right || rect.left + rect.width / 2 < c.left + c.width / 2) ? c.left - 12 - w / 2 : c.right + 12 + w / 2) - r.left;
           y = rect.top;

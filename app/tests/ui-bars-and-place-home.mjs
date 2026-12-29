@@ -42,7 +42,7 @@ try {
   page.on('pageerror', (e) => errors.push(e.message));
 
   await runner.check('Facing pages (top bar, Proof night 1920): top/foot strips wake softly <=150ms, resting pointer stays hidden on key turn, unseen press only wakes', async () => {
-    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night#reader/t-${WALDEN}-2`, { waitUntil: 'load' });
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&nav=top&theme=proof&light=night#reader/t-${WALDEN}-2`, { waitUntil: 'load' });
     await page.waitForSelector('.book .blk');
     await page.keyboard.press('p');
     await page.waitForSelector('.book.turned.spread');
@@ -194,11 +194,12 @@ try {
     await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true');
     assert.equal(await page.evaluate(() => AX.state.page.flow.sheetIndex), sh, 'unseen left-strip press must not turn page');
 
-    // Middle-page press toggles both bars off, then on
+    // Middle-page press toggles the foot and slim edge handle without covering the left page with the full bar
     await page.mouse.click(640, 400);
     await page.waitForFunction(() => document.body.classList.contains('book-away') && !document.documentElement.dataset.railPeek);
     await page.mouse.click(640, 400);
-    await page.waitForFunction(() => !document.body.classList.contains('book-away') && document.documentElement.dataset.railPeek === 'true');
+    await page.waitForFunction(() => !document.body.classList.contains('book-away') && !document.documentElement.dataset.railPeek);
+    assert.equal(await page.evaluate(() => !document.getElementById('rail-edge').hidden), true, 'middle-page press wakes the slim left edge handle without peeking the full bar');
   });
 
   for (const mode of ['top', 'left']) {

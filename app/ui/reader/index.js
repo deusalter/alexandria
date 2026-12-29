@@ -24,7 +24,8 @@ import { bookPage, bookText } from '../aloud/book.js';
 import { makeReading } from '../aloud/reading.js';
 import { altKey, ariaKeys, keyLabel, macsPress, keyed, optionWrites } from '../js/commands.js';
 import { fullscreen } from '../js/fullscreen.js';
-import { isLeft, justDismissedPeek, peekRail } from '../js/rail.js';
+import { headSpace } from '../js/head-space.js';
+import { focusReaderContents, foldReaderForOriginal, isLeft, isRailOpen, justDismissedPeek, peekRail } from '../js/rail.js';
 
 // What stands on the paper while the words are on their way: seen only when that takes a while.
 export const waiting = (name, whose) => h('div', { class: 'reader-wait', 'aria-hidden': 'true' }, h('span', { class: 'wait-name', ...legible(name) }, name || ''), h('span', { class: 'wait-whose' }, whose || ''));
@@ -98,7 +99,7 @@ export function mount(host, route, ctx) {
   // ---- the page as it was printed: beside its words, or in place of them when it was only scanned ----
   const leaves = new Map();   // what a printed page calls itself
   const original = file && makeOriginal({ host: root, file, scale: ctx.scale, page: scan ? store.get(KEY.leaf, 1) : 1, open: scan || !!store.get(KEY.original, false), label: (n) => leaves.get(n),
-    onPage(n) { if (scan) { store.set(KEY.leaf, n); tellPlace(); } }, onOpen(yes) { store.set(KEY.original, yes); pressed(); if (flow.type.turned) flow.reflow(); }, onClose: (from) => refocus(from) });
+    onPage(n) { if (scan) { store.set(KEY.leaf, n); tellPlace(); } }, onOpen(yes) { store.set(KEY.original, yes); pressed(); if (yes) foldReaderForOriginal(); if (flow.type.turned) flow.reflow(); }, onClose: (from) => refocus(from) });
   function pressed() { buttons.original?.setAttribute('aria-pressed', String(original.open)); }
   const leafOf = (p) => { const P = flow.active; if (!P || !p) return 0; const b = p.block ? P.blocks.get(p.block)?.b : P.chapter.blocks[0]; return (b?.pageBreaks || []).findLast((x) => x.offset <= (p.at || 0))?.page || b?.page || 0; };
 
@@ -573,6 +574,12 @@ export function mount(host, route, ctx) {
   const refocus = (from) => { if (from?.isConnected && root.contains(from)) from.focus({ preventScroll: true }); else home(); };
   let panelKind = null;
   function togglePanel(what, by) {
+    if (what === 'contents' && isLeft() && isRailOpen()) {
+      if (panel.open) { panelKind = null; panel.close(undefined, { reason: 'toggle', restoreFocus: false }); }
+      closeGoto(true); look?.close(); line.close(); notes.hide();
+      focusReaderContents();
+      return;
+    }
     if (panel.open) {
       if (what === panelKind) { panelKind = null; return panel.close(undefined, { reason: 'toggle', restoreFocus: true }); }
       panelKind = what;
@@ -686,23 +693,22 @@ export function mount(host, route, ctx) {
     } });
   function lookBounds(anchorFn) {
     const P = flow.active, g = flow.geo, hostRect = root.getBoundingClientRect();
-    const headEl = document.getElementById('head');
-    const headRect = headEl?.getBoundingClientRect();
-    const headVisible = Boolean(!document.body.classList.contains('book-away') && headRect && headRect.height > 0);
+    const hs = headSpace();
     const footRect = foot.getBoundingClientRect();
     const footVisible = Boolean(!document.body.classList.contains('book-away') && footRect.height > 0 && !foot.hidden);
-    const top = Math.max(hostRect.top, headVisible ? headRect.bottom : 0) + 8;
+    const top = Math.max(hostRect.top, hs.top) + 8;
+    const leftEdge = Math.max(hostRect.left, hs.left) + 12;
     const bottom = (footVisible ? Math.min(hostRect.bottom, footRect.top) : hostRect.bottom) - 8;
     if (P && g?.spread && flow.type.turned) {
       const c = P.col.getBoundingClientRect(), mid = c.left + g.measure + g.fold / 2, anc = anchorFn?.();
       if (anc) {
         const onRight = (anc.left + anc.right) / 2 >= mid;
         return onRight
-          ? { left: mid + Math.round(g.fold * 0.2), right: hostRect.right - 12, top, bottom }
-          : { left: hostRect.left + 12, right: mid - Math.round(g.fold * 0.2), top, bottom };
+          ? { left: Math.max(leftEdge, mid + Math.round(g.fold * 0.2)), right: hostRect.right - 12, top, bottom }
+          : { left: leftEdge, right: mid - Math.round(g.fold * 0.2), top, bottom };
       }
     }
-    return { left: hostRect.left + 12, right: hostRect.right - 12, top, bottom };
+    return { left: leftEdge, right: hostRect.right - 12, top, bottom };
   }
   function lookUp(sel) {
     if (!look || !flow.active) return;
@@ -883,6 +889,7 @@ export function mount(host, route, ctx) {
       ctx.quiet?.(hide);
       if (hide) {
         barsHeld = false;
+        clearTimeout(resting); resting = 0;
         cancelAnimationFrame(edgeWakeRaf); edgeWakeRaf = 0;
         peekRail(false);
         if (inStrip) { ignoreBarRest = true; restOrigin = { x: px, y: py }; }
@@ -975,7 +982,7 @@ export function mount(host, route, ctx) {
   };
   const toggleBars = () => {
     if (dead || !getSelection()?.isCollapsed || notes.showing) return;
-    if (document.body.classList.contains('book-away')) { wake({ stay: true }); if (isLeft()) peekRail(true, { hold: true }); }
+    if (document.body.classList.contains('book-away')) wake({ stay: true });
     else { clearTimeout(resting); away(true); }
   };
   const onBookUp = (e) => {

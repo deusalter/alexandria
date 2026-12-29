@@ -3,7 +3,7 @@
    one accessible close button, and GPU-only (transform + opacity) motion driven by theme tokens. */
 import { h } from './dom.js';
 
-export const CHROME = '#head, #ways, .read-foot, .read-thread, .way-back, [data-nav]';
+export const CHROME = '#head, #ways, .read-foot, .read-thread, .way-back, :not(html)[data-nav]';
 export const CONTROL = 'a[href], button, input, select, textarea, summary, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="menuitemradio"], [role="option"], [role="radio"]';
 
 export const isRealControl = (target) => {

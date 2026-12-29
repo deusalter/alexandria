@@ -1,7 +1,9 @@
 /* One floating leaf at the chosen words: under them or above them, on their page, never over them.
    Shared by word lookup, quick questions, and Explain. Styled in css/pieces.css. */
+import { on } from './bus.js';
 import { keyed } from './commands.js';
 import { h } from './dom.js';
+import { headSpace } from './head-space.js';
 
 const GAP = 10;
 const EDGE = 12;
@@ -139,17 +141,16 @@ export function openLeaf(o = {}) {
   setFoot(o.foot);
 
   function viewportEdges() {
-    const headElTop = document.getElementById('head');
-    const headRect = headElTop?.getBoundingClientRect();
-    const headOpen = headRect && headRect.height > 0 && parseFloat(getComputedStyle(headElTop).opacity) > 0.1;
-    const isLeftBar = document.documentElement.dataset.nav === 'left';
+    const hs = headSpace();
     return {
-      left: headOpen && isLeftBar && headRect.right > EDGE ? Math.ceil(headRect.right) + 8 : EDGE,
+      left: Math.max(EDGE, hs.left ? hs.left + 8 : EDGE),
       right: innerWidth - EDGE,
-      top: Math.max(EDGE, headOpen && !isLeftBar ? Math.ceil(headRect.bottom) + 6 : EDGE),
+      top: Math.max(EDGE, hs.top ? hs.top + 6 : EDGE),
       bottom: innerHeight - EDGE,
     };
   }
+
+  const headInsets = viewportEdges;
 
   function safeBounds() {
     const vp = viewportEdges();
@@ -177,19 +178,20 @@ export function openLeaf(o = {}) {
 
     const anc = rectOf(o.anchor);
 
-    // Once dragged by the reader, keep their chosen coordinates and only clamp to viewport.
+    // Once dragged by the reader, keep their chosen coordinates and only clamp to viewport (clear of open navigation).
     // If they kept it above the anchor word (e.g. a small horizontal nudge), keep its bottom edge clear of the word when it grows.
     if (dragged && dragPos) {
+      const hi = headInsets();
       const capH = dragPos.aboveAnchor && anc
-        ? Math.max(MIN_H, Math.min(vhCap, Math.floor(anc.top - gap - EDGE)))
-        : Math.max(MIN_H, Math.min(vhCap, innerHeight - 2 * EDGE));
+        ? Math.max(MIN_H, Math.min(vhCap, Math.floor(anc.top - gap - hi.top)))
+        : Math.max(MIN_H, Math.min(vhCap, innerHeight - hi.top - EDGE));
       el.style.maxHeight = capH + 'px';
       const snappedH = snapToWhole(capH, sc);
       if (snappedH !== capH) el.style.maxHeight = snappedH + 'px';
       const hNow = Math.min(el.offsetHeight || MIN_H, snappedH);
-      const x = Math.round(clamp(dragPos.x, EDGE, Math.max(EDGE, innerWidth - w - EDGE)));
+      const x = Math.round(clamp(dragPos.x, hi.left, Math.max(hi.left, innerWidth - w - EDGE)));
       const rawY = dragPos.aboveAnchor && anc ? Math.min(dragPos.bottom, anc.top - gap) - hNow : dragPos.y;
-      const y = Math.round(clamp(rawY, EDGE, Math.max(EDGE, innerHeight - hNow - EDGE)));
+      const y = Math.round(clamp(rawY, hi.top, Math.max(hi.top, innerHeight - hNow - EDGE)));
       dragPos = { x, y, bottom: y + hNow, aboveAnchor: dragPos.aboveAnchor };
       el.style.left = x + 'px';
       el.style.top = y + 'px';
@@ -474,8 +476,9 @@ export function openLeaf(o = {}) {
     if (!drag.moved && Math.hypot(dx, dy) < 4) return;
     if (!drag.moved) { drag.moved = true; dragged = true; el.classList.add('is-dragging'); }
     const w = el.offsetWidth, hNow = el.offsetHeight;
-    const x = Math.round(clamp(drag.ox + dx, EDGE, Math.max(EDGE, innerWidth - w - EDGE)));
-    const y = Math.round(clamp(drag.oy + dy, EDGE, Math.max(EDGE, innerHeight - hNow - EDGE)));
+    const hi = headInsets();
+    const x = Math.round(clamp(drag.ox + dx, hi.left, Math.max(hi.left, innerWidth - w - EDGE)));
+    const y = Math.round(clamp(drag.oy + dy, hi.top, Math.max(hi.top, innerHeight - hNow - EDGE)));
     const anc = rectOf(o.anchor);
     dragPos = { x, y, bottom: y + hNow, aboveAnchor: Boolean(anc && y + hNow <= anc.top + 2) };
     el.style.left = x + 'px';
@@ -518,6 +521,8 @@ export function openLeaf(o = {}) {
 
   document.addEventListener('pointerdown', onOutside, true);
   addEventListener('resize', onResize);
+  const offRail = on('rail:layout', onResize);
+  const offNav = on('nav:changed', onResize);
 
   function expand(yes = !expanded) {
     expanded = Boolean(yes);
@@ -528,6 +533,8 @@ export function openLeaf(o = {}) {
   function cleanup() {
     document.removeEventListener('pointerdown', onOutside, true);
     removeEventListener('resize', onResize);
+    offRail();
+    offNav();
   }
 
   function close({ reason = 'api', outside = false, leaving = false, immediate = false } = {}) {

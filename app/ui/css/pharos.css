@@ -21,8 +21,8 @@
 .ph-skip:hover { color: #fff7e6; border-bottom-color: rgba(255, 247, 230, 0.8); }
 .ph-skip:focus-visible { outline: 2px solid #f4cf86; outline-offset: 4px; color: #fff7e6; }
 
-body.in-pharos #head, body.in-pharos #ornament { display: none; }
-body.in-pharos #main { top: 0; background: #040404; }
+body.in-pharos #head, body.in-pharos #ornament, body.in-pharos #rail-edge { display: none; }
+body.in-pharos #main, html[data-nav="left"] body.in-pharos #main { top: 0; left: 0; background: #040404; }
 
 /* Stations stage */
 .ph-stage { position: absolute; inset: 0; z-index: 4; pointer-events: none; }
@@ -241,6 +241,7 @@ body.in-pharos #main { top: 0; background: #040404; }
   box-sizing: border-box; display: flex; flex-direction: column;
   font-family: var(--f-text, "Newsreader", Georgia, serif); color: var(--ground-ink, var(--ink));
 }
+html[data-nav="left"] .ph-setup { min-height: 100vh; }
 .ph-setup h1 {
   margin: 0 0 clamp(10px, 1.5vh, 18px); font-family: var(--f-display, "Newsreader", Georgia, serif);
   font-style: var(--title-style, italic); font-weight: var(--title-weight, 400);
