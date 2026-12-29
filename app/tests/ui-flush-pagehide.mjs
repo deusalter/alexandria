@@ -251,26 +251,92 @@ try {
     }, 'Studio chapter Plan saved on pagehide', 5000);
   });
 
-  await runner.check('Studio People: typed alias flushes to people.json on pagehide without beforeunload', async () => {
-    const alias = 'Lantern Keeper ' + Date.now();
+  await runner.check('New note reload at 0.1s, 1s, and 3s (with follow-up typing) creates exactly one file', async () => {
+    for (const [label, delayMs, extra] of [
+      ['0.1s', 100, ''],
+      ['1s', 1000, ' plus mid-save words'],
+      ['3s', 3000, ' plus late words'],
+    ]) {
+      const folder = `Reload_${label.replace('.', '_')}_${Date.now()}`;
+      const folderDir = path.join(srv.archiveDir, 'memory', 'notes', folder);
+      await fs.mkdir(folderDir, { recursive: true });
+      const firstLine = `Signal line ${label}`;
+      const fullLine = firstLine + extra;
+      const { ctx, page } = await openAuthedPage();
+      await page.goto(`${srv.baseUrl}/ui/index.html#human-memory/new/${encodeURIComponent(folder)}`, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('.sheet-end', { timeout: 10000 });
+      await page.click('.sheet-end');
+      await page.keyboard.type(firstLine, { delay: 6 });
+      await page.waitForTimeout(delayMs);
+      if (extra) await page.keyboard.type(extra, { delay: 6 });
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.waitForTimeout(600);
+      await ctx.close();
+
+      await waitForCondition(async () => {
+        const files = (await fs.readdir(folderDir)).filter((f) => f.endsWith('.md'));
+        if (files.length !== 1) return false;
+        const body = await fs.readFile(path.join(folderDir, files[0]), 'utf8');
+        return body.includes(fullLine);
+      }, `New note reload (${label}) keeps exactly 1 file with full text`, 5000);
+      const filesAfter = (await fs.readdir(folderDir)).filter((f) => f.endsWith('.md'));
+      must(filesAfter.length === 1, `Expected 1 file for ${label} reload, got ${filesAfter.length}: ${filesAfter.join(', ')}`);
+    }
+  });
+
+  await runner.check('Studio People: hiding does not commit unfinished name or alias, and keeps draft across hide and reload', async () => {
     const { ctx, page } = await openAuthedPage();
     await page.goto(`${srv.baseUrl}/ui/index.html#studio/${msId}/01`, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => Boolean(window.AX?.state?.page?.view), { timeout: 10000 });
     await page.evaluate(() => window.AX.state.page.view.focus());
     await page.keyboard.press('Alt+o');
     await page.waitForSelector('.people-page:not([hidden]) .pl-name', { timeout: 10000 });
-    await page.click('.pl-line:has(.pl-name:text-is("Elena")) .pl-name');
-    await page.waitForSelector('.people-page .pl-add', { timeout: 6000 });
-    await page.fill('.people-page .pl-add', alias);
-    // Close immediately without pressing Enter and without beforeunload
-    await page.close({ runBeforeUnload: false });
-    await ctx.close();
 
+    // Type half a thread name ("Zebed") and hide without pressing Enter
+    const newInput = page.locator('.people-page .pl-new').first();
+    await newInput.waitFor({ timeout: 6000 });
+    await newInput.fill('Zebed');
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await page.waitForTimeout(400);
+    const afterHide = await fetch(`${srv.baseUrl}/api/manuscripts/${msId}/people?now=1`, { headers: srv.headers }).then((r) => r.json());
+    must(!(afterHide.lines || []).some((l) => l.name === 'Zebed'), `Half-typed name "Zebed" must not be committed on hide: ${JSON.stringify(afterHide.lines)}`);
+    must((await newInput.inputValue()) === 'Zebed', 'Unfinished name stays in field after hide');
+
+    // Reloading preserves the draft without committing it; finishing "iah" + Enter commits only "Zebediah"
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => Boolean(window.AX?.state?.page?.view), { timeout: 10000 });
+    await page.evaluate(() => window.AX.state.page.view.focus());
+    await page.keyboard.press('Alt+o');
+    await page.waitForSelector('.people-page:not([hidden]) .pl-new', { timeout: 10000 });
+    must((await page.locator('.people-page .pl-new').first().inputValue()) === 'Zebed', 'Unfinished name survives reload as a draft');
+    await page.locator('.people-page .pl-new').first().click();
+    await page.keyboard.press('End');
+    await page.keyboard.type('iah');
+    await page.keyboard.press('Enter');
     await waitForCondition(async () => {
       const res = await fetch(`${srv.baseUrl}/api/manuscripts/${msId}/people?now=1`, { headers: srv.headers }).then((r) => r.json());
-      const elena = (res.lines || []).find((l) => l.name === 'Elena');
-      return Boolean(elena && (elena.also || []).includes(alias));
-    }, 'Studio People alias saved on pagehide', 5000);
+      const names = (res.lines || []).map((l) => l.name);
+      return names.includes('Zebediah') && !names.includes('Zebed');
+    }, 'Finishing name commits only Zebediah, never Zebed', 5000);
+
+    // Partial alias in "Also called" is also never committed on hide, and survives reload as a draft
+    await page.click('.pl-line:has(.pl-name:text-is("Elena")) .pl-name');
+    await page.waitForSelector('.people-page .pl-add', { timeout: 6000 });
+    await page.fill('.people-page .pl-add', 'El');
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await page.waitForTimeout(400);
+    const aliasAfterHide = await fetch(`${srv.baseUrl}/api/manuscripts/${msId}/people?now=1`, { headers: srv.headers }).then((r) => r.json());
+    const elena = (aliasAfterHide.lines || []).find((l) => l.name === 'Elena');
+    must(!(elena?.also || []).includes('El'), `Partial alias "El" must not be committed on hide: ${JSON.stringify(elena)}`);
+    await ctx.close();
   });
 
   await runner.check('Questions evidence note and Book Details note flush on pagehide without beforeunload', async () => {
@@ -376,6 +442,43 @@ try {
     const corpusAfter = await fetch(`${srv.baseUrl}/api/corpus.json`, { headers: srv.headers }).then((r) => r.json());
     const workAfter = (corpusAfter.works || []).find((x) => x.id === workId);
     must(workAfter?.note === newerBook, `Stale book note overwrote newer edit: ${JSON.stringify(workAfter?.note)}`);
+
+    // 4. Book Details: keepalive on hide never jumps ahead of an older in-flight write
+    {
+      const { ctx, page } = await openAuthedPage();
+      await page.goto(`${srv.baseUrl}/ui/index.html#library/${workId}/details`, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('#bs-note', { timeout: 10000 });
+      let releaseFirst = null;
+      const firstArrived = new Promise((resolve) => {
+        page.route(`**/api/works/${workId}`, async (route) => {
+          if (route.request().method() !== 'PATCH') return route.continue();
+          const body = route.request().postDataJSON?.() || {};
+          if (body.note === 'OLDER_IN_FLIGHT_BOOK_NOTE') {
+            resolve();
+            await new Promise((r) => { releaseFirst = r; });
+          }
+          return route.continue();
+        });
+      });
+      await page.fill('#bs-note', 'OLDER_IN_FLIGHT_BOOK_NOTE');
+      await page.locator('#bs-note').dispatchEvent('change');
+      await firstArrived;
+      await page.fill('#bs-note', 'NEWER_QUEUED_BOOK_NOTE');
+      await page.evaluate(() => {
+        Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await page.waitForTimeout(250);
+      releaseFirst();
+      await waitForCondition(async () => {
+        const c = await fetch(`${srv.baseUrl}/api/corpus.json`, { headers: srv.headers }).then((r) => r.json());
+        return (c.works || []).find((x) => x.id === workId)?.note === 'NEWER_QUEUED_BOOK_NOTE';
+      }, 'Newer book note stays after older in-flight write completes', 5000);
+      await page.waitForTimeout(300);
+      const finalC = await fetch(`${srv.baseUrl}/api/corpus.json`, { headers: srv.headers }).then((r) => r.json());
+      must((finalC.works || []).find((x) => x.id === workId)?.note === 'NEWER_QUEUED_BOOK_NOTE', 'Older in-flight write never overwrote newer note');
+      await ctx.close();
+    }
   });
 
   must(errors.length === 0, `Unexpected page errors: ${errors.join('; ')}`);
