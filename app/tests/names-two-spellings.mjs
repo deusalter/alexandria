@@ -88,6 +88,7 @@ async function plain(name, notes, { items = [], allow = [] }) {
 }
 const LINE = (word) => `The ${word} stood by the harbour wall for a very long time that year.\n`;
 const beside = process.platform !== 'darwin'; // two files whose names differ in this only can lie side by side
+if (!beside) console.log('SKIP side-by-side NFC/NFD checks: macOS treats both spellings as one file');
 const SHUT = ['note:Café.md', 'note:Señal.md', 'note-folder:Été'];
 
 try {
