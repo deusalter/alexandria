@@ -15,7 +15,6 @@ import { hand } from '../hand.js';
 import { commandFor, keyName, optionWrites, run } from '../commands.js';
 import { onKey } from '../keys.js';
 import { arrow, openMenu } from '../menu.js';
-import { slashTo } from '../mind/find-key.js';
 import { all, onChange, pictureOf, wear, worn } from '../mind/compositions.js';
 import { addressOf, graphCard, graphFind } from '../mind/graph-card.js';
 import { toast } from '../pieces.js';
@@ -23,6 +22,17 @@ import { PLACES, back, forward, go, push, redraw, step } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { currentTheme, nextTheme, toggleLight } from '../themes.js';
+
+/* "/" goes to the place's own Find while it shows one. Everywhere else it opens Search. */
+const typing = t => t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName);
+
+/** The answer of a place to a key (docs/PLACES.md, `key`). `find()` is the field, or null. */
+const slashTo = find => e => {
+  if (e.key !== '/' || e.ctrlKey || e.metaKey || typing(e.target)) return false;
+  const field = find();
+  if (field) field.focus();
+  return !!field;
+};
 
 const isNight = () => document.documentElement.dataset.light === 'night';
 const graph = (id, name) => ({ id, name, embed: true, url: () => `graphs/${id}/index.html?embed=1&hosted=1` });
@@ -65,10 +75,18 @@ const KEEP = 3;
 export const graphHost = { gid: null, frame: null, ready: false, shown: false, frames: {} };
 const G = graphHost;
 let host, veil;
+/** Under Search the graph is still the page you are on: it rests, and one that is still loading goes on loading. */
+function cover(covered) {
+  host.classList.toggle('on', G.shown && !covered);
+  host.classList.toggle('covered', G.shown && covered);
+}
 function ensureHost() {
   if (host) return;
   host = h('div', { id: 'graph-host', 'aria-hidden': 'true' }, veil = h('div', { class: 'graph-veil', 'aria-hidden': 'true' }, h('span', { class: 'gv-name' })));
   document.body.append(host);
+  // Search covers the whole window. The graph watches its host's visibility
+  // to stop drawing and resume the same view, just as when leaving the page.
+  heed('search:visibility', cover);
   addEventListener('resize', () => { if (G.shown) { place(); room(); } });
   heed('rail:layout', () => { if (G.shown) { place(); room(); } });
   heed('nav:changed', () => { if (G.shown) requestAnimationFrame(() => { place(); room(); }); });
@@ -444,7 +462,7 @@ function forwardKeys(win) {
 
 G.show = function (gid) {
   ensureHost();
-  G.shown = true; host.classList.add('on');
+  G.shown = true; cover(searching());
   load(gid);
   const rec = G.frames[gid], going = rec?.ready && dress(gid, rec);
   if (going) {
@@ -456,7 +474,7 @@ G.show = function (gid) {
 };
 G.hide = function () {
   if (!host || !G.shown) return;
-  G.shown = false; host.classList.remove('on');
+  G.shown = false; cover(false);
   // Focus must not stay in a hidden frame, or the next keys would go nowhere visible.
   if (document.activeElement && document.activeElement.tagName === 'IFRAME') { G.frame?.blur(); window.focus(); document.getElementById('main')?.focus({ preventScroll: true }); }
   // Any graph still loading when you leave stops quietly instead of drawing behind another place.
