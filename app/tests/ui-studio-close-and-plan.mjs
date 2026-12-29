@@ -78,7 +78,9 @@ const wearTheme = async (p, theme, light) => {
     document.documentElement.dataset.theme === th && document.documentElement.dataset.light === lt,
     [theme, light]
   );
-  await p.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
+  await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+    .then(() => document.fonts.ready)
+    .then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
 };
 
 await studioSuite(({ t, check, open, here }) => [
