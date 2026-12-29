@@ -7,6 +7,7 @@ import { h, md } from '../dom.js';
 import { hand } from '../hand.js';
 import { drawWho } from '../who.js';
 import { announce, whyNow } from '../pieces.js';
+import { toAgentsSettings } from '../yours.js';
 
 const plain = by => agentName(by).replace(/ Code$/, '');
 /** The turns of a conversation as questions, each with its answers. */
@@ -184,8 +185,9 @@ export function dialogue(act) {
     title.textContent = now.title || '';
     said.replaceChildren(...all.map(exchange).flat(3).filter(Boolean));
     const talking = [...new Set(now.turns.map(t => t.by).filter(by => by !== 'you'))];
-    // Who answers: any of them for the first question, those already talking after that.
-    const choice = now.turns.length && !now.slip ? have.filter(id => talking.includes(id)) : AGENTS.filter(id => have.includes(id));
+    // Who answers: any of your taken agents for the first question; after that, those already talking if still taken.
+    const talked = have.filter(id => talking.includes(id));
+    const choice = now.turns.length && !now.slip && talked.length ? talked : AGENTS.filter(id => have.includes(id));
     const several = act.two && !now.turns.length && choice.length > 1;
     drawWho(who, {
       agents: choice, agent: now.agent, team: now.two, name: agentName,
@@ -201,10 +203,10 @@ export function dialogue(act) {
       }),
       calls: several && now.two && `${2 * now.two.length} calls`,
     });
-    const none = !!now.agents && !have.length; // nobody to ask: where to get one stands in place of an empty line
+    const none = !!now.agents && !have.length; // nobody chosen: one line leads to Settings, Agents
     form.hidden = busy || (none && !line.value.trim());
     get.hidden = !none;
-    if (none && !get.firstChild) import('../no-agent.js').then(m => { if (!get.firstChild) { get.append(m.getOne()); act.grown?.(); } });
+    if (none && !get.firstChild) { get.append(toAgentsSettings(() => act.close())); act.grown?.(); }
     beside.hidden = !now.slip;
     const turned = now.slip ? beside.firstChild !== now.slip.el : !!beside.firstChild;
     if (turned) beside.replaceChildren(...(now.slip ? [now.slip.el] : []));
@@ -212,7 +214,7 @@ export function dialogue(act) {
     send.disabled = line.disabled;
     if (writing && (busy || line.disabled)) hold();
     line.placeholder = now.turns.length ? 'Reply' : 'Ask';
-    send.textContent = now.turns.length ? 'Send' : 'Ask';
+    send.textContent = now.turns.length ? 'Send' : act.work ? 'Answer' : 'Ask';
     const answered = last ? last.answers.filter(t => t.status === 'done') : [];
     sendOff.textContent = !busy && answered.length && last.asked?.text ? act.through?.() || '' : '';
     said.hidden = !!now.slip;
@@ -222,6 +224,7 @@ export function dialogue(act) {
       ...(busy
         ? [button('Stop', act.stop)]
         : [
+            answered.length && now.canWork ? button('Work on this', () => act.work(last.asked, answered.at(-1)), { class: 'mbt dl-work' }) : null,
             ...others.map(id => button(plain(id) + ' too', () => act.too(id), { class: 'mbt mk-name', 'data-agent': id })),
             answered.length && now.opens && !now.out ? button('Open out', act.out, { class: 'mbt dl-open' }) : null,
           ]

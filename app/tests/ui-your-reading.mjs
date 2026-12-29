@@ -1,97 +1,125 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { equal, ok, openReader } from './helpers/reader.mjs';
 import { readings } from './looks/reading-year.mjs';
 
 const t = await openReader(), { check } = t.runner;
+
 await check('the Library opens an empty history without guessing reading days', async () => {
   const p = await t.page('#library', { ready: '.lib-lead' });
   await p.click('.lib-lead a[href="#your-reading"]');
-  await p.waitForSelector('.yr-page .nothing');
-  equal(await p.locator('.yr-mark').count(), 0, 'no marks');
+  await p.waitForSelector('.cd-page .nothing');
+  equal(await p.locator('.cd-hit').count(), 0, 'no candles');
 });
+
 readings(t.dir, 1);
-await check('a first sitting has a binding, a chapter and a page, with no empty year', async () => {
+await check('a first sitting shows one lit candle, aligns with the top bar, and omits empty months', async () => {
   const p = await t.page('#reader/t-moby-dick-42');
+  await p.clock.setFixedTime(new Date('2026-12-26T23:00:00Z'));
   await p.click('.read-year');
-  await p.waitForFunction(() => document.querySelector('.yr-detail')?.innerText.includes('pages 1 to 37'));
-  equal(await p.locator('.yr-mark').count(), 1, 'one mark');
-  ok(!(await p.innerText('.yr-stats')).includes('Longest'), 'no streak yet');
-  const colour = await p.evaluate(() => window.ALEXANDRIA.get('w-moby-dick').spineColor);
-  equal(await p.locator('.yr-mark [data-book] path').first().getAttribute('fill'), colour, 'cloth');
+  await p.waitForSelector('.cd-hit');
+  await p.waitForFunction(() => document.querySelector('.cd-book-left')?.textContent?.includes('left'));
+  equal(await p.locator('.cd-hit').count(), 1, 'one candle');
+  equal(await p.locator('.cd-months').count(), 0, 'no month ribbon on first evening');
+  equal(await p.locator('.cd-flame').count(), 1, 'today flame');
+  const text = await p.innerText('.cd-callouts');
+  ok(text.includes('42\u00a0min today'), 'today duration');
+  ok(!/pages\s+1\s+to/i.test(text), 'no chapter-local page count');
+  const headLeft = await p.locator('#head .wordmark').boundingBox();
+  const titleLeft = await p.locator('.cd-head h1').boundingBox();
+  ok(Math.abs(headLeft.x - titleLeft.x) <= 2, 'shares one left edge with top bar');
 });
+
 readings(t.dir, 7, 120);
-await check('the first week shows hours on long evenings', async () => {
-  const p = await t.page('#your-reading', { ready: '.yr-mark', query: '?theme=mordant' });
-  ok(/2\s+h/.test(await p.textContent('.yr-art')), 'hours above the mark');
+await check('the first week shows hours on long evenings and respects reduced motion', async () => {
+  const p = await t.page('#library', { ready: '.lib-lead', query: '?theme=mordant' });
+  await p.emulateMedia({ reducedMotion: 'reduce' });
+  await p.clock.setFixedTime(new Date('2026-12-26T23:00:00Z'));
+  await p.evaluate(() => { location.hash = '#your-reading'; });
+  await p.waitForSelector('.cd-hit');
+  ok(/2\s+h today/.test(await p.innerText('.cd-callouts')), 'hours today');
+  const anim = await p.locator('.cd-flame').evaluate(el => getComputedStyle(el).animationName);
+  equal(anim, 'none', 'flame stays still under reduced motion');
 });
+
 readings(t.dir, 7);
-for (const theme of ['legenda', 'mordant', 'tacet']) {
-  await check('open a reading day with the keyboard in ' + theme, async () => {
-    const p = await t.page('#your-reading', { ready: '.yr-mark', query: '?theme=' + theme });
-    equal(await p.locator('.yr-mark').count(), 6, 'one mark per reading day');
-    const active = p.locator('.yr-mark[tabindex="0"]');
+for (const theme of ['proof', 'legenda', 'mordant', 'tacet']) {
+  await check('open and walk reading days with the keyboard in ' + theme, async () => {
+    const p = await t.page('#library', { ready: '.lib-lead', query: '?theme=' + theme });
+    await p.clock.setFixedTime(new Date('2026-12-26T23:00:00Z'));
+    await p.evaluate(() => { location.hash = '#your-reading'; });
+    await p.waitForSelector('.cd-hit');
+    equal(await p.locator('.cd-hit').count(), 6, 'one candle per reading day');
+    const active = p.locator('.cd-hit[tabindex="0"]');
     ok((await active.getAttribute('aria-label')).includes('Saturday 26 December'), 'date read aloud');
+    const hit = await active.boundingBox();
+    ok(hit.width >= 28 && hit.height >= 28, 'comfortable target');
     await active.focus();
     await p.keyboard.press('ArrowLeft');
-    equal(await active.getAttribute('data-date'), '2026-12-25', 'previous evening');
-    ok((await p.innerText('.yr-detail')).includes('25 December'), 'detail');
-    await p.getByRole('button', { name: 'Pace', exact: true }).click();
-    ok((await p.innerText('.yr-books')).includes('By hour'), 'pace');
-    await p.getByRole('button', { name: 'Books', exact: true }).click();
-    equal(await p.locator('.yr-axis .yr-trace span').count(), 12, 'month names');
-    await p.locator('.yr-trace button').first().focus();
-    const hit = await p.locator('.yr-trace button').first().boundingBox();
-    ok(hit.width >= 28 && hit.height >= 28, 'comfortable target');
-    await p.keyboard.press('ArrowRight');
-    await p.keyboard.press('Enter');
-    await p.waitForSelector('.yr-detail');
-    await p.getByRole('button', { name: 'Days in a row', exact: true }).click();
-    await p.getByRole('button', { name: 'Midnight' }).click();
-    equal(await p.getByRole('button', { name: 'Midnight' }).getAttribute('aria-pressed'), 'true', 'midnight');
+    await p.waitForFunction(() => document.querySelector('.cd-follow')?.innerText.includes('25 December'));
+    equal(await p.locator('.cd-hit[tabindex="0"]').getAttribute('data-date'), '2026-12-25', 'previous evening');
   });
 }
+
 readings(t.dir, 70);
-await check('step between months and hover without losing a selected day', async () => {
-  const p = await t.page('#your-reading', { ready: '.yr-mark' });
-  await p.focus('.yr-mark[tabindex="0"]');
+await check('step between months, hover a candle, and return from a silent month', async () => {
+  const p = await t.page('#library', { ready: '.lib-lead' });
+  await p.clock.setFixedTime(new Date('2026-12-26T23:00:00Z'));
+  await p.evaluate(() => { location.hash = '#your-reading'; });
+  await p.waitForSelector('.cd-hit');
+  await p.focus('.cd-hit[tabindex="0"]');
   await p.keyboard.press('PageUp');
-  ok((await p.innerText('.yr-date')).includes('November'), 'previous month');
-  await p.locator('.yr-mark').last().dispatchEvent('pointerenter');
-  await p.waitForSelector('.yr-preview');
-  equal(await p.innerText('.yr-date'), '26 December', 'preview');
-  await p.locator('.yr-mark').last().dispatchEvent('pointerleave');
-  await p.waitForSelector('.yr-preview', { state: 'detached' });
-  ok((await p.innerText('.yr-date')).includes('November'), 'selection kept');
+  await p.waitForFunction(() => document.querySelector('.cd-period')?.textContent?.includes('November'));
+  await p.locator('.cd-hit').last().dispatchEvent('pointerenter');
+  await p.waitForSelector('.cd-follow');
+  await p.locator('.cd-hit').last().dispatchEvent('pointerleave');
+  await p.waitForSelector('.cd-follow', { state: 'detached' });
+  await p.locator('.cd-months').getByRole('button', { name: /September 2026.*no reading/i }).click();
+  await p.waitForFunction(() => document.querySelector('.cd-callouts')?.innerText.includes('no evenings read'));
+  await p.locator('.cd-callouts').getByRole('button', { name: /Return to December/i }).click();
+  await p.waitForSelector('.cd-hit');
 });
-await check('Search finds the page by pace', async () => {
+
+await check('Search finds Your reading by pace', async () => {
   const p = await t.page('#library', { ready: '.lib-lead' });
   await p.keyboard.press('Control+k');
   await p.locator('#finder input').fill('pace');
   await p.locator('.fi-hit').filter({ hasText: 'Your reading' }).first().click();
-  await p.waitForSelector('.yr-detail');
+  await p.waitForSelector('.cd-hit');
 });
-await check('the best run survives a break and a past year has its own name on dark ground by day', async () => {
-  const p = await t.page('#library', { ready: '.lib-lead', query: '?theme=zwischenraum&light=day' });
-  await p.clock.setFixedTime(new Date('2027-01-06T12:00:00Z'));
-  await p.click('.lib-lead a[href="#your-reading"]');
-  await p.waitForSelector('.yr-mark');
-  ok((await p.innerText('.yr-stats')).includes('2026'), 'longest run carries its year');
-  ok((await p.textContent('.yr-art')).includes('days in 2026'), 'past year');
-  const lines = p.locator('.yr-mark [data-book]').first().locator('path');
-  ok((await lines.first().getAttribute('stroke')).includes('color-mix'), 'book colour on dark ground');
-  equal(await lines.last().getAttribute('stroke'), 'var(--ground-ink)', 'midrib');
+
+await check('a full year with 60 books builds and renders in under 100 ms', async () => {
+  const p = await t.page('#your-reading', { ready: '.cd-hit', query: '?theme=mordant&light=day' });
+  const ms = await p.evaluate(async () => {
+    const { readingDays } = await import('/ui/reading/days.js');
+    const { buildCandleTable } = await import('/ui/reading/candles-data.js');
+    const { renderCandlesCanvas } = await import('/ui/reading/candles-art.js');
+    const rows = [];
+    const books = Array.from({ length: 60 }, (_, i) => `w-bench-${i}`);
+    for (let d = 0; d < 365; d++) {
+      if (d % 9 === 3) continue;
+      const dt = new Date(Date.UTC(2026, 0, 1 + d, 20, 15));
+      const b = books[d % 60];
+      rows.push({
+        id: 'b-' + d, book: b, chapter: 't-' + b + '-1', kind: 'read',
+        start: dt.toISOString(), end: new Date(+dt + 2400 * 1000).toISOString(),
+        from: 0, to: 8800, seconds: 2400, words: 8800, paceWords: 8800, paceSeconds: 2400, pages: 35.2, printed: false,
+      });
+    }
+    const stage = document.querySelector('.cd-stage');
+    const canvas = document.querySelector('.cd-canvas');
+    const t0 = performance.now();
+    const data = readingDays(rows, {});
+    const table = buildCandleTable(data, { month: '2026-12' });
+    renderCandlesCanvas(canvas, stage, {
+      table, themeId: 'mordant', night: false, u: 1,
+      bookColorFn: () => '#5b4a3a',
+    });
+    return performance.now() - t0;
+  });
+  ok(ms < 100, `60-book year rendered in ${ms.toFixed(1)} ms (limit 100 ms)`);
 });
-readings(t.dir, 70, 120);
-await check('two hours today and distinct targets for consecutive days', async () => {
-  const p = await t.page('#library', { ready: '.lib-lead' });
-  await p.clock.setFixedTime(new Date('2026-12-26T23:00:00Z'));
-  await p.click('.lib-lead a[href="#your-reading"]');
-  await p.waitForSelector('.yr-mark');
-  ok(/2\s+h today/.test(await p.innerText('.yr-stats')), 'hours today');
-  await p.getByRole('button', { name: 'Books', exact: true }).click();
-  const penultimate = p.locator('.yr-trace button').nth(-2);
-  const rect = await penultimate.boundingBox();
-  await p.mouse.click(rect.x + rect.width / 2, rect.y + rect.height / 2);
-  await p.waitForSelector('.yr-detail');
-  equal(await p.innerText('.yr-date'), '25 December', 'nearest mark wins');
-});
+
+// Clean up any leftover month files created by readings(70)
+fs.rmSync(path.join(t.dir, 'reading', 'sessions'), { recursive: true, force: true });
 await t.finish();
