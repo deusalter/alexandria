@@ -73,6 +73,7 @@ try {
     await ask();
     ok(!(await names()).includes('Both'), 'With one agent there is nothing to choose');
     here = ['claude', 'codex'];
+    await page.evaluate(async () => { const { store } = await import('/ui/js/store.js'); store.set('agents.yours', null); store.set('agents.seen', null); await store.settled(); });
     await ask();
     equal(await names(), ['Claude Code', 'Codex', 'Both'], 'Who answers');
     ok(!(await text('.dl-who')).includes('calls'), 'One agent costs one call, as always');
