@@ -296,7 +296,7 @@ export function mountPharosSetup(host, { onBack, onOpenLibrary, onBringIn } = {}
       const names = missing.map(agentName).join(', ');
       const restText = installed.length
         ? `${names} not installed \u00b7 `
-        : 'No assistants installed yet \u00b7 ';
+        : 'No agents installed yet \u00b7 ';
       items.push(h('span', { class: 'ph-ag-rest' },
         restText,
         h('a', { href: '#settings/agents', onclick: () => { leavingForImport = true; } }, 'Settings'),
