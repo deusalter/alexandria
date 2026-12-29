@@ -17,7 +17,7 @@ function buildActive(w, u, active, pal) {
   const hh = Math.max(6, Math.round(active.height / 2 - 4));
   g.append(el('rect', { x: 2, y: -hh, width: 4, height: hh * 2, fill: pal.magenta }));
   const bx0 = Math.max(active.textRight + Math.round(14 * u), Math.round(114 * u));
-  const bx1 = w - Math.round(16 * u);
+  const bx1 = Math.min(w - Math.round(16 * u), active.resumeLeft != null ? active.resumeLeft - 8 : w);
   if (bx1 > bx0 + 18) {
     g.append(
       el('line', { x1: bx0, y1: 0, x2: bx1 - 10, y2: 0, stroke: pal.magenta, 'stroke-width': '1', 'stroke-dasharray': '5 3', opacity: '0.84' }),
@@ -68,16 +68,17 @@ export function bar(host, ctx) {
     ),
   ));
 
-  // 1. Quiet pale Admiralty shoal-water contour wash rising softly at the foot
-  const yShore = Math.max(places.bottom + 24, tools.top - Math.round(44 * u));
+  // 1. Quiet pale Admiralty shoal-water wash rising softly at the foot, with its dashed contour along the tools seam
+  const yShore = Math.max(places.bottom + 24, tools.top - Math.round(32 * u));
+  const ySeam = tools.top;
   svg.append(
     el('path', {
-      d: `M 7 ${h} L 7 ${yShore} Q ${w * 0.35} ${yShore - 18} ${w * 0.68} ${yShore + 10} T ${w} ${yShore - 4} L ${w} ${h} Z`,
+      d: `M 7 ${h} L 7 ${yShore} Q ${w * 0.35} ${yShore - 12} ${w * 0.68} ${yShore + 8} T ${w} ${yShore - 2} L ${w} ${h} Z`,
       fill: 'url(#fs-bar-shoal)',
     }),
     el('path', {
-      d: `M 7 ${yShore} Q ${w * 0.35} ${yShore - 18} ${w * 0.68} ${yShore + 10} T ${w} ${yShore - 4}`,
-      fill: 'none', stroke: pal.accent, 'stroke-width': '0.7', 'stroke-dasharray': '3 3', opacity: '0.32',
+      d: `M 14 ${ySeam} Q ${w * 0.34} ${ySeam - 3} ${w * 0.66} ${ySeam + 2.5} T ${w - 10} ${ySeam - 1}`,
+      fill: 'none', stroke: pal.accent, 'stroke-width': '0.75', 'stroke-dasharray': '3 3', opacity: '0.42',
     }),
   );
 
