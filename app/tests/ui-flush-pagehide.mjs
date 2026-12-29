@@ -217,6 +217,7 @@ try {
     await page.waitForSelector('.selbar:not([hidden]) button:text-is("Note")', { timeout: 6000 });
     await page.click('.selbar button:text-is("Note")');
     await page.waitForSelector('.note .nt', { timeout: 6000 });
+    await page.locator('.note .nt').first().click();
     await page.keyboard.type(marker, { delay: 8 });
     // Close immediately (well before 700ms debounce) without beforeunload
     await page.close({ runBeforeUnload: false });
