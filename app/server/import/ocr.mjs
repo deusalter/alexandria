@@ -18,6 +18,7 @@ import {
 import { readJsonIfExists, stillHolds, untilKept } from '../fs-atomic.mjs';
 import { enqueueWrite, archiveQueueKey } from '../writes.mjs';
 import { notifyArchiveChanged } from '../archive.mjs';
+import { registerShutdownHook } from '../runtime-hooks.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -147,6 +148,7 @@ export function shutdownAllOcrWorkers() {
   }
   liveChildren.clear();
 }
+registerShutdownHook('ocr', shutdownAllOcrWorkers);
 
 process.once('exit', () => {
   for (const child of [...liveChildren]) {

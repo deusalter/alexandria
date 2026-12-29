@@ -7,6 +7,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { displayBook } from '../book-title.mjs';
 import { safeResolve } from '../fs-atomic.mjs';
+import { registerFallbackSourcesHook } from '../runtime-hooks.mjs';
 import { pictureIn } from '../../ui/studio/picture.js';
 import { parseAuthorField } from './markdown-ast.mjs';
 import {
@@ -438,6 +439,7 @@ export function invalidateFallbackSourcesCache(archiveDir, bookDirName = null) {
     cache.forceRefresh = true;
   }
 }
+registerFallbackSourcesHook(invalidateFallbackSourcesCache);
 
 async function syncDirEntries(cache, booksSt, legacySt, { refreshBooksDir, refreshLegacyDir }) {
   let dirty = !cache.initialized;

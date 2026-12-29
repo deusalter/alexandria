@@ -26,6 +26,7 @@ import { altKey, ariaKeys, keyLabel, macsPress, keyed, optionWrites } from '../j
 import { fullscreen } from '../js/fullscreen.js';
 import { headSpace } from '../js/head-space.js';
 import { focusReaderContents, foldReaderForOriginal, isLeft, isRailOpen, justDismissedPeek, peekRail } from '../js/rail.js';
+import { bookQuestions } from '../js/book-questions.js';
 
 // What stands on the paper while the words are on their way: seen only when that takes a while.
 export const waiting = (name, whose) => h('div', { class: 'reader-wait', 'aria-hidden': 'true' }, h('span', { class: 'wait-name', ...legible(name) }, name || ''), h('span', { class: 'wait-whose' }, whose || ''));
@@ -598,7 +599,8 @@ export function mount(host, route, ctx) {
     stay: () => { const p = panel.from; panel.from = null; const now = flow.place(); if (p && now && (now.textId !== p.textId || now.block !== p.block || now.at !== p.at)) { trail.push({ ...p, to: flow.active.id, pushed: true }); landed(p); } else if (p) { landed(); } },
     bookmarks: () => bookmarks().sort((a, b) => upTo(a.textId, a.frac) - upTo(b.textId, b.frac)),
     notes: () => book.chapters.flatMap((c) => ctx.A.annotationsOn(c.id).filter((a) => a.quote || a.note).map((a) => ({ textId: c.id, block: a.target, start: a.start, end: a.end, quote: a.quote, note: a.note })).sort((a, b) => numberOf(a.block) - numberOf(b.block) || (a.start || 0) - (b.start || 0))),
-    highlight: (q, focus = null, opts = {}) => { looking = q; lookingAt = focus; highlight(q, focus, opts); }, onClose: (from, to, { restoreFocus = true } = {}) => { panelKind = null; press(buttons.contents, false); press(buttons.search, false); closeRestoreBars(); if (to && flow.active?.id === to.textId) flow.active.land(to.block); else if (!restoreFocus) { returning = null; } else if (!returning) refocus(from);
+    questions: () => bookQuestions(ctx.A, book.work, { chapters: book.chapters }),
+    highlight: (q, focus = null, opts = {}) => { looking = q; lookingAt = focus; highlight(q, focus, opts); }, onClose: (from, to, { restoreFocus = true, reason = 'program' } = {}) => { panelKind = null; press(buttons.contents, false); press(buttons.search, false); closeRestoreBars(); if (to?.isQuestion && reason !== 'escape') { if (flow.active?.id === to.textId) flow.active.land(to.block); returning = null; requestAnimationFrame(() => { if (!dead) ctx.openQuestion?.(to.saved); }); return; } if (to && flow.active?.id === to.textId) flow.active.land(to.block); else if (!restoreFocus) { returning = null; } else if (!returning) refocus(from);
       else { const there = returning; returning = null; if (foot.contains(from)) from.focus({ preventScroll: true }); there.then(() => { const on = document.activeElement; if (!dead && !panel.open && (on === document.body || panel.el.contains(on))) refocus(from); }); } } });   // the page you were on may have gone from the paper meanwhile: the keyboard waits for it. What was just hidden still counts as having it
   const refocus = (from) => { if (from?.isConnected && root.contains(from)) from.focus({ preventScroll: true }); else home(); };
   let panelKind = null;
@@ -1127,24 +1129,25 @@ export function mount(host, route, ctx) {
     if (letters[low] && !e.shiftKey) { done(); if (!e.repeat || low === 'j' || low === 'k') letters[low](); }   // a key held down goes through sentences, and marks one once
   }
   // Discrete mouse-wheel notches turn one page per notch; smooth trackpad swipes and their inertia drift turn once per gesture.
-  let rolled = 0, rolledAt = -1e4, lastWheelAt = -1e4, lastDelta = 0, trackpad = false, padLocked = false;
+  let rolled = 0, rolledAt = -1e4, turnedDir = 0, lastWheelAt = -1e4, lastDelta = 0, trackpad = false, padLocked = false;
   const roll = (e) => {
     if (e.ctrlKey || e.target.closest?.('.brim, .ex-card')) return;
     if (!flow.type.turned) {
       if ((Math.abs(e.deltaY) >= 4 || Math.abs(e.deltaX) >= 4) && !e.target.closest?.('.page-panel, .type-sheet')) putOut();
       return;
     }
-    const horiz = Math.abs(e.deltaX) > Math.abs(e.deltaY);
+    const unit = [1, flow.geo?.line || 32, flow.geo?.H || 600][e.deltaMode] || 1;
+    const dx = e.deltaX * unit, dy = e.deltaY * unit;
+    const horiz = Math.abs(dx) > Math.abs(dy);
     const tbl = horiz && e.target.closest?.('.table');
     if (tbl && tbl.scrollWidth > tbl.clientWidth + 1) return;
     e.preventDefault();
-    const t = performance.now(), gap = t - lastWheelAt;
-    const unit = e.deltaMode === 1 ? (flow.geo?.line || 32) : e.deltaMode === 2 ? (flow.geo?.H || 600) : 1;
     const raw = horiz ? (flow.rtl ? -e.deltaX : e.deltaX) : e.deltaY;
     const delta = raw * unit;
     if (!delta) return;
 
-    if (gap > 220) { rolled = 0; trackpad = false; padLocked = false; lastDelta = 0; }
+    const t = performance.now(), gap = t - lastWheelAt;
+    if (gap >= 140) { rolled = 0; trackpad = false; padLocked = false; lastDelta = 0; }
 
     const abs = Math.abs(delta);
     const dir = delta > 0 ? 1 : -1;
@@ -1152,12 +1155,12 @@ export function mount(host, route, ctx) {
     const reversed = prevDir !== 0 && dir !== prevDir;
     const stepped = e.deltaMode !== 0
       || (!horiz && e.deltaX === 0 && abs >= 80 && Number.isInteger(raw)
-        && (!lastDelta || gap >= 220 || abs === Math.abs(lastDelta) || abs % 50 === 0 || abs % 60 === 0));
+        && (!lastDelta || gap >= 140 || abs === Math.abs(lastDelta) || abs % 50 === 0 || abs % 60 === 0));
 
     if (reversed) { rolled = 0; padLocked = false; }
 
     if (stepped && !trackpad) {
-      lastWheelAt = t; lastDelta = delta; rolled = 0; rolledAt = t; padLocked = true;
+      lastWheelAt = t; lastDelta = delta; rolled = 0; rolledAt = t; turnedDir = dir; padLocked = true;
       flow.turn(dir);
       away(true);
       return;
@@ -1170,15 +1173,15 @@ export function mount(host, route, ctx) {
 
     if (padLocked) return;
     rolled += delta;
-    if (Math.abs(rolled) >= 60 && (reversed || t - rolledAt > 180)) {
+    if (Math.abs(rolled) >= 50 && (dir !== turnedDir || t - rolledAt > 180)) {
       flow.turn(rolled > 0 ? 1 : -1);
-      rolled = 0; rolledAt = t; padLocked = true;
+      rolled = 0; rolledAt = t; turnedDir = dir; padLocked = true;
       away(true);
     }
   };
   scroller.addEventListener('wheel', roll, { passive: false });
   // The hand often rests on a bar while you read: the page goes on all the same.
-  const bars = [document.getElementById('head'), root].filter(Boolean), overBar = (e) => { if (e.ctrlKey || e.defaultPrevented || original?.open || plate.open || (root.contains(e.target) && e.target !== root && !foot.contains(e.target))) return; const { deltaX, deltaY, deltaMode } = e; scroller.dispatchEvent(new WheelEvent('wheel', { deltaX, deltaY, deltaMode, cancelable: true })); if (flow.type.turned) e.preventDefault(); else scroller.scrollBy({ top: deltaY * [1, flow.geo?.line || 30, flow.geo?.H || 600][deltaMode] }); };
+  const bars = [document.getElementById('head'), root].filter(Boolean), overBar = (e) => { if (e.ctrlKey || e.defaultPrevented || original?.open || plate.open || e.target?.closest?.('#rail-here') || (root.contains(e.target) && e.target !== root && !foot.contains(e.target))) return; const { deltaX, deltaY, deltaMode } = e; scroller.dispatchEvent(new WheelEvent('wheel', { deltaX, deltaY, deltaMode, cancelable: true })); if (flow.type.turned) e.preventDefault(); else scroller.scrollBy({ top: deltaY * [1, flow.geo?.line || 30, flow.geo?.H || 600][deltaMode] }); };
   for (const b of bars) b.addEventListener('wheel', overBar, { passive: false });
   const ro = new ResizeObserver(() => { paint(); fitFoot(); fits(foot, status); panel.resize(); look?.resize(); original?.resize(); }); ro.observe(root); ro.observe(foot);
   const onWinResize = () => { fitFoot(); fits(foot, status); };
@@ -1485,6 +1488,9 @@ export function mount(host, route, ctx) {
     resting = tapTimer = sheetKept = sayTimer = ocrPollTimer = dimmed = 0;
     downWhileAway = false; downInStrip = false;
     chosenWord?.clear(); words?.clear(); came?.clear();
+    if (words) CSS.highlights.delete('page-find');
+    if (chosenWord) CSS.highlights.delete('page-find-here');
+    if (came) CSS.highlights.delete('page-came');
     ro.disconnect();
     window.removeEventListener('resize', onWinResize);
     document.removeEventListener('selectionchange', onSelClear);
@@ -1506,6 +1512,9 @@ export function mount(host, route, ctx) {
   function resume() {
     if (!suspended || dead) return false;
     suspended = false;
+    if (words) CSS.highlights.set('page-find', words);
+    if (chosenWord) CSS.highlights.set('page-find-here', chosenWord);
+    if (came) CSS.highlights.set('page-came', came);
     leaveFullReader = ctx.quote ? null : fullscreen.enterReader(syncFull);
     window.addEventListener('resize', onWinResize);
     document.addEventListener('selectionchange', onSelClear);
@@ -1538,7 +1547,7 @@ export function mount(host, route, ctx) {
   }
 
   return {
-    ready, flow, notes, key, explainSaved: (saved) => explainPassage(null, saved), work: book.work.id, canSuspend, suspend, resume, get visiting() { return visit.on; }, get at() { return at; }, get leaf() { return scan ? original?.page : null; },
+    ready, flow, notes, key, explainSaved: (saved) => explainPassage(null, saved), pageLabelFor: (p) => (scan ? '' : bookPages.placeLabel(p, usingPrintPages())), work: book.work.id, canSuspend, suspend, resume, get visiting() { return visit.on; }, get at() { return at; }, get leaf() { return scan ? original?.page : null; },
     snapshot() { const p = flow.place() || at; return p ? { state: stateOf(p) } : null; },
     show(r) { const other = openBook(ctx, r.arg); if (!other || other.work.id !== book.work.id) return false; if (r.arg !== flow.active?.id || r.query?.get?.('at') || r.restored) { clearTimeout(sheetKept); flow.rejoin();
       // Back in the same chapter takes back the step that led to the passage, and is none itself.

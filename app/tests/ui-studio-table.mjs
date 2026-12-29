@@ -569,4 +569,74 @@ await check('a plan being typed is not touched when another window edits another
   await pDash.close();
 });
 
+await check('a plan slip left open takes the newer plan', async () => {
+  const a = await t.archive({
+    title: 'Open Slip',
+    chapters: [
+      { n: 1, title: 'Harbour', text: 'First words on the quay.' },
+      { n: 2, title: 'Crossing', text: 'The ferry left at dusk.' },
+      { n: 3, title: 'Headland', text: 'The beacon showed through fog.' },
+    ],
+  });
+  await a.api('PUT', `/api/manuscripts/${t.MS}/plans/2`, { plan: 'Old plan for chapter two.' });
+  const p = await openTable(a, t.MS, { theme: 'mordant', light: 'day', width: 1920, height: 1080 });
+
+  // Open chapter 2's plan slip (non-focal chapter with prose + plan) and leave it open without focus
+  await p.locator('.tb-slot[data-n="2"] .tb-sheet-slip').click();
+  const taSel = '[data-plan-n="2"] .tb-slip-editor';
+  await p.waitForSelector(`${taSel}:focus`);
+  equal(await p.locator(taSel).inputValue(), 'Old plan for chapter two.');
+  await p.locator('.tb-head').click();
+  await p.waitForFunction((sel) => document.activeElement !== document.querySelector(sel), taSel);
+
+  // Replace chapter 2's plan from elsewhere with longer text
+  const before = await a.api('GET', `/api/manuscripts/${t.MS}/plans`);
+  const rev1 = before.plans['02'].rev;
+  const newerPlan = 'Newer plan written from another window with extra detail.';
+  await a.api('PUT', `/api/manuscripts/${t.MS}/plans/2`, { plan: newerPlan, expectedRev: rev1 });
+
+  // The unfocused slip adopts the newer plan automatically
+  await p.waitForFunction(
+    ({ sel, want }) => document.querySelector(sel)?.value === want,
+    { sel: taSel, want: newerPlan },
+    { timeout: 10000 }
+  );
+
+  // Typing afterwards appends to the newer plan rather than overwriting it with the old text
+  await p.locator(taSel).click();
+  await p.keyboard.press('Control+End');
+  await p.keyboard.type(' And home.');
+  let saved = '';
+  for (let i = 0; i < 40; i++) {
+    const res = await a.api('GET', `/api/manuscripts/${t.MS}/plans`);
+    saved = res?.plans?.['02']?.plan || '';
+    if (saved === `${newerPlan} And home.`) break;
+    await p.waitForTimeout(100);
+  }
+  equal(saved, `${newerPlan} And home.`, 'typing after external update appends to newer plan');
+
+  // If the open unfocused slip DOES have an unsaved draft, an external edit surfaces the conflict choice instead of discarding it
+  await p.route(`**/api/manuscripts/${t.MS}/plans/2`, (r) => (r.request().method() === 'PUT' ? r.abort() : r.continue()));
+  await p.keyboard.type(' Local draft.');
+  await p.locator('.tb-head').click();
+  await p.waitForTimeout(200);
+  const mid = await a.api('GET', `/api/manuscripts/${t.MS}/plans`);
+  const rev2 = mid.plans['02'].rev;
+  const externalDraft = 'Third version from another window.';
+  await a.api('PUT', `/api/manuscripts/${t.MS}/plans/2`, { plan: externalDraft, expectedRev: rev2 });
+  await p.unroute(`**/api/manuscripts/${t.MS}/plans/2`);
+  await p.locator(taSel).click();
+  await p.locator(taSel).blur();
+  await p.waitForSelector('[data-plan-n="2"] .tb-plan-conflict', { timeout: 10000 });
+  ok((await p.locator(taSel).inputValue()).includes('Local draft.'), 'unsaved draft is preserved when conflict appears');
+  await p.locator('[data-plan-n="2"] .tb-conflict-btn:text-is("Use theirs")').click();
+  await p.waitForFunction(
+    ({ sel, want }) => document.querySelector(sel)?.value === want,
+    { sel: taSel, want: externalDraft },
+    { timeout: 5000 }
+  );
+
+  await p.close();
+});
+
 await t.finish();

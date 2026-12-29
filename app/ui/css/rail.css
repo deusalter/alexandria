@@ -746,6 +746,38 @@ html[data-nav="left"] .rh-note-q {
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+html[data-nav="left"] .rh-q-row {
+  flex-direction: column;
+  gap: calc(2 * var(--u));
+}
+html[data-nav="left"] .rh-q-ask {
+  font: var(--t-2)/1.35 var(--f-you, var(--f-text));
+  color: var(--ink);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+html[data-nav="left"] .rh-q-meta {
+  font: var(--t-1)/1.3 var(--f-label);
+  color: var(--soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html[data-nav="left"] .rh-q-ans {
+  font: var(--t-1)/1.35 var(--f-text);
+  color: var(--soft);
+  padding-inline-start: var(--s-2);
+  border-inline-start: 2px solid var(--q-ink, var(--accent));
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+html[data-nav="left"] .rh-q-ans[data-agent=claude] { --q-ink: var(--v-claude, var(--p-claude)); }
+html[data-nav="left"] .rh-q-ans[data-agent=codex] { --q-ink: var(--v-codex, var(--p-codex)); }
+html[data-nav="left"] .rh-q-ans[data-agent=antigravity] { --q-ink: var(--v-antigravity, var(--p-antigravity)); }
 html[data-nav="left"] .rh-empty {
   margin: var(--s-2) var(--rail-pad);
   font: italic var(--t-2)/1.4 var(--f-text);
@@ -786,11 +818,24 @@ html[data-nav="left"] #rail-here.is-notes > .nt-col {
   height: 100%;
   min-height: 0;
 }
-html[data-nav="left"] #rail-here.is-notes .nc-top {
+html[data-nav="left"] #rail-here.is-notes .nc-top:not(.nc-top-move) {
   margin-top: var(--s-1);
 }
 html[data-nav="left"] #rail-here.is-notes .nc-top:not(.nc-top-move) {
   height: calc(40 * var(--u));
+}
+html[data-nav="left"] #rail-here.is-notes .nc-top.nc-top-move {
+  margin-top: var(--s-1);
+  height: auto;
+}
+html[data-nav="left"] #rail-here.is-notes .nc-move-acts {
+  flex-wrap: wrap;
+}
+html[data-nav="left"] #rail-here.is-notes .nc-move-acts .mbt {
+  padding-inline: var(--s-2);
+}
+html[data-nav="left"] #rail-here.is-notes .nc-move-acts .mbt.main {
+  padding-inline: var(--s-3);
 }
 html[data-nav="left"] #rail-here.is-notes .nc-list {
   margin-inline: calc(-1 * var(--s-3));
@@ -898,6 +943,10 @@ html[data-nav="left"] .nts:not(:has(> .nt-col)) {
     display: none;
   }
 }
+html[data-nav="left"][data-theme="proof"] body:not(.hand-open) .nts.has-range:not(:has(> .nt-col)) {
+  grid-template-columns: minmax(0, 1fr);
+  justify-content: stretch;
+}
 html[data-nav="left"][data-theme="proof"] body:not(.hand-open) .nts.has-range:not(:has(> .nt-col)) > .nt-leaf {
   grid-column: 1 / -1;
 }
@@ -988,8 +1037,8 @@ html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"
   white-space: nowrap;
 }
 
-/* Graph: the foot keeps only Find (and "Add a book" when bare) */
-html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.graph .gfoot > :is(.gfoot-which, a[href="#graph/pictures"], a[href="#graph/days"], a[href="#graph"]) {
+/* Graph: the foot keeps Find (and a worn painting's name, or "Add a book" when bare) */
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.graph .gfoot > :is(a[href="#graph/pictures"], a[href="#graph/days"], a[href="#graph"]) {
   display: none;
 }
 

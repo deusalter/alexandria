@@ -102,6 +102,7 @@ for (const [how, rel] of [['with its name', TWO[0]], ['with its name in other le
     await setFoldersAgentAccess(o.dir, [{ folder: 'Shut', allowAgents: false }]); await silent('closed');
     fs.renameSync(o.at('Shut'), o.at('Later')); await silent('its folder');
     o.put(rel, 'Open, and written later.');
+    await setFoldersAgentAccess(o.dir, [{ folder: 'Shut', allowAgents: true }]);
     await o.named(/^Kept \[\[…\]\], \[\[Shut\/Deep\/Quincewood\|/); // the private one is still called that, elsewhere
     assert.match(await o.read(rel), /^Open, and written later\./);
     assert.match(await o.call('list_notes', { folder: 'Shut' }), /quincewood/i);

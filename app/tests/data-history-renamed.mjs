@@ -416,6 +416,10 @@ try {
       at(1); await a.write('T/Bell.md', 'bell\n'); await a.write('T/Open.md', 'open\n'); await setEntityAgentAccess(a.dir, [{ ...RULES[rule], allowAgents: false }]);
       const { id } = await a.morning(); at(1, 20); await trashPath(a.dir, top);
       at(2); await a.write(again ? 'T/Bell.md' : 'T/Rope.md', 'lamp\n'); await a.morning(); at(2, 20); await a.rename(rule === 'folder' ? 'T' : again ? 'T/Bell.md' : 'T/Rope.md', rule === 'folder' ? 'U' : 'T/Lamp.md');
+      if (rule === 'folder') {
+        assert.equal(await isNoteAllowedForAgents(a.dir, 'T/Bell.md'), false, 'old folder name stays covered after rename');
+        await setEntityAgentAccess(a.dir, [{ ...RULES.folder, allowAgents: true }]);
+      }
       assert.equal(await isNoteAllowedForAgents(a.dir, 'T/Bell.md'), true, 'the rule went along');
       at(3); const done = await restorePageVersion(a.dir, { ...page, on: `snap:${id}`, versionId: `snap:${id}`, mode });
       const back = (done.createdPath || done.path).slice(N.length); assert.equal(await a.there(back), 'bell\n');

@@ -4,7 +4,7 @@ import '../book-pages-browser.js';
 import { openQuickAsk } from '../ask.js';
 import { voice } from '../aloud.js';
 import { A, agentName, api, canOpen, defaultText, isChapter, keepChapter, openBook, openChapter, putNote } from '../archive.js';
-import { askOpen, closeAsk, openAsk } from '../ask.js';
+import { askOpen, closeAsk, openAsk, openQuestionHere } from '../ask.js';
 import { closeExplain, explainActiveId, explainGloss, explainKey, explainOpen, openExplain } from '../explain.js';
 import { on } from '../bus.js';
 import { h, lead, looks } from '../dom.js';
@@ -172,6 +172,13 @@ const context = shell => ({
   furniture: P => { if (state.route.surface === 'reader') drawFurniture(P); },
   opens: (P, work, part) => { if (state.route.surface === 'reader') drawOpening(P, work, part); },
   ask: sel => { closeExplain({ silent: true }); const s = getSelection(); s.removeAllRanges(); s.addRange(sel.range); openAsk({ unchosen: Boolean(sel.unchosen) }); },
+  openQuestion: saved => {
+    if (!saved) return;
+    if (saved.two) { go('#two/' + saved.id); return; }
+    if (saved.kind === 'explain') { closeAsk(); now?.reader?.explainSaved?.(saved); return; }
+    closeExplain({ silent: true });
+    openQuestionHere(saved);
+  },
   explain: opts => { closeAsk(); return openExplain(opts); },
   explainOpen,
   explainId: explainActiveId,
@@ -288,6 +295,7 @@ export function mount(main, route, shell) {
     get page() { return it.page; },
     follow: () => it.reader?.follow?.(),
     explainSaved: saved => it.reader?.explainSaved?.(saved),
+    pageLabelFor: place => it.reader?.pageLabelFor?.(place) || '',
     pageAt: el => pageOf(it, el.closest('.book')?.dataset.text),
     pageOf: id => pageOf(it, id),
     key: e => (explainKey(e) || evidence.key(e, it.reader) || (it.reader?.key ? it.reader.key(e) : false)),

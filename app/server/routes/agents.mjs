@@ -1,4 +1,5 @@
 import { stopAnswer } from '../agents/going-on.mjs';
+import { isFiledRefPresent } from '../notes/privacy.mjs';
 import {
   listAgents,
   handleSummon,
@@ -505,8 +506,18 @@ export const routes = [
     path: '/api/privacy/exclusions',
     async handler(_req, res, { archiveDir, sendJson }) {
       const exclusions = await getExclusions(archiveDir);
-      const entries = exclusions.items.some((x) => x.ref.startsWith('h-')) ? (await loadArchive(archiveDir, { includeBlocks: false, includeTexts: false })).memories : [];
-      sendJson(res, 200, { ...exclusions, alike: await listAlike(archiveDir, exclusions, entries.map((m) => m.id)) });
+      const items = await Promise.all(
+        exclusions.items.map(async (x) => {
+          if (!x.fromRename) return x;
+          if (await isFiledRefPresent(archiveDir, x.ref)) {
+            const { fromRename: _drop, ...rest } = x;
+            return rest;
+          }
+          return x;
+        })
+      );
+      const entries = items.some((x) => x.ref.startsWith('h-')) ? (await loadArchive(archiveDir, { includeBlocks: false, includeTexts: false })).memories : [];
+      sendJson(res, 200, { ...exclusions, items, alike: await listAlike(archiveDir, exclusions, entries.map((m) => m.id)) });
     },
   },
   {

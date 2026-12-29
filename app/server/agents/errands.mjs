@@ -12,6 +12,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { getTextById, getWorkById, getWorkTexts } from '../archive.mjs';
+import { registerArchiveHook } from '../runtime-hooks.mjs';
 import { enterArchiveRequest } from '../archive-gate.mjs';
 import { extractJsonObjectWithPredicate } from '../connections/judge.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
@@ -722,6 +723,7 @@ export async function closeErrands(archiveDir) {
 export function forgetErrands(archiveDir) {
   runtimes.delete(path.resolve(archiveDir));
 }
+registerArchiveHook('errands', { close: closeErrands, forget: forgetErrands });
 
 // ---------- what the interface sees ----------
 
