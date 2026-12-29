@@ -1103,7 +1103,7 @@ export function makeFlow(scroller, o) {
     leafBed.invalidate({ defer: true });
     scroller.parentElement.classList.toggle('turning', type.turned); if (type.turned) scroller.scrollTop = 0; geo = geometry(); size = scroller.clientWidth * 1e5 + scroller.clientHeight;   lie();   // measured as it will stand: turned pages are higher than the scrolled one
     const P = active;
-    for (const [, Q] of pages) if (Q.page && Q !== P) { Q.setting = null; if (type.turned && Q.page.isConnected) Q.page.remove(); }
+    for (const [, Q] of pages) if (Q.page && Q !== P && type.turned && Q.page.isConnected) Q.page.remove();
     if (P?.page && !type.turned) dress(P);
     o.onSet?.(gone); if (!at || !P) { leafBed.invalidate(); return; }
     active = null;
