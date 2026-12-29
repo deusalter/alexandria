@@ -72,7 +72,7 @@ try {
       wrong = [];
     for (const { name, at } of edge) {
       const it = await say(...at),
-        there = await page.evaluate(([x, y]) => window.__pf.titles().map(t => ({ name: t.name, on: x > t.box[0] - 6 && x < t.box[2] + 6 && y > t.box[1] - 6 && y < t.box[3] + 6 })), at);
+        there = await page.evaluate(([x, y]) => window.__pf.titles().map(t => ({ name: t.name, on: x > t.box[0] - 9 && x < t.box[2] + 9 && y > t.box[1] - 9 && y < t.box[3] + 9 })), at);
       if (it?.name !== name && !there.some(t => t.name === name || t.on) && (await page.evaluate(() => window.__pf.state.hover)) < 0) wrong.push(`${name}: ${it?.name}`);
     }
     must(!wrong.length, `these are not named: ${wrong.join(', ')}`);

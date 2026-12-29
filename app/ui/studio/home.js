@@ -11,6 +11,7 @@ import { folderTier, isOldPaper } from './living.js';
 import { planKeeper } from './plan-keeper.js';
 import { makeQuickThoughtBar } from './thought.js';
 import { nn, UNTITLED } from './text.js';
+import { pieces, spoken } from './setting.js';
 
 const STATUSES = [
   ['thought', 'Thought'],
@@ -55,15 +56,8 @@ function foldIcon(folded) {
 
 /** Strip light Markdown syntax for sheet excerpts without inventing words. */
 function stripMarkdownInline(text) {
-  return String(text || '')
-    .replace(/<!--[\s\S]*?(?:-->|$)/g, '')
-    .replace(/\[\^[^\]]*\]/g, '')
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
-    .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, '$2')
-    .replace(/\[\[([^\]]+)\]\]/g, '$1')
-    .replace(/^#{1,6}[ \t]+/gm, '')
-    .replace(/^>[ \t]?/gm, '')
-    .replace(/[*_`~]/g, '')
+  return spoken(String(text || ''))
+    .replace(/`/g, '')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -230,6 +224,46 @@ function groupByActs(parts, chapters) {
   return groups;
 }
 
+function renderNoteInline(text, onWikiLink, open = false) {
+  const frag = document.createDocumentFragment();
+  const pushPlain = (s) => {
+    const parts = s.split('\n');
+    parts.forEach((part, idx) => {
+      if (idx > 0) frag.append(h('br'));
+      if (part) frag.append(document.createTextNode(part));
+    });
+  };
+  let i = 0;
+  for (const p of pieces(text, 0, [], { open })) {
+    if (p.from < i) continue;
+    if (p.from > i) pushPlain(text.slice(i, p.from));
+    i = p.to;
+    if (p.kind === 'esc') { pushPlain(text.slice(p.from + 1, p.to)); continue; }
+    if (p.kind === 'note' || p.kind === 'ref') continue;
+    if (p.kind === 'cite') { pushPlain(p.text); continue; }
+    if (p.kind === 'link') {
+      const inner = text.slice(p.from + p.a, p.to - p.b);
+      if (text.startsWith('[[', p.from)) {
+        frag.append(
+          h('button', { type: 'button', class: 'sh-wikilink', onclick: () => onWikiLink(p.target.trim()) }, renderNoteInline(inner, onWikiLink, false))
+        );
+      } else {
+        frag.append(renderNoteInline(inner, onWikiLink, false));
+      }
+      continue;
+    }
+    const inner = renderNoteInline(text.slice(p.from + p.a, p.to - p.b), onWikiLink, false);
+    if (p.kind === 'both') frag.append(h('strong', null, h('em', null, inner)));
+    else if (p.kind === 'sc') frag.append(h('span', { class: 'sc' }, inner));
+    else {
+      const tag = { em: 'em', strong: 'strong', u: 'u', mark: 'mark', strike: 's' }[p.kind];
+      frag.append(tag ? h(tag, null, inner) : inner);
+    }
+  }
+  if (i < text.length) pushPlain(text.slice(i));
+  return frag;
+}
+
 /** Render light Markdown note body with clickable [[wikilinks]] and zero raw file paths. */
 function renderNoteMarkdown(raw, onWikiLink) {
   const cleaned = String(raw || '')
@@ -243,38 +277,11 @@ function renderNoteMarkdown(raw, onWikiLink) {
     const trimmed = block.trim();
     if (!trimmed) continue;
     if (/^#{1,4}[ \t]+/.test(trimmed)) {
-      frag.append(h('h4', { class: 'sh-note-h' }, trimmed.replace(/^#{1,4}[ \t]+/, '')));
+      frag.append(h('h4', { class: 'sh-note-h' }, renderNoteInline(trimmed.replace(/^#{1,4}[ \t]+/, ''), onWikiLink, false)));
       continue;
     }
-    const p = h('p', { class: 'sh-note-p' });
-    const re = /\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g;
-    let last = 0;
-    let m;
-    while ((m = re.exec(trimmed))) {
-      if (m.index > last) {
-        const span = h('span', { html: md(trimmed.slice(last, m.index)) });
-        p.append(...span.childNodes);
-      }
-      const target = m[1].trim();
-      const label = (m[2] || target.split('/').pop()).trim();
-      p.append(
-        h(
-          'button',
-          {
-            type: 'button',
-            class: 'sh-wikilink',
-            onclick: () => onWikiLink(target),
-          },
-          label
-        )
-      );
-      last = m.index + m[0].length;
-    }
-    if (last < trimmed.length) {
-      const span = h('span', { html: md(trimmed.slice(last)) });
-      p.append(...span.childNodes);
-    }
-    frag.append(p);
+    const body = trimmed.split('\n').map((l) => l.replace(/^(?:>\s?)+/, '')).join('\n');
+    frag.append(h('p', { class: 'sh-note-p' }, renderNoteInline(body, onWikiLink, true)));
   }
   return frag;
 }
@@ -760,7 +767,13 @@ export function mountHome(host, route, ctx) {
       worksEl = h(
         'div',
         { class: 'sh-works' },
-        ...shownInline.map((t) => h('a', { class: 'sh-works-btn sh-proj-direct', href: t.href }, t.label)),
+        ...shownInline.map((t) =>
+          h(
+            'a',
+            { class: 'sh-works-btn sh-proj-direct', href: t.href, title: t.label },
+            h('span', { class: 'sh-proj-label' }, t.label)
+          )
+        ),
         toggleBtn,
         list
       );
