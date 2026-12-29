@@ -51,6 +51,7 @@ kit.registerTheme({
   graph: 'celestial',
   reading: 'In the Library books stand on a graduated arc, ruled across as far up as you have read, with a red ray for the notes you made. On the reading page, your notes stand on the right in red italic behind a solid gules rule. Agents speak on the left under Petra Sancta hatch bands: horizontal azure lines for Claude Code (IBM Plex Sans), stippled gold for Codex (IBM Plex Mono), and diagonal vert for Antigravity (Space Grotesk). Solid rules mark asserted records; pecked rules mark machine inference.',
   slots: {
+    bar: kit.later(() => import('./bar.js').then((m) => m.bar)),
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     month: kit.later(() => import('./month.js').then((m) => m.month)),
     day: kit.later(() => Promise.all([import('./number.js'), document.fonts.load('700 100px "Junicode"', '0123456789')]).then(([m]) => m.day)),

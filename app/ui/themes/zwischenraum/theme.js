@@ -28,6 +28,7 @@ kit.registerTheme({
     if (page && surface === 'human-memory' && /^f\//.test(arg || '')) import('./wall.js').then((m) => page.isConnected && m.wall(page, arg.slice(2).split('/').map(decodeURIComponent).join('/')), (e) => console.error('wall', e));
   },
   slots: {
+    bar: kit.later(() => import('./bar.js').then((m) => m.bar)),
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     month: kit.later(() => import('./month.js').then((m) => m.month)),
     day: kit.later(() => Promise.all([import('./number.js'), document.fonts.load('100px "Instrument Serif"', '0123456789')]).then(([m]) => m.day)),
