@@ -15,7 +15,6 @@ import { hand } from '../hand.js';
 import { commandFor, keyName, optionWrites, run } from '../commands.js';
 import { onKey } from '../keys.js';
 import { arrow, openMenu } from '../menu.js';
-import { slashTo } from '../mind/find-key.js';
 import { all, onChange, pictureOf, wear, worn } from '../mind/compositions.js';
 import { addressOf, graphCard, graphFind } from '../mind/graph-card.js';
 import { toast } from '../pieces.js';
@@ -23,6 +22,17 @@ import { PLACES, back, forward, go, push, redraw, step } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { currentTheme, nextTheme, toggleLight } from '../themes.js';
+
+/* "/" goes to the place's own Find while it shows one. Everywhere else it opens Search. */
+const typing = t => t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName);
+
+/** The answer of a place to a key (docs/PLACES.md, `key`). `find()` is the field, or null. */
+const slashTo = find => e => {
+  if (e.key !== '/' || e.ctrlKey || e.metaKey || typing(e.target)) return false;
+  const field = find();
+  if (field) field.focus();
+  return !!field;
+};
 
 const isNight = () => document.documentElement.dataset.light === 'night';
 const graph = (id, name) => ({ id, name, embed: true, url: () => `graphs/${id}/index.html?embed=1&hosted=1` });
