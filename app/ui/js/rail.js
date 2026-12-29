@@ -1525,6 +1525,10 @@ function drawMorningRail(host) {
 export function syncRailHighlight() {
   if (!isLeft()) return;
   syncPlaceResumes();
+  if (!isRailOpen()) {
+    deferredRailDraw = true;
+    return;
+  }
   const host = document.getElementById('rail-here');
   if (!host) return;
   const r = state.route;
@@ -1536,7 +1540,11 @@ export function syncRailHighlight() {
     for (const a of list.querySelectorAll('.rh-ch')) {
       const on = a.dataset.text === activeTextId;
       a.classList.toggle('on', on);
-      if (on) a.setAttribute('aria-current', 'location'); else a.removeAttribute('aria-current');
+      if (on) {
+        if (a.getAttribute('aria-current') !== 'location') a.setAttribute('aria-current', 'location');
+      } else if (a.hasAttribute('aria-current')) {
+        a.removeAttribute('aria-current');
+      }
     }
   } else if (r.surface === 'studio') {
     const ms = activeManuscriptForStudio();
@@ -1550,7 +1558,11 @@ export function syncRailHighlight() {
     for (const a of scroll.querySelectorAll('.rh-ch')) {
       const on = chN !== '' && a.dataset.ch === chN;
       a.classList.toggle('on', on);
-      if (on) a.setAttribute('aria-current', 'location'); else a.removeAttribute('aria-current');
+      if (on) {
+        if (a.getAttribute('aria-current') !== 'location') a.setAttribute('aria-current', 'location');
+      } else if (a.hasAttribute('aria-current')) {
+        a.removeAttribute('aria-current');
+      }
     }
   }
 }
