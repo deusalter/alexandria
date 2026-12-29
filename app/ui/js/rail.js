@@ -1099,7 +1099,10 @@ function drawReaderRail(host, seq) {
   } else if ((A.summons || []).length) {
     bookQuestionsLoading ||= import('./book-questions.js').then((m) => {
       bookQuestionsMod = m;
-      if (state.route?.surface === 'reader') drawReaderRail(host, contextSeq);
+      if (state.route?.surface === 'reader') {
+        if (isRailOpen()) drawReaderRail(host, contextSeq);
+        else deferredRailDraw = true;
+      }
     }).catch(() => { bookQuestionsLoading = null; });
   }
   const bookmarks = store.get('bookmarks.' + work.id, []) || [];
