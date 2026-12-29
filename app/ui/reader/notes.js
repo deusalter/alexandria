@@ -401,7 +401,7 @@ export function makeNotes(o) {
 
   // ---- the four words over a selection, and over a mark ----
   const bar = calm(h('div', { class: 'selbar', role: 'toolbar', 'aria-label': 'The selected words', hidden: true }), { from: 'fade', pace: 'quick', fadeOnly: true }); host.append(bar);
-  let held = null;                                    // the mark the bar is about, when it is not about a selection
+  let held = null, shownKey = null;                   // the mark the bar is about, when it is not about a selection
   const barReg = registerOverlay({
     el: bar,
     group: 'selbar',
@@ -412,10 +412,11 @@ export function makeNotes(o) {
     isOpen: () => !bar.hidden,
     onClose: ({ reason }) => {
       bar.onkeydown = null;
-      bar.hidden = true;
       held = null;
+      shownKey = null;
       if (reason === 'escape' || reason === 'outside-page') getSelection()?.removeAllRanges();
       if (getSelection()?.isCollapsed) light(null);
+      if (!bar.hidden) bar.hidden = true;
     },
   });
   const word = (name, key, fn) => h('button', { type: 'button', title: key ? `${name} (${key})` : null, onpointerdown: (e) => e.preventDefault(), onclick: fn }, name);
@@ -503,7 +504,7 @@ export function makeNotes(o) {
     initial = el;
     initial?.classList.add('chosen-initial');
   }
-  function hide() { if (!barReg.close({ reason: 'program', restoreFocus: false })) { bar.onkeydown = null; bar.hidden = true; held = null; if (getSelection()?.isCollapsed) light(null); } }
+  function hide() { if (!barReg.close({ reason: 'program', restoreFocus: false })) { bar.onkeydown = null; if (!bar.hidden) bar.hidden = true; held = null; shownKey = null; if (getSelection()?.isCollapsed) light(null); } }
   function current() { return P() && selected(o.scroller); }
   function selectAll() {
     const els = [...P().col.querySelectorAll('[data-block]:not(.shut)')].filter(el => el._text?.trim());
@@ -515,9 +516,12 @@ export function makeNotes(o) {
   function over() {
     if (dead || dragging) return;
     const s = getSelection(), n = s.anchorNode && (s.anchorNode.nodeType === 1 ? s.anchorNode : s.anchorNode.parentElement);
-    if (!s.rangeCount || s.isCollapsed || n?.closest(EDIT) || !n?.closest('.column')) { light(null); if (!held) hide(); return; }
+    if (!s.rangeCount || s.isCollapsed || n?.closest(EDIT) || !n?.closest('.column')) { light(null); if (!held && !bar.hidden) hide(); return; }
     const sel = current(); if (!sel || o.byKey?.()) return hide();   // the keyboard has its keys for these
-    held = null; const part = sel.parts[0], page = pageOf(part.el), old = sel.parts.length === 1 && same(page, part);
+    const part = sel.parts[0], lastPart = sel.parts.at(-1), page = pageOf(part.el), old = sel.parts.length === 1 && same(page, part);
+    const key = `${page.id}|${part.block}:${part.start}|${lastPart.block}:${lastPart.end}|${old?.id || ''}`;
+    if (!bar.hidden && !held && key === shownKey) return;
+    held = null; shownKey = key;
     light(!part.start && part.el.matches('p.drop') ? part.el : null);
     const rect = boundsOf(sel.parts) || sel.range.getBoundingClientRect();
     const markBtn = old ? word('Unmark', 'M', (e) => remove(page, old, { quiet: e?.detail !== 0 })) : word('Mark', 'M', () => mark());
@@ -532,9 +536,9 @@ export function makeNotes(o) {
   let letting = false;                               // this press lets go of what was selected, and does nothing else
   // Hold a selection at the outer edge to turn once. Return to the text to pick
   // the other end, or go out to the edge again to include another spread.
-  let edge = 0, timer;
+  let edge = 0, timer, settleTimer = 0, settling = false;
   function leaveEdge() { clearTimeout(timer); edge = 0; }
-  function cancelDrag() { leaveEdge(); dragging = false; }
+  function cancelDrag() { leaveEdge(); clearTimeout(settleTimer); dragging = false; settling = false; }
   off.push(cancelDrag);
   on(window, 'blur', cancelDrag);
   on(window, 'pointercancel', cancelDrag);
@@ -558,14 +562,14 @@ export function makeNotes(o) {
       if (p && page.col.contains(p.offsetNode)) s.extend(p.offsetNode, p.offset);
     }, 450);
   }, { passive: true });
-  on(host, 'pointerdown', (e) => { if (!bar.contains(e.target)) { const s = getSelection(); letting = !bar.hidden || (!!s && !s.isCollapsed); hide(); dragging = !!e.target.closest?.('.column'); } });
-  on(window, 'pointerup', (e) => { if (dragging) { cancelDrag(); setTimeout(() => { if (e.pointerType !== 'touch') words(); over(); }); } });
+  on(host, 'pointerdown', (e) => { if (!bar.contains(e.target)) { clearTimeout(settleTimer); settling = false; const s = getSelection(); letting = !bar.hidden || (!!s && !s.isCollapsed); hide(); dragging = !!e.target.closest?.('.column'); } });
+  on(window, 'pointerup', (e) => { if (dragging) { cancelDrag(); settling = true; settleTimer = setTimeout(() => { settling = false; if (dead || dragging) return; if (e.pointerType !== 'touch') words(); over(); }); } });
   function words() {
     const s = getSelection(); if (dead || !s.rangeCount || s.isCollapsed) return; const n = s.anchorNode.nodeType === 1 ? s.anchorNode : s.anchorNode.parentElement; if (n?.closest(EDIT) || !n?.closest('.column')) return;
     const sel = current(); if (!sel || sel.other) return; const a = sel.parts[0], b = sel.parts.at(-1), one = a === b, [from, to] = one ? wholeWords(a.el._text, a.start, a.end) : [nearWord(a.el._text, a.start, -1), nearWord(b.el._text, b.end, 1)]; if (from === a.start && to === b.end) return;
     const r = rangeOf(a.el, from, one ? to : a.el._text.length), z = one ? r : rangeOf(b.el, 0, to), back = s.anchorNode === s.focusNode ? s.anchorOffset > s.focusOffset : !!(s.anchorNode.compareDocumentPosition(s.focusNode) & Node.DOCUMENT_POSITION_PRECEDING), ends = [[r.startContainer, r.startOffset], [z.endContainer, z.endOffset]]; if (back) ends.reverse(); s.setBaseAndExtent(...ends[0], ...ends[1]);
   }
-  on(document, 'selectionchange', () => { if (!dragging) over(); });
+  on(document, 'selectionchange', () => { if (!dragging && !settling) over(); });
 
   // Under its paragraph a note may stand below what you see.
   function toSight(page, el) { if (flow().type.turned) { const r = el.getBoundingClientRect(), c = page.col.getBoundingClientRect(); if (r.left < c.left || r.left >= c.right) flow().reveal(page, el); } else el.scrollIntoView({ block: 'nearest' }); }
@@ -575,7 +579,7 @@ export function makeNotes(o) {
     const el = e.target.closest?.('mark.hl[data-a]'); if (!el || e.target.closest('.fnref')) return;
     const page = pageOf(el), ids = el.dataset.a.split(' '), ms = page.chapter.marks.filter((m) => ids.includes(m.id)), noted = ms.find((m) => m.note);
     if (noted) { const it = page.items.right.find((x) => x.id === noted.id); if (it) { it._fromMouse = e.detail !== 0; it._opening = true; if (noted.further || flow().type.turned) showStart(page, it); if (leaf.show(page, it, it.find(), true)) return; it._opening = false; it.open = true; flow().settle(page); if (it.el.classList.contains('under')) toSight(page, it.el); else bring(it.el); it.el.classList.remove('flash'); void it.el.offsetWidth; it.el.classList.add('flash'); } return; }
-    const m = ms[0]; if (!m) return; held = m;
+    const m = ms[0]; if (!m) return; held = m; shownKey = null;
     const sel = () => {
       const parts = ranges({ ...m, textId: page.id }).map(p => ({ ...p, el: page.blocks.get(p.block).el }));
       const a = parts[0], z = parts.at(-1), range = rangeOf(a.el, a.start, a.end), end = rangeOf(z.el, z.start, z.end);

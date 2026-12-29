@@ -828,9 +828,16 @@ try {
     await page.waitForSelector('#rail-here.is-notes > .nt-col', { timeout: 15000 });
   });
 
-  await runner.check('Graph shows five drawings in the rail, keeps only Find in the foot while open, and restores on fold', async () => {
+  await runner.check('Graph shows views in the rail, keeps only Find in the foot while open, and restores on fold', async () => {
     await page.locator('#places a[href="#graph"]').click();
-    await page.waitForSelector('#graph-host.on', { timeout: 15000 });
+    await page.waitForFunction(() => {
+      const host = document.getElementById('graph-host');
+      const items = [...document.querySelectorAll('#rail-here .rh-item')].map(x => x.textContent.trim());
+      return Boolean(host?.classList.contains('on'))
+        && items.includes('Pictures')
+        && items.includes('Days')
+        && document.querySelectorAll('.gfoot > *').length > 0;
+    }, null, { timeout: 15000 });
     const info = await page.evaluate(() => {
       const head = document.getElementById('head').getBoundingClientRect();
       const host = document.getElementById('graph-host').getBoundingClientRect();
@@ -842,14 +849,15 @@ try {
     });
     assert.equal(info.hostTop, 0);
     assert.ok(Math.abs(info.hostLeft - info.headRight) <= 2, `graph host should dock beside rail: ${JSON.stringify(info)}`);
-    assert.ok(info.items.includes('Uranographia') && info.items.includes('Pixelfield') && info.items.includes('Pictures') && info.items.includes('Days'));
+    assert.ok(info.items.includes('Pictures') && info.items.includes('Days') && info.items.includes('Legend'), `Graph rail should list Views: ${JSON.stringify(info.items)}`);
+    assert.equal(info.items.includes('Uranographia'), false, `Graph rail must not list Drawing styles (moved to Settings): ${JSON.stringify(info.items)}`);
     assert.equal(info.gfootVisible.length, 1, `Graph foot should keep only Find while rail is open, got: ${JSON.stringify(info.gfootVisible)}`);
     assert.match(info.gfootVisible[0], /^Find/i);
 
     await page.locator('#rail-fold').click();
     await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
     const foldedFoot = await page.evaluate(() => [...document.querySelectorAll('.gfoot > *')].filter(el => getComputedStyle(el).display !== 'none' && !el.hidden).length);
-    assert.ok(foldedFoot >= 4, `Graph foot controls should return when folded, got ${foldedFoot}`);
+    assert.ok(foldedFoot >= 3, `Graph foot controls should return when folded, got ${foldedFoot}`);
     await page.locator('#rail-edge').click();
     await page.waitForFunction(() => !document.documentElement.dataset.railFolded);
   });
