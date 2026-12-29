@@ -202,8 +202,16 @@ export const navMode = () => {
 
 export const isLeft = () => navMode() === 'left';
 
-const isStudioWriting = () =>
-  state.route?.surface === 'studio' && !!document.querySelector('#main .writing-page');
+const isStudioWriting = () => {
+  if (state.route?.surface !== 'studio') return false;
+  if (document.querySelector('#main .writing-page')) return true;
+  const arg = String(state.route.arg || '');
+  if (!arg) {
+    const id = studioTarget()?.ms?.id || '';
+    return Boolean(id && store.get('writtenDay.' + id, '') === new Date().toDateString());
+  }
+  return arg !== 'projects' && arg !== 'new' && !arg.startsWith('folder/') && !arg.endsWith('/home') && !arg.endsWith('/table');
+};
 const isReaderSurface = () => state.route?.surface === 'reader';
 
 let cachedZoom = 1;
