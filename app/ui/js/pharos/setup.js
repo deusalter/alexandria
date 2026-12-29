@@ -54,7 +54,7 @@ function distinctLabels(list) {
   return out;
 }
 
-export function mountPharosSetup(host, { onBack, onOpenLibrary, onBringIn } = {}) {
+export function mountPharosSetup(host, { warm = false, onBack, onOpenLibrary, onBringIn } = {}) {
   const hasBooks = () => (A.works || []).some((w) => !w.guide) || (A.manuscripts || []).length > 0;
   const sourcesBox = h('div', { class: 'ph-sources' });
   const agentsBox = h('div', { class: 'ph-agents' });
@@ -85,6 +85,10 @@ export function mountPharosSetup(host, { onBack, onOpenLibrary, onBringIn } = {}
     h('div', { class: 'ph-band ph-band-looks' }, h('div', { class: 'ph-band-label' }, 'The look'), looksGrid),
     foot,
   );
+  if (warm) {
+    page.inert = true;
+    page.setAttribute('aria-hidden', 'true');
+  }
   host.append(page);
 
   // ---- Band 1: On this computer (real discovered sources + always-offered ten starter books) ----
@@ -124,6 +128,10 @@ export function mountPharosSetup(host, { onBack, onOpenLibrary, onBringIn } = {}
       if (onBringIn) onBringIn();
       renderSources(discovered);
       syncWindows();
+      const active = document.activeElement;
+      if (!active || active === document.body || active.tagName === 'IFRAME' || !page.contains(active)) {
+        openBtn.focus({ preventScroll: true });
+      }
     } catch (e) {
       if (page.isConnected) {
         tenProgress = '';
@@ -440,8 +448,16 @@ export function mountPharosSetup(host, { onBack, onOpenLibrary, onBringIn } = {}
   ro?.observe(looksGrid);
   const offTheme = on('theme', syncWindows);
 
+  const initialFocus = () => page.querySelector('.ph-bring, .ph-other, .ph-ag-toggle, .ph-win[tabindex="0"], .ph-open-lib') || openBtn;
+
   return {
-    focus: () => openBtn,
+    focus: initialFocus,
+    activate() {
+      page.inert = false;
+      page.removeAttribute('aria-hidden');
+      syncWindows();
+      requestAnimationFrame(() => syncWindowScale());
+    },
     commitDefaults: () => commitDefaultTaken(agentList),
     get leavingForImport() { return leavingForImport; },
     destroy() {
