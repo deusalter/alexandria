@@ -487,8 +487,8 @@ try {
     equal(await leaf_(), [['Mara let the lamp go out on the third night.', []], ['Mara told nobody but theuncle of it.', ['told nobody but the', 'uncle']]], 'The page');
     const at = await page.evaluate(() => location.hash);
     await page.getByRole('link', { name: 'Open in the Studio' }).press('Enter');
-    await page.waitForFunction(() => location.hash.startsWith('#studio/ms-room/02') && window.AX.state.page?.view?.state.selection.main.empty === false);
-    equal(await page.evaluate(() => { const { state } = window.AX.state.page.view, { from, to } = state.selection.main; return state.sliceDoc(from, to); }), 'Mara *told nobody but the', 'What is chosen there');
+    await page.waitForFunction(() => location.hash.startsWith('#studio/ms-room/02') && document.querySelector('.writing-page .ed-land'));
+    equal(await page.evaluate(() => { const { state } = window.AX.state.page.view, pos = state.selection.main.from; return [state.sliceDoc(pos, pos + 25), [...document.querySelectorAll('.writing-page .ed-land')].map(x => x.textContent).join('')]; }), ['Mara *told nobody but the', 'Mara told nobody but the'], 'What is landed on there');
     await page.goBack();
     await page.locator('.leaf.own .lf-words', { hasText: 'Mara told nobody but the' }).waitFor();
     equal([await page.evaluate(() => location.hash), await contents()], [at, ['The Lamp Room', 'Dusk 1 place', 'Oil', 'Mara let the lamp go', 'Mara told nobody but the *']], 'And back to the same place');
