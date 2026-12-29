@@ -26,9 +26,11 @@ import {
   classifyArchiveFile,
   detectCloudPlaceholder,
   detectGitConflictMarkers,
+  isStructuredArchiveDir,
   isSyncTempFile,
   normalizeNfcPath,
   parseConflictFilename,
+  unwrapConflictFilename,
 } from './names.mjs';
 import { madeOf, settleMade } from './made.mjs';
 import { copyIn, copyOfNote, knownComputerNames } from './pages.mjs';
@@ -41,8 +43,10 @@ import {
 } from './merge.mjs';
 import { removedFrom } from './removed.mjs';
 import { RULES_REL, settleRules } from './rules.mjs';
-import { initArchiveSettingsMark } from './archive-meta.mjs';
+import { ARCHIVE_META_REL, initArchiveSettingsMark, localMarkerKey } from './archive-meta.mjs';
+import { initKnownFolders } from './folder-arrival.mjs';
 import { clearSyncInstance, noteSyncInstance } from './shared.mjs';
+import { ensureSharedNotesClosedOnce } from '../notes/privacy.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { rulesChanged } from '../memory/rules-changed.mjs';
 
@@ -344,6 +348,7 @@ export async function writePeerHeartbeat(
   const payload = {
     instanceId,
     machineId,
+    computer: localMarkerKey(archiveDir),
     platform: process.platform,
     pid,
     startedAt: startedAt || nowIso,
@@ -718,11 +723,28 @@ export async function reconcileSyncArchive(
 
       if (collisionSecondaryNames.has(name)) continue;
 
-      const parsedConflict = inspected ? null : await copyIn(relPrefix, dirAbs, name, siblingFileNames, {
+      const peersNow = await getPeerMachines();
+      let parsedConflict = inspected ? null : await copyIn(relPrefix, dirAbs, name, siblingFileNames, {
         archiveDir: base,
-        peers: await getPeerMachines(),
+        peers: peersNow,
         seenNotes: `${relPrefix}/`.startsWith('memory/notes/') ? getSeenNotes() : null,
       });
+      // Unwrap chained copies ("copy of a copy") back to the root file for auto-mergeable archive files
+      // (rules, archive metadata, state.json, and append-only JSONL lists).
+      if (!inspected && isStructuredArchiveDir(relPrefix)) {
+        const rootUnwrapped = unwrapConflictFilename(name, siblingFileNames, { allowAmbiguous: true, knownHosts: peersNow });
+        if (rootUnwrapped) {
+          const rootName = rootUnwrapped.matchedSibling || rootUnwrapped.originalName;
+          const rootRel = relPrefix ? `${relPrefix}/${rootName}` : rootName;
+          const rootCls = classifyArchiveFile(rootRel);
+          const isAutoRoot =
+            rootRel === RULES_REL ||
+            rootRel === ARCHIVE_META_REL ||
+            rootCls.domain === 'state' ||
+            rootCls.isAppendOnlyJsonl;
+          if (isAutoRoot) parsedConflict = rootUnwrapped;
+        }
+      }
       if (parsedConflict) {
         const primaryName = parsedConflict.matchedSibling || parsedConflict.originalName;
         const primaryRel = relPrefix ? `${relPrefix}/${primaryName}` : primaryName;
@@ -976,6 +998,9 @@ export async function reconcileSyncArchive(
   }
 
   conflicts.sort((a, b) => a.relPath.localeCompare(b.relPath, 'en') || a.id.localeCompare(b.id, 'en'));
+
+  await initKnownFolders(base).catch(() => {});
+  await ensureSharedNotesClosedOnce(base).catch(() => false);
 
   const state = syncMonitors.get(archiveKey(base));
   const peers = await listActivePeers(base, {
@@ -1555,6 +1580,8 @@ export function startSyncMonitor(
   state.readyPromise = ensureCacheSyncProtection(base)
     .then(() => writePeerHeartbeat(base, { instanceId, startedAt }))
     .then(() => initArchiveSettingsMark(base))
+    .then(() => initKnownFolders(base))
+    .then(() => ensureSharedNotesClosedOnce(base))
     .catch(() => {});
 
   // Defer background reconciliation well past cold startup so cold indexing and initial

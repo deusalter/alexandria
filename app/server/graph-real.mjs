@@ -1056,14 +1056,19 @@ export function buildRealGraph(corpusData, opts = {}) {
     return idx;
   }
 
-  function addEdge(srcIdx, tgtIdx, kind, weight, prov, conf, why, discoveryId = null) {
+  const edgeByKey = Object.create(null);
+
+  function addEdge(srcIdx, tgtIdx, kind, weight, prov, conf, why, discoveryId = null, noteEdge = false) {
     if (srcIdx == null || tgtIdx == null || srcIdx === tgtIdx) return;
     if (srcIdx < 0 || tgtIdx < 0 || srcIdx >= nodes.length || tgtIdx >= nodes.length) return;
     const lo = srcIdx < tgtIdx ? srcIdx : tgtIdx;
     const hi = srcIdx < tgtIdx ? tgtIdx : srcIdx;
     const k = KIND_SET.has(kind) ? kind : 'echoes';
     const ek = `${lo}:${hi}:${k}`;
-    if (edgeSeen[ek]) return;
+    if (edgeSeen[ek]) {
+      if (!noteEdge && edgeByKey[ek]?.noteEdge) delete edgeByKey[ek].noteEdge;
+      return;
+    }
     edgeSeen[ek] = 1;
     const p = normProv(prov);
     const c = conf != null ? conf : (k === 'inferred' ? 0.65 : 1);
@@ -1077,6 +1082,8 @@ export function buildRealGraph(corpusData, opts = {}) {
     };
     if (why) edge.why = String(why);
     if (discoveryId) edge.discovery = String(discoveryId);
+    if (noteEdge) edge.noteEdge = true;
+    edgeByKey[ek] = edge;
     edges.push(edge);
     degree[srcIdx]++;
     degree[tgtIdx]++;
@@ -1318,10 +1325,12 @@ export function buildRealGraph(corpusData, opts = {}) {
     for (const dn of d.nodes || []) if (dn.ref) { addRef(dn.ref); addNonAnnRef(dn.ref); }
   }
 
-  // Match manuscript characters to linked notes of the same person so a person never stands twice
-  // (once as character, once as note): one point with every tie of both, opening the note.
+  // Match manuscript characters to linked notes of the same person ONLY when certain:
+  // either an explicit c.noteId / c.note reference, or a strict 1-to-1 normalized name match
+  // (1 character with that name across all manuscripts <-> 1 linked note with that name).
+  // Anything ambiguous (two manuscripts with a same-named character, or two notes matching one character)
+  // stays separate so no tie moves to the wrong person.
   const normPersonName = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
-  const isCharacterFolder = (folder) => /\b(characters?|people|persons?|cast|dramatis)\b/i.test(String(folder || ''));
   const linkedNoteById = new Map();
   const linkedNotesByName = new Map();
   const addNoteName = (key, note) => {
@@ -1340,34 +1349,30 @@ export function buildRealGraph(corpusData, opts = {}) {
       if (base) addNoteName(normPersonName(base), n);
     }
   }
-  const rawNoteDegree = new Map();
-  for (let i = 0; i < noteLinks.length; i++) {
-    const l = noteLinks[i];
-    if (!l || !l.srcId || !l.targetId || l.srcId === l.targetId) continue;
-    rawNoteDegree.set(l.srcId, (rawNoteDegree.get(l.srcId) || 0) + 1);
-    rawNoteDegree.set(l.targetId, (rawNoteDegree.get(l.targetId) || 0) + 1);
+  const charCountByName = new Map();
+  for (const ms of manuscripts) {
+    for (const c of ms.characters || []) {
+      if (!c || !c.id) continue;
+      const key = normPersonName(c.name);
+      if (key) charCountByName.set(key, (charCountByName.get(key) || 0) + 1);
+    }
   }
   const charToNote = new Map();
   const characterMatchedNoteIds = new Set();
-  const pickBestNoteForChar = (c) => {
+  const pickCertainNoteForChar = (c) => {
     const explicit = c.noteId || c.note;
     if (explicit && linkedNoteById.has(explicit)) return linkedNoteById.get(explicit);
     const key = normPersonName(c.name);
     if (!key) return null;
+    if (charCountByName.get(key) !== 1) return null;
     const cands = linkedNotesByName.get(key);
-    if (!cands || !cands.length) return null;
-    if (cands.length === 1) return cands[0];
-    return cands.slice().sort((a, b) =>
-      (isCharacterFolder(b.folder) ? 1 : 0) - (isCharacterFolder(a.folder) ? 1 : 0) ||
-      (rawNoteDegree.get(b.id) || 0) - (rawNoteDegree.get(a.id) || 0) ||
-      (Number(b.mtimeMs) || 0) - (Number(a.mtimeMs) || 0) ||
-      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
-    )[0];
+    if (!cands || cands.length !== 1) return null;
+    return cands[0];
   };
   for (const ms of manuscripts) {
     for (const c of ms.characters || []) {
       if (!c || !c.id) continue;
-      const match = pickBestNoteForChar(c);
+      const match = pickCertainNoteForChar(c);
       if (match) {
         charToNote.set(c.id, match);
         characterMatchedNoteIds.add(match.id);
@@ -1775,7 +1780,14 @@ export function buildRealGraph(corpusData, opts = {}) {
       let chri;
       if (matched && keptLinkedNoteIds.has(matched.id)) {
         chri = addLinkedNoteNode(matched);
-        if (chri !== null) byId[c.id] = chri;
+        if (chri !== null) {
+          byId[c.id] = chri;
+          // Preserve open character provenance so agent-facing graph views can restore the character
+          // cleanly as if the note did not exist whenever the note is closed to agents.
+          if (!nodes[chri].character) {
+            nodes[chri].character = { id: c.id, name: String(c.name || c.id), cluster: ci, year: msYr, msId: ms.id };
+          }
+        }
       } else {
         chri = addNode(c.id, c.name, 'character', ci, msYr, 'human');
       }
@@ -1815,7 +1827,8 @@ export function buildRealGraph(corpusData, opts = {}) {
         ? byId[a.textId]
         : (a.workId && byId[a.workId] !== undefined ? byId[a.workId] : null));
     if (tgt !== null) {
-      addEdge(ai, tgt, 'annotates', 0.85, 'human', 1, `Your ${a.kind || 'note'} on ${nodes[tgt].label}`);
+      const viaNote = typeof a.target === 'string' && a.target.startsWith('note:');
+      addEdge(ai, tgt, 'annotates', 0.85, 'human', 1, `Your ${a.kind || 'note'} on ${nodes[tgt].label}`, null, viaNote);
     }
   }
 
@@ -1827,7 +1840,7 @@ export function buildRealGraph(corpusData, opts = {}) {
     if (anchorIdx !== null) {
       const sLabel = clipLabel((s.residue && s.residue.gloss) || s.prompt || s.id, 64);
       const si = addNode(s.id, sLabel, 'note', nodes[anchorIdx].cluster, yearFrom(s.date, todayYear), agProv);
-      addEdge(si, anchorIdx, 'inferred', 0.8, agProv, 0.85, `Summon anchored on ${nodes[anchorIdx].label}`);
+      addEdge(si, anchorIdx, 'inferred', 0.8, agProv, 0.85, `Summon anchored on ${nodes[anchorIdx].label}`, null, String(anchorRef).startsWith('note:'));
     }
     if (s.residue && Array.isArray(s.residue.crossrefs)) {
       for (const cr of s.residue.crossrefs) {
@@ -1835,7 +1848,8 @@ export function buildRealGraph(corpusData, opts = {}) {
           const fromIdx = byId[cr.from];
           const toIdx = byId[cr.to];
           const kind = nodes[fromIdx].cluster !== nodes[toIdx].cluster ? 'bridges' : 'inferred';
-          addEdge(fromIdx, toIdx, kind, 0.65, agProv, 0.75, cr.label || 'Cross-reference from summon');
+          const viaNote = String(cr.from).startsWith('note:') || String(cr.to).startsWith('note:');
+          addEdge(fromIdx, toIdx, kind, 0.65, agProv, 0.75, cr.label || 'Cross-reference from summon', null, viaNote);
         }
       }
     }
@@ -1862,22 +1876,26 @@ export function buildRealGraph(corpusData, opts = {}) {
           agProv,
           d.strength != null ? d.strength : 0.7,
           dn.role || d.thesis || 'Discovery link',
-          d.id
+          d.id,
+          String(dn.ref).startsWith('note:')
         );
       }
     }
-    const dNodes = (d.nodes || []).map((dn) => (dn.ref && byId[dn.ref] !== undefined ? byId[dn.ref] : null)).filter((x) => x !== null);
+    const dNodes = (d.nodes || [])
+      .map((dn) => (dn.ref && byId[dn.ref] !== undefined ? { idx: byId[dn.ref], viaNote: String(dn.ref).startsWith('note:') } : null))
+      .filter((x) => x !== null);
     for (let i = 0; i + 1 < dNodes.length; i++) {
-      const crossCluster = nodes[dNodes[i]].cluster !== nodes[dNodes[i + 1]].cluster;
+      const crossCluster = nodes[dNodes[i].idx].cluster !== nodes[dNodes[i + 1].idx].cluster;
       addEdge(
-        dNodes[i],
-        dNodes[i + 1],
+        dNodes[i].idx,
+        dNodes[i + 1].idx,
         crossCluster ? 'bridges' : 'echoes',
         0.65,
         agProv,
         d.strength != null ? d.strength : 0.7,
         d.thesis || d.title || 'Discovery link',
-        d.id
+        d.id,
+        dNodes[i].viaNote || dNodes[i + 1].viaNote
       );
     }
   }
@@ -1905,7 +1923,7 @@ export function buildRealGraph(corpusData, opts = {}) {
         }
       }
       if (tgt !== undefined && tgt !== src) {
-        addEdge(src, tgt, humanLinkKind(src, tgt), 0.75, 'human', 1, `Linked in your note ${a.id}`);
+        addEdge(src, tgt, humanLinkKind(src, tgt), 0.75, 'human', 1, `Linked in your note ${a.id}`, null, typeof lid === 'string' && lid.startsWith('note:'));
       }
     }
     for (const mid of a.motifs || []) {
@@ -1918,7 +1936,7 @@ export function buildRealGraph(corpusData, opts = {}) {
     for (const lid of h.links || []) {
       if (byId[lid] !== undefined) {
         const tgt = byId[lid];
-        addEdge(src, tgt, humanLinkKind(src, tgt), 0.75, 'human', 1, `Linked from memory entry ${h.title || h.id}`);
+        addEdge(src, tgt, humanLinkKind(src, tgt), 0.75, 'human', 1, `Linked from memory entry ${h.title || h.id}`, null, typeof lid === 'string' && lid.startsWith('note:'));
       }
     }
     for (const mid of h.motifs || []) {
@@ -1957,7 +1975,7 @@ export function buildRealGraph(corpusData, opts = {}) {
     const tgtIdx = byId[l.targetId];
     if (srcIdx === undefined || tgtIdx === undefined) continue;
     const tgtLabel = nodes[tgtIdx].label || l.targetId;
-    addEdge(srcIdx, tgtIdx, 'links', 0.85, 'human', 1, `Links to ${tgtLabel}`);
+    addEdge(srcIdx, tgtIdx, 'links', 0.85, 'human', 1, `Links to ${tgtLabel}`, null, true);
   }
 
   // Shared distinctive rare-term ties between linked notes and books or manuscript drafts (roll collapsed chapters up to their book)
@@ -1967,7 +1985,7 @@ export function buildRealGraph(corpusData, opts = {}) {
     const srcIdx = byId[l.noteId];
     const tgtIdx = resolveEnd(l.targetId);
     if (srcIdx === undefined || tgtIdx === undefined || srcIdx === tgtIdx) continue;
-    addEdge(srcIdx, tgtIdx, 'echoes', l.weight || 0.65, 'human', 1, l.why || 'Both use similar words.');
+    addEdge(srcIdx, tgtIdx, 'echoes', l.weight || 0.65, 'human', 1, l.why || 'Both use similar words.', null, true);
   }
 
   // Cap total edges when large (keep human, wikilink, discovery, and cross-work links first; thin sequential/contains last)
