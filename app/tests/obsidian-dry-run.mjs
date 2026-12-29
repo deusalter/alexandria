@@ -242,6 +242,10 @@ async function run() {
       await writeFixture(mdVault, 'Papers/article.pdf', Buffer.from('%PDF-1.4\n%%EOF\n', 'utf8'));
       const longText = Array.from({ length: 3200 }, (_, i) => `word${i}`).join(' ');
       await writeFixture(mdVault, 'Library/full-book.md', `# Full Book\n\n${longText}\n`);
+      await writeFixture(mdVault, 'Clippings/web-piece.md', '---\nsource: https://example.com/piece\n---\n\nSaved excerpt.\n');
+      await writeFixture(mdVault, 'Clippings/first-line.md', '[Article](https://example.com/art)\n\nAnother excerpt.\n');
+      await writeFixture(mdVault, 'Scrap/Clippings/plain-a.md', 'Short note with no link.\n');
+      await writeFixture(mdVault, 'Scrap/Clippings/plain-b.md', 'Another short note.\n');
 
       const dry = await dryRunObsidianVault(archiveDir, { vaultPath: mdVault });
       const byPath = new Map(dry.folders.map((f) => [f.path, f]));
@@ -250,6 +254,8 @@ async function run() {
       assert.equal(byPath.get('Books')?.suggest, 'notes', 'Books with short plain Markdown files suggests notes');
       assert.equal(byPath.get('Papers')?.suggest, 'sources', 'Papers with a PDF suggests Library (sources)');
       assert.equal(byPath.get('Library')?.suggest, 'sources', 'Library with a long text (>= 3000 words) suggests Library (sources)');
+      assert.equal(byPath.get('Clippings')?.suggest, 'sources', 'Clippings with source:/url: or first-line links suggests Library (sources)');
+      assert.equal(byPath.get('Scrap/Clippings')?.suggest, 'notes', 'Clippings with short plain notes without sources suggests notes');
     });
   } finally {
     if (srv) await srv.close().catch(() => {});
