@@ -269,15 +269,25 @@ export function makeFlow(scroller, o) {
       activeSteps.add(P);
       let dirty = false;
       try {
-        for (const _ of gen) {
-          if (aboveActive) pin();
+        while (true) {
+          let step;
+          if (aboveActive) steady(() => { step = gen.next(); });
+          else step = gen.next();
+          if (step.done) break;
           dirty = await yieldWatching(P.col, yieldSlice);
           if (P._steps !== gen || dead || suspended || type.turned || active?.id !== activeId || g !== geo || !P.page.isConnected) {
-            if (P._steps === gen) stopSteps(P);
+            if (P._steps === gen) {
+              if (aboveActive) steady(() => stopSteps(P));
+              else stopSteps(P);
+            }
             if (dirty && !dead && !suspended && !type.turned && active?.id === activeId && g === geo && P.page.isConnected) break;
             return;
           }
-          if (dirty) { stopSteps(P); break; }
+          if (dirty) {
+            if (aboveActive) steady(() => stopSteps(P));
+            else stopSteps(P);
+            break;
+          }
         }
       } finally {
         if (P._steps === gen) { P._steps = null; activeSteps.delete(P); }
@@ -295,8 +305,8 @@ export function makeFlow(scroller, o) {
       return;
     }
     if (!dead && !suspended && !type.turned && active?.id === activeId && g === geo && P.page.isConnected && P.setting !== setting) {
-      compose(P);
-      if (aboveActive) pin();
+      if (aboveActive) steady(() => compose(P));
+      else compose(P);
       settle(P);
     }
   }
@@ -863,7 +873,7 @@ export function makeFlow(scroller, o) {
   }
   // Pages added or taken away above do not move the reader: the words are measured, for an opening is shorter when a chapter
   // stands above it. The notes of the page below are then laid out again.
-  function steady(change) { const kept = !strayed(), a = active.col.querySelector('.blk, .stanza') || active.col, y = () => a.getBoundingClientRect().top + scroller.scrollTop, was = y(), top = scroller.scrollTop; change(); const d = y() - was; if (d) { scroller.scrollTop = top + d; still = kept ? scroller.scrollTop : still + d; } into = still - active.page.offsetTop; }   // set in one step, or the browser clamps it on the way
+  function steady(change) { const kept = !strayed(), a = active.col.querySelector('.blk, .stanza') || active.col, y = () => a.getBoundingClientRect().top + scroller.scrollTop, was = y(), top = scroller.scrollTop; change(); const d = y() - was; if (d) { scroller.scrollTop = top + d; still = kept ? scroller.scrollTop : still + d; } tall = scroller.scrollHeight; into = still - active.page.offsetTop; }   // set in one step, or the browser clamps it on the way
   // Marks that come or go by themselves do not move the reader either: the words at the top stay there, in the lines or on the sheet.
   function stay(change) {
     const p = active && place(), P = active; if (!p) { change(); return; }
@@ -884,7 +894,7 @@ export function makeFlow(scroller, o) {
   // reader has not, so it is put back before anyone sees it, and never taken for scrolling.
   function pin() {
     if (type.turned || !active?.page.isConnected || strayed()) return; const d = active.page.offsetTop + into - scroller.scrollTop;
-    if (Math.abs(d) > 2) { scroller.scrollTop += d; still = scroller.scrollTop; }
+    if (Math.abs(d) > 2) { scroller.scrollTop += d; still = scroller.scrollTop; tall = scroller.scrollHeight; }
   }
   const above = new ResizeObserver(() => { if (!dead && !suspended) pin(); });
   function setActive(P, again) {
@@ -1099,7 +1109,8 @@ export function makeFlow(scroller, o) {
   function reflow(given, gone = false) {   // gone: the reader has just gone on from what was chosen
     if (!scroller.isConnected || scroller.clientWidth < 1 || scroller.clientHeight < 1) return;
     pendingFaces = false; clearTimeout(facesTimer); facesTimer = 0;
-    arrive(); cancelNeighbors(); const off = !given && active && strayed() ? into + scroller.scrollTop - still : into, at = given || (active && place()), kept = at?.top !== undefined || scroller.parentElement.classList.contains('turning') ? null : !given ? standing(at) : given === known ? stood : null;   // off: how far into the chapter, also when the reader has just moved and the browser has not said so
+    arrive(); const off = !given && active && strayed() ? into + scroller.scrollTop - still : into, at = given || (active && place()), kept = at?.top !== undefined || scroller.parentElement.classList.contains('turning') ? null : !given ? standing(at) : given === known ? stood : null;   // off: how far into the chapter, also when the reader has just moved and the browser has not said so
+    cancelNeighbors();
     leafBed.invalidate({ defer: true });
     scroller.parentElement.classList.toggle('turning', type.turned); if (type.turned) scroller.scrollTop = 0; geo = geometry(); size = scroller.clientWidth * 1e5 + scroller.clientHeight;   lie();   // measured as it will stand: turned pages are higher than the scrolled one
     const P = active;
