@@ -534,34 +534,7 @@ function handleResize() {
 const cam = { x: 0, y: 0, logZ: 0, tLogZ: 0, vx: 0, vy: 0, anchor: null, drag: false, fly: null, keys: new Set() };
 let z0 = 1, home = { x: 0, y: 0, z: 1 };
 const foot = () => (HOSTED ? Math.min(64, Hc * 0.12) : 0);   // the app's line stands there, over the plate: nothing that is written lies under it
-let below = 0;   // how much of the foot the app says it covers
-/** How large the title of a large shape is written, in the window's pixels. */
-const titlePx = (share) => Math.max(22, Math.round(Math.min(Wc, Hc) * share));
-/** What the only book covers on the map, from the tip of its hill to the last ring on the water round it. */
-let only = null;
-function reachOfOnly() {
-  const { D, m, wide } = ground(), r = [Infinity, Infinity, -Infinity, -Infinity];
-  for (let y = 0; y < m; y++) for (let x = 0; x < m; x++) {
-    const d = D[y * m + x]; if (d < 0.0041) continue;   // where the swell ends (gl.js)
-    const wx = bounds[0] + x * wide, wy = bounds[1] + y * wide;
-    r[0] = Math.min(r[0], wx); r[1] = Math.min(r[1], wy - stepOf(1 - Math.exp(-d)) / 6 * high); r[2] = Math.max(r[2], wx); r[3] = Math.max(r[3], wy);
-  }
-  return only = r[0] <= r[2] ? [r[0] - wide, r[1] - wide, r[2] + wide, r[3] + wide] : null;   // it ends somewhere before the next point of the grid
-}
-/** One book fills the window by itself: seen whole, with its name on a line of its own between it and what the app covers at the foot. */
-function fitOnly() {
-  const top = 12, floor = Math.max(foot(), below) + 4, name = Math.ceil(1.35 * titlePx(0.035)) + 26;
-  for (const again of [false, true]) {
-    if (again) measureHigh(); else high = 0;
-    const own = reachOfOnly(); if (!own) return false;
-    let [x0, y0, x1, y1] = own, line = name;
-    if (notePlot) { x0 = Math.min(x0, world.mx0); y0 = Math.min(y0, world.my0); x1 = Math.max(x1, world.mx1); if (world.my1 > y1) { line = Math.max(0, name - (world.my1 - y1) * z0); y1 = world.my1; } }
-    const free = Hc - top - floor - line;
-    z0 = Math.min((Wc - 40) / (x1 - x0), free / (y1 - y0));
-    home = { x: (x0 + x1) / 2, y: (y0 + y1) / 2 + ((floor + line - top) / 2) / z0, z: z0 };
-  }
-  return true;
-}
+let below = 0, belowLine = 0;   // how much of the foot the app says it covers
 const zoom = () => Math.exp(cam.logZ);
 function fit(snap) {
   const x0 = Math.min(world.fx0, world.mx0 ?? world.fx0), x1 = Math.max(world.fx1, world.mx1 ?? world.fx1);
@@ -3503,7 +3476,7 @@ const joinApp = () => mine.join({
   chooseLink: (e) => { linkEdge = e; if (e < 0 && selected < 0) lastFree = null; syncFocus(); }, freed: (free) => { lastFree = free; }, light: (set) => { litSet = set; syncFocus(); },
   bring: (list, free) => bringPoints(list.map((i) => [X[i], Y[i]]), free),
   at(i) { if (i < 0 || i >= N || !state.view || !isThere(i)) return null; const v = state.view, [bx, by] = seenAt(v, i), sx = bufToCss(v, bx), sy = bufToCss(v, by); return sx >= 0 && sx <= Wc && sy >= 0 && sy <= Hc ? [sx, sy] : null; },
-  below: (px) => { const was = below; below = px; lastDeclutter = 0; if (only && px !== was) handleResize(); },
+  below: (px, line = 0) => { below = px; belowLine = line; lastDeclutter = 0; },
   view: () => { if (syncFly()) sched.wake(); return { x: cam.x, y: cam.y, logZ: cam.logZ }; },
   giveBack: (v) => { cam.brought = false; lastFree = null; flyTo(v.x, v.y, Math.exp(v.logZ), { ms: 600 }); },
   move: (dx, dy) => { cam.brought = false; cam.fly = null; cam.x += dx * Wc / zoom(); cam.y += dy * Hc / zoom(); },
@@ -3632,6 +3605,7 @@ const sched = createRest({
 mine.place(page({
   lies: (where, onMap) => { notesAt = where; pageAt = onMap; },
   plot: () => notePlot,
+  foot: () => (below > 0 ? [0, Hc - below - 4, (belowLine || Math.min(460, Wc * 0.45)) + 8, Hc] : null),
   eye: () => ({ x: cam.x, y: cam.y, z: zoom(), w: Wc, h: Hc, home: z0 }), ink: pal,
   sea: () => ({ x: home.x, y: home.y - foot() / 2 / z0, w: (Wc - 56) / z0, h: (Hc - foot() - 44) / z0 }),
   clouds: () => (state.loaded ? CL.map((c) => ({ x: c.x, y: c.y, r: Math.max(c.r, c.core) + FS2 * 0.8 })) : null),
