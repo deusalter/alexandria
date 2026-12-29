@@ -8,7 +8,6 @@
 import { enc } from './address.js';
 import { addFrom, howMany, urlLine, waitsFor } from './adding.js';
 import { A, api, isChapter, known, openBook } from './archive.js';
-import { bookQuestions, questionHref } from './book-questions.js';
 import { emit, on } from './bus.js';
 import { keyed } from './commands.js';
 import { h } from './dom.js';
@@ -785,6 +784,9 @@ function activeWorkForReader() {
   return null;
 }
 
+let bookQuestionsMod = null;
+let bookQuestionsLoading = null;
+
 function drawReaderRail(host, seq) {
   const work = activeWorkForReader();
   if (!work) {
@@ -799,7 +801,15 @@ function drawReaderRail(host, seq) {
   const allNotes = (A.annotations || []).filter(a => a.workId === work.id);
   const notesList = allNotes.filter(a => a.note && a.note.trim());
   const marksList = allNotes.filter(a => (!a.note || !a.note.trim()) && a.quote && a.quote.trim());
-  const questionsList = bookQuestions(A, work, { chapters });
+  let questionsList = [];
+  if (bookQuestionsMod) {
+    questionsList = bookQuestionsMod.bookQuestions(A, work, { chapters });
+  } else if ((A.summons || []).length) {
+    bookQuestionsLoading ||= import('./book-questions.js').then((m) => {
+      bookQuestionsMod = m;
+      if (state.route?.surface === 'reader') drawReaderRail(host, contextSeq);
+    }).catch(() => { bookQuestionsLoading = null; });
+  }
   const bookmarks = store.get('bookmarks.' + work.id, []) || [];
 
   const tabs = [['contents', 'Contents']];
@@ -868,7 +878,7 @@ function drawReaderRail(host, seq) {
       const pg = state.place?.pageLabelFor?.(q) || '';
       const meta = [chName, pg ? `p.\u00a0${pg}` : ''].filter(Boolean).join(' · ');
       list.append(h('a', {
-        href: questionHref(q),
+        href: bookQuestionsMod.questionHref(q),
         class: 'rh-item rh-q-row',
         onclick: (e) => {
           e.preventDefault();
