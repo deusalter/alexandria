@@ -237,12 +237,12 @@ export function goPlace(id) {
     return;
   }
   if (id === 'library' && r?.surface === 'library' && !r.arg) { focusPage(); return; }
-  if (id === 'reader' && r?.surface === 'reader') {
+  if (id === 'reader' && r?.surface === 'reader' && !r.trial) {
     const cur = r.arg && known(r.arg);
     const work = cur ? ((cur.workId && A.get(cur.workId)) || cur) : null;
     if (!work?.guide) { focusPage(); return; }
   }
-  if (id === 'graph' && r?.surface === 'graph' && !r.arg && !r.query.size) { focusPage(); return; }
+  if (id === 'graph' && r?.surface === 'graph' && !r.trial && !r.arg && !r.query.size) { focusPage(); return; }
   if (id === 'settings' && r?.surface === 'settings') {
     if (r.arg === 'keys') return go('#settings/about');
     focusPage();
@@ -584,7 +584,11 @@ export function readerTarget(arg = null) {
   const id = [arg, lastText('reader'), defaultText(), ...(A.works || []).map(w => w.id)].find(readableId) || null;
   if (!id) return null;
   const obj = known(id);
-  const work = obj ? ((obj.workId && A.get(obj.workId)) || obj) : (isChapter(id) ? A.get(A.texts.find(x => x.id === id)?.workId) : null);
+  const work = obj
+    ? ((obj.workId && A.get(obj.workId)) || obj)
+    : (isChapter(id)
+      ? (A.get(A.texts.find(x => x.id === id)?.workId) || (A.works || []).find(w => w.anchorTexts?.includes(id)) || null)
+      : null);
   if (!work || work.id.startsWith('ms-')) return null;
   return {
     id,

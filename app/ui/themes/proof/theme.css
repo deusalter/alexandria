@@ -295,7 +295,7 @@ html[data-theme=proof] .book p.drop.own-letter::first-letter { color: transparen
 /* Departure Mono whole-device-pixel sizing (syncPixelType in theme.js): only when Proof's own Departure Mono is active,
    never under 13 px, font-size-adjust: none, and no transform blur on centered strips. */
 html[data-theme=proof] body:not([style*="--f-label"]) :is(
-  #head, #head .place, #head .tool, #stamp, #skip,
+  #head, #head .place, #head .rail-morning, #head .tool, #stamp, #skip,
   .read-foot button, .read-status, .p-author, .pn, .book .text-head .chap, .writing-page [data-label]::before,
   .label, .word:not(.lib-details, .lw-folder), .primary, .mbt.main, .live-action,
   .menu-list, .menu-list button, #hand, #toast,
@@ -323,7 +323,7 @@ html[data-theme=proof] body:not([style*="--f-label"]) :is(
 ) { font-size: var(--pf-t3, 15px); }
 html[data-theme=proof]:not([data-nav=left]):not([data-bar="0"], [data-bar="1"]) body:not([style*="--f-label"]) #head { font-size: var(--pf-t2, 13px); }
 html[data-theme=proof]:not([data-nav=left]):is([data-bar="5"], [data-bar="6"]) body:not([style*="--f-label"]) #head { font-size: var(--pf-t1, 13px); }
-html[data-theme=proof][data-nav=left] body:not([style*="--f-label"]) :is(#places .place, #rail-here .rh-item) {
+html[data-theme=proof][data-nav=left] body:not([style*="--f-label"]) :is(#places .place, #places .rail-morning, #rail-here .rh-item) {
   font-size: var(--pf-t2, 13px);
   font-size-adjust: none;
 }
@@ -359,17 +359,17 @@ html[data-nav="left"][data-theme=proof] #head {
   border-right: 1px solid var(--rule);
   padding-right: calc(10 * var(--u));
 }
-html[data-nav="left"][data-theme=proof] #places .place {
+html[data-nav="left"][data-theme=proof] #places :is(.place, .rail-morning) {
   text-transform: uppercase;
   letter-spacing: .04em;
   font-size: var(--t-2);
 }
-html[data-nav="left"][data-theme=proof] #places .place.here { color: var(--ink-you); background: transparent; }
-html[data-nav="left"][data-theme=proof][data-light=night] #places .place.here { color: #FFFFFF; }
-html[data-nav="left"][data-theme=proof] #places .place.here::after { display: none; }
+html[data-nav="left"][data-theme=proof] #places :is(.place, .rail-morning).here { color: var(--ink-you); background: transparent; }
+html[data-nav="left"][data-theme=proof][data-light=night] #places :is(.place, .rail-morning).here { color: #FFFFFF; }
+html[data-nav="left"][data-theme=proof] #places :is(.place, .rail-morning).here::after { display: none; }
 html[data-nav="left"][data-theme=proof] #rail-face canvas { display: block; image-rendering: pixelated; }
 html[data-nav="left"][data-theme=proof] #rail-here.is-notes .nc-foot { display: flex; flex-wrap: wrap; gap: 0 var(--s-3); margin-inline: 0; }
 html[data-nav="left"][data-theme=proof] #rail-here.is-notes .nc-foot .mbt { padding-inline: 0; }
 @media (forced-colors: active) {
-  html[data-nav="left"][data-theme=proof] #places .place.here::after { display: block; }
+  html[data-nav="left"][data-theme=proof] #places :is(.place, .rail-morning).here::after { display: block; }
 }

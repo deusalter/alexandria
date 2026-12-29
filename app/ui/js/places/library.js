@@ -335,13 +335,29 @@ export function mount(main, r, app) {
   const sample = everything().length <= 6 && !shelves && !pulled && besideBooks(page, shelf, ctx);
   const leaf = journal();
   const aboutLink = w => isManuscript(w) ? naming(w) : h('a', { class: 'word lib-about lib-title-action', 'aria-label': 'About ' + (w.title || w.id), href: aboutHref(w.id) }, 'About');
+  const readLink = w => {
+    if (isManuscript(w) || everything().filter(x => !x.guide).length !== 1) return null;
+    const to = openTarget(w.id);
+    if (!to) return null;
+    return h('a', {
+      class: 'word lib-read lib-title-action',
+      'aria-label': 'Read ' + (w.title || w.id),
+      href: to,
+      onfocus: () => clearTimeout(preview),
+      onclick: e => {
+        if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+        e.preventDefault();
+        ctx.open(w.id);
+      },
+    }, 'Read');
+  };
   const hold = (id = shownId()) => {
     const w = A.get(id) || A.get(ctx.selected);
     if (!w) return;
     state.about = { ref: w.id, title: A.label(w.id) }; // Ask is about the book you point at or have chosen
     const at = document.activeElement, keepWord = strip.contains(at) && at.matches('.word');
     const title = w.title || w.id, { by, of } = linesOf(w), said = isManuscript(w) ? w.premise || w.synopsis : w.note;
-    const about = aboutLink(w);
+    const read = readLink(w), about = aboutLink(w);
     const titleRun = runs(title, w.lang), byRun = runs(by, w.lang);
     const titleEl = h('h2', { class: 'lib-title', ...capitals(title), ...titleRun }, title);
     const undo = !isManuscript(w) && lastLineChoice(w) === 'read' ? h('button', {
@@ -349,7 +365,7 @@ export function mount(main, r, app) {
       onfocus: () => clearTimeout(preview),
       onclick() { stillReading(w); redraw(); },
     }, 'Still reading') : null;
-    const headRow = h('div', { class: 'lib-title-row', dir: titleRun.dir === 'rtl' ? 'rtl' : null }, titleEl, about, undo);
+    const headRow = h('div', { class: 'lib-title-row', dir: titleRun.dir === 'rtl' ? 'rtl' : null }, titleEl, read, about, undo);
     const book = h('div', { class: 'lib-book' }, h('p', { class: 'lib-by', ...byRun }, wholes(by)), headRow, of ? h('p', { class: 'lib-of' }, of) : null);
     const saidEl = said ? h('p', { class: 'lib-said mk-you', html: md(said) }) : null;
     if (sample) sample.show(w);
@@ -360,7 +376,7 @@ export function mount(main, r, app) {
     strip.replaceChildren(...[book, saidEl || large && margin, large && ties].filter(Boolean));
     fitTitle(strip);
     if (large) draw();
-    if (keepWord) (undo && at.dataset.book === w.id ? undo : about)?.focus({ preventScroll: true });
+    if (keepWord) (undo && at.dataset.book === w.id ? undo : read && at.classList.contains('lib-read') ? read : about)?.focus({ preventScroll: true });
   };
   // Preview only after the pointer settles. Crossing other spines on the way
   // to About, or a redraw under a stationary mouse, must not change its target.

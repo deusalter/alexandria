@@ -249,4 +249,23 @@ await check('Settings toggle turns the bar off while keys still work, and Search
   }
 });
 
+await check('jumping from Search marks the landed phrase without opening the selection bar', async () => {
+  const a = await t.archive(LONG);
+  const { ctx, p } = await open(a);
+  try {
+    await p.evaluate((ms) => { location.hash = `#studio/${ms}/01?at=chandlery`; }, t.MS);
+    await p.waitForSelector('.writing-page .ed-hit.here.ed-land');
+    equal(await p.locator('.writing-page .ed-hit.here.ed-land').textContent(), 'chandlery', 'landed phrase is marked');
+    await p.waitForTimeout(360);
+    equal(await p.isVisible(BAR), false, 'selection bar stays hidden after a Search jump');
+    equal(await p.evaluate(() => AX.state.page.view.state.selection.main.empty), true, 'caret is collapsed at the landed phrase');
+
+    // Moving the caret clears the temporary landing mark
+    await p.keyboard.press('ArrowRight');
+    await p.waitForSelector('.writing-page .ed-land', { state: 'detached' });
+  } finally {
+    await ctx.close();
+  }
+});
+
 await t.finish();

@@ -1318,9 +1318,67 @@ export function buildRealGraph(corpusData, opts = {}) {
     for (const dn of d.nodes || []) if (dn.ref) { addRef(dn.ref); addNonAnnRef(dn.ref); }
   }
 
+  // Match manuscript characters to linked notes of the same person so a person never stands twice
+  // (once as character, once as note): one point with every tie of both, opening the note.
+  const normPersonName = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const isCharacterFolder = (folder) => /\b(characters?|people|persons?|cast|dramatis)\b/i.test(String(folder || ''));
+  const linkedNoteById = new Map();
+  const linkedNotesByName = new Map();
+  const addNoteName = (key, note) => {
+    if (!key) return;
+    let list = linkedNotesByName.get(key);
+    if (!list) { list = []; linkedNotesByName.set(key, list); }
+    if (!list.includes(note)) list.push(note);
+  };
+  for (let i = 0; i < linkedNotes.length; i++) {
+    const n = linkedNotes[i];
+    if (!n || !n.id) continue;
+    linkedNoteById.set(n.id, n);
+    if (n.title) addNoteName(normPersonName(n.title), n);
+    if (n.relPath) {
+      const base = String(n.relPath).split('/').pop().replace(/\.md$/i, '');
+      if (base) addNoteName(normPersonName(base), n);
+    }
+  }
+  const rawNoteDegree = new Map();
+  for (let i = 0; i < noteLinks.length; i++) {
+    const l = noteLinks[i];
+    if (!l || !l.srcId || !l.targetId || l.srcId === l.targetId) continue;
+    rawNoteDegree.set(l.srcId, (rawNoteDegree.get(l.srcId) || 0) + 1);
+    rawNoteDegree.set(l.targetId, (rawNoteDegree.get(l.targetId) || 0) + 1);
+  }
+  const charToNote = new Map();
+  const characterMatchedNoteIds = new Set();
+  const pickBestNoteForChar = (c) => {
+    const explicit = c.noteId || c.note;
+    if (explicit && linkedNoteById.has(explicit)) return linkedNoteById.get(explicit);
+    const key = normPersonName(c.name);
+    if (!key) return null;
+    const cands = linkedNotesByName.get(key);
+    if (!cands || !cands.length) return null;
+    if (cands.length === 1) return cands[0];
+    return cands.slice().sort((a, b) =>
+      (isCharacterFolder(b.folder) ? 1 : 0) - (isCharacterFolder(a.folder) ? 1 : 0) ||
+      (rawNoteDegree.get(b.id) || 0) - (rawNoteDegree.get(a.id) || 0) ||
+      (Number(b.mtimeMs) || 0) - (Number(a.mtimeMs) || 0) ||
+      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+    )[0];
+  };
+  for (const ms of manuscripts) {
+    for (const c of ms.characters || []) {
+      if (!c || !c.id) continue;
+      const match = pickBestNoteForChar(c);
+      if (match) {
+        charToNote.set(c.id, match);
+        characterMatchedNoteIds.add(match.id);
+      }
+    }
+  }
+
   let baseFixedCount = activeWorks.length + memories.length + summons.length + discoveries.filter((d) => d.status !== 'dismissed').length;
   for (const ms of manuscripts) {
-    baseFixedCount += 1 + (ms.chapters ? ms.chapters.length : 0) + (ms.characters ? ms.characters.length : 0);
+    const unmatchedChars = (ms.characters || []).filter((c) => c && !charToNote.has(c.id)).length;
+    baseFixedCount += 1 + (ms.chapters ? ms.chapters.length : 0) + unmatchedChars;
   }
 
   // Collapse annotation-only block nodes onto their chapters when materializing every block
@@ -1496,6 +1554,16 @@ export function buildRealGraph(corpusData, opts = {}) {
   if (linkedNotes.length > noteBudget) {
     const keptSet = new Set();
     const keptList = [];
+    // Phase 0: always keep notes matched to manuscript characters so merged person points are never dropped
+    if (characterMatchedNoteIds.size > 0) {
+      for (const nid of characterMatchedNoteIds) {
+        const n = linkedNoteById.get(nid);
+        if (n && !keptSet.has(n.id) && keptList.length < noteBudget) {
+          keptSet.add(n.id);
+          keptList.push(n);
+        }
+      }
+    }
     // Phase 1: keep at least the most-linked/recent notes in EVERY folder cluster so no folder disappears
     const minPerFolder = folderClusterList.length > 0
       ? Math.max(1, Math.min(6, Math.floor(noteBudget / folderClusterList.length)))
@@ -1632,6 +1700,34 @@ export function buildRealGraph(corpusData, opts = {}) {
     }
   }
 
+  const keptLinkedNoteIds = new Set(keptLinkedNotes.map((n) => n && n.id).filter(Boolean));
+  const subCountByCluster = new Map(); // ci -> Map(subName -> { name, path, count })
+  const addLinkedNoteNode = (n) => {
+    if (!n || !n.id) return null;
+    if (byId[n.id] !== undefined) return byId[n.id];
+    const reg = noteRegionMap.get(n.id);
+    const nci = reg
+      ? reg.ci
+      : ensureCluster('c-folder-notes', 'Notes', null, [], null, { kind: 'folder', folder: '', folders: [''] });
+    const fullFolder = typeof n.folder === 'string' ? n.folder.trim().replace(/^\/+|\/+$/g, '') : '';
+    const subName = subFolderNameFor(fullFolder, reg ? reg.path : '', Boolean(reg && reg.quiet));
+    const nLabel = clipLabel(n.title || n.relPath || n.id, 72);
+    const nYear = yearFrom(n.updated || n.created, todayYear);
+    const ni = addNode(n.id, nLabel, 'note', nci, nYear, 'human');
+    if (ni !== null && fullFolder) {
+      nodes[ni].folder = fullFolder;
+      if (subName) {
+        nodes[ni].subName = subName;
+        let sm = subCountByCluster.get(nci);
+        if (!sm) { sm = new Map(); subCountByCluster.set(nci, sm); }
+        let rec = sm.get(subName);
+        if (!rec) { rec = { name: subName, path: fullFolder, count: 0 }; sm.set(subName, rec); }
+        rec.count += 1;
+      }
+    }
+    return ni;
+  };
+
   // 4. Manuscripts, chapters, and characters — the person's own work stands at the centre, ordered by recency.
   // Use active Studio state, exact file mtimes (`lastEditedMs`), and parsed dates so same-day edits sort faithfully.
   // Cap individual own-work clusters at 6 (older works beyond 6 share one bounded cluster so cluster count stays bounded).
@@ -1675,8 +1771,15 @@ export function buildRealGraph(corpusData, opts = {}) {
       prevChTitle = ch.title;
     }
     for (const c of ms.characters || []) {
-      const chri = addNode(c.id, c.name, 'character', ci, msYr, 'human');
-      addEdge(mi, chri, 'contains', 0.75, 'human', 1, `Character in ${ms.title}`);
+      const matched = c && c.id ? charToNote.get(c.id) : null;
+      let chri;
+      if (matched && keptLinkedNoteIds.has(matched.id)) {
+        chri = addLinkedNoteNode(matched);
+        if (chri !== null) byId[c.id] = chri;
+      } else {
+        chri = addNode(c.id, c.name, 'character', ci, msYr, 'human');
+      }
+      if (chri !== null) addEdge(mi, chri, 'contains', 0.75, 'human', 1, `Character in ${ms.title}`);
     }
   }
   for (const cite of manuscriptCitations) {
@@ -1839,30 +1942,8 @@ export function buildRealGraph(corpusData, opts = {}) {
 
   // 12. Linked notes (`memory/notes/**`, ids `note:<relPath>`) in pure `kind: 'folder'` regions
   // Preserve full subfolder paths so zoomed-in views open each region into its real folders.
-  const subCountByCluster = new Map(); // ci -> Map(subName -> { name, path, count })
   for (let i = 0; i < keptLinkedNotes.length; i++) {
-    const n = keptLinkedNotes[i];
-    if (!n || !n.id) continue;
-    const reg = noteRegionMap.get(n.id);
-    const ci = reg
-      ? reg.ci
-      : ensureCluster('c-folder-notes', 'Notes', null, [], null, { kind: 'folder', folder: '', folders: [''] });
-    const fullFolder = typeof n.folder === 'string' ? n.folder.trim().replace(/^\/+|\/+$/g, '') : '';
-    const subName = subFolderNameFor(fullFolder, reg ? reg.path : '', Boolean(reg && reg.quiet));
-    const nLabel = clipLabel(n.title || n.relPath || n.id, 72);
-    const nYear = yearFrom(n.updated || n.created, todayYear);
-    const ni = addNode(n.id, nLabel, 'note', ci, nYear, 'human');
-    if (ni !== null && fullFolder) {
-      nodes[ni].folder = fullFolder;
-      if (subName) {
-        nodes[ni].subName = subName;
-        let sm = subCountByCluster.get(ci);
-        if (!sm) { sm = new Map(); subCountByCluster.set(ci, sm); }
-        let rec = sm.get(subName);
-        if (!rec) { rec = { name: subName, path: fullFolder, count: 0 }; sm.set(subName, rec); }
-        rec.count += 1;
-      }
-    }
+    addLinkedNoteNode(keptLinkedNotes[i]);
   }
   for (const [ci, sm] of subCountByCluster) {
     clusters[ci].subfolders = [...sm.values()].sort((a, b) => b.count - a.count || (a.name < b.name ? -1 : 1));

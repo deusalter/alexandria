@@ -73,11 +73,13 @@ export function watched(name, change) {
 
 /** Puts a theme and a light on the page. Remembers nothing and draws nothing. The page changes only once the
     theme's sheet is here, so that it never stands bare. */
-export function wear(id, light) {
+export function wear(id, light, opts = {}) {
+  const after = typeof opts === 'function' ? opts : opts?.after;
+  const transient = typeof opts === 'object' && Boolean(opts?.transient);
   state.theme = id; state.light = light;
-  const put = () => { Object.assign(document.documentElement.dataset, { theme: state.theme, light: state.light }); faces(); try { localStorage.setItem('alexandria.look', `${state.theme} ${state.light}`); } catch {} };
+  const put = () => { Object.assign(document.documentElement.dataset, { theme: state.theme, light: state.light }); faces(); if (!transient) try { localStorage.setItem('alexandria.look', `${state.theme} ${state.light}`); } catch {} };
   const wait = dress(id);
-  if (wait) wait.then(() => { if (state.theme === id) put(); }); else put(); // another may have been chosen meanwhile
+  if (wait) wait.then(() => { if (state.theme === id) { put(); after?.(); } }); else put(); // another may have been chosen meanwhile
 }
 
 // A theme or a light named in the address holds until another is chosen; then it is what you chose that counts.
@@ -102,14 +104,14 @@ export function recentThemes() {
 export function setTheme(id, { transient = false, chosen = false } = {}) {
   if (!themes[id]) return false;
   if (!transient) keepTheme(id);
-  wear(id, lightFor(id));
+  wear(id, lightFor(id), { transient: transient && !chosen, after: () => emit('theme', { id, light: state.light, chosen: false, dressed: true }) });
   emit('theme', { id, light: state.light, chosen });
   return true;
 }
 export function setLight(light, { transient = false } = {}) {
   if (!currentTheme().conditions.includes(light)) return false;
   if (!transient) { store.set('light', light); leaveAddress('light'); }
-  wear(state.theme, light);
+  wear(state.theme, light, () => emit('theme', { id: state.theme, light, chosen: false, dressed: true }));
   emit('theme', { id: state.theme, light, chosen: false });
   return true;
 }

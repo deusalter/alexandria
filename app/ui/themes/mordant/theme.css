@@ -237,16 +237,16 @@ html[data-nav="left"][data-theme=mordant][data-light=night] #head {
 }
 html[data-nav="left"][data-theme=mordant] #places { border-bottom-color: transparent; }
 html[data-nav="left"][data-theme=mordant] #tools { border-top-color: transparent; }
-html[data-nav="left"][data-theme=mordant] #places .place { font-style: italic; }
-html[data-nav="left"][data-theme=mordant] #places .place.here { color: #8E2F10; background: transparent; }
-html[data-nav="left"][data-theme=mordant][data-light=night] #places .place.here { color: #F2C98A; }
-html[data-nav="left"][data-theme=mordant] #places .place.here::after { display: none; }
+html[data-nav="left"][data-theme=mordant] #places :is(.place, .rail-morning) { font-style: italic; }
+html[data-nav="left"][data-theme=mordant] #places :is(.place, .rail-morning).here { color: #8E2F10; background: transparent; }
+html[data-nav="left"][data-theme=mordant][data-light=night] #places :is(.place, .rail-morning).here { color: #F2C98A; }
+html[data-nav="left"][data-theme=mordant] #places :is(.place, .rail-morning).here::after { display: none; }
 html[data-nav="left"][data-theme=mordant] #rail-face .m-bar-glide { transition: transform 240ms var(--ease); }
 @media (prefers-reduced-motion: reduce) {
   html[data-nav="left"][data-theme=mordant] #rail-face .m-bar-glide { transition: none; }
 }
 @media (forced-colors: active) {
-  html[data-nav="left"][data-theme=mordant] #places .place.here::after { display: block; }
+  html[data-nav="left"][data-theme=mordant] #places :is(.place, .rail-morning).here::after { display: block; }
 }
 
 /* Sheets laid over the page: pressed cotton-rag paper by day, lifted wiped copper plate by night; Contents/Versions veil the page behind while Type, Search, and Find leave it bright. */
