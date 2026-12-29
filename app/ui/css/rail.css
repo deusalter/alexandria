@@ -198,13 +198,19 @@ html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]) #hea
   visibility: hidden;
   pointer-events: none !important;
   box-shadow: none;
-  transition: transform 280ms var(--ease), opacity 220ms var(--ease), box-shadow 220ms var(--ease);
+  transition: transform 260ms var(--ease), opacity 220ms var(--ease), box-shadow 220ms var(--ease), visibility 0s linear 260ms;
 }
 html[data-nav="left"][data-rail-peek="true"] #head {
   transform: translateX(0);
   opacity: 1;
   visibility: visible;
-  transition: transform var(--m-1, 120ms) var(--ease), opacity var(--m-1, 120ms) var(--ease), box-shadow var(--m-1, 120ms) var(--ease), visibility 0s;
+  transition: transform 220ms var(--ease), opacity 180ms var(--ease), box-shadow 220ms var(--ease), visibility 0s linear 0s;
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]) #head,
+  html[data-nav="left"][data-rail-peek="true"] #head {
+    transition: none !important;
+  }
 }
 /* Never let top-bar quiet / writing / book-away opacity rules fight left-rail visibility; always opaque over facing pages */
 html[data-nav="left"].book-pages #head {
