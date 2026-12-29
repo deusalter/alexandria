@@ -625,7 +625,7 @@ export function createFlatBookRenderer(canvas, hostEl, model, onCoverLoaded = nu
       ? Math.min(Math.round(W * 0.16), Math.max(78, Math.round(74 * u)))
       : Math.round(16 * u);
     const slipRoom = Math.min(Math.round(W * 0.24), Math.max(108, Math.round(136 * u)));
-    const bookW = clamp(W - tickPad - slipRoom, 220, Math.round(700 * Math.min(u, 1.35)));
+    const bookW = clamp(W - tickPad - slipRoom, 120, Math.round(700 * Math.min(u, 1.35)));
     const bookX = isRtl ? (W - tickPad - bookW) : tickPad;
 
     const spineW = clamp(Math.round((22 + spineMm * 0.22) * Math.min(u, 1.35)), 20, 36);

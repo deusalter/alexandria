@@ -82,7 +82,7 @@ try {
   });
 
   await runner.check('The cloth a book has looks different when the keyboard is on it', async () => {
-    await go(`#library/${work.id}/details`, '.det-cloth [aria-checked=true]'); const frame = () => page.$eval('.det-cloth [aria-checked=true]', (e) => { const s = getComputedStyle(e); return `${s.outlineStyle} ${s.outlineWidth}`; });
+    await go(`#library/${work.id}/details?edit=1`, '.det-cloth [aria-checked=true]'); const frame = () => page.$eval('.det-cloth [aria-checked=true]', (e) => { const s = getComputedStyle(e); return `${s.outlineStyle} ${s.outlineWidth}`; });
     const before = await frame(); await page.focus('.det-cloth [aria-checked=true]'); await page.keyboard.press('Shift+Tab'); await page.keyboard.press('Tab'); ok(await page.evaluate(() => document.activeElement.matches('.det-cloth [aria-checked=true]')), 'not on it');
     ok((await frame()) !== before, before + ' both times');
   });

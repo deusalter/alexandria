@@ -30,7 +30,6 @@ html[data-theme=legenda] {
   --on-agent: #464451;
 
   --hl: rgba(243, 205, 43, .42);
-  --mark-bg: rgba(235, 200, 62, .34);
   --head-bg: #F3F3EE;
   --head-ink: #24232B;
 
@@ -126,7 +125,6 @@ html[data-theme=legenda][data-light=night] {
   --on-agent: #C4BFD0;
 
   --hl: rgba(242, 210, 74, .24);
-  --mark-bg: rgba(232, 200, 78, .20);
   --head-bg: #17151C;
   --head-ink: #D3CCBD;
 
@@ -186,7 +184,7 @@ html[data-theme=legenda] .k {
 }
 
 /* Bodoni draws a cross in hairlines, which vanish at the size of a button: what closes is drawn in the face you write in. */
-html[data-theme=legenda] :is(.ask-close, .dl-close, .ev-shut, .beside-shut, .pp-close, .hand-head .x) { font-family: var(--f-you); }
+html[data-theme=legenda] :is(.ask-close, .dl-close, .ev-shut, .beside-shut, .lf-close, .pp-close, .ov-close, .hand-head .x) { font-family: var(--f-you); }
 
 /* ------------------------------------------------------------------ running head (#head) */
 

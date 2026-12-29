@@ -16,6 +16,7 @@ import { comingBack, getIt } from '../no-agent.js';
 import { fetchAgents, markInstalledSeen, newlyInstalled, setAgentTaken, takenIds, usableAgents } from '../yours.js';
 import { chosenModel, chosenModelLabel, closeModelPicker, openModelPicker } from '../models.js';
 import { PLACES, go, lastText, parse, redraw, trail } from '../router.js';
+import { navMode, setNavMode } from '../rail.js';
 import { paragraphs } from './notice.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
@@ -83,6 +84,7 @@ function look(host) {
     markChoice(mode, id);
   });
   const opens = choice('Opens at', [['morning', 'The morning page'], ['left', 'Where you stopped']], store.get('opens', 'morning'), id => { store.set('opens', id); markChoice(opens, id); });
+  const nav = choice('Navigation', [['top', 'Top'], ['left', 'Left']], navMode(), id => { setNavMode(id); markChoice(nav, id); });
   const faces = [];
   let current;
   const draw = () => {
@@ -118,7 +120,11 @@ function look(host) {
     button.classList.add('set-face'); faces.push(say);
     return line(label, button);
   });
-  host.append(slot, row, lines(together(line('Light', light), line('Read', mode), line('Opens at', opens)), together(...choices)));
+  const bar = choice('Bar beside chosen words', [['on', 'On'], ['off', 'Off']], store.get('studio.selectionBar', true) ? 'on' : 'off', id => {
+    store.set('studio.selectionBar', id === 'on');
+    markChoice(bar, id);
+  });
+  host.append(slot, row, lines(together(line('Light', light), line('Read', mode), line('Opens at', opens)), together(...choices), together(line('Navigation', nav)), together(line('Bar beside chosen words', bar))));
   draw();
   const stop = on('theme', draw);
   const leave = () => { list?.destroy(); stop(); };
@@ -132,8 +138,8 @@ function agents(host) {
   const wide = (name, draw) => { const at = line(name); at.classList.add('set-wide'); list.append(at); at.stop = draw(at.lastChild); return at; };
   const own = wide('Your archive', ownReads); own.classList.add('own-line'); // the choices stand on the agents' own rows
   const rows = AGENTS.map(id => {
-    const ctrl = h('span', { class: 'ag-ctrl' }), at = h('div', { class: 'set-line set-agent', 'data-agent': id }, h('span', { class: 'set-name voice', 'data-agent': id }, agentName(id)), h('div', { class: 'set-what' }, h('div', { class: 'own-row' }, ctrl)));
-    list.append(at); return { id, ctrl, at };
+    const ctrl = h('span', { class: 'ag-ctrl' }), said = h('span', { class: 'set-soft' }), at = h('div', { class: 'set-line set-agent', 'data-agent': id }, h('span', { class: 'set-name voice', 'data-agent': id }, agentName(id)), h('div', { class: 'set-what' }, h('div', { class: 'own-row' }, ctrl, said)));
+    list.append(at); return { id, ctrl, said, at };
   });
   let found = null, fresh = [], external = [], showAll = false, ownLoaded = false;
   const touched = new Set(); // rows changed on this visit stay in sight so you can press back
@@ -154,18 +160,17 @@ function agents(host) {
   function drawRows() {
     if (!found) return;
     const taken = new Set(takenIds(found)), usable = usableAgents(found);
-    const visible = showAll || !taken.size
+    const visible = showAll || !usable.length
       ? AGENTS
       : AGENTS.filter(id => taken.has(id) || fresh.includes(id) || external.includes(id) || touched.has(id));
-    rows.forEach(({ id, ctrl, at }) => {
+    rows.forEach(({ id, ctrl, said, at }) => {
       at.hidden = !visible.includes(id);
       const a = found.find(x => x.id === id) || { id, installed: false, signedIn: false };
       const onNow = taken.has(id), isNew = fresh.includes(id) && !onNow;
-      const said = h('span', { class: 'set-soft' });
       if (a.installed) {
         const ver = (String(a.version || '').match(/\d+(\.\d+)+/) || ['Installed'])[0];
         const notes = [isNew && 'New', a.signedIn === false && 'Not signed in', a.keepsCopy && 'It keeps its own copy of what it is asked.', a.warning].filter(Boolean).join('. ');
-        said.textContent = [ver, notes].filter(Boolean).join(' · ');
+        said.textContent = notes ? `${ver}. ${notes}` : ver;
         const toggle = h('button', {
           type: 'button',
           class: 'ag-use',
@@ -197,7 +202,7 @@ function agents(host) {
             });
           },
         }, chosenModelLabel(id, chosenModel(id, null), found)) : null;
-        ctrl.replaceChildren(...[toggle, modelBtn, said].filter(Boolean));
+        ctrl.replaceChildren(...[toggle, modelBtn].filter(Boolean));
       } else {
         said.textContent = 'Not installed';
         const remove = onNow ? h('button', {
@@ -209,7 +214,7 @@ function agents(host) {
             drawRows();
           },
         }, 'Remove') : null;
-        ctrl.replaceChildren(...[remove, said, getIt(id)].filter(Boolean));
+        ctrl.replaceChildren(...[remove, getIt(id)].filter(Boolean));
       }
     });
     addRow.hidden = showAll || visible.length >= AGENTS.length;
@@ -243,7 +248,7 @@ function agents(host) {
         } catch {}
       });
     }
-  }).catch(e => rows.forEach(r => { r.ctrl.replaceChildren(h('span', { class: 'set-soft' }, e.message)); }));
+  }).catch(e => rows.forEach(r => { r.ctrl.replaceChildren(); r.said.textContent = e.message; }));
   return () => { closeModelPicker(false); closed.stop(); went.stop(); away?.(); };
 }
 

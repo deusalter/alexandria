@@ -126,8 +126,28 @@ export async function putBack(id) {
   } catch (e) { toast(e.message, 6000); return null; }
 }
 
+/** Offer book note templates inside a note textarea (shared by the book page and Edit details). */
+function makeBookNames(w, box, cls) {
+  let given = null;
+  const names = offer('book', {
+    empty: () => !box.value.trim(),
+    vars: () => ({ book: w.title, author: w.author, bookYear: w.yearLabel || w.year }),
+    give: (text, at) => {
+      box.value = text; given = box.value; box.focus();
+      const to = text.slice(0, at).replace(/\r\n/g, '\n').length;
+      box.setSelectionRange(to, to); box.dispatchEvent(new Event('input'));
+    },
+    back: () => box.focus(),
+  });
+  takesBack(box, () => given);
+  const held = h('div', { class: cls }, names);
+  box.addEventListener('input', () => { if (!names.hidden) held.style.minHeight = held.offsetHeight + 'px'; names.sync(); });
+  box.addEventListener('keydown', e => { if (e.key === 'ArrowDown' && !box.value.trim() && names.first()) e.preventDefault(); });
+  return { el: held, sync: () => names.sync() };
+}
+
 /** Build the edit sheet (every existing cataloguing field, Cover/Cloth, Remove) mounted lazily behind "Edit details". */
-function createEditSheet(w, app, onUpdated, onClose) {
+function createEditSheet(w, app, { write, writingDone, addedGo, onUpdated, onClose }) {
   const sheet = h('div', { class: 'det-sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Edit details', hidden: true });
   const top = h('div', { class: 'det-sheet-head' },
     h('h2', null, 'Edit details'),
@@ -138,25 +158,7 @@ function createEditSheet(w, app, onUpdated, onClose) {
   const body = h('div', { class: 'det-body' }, shelf, fields);
   sheet.append(top, body, foot);
 
-  let writing = Promise.resolve();
   const everyCopy = () => new Set([w, A.get(w.id) || w]);
-  const write = (patch, opts) => {
-    const before = Object.fromEntries(Object.keys(patch).map(k => [k, w[k]]));
-    for (const x of everyCopy()) Object.assign(x, patch);
-    const unsay = patch.status && youSay(A.get(w.id) || w, patch.status);
-    const done = writing.then(() => api('PATCH', '/api/works/' + encodeURIComponent(w.id), patch, opts)).then(({ work }) => {
-      for (const x of everyCopy()) { for (const k of KEPT) if (k in work) x[k] = work[k]; nameless(x); tell(x); }
-      emit('archive:changed', { changes: [{ kind: 'work', action: 'change', id: w.id }] });
-      drawForm();
-      onUpdated();
-    }, e => {
-      if (unsay) unsay();
-      for (const x of everyCopy()) { for (const k in before) if (x[k] === patch[k]) x[k] = before[k]; if (unsay) tell(x); }
-      throw e;
-    });
-    writing = done.catch(() => {});
-    return done;
-  };
 
   const rows = [];
   function field([id, label, of, patchOf]) {
@@ -192,27 +194,9 @@ function createEditSheet(w, app, onUpdated, onClose) {
     box.addEventListener('input', () => { flat(); said.replaceChildren(); clearTimeout(wait); wait = setTimeout(keep, 900); });
     box.addEventListener('change', () => { if (!box.value.trim() && !patchOf('')) box.value = kept; keep(); });
     if (id !== 'note') box.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); keep(); } });
-    rows.push({ keep, follow: () => { if (document.activeElement !== box && box.value === kept) box.value = kept = text(); } });
-    return h('div', { class: 'det-row' + (id === 'note' ? ' tall' : '') }, h('label', { for: 'det-' + id }, label), box, said, id === 'note' ? bookNames(box) : null);
-  }
-
-  function bookNames(box) {
-    let given = null;
-    const names = offer('book', {
-      empty: () => !box.value.trim(),
-      vars: () => ({ book: w.title, author: w.author, bookYear: w.yearLabel || w.year }),
-      give: (text, at) => {
-        box.value = text; given = box.value; box.focus();
-        const to = text.slice(0, at).replace(/\r\n/g, '\n').length;
-        box.setSelectionRange(to, to); box.dispatchEvent(new Event('input'));
-      },
-      back: () => box.focus(),
-    });
-    takesBack(box, () => given);
-    const held = h('div', { class: 'det-names' }, names);
-    box.addEventListener('input', () => { if (!names.hidden) held.style.minHeight = held.offsetHeight + 'px'; names.sync(); });
-    box.addEventListener('keydown', e => { if (e.key === 'ArrowDown' && !box.value.trim() && names.first()) e.preventDefault(); });
-    return held;
+    const tpl = id === 'note' ? makeBookNames(w, box, 'det-names') : null;
+    rows.push({ keep, follow: () => { if (document.activeElement !== box && box.value === kept) { box.value = kept = text(); tpl?.sync(); } } });
+    return h('div', { class: 'det-row' + (id === 'note' ? ' tall' : '') }, h('label', { for: 'det-' + id }, label), box, said, tpl ? tpl.el : null);
   }
 
   const row = (label, what) => h('div', { class: 'det-row' }, h('span', null, label), what);
@@ -256,22 +240,19 @@ function createEditSheet(w, app, onUpdated, onClose) {
     addedRow.hidden = !cameLater.length;
     addedRow.replaceChildren(addedRow.firstChild, h('div', { class: 'det-cover' },
       cameLater.map(t => h('a', { class: 'word', href: '#reader/' + t.id }, t.title)),
-      h('button', { type: 'button', class: 'word', onclick: e => addedGo(e.target, 'DELETE') }, 'Take out')));
-  }
-  async function addedGo(button, how) {
-    if (button) button.disabled = true;
-    try {
-      await writing; await api(how, `/api/works/${encodeURIComponent(w.id)}/added`); await refresh();
-      if (how === 'DELETE') toast('Taken out.', 12000, { label: 'Undo', run: () => addedGo(null, 'POST') });
-    } catch (e) { toast(e.message, 12000, how === 'POST' ? { label: 'Try again', run: () => addedGo(null, how) } : undefined); }
-    if (sheet.isConnected) { sayAdded(); (button ? status.querySelector('[tabindex="0"]') : addedRow.querySelector('button'))?.focus({ preventScroll: true }); }
+      h('button', { type: 'button', class: 'word', onclick: e => addedGo(e.target, 'DELETE', { fromSheet: true }) }, 'Take out')));
   }
   sayAdded();
 
-  const moved = A.annotations.filter(a => a.was && a.was.target !== a.target && a.workId === w.id).length;
-  const movedRow = moved ? row('Marks', h('div', { class: 'det-cover' },
-    h('span', { class: 'det-val' }, `${moved.toLocaleString()} moved to ${moved === 1 ? 'its' : 'their'} words`),
-    h('button', { type: 'button', class: 'word', onclick: async ({ target }) => { target.disabled = true; if (!await marksGo([w.id], 'back')) { target.disabled = false; target.focus(); } } }, 'Step back'))) : null;
+  const movedRow = row('Marks');
+  function sayMoved() {
+    const moved = A.annotations.filter(a => a.was && a.was.target !== a.target && a.workId === w.id).length;
+    movedRow.hidden = !moved;
+    movedRow.replaceChildren(movedRow.firstChild, h('div', { class: 'det-cover' },
+      h('span', { class: 'det-val' }, `${moved.toLocaleString()} moved to ${moved === 1 ? 'its' : 'their'} words`),
+      h('button', { type: 'button', class: 'word', onclick: async ({ target }) => { target.disabled = true; if (!await marksGo([w.id], 'back')) { target.disabled = false; target.focus(); } } }, 'Step back')));
+  }
+  sayMoved();
 
   fields.append(
     h('div', null, made.slice(0, 7)),
@@ -279,7 +260,7 @@ function createEditSheet(w, app, onUpdated, onClose) {
   );
 
   const keepAll = async opts => (await Promise.all(rows.map(r => r.keep(opts)))).every(Boolean);
-  const removing = h('button', { type: 'button', class: 'word', onclick: () => remove(w, removing, fields, async () => { await writing; return keepAll(); }) }, 'Remove');
+  const removing = h('button', { type: 'button', class: 'word', onclick: () => remove(w, removing, fields, async () => { await writingDone(); return keepAll(); }) }, 'Remove');
   foot.append(removing);
 
   let slotted = false;
@@ -291,6 +272,8 @@ function createEditSheet(w, app, onUpdated, onClose) {
   function drawForm() {
     rows.forEach(r => r.follow());
     dyed();
+    sayAdded();
+    sayMoved();
     markChoice(status, reading(w));
     binding.hidden = !w.cover;
     another.textContent = w.cover ? 'Another picture' : 'Choose a picture';
@@ -324,6 +307,8 @@ function createEditSheet(w, app, onUpdated, onClose) {
     close: closeSheet,
     keepAll,
     refresh: drawForm,
+    focusFallback: () => status.querySelector('[tabindex="0"]'),
+    focusAdded: () => addedRow.querySelector('button'),
     destroy: () => { size.disconnect(); keepAll(); },
   };
 }
@@ -550,6 +535,26 @@ export function mountDetails(page, app, w) {
     }
   }
 
+  // ---- Shared work writer (used by both the on-page note and Edit details) ----
+  let writing = Promise.resolve();
+  const everyCopy = () => new Set([w, A.get(w.id) || w]);
+  const write = (patch, opts) => {
+    const before = Object.fromEntries(Object.keys(patch).map(k => [k, w[k]]));
+    for (const x of everyCopy()) Object.assign(x, patch);
+    const unsay = patch.status && youSay(A.get(w.id) || w, patch.status);
+    const done = writing.then(() => api('PATCH', '/api/works/' + encodeURIComponent(w.id), patch, opts)).then(({ work }) => {
+      for (const x of everyCopy()) { for (const k of KEPT) if (k in work) x[k] = work[k]; nameless(x); tell(x); }
+      emit('archive:changed', { changes: [{ kind: 'work', action: 'change', id: w.id }] });
+      if (!dead) { editSheet.refresh(); rebuildData(); renderAll(); }
+    }, e => {
+      if (unsay) unsay();
+      for (const x of everyCopy()) { for (const k in before) if (x[k] === patch[k]) x[k] = before[k]; if (unsay) tell(x); }
+      throw e;
+    });
+    writing = done.catch(() => {});
+    return done;
+  };
+
   // ---- DOM Skeleton ----
   const byEl = h('p', { class: 'bs-by' });
   const titleEl = h('h1', { class: 'bs-title', dir: 'auto' });
@@ -568,10 +573,84 @@ export function mountDetails(page, app, w) {
     'aria-label': 'Book pages and marks',
   }, canvas, liveStatus);
 
-  const noteEl = h('p', { class: 'bs-book-note', dir: 'auto', hidden: true });
+  // Your note on the book — writable right on the page in one press, with book templates on focus
+  const noteBox = h('textarea', { id: 'bs-note', class: 'bs-note-box', placeholder: 'Your note', 'aria-label': 'Your note', autocomplete: 'off', spellcheck: 'true', rows: 1, dir: 'auto' });
+  const noteSaid = h('span', { class: 'bs-note-said', role: 'status' });
+  let noteKept = String(w.note ?? ''), noteWas = noteKept, noteWait = 0;
+  noteBox.value = noteKept;
+  const noteSay = (words, name, run) => noteSaid.replaceChildren(words, ...(name ? [' ', h('button', { type: 'button', class: 'word', onclick: run }, name)] : []));
+  async function keepNote({ undone = false, ...opts } = {}) {
+    clearTimeout(noteWait);
+    const value = noteBox.value;
+    if (value === noteKept) return true;
+    const before = noteKept; noteKept = value;
+    try {
+      await write({ note: value }, opts);
+      if (undone) noteSay('Undone');
+      else noteSay('Saved', 'Undo', () => { noteBox.value = noteWas; noteBox.dispatchEvent(new Event('input')); keepNote({ undone: true }); noteBox.focus(); });
+      return true;
+    } catch (e) {
+      if (noteKept === value) noteKept = before;
+      if (noteSaid.isConnected) noteSay('Not saved.', 'Try again', () => keepNote());
+      else toast(e.message, 6000);
+      return false;
+    }
+  }
+  noteBox.addEventListener('focus', () => { noteWas = noteKept; });
+  noteBox.addEventListener('input', () => { noteSaid.replaceChildren(); clearTimeout(noteWait); noteWait = setTimeout(keepNote, 900); });
+  noteBox.addEventListener('change', () => { keepNote(); });
+  const noteTpl = makeBookNames(w, noteBox, 'bs-names');
+  const noteWrap = h('div', { class: 'bs-note-wrap' }, noteBox, noteSaid, noteTpl.el);
+  const followNote = () => {
+    const cur = String(w.note ?? '');
+    if (document.activeElement !== noteBox && noteBox.value === noteKept) {
+      noteBox.value = noteKept = cur;
+      noteTpl.sync();
+    }
+  };
+
+  // Reversible / provenance rows visible directly on the book page itself (Added later · Take out, Marks moved · Step back)
+  const addedRow = h('div', { class: 'bs-action-row bs-added', hidden: true });
+  const movedRow = h('div', { class: 'bs-action-row bs-moved', hidden: true });
+  async function addedGo(button, how, { fromSheet = false } = {}) {
+    if (button) button.disabled = true;
+    try {
+      await writing; await api(how, `/api/works/${encodeURIComponent(w.id)}/added`); await refresh();
+      if (how === 'DELETE') toast('Taken out.', 12000, { label: 'Undo', run: () => addedGo(null, 'POST', { fromSheet }) });
+    } catch (e) { toast(e.message, 12000, how === 'POST' ? { label: 'Try again', run: () => addedGo(null, how, { fromSheet }) } : undefined); }
+    if (!dead && page.isConnected) {
+      sayPageAdded();
+      editSheet.refresh();
+      const target = fromSheet && editSheet.isOpen()
+        ? (button ? editSheet.focusFallback() : editSheet.focusAdded())
+        : (button ? editBtn : addedRow.querySelector('button'));
+      target?.focus({ preventScroll: true });
+    }
+  }
+  function sayPageAdded() {
+    const cameLater = (A.get(w.id) || w).addedLater?.texts || [];
+    addedRow.hidden = !cameLater.length;
+    if (!cameLater.length) { addedRow.replaceChildren(); return; }
+    addedRow.replaceChildren(
+      h('span', { class: 'bs-action-label' }, 'Added later'),
+      h('div', { class: 'bs-action-items' },
+        cameLater.map(t => h('a', { class: 'word', href: '#reader/' + t.id }, t.title)),
+        h('button', { type: 'button', class: 'word', onclick: e => addedGo(e.target, 'DELETE') }, 'Take out')));
+  }
+  function sayPageMoved() {
+    const moved = (A.annotations || []).filter(a => a.was && a.was.target !== a.target && a.workId === w.id).length;
+    movedRow.hidden = !moved;
+    if (!moved) { movedRow.replaceChildren(); return; }
+    movedRow.replaceChildren(
+      h('span', { class: 'bs-action-label' }, 'Marks'),
+      h('div', { class: 'bs-action-items' },
+        h('span', { class: 'bs-action-val' }, `${moved.toLocaleString()} moved to ${moved === 1 ? 'its' : 'their'} words`),
+        h('button', { type: 'button', class: 'word', onclick: async ({ target }) => { target.disabled = true; if (!await marksGo([w.id], 'back')) { target.disabled = false; target.focus(); } } }, 'Step back')));
+  }
+
   const editBtn = h('button', { type: 'button', class: 'word bs-edit-btn', onclick: () => editSheet.open() }, 'Edit details');
   const metaLine = h('div', { class: 'bs-meta-line' });
-  const underEl = h('div', { class: 'bs-under' }, noteEl, metaLine);
+  const underEl = h('div', { class: 'bs-under' }, noteWrap, addedRow, movedRow, metaLine);
   const tableEl = h('section', { class: 'bs-table' }, bookHit, underEl);
 
   const tabsEl = h('div', { class: 'bs-tabs', role: 'tablist', 'aria-label': 'In this book' });
@@ -581,12 +660,13 @@ export function mountDetails(page, app, w) {
 
   const stage = h('div', { class: 'bs-stage' }, tableEl, marginEl);
 
-  const editSheet = createEditSheet(
-    w,
-    app,
-    () => { rebuildData(); renderAll(); },
-    () => { editBtn.focus({ preventScroll: true }); },
-  );
+  const editSheet = createEditSheet(w, app, {
+    write,
+    writingDone: () => writing,
+    addedGo,
+    onUpdated: () => { rebuildData(); renderAll(); },
+    onClose: () => { editBtn.focus({ preventScroll: true }); },
+  });
 
   page.append(head, stage, editSheet.el);
 
@@ -628,13 +708,10 @@ export function mountDetails(page, app, w) {
     openBtn.textContent = label;
     openBtn.setAttribute('aria-label', `${label} ${w.title || w.id}`);
 
-    // Under-table book note + quiet metadata + Edit details at foot of left side
-    if (w.note && w.note.trim()) {
-      noteEl.textContent = wrapQuote(w.note.trim());
-      noteEl.hidden = false;
-    } else {
-      noteEl.hidden = true;
-    }
+    // Sync writable note + reversible action rows + quiet metadata + Edit details at foot of left side
+    followNote();
+    sayPageAdded();
+    sayPageMoved();
 
     const totalSec = sessions.reduce((acc, s) => acc + (s.seconds || 0), 0);
     const hrs = Math.floor(totalSec / 3600);
@@ -652,6 +729,7 @@ export function mountDetails(page, app, w) {
     else if (w.edition && w.edition !== 'EPUB') footParts.push(w.edition.replace(/\s*·\s*Project Gutenberg EPUB/i, ''));
 
     const rowsMeta = [];
+    if (w.machineReading) rowsMeta.push(h('p', { class: 'bs-meta-row bs-ocr' }, 'Read by a machine · ' + ocrLanguageLabel(w.ocr?.language || w.language)));
     if (shelfParts.length) rowsMeta.push(h('p', { class: 'bs-meta-row' }, shelfParts.join(' · ')));
     rowsMeta.push(h('p', { class: 'bs-meta-row bs-meta-foot' },
       footParts.length ? h('span', null, footParts.join(' · ')) : null,
@@ -1283,9 +1361,9 @@ export function mountDetails(page, app, w) {
   const ro = new ResizeObserver(() => { renderer.invalidate(); drawBook(); });
   ro.observe(bookHit);
   const offTheme = on('theme', () => { renderer.invalidate(); drawBook(); if (editSheet.isOpen()) editSheet.refresh(); });
-  const offChanged = on('archive:changed', () => { rebuildData(); renderAll(); });
+  const offChanged = on('archive:changed', () => { rebuildData(); renderAll(); editSheet.refresh(); });
 
-  const leaving = () => editSheet.keepAll({ keepalive: true });
+  const leaving = () => { keepNote({ keepalive: true }); editSheet.keepAll({ keepalive: true }); };
   addEventListener('pagehide', leaving);
 
   app.onKey(['Escape'], () => {
@@ -1305,6 +1383,7 @@ export function mountDetails(page, app, w) {
       offTheme();
       offChanged();
       removeEventListener('pagehide', leaving);
+      keepNote();
       editSheet.destroy();
     },
     key: e => {
