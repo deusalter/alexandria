@@ -1182,15 +1182,18 @@ export function mount(host, route, ctx) {
     if (!delta) return;
 
     const t = performance.now(), gap = t - lastWheelAt;
-    if (gap >= 140) { rolled = 0; trackpad = false; padLocked = false; lastDelta = 0; }
-
     const abs = Math.abs(delta);
     const dir = delta > 0 ? 1 : -1;
     const prevDir = lastDelta > 0 ? 1 : lastDelta < 0 ? -1 : 0;
     const reversed = prevDir !== 0 && dir !== prevDir;
+    // A repaint stall inside a decaying inertia tail stays locked; a true rest or fresh stronger push unlocks.
+    if (gap >= 360 || (gap >= 160 && (!padLocked || (Math.abs(lastDelta) <= 24 && abs >= Math.abs(lastDelta) * 1.4)))) {
+      rolled = 0; trackpad = false; padLocked = false; lastDelta = 0;
+    }
+
     const stepped = e.deltaMode !== 0
       || (!horiz && e.deltaX === 0 && abs >= 80 && Number.isInteger(raw)
-        && (!lastDelta || gap >= 140 || abs === Math.abs(lastDelta) || abs % 50 === 0 || abs % 60 === 0));
+        && (abs % 50 === 0 || abs % 60 === 0) && (!lastDelta || gap >= 30));
 
     if (reversed) { rolled = 0; padLocked = false; }
 

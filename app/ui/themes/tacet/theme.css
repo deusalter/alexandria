@@ -1037,12 +1037,12 @@ html[data-nav="left"][data-theme=tacet] #head {
 }
 html[data-nav="left"][data-theme=tacet] #places { border-bottom-color: transparent; }
 html[data-nav="left"][data-theme=tacet] #tools { border-top-color: transparent; }
-html[data-nav="left"][data-theme=tacet] #places .place.here { color: var(--accent); background: transparent; }
-html[data-nav="left"][data-theme=tacet] #places .place.here::after { display: none; }
+html[data-nav="left"][data-theme=tacet] #places :is(.place, .rail-morning).here { color: var(--accent); background: transparent; }
+html[data-nav="left"][data-theme=tacet] #places :is(.place, .rail-morning).here::after { display: none; }
 html[data-nav="left"][data-theme=tacet] #rail-face .tc-bar-glide { transition: transform 220ms var(--ease); }
 @media (prefers-reduced-motion: reduce) {
   html[data-nav="left"][data-theme=tacet] #rail-face .tc-bar-glide { transition: none; }
 }
 @media (forced-colors: active) {
-  html[data-nav="left"][data-theme=tacet] #places .place.here::after { display: block; }
+  html[data-nav="left"][data-theme=tacet] #places :is(.place, .rail-morning).here::after { display: block; }
 }

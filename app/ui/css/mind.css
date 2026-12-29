@@ -118,6 +118,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .nts .mk-you { color: inherit; font-style: normal; }
 .nt-col { display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); min-height: 0; }
 .nc-top { display: flex; align-items: center; height: var(--action-h); margin-top: var(--s-3); border-bottom: 1px solid var(--rule); }
+.nc-top .nc-new { flex: none; font-weight: 500; }
 .nc-top .mbt:last-child { margin-right: calc(-1 * var(--s-3)); }
 .nc-top:focus-within { border-color: var(--focus, var(--accent)); }
 .nc-find { flex: 1; min-width: 0; border: 0; background: none; color: inherit; font: var(--t-3)/1 var(--f-label); padding: 0; height: 100%; }
@@ -889,7 +890,7 @@ body.graph-wide:has(#stamp:not([hidden])) .gc { top: calc(72 * var(--u)); max-he
 .graph.past .graph-stage { margin-right: calc(236 * var(--u)); }
 .gdays { position: absolute; inset: 0 0 0 auto; width: calc(236 * var(--u)); display: flex; flex-direction: column; gap: var(--s-4); padding: var(--s-4) var(--s-5) var(--s-4) var(--s-4); pointer-events: auto; color: var(--ground-ink); }
 .mind .gd-date { font: var(--title-weight, 400) calc(72 * var(--u))/1.12 var(--f-display); font-style: var(--title-style); margin: 0; white-space: nowrap; font-variant-numeric: lining-nums; }
-.mind .gd-date.none { font-size: var(--t-5); }
+.mind .gd-date.none { font-size: var(--t-5); white-space: normal; overflow-wrap: anywhere; }
 .gd-date span { display: block; }
 .gd-month { font: var(--t-3)/1.6 var(--f-label); font-style: normal; color: var(--ground-soft); }
 .gd-edge { flex: 1; min-height: 0; display: flex; }

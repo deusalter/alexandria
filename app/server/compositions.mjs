@@ -9,7 +9,7 @@ import { AGENT_DISPLAY_NAME, assertAgentAllowedOnArchive, normalizeAgentId, stre
 import { loadArchive } from './archive.mjs';
 import { atomicWriteFile, atomicWriteJson, ensureDir, moveToTrash, readJsonIfExists, safeResolve, slugify } from './fs-atomic.mjs';
 import { getCachedGraph } from './graph-cache.mjs';
-import { privateGroups } from './graph-private.mjs';
+import { graphForAgents, privateGroups } from './graph-private.mjs';
 import { exclusionsForAgents, recordOutbound } from './memory/index.mjs';
 
 const DIR = 'compositions';
@@ -207,7 +207,7 @@ export async function askForComposition(archiveDir, body, { signal, tell = () =>
   if (body.from) await known(archiveDir, String(body.from));
   const had = body.from ? readComposition(await readJsonIfExists(placeOf(archiveDir, String(body.from), 'json'))) : null;
   if (had && had.graph !== body.graph) throw refusal(400, 'That picture is of another graph.');
-  const withheld = await privateGroups(archiveDir, graph);
+  const { graph: agentGraph, withheld } = await graphForAgents(archiveDir, graph);
   if (withheld.size && !body.nameless) throw refusal(409, 'Something here is private: the picture has to be made without the names.');
   // As soon as anything here is private, nothing that was said of your things goes along: it may name what is private by now.
   const careful = (await exclusionsForAgents(archiveDir)).items.length > 0,
@@ -217,7 +217,7 @@ export async function askForComposition(archiveDir, body, { signal, tell = () =>
   const groups = numbered(graph, (before || had)?.groups),
     how = { works: archive.works, kept: groups, withheld, nameless: Boolean(body.nameless), wish, have };
   const prompt =
-    before || refused ? again(body.graph, graph, was.made, { ...how, round, rounds, refused: why }) : ask(body.graph, graph, how);
+    before || refused ? again(body.graph, agentGraph, was.made, { ...how, round, rounds, refused: why }) : ask(body.graph, agentGraph, how);
   const told = graph.clusters.map((c, i) => (withheld.has(i) ? null : c.name)).filter(Boolean);
   const sent = await recordOutbound(archiveDir, {
     agent,

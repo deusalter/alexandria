@@ -39,7 +39,7 @@ export const drawOpeningAt = (P, { el, title, at, seed, part, text, label, words
     a theme that draws it itself, or lays colour under it, says so (ctx.letter('own-letter'), 'on-colour'), and only for as long as that stands there. It is
     said on its paragraph: said on the head, every word of the chapter would be styled again. */
 const letterOf = (el) => el.closest('.column')?.querySelector(':scope > .drop');
-export function clearOpening(el) { el._off?.(); el._off = null; el.replaceChildren(); letterOf(el)?.classList.remove('own-letter', 'on-colour'); }
+export function clearOpening(el) { el._off?.(); el._off = null; el._key = null; el._sizes = null; el._want = null; el.replaceChildren(); letterOf(el)?.classList.remove('own-letter', 'on-colour'); }
 /** When an opening is, or comes, within half a window of being seen. Of a long book only the openings you come to are drawn. */
 const NEAR = .5, close = (r) => r.bottom > -NEAR * innerHeight && r.top < (1 + NEAR) * innerHeight && r.right > -NEAR * innerWidth && r.left < (1 + NEAR) * innerWidth;
 const near = (el) => new Promise((ok) => { (el._near = new IntersectionObserver((all, o) => { if (!all.at(-1).isIntersecting) return; o.disconnect(); el._near = null; ok(); }, { rootMargin: NEAR * 100 + '%', scrollMargin: NEAR * 100 + '%' })).observe(el); });
@@ -82,9 +82,13 @@ function open(P, el, title, at, { seed, part, initial, text, label, rest, words,
     // How far it may reach to either side: to the edge of the window, but on a turned page not out of the page.
     room: turned ? { left: 0, right: at.width } : { left: at.left - page.left, right: page.right - at.left } }; ctx.beside = Math.min(beside, ctx.room.left);
   // Half a point more or less is the same.
-  const sizes = [], key = JSON.stringify([theme, ctx], (k, v) => typeof v === 'number' ? (sizes.push(v), 0) : v), same = () => el._key === key && el._sizes.every((x, i) => Math.abs(x - sizes[i]) < .5); if (same()) return; el._key = key; el._sizes = sizes;
+  if (!initial) letterOf(el)?.classList.remove('own-letter', 'on-colour');
+  const sizes = [], key = JSON.stringify([theme, ctx], (k, v) => typeof v === 'number' ? (sizes.push(v), 0) : v);
+  const sameAs = (k, s) => k === key && s?.length === sizes.length && s.every((x, i) => Math.abs(x - sizes[i]) < .5);
+  if (sameAs(el._key, el._sizes) || (el._key != null && sameAs(el._want?.key, el._want?.sizes))) return;
+  el._want = { key, sizes };
   // It is drawn once, when you are near it, and the theme's drawing and the faces are here: what they measure would be another size a moment later.
-  const draw = () => { if (el._sizes !== sizes) return; if (!el.isConnected) { el._key = null; return; } clearOpening(el); el._theme = theme; slot('opening', el, { ...ctx, work }); };
+  const draw = () => { if (el._want?.sizes !== sizes) return; if (!el.isConnected) { el._key = null; el._want = null; return; } clearOpening(el); el._theme = theme; slot('opening', el, { ...ctx, work }); el._key = key; el._sizes = sizes; el._want = { key, sizes }; };
   const late = () => { const all = [coming('opening'), document.fonts.status === 'loading' && document.fonts.ready].filter(Boolean); return all.length ? Promise.all(all).then(draw) : requestAnimationFrame(draw); };
   if (close(title.getBoundingClientRect())) late(); else near(el).then(late);
 }
