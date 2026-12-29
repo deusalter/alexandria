@@ -37,6 +37,13 @@ try {
     }
   }
   await fetch(`${srv.baseUrl}/api/graph`, { headers: srv.headers });
+  for (const key of ['graph.mordant', 'graph.proof']) {
+    await fetch(`${srv.baseUrl}/api/state`, {
+      method: 'PUT',
+      headers: { ...srv.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key, value: 'planet' }),
+    });
+  }
 
   browser = await launchBrowser();
 
@@ -49,21 +56,11 @@ try {
       await authenticateContext(ctx, srv);
       const page = await ctx.newPage();
       await page.goto(`${srv.baseUrl}/ui/index.html?theme=${cfg.theme}&light=${cfg.light}&nohint#graph`, { waitUntil: 'domcontentloaded' });
-      await page.waitForFunction(() => document.getElementById('graph-host')?.dataset.state === 'ready', null, { timeout: 30000 });
-      const cur = await page.evaluate(() => document.getElementById('graph-host')?.dataset.graph);
-      if (cur !== 'planet') {
-        const railBtn = page.locator('#rail-here button').filter({ hasText: 'Planet' }).first();
-        if (await railBtn.isVisible().catch(() => false)) await railBtn.click();
-        else {
-          await page.locator('.gfoot-which').click();
-          await page.locator('.menu-list button').filter({ hasText: 'Planet' }).first().click();
-        }
-        await page.waitForFunction(
-          () => document.getElementById('graph-host')?.dataset.graph === 'planet' && document.getElementById('graph-host')?.dataset.state === 'ready',
-          null,
-          { timeout: 30000 },
-        );
-      }
+      await page.waitForFunction(
+        () => document.getElementById('graph-host')?.dataset.graph === 'planet' && document.getElementById('graph-host')?.dataset.state === 'ready',
+        null,
+        { timeout: 30000 },
+      );
       await page.waitForTimeout(550);
 
       const metrics = await page.evaluate(() => {
