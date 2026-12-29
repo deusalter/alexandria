@@ -190,9 +190,10 @@ async function run() {
         assert.ok(A.get(nd.id) !== null, `Node id ${nd.id} did not resolve in A.get()`);
       }
 
-      // Must contain work, chapter passages, marked block, note, manuscript, scene, and memory
+      // Must contain work, marked chapter + marked block (unmarked chapter stays in workChapters), note, manuscript, scene, and memory
       assert.equal(g.stats.byType.work, 2, 'Expected 1 book + 1 manuscript work');
-      assert.ok(g.stats.byType.passage >= 3, 'Expected 2 chapters + 1 marked block');
+      assert.ok(g.stats.byType.passage >= 2, 'Expected marked chapter + marked block');
+      assert.equal(g.workChapters[imp.work.id]?.length, 2, 'Expected all 2 chapters recorded in workChapters');
       assert.equal(g.stats.byType.note, 1, 'Expected 1 annotation note');
       assert.equal(g.stats.byType.scene, 1, 'Expected 1 manuscript chapter scene');
       assert.equal(g.stats.byType.memory, 1, 'Expected 1 memory node');

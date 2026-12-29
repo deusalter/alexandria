@@ -80,6 +80,23 @@ export function split(whole) {
 }
 
 export function yours(archive) {
+  if (!archive || typeof archive.makeGraph !== 'function') {
+    return {
+      archive: null,
+      get count() { return 0; },
+      get whole() { return null; },
+      place() {},
+      get held() { return false; },
+      busy: () => false,
+      frame() {},
+      pick: () => -1,
+      pressed: () => false,
+      opened: () => false,
+      through: door => door,
+      join: () => null,
+      state: () => ({ notes: null, stand: null, threads: 0, dim: 0, hover: -1 }),
+    };
+  }
   let part = null,
     painter = null,
     notes = null,
@@ -100,6 +117,7 @@ export function yours(archive) {
     dim = 0,
     dirty = true;
   let threads = [], // [{ a, b, e }] two nodes and a link of the whole graph, one of them a note at least
+    ambientThreads = [], // visible at first sight when the person has few notes (<= 20)
     stand = null, // the notes that stand out, or null
     ties = null,
     lent = false, // books are lit for the sake of a note
@@ -141,6 +159,16 @@ export function yours(archive) {
         seen: new Float32Array(count),
         begun: new Float32Array(folders.length).fill(1),
       };
+      ambientThreads = [];
+      if (count > 0 && count <= 20) {
+        const { noteOf } = part;
+        const cand = [];
+        whole.edges.forEach((e, idx) => {
+          if (noteOf[e.source] >= 0 || noteOf[e.target] >= 0) cand.push({ a: e.source, b: e.target, e: idx, w: e.weight || 0, human: e.provenance === 'human' ? 1 : 0 });
+        });
+        cand.sort((a, b) => b.human - a.human || b.w - a.w);
+        ambientThreads = cand.slice(0, 32);
+      }
       seen = new Float32Array(count);
       came = createCame({ nodes: wholeOfNote.map(i => whole.nodes[i]), edges: [] }, sched);
       came.onChange(() => (dirty = true));
@@ -329,21 +357,24 @@ export function yours(archive) {
     pen.setTransform(dpr, 0, 0, dpr, 0, 0);
     pen.clearRect(0, 0, w, h);
     painter.under(pen, dim);
-    if (threads.length) {
+    const activeThreads = threads.length ? threads : (!stand && chosen < 0 && chosenLink < 0 && ambientThreads.length ? ambientThreads : []);
+    const inlineText = !threads.length && painter.world && notes.count > 0 && painter.written?.(0);
+    const threadAlpha = threads.length ? dim : (inlineText ? 0.34 : 0.72);
+    if (activeThreads.length) {
       pen.lineCap = 'round';
-      for (const t of threads) {
+      for (const t of activeThreads) {
         const [a, by, b] = course(t);
         if (!a || !b) continue;
         const path = new Path2D();
         path.moveTo(...a);
         path.quadraticCurveTo(...by, ...b);
-        pen.globalAlpha = dim * 0.55;
+        pen.globalAlpha = threadAlpha * 0.55;
         pen.strokeStyle = painter.halo;
-        pen.lineWidth = 3;
+        pen.lineWidth = threads.length ? 3 : (inlineText ? 2.2 : 3.2);
         pen.stroke(path);
-        pen.globalAlpha = dim * 0.95;
+        pen.globalAlpha = threadAlpha * 0.95;
         pen.strokeStyle = painter.thread;
-        pen.lineWidth = 1.1;
+        pen.lineWidth = threads.length ? 1.1 : (inlineText ? 0.95 : 1.35);
         pen.stroke(path);
       }
       pen.globalAlpha = 1;
@@ -356,51 +387,64 @@ export function yours(archive) {
   /** The names of what stands out, the chosen one first, none over another, nor over a name that stood there before it. */
   function titles() {
     const mineChosen = chosen >= 0 ? part.noteOf[chosen] : -1,
+      ambientSmall = !stand && chosen < 0 && chosenLink < 0 && notes.count > 0 && notes.count <= 20,
       list = [];
     if (hover >= 0) list.push(hover);
     if (mineChosen >= 0) list.push(mineChosen);
     if (stand) list.push(...[...stand].sort((a, b) => notes.weight[b] - notes.weight[a]));
+    else if (ambientSmall) list.push(...Array.from({ length: notes.count }, (_, k) => k).sort((a, b) => notes.weight[b] - notes.weight[a]));
     names = [];
     if (!list.length) return spots.clear();
     const free = mine.held && app?.free(),
       foot = free && [0, free.y + free.h, free.line, size.h],
+      noteDots = ambientSmall
+        ? Array.from({ length: notes.count }, (_, m) => notes.seen[m] >= 0.3 && [notes.x[m] - notes.r[m] - 5, notes.y[m] - notes.r[m] - 5, notes.x[m] + notes.r[m] + 5, notes.y[m] + notes.r[m] + 5]).filter(Boolean)
+        : [],
       taken = [...(painter.others?.() ?? []), ...(foot ? [foot] : [])],
       px = painter.titleSize ?? 17,
-      high = px * 1.25;
+      high = px * 1.28,
+      padX = ambientSmall ? 10 : 6,
+      padY = ambientSmall ? 5 : 0,
+      maxTitles = ambientSmall ? Math.min(notes.count, 16) : TITLES + 1;
     pen.font = painter.font(px);
     pen.textBaseline = 'middle';
     pen.lineJoin = 'round';
     let written = 0;
     for (const k of new Set(list)) {
-      if (written >= TITLES + 1 || notes.seen[k] < 0.3 || painter.written?.(k)) continue;
+      if (written >= maxTitles || notes.seen[k] < 0.3 || painter.written?.(k)) continue;
       const first = k === hover || k === mineChosen,
         text = notes.title(k),
         wide = pen.measureText(text).width,
-        gap = notes.r[k] + 7,
-        up = gap + px / 2,
+        gap = notes.r[k] + (ambientSmall ? 9 : 7),
+        up = gap + px * 0.62,
         places = [
           [gap, 0],
           [-gap - wide, 0],
           [-wide / 2, -up],
           [-wide / 2, up],
-          [gap, -px],
-          [gap, px],
-          [-gap - wide, -px],
-          [-gap - wide, px],
+          [gap, -px * 0.95],
+          [gap, px * 0.95],
+          [-gap - wide, -px * 0.95],
+          [-gap - wide, px * 0.95],
           [-wide / 2, -up - high],
           [-wide / 2, up + high],
+          ...(ambientSmall ? [[gap + 14, -up], [gap + 14, up], [-gap - wide - 14, -up], [-gap - wide - 14, up]] : []),
         ];
       let box = null,
         least = first ? Infinity : 1; // only the one you chose or point at is written over something, where it is least
       const had = spots.get(k) ?? 0;
+      const otherDots = ambientSmall ? noteDots.filter((_, m) => m !== k) : [];
       for (const p of [had, ...places.keys()]) {
+        if (p >= places.length) continue;
         const [dx, dy] = places[p];
         const x = notes.x[k] + dx,
           y = notes.y[k] + dy,
           b = [x, y - high / 2, x + wide, y + high / 2];
-        if (x < 6 || x + wide > size.w - 6 || y < px || y > size.h - px) continue;
+        if (x < 8 || x + wide > size.w - 8 || y < px + 4 || y > size.h - px - 4) continue;
         // beside the card rather than under it, though it may end above
-        const cost = taken.filter(t => b[0] < t[2] + 6 && t[0] < b[2] + 6 && b[1] < t[3] && t[1] < b[3]).length + (free && b[2] > free.x + free.w ? 0.5 : 0);
+        const hitTaken = taken.filter(t => b[0] < t[2] + padX && t[0] < b[2] + padX && b[1] < t[3] + padY && t[1] < b[3] + padY).length;
+        const hitDots = otherDots.filter(t => b[0] < t[2] && t[0] < b[2] && b[1] < t[3] && t[1] < b[3]).length;
+        const cost = hitTaken + hitDots + (free && b[2] > free.x + free.w ? 0.5 : 0);
         if (cost >= least) continue;
         least = cost;
         box = b;
@@ -410,12 +454,27 @@ export function yours(archive) {
       if (!box) continue;
       taken.push(box);
       written++;
-      pen.globalAlpha = first ? 1 : dim;
-      pen.strokeStyle = painter.halo;
-      pen.lineWidth = 5;
-      pen.strokeText(text, box[0], (box[1] + box[3]) / 2);
-      pen.fillStyle = painter.ink;
-      pen.fillText(text, box[0], (box[1] + box[3]) / 2);
+      pen.globalAlpha = first ? 1 : ambientSmall ? 0.95 : dim;
+      if (painter.shadow) {
+        pen.save();
+        pen.shadowColor = painter.shadow.color;
+        pen.shadowBlur = painter.shadow.blur;
+        pen.shadowOffsetY = 1;
+        if (painter.haloWidth > 0) {
+          pen.strokeStyle = painter.halo;
+          pen.lineWidth = painter.haloWidth;
+          pen.strokeText(text, box[0], (box[1] + box[3]) / 2);
+        }
+        pen.fillStyle = painter.ink;
+        pen.fillText(text, box[0], (box[1] + box[3]) / 2);
+        pen.restore();
+      } else {
+        pen.strokeStyle = painter.halo;
+        pen.lineWidth = painter.haloWidth ?? 5;
+        pen.strokeText(text, box[0], (box[1] + box[3]) / 2);
+        pen.fillStyle = painter.ink;
+        pen.fillText(text, box[0], (box[1] + box[3]) / 2);
+      }
       names.push({ name: text, first, box });
     }
     pen.globalAlpha = 1;
