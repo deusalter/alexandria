@@ -283,6 +283,59 @@ try {
     assert.equal((await snap(page)).fwdDisabled, true);
   });
 
+  await runner.check('Left bar (?nav=left): Reader -> Studio dashboard -> Write -> Back -> Back -> Forward -> Forward', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&nav=left&case=4#reader`, { waitUntil: 'load' });
+    await page.waitForSelector('.book .blk');
+    await page.waitForFunction(() => location.hash.startsWith('#reader/'));
+    const readerHash = (await snap(page)).hash;
+
+    // Key 3 from Reader opens Studio dashboard; left bar is docked open at 1280x800.
+    await page.keyboard.press('3');
+    await page.waitForSelector('.studio-table');
+    const dash = await snap(page);
+    assert.ok(dash.hash.endsWith('/home'), dash.hash);
+    assert.equal(dash.len, 2);
+
+    // Click manuscript title in the left rail (#studio/<ms>/home) -> must NOT push a duplicate dashboard entry.
+    const railTitle = page.locator('#rail-here .rh-title-link');
+    if (await railTitle.count()) {
+      await railTitle.click();
+      await page.waitForTimeout(120);
+      assert.equal((await snap(page)).len, 2, 'clicking left-rail title on dashboard must not add a duplicate');
+    }
+
+    // Open chapter via Write button, type a letter so writtenDay is set.
+    await page.locator('.studio-table button, .studio-table a').filter({ hasText: /^Write$/ }).first().click();
+    await page.waitForSelector('.writing-page .cm-content');
+    await page.locator('.cm-content').click();
+    await page.keyboard.type(' ');
+    await page.waitForTimeout(350);
+    const chap = await snap(page);
+    assert.equal(chap.len, 3);
+
+    // Reveal folded left rail on Studio writing, then Back 1 (left-bar #back click) -> Dashboard; Back 2 -> Reader.
+    await page.keyboard.press('Control+\\');
+    await page.waitForSelector('#back:visible');
+    await nav(page, 'back', 'click');
+    await page.waitForSelector('.studio-table');
+    assert.equal((await snap(page)).hash, dash.hash);
+
+    await nav(page, 'back', 'click');
+    await page.waitForSelector('.book .blk');
+    assert.equal((await snap(page)).hash, readerHash);
+
+    // Forward 1 (Alt+Right) -> Dashboard; Forward 2 (mouse side button 4) -> Chapter; Forward disabled.
+    await nav(page, 'forward', 'key');
+    await page.waitForSelector('.studio-table');
+    assert.equal((await snap(page)).hash, dash.hash);
+
+    await nav(page, 'forward', 'mouse');
+    await page.waitForSelector('.writing-page .cm-content');
+    const end = await snap(page);
+    assert.equal(end.hash, chap.hash);
+    assert.equal(end.fwdDisabled, true);
+  });
+
   await runner.check('no page errors', async () => assert.equal(errors.length, 0, errors.join(' | ')));
 } finally {
   if (browser) await browser.close();
