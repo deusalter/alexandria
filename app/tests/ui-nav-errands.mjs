@@ -130,11 +130,12 @@ try {
   await runner.check('One word for one thing: Reader foot Find & rail About, Studio foot Beside (not Notes), Sources foot Bibliography', async () => {
     // Reader foot says Find (not Search) and opens in-book Find; Reader rail says About (not Details)
     await page.mouse.move(60, 32, { steps: 6 });
-    await page.waitForFunction(() => !document.body.classList.contains('book-away'));
+    await page.waitForFunction(() => !document.body.classList.contains('book-away')
+      && parseFloat(getComputedStyle(document.querySelector('.reading-host:not(.desk-host) > .read-foot')).opacity) >= 0.9);
     const readerLabels = await page.evaluate(() => [...document.querySelectorAll('.reading-host:not(.desk-host) > .read-foot button')].filter(b => !b.hidden).map(b => b.textContent.trim()));
     assert.ok(readerLabels.includes('Find'), `Reader foot must say Find: ${readerLabels.join(', ')}`);
     assert.equal(readerLabels.includes('Search'), false, `Reader foot must not say Search: ${readerLabels.join(', ')}`);
-    await moveAndClick(page, page.locator('.reading-host > .read-foot button', { hasText: 'Find' }));
+    await moveAndClick(page, page.locator('.reading-host:not(.desk-host) > .read-foot button', { hasText: 'Find' }));
     await page.waitForSelector('.page-panel:not([hidden]) .pp-find');
     await page.keyboard.press('Escape');
     await page.waitForSelector('.page-panel', { state: 'hidden' });
