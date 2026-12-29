@@ -12,7 +12,7 @@ import { h, picture } from '../dom.js';
 import { watchNames } from '../names.js';
 import { searchFor, searching } from '../search.js';
 import { hand } from '../hand.js';
-import { commandFor, keyName, optionWrites, run } from '../commands.js';
+import { commandOf, heldKey, keyName, run } from '../commands.js';
 import { onKey } from '../keys.js';
 import { arrow, openMenu } from '../menu.js';
 import { all, onChange, pictureOf, wear, worn } from '../mind/compositions.js';
@@ -431,8 +431,8 @@ function forwardKeys(win) {
       return;
     }
     if (forwardingD || (searching() && e.key !== 'Escape')) return;
-    if (typing(e.target) && (!e.altKey || optionWrites(e))) return;
-    if (e.ctrlKey || e.metaKey) { const c = commandFor(keyName(e)); if (c) { stop(e); if (G.frame) G.frame.blur(); window.focus(); c.run(); } return; }
+    if (typing(e.target) && !heldKey(e)) return;
+    if (e.ctrlKey || e.metaKey) { const c = commandOf(keyName(e)); if (c) { stop(e); if (G.frame) G.frame.blur(); window.focus(); c.run(); } return; }
     if (e.altKey && e.key === 'ArrowLeft') { stop(e); back(); return; }
     if (e.altKey && e.key === 'ArrowRight') { stop(e); forward(); return; }
     if (e.key === 'BrowserBack' || e.key === 'BrowserForward') { stop(e); if (!e.repeat) step(e.key === 'BrowserBack' ? 'back' : 'forward', 'key'); return; }
@@ -514,8 +514,15 @@ function wide(on) {
 export function chooseGraph(gid) {
   if (!GRAPHS[gid]) return;
   store.set('graph.' + state.theme, gid);
+  const prev = store.get('graphs.recent', []);
+  const next = [gid, ...(Array.isArray(prev) ? prev.filter(x => x !== gid && GRAPHS[x]) : [])].slice(0, 4);
+  store.set('graphs.recent', next);
   hand.graphChosen();
   if (worn()) wear(null);
+}
+export function recentGraphs() {
+  const saved = store.get('graphs.recent', []);
+  return Array.isArray(saved) ? saved.filter(id => Boolean(GRAPHS[id])) : [];
 }
 
 // The archive changed: the frames kept from before show the old one, so they go, and the open one is drawn again.
