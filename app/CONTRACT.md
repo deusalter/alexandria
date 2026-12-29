@@ -25,6 +25,7 @@ Plain files a person or a coding agent can read without the app. Every write is 
   books/<work-id>/text/<nnn>.json    one per chapter: { id, title, titlePage? (the separate title leaf of an exported novel), blocks: [{ id, kind, text, ... }], footnotes }
                                      a block may carry em, strong, sc, u (underlined), mark (highlighted), strike (crossed out): [[start, end]] and ruby: [[start, end, reading]], in letters of its text
                                      a footnote keeps mark for its label and highlight for the ranges in each paragraph, e.g. [[[0, 4]], []]
+                                     A heading marked as a part in the EPUB may also have partHeading: true.
   books/<work-id>/story.json         "the story so far" kept with the book (renewed for free with an answer): `{ version, workId, entries: [{ horizon: { textId, chapterIdx, blockId, blockIdx }, summary, agent, threadId, updatedAt }] }`, never beyond the furthest read place
   books/<work-id>/knows-left-out.json  items or categories you chose to leave out of agent context for this book: `{ version, workId, leftOut: [{ ref, kind, label, addedAt }] }`
   books/<work-id>/text/<nnn>a.json   a chapter that came later (a preface an earlier version left out), read after <nnn>; `addedLater` in meta.json names it: `{ texts: [{ id, title, file }], pictures? }`, and an empty `texts` when you took it out. Nothing else of the book changes, its id is `t-<slug>-pre-<k>`
