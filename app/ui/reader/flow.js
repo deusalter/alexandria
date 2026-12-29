@@ -474,6 +474,7 @@ export function makeFlow(scroller, o) {
     for (const it of P.items.left) if ((!geo.fullBook && geo.narrow) || it.el.classList.contains('under')) it.el.querySelector('.who-no')?.remove();
     outside(P);
     if (!geo.narrow) {
+      P._narrowOverlay = false;
       for (const side of ['left', 'right']) for (const it of P.items[side]) {
         it.el.querySelector(':scope > .edge-sign-btn')?.remove();
         it.el.classList.remove('is-sign-open');
@@ -513,12 +514,14 @@ export function makeFlow(scroller, o) {
       // On narrow full-book pages, keep closed saved notes out of the text overlay until their mark is clicked (preserving _shown/_top for themes).
       for (const it of P.items.right) {
         if (it.kind !== 'yours' || it.leaf || it.el.classList.contains('under')) continue;
-        if (!it._shown && !it.el.contains(document.activeElement)) it.open = false;
+        if ((!P._narrowOverlay || !it._shown) && !it.el.contains(document.activeElement)) it.open = false;
         if (!it.open && !it.el.contains(document.activeElement) && !it.el.querySelector('.note-conflict')) it.el.hidden = true;
       }
+      P._narrowOverlay = true;
       P.tethers.replaceChildren();
     }
     else {
+      P._narrowOverlay = false;
       for (const side of ['left', 'right']) for (const it of P.items[side]) {
         it.el.querySelector(':scope > .edge-sign-btn')?.remove();
         it.el.classList.remove('is-sign-open');
