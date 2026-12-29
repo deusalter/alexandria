@@ -3,6 +3,7 @@
 import { StateEffect, StateField, RangeSetBuilder } from '../vendor/codemirror/state.js';
 import { Decoration, EditorView } from '../vendor/codemirror/view.js';
 import { keyLabel } from '../js/commands.js';
+import { calm, closeButton, registerOverlay } from '../js/overlay.js';
 import { h } from '../reader/set.js';
 import { pattern } from '../reader/book.js';
 import { again, indexAt, onset, places, section, sections } from './text.js';
@@ -81,7 +82,8 @@ export function makeFind(o) {
   const mine = flip('Notes', 'Only your notes in the margin', () => notes, (v) => { notes = v; });
   const kinds = h('div', { class: 'pp-tabs pp-kinds' }, flip('Exactly', 'As typed: capitals and accents too', () => exact, (v) => { exact = v; }), flip('Whole words', 'Not inside longer words', () => whole, (v) => { whole = v; }), mine, h('button', { type: 'button', class: 'pp-swap', title: keyLabel('Ctrl H'), onclick: () => swap() }, 'Replace'));
   const list = h('div', { class: 'pp-list', id: 'find-list', role: 'listbox', tabindex: '-1', 'aria-label': 'Found' }), all = h('button', { type: 'button', class: 'pp-do', onclick: () => make() }), act = h('div', { class: 'pp-foot', hidden: true }, all), far = h('button', { type: 'button', class: 'pp-far', hidden: true, onclick: () => { const q = field.value.trim(); if (was) o.back(was); was = null; close(true); o.everywhere(q); } }, 'Search everywhere'), second = h('div', { class: 'pp-top pp-second', hidden: true }, into);
-  const el = h('aside', { class: 'page-panel even desk-panel pp-searching', 'aria-label': 'Find', tabindex: '-1', hidden: true }, h('div', { class: 'pp-top' }, field, h('span', { class: 'pp-count' }, where, count)), second, kinds, far, list, act); o.host.append(el);
+  const closeBtn = closeButton(() => { was = null; close(true); }, { label: 'Close' });
+  const el = calm(h('aside', { class: 'page-panel even desk-panel pp-searching', 'aria-label': 'Find', tabindex: '-1', hidden: true }, h('div', { class: 'pp-top' }, field, h('span', { class: 'pp-count' }, where, count), closeBtn), second, kinds, far, list, act), { from: 'left' }); o.host.append(el);
 
   let every = []; const sift = () => (found = replacing ? every.filter((x) => !x.over) : every);
   const mark = () => view.dispatch({ effects: tell.of({ list: open ? found : [], here: rows[on]?.x }) });
@@ -124,11 +126,13 @@ export function makeFind(o) {
   });
 
   function swap() { replacing = !replacing; second.hidden = !replacing; kinds.querySelector('.pp-swap').hidden = replacing; sift(); draw(); (replacing && field.value ? into : field).focus(); }
+  function shut(quiet) { if (!open) return; open = false; due = ''; clearTimeout(wait); el.hidden = true; found = []; mark(); o.onClose(quiet ? null : from); }
+  const reg = registerOverlay({ el, group: 'panel', dismissOutside: false, handleFocus: false, isOpen: () => open, onClose: ({ restoreFocus }) => shut(restoreFocus === false) });
   function show(by, how) {
     if (notes) { notes = false; mine.setAttribute('aria-pressed', 'false'); }
-    from = by || null; was = o.spot(); openedAt = st().selection.main.head; open = true; moved = false; el.hidden = false; el.style.width = o.width() + 'px'; if ((how === 'replace') !== replacing) swap(); const r = st().selection.main, t = st().sliceDoc(r.from, r.to); if (t.trim() && t.length < 80 && !/[\n\uE000]/.test(t)) field.value = t; look(); field.focus({ preventScroll: true }); field.select();
+    from = by || null; was = o.spot(); openedAt = st().selection.main.head; open = true; moved = false; el.hidden = false; el.style.width = o.width() + 'px'; reg.open({ from }); if ((how === 'replace') !== replacing) swap(); const r = st().selection.main, t = st().sliceDoc(r.from, r.to); if (t.trim() && t.length < 80 && !/[\n\uE000]/.test(t)) field.value = t; look(); field.focus({ preventScroll: true }); field.select();
   }
-  function close(quiet) { if (!open) return; open = false; due = ''; clearTimeout(wait); el.hidden = true; found = []; mark(); o.onClose(quiet ? null : from); }
+  function close(quiet) { if (!open) return; if (quiet) was = null; if (!reg.close({ reason: 'program', restoreFocus: !quiet })) shut(quiet); }
   const later = () => { if (open) soon('same', 160); };
-  return { el, show, close, later, next, swap, focus: () => { field.focus(); field.select(); }, resize() { if (open) el.style.width = o.width() + 'px'; }, get open() { return open; }, destroy() { clearTimeout(wait); el.remove(); } };
+  return { el, show, close, later, next, swap, focus: () => { field.focus(); field.select(); }, resize() { if (open) el.style.width = o.width() + 'px'; }, get open() { return open; }, destroy() { reg.destroy(); clearTimeout(wait); el.remove(); } };
 }

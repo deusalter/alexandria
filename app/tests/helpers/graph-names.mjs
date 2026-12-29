@@ -140,7 +140,7 @@ export async function besideCard(srv, graph) {
     window.underCard = () => namesNow().filter(([, right]) => right > innerWidth - ${CARD} + 1).map(([name]) => name);`);
   const page = await ctx.newPage();
   page.setDefaultTimeout(90000);
-  await page.goto(`${srv.baseUrl}/ui/graphs/${graph}/index.html?embed=1&hosted=1`);
+  await page.goto(`${srv.baseUrl}/ui/graphs/${graph}/index.html?embed=1&hosted=1&hour=12`);
   await page.waitForFunction(() => window.graph?.resting?.() && window.namesNow().length > 5);
   const ask = m => page.evaluate(m => window.postMessage({ type: 'graph.control', ...m }, '*'), m);
   await ask({ op: 'room', right: CARD, bottom: 64 });
