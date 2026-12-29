@@ -122,137 +122,148 @@ export function makeLines() {
   /** Sets paragraphs of a column. letters: says when the face, its size or anything else that makes a word wider is another. */
   function* steps(col, els, letters) {
     free(els); if (letters !== face) { face = letters; known = widthMapFor(letters); }
-    const want = new Map();
-    let cacheKey = '', cacheMap = null, missed = false;
-    const ask = (key, chain, s) => {
-      if (key !== cacheKey) { cacheKey = key; cacheMap = known.get(key) || null; }
-      const w = cacheMap?.get(s); if (w != null) return w;
-      missed = true;
-      let m = want.get(key); if (!m) want.set(key, m = { chain: [...chain], all: new Set() }); m.all.add(s); return 0;
-    };
-    const needRedo = [];
-    let all = new Array(els.length), since = performance.now();
-    for (let idx = 0; idx < els.length; idx++) {
-      if (performance.now() - since > 12) { yield; since = performance.now(); }
-      missed = false;
-      all[idx] = placesIn(els[idx], ask);
-      if (missed) needRedo.push(idx);
-    }
-    if (want.size) {                                       // what is not known yet is measured in one go
-      const boxes = [], TALL = 80, CHUNK = 350;            // every piece a line of its own: chunked so cold chapters never stall
-      for (const [key, { chain: [el, ...chain], all }] of want) {
-        const list = [...all];
-        for (let off = 0; off < list.length; off += CHUNK) {
-          const slice = list.length > CHUNK ? list.slice(off, off + CHUNK) : list;
-          const box = el.cloneNode(false); box.classList.remove('first', 'drop'); box.removeAttribute('data-block'); box.setAttribute('data-x', ''); box.style.cssText = `position:absolute;visibility:hidden;contain:layout style size;left:0;top:0;width:9999px;height:1px;margin:0;padding:0;white-space:pre;text-indent:0;text-align:start;line-height:${TALL}px`;
-          let at = box; for (const e of chain) { const c = e.cloneNode(false); c.style.whiteSpace = 'pre'; at.append(c); at = c; } const text = document.createTextNode(slice.join('\n')); at.append(text); boxes.push([key, box, text, slice]);
+    let finished = false;
+    try {
+      const want = new Map();
+      let cacheKey = '', cacheMap = null, missed = false;
+      const ask = (key, chain, s) => {
+        if (key !== cacheKey) { cacheKey = key; cacheMap = known.get(key) || null; }
+        const w = cacheMap?.get(s); if (w != null) return w;
+        missed = true;
+        let m = want.get(key); if (!m) want.set(key, m = { chain: [...chain], all: new Set() }); m.all.add(s); return 0;
+      };
+      const needRedo = [];
+      let all = new Array(els.length), since = performance.now();
+      for (let idx = 0; idx < els.length; idx++) {
+        if (performance.now() - since > 12) { yield; since = performance.now(); }
+        missed = false;
+        all[idx] = placesIn(els[idx], ask);
+        if (missed) needRedo.push(idx);
+      }
+      if (want.size) {                                       // what is not known yet is measured in one go
+        const boxes = [], TALL = 80, CHUNK = 350;            // every piece a line of its own: chunked so cold chapters never stall
+        for (const [key, { chain: [el, ...chain], all }] of want) {
+          const list = [...all];
+          for (let off = 0; off < list.length; off += CHUNK) {
+            const slice = list.length > CHUNK ? list.slice(off, off + CHUNK) : list;
+            const box = el.cloneNode(false); box.classList.remove('first', 'drop'); box.removeAttribute('data-block'); box.setAttribute('data-x', ''); box.style.cssText = `position:absolute;visibility:hidden;contain:layout style size;left:0;top:0;width:9999px;height:1px;margin:0;padding:0;white-space:pre;text-indent:0;text-align:start;line-height:${TALL}px`;
+            let at = box; for (const e of chain) { const c = e.cloneNode(false); c.style.whiteSpace = 'pre'; at.append(c); at = c; } const text = document.createTextNode(slice.join('\n')); at.append(text); boxes.push([key, box, text, slice]);
+          }
+        }
+        yield;
+        col.append(...boxes.map((b) => b[1]));
+        try {
+          since = performance.now();
+          for (const [key, box, text, list] of boxes) {
+            if (performance.now() - since > 10) { yield; since = performance.now(); }
+            let m = known.get(key); if (!m) known.set(key, m = new Map()); const top = box.getBoundingClientRect().top, r = document.createRange(), wide = new Float64Array(list.length); r.selectNodeContents(text);
+            for (const x of r.getClientRects()) wide[Math.floor((x.top + x.height / 2 - top) / TALL)] += x.width; list.forEach((t, k) => m.set(t, wide[k]));
+          }
+        } finally {
+          for (const b of boxes) b[1].remove();
+        }
+        cacheKey = ''; cacheMap = null;
+        since = performance.now();
+        for (const idx of needRedo) {
+          if (performance.now() - since > 12) { yield; since = performance.now(); }
+          all[idx] = placesIn(els[idx], ask);
         }
       }
       yield;
-      col.append(...boxes.map((b) => b[1]));
+      const jobs = [];
       since = performance.now();
-      for (const [key, box, text, list] of boxes) {
-        if (performance.now() - since > 10) { yield; since = performance.now(); }
-        let m = known.get(key); if (!m) known.set(key, m = new Map()); const top = box.getBoundingClientRect().top, r = document.createRange(), wide = new Float64Array(list.length); r.selectNodeContents(text);
-        for (const x of r.getClientRects()) wide[Math.floor((x.top + x.height / 2 - top) / TALL)] += x.width; list.forEach((t, k) => m.set(t, wide[k]));
-      }
-      for (const b of boxes) b[1].remove();
-      cacheKey = ''; cacheMap = null;
-      since = performance.now();
-      for (const idx of needRedo) {
+      for (let i = 0; i < els.length; i++) {
         if (performance.now() - since > 12) { yield; since = performance.now(); }
-        all[idx] = placesIn(els[idx], ask);
+        if (!all[i]) continue;
+        const el = els[i], c = getComputedStyle(el);
+        const em = parseFloat(c.fontSize), W = el.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight);
+        if (W > 0 && em > 0) jobs.push({ el, em, W, P: all[i], less: shorter(el, parseFloat(c.textIndent) || 0) });
       }
-    }
-    yield;
-    const jobs = [];
-    since = performance.now();
-    for (let i = 0; i < els.length; i++) {
-      if (performance.now() - since > 12) { yield; since = performance.now(); }
-      if (!all[i]) continue;
-      const el = els[i], c = getComputedStyle(el);
-      const em = parseFloat(c.fontSize), W = el.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight);
-      if (W > 0 && em > 0) jobs.push({ el, em, W, P: all[i], less: shorter(el, parseFloat(c.textIndent) || 0) });
-    }
-    const r = document.createRange(), letter = (el, n, at) => {
-      if (at < 0 || at >= n.length) {                      // beside words that are set apart it is in another piece
-        const on = at >= n.length, walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, (x) => x.length && !x.parentElement.closest('[data-x]') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP); walk.currentNode = n; if (!(on ? walk.nextNode() : walk.previousNode())) return null;
-        n = walk.currentNode; at = on ? 0 : n.length - 1; if (n.data[at] === SHY || n.data[at] === ' ') return null;
-      }
-      r.setStart(n, at); r.setEnd(n, at + 1); return [...r.getClientRects()].at(-1);
-    };
-    function* lead(jobs, hair) {
-      // Did it come out as it was reckoned? Every line is asked: where one ends too soon, those after it may still be right.
-      const sameLine = (el, n, at, skip) => {
-        if (at > 0 && at + skip < n.length) {
-          r.setStart(n, at - 1); r.setEnd(n, at + skip + 1);
-          const rects = r.getClientRects();
-          if (rects.length === 1) return true;
-          if (rects.length >= 2) {
-            const a = rects[0], b = rects[rects.length - 1];
-            return Math.abs(b.top - a.top) < a.height / 2;
-          }
-          return false;
+      const r = document.createRange(), letter = (el, n, at) => {
+        if (at < 0 || at >= n.length) {                      // beside words that are set apart it is in another piece
+          const on = at >= n.length, walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, (x) => x.length && !x.parentElement.closest('[data-x]') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP); walk.currentNode = n; if (!(on ? walk.nextNode() : walk.previousNode())) return null;
+          n = walk.currentNode; at = on ? 0 : n.length - 1; if (n.data[at] === SHY || n.data[at] === ' ') return null;
         }
-        const a = letter(el, n, at - 1), b = letter(el, n, at + skip);
-        return Boolean(a && b && Math.abs(b.top - a.top) < a.height / 2);
+        r.setStart(n, at); r.setEnd(n, at + 1); return [...r.getClientRects()].at(-1);
       };
-      const multiCol = Boolean(col.parentElement?.parentElement?.classList.contains('turned') && col.style.columnWidth !== 'auto');
-      const done = [], odd = [], BATCH = multiCol ? Math.max(jobs.length, 1) : 24;
-      for (let off = 0; off < jobs.length; off += BATCH) {
-        const chunk = jobs.length > BATCH ? jobs.slice(off, off + BATCH) : jobs;
-        const batchDone = [];
-        let since = performance.now();
-        for (const job of chunk) {
-          if (performance.now() - since > 10) { yield; since = performance.now(); }
-          const { el, P, em, W, less } = job, dear = []; for (const [n, cost] of el._turns || []) dear[n] = cost; while (less.length < dear.length) less.push(0);
-          const drop = el.classList.contains('drop');
-          const ends = choose(P, W, less, em, dear, hair + (drop ? 1.5 : 0), drop), take = []; if (!ends) continue; let a = 0, n = 0, last = 0;
-          for (const j of ends) { const room = W - (less[n++] || 0) + 1 + hair; for (let k = Math.max(j, last) + 1; k < P.length - 1 && P[k].after - P[a].after <= room + em; last = k++) if (P[k].kind !== '-' && P[k].x - P[a].after <= room) take.push(P[k]); a = j; }
-          el._had = runs(el).list.map((x) => x.node.data).join(''); el._held = take.map((p) => ({ node: p.node, at: p.at, shy: p.kind === SHY })); for (const p of take.reverse()) if (p.kind === SHY) p.node.deleteData(p.at, 1); else p.node.replaceData(p.at, 1, HELD);
-          for (const g of el._held) g.long = g.node.length;
-          el._lines = ends.length + below(el); el._ends = ends.slice(0, -1).map((j) => { const z = P[j]; return [z.node, z.at - take.filter((p) => p.kind === SHY && p.node === z.node && p.at < z.at).length, z.kind === '-' ? 0 : 1]; });
-          const z0 = ends.length > 1 ? P[ends[0]] : null, sp = P.find((p) => p.kind === ' ');
-          job.first = drop && z0 && (z0.kind === ' ' || z0.kind === SHY || z0.kind === '-') ? { kind: z0.kind, room: W - (less[0] || 0), far: z0.x, gaps: z0.spaces, sp: sp ? sp.after - sp.x : em * .25 } : null;
-          done.push(job);
-          batchDone.push(job);
+      function* lead(jobs, hair) {
+        // Did it come out as it was reckoned? Every line is asked: where one ends too soon, those after it may still be right.
+        const sameLine = (el, n, at, skip) => {
+          if (at > 0 && at + skip < n.length) {
+            r.setStart(n, at - 1); r.setEnd(n, at + skip + 1);
+            const rects = r.getClientRects();
+            if (rects.length === 1) return true;
+            if (rects.length >= 2) {
+              const a = rects[0], b = rects[rects.length - 1];
+              return Math.abs(b.top - a.top) < a.height / 2;
+            }
+            return false;
+          }
+          const a = letter(el, n, at - 1), b = letter(el, n, at + skip);
+          return Boolean(a && b && Math.abs(b.top - a.top) < a.height / 2);
+        };
+        const multiCol = Boolean(col.parentElement?.parentElement?.classList.contains('turned') && col.style.columnWidth !== 'auto');
+        const done = [], odd = [], BATCH = multiCol ? Math.max(jobs.length, 1) : 24;
+        for (let off = 0; off < jobs.length; off += BATCH) {
+          const chunk = jobs.length > BATCH ? jobs.slice(off, off + BATCH) : jobs;
+          const batchDone = [];
+          let since = performance.now();
+          for (const job of chunk) {
+            if (performance.now() - since > 10) { yield; since = performance.now(); }
+            const { el, P, em, W, less } = job, dear = []; for (const [n, cost] of el._turns || []) dear[n] = cost; while (less.length < dear.length) less.push(0);
+            const drop = el.classList.contains('drop');
+            const ends = choose(P, W, less, em, dear, hair + (drop ? 1.5 : 0), drop), take = []; if (!ends) continue; let a = 0, n = 0, last = 0;
+            for (const j of ends) { const room = W - (less[n++] || 0) + 1 + hair; for (let k = Math.max(j, last) + 1; k < P.length - 1 && P[k].after - P[a].after <= room + em; last = k++) if (P[k].kind !== '-' && P[k].x - P[a].after <= room) take.push(P[k]); a = j; }
+            if (!el.isConnected || take.some((p) => !el.contains(p.node) || p.at < 0 || p.at >= p.node.length || p.node.data[p.at] !== (p.kind === SHY ? SHY : ' '))) { el._late = true; continue; }
+            el._had = runs(el).list.map((x) => x.node.data).join(''); el._held = take.map((p) => ({ node: p.node, at: p.at, shy: p.kind === SHY })); for (const p of take.reverse()) if (p.kind === SHY) p.node.deleteData(p.at, 1); else p.node.replaceData(p.at, 1, HELD);
+            for (const g of el._held) g.long = g.node.length;
+            el._lines = ends.length + below(el); el._ends = ends.slice(0, -1).map((j) => { const z = P[j]; return [z.node, z.at - take.filter((p) => p.kind === SHY && p.node === z.node && p.at < z.at).length, z.kind === '-' ? 0 : 1]; });
+            const z0 = ends.length > 1 ? P[ends[0]] : null, sp = P.find((p) => p.kind === ' ');
+            job.first = drop && z0 && (z0.kind === ' ' || z0.kind === SHY || z0.kind === '-') ? { kind: z0.kind, room: W - (less[0] || 0), far: z0.x, gaps: z0.spaces, sp: sp ? sp.after - sp.x : em * .25 } : null;
+            done.push(job);
+            batchDone.push(job);
+          }
+          yield;
+          since = performance.now();
+          for (const job of batchDone) {
+            if (performance.now() - since > 10) { yield; since = performance.now(); }
+            if (!job.el.isConnected || !job.el._ends || job.el._ends.some(([n, at, skip]) => !job.el.contains(n) || at < 0 || at + skip > n.length)) { free([job.el]); job.el._late = true; continue; }
+            if (job.el._ends.some(([n, at, skip]) => sameLine(job.el, n, at, skip))) odd.push(job);
+          }
+          if (off + BATCH < jobs.length) yield;
         }
-        yield;
-        since = performance.now();
-        for (const job of batchDone) {
-          if (performance.now() - since > 10) { yield; since = performance.now(); }
-          if (job.el._ends.some(([n, at, skip]) => sameLine(job.el, n, at, skip))) odd.push(job);
-        }
-        if (off + BATCH < jobs.length) yield;
-      }
-      free(odd.map((x) => x.el));
-      // Beside a large initial, if the first line still stretches its spaces past one and a half normal spaces, leave that line ragged.
-      for (const job of done) {
-        if (odd.includes(job) || !job.first) continue;
-        const { el, first: { kind, room, far, gaps, sp } } = job, left = room - far;
-        if (gaps > 0 && left > gaps * sp * .5 && el._ends?.[0]) {
-          const [n, at] = el._ends[0];
-          if (n?.isConnected && at >= 0 && at <= n.length) {
-            const was = letter(el, n, at - 1), w = Math.max(0, Math.floor(left - Math.max(2, hair + 1)));
-            const after = n.splitText(at), shy = kind === SHY && after.data[0] === SHY;
-            if (shy) after.deleteData(0, 1);
-            const rag = h('span', { class: shy ? 'drop-rag shy' : 'drop-rag', 'data-x': '', 'aria-hidden': 'true', style: shy ? `padding-inline-end:${w}px` : `width:${w}px` });
-            const wbr = kind === ' ' ? null : h('wbr', { 'data-x': '' });
-            n.after(...(wbr ? [rag, wbr] : [rag]));
-            const now = was ? letter(el, n, at - 1) : null;
-            if (was && now && now.top > was.top + was.height / 2) {
-              rag.remove(); wbr?.remove();
-              if (shy) after.insertData(0, SHY);
-              if (n.nextSibling === after) { n.data += after.data; after.remove(); }
-            } else el._rag = [rag, n, after, wbr, shy];
+        free(odd.map((x) => x.el));
+        // Beside a large initial, if the first line still stretches its spaces past one and a half normal spaces, leave that line ragged.
+        for (const job of done) {
+          if (odd.includes(job) || !job.first || !job.el.isConnected) continue;
+          const { el, first: { kind, room, far, gaps, sp } } = job, left = room - far;
+          if (gaps > 0 && left > gaps * sp * .5 && el._ends?.[0]) {
+            const [n, at] = el._ends[0];
+            if (n?.isConnected && el.contains(n) && at >= 0 && at <= n.length) {
+              const was = letter(el, n, at - 1), w = Math.max(0, Math.floor(left - Math.max(2, hair + 1)));
+              const after = n.splitText(at), shy = kind === SHY && after.data[0] === SHY;
+              if (shy) after.deleteData(0, 1);
+              const rag = h('span', { class: shy ? 'drop-rag shy' : 'drop-rag', 'data-x': '', 'aria-hidden': 'true', style: shy ? `padding-inline-end:${w}px` : `width:${w}px` });
+              const wbr = kind === ' ' ? null : h('wbr', { 'data-x': '' });
+              n.after(...(wbr ? [rag, wbr] : [rag]));
+              const now = was ? letter(el, n, at - 1) : null;
+              if (was && now && now.top > was.top + was.height / 2) {
+                rag.remove(); wbr?.remove();
+                if (shy) after.insertData(0, SHY);
+                if (n.nextSibling === after) { n.data += after.data; after.remove(); }
+              } else el._rag = [rag, n, after, wbr, shy];
+            }
           }
         }
-      }
-      return odd;
-    };
-    // A word is a hair wider or narrower than its pieces where two letters join. Those are chosen once more, with nothing so close
-    // that it matters; and what does not come out even then keeps the browser's own lines, which are better than half of each.
-    const odd = yield* lead(jobs, .02); if (odd.length) yield* lead(odd, 1.5);
+        return odd;
+      };
+      // A word is a hair wider or narrower than its pieces where two letters join. Those are chosen once more, with nothing so close
+      // that it matters; and what does not come out even then keeps the browser's own lines, which are better than half of each.
+      const odd = yield* lead(jobs, .02); if (odd.length) yield* lead(odd, 1.5);
+      finished = true;
+    } finally {
+      if (!finished) free(els);
+    }
   }
   function set(...args) { for (const _ of steps(...args)) { /* called on an open page */ } }
   return { steps, set, free };

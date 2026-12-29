@@ -36,7 +36,7 @@ fs.mkdirSync(notesFolder, { recursive: true });
 const yesterdayPath = path.join(notesFolder, 'Tide Tables.md');
 const todayPath = path.join(notesFolder, 'Pier Measurements.md');
 fs.writeFileSync(yesterdayPath, '# Tide Tables\n\nSpring tide reached four metres at the south sluice.\n');
-fs.writeFileSync(todayPath, '# Pier Measurements\n\nTwelve paces from the iron bollard to the lantern.\n');
+fs.writeFileSync(todayPath, '# Pier Measurements\n\nTwelve paces from the iron bollard to the lantern. See [[Tide Tables]].\n');
 const nowSec = Date.now() / 1000;
 fs.utimesSync(yesterdayPath, nowSec - 86400, nowSec - 86400);
 fs.utimesSync(todayPath, nowSec + 5, nowSec + 5);
@@ -48,35 +48,55 @@ const errors = [];
 try {
   const corpus = await (await fetch(srv.baseUrl + '/api/corpus.json', { headers: srv.headers })).json();
   const work = corpus.works[0];
+  const work2 = corpus.works[1] || corpus.works[0];
   const textsRes = await (await fetch(`${srv.baseUrl}/api/works/${encodeURIComponent(work.id)}/texts`, { headers: srv.headers })).json();
   const ch2 = textsRes.texts[1] || textsRes.texts[0];
-  assert.ok(ch2, 'expected at least one book chapter');
+  const texts2Res = await (await fetch(`${srv.baseUrl}/api/works/${encodeURIComponent(work2.id)}/texts`, { headers: srv.headers })).json();
+  const work2Ch1 = texts2Res.texts[0];
+  assert.ok(ch2 && work2Ch1, 'expected book chapters');
+
+  const putState = async (key, value) => {
+    const res = await fetch(`${srv.baseUrl}/api/state`, {
+      method: 'PUT',
+      headers: { ...srv.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key, value, seq: Date.now() * 1000 + Math.floor(Math.random() * 900) }),
+    });
+    assert.equal(res.ok, true, `PUT /api/state ${key} failed: ${res.status}`);
+  };
 
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
   page.on('pageerror', e => errors.push('pageerror: ' + e.message));
 
-  // Open Library with Left navigation and seed saved places:
-  // - Reader stopped at book chapter 2
-  // - Studio stopped at chapter 2 ("Breakwater Crossing") yesterday (not written today!)
-  // - Notes last opened "Fieldwork/Pier Measurements.md"
-  await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nav=left&nopharos=1#library`, { waitUntil: 'domcontentloaded' });
-  await page.waitForSelector('.page.library .shelf', { timeout: 15000 });
-  await page.evaluate(({ workId, textId, msId }) => {
-    window.AX.store.set('last.reader', textId);
-    window.AX.store.set('last.' + workId, textId);
-    window.AX.store.set('last.studio', `${msId}/02`);
-    window.AX.store.set('place.' + msId, { n: 2, kind: 'chapter', at: 18 });
-    window.AX.store.set('writtenDay.' + msId, 'yesterday');
-    window.AX.store.set('last.notes', 'Fieldwork/Pier Measurements.md');
-  }, { workId: work.id, textId: ch2.id, msId });
+  await runner.check('fresh window with no saved note shows no name beside Notes, and pressing Notes opens newest notes', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nav=left&nopharos=1&fresh#library`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.page.library .shelf', { timeout: 15000 });
+    await page.waitForTimeout(300);
+    const noteResumeHidden = await page.evaluate(() => document.querySelector('#places .rail-resume[data-resume="human-memory"]')?.hidden);
+    assert.equal(noteResumeHidden, true, 'Notes resume must stay hidden when no note has been opened yet');
+    await page.locator('#places .place[href="#human-memory"]').click();
+    await page.waitForSelector('.fp-newest .fp-row', { timeout: 15000 });
+    await page.locator('#places .place[href="#library"]').click();
+    await page.waitForSelector('.page.library .shelf', { timeout: 15000 });
+  });
 
-  await page.reload({ waitUntil: 'domcontentloaded' });
+  // Seed saved places in server state:
+  // - Reader stopped at book 1 chapter 2
+  // - Studio stopped at chapter 2 ("Breakwater Crossing") yesterday (not written today!)
+  // - Notes stopped at older note "Fieldwork/Tide Tables.md" (while "Pier Measurements.md" has a newer mtime!)
+  await putState('last.reader', ch2.id);
+  await putState('last.' + work.id, ch2.id);
+  await putState('last.studio', `${msId}/02`);
+  await putState('place.' + msId, { n: 2, kind: 'chapter', at: 18 });
+  await putState('writtenDay.' + msId, 'yesterday');
+  await putState('last.notes', 'Fieldwork/Tide Tables.md');
+
+  await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nav=left&nopharos=1#library`, { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('.page.library .shelf', { timeout: 15000 });
   await page.waitForSelector('#places .rail-resume[data-resume="human-memory"]:not([hidden])', { timeout: 10000 });
 
-  await runner.check('left bar #places keeps even vertical spacing, untouched .place labels, and quiet flush-right names only', async () => {
+  await runner.check('left bar #places keeps even vertical spacing, untouched .place labels, and names the exact note Notes opens (even when another file is newer)', async () => {
     const info = await page.evaluate(() => {
       const places = [...document.querySelectorAll('#places .place')];
       const rects = places.map(el => el.getBoundingClientRect());
@@ -99,7 +119,14 @@ try {
     assert.equal(info.resumes.studio.text, 'Breakwater Crossing');
     assert.equal(info.resumes.studio.href, `#studio/${msId}/02`);
     assert.equal(info.resumes['human-memory'].hidden, false);
-    assert.equal(info.resumes['human-memory'].text, 'Pier Measurements');
+    assert.equal(info.resumes['human-memory'].text, 'Tide Tables');
+
+    // Pressing Notes itself opens that exact same note (Tide Tables, not the newer-mtime Pier Measurements)
+    await page.locator('#places .place[href="#human-memory"]').click();
+    await page.waitForSelector('.sheet', { timeout: 15000 });
+    await page.waitForFunction(() => decodeURIComponent(location.hash) === '#human-memory/n/Fieldwork/Tide Tables.md', { timeout: 10000 });
+    await page.locator('#back').click();
+    await page.waitForSelector('.page.library .shelf', { timeout: 15000 });
   });
 
   await runner.check('(1) 1 press on Reader resume opens last book at saved chapter, and Back returns to Library', async () => {
@@ -153,33 +180,126 @@ try {
     const msPick = pickLinks.find(x => x.text === 'Harbour Ledger');
     assert.ok(msPick, `Morning rail missing manuscript: ${JSON.stringify(pickLinks)}`);
     assert.equal(msPick.href, `#studio/${msId}/02`, 'Morning Pick up must resume chapter 2');
-    const notePick = pickLinks.find(x => x.text === 'Pier Measurements');
-    assert.ok(notePick, `Morning rail missing newest note: ${JSON.stringify(pickLinks)}`);
+    const notePick = pickLinks.find(x => x.text === 'Tide Tables');
+    assert.ok(notePick, `Morning rail missing last note: ${JSON.stringify(pickLinks)}`);
     await page.locator('#back').click();
     await page.waitForSelector('.page.library .shelf', { timeout: 15000 });
   });
 
-  await runner.check('(3) yesterday’s note is 1 press from inside a folder note via both #places resume and Notes .nc-recent, and Back returns cleanly', async () => {
-    // Open today's note inside Fieldwork/ via the Notes resume link in 1 press
+  await runner.check('(3) inside a folder note, .nc-recent offers yesterday’s/recent note in 1 press, and renaming a linked note keeps the renamed note beside Notes', async () => {
+    // Open Tide Tables via Notes resume in 1 press; while reading it, Notes resume hides (same as Reader/Studio) and .nc-recent offers Pier Measurements
     await page.locator('#places .rail-resume[data-resume="human-memory"]').click();
     await page.waitForSelector('.sheet', { timeout: 15000 });
-    await page.waitForFunction(() => decodeURIComponent(location.hash).includes('Fieldwork/Pier Measurements.md'), { timeout: 10000 });
-
-    // While reading today's note inside folder Fieldwork/, BOTH #places Notes resume AND .nc-recent show yesterday's note ("Tide Tables")
-    await page.waitForFunction(() => document.querySelector('#places .rail-resume[data-resume="human-memory"]')?.textContent?.trim() === 'Tide Tables', { timeout: 10000 });
+    await page.waitForFunction(() => decodeURIComponent(location.hash).includes('Fieldwork/Tide Tables.md'), { timeout: 10000 });
+    await page.waitForFunction(() => document.querySelector('#places .rail-resume[data-resume="human-memory"]')?.hidden === true, { timeout: 10000 });
     await page.waitForSelector('#rail-here .nc-recent a', { timeout: 10000 });
     const recentTexts = await page.evaluate(() => [...document.querySelectorAll('#rail-here .nc-recent a')].map(a => a.textContent.trim()));
-    assert.ok(recentTexts.includes('Tide Tables'), `expected Tide Tables in .nc-recent inside a folder, got ${JSON.stringify(recentTexts)}`);
-    assert.ok(!recentTexts.includes('Pier Measurements'), 'open note should not duplicate itself in .nc-recent');
+    assert.ok(recentTexts.includes('Pier Measurements'), `expected Pier Measurements in .nc-recent inside a folder, got ${JSON.stringify(recentTexts)}`);
+    assert.ok(!recentTexts.includes('Tide Tables'), 'open note should not duplicate itself in .nc-recent');
 
-    // 1 press on Tide Tables in .nc-recent opens yesterday's note; Back returns to Pier Measurements; Back returns to Library
-    await page.locator('#rail-here .nc-recent a', { hasText: 'Tide Tables' }).click();
-    await page.waitForFunction(() => decodeURIComponent(location.hash).includes('Fieldwork/Tide Tables.md'), { timeout: 10000 });
-    await page.locator('#back').click();
-    await page.waitForFunction(() => decodeURIComponent(location.hash).includes('Fieldwork/Pier Measurements.md'), { timeout: 10000 });
-    await page.locator('#back').click();
+    // Rename Tide Tables -> Tide Charts (which rewrites the link inside Pier Measurements.md, giving Pier Measurements a newer mtime)
+    const titleInput = page.locator('.ns-title');
+    await titleInput.click();
+    await page.keyboard.press('Control+A');
+    await page.keyboard.type('Tide Charts');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => decodeURIComponent(location.hash) === '#human-memory/n/Fieldwork/Tide Charts.md', { timeout: 10000 });
+
+    // Leave to Library: the bar beside Notes must name Tide Charts (NOT Pier Measurements whose backlink was rewritten), and pressing Notes opens Tide Charts
+    await page.locator('#places .place[href="#library"]').click();
     await page.waitForSelector('.page.library .shelf', { timeout: 15000 });
-    assert.equal(await page.evaluate(() => location.hash), '#library');
+    await page.waitForFunction(() => document.querySelector('#places .rail-resume[data-resume="human-memory"]')?.textContent?.trim() === 'Tide Charts', { timeout: 10000 });
+    await page.locator('#places .place[href="#human-memory"]').click();
+    await page.waitForFunction(() => decodeURIComponent(location.hash) === '#human-memory/n/Fieldwork/Tide Charts.md', { timeout: 10000 });
+    await page.locator('#places .place[href="#library"]').click();
+    await page.waitForSelector('.page.library .shelf', { timeout: 15000 });
+  });
+
+  await runner.check('deleting the named note externally clears the name beside Notes, and external state changes update Notes, Reader, and Studio together', async () => {
+    // Delete the named note on disk (as another computer or file sync would)
+    const renamedPath = path.join(notesFolder, 'Tide Charts.md');
+    fs.unlinkSync(renamedPath);
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    await page.waitForFunction(() => document.querySelector('#places .rail-resume[data-resume="human-memory"]')?.hidden === true, { timeout: 10000 });
+    // Pressing Notes now opens newest notes instead of a dead link
+    await page.locator('#places .place[href="#human-memory"]').click();
+    await page.waitForSelector('.fp-newest .fp-row', { timeout: 15000 });
+    await page.locator('#places .place[href="#library"]').click();
+    await page.waitForSelector('.page.library .shelf', { timeout: 15000 });
+
+    // Simulate another window / synced computer changing Notes, Reader, and Studio in state.json
+    await putState('last.notes', 'Fieldwork/Pier Measurements.md');
+    await putState('last.reader', work2Ch1.id);
+    await putState('last.' + work2.id, work2Ch1.id);
+    await putState('last.studio', `${msId}/01`);
+    await putState('place.' + msId, { n: 1, kind: 'chapter', at: 0 });
+
+    await page.waitForFunction((expectedBook) => {
+      const n = document.querySelector('#places .rail-resume[data-resume="human-memory"]');
+      const r = document.querySelector('#places .rail-resume[data-resume="reader"]');
+      const s = document.querySelector('#places .rail-resume[data-resume="studio"]');
+      return !n?.hidden && n?.textContent?.trim() === 'Pier Measurements'
+        && !r?.hidden && r?.textContent?.trim() === expectedBook
+        && !s?.hidden && s?.textContent?.trim() === 'The Quayside';
+    }, work2.short || work2.title, { timeout: 10000 });
+
+    // Pressing Notes opens Pier Measurements (matching the bar)
+    await page.locator('#places .place[href="#human-memory"]').click();
+    await page.waitForFunction(() => decodeURIComponent(location.hash) === '#human-memory/n/Fieldwork/Pier Measurements.md', { timeout: 10000 });
+    await page.locator('#places .place[href="#library"]').click();
+    await page.waitForSelector('.page.library .shelf', { timeout: 15000 });
+
+    // Pressing Reader opens Book 2 (matching the bar)
+    await page.locator('#places .place[href="#reader"]').click();
+    await page.waitForFunction(id => location.hash.includes(id), work2Ch1.id, { timeout: 10000 });
+    await page.keyboard.press('Alt+ArrowLeft');
+    await page.waitForSelector('.page.library .shelf', { timeout: 15000 });
+
+    // Pressing Studio resume opens Chapter 1 ("The Quayside", matching the bar)
+    await page.locator('#places .rail-resume[data-resume="studio"]').click();
+    await page.waitForFunction(id => location.hash.startsWith(`#studio/${id}/01`), msId, { timeout: 10000 });
+    await page.keyboard.press('Alt+ArrowLeft');
+    await page.waitForSelector('.page.library .shelf', { timeout: 15000 });
+  });
+
+  await runner.check('Morning comes to rest when the last note is gone, or cannot be asked for', async () => {
+    const quick = (what, ms = 10000) => Promise.race([what, new Promise((_, no) => { setTimeout(() => no(new Error('the page does not answer')), ms).unref(); })]);
+    const asked = []; let refuse = false;
+    const p2 = await ctx.newPage();
+    p2.on('pageerror', e => errors.push('pageerror: ' + e.message));
+    await p2.route('**/api/notes/list*', route => { asked.push(route.request().url()); return refuse ? route.abort() : route.continue(); });
+    try {
+      for (refuse of [false, true]) {
+        await putState('last.notes', refuse ? 'Fieldwork/Pier Measurements.md' : 'Fieldwork/Carried Off.md');
+        asked.length = 0;
+        await quick(p2.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nav=left&nopharos=1&again=${refuse}#morning`, { waitUntil: 'domcontentloaded' }), 20000);
+        await quick(p2.waitForSelector('#rail-here .rh-item[href="#your-reading"]', { timeout: 15000 }), 16000);
+        await p2.waitForTimeout(700); // long enough for a loop to show itself
+        const names = await quick(p2.evaluate(() => [...document.querySelectorAll('#rail-here .rh-item')].map(a => a.textContent.trim())));
+        assert.ok(!names.includes('Carried Off'), 'a note that is gone must not be offered');
+        assert.ok(asked.length < 12, `asked for the note ${asked.length} times`);
+        await quick(p2.locator('#places .place[href="#library"]').click());
+        await quick(p2.waitForSelector('.page.library .shelf', { timeout: 10000 }));
+      }
+    } finally {
+      await quick(p2.close(), 5000).catch(() => {});
+    }
+  });
+
+  await runner.check('what you set while the app asks what changed elsewhere stays', async () => {
+    let letGo, held; const wait = new Promise(done => { letGo = done; }), there = new Promise(done => { held = done; });
+    await page.route('**/api/state', async route => {
+      if (route.request().method() !== 'GET') return route.continue();
+      const answer = await route.fetch(); // what the archive holds now
+      held(); await wait;
+      await route.fulfill({ response: answer });
+    });
+    await page.evaluate(async () => { const { store } = await import('/ui/js/store.js'); await store.set('test.words', 'first', { immediate: true }); window.refreshed = store.refresh(); });
+    await there;
+    await page.evaluate(async () => { const { store } = await import('/ui/js/store.js'); await store.set('test.words', 'second', { immediate: true }); });
+    letGo();
+    assert.equal(await page.evaluate(async () => { await window.refreshed; return (await import('/ui/js/store.js')).store.get('test.words'); }), 'second');
+    await page.unroute('**/api/state');
   });
 
   await runner.check('top-bar mode hides .rail-resume and .rail-fill completely', async () => {

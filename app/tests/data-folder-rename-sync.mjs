@@ -50,10 +50,14 @@ function makeClient(srv) {
 }
 
 const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ax-folder-rename-sync-'));
-const pcDir = path.join(root, 'pc');
-const macDir = path.join(root, 'mac');
+const pcDir = path.join(root, 'OneDrive', 'pc');
+const macDir = path.join(root, 'OneDrive', 'mac');
+const soloDir = path.join(root, 'local-only');
+const peerDir = path.join(root, 'shared-peer');
 let pcSrv = null;
 let macSrv = null;
+let soloSrv = null;
+let peerSrv = null;
 
 try {
   await ensureArchiveLayout(pcDir);
@@ -221,6 +225,57 @@ try {
     assert.equal(await isNoteAllowedForAgents(pcDir, 'PairB/Sub/Item.md'), false, 'PairA/Sub stayed closed after moving to PairB');
   });
 
+  await check('renaming only case or Unicode accent spelling keeps one rule with no rename marker', async () => {
+    const { movedRules } = await import('../server/notes/privacy.mjs');
+    const nfc = 'Été'.normalize('NFC');
+    const nfd = 'Été'.normalize('NFD');
+    const rule = (ref) => ({ ref, kind: 'note-folder', label: ref.slice('note-folder:'.length), added: '2026-12-20' });
+    const byCase = movedRules({ items: [rule(`note-folder:${nfc}`)], allow: [] }, nfc, 'ÉTÉ', true, false, { keepOld: true });
+    assert.deepEqual(byCase.items.map((x) => [x.ref, x.fromRename || null]), [['note-folder:ÉTÉ', null]]);
+    const byForm = movedRules({ items: [rule(`note-folder:${nfc}`)], allow: [] }, nfc, nfd, true, false, { keepOld: true });
+    assert.deepEqual(byForm.items.map((x) => [x.ref, x.fromRename || null]), [[`note-folder:${nfd}`, null]]);
+  });
+
+  await check('on one computer without sync, renaming a folder moves its rule without leaving a rename marker', async () => {
+    await ensureArchiveLayout(soloDir);
+    await atomicWriteFile(path.join(soloDir, 'memory', 'notes', 'Solo', 'Note.md'), '# Note\n\nLocal only.\n', 'utf8');
+    await setFolderAgentAccess(soloDir, 'Solo', false);
+    soloSrv = await startServer({ archiveDir: soloDir, port: 0 });
+    const soloApi = makeClient(soloSrv);
+    const mv = await soloApi('POST', '/api/notes/move', { from: 'Solo', to: 'SoloTwo' });
+    assert.equal(mv.status, 200);
+    const doc = await readPrivacyDoc(soloDir);
+    assert.deepEqual(doc.items.map((x) => [x.ref, x.fromRename || null]), [['note-folder:SoloTwo', null]]);
+    assert.equal(await isFolderAllowedForAgents(soloDir, 'Solo'), true);
+    assert.equal(await isFolderAllowedForAgents(soloDir, 'SoloTwo'), false);
+  });
+
+  await check('an archive outside a cloud folder with another peer still keeps the former folder rule on rename', async () => {
+    await ensureArchiveLayout(peerDir);
+    await atomicWriteFile(path.join(peerDir, 'memory', 'notes', 'Shared', 'Note.md'), '# Note\n\nTwo peers.\n', 'utf8');
+    await setFolderAgentAccess(peerDir, 'Shared', false);
+    await atomicWriteJson(path.join(peerDir, '.alexandria', 'peers', 'other-peer.json'), {
+      instanceId: 'darwin-other-9999-abc',
+      machineId: 'darwin-other',
+      platform: 'darwin',
+      pid: 9999,
+      startedAt: new Date().toISOString(),
+      heartbeatAt: new Date().toISOString(),
+    });
+    peerSrv = await startServer({ archiveDir: peerDir, port: 0 });
+    const peerApi = makeClient(peerSrv);
+    const mv = await peerApi('POST', '/api/notes/move', { from: 'Shared', to: 'SharedTwo' });
+    assert.equal(mv.status, 200);
+    const doc = await readPrivacyDoc(peerDir);
+    assert.deepEqual(
+      doc.items.map((x) => [x.ref, x.fromRename || null]),
+      [
+        ['note-folder:Shared', 'note-folder:SharedTwo'],
+        ['note-folder:SharedTwo', null],
+      ]
+    );
+  });
+
   await check('joining two settings files keeps the stricter rule for every path and preserves rename marks', async () => {
     const fromA = {
       version: 1,
@@ -255,6 +310,8 @@ try {
 } finally {
   if (pcSrv) await pcSrv.close();
   if (macSrv) await macSrv.close();
+  if (soloSrv) await soloSrv.close();
+  if (peerSrv) await peerSrv.close();
   await fs.rm(root, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
 }
 

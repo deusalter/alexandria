@@ -74,6 +74,7 @@ on('route', () => {
 export const forget = folder => {
   firstFolder = null;
   recentCache = null;
+  verifiedLastNote = null;
   if (folder == null) { levels.clear(); hasAnyNotes = null; }
   else levels.delete(folder);
   allFolderList = null;
@@ -133,6 +134,22 @@ const dirtyFolders = new Set();
 let dirtyDeep = false;
 const pendingRemoved = new Set(); // paths optimistically moved away or trashed until server settles
 const pendingAdded = new Map(); // folder -> Map<path, noteEntry> optimistically moved into folder
+const recentlyMoved = new Map(); // old path/folder -> timestamp (ms), prevents stray follow() 404 while route shifts
+export function markMovingAway(from) {
+  if (!from) return;
+  recentlyMoved.set(from, Date.now());
+}
+function isMovingAway(path) {
+  if (!path) return false;
+  if (pendingRemoved.has(path)) return true;
+  for (const m of moves) if (!m.over && m.from && newName(path, m) !== null) return true;
+  const now = Date.now();
+  for (const [from, at] of recentlyMoved) {
+    if (now - at > 5000) { recentlyMoved.delete(from); continue; }
+    if (newName(path, { from, to: '' }) !== null) return true;
+  }
+  return false;
+}
 
 function enqueueOp(fn) {
   pendingOps++;
@@ -344,7 +361,9 @@ on('elsewhere', ({ changes, own }) => {
   if (notes && !notes.length) return;
   firstFolder = null;
   const P = openPage;
-  if (P?.path && (!notes || notes.some(c => !c.relPath || c.relPath === P.path))) P.follow?.(); // also after your own save: what another wrote right after it is told of as yours
+  const pathChanges = P?.path && notes ? notes.filter(c => !c.relPath || c.relPath === P.path) : null;
+  const onlyRemovedOwn = Boolean(own && pathChanges && pathChanges.length && pathChanges.every(c => c.relPath === P.path && c.action === 'removed'));
+  if (P?.path && (!pathChanges || pathChanges.length) && !onlyRemovedOwn && !isMovingAway(P.path)) P.follow?.(); // also after your own save: what another wrote right after it is told of as yours
   if (own) return;
   clearTimeout(heard);
   heard = setTimeout(afresh, 300); // many files may change at once
@@ -491,15 +510,71 @@ export function wasIn(what, before) {
   const all = store.get('lately', []), kind = what[0] === '#' ? what.split('/')[0] + '/' : null;
   let notes = 0; // the two addresses stay, however many notes follow them
   if (all[0] !== what || before) store.set('lately', [what, ...all.filter(x => x !== what && x !== before && !(kind && x.startsWith(kind)))].filter(x => x[0] === '#' || notes++ < 12));
-  if (what[0] !== '#' && isNote(what)) store.set('last.notes', what);
+  if (what[0] !== '#' && isNote(what)) {
+    store.set('last.notes', what);
+    verifiedLastNote = { path: what, note: { path: what, title: stem(what), folder: parent(what) }, status: 'exists' };
+    emit('notes:place');
+  }
 }
 const SCROLL_KEY = 'note.scroll';
+let verifiedLastNote = null; // { path, note, status: 'exists' | 'missing' }
+let lastNoteInflight = null; // { path, promise }
+
+export function invalidateLastNote() {
+  verifiedLastNote = null;
+  lastNoteInflight = null;
+}
+
 export function lastOpenedNote() {
   const saved = store.get('last.notes', undefined);
   if (saved === null) return null;
   if (typeof saved === 'string' && saved && isNote(saved)) return saved;
   return store.get('lately', []).find(x => typeof x === 'string' && x[0] !== '#' && isNote(x)) || null;
 }
+
+/** Synchronously returns the already-verified last-opened note matching current state, or null. */
+export function peekLastNote() {
+  const last = lastOpenedNote();
+  if (!last || !verifiedLastNote || verifiedLastNote.path !== last) return null;
+  return verifiedLastNote.status === 'exists' ? verifiedLastNote.note : null;
+}
+
+/** Whether the last-opened note has been asked for already: it is there, or it is gone. */
+export const lastNoteKnown = () => Boolean(verifiedLastNote) && verifiedLastNote.path === lastOpenedNote();
+
+/** Single source for what opening `#human-memory` resumes (and what the left bar names beside Notes). */
+export async function resolveLastNote({ force = false, prune = false } = {}) {
+  const last = lastOpenedNote();
+  if (!last) {
+    verifiedLastNote = null;
+    return { path: null, note: null, status: 'none' };
+  }
+  if (!force && verifiedLastNote && verifiedLastNote.path === last) {
+    return verifiedLastNote;
+  }
+  if (!force && lastNoteInflight && lastNoteInflight.path === last) {
+    return lastNoteInflight.promise;
+  }
+  const run = (async () => {
+    const check = await ask('/api/notes/list', { path: last }).catch(() => null);
+    if (!check) return { path: last, note: null, status: 'error' };
+    const match = check.notes?.find(n => n.path === last) || null;
+    if (match) {
+      const res = { path: last, note: match, status: 'exists' };
+      if (lastOpenedNote() === last) verifiedLastNote = res;
+      return res;
+    }
+    if (prune && lastOpenedNote() === last) clearLastOpened(last);
+    const res = { path: last, note: null, status: 'missing' };
+    if (lastOpenedNote() === last) verifiedLastNote = res;
+    return res;
+  })().finally(() => {
+    if (lastNoteInflight && lastNoteInflight.promise === run) lastNoteInflight = null;
+  });
+  lastNoteInflight = { path: last, promise: run };
+  return run;
+}
+
 export function clearLastOpened(path) {
   const saved = store.get('last.notes', undefined);
   if (typeof saved === 'string' && (!path || saved === path || saved.startsWith(path + '/'))) store.set('last.notes', null);
@@ -515,6 +590,8 @@ export function clearLastOpened(path) {
       if (changed) store.set(SCROLL_KEY, out);
     }
   }
+  verifiedLastNote = null;
+  emit('notes:place');
 }
 export function savedNoteScroll(path) {
   const all = store.get(SCROLL_KEY, null);
@@ -553,7 +630,7 @@ export function lastWroteMoved(from, to) {
   const last = store.get('last.note', null), path = last?.path && newName(last.path, { from, to });
   if (path) store.set('last.note', { ...last, path });
   const lastOpened = store.get('last.notes', null), movedOpened = typeof lastOpened === 'string' && newName(lastOpened, { from, to });
-  if (movedOpened) store.set('last.notes', movedOpened);
+  if (movedOpened) { store.set('last.notes', movedOpened); verifiedLastNote = null; emit('notes:place'); }
   const scrollMap = store.get(SCROLL_KEY, null);
   if (scrollMap && typeof scrollMap === 'object') {
     let changed = false;
@@ -1753,8 +1830,9 @@ let casts = null; const cast = () => import('./cast.js').then(m => (casts = m));
 async function move(from, to, isFolder) {
   const here = openPage, portraits = cast().catch(() => null);
   await openPage?.save?.(); // the last words go with it
+  markMovingAway(from);
   const posted = api('POST', '/api/notes/move', { from, to, updateLinks: true }),
-    one = { over: false };
+    one = { over: false, from, to };
   one.done = posted.then(() => ((one.over = true), { from, to }), () => ((one.over = true), null));
   moves.push(one);
   const done = await posted; await portraits;
@@ -1811,8 +1889,9 @@ async function undoBatch(completed, { alreadyReverted = false } = {}) {
     for (let i = 0; i < completed.length; i++) {
       const it = completed[completed.length - 1 - i];
       const p = revPatches[i];
+      markMovingAway(it.to);
       const posted = api('POST', '/api/notes/move', { from: it.to, to: it.from, updateLinks: true, ...(it.undoId ? { undoId: it.undoId } : {}) }),
-        one = { over: false };
+        one = { over: false, from: it.to, to: it.from };
       one.done = posted.then(() => ((one.over = true), { from: it.to, to: it.from }), () => ((one.over = true), null));
       moves.push(one);
       try {
@@ -1919,8 +1998,9 @@ async function moveMany(items, destFolder, { stay = true, openMoved = false } = 
       const it = plan[i], p = patches[i];
       const name = it.path.split('/').pop(),
         to = (dest ? dest + '/' : '') + name;
+      markMovingAway(it.path);
       const posted = api('POST', '/api/notes/move', { from: it.path, to, updateLinks: true }),
-        one = { over: false };
+        one = { over: false, from: it.path, to };
       one.done = posted.then(() => ((one.over = true), { from: it.path, to }), () => ((one.over = true), null));
       moves.push(one);
       try {
@@ -2354,22 +2434,16 @@ export async function contents(P) {
 export async function openDefault(P, fallbackDaybook, { front = false } = {}) {
   let transientError = false;
   if (!moving && !front) {
-    const last = lastOpenedNote();
-    if (last) {
-      const check = await ask('/api/notes/list', { path: last }).catch(() => null);
-      if (!P.page.isConnected) return;
-      // Cancelling a move, or trying to put a note back where it is, returns focus to the list.
-      // Do not take it away again when the last note has been found.
-      if (!check) {
-        transientError = true;
-      } else if (!P.col.contains(document.activeElement)) {
-        if (check.notes?.some(n => n.path === last)) {
-          hasAnyNotes = true;
-          go(toNote(last), { replace: true });
-          return;
-        }
-        clearLastOpened(last);
-      }
+    const res = await resolveLastNote({ force: true, prune: true });
+    if (!P.page.isConnected) return;
+    // Cancelling a move, or trying to put a note back where it is, returns focus to the list.
+    // Do not take it away again when the last note has been found.
+    if (res.status === 'error') {
+      transientError = true;
+    } else if (res.status === 'exists' && !P.col.contains(document.activeElement)) {
+      hasAnyNotes = true;
+      go(toNote(res.path), { replace: true });
+      return;
     }
   }
   const got = await ask('/api/notes/list', { kind: 'note', sort: 'updated', limit: 60 }).catch(() => null);

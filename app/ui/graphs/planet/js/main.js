@@ -169,6 +169,7 @@ async function boot() {
   prepareYears();
   for (let c = 0; c < W.C && c < 48; c++) { const d = W.M[c]; S.mc.set([d[0], d[1], d[2], W.rho[c] * 1.15], c * 4); S.mr[c] = reachOf(W.rho[c] * 1.15); }
   { const { ndir, NN } = W.cgrid; let land = 0; for (let q = 0; q < NN; q++) if (eFast(W, [ndir[3 * q], ndir[3 * q + 1], ndir[3 * q + 2]]) >= W.seaLevel) land++; W.landShare = land / NN; }
+  S.hasRing = mine.count > 0;
   C = createCamera(S, W);
   resize();
   await letters;
