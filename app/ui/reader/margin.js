@@ -49,7 +49,7 @@ function marginLabels(P, col, view) {
     if (r.left >= page.right - 2) out.right.push(item);
     else if (r.right <= page.left + 2) out.left.push(item);
   };
-  if (!view) {
+  if (!view && P.page.closest('.reading-host')?.classList.contains('print-pages') !== false) {
     for (const el of P.col.querySelectorAll('.leaf-no')) {
       if (getComputedStyle(el).position === 'absolute') take(el, 'leaf');
     }
@@ -61,7 +61,7 @@ function marginLabels(P, col, view) {
   return out;
 }
 
-const SIGNS = '◆●▲◇○△';   // one for each of your notes, so that two on a page are told apart
+const SIGNS = '◆●■◇○□';   // one for each of your notes, so that two on a page are told apart
 
 // view: the part of the column that can be seen when pages are turned (null when it scrolls).
 export function layoutMargins(P, { view = null, tethers = true, skipBook = false } = {}) {
@@ -106,8 +106,11 @@ export function layoutMargins(P, { view = null, tethers = true, skipBook = false
     // A footnote longer than the page, or than most of the window, does not take the whole margin until it is asked for.
     shown.forEach((it) => it.el.style.removeProperty('--lines')); shown.filter((it) => it.kind === 'book' && !it.open && tall(it) > (view ? height - off : LONG * z)).forEach((it) => fold(it, true));
     // On a spread your notes and marks for the left page stand across the right one: a sign joins them to their words.
-    let no = 0, own = 0; for (const it of items) if (!it._shown) { delete it.el.dataset.no; }
-    for (const it of shown) if (/^(yours|back)$/.test(it.kind)) { const far = view?.spread && it._ar.left < view.middle; if (far || (skipBook && it.kind === 'yours')) { it.el.dataset.no = it.kind === 'yours' ? SIGNS[own++ % SIGNS.length] : ++no; const m = it.last?.(); if (m) m.dataset.no = it.el.dataset.no; } else if (it.el.dataset.no) { delete it.el.dataset.no; const m = it.last?.(); if (m) delete m.dataset.no; } }
+    let no = 0, own = 0; for (const it of items) if (!it._shown && it.el.dataset.no) { delete it.el.dataset.no; const m = it.last?.(); if (m) delete m.dataset.no; }
+    // One that is open in a leaf keeps its sign, and those after it theirs.
+    const lent = P.items[side].filter((it) => it.leaf && it.el.dataset.no && it.kind === 'yours').map((it) => ({ it, r: topOf(it, view) })).filter((x) => x.r).map(({ it, r }) => ({ y: r.top - body.top, order: it.order || 0, at: P.items[side].indexOf(it) }));
+    const before = (it) => lent.filter((x) => (x.y - it._y || x.order - (it.order || 0) || x.at - P.items[side].indexOf(it)) < 0).length;
+    for (const it of shown) if (/^(yours|back)$/.test(it.kind)) { const far = view?.spread && it._ar.left < view.middle; if (far || (skipBook && it.kind === 'yours')) { it.el.dataset.no = it.kind === 'yours' ? SIGNS[(own++ + before(it)) % SIGNS.length] : ++no; const m = it.last?.(); if (m) m.dataset.no = it.el.dataset.no; } else if (it.el.dataset.no) { delete it.el.dataset.no; const m = it.last?.(); if (m) delete m.dataset.no; } }
     const measure = () => shown.forEach((it) => { it._h = tall(it); });
     // Each beside its line or below the one before it; at the foot of a page the last ones rise as far as they must.
     const stack = () => {
