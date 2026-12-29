@@ -89,7 +89,7 @@ html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]) #hea
 html[data-nav="left"][data-rail-peek="true"] #head {
   transform: translateX(0);
   opacity: 1;
-  transition: transform 240ms var(--ease), opacity 180ms var(--ease), box-shadow 240ms var(--ease);
+  transition: transform var(--m-1, 120ms) var(--ease), opacity var(--m-1, 120ms) var(--ease), box-shadow var(--m-1, 120ms) var(--ease);
 }
 /* Never let top-bar quiet / writing / book-away opacity rules fight left-rail visibility */
 html[data-nav="left"].book-pages #head {
@@ -107,7 +107,7 @@ html[data-nav="left"] body.only-page #head {
 html[data-nav="left"] body.quiet #head > :is(#skip, #ways, .wordmark, #places, #tools),
 html[data-nav="left"] body.chrome-quiet #head > :is(#skip, #ways, .wordmark, #places, #tools),
 html[data-nav="left"] body.only-page #head > :not(#stamp) {
-  opacity: 1;
+  opacity: 1 !important;
   visibility: visible;
 }
 html[data-nav="left"] body.writing #head:not(:focus-within),

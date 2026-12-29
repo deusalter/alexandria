@@ -27,15 +27,22 @@ const SMALL_W = 1280; // at 1280x800 and 1024 the column overlays instead of pre
 const EDGE_PX = 5;
 const EDGE_REST_MS = 250; // pointer must rest at the edge with no button down before peeking
 const EDGE_MOVE_TOL = 4;
-const LEAVE_DELAY = 220;
+const LEAVE_DELAY = 180;
 
 let modeOverride = null; // ?nav=left|top in URL for testing/comparison
 let userFolded = false;
 let peeking = false;
+let peekHold = false;
+let railWakeRaf = 0;
+let railDownWhileAway = false;
+let railDismissedEvent = null;
 let enterTimer = 0;
 let leaveTimer = 0;
 let edgeX = -1;
 let edgeY = -1;
+let lastMouseX = -1;
+let lastMouseY = -1;
+let restAfterTurn = null;
 let pointerDown = false;
 let lastReleaseAt = 0;
 let lastTurnAt = 0;
@@ -169,16 +176,26 @@ export function setNavMode(next) {
   requestAnimationFrame(() => dispatchEvent(new Event('resize')));
 }
 
-function setPeek(on) {
+function setPeek(on, { hold = false } = {}) {
   if (!isLeft() || !isFolded()) on = false;
   clearTimeout(enterTimer);
   enterTimer = 0;
-  if (peeking === on) return;
-  peeking = on;
   clearTimeout(leaveTimer);
   leaveTimer = 0;
+  cancelAnimationFrame(railWakeRaf);
+  railWakeRaf = 0;
+  peekHold = Boolean(on && hold);
+  if (peeking === on) return;
+  peeking = on;
   syncRailState();
 }
+
+export function peekRail(on, opts) {
+  if (!isLeft()) return;
+  setPeek(on, opts);
+}
+
+export const justDismissedPeek = (e) => Boolean(e && e === railDismissedEvent);
 
 /** Toggles the left navigation column open or folded. */
 export function toggleFold(force) {
@@ -755,13 +772,22 @@ export function initRail() {
     };
   }
 
-  function isBusyReading() {
+  function leftStripW() {
+    if (!document.documentElement.classList.contains('book-pages')) return EDGE_PX;
+    const maxStrip = Math.round(52 * textZoom());
+    const col = document.querySelector('.book.turned .column');
+    if (!col) return maxStrip;
+    const colLeft = col.getBoundingClientRect().left;
+    return Math.max(24, Math.min(maxStrip, Math.floor(colLeft * 0.45)));
+  }
+
+  function isBusyReading(forBookStrip = false) {
     if (pointerDown) return true;
     const now = Date.now();
     if (now - lastReleaseAt < 300) return true;
-    if (now - lastTurnAt < 400) return true;
+    if (!forBookStrip && now - lastTurnAt < 400) return true;
     if (now - lastSelAt < 600) return true;
-    if (document.querySelector('.leaf-stage.active, .selbar:not([hidden])')) return true;
+    if (document.querySelector(forBookStrip ? '.selbar:not([hidden])' : '.leaf-stage.active, .selbar:not([hidden])')) return true;
     return false;
   }
 
@@ -772,24 +798,35 @@ export function initRail() {
     edgeY = -1;
   }
 
-  // Hover left edge to peek when folded: wait ~250 ms at rest with no button down,
-  // never while a page is turning or words are being marked.
+  // Hover left edge to peek when folded. In facing pages, moving into the left strip brings the bar on the next frame;
+  // a pointer merely resting there while turning pages by key never wakes it.
   document.addEventListener('mousemove', (e) => {
-    if (!isLeft()) return;
-    if (!isFolded()) return;
-    if (e.clientX <= EDGE_PX && !e.buttons && !isBusyReading()) {
+    if (lastMouseX >= 0 && Math.abs(e.clientX - lastMouseX) + Math.abs(e.clientY - lastMouseY) <= 3) return;
+    lastMouseX = e.clientX;
+    lastMouseY = e.clientY;
+    if (!isLeft() || !isFolded()) { restAfterTurn = null; return; }
+    if (restAfterTurn) {
+      if (Math.hypot(e.clientX - restAfterTurn.x, e.clientY - restAfterTurn.y) < 12) return;
+      restAfterTurn = null;
+    }
+    const bookPages = document.documentElement.classList.contains('book-pages');
+    if (e.clientX <= leftStripW() && !e.buttons && !isBusyReading(bookPages)) {
       clearTimeout(leaveTimer);
       leaveTimer = 0;
       if (!peeking) {
-        const moved = edgeX < 0 || Math.hypot(e.clientX - edgeX, e.clientY - edgeY) > EDGE_MOVE_TOL;
-        if (!enterTimer || moved) {
-          edgeX = e.clientX;
-          edgeY = e.clientY;
-          clearTimeout(enterTimer);
-          enterTimer = setTimeout(() => {
-            enterTimer = 0;
-            if (isLeft() && isFolded() && !peeking && !isBusyReading()) setPeek(true);
-          }, EDGE_REST_MS);
+        if (bookPages) {
+          if (!railWakeRaf) railWakeRaf = requestAnimationFrame(() => { railWakeRaf = 0; if (isLeft() && isFolded() && !peeking && !isBusyReading(true)) setPeek(true); });
+        } else {
+          const moved = edgeX < 0 || Math.hypot(e.clientX - edgeX, e.clientY - edgeY) > EDGE_MOVE_TOL;
+          if (!enterTimer || moved) {
+            edgeX = e.clientX;
+            edgeY = e.clientY;
+            clearTimeout(enterTimer);
+            enterTimer = setTimeout(() => {
+              enterTimer = 0;
+              if (isLeft() && isFolded() && !peeking && !isBusyReading()) setPeek(true);
+            }, EDGE_REST_MS);
+          }
         }
       }
       return;
@@ -798,12 +835,13 @@ export function initRail() {
     if (peeking) {
       const r = head.getBoundingClientRect();
       if (e.clientX <= r.right + 24) {
+        peekHold = false;
         clearTimeout(leaveTimer);
         leaveTimer = 0;
-      } else if (!leaveTimer && !menuOpen() && !head.contains(document.activeElement)) {
+      } else if (!peekHold && !leaveTimer && !menuOpen() && !head.contains(document.activeElement)) {
         leaveTimer = setTimeout(() => {
           leaveTimer = 0;
-          if (peeking && !menuOpen() && !head.contains(document.activeElement)) setPeek(false);
+          if (peeking && !peekHold && !menuOpen() && !head.contains(document.activeElement)) setPeek(false);
         }, LEAVE_DELAY);
       }
     }
@@ -813,10 +851,25 @@ export function initRail() {
   document.addEventListener('pointerdown', (e) => {
     pointerDown = true;
     cancelEdgeWait();
+    const bookPages = isLeft() && isFolded() && document.documentElement.classList.contains('book-pages');
+    railDownWhileAway = Boolean(bookPages && !peeking && e.button === 0 && e.clientX <= leftStripW() && !e.target?.closest?.('#finder, .menu, .ask-box, .dl-dock, .near-plate, .page-panel, .type-line, .goto-line, .word-leaf'));
+    if (railDownWhileAway) {
+      if (!railWakeRaf) railWakeRaf = requestAnimationFrame(() => { railWakeRaf = 0; setPeek(true, { hold: true }); });
+      return;
+    }
     if (e.target?.closest?.('.leaf-stage, .reading-body, .page.reading')) lastTurnAt = Date.now();
     if (!isLeft() || !peeking) return;
     if (head.contains(e.target) || e.target === edgeBtn) return;
+    if (document.body.classList.contains('book-away')) railDismissedEvent = e;
     setPeek(false);
+  }, true);
+  document.addEventListener('click', (e) => {
+    if (!railDownWhileAway) return;
+    if (e.target?.closest?.('#head, #rail-edge, .turner')) {
+      railDownWhileAway = false;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
   }, true);
   const onPointerRelease = () => {
     pointerDown = false;
@@ -838,13 +891,17 @@ export function initRail() {
   document.addEventListener('wheel', (e) => {
     if (isLeft() && isFolded() && e.target?.closest?.('.reading-body, .page.reading')) {
       lastTurnAt = Date.now();
+      restAfterTurn = lastMouseX >= 0 ? { x: lastMouseX, y: lastMouseY } : null;
       cancelEdgeWait();
     }
   }, { passive: true });
   document.addEventListener('keydown', (e) => {
+    railDownWhileAway = false;
     if (isLeft() && isFolded() && state.route?.surface === 'reader' && /^(ArrowLeft|ArrowRight|PageUp|PageDown| )$/.test(e.key)) {
       lastTurnAt = Date.now();
+      restAfterTurn = lastMouseX >= 0 ? { x: lastMouseX, y: lastMouseY } : null;
       cancelEdgeWait();
+      if (peeking) setPeek(false);
     }
   }, { passive: true });
 
