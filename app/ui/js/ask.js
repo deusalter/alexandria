@@ -794,12 +794,17 @@ export async function openQuickAsk() {
   const holder = { about, mark };
   quickAbout = about; quickAt = whereOf(about); quickHeld = holder;
   document.addEventListener('scroll', goesOn, { capture: true, passive: true });
+  const baseAnchor = anchorOf(about);
+  const quickClean = about.quote ? String(about.quote).replace(/\u00ad/g, '') : '';
+  const quickAnchor = baseAnchor && about.P && Number.isInteger(about.from) && about.from >= 0
+    ? { ...baseAnchor, start: about.from, ...(quickClean && (!about.blockRefs || about.blockRefs.length <= 1) ? { end: about.from + quickClean.length } : {}) }
+    : baseAnchor;
   holder.leaf = quick.startQuickAsk({
     agent,
     anchor: () => anchorRectOf(holder),
     bounds: () => pageBoundsOf(about.P, about, anchorRectOf(holder)),
     book: wholeOf(about)?.id,
-    anchorPayload: anchorOf(about),
+    anchorPayload: quickAnchor,
     place: about.place,
     from,
     onKeep(saved) {

@@ -1443,7 +1443,7 @@ html :is(.ex-card, .ex-leaf, .ex-leaf > .lf-body):focus { outline: none !importa
   border-bottom: var(--rule-w, 1px) var(--rule-style, solid) var(--rule);
 }
 .ex-head-left { display: flex; align-items: baseline; gap: var(--s-2); min-width: 0; }
-.ex-sig { font: var(--t-2)/1.3 var(--f-label); color: var(--ink); display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: 0; }
+.ex-sig { font: var(--t-2)/1.3 var(--f-label); color: var(--ink); display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: 0 .32em; }
 .ex-sig[data-agent=claude] .mk-name { color: var(--p-claude); }
 .ex-sig[data-agent=codex] .mk-name { color: var(--p-codex); }
 .ex-sig[data-agent=antigravity] .mk-name { color: var(--p-antigravity); }

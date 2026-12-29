@@ -480,6 +480,101 @@ try {
     assert.deepEqual(thrown, []);
   });
 
+  await runner.check('Quick question reuses an existing answer for the same question on the same words and offers Ask again', async () => {
+    const calls = [];
+    let replyNum = 0;
+    await page.route('**/api/summon', async (r) => {
+      const body = r.request().postDataJSON();
+      calls.push(body);
+      replyNum += 1;
+      const text = `Shingle reply #${replyNum}: coarse rounded beach gravel.`;
+      const sse = [
+        `event: started\ndata: ${JSON.stringify({ threadId: null, turnId: 'qk-' + replyNum, agent: 'claude' })}\n\n`,
+        `event: delta\ndata: ${JSON.stringify({ text })}\n\n`,
+        `event: done\ndata: ${JSON.stringify({
+          turn: { id: 'qk-' + replyNum, by: 'claude', model: 'claude-haiku-5-5-20260401', text, status: 'done' },
+          route: { tier: 'quick', kind: 'define', strongerModel: null, strongerLabel: null },
+        })}\n\n`,
+      ].join('');
+      await r.fulfill({ status: 200, contentType: 'text/event-stream', body: sse });
+    });
+
+    const selectWord = async (word) => {
+      await page.waitForFunction((w) => [...document.querySelectorAll('.book [data-block]')].some((b) => (b._text || '').replace(/\u00ad/g, '').includes(w)), word).catch(async () => {
+        const dump = await page.evaluate(() => ({ hash: location.hash, blocks: [...document.querySelectorAll('.book [data-block]')].map((b) => b._text || b.textContent).slice(0, 4) }));
+        throw new Error(`Could not find "${word}" in reader blocks: ${JSON.stringify(dump)}`);
+      });
+      await page.evaluate(async (w) => {
+        const { rangeOf } = await import('/ui/reader/offsets.js');
+        const blk = [...document.querySelectorAll('.book [data-block]')].find((b) => (b._text || '').replace(/\u00ad/g, '').includes(w));
+        const clean = blk._text.replace(/\u00ad/g, '');
+        const cleanStart = clean.indexOf(w);
+        let start = 0, end = 0, seen = 0;
+        for (let i = 0; i < blk._text.length; i++) {
+          if (blk._text[i] === '\u00ad') continue;
+          if (seen === cleanStart) start = i;
+          seen++;
+          if (seen === cleanStart + w.length) { end = i + 1; break; }
+        }
+        const r = rangeOf(blk, start, end);
+        const s = getSelection();
+        s.removeAllRanges();
+        s.addRange(r);
+      }, word);
+    };
+
+    await open(`reader/${work.id}`, 'mordant', 'day');
+    await page.waitForSelector('[data-block]');
+
+    // 1. Look up "bell", then open Quick question on the same word -> 1 agent call
+    await selectWord('bell');
+    await page.keyboard.press('w');
+    await page.waitForSelector('.word-leaf');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.word-leaf', { state: 'detached' });
+    await selectWord('bell');
+    await page.keyboard.press('Shift+A');
+    await page.waitForSelector('.qk-leaf .qk-line:focus');
+    await page.fill('.qk-leaf .qk-line', 'What is this bell?');
+    await page.press('.qk-leaf .qk-line', 'Enter');
+    await page.waitForSelector('.qk-leaf .qk-ans:has-text("Shingle reply #1")');
+    assert.equal(calls.length, 1, 'first quick question fires one agent call');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.qk-leaf', { state: 'detached' });
+
+    // 2. Same question on the very same words -> reuses answer with ZERO second agent call, shows Ask again
+    await selectWord('bell');
+    await page.keyboard.press('Shift+A');
+    await page.waitForSelector('.qk-leaf .qk-line:focus');
+    await page.fill('.qk-leaf .qk-line', 'What is this bell?');
+    await page.press('.qk-leaf .qk-line', 'Enter');
+    await page.waitForSelector('.qk-leaf .qk-ans:has-text("Shingle reply #1")');
+    assert.equal(calls.length, 1, 'same quick question on same words must make no second agent call');
+    assert.equal(await page.locator('.qk-leaf .qk-again').textContent(), 'Ask again');
+
+    // 3. Pressing Ask again fires a fresh call
+    await page.locator('.qk-leaf .qk-again').click();
+    await page.waitForSelector('.qk-leaf .qk-ans:has-text("Shingle reply #2")');
+    assert.equal(calls.length, 2, 'Ask again triggers a fresh agent call');
+
+    // 4. Keep it, reload the page (emptying session cache), ask again -> still reuses from archive with 0 calls
+    await page.locator('.qk-leaf .qk-keep').click();
+    await page.waitForFunction(() => document.querySelector('.qk-leaf .qk-keep')?.textContent === 'Kept');
+    await open(`reader/${work.id}`, 'mordant', 'day');
+    await page.waitForSelector('[data-block]');
+    await selectWord('bell');
+    await page.keyboard.press('Shift+A');
+    await page.waitForSelector('.qk-leaf .qk-line:focus');
+    await page.fill('.qk-leaf .qk-line', 'What is this bell?');
+    await page.press('.qk-leaf .qk-line', 'Enter');
+    await page.waitForSelector('.qk-leaf .qk-ans:has-text("Shingle reply #2")');
+    assert.equal(calls.length, 2, 'kept quick question reuses saved answer after reload with no agent call');
+    assert.equal(await page.locator('.qk-leaf .qk-again').textContent(), 'Ask again');
+    assert.equal(await page.locator('.qk-leaf .qk-keep').textContent(), 'Kept');
+    await page.keyboard.press('Escape');
+    await page.unroute('**/api/summon');
+  });
+
   await runner.check('Settings -> Agents shows today usage in plain words and never uses forbidden jargon', async () => {
     await open('settings/agents', 'mordant', 'day');
     await page.waitForSelector('.set-agent[data-agent="claude"]');
