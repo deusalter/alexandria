@@ -606,10 +606,11 @@ export function makeFlow(scroller, o) {
         if (it.el.classList.contains('under')) continue;
         if (it.el.matches('.gloss:is([data-taken], [data-two]), .cf')) {
           if (!it.el.querySelector(':scope > .edge-sign-btn')) {
+            const asked = it.el.querySelector('.mk-asked')?.textContent?.trim();
             const who = it.el.querySelector('.who')?.textContent?.trim();
             const label = it.el.matches('.cf')
               ? (it.el.getAttribute('aria-label') || 'Open returning note')
-              : (who ? `Open ${who}` : 'Open agent note');
+              : (asked || (who ? `Open ${who}` : 'Open agent note'));
             const btn = h('button', {
               type: 'button',
               class: 'edge-sign-btn',
