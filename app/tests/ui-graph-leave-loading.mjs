@@ -93,7 +93,7 @@ try {
       await page.route('**/api/corpus.js*', (r) =>
         r.fulfill({ status: 200, contentType: 'application/javascript', body: '/* empty corpus */' }),
       );
-      await page.goto(`${srv.baseUrl}/ui/graphs/${gid}/index.html?embed=1&hosted=1&calm=0`, { waitUntil: 'load' });
+      await page.goto(`${srv.baseUrl}/ui/graphs/${gid}/index.html?embed=1&hosted=1&calm=0&hour=12`, { waitUntil: 'load' });
       await page.waitForTimeout(250);
       const after1 = await page.evaluate(() => ({
         rafs: window.__rafCount(),

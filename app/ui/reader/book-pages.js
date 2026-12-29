@@ -2,9 +2,10 @@
 // refined smoothly in idle slices (< 50ms, never while a leaf turns), cached per book + type + window,
 // and monotonically anchored so the page under your eyes never jumps.
 import { rangeOf } from './offsets.js';
+import { hyphenatorHere } from './hyphenate.js';
 
-const CACHE_PREFIX = 'ax.bookpages.v1.';
-const CACHE_LIMIT = 4;
+import { cachedCount, calibratedCpp as computeCalibratedCpp, charsPerPage, countKey, estimatePages, keepCount } from '../js/places/book-pages-count.js';
+
 const IDLE_DELAY = 1800;
 const SLICE_BUDGET_MS = 12;
 const MAX_DOM_BLOCKS = 420;
@@ -39,23 +40,12 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
   let backCap = null;
 
   function calibratedCpp() {
-    let sumChars = 0, sumBody = 0;
-    for (let i = 0; i < C; i++) {
-      if (exact[i] != null && exact[i] >= 2) {
-        sumChars += chars[i];
-        sumBody += Math.max(0.5, exact[i] - (i === 0 ? 0.55 : 0.30));
-      }
-    }
-    if (sumBody < 2) return baseCpp;
-    const obs = clamp(sumChars / sumBody, baseCpp * 0.5, baseCpp * 1.8);
-    const w = Math.min(1, sumBody / 12);
-    return baseCpp * (1 - w) + obs * w;
+    return computeCalibratedCpp(chars, exact, baseCpp);
   }
 
   function estimate(i, cpp = calibratedCpp()) {
     if (hint[i] != null) return hint[i];
-    const head = (i === 0 ? 0.55 : 0.35) * cpp;
-    return Math.max(1, Math.ceil((chars[i] + head) / cpp));
+    return estimatePages(chars[i], i, cpp);
   }
 
   function best(i, cpp = calibratedCpp()) {
@@ -354,15 +344,16 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
 }
 
 /**
- * Browser controller wiring createPageModel to flow, localStorage cache, idle offscreen measurement,
+ * Browser controller wiring createPageModel to flow, archive cache, idle offscreen measurement,
  * and printed-page lookup (EPUB page-list / PDF pages).
  */
-export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
+export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
   const chapters = book.chapters;
-  const totalChars = chapters.reduce((s, c) => s + (c.chars || 1), 0);
-  const cacheKey = CACHE_PREFIX + book.work.id;
+  const textLength = () => chapters.reduce((s, c) => s + (c.chars || 1), 0);
+  let contextKey, lastSaved;
   const model = createPageModel(chapters);
   let dead = false;
+  let totalChars = textLength();
   let currentKey = '';
   let lastChapterId = null;
   let idleTimer = 0;
@@ -374,22 +365,23 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
   let measuredSinceSave = 0;
   let estimatedInIdle = new Set();
   let seenPrintPages = Boolean(book.work.pageCount) || chapters.some((c) => c.page || c.pageLabel);
+  let breaks = new Map();
+  let breaksSig = new Map();
+  let breaksMode = new Map();
+
+  function scrollerReady() {
+    const sc = flow.scroller;
+    if (sc && !sc.isConnected) return false;
+    const g = flow.geo;
+    return Boolean(g && g.W > 0 && g.H > 0);
+  }
 
   function setMetrics() {
     return flow.geo?.setPage || flow.geo || null;
   }
 
-  function geoCpp() {
-    const sp = setMetrics();
-    if (!sp) return 1800;
-    const lines = Math.max(6, Math.floor(sp.pageH / Math.max(1, sp.line)));
-    const charsPerLine = Number(sp.shownChars) || (sp.measure / Math.max(1, sp.avg || 10)) || 60;
-    const cpl = Math.max(20, charsPerLine * 0.78);
-    const cpp = lines * cpl;
-    return Number.isFinite(cpp) ? Math.max(200, cpp) : 1800;
-  }
-
   function layoutKey() {
+    if (!scrollerReady()) return '';
     const sp = setMetrics(), t = flow.type;
     if (!sp) return '';
     // Shared across Pages, Scrolled, and Full screen: one place, one set-page count at the present type.
@@ -402,33 +394,115 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
     return `${mode}:${mPx}x${hPx}:${r}:${l}:${t.edge}:${face}:${chapters.length}:${totalChars}`;
   }
 
-  function readCache(sig) {
-    if (!local || !sig) return null;
-    try {
-      const raw = local.getItem(cacheKey);
-      if (!raw) return null;
-      const data = JSON.parse(raw);
-      const arr = data?.map?.[sig];
-      return Array.isArray(arr) && arr.length === chapters.length ? arr : null;
-    } catch { return null; }
+  function writeCache(layout, { flushing = false } = {}) {
+    if (!layout || layout !== currentKey || !contextKey || (!flushing && !scrollerReady())) return;
+    const exact = model.snapshot();
+    const pages = model.complete ? exact.slice() : chapters.map((_, i) => model.chapterPages(i));
+    const keptBreaks = breaks.size ? Object.fromEntries([...breaks.entries()].slice(-64)) : undefined;
+    const stamp = JSON.stringify([pages, exact, keptBreaks || null]);
+    if (stamp === lastSaved) return;
+    lastSaved = stamp;
+    keepCount({ id: book.work.id, key: contextKey, layout, pages, exact, ...(keptBreaks ? { breaks: keptBreaks } : {}) });
   }
 
-  function writeCache(sig) {
-    if (!local || !sig) return;
-    try {
-      let data = { order: [], map: {} };
-      try {
-        const raw = local.getItem(cacheKey);
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (parsed && Array.isArray(parsed.order) && parsed.map) data = parsed;
+  function columnBreaksOf(P) {
+    const g = flow.geo;
+    const blocks = P.chapter?.blocks;
+    if (!g || !blocks?.length || !P.col?.isConnected) return null;
+    const ownPages = Math.max(1, P.wordPages || P.pages || 1);
+    if (ownPages <= 1) return [];
+    const stride = g.measure + g.fold;
+    const cRect = P.col.getBoundingClientRect();
+    const scroll = P.col.scrollLeft;
+    const rtl = getComputedStyle(P.col).direction === 'rtl';
+    const colOf = (r) => {
+      const from = rtl ? cRect.right - r.right - scroll : r.left - cRect.left + scroll;
+      return clamp(Math.floor((from + 2) / stride), 0, ownPages - 1);
+    };
+    const out = new Array(ownPages - 1).fill(null);
+    let nextPage = 1;
+    for (let i = 0; i < blocks.length && nextPage < ownPages; i++) {
+      const entry = P.blocks.get(blocks[i].id);
+      const el = entry?.el;
+      if (!el || entry.skipped) continue;
+      const rects = el.getClientRects();
+      if (!rects.length) continue;
+      const c0 = colOf(rects[0]);
+      const c1 = colOf(rects[rects.length - 1]);
+      while (nextPage < ownPages && c0 >= nextPage) {
+        out[nextPage - 1] = [i, 0];
+        nextPage++;
+      }
+      const textLen = el._text ? el._text.length : 0;
+      while (nextPage < ownPages && c1 >= nextPage) {
+        if (textLen <= 1) {
+          out[nextPage - 1] = [i, 0];
+          nextPage++;
+          continue;
         }
-      } catch {}
-      data.map[sig] = model.snapshot();
-      data.order = [sig, ...data.order.filter((k) => k !== sig)].slice(0, CACHE_LIMIT);
-      for (const k of Object.keys(data.map)) if (!data.order.includes(k)) delete data.map[k];
-      local.setItem(cacheKey, JSON.stringify(data));
-    } catch {}
+        let lo = 0, hi = textLen - 1, ans = textLen - 1;
+        while (lo <= hi) {
+          const mid = (lo + hi) >> 1;
+          const r = rangeOf(el, mid, mid + 1)?.getClientRects()[0];
+          if (r && colOf(r) >= nextPage) { ans = mid; hi = mid - 1; }
+          else lo = mid + 1;
+        }
+        out[nextPage - 1] = [i, ans];
+        nextPage++;
+      }
+    }
+    while (nextPage < ownPages) {
+      out[nextPage - 1] = [blocks.length, 0];
+      nextPage++;
+    }
+    return out;
+  }
+
+  function scrolledBreaksOf(P) {
+    const g = flow.geo;
+    const blocks = P.chapter?.blocks;
+    if (!g || !blocks?.length || !P.page?.isConnected) return null;
+    const idx = model.indexOf(P.id);
+    const chPages = idx >= 0 ? Math.max(1, model.chapterPages(idx)) : 1;
+    if (chPages <= 1) return [];
+    const endH = P.end?.isConnected ? P.end.offsetHeight + g.line * 3 : 0;
+    const far = Math.max(0, P.page.offsetHeight - endH - g.H);
+    if (far <= 0) return null;
+    const out = new Array(chPages - 1).fill(null);
+    let nextPage = 1;
+    for (let i = 0; i < blocks.length && nextPage < chPages; i++) {
+      const entry = P.blocks.get(blocks[i].id);
+      const el = entry?.el;
+      if (!el || entry.skipped) continue;
+      const targetTop = Math.max(0, el.offsetTop - g.H * 0.28);
+      const pg = Math.round(clamp(targetTop / far, 0, 1) * (chPages - 1));
+      while (nextPage < chPages && pg >= nextPage) {
+        out[nextPage - 1] = [i, 0];
+        nextPage++;
+      }
+    }
+    while (nextPage < chPages) {
+      out[nextPage - 1] = [blocks.length, 0];
+      nextPage++;
+    }
+    return out;
+  }
+
+  function capture(P = flow.active) {
+    if (dead || !P?.page?.isConnected || !flow.geo || !scrollerReady()) return;
+    ensureLayout();
+    if (!currentKey) return;
+    const mode = flow.type.turned ? 't' : 's';
+    // Never downgrade exact turned-page column breaks with scrolled estimates.
+    if (mode === 's' && breaksMode.get(P.id) === 't') return;
+    const sig = `${currentKey}|${mode}|${P.wordPages || P.pages || 1}|${P.col?.scrollWidth || 0}|${P.page?.offsetHeight || 0}`;
+    if (breaksSig.get(P.id) === sig) return;
+    const b = mode === 't' ? columnBreaksOf(P) : scrolledBreaksOf(P);
+    if (!b) return;
+    breaks.set(P.id, b);
+    breaksSig.set(P.id, sig);
+    breaksMode.set(P.id, mode);
+    writeCache(currentKey);
   }
 
   function cancelIdle(deferCleanup = false) {
@@ -463,17 +537,22 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
     if (measureBox && measureBox.isConnected) return measureBox;
     const sp = setMetrics(), t = flow.type;
     const activeCol = flow.active?.col;
-    const cs = activeCol ? getComputedStyle(activeCol) : null;
+    const activeBlk = activeCol?.querySelector('p.blk') || activeCol;
+    const cs = activeBlk ? getComputedStyle(activeBlk) : null;
     const col = document.createElement('div');
     const box = document.createElement('div');
     box.setAttribute('aria-hidden', 'true');
     box.inert = true;
+    const docLang = flow.active?.own?.lang || book.lang || 'en';
+    const docDir = flow.active?.own?.dir || 'ltr';
     // Neutral offscreen container with strict containment and no .page/.book/.blk classes
     // so measuring idle chapters never invalidates theme or :has(.book) rules on the live chapter.
     box.style.cssText = 'position:fixed;left:-100000px;top:-100000px;visibility:hidden;pointer-events:none;contain:strict;z-index:-1;overflow:hidden;';
     box.style.width = sp.measure + 'px';
     box.style.height = sp.pageH + 'px';
-    col.style.cssText = 'box-sizing:border-box;margin:0;padding:0;column-fill:auto;word-break:normal;overflow-wrap:break-word;';
+    col.lang = docLang;
+    col.dir = docDir;
+    col.style.cssText = 'box-sizing:border-box;margin:0;padding:0;column-fill:auto;word-break:normal;overflow-wrap:break-word;text-align-last:start;widows:2;orphans:2;';
     col.style.width = sp.measure + 'px';
     col.style.height = sp.pageH + 'px';
     col.style.columnWidth = sp.measure + 'px';
@@ -483,12 +562,18 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
     col.style.lineHeight = sp.line + 'px';
     col.style.fontWeight = cs?.fontWeight || '400';
     if (cs?.fontSizeAdjust && cs.fontSizeAdjust !== 'none') col.style.fontSizeAdjust = cs.fontSizeAdjust;
+    if (cs?.fontOpticalSizing) col.style.fontOpticalSizing = cs.fontOpticalSizing;
+    if (cs?.fontKerning) col.style.fontKerning = cs.fontKerning;
+    if (cs?.fontVariantNumeric && cs.fontVariantNumeric !== 'normal') col.style.fontVariantNumeric = cs.fontVariantNumeric;
+    if (cs?.fontFeatureSettings && cs.fontFeatureSettings !== 'normal') col.style.fontFeatureSettings = cs.fontFeatureSettings;
+    if (cs?.fontVariationSettings && cs.fontVariationSettings !== 'normal') col.style.fontVariationSettings = cs.fontVariationSettings;
     col.style.letterSpacing = cs?.letterSpacing || 'normal';
-    col.style.wordSpacing = cs?.wordSpacing || 'normal';
+    col.style.wordSpacing = t.edge === 'ragged' ? 'normal' : (typeof flow.geo?.close === 'number' ? flow.geo.close + 'em' : (cs?.wordSpacing || 'normal'));
     col.style.textAlign = t.edge === 'ragged' ? 'start' : 'justify';
-    col.style.hyphens = t.edge === 'ragged' ? 'none' : 'auto';
+    col.style.hyphens = t.edge === 'ragged' ? 'none' : 'manual';
     box.append(col);
     box._col = col;
+    box._indent = (cs?.getPropertyValue('--indent') || '').trim() || '1.35em';
     document.body.append(box);
     measureBox = box;
     return box;
@@ -519,42 +604,101 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
     const box = ensureMeasureBox();
     const col = box._col;
     const ch = chapters[idx];
+    const chLang = ch.lang || flow.active?.own?.lang || book.lang || 'en';
+    col.lang = chLang;
+    const hy = flow.type.edge === 'ragged' ? null : hyphenatorHere(chLang);
+    const soften = (s) => (hy ? hy.soften(s) : s);
+    const indent = box._indent || '1.35em';
     const frag = document.createDocumentFragment();
     const head = document.createElement('div');
-    const headLines = idx === 0 ? 7 : 5;
-    const headH = Math.max(sp.line * headLines, Math.round(sp.line * (headLines + (ch.title && ch.title.length > 36 ? 1 : 0))));
-    head.style.cssText = `height:${headH}px;margin:0 0 ${sp.line}px;break-inside:avoid;`;
+    const padTop = Math.min(sp.line * 3, sp.pageH * 0.16);
+    const titleLines = ch.title ? Math.max(1, Math.ceil(ch.title.length / 24)) : 1;
+    const rawHead = padTop + sp.line * (idx === 0 ? 7.5 + titleLines : 2.5 + titleLines) + sp.line * 2;
+    const headH = Math.ceil(rawHead / Math.max(1, sp.line)) * sp.line;
+    head.style.cssText = `height:${headH}px;margin:0;break-inside:avoid;`;
     frag.append(head);
 
-    let firstPara = true;
-    for (const b of blocks) {
+    let noIndent = true;
+    const elsByIdx = new Array(blocks.length).fill(null);
+    for (let i = 0; i < blocks.length; i++) {
+      const b = blocks[i];
       if (b.duplicateTitle) continue;
       if (b.page || b.pageLabel || b.pageBreaks?.length) seenPrintPages = true;
+      let el = null;
       if (b.kind === 'h') {
-        const el = document.createElement('div');
-        el.style.cssText = `margin:${sp.line}px 0 ${Math.round(sp.line * 0.5)}px;font-weight:600;break-after:avoid;`;
+        el = document.createElement('div');
+        el.style.cssText = `margin:${Math.round(sp.line * 1.6)}px 0 ${Math.round(sp.line * 0.4)}px;font-weight:600;text-align:start;text-indent:0;break-after:avoid;`;
         el.textContent = blockText(b);
-        frag.append(el);
+        noIndent = true;
+      } else if (b.kind === 'break') {
+        el = document.createElement('div');
+        el.style.cssText = `height:${sp.line * 2}px;`;
+        noIndent = true;
       } else if (b.kind === 'verse' || Array.isArray(b.lines)) {
-        const st = document.createElement('div');
-        st.style.cssText = `margin:${Math.round(sp.line * 0.5)}px 0;white-space:pre-wrap;`;
-        st.textContent = (b.lines || []).map((l) => (typeof l === 'string' ? l : l.text || '')).join('\n');
-        frag.append(st);
+        el = document.createElement('div');
+        el.style.cssText = `margin:${sp.line}px 0;white-space:pre-wrap;text-align:start;text-indent:0;break-inside:avoid;`;
+        el.textContent = (b.lines || []).map((l) => (typeof l === 'string' ? l : l.text || '')).join('\n');
+        noIndent = false;
       } else if (b.picture || b.kind === 'fig' || b.kind === 'pdf-page') {
-        const fig = document.createElement('div');
-        fig.style.cssText = `margin:${sp.line}px 0;height:${Math.min(sp.pageH * 0.65, 320)}px;break-inside:avoid;`;
-        frag.append(fig);
+        el = document.createElement('div');
+        el.style.cssText = `margin:${sp.line}px 0;height:${Math.min(sp.pageH * 0.65, 320)}px;break-inside:avoid;`;
+        noIndent = true;
+      } else if (b.kind === 'quote') {
+        el = document.createElement('p');
+        el.style.cssText = `margin:${Math.round(sp.line * 0.5)}px 1.9em;font-size:0.94em;text-indent:0;`;
+        el.textContent = soften(blockText(b));
+        noIndent = false;
       } else {
-        const p = document.createElement('p');
-        p.style.cssText = firstPara ? 'margin:0;text-indent:0;' : 'margin:0;text-indent:1.5em;';
-        firstPara = false;
-        p.textContent = blockText(b);
-        frag.append(p);
+        el = document.createElement('p');
+        el.style.cssText = noIndent ? 'margin:0;text-indent:0;' : `margin:0;text-indent:${indent};`;
+        noIndent = false;
+        el.textContent = soften(blockText(b));
       }
+      elsByIdx[i] = el;
+      frag.append(el);
     }
     col.replaceChildren(frag);
     const one = sp.measure + sp.fold;
-    return { count: Math.max(1, Math.round((col.scrollWidth + sp.fold) / one)), exact: true };
+    const count = Math.max(1, Math.round((col.scrollWidth + sp.fold) / one));
+    if (count > 1 && !breaks.has(ch.id) && book.marks?.(ch.id, blocks)?.length) {
+      const cRect = col.getBoundingClientRect();
+      const rtl = getComputedStyle(col).direction === 'rtl';
+      const colOf = (r) => clamp(Math.floor(((rtl ? cRect.right - r.right : r.left - cRect.left) + 2) / one), 0, count - 1);
+      const out = new Array(count - 1).fill(null);
+      let nextPage = 1;
+      for (let i = 0; i < elsByIdx.length && nextPage < count; i++) {
+        const el = elsByIdx[i];
+        if (!el) continue;
+        const rects = el.getClientRects();
+        if (!rects.length) continue;
+        const c0 = colOf(rects[0]);
+        const c1 = colOf(rects[rects.length - 1]);
+        while (nextPage < count && c0 >= nextPage) { out[nextPage - 1] = [i, 0]; nextPage++; }
+        const textNode = el.firstChild;
+        const rawText = blockText(blocks[i]);
+        while (nextPage < count && c1 >= nextPage) {
+          if (!textNode || textNode.nodeType !== 3 || textNode.length <= 1) { out[nextPage - 1] = [i, 0]; nextPage++; continue; }
+          let lo = 0, hi = textNode.length - 1, ans = textNode.length - 1;
+          const rng = document.createRange();
+          while (lo <= hi) {
+            const mid = (lo + hi) >> 1;
+            rng.setStart(textNode, mid);
+            rng.setEnd(textNode, mid + 1);
+            const r = rng.getClientRects()[0];
+            if (r && colOf(r) >= nextPage) { ans = mid; hi = mid - 1; }
+            else lo = mid + 1;
+          }
+          // Strip soft-hyphen offset shift so offset matches raw block text.
+          const rawOff = hy ? textNode.data.slice(0, ans).replaceAll('\u00AD', '').length : ans;
+          out[nextPage - 1] = [i, Math.min(rawText.length, rawOff)];
+          nextPage++;
+        }
+      }
+      while (nextPage < count) { out[nextPage - 1] = [blocks.length, 0]; nextPage++; }
+      breaks.set(ch.id, out);
+      breaksMode.set(ch.id, 'i');
+    }
+    return { count, exact: true };
   }
 
   function hasIdleWork() {
@@ -562,7 +706,7 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
   }
 
   function scheduleIdle() {
-    if (dead || refining || model.complete || chapters.length <= 1 || !hasIdleWork()) return;
+    if (dead || refining || model.complete || !hasIdleWork()) return;
     clearTimeout(idleTimer);
     idleTimer = setTimeout(() => {
       idleTimer = 0;
@@ -582,7 +726,8 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
 
   async function startIdleRefine() {
     const runKey = currentKey;
-    if (!runKey || dead || refining || model.complete) return;
+    const sc = flow.scroller;
+    if (!runKey || dead || refining || model.complete || (sc && (!sc.isConnected || sc.clientWidth < 1 || sc.clientHeight < 1))) return;
     refining = true;
     measuredSinceSave = 0;
     try {
@@ -607,7 +752,7 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
 
     const runSlice = (deadline) => {
       idleHandle = 0;
-      if (dead || runKey !== currentKey) { refining = false; removeMeasureBox(); return; }
+      if (dead || runKey !== currentKey || !scrollerReady()) { refining = false; removeMeasureBox(); return; }
       if (isBusy?.()) {
         // Never measure while a leaf is turning or user is interacting.
         refining = false;
@@ -641,7 +786,7 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
         // Always yield after measuring at least one chapter so frames stay smooth (< 50ms).
         if (performance.now() - sliceStart >= 6) break;
       }
-      if (measuredSinceSave >= 12 || (!queue.length && measuredSinceSave > 0)) {
+      if (queue.length && measuredSinceSave >= 12) {
         writeCache(runKey);
         measuredSinceSave = 0;
       }
@@ -650,8 +795,9 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
       } else {
         refining = false;
         removeMeasureBox();
-        if (model.commitAfter()) onUpdate?.();
-        else onUpdate?.();
+        model.commitAfter();
+        writeCache(runKey);
+        onUpdate?.();
       }
     };
 
@@ -666,14 +812,23 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
     estimatedInIdle = new Set();
     const activeId = flow.active?.id || null;
     const activeIdx = activeId ? model.indexOf(activeId) : -1;
-    const cached = readCache(sig);
-    model.reset({ cpp: geoCpp(), cached, keepIndex: activeIdx });
+    contextKey = countKey(book.work);
+    const row = cachedCount(book.work, chapters.length, sig);
+    breaks = new Map(Object.entries(row?.breaks || {}));
+    breaksSig = new Map();
+    breaksMode = new Map();
+    lastSaved = row && JSON.stringify([row.pages, row.exact, row.breaks || null]);
+    const cached = row?.exact;
+    model.reset({ cpp: charsPerPage(book.work), cached, keepIndex: activeIdx });
     return true;
   }
 
   function exactPagesOf(P) {
     if (!P) return { count: 1, exact: false };
-    if (flow.type.turned) return { count: Math.max(1, P.wordPages || P.pages || 1), exact: true };
+    // A chapter actually laid out in turned pages always gives the real count (replaces any earlier quiet offscreen count).
+    if (flow.type.turned && P.page?.isConnected && (P.wordPages || P.pages)) {
+      return { count: Math.max(1, P.wordPages || P.pages || 1), exact: true };
+    }
     const idx = model.indexOf(P.id);
     const cached = idx >= 0 ? model.exactOf(idx) : null;
     if (cached != null) return { count: cached, exact: true };
@@ -696,7 +851,7 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
   // Called when a chapter becomes active or is measured/settled.
   // reason: 'open' | 'step-forward' | 'step-back' | 'jump' | 'goto' | 'settle' | 'reflow'
   function sync(P = flow.active, reason = 'settle') {
-    if (dead || !P || !flow.geo) return;
+    if (dead || !P || !flow.geo || !scrollerReady()) return;
     detectPrintInPage(P);
     const layoutChanged = ensureLayout();
     const idx = model.indexOf(P.id);
@@ -715,13 +870,18 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
     }
     lastChapterId = P.id;
     const prevCached = model.exactCount;
+    const prevExact = model.exactOf(idx);
+    const prevTotal = model.total;
     if (measured.exact) {
       estimatedInIdle.delete(idx);
       model.record(idx, measured.count, kind);
     } else {
       model.recordEstimate(idx, measured.count, kind);
     }
-    if (model.exactCount !== prevCached || (layoutChanged && model.exactCount > 0)) writeCache(currentKey);
+    const reconciled = measured.exact && prevExact !== measured.count;
+    if (P.chapter?.marks?.length) capture(P);
+    if (model.exactCount !== prevCached || reconciled || layoutChanged || kind !== 'active') writeCache(currentKey);
+    if (reconciled && model.total !== prevTotal) onUpdate?.();
     if (!model.complete) scheduleIdle();
   }
 
@@ -924,6 +1084,25 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
         return formatPage(chStart + clamp(pg, 0, chPages - 1));
       }
     }
+    const chBreaks = breaks.get(place.textId);
+    if (Array.isArray(chBreaks) && place.block) {
+      const blocks = book.blocksOf?.(place.textId);
+      let blockIdx = blocks ? blocks.findIndex((b) => b?.id === place.block) : -1;
+      if (blockIdx < 0) {
+        const blkNum = parseInt(String(place.block).split(':')[1] || '', 10);
+        if (Number.isFinite(blkNum) && blkNum > 0) blockIdx = blkNum - 1;
+      }
+      if (blockIdx >= 0) {
+        const off = Math.max(0, Number(place.at ?? place.start) || 0);
+        let localCol = 0;
+        for (let i = 0; i < chBreaks.length; i++) {
+          const [bi, bo] = chBreaks[i];
+          if (blockIdx > bi || (blockIdx === bi && off >= bo)) localCol = i + 1;
+          else break;
+        }
+        return formatPage(chStart + clamp(localCol, 0, chPages - 1));
+      }
+    }
     const f = place.frac != null ? place.frac : book.blockFraction?.(place.textId, place.block, place.at ?? place.start ?? 0) ?? 0;
     return formatPage(chStart + Math.min(chPages - 1, Math.floor(clamp(f, 0, 0.9999) * chPages)));
   }
@@ -940,7 +1119,13 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
   }
 
   return {
+    refreshText(P) {
+      // OCR can replace a picture with words without changing the window or type.
+      totalChars = textLength();
+      sync(P, 'open');
+    },
     sync,
+    capture,
     position,
     folioPair,
     bedFolios,
@@ -956,6 +1141,6 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
     get certain() { return model.certain; },
     get exactCount() { return model.exactCount; },
     pause,
-    destroy() { dead = true; cancelIdle(false); },
+    destroy() { writeCache(currentKey, { flushing: true }); dead = true; cancelIdle(false); },
   };
 }
