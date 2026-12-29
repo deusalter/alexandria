@@ -488,7 +488,7 @@ export function makeNotes(o) {
     const s = getSelection(); s.removeAllRanges(); s.addRange(r);
   }
   function over() {
-    if (dead || dragging || !host.isConnected) return;
+    if (dead || dragging || !o.scroller?.isConnected) return;
     const s = getSelection(), n = s.anchorNode && (s.anchorNode.nodeType === 1 ? s.anchorNode : s.anchorNode.parentElement);
     if (!s.rangeCount || s.isCollapsed || n?.closest(EDIT) || !n?.closest('.column')) { light(null); if (!held) hide(); return; }
     const sel = current(); if (!sel || o.byKey?.()) return hide();   // the keyboard has its keys for these
