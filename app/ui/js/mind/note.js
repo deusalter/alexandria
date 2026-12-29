@@ -13,7 +13,7 @@ import { store } from '../store.js';
 import { coming, slot } from '../themes.js';
 import { dayAt, iso, toDay } from './daybook.js';
 import { noteRule } from '../project-rules.js';
-import { HOME, ask, b, called, enc, fileName, forget, isNote, linksFollowed, markMovingAway, movesAhead, newName, nowOpen, parent, renameInLevels, startMoving, stem, throwAway, toFolder, toNote, lastWroteMoved, wasIn, wroteIn, justMade, savedNoteScroll, saveNoteScroll } from './folders.js';
+import { HOME, ask, b, called, enc, fileName, forget, isNote, linksFollowed, markMovingAway, movesAhead, newName, nowOpen, parent, renameInLevels, startMoving, stem, syncNoteTitle, throwAway, toFolder, toNote, lastWroteMoved, wasIn, wroteIn, justMade, savedNoteScroll, saveNoteScroll } from './folders.js';
 import { comeBack, keeps, leaves, patience, renamed, sayIn } from './keeping.js';
 import { backlinkList, margin, sameName } from './margin.js';
 import { FILM, player, SOUND, tableOf, VALUES } from './media.js';
@@ -65,7 +65,10 @@ export async function note(P, at) {
   if (P.path && !mine && n.path && n.path !== P.path) return lead(n.path, { replace: true }, at); // a card of a canvas had the name it has in the vault: what you write goes to the one it has here
   if (P.path && (!isNote(P.path) || n.content == null)) return file(P, n);
   if (n.frontMatter?.['excalidraw-plugin'] && !mine && (await asDrawing(P, n))) return;
-  if (P.path) wasIn(P.path);
+  if (P.path) {
+    syncNoteTitle(P.path, n.title);
+    wasIn(P.path, undefined, n.title);
+  }
   // Ask is about it, under the name it has by then.
   if (!P.beside) state.about = { ask: () => P.work?.ask(), get ref() { return P.path && P.page.isConnected ? 'note:' + P.path : null; }, get title() { return P.path ? stem(P.path) : ''; } };
   const madeHere = !P.path;
@@ -304,6 +307,7 @@ export async function note(P, at) {
       if (!NAMELESS.test(stem(path))) untitled = false; // it was given a name there, and does not take its first line for one
       if (same) sayName();
       now = (await ask('/api/notes/file', { path }).catch(() => null))?.note;
+      if (now?.title) syncNoteTitle(path, now.title);
       // Links in it may follow the move. That is taken over, unless you have written since: then both are kept.
       if (now && (now.content === saved || body.text() === saved)) {
         if (now.content !== saved) body.set(now.content);
@@ -363,6 +367,7 @@ export async function note(P, at) {
       rev = s.note.rev || null;
       wroteIn({ path: P.path }, saved, text);
       saved = text;
+      if (s.note?.title && syncNoteTitle(P.path, s.note.title)) nowOpen()?.redrawColumn?.(false);
       learn(s.note);
       aside.say(s.note);
       if (waitingForWords && text.trim()) {
@@ -403,7 +408,7 @@ export async function note(P, at) {
         wroteIn({ path: P.path }, saved, text);
         saved = text;
         late = false;
-        wasIn(P.path);
+        wasIn(P.path, undefined, mine.title);
         learn(mine);
         aside.say(mine);
         forget();
@@ -546,7 +551,7 @@ export async function note(P, at) {
     if (before !== P.folder) { forget(before); locationWord.draw(true); }
     waitingForWords = P.folder && before === P.folder && !made.note.readOnly && made.note.allowAgents;
     if (away) back = leaves(P.path, page);
-    wasIn(P.path);
+    wasIn(P.path, undefined, made.note.title);
     mtime = made.note.mtimeMs;
     rev = made.note.rev || null;
     wroteIn({ path: P.path }, given || '', text);
@@ -626,13 +631,14 @@ export async function note(P, at) {
           updateLinks: true,
           ...(done?.undoId ? { undoId: done.undoId } : {}),
         });
-        wasIn(fromPath, to);
+        wasIn(fromPath, to, back.note?.title);
         lastWroteMoved(to, fromPath);
         renamed(place => newName(place, { from: to, to: fromPath }));
         P.path = fromPath;
         P.work?.find();
         if (back.followed) refresh().catch(e => console.error(e));
         const revNow = back.note || (await ask('/api/notes/file', { path: fromPath })).note;
+        if (revNow?.title) syncNoteTitle(fromPath, revNow.title);
         const revSame = revNow.content === saved;
         const wasAt = body.at;
         const delta = revNow.content.length - saved.length;
@@ -672,15 +678,16 @@ export async function note(P, at) {
       done = await api('POST', '/api/notes/move', { from: fromPath, to, updateLinks: true, clientKey: draftKey });
       pendingRenameTo = null;
       dropPendingAlias = null;
-      wasIn(to, fromPath);
+      wasIn(to, fromPath, done.note?.title);
       lastWroteMoved(fromPath, to);
       renamed(place => newName(place, { from: fromPath, to }));
-      if (!optimistic) revertCol = renameInLevels(fromPath, to);
+      if (!optimistic) revertCol = renameInLevels(fromPath, to, done.note?.title);
       P.path = to;
       P.work?.find();
       untitled = false;
       sayName(asked);
       const now = done.note || (await ask('/api/notes/file', { path: to })).note;
+      if (now?.title) syncNoteTitle(to, now.title);
       const same = now.content === saved;
       // What the file says now is taken over (a link to itself or its matching leading heading is renamed too),
       // unless you have written more since. Then the next save finds it and puts yours beside it.

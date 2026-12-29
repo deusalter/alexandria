@@ -2118,7 +2118,9 @@ export function initRail() {
     if (isLeft()) syncPlaceResumes({ forceNotes: true });
   });
   on('notes:place', () => {
-    if (isLeft()) syncPlaceResumes();
+    if (!isLeft()) return;
+    syncPlaceResumes();
+    if (state.route?.surface === 'morning') drawRailContext({ background: true });
   });
   on('state:changed', () => {
     invalidateLastNote();

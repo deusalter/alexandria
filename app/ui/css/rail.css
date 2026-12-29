@@ -334,7 +334,7 @@ html[data-nav="left"] #rail-ways {
   transition: opacity var(--m-1, 120ms) var(--ease);
 }
 html.desktop-mac[data-nav="left"]:not(.desktop-fullscreen) #rail-ways {
-  top: calc(var(--s-4) + 29 * var(--u));
+  top: max(calc(var(--s-4) + 29 * var(--u)), var(--bar-h));
 }
 html[data-nav="left"] #rail-ways[hidden],
 html[data-nav="left"][data-rail-peek="true"] #rail-ways {

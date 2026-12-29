@@ -918,7 +918,8 @@ export function mount(host, route, ctx) {
     const html = document.documentElement;
     if (html.dataset.nav !== 'left' || html.dataset.railFolded !== 'true' || html.dataset.railPeek) return false;
     const z = ctx.scale?.() || 1;
-    return x >= 0 && x <= Math.round(128 * z) && y >= 0 && y <= Math.round(58 * z);
+    const barTop = parseFloat(getComputedStyle(html).getPropertyValue('--bar-h')) || 0;
+    return x >= 0 && x <= Math.round(128 * z) && y >= 0 && y <= Math.round(barTop + 58 * z);
   };
   const barStripAt = (x, y) => {
     const topH = topStripH();
