@@ -126,8 +126,7 @@ try {
 
   await check('the rest of a path is kept whole when its beginning is spelled another way', () => {
     const { items } = movedRules({ items: [rule(two('note-folder:Été/Über')), rule(two('note:Été/Plan.md')), rule('note:Étéé/Plan.md')], allow: [] }, one('Été'), 'Summer', true);
-    assert.deepEqual(items.filter((x) => !x.fromRename).map((x) => x.ref), [`note-folder:Summer/${two('Über')}`, 'note:Summer/Plan.md', 'note:Étéé/Plan.md']);
-    assert.deepEqual(items.filter((x) => x.fromRename).map((x) => [x.ref, x.fromRename]), [[two('note-folder:Été/Über'), `note-folder:Summer/${two('Über')}`], [two('note:Été/Plan.md'), 'note:Summer/Plan.md']]);
+    assert.deepEqual(items.map((x) => x.ref), [`note-folder:Summer/${two('Über')}`, 'note:Summer/Plan.md', 'note:Étéé/Plan.md']);
   });
 
   await check('a permission is about the file it names', () => {
@@ -152,9 +151,7 @@ try {
       await write('Summer/Plan.md', 'Other words than before.\n');
       await write('Summer/Fresh.md', 'New here.\n');
       await learnNoteRules(dir);
-      const docAfter = await readPrivacyDoc(dir);
-      assert.deepEqual(docAfter.items.filter((x) => !x.fromRename).map((x) => x.ref), ['note-folder:Summer']);
-      assert.deepEqual(docAfter.items.filter((x) => x.fromRename).map((x) => [x.ref, x.fromRename]), [[written('note-folder:Été'), 'note-folder:Summer']]);
+      assert.deepEqual((await refs()).items, ['note-folder:Summer']);
       for (const rel of ['Summer/Plan.md', 'Summer/Fresh.md', file('Summer/Süd/Öl.md')]) assert.equal(await may(rel), false, rel);
       assert.equal(await may('Harbour.md'), true);
     });
