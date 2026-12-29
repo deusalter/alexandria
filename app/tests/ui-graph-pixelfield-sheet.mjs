@@ -47,24 +47,10 @@ try {
   await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
 
-  await runner.check('Pixelfield uses >=2 columns and draws all 8 folder headings at 1280x800 with left bar open', async () => {
-    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#graph`, { waitUntil: 'domcontentloaded' });
-    await page.waitForFunction(() => document.getElementById('graph-host')?.dataset.state === 'ready', null, { timeout: 30000 });
-    const cur = await page.evaluate(() => document.getElementById('graph-host')?.dataset.graph);
-    if (cur !== 'pixelfield') {
-      const railBtn = page.locator('#rail-here button').filter({ hasText: 'Pixelfield' }).first();
-      if (await railBtn.isVisible().catch(() => false)) await railBtn.click();
-      else {
-        await page.locator('.gfoot-which').click();
-        await page.locator('.menu-list button').filter({ hasText: 'Pixelfield' }).first().click();
-      }
-      await page.waitForFunction(
-        () => document.getElementById('graph-host')?.dataset.graph === 'pixelfield' && document.getElementById('graph-host')?.dataset.state === 'ready',
-        null,
-        { timeout: 30000 },
-      );
-    }
-    await page.waitForTimeout(500);
+  await runner.check('Pixelfield uses >=2 columns and draws all 8 crisp folder headings at 1280x800 with left bar open', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#graph`, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => document.getElementById('graph-host')?.dataset.graph === 'pixelfield' && document.getElementById('graph-host')?.dataset.state === 'ready', null, { timeout: 30000 });
+    await page.waitForTimeout(600);
 
     const metrics = await page.evaluate(() => {
       const f = document.querySelector('#graph-host iframe.graph-frame:not([hidden])');
@@ -79,11 +65,33 @@ try {
         .filter(x => x.pt);
       const ys = [...new Set(firstFolderNotes.map(x => Math.round(x.pt[1] * 10) / 10))].sort((a, b) => a - b);
       const rowHeight = ys.length >= 2 ? ys[1] - ys[0] : 0;
+      const plotIdx = (written.folders || []).indexOf('Plot');
+      const plotBox = plotIdx >= 0 ? boxes[plotIdx] : null;
+      // Check that the rendered heading on canvas#yours has crisp whole-pixel binary strokes (no fractional 1.5x blur).
+      const overlay = f?.contentDocument?.getElementById('yours');
+      let softAlpha = 0, solidInk = 0;
+      if (overlay && plotBox) {
+        const dpr = Math.min(w.devicePixelRatio || 1, 2);
+        const ctx = overlay.getContext('2d');
+        const x0 = Math.max(0, Math.floor(plotBox[0] * dpr)), y0 = Math.max(0, Math.floor(plotBox[1] * dpr));
+        const bw = Math.min(overlay.width - x0, Math.ceil((plotBox[2] - plotBox[0]) * dpr));
+        const bh = Math.min(overlay.height - y0, Math.ceil((plotBox[3] - plotBox[1]) * dpr));
+        if (bw > 0 && bh > 0) {
+          const d = ctx.getImageData(x0, y0, bw, bh).data;
+          for (let i = 3; i < d.length; i += 4) {
+            if (d[i] >= 240) solidInk++;
+            else if (d[i] > 15) softAlpha++;
+          }
+        }
+      }
       return {
         foldersCount: (written.folders || []).length,
         distinctCols: cols.size,
         rowHeight,
         rowsInPlot: ys.length,
+        plotGap: plotBox && ys.length ? +(ys[0] - plotBox[3]).toFixed(1) : null,
+        solidInk,
+        softAlpha,
       };
     });
 
@@ -95,6 +103,12 @@ try {
     }
     if (metrics.rowsInPlot < 2 || metrics.rowHeight < 1.8) {
       throw new Error(`Notes collapsed into crushed lines (rowHeight=${metrics.rowHeight.toFixed(2)}px, rows=${metrics.rowsInPlot})`);
+    }
+    if (metrics.plotGap == null || metrics.plotGap < 0) {
+      throw new Error(`Folder heading overlaps its own note rows (plotGap=${metrics.plotGap})`);
+    }
+    if (metrics.solidInk < 40 || metrics.softAlpha > 0) {
+      throw new Error(`Folder heading should render crisp binary Tiny5 pixels (solidInk=${metrics.solidInk}, softAlpha=${metrics.softAlpha})`);
     }
   });
 

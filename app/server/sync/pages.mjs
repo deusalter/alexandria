@@ -22,6 +22,106 @@ export function copyOfNote(name, siblingNames) {
   return copy && copy.matchedSibling ? copy : null;
 }
 
+const normDevice = (s) => String(s || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+
+/** Machine names currently known from `<archive>/.alexandria/peers/*.json`. */
+export async function knownPeerMachines(archiveDir) {
+  const out = new Set();
+  if (!archiveDir) return out;
+  const peersDir = path.join(path.resolve(archiveDir), '.alexandria', 'peers');
+  const entries = await fs.readdir(peersDir, { withFileTypes: true }).catch(() => []);
+  for (const e of entries) {
+    if (!e.isFile() || !e.name.endsWith('.json')) continue;
+    try {
+      const data = JSON.parse(await fs.readFile(path.join(peersDir, e.name), 'utf8'));
+      if (typeof data?.machineId === 'string' && data.machineId.trim()) {
+        out.add(normDevice(data.machineId));
+      }
+    } catch {}
+  }
+  return out;
+}
+
+async function readHeadText(filePath) {
+  let fh = null;
+  try {
+    fh = await fs.open(filePath, 'r');
+    const buf = Buffer.alloc(HEAD_BYTES);
+    const { bytesRead } = await fh.read(buf, 0, HEAD_BYTES, 0);
+    return buf.subarray(0, bytesRead).toString('utf8').replace(/^\uFEFF/, '');
+  } catch {
+    return null;
+  } finally {
+    await fh?.close().catch(() => {});
+  }
+}
+
+/**
+ * Whether two note files on disk are plainly versions of one another:
+ * both empty, same starting text/line, or at least half of the shorter file's non-empty lines shared.
+ */
+export async function areVersionsOfOneAnother(pathA, pathB) {
+  const [rawA, rawB] = await Promise.all([readHeadText(pathA), readHeadText(pathB)]);
+  if (rawA === null || rawB === null) return false;
+  const a = rawA.replace(/\r\n?/g, '\n').trim();
+  const b = rawB.replace(/\r\n?/g, '\n').trim();
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  if (a === b) return true;
+
+  const linesA = a.split('\n').map((l) => l.trim()).filter(Boolean);
+  const linesB = b.split('\n').map((l) => l.trim()).filter(Boolean);
+  if (!linesA.length || !linesB.length) return false;
+
+  // Same start (identical opening line of >= 12 chars, or shared prefix of >= 40 chars)
+  if (linesA[0] === linesB[0] && linesA[0].length >= 12) return true;
+  const minLen = Math.min(a.length, b.length);
+  let common = 0;
+  while (common < minLen && a.charCodeAt(common) === b.charCodeAt(common)) common += 1;
+  if (common >= 40) return true;
+
+  // Most lines shared
+  const [shorter, longer] = linesA.length <= linesB.length ? [linesA, linesB] : [linesB, linesA];
+  const counts = new Map();
+  for (const line of longer) counts.set(line, (counts.get(line) || 0) + 1);
+  let shared = 0;
+  for (const line of shorter) {
+    const n = counts.get(line) || 0;
+    if (n > 0) {
+      shared += 1;
+      counts.set(line, n - 1);
+    }
+  }
+  return shared / shorter.length >= 0.5;
+}
+
+/**
+ * Like `copyOfNote`, plus OneDrive computer-name copies in `memory/notes/` ONLY when the name matches
+ * a known peer machine in `.alexandria/peers/` OR the two files are plainly versions of one another.
+ * User-named notes like `Setup-new-MacBook-Pro.md` beside unrelated `Setup.md` stay separate notes.
+ */
+export async function copyOfNoteOnDisk(archiveDir, dirAbs, name, siblingNames, { peers = null } = {}) {
+  const sure = copyOfNote(name, siblingNames);
+  if (sure) return sure;
+  const maybe = parseConflictFilename(name, siblingNames, { allowAmbiguous: true });
+  if (!maybe || !maybe.matchedSibling || maybe.provider !== 'onedrive' || !maybe.device) return null;
+  const peerSet = peers || (await knownPeerMachines(archiveDir));
+  if (peerSet.has(normDevice(maybe.device))) return maybe;
+  if (await areVersionsOfOneAnother(path.join(dirAbs, name), path.join(dirAbs, maybe.matchedSibling))) return maybe;
+  return null;
+}
+
+async function listedChapterKeys(dirAbs) {
+  try {
+    const raw = await fs.readFile(path.join(dirAbs, 'manuscript.json'), 'utf8');
+    const meta = JSON.parse(raw.replace(/^\uFEFF/, ''));
+    const chapters = Array.isArray(meta?.chapters) ? meta.chapters : [];
+    return new Set(chapters.map((c) => (typeof c?.file === 'string' ? canonicalPathKey(c.file) : '')).filter(Boolean));
+  } catch {
+    return new Set();
+  }
+}
+
 /**
  * The names that the other versions of the note `from` get when it is called `to`: `[[name, its new name]]`, a version
  * after the one it was made from. `names` is what lies in the folder of `from`. One that would not be known by its new
@@ -228,10 +328,17 @@ export function copyOfChapter(name, siblingNames) {
 }
 
 /** What a file in the folder `rel` of the archive is a copy of, by the rule of that folder; null when of nothing. */
-export async function copyIn(rel, dirAbs, name, siblingNames) {
+export async function copyIn(rel, dirAbs, name, siblingNames, { archiveDir = null, peers = null, listedChapters = null } = {}) {
   if (rel === 'memory/yours' || rel === 'memory/her') return copyOfEntry(dirAbs, name, siblingNames);
-  if (`${rel}/`.startsWith('memory/notes/')) return copyOfNote(name, siblingNames);
-  if (/^manuscripts\/[^/]+$/.test(rel)) return copyOfChapter(name, siblingNames);
+  if (`${rel}/`.startsWith('memory/notes/')) {
+    const root = archiveDir || (dirAbs && rel ? path.resolve(dirAbs, ...rel.split('/').map(() => '..')) : null);
+    return copyOfNoteOnDisk(root, dirAbs, name, siblingNames, { peers });
+  }
+  if (/^manuscripts\/[^/]+$/.test(rel)) {
+    const listed = listedChapters || (dirAbs ? await listedChapterKeys(dirAbs) : new Set());
+    if (listed.has(canonicalPathKey(name))) return null;
+    return copyOfChapter(name, siblingNames);
+  }
   return parseConflictFilename(name, siblingNames, { allowAmbiguous: isStructuredArchiveDir(rel), anyStem: rel === 'compositions' });
 }
 
