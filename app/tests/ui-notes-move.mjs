@@ -333,12 +333,13 @@ try {
       await dragNote('Inbox/Tide Table.md', 'Archive');
       await waitForCondition(async () => decodeURIComponent(await page.evaluate(() => location.hash)) === '#human-memory/n/Archive/Tide Table.md', 'drag move did not shift open note');
       await page.waitForTimeout(350);
-      // 2. Move the open note via Note menu -> Move -> Projects -> Put it here
+      // 2. Move the open note via Note menu -> Move -> Find folder -> Projects
       await page.click('.ns-head .nc-more');
       await page.click('.mind-menu >> text=Move');
-      await page.waitForSelector('#rail-here.is-notes .nc-top-move');
-      await page.locator('#rail-here .nc-folder', { hasText: 'Projects' }).click();
-      await page.locator('#rail-here .nc-move-acts button', { hasText: 'Put it here' }).click();
+      await page.waitForSelector('#rail-here.is-notes .nc-dest:focus');
+      await page.keyboard.type('Projects');
+      await page.waitForSelector('.nc-dest-hit[data-dest="Projects"]');
+      await page.locator('.nc-dest-hit[data-dest="Projects"]').click();
       await waitForCondition(async () => decodeURIComponent(await page.evaluate(() => location.hash)) === '#human-memory/n/Projects/Tide Table.md', 'Move menu did not shift open note');
       await page.waitForTimeout(350);
       must(stray404.length === 0, `stray 404 on /api/notes/file during note move: ${stray404.join(', ')}`);
