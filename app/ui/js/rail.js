@@ -431,6 +431,7 @@ function queueRailFace() {
 function isRailInteractionBusy(host = document.getElementById('rail-here')) {
   if (!host) return false;
   if (menuOpen() && document.querySelector('#head [aria-expanded="true"]')) return true;
+  if (host.querySelector('.nt-col.is-dragging-tree')) return true;
   const active = document.activeElement;
   if (active && host.contains(active) && active.matches('input, textarea, [contenteditable]')) return true;
   return false;
@@ -1915,10 +1916,10 @@ export function initRail() {
       if (e.clientX <= r.right + 24) {
         clearTimeout(leaveTimer);
         leaveTimer = 0;
-      } else if (!peekHold && !leaveTimer && !menuOpen() && !head.contains(document.activeElement)) {
+      } else if (!peekHold && !leaveTimer && !menuOpen() && !head.querySelector('.nt-col.is-dragging-tree') && !head.contains(document.activeElement)) {
         leaveTimer = setTimeout(() => {
           leaveTimer = 0;
-          if (peeking && !peekHold && !menuOpen() && !head.contains(document.activeElement)) setPeek(false);
+          if (peeking && !peekHold && !menuOpen() && !head.querySelector('.nt-col.is-dragging-tree') && !head.contains(document.activeElement)) setPeek(false);
         }, LEAVE_DELAY);
       }
     }
