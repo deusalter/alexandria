@@ -406,6 +406,7 @@ export function makePlanCards(o) {
       returnSpots.set(num, {
         pos: view.state.selection.main.head,
         snap: view.scrollSnapshot(),
+        scrollTop: view.scrollDOM.scrollTop,
       });
     }
     ensureChapterKnown(num);
@@ -552,6 +553,19 @@ export function makePlanCards(o) {
       if (!restore) view.requestMeasure();
     }
     if (returnFocus) o.onReturnFocus?.();
+    if (restore && view && !dead) {
+      view.requestMeasure({
+        read() {
+          if (dead || opened.has(num)) return null;
+          const r = view.coordsAtPos(spot.pos), b = view.scrollDOM.getBoundingClientRect();
+          const inView = Boolean(r && r.top >= b.top - 2 && r.bottom <= b.bottom + 2);
+          return !inView || Math.abs(view.scrollDOM.scrollTop - spot.scrollTop) > 40 ? spot.scrollTop : null;
+        },
+        write(target) {
+          if (target != null && !dead && !opened.has(num)) view.scrollDOM.scrollTop = target;
+        },
+      });
+    }
     o.onPlansChange?.();
   }
 

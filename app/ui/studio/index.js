@@ -127,7 +127,11 @@ export function mount(host, route, ctx) {
       anchored = null; anchored = { ...stood(), top: view.scrollDOM.scrollTop };   // the place it has now, not the one it was led away from
     }
   }
-  function dress(where) { if (!view) { measure(); return; } requestAnimationFrame(() => fits(foot, status)); if (aimed) return again(); const uncut = making, { from, off } = where?.from <= st().doc.length ? where : stood(); anchored = { top: view.scrollDOM.scrollTop, from, off }; dressing = true; measure(); view.requestMeasure(); view.dispatch({ effects: EditorView.scrollIntoView(from, { y: 'start', yMargin: 0 }) });
+  function dress(where) { if (!view) { measure(); return; } requestAnimationFrame(() => fits(foot, status)); if (aimed) return again(); const prev = geo, uncut = making, { from, off } = where?.from <= st().doc.length ? where : stood(); measure();
+    if (!where && prev && prev.measure === geo.measure && prev.line === geo.line && prev.write === geo.write && prev.narrow === geo.narrow) {
+      requestAnimationFrame(() => { if (dead) return; if (uncut) keepHeadingInView(); sides.dress(); sides.soon(); panelWidth(); paint(); days?.draw(); }); return;
+    }
+    anchored = { top: view.scrollDOM.scrollTop, from, off }; dressing = true; view.requestMeasure(); view.dispatch({ effects: EditorView.scrollIntoView(from, { y: 'start', yMargin: 0 }) });
     // At once, not only with the next frame: a press in between would find the words of another place under it.
     const rest = () => { if (from > st().doc.length) return; view.scrollDOM.scrollTop = view.lineBlockAt(from).top + inset() + off * geo.line; anchored = { top: view.scrollDOM.scrollTop, from, off }; if (uncut) keepHeadingInView(); }; if (shown()) { view.coordsAtPos(from); rest(); }
     requestAnimationFrame(() => { if (dead) return; dressing = false; if (!aimed) rest(); sides.dress(); sides.soon(); panelWidth(); paint(); days?.draw(); }); }
