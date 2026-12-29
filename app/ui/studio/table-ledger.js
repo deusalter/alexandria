@@ -2,6 +2,7 @@
 // and Other Projects shelf for the Studio Dashboard.
 import { enc } from '../js/address.js';
 import { h, shape } from '../js/dom.js';
+import { noteLabel } from './table-notes.js';
 import { isOldPaper } from './living.js';
 import { cleanExcerpt } from './table-plan.js';
 import { nn, UNTITLED } from './text.js';
@@ -140,11 +141,11 @@ export function collectChanges({ msId, stoppedN, asked, suggestions, recentNotes
   for (const note of living) {
     if (out.filter((x) => x.kind === 'note').length >= cap) break;
     const relFolder = String(note.folder || '').split('/').pop() || 'Notes';
-    take({ key: digestKey(`chg:note:${note.path}`), kind: 'note', who: relFolder, agent: null, text: cleanExcerpt(note.title || UNTITLED, 72), href: `#human-memory/n/${enc(note.path)}`, sort: Number(note.mtime_ms) || 0 });
+    take({ key: digestKey(`chg:note:${note.path}`), kind: 'note', who: relFolder, agent: null, text: cleanExcerpt(noteLabel(note.title)[0] || UNTITLED, 72), date: noteLabel(note.title)[1], href: `#human-memory/n/${enc(note.path)}`, sort: Number(note.mtime_ms) || 0 });
   }
 
   const running = out.filter((x) => x.running);
-  const rest = out.filter((x) => !x.running).sort((a, b) => b.sort - a.sort);
+  const rest = out.filter((x) => !x.running).sort((a, b) => Number(a.kind === 'note') - Number(b.kind === 'note') || b.sort - a.sort);
   return [...running, ...rest].slice(0, 4);
 }
 
@@ -165,7 +166,7 @@ export function renderLedgerView(ledgerCol, root, { msId, stoppedN, draft, plans
     if (todayW > 0 && weekW > todayW) bits.push(`${plural(todayW, 'word', 'words')} today, ${num(weekW)} this week`);
     else if (todayW > 0) bits.push(`${plural(todayW, 'word', 'words')} today`);
     else if (weekW > 0) bits.push(`${plural(weekW, 'word', 'words')} this week`);
-    const lenBit = targetWords ? `${num(totalWords)} of ${num(targetWords)} words` : totalWords > 0 ? plural(totalWords, 'word', 'words') : '';
+    const lenBit = targetWords ? `${num(totalWords)} of ${num(targetWords)} words` : '';
     if (lenBit) bits.push(lenBit);
     goingSec = h(
       'section',
@@ -192,7 +193,7 @@ export function renderLedgerView(ledgerCol, root, { msId, stoppedN, draft, plans
             'a',
             { class: 'tb-ledger-row' + (item.running ? ' is-running' : ''), href: item.href, 'data-item-key': item.key, ...(item.agent ? { 'data-agent': item.agent } : {}) },
             h('span', { class: 'tb-row-who' }, item.running ? h('i', { class: 'tb-live-dot', 'aria-hidden': 'true' }) : null, item.who),
-            h('span', { class: 'tb-row-text' }, item.text)
+            h('span', { class: 'tb-row-text' }, item.text, item.date ? h('small', {}, item.date) : null)
           );
           bindDismiss(link, item.key, item.text);
           return h('li', { class: 'tb-ledger-li' }, link, h('button', { type: 'button', class: 'tb-row-put', title: 'Put away (Delete)', 'aria-label': `Put away ${item.text}`, onclick: () => onDismiss(item.key, item.text, link) }, '×'));
@@ -248,7 +249,7 @@ export function renderProjectsFooterView(projectsFooter, root, { msId, projectsL
     })),
   ].slice(0, 4);
 
-  const actions = h('div', { class: 'tb-foot-acts' }, h('a', { class: 'tb-foot-link', href: '#studio/new' }, 'New'), h('a', { class: 'tb-foot-link', href: '#bring-in' }, 'Bring in'));
+  const actions = h('div', { class: 'tb-foot-acts' }, h('a', { class: 'tb-foot-link', href: '#studio/new' }, 'New project'), h('a', { class: 'tb-foot-link', href: '#bring-in' }, 'Bring in'));
   if (!cards.length) {
     root.classList.remove('has-other-projects');
     projectsFooter.replaceChildren(h('div', { class: 'tb-projects-bar is-alone' }, actions));

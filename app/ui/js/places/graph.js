@@ -75,10 +75,18 @@ const KEEP = 3;
 export const graphHost = { gid: null, frame: null, ready: false, shown: false, frames: {} };
 const G = graphHost;
 let host, veil;
+/** Under Search the graph is still the page you are on: it rests, and one that is still loading goes on loading. */
+function cover(covered) {
+  host.classList.toggle('on', G.shown && !covered);
+  host.classList.toggle('covered', G.shown && covered);
+}
 function ensureHost() {
   if (host) return;
   host = h('div', { id: 'graph-host', 'aria-hidden': 'true' }, veil = h('div', { class: 'graph-veil', 'aria-hidden': 'true' }, h('span', { class: 'gv-name' })));
   document.body.append(host);
+  // Search covers the whole window. The graph watches its host's visibility
+  // to stop drawing and resume the same view, just as when leaving the page.
+  heed('search:visibility', cover);
   addEventListener('resize', () => { if (G.shown) { place(); room(); } });
   heed('rail:layout', () => { if (G.shown) { place(); room(); } });
   heed('nav:changed', () => { if (G.shown) requestAnimationFrame(() => { place(); room(); }); });
@@ -454,7 +462,7 @@ function forwardKeys(win) {
 
 G.show = function (gid) {
   ensureHost();
-  G.shown = true; host.classList.add('on');
+  G.shown = true; cover(searching());
   load(gid);
   const rec = G.frames[gid], going = rec?.ready && dress(gid, rec);
   if (going) {
@@ -466,7 +474,7 @@ G.show = function (gid) {
 };
 G.hide = function () {
   if (!host || !G.shown) return;
-  G.shown = false; host.classList.remove('on');
+  G.shown = false; cover(false);
   // Focus must not stay in a hidden frame, or the next keys would go nowhere visible.
   if (document.activeElement && document.activeElement.tagName === 'IFRAME') { G.frame?.blur(); window.focus(); document.getElementById('main')?.focus({ preventScroll: true }); }
   // Any graph still loading when you leave stops quietly instead of drawing behind another place.

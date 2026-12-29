@@ -48,6 +48,7 @@ await t.runner.check('a poem on one spread needs time in front, stays read and c
   fs.appendFileSync(path.join(folder, '2026-12.jsonl'), JSON.stringify(row) + '\n');
   await go(p, '#your-reading');
   await p.waitForSelector('.cd-book-left .still-reading');
+  equal(await p.getAttribute('.cd-book-title', 'href'), '#reader/' + id + '?from=start', 'the finished book opens at its beginning');
   ok((await p.innerText('.cd-book-left')).includes('Finished'), 'the same finish in Your reading');
   await shelf(p);
   await p.hover('#book-' + id);
