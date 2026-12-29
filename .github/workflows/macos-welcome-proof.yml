@@ -2,9 +2,6 @@ name: macOS welcome proof
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - welcome/mac-real-proof
 
 concurrency:
   group: macos-welcome-proof
