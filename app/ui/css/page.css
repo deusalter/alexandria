@@ -113,7 +113,9 @@ html[data-theme] .book.numbered .pn, html[data-theme] .book .blk:hover > .pn { o
 .book u { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .18em; }
 
 /* Margins */
-.book .margin > * { font-size-adjust: .47; } :is(.book, .writing-page) .margin > *, .book .under { zoom: var(--ax-scale, 1); } /* what stands beside the words grows with them */
+.book .margin > * { font-size-adjust: .47; transition: translate var(--m-1, 140ms) var(--ease, ease); } :is(.book, .writing-page) .margin > *, .book .under { zoom: var(--ax-scale, 1); } /* what stands beside the words grows with them */
+.book .margin > .acts-shifted { translate: 0 var(--acts-shift, 0px); }
+@media (prefers-reduced-motion: reduce) { .book .margin > * { transition: none; } }
 .book .margin.right > * { left: var(--leaf-inset-r, 0px); right: 0; }
 .book .margin.left > * { left: 0; right: var(--leaf-inset-l, 0px); }
 .book .margin.left > .fnote { color: inherit; }   /* on a spread, the book's notes to the left page: in the ink of what they stand on */

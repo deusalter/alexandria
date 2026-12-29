@@ -125,6 +125,8 @@ export function layoutMargins(P, { view = null, tethers = true, skipBook = false
     .filter(({ r }) => r && (!view?.spread || (r.left < view.middle) === (side === 'left')))
     .map(({ it, r }) => ({ y: r.top - body.top, order: it.order || 0, at: P.items.right.indexOf(it) }));
   for (const side of ['left', 'right']) {
+    clearActsShift(P[side]);
+    bindHoverActs(P[side]);
     const items = all[side], off = P[side].getBoundingClientRect().top - body.top;   // the margin may begin below the body's edge
     items.forEach((it) => { if (it.el.hidden === it._shown) it.el.hidden = !it._shown; if (it._shown && it._fold) fold(it, false); it._covered = false; it.el.classList.remove('under-ask'); });
     const z = grown(items), allShown = inRow(items.filter((it) => it._shown).sort((a, b) => a._y - b._y || (a.order || 0) - (b.order || 0)), ROW * z), gap = GAP * z;
@@ -284,6 +286,73 @@ function drawTethers(P, body, col, view, z) {
       }
     }
   }
+}
+
+const liveShiftY = (el) => {
+  const t = getComputedStyle(el).translate;
+  if (!t || t === 'none') return 0;
+  const parts = t.split(/\s+/);
+  return (parseFloat(parts[1]) || 0) * (el.currentCSSZoom || 1);
+};
+
+function clearActsShift(margin) {
+  for (const el of margin.querySelectorAll('.acts-shifted')) {
+    el.classList.remove('acts-shifted');
+    el.style.removeProperty('--acts-shift');
+  }
+}
+
+function syncHoverActs(margin, hovered) {
+  clearActsShift(margin);
+  if (!hovered || hovered.hidden || hovered.classList.contains('folded') || hovered.matches(':focus-within, .held')) return;
+  const acts = hovered.querySelector(':scope > .note-acts, :scope > .cf-acts');
+  if (!acts) return;
+  const cs = getComputedStyle(acts);
+  if (cs.display === 'none' || cs.position !== 'absolute') return;
+  const ar = acts.getBoundingClientRect();
+  if (ar.height < 1 || ar.width < 1) return;
+  const z = hovered.currentCSSZoom || 1;
+  const hdy = liveShiftY(hovered);
+  const gap = Math.round(6 * z);
+  const sibGap = Math.round(GAP * z);
+  const hTop = hovered.getBoundingClientRect().top - hdy;
+  const sibs = [...margin.children]
+    .filter((el) => el !== hovered && !el.hidden && getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden')
+    .map((el) => {
+      const r = el.getBoundingClientRect(), dy = liveShiftY(el);
+      return { el, top: r.top - dy, bottom: r.bottom - dy, height: r.height };
+    })
+    .filter((s) => s.height > 0 && s.top >= hTop - 1)
+    .sort((a, b) => a.top - b.top);
+  let floor = ar.bottom - hdy + gap;
+  for (const s of sibs) {
+    if (s.top < floor) {
+      const delta = floor - s.top;
+      s.el.style.setProperty('--acts-shift', Math.ceil(delta / (s.el.currentCSSZoom || 1)) + 'px');
+      s.el.classList.add('acts-shifted');
+      floor = s.bottom + delta + sibGap;
+    } else {
+      break;
+    }
+  }
+}
+
+function bindHoverActs(margin) {
+  if (margin._hoverActs) return;
+  margin._hoverActs = true;
+  let active = null;
+  margin.addEventListener('pointerover', (e) => {
+    const item = e.target.closest?.('.note, .cf');
+    const hit = item && item.parentElement === margin ? item : null;
+    if (hit === active) return;
+    active = hit;
+    syncHoverActs(margin, hit);
+  });
+  margin.addEventListener('pointerleave', () => {
+    if (!active) return;
+    active = null;
+    clearActsShift(margin);
+  });
 }
 
 /** Moves what stands beside the text without taking it off the page: a note you are writing in is not left by it, and keeps the caret. */
