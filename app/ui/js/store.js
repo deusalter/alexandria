@@ -1,6 +1,7 @@
 /* What the app remembers between visits: the theme, where you were, what you kept. The server keeps it
    beside the archive, and hands it over in /api/start.js before the page is drawn. */
 import { api, WINDOW } from './archive.js';
+import { on } from './bus.js';
 import { areDeeds, between, laid, latest } from './laid.js';
 
 const META = (typeof window !== 'undefined' && window.ALEXANDRIA_STATE_META) || {};
@@ -13,6 +14,7 @@ const FORBIDDEN = new Set(['__proto__', 'constructor', 'prototype', '_rev']);
 const encoder = typeof TextEncoder === 'function' ? new TextEncoder() : null;
 
 let memory = { ...(typeof window !== 'undefined' && window.ALEXANDRIA_STATE) };
+let forgot = false;
 const timers = Object.create(null);
 const unsent = new Set();           // keys whose value the server has not been told yet
 const inFlight = new Set();         // keys currently being sent, so a closing tab does not drop them
@@ -202,6 +204,7 @@ export const store = {
   hasPlace(textId) { return Object.entries(memory).some(([k, v]) => (k === 'visiting' || k.startsWith('place.')) && v && v.textId === textId); },
   set(key, value, { immediate = false } = {}) {
     if (FORBIDDEN.has(key)) return;
+    forgot = false;
     hold(key, value);
     if (immediate) {
       sending = sending.then(() => send(key)).catch(() => {});
@@ -213,6 +216,7 @@ export const store = {
       archive is told only what you put in and took out, and when. Resolves when it has been told. */
   change(key, change) {
     if (FORBIDDEN.has(key)) return Promise.resolve();
+    forgot = false;
     const old = Array.isArray(memory[key]) ? memory[key] : [], now = change(old);
     deeds[key] = latest([...(deeds[key] || []), ...between(old, now, nextSeq)]);
     memory[key] = now; // at once: for the screen, and for a window that closes now
@@ -229,13 +233,64 @@ export const store = {
   },
   /** Starts with nothing remembered. What is kept on disk stays until something new is set. */
   forget() {
+    forgot = true;
     memory = {};
     for (const k of Object.keys(timers)) { clearTimeout(timers[k]); delete timers[k]; }
     unsent.clear();
     for (const k of Object.keys(deeds)) { delete deeds[k]; delete found[k]; }
     for (const k of Object.keys(keySeq)) delete keySeq[k];
   },
+  /** Pulls newer state written on disk by another computer or window, without clobbering unsent local writes. */
+  refresh() {
+    return pullState();
+  },
 };
+
+let pulling = null, pullAgain = false, pullTimer = 0;
+function pullState() {
+  if (FRESH || forgot || typeof window === 'undefined') return Promise.resolve();
+  if (pulling) { pullAgain = true; return pulling; }
+  pulling = (async () => {
+    try {
+      const res = await api('GET', '/api/state?meta=1');
+      if (forgot || !res || typeof res.state !== 'object' || !res.state) return;
+      const fresh = res.state;
+      const meta = res.meta && typeof res.meta === 'object' ? res.meta : {};
+      const serverKeys = meta.keys && typeof meta.keys === 'object' ? meta.keys : {};
+      const serverLists = meta.lists && typeof meta.lists === 'object' ? meta.lists : {};
+      if (typeof meta.seq === 'number' && Number.isSafeInteger(meta.seq) && meta.seq > seqFloor) seqFloor = meta.seq;
+      if (META.keys && typeof META.keys === 'object') Object.assign(META.keys, serverKeys);
+      if (META.lists && typeof META.lists === 'object') Object.assign(META.lists, serverLists);
+      const allKeys = new Set([...Object.keys(memory), ...Object.keys(fresh)]);
+      for (const k of allKeys) {
+        if (FORBIDDEN.has(k) || unsent.has(k) || inFlight.has(k)) continue;
+        if (deeds[k]?.length) {
+          if (Array.isArray(fresh[k])) memory[k] = laid(fresh[k], serverLists[k], deeds[k]).list;
+          continue;
+        }
+        const diskSeq = typeof serverKeys[k] === 'number' ? serverKeys[k] : 0;
+        const localSeq = typeof keySeq[k] === 'number' ? keySeq[k] : 0;
+        if (localSeq > 0 && diskSeq < localSeq) continue;
+        if (k in fresh) {
+          memory[k] = fresh[k];
+          if (diskSeq > 0) keySeq[k] = diskSeq;
+        } else {
+          delete memory[k];
+          delete keySeq[k];
+        }
+      }
+    } catch {}
+    pulling = null;
+    if (pullAgain) { pullAgain = false; return pullState(); }
+  })();
+  return pulling;
+}
+
+function schedulePull() {
+  if (FRESH || forgot) return;
+  clearTimeout(pullTimer);
+  pullTimer = setTimeout(() => { pullTimer = 0; pullState(); }, 120);
+}
 
 // The window closes or hides: whatever is still waiting or in flight goes now, and outlives the page.
 const flushAll = () => {
@@ -251,7 +306,13 @@ const flushAll = () => {
 };
 if (typeof addEventListener === 'function') {
   addEventListener('pagehide', flushAll);
+  addEventListener('focus', schedulePull);
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') flushAll();
+    else schedulePull();
+  });
+  on('elsewhere', ({ changes, own }) => {
+    if (own) return;
+    if (!changes || changes.some(c => c.kind === 'state' || c.kind === 'sync')) schedulePull();
   });
 }
