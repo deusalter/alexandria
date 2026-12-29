@@ -37,6 +37,7 @@ const slashTo = find => e => {
 const isNight = () => document.documentElement.dataset.light === 'night';
 const graph = (id, name) => ({ id, name, embed: true, url: () => `graphs/${id}/index.html?embed=1&hosted=1` });
 export const GRAPHS = {
+  atlas: graph('atlas', 'Atlas'),
   celestial: graph('celestial', 'Uranographia'),
   cloisonne: graph('cloisonne', 'Cloisonné'),
   murmuration: graph('murmuration', 'Murmuration'),
@@ -56,8 +57,8 @@ export const dressed = () => (on()?.id ? on() : null);
 /** The graph of that picture (mind/compositions.js), the one you chose with this theme, or the theme's own. */
 export function currentGraph() {
   if (on()?.graph) return on().graph;
-  const t = currentTheme(), chosen = store.get('graph.' + t.id, null);
-  return GRAPHS[chosen] ? chosen : GRAPHS[t.graph] ? t.graph : 'celestial';
+  const chosen = store.get('graph.of.' + currentTheme().id, null); // before the Atlas it was kept as graph.<theme>: that choice was among pictures
+  return GRAPHS[chosen] ? chosen : 'atlas';
 }
 
 const PICTURES = '#graph/pictures', DAYS = '#graph/days'; // mind/pictures.js and mind/graph-days.js, fetched when the graph is first opened
@@ -356,7 +357,7 @@ function takesOff() {
 }
 /** You put a picture on: that comes before what agents did to its graph, and before what one of them put there. */
 function puts(c, img) {
-  if (c.plain) store.set('graph.' + state.theme, c.graph); // one of the five as it is
+  if (c.plain) store.set('graph.of.' + state.theme, c.graph); // one of the five as it is
   hand.graphChosen();
   wear(c.plain ? null : c);
   if (hand.graphHeld(c.graph)) {
@@ -522,7 +523,7 @@ function wide(on) {
 }
 export function chooseGraph(gid) {
   if (!GRAPHS[gid]) return;
-  store.set('graph.' + state.theme, gid);
+  store.set('graph.of.' + state.theme, gid);
   const prev = store.get('graphs.recent', []);
   const next = [gid, ...(Array.isArray(prev) ? prev.filter(x => x !== gid && GRAPHS[x]) : [])].slice(0, 4);
   store.set('graphs.recent', next);
