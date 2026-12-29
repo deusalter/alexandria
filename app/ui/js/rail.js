@@ -1317,7 +1317,7 @@ function drawStudioRail(host, seq) {
         mo.observe(leaf, { attributes: true, attributeFilter: ['hidden'], childList: true });
       }
     },
-  }, 'Notes');
+  }, 'Note folder');
   const toolsGrid = h('div', { class: 'rh-tools-grid' },
     h('button', { type: 'button', class: 'rh-item', onclick: () => openStudioPanel('people') }, 'People'),
     notesLink,

@@ -554,7 +554,7 @@ try {
     });
     assert.equal(homeOpen.toolsVis, false, 'Studio dashboard .tb-ways links must hide while left bar is open');
     assert.equal(homeOpen.sameLine, true, 'Studio home title, words, and Write must stay on one line');
-    for (const needed of ['People', 'Notes', 'Days', 'Versions', 'Sources', 'Questions', 'Export']) {
+    for (const needed of ['People', 'Note folder', 'Days', 'Versions', 'Sources', 'Questions', 'Export']) {
       assert.ok(homeOpen.railItems.includes(needed), `Studio rail missing ${needed}: ${homeOpen.railItems.join(', ')}`);
     }
 
@@ -715,13 +715,30 @@ try {
     assert.ok(desk.projTexts.includes('Letters from the Northern Archipelago in Late Winter'), `long project title missing or cut: ${desk.projTexts.join(', ')}`);
     assert.equal(desk.footBtns.some(t => /^Contents\b/.test(t)), false, `Contents should hide in Studio foot while bar is open: ${desk.footBtns.join(', ')}`);
     assert.equal(desk.footBtns.some(t => /^Ask\b/.test(t)), false, `Ask should hide in Studio foot while bar is open: ${desk.footBtns.join(', ')}`);
-    assert.ok(desk.footBtns.includes('Notes') && desk.footBtns.includes('Find') && desk.footBtns.includes('Insert') && desk.footBtns.includes('Type'), `expected foot buttons missing: ${desk.footBtns.join(', ')}`);
+    assert.ok(desk.footBtns.includes('Beside') && desk.footBtns.includes('Find') && desk.footBtns.includes('Insert') && desk.footBtns.includes('Type'), `expected foot buttons missing: ${desk.footBtns.join(', ')}`);
 
     // Switching to Notes tab inside the embedded Studio left column works cleanly
     await page.locator('#rail-here .pp-tabs button:has-text("Notes")').click();
     await page.waitForSelector('#rail-here .pp-notes-pane:not([hidden])', { timeout: 5000 });
     await page.locator('#rail-here .pp-tabs button:has-text("Chapters")').click();
     await page.waitForSelector('#rail-here .pp-list:not([hidden])', { timeout: 5000 });
+
+    // Opening the left bar on a later chapter scrolls the active chapter into view inside #rail-here
+    await page.locator('#rail-fold').click();
+    await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
+    const msId = await page.evaluate(() => location.hash.split('/')[1]);
+    await page.evaluate((id) => { location.hash = `#studio/${id}/35`; }, msId);
+    await page.waitForFunction(() => location.hash.endsWith('/35'));
+    await page.locator('#rail-edge').click();
+    await page.waitForSelector('#rail-here.is-studio .pp-list .pp-row.here');
+    await page.waitForFunction(() => {
+      const list = document.querySelector('#rail-here.is-studio .pp-list');
+      const row = list?.querySelector('.pp-row.here');
+      if (!list || !row) return false;
+      const lr = list.getBoundingClientRect();
+      const rr = row.getBoundingClientRect();
+      return rr.height > 0 && rr.top >= lr.top - 2 && rr.bottom <= lr.bottom + 2;
+    }, null, { timeout: 4000 });
 
     // #1539 Insert menu stays clear of the open left column and closes cleanly
     await page.locator('.desk-host > .read-foot button:has-text("Insert")').click();
