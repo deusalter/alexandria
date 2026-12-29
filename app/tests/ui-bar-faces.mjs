@@ -237,9 +237,20 @@ try {
         };
         const overWord = avgAlpha(tr.left - hr.left, tr.right - hr.left);
         const afterWord = avgAlpha(tr.right - hr.left + 12, Math.min(hr.width - 30, tr.right - hr.left + 72));
-        return { overWord, afterWord };
+        const toolsTop = document.getElementById('tools').getBoundingClientRect().top - hr.top;
+        const seamInk = (yc) => {
+          const d = g.getImageData(Math.floor(5 * dpr), Math.floor((yc - 4) * dpr), Math.ceil(9 * dpr), Math.ceil(9 * dpr)).data;
+          let nz = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 20) nz++;
+          return nz;
+        };
+        const seamTools = seamInk(toolsTop);
+        const searchRowY = Math.round(document.getElementById('to-search').getBoundingClientRect().top + document.getElementById('to-search').getBoundingClientRect().height / 2 - hr.top);
+        const besideSearch = seamInk(searchRowY);
+        return { overWord, afterWord, seamTools, besideSearch };
       });
       assert.ok(lg.afterWord > lg.overWord * 2, `Legenda ${light}: hatching behind word should be much lighter than after word: ${JSON.stringify(lg)}`);
+      assert.ok(lg.seamTools > 0, `Legenda ${light}: conservator stitch must stay on the section seam above Search: ${JSON.stringify(lg)}`);
+      assert.equal(lg.besideSearch, 0, `Legenda ${light}: no doubled conservator stitch beside Search: ${JSON.stringify(lg)}`);
     }
 
     for (const light of ['day', 'night']) {

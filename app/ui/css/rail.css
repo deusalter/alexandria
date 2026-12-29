@@ -585,20 +585,6 @@ html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .r
   -webkit-mask-image: linear-gradient(transparent, #000 var(--rh-ft), #000 calc(100% - var(--rh-fb)), transparent);
   mask-image: linear-gradient(transparent, #000 var(--rh-ft), #000 calc(100% - var(--rh-fb)), transparent);
 }
-/* Compact vertical rhythm on laptop heights (e.g. 1366x768) so Library shelves/order fit without clipping and Studio chapters get more room */
-@media (max-height: 820px) {
-  html[data-nav="left"] #head { padding: var(--s-3) 0 var(--s-2); }
-  html[data-nav="left"] #places { margin-top: var(--s-2); padding-bottom: var(--s-2); grid-auto-rows: calc(30 * var(--u)); }
-  html[data-nav="left"] #places .place { height: 100%; }
-  html[data-nav="left"] #rail-here { padding-top: var(--s-2); }
-  html[data-nav="left"] .rh-scroll { padding: var(--s-1) var(--s-2) var(--s-2); }
-  html[data-nav="left"] .rh-group + .rh-group { margin-top: var(--s-3); padding-top: var(--s-2); }
-  html[data-nav="left"] .rh-item { min-height: calc(25 * var(--u)); padding-block: calc(3 * var(--u)); }
-  html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row { padding-block: calc(4 * var(--u)); }
-  html[data-nav="left"] #rail-here.is-studio .rh-pinned { padding-block: var(--s-1); }
-  html[data-nav="left"] .rh-foot { padding: var(--s-1) var(--rail-pad); }
-  html[data-nav="left"] #tools { padding-top: var(--s-2); }
-}
 /* Studio column: Chapters / Notes drawer scrolls independently while Project and Projects stay in sight */
 html[data-nav="left"] #rail-here.is-studio .rh-chapters {
   flex: 1 1 0;
@@ -1252,6 +1238,22 @@ html[data-nav="left"] #win-drag {
 }
 
 /* Every theme gives the left bar its own face in themes/<id>/theme.css (and optional slots.bar in bar.js). */
+
+/* Compact vertical rhythm on laptop heights (e.g. 1280x800, 1366x768) so Library shelves/order fit without clipping and Studio chapters get more room.
+   Declared after .rh-group, .rh-item, .rh-foot, and #tools so these overrides win the cascade. */
+@media (max-height: 820px) {
+  html[data-nav="left"] #head { padding: var(--s-3) 0 var(--s-2); }
+  html[data-nav="left"] #places { margin-top: var(--s-2); padding-bottom: var(--s-2); grid-auto-rows: calc(30 * var(--u)); }
+  html[data-nav="left"] #places .place { height: 100%; }
+  html[data-nav="left"] #rail-here { padding-top: var(--s-2); }
+  html[data-nav="left"] .rh-scroll { padding: var(--s-1) var(--s-2) var(--s-2); }
+  html[data-nav="left"] .rh-group + .rh-group { margin-top: var(--s-3); padding-top: var(--s-2); }
+  html[data-nav="left"] .rh-item { min-height: calc(25 * var(--u)); padding-block: calc(3 * var(--u)); }
+  html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row { padding-block: calc(4 * var(--u)); }
+  html[data-nav="left"] #rail-here.is-studio .rh-pinned { padding-block: var(--s-1); }
+  html[data-nav="left"] .rh-foot { padding: var(--s-1) var(--rail-pad); }
+  html[data-nav="left"] #tools { padding-top: var(--s-2); }
+}
 
 /* ---------- High Contrast & Reduced Motion ---------- */
 @media (forced-colors: active) {
