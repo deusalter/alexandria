@@ -41,8 +41,10 @@ import {
 } from './merge.mjs';
 import { removedFrom } from './removed.mjs';
 import { RULES_REL, settleRules } from './rules.mjs';
-import { initArchiveSettingsMark } from './archive-meta.mjs';
+import { initArchiveSettingsMark, localMarkerKey } from './archive-meta.mjs';
+import { initKnownFolders } from './folder-arrival.mjs';
 import { clearSyncInstance, noteSyncInstance } from './shared.mjs';
+import { ensureSharedNotesClosedOnce } from '../notes/privacy.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { rulesChanged } from '../memory/rules-changed.mjs';
 
@@ -344,6 +346,7 @@ export async function writePeerHeartbeat(
   const payload = {
     instanceId,
     machineId,
+    computer: localMarkerKey(archiveDir),
     platform: process.platform,
     pid,
     startedAt: startedAt || nowIso,
@@ -977,6 +980,9 @@ export async function reconcileSyncArchive(
 
   conflicts.sort((a, b) => a.relPath.localeCompare(b.relPath, 'en') || a.id.localeCompare(b.id, 'en'));
 
+  await initKnownFolders(base).catch(() => {});
+  await ensureSharedNotesClosedOnce(base).catch(() => false);
+
   const state = syncMonitors.get(archiveKey(base));
   const peers = await listActivePeers(base, {
     selfInstanceId: state ? state.instanceId : null,
@@ -1555,6 +1561,8 @@ export function startSyncMonitor(
   state.readyPromise = ensureCacheSyncProtection(base)
     .then(() => writePeerHeartbeat(base, { instanceId, startedAt }))
     .then(() => initArchiveSettingsMark(base))
+    .then(() => initKnownFolders(base))
+    .then(() => ensureSharedNotesClosedOnce(base))
     .catch(() => {});
 
   // Defer background reconciliation well past cold startup so cold indexing and initial
