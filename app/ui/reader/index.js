@@ -168,7 +168,7 @@ export function mount(host, route, ctx) {
     onChapter(P) { notes.leaf.close(); if (flow.type.turned) ctx.closeExplain?.({ silent: true }); P.flow = flow; P.bookPages = bookPages; bookPages?.sync(P, pageTarget?.textId === P.id ? 'goto' : 'settle'); syncPrintPages({ settle: true }); setTimeout(() => { if (!dead) original?.leaves(P.col); }); setTimeout(notes.left); returns.then((r) => r?.opened(P)); quoting.then((q) => q?.opened(P)); for (const b of file ? P.chapter.blocks : []) for (const x of [b, ...(b.pageBreaks || [])]) if (x.page && x.pageLabel) leaves.set(x.page, x.pageLabel); ctx.opened?.(P); if (visit.on) late = true; else opened(P.id); if (trail.length && trail.at(-1).to !== P.id) { if (visit.on) trail.at(-1).to = P.id; else trail = []; } paint(); },
     // Reading on puts the app's bar out of the way; turning back brings it. Being put somewhere is neither.
     onPlace(p, went) { if (!flow.type.turned) { if (p.read && at && p.book !== at.book) ctx.quiet?.(p.block != null && p.book > at.book); else if (p.block == null) ctx.quiet?.(false); } at = p; bookPages?.sync(flow.active, pageTarget?.textId === flow.active?.id ? 'goto' : 'settle'); passage.moved(went); tellPlace(); }, onTrouble: (e, again) => trouble(e, again),
-    onTurn() { putOut(); notes.leaf.close(); ctx.closeExplain?.({ silent: true }); look?.close(); noteActivity(); if (flow.type.turned) away(true); },
+    onTurn() { putOut(); notes.leaf.close(); ctx.closeExplain?.({ silent: true }); ctx.askOnTurn?.(); look?.close(); noteActivity(); if (flow.type.turned) away(true); },
     onSet(gone) { notes.leaf.resize(); noteActivity(); panel.resize(); look?.resize(); passage.set(gone); fitFoot(); },   // a face that came late moves the margin the panel stands on
   });
   let lastActiveAt = performance.now();
@@ -181,7 +181,7 @@ export function mount(host, route, ctx) {
   bookPages = makeBookPages({
     book, flow, faceId,
     isBusy: () => flow.leafBusy || ctx.voice?.now?.on || (performance.now() - lastActiveAt < 1800) || notes.showing || Boolean(root.contains(document.activeElement) && document.activeElement.matches(EDITING)),
-    onUpdate: () => { if (!dead && !suspended) { tellPlace(); flow.syncFolios(); if (panel.open) panel.draw(); } },
+    onUpdate: () => { if (!dead && !suspended) { tellPlace(null, { counted: true }); flow.syncFolios(); if (panel.open) panel.draw(); } },
   });
   syncPrintPages();
   const notesCtx = { ...ctx, remember: (action, a) => { ctx.remember?.(action, a); if (action === 'add' && !dead) bookPages?.capture(flow.pageOf(a?.textId) || flow.active); } };
@@ -283,13 +283,14 @@ export function mount(host, route, ctx) {
       prevFocus.focus({ preventScroll: true });
     }
   }
-  const stateOf = (p = at) => (p ? { block: p.block, at: p.at, ...(scan && original ? { leaf: original.page } : {}), ...visiting() } : null);
+  const stateOf = (p = at) => (p ? { block: p.block, at: p.at, ...(flow.stands(p) !== null && { top: flow.stands(p) }), ...(scan && original ? { leaf: original.page } : {}), ...visiting() } : null);
   const fromOf = (p) => (p ? { hash: '#reader/' + p.textId, state: { block: p.block, at: p.at, ...(p.leaf != null ? { leaf: p.leaf } : {}), ...('visit' in p ? { visit: p.visit, sought: p.sought } : {}) } } : null);
-  function tellPlace(jumpedFrom = null) {
+  // counted: only the number of the page is new. You have not moved, so nothing is kept: another window may be further on by now.
+  function tellPlace(jumpedFrom = null, { counted = false } = {}) {
     if (!at) return; const c = book.chapter(at.textId), top = at.block == null; original?.follow(leafOf(at));
     if (scan) { at.book = original.page / original.count; for (const b of flow.active?.col.querySelectorAll('.scanned button') || []) { const yes = +b.dataset.leaf === original.page; if (yes !== b.hasAttribute('aria-current')) { b.toggleAttribute('aria-current', yes); if (yes) b.scrollIntoView({ block: 'nearest' }); } } }
     thread.style.setProperty('--at', at.book.toFixed(4));
-    keep();
+    if (!counted) keep();
     const pos = bookPages.position(flow.active);
     at.bookPage = pos.page; at.bookPages = pos.total;
     let where = '', approx = false;
@@ -351,6 +352,7 @@ export function mount(host, route, ctx) {
       ribbon.classList.toggle('on-left', onLeft);
     }
     if (m !== marked) { marked = m; buttons.mark.textContent = m ? 'Bookmarked' : 'Bookmark'; buttons.mark.setAttribute('aria-pressed', String(m)); ribbon.hidden = !m; fitFoot(); }
+    if (counted) return;
     clearTimeout(sheetKept); rested = null;
     // Previewing rows in Contents/Search must not overwrite history until you commit the jump.
     if (panel?.open && panel.from && !jumpedFrom) return;
@@ -389,7 +391,7 @@ export function mount(host, route, ctx) {
   let cameFor = null;   // the words the address asked for when you came to where you are
   function leave(to, pushed = false) { const p = spot(); if (p) trail.push({ ...p, to, q: cameFor, pushed }); cameFor = null; if (trail.length > 20) trail.shift(); return p; }
   // False when the chapter could not be brought: you stay where you are, and can try again.
-  async function go(p, again = () => go(p)) { const resume = pace?.leaving(); ctx.closeExplain?.({ silent: true }); putOut(); plate.close(true); pageTarget = p.goto ? p : null; try { const P = await flow.go(p.textId, { block: p.block, at: p.at ?? p.start ?? 0, end: p.end, localPage: p.localPage || 0, localPages: p.localPages || 0, top: p.at != null ? .02 : .3, come: p.sought || (!p.was && [p.block, p.to || p.block]) }); if (P) { bookPages.sync(P, p.goto ? 'goto' : 'jump'); flow.syncFolios(); } return true; } catch (e) { if (!dead) trouble(e, again); return false; } finally { if (pageTarget === p) pageTarget = null; resume?.(); } }
+  async function go(p, again = () => go(p)) { const resume = pace?.leaving(); ctx.closeExplain?.({ silent: true }); putOut(); plate.close(true); pageTarget = p.goto ? p : null; try { const P = await flow.go(p.textId, { block: p.block, at: p.at ?? p.start ?? 0, end: p.end, localPage: p.localPage || 0, localPages: p.localPages || 0, top: p.top ?? (p.at != null ? .02 : .3), come: p.sought || (!p.was && [p.block, p.to || p.block]) }); if (P) { bookPages.sync(P, p.goto ? 'goto' : 'jump'); flow.syncFolios(); } return true; } catch (e) { if (!dead) trouble(e, again); return false; } finally { if (pageTarget === p) pageTarget = null; resume?.(); } }
   let stuck = null; function trouble(e, again) { if (flow.active) say(e.message, { word: 'Try again', fn: again }); else { stuck?.remove(); stuck = ctx.stuck(e.message, () => { stuck.remove(); stuck = null; again(); }); scroller.append(stuck); } }
   const landed = (jumpedFrom = null) => { visit.ends(); at = flow.place() || at; tellPlace(jumpedFrom); };   // where you went yourself, or came back to your own place, is where you are
   async function jump(p) { aloud?.away(); const from = leave(p.textId, true); if (await go(p, () => jump(p))) landed(from); else trail.pop(); }
@@ -991,7 +993,7 @@ export function mount(host, route, ctx) {
       if (cs.display === 'none' || parseFloat(cs.opacity) <= 0.01) return false;
     }
     const r = el.getBoundingClientRect();
-    return r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight;
+    return (r.width > 0 || r.height > 0) && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight; // a drawn line, like the line of the book, has no height of its own
   };
   const onDocPointerDown = (e) => {
     downHiddenChrome = null;
@@ -1182,15 +1184,18 @@ export function mount(host, route, ctx) {
     if (!delta) return;
 
     const t = performance.now(), gap = t - lastWheelAt;
-    if (gap >= 140) { rolled = 0; trackpad = false; padLocked = false; lastDelta = 0; }
-
     const abs = Math.abs(delta);
     const dir = delta > 0 ? 1 : -1;
     const prevDir = lastDelta > 0 ? 1 : lastDelta < 0 ? -1 : 0;
     const reversed = prevDir !== 0 && dir !== prevDir;
+    // A repaint stall inside a decaying inertia tail stays locked; a true rest or fresh stronger push unlocks.
+    if (gap >= 360 || (gap >= 160 && (!padLocked || (Math.abs(lastDelta) <= 24 && abs >= Math.abs(lastDelta) * 1.4)))) {
+      rolled = 0; trackpad = false; padLocked = false; lastDelta = 0;
+    }
+
     const stepped = e.deltaMode !== 0
       || (!horiz && e.deltaX === 0 && abs >= 80 && Number.isInteger(raw)
-        && (!lastDelta || gap >= 140 || abs === Math.abs(lastDelta) || abs % 50 === 0 || abs % 60 === 0));
+        && (abs % 50 === 0 || abs % 60 === 0) && (!lastDelta || gap >= 30));
 
     if (reversed) { rolled = 0; padLocked = false; }
 
@@ -1242,7 +1247,7 @@ export function mount(host, route, ctx) {
     else if (voice) p = { ...kept, was: true };   // you go Back to the page you left, and the voice has read on
     else if (id && q) { mine.passage = id; const a = ctx.A.annotations?.find((x) => x.id === q) || ctx.A.get(q), s = Number(r.query.get('start')) || 0, e = Number(r.query.get('end')) || 0, to = r.query.get('to');   // a mark made just now is not in the index yet
        p = a?.target ? { textId: id, block: a.target, ...(a.quote ? { start: a.start, end: a.end, flash: a.id } : { flash: a.target }) } : { textId: id, block: q, start: s, ...(to ? { to, until: e } : e > s ? { end: e } : {}), flash: q }; p.sought = [p.block, p.to || p.block]; }
-    else if (id && st && 'block' in st) p = { textId: id, block: st.block, at: st.at || 0, was: true, sought: st.sought };
+    else if (id && st && 'block' in st) p = { textId: id, block: st.block, at: st.at || 0, ...(Number.isFinite(st.top) && { top: st.top }), was: true, sought: st.sought };
     else if (visited) p = { ...visited, was: true };
     else if (kept && book.chapter(kept.textId) && (!id || (id === kept.textId && id === last && !r.fresh))) p = { ...kept, was: true };
     p ||= { textId: id || book.chapters[0].id }; sought = p.sought || null;

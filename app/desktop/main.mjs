@@ -1972,8 +1972,13 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined, offse
     if (!win.isDestroyed()) mainWindow = win;
   });
 
+  // Never allow trackpad pinch to visually magnify the Electron window (graphs, plates and canvases zoom themselves).
+  const lockVisualZoom = () => { void win.webContents.setVisualZoomLevelLimits(1, 1).catch(() => {}); };
+  win.webContents.on('dom-ready', lockVisualZoom);
+
   // Inject focus-mode and macOS traffic-light bar CSS cleanly without modifying app/ui/ files.
   win.webContents.on('did-finish-load', () => {
+    lockVisualZoom();
     void win.webContents.insertCSS(FOCUS_MODE_CSS).catch(() => {});
     if (process.platform === 'darwin') {
       void win.webContents.insertCSS(MAC_CHROME_CSS).catch(() => {});

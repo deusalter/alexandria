@@ -33,7 +33,7 @@ function archiveKey(archiveDir) {
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 }
 
-function localMarkerKey(archiveDir) {
+export function localMarkerKey(archiveDir) {
   const base = archiveKey(archiveDir);
   return crypto
     .createHash('sha256')

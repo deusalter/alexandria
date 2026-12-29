@@ -243,6 +243,172 @@ try {
     assert.ok(info.formInLeaf && info.sendInLeaf && info.footInLeaf, `Controls stay pinned at 1280: ${JSON.stringify(info)}`);
   });
 
+  await runner.check('1920x1080 Proof night scrolled: Quick Ask stands in the margin off prose and footer; margin Ask enters softly, caps height without scroll yank, and closes on press beside', async () => {
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await page.goto(`${base}/ui/index.html?fresh&theme=proof&light=night&nav=left#reader/${textId}`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.book .blk');
+    if (await page.locator('.reading-host.turning').count()) {
+      await page.keyboard.press('p');
+      await page.waitForSelector('.reading-host:not(.turning) .book .blk');
+    }
+
+    // Quick Ask (Shift+A) on a chosen phrase sits cleanly in the left margin, covering zero prose and staying above .read-foot.
+    await page.evaluate(() => {
+      const p = document.querySelectorAll('.book [data-block]')[2];
+      const n = p.firstChild;
+      const r = document.createRange();
+      r.setStart(n, 0);
+      r.setEnd(n, Math.min(28, n.length));
+      const s = getSelection();
+      s.removeAllRanges();
+      s.addRange(r);
+    });
+    await page.keyboard.press('Shift+A');
+    await page.waitForSelector('.qk-leaf .qk-line:focus');
+    const qkInfo = await page.evaluate(() => {
+      const lr = document.querySelector('.qk-leaf').getBoundingClientRect();
+      const col = document.querySelector('.book .column').getBoundingClientRect();
+      const foot = document.querySelector('.read-foot')?.getBoundingClientRect();
+      const head = document.getElementById('head')?.getBoundingClientRect();
+      const hitsCol = lr.left < col.right - 1 && lr.right > col.left + 1 && lr.top < col.bottom - 1 && lr.bottom > col.top + 1;
+      const hitsFoot = Boolean(foot && foot.height > 0 && lr.bottom > foot.top + 1);
+      const hitsHead = Boolean(head && head.width > 0 && lr.left < head.right - 1);
+      return { side: document.querySelector('.qk-leaf').dataset.side, hitsCol, hitsFoot, hitsHead, lr: { l: Math.round(lr.left), r: Math.round(lr.right), b: Math.round(lr.bottom) } };
+    });
+    assert.equal(qkInfo.side, 'margin', `Scrolled Quick Ask must sit in the margin when wide enough: ${JSON.stringify(qkInfo)}`);
+    assert.equal(qkInfo.hitsCol, false, `Scrolled Quick Ask must not cover book prose: ${JSON.stringify(qkInfo)}`);
+    assert.equal(qkInfo.hitsFoot, false, `Scrolled Quick Ask must stay above .read-foot: ${JSON.stringify(qkInfo)}`);
+    assert.equal(qkInfo.hitsHead, false, `Scrolled Quick Ask must stay clear of left bar: ${JSON.stringify(qkInfo)}`);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.qk-leaf', { state: 'detached' });
+
+    // Full Ask in scrolled left margin: soft .ov entry, capped .dl-said height, no huge scroll yank, closes on press beside.
+    await page.evaluate(() => {
+      const run = document.querySelector('.page-run');
+      const p = document.querySelectorAll('.book [data-block]')[2];
+      run.scrollTop += p.getBoundingClientRect().top - 200;
+    });
+    const scrollBefore = await page.evaluate(() => document.querySelector('.page-run').scrollTop);
+    await page.keyboard.press('Alt+a');
+    await page.waitForSelector('.margin.left > .dlg .dl-line:focus');
+    const hasOv = await page.evaluate(() => document.querySelector('.margin.left > .dlg')?.classList.contains('ov'));
+    assert.equal(hasOv, true, 'Scrolled margin Ask must use calm .ov entry');
+    await page.fill('.margin.left > .dlg .dl-line', 'Summarize the harbour bell.');
+    await page.press('.margin.left > .dlg .dl-line', 'Enter');
+    await page.waitForFunction(() => document.querySelector('.margin.left > .dlg .dl-said')?.innerText.includes('Observation 14'));
+    const marginAsk = await page.evaluate((before) => {
+      const run = document.querySelector('.page-run');
+      const said = document.querySelector('.margin.left > .dlg > .dl-said');
+      const dlg = document.querySelector('.margin.left > .dlg').getBoundingClientRect();
+      return {
+        scrollJump: Math.round(run.scrollTop - before),
+        saidScrolls: said.scrollHeight > said.clientHeight + 20,
+        saidH: Math.round(said.getBoundingClientRect().height),
+        dlgH: Math.round(dlg.height),
+      };
+    }, scrollBefore);
+    assert.equal(marginAsk.saidScrolls, true, `Long scrolled margin answer must scroll inside .dl-said: ${JSON.stringify(marginAsk)}`);
+    assert.ok(marginAsk.scrollJump < 200, `Long scrolled margin answer must not yank scroll far down: ${JSON.stringify(marginAsk)}`);
+    assert.ok(marginAsk.dlgH < 780, `Long scrolled margin answer must stay compact inside the viewport: ${JSON.stringify(marginAsk)}`);
+
+    // Press beside in empty prose closes the scrolled margin Ask cleanly.
+    const beside = await page.evaluate(() => {
+      const col = document.querySelector('.book .column').getBoundingClientRect();
+      return { x: Math.round(col.left + col.width / 2), y: Math.round(col.top + 220) };
+    });
+    await page.mouse.click(beside.x, beside.y);
+    await page.waitForSelector('.margin.left > .dlg', { state: 'detached' });
+  });
+
+  await runner.check('Turning the page or scrolling away while an answer streams closes orphaned leaf and shows an actionable Show toast', async () => {
+    let release = null;
+    let streamCount = 0;
+    await page.unroute('**/api/summon');
+    await page.route('**/api/summon', async (r) => {
+      const b = r.request().postDataJSON();
+      const id = `s-990${++streamCount}`;
+      const text = `Delayed reply #${streamCount}: the tide turns past the breakwater.`;
+      const turn = { id: `t-claude-${streamCount}`, by: 'claude', text, status: 'done' };
+      const turns = [
+        { id: `t-you-${streamCount}`, by: 'you', text: b.prompt || 'What happens next?', status: 'done' },
+        turn,
+      ];
+      await new Promise((resolve) => { release = resolve; });
+      const summonDoc = {
+        id,
+        agent: 'claude',
+        date: new Date().toLocaleDateString('sv'),
+        anchor: b.anchor || { textId, block: `${textId}:0` },
+        prompt: b.prompt || 'What happens next?',
+        response: [text],
+        turns,
+        followups: [],
+        residue: { gloss: '', crossrefs: [], memory: [] },
+      };
+      fs.writeFileSync(path.join(root, 'summons', `${id}.json`), JSON.stringify(summonDoc, null, 2));
+      const sse = [
+        `event: started\ndata: ${JSON.stringify({ threadId: id, turnId: turn.id, agent: 'claude' })}\n\n`,
+        `event: delta\ndata: ${JSON.stringify({ text })}\n\n`,
+        `event: done\ndata: ${JSON.stringify({ thread: summonDoc, turn })}\n\n`,
+      ].join('');
+      return r.fulfill({ status: 200, contentType: 'text/event-stream', body: sse });
+    });
+
+    // 1. Facing pages: ask on sheet 1, turn to sheet 2 while streaming -> leaf closes, then Show toast brings you back.
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await page.goto(`${base}/ui/index.html?fresh&theme=proof&light=night#reader/${textId}`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.book .blk');
+    if (!await page.locator('.reading-host.turning').count()) {
+      await page.keyboard.press('p');
+      await page.waitForSelector('.reading-host.turning .book .blk');
+    }
+    await page.keyboard.press('j');
+    await page.keyboard.press('a');
+    await page.waitForSelector('.dl-leaf .dl-line:focus');
+    await page.fill('.dl-leaf .dl-line', 'What happens at slack water?');
+    await page.press('.dl-leaf .dl-line', 'Enter');
+    await page.waitForFunction(() => Boolean(document.querySelector('.dl-leaf .ans-pulse')));
+    await page.evaluate(() => { document.activeElement?.blur(); document.querySelector('.reading-host')?.focus?.(); });
+    await page.keyboard.press('ArrowRight');
+    await page.waitForSelector('.dl-leaf', { state: 'detached' });
+
+    release();
+    await page.waitForFunction(() => {
+      const t = document.getElementById('toast');
+      return t && !t.hidden && /answered/i.test(t.textContent) && Boolean(t.querySelector('button'));
+    });
+    const showLabel = await page.locator('#toast button').first().textContent();
+    assert.equal(showLabel.trim(), 'Show', `Toast must offer Show button, got ${showLabel}`);
+    await page.locator('#toast button').first().click();
+    await page.waitForFunction(() => document.querySelector('.dl-leaf .dl-said')?.innerText.includes('Delayed reply #1'));
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.dl-leaf', { state: 'detached' });
+
+    // 2. Scrolled mode: scroll far away while answer streams -> Show toast appears even though .dlg stayed mounted off-screen.
+    await page.keyboard.press('p');
+    await page.waitForSelector('.reading-host:not(.turning) .book .blk');
+    await page.keyboard.press('Alt+a');
+    await page.waitForSelector('.margin.left > .dlg .dl-line:focus');
+    await page.fill('.margin.left > .dlg .dl-line', 'And after the tide turns?');
+    await page.press('.margin.left > .dlg .dl-line', 'Enter');
+    await page.waitForFunction(() => Boolean(document.querySelector('.margin.left > .dlg .ans-pulse')));
+    await page.evaluate(() => { document.querySelector('.page-run').scrollTop = 2200; });
+    await page.waitForFunction(() => document.querySelector('.margin.left > .dlg').getBoundingClientRect().bottom < 0);
+
+    release();
+    await page.waitForFunction(() => {
+      const t = document.getElementById('toast');
+      return t && !t.hidden && /answered/i.test(t.textContent) && Boolean(t.querySelector('button'));
+    });
+    await page.locator('#toast button').first().click();
+    await page.waitForFunction(() => {
+      const r = document.querySelector('.margin.left > .dlg')?.getBoundingClientRect();
+      return Boolean(r && r.top >= -40 && r.top < innerHeight - 80);
+    });
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.margin.left > .dlg', { state: 'detached' });
+  });
+
   await runner.check('zero uncaught page errors', () => assert.equal(errors.length, 0, errors.join(' | ')));
   await ctx.close();
 } finally {

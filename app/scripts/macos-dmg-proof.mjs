@@ -51,7 +51,7 @@ const note = (line) => {
   console.log(line);
 };
 const run = (cmd, args, timeout = 60000) => {
-  const res = spawnSync(cmd, args, { encoding: 'utf8', timeout });
+  const res = spawnSync(cmd, args, { encoding: 'utf8', timeout, killSignal: 'SIGKILL' });
   const out = `${res.stdout || ''}${res.stderr || ''}${res.error ? res.error.message : ''}`.trim();
   note(`$ ${cmd} ${args.join(' ')}\n${out}\n(exit ${res.status})`);
   return { status: res.status, out };
