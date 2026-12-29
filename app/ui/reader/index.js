@@ -951,7 +951,7 @@ export function mount(host, route, ctx) {
       if (cs.display === 'none' || parseFloat(cs.opacity) <= 0.01) return false;
     }
     const r = el.getBoundingClientRect();
-    return r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight;
+    return (r.width > 0 || r.height > 0) && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight; // a drawn line, like the line of the book, has no height of its own
   };
   const onDocPointerDown = (e) => {
     downHiddenChrome = null;
