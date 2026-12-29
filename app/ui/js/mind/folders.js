@@ -970,7 +970,8 @@ export function column(P) {
     const paint = (raw) => {
       if (!box.isConnected) return;
       const notes = (raw || []).filter(n => isNote(n.path) && n.path !== P.path).slice(0, 3);
-      const prevH = box.offsetHeight;
+      const anchor = box.nextElementSibling;
+      const beforeTop = list && list.scrollTop > 0 && anchor ? anchor.getBoundingClientRect().top : null;
       if (!notes.length) {
         box.replaceChildren();
       } else {
@@ -983,9 +984,9 @@ export function column(P) {
           }, n.title || stem(n.path))),
         ]);
       }
-      const nextH = box.offsetHeight;
-      if (list && list.scrollTop > 0 && nextH !== prevH) {
-        list.scrollTop = Math.max(0, list.scrollTop + (nextH - prevH));
+      if (beforeTop != null && anchor.isConnected) {
+        const delta = anchor.getBoundingClientRect().top - beforeTop;
+        if (Math.abs(delta) > 0.5) list.scrollTop = Math.max(0, list.scrollTop + delta);
       }
     };
     if (recentCache) paint(recentCache);
