@@ -94,7 +94,11 @@ try {
     await page.keyboard.press('ArrowRight');
     await page.waitForTimeout(80);
   }
-  await page.waitForTimeout(250);
+  await page.waitForFunction(() => {
+    const f = window.AX?.state?.page?.flow;
+    return f && !f.leafBusy && f.sheetIndex === 3;
+  });
+  await page.waitForTimeout(100);
   const beforeLeave = await visibleSpot();
   assert.ok(beforeLeave.scrollLeft > 0, `expected mid-chapter spread, got ${JSON.stringify(beforeLeave)}`);
 
@@ -200,6 +204,7 @@ try {
     }, { id: bookB.id, title: renamed });
 
     // Return via Back: must mount fresh with the renamed title and keep the saved note
+    const beforeBackN = clockEvents.length;
     await page.goBack();
     await page.waitForSelector('.book.reading-now .blk');
     const afterReturn = await page.evaluate(() => ({
@@ -210,7 +215,9 @@ try {
     assert.ok(afterReturn.notes.some((t) => t.includes(draft)), `expected note preserved, got ${JSON.stringify(afterReturn)}`);
 
     // Verify leaving to Notes sends blur and does not pulse while away, and closing preserves last place
-    await page.waitForTimeout(400);
+    for (let i = 0; i < 30 && !clockEvents.slice(beforeBackN).some((e) => e.event !== 'blur'); i++) {
+      await page.waitForTimeout(100);
+    }
     const beforeLeaveN = clockEvents.length;
     await page.evaluate(() => { location.hash = '#human-memory'; });
     await page.waitForSelector('.nts, .page.days');
