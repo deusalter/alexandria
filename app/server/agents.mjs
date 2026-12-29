@@ -21,6 +21,7 @@ import {
   previewConversationOutbound,
   withMemory,
 } from './agents/threads.mjs';
+import { sanitizeModelId } from './agents/models.mjs';
 import { goOn } from './agents/going-on.mjs';
 
 export {
@@ -142,6 +143,12 @@ async function answerAs(run, { res, archiveDir, payload, agent, threadId, retry,
     : null;
   let allowRearrange = payload.allowRearrange !== false;
   let useMcp = payload.useMcp !== false;
+  const rawModel = typeof payload.model === 'string' ? payload.model.trim() : '';
+  const model = rawModel ? sanitizeModelId(rawModel) : null;
+  if (rawModel && !model) {
+    sendJson(res, 400, { error: 'That model name is not valid.' });
+    return;
+  }
 
   // Pre-flight check: verify unisolated agent is allowed on this archive, thread exists
   // (if continuing), and anchor is not excluded BEFORE opening SSE so 403/404 return crisp JSON.
@@ -215,6 +222,7 @@ async function answerAs(run, { res, archiveDir, payload, agent, threadId, retry,
       retryTurnId,
       allowRearrange,
       useMcp,
+      model,
       explain,
       quick,
       mode,
