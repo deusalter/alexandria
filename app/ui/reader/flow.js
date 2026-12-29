@@ -4,7 +4,7 @@ import { h, bookOn, setBlock, setOpening, theirs, setNote, cutVerse, markOpening
 import { SHY, hyphenatorFor, hyphenatorHere, keyOf } from './hyphenate.js';
 import { differing } from '../js/script.js';
 import { fold, layoutMargins, move, shut } from './margin.js';
-import { offsetAt, rangeOf, headOf, blockAt } from './offsets.js';
+import { offsetAt, rangeOf, headOf } from './offsets.js';
 import { marksByBlock } from './annotation-ranges.js';
 import { makeLeaf } from './leaf.js';
 
@@ -717,7 +717,7 @@ export function makeFlow(scroller, o) {
     if (strayed()) held = null;
     if (held && held.textId === active.id) return { ...held, ...leaf(), book: bookPlace(), title: active.title };
     const r = active.col.getBoundingClientRect(), s = scroller.getBoundingClientRect(), told = { textId: active.id, ...leaf(), book: bookPlace(), title: active.title, read: true };   // read: the reader went there, and was not put there
-    const y = type.turned ? r.top + 2 : Math.max(r.top, s.top + 8), x = rtl(active) ? r.right - 4 : r.left + 4;
+    const y = type.turned ? r.top + 2 : Math.max(r.top, s.top + 8);
     let block = null, at = 0;
     // While the title is in view the reader is at the opening, whatever paragraph follows it.
     const t = active.col.querySelector('.text-title')?.getBoundingClientRect(); if (t && t.bottom > (type.turned ? r.top : s.top) && t.left >= r.left - 9 && t.left < r.right) return { ...told, block: null, at: 0 };
@@ -725,12 +725,66 @@ export function makeFlow(scroller, o) {
     let i = type.turned ? 0 : Math.max(0, Math.min(active.near || 0, all.length - 1));   // while you scroll it is close to where it was, however long the chapter
     for (let b; i > 0 && (!(b = [...all[i - 1].el.getClientRects()]).length || b.some(under)); i--);
     for (; i < all.length; i++) if ([...all[i].el.getClientRects()].some(under)) { block = all[i].el; active.near = i; break; }
-    // Of a paragraph that is all but gone at the top the next one is told, or it would be told from its beginning.
-    if (block) { const w = wordsAt(x, Math.max(y, 0) + geo.line * .6), el = w && active.blocks.get(w.block)?.el; if (el && (el === block || block.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)) { block = el; at = w.at; } }
+    // Find the first visible words geometrically (never caretPositionFromPoint), so overlays such as the left rail or
+    // panels never mask the page and fall back to offset 0 of a continuing paragraph.
+    // Of a paragraph that is all but gone at the top in scrolled mode the next one is told.
+    if (block) {
+      const w = wordsFrom(all, i, type.turned ? y : Math.max(y, 0) + geo.line * .6, { onSheet: type.turned });
+      if (w) { block = w.el; at = w.at; }
+    }
     if (!block && active.end) { const last = all.findLast((b) => b.el._text); if (last) return { ...told, block: last.el.dataset.block, at: Math.max(0, last.el._text.length - 1), behind: true }; }   // behind the last words you are still at them
-    return { ...told, block: block?.dataset.block || null, at, ...(type.turned && block && { mid: wordsAt(x, r.top + r.height / 2) }) };   // mid: words in the middle of the page
+    const mid = type.turned && block ? wordsFrom(all, i, r.top + r.height / 2, { onSheet: true }) : null;
+    return { ...told, block: block?.dataset.block || null, at, ...(mid && { mid: { block: mid.block, at: mid.at } }) };   // mid: words in the middle of the page
   }
-  const wordsAt = (x, y) => { const p = document.caretPositionFromPoint?.(x, y), el = p && active.col.contains(p.offsetNode) && blockAt(p.offsetNode); return el?._text ? { block: el.dataset.block, at: offsetAt(el, p.offsetNode, p.offset) } : null; };
+  const colStride = () => geo.measure + geo.fold;
+  const colOf = (P, q) => {
+    const c = P.col.getBoundingClientRect();
+    const from = rtl(P) ? c.right - q.right - P.col.scrollLeft : q.left - c.left + P.col.scrollLeft;
+    return Math.floor((from + 2) / colStride());
+  };
+  const firstOffset = (el, past) => {
+    const text = el._text;
+    if (!text) return 0;
+    const len = text.length;
+    const boxAt = (k) => { const rg = rangeOf(el, k, k + 1), q = rg && headOf(rg); return q && (q.width > 0 || q.height > 0) ? q : null; };
+    let lo = 0, hi = len - 1, found = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      let k = mid;
+      while (k < hi && /\s|\u00ad/.test(text[k])) k++;
+      let q = boxAt(k);
+      if (!q) {
+        let j = mid - 1;
+        while (j >= lo && /\s|\u00ad/.test(text[j])) j--;
+        if (j >= lo) { k = j; q = boxAt(k); }
+      }
+      if (!q) { lo = mid + 1; continue; }
+      if (past(q)) { found = k; hi = Math.min(mid, k) - 1; }
+      else { lo = Math.max(mid, k) + 1; }
+    }
+    if (found < 0) return -1;
+    while (found < len - 1 && /\s|\u00ad/.test(text[found])) found++;
+    return found;
+  };
+  const wordsFrom = (all, fromIdx, targetY, { onSheet = false } = {}) => {
+    const firstCol = geo.spread ? sheet * 2 : sheet;
+    const past = type.turned
+      ? (q) => { const c = colOf(active, q); return c > firstCol || (c === firstCol && q.bottom > targetY); }
+      : (q) => q.bottom > targetY;
+    for (let k = fromIdx; k < all.length; k++) {
+      const el = all[k].el;
+      if (![...el.getClientRects()].some(past)) continue;
+      if (!el._text) return { el, block: el.dataset.block, at: 0 };
+      const off = firstOffset(el, past);
+      if (off < 0) continue;
+      if (onSheet) {
+        const rg = rangeOf(el, off, off + 1), q = rg && headOf(rg);
+        if (!q || sheetOf(active, q) !== sheet) return null;
+      }
+      return { el, block: el.dataset.block, at: off };
+    }
+    return null;
+  };
   function bookPlace() { const i = order.indexOf(active.id); return (before[i] + (info.get(active.id).chars || 1) * progress(active)) / total; }
   // How far below the top the words of a place stand, in pixels, while the text scrolls: a face that arrives later puts them back there.
   let stood = null;
