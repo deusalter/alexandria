@@ -1963,9 +1963,9 @@ export function initRail() {
     }
   }, { passive: true });
 
-  // On overlay screens, anything inside #main (or a dialog/Explain card) taking focus dismisses peek so the bar never covers it.
+  // Whenever the bar is peeking over the page, anything inside #main (or a dialog/Explain card) taking focus dismisses peek so the bar never covers it.
   document.addEventListener('focusin', (e) => {
-    if (!isLeft() || !peeking || !isOverlayMode()) return;
+    if (!isLeft() || !peeking) return;
     const main = document.getElementById('main');
     if ((e.target && e.target !== main && main?.contains(e.target)) || e.target?.closest?.('.dlg, .dl-dock, .ex-card, .at-leaf')) {
       setPeek(false);
