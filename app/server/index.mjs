@@ -1,16 +1,18 @@
+import fs from 'node:fs/promises';
 import http from 'node:http';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { sendMissing, serveStatic } from './static.mjs';
+import { lastWritten } from './fs-atomic.mjs';
 import { answerFor } from './writers.mjs';
 import { closeNoteIndex, syncNoteIndex } from './notes/index-db.mjs';
 import { followEntryRules } from './memory/privacy.mjs';
 import { followNoteRules } from './notes/moved-outside.mjs';
 import { enterArchiveRequest } from './archive-gate.mjs';
 import { MAX_URL_LENGTH, httpError, sendJson } from './http.mjs';
-import { loadRoutes, dispatchApi } from './router.mjs';
+import { loadRoutes, loadRoutesTwoTier, hasRouteMatch, dispatchApi } from './router.mjs';
 import {
   API_SECURITY_HEADERS,
   PREVIEW_ENDPOINT,
@@ -24,55 +26,103 @@ import {
   validateApiAuth,
 } from './security.mjs';
 import { closeAnswers, forgetAnswers } from './agents/going-on.mjs';
+import { closeArchiveHooks, forgetArchiveHooks, runShutdownHooks } from './runtime-hooks.mjs';
 import { saidAtStart } from './vectors-fetch.mjs';
 
-// The desktop shares this event loop. Load the archive, import/export,
-// agents and background work in separate turns. The same dependencies
-// are ready before either a desktop or a command-line server can start.
+// The desktop shares this event loop. Give it a turn before compiling the
+// archive core, and keep optional heavy subsystems (importers, PDF export,
+// backup scheduler, agents) lazy until needed or after the port is listening.
 await nextTurn();
-// Importers are reachable through draft recovery. Let their parsers
-// finish loading before the archive's own modules start compiling.
-await Promise.all([import('htmlparser2'), import('fast-xml-parser'), import('adm-zip')]);
-await nextTurn();
-const {
-  ensureArchiveLayout,
-  retainArchiveIndex,
-  releaseArchiveIndex,
-  beginArchiveMutation,
-  flushArchiveWatchChanges,
-  endArchiveMutation,
-  tellOfFiles,
-} = await import('./archive.mjs');
+const [
+  {
+    ensureArchiveLayout,
+    retainArchiveIndex,
+    releaseArchiveIndex,
+    beginArchiveMutation,
+    flushArchiveWatchChanges,
+    endArchiveMutation,
+    tellOfFiles,
+  },
+  { attachArchiveEvents, broadcastArchiveChange, closeEventStreams },
+  { notePeerActivity, startSyncMonitor, stopSyncMonitor },
+  { recordHistoryActivity, startHistoryScheduler, stopHistoryScheduler },
+  { finishMove },
+  { finishAllRenames },
+  { noted },
+] = await Promise.all([
+  import('./archive.mjs'),
+  import('./events.mjs'),
+  import('./sync/engine.mjs'),
+  import('./history/engine.mjs'),
+  import('./notes/half-moved.mjs'),
+  import('./manuscripts/draft.mjs'),
+  import('./manuscripts/days.mjs'),
+]);
 
-await nextTurn();
-const { attachArchiveEvents, broadcastArchiveChange, closeEventStreams } = await import('./events.mjs');
-const { shutdownAllOcrWorkers } = await import('./import/ocr.mjs');
-const { resumeImportQueueIfPending, closeImportQueue } = await import('./import/queue.mjs');
-const { closePdfWorkers } = await import('./export/pdf.mjs');
-const { notePeerActivity, startSyncMonitor, stopSyncMonitor } = await import('./sync/engine.mjs');
-const { ensureBackupScheduler, stopBackupScheduler } = await import('./routes/export.mjs');
+let checkMod = null;
+let checkModPromise = null;
+const loadCheckMod = () => (checkModPromise ||= import('./check/index.mjs').then((m) => (checkMod = m)));
 
-await nextTurn();
-const { closeErrands, forgetErrands } = await import('./agents/errands.mjs');
-const { closeTwo, forgetTwo } = await import('./agents/two.mjs');
-const { closeAsked, forgetAsked } = await import('./team/asked.mjs');
+const BOOT_ROUTE_FILES = [
+  'annotations.mjs',
+  'data.mjs',
+  'events.mjs',
+  'memory.mjs',
+  'reading.mjs',
+  'start.mjs',
+  'state.mjs',
+];
 
-await nextTurn();
-const {
-  recordHistoryActivity,
-  startHistoryScheduler,
-  stopHistoryScheduler,
-} = await import('./history/engine.mjs');
-const { recoverInterruptedHistoryRestore } = await import('./history/restore.mjs');
-const { recoverOwnRestore } = await import('./export/backup.mjs');
-const { finishMove } = await import('./notes/half-moved.mjs');
-const { recoverInterruptedReplaces } = await import('./import/common.mjs');
-const { recoverPendingMends, startBookMendScheduler } = await import('./import/mend-existing.mjs');
-const { isBookOpenInReader, onReaderBookClosed } = await import('./routes/reading.mjs');
-const { finishAllRenames } = await import('./manuscripts/draft.mjs');
-const { noted } = await import('./manuscripts/days.mjs');
-const { noteCheckActivity, startCheckScheduler, stopCheckScheduler } = await import('./check/index.mjs');
-await nextTurn();
+async function hasPath(p) {
+  try {
+    await fs.stat(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function recoverOwnRestoreIfMarked(archiveDir) {
+  if (!(await hasPath(path.join(archiveDir, '.trash', '.restore-in-progress.json')))) return;
+  const { recoverOwnRestore } = await import('./export/backup.mjs');
+  await recoverOwnRestore(archiveDir);
+}
+
+async function recoverHistoryRestoreIfMarked(archiveDir) {
+  const entries = await fs.readdir(path.join(archiveDir, '.trash')).catch(() => []);
+  if (!entries.some((name) => name.startsWith('.history-restore-in-progress-') && name.endsWith('.json'))) return;
+  const { recoverInterruptedHistoryRestore } = await import('./history/restore.mjs');
+  await recoverInterruptedHistoryRestore(archiveDir);
+}
+
+async function recoverReplacesIfStaged(archiveDir) {
+  const entries = await fs.readdir(path.join(archiveDir, '.alexandria', 'import-staging'), { withFileTypes: true }).catch(() => []);
+  if (!entries.some((e) => e.isDirectory() && /^prev-(.+)-\d+-[0-9a-f]{4}$/.test(e.name))) return;
+  const { recoverInterruptedReplaces } = await import('./import/common.mjs');
+  await recoverInterruptedReplaces(archiveDir);
+}
+
+async function recoverPendingMendsIfMarked(archiveDir) {
+  const booksDir = path.join(archiveDir, 'books');
+  const entries = await fs.readdir(booksDir, { withFileTypes: true }).catch(() => []);
+  const dirs = entries.filter((e) => e.isDirectory() && !e.name.startsWith('.'));
+  if (dirs.length === 0) return;
+  const checks = await Promise.all(
+    dirs.map(async (ent) => {
+      const bookDir = path.join(booksDir, ent.name);
+      return (await hasPath(path.join(bookDir, '.mend-plan.json'))) || (await hasPath(path.join(bookDir, '.mend-journal.json')));
+    })
+  );
+  if (!checks.some(Boolean)) return;
+  const { recoverPendingMends } = await import('./import/mend-existing.mjs');
+  await recoverPendingMends(archiveDir);
+}
+
+async function resumeImportQueueIfFileExists(archiveDir) {
+  if (!(await hasPath(path.join(archiveDir, '.alexandria', 'import-queue.json')))) return;
+  const { resumeImportQueueIfPending } = await import('./import/queue.mjs');
+  await resumeImportQueueIfPending(archiveDir);
+}
 
 const DEFAULT_ARCHIVE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'dev-archive');
 const DEFAULT_PORT = 4180;
@@ -140,7 +190,7 @@ function mutationScopeForPath(pathname) {
   return null;
 }
 
-export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
+export function createAppServer({ archiveDir, routesDir, routes, routePlan, token } = {}) {
   const resolvedArchiveDir = path.resolve(archiveDir || DEFAULT_ARCHIVE);
   const serverToken = resolveServerToken(token);
   const ticketStore = createTicketStore();
@@ -149,8 +199,19 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
   const inFlightMutations = new Set();
   const inFlightAgentMutations = new Set();
 
-  async function getRoutes() {
+  async function getRoutes(method, pathname) {
     if (loadedRoutes) return loadedRoutes;
+    if (routePlan) {
+      if (routePlan.fullRoutes) {
+        loadedRoutes = routePlan.fullRoutes;
+        return loadedRoutes;
+      }
+      if (hasRouteMatch(routePlan.bootRoutes, method, pathname)) {
+        return routePlan.bootRoutes;
+      }
+      loadedRoutes = await routePlan.loadRest();
+      return loadedRoutes;
+    }
     if (!routesPromise) {
       routesPromise = loadRoutes(routesDir).then(
         (r) => {
@@ -236,8 +297,8 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
           sendJson(res, 200, { ticket });
           return;
         }
-        const activeRoutes = await getRoutes();
         const method = (req.method || 'GET').toUpperCase();
+        const activeRoutes = await getRoutes(method, parsedUrl.pathname);
         const bypassGate =
           parsedUrl.pathname === '/api/events' ||
           parsedUrl.pathname === '/api/backup/restore' ||
@@ -260,7 +321,7 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
           const scope = isMutation ? mutationScopeForPath(parsedUrl.pathname) : null;
           if (isMutation && parsedUrl.pathname !== '/api/discoveries/settings') {
             notePeerActivity(resolvedArchiveDir);
-            noteCheckActivity(resolvedArchiveDir);
+            if (checkMod) checkMod.noteCheckActivity(resolvedArchiveDir);
             if (!parsedUrl.pathname.startsWith('/api/history')) {
               recordHistoryActivity(resolvedArchiveDir);
             }
@@ -359,21 +420,27 @@ export async function startServer({
   }
 
   const serverToken = resolveServerToken(token);
-  const routesPromise = loadRoutes(routesDir);
-  await recoverOwnRestore(resolvedArchiveDir).catch(() => {});
+  const useTwoTier = !routesDir;
+  const routesPromise = useTwoTier ? loadRoutesTwoTier(BOOT_ROUTE_FILES) : loadRoutes(routesDir);
+  await recoverOwnRestoreIfMarked(resolvedArchiveDir).catch(() => {});
   await ensureArchiveLayout(resolvedArchiveDir, { tempCleanup: false });
-  await recoverInterruptedHistoryRestore(resolvedArchiveDir).catch(() => {});
-  await recoverInterruptedReplaces(resolvedArchiveDir).catch(() => {});
-  await recoverPendingMends(resolvedArchiveDir).catch(() => {});
-  await finishAllRenames(resolvedArchiveDir).catch(() => {});
-  await finishMove(resolvedArchiveDir).catch(() => {});
+  await Promise.all([
+    recoverHistoryRestoreIfMarked(resolvedArchiveDir).catch(() => {}),
+    recoverReplacesIfStaged(resolvedArchiveDir).catch(() => {}),
+    recoverPendingMendsIfMarked(resolvedArchiveDir).catch(() => {}),
+    finishAllRenames(resolvedArchiveDir).catch(() => {}),
+    finishMove(resolvedArchiveDir).catch(() => {}),
+  ]);
   const archiveIndex = retainArchiveIndex(resolvedArchiveDir, { watch: true });
-  let routes;
+  let routes = null;
+  let routePlan = null;
   try {
-    [, routes] = await Promise.all([
+    const [, loaded] = await Promise.all([
       archiveIndex.warmStart({ watch: true }),
       routesPromise,
     ]);
+    if (useTwoTier) routePlan = loaded;
+    else routes = loaded;
   } catch (err) {
     releaseArchiveIndex(resolvedArchiveDir);
     throw err;
@@ -394,21 +461,27 @@ export async function startServer({
   if (syncMonitor && syncMonitor.readyPromise) {
     await syncMonitor.readyPromise.catch(() => {});
   }
-  ensureBackupScheduler(resolvedArchiveDir);
   startHistoryScheduler(resolvedArchiveDir, { isBusy: () => archiveIndex.isColdIndexing() });
-  await startCheckScheduler(resolvedArchiveDir, { isBusy: () => archiveIndex.isColdIndexing() });
   let releasedIndex = false;
   let mendScheduler = null;
+  let stopBackupFn = null;
+  let checkStarted = false;
+  let postListenTimer = null;
+  const clearPostListen = () => {
+    if (!postListenTimer) return;
+    clearTimeout(postListenTimer);
+    postListenTimer = null;
+  };
   const releaseIndexOnce = () => {
     if (releasedIndex) return;
     releasedIndex = true;
+    clearPostListen();
     mendScheduler?.stop();
-    shutdownAllOcrWorkers();
-    closeImportQueue(resolvedArchiveDir);
-    closePdfWorkers().catch(() => {});
+    runShutdownHooks();
+    closeArchiveHooks(resolvedArchiveDir).catch(() => {});
     stopHistoryScheduler(resolvedArchiveDir);
-    stopBackupScheduler(resolvedArchiveDir);
-    stopCheckScheduler(resolvedArchiveDir).catch(() => {});
+    if (stopBackupFn) stopBackupFn(resolvedArchiveDir);
+    if (checkStarted && checkMod) checkMod.stopCheckScheduler(resolvedArchiveDir).catch(() => {});
     entryRules.stop();
     noteRules.stop();
     closeEventStreams(resolvedArchiveDir);
@@ -420,6 +493,7 @@ export async function startServer({
   const server = createAppServer({
     archiveDir: resolvedArchiveDir,
     routes,
+    routePlan,
     token: serverToken,
   });
 
@@ -437,14 +511,9 @@ export async function startServer({
       server.once('listening', onListening);
       server.listen(port, bindHost);
     });
-    mendScheduler = startBookMendScheduler(resolvedArchiveDir, {
-      isBusy: () => archiveIndex.isColdIndexing(),
-      isBookOpen: (workId) => isBookOpenInReader(server, workId),
-      subscribeBookClosed: (fn) => onReaderBookClosed(server, fn),
-    });
   } catch (err) {
     // Another Alexandria may have this archive open at that port: what its check found is not written over.
-    await stopCheckScheduler(resolvedArchiveDir, { keep: false }).catch(() => {});
+    if (checkStarted && checkMod) await checkMod.stopCheckScheduler(resolvedArchiveDir, { keep: false }).catch(() => {});
     await releaseIndexOnce();
     throw err;
   }
@@ -452,17 +521,62 @@ export async function startServer({
   const addr = server.address();
   const actualPort = typeof addr === 'object' && addr ? addr.port : port;
 
-  resumeImportQueueIfPending(resolvedArchiveDir).catch(() => {});
+  // Start background schedulers and warm up deferred routes shortly after listening so the
+  // first page and API requests answer without event-loop contention. When a cold index is
+  // running, defer non-urgent route warm-up until it finishes so reads and saves stay fast.
+  const postListenDelayMs = process.env.ALEXANDRIA_MEND_DELAY_MS !== undefined ? 0 : 150;
+  const runPostListen = async () => {
+    postListenTimer = null;
+    if (releasedIndex) return;
+    resumeImportQueueIfFileExists(resolvedArchiveDir).catch(() => {});
+    if (archiveIndex.isColdIndexing() && process.env.ALEXANDRIA_MEND_DELAY_MS === undefined) {
+      postListenTimer = setTimeout(runPostListen, 500);
+      if (typeof postListenTimer.unref === 'function') postListenTimer.unref();
+      return;
+    }
+    try {
+      const mod = await loadCheckMod();
+      if (releasedIndex) return;
+      checkStarted = true;
+      await mod.startCheckScheduler(resolvedArchiveDir, { isBusy: () => archiveIndex.isColdIndexing() });
+    } catch {}
+    await nextTurn();
+    if (releasedIndex) return;
+    try {
+      const { ensureBackupScheduler, stopBackupScheduler } = await import('./routes/export.mjs');
+      if (releasedIndex) return;
+      ensureBackupScheduler(resolvedArchiveDir);
+      stopBackupFn = stopBackupScheduler;
+    } catch {}
+    await nextTurn();
+    if (releasedIndex) return;
+    try {
+      const [{ startBookMendScheduler }, { isBookOpenInReader, onReaderBookClosed }] = await Promise.all([
+        import('./import/mend-existing.mjs'),
+        import('./routes/reading.mjs'),
+      ]);
+      if (releasedIndex) return;
+      mendScheduler = startBookMendScheduler(resolvedArchiveDir, {
+        isBusy: () => archiveIndex.isColdIndexing(),
+        isBookOpen: (workId) => isBookOpenInReader(server, workId),
+        subscribeBookClosed: (fn) => onReaderBookClosed(server, fn),
+      });
+    } catch {}
+    await nextTurn();
+    if (releasedIndex) return;
+    if (routePlan) routePlan.loadRest().catch(() => {});
+  };
+  postListenTimer = setTimeout(runPostListen, postListenDelayMs);
+  if (typeof postListenTimer.unref === 'function') postListenTimer.unref();
 
   const close = () =>
     new Promise((resolve, reject) => {
+      clearPostListen();
       closeEventStreams(resolvedArchiveDir);
-      const errandsClosed = Promise.all([closeAnswers(resolvedArchiveDir), closeErrands(resolvedArchiveDir), closeTwo(resolvedArchiveDir), closeAsked(resolvedArchiveDir)]).catch(() => {});
-      const queueClosed = closeImportQueue(resolvedArchiveDir).catch(() => {});
+      const hooksClosed = Promise.all([closeAnswers(resolvedArchiveDir), closeArchiveHooks(resolvedArchiveDir)]).catch(() => {});
       server.close(async (err) => {
         try {
-          await errandsClosed;
-          await queueClosed;
+          await hooksClosed;
           if (typeof server._waitForMutations === 'function') {
             await server._waitForMutations();
           }
@@ -471,15 +585,22 @@ export async function startServer({
           await archiveIndex.stopColdWorker().catch(() => {});
           folder.abort();
           await archiveIndex.folderList;
-          await stopCheckScheduler(resolvedArchiveDir).catch(() => {});
+          if (checkStarted && checkMod) {
+            await checkMod.stopCheckScheduler(resolvedArchiveDir).catch(() => {});
+          } else {
+            const prefix = `${resolvedArchiveDir}${path.sep}`;
+            const hasOwnWrites = [...lastWritten().keys()].some((k) => k === resolvedArchiveDir || k.startsWith(prefix));
+            if (hasOwnWrites) {
+              const mod = await loadCheckMod().catch(() => null);
+              if (mod) await mod.keepWritten(resolvedArchiveDir).catch(() => {});
+            }
+          }
           await archiveIndex.flushPendingSync().catch(() => {});
           await entryRules.stop();
           await noteRules.stop();
         } finally {
           forgetAnswers(resolvedArchiveDir);
-          forgetErrands(resolvedArchiveDir);
-          forgetTwo(resolvedArchiveDir);
-          forgetAsked(resolvedArchiveDir);
+          forgetArchiveHooks(resolvedArchiveDir);
           await releaseIndexOnce();
         }
         if (err) reject(err);
@@ -559,7 +680,7 @@ if (isDirectEntry()) {
     // Told to end, it first ends the agents' programs, so that none goes on alone, and keeps what had come.
     for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, async () => {
       const dir = started.archiveDir, late = new Promise((done) => setTimeout(done, 3000));
-      await Promise.race([late, Promise.allSettled([closeAnswers(dir), closeErrands(dir), closeTwo(dir), closeAsked(dir)])]);
+      await Promise.race([late, Promise.allSettled([closeAnswers(dir), closeArchiveHooks(dir)])]);
       process.kill(process.pid, signal); // and now as it would have
     });
     console.log(

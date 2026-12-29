@@ -24,6 +24,7 @@ import { hyphenateIn } from './hyphenate.mjs';
 import { around, facesFor } from '../../ui/js/faces.js';
 import { bookWay, hasCapitals, lineWay, setChapterWays, tableHtml, upright, wayAttrs } from './script.mjs';
 import { sizeIn } from '../manuscripts/pictures.mjs';
+import { registerShutdownHook } from '../runtime-hooks.mjs';
 
 const __dir = path.dirname(fileURLToPath(import.meta.url));
 const APP_DIR = path.resolve(__dir, '..', '..');
@@ -2631,6 +2632,7 @@ export async function closePdfWorkers() {
     entries.map((entry) => terminateChildProcess(entry.child, { detached: entry.detached }))
   );
 }
+registerShutdownHook('pdf', closePdfWorkers);
 
 function makePdfError(statusCode, code, message, cause) {
   const err = new Error(message);

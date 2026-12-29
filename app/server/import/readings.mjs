@@ -3,17 +3,18 @@
 // taken from there and set over the same words. The text, the ids and everything marked stay exactly as they are.
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import AdmZip from 'adm-zip';
 import { atomicWriteJson, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
-import { importEpubBuffer } from './epub.mjs';
-import { importHtmlBuffer } from './html.mjs';
 
-const SOURCES = { epub: [/^source\.epub$/i, importEpubBuffer], html: [/^source\.(?:x?html|htm)$/i, importHtmlBuffer] };
+const SOURCES = {
+  epub: [/^source\.epub$/i, () => import('./epub.mjs').then((m) => m.importEpubBuffer)],
+  html: [/^source\.(?:x?html|htm)$/i, () => import('./html.mjs').then((m) => m.importHtmlBuffer)],
+};
 const looked = new Map(); // book folder -> the promise of having looked
 
 const hasReadings = (html) => /<(?:\w+:)?rt[\s>]/i.test(html);
-function inSource(format, buffer) {
+async function inSource(format, buffer) {
   if (format === 'html') return hasReadings(buffer.toString('utf8'));
+  const { default: AdmZip } = await import('adm-zip');
   return new AdmZip(buffer).getEntries().some((e) => /\.(?:x?html?|xml)$/i.test(e.entryName) && hasReadings(e.getData().toString('utf8')));
 }
 
@@ -40,8 +41,9 @@ async function look(archiveDir, workId) {
   const kept = (await fs.readdir(bookDir)).find((n) => source[0].test(n));
   const buffer = kept ? await fs.readFile(path.join(bookDir, kept)) : null;
   let changed = false;
-  if (buffer && inSource(meta.sourceFormat.toLowerCase(), buffer)) {
-    const { builtTexts } = await source[1](archiveDir, buffer, meta.sourceFilename || kept, { builtOnly: true });
+  if (buffer && (await inSource(meta.sourceFormat.toLowerCase(), buffer))) {
+    const parseSource = await source[1]();
+    const { builtTexts } = await parseSource(archiveDir, buffer, meta.sourceFilename || kept, { builtOnly: true });
     // The same words in the same order: the first time they stand in the book takes the first reading, and so on.
     const known = new Map();
     const offer = (text, ruby) => known.set(text, [...(known.get(text) || []), ruby || null]);

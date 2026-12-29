@@ -176,14 +176,9 @@ function sortAllowMethods(methodsSet) {
   return list;
 }
 
-/**
- * Discover and load all route modules from `routesDir` (every `*.mjs` file
- * whose name does not start with `_` or `.`).
- */
-export async function loadRoutes(routesDir = DEFAULT_ROUTES_DIR) {
-  const dir = path.resolve(routesDir);
+async function listRouteFiles(dir) {
   const entries = await fs.readdir(dir, { withFileTypes: true });
-  const files = entries
+  return entries
     .filter(
       (entry) =>
         entry.isFile() &&
@@ -193,22 +188,31 @@ export async function loadRoutes(routesDir = DEFAULT_ROUTES_DIR) {
     )
     .map((entry) => entry.name)
     .sort((a, b) => a.localeCompare(b, 'en'));
+}
 
+async function importRouteModules(dir, files) {
+  return Promise.all(
+    files.map(async (fileName) => {
+      const filePath = path.join(dir, fileName);
+      try {
+        const mod = await import(pathToFileURL(filePath).href);
+        return { fileName, mod };
+      } catch (err) {
+        throw new Error(
+          `Failed to load route module ${fileName}: ${err?.message || err}`,
+          { cause: err }
+        );
+      }
+    })
+  );
+}
+
+function compileRouteModules(loaded) {
   const compiled = [];
   const registered = new Map();
   let order = 0;
 
-  for (const fileName of files) {
-    const filePath = path.join(dir, fileName);
-    let mod;
-    try {
-      mod = await import(pathToFileURL(filePath).href);
-    } catch (err) {
-      throw new Error(
-        `Failed to load route module ${fileName}: ${err?.message || err}`,
-        { cause: err }
-      );
-    }
+  for (const { fileName, mod } of loaded) {
     const defs = Array.isArray(mod.routes)
       ? mod.routes
       : Array.isArray(mod.default)
@@ -237,6 +241,77 @@ export async function loadRoutes(routesDir = DEFAULT_ROUTES_DIR) {
 
   compiled.sort(compareRoutes);
   return Object.freeze(compiled);
+}
+
+/**
+ * Discover and load all route modules from `routesDir` (every `*.mjs` file
+ * whose name does not start with `_` or `.`).
+ */
+export async function loadRoutes(routesDir = DEFAULT_ROUTES_DIR) {
+  const dir = path.resolve(routesDir);
+  const files = await listRouteFiles(dir);
+  const loaded = await importRouteModules(dir, files);
+  return compileRouteModules(loaded);
+}
+
+/**
+ * Load a fast boot subset of routes before listening, then load the remaining
+ * route modules in parallel in the background. Any request that does not match
+ * a boot route transparently awaits `loadRest()` before dispatching against
+ * the full sorted route table.
+ */
+export async function loadRoutesTwoTier(bootFileNames, routesDir = DEFAULT_ROUTES_DIR) {
+  const dir = path.resolve(routesDir);
+  const files = await listRouteFiles(dir);
+  const bootSet = new Set(bootFileNames);
+  const bootFiles = files.filter((f) => bootSet.has(f));
+  const restFiles = files.filter((f) => !bootSet.has(f));
+  const bootLoaded = await importRouteModules(dir, bootFiles);
+  const bootRoutes = compileRouteModules(bootLoaded);
+
+  if (restFiles.length === 0) {
+    return { bootRoutes, fullRoutes: bootRoutes, loadRest: () => Promise.resolve(bootRoutes) };
+  }
+
+  let fullRoutes = null;
+  let restPromise = null;
+  const loadRest = () => {
+    if (fullRoutes) return Promise.resolve(fullRoutes);
+    if (!restPromise) {
+      restPromise = importRouteModules(dir, restFiles).then(
+        (restLoaded) => {
+          const byFile = new Map();
+          for (const item of bootLoaded) byFile.set(item.fileName, item);
+          for (const item of restLoaded) byFile.set(item.fileName, item);
+          const allLoaded = files.map((f) => byFile.get(f));
+          fullRoutes = compileRouteModules(allLoaded);
+          return fullRoutes;
+        },
+        (err) => {
+          restPromise = null;
+          throw err;
+        }
+      );
+    }
+    return restPromise;
+  };
+
+  return {
+    bootRoutes,
+    get fullRoutes() {
+      return fullRoutes;
+    },
+    loadRest,
+  };
+}
+
+/** Whether `routes` has an exact method + path match for `(method, pathname)`. */
+export function hasRouteMatch(routes, method, pathname) {
+  const upper = String(method || 'GET').toUpperCase();
+  for (const route of routes) {
+    if (route.methods.includes(upper) && route.match(pathname)) return true;
+  }
+  return false;
 }
 
 /**

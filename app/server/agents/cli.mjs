@@ -10,13 +10,8 @@ import { withoutNotes } from '../memory/as-given.mjs';
 import { discoverAgentModels, formatModelLabel, sanitizeModelId } from './models.mjs';
 import { getTodayUsage } from './usage-today.mjs';
 
-export const AGENT_IDS = ['claude', 'codex', 'antigravity'];
-
-export const AGENT_DISPLAY_NAME = {
-  claude: 'Claude Code',
-  codex: 'Codex',
-  antigravity: 'Antigravity',
-};
+import { AGENT_IDS, AGENT_DISPLAY_NAME } from './names.mjs';
+export { AGENT_IDS, AGENT_DISPLAY_NAME };
 
 /**
  * Honest per-agent filesystem isolation capabilities verified against the installed CLIs.

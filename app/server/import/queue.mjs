@@ -14,6 +14,7 @@ import {
 import { enterArchiveRequest, keepArchiveRequest } from '../archive-gate.mjs';
 import { readJsonIfExists } from '../fs-atomic.mjs';
 import { notifyArchiveChanged } from '../archive.mjs';
+import { registerArchiveHook } from '../runtime-hooks.mjs';
 import { findDuplicateWork, buildDuplicateWorkIndex } from './works.mjs';
 import {
   SUPPORTED_IMPORT_EXTENSIONS,
@@ -1446,3 +1447,4 @@ export function closeImportQueue(archiveDir) {
   }
   return Promise.resolve();
 }
+registerArchiveHook('import-queue', { close: closeImportQueue });

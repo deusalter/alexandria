@@ -20,6 +20,8 @@ import { importBuffer } from '../import/index.mjs';
 import { findDuplicateWork } from '../import/works.mjs';
 import { mergePreservedUserMeta } from '../import/common.mjs';
 import { getActiveArchiveIndex, notifyArchiveChanged } from '../index-db.mjs';
+import { activeImports, pendingImportTokens, isObsidianImportRunning } from './obsidian-state.mjs';
+export { isObsidianImportRunning };
 import { parseMarkdown } from './markdown.mjs';
 import { notesRootDir, syncNoteIndex } from './index-db.mjs';
 import { filesOf } from './moved-outside.mjs';
@@ -111,8 +113,6 @@ const BOOKCLOTH_PALETTE = [
 ];
 
 const importQueues = new Map();
-const activeImports = new Map(); // resolvedArchiveDir -> { running, stopping, done, total, folder, vaultPath, startedAt, lastReport, lastError }
-const pendingImportTokens = new Map(); // resolvedArchiveDir -> Set<{ stopping: boolean }>
 
 function enqueueImport(archiveDir, fn) {
   const key = path.resolve(archiveDir);
@@ -193,14 +193,6 @@ export function recordObsidianImportFailure(archiveDir, err, vaultPath = '') {
     lastReport: null,
     lastError: err?.message || String(err),
   });
-}
-
-export function isObsidianImportRunning(archiveDir) {
-  const key = path.resolve(archiveDir);
-  const state = activeImports.get(key);
-  if (state && state.running) return true;
-  const pending = pendingImportTokens.get(key);
-  return Boolean(pending && pending.size > 0);
 }
 
 /**
