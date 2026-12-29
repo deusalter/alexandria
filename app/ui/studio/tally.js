@@ -9,7 +9,11 @@ const OPENING = 16;
 const SHORT = 40;
 const ROOM = 300_000;            // so many phrases that went are remembered
 
-const wordsOf = (line) => wordsAt(line).map((w) => w.word.toLowerCase());
+const TAG = /<\/?(?:u|mark|i|em|b|strong|s|span)(?:\s[^<>\n]*)?>/gi;
+const OPEN_SIGN = /(?:[*_=~]+|<(?:u|mark|i|em|b|strong|s|span)(?:\s[^<>\n]*)?>)+$/i;
+const CLOSE_SIGN = /^(?:[*_=~]+|<\/(?:u|mark|i|em|b|strong|s|span)\s*>)+/i;
+const bare = (line) => line.replace(TAG, (m) => ' '.repeat(m.length));
+const wordsOf = (line) => wordsAt(bare(line)).map((w) => w.word.toLowerCase());
 const linesOf = (texts) => texts.flatMap((t) => plain(t).split(/\r\n?|\n/)).filter((l) => l.trim());
 
 // What stands in one of the two only. -> [the words of each paragraph taken out, the words of each one added]
@@ -101,7 +105,13 @@ function opening(come, made, gone) {
   let first = null;
   for (let c = 0; c < come.length; c++) {
     const old = gone[made.find((p) => p.c === c)?.g], w = come[c]; let from = 0; if (old) while (from < w.length && w[from] === old[from]) from++;
-    if (from === w.length) continue; const at = wordsAt(w.line), said = w.line.slice(at[from].at, at[Math.min(w.length, from + OPENING) - 1].at + at[Math.min(w.length, from + OPENING) - 1].word.length);
+    if (from === w.length) continue;
+    const at = wordsAt(bare(w.line)), last = Math.min(w.length, from + OPENING) - 1, cut = from + OPENING < w.length;
+    let start = at[from].at, end = at[last].at + at[last].word.length;
+    const lead = OPEN_SIGN.exec(w.line.slice(0, start)); if (lead) start -= lead[0].length;
+    const tail = CLOSE_SIGN.exec(w.line.slice(end)); if (tail) end += tail[0].length;
+    let said = w.line.slice(start, end);
+    if (cut) said = said.replace(/[,;:\-–—]+$/, '') + '…';
     if (w.length - from >= 4) return said; first ??= said;
   }
   return first;
