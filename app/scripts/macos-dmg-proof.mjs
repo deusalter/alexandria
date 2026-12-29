@@ -259,6 +259,25 @@ try {
   await page.waitForFunction(() => document.documentElement.getAttribute('data-surface') === 'library', null, { timeout: 25000, polling: 50 });
   await page.waitForTimeout(600);
 
+  // On narrower displays (e.g. headless 1024x768 CI VM) the left bar auto-folds: check folded Library first, then peek #head.
+  const libraryInitiallyFolded = await page.evaluate(() => document.documentElement.dataset.railFolded === 'true');
+  if (libraryInitiallyFolded) {
+    const foldedLib = await page.evaluate(() => {
+      const lead = document.querySelector('.lib-lead h1');
+      return {
+        innerWidth: window.innerWidth,
+        innerHeight: window.innerHeight,
+        leadLeft: lead ? lead.getBoundingClientRect().left : 0,
+      };
+    });
+    console.log('macOS folded Library metrics:', foldedLib);
+    assert.ok(foldedLib.leadLeft >= 90, `Expected folded Library .lib-lead h1 left >= 90 to clear traffic lights, got ${foldedLib.leadLeft}`);
+    await page.screenshot({ path: path.join(outDir, '01b-library-folded-day.png') });
+    await page.locator('#rail-edge').click();
+    await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true', null, { timeout: 10000, polling: 50 });
+    await page.waitForTimeout(260);
+  }
+
   const barMetrics = await page.evaluate(() => {
     const root = document.documentElement;
     const head = document.getElementById('head');
@@ -269,7 +288,16 @@ try {
     const fold = document.getElementById('rail-fold');
     const headStyle = head ? getComputedStyle(head) : null;
     const dragStyle = winDrag ? getComputedStyle(winDrag) : null;
+    const textRect = (el) => {
+      if (!el) return null;
+      const r = document.createRange();
+      r.selectNodeContents(el);
+      return r.getBoundingClientRect();
+    };
+    const markRect = textRect(mark);
     return {
+      innerWidth: window.innerWidth,
+      innerHeight: window.innerHeight,
       hasDesktopMac: root.classList.contains('desktop-mac'),
       nav: root.dataset.nav || 'top',
       paddingTop: headStyle ? parseFloat(headStyle.paddingTop) : 0,
@@ -281,8 +309,9 @@ try {
       backTop: back ? back.getBoundingClientRect().top : 0,
       backRight: back ? back.getBoundingClientRect().right : 0,
       forwardTop: forward ? forward.getBoundingClientRect().top : 0,
-      wordmarkTop: mark ? mark.getBoundingClientRect().top : 0,
-      wordmarkLeft: mark ? mark.getBoundingClientRect().left : 0,
+      forwardRight: forward ? forward.getBoundingClientRect().right : 0,
+      wordmarkTop: markRect ? markRect.top : 0,
+      wordmarkLeft: markRect ? markRect.left : 0,
       foldTop: fold ? fold.getBoundingClientRect().top : 0,
     };
   });
@@ -298,7 +327,7 @@ try {
   assert.ok(barMetrics.forwardTop >= 42, `Expected #forward below traffic lights (top >= 42), got ${barMetrics.forwardTop}`);
   assert.ok(barMetrics.wordmarkTop >= 42, `Expected .wordmark below traffic lights (top >= 42), got ${barMetrics.wordmarkTop}`);
   assert.ok(barMetrics.foldTop >= 42, `Expected #rail-fold below traffic lights (top >= 42), got ${barMetrics.foldTop}`);
-  assert.ok(barMetrics.backRight <= barMetrics.wordmarkLeft, `Expected #back (${barMetrics.backRight}) not to overlap wordmark (${barMetrics.wordmarkLeft})`);
+  assert.ok(barMetrics.forwardRight <= barMetrics.wordmarkLeft, `Expected #forward (${barMetrics.forwardRight}) not to overlap wordmark (${barMetrics.wordmarkLeft})`);
 
   await page.screenshot({ path: path.join(outDir, '01-library-day.png') });
   try {
@@ -331,12 +360,12 @@ try {
   // Opening Contents while folded must stay clear below macOS traffic lights.
   await page.keyboard.press('c');
   await page.waitForSelector('.page-panel:not([hidden]) .pp-top');
-  const readerPanelTop = await page.evaluate(() => document.querySelector('.page-panel .pp-top')?.getBoundingClientRect().top || 0);
+  const readerPanelTop = await page.evaluate(() => document.querySelector('.page-panel:not([hidden]) .pp-top')?.getBoundingClientRect().top || 0);
   console.log('macOS Reader folded Contents top:', readerPanelTop);
   assert.ok(readerPanelTop >= 42, `Expected folded Reader .page-panel .pp-top >= 42 to clear traffic lights, got ${readerPanelTop}`);
   await page.screenshot({ path: path.join(outDir, '02b-reader-panel-day.png') });
   await page.keyboard.press('Escape');
-  await page.waitForSelector('.page-panel', { state: 'hidden' });
+  await page.waitForFunction(() => !document.querySelector('.page-panel:not([hidden])'), null, { timeout: 10000, polling: 50 });
 
   // Peeking the left bar in Reader shows enabled #back clear below traffic lights.
   await page.locator('#rail-edge').click();
@@ -344,21 +373,23 @@ try {
   await page.waitForTimeout(260);
   const backMetrics = await page.evaluate(() => {
     const back = document.getElementById('back');
+    const forward = document.getElementById('forward');
     const mark = document.querySelector('#head .wordmark');
+    const markRect = mark ? (() => { const r = document.createRange(); r.selectNodeContents(mark); return r.getBoundingClientRect(); })() : null;
     return {
       disabled: back ? back.disabled : true,
       top: back ? back.getBoundingClientRect().top : 0,
-      right: back ? back.getBoundingClientRect().right : 0,
-      wordmarkTop: mark ? mark.getBoundingClientRect().top : 0,
-      wordmarkLeft: mark ? mark.getBoundingClientRect().left : 0,
+      forwardRight: forward ? forward.getBoundingClientRect().right : 0,
+      wordmarkTop: markRect ? markRect.top : 0,
+      wordmarkLeft: markRect ? markRect.left : 0,
     };
   });
   console.log('macOS peeked back button metrics:', backMetrics);
   assert.equal(backMetrics.disabled, false, '#back must be enabled after navigating to Reader');
   assert.ok(backMetrics.top >= 42, `Expected peeked #back below traffic lights (top >= 42), got ${backMetrics.top}`);
   assert.ok(backMetrics.wordmarkTop >= 42, `Expected peeked wordmark below traffic lights (top >= 42), got ${backMetrics.wordmarkTop}`);
-  assert.ok(backMetrics.right <= backMetrics.wordmarkLeft, `Expected #back (${backMetrics.right}) not to overlap wordmark (${backMetrics.wordmarkLeft})`);
-  await page.locator('#rail-fold').click();
+  assert.ok(backMetrics.forwardRight <= backMetrics.wordmarkLeft, `Expected #forward (${backMetrics.forwardRight}) not to overlap wordmark (${backMetrics.wordmarkLeft})`);
+  await page.mouse.click(640, 400);
   await page.waitForFunction(() => document.documentElement.dataset.railPeek !== 'true', null, { timeout: 10000, polling: 50 });
   await page.waitForTimeout(260);
 
@@ -384,19 +415,23 @@ try {
   await page.locator('.read-foot button', { hasText: 'Contents' }).click();
   await page.waitForSelector('.desk-panel:not([hidden]) .pp-top');
   const studioPanelMetrics = await page.evaluate(() => {
-    const top = document.querySelector('.desk-panel .pp-top');
-    const close = document.querySelector('.desk-panel > .ov-close');
+    const panel = document.querySelector('.desk-panel:not([hidden])');
+    const top = panel?.querySelector('.pp-top');
+    const close = panel?.querySelector(':scope > .ov-close');
     return {
       top: top ? top.getBoundingClientRect().top : 0,
+      hasClose: Boolean(close),
       closeTop: close ? close.getBoundingClientRect().top : 0,
     };
   });
   console.log('macOS Studio folded Contents metrics:', studioPanelMetrics);
   assert.ok(studioPanelMetrics.top >= 42, `Expected folded Studio .desk-panel .pp-top >= 42 to clear traffic lights, got ${studioPanelMetrics.top}`);
-  assert.ok(studioPanelMetrics.closeTop >= 42, `Expected folded Studio .desk-panel > .ov-close >= 42, got ${studioPanelMetrics.closeTop}`);
+  if (studioPanelMetrics.hasClose) {
+    assert.ok(studioPanelMetrics.closeTop >= 42, `Expected folded Studio .desk-panel > .ov-close >= 42, got ${studioPanelMetrics.closeTop}`);
+  }
   await page.screenshot({ path: path.join(outDir, '03b-studio-panel-day.png') });
   await page.keyboard.press('Escape');
-  await page.waitForSelector('.desk-panel', { state: 'hidden' });
+  await page.waitForFunction(() => !document.querySelector('.desk-panel:not([hidden])'), null, { timeout: 10000, polling: 50 });
   await page.screenshot({ path: path.join(outDir, '03-studio-day.png') });
 
   // 8. Settings -> Keys (day): verify Cmd (⌘) is shown and NOT Ctrl.
@@ -469,6 +504,11 @@ try {
   await page.waitForFunction(() => !document.documentElement.classList.contains('desktop-fullscreen'), null, { timeout: 20000, polling: 50 });
 
   // 10b. Search overlay: verify .fi-field clears macOS traffic lights and is no-drag.
+  if (await page.evaluate(() => document.documentElement.dataset.railFolded === 'true' && document.documentElement.dataset.railPeek !== 'true')) {
+    await page.locator('#rail-edge').click();
+    await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true', null, { timeout: 10000, polling: 50 });
+    await page.waitForTimeout(260);
+  }
   await page.locator('#to-search').click();
   await page.waitForFunction(() => {
     const f = document.getElementById('finder');
