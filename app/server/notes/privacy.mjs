@@ -222,7 +222,7 @@ export async function getNotesPrivacy(archiveDir) {
     for (const its of kind ? await closedBy(archiveDir, x.ref, doc, read) : []) if (looseRef(kind + its) === looseRef(x.ref) && sameName(kind + its) !== sameName(x.ref)) doc.items.push({ ...x, ref: kind + its, label: its });
   }
   const excludedFolders = doc.items
-    .filter((x) => x.ref.startsWith('note-folder:'))
+    .filter((x) => x.ref.startsWith('note-folder:') && !x.fromRename)
     .map((x) => ({
       folder: x.ref === 'note-folder:.' ? '' : x.ref.slice('note-folder:'.length),
       ref: x.ref,
@@ -238,7 +238,7 @@ export async function getNotesPrivacy(archiveDir) {
       added: x.added,
     }));
   const excludedNotes = doc.items
-    .filter((x) => x.ref.startsWith('note:'))
+    .filter((x) => x.ref.startsWith('note:') && !x.fromRename)
     .map((x) => ({
       path: x.ref.slice('note:'.length),
       ref: x.ref,
@@ -515,16 +515,34 @@ export function movedRules({ items, allow }, fromRel, toRel, isFolder, stays = f
     const kind = isFolder && ['note-folder:', 'note:'].find((x) => name(ref).startsWith(name(`${x}${fromRel}/`)));
     return kind ? `${kind}${toRel}/${restOf(ref, fromRel)}` : ref;
   };
+  const dedupe = (rules, name) => {
+    const out = new Map();
+    for (const x of rules) {
+      const k = name(x.ref);
+      const prev = out.get(k);
+      if (!prev || (prev.fromRename && !x.fromRename)) out.set(k, x);
+    }
+    return [...out.values()];
+  };
   const list = (rules, name) => {
+    let changed = false;
     const next = rules.map((x) => {
       const ref = now(x.ref, name);
-      return ref === x.ref ? x : { ...x, ref, label: ref.slice(ref.indexOf(':') + 1) };
+      if (ref === x.ref) return x;
+      changed = true;
+      const { fromRename: _drop, ...rest } = x;
+      return { ...rest, ref, label: ref.slice(ref.indexOf(':') + 1) };
     });
-    if (next.every((x, i) => x === rules[i])) return rules;
-    return next.filter((x, i) => next.findIndex((y) => y.ref === x.ref) === i);
+    return changed ? dedupe(next, name) : rules;
   };
-  const shut = list(items, sameName), left = stays ? items.filter((x) => !shut.some((y) => y.ref === x.ref)) : [];
-  return { items: left.length ? [...shut, ...left] : shut, allow: list(allow, openedName) }; // a permission goes along with the one it names
+  const shut = list(items, sameName);
+  const keepOld = stays || (isFolder && sameName(fromRel) !== sameName(toRel));
+  const left = keepOld
+    ? items
+      .filter((x) => !shut.some((y) => sameName(y.ref) === sameName(x.ref)))
+      .map((x) => (stays ? x : { ...x, fromRename: true }))
+    : [];
+  return { items: left.length ? dedupe([...shut, ...left], sameName) : shut, allow: list(allow, openedName) };
 }
 
 /** New rules for the copies that a sync program made of the note `from`, when its own rule goes elsewhere with it. */
@@ -603,7 +621,7 @@ function rulesAfter(was, fromRel, toRel, isFolder, left, stays) {
   // The rule goes with the note; copies a sync program made of it that stay behind stay private.
   if (!isFolder && doc.items.some((x) => sameName(x.ref) === own)) items.push(...copiesLeft({ items, allow: moved.allow }, fromRel, left));
 
-  const same = moved.allow === was.allow && items.length === was.items.length && (moved.items === was.items || items.every((x) => was.items.some((y) => y.ref === x.ref)));
+  const same = moved.allow === was.allow && items.length === was.items.length && (moved.items === was.items || items.every((x) => was.items.some((y) => y.ref === x.ref && Boolean(y.fromRename) === Boolean(x.fromRename))));
   return same ? was : { ...doc, items, allow: moved.allow };
 }
 

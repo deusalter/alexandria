@@ -15,8 +15,11 @@ export function filesOfRule(rule) {
   const files = (Array.isArray(rule.files) ? rule.files : []).filter((f) => typeof f === 'string' && f);
   const said = ['was', 'id'].filter((key) => typeof rule[key] === 'string' && rule[key]);
   const numbered = rule.numbered && typeof rule.numbered === 'object' && { numbered: rule.numbered };
-  if (Array.isArray(rule.shared) || numbered) return { ...(Array.isArray(rule.shared) && { shared: rule.shared }), ...numbered };
-  return files.length || said.includes('id') ? { ...(files.length ? { files } : {}), ...Object.fromEntries(said.map((key) => [key, rule[key]])) } : {};
+  const fromRename = rule.fromRename === true ? { fromRename: true } : {};
+  if (Array.isArray(rule.shared) || numbered) return { ...(Array.isArray(rule.shared) && { shared: rule.shared }), ...numbered, ...fromRename };
+  return files.length || said.includes('id') || rule.fromRename === true
+    ? { ...(files.length ? { files } : {}), ...Object.fromEntries(said.map((key) => [key, rule[key]])), ...fromRename }
+    : {};
 }
 
 /** The mark with the `id` that is written in its file: then it also holds when that file has another name and other words. */
