@@ -217,14 +217,14 @@ await check('project-name switcher, Alt+P from Home, only the page while you wri
     }
     return r.continue();
   });
-  await p.keyboard.press('Alt+p');
+  await p.keyboard.press(`${ALT}+p`);
   await p.click('.sh-works-item:has-text("Note a thought")');
   await p.selectOption('.sp-quick-select', { label: 'The Essay' });
   await p.fill('.sp-quick-input', 'First delayed thought');
   await p.click('.sp-quick-save');
   await waitQuick;
   await p.click('.sp-quick-cancel');
-  await p.keyboard.press('Alt+p');
+  await p.keyboard.press(`${ALT}+p`);
   await p.click('.sh-works-item:has-text("Note a thought")');
   await p.fill('.sp-quick-input', 'Second thought in new form');
   relQuick?.(); relQuick = null;
