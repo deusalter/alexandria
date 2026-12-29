@@ -1,5 +1,5 @@
-import { openReader, equal, ok } from './helpers/reader.mjs';
-import { importEpubApi } from './ui-harness.mjs';
+import { at, openReader, equal, ok, select } from './helpers/reader.mjs';
+import { createSampleEpub, importEpubApi, waitInPage } from './ui-harness.mjs';
 import { bells, write } from './looks/reader-reference.mjs';
 
 const t = await openReader([]);
@@ -44,8 +44,9 @@ await t.runner.check('narrow facing pages lend the words to one leaf and return 
   await p.keyboard.press('Enter'); await clear(mark);
   equal(await leaf.locator('.nt').innerText(), 'Is the bell still there?');
   await p.setViewportSize({ width: 1920, height: 1080 });
-  await leaf.waitFor({ state: 'hidden' }); await p.waitForSelector('.margin.right .note .nt');
-  equal(await p.innerText('.margin.right .note .nt'), 'Is the bell still there?');
+  await leaf.waitFor({ state: 'hidden' }); await p.waitForSelector('.margin.left .note .nt');
+  equal(await p.innerText('.margin.left .note .nt'), 'Is the bell still there?');
+  equal(await p.locator('.margin .note[data-no], .column mark[data-no]').count(), 0, 'beside its own page it needs no sign');
 });
 await t.runner.check('the note keeps clear of every piece of its passage, and a press at the edge only closes it', async () => {
   const p = await t.page('#reader/' + work.id, { query: '?theme=proof&light=night&nohint' });
@@ -86,11 +87,64 @@ await t.runner.check('the note keeps clear of every piece of its passage, and a 
     await p.waitForTimeout(400);
     equal(await left(), was, 'the page stays');
   }
-  // On wide facing pages both stand in the margin, each with its own sign at its words.
+  // On wide facing pages each note stands in the margin of its own page, without a sign.
   await p.setViewportSize({ width: 1920, height: 1080 });
-  await p.waitForFunction(() => document.querySelectorAll('.margin.right .note[data-no]').length > 1);
-  const signs = await p.evaluate(() => [...document.querySelectorAll('.margin.right .note[data-no]')].map(n => [n.dataset.no, [...document.querySelectorAll('.column mark[data-a~="' + n.dataset.a + '"][data-no]')].map(m => m.dataset.no)]));
-  equal(new Set(signs.map(x => x[0])).size, signs.length, 'signs ' + JSON.stringify(signs));
-  for (const [sign, at] of signs) equal(at, [sign], 'at its words ' + JSON.stringify(signs));
+  await p.waitForFunction(() => document.querySelectorAll('.margin .note:not([hidden])').length > 1);
+  const placed = await p.evaluate(() => {
+    const P = AX.state.page, mid = P.col.getBoundingClientRect().left + P.flow.geo.measure + P.flow.geo.fold / 2;
+    return [...document.querySelectorAll('.margin .note:not([hidden])')].map(n => {
+      const m = document.querySelector('.column mark[data-a~="' + n.dataset.a + '"]');
+      const want = m.getBoundingClientRect().left < mid ? 'left' : 'right';
+      return { side: n.closest('.margin').classList.contains(want), noteNo: n.dataset.no || '', markNo: m.dataset.no || '' };
+    });
+  });
+  for (const x of placed) equal(x, { side: true, noteNo: '', markNo: '' }, 'own margin, no sign ' + JSON.stringify(placed));
+});
+await t.runner.check('beside an open note the edge of a long chapter does not turn the page, and every note keeps its sign', async () => {
+  const long = createSampleEpub({ title: 'The Long Ferry', author: 'Walter Bell', chapters: [{ title: 'The river', body: Array.from({ length: 60 }, (_, i) => `Crossing ${i + 1} began before light. The ferryman counted the ropes twice, and the river carried the count away.`) }] });
+  const { work: ferry } = await importEpubApi(t.base, long, 'ferry.epub');
+  const p = await t.page('#reader/' + ferry.id, { query: '?theme=proof&light=night&nohint' });
+  if (!await p.evaluate(() => AX.state.page.flow.type.turned)) await p.keyboard.press('Alt+p');
+  await p.waitForSelector('.book.turned .blk'); await p.evaluate(() => document.fonts.ready);
+  const leaf = p.locator('.reference-leaf:not([hidden])'), sheet = async () => (await at(p)).sheet;
+  const signs = () => p.evaluate(() => Object.fromEntries([...document.querySelectorAll('.column mark.hl')].map(m => [m.textContent, m.dataset.no || ''])));
+  const zero = await sheet(); await p.keyboard.press('ArrowRight'); await waitInPage(p, zero => AX.state.page.flow.place().sheet > zero, zero, 'past the page with the title');
+  const blocks = await p.evaluate(() => [...document.querySelectorAll('.column .blk')].filter(b => b._text?.startsWith('Crossing')).map(b => [b.dataset.block, (x => x > 0 && x < innerWidth / 2)(b.getBoundingClientRect().left), (x => x > innerWidth / 2 && x < innerWidth)(b.getBoundingClientRect().left)]));
+  const left = blocks.filter(b => b[1]).slice(0, 3), right = blocks.find(b => b[2]);
+  equal(left.length, 3, 'three on the left page ' + JSON.stringify(blocks.slice(0, 8))); ok(right, 'a paragraph on the right page');
+  // The last stands on one line with the second.
+  for (const [n, [block, , , words]] of [...left, right, [left[1][0], 0, 0, 'began before light']].entries()) {
+    await select(p, block, words || 'Crossing ' + (blocks.findIndex(b => b[0] === block) + 1));
+    await p.locator('.selbar:visible').getByRole('button', { name: 'Note', exact: true }).click();
+    await p.waitForFunction(() => document.activeElement?.matches('.nt'));
+    await p.keyboard.insertText('Note ' + (n + 1)); await p.keyboard.press('Escape'); await leaf.waitFor({ state: 'hidden' });
+    await p.waitForFunction(n => { const all = [...document.querySelectorAll('mark.hl')]; return all.length === n && !all.some(m => m.dataset.a.includes('draft-')); }, n + 1);
+  }
+  const was = await signs(); equal(new Set(Object.values(was)).size, 5, 'five signs ' + JSON.stringify(was));
+  for (const nth of [2, 1]) {
+    if (await leaf.isVisible()) { await p.keyboard.press('Escape'); await leaf.waitFor({ state: 'hidden' }); }
+    await p.locator('.column mark.hl').nth(nth).click(); await leaf.waitFor();
+    await p.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    equal(await signs(), was, 'with number ' + nth + ' open');
+  }
+  const first = await sheet();
+  await p.mouse.click(1280 - 5, 400); await leaf.waitFor({ state: 'hidden' }); await p.waitForTimeout(400);
+  equal(await sheet(), first, 'the press only closed the note');
+  await p.mouse.click(1280 - 5, 400);
+  await waitInPage(p, first => AX.state.page.flow.place().sheet !== first, first, 'the next press turns');
+  // On wide facing pages every note moves to the margin of its own page and loses its narrow-leaf sign.
+  await p.setViewportSize({ width: 1920, height: 1080 });
+  const seen = () => p.evaluate(() => [...document.querySelectorAll('.column mark.hl')].some(m => { const x = m.getBoundingClientRect().left; return x > 0 && x < innerWidth; }));
+  for (let i = 0; i < 4 && !await seen(); i++) { const now = await sheet(); await p.keyboard.press('ArrowLeft'); await waitInPage(p, now => AX.state.page.flow.place().sheet !== now, now, 'a page back'); }
+  await p.waitForSelector('.margin .note:not([hidden]) .nt');
+  await waitInPage(p, () => {
+    const P = AX.state.page, c = P.col.getBoundingClientRect(), mid = c.left + P.flow.geo.measure + P.flow.geo.fold / 2;
+    return [...document.querySelectorAll('.column mark.hl')].every(m => {
+      const r = m.getBoundingClientRect();
+      if (r.left >= c.right - 2 || r.right <= c.left + 2) return !m.dataset.no;
+      const want = r.left < mid ? 'left' : 'right', n = document.querySelector(`.margin.${want} .note[data-a~="${m.dataset.a}"]`);
+      return !!n && !n.hidden && !m.dataset.no && !n.dataset.no;
+    });
+  }, null, 'each note stands beside its own page without a sign');
 });
 await t.finish();

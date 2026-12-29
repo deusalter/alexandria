@@ -46,6 +46,25 @@ try {
     const p = await open(`#library/${id}/details?edit=1`); await shelf(p); assert.equal(await p.locator('.p-words').count(), 0);
     assert.equal(await p.locator('.st-book').getAttribute('aria-label').then((x) => !!x), true); await p.context().close();
   });
+  await runner.check('with one to four books the shelf uses a broadsheet setting with display-sized titles', async () => {
+    const p = await open('#library', 'night', [1920, 1080]); await shelf(p);
+    await p.evaluate(() => document.fonts.ready);
+    const few = await p.evaluate(() => {
+      const s = document.querySelector('.shelf'), t = document.querySelector('.p-title'), w = document.querySelector('.p-words');
+      const a = document.querySelector('.p-author'), by = document.querySelector('.lib-foot .lib-by, .lib-by');
+      return {
+        cls: s.classList.contains('p-few'),
+        px: parseFloat(getComputedStyle(t).fontSize),
+        wide: w.getBoundingClientRect().width,
+        authorPx: a ? parseFloat(getComputedStyle(a).fontSize) : 0,
+        footByPx: by ? parseFloat(getComputedStyle(by).fontSize) : 0,
+      };
+    });
+    assert.equal(few.cls, true, 'small library must carry p-few');
+    assert.ok(few.px >= 30 && few.wide >= 220, `small library title too small or cramped: ${JSON.stringify(few)}`);
+    if (few.authorPx && few.footByPx) assert.ok(Math.abs(few.authorPx - few.footByPx) <= 1, `small library author size must match foot label: ${JSON.stringify(few)}`);
+    await p.context().close();
+  });
   await runner.check('by night empty-state and morning halftones never print pink where blue and vermilion meet', async () => {
     const p = await open('#errands', 'night', [1920, 1080]);
     await p.waitForSelector('canvas.no-proof');
@@ -187,6 +206,7 @@ try {
       chapters: Array.from({ length: 14 }, (_, i) => ({ title: `Chapter ${i + 1}. Sounding ${i + 1}`, body: Array(16).fill(para) })),
     });
     const imported = await importEpubApi(srv.baseUrl, longBook, 'meridian-sheets.epub');
+    srv._sheetsTextId = imported.texts[1];
     await fetch(srv.baseUrl + '/api/state', {
       method: 'PATCH', headers: { ...srv.headers, 'Content-Type': 'application/json' },
       body: JSON.stringify({ theme: 'proof', light: 'night', type: { size: 20, leading: 1.56, chars: 66, edge: 'even', turned: true, numbers: false } }),
@@ -248,6 +268,110 @@ try {
       body: JSON.stringify({ type: { turned: false } }),
     });
   });
+
+  await runner.check('Search in a book and Studio Find drop no veil in Proof (night and day), keep matches lit with the chosen one stronger, and remember the last search', async () => {
+    for (const mode of ['night', 'day']) {
+      await fetch(srv.baseUrl + '/api/state', {
+        method: 'PATCH', headers: { ...srv.headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ theme: 'proof', light: mode, type: { size: 20, leading: 1.56, chars: 66, edge: 'even', turned: true, numbers: false } }),
+      });
+      const p = await open(`#reader/${srv._sheetsTextId}`, mode, [1920, 1080]);
+      await p.waitForSelector('.book .blk');
+      if (!await p.evaluate(() => document.querySelector('.book')?.classList.contains('turned'))) {
+        await p.locator('button.foot-pages:not(.foot-full)').first().click();
+        await p.waitForSelector('.book.turned .blk');
+      }
+
+      // Contents keeps the veil; Search drops no veil
+      await p.keyboard.press('c');
+      await p.waitForSelector('.page-panel:not([hidden])');
+      const contentsVeil = await p.evaluate(() => getComputedStyle(document.querySelector('.reading-host'), '::after').content);
+      assert.notEqual(contentsVeil, 'none', `Contents must keep veil in Proof ${mode}`);
+      await p.keyboard.press('Escape');
+      await p.waitForSelector('.page-panel', { state: 'hidden' });
+
+      await p.keyboard.press('f');
+      await p.waitForSelector('.page-panel:not([hidden]) .pp-find');
+      const searchVeil = await p.evaluate(() => getComputedStyle(document.querySelector('.reading-host'), '::after').content);
+      assert.equal(searchVeil, 'none', `Reader Search must drop no veil in Proof ${mode}`);
+
+      // Search for a repeated word ("ledger"), scroll down list, click a hit -> stays lit (all + chosen stronger)
+      await p.fill('.pp-find', 'ledger');
+      await p.waitForSelector('.page-panel .pp-row.words');
+      const picked = await p.evaluate(() => {
+        const list = document.querySelector('.page-panel .pp-list');
+        const rows = [...document.querySelectorAll('.page-panel .pp-row.words')];
+        const idx = Math.min(rows.length - 1, 6);
+        rows[idx].scrollIntoView({ block: 'center' });
+        const scrollTop = list.scrollTop;
+        return { idx, count: rows.length, scrollTop };
+      });
+      assert.ok(picked.count >= 2, `expected repeated search hits, got ${picked.count}`);
+      await p.locator('.page-panel .pp-row.words').nth(picked.idx).click();
+      await p.waitForSelector('.page-panel', { state: 'hidden' });
+      const litAfter = await p.evaluate(() => ({
+        find: CSS.highlights?.get('page-find')?.size || 0,
+        here: CSS.highlights?.get('page-find-here')?.size || 0,
+      }));
+      assert.ok(litAfter.here === 1, `chosen hit must stay lit in page-find-here (${mode}): ${JSON.stringify(litAfter)}`);
+      assert.ok(litAfter.find >= 1, `other hits on spread must stay lit in page-find (${mode}): ${JSON.stringify(litAfter)}`);
+
+      // Pressing Escape clears both highlights
+      await p.keyboard.press('Escape');
+      await p.waitForTimeout(100);
+      const litAfterEsc = await p.evaluate(() => ({
+        find: CSS.highlights?.get('page-find')?.size || 0,
+        here: CSS.highlights?.get('page-find-here')?.size || 0,
+      }));
+      assert.deepEqual(litAfterEsc, { find: 0, here: 0 }, `Escape must clear search highlights (${mode})`);
+
+      // Reopening Search shows the last query and restores the list position & chosen row
+      await p.keyboard.press('f');
+      await p.waitForSelector('.page-panel:not([hidden]) .pp-row.words');
+      const restored = await p.evaluate(() => {
+        const inp = document.querySelector('.page-panel .pp-find');
+        const list = document.querySelector('.page-panel .pp-list');
+        const sel = [...document.querySelectorAll('.page-panel .pp-row.words')].findIndex((r) => r.getAttribute('aria-selected') === 'true');
+        return { value: inp?.value, scrollTop: list?.scrollTop, sel };
+      });
+      assert.equal(restored.value, 'ledger', `Search must reopen with last query (${mode})`);
+      assert.equal(restored.sel, picked.idx, `Search must restore selected hit (${mode}): ${JSON.stringify(restored)} vs ${JSON.stringify(picked)}`);
+      if (picked.scrollTop > 0) assert.ok(Math.abs(restored.scrollTop - picked.scrollTop) <= 4, `Search must restore list scroll (${mode}): got ${restored.scrollTop} expected ~${picked.scrollTop}`);
+
+      // Pick a hit again, then turn the page -> clears highlights
+      await p.locator('.page-panel .pp-row.words').first().click();
+      await p.waitForSelector('.page-panel', { state: 'hidden' });
+      const litBeforeTurn = await p.evaluate(() => (CSS.highlights?.get('page-find-here')?.size || 0) + (CSS.highlights?.get('page-find')?.size || 0));
+      assert.ok(litBeforeTurn >= 1, `hit should be lit before page turn (${mode})`);
+      await p.keyboard.press('ArrowRight');
+      await p.waitForTimeout(250);
+      const litAfterTurn = await p.evaluate(() => ({
+        find: CSS.highlights?.get('page-find')?.size || 0,
+        here: CSS.highlights?.get('page-find-here')?.size || 0,
+      }));
+      assert.deepEqual(litAfterTurn, { find: 0, here: 0 }, `turning the page must clear search highlights (${mode})`);
+
+      // Studio: Contents keeps veil, Find drops no veil
+      await p.evaluate(() => { location.hash = '#studio/ms-letter/01'; });
+      await p.waitForSelector('.cm-content');
+      await p.locator('.read-foot button').filter({ hasText: /^Contents$/ }).click();
+      await p.waitForSelector('.desk-panel.pp-toc:not([hidden])');
+      const studioContentsVeil = await p.evaluate(() => getComputedStyle(document.querySelector('.desk-host'), '::after').content);
+      assert.notEqual(studioContentsVeil, 'none', `Studio Contents must keep veil in Proof ${mode}`);
+      await p.keyboard.press('Escape');
+      await p.waitForSelector('.desk-panel.pp-toc', { state: 'hidden' });
+      await p.locator('.read-foot button').filter({ hasText: /^Find$/ }).click();
+      await p.waitForSelector('.desk-panel[aria-label="Find"]:not([hidden])');
+      const studioFindVeil = await p.evaluate(() => getComputedStyle(document.querySelector('.desk-host'), '::after').content);
+      assert.equal(studioFindVeil, 'none', `Studio Find must drop no veil in Proof ${mode}`);
+      await p.context().close();
+    }
+    await fetch(srv.baseUrl + '/api/state', {
+      method: 'PATCH', headers: { ...srv.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: { turned: false } }),
+    });
+  });
+
   await runner.check('no page threw an error', async () => assert.deepEqual(errors, []));
 } finally { await browser.close(); await srv.stop(); }
 process.exit(runner.finish() ? 1 : 0);
