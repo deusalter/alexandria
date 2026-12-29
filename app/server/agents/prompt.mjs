@@ -357,8 +357,10 @@ function formatBookMaterialLines(knowsCtx, { anchor = null, wholePage = false, f
       : (wholePage ? 'Page currently in view:' : 'Anchored passage:');
     mat.push('', heading);
     const cleanQuote = !wholePage && anchor?.quote ? anchor.quote.trim() : '';
-    const blocksCombinedLen = knowsCtx.passageBlocks.reduce((n, b) => n + b.text.length, 0);
-    if (cleanQuote && cleanQuote.length < blocksCombinedLen * 0.85) {
+    const combined = knowsCtx.passageBlocks.map(b => b.text).join('\n\n');
+    // A long selection can outlast the surrounding paragraphs that fit in context.
+    const several = anchor?.blockRefs?.length > 1 || cleanQuote.includes('\n\n');
+    if (cleanQuote && (cleanQuote.length < combined.length * 0.85 || (several && !combined.includes(cleanQuote)))) {
       mat.push(`Chosen words: "${cleanQuote}"`);
     }
     for (const b of knowsCtx.passageBlocks) {

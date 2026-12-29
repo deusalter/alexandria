@@ -12,6 +12,7 @@ import { safeResolve } from '../fs-atomic.mjs';
 import { normalizeNotePath } from '../notes/privacy.mjs';
 import { getLinkedNoteBodyOffset, parseLinkedNoteContent } from './linked-notes.mjs';
 import { isBoilerplateBlock, isBoilerplateChapter, locateVerbatimQuote, normalizeText } from './text-utils.mjs';
+import { passageBlocks } from '../passage-blocks.mjs';
 import { isEditorialFootnote } from './units.mjs';
 
 const CHAPTER_LRU_LIMIT = 256;
@@ -312,9 +313,10 @@ const yearOf = (date) => (typeof date === 'string' ? (parseInt(date.slice(0, 4),
 function readerNotePassages(idx, cache, row) {
   let a = null;
   const loc = /^note-row:(.*):(\d+)$/.exec(String(row.ref_key || ''));
-  const columns = 'SELECT id, work_id, text_id, target, date, note FROM annotations';
+  const columns = "SELECT id, work_id, text_id, target, date, note, json_extract(data_json, '$.further') AS parts, json_extract(data_json, '$.unplacedBlocks') AS unplaced FROM annotations";
   if (loc) a = idx.db.prepare(`${columns} WHERE file_name = ? AND seq = ? LIMIT 1`).get(loc[1], Number(loc[2]));
   if (!a) a = idx.db.prepare(`${columns} WHERE id = ? LIMIT 1`).get(row.entity_id);
+  if (a?.unplaced) return [];
   const rawText = typeof a?.note === 'string' ? a.note : '', open = blank(rawText), text = open.trim();
   if (!text || isBoilerplateBlock(text, { isHuman: true })) return [];
   const work = cache.worksById.get(a.work_id);
@@ -326,6 +328,7 @@ function readerNotePassages(idx, cache, row) {
     workId: `notes:${a.work_id || 'archive'}`,
     sourceWorkId: a.work_id || null,
     targetRef: a.target || null,
+    ...(a.parts && { targetRefs: passageBlocks({ target: a.target, further: JSON.parse(a.parts) }) }),
     textId: a.text_id || null,
     blockId: a.target || null,
     title: work ? `Your note on ${work.short}` : 'Your note',
@@ -496,6 +499,7 @@ export const privacyEntryFor = (p) => ({
   sourceWorkId: p.sourceWorkId || null,
   textId: p.textId || null,
   targetRef: p.targetRef || null,
+  ...(p.targetRefs && { targetRefs: p.targetRefs }),
   ...(p.manuscriptId ? { manuscriptId: p.manuscriptId } : {}),
   workTitle: p.title || p.ref,
 });

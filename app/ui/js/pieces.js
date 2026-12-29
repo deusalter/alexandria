@@ -3,6 +3,7 @@
 import { A, provLabel } from './archive.js';
 import { h } from './dom.js';
 import { openMenu } from './menu.js';
+import { calm } from './overlay.js';
 import { PLACES, hrefFor } from './router.js';
 
 export const count = (n, one, many = one + 's') => n.toLocaleString() + ' ' + (n === 1 ? one : many);
@@ -48,6 +49,7 @@ function snug(t) {
 /** A short message at the foot of the window. action: { label, run }, one thing to do about it. */
 export function toast(msg, ms = 2600, action = null) {
   const t = document.getElementById('toast'), hide = () => { t.hidden = true; };
+  calm(t, { from: 'foot', pace: 'quick' });
   const acts = [].concat(action || []);
   t.replaceChildren(msg, ...acts.map(a => h('button', { type: 'button', onclick: () => { hide(); a.run(); } }, a.label))); t.hidden = false; snug(t);
   announce(acts.length ? `${msg} ${acts.map(a => a.label).join('. ')}.` : msg);

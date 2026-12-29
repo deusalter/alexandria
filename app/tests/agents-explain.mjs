@@ -233,7 +233,7 @@ for (let k = 0; k < 5; k++) {
   writeFile(dir, `summons/${sid}.json`, {
     id: sid, date: `2026-12-${12 + k}`, createdAt: `2026-12-${12 + k}T09:00:00Z`, updatedAt: `2026-12-${12 + k}T09:00:00Z`,
     surface: 'reader', place: 'reader', agent: 'claude', participants: ['claude'],
-    anchor: { ref: `t-harbour-2:${(k % 4) + 1}`, workId: 'w-harbour', textId: 't-harbour-2', block: `t-harbour-2:${(k % 4) + 1}`, quote: 'upper gangway' },
+    anchor: { ref: `t-harbour-2:${(k % 4) + 1}`, workId: 'w-harbour', textId: 't-harbour-2', block: `t-harbour-2:${(k % 4) + 1}`, quote: CH2_BLOCKS[k % 4].split(' ').slice(0, 5).join(' ') },
     prompt: `Nearby question ${k + 1} about Alden and Corvus on the gangway`,
     response: [`Nearby answer ${k + 1} about the confrontation.`],
     turns: [

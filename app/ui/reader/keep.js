@@ -1,6 +1,7 @@
 // The words of a note that the archive does not have yet. They are kept on this computer from the first letter until
 // the archive has them, so that closing the window, or a save that fails, loses nothing. A window writes and takes away
 // only its own (unsaved.js), and what a window left that is no longer open.
+import { passage, samePassage } from './annotation-ranges.js';
 import { allEntries, dropEntry, keepEntry, parsed, rawOf } from './unsaved.js';
 const QUIET = 8000, ARRIVES = 2500, held = (id) => 'alexandria.unsaved-notes ' + id;
 const sending = new Set();   // saves on their way, also those of a book you have just left
@@ -23,7 +24,7 @@ let away = () => false;      // as it was when last asked: until then nobody is 
 // A note that is gone leaves its id to the next one made, so an id alone does not say which note some words belong to.
 // Its quote does, since the page may find it elsewhere in the paragraph than the archive has it written down.
 const sameNote = (w, a) => a.textId === w.textId && (a.target ?? a.block) === w.block && (w.quote && a.quote ? w.quote === a.quote : a.start === w.start && a.end === w.end);
-const sameSpot = (w, a) => a.textId === w.textId && (a.target ?? a.block) === w.block && a.start === w.start && a.end === w.end;
+const sameSpot = (w, a) => a.textId === w.textId && samePassage(w, { ...a, block: a.target ?? a.block });
 const isNew = (id) => !/^a-/.test(id);
 function print(words) { let a = 7, b = 11; for (let i = 0; i < words.length; i++) { const c = words.charCodeAt(i); a = Math.imul(a ^ c, 16777619); b = Math.imul(b ^ c, 2654435761); } return [words.length, a >>> 0, b >>> 0].join(' '); }
 // Whether a note in the archive may be the new one that some words were kept for: it has words that were sent for it. If it
@@ -109,7 +110,7 @@ export function makeKeep(ctx) {
         if (!was) {
           const again = w.sent ? w.sent.length > 0 : isNew(w.id);   // the archive may have had it, until somebody wrote in it
           if (isNew(w.id)) { if (key === mine(w.id)) sends(w.id, w.note); else told(key, w.note); raw = rawOf(local, key); w = parsed(raw) || w; }
-          a = (await send(ctx.api('POST', '/api/annotations', { textId: w.textId, block: w.block, start: w.start, end: w.end, quote: w.quote, note: w.note, kind: 'note', key: named, ...(again ? { again } : {}) }))).annotation;
+          a = (await send(ctx.api('POST', '/api/annotations', { textId: w.textId, ...passage(w), note: w.note, kind: 'note', key: named, ...(again ? { again } : {}) }))).annotation;
         }
         if ((a.note || '') !== w.note) {
           const kind = w.note ? 'note' : 'mark', id = a.id;
