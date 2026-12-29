@@ -28,6 +28,8 @@ const ALLOWED = [
   /^const BEGINS = new Set\('what which who /,
   /^const ASKS = new RegExp\(String\.raw`/, // what somebody says who wants something kept
   /^const NOBODY = set\('he she they /, // no name
+  /^const PRONOUN_RE = \/\\b\(\?:he\|him\|his\|himself\|she\|her\|hers\|herself\|/, // pronoun detection in book passages
+  /^\s*'having he her here herself him himself his how /, // common English words excluded from proper-name search
 ];
 
 let failed = 0;
