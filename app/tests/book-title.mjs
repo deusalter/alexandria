@@ -7,7 +7,8 @@ import { formatPassageCitation } from '../server/export/markdown.mjs';
 import { mergePreservedUserMeta } from '../server/import/common.mjs';
 import { getIndexCache } from '../server/connections/passages.mjs';
 import { loadFallbackSourcesMap } from '../server/export/scholar-citations.mjs';
-import { withArchiveIndex } from '../server/index-db.mjs';
+import { isExcluded, setExclusion } from '../server/memory/privacy.mjs';
+import { ArchiveIndex, withArchiveIndex } from '../server/index-db.mjs';
 import { updateWorkMeta } from '../server/import/works.mjs';
 import { sourceFromWork } from '../server/scholar/sources.mjs';
 import { displayBook } from '../server/book-title.mjs';
@@ -48,9 +49,25 @@ try {
     idx.db.prepare('UPDATE texts SET title = ?').run(title);
     idx.db.prepare('UPDATE search_docs SET title = ?').run(title);
     idx.setMeta('schema_version', '10');
+    idx.setMeta('before_upgrade', 'kept');
+    idx.db.exec("INSERT INTO graph_cache VALUES ('old-labels', 0, '{}')");
   });
+  // A rule changed since this cache was last used. Even the first lookup
+  // after the upgrade must respect it, including the chapter of that book.
+  await setExclusion(archive, work.id);
+  const upgraded = new ArchiveIndex(archive);
+  try {
+    const start = await upgraded.warmStart({ watch: false });
+    assert.equal(start.warm, true);
+    assert.equal(await isExcluded(archive, 't-lamps-1'), true);
+  } finally {
+    upgraded.close();
+  }
+  await setExclusion(archive, work.id, false);
   assert.equal((await getTextById(archive, 't-lamps-1')).title, 'The Lamps');
   await withArchiveIndex(archive, idx => {
+    assert.equal(idx.getMeta('before_upgrade'), 'kept', 'keep the compatible index');
+    assert.equal(idx.db.prepare("SELECT 1 FROM graph_cache WHERE cache_key = 'old-labels'").get(), undefined);
     assert.equal(getIndexCache(idx).worksById.get(work.id).title, 'The Lamps');
     const row = idx.db.prepare('SELECT title, short, raw_meta_json FROM works WHERE id = ?').get(work.id);
     assert.deepEqual([row.title, row.short, JSON.parse(row.raw_meta_json)], ['The Lamps', 'The Lamps', work]);
