@@ -421,7 +421,8 @@ try {
     });
     assert.equal(day.bg, 'rgb(43, 59, 217)', `day primary press must be Proof cobalt: ${day.bg}`);
     assert.equal(day.fg, 'rgb(244, 243, 238)', `day primary press ink: ${day.fg}`);
-    await p.evaluate(async () => { (await import('/ui/js/themes.js')).setTheme('mordant', { quiet: true }); });
+    await p.evaluate(async () => { await (await import('/ui/js/themes.js')).setTheme('mordant', { quiet: true }); });
+    await p.waitForFunction(() => document.documentElement.dataset.theme === 'mordant' && getComputedStyle(document.querySelector('#finder .fi-go .primary')).backgroundColor !== 'rgb(43, 59, 217)');
     const mordant = await p.evaluate(() => getComputedStyle(document.querySelector('#finder .fi-go .primary')).backgroundColor);
     assert.notEqual(mordant, 'rgb(43, 59, 217)', 'Mordant must not inherit Proof cobalt');
     await p.context().close();
