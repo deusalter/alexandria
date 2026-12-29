@@ -24,6 +24,7 @@ import { handLine } from '../whole.js';
 import { GRAPHS, chooseGraph, currentGraph, recentGraphs } from './graph.js';
 import { hand } from '../hand.js';
 import { graphThumb } from '../mind/graph-thumbs.js';
+import { drawGraphPlate } from '../mind/graph-plate.js';
 import { chooseLight, currentTheme, followsComputer, recentThemes, themeOrder, themes, turn, userSetTheme } from '../themes.js';
 import { ownReads, ownWindows, readsAgain } from './agents-own.js';
 import { mayRead, sent, writing } from './agents-see.js';
@@ -169,13 +170,18 @@ function look(host) {
   const plateName = h('span', { class: 'sgp-name' });
   const plateLine = h('i', { 'aria-hidden': 'true' });
   const plate = h('div', { class: 'set-graph-plate' }, plateArt, h('div', { class: 'sgp-foot' }, plateName, plateLine));
-  let lastGraphDrawn = null;
+  let lastGraphDrawn = null, plateRaf = 0;
+  const paintPlate = id => {
+    if (!plateArt.isConnected) return;
+    drawGraphPlate(plateArt, id);
+  };
   const drawPlate = (id, { animate = false } = {}) => {
     const spec = GRAPHS[id];
     if (!spec) return;
-    plateArt.replaceChildren(graphThumb(id));
     plateName.textContent = spec.name;
     handLine(plateLine, 'graph-look');
+    if (plateRaf) cancelAnimationFrame(plateRaf);
+    plateRaf = requestAnimationFrame(() => { plateRaf = 0; paintPlate(id); });
     if (animate && lastGraphDrawn && lastGraphDrawn !== id && !reduced()) {
       plateArt.classList.remove('turning');
       void plateArt.offsetWidth;
@@ -183,6 +189,10 @@ function look(host) {
     }
     lastGraphDrawn = id;
   };
+  const plateSized = new ResizeObserver(() => {
+    if (plateArt.isConnected && lastGraphDrawn) paintPlate(lastGraphDrawn);
+  });
+  plateSized.observe(plateArt);
   const pickGraph = id => {
     const cur = shownGraph();
     if (!GRAPHS[id] || id === cur) return;
@@ -343,7 +353,7 @@ function look(host) {
   host.append(slot, row, graphBlock, lines(together(line('Light', light), line('Read', mode), line('Opens at', opens)), together(...choices), together(line('Type size', sizeSlot)), together(line('Navigation', nav)), together(line('Bar beside chosen words', bar))));
   draw();
   const stop = on('theme', draw);
-  const leave = () => { if (lineRaf) cancelAnimationFrame(lineRaf); window.removeEventListener('keydown', onStepBack, true); list?.destroy(); stop(); };
+  const leave = () => { if (lineRaf) cancelAnimationFrame(lineRaf); if (plateRaf) cancelAnimationFrame(plateRaf); plateSized.disconnect(); window.removeEventListener('keydown', onStepBack, true); list?.destroy(); stop(); };
   leave.closeOne = () => { if (!list) return false; list.close(); return true; };
   return leave;
 }
