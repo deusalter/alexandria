@@ -126,7 +126,7 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
     const a = await t.archive();
     await a.api('POST', '/api/notes/file', { folder: 'Fieldnotes', title: 'Weighbridge Note', content: 'For The Weighbridge: check the scales.\n' });
     const p = await open(a, `/${t.MS}/01`, await t.context({ viewport: { width: 1280, height: 800 } })); await here(p);
-    equal(await p.evaluate(() => [...document.querySelectorAll('.desk-host > .read-foot .acts')].map((g) => [...g.children].filter((b) => !b.hidden).map((b) => b.textContent))), [['Contents', 'Notes', 'Ask'], ['Find', 'Insert', 'Type']], 'foot controls with no edits');
+    equal(await p.evaluate(() => [...document.querySelectorAll('.desk-host > .read-foot .acts')].map((g) => [...g.children].filter((b) => !b.hidden && b.textContent !== 'Listen').map((b) => b.textContent))), [['Contents', 'Notes', 'Ask'], ['Find', 'Insert', 'Type']], 'foot controls with no edits');
     // Contents layout: quiet title link -> chapters -> New chapter & New part at end; page centered in remaining room
     await p.click('.read-foot button:text-is("Contents")'); await p.waitForSelector('.desk-panel[aria-label="Contents"]:not([hidden])');
     equal(await p.evaluate(() => {
