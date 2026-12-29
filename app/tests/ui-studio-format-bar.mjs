@@ -114,6 +114,21 @@ await check('bar shows four dressed letters at 36px+, toggles each, reflects sta
     ok((await body(p)).includes('==Salt went out of the water,==\n==and it lay a year==\n==and a day.=='), 'verse marked per line');
     await p.keyboard.press('Control+z');
     ok((await body(p)).includes('Salt went out of the water,\nand it lay a year\nand a day.'), 'verse undone in one step');
+
+    // Partial-word mixed overlap widens to whole words with zero exposed signs when the caret moves away.
+    await pick(p, 'quay');
+    await p.keyboard.press('Control+i');
+    await pick(p, 'uay*', 'th');
+    await p.keyboard.press('Control+b');
+    ok((await body(p)).includes('stone ***quay*** **the** watchmen'), 'partial-word bold over italic widens cleanly to whole words');
+    await p.keyboard.press('Control+End');
+    ok(await p.evaluate(() => {
+      const line = [...document.querySelectorAll('.cm-line')].find((el) => el.textContent.includes('quay'));
+      return !!line && !line.textContent.includes('*') && !!line.querySelector('.ed-em') && !!line.querySelector('.ed-strong');
+    }), 'rendered line shows italic+bold with no exposed stars');
+    await p.keyboard.press('Control+z');
+    await p.keyboard.press('Control+z');
+    ok((await body(p)).includes('stone quay the watchmen'), 'two undos restore plain prose');
   } finally {
     await ctx.close();
   }
