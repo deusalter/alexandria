@@ -1,49 +1,133 @@
-/* Whole-book page numbering shared with Reader (ax.bookpages.v1.<workId>).
-   Reads exact measured per-chapter counts when the Reader has laid out this book,
-   and otherwise uses the identical character+heading formula so every page number matches. */
-
-const DEFAULT_CPP = 1800;
-
 export const formatPage = n => Math.max(1, Math.round(Number(n) || 1)).toLocaleString('en-US');
 
-/** Deduplicated chapter list in reading order from a work's toc (or anchorTexts). */
-export function chaptersOf(w) {
-  const seen = new Set();
-  const out = [];
-  for (const t of w.toc || []) {
-    if (!t || !t.textId || seen.has(t.textId)) continue;
-    seen.add(t.textId);
-    out.push({
-      id: t.textId,
-      label: String(t.label || '').trim() || t.textId,
-      chars: Math.max(0, Number(t.chars) || 0),
-    });
+const cleanLabel = (raw, id) => {
+  const s = String(raw || '').trim();
+  return s && s !== id ? s : '';
+};
+
+/** Walk a possibly nested toc tree (entry.children), returning deduplicated entries in reading order and a textId -> label map. */
+function walkToc(list, labels, flatToc, seenToc, parentLabel = '') {
+  for (const t of list || []) {
+    if (!t) continue;
+    const lbl = cleanLabel(t.label, t.textId);
+    if (t.textId) {
+      if (lbl) {
+        const prev = labels.get(t.textId);
+        // Prefer a child label that refines its parent on the same textId (e.g. "Inferno: Canto I" under "INFERNO"),
+        // while keeping a parent heading over a parenthetical subtitle like "(Supplied by ...)".
+        const refines = prev && parentLabel && prev.toLowerCase() === parentLabel.toLowerCase() &&
+          !/^\(/.test(lbl) && lbl.toLowerCase().startsWith(parentLabel.toLowerCase());
+        if (!prev || refines) labels.set(t.textId, lbl);
+      }
+      if (!seenToc.has(t.textId)) {
+        seenToc.add(t.textId);
+        flatToc.push(t);
+      }
+    }
+    if (Array.isArray(t.children) && t.children.length) {
+      walkToc(t.children, labels, flatToc, seenToc, lbl || parentLabel);
+    }
   }
+}
+
+/** Deduplicated chapter list in reading order from a work's pageChapters / nested toc (or anchorTexts). Never falls back to raw ids. */
+export function chaptersOf(w) {
+  const labels = new Map();
+  const flatToc = [];
+  const seenToc = new Set();
+  walkToc(w.toc, labels, flatToc, seenToc);
+  const extra = w._chapterHeadings || null;
+  if (w.pageChapters?.length) {
+    const out = [];
+    for (const entry of w.pageChapters) {
+      if (typeof entry === 'number') {
+        const t = flatToc[entry];
+        if (!t) continue;
+        out.push({
+          id: t.textId,
+          chars: Math.max(0, Number(t.chars) || 0),
+          label: cleanLabel(labels.get(t.textId) || t.label || extra?.[t.textId], t.textId),
+        });
+      } else if (Array.isArray(entry)) {
+        const [id, chars, heading] = entry;
+        if (!id) continue;
+        out.push({
+          id,
+          chars: Math.max(0, Number(chars) || 0),
+          label: cleanLabel(labels.get(id) || heading || extra?.[id], id),
+        });
+      }
+    }
+    return out;
+  }
+  const out = flatToc.map(t => ({
+    id: t.textId,
+    label: cleanLabel(labels.get(t.textId) || t.label || extra?.[t.textId], t.textId),
+    chars: Math.max(0, Number(t.chars) || 0),
+  }));
   if (!out.length && Array.isArray(w.anchorTexts)) {
+    const seen = new Set();
     for (const id of w.anchorTexts) {
       if (!id || seen.has(id)) continue;
       seen.add(id);
-      out.push({ id, label: id, chars: 0 });
+      out.push({ id, label: cleanLabel(extra?.[id], id), chars: 0 });
     }
   }
   return out;
 }
 
-/** Read cached exact chapter page counts written by the Reader, if present and matching chapter count. */
-function readCachedPages(workId, chapterCount) {
-  if (!workId || !chapterCount) return null;
-  try {
-    const raw = localStorage.getItem('ax.bookpages.v1.' + workId);
-    if (!raw) return null;
-    const data = JSON.parse(raw);
-    const sig = Array.isArray(data?.order) ? data.order[0] : null;
-    const arr = sig && Array.isArray(data?.map?.[sig]) ? data.map[sig] : null;
-    if (!arr || arr.length !== chapterCount) return null;
-    if (!arr.every(n => Number.isFinite(n) && n >= 1)) return null;
-    return arr.map(n => Math.round(n));
-  } catch {
-    return null;
+// A port is per launch. The startup script supplies the archive's last measured layouts.
+let settings = () => [1280, 800, 1, 20, 1.56, 66], save;
+export function configureCounts(current, persist) { settings = current; save = persist; }
+
+export function countKey(w) {
+  let hash = 2166136261;
+  for (const t of chaptersOf(w)) {
+    const part = [t.id, t.chars].join('|');
+    for (let i = 0; i < part.length; i++) hash = Math.imul(hash ^ part.charCodeAt(i), 16777619);
   }
+  return JSON.stringify([hash, w.fingerprint, ...settings(w.id)]);
+}
+
+export function charsPerPage(w) {
+  const [width, height, scale, size, leading, chars] = settings(w.id);
+  const em = size * scale;
+  const lines = Math.max(6, Math.floor((height - 120 * scale) / (em * leading)));
+  const columns = width >= 1100 * scale ? 2 : 1;
+  const perLine = Math.min(chars, Math.max(20, (width / columns - 96 * scale) / (em * .48)));
+  return Math.max(200, lines * perLine * .78);
+}
+
+export function estimatePages(chars, i, cpp) {
+  return Math.max(1, Math.ceil(Math.max(1, chars) / cpp + (i === 0 ? .55 : .35)));
+}
+
+export function calibratedCpp(chars, exact, baseCpp) {
+  let sumChars = 0, sumBody = 0;
+  for (let i = 0; i < chars.length; i++) {
+    const n = exact[i];
+    if (Number.isInteger(n) && n >= 2) {
+      sumChars += Math.max(1, Number(chars[i]) || 1);
+      sumBody += Math.max(0.5, n - (i === 0 ? 0.55 : 0.30));
+    }
+  }
+  if (sumBody < 2) return baseCpp;
+  const obs = Math.max(baseCpp * 0.5, Math.min(baseCpp * 1.8, sumChars / sumBody));
+  const w = Math.min(1, sumBody / 12);
+  return baseCpp * (1 - w) + obs * w;
+}
+
+export function cachedCount(w, length, layout) {
+  const key = countKey(w);
+  return globalThis.ALEXANDRIA_PAGE_COUNTS?.find(r => r.id === w.id && r.key === key &&
+    (!layout || layout === r.layout) && r.pages.length === length);
+}
+
+export function keepCount(row) {
+  if (!save) return;
+  const rows = globalThis.ALEXANDRIA_PAGE_COUNTS || [];
+  globalThis.ALEXANDRIA_PAGE_COUNTS = [row, ...rows.filter(r => r.id !== row.id || r.key !== row.key)].slice(0, 256);
+  save(row).catch(() => {}); // A missing cache is rebuilt on the next visit.
 }
 
 /** Compute exact cumulative-character midpoint fractions [0..1] for every block in a chapter. */
@@ -69,7 +153,7 @@ export function buildBlockPositions(blocks) {
 export function createBookPageModel(w) {
   const chapters = chaptersOf(w);
   const scanOnly = !!(w.scanned && !w.machineReading);
-  const cached = !scanOnly ? readCachedPages(w.id, chapters.length) : null;
+  const cached = !scanOnly ? cachedCount(w, chapters.length) : null;
   const rawPages = Number(w.pages);
   const hasExplicitPages = Number.isFinite(rawPages) && rawPages > 0;
   const hasChapterChars = chapters.some(c => c.chars > 0);
@@ -80,8 +164,14 @@ export function createBookPageModel(w) {
   if (!hasPages) {
     counts = [];
   } else if (cached) {
-    counts = cached;
-    complete = true;
+    const baseCpp = charsPerPage(w);
+    const exact = Array.isArray(cached.exact) && cached.exact.length === chapters.length ? cached.exact : [];
+    const cal = calibratedCpp(chapters.map(c => c.chars), exact, baseCpp);
+    counts = chapters.map((c, i) => {
+      const n = exact[i];
+      return Number.isInteger(n) && n >= 1 ? n : estimatePages(c.chars, i, cal);
+    });
+    complete = exact.length === chapters.length && exact.every(n => Number.isInteger(n) && n >= 1);
   } else if (scanOnly || !chapters.length || !hasChapterChars) {
     // Picture-only scan or metadata-only work: respect the work's own page count.
     const totalFallback = Math.max(1, Math.round(rawPages || 1));
@@ -94,7 +184,8 @@ export function createBookPageModel(w) {
     complete = scanOnly && hasExplicitPages;
   } else {
     // Exact same length+heading fallback as reader/book-pages.js
-    counts = chapters.map((c, i) => Math.max(1, Math.ceil((c.chars + (i === 0 ? 0.55 : 0.35) * DEFAULT_CPP) / DEFAULT_CPP)));
+    const cpp = charsPerPage(w);
+    counts = chapters.map((c, i) => estimatePages(c.chars, i, cpp));
   }
 
   let acc = 0;
@@ -175,6 +266,31 @@ export function createBookPageModel(w) {
     return { f, page, chapter: ch };
   }
 
+  function pageForPlace(place, fallbackProgress = 0) {
+    if (!hasPages) return { page: 0, frac: clamp01(fallbackProgress) };
+    if (place?.end) return { page: total, frac: 1 };
+    const ch = place?.textId ? byId.get(place.textId) : null;
+    if (ch) {
+      let within = 0;
+      if (typeof place.book === 'number' && Number.isFinite(place.book)) {
+        let totalChars = 0, beforeChars = 0;
+        for (const c of entries) {
+          const len = Math.max(1, c.chars || 1);
+          if (c.index < ch.index) beforeChars += len;
+          totalChars += len;
+        }
+        const chShare = Math.max(1, ch.chars || 1) / Math.max(1, totalChars);
+        within = clamp01((place.book - beforeChars / Math.max(1, totalChars)) / chShare);
+      }
+      const local = ch.pages > 1 ? Math.min(ch.pages - 1, Math.round(within * (ch.pages - 1))) : 0;
+      const page = Math.min(total, ch.startPage + local);
+      const frac = total > 1 ? (page - 1) / (total - 1) : clamp01(ch.f0 + (ch.f1 - ch.f0) * within);
+      return { page, frac };
+    }
+    const f = clamp01(fallbackProgress);
+    return { page: pageForFraction(f), frac: f };
+  }
+
   return {
     chapters: entries,
     total,
@@ -186,6 +302,7 @@ export function createBookPageModel(w) {
     chapterStart,
     chapterPages,
     pageForFraction,
+    pageForPlace,
     chapterAtFraction,
     locateAnnotation,
   };

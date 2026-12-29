@@ -2,6 +2,7 @@ import { pageRange } from '../page-range.js';
 // Your reading — Candles on a table. Nothing from this page is put in the corpus.
 import { A, api, openBook } from '../archive.js';
 import { on } from '../bus.js';
+import '../book-pages-browser.js';
 import { h } from '../dom.js';
 import { nothing, toast } from '../pieces.js';
 import { openTarget } from '../router.js';
@@ -119,18 +120,16 @@ export function mount(main, _route, ctx) {
     const place = store.get('place.' + w.id, null);
     const chapterId = place?.textId || store.get('last.' + w.id, null) || w.anchorTexts?.[0] || w.toc?.[0]?.textId || '';
     const ch = chapterId ? A.get(chapterId) : null;
-    const tocEntry = chapterId && w.toc ? w.toc.find(t => t.textId === chapterId) : null;
+    const pm = chapterId ? createBookPageModel(w) : null;
+    const pmEntry = pm?.byId.get(chapterId) || null;
     let placeFrac = Number.isFinite(place?.book) && place.book > 0 ? place.book
       : Number.isFinite(w.progress) && w.progress > 0 ? w.progress : 0;
-    if (!placeFrac && chapterId) {
-      const m = createBookPageModel(w);
-      const e = m.byId.get(chapterId);
-      if (e) placeFrac = Math.max(0.02, e.f0);
-    }
+    if (!placeFrac && pmEntry) placeFrac = Math.max(0.02, pmEntry.f0);
+    const rawChTitle = ch?.title || ch?.short || ch?.label || pmEntry?.label || '';
     return {
       work: w,
       chapterId,
-      chapterTitle: ch?.title || ch?.short || ch?.label || tocEntry?.label || '',
+      chapterTitle: rawChTitle && rawChTitle !== chapterId ? rawChTitle : '',
       placeFrac: Math.max(0.02, Math.min(0.98, placeFrac || 0.04)),
       href: openTarget(w.id) || ('#reader/' + encodeURIComponent(chapterId || w.id)),
     };
@@ -1098,7 +1097,7 @@ export function mount(main, _route, ctx) {
         remaining = { remainingFrac: Math.max(0.14, 1 - cur.placeFrac), finished: cur.placeFrac >= 0.985, remainingPages: 0, remainingSeconds: 0 };
       } else {
         const bookPace = pace(countedRows(cur.rows)) || overallPace;
-        remaining = bookRemaining(chapters, { ...cur, pace: bookPace }, model);
+        remaining = bookRemaining(chapters, { ...cur, place: store.get('place.' + cur.id, null), pace: bookPace }, model);
       }
       const notes = (A.annotations || []).filter(a => a.workId === cur.id);
       foreEdge = buildBookForeEdge(chapters, cur.rows, notes, { id: cur.id, pages: model.total, spineColor: bookColor(cur.id), placeFrac: cur.placeFrac });

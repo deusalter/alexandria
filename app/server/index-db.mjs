@@ -5806,6 +5806,39 @@ export class ArchiveIndex extends EventEmitter {
       }
     }
 
+    // The light corpus only loads the opening text. Books whose contents list omits,
+    // reorders, or miscounts any chapter still need the Reader's exact chapter list.
+    // Chapters already present in the contents tree with matching length are referenced
+    // by index rather than duplicated; headings for chapters outside the contents load
+    // on demand when the book's own page is opened.
+    const pageChapters = db.prepare('SELECT id, chars FROM texts WHERE dir_name = ? ORDER BY seq ASC, file_name ASC');
+    for (const [dir, w] of workByDir) {
+      if (!w.chapterCount) continue;
+      const rows = pageChapters.all(dir);
+      const flatToc = [];
+      const tocIdx = new Map();
+      const walk = (list) => {
+        for (const t of list || []) {
+          if (!t) continue;
+          if (t.textId && !tocIdx.has(t.textId)) {
+            tocIdx.set(t.textId, flatToc.length);
+            flatToc.push(t);
+          }
+          if (Array.isArray(t.children) && t.children.length) walk(t.children);
+        }
+      };
+      walk(w.toc);
+      const matchesToc = flatToc.length === rows.length &&
+        rows.every((r, i) => flatToc[i].textId === r.id && (Number(flatToc[i].chars) || 0) === (Number(r.chars) || 0));
+      if (!matchesToc) {
+        w.pageChapters = rows.map(t => {
+          const idx = tocIdx.get(t.id);
+          if (idx !== undefined && (Number(flatToc[idx].chars) || 0) === (Number(t.chars) || 0)) return idx;
+          return [t.id, t.chars];
+        });
+      }
+    }
+
     // 3. Annotations (assign fallback a-001.. ids in file naturalSort + row seq order, then sort by date/id)
     const annRows = db.prepare('SELECT file_name, seq, has_explicit_id, data_json FROM annotations').all();
     annRows.sort((a, b) => naturalSort(a.file_name, b.file_name) || a.seq - b.seq);
