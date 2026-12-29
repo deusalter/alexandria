@@ -212,10 +212,11 @@ html .book.turned.full-book .reading-body { grid-template-columns: var(--open-w)
 .book.turned.full-book:not(.narrow) .margin > * { pointer-events: auto; }
 .book.turned.full-book.narrow .margin.left { position: absolute; left: calc(24 * var(--ax-scale, 1) * 1px); top: var(--book-top, 0px); width: 0; z-index: 6; pointer-events: none; }
 .book.turned.full-book.narrow .margin.right { position: absolute; right: calc(34 * var(--ax-scale, 1) * 1px); top: var(--book-top, 0px); width: 0; z-index: 6; pointer-events: none; }
-.book.turned.full-book.narrow .margin.left:has(> :not([hidden])) { width: min(270px, 40vw); visibility: visible; }
-.book.turned.full-book.narrow .margin.right:has(> :not([hidden])) { width: min(290px, 44vw); visibility: visible; }
+.book.turned.full-book.narrow .margin.left:has(> :not([hidden], .ex-sign)) { width: min(270px, 40vw); visibility: visible; }
+.book.turned.full-book.narrow .margin.right:has(> :not([hidden], .ex-sign)) { width: min(290px, 44vw); visibility: visible; }
+.book.turned.full-book.narrow .margin:has(> .ex-sign:not([hidden])) { visibility: visible; }
 .book.turned.full-book.narrow .margin:not(.brim) { overflow: visible; }
-.book.turned.full-book.narrow .margin > :not([hidden]) { pointer-events: auto; background: var(--leaf-paper); color: var(--ink); border: 1px solid var(--rule); padding: var(--s-2) var(--s-3); box-shadow: 0 8px 28px color-mix(in srgb, #000 18%, transparent); }
+.book.turned.full-book.narrow .margin > :not([hidden], .ex-sign) { pointer-events: auto; background: var(--leaf-paper); color: var(--ink); border: 1px solid var(--rule); padding: var(--s-2) var(--s-3); box-shadow: 0 8px 28px color-mix(in srgb, #000 18%, transparent); }
 .book.turned.full-book .page-panel, .reading-host.turning.full-book > .page-panel { top: var(--bar-h); bottom: calc(48 * var(--u, 1px)); box-shadow: 8px 0 30px color-mix(in srgb, #000 14%, transparent); }
 .leaf-bed { position: absolute; z-index: 0; pointer-events: none; background: var(--leaf-paper); border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent); box-shadow: 0 calc(8 * var(--u, 1px)) calc(26 * var(--u, 1px)) color-mix(in srgb, #000 10%, transparent); }
 .leaf-bed[hidden] { display: none; }
