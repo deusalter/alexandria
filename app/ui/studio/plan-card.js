@@ -110,10 +110,50 @@ export function makePlanCards(o) {
   const domByN = new Map();
   const knownChapters = new Set();
   const deferredReads = new Map();
+  const returnSpots = new Map();
   let revTick = 0;
   let dead = false;
   let loaded = false;
   let knownEmptyRev = '';
+  let pendingPlan = null;
+
+  function clearPendingPlan() {
+    if (!pendingPlan) return;
+    document.removeEventListener('keydown', pendingPlan.onKey, true);
+    pendingPlan = null;
+  }
+
+  function startPendingPlan(num) {
+    clearPendingPlan();
+    const keys = [];
+    const onKey = (e) => {
+      if (dead || !opened.has(num)) { clearPendingPlan(); return; }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        clearPendingPlan();
+        close(num, true);
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+      if (document.activeElement !== document.body) return;
+      if (e.key === 'Backspace') { e.preventDefault(); e.stopImmediatePropagation(); keys.pop(); }
+      else if (e.key === 'Enter') { e.preventDefault(); e.stopImmediatePropagation(); keys.push('\n'); }
+      else if (e.key.length === 1) { e.preventDefault(); e.stopImmediatePropagation(); keys.push(e.key); }
+    };
+    document.addEventListener('keydown', onKey, true);
+    pendingPlan = { num, keys, onKey };
+  }
+
+  function flushPendingPlan(num, area) {
+    if (!pendingPlan || pendingPlan.num !== num) return;
+    const queued = pendingPlan.keys.slice();
+    clearPendingPlan();
+    if (!queued.length || !area) return;
+    area.value += queued.join('');
+    area.setSelectionRange(area.value.length, area.value.length);
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+  }
 
   const sendPlan = (id, n, payload) =>
     api('PUT', `/api/manuscripts/${encodeURIComponent(id)}/plans/${Number(n)}`, payload);
@@ -359,68 +399,121 @@ export function makePlanCards(o) {
 
   function open(n, focus = true) {
     const num = Number(n);
+    const wasOpen = opened.has(num);
+    const view = o.view?.();
+    if (focus && !wasOpen && view) {
+      returnSpots.set(num, {
+        pos: view.state.selection.main.head,
+        snap: view.scrollSnapshot(),
+      });
+    }
     ensureChapterKnown(num);
     opened.add(num);
     ensureCardDom(num);
     syncCardDom(num);
     revTick++;
-    const view = o.view?.();
-    const entry = domByN.get(num);
-    const inView = (el) => {
-      if (!el?.isConnected || !view) return false;
-      const r = el.getBoundingClientRect();
-      const b = view.scrollDOM.getBoundingClientRect();
-      return r.height > 0 && r.top >= b.top + 8 && r.bottom <= b.bottom - 8;
-    };
-    const revealWrap = (el) => {
-      if (!el?.isConnected || !view) return;
-      const r = el.getBoundingClientRect();
-      const b = view.scrollDOM.getBoundingClientRect();
-      if (r.top < b.top + 16) view.scrollDOM.scrollTop += r.top - (b.top + 16);
-      else if (r.bottom > b.bottom - 16) view.scrollDOM.scrollTop += r.bottom - (b.bottom - 16);
+    o.onOpen?.();
+
+    const margin = 20;
+    const topEdgeOf = (b) => {
+      const head = document.getElementById('head');
+      if (!head) return b.top + margin;
+      const cs = getComputedStyle(head);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) === 0) return b.top + margin;
+      const hr = head.getBoundingClientRect();
+      return Math.max(b.top, hr.height > 0 ? hr.bottom : b.top) + margin;
     };
     const focusNow = () => {
       if (dead || !opened.has(num)) return false;
       const cur = domByN.get(num);
       if (!cur?.area.isConnected) return false;
-      autoHeight(cur.area);
       cur.area.focus({ preventScroll: true });
       cur.area.setSelectionRange(cur.area.value.length, cur.area.value.length);
-      return document.activeElement === cur.area;
+      if (document.activeElement !== cur.area) return false;
+      flushPendingPlan(num, cur.area);
+      autoHeight(cur.area);
+      return true;
+    };
+    const revealWrap = (el) => {
+      if (!el?.isConnected || !view) return false;
+      const r = el.getBoundingClientRect();
+      const b = view.scrollDOM.getBoundingClientRect();
+      if (r.height <= 0) return false;
+      const topEdge = topEdgeOf(b);
+      if (r.top < topEdge) {
+        view.scrollDOM.scrollTop += r.top - topEdge;
+      } else if (r.bottom > b.bottom - margin) {
+        view.scrollDOM.scrollTop += Math.min(r.top - topEdge, r.bottom - (b.bottom - margin));
+      }
+      return true;
     };
     // Take the caret off the manuscript in this very press before any dispatch or next frame can see a key.
-    const alreadySeen = inView(entry?.wrap);
-    if (focus && !focusNow() && view?.hasFocus) view.contentDOM.blur();
+    const focusedAtOnce = focus && focusNow();
+    if (focus && !focusedAtOnce) {
+      if (view?.hasFocus) view.contentDOM.blur();
+      startPendingPlan(num);
+    }
     if (view && !dead) {
-      const s = sectionOf(view.state, 'chapter', num);
-      view.dispatch({ effects: [UPDATE_PLANS.of(revTick)] });
-      view.requestMeasure();
-      if (s && focus && !alreadySeen) {
-        if (o.scrollTo) o.scrollTo(s.pos);
-        else view.dispatch({ effects: [EditorView.scrollIntoView(s.pos, { y: 'start', yMargin: 48 })] });
+      const s = focus ? sectionOf(view.state, 'chapter', num) : null;
+      const mounted = Boolean(domByN.get(num)?.wrap.isConnected);
+      const yMargin = Math.min(380, Math.max(margin + 180, Math.round(view.scrollDOM.clientHeight * 0.45)));
+      const effects = [UPDATE_PLANS.of(revTick)];
+      const scrollViaCm = Boolean(focus && !mounted && s);
+      if (scrollViaCm) effects.push(EditorView.scrollIntoView(s.pos, { y: 'start', yMargin }));
+      view.dispatch({ effects });
+      if (focus) {
+        const settle = (tries = 0) => {
+          if (dead || !opened.has(num)) { clearPendingPlan(); return; }
+          const cur = domByN.get(num);
+          if (cur?.wrap.isConnected && cur.wrap.getBoundingClientRect().height > 0) {
+            revealWrap(cur.wrap);
+            if (focusNow()) return;
+          }
+          if (tries === 4 && s) {
+            view.dispatch({ effects: [EditorView.scrollIntoView(s.pos, { y: 'start', yMargin })] });
+          }
+          if (tries < 30) requestAnimationFrame(() => settle(tries + 1));
+          else clearPendingPlan();
+        };
+        if (scrollViaCm) {
+          requestAnimationFrame(() => settle(0));
+        } else {
+          view.requestMeasure({
+            read() {
+              const cur = domByN.get(num);
+              if (cur?.wrap.isConnected) {
+                const r = cur.wrap.getBoundingClientRect();
+                const b = view.scrollDOM.getBoundingClientRect();
+                if (r.height > 0) return { connected: true, top: r.top, bottom: r.bottom, topEdge: topEdgeOf(b), bBottom: b.bottom };
+              }
+              return { connected: false };
+            },
+            write(m) {
+              if (dead || !opened.has(num)) { clearPendingPlan(); return; }
+              if (m.connected) {
+                if (m.top < m.topEdge) {
+                  view.scrollDOM.scrollTop += m.top - m.topEdge;
+                } else if (m.bottom > m.bBottom - margin) {
+                  view.scrollDOM.scrollTop += Math.min(m.top - m.topEdge, m.bottom - (m.bBottom - margin));
+                }
+                if (!focusNow()) requestAnimationFrame(() => settle(0));
+                return;
+              }
+              requestAnimationFrame(() => settle(0));
+            },
+          });
+        }
+      } else {
+        view.requestMeasure();
       }
     }
     o.onPlansChange?.();
-    if (focus) {
-      if (focusNow()) {
-        revealWrap(domByN.get(num)?.wrap);
-      } else {
-        let tries = 0;
-        const focusArea = () => {
-          if (dead || !opened.has(num)) return;
-          if (!focusNow()) {
-            if (++tries < 12) requestAnimationFrame(focusArea);
-            return;
-          }
-          revealWrap(domByN.get(num)?.wrap);
-        };
-        requestAnimationFrame(focusArea);
-      }
-    }
   }
 
   function closeAll() {
+    clearPendingPlan();
     if (!opened.size) return;
+    returnSpots.clear();
     for (const num of [...opened]) {
       planKeeper.flush(msId, num, sendPlan);
       opened.delete(num);
@@ -432,13 +525,25 @@ export function makePlanCards(o) {
 
   function close(n, returnFocus = false) {
     const num = Number(n);
+    if (pendingPlan?.num === num) clearPendingPlan();
     if (!opened.has(num)) return;
+    const spot = returnSpots.get(num);
+    returnSpots.delete(num);
     planKeeper.flush(msId, num, sendPlan);
     opened.delete(num);
     syncCardDom(num);
-    notifyEditor();
-    o.view?.()?.requestMeasure();
+    revTick++;
+    const view = o.view?.();
+    const restore = Boolean(returnFocus && spot?.snap && view && view.state.selection.main.head === spot.pos);
+    if (restore) o.onOpen?.();
+    if (view && !dead) {
+      const effects = [UPDATE_PLANS.of(revTick)];
+      if (restore) effects.push(spot.snap);
+      view.dispatch({ effects });
+      if (!restore) view.requestMeasure();
+    }
     if (returnFocus) o.onReturnFocus?.();
+    o.onPlansChange?.();
   }
 
   function toggle(n, focus = true) {
@@ -515,6 +620,7 @@ export function makePlanCards(o) {
     settle: () => planKeeper.settle(msId, sendPlan),
     destroy() {
       dead = true;
+      clearPendingPlan();
       unsub();
       planKeeper.flush(msId, null, sendPlan);
       domByN.clear();

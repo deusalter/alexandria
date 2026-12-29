@@ -2,6 +2,7 @@
 // you choose shows what has changed since, in the page itself: what was taken out is struck through, what was put in is marked. A chapter or the whole comes back as one change, and one undo takes
 // it away again; the words you leave behind are kept as a version first.
 import { edge } from '../js/edge.js';
+import { calm, closeButton, registerOverlay } from '../js/overlay.js';
 import { h } from '../reader/set.js';
 import { compare, same } from './diff.js';
 import { bodyOf, entries, indexAt, nn, putBack, replace, section, sections, unheaded, wordsIn } from './text.js';
@@ -16,7 +17,8 @@ export function makeVersions(o) {
   const box = h('div', { class: 'vs-days' });
   const button = (word, fn) => h('button', { type: 'button', onclick: fn }, word), marks = button('Changes', () => { plain = !plain; marks.setAttribute('aria-pressed', String(!plain)); then.classList.toggle('plain', plain); }), one = button('Bring back', () => bring(false)), all = button('All of it', () => bring(true)); all.setAttribute('aria-label', 'Bring back all of it');
   marks.setAttribute('aria-pressed', 'true'); marks.title = 'Off: the words as they were'; const foot = h('div', { class: 'pp-foot', hidden: true }, marks, h('span', { class: 'pp-gapx' }), one, all);
-  const el = h('aside', { class: 'page-panel even desk-panel', 'aria-label': 'Versions', tabindex: '-1', hidden: true }, h('div', { class: 'pp-top pp-new' }, name, keep), box, foot), then = h('div', { class: 'desk-then', hidden: true, tabindex: '0', role: 'region', 'aria-label': 'The chapter then and now' }); o.host.append(el); o.page.append(then);
+  const closeBtn = closeButton(() => close(), { label: 'Close' });
+  const el = calm(h('aside', { class: 'page-panel even desk-panel', 'aria-label': 'Versions', tabindex: '-1', hidden: true }, h('div', { class: 'pp-top pp-new' }, name, keep), box, foot, closeBtn), { from: 'left' }), then = h('div', { class: 'desk-then', hidden: true, tabindex: '0', role: 'region', 'aria-label': 'The chapter then and now' }); o.host.append(el); o.page.append(then);
 
   // ---- what differs from the present ----
   function differ(v) {
@@ -98,8 +100,10 @@ export function makeVersions(o) {
   };
   box.addEventListener('keydown', (e) => { const its = e.key === 'Enter' && e.target === line() && box.querySelector('.vs-ch[aria-pressed=true]'); if (its) { e.preventDefault(); e.stopPropagation(); its.focus({ preventScroll: true }); } }, true);
   el.addEventListener('keydown', keys); then.addEventListener('keydown', keys);
+  function shut(focusBack = true) { if (!open) return; open = false; asked++; turn++; strip?.destroy(); strip = null; el.hidden = then.hidden = true; then.replaceChildren(); shown = null; o.onClose(focusBack ? from : null, { focus: focusBack }); }
+  const reg = registerOverlay({ el, group: 'panel', dismissOutside: true, ignoreOutside: (target) => !then.hidden && then.contains(target), handleFocus: false, isOpen: () => open, onClose: ({ reason }) => shut(reason !== 'outside-control') });
   function resize() { if (open) el.style.width = o.width() + 'px'; }
-  function show(by, more = null) { from = by || null; wanted = more; open = true; el.hidden = false; got.clear(); on = null; list = []; strip?.destroy(); strip = null; box.replaceChildren(); foot.hidden = true; resize(); load(); el.focus({ preventScroll: true }); }
-  function close() { if (!open) return; open = false; asked++; turn++; strip?.destroy(); strip = null; el.hidden = then.hidden = true; then.replaceChildren(); shown = null; o.onClose(from); }
-  return { el, show, close, resize, get open() { return open; }, get covers() { return open && !then.hidden; }, destroy() { open = false; room.disconnect(); strip?.destroy(); el.remove(); then.remove(); } };
+  function show(by, more = null) { from = by || null; wanted = more; open = true; el.hidden = false; reg.open({ from }); got.clear(); on = null; list = []; strip?.destroy(); strip = null; box.replaceChildren(); foot.hidden = true; resize(); load(); el.focus({ preventScroll: true }); }
+  function close() { if (!open) return; if (!reg.close({ reason: 'program' })) shut(true); }
+  return { el, then, show, close, resize, get open() { return open; }, get covers() { return open && !then.hidden; }, destroy() { reg.destroy(); open = false; room.disconnect(); strip?.destroy(); el.remove(); then.remove(); } };
 }
