@@ -278,10 +278,11 @@ export function makeFlow(scroller, o) {
       P.setting = setting;
       for (const el of todo) el._late = false;
       composePending = false;
-      stay(() => {
+      const settled = stay(() => {
         if (type.turned && P === active) P.sheets = count(P);
         else settle(P);
       });
+      if (!settled && type.turned && P === active) settle(P);
       leafBed.invalidate();
     };
     if (delay > 0) composeTimer = setTimeout(() => { composeTimer = 0; run(); }, delay);
@@ -837,7 +838,7 @@ export function makeFlow(scroller, o) {
     const box = () => { const x = words(); return x && (x.startContainer ? headOf(x) : x.getClientRects()[0] || x.getBoundingClientRect()); };
     const y = () => { const b = box(); return b ? b.top + scroller.scrollTop : 0; };
     const on = () => { const b = box(), c = P.col.getBoundingClientRect(); return b ? Math.floor(((rtl(P) ? c.right - b.right : b.left - c.left) + Math.abs(P.col.scrollLeft) + 2) / stride()) : 0; };
-    if (type.turned) { const was = on(); change(); const d = on() - was; if (d) { sheet = clamp(sheet + d, 0, P.sheets - 1); P.col.scrollLeft = to(P, sheet); settle(P); } return; }
+    if (type.turned) { const was = on(); change(); const d = on() - was; if (d) { sheet = clamp(sheet + d, 0, P.sheets - 1); P.col.scrollLeft = to(P, sheet); settle(P); return true; } return false; }
     const was = y(), top = scroller.scrollTop, moved = !carrying && strayed(); change(); const d = y() - was;
     if (carrying) { if (d) { still += d; scroller.scrollTop = still; into = still - active.page.offsetTop; } return; }
     if (d) scroller.scrollTop = top + d;
