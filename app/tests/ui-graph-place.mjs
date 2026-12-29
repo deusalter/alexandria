@@ -438,7 +438,6 @@ try {
     await page.keyboard.press('Enter');
     await card.waitFor();
     await nav.clickHead(page, '#ask');
-    await nav.hide(page);
     await page.waitForSelector('.dlg');
     must((await page.locator('.dl-title').textContent()) === book.title, 'it is not about what you chose');
     must(!(await card.isVisible()), 'the card lies under the question');
