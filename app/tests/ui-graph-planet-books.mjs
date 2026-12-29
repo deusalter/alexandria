@@ -16,7 +16,7 @@ await planetBooksSuite(async ({ check, page, graph, rest, names, down }) => {
 
   const foot = await page.evaluate(() => (({ left, top, right, bottom }) => ({ left, top, right, bottom }))(document.querySelector('.gfoot').getBoundingClientRect()));
   const seen = [['the whole globe', await names()]];
-  await down(1, async D => seen.push([`${D.toFixed(2)} above the land`, await names()]));
+  await down(1, async D => seen.push([`${D.toFixed(2)} above the land`, await names(), D]));
 
   await check('no name goes under the foot of the app', () => {
     const under = seen.flatMap(([D, all]) => all.filter(n => n.x < foot.right && n.x + n.w > foot.left && n.y < foot.bottom && n.y + n.h > foot.top).map(n => `${n.text} at ${D}`));
@@ -30,7 +30,7 @@ await planetBooksSuite(async ({ check, page, graph, rest, names, down }) => {
     }
   });
   await check('half way down there are names of books and of their chapters', () => {
-    const [, all] = seen.at(-1),
+    const [, all] = seen.find(([, , D]) => D < 0.8),
       chapters = all.filter(n => n.kind === 'record');
     must(all.length - chapters.length >= 4 && chapters.length >= 4, `${all.length} names, ${chapters.length} of chapters`);
   });
