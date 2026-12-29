@@ -47,7 +47,7 @@ const shownIn = el => (el?._text && el.dataset.shy !== 'own' ? runs(el).list.red
 /** What a range holds of a paragraph, a table or a picture's name, as { words, from }: without the numbers and signs beside it. */
 function chosenIn(range, b) {
   const { startContainer: a, startOffset, endContainer: z, endOffset } = range;
-  if (b._text) {
+  if (b._text && !b.matches('.table')) {
     // Soft hyphens that are the book's own are counted, and left out only in what is said.
     const own = b.dataset.shy === 'own', all = own ? runs(b).list.reduce((s, { node, at }) => s.padEnd(at, '\n') + node.data, '') : shownIn(b);
     const at = b.contains(a) ? offsetAt(b, a, startOffset) : 0, words = all.slice(at, b.contains(z) ? offsetAt(b, z, endOffset) : undefined);
@@ -123,8 +123,8 @@ function phraseHere(el, col) {
 /** The first phrase of a paragraph, to anchor a question to when nothing is selected. */
 function openingPhrase(el) {
   const said = el.cloneNode(true);
-  said.querySelectorAll('.pn').forEach(n => n.remove()); // the paragraph's number is not its words
-  const text = said.textContent, stop = text.search(/[.;:!?—–()]/);
+  said.querySelectorAll('.pn, [data-x]').forEach(n => n.remove());
+  const text = written(said.textContent), stop = text.search(/[.;:!?—–()]/);
   const words = (stop < 0 ? text : text.slice(0, stop + (/[.!?]/.test(text[stop]) ? 1 : 0))).trim().split(/\s+/);
   return (words.length > 16 ? words.slice(0, 12) : words).join(' ').replace(/^[,\s]+|[,\s]+$/g, '');
 }
@@ -157,13 +157,14 @@ function passage() {
     const el = from.nodeType === 1 ? from : from.parentElement;
     const number = el.closest('[data-block]')?.querySelector('.pn'), counted = number && getComputedStyle(number).userSelect !== 'none' && range.intersectsNode(number); // the paragraph's number is not its words, where it can be selected with them
     // From one paragraph of a book into the next, also into the next chapter: what each of them says.
-    const root = range.commonAncestorContainer, all = root.nodeType === 1 ? [...root.querySelectorAll('[data-block]')].filter(b => range.intersectsNode(b)) : [];
+    const root = range.commonAncestorContainer, one = el.closest('[data-block]');
+    const all = one?.contains(root) ? [one] : root.nodeType === 1 ? [...root.querySelectorAll('[data-block]')].filter(b => range.intersectsNode(b)) : [];
     const over = all.some(b => b._text) ? all.map(b => ({ b, ...chosenIn(range, b) })).filter(x => x.words) : [];
-    if (over.length > 1) return { ...about(over[0].b, over.map(x => x.words).join('\n\n'), range), chosen: true, from: over[0].from };
+    if (over.length) return { ...about(over[0].b, over.map(x => x.words).join('\n\n'), range), chosen: true, from: over[0].from, blockRefs: over.map(x => x.b.dataset.block) };
     const quote = written(counted ? s.toString().replace(number.textContent, '') : s.toString()).trim();
     if (quote && !el.closest('textarea, input')) {
       const it = about(el, quote, range), text = shownIn(it.block), at = text ? text.indexOf(quote, offsetAt(it.block, from, range.startOffset)) : -1;
-      return { ...it, chosen: true, ...(at >= 0 ? { from: at } : {}) };
+      return { ...it, chosen: true, ...(it.blockId && one?.contains(root) && { blockRefs: [it.blockId] }), ...(at >= 0 ? { from: at } : {}) };
     }
   }
   // An editor says itself what is selected in it: { el, quote, block, textId }. near: nothing is, and it is the sentence you are in.
@@ -183,7 +184,7 @@ function passage() {
   const [first, next] = open.filter(b => says(b) > 20), el = (next && shows(first) < whole(first) / 2 && shows(next) > shows(first) ? next : first) || open[0] || seen.find(b => pool.includes(b)) || pool.find(b => b.getBoundingClientRect().bottom > top + 64) || pool[0];
   if (!el) return about(P.col.querySelector('.text-head') || P.col, '', null);
   const { quote, from } = phraseHere(el, P.col) || { quote: openingPhrase(el) };
-  return { ...about(el, quote, rangeOf(el, quote, from)), from };
+  return { ...about(el, quote, rangeOf(el, quote, from)), blockRefs: [el.dataset.block], from };
 }
 
 /** Marks the words a card is about, so the eye finds them. In the Reader they may run on through italics, a dash or a second
@@ -671,7 +672,7 @@ const coming = new Set(); // the dialogues, open or closed, in which an answer o
 export const comingAbout = textId => [...coming].map(o => o.about).filter(a => a.textId === textId && a.blockId).map(a => a.blockId);
 let letGoBy = 0; // until then an answer you have just stopped may still be ending on the server
 const letGo = new Map(); // conversation → the answer you stopped in it last, its words, and until when that may be so
-const anchorOf = about => (about.P ? { textId: about.textId, block: about.blockId, quote: about.quote }
+const anchorOf = about => (about.P ? { textId: about.textId, block: about.blockId, quote: about.quote, ...(about.blockRefs && { blockRefs: about.blockRefs }) }
   : about.refs ? { refs: about.refs } : about.ref ? { ref: about.ref, ...(about.quote && { quote: about.quote }) } : null);
 /** What was private when you asked about it, by the name you know it by. */
 const shutName = ref => (ref.startsWith('note:') ? ref.slice(5).split('/').at(-1).replace(/\.md$/i, '') : A.get(ref) ? A.label(ref) : 'This');
@@ -857,7 +858,7 @@ function openThread(s, el, { quietly = false } = {}) {
   const blockId = known ? known.dataset.block : a.block || a.ref, quote = a.quote || (saved.anchor || {}).quote || '';
   const block = P && blockOf(P, blockId, { textId: a.textId || (saved.anchor || {}).textId, quote });
   if (item) { item.summons = s.id; if (item.anchor && item.anchor.matches('.asked')) unmark(item.anchor); }
-  const from = item?.start, about = { P: block ? P : null, block, blockId, quote, chosen: !!(a.chosen || saved.anchor?.chosen), from, range: wordsIn(P, block, { quote, from }), textId: a.textId || lastText(state.route.surface), place: state.route.surface,
+  const from = item?.start, about = { P: block ? P : null, block, blockId, blockRefs: a.blockRefs || saved.anchor?.blockRefs, quote, chosen: !!(a.chosen || saved.anchor?.chosen), from, range: wordsIn(P, block, { quote, from }), textId: a.textId || lastText(state.route.surface), place: state.route.surface,
     ref: a.ref, refs: a.refs, title: block ? '' : [a.ref, ...(a.refs || [])].filter(ref => A.get(ref) || /^t-.+:/.test(ref || '')).map(A.label).join(', ') };
   const live = [...coming].find(o => o.id === s.id); // its answer is still coming: it goes on where it was
   if (live) { uncover(about); show(Object.assign(live, { about, hash: whereOf(about), from: cameFrom() })); }
@@ -903,7 +904,7 @@ function summaryOf(o, s) {
   const firstYou = turns.find(t => t.by === 'you');
   const firstAgent = turns.find(t => t.by !== 'you' && t.text) || turns.find(t => t.by !== 'you');
   const anchor = s.anchor || existing.anchor || (about.P
-    ? { textId: about.textId, block: about.blockId, quote: about.quote }
+    ? anchorOf(about)
     : about.refs ? { refs: about.refs } : about.ref ? { ref: about.ref } : {});
   const residue = s.residue || existing.residue || { gloss: '', crossrefs: [], memory: [] };
   const followups = Array.isArray(s.followups) ? s.followups : turns.slice(2).map(t => ({ who: t.by, text: t.text }));

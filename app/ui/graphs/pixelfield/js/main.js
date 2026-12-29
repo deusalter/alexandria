@@ -541,13 +541,13 @@ function fit(snap) {
   const y0 = Math.min(world.fy0, world.my0 ?? world.fy0), y1 = Math.max(world.fy1, world.my1 ?? world.fy1);
   const w = Math.max(1, x1 - x0), h = Math.max(1, y1 - y0);
   const padX = EMBED ? (C <= 8 ? 56 : 24) : 40;
-  const padY = EMBED ? (C === 1 ? 120 : C <= 8 ? 44 : 28) : 52;
-  // One book fills the window by itself: its hill rises above its ground, and its name is as large as ever and needs a line of its own below.
-  const footGap = foot() + (!EMBED || C > 8 ? 0 : C === 1 ? 56 : 14);
+  const padY = EMBED ? (C <= 8 ? 44 : 28) : 52;
+  const footGap = foot() + (!EMBED || C > 8 ? 0 : 14);
   z0 = EMBED
     ? Math.min((Wc - padX) / (w * 1.05), (Hc - padY - footGap) / (h * 1.07))
     : Math.min((Wc - padX) / (w * 1.04), (Hc - padY) / (h * 1.05));
-  home = { x: (x0 + x1) / 2 + (EMBED ? 0 : 8 / z0), y: (y0 + y1) / 2 - (EMBED ? 0 : 4 / z0) + (footGap / 2 - (EMBED && C === 1 ? 14 : 0)) / z0, z: z0 };
+  home = { x: (x0 + x1) / 2 + (EMBED ? 0 : 8 / z0), y: (y0 + y1) / 2 - (EMBED ? 0 : 4 / z0) + footGap / 2 / z0, z: z0 };
+  if (EMBED && C === 1) fitOnly();
   if (snap) { cam.x = home.x; cam.y = home.y; cam.logZ = cam.tLogZ = Math.log(z0); }
 }
 const ratio = () => zoom() / z0;
@@ -963,7 +963,6 @@ function drawOverlay(v, sem, now) {
         [dx * 1.68 + w / 2, dy * 1.68 + h / 2], [-dx * 1.68 - w / 2, dy * 1.68 + h / 2],
       ];
     };
-    const shortSide = Math.min(Wc, Hc);
     const labelPx = Wc >= 2200 ? 15 : (Wc >= 1850 ? 13 : 11);
     const minorBmp = (c) => {
       if (v.P >= 4) {
@@ -992,7 +991,7 @@ function drawOverlay(v, sem, now) {
         // Scale major serif titles with the viewport: 3.0%–3.5% of the shorter side, never under 22 px.
         const weightRatio = ownRank(c) > 0 ? 1 : (c.size / maxS);
         const frac = v.P >= 4 ? (0.030 + 0.005 * weightRatio) : (0.028 + 0.007 * Math.sqrt(weightRatio));
-        const cssPx = Math.max(22, Math.round(shortSide * frac));
+        const cssPx = titlePx(frac);
         const sizes = [...new Set([cssPx, Math.max(22, Math.round(cssPx * 0.9))])];
         for (const px of sizes) {
           options.push(() => {
@@ -1016,8 +1015,8 @@ function drawOverlay(v, sem, now) {
       };
       const curRise = land && land.up ? CL.map((cl) => stepOf(toneOn(cl.x, cl.y)) / 6 * land.up * land.cell * v.scale) : null;
       const tryOne = (b, ci, relax = false) => {
-        // the only book has its name right below its hill, which stands a sixth further down than its ground reaches
-        const list = (b.places ||= [...(C === 1 && world.my1 ? [[0, Math.ceil(1.16 * (world.my1 - c.y) * v.scale) + 2 + b.h / 2]] : []), ...cands(rr, b.w, b.h)]);
+        // the only book has its name right below it
+        const list = (b.places ||= [...(only ? [[((only[0] + only[2]) / 2 - c.x) * v.scale, Math.ceil((only[3] - c.y) * v.scale) + 1 + b.h / 2]] : []), ...cands(rr, b.w, b.h)]);
         if (ci >= list.length) return null;
         const [ox, oy] = list[ci];
         const x = Math.round(bx + ox - b.w / 2), y = Math.round(by + oy - b.h / 2), q = [x, y, x + b.w, y + b.h];

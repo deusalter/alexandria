@@ -1,6 +1,6 @@
 import { realQuote } from '../agents/quotes.mjs';
 import { loadArchive } from '../archive.mjs';
-import { exclusionsForAgents, loadArchiveExclusionMap, matchExclusion } from '../memory/privacy.mjs';
+import { exclusionsForAgents, loadArchiveExclusionMap, matchExclusion, passageRule } from '../memory/privacy.mjs';
 import { listAllowedLinkedNotes, readAllowedLinkedNote } from '../memory/linked-notes.mjs';
 import { asGiven } from '../memory/as-given.mjs';
 import { given as bare } from '../../ui/desk/withheld.js';
@@ -461,7 +461,9 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
   const visibleNotes = archive.annotations.filter(
     (a) =>
       !isExcluded(a.id, { workId: a.workId, textId: a.textId, kind: 'note' }) &&
-      !(a.target && isExcluded(a.target, { workId: a.workId, textId: a.textId })) &&
+      !passageRule(a, id => isExcluded(id, { workId: a.workId, textId: a.textId }) ||
+        beyondKnowsHorizon(a.workId, a.textId, id) ||
+        (knowsWorkId && a.workId === knowsWorkId && knowsLeftOut.has(id))) &&
       !beyondKnowsHorizon(a.workId, a.textId, a.target) &&
       !(knowsWorkId && a.workId === knowsWorkId && (knowsLeftOut.has('kind:notes') || knowsLeftOut.has(a.id) || (a.target && knowsLeftOut.has(a.target)) || (a.textId && knowsLeftOut.has(a.textId))))
   );
