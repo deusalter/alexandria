@@ -241,7 +241,8 @@ export function makeFlow(scroller, o) {
     page.append(furniture, body);
     const P = { page, furniture, body, col, left, right, tethers, id: chapter.id, chapter, own, soften, items: { left: [], right: [] }, notes: new Map(), blocks: new Map(), pages: 1 }; P.seen = (el) => seen(P, el);
     const inf = info.get(chapter.id) || {}, title = chapter.title || inf.title || '';
-    const head = setOpening({ label: chapter.label ?? inf.label, title, lang: chapter.lang, way: differing([title], own)[0], drawn: !theirs(chapter.blocks), book: chapter.id === order[0] && bookOn(o.book, chapter, title) }); P.title = title; if (!title && !chapter.label && !inf.label) col.setAttribute('aria-label', 'Chapter');
+    if (chapter.titlePage) page.classList.add('title-leaf');
+    const head = setOpening({ label: chapter.label ?? inf.label, title, lang: chapter.lang, way: differing([title], own)[0], drawn: !theirs(chapter.blocks), book: !chapter.titlePage && chapter.id === order[0] && bookOn(o.book, chapter, title) }); P.title = title; if (!title && !chapter.label && !inf.label) col.setAttribute('aria-label', 'Chapter');
     // Where the keyboard comes back to: a passage, or the chapter's name. The whole chapter would do for the keys, but a screen reader is silent there.
     P.land = (block) => {
       const el = (block != null && P.blocks.get(block)?.el) || head.querySelector('.text-title'), at = el?.textContent.trim() ? el : col;
@@ -262,7 +263,7 @@ export function makeFlow(scroller, o) {
       const leaves = b.kind === 'pdf-page' || b.kind === 'table' || chapter.scan ? [] : [...newLeaf(0, b), ...(b.pageBreaks || []).flatMap((x) => newLeaf(x.offset, x))];
       const el = setBlock(b, { soften: softenOf(P, b, ways[i]), way: ways[i], lang: chapter.lang, marks: marks.get(b.id), asset: o.asset, keys: o.keys, cut: P.cut, n: bn, leaves }); P.blocks.set(b.id, { el, b, n: bn, leaves, way: ways[i] }); els.push(el);
     }
-    markPlay([...P.blocks.values()].map((x) => [x.b, x.el])); markOpening(els); col.append(...els);
+    markPlay([...P.blocks.values()].map((x) => [x.b, x.el])); if (!chapter.titlePage) markOpening(els); col.append(...els);
     syncColophon(P);
     fillNotes(P); syncEnd(P); above.observe(page); return P;
   }
@@ -343,7 +344,7 @@ export function makeFlow(scroller, o) {
         els.push(el);
       }
       P.blocks = nextMap; tie(P);
-      markPlay([...P.blocks.values()].map((x) => [x.b, x.el])); if (fromScan || !P.col.querySelector('.first')) markOpening(els);
+      markPlay([...P.blocks.values()].map((x) => [x.b, x.el])); if (!P.chapter.titlePage && (fromScan || !P.col.querySelector('.first'))) markOpening(els);
       syncColophon(P); syncEnd(P); if (P.page.isConnected) compose(P);
       // Recompute chapter lengths so progress stays accurate
       const inf = info.get(P.id);
@@ -877,6 +878,6 @@ export function makeFlow(scroller, o) {
   let size = 0; const ro = new ResizeObserver(() => { resized(); });
   scroller.parentElement.classList.toggle('turning', type.turned); geo = geometry(); size = scroller.clientWidth * 1e5 + scroller.clientHeight; lie(); ro.observe(scroller);
 
-  return { go, turn, arrive, ending, edge, place, rejoin, settle, unfold, stay, setType, reflow, reveal, add, drop, swap, replaceBlock, updateChapter, poseLeaf: (u, d) => leafBed.pose(u, d), syncFolios: () => leafBed.sync(), progressOf: (P) => (P ? progress(P) : 0), get active() { return active; }, get sheetIndex() { return sheet; }, get leafBusy() { return leafBed.busy; }, get type() { return type; }, get geo() { return geo; }, get rtl() { return !!active && rtl(active); }, near, order, pageOf: (id) => { const P = pages.get(id); return P?.page ? P : null; },
+  return { go, turn, arrive, ending, edge, place, rejoin, settle, unfold, stay, setType, reflow, reveal, add, drop, swap, replaceBlock, updateChapter, poseLeaf: (u, d) => leafBed.pose(u, d), get leafStats() { return leafBed.stats; }, syncFolios: () => leafBed.sync(), progressOf: (P) => (P ? progress(P) : 0), get active() { return active; }, get sheetIndex() { return sheet; }, get leafBusy() { return leafBed.busy; }, get type() { return type; }, get geo() { return geo; }, get rtl() { return !!active && rtl(active); }, near, order, pageOf: (id) => { const P = pages.get(id); return P?.page ? P : null; },
     destroy() { dead = true; if (!o.beside) { document.documentElement.classList.remove('book-pages', 'book-edge'); } leafBed.destroy(); endCarry(); clearTimeout(wheelTimer); ro.disconnect(); above.disconnect(); document.fonts.removeEventListener('loadingdone', faces); scroller.removeEventListener('scroll', onScroll); scroller.removeEventListener('focusin', onFocus); scroller.removeEventListener('wheel', onWheel); scroller.removeEventListener('scrollend', onScrollEnd); for (const ev of ['pointerdown', 'touchstart']) scroller.removeEventListener(ev, endCarry); window.removeEventListener('keydown', endCarry); cancelAnimationFrame(told); pages.clear(); } };
 }
