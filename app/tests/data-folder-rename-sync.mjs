@@ -221,6 +221,17 @@ try {
     assert.equal(await isNoteAllowedForAgents(pcDir, 'PairB/Sub/Item.md'), false, 'PairA/Sub stayed closed after moving to PairB');
   });
 
+  await check('renaming only case or Unicode accent spelling keeps one rule with no rename marker', async () => {
+    const { movedRules } = await import('../server/notes/privacy.mjs');
+    const nfc = 'Été'.normalize('NFC');
+    const nfd = 'Été'.normalize('NFD');
+    const rule = (ref) => ({ ref, kind: 'note-folder', label: ref.slice('note-folder:'.length), added: '2026-12-20' });
+    const byCase = movedRules({ items: [rule(`note-folder:${nfc}`)], allow: [] }, nfc, 'ÉTÉ', true);
+    assert.deepEqual(byCase.items.map((x) => [x.ref, x.fromRename || null]), [['note-folder:ÉTÉ', null]]);
+    const byForm = movedRules({ items: [rule(`note-folder:${nfc}`)], allow: [] }, nfc, nfd, true);
+    assert.deepEqual(byForm.items.map((x) => [x.ref, x.fromRename || null]), [[`note-folder:${nfd}`, null]]);
+  });
+
   await check('joining two settings files keeps the stricter rule for every path and preserves rename marks', async () => {
     const fromA = {
       version: 1,
