@@ -116,7 +116,7 @@ export function makeBeside(o) {
     await it?.ready; const b = it === reader && place.querySelector(`[data-block="${CSS.escape(to.block)}"]`), r = b && rangeOf(b, to.start, Math.min(to.end, b._text?.length ?? to.end)); if (r) CSS.highlights?.set('quoted', new Highlight(r));
   }
   // One of your notes, or a chapter, whatever stood here before.
-  function bring(what, quote) { const still = watch(); open = true; el.hidden = false; resize(); if (what.called) { note(null, what).then(() => focus(still)); return; } o.set(what); (what.note ? note(what.note, { quote }) : chapter(what.chapter)).then(() => focus(still)); }
+  function bring(what, quote) { const still = watch(); open = true; el.hidden = false; resize(); if (what.called != null) { note(null, what).then(() => focus(still)); return; } o.set(what); (what.note ? note(what.note, { quote }) : chapter(what.chapter)).then(() => focus(still)); }
   function close() { if (!open) return; open = false; leave(); el.hidden = true; resize(); o.onClose(from); }
   function focus(may = () => open) { if (!may()) return; if (second) return second.focus(); if (leaf) return leaf.focus(); const it = reader; if (it) Promise.resolve(it.ready).then(() => { if (it === reader && may()) it.focus(); }); else place.querySelector('input')?.focus(); }
   // A key pressed in the pane is the book's first. Esc goes back to the writing.
