@@ -79,9 +79,14 @@ try {
           const y = f?.contentWindow?.graph?.yours?.();
           const log = window.alexandria.log;
           const last = Array.isArray(log) ? log.at(-1) : null;
-          return Boolean(y && Array.isArray(y.agentFocus) && y.agentFocus.length === 3 && last?.status === 'applied');
+          const stamp = document.getElementById('stamp')?.innerText || '';
+          return Boolean(
+            y && Array.isArray(y.agentFocus) && y.agentFocus.length === 3
+            && last?.status === 'applied'
+            && /Claude/i.test(stamp) && /Step back/i.test(stamp)
+          );
         }),
-        `${g.id} Plot folder focus applied`,
+        `${g.id} Plot folder focus applied and signed in stamp`,
         10000,
       );
 
