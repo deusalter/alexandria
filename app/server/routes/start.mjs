@@ -4,12 +4,30 @@ import { atomicWriteFile, safeResolve } from '../fs-atomic.mjs';
 
 const cacheFile = dir => safeResolve(dir, '.alexandria', 'book-pages.json');
 const count = n => Number.isSafeInteger(n) && n > 0 && n <= 10000000;
+const validBreak = pair => Array.isArray(pair) && pair.length === 2 &&
+  Number.isSafeInteger(pair[0]) && pair[0] >= 0 && pair[0] <= 1000000 &&
+  Number.isSafeInteger(pair[1]) && pair[1] >= 0 && pair[1] <= 10000000;
+function validBreaks(breaks) {
+  if (breaks === undefined) return true;
+  if (!breaks || typeof breaks !== 'object' || Array.isArray(breaks)) return false;
+  const entries = Object.entries(breaks);
+  if (entries.length > 64) return false;
+  let total = 0;
+  for (const [k, v] of entries) {
+    if (typeof k !== 'string' || k.length > 256 || !Array.isArray(v) || v.length > 2000) return false;
+    total += v.length;
+    if (total > 12000) return false;
+    if (!v.every(validBreak)) return false;
+  }
+  return true;
+}
 function valid(row) {
   return typeof row?.id === 'string' && row.id.length <= 256 &&
     typeof row.key === 'string' && row.key.length <= 512 &&
     typeof row.layout === 'string' && row.layout.length <= 512 &&
     Array.isArray(row.pages) && row.pages.length > 0 && row.pages.length <= 50000 && row.pages.every(count) &&
-    Array.isArray(row.exact) && row.exact.length === row.pages.length && row.exact.every(n => n === null || count(n));
+    Array.isArray(row.exact) && row.exact.length === row.pages.length && row.exact.every(n => n === null || count(n)) &&
+    validBreaks(row.breaks);
 }
 async function pageCounts(dir) {
   try {
@@ -59,16 +77,30 @@ export const routes = [
     async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
       const row = await readJsonBody(req);
       if (!valid(row)) return sendJson(res, 400, { error: 'Invalid page counts.' });
-      const { id, key, layout, pages, exact } = row;
+      const { id, key, layout, pages, exact, breaks } = row;
+      const keptBreaks = breaks && Object.keys(breaks).length ? breaks : undefined;
+      const isComplete = r => Array.isArray(r.exact) && r.exact.length > 0 && r.exact.every(n => n !== null);
       const save = pending.then(async () => {
         const rows = await pageCounts(archiveDir);
-        const next = [{ id, key, layout, pages, exact }];
-        let same = 1, entries = pages.length;
+        const incoming = { id, key, layout, pages, exact, ...(keptBreaks ? { breaks: keptBreaks } : {}) };
+        const sameAll = [incoming, ...rows.filter(old => old.id === id && old.key !== key)];
+        const sameComplete = sameAll.filter(isComplete).slice(0, 6);
+        const samePartial = sameAll.filter(r => !isComplete(r)).slice(0, Math.max(1, 6 - sameComplete.length));
+        const sameKept = isComplete(incoming)
+          ? [...sameComplete, ...samePartial]
+          : [incoming, ...sameComplete, ...samePartial.filter(r => r !== incoming)].slice(0, Math.max(6, 1 + sameComplete.length));
+        const next = [];
+        let entries = 0;
+        const push = (r) => {
+          if (next.length >= 256 || entries + r.pages.length > 100000) return false;
+          next.push(r);
+          entries += r.pages.length;
+          return true;
+        };
+        for (const r of sameKept) push(r);
         for (const old of rows) {
-          if (old.id === id && (old.key === key || ++same > 4)) continue;
-          if (next.length >= 256 || entries + old.pages.length > 100000) break;
-          next.push(old);
-          entries += old.pages.length;
+          if (old.id === id) continue;
+          if (!push(old)) break;
         }
         await atomicWriteFile(cacheFile(archiveDir), JSON.stringify(next));
       });
