@@ -7,39 +7,31 @@ const FEWEST = 5; // a folder with fewer notes is no land of its own: they lie i
 const GAP = [230, 24, 14, 10]; // the water between two lands, by how deep they lie
 const LARGEST = 0.21; // how large a land's name may be, as a part of its half width
 
-/** Where a thing without a folder of its own belongs. */
-const OWN = { work: 'Books', passage: 'Books', author: 'Books', manuscript: 'Drafts', scene: 'Drafts', character: 'Drafts', memory: 'Memory', discovery: 'Memory' };
-/** The folder a node lies in, as a list of names. What lies in none has a small land of its own, without a name. */
-export function folderOf(n) {
-  if (typeof n.folder === 'string' && n.folder) return n.folder.split('/').filter(Boolean);
-  if (n.type === 'note' && n.id.startsWith('note:') && n.id.includes('/')) return n.id.slice(5).split('/').slice(0, -1);
-  return OWN[n.type] ? [' ' + OWN[n.type]] : [' ']; // the space keeps your own folder called Books apart from the books
-}
+const LOOSE = '.'; // the land of what lies in no folder: it has no name
 
 /** `lands`: [{ id, name, parent, depth, kids, own (the nodes that lie in it and in no smaller land), all (how many with those) }],
-    a land always after the one around it. `landOf[i]`: the smallest land node i lies in, or -1. */
-export function readLands(nodes) {
+    a land always after the one around it. tree: the folders as the archive has them, [{ id, name, parent }]. `landOf[i]`: the smallest land node i lies in, or -1. */
+export function readLands(nodes, tree) {
+  const known = new Map(tree.map(l => [l.id, l]));
   const count = new Map();
-  const ways = nodes.map(folderOf);
-  for (const way of ways) for (let d = 1, id = ''; d <= way.length; d++) count.set((id += (d > 1 ? '/' : '') + way[d - 1]), (count.get(id) || 0) + 1);
+  for (const n of nodes) for (let l = known.get(n.land); l; l = known.get(l.parent)) count.set(l.id, (count.get(l.id) || 0) + 1);
   const lands = [],
     at = new Map();
-  const land = (way, depth) => {
-    if (!depth) return -1;
-    const id = way.slice(0, depth).join('/');
+  const land = id => {
     if (at.has(id)) return at.get(id);
-    const parent = land(way, depth - 1);
-    // A folder that holds nothing but one other folder says nothing: the two are one land, under both names when it matters.
-    if (count.get(id) < (depth > 1 ? FEWEST : 1)) return at.set(id, parent), parent;
+    const said = known.get(id);
+    if (!said) return -1;
+    const parent = said.parent == null ? -1 : land(said.parent);
+    if (count.get(id) < (parent < 0 ? 1 : FEWEST)) return at.set(id, parent), parent;
     const k = lands.length;
-    lands.push({ id, name: way[depth - 1].trim(), parent, depth: parent < 0 ? 0 : lands[parent].depth + 1, kids: [], own: [], all: 0 });
+    lands.push({ id, name: id === LOOSE ? '' : said.name, parent, depth: parent < 0 ? 0 : lands[parent].depth + 1, kids: [], own: [], all: 0 });
     if (parent >= 0) lands[parent].kids.push(k);
     at.set(id, k);
     return k;
   };
   const landOf = new Int32Array(nodes.length);
-  ways.forEach((way, i) => {
-    const k = (landOf[i] = land(way, way.length));
+  nodes.forEach((n, i) => {
+    const k = (landOf[i] = land(n.land));
     if (k >= 0) lands[k].own.push(i);
     for (let a = k; a >= 0; a = lands[a].parent) lands[a].all++;
   });

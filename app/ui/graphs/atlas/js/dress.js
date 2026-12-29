@@ -53,6 +53,7 @@ export function readDress() {
     hues: look[night ? 'night' : 'day'].map(rgb),
     lay: LAY[look.lay],
     land: look.land[night ? 1 : 0],
+    fine: ['legenda', 'habitus', 'tacet'].includes(theme), // titles in letters with hairlines
     faces: { land: token('--f-display', 'serif'), note: token('--f-you', 'serif'), book: token('--f-text', 'serif'), label: token('--f-label', 'serif') },
     sheets: page === document.documentElement ? [] : [...page.ownerDocument.querySelectorAll('link[rel=stylesheet][href*="fonts"]')].map(l => l.href),
     key: theme + (night ? ':night' : ':day'),

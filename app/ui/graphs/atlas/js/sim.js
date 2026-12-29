@@ -185,4 +185,4 @@ const does = {
   back: m => void (m.places.length === (n + lands.length) * 2 && spare.length < 3 && spare.push(m.places)),
   sleep(m) { asleep = m.on; if (!asleep) run(); },
 };
-onmessage = ({ data }) => does[data.op]?.(data);
+self.onmessage = ({ data }) => does[data.op]?.(data);

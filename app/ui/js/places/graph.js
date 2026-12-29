@@ -60,6 +60,8 @@ export function currentGraph() {
   const chosen = store.get('graph.of.' + currentTheme().id, null); // before the Atlas it was kept as graph.<theme>: that choice was among pictures
   return GRAPHS[chosen] ? chosen : 'atlas';
 }
+/** When each thing came: asked for in the shape the graph on the screen was asked for, whose ties are counted differently. */
+export const timelineOf = () => '/api/graph/timeline' + ((graphHost.gid || currentGraph()) === 'atlas' ? '?shape=atlas' : '');
 
 const PICTURES = '#graph/pictures', DAYS = '#graph/days'; // mind/pictures.js and mind/graph-days.js, fetched when the graph is first opened
 let pictures = null, dayByDay = null;

@@ -3,6 +3,7 @@
 import { A, agentName, api, chapterOf, isChapter, provLabel } from '../archive.js';
 import { h } from '../dom.js';
 import { announce } from '../pieces.js';
+import { timelineOf } from '../places/graph.js';
 import { hrefFor, openTarget } from '../router.js';
 import { capitals } from '../script.js';
 import { join, readFor } from './join.js';
@@ -445,7 +446,7 @@ export function graphFind(foot, tell) {
       } else {
         const mySeq = ++reqSeq;
         pendingAsync = true;
-        api('GET', '/api/graph/timeline')
+        api('GET', timelineOf())
           .then(data => {
             timelineCache = data;
             if (mySeq !== reqSeq || q !== box.value.trim()) return;

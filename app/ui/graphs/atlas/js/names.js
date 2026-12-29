@@ -57,24 +57,26 @@ export function createNames(canvas, { nodes, lands, size, rank }) {
     return s;
   }
   const measured = new Map(); // how wide a land's name is at 100 px
-  const landFont = (l, px) => `${look.theme === 'selvedge' || l.depth ? 500 : 400} ${px}px ${look.faces.land}`;
+  const SMALL = 19; // from here on the letters of the theme's titles can be read; below it the letters you write in are clearer
+  const landFont = (l, px, small = px < SMALL) => `${look.theme === 'selvedge' || l.depth ? 500 : 400} ${px}px ${small ? look.faces.note : look.faces.land}`;
   const spaced = l => (l.depth ? 0.02 : 0.09);
-  const landWide = l => {
-    if (!measured.has(l.id)) {
-      pen.font = landFont(l, 100); pen.letterSpacing = `${spaced(l) * 100}px`;
-      measured.set(l.id, pen.measureText(l.name).width / 100);
+  const landWide = (l, small = false) => {
+    const key = (small ? 's ' : 'l ') + l.id;
+    if (!measured.has(key)) {
+      pen.font = landFont(l, 100, small); pen.letterSpacing = `${spaced(l) * 100}px`;
+      measured.set(key, pen.measureText(l.name).width / 100);
       pen.letterSpacing = '0px';
     }
-    return measured.get(l.id);
+    return measured.get(key);
   };
   /** The names of the lands at this zoom, each right above what lies on its land: { px, x, y } in the world, y the middle of the
       line. A land's name stands above the names in it. */
   function lay(at, k, n0) {
     const all = [], n = 12;
     for (let i = lands.length - 1; i >= 0; i--) {
-      const l = lands[i], wide = l.name ? landWide(l) : 0, half = (l.reach || l.r) * k;
+      const l = lands[i], full = l.name ? landWide(l) : 0, half = (l.reach || l.r) * k;
       const least = (l.depth ? 11.5 : 14) * unit, named = !l.depth || ((l.depth === 1 || l.r > 60) && half > 24);
-      const px = l.name ? Math.max(named ? least : 0, Math.min(Math.min(l.em, (1.7 * l.inner) / wide) * k, 92)) : 0;
+      const px = l.name ? Math.max(named ? least : 0, Math.min(Math.min(l.em, (1.7 * l.inner) / full) * k, 92)) : 0, wide = l.name && px < SMALL ? landWide(l, true) : full;
       let left = Infinity, right = -Infinity;
       const own = l.own, kids = l.kids.map(c => all[c]);
       for (const j of own) { const x = at[2 * j]; if (x < left) left = x; if (x > right) right = x; }
@@ -136,7 +138,7 @@ export function createNames(canvas, { nodes, lands, size, rank }) {
         const l = lands[k];
         if (!l.name) continue;
         // The largest lands always say who they are; those in them as soon as they are large enough to be looked for.
-        const wide0 = landWide(l), { px: size_, named, half, x: wx, y: wy } = laying[k], s = said[k], ax = wx - at[2 * (n0 + k)], ay = wy - at[2 * (n0 + k) + 1], ease_ = Number.isNaN(s.dx) ? 1 : 1 - Math.exp(-dt / 0.12);
+        const { px: size_, named, half, x: wx, y: wy } = laying[k], s = said[k], ax = wx - at[2 * (n0 + k)], ay = wy - at[2 * (n0 + k) + 1], ease_ = Number.isNaN(s.dx) ? 1 : 1 - Math.exp(-dt / 0.12);
         if (Number.isNaN(s.dx)) (s.dx = ax), (s.dy = ay);
         s.dx += (ax - s.dx) * ease_; s.dy += (ay - s.dy) * ease_;
         if ((Math.abs(ax - s.dx) + Math.abs(ay - s.dy)) * cam.k > 0.3) moving = true;
@@ -145,7 +147,7 @@ export function createNames(canvas, { nodes, lands, size, rank }) {
         let goal = l.there * (named ? 1 : step(small, small + 3.5, size_)) * (1 - step(Math.max(w, h) * 0.62, Math.max(w, h) * 1.05, half));
         if (l.depth === 0) goal = l.there * (1 - step(Math.max(w, h) * 0.75, Math.max(w, h) * 1.3, half));
         landShown[k] = ease(landShown[k], goal, dt, 0.14);
-        const wide = wide0 * size_, out = x + wide / 2 < 0 || x - wide / 2 > w || y < -size_ || y > h + size_ || (l.depth > 1 && x - wide / 2 < 2); // a small name is there whole or not at all
+        const wide = landWide(l, size_ < SMALL) * size_, out = x + wide / 2 < 0 || x - wide / 2 > w || y < -size_ || y > h + size_ || (l.depth > 1 && x - wide / 2 < 2); // a small name is there whole or not at all
         if (!out && !free(x - wide / 2, y - size_ * 0.45, x + wide / 2, y + size_ * 0.45)) { landShown[k] = Math.min(landShown[k], 0.02); continue; }
         if (landShown[k] !== goal) moving = true;
         if (landShown[k] < 0.02 || out) continue;
@@ -154,7 +156,8 @@ export function createNames(canvas, { nodes, lands, size, rank }) {
         pen.font = landFont(l, size_); pen.letterSpacing = `${spaced(l) * size_}px`;
         const dx = (spaced(l) * size_) / 2;
         pen.strokeStyle = inks.halo; pen.lineWidth = Math.max(3, size_ * 0.16); pen.strokeText(l.name, x + dx, y);
-        pen.fillStyle = on ? inks.ink : tint[k]; pen.fillText(l.name, x + dx, y);
+        pen.fillStyle = pen.strokeStyle = on ? inks.ink : tint[k]; pen.fillText(l.name, x + dx, y);
+        if (look.fine && size_ >= SMALL) (pen.lineWidth = 0.35 + size_ * 0.009), pen.strokeText(l.name, x + dx, y); // hairlines that would be lost
         const box = [k, x - wide / 2 - 4, y - size_ * 0.6, x + wide / 2 + 4, y + size_ * 0.6];
         boxes.push(box); block(box[1], box[2], box[3], box[4]);
       }

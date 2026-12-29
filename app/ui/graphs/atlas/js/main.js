@@ -13,6 +13,7 @@ import { closer, layLands, readLands } from './lands.js';
 const Q = new URLSearchParams(location.search),
   still = matchMedia('(prefers-reduced-motion: reduce)');
 const canvas = document.getElementById('gl');
+const PLACES = '/api/graph/places?graph=atlas';
 const NEAREST = 14, // the largest zoom
   WIDE = 128; // as in draw.js
 const KIND = { work: 1, manuscript: 2, scene: 2, passage: 3 };
@@ -24,12 +25,15 @@ if (!draw) document.getElementById('nogl').hidden = false;
 else begin().catch(e => { console.error(e); });
 
 async function begin() {
-  const graph = await fetch('/api/graph?seed=1').then(r => (r.ok ? r.json() : Promise.reject(new Error('The graph could not be read.'))));
+  const [graph, kept] = await Promise.all([
+    fetch('/api/graph?shape=atlas').then(r => (r.ok ? r.json() : Promise.reject(new Error('The graph could not be read.')))),
+    fetch(PLACES).then(r => (r.status === 200 ? r.json() : null)).catch(() => null),
+  ]);
   const { nodes, edges } = graph, N = nodes.length;
   // ---------- what there is ----------
   const deg = new Float32Array(N), tied = nodes.map(() => []);
   edges.forEach((e, k) => { if (e.source === e.target) return; deg[e.source]++; deg[e.target]++; tied[e.source].push(k); tied[e.target].push(k); });
-  const { lands, landOf } = readLands(nodes);
+  const { lands, landOf } = readLands(nodes, graph.lands || []);
   const size = new Float32Array(N), weight = new Float32Array(N), rank = new Float32Array(N);
   nodes.forEach((n, i) => {
     const d = Math.sqrt(deg[i]);
@@ -38,7 +42,24 @@ async function begin() {
     rank[i] = (n.type === 'work' ? 9 : KIND[n.type] === 2 ? 5 : 0) + d;
   });
   const first = layLands(nodes, lands, landOf, weight);
+  const stays = asItWas(kept, first); // how much of it lay somewhere before, 0 to 1
   for (const l of lands) (l.there = 1), (l.lit = false);
+  /** Puts everything back where it lay the last time. What is new begins in the middle of its land. */
+  function asItWas(kept, place) {
+    const before = kept?.nodes || {}, was = nodes.map(n => before[n.id] || null), share = was.filter(Boolean).length / Math.max(1, N);
+    if (share < 0.5) return 0;
+    lands.forEach((l, k) => {
+      const p = l.parent < 0 ? null : lands[l.parent], [x, y] = kept.lands?.[l.id] || [l.hx + (p ? p.x : 0), l.hy + (p ? p.y : 0)], known = l.own.filter(i => was[i]);
+      const mx = known.reduce((s, i) => s + was[i][0], 0) / (known.length || 1), my = known.reduce((s, i) => s + was[i][1], 0) / (known.length || 1);
+      l.x = x; l.y = y; l.hx = x - (p ? p.x : 0); l.hy = y - (p ? p.y : 0);
+      if (known.length) (l.ox = mx - x), (l.oy = my - y);
+      l.own.forEach((i, nth) => {
+        const [a, b] = was[i] || [x + l.ox + Math.cos(nth * 2.4) * (6 + nth % 9), y + l.oy + Math.sin(nth * 2.4) * (6 + nth % 9)];
+        place[2 * i] = a; place[2 * i + 1] = b;
+      });
+    });
+    return share;
+  }
   const topOf = k => { while (k >= 0 && lands[k].parent >= 0) k = lands[k].parent; return k; };
   const tops = lands.map((l, k) => k).filter(k => lands[k].parent < 0).sort((a, b) => lands[b].all - lands[a].all);
   const membersOf = k => { const all = [], go = x => { for (const i of lands[x].own) all.push(i); lands[x].kids.forEach(go); }; go(k); return all; };
@@ -55,7 +76,7 @@ async function begin() {
     hasDecor: () => false,
     onResize: () => resize(),
     onShow: () => { worker.postMessage({ op: 'sleep', on: false }); },
-    onHide: () => { worker.postMessage({ op: 'sleep', on: true }); keepPlaces(); },
+    onHide: () => { worker.postMessage({ op: 'sleep', on: true }); keepPlaces(true); },
     travels: () => travels && !drag,
     onGrain: k => { grain = k; resize(true); },
   });
@@ -113,7 +134,7 @@ async function begin() {
     links.push(a, b, same ? 0.34 * pull : home ? 0.045 * pull : 0.012 * pull, (same ? 26 : home ? 60 : 110) + size[a] + size[b]);
   });
   const worker = new Worker(new URL('./sim.js', import.meta.url));
-  onGone(() => { keepPlaces(); worker.terminate(); });
+  onGone(() => { keepPlaces(true); worker.terminate(); });
   const landsFor = () => lands.map(l => { const [nw, nh] = names.ofLand(l); return { x: l.x, y: l.y, hx: l.hx, hy: l.hy, ox: l.ox, oy: l.oy, r: l.r, ownR: l.ownR, parent: l.parent, gap: l.parent < 0 ? 60 : 12, ny: l.ny, nw: nw / 2 + 4, nh: nh / 2 + 3 }; });
   const start = alpha => worker.postMessage({ op: 'start', places: at.slice(0, 2 * N), size: size, weight, land: landOf, lands: landsFor(), links: Float32Array.from(links), alpha });
   worker.onmessage = ({ data }) => {
@@ -127,7 +148,7 @@ async function begin() {
   };
   /** Once the notes have found each other their lands are smaller than at first, and not round: the lands move together, so that
       there is no more water between them than they need. Only the first time: after that everything stays where it is. */
-  const tidy = [0.42, 0.16];
+  const tidy = stays ? [] : [0.42, 0.16];
   function together(now) {
     const discs = lands.map(() => []), far = lands.map(() => 0);
     lands.forEach((l, k) => {
@@ -162,13 +183,29 @@ async function begin() {
     worker.postMessage({ op: 'homes', homes: lands.map((l, k) => (l.parent < 0 ? [home[k][0] + moved[k][0], home[k][1] + moved[k][1]] : [home[k][0] - home[l.parent][0] + moved[k][0], home[k][1] - home[l.parent][1] + moved[k][1]])) });
   }
   const middle = discs => { let x = 0, y = 0, w = 0; for (const [a, b, r] of discs) (x += a * r * r), (y += b * r * r), (w += r * r); return [x / w, y / w]; };
-  function keepPlaces() { /* the lead's next step: /api/graph/places */ }
+  let keptAt = stays ? at.slice(0, 2 * N) : null, keeping = 0;
+  /** What lies where is kept once it is still, so that you find everything again where it was. */
+  function keepPlaces(now = false) {
+    clearTimeout(keeping);
+    if (moving || drag || !N) return;
+    let far = keptAt ? 0 : 9;
+    if (keptAt) for (let i = 0; i < 2 * N && far < 1; i++) far = Math.max(far, Math.abs(at[i] - keptAt[i]));
+    if (far < 1) return;
+    const keep = () => {
+      const from = goal || at, r = v => Math.round(v * 10) / 10;
+      keptAt = from.slice(0, 2 * N);
+      const body = JSON.stringify({ nodes: Object.fromEntries(nodes.map((n, i) => [n.id, [r(from[2 * i]), r(from[2 * i + 1])]])), lands: Object.fromEntries(lands.map((l, k) => [l.id, [r(from[2 * (N + k)]), r(from[2 * (N + k) + 1]), !!l.pinned]])) });
+      fetch(PLACES, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body }).catch(() => {}); // a place that is not kept is no loss
+    };
+    now ? keep() : (keeping = setTimeout(keep, 900));
+  }
 
   // ---------- what it looks like ----------
   let look = null, tint = [];
   function dress() {
     look = readDress();
     document.documentElement.style.background = hex(look.ground);
+    for (const [name, value] of Object.entries({ '--ground': hex(look.ground), '--ink': hex(look.ink), '--soft': hex(look.soft), '--accent': hex(look.accent), '--label': look.faces.label })) document.documentElement.style.setProperty(name, value);
     const of = lands.map(() => null);
     let r = 0;
     tops.forEach(k => (of[k] = lands[k].name ? look.hues[r++ % look.hues.length] : look.soft));
@@ -337,8 +374,38 @@ async function begin() {
     goTo(holdingLands([k], { x: f.x + 24, y: f.y + 24, w: f.w - 48, h: f.h - 48 }, 6, 1.04));
   }
 
+  // ---------- the way back ----------
+  const wayBack = document.getElementById('way');
+  let wayNow = -2, wayBox = null; // where it stands: nothing else is written there
+  /** The land you are in: the smallest that holds the middle of what you see, and most of it. */
+  function crumbs() {
+    if (travels && !slow && clock % 0.12 > 0.03) return;
+    const f = room(), mx = f.x + f.w / 2, my = f.y + f.h / 2;
+    let k = -1;
+    if (!follows)
+      for (let i = 0; i < lands.length; i++) {
+        const l = lands[i], half = l.inner * cam.k;
+        if (l.name && l.parent === (k < 0 ? -1 : k) && half > Math.min(f.w, f.h) * 0.36 && Math.hypot(X(N + i) - mx, Y(N + i) - my) < half) (k = i), (i = -1);
+        if (i < 0) i = k;
+      }
+    if (k === wayNow) return;
+    wayNow = k;
+    const way = [];
+    for (let a = k; a >= 0; a = lands[a].parent) if (lands[a].name) way.unshift(a);
+    wayBack.replaceChildren(...(way.length ? [-1, ...way] : []).map((a, n, all) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.textContent = a < 0 ? 'All' : lands[a].name;
+      if (n === all.length - 1) b.setAttribute('aria-current', 'location');
+      b.addEventListener('click', () => { a < 0 ? (h.home(), (follows = true), goTo(whole_())) : goLand(a); canvas.focus({ preventScroll: true }); });
+      return b;
+    }));
+    wayBack.classList.toggle('on', way.length > 0);
+    placeWay();
+    wayBox = way.length ? [wayBack.offsetLeft, wayBack.offsetTop, wayBack.offsetLeft + wayBack.offsetWidth, wayBack.offsetTop + wayBack.offsetHeight] : null;
+  }
+  const placeWay = () => { const f = app?.free(); if (f) (wayBack.style.left = f.x + 28 + 'px'), (wayBack.style.top = f.y + 26 + 'px'); };
+
   // ---------- a picture ----------
-  let last = performance.now();
   sched.loop((now, dt) => {
     clock += dt;
     if (!born) born = clock;
@@ -374,13 +441,13 @@ async function begin() {
     if (back || age < 3) for (let k = lands.length - 1; k >= 0; k--) for (const c of lands[k].kids) lands[k].there = Math.max(lands[k].there, lands[c].there);
     const n = near(), f = focus();
     draw.frame({ at, seen: marks, cam, w: W, h: H, dpr, dim: dimNow, time: clock, focus: f, near: n, any: f >= 0 && !still.matches ? dimNow : 0, thin: clamp(0.55 + cam.k * 0.5, 0.6, 1.25) });
-    titlesMove = names.frame({ at, cam, near: n, lit, seen, dim: dimNow, focus: f, hoverLand, dt, tint, n0: N, keep: [] });
+    titlesMove = names.frame({ at, cam, near: n, lit, seen, dim: dimNow, focus: f, hoverLand, dt, tint, n0: N, keep: wayBox ? [wayBox] : [] });
+    crumbs();
     app?.frame?.();
-    if (app && !app.told) (app.told = true);
-    last = now;
+    placeWay();
   });
   jump(whole_());
-  start(still.matches ? 0.4 : 0.9);
+  start(stays > 0.98 ? 0 : stays ? 0.18 : still.matches ? 0.4 : 0.9);
 
   // ---------- the app around it ----------
   const view = () => ({ x: to.x, y: to.y, k: to.k });
