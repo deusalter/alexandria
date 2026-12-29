@@ -103,7 +103,7 @@ async function taken(name) {
     const heard = async lost => {
       await page.evaluate(() => {
         window.chosen = 0;
-        addEventListener('message', e => e.data?.type === 'graph.select' && e.data.node && window.chosen++);
+        addEventListener('message', e => ((e.data?.type === 'graph.select' && e.data.node) || e.data?.type === 'graph.open') && window.chosen++);
       });
       const [x, y] = await page.evaluate(() => {
         const g = window.graph;
