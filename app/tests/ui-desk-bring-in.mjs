@@ -74,19 +74,33 @@ const checks = [
     await p.mouse.click(undo.x + undo.width / 2, undo.y + undo.height / 2); equal(await rows(), [false, false], 'Undo acted'); go(); await p.waitForFunction(() => document.querySelector('.bring-said').textContent.includes('The disk is full.'));
     equal([await names(), await p.evaluate(() => document.activeElement.textContent)], [['Rain', 'Morning'], 'Bring in 2 chapters'], 'as it was, and the keyboard with it'); full = false; await p.keyboard.press('Enter'); await p.waitForFunction(() => location.hash.startsWith('#studio/')); equal(kept('Held').length, 1, 'kept');
   }),
+  () => check('the folder picker brings Markdown and Word into one draft, in parts', async () => {
+    const dir = path.join(root, 'River');
+    for (const part of ['Sea', 'Land']) fs.mkdirSync(path.join(dir, part), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'Sea', 'Bell.md'), 'Two bells.');
+    fs.writeFileSync(path.join(dir, 'Land', 'Dawn.md'), 'The gulls.');
+    fs.writeFileSync(path.join(dir, 'Land', 'Light.docx'), word(para(says('A window.'))));
+    const { p, names } = await open();
+    const [picker] = await Promise.all([p.waitForEvent('filechooser'), p.getByRole('button', { name: 'Bring in a folder' }).press('Enter')]);
+    await picker.setFiles(dir);
+    await p.waitForSelector('.bring-row');
+    equal(await p.inputValue('.bring-title'), 'River', 'the name of the folder');
+    equal(await p.locator('.bring-part').allTextContents(), ['Land', 'Sea'], 'the parts');
+    equal(await names(), ['Dawn', 'Light', 'Bell'], 'both kinds of files');
+  }),
   () => check('a Scrivener project is brought in as the folder it is, chosen or dropped', async () => {
     const at = (...p) => path.join(root, 'shelf', ...p), put = (name, words) => { fs.mkdirSync(path.dirname(at(name)), { recursive: true }); fs.writeFileSync(at(name), words); }, item = (id, title, more = '') => `<BinderItem UUID="${id}" Type="${more ? 'Folder' : 'Text'}"><Title>${title}</Title>${more && `<Children>${more}</Children>`}</BinderItem>`, rtf = (t) => `{\\rtf1\\ansi\\ansicpg1252\\pard ${t}\\par}`;
     const project = (name) => `<?xml version="1.0" encoding="UTF-8"?><ScrivenerProject Identifier="P" Version="2.0"><Binder><BinderItem UUID="D" Type="DraftFolder"><Title>Draft</Title><Children>${item('A-1', name + ' at dawn')}${item('B-2', 'The Quarry', item('C-3', 'Morning') + item('D-4', 'Dusk'))}</Children></BinderItem></Binder></ScrivenerProject>`;
     put('Höfn.scriv/Höfn.scrivx', project('Harbour')); put('Höfn.scriv/Files/Data/A-1/content.rtf', rtf('The tide was out.')); put('Höfn.scriv/Files/Data/A-1/synopsis.txt', 'The quay, early.'); put('Höfn.scriv/Files/Data/C-3/content.rtf', rtf('Dust in the air.')); put('Höfn.scriv/Files/Data/D-4/content.rtf', rtf('Shadows filled the pit.')); put('Höfn.scriv/Files/Data/A-1/chart.png', 'no words'); put('Höfn.scriv/Snapshots/A-1.snapshots/old.rtf', rtf('An older state.')); put('Höfn.scriv/Snapshots/Höfn.scrivx', project('Older')); put('Plain/one.txt', 'Words.');
     const { p, names } = await open(), said = () => p.textContent('.bring-said'), words = () => p.locator('.bring-text').innerText();
-    const choose = async (press, dir) => { const [asked] = await Promise.all([p.waitForEvent('filechooser'), press()]); await asked.setFiles(at(dir)); }, first = () => p.getByRole('button', { name: 'Choose a Scrivener project' }).click();
-    await choose(first, 'Plain'); await p.waitForFunction(() => document.querySelector('.bring-said').textContent); equal(await said(), 'Plain could not be read. There is no Scrivener project in it.', 'another folder');
+    const choose = async (press, dir) => { const [asked] = await Promise.all([p.waitForEvent('filechooser'), press()]); await asked.setFiles(at(dir)); }, first = () => p.getByRole('button', { name: 'Bring in a folder' }).click();
+    await choose(first, 'Plain'); await p.waitForFunction(() => document.querySelector('.bring-said').textContent); equal(await said(), 'Plain could not be read. There are no Markdown or Word files or Scrivener project in it.', 'another folder');
     await choose(first, 'Höfn.scriv'); await p.waitForSelector('.bring-row'); equal([await p.inputValue('.bring-title'), await names()], ['Höfn', ['Harbour at dawn', 'The Quarry']], 'its name and its chapters'); const read = await words(); for (const w of ['The tide was out.', 'Dust in the air.', 'Shadows filled the pit.']) ok(read.includes(w), 'missing: ' + w); ok(!/older state|no words/.test(read), 'more than the draft came');
     // Another one from the same place, and one dropped on the page: its files are given to a page some at a time.
-    await choose(async () => { await p.getByRole('button', { name: 'Another draft' }).press('ArrowDown'); await p.getByRole('menuitem', { name: 'A Scrivener project' }).press('Enter'); }, 'Plain'); await p.waitForFunction(() => /There is no Scrivener/.test(document.querySelector('.bring-said').textContent)); equal(await names(), ['Harbour at dawn', 'The Quarry'], 'what was there is still there');
+    await choose(async () => { await p.getByRole('button', { name: 'Another draft' }).press('ArrowDown'); await p.getByRole('menuitem', { name: 'A folder' }).press('Enter'); }, 'Plain'); await p.waitForFunction(() => /There are no Markdown/.test(document.querySelector('.bring-said').textContent)); equal(await names(), ['Harbour at dawn', 'The Quarry'], 'what was there is still there');
     // While another is read, what you did to this one stays, whichever way you press Undo.
     let go; await p.route('**/api/drafts/preview', async (r) => { await new Promise((ok) => { go = ok; }); await r.continue(); }); await act(p, 1, 'Leave out'); const out = () => p.locator('.bring-row.out').count();
-    await choose(async () => { await p.getByRole('button', { name: 'Another draft' }).press('Enter'); await p.getByRole('menuitem', { name: 'A Scrivener project' }).press('Enter'); }, 'Höfn.scriv'); await p.waitForFunction(() => /^Reading/.test(document.querySelector('.bring-said').textContent)); equal(await said(), 'Reading Höfn.scriv', 'called as you know it');
+    await choose(async () => { await p.getByRole('button', { name: 'Another draft' }).press('Enter'); await p.getByRole('menuitem', { name: 'A folder' }).press('Enter'); }, 'Höfn.scriv'); await p.waitForFunction(() => /^Reading/.test(document.querySelector('.bring-said').textContent)); equal(await said(), 'Reading Höfn.scriv', 'called as you know it');
     await p.locator('.bring-do').getByRole('button', { name: 'Undo' }).click(); equal(await out(), 1, 'undone while another is read'); go(); await p.waitForFunction(() => !document.querySelector('.bring-row.out')); await p.unroute('**/api/drafts/preview');
     const drop = (files, folder) => p.evaluate(([all, folder]) => {
       const tree = {}; for (const [name, words] of all) { let at = tree; const steps = name.split('/'); for (const s of steps.slice(0, -1)) at = at[s] ||= {}; at[steps.at(-1)] = words; }
