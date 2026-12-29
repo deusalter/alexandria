@@ -476,6 +476,12 @@ export function mountTable(host, route, ctx) {
     let entry = liveEditors.get(numN);
     if (entry) {
       entry.onDone = onDone;
+      if (!planKeeper.isDirty(msId, numN) && document.activeElement !== entry.ta) {
+        const freshText = planToCardText(planNow(numN));
+        entry.ta.value = freshText;
+        entry.initial = freshText;
+        entry.dirty = false;
+      }
       entry.setConflict(conflict);
       if (autofocus) { wantPlanFocus = false; queueMicrotask(() => { if (entry.ta.isConnected) entry.ta.focus({ preventScroll: true }); }); }
       return entry.wrap;
@@ -484,7 +490,7 @@ export function mountTable(host, route, ctx) {
     const curPlan = planNow(numN);
     const initial = planToCardText(curPlan);
     const conflictHost = h('div', { class: 'tb-plan-conflict-host', hidden: true });
-    entry = { dirty: false, onDone, wrap: null, ta: null, setConflict: null };
+    entry = { dirty: false, initial, onDone, wrap: null, ta: null, setConflict: null };
 
     const ta = h('textarea', {
       class: 'tb-slip-editor',
@@ -492,7 +498,7 @@ export function mountTable(host, route, ctx) {
       placeholder: 'Write what happens in this chapter…',
       'aria-label': 'Chapter plan',
       oninput: () => {
-        if (!entry.dirty && ta.value === initial) return;
+        if (!entry.dirty && ta.value === entry.initial) return;
         entry.dirty = true;
         planKeeper.edit(msId, numN, (cur) => cardTextToPlanPatch(cur, ta.value), sendPlan);
       },
@@ -527,7 +533,9 @@ export function mountTable(host, route, ctx) {
             class: 'tb-conflict-btn',
             onclick: () => {
               const adopted = planKeeper.useOther(msId, numN);
-              ta.value = planToCardText(adopted || planNow(numN));
+              const nextText = planToCardText(adopted || planNow(numN));
+              ta.value = nextText;
+              entry.initial = nextText;
               entry.dirty = false;
             },
           }, 'Use theirs')
