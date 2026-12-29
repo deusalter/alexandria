@@ -5,12 +5,12 @@ const book = '#reader/t-moby-dick-1', words = 'Call me Ishmael.';
 const footer = (p, name) => p.locator('.read-foot').getByRole('button', { name, exact: true });
 const first = p => p.locator('.book[data-text="t-moby-dick-1"] p.first').getAttribute('data-block');
 
-await check('four actions sit together, clear of the heading and the initial', async () => {
+await check('five actions sit together, clear of the heading and the initial', async () => {
   const p = await t.page(book);
   await select(p, await first(p), words);
   const bar = p.locator('.selbar');
   await bar.waitFor();
-  equal(await bar.locator('button:visible').allTextContents(), ['Mark', 'Note', 'Ask', 'Copy', ''], 'actions');
+  equal(await bar.locator('button:visible').allTextContents(), ['Mark', 'Note', 'Explain', 'Ask', 'Copy', ''], 'actions');
   const layout = await bar.evaluate(el => {
     const b = el.getBoundingClientRect(), t = document.querySelector('.book .text-title').getBoundingClientRect();
     const r = getSelection().getRangeAt(0).getBoundingClientRect();

@@ -114,45 +114,6 @@ export function makePlanCards(o) {
   let dead = false;
   let loaded = false;
   let knownEmptyRev = '';
-  let pendingPlan = null;
-
-  function clearPendingPlan() {
-    if (!pendingPlan) return;
-    document.removeEventListener('keydown', pendingPlan.onKey, true);
-    pendingPlan = null;
-  }
-
-  function startPendingPlan(num) {
-    clearPendingPlan();
-    const keys = [];
-    const onKey = (e) => {
-      if (dead || !opened.has(num)) { clearPendingPlan(); return; }
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        clearPendingPlan();
-        close(num, true);
-        return;
-      }
-      if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
-      if (document.activeElement !== document.body) return;
-      if (e.key === 'Backspace') { e.preventDefault(); e.stopImmediatePropagation(); keys.pop(); }
-      else if (e.key === 'Enter') { e.preventDefault(); e.stopImmediatePropagation(); keys.push('\n'); }
-      else if (e.key.length === 1) { e.preventDefault(); e.stopImmediatePropagation(); keys.push(e.key); }
-    };
-    document.addEventListener('keydown', onKey, true);
-    pendingPlan = { num, keys, onKey };
-  }
-
-  function flushPendingPlan(num, area) {
-    if (!pendingPlan || pendingPlan.num !== num) return;
-    const queued = pendingPlan.keys.slice();
-    clearPendingPlan();
-    if (!queued.length || !area) return;
-    area.value += queued.join('');
-    area.setSelectionRange(area.value.length, area.value.length);
-    area.dispatchEvent(new Event('input', { bubbles: true }));
-  }
 
   const sendPlan = (id, n, payload) =>
     api('PUT', `/api/manuscripts/${encodeURIComponent(id)}/plans/${Number(n)}`, payload);
@@ -442,21 +403,16 @@ export function makePlanCards(o) {
     o.onPlansChange?.();
     if (focus) {
       if (focusNow()) {
-        clearPendingPlan();
         revealWrap(domByN.get(num)?.wrap);
       } else {
-        startPendingPlan(num);
         let tries = 0;
         const focusArea = () => {
-          if (dead || !opened.has(num)) { clearPendingPlan(); return; }
+          if (dead || !opened.has(num)) return;
           if (!focusNow()) {
             if (++tries < 12) requestAnimationFrame(focusArea);
-            else clearPendingPlan();
             return;
           }
-          const cur = domByN.get(num);
-          flushPendingPlan(num, cur?.area);
-          revealWrap(cur?.wrap);
+          revealWrap(domByN.get(num)?.wrap);
         };
         requestAnimationFrame(focusArea);
       }
@@ -464,7 +420,6 @@ export function makePlanCards(o) {
   }
 
   function closeAll() {
-    clearPendingPlan();
     if (!opened.size) return;
     for (const num of [...opened]) {
       planKeeper.flush(msId, num, sendPlan);
@@ -477,7 +432,6 @@ export function makePlanCards(o) {
 
   function close(n, returnFocus = false) {
     const num = Number(n);
-    if (pendingPlan?.num === num) clearPendingPlan();
     if (!opened.has(num)) return;
     planKeeper.flush(msId, num, sendPlan);
     opened.delete(num);
@@ -561,7 +515,6 @@ export function makePlanCards(o) {
     settle: () => planKeeper.settle(msId, sendPlan),
     destroy() {
       dead = true;
-      clearPendingPlan();
       unsub();
       planKeeper.flush(msId, null, sendPlan);
       domByN.clear();
