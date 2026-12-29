@@ -11,6 +11,7 @@ import {
   createSampleEpub,
   importEpubApi,
   launchBrowser,
+  nav,
   startRealServer,
   waitForCondition,
 } from './ui-harness.mjs';
@@ -212,7 +213,10 @@ try {
     await waitForCondition(async () => (await page.locator('.gc h2').textContent())?.trim() === targetName, `Did not walk to ${targetName}`);
 
     // With a node card open and focus moved outside .gc, ArrowRight focuses its first tie (does not jump hubs)
-    await page.locator('.gfoot-which').focus();
+    await page.evaluate(() => {
+      const w = document.querySelector('.gfoot-which');
+      (w?.getClientRects().length ? w : document.querySelector('.graph-stage')).focus();
+    });
     await page.keyboard.press('ArrowRight');
     const afterOutsideRight = await page.evaluate(() => ({
       title: document.querySelector('.gc h2')?.textContent?.trim(),
@@ -230,11 +234,20 @@ try {
     await page.keyboard.press('PageDown');
     await waitForCondition(async () => (await page.locator('.gc h2').textContent())?.trim() !== beforeHub, 'PageDown did not move to next hub');
 
-    // Esc closes the card and returns focus cleanly (not BODY)
+    // Esc closes the card and returns focus cleanly (not BODY and not inside hidden .gc)
     await page.keyboard.press('Escape');
     await page.waitForSelector('.gc[hidden]', { state: 'attached' });
-    const afterEsc = await page.evaluate(() => ({ tag: document.activeElement?.tagName, cls: document.activeElement?.className }));
-    ok(afterEsc.tag === 'BUTTON' && afterEsc.cls.includes('gfoot-which'), 'Esc did not restore focus to graph foot button: ' + JSON.stringify(afterEsc));
+    const afterEsc = await page.evaluate(() => ({
+      tag: document.activeElement?.tagName,
+      cls: document.activeElement?.className || '',
+      role: document.activeElement?.getAttribute('role') || '',
+      inCard: Boolean(document.activeElement?.closest('.gc')),
+      whichVisible: Boolean(document.querySelector('.gfoot-which')?.getClientRects().length),
+    }));
+    const goodRest = afterEsc.whichVisible
+      ? (afterEsc.tag === 'BUTTON' && afterEsc.cls.includes('gfoot-which'))
+      : (afterEsc.cls.includes('graph-stage') && afterEsc.role === 'application');
+    ok(goodRest && !afterEsc.inCard, 'Esc did not restore focus cleanly to graph rest target: ' + JSON.stringify(afterEsc));
   });
 
   await check('Arrow walk works across a discovery tie (.gc-over) without losing the trail', async () => {
@@ -310,9 +323,13 @@ try {
   await check('A screen reader hands the arrows over, and hears what a thing is, first and once', async () => {
     // The two pages of the discovery are here already: where they take more than a moment, the card says meanwhile why.
     await page.evaluate(async ids => { const { openChapter } = await import('/ui/js/archive.js'); for (const id of ids) await openChapter(id); }, [t1, t2]);
-    await page.locator('.gfoot-which').click(); // its menu, opened once, does not take the arrows from then on
-    await page.keyboard.press('Escape');
-    await page.locator('.gfoot-which').focus();
+    if (await page.locator('.gfoot-which').isVisible()) {
+      await page.locator('.gfoot-which').click(); // its menu, opened once, does not take the arrows from then on
+      await page.keyboard.press('Escape');
+      await page.locator('.gfoot-which').focus();
+    } else {
+      await page.evaluate(() => document.querySelector('.graph-stage')?.focus());
+    }
     await ear.said();
     ear.kept.length = 0;
     const node = await ear.press('ArrowDown', { some: true });
@@ -329,7 +346,7 @@ try {
     await page.keyboard.type('qzxv', { delay: 60 });
     const none = await ear.said({ quiet: 400 });
     ok(none.filter(l => l.includes('Nothing by that name')).length === 1, 'Heard when nothing is found: ' + JSON.stringify(none));
-    await page.locator('.gfoot-which').focus(); // and not again when you come back to it
+    await page.evaluate(() => { const w = document.querySelector('.gfoot-which'); (w?.getClientRects().length ? w : document.querySelector('.graph-stage'))?.focus(); }); // and not again when you come back to it
     await page.locator('.gfoot-find').focus();
     await ear.said();
     await page.keyboard.type('j');
@@ -370,8 +387,7 @@ try {
   for (const [label, gid] of [['Murmuration', 'murmuration'], ['Planet', 'planet']]) {
     await check(`Works across ${label} (Mordant night) too`, async () => {
       await page.evaluate(() => window.AX.setLight('night'));
-      await page.click('.gfoot-which');
-      await page.click(`.mind-menu >> text=${label}`);
+      await nav.graph(page, label);
       await page.waitForSelector(`#graph-host[data-graph="${gid}"][data-state="ready"]`, { state: 'attached', timeout: PATIENCE });
       await page.evaluate(() => document.getElementById('main')?.focus());
       await page.keyboard.press('ArrowDown');

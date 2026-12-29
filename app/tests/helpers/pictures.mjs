@@ -3,7 +3,7 @@
 // computer's affair, five times as long on a busy one. So none of the suites has more than a few of them drawn.
 import fs from 'node:fs';
 import path from 'node:path';
-import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, importEpubApi } from '../ui-harness.mjs';
+import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, importEpubApi, nav } from '../ui-harness.mjs';
 
 export const must = (ok, what) => {
   if (!ok) throw new Error(what);
@@ -97,8 +97,7 @@ export async function picturesSuite(checks) {
 
     /** The painted graph as it is with nothing worn. */
     const byName = async () => {
-      await page.click('.gfoot-which');
-      await page.click('.mind-menu >> text=Cloisonné');
+      await nav.graph(page, 'Cloisonné');
       await page.waitForFunction(() => /^Cloisonné/.test(document.querySelector('.gfoot-which').textContent));
       await page.waitForSelector('#graph-host[data-state=ready][data-graph=cloisonne]');
       await page.waitForTimeout(700); // the picture that stood there until then has gone
