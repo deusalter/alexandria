@@ -4,7 +4,7 @@ import '../book-pages-browser.js';
 import { openQuickAsk } from '../ask.js';
 import { voice } from '../aloud.js';
 import { A, agentName, api, canOpen, defaultText, isChapter, keepChapter, openBook, openChapter, putNote } from '../archive.js';
-import { askOpen, closeAsk, openAsk, openQuestionHere } from '../ask.js';
+import { askOnTurn, askOpen, closeAsk, openAsk, openQuestionHere } from '../ask.js';
 import { closeExplain, explainActiveId, explainGloss, explainKey, explainOpen, openExplain } from '../explain.js';
 import { on } from '../bus.js';
 import { h, lead, looks } from '../dom.js';
@@ -179,6 +179,7 @@ const context = shell => ({
     closeExplain({ silent: true });
     openQuestionHere(saved);
   },
+  askOnTurn,
   explain: opts => { closeAsk(); return openExplain(opts); },
   explainOpen,
   explainId: explainActiveId,
