@@ -24,6 +24,7 @@ import {
 import { keepNumbers } from './keep-numbers.mjs';
 import { placeMarks } from './place-marks.mjs';
 import { mendScanFaultsInBook } from './mend-scan.mjs';
+import { mendBrokenWordsInBook } from './mend-words.mjs';
 
 // 24 distinct bookcloth hues for title-hashed spines when no cover image is available.
 export const BOOKCLOTH_PALETTE = [
@@ -118,7 +119,11 @@ export function httpError(statusCode, message) {
 }
 
 export function stripSoftHyphens(text) {
-  return String(text || '').replace(/\u00AD/g, '');
+  return String(text || '')
+    .replace(/(?<=\p{L})\u00AD[ \t]*(?:\r\n|\r|\n)[ \t]*(?=\p{L})/gu, '')
+    .replace(/(?<=\p{L})\u00AD[ \t]+(?=\p{Ll})/gu, '')
+    .replace(/(?<=\p{Lu}{2})\u00AD[ \t]+(?=\p{Lu})/gu, '')
+    .replace(/\u00AD/g, '');
 }
 
 // Chinese and Japanese are written without spaces: where a source file only broke its line between two of their
@@ -1391,6 +1396,7 @@ export async function writeImportedWork(archiveDir, {
 }) {
   if (builtOnly) {
     mendScanFaultsInBook(workMeta, builtTexts);
+    mendBrokenWordsInBook(workMeta, builtTexts);
     return { workMeta, builtTexts, cover, assets };
   }
   const checkAbort = () => {
@@ -1408,6 +1414,7 @@ export async function writeImportedWork(archiveDir, {
   const bookDir = safeResolve(archiveDir, 'books', workId);
   const existedBefore = await pathExists(bookDir);
   mendScanFaultsInBook(workMeta, builtTexts);
+  mendBrokenWordsInBook(workMeta, builtTexts);
   const kept = await keepNumbers(archiveDir, workMeta, builtTexts); // null for a book that is new here
   if (kept) ({ meta: workMeta, texts: builtTexts } = kept);
   const metaPath = safeResolve(bookDir, 'meta.json');
@@ -2248,6 +2255,8 @@ export async function finalizeDocumentWork(archiveDir, {
       if (item.dir) block.dir = item.dir;
       if (item.lang) block.lang = item.lang;
       if (item.pageLabel) block.pageLabel = item.pageLabel;
+      if (item.endsSoftHyphen) block._endsSoftHyphen = true;
+      if (item.lineHyphenAt && item.lineHyphenAt.length) block._lineHyphenAt = item.lineHyphenAt;
 
       // Resolve footnote references attached to this item (either direct `refMarks` or custom callback)
       if (typeof sec.resolveBlockFootnotes === 'function') {

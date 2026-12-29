@@ -2321,6 +2321,8 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
       if (item.dir) block.dir = item.dir;
       if (item.lang) block.lang = item.lang;
       if (item.pageLabel) block.pageLabel = item.pageLabel;
+      if (item.endsSoftHyphen) block._endsSoftHyphen = true;
+      if (item.lineHyphenAt && item.lineHyphenAt.length) block._lineHyphenAt = item.lineHyphenAt;
 
       if (block.dir === 'rtl') overallRtlChars++;
       overallTotalBlocks++;

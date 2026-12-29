@@ -41,6 +41,7 @@ html[data-theme=habitus] {
 
   /* Highlights & head */
   --hl: transparent;
+  --mark-bg: rgba(216, 176, 84, .28);
   --head-bg: #DDDCD4;
   --head-ink: #1D1C19;
 
@@ -77,6 +78,7 @@ html[data-theme=habitus][data-light=night] {
   --ground: #07090B;
   --ground-2: #0C0F12;
   --leaf: #12161A;
+  --mark-bg: rgba(212, 174, 92, .20);
   --ink: #D2CEC0;
   --ink-soft: #9D998C;
   --ground-ink: #D2CEC0;

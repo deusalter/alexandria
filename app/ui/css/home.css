@@ -9,10 +9,10 @@ html:has(.studio-home) {
 .page.studio-home {
   --ink: var(--ground-ink);
   --ink-soft: var(--ground-soft);
-  --sh-strand-w: 132px;
-  --sh-sheet-w: 184px;
-  --sh-sheet-h: 192px;
-  --sh-spine-w: 88px;
+  --sh-strand-w: calc(132 * var(--u, 1px));
+  --sh-sheet-w: calc(184 * var(--u, 1px));
+  --sh-sheet-h: calc(208 * var(--u, 1px));
+  --sh-spine-w: calc(88 * var(--u, 1px));
   --sh-draft-paper: color-mix(in srgb, var(--leaf) 58%, #ffffff);
   --sh-draft-edge: color-mix(in srgb, var(--ink) 26%, var(--rule));
   --sh-draft-shadow: color-mix(in srgb, var(--ink) 14%, transparent);
@@ -123,6 +123,7 @@ html[data-light=night] .page.studio-home {
   padding: 0 2px 2px 0;
   min-width: 6ch;
   max-width: min(100%, 24ch);
+  text-overflow: ellipsis;
   field-sizing: content;
 }
 .sh-work-title:hover,
@@ -135,9 +136,16 @@ html[data-light=night] .page.studio-home {
   display: inline-flex;
   align-items: baseline;
   gap: 4px;
+  min-width: 0;
+  max-width: 100%;
 }
 .sh-proj-direct {
-  max-width: 15ch;
+  max-width: calc(15ch + 16px);
+  min-width: 0;
+}
+.sh-proj-label {
+  display: block;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -345,6 +353,7 @@ html[data-light=night] .page.studio-home {
   display: inline-flex;
   align-items: center;
   gap: 7px;
+  min-height: calc(28 * var(--u, 1px));
   height: auto !important;
   text-align: left;
   font-family: var(--f-label);
@@ -424,7 +433,7 @@ html[data-light=night] .page.studio-home {
 .sh-act-head {
   display: flex;
   align-items: center;
-  height: 34px;
+  min-height: calc(34 * var(--u, 1px));
   gap: 14px;
 }
 .sh-act-head-solo {
@@ -482,7 +491,7 @@ html[data-light=night] .page.studio-home {
   flex: none;
   width: var(--sh-spine-w);
   height: var(--sh-sheet-h);
-  margin-top: 44px;
+  margin-top: calc(34 * var(--u, 1px) + 10px);
   margin-right: 10px;
   margin-bottom: 48px;
   background: var(--ground-2);
@@ -680,6 +689,7 @@ html[data-light=night] .page.studio-home {
 }
 
 .sh-sheet-top {
+  flex: none;
   display: flex;
   align-items: baseline;
   justify-content: space-between;
@@ -700,8 +710,9 @@ html[data-light=night] .page.studio-home {
 }
 
 .sh-sheet-body {
-  flex: none;
-  margin-bottom: auto;
+  flex: 1 1 0%;
+  min-height: 0;
+  margin-bottom: 0;
   max-height: calc(5 * 1.44em);
   font-family: var(--f-you);
   font-size: max(13.5px, var(--t-1));
@@ -831,6 +842,8 @@ html[data-light=night] .page.studio-home {
 }
 
 .sh-sheet-foot {
+  flex: none;
+  margin-top: auto;
   display: flex;
   align-items: baseline;
   justify-content: space-between;
@@ -843,6 +856,7 @@ html[data-light=night] .page.studio-home {
   text-transform: none;
   color: var(--ink-soft);
   font-variant-numeric: oldstyle-nums;
+  white-space: nowrap;
 }
 .sh-stopped-dot {
   color: var(--accent-ink);
@@ -851,8 +865,8 @@ html[data-light=night] .page.studio-home {
 
 /* Dedicated title row well clear of the deepest 14px draft pile; right padding keeps long titles from touching neighbours */
 .sh-sheet-cap {
-  margin-top: 16px;
-  min-height: 32px;
+  margin-top: calc(16 * var(--u, 1px));
+  min-height: calc(32 * var(--u, 1px));
   padding-right: 10px;
   box-sizing: border-box;
   font-family: var(--f-text);
@@ -1521,6 +1535,21 @@ html[data-light=night] .sh-solo-col .sh-sheet.sh-solo-sheet {
 }
 .sh-note-p {
   margin: 0 0 var(--s-2);
+}
+.sh-note-p mark {
+  background: var(--mark-bg);
+  color: inherit;
+  padding: .04em 0;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.sh-note-p u {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: .18em;
+}
+.sh-note-p .sc {
+  font-variant-caps: small-caps;
 }
 .sh-wikilink {
   font-family: inherit;

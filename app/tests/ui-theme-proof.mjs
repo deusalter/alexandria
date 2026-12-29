@@ -3,6 +3,8 @@
 // the two inks never lie on each other as pink; a title has the room its plate leaves; the marks of the sheet and its colour
 // bar keep clear of the bar that scrolls; beside its details a book is its picture alone.
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, startRealServer } from './ui-harness.mjs';
 
 const runner = createRunner(), srv = await startRealServer(), browser = await launchBrowser(), errors = [];
@@ -43,6 +45,111 @@ try {
   await runner.check('beside its details a book is its picture', async () => {
     const p = await open(`#library/${id}/details`); await shelf(p); assert.equal(await p.locator('.p-words').count(), 0);
     assert.equal(await p.locator('.st-book').getAttribute('aria-label').then((x) => !!x), true); await p.context().close();
+  });
+  await runner.check('the opening initial stands flush left and clear below, and short-title plates keep clear of the label above', async () => {
+    const longPara = 'At North Breakwater, Aldous Fen paused beside the granite wall and examined the salt-warped ledger while the tide receded across the shingle. Nothing in the harbor moved except the pale lanterns reflected in the black water, and Bramwell waited by the slipway with a folded chart tucked beneath one arm. For three winters they had recorded every sounding along the eastern reach, trusting only the marks cut directly into stone where no storm could shift a fathom.';
+    const shyPara = 'When the extraordinary circumstances surrounding the disappearance became clear he paused beside the granite wall and examined the salt-warped ledger while the tide receded across the shingle. Nothing in the harbor moved except the pale lanterns reflected in the black water, and Bramwell waited by the slipway with a folded chart tucked beneath one arm.';
+    const longBook = await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'The Winter Meridian', author: 'Harriet Oakhurst', chapters: [{ title: 'Chapter 1. First Watch', body: [longPara, longPara, longPara, longPara] }, { title: 'Chapter 2. The letter', body: [longPara, longPara, longPara, longPara] }, { title: 'Chapter 3. The letter', body: [shyPara, shyPara, shyPara, shyPara] }] }), 'meridian.epub');
+    const msDir = path.join(srv.archiveDir, 'manuscripts', 'ms-letter');
+    fs.mkdirSync(msDir, { recursive: true });
+    fs.writeFileSync(path.join(msDir, '01-the-letter.md'), 'At dawn the tide fell away from the stone steps.\n', 'utf8');
+    fs.writeFileSync(path.join(msDir, 'manuscript.json'), JSON.stringify({ id: 'ms-letter', title: 'The Salt Road', kind: 'novel', parts: [], chapters: [{ id: 'ms-letter/01', n: 1, title: 'The letter', file: '01-the-letter.md' }] }));
+    const p = await open(`#reader/${longBook.texts[1]}`, 'night', [1920, 1080]);
+    await p.waitForSelector('.book .blk.first.drop.own-letter');
+    await p.locator('button.foot-pages:not(.foot-full)').first().click();
+    await p.waitForSelector('.book.turned .blk.first.drop.own-letter');
+    await p.waitForTimeout(200);
+    const readerCheck = await p.evaluate(() => {
+      const head = document.querySelector('.text-head'), at = head.getBoundingClientRect();
+      const c = head.querySelector('canvas.pf-plates'), cr = c.getBoundingClientRect();
+      const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, sx = c.width / cr.width, sy = c.height / cr.height;
+      const chap = head.querySelector('.chap'), chapRect = chap.getBoundingClientRect();
+      const chapNums = getComputedStyle(chap).fontVariantNumeric;
+      let labelInk = 0;
+      const lx0 = Math.max(0, Math.floor((chapRect.left - cr.left) * sx)), lx1 = Math.min(c.width, Math.ceil((chapRect.right - cr.left) * sx));
+      const ly0 = Math.max(0, Math.floor((chapRect.top - cr.top) * sy)), ly1 = Math.min(c.height, Math.ceil((chapRect.bottom + 6 - cr.top) * sy));
+      for (let y = ly0; y < ly1; y++) for (let x = lx0; x < lx1; x++) if (d[(y * c.width + x) * 4 + 3] > 20) labelInk++;
+      const para = document.querySelector('.book p.first.drop'), walk = document.createTreeWalker(para, NodeFilter.SHOW_TEXT);
+      const lineTops = []; let n;
+      while ((n = walk.nextNode())) for (let i = 0; i < n.length; i++) if (/\p{L}/u.test(n.data[i])) {
+        const rg = document.createRange(); rg.setStart(n, i); rg.setEnd(n, i + 1); const r = rg.getBoundingClientRect();
+        if (r.width && (!lineTops.length || Math.abs(lineTops.at(-1).top - r.top) > 10)) lineTops.push({ left: r.left, top: r.top });
+      }
+      const line1Top = lineTops[1]?.top ?? para.getBoundingClientRect().top, line6Top = lineTops[6]?.top ?? (line1Top + 185);
+      // Check max word gap on line 1 beside the initial (no river wider than ~1.5x a normal space).
+      const words1 = []; let wStart = null;
+      const w2 = document.createTreeWalker(para, NodeFilter.SHOW_TEXT);
+      while ((n = w2.nextNode())) if (!n.parentElement.closest('[data-x]')) for (let i = 0; i < n.length; i++) {
+        if (/\s|\u00ad/.test(n.data[i])) { wStart = null; continue; }
+        const rg = document.createRange(); rg.setStart(n, i); rg.setEnd(n, i + 1); const r = rg.getBoundingClientRect();
+        if (!r.width || Math.abs(r.top - line1Top) > 10 || r.left < at.left + 40) continue;
+        if (wStart == null) words1.push({ l: r.left, r: r.right }); else words1.at(-1).r = Math.max(words1.at(-1).r, r.right);
+        wStart = i;
+      }
+      const maxGap = words1.slice(1).reduce((m, w, i) => Math.max(m, w.l - words1[i].r), 0);
+      const readPx = parseFloat(getComputedStyle(document.querySelector('.book')).getPropertyValue('--read')) || 20;
+      let minX = Infinity, maxY = -Infinity;
+      const iy0 = Math.max(0, Math.floor((line1Top - cr.top) * sy)), iy1 = Math.min(c.height, Math.ceil((line6Top + 6 - cr.top) * sy));
+      for (let y = iy0; y < iy1; y++) for (let x = 0; x < Math.min(c.width, Math.ceil(160 * sx)); x++) if (d[(y * c.width + x) * 4 + 3] > 20) {
+        const px = cr.left + x / sx, py = cr.top + y / sy;
+        if (px < minX) minX = px;
+        if (py > maxY) maxY = py;
+      }
+      const cleanText = [...para.childNodes].filter((x) => x.nodeType !== 1 || !x.matches('[data-x]')).map((x) => x.textContent).join('').replaceAll('\u00ad', '').replaceAll('\u00a0', ' ');
+      return { leftOff: +(minX - at.left).toFixed(1), gapBelow: +(line6Top - maxY).toFixed(1), labelInk, chapNums, maxGap: +maxGap.toFixed(1), limit: +(readPx * .5).toFixed(1), exactText: cleanText.startsWith('At North Breakwater, Aldous Fen paused') };
+    });
+    assert.ok(Math.abs(readerCheck.leftOff) <= 2, `initial not flush left: ${JSON.stringify(readerCheck)}`);
+    assert.ok(readerCheck.gapBelow >= 10, `initial too close to line below: ${JSON.stringify(readerCheck)}`);
+    assert.equal(readerCheck.labelInk, 0, `title plate overlaps Reader chapter label: ${JSON.stringify(readerCheck)}`);
+    assert.ok(readerCheck.chapNums.includes('lining-nums'), `uppercase chapter label must use lining-nums: ${readerCheck.chapNums}`);
+    assert.ok(readerCheck.maxGap <= readerCheck.limit, `first line beside initial has wide gap: ${JSON.stringify(readerCheck)}`);
+    assert.equal(readerCheck.exactText, true, 'paragraph text must remain unchanged');
+    // Soft-hyphenated first-line break beside drop cap must also stay tight and preserve text.
+    await p.evaluate((id) => { location.hash = `#reader/${id}`; }, longBook.texts[2]);
+    await p.waitForSelector('.book.turned .blk.first.drop.own-letter');
+    await p.setViewportSize({ width: 1550, height: 800 });
+    await p.waitForTimeout(300);
+    const shyCheck = await p.evaluate(() => {
+      const head = document.querySelector('.text-head'), at = head.getBoundingClientRect();
+      const para = document.querySelector('.book p.first.drop'), walk = document.createTreeWalker(para, NodeFilter.SHOW_TEXT);
+      const lineTops = []; let n;
+      while ((n = walk.nextNode())) if (!n.parentElement.closest('[data-x]')) for (let i = 0; i < n.length; i++) if (/\p{L}/u.test(n.data[i])) {
+        const rg = document.createRange(); rg.setStart(n, i); rg.setEnd(n, i + 1); const r = rg.getBoundingClientRect();
+        if (r.width && (!lineTops.length || Math.abs(lineTops.at(-1).top - r.top) > 10)) lineTops.push({ top: r.top });
+      }
+      const line1Top = lineTops[1]?.top ?? para.getBoundingClientRect().top, words1 = []; let wStart = null;
+      const w2 = document.createTreeWalker(para, NodeFilter.SHOW_TEXT);
+      while ((n = w2.nextNode())) if (!n.parentElement.closest('[data-x]')) for (let i = 0; i < n.length; i++) {
+        if (/\s|\u00ad/.test(n.data[i])) { wStart = null; continue; }
+        const rg = document.createRange(); rg.setStart(n, i); rg.setEnd(n, i + 1); const r = rg.getBoundingClientRect();
+        if (!r.width || Math.abs(r.top - line1Top) > 10 || r.left < at.left + 40) continue;
+        if (wStart == null) words1.push({ l: r.left, r: r.right }); else words1.at(-1).r = Math.max(words1.at(-1).r, r.right);
+        wStart = i;
+      }
+      const maxGap = words1.slice(1).reduce((m, w, i) => Math.max(m, w.l - words1[i].r), 0);
+      const readPx = parseFloat(getComputedStyle(document.querySelector('.book')).getPropertyValue('--read')) || 20;
+      const cleanText = [...para.childNodes].filter((x) => x.nodeType !== 1 || !x.matches('[data-x]')).map((x) => x.textContent).join('').replaceAll('\u00ad', '').replaceAll('\u00a0', ' ');
+      return { maxGap: +maxGap.toFixed(1), limit: +(readPx * .5).toFixed(1), exactText: cleanText.startsWith('When the extraordinary circumstances surrounding the disappearance became clear he paused') };
+    });
+    assert.ok(shyCheck.maxGap <= shyCheck.limit, `hyphenated first line beside initial has wide gap: ${JSON.stringify(shyCheck)}`);
+    assert.equal(shyCheck.exactText, true, 'hyphenated drop-cap paragraph text must remain unchanged');
+    await p.setViewportSize({ width: 1920, height: 1080 });
+    await p.evaluate(() => { location.hash = '#studio/ms-letter/01'; });
+    await p.waitForSelector('.ed-opens canvas.pf-plates');
+    await p.waitForTimeout(200);
+    const studioCheck = await p.evaluate(() => {
+      const line = document.querySelector('.cm-line.ed-opening'), c = document.querySelector('.ed-opens canvas.pf-plates');
+      const lr = line.getBoundingClientRect(), cr = c.getBoundingClientRect(), padTop = parseFloat(getComputedStyle(line).paddingTop) || 0;
+      const u = parseFloat(getComputedStyle(document.querySelector('.writing-page')).getPropertyValue('--u')) || 1;
+      const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, sx = c.width / cr.width, sy = c.height / cr.height;
+      const ly0 = Math.max(0, Math.floor((lr.top + padTop - cr.top) * sy)), ly1 = Math.min(c.height, Math.ceil((lr.top + padTop + 24 * u - cr.top) * sy));
+      const lx0 = Math.max(0, Math.floor((lr.left - cr.left) * sx)), lx1 = Math.min(c.width, Math.ceil((lr.left + 120 * u - cr.left) * sx));
+      let ink = 0; for (let y = ly0; y < ly1; y++) for (let x = lx0; x < lx1; x++) if (d[(y * c.width + x) * 4 + 3] > 20) ink++;
+      return { ink, labelNums: getComputedStyle(line, '::before').fontVariantNumeric };
+    });
+    assert.equal(studioCheck.ink, 0, `title plate overlaps Studio CHAPTER 1 label: ${studioCheck.ink}`);
+    assert.ok(studioCheck.labelNums.includes('lining-nums'), `Studio uppercase chapter label must use lining-nums: ${studioCheck.labelNums}`);
+    await p.context().close();
   });
   await runner.check('no page threw an error', async () => assert.deepEqual(errors, []));
 } finally { await browser.close(); await srv.stop(); }
