@@ -12,7 +12,7 @@ import path from 'node:path';
 import { getConversation, handleSummon, withMemory } from '../server/agents.mjs';
 import { hearAnswer, stopAnswer } from '../server/agents/going-on.mjs';
 import { saveBookStory } from '../server/agents/knows.mjs';
-import { importEpubApi, createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, waitForCondition } from './ui-harness.mjs';
+import { importEpubApi, createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, nav, waitForCondition } from './ui-harness.mjs';
 
 const runner = createRunner();
 const errors = [];
@@ -666,30 +666,32 @@ try {
     if (await page.locator('.book.turned').count()) await page.keyboard.press('p');
     await page.waitForSelector('.book.scrolled .blk', { timeout: 10000 });
 
-    // (4) Scroll partway down the long opening paragraph so its top is above #head while its bottom stays well inside view.
-    const scrolled = await page.evaluate((blkId) => {
+    // (4) Scroll partway down the long opening paragraph so its top is above the top bar (headSpace().top) while its bottom stays well inside view.
+    const scrolled = await page.evaluate(async (blkId) => {
+      const { headSpace } = await import('/ui/js/head-space.js');
       const run = document.querySelector('.page-run');
       const blk = document.querySelector(`[data-block="${blkId}"]`);
-      const head = document.getElementById('head').getBoundingClientRect();
-      run.scrollTop += Math.max(0, Math.round(blk.getBoundingClientRect().top - head.bottom + 90));
+      const topEdge = headSpace().top;
+      run.scrollTop += Math.max(0, Math.round(blk.getBoundingClientRect().top - topEdge + 90));
       const r = blk.getBoundingClientRect();
-      return { blkTop: r.top, blkBottom: r.bottom, headBottom: head.bottom };
+      return { blkTop: r.top, blkBottom: r.bottom, topEdge };
     }, longText2Blocks[0].id);
-    must(scrolled.blkTop < scrolled.headBottom && scrolled.blkBottom > scrolled.headBottom + 60, `Scrolled partway down opening paragraph (${JSON.stringify(scrolled)})`);
+    must(scrolled.blkTop < scrolled.topEdge && scrolled.blkBottom > scrolled.topEdge + 60, `Scrolled partway down opening paragraph (${JSON.stringify(scrolled)})`);
 
     await page.evaluate(() => { getSelection().removeAllRanges(); document.querySelector('.book.reading-now .column')?.focus({ preventScroll: true }); });
     await page.keyboard.press('e');
     await page.waitForSelector('.ex-card .ex-turn p', { timeout: 8000 });
 
-    const cardGeom = await page.evaluate(() => {
+    const cardGeom = await page.evaluate(async () => {
+      const { headSpace } = await import('/ui/js/head-space.js');
       const card = document.querySelector('.ex-card').getBoundingClientRect();
       const closeBtn = document.querySelector('.ex-card .ex-close').getBoundingClientRect();
-      const head = document.getElementById('head').getBoundingClientRect();
+      const topEdge = headSpace().top;
       const foot = document.querySelector('.read-foot').getBoundingClientRect();
-      return { card, closeBtn, head, foot };
+      return { card, closeBtn, topEdge, foot };
     });
-    must(cardGeom.card.top >= cardGeom.head.bottom - 1, `Card top must never clip behind #head (card.top=${cardGeom.card.top}, head.bottom=${cardGeom.head.bottom})`);
-    must(cardGeom.closeBtn.top >= cardGeom.head.bottom - 1, `Card close button must be fully below #head (close.top=${cardGeom.closeBtn.top}, head.bottom=${cardGeom.head.bottom})`);
+    must(cardGeom.card.top >= cardGeom.topEdge - 1, `Card top must never clip behind top edge (card.top=${cardGeom.card.top}, topEdge=${cardGeom.topEdge})`);
+    must(cardGeom.closeBtn.top >= cardGeom.topEdge - 1, `Card close button must be fully below top edge (close.top=${cardGeom.closeBtn.top}, topEdge=${cardGeom.topEdge})`);
     must(cardGeom.card.bottom <= cardGeom.foot.top + 2, `Card bottom stays above .read-foot (card.bottom=${cardGeom.card.bottom}, foot.top=${cardGeom.foot.top})`);
 
     // (3) Keep as note twice on the same book (first after brief, second after More) + a third time on a fresh selection: all 201, zero 409s!
@@ -708,14 +710,15 @@ try {
     await keepOnce();
 
     // (6a) Click empty left margin outside .ex-card (and clear of any .ex-sign) -> closes .ex-card and opens NO Ask composer.
-    const emptyLeftPoint = await page.evaluate(() => {
+    const emptyLeftPoint = await page.evaluate(async () => {
+      const { headSpace } = await import('/ui/js/head-space.js');
       const margin = document.querySelector('.book .margin.left').getBoundingClientRect();
-      const head = document.getElementById('head').getBoundingClientRect();
+      const topEdge = headSpace().top;
       const foot = document.querySelector('.read-foot').getBoundingClientRect();
       const x = Math.round(margin.left + margin.width * 0.5);
-      for (let y = Math.round(head.bottom + 20); y < Math.round(foot.top - 20); y += 16) {
+      for (let y = Math.round(topEdge + 20); y < Math.round(foot.top - 20); y += 16) {
         const hit = document.elementFromPoint(x, y);
-        if (hit && !hit.closest('.ex-card, .ex-sign, #head, .read-foot')) return { x, y };
+        if (hit && !hit.closest('.ex-card, .ex-sign, #head, #rail-edge, .read-foot')) return { x, y };
       }
       return { x: Math.round(margin.left + 8), y: Math.round(foot.top - 24) };
     });
@@ -835,9 +838,9 @@ try {
     await waitForCondition(async () => (await page.locator('.at-leaf.ex-leaf:not([hidden])').count()) === 0, 'Closed leaf with Esc', 4000);
     await assertSignVisible('right after Esc');
 
-    await page.click('a[href="#human-memory"]');
+    await nav.place(page, '#human-memory');
     await page.waitForFunction(() => location.hash.startsWith('#human-memory'), { timeout: 6000 });
-    await page.click('#back');
+    await nav.clickHead(page, '#back');
     await page.waitForSelector('.book.turned.spread .blk', { timeout: 10000 });
     await assertSignVisible('after going to Notes and pressing Back');
 
@@ -929,9 +932,9 @@ try {
     await page.waitForSelector(':is(.ex-card, .at-leaf.ex-leaf) .ex-follow', { timeout: 6000 });
     must(await page.inputValue(':is(.ex-card, .at-leaf.ex-leaf) .ex-follow') === draftMsg, 'Draft survived ×');
     // 4. Library and Back
-    await page.click('a[href="#library"]');
+    await nav.place(page, '#library');
     await page.waitForFunction(() => location.hash.startsWith('#library'), { timeout: 6000 });
-    await page.click('#back');
+    await nav.clickHead(page, '#back');
     await page.waitForSelector(`.ex-sign[data-explain="${jSignId}"] .ex-sign-btn`, { timeout: 8000 });
     await page.click(`.ex-sign[data-explain="${jSignId}"] .ex-sign-btn`);
     await page.waitForSelector(':is(.ex-card, .at-leaf.ex-leaf) .ex-follow', { timeout: 6000 });
@@ -1003,27 +1006,29 @@ try {
     await page.keyboard.press('Escape');
     await page.waitForSelector(`.book[data-text="${longTextId}"] .ex-sign[data-explain="${ch1SignId}"]`, { timeout: 5000 });
 
-    // Scroll down until Chapter 2 loads and is in view while ch1's sign sits right under #head.
-    await page.evaluate((id) => {
+    // Scroll down until Chapter 2 loads and is in view while ch1's sign sits right under the top edge.
+    await page.evaluate(async (id) => {
+      const { headSpace } = await import('/ui/js/head-space.js');
       const sc = document.querySelector('.reading-host > .page-run, .scroller');
       const sign = document.querySelector(`.ex-sign[data-explain="${id}"]`);
       if (sc && sign) {
         const sr = sign.getBoundingClientRect();
-        const head = document.getElementById('head')?.getBoundingClientRect();
-        sc.scrollTop += Math.max(0, sr.top - ((head?.bottom || 56) + 4));
+        const topEdge = headSpace().top;
+        sc.scrollTop += Math.max(0, sr.top - (topEdge + 4));
       }
     }, ch1SignId);
     await page.waitForTimeout(350);
     await page.click(`.ex-sign[data-explain="${ch1SignId}"] .ex-sign-btn`);
     await page.waitForSelector(':is(.ex-card, .at-leaf.ex-leaf) .ex-turn p', { timeout: 6000 });
-    const reopenState = await page.evaluate((text1) => {
+    const reopenState = await page.evaluate(async (text1) => {
+      const { headSpace } = await import('/ui/js/head-space.js');
       const card = document.querySelector('.ex-card, .at-leaf.ex-leaf');
-      const head = document.getElementById('head')?.getBoundingClientRect();
+      const topEdge = headSpace().top;
       const cr = card?.getBoundingClientRect();
       const inBook = card?.closest('.book')?.dataset.text || 'leaf';
-      return { top: cr?.top ?? -1, headBottom: head?.bottom ?? 0, inBook, text1 };
+      return { top: cr?.top ?? -1, topEdge, inBook, text1 };
     }, longTextId);
-    must(reopenState.top >= reopenState.headBottom - 2, `Reopened card must not hide behind #head (${JSON.stringify(reopenState)})`);
+    must(reopenState.top >= reopenState.topEdge - 2, `Reopened card must not hide behind top edge (${JSON.stringify(reopenState)})`);
     must(reopenState.inBook === longTextId || reopenState.inBook === 'leaf', `Reopened card must stay in ch1 or leaf, not ch2 (${JSON.stringify(reopenState)})`);
     await page.keyboard.press('Escape');
     await waitForCondition(async () => (await page.locator(':is(.ex-card, .at-leaf.ex-leaf):not([hidden])').count()) === 0, 'Closed reopened card', 4000);
