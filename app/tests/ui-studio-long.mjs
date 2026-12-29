@@ -27,6 +27,6 @@ await studioSuite(({ t, check, open, here, within }) => [
     const held = () => p.evaluate(() => document.activeElement.value || document.activeElement.textContent);
     await p.keyboard.press('Alt+g'); await p.getByRole('radio', { name: 'Codex' }).waitFor(); await p.getByRole('radio', { name: 'The whole draft' }).click(); await p.keyboard.type('Too '); await p.getByRole('radio', { name: 'Codex' }).click(); await p.keyboard.type('slow'); equal(await held(), 'Too slow', 'Edits');
     await p.getByRole('radio', { name: 'The whole draft' }).focus(); await p.keyboard.press('ArrowLeft'); equal(await held(), 'This chapter', 'by keyboard'); await p.keyboard.press('Escape');
-    await p.keyboard.press('Alt+k'); const who = p.locator('.thr-who'); await who.getByText('Codex').click(); await p.keyboard.type('Join '); await who.getByRole('switch', { name: 'Team', exact: true }).click(); await p.keyboard.type('them'); equal(await held(), 'Join them', 'Work'); ok(await who.getByRole('switch', { name: 'Team', exact: true }).getAttribute('aria-checked') === 'true', 'and the choice holds');
+    await p.keyboard.press('Alt+k'); const who = p.locator('.thr-who'); await who.getByText('Claude').click(); await p.keyboard.type('Join '); await who.getByRole('switch', { name: 'Team', exact: true }).click(); await p.keyboard.type('them'); equal(await held(), 'Join them', 'Work'); ok(await who.getByRole('switch', { name: 'Team', exact: true }).getAttribute('aria-checked') === 'true', 'and the choice holds');
   }),
 ]);
