@@ -2809,13 +2809,13 @@ export class ArchiveIndex extends EventEmitter {
       }
       return this._doTargetedSync(dirtySet, t0, clientId);
     }
-    if (this._coldIndexing.active && !opts.force) {
-      // While the cold-index worker owns `books/`, never walk `books/` a second time on the main thread.
-      return this._doTargetedSync(
-        new Set(['notes', 'manuscripts', 'memory/yours', 'memory/her', 'memory/agents', 'summons', 'state.json', ...untold]),
-        t0,
-        clientId
-      );
+    if (this._coldIndexing.active) {
+      // While the cold-index worker owns `books/`, never walk pre-existing unindexed books on the main thread.
+      // Forced syncs still check `books:meta` so newly added, modified, or removed books sync immediately
+      // while `_doTargetedSync` skips untouched books in `_coldBookDirs`.
+      const scopes = ['notes', 'manuscripts', 'memory/yours', 'memory/her', 'memory/agents', 'summons', 'state.json', ...untold];
+      if (opts.force) scopes.unshift('books:meta');
+      return this._doTargetedSync(new Set(scopes), t0, clientId);
     }
     // Nobody can say which files the watcher missed: a window reads again what it shows of these.
     if (missed) await notifySourceFileChanged(this.archiveDir);
