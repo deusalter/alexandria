@@ -6,6 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { openStudio, equal, ok } from './helpers/studio.mjs';
+import { nav } from './ui-harness.mjs';
 
 const t = await openStudio();
 const { check } = t.runner;
@@ -419,7 +420,7 @@ await check('immediate Back after typing + Ctrl+I (including 1s held-up save), l
     }
     await r.continue();
   });
-  await p.click('#back');
+  await nav.clickHead(p, '#back');
   // Even while the 1s save is still in flight, the dashboard must show the book rather than a heading over nothing
   await p.waitForSelector('.page.studio-table .tb-open-sheet', { timeout: 900 });
   ok(putSeen && !putDone, 'dashboard painted immediately while slow save was still in flight');

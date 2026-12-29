@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { openStudio, equal, ok } from './helpers/studio.mjs';
+import { nav } from './ui-harness.mjs';
 import { seedFolders } from './helpers/studio-folders.mjs';
 import { noteLabel, planningIndex } from '../ui/studio/table-notes.js';
 
@@ -20,9 +21,9 @@ await check('the last empty chapter stays small, and the book opens into its wor
   await p.setViewportSize({ width: 1920, height: 1080 });
   await p.goto(a.base + '/ui/index.html?theme=proof&light=night&nohint#studio/' + t.MS + '/02');
   await p.waitForSelector('.writing-page .cm-content');
-  await p.click('#places >> text=Library');
+  await nav.place(p, 'Library');
   await p.waitForSelector('.page.library');
-  await p.click('#places >> text=Studio');
+  await nav.place(p, 'Studio');
   await p.waitForSelector('.tb-folio');
   equal(await p.locator('.tb-open-sheet').getAttribute('data-n'), '1', 'the open page has words');
   equal(await p.locator('.tb-sheet').count(), 1, 'the opening is shown once');
@@ -76,15 +77,15 @@ await check('the book title leads home, Back keeps the caret, and only writing t
   await p.goBack();
   await p.waitForSelector(editor);
   equal(await head(), at, 'Back restores the same line and character');
-  await p.click('#places >> text=Library');
+  await nav.place(p, 'Library');
   await p.waitForSelector('.page.library');
-  await p.click('#places >> text=Studio');
+  await nav.place(p, 'Studio');
   await p.waitForSelector(editor);
   equal(await head(), at, 'writing today resumes');
-  await p.click('#places >> text=Library');
+  await nav.place(p, 'Library');
   await p.waitForSelector('.page.library');
   await p.evaluate(async id => (await import('/ui/js/store.js')).store.set('writtenDay.' + id, 'yesterday'), t.MS);
-  await p.click('#places >> text=Studio');
+  await nav.place(p, 'Studio');
   await p.waitForSelector('.tb-open-sheet');
   await p.close();
 });
@@ -107,9 +108,10 @@ await check('long names stay whole or end in dots, and small buttons can be pres
     await p.goto(a.base + '/ui/index.html?theme=proof&light=night&nohint#studio/' + t.MS + '/home');
     await p.waitForSelector('.tb-open-sheet');
     wrong.push(...await p.evaluate(size => {
-      const out = [], ways = [...document.querySelectorAll('.tb-ways .tb-way')];
-      if (!ways.some(x => x.textContent === 'Notes')) out.push(size + ' has no Notes');
-      for (const x of ways) { const high = x.getBoundingClientRect().height; if (high < 23.5) out.push(`${size} ${x.textContent} is ${Math.round(high)}px high`); }
+      const out = [], inRail = document.documentElement.dataset.nav === 'left' && document.documentElement.dataset.railFolded !== 'true';
+      const ways = [...document.querySelectorAll(inRail ? '#rail-here.is-studio .rh-pinned .rh-item' : '.tb-ways .tb-way')];
+      if (!ways.some(x => x.textContent.trim() === 'Notes')) out.push(size + ' has no Notes');
+      for (const x of ways) { const high = x.getBoundingClientRect().height; if (high < 23.5) out.push(`${size} ${x.textContent.trim()} is ${Math.round(high)}px high`); }
       for (const el of document.querySelectorAll('.tb-sheet-title')) {
         const css = getComputedStyle(el), text = el.textContent, words = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), r = document.createRange();
         if (css.textOverflow !== 'ellipsis' || el.getBoundingClientRect().right > innerWidth) out.push(size + ' is cut without dots: ' + text);

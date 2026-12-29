@@ -90,12 +90,13 @@ function byShelf(books) {
   ];
 }
 const everything = () => [...A.works, ...A.manuscripts];
+const isReading = w => !isManuscript(w) && (w.progress || 0) < 1 && (/reading/i.test(w.status || '') || w.progress > 0);
 /** What the shelf can be narrowed to. Only what would show something is offered. */
 function narrowings() {
   const named = [...new Set(A.works.flatMap(w => w.collections || []))].sort((a, b) => a.localeCompare(b));
   return [
     ['all', 'All books', () => true],
-    ['reading', 'Being read', w => /reading/i.test(w.status || '')],
+    ['reading', 'Being read', isReading],
     ['marked', 'Marked', w => w.annotationCount > 0],
     ['unread', 'Not opened yet', w => !isManuscript(w) && fresh(w)],
     ['mine', 'Manuscripts', isManuscript],

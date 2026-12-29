@@ -313,7 +313,7 @@ html[data-theme=proof] body:not([style*="--f-label"]) :is(
   .type-line, .type-line button:where(:not(.faces *)), .pp-tabs button,
   .lib-by, .lib-of, .lib-trace, .lib-index button, .ocr-notice, .original button,
   .he :is(.hr, .hw, .ho), .hand-part, .pp-foot, .pp-end, .pp-acts, .selbar, .selbar button,
-  .qbox-kind, .set-by
+  .qbox-kind, .set-by, .nc-move-acts .mbt
 ) { font-size: var(--pf-t2, 13px); }
 
 html[data-theme=proof] body:not([style*="--f-label"]) :is(
@@ -332,6 +332,10 @@ html[data-theme=proof][data-nav=left] body:not([style*="--f-label"]) #rail-here 
 
 html[data-theme=proof] body:not([style*="--f-label"]) :is(.primary, .mbt.main, .live-action) {
   font-size: var(--pf-t4, 18px);
+}
+html[data-theme=proof] body:not([style*="--f-label"]) .nc-move-acts .mbt {
+  font-size-adjust: none;
+  font-size: var(--pf-t2, 13px);
 }
 
 html[data-theme=proof] body:not([style*="--f-label"]) .book .text-head .chap { font-size: var(--pf-rt3, 15px); }

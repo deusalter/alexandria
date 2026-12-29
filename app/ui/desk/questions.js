@@ -145,13 +145,17 @@ export async function makeQuestions(o) {
   // ---- what is written stands where it is read ----
   function words(n, cls, name, after) {
     const t = h('textarea', { class: 'ask-words ' + cls, rows: 1, 'aria-label': name, spellcheck: 'true', 'data-key': n.kind + ':' + n.id }), quote = n.kind === 'evidence' && n.links?.find((l) => l.quote)?.quote, k = t.dataset.key, was = () => n.id ? has(n) : n.title; t.defaultValue = was();
+    t.dataset.baseTitle = n.title || '';
+    t.dataset.baseUpdated = n.updated || '';
     // The line as it stands on the page now: it may have been drawn again since.
-    const line = () => root.querySelector(`textarea[data-key="${CSS.escape(k)}"]`), settle = () => { writing.delete(n.id); const l = line(); if (l) { const v = l.value; l.defaultValue = was(); l.value = v; } };
+    const line = () => root.querySelector(`textarea[data-key="${CSS.escape(k)}"]`), settle = () => { writing.delete(n.id); const l = line(); const cur = notes.find((y) => y.id === n.id) || n; if (l) { const v = l.value; l.defaultValue = was(); l.value = v; l.dataset.baseTitle = cur.title || ''; l.dataset.baseUpdated = cur.updated || ''; } };
     const keep = () => {
       const v = t.value.replace(/\s*\n\s*/g, ' ').trim(), old = was(); if (v === old || !n.id) return; if (!v && !quote) { t.value = old; return; }
       const before = v ? null : gone, there = { ...open }, its = lost, key = mine(k), nth = (tries.get(key) || 0) + 1, last = () => tries.get(key) === nth; tries.set(key, nth); writing.set(n.id, v || quote); refused.delete(key); its.delete(k); going.add(t); after?.(v);
       // What comes back for words you have changed again since says nothing any more.
-      change(n, { title: v || quote }).finally(() => going.delete(t)).then(() => {
+      const baseTitle = t.dataset.baseTitle ?? (n.title || '');
+      const baseUpdated = t.dataset.baseUpdated ?? (n.updated || '');
+      change(n, { title: v || quote, expectedTitle: baseTitle, ...(baseUpdated ? { expectedUpdated: baseUpdated } : {}) }).finally(() => going.delete(t)).then(() => {
         if (its.get(k) === v) its.delete(k); if (!last()) return; settle(); after?.(v); if (v) return;
         noting[line() === document.activeElement ? 'add' : 'delete'](n.id); /* you may be in it again, writing another */ gone = { note: { id: n.id, title: old }, was: there, before: gone || before }; const nowhere = document.activeElement === document.body; again('', () => false).then(() => { if (dead) return; tell(); if (nowhere) say.querySelector('button')?.focus(); });
       }, (e) => { if (!last()) return; settle(); if (v) { refused.add(key); if (dead || !line()) its.set(k, v); } if (dead) return; after?.(was()); if (v) return; if (its.get(k) === '') its.delete(k); if (before && !gone) { gone = before; tell('It could not be kept. ' + e.message); } const l = line(); if (!l) return; /* a note that could not go is there as it was */ if (!l.value.trim()) l.value = was(); if (document.activeElement === document.body) { l.focus(); l.setSelectionRange(l.value.length, l.value.length); } });
@@ -241,8 +245,8 @@ export async function makeQuestions(o) {
   // Drawing takes the focus away for a moment; that is not you leaving a line. A button you are at is found again by what it is.
   const mark = (x) => [side.contains(x), x.classList[0], x.dataset.id ?? x.textContent, x.closest('[data-one]')?.dataset.one].join(' ');
   function draw() {
-    const kept = [...root.querySelectorAll('textarea')].filter((t) => !t.readOnly && t.value !== t.defaultValue).map((t) => ({ key: t.dataset.key, value: t.value, waits: changed(t) })), at = document.activeElement, key = at?.dataset?.key, sel = key && [at.selectionStart, at.selectionEnd], on = !key && at !== root && root.contains(at) ? mark(at) : '';
-    for (const k of kept) if (k.value.trim() && k.key.startsWith('evidence:')) noting.add(k.key.slice(9)); drawing = true; lay(); drawing = false; for (const k of kept) { const t = root.querySelector(`textarea[data-key="${CSS.escape(k.key)}"]`); if (t) t.value = k.value; else if (k.waits && k.value.trim()) lost.set(k.key, asKept(k.value)); /* one you emptied and left is on its way already, and nothing waits for you in it */ }
+    const kept = [...root.querySelectorAll('textarea')].filter((t) => !t.readOnly && t.value !== t.defaultValue).map((t) => ({ key: t.dataset.key, value: t.value, waits: changed(t), baseTitle: t.dataset.baseTitle, baseUpdated: t.dataset.baseUpdated })), at = document.activeElement, key = at?.dataset?.key, sel = key && [at.selectionStart, at.selectionEnd], on = !key && at !== root && root.contains(at) ? mark(at) : '';
+    for (const k of kept) if (k.value.trim() && k.key.startsWith('evidence:')) noting.add(k.key.slice(9)); drawing = true; lay(); drawing = false; for (const k of kept) { const t = root.querySelector(`textarea[data-key="${CSS.escape(k.key)}"]`); if (t) { t.value = k.value; if (k.baseTitle !== undefined) t.dataset.baseTitle = k.baseTitle; if (k.baseUpdated !== undefined) t.dataset.baseUpdated = k.baseUpdated; } else if (k.waits && k.value.trim()) lost.set(k.key, asKept(k.value)); /* one you emptied and left is on its way already, and nothing waits for you in it */ }
     for (const [key, value] of lost) { const t = root.querySelector(`textarea[data-key="${CSS.escape(key)}"]`); if (t && t.value === t.defaultValue) { t.value = value; lost.delete(key); if (refused.has(mine(key)) && !say.textContent) tell('It could not be kept.'); } }
     if (key) { const t = root.querySelector(`textarea[data-key="${CSS.escape(key)}"]`); if (t) { t.focus({ preventScroll: true }); t.setSelectionRange(...sel); } }
     if (on && document.activeElement === document.body) [...root.querySelectorAll('button, a')].find((x) => !x.hidden && mark(x) === on)?.focus({ preventScroll: true });
@@ -294,10 +298,18 @@ export async function makeQuestions(o) {
       if (kind === 'question' || kind === 'claim' || kind === 'evidence') {
         const n = notes.find((x) => x.id === rest);
         if (!n || v === (called(n) || '').trim()) continue;
-        const bodyStr = JSON.stringify({ title: v });
-        if (bodyStr.length < 60000) {
+        const baseTitle = t.dataset.baseTitle ?? (n.title || '');
+        const baseUpdated = t.dataset.baseUpdated ?? (n.updated || '');
+        const patch = {
+          title: v,
+          expectedTitle: baseTitle,
+          ...(baseUpdated ? { expectedUpdated: baseUpdated } : {}),
+        };
+        if (JSON.stringify(patch).length < 60000) {
           t.defaultValue = v;
-          o.api('PATCH', url(n.id), { title: v }, { keepalive: true }).catch(() => {});
+          o.api('PATCH', url(n.id), patch, { keepalive: true })
+            .then((res) => { if (res?.note) { Object.assign(n, res.note); t.dataset.baseTitle = res.note.title || ''; t.dataset.baseUpdated = res.note.updated || ''; } })
+            .catch(() => {});
         }
       } else {
         let payload = null;

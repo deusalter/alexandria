@@ -682,7 +682,10 @@ export function mountDetails(page, app, w) {
     const before = Object.fromEntries(Object.keys(patch).map(k => [k, w[k]]));
     for (const x of everyCopy()) Object.assign(x, patch);
     const unsay = patch.status && youSay(A.get(w.id) || w, patch.status);
-    const send = () => api('PATCH', '/api/works/' + encodeURIComponent(w.id), patch, opts);
+    const expected = opts?.expected || (opts?.keepalive ? Object.fromEntries(Object.keys(patch).map(k => [k, before[k] === undefined ? null : before[k]])) : null);
+    const body = expected ? { ...patch, expected } : patch;
+    const reqOpts = opts?.keepalive ? { keepalive: true } : undefined;
+    const send = () => api('PATCH', '/api/works/' + encodeURIComponent(w.id), body, reqOpts);
     const req = (opts?.keepalive || !writing) ? send() : writing.then(send);
     const done = req.then(({ work }) => {
       for (const x of everyCopy()) { for (const k of KEPT) if (k in work) x[k] = work[k]; nameless(x); tell(x); }
@@ -729,7 +732,7 @@ export function mountDetails(page, app, w) {
     if (value === noteKept) return true;
     const before = noteKept; noteKept = value;
     try {
-      await write({ note: value }, opts);
+      await write({ note: value }, { ...opts, expected: { note: before } });
       if (undone) noteSay('Undone');
       else noteSay('Saved', 'Undo', () => { noteBox.value = noteWas; noteBox.dispatchEvent(new Event('input')); keepNote({ undone: true }); noteBox.focus(); });
       return true;

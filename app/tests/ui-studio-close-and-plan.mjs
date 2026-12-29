@@ -390,6 +390,7 @@ await studioSuite(({ t, check, open, here }) => [
           const sr = slot?.getBoundingClientRect();
           const tr = ta?.getBoundingClientRect();
           const head = document.querySelector('#head')?.getBoundingClientRect();
+          const topEdge = document.documentElement.dataset.nav === 'left' ? 0 : (head?.bottom || 0);
           const scroller = AX.state.page.view.scrollDOM.getBoundingClientRect();
           const log = window.__scrollLog || [];
           // Check monotonic (never jumps one way and back) and at most 1 scroll event when connected
@@ -399,13 +400,13 @@ await studioSuite(({ t, check, open, here }) => [
             if ((d1 > 2 && d2 < -2) || (d1 < -2 && d2 > 2)) reversals++;
           }
           return {
-            inSight: Boolean(sr && head && sr.top >= head.bottom - 1 && sr.top >= scroller.top - 1 && sr.bottom <= scroller.bottom + 1),
-            taInSight: Boolean(tr && head && tr.top >= head.bottom && tr.bottom <= scroller.bottom),
+            inSight: Boolean(sr && sr.top >= topEdge - 1 && sr.top >= scroller.top - 1 && sr.bottom <= scroller.bottom + 1),
+            taInSight: Boolean(tr && tr.top >= topEdge && tr.bottom <= scroller.bottom),
             focused: document.activeElement === ta,
             scrollEvents: log.length,
             reversals,
             sr: sr ? { top: Math.round(sr.top), bottom: Math.round(sr.bottom) } : null,
-            headBottom: Math.round(head?.bottom || 0),
+            headBottom: Math.round(topEdge),
           };
         });
         ok(opened.inSight && opened.taInSight && opened.focused, `${theme}/${spotLabel}: Plan card open in sight below bar with caret (${JSON.stringify(opened)})`);

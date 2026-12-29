@@ -242,6 +242,39 @@ try {
     must(read('Inbox/Gamma.md') === '# Gamma\n\nThird draft.\n', 'Gamma content changed after slowed trash + Undo');
   });
 
+  await runner.check('Move inside the left bar gives the note name its own line, keeps Cancel clear of the right edge, and never overlaps Find folder', async () => {
+    put('Inbox/Lantern Draft.md', '# Lantern Draft\n\nOil lasted six hours.\n');
+    must((await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers })).ok, 'tree sync failed');
+    for (const [theme, light, w, h] of [['proof', 'night', 1920, 1080], ['mordant', 'day', 1280, 800]]) {
+      await page.setViewportSize({ width: w, height: h });
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=${theme}&light=${light}#human-memory/n/Inbox/Lantern%20Draft.md`);
+      await page.waitForSelector('.ns-head .nc-more');
+      await page.click('.ns-head .nc-more');
+      await page.getByRole('menuitem', { name: 'Move', exact: true }).click();
+      await page.waitForSelector('#rail-here .nc-top-move');
+      await page.evaluate(() => document.fonts.ready);
+      const got = await page.evaluate(() => {
+        const rail = document.querySelector('#head').getBoundingClientRect();
+        const nameEl = document.querySelector('#rail-here .nc-moving');
+        const name = nameEl.getBoundingClientRect();
+        const acts = document.querySelector('#rail-here .nc-move-acts').getBoundingClientRect();
+        const dest = document.querySelector('#rail-here .nc-dest-wrap').getBoundingClientRect();
+        const cancel = [...document.querySelectorAll('#rail-here .nc-move-acts button')].find(b => b.textContent.trim() === 'Cancel').getBoundingClientRect();
+        return {
+          nameTruncated: nameEl.scrollWidth > nameEl.clientWidth + 1,
+          nameAboveActs: name.bottom <= acts.top + 1,
+          actsAboveDest: acts.bottom <= dest.top + 1,
+          cancelRightGap: Math.round(rail.right - cancel.right),
+        };
+      });
+      must(!got.nameTruncated, `${theme} ${w}x${h}: note name truncated`);
+      must(got.nameAboveActs, `${theme} ${w}x${h}: note name did not sit on its own line above buttons`);
+      must(got.actsAboveDest, `${theme} ${w}x${h}: move actions overlapped Find folder`);
+      must(got.cancelRightGap >= 12, `${theme} ${w}x${h}: Cancel too close to rail right edge (${got.cancelRightGap}px)`);
+      await page.locator('#rail-here .nc-move-acts button', { hasText: 'Cancel' }).click();
+    }
+  });
+
   await runner.check('no page errors', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   if (browser) await browser.close();
