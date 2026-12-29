@@ -445,6 +445,56 @@ try {
     await p.waitForFunction(() => document.querySelector('.word-leaf .lw-folder').textContent === '<archive>/dictionaries/de');
     equal(sent, [{ language: 'de' }, { language: 'de' }], 'and where nothing opens it, the path is said');
   });
+
+  await check('after More on a multi-entry word, the leaf ends cleanly at a whole entry and scrolls with edge fades', async () => {
+    const p = await t.page('#reader/t-moby-dick-1', { w: 1920, h: 1080 });
+    if (!(await p.locator('.book.turned.spread').count())) {
+      await p.click('.read-foot button:text-is("Pages")');
+    }
+    await p.waitForSelector('.book.turned.spread');
+    await lookUp(p, 't-moby-dick-1:1', 'prevent');
+    await p.click(`${leaf} .lw-more`);
+    await p.waitForFunction(() => document.querySelectorAll('.word-leaf:not([hidden]) .lw-entry').length >= 2);
+    const snap = await p.evaluate(() => {
+      const body = document.querySelector('.word-leaf:not([hidden]) .lf-body');
+      const br = body.getBoundingClientRect();
+      const entries = [...body.querySelectorAll('.lw-entry')];
+      const e1 = entries[0].getBoundingClientRect();
+      const e2Head = (entries[1].querySelector('.lw-head, .lw-body') || entries[1]).getBoundingClientRect();
+      const cs = getComputedStyle(body);
+      return {
+        scrolls: body.scrollHeight > body.clientHeight + 2,
+        scrollTop: body.scrollTop,
+        topFade: body.hasAttribute('data-scroll-top'),
+        bottomFade: body.hasAttribute('data-scroll-bottom'),
+        mask: cs.maskImage || cs.webkitMaskImage || '',
+        e1Fits: e1.bottom <= br.bottom + 1,
+        e2NotCutAtBottom: e2Head.top >= br.bottom - 1,
+      };
+    });
+    ok(snap.scrolls, 'expanded multi-entry leaf scrolls');
+    equal(snap.topFade, false, 'no top fade before scrolling');
+    equal(snap.bottomFade, true, 'bottom fade signals more entries below');
+    ok(snap.mask.includes('linear-gradient'), 'scroll edge fade uses mask-image: ' + snap.mask);
+    ok(snap.e1Fits, 'first entry fits whole inside the leaf');
+    ok(snap.e2NotCutAtBottom, 'second entry is not cut mid-entry at the bottom');
+
+    const afterScroll = await p.evaluate(() => {
+      const body = document.querySelector('.word-leaf:not([hidden]) .lf-body');
+      body.scrollTop = 260;
+      body.dispatchEvent(new Event('scroll'));
+      const mid = { top: body.hasAttribute('data-scroll-top'), bottom: body.hasAttribute('data-scroll-bottom') };
+      body.scrollTop = body.scrollHeight;
+      body.dispatchEvent(new Event('scroll'));
+      const end = { top: body.hasAttribute('data-scroll-top'), bottom: body.hasAttribute('data-scroll-bottom') };
+      return { mid, end };
+    });
+    equal(afterScroll.mid.top, true, 'top fade appears once scrolled down');
+    equal(afterScroll.mid.bottom, true, 'bottom fade remains while more content lies below');
+    equal(afterScroll.end.top, true, 'top fade stays at the bottom of the scroll');
+    equal(afterScroll.end.bottom, false, 'bottom fade clears at the end of the scroll');
+    await p.keyboard.press('Escape');
+  });
 } finally {
   await t.finish();
 }
