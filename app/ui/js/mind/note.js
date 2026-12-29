@@ -259,20 +259,23 @@ export async function note(P, at) {
     away = false, // you went to another page,
     left = false; // and its last words were sent
   P.save = () => (clearTimeout(timer), inTurn(() => (untitled ? rename() : write()))); // it moves with the name it gets
-  const inTurn = act => {
+  const inTurn = (act, { sync = false } = {}) => {
     under++;
-    return (busy = (busy || Promise.resolve())
-      .then(act)
+    const job = busy ? busy.then(act) : (sync ? (async () => act())() : Promise.resolve().then(act));
+    const cur = job
       .catch(failed)
       .finally(() => {
         under--;
+        if (busy === cur) busy = null;
         if (left && safe()) finish();
-      }));
+      });
+    busy = cur;
+    return cur;
   };
-  function save() {
+  function save(opts) {
     clearTimeout(timer);
     pace.since = 0;
-    return inTurn(write);
+    return inTurn(() => write(opts), { sync: Boolean(opts?.keepalive) });
   }
   /* Its folder, or the note itself, took another name while it was open: from now on it is saved there. */
   P.shift = () => inTurn(shift);
@@ -334,20 +337,23 @@ export async function note(P, at) {
     nowOpen()?.redrawColumn?.(reload);
   }
   /* Saves what is on the page. If the file changed somewhere else meanwhile, both versions are kept, and the page is yours. */
-  async function write() {
+  async function write(opts = {}) {
     if (moves.any()) await shift();
     pace.since = 0;
     const text = body.text();
-    if (!P.path) return make(text);
+    if (!P.path) return make(text, opts);
     if (text === saved) return;
     try {
       sent = text;
-      const s = await api('PUT', '/api/notes/file', {
+      const payload = {
         path: P.path,
         content: text,
         expectedMtimeMs: mtime,
         ...(rev ? { expectedRev: rev } : {}),
-      }).finally(() => (sent = null));
+      };
+      const ka = Boolean(opts.keepalive && JSON.stringify(payload).length < 60000);
+      if (ka) keepaliveSent = 'PUT:' + P.path + ':' + text;
+      const s = await api('PUT', '/api/notes/file', payload, ka ? { keepalive: true } : undefined).finally(() => (sent = null));
       late = false;
       mtime = s.note.mtimeMs;
       rev = s.note.rev || null;
@@ -494,12 +500,18 @@ export async function note(P, at) {
     return api('POST', '/api/notes/beside', { path: P.path, content: text, closed });
   }
   /** The first words of a new note make its file. */
-  async function make(text) {
+  async function make(text, opts = {}) {
     let asked = title.value,
       named = true;
     const name = fileName(asked);
     if (blank(text) && !name) return;
-    const post = title => ((sent = text), api('POST', '/api/notes/file', { folder: P.folder, title, content: text, ...(chosen ? { filing: hints() } : { sortInto: true, project: P.project, ...hints() }) }));
+    const post = title => {
+      const payload = { folder: P.folder, title, content: text, ...(chosen ? { filing: hints() } : { sortInto: true, project: P.project, ...hints() }) };
+      const ka = Boolean(opts.keepalive && JSON.stringify(payload).length < 60000);
+      if (ka) keepaliveSent = 'POST:' + P.folder + ':' + title + ':' + text;
+      sent = text;
+      return api('POST', '/api/notes/file', payload, ka ? { keepalive: true } : undefined);
+    };
     let made;
     try {
       made = await post(name)
@@ -966,11 +978,14 @@ export async function note(P, at) {
       return safe();
     }),
   );
-  /* The window closes: the last words go with it, or it waits for them. */
-  const leaving = e => {
+  /* The window closes or hides: the last words go with it, or it waits for them. */
+  let keepaliveSent = null;
+  const flushLeaving = (e, { allowPrompt = false } = {}) => {
     const text = body.text();
-    if (safe() && (sent === null || sent === text)) {
-      if (isEmptyDraft()) {
+    const renamedTo = P.path && newPath();
+    if (safe() && (sent === null || sent === text) && !renamedTo) {
+      if (isEmptyDraft() && P.path && keepaliveSent !== 'DELETE:' + P.path) {
+        keepaliveSent = 'DELETE:' + P.path;
         const qs = new URLSearchParams({ path: P.path });
         if (rev) qs.set('expectedRev', rev);
         else if (mtime != null) qs.set('expectedMtimeMs', String(mtime));
@@ -979,25 +994,79 @@ export async function note(P, at) {
       return; // words you took back while they were on their way would be there again
     }
     const older = under; // what is on its way holds fewer words than this, so these cannot follow it blindly
-    save();
-    if (older || late || text.length > 15000 || !P.path) return e.preventDefault();
-    const last = JSON.stringify({
-      path: P.path,
-      content: text,
-      expectedMtimeMs: mtime,
-      ...(rev ? { expectedRev: rev } : {}),
-      closed,
-      beside: true, // when it changed somewhere else, nobody is here any more to keep yours
-    });
-    fetch('/api/notes/file', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: last, keepalive: true }).catch(
-      () => {},
-    );
+    clearTimeout(timer);
+    if (!P.path) {
+      const name = fileName(title.value);
+      if (blank(text) && !name) return;
+      const payload = { folder: P.folder, title: name, content: text, ...(chosen ? { filing: hints() } : { sortInto: true, project: P.project, ...hints() }) };
+      const bodyStr = JSON.stringify(payload);
+      const sig = 'POST:' + P.folder + ':' + name + ':' + text;
+      if (!older && !late && bodyStr.length < 60000) {
+        if (keepaliveSent !== sig) {
+          keepaliveSent = sig;
+          fetch('/api/notes/file', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: bodyStr, keepalive: true }).catch(() => {});
+        }
+      } else {
+        save();
+      }
+      if (allowPrompt && e) e.preventDefault();
+      return;
+    }
+    const needBody = !safe() || (sent !== null && sent !== text);
+    if (needBody) {
+      if (older || late || text.length > 15000) {
+        save();
+        if (allowPrompt && e) e.preventDefault();
+        return;
+      }
+      const sig = 'PUT:' + P.path + ':' + text;
+      if (keepaliveSent !== sig) {
+        keepaliveSent = sig;
+        const last = JSON.stringify({
+          path: P.path,
+          content: text,
+          expectedMtimeMs: mtime,
+          ...(rev ? { expectedRev: rev } : {}),
+          closed,
+          beside: true, // when it changed somewhere else, nobody is here any more to keep yours
+        });
+        fetch('/api/notes/file', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: last, keepalive: true }).catch(
+          () => {},
+        );
+      }
+    }
+    if (renamedTo) {
+      const moveSig = 'MOVE:' + P.path + ':' + renamedTo;
+      if (keepaliveSent !== moveSig) {
+        keepaliveSent = moveSig;
+        fetch('/api/notes/move', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ from: P.path, to: renamedTo, updateLinks: true }),
+          keepalive: true,
+        }).catch(() => {});
+      }
+    }
   };
-  addEventListener('beforeunload', leaving);
+  const onBeforeUnload = e => flushLeaving(e, { allowPrompt: true });
+  const onPageHide = e => flushLeaving(e, { allowPrompt: false });
+  const onVis = () => {
+    if (document.visibilityState !== 'hidden') return;
+    if (!safe() || (P.path && newPath())) {
+      clearTimeout(timer);
+      if (P.path && newPath()) inTurn(() => rename(false, { keepOnFail: true }));
+      else save({ keepalive: true });
+    }
+  };
+  addEventListener('beforeunload', onBeforeUnload);
+  addEventListener('pagehide', onPageHide);
+  document.addEventListener('visibilitychange', onVis);
   function finish() {
     done();
     back?.();
-    removeEventListener('beforeunload', leaving);
+    removeEventListener('beforeunload', onBeforeUnload);
+    removeEventListener('pagehide', onPageHide);
+    document.removeEventListener('visibilitychange', onVis);
   }
 }
 /** A drawing takes the whole table. False when it cannot be read: then it is a note like any other. */

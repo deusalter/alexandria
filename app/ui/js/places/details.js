@@ -676,13 +676,15 @@ export function mountDetails(page, app, w) {
   }
 
   // ---- Shared work writer (used by both the on-page note and Edit details) ----
-  let writing = Promise.resolve();
+  let writing = null;
   const everyCopy = () => new Set([w, A.get(w.id) || w]);
   const write = (patch, opts) => {
     const before = Object.fromEntries(Object.keys(patch).map(k => [k, w[k]]));
     for (const x of everyCopy()) Object.assign(x, patch);
     const unsay = patch.status && youSay(A.get(w.id) || w, patch.status);
-    const done = writing.then(() => api('PATCH', '/api/works/' + encodeURIComponent(w.id), patch, opts)).then(({ work }) => {
+    const send = () => api('PATCH', '/api/works/' + encodeURIComponent(w.id), patch, opts);
+    const req = (opts?.keepalive || !writing) ? send() : writing.then(send);
+    const done = req.then(({ work }) => {
       for (const x of everyCopy()) { for (const k of KEPT) if (k in work) x[k] = work[k]; nameless(x); tell(x); }
       emit('archive:changed', { changes: [{ kind: 'work', action: 'change', id: w.id }] });
       if (!dead) { editSheet.refresh(); rebuildData(); renderAll(); }
@@ -691,7 +693,9 @@ export function mountDetails(page, app, w) {
       for (const x of everyCopy()) { for (const k in before) if (x[k] === patch[k]) x[k] = before[k]; if (unsay) tell(x); }
       throw e;
     });
-    writing = done.catch(() => {});
+    const cur = done.catch(() => {});
+    writing = cur;
+    cur.finally(() => { if (writing === cur) writing = null; });
     return done;
   };
 
@@ -1686,7 +1690,9 @@ export function mountDetails(page, app, w) {
   const offChanged = on('archive:changed', () => { rebuildData(); renderAll(); editSheet.refresh(); });
 
   const leaving = () => { keepNote({ keepalive: true }); editSheet.keepAll({ keepalive: true }); };
+  const onVis = () => { if (document.visibilityState === 'hidden') leaving(); };
   addEventListener('pagehide', leaving);
+  document.addEventListener('visibilitychange', onVis);
 
   app.onKey(['Escape'], () => {
     if (editSheet.isOpen()) editSheet.close();
@@ -1705,6 +1711,7 @@ export function mountDetails(page, app, w) {
       offTheme();
       offChanged();
       removeEventListener('pagehide', leaving);
+      document.removeEventListener('visibilitychange', onVis);
       keepNote();
       editSheet.destroy();
     },
