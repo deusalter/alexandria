@@ -838,15 +838,15 @@ try {
     await page.locator('#places a[href="#library"]').click();
     await page.waitForSelector('.page.library .shelf [id^="book-"]', { timeout: 15000 });
     await page.evaluate(() => window.AX.go('#library/ms-sixty-chapters'));
-    await page.waitForSelector('.lib-hand .primary', { timeout: 8000 });
+    await page.waitForSelector('.page.library .shelf #book-ms-sixty-chapters', { timeout: 8000 });
     await page.waitForFunction(() => !document.documentElement.dataset.railFolded);
     await startWatch();
-    await page.locator('.lib-hand .primary').click();
+    await page.locator('#book-ms-sixty-chapters').click();
     await finishAndCheck('from Library', false);
 
     // 2. From Search (starting folded in Reader): open a Studio chapter
     await page.evaluate(h => window.AX.go(h), `#reader/${firstTextId}`);
-    await page.waitForSelector('.page.reader .book .blk', { timeout: 15000 });
+    await page.waitForSelector('.book .blk', { timeout: 15000 });
     await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
     await startWatch();
     await page.keyboard.press('Control+k');
@@ -859,9 +859,9 @@ try {
     await page.evaluate(() => window.AX.go('#human-memory'));
     await page.waitForSelector('#rail-here.is-notes > .nt-col', { timeout: 15000 });
     await page.waitForFunction(() => !document.documentElement.dataset.railFolded);
-    await page.waitForSelector('#places a.place-resume[href^="#studio/"]', { timeout: 8000 });
+    await page.waitForSelector('#places .rail-resume[data-resume="studio"]:not([hidden])', { timeout: 8000 });
     await startWatch();
-    await page.locator('#places a.place-resume[href^="#studio/"]').click();
+    await page.locator('#places .rail-resume[data-resume="studio"]').click();
     await finishAndCheck('from Notes', false);
 
     // 4. From the bar itself (Studio dashboard -> chapter in #rail-here)
