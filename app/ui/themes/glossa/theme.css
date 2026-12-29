@@ -514,6 +514,7 @@ html[data-theme=glossa] .mind .ns-title { padding-top: .16em; margin-top: -.16em
     --text: min(calc(800 * var(--u)), calc(100% - 244 * var(--u) - var(--s-6)));
     & > .nt-side { display: none; }
     & > .nt-leaf { grid-column: 2 / -1; box-shadow: -1px 0 0 var(--rule), -3px 0 0 var(--ground), -4px 0 0 var(--gl-faint); }
+    &:not(:has(> .nt-col)) > .nt-leaf { grid-column: 1 / -1; }
     & > .nt-leaf::after { content: ""; position: absolute; left: var(--text); inset-block: 0; width: 1px; background: var(--rule); box-shadow: 2px 0 0 var(--ground), 3px 0 0 var(--gl-faint); pointer-events: none; }
     & .fp { display: grid; grid-template-columns: var(--text) minmax(0, 1fr); grid-auto-rows: max-content; align-content: start; padding-right: 0; }
     & .fp > * { grid-column: 1; margin-right: var(--s-6); }
