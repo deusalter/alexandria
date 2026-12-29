@@ -654,11 +654,12 @@ const everything = () => [...(A.works || []), ...(A.manuscripts || [])];
 const openedWhen = w => Math.max(store.when('place.' + w.id), store.when('last.' + w.id));
 const isFresh = w => !openedWhen(w) && !w.lastOpened && !w.progress && !w.timesRead && !/read/i.test(String(w.status || '').replace('unread', ''));
 
+const isReading = w => !isManuscript(w) && (w.progress || 0) < 1 && (/reading/i.test(w.status || '') || w.progress > 0);
 function libraryNarrowings() {
   const named = [...new Set((A.works || []).flatMap(w => w.collections || []))].sort((a, b) => a.localeCompare(b));
   return [
     ['all', 'All books', () => true],
-    ['reading', 'Being read', w => /reading/i.test(w.status || '') || (w.progress > 0 && w.progress < 1)],
+    ['reading', 'Being read', isReading],
     ['marked', 'Marked', w => w.annotationCount > 0],
     ['unread', 'Not opened yet', w => !isManuscript(w) && isFresh(w)],
     ['mine', 'Manuscripts', isManuscript],
@@ -679,7 +680,12 @@ const LIBRARY_ORDERS = [
 function drawLibraryRail(host) {
   const r = state.route;
   const curShow = r.surface === 'your-reading' ? 'your-reading' : r.arg === 'waiting' ? 'waiting' : store.get('libShow', 'all');
-  const curSort = hand.layout.libraryOrder || store.get('libSort', null) || (everything().length > 6 || (A.works || []).some(w => w.progress > 0 && w.progress < 1) ? 'room' : 'opened');
+  const orders = LIBRARY_ORDERS.filter(([id]) => id !== 'opened' || everything().some(openedWhen));
+  const orderIds = orders.map(([id]) => id);
+  const usual = everything().length > 6 || (A.works || []).some(w => w.progress > 0 && w.progress < 1)
+    ? 'room'
+    : (orderIds.includes('opened') ? 'opened' : 'acquired');
+  const curSort = [hand.layout.libraryOrder, store.get('libSort', null), usual].find(k => orderIds.includes(k)) || orderIds[0];
   const shows = libraryNarrowings();
 
   const pickShow = (id) => {
@@ -728,7 +734,6 @@ function drawLibraryRail(host) {
     }, 'Your reading'),
   );
 
-  const orders = LIBRARY_ORDERS.filter(([id]) => id !== 'opened' || everything().some(openedWhen));
   const orderGroup = h('div', { class: 'rh-group' },
     h('h2', { class: 'rh-label' }, 'Order'),
     ...orders.map(([id, name]) => h('button', {
