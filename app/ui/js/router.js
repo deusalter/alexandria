@@ -237,7 +237,11 @@ export function goPlace(id) {
     return;
   }
   if (id === 'library' && r?.surface === 'library' && !r.arg) { focusPage(); return; }
-  if (id === 'reader' && r?.surface === 'reader') { focusPage(); return; }
+  if (id === 'reader' && r?.surface === 'reader') {
+    const cur = r.arg && known(r.arg);
+    const work = cur ? ((cur.workId && A.get(cur.workId)) || cur) : null;
+    if (!work?.guide) { focusPage(); return; }
+  }
   if (id === 'graph' && r?.surface === 'graph' && !r.arg && !r.query.size) { focusPage(); return; }
   if (id === 'settings' && r?.surface === 'settings') {
     if (r.arg === 'keys') return go('#settings/about');
