@@ -172,6 +172,10 @@ export function explainGloss(s, onOpen) {
  *   onClose       `({ outside, from }) => void`
  */
 export function openExplain(opts = {}) {
+  if (active && opts.saved?.id && active.id === opts.saved.id && opts.from?.closest?.('.ex-sign.is-sign-open')) {
+    active.close({ reason: 'toggle' });
+    return null;
+  }
   if (active) active.close({ reason: 'replace', silent: true });
 
   const {
@@ -212,9 +216,21 @@ export function openExplain(opts = {}) {
   const scale = flow?.geo?.scale || 1;
   const marginW = margin?.width || 0;
   const minMargin = Math.round(WIDE_MARGIN * scale);
-  const marginCrowded = Boolean(spread && marginEl && (marginEl.classList.contains('brim') || [...marginEl.children].filter((el) => !el.hidden).length >= 3));
+  const boxNow = boundsFn?.();
+  const viewTop = boxNow ? boxNow.top : 12;
+  const viewBottom = boxNow ? boxNow.bottom : window.innerHeight - 12;
+  const otherMarginEls = marginEl
+    ? [...marginEl.children].filter((el) => !el.hidden && (!saved?.id || el.dataset?.explain !== saved.id))
+    : [];
+  const inViewMarginEls = spread
+    ? otherMarginEls
+    : otherMarginEls.filter((el) => {
+        const r = el.getBoundingClientRect();
+        return r.height > 0 && r.bottom > viewTop && r.top < viewBottom;
+      });
+  const marginCrowded = Boolean(marginEl && (marginEl.classList.contains('brim') || inViewMarginEls.length >= 3));
   const useLeaf = !P || !flow || marginW < minMargin || marginCrowded || (flow.type.turned && !spread);
-  const narrowMargin = !useLeaf && marginW < Math.round(260 * scale);
+  const isNarrowMargin = () => !session.leaf && marginW < Math.round(260 * scale);
 
   const session = {
     id: saved?.id || null,
@@ -270,15 +286,20 @@ export function openExplain(opts = {}) {
       flow.settle(P);
       if (session.rootEl?.isConnected) {
         const box = boundsFn?.();
+        const topEdge = box ? Math.max(12, box.top) : 12;
         const capBottom = box ? Math.min(window.innerHeight - 12, box.bottom) : window.innerHeight - 12;
         const r = session.rootEl.getBoundingClientRect();
         if (r.bottom > capBottom) {
           const z = session.rootEl.currentCSSZoom || flow?.geo?.scale || 1;
-          const room = Math.max(140, Math.floor(capBottom - Math.max(box?.top || 12, r.top) - 4));
+          const room = Math.max(140, Math.floor(capBottom - Math.max(topEdge, r.top) - 4));
           session.rootEl.style.maxHeight = Math.floor(room / z) + 'px';
           flow.settle(P);
         }
         bring(session.rootEl);
+        const r2 = session.rootEl.getBoundingClientRect();
+        if (r2.height <= 0 || r2.top < topEdge - 12 || r2.bottom > capBottom + 12 || r2.top > capBottom - 140) {
+          promoteToLeaf();
+        }
       }
     }
   }
@@ -312,12 +333,13 @@ export function openExplain(opts = {}) {
     if (session.closed) return;
     const by = session.agent || 'claude';
     const sig = signatureParts(by, session.model);
-    const agentLabel = narrowMargin ? sig.agent.replace(/ Code$/, '') : sig.agent;
-    const canToggleKnows = narrowMargin && Boolean(session.knows?.summary) && !session.noAgent;
-    const knowsVisible = Boolean(session.knows?.summary) && (!narrowMargin || hasMoreTurn() || session.knowsShown);
+    const narrow = isNarrowMargin();
+    const agentLabel = narrow ? sig.agent.replace(/ Code$/, '') : sig.agent;
+    const canToggleKnows = narrow && Boolean(session.knows?.summary) && !session.noAgent;
+    const knowsVisible = Boolean(session.knows?.summary) && (!narrow || hasMoreTurn() || session.knowsShown);
     const sigChildren = [
       h('b', { class: 'mk-name' }, agentLabel),
-      !narrowMargin && sig.model ? h('span', { class: 'ex-model-sig' }, ' · ' + sig.model) : null,
+      !narrow && sig.model ? h('span', { class: 'ex-model-sig' }, ' · ' + sig.model) : null,
       session.wholePage ? h('span', { class: 'ex-scope' }, ' · This page') : null,
     ];
     const sigNode = canToggleKnows
@@ -500,7 +522,7 @@ export function openExplain(opts = {}) {
         session.followInput = h('input', {
           type: 'text',
           class: 'ex-follow mk-you',
-          placeholder: narrowMargin ? 'Ask more' : 'Ask a follow-up…',
+          placeholder: isNarrowMargin() ? 'Ask more' : 'Ask a follow-up…',
           'aria-label': 'Follow-up question',
           autocomplete: 'off',
           oninput: () => setDraft(session.id, session.followInput.value),
@@ -549,7 +571,7 @@ export function openExplain(opts = {}) {
     }
 
     const k = session.knows;
-    const showKnows = Boolean(k && k.summary) && (!narrowMargin || hasMoreTurn() || session.knowsShown);
+    const showKnows = Boolean(k && k.summary) && (!isNarrowMargin() || hasMoreTurn() || session.knowsShown);
     if (showKnows) {
       const items = Array.isArray(k.items) ? k.items : [];
       const toggle = h(
@@ -827,22 +849,34 @@ export function openExplain(opts = {}) {
       session.marginItem = null;
       flow.settle(P);
     }
+    if (openSignEl) {
+      openSignEl.classList.remove('is-sign-open');
+      openSignEl.querySelector('.ex-sign-btn')?.setAttribute('aria-expanded', 'false');
+      openSignEl = null;
+    }
     if (session.id) putSignInMargin();
     if (!silent) onClose?.({ reason, outside, from });
   }
 
-  // Drop existing sign for the same saved thread while expanded in either leaf or margin.
+  // On narrow full-book pages, keep the quiet edge sign visible and marked open while its leaf is open.
+  const keepNarrowSign = Boolean(useLeaf && session.id && P?.page?.classList.contains('full-book') && P?.page?.classList.contains('narrow'));
+  let openSignEl = null;
   if (session.id && P && flow) {
     let dropped = false;
     for (const old of [...P.items.left, ...P.items.right].filter((it) => it.summons === session.id || it.el?.dataset?.explain === session.id)) {
+      if (keepNarrowSign && !openSignEl && old.el?.matches?.('.ex-sign')) {
+        openSignEl = old.el;
+        openSignEl.classList.add('is-sign-open');
+        openSignEl.querySelector('.ex-sign-btn')?.setAttribute('aria-expanded', 'true');
+        continue;
+      }
       flow.drop(P, old.el);
       dropped = true;
     }
     if (dropped && useLeaf) flow.settle(P);
   }
 
-  // Mount in either shared leaf (facing pages / narrow margin) or left margin (wide scrolled reading).
-  if (useLeaf) {
+  function mountLeaf() {
     session.leaf = openLeaf({
       host,
       anchor: anchorFn,
@@ -862,6 +896,42 @@ export function openExplain(opts = {}) {
     session.bodyEl = session.leaf.bodyEl;
     session.footEl = session.leaf.footEl;
     session.headEl = session.leaf.headEl;
+  }
+
+  function registerSurface() {
+    session.overlayReg?.destroy();
+    session.overlayReg = registerOverlay({
+      el: session.rootEl,
+      group: 'explain',
+      dismissOutside: true,
+      handleFocus: false,
+      ignoreOutside: (target) => Boolean(target.closest?.('.selbar, .ex-sign')),
+      isOpen: () => !session.closed && Boolean(session.rootEl?.isConnected),
+      onClose: ({ reason }) => {
+        if (!session.closed) close({ reason, outside: reason === 'outside-page' || reason === 'outside-control' });
+      },
+    });
+    session.overlayReg.open({ from });
+  }
+
+  function promoteToLeaf() {
+    if (session.closed || session.leaf || !session.marginItem) return;
+    if (P && flow) {
+      flow.drop(P, session.marginItem.el);
+      session.marginItem = null;
+      flow.settle(P);
+    }
+    mountLeaf();
+    registerSurface();
+    if (session.followInput) session.followInput.placeholder = 'Ask a follow-up…';
+    renderHead();
+    renderBody();
+    renderFoot();
+  }
+
+  // Mount in either shared leaf (facing pages / narrow or crowded margin) or left margin (wide scrolled reading).
+  if (useLeaf) {
+    mountLeaf();
   } else {
     session.headEl = h('div', { class: 'ex-head' });
     session.bodyEl = h('div', { class: 'ex-body' });
@@ -869,7 +939,7 @@ export function openExplain(opts = {}) {
     session.rootEl = h(
       'aside',
       {
-        class: narrowMargin ? 'ex-card even is-narrow' : 'ex-card even',
+        class: isNarrowMargin() ? 'ex-card even is-narrow' : 'ex-card even',
         role: 'dialog',
         'aria-label': 'Explanation',
         tabindex: '-1',
@@ -897,7 +967,7 @@ export function openExplain(opts = {}) {
         const z = session.rootEl.currentCSSZoom || flow?.geo?.scale || 1;
         const avail = Math.min(Math.round(window.innerHeight * 0.6), Math.max(160, Math.floor(box.bottom - box.top - 16)));
         session.rootEl.style.maxHeight = Math.floor(avail / z) + 'px';
-        const hNow = Math.min(session.rootEl.getBoundingClientRect().height || 160, avail);
+        const hNow = Math.min(Math.max(session.rootEl.getBoundingClientRect().height || 0, 160), avail);
         return Math.max(box.top, Math.min(top, Math.max(box.top, box.bottom - hNow - 16)));
       },
       anchor: anchorEl,
@@ -922,28 +992,25 @@ export function openExplain(opts = {}) {
     if (!flow.type.turned && session.rootEl.isConnected) {
       const box = boundsFn?.();
       const topEdge = box ? box.top : 12;
+      const bottomEdge = box ? Math.min(window.innerHeight - 12, box.bottom) : window.innerHeight - 12;
       const r = session.rootEl.getBoundingClientRect();
       const scrollHost = P.col.closest('.scroller, .page-run');
       if (scrollHost && r.top < topEdge) {
         scrollHost.scrollTop = Math.max(0, scrollHost.scrollTop + (r.top - topEdge) - 8);
         flow.settle(P);
+      } else if (scrollHost && r.top > bottomEdge - 140) {
+        const anchorRect = anchorEl.getBoundingClientRect();
+        // Only scroll when the anchor itself sits below the fold; if margin items pushed the card down, place() will take the leaf.
+        if (anchorRect.top >= bottomEdge - 140) {
+          scrollHost.scrollTop = Math.max(0, scrollHost.scrollTop + (r.top - topEdge) - 8);
+          flow.settle(P);
+        }
       }
     }
     session.rootEl.focus({ preventScroll: true });
   }
 
-  session.overlayReg = registerOverlay({
-    el: session.rootEl,
-    group: 'explain',
-    dismissOutside: true,
-    handleFocus: false,
-    ignoreOutside: (target) => Boolean(target.closest?.('.selbar, .ex-sign')),
-    isOpen: () => !session.closed && Boolean(session.rootEl?.isConnected),
-    onClose: ({ reason }) => {
-      if (!session.closed) close({ reason, outside: reason === 'outside-page' || reason === 'outside-control' });
-    },
-  });
-  session.overlayReg.open({ from });
+  registerSurface();
 
   if (!wholePage) {
     let hlRange = sel?.range || null;

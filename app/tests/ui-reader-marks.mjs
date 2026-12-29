@@ -20,7 +20,7 @@ await check('five actions sit together, clear of the heading and the initial', a
       clear: b.top > t.bottom && (b.bottom <= top || b.top >= Math.max(bottom, r.bottom)) };
   });
   ok(layout.clear && layout.centered, 'selection bar ' + JSON.stringify(layout));
-  const more = bar.getByRole('button', { name: 'More', exact: true });
+  const more = bar.getByRole('button', { name: 'More actions', exact: true });
   await more.focus(); await p.keyboard.press('Enter');
   ok(await bar.getByText('Copy cited').isVisible() && await bar.getByText('Evidence').isVisible(), 'more actions');
   await p.keyboard.press('Escape');

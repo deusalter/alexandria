@@ -300,6 +300,7 @@ async function normalizeExecutable(foundPath, fallbackRelativeJs = null) {
 }
 
 export async function resolveAgentBinary(agentId) {
+  if (process.env.ALEXANDRIA_AGENTS === 'none') return null; // a test that brings no stand-in never reaches the ones installed on this computer
   if (agentId === 'claude') {
     if (process.platform === 'win32') {
       const preferred = path.join(os.homedir(), '.local', 'bin', 'claude.exe');

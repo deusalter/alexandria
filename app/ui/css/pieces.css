@@ -55,7 +55,7 @@
 /* One floating leaf at the chosen words (js/leaf.js): shared by word lookup, quick questions, and Explain. */
 .at-leaf {
   position: fixed; z-index: 42; margin: 0; box-sizing: border-box;
-  display: flex; flex-direction: column;
+  display: flex; flex-direction: column; overflow: hidden;
   background: var(--leaf-paper, var(--leaf)); color: var(--ink); --soft: var(--ink-soft);
   border: var(--rule-w, 1px) var(--rule-style, solid) color-mix(in srgb, var(--ink) 22%, var(--rule));
   box-shadow: 0 calc(8 * var(--u)) calc(26 * var(--u)) color-mix(in srgb, #000 16%, transparent);
@@ -101,8 +101,16 @@ html[data-light=night] .at-leaf { box-shadow: 0 calc(12 * var(--u)) calc(34 * va
 .at-leaf > .lf-head > .lf-close:hover, .at-leaf > .lf-head > .lf-close:focus-visible { color: var(--ink); background: var(--wash-1); }
 
 .at-leaf > .lf-body {
-  flex: 1; min-height: 0; overflow: hidden auto; outline: none; scrollbar-width: thin;
+  flex: 1; min-height: 0; box-sizing: border-box; overflow: hidden auto; outline: none; scrollbar-width: thin;
   padding: var(--s-3) var(--s-4);
+  scroll-padding: var(--s-4) 0 var(--s-5);
+}
+.at-leaf > .lf-body[data-scroll-top] { --lf-mt: var(--s-4); }
+.at-leaf > .lf-body[data-scroll-bottom] { --lf-mb: var(--s-5); }
+.at-leaf > .lf-body:is([data-scroll-top], [data-scroll-bottom]) {
+  --lf-m: linear-gradient(transparent, #000 var(--lf-mt, 0px), #000 calc(100% - var(--lf-mb, 0px)), transparent);
+  -webkit-mask-image: var(--lf-m);
+  mask-image: var(--lf-m);
 }
 .at-leaf > .lf-foot {
   flex: none; display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--s-2) var(--s-3);
@@ -119,6 +127,13 @@ html[data-light=night] .at-leaf { box-shadow: 0 calc(12 * var(--u)) calc(34 * va
 .at-leaf.lf-untitled > .lf-body {
   padding-inline-end: calc(var(--control-h, 36px) + var(--s-2) + var(--s-3));
   min-height: calc(var(--control-h, 36px) + 2 * var(--s-2));
+}
+.at-leaf > .lf-body[data-scroll-top] { --lf-mt: var(--s-4); }
+.at-leaf > .lf-body[data-scroll-bottom] { --lf-mb: var(--s-5); }
+.at-leaf > .lf-body:is([data-scroll-top], [data-scroll-bottom]) {
+  --lf-m: linear-gradient(transparent, #000 var(--lf-mt, 0px), #000 calc(100% - var(--lf-mb, 0px)), transparent);
+  -webkit-mask-image: var(--lf-m);
+  mask-image: var(--lf-m);
 }
 
 /* Calm overlays (js/overlay.js): GPU-only (transform + opacity), timed from the theme's --m-1, --m-2 and --ease.
@@ -138,8 +153,11 @@ html[data-light=night] .at-leaf { box-shadow: 0 calc(12 * var(--u)) calc(34 * va
 .ov[data-ov-from="down"] { --ov-x: 0px; --ov-y: -3px; --ov-s: .985; }
 .ov[data-ov-from="up"] { --ov-x: 0px; --ov-y: 3px; --ov-s: .985; }
 .ov[data-ov-from="foot"] { --ov-x: 0px; --ov-y: 6px; --ov-s: 1; }
-.ov[data-ov-from="left"] { --ov-x: -14px; --ov-y: 0px; --ov-s: 1; }
-.ov[data-ov-from="right"] { --ov-x: 14px; --ov-y: 0px; --ov-s: 1; }
+.ov[data-ov-from="left"] { --ov-x: -100%; --ov-y: 0px; --ov-s: 1; }
+.ov[data-ov-from="right"] { --ov-x: 100%; --ov-y: 0px; --ov-s: 1; }
+.ov:is([data-ov-from="left"], [data-ov-from="right"]) {
+  transition: transform var(--ov-in) var(--ease, cubic-bezier(.2, .7, .2, 1)), display var(--ov-out) allow-discrete;
+}
 .ov[data-ov-from="bottom"] { --ov-x: 0px; --ov-y: 12px; --ov-s: 1; }
 .ov[data-ov-from="top"] { --ov-x: 0px; --ov-y: -10px; --ov-s: 1; }
 .ov[data-ov-from="word"] { --ov-s: .985; }
@@ -151,6 +169,10 @@ html[data-light=night] .at-leaf { box-shadow: 0 calc(12 * var(--u)) calc(34 * va
   pointer-events: none;
   transition: opacity var(--ov-out) var(--ease, cubic-bezier(.2, .7, .2, 1)), transform var(--ov-out) var(--ease, cubic-bezier(.2, .7, .2, 1)), display var(--ov-out) allow-discrete;
 }
+.ov:is([data-ov-from="left"], [data-ov-from="right"])[hidden] {
+  opacity: 1;
+  transition: transform var(--ov-out) var(--ease, cubic-bezier(.2, .7, .2, 1)), display var(--ov-out) allow-discrete;
+}
 .ov[data-ov-fade="true"][hidden] {
   transform: var(--ov-base, none);
   transition: opacity var(--ov-out) var(--ease, cubic-bezier(.2, .7, .2, 1)), display var(--ov-out) allow-discrete;
@@ -161,6 +183,10 @@ html[data-light=night] .at-leaf { box-shadow: 0 calc(12 * var(--u)) calc(34 * va
   pointer-events: none;
   transition: opacity var(--ov-out) var(--ease, cubic-bezier(.2, .7, .2, 1)), transform var(--ov-out) var(--ease, cubic-bezier(.2, .7, .2, 1));
 }
+.ov:is([data-ov-from="left"], [data-ov-from="right"])[data-ov-leaving] {
+  opacity: 1;
+  transition: transform var(--ov-out) var(--ease, cubic-bezier(.2, .7, .2, 1));
+}
 .ov[data-ov-fade="true"][data-ov-leaving] {
   transform: var(--ov-base, none);
   transition: opacity var(--ov-out) var(--ease, cubic-bezier(.2, .7, .2, 1));
@@ -170,6 +196,10 @@ html[data-light=night] .at-leaf { box-shadow: 0 calc(12 * var(--u)) calc(34 * va
   .ov:popover-open {
     opacity: 0;
     transform: var(--ov-base, ) translate3d(var(--ov-x), var(--ov-y), 0) scale(var(--ov-s));
+  }
+  .ov:is([data-ov-from="left"], [data-ov-from="right"]):not([hidden]),
+  .ov:is([data-ov-from="left"], [data-ov-from="right"]):popover-open {
+    opacity: 1;
   }
   .ov[data-ov-fade="true"]:not([hidden]),
   .ov[data-ov-fade="true"]:popover-open {

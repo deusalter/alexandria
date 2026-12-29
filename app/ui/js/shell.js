@@ -21,7 +21,7 @@ import { drawFurniture } from './page.js';
 import { announce, breathing, nothing } from './pieces.js';
 import { places } from './places/index.js';
 import { dayOf, opensHere } from './morning.js';
-import { PLACES, back, go, placeName, push, replace, savedScroll, standing, startRouter, trail } from './router.js';
+import { PLACES, back, go, goPlace, placeName, push, replace, savedScroll, standing, startRouter, trail } from './router.js';
 import { placeOf } from './where.js';
 import { fitScale, textZoom } from './scale.js';
 import { state } from './state.js';
@@ -76,7 +76,12 @@ function drawHead({ light = false } = {}) {
   const here = (el, on) => { if (!el || on === el.hasAttribute('aria-current')) return; el.classList.toggle('here', on); if (on) el.setAttribute('aria-current', 'page'); else el.removeAttribute('aria-current'); };
   document.documentElement.dataset.place = owned || '';
   // The places stand there for good, so the keyboard stays on the one it is on, whatever is drawn.
-  if (!bar.firstElementChild) bar.append(...PLACES.map(p => h('a', { href: '#' + p.id, class: 'place' + (p.id === FOUND ? ' apart' : ''), ...keyed(p.key, p.name) }, p.name)));
+  if (!bar.firstElementChild) bar.append(...PLACES.map(p => h('a', {
+    href: '#' + p.id,
+    class: 'place' + (p.id === FOUND ? ' apart' : ''),
+    ...keyed(p.key, p.name),
+    onclick: e => { if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return; e.preventDefault(); goPlace(p.id); },
+  }, p.name)));
   PLACES.forEach((p, i) => here(bar.children[i], p.id === owned));
   here(document.getElementById('ask'), owned === 'ask');
   here(document.getElementById('to-settings'), owned === 'settings');

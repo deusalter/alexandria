@@ -274,4 +274,231 @@ await studioSuite(({ t, check, open, here, within }) => [
     equal(await p.evaluate(() => AX.state.page.view.state.doc.toString()), docBefore, 'manuscript prose untouched');
     await p.close();
   }),
+
+  () => check('typing immediately after pressing Plan or other Studio fields never leaks into the manuscript file on disk (Mordant and Legenda)', async () => {
+    for (const [theme, light] of [['mordant', 'day'], ['legenda', 'night']]) {
+      const ch1Original = 'The winter harbour kept its own quiet clock. Ishmael watched the fog roll across the pier.';
+      const ch2Original = 'Morning bells rang along the seawall.';
+      const a = await t.archive({
+        title: `Immediate Focus ${theme}`,
+        kind: 'novel',
+        chapters: [
+          { n: 1, title: 'Harbour', text: ch1Original },
+          { n: 2, title: 'Seawall', text: ch2Original },
+        ],
+      });
+      const msDir = path.join(a.dir, 'manuscripts', t.MS);
+      const c = await t.context();
+      const p = t.watch(await c.newPage());
+      await p.goto(`${a.base}/ui/index.html?theme=${theme}&light=${light}&nohint#studio/${t.MS}/01`, { timeout: 45000 });
+      await p.waitForSelector('.writing-page .cm-content');
+      await p.evaluate(() => document.fonts.ready);
+      await here(p);
+      await p.waitForSelector('.ch-plan-slot[data-chapter="1"] .ch-plan-tab');
+
+      const focusEditor = async () => {
+        await p.evaluate(() => {
+          const v = AX.state.page.view;
+          const idx = v.state.doc.toString().indexOf('quiet clock.');
+          v.dispatch({ selection: { anchor: idx + 12 } });
+          v.focus();
+        });
+        await p.waitForFunction(() => document.activeElement?.closest('.cm-content'));
+      };
+      const getDoc = () => p.evaluate(() => AX.state.page.view.state.doc.toString());
+
+      // 1. Press Plan on Chapter 1 and type AT ONCE without waiting
+      await focusEditor();
+      const docBeforePlan = await getDoc();
+      await p.locator('.ch-plan-slot[data-chapter="1"] .ch-plan-tab').click();
+      await p.keyboard.type('Opening by the winter quay.');
+      equal(await p.inputValue('.ch-plan-slot[data-chapter="1"] .ch-plan-text'), 'Opening by the winter quay.', `${theme}: ch1 Plan took every immediate key`);
+      equal(await getDoc(), docBeforePlan, `${theme}: ch1 Plan click+type left manuscript untouched`);
+      // Stay focused across the 650ms auto-save and keep typing
+      await p.waitForTimeout(800);
+      await p.keyboard.type(' High tide.');
+      equal(await p.inputValue('.ch-plan-slot[data-chapter="1"] .ch-plan-text'), 'Opening by the winter quay. High tide.', `${theme}: Plan stayed focused across auto-save`);
+      await p.keyboard.press('Escape');
+
+      // 2. Press Plan on Chapter 2 while caret is in Chapter 1 and type AT ONCE
+      await focusEditor();
+      await p.locator('.ch-plan-slot[data-chapter="2"] .ch-plan-tab').click();
+      await p.keyboard.type('Low tide at six.');
+      equal(await p.inputValue('.ch-plan-slot[data-chapter="2"] .ch-plan-text'), 'Low tide at six.', `${theme}: ch2 Plan took every immediate key`);
+      equal(await getDoc(), docBeforePlan, `${theme}: ch2 Plan click+type left manuscript untouched`);
+      await p.keyboard.press('Escape');
+
+      // 3. Alt+I while editor holds caret and type AT ONCE
+      await focusEditor();
+      await p.keyboard.press('Alt+i');
+      await p.keyboard.type(' Fog on the water.');
+      equal(await p.inputValue('.ch-plan-slot.is-open .ch-plan-text'), 'Opening by the winter quay. High tide. Fog on the water.', `${theme}: Alt+I took every immediate key`);
+      equal(await getDoc(), docBeforePlan, `${theme}: Alt+I left manuscript untouched`);
+      await p.keyboard.press('Escape');
+
+      // 4. Contents -> Notes -> New note and type AT ONCE (async Beside note mount)
+      await focusEditor();
+      await p.click('.desk-host .read-foot button:text-is("Contents")');
+      await p.waitForSelector('.desk-panel:not([hidden])');
+      await p.click('.desk-panel [role="tab"]:has-text("Notes")');
+      await p.waitForSelector('.pp-notes-pane:not([hidden]) button:text-is("New note")');
+      await p.click('.pp-notes-pane button:text-is("New note")');
+      await p.keyboard.type('Tide Notes');
+      await p.waitForSelector('.desk-beside .ns-title');
+      await within(async () => (await p.inputValue('.desk-beside .ns-title')) === 'Tide Notes', `${theme}: Beside New note received immediate typed title`);
+      equal(await getDoc(), docBeforePlan, `${theme}: Beside New note left manuscript untouched`);
+      await p.locator('.beside-shut').click();
+
+      // 5. Contents -> New chapter and type AT ONCE
+      await focusEditor();
+      await p.click('.desk-host .read-foot button:text-is("Contents")');
+      await p.waitForSelector('.desk-panel:not([hidden])');
+      await p.click('.desk-panel button:text-is("New chapter")');
+      await p.keyboard.type('Harbour Bell');
+      equal(await p.inputValue('.desk-panel .pp-name'), 'Harbour Bell', `${theme}: New chapter name took every immediate key`);
+      await p.keyboard.press('Enter');
+
+      // 6. Insert -> Margin note (comment) and type AT ONCE
+      await focusEditor();
+      await p.click('.desk-host .read-foot button:text-is("Insert")');
+      await p.waitForSelector('.menu-list button:text-is("Margin note")');
+      await p.click('.menu-list button:text-is("Margin note")');
+      await p.keyboard.type('Check tide tables.');
+      equal(await p.locator('.margin.right .note .nt').last().textContent(), 'Check tide tables.', `${theme}: Margin note took every immediate key`);
+      await p.keyboard.press('Escape');
+
+      // 7. People -> Another thread / Name and type AT ONCE
+      await focusEditor();
+      await p.keyboard.press('Alt+o');
+      await p.waitForSelector('.people-page:not([hidden]) .pl-new');
+      const docBeforePeople = await getDoc();
+      await p.locator('.people-page:not([hidden]) .pl-new').first().click();
+      await p.keyboard.type('Sea fog');
+      equal(await p.locator('.people-page:not([hidden]) .pl-new').first().inputValue(), 'Sea fog', `${theme}: People input took every immediate key`);
+      equal(await getDoc(), docBeforePeople, `${theme}: People typing left manuscript untouched`);
+      await p.keyboard.press('Escape');
+
+      // Flush saves and inspect the actual manuscript and plan files on disk
+      const settled = await p.evaluate(async () => {
+        document.documentElement.dataset.saved = '';
+        dispatchEvent(new Event('ax:save'));
+        for (let i = 0; i < 100; i++) {
+          if (document.documentElement.dataset.saved === 'yes' || document.documentElement.dataset.saved === 'error') {
+            return document.documentElement.dataset.saved;
+          }
+          await new Promise((r) => setTimeout(r, 40));
+        }
+        return document.documentElement.dataset.saved;
+      });
+      equal(settled, 'yes', `${theme}: ax:save settled`);
+
+      const ch1File = fs.readdirSync(msDir).find((f) => f.startsWith('01-') && f.endsWith('.md'));
+      const ch2File = fs.readdirSync(msDir).find((f) => f.startsWith('02-') && f.endsWith('.md'));
+      const ch1Disk = fs.readFileSync(path.join(msDir, ch1File), 'utf8');
+      const ch2Disk = fs.readFileSync(path.join(msDir, ch2File), 'utf8');
+      for (const stray of ['Opening', 'winter quay', 'High tide', 'Fog on the water', 'Low tide at six', 'Tide Notes', 'Harbour Bell', 'Sea fog']) {
+        ok(!ch1Disk.includes(stray), `${theme}: ch1 file on disk must not contain "${stray}":\n${ch1Disk}`);
+        ok(!ch2Disk.includes(stray), `${theme}: ch2 file on disk must not contain "${stray}":\n${ch2Disk}`);
+      }
+      ok(ch1Disk.includes(ch1Original) || ch1Disk.includes('The winter harbour kept its own quiet clock.'), `${theme}: ch1 file preserved original prose`);
+      ok(ch1Disk.includes('<!-- Check tide tables. -->'), `${theme}: margin note saved as HTML comment, not prose`);
+      ok(ch2Disk.includes(ch2Original), `${theme}: ch2 file preserved original prose untouched`);
+
+      const plansDir = path.join(msDir, 'plans');
+      const p1File = fs.readdirSync(plansDir).find((f) => f.startsWith('01-') && f.endsWith('.md'));
+      const p2File = fs.readdirSync(plansDir).find((f) => f.startsWith('02-') && f.endsWith('.md'));
+      ok(fs.readFileSync(path.join(plansDir, p1File), 'utf8').includes('Opening by the winter quay. High tide. Fog on the water.'), `${theme}: ch1 plan file on disk has complete text`);
+      ok(fs.readFileSync(path.join(plansDir, p2File), 'utf8').includes('Low tide at six.'), `${theme}: ch2 plan file on disk has complete text`);
+      await p.close();
+      await c.close();
+    }
+  }),
+
+  () => check('Alt+O, Alt+J, Alt+V before lazy load blur editor at once, keep manuscript untouched, and still open; off-screen Alt+I keeps immediate typing', async () => {
+    const longBody = Array.from({ length: 42 }, (_, i) =>
+      `Paragraph ${i + 1}: Ines watched the winter gauge beside the outer lock while Hale logged the sounding.`
+    ).join('\n\n');
+    const a = await t.archive({
+      title: 'The Salt Assize',
+      chapters: [
+        { n: 1, title: 'Low Water', text: longBody },
+        { n: 2, title: 'The Sluice', text: 'Hale checked the brass latch.' },
+      ],
+    });
+    const ctx = await t.context({ viewport: { width: 1280, height: 800 } });
+    const p = t.watch(await ctx.newPage());
+    // Hold back idle preload and delay lazy panel modules so the press arrives before they load.
+    await p.addInitScript(() => {
+      window.requestIdleCallback = () => 0;
+    });
+    for (const mod of ['people.js', 'days.js', 'versions.js']) {
+      await p.route(`**/ui/studio/${mod}`, async (route) => {
+        await new Promise((r) => setTimeout(r, 180));
+        await route.continue();
+      });
+    }
+    await p.goto(`${a.base}/ui/index.html?theme=mordant&light=day&nohint#studio/${t.MS}/01`, { timeout: 45000 });
+    await here(p);
+
+    const focusAtEnd = async () => {
+      await p.evaluate(() => {
+        const v = AX.state.page.view;
+        const idx = v.state.doc.toString().indexOf('Paragraph 42:');
+        v.dispatch({ selection: { anchor: idx + 15 }, scrollIntoView: true });
+        v.focus();
+      });
+      await p.waitForFunction(() => AX.state.page.view.hasFocus);
+    };
+    const getDoc = () => p.evaluate(() => AX.state.page.view.state.doc.toString());
+    const originalDoc = await getDoc();
+
+    // 1. Lazy Alt+O (People), Alt+J (Days), Alt+V (Versions) with immediate typing
+    for (const [chord, sel, typed, label] of [
+      ['Alt+o', '.people-page:not([hidden])', 'Hale', 'People'],
+      ['Alt+j', '.desk-days:not([hidden])', 'Winter', 'Days'],
+      ['Alt+v', '.desk-panel[aria-label="Versions"]:not([hidden])', 'Draft', 'Versions'],
+    ]) {
+      await focusAtEnd();
+      await p.keyboard.press(chord);
+      const blurredAtOnce = await p.evaluate(() => !AX.state.page.view.hasFocus);
+      equal(blurredAtOnce, true, `${label}: editor loses focus synchronously on ${chord}`);
+      await p.keyboard.type(typed);
+      await p.waitForSelector(sel, { timeout: 10000 });
+      equal(await getDoc(), originalDoc, `${label}: typing "${typed}" during lazy load never touches manuscript`);
+      await p.keyboard.press('Escape');
+      await p.waitForSelector(sel, { state: 'hidden', timeout: 10000 });
+    }
+
+    // 2. Escape while a lazy module is still loading cancels opening and returns focus to the manuscript
+    const pEsc = t.watch(await ctx.newPage());
+    let releasePeople;
+    const holdPeople = new Promise((r) => { releasePeople = r; });
+    await pEsc.route('**/ui/studio/people.js', async (route) => {
+      await holdPeople;
+      await route.continue();
+    });
+    await pEsc.goto(`${a.base}/ui/index.html?theme=mordant&light=day&nohint#studio/${t.MS}/01`, { timeout: 45000 });
+    await here(pEsc);
+    await pEsc.evaluate(() => AX.state.page.view.focus());
+    await pEsc.keyboard.press('Alt+o');
+    equal(await pEsc.evaluate(() => !AX.state.page.view.hasFocus), true, 'Escape cancel: editor blurred while People loads');
+    await pEsc.keyboard.press('Escape');
+    equal(await pEsc.evaluate(() => AX.state.page.view.hasFocus), true, 'Escape while loading returns focus to editor');
+    releasePeople();
+    await pEsc.waitForTimeout(200);
+    equal(await pEsc.evaluate(() => !document.querySelector('.people-page:not([hidden])')), true, 'Escape cancelled lazy People open');
+    await pEsc.close();
+
+    // 3. Off-screen Alt+I from paragraph 42 with zero-delay immediate typing lands every char in Plan, none in manuscript
+    await focusAtEnd();
+    await p.keyboard.press('Alt+i');
+    await p.keyboard.type('Check the outer lock at ebb tide.');
+    await p.waitForFunction(() => document.activeElement?.matches('.ch-plan-slot.is-open .ch-plan-text'));
+    equal(await p.inputValue('.ch-plan-slot.is-open .ch-plan-text'), 'Check the outer lock at ebb tide.', 'off-screen Alt+I receives every immediate character');
+    equal(await getDoc(), originalDoc, 'off-screen Alt+I leaves manuscript untouched');
+    await p.keyboard.press('Escape');
+
+    await p.close();
+    await ctx.close();
+  }),
 ]);
