@@ -260,17 +260,90 @@ export function mount(main, _route, ctx) {
   let lastLayout = null;
 
   function positionPopover(pop, candle, layout) {
-    const popW = Math.min(340, Math.max(270, layout.W * 0.24));
+    const popW = Math.round(Math.min(340, Math.max(270, layout.W * 0.24), Math.max(220, innerWidth - 24)));
+    pop.style.width = popW + 'px';
+    pop.style.maxHeight = '';
+    const sr = stage.getBoundingClientRect();
+    const headEl = document.getElementById('head');
+    const hr = headEl?.getBoundingClientRect();
+    const headVis = Boolean(hr && hr.height > 0 && parseFloat(getComputedStyle(headEl).opacity) > 0.1);
+    const leftBar = document.documentElement.dataset.nav === 'left';
+    const vpLeft = (headVis && leftBar && hr.right > 12 ? Math.ceil(hr.right) + 8 : 12) - sr.left;
+    const vpRight = (innerWidth - 12) - sr.left;
+    const vpTop = Math.max(12, headVis && !leftBar ? Math.ceil(hr.bottom) + 8 : 12) - sr.top;
+    const vpBottom = (innerHeight - 12) - sr.top;
+    const availH = Math.max(120, Math.floor(vpBottom - vpTop));
+    if (pop.offsetHeight > availH) pop.style.maxHeight = availH + 'px';
+
+    const w = pop.offsetWidth || popW;
+    const h = pop.offsetHeight || (56 + candle.slot.rows.length * 64);
+    const minL = Math.max(8, Math.ceil(vpLeft));
+    const maxL = Math.max(minL, Math.floor(Math.min(layout.W - 8, vpRight) - w));
+    const minT = Math.max(8, Math.ceil(vpTop));
+    const maxT = Math.max(minT, Math.floor(Math.min(layout.H - 8, vpBottom) - h));
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+    const PAD = 10;
+    const notes = [...calloutsLayer.querySelectorAll('.cd-note, .cd-follow')]
+      .map(el => el.getBoundingClientRect())
+      .filter(r => r.width > 0 && r.height > 0)
+      .map(r => ({
+        left: r.left - sr.left - PAD,
+        top: r.top - sr.top - PAD,
+        right: r.right - sr.left + PAD,
+        bottom: r.bottom - sr.top + PAD,
+      }));
+    const candleBox = {
+      left: candle.x - candle.w / 2 - 8,
+      top: Math.min(candle.wickY - 24, candle.topY - 8),
+      right: candle.x + candle.w / 2 + 8,
+      bottom: layout.tableY,
+    };
+
+    const overlapArea = (ax, ay, box) => {
+      const ox = Math.max(0, Math.min(ax + w, box.right) - Math.max(ax, box.left));
+      const oy = Math.max(0, Math.min(ay + h, box.bottom) - Math.max(ay, box.top));
+      return ox * oy;
+    };
+
     const preferRight = candle.x < layout.W * 0.56;
-    let left = preferRight ? candle.x + candle.w / 2 + 16 : candle.x - candle.w / 2 - popW - 16;
-    left = Math.max(8, Math.min(layout.W - popW - 8, left));
-    const estH = 56 + candle.slot.rows.length * 64;
-    let top = Math.round(candle.topY - 10);
-    if (top + estH > layout.H - 10) top = Math.max(8, layout.H - estH - 10);
-    if (top < 8) top = 8;
-    pop.style.left = Math.round(left) + 'px';
-    pop.style.top = Math.round(top) + 'px';
-    pop.style.width = Math.round(popW) + 'px';
+    const rightX = clamp(candle.x + candle.w / 2 + 16, minL, maxL);
+    const leftX = clamp(candle.x - candle.w / 2 - w - 16, minL, maxL);
+    const baseY = clamp(Math.round(candle.topY - 10), minT, maxT);
+    const xOrder = preferRight ? [rightX, leftX] : [leftX, rightX];
+
+    const cands = [];
+    const push = (lx, ly) => cands.push({ left: clamp(Math.round(lx), minL, maxL), top: clamp(Math.round(ly), minT, maxT) });
+    for (const x of xOrder) {
+      push(x, baseY);
+      for (const n of notes) {
+        push(x, n.top - h);
+        push(x, n.bottom);
+      }
+      push(x, maxT);
+      push(x, minT);
+    }
+    for (const n of notes) {
+      push(n.left - w, baseY);
+      push(n.right, baseY);
+      push(n.left - w, maxT);
+      push(n.right, maxT);
+      push(candle.x - w / 2, n.top - h);
+      push(candle.x - w / 2, n.bottom);
+    }
+
+    let best = cands[0], bestScore = Infinity;
+    for (let i = 0; i < cands.length; i++) {
+      const c = cands[i];
+      const noteHit = notes.reduce((sum, n) => sum + overlapArea(c.left, c.top, n), 0);
+      const candleHit = overlapArea(c.left, c.top, candleBox);
+      const belowTable = Math.max(0, c.top + h - layout.tableY) * 4;
+      const dist = Math.hypot(c.left - xOrder[0], c.top - baseY);
+      const score = noteHit * 1e6 + (candleHit > 0 ? 1e4 + candleHit : 0) + belowTable + dist + i * 0.1;
+      if (score < bestScore) { bestScore = score; best = c; }
+    }
+    pop.style.left = best.left + 'px';
+    pop.style.top = best.top + 'px';
   }
 
   /** Keep corrections tied to individual saved rows, even when several count together. */
@@ -392,7 +465,6 @@ export function mount(main, _route, ctx) {
       list.append(rowEl);
     }
     pop.append(list);
-    positionPopover(pop, candle, layout);
     return pop;
   }
 
@@ -1067,8 +1139,9 @@ export function mount(main, _route, ctx) {
     if (editingDate) {
       const candle = layout.candles.find(c => c.slot.date === editingDate);
       if (candle) {
-        if (keepPop) positionPopover(existingPop, candle, layout);
-        else popLayer.append(buildPopover(candle, layout));
+        const pop = keepPop ? existingPop : buildPopover(candle, layout);
+        if (!keepPop) popLayer.append(pop);
+        positionPopover(pop, candle, layout);
       } else if (table.mode === 'laid') {
       // Laid table before the first evening: no candle callout above the unlit wax.
     } else {
