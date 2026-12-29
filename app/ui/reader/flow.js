@@ -29,8 +29,7 @@ export function makeFlow(scroller, o) {
     if (!pendingFaces || dead || suspended) return;
     if (leafBed.busy || hasSelection(active)) { clearTimeout(facesTimer); facesTimer = setTimeout(flushPendingFaces, 60); return; }
     pendingFaces = false;
-    const defer = Boolean(type.turned && isLong(active));
-    reflow(!active ? null : carrying ? heldForActive() : (strayed() ? null : held || (known?.textId !== active.id ? null : known)), Boolean(active) && !carrying && strayed(), { deferCompose: defer, composeDelay: defer ? 30 : 0 });
+    reflow(!active ? null : carrying ? heldForActive() : (strayed() ? null : held || (known?.textId !== active.id ? null : known)), Boolean(active) && !carrying && strayed());
   };
   const cancelNeighbors = () => { cancelAnimationFrame(neighborFrame); cancelAnimationFrame(neighborFrame2); clearTimeout(neighborTimer); neighborFrame = neighborFrame2 = neighborTimer = 0; };
   const afterPaint = (fn) => {
@@ -239,6 +238,7 @@ export function makeFlow(scroller, o) {
           if (dead || suspended || gen !== composeGen || active !== P || g !== geo || !P.page.isConnected) return;
         }
       }
+      while (!dead && !suspended && gen === composeGen && (leafBed.busy || hasSelection(P))) await new Promise((r) => setTimeout(r, 40));
       if (dead || suspended || gen !== composeGen || active !== P || g !== geo || !P.page.isConnected) return;
       P.setting = setting;
       for (const el of todo) el._late = false;
@@ -1114,8 +1114,7 @@ export function makeFlow(scroller, o) {
     }
     fontGen++; if (!dead && geo && !resized()) {   // also before the first page is there: its lines are counted already
       if (leafBed.busy || hasSelection(active)) { pendingFaces = true; clearTimeout(facesTimer); facesTimer = setTimeout(flushPendingFaces, 60); return; }
-      const defer = Boolean(type.turned && isLong(active));
-      reflow(!active ? null : carrying ? heldForActive() : (strayed() ? null : held || (leafBed.busy || known?.textId !== active.id ? null : known)), Boolean(active) && !carrying && strayed(), { deferCompose: defer, composeDelay: defer ? 30 : 0 });
+      reflow(!active ? null : carrying ? heldForActive() : (strayed() ? null : held || (leafBed.busy || known?.textId !== active.id ? null : known)), Boolean(active) && !carrying && strayed());
     }
   }; document.fonts.addEventListener('loadingdone', faces);
   let size = 0; const ro = new ResizeObserver(() => { resized({ fromResize: true }); });
