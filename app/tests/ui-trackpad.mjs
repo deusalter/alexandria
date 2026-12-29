@@ -169,6 +169,16 @@ await check('pinch zooms all five Graphs around the pointer without zooming the 
       const hashAfterSwipe = location.hash;
 
       // 2. Pinch (ctrlKey + small macOS trackpad deltas) at off-center pointer zooms around the pointer and prevents default.
+      const metric = (v) => (id === 'celestial' ? v.s : id === 'pixelfield' ? Math.exp(v.logZ) : id === 'planet' ? 1 / v.D : v.zoom);
+      const waitZoom = async (target, limitMs = 2500) => {
+        const deadline = performance.now() + limitMs;
+        let cur = win.graph.view();
+        while (performance.now() < deadline && metric(cur) < target) {
+          await new Promise((done) => requestAnimationFrame(done));
+          cur = win.graph.view();
+        }
+        return cur;
+      };
       const px = r.width * 0.72, py = r.height * 0.34;
       let allPrevented = true;
       for (let i = 0; i < 6; i++) {
@@ -179,16 +189,14 @@ await check('pinch zooms all five Graphs around the pointer without zooming the 
         if (!ev.defaultPrevented) allPrevented = false;
         await new Promise((done) => setTimeout(done, 16));
       }
-      await new Promise((done) => setTimeout(done, 260));
-      const vAfterPinch = win.graph.view();
+      const vAfterPinch = await waitZoom(metric(v0) * 1.18);
 
       // 3. Pinch over a non-canvas overlay inside the graph iframe is also prevented and zooms the graph.
       const ovEv = new win.WheelEvent('wheel', {
         deltaY: -12, ctrlKey: true, clientX: px, clientY: py, bubbles: true, cancelable: true,
       });
       doc.body.dispatchEvent(ovEv);
-      await new Promise((done) => setTimeout(done, 220));
-      const vAfterOverlayPinch = win.graph.view();
+      const vAfterOverlayPinch = await waitZoom(metric(vAfterPinch) * 1.03, 1500);
 
       return { overscroll, v0, vAfterHoriz, hashAfterSwipe, allPrevented, vAfterPinch, ovPrevented: ovEv.defaultPrevented, vAfterOverlayPinch };
     }, gid);
