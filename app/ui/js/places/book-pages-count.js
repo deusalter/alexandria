@@ -1,34 +1,76 @@
 export const formatPage = n => Math.max(1, Math.round(Number(n) || 1)).toLocaleString('en-US');
 
-/** Deduplicated chapter list in reading order from a work's toc (or anchorTexts). */
-export function chaptersOf(w) {
-  if (w.pageChapters?.length) {
-    const labels = new Map();
-    for (const t of w.toc || []) {
-      if (t?.textId && !labels.has(t.textId) && t.label) labels.set(t.textId, t.label);
+const cleanLabel = (raw, id) => {
+  const s = String(raw || '').trim();
+  return s && s !== id ? s : '';
+};
+
+/** Walk a possibly nested toc tree (entry.children), returning deduplicated entries in reading order and a textId -> label map. */
+function walkToc(list, labels, flatToc, seenToc, parentLabel = '') {
+  for (const t of list || []) {
+    if (!t) continue;
+    const lbl = cleanLabel(t.label, t.textId);
+    if (t.textId) {
+      if (lbl) {
+        const prev = labels.get(t.textId);
+        // Prefer a child label that refines its parent on the same textId (e.g. "Inferno: Canto I" under "INFERNO"),
+        // while keeping a parent heading over a parenthetical subtitle like "(Supplied by ...)".
+        const refines = prev && parentLabel && prev.toLowerCase() === parentLabel.toLowerCase() &&
+          !/^\(/.test(lbl) && lbl.toLowerCase().startsWith(parentLabel.toLowerCase());
+        if (!prev || refines) labels.set(t.textId, lbl);
+      }
+      if (!seenToc.has(t.textId)) {
+        seenToc.add(t.textId);
+        flatToc.push(t);
+      }
     }
-    return w.pageChapters.map(([id, chars]) => ({
-      id,
-      chars: Math.max(0, Number(chars) || 0),
-      label: String(labels.get(id) || '').trim() || id,
-    }));
+    if (Array.isArray(t.children) && t.children.length) {
+      walkToc(t.children, labels, flatToc, seenToc, lbl || parentLabel);
+    }
   }
-  const seen = new Set();
-  const out = [];
-  for (const t of w.toc || []) {
-    if (!t || !t.textId || seen.has(t.textId)) continue;
-    seen.add(t.textId);
-    out.push({
-      id: t.textId,
-      label: String(t.label || '').trim() || t.textId,
-      chars: Math.max(0, Number(t.chars) || 0),
-    });
+}
+
+/** Deduplicated chapter list in reading order from a work's pageChapters / nested toc (or anchorTexts). Never falls back to raw ids. */
+export function chaptersOf(w) {
+  const labels = new Map();
+  const flatToc = [];
+  const seenToc = new Set();
+  walkToc(w.toc, labels, flatToc, seenToc);
+  const extra = w._chapterHeadings || null;
+  if (w.pageChapters?.length) {
+    const out = [];
+    for (const entry of w.pageChapters) {
+      if (typeof entry === 'number') {
+        const t = flatToc[entry];
+        if (!t) continue;
+        out.push({
+          id: t.textId,
+          chars: Math.max(0, Number(t.chars) || 0),
+          label: cleanLabel(labels.get(t.textId) || t.label || extra?.[t.textId], t.textId),
+        });
+      } else if (Array.isArray(entry)) {
+        const [id, chars, heading] = entry;
+        if (!id) continue;
+        out.push({
+          id,
+          chars: Math.max(0, Number(chars) || 0),
+          label: cleanLabel(labels.get(id) || heading || extra?.[id], id),
+        });
+      }
+    }
+    return out;
   }
+  const out = flatToc.map(t => ({
+    id: t.textId,
+    label: cleanLabel(labels.get(t.textId) || t.label || extra?.[t.textId], t.textId),
+    chars: Math.max(0, Number(t.chars) || 0),
+  }));
   if (!out.length && Array.isArray(w.anchorTexts)) {
+    const seen = new Set();
     for (const id of w.anchorTexts) {
       if (!id || seen.has(id)) continue;
       seen.add(id);
-      out.push({ id, label: id, chars: 0 });
+      out.push({ id, label: cleanLabel(extra?.[id], id), chars: 0 });
     }
   }
   return out;

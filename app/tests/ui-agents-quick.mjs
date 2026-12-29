@@ -231,6 +231,33 @@ try {
     await page.evaluate(async () => (await import('/ui/js/router.js')).go('#library'));
     await page.waitForSelector('.qk-leaf', { state: 'detached' });
 
+    // Nor does it open where you have gone on to, when what it needs takes its time to come.
+    let come; const held = new Promise((r) => { come = r; });
+    await page.route('**/js/quick-ask.js', async (r) => { await held; await r.continue(); });
+    await open(`reader/${chapterId}`, 'proof', 'night');
+    await page.waitForSelector('[data-block]');
+    const wanted = page.waitForRequest('**/js/quick-ask.js');
+    await page.keyboard.press('Shift+A'); await wanted;
+    await page.evaluate(async () => (await import('/ui/js/router.js')).go('#library'));
+    await page.waitForSelector('.page.library');
+    const came = page.waitForResponse('**/js/quick-ask.js'); come(); await came;
+    await page.evaluate(async () => { await import('/ui/js/quick-ask.js'); await new Promise((r) => setTimeout(r, 50)); });
+    assert.equal(await page.locator('.qk-leaf').count(), 0, 'it opened over the Library');
+    // Nor after a whole Ask that you opened and closed meanwhile.
+    const again = new Promise((r) => { come = r; });
+    await page.unroute('**/js/quick-ask.js');
+    await page.route('**/js/quick-ask.js', async (r) => { await again; await r.continue(); });
+    await open(`reader/${chapterId}`, 'proof', 'night');
+    await page.waitForSelector('[data-block]');
+    const more = page.waitForRequest('**/js/quick-ask.js');
+    await page.keyboard.press('Shift+A'); await more;
+    await page.keyboard.press('a'); await page.waitForSelector('.dl-line');
+    await page.keyboard.press('Escape'); await page.waitForSelector('.dl-line', { state: 'detached' });
+    const here = page.waitForResponse('**/js/quick-ask.js'); come(); await here;
+    await page.evaluate(async () => { await import('/ui/js/quick-ask.js'); await new Promise((r) => setTimeout(r, 50)); });
+    assert.equal(await page.locator('.qk-leaf').count(), 0, 'it opened after the other was closed');
+    await page.unroute('**/js/quick-ask.js');
+
     // Words at the foot of the right page that go on after you turn it: only those in sight count.
     const long = await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'A Long Watch', author: 'Ann Pell', chapters: [{ title: 'Night', body: Array.from({ length: 40 }, (_, i) => 'Hour ' + i + ': the lamp was trimmed and the glass was turned, and nobody on the wall had anything to tell the others. '.repeat(4 + i % 3)) }] }), 'watch.epub');
     await page.evaluate(async id => { await (await import('/ui/js/archive.js')).refresh(); (await import('/ui/js/router.js')).go('#reader/' + id); }, long.work.id);
@@ -246,6 +273,8 @@ try {
         const range = document.createRange(); range.setStart(n, at - 30); range.setEnd(n, at + 30); const s = getSelection(); s.removeAllRanges(); s.addRange(range); return true;
       }
     }), 'a paragraph goes on after the right page');
+    const answer = { turn: { n: 1, id: 'quick-9', agent: 'claude', prompt: 'What is this?', status: 'done', text: 'The watch of the night, hour by hour. '.repeat(6), effort: 'quick', date: new Date().toISOString() } };
+    await page.route('**/api/summon', (r) => r.fulfill({ contentType: 'text/event-stream', body: `event: done\ndata: ${JSON.stringify(answer)}\n\n` }));
     await page.keyboard.press('Shift+A');
     await page.waitForSelector('.qk-leaf .qk-line:focus');
     await page.keyboard.type('What is this?');
