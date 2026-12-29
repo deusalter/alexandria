@@ -12,6 +12,7 @@ await onTheShelf(async () => {
       await p.waitForSelector('.lib-thread svg');
       ok(!await p.locator('.lib-lead h1 .own-face').count(), 'a shelf filter changes the heading typeface');
       ok(await pick() === 'book-w3' && (await p.locator('.lib-trace').first().innerText()).includes('42%'), 'your open book is not in hand');
+      ok(await p.locator('.lib-trace').first().evaluate(el => window.innerHeight - el.getBoundingClientRect().bottom >= 12), 'progress text in the bottom strip sits too tight against the bottom edge at 1280x800');
       ok(await p.locator('.lib-ribbon').count() && await p.locator('.lib-flat').count(), 'no ribbon or waiting stack');
       ok(await p.locator('.lib-ribbon').first().evaluate(el => el.getBoundingClientRect().left > el.parentElement.getBoundingClientRect().left + .9 * el.parentElement.clientWidth), 'the ribbon covers the title');
       ok(await p.locator('[data-bound]').count() > 0 && await p.locator('[data-bound]').count() < 500, 'the bindings must be made by visible row');
