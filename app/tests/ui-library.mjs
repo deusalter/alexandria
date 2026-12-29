@@ -21,8 +21,12 @@ await onTheShelf(async () => {
       await p.keyboard.press('f'); const field = p.getByRole('textbox', { name: 'Find a book' });
       ok(await field.evaluate(el => document.activeElement === el), 'F did not focus the field');
       await field.fill('melville'); await p.waitForFunction(() => document.querySelector('.lib-by').innerText.includes('Melville'));
+      ok(await p.evaluate(() => document.querySelectorAll('.shelf .dim').length > 0 && !document.querySelector('.shelf [aria-selected=true]').classList.contains('dim')), 'Find a book dims non-matching books while keeping the match bright');
       const first = await pick(); await field.press('ArrowDown'); ok(await pick() !== first, 'only the first Melville is reachable');
-      await field.fill('Kelp 494'); await field.press('Escape'); await p.waitForSelector('#book-w494[aria-selected=true]');
+      await field.fill('Kelp 494'); await p.waitForSelector('#book-w494[aria-selected=true]');
+      ok(await p.evaluate(() => document.querySelectorAll('.shelf .dim').length > 0 && !document.getElementById('book-w494').classList.contains('dim')), 'single Find match dims its neighbours');
+      await field.press('Escape');
+      ok(await p.evaluate(() => document.querySelectorAll('.shelf .dim').length === 0), 'Escape clears Find dimming');
       ok(await p.getByRole('heading', { name: 'Kelp 494', exact: true }).isVisible(), 'the selected title is not announced');
       // Ctrl+click chooses another book without opening it.
       await p.locator('#book-w493').click({ modifiers: ['Control'] });
