@@ -103,6 +103,14 @@ html[data-light=night] .at-leaf { box-shadow: 0 calc(12 * var(--u)) calc(34 * va
 .at-leaf > .lf-body {
   flex: 1; min-height: 0; overflow: hidden auto; outline: none; scrollbar-width: thin;
   padding: var(--s-3) var(--s-4);
+  scroll-padding: var(--s-4) 0 var(--s-5);
+}
+.at-leaf > .lf-body[data-scroll-top] { --lf-mt: var(--s-4); }
+.at-leaf > .lf-body[data-scroll-bottom] { --lf-mb: var(--s-5); }
+.at-leaf > .lf-body:is([data-scroll-top], [data-scroll-bottom]) {
+  --lf-m: linear-gradient(transparent, #000 var(--lf-mt, 0px), #000 calc(100% - var(--lf-mb, 0px)), transparent);
+  -webkit-mask-image: var(--lf-m);
+  mask-image: var(--lf-m);
 }
 .at-leaf > .lf-foot {
   flex: none; display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--s-2) var(--s-3);
