@@ -2,6 +2,7 @@ import { sendJsonBytes } from '../http.mjs';
 import { getCachedGraph, getLinksForRef } from '../graph-cache.mjs';
 import { getGraphTimeline } from '../graph-days.mjs';
 import { keepSight, lastSight, MOST_BYTES } from '../graph-sight.mjs';
+import { getPlaces, keepPlaces, MOST_BYTES as PLACES_MOST_BYTES } from '../graph-places.mjs';
 
 export const routes = [
   {
@@ -60,6 +61,24 @@ export const routes = [
     async handler(req, res, { archiveDir, query, readRawBody, sendJson }) {
       await keepSight(archiveDir, query.get('graph'), query.get('light'), await readRawBody(req, MOST_BYTES));
       sendJson(res, 201, { kept: true });
+    },
+  },
+  {
+    // Cached node/land positions and camera view for a graph (204 when none cached)
+    method: 'GET',
+    path: '/api/graph/places',
+    async handler(_req, res, { archiveDir, query, sendJson }) {
+      const places = await getPlaces(archiveDir, query.get('graph'));
+      if (!places) return void res.writeHead(204, { 'Cache-Control': 'no-store' }).end();
+      sendJson(res, 200, places);
+    },
+  },
+  {
+    method: 'PUT',
+    path: '/api/graph/places',
+    async handler(req, res, { archiveDir, query, readJsonBody, sendJson }) {
+      const saved = await keepPlaces(archiveDir, query.get('graph'), await readJsonBody(req, PLACES_MOST_BYTES));
+      sendJson(res, 200, saved);
     },
   },
   {
