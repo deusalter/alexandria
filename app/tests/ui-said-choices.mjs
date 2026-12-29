@@ -64,7 +64,7 @@ try {
   });
 
   await runner.check('A manuscript that names nobody says so', async () => {
-    await go(`#studio/${manuscript.id}/01`, '.cm-content'); await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'People').click()); await page.waitForSelector('.pl-none');
+    await go(`#studio/${manuscript.id}/01`, '.cm-content'); await page.keyboard.press('Alt+o'); await page.waitForSelector('.pl-none');
     const l = await heard(); ok(l.filter((x) => /Nobody is named yet/.test(x)).length === 1, JSON.stringify(l)); equal(await page.$eval('.pl-list', (e) => e.ariaDescription), 'Nobody is named yet.', 'and later');
   });
 

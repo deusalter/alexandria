@@ -534,7 +534,7 @@ function handleResize() {
 const cam = { x: 0, y: 0, logZ: 0, tLogZ: 0, vx: 0, vy: 0, anchor: null, drag: false, fly: null, keys: new Set() };
 let z0 = 1, home = { x: 0, y: 0, z: 1 };
 const foot = () => (HOSTED ? Math.min(64, Hc * 0.12) : 0);   // the app's line stands there, over the plate: nothing that is written lies under it
-let below = 0;   // how much of the foot the app says it covers
+let below = 0, belowLine = 0;   // how much of the foot the app says it covers
 const zoom = () => Math.exp(cam.logZ);
 function fit(snap) {
   const x0 = Math.min(world.fx0, world.mx0 ?? world.fx0), x1 = Math.max(world.fx1, world.mx1 ?? world.fx1);
@@ -542,11 +542,12 @@ function fit(snap) {
   const w = Math.max(1, x1 - x0), h = Math.max(1, y1 - y0);
   const padX = EMBED ? (C <= 8 ? 56 : 24) : 40;
   const padY = EMBED ? (C <= 8 ? 44 : 28) : 52;
-  const footGap = foot() + (EMBED && C <= 8 ? 14 : 0);
+  const footGap = foot() + (!EMBED || C > 8 ? 0 : 14);
   z0 = EMBED
     ? Math.min((Wc - padX) / (w * 1.05), (Hc - padY - footGap) / (h * 1.07))
     : Math.min((Wc - padX) / (w * 1.04), (Hc - padY) / (h * 1.05));
   home = { x: (x0 + x1) / 2 + (EMBED ? 0 : 8 / z0), y: (y0 + y1) / 2 - (EMBED ? 0 : 4 / z0) + footGap / 2 / z0, z: z0 };
+  if (EMBED && C === 1) fitOnly();
   if (snap) { cam.x = home.x; cam.y = home.y; cam.logZ = cam.tLogZ = Math.log(z0); }
 }
 const ratio = () => zoom() / z0;
@@ -962,7 +963,6 @@ function drawOverlay(v, sem, now) {
         [dx * 1.68 + w / 2, dy * 1.68 + h / 2], [-dx * 1.68 - w / 2, dy * 1.68 + h / 2],
       ];
     };
-    const shortSide = Math.min(Wc, Hc);
     const labelPx = Wc >= 2200 ? 15 : (Wc >= 1850 ? 13 : 11);
     const minorBmp = (c) => {
       if (v.P >= 4) {
@@ -991,7 +991,7 @@ function drawOverlay(v, sem, now) {
         // Scale major serif titles with the viewport: 3.0%–3.5% of the shorter side, never under 22 px.
         const weightRatio = ownRank(c) > 0 ? 1 : (c.size / maxS);
         const frac = v.P >= 4 ? (0.030 + 0.005 * weightRatio) : (0.028 + 0.007 * Math.sqrt(weightRatio));
-        const cssPx = Math.max(22, Math.round(shortSide * frac));
+        const cssPx = titlePx(frac);
         const sizes = [...new Set([cssPx, Math.max(22, Math.round(cssPx * 0.9))])];
         for (const px of sizes) {
           options.push(() => {
@@ -1015,7 +1015,8 @@ function drawOverlay(v, sem, now) {
       };
       const curRise = land && land.up ? CL.map((cl) => stepOf(toneOn(cl.x, cl.y)) / 6 * land.up * land.cell * v.scale) : null;
       const tryOne = (b, ci, relax = false) => {
-        const list = (b.places ||= cands(rr, b.w, b.h));
+        // the only book has its name right below it
+        const list = (b.places ||= [...(only ? [[((only[0] + only[2]) / 2 - c.x) * v.scale, Math.ceil((only[3] - c.y) * v.scale) + 1 + b.h / 2]] : []), ...cands(rr, b.w, b.h)]);
         if (ci >= list.length) return null;
         const [ox, oy] = list[ci];
         const x = Math.round(bx + ox - b.w / 2), y = Math.round(by + oy - b.h / 2), q = [x, y, x + b.w, y + b.h];
@@ -3475,7 +3476,7 @@ const joinApp = () => mine.join({
   chooseLink: (e) => { linkEdge = e; if (e < 0 && selected < 0) lastFree = null; syncFocus(); }, freed: (free) => { lastFree = free; }, light: (set) => { litSet = set; syncFocus(); },
   bring: (list, free) => bringPoints(list.map((i) => [X[i], Y[i]]), free),
   at(i) { if (i < 0 || i >= N || !state.view || !isThere(i)) return null; const v = state.view, [bx, by] = seenAt(v, i), sx = bufToCss(v, bx), sy = bufToCss(v, by); return sx >= 0 && sx <= Wc && sy >= 0 && sy <= Hc ? [sx, sy] : null; },
-  below: (px) => { below = px; lastDeclutter = 0; },
+  below: (px, line = 0) => { below = px; belowLine = line; lastDeclutter = 0; },
   view: () => { if (syncFly()) sched.wake(); return { x: cam.x, y: cam.y, logZ: cam.logZ }; },
   giveBack: (v) => { cam.brought = false; lastFree = null; flyTo(v.x, v.y, Math.exp(v.logZ), { ms: 600 }); },
   move: (dx, dy) => { cam.brought = false; cam.fly = null; cam.x += dx * Wc / zoom(); cam.y += dy * Hc / zoom(); },
@@ -3604,6 +3605,7 @@ const sched = createRest({
 mine.place(page({
   lies: (where, onMap) => { notesAt = where; pageAt = onMap; },
   plot: () => notePlot,
+  foot: () => (below > 0 ? [0, Hc - below - 4, (belowLine || Math.min(460, Wc * 0.45)) + 8, Hc] : null),
   eye: () => ({ x: cam.x, y: cam.y, z: zoom(), w: Wc, h: Hc, home: z0 }), ink: pal,
   sea: () => ({ x: home.x, y: home.y - foot() / 2 / z0, w: (Wc - 56) / z0, h: (Hc - foot() - 44) / z0 }),
   clouds: () => (state.loaded ? CL.map((c) => ({ x: c.x, y: c.y, r: Math.max(c.r, c.core) + FS2 * 0.8 })) : null),
