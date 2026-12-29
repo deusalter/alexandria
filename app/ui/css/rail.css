@@ -23,6 +23,9 @@ html[data-nav="left"] #main {
 html[data-nav="left"]:is([data-rail="over"], [data-rail-folded="true"]) #main {
   left: 0;
 }
+html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]) .desk-host {
+  overflow-x: clip;
+}
 
 /* Keep the agents' hand full-height too when navigation is at the left. */
 html[data-nav="left"] #hand { top: 0; }
@@ -32,8 +35,9 @@ html[data-nav="left"] .summon.changed.summon-bar { top: var(--s-4); }
 /* Keep theme side rails clear of the top edge (there is no top bar now). */
 html[data-nav="left"] .pe-wheel-wrap { top: 0; }
 html[data-nav="left"] .p-bar { top: 50%; }
-/* On Reader scrolled and Studio writing, keep foot actions clear of a pinned left bar. */
-html[data-nav="left"][data-rail="over"]:not([data-rail-folded="true"]) .reading-host:not(.full-book) > .read-foot {
+/* On Reader scrolled and Studio writing, keep foot actions clear of a pinned or peeking left bar. */
+html[data-nav="left"][data-rail="over"]:not([data-rail-folded="true"]) .reading-host:not(.full-book) > .read-foot,
+html[data-nav="left"][data-rail-peek="true"] .desk-host > .read-foot {
   padding-left: calc(var(--rail-w) + var(--s-4));
 }
 
@@ -129,6 +133,14 @@ html[data-nav="left"] #rail-edge {
   cursor: e-resize;
 }
 html[data-nav="left"] #rail-edge[hidden] { display: none; }
+/* In facing pages, keep the edge handle compact vertically so the outer left margin still turns the page back. */
+html[data-nav="left"].book-pages #rail-edge {
+  top: 50%;
+  bottom: auto;
+  transform: translateY(-50%);
+  height: calc(76 * var(--u));
+  width: calc(16 * var(--u));
+}
 html[data-nav="left"] #rail-edge::after {
   content: "";
   position: absolute;
