@@ -357,6 +357,10 @@ try {
     const overlapsY = geom.leaf.top < geom.orig.bottom - 2 && geom.leaf.bottom > geom.orig.top + 2;
     const overlapsX = geom.leaf.left < geom.orig.right - 2 && geom.leaf.right > geom.orig.left + 2;
     must(!(overlapsX && overlapsY), `Explain leaf must never cover the chosen words (leaf=${JSON.stringify(geom.leaf)}, words=${JSON.stringify(geom.orig)})`);
+    if (width === 1920 && geom.col) {
+      const clearOfBook = geom.leaf.right <= geom.col.left + 2 || geom.leaf.left >= geom.col.right - 2;
+      must(clearOfBook, `At 1920 facing pages, Explain leaf must dock in the open outer margin without covering book text (leaf=${JSON.stringify(geom.leaf)}, col=${JSON.stringify(geom.col)})`);
+    }
 
     if (width === 1920) {
       const gloss = page.locator(surface);

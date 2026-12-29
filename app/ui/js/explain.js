@@ -126,6 +126,26 @@ export function explainKey(e) {
   return true;
 }
 
+/** Visible reading block rects inside the active Reader column, used to dock floating leaves in the outer margin. */
+function visibleReadingRects(P) {
+  if (!P?.col) return [];
+  const col = P.col.getBoundingClientRect();
+  const left = Math.max(0, col.left), right = Math.min(innerWidth, col.right);
+  const top = Math.max(0, col.top), bottom = Math.min(innerHeight, col.bottom);
+  const out = [];
+  for (const el of P.col.querySelectorAll('[data-block], .text-head')) {
+    if (el.matches('.shut')) continue;
+    for (const r of el.getClientRects()) {
+      if (r.width > 4 && r.height > 4 && r.right > left + 1 && r.left < right - 1 && r.bottom > top + 1 && r.top < bottom - 1) {
+        const l = Math.max(left, r.left), ri = Math.min(right, r.right);
+        const t = Math.max(top, r.top), b = Math.min(bottom, r.bottom);
+        if (ri - l > 4 && b - t > 4) out.push({ left: l, right: ri, top: t, bottom: b, width: ri - l, height: b - t });
+      }
+    }
+  }
+  return out;
+}
+
 /** Quiet sign in the margin for a saved Explain thread; pressing it reopens the explanation. */
 export function explainGloss(s, onOpen) {
   const turns = Array.isArray(s.turns) && s.turns.length
@@ -955,6 +975,9 @@ export function openExplain(opts = {}) {
       host,
       anchor: anchorFn,
       bounds: boundsFn,
+      avoidReading: wholePage && P ? () => visibleReadingRects(P) : null,
+      preferMargin: Boolean(P),
+      marginRects: P ? () => visibleReadingRects(P) : null,
       label: 'Explanation',
       className: 'ex-leaf',
       agent: session.agent || undefined,
