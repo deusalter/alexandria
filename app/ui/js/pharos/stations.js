@@ -516,7 +516,7 @@ function engravedStar(name, isLit) {
         unquoteBtn,
       ),
     );
-    const editor = h('textarea', { class: 'ph-editor', rows: '9', 'aria-label': 'Write a line', placeholder: '', 'data-kept': '' });
+    const editor = h('textarea', { class: 'ph-editor', rows: '9', 'aria-label': 'Write a line', placeholder: '', 'data-kept': '1' });
     editor.value = draftText;
     editor.addEventListener('input', () => { draftText = editor.value; writeDraft(draftText); errEl.hidden = true; errEl.textContent = ''; syncCue(); });
 
