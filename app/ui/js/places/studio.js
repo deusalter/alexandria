@@ -71,10 +71,20 @@ on('elsewhere', ({ changes, own }) => {
   if (id && (!changes || changes.some(c => c.kind === 'manuscript' && c.id === id))) {
     now.studio.draft?.follow(own);
     if (!own) now.studio.reloadPlans?.();
-    if ((now.studio.home || now.studio.table) && !own) now.studio.follow?.();
+    if (now.studio.table) now.studio.follow?.(own);
+    else if (now.studio.home && !own) now.studio.follow?.();
   }
-  if (id && (!changes || changes.some(c => c.kind === 'asked' && c.id === id))) deskNow?.asked.load();
-  if (id && (!changes || changes.some(c => c.kind === 'note' || c.kind === 'note-doc' || c.kind === 'note-file' || (c.kind === 'manuscript' && c.id === id)))) now.studio.drawer?.refreshNotes?.();
+  if (id && changes && now?.studio.table && changes.some(c => c.kind === 'manuscript' && c.id !== id)) {
+    now.studio.followProjects?.();
+  }
+  if (id && (!changes || changes.some(c => c.kind === 'asked' && c.id === id))) {
+    deskNow?.asked.load();
+    if (now?.studio.table) now.studio.follow?.(own);
+  }
+  if (id && (!changes || changes.some(c => c.kind === 'note' || c.kind === 'note-doc' || c.kind === 'note-file' || (c.kind === 'manuscript' && c.id === id)))) {
+    now.studio.drawer?.refreshNotes?.();
+    if (now?.studio.table && changes?.some(c => c.kind === 'note' || c.kind === 'note-doc' || c.kind === 'note-file')) now.studio.followNotes?.();
+  }
 });
 
 // Answers you asked agents for here, each beside the words it was about: { n: the chapter, quote, el }.
@@ -119,6 +129,7 @@ const context = shell => ({
   // A conversation stands beside the writing: Esc closes it and Enter sends in it, every other key is the Studio's.
   over: e => searching() || isShown('hand') || (askOpen() && (e.key === 'Escape' || (e.key === 'Enter' && !!e.target.closest?.('.dlg')))),
   made: () => refresh(),
+  pending: () => (partings.size ? Promise.allSettled([...partings]) : Promise.resolve()),
   unsaved,
   kept(m) { wrote = true; if (now) here(); const x = A.manuscripts.find(y => y.id === m.id); if (x) Object.assign(x, { title: m.title, words: m.words, targetWords: m.targetWords }); syncLive(true); },
 });
@@ -203,7 +214,7 @@ function close() {
   const it = left = standing(), over = () => { if (left === it) left = null; };
   clearTimeout(now.leaving); syncLive(); const saved = now.studio.destroy(), p = Promise.resolve(saved).finally(() => partings.delete(p)); partings.add(p); now.host.remove(); now = null; syncedDoc = null; syncedTitle = null;
   const named = () => A.manuscripts.find(m => m.id === id)?.title, was = named();
-  const after = async () => { if (!wrote) return over(); wrote = false; await refresh([], { unless: () => { over(); return false; } }).finally(over); if (now?.studio.id === id) now.studio.draft?.check(true); if (named() !== was) drawn(); }; // a new title may still be on its way, and may not be taken
+  const after = async () => { if (!wrote) return over(); wrote = false; await refresh([], { unless: () => { over(); return false; } }).finally(over); if (now?.studio.id === id) { now.studio.draft?.check(true); if (now.studio.table || now.studio.home) now.studio.follow?.(false); } if (named() !== was) drawn(); }; // a new title may still be on its way, and may not be taken
   Promise.resolve(saved).then(after, after).catch(e => console.error(e));
 }
 

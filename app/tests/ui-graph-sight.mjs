@@ -73,6 +73,44 @@ try {
     must((await o.page.evaluate(() => document.querySelector('.gv-sketch').getAnimations({ subtree: true }).length)) === 0, 'something moves');
     await o.close();
   });
+  await runner.check('the pencil sketch leaves before the painted graph fades in, never two graphs at once', async () => {
+    const o = await open('cloisonne');
+    await o.page.waitForSelector('.gv-sketch');
+    await o.page.evaluate(() => {
+      window.__overlaps = [];
+      const start = performance.now();
+      const tick = () => {
+        const host = document.getElementById('graph-host');
+        const veil = host?.querySelector('.graph-veil');
+        const frame = host?.querySelector('.graph-frame');
+        if (veil && frame && !host.querySelector('.gv-pic')) {
+          const vo = parseFloat(getComputedStyle(veil).opacity);
+          const fo = parseFloat(getComputedStyle(frame).opacity);
+          if (Math.min(vo, fo) > 0.001) window.__overlaps.push({ vo, fo, state: host.dataset.state });
+        }
+        if (performance.now() - start < 5000) requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
+    o.let();
+    await o.page.waitForSelector('#graph-host[data-state=ready]');
+    const timing = await o.page.evaluate(() => {
+      const host = document.getElementById('graph-host');
+      const veil = host.querySelector('.graph-veil');
+      const frame = host.querySelector('.graph-frame');
+      const ms = (s) => { const n = parseFloat(s) || 0; return /ms$/i.test(s) ? n : n * 1000; };
+      return {
+        veilDur: ms(getComputedStyle(veil).transitionDuration),
+        veilDelay: ms(getComputedStyle(veil).transitionDelay),
+        frameDelay: ms(getComputedStyle(frame).transitionDelay),
+      };
+    });
+    must(timing.veilDur + timing.veilDelay <= timing.frameDelay, `sketch fade (${timing.veilDur}+${timing.veilDelay}ms) overlaps frame delay (${timing.frameDelay}ms)`);
+    await o.page.waitForTimeout(450);
+    const overlaps = await o.page.evaluate(() => window.__overlaps);
+    must(overlaps.length === 0, `two graphs visible simultaneously: ${JSON.stringify(overlaps.slice(0, 3))}`);
+    await o.close();
+  });
   await runner.check('the server keeps a picture for each graph by day and by night, and nothing else', async () => {
     const o = await open('planet');
     const said = await o.page.evaluate(async () => {

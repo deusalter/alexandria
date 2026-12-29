@@ -92,6 +92,7 @@ export function leaveAndRemove(el, onDone) {
   el.removeAttribute('role');
   el.setAttribute('aria-hidden', 'true');
   el.inert = true;
+  if (el.contains(document.activeElement)) document.activeElement.blur();
   el.dataset.ovLeaving = '';
   const dur = prefersReducedMotion() ? 0 : parseMs(getComputedStyle(el).transitionDuration);
   if (dur <= 0) {
