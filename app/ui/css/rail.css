@@ -749,9 +749,22 @@ html[data-nav="left"] #rail-here.is-notes > .nt-col {
   height: 100%;
   min-height: 0;
 }
-html[data-nav="left"] #rail-here.is-notes .nc-top {
+html[data-nav="left"] #rail-here.is-notes .nc-top:not(.nc-top-move) {
   margin-top: var(--s-1);
   height: calc(40 * var(--u));
+}
+html[data-nav="left"] #rail-here.is-notes .nc-top.nc-top-move {
+  margin-top: var(--s-1);
+  height: auto;
+}
+html[data-nav="left"] #rail-here.is-notes .nc-move-acts {
+  flex-wrap: wrap;
+}
+html[data-nav="left"] #rail-here.is-notes .nc-move-acts .mbt {
+  padding-inline: var(--s-2);
+}
+html[data-nav="left"] #rail-here.is-notes .nc-move-acts .mbt.main {
+  padding-inline: var(--s-3);
 }
 html[data-nav="left"] #rail-here.is-notes .nc-list {
   margin-inline: calc(-1 * var(--s-3));

@@ -242,6 +242,37 @@ try {
     must(read('Inbox/Gamma.md') === '# Gamma\n\nThird draft.\n', 'Gamma content changed after slowed trash + Undo');
   });
 
+  await runner.check('Move header in the left bar clears Find folder and keeps Put it here and Cancel inside the rail', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night#human-memory/n/Inbox/Gamma.md`);
+    await page.waitForSelector('.ns-head .nc-more');
+    await page.click('.ns-head .nc-more');
+    await page.click('.mind-menu >> text=Move');
+    await page.waitForSelector('#rail-here.is-notes .nc-top-move');
+    await page.waitForSelector('#rail-here.is-notes .nc-dest');
+    const box = await page.evaluate(() => {
+      const rail = document.getElementById('rail-here').getBoundingClientRect();
+      const top = document.querySelector('#rail-here .nc-top-move').getBoundingClientRect();
+      const dest = document.querySelector('#rail-here .nc-dest-wrap').getBoundingClientRect();
+      const btns = [...document.querySelectorAll('#rail-here .nc-move-acts button')].map(b => ({
+        text: b.textContent.trim(),
+        r: b.getBoundingClientRect(),
+      }));
+      return {
+        railRight: rail.right,
+        topBottom: top.bottom,
+        destTop: dest.top,
+        btns: btns.map(({ text, r }) => ({ text, bottom: r.bottom, right: r.right, left: r.left })),
+      };
+    });
+    must(box.topBottom <= box.destTop + 1, `Move header overlaps Find folder: ${JSON.stringify(box)}`);
+    for (const b of box.btns) {
+      must(b.bottom <= box.destTop + 1, `${b.text} overlaps Find folder: ${JSON.stringify(box)}`);
+      must(b.right <= box.railRight + 1, `${b.text} clips past left rail right edge: ${JSON.stringify(box)}`);
+    }
+    await page.locator('#rail-here .nc-move-acts button', { hasText: 'Cancel' }).click();
+    await page.waitForSelector('#rail-here .nc-find');
+  });
+
   await runner.check('no page errors', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   if (browser) await browser.close();
