@@ -4,6 +4,8 @@ import { offerSkills, ruleLine } from '../js/project-rules.js';
 import { addressee, withoutHandle } from '../js/card.js';
 import { h } from '../js/dom.js';
 import { drawWho } from '../js/who.js';
+import { chosenModel, chosenModelLabel, closeModelPicker, openModelPicker } from '../js/models.js';
+import { knownAgentList } from '../js/yours.js';
 import { quoted } from './back.js';
 import { comingBack, NO_AGENT, toAgentsSettings } from '../js/no-agent.js';
 import { makeChoices } from './read-picker.js';
@@ -143,8 +145,22 @@ export function makeAsking(o) {
   function joined(by) { team = team ? null : [...agents]; if (addressee(line.value, agents || [])) { line.value = withoutHandle(line.value, agents || []); grow(); } whom(); if (team || against) look(); (by ? line : who.querySelector('.thr-together')).focus({ preventScroll: true }); }
   function whom() {
     const calls = (team ? plan?.agents?.join() === team.join() : against && plan?.against && !plan.agents) && plan?.calls, at = who.contains(document.activeElement) && (document.activeElement.dataset.agent || 'together');
+    const agentList = knownAgentList() || [];
     drawWho(who, {
       agents: agents || [], agent, team, project: true, name: id => o.agentName(id).replace(/ Code$/, ''),
+      modelOf: id => {
+        const m = chosenModel(id, 'studio');
+        return m ? chosenModelLabel(id, m, agentList) : '';
+      },
+      pickModel(id, btn) {
+        openModelPicker({
+          anchor: btn,
+          agentId: id,
+          place: 'studio',
+          agentList,
+          onPick: () => { whom(); line.focus({ preventScroll: true }); },
+        });
+      },
       pick: pickWho, together: joined, calls: calls && (calls === 1 ? '1 call' : `at most ${calls} calls`),
     });
     who.hidden = !agents || (agents.length < 2 && !calls);
@@ -185,7 +201,9 @@ export function makeAsking(o) {
     const ask = checkNotes ? 'Does this chapter contradict my notes?' : withoutHandle(line.value, agents || []) || (against ? WHOLE : ''); if (!ask) return line.focus(); if (busy) return;
     busy = go.disabled = line.readOnly = true; say(''); let wrote = false; const on = () => { wrote = true; }; o.back(); addEventListener('keydown', on, true);      // you write on at once: no letter falls into a line that has gone
     if (o.place && !checkNotes && (both || o.draft)) o.store.set(key, 'work');
-    if (!team) o.store.set('lastAgent', agent); o.store.set('askedTogether', !!team); try { await o.send({ ...(team ? { agents: team } : { agent }), ask, ...(source && !checkNotes && { source }), ...(checkNotes ? { checkNotes, about: { n: o.about.n } } : { about }), ...(!checkNotes && against && { against }), ...(reads && { reads }), ...(o.after && { after: o.after.id }), ...(mends && { mends }) }); } catch (e) { if (dead) { keep(); o.failed(e.message || 'It could not be asked.'); } else { say(e.message || 'It could not be asked.'); if (!wrote) line.focus({ preventScroll: true }); } } removeEventListener('keydown', on, true); busy = go.disabled = line.readOnly = false;
+    if (!team) o.store.set('lastAgent', agent); o.store.set('askedTogether', !!team);
+    const chosen = !team && agent ? chosenModel(agent, 'studio') : '';
+    try { await o.send({ ...(team ? { agents: team } : { agent, ...(chosen ? { model: chosen } : {}) }), ask, ...(source && !checkNotes && { source }), ...(checkNotes ? { checkNotes, about: { n: o.about.n } } : { about }), ...(!checkNotes && against && { against }), ...(reads && { reads }), ...(o.after && { after: o.after.id }), ...(mends && { mends }) }); } catch (e) { if (dead) { keep(); o.failed(e.message || 'It could not be asked.'); } else { say(e.message || 'It could not be asked.'); if (!wrote) line.focus({ preventScroll: true }); } } removeEventListener('keydown', on, true); busy = go.disabled = line.readOnly = false;
   }
   el.addEventListener('keydown', (e) => {
     if (e.isComposing) return; if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (pick) { const was = pick; pick = ''; draw(); (was === 'could' ? name : told.querySelector('button'))?.focus({ preventScroll: true }); } else o.close(); } else if (e.target === line && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); if (both && !answer.hidden && answer.classList.contains('thr-primary')) reply(); else send(); }
@@ -193,5 +211,5 @@ export function makeAsking(o) {
   /** What you asked before and does not stand here. */
   function earlier(l) { before.replaceChildren(...l.slice(0, 4).map((r) => h('button', { type: 'button', 'data-agent': r.agent, onclick: () => o.open(r.id) }, r.ask))); before.hidden = !!line.value.trim() || !l.length; o.grown(); }
   if (o.words) line.value = o.words; const begins = { guess: !o.after && !o.words }; look(begins); find();
-  return { el, earlier, name: () => name.textContent, about: () => about, plan: () => plan, focus() { resume(); line.focus({ preventScroll: true }); line.setSelectionRange(line.value.length, line.value.length); grow(); }, redraw: draw, get typed() { return !!line.value.trim(); }, get busy() { return busy; }, destroy() { dead = true; back(); if (!busy) keep(); el.remove(); }, sent() { line.value = ''; } };
+  return { el, earlier, name: () => name.textContent, about: () => about, plan: () => plan, focus() { resume(); line.focus({ preventScroll: true }); line.setSelectionRange(line.value.length, line.value.length); grow(); }, redraw: draw, get typed() { return !!line.value.trim(); }, get busy() { return busy; }, destroy() { dead = true; closeModelPicker(false); back(); if (!busy) keep(); el.remove(); }, sent() { line.value = ''; } };
 }
