@@ -28,9 +28,14 @@ const ONEDRIVE_HOST_CONFLICT_RE = /^(.+?)-((?:DESKTOP|LAPTOP|WIN)-[A-Z0-9]{4,16}
 // What Windows itself calls a computer. A name that somebody gave one (`Guide-LAPTOP-GAMING.md`) may be a title too,
 // so any other is ambiguous.
 const ONEDRIVE_WINDOWS_CONFLICT_RE = /^(.+?)-(DESKTOP-[A-Z0-9]{7}|LAPTOP-[A-Z0-9]{8}|WIN-[A-Z0-9]{11})(\.[^.]+)?$/;
-// The model of a Mac is also a word in titles (`Setup-iMac.md` beside `Setup.md`), so it is ambiguous.
+// A named Mac hostname (`<Owner>-MacBook-Pro`, `<Owner>'s-MacBook-Air`, `<Name>-Mac-Studio`), as macOS sets by default.
+const ONEDRIVE_NAMED_MAC_CONFLICT_RE =
+  /^(.+)-([A-Za-z0-9][A-Za-z0-9'’_.]{0,30}-(?:MacBook(?:-?(?:Pro|Air))?|iMac(?:-?Pro)?|Mac-?(?:Mini|Studio|Pro))(?:-?\d{1,2})?)(\.[^.]+)?$/;
+// The model of a Mac is also a word in titles (`Setup-iMac.md` beside `Setup.md`), so bare model names are ambiguous.
 const ONEDRIVE_MAC_CONFLICT_RE =
-  /^(.+?)-((?:MacBook(?:-?(?:Pro|Air))?|iMac(?:-?Pro)?|Mac-?(?:Mini|Studio|Pro))(?:\d{0,2})?)(\.[^.]+)?$/;
+  /^(.+?)-((?:MacBook(?:-?(?:Pro|Air))?|iMac(?:-?Pro)?|Mac-?(?:Mini|Studio|Pro))(?:-?\d{1,2})?)(\.[^.]+)?$/;
+// Custom uppercase PC hostnames (e.g. `HOME-PC`, `WORKSTATION`, `OFFICE-01`) in structured archive directories only.
+const ONEDRIVE_CUSTOM_HOST_RE = /^(.+?)-((?=[A-Z0-9_-]*[A-Z][A-Z0-9_-]*[A-Z])[A-Z][A-Z0-9_-]{2,24})(\.[^.]+)?$/;
 const ONEDRIVE_COPY_CONFLICT_RE = /^(.+?) - Copy(?: \((\d+)\))?(\.[^.]+)?$/i;
 const ONEDRIVE_PAREN_CONFLICT_RE = /^(.+?) \((\d{1,2})\)(\.[^.]+)?$/;
 const ICLOUD_CONFLICT_RE = /^(.+?) ([2-9]|[1-9]\d)(\.[^.]+)?$/;
@@ -165,6 +170,7 @@ export function originalNameOf(fileName) {
     [ALEXANDRIA_CONFLICT_RE, 5],
     [GIT_TOOL_CONFLICT_RE, 6],
     [ONEDRIVE_HOST_CONFLICT_RE, 3],
+    [ONEDRIVE_NAMED_MAC_CONFLICT_RE, 3],
     [ONEDRIVE_MAC_CONFLICT_RE, 3],
   ]) {
     const m = re.exec(base);
@@ -285,9 +291,13 @@ export function parseConflictFilename(fileName, siblingNames = null, { allowAmbi
   // are never mistaken for conflict copies.
   if (!siblingNames) return null;
 
-  // 5a. Strict OneDrive hostname suffix: `<stem>-DESKTOP-XXXXXXX<ext>`; any other computer's name, and a Mac's
-  // `<stem>-MacBook-Pro<ext>`, in structured archive directories only
-  m = ONEDRIVE_WINDOWS_CONFLICT_RE.exec(base) || (allowAmbiguous ? ONEDRIVE_HOST_CONFLICT_RE.exec(base) || ONEDRIVE_MAC_CONFLICT_RE.exec(base) : null);
+  // 5a. OneDrive hostname suffix: default Windows (`DESKTOP-XXXXXXX`) and named Mac (`<Name>-MacBook-Pro`)
+  // match beside their sibling anywhere; bare Mac model names and custom uppercase PC hostnames match in
+  // structured archive directories only.
+  const strictOneDrive = ONEDRIVE_WINDOWS_CONFLICT_RE.exec(base) || ONEDRIVE_NAMED_MAC_CONFLICT_RE.exec(base);
+  m = strictOneDrive || (allowAmbiguous
+    ? ONEDRIVE_HOST_CONFLICT_RE.exec(base) || ONEDRIVE_MAC_CONFLICT_RE.exec(base) || ONEDRIVE_CUSTOM_HOST_RE.exec(base)
+    : null);
   if (m) {
     const candidate = `${m[1]}${m[3] || ''}`;
     const sib = findSibling(candidate);
@@ -298,7 +308,7 @@ export function parseConflictFilename(fileName, siblingNames = null, { allowAmbi
         matchedSibling: sib,
         device: m[2],
         timestamp: null,
-        unambiguous: ONEDRIVE_WINDOWS_CONFLICT_RE.test(base),
+        unambiguous: Boolean(strictOneDrive),
         detail: `OneDrive conflict copy from ${m[2]}`,
       };
     }

@@ -900,11 +900,15 @@ function toldOf(rel) {
 }
 
 /** Whether a sync program may have given this name to a second version of a file, or to one that has not come yet. */
-const maybeSecond = (rel) => surelySecond(rel) ||
-  / - Copy(?: \(\d+\))?\.| \(\d{1,2}\)\.| [2-9]\d?\.|-(?:DESKTOP|LAPTOP|WIN|MACBOOK|IMAC|MAC|PC)[-.\d]/i.test(path.posix.basename(rel));
+const maybeSecond = (rel) => {
+  if (surelySecond(rel)) return true;
+  const base = path.posix.basename(rel);
+  return / - Copy(?: \(\d+\))?\.| \(\d{1,2}\)\.| [2-9]\d?\.|-(?:DESKTOP|LAPTOP|WIN|MACBOOK|IMAC|MAC|PC)[-.\d]/i.test(base)
+    || /-(?=[A-Z0-9_-]*[A-Z][A-Z0-9_-]*[A-Z])[A-Z][A-Z0-9_-]{2,24}\./.test(base);
+};
 /** The names among them that no person gives. */
 const surelySecond = (rel) => /^privacy\/exclusions.+\.json$/i.test(rel) ||
-  /sync-conflict-|conflicted copy|\.conflict-|\.icloud$|\.orig$|_(?:LOCAL|REMOTE|BASE|BACKUP)_/i.test(path.posix.basename(rel));
+  /sync-conflict-|conflicted copy|\.conflict-|\.(?:icloud|onedrive)$|\.orig$|_(?:LOCAL|REMOTE|BASE|BACKUP)_/i.test(path.posix.basename(rel));
 
 function isIgnoredWatchPath(relPosix) {
   if (!relPosix) return true;
