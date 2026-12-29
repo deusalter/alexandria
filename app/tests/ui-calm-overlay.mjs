@@ -36,13 +36,14 @@ try {
         document.documentElement.dataset.theme = t;
         document.documentElement.dataset.light = l;
       }, [theme, light]);
-      const order = page.getByRole('button', { name: /^Order/ });
-      await order.click();
+      const trigger = page.getByRole('button', { name: 'Add from' });
+      await trigger.click();
       const info = await page.evaluate(() => {
-        const btn = [...document.querySelectorAll('button')].find((b) => /^Order/.test(b.textContent.trim()));
+        const btn = document.querySelector('button[aria-label="Add from"]');
         const el = document.querySelector('.menu-list[role=menu]');
         const row = el.querySelector('button');
         const cs = getComputedStyle(el);
+        const er = el.getBoundingClientRect();
         const btnTextX = btn.getBoundingClientRect().left + (parseFloat(getComputedStyle(btn).paddingLeft) || 0) + (parseFloat(getComputedStyle(btn).borderLeftWidth) || 0);
         const rowTextX = row.getBoundingClientRect().left + (parseFloat(getComputedStyle(row).paddingLeft) || 0);
         return {
@@ -53,14 +54,15 @@ try {
           oy: el.style.getPropertyValue('--ov-oy'),
           prop: cs.transitionProperty,
           dur: cs.transitionDuration,
+          clamped: er.left <= 6 || er.right >= innerWidth - 6,
           alignDiff: Math.abs(rowTextX - btnTextX),
         };
       });
       ok(info.ov, `${theme}: missing .ov`);
       is(info.pace, 'quick', `${theme}: menu pace`);
-      is(info.from, 'down', `${theme}: menu direction below button`);
-      is(info.oy, '0%', `${theme}: menu origin edge`);
-      ok(info.alignDiff <= 3, `${theme}: menu text should align under button text (diff=${info.alignDiff.toFixed(1)}px)`);
+      ok(info.from === 'down' || info.from === 'up', `${theme}: menu direction (${info.from})`);
+      is(info.oy, info.from === 'down' ? '0%' : '100%', `${theme}: menu origin edge`);
+      if (!info.clamped) ok(info.alignDiff <= 3, `${theme}: menu text should align under button text (diff=${info.alignDiff.toFixed(1)}px)`);
       const props = info.prop.split(',').map((s) => s.trim());
       ok(props.every((p) => ['opacity', 'transform', 'display'].includes(p)), `${theme}: non-GPU transition props: ${info.prop}`);
       const inMs = parseMs(info.dur);
@@ -76,7 +78,7 @@ try {
       const { openMenu, closeMenu } = await import('/ui/js/menu.js');
       const b = document.createElement('button');
       b.textContent = 'Trigger';
-      b.style.cssText = 'position:fixed;left:200px;top:140px;z-index:20';
+      b.style.cssText = 'position:fixed;left:500px;top:140px;z-index:20';
       document.body.append(b);
       let chose = '';
       const el = openMenu(b, [
@@ -86,6 +88,12 @@ try {
       const openCs = getComputedStyle(el);
       const inDur = openCs.transitionDuration;
       const peOpen = openCs.pointerEvents;
+      const row = el.querySelector('button');
+      const btnTextX = b.getBoundingClientRect().left + (parseFloat(getComputedStyle(b).paddingLeft) || 0) + (parseFloat(getComputedStyle(b).borderLeftWidth) || 0);
+      const rowTextX = row.getBoundingClientRect().left + (parseFloat(getComputedStyle(row).paddingLeft) || 0);
+      const downFrom = el.dataset.ovFrom;
+      const downOy = el.style.getPropertyValue('--ov-oy');
+      const alignDiff = Math.abs(rowTextX - btnTextX);
       // Click second item immediately on frame 1 without waiting for entrance to finish
       el.querySelectorAll('button')[1].click();
       const leavingCs = getComputedStyle(el);
@@ -95,9 +103,12 @@ try {
       const expandedAfter = b.getAttribute('aria-expanded');
       closeMenu(false, { immediate: true });
       b.remove();
-      return { chose, inDur, outDur, peOpen, peLeaving, roleLeaving, expandedAfter };
+      return { chose, inDur, outDur, peOpen, peLeaving, roleLeaving, expandedAfter, downFrom, downOy, alignDiff };
     });
     is(res.chose, 'Beta', 'frame-1 click chose item');
+    is(res.downFrom, 'down', 'unclamped menu direction below button');
+    is(res.downOy, '0%', 'unclamped menu origin edge');
+    ok(res.alignDiff <= 3, `unclamped menu text should align under button text (diff=${res.alignDiff.toFixed(1)}px)`);
     is(res.peOpen, 'auto', 'interactive on frame 1');
     is(res.peLeaving, 'none', 'non-interactive while leaving');
     is(res.roleLeaving, null, 'role stripped while leaving');
@@ -107,7 +118,7 @@ try {
   });
 
   await runner.check('press beside on bare page closes without reaching the page; press on a real control closes AND runs it', async () => {
-    const order = page.getByRole('button', { name: /^Order/ });
+    const order = page.getByRole('button', { name: 'Add from' });
     // Install a bare-page hit counter on the empty Library background
     await page.evaluate(() => {
       window.__bareHits = { down: 0, click: 0 };
@@ -222,8 +233,8 @@ try {
   });
 
   await runner.check('toast rises calmly without stealing focus and has no close cross', async () => {
-    const order = page.getByRole('button', { name: /^Order/ });
-    await order.focus();
+    const trigger = page.getByRole('button', { name: 'Add from' });
+    await trigger.focus();
     const res = await page.evaluate(async () => {
       const { toast } = await import('/ui/js/pieces.js');
       const before = document.activeElement;
@@ -231,7 +242,8 @@ try {
       const t = document.getElementById('toast');
       const cs = getComputedStyle(t);
       const rect = t.getBoundingClientRect();
-      const centerErr = Math.abs((rect.left + rect.width / 2) - innerWidth / 2);
+      const main = document.getElementById('main').getBoundingClientRect();
+      const centerErr = Math.abs((rect.left + rect.width / 2) - (main.left + main.width / 2));
       const hasClose = Boolean(t.querySelector('.ov-close'));
       const keptFocus = document.activeElement === before;
       t.hidden = true;
@@ -254,7 +266,7 @@ try {
     rpage.on('pageerror', (e) => errors.push(e.message));
     await rpage.goto(`${srv.baseUrl}/ui/index.html#library`);
     await rpage.waitForSelector('.shelf [role=option]');
-    const order = rpage.getByRole('button', { name: /^Order/ });
+    const order = rpage.getByRole('button', { name: 'Add from' });
     await order.click();
     const info = await rpage.evaluate(() => {
       const el = document.querySelector('.menu-list[role=menu]');
