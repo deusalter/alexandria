@@ -260,33 +260,60 @@ export async function loadRoutes(routesDir = DEFAULT_ROUTES_DIR) {
  * a boot route transparently awaits `loadRest()` before dispatching against
  * the full sorted route table.
  */
-export async function loadRoutesTwoTier(bootFileNames, routesDir = DEFAULT_ROUTES_DIR) {
+export async function loadRoutesTwoTier(bootFileNames, routesDir = DEFAULT_ROUTES_DIR, { hints = [] } = {}) {
   const dir = path.resolve(routesDir);
   const files = await listRouteFiles(dir);
   const bootSet = new Set(bootFileNames);
   const bootFiles = files.filter((f) => bootSet.has(f));
   const restFiles = files.filter((f) => !bootSet.has(f));
-  const bootLoaded = await importRouteModules(dir, bootFiles);
-  const bootRoutes = compileRouteModules(bootLoaded);
+  const loadedByFile = new Map();
+  const pendingByFile = new Map();
+  const loadOne = (fileName) => {
+    if (loadedByFile.has(fileName)) return Promise.resolve(loadedByFile.get(fileName));
+    if (!pendingByFile.has(fileName)) {
+      pendingByFile.set(
+        fileName,
+        importRouteModules(dir, [fileName]).then(
+          ([item]) => {
+            loadedByFile.set(fileName, item);
+            pendingByFile.delete(fileName);
+            return item;
+          },
+          (err) => {
+            pendingByFile.delete(fileName);
+            throw err;
+          }
+        )
+      );
+    }
+    return pendingByFile.get(fileName);
+  };
+
+  const bootLoaded = await Promise.all(bootFiles.map(loadOne));
+  let activeRoutes = compileRouteModules(bootLoaded);
 
   if (restFiles.length === 0) {
-    return { bootRoutes, fullRoutes: bootRoutes, loadRest: () => Promise.resolve(bootRoutes) };
+    return {
+      bootRoutes: activeRoutes,
+      fullRoutes: activeRoutes,
+      loadRest: () => Promise.resolve(activeRoutes),
+      resolve: () => Promise.resolve(activeRoutes),
+    };
   }
 
   let fullRoutes = null;
   let restPromise = null;
+  const rebuildActive = () => {
+    const present = files.filter((f) => loadedByFile.has(f)).map((f) => loadedByFile.get(f));
+    activeRoutes = compileRouteModules(present);
+    if (present.length === files.length) fullRoutes = activeRoutes;
+    return activeRoutes;
+  };
   const loadRest = () => {
     if (fullRoutes) return Promise.resolve(fullRoutes);
     if (!restPromise) {
-      restPromise = importRouteModules(dir, restFiles).then(
-        (restLoaded) => {
-          const byFile = new Map();
-          for (const item of bootLoaded) byFile.set(item.fileName, item);
-          for (const item of restLoaded) byFile.set(item.fileName, item);
-          const allLoaded = files.map((f) => byFile.get(f));
-          fullRoutes = compileRouteModules(allLoaded);
-          return fullRoutes;
-        },
+      restPromise = Promise.all(restFiles.map(loadOne)).then(
+        () => rebuildActive(),
         (err) => {
           restPromise = null;
           throw err;
@@ -296,12 +323,26 @@ export async function loadRoutesTwoTier(bootFileNames, routesDir = DEFAULT_ROUTE
     return restPromise;
   };
 
+  const resolve = async (method, pathname) => {
+    if (fullRoutes) return fullRoutes;
+    if (hasRouteMatch(activeRoutes, method, pathname)) return activeRoutes;
+    for (const [prefix, fileName] of hints) {
+      if ((pathname === prefix || pathname.startsWith(`${prefix}/`)) && restFiles.includes(fileName) && !loadedByFile.has(fileName)) {
+        await loadOne(fileName);
+        rebuildActive();
+        if (hasRouteMatch(activeRoutes, method, pathname)) return activeRoutes;
+      }
+    }
+    return loadRest();
+  };
+
   return {
-    bootRoutes,
+    bootRoutes: activeRoutes,
     get fullRoutes() {
       return fullRoutes;
     },
     loadRest,
+    resolve,
   };
 }
 

@@ -5,6 +5,7 @@
 const globalShutdownHooks = new Map();
 const archiveHooks = new Map();
 let sourceFileHook = null;
+let fallbackSourcesHook = null;
 
 export function registerShutdownHook(name, fn) {
   if (typeof fn === 'function') globalShutdownHooks.set(name, fn);
@@ -54,4 +55,13 @@ export function registerSourceFileHook(fn) {
 export function notifySourceFileChanged(archiveDir, fileName = null) {
   if (!sourceFileHook) return Promise.resolve();
   return Promise.resolve(sourceFileHook(archiveDir, fileName));
+}
+
+export function registerFallbackSourcesHook(fn) {
+  fallbackSourcesHook = typeof fn === 'function' ? fn : null;
+}
+
+export function notifyFallbackSourcesChanged(archiveDir, bookDirName = null) {
+  if (!fallbackSourcesHook) return;
+  fallbackSourcesHook(archiveDir, bookDirName);
 }

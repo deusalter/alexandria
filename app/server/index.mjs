@@ -12,7 +12,7 @@ import { followEntryRules } from './memory/privacy.mjs';
 import { followNoteRules } from './notes/moved-outside.mjs';
 import { enterArchiveRequest } from './archive-gate.mjs';
 import { MAX_URL_LENGTH, httpError, sendJson } from './http.mjs';
-import { loadRoutes, loadRoutesTwoTier, hasRouteMatch, dispatchApi } from './router.mjs';
+import { loadRoutes, loadRoutesTwoTier, dispatchApi } from './router.mjs';
 import {
   API_SECURITY_HEADERS,
   PREVIEW_ENDPOINT,
@@ -71,6 +71,18 @@ const BOOT_ROUTE_FILES = [
   'reading.mjs',
   'start.mjs',
   'state.mjs',
+];
+
+const DEFERRED_ROUTE_HINTS = [
+  ['/api/works', 'works.mjs'],
+  ['/api/trash', 'works.mjs'],
+  ['/api/collections', 'works.mjs'],
+  ['/api/notes', 'notes.mjs'],
+  ['/api/templates', 'notes.mjs'],
+  ['/api/manuscripts', 'manuscripts.mjs'],
+  ['/api/studio', 'manuscripts.mjs'],
+  ['/api/search', 'search.mjs'],
+  ['/api/graph', 'graph.mjs'],
 ];
 
 async function hasPath(p) {
@@ -206,11 +218,9 @@ export function createAppServer({ archiveDir, routesDir, routes, routePlan, toke
         loadedRoutes = routePlan.fullRoutes;
         return loadedRoutes;
       }
-      if (hasRouteMatch(routePlan.bootRoutes, method, pathname)) {
-        return routePlan.bootRoutes;
-      }
-      loadedRoutes = await routePlan.loadRest();
-      return loadedRoutes;
+      const resolved = await routePlan.resolve(method, pathname);
+      if (routePlan.fullRoutes) loadedRoutes = routePlan.fullRoutes;
+      return resolved;
     }
     if (!routesPromise) {
       routesPromise = loadRoutes(routesDir).then(
@@ -421,7 +431,7 @@ export async function startServer({
 
   const serverToken = resolveServerToken(token);
   const useTwoTier = !routesDir;
-  const routesPromise = useTwoTier ? loadRoutesTwoTier(BOOT_ROUTE_FILES) : loadRoutes(routesDir);
+  const routesPromise = useTwoTier ? loadRoutesTwoTier(BOOT_ROUTE_FILES, undefined, { hints: DEFERRED_ROUTE_HINTS }) : loadRoutes(routesDir);
   await recoverOwnRestoreIfMarked(resolvedArchiveDir).catch(() => {});
   await ensureArchiveLayout(resolvedArchiveDir, { tempCleanup: false });
   await Promise.all([
