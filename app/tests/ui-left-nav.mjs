@@ -355,7 +355,8 @@ try {
     // Reader foot controls stand clear of the open left bar
     const footClear = await page.evaluate(() => {
       const h = document.getElementById('head').getBoundingClientRect();
-      const btn = [...document.querySelectorAll('.reading-host > .read-foot .acts button')].find(b => getComputedStyle(b).display !== 'none' && !b.hidden);
+      const btn = [...document.querySelectorAll('.reading-host > .read-foot .acts button')]
+        .find(b => getComputedStyle(b).display !== 'none' && !b.hidden && b.getBoundingClientRect().width > 0);
       return { headRight: Math.round(h.right), btnLeft: btn ? Math.round(btn.getBoundingClientRect().left) : -1 };
     });
     assert.ok(footClear.btnLeft >= footClear.headRight - 1, 'Reader foot controls must stay clear of open left bar: ' + JSON.stringify(footClear));

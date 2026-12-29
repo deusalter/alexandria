@@ -154,6 +154,7 @@ function updateFoldButton() {
 
 let lastLayoutSig = '';
 let lastRouteHash = '';
+let lastRouteSurface = '';
 let lastRouteAt = 0;
 let stampHome = null;
 let lastWaitingCount = 0;
@@ -317,7 +318,9 @@ export function syncRailState() {
   const head = document.getElementById('head');
   const left = isLeft();
   const curHash = state.route?.hash || '';
+  const curSurface = state.route?.surface || '';
   const routeChanged = curHash !== lastRouteHash;
+  const surfaceChanged = curSurface !== lastRouteSurface;
   if (routeChanged) lastRouteAt = Date.now();
   const nearRoute = routeChanged || (Date.now() - lastRouteAt < 400);
   const wasFolded = html.dataset.railFolded === 'true';
@@ -338,6 +341,7 @@ export function syncRailState() {
     if (here) here.hidden = true;
     updateFoldButton();
     lastRouteHash = curHash;
+    lastRouteSurface = curSurface;
     if (lastLayoutSig !== 'top') {
       lastLayoutSig = 'top';
       emit('rail:layout', { left: false, docked: false });
@@ -356,14 +360,13 @@ export function syncRailState() {
   const over = isOverlayMode();
   const auto = isAutoFolded();
   const folded = auto || (writing ? !studioRailOpen : reading ? !readerRailOpen : userFolded);
-  // On a route change into a folded place (e.g. Library -> Reader), move focus to #main first so inert never drops focus to BODY.
-  // While the person is using a bar tool (#ask/#to-search) or the place did NOT change (slow Studio mount, resize), keep #head out and usable until focus leaves.
+  // On changing to a different folded surface (e.g. Library/Graph -> Reader), move focus to #main first so inert never drops focus to BODY.
+  // Within the same surface (slow Studio mount, chapter hash normalization, resize), keep #head out and usable until focus leaves.
   const activeEl = document.activeElement;
   let headFocused = Boolean(head && head.contains(activeEl));
-  const onBarTool = Boolean(activeEl && activeEl.closest?.('#tools'));
   if (!folded) peeking = false;
   else if (!peeking && headFocused) {
-    if (routeChanged && lastRouteHash && !onBarTool) {
+    if (surfaceChanged && lastRouteSurface) {
       document.getElementById('main')?.focus({ preventScroll: true });
       headFocused = Boolean(head && head.contains(document.activeElement));
     } else {
@@ -411,6 +414,7 @@ export function syncRailState() {
     }
   }
   lastRouteHash = curHash;
+  lastRouteSurface = curSurface;
   const sig = `left|${over}|${folded}|${peeking}|${docked}`;
   if (sig !== lastLayoutSig) {
     const prevDocked = lastLayoutSig.endsWith('|true');
