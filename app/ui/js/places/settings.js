@@ -84,7 +84,7 @@ function look(host) {
     markChoice(mode, id);
   });
   const opens = choice('Opens at', [['morning', 'The morning page'], ['left', 'Where you stopped']], store.get('opens', 'morning'), id => { store.set('opens', id); markChoice(opens, id); });
-  const nav = choice('Navigation', [['top', 'Top'], ['left', 'Left']], navMode(), id => { setNavMode(id); markChoice(nav, id); });
+  const nav = choice('Navigation', [['left', 'Left'], ['top', 'Top']], navMode(), id => { setNavMode(id); markChoice(nav, id); });
   const faces = [];
   let current;
   const draw = () => {
@@ -310,7 +310,7 @@ function archive(host, part) {
   const n = (count, one, many = one + 's') => count ? count.toLocaleString() + ' ' + (count === 1 ? one : many) : null;
   const count = () => api('GET', '/api/health').then(x => {
     where.textContent = x.archive;
-    holds.textContent = [n(x.counts.works, 'book'), n(x.counts.manuscripts, 'manuscript'), n(x.counts.annotations, 'mark'), n(x.counts.memory, 'note'), n(x.counts.summons, 'answer')].filter(Boolean).join(', ') || 'Nothing yet';
+    holds.textContent = [n(x.counts.works, 'book'), n(x.counts.manuscripts, 'manuscript'), n(x.counts.annotations, 'mark'), n((x.counts.memory || 0) + (x.counts.notes || 0), 'note'), n(x.counts.summons, 'answer')].filter(Boolean).join(', ') || 'Nothing yet';
   }).catch(e => { where.textContent = e.message; });
   count();
   // What you removed can be put back.
@@ -318,7 +318,7 @@ function archive(host, part) {
   api('GET', '/api/trash').then(({ items }) => {
     kept.hidden = !items.length;
     removed.append(...items.map(x => { const at = h('div', null, h('span', null, x.title, h('span', { class: 'set-soft' }, [nameless(x).author, date(dayOf(x.trashedAt))].filter(Boolean).map(s => '  ' + s))),
-      h('button', { type: 'button', class: 'word', onclick: async e => { e.target.disabled = true; if (await putBack(x.id)) { const by = at.nextElementSibling || at.previousElementSibling; at.remove(); if (document.activeElement === document.body) (by?.querySelector('button') || document.querySelector('.set-nav .on')).focus({ preventScroll: true }); count(); kept.hidden = !removed.children.length; toast(`“${x.title}” is back in your Library.`); } else e.target.disabled = false; } }, 'Put back')); return at; }));
+      h('button', { type: 'button', class: 'word', onclick: async e => { e.target.disabled = true; if (await putBack(x.id)) { const by = at.nextElementSibling || at.previousElementSibling; at.remove(); if (document.activeElement === document.body) (by?.querySelector('button') || activeNavItem())?.focus({ preventScroll: true }); count(); kept.hidden = !removed.children.length; toast(`“${x.title}” is back in your Library.`); } else e.target.disabled = false; } }, 'Put back')); return at; }));
   }).catch(() => {});
   return () => { stop(); stopBackup(); };
 }
@@ -555,12 +555,20 @@ function about(host) {
 
 let inNav = false; // the focus was in the list of parts, and stays there
 const PARTS = [['look', 'Look', look], ['agents', 'Agents', agents], ['archive', 'Archive', archive], ['about', 'About', about]];
+function activeNavItem() {
+  const local = document.querySelector('.set-nav .on');
+  if (local && local.offsetParent !== null) return local;
+  const rail = document.querySelector('#rail-here a.rh-item[aria-current="page"], #rail-here a.rh-item.on');
+  if (rail && rail.offsetParent !== null) return rail;
+  return local || document.querySelector('.page.settings .set-part :is(button, a, input, [tabindex="0"])');
+}
 
 export function mount(main, route, ctx) {
   const to = p => { inNav = nav.contains(document.activeElement); ctx.go('#settings/' + p, { replace: true }); };
   const part = route.arg === 'backup' ? 'archive' : route.arg === 'keys' ? 'about' : route.arg;
   const [id, , draw] = PARTS.find(p => p[0] === part) || PARTS[0];
   const showKeys = route.arg === 'keys';
+  if (!showKeys && (!route.arg || route.arg === 'backup')) ctx.replace('#settings/' + id);
   const host = h('div', { class: 'set-part set-' + (showKeys ? 'keys' : id) });
   if (id === 'archive') host.classList.add('set-backup');
   const nav = h('nav', { class: 'set-nav', 'aria-label': 'Settings' }, PARTS.map(([p, name]) => h('a', { href: '#settings/' + p, class: p === id ? 'on' : null, 'aria-current': p === id ? 'true' : null,
@@ -569,10 +577,10 @@ export function mount(main, route, ctx) {
   const under = () => handLine(nav.querySelector('.on'), id), unlined = on('theme', under); under();
   const stop = showKeys ? keys(host) : draw(host, route.arg);
   if (!showKeys && ['archive', 'about'].includes(id)) below(host, id);
-  if (inNav) { inNav = false; nav.querySelector('.on').focus(); }
+  if (inNav) { inNav = false; activeNavItem()?.focus(); }
   const step = by => to(PARTS[(PARTS.findIndex(p => p[0] === id) + by + PARTS.length) % PARTS.length][0]);
   nav.addEventListener('keydown', e => { if (e.altKey || e.ctrlKey || e.metaKey) return; const by = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]; if (by) { e.preventDefault(); step(by); } });
   ctx.onKey([']'], () => step(1));
   ctx.onKey(['['], () => step(-1));
-  return { destroy: () => { unlined(); if (stop) stop(); }, focus: () => nav.querySelector('.on'), closeOne: () => stop?.closeOne?.() || closeNotice(host) };
+  return { destroy: () => { unlined(); if (stop) stop(); }, focus: () => activeNavItem(), closeOne: () => stop?.closeOne?.() || closeNotice(host) };
 }

@@ -9,7 +9,7 @@ import { h } from '../dom.js';
 import { putAway } from '../formula.js';
 import { hand } from '../hand.js';
 import { inSight as sightOf, putBack as toSight, recall } from '../in-sight.js';
-import { go, hrefFor, redraw } from '../router.js';
+import { go, hrefFor, redraw, replace } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { fold, holds, sameName, termsOf } from '../match.js';
@@ -716,6 +716,7 @@ export function column(P) {
           draggable: moving ? 'false' : 'true',
           href: toNote(n.path),
           'data-id': n.path,
+          title: n.title || stem(n.path),
         },
         n.title || stem(n.path),
       ),
@@ -734,6 +735,7 @@ export function column(P) {
           draggable: moving ? 'false' : 'true',
           href: toNote(f.path),
           'data-id': f.path,
+          title: called(f.name),
         },
         called(f.name),
       ),
@@ -835,6 +837,7 @@ export function column(P) {
             draggable: moving ? 'false' : 'true',
             href: toFolder(f.path),
             'data-id': f.path,
+            title: f.name,
             oncontextmenu: e => {
               e.preventDefault();
               folderMenu(P, e.currentTarget, f.path);
@@ -1742,8 +1745,8 @@ export async function contents(P) {
 }
 
 /** Opening Notes without an explicit destination: resume the last note at its place, or show the newest notes beside the tree. */
-export async function openDefault(P, fallbackDaybook) {
-  if (!moving) {
+export async function openDefault(P, fallbackDaybook, { front = false } = {}) {
+  if (!moving && !front) {
     const last = lastOpenedNote();
     if (last) {
       const check = await ask('/api/notes/list', { path: last }).catch(() => null);
@@ -1765,6 +1768,7 @@ export async function openDefault(P, fallbackDaybook) {
   const any = (got?.notes || []).some(n => isNote(n.path));
   hasAnyNotes = any;
   if (!any && !moving && hasDaybookEntries()) return fallbackDaybook();
+  if (!state.route?.arg && !state.route?.state?.front) replace(HOME, { state: { front: true } });
   return newestNotes(P, got);
 }
 

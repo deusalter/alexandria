@@ -79,7 +79,7 @@ async function paces(name, strong) {
     { full: strong ? 8 : 40 },
   );
   try {
-    await page.goto(`${srv.baseUrl}/ui/graphs/${name}/index.html?embed=1&hosted=1&calm=0.2`, { waitUntil: 'commit' });
+    await page.goto(`${srv.baseUrl}/ui/graphs/${name}/index.html?embed=1&hosted=1&calm=0.2&hour=12`, { waitUntil: 'commit' });
     await page.waitForFunction(() => window.isReady);
     const wide = () => page.evaluate(() => window.picture.width);
     // Every pixel: two for each point of the window, or one on a Planet drawn without a graphics card.

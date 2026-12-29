@@ -3,6 +3,7 @@
 import { enc } from '../js/address.js';
 import { afterYou, onFiles } from '../js/bus.js';
 import { shape } from '../js/dom.js';
+import { calm, closeButton, registerOverlay } from '../js/overlay.js';
 import { h } from '../reader/set.js';
 import { bodyOf, indexAt, section, sectionOf, sections } from './text.js';
 import { stops, thickness, yarn } from './strand.js';
@@ -18,7 +19,8 @@ export function makePeople(o) {
   const st = () => o.view.state, url = `/api/manuscripts/${encodeURIComponent(o.id)}/people`, KEPT = 'people.' + o.id; let open = false, from = null, asked = 0, data = null, rows = [], on = null, stop = 0, drawn = new Set(o.store.get(KEPT, [])), whole = null, geo = null, typed = '', typing = 0, lettered = false, told = false; const before = [];
   const odd = makeDisagreements({ id: o.id, api: o.api, view: o.view, draft: o.draft, store: o.store, agents: o.agents, say: o.say, shown: () => open, drawn: (name) => { if (open && data) { if (name && on === name) { stop = null; small = null; } draw(); } }, see: (name) => { o.open(); odd.load().then(() => { if (open && data) openOne(name); }); } });
   const rule = shape('svg', { class: 'pl-rule', 'aria-hidden': 'true' }), list = h('div', { class: 'pl-list', role: 'listbox', tabindex: '0', 'aria-label': 'People, places and threads' }), tie = shape('svg', { class: 'pl-tie', 'aria-hidden': 'true' }), more = h('div', { class: 'pl-more', hidden: true });
-  const el = h('section', { class: 'people-page even', 'aria-label': 'People', hidden: true }, rule, list, tie, more); o.page.append(el);
+  const closeBtn = closeButton(() => close(), { label: 'Close' });
+  const el = calm(h('section', { class: 'people-page even', 'aria-label': 'People', hidden: true }, rule, list, tie, more, closeBtn), { fadeOnly: true }); o.page.append(el);
 
   // ---- who of them has a note of yours ----
   // The name is the way to it, and its picture stands under the name. Asked again whenever the names have been counted.
@@ -40,13 +42,24 @@ export function makePeople(o) {
   function follow() {
     if (!open || waits) return; const at = document.activeElement;
     if (down || making || (el.contains(at) && at.value)) { waits = true; afterYou(700, () => { waits = false; follow(); }); return; }
-    turn = turn.then(() => (open ? load() : null));
+    const next = (turn || Promise.resolve()).then(() => (open ? load() : null));
+    turn = next;
+    next.finally(() => { if (turn === next) turn = null; });
   }
   // What you say is kept at once, one thing after the other, and counted properly after. Each step back knows what it takes
   // back: when people.json has been changed since by another hand, that stands.
-  let turn = Promise.resolve(); const tell = (says, what, fresh) => { turn = turn.then(() => keep(says(data.said), what, false, fresh)); };
+  let turn = null;
+  const tell = (says, what, fresh) => {
+    const run = () => keep(says(data.said), what, false, fresh);
+    const next = turn ? turn.then(run) : run();
+    turn = next;
+    next.finally(() => { if (turn === next) turn = null; });
+  };
   async function keep(said, what, undoing, fresh) {
-    const was = data.said, mine = ++asked; let r; try { r = await o.api('PUT', url, { rev: data.rev, said }); } catch (e) { o.say(e.status === 409 ? 'This was changed somewhere else.' : 'It could not be kept.'); making = null; load(); return; }
+    const was = data.said, mine = ++asked;
+    const payload = { rev: data.rev, said };
+    const ka = JSON.stringify(payload).length < 60000 ? { keepalive: true } : undefined;
+    let r; try { r = await o.api('PUT', url, payload, ka); } catch (e) { o.say(e.status === 409 ? 'This was changed somewhere else.' : 'It could not be kept.'); making = null; load(); return; }
     data = { ...data, rev: r.rev, said: r.said }; if (!undoing) { before.push({ was, rev: r.rev }); if (what) o.say(what, { word: 'Undo', fn: () => back() }); else o.hush(); /* an Undo that still stood there was for the change before */ } else { const last = before.findLast((s) => !s.back); if (last) last.rev = r.rev; } count(mine, fresh);
   }
   let making = null;   // a thread you have just named: it stays open while its line is looked for
@@ -54,7 +67,11 @@ export function makePeople(o) {
     try { const now = await o.api('GET', url + '?now=1'); if (mine === asked && open) { data = now; meet(); if (!fresh || fresh === making) making = null; if (fresh && !now.lines.some((l) => l.name === fresh && hitsOf(l).length)) o.say(`“${fresh}” is not in the text yet.`); draw(); } } catch { /* the lines stay as they are until the next time */ }
   }
   function back() {
-    turn = turn.then(() => { const step = before.pop(); if (!step) return; o.hush(); if (step.back) return step.back(); if (step.rev === data.rev) return keep(step.was, '', true); before.splice(0, before.length, ...before.filter((s) => s.back)); o.say('This was changed somewhere else.'); }); list.focus({ preventScroll: true });
+    const run = () => { const step = before.pop(); if (!step) return; o.hush(); if (step.back) return step.back(); if (step.rev === data.rev) return keep(step.was, '', true); before.splice(0, before.length, ...before.filter((s) => s.back)); o.say('This was changed somewhere else.'); };
+    const next = turn ? turn.then(run) : Promise.resolve().then(run);
+    turn = next;
+    next.finally(() => { if (turn === next) turn = null; });
+    list.focus({ preventScroll: true });
   }
 
   // The name that is open is never cut short: smaller where the page is narrow, then over two lines.
@@ -186,7 +203,7 @@ export function makePeople(o) {
   let atFirst = null; const absent = (k) => o.say(`${on} is not in chapter ${k}.`);   // atFirst: where you were before the 1 of 12, which is a chapter too
   const here = (k) => rows.find((x) => !x.run && x.l.name === on)?.hits.some((x) => x.n === geo.chapters[k - 1]?.n);
   el.addEventListener('keydown', (e) => {
-    const k = e.key, inList = e.target === list, done = () => { e.preventDefault(); e.stopPropagation(); }; if (k === 'Escape') { done(); if (!inList) return list.focus({ preventScroll: true }); if (small || on) { point(null); on = null; whole = null; return draw(); } return close(); }
+    const k = e.key, inList = e.target === list, done = () => { e.preventDefault(); e.stopPropagation(); }; if (k === 'Escape') { done(); if (e.target === closeBtn) return close(); if (!inList) return list.focus({ preventScroll: true }); if (small || on) { point(null); on = null; whole = null; return draw(); } return close(); }
     if ((e.ctrlKey || e.metaKey) && k.toLowerCase() === 'z' && !e.target.matches('input')) { done(); return back(); } if (!inList || e.ctrlKey || e.metaKey || e.altKey || !data) return; const r = at();
     if (k === 'Backspace' && lettered) { done(); typed = typed.slice(0, -1); if (typed) jumpTo(typed); return; } if (k.length > 1 && k !== 'Shift') lettered = false; if (/^(?:Arrow|Home$|End$|Enter$)/.test(k)) { clearTimeout(typing); typed = ''; }   // after letters it takes back a letter, and puts nothing away
     if (k === 'ArrowDown' || k === 'ArrowUp') { done(); step(k === 'ArrowDown' ? 1 : -1); } else if (k === 'Home' || k === 'End') { done(); point(null); on = null; step(k === 'Home' ? 1 : -1); }
@@ -198,8 +215,50 @@ export function makePeople(o) {
     const it = e.target.closest('.pl-small')?._it; if (it) return draws(it); const r = e.target.closest('.pl-line')?._r; if (r && r.l.name === on && noteOf(r.l) && e.target.closest('.pl-name')) return more.querySelector('.pl-face')?.click(); if (!r) { const box = o.page.getBoundingClientRect(), k = on && e.clientY - box.top < 70 * geo.u ? geo.chapters.findLastIndex((c) => X(geo.start.get(c.n).from) - 3 * geo.u <= e.clientX - box.left) + 1 : 0; if (k) { if (!chapter(k)) absent(k); return; } /* on the scale of chapters the open one goes to that chapter */ if (!e.target.closest('.pl-run')) { point(null); if (on) { on = null; settle(); } } return; }
     const x = e.clientX - o.page.getBoundingClientRect().left; let near = 0; r.x.forEach((v, i) => { if (Math.abs(v - x) < Math.abs(r.x[near] - x)) near = i; }); const p = r.pairs.find((q) => Math.min(Math.abs(q.x - x), Math.abs(q.far - x)) < 7 * geo.u), to = p || (x < r.x[0] - 4 ? null : near); if (typeof to === 'number') into(r, r.hits[to].n); point(null); openOne(r.l.name, to === null ? null : r.stops.indexOf(to)); list.focus({ preventScroll: true });
   });
+  function shut(quiet) { if (!open) return; open = false; asked++; clearTimeout(typing); el.hidden = true; o.page.classList.remove('names'); o.onClose(quiet ? null : from); }
+  const reg = registerOverlay({ el, group: 'panel', dismissOutside: false, handleFocus: false, isOpen: () => open, onClose: ({ restoreFocus }) => shut(restoreFocus === false) });
   function resize() { if (open) draw(); }
-  function show(by) { from = by || null; open = true; told = false; typed = ''; lettered = false; el.hidden = false; o.page.classList.add('names'); on = making = null; whole = null; small = null; list.replaceChildren(); rule.replaceChildren(); tie.replaceChildren(); more.hidden = true; wanted = [picked(), left && bare(left)]; left = null; if (data) { draw(); meetAgain(); } load(); list.focus({ preventScroll: true }); }
-  function close(quiet) { if (!open) return; open = false; asked++; clearTimeout(typing); el.hidden = true; o.page.classList.remove('names'); o.onClose(quiet ? null : from); }
-  return { el, show, close, resize, get open() { return open; }, destroy() { asked++; heard(); odd.destroy(); clearTimeout(typing); el.remove(); } };
+  function show(by) { from = by || null; open = true; told = false; typed = ''; lettered = false; el.hidden = false; reg.open({ from }); o.page.classList.add('names'); on = making = null; whole = null; small = null; list.replaceChildren(); rule.replaceChildren(); tie.replaceChildren(); more.hidden = true; wanted = [picked(), left && bare(left)]; left = null; if (data) { draw(); meetAgain(); } load(); list.focus({ preventScroll: true }); }
+  function close(quiet) { if (!open) return; if (!reg.close({ reason: 'program', restoreFocus: !quiet })) shut(quiet); }
+  // Flush any typed alias or new name/thread synchronously with keepalive when the window closes or hides.
+  let flushedSig = null;
+  function flushTyped() {
+    if (!open || !data) return;
+    let nextSaid = data.said;
+    let dirty = false;
+    const addEl = more.querySelector('.pl-add');
+    const addVal = addEl?.value.trim();
+    if (addVal && on) {
+      const l = data.lines.find((x) => x.name === on);
+      if (l) {
+        const other = data.lines.find((x) => x !== l && [x.name, ...x.also].some((n) => same(n, addVal)));
+        nextSaid = other ? areOne(nextSaid, l, other) : alsoCalled(nextSaid, l, addVal);
+        dirty = true;
+      }
+    }
+    const newEl = list.querySelector('.pl-new');
+    const newVal = newEl?.value.trim();
+    if (newVal) {
+      const kind = newEl.placeholder === 'Name' ? 'people' : 'threads';
+      const there = data.lines.find((l) => [l.name, ...l.also].some((n) => same(n, newVal)));
+      if (!there) {
+        nextSaid = isA(nextSaid, { name: newVal, also: [], kind }, kind);
+        dirty = true;
+      }
+    }
+    if (!dirty) return;
+    const payload = { rev: data.rev, said: nextSaid };
+    const sig = JSON.stringify(payload);
+    if (sig === flushedSig || sig.length >= 60000) return;
+    flushedSig = sig;
+    o.api('PUT', url, payload, { keepalive: true }).then((r) => {
+      if (r && data) data = { ...data, rev: r.rev, said: r.said };
+    }).catch(() => {});
+  }
+  const onPageHide = () => flushTyped();
+  const onVis = () => { if (document.visibilityState === 'hidden') flushTyped(); };
+  addEventListener('pagehide', onPageHide);
+  document.addEventListener('visibilitychange', onVis);
+
+  return { el, show, close, resize, get open() { return open; }, destroy() { removeEventListener('pagehide', onPageHide); document.removeEventListener('visibilitychange', onVis); reg.destroy(); asked++; heard(); odd.destroy(); clearTimeout(typing); el.remove(); } };
 }
