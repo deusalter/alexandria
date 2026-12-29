@@ -402,6 +402,31 @@ try {
     const day = await readBar('day');
     assert.ok(day.bg[0] < 60 && day.ratio >= 10, `Proof day selbar stays dark ink on proof stock: ${JSON.stringify(day)}`);
   });
+  await runner.check('primary actions such as Search Open use Proof cobalt by night and day without affecting other themes', async () => {
+    const p = await open('#library', 'night', [1920, 1080]);
+    await p.locator('#to-search').click();
+    await p.waitForSelector('#finder:not([hidden]) input');
+    await p.locator('#finder input').first().fill('Breakwater');
+    await p.waitForSelector('#finder .fi-go .primary');
+    const night = await p.evaluate(() => {
+      const cs = getComputedStyle(document.querySelector('#finder .fi-go .primary'));
+      return { bg: cs.backgroundColor, fg: cs.color };
+    });
+    assert.equal(night.bg, 'rgb(46, 64, 214)', `night primary press must be Proof cobalt: ${night.bg}`);
+    assert.equal(night.fg, 'rgb(236, 234, 226)', `night primary press ink: ${night.fg}`);
+    await p.evaluate(async () => { (await import('/ui/js/themes.js')).setLight('day', { quiet: true }); });
+    const day = await p.evaluate(() => {
+      const cs = getComputedStyle(document.querySelector('#finder .fi-go .primary'));
+      return { bg: cs.backgroundColor, fg: cs.color };
+    });
+    assert.equal(day.bg, 'rgb(43, 59, 217)', `day primary press must be Proof cobalt: ${day.bg}`);
+    assert.equal(day.fg, 'rgb(244, 243, 238)', `day primary press ink: ${day.fg}`);
+    await p.evaluate(async () => { await (await import('/ui/js/themes.js')).setTheme('mordant', { quiet: true }); });
+    await p.waitForFunction(() => document.documentElement.dataset.theme === 'mordant' && getComputedStyle(document.querySelector('#finder .fi-go .primary')).backgroundColor !== 'rgb(43, 59, 217)');
+    const mordant = await p.evaluate(() => getComputedStyle(document.querySelector('#finder .fi-go .primary')).backgroundColor);
+    assert.notEqual(mordant, 'rgb(43, 59, 217)', 'Mordant must not inherit Proof cobalt');
+    await p.context().close();
+  });
 
   await runner.check('no page threw an error', async () => assert.deepEqual(errors, []));
 } finally { await browser.close(); await srv.stop(); }
