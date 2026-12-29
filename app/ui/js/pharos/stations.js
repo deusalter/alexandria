@@ -9,6 +9,7 @@ import { api, refresh } from '../archive.js';
 import { isMac } from '../commands.js';
 import { h } from '../dom.js';
 import { announce, toast } from '../pieces.js';
+import { store } from '../store.js';
 import { currentTheme } from '../themes.js';
 import { applyPharosMark } from './mark.js';
 
@@ -32,10 +33,10 @@ const FALLBACK_BOOKS = [
 // Desktop perimeter slots right of the tower (% of stage); phone slots keep all 9 dim stones in upper/lower bands
 // completely clear of the opened card band (44%..74% height).
 const SKY_SLOTS = [
-  { x: 43, y: 15 }, { x: 63, y: 12 }, { x: 82, y: 16 },
-  { x: 37, y: 36 }, { x: 38, y: 58 },
-  { x: 60, y: 26 }, // Moby-Dick (index 5)
-  { x: 85, y: 34 }, { x: 88, y: 52 }, { x: 52, y: 69 }, { x: 75, y: 69 },
+  { x: 43, y: 15 }, { x: 64, y: 9.5 }, { x: 83, y: 15 },
+  { x: 37, y: 37 }, { x: 38, y: 59 },
+  { x: 60, y: 27 }, // Moby-Dick (index 5)
+  { x: 85, y: 35 }, { x: 88, y: 53 }, { x: 51, y: 73 }, { x: 75, y: 73 },
 ];
 const PHONE_SKY_SLOTS = [
   { x: 24, y: 10 }, { x: 72, y: 10 }, { x: 22, y: 21 },
@@ -76,10 +77,24 @@ async function loadStarterMaterial() {
 
 const DRAFT_KEY = 'pharos.draft';
 const QUOTE_KEY = 'pharos.quoted';
-const readDraft = () => { try { return sessionStorage.getItem(DRAFT_KEY) || ''; } catch { return ''; } };
-const writeDraft = (v) => { try { if (v) sessionStorage.setItem(DRAFT_KEY, v); else sessionStorage.removeItem(DRAFT_KEY); } catch {} };
-const readQuoted = () => { try { return sessionStorage.getItem(QUOTE_KEY) || ''; } catch { return ''; } };
-const writeQuoted = (v) => { try { if (v) sessionStorage.setItem(QUOTE_KEY, v); else sessionStorage.removeItem(QUOTE_KEY); } catch {} };
+const readDraft = () => {
+  try { const s = sessionStorage.getItem(DRAFT_KEY); if (s) return s; } catch {}
+  return String(store.get(DRAFT_KEY, '') || '');
+};
+const writeDraft = (v) => {
+  const val = String(v || '');
+  try { if (val) sessionStorage.setItem(DRAFT_KEY, val); else sessionStorage.removeItem(DRAFT_KEY); } catch {}
+  store.set(DRAFT_KEY, val || null);
+};
+const readQuoted = () => {
+  try { const s = sessionStorage.getItem(QUOTE_KEY); if (s) return s; } catch {}
+  return String(store.get(QUOTE_KEY, '') || '');
+};
+const writeQuoted = (v) => {
+  const val = String(v || '');
+  try { if (val) sessionStorage.setItem(QUOTE_KEY, val); else sessionStorage.removeItem(QUOTE_KEY); } catch {}
+  store.set(QUOTE_KEY, val || null);
+};
 
 /** Derive a clean note title from the person's own first words (never "Untitled", never the quotation). */
 export function noteTitleFromOwnWords(ownText, fallback = 'Notes on Moby-Dick') {
@@ -501,7 +516,7 @@ function engravedStar(name, isLit) {
         unquoteBtn,
       ),
     );
-    const editor = h('textarea', { class: 'ph-editor', rows: '9', 'aria-label': 'Write a line', placeholder: '' });
+    const editor = h('textarea', { class: 'ph-editor', rows: '9', 'aria-label': 'Write a line', placeholder: '', 'data-kept': '' });
     editor.value = draftText;
     editor.addEventListener('input', () => { draftText = editor.value; writeDraft(draftText); errEl.hidden = true; errEl.textContent = ''; syncCue(); });
 

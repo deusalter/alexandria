@@ -56,11 +56,17 @@ const report = {
   failedHttp: [],
 };
 
+function saveReport() {
+  try { fs.writeFileSync(path.join(outDir, 'report.json'), JSON.stringify(report, null, 2)); } catch {}
+}
+
 function screenShot(name) {
   const file = path.join(outDir, `${name}.png`);
   const res = spawnSync('screencapture', ['-x', file], { encoding: 'utf8', timeout: 15000 });
   const ok = res.status === 0 && fs.existsSync(file) && fs.statSync(file).size > 1000;
   report.captures.push({ name: `${name}.png`, kind: 'screencapture', ok, status: res.status, stderr: (res.stderr || '').trim() });
+  console.log(`[shot] ${name}: screencapture=${ok}`);
+  saveReport();
   return ok;
 }
 
@@ -306,8 +312,11 @@ try {
   await snap(page, '08-mac-s3-half-written');
 
   // Quit Alexandria cleanly right in the middle of Station 3 (do NOT click Continue).
+  saveReport();
+  console.log('[step] quitting mid-Station 3...');
   await appInst.close();
   appInst = null;
+  console.log('[step] quit cleanly, reopening...');
   await new Promise((r) => setTimeout(r, 800));
 
   // 6. Reopen Alexandria with the exact same user-data-dir (no --archive) and inspect where it lands & whether draft survived!
