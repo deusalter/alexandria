@@ -17,6 +17,7 @@ import { state } from './state.js';
 import { store } from './store.js';
 import { askServer, newRun, stopRun } from './stream.js';
 import { openLeaf } from './leaf.js';
+import { calm, leaveAndRemove, registerOverlay } from './overlay.js';
 import { chosenModel, closeModelPicker, escalatedKinds, rememberEscalation } from './models.js';
 import { fetchAgents, invalidateAgents, knownAgentList, usableAgents } from './yours.js';
 import { headOf, offsetAt, rangeOf as spanOf, runs } from '../reader/offsets.js';
@@ -25,6 +26,7 @@ import { headOf, offsetAt, rangeOf as spanOf, runs } from '../reader/offsets.js'
    (passage()), at where it stands, id and turns the conversation as the archive has it, run what is being waited for,
    from where the keyboard was. */
 let open = null;
+let redrawing = null; // pending askOnRedraw re-mount waiting on its rAF
 let draft = ''; // words you wrote and did not send, until a line has them
 const draftFor = () => { const words = draft; draft = ''; return words; };
 const unsaid = (...words) => { draft = [...words, draft].filter(Boolean).join('\n'); };
@@ -288,6 +290,8 @@ function pageBoundsOf(P, about, rect) {
 /** In the left margin beside its words, in the shared leaf when the margin is narrow, or at the right edge when there is no margin. */
 function stand(o) {
   const { P, block } = o.about;
+  if (!o.view.el.hasAttribute('role')) o.view.el.setAttribute('role', 'dialog');
+  if (o.dockOverlay) { o.dockOverlay.destroy(); o.dockOverlay = null; }
   if (o.at && o.at.dock) o.at.dock.remove(); // it is made new each time
   if (o.leaf) { o.leaf.destroy(); o.leaf = null; }
   if (block?.matches('.shut')) P.unshut?.(block.dataset.block); // an agent had folded it: what you ask about is there to read
@@ -343,10 +347,29 @@ function stand(o) {
     P.left.append(item.el);
     o.at = { P, item, dock: null };
   } else {
-    const dock = h('div', { class: 'dl-dock' }, o.view.el);
+    const dock = calm(h('div', { class: 'dl-dock' }, o.view.el), { from: 'down' });
     document.getElementById('main').append(dock);
     document.body.classList.add('asking');
     o.at = { P: null, item: null, dock };
+    o.dockOverlay = registerOverlay({
+      el: dock,
+      group: 'ask',
+      dismissOutside: true,
+      trigger: document.getElementById('ask'),
+      ignoreOutside: t => Boolean(
+        t.closest?.('.dl-slip, .sl-menu, .mdl-list, .who-menu')
+        || (o.about.place === 'human-memory' && t.closest?.('.nt-leaf, textarea.ns-title, .ns-body, .md-edit'))
+      ),
+      handleFocus: false,
+      isOpen: () => open === o && !o.out && Boolean(o.at?.dock?.isConnected),
+      onClose({ reason }) {
+        if (open === o && !o.out) {
+          if (reason === 'escape' && o.run) { stop(o); return; }
+          closeAsk({ soft: true, keepFocus: reason === 'outside-control' });
+        }
+      },
+    });
+    o.dockOverlay.open();
   }
   settleCard(o.at);
 }
@@ -380,8 +403,9 @@ function amongRefused(o, turns) {
   return all;
 }
 /** Takes it off the page. What was answered stays in the margin, in a few words. */
-function leave(o) {
+function leave(o, { soft = false } = {}) {
   keepWords(o);
+  if (o.dockOverlay) { o.dockOverlay.destroy(); o.dockOverlay = null; }
   if (o.leaf) { o.leaf.destroy(); o.leaf = null; }
   if (o.out) o.out.remove();
   o.out = null;
@@ -404,31 +428,64 @@ function leave(o) {
     item.el = glossOf({ id: o.id, turns: o.turns, crux: o.crux, anchor: { ...anchorOf(o.about), chosen: o.about.chosen } });
     P.left.append(item.el);
     unfolds(o.at);
-  } else if (!o.at.leaf) takeCardAway(o.at);
+  } else if (!o.at.leaf) {
+    if (soft && o.at.dock?.isConnected) {
+      const dock = o.at.dock;
+      o.at.dock = null;
+      o.view.el.removeAttribute('role');
+      if (dock.contains(document.activeElement)) document.activeElement.blur();
+      leaveAndRemove(dock);
+    } else {
+      takeCardAway(o.at);
+    }
+  }
   settleCard(o.at);
 }
 
-export const askOpen = () => !!open || arrangeOpen() || Boolean(quick?.quickAskOpen());
+export const askOpen = () => !!open || !!redrawing || arrangeOpen() || Boolean(quick?.quickAskOpen());
 
 let quick = null; // the quick question: its module comes with the first one
 const closeQuickAsk = () => quick?.closeQuickAsk();
 /** Closes the open dialogue. An answer that is still coming goes on coming. */
-export function closeAsk() {
+export function closeAsk({ soft = false, keepFocus = false } = {}) {
   closeArrange();
   closeQuickAsk();
   closeModelPicker(false);
+  if (redrawing) {
+    const p = redrawing;
+    redrawing = null;
+    p.closed = true;
+    p.letGo();
+  }
   if (!open) return;
   const o = open; open = null;
   unsaid(o.view.words.trim());
   const here = o.view.el.contains(document.activeElement);
-  leave(o);
-  if (!here) return;
+  leave(o, { soft });
+  if (!here || keepFocus) return;
   giveBack((o.own && o.at.item?.el.querySelector('.gloss-toggle')) || o.from);
+}
+/** Closes a docked Ask box softly when the user presses beside it inside an embedded frame (such as Graph). */
+export function closeAskOnOutside() {
+  if (!open || open.out || !open.at?.dock?.isConnected) return false;
+  closeAsk({ soft: true });
+  return true;
 }
 /** Closes it when what stands in its line has been sent some other way. */
 const closeSent = o => { o.view.words = ''; closeAsk(); };
 /** Esc, wherever the keyboard is: opened out it goes back beside what it is about, else it closes. */
-export const backOutOfAsk = () => (open?.out ? open.back() : closeAsk());
+export function backOutOfAsk() {
+  if (open?.out) return open.back();
+  if (redrawing) {
+    if (redrawing.wasOut) { redrawing.wasOut = false; return; }
+    const p = redrawing;
+    redrawing = null;
+    p.closed = true;
+    p.letGo();
+    return;
+  }
+  return closeAsk({ soft: true });
+}
 let drawing = 0; // which drawing of a place this is
 /** A place is about to be drawn. If it is the same page again, the dialogue goes back where it was.
     stays: it drew itself again where it stands, and the dialogue in its margin with it. */
@@ -440,18 +497,20 @@ export function askOnRedraw(stays) {
   if (left.length) requestAnimationFrame(openLeft);
   if (!open) return;
   if (open.at?.dock && !open.out && open.hash === whereOf(open.about)) return; // it stands beside the place: only that is drawn again (shell.js)
-  const o = open, words = o.view.words, writing = o.view.el.contains(document.activeElement);
+  const o = open, words = o.view.words, writing = o.view.el.contains(document.activeElement), wasOut = Boolean(o.out);
   open = null;
   document.body.classList.remove('asking');
   // A Reader keeps its page and only moves it: what is let go of has to be taken off it.
-  const letGo = () => { unsaid(words.trim()); leave(o); };
+  const letGo = () => { if (redrawing?.mine === mine) redrawing = null; unsaid(words.trim()); leave(o); };
   if (o.hash !== whereOf(o.about)) { letGo(); return; }
   if (o.out) o.out.remove();
   o.out = null;
   o.mark = unmark(o.mark);
   if (o.at.item && o.id) o.at.item.summons = o.id;
+  const pending = redrawing = { o, mine, wasOut, words, writing, closed: false, letGo };
   requestAnimationFrame(() => {
-    if (open || mine !== drawing) { letGo(); return; }
+    if (redrawing === pending) redrawing = null;
+    if (open || mine !== drawing || pending.closed) { letGo(); return; }
     const P = (o.about.P && state.place.pageOf && state.place.pageOf(o.about.textId)) || marginPage(), block = P && blockOf(P, o.about.blockId, o.about);
     if (o.about.P && !block) { letGo(); return; }
     Object.assign(o.about, { P: o.about.P && P, block });
@@ -459,7 +518,8 @@ export function askOnRedraw(stays) {
     open = o;
     stand(o);
     draw(o);
-    if (writing) o.view.focus(words);
+    if (pending.wasOut) openOut(o, true);
+    else if (writing) o.view.focus(words);
   });
 }
 
@@ -1023,7 +1083,8 @@ async function openOut(o, show = true) {
   if (!show) { stand(o); draw(o); o.view.focus(); return; }
   if (o.leaf) { o.leaf.destroy(); o.leaf = null; }
   o.out = twoOf(o) ? sides.apart(o) : sides.beside(o);
-  if (o.at.dock) o.at.dock.remove();
+  if (o.dockOverlay) { o.dockOverlay.destroy(); o.dockOverlay = null; }
+  if (o.at.dock) { o.at.dock.remove(); o.at.dock = null; }
   const margin = o.at.P ? o.at.P.items.left : [], mine = margin.indexOf(o.at.item);
   if (mine >= 0) margin.splice(mine, 1); // or the margin takes it back when it is laid out again
   document.getElementById('main').append(o.out);
