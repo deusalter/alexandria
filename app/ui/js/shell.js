@@ -83,7 +83,8 @@ function drawHead({ light = false } = {}) {
     ...keyed(p.key, p.name),
     onclick: e => { if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return; e.preventDefault(); goPlace(p.id); },
   }, p.name)));
-  PLACES.forEach((p, i) => here(bar.children[i], p.id === owned));
+  const placeLinks = bar.querySelectorAll('.place');
+  PLACES.forEach((p, i) => here(placeLinks[i], p.id === owned));
   here(document.getElementById('ask'), owned === 'ask');
   here(document.getElementById('to-settings'), owned === 'settings');
   here(document.querySelector('#head .wordmark'), owned === 'morning');
