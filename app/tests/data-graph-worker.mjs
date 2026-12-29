@@ -7,6 +7,7 @@ import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { generateSyntheticArchive } from '../scripts/seed-generator.mjs';
 import { retainArchiveIndex, releaseArchiveIndex } from '../server/archive.mjs';
+import { routes } from '../server/routes/data.mjs';
 import { buildCorpusScript } from '../server/corpus.mjs';
 import { getCachedGraph } from '../server/graph-cache.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
@@ -20,12 +21,12 @@ try {
   const idx = retainArchiveIndex(dir);
   const clear = () => idx.db.exec('DELETE FROM graph_cache');
   clear();
-  let replies = 0, stale = false;
+  let replies = 0, stale = 0;
   Worker.prototype.emit = function (event, data, ...rest) {
     if (event === 'message' && data?.value?.parts instanceof Map) {
       replies++;
       assert.ok(data.value.graph instanceof Uint8Array);
-      if (stale) idx._bumpRevision();
+      if (stale > 0) { stale--; idx._bumpRevision(); }
     }
     return emit.call(this, event, data, ...rest);
   };
@@ -47,10 +48,28 @@ try {
   assert.equal(replies, 2);
 
   clear();
-  stale = true;
+  stale = Infinity;
   await assert.rejects(getCachedGraph(dir), { statusCode: 503 });
   assert.equal(idx.db.prepare('SELECT count(*) AS n FROM graph_cache').get().n, 0);
-  stale = false;
+  // A change during both graph attempts loses that snapshot. The corpus
+  // request must read afresh once, without ever returning a discarded graph.
+  const get = routes.find(r => r.path === '/api/corpus.js').handler;
+  const read = async () => {
+    let status, body;
+    await get({ headers: {} }, {
+      writeHead(code) { status = code; },
+      end(bytes) { body = bytes.toString(); },
+    }, { archiveDir: dir, query: new URLSearchParams() });
+    assert.equal(status, 200);
+    assert.match(body, /root\.ALEXANDRIA = A/);
+  };
+  const before = replies;
+  await assert.rejects(read(), { statusCode: 503, code: 'GRAPH_SNAPSHOT_CHANGED' });
+  assert.equal(replies - before, 4, 'continuous changes must still terminate');
+  assert.equal(idx.db.prepare('SELECT count(*) AS n FROM graph_cache').get().n, 0);
+  stale = 2;
+  await read();
+  assert.equal(replies - before, 7, 'a fresh graph was returned on the second read');
   assert.deepEqual(comparable(await getCachedGraph(dir)), comparable(direct));
   // On the live path the worker hands back bytes. Pending requests must
   // get a turn before the graph is decoded, before the first lookup for

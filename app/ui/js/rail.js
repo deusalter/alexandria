@@ -1,0 +1,886 @@
+/* Left navigation column (trial behind Settings → Look → Navigation: Top / Left).
+   One column at the left of the window: Back/Forward and wordmark at its head, the five places under them,
+   then what the open place holds (shelves, book contents, project chapters/notes, Notes tree, graph drawings,
+   or Settings parts), and Search / Ask / Settings at its foot.
+   Folds to nothing with one key (Ctrl+\ / Alt+\) or one press at the edge, peeks when the pointer reaches
+   the left edge, auto-folds in full book and "only the page", and overlays on small windows (<= 1280 px)
+   and reading/writing surfaces so folding never moves reading text by a line. */
+import { enc } from './address.js';
+import { addFrom, urlLine } from './adding.js';
+import { A, api, isChapter, known, openBook } from './archive.js';
+import { emit, on } from './bus.js';
+import { keyed } from './commands.js';
+import { h } from './dom.js';
+import { hand } from './hand.js';
+import { menuOpen } from './menu.js';
+import { announce } from './pieces.js';
+import { GRAPHS, currentGraph, readLegend } from './places/graph.js';
+import { wear, worn } from './mind/compositions.js';
+import { go, lastText, openTarget, redraw } from './router.js';
+import { textZoom } from './scale.js';
+import { state } from './state.js';
+import { store } from './store.js';
+
+const KEY_MODE = 'nav';
+const KEY_FOLDED = 'nav.folded';
+const SMALL_W = 1280; // at 1280x800 and 1024 the column overlays instead of pressing the page
+const EDGE_PX = 5;
+const EDGE_REST_MS = 250; // pointer must rest at the edge with no button down before peeking
+const EDGE_MOVE_TOL = 4;
+const LEAVE_DELAY = 220;
+
+let modeOverride = null; // ?nav=left|top in URL for testing/comparison
+let userFolded = false;
+let peeking = false;
+let enterTimer = 0;
+let leaveTimer = 0;
+let edgeX = -1;
+let edgeY = -1;
+let pointerDown = false;
+let lastReleaseAt = 0;
+let lastTurnAt = 0;
+let lastSelAt = 0;
+let wired = false;
+let adoptedNotes = null; // { col, host, parent, next }
+let contextSeq = 0;
+let readerTab = 'contents';
+let studioExtraCache = new Map(); // msId -> { people, folders, at }
+
+const urlNav = () => {
+  if (modeOverride !== null) return modeOverride;
+  const q = new URLSearchParams(location.search).get('nav');
+  modeOverride = q === 'left' || q === 'top' ? q : '';
+  return modeOverride;
+};
+
+/** Current navigation placement: 'top' (default) or 'left'. */
+export const navMode = () => {
+  const ov = urlNav();
+  if (ov) return ov;
+  return store.get(KEY_MODE, 'top') === 'left' ? 'left' : 'top';
+};
+
+export const isLeft = () => navMode() === 'left';
+
+/** Whether the current surface/window should overlay rather than push #main.
+    - Small windows (<= 1280px, e.g. 1280x800 and 1024) ALWAYS overlay.
+    - Reader (both facing pages and scrolled) and Studio writing ALWAYS overlay so folding never shifts a line.
+    - Full book, only-the-page, and graph-wide ALWAYS overlay. */
+export function isOverlayMode() {
+  if (!isLeft()) return false;
+  const html = document.documentElement, body = document.body;
+  if (innerWidth <= SMALL_W * textZoom()) return true;
+  if (html.classList.contains('book-pages') || body.classList.contains('only-page') || body.classList.contains('graph-wide')) return true;
+  const surface = state.route?.surface;
+  if (surface === 'reader') return true;
+  if (surface === 'studio' && !!document.querySelector('#main .writing-page:not(.blank-sheet)')) return true;
+  return false;
+}
+
+/** Whether the column folds itself automatically on this screen (full book, only-the-page, graph-wide, agent quiet, or small window). */
+export function isAutoFolded() {
+  if (!isLeft()) return false;
+  const html = document.documentElement, body = document.body;
+  if (html.classList.contains('book-pages')) return true;
+  if (body.classList.contains('only-page')) return true;
+  if (body.classList.contains('graph-wide')) return true;
+  if (body.classList.contains('chrome-quiet')) return true;
+  if (innerWidth <= SMALL_W * textZoom()) return true;
+  return false;
+}
+
+export const isFolded = () => isLeft() && (isAutoFolded() || userFolded);
+
+function updateFoldButton() {
+  const foldBtn = document.getElementById('rail-fold');
+  const edgeBtn = document.getElementById('rail-edge');
+  const left = isLeft();
+  if (foldBtn) {
+    foldBtn.hidden = !left;
+    const pinned = left && !isFolded();
+    const label = pinned ? 'Hide navigation' : (peeking && !isAutoFolded() ? 'Keep navigation open' : 'Hide navigation');
+    const info = keyed('Ctrl \\', label);
+    foldBtn.title = info.title;
+    foldBtn.setAttribute('aria-label', label);
+    foldBtn.setAttribute('aria-keyshortcuts', info['aria-keyshortcuts']);
+    foldBtn.setAttribute('aria-expanded', String(!isFolded() || peeking));
+  }
+  if (edgeBtn) {
+    edgeBtn.hidden = !left || !isFolded();
+    const info = keyed('Ctrl \\', 'Show navigation');
+    edgeBtn.title = info.title;
+    edgeBtn.setAttribute('aria-label', 'Show navigation');
+    edgeBtn.setAttribute('aria-keyshortcuts', info['aria-keyshortcuts']);
+  }
+}
+
+let lastLayoutSig = '';
+/** Syncs root attributes for left-bar mode, overlay, folded, and peek states. */
+export function syncRailState() {
+  const html = document.documentElement;
+  const left = isLeft();
+  if (!left) {
+    delete html.dataset.nav;
+    delete html.dataset.rail;
+    delete html.dataset.railFolded;
+    delete html.dataset.railPeek;
+    peeking = false;
+    const here = document.getElementById('rail-here');
+    if (here) here.hidden = true;
+    updateFoldButton();
+    if (lastLayoutSig !== 'top') {
+      lastLayoutSig = 'top';
+      emit('rail:layout', { left: false, docked: false });
+    }
+    return;
+  }
+  html.dataset.nav = 'left';
+  const over = isOverlayMode();
+  const auto = isAutoFolded();
+  const folded = auto || userFolded;
+  if (!folded) peeking = false;
+  html.dataset.rail = over ? 'over' : 'dock';
+  if (folded) html.dataset.railFolded = 'true'; else delete html.dataset.railFolded;
+  if (peeking) html.dataset.railPeek = 'true'; else delete html.dataset.railPeek;
+  const here = document.getElementById('rail-here');
+  if (here) here.hidden = false;
+  updateFoldButton();
+  const docked = !over && !folded;
+  const sig = `left|${over}|${folded}|${peeking}`;
+  if (sig !== lastLayoutSig) {
+    const prevDocked = lastLayoutSig.startsWith('left|false|false');
+    lastLayoutSig = sig;
+    if (docked !== prevDocked) emit('rail:layout', { left: true, docked });
+  }
+}
+
+export function setNavMode(next) {
+  const val = next === 'left' ? 'left' : 'top';
+  modeOverride = '';
+  store.set(KEY_MODE, val);
+  if (val === 'top') releaseNotesCol();
+  // When switching to left on a small window, briefly reveal it as an overlay so the user sees what changed.
+  if (val === 'left' && isAutoFolded()) peeking = true;
+  else peeking = false;
+  syncRailState();
+  emit('nav:changed', { mode: val });
+  drawRailContext();
+  if (state.route?.surface !== 'settings') redraw({ keepScroll: true });
+  requestAnimationFrame(() => dispatchEvent(new Event('resize')));
+}
+
+function setPeek(on) {
+  if (!isLeft() || !isFolded()) on = false;
+  clearTimeout(enterTimer);
+  enterTimer = 0;
+  if (peeking === on) return;
+  peeking = on;
+  clearTimeout(leaveTimer);
+  leaveTimer = 0;
+  syncRailState();
+}
+
+/** Toggles the left navigation column open or folded. */
+export function toggleFold(force) {
+  if (!isLeft()) return;
+  clearTimeout(leaveTimer);
+  leaveTimer = 0;
+  const head = document.getElementById('head');
+  const auto = isAutoFolded();
+  if (auto) {
+    const wantOpen = typeof force === 'boolean' ? !force : !peeking;
+    setPeek(wantOpen);
+    if (wantOpen) document.getElementById('places')?.querySelector('a')?.focus({ preventScroll: true });
+    else if (head?.contains(document.activeElement)) document.getElementById('main')?.focus({ preventScroll: true });
+    announce(wantOpen ? 'Navigation shown' : 'Navigation hidden');
+    return;
+  }
+  const nextFolded = typeof force === 'boolean' ? force : !userFolded;
+  userFolded = nextFolded;
+  peeking = false;
+  store.set(KEY_FOLDED, userFolded);
+  syncRailState();
+  if (userFolded && head?.contains(document.activeElement)) {
+    document.getElementById('main')?.focus({ preventScroll: true });
+  }
+  announce(userFolded ? 'Navigation hidden' : 'Navigation shown');
+  requestAnimationFrame(() => dispatchEvent(new Event('resize')));
+}
+
+/** Reveals the left column (as peek if auto-folded, else unfolded) and focuses #rail-here or #places. */
+export function revealRail(focusSelector) {
+  if (!isLeft()) return null;
+  if (isFolded()) setPeek(true);
+  const here = document.getElementById('rail-here');
+  if (focusSelector) here?.querySelector(focusSelector)?.focus({ preventScroll: true });
+  return here;
+}
+
+// ---------- Notes column adoption ----------
+/** Moves Notes' live .nt-col into #rail-here so Notes has one unified column instead of two. */
+export function adoptNotesCol(col) {
+  releaseNotesCol();
+  const host = document.getElementById('rail-here');
+  if (!isLeft() || !host || !col) return false;
+  adoptedNotes = { col, host, parent: col.parentNode, next: col.nextSibling };
+  host.classList.add('is-notes');
+  host.replaceChildren(col);
+  return true;
+}
+
+export function releaseNotesCol(col) {
+  if (!adoptedNotes) return;
+  if (col && adoptedNotes.col !== col) return;
+  const { col: el, host, parent, next } = adoptedNotes;
+  adoptedNotes = null;
+  host.classList.remove('is-notes');
+  if (parent && parent.isConnected && el.parentNode === host) {
+    if (next && next.parentNode === parent) parent.insertBefore(el, next);
+    else parent.append(el);
+  }
+}
+
+// ---------- Contextual content inside #rail-here ----------
+const isManuscript = w => w.id.startsWith('ms-');
+const everything = () => [...(A.works || []), ...(A.manuscripts || [])];
+const openedWhen = w => Math.max(store.when('place.' + w.id), store.when('last.' + w.id));
+const isFresh = w => !openedWhen(w) && !w.lastOpened && !w.progress && !w.timesRead && !/read/i.test(String(w.status || '').replace('unread', ''));
+
+function libraryNarrowings() {
+  const named = [...new Set((A.works || []).flatMap(w => w.collections || []))].sort((a, b) => a.localeCompare(b));
+  return [
+    ['all', 'All books', () => true],
+    ['reading', 'Being read', w => /reading/i.test(w.status || '') || (w.progress > 0 && w.progress < 1)],
+    ['marked', 'Marked', w => w.annotationCount > 0],
+    ['unread', 'Not opened yet', w => !isManuscript(w) && isFresh(w)],
+    ['mine', 'Manuscripts', isManuscript],
+    ...named.map(name => ['in:' + name, name, w => (w.collections || []).includes(name)]),
+  ].filter(([, , has], i) => i === 0 || ((A.works || []).length && everything().some(has) && !everything().every(has)));
+}
+
+const LIBRARY_ORDERS = [
+  ['room', 'By shelf'],
+  ['opened', 'Last opened'],
+  ['author', 'Author'],
+  ['title', 'Title'],
+  ['year', 'Year'],
+  ['acquired', 'Date added'],
+  ['marked', 'Most marked'],
+];
+
+function drawLibraryRail(host) {
+  const r = state.route;
+  const curShow = r.surface === 'your-reading' ? 'your-reading' : r.arg === 'waiting' ? 'waiting' : store.get('libShow', 'all');
+  const curSort = hand.layout.libraryOrder || store.get('libSort', null) || (everything().length > 6 || (A.works || []).some(w => w.progress > 0 && w.progress < 1) ? 'room' : 'opened');
+  const shows = libraryNarrowings();
+
+  const pickShow = (id) => {
+    if (id === 'your-reading') return go('#your-reading');
+    if (id === 'waiting') return go('#library/waiting');
+    store.set('libShow', id);
+    if (r.surface !== 'library' || r.arg) go('#library');
+    else redraw({ keepScroll: false });
+  };
+  const pickSort = (id) => {
+    store.set('libSort', id);
+    hand.userSuperseded('library.order', null, { noRender: true });
+    hand.userSuperseded('library.group', null, { noRender: true });
+    if (r.surface !== 'library' || r.arg) go('#library');
+    else redraw({ keepScroll: false });
+  };
+
+  const shelvesGroup = h('div', { class: 'rh-group' },
+    h('h2', { class: 'rh-label' }, 'Shelves'),
+    ...shows.map(([id, name]) => h('button', {
+      type: 'button',
+      class: 'rh-item' + (curShow === id ? ' on' : ''),
+      'aria-current': curShow === id ? 'true' : null,
+      onclick: () => pickShow(id),
+    }, name)),
+    h('a', {
+      href: '#your-reading',
+      class: 'rh-item' + (curShow === 'your-reading' ? ' on' : ''),
+      'aria-current': curShow === 'your-reading' ? 'page' : null,
+    }, 'Your reading'),
+  );
+
+  const orders = LIBRARY_ORDERS.filter(([id]) => id !== 'opened' || everything().some(openedWhen));
+  const orderGroup = h('div', { class: 'rh-group' },
+    h('h2', { class: 'rh-label' }, 'Order'),
+    ...orders.map(([id, name]) => h('button', {
+      type: 'button',
+      class: 'rh-item rh-sub' + (curSort === id && r.surface === 'library' ? ' on' : ''),
+      'aria-pressed': String(curSort === id && r.surface === 'library'),
+      onclick: () => pickSort(id),
+    }, name)),
+  );
+
+  const web = urlLine();
+  const addBtn = addFrom(web.open, { files: true });
+  addBtn.className = 'rh-act';
+  const foot = h('div', { class: 'rh-foot' }, addBtn, web.el);
+
+  host.replaceChildren(h('div', { class: 'rh-scroll' }, shelvesGroup, orderGroup), foot);
+}
+
+function activeWorkForReader() {
+  const arg = state.route?.arg || lastText('reader');
+  if (!arg) return null;
+  const obj = known(arg);
+  if (obj) return (obj.workId && A.get(obj.workId)) || obj;
+  if (isChapter(arg)) {
+    const t = A.texts.find(x => x.id === arg);
+    if (t) return A.get(t.workId);
+  }
+  return null;
+}
+
+function drawReaderRail(host, seq) {
+  const work = activeWorkForReader();
+  if (!work) {
+    host.replaceChildren(h('div', { class: 'rh-scroll' },
+      h('p', { class: 'rh-empty' }, 'No book open'),
+      h('a', { href: '#library', class: 'rh-item' }, 'Choose a book'),
+    ));
+    return;
+  }
+  const activeTextId = isChapter(state.route?.arg) ? state.route.arg : (store.get('last.' + work.id, null) || (work.anchorTexts || [])[0] || '');
+  const chapters = A.texts.filter(t => t.workId === work.id);
+  const allNotes = (A.annotations || []).filter(a => a.workId === work.id);
+  const notesList = allNotes.filter(a => a.note && a.note.trim());
+  const marksList = allNotes.filter(a => (!a.note || !a.note.trim()) && a.quote && a.quote.trim());
+  const bookmarks = store.get('bookmarks.' + work.id, []) || [];
+
+  const tabs = [['contents', 'Contents']];
+  if (notesList.length) tabs.push(['notes', 'Notes']);
+  if (marksList.length) tabs.push(['marks', 'Marks']);
+  if (bookmarks.length) tabs.push(['bookmarks', 'Bookmarks']);
+  if (!tabs.some(([k]) => k === readerTab)) readerTab = 'contents';
+
+  const head = h('div', { class: 'rh-head' },
+    h('div', { class: 'rh-title', title: work.title }, work.short || work.title),
+    h('div', { class: 'rh-links' },
+      h('a', { href: '#human-memory/notes/' + work.id, class: 'rh-link' }, 'Notes on this book'),
+      !work.guide ? h('a', { href: '#library/' + work.id + '/details', class: 'rh-link' }, 'Details') : null,
+    ),
+  );
+
+  const tabBar = tabs.length > 1
+    ? h('div', { class: 'rh-tabs', role: 'tablist', 'aria-label': 'In this book' }, ...tabs.map(([k, label]) =>
+      h('button', {
+        type: 'button',
+        role: 'tab',
+        'aria-selected': String(k === readerTab),
+        onclick: () => { readerTab = k; drawReaderRail(host, seq); },
+      }, label)))
+    : null;
+
+  const list = h('div', { class: 'rh-scroll rh-list', 'data-work': work.id });
+
+  if (readerTab === 'contents') {
+    if (!chapters.length && !A.isWorkTextsLoaded(work.id)) {
+      list.append(h('p', { class: 'rh-empty' }, 'Loading chapters…'));
+      openBook(work.id).then(() => {
+        if (seq === contextSeq && state.route?.surface === 'reader') drawReaderRail(host, seq);
+      }).catch(() => {});
+    } else {
+      for (const c of chapters) {
+        const label = c.title || c.label || c.id;
+        const on = c.id === activeTextId;
+        list.append(h('a', {
+          href: '#reader/' + c.id,
+          class: 'rh-item rh-ch' + (on ? ' on' : ''),
+          'data-text': c.id,
+          'aria-current': on ? 'location' : null,
+          onclick: (e) => { e.preventDefault(); go('#reader/' + c.id); if (isOverlayMode()) setPeek(false); },
+        }, label));
+      }
+    }
+  } else if (readerTab === 'notes' || readerTab === 'marks') {
+    const items = readerTab === 'notes' ? notesList : marksList;
+    for (const a of items) {
+      const target = `#reader/${a.textId || work.id}?at=${a.id}`;
+      list.append(h('a', {
+        href: target,
+        class: 'rh-item rh-note-row',
+        onclick: (e) => { e.preventDefault(); go(target); if (isOverlayMode()) setPeek(false); },
+      },
+        a.note ? h('span', { class: 'rh-note-txt' }, a.note) : null,
+        a.quote ? h('span', { class: 'rh-note-q' }, a.quote) : null,
+      ));
+    }
+  } else if (readerTab === 'bookmarks') {
+    for (const bm of bookmarks) {
+      const ch = A.get(bm.textId);
+      const target = `#reader/${bm.textId}${bm.block ? '?at=' + bm.block : ''}`;
+      list.append(h('a', {
+        href: target,
+        class: 'rh-item',
+        onclick: (e) => { e.preventDefault(); go(target); if (isOverlayMode()) setPeek(false); },
+      }, bm.label || ch?.title || ch?.label || 'Bookmark'));
+    }
+  }
+
+  host.replaceChildren(...[head, tabBar, list].filter(Boolean));
+  requestAnimationFrame(() => list.querySelector('.on')?.scrollIntoView({ block: 'nearest' }));
+}
+
+function activeManuscriptForStudio() {
+  const all = A.manuscripts || [];
+  if (!all.length) return null;
+  const r = state.route;
+  const raw = r.surface === 'studio'
+    ? (r.arg && r.arg !== 'projects' && r.arg !== 'new' && !r.arg.startsWith('folder/') ? r.arg : lastText('studio'))
+    : (['export', 'questions'].includes(r.surface) && r.arg ? r.arg : lastText('studio'));
+  const msId = String(raw || '').split('/')[0];
+  return all.find(m => m.id === msId) || all[0];
+}
+
+function drawStudioRail(host, seq) {
+  const all = A.manuscripts || [];
+  const ms = activeManuscriptForStudio();
+  const r = state.route;
+  const activeChN = r.surface === 'studio' && r.arg && /^\d+$/.test(String(r.arg).split('/')[1] || '')
+    ? Number(String(r.arg).split('/')[1])
+    : null;
+  const isHome = r.surface === 'studio' && (!r.arg || r.arg.endsWith('/home')) && !document.querySelector('#main .writing-page');
+  const isProjects = r.surface === 'studio' && r.arg === 'projects';
+
+  if (!ms) {
+    host.classList.remove('is-studio');
+    host.replaceChildren(h('div', { class: 'rh-scroll' },
+      h('p', { class: 'rh-empty' }, 'No manuscripts yet'),
+      h('a', { href: '#studio/new', class: 'rh-item' }, 'Start writing'),
+      h('a', { href: '#bring-in', class: 'rh-item' }, 'Bring in a draft'),
+    ));
+    return;
+  }
+
+  host.classList.add('is-studio');
+
+  const head = h('div', { class: 'rh-head' },
+    h('a', {
+      href: `#studio/${ms.id}/home`,
+      class: 'rh-title rh-title-link' + (isHome ? ' on' : ''),
+      'aria-current': isHome ? 'page' : null,
+      title: ms.title,
+    }, ms.title || 'Untitled'),
+  );
+
+  // Chapters live in their own scrollable pane so even a 60-chapter book keeps Project and Projects in sight.
+  const chaptersPane = h('div', { class: 'rh-chapters', 'data-ms': ms.id });
+  const chapters = ms.chapters || [];
+  const chaptersFolded = hand.layout.chapters === 'folded';
+  const maxWords = Math.max(1, ...chapters.map(c => c.words || (c.rawText ? c.rawText.split(/\s+/).length : 0)));
+  const chGroup = h('div', { class: 'rh-group' });
+
+  if (chaptersFolded) {
+    let expanded = false;
+    const listWrap = h('div', { hidden: true });
+    const toggleBtn = h('button', {
+      type: 'button',
+      class: 'rh-item',
+      'aria-expanded': 'false',
+      onclick: () => {
+        expanded = !expanded;
+        listWrap.hidden = !expanded;
+        toggleBtn.setAttribute('aria-expanded', String(expanded));
+      },
+    }, `Chapters (${chapters.length})`);
+    chGroup.append(toggleBtn, listWrap);
+    populateChapters(listWrap, ms, chapters, activeChN, maxWords);
+  } else {
+    chGroup.append(h('h2', { class: 'rh-label' }, 'Chapters'));
+    populateChapters(chGroup, ms, chapters, activeChN, maxWords);
+  }
+  chaptersPane.append(chGroup);
+
+  const openStudioPanel = (which) => {
+    if (state.route?.surface === 'studio' && document.querySelector('#main .writing-page')) {
+      emit('studio:panel', which);
+    } else {
+      const firstCh = chapters[0]?.n || 1;
+      go(`#studio/${ms.id}/${String(firstCh).padStart(2, '0')}?panel=${which}`);
+    }
+    if (isOverlayMode()) setPeek(false);
+  };
+
+  // Project tools (2-column grid so Chapters keeps generous room even on 1280x800) and other projects stay pinned below Chapters.
+  const toolsGrid = h('div', { class: 'rh-tools-grid' },
+    h('button', { type: 'button', class: 'rh-item', onclick: () => openStudioPanel('people') }, 'People'),
+    h('a', { href: '#sources', class: 'rh-item' + (r.surface === 'sources' ? ' on' : '') }, 'Sources'),
+    h('button', { type: 'button', class: 'rh-item', onclick: () => openStudioPanel('days') }, 'Days'),
+    h('a', { href: '#questions/' + ms.id, class: 'rh-item' + (r.surface === 'questions' ? ' on' : '') }, 'Questions'),
+    h('button', { type: 'button', class: 'rh-item', onclick: () => openStudioPanel('versions') }, 'Versions'),
+    h('a', { href: '#export/' + ms.id, class: 'rh-item' + (r.surface === 'export' ? ' on' : '') }, 'Export'),
+  );
+  const dynamicNotes = h('div', { class: 'rh-sublist' });
+  const toolsGroup = h('div', { class: 'rh-group' },
+    h('h2', { class: 'rh-label' }, 'Project'),
+    toolsGrid,
+    dynamicNotes,
+  );
+
+  // Other projects (1-click switching, full words wrapped without clipping)
+  const projList = h('div', { class: 'rh-proj-list' },
+    ...all.filter(m => m.id !== ms.id).slice(0, 3).map(m =>
+      h('a', {
+        href: `#studio/${m.id}/home`,
+        class: 'rh-item rh-sub',
+      }, m.title || 'Untitled')),
+    h('a', {
+      href: '#studio/projects',
+      class: 'rh-item rh-sub' + (isProjects ? ' on' : ''),
+      'aria-current': isProjects ? 'page' : null,
+    }, 'All projects'),
+  );
+  const projGroup = h('div', { class: 'rh-group rh-projects' },
+    h('h2', { class: 'rh-label' }, 'Projects'),
+    projList,
+  );
+
+  const pinned = h('div', { class: 'rh-pinned' }, toolsGroup, projGroup);
+
+  host.replaceChildren(head, chaptersPane, pinned);
+  requestAnimationFrame(() => chaptersPane.querySelector('.rh-ch.on')?.scrollIntoView({ block: 'nearest' }));
+
+  // Load project note folders asynchronously (cached briefly)
+  const cached = studioExtraCache.get(ms.id);
+  const paintExtras = (extra) => {
+    if (!dynamicNotes.isConnected) return;
+    dynamicNotes.replaceChildren();
+    const folders = extra.folders || [];
+    for (const f of folders.slice(0, 3)) {
+      const folderPath = typeof f === 'string' ? f : f.path || f.folder || '';
+      if (!folderPath) continue;
+      const name = folderPath.split('/').pop();
+      dynamicNotes.append(h('a', {
+        href: '#human-memory/f/' + enc(folderPath),
+        class: 'rh-item rh-sub',
+      }, name));
+    }
+  };
+  if (cached && Date.now() - cached.at < 30000) {
+    paintExtras(cached);
+  } else {
+    api('GET', `/api/manuscripts/${encodeURIComponent(ms.id)}/belongs`).then(b => {
+      if (seq !== contextSeq) return;
+      const extra = { folders: Array.isArray(b?.folders) ? b.folders : [], at: Date.now() };
+      studioExtraCache.set(ms.id, extra);
+      paintExtras(extra);
+    }).catch(() => {});
+  }
+}
+
+function populateChapters(container, ms, chapters, activeChN, maxWords) {
+  for (let i = 0; i < chapters.length; i++) {
+    const ch = chapters[i];
+    const nn = String(ch.n ?? (i + 1)).padStart(2, '0');
+    const href = `#studio/${ms.id}/${nn}`;
+    const on = activeChN != null && Number(ch.n) === activeChN;
+    const words = ch.words || (ch.rawText ? ch.rawText.trim().split(/\s+/).filter(Boolean).length : 0);
+    const pct = Math.max(4, Math.min(100, Math.round((words / maxWords) * 100)));
+    container.append(h('a', {
+      href,
+      class: 'rh-item rh-ch' + (on ? ' on' : ''),
+      'data-ch': String(ch.n),
+      'aria-current': on ? 'location' : null,
+      onclick: (e) => { e.preventDefault(); go(href); if (isOverlayMode()) setPeek(false); },
+    },
+      h('span', { class: 'rh-ch-n' }, String(i + 1)),
+      h('span', { class: 'rh-ch-t' }, ch.title || `Chapter ${i + 1}`),
+      words ? h('i', { class: 'rh-bar', style: `--long:${pct}%`, 'aria-hidden': 'true' }) : null,
+    ));
+  }
+}
+
+function drawGraphRail(host) {
+  const curGid = GRAPHS[hand.layout.graph] ? hand.layout.graph : currentGraph();
+  const arg = state.route?.arg;
+  const pickGraph = (gid) => {
+    store.set('graph.' + state.theme, gid);
+    hand.graphChosen();
+    if (worn()) wear(null);
+    if (arg) go('#graph');
+    else redraw({ keepScroll: false });
+  };
+
+  const drawingsGroup = h('div', { class: 'rh-group' },
+    h('h2', { class: 'rh-label' }, 'Drawing'),
+    ...Object.values(GRAPHS).map(g => h('button', {
+      type: 'button',
+      class: 'rh-item' + (!arg && g.id === curGid ? ' on' : ''),
+      'aria-pressed': String(!arg && g.id === curGid),
+      onclick: () => pickGraph(g.id),
+    }, g.name)),
+  );
+
+  const viewsGroup = h('div', { class: 'rh-group' },
+    h('h2', { class: 'rh-label' }, 'Views'),
+    h('a', { href: '#graph/pictures', class: 'rh-item' + (arg === 'pictures' ? ' on' : ''), 'aria-current': arg === 'pictures' ? 'page' : null }, 'Pictures'),
+    h('a', { href: '#graph/days', class: 'rh-item' + (arg === 'days' ? ' on' : ''), 'aria-current': arg === 'days' ? 'page' : null }, 'Days'),
+    h('button', { type: 'button', class: 'rh-item rh-sub', onclick: () => readLegend() }, 'Legend'),
+  );
+
+  host.replaceChildren(h('div', { class: 'rh-scroll' }, drawingsGroup, viewsGroup));
+}
+
+function drawSettingsRail(host) {
+  const arg = state.route?.arg || 'look';
+  const cur = arg === 'backup' ? 'archive' : arg;
+  const items = [
+    ['look', 'Look'],
+    ['agents', 'Agents'],
+    ['archive', 'Archive'],
+    ['keys', 'Keys'],
+    ['about', 'About'],
+  ];
+  host.replaceChildren(h('div', { class: 'rh-scroll' },
+    h('div', { class: 'rh-group' },
+      h('h2', { class: 'rh-label' }, 'Settings'),
+      ...items.map(([id, label]) => h('a', {
+        href: '#settings/' + id,
+        class: 'rh-item' + (cur === id ? ' on' : ''),
+        'aria-current': cur === id ? 'page' : null,
+        onclick: (e) => { e.preventDefault(); go('#settings/' + id, { replace: true }); },
+      }, label)),
+    ),
+  ));
+}
+
+function drawMorningRail(host) {
+  const work = activeWorkForReader();
+  const ms = activeManuscriptForStudio();
+  const group = h('div', { class: 'rh-group' }, h('h2', { class: 'rh-label' }, 'Pick up'));
+  if (work) {
+    const to = openTarget(work.id) || '#reader/' + work.id;
+    group.append(h('a', { href: to, class: 'rh-item' }, work.short || work.title));
+  }
+  if (ms) {
+    group.append(h('a', { href: '#studio/' + ms.id, class: 'rh-item' }, ms.title || 'Untitled'));
+  }
+  group.append(
+    h('a', { href: '#your-reading', class: 'rh-item rh-sub' }, 'Your reading'),
+    h('a', { href: '#days', class: 'rh-item rh-sub' }, 'Earlier days'),
+  );
+  host.replaceChildren(h('div', { class: 'rh-scroll' }, group));
+}
+
+/** Updates active highlights in #rail-here without rebuilding DOM (for Reader/Studio address changes). */
+export function syncRailHighlight() {
+  if (!isLeft()) return;
+  const host = document.getElementById('rail-here');
+  if (!host) return;
+  const r = state.route;
+  if (r.surface === 'reader') {
+    const list = host.querySelector('.rh-list[data-work]');
+    const work = activeWorkForReader();
+    if (!list || !work || list.dataset.work !== work.id) return drawRailContext();
+    const activeTextId = isChapter(r.arg) ? r.arg : store.get('last.' + work.id, null);
+    for (const a of list.querySelectorAll('.rh-ch')) {
+      const on = a.dataset.text === activeTextId;
+      a.classList.toggle('on', on);
+      if (on) a.setAttribute('aria-current', 'location'); else a.removeAttribute('aria-current');
+    }
+  } else if (r.surface === 'studio') {
+    const scroll = host.querySelector('.rh-chapters[data-ms], .rh-scroll[data-ms]');
+    const ms = activeManuscriptForStudio();
+    if (!scroll || !ms || scroll.dataset.ms !== ms.id) return drawRailContext();
+    const chN = r.arg && /^\d+$/.test(String(r.arg).split('/')[1] || '') ? String(Number(String(r.arg).split('/')[1])) : '';
+    for (const a of scroll.querySelectorAll('.rh-ch')) {
+      const on = chN !== '' && a.dataset.ch === chN;
+      a.classList.toggle('on', on);
+      if (on) a.setAttribute('aria-current', 'location'); else a.removeAttribute('aria-current');
+    }
+  }
+}
+
+/** Draws the contextual middle section of the left rail for the active place. */
+export function drawRailContext() {
+  syncRailState();
+  const host = document.getElementById('rail-here');
+  if (!isLeft() || !host) return;
+  const surface = state.route?.surface || 'library';
+  if (surface === 'human-memory') {
+    host.classList.remove('is-studio');
+    // Notes adopts its live .nt-col into #rail-here via adoptNotesCol.
+    const existing = document.querySelector('#main .nts > .nt-col');
+    if (existing) adoptNotesCol(existing);
+    return;
+  }
+  releaseNotesCol();
+  const seq = ++contextSeq;
+  if (!['studio', 'sources', 'questions', 'export', 'bring-in'].includes(surface)) {
+    host.classList.remove('is-studio');
+  }
+  if (surface === 'library' || surface === 'your-reading') drawLibraryRail(host);
+  else if (surface === 'reader') drawReaderRail(host, seq);
+  else if (['studio', 'sources', 'questions', 'export', 'bring-in'].includes(surface)) drawStudioRail(host, seq);
+  else if (surface === 'graph') drawGraphRail(host);
+  else if (surface === 'settings') drawSettingsRail(host);
+  else if (surface === 'morning') drawMorningRail(host);
+  else host.replaceChildren();
+}
+
+// ---------- Wiring ----------
+export function initRail() {
+  if (wired) return;
+  wired = true;
+  userFolded = Boolean(store.get(KEY_FOLDED, false));
+  const head = document.getElementById('head');
+  const foldBtn = document.getElementById('rail-fold');
+  const edgeBtn = document.getElementById('rail-edge');
+
+  if (foldBtn) {
+    foldBtn.onclick = (e) => {
+      e.stopPropagation();
+      if (peeking && !isAutoFolded()) {
+        // Pin open when clicking fold while peeking
+        userFolded = false;
+        peeking = false;
+        store.set(KEY_FOLDED, false);
+        syncRailState();
+        requestAnimationFrame(() => dispatchEvent(new Event('resize')));
+      } else {
+        toggleFold();
+      }
+    };
+  }
+  if (edgeBtn) {
+    edgeBtn.onclick = (e) => {
+      e.stopPropagation();
+      clearTimeout(enterTimer);
+      enterTimer = 0;
+      toggleFold(false);
+    };
+  }
+
+  function isBusyReading() {
+    if (pointerDown) return true;
+    const now = Date.now();
+    if (now - lastReleaseAt < 300) return true;
+    if (now - lastTurnAt < 400) return true;
+    if (now - lastSelAt < 600) return true;
+    if (document.querySelector('.leaf-stage.active, .selbar:not([hidden])')) return true;
+    return false;
+  }
+
+  function cancelEdgeWait() {
+    clearTimeout(enterTimer);
+    enterTimer = 0;
+    edgeX = -1;
+    edgeY = -1;
+  }
+
+  // Hover left edge to peek when folded: wait ~250 ms at rest with no button down,
+  // never while a page is turning or words are being marked.
+  document.addEventListener('mousemove', (e) => {
+    if (!isLeft()) return;
+    if (!isFolded()) return;
+    if (e.clientX <= EDGE_PX && !e.buttons && !isBusyReading()) {
+      clearTimeout(leaveTimer);
+      leaveTimer = 0;
+      if (!peeking) {
+        const moved = edgeX < 0 || Math.hypot(e.clientX - edgeX, e.clientY - edgeY) > EDGE_MOVE_TOL;
+        if (!enterTimer || moved) {
+          edgeX = e.clientX;
+          edgeY = e.clientY;
+          clearTimeout(enterTimer);
+          enterTimer = setTimeout(() => {
+            enterTimer = 0;
+            if (isLeft() && isFolded() && !peeking && !isBusyReading()) setPeek(true);
+          }, EDGE_REST_MS);
+        }
+      }
+      return;
+    }
+    cancelEdgeWait();
+    if (peeking) {
+      const r = head.getBoundingClientRect();
+      if (e.clientX <= r.right + 24) {
+        clearTimeout(leaveTimer);
+        leaveTimer = 0;
+      } else if (!leaveTimer && !menuOpen() && !head.contains(document.activeElement)) {
+        leaveTimer = setTimeout(() => {
+          leaveTimer = 0;
+          if (peeking && !menuOpen() && !head.contains(document.activeElement)) setPeek(false);
+        }, LEAVE_DELAY);
+      }
+    }
+  }, { passive: true });
+
+  // Track pointer drags, page turns, and word marking so hover-peek never interrupts them.
+  document.addEventListener('pointerdown', (e) => {
+    pointerDown = true;
+    cancelEdgeWait();
+    if (e.target?.closest?.('.leaf-stage, .reading-body, .page.reading')) lastTurnAt = Date.now();
+    if (!isLeft() || !peeking) return;
+    if (head.contains(e.target) || e.target === edgeBtn) return;
+    setPeek(false);
+  }, true);
+  const onPointerRelease = () => {
+    pointerDown = false;
+    lastReleaseAt = Date.now();
+    cancelEdgeWait();
+  };
+  document.addEventListener('pointerup', onPointerRelease, true);
+  document.addEventListener('pointercancel', onPointerRelease, true);
+  document.addEventListener('selectionchange', () => {
+    const sel = window.getSelection?.();
+    if (sel && !sel.isCollapsed && sel.anchorNode) {
+      const el = sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement;
+      if (el?.closest?.('.column, .cm-content')) {
+        lastSelAt = Date.now();
+        cancelEdgeWait();
+      }
+    }
+  });
+  document.addEventListener('wheel', (e) => {
+    if (isLeft() && isFolded() && e.target?.closest?.('.reading-body, .page.reading')) {
+      lastTurnAt = Date.now();
+      cancelEdgeWait();
+    }
+  }, { passive: true });
+  document.addEventListener('keydown', (e) => {
+    if (isLeft() && isFolded() && state.route?.surface === 'reader' && /^(ArrowLeft|ArrowRight|PageUp|PageDown| )$/.test(e.key)) {
+      lastTurnAt = Date.now();
+      cancelEdgeWait();
+    }
+  }, { passive: true });
+
+  // Keyboard focus entering #head while folded makes the rail visible.
+  head.addEventListener('focusin', () => {
+    if (isLeft() && isFolded()) setPeek(true);
+  });
+  head.addEventListener('focusout', () => {
+    if (!isLeft() || !peeking) return;
+    requestAnimationFrame(() => {
+      if (peeking && !head.contains(document.activeElement) && !menuOpen()) {
+        // Only auto-hide if pointer isn't hovering #head
+        if (!head.matches(':hover')) setPeek(false);
+      }
+    });
+  });
+
+  // Escape dismisses peek when nothing else inside the page took it.
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && isLeft() && peeking && !e.defaultPrevented && !menuOpen()) {
+      if (!e.target?.matches?.('input, textarea, select')) {
+        e.preventDefault();
+        setPeek(false);
+        document.getElementById('main')?.focus({ preventScroll: true });
+      }
+    }
+  });
+
+  // Watch html/body class transitions (full-book, only-page, graph-wide, chrome-quiet, desktop-fullscreen).
+  const syncSoon = () => syncRailState();
+  new MutationObserver(syncSoon).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+  new MutationObserver(syncSoon).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+  addEventListener('resize', syncSoon);
+
+  on('manuscripts:changed', () => { if (isLeft() && state.route?.surface === 'studio') drawRailContext(); });
+  on('archive:changed', () => { studioExtraCache.clear(); if (isLeft()) drawRailContext(); });
+
+  syncRailState();
+}
