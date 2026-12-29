@@ -33,6 +33,7 @@ html[data-theme=selvedge] {
   --on-agent: #F3F4F1;
 
   --hl: transparent;
+  --mark-bg: rgba(232, 164, 48, .24);
   --head-bg: #F3F4F1;
   --head-ink: #1C2030;
   --sv-paper: #F5EAD4;
@@ -77,6 +78,7 @@ html[data-theme=selvedge][data-light=night] {
   --ground: #1E1D2B;
   --ground-2: #252335;
   --leaf: #1E1D2B;
+  --mark-bg: rgba(242, 164, 41, .20);
   --ink: #D8D6D2;
   --ink-soft: #A9A7B8;
   --ground-ink: #D8D6D2;

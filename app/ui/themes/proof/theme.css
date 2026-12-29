@@ -10,7 +10,7 @@ html[data-theme=proof] {
   --p-antigravity: #7A1E7A; --s-antigravity: #A828A8;
   --p-screen: #E03516; --mk: #242120;
   --g-claude: #B5260C; --g-codex: #0B6858; --g-antigravity: #7A1E7A; --on-agent: #242120;
-  --hl: #EBECB8; --head-bg: #E9E9E3; --head-ink: #22232A;
+  --hl: #EBECB8; --mark-bg: rgba(227, 224, 132, .52); --head-bg: #E9E9E3; --head-ink: #22232A;
   --f-text: "Newsreader", serif; --f-you: "Literata", serif; --f-display: "Newsreader", serif;
   --f-label: "Departure Mono", monospace; --f-mono: "Departure Mono", monospace;
   /* three unmistakable faces from design/shared/fonts/ */
@@ -34,7 +34,7 @@ html[data-theme=proof][data-light=night] {
   --p-antigravity: #DF8BFF; --s-antigravity: #D470FF;
   --p-screen: #FF643D; --mk: #E8E3DB; --on-agent: #E8E3DB;
   --g-claude: #FF7A59; --g-codex: #4CE0C2; --g-antigravity: #DF8BFF;
-  --hl: rgba(228, 231, 154, 0); --head-bg: #0F1014; --head-ink: #D4D1C6;
+  --hl: rgba(228, 231, 154, 0); --mark-bg: rgba(228, 231, 154, .18); --head-bg: #0F1014; --head-ink: #D4D1C6;
 }
 html[data-theme=proof] { font-synthesis: none; }
 /* keep every key glyph >= 10px and full contrast */
@@ -92,14 +92,6 @@ html[data-theme=proof] .gloss[data-agent=codex],
 html[data-theme=proof] .summon.answer[data-agent=codex] { border-top: 1px solid color-mix(in srgb, var(--a) 45%, transparent); }
 html[data-theme=proof] .gloss[data-agent=antigravity],
 html[data-theme=proof] .summon.answer[data-agent=antigravity] { border-bottom: 2px dotted color-mix(in srgb, var(--a) 55%, transparent); }
-html[data-theme=proof] .mk-agent p, html[data-theme=proof] .mk-agent .gx {
-  text-decoration: underline 1px color-mix(in srgb, var(--as) 62%, transparent);
-  text-underline-offset: 4px; text-decoration-style: dotted;
-}
-html[data-theme=proof] .mk-agent[data-agent=codex] p, html[data-theme=proof] .mk-agent[data-agent=codex] .gx { text-decoration-style: dashed; }
-html[data-theme=proof] .mk-agent[data-agent=antigravity] p, html[data-theme=proof] .mk-agent[data-agent=antigravity] .gx { text-decoration-style: double; }
-/* beside a page its screen says whose it is, and its words are left to be read */
-html[data-theme=proof] .margin > .gloss :is(p, .gx) { text-decoration: none !important; }
 html[data-theme=proof] .mk-agent .label, html[data-theme=proof] .mk-agent .mk-name { color: var(--a); opacity: 1; }
 html[data-theme=proof] .mk-agent.mk-inferred:not(.thesis) .who::after { content: " · inferred"; }
 html[data-theme=proof] .mk-name[data-agent=claude] { color: var(--p-claude); }

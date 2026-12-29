@@ -1536,6 +1536,21 @@ html[data-light=night] .sh-solo-col .sh-sheet.sh-solo-sheet {
 .sh-note-p {
   margin: 0 0 var(--s-2);
 }
+.sh-note-p mark {
+  background: var(--mark-bg);
+  color: inherit;
+  padding: .04em 0;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.sh-note-p u {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: .18em;
+}
+.sh-note-p .sc {
+  font-variant-caps: small-caps;
+}
 .sh-wikilink {
   font-family: inherit;
   font-size: inherit;
