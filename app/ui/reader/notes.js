@@ -19,7 +19,7 @@ export function makeNotes(o) {
   const { host, ctx } = o, flow = () => o.flow(), P = () => flow().active;
   const leaf = noteLeaf(flow);
   const fresh = () => 'draft-' + Date.now().toString(36) + (++drafts).toString(36);   // never one that a kept note has already
-  let dragging = false, dead = false, drafts = 0; const off = [], safe = makeKeep(ctx), unsent = new Map(), removed = [], failed = new Map(), leaving = new Set();   // unsent: notes with letters that are not on their way yet
+  let dragging = false, dead = false, suspended = false, drafts = 0; const off = [], safe = makeKeep(ctx), unsent = new Map(), removed = [], failed = new Map(), leaving = new Set();   // unsent: notes with letters that are not on their way yet
   const on = (el, type, fn, opt) => { el.addEventListener(type, fn, opt); off.push(() => el.removeEventListener(type, fn, opt)); };
 
   const cameFrom = (m) => { const at = FROM[ctx.A?.get(m.id)?.source]; return at ? h('span', { class: 'came-from' }, 'From ' + at) : null; };
@@ -31,13 +31,13 @@ export function makeNotes(o) {
   const live = (page) => flow()?.pageOf?.(page.id) === page;
   function sweep() { for (const [m, f] of failed) if (!live(f.page)) { failed.delete(m); behind++; } }
   function left() { if (dead || !failed.size) return; const n = failed.size; sweep(); if (failed.size !== n) o.hush(true); }
-  function refused(page, m, e, more) { failed.set(m, { page, e, more }); sweep(); later(); }
-  function later() { if (dead) return; clearTimeout(again); again = setTimeout(retry, AGAIN[Math.min(tries++, AGAIN.length - 1)]); o.hush(true); }
+  function refused(page, m, e, more) { if (suspended) { ctx.unsaved?.(); return; } failed.set(m, { page, e, more }); sweep(); later(); }
+  function later() { if (dead || suspended) return; clearTimeout(again); again = setTimeout(retry, AGAIN[Math.min(tries++, AGAIN.length - 1)]); o.hush(true); }
   function taken(m) { const had = failed.delete(m); sweep(); if (had || behind) rest(); }
-  function rest() { if (failed.size || dead) return; if (behind) { recover(); return; } clearTimeout(again); again = 0; tries = 0; o.hush(true); }
-  function retry() { clearTimeout(again); again = 0; if (dead) return; sweep(); for (const f of [...failed.values()]) f.more(); if (behind) recover(); }
+  function rest() { if (failed.size || dead || suspended) return; if (behind) { recover(); return; } clearTimeout(again); again = 0; tries = 0; o.hush(true); }
+  function retry() { clearTimeout(again); again = 0; if (dead || suspended) return; sweep(); for (const f of [...failed.values()]) f.more(); if (behind) recover(); }
   const trouble = () => { const n = failed.size, e = [...failed.values()].at(-1)?.e; return n ? why(e, n > 1 ? n + ' of your notes could not be saved. They are still here.' : 'Your note could not be saved. It is still here.') : behind > 1 ? behind + ' of your notes are not in the archive yet.' : behind ? 'A note of yours is not in the archive yet.' : null; };
-  on(window, 'online', () => { if (failed.size || behind) retry(); });
+  on(window, 'online', () => { if (!suspended && (failed.size || behind)) retry(); });
 
   // ---- one note in the margin ----
   function item(page, m) {
@@ -203,6 +203,13 @@ export function makeNotes(o) {
     const here = page.chapter.marks ||= [], byId = new Map(there.map((m) => [m.id, m])); let moved = false;
     for (const m of [...here]) {
       const n = byId.get(m.id), stays = n && samePassage(n, m); if (stays && n.note === m.note) { m.rev = n.rev || m.rev; continue; }
+      if (m.draft && !unsent.has(m) && m._words !== document.activeElement && !safe.find(m.id, null, spotOf(page, m))) {
+        const saved = there.find((x) => !here.some((k) => k.id === x.id) && samePassage(m, x) && (x.note || '') === written(m));
+        if (saved) { rename(page, m, saved.id); Object.assign(m, { draft: false, note: saved.note || '', rev: saved.rev || null, baseRev: null, date: saved.date }); m._keepKey = null; m._words?.removeAttribute('data-unsaved'); continue; }
+      }
+      if (stays && !m.conflict && !unsent.has(m) && m._words && m._words !== document.activeElement && written(m) === n.note && !safe.find(m.id, n.rev, spotOf(page, m))) {
+        Object.assign(m, { note: n.note, rev: n.rev || m.rev, baseRev: null }); m._keepKey = null; m._words.removeAttribute('data-unsaved'); continue;
+      }
       if (yours(page, m)) {
         if (m.draft) continue;
         if (stays) { if (m.conflict) newer(page, m, n); continue; }
@@ -589,21 +596,38 @@ export function makeNotes(o) {
     last = '';
   }
 
-  return { items, leaf, follow, selectAll, mark, unmark: remove, marked: (sel) => sel.parts.length === 1 ? same(pageOf(sel.parts[0].el), sel.parts[0]) : null, note, ask, quote, copy, hide, flush, current, undo, open: (page, id) => { const m = page.chapter.marks?.find((x) => x.id === id); if (m?.note) begin(page, m); },
+  function suspend() {
+    if (suspended || dead) return;
+    suspended = true;
+    flush();
+    clearTimeout(again);
+    again = 0;
+    tries = 0;
+    failed.clear();
+    behind = 0;
+    ctx.unsaved?.();
+  }
+  function resume() {
+    if (!suspended || dead) return;
+    suspended = false;
+    recover();
+  }
+
+  return { items, leaf, follow, selectAll, mark, unmark: remove, marked: (sel) => sel.parts.length === 1 ? same(pageOf(sel.parts[0].el), sel.parts[0]) : null, note, ask, quote, copy, hide, flush, suspend, resume, current, undo, open: (page, id) => { const m = page.chapter.marks?.find((x) => x.id === id); if (m?.note) begin(page, m); },
     get held() { return held; }, get showing() { return !bar.hidden; }, get trouble() { return trouble(); }, left, retry, recover,
     destroy() { leaf.close(); barReg.destroy(); for (const keep of [...unsent.values()]) keep(true); dead = true; clearTimeout(again); off.forEach((f) => f()); ctx.unsaved?.(); if (glow) CSS.highlights.delete('page-line'); bar.remove(); } };
 
   // What was left behind by a closed window goes into the archive, and stands on its page.
   async function recover() {
-    const { done, refused: n } = await safe.recover(), had = behind; let waiting = 0; behind = n;
-    if (n && !dead) for (const w of safe.drafts()) { const page = flow().pageOf?.(w.textId), m = page && putBack(page, w); if (m) { stand(page, m); flow().settle(page); } }
+    const { done, refused: n } = await safe.recover(), had = behind; if (dead || suspended) return; let waiting = 0; behind = n;
+    if (n) for (const w of safe.drafts()) { const page = flow().pageOf?.(w.textId), m = page && putBack(page, w); if (m) { stand(page, m); flow().settle(page); } }
     for (const a of done) {
       const page = !dead && flow().pageOf?.(a.textId); if (!page) continue;
       if (a.conflict) {
         const m = (page.chapter.marks || []).find((x) => x.id === a.id); if (!m) continue;
         if (m.conflict) { newer(page, m, a.current); memory(m, { note: m.note, kind: a.current.kind, rev: m.rev }); }
         // What you are writing here goes in first, or is settled first. Then what was left stands beside it.
-        if (yours(page, m)) { if (a.key !== m._keepKey) waiting++; continue; }
+        if (yours(page, m) && !(a.key === m._keepKey && !m.conflict && m._words !== document.activeElement)) { if (a.key !== m._keepKey) waiting++; continue; }
         if (!m._words) flow().add(page, 'right', item(page, m));
         m._keepKey = a.key || m._keepKey;
         m.baseRev = a.rev || m.rev || null; m._words.textContent = a.note;

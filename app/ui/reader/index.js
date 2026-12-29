@@ -1114,7 +1114,7 @@ export function mount(host, route, ctx) {
     snapEnv = envKey();
     if (at) keep();
     ctx.closeExplain?.({ silent: true });
-    closeGoto(true); panel.close(); look?.close(true); line.close({ restoreFocus: false }); notes.flush(); plate.close(true); hideCrop();
+    closeGoto(true); panel.close(); look?.close(true); line.close({ restoreFocus: false }); notes.suspend(); plate.close(true); hideCrop();
     leaveFullReader?.(); leaveFullReader = null;
     bookPages?.pause(); pace?.suspend?.(); flow.suspend();
     clearTimeout(resting); clearTimeout(sheetKept); clearTimeout(sayTimer); clearTimeout(ocrPollTimer); clearTimeout(dimmed);
@@ -1150,7 +1150,7 @@ export function mount(host, route, ctx) {
     const resized = flow.resume();
     const changed = resized || envKey() !== snapEnv;
     pace?.resume?.();
-    if (changed) { wake(); return false; }
+    if (changed) { wake(); notes.resume(); return false; }
     flow.rejoin();
     if (flow.active) { voices(flow.active); flow.settle(flow.active); }
     bookPages?.sync(flow.active, 'settle');
@@ -1159,6 +1159,7 @@ export function mount(host, route, ctx) {
     paint();
     wake();
     if (flow.active) ctx.opened?.(flow.active);
+    notes.resume();
     return true;
   }
 
