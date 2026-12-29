@@ -550,20 +550,18 @@ export function makePlanCards(o) {
       const effects = [UPDATE_PLANS.of(revTick)];
       if (restore) effects.push(spot.snap);
       view.dispatch({ effects });
-      if (!restore) view.requestMeasure();
+      if (restore) view.scrollDOM.scrollTop = spot.scrollTop;
+      else view.requestMeasure();
     }
     if (returnFocus) o.onReturnFocus?.();
     if (restore && view && !dead) {
-      view.requestMeasure({
-        read() {
-          if (dead || opened.has(num)) return null;
-          const r = view.coordsAtPos(spot.pos), b = view.scrollDOM.getBoundingClientRect();
-          const inView = Boolean(r && r.top >= b.top - 2 && r.bottom <= b.bottom + 2);
-          return !inView || Math.abs(view.scrollDOM.scrollTop - spot.scrollTop) > 40 ? spot.scrollTop : null;
-        },
-        write(target) {
-          if (target != null && !dead && !opened.has(num)) view.scrollDOM.scrollTop = target;
-        },
+      requestAnimationFrame(() => {
+        if (dead || opened.has(num) || view.state.selection.main.head !== spot.pos) return;
+        const r = view.coordsAtPos(spot.pos), b = view.scrollDOM.getBoundingClientRect();
+        const inView = Boolean(r && r.top >= b.top - 2 && r.bottom <= b.bottom + 2);
+        if (!inView || Math.abs(view.scrollDOM.scrollTop - spot.scrollTop) > 40) {
+          view.scrollDOM.scrollTop = spot.scrollTop;
+        }
       });
     }
     o.onPlansChange?.();
