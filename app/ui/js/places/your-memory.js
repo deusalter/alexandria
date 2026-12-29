@@ -22,6 +22,7 @@ import { note } from '../mind/note.js';
 import { placeName } from '../router.js';
 import { state } from '../state.js';
 import { decorate } from '../themes.js';
+import { adoptNotesCol, isLeft, releaseNotesCol } from '../rail.js';
 
 let moving = null; // mind/movein.js, once it is fetched
 
@@ -61,6 +62,7 @@ export function mount(main, r, ctx) {
     });
   };
   column(P);
+  if (isLeft()) adoptNotesCol(col);
   if (kind === 'n' || kind === 'new') note(P, r.query.get('at'));
   else if (kind === 'trash') trash(P);
   else if (kind === 'templates') fetched(import('../mind/template-page.js'), m => m.templates(P, path, r.query.has('name')));
@@ -95,6 +97,7 @@ export function mount(main, r, ctx) {
   return {
     leaf: own ? leaf : null,
     destroy() {
+      releaseNotesCol(col);
       for (const f of P.stop) f();
       if (nowOpen() === P) setOpen(null);
     },
