@@ -291,14 +291,14 @@ export function parseConflictFilename(fileName, siblingNames = null, { allowAmbi
   // are never mistaken for conflict copies.
   if (!siblingNames) return null;
 
-  // 5a. OneDrive hostname suffix: default Windows (`DESKTOP-XXXXXXX`) and named Mac (`<Name>-MacBook-Pro`)
-  // match beside their sibling anywhere; bare Mac model names and custom uppercase PC hostnames match in
-  // structured archive directories only. Try each pattern until a real sibling is found.
+  // 5a. OneDrive hostname suffix: default Windows (`DESKTOP-XXXXXXX`) matches beside its sibling anywhere;
+  // named Mac (`<Name>-MacBook-Pro`), bare Mac model names, and custom uppercase PC hostnames require
+  // `allowAmbiguous: true` (structured dirs, or content/peer-verified checks in `memory/notes/`).
   const oneDrivePatterns = [
     [ONEDRIVE_WINDOWS_CONFLICT_RE, true],
-    [ONEDRIVE_NAMED_MAC_CONFLICT_RE, true],
     ...(allowAmbiguous
       ? [
+          [ONEDRIVE_NAMED_MAC_CONFLICT_RE, false],
           [ONEDRIVE_HOST_CONFLICT_RE, false],
           [ONEDRIVE_MAC_CONFLICT_RE, false],
           [ONEDRIVE_CUSTOM_HOST_RE, false],
