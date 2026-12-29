@@ -184,6 +184,7 @@ try {
   for (const [w, h, theme, light] of [
     [1024, 700, 'mordant', 'day'],
     [1199, 800, 'proof', 'night'],
+    [1280, 800, 'proof', 'night'],
     [1440, 900, 'mordant', 'day'],
   ]) {
     await runner.check(`${w}x${h} (${theme} ${light}) folded Mac frame clears traffic lights by >= 12px on every place`, async () => {
@@ -236,7 +237,7 @@ try {
 
         // 5. Move in from Obsidian (picker + scanned vault shelf)
         await page.evaluate(() => { window.location.hash = '#human-memory/movein'; });
-        await page.waitForFunction(() => Boolean(document.querySelector('#main h1')?.textContent?.includes('Move in from Obsidian')), null, { timeout: 10000 });
+        await page.waitForSelector('#main .mv h1', { timeout: 10000 });
         await ensureFolded(page);
         await checkHere('obsidian-picker');
         await page.evaluate((vp) => {
@@ -310,6 +311,8 @@ try {
         await checkHere('reader-scrolled');
         await page.locator('.read-foot button', { hasText: 'Search' }).click();
         await page.waitForSelector('.page-panel:not([hidden]) .pp-top', { timeout: 6000 });
+        const cueWhilePanel = await page.evaluate(() => getComputedStyle(document.querySelector('#rail-edge svg')).display);
+        assert.equal(cueWhilePanel, 'none', `${w}x${h}: #rail-edge unfold cue must hide while left panel is open`);
         await checkHere('reader-scrolled-panel');
         await page.keyboard.press('Escape');
         await page.waitForFunction(() => !document.querySelector('.page-panel:not([hidden])'), null, { timeout: 5000 });
