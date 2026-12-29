@@ -318,7 +318,7 @@ function folderNow(folder, from, to) {
  * `come` are the notes that are new or not as they were: `{ rel, print, isNew, isPrivate, was }`: whether it is a private one by
  * its file, and what an open one was called that only got another name.
  */
-function followed(rules, come, { names, folders }, prints, { keepOld = false } = {}) {
+function followed(rules, come, { names, folders }, prints, { keepOld = false, closed = null } = {}) {
   let next = rules;
   const here = new Set(names.map(low));
   const dirs = new Set(folders.map(low));
@@ -361,6 +361,39 @@ function followed(rules, come, { names, folders }, prints, { keepOld = false } =
         // One that went along with the folder around it has its new name already.
         const moved = movedRules(next, folder, to, true, stays(FOLDER, folder, folders), { keepOld });
         if (moved.items !== next.items) next = { ...next, ...closedWhereItIs(moved, folder, to) };
+      }
+    }
+  }
+
+  // Copied or out-of-order renamed closed folders whose original folder is still on disk:
+  // when a brand-new folder arrives holding a copy of a closed folder's note, close it too
+  // while keeping the original folder's rule intact.
+  const presentFolders = foldersIn(rules).filter((folder) => dirs.has(low(folder)))
+    .sort((a, b) => a.length - b.length);
+  if (presentFolders.length) {
+    const presentNotes = new Map();
+    const pushPrint = (rel, print) => {
+      if (!print || !speaks(print) || print.common) return;
+      const list = presentNotes.get(rel);
+      if (list) list.push(print);
+      else presentNotes.set(rel, [print]);
+    };
+    for (const rel of shut) pushPrint(rel, prints.files[rel]);
+    if (closed) for (const [rel, print] of closed) pushPrint(rel, print);
+    for (const [from, printList] of presentNotes) {
+      const its = presentFolders.filter((folder) => low(from).startsWith(`${low(folder)}/`));
+      if (!its.length) continue;
+      for (const print of printList) {
+        for (const { rel } of newLike(print)) {
+          for (const folder of its) {
+            const to = folderNow(folder, from, rel);
+            if (!to || !dirs.has(low(to)) || dirsBefore.has(low(to)) || low(to) === low(folder)) continue;
+            if (moves.has(`${folder}\n${to}`)) continue;
+            moves.set(`${folder}\n${to}`, [folder, to]);
+            const moved = movedRules(next, folder, to, true, true, { keepOld });
+            if (moved.items !== next.items) next = { ...next, ...closedWhereItIs(moved, folder, to) };
+          }
+        }
       }
     }
   }
@@ -680,7 +713,7 @@ export async function learnNoteRules(archiveDir) {
         return print && !(was?.hash && same(was, print)) && { rel, print, isNew, isPrivate: places.has(rel) || awayFiles.has(fileOf(print.stamp)), was: isNew ? wasCalled(print) : '' };
       })).filter(Boolean);
       const keepOld = foldersIn(rules).length > 0 && (await isSharedArchive(archiveDir));
-      ({ next, found, opened, moves } = followed(rules, come, all, { ...prints, words }, { keepOld }));
+      ({ next, found, opened, moves } = followed(rules, come, all, { ...prints, words }, { keepOld, closed }));
     }
     if (unread.size || ![...held.values()].every(Boolean)) return false;
     next = withoutHidden(next);
