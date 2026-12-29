@@ -345,12 +345,11 @@ function look(host) {
     };
     const button = word('', () => {
       list?.destroy();
-      looksHead.hidden = true;
       row.hidden = true;
       graphBlock.hidden = true;
       const words = [...lecternIn.querySelector('.look-words')?.children || []].map(l => l.textContent).join(' ') || FIRST.words;
       list = faceList({ store, voice, host: slot, words, done() {
-        list = null; looksHead.hidden = false; row.hidden = false; graphBlock.hidden = false; say(); button.focus();
+        list = null; row.hidden = false; graphBlock.hidden = false; say(); button.focus();
       } });
       host.parentNode.scrollTop = 0;
     });
