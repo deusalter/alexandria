@@ -319,7 +319,26 @@ export function makeContents(o) {
     if (g.into) { const c = section(state, g.into.i), at = scenes(state, c).length, t = carryScene(state, section(state, g.r.i), g.r.scene, c, at); if (t) { send(t, g.r); draw(`s${c.n}.${at}`); see(rows[on]); } return; }
     if (g.r.heading != null) { const s = section(state, g.r.i), l = kin(headings(state, s), g.r.heading), i = l.indexOf(g.r.heading), to = g.to ? l.indexOf(g.to.heading) : l.length; return settle(moveHeading(state, s, g.r.heading, (to > i ? to - 1 : to) - i), g.r); }
     if (g.r.scene != null) { const n = scenes(state, g.r.s).length, to = g.to ? (g.to.scene > g.r.scene ? g.to.scene - 1 : g.to.scene) : n - 1, t = moveScene(state, g.r.s, g.r.scene, to); if (t) { send(t, g.r); draw(`s${g.r.s.n}.${to}`); } return; }
-    const t = move(state, g.r.i, g.to ? g.to.i : l.length); if (t) { send(t, g.r); draw(g.r.key); see(rows[on]); }
+    const t = move(state, g.r.i, g.to ? g.to.i : l.length);
+    if (t) {
+      if (embedded) {
+        const curPos = state.selection.main.head, curCh = section(state, indexAt(state, curPos)), curOff = curCh ? curPos - curCh.pos : 0;
+        const curRel = view.lineBlockAt(curPos).top - view.scrollDOM.scrollTop;
+        const anchorPos = curRel >= 0 && curRel <= view.scrollDOM.clientHeight ? curPos : view.lineBlockAtHeight(view.scrollDOM.scrollTop).from;
+        const anchorCh = section(state, indexAt(state, anchorPos)), anchorOff = anchorCh ? anchorPos - anchorCh.pos : 0;
+        const anchorRel = view.lineBlockAt(anchorPos).top - view.scrollDOM.scrollTop;
+        const preview = state.update({ changes: t.changes });
+        const nextCh = curCh && sectionOf(preview.state, curCh.kind, curCh.n);
+        const nextPos = nextCh ? Math.min(nextCh.end, nextCh.pos + Math.max(0, curOff)) : preview.changes.mapPos(curPos, 1);
+        send({ ...t, selection: { anchor: nextPos }, scrollIntoView: false }, g.r);
+        const nextAnchorCh = anchorCh && sectionOf(st(), anchorCh.kind, anchorCh.n);
+        const nextAnchorPos = nextAnchorCh ? Math.min(nextAnchorCh.end, nextAnchorCh.pos + Math.max(0, anchorOff)) : nextPos;
+        view.scrollDOM.scrollTop = Math.max(0, view.lineBlockAt(nextAnchorPos).top - anchorRel);
+        draw(g.r.key, true);
+        return;
+      }
+      send(t, g.r); draw(g.r.key); see(rows[on]);
+    }
   }
   list.addEventListener('pointerup', () => drop(true)); list.addEventListener('pointercancel', () => drop(false));
   list.addEventListener('focus', () => { gap.hidden = true; });
@@ -402,8 +421,18 @@ export function makeContents(o) {
     pendingQuiet = Boolean(quiet);
     if (!reg.close({ reason, restoreFocus })) shut({ reason, restoreFocus: restoreFocus ?? true });
   }
+  function syncHere() {
+    if (!open || !embedded || drag || editingKey || switching || editingBook || tab !== 'chapters') return;
+    if (el.contains(document.activeElement)) return;
+    const state = st(), cur = indexAt(state, state.selection.main.head), s = section(state, cur);
+    if (!s) return;
+    const wantKey = (s.kind === 'part' ? 'p' : 'c') + s.n;
+    const hereRow = rows.find((r) => r.el?.classList.contains('here'));
+    if (hereRow?.key === wantKey && rows[on]?.key === wantKey) return;
+    draw(wantKey, false);
+  }
   // A chapter begun where you were writing starts with your template too.
   const started = (n) => { draw('c' + n); getNames().fill(n); };
   if (o.embedded && (o.embedHost || o.host)) placeIn(o.embedHost || o.host);
-  return { el, show, close, draw, leap, sums, later, resize, commit, started, setTab, placeIn, refreshNotes: () => notes.refresh(), focus: () => (tab === 'notes' ? notes.search : list).focus({ preventScroll: true }), get open() { return open; }, get embedded() { return embedded; }, get tab() { return tab; }, destroy() { dead = true; cancelAnimationFrame(postShowFrame); reg.destroy(); clearTimeout(wait); removeEventListener('pagehide', onPageHide); document.removeEventListener('visibilitychange', onVis); notes.destroy(); el.remove(); } };
+  return { el, show, close, draw, syncHere, leap, sums, later, resize, commit, started, setTab, placeIn, refreshNotes: () => notes.refresh(), focus: () => (tab === 'notes' ? notes.search : list).focus({ preventScroll: true }), get open() { return open; }, get embedded() { return embedded; }, get tab() { return tab; }, destroy() { dead = true; cancelAnimationFrame(postShowFrame); reg.destroy(); clearTimeout(wait); removeEventListener('pagehide', onPageHide); document.removeEventListener('visibilitychange', onVis); notes.destroy(); el.remove(); } };
 }
