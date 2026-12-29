@@ -171,12 +171,20 @@ kit.registerTheme({
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     here: kit.later(() => import('./strand.js').then((m) => m.here)),
     // A press sheet: every cover pulled in two inks, its title beside it in what the plate leaves of the cell.
+    // With 1-4 books, give the shelf a broadsheet setting where titles stand at display size beside balanced plates.
     shelf(el, ctx) {
-      const { h } = kit, bare = ctx.alone && !ctx.bare, beside = bare ? 0 : 104, plate = (w, high) => Math.min(w - beside, high / 1.5);
+      const { h } = kit, bare = ctx.alone && !ctx.bare, few = !bare && (ctx.all?.length || 0) >= 1 && ctx.all.length <= 4;
+      el.classList.toggle('p-few', few);
+      const beside = bare ? 0 : 104;
+      const plate = few ? (w, high) => Math.min(w * .44, high / 1.5) : (w, high) => Math.min(w - beside, high / 1.5);
       kit.grid(el, ctx, {
         spine: { font: '400 "Newsreader"' },
-        least: 176, most: 560, across: 22, down: 14, head: 7, grow: 1.25, tall: w => (w - beside) * 1.2, good: plate, // the larger pictures, then the wider words
-        title: (w, high) => ({ wide: w - plate(w, high) - 18, high: high * .72, leading: 1.1, lines: 5 }),
+        least: few ? 220 : 176, most: few ? 660 : 560, across: few ? 36 : 22, down: few ? 22 : 14, head: few ? 10 : 7, grow: 1.25,
+        tall: few ? (w => Math.min(w * .66, 390)) : (w => (w - beside) * 1.2),
+        good: plate, // the larger pictures, then the wider words
+        title: (w, high) => few
+          ? { wide: w - plate(w, high) - 24, high: high * .78, leading: 1.08, lines: 5, sizes: [44, 38, 34, 30, 26, 22, 19, 16, 14] }
+          : { wide: w - plate(w, high) - 18, high: high * .72, leading: 1.1, lines: 5 },
         draw(w, b, { u, night, size, name: nameOf }) {
           const mine = w.id.startsWith('ms-'), name = nameOf(w), dot = b.h > 260 * u ? 2 : 1, wide = plate(b.w / u, b.h / u) * u;
           const c = h('canvas', { class: 'p-plate', 'data-picture': true, width: Math.round(wide / dot), height: Math.round(wide * 1.5 / dot) }); Object.assign(c.style, { width: c.width * dot + 'px', height: c.height * dot + 'px' });

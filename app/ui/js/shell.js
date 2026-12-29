@@ -21,7 +21,7 @@ import { drawFurniture } from './page.js';
 import { announce, breathing, nothing } from './pieces.js';
 import { places } from './places/index.js';
 import { dayOf, opensHere } from './morning.js';
-import { PLACES, back, go, placeName, push, replace, savedScroll, standing, startRouter, trail } from './router.js';
+import { PLACES, back, go, goPlace, placeName, push, replace, savedScroll, standing, startRouter, trail } from './router.js';
 import { placeOf } from './where.js';
 import { fitScale, textZoom } from './scale.js';
 import { state } from './state.js';
@@ -76,7 +76,12 @@ function drawHead({ light = false } = {}) {
   const here = (el, on) => { if (!el || on === el.hasAttribute('aria-current')) return; el.classList.toggle('here', on); if (on) el.setAttribute('aria-current', 'page'); else el.removeAttribute('aria-current'); };
   document.documentElement.dataset.place = owned || '';
   // The places stand there for good, so the keyboard stays on the one it is on, whatever is drawn.
-  if (!bar.firstElementChild) bar.append(...PLACES.map(p => h('a', { href: '#' + p.id, class: 'place' + (p.id === FOUND ? ' apart' : ''), ...keyed(p.key, p.name) }, p.name)));
+  if (!bar.firstElementChild) bar.append(...PLACES.map(p => h('a', {
+    href: '#' + p.id,
+    class: 'place' + (p.id === FOUND ? ' apart' : ''),
+    ...keyed(p.key, p.name),
+    onclick: e => { if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return; e.preventDefault(); goPlace(p.id); },
+  }, p.name)));
   PLACES.forEach((p, i) => here(bar.children[i], p.id === owned));
   here(document.getElementById('ask'), owned === 'ask');
   here(document.getElementById('to-settings'), owned === 'settings');
@@ -187,8 +192,8 @@ function whenHere(main, name, coming, options) {
 /** A field of yours has the keyboard, or you are pressing something, or words stand in a field that nothing keeps until you send them
     (data-unsent). A question stands beside the place, and is seen to in ask.js. */
 const FIELD = ':is(textarea, input:is(:not([type]), [type=text], [type=search], [type=url], [type=number], [type=date], [type=time]), [contenteditable]:not([contenteditable=false]))';
-const unsent = () => [...document.querySelectorAll('#main [data-unsent]')].some(x => x.value.trim() && x.checkVisibility());
-const atWork = () => { const at = document.activeElement; return !!document.querySelector('#main :active') || !!at?.matches('#main ' + FIELD) && !at.closest('.dlg, [data-ready]') || unsent(); };
+const unsent = () => [...document.querySelectorAll('#main [data-unsent], #rail-here [data-unsent]')].some(x => x.value.trim() && x.checkVisibility());
+const atWork = () => { const at = document.activeElement; return !!document.querySelector('#main :active, #rail-here :active') || !!at?.matches(':is(#main, #rail-here) ' + FIELD) && !at.closest('.dlg, [data-ready]') || unsent(); };
 let waiting = 0;
 /** Something you did not ask for yourself draws the place again: another light or theme, an agent, words that came. The colours change at once.
     The rest waits as long as you write in a field of it: drawn again, it would lose the caret, and what you go on typing. */
@@ -216,7 +221,8 @@ function render(options = {}) {
   const r = state.route, main = document.getElementById('main'), name = places[r.surface] ? r.surface : 'library';
   drawing++;
   const dressing = waited ? null : dress(state.theme); // once: a sheet that will not come does not hold the screen
-  if (dressing || !screen(name)) return whenHere(main, name, Promise.all([dressing, fetchScreen(name)]), options);
+  const place = screen(name), preparing = place?.prepare?.(r);
+  if (dressing || !place || preparing) return whenHere(main, name, Promise.all([dressing, place || fetchScreen(name), preparing]), options);
   drawn = name;
   ctx.from = options.from || null; // a place that has waited for its files is told, since you may have gone on meanwhile
   // A page of words draws itself again where it stands, and the keyboard stays in it.

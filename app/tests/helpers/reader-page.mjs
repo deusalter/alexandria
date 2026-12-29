@@ -119,7 +119,7 @@ await t.together(mine([
   }),
   () => check('with turned pages the keyboard opens the page it comes to, whole, and back again', async () => {
     const p = await t.page(M + '32'); await p.evaluate(() => { AX.state.page.flow.setType({ turned: true }); [...document.querySelectorAll('.book.turned p.blk')].slice(0, 40).forEach((e, i) => { if (i % 6 === 3) e.insertAdjacentHTML('beforeend', '<a href="#" class="fnref">*</a>'); }); }); await settle(p);   // a book from elsewhere has notes on many pages
-    const stands = async () => (await p.waitForFunction(() => { const pos = AX.state.page.bookPages.position(AX.state.page), fmt = (v) => Number(v).toLocaleString('en-US'); return document.querySelector('.read-foot').textContent.includes(`${fmt(pos.page)} of ${pos.certain ? '' : '~'}${fmt(pos.total)}`); }, null, { timeout: 3000 }).catch(() => null), p.evaluate(() => { const { flow, col, bookPages } = AX.state.page, g = flow.geo, e = document.activeElement, r = e.getBoundingClientRect(), c = col.getBoundingClientRect(), wide = (g.spread ? 2 : 1) * (g.measure + g.fold), { sheet, sheets } = flow.place(), pos = bookPages.position(AX.state.page), fmt = (v) => Number(v).toLocaleString('en-US'); return { mark: e.matches('.fnref'), sheet, sheets, off: Math.round(col.scrollLeft - (sheet - 1) * wide), seen: r.left >= c.left - 1 && r.right <= c.right + 1, foot: document.querySelector('.read-foot').textContent.includes(`${fmt(pos.page)} of ${pos.certain ? '' : '~'}${fmt(pos.total)}`) }; }));
+    const stands = async () => (await p.waitForFunction(() => { const pos = AX.state.page.bookPages.position(AX.state.page), fmt = (v) => Number(v).toLocaleString('en-US'); return document.querySelector('.read-foot').textContent.includes(`${fmt(pos.page)} of ${fmt(pos.total)}`); }, null, { timeout: 3000 }).catch(() => null), p.evaluate(() => { const { flow, col, bookPages } = AX.state.page, g = flow.geo, e = document.activeElement, r = e.getBoundingClientRect(), c = col.getBoundingClientRect(), wide = (g.spread ? 2 : 1) * (g.measure + g.fold), { sheet, sheets } = flow.place(), pos = bookPages.position(AX.state.page), fmt = (v) => Number(v).toLocaleString('en-US'); return { mark: e.matches('.fnref'), sheet, sheets, off: Math.round(col.scrollLeft - (sheet - 1) * wide), seen: r.left >= c.left - 1 && r.right <= c.right + 1, foot: document.querySelector('.read-foot').textContent.includes(`${fmt(pos.page)} of ${fmt(pos.total)}`) }; }));
     const marks = await p.locator('.book.turned .fnref').count(), met = []; ok(marks > 3, 'marks: ' + marks); await p.locator('.fnref').first().focus(); await settle(p); met.push(await stands());
     for (const key of ['Tab', 'Shift+Tab']) for (let i = 1; i < marks; i++) { for (const was = await p.evaluateHandle(() => document.activeElement); ; ) { await p.keyboard.press(key); if (await p.evaluate((was) => document.activeElement !== was && document.activeElement.matches('.fnref'), was)) break; } await settle(p); met.push(await stands()); }
     equal(met.filter((x) => !x.mark || x.off || !x.seen || !x.foot), [], 'a page cut in two, or another one'); ok(new Set(met.map((x) => x.sheet)).size > 2, 'on several pages: ' + met.map((x) => x.sheet)); equal(met.at(-1).sheet, met[0].sheet, 'and back'); await p.close();
@@ -187,14 +187,27 @@ await t.together(mine([
     }
     equal([...met].sort(), [1, 2, 3], 'they stand on three sheets'); equal(wrong, [], 'where they were put');
   }),
-  () => check('across two pages an agent’s words and their paragraph show the same number, in every theme, with paragraph numbers or without', async () => {
+  () => check('across two pages an agent’s words stand beside their own page, in every theme, with paragraph numbers or without, and no number is left over', async () => {
     besideThePage(t.dir, 'antigravity', 'Words of an agent beside the page.', 't-moby-dick-33:3');
     const p = await t.page(M + '33', { w: 1920, h: 1300 }); await p.waitForSelector('.margin.left .gloss'); await press(p, 'y'); await p.click('.type-line [role=radio]:text-is("Turn")'); await press(p, 'Escape'); const wrong = {};
     for (const theme of await p.evaluate(async () => (await import('/ui/js/themes.js')).themeOrder)) for (const numbers of [false, true]) {
       await p.evaluate((x) => AX.userSetTheme(x), theme); await p.waitForFunction((x) => document.documentElement.dataset.theme === x && AX.state.page?.page.isConnected, theme); await p.evaluate(() => document.fonts.ready); await p.evaluate((n) => AX.state.page.flow.setType({ numbers: n }), numbers); await settle(p);
-      const bad = await p.evaluate(() => { const P = AX.state.page, far = P.items.left.find((x) => x._shown && x.block.endsWith(':3')), mark = far?.el.querySelector('.who-no'), no = P.tethers.querySelector('.no'); if (!far) return 'no words'; const b = P.col.querySelector(`[data-block="${far.block}"]`);
-        if (b.getClientRects()[0].left < innerWidth / 2) return 'on the near page'; if (!mark || !no || mark.textContent !== no.textContent) return 'numbers ' + [mark?.textContent, no?.textContent]; const m = mark.getBoundingClientRect(), g = far.el.getBoundingClientRect(), n = no.getBoundingClientRect(); if (!m.width || m.right > g.right + 1 || m.bottom > g.bottom) return 'cut in the margin';
-        if (!(+getComputedStyle(P.tethers).zIndex > 0)) return 'under the sheet'; const ink = document.createElement('canvas').getContext('2d', { willReadFrequently: true }), light = (v) => { ink.fillStyle = v; ink.fillRect(0, 0, 1, 1); const [r, g, b] = [...ink.getImageData(0, 0, 1, 1).data].map((x) => (x / 255) ** 2.2); return .2126 * r + .7152 * g + .0722 * b + .05; }, two = [light(getComputedStyle(no).fill), light(getComputedStyle(document.documentElement).getPropertyValue('--leaf').trim())].sort((a, b) => b - a); if (two[0] / two[1] < 4) return 'too pale to read ' + (two[0] / two[1]).toFixed(1); const hits = (r) => r.width && r.left < n.right && r.right > n.left && r.top < n.bottom && r.bottom > n.top; for (const e of [...P.page.querySelectorAll('.pn, .t-barnum')]) if (+getComputedStyle(e).opacity > .1 && hits(e.getBoundingClientRect())) return 'over the number of the paragraph'; return ''; });
+      const bad = await p.evaluate(() => {
+        const P = AX.state.page, far = P.items.left.find((x) => x._shown && x.block.endsWith(':3'));
+        if (!far) return 'no words';
+        const b = P.col.querySelector(`[data-block="${far.block}"]`), col = P.col.getBoundingClientRect(), mid = col.left + P.flow.geo.measure + P.flow.geo.fold / 2;
+        const br = b.getClientRects()[0], want = br.left < mid ? 'left' : 'right';
+        if (want !== 'right') return 'on the near page';
+        if (far.el.parentNode !== P[want]) return 'wrong side: ' + far.el.parentNode?.className;
+        if (far.el.querySelector('.who-no') || P.tethers.querySelector('.no')) return 'leftover number';
+        if (!P.tethers.querySelector(`.tether.agent.on-${want}`)) return 'missing tether';
+        const g = far.el.getBoundingClientRect(), m = P[want].getBoundingClientRect();
+        if (!g.width || !g.height || g.left < m.left - 1 || g.right > m.right + 1 || g.right > innerWidth + 1) return 'cut in the margin';
+        if (g.left < col.right - 1) return 'over the text';
+        const hits = (r) => r.width && r.left < g.right && r.right > g.left && r.top < g.bottom && r.bottom > g.top;
+        for (const e of [...P.page.querySelectorAll('.pn, .t-barnum')]) if (+getComputedStyle(e).opacity > .1 && hits(e.getBoundingClientRect())) return 'over the number of the paragraph';
+        return '';
+      });
       if (bad) wrong[theme + (numbers ? ' numbered' : '')] = bad;
     }
     equal(wrong, {}, 'themes');
@@ -403,7 +416,7 @@ await t.together(mine([
   }),
   () => check('finding: moves the page behind; Esc returns, Enter stays', async () => {
     const p = await t.page(M + '42?at=t-moby-dick-42:9'); const was = await at(p); await press(p, 'Control+f'); await p.keyboard.type("captain's cabin"); await p.waitForFunction(() => +document.querySelector('.pp-count').textContent > 0); await press(p, 'ArrowDown'); await p.waitForFunction(() => AX.state.page.id !== 't-moby-dick-42');
-    ok(await p.evaluate(() => { const r = [...CSS.highlights.get('page-find')][0].getBoundingClientRect(); return r.top > 0 && r.top < innerHeight; }), 'the words are in view'); await press(p, 'Escape'); await active(p, 't-moby-dick-42'); equal((await at(p)).block, was.block, 'back where it was');
+    ok(await p.evaluate(() => { const r = [...(CSS.highlights.get('page-find-here') || []), ...(CSS.highlights.get('page-find') || [])][0]?.getBoundingClientRect(); return !!r && r.top > 0 && r.top < innerHeight; }), 'the words are in view'); await press(p, 'Escape'); await active(p, 't-moby-dick-42'); equal((await at(p)).block, was.block, 'back where it was');
     await press(p, 'f'); await p.keyboard.type('zzxq'); await p.waitForFunction(() => document.querySelector('.pp-count').textContent === 'Not in this book');
   }),
   () => check('a footnote stands beside its line; in a narrow window, under it', async () => {
@@ -488,7 +501,7 @@ await check('a bookmark that could not be saved is saved with the next one, also
   equal(got, want, 'both, and the ones there before'); await p.close();
 });
 await check('opened from the Library, a book is where you left it, also after another', async () => {
-  const p = await t.page(M + '55'); await kept(p, '"textId":"t-moby-dick-55"'); const open = async () => { await p.evaluate(() => AX.go('#library')); await p.waitForSelector('.lib-go .primary'); await p.click('.lib-go .primary'); await p.waitForSelector('.book .blk'); };
+  const p = await t.page(M + '55'); await kept(p, '"textId":"t-moby-dick-55"'); const open = async () => { await p.evaluate(() => AX.go('#library')); await p.waitForSelector('.shelf [role=option][aria-selected=true]'); await p.click('.shelf [role=option][aria-selected=true]'); await p.waitForSelector('.book .blk'); };
   await open(); await active(p, 't-moby-dick-55'); await settle(p); equal(await p.evaluate(() => AX.state.page.id), 't-moby-dick-55', 'Read'); await p.close();
 });
 await check('it opens where you left it, on the last screen of a chapter too', async () => {

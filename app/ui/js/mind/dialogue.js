@@ -19,6 +19,13 @@ export const exchanges = turns =>
     else all.at(-1).answers.push(t);
     return all;
   }, []);
+/** The answers to the last question that are done. */
+export const settled = o =>
+  exchanges(o.turns)
+    .at(-1)
+    .answers.filter(t => t.status === 'done');
+/** Two answers to the last question are there to be compared, and no other is coming or has failed. */
+export const twoOf = o => o.turns.length > 0 && settled(o).length > 1 && settled(o).length === exchanges(o.turns).at(-1).answers.length;
 export const paragraphs = text =>
   String(text || '')
     .split(/\n{2,}/)
@@ -192,12 +199,15 @@ export function dialogue(act) {
     return h('div', { class: 'dl-knows is-open' }, toggle, list);
   }
 
-  function answer(t) {
+  function answer(t, retryOthers = []) {
     const body = h('div', { class: 'ans-body' }, paragraphs(t.text));
     bodies.set(t, body);
     if (t.status === 'streaming' && !t.text) body.append(h('span', { class: 'ans-pulse', role: 'img', 'aria-label': 'Thinking' }));
     if (t.status === 'failed') body.append(h('p', { class: 'dl-failed' }, t.shut ? act.named(t.shut) + ' is private.' : whyNow(t.error || 'No answer came.', t.at)));
     const sig = signatureParts(t.by, t.model);
+    const otherButtons = !t.shut && retryOthers.length
+      ? retryOthers.map(id => button('Ask ' + plain(id), () => { now.agent = id; act.too(id); }, { class: 'mbt mk-name', 'data-agent': id }))
+      : [];
     return h(
       'div',
       { class: 'dl-a summon answer mk-agent', 'data-agent': t.by, 'data-turn': t.id },
@@ -222,13 +232,13 @@ export function dialogue(act) {
             ...(t.shut
               ? [button('Agents may read it', () => act.open(t))]
               : t.errorCode === 'model_unavailable' && act.againAsDefault
-                ? [button('Ask again as in ' + agentName(t.by), () => act.againAsDefault(t)), button('Try again', () => act.again(t))]
-                : [button('Try again', () => act.again(t))]),
+                ? [button('Ask again as in ' + agentName(t.by), () => act.againAsDefault(t)), button('Try again', () => act.again(t)), ...otherButtons]
+                : [button('Try again', () => act.again(t)), ...otherButtons]),
           )
         : null,
     );
   }
-  function exchange(x, i, all) {
+  function exchange(x, i, all, retryOthers = []) {
     const key = x.asked ? x.asked.id : 'first';
     if (i < all.length - 1 && !x.asked?.unsent && !unfolded.has(key))
       return button(
@@ -239,10 +249,11 @@ export function dialogue(act) {
         },
         { class: 'dl-fold mk-you', 'aria-expanded': 'false' },
       );
-    const crux = i === all.length - 1 && x.answers.length > 1 && now.crux;
+    const isLast = i === all.length - 1;
+    const crux = isLast && x.answers.length > 1 && now.crux;
     return [
       x.asked ? h('p', { class: 'dl-q mk-you' }, questionWords(x.asked.text, x.asked.skills)) : null,
-      x.answers.map(answer),
+      x.answers.map((t, ai) => answer(t, isLast && ai === x.answers.length - 1 ? retryOthers : [])),
       crux ? h('p', { class: 'dl-crux', 'data-agent': crux.by }, crux.text) : null,
     ];
   }
@@ -254,13 +265,16 @@ export function dialogue(act) {
       busy = running(),
       have = now.agents || [],
       writing = document.activeElement === line;
+    const answered = last ? last.answers.filter(t => t.status === 'done') : [];
+    const failedLast = last ? last.answers.filter(t => ['failed', 'stopped'].includes(t.status) && !t.shut) : [];
+    const retryOthers = !answered.length && failedLast.length ? have.filter(id => !last.answers.some(t => t.by === id)) : [];
     title.hidden = !now.title;
     title.textContent = now.title || '';
-    said.replaceChildren(...all.map(exchange).flat(3).filter(Boolean));
+    said.replaceChildren(...all.map((x, i) => exchange(x, i, all, retryOthers)).flat(3).filter(Boolean));
     const talking = [...new Set(now.turns.map(t => t.by).filter(by => by !== 'you'))];
-    // Who answers: any of your taken agents for the first question; after that, those already talking if still taken.
+    // Who answers: any of your taken agents for the first question or after a failed/stopped turn; otherwise those already talking if still taken.
     const talked = have.filter(id => talking.includes(id));
-    const choice = now.turns.length && !now.slip && talked.length ? talked : AGENTS.filter(id => have.includes(id));
+    const choice = now.turns.length && !now.slip && talked.length && !failedLast.length ? talked : AGENTS.filter(id => have.includes(id));
     const several = act.two && !now.turns.length && choice.length > 1;
     const agentList = now.agentList || knownAgentList() || [];
     const place = now.place || 'reader';
@@ -268,10 +282,10 @@ export function dialogue(act) {
       agents: choice, agent: now.agent, team: now.two, name: agentName,
       modelOf: id => {
         const m = chosenModel(id, place);
-        return m ? chosenModelLabel(id, m, agentList) : '';
+        return m && m !== 'auto' ? chosenModelLabel(id, m, agentList) : '';
       },
       pickModel(id, btn) {
-        const inLeaf = Boolean(el.closest('.leaf'));
+        const inLeaf = Boolean(el.closest('.at-leaf, .leaf'));
         if (inLeaf) modelSlot.hidden = false;
         openModelPicker({
           anchor: btn,
@@ -310,15 +324,19 @@ export function dialogue(act) {
     if (writing && (busy || line.disabled)) hold();
     line.placeholder = now.turns.length ? 'Reply' : 'Ask';
     send.textContent = now.turns.length ? 'Send' : act.work ? 'Answer' : 'Ask';
-    const answered = last ? last.answers.filter(t => t.status === 'done') : [];
     sendOff.textContent = !busy && answered.length && last.asked?.text ? act.through?.() || '' : '';
     said.hidden = !!now.slip;
     const others = answered.length ? have.filter(id => !last.answers.some(t => t.by === id)) : [];
+    const latestAns = answered.at(-1);
+    const upLabel = latestAns?.route?.strongerModel && (latestAns.route.tier === 'quick' || latestAns.by !== 'claude')
+      ? (latestAns.route.strongerLabel ? `Ask ${latestAns.route.strongerLabel}` : 'Ask a stronger one')
+      : null;
     foot.replaceChildren(
       sendOff,
       ...(busy
         ? [button('Stop', act.stop)]
         : [
+            upLabel && act.stronger ? button(upLabel, () => act.stronger(latestAns), { class: 'mbt dl-stronger' }) : null,
             answered.length && now.canWork ? button('Work on this', () => act.work(last.asked, answered.at(-1)), { class: 'mbt dl-work' }) : null,
             ...others.map(id => button(plain(id) + ' too', () => act.too(id), { class: 'mbt mk-name', 'data-agent': id })),
             answered.length && now.opens && !now.out ? button('Open out', act.out, { class: 'mbt dl-open' }) : null,

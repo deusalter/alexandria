@@ -3,16 +3,16 @@
 import { api, WINDOW } from './archive.js';
 import { areDeeds, between, laid, latest } from './laid.js';
 
-const META = window.ALEXANDRIA_STATE_META || {};
+const META = (typeof window !== 'undefined' && window.ALEXANDRIA_STATE_META) || {};
 const ARCHIVE = typeof META.archive === 'string' && META.archive ? META.archive : 'default';
 const PENDING_KEY = 'alexandria:state-pending:' + ARCHIVE;
 const DEEDS_KEY = PENDING_KEY + ' ';  // what one window did to one list: a record of its own, so that no other window writes over it
 const SEQ_KEY = 'alexandria:state-seq:' + ARCHIVE;
-const FRESH = new URLSearchParams(location.search).has('fresh');
+const FRESH = typeof location !== 'undefined' && new URLSearchParams(location.search).has('fresh');
 const FORBIDDEN = new Set(['__proto__', 'constructor', 'prototype', '_rev']);
 const encoder = typeof TextEncoder === 'function' ? new TextEncoder() : null;
 
-let memory = { ...window.ALEXANDRIA_STATE };
+let memory = { ...(typeof window !== 'undefined' && window.ALEXANDRIA_STATE) };
 const timers = Object.create(null);
 const unsent = new Set();           // keys whose value the server has not been told yet
 const inFlight = new Set();         // keys currently being sent, so a closing tab does not drop them
@@ -205,7 +205,7 @@ export const store = {
     hold(key, value);
     if (immediate) {
       sending = sending.then(() => send(key)).catch(() => {});
-      return;
+      return sending;
     }
     timers[key] = setTimeout(() => { sending = sending.then(() => send(key)).catch(() => {}); }, /^(scroll|place)\./.test(key) ? 300 : 80);
   },
@@ -238,7 +238,7 @@ export const store = {
 };
 
 // The window closes: whatever is still waiting or in flight goes now, and outlives the page.
-addEventListener('pagehide', () => {
+if (typeof addEventListener === 'function') addEventListener('pagehide', () => {
   closing();
   for (const key of Object.keys(deeds)) tell(key).catch(() => {});
   for (const key of new Set([...unsent, ...inFlight])) {

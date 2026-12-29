@@ -8,7 +8,7 @@ import { getDraft } from '../manuscripts/draft.mjs';
 import { assertManuscriptId, formatChapterId, formatChapterKey, manuscriptDir, manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
 import { agentAccess } from '../notes/privacy.mjs';
 import { filterOutboundItems } from '../memory/privacy.mjs';
-import { listNotes, projectNotes, validateRelPath } from '../notes/store.mjs';
+import { assertNoSymlinkEscape, listNotes, projectNotes, validateRelPath } from '../notes/store.mjs';
 import { castFor } from '../people/index.mjs';
 import { keyOf } from '../people/cast.mjs';
 import { cutBy, plain, takesOut } from './hand.mjs';
@@ -40,7 +40,15 @@ export async function sayNovel(archiveDir, id, body) {
   const was = await novelOf(archiveDir, id), folders = body?.folders === undefined ? was.folders : body.folders, showFirst = body?.showFirst === undefined ? was.showFirst : body.showFirst;
   if (!Array.isArray(folders) || folders.length > 40 || typeof showFirst !== 'boolean') throw httpError(400, 'Say folders (a list) and showFirst (true or false).');
   const clean = [...new Set(folders.map((f) => validateRelPath(f)))], there = new Set(foldersOf(await everyNote(archiveDir)).map((f) => f.toLowerCase()));
-  const none = clean.find((f) => !there.has(f.toLowerCase())); if (none) throw httpError(404, `There is no folder "${none}" with notes in it.`);
+  const missing = clean.filter((f) => !there.has(f.toLowerCase()));
+  if (missing.length) {
+    const notesRoot = safeResolve(archiveDir, 'memory', 'notes');
+    for (const f of missing) {
+      let okDir = false;
+      try { okDir = (await fs.lstat(await assertNoSymlinkEscape(notesRoot, f))).isDirectory(); } catch { okDir = false; }
+      if (!okDir) throw httpError(404, `There is no folder "${f}" with notes in it.`);
+    }
+  }
   await withManuscriptLock(archiveDir, id, async () => {
     const file = filePath(archiveDir, id); let prior; try { prior = JSON.parse(await fs.readFile(file, 'utf8')); } catch (e) { if (e instanceof SyntaxError) await moveToTrash(archiveDir, file); else if (e.code !== 'ENOENT') throw e; }   // somebody's hand was in it
     await atomicWriteJson(file, { ...prior, folders: clean, showFirst });

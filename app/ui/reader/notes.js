@@ -5,6 +5,8 @@ import { h } from './set.js';
 import { asWritten } from './hyphenate.js';
 import { makeKeep } from './keep.js';
 import { bring } from './margin.js';
+import { noteLeaf } from './note-leaf.js';
+import { headSpace } from '../js/head-space.js';
 import { calm, registerOverlay } from '../js/overlay.js';
 import { rangeOf, blockAt, offsetAt, selected, sentenceAt, nearWord, wholeWords } from './offsets.js';
 
@@ -16,6 +18,7 @@ const FROM = { kindle: 'Kindle', kobo: 'Kobo', readwise: 'Readwise' };   // wher
 // o: { host, flow(), ctx, say(text, act), hush() }. While `trouble` is not null there are words the archive does not have, and hush() shows it again.
 export function makeNotes(o) {
   const { host, ctx } = o, flow = () => o.flow(), P = () => flow().active;
+  const leaf = noteLeaf(flow);
   const fresh = () => 'draft-' + Date.now().toString(36) + (++drafts).toString(36);   // never one that a kept note has already
   let dragging = false, dead = false, drafts = 0; const off = [], safe = makeKeep(ctx), unsent = new Map(), removed = [], failed = new Map(), leaving = new Set();   // unsent: notes with letters that are not on their way yet
   const on = (el, type, fn, opt) => { el.addEventListener(type, fn, opt); off.push(() => el.removeEventListener(type, fn, opt)); };
@@ -39,13 +42,13 @@ export function makeNotes(o) {
 
   // ---- one note in the margin ----
   function item(page, m) {
-    const find = () => page.col.querySelector(`mark[data-a~="${CSS.escape(m.id)}"]`);
+    const find = () => page.col.querySelector(`mark[data-a~="${CSS.escape(m.id)}"]`), marks = () => page.col.querySelectorAll(`mark[data-a~="${CSS.escape(m.id)}"]`);
     const words = h('div', { class: 'nt', contenteditable: 'plaintext-only', dir: 'auto', role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'Your note', 'aria-description': m.quote ? 'on “' + (m.quote.length > 60 ? m.quote.slice(0, 60).replace(/\s+\S*$/, '') + '…' : m.quote) + '”' : null, spellcheck: 'true' }, m.note);
-    const el = h('div', { class: 'note mk-you k-note', 'data-a': m.id }, words, h('div', { class: 'note-acts' }, cameFrom(m), h('button', { type: 'button', onclick: () => remove(page, m) }, 'Remove')));
-    const it = { el, find, anchor: find(), last: () => m.further ? find() : [...page.col.querySelectorAll(`mark[data-a~="${CSS.escape(m.id)}"]`)].at(-1), block: m.block, kind: 'yours', id: m.id };
-    const lit = (yes) => page.col.querySelectorAll(`mark[data-a~="${CSS.escape(m.id)}"]`).forEach((x) => x.classList.toggle('lit', yes));
+    const el = h('div', { class: 'note mk-you k-note', 'data-a': m.id }, words, h('div', { class: 'note-acts' }, cameFrom(m), h('button', { type: 'button', onclick: (e) => remove(page, m, { quiet: e?.detail !== 0 }) }, 'Remove')));
+    const it = { el, find, marks, anchor: find(), last: () => m.further ? find() : [...marks()].at(-1), block: m.block, kind: 'yours', id: m.id };
+    const lit = (yes) => marks().forEach((x) => x.classList.toggle('lit', yes));
     el.addEventListener('pointerenter', () => lit(true)); el.addEventListener('pointerleave', () => lit(false));
-    let timer = 0;
+    let timer = 0, pointerFocus = false;
     const now = () => words.innerText.replace(/\n$/, ''), keep = (done) => { clearTimeout(timer); unsent.delete(m); return save(page, m, now(), done); };
     words.addEventListener('beforeinput', (e) => { if ((e.inputType === 'historyUndo' || e.inputType === 'historyRedo') && (!it.open || document.activeElement !== words)) e.preventDefault(); });
     words.addEventListener('input', () => {
@@ -56,10 +59,16 @@ export function makeNotes(o) {
       else { safe.drop(m.id, m._keepKey, spotOf(page, m)); m._keepKey = null; }
       if (Math.abs(el.getBoundingClientRect().height - it._h) > .5) flow().settle(page);   // it has a line more, or fewer: the others make room
     });
-    words.addEventListener('focus', () => { it.open = true; lit(true); flow().settle(page); });
+    words.addEventListener('pointerdown', () => { pointerFocus = true; it._fromMouse = true; });
+    words.addEventListener('focus', () => {
+      if (pointerFocus) { pointerFocus = false; it._fromMouse = true; }
+      else if (!it._opening) it._fromMouse = false;
+      it._opening = false;
+      it.open = true; lit(true); flow().settle(page);
+    });
     words.addEventListener('blur', async (e) => { if (!e.relatedTarget || !el.contains(e.relatedTarget)) it.open = false; lit(false); if (!m.conflict) await keep(true); if (!dead) flow().settle(page); });
     el.addEventListener('focusout', (e) => { if (!m.conflict && (!e.relatedTarget || !el.contains(e.relatedTarget)) && it.open && flow().geo.fullBook && flow().geo.narrow) { it.open = false; flow().settle(page); } });
-    words.addEventListener('keydown', (e) => { if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); e.stopPropagation(); it.open = false; words.blur(); page.land(m.block); } });
+    words.addEventListener('keydown', (e) => { if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); e.stopPropagation(); if (it.leaf) { it.leaf.close(); return; } const quiet = !!it._fromMouse; it._fromMouse = false; it.open = false; words.blur(); page.land(m.block, { quiet }); } });
     m._words = words; return it;
   }
   function items(page) {
@@ -286,16 +295,16 @@ export function makeNotes(o) {
     return false;
   }
 
-  function remove(page, m) {
+  function remove(page, m, { quiet = false } = {}) {
     // “Keep both” is on its way: what is removed is what stands afterwards. When it fails, your words are only here.
-    if (m.choosing) return m.choosing.then((both) => both && !m.gone ? remove(page, m) : undefined);
-    if (m.conflict && !m.gone) { begin(page, m); o.say(BOTH); return; }   // changed elsewhere: which words stay comes first
+    if (m.choosing) return m.choosing.then((both) => both && !m.gone ? remove(page, m, { quiet }) : undefined);
+    if (m.conflict && !m.gone) { begin(page, m, { byKey: !quiet }); o.say(BOTH); return; }   // changed elsewhere: which words stay comes first
     const live = !m.conflict && m._words ? m._words.innerText.replace(/\n$/, '') : null;
     const unsavedEdit = live !== null && live.trim() !== '' && live !== (m.note || '');
     const note = unsavedEdit ? live : (m.note || '');
     const kept = { ...text(m), textId: page.id };
     const had = !m.draft || !!note.trim();
-    m.gone = true; leaving.add(m); discard(page, m); if (!page.col.contains(document.activeElement)) page.land(m.block);
+    m.gone = true; leaving.add(m); discard(page, m); if (!page.col.contains(document.activeElement)) page.land(m.block, { quiet });
     const entry = had ? { kept, note, unsavedEdit, id: m.draft ? null : m.id, trash: null, workId: null, done: false, failed: false, pending: null } : null;
     if (entry) removed.push(entry);
     const job = (async () => {
@@ -348,7 +357,7 @@ export function makeNotes(o) {
     // One that is taken away while it is on its way waits for that: chain.
     try { for (const [page, m] of made) { if (m.gone) continue; const sent = create(page, m, ''); m.chain = sent.catch(() => {}); await sent; } } catch (e) { made.forEach(([page, m]) => m.draft && !m.gone && discard(page, m)); o.say(why(e, 'The mark could not be saved.')); }
   }
-  function note(sel = current()) {
+  function note(sel = current(), { byKey = false } = {}) {
     if (!sel) return;
     const part = sel.parts[0], page = pageOf(part.el);
     if (sel.parts.some(p => pageOf(p.el) !== page)) return o.say('Choose words in one chapter for a note.');
@@ -356,21 +365,24 @@ export function makeNotes(o) {
     const chosen = { ...span(part), quote: sel.quote };
     if (sel.parts.length > 1) chosen.further = sel.parts.slice(1).map(span);
     const old = (page.chapter.marks || []).find(m => samePassage(m, chosen));
-    begin(page, old || add(page, draft(chosen)));
+    begin(page, old || add(page, draft(chosen)), { byKey });
   }
   function showStart(page, it) {
     const r = it.find()?.getClientRects()[0], c = page.col.getBoundingClientRect(), s = o.scroller.getBoundingClientRect();
     if (r && (flow().type.turned ? r.left < c.left - 9 || r.left >= c.right : r.top < s.top || r.bottom > s.bottom)) flow().reveal(page, it.find());
   }
-  function begin(page, m) {
+  function begin(page, m, { byKey = false } = {}) {
     let it = page.items.right.find((x) => x.id === m.id);
     if (!it) { it = item(page, m); flow().add(page, 'right', it); }
-    if (m.further) showStart(page, it);
-    it.open = true; flow().settle(page); m._words.focus({ preventScroll: true });
+    it._fromMouse = !byKey; it._opening = true;
+    if (m.further || flow().type.turned) showStart(page, it);
+    if (!leaf.show(page, it, it.find())) { it.open = true; flow().settle(page); }
+    m._words.focus({ preventScroll: true });
     if (it.el.classList.contains('under')) toSight(page, it.el);   // in a narrow window it stands below its paragraph, which may end further down than you see
     const r = document.createRange(); r.selectNodeContents(m._words); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r);
   }
   function ask(sel = current()) { if (sel) { hide(); ctx.ask?.(sel); } }
+  function explain(sel = current()) { if (sel) { hide(); o.explain?.(sel); } }
   async function copy(sel = current()) { if (!sel) return; await navigator.clipboard.writeText(sourced(said(sel))); hide(); o.say('Copied.'); }
   const said = (sel) => sel.other ? asWritten(getSelection().toString()) : sel.quote;   // a selection that also contains material outside the book’s text
   const sourced = (q) => ctx.source && ctx.store?.get('copy.source', false) ? `${q}\n${ctx.source(P()?.id)}` : q;
@@ -379,6 +391,7 @@ export function makeNotes(o) {
 
   // A word or a short phrase can be looked up; a passage cannot.
   const lookable = (sel) => !!o.lookUp && !!sel && !sel.other && sel.quote.trim().length <= 80 && sel.quote.trim().split(/\s+/).length <= 4;
+  const oneWord = (sel) => lookable(sel) && sel.quote.trim().split(/\s+/).length === 1;
   const look = (sel, from) => (lookable(sel) ? [word('Look up', 'W', () => { hide(); o.lookUp(from()); })] : []);
 
   // ---- the four words over a selection, and over a mark ----
@@ -393,6 +406,7 @@ export function makeNotes(o) {
     handleFocus: false,
     isOpen: () => !bar.hidden,
     onClose: ({ reason }) => {
+      bar.onkeydown = null;
       bar.hidden = true;
       held = null;
       if (reason === 'escape' || reason === 'outside-page') getSelection()?.removeAllRanges();
@@ -401,6 +415,7 @@ export function makeNotes(o) {
   });
   const word = (name, key, fn) => h('button', { type: 'button', title: key ? `${name} (${key})` : null, onpointerdown: (e) => e.preventDefault(), onclick: fn }, name);
   const third = (sel) => ctx.quote ? word('Quote', 'Q', () => quote(sel?.())) : word('Ask', 'A', () => ask(sel?.()));   // beside a manuscript, words are quoted into it
+  const explainBtn = (sel) => (!ctx.quote && o.explain ? [word('Explain', 'E', () => explain(sel?.()))] : []);
   const extra = (selFn, page, rect) => (ctx.selectionActions?.({ page, sel: selFn, rect, host, say: o.say, hide }) || [])
     .map((a) => word(a.label, a.key || null, () => { const s = selFn(); if (s) a.run({ sel: s, page, rect, host, say: o.say, hide }); }));
   function show(rect, words, others, page) {
@@ -410,13 +425,15 @@ export function makeNotes(o) {
     barReg.open();
     function place() {
       const r = host.getBoundingClientRect(), w = bar.offsetWidth, tall = bar.offsetHeight;
-      const top = Math.max(r.top, document.getElementById('head')?.getBoundingClientRect().bottom || 0);
+      const hs = headSpace();
+      const top = Math.max(r.top, hs.top);
+      const minLeft = Math.max(8, hs.left ? hs.left - r.left + 8 : 8);
       const floor = o.scroller.getBoundingClientRect().bottom - tall - 6;
       const c = page.col.getBoundingClientRect(), below = rect.bottom + 8, above = rect.top - tall - flow().geo.line - 8;
-      let x = Math.max(w / 2 + 8, Math.min(r.width - w / 2 - 8, rect.left + rect.width / 2 - r.left)), y = below;
+      let x = Math.max(w / 2 + minLeft, Math.min(r.width - w / 2 - 8, rect.left + rect.width / 2 - r.left)), y = below;
       if (below > floor) {
         // A long passage can fill the page. Prefer its outer margin, then leave a line clear above.
-        const right = c.right + 12 + w <= r.right - 8, left = c.left - 12 - w >= r.left + 8;
+        const right = c.right + 12 + w <= r.right - 8, left = c.left - 12 - w >= r.left + minLeft;
         if (right || left) {
           x = (left && (!right || rect.left + rect.width / 2 < c.left + c.width / 2) ? c.left - 12 - w / 2 : c.right + 12 + w / 2) - r.left;
           y = rect.top;
@@ -426,11 +443,17 @@ export function makeNotes(o) {
       bar.style.top = Math.max(top + 4, Math.min(floor, y)) - r.top + 'px';
     }
     if (others.length) {
-      const more = word('', null, () => reveal(more.ariaExpanded !== 'true'));
-      more.className = 'sel-more'; more.title = more.ariaLabel = 'More'; more.ariaExpanded = 'false';
+      const more = word('', null, () => reveal(more.getAttribute('aria-expanded') !== 'true'));
+      more.className = 'sel-more';
+      more.title = 'More actions';
+      more.setAttribute('aria-label', 'More actions');
+      more.setAttribute('aria-expanded', 'false');
       const rest = h('div', { class: 'sel-rest', hidden: true }, others);
       const reveal = yes => {
-        more.ariaExpanded = String(yes);
+        const label = yes ? 'Back' : 'More actions';
+        more.setAttribute('aria-expanded', String(yes));
+        more.title = label;
+        more.setAttribute('aria-label', label);
         rest.hidden = !yes;
         for (const item of words) if (item) item.hidden = yes;
         place();
@@ -475,7 +498,7 @@ export function makeNotes(o) {
     initial = el;
     initial?.classList.add('chosen-initial');
   }
-  function hide() { if (!barReg.close({ reason: 'program', restoreFocus: false })) { bar.hidden = true; held = null; if (getSelection()?.isCollapsed) light(null); } }
+  function hide() { if (!barReg.close({ reason: 'program', restoreFocus: false })) { bar.onkeydown = null; bar.hidden = true; held = null; if (getSelection()?.isCollapsed) light(null); } }
   function current() { return P() && selected(o.scroller); }
   function selectAll() {
     const els = [...P().col.querySelectorAll('[data-block]:not(.shut)')].filter(el => el._text?.trim());
@@ -492,12 +515,46 @@ export function makeNotes(o) {
     held = null; const part = sel.parts[0], page = pageOf(part.el), old = sel.parts.length === 1 && same(page, part);
     light(!part.start && part.el.matches('p.drop') ? part.el : null);
     const rect = boundsOf(sel.parts) || sel.range.getBoundingClientRect();
-    show(rect, [
-      old ? word('Unmark', 'M', () => remove(page, old)) : word('Mark', 'M', () => mark()), word('Note', 'N', () => note()), third(), word('Copy', null, () => copy())], [...extra(current, page, rect), ...look(sel, current)], page);
+    const markBtn = old ? word('Unmark', 'M', (e) => remove(page, old, { quiet: e?.detail !== 0 })) : word('Mark', 'M', () => mark());
+    const noteBtn = word('Note', 'N', (e) => note(undefined, { byKey: e?.detail === 0 }));
+    const copyBtn = word('Copy', null, () => copy());
+    if (oneWord(sel)) {
+      show(rect, [...look(sel, current), ...explainBtn(), markBtn, noteBtn, third()], [copyBtn, ...extra(current, page, rect)], page);
+    } else {
+      show(rect, [markBtn, noteBtn, ...explainBtn(), third(), copyBtn], [...extra(current, page, rect), ...look(sel, current)], page);
+    }
   }
   let letting = false;                               // this press lets go of what was selected, and does nothing else
+  // Hold a selection at the outer edge to turn once. Return to the text to pick
+  // the other end, or go out to the edge again to include another spread.
+  let edge = 0, timer;
+  function leaveEdge() { clearTimeout(timer); edge = 0; }
+  function cancelDrag() { leaveEdge(); dragging = false; }
+  off.push(cancelDrag);
+  on(window, 'blur', cancelDrag);
+  on(window, 'pointercancel', cancelDrag);
+  on(window, 'pointermove', e => {
+    if (!dragging || e.pointerType === 'touch') return;
+    if (!(e.buttons & 1)) return cancelDrag();
+    const page = P();
+    if (!page || !flow().type.turned) return leaveEdge();
+    const box = o.scroller.getBoundingClientRect();
+    const side = e.clientX < box.left + 48 ? -1 : e.clientX > box.right - 48 ? 1 : 0;
+    if (!side) return leaveEdge();
+    const c = page.col.getBoundingClientRect();
+    if (e.clientY < c.top || e.clientY > c.bottom || (e.clientX >= c.left && e.clientX <= c.right)) return leaveEdge();
+    if (side === edge) return;
+    leaveEdge(); edge = side;
+    timer = setTimeout(() => {
+      const s = getSelection(), d = flow().rtl ? -side : side;
+      if (P() !== page || s.isCollapsed || !page.col.contains(s.anchorNode) || !flow().turnSelecting(d)) return;
+      const x = side > 0 ? c.left + 6 : c.right - 6, y = d > 0 ? c.top + 6 : c.bottom - 6;
+      const p = document.caretPositionFromPoint(x, y);
+      if (p && page.col.contains(p.offsetNode)) s.extend(p.offsetNode, p.offset);
+    }, 450);
+  }, { passive: true });
   on(host, 'pointerdown', (e) => { if (!bar.contains(e.target)) { const s = getSelection(); letting = !bar.hidden || (!!s && !s.isCollapsed); hide(); dragging = !!e.target.closest?.('.column'); } });
-  on(window, 'pointerup', (e) => { if (dragging) { dragging = false; setTimeout(() => { if (e.pointerType !== 'touch') words(); over(); }); } });
+  on(window, 'pointerup', (e) => { if (dragging) { cancelDrag(); setTimeout(() => { if (e.pointerType !== 'touch') words(); over(); }); } });
   function words() {
     const s = getSelection(); if (dead || !s.rangeCount || s.isCollapsed) return; const n = s.anchorNode.nodeType === 1 ? s.anchorNode : s.anchorNode.parentElement; if (n?.closest(EDIT) || !n?.closest('.column')) return;
     const sel = current(); if (!sel || sel.other) return; const a = sel.parts[0], b = sel.parts.at(-1), one = a === b, [from, to] = one ? wholeWords(a.el._text, a.start, a.end) : [nearWord(a.el._text, a.start, -1), nearWord(b.el._text, b.end, 1)]; if (from === a.start && to === b.end) return;
@@ -512,7 +569,7 @@ export function makeNotes(o) {
     const s = getSelection(); if (s && !s.isCollapsed) return;
     const el = e.target.closest?.('mark.hl[data-a]'); if (!el || e.target.closest('.fnref')) return;
     const page = pageOf(el), ids = el.dataset.a.split(' '), ms = page.chapter.marks.filter((m) => ids.includes(m.id)), noted = ms.find((m) => m.note);
-    if (noted) { const it = page.items.right.find((x) => x.id === noted.id); if (it) { if (noted.further) showStart(page, it); if (flow().geo.fullBook && flow().geo.narrow) for (const x of page.items.right) if (x !== it && (x.kind === 'yours' || x.kind === 'book')) x.open = false; it.open = true; flow().settle(page); if (it.el.classList.contains('under')) toSight(page, it.el); else bring(it.el); it.el.classList.remove('flash'); void it.el.offsetWidth; it.el.classList.add('flash'); } return; }
+    if (noted) { const it = page.items.right.find((x) => x.id === noted.id); if (it) { it._fromMouse = e.detail !== 0; it._opening = true; if (noted.further || flow().type.turned) showStart(page, it); if (leaf.show(page, it, it.find(), true)) return; it._opening = false; it.open = true; flow().settle(page); if (it.el.classList.contains('under')) toSight(page, it.el); else bring(it.el); it.el.classList.remove('flash'); void it.el.offsetWidth; it.el.classList.add('flash'); } return; }
     const m = ms[0]; if (!m) return; held = m;
     const sel = () => {
       const parts = ranges({ ...m, textId: page.id }).map(p => ({ ...p, el: page.blocks.get(p.block).el }));
@@ -520,8 +577,16 @@ export function makeNotes(o) {
       range.setEnd(end.endContainer, end.endOffset);
       return { parts, range, quote: m.quote };
     };
-    const rect = boundsOf(sel().parts) || el.getClientRects()[0];
-    show(rect, [cameFrom(m) || '', word('Note', 'N', () => { hide(); begin(page, m); }), third(sel), word('Copy', null, () => copy(sel())), word('Remove', null, () => { hide(); remove(page, m); })], [...extra(sel, page, rect), ...look(sel(), sel)], page);
+    const picked = sel();
+    const rect = boundsOf(picked.parts) || el.getClientRects()[0];
+    const noteBtn = word('Note', 'N', (ev) => { hide(); begin(page, m, { byKey: ev?.detail === 0 }); });
+    const copyBtn = word('Copy', null, () => copy(sel()));
+    const removeBtn = word('Remove', null, (ev) => { hide(); remove(page, m, { quiet: ev?.detail !== 0 }); });
+    if (oneWord(picked)) {
+      show(rect, [cameFrom(m) || '', ...look(picked, sel), ...explainBtn(sel), noteBtn, third(sel), removeBtn], [copyBtn, ...extra(sel, page, rect)], page);
+    } else {
+      show(rect, [cameFrom(m) || '', noteBtn, ...explainBtn(sel), third(sel), copyBtn, removeBtn], [...extra(sel, page, rect), ...look(picked, sel)], page);
+    }
   });
 
   // ---- the empty margin: right begins a note on that line's sentence, left asks about it ----
@@ -549,9 +614,9 @@ export function makeNotes(o) {
   // What is copied is the book's text: no soft hyphens, no paragraph numbers.
   on(host, 'copy', (e) => { if (e.target.closest?.(EDIT)) return; const sel = current(); if (!sel) return; e.preventDefault(); e.clipboardData.setData('text/plain', sourced(said(sel))); });
 
-  return { items, follow, selectAll, mark, unmark: remove, marked: (sel) => sel.parts.length === 1 ? same(pageOf(sel.parts[0].el), sel.parts[0]) : null, note, ask, quote, copy, hide, current, undo, open: (page, id) => { const m = page.chapter.marks?.find((x) => x.id === id); if (m?.note) begin(page, m); },
+  return { items, leaf, follow, selectAll, mark, unmark: remove, marked: (sel) => sel.parts.length === 1 ? same(pageOf(sel.parts[0].el), sel.parts[0]) : null, note, ask, explain, quote, copy, hide, current, undo, open: (page, id, opts) => { const m = page.chapter.marks?.find((x) => x.id === id); if (m?.note) begin(page, m, opts); },
     get held() { return held; }, get showing() { return !bar.hidden; }, get trouble() { return trouble(); }, left, retry, recover,
-    destroy() { barReg.destroy(); for (const keep of [...unsent.values()]) keep(true); dead = true; clearTimeout(again); off.forEach((f) => f()); ctx.unsaved?.(); if (glow) CSS.highlights.delete('page-line'); bar.remove(); } };
+    destroy() { leaf.close(); barReg.destroy(); for (const keep of [...unsent.values()]) keep(true); dead = true; clearTimeout(again); off.forEach((f) => f()); ctx.unsaved?.(); if (glow) CSS.highlights.delete('page-line'); bar.remove(); } };
 
   // What was left behind by a closed window goes into the archive, and stands on its page.
   async function recover() {
