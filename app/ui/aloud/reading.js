@@ -15,8 +15,8 @@ export function makeReading(o) {
   const { voice, text, page, near, root } = o, marks = typeof Highlight === 'function' ? { aloud: new Highlight(), 'aloud-out': new Highlight(), 'aloud-word': new Highlight() } : null;
   if (marks) { marks['aloud-word'].priority = 2; marks.aloud.priority = 1; for (const [k, v] of Object.entries(marks)) CSS.highlights.set(k, v); }
   const act = (name, key, fn) => h('button', { type: 'button', ...(key ? keyed(key, name) : { title: name }), onclick: fn }, name);
-  const listen = act('Listen', o.key, () => press()), pause = act('Pause', o.key, () => press()), usual = [...near.children, listen], mine = [pause, act('Slower', '', () => pace(-1)), act('Faster', '', () => pace(1))]; listen.hidden = true; near.append(listen);
-  let dead = false, held = false, moved = false, bringing = false, shown = null, going = 0, lang = null, stirred = -1e4, lost = false; const free = () => { moved = lost = false; stirred = -1e4; page.free?.(); }; voice.ready().then((yes) => { if (!dead) listen.hidden = !yes; });
+  const listen = act('Listen', o.key, () => press()), pause = act('Pause', o.key, () => press()), usual = [...near.children, listen], mine = [pause, act('Slower', '', () => pace(-1)), act('Faster', '', () => pace(1))]; listen.hidden = true; listen.classList.add('listen'); near.append(listen);
+  let dead = false, held = false, moved = false, bringing = false, shown = null, going = 0, lang = null, stirred = -1e4, lost = false; const free = () => { moved = lost = false; stirred = -1e4; page.free?.(); }; voice.ready().then((yes) => { if (!dead) { listen.hidden = !yes; o.onFoot?.(); } });
   const here = () => (voice.now?.text.key === text.key ? voice.now : null);
 
   // ---- the light ----
@@ -48,7 +48,7 @@ export function makeReading(o) {
   // ---- the foot ----
   function dress() {
     const yes = !!here()?.on; voice.show(text.key); if (yes === held) return; const focus = near.contains(document.activeElement); held = yes;
-    near.replaceChildren(...(yes ? mine : usual)); if (focus) (yes ? pause : listen).focus({ preventScroll: true });
+    near.replaceChildren(...(yes ? mine : usual)); if (focus) (yes ? pause : listen).focus({ preventScroll: true }); o.onFoot?.();
   }
   function pace(d) { const now = voice.wish().speed, to = d > 0 ? SPEEDS.find((x) => x > now + .01) : SPEEDS.findLast((x) => x < now - .01); if (to) voice.set({ speed: to }); o.say(`${to || now}×`); }
   const off = voice.hear((what) => { if (dead) return; if (what === 'state') dress(); if (what === 'wish' || lang !== spoken()) { lang = spoken(); o.onVoice?.(); } if (['word', 'sentence', 'state'].includes(what)) draw(what !== 'state'); });

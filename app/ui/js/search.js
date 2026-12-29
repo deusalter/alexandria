@@ -373,7 +373,16 @@ function find(typed) {
   const words = asTyped.has(typed) ? null : loosely(instead || typed);
   if (words && got.told && here) { // once all has come, or while it stands and is asked for again: until then an Enter waits, and a guess would take it
     const left = [...things, ...studies()].filter(x => !x.quiet && x.inside && !(dated && x.day) && !hits[x.group].some(y => y.hash === x.hash && y.is === x.is && y.name === x.name)), tale = telltale(words, got.told.counts, got.told.all);
-    if (tale) left.forEach(x => { const best = nearly(tale, foldAll(x.name + ' ' + x.under), x.inside, foldAll(x.name)); if (best) hits[x.group].push({ ...x, near: true, less: true, line: best.at < 0 ? '' : x.text[best.at], from: Math.max(0, best.at), rank: 3 + 1 / (1 + best.score), ...(best.at < x.yours && { you: true }), ...(best.at >= x.own && { you: false, agent: null, by: x.agent }) }); });
+    // A word absent from the books can still be in a mark or in your writing.
+    // With no useful frequencies, require a majority together in one paragraph.
+    const local = !tale && words.length >= 3 && got.told.counts.includes(0)
+      ? { words, weight: words.map(() => 1), total: words.length, close: true } : null;
+    if (tale || local) for (const x of left) {
+      const clues = tale || (x.group === 'marked' || x.group === 'notes' || x.group === 'yours' ? local : null);
+      if (!clues) continue;
+      const best = nearly(clues, foldAll(x.name + ' ' + x.under), x.inside, foldAll(x.name));
+      if (best) hits[x.group].push({ ...x, near: true, less: true, line: best.at < 0 ? '' : x.text[best.at], from: Math.max(0, best.at), rank: 3 + 1 / (1 + best.score), ...(best.at < x.yours && { you: true }), ...(best.at >= x.own && { you: false, agent: null, by: x.agent }) });
+    }
   }
   for (const id in hits) hits[id].sort((a, b) => !!(a.last || a.work?.guide) - !!(b.last || b.work?.guide) || a.rank - b.rank); // what came with Alexandria after your own
   const { chapters, words: all, total: every, why, earlier: cut = [], plans = [] } = got, notes = isTag && !got.notes.tagged ? [] : got.notes; // only your days have the tag
@@ -1028,6 +1037,7 @@ export function searchFor(show = host.hidden, keepFocus = false, words = null, f
   if (show && words != null) { typed = words; only = 'all'; chosen = 0; }
   if (show === !host.hidden) { if (show) { field.placeholder = notesFirst ? 'Open a note' : 'Search'; look(); field.select(); } return; }
   for (const id of ['head', 'main']) document.getElementById(id).inert = show;
+  emit('search:visibility', show);
   if (!show) { notesFirst = false; if (directory) { ({ typed, only, chosen } = directory); directory = null; } if (savedSearch) { ({ typed, only, chosen } = savedSearch); savedSearch = null; } host.hidden = true; plates?.disconnect(); stood = null; cancelAsking(); host.replaceChildren(); if (!keepFocus && from && from.isConnected) from.focus({ preventScroll: true }); return; }
   emit('search:open'); inHand(() => {}); warmTitles();
   host.hidden = false;

@@ -1,3 +1,4 @@
+import { pageRange } from '../page-range.js';
 /* One book on the table: its true thickness, where you have read, your marks and notes as slips,
    and every cataloguing detail tucked quietly behind "Edit details". */
 import { A, api, coverOf, nameless, newCover, refresh } from '../archive.js';
@@ -7,7 +8,7 @@ import { emit, on } from '../bus.js';
 import { h, picture as pictureOf } from '../dom.js';
 import { offer, takesBack } from '../mind/templates.js';
 import { choice, count, markChoice, roam, toast } from '../pieces.js';
-import { tell, youSay } from '../read.js';
+import { lastLineChoice, stillReading, tell, through, youSay } from '../read.js';
 import { behind, back, go, hrefFor, openLabel, openTarget } from '../router.js';
 import { capitals } from '../script.js';
 import { scale, textZoom } from '../scale.js';
@@ -409,7 +410,7 @@ export function mountDetails(page, app, w) {
         f: loc.f,
         page: loc.page,
         chapter: loc.chapter,
-        chapLabel: loc.chapter ? cleanChapterLabel(loc.chapter.label) : '',
+        chapLabel: loc.chapter && !pageRange(loc.chapter.label) ? cleanChapterLabel(loc.chapter.label) : '',
         hasNote: !!(a.note && a.note.trim()),
       };
     }).sort((a, b) => a.f - b.f || String(a.date || '').localeCompare(String(b.date || '')));
@@ -704,6 +705,10 @@ export function mountDetails(page, app, w) {
     factsEl.hidden = !facts.length;
     factsEl.replaceChildren(...facts.flatMap((f, i) => (i ? [h('span', { class: 'sep', 'aria-hidden': 'true' }, '·'), h('span', null, f)] : [h('span', null, f)])));
 
+    if (lastLineChoice(w) === 'read') factsEl.append(h('span', { class: 'sep', 'aria-hidden': 'true' }, '·'),
+      h('button', { type: 'button', class: 'word still-reading', onclick() {
+        stillReading(w); rebuildData(); renderAll(); openBtn.focus({ preventScroll: true });
+      } }, 'Still reading'));
     const label = openLabel(w);
     openBtn.textContent = label;
     openBtn.setAttribute('aria-label', `${label} ${w.title || w.id}`);
@@ -801,7 +806,7 @@ export function mountDetails(page, app, w) {
     }
 
     if (model.progress > 0 && excerpt.lines.length) {
-      const where = ['Where you paused', cleanChapterLabel(excerpt.title), `p. ${pageModel.formatPage(model.currentPage)}`].filter(Boolean).join(' · ');
+      const where = through(w) ? (pageRange(excerpt.title) ? '' : cleanChapterLabel(excerpt.title)) : ['Where you paused', pageRange(excerpt.title) ? '' : cleanChapterLabel(excerpt.title), `p. ${pageModel.formatPage(model.currentPage)}`].filter(Boolean).join(' · ');
       focusEl.replaceChildren(
         h('a', { class: 'bs-focus-link', href: openTarget(w.id) },
           h('span', { class: 'bs-focus-where' },
@@ -951,7 +956,7 @@ export function mountDetails(page, app, w) {
           role: 'listitem',
           'data-ch-id': c.id,
           href: `#reader/${c.id}`,
-          onpointerenter: () => { hoverPage = { frac: c.f0, page: c.startPage, chapter: c, label: `${clean} · p. ${pageModel.formatPage(c.startPage)}` }; drawBook(); },
+          onpointerenter: () => { hoverPage = { frac: c.f0, page: c.startPage, chapter: c, label: pageRange(c.label) ? `p. ${pageModel.formatPage(c.startPage)}` : `${clean} · p. ${pageModel.formatPage(c.startPage)}` }; drawBook(); },
           onpointerleave: () => { hoverPage = null; drawBook(); },
         },
         h('span', { class: 'bs-chap-mark', 'aria-hidden': 'true' }),
@@ -1187,7 +1192,7 @@ export function mountDetails(page, app, w) {
         return;
       }
       const loc = pageModel.chapterAtFraction(hit.frac);
-      const label = loc?.chapter
+      const label = loc?.chapter && !pageRange(loc.chapter.label)
         ? `${cleanChapterLabel(loc.chapter.label)} · p. ${pageModel.formatPage(loc.page)}`
         : `p. ${pageModel.formatPage(pageModel.pageForFraction(hit.frac))}`;
       hoverPage = { frac: hit.frac, page: loc?.page || pageModel.pageForFraction(hit.frac), chapter: loc?.chapter || null, label };
@@ -1302,10 +1307,10 @@ export function mountDetails(page, app, w) {
       clearKeyBand();
       keyChapIdx = (next + chaps.length) % chaps.length;
       const c = chaps[keyChapIdx];
-      hoverPage = { frac: c.f0, page: c.startPage, chapter: c, label: `${cleanChapterLabel(c.label)} · p. ${pageModel.formatPage(c.startPage)}` };
+      hoverPage = { frac: c.f0, page: c.startPage, chapter: c, label: (pageRange(c.label) ? '' : `${cleanChapterLabel(c.label)} · `) + `p. ${pageModel.formatPage(c.startPage)}` };
       syncChapterHover();
       drawBook();
-      liveStatus.textContent = `${cleanChapterLabel(c.label)}, page ${pageModel.formatPage(c.startPage)}.`;
+      liveStatus.textContent = pageRange(c.label) ? hoverPage.label : `${cleanChapterLabel(c.label)}, page ${pageModel.formatPage(c.startPage)}.`;
     };
     if (e.key === 'ArrowDown' || e.key === 'ArrowRight') { e.preventDefault(); moveChap(keyChapIdx + 1); }
     else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') { e.preventDefault(); moveChap(keyChapIdx - 1); }

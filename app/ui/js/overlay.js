@@ -174,7 +174,7 @@ function armSwallow() {
   addEventListener('blur', disarmSwallow);
 }
 
-addEventListener('pointerdown', (e) => {
+if (typeof addEventListener === 'function') addEventListener('pointerdown', (e) => {
   disarmSwallow();
   prune();
   if (!stack.length) return;

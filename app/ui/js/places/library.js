@@ -5,21 +5,19 @@ import { besideBooks, shelfAccess } from '../library-passage.js';
 import { bind, findBook, journal } from '../library-leaf.js';
 import { openMenu } from '../menu.js';
 import { A, defaultWork } from '../archive.js';
-import { on } from '../bus.js';
+import { emit, on } from '../bus.js';
 import { h, md } from '../dom.js';
 import { hand } from '../hand.js';
-import { count, pick } from '../pieces.js';
-import { tellAll } from '../read.js';
+import { count, pick, shelfSaid } from '../pieces.js';
+import { lastLineChoice, stillReading, tellAll } from '../read.js';
 import { opens } from '../mind/travel.js';
 import { chapterCount, go, openLabel, openTarget, redraw, replace } from '../router.js';
 import { capitals } from '../script.js';
 import { leaveShelf, movedOn } from '../shelf-plan.js';
-import { shelfSaid } from '../shelf-said.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { slot } from '../themes.js';
-import { mountClassics } from './classics.js';
-import { mountDetails } from './details.js';
+import { partSheet } from '../loader.js';
 import { scale, textZoom } from '../scale.js';
 
 const isManuscript = w => w.id.startsWith('ms-');
@@ -229,6 +227,18 @@ function later(name, load, make) {
   return { destroy: () => { gone = true; place?.destroy?.(); }, focus: () => place?.focus?.() };
 }
 
+// Keep the shelf in view until the next page can be drawn in full. A direct
+// address waits for the same code and sheet before its first paint.
+const classics = r => r.arg === 'classics' || everything().every(x => x.guide);
+export function prepare(r) {
+  if (r.arg === 'waiting' || r.arg === 'calibre') return;
+  if (classics(r)) {
+    if (!come.classics) return import('./classics.js').then(m => { come.classics = m; });
+  } else if (!come.details && r.arg?.split('/')[1] === 'details') {
+    return Promise.all([import('./details.js'), partSheet('details')]).then(([m]) => { come.details = m; });
+  }
+}
+
 let closed = null; // the book whose details you are just leaving
 let unseen = null; // drawn again where you are: the chosen book, when you had moved the shelf on from it
 export function mount(main, r, app) {
@@ -238,10 +248,10 @@ export function mount(main, r, app) {
   takeDrops(page);
   if (r.arg === 'waiting') return later('waiting', () => import('./waiting.js'), m => m.mountWaiting(page, app));
   if (r.arg === 'calibre') return later('calibre', () => import('./calibre.js'), m => m.mountCalibre(page, app, { ORDERS, groupsOf, shelve, fitTitle }));
-  if (r.arg === 'classics' || everything().every(x => x.guide)) return mountClassics(page, app, fitTitle);
+  if (classics(r)) return come.classics.mountClassics(page, app, fitTitle);
   const [about, part] = (r.arg || '').split('/');
   if (part === 'details' && A.get(about) && !isManuscript(A.get(about))) {
-    const place = mountDetails(page, app, A.get(about));
+    const place = come.details.mountDetails(page, app, A.get(about));
     return { ...place, destroy: () => { place.destroy(); closed = about; setTimeout(() => { closed = null; }); } };
   }
 
@@ -283,6 +293,7 @@ export function mount(main, r, app) {
   lead.querySelector('h1').after(h('a', { class: 'word lib-reading', href: '#your-reading' }, 'Your reading'));
   const shelf = h('div', { class: 'shelf' }), strip = h('section', { class: 'lib-hand' });
   page.append(lead, web.el, shelf, strip);
+  emit('library:strip', strip);
 
   // ----- the shelf -----
   const as = [show[0], sort, shelves?.title, pulled && libraryPull.label].join('|'); if (as !== laid) { leaveShelf(); laid = as; unseen = null; }
@@ -322,16 +333,21 @@ export function mount(main, r, app) {
   lead.querySelector('.lib-do').before(findBook(app, ctx, shelf));
   const sample = everything().length <= 6 && !shelves && !pulled && besideBooks(page, shelf, ctx);
   const leaf = journal();
-  const aboutLink = w => isManuscript(w) ? naming(w) : h('a', { class: 'word lib-about', 'aria-label': 'About ' + (w.title || w.id), href: aboutHref(w.id) }, 'About');
+  const aboutLink = w => isManuscript(w) ? naming(w) : h('a', { class: 'word lib-about lib-title-action', 'aria-label': 'About ' + (w.title || w.id), href: aboutHref(w.id) }, 'About');
   const hold = (id = shownId()) => {
     const w = A.get(id) || A.get(ctx.selected);
     if (!w) return;
     state.about = { ref: w.id, title: A.label(w.id) }; // Ask is about the book you point at or have chosen
-    const at = document.activeElement, keepAbout = strip.contains(at) && at.matches('.lib-about, .word');
+    const at = document.activeElement, keepWord = strip.contains(at) && at.matches('.word');
     const title = w.title || w.id, { by, of } = linesOf(w), said = isManuscript(w) ? w.premise || w.synopsis : w.note;
     const about = aboutLink(w);
     const titleEl = h('h2', { class: 'lib-title', ...capitals(title) }, title);
-    const headRow = h('div', { class: 'lib-title-row' }, titleEl, about);
+    const undo = !isManuscript(w) && lastLineChoice(w) === 'read' ? h('button', {
+      type: 'button', class: 'word still-reading lib-title-action', 'data-book': w.id, 'aria-label': 'Still reading ' + title,
+      onfocus: () => clearTimeout(preview),
+      onclick() { stillReading(w); redraw(); },
+    }, 'Still reading') : null;
+    const headRow = h('div', { class: 'lib-title-row' }, titleEl, about, undo);
     const book = h('div', { class: 'lib-book' }, h('p', { class: 'lib-by' }, wholes(by)), headRow, of ? h('p', { class: 'lib-of' }, of) : null);
     const saidEl = said ? h('p', { class: 'lib-said mk-you', html: md(said) }) : null;
     if (sample) sample.show(w);
@@ -342,7 +358,7 @@ export function mount(main, r, app) {
     strip.replaceChildren(...[book, saidEl || large && margin, large && ties].filter(Boolean));
     fitTitle(strip);
     if (large) draw();
-    if (keepAbout) strip.querySelector('.lib-about, .word')?.focus({ preventScroll: true });
+    if (keepWord) (undo && at.dataset.book === w.id ? undo : about)?.focus({ preventScroll: true });
   };
   // Preview only after the pointer settles. Crossing other spines on the way
   // to About, or a redraw under a stationary mouse, must not change its target.

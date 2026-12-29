@@ -18,7 +18,7 @@ import { voice } from '../aloud.js';
 import { drawn } from '../live.js';
 import { askServer } from '../stream.js';
 import { mount as openStudio } from '../../studio/index.js';
-import { hasUnsavedPlans, mountFolderHome, mountHome } from '../../studio/home.js';
+import { hasUnsavedPlans, mountFolderHome } from '../../studio/home.js';
 import { mountTable } from '../../studio/table.js';
 import { clearTableTyping } from '../../studio/table-plan.js';
 import { mountProjects } from '../../studio/projects.js';
@@ -71,10 +71,20 @@ on('elsewhere', ({ changes, own }) => {
   if (id && (!changes || changes.some(c => c.kind === 'manuscript' && c.id === id))) {
     now.studio.draft?.follow(own);
     if (!own) now.studio.reloadPlans?.();
-    if ((now.studio.home || now.studio.table) && !own) now.studio.follow?.();
+    if (now.studio.table) now.studio.follow?.(own);
+    else if (now.studio.home && !own) now.studio.follow?.();
   }
-  if (id && (!changes || changes.some(c => c.kind === 'asked' && c.id === id))) deskNow?.asked.load();
-  if (id && (!changes || changes.some(c => c.kind === 'note' || c.kind === 'note-doc' || c.kind === 'note-file' || (c.kind === 'manuscript' && c.id === id)))) now.studio.drawer?.refreshNotes?.();
+  if (id && changes && now?.studio.table && changes.some(c => c.kind === 'manuscript' && c.id !== id)) {
+    now.studio.followProjects?.();
+  }
+  if (id && (!changes || changes.some(c => c.kind === 'asked' && c.id === id))) {
+    deskNow?.asked.load();
+    if (now?.studio.table) now.studio.follow?.(own);
+  }
+  if (id && (!changes || changes.some(c => c.kind === 'note' || c.kind === 'note-doc' || c.kind === 'note-file' || (c.kind === 'manuscript' && c.id === id)))) {
+    now.studio.drawer?.refreshNotes?.();
+    if (now?.studio.table && changes?.some(c => c.kind === 'note' || c.kind === 'note-doc' || c.kind === 'note-file')) now.studio.followNotes?.();
+  }
 });
 
 // Answers you asked agents for here, each beside the words it was about: { n: the chapter, quote, el }.
@@ -119,11 +129,12 @@ const context = shell => ({
   // A conversation stands beside the writing: Esc closes it and Enter sends in it, every other key is the Studio's.
   over: e => searching() || isShown('hand') || (askOpen() && (e.key === 'Escape' || (e.key === 'Enter' && !!e.target.closest?.('.dlg')))),
   made: () => refresh(),
+  pending: () => (partings.size ? Promise.allSettled([...partings]) : Promise.resolve()),
   unsaved,
   kept(m) { wrote = true; if (now) here(); const x = A.manuscripts.find(y => y.id === m.id); if (x) Object.assign(x, { title: m.title, words: m.words, targetWords: m.targetWords }); syncLive(true); },
 });
 
-let writing = false; // you went to another place from the page you were writing: the Studio is where you left it
+
 const isProjectsRoute = (route) => String(route.arg || '') === 'projects';
 const isFolderRoute = (route) => String(route.arg || '').startsWith('folder/');
 const isTableRoute = (route) => String(route.arg || '').endsWith('/table');
@@ -131,7 +142,8 @@ function isHomeRoute(route, manuscripts) {
   const arg = String(route.arg || '');
   if (arg === 'new' || arg === 'projects' || arg.startsWith('folder/') || arg.endsWith('/table')) return false;
   if (arg.endsWith('/home')) return true;
-  return !arg && !writing && Array.isArray(manuscripts) && manuscripts.length > 0;
+  const id = String(store.get('last.studio', '')).split('/')[0];
+  return !arg && manuscripts?.length && !(manuscripts.some(m => m.id === id) && store.get('writtenDay.' + id, '') === new Date().toDateString());
 }
 
 export function mount(main, route, shell) {
@@ -159,11 +171,9 @@ export function mount(main, route, shell) {
       ? mountProjects(it.host, route, context(shell))
       : wantFolder
         ? mountFolderHome(it.host, route, context(shell))
-        : wantTable
+        : wantTable || wantHome
           ? mountTable(it.host, route, context(shell))
-          : wantHome
-            ? mountHome(it.host, route, context(shell))
-            : openStudio(it.host, route, context(shell));
+          : openStudio(it.host, route, context(shell));
     // It takes the keyboard when it is ready, unless you have gone to something else meanwhile, in the bar or at its own foot: what you press is meant for that.
     const gone = (e) => e && e !== from && !e.contains(it.host);
     settling = it.studio.ready.then(() => { if (now === it && !searching() && !askOpen() && !gone(document.activeElement)) it.studio.focus(); });
@@ -195,7 +205,7 @@ export function mount(main, route, shell) {
     snapshot: () => it.studio?.snapshot?.() || null,
     /** Another light, theme or arrangement, and the same manuscript: drawn again where it stands. Whether it could be. */
     again() { const { surface, arg } = state.route; if (now !== it || surface !== 'studio' || !(it.studio.view || it.studio.beginning || it.studio.home || it.studio.projects || it.studio.table) || (arg && arg !== it.arg)) return false; it.studio.again(); return true; },
-    destroy() { if (!it.studio.table) clearTableTyping(); writing = state.route.surface !== 'studio' && !it.studio.home && !it.studio.beginning && !it.studio.projects && !it.studio.table; it.studio.leave?.(); if (it.studio.draft && !it.studio.draft.settled()) here(); syncLive(); document.body.classList.remove('only-page'); it.leaving = setTimeout(() => { if (now === it) close(); }); },
+    destroy() { if (!it.studio.table) clearTableTyping(); it.studio.leave?.(); if (it.studio.draft && !it.studio.draft.settled()) here(); syncLive(); document.body.classList.remove('only-page'); it.leaving = setTimeout(() => { if (now === it) close(); }); },
   };
 }
 function close() {
@@ -204,7 +214,7 @@ function close() {
   const it = left = standing(), over = () => { if (left === it) left = null; };
   clearTimeout(now.leaving); syncLive(); const saved = now.studio.destroy(), p = Promise.resolve(saved).finally(() => partings.delete(p)); partings.add(p); now.host.remove(); now = null; syncedDoc = null; syncedTitle = null;
   const named = () => A.manuscripts.find(m => m.id === id)?.title, was = named();
-  const after = async () => { if (!wrote) return over(); wrote = false; await refresh([], { unless: () => { over(); return false; } }).finally(over); if (now?.studio.id === id) now.studio.draft?.check(true); if (named() !== was) drawn(); }; // a new title may still be on its way, and may not be taken
+  const after = async () => { if (!wrote) return over(); wrote = false; await refresh([], { unless: () => { over(); return false; } }).finally(over); if (now?.studio.id === id) { now.studio.draft?.check(true); if (now.studio.table || now.studio.home) now.studio.follow?.(false); } if (named() !== was) drawn(); }; // a new title may still be on its way, and may not be taken
   Promise.resolve(saved).then(after, after).catch(e => console.error(e));
 }
 
