@@ -16,6 +16,7 @@ export function runs(block) {
     }
     if (n.nodeType !== 1 || n.matches(NOT_TEXT)) return;
     if (n.tagName === 'BR') { at += 1; return; }
+    if (n._cell != null) at = n._cell;
     if (isLine(n) && n.previousElementSibling && isLine(n.previousElementSibling)) at += 1;
     n.childNodes.forEach(walk);
   };
@@ -98,7 +99,7 @@ export function selected(root) {
   if (!s.rangeCount || s.isCollapsed) return null;
   const range = s.getRangeAt(0);
   if (!root.contains(range.commonAncestorContainer) && !range.intersectsNode(root)) return null;
-  const parts = []; let other = false;               // other: something without words of its own is in it, such as a table
+  const parts = []; let other = false;               // other: something without words of its own is in it, such as a scanned page
   for (const block of root.querySelectorAll('[data-block]')) {
     if (!range.intersectsNode(block)) continue;
     const text = block._text ?? ''; if (!text) { other ||= !!block.textContent; continue; }
