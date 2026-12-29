@@ -38,6 +38,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
   let currentIdx = -1;
   let dirtyBefore = false;
   let backCap = null;
+  let heldIdx = -1;
 
   function calibratedCpp() {
     return computeCalibratedCpp(chars, exact, baseCpp);
@@ -122,6 +123,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
     currentIdx = keepIndex >= 0 && keepIndex < C ? keepIndex : -1;
     dirtyBefore = false;
     backCap = null;
+    heldIdx = -1;
     rebuildPrefix();
   }
 
@@ -134,13 +136,20 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
       hint[i] = n;
     }
 
-    if (kind === 'idle') {
+    if (kind === 'idle' || kind === 'idle-hold') {
       // Never move the active chapter's start page under the reader's eyes.
       if (currentIdx >= 0 && i < currentIdx) {
         dirtyBefore = true;
         return isExact ? prevExact !== n : false;
       }
       if (i === currentIdx) {
+        if (kind === 'idle-hold') {
+          if (shown[i] !== n) {
+            dirtyBefore = true;
+            heldIdx = i;
+          }
+          return isExact ? prevExact !== n : false;
+        }
         const eff = backCap && backCap.idx === i ? Math.min(n, backCap.max) : n;
         if (shown[i] !== eff) { shown[i] = eff; rebuildPrefix(); return true; }
         return false;
@@ -158,6 +167,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
       // Keep the prefix that locatePage() used so Go to page N lands on page N even while counting.
       currentIdx = i;
       backCap = null;
+      heldIdx = -1;
       shown[i] = n;
       const cal = calibratedCpp();
       for (let j = i + 1; j < C; j++) shown[j] = best(j, cal);
@@ -170,6 +180,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
     if (kind === 'jump' || currentIdx < 0) {
       currentIdx = i;
       backCap = null;
+      heldIdx = -1;
       const cal = calibratedCpp();
       for (let j = 0; j < C; j++) shown[j] = best(j, cal);
       dirtyBefore = false;
@@ -181,6 +192,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
       // Previous chapter ended at starts[i]; next chapter opens at starts[i] + 1 (smooth +1, never jumps back or by 10).
       currentIdx = i;
       backCap = null;
+      heldIdx = -1;
       shown[i] = n;
       const cal = calibratedCpp();
       for (let j = i + 1; j < C; j++) shown[j] = best(j, cal);
@@ -192,6 +204,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
       // Previous active chapter started at starts[currentIdx]; chapter i's last page MUST be starts[currentIdx] (-1).
       const prevStart = starts[currentIdx];
       currentIdx = i;
+      heldIdx = -1;
       const wantStart = prevStart - n;
       if (i === 0) {
         // Chapter 0 starts at page 1. If a cold-open estimate placed chapter 1 earlier than chapter 0's real length,
@@ -214,8 +227,9 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
     }
 
     // Active chapter re-measured in place (e.g. font/note settled): update its own count without shifting starts[i],
-    // while preserving any backward-step cap so repeated settlement callbacks never jump forward.
+    // while preserving any backward-step cap or scrolled idle hold so repeated settlement callbacks never jump.
     currentIdx = i;
+    if (heldIdx === i) return false;
     const eff = backCap && backCap.idx === i ? Math.min(n, backCap.max) : n;
     if (shown[i] !== eff) {
       shown[i] = eff;
@@ -775,12 +789,15 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
         if (mounted?.page?.isConnected && flow.type.turned && mounted.wordPages) res = { count: mounted.wordPages, exact: true };
         else res = measureBlocks(idx, blocks);
         if (res != null) {
+          const hold = idx === model.currentIdx && !flow.type.turned
+            && (idx > 0 || (flow.progressOf?.(flow.active) || 0) > 0.01);
+          const kind = hold ? 'idle-hold' : 'idle';
           if (res.exact) {
-            model.record(idx, res.count, 'idle');
+            model.record(idx, res.count, kind);
             measuredSinceSave++;
           } else {
             estimatedInIdle.add(idx);
-            model.recordEstimate(idx, res.count, 'idle');
+            model.recordEstimate(idx, res.count, kind);
           }
           didAny = true;
         }
