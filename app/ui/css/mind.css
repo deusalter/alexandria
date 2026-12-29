@@ -1115,7 +1115,11 @@ html .book .shut[data-block]::first-letter, html .book .shut[data-block]::first-
 html .book .shut[data-block] *, html .book .shut[data-block]::before, html .book .shut[data-block]::after { display: none !important; } /* nothing in it is seen, reached by the keyboard, or has a note standing beside it */
 html .book.verse .stanza.shut[data-block] { margin-inline-start: var(--verse, 0px); max-width: calc(100% - var(--verse, 0px)); }
 html .book .shut[data-block]:is(:hover, :focus-visible) { opacity: 1; color: var(--accent-ink); }
-@media not (forced-colors: active) { .book.turned [data-block]:not(.shut):focus-visible { outline: none !important; box-shadow: inset 0 2px var(--focus, var(--accent)), inset 0 -2px var(--focus, var(--accent)) !important; } } /* one you opened by keyboard: a frame would be cut at the edges of a turned page */
+@media not (forced-colors: active) {
+  .book [data-block]:not(.shut):focus-visible { outline: none !important; box-shadow: none !important; }
+  .book [data-block]:not(.shut, [data-quiet-focus]):focus-visible { background-image: linear-gradient(var(--focus, var(--accent)), var(--focus, var(--accent))); background-repeat: no-repeat; background-size: calc(24 * var(--u, 1px)) calc(2 * var(--u, 1px)); background-position: 0 0; }
+  .book [data-block]:not(.shut, [data-quiet-focus]):dir(rtl):focus-visible { background-position: 100% 0; }
+} /* a short mark at the beginning of the paragraph for keyboard focus; quiet after mouse-begun notes */
 html .book .shut[data-block]:has(mark):not(:hover, :focus-visible) { color: var(--p-you); opacity: .9; }
 
 /* ---------- your desk ---------- */
@@ -1457,18 +1461,19 @@ html :is(.ex-card, .ex-leaf, .ex-leaf > .lf-body):focus { outline: none !importa
 .ex-sign-btn:hover .ex-sign-lead { opacity: 1; }
 .book .ex-sign.folded > .ex-sign-btn { display: flex; }
 
-/* On narrow facing pages there is no margin wide enough for text: leave a quiet agent diamond in the outer strip. */
-html[data-theme] .book.turned.full-book.narrow .margin > .ex-sign {
+/* On narrow facing and single pages there is no margin wide enough for text: leave a quiet sign in the outer strip. */
+html[data-theme] .book.turned.full-book.narrow .margin > :is(.ex-sign, .gloss) {
   width: calc(24 * var(--u, 1px)); height: calc(24 * var(--u, 1px));
   padding: 0; border: 0; background: none; box-shadow: none; pointer-events: auto;
+  max-height: none; overflow: visible; -webkit-mask-image: none; mask-image: none;
   color: var(--p-claude);
 }
-html[data-theme] .book.turned.full-book.narrow .margin.left > .ex-sign { left: 0; right: auto; }
-html[data-theme] .book.turned.full-book.narrow .margin.right > .ex-sign { left: auto; right: 0; }
-html[data-theme] .book.turned.full-book.narrow .margin > .ex-sign[data-agent=codex] { color: var(--p-codex); }
-html[data-theme] .book.turned.full-book.narrow .margin > .ex-sign[data-agent=antigravity] { color: var(--p-antigravity); }
-html[data-theme] .book.turned.full-book.narrow .margin > .ex-sign::before,
-html[data-theme] .book.turned.full-book.narrow .margin > .ex-sign::after { content: none !important; display: none !important; }
+html[data-theme] .book.turned.full-book.narrow .margin.left > :is(.ex-sign, .gloss) { left: 0; right: auto; }
+html[data-theme] .book.turned.full-book.narrow .margin.right > :is(.ex-sign, .gloss) { left: auto; right: 0; }
+html[data-theme] .book.turned.full-book.narrow .margin > :is(.ex-sign, .gloss)[data-agent=codex] { color: var(--p-codex); }
+html[data-theme] .book.turned.full-book.narrow .margin > :is(.ex-sign, .gloss)[data-agent=antigravity] { color: var(--p-antigravity); }
+html[data-theme] .book.turned.full-book.narrow .margin > :is(.ex-sign, .gloss)::before,
+html[data-theme] .book.turned.full-book.narrow .margin > :is(.ex-sign, .gloss)::after { content: none !important; display: none !important; }
 .book.turned.full-book.narrow .ex-sign .ex-sign-btn {
   position: relative; width: 100%; height: 100%; padding: 0; display: grid; place-items: center;
 }
@@ -1481,7 +1486,67 @@ html[data-theme] .book.turned.full-book.narrow .margin > .ex-sign::after { conte
   transition: transform var(--m-1, 120ms) var(--ease);
 }
 .book.turned.full-book.narrow .ex-sign .ex-sign-btn:is(:hover, :focus-visible)::before { transform: scale(1.4); }
+.book.turned.full-book.narrow .ex-sign.is-sign-open .ex-sign-btn::after {
+  content: ""; position: absolute; width: calc(16 * var(--u, 1px)); height: calc(16 * var(--u, 1px));
+  border: 1.5px solid currentColor; border-radius: 50%; box-sizing: border-box; pointer-events: none;
+}
 .book.turned.full-book.narrow .ex-sign .ex-sign-btn:focus-visible {
   box-shadow: none; padding-left: 0;
+  outline: 2px solid var(--focus, var(--accent)); outline-offset: 2px;
+}
+
+/* Saved Ask answers on narrow pages: a circle sign in the outer strip; pressing opens the leaf beside its words. */
+.book.turned.full-book.narrow .margin > .gloss:not(.ex-sign, [data-taken], [data-two]) > :not(.gloss-toggle) { display: none !important; }
+.book.turned.full-book.narrow .margin > .gloss:not(.ex-sign, [data-taken], [data-two]) > .gloss-toggle {
+  appearance: none; border: 0; background: none; position: relative;
+  width: 100%; height: 100%; min-height: 0; margin: 0; padding: 0;
+  font-size: 0; line-height: 0; text-decoration: none;
+  display: grid; place-items: center; color: inherit; cursor: pointer;
+}
+.book.turned.full-book.narrow .margin > .gloss:not(.ex-sign, [data-taken], [data-two]) > .gloss-toggle::before {
+  content: ""; width: calc(9.5 * var(--u, 1px)); height: calc(9.5 * var(--u, 1px));
+  border-radius: 50%; background: currentColor;
+  forced-color-adjust: none;
+  transition: transform var(--m-1, 120ms) var(--ease), box-shadow var(--m-1, 120ms) var(--ease);
+}
+.book.turned.full-book.narrow .margin > .gloss:not(.ex-sign, [data-taken], [data-two]) > .gloss-toggle:is(:hover, :focus-visible)::before { transform: scale(1.35); }
+.book.turned.full-book.narrow .margin > .gloss:not(.ex-sign, [data-taken], [data-two]).is-sign-open > .gloss-toggle::before {
+  box-shadow: 0 0 0 2px var(--leaf-paper), 0 0 0 4px currentColor;
+  transform: scale(1.2);
+}
+.book.turned.full-book.narrow .margin > .gloss:not(.ex-sign, [data-taken], [data-two]) > .gloss-toggle:focus-visible {
+  outline: 2px solid var(--focus, var(--accent)); outline-offset: 2px;
+}
+
+/* Taken agent notes and multi-agent discussions on narrow pages: distinct quiet edge signs opening in a leaf. */
+.book.turned.full-book.narrow .margin > .gloss:is([data-taken], [data-two]) > :not(.edge-sign-btn) { display: none !important; }
+.book.turned.full-book.narrow .margin > .gloss:is([data-taken], [data-two]) > .edge-sign-btn {
+  appearance: none; border: 0; background: none; position: relative;
+  width: 100%; height: 100%; margin: 0; padding: 0; cursor: pointer;
+  display: grid; place-items: center; color: inherit;
+}
+.book.turned.full-book.narrow .margin > .gloss[data-taken] > .edge-sign-btn::before {
+  content: ""; width: calc(8.5 * var(--u, 1px)); height: calc(8.5 * var(--u, 1px));
+  border-radius: 1.5px; background: currentColor;
+  forced-color-adjust: none;
+  transition: transform var(--m-1, 120ms) var(--ease), box-shadow var(--m-1, 120ms) var(--ease);
+}
+.book.turned.full-book.narrow .margin > .gloss[data-two] > .edge-sign-btn::before {
+  content: ""; width: calc(10 * var(--u, 1px)); height: calc(10 * var(--u, 1px));
+  border-radius: 50%; background: transparent; border: 2.5px solid currentColor; box-sizing: border-box;
+  forced-color-adjust: none;
+  transition: transform var(--m-1, 120ms) var(--ease), box-shadow var(--m-1, 120ms) var(--ease), background-color var(--m-1, 120ms) var(--ease);
+}
+.book.turned.full-book.narrow .margin > .gloss:is([data-taken], [data-two]) > .edge-sign-btn:is(:hover, :focus-visible)::before { transform: scale(1.35); }
+.book.turned.full-book.narrow .margin > .gloss[data-taken].is-sign-open > .edge-sign-btn::before {
+  box-shadow: 0 0 0 2px var(--leaf-paper), 0 0 0 4px currentColor;
+  transform: scale(1.2);
+}
+.book.turned.full-book.narrow .margin > .gloss[data-two].is-sign-open > .edge-sign-btn::before {
+  background: currentColor;
+  box-shadow: 0 0 0 2px var(--leaf-paper), 0 0 0 4px currentColor;
+  transform: scale(1.2);
+}
+.book.turned.full-book.narrow .margin > .gloss:is([data-taken], [data-two]) > .edge-sign-btn:focus-visible {
   outline: 2px solid var(--focus, var(--accent)); outline-offset: 2px;
 }
