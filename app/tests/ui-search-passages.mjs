@@ -330,4 +330,39 @@ await searchSuite(async ({ check, srv, browser, page, pageErrors, post, book, ro
     await type('field notes on ice'); const piece = await seen(); ok(/Field Notes on Ice/.test(piece) && /The glacier creaked under starlight\./.test(piece), `a piece of yours shows only its name: ${piece}`);
     await page.keyboard.press('Escape');
   });
+  await check('Studio italics show without raw asterisks and long snippet lines end on a whole word', async () => {
+    const { manuscript } = await post('/api/manuscripts', { title: 'Harbour Notes', kind: 'essay' });
+    const full = 'By evening the *spindrift* settled across the **headland** while the steady lantern burned along the quiet northern breakwater past the anchorage buoys and timber pilings.';
+    const put = await fetch(`${srv.baseUrl}/api/manuscripts/${encodeURIComponent(manuscript.id)}/chapters/1`, {
+      method: 'PUT',
+      headers: { ...srv.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Harbour Notes', text: full }),
+    });
+    ok(put.ok, `chapter PUT failed: ${put.status}`);
+    await page.evaluate(async () => (await import('/ui/js/archive.js')).refresh());
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await type('spindrift');
+    await page.waitForSelector('.fi-hit .fi-line mark');
+    const res = await page.evaluate(() => {
+      const hit = [...document.querySelectorAll('.fi-hit')].find((r) => /Harbour Notes/.test(r.innerText));
+      const line = hit?.querySelector('.fi-line');
+      const see = document.querySelector('.fi-see')?.innerText || '';
+      return line ? {
+        text: line.textContent,
+        see,
+        scrollW: line.scrollWidth,
+        clientW: line.clientWidth,
+        isLong: line.classList.contains('long'),
+      } : null;
+    });
+    ok(res, 'Harbour Notes hit not found');
+    ok(!res.text.includes('*'), `raw asterisks leaked into Yours snippet: ${res.text}`);
+    ok(!res.see.includes('*'), `raw asterisks leaked into preview: ${res.see}`);
+    ok(res.scrollW <= res.clientW + 1, `snippet line still overflows instead of ending cleanly: ${JSON.stringify(res)}`);
+    ok(res.text.endsWith('…'), `long snippet line should end with ellipsis: ${res.text}`);
+    const lastWord = res.text.slice(0, -1).trim().split(/\s+/).at(-1);
+    const plain = full.replace(/\*/g, '');
+    ok(new RegExp(`\\b${lastWord.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(plain), `snippet ended mid-word "${lastWord}" in "${res.text}"`);
+    await page.keyboard.press('Escape');
+  });
 });
