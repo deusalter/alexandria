@@ -132,6 +132,28 @@ const checks = [
     const { a, p, file } = await open('The king answers.\n\nNext.'); await put(p, 'king answers'); await beside(p); await choose(p, FIRST, 'a preservative', 'old age'); await p.keyboard.press('q');
     await within(() => file().includes('old age'), 'in the file'); ok(new RegExp(`^The king answers “a preservative against the forgetfulness of old age” \\[@[\\w-]+, “Introduction”\\]<!-- ax-quote [^\\n]*block="${FIRST}"[^\\n]*-->\\.\\n\\nNext\\.$`).test(file()), 'the text and nothing else: ' + file()); equal((await a.api('GET', '/api/scholar/sources')).sources?.[0]?.title ?? 'none', 'Phaedrus', 'a source'); await p.waitForSelector('.ed-from'); equal(await p.locator('.ed-from.changed').count(), 0, 'the book’s own words'); equal(await p.locator('.writing-page .margin.right .note').count(), 0, 'not a note to self');
   }),
+  () => check('a passage taken over two paragraphs keeps the link to its book', async () => {
+    const { p, file, a } = await open('A river.'); await put(p, 'river.'); await beside(p);
+    const q = await p.evaluate(async () => {
+      const { rangeOf } = await import('/ui/reader/offsets.js');
+      const blocks = [...document.querySelectorAll('.desk-beside .column [data-block]')].filter(x => x._text);
+      const i = blocks.findIndex((b, i) => b._text.length > 100 && blocks[i + 1]?._text.length > 100);
+      const b = blocks[i], z = blocks[i + 1], at = b._text.lastIndexOf(' ', b._text.length - 36) + 1, to = z._text.indexOf(' ', 35);
+      const r = rangeOf(b, at, b._text.length), end = rangeOf(z, 0, to);
+      b.scrollIntoView({ block: 'center' }); r.setEnd(end.endContainer, end.endOffset);
+      const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+      return [b.dataset.block, z.dataset.block, b._text.slice(at).trim(), z._text.slice(0, to).trim()];
+    });
+    await p.keyboard.press('q');
+    await within(() => file().includes('ax-quote'), 'a saved quotation');
+    for (const part of ['block="' + q[0] + '"', 'through="' + q[1] + '"', q[2], q[3]]) ok(file().includes(part), file());
+    const result = await a.api('POST', '/api/scholar/quotations/verify', { markdown: file(), includeRecords: false });
+    ok(result.exact === 1, JSON.stringify(result));
+    await p.waitForSelector('.ed-from'); equal(await p.locator('.ed-from.changed').count(), 0);
+    await p.locator('.ed-from').click();
+    await p.waitForFunction(() => CSS.highlights.get('quoted')?.size === 2);
+    equal(await p.evaluate(() => [...CSS.highlights.get('quoted')].map(r => r.toString().replaceAll('\u00ad', '').replaceAll('\u00a0', ' ')).join('\n')), q.slice(2).join('\n'));
+  }),
   () => check('a long passage stands by itself, with the number of its source at its last word', async () => {
     const { p, file } = await open('The king answers.\n\nNext.'); await put(p, 'king answers.'); await beside(p); const words = await p.evaluate(() => { const b = [...document.querySelectorAll('.desk-beside .book .blk')].find((x) => x._text && x._text.split(/\s+/).length > 60 && !/\n/.test(x._text)); return [b.dataset.block, ...[0, 50].map((n) => b._text.split(/\s+/).slice(n, n + 5).join(' '))]; }); await choose(p, ...words); await p.keyboard.press('q');
     await within(() => file().includes(words[2]), 'in the file'); ok(/^The king answers\.\n\n> [^\n]+ \[@[\w-]+, “Introduction”\]<!-- ax-quote [^\n]*-->\n\nNext\.$/.test(file()), 'on its last line: ' + file()); await p.waitForSelector('.ed-from'); equal(await p.locator('.ed-from.changed').count(), 0, 'the book’s own words');

@@ -16,6 +16,7 @@ import { comingBack, getIt } from '../no-agent.js';
 import { fetchAgents, markInstalledSeen, newlyInstalled, setAgentTaken, takenIds, usableAgents } from '../yours.js';
 import { chosenModel, chosenModelLabel, closeModelPicker, openModelPicker } from '../models.js';
 import { PLACES, go, lastText, parse, redraw, trail } from '../router.js';
+import { navMode, setNavMode } from '../rail.js';
 import { paragraphs } from './notice.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
@@ -83,6 +84,7 @@ function look(host) {
     markChoice(mode, id);
   });
   const opens = choice('Opens at', [['morning', 'The morning page'], ['left', 'Where you stopped']], store.get('opens', 'morning'), id => { store.set('opens', id); markChoice(opens, id); });
+  const nav = choice('Navigation', [['top', 'Top'], ['left', 'Left']], navMode(), id => { setNavMode(id); markChoice(nav, id); });
   const faces = [];
   let current;
   const draw = () => {
@@ -118,7 +120,11 @@ function look(host) {
     button.classList.add('set-face'); faces.push(say);
     return line(label, button);
   });
-  host.append(slot, row, lines(together(line('Light', light), line('Read', mode), line('Opens at', opens)), together(...choices)));
+  const bar = choice('Bar beside chosen words', [['on', 'On'], ['off', 'Off']], store.get('studio.selectionBar', true) ? 'on' : 'off', id => {
+    store.set('studio.selectionBar', id === 'on');
+    markChoice(bar, id);
+  });
+  host.append(slot, row, lines(together(line('Light', light), line('Read', mode), line('Opens at', opens)), together(...choices), together(line('Navigation', nav)), together(line('Bar beside chosen words', bar))));
   draw();
   const stop = on('theme', draw);
   const leave = () => { list?.destroy(); stop(); };

@@ -26,6 +26,7 @@ import {
   todayIso,
   wordNumberToInt,
 } from './common.mjs';
+import { promotePlainChaptersInEpubDocs } from './plain-chapters.mjs';
 import {
   FORBIDDEN_TAGS,
   isElement,
@@ -1306,6 +1307,7 @@ function splitDocumentIntoSections(docData, fullPath, tocEntriesForFile, metaFla
   const validSections = rawSections.flatMap((sec) => {
     const wordsBefore = before; before += wordsIn(sec.items);
     const nonMeta = (items) => items.filter((it) => !/^(?:fn-inline|chapter-marker|list)$/.test(it.kind));
+    if (metaFlags.titleLeaf && sec.items[0]?.kind === 'h') return [sec];
     const ded = promoteHeadingOnlyDedication(sec.items, fullPath, sec.tocTitle, metaFlags);
     if (ded) {
       return [{ ...sec, items: ded.items, tocTitle: sec.tocTitle || ded.defaultTitle }];
@@ -1926,6 +1928,16 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
       flags.isEndnotesDoc = true;
     }
 
+    // A novel exported here has a separate title leaf, even without a byline.
+    // Its chapter number and name are the two lines of a single heading.
+    if (docData.bodyClasses.includes('novel-title-page') && docData.items[0]?.kind === 'h') flags.titleLeaf = true;
+    if (docData.bodyClasses.includes('novel-chapter')) {
+      const first = docData.items.findIndex(it => it.kind !== 'chapter-marker');
+      const number = docData.items[first];
+      if (number?.kind === 'p' && /^Chapter \d+$/.test(number.text) && docData.items[first + 1]?.kind === 'h') {
+        Object.assign(number, { kind:'h', tag:'h1', level:1 });
+      }
+    }
     extractedDocs.push({ spineItem, docData, flags });
   }
 
@@ -1958,7 +1970,16 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
   };
   captionsUnderPictures(extractedDocs.map((d) => d.docData));
   const ledTo = new Map([...tocByFile].map(([file, entries]) => [file, new Set(entries.map((e) => e.fragment || ''))]));
-  const plainLines = chaptersInPlainLines(extractedDocs, (file) => ledTo.get(file)) || chaptersInBoldLines(extractedDocs, chosenToc.flat.length) || chaptersInEastLines(extractedDocs, chosenToc.flat.length) || chaptersUnderDrawnTitles(extractedDocs);
+  const plainLines = chaptersInPlainLines(extractedDocs, (file) => ledTo.get(file))
+    || chaptersInBoldLines(extractedDocs, chosenToc.flat.length)
+    || chaptersInEastLines(extractedDocs, chosenToc.flat.length)
+    || chaptersUnderDrawnTitles(extractedDocs)
+    || promotePlainChaptersInEpubDocs(extractedDocs, {
+      title: title || '',
+      author: author || '',
+      subjects: subjects || [],
+      tocCount: chosenToc.flat.length,
+    });
 
   // 4. Split documents into sections, merging spine-chunk continuations
   let rawSections = [];
@@ -1986,7 +2007,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     for (let si = 0; si < sections.length; si++) {
       const sec = sections[si];
       sec.isBeforeBodymatter = !passedBodymatter;
-      if (plainLines && sec.leadingHeadings.length && VAGUE_RE.test(cleanHeadingTitle(sec.tocTitle))) sec.tocTitle = '';
+      if (plainLines && sec.leadingHeadings.length && (VAGUE_RE.test(cleanHeadingTitle(sec.tocTitle)) || (sec.tocTitle && sameTitle(sec.tocTitle) === sameTitle(title)))) sec.tocTitle = '';
       const index = rawSections.at(-1), within = inIndex(sec), goesOn = within && index && isIndex(index);
       if (within && !goesOn) {   // the first words of an index whose title has a leaf to itself
         const at = sec.tocAncestors.findIndex((a) => INDEX_RE.test(cleanHeadingTitle(a)));
@@ -2035,7 +2056,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
 
   for (const sec of rawSections) {
     const isBefore = !seenRealBody && (bodymatterPath ? sec.isBeforeBodymatter : true);
-    const matter = classifySectionMatter(sec, title, author, {
+    const matter = sec.metaFlags?.titleLeaf ? 'body' : classifySectionMatter(sec, title, author, {
       isBeforeBodymatter: isBefore,
       metaFlags: sec.metaFlags || {},
     });
@@ -2086,8 +2107,8 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
   // 6. Derive chapter headings & build unique IDs while strictly preserving reading order in filenames (001.json, 002.json, ...)
   const its = titleOf(title, author), own = halfTitles(orderedSections, its), levels = orderedSections.filter((s) => s.heads?.length && !its.own(s.heads[0].text)).map((s) => s.heads[0].level), usual = [...new Set(levels)].find((l) => levels.filter((x) => x === l).length * 2 > levels.length);
   const first = orderedSections.find((s) => s.matter !== 'back' && wordsIn(s.bodyItems) >= 100);
-  for (const [sec, is] of orderedSections.map((s) => [s, own(s)])) withoutHalfTitle(sec, is, { title: its, usual, first: sec === first });
-  const headingsInfo = orderedSections.map((sec, idx) => deriveChapterHeading(sec, idx + 1));
+  for (const [sec, is] of orderedSections.map((s) => [s, own(s)])) if (!sec.metaFlags?.titleLeaf) withoutHalfTitle(sec, is, { title: its, usual, first: sec === first });
+  const headingsInfo = orderedSections.map((sec, idx) => sec.metaFlags?.titleLeaf ? { title: sec.leadingHeadings[0] || title, label: '', explicitNumber: null } : deriveChapterHeading(sec, idx + 1));
   orderedSections.forEach((sec, i) => { const more = unsaidHeadings(sec, headingsInfo[i]); if (more.length) sec.bodyItems = [...more, ...sec.bodyItems]; });
 
   // Decide whether body chapters use explicit chapter numbers for their IDs (e.g. t-moby-dick-42)
@@ -2479,6 +2500,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
       n: i + 1,
       title: info.title,
       short: chapLabel || info.title,
+      ...(sec.metaFlags?.titleLeaf ? { titlePage: true } : {}),
       ...(chapLabel ? { label: chapLabel } : {}),
       matter: isBack ? 'back' : 'body',
       depth: sec.tocDepth || 0,
@@ -2549,7 +2571,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     if (INDEX_RE.test(cleanHeadingTitle(node.label))) { resolvedId ||= children.find((c) => c.textId)?.textId; children = []; }
     if (!resolvedId && children.length === 0) return null;
     return {
-      label: EDITIONS_RE.test(node.label) ? 'Other editions' : cleanHeadingTitle((plainLines && VAGUE_RE.test(cleanHeadingTitle(node.label)) && titles.get(resolvedId)) || called(pLower, node.fragment, node.label)) || 'Section',
+      label: EDITIONS_RE.test(node.label) ? 'Other editions' : cleanHeadingTitle((plainLines && (VAGUE_RE.test(cleanHeadingTitle(node.label)) || sameTitle(node.label) === sameTitle(title)) && titles.get(resolvedId)) || called(pLower, node.fragment, node.label)) || 'Section',
       ...(resolvedId ? { textId: resolvedId, chars: charsByTextId.get(resolvedId) ?? 0 } : {}),
       depth: node.depth || 0,
       ...(children.length ? { children } : {}),
@@ -2576,7 +2598,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
 
   // Resolve startTextId (first real body chapter, preferring OPF bodymatter if it landed in body)
   let startTextId = builtTexts[0].data.id;
-  if (bodymatterPath) {
+  if (bodymatterPath && !builtTexts[0].data.titlePage) {
     const bmId =
       (bodymatterFrag && fileFragToTextId.get(`${bodymatterPath}#${bodymatterFrag}`)) ||
       fileFirstTextId.get(bodymatterPath);
