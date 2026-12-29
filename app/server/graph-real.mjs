@@ -27,6 +27,7 @@ export const GRAPH_EDGE_KINDS = [
   'inferred',
   'bridges',
   'links',
+  'mentions',
 ];
 
 export const GRAPH_PROVENANCES = [
@@ -978,6 +979,7 @@ export function buildRealGraph(corpusData, opts = {}) {
   const linkedNotes = Array.isArray(A.linkedNotes) ? A.linkedNotes : [];
   const noteLinks = Array.isArray(A.noteLinks) ? A.noteLinks : [];
   const noteTermLinks = Array.isArray(opts.noteTermLinks) ? opts.noteTermLinks : [];
+  const noteMentionLinks = Array.isArray(opts.noteMentionLinks) ? opts.noteMentionLinks : [];
   const totalLinkedNotes = Number.isFinite(Number(opts.totalLinkedNotes))
     ? Math.max(linkedNotes.length, Math.trunc(Number(opts.totalLinkedNotes)))
     : linkedNotes.length;
@@ -1336,6 +1338,9 @@ export function buildRealGraph(corpusData, opts = {}) {
   for (const l of noteTermLinks) {
     if (l && l.targetId) markWorkForRef(l.targetId);
   }
+  for (const l of noteMentionLinks) {
+    if (l && l.targetId) markWorkForRef(l.targetId);
+  }
 
   // "Ground" is only for what would crowd the map: beyond 40 books, or beyond 12 books once a substantial
   // body of notes (> 60) or manuscripts is present. A new user with 10 unopened books, or 30 books and 1 note,
@@ -1670,6 +1675,9 @@ export function buildRealGraph(corpusData, opts = {}) {
   for (const l of noteTermLinks) {
     if (l && l.targetId && textById.has(l.targetId)) userTiedTextIds.add(l.targetId);
   }
+  for (const l of noteMentionLinks) {
+    if (l && l.targetId && textById.has(l.targetId)) userTiedTextIds.add(l.targetId);
+  }
   for (const c of manuscriptCitations) {
     if (c && c.textId && textById.has(c.textId)) userTiedTextIds.add(c.textId);
   }
@@ -1697,6 +1705,12 @@ export function buildRealGraph(corpusData, opts = {}) {
   for (let i = 0; i < noteTermLinks.length; i++) {
     const l = noteTermLinks[i];
     if (l && l.noteId) bumpNoteDeg(l.noteId);
+    if (l && l.targetId && l.targetId.startsWith('t-')) priorityTextIds.add(l.targetId);
+  }
+  for (let i = 0; i < noteMentionLinks.length; i++) {
+    const l = noteMentionLinks[i];
+    if (l && l.noteId) bumpNoteDeg(l.noteId);
+    if (l && l.targetId && l.targetId.startsWith('note:')) bumpNoteDeg(l.targetId);
     if (l && l.targetId && l.targetId.startsWith('t-')) priorityTextIds.add(l.targetId);
   }
 
@@ -2204,6 +2218,16 @@ export function buildRealGraph(corpusData, opts = {}) {
     if (srcIdx === undefined || tgtIdx === undefined) continue;
     const tgtLabel = nodes[tgtIdx].label || l.targetId;
     addEdge(srcIdx, tgtIdx, 'links', 0.85, 'human', 1, `Links to ${tgtLabel}`, null, true);
+  }
+
+  // Unlinked prose mentions of notes, books, and chapters (`kind: 'mentions'`, `provenance: 'human'`, `noteEdge: true`)
+  for (let i = 0; i < noteMentionLinks.length; i++) {
+    const l = noteMentionLinks[i];
+    if (!l || !l.noteId || !l.targetId || l.noteId === l.targetId) continue;
+    const srcIdx = byId[l.noteId];
+    const tgtIdx = resolveEnd(l.targetId);
+    if (srcIdx === undefined || tgtIdx === undefined || srcIdx === tgtIdx) continue;
+    addEdge(srcIdx, tgtIdx, 'mentions', 0.65, 'human', 1, l.why || '', null, true);
   }
 
   // Shared distinctive rare-term ties between linked notes and books or manuscript drafts (roll collapsed chapters up to their book)

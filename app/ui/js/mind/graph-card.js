@@ -29,6 +29,7 @@ const TIE = {
   recalls: 'recalls',
   drafts: 'drafts',
   links: 'links',
+  mentions: 'mentions',
   inferred: 'related',
   bridges: 'echoes',
 };
