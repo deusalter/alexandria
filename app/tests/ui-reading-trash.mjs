@@ -2,6 +2,7 @@ import { equal, ok, openReader } from './helpers/reader.mjs';
 import { readings } from './looks/reading-year.mjs';
 
 const t = await openReader(), { check } = t.runner;
+t.timezoneId = 'UTC';
 readings(t.dir, 7);
 
 await check('trimming minutes in place and removing a sitting both undo with one Step back', async () => {

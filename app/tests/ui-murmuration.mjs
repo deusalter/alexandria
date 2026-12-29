@@ -39,7 +39,7 @@ await murmurationSuite(async ({ check, page, open }) => {
     await page.rests();
   });
 
-  await check('pressing a name goes to its book, and Esc goes back to where you were', async () => {
+  await check('a right press on a name shows its book, and Esc goes back to where you were', async () => {
     const view = () => page.evaluate(() => JSON.stringify(window.graph.view())),
       before = await view(),
       { x, y, w, h } = (await page.names()).find(n => n.name === 'Lamplight');
@@ -50,8 +50,8 @@ await murmurationSuite(async ({ check, page, open }) => {
     await page.mouse.move(x + w / 2 + 1, y + h / 2);
     await page.rests();
     must((await page.evaluate(() => document.getElementById('gl').style.cursor)) === 'pointer', 'a name does not look as if it could be pressed');
-    await page.mouse.down();
-    await page.mouse.up();
+    await page.mouse.down({ button: 'right' });
+    await page.mouse.up({ button: 'right' });
     await page.waitForFunction(() => window.chosen);
     await page.rests();
     const chosen = await page.evaluate(() => window.chosen);
