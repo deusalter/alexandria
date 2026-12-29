@@ -145,12 +145,12 @@ async function behaves(name, browser) {
     await page.keyboard.press('Enter');
     await until(id => last('graph.open')?.id === id, id);
 
-    // Pressing: a node where it is drawn; the letters a page once answered are silent.
+    // Pressing: right press opens the card; single press opens directly (or zooms nearer first if < 6 px); the letters a page once answered are silent.
     await ask({ op: 'clear', back: false });
     await still();
-    const at = await page.evaluate(id => graph().graph.at(G.nodes.findIndex(n => n.id === id)), id);
+    let at = await page.evaluate(id => graph().graph.at(G.nodes.findIndex(n => n.id === id)), id);
     await page.evaluate(() => (heard.length = 0));
-    await page.mouse.click(at[0], at[1]);
+    await page.mouse.click(at[0], at[1], { button: 'right' });
     await until(() => last('graph.select')?.node);
     await page.keyboard.press('/');
     await page.keyboard.press('l');
@@ -158,6 +158,20 @@ async function behaves(name, browser) {
       !(await page.evaluate(() => [...graph().document.querySelectorAll('input')].some(i => i.offsetParent && i.getClientRects().length))),
       'the page opened its own search',
     );
+    await ask({ op: 'clear', back: false });
+    await still();
+    // Single press opens directly when >= 6 px on screen; if < 6 px on this small viewport, zooms nearer so the next press opens.
+    for (let tries = 0; tries < 3; tries++) {
+      at = await page.evaluate(id => graph().graph.at(G.nodes.findIndex(n => n.id === id)), id);
+      if (!at) break;
+      const beforeClick = await view();
+      await page.evaluate(() => (heard.length = 0));
+      await page.mouse.click(at[0], at[1]);
+      await still();
+      if (await page.evaluate(() => Boolean(last('graph.open')?.id))) break;
+      must(!near(await view(), beforeClick), `single press at ${JSON.stringify(at)} neither opened nor zoomed nearer`);
+    }
+    await until(() => last('graph.open')?.id);
 
     // Finding: by any of its words, accents or not.
     await ask({ op: 'find', text: node.title.toUpperCase() });
@@ -306,7 +320,7 @@ async function behaves(name, browser) {
     await still();
     const spot = await page.evaluate(id => graph().graph.at(G.nodes.findIndex(n => n.id === id)), mine.id);
     await page.evaluate(() => (heard.length = 0));
-    await page.mouse.click(...spot);
+    await page.mouse.click(...spot, { button: 'right' });
     await until(id => last('graph.select')?.node?.id === id, mine.id);
     await page.evaluate(() => graph().focus());
     await page.keyboard.press('Enter');
@@ -502,7 +516,7 @@ async function letsGo() {
     const see = () => seen.push(JSON.stringify([lit, book, mine.held]));
     await say({ op: 'go', id: 'note:a' });
     see();
-    app.pressed(1, 0, 0);
+    app.inspect(1, 0, 0);
     see();
     await say({ op: 'light', ids: ['other'] });
     await say({ op: 'go', id: 'note:a' });
