@@ -31,7 +31,7 @@ await chosenSuite(3, async ({ check, page, open, control, rests, press, letGo, v
         return window.__cloisonne.W.g.nodes.map((_, i) => i).filter(i => x(i) < w - 60).sort((a, b) => x(b) - x(a))[0];
       }, SIZE.width),
       there = () => page.evaluate(i => window.graph.at(i), pane);
-    await page.mouse.click(...(await there()));
+    await page.mouse.click(...(await there()), { button: 'right' });
     await control({ op: 'room', left: 0, top: 0, right: CARD, bottom: 0 });
     // slowly, so that the press comes midway on any computer
     await page.waitForFunction(() => {

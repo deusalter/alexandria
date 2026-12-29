@@ -94,10 +94,19 @@ await inLanes(runner.check, [/^(a page you are reading|files dropped|the keyboar
   await check('a file you stopped on its way stays out, also when you add another before it is there', async () => {
     let go; const held = new Promise((r) => { go = r; }), holds = async (route) => { if (route.request().url().includes('Stopped')) await held; await route.continue(); };
     await page.route('**/api/import/queue?**', holds); await files.setInputFiles(put('Stopped.md', words('Stopped'))); await reads(/^Adding…\s+Stop$/, 'the line');
-    await Promise.all([page.waitForResponse((r) => r.url().endsWith('/api/import/cancel-all')), page.locator('.adding .word', { hasText: 'Stop' }).click()]); await Promise.all([1, 2, 3, 4].map((n) => send(`Large before it ${n}`)));   // behind these it waits, so it is there when it is let go
-    await files.setInputFiles(put('After it.md', words('After it'))); await page.waitForTimeout(100); go(); const there = async (title) => (await works()).some((w) => w.title === title);
-    await waitForCondition(() => there('After it'), 'the one after it is not there', 20000); await waitForCondition(async () => !await line.isVisible() && (await queue()).length === 0, 'it goes on: ' + await line.innerText().catch(() => '')); await page.unroute('**/api/import/queue?**', holds); ok(!await there('Stopped'), 'it was added');
-    await without(/^Large /); await page.waitForTimeout(400);   // what comes later is told of by itself
+    const there = async title => (await works()).some(w => w.title === title);
+    try {
+      await page.locator('.adding .word', { hasText: 'Stop' }).click();
+      await files.setInputFiles(put('After it.md', words('After it')));
+      // Keep the first request outside the server until the second book is on the shelf.
+      await waitForCondition(() => there('After it'), 'the one after it is not there', 20000);
+      const late = page.waitForResponse(r => r.url().includes('queue?name=Stopped'));
+      go();
+      ok((await late).status() === 200, 'the stopped file entered the queue');
+      await waitForCondition(async () => !await line.isVisible() && (await queue()).length === 0, 'it goes on');
+      ok(!await there('Stopped'), 'it was added');
+    } finally { go(); await page.unroute('**/api/import/queue?**', holds); }
+    await page.waitForTimeout(400);   // what comes later is told of by itself
   });
   await check('elsewhere you are told when it is over, and nothing moves', async () => {
     await page.keyboard.press('4'); await page.waitForFunction(() => location.hash.startsWith('#human-memory') && !document.querySelector('#main .adding'));
@@ -140,11 +149,11 @@ await inLanes(runner.check, [/^(a page you are reading|files dropped|the keyboar
     await waitForCondition(async () => /^1 book added\.$/.test(await page.locator('#toast').innerText()), 'nothing is said', 15000); ok(await page.locator('#bs-note').isVisible(), 'the details were closed'); ok((await works()).some((w) => w.title === 'Dropped'), 'it is not there');
     await page.click('#bs-note'); await page.keyboard.type('Written after they came.'); await page.press('#bs-note', 'Tab'); await waitForCondition(async () => (await works()).some((w) => w.note === 'Written after they came.'), 'the note is not kept');
     await page.keyboard.press('Escape'); await waitForCondition(async () => /Written after they came/.test(await page.locator('.lib-hand').innerText()), 'the Library shows the book as it was before');
-    await page.getByRole('link', { name: 'Details' }).click(); await page.waitForSelector('#bs-note'); ok(await page.inputValue('#bs-note') === 'Written after they came.', 'and so do its details'); await page.keyboard.press('Escape'); await page.waitForSelector('.lib-lead .menu-word');
+    await page.locator('a.lib-about').click(); await page.waitForSelector('#bs-note'); ok(await page.inputValue('#bs-note') === 'Written after they came.', 'and so do its details'); await page.keyboard.press('Escape'); await page.waitForSelector('.lib-lead .menu-word');
   });
   await check('the keyboard stays on Read while the shelf is drawn again, and the list lies over the books', async () => {
-    await page.locator('.lib-hand .primary').focus(); const n = (await works()).length; await files.setInputFiles([put('Two more, one.md', words('Two more, one')), put('Two more, two.md', words('Two more, two')), path.join(dir, 'broken.epub')]);
-    await reads(/^1 not added$/, 'the line'); await waitForCondition(async () => await page.locator('.shelf [role=option]').count() === n + 2, 'they are not on the shelf'); await page.waitForTimeout(400); ok(await page.evaluate(() => document.activeElement.matches('.lib-hand .primary')), 'the keyboard is left nowhere');
+    await page.locator('.lib-hand .lib-about').focus(); const n = (await works()).length; await files.setInputFiles([put('Two more, one.md', words('Two more, one')), put('Two more, two.md', words('Two more, two')), path.join(dir, 'broken.epub')]);
+    await reads(/^1 not added$/, 'the line'); await waitForCondition(async () => await page.locator('.shelf [role=option]').count() === n + 2, 'they are not on the shelf'); await page.waitForTimeout(400); ok(await page.evaluate(() => document.activeElement.matches('.lib-hand .lib-about')), 'the keyboard is left nowhere');
     let more = n + 2; for (const at of ['.lib-hand a.word', '.lib-lead .menu-word:last-of-type button']) { await page.locator(at).focus(); more++; await files.setInputFiles(put(`Now ${more}.md`, words(`Now ${more}`))); await waitForCondition(async () => await page.locator('.shelf [role=option]').count() === more, 'it is not on the shelf'); await page.waitForTimeout(400); ok(await page.evaluate((at) => document.activeElement.matches(at), at), 'the keyboard has left ' + at); }
     await page.locator('.adding > .word').first().click(); ok(await page.evaluate(() => Number(getComputedStyle(document.querySelector('.lib-lead')).zIndex) > 20), 'a book can lie over it'); await rows.getByRole('button', { name: 'Leave it' }).click(); await waitForCondition(async () => !await line.isVisible(), 'the row stays');
   });
