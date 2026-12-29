@@ -1054,8 +1054,10 @@ export async function note(P, at) {
     if (document.visibilityState !== 'hidden') return;
     if (!safe() || (P.path && newPath())) {
       clearTimeout(timer);
+      const text = body.text();
+      const sig = P.path ? 'PUT:' + P.path + ':' + text : 'POST:' + P.folder + ':' + fileName(title.value) + ':' + text;
       if (P.path && newPath()) inTurn(() => rename(false, { keepOnFail: true }));
-      else save({ keepalive: true });
+      else if (keepaliveSent !== sig) save({ keepalive: true });
     }
   };
   addEventListener('beforeunload', onBeforeUnload);
