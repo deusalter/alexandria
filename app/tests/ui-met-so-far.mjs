@@ -16,7 +16,7 @@ const t = await openReader(['w-moby-dick']);
 const { check } = t.runner, panel = '.word-panel:not([hidden])', far = `${panel} .lw-far`;
 const rows = (p, at = far) => p.locator(`${at} .pp-row`).evaluateAll((all) => all.map((r) => [r.querySelector('.lw-where').textContent, r.querySelector('.pp-line').textContent]));
 const number = ([title]) => Number(/\d+/.exec(title)?.[0] || 0);
-const lookUp = async (p, block, word) => { await select(p, block, word); await p.click('.selbar .sel-more'); await p.click('.selbar button:text-is("Look up")'); await p.waitForSelector(`${panel} :is(.lw-entry, .lw-none, .lw-far)`); };
+const lookUp = async (p, block, word) => { await select(p, block, word); await p.click('.selbar button:text-is("Look up")'); await p.waitForSelector(`${panel} :is(.lw-entry, .lw-none, .lw-far)`); };
 const type = async (p, word) => { await p.keyboard.press('w'); await p.keyboard.type(word); await p.keyboard.press('Enter'); await p.waitForSelector(`${panel} :is(.lw-entry, .lw-none, .lw-far)`); };
 
 try {
