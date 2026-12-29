@@ -33,6 +33,17 @@ html[data-nav="left"] #main {
 html[data-nav="left"]:is([data-rail="over"], [data-rail-folded="true"]) #main {
   left: 0;
 }
+/* Match rail.js SMALL_W (1199px) / 900px overlay cutoffs synchronously on resize so #main never renders one frame narrow while waiting for the resize event. */
+@media (max-width: 1199px) {
+  html[data-nav="left"]:not([data-surface="reader"], [data-surface="studio"]) #main {
+    left: 0;
+  }
+}
+@media (max-width: 899px) {
+  html[data-nav="left"] #main {
+    left: 0;
+  }
+}
 html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]) .desk-host {
   overflow-x: clip;
 }
