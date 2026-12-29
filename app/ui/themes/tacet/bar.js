@@ -37,10 +37,10 @@ function buildActive(w, u, active, pal) {
     g.append(
       el('ellipse', { cx: nx, cy: 0, rx: 4.3, ry: 3.0, transform: `rotate(-22 ${nx} 0)`, fill: pal.vermilion }),
       el('path', {
-        d: `M ${nx + 6} -2 Q ${(nx + slurEnd) / 2} -10 ${slurEnd} -2`,
+        d: `M ${nx + 6} -1 Q ${(nx + slurEnd) / 2} -6.2 ${slurEnd} -1`,
         fill: 'none', stroke: pal.vermilion, 'stroke-width': '1.3', 'stroke-linecap': 'round',
       }),
-      el('circle', { cx: (nx + slurEnd) / 2, cy: -3, r: 1.1, fill: pal.vermilion, opacity: '0.72' }),
+      el('circle', { cx: (nx + slurEnd) / 2, cy: -1.8, r: 1.1, fill: pal.vermilion, opacity: '0.72' }),
     );
   } else {
     g.append(el('ellipse', { cx: Math.min(rx - 6, nx), cy: 0, rx: 4, ry: 2.8, fill: pal.vermilion }));
@@ -99,6 +99,10 @@ export function bar(host, ctx) {
         }));
       }
     }
+    svg.append(
+      el('line', { x1: rx, y1: y0, x2: rx, y2: y4, stroke: pal.ink, 'stroke-width': '0.75', opacity: night ? '0.28' : '0.24' }),
+      el('line', { x1: rx + 3, y1: y0, x2: rx + 3, y2: y4, stroke: pal.ink, 'stroke-width': '1.6', opacity: night ? '0.32' : '0.28' }),
+    );
   }
 
   // 2. Clean engraved barline section dividers (no tiny marks above Settings)

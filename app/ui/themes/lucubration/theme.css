@@ -1165,6 +1165,8 @@ html[data-nav="left"][data-theme=lucubration] #head {
 html[data-nav="left"][data-theme=lucubration][data-light=night] #head {
   background: #0D1026;
 }
+html[data-nav="left"][data-theme=lucubration] #places { border-bottom-color: transparent; }
+html[data-nav="left"][data-theme=lucubration] #tools { border-top-color: transparent; }
 html[data-nav="left"][data-theme=lucubration] #places .place.here { color: var(--accent); background: transparent; }
 html[data-nav="left"][data-theme=lucubration][data-light=night] #places .place.here { color: #F4D19B; }
 html[data-nav="left"][data-theme=lucubration] #places .place.here::after { display: none; }
