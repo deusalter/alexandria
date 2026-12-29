@@ -23,6 +23,10 @@ import {
 } from '../import-guard.mjs';
 import { keepNumbers } from './keep-numbers.mjs';
 import { placeMarks } from './place-marks.mjs';
+import {
+  demotePrintedTocHeadings,
+  promotePlainChapterHeadings,
+} from './plain-chapters.mjs';
 import { mendScanFaultsInBook } from './mend-scan.mjs';
 import { mendBrokenWordsInBook } from './mend-words.mjs';
 
@@ -1845,7 +1849,7 @@ export const SCENE_BREAK_TEXT_RE =
  *   blocks inside their H2 chapter.
  * - Else -> single chapter.
  */
-export function splitBlocksIntoChapters(items, { fallbackTitle = 'Untitled', explicitTitle = '' } = {}) {
+export function splitBlocksIntoChapters(items, { fallbackTitle = 'Untitled', explicitTitle = '', author = '', kind = '' } = {}) {
   const nonEmpty = items.filter((it) => {
     if (!it) return false;
     if (it.kind === 'break' || it.kind === 'image' || it.kind === 'table' || it.kind === 'fn-inline') return true;
@@ -1855,6 +1859,7 @@ export function splitBlocksIntoChapters(items, { fallbackTitle = 'Untitled', exp
   // Extract optional leading document title H1 if there is only one H1 in the whole document
   let detectedDocTitle = '';
   let working = nonEmpty;
+  demotePrintedTocHeadings(working);
   const h1Indices = [];
   for (let i = 0; i < working.length; i++) {
     if (working[i].kind === 'h' && working[i].level === 1) h1Indices.push(i);
@@ -1907,6 +1912,21 @@ export function splitBlocksIntoChapters(items, { fallbackTitle = 'Untitled', exp
   } else if (remainingH1 === 1 && remainingH2 === 0 && h3Count >= 2) {
     topLevel = 1;
     subLevel = 3;
+  }
+
+  // If no explicit multi-section heading split applies, try plain-paragraph chapter detection
+  // (printed TOC witness, repeated speaker/voice names in capitals, sequential numbered lines, or ALL-CAPS titles).
+  if (!topLevel) {
+    const promoted = promotePlainChapterHeadings(working, {
+      title: explicitTitle || detectedDocTitle || fallbackTitle,
+      author,
+      kind,
+      level: 2,
+    });
+    if (promoted) {
+      topLevel = 2;
+      subLevel = 0;
+    }
   }
 
   // If no multi-section heading split applies, return a single chapter
