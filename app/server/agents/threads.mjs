@@ -1181,7 +1181,9 @@ export async function previewConversationOutbound(
         ctx: { workId: knowsCtx.workId },
         thread: existing,
       });
-  const memoryEntries = knowsCtx.isBook && mode !== 'quick' ? filterMemoryForHorizon(rawMemory, knowsCtx) : rawMemory;
+  const memoryEntries = knowsCtx.isBook && mode !== 'quick'
+    ? filterMemoryForHorizon(rawMemory, { ...knowsCtx, thisBookOnly: Boolean(explainSpec) })
+    : rawMemory;
 
   const anchorForPreview = resolvedAnchor
     ? {
@@ -1567,7 +1569,9 @@ export async function runConversationTurn(
         ctx: { workId: knowsCtx.workId },
         thread: existingThread,
       });
-  const relevantMemory = knowsCtx.isBook && !isQuick ? filterMemoryForHorizon(rawMemory, knowsCtx) : rawMemory;
+  const relevantMemory = knowsCtx.isBook && !isQuick
+    ? filterMemoryForHorizon(rawMemory, { ...knowsCtx, thisBookOnly: Boolean(explainSpec) })
+    : rawMemory;
   const anchorForPreview = resolvedAnchor
     ? {
         ...await pointedAtNow(resolvedArchiveDir, resolvedAnchor),
@@ -1669,6 +1673,7 @@ export async function runConversationTurn(
       place: resolvedPlace,
       state: safeState,
       given: archiveLines,
+      knowsCtx: safeKnowsCtx,
     });
     if (clientAdvertisesArchiveVerbs && safeState.supportedVerbs.includes('draft.aim')) archiveContext = `${archiveContext}\nToday is ${dayOf(Date.now())}.`.trim();
   }

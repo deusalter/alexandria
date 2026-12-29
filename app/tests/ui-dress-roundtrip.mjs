@@ -105,7 +105,7 @@ try {
   docx.break=/Windward[\s\S]*?<w:br\b[\s\S]*?Leeward/.test(xml.slice(xml.indexOf('Windward'),xml.indexOf('Leeward')+7));
   report.word = docx;
   const returned=(await parseDraftBuffer(word,'Shore.docx')).chapters[0].text;
-  const paired=source.replace('*Windward  \nLeeward*','*Windward*  \n*Leeward*').replace('*Breakwater','*Breakwater*')
+  const paired=source.replace('*Breakwater','*Breakwater*')
     .replace('_Cockle_','*Cockle*').replace('<i>Harbour</i>','*Harbour*').replace('<b>Lantern</b>','**Lantern**').replace('<mark>Sunrise</mark>','==Sunrise==');
   assert.ok(returned.includes(paired),returned);
   assert.ok((await take('markdown')).toString().includes(source));
