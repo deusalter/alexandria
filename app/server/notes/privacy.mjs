@@ -211,6 +211,18 @@ export async function isFolderAllowedForAgents(archiveDir, folderPath) {
   return evaluateAgentAccess(doc, folderPath, { isFolder: true }).allowed;
 }
 
+/** Whether the folder or note named by a `note-folder:` or `note:` ref exists on disk right now. */
+export async function isFiledRefPresent(archiveDir, ref) {
+  if (ref === 'note-folder:.') return true;
+  const isFolder = ref.startsWith('note-folder:');
+  const isNote = ref.startsWith('note:');
+  if (!isFolder && !isNote) return true;
+  const rel = ref.slice(ref.indexOf(':') + 1);
+  if (!rel) return isFolder;
+  const root = safeResolve(archiveDir, 'memory', 'notes');
+  return (await onDisk(root, rel)).length > 0;
+}
+
 /**
  * List note-specific privacy rules (folders & individual notes). What an older rule closes that lost the spaces around its
  * name stands there as well, under the name it has.
@@ -221,7 +233,9 @@ export async function getNotesPrivacy(archiveDir) {
     const [kind] = /^note(?:-folder)?:/.exec(x.ref) || [];
     for (const its of kind ? await closedBy(archiveDir, x.ref, doc, read) : []) if (looseRef(kind + its) === looseRef(x.ref) && sameName(kind + its) !== sameName(x.ref)) doc.items.push({ ...x, ref: kind + its, label: its });
   }
-  const excludedFolders = doc.items
+  const visible = async (x) => !x.fromRename || (await isFiledRefPresent(archiveDir, x.ref));
+  const visibleItems = (await Promise.all(doc.items.map(async (x) => ((await visible(x)) ? x : null)))).filter(Boolean);
+  const excludedFolders = visibleItems
     .filter((x) => x.ref.startsWith('note-folder:'))
     .map((x) => ({
       folder: x.ref === 'note-folder:.' ? '' : x.ref.slice('note-folder:'.length),
@@ -237,7 +251,7 @@ export async function getNotesPrivacy(archiveDir) {
       allowAgents: true,
       added: x.added,
     }));
-  const excludedNotes = doc.items
+  const excludedNotes = visibleItems
     .filter((x) => x.ref.startsWith('note:'))
     .map((x) => ({
       path: x.ref.slice('note:'.length),
@@ -290,6 +304,11 @@ export async function setFoldersAgentAccess(archiveDir, entries) {
         for (const [key, x] of allowMap) if (sameName(x.ref) === name) allowMap.delete(key);
         itemsMap.set(name, { ref, kind: 'note-folder', label, added: today });
       } else {
+        for (const [k, x] of [...itemsMap]) {
+          if (typeof x.fromRename === 'string' && sameName(x.fromRename) === name && !(await isFiledRefPresent(archiveDir, x.ref))) {
+            itemsMap.delete(k);
+          }
+        }
         allowMap.set(openedName(ref), { ref, kind: 'note-folder', label, added: today });
       }
     }
@@ -385,6 +404,11 @@ export async function setEntityAgentAccess(archiveDir, entries) {
         // A rule that names its files was made by you, for an entry that is there.
         if (prevItem && !prevItem.files && !(/^note(-folder)?:/.test(ref) && (await isOfTwo(archiveDir, ref, doc)))) {
           itemsMap.delete(name);
+          for (const [k, x] of [...itemsMap]) {
+            if (typeof x.fromRename === 'string' && sameName(x.fromRename) === name && !(await isFiledRefPresent(archiveDir, x.ref))) {
+              itemsMap.delete(k);
+            }
+          }
           changed = true;
         }
         if (allowMap.delete(openedName(ref))) changed = true;
@@ -392,7 +416,7 @@ export async function setEntityAgentAccess(archiveDir, entries) {
         const opened = [...allowMap].filter(([, x]) => sameName(x.ref) === name);
         for (const [key] of opened) if (allowMap.delete(key)) changed = true;
         const nextLabel = label || ref, had = prevItem || opened[0]?.[1];
-        if (!prevItem || prevItem.ref !== ref || prevItem.kind !== kind || prevItem.label !== nextLabel) {
+        if (!prevItem || prevItem.fromRename || prevItem.ref !== ref || prevItem.kind !== kind || prevItem.label !== nextLabel) {
           itemsMap.set(name, {
             ref,
             kind,
@@ -515,16 +539,53 @@ export function movedRules({ items, allow }, fromRel, toRel, isFolder, stays = f
     const kind = isFolder && ['note-folder:', 'note:'].find((x) => name(ref).startsWith(name(`${x}${fromRel}/`)));
     return kind ? `${kind}${toRel}/${restOf(ref, fromRel)}` : ref;
   };
-  const list = (rules, name) => {
+  const atTo = isFolder && sameName(fromRel) !== sameName(toRel) ? isWithin(toRel, true, sameName) : () => false;
+  const dedupe = (rules, name) => {
+    const out = new Map();
+    for (const x of rules) {
+      const k = name(x.ref);
+      const prev = out.get(k);
+      if (!prev || (prev.fromRename && !x.fromRename)) out.set(k, x);
+    }
+    return [...out.values()];
+  };
+  // Drop any prior rename marker on the destination path so moving an open folder onto it stays open.
+  const baseItems = items.filter((x) => !(x.fromRename && atTo(x.ref)));
+  const movedFrom = new Map();
+  let changed = baseItems.length !== items.length;
+  const shutRaw = baseItems.map((x) => {
+    const ref = now(x.ref, sameName);
+    if (ref !== x.ref) {
+      changed = true;
+      movedFrom.set(sameName(x.ref), { old: x, toRef: ref });
+      const { fromRename: _drop, ...rest } = x;
+      return { ...rest, ref, label: ref.slice(ref.indexOf(':') + 1) };
+    }
+    if (typeof x.fromRename === 'string') {
+      const nextTarget = now(x.fromRename, sameName);
+      if (nextTarget !== x.fromRename) {
+        changed = true;
+        return { ...x, fromRename: nextTarget };
+      }
+    }
+    return x;
+  });
+  const shut = changed ? dedupe(shutRaw, sameName) : items;
+  const keepOld = stays || (isFolder && sameName(fromRel) !== sameName(toRel));
+  const left = keepOld
+    ? [...movedFrom.values()]
+      .filter(({ old }) => !shut.some((y) => sameName(y.ref) === sameName(old.ref)))
+      .map(({ old, toRef }) => (stays ? old : { ...old, fromRename: toRef }))
+    : [];
+  const listAllow = (rules) => {
     const next = rules.map((x) => {
-      const ref = now(x.ref, name);
+      const ref = now(x.ref, openedName);
       return ref === x.ref ? x : { ...x, ref, label: ref.slice(ref.indexOf(':') + 1) };
     });
     if (next.every((x, i) => x === rules[i])) return rules;
     return next.filter((x, i) => next.findIndex((y) => y.ref === x.ref) === i);
   };
-  const shut = list(items, sameName), left = stays ? items.filter((x) => !shut.some((y) => y.ref === x.ref)) : [];
-  return { items: left.length ? [...shut, ...left] : shut, allow: list(allow, openedName) }; // a permission goes along with the one it names
+  return { items: left.length ? dedupe([...shut, ...left], sameName) : shut, allow: listAllow(allow) };
 }
 
 /** New rules for the copies that a sync program made of the note `from`, when its own rule goes elsewhere with it. */
@@ -603,7 +664,7 @@ function rulesAfter(was, fromRel, toRel, isFolder, left, stays) {
   // The rule goes with the note; copies a sync program made of it that stay behind stay private.
   if (!isFolder && doc.items.some((x) => sameName(x.ref) === own)) items.push(...copiesLeft({ items, allow: moved.allow }, fromRel, left));
 
-  const same = moved.allow === was.allow && items.length === was.items.length && (moved.items === was.items || items.every((x) => was.items.some((y) => y.ref === x.ref)));
+  const same = moved.allow === was.allow && items.length === was.items.length && (moved.items === was.items || items.every((x) => was.items.some((y) => y.ref === x.ref && (y.fromRename || false) === (x.fromRename || false))));
   return same ? was : { ...doc, items, allow: moved.allow };
 }
 
