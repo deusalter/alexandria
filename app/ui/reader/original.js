@@ -76,8 +76,39 @@ export function makeOriginal(o) {
     else if (k === '+' || k === '=') size_(1); else if (k === '-') size_(-1); else if (k === 'Escape' && !scan) close(); else return false;
     return true;
   }
-  let rolled = 0, at = 0;
-  stage.addEventListener('wheel', (e) => { const d = Math.sign(e.deltaY), t = performance.now(); if (!d || e.ctrlKey || !far(d) || t - at < 420) { rolled = 0; return; } rolled += e.deltaY; if (Math.abs(rolled) >= 160) { rolled = 0; at = t; go(n + d, d); } }, { passive: true });
+  let rolled = 0, rolledAt = -1e4, turnedDir = 0, lastWheelAt = -1e4, lastDelta = 0, trackpad = false, padLocked = false, pinchAcc = 0;
+  stage.addEventListener('wheel', (e) => {
+    if (e.ctrlKey) {
+      e.preventDefault();
+      pinchAcc += e.deltaY;
+      if (Math.abs(pinchAcc) >= 24) { const step = pinchAcc < 0 ? 1 : -1; pinchAcc = 0; size_(step); }
+      return;
+    }
+    const unit = [1, 32, stage.clientHeight || 600][e.deltaMode] || 1;
+    const dx = e.deltaX * unit, dy = e.deltaY * unit;
+    if (!dy || Math.abs(dx) > Math.abs(dy)) return;
+    const d = dy > 0 ? 1 : -1, t = performance.now();
+    if (!far(d)) { rolled = 0; padLocked = false; return; }
+    const gap = t - lastWheelAt, abs = Math.abs(dy), prevDir = lastDelta > 0 ? 1 : lastDelta < 0 ? -1 : 0, reversed = prevDir !== 0 && d !== prevDir;
+    if (gap >= 360 || (gap >= 160 && (!padLocked || (Math.abs(lastDelta) <= 24 && abs >= Math.abs(lastDelta) * 1.4)))) { rolled = 0; trackpad = false; padLocked = false; lastDelta = 0; }
+    const stepped = e.deltaMode !== 0 || (e.deltaX === 0 && abs >= 80 && Number.isInteger(e.deltaY) && (abs % 50 === 0 || abs % 60 === 0) && (!lastDelta || gap >= 30));
+    if (reversed) { rolled = 0; padLocked = false; }
+    if (stepped && !trackpad) {
+      lastWheelAt = t; lastDelta = dy; rolled = 0; rolledAt = t; turnedDir = d; padLocked = true;
+      go(n + d, d);
+      return;
+    }
+    trackpad = true;
+    const freshPush = padLocked && !reversed && gap > 90 && abs > Math.abs(lastDelta) * 1.6 && abs >= 24;
+    if (freshPush) { padLocked = false; rolled = 0; }
+    lastWheelAt = t; lastDelta = dy;
+    if (padLocked) return;
+    rolled += dy;
+    if (Math.abs(rolled) >= 120 && (d !== turnedDir || t - rolledAt > 220)) {
+      rolled = 0; rolledAt = t; turnedDir = d; padLocked = true;
+      go(n + d, d);
+    }
+  }, { passive: false });
 
   function setScan(next) {
     const want = !!next;
