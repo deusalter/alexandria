@@ -19,6 +19,7 @@ import { go, lastText, openTarget, redraw } from './router.js';
 import { textZoom } from './scale.js';
 import { state } from './state.js';
 import { store } from './store.js';
+import { coming, currentTheme, slot } from './themes.js';
 
 const KEY_MODE = 'nav';
 const KEY_FOLDED = 'nav.folded';
@@ -165,6 +166,116 @@ let deferredRailDraw = false;
 let drawingRail = false;
 let edgeGuardTimer = 0;
 let savedRailW = 0;
+let faceFrame = 0;
+let lastFaceSig = '';
+let lastFaceTheme = '';
+
+function clearRailFace(head = document.getElementById('head')) {
+  if (faceFrame) { cancelAnimationFrame(faceFrame); faceFrame = 0; }
+  lastFaceSig = '';
+  lastFaceTheme = '';
+  document.getElementById('rail-face')?.replaceChildren();
+  if (!head) return;
+  for (const prop of ['--rail-active-y', '--rail-active-top', '--rail-active-h', '--rail-active-end', '--rail-places-y', '--rail-tools-y']) {
+    head.style.removeProperty(prop);
+  }
+}
+
+function drawRailFace() {
+  if (!isLeft() || !isRailOpen()) return;
+  const head = document.getElementById('head');
+  if (!head) return;
+  const hr = head.getBoundingClientRect();
+  const w = Math.round(hr.width), h = Math.round(hr.height);
+  if (w <= 0 || h <= 0) return;
+  const html = document.documentElement;
+  const theme = currentTheme();
+  const themeId = state.theme || html.dataset.theme || '';
+  const light = state.light || html.dataset.light || 'day';
+  const u = parseFloat(getComputedStyle(html).getPropertyValue('--u')) || 1;
+  const placesEl = document.getElementById('places');
+  const hereEl = document.getElementById('rail-here');
+  const toolsEl = document.getElementById('tools');
+  const activeEl = placesEl?.querySelector('.place.here') || null;
+  const pr = placesEl?.getBoundingClientRect();
+  const rr = hereEl?.getBoundingClientRect();
+  const tr = toolsEl?.getBoundingClientRect();
+  let active = null;
+  if (activeEl) {
+    const ar = activeEl.getBoundingClientRect();
+    if (ar.height > 0) {
+      const rg = document.createRange();
+      rg.selectNodeContents(activeEl);
+      const tx = rg.getBoundingClientRect();
+      const top = Math.round(ar.top - hr.top);
+      const bottom = Math.round(ar.bottom - hr.top);
+      active = {
+        top,
+        bottom,
+        mid: Math.round((top + bottom) / 2),
+        height: Math.round(ar.height),
+        textLeft: tx.width > 0 ? Math.round(tx.left - hr.left) : Math.round(ar.left - hr.left + 20),
+        textRight: tx.width > 0 ? Math.round(tx.right - hr.left) : Math.round(ar.left - hr.left + 90),
+        text: activeEl.textContent?.trim() || '',
+      };
+    }
+  }
+  const places = { top: pr ? Math.round(pr.top - hr.top) : 56, bottom: pr ? Math.round(pr.bottom - hr.top) : 230 };
+  const here = { top: rr ? Math.round(rr.top - hr.top) : places.bottom, bottom: rr ? Math.round(rr.bottom - hr.top) : h - 56 };
+  const tools = { top: tr ? Math.round(tr.top - hr.top) : h - 56 };
+
+  if (active) {
+    head.style.setProperty('--rail-active-y', active.mid + 'px');
+    head.style.setProperty('--rail-active-top', active.top + 'px');
+    head.style.setProperty('--rail-active-h', active.height + 'px');
+    head.style.setProperty('--rail-active-end', active.textRight + 'px');
+  } else {
+    head.style.removeProperty('--rail-active-y');
+    head.style.removeProperty('--rail-active-top');
+    head.style.removeProperty('--rail-active-h');
+    head.style.removeProperty('--rail-active-end');
+  }
+  head.style.setProperty('--rail-places-y', places.bottom + 'px');
+  head.style.setProperty('--rail-tools-y', tools.top + 'px');
+
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const surface = state.route?.surface || '';
+  const sig = `${themeId}|${light}|${surface}|${w}|${h}|${u.toFixed(2)}|${active ? `${active.top}:${active.bottom}:${active.textLeft}:${active.textRight}` : ''}|${places.bottom}|${tools.top}|${reducedMotion ? 1 : 0}`;
+  if (sig === lastFaceSig) return;
+
+  let face = document.getElementById('rail-face');
+  if (!face) {
+    face = document.createElement('div');
+    face.id = 'rail-face';
+    face.setAttribute('aria-hidden', 'true');
+    head.prepend(face);
+  }
+  if (!theme?.slots?.bar) {
+    if (face.childNodes.length) face.replaceChildren();
+    lastFaceTheme = themeId;
+    lastFaceSig = sig;
+    return;
+  }
+  const wait = coming('bar');
+  if (wait) {
+    if (lastFaceTheme !== themeId && face.childNodes.length) face.replaceChildren();
+    wait.then(() => { if (isLeft() && isRailOpen() && state.theme === themeId) queueRailFace(); }, () => {});
+    return;
+  }
+  const sameTheme = lastFaceTheme === themeId;
+  if (!sameTheme && face.childNodes.length) face.replaceChildren();
+  slot('bar', face, { w, h, u, light, night: light === 'night', surface, reducedMotion, active, places, here, tools, sameTheme });
+  lastFaceTheme = themeId;
+  lastFaceSig = sig;
+}
+
+function queueRailFace() {
+  if (faceFrame || !isLeft() || !isRailOpen()) return;
+  faceFrame = requestAnimationFrame(() => {
+    faceFrame = 0;
+    drawRailFace();
+  });
+}
 
 function isRailInteractionBusy(host = document.getElementById('rail-here')) {
   if (!host) return false;
@@ -336,6 +447,7 @@ export function syncRailState() {
     html.style.removeProperty('--rail-peek-w');
     peeking = false;
     if (head) head.inert = finderOpen;
+    clearRailFace(head);
     syncStampPlacement(false);
     syncLibraryLeadButtons(false);
     releaseLibraryAdd();
@@ -430,6 +542,7 @@ export function syncRailState() {
   } else if (nowOpen && !wasOpen) {
     requestAnimationFrame(() => syncRailFades());
   }
+  if (nowOpen) queueRailFace();
 }
 
 export function setNavMode(next) {
@@ -1363,7 +1476,10 @@ export function drawRailContext({ background = false } = {}) {
     else if (surface === 'settings') drawSettingsRail(host);
     else if (surface === 'morning') drawMorningRail(host);
     else redrawRail(host, [], { force: true });
-    if (isRailOpen()) requestAnimationFrame(() => syncRailFades(host));
+    if (isRailOpen()) {
+      requestAnimationFrame(() => syncRailFades(host));
+      queueRailFace();
+    }
   } finally {
     drawingRail = false;
   }
@@ -1441,6 +1557,7 @@ export function initRail() {
       resizeHandle?.setAttribute('aria-valuenow', String(clamped));
       if (save) store.set(KEY_WIDTH, clamped);
     }
+    if (isRailOpen()) queueRailFace();
     if (notify) requestAnimationFrame(() => dispatchEvent(new Event('resize')));
   }
   if (savedRailW >= RAIL_MIN_W) applyRailWidth(savedRailW);
@@ -1739,16 +1856,20 @@ export function initRail() {
     }
   }, true);
 
-  // Watch html/body class transitions (full-book, only-page, graph-wide, chrome-quiet, desktop-fullscreen).
+  // Watch html/body class transitions (full-book, only-page, graph-wide, chrome-quiet, desktop-fullscreen) and theme/light swaps.
   const syncSoon = () => {
     syncRailState();
-    if (isRailOpen()) requestAnimationFrame(() => syncRailFades());
+    if (isRailOpen()) {
+      requestAnimationFrame(() => syncRailFades());
+      queueRailFace();
+    }
   };
-  new MutationObserver(syncSoon).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+  new MutationObserver(syncSoon).observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme', 'data-light'] });
   new MutationObserver(syncSoon).observe(document.body, { attributes: true, attributeFilter: ['class'] });
   addEventListener('resize', () => { refreshZoom(); syncSoon(); }, { passive: true });
-  on('route', refreshZoom);
-  on('theme', refreshZoom);
+  on('route', () => { refreshZoom(); if (isRailOpen()) queueRailFace(); });
+  on('theme', () => { refreshZoom(); if (isRailOpen()) queueRailFace(); });
+  document.fonts?.ready?.then(() => { if (isLeft() && isRailOpen()) queueRailFace(); });
   const railHere = document.getElementById('rail-here');
   if (railHere) {
     railHere.addEventListener('scroll', (e) => {

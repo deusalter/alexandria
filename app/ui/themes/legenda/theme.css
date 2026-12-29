@@ -885,3 +885,15 @@ html[data-theme=legenda] .book p.drop.own-letter::first-letter { color: transpar
 html[data-theme=legenda] .mind .ns-title { line-height: 1.28; padding-block: calc(4 * var(--u, 1px)); }
 html[data-theme=legenda] .db-date b { margin-bottom: calc(6 * var(--u, 1px)); }
 html[data-theme=legenda] .fi-title { margin-top: calc(10 * var(--u, 1px)); line-height: 1.18; }
+
+/* Left navigation bar face (bar.js): hand-hatched bestiary pencil ribbon & wet blue fathom mark. */
+html[data-nav="left"][data-theme=legenda] #head {
+  background-color: var(--ground);
+  border-right: 1px solid color-mix(in srgb, var(--rule) 90%, transparent);
+}
+html[data-nav="left"][data-theme=legenda] #places .place.here { color: var(--ink); background: transparent; }
+html[data-nav="left"][data-theme=legenda][data-light=night] #places .place.here { color: #F0EAE0; }
+html[data-nav="left"][data-theme=legenda] #places .place.here::after { display: none; }
+@media (forced-colors: active) {
+  html[data-nav="left"][data-theme=legenda] #places .place.here::after { display: block; }
+}

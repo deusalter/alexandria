@@ -440,16 +440,23 @@ try {
     await page.locator('.read-foot button.foot-pages:has-text("Pages")').click();
     await page.waitForSelector('.book.scrolled .blk', { timeout: 15000 });
     await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
+    await page.waitForTimeout(250);
 
-    // Hover-peek overlays without moving text
+    // Hover-peek overlays without moving text (track the same visible paragraph node across peek)
     const foldedBefore = await page.evaluate(() => {
-      const r = document.querySelector('.book .blk').getBoundingClientRect();
+      const el = [...document.querySelectorAll('.book .blk')].find((b) => {
+        const r = b.getBoundingClientRect();
+        return r.top >= 0 && r.bottom <= window.innerHeight && r.height > 10;
+      }) || document.querySelector('.book .blk');
+      window.__peekBlk = el;
+      const r = el.getBoundingClientRect();
       return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) };
     });
     await page.mouse.move(2, 420);
     await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true', null, { timeout: 2500 });
     const duringPeek = await page.evaluate(() => {
-      const r = document.querySelector('.book .blk').getBoundingClientRect();
+      const r = (window.__peekBlk?.isConnected ? window.__peekBlk : document.querySelector('.book .blk')).getBoundingClientRect();
+      delete window.__peekBlk;
       return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) };
     });
     assert.deepEqual(duringPeek, foldedBefore, 'hover-peek in scrolled Reader must move 0px of text');
@@ -1020,26 +1027,29 @@ try {
   });
 
   await runner.check('At 2560x1440 and 1280x800 in Proof night, wordmark stands whole and Search / Ask / Settings stay on one line', async () => {
-    await page.evaluate(() => { window.AX.userSetTheme('proof', { quiet: true }); window.AX.setLight('night'); });
-    for (const [vw, vh] of [[2560, 1440], [1280, 800]]) {
-      await page.setViewportSize({ width: vw, height: vh });
-      await page.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
-      const geo = await page.evaluate(() => {
-        const wm = document.querySelector('#head .wordmark');
-        const tools = ['#to-search', '#ask', '#to-settings'].map(s => document.querySelector(s)?.getBoundingClientRect());
-        return {
-          wmText: wm?.textContent?.trim() || '',
-          wmScroll: wm ? Math.ceil(wm.scrollWidth) : 0,
-          wmClient: wm ? Math.ceil(wm.clientWidth) : 0,
-          tops: tools.map(r => r ? Math.round(r.top) : -1),
-          bottoms: tools.map(r => r ? Math.round(r.bottom) : -1),
-        };
-      });
-      assert.equal(geo.wmText, 'Alexandria');
-      assert.ok(geo.wmScroll <= geo.wmClient + 1, `Proof night ${vw}x${vh} wordmark truncated: ${JSON.stringify(geo)}`);
-      assert.ok(Math.max(...geo.tops) - Math.min(...geo.tops) <= 2, `Proof night ${vw}x${vh} #tools wrapped onto two lines: ${JSON.stringify(geo)}`);
+    try {
+      await page.evaluate(() => { window.AX.userSetTheme('proof', { quiet: true }); window.AX.setLight('night'); });
+      for (const [vw, vh] of [[2560, 1440], [1280, 800]]) {
+        await page.setViewportSize({ width: vw, height: vh });
+        await page.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
+        const geo = await page.evaluate(() => {
+          const wm = document.querySelector('#head .wordmark');
+          const tools = ['#to-search', '#ask', '#to-settings'].map(s => document.querySelector(s)?.getBoundingClientRect());
+          return {
+            wmText: wm?.textContent?.trim() || '',
+            wmScroll: wm ? Math.ceil(wm.scrollWidth) : 0,
+            wmClient: wm ? Math.ceil(wm.clientWidth) : 0,
+            tops: tools.map(r => r ? Math.round(r.top) : -1),
+            bottoms: tools.map(r => r ? Math.round(r.bottom) : -1),
+          };
+        });
+        assert.equal(geo.wmText, 'Alexandria');
+        assert.ok(geo.wmScroll <= geo.wmClient + 1, `Proof night ${vw}x${vh} wordmark truncated: ${JSON.stringify(geo)}`);
+        assert.ok(Math.max(...geo.tops) - Math.min(...geo.tops) <= 2, `Proof night ${vw}x${vh} #tools wrapped onto two lines: ${JSON.stringify(geo)}`);
+      }
+    } finally {
+      await page.setViewportSize({ width: 1920, height: 1080 });
     }
-    await page.setViewportSize({ width: 1920, height: 1080 });
   });
 
   await runner.check('Folded in Reader, a new mark changes nothing in #rail-here until the bar opens, then shows the new mark', async () => {
