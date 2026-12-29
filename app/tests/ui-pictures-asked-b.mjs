@@ -35,6 +35,7 @@ await askedFor(async at => {
     ]);
     await page.waitForFunction(() => window.alexandria.log.at(-1).status !== 'sent');
     must((await page.evaluate(() => window.alexandria.log.at(-1).status)) === 'applied', 'the graph refuses it');
+    // Back restored Cloisonn?. Our next choice must win both now and on reload.
     await choose('Murmuration');
     await page.goto(`${srv.baseUrl}/ui/index.html?nohint#graph`); // without “fresh”, which forgets
     await shows('Murmuration', 'murmuration');
