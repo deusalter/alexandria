@@ -102,4 +102,43 @@ await studioSuite(({ t, check, open, here, within }) => [
     await p.waitForSelector('.tb-plan-conflict', { state: 'hidden' });
     await p.close();
   }),
+
+  () => check('entering Studio Dashboard and unparking into Write avoids duplicate asked, suggestions, plans, styles, and templates fetches', async () => {
+    const a = await t.archive({
+      title: 'Quiet Entry',
+      chapters: [
+        { n: 1, title: 'Low Water', text: makeChapter(1, 3) },
+        { n: 2, title: 'High Water', text: makeChapter(2, 3) },
+      ],
+    });
+    const ctx = await t.context({ viewport: { width: 1280, height: 800 } });
+    const p = t.watch(await ctx.newPage());
+    const apiCalls = [];
+    p.on('request', (req) => {
+      const u = new URL(req.url());
+      if (u.pathname.startsWith('/api/')) apiCalls.push(`${req.method()} ${u.pathname}`);
+    });
+    await p.goto(`${a.base}/ui/index.html?theme=proof&light=night&nohint#library`, { timeout: 45000 });
+    await p.waitForSelector('.page.library .shelf', { timeout: 15000 });
+    await p.waitForTimeout(200);
+
+    apiCalls.length = 0;
+    await p.evaluate((ms) => window.AX.go(`#studio/${ms}/home`), t.MS);
+    await p.waitForSelector('.page.studio-table .tb-sheet', { timeout: 15000 });
+    await p.waitForTimeout(800);
+    const count = (path) => apiCalls.filter((c) => c === path).length;
+    equal(count(`GET /api/manuscripts/${t.MS}/asked`), 1, `Dashboard must fetch /asked once, got ${JSON.stringify(apiCalls)}`);
+    equal(count(`GET /api/manuscripts/${t.MS}/suggestions`), 1, `Dashboard must fetch /suggestions once, got ${JSON.stringify(apiCalls)}`);
+    equal(count('GET /api/templates'), 0, `Dashboard warm-park must not fetch /templates, got ${JSON.stringify(apiCalls)}`);
+    equal(count('GET /api/styles'), 0, `Dashboard warm-park must not fetch /styles, got ${JSON.stringify(apiCalls)}`);
+
+    apiCalls.length = 0;
+    await p.locator('.tb-open-hit, .tb-sheet-open').first().click();
+    await p.waitForFunction(() => !!window.AX.state.page?.view, null, { timeout: 10000 });
+    await p.waitForTimeout(300);
+    equal(count(`GET /api/manuscripts/${t.MS}/asked`), 0, `Unparking Write must reuse Dashboard /asked, got ${JSON.stringify(apiCalls)}`);
+    equal(count(`GET /api/manuscripts/${t.MS}/suggestions`), 0, `Unparking Write must reuse Dashboard /suggestions, got ${JSON.stringify(apiCalls)}`);
+    equal(count(`GET /api/manuscripts/${t.MS}/plans`), 1, `Unparking Write must fetch /plans at most once, got ${JSON.stringify(apiCalls)}`);
+    await p.close();
+  }),
 ]);

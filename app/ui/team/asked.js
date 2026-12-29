@@ -221,7 +221,21 @@ export function makeAsked(room) {
   const owed = []; let later = 0; async function kept() { if (!owed.length) { if (list.some((r) => shown(r) && r.found?.some((f) => f.state === 'open'))) { clearTimeout(later); later = setTimeout(load, 400); } return; } const by = Map.groupBy(owed.splice(0), ([a]) => a); for (const [a, l] of by) await room.api('POST', `${url}/${a}/beside`, { only: l.map((x) => x[1]) }).catch(() => {}); room.waiting(); load(); }
 
   /** When you come from a note, you came for a place. */
-  async function start() { const w = arrived(room.id); if (w?.found) body.open(w.id, w.found); await load(); const r = w && list.find((x) => x.id === w.id); if (!r || dead) return; if (w.found) return there(r, w.at); mine.add(r.id); mark(); go(r, w.at); all(r); }
+  async function start(seed = null) {
+    const w = arrived(room.id);
+    if (w?.found) body.open(w.id, w.found);
+    if (Array.isArray(seed)) {
+      list = seed;
+      mark();
+      draw();
+    } else {
+      await load();
+    }
+    const r = w && list.find((x) => x.id === w.id);
+    if (!r || dead) return;
+    if (w.found) return there(r, w.at);
+    mine.add(r.id); mark(); go(r, w.at); all(r);
+  }
 
   const watch = ViewPlugin.fromClass(class { update(u) { if (u.selectionSet && !u.docChanged) whole = null; if (u.docChanged && u.transactions.some((t) => t.annotation(structural))) queueMicrotask(() => { if (!dead) { mark(); soon(); } }); else if (u.docChanged || u.selectionSet || u.viewportChanged || u.geometryChanged) soon(); } });
   const press = EditorView.domEventHandlers({ mousedown(e, view) { const el = !e.button && e.target.closest?.('.ed-cut'); if (!el) return false; e.preventDefault(); view.dispatch({ selection: { anchor: view.posAtDOM(el) } }); view.focus(); return true; } });
