@@ -126,7 +126,9 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .nc-find::-webkit-search-cancel-button { display: none; }
 .nc-top.nc-top-move { flex-direction: column; align-items: stretch; gap: var(--s-2); height: auto; padding: var(--s-2) 0; }
 .nc-moving { flex: none; min-width: 0; font: var(--t-2)/1.35 var(--f-label); overflow-wrap: anywhere; white-space: normal; }
-.nc-move-acts { display: flex; align-items: center; gap: var(--s-2); }
+.nc-move-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+.nc-move-acts .mbt { padding: 0 var(--s-2); }
+.nc-move-acts .mbt.main { padding: 0 var(--s-3); }
 .nc-top.nc-top-move .mbt:last-child { margin-right: 0; }
 .nc-head { position: relative; min-width: 0; }
 .nc-picked { display: flex; align-items: center; gap: var(--s-1); padding: var(--s-2) 0; border-bottom: 1px solid var(--rule); font: var(--t-2)/1 var(--f-label); }
