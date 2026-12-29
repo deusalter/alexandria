@@ -9,7 +9,7 @@ import { closed, NOTES, struck } from '../../ui/desk/withheld.js';
 import { folded, hasWhatWasTold, isAboutThePerson, readsInto, saidOf, speaksOfTheWriter, standsIn } from './about-you.mjs';
 import { closedNames, definitionsIn, withoutNames } from './closed-names.mjs';
 import { readAllowedLinkedNote } from './linked-notes.mjs';
-import { matchExclusion, resolveAnchorRef } from './privacy.mjs';
+import { matchExclusion, passageRule, resolveAnchorRef } from './privacy.mjs';
 
 const blockText = (b) => (typeof b?.text === 'string' ? b.text : (b?.lines || []).map((l) => (typeof l === 'string' ? l : l?.text || '')).join('\n'));
 const noteText = (f) => (f.paragraphs || []).join('\n\n');
@@ -49,7 +49,7 @@ async function placeAt(archiveDir, ref, { exclusions, archiveMap, archive }) {
     if (p) return shut(p.id, { workId: w.id, kind: 'passage' }) ? null : { workId: w.id, title: w.title, text: String(p.text || ''), printed: true, living: ofTheLiving(w), all: `${w.title} ${w.author}` };
   }
   const a = (all.annotations || []).find((x) => x.id === ref);
-  if (!a || shut(a.id, { workId: a.workId, textId: a.textId, kind: 'note' }) || (a.target && shut(a.target, { workId: a.workId, textId: a.textId }))) return null;
+  if (!a || shut(a.id, { workId: a.workId, textId: a.textId, kind: 'note' }) || passageRule(a, id => shut(id, { workId: a.workId, textId: a.textId }))) return null;
   return { workId: a.workId, text: String(a.note || ''), yours: true };
 }
 

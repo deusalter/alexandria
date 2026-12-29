@@ -45,7 +45,7 @@ try {
     await waitInPage(page, async () => (await import('/ui/js/archive.js')).A.memories.some((m) => m.text?.join().includes('It is there.')));
     for (const date of [null, older]) {
       await page.goto('about:blank'); await page.goto(srv.baseUrl + page_ + (date ? '/h-' + date : '')); await page.waitForSelector('.p-days'); const was = await size(date);
-      if (date) await page.locator(`.db-day[data-date="${date}"] .sheet p`).click(); await page.locator(`.db-day${date ? `[data-date="${date}"]` : '.today'} .sheet textarea`).waitFor();
+      await page.locator(`.db-day${date ? `[data-date="${date}"]` : '.today'} .sheet p`).click(); await page.locator(`.db-day${date ? `[data-date="${date}"]` : '.today'} .sheet textarea`).waitFor();
       await page.keyboard.press('Control+End'); await page.keyboard.press('Enter'); await page.keyboard.press('Enter'); await page.keyboard.type('One more line.');
       await waitForCondition(async () => (await size(date))[0] !== was[0], 'the dot has not heard of it', 8000); await page.waitForTimeout(500); const now = await size(date);
       must(now[0] >= was[0] + 10 && now[0] < was[0] + 40, `${date || 'today'}: ${was[0]} letters, and then ${now[0]}`);
