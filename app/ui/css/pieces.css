@@ -55,7 +55,7 @@
 /* One floating leaf at the chosen words (js/leaf.js): shared by word lookup, quick questions, and Explain. */
 .at-leaf {
   position: fixed; z-index: 42; margin: 0; box-sizing: border-box;
-  display: flex; flex-direction: column;
+  display: flex; flex-direction: column; overflow: hidden;
   background: var(--leaf-paper, var(--leaf)); color: var(--ink); --soft: var(--ink-soft);
   border: var(--rule-w, 1px) var(--rule-style, solid) color-mix(in srgb, var(--ink) 22%, var(--rule));
   box-shadow: 0 calc(8 * var(--u)) calc(26 * var(--u)) color-mix(in srgb, #000 16%, transparent);
@@ -101,7 +101,7 @@ html[data-light=night] .at-leaf { box-shadow: 0 calc(12 * var(--u)) calc(34 * va
 .at-leaf > .lf-head > .lf-close:hover, .at-leaf > .lf-head > .lf-close:focus-visible { color: var(--ink); background: var(--wash-1); }
 
 .at-leaf > .lf-body {
-  flex: 1; min-height: 0; overflow: hidden auto; outline: none; scrollbar-width: thin;
+  flex: 1; min-height: 0; box-sizing: border-box; overflow: hidden auto; outline: none; scrollbar-width: thin;
   padding: var(--s-3) var(--s-4);
   scroll-padding: var(--s-4) 0 var(--s-5);
 }
@@ -127,6 +127,13 @@ html[data-light=night] .at-leaf { box-shadow: 0 calc(12 * var(--u)) calc(34 * va
 .at-leaf.lf-untitled > .lf-body {
   padding-inline-end: calc(var(--control-h, 36px) + var(--s-2) + var(--s-3));
   min-height: calc(var(--control-h, 36px) + 2 * var(--s-2));
+}
+.at-leaf > .lf-body[data-scroll-top] { --lf-mt: var(--s-4); }
+.at-leaf > .lf-body[data-scroll-bottom] { --lf-mb: var(--s-5); }
+.at-leaf > .lf-body:is([data-scroll-top], [data-scroll-bottom]) {
+  --lf-m: linear-gradient(transparent, #000 var(--lf-mt, 0px), #000 calc(100% - var(--lf-mb, 0px)), transparent);
+  -webkit-mask-image: var(--lf-m);
+  mask-image: var(--lf-m);
 }
 
 /* Calm overlays (js/overlay.js): GPU-only (transform + opacity), timed from the theme's --m-1, --m-2 and --ease.
