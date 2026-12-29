@@ -439,6 +439,13 @@ html[data-nav="left"] .ph-setup {
 }
 .ph-band[hidden] { display: none; }
 .ph-band-label { font-style: italic; font-size: clamp(16px, 1.05vw, 20px); color: var(--ground-soft, var(--ink-soft)); padding-top: 2px; }
+.ph-looks-label { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.ph-looks-more {
+  font-style: normal; font-family: var(--f-label, var(--f-text, "Newsreader", Georgia, serif));
+  font-size: var(--t-2, 14px); color: var(--ground-soft, var(--ink-soft));
+  text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 1px;
+}
+.ph-looks-more:hover { color: var(--ground-ink, var(--ink)); }
 .ph-sources { display: flex; flex-direction: column; }
 .ph-sources-list { display: flex; flex-direction: column; }
 .ph-sources-list.is-open { max-height: min(10.5vh, 80px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding-right: 4px; }
@@ -570,6 +577,7 @@ html[data-nav="left"] .ph-setup {
 
 @media (max-width: 760px) {
   .ph-band { grid-template-columns: 1fr; gap: 8px; }
+  .ph-looks-label { flex-direction: row; align-items: baseline; justify-content: space-between; }
   .ph-looks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 

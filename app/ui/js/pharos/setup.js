@@ -82,7 +82,13 @@ export function mountPharosSetup(host, { warm = false, onBack, onOpenLibrary, on
     head,
     h('div', { class: 'ph-band' }, h('div', { class: 'ph-band-label' }, 'On this computer'), sourcesBox),
     agentsBand,
-    h('div', { class: 'ph-band ph-band-looks' }, h('div', { class: 'ph-band-label' }, 'The look'), looksGrid),
+    h('div', { class: 'ph-band ph-band-looks' },
+      h('div', { class: 'ph-band-label ph-looks-label' },
+        h('span', null, 'The look'),
+        h('a', { class: 'ph-looks-more', href: '#settings/look', onclick: () => { leavingForImport = true; } }, 'More'),
+      ),
+      looksGrid,
+    ),
     foot,
   );
   if (warm) {
