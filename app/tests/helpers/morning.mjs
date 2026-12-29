@@ -311,10 +311,10 @@ try {
     p = await start('2027-06-02T10:00:00Z', '#library'); await p.evaluate(() => import('/ui/js/store.js').then(({ store }) => store.set('last.note', { path: 'Sea/Nowhere.md', at: 4 }))); await again(p); assert.match(await text(p, '.mn-writing .mn-of'), /^The Keeper/); await p.context().close();
   });
   await runner.check('and so may one of your days; and a sentence you left the Studio with at once is there', async () => {
-    const words = '.mn-writing .mn-words', again = async (p) => { await p.keyboard.press('Alt+0'); await stands(p); }, p = await start('2027-06-03T20:00:00Z', '#human-memory');
+    const words = '.mn-writing .mn-words', again = async (p) => { await p.keyboard.press('Alt+0'); await stands(p); }, p = await start('2027-06-03T20:00:00Z', '#human-memory/daybook');
     await p.locator('.today .db-write').click(); await p.keyboard.type('Fog all day. Who lit the lamp before he came?'); await again(p);
     assert.equal(await text(p, words), 'Who lit the lamp before he came?'); assert.equal(await text(p, '.mn-writing .mn-of'), await p.evaluate(async () => (await import('/ui/js/archive.js')).date('2027-06-03'))); assert.ok(!(await p.locator('.mn-question').allTextContents()).join().includes('Who lit the lamp'), 'the same words stand on it twice');
-    await p.evaluate(() => { location.hash = '#human-memory'; }); await p.locator('.today .sheet-end').click(); await p.waitForSelector('.today .md-edit:focus'); await p.keyboard.type('Nobody has **ever** asked'); await again(p); assert.equal(await text(p, words), 'Nobody has ever asked');
+    await p.evaluate(() => { location.hash = '#human-memory/daybook'; }); await p.locator('.today .sheet-end').click(); await p.waitForSelector('.today .md-edit:focus'); await p.keyboard.type('Nobody has **ever** asked'); await again(p); assert.equal(await text(p, words), 'Nobody has ever asked');
     await p.click('.mn-writing'); await p.waitForFunction(() => location.hash === '#human-memory/h-2027-06-03');
     // In the Studio: words put in all at once, and gone before the caret's place would have been kept.
     await p.evaluate((id) => { location.hash = '#studio/' + id; }, ms.id); await p.waitForSelector('.cm-content'); await p.click('.cm-content .cm-line:last-child'); await p.keyboard.press('Control+End'); await p.keyboard.type('. He slept.'); await p.waitForTimeout(400);
