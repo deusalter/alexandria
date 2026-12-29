@@ -52,6 +52,7 @@ export const nowMade = path => (made = path),
 
 const levels = new Map(); // folder → what is in it, as last read
 let allFolderList = null; // cached list of every folder path for the move picker
+let recentCache = null; // cached newest notes so tree renders synchronously with zero scroll jump
 let hasAnyNotes = null;
 export const knownHasNotes = () => hasAnyNotes;
 export const hasDaybookEntries = () => A.memories.length > 0 || A.annotations.some(a => a.date && (a.note || '').trim());
@@ -68,6 +69,7 @@ on('route', () => {
 /** One folder has changed, or any of them may have. */
 export const forget = folder => {
   firstFolder = null;
+  recentCache = null;
   if (folder == null) { levels.clear(); hasAnyNotes = null; }
   else levels.delete(folder);
   allFolderList = null;
@@ -929,13 +931,13 @@ export function column(P) {
           ? null
           : keyedEl('day:words', h('a', { class: 'nc-day' + (day === 'words' ? ' on' : ''), href: HOME + '/words', 'aria-current': day === 'words' ? 'page' : null }, 'Words')),
         moving ? null : keyedEl('hr:root', h('hr')),
+        moving || P.newest ? null : keyedEl('recent', h('div', { class: 'nc-recent' })),
         tree,
         moving ? null : keyedEl('make:folder', b('New folder', () => newFolder(P, ''), 'nc-make')),
         moving ? null : keyedEl('make:obsidian', h('a', { class: 'mbt nc-make', href: HOME + '/movein', 'aria-current': day === 'movein' ? 'page' : null }, 'From Obsidian')),
-        P.folder || moving || P.newest ? null : keyedEl('recent', h('div', { class: 'nc-recent' })),
       ].filter(Boolean),
     );
-    if (!P.folder && !moving && !P.newest) recent(list.querySelector('.nc-recent'), root, mine);
+    if (!moving && !P.newest) recent(list.querySelector('.nc-recent'), mine);
     P.unfold?.(list);
     hideShortLeaders();
     P.syncSelection();
@@ -962,17 +964,35 @@ export function column(P) {
       }
     }
   }
-  /** The notes you wrote on last, in any folder. */
-  async function recent(box, at, mine) {
-    const got = await ask('/api/notes/list', { kind: 'note', sort: 'updated', limit: 8 }).catch(() => null),
-      here = new Set(at.notes.map(n => n.path)),
-      notes = ((got && got.notes) || []).filter(n => isNote(n.path) && !here.has(n.path));
+  /** The notes you wrote on last, in any folder (visible even when inside a folder, excluding only the open note). */
+  async function recent(box, mine) {
+    if (!box) return;
+    const paint = (raw) => {
+      if (!box.isConnected) return;
+      const notes = (raw || []).filter(n => isNote(n.path) && n.path !== P.path).slice(0, 3);
+      const prevH = box.offsetHeight;
+      if (!notes.length) {
+        box.replaceChildren();
+      } else {
+        settle(box, [
+          h('h3', null, 'Recent'),
+          ...notes.map(n => h('a', {
+            class: 'nc-note',
+            href: toNote(n.path),
+            title: n.folder ? `${n.title || stem(n.path)} — ${n.folder}` : (n.title || stem(n.path)),
+          }, n.title || stem(n.path))),
+        ]);
+      }
+      const nextH = box.offsetHeight;
+      if (list && list.scrollTop > 0 && nextH !== prevH) {
+        list.scrollTop = Math.max(0, list.scrollTop + (nextH - prevH));
+      }
+    };
+    if (recentCache) paint(recentCache);
+    const got = await ask('/api/notes/list', { kind: 'note', sort: 'updated', limit: 6 }).catch(() => null);
     if (!got || mine !== turn || !box.isConnected) return;
-    if (!notes.length) return box.replaceChildren();
-    settle(box, [
-      h('h3', null, 'Recent'),
-      ...notes.map(n => h('a', { class: 'nc-note', href: toNote(n.path) }, n.title || stem(n.path), h('small', null, n.folder.split('/').pop()))),
-    ]);
+    recentCache = (got.notes || []).filter(n => isNote(n.path));
+    paint(recentCache);
   }
   async function results(q, mine) {
     const scoped = !!searchFolder && !searchAll;

@@ -206,6 +206,7 @@ export async function authenticateContext(ctx, srv) {
 }
 
 const serverTokensByBaseUrl = new Map();
+const activeServers = new Set();
 
 export async function startRealServer({ archiveDir, port = 0, keepArchive = false, env = process.env } = {}) {
   if (!fs.existsSync(SERVER_ENTRY)) {
@@ -220,6 +221,8 @@ export async function startRealServer({ archiveDir, port = 0, keepArchive = fals
     env,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  activeServers.add(proc);
+  proc.once('exit', () => activeServers.delete(proc));
   let stderr = '';
   proc.stderr.on('data', d => { stderr += d.toString(); });
 
@@ -327,6 +330,20 @@ export async function launchBrowser({ args = [] } = {}) {
       '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
       '--disable-backgrounding-occluded-windows', '--hide-scrollbars', ...args,
     ],
+  });
+  let closing = false;
+  const realClose = browser.close.bind(browser);
+  browser.close = (...closeArgs) => {
+    closing = true;
+    return realClose(...closeArgs);
+  };
+  browser.on('disconnected', () => {
+    if (closing) return;
+    for (const p of activeServers) {
+      try { if (p.exitCode === null) p.kill(); } catch {}
+    }
+    console.error('FAIL browser closed from outside');
+    process.exit(1);
   });
   await routeInForce(browser);
   return process.env.CI ? bePatient(browser) : browser;

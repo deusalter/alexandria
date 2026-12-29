@@ -548,11 +548,32 @@ export function savedScroll(r) {
 const leftAt = w => { const id = store.get('last.' + w.id, null), t = known(id); return t ? (t.workId === w.id ? t : null) : isChapter(id) ? { id } : null; };
 /** How many chapters a book has. The page need not have been given them all. */
 export const chapterCount = w => w.chapterCount || (w.anchorTexts || []).length;
+/** The chapter of a manuscript you wrote in last, or its first chapter. */
+export function lastChapterOf(w) {
+  if (!w) return null;
+  const chapters = w.chapters || [];
+  if (!chapters.length) return null;
+  const saved = store.get('place.' + w.id, null);
+  const placeN = saved && (!saved.kind || saved.kind === 'chapter') ? Number(saved.n) : 0;
+  if (Number.isInteger(placeN) && placeN > 0) {
+    const found = chapters.find(c => Number(c.n) === placeN);
+    if (found) return found;
+  }
+  const lastStudio = String(store.get('last.studio', '') || '');
+  if (lastStudio.startsWith(w.id + '/')) {
+    const n = Number(lastStudio.slice(w.id.length + 1));
+    if (Number.isInteger(n) && n > 0) {
+      const found = chapters.find(c => Number(c.n) === n);
+      if (found) return found;
+    }
+  }
+  return firstChapterOf(w) || chapters[0] || null;
+}
 /** Where opening a book or a manuscript goes: where you left it, or its start, also when you have read it to its end. */
 export function openTarget(id) {
   const w = id && A.get(id);
   if (!w) return null;
-  if (id.startsWith('ms-')) { const ch = firstChapterOf(w); return '#studio/' + (ch ? ch.id : id); }
+  if (id.startsWith('ms-')) { const ch = lastChapterOf(w); return '#studio/' + (ch ? ch.id : id); }
   return '#reader/' + id + (through(w) ? '?from=start' : '');   // the Reader opens a book where you left it
 }
 export function openLabel(w) {
