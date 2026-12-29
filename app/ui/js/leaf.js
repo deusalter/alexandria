@@ -65,6 +65,69 @@ export function openLeaf(o = {}) {
   }
   const from = o.from !== undefined ? o.from : document.activeElement;
   let isOpen = true, expanded = false, dragged = false, chosenSide = null, sideLocked = false, dragPos = null;
+  const asideItems = new Set();
+
+  function restoreAside() {
+    for (const item of asideItems) {
+      item.classList.remove('leaf-aside', 'leaf-shifted');
+      item.style.removeProperty('--leaf-dy');
+    }
+    asideItems.clear();
+  }
+
+  function syncMarginAside() {
+    restoreAside();
+    if (!isOpen || !el.isConnected || el.hidden) return;
+    const lr = el.getBoundingClientRect();
+    if (lr.width <= 0 || lr.height <= 0) return;
+    const pad = 10;
+    const foot = document.querySelector('.reading-host .read-foot');
+    const footRect = foot && !foot.hidden && !document.body.classList.contains('book-away') ? foot.getBoundingClientRect() : null;
+    const footTop = footRect && footRect.height > 0 ? footRect.top - 10 : innerHeight - 12;
+    for (const margin of document.querySelectorAll('.book .margin')) {
+      const mr = margin.getBoundingClientRect();
+      if (mr.width <= 0 && !margin.children.length) continue;
+      if (mr.width > 0 && (mr.left >= lr.right + pad || mr.right <= lr.left - pad)) continue;
+      const kids = [...margin.children]
+        .filter((c) => !c.hidden && c !== el && !c.contains(el) && !c.classList.contains('is-sign-open') && !c.matches('.dlg, .ex-card'))
+        .map((c) => ({ el: c, r: c.getBoundingClientRect() }))
+        .filter(({ r }) => r.width > 0 && r.height > 0 && r.left < lr.right + pad && r.right > lr.left - pad)
+        .sort((a, b) => a.r.top - b.r.top);
+      if (!kids.length) continue;
+      const hitIndices = [];
+      for (let i = 0; i < kids.length; i++) {
+        const { r } = kids[i];
+        if (r.top < lr.bottom + pad && r.bottom > lr.top - pad) hitIndices.push(i);
+      }
+      if (!hitIndices.length) continue;
+      // Try shifting overlapping items (and any below them) cleanly beneath the leaf if the stack still fits above the foot.
+      const firstHit = hitIndices[0];
+      let cursor = lr.bottom + 12;
+      const plan = [];
+      let fits = true;
+      for (let i = firstHit; i < kids.length; i++) {
+        const k = kids[i];
+        const nextTop = Math.max(k.r.top, cursor);
+        if (nextTop + k.r.height > footTop) { fits = false; break; }
+        if (nextTop > k.r.top + 0.5) plan.push({ el: k.el, dy: nextTop - k.r.top });
+        cursor = nextTop + k.r.height + 10;
+      }
+      if (fits && plan.length) {
+        for (const p of plan) {
+          const z = p.el.currentCSSZoom || 1;
+          p.el.style.setProperty('--leaf-dy', Math.round(p.dy / z) + 'px');
+          p.el.classList.add('leaf-shifted');
+          asideItems.add(p.el);
+        }
+      } else {
+        for (const i of hitIndices) {
+          const item = kids[i].el;
+          item.classList.add('leaf-aside');
+          asideItems.add(item);
+        }
+      }
+    }
+  }
 
   const titleEl = h('div', { class: 'lf-title' });
   const closeBtn = h('button', {
@@ -242,6 +305,7 @@ export function openLeaf(o = {}) {
       el.style.left = x + 'px';
       el.style.top = y + 'px';
       syncScrollFade();
+      syncMarginAside();
       return;
     }
 
@@ -256,6 +320,7 @@ export function openLeaf(o = {}) {
       el.style.setProperty('--lf-oy', '0%');
       el.style.setProperty('--lf-from-y', '-8px');
       syncScrollFade();
+      syncMarginAside();
       return;
     }
 
@@ -298,6 +363,7 @@ export function openLeaf(o = {}) {
         chosenSide = side;
         if (populated) sideLocked = true;
         syncScrollFade();
+        syncMarginAside();
       };
 
       if (rects.length) {
@@ -435,7 +501,39 @@ export function openLeaf(o = {}) {
         chosenSide = 'margin';
         if (populated) sideLocked = true;
         syncScrollFade();
+        syncMarginAside();
         return;
+      }
+    }
+
+    // When facing pages have no outer margin >= 190 px, stand over the facing page (never covering the paragraph being read).
+    if (o.preferFacing && isSpread) {
+      const rawAnc = typeof o.anchor === 'function' ? o.anchor() : o.anchor;
+      const spansBoth = Boolean(rawAnc?.otherPage || (anc.left < mid - gap && anc.right > mid + gap));
+      if (!spansBoth) {
+        const fLeft = ancOnLeft ? mid + EDGE : Math.max(vp.left, hRect.left + EDGE);
+        const fRight = ancOnLeft ? Math.min(vp.right, hRect.right - EDGE) : mid - EDGE;
+        if (fRight - fLeft >= MIN_W) {
+          el.classList.remove('is-narrow');
+          const fw = Math.round(clamp(prefW, Math.min(MIN_W, fRight - fLeft), fRight - fLeft));
+          el.style.width = fw + 'px';
+          const snapped = applyMaxHeight(fullCap, sc);
+          const actualH = Math.min(el.offsetHeight || naturalH, snapped);
+          const inset = Math.round(Math.min(24 * sc, Math.max(0, (fRight - fLeft - fw) / 2)));
+          const x = ancOnLeft ? Math.round(fLeft + inset) : Math.round(fRight - fw - inset);
+          const y = Math.round(clamp(box.top + Math.round(12 * sc), box.top, Math.max(box.top, box.bottom - actualH)));
+          el.style.left = x + 'px';
+          el.style.top = y + 'px';
+          el.dataset.side = 'facing';
+          el.style.setProperty('--lf-ox', ancOnLeft ? '0%' : '100%');
+          el.style.setProperty('--lf-oy', '0%');
+          el.style.setProperty('--lf-from-y', '-6px');
+          chosenSide = 'facing';
+          if (populated) sideLocked = true;
+          syncScrollFade();
+          syncMarginAside();
+          return;
+        }
       }
     }
 
@@ -460,6 +558,7 @@ export function openLeaf(o = {}) {
         chosenSide = side;
         if (populated) sideLocked = true;
         syncScrollFade();
+        syncMarginAside();
         return true;
       };
 
@@ -607,6 +706,7 @@ export function openLeaf(o = {}) {
     el.style.setProperty('--lf-oy', side === 'below' ? '0%' : '100%');
     el.style.setProperty('--lf-from-y', side === 'below' ? '-8px' : '8px');
     syncScrollFade();
+    syncMarginAside();
   }
 
   function syncFallbackFade() {
@@ -638,6 +738,7 @@ export function openLeaf(o = {}) {
     dragPos = { x, y, bottom: y + hNow, aboveAnchor: Boolean(anc && y + hNow <= anc.top + 2) };
     el.style.left = x + 'px';
     el.style.top = y + 'px';
+    syncMarginAside();
   });
   const endDrag = (e) => {
     if (!drag || (e && e.pointerId !== drag.id)) return;
@@ -715,6 +816,7 @@ export function openLeaf(o = {}) {
   }
 
   function cleanup() {
+    restoreAside();
     cancelAnimationFrame(railRaf);
     document.removeEventListener('keydown', onDocKey);
     railObserver.disconnect();

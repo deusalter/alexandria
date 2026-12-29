@@ -1502,6 +1502,12 @@ html :is(.ex-card, .ex-leaf, .ex-leaf > .lf-body):focus { outline: none !importa
 }
 .ex-foot[hidden] { display: none; }
 .ex-leaf > .lf-foot { flex-direction: column; align-items: stretch; gap: var(--s-2); }
+.at-leaf.ex-leaf.is-narrow > .lf-head { padding: var(--s-2) var(--s-2) var(--s-1) var(--s-3); }
+.at-leaf.ex-leaf.is-narrow > .lf-body { padding: var(--s-2) var(--s-3); font-size: var(--t-2); line-height: 1.48; }
+.at-leaf.ex-leaf.is-narrow > .lf-foot { padding: var(--s-2) var(--s-3); }
+.at-leaf.ex-leaf.is-narrow .ex-acts { flex-wrap: wrap; gap: var(--s-1) var(--s-3); }
+.at-leaf.ex-leaf.is-narrow .ex-follow { flex-basis: 100%; }
+.at-leaf.ex-leaf.is-narrow .ex-sig { font-size: var(--t-1); flex-wrap: wrap; }
 .ex-acts { display: flex; align-items: center; gap: var(--s-3); width: 100%; }
 :is(.ex-more, .ex-keep) {
   appearance: none; border: 0; background: none; padding: var(--s-1) 0;
