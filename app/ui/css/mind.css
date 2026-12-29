@@ -1380,9 +1380,10 @@ html :is(.ex-card, .ex-leaf, .ex-leaf > .lf-body):focus { outline: none !importa
 .ex-sig-btn { appearance: none; border: 0; background: none; padding: 0; margin: 0; text-align: left; cursor: pointer; }
 .ex-sig-btn:hover .mk-name, .ex-sig-btn:focus-visible .mk-name { text-decoration: underline 1px; text-underline-offset: .2em; }
 .ex-sig-btn:focus-visible { outline: 1px solid var(--focus, var(--accent)); outline-offset: 2px; }
-.ex-card.is-narrow .ex-head { flex-wrap: nowrap; }
-.ex-card.is-narrow .ex-head-left { flex: 1; min-width: 0; overflow: hidden; }
-.ex-card.is-narrow .ex-sig { display: block; flex: 0 1 auto; min-width: 0; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ex-sig .mk-name { white-space: nowrap; flex: none; }
+.ex-card.is-narrow .ex-head { flex-wrap: nowrap; align-items: flex-start; }
+.ex-card.is-narrow .ex-head-left { flex: 1; min-width: 0; flex-wrap: wrap; gap: 2px var(--s-2); }
+.ex-card.is-narrow .ex-sig { display: inline-flex; flex-wrap: wrap; min-width: 0; max-width: 100%; }
 .ex-card.is-narrow .ex-stop { flex: none; }
 .ex-close {
   appearance: none; border: 0; background: none; color: var(--ink-soft);

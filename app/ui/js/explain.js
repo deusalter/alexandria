@@ -11,10 +11,38 @@ import { announce, whyNow } from './pieces.js';
 import { store } from './store.js';
 import { askServer, newRun, stopRun } from './stream.js';
 import { fetchAgents, knownAgentList, usableAgents } from './yours.js';
+import { bring } from '../reader/margin.js';
+import { rangeOf } from '../reader/offsets.js';
 
-const WIDE_MARGIN = 200;
+const WIDE_MARGIN = 220;
 let active = null; // current open Explain session
 const keptTitles = new Set();
+
+const draftStorageKey = () => 'alexandria:explain-drafts:' + ((typeof window !== 'undefined' && window.ALEXANDRIA_STATE_META?.archive) || 'default');
+function readDrafts() {
+  try {
+    const raw = localStorage.getItem(draftStorageKey());
+    const parsed = raw ? JSON.parse(raw) : null;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch { return {}; }
+}
+function writeDrafts(map) {
+  try {
+    const keys = Object.keys(map);
+    if (!keys.length) { localStorage.removeItem(draftStorageKey()); return; }
+    if (keys.length > 60) for (const k of keys.slice(0, keys.length - 60)) delete map[k];
+    localStorage.setItem(draftStorageKey(), JSON.stringify(map));
+  } catch {}
+}
+const getDraft = (id) => (id ? String(readDrafts()[id] || '') : '');
+function setDraft(id, value) {
+  if (!id) return;
+  const text = String(value || '');
+  const map = readDrafts();
+  if (text.trim()) map[id] = text;
+  else delete map[id];
+  writeDrafts(map);
+}
 
 async function keepExplanationNote(source, content) {
   const cleanSource = String(source || 'Reading')
@@ -181,13 +209,26 @@ export function openExplain(opts = {}) {
   const anchor = anchorFn?.();
   const spread = flow?.type.turned && flow.geo.spread;
   const side = spread && anchor && (anchor.left + anchor.right) > col.left + col.right ? 'right' : 'left';
-  const margin = P?.[side]?.getBoundingClientRect();
-  const hostBox = host.getBoundingClientRect();
-  const available = spread && margin?.width
-    ? (side === 'left' ? col.left - hostBox.left : hostBox.right - col.right) - 36
-    : margin?.width || 0;
-  const useLeaf = !P || !flow || available < WIDE_MARGIN || (flow.type.turned && !spread);
-  const narrowMargin = !useLeaf && (spread || (margin?.width || available || 0) < 230);
+  const marginEl = P?.[side] || null;
+  const margin = marginEl?.getBoundingClientRect();
+  const scale = flow?.geo?.scale || 1;
+  const marginW = margin?.width || 0;
+  const minMargin = Math.round(WIDE_MARGIN * scale);
+  const boxNow = boundsFn?.();
+  const viewTop = boxNow ? boxNow.top : 12;
+  const viewBottom = boxNow ? boxNow.bottom : window.innerHeight - 12;
+  const otherMarginEls = marginEl
+    ? [...marginEl.children].filter((el) => !el.hidden && (!saved?.id || el.dataset?.explain !== saved.id))
+    : [];
+  const inViewMarginEls = spread
+    ? otherMarginEls
+    : otherMarginEls.filter((el) => {
+        const r = el.getBoundingClientRect();
+        return r.height > 0 && r.bottom > viewTop && r.top < viewBottom;
+      });
+  const marginCrowded = Boolean(marginEl && (marginEl.classList.contains('brim') || inViewMarginEls.length >= 3));
+  const useLeaf = !P || !flow || marginW < minMargin || marginCrowded || (flow.type.turned && !spread);
+  const isNarrowMargin = () => !session.leaf && marginW < Math.round(260 * scale);
 
   const session = {
     id: saved?.id || null,
@@ -237,8 +278,28 @@ export function openExplain(opts = {}) {
 
   function place() {
     if (session.closed) return;
-    if (session.leaf) session.leaf.place();
-    else if (P && flow) flow.settle(P);
+    if (session.leaf) {
+      session.leaf.place();
+    } else if (P && flow) {
+      flow.settle(P);
+      if (session.rootEl?.isConnected) {
+        const box = boundsFn?.();
+        const topEdge = box ? Math.max(12, box.top) : 12;
+        const capBottom = box ? Math.min(window.innerHeight - 12, box.bottom) : window.innerHeight - 12;
+        const r = session.rootEl.getBoundingClientRect();
+        if (r.bottom > capBottom) {
+          const z = session.rootEl.currentCSSZoom || flow?.geo?.scale || 1;
+          const room = Math.max(140, Math.floor(capBottom - Math.max(topEdge, r.top) - 4));
+          session.rootEl.style.maxHeight = Math.floor(room / z) + 'px';
+          flow.settle(P);
+        }
+        bring(session.rootEl);
+        const r2 = session.rootEl.getBoundingClientRect();
+        if (r2.height <= 0 || r2.top < topEdge - 12 || r2.bottom > capBottom + 12 || r2.top > capBottom - 140) {
+          promoteToLeaf();
+        }
+      }
+    }
   }
 
   async function loadKnows() {
@@ -270,12 +331,13 @@ export function openExplain(opts = {}) {
     if (session.closed) return;
     const by = session.agent || 'claude';
     const sig = signatureParts(by, session.model);
-    const agentLabel = narrowMargin ? sig.agent.replace(/ Code$/, '') : sig.agent;
-    const canToggleKnows = narrowMargin && Boolean(session.knows?.summary) && !session.noAgent;
-    const knowsVisible = Boolean(session.knows?.summary) && (!narrowMargin || hasMoreTurn() || session.knowsShown);
+    const narrow = isNarrowMargin();
+    const agentLabel = narrow ? sig.agent.replace(/ Code$/, '') : sig.agent;
+    const canToggleKnows = narrow && Boolean(session.knows?.summary) && !session.noAgent;
+    const knowsVisible = Boolean(session.knows?.summary) && (!narrow || hasMoreTurn() || session.knowsShown);
     const sigChildren = [
       h('b', { class: 'mk-name' }, agentLabel),
-      !narrowMargin && sig.model ? h('span', { class: 'ex-model-sig' }, ' · ' + sig.model) : null,
+      !narrow && sig.model ? h('span', { class: 'ex-model-sig' }, ' · ' + sig.model) : null,
       session.wholePage ? h('span', { class: 'ex-scope' }, ' · This page') : null,
     ];
     const sigNode = canToggleKnows
@@ -419,9 +481,10 @@ export function openExplain(opts = {}) {
         session.followInput = h('input', {
           type: 'text',
           class: 'ex-follow mk-you',
-          placeholder: narrowMargin ? 'Ask more' : 'Ask a follow-up…',
+          placeholder: isNarrowMargin() ? 'Ask more' : 'Ask a follow-up…',
           'aria-label': 'Follow-up question',
           autocomplete: 'off',
+          oninput: () => setDraft(session.id, session.followInput.value),
           onkeydown: (e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
               e.preventDefault();
@@ -429,11 +492,14 @@ export function openExplain(opts = {}) {
               const q = session.followInput.value.trim();
               if (q && !running()) {
                 session.followInput.value = '';
+                setDraft(session.id, '');
                 sendDepth('followup', q);
               }
             }
           },
         });
+        const pending = getDraft(session.id);
+        if (pending) session.followInput.value = pending;
       }
 
       const answers = session.turns.filter(t => t.by !== 'you' && t.status === 'done' && t.text);
@@ -464,7 +530,7 @@ export function openExplain(opts = {}) {
     }
 
     const k = session.knows;
-    const showKnows = Boolean(k && k.summary) && (!narrowMargin || hasMoreTurn() || session.knowsShown);
+    const showKnows = Boolean(k && k.summary) && (!isNarrowMargin() || hasMoreTurn() || session.knowsShown);
     if (showKnows) {
       const items = Array.isArray(k.items) ? k.items : [];
       const toggle = h(
@@ -725,6 +791,7 @@ export function openExplain(opts = {}) {
   let handle = null;
   function close({ reason = 'close', outside = false, silent = false } = {}) {
     if (session.closed) return;
+    if (session.id && session.followInput) setDraft(session.id, session.followInput.value);
     session.closed = true;
     if (active === handle) active = null;
     setPassageHighlight(null);
@@ -767,8 +834,7 @@ export function openExplain(opts = {}) {
     if (dropped && useLeaf) flow.settle(P);
   }
 
-  // Mount in either shared leaf (facing pages / narrow margin) or left margin (wide scrolled reading).
-  if (useLeaf) {
+  function mountLeaf() {
     session.leaf = openLeaf({
       host,
       anchor: anchorFn,
@@ -788,6 +854,42 @@ export function openExplain(opts = {}) {
     session.bodyEl = session.leaf.bodyEl;
     session.footEl = session.leaf.footEl;
     session.headEl = session.leaf.headEl;
+  }
+
+  function registerSurface() {
+    session.overlayReg?.destroy();
+    session.overlayReg = registerOverlay({
+      el: session.rootEl,
+      group: 'explain',
+      dismissOutside: true,
+      handleFocus: false,
+      ignoreOutside: (target) => Boolean(target.closest?.('.selbar, .ex-sign')),
+      isOpen: () => !session.closed && Boolean(session.rootEl?.isConnected),
+      onClose: ({ reason }) => {
+        if (!session.closed) close({ reason, outside: reason === 'outside-page' || reason === 'outside-control' });
+      },
+    });
+    session.overlayReg.open({ from });
+  }
+
+  function promoteToLeaf() {
+    if (session.closed || session.leaf || !session.marginItem) return;
+    if (P && flow) {
+      flow.drop(P, session.marginItem.el);
+      session.marginItem = null;
+      flow.settle(P);
+    }
+    mountLeaf();
+    registerSurface();
+    if (session.followInput) session.followInput.placeholder = 'Ask a follow-up…';
+    renderHead();
+    renderBody();
+    renderFoot();
+  }
+
+  // Mount in either shared leaf (facing pages / narrow or crowded margin) or left margin (wide scrolled reading).
+  if (useLeaf) {
+    mountLeaf();
   } else {
     session.headEl = h('div', { class: 'ex-head' });
     session.bodyEl = h('div', { class: 'ex-body' });
@@ -795,7 +897,7 @@ export function openExplain(opts = {}) {
     session.rootEl = h(
       'aside',
       {
-        class: narrowMargin ? 'ex-card even is-narrow' : 'ex-card even',
+        class: isNarrowMargin() ? 'ex-card even is-narrow' : 'ex-card even',
         role: 'dialog',
         'aria-label': 'Explanation',
         tabindex: '-1',
@@ -823,7 +925,7 @@ export function openExplain(opts = {}) {
         const z = session.rootEl.currentCSSZoom || flow?.geo?.scale || 1;
         const avail = Math.min(Math.round(window.innerHeight * 0.6), Math.max(160, Math.floor(box.bottom - box.top - 16)));
         session.rootEl.style.maxHeight = Math.floor(avail / z) + 'px';
-        const hNow = Math.min(session.rootEl.getBoundingClientRect().height || 160, avail);
+        const hNow = Math.min(Math.max(session.rootEl.getBoundingClientRect().height || 0, 160), avail);
         return Math.max(box.top, Math.min(top, Math.max(box.top, box.bottom - hNow - 16)));
       },
       anchor: anchorEl,
@@ -845,23 +947,36 @@ export function openExplain(opts = {}) {
     }
     flow.add(P, 'left', session.marginItem);
     flow.settle(P);
+    if (!flow.type.turned && session.rootEl.isConnected) {
+      const box = boundsFn?.();
+      const topEdge = box ? box.top : 12;
+      const bottomEdge = box ? Math.min(window.innerHeight - 12, box.bottom) : window.innerHeight - 12;
+      const r = session.rootEl.getBoundingClientRect();
+      const scrollHost = P.col.closest('.scroller, .page-run');
+      if (scrollHost && r.top < topEdge) {
+        scrollHost.scrollTop = Math.max(0, scrollHost.scrollTop + (r.top - topEdge) - 8);
+        flow.settle(P);
+      } else if (scrollHost && r.top > bottomEdge - 140) {
+        const anchorRect = anchorEl.getBoundingClientRect();
+        // Only scroll when the anchor itself sits below the fold; if margin items pushed the card down, place() will take the leaf.
+        if (anchorRect.top >= bottomEdge - 140) {
+          scrollHost.scrollTop = Math.max(0, scrollHost.scrollTop + (r.top - topEdge) - 8);
+          flow.settle(P);
+        }
+      }
+    }
     session.rootEl.focus({ preventScroll: true });
   }
 
-  session.overlayReg = registerOverlay({
-    el: session.rootEl,
-    group: 'explain',
-    dismissOutside: true,
-    handleFocus: false,
-    ignoreOutside: (target) => Boolean(target.closest?.('.selbar, .ex-sign')),
-    isOpen: () => !session.closed && Boolean(session.rootEl?.isConnected),
-    onClose: ({ reason }) => {
-      if (!session.closed) close({ reason, outside: reason === 'outside-page' || reason === 'outside-control' });
-    },
-  });
-  session.overlayReg.open({ from });
+  registerSurface();
 
-  if (sel?.range && !wholePage) setPassageHighlight(sel.range);
+  if (!wholePage) {
+    let hlRange = sel?.range || null;
+    if (!hlRange && firstPart?.el && Number.isInteger(firstPart.start) && Number.isInteger(firstPart.end)) {
+      try { hlRange = rangeOf(firstPart.el, firstPart.start, firstPart.end); } catch {}
+    }
+    if (hlRange) setPassageHighlight(hlRange);
+  }
 
   handle = {
     close,
