@@ -660,6 +660,7 @@ export function openLeaf(o = {}) {
   el.addEventListener('keydown', handleKey);
   const onDocKey = (e) => {
     if (!isOpen || e.defaultPrevented || el.contains(e.target)) return;
+    if (document.activeElement?.closest?.('#hand:not([hidden]), #finder:not([hidden])')) return;
     if (e.key === 'Escape') handleKey(e);
   };
 

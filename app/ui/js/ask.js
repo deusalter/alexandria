@@ -331,6 +331,7 @@ function stand(o) {
   if (!o.view.el.hasAttribute('role')) o.view.el.setAttribute('role', 'dialog');
   if (o.dockOverlay) { o.dockOverlay.destroy(); o.dockOverlay = null; }
   if (o.marginOverlay) { o.marginOverlay.destroy(); o.marginOverlay = null; }
+  if (o.watchWide) { o.watchWide.disconnect(); o.watchWide = null; }
   if (o.at && o.at.dock) o.at.dock.remove(); // it is made new each time
   if (o.leaf) { o.leaf.destroy(); o.leaf = null; }
   if (block?.matches('.shut')) P.unshut?.(block.dataset.block); // an agent had folded it: what you ask about is there to read
@@ -384,6 +385,21 @@ function stand(o) {
     });
     o.leaf.el.classList.toggle('is-bare', o.view.el.classList.contains('is-bare'));
     o.leaf.el.classList.toggle('has-said', o.view.el.classList.contains('has-said'));
+    if (!P.page?.classList.contains('turned') && !P.col?.closest?.('.reading-host.turning')) {
+      const watchWide = new ResizeObserver(() => {
+        if (open !== o || !o.leaf || o.out || !P.col.isConnected) { watchWide.disconnect(); return; }
+        if (!isNarrowMargin(P)) {
+          watchWide.disconnect();
+          o.watchWide = null;
+          const words = o.view.words, writing = o.view.el.contains(document.activeElement);
+          stand(o);
+          draw(o);
+          if (writing) o.view.focus(words);
+        }
+      });
+      watchWide.observe(P.left);
+      o.watchWide = watchWide;
+    }
     return;
   }
   if (P) {
@@ -485,6 +501,7 @@ function leave(o, { soft = false } = {}) {
   keepWords(o);
   if (o.dockOverlay) { o.dockOverlay.destroy(); o.dockOverlay = null; }
   if (o.marginOverlay) { o.marginOverlay.destroy(); o.marginOverlay = null; }
+  if (o.watchWide) { o.watchWide.disconnect(); o.watchWide = null; }
   if (o.leaf) { if (soft) o.leaf.close({ reason: 'api' }); else o.leaf.destroy(); o.leaf = null; }
   if (o.out) o.out.remove();
   o.out = null;
@@ -1244,6 +1261,7 @@ async function openOut(o, show = true) {
   o.out = twoOf(o) ? sides.apart(o) : sides.beside(o);
   if (o.dockOverlay) { o.dockOverlay.destroy(); o.dockOverlay = null; }
   if (o.marginOverlay) { o.marginOverlay.destroy(); o.marginOverlay = null; }
+  if (o.watchWide) { o.watchWide.disconnect(); o.watchWide = null; }
   if (o.at.dock) { o.at.dock.remove(); o.at.dock = null; }
   const margin = o.at.P ? o.at.P.items.left : [], mine = margin.indexOf(o.at.item);
   if (mine >= 0) margin.splice(mine, 1); // or the margin takes it back when it is laid out again
