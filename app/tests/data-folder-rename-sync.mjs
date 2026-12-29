@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Two-computer folder rename synchronization test:
-// Verifies that folder settings follow a rename on both computers, even when one computer
-// renames a folder while the other edits a file inside it and files arrive out of order.
+// Verifies that folder settings follow a rename on both computers, stay visible whenever a folder
+// with the previous name exists again, do not pile up across repeated renames, and remain accurate
+// when two folders swap names.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -9,7 +10,7 @@ import path from 'node:path';
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { atomicWriteFile, atomicWriteJson } from '../server/fs-atomic.mjs';
 import { startServer } from '../server/index.mjs';
-import { getNotesPrivacy, isNoteAllowedForAgents, setFolderAgentAccess } from '../server/notes/privacy.mjs';
+import { getNotesPrivacy, isFolderAllowedForAgents, isNoteAllowedForAgents, readPrivacyDoc, setFolderAgentAccess } from '../server/notes/privacy.mjs';
 import { joinRules } from '../server/sync/rules.mjs';
 
 let failed = 0;
@@ -72,16 +73,14 @@ try {
   const macApi = makeClient(macSrv);
 
   await check('renaming a folder on one computer keeps its setting for files returning from the other', async () => {
-    // Computer A renames ArchiveBox -> ArchiveBoxTwo
     const mv = await pcApi('POST', '/api/notes/move', { from: 'ArchiveBox', to: 'ArchiveBoxTwo' });
     assert.equal(mv.status, 200);
 
-    // Settings summary lists only the new folder name, not a second entry for the old name
+    // While the old folder does not exist on disk, neither summary nor Settings shows a second folder
     const pcSummary = await getNotesPrivacy(pcDir);
-    assert.deepEqual(
-      pcSummary.folders.filter((f) => !f.allowAgents).map((f) => f.folder),
-      ['ArchiveBoxTwo']
-    );
+    assert.deepEqual(pcSummary.folders.filter((f) => !f.allowAgents).map((f) => f.folder), ['ArchiveBoxTwo']);
+    const pcExclAbsent = await pcApi('GET', '/api/privacy/exclusions');
+    assert.equal(pcExclAbsent.data.items.find((x) => x.ref === 'note-folder:ArchiveBox')?.fromRename, 'note-folder:ArchiveBoxTwo');
 
     // Computer B edits ArchiveBox/Log.md before hearing about the rename
     const got = await macApi('GET', '/api/notes/file?path=' + encodeURIComponent('ArchiveBox/Log.md'));
@@ -111,12 +110,115 @@ try {
     assert.equal(await isNoteAllowedForAgents(macDir, 'ArchiveBox/Log.md'), false, 'old folder on B after settings sync');
     assert.equal(await isNoteAllowedForAgents(pcDir, 'Open/Index.md'), true, 'unrelated folder unaffected');
 
-    // Neither computer shows a second folder row in Settings
-    const macSummary = await getNotesPrivacy(macDir);
+    // Because ArchiveBox now exists again on disk, it IS shown in Settings and the folder menu
+    const pcSummaryPresent = await getNotesPrivacy(pcDir);
     assert.deepEqual(
-      macSummary.folders.filter((f) => !f.allowAgents).map((f) => f.folder),
-      ['ArchiveBoxTwo']
+      pcSummaryPresent.folders.filter((f) => !f.allowAgents).map((f) => f.folder),
+      ['ArchiveBox', 'ArchiveBoxTwo']
     );
+    const pcExclPresent = await pcApi('GET', '/api/privacy/exclusions');
+    const oldItem = pcExclPresent.data.items.find((x) => x.ref === 'note-folder:ArchiveBox');
+    assert.ok(oldItem && !oldItem.fromRename, 'shown in Settings when the old folder exists again');
+  });
+
+  await check('recreating a renamed folder shows it as closed, and one press opens it and drops the marker', async () => {
+    await fs.rm(path.join(pcDir, 'memory', 'notes', 'ArchiveBox'), { recursive: true, force: true });
+    // Create a brand-new folder with the former name via the API
+    const mk = await pcApi('POST', '/api/notes/folder', { path: 'ArchiveBox' });
+    assert.equal(mk.status, 201);
+    assert.equal(await isFolderAllowedForAgents(pcDir, 'ArchiveBox'), false, 'recreated folder is closed');
+
+    // Folder tree and Settings both show it as closed
+    const tree = await pcApi('GET', '/api/notes/tree?sync=1');
+    const folderEntry = (tree.data.folders || []).find((f) => f.path === 'ArchiveBox');
+    assert.ok(folderEntry && folderEntry.allowAgents === false, 'folder menu shows it as closed');
+    const settingsRes = await pcApi('GET', '/api/privacy/exclusions');
+    const row = settingsRes.data.items.find((x) => x.ref === 'note-folder:ArchiveBox');
+    assert.ok(row && !row.fromRename, 'Settings shows recreated folder as closed');
+
+    // One press opens it and removes the marker completely
+    const openRes = await pcApi('PUT', '/api/notes/privacy', { folders: [{ folder: 'ArchiveBox', allowAgents: true }] });
+    assert.equal(openRes.status, 200);
+    assert.equal(await isFolderAllowedForAgents(pcDir, 'ArchiveBox'), true, 'opened in one press');
+    assert.equal(await isFolderAllowedForAgents(pcDir, 'ArchiveBoxTwo'), false, 'renamed folder stays closed');
+    const doc = await readPrivacyDoc(pcDir);
+    assert.equal(doc.items.some((x) => x.ref === 'note-folder:ArchiveBox'), false, 'marker is gone from disk');
+  });
+
+  await check('renaming A -> B -> C -> A does not pile up markers and drops a marker when given a rule of its own', async () => {
+    await fs.rm(path.join(pcDir, 'memory', 'notes', 'ArchiveBox'), { recursive: true, force: true });
+    await atomicWriteFile(path.join(pcDir, 'memory', 'notes', 'ChainA', 'One.md'), '# One\n\nChain note.\n', 'utf8');
+    await setFolderAgentAccess(pcDir, 'ChainA', false);
+
+    // Cycle A -> B -> C -> A three times
+    for (let i = 0; i < 3; i += 1) {
+      assert.equal((await pcApi('POST', '/api/notes/move', { from: 'ChainA', to: 'ChainB' })).status, 200);
+      assert.equal((await pcApi('POST', '/api/notes/move', { from: 'ChainB', to: 'ChainC' })).status, 200);
+      assert.equal((await pcApi('POST', '/api/notes/move', { from: 'ChainC', to: 'ChainA' })).status, 200);
+    }
+
+    const doc = await readPrivacyDoc(pcDir);
+    const chainItems = doc.items.filter((x) => x.ref.startsWith('note-folder:Chain'));
+    assert.deepEqual(
+      chainItems.map((x) => [x.ref, x.fromRename || null]),
+      [
+        ['note-folder:ChainA', null],
+        ['note-folder:ChainB', 'note-folder:ChainA'],
+        ['note-folder:ChainC', 'note-folder:ChainA'],
+      ]
+    );
+    assert.equal(await isNoteAllowedForAgents(pcDir, 'ChainA/One.md'), false);
+    // Settings hides non-existent ChainB and ChainC
+    const summary = await getNotesPrivacy(pcDir);
+    assert.deepEqual(
+      summary.folders.filter((f) => f.folder.startsWith('Chain') && !f.allowAgents).map((f) => f.folder),
+      ['ChainA']
+    );
+
+    // Giving ChainB its own rule drops its rename marker
+    await setFolderAgentAccess(pcDir, 'ChainB', false);
+    const docAfterOwn = await readPrivacyDoc(pcDir);
+    assert.equal(docAfterOwn.items.find((x) => x.ref === 'note-folder:ChainB')?.fromRename, undefined);
+    // Clearing ChainA also clears ChainC (which had no folder on disk), leaving ChainB untouched
+    await setFolderAgentAccess(pcDir, 'ChainA', true);
+    const docAfterClear = await readPrivacyDoc(pcDir);
+    assert.deepEqual(
+      docAfterClear.items.filter((x) => x.ref.startsWith('note-folder:Chain')).map((x) => [x.ref, x.fromRename || null]),
+      [['note-folder:ChainB', null]]
+    );
+  });
+
+  await check('swapping two folder names leaves no leftover closing or opening the wrong folder', async () => {
+    // Swap 1: SwapClosed (closed) <-> SwapOpen (open)
+    await atomicWriteFile(path.join(pcDir, 'memory', 'notes', 'SwapClosed', 'Secret.md'), '# Secret\n\nClosed file.\n', 'utf8');
+    await atomicWriteFile(path.join(pcDir, 'memory', 'notes', 'SwapOpen', 'Public.md'), '# Public\n\nOpen file.\n', 'utf8');
+    await setFolderAgentAccess(pcDir, 'SwapClosed', false);
+
+    assert.equal((await pcApi('POST', '/api/notes/move', { from: 'SwapClosed', to: 'SwapTmp' })).status, 200);
+    assert.equal((await pcApi('POST', '/api/notes/move', { from: 'SwapOpen', to: 'SwapClosed' })).status, 200);
+    assert.equal((await pcApi('POST', '/api/notes/move', { from: 'SwapTmp', to: 'SwapOpen' })).status, 200);
+
+    // SwapClosed now holds the open folder -> must be open; SwapOpen now holds the closed folder -> must be closed
+    assert.equal(await isFolderAllowedForAgents(pcDir, 'SwapClosed'), true, 'open folder moved to SwapClosed stays open');
+    assert.equal(await isNoteAllowedForAgents(pcDir, 'SwapClosed/Public.md'), true);
+    assert.equal(await isFolderAllowedForAgents(pcDir, 'SwapOpen'), false, 'closed folder moved to SwapOpen stays closed');
+    assert.equal(await isNoteAllowedForAgents(pcDir, 'SwapOpen/Secret.md'), false);
+
+    // Swap 2: Two closed folders where only one has an allowed subfolder (PairA closed, PairB closed + PairB/Sub open)
+    await atomicWriteFile(path.join(pcDir, 'memory', 'notes', 'PairA', 'Sub', 'Item.md'), '# A\n\nClosed sub.\n', 'utf8');
+    await atomicWriteFile(path.join(pcDir, 'memory', 'notes', 'PairB', 'Sub', 'Item.md'), '# B\n\nOpen sub.\n', 'utf8');
+    await setFolderAgentAccess(pcDir, 'PairA', false);
+    await setFolderAgentAccess(pcDir, 'PairB', false);
+    await setFolderAgentAccess(pcDir, 'PairB/Sub', true);
+
+    assert.equal((await pcApi('POST', '/api/notes/move', { from: 'PairA', to: 'PairTmp' })).status, 200);
+    assert.equal((await pcApi('POST', '/api/notes/move', { from: 'PairB', to: 'PairA' })).status, 200);
+    assert.equal((await pcApi('POST', '/api/notes/move', { from: 'PairTmp', to: 'PairB' })).status, 200);
+
+    assert.equal(await isFolderAllowedForAgents(pcDir, 'PairA'), false);
+    assert.equal(await isNoteAllowedForAgents(pcDir, 'PairA/Sub/Item.md'), true, 'PairB/Sub allow followed PairB to PairA');
+    assert.equal(await isFolderAllowedForAgents(pcDir, 'PairB'), false);
+    assert.equal(await isNoteAllowedForAgents(pcDir, 'PairB/Sub/Item.md'), false, 'PairA/Sub stayed closed after moving to PairB');
   });
 
   await check('joining two settings files keeps the stricter rule for every path and preserves rename marks', async () => {
@@ -124,7 +226,7 @@ try {
       version: 1,
       updated: '2026-12-21T10:00:00.000Z',
       items: [
-        { ref: 'note-folder:ArchiveBox', kind: 'note-folder', label: 'ArchiveBox', added: '2026-12-20', fromRename: true },
+        { ref: 'note-folder:ArchiveBox', kind: 'note-folder', label: 'ArchiveBox', added: '2026-12-20', fromRename: 'note-folder:ArchiveBoxTwo' },
         { ref: 'note-folder:ArchiveBoxTwo', kind: 'note-folder', label: 'ArchiveBoxTwo', added: '2026-12-20' },
       ],
     };
@@ -137,35 +239,18 @@ try {
       ],
       allow: [{ ref: 'note-folder:ArchiveBoxTwo', kind: 'note-folder', label: 'ArchiveBoxTwo', added: '2026-12-21' }],
     };
-    const joined = joinRules(fromA, fromB);
+    const joinedAB = joinRules(fromA, fromB);
+    const joinedBA = joinRules(fromB, fromA);
+    assert.deepEqual(joinedAB, joinedBA, 'joinRules is commutative');
     assert.deepEqual(
-      joined.items.map((x) => [x.ref, Boolean(x.fromRename)]),
+      joinedAB.items.map((x) => [x.ref, x.fromRename || null]),
       [
-        ['note-folder:ArchiveBox', true],
-        ['note-folder:ArchiveBoxTwo', false],
-        ['note-folder:Field', false],
+        ['note-folder:ArchiveBox', 'note-folder:ArchiveBoxTwo'],
+        ['note-folder:ArchiveBoxTwo', null],
+        ['note-folder:Field', null],
       ]
     );
-    assert.equal(joined.allow.some((x) => x.ref === 'note-folder:ArchiveBoxTwo'), false);
-  });
-
-  await check('explicitly clearing the old folder setting removes it on that computer', async () => {
-    await setFolderAgentAccess(pcDir, 'ArchiveBox', true);
-    assert.equal(await isNoteAllowedForAgents(pcDir, 'ArchiveBox/Log.md'), true);
-    assert.equal(await isNoteAllowedForAgents(pcDir, 'ArchiveBoxTwo/Log.md'), false);
-  });
-
-  await check('renaming a folder back to its previous name restores its active entry', async () => {
-    await fs.rm(path.join(pcDir, 'memory', 'notes', 'ArchiveBox'), { recursive: true, force: true });
-    const back = await pcApi('POST', '/api/notes/move', { from: 'ArchiveBoxTwo', to: 'ArchiveBox' });
-    assert.equal(back.status, 200);
-    const summary = await getNotesPrivacy(pcDir);
-    assert.deepEqual(
-      summary.folders.filter((f) => !f.allowAgents).map((f) => f.folder),
-      ['ArchiveBox']
-    );
-    assert.equal(await isNoteAllowedForAgents(pcDir, 'ArchiveBox/Log.md'), false);
-    assert.equal(await isNoteAllowedForAgents(pcDir, 'ArchiveBoxTwo/Log.md'), false);
+    assert.equal(joinedAB.allow.some((x) => x.ref === 'note-folder:ArchiveBoxTwo'), false);
   });
 } finally {
   if (pcSrv) await pcSrv.close();

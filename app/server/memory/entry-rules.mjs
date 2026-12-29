@@ -15,9 +15,14 @@ export function filesOfRule(rule) {
   const files = (Array.isArray(rule.files) ? rule.files : []).filter((f) => typeof f === 'string' && f);
   const said = ['was', 'id'].filter((key) => typeof rule[key] === 'string' && rule[key]);
   const numbered = rule.numbered && typeof rule.numbered === 'object' && { numbered: rule.numbered };
-  const fromRename = rule.fromRename === true ? { fromRename: true } : {};
+  const fromRename = typeof rule.fromRename === 'string' && rule.fromRename.trim()
+    ? { fromRename: rule.fromRename.trim() }
+    : rule.fromRename === true
+      ? { fromRename: true }
+      : {};
+  const hasFromRename = Boolean(fromRename.fromRename);
   if (Array.isArray(rule.shared) || numbered) return { ...(Array.isArray(rule.shared) && { shared: rule.shared }), ...numbered, ...fromRename };
-  return files.length || said.includes('id') || rule.fromRename === true
+  return files.length || said.includes('id') || hasFromRename
     ? { ...(files.length ? { files } : {}), ...Object.fromEntries(said.map((key) => [key, rule[key]])), ...fromRename }
     : {};
 }
