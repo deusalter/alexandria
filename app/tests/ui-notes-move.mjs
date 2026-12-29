@@ -327,6 +327,8 @@ try {
     try {
       await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night#human-memory/n/Inbox/Tide%20Table.md`);
       await page.waitForSelector('.ns-head .nc-more');
+      await page.waitForSelector('.nc-tree a.nc-note[data-id="Inbox/Tide Table.md"]');
+      await page.waitForSelector('.nc-branch[data-branch="Archive"] > .nc-row');
       // 1. Drag-move the open note to Archive
       await dragNote('Inbox/Tide Table.md', 'Archive');
       await waitForCondition(async () => decodeURIComponent(await page.evaluate(() => location.hash)) === '#human-memory/n/Archive/Tide Table.md', 'drag move did not shift open note');

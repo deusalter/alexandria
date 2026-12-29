@@ -250,7 +250,8 @@ await check('Settings toggle turns the bar off while keys still work, and Search
 });
 
 await check('jumping from Search marks the landed phrase without opening the selection bar', async () => {
-  const { ctx, p } = await open();
+  const a = await t.archive(LONG);
+  const { ctx, p } = await open(a);
   try {
     await p.evaluate((ms) => { location.hash = `#studio/${ms}/01?at=chandlery`; }, t.MS);
     await p.waitForSelector('.writing-page .ed-hit.here.ed-land');
