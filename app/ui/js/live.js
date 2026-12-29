@@ -4,6 +4,7 @@
 import { askOpen } from './ask.js';
 import { A, WINDOW, api, refresh } from './archive.js';
 import { afterYou, emit, on, pressing } from './bus.js';
+import { PAGE, inPage, pageAll, pageOne } from './dom.js';
 import { redraw } from './router.js';
 import { searching } from './search.js';
 import { state } from './state.js';
@@ -37,10 +38,11 @@ function busy() {
   if (surface === 'human-memory' && !days()) return false; // nor is a note, or a folder
   if (surface === 'graph') return !document.querySelector('#main .graph.bare');   // it would begin again from nothing: it is drawn afresh when you come back. With nothing in it, it waits for what comes
   const sel = getSelection();
-  return !!(sel && !sel.isCollapsed) || pressing('#main')
-    || !!document.querySelector('#main input:focus, #main select:focus, #main [contenteditable]:focus, #main .ix-find:not(:placeholder-shown), #main .adding-url-in:not(:placeholder-shown), [role=menu]:not([hidden]), #main .menu-list')
+  return !!(sel && !sel.isCollapsed) || pressing(PAGE)
+    || !!pageOne('input:focus, select:focus, [contenteditable]:focus, .ix-find:not(:placeholder-shown), .adding-url-in:not(:placeholder-shown), .menu-list')
+    || !!document.querySelector('[role=menu]:not([hidden])')
     // Your days keep your words when the page is drawn again (mind/daybook.js), and a box there you have not written in holds none.
-    || [...document.querySelectorAll('#main textarea')].some(t => t.checkVisibility() && (t === document.activeElement ? !(t.matches('.days .db-write:not([data-typed])') && !t.value) && !t.closest('[data-ready]') : !t.matches('.days .db-write, .days .md-edit')));
+    || pageAll('textarea').some(t => t.checkVisibility() && (t === document.activeElement ? !(t.matches('.days .db-write:not([data-typed])') && !t.value) && !t.closest('[data-ready]') : !t.matches('.days .db-write, .days .md-edit')));
 }
 /** Words chosen, or a note open, in the book beside a manuscript. */
 function inHand(where) {
@@ -54,11 +56,11 @@ const days = () => document.querySelector('#main .page.days');
 function show() {
   if (state.place?.follow) { state.place.follow(); return; }
   if (state.route.surface !== 'library' && !(state.route.surface === 'human-memory' && days())) return;
-  const main = document.getElementById('main'), at = main.contains(document.activeElement) ? document.activeElement : null;
+  const at = inPage(document.activeElement) ? document.activeElement : null;
   const name = x => [x.tagName, x.getAttribute('href') || x.getAttribute('aria-label') || x.textContent, x.getAttribute('role')].join();
   const was = at && name(at);
   redraw();
-  const same = at && [...main.querySelectorAll('a[href], button, [tabindex]')].find(x => name(x) === was);
+  const same = at && pageAll('a[href], button, [tabindex]').find(x => name(x) === was);
   if (same) same.focus({ preventScroll: true });
 }
 

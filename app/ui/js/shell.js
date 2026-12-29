@@ -5,7 +5,7 @@ import { A, api } from './archive.js';
 import { askOnRedraw, askOpen, takeUp } from './ask.js';
 import { on } from './bus.js';
 import { commands, run, keyed } from './commands.js';
-import { h, twin } from './dom.js';
+import { h, inPage, pageAll, pageOne, pageRoots, twin } from './dom.js';
 import { move } from '../reader/margin.js';
 import { addEverywhere } from './everywhere.js';
 import { facesHere } from './faces.js';
@@ -192,8 +192,8 @@ function whenHere(main, name, coming, options) {
 /** A field of yours has the keyboard, or you are pressing something, or words stand in a field that nothing keeps until you send them
     (data-unsent). A question stands beside the place, and is seen to in ask.js. */
 const FIELD = ':is(textarea, input:is(:not([type]), [type=text], [type=search], [type=url], [type=number], [type=date], [type=time]), [contenteditable]:not([contenteditable=false]))';
-const unsent = () => [...document.querySelectorAll('#main [data-unsent]')].some(x => x.value.trim() && x.checkVisibility());
-const atWork = () => { const at = document.activeElement; return !!document.querySelector('#main :active') || !!at?.matches('#main ' + FIELD) && !at.closest('.dlg, [data-ready]') || unsent(); };
+const unsent = () => pageAll('[data-unsent]').some(x => x.value.trim() && x.checkVisibility());
+const atWork = () => { const at = document.activeElement; return !!pageOne(':active') || (inPage(at) && !!at.matches(FIELD) && !at.closest('.dlg, [data-ready]')) || unsent(); };
 let waiting = 0;
 /** Something you did not ask for yourself draws the place again: another light or theme, an agent, words that came. The colours change at once.
     The rest waits as long as you write in a field of it: drawn again, it would lose the caret, and what you go on typing. */
@@ -212,7 +212,7 @@ function keepKeyboard(was) {
   lost?.stop();
   const watch = new MutationObserver(() => { if (back(true)) lost?.stop(); }), enough = setTimeout(() => lost?.stop(), 5000);
   lost = { was, stop() { watch.disconnect(); clearTimeout(enough); lost = null; } };
-  watch.observe(document.getElementById('main'), { childList: true, subtree: true });
+  for (const root of pageRoots()) watch.observe(root, { childList: true, subtree: true });
 }
 let lost = null; // what had the keyboard, while what stands there now has not come
 function render(options = {}) {
@@ -235,7 +235,7 @@ function render(options = {}) {
   const began = performance.now(), from = document.documentElement.dataset.surface, keep = !keepScroll ? null : state.place && state.place.arriving || landed && landed() ? landing : standing();
   if (!stays) {
     if (restore && typeof restore === 'object' && restore.held) seedHeld(restore.held);
-    else remember(keepScroll && main);
+    else remember(keepScroll && pageRoots());
   }
   if (from && from !== r.surface) clearToastOnSurface(r.surface);
   document.documentElement.dataset.surface = r.surface;
@@ -331,6 +331,7 @@ function wireHead() {
   wireWays();
   initRail();
   for (const [button, name] of [['to-search', 'search'], ['ask', 'ask']]) id(button).onclick = e => { e.stopPropagation(); run(name); };
+  id('to-settings').onclick = e => { if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return; e.preventDefault(); goPlace('settings'); };
   for (const [button, name] of [['to-search', 'search'], ['ask', 'ask'], ['to-settings', 'settings']]) put(id(button), keyed(commands().find(c => c.id === name).keys.at(-1), id(button).textContent));
   // Skip to the page: past the head, to where the place's work is (the Open button, the evidence, the text).
   id('skip').onclick = () => {
