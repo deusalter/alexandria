@@ -76,6 +76,7 @@ import { listNoteFolders, noteOwnAppFolder } from '../sync/folder-arrival.mjs';
 import { fieldsIn } from './fields.mjs';
 import { getMachineHistoryTag, hadName } from '../history/engine.mjs';
 import { wasRenamed } from '../history/renamed.mjs';
+import { followAtlasFolderRename } from '../graph-places.mjs';
 import { beginMove, endMove, finishMove, namesChanged } from './half-moved.mjs';
 import { comesBack, movedInApp, wroteHere } from './moved-outside.mjs';
 import { cannotBeHere, notForWindows } from './same-name.mjs';
@@ -2171,6 +2172,10 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       } catch { /* non-fatal: client falls back to GET /api/notes/file */ }
     }
 
+    const atlasFollowed = isDir
+      ? await followAtlasFolderRename(archiveDir, fromPath, toPath).catch(() => false)
+      : false;
+
     return {
       moved: {
         from: fromPath,
@@ -2182,6 +2187,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       updatedFiles,
       ...(headingUpdated ? { headingUpdated: true } : {}),
       ...(nextUndoId ? { undoId: nextUndoId } : {}),
+      ...(atlasFollowed ? { atlasFollowed: true } : {}),
       ...(others.updated.length ? { updatedBeyond: others.updated } : {}), // chapters and days, by their paths in the archive
       ...(skippedFiles.length || others.skipped.length ? { skippedFiles: [...skippedFiles, ...others.skipped] } : {}),
     };
