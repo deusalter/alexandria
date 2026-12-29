@@ -16,6 +16,11 @@ await onTheShelf(async () => {
       ok(await p.locator('.lib-ribbon').first().evaluate(el => el.getBoundingClientRect().left > el.parentElement.getBoundingClientRect().left + .9 * el.parentElement.clientWidth), 'the ribbon covers the title');
       ok(await p.locator('[data-bound]').count() > 0 && await p.locator('[data-bound]').count() < 500, 'the bindings must be made by visible row');
       ok(await p.locator('.lib-flat').evaluateAll(labels => labels.every(l => l.scrollWidth <= l.clientWidth + 1 && l.offsetHeight <= l.parentElement.clientHeight + 1)), 'a title runs off the pile');
+      // Selecting a flat-stacked book in Mordant shows a visible accent mark on it.
+      const flatId = await p.locator('.m-book.flat').first().getAttribute('id');
+      await p.locator('#' + flatId).click({ modifiers: ['Control'] });
+      await p.waitForSelector(`#${flatId}[aria-selected=true]`);
+      ok(await p.locator('#' + flatId).evaluate(el => getComputedStyle(el).boxShadow !== 'none'), 'selected flat-stacked book has no visible mark in Mordant');
       ok(await p.locator('.lib-hand .primary').count() === 0, 'no distant Read button in main Library strip');
       ok(await p.locator('.lib-hand .lib-about').innerText() === 'About', 'About link stands beside the title');
       await p.keyboard.press('f'); const field = p.getByRole('textbox', { name: 'Find a book' });
