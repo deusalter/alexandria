@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { launchBrowser, createRunner, startRealServer } from './ui-harness.mjs';
+import { launchBrowser, createRunner, nav, startRealServer } from './ui-harness.mjs';
 import { makeArchive, openWatched, still } from './helpers/still.mjs';
 
 const runner = createRunner();
@@ -100,7 +100,7 @@ const checks = [
     return app;
   }],
   ['an open menu, when a book you are adding has come', async () => {
-    const app = await openWatched(browser, srv), { page } = app, order = page.getByRole('button', { name: /^Order/ });
+    const app = await openWatched(browser, srv), { page } = app, order = await nav.isRailOpen(page) ? page.getByRole('button', { name: 'Add from' }) : page.getByRole('button', { name: /^Order/ });
     let go; const held = new Promise((r) => { go = r; });
     await page.route('**/api/import/queue*', async (r) => { await held; await r.continue().catch(() => {}); }); // it comes once the menu is open
     await page.locator('input[type=file]').first().setInputFiles({ name: 'Slack Water.md', mimeType: 'text/markdown', buffer: Buffer.from('# Slack Water\n\n' + 'The tide stood still for an hour, and so did we. '.repeat(30)) });
@@ -114,7 +114,7 @@ const checks = [
     return app;
   }],
   ['the shelf fills book by book while more are being added, also after a menu was open, and is still afterwards', async () => {
-    const app = await openWatched(browser, srv), { page } = app, order = page.getByRole('button', { name: /^Order/ }), go = [];
+    const app = await openWatched(browser, srv), { page } = app, order = await nav.isRailOpen(page) ? page.getByRole('button', { name: 'Add from' }) : page.getByRole('button', { name: /^Order/ }), go = [];
     const titles = ['Neap', 'Spring Tide', 'Undertow'], held = titles.map((t, i) => new Promise((r) => { go[i] = r; }));
     await page.route('**/api/import/queue*', async (r) => { await held[titles.findIndex((t) => decodeURIComponent(r.request().url()).includes(t))]; await r.continue().catch(() => {}); });
     const shelf = () => page.evaluate((all) => all.filter((t) => document.getElementById('main').textContent.toLowerCase().includes(t.toLowerCase())), titles);

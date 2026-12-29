@@ -169,12 +169,33 @@ try {
     assert.match(waxLeft, /left$/i, `Expected time left over unlit wax via overallPace fallback, got "${waxLeft}"`);
     assert.match(paceLine, /words\s+a\s+minute/i, `Expected pace line under resting book, got "${paceLine}"`);
 
-    // (2) Click today's live-only candle to open Edit popover: must render the live row, not an empty box.
+    // (2) Click today's live-only candle to open Edit popover: must render the live row, not an empty box,
+    // and stay strictly inside the window and clear of today's caption at 1920x1080 (Proof night) and 1280x800 (Mordant day & Legenda night).
     const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    const todayBtn = page.locator(`.cd-hit[data-date="${todayKey}"]`);
-    await todayBtn.waitFor({ timeout: 6000 });
-    await todayBtn.click();
-    await page.waitForSelector('.cd-pop .cd-pop-row.is-live', { timeout: 6000 });
+    const checkPopoverGeometry = async (label) => {
+      const todayBtn = page.locator(`.cd-hit[data-date="${todayKey}"]`);
+      await todayBtn.waitFor({ timeout: 6000 });
+      await todayBtn.click();
+      await page.waitForSelector('.cd-pop .cd-pop-row.is-live', { timeout: 6000 });
+      const geo = await page.evaluate(() => {
+        const pop = document.querySelector('.cd-pop');
+        const pr = pop.getBoundingClientRect();
+        const note = document.querySelector('.cd-note-today');
+        const nr = note?.getBoundingClientRect() || null;
+        const overlapsNote = Boolean(nr && pr.left < nr.right - 1 && pr.right > nr.left + 1 && pr.top < nr.bottom - 1 && pr.bottom > nr.top + 1);
+        return {
+          inWindow: pr.left >= 0 && pr.top >= 0 && pr.right <= innerWidth + 0.5 && pr.bottom <= innerHeight + 0.5,
+          overlapsNote,
+          pop: { left: Math.round(pr.left), top: Math.round(pr.top), right: Math.round(pr.right), bottom: Math.round(pr.bottom) },
+          note: nr ? { left: Math.round(nr.left), top: Math.round(nr.top), right: Math.round(nr.right), bottom: Math.round(nr.bottom) } : null,
+          vp: { w: innerWidth, h: innerHeight },
+        };
+      });
+      assert.equal(geo.inWindow, true, `${label}: popover must stay inside viewport: ${JSON.stringify(geo)}`);
+      assert.equal(geo.overlapsNote, false, `${label}: popover must stay off today’s caption: ${JSON.stringify(geo)}`);
+    };
+
+    await checkPopoverGeometry('Proof night 1920x1080');
     const popText = (await page.locator('.cd-pop .cd-pop-row.is-live').textContent()).trim();
     assert.match(popText, /Northern Soundings/i, `Popover live row shows book title: "${popText}"`);
     assert.match(popText, /reading now/i, `Popover live row marks active reading stretch: "${popText}"`);
@@ -182,6 +203,16 @@ try {
 
     await page.keyboard.press('Escape');
     await waitForCondition(async () => (await page.locator('.cd-pop').count()) === 0, 'Closed popover on Escape', 4000);
+
+    for (const [theme, light, label] of [['mordant', 'day', 'Mordant day 1280x800'], ['legenda', 'night', 'Legenda night 1280x800']]) {
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&theme=${theme}&light=${light}#your-reading`, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('.cd-book-info', { timeout: 10000 });
+      await checkPopoverGeometry(label);
+      await page.keyboard.press('Escape');
+      await waitForCondition(async () => (await page.locator('.cd-pop').count()) === 0, `${label}: closed popover on Escape`, 4000);
+    }
+
     assert.equal(errors.length, 0, `Unexpected page errors: ${errors.join('; ')}`);
     await ctx.close();
   });
