@@ -324,4 +324,63 @@ await check('Notes chooser opened from the left bar anchors beside the bar inste
   await p.close();
 });
 
+await check('existing draft chapters offer Plan with a roomy non-overlapping editor and Done button, and Proof marks are corner ticks', async () => {
+  const chapters = Array.from({ length: 8 }, (_, i) => ({
+    n: i + 1,
+    title: `Chapter ${i + 1}`,
+    text: `Chapter ${i + 1} already has drafted prose on the page.`,
+  }));
+  const a = await t.archive({ title: 'The Salt Clock', chapters });
+
+  const p = t.watch(await (await t.context()).newPage());
+  await p.setViewportSize({ width: 1920, height: 1080 });
+  await p.goto(`${a.base}/ui/index.html?theme=proof&light=night&nohint&nav=left#studio/${t.MS}/table`, { timeout: 45000 });
+  await p.waitForSelector('.tb-open-sheet.can-plan .tb-open-plan-add');
+
+  // Proof's decorative mark on draft cards is a corner tick, not a pseudo-element '+' cross
+  const proofMark = await p.evaluate(() => {
+    const m = document.querySelector('.tb-sheet.form-draft .tb-reg.is-sheet');
+    if (!m) return null;
+    const cs = getComputedStyle(m);
+    const bef = getComputedStyle(m, '::before').content;
+    const aft = getComputedStyle(m, '::after').content;
+    return { pointer: cs.pointerEvents, bef, aft, bt: cs.borderTopStyle, br: cs.borderRightStyle };
+  });
+  ok(proofMark && proofMark.pointer === 'none' && proofMark.bef === 'none' && proofMark.aft === 'none' && proofMark.bt === 'solid' && proofMark.br === 'solid', `Proof mark should be a corner tick: ${JSON.stringify(proofMark)}`);
+
+  // Start a plan on the focal draft chapter that already has prose
+  await p.click('.tb-open-plan-add');
+  await p.waitForSelector('.tb-plan-card.is-editing .tb-slip-editor');
+  const focalBox = await p.evaluate(() => {
+    const card = document.querySelector('.tb-plan-card.is-editing').getBoundingClientRect();
+    const ta = document.querySelector('.tb-plan-card.is-editing .tb-slip-editor').getBoundingClientRect();
+    const sheet = document.querySelector('.tb-open-sheet').getBoundingClientRect();
+    return { cardW: card.width, taH: ta.height, overlap: sheet.right > card.left + 1 };
+  });
+  ok(focalBox.cardW >= 300 && focalBox.taH >= 140 && !focalBox.overlap, `focal plan editor geometry: ${JSON.stringify(focalBox)}`);
+  await p.fill('.tb-plan-card .tb-slip-editor', 'Maren measures the tide against the lower brass pin.');
+  await p.click('.tb-plan-card .tb-plan-done');
+  await p.waitForSelector('.tb-plan-card .tb-card-readonly');
+  ok((await p.locator('.tb-plan-card .tb-card-readonly').textContent()).includes('lower brass pin'), 'Done button saved and closed focal plan');
+
+  // Start a plan on a non-focal spread draft chapter via its Plan button
+  await p.locator('.tb-sheet[data-n="3"]').hover();
+  await p.click('.tb-sheet[data-n="3"] .tb-sheet-plan-add');
+  await p.waitForSelector('.tb-slot[data-n="3"].is-editing-plan .tb-slip-editor');
+  const spreadGeo = await p.evaluate(() => {
+    const ed = document.querySelector('.tb-slot[data-n="3"] .tb-slot-plan-editor').getBoundingClientRect();
+    const ta = document.querySelector('.tb-slot[data-n="3"] .tb-slip-editor').getBoundingClientRect();
+    const others = [...document.querySelectorAll('.tb-sheets .tb-slot:not([data-n="3"])')].map((el) => el.getBoundingClientRect());
+    const overlap = others.some((r) => r.left < ed.right - 1 && r.right > ed.left + 1 && r.top < ed.bottom - 1 && r.bottom > ed.top + 1);
+    return { edW: ed.width, taH: ta.height, overlap };
+  });
+  ok(spreadGeo.edW >= 340 && spreadGeo.taH >= 140 && !spreadGeo.overlap, `spread plan editor must be roomy and never overlap other cards: ${JSON.stringify(spreadGeo)}`);
+  await p.fill('.tb-slot[data-n="3"] .tb-slip-editor', 'The council convenes while the weir gate is jammed.');
+  await p.click('.tb-slot[data-n="3"] .tb-plan-done');
+  await p.waitForSelector('.tb-slot[data-n="3"] .tb-slip-editor', { state: 'detached' });
+  await p.waitForSelector('.tb-slot[data-n="3"] .tb-sheet-slip');
+  ok((await p.locator('.tb-slot[data-n="3"] .tb-sheet-slip').textContent()).includes('weir gate is jammed'), 'Done button saved spread plan and attached slip');
+  await p.close();
+});
+
 await t.finish();
