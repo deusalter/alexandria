@@ -293,12 +293,21 @@ export function parseConflictFilename(fileName, siblingNames = null, { allowAmbi
 
   // 5a. OneDrive hostname suffix: default Windows (`DESKTOP-XXXXXXX`) and named Mac (`<Name>-MacBook-Pro`)
   // match beside their sibling anywhere; bare Mac model names and custom uppercase PC hostnames match in
-  // structured archive directories only.
-  const strictOneDrive = ONEDRIVE_WINDOWS_CONFLICT_RE.exec(base) || ONEDRIVE_NAMED_MAC_CONFLICT_RE.exec(base);
-  m = strictOneDrive || (allowAmbiguous
-    ? ONEDRIVE_HOST_CONFLICT_RE.exec(base) || ONEDRIVE_MAC_CONFLICT_RE.exec(base) || ONEDRIVE_CUSTOM_HOST_RE.exec(base)
-    : null);
-  if (m) {
+  // structured archive directories only. Try each pattern until a real sibling is found.
+  const oneDrivePatterns = [
+    [ONEDRIVE_WINDOWS_CONFLICT_RE, true],
+    [ONEDRIVE_NAMED_MAC_CONFLICT_RE, true],
+    ...(allowAmbiguous
+      ? [
+          [ONEDRIVE_HOST_CONFLICT_RE, false],
+          [ONEDRIVE_MAC_CONFLICT_RE, false],
+          [ONEDRIVE_CUSTOM_HOST_RE, false],
+        ]
+      : []),
+  ];
+  for (const [re, unambiguous] of oneDrivePatterns) {
+    m = re.exec(base);
+    if (!m) continue;
     const candidate = `${m[1]}${m[3] || ''}`;
     const sib = findSibling(candidate);
     if (sib && canonicalPathKey(sib) !== canonicalPathKey(base)) {
@@ -308,7 +317,7 @@ export function parseConflictFilename(fileName, siblingNames = null, { allowAmbi
         matchedSibling: sib,
         device: m[2],
         timestamp: null,
-        unambiguous: Boolean(strictOneDrive),
+        unambiguous,
         detail: `OneDrive conflict copy from ${m[2]}`,
       };
     }
