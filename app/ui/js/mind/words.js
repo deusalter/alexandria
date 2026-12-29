@@ -156,7 +156,36 @@ export async function words(P, ctx) {
   P.leaf.append(h('h1', { class: 'sr-only' }, 'Words')); draw();
   // The keyboard goes from word to word, and the leaf it comes to is turned to.
   run.addEventListener('focusin', e => { const n = leafOf(e.target); if (n !== at || run.scrollLeft % wide()) to(n); });
-  let sum = 0, late = 0; run.addEventListener('wheel', e => { if (e.ctrlKey) return; e.preventDefault(); if (e.timeStamp - late < 420) return; sum = Math.sign(sum) === Math.sign(e.deltaY || e.deltaX) ? sum + (e.deltaY || e.deltaX) : e.deltaY || e.deltaX; if (Math.abs(sum) >= 60) { to(at + Math.sign(sum)); sum = 0; late = e.timeStamp; } }, { passive: false });
+  let sum = 0, rolledAt = -1e4, turnedDir = 0, lastWheelAt = -1e4, lastDelta = 0, trackpad = false, padLocked = false;
+  run.addEventListener('wheel', e => {
+    if (e.ctrlKey) return;
+    e.preventDefault();
+    const unit = [1, 32, run.clientHeight || 600][e.deltaMode] || 1;
+    const dx = e.deltaX * unit, dy = e.deltaY * unit;
+    const horiz = Math.abs(dx) > Math.abs(dy);
+    const raw = horiz ? e.deltaX : e.deltaY, delta = (horiz ? dx : dy);
+    if (!delta) return;
+    const t = performance.now(), gap = t - lastWheelAt, abs = Math.abs(delta), dir = delta > 0 ? 1 : -1;
+    const prevDir = lastDelta > 0 ? 1 : lastDelta < 0 ? -1 : 0, reversed = prevDir !== 0 && dir !== prevDir;
+    if (gap >= 260 || (gap >= 160 && (!padLocked || abs > Math.abs(lastDelta)))) { sum = 0; trackpad = false; padLocked = false; lastDelta = 0; }
+    const stepped = e.deltaMode !== 0 || (!horiz && e.deltaX === 0 && abs >= 80 && Number.isInteger(raw) && (abs % 50 === 0 || abs % 60 === 0) && (!lastDelta || gap >= 30));
+    if (reversed) { sum = 0; padLocked = false; }
+    if (stepped && !trackpad) {
+      lastWheelAt = t; lastDelta = delta; sum = 0; rolledAt = t; turnedDir = dir; padLocked = true;
+      to(at + dir);
+      return;
+    }
+    trackpad = true;
+    const freshPush = padLocked && !reversed && gap > 90 && abs > Math.abs(lastDelta) * 1.6 && abs >= 24;
+    if (freshPush) { padLocked = false; sum = 0; }
+    lastWheelAt = t; lastDelta = delta;
+    if (padLocked) return;
+    sum += delta;
+    if (Math.abs(sum) >= 60 && (dir !== turnedDir || t - rolledAt > 180)) {
+      to(at + (sum > 0 ? 1 : -1));
+      sum = 0; rolledAt = t; turnedDir = dir; padLocked = true;
+    }
+  }, { passive: false });
   ctx.onKey(['ArrowRight', 'PageDown'], () => to(at + 1)); ctx.onKey(['ArrowLeft', 'PageUp'], () => to(at - 1));
   const onEsc = (e) => {
     if (gone || e.key !== 'Escape' || e.defaultPrevented) return;

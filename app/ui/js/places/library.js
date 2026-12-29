@@ -166,9 +166,10 @@ export function shelve(page, shelf, app, ctx, held, label, more) {
   const index = h('nav', { class: 'lib-index', 'aria-label': 'Go to', hidden: true });
   page.append(index);
   index.addEventListener('wheel', e => { // it stands beside the shelf, not in it: the wheel means the shelf
-    if (!e.deltaY || e.ctrlKey) return;
-    shelf.dispatchEvent(new WheelEvent('wheel', { deltaY: e.deltaY }));
-    shelf.scrollBy(0, e.deltaY);
+    if (!e.deltaY || e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+    const dy = e.deltaY * [1, 32, shelf.clientHeight || 600][e.deltaMode || 0];
+    shelf.dispatchEvent(new WheelEvent('wheel', { deltaY: dy }));
+    shelf.scrollBy(0, dy);
   }, { passive: true });
   const groupAt = id => groups.findIndex(g => g.ids.includes(id));
   const jump = i => { ctx.first = true; ctx.select(groups[(i + groups.length) % groups.length].ids[0]); ctx.first = false; };

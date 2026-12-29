@@ -2177,12 +2177,14 @@ function frameFlock(free) {
 function flyToFlock(c, done) { if (c < 0 || !cl[c]) return; const k = cl[c]; flyTo(k.hx, k.hy, clamp(Math.min(W, H - 120) * 0.52 / k.R, VIEW.mid() * 0.75, VIEW.mid() * 2.2), 1.1, done); }
 canvas.addEventListener('wheel', (e) => {
   e.preventDefault();
+  if (!e.ctrlKey && (e.deltaY === 0 || Math.abs(e.deltaX) > Math.abs(e.deltaY) * 1.15)) return;
   if (ui.ambient) stopAmbient();
   if (ui.page >= 0) return;
   if (ui.hoverN >= 0) { ui.hoverN = -1; if (ui.sel < 0) setFocus(-1); }
   if (typeof choreo !== 'undefined') choreo.clearBaseline();
   cam.brought = false;
-  const step = clamp(-e.deltaY * 0.0011, -0.26, 0.26);
+  const raw = e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY;
+  const step = clamp(-raw * (e.ctrlKey ? 0.009 : 0.0011), e.ctrlKey ? -0.35 : -0.26, e.ctrlKey ? 0.35 : 0.26);
   zoomAt(Math.exp(step), e.clientX, e.clientY, true);
 }, { passive: false });
 

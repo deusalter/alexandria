@@ -32,7 +32,7 @@
 /* A word that may be misspelt: a row of points in the ink of the theme, not the red wave of the system. Only where words are written: asked of every element, a long chapter is styled again for each small thing. */
 :is(input, textarea, [contenteditable], [contenteditable] *)::spelling-error { text-decoration: underline dotted 2px var(--accent); text-underline-offset: .18em; }
 :is(input, textarea, [contenteditable], [contenteditable] *)::grammar-error { text-decoration: underline dotted 2px var(--p-correspondent); text-underline-offset: .18em; }
-html, body { margin: 0; height: 100%; overflow: hidden; }
+html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior-x: none; }
 body { background: var(--ground); color: var(--ground-ink); --soft: var(--ground-soft); font-family: var(--f-text); font-kerning: normal; font-variant-ligatures: common-ligatures; -webkit-font-smoothing: antialiased; }
 a { color: inherit; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
@@ -59,7 +59,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 /* ---------- main ---------- */
 #main { position: fixed; top: var(--bar-h); left: 0; right: 0; bottom: 0; z-index: 1; outline: none; }
 .page { position: relative; height: 100%; }
-.scroller { height: 100%; overflow-y: auto; overflow-x: hidden; }
+.scroller { height: 100%; overflow-y: auto; overflow-x: hidden; overscroll-behavior-x: none; }
 .where { padding: 30px 56px 0; display: flex; align-items: baseline; gap: 28px; flex-wrap: wrap; }
 .place-title { margin: 0; font-family: var(--f-display); font-size: var(--title-size); font-weight: var(--title-weight); font-style: var(--title-style); line-height: 1; letter-spacing: -.01em; }
 .place-title .ep { font-family: var(--f-label); font-size: 13px; font-style: normal; letter-spacing: var(--label-track); text-transform: var(--label-case); color: var(--ink-soft); margin-left: 16px; vertical-align: middle; }

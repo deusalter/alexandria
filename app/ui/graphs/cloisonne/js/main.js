@@ -395,12 +395,16 @@ const toWorld = (sx, sy) => [state.cx + (sx - state.W / 2) / state.zoom, state.c
 const toScreen = (wx, wy) => [(wx - state.cx) * state.zoom + state.W / 2, state.H / 2 - (wy - state.cy) * state.zoom];
 
 canvas.addEventListener('wheel', (e) => {
-  e.preventDefault(); if (!ready) return; userInput();
+  e.preventDefault(); if (!ready) return;
+  if (!e.ctrlKey && (e.deltaY === 0 || Math.abs(e.deltaX) > Math.abs(e.deltaY) * 1.15)) return;
+  userInput();
   state.hoverMoved = false; state.hoverDim = false;
   if (state.hover >= 0) setHover(-1);
   state.fly = null;
-  const dy = Math.max(-240, Math.min(240, e.deltaY));
-  state.targetLogZ = Math.log(clampZ(Math.exp(state.targetLogZ - dy * 0.00145)));
+  const raw = e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY;
+  const gain = e.ctrlKey ? 0.009 : 0.00145;
+  const dz = Math.max(-0.35, Math.min(0.35, -raw * gain));
+  state.targetLogZ = Math.log(clampZ(Math.exp(state.targetLogZ + dz)));
   state.anchor = { sx: e.clientX, sy: e.clientY, w: toWorld(e.clientX, e.clientY) };
 }, { passive: false });
 let downX = 0, downY = 0, downMoved = false;

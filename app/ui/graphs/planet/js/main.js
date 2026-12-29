@@ -420,7 +420,9 @@ function steerAnchorToLand(d, targetD, holdRegion) {
   return d;
 }
 canvas.addEventListener('wheel', (e) => {
-  e.preventDefault(); userInput(); S.fly = null;
+  e.preventDefault();
+  if (!e.ctrlKey && (e.deltaY === 0 || Math.abs(e.deltaX) > Math.abs(e.deltaY) * 1.15)) return;
+  userInput(); S.fly = null;
   setHover({}); S.hoverDirty = false;
   const now = performance.now();
   const dtW = now - wheelLastT; wheelLastT = now;
@@ -428,10 +430,10 @@ canvas.addEventListener('wheel', (e) => {
   const raw = Math.max(-220, Math.min(220, e.deltaY));
   wheelBurst += Math.abs(raw);
   if (dtW < 220 && (Math.abs(e.deltaY) >= 180 || wheelBurst > 300)) wheelFast = true;
-  const dz = -raw * (e.deltaMode === 1 ? 0.045 : 0.00145);
+  const dz = Math.max(-0.35, Math.min(0.35, -raw * (e.deltaMode === 1 ? 0.045 : e.ctrlKey ? 0.009 : 0.00145)));
   const rawD = C.toGround(e.clientX, e.clientY, true);
   S.tLogD = Math.max(Math.log(C.Dmin), Math.min(Math.log(C.Dmax), S.tLogD - dz));
-  const d = dz > 0 ? steerAnchorToLand(rawD, Math.exp(S.tLogD), false) : rawD;
+  const d = (!e.ctrlKey && dz > 0) ? steerAnchorToLand(rawD, Math.exp(S.tLogD), false) : rawD;
   S.anchor = d ? { sx: e.clientX, sy: e.clientY, d } : null;
 }, { passive: false });
 let downAt = null;
