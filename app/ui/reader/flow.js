@@ -1182,8 +1182,8 @@ export function makeFlow(scroller, o) {
     arrive();
     const merged = { ...type, ...next };
     const unchanged = sameType(type, merged);
-    type = merged;
     if (unchanged && active?.page?.isConnected && scroller.clientWidth > 0 && scroller.clientHeight > 0) {
+      type = merged;
       const nextGeo = geometry();
       if (sameGeo(geo, nextGeo)) {
         const P = active;
@@ -1194,6 +1194,7 @@ export function makeFlow(scroller, o) {
       }
     }
     const p = given || (active && place());
+    type = merged;
     reflow(p);
   }
 
