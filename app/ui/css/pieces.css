@@ -146,8 +146,11 @@ html[data-light=night] .at-leaf { box-shadow: 0 calc(12 * var(--u)) calc(34 * va
 .ov[data-ov-from="down"] { --ov-x: 0px; --ov-y: -3px; --ov-s: .985; }
 .ov[data-ov-from="up"] { --ov-x: 0px; --ov-y: 3px; --ov-s: .985; }
 .ov[data-ov-from="foot"] { --ov-x: 0px; --ov-y: 6px; --ov-s: 1; }
-.ov[data-ov-from="left"] { --ov-x: -14px; --ov-y: 0px; --ov-s: 1; }
-.ov[data-ov-from="right"] { --ov-x: 14px; --ov-y: 0px; --ov-s: 1; }
+.ov[data-ov-from="left"] { --ov-x: -100%; --ov-y: 0px; --ov-s: 1; }
+.ov[data-ov-from="right"] { --ov-x: 100%; --ov-y: 0px; --ov-s: 1; }
+.ov:is([data-ov-from="left"], [data-ov-from="right"]) {
+  transition: transform var(--ov-in) var(--ease, cubic-bezier(.2, .7, .2, 1)), display var(--ov-out) allow-discrete;
+}
 .ov[data-ov-from="bottom"] { --ov-x: 0px; --ov-y: 12px; --ov-s: 1; }
 .ov[data-ov-from="top"] { --ov-x: 0px; --ov-y: -10px; --ov-s: 1; }
 .ov[data-ov-from="word"] { --ov-s: .985; }
@@ -159,6 +162,10 @@ html[data-light=night] .at-leaf { box-shadow: 0 calc(12 * var(--u)) calc(34 * va
   pointer-events: none;
   transition: opacity var(--ov-out) var(--ease, cubic-bezier(.2, .7, .2, 1)), transform var(--ov-out) var(--ease, cubic-bezier(.2, .7, .2, 1)), display var(--ov-out) allow-discrete;
 }
+.ov:is([data-ov-from="left"], [data-ov-from="right"])[hidden] {
+  opacity: 1;
+  transition: transform var(--ov-out) var(--ease, cubic-bezier(.2, .7, .2, 1)), display var(--ov-out) allow-discrete;
+}
 .ov[data-ov-fade="true"][hidden] {
   transform: var(--ov-base, none);
   transition: opacity var(--ov-out) var(--ease, cubic-bezier(.2, .7, .2, 1)), display var(--ov-out) allow-discrete;
@@ -169,6 +176,10 @@ html[data-light=night] .at-leaf { box-shadow: 0 calc(12 * var(--u)) calc(34 * va
   pointer-events: none;
   transition: opacity var(--ov-out) var(--ease, cubic-bezier(.2, .7, .2, 1)), transform var(--ov-out) var(--ease, cubic-bezier(.2, .7, .2, 1));
 }
+.ov:is([data-ov-from="left"], [data-ov-from="right"])[data-ov-leaving] {
+  opacity: 1;
+  transition: transform var(--ov-out) var(--ease, cubic-bezier(.2, .7, .2, 1));
+}
 .ov[data-ov-fade="true"][data-ov-leaving] {
   transform: var(--ov-base, none);
   transition: opacity var(--ov-out) var(--ease, cubic-bezier(.2, .7, .2, 1));
@@ -178,6 +189,10 @@ html[data-light=night] .at-leaf { box-shadow: 0 calc(12 * var(--u)) calc(34 * va
   .ov:popover-open {
     opacity: 0;
     transform: var(--ov-base, ) translate3d(var(--ov-x), var(--ov-y), 0) scale(var(--ov-s));
+  }
+  .ov:is([data-ov-from="left"], [data-ov-from="right"]):not([hidden]),
+  .ov:is([data-ov-from="left"], [data-ov-from="right"]):popover-open {
+    opacity: 1;
   }
   .ov[data-ov-fade="true"]:not([hidden]),
   .ov[data-ov-fade="true"]:popover-open {
