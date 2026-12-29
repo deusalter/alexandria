@@ -970,8 +970,16 @@ export function column(P) {
     const paint = (raw) => {
       if (!box.isConnected) return;
       const notes = (raw || []).filter(n => isNote(n.path) && n.path !== P.path).slice(0, 3);
-      const anchor = box.nextElementSibling;
-      const beforeTop = list && list.scrollTop > 0 && anchor ? anchor.getBoundingClientRect().top : null;
+      let vis = null, beforeTop = null;
+      if (list && list.scrollTop > 0) {
+        const lr = list.getBoundingClientRect();
+        vis = [...list.querySelectorAll('.nc-tree a[data-id]')].find(el => {
+          const r = el.getBoundingClientRect();
+          return r.bottom > lr.top && r.top < lr.bottom;
+        }) || null;
+        if (vis) beforeTop = vis.getBoundingClientRect().top;
+      }
+      if (list) list.style.overflowAnchor = 'none';
       if (!notes.length) {
         box.replaceChildren();
       } else {
@@ -984,10 +992,11 @@ export function column(P) {
           }, n.title || stem(n.path))),
         ]);
       }
-      if (beforeTop != null && anchor.isConnected) {
-        const delta = anchor.getBoundingClientRect().top - beforeTop;
+      if (beforeTop != null && vis?.isConnected) {
+        const delta = vis.getBoundingClientRect().top - beforeTop;
         if (Math.abs(delta) > 0.5) list.scrollTop = Math.max(0, list.scrollTop + delta);
       }
+      if (list) list.style.overflowAnchor = '';
     };
     if (recentCache) paint(recentCache);
     const got = await ask('/api/notes/list', { kind: 'note', sort: 'updated', limit: 6 }).catch(() => null);
