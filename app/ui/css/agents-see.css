@@ -1,7 +1,7 @@
 /* Settings, Agents: what they may read, what was sent (js/places/agents-see.js), and the archive in their own windows (agents-own.js). */
 .set-agents .set-line { align-items: start; }
 .set-agents .set-line > .set-name { padding-block: calc((52 * var(--u) - 1lh) / 2); } /* a name that breaks stays together, and its first line stands beside what you can do */
-.set-agents .set-agent > .set-name { padding-block: calc((60 * var(--u) - 1lh) / 2); }
+.set-agents .set-agent > .set-name { padding-block: calc((56 * var(--u) - 1lh) / 2); }
 .set-agents .set-what { min-height: calc(52 * var(--u)); min-width: 0; }
 .set-agents .set-agent { min-height: 0; position: relative; border-bottom: 1px solid color-mix(in srgb, var(--rule) 50%, transparent); padding-left: calc(14 * var(--u)); margin-left: calc(-14 * var(--u)); transition: background-color var(--m-1); }
 .set-agents .set-agent[data-agent=claude] { --ag-ink: var(--v-claude, var(--p-claude)); }
@@ -22,12 +22,15 @@
 .own-reads { margin: 0; max-width: 62ch; box-sizing: border-box; min-height: calc(40 * var(--u)); line-height: calc(22 * var(--u)); padding: calc(8 * var(--u)) 0; }
 .own-reads span { display: block; min-height: calc(20 * var(--u)); font-size: var(--t-2); color: var(--ground-soft); }
 .set-agents .set-agent .set-what { display: block; }
-.own-row { display: flex; align-items: center; gap: var(--s-2) var(--s-4); box-sizing: border-box; min-height: calc(56 * var(--u)); padding: var(--s-2) 0; flex-wrap: wrap; }
-.own-row > .set-soft { order: 2; flex: 1 0 100%; min-width: 0; overflow-wrap: anywhere; font-size: var(--t-1, calc(12.5 * var(--u))); line-height: calc(18 * var(--u)); padding: 0 0 calc(2 * var(--u)); opacity: .78; }
-.own-row .choice { order: 1; flex-shrink: 0; margin: 0 calc(var(--s-3) * -1) 0 auto; font-size: var(--t-2); }
+.own-row { display: flex; align-items: flex-start; gap: 0 var(--s-3); box-sizing: border-box; min-height: calc(56 * var(--u)); padding: calc(8 * var(--u)) 0; flex-wrap: wrap; }
+.own-row > .set-soft { flex: 1 1 12ch; min-width: 0; overflow-wrap: anywhere; font-size: var(--t-2); line-height: calc(22 * var(--u)); padding: calc(9 * var(--u)) 0; opacity: .82; }
+.own-row .choice { flex-shrink: 0; margin: 0 calc(var(--s-2) * -1) 0 auto; font-size: var(--t-2); }
+.own-row .choice button { padding-inline: var(--s-2); }
+.own-row .choice [aria-checked=true]::after { inset-inline: var(--s-2); }
 .own-said { order: 3; flex: 1 0 100%; text-align: right; line-height: calc(22 * var(--u)); padding: var(--s-1) 0; } .own-said:empty { display: none; }
-.ag-ctrl .set-soft { flex: none; order: 0; font-size: var(--t-2); opacity: 1; }
-.ag-ctrl { order: 0; display: inline-flex; align-items: center; gap: var(--s-4); flex-shrink: 0; min-height: calc(38 * var(--u)); }
+.own-row > .set-soft.has-usage { flex-basis: min(16ch, 100%); }
+.ag-ctrl .set-soft { flex: none; padding: 0; font-size: var(--t-2); opacity: 1; }
+.ag-ctrl { display: inline-flex; align-items: center; gap: var(--s-3); flex-shrink: 0; min-height: calc(40 * var(--u)); }
 .ag-use { display: inline-flex; align-items: center; gap: var(--s-2); min-height: var(--control-h); padding: 0; border: 0; background: none; font: var(--t-2)/1 var(--f-label); color: var(--ground-soft); cursor: pointer; }
 .ag-use[data-agent=claude] { --ag-ink: var(--v-claude, var(--p-claude)); }
 .ag-use[data-agent=codex] { --ag-ink: var(--v-codex, var(--p-codex)); }

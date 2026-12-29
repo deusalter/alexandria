@@ -390,11 +390,11 @@ function look(host) {
 // ---------- agents ----------
 function agents(host) {
   host.append(folioHead('Agents', 'set-agents'));
-  const list = h('div', { class: 'set-lines' }); host.append(list);
+  const list = h('div', { class: 'set-lines', 'data-here': 'none' }); host.append(list);
   const wide = (name, draw) => { const at = line(name); at.classList.add('set-wide'); list.append(at); at.stop = draw(at.lastChild); return at; };
   const own = wide('Your archive', ownReads); own.classList.add('own-line'); // the choices stand on the agents' own rows
   const rows = AGENTS.map(id => {
-    const ctrl = h('span', { class: 'ag-ctrl' }), said = h('span', { class: 'set-soft' }), at = h('div', { class: 'set-line set-agent', 'data-agent': id }, h('span', { class: 'set-name voice', 'data-agent': id }, agentName(id)), h('div', { class: 'set-what' }, h('div', { class: 'own-row' }, ctrl, said)));
+    const ctrl = h('span', { class: 'ag-ctrl' }), said = h('span', { class: 'set-soft' }), at = h('div', { class: 'set-line set-agent', 'data-agent': id, hidden: true }, h('span', { class: 'set-name voice', 'data-agent': id }, agentName(id)), h('div', { class: 'set-what' }, h('div', { class: 'own-row' }, ctrl, said)));
     list.append(at); return { id, ctrl, said, at };
   });
   let found = null, fresh = [], external = [], showAll = false, ownLoaded = false;
@@ -508,7 +508,7 @@ function agents(host) {
     fresh = newlyInstalled(got);
     if (fresh.length) markInstalledSeen(got); // offered here once, never in the way
     drawRows();
-  }).catch(e => rows.forEach(r => { r.ctrl.replaceChildren(); r.said.textContent = e.message; }));
+  }).catch(e => rows.forEach(r => { r.at.hidden = false; r.ctrl.replaceChildren(); r.said.textContent = e.message; }));
   return () => { closeModelPicker(false); closed.stop(); went.stop(); away?.(); };
 }
 
