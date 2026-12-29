@@ -341,7 +341,7 @@ function drawRailFace() {
   const placesEl = document.getElementById('places');
   const hereEl = document.getElementById('rail-here');
   const toolsEl = document.getElementById('tools');
-  const activeEl = placesEl?.querySelector('.place.here') || null;
+  const activeEl = placesEl?.querySelector('.place.here, .rail-morning.here') || null;
   const pr = placesEl?.getBoundingClientRect();
   const rr = hereEl?.getBoundingClientRect();
   const tr = toolsEl?.getBoundingClientRect();
@@ -1062,7 +1062,8 @@ function drawLibraryRail(host) {
     ? host.querySelector(':scope > .rh-foot')
     : null;
   const foot = existingFoot || h('div', { class: 'rh-foot' });
-  const groups = r.surface === 'your-reading' ? [shelvesGroup] : [shelvesGroup, orderGroup];
+  const hasOrderable = everything().some(x => !x.guide);
+  const groups = (r.surface === 'your-reading' || !hasOrderable) ? [shelvesGroup] : [shelvesGroup, orderGroup];
   const scroll = h('div', { class: 'rh-scroll' }, ...groups);
   const ok = redrawRail(host, [scroll, foot], {
     after: () => {

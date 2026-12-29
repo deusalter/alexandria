@@ -7,7 +7,8 @@
 }
 #head::after { content: ""; position: absolute; left: var(--edge); right: var(--edge); bottom: 0; height: 1px; background: currentColor; opacity: .4; }
 #head a { text-decoration: none; }
-#head .wordmark { font: var(--title-style) var(--title-weight) var(--t-5)/1 var(--f-display); letter-spacing: -.012em; margin-right: var(--s-5); }
+#head .wordmark { position: relative; font: var(--title-style) var(--title-weight) var(--t-5)/1 var(--f-display); letter-spacing: -.012em; margin-right: var(--s-5); }
+html:not([data-nav="left"]) #head .wordmark.here::after { content: ""; position: absolute; left: 0; right: 0; bottom: calc(-6 * var(--u)); height: calc(2 * var(--u)); background: var(--bar-mark, var(--accent)); }
 .place, .tool {
   position: relative; display: flex; align-items: center; height: var(--control-h); padding: 0 var(--bar-pad, var(--s-3));
   font-style: var(--bar-style, normal); font-weight: var(--bar-weight, 400); letter-spacing: var(--bar-track, 0); text-transform: var(--bar-case, none);

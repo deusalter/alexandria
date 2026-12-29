@@ -118,6 +118,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .nts .mk-you { color: inherit; font-style: normal; }
 .nt-col { display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); min-height: 0; }
 .nc-top { display: flex; align-items: center; height: var(--action-h); margin-top: var(--s-3); border-bottom: 1px solid var(--rule); }
+.nc-top .nc-new { flex: none; font-weight: 500; }
 .nc-top .mbt:last-child { margin-right: calc(-1 * var(--s-3)); }
 .nc-top:focus-within { border-color: var(--focus, var(--accent)); }
 .nc-find { flex: 1; min-width: 0; border: 0; background: none; color: inherit; font: var(--t-3)/1 var(--f-label); padding: 0; height: 100%; }
@@ -889,7 +890,7 @@ body.graph-wide:has(#stamp:not([hidden])) .gc { top: calc(72 * var(--u)); max-he
 .graph.past .graph-stage { margin-right: calc(236 * var(--u)); }
 .gdays { position: absolute; inset: 0 0 0 auto; width: calc(236 * var(--u)); display: flex; flex-direction: column; gap: var(--s-4); padding: var(--s-4) var(--s-5) var(--s-4) var(--s-4); pointer-events: auto; color: var(--ground-ink); }
 .mind .gd-date { font: var(--title-weight, 400) calc(72 * var(--u))/1.12 var(--f-display); font-style: var(--title-style); margin: 0; white-space: nowrap; font-variant-numeric: lining-nums; }
-.mind .gd-date.none { font-size: var(--t-5); }
+.mind .gd-date.none { font-size: var(--t-5); white-space: normal; overflow-wrap: anywhere; }
 .gd-date span { display: block; }
 .gd-month { font: var(--t-3)/1.6 var(--f-label); font-style: normal; color: var(--ground-soft); }
 .gd-edge { flex: 1; min-height: 0; display: flex; }
@@ -987,6 +988,7 @@ html[data-light=night] .sh-wash { mix-blend-mode: normal; opacity: .85; }
 /* On the bare ground, not on a leaf. */
 :is(.margin, .dl-talk) > .dlg, .dl-between { --ink: var(--ground-ink); --ink-soft: var(--ground-soft); --own: var(--ground-you, var(--ink-you)); }
 .margin > .dlg { position: absolute; }
+.margin > .dlg > .dl-said { max-height: min(calc(46vh / var(--ax-scale, 1)), calc(480 * var(--u))); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .book:has(> .reading-body > .margin > .dlg) { z-index: 3; } /* it can reach down beside the next chapter, whose margin would lie over it */
 .dlg [hidden] { display: none; }
 .dlg:focus, .dlg:focus-visible { outline: none !important; box-shadow: none !important; }
@@ -1398,6 +1400,13 @@ html[data-theme=engine] .nb .pe-ray { display: none; } /* the years stand there 
 .at-leaf.dl-leaf.is-narrow .dl-foot .mbt { font-size: var(--t-1); height: calc(28 * var(--u)); min-height: calc(28 * var(--u)); }
 .at-leaf.dl-leaf.is-narrow .dl-foot .dl-more-tray { gap: 0 var(--s-2); }
 .qk-leaf .qk-q { overflow-wrap: anywhere; }
+.at-leaf.qk-leaf.is-narrow > .lf-body { padding: var(--s-2) var(--s-3); }
+.at-leaf.qk-leaf.is-narrow > .lf-foot { padding: 0 var(--s-3) var(--s-2); }
+.at-leaf.qk-leaf.is-narrow :is(.qk-line, .qk-ans) { font-size: var(--t-2); line-height: 1.45; }
+.at-leaf.qk-leaf.is-narrow .qk-q { padding-inline-end: calc(24 * var(--u)); }
+.at-leaf.qk-leaf.is-narrow .qk-foot { gap: var(--s-1) var(--s-2); }
+.at-leaf.qk-leaf.is-narrow .qk-acts { flex-wrap: wrap; margin-left: 0; gap: 0 var(--s-2); }
+.at-leaf.qk-leaf.is-narrow .qk-acts .mbt { font-size: var(--t-1); height: calc(26 * var(--u)); padding-inline: 0; }
 .qk-leaf .qk-foot { column-gap: var(--s-2); }
 .qk-leaf .qk-acts { gap: var(--s-2); }
 .at-leaf.qk-leaf > .lf-foot { padding-block: 0 var(--s-1); }

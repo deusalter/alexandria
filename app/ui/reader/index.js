@@ -168,7 +168,7 @@ export function mount(host, route, ctx) {
     onChapter(P) { notes.leaf.close(); if (flow.type.turned) ctx.closeExplain?.({ silent: true }); P.flow = flow; P.bookPages = bookPages; bookPages?.sync(P, pageTarget?.textId === P.id ? 'goto' : 'settle'); syncPrintPages({ settle: true }); setTimeout(() => { if (!dead) original?.leaves(P.col); }); setTimeout(notes.left); returns.then((r) => r?.opened(P)); quoting.then((q) => q?.opened(P)); for (const b of file ? P.chapter.blocks : []) for (const x of [b, ...(b.pageBreaks || [])]) if (x.page && x.pageLabel) leaves.set(x.page, x.pageLabel); ctx.opened?.(P); if (visit.on) late = true; else opened(P.id); if (trail.length && trail.at(-1).to !== P.id) { if (visit.on) trail.at(-1).to = P.id; else trail = []; } paint(); },
     // Reading on puts the app's bar out of the way; turning back brings it. Being put somewhere is neither.
     onPlace(p, went) { if (!flow.type.turned) { if (p.read && at && p.book !== at.book) ctx.quiet?.(p.block != null && p.book > at.book); else if (p.block == null) ctx.quiet?.(false); } at = p; bookPages?.sync(flow.active, pageTarget?.textId === flow.active?.id ? 'goto' : 'settle'); passage.moved(went); tellPlace(); }, onTrouble: (e, again) => trouble(e, again),
-    onTurn() { putOut(); notes.leaf.close(); ctx.closeExplain?.({ silent: true }); look?.close(); noteActivity(); if (flow.type.turned) away(true); },
+    onTurn() { putOut(); notes.leaf.close(); ctx.closeExplain?.({ silent: true }); ctx.askOnTurn?.(); look?.close(); noteActivity(); if (flow.type.turned) away(true); },
     onSet(gone) { notes.leaf.resize(); noteActivity(); panel.resize(); look?.resize(); passage.set(gone); fitFoot(); },   // a face that came late moves the margin the panel stands on
   });
   let lastActiveAt = performance.now();
@@ -999,7 +999,7 @@ export function mount(host, route, ctx) {
       if (cs.display === 'none' || parseFloat(cs.opacity) <= 0.01) return false;
     }
     const r = el.getBoundingClientRect();
-    return r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight;
+    return (r.width > 0 || r.height > 0) && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight; // a drawn line, like the line of the book, has no height of its own
   };
   const onDocPointerDown = (e) => {
     downHiddenChrome = null;
@@ -1191,15 +1191,18 @@ export function mount(host, route, ctx) {
     if (!delta) return;
 
     const t = performance.now(), gap = t - lastWheelAt;
-    if (gap >= 140) { rolled = 0; trackpad = false; padLocked = false; lastDelta = 0; }
-
     const abs = Math.abs(delta);
     const dir = delta > 0 ? 1 : -1;
     const prevDir = lastDelta > 0 ? 1 : lastDelta < 0 ? -1 : 0;
     const reversed = prevDir !== 0 && dir !== prevDir;
+    // A repaint stall inside a decaying inertia tail stays locked; a true rest or fresh stronger push unlocks.
+    if (gap >= 360 || (gap >= 160 && (!padLocked || (Math.abs(lastDelta) <= 24 && abs >= Math.abs(lastDelta) * 1.4)))) {
+      rolled = 0; trackpad = false; padLocked = false; lastDelta = 0;
+    }
+
     const stepped = e.deltaMode !== 0
       || (!horiz && e.deltaX === 0 && abs >= 80 && Number.isInteger(raw)
-        && (!lastDelta || gap >= 140 || abs === Math.abs(lastDelta) || abs % 50 === 0 || abs % 60 === 0));
+        && (abs % 50 === 0 || abs % 60 === 0) && (!lastDelta || gap >= 30));
 
     if (reversed) { rolled = 0; padLocked = false; }
 

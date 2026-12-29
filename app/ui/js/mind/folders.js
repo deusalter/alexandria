@@ -1014,7 +1014,7 @@ export function column(P) {
           'div',
           { class: 'nc-top' },
           P.find,
-          b('New', () => newNote(P), '', keyed('N', 'New note')),
+          b('New note', () => newNote(P), 'nc-new', keyed('N', 'New note')),
         ),
         h('div', { class: 'nc-root-drop', 'aria-hidden': 'true' }, 'Drop here for Notes'),
         pickedBar,
