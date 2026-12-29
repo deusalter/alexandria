@@ -357,11 +357,11 @@ try {
   assert.equal(readerFolded.winDragRegion, 'drag', 'Reader folded must keep #win-drag draggable');
   assert.ok(readerFolded.winDragLeft >= 80, `Expected #win-drag left >= 80 in Reader, got ${readerFolded.winDragLeft}`);
 
-  // Opening Contents while folded must stay clear below macOS traffic lights.
-  await page.keyboard.press('c');
+  // Opening Search panel while folded must stay clear below macOS traffic lights.
+  await page.locator('.read-foot button', { hasText: 'Search' }).click();
   await page.waitForSelector('.page-panel:not([hidden]) .pp-top');
   const readerPanelTop = await page.evaluate(() => document.querySelector('.page-panel:not([hidden]) .pp-top')?.getBoundingClientRect().top || 0);
-  console.log('macOS Reader folded Contents top:', readerPanelTop);
+  console.log('macOS Reader folded panel top:', readerPanelTop);
   assert.ok(readerPanelTop >= 42, `Expected folded Reader .page-panel .pp-top >= 42 to clear traffic lights, got ${readerPanelTop}`);
   await page.screenshot({ path: path.join(outDir, '02b-reader-panel-day.png') });
   await page.keyboard.press('Escape');

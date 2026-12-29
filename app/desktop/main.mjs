@@ -102,7 +102,7 @@ html.desktop-mac[data-nav="left"].desktop-fullscreen #head {
 html.desktop-mac:not([data-nav="left"]) #skip {
   left: max(var(--edge), 84px);
 }
-html.desktop-mac[data-nav="left"]:not(.desktop-fullscreen) #skip {
+html.desktop-mac[data-nav="left"]:not(.desktop-fullscreen) #skip:focus {
   top: calc(var(--s-4) + 28px);
 }
 html.desktop-mac #head a,
