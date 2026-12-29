@@ -129,7 +129,7 @@ async function keepNoteInArchive(rawContent, ownText = '') {
   return res?.note || null;
 }
 
-export function createPharosStations(root, { reduced = false, onStation, onDone } = {}) {
+export function createPharosStations(root, { reduced = false, isKeyboard = null, onStation, onDone } = {}) {
   const layer = h('div', { class: 'ph-stage', 'aria-live': 'polite' });
   root.append(layer);
 
@@ -218,7 +218,7 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
     const visibleSentences = () => sentences.filter((s) => s.el.offsetParent !== null);
     let aimIdx = Math.min(1, Math.max(0, sentences.length - 1));
     let marked = false;
-    let keyboardAim = false;
+    let keyboardAim = Boolean(isKeyboard?.());
 
     const updateAim = (show = false) => {
       const vis = visibleSentences();
