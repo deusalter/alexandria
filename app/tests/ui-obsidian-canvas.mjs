@@ -202,8 +202,8 @@ try {
     await page.locator('.cv-tools button[aria-label="Zoom in"]').click();
     await page.locator('.cv-tools button', { hasText: 'Fit' }).click();
     const zoomTrackpad = await page.evaluate(() => {
-      const vp = document.querySelector('.cv-viewport');
-      const pct = () => parseInt(document.querySelector('.cv-tools .cv-zoom')?.textContent || '0', 10);
+      const vp = document.querySelector('.cv-stage');
+      const pct = () => parseInt(document.querySelector('.cv-tools .cv-zoom-read')?.textContent || '0', 10);
       const beforeZoom = pct();
       vp.dispatchEvent(new WheelEvent('wheel', { deltaX: 40, deltaY: 0, bubbles: true, cancelable: true }));
       const afterHoriz = pct();
