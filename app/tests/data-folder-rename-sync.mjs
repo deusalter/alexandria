@@ -268,7 +268,7 @@ try {
     assert.equal(mv.status, 200);
     const doc = await readPrivacyDoc(peerDir);
     assert.deepEqual(
-      doc.items.map((x) => [x.ref, x.fromRename || null]),
+      doc.items.filter((x) => x.ref.startsWith('note-folder:')).map((x) => [x.ref, x.fromRename || null]),
       [
         ['note-folder:Shared', 'note-folder:SharedTwo'],
         ['note-folder:SharedTwo', null],

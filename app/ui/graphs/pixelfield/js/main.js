@@ -1563,11 +1563,13 @@ function takeKeys() {
   try { const at = window.parent.document.activeElement; if (!at || at === window.parent.document.body || at.id === 'main') window.focus(); } catch {}
 }
 canvas.addEventListener('wheel', (e) => {
-  e.preventDefault(); exitAmbient(); takeKeys();
+  e.preventDefault();
+  if (!e.ctrlKey && (e.deltaY === 0 || Math.abs(e.deltaX) > Math.abs(e.deltaY) * 1.15)) return;
+  exitAmbient(); takeKeys();
   cam.fly = null; cam.brought = false;
   const now = performance.now();
   lastWheelAt = now;
-  const dz = clamp(-e.deltaY * (e.deltaMode === 1 ? 0.045 : 0.0014), -0.22, 0.22);
+  const dz = clamp(-e.deltaY * (e.deltaMode === 1 ? 0.045 : e.ctrlKey ? 0.009 : 0.0014), e.ctrlKey ? -0.35 : -0.22, e.ctrlKey ? 0.35 : 0.22);
   const nextTarget = clamp(cam.tLogZ + dz, Math.max(ZMIN(), cam.logZ - 0.85), Math.min(ZMAX(), cam.logZ + 0.85));
   if (Math.abs(nextTarget - cam.logZ) > 1e-4) {
     cam.tLogZ = nextTarget;

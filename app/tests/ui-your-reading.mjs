@@ -518,6 +518,12 @@ await check('Legenda and Lucubration paint theme-matched unburnt wax at night an
 
   const lucDay = await sampleWax('lucubration', 'day');
   ok(lucDay.n > 200 && lucDay.warmFrac >= 0.35, `Lucubration day unburnt wax rendered (${JSON.stringify(lucDay)})`);
+
+  const mdNight = await sampleWax('mordant', 'night');
+  ok(mdNight.n > 200 && mdNight.warmFrac >= 0.45 && mdNight.avgChroma >= 25 && mdNight.lumaSpan >= 35, `Mordant night unburnt wax shows carved chiaroscuro & madder band (${JSON.stringify(mdNight)})`);
+
+  const mdDay = await sampleWax('mordant', 'day');
+  ok(mdDay.n > 200 && mdDay.lumaSpan >= 55, `Mordant day unburnt wax shows burin hatching contrast (${JSON.stringify(mdDay)})`);
 });
 
 // Clean up any leftover month files created by readings(70)

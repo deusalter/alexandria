@@ -1155,14 +1155,14 @@ function nearestFlockScreen(sx, sy) {
   }
   return { c: best, d: bd, x: bx, y: by };
 }
-function zoomAt(f, sx, sy, fromWheel = false) {
+function zoomAt(f, sx, sy, fromWheel = false, exact = false) {
   cam.fly = null;
   const dLog = Math.log(f);
   const nextLog = clamp(cam.targetLogZ + dLog, Math.log(ZMIN()), Math.log(ZMAX()));
   // cap target lead during rapid wheel bursts so zooming feels smooth and never teleports past mid zoom into empty sky
   cam.targetLogZ = fromWheel ? clamp(nextLog, cam.logZ - 0.95, cam.logZ + 0.95) : nextLog;
   let ax = sx, ay = sy;
-  if (f > 1) {
+  if (!exact && f > 1) {
     if (relZ() < 2.4) {
       const nf = nearestFlockScreen(sx, sy);
       if (nf.c >= 0 && nf.d > 24) {
@@ -2177,13 +2177,15 @@ function frameFlock(free) {
 function flyToFlock(c, done) { if (c < 0 || !cl[c]) return; const k = cl[c]; flyTo(k.hx, k.hy, clamp(Math.min(W, H - 120) * 0.52 / k.R, VIEW.mid() * 0.75, VIEW.mid() * 2.2), 1.1, done); }
 canvas.addEventListener('wheel', (e) => {
   e.preventDefault();
+  if (!e.ctrlKey && (e.deltaY === 0 || Math.abs(e.deltaX) > Math.abs(e.deltaY) * 1.15)) return;
   if (ui.ambient) stopAmbient();
   if (ui.page >= 0) return;
   if (ui.hoverN >= 0) { ui.hoverN = -1; if (ui.sel < 0) setFocus(-1); }
   if (typeof choreo !== 'undefined') choreo.clearBaseline();
   cam.brought = false;
-  const step = clamp(-e.deltaY * 0.0011, -0.26, 0.26);
-  zoomAt(Math.exp(step), e.clientX, e.clientY, true);
+  const raw = e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY;
+  const step = clamp(-raw * (e.ctrlKey ? 0.009 : 0.0011), e.ctrlKey ? -0.35 : -0.26, e.ctrlKey ? 0.35 : 0.26);
+  zoomAt(Math.exp(step), e.clientX, e.clientY, true, e.ctrlKey);
 }, { passive: false });
 
 // What lay under the pointer when a flock last came down for it.

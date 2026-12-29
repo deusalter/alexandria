@@ -89,12 +89,26 @@ export const routes = [
   {
     method: 'GET',
     path: '/api/corpus.json',
-    async handler(_req, res, { archiveDir, query, sendJson }) {
+    async handler(req, res, { archiveDir, query }) {
       const mode = (query.get('mode') || 'lean').toLowerCase();
       const includeBlocks = mode === 'full';
       const includeTexts = includeBlocks || query.get('include') === 'texts';
       const data = await buildCorpusData(archiveDir, { includeBlocks, includeTexts });
-      sendJson(res, 200, data);
+      let body = Buffer.from(JSON.stringify(data), 'utf8');
+      const headers = {
+        ...API_SECURITY_HEADERS,
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+        Vary: 'Accept-Encoding',
+      };
+      const acceptEnc = String(req.headers['accept-encoding'] || '');
+      if (body.length >= GZIP_MIN_BYTES && /\bgzip\b/i.test(acceptEnc)) {
+        body = await gzipAsync(body, { level: 1 });
+        headers['Content-Encoding'] = 'gzip';
+      }
+      headers['Content-Length'] = String(body.length);
+      res.writeHead(200, headers);
+      res.end(body);
     },
   },
   {

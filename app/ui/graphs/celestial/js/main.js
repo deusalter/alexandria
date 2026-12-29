@@ -1317,16 +1317,19 @@ canvas.addEventListener('dblclick', (e) => {
   else app.doublePressed(-1, e.clientX, e.clientY);
 });
 canvas.addEventListener('wheel', (e) => {
-  e.preventDefault(); noteInput(); clearHover();
+  e.preventDefault();
+  if (!e.ctrlKey && (e.deltaY === 0 || Math.abs(e.deltaX) > Math.abs(e.deltaY) * 1.15)) return;
+  noteInput(); clearHover();
   cam.fly = null; basis();
   const now = performance.now();
   if (now - wheelGesture.lastT > 380) wheelGesture.startLogS = cam.logS;
   wheelGesture.lastT = now;
   const dy = e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY;
-  const step = Math.sign(dy) * Math.min(Math.abs(dy), 200) * 0.00145;
+  const gain = e.ctrlKey ? 0.009 : 0.00145;
+  const step = Math.sign(dy) * Math.min(Math.abs(dy) * gain, e.ctrlKey ? 0.35 : 0.29);
   cam.logST = Math.max(Math.log(scaleFar() * (HOSTED ? 0.45 : 0.88)), Math.min(Math.log(scaleFar() * ZMAX), cam.logST - step));
   let ax = e.clientX, ay = e.clientY;
-  if (dy < 0 && zl > 0.8 && !nearStar(e.clientX, e.clientY, 70) && !river.near(e.clientX, e.clientY, 120)) {
+  if (!e.ctrlKey && dy < 0 && zl > 0.8 && !nearStar(e.clientX, e.clientY, 70) && !river.near(e.clientX, e.clientY, 120)) {
     // over empty sky, lean the zoom towards the nearest bright stars so it never dives into a void
     let best = -1, bd = Infinity; const tm = thetaMax() - 0.08;
     for (let i = 0; i < n; i++) { if (rankOf[i] > 700 || sth[i] > tm || !epochVis(i)) continue; const d = (sx[i] - ax) ** 2 + (sy[i] - ay) ** 2; if (d < bd) { bd = d; best = i; } }
