@@ -130,6 +130,7 @@ try {
   });
 
   await runner.check('in the Studio, a menu stays open when the address only follows the caret to another chapter, and closes when the page really changes', async () => {
+    const openMenus = page.locator('.menu-list');
     const msId = await page.evaluate(async () => {
       const { api, refresh } = await import('/ui/js/archive.js');
       const { manuscript } = await api('POST', '/api/manuscripts', { title: 'Harbour', kind: 'book' });
@@ -153,18 +154,18 @@ try {
     // Wait past the 250ms tellNow + collapseDuplicateTop window: hash follows to /01 and the menu must stay open.
     await page.waitForFunction((id) => location.hash === `#studio/${id}/01`, msId);
     await page.waitForTimeout(350);
-    is(await menus.count(), 1, 'Insert menu stayed open while address followed caret to another chapter');
+    is(await openMenus.count(), 1, 'Insert menu stayed open while address followed caret to another chapter');
     // Same-project route event without leaving the writing screen also keeps the menu open.
     await page.evaluate(async (id) => {
       const { emit } = await import('/ui/js/bus.js');
       history.replaceState(history.state, '', `#studio/${id}/02`);
       emit('route', { keepScroll: true });
     }, msId);
-    is(await menus.count(), 1, 'Insert menu stayed open on same-project chapter route');
+    is(await openMenus.count(), 1, 'Insert menu stayed open on same-project chapter route');
     // Leaving the writing page (to the project dashboard or another surface) closes the menu at once.
     await page.evaluate((id) => window.AX.go(`#studio/${id}/home`), msId);
     await page.waitForFunction((id) => location.hash === `#studio/${id}/home`, msId);
-    is(await menus.count(), 0, 'menu closed when moving to Studio home');
+    is(await openMenus.count(), 0, 'menu closed when moving to Studio home');
     // Return to writing, open Insert again, and verify navigating to Library closes it.
     await page.evaluate((id) => window.AX.go(`#studio/${id}/01`), msId);
     await page.waitForSelector('.desk-host .read-foot button:text-is("Insert")');
@@ -172,7 +173,7 @@ try {
     await page.waitForSelector('.menu-list button:text-is("Margin note")');
     await page.evaluate(() => window.AX.go('#library'));
     await page.waitForFunction(() => location.hash === '#library');
-    is(await menus.count(), 0, 'menu closed when moving to Library');
+    is(await openMenus.count(), 0, 'menu closed when moving to Library');
   });
 
   await runner.check('no page errors', async () => is(errors.join(' | '), '', 'errors'));
