@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // UI test: templates. Made from an ordinary page, used from the names under an empty one, with the files as the judge.
+import { notesAt } from './helpers/daybook.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, pressShortcut, startRealServer, waitForCondition } from './ui-harness.mjs';
@@ -30,7 +31,7 @@ try {
   // A save that has just made a note changes the address when its answer comes, and Playwright can take that for the
   // arrival: the reload then comes back to the note. So the address is the one asked for before the page is reloaded.
   const at = async place => {
-    const to = `${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory${place}`;
+    const to = `${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant${notesAt(place)}`;
     await page.goto(to);
     await page.waitForURL(to);
     await page.reload();

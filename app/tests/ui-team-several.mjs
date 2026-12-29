@@ -24,10 +24,10 @@ const checks = [
     await p.reload();
     await p.waitForSelector('.ns-work:not([hidden])');
     await p.keyboard.press('Alt+k');
-    await p.waitForSelector('.thr-ask');
+    await p.waitForSelector('.thr-first[aria-checked=true]');
+    await p.waitForFunction(() => !!document.querySelector('.thr-asking')?.dataset.agent);
     ok(await p.locator('.thr-who').isHidden(), 'one agent shows no chooser row');
     equal(await p.locator('.thr-together').count(), 0, 'no Team');
-    await p.waitForSelector('.thr-first[aria-checked=true]');
     await p.press('.thr-first', 'ArrowLeft');
     await p.waitForSelector('.thr-direct[aria-checked=true]:focus');
   }),
