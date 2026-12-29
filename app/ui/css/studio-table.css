@@ -139,8 +139,8 @@ html[data-light=night] .page.studio-table {
 
 /* 2. Scaled Piles */
 .tb-spread { display: flex; flex-direction: column; gap: 8px; }
-.tb-parts-bar { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 20px; padding-bottom: 7px; border-bottom: 1px solid var(--rule); }
-.tb-part-tab { display: inline-flex; align-items: baseline; gap: 6px; padding: 3px 0 5px; border-bottom: 2px solid transparent; margin-bottom: -8px; color: var(--ink-soft); }
+.tb-parts-bar { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 20px; padding-bottom: 6px; border-bottom: 1px solid var(--rule); }
+.tb-part-tab { display: inline-flex; align-items: baseline; gap: 6px; padding: 3px 0 4px; border-bottom: 2px solid transparent; color: var(--ink-soft); }
 .tb-part-name { font-family: var(--f-display); font-style: var(--title-style, normal); font-size: max(15px, var(--t-2)); }
 .tb-part-count { font-family: var(--f-label); font-size: max(12px, var(--t-1)); font-variant-numeric: oldstyle-nums; opacity: 0.78; }
 .tb-part-tab:hover { color: var(--ink); }
