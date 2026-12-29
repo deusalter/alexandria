@@ -7,6 +7,7 @@ import { prepareIsolatedMcpInvocation } from '../mcp/setup.mjs';
 import { getArchiveSensitivity, markUnsent } from '../memory/privacy.mjs';
 import { hideClosedNames } from '../memory/closed-names.mjs';
 import { withoutNotes } from '../memory/as-given.mjs';
+import { findLikeTerminal } from './shell-path.mjs';
 
 export const AGENT_IDS = ['claude', 'codex', 'antigravity'];
 
@@ -298,6 +299,7 @@ async function normalizeExecutable(foundPath, fallbackRelativeJs = null) {
 }
 
 export async function resolveAgentBinary(agentId) {
+  await findLikeTerminal();
   if (agentId === 'claude') {
     if (process.platform === 'win32') {
       const preferred = path.join(os.homedir(), '.local', 'bin', 'claude.exe');
