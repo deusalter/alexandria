@@ -416,7 +416,7 @@ await t.together(mine([
   }),
   () => check('finding: moves the page behind; Esc returns, Enter stays', async () => {
     const p = await t.page(M + '42?at=t-moby-dick-42:9'); const was = await at(p); await press(p, 'Control+f'); await p.keyboard.type("captain's cabin"); await p.waitForFunction(() => +document.querySelector('.pp-count').textContent > 0); await press(p, 'ArrowDown'); await p.waitForFunction(() => AX.state.page.id !== 't-moby-dick-42');
-    ok(await p.evaluate(() => { const r = [...CSS.highlights.get('page-find')][0].getBoundingClientRect(); return r.top > 0 && r.top < innerHeight; }), 'the words are in view'); await press(p, 'Escape'); await active(p, 't-moby-dick-42'); equal((await at(p)).block, was.block, 'back where it was');
+    ok(await p.evaluate(() => { const r = [...(CSS.highlights.get('page-find-here') || []), ...(CSS.highlights.get('page-find') || [])][0]?.getBoundingClientRect(); return !!r && r.top > 0 && r.top < innerHeight; }), 'the words are in view'); await press(p, 'Escape'); await active(p, 't-moby-dick-42'); equal((await at(p)).block, was.block, 'back where it was');
     await press(p, 'f'); await p.keyboard.type('zzxq'); await p.waitForFunction(() => document.querySelector('.pp-count').textContent === 'Not in this book');
   }),
   () => check('a footnote stands beside its line; in a narrow window, under it', async () => {
