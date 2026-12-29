@@ -213,11 +213,14 @@ export async function note(P, at) {
     }
     heading.textContent = title.value.trim() || hint || 'Untitled';
   };
+  let keepaliveSent = null;
+  const putSig = (path, moveTo, text) => 'PUT:' + path + ':' + (moveTo || '') + ':' + text;
   const body = sheet({
     text: mine ? mine.text : n.content,
     ctx,
     prompt: 'Write',
     onChange: () => {
+      keepaliveSent = null;
       names.sync();
       if (untitled && !title.value.trim()) fit();
       clearTimeout(timer);
@@ -243,6 +246,7 @@ export async function note(P, at) {
   const say = (own, again) => {
     const now = withName(begun, title.value.trim().replace(/\s+/g, ' '));
     if (again && now.text === begun.says) return;
+    keepaliveSent = null;
     begun.says = now.text;
     if (!P.path) given = now.text;
     body.fill(now.text, now.at, own, again);
@@ -352,7 +356,7 @@ export async function note(P, at) {
         ...(rev ? { expectedRev: rev } : {}),
       };
       const ka = Boolean(opts.keepalive && JSON.stringify(payload).length < 60000);
-      if (ka) keepaliveSent = 'PUT:' + P.path + ':' + text;
+      if (ka) keepaliveSent = putSig(P.path, '', text);
       const s = await api('PUT', '/api/notes/file', payload, ka ? { keepalive: true } : undefined).finally(() => (sent = null));
       late = false;
       mtime = s.note.mtimeMs;
@@ -499,7 +503,6 @@ export async function note(P, at) {
   async function beside(text) {
     return api('POST', '/api/notes/beside', { path: P.path, content: text, closed });
   }
-  let keepaliveSent = null;
   const draftKey = 'n-' + (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
   let renamingTo = null;
   /** The first words of a new note make its file. */
@@ -589,7 +592,7 @@ export async function note(P, at) {
     let refused = false;
     renamingTo = to;
     try {
-      const done = await api('POST', '/api/notes/move', { from: P.path, to, updateLinks: true });
+      const done = await api('POST', '/api/notes/move', { from: P.path, to, updateLinks: true, clientKey: draftKey });
       wasIn(to, P.path);
       lastWroteMoved(P.path, to);
       renamed(place => newName(place, { from: P.path, to }));
@@ -628,11 +631,12 @@ export async function note(P, at) {
   }
   /** The name it had, before you wrote another. */
   function unnamed() {
+    keepaliveSent = null;
     title.value = called();
     nameIn();
     fit();
   }
-  title.addEventListener('input', () => (fit(), nameIn()));
+  title.addEventListener('input', () => { keepaliveSent = null; fit(); nameIn(); });
   title.addEventListener('keydown', e => {
     if (e.key === 'Enter' || (e.key === 'ArrowDown' && title.selectionStart === title.value.length)) {
       e.preventDefault();
@@ -649,7 +653,7 @@ export async function note(P, at) {
     if (!P.path) { await lies(null, folder); return; }
     const from = P.path, to = folder + '/' + from.split('/').at(-1);
     try {
-      const done = await api('POST', '/api/notes/move', { from, to, ...(automatic ? {} : { filing: hints() }) });
+      const done = await api('POST', '/api/notes/move', { from, to, clientKey: draftKey, ...(automatic ? {} : { filing: hints() }) });
       forget(); linksFollowed(done);
       await calledNow(done.moved.to);
       locationWord.draw(automatic);
@@ -899,30 +903,33 @@ export async function note(P, at) {
       if (allowPrompt && e) e.preventDefault();
       return;
     }
-    const targetPath = renamingTo || P.path;
+    const targetPath = P.path;
     const needBody = !safe() || (sent !== null && sent !== text);
     if (needBody) {
-      if (older || late || text.length > 15000) {
+      const last = JSON.stringify({
+        path: targetPath,
+        content: text,
+        expectedMtimeMs: mtime,
+        ...(rev ? { expectedRev: rev } : {}),
+        ...(sent !== null && sent !== saved ? { priorContent: sent } : {}),
+        closed,
+        beside: true, // when it changed somewhere else, nobody is here any more to keep yours
+        clientKey: draftKey,
+        ...(renamedTo ? { moveTo: renamedTo, updateLinks: true } : {}),
+      });
+      const canKeepalive = !late && text.length <= 15000 && last.length < 60000;
+      if (canKeepalive) {
+        const sig = putSig(targetPath, renamedTo, text);
+        if (keepaliveSent !== sig) {
+          keepaliveSent = sig;
+          fetch('/api/notes/file', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: last, keepalive: true }).catch(
+            () => {},
+          );
+        }
+      }
+      if (older || !canKeepalive) {
         save();
         if (allowPrompt && e) e.preventDefault();
-        return;
-      }
-      const sig = 'PUT:' + targetPath + ':' + (renamedTo || '') + ':' + text;
-      if (keepaliveSent !== sig) {
-        keepaliveSent = sig;
-        const last = JSON.stringify({
-          path: targetPath,
-          content: text,
-          expectedMtimeMs: mtime,
-          ...(rev ? { expectedRev: rev } : {}),
-          closed,
-          beside: true, // when it changed somewhere else, nobody is here any more to keep yours
-          clientKey: draftKey,
-          ...(renamedTo ? { moveTo: renamedTo, updateLinks: true } : {}),
-        });
-        fetch('/api/notes/file', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: last, keepalive: true }).catch(
-          () => {},
-        );
       }
       return;
     }
@@ -933,7 +940,7 @@ export async function note(P, at) {
         fetch('/api/notes/move', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ from: P.path, to: renamedTo, updateLinks: true }),
+          body: JSON.stringify({ from: P.path, to: renamedTo, updateLinks: true, clientKey: draftKey }),
           keepalive: true,
         }).catch(() => {});
       }
@@ -947,9 +954,9 @@ export async function note(P, at) {
     if (!safe() || renamedTo) {
       clearTimeout(timer);
       const text = body.text();
-      const targetPath = renamingTo || P.path;
+      const targetPath = P.path;
       const sig = P.path
-        ? (safe() && renamedTo ? 'MOVE:' + P.path + ':' + renamedTo : 'PUT:' + targetPath + ':' + (renamedTo || '') + ':' + text)
+        ? (safe() && renamedTo ? 'MOVE:' + P.path + ':' + renamedTo : putSig(targetPath, renamedTo, text))
         : 'POST:' + P.folder + ':' + fileName(title.value) + ':' + text;
       if (keepaliveSent === sig) return;
       if (renamedTo) inTurn(() => rename(false, { keepOnFail: true }));
