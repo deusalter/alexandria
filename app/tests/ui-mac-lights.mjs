@@ -236,7 +236,7 @@ try {
 
         // 5. Move in from Obsidian (picker + scanned vault shelf)
         await page.evaluate(() => { window.location.hash = '#human-memory/movein'; });
-        await page.waitForFunction(() => Boolean(document.querySelector('#main h1')?.textContent?.includes('Move in from Obsidian')), null, { timeout: 10000 });
+        await page.waitForFunction(() => /A folder of notes|Move in from Obsidian/.test(document.querySelector('#main h1')?.textContent || ''), null, { timeout: 10000 });
         await ensureFolded(page);
         await checkHere('obsidian-picker');
         await page.evaluate((vp) => {
