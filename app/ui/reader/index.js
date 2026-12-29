@@ -863,7 +863,7 @@ export function mount(host, route, ctx) {
 
   // ---- what stays while you read ----
   let resting = 0, ignoreBarRest = false, restOrigin = null, settleUntil = 0, barsHeld = false, tapTimer = 0;
-  let px = -1, py = -1, edgeWakeRaf = 0, downWhileAway = false, downInStrip = false;
+  let px = -1, py = -1, edgeWakeRaf = 0, downHiddenChrome = null, downStrip = null;
   const topStripH = () => {
     if (document.documentElement.dataset.nav === 'left') return 0;
     const hEl = document.getElementById('head');
@@ -941,23 +941,58 @@ export function mount(host, route, ctx) {
     } else wake();
   };
   document.addEventListener('pointermove', onMove, { passive: true });
+  // Decide by whether a control is really visible at this moment, not by where it lies or whether another bar is faded.
+  const isSeen = (el) => {
+    if (!el || !el.isConnected) return false;
+    const own = getComputedStyle(el);
+    if (own.visibility !== 'visible' || own.pointerEvents === 'none') return false;
+    for (let cur = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
+      const cs = getComputedStyle(cur);
+      if (cs.display === 'none' || parseFloat(cs.opacity) <= 0.01) return false;
+    }
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight;
+  };
   const onDocPointerDown = (e) => {
-    downWhileAway = flow.type.turned && !ctx.quote && document.body.classList.contains('book-away');
-    downInStrip = Boolean(downWhileAway && e.button === 0 && barStripAt(e.clientY) && !e.target?.closest?.('#finder, .menu, .ask-box, .dl-dock, .near-plate, .page-panel, .type-line, .goto-line, .word-leaf'));
-    if (downInStrip && !edgeWakeRaf) {
+    downHiddenChrome = null;
+    downStrip = null;
+    if (ctx.quote || e.button !== 0) return;
+    const hitEl = e.target?.closest?.('a, button, input, select, textarea, [role="button"], [role="link"]') || e.target;
+    const chrome = hitEl?.closest?.('#head, .read-foot, .read-thread');
+    if (chrome && isSeen(hitEl)) return;
+    if (chrome) {
+      downHiddenChrome = chrome;
+      if (chrome.id === 'head') ctx.quiet?.(false);
+      if (flow.type.turned && !edgeWakeRaf) {
+        edgeWakeRaf = requestAnimationFrame(() => { edgeWakeRaf = 0; if (!dead) wake({ stay: true }); });
+      }
+      return;
+    }
+    if (!flow.type.turned || e.target?.closest?.('#finder, .menu, .ask-box, .dl-dock, .near-plate, .page-panel, .type-line, .goto-line, .word-leaf, .margin, .note, .gloss, .cf, .edge-sign-btn, .ex-sign, .ex-card, .fnote, .fnref')) return;
+    const strip = barStripAt(e.clientY);
+    if (!strip) return;
+    const barEl = strip === 'top' ? document.getElementById('head') : foot;
+    if (isSeen(barEl)) return;
+    downStrip = strip;
+    if (!edgeWakeRaf) {
       edgeWakeRaf = requestAnimationFrame(() => { edgeWakeRaf = 0; if (!dead) wake({ stay: true }); });
     }
   };
   const onDocChromeClick = (e) => {
-    if (!downWhileAway) return;
-    if (e.target?.closest?.('#head, .read-foot, .read-thread') || (downInStrip && e.target?.closest?.('.turner'))) {
-      downWhileAway = false;
-      downInStrip = false;
+    if (!downHiddenChrome && !downStrip) return;
+    const hitHidden = Boolean(downHiddenChrome && downHiddenChrome.contains(e.target));
+    const hitStrip = Boolean(
+      (downStrip === 'top' && e.target?.closest?.('#head, .turner'))
+      || (downStrip === 'foot' && e.target?.closest?.('.read-foot, .read-thread, .turner')),
+    );
+    downHiddenChrome = null;
+    downStrip = null;
+    if (hitHidden || hitStrip) {
       e.preventDefault();
       e.stopImmediatePropagation();
     }
   };
-  const onDocKeyClearAway = () => { downWhileAway = false; downInStrip = false; };
+  const onDocKeyClearAway = () => { downHiddenChrome = null; downStrip = null; };
   document.addEventListener('pointerdown', onDocPointerDown, { capture: true, passive: true });
   document.addEventListener('click', onDocChromeClick, { capture: true });
   document.addEventListener('keydown', onDocKeyClearAway, { capture: true, passive: true });
