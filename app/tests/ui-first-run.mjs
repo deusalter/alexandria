@@ -82,7 +82,7 @@ await firstRunSuite(async ({ check, srv, browser, pageErrors, open }) => {
     try {
       await authenticateContext(other.context(), one); await other.goto(`${one.baseUrl}/ui/index.html?theme=mordant&nohint#library`); await ten(other); await act(other).click(); await other.waitForSelector('.page.reader .blk'); ok(await other.evaluate(() => /^#reader\/t-the-guide/.test(location.hash)), await other.evaluate(() => location.hash));
       await other.keyboard.press('1'); await ten(other); ok(await other.locator('.shelf .offered').count() === 10 && await other.locator('.lib-own .primary').innerText() === 'Add your own' && await other.locator('.primary').count() === 1, 'the first shelf has gone');
-      await other.keyboard.press('/'); await other.keyboard.type('the guide'); await other.keyboard.press('Enter'); await other.waitForSelector('.page.reader .blk'); ok(await other.evaluate(() => /^#reader\/t-the-guide/.test(location.hash)), 'Search does not open it');
+      await other.keyboard.press('/'); await other.keyboard.type('the guide'); await other.keyboard.press('Enter'); await other.waitForSelector('.page.reader .blk'); await waitForCondition(() => other.evaluate(() => /^#reader\/t-the-guide/.test(location.hash)), 'Search does not open it');
     } finally { await other.close(); await one.stop(); }
   });
   await check('while the list of the ten is on its way there is no button without words', async () => {
