@@ -533,6 +533,7 @@ function normalizeTextRecord(workMeta, dirName, fileName, seq, ch) {
   for (const key of [
     'matter', 'depth', 'tocPath', 'dir', 'lang', 'titlePage',
     'pageStart', 'pageEnd', 'pageLabelStart', 'pageLabelEnd',
+    'partHeading',
   ]) {
     if (ch[key] !== undefined) extraText[key] = ch[key];
   }
