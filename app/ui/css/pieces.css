@@ -51,3 +51,62 @@
 @media (max-width: 53.6875em) { .choice { flex-wrap: wrap; } } /* what does not fit stands on a second line */
 /* The name of what the pointer rests on, or the keys have come to (js/names.js). */
 .name-said { position: fixed; inset: auto; margin: 0; box-sizing: border-box; width: max-content; max-width: min(calc(380 * var(--u)), calc(100vw - 8px)); padding: calc(4 * var(--u)) var(--s-2); border: 1px solid color-mix(in srgb, currentColor 45%, transparent); background: var(--ground) var(--paper, none); color: var(--ground-ink); font: normal 400 var(--t-1)/var(--l-1) var(--f-label); letter-spacing: 0; text-transform: none; white-space: pre-line; overflow: hidden; pointer-events: none; }
+
+/* One floating leaf at the chosen words (js/leaf.js): shared by word lookup, quick questions, and Explain. */
+.at-leaf {
+  position: fixed; z-index: 42; margin: 0; box-sizing: border-box;
+  display: flex; flex-direction: column;
+  background: var(--leaf-paper, var(--leaf)); color: var(--ink); --soft: var(--ink-soft);
+  border: var(--rule-w, 1px) var(--rule-style, solid) color-mix(in srgb, var(--ink) 22%, var(--rule));
+  box-shadow: 0 calc(8 * var(--u)) calc(26 * var(--u)) color-mix(in srgb, #000 16%, transparent);
+  transform-origin: var(--lf-ox, 50%) var(--lf-oy, 0%);
+  opacity: 1; transform: translate3d(0, 0, 0) scale(1);
+  transition: opacity 160ms var(--ease), transform 160ms var(--ease), display 160ms allow-discrete;
+}
+html[data-light=night] .at-leaf { box-shadow: 0 calc(12 * var(--u)) calc(34 * var(--u)) rgba(0, 0, 0, .52); }
+.at-leaf[data-agent=claude] { border-top: calc(2 * var(--u)) solid var(--p-claude); }
+.at-leaf[data-agent=codex] { border-top: calc(2 * var(--u)) solid var(--p-codex); }
+.at-leaf[data-agent=antigravity] { border-top: calc(2 * var(--u)) solid var(--p-antigravity); }
+.at-leaf.is-dragging { transition: none; user-select: none; }
+.at-leaf[hidden] {
+  display: none; z-index: 41; opacity: 0;
+  transform: translate3d(0, var(--lf-from-y, -8px), 0) scale(.985);
+  pointer-events: none;
+  transition: opacity 160ms var(--ease), transform 160ms var(--ease), display 160ms allow-discrete;
+}
+@starting-style { .at-leaf:not([hidden]) { opacity: 0; transform: translate3d(0, var(--lf-from-y, -8px), 0) scale(.985); } }
+@media (prefers-reduced-motion: reduce) { .at-leaf, .at-leaf[hidden] { transition: none; } }
+
+.at-leaf > .lf-head {
+  flex: none; display: flex; align-items: center; justify-content: space-between; gap: var(--s-2);
+  padding: var(--s-2) var(--s-4);
+  border-bottom: var(--rule-w, 1px) var(--rule-style, solid) var(--rule);
+  color: var(--ink);
+  cursor: grab;
+}
+.at-leaf.is-dragging > .lf-head { cursor: grabbing; }
+.at-leaf > .lf-head > .lf-title {
+  flex: 1; min-width: 0; margin: 0; text-align: left;
+  display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 var(--s-2);
+  color: var(--ink);
+}
+.at-leaf > .lf-head > .lf-close {
+  flex: none; display: inline-grid; place-items: center;
+  min-width: var(--control-h, 36px); min-height: var(--control-h, 36px);
+  margin: calc(-1 * var(--s-1)) calc(-1 * var(--s-2)) calc(-1 * var(--s-1)) 0;
+  padding: 0; font-family: var(--f-label); font-size: var(--t-4); line-height: 1;
+  color: var(--ink-soft); cursor: pointer;
+  transition: color var(--m-1, 120ms), background-color var(--m-1, 120ms);
+}
+.at-leaf > .lf-head > .lf-close:hover, .at-leaf > .lf-head > .lf-close:focus-visible { color: var(--ink); background: var(--wash-1); }
+
+.at-leaf > .lf-body {
+  flex: 1; min-height: 0; overflow: hidden auto; outline: none; scrollbar-width: thin;
+  padding: var(--s-3) var(--s-4);
+}
+.at-leaf > .lf-foot {
+  flex: none; display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--s-2) var(--s-3);
+  padding: var(--s-1) var(--s-4) var(--s-2);
+  border-top: var(--rule-w, 1px) var(--rule-style, solid) color-mix(in srgb, var(--rule) 65%, transparent);
+}
+.at-leaf > .lf-foot[hidden] { display: none; }
