@@ -284,7 +284,7 @@ export function dialogue(act) {
   // One row under the line: while you write, who will answer; otherwise what else can be done.
   function renderFoot() {
     if (!footState) return;
-    const { busy, answered, last, others, upLabel, latestAns } = footState;
+    const { busy, answered, last, others, upLabel, latestAns, have } = footState;
     const inLeaf = Boolean(el.closest('.at-leaf'));
     const writing = !!now.slip || !!line.value.trim() || !now.turns.length;
     lastWriting = writing;
@@ -294,6 +294,9 @@ export function dialogue(act) {
       foot.replaceChildren(...(inLeaf ? [] : [sendOff]), button('Stop', act.stop));
       return;
     }
+    const quickBtn = !now.turns.length && !now.slip && !line.disabled && have?.length && act.quick
+      ? button('Quick', () => { moreOpen = false; act.quick(); }, { class: 'mbt dl-quick', title: 'Quick question (Shift+A)', 'aria-label': 'Quick question' })
+      : null;
     const upBtn = upLabel && act.stronger ? button(upLabel, () => { moreOpen = false; act.stronger(latestAns); }, { class: 'mbt dl-stronger' }) : null;
     const workBtn = answered.length && now.canWork ? button('Work on this', () => { moreOpen = false; act.work(last.asked, answered.at(-1)); }, { class: 'mbt dl-work' }) : null;
     const otherBtns = others.map(id => button(plain(id) + ' too', () => { moreOpen = false; act.too(id); }, { class: 'mbt mk-name', 'data-agent': id }));
@@ -302,11 +305,11 @@ export function dialogue(act) {
     if (!inLeaf) {
       moreOpen = false;
       sendOff.hidden = !errandReady;
-      foot.replaceChildren(sendOff, ...[upBtn, workBtn, ...otherBtns, openBtn].filter(Boolean));
+      foot.replaceChildren(sendOff, ...[quickBtn, upBtn, workBtn, ...otherBtns, openBtn].filter(Boolean));
       return;
     }
     sendOff.hidden = !errandReady;
-    const all = [upBtn, workBtn, ...otherBtns, openBtn, errandReady ? sendOff : null].filter(Boolean);
+    const all = [quickBtn, upBtn, workBtn, ...otherBtns, openBtn, errandReady ? sendOff : null].filter(Boolean);
     const shown = [];
     const lead = upBtn || workBtn || otherBtns[0];
     if (lead) shown.push(lead);
@@ -537,7 +540,7 @@ export function dialogue(act) {
     send.disabled = line.disabled;
     if (writing && (busy || line.disabled)) hold();
     line.placeholder = now.turns.length ? 'Reply' : 'Ask';
-    send.textContent = now.turns.length ? 'Send' : act.work ? 'Answer' : 'Ask';
+    send.textContent = now.turns.length ? 'Send' : 'Ask';
     sendOff.textContent = !busy && answered.length && last.asked?.text ? act.through?.() || '' : '';
     said.hidden = !!now.slip;
     const others = answered.length ? have.filter(id => !last.answers.some(t => t.by === id)) : [];
@@ -545,7 +548,7 @@ export function dialogue(act) {
     const upLabel = latestAns?.route?.strongerModel && (latestAns.route.tier === 'quick' || latestAns.by !== 'claude')
       ? (latestAns.route.strongerLabel ? `Ask ${latestAns.route.strongerLabel}` : 'Ask a stronger one')
       : null;
-    footState = { busy, answered, last, others, upLabel, latestAns };
+    footState = { busy, answered, last, others, upLabel, latestAns, have };
     renderFoot();
     rows();
     if (now.notice && notice.textContent !== now.notice) announce(now.notice);

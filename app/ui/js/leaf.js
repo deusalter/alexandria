@@ -480,7 +480,7 @@ export function openLeaf(o = {}) {
 
         // 1. Outer margin beside the text (from ~190 px, using the narrow margin form when < 270 px)
         if (Math.max(rMarginW, lMarginW) >= minMarginW) {
-          const useRight = rMarginW >= minMarginW;
+          const useRight = isSpread && ancOnLeft ? lMarginW < minMarginW : rMarginW >= minMarginW;
           const mLeft = useRight ? textRight + gap : vp.left;
           const mRight = useRight ? vp.right : textLeft - gap;
           const mw = clamp(prefW, minMarginW, mRight - mLeft);

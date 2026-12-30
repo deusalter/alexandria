@@ -93,7 +93,7 @@ export function closeQuickAsk() {
  *   onKeep        (savedThread) => void — called when the reader clicks Keep
  *   onClose       ({ kept }) => void
  */
-export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, marginRects = null, anchorPayload, book, place = 'reader', from = null, onKeep, onClose } = {}) {
+export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, preferFacing = false, marginRects = null, initialWords = null, anchorPayload, book, place = 'reader', from = null, onKeep, onClose } = {}) {
   closeQuickAsk();
   closeModelPicker(false);
 
@@ -103,6 +103,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, mar
       anchor,
       bounds,
       preferMargin,
+      preferFacing,
       marginRects,
       label: 'Quick question',
       className: 'qk-leaf',
@@ -135,7 +136,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, mar
     autocomplete: 'off',
     spellcheck: 'true',
   });
-  line.value = savedDraft;
+  line.value = initialWords != null && String(initialWords).trim() ? String(initialWords) : savedDraft;
   const sendBtn = h('button', { type: 'submit', class: 'mbt qk-send' }, 'Ask');
   const form = h('form', { class: 'qk-form' }, line, sendBtn);
   const questionEl = h('p', { class: 'qk-q mk-you', hidden: true });
@@ -149,6 +150,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, mar
     anchor,
     bounds,
     preferMargin,
+    preferFacing,
     marginRects,
     label: 'Quick question',
     className: 'qk-leaf',

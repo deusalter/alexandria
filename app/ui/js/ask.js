@@ -351,6 +351,7 @@ function stand(o) {
       bounds: () => pageBoundsOf(P, o.about, anchorRectOf(o)),
       avoidReading: !o.about.chosen ? () => visibleReadingRects(P) : null,
       preferMargin: true,
+      preferFacing: true,
       marginRects: () => visibleReadingRects(P),
       fullHeight: true,
       scrollSelector: '.dl-said',
@@ -689,6 +690,7 @@ function begin(about, { id = null, turns = [], crux = null } = {}) {
   const o = { about, id, turns, crux, run: null, out: null, mark: null, hash: whereOf(about), from: cameFrom() };
   o.view = dialogue({
     two: true,
+    quick: about.place === 'reader' ? () => switchToQuick(o) : null,
     work: (q, a) => workOn(o, q, a),
     send: words => send(o, words),
     through: () => through(o.about),
@@ -889,11 +891,25 @@ async function workOn(o, q, a) {
   } catch (e) { if (open === o) draw(o, e.message); else toast(e.message); }
 }
 
+function switchToQuick(o) {
+  if (open !== o) return;
+  const about = { ...o.about };
+  const from = o.from;
+  const words = o.view.words;
+  const agent = o.view.agent;
+  closeAsk();
+  if (about.P && about.block?.isConnected && about.quote) {
+    const r = wordsIn(about.P, about.block, about);
+    if (r) about.range = r;
+  }
+  openQuickAsk({ about, from, words, agent });
+}
+
 let quickAbout = null, quickAt = '', quickHeld = null, quickTurn = 0; // what the quick question is about, the page it was asked on, and its marked words
 /** Quick Ask (Shift+A in Reader, Alt+Shift+A elsewhere): one line at the chosen words in the shared leaf. */
-export async function openQuickAsk() {
-  const about = passage();
-  const from = cameFrom();
+export async function openQuickAsk(opts = {}) {
+  const about = opts?.about || passage();
+  const from = opts?.from !== undefined ? opts.from : cameFrom();
   closeAsk();
   // What it needs may take a moment: nothing opens where you have gone on, or begun something else meanwhile.
   const surface = state.route.surface, mine = ++quickTurn, still = () => mine === quickTurn && !open && state.route.surface === surface && (!about.P || about.P.col.isConnected);
@@ -904,7 +920,7 @@ export async function openQuickAsk() {
   if (!quick) try { quick = await import('./quick-ask.js'); } catch { toast('That did not open. Try again.'); return; }
   if (!still()) return;
   const have = usableAgents(list);
-  const agent = usualAgent(have);
+  const agent = opts?.agent && have.includes(opts.agent) ? opts.agent : usualAgent(have);
   let mark = agent ? markWords(about.range, agent) : null;
   if (mark) getSelection().removeAllRanges();
   document.querySelectorAll('.selbar').forEach(b => { b.hidden = true; });
@@ -921,7 +937,9 @@ export async function openQuickAsk() {
     anchor: () => anchorRectOf(holder),
     bounds: () => pageBoundsOf(about.P, about, anchorRectOf(holder)),
     preferMargin: Boolean(about.P && about.place === 'reader'),
+    preferFacing: Boolean(about.P && about.place === 'reader'),
     marginRects: about.P ? () => visibleReadingRects(about.P) : null,
+    initialWords: opts?.words,
     book: wholeOf(about)?.id,
     anchorPayload: quickAnchor,
     place: about.place,
