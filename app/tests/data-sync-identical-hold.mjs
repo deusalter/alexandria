@@ -309,6 +309,18 @@ try {
       access = agentAccess(await exclusionsForAgents(dir));
       assert.equal(access('Reading/SubLater/Entry.md', { isFolder: false }).allowed, false, 'settling older copy still keeps waiting subfolder held');
 
+      // Numbered OneDrive Windows conflict copy (`-DESKTOP-XXXXXXX-3`) is recognized and settled too.
+      await atomicWriteJson(path.join(dir, 'privacy', 'exclusions-DESKTOP-PC12345-3.json'), {
+        ...baseRules,
+        updated: '2026-12-20T07:30:00.000Z',
+        items: [
+          ...baseRules.items,
+          { ref: 'note-folder:NumberedHost', kind: 'note-folder', label: 'NumberedHost', added: '2026-12-20' },
+        ],
+      });
+      assert.equal(await settleRules(dir), true, 'numbered Windows host settings copy must be recognized and settled');
+      assert.equal(await exists(path.join(dir, 'privacy', 'exclusions-DESKTOP-PC12345-3.json')), false);
+
       // A brand-new byte-identical copy of exclusions.json must NOT be trashed immediately by settleRules
       // and must NOT release the waiting subfolder either.
       const curRaw = await fs.readFile(path.join(dir, 'privacy', 'exclusions.json'), 'utf8');
