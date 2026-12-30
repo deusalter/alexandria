@@ -41,6 +41,7 @@ import {
 } from './merge.mjs';
 import { removedFrom } from './removed.mjs';
 import { RULES_REL, settleRules } from './rules.mjs';
+import { initArchiveSettingsMark } from './archive-meta.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { rulesChanged } from '../memory/rules-changed.mjs';
 
@@ -1547,9 +1548,11 @@ export function startSyncMonitor(
     onRetryComplete,
   };
   syncMonitors.set(key, state);
+  noteSyncInstance(base, instanceId, PROCESS_MACHINE_ID);
 
   state.readyPromise = ensureCacheSyncProtection(base)
     .then(() => writePeerHeartbeat(base, { instanceId, startedAt }))
+    .then(() => initArchiveSettingsMark(base))
     .catch(() => {});
 
   // Defer background reconciliation well past cold startup so cold indexing and initial
@@ -1602,6 +1605,7 @@ export async function stopSyncMonitor(archiveDir) {
     state.retryTimer = null;
   }
   syncMonitors.delete(key);
+  clearSyncInstance(base, state.instanceId);
   archiveFileCheckCaches.delete(key);
   await Promise.all([state.readyPromise, state.saying]);
   await removePeerHeartbeat(base, { instanceId: state.instanceId });
