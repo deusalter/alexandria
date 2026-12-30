@@ -331,9 +331,20 @@ export function mountPharosSetup(host, { warm = false, onBack, onOpenLibrary, on
   let paintGen = 0;
   let revealTimer = 0;
   const syncWindowScale = () => {
+    const fw = 1280, fh = 740;
     for (const { view, frame } of frames) {
       const w = view.clientWidth;
-      if (w > 0) frame.style.transform = `scale(${(w / 1280).toFixed(4)})`;
+      const h = view.clientHeight;
+      if (w > 0 && h > 0) {
+        const s = Math.min(w / fw, h / fh);
+        const ox = Math.max(0, (w - fw * s) / 2);
+        const oy = Math.max(0, (h - fh * s) / 2);
+        frame.style.width = `${fw}px`;
+        frame.style.height = `${fh}px`;
+        frame.style.transform = `translate(${ox.toFixed(1)}px, ${oy.toFixed(1)}px) scale(${s.toFixed(4)})`;
+      } else if (w > 0) {
+        frame.style.transform = `scale(${(w / fw).toFixed(4)})`;
+      }
     }
   };
   const checkAllPainted = (gen) => {

@@ -26,7 +26,7 @@ import {
   translateWriteError,
   wordCount,
 } from '../fs-atomic.mjs';
-import { parseMarkdown, renameLeadingHeading, rewriteLinksInMarkdown } from './markdown.mjs';
+import { normalizeHeading, parseMarkdown, renameLeadingHeading, rewriteLinksInMarkdown, slugifyHeading } from './markdown.mjs';
 import { pagesBeyond, relinkBeyond } from './beyond.mjs';
 import {
   classifyExtension,
@@ -810,9 +810,15 @@ export async function getNotesTree(
 // These rows are for the person's window only. They carry no permissions.
 export async function projectNotes(archiveDir, { foldersOnly = false } = {}) {
   const { db } = await ensureNoteIndexReady(archiveDir);
-  const fields = foldersOnly ? 'folder' : 'path, folder, title, opening, mtime_ms';
+  if (foldersOnly) {
+    return db.prepare(`
+      SELECT DISTINCT folder FROM
+        (SELECT folder, kind FROM files ORDER BY path LIMIT 5000)
+      WHERE kind = 'markdown'
+    `).all();
+  }
   return db.prepare(`
-    SELECT ${fields} FROM
+    SELECT path, folder, title, opening, mtime_ms FROM
       (SELECT path, folder, title, opening, mtime_ms, kind FROM files ORDER BY path LIMIT 5000)
     WHERE kind = 'markdown' ORDER BY path
   `).all();
@@ -1974,12 +1980,51 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       }
     }
 
+    const readIfThere = (rel) => fsp.readFile(safeResolve(root, rel)).catch((err) => { if (err.code === 'ENOENT') return null; throw err; });
+    // Only rewrite `#Heading` subpaths pointing at the renamed note when its leading H1 actually matches its old name.
+    let headingRenamed = null;
+    if (syncHeading) {
+      const fromBuf = await readIfThere(fromPath);
+      const fromDecoded = fromBuf && decodeStrictUtf8(fromBuf);
+      if (fromDecoded?.ok && renameLeadingHeading(fromDecoded.text, fromStem, toStem).changed) {
+        headingRenamed = { path: fromPath, from: fromStem, to: toStem };
+      }
+    }
+    const headingSubpathOf = (link) => {
+      if (!headingRenamed || !link.heading || !link.subpath) return null;
+      const parts = link.subpath.split('#');
+      const first = parts[0].trim();
+      if (!first || first.startsWith('^')) return null;
+      const fromNorm = normalizeHeading(headingRenamed.from);
+      const fromSlug = slugifyHeading(headingRenamed.from);
+      const isMd = link.kind === 'markdown' || link.kind === 'md-embed' || link.kind === 'md-refdef';
+      let replacement = null;
+      if (isMd && fromSlug && first === fromSlug && first !== headingRenamed.from) {
+        replacement = slugifyHeading(headingRenamed.to) || headingRenamed.to;
+      } else if (normalizeHeading(first) === fromNorm) {
+        replacement = headingRenamed.to;
+      } else if (isMd && fromSlug && first.toLowerCase() === fromSlug) {
+        replacement = slugifyHeading(headingRenamed.to) || headingRenamed.to;
+      }
+      if (!replacement || replacement === first) return null;
+      if (!isMd && LINK_BREAKING_RE.test(replacement)) return null;
+      parts[0] = replacement;
+      return parts.join('#');
+    };
+
     /** For the links in one file, named as it was before: where each has to lead now. `cannot`: called when no link can say it. */
     const following = (oldSourceRel, cannot) => {
       const newSourceRel = movedMap.get(oldSourceRel) || oldSourceRel;
       const sourceMoved = movedMap.has(oldSourceRel);
       return (link) => {
-        if (link.external || !link.target) return null;
+        if (link.external) return null;
+        if (!link.target) {
+          if (headingRenamed && oldSourceRel === headingRenamed.path) {
+            const subpath = headingSubpathOf(link);
+            return subpath ? { subpath } : null;
+          }
+          return null;
+        }
 
         // Resolve using the PRE-move index from the PRE-move source path
         const resolved = resolveLinkTarget(preLookup, link, oldSourceRel);
@@ -1997,6 +2042,9 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
           if (wouldRepointOrBreak) cannot();
           return null;
         }
+
+        const subpath = resolved.resolvedPath === headingRenamed?.path ? headingSubpathOf(link) : null;
+        const withSub = (res) => (res && subpath ? { ...res, subpath } : res || (subpath ? { subpath } : null));
 
         const leadsThere = (target) =>
           resolveLinkTarget(postLookup, { ...link, target }, newSourceRel).resolvedPath === expectedNewTarget;
@@ -2024,12 +2072,12 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
 
         // If the link resolved via front-matter alias and STILL resolves to expectedNewTarget, keep it
         if (resolved.matchedBy === 'alias') {
-          if (!wouldRepointOrBreak) return null;
+          if (!wouldRepointOrBreak) return withSub(null);
           let nextWiki = formatNewWikiTarget(link.target, expectedNewTarget, postStemCounts, postNameCounts);
           if (resolveLinkTarget(postLookup, { ...link, target: nextWiki }, newSourceRel).resolvedPath !== expectedNewTarget) {
             nextWiki = formatNewWikiTarget(link.target, expectedNewTarget, postStemCounts, postNameCounts, { forceFullPath: true });
           }
-          return pickSafeWikiTarget(nextWiki);
+          return withSub(pickSafeWikiTarget(nextWiki));
         }
 
         const isRelativeSyntax =
@@ -2040,16 +2088,16 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
           link.kind === 'md-refdef';
 
         if (!targetWasMoved && !wouldRepointOrBreak && !(sourceMoved && isRelativeSyntax)) {
-          return null;
+          return withSub(null);
         }
 
         if (link.kind === 'wikilink' || link.kind === 'embed') {
           if (link.target.startsWith('./') || link.target.startsWith('../')) {
-            if (!targetWasMoved && !sourceMoved && !wouldRepointOrBreak) return null;
+            if (!targetWasMoved && !sourceMoved && !wouldRepointOrBreak) return withSub(null);
             const way = (withEnding) =>
               computeRelativeTarget(newSourceRel, expectedNewTarget, link.target.startsWith('./'), withEnding);
             const nextRel = way(isMarkdownPath(link.target) || !isMarkdownPath(expectedNewTarget));
-            return pickSafeWikiTarget(leadsThere(nextRel) ? nextRel : way(true));
+            return withSub(pickSafeWikiTarget(leadsThere(nextRel) ? nextRel : way(true)));
           }
           let nextWiki = formatNewWikiTarget(
             link.target,
@@ -2070,10 +2118,10 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
           }
           // Beside another of the same name with another ending (Plan.md, Plan.markdown) only its ending says which.
           if (isMarkdownPath(expectedNewTarget) && !leadsThere(nextWiki)) nextWiki = expectedNewTarget;
-          return pickSafeWikiTarget(nextWiki);
+          return withSub(pickSafeWikiTarget(nextWiki));
         }
 
-        if (!targetWasMoved && !sourceMoved && !wouldRepointOrBreak) return null;
+        if (!targetWasMoved && !sourceMoved && !wouldRepointOrBreak) return withSub(null);
 
         // Standard Markdown link / image / reference link definition: recompute relative path
         const preserveDotSlash = link.target.startsWith('./');
@@ -2086,7 +2134,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
           preserveMdExt
         );
         // A name alone is looked for from the first folder on: where another stands there, the way says that it begins here.
-        return { target: leadsThere(nextRel) || nextRel.startsWith('.') ? nextRel : `./${nextRel}` };
+        return withSub({ target: leadsThere(nextRel) || nextRel.startsWith('.') ? nextRel : `./${nextRel}` });
       };
     };
     // What each page says after the move, which is known before it. Non-UTF-8 files (Windows-1252, Latin-1) stay as they are.
@@ -2123,7 +2171,6 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       );
       return { path: newCanvasRel, was: contentRevision(rawBuf), text: changes > 0 ? content : null, changes, ...(lost && { skipped: 'unrepresentable-wikilink-target' }) };
     };
-    const readIfThere = (rel) => fsp.readFile(safeResolve(root, rel)).catch((err) => { if (err.code === 'ENOENT') return null; throw err; });
     // Restore only the exact reverse move, and only over the revision that move wrote.
     // The ordinary write plan then protects concurrent edits and crash recovery too.
     const savedMove = undoId && moveSnapshots.get(undoId);

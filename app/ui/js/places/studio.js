@@ -28,7 +28,7 @@ import { bodyOf, nn, sections } from '../../studio/text.js';
 import { makeDesk } from '../../desk/index.js';
 import { READY } from '../../desk/near.js';
 import { readerCopyCitationAction } from '../../desk/copy-quote.js';
-import { asset, remember, stuck, unsaved } from './reader.js';
+import { asset, remember, stuck, unsaved } from './reader-shared.js';
 
 // Kept when the place is drawn again (another theme, an agent's arrangement), so the caret stays where it was.
 let now = null; // { host, arg, studio, page, leaving }

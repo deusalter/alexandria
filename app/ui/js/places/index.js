@@ -15,11 +15,10 @@ export const places = {
   reader: opening(() => import('./reader.js'), 'page', 'desk', 'citing', 'team', 'library', 'stand', 'details',
     'agents-see', 'errands', 'two', 'edge', 'questions'),
   'your-reading': opening(() => import('./your-reading.js'), 'your-reading'),
-  // Start the editor and its command tree alongside the place. Otherwise the browser
-  // discovers these imports one request at a time, down through studio/index.js.
-  studio: whenOpened(() => Promise.all([
+  // Start the editor and its command tree alongside the place, waiting only for Studio's own sheets.
+  studio: opening(() => Promise.all([
     import('./studio.js'), import('../../studio/index.js'), import('../../vendor/codemirror/commands.js'),
-  ]).then(([studio]) => studio)),
+  ]).then(([studio]) => studio), 'page', 'desk', 'home', 'projects', 'studio-table', 'citing', 'suggesting', 'team', 'near', 'edge', 'errands', 'two'),
   'human-memory': whenOpened(() => import('./your-memory.js')),
   graph: opening(() => Promise.all([import('./graph.js'), import('../mind/graph-card.js'), import('../mind/first-sight.js')]).then(([graph]) => graph)),
   gathered: whenOpened(() => import('./gathered.js')), // what an agent laid side by side: no place of its own in the bar
