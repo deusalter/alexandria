@@ -3,8 +3,9 @@
    beside the words; in facing pages or a narrow margin it opens in the shared leaf (js/leaf.js) on the
    passage's own page, never covering the chosen words. Closing leaves a quiet sign at the passage. */
 import { A, agentName, api, putSummons } from './archive.js';
-import { h, lead, md } from './dom.js';
+import { h, lead } from './dom.js';
 import { openLeaf } from './leaf.js';
+import { renderAnswer as paragraphs } from './mind/answer-md.js';
 import { chosenModel, signatureParts } from './models.js';
 import { registerOverlay } from './overlay.js';
 import { announce, whyNow } from './pieces.js';
@@ -75,13 +76,6 @@ async function keepExplanationNote(source, content) {
   keptTitles.add(keyOf(fallback));
   return res;
 }
-
-const paragraphs = (text) =>
-  String(text || '')
-    .split(/\n{2,}/)
-    .map((p) => p.trim())
-    .filter(Boolean)
-    .map((p) => h('p', { html: md(p).replace(/\n/g, '<br>') }));
 
 const plainMarkdown = (text) =>
   String(text || '')

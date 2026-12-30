@@ -1073,6 +1073,71 @@ html[data-light=night] .sh-wash { mix-blend-mode: normal; opacity: .85; }
 .dl-a { position: relative; min-width: 0; overflow-wrap: anywhere; }
 .dl-a .ans-body p:last-child { margin-bottom: 0; }
 html :is(.dl-a, .dl-side) .ans-body p:where(:not(:first-child)) { margin-top: .6em; }
+/* Shared Markdown block typography across Ask, Explain, and Quick Ask answers. */
+:is(.ans-body, .ex-turn, .qk-ans) > :where(:not(:first-child)) { margin-top: .6em; }
+:is(.ans-body, .ex-turn, .qk-ans) > :last-child { margin-bottom: 0; }
+:is(.ans-body, .ex-turn, .qk-ans) .ans-h { font-weight: 600; color: var(--ink); }
+:is(.ans-body, .ex-turn, .qk-ans) .ans-list { margin: 0; padding-inline-start: 1.25em; overflow-wrap: anywhere; }
+:is(.ans-body, .ex-turn, .qk-ans) ul.ans-list { list-style: disc; }
+:is(.ans-body, .ex-turn, .qk-ans) ol.ans-list { list-style: decimal; }
+:is(.ans-body, .ex-turn, .qk-ans) .ans-list > li { margin: 0; }
+:is(.ans-body, .ex-turn, .qk-ans) .ans-list > li + li { margin-top: .28em; }
+:is(.ans-body, .ex-turn, .qk-ans) .ans-quote {
+  margin: 0;
+  padding: calc(2 * var(--u)) 0 calc(2 * var(--u)) var(--s-3);
+  border-inline-start: 2px solid color-mix(in srgb, currentColor 38%, transparent);
+  color: var(--ink-soft);
+  font-style: italic;
+}
+:is(.ans-body, .ex-turn, .qk-ans) .ans-quote > p { margin: 0; }
+:is(.ans-body, .ex-turn, .qk-ans) .ans-quote > :not(:first-child) { margin-top: .45em; }
+:is(.ans-body, .ex-turn, .qk-ans) .ans-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+:is(.ans-body, .ex-turn, .qk-ans) .ans-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: .92em;
+  line-height: 1.38;
+  font-variant-numeric: tabular-nums;
+}
+:is(.ans-body, .ex-turn, .qk-ans) .ans-table :is(th, td) {
+  padding: calc(4 * var(--u)) calc(6 * var(--u));
+  border-bottom: 1px solid var(--rule);
+  text-align: left;
+  vertical-align: top;
+}
+:is(.ans-body, .ex-turn, .qk-ans) .ans-table th {
+  font-weight: 600;
+  border-bottom-color: color-mix(in srgb, currentColor 35%, transparent);
+}
+:is(.ans-body, .ex-turn, .qk-ans) .ans-table tbody tr:last-child td { border-bottom: 0; }
+:is(.ans-body, .ex-turn, .qk-ans) .ans-inline-code {
+  font-family: var(--f-mono);
+  font-size: .88em;
+  padding: 0 .28em;
+  background: var(--wash-1);
+}
+:is(.ans-body, .ex-turn, .qk-ans) .ans-pre {
+  margin: 0;
+  padding: var(--s-2) var(--s-3);
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  background: var(--wash-1);
+  font-family: var(--f-mono);
+  font-size: .86em;
+  line-height: 1.45;
+}
+:is(.ans-body, .ex-turn, .qk-ans) .ans-hr {
+  border: 0;
+  border-top: 1px solid var(--rule);
+  margin: .7em 0;
+}
+.at-leaf.is-narrow :is(.ans-body, .ex-turn, .qk-ans) .ans-list { padding-inline-start: 1.1em; }
+.at-leaf.is-narrow :is(.ans-body, .ex-turn, .qk-ans) .ans-table :is(th, td) { padding: calc(3 * var(--u)) calc(5 * var(--u)); }
 :is(.dl-again, .dl-unforgotten, .dl-kept) { margin-top: var(--s-2); }
 .dl-again .mbt { border: 1px solid currentColor; }
 /* What an answer kept of you, or forgot: your words, and the way back beside them. */
