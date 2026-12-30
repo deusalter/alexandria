@@ -646,7 +646,7 @@ function lately(full) {
     name: last.gloss || last.prompt,
     under: joined(['Last answer', last.two ? last.two.map(agentName).join(', ') : agentName(last.agent)]),
     agent: last.agent || null,
-    text: paras(last.saved.response),
+    text: paras(last.text || last.saved.response),
     run: showLastAnswer,
   };
   if (lastRow) out.push(lastRow);

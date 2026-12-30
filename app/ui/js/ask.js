@@ -1371,6 +1371,58 @@ async function whole(o, times = 10) {
   }
 }
 
+function stampMs(v) {
+  if (typeof v !== 'string') return -Infinity;
+  const t = v.trim();
+  if (!t) return -Infinity;
+  const ms = t.includes('T') ? Date.parse(t) : Date.parse(t + 'T00:00:00.000Z');
+  return Number.isFinite(ms) ? ms : -Infinity;
+}
+function answerStamp(s) {
+  if (!s) return '';
+  if (typeof s.answeredAt === 'string' && s.answeredAt.trim()) return s.answeredAt.trim();
+  let best = '', bestMs = -Infinity;
+  const take = v => {
+    if (typeof v !== 'string') return;
+    const t = v.trim();
+    if (!t) return;
+    const ms = stampMs(t);
+    if (ms > bestMs || (ms === bestMs && t > best)) { bestMs = ms; best = t; }
+  };
+  if (Array.isArray(s.turns)) {
+    for (const t of s.turns) {
+      if (!t || t.by === 'you' || t.status === 'failed' || t.status === 'streaming') continue;
+      if (t.text || (Array.isArray(t.claims) && t.claims.length)) take(t.at || t.date);
+    }
+  }
+  if (!best && Array.isArray(s.followups)) {
+    for (const f of s.followups) {
+      if (f && f.who !== 'you' && typeof f.text === 'string' && f.text.trim()) take(f.at || f.date);
+    }
+  }
+  if (!best) take(s.updatedAt || s.createdAt || s.date);
+  return best;
+}
+function latestTextOf(s) {
+  if (Array.isArray(s.turns)) {
+    const last = [...s.turns].reverse().find(t => t && t.by !== 'you' && t.status !== 'failed' && t.status !== 'streaming' && t.text);
+    if (last?.text) return last.text;
+  }
+  if (Array.isArray(s.followups)) {
+    const last = [...s.followups].reverse().find(f => f && f.who !== 'you' && typeof f.text === 'string' && f.text.trim());
+    if (last?.text) return last.text;
+  }
+  return answerOf(s);
+}
+function latestAgentOf(s) {
+  if (s.two) return null;
+  if (Array.isArray(s.followups)) {
+    const last = [...s.followups].reverse().find(f => f && f.who !== 'you' && typeof f.text === 'string' && f.text.trim());
+    if (last?.who) return last.who;
+  }
+  return s.agent;
+}
+
 /** Corpus-shaped summary of a server-saved conversation (no turns, so reopen still checks live state via whole()). */
 function summaryOf(o, s) {
   const { about } = o, existing = A.get(o.id) || {};
@@ -1381,13 +1433,15 @@ function summaryOf(o, s) {
     ? anchorOf(about)
     : about.refs ? { refs: about.refs } : about.ref ? { ref: about.ref } : {});
   const residue = s.residue || existing.residue || { gloss: '', crossrefs: [], memory: [] };
-  const followups = Array.isArray(s.followups) ? s.followups : turns.slice(2).map(t => ({ who: t.by, text: t.text }));
+  const followups = Array.isArray(s.followups) ? s.followups : turns.slice(2).map(t => ({ who: t.by, text: t.text, ...(t.at ? { at: t.at } : {}) }));
   const response = Array.isArray(s.response) ? s.response : (firstAgent && firstAgent.text ? firstAgent.text.split(/\n{2,}/) : (existing.response || []));
+  const answeredAt = answerStamp(s) || answerStamp({ turns }) || new Date().toISOString();
   return {
     ...existing,
     id: o.id,
     agent: s.agent || (firstAgent && firstAgent.by) || existing.agent || o.view.agent,
     date: s.date || existing.date || new Date().toLocaleDateString('sv'),
+    answeredAt,
     anchor,
     prompt: typeof s.prompt === 'string' ? s.prompt : (firstYou ? firstYou.text : (existing.prompt || '')),
     response,
@@ -1399,45 +1453,71 @@ function summaryOf(o, s) {
 }
 
 function remember(o) {
-  const last = [...o.turns].reverse().find(t => t.by !== 'you'), { surface, arg, hash } = state.route, { about } = o;
+  const last = [...o.turns].reverse().find(t => t.by !== 'you' && t.text), { hash } = state.route, { about } = o;
   if (!last || !last.text) return;
-  store.set('lastAnswer', { id: o.id, agent: last.by, prompt: o.turns.find(t => !t.unsent).text, gloss: firstWords(last.text, 28), quote: about.quote, target: about.blockId, textId: about.textId, place: about.place,
+  const saved = o.id && A.get(o.id);
+  const answeredAt = last.at || last.date || saved?.answeredAt || new Date().toISOString();
+  store.set('lastAnswer', { id: o.id, agent: last.by, prompt: o.turns.find(t => !t.unsent)?.text || '', gloss: firstWords(last.text, 28), text: last.text, quote: about.quote, target: about.blockId, textId: about.textId, place: about.place, answeredAt,
     hash: about.P ? '#' + about.place + '/' + about.textId : open === o ? hash.split('?')[0] : '#' + about.place });
 }
-/** The newest saved answer across this window's state and the archive (including answers synced from another computer). */
+/** The conversation answered last, across replies in this window and answers synced from another computer. */
 export function latestSavedAnswer() {
   const list = Array.isArray(A?.summons) ? A.summons : [];
   const tailNum = id => Number(/(\d+)$/.exec(String(id || ''))?.[1] ?? -1);
-  const newerThan = (a, b) => {
-    if (!b) return true;
-    const da = String(a.date || ''), db = String(b.date || '');
-    if (da !== db) return da > db;
-    const na = tailNum(a.id), nb = tailNum(b.id);
-    if (na !== nb) return na > nb;
-    return String(a.id || '') > String(b.id || '');
+  const strictlyAfter = (aStamp, bStamp) => {
+    const ma = stampMs(aStamp), mb = stampMs(bStamp);
+    return ma !== mb ? ma > mb : aStamp > bStamp;
   };
-  let best = null;
+  const newerThan = (aStamp, aId, bStamp, bId) => {
+    if (!bId) return true;
+    const ma = stampMs(aStamp), mb = stampMs(bStamp);
+    if (ma !== mb) return ma > mb;
+    if (aStamp !== bStamp) return aStamp > bStamp;
+    const na = tailNum(aId), nb = tailNum(bId);
+    if (na !== nb) return na > nb;
+    return String(aId || '') > String(bId || '');
+  };
+  let best = null, bestStamp = '';
   for (const s of list) {
     if (!s || !s.id) continue;
     const hasBody = (Array.isArray(s.response) ? s.response.some(Boolean) : Boolean(s.response))
       || (Array.isArray(s.turns) && s.turns.some(t => t.by !== 'you' && t.text))
       || Boolean(s.two);
     if (!hasBody) continue;
-    if (newerThan(s, best)) best = s;
+    const st = answerStamp(s);
+    if (newerThan(st, s.id, bestStamp, best?.id)) { best = s; bestStamp = st; }
   }
   const last = store.get('lastAnswer', null);
   const localSaved = last && last.id ? A.get(last.id) : null;
-  if (localSaved && (!best || best.id === localSaved.id || !newerThan(best, localSaved))) {
-    return { ...last, saved: localSaved };
+  if (localSaved) {
+    const savedStamp = answerStamp(localSaved);
+    const localStamp = last.answeredAt && strictlyAfter(last.answeredAt, savedStamp) ? last.answeredAt : (savedStamp || last.answeredAt || '');
+    if (!best || best.id === localSaved.id || !strictlyAfter(bestStamp, localStamp)) {
+      if (last.answeredAt && strictlyAfter(savedStamp, last.answeredAt)) {
+        const text = latestTextOf(localSaved);
+        return {
+          ...last,
+          agent: latestAgentOf(localSaved) || last.agent,
+          two: localSaved.two || null,
+          gloss: text ? firstWords(text, 28) : (last.gloss || localSaved.prompt || ''),
+          text,
+          answeredAt: savedStamp,
+          saved: localSaved,
+        };
+      }
+      return { ...last, answeredAt: localStamp, saved: localSaved };
+    }
   }
   if (!best) return null;
-  const text = answerOf(best);
+  const text = latestTextOf(best);
   return {
     id: best.id,
-    agent: best.two ? null : best.agent,
+    agent: latestAgentOf(best),
     two: best.two || null,
     prompt: best.prompt || '',
     gloss: text ? firstWords(text, 28) : (best.prompt || ''),
+    text,
+    answeredAt: bestStamp,
     saved: best,
   };
 }

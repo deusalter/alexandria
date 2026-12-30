@@ -110,33 +110,35 @@ try {
 
   // Seed two saved Ask answers on disk with NO store.lastAnswer in state.json (simulating a fresh window or synced archive).
   fs.mkdirSync(path.join(root, 'summons'), { recursive: true });
-  fs.writeFileSync(
-    path.join(root, 'summons', 's-1.json'),
-    JSON.stringify({
-      id: 's-1',
-      agent: 'claude',
-      date: '2026-03-08',
-      prompt: 'Earlier question from last week?',
-      anchor: { textId, block: b0.id, quote: quoteText },
-      response: ['An older saved answer from last week.'],
-      turns: [
-        { id: 't1', by: 'you', text: 'Earlier question from last week?', status: 'done' },
-        { id: 't2', by: 'claude', text: 'An older saved answer from last week.', status: 'done' },
-      ],
-    }, null, 2),
-  );
+  const s1Base = {
+    id: 's-1',
+    agent: 'claude',
+    date: '2026-03-08',
+    createdAt: '2026-03-08T10:00:00.000Z',
+    updatedAt: '2026-03-08T10:00:00.000Z',
+    prompt: 'Earlier question from last week?',
+    anchor: { textId, block: b0.id, quote: quoteText },
+    response: ['An older saved answer from last week.'],
+    turns: [
+      { id: 't1', by: 'you', text: 'Earlier question from last week?', at: '2026-03-08T09:59:50.000Z', status: 'done' },
+      { id: 't2', by: 'claude', text: 'An older saved answer from last week.', at: '2026-03-08T10:00:00.000Z', status: 'done' },
+    ],
+  };
+  fs.writeFileSync(path.join(root, 'summons', 's-1.json'), JSON.stringify(s1Base, null, 2));
   fs.writeFileSync(
     path.join(root, 'summons', 's-2.json'),
     JSON.stringify({
       id: 's-2',
       agent: 'claude',
       date: '2026-03-11',
+      createdAt: '2026-03-11T09:00:00.000Z',
+      updatedAt: '2026-03-11T09:00:00.000Z',
       prompt: 'Why did the fishermen wait beside the jetty?',
       anchor: { textId, block: b1.id, quote: 'Three fishermen waited beside the jetty' },
       response: ['They waited for the flood tide to cross the bar and lift the skiffs.'],
       turns: [
-        { id: 't1', by: 'you', text: 'Why did the fishermen wait beside the jetty?', status: 'done' },
-        { id: 't2', by: 'claude', text: 'They waited for the flood tide to cross the bar and lift the skiffs.', status: 'done' },
+        { id: 't1', by: 'you', text: 'Why did the fishermen wait beside the jetty?', at: '2026-03-11T08:59:50.000Z', status: 'done' },
+        { id: 't2', by: 'claude', text: 'They waited for the flood tide to cross the bar and lift the skiffs.', at: '2026-03-11T09:00:00.000Z', status: 'done' },
       ],
     }, null, 2),
   );
@@ -270,6 +272,180 @@ try {
       assert.equal(clip, quoteText, `${theme}: copied text mismatch`);
       assert.equal(await page.evaluate(() => location.hash), '#human-memory/marks', `${theme}: Copy must keep you on Marks`);
     }
+  });
+
+  await runner.check('ordering by last answer time: reply to older thread, other computer before/after, older thread continued elsewhere, two in same minute', async () => {
+    const syncAndReadLately = async () => {
+      // Force server index reconciliation of summons/ and refresh the client corpus.
+      await page.evaluate(async () => {
+        await (await import('/ui/js/archive.js')).refresh();
+      });
+      await page.keyboard.press('Control+k');
+      await page.waitForSelector('#finder:not([hidden]) .fi-hit');
+      const txt = await page.locator('#finder .fi-hit', { hasText: /Last answer/i }).first().innerText();
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('#finder', { state: 'hidden' });
+      return txt;
+    };
+    const openEarlierText = async () => {
+      await nav.show(page);
+      await mouseClick(page, page.locator('#ask'));
+      await page.waitForSelector('.dlg .dl-earlier');
+      await mouseClick(page, page.locator('.dlg .dl-earlier'));
+      await page.waitForSelector('.dlg .ans-body');
+      const body = await page.locator('.dlg .ans-body').last().innerText();
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.dlg', { state: 'detached' });
+      return body;
+    };
+    const writeSummon = (name, obj) => {
+      fs.writeFileSync(path.join(root, 'summons', `${name}.json`), JSON.stringify(obj, null, 2));
+    };
+
+    installedAgents = [
+      { id: 'claude', installed: true, signedIn: true, version: '2.1.4' },
+    ];
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`${liveBase}/ui/index.html?fresh&nohint&theme=mordant&light=day&nav=left#reader/${textId}`, { waitUntil: 'load' });
+    await page.waitForSelector('.book .blk');
+    if (await page.locator('.book.turned').count()) {
+      await page.keyboard.press('p');
+      await page.waitForSelector('.book.scrolled .blk');
+    }
+
+    // 1. Reply to older conversation s-1 from the margin (after later s-2 exists): Lately and Earlier must both show the new reply in s-1.
+    const replyTime = '2026-03-11T12:00:00.000Z';
+    const replyText = 'Fresh reply on the older beacon thread.';
+    const updatedS1 = {
+      ...s1Base,
+      updatedAt: replyTime,
+      followups: [
+        { who: 'you', text: 'Tell me more about the beacon.', at: '2026-03-11T11:59:55.000Z' },
+        { who: 'claude', text: replyText, at: replyTime },
+      ],
+      turns: [
+        ...s1Base.turns,
+        { id: 't3', by: 'you', text: 'Tell me more about the beacon.', at: '2026-03-11T11:59:55.000Z', status: 'done' },
+        { id: 't4', by: 'claude', text: replyText, at: replyTime, status: 'done' },
+      ],
+    };
+    await page.route('**/api/summon', route => {
+      writeSummon('s-1', updatedS1);
+      const sse = [
+        `event: started\ndata: ${JSON.stringify({ threadId: 's-1', turnId: 't4', agent: 'claude' })}\n\n`,
+        `event: delta\ndata: ${JSON.stringify({ text: replyText })}\n\n`,
+        `event: done\ndata: ${JSON.stringify({ thread: updatedS1, turn: updatedS1.turns[3] })}\n\n`,
+      ].join('');
+      return route.fulfill({ status: 200, contentType: 'text/event-stream', body: sse });
+    });
+    try {
+      const olderGloss = page.locator('.margin.left .gloss', { hasText: /older saved answer/i }).first();
+      await olderGloss.waitFor();
+      await olderGloss.locator('button').click();
+      await page.waitForSelector('.dlg .dl-line');
+      await page.locator('.dlg .dl-line').fill('Tell me more about the beacon.');
+      await page.locator('.dlg .dl-line').press('Enter');
+      await page.waitForFunction((want) => document.querySelector('.dlg .dl-said')?.innerText.includes(want), replyText);
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.dlg', { state: 'detached' });
+    } finally {
+      await page.unroute('**/api/summon');
+    }
+
+    // Move to Library and check Search Lately + Ask Earlier both show the reply in s-1 (not s-2).
+    await page.evaluate(() => AX.go('#library'));
+    await page.waitForSelector('.page.library .shelf');
+    assert.match(await syncAndReadLately(), /Fresh reply on the older beacon/i, 'Lately must show the reply you just got in older thread s-1');
+    assert.match(await openEarlierText(), /Fresh reply on the older beacon/i, 'Earlier must open the reply you just got in older thread s-1');
+    await page.evaluate(() => AX.go('#library'));
+    await page.waitForSelector('.page.library .shelf');
+
+    // 2a. An answer from another computer answered BEFORE yours (11:30 < 12:00) must NOT displace your reply in s-1.
+    writeSummon('s-3', {
+      id: 's-3',
+      agent: 'claude',
+      date: '2026-03-11',
+      createdAt: '2026-03-11T11:30:00.000Z',
+      updatedAt: '2026-03-11T11:30:00.000Z',
+      prompt: 'Earlier synced note from other computer?',
+      anchor: { textId, block: b0.id, quote: quoteText },
+      response: ['Synced earlier before your reply.'],
+      turns: [
+        { id: 't1', by: 'you', text: 'Earlier synced note from other computer?', at: '2026-03-11T11:29:50.000Z', status: 'done' },
+        { id: 't2', by: 'claude', text: 'Synced earlier before your reply.', at: '2026-03-11T11:30:00.000Z', status: 'done' },
+      ],
+    });
+    assert.match(await syncAndReadLately(), /Fresh reply on the older beacon/i, 'Other-computer answer before yours must not displace yours');
+
+    // 2b. An answer from another computer answered AFTER yours (12:30 > 12:00) MUST win.
+    writeSummon('s-4', {
+      id: 's-4',
+      agent: 'codex',
+      date: '2026-03-11',
+      createdAt: '2026-03-11T12:30:00.000Z',
+      updatedAt: '2026-03-11T12:30:00.000Z',
+      prompt: 'Later synced question from other computer?',
+      anchor: { textId, block: b1.id, quote: 'Three fishermen waited beside the jetty' },
+      response: ['Answered later on the other computer.'],
+      turns: [
+        { id: 't1', by: 'you', text: 'Later synced question from other computer?', at: '2026-03-11T12:29:50.000Z', status: 'done' },
+        { id: 't2', by: 'codex', text: 'Answered later on the other computer.', at: '2026-03-11T12:30:00.000Z', status: 'done' },
+      ],
+    });
+    assert.match(await syncAndReadLately(), /Answered later on the other computer/i, 'Other-computer answer after yours must win in Lately');
+    assert.match(await openEarlierText(), /Answered later on the other computer/i, 'Other-computer answer after yours must win in Earlier');
+    await page.evaluate(() => AX.go('#library'));
+    await page.waitForSelector('.page.library .shelf');
+
+    // 3. An older conversation (begun 2026-03-08) carried on on another computer today (15:00 > 12:30) wins with its new reply.
+    const carriedReply = 'Carried on today from the second computer.';
+    writeSummon('s-1', {
+      ...updatedS1,
+      updatedAt: '2026-03-11T15:00:00.000Z',
+      followups: [
+        ...updatedS1.followups,
+        { who: 'you', text: 'One more check from away.', at: '2026-03-11T14:59:50.000Z' },
+        { who: 'claude', text: carriedReply, at: '2026-03-11T15:00:00.000Z' },
+      ],
+      turns: [
+        ...updatedS1.turns,
+        { id: 't5', by: 'you', text: 'One more check from away.', at: '2026-03-11T14:59:50.000Z', status: 'done' },
+        { id: 't6', by: 'claude', text: carriedReply, at: '2026-03-11T15:00:00.000Z', status: 'done' },
+      ],
+    });
+    assert.match(await syncAndReadLately(), /Carried on today from the second computer/i, 'Older conversation carried on elsewhere today must win');
+
+    // 4. Two answers in the same minute (10:05:12 vs 10:05:48): later second wins even with a smaller id (s-5 vs s-9).
+    writeSummon('s-9', {
+      id: 's-9',
+      agent: 'claude',
+      date: '2026-03-12',
+      createdAt: '2026-03-12T10:05:12.200Z',
+      updatedAt: '2026-03-12T10:05:12.200Z',
+      prompt: 'First within the minute?',
+      anchor: { textId, block: b0.id, quote: quoteText },
+      response: ['First answer inside the minute.'],
+      turns: [
+        { id: 't1', by: 'you', text: 'First within the minute?', at: '2026-03-12T10:05:05.000Z', status: 'done' },
+        { id: 't2', by: 'claude', text: 'First answer inside the minute.', at: '2026-03-12T10:05:12.200Z', status: 'done' },
+      ],
+    });
+    writeSummon('s-5', {
+      id: 's-5',
+      agent: 'claude',
+      date: '2026-03-12',
+      createdAt: '2026-03-12T10:05:48.800Z',
+      updatedAt: '2026-03-12T10:05:48.800Z',
+      prompt: 'Second within the same minute?',
+      anchor: { textId, block: b1.id, quote: 'Three fishermen waited beside the jetty' },
+      response: ['Second answer inside the same minute.'],
+      turns: [
+        { id: 't1', by: 'you', text: 'Second within the same minute?', at: '2026-03-12T10:05:40.000Z', status: 'done' },
+        { id: 't2', by: 'claude', text: 'Second answer inside the same minute.', at: '2026-03-12T10:05:48.800Z', status: 'done' },
+      ],
+    });
+    assert.match(await syncAndReadLately(), /Second answer inside the same minute/i, 'Later answer in the same minute must beat higher-id earlier one');
+    assert.match(await openEarlierText(), /Second answer inside the same minute/i, 'Earlier must open the later answer in the same minute');
   });
 
   await runner.check('archive with no saved summons shows no Earlier button and no Last answer row', async () => {
