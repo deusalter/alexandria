@@ -212,6 +212,132 @@ try {
     assert.equal(await f.evaluate(() => window.graph.atlas.arranged.userOnlyLand()), -1, 'Ctrl+Z after Escape must not re-enter Only this');
   });
 
+  await runner.check('interleaved changes (agent, you, agent, you) keep exact picture and Ctrl+Z order across two reloads', async () => {
+    // Start from clean user atlas & agent hand state on Atlas
+    await page.evaluate(async () => {
+      window.alexandria.revert();
+      const { store } = await import('/ui/js/store.js');
+      await store.set('atlas', { moved: {}, colours: {}, shut: {}, changes: [], redo: [] }, { immediate: true });
+    });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    f = await waitAtlasSettled(page);
+
+    // 1. Agent (claude) shuts Harbor
+    await page.evaluate(() =>
+      window.alexandria.direct([{
+        agent: 'claude',
+        verb: 'graph.direct',
+        target: {},
+        params: { list: [{ agent: 'claude', verb: 'shut', target: { land: 'Harbor' }, params: {} }] },
+        reason: 'Shut Harbor first.',
+      }]),
+    );
+    await page.waitForFunction(() => window.alexandria.log.at(-1)?.status === 'applied', null, { timeout: 8000 });
+    await f.waitForFunction(() => window.graph.atlas.arranged.isLandShut(window.graph.atlas.lands.findIndex(l => l.id === 'Harbor')), null, { timeout: 5000 });
+
+    // 2. You open Harbor via land menu
+    const hBox = await f.evaluate(() => {
+      const a = window.graph.atlas;
+      const hi = a.lands.findIndex(l => l.id === 'Harbor');
+      const b = a.names.boxes.find(x => x[0] === hi);
+      return b ? { x: (b[1] + b[3]) / 2, y: (b[2] + b[4]) / 2 } : null;
+    });
+    assert.ok(hBox, 'shut Harbor island must be clickable');
+    await f.locator('#gl').click({ button: 'right', position: { x: hBox.x, y: hBox.y } });
+    await f.locator('#land-menu .lm-act', { hasText: 'Open' }).click();
+    await f.waitForFunction(() => !window.graph.atlas.arranged.isLandShut(window.graph.atlas.lands.findIndex(l => l.id === 'Harbor')), null, { timeout: 5000 });
+
+    // 3. Agent (codex) colours Quarry ochre
+    await page.evaluate(() =>
+      window.alexandria.direct([{
+        agent: 'codex',
+        verb: 'graph.direct',
+        target: {},
+        params: { list: [{ agent: 'codex', verb: 'colour', target: { land: 'Quarry' }, params: { colour: 'ochre' } }] },
+        reason: 'Tint Quarry ochre.',
+      }]),
+    );
+    await page.waitForFunction(() => window.alexandria.log.at(-1)?.status === 'applied', null, { timeout: 8000 });
+    await f.waitForFunction(() => {
+      const a = window.graph.atlas;
+      return a.arranged.colorOfLand(a.lands.findIndex(l => l.id === 'Quarry')) !== null;
+    }, null, { timeout: 5000 });
+
+    // 4. You colour Quarry hue 4 (overrides Codex ochre)
+    const qBox = await f.evaluate(() => {
+      const a = window.graph.atlas;
+      const qi = a.lands.findIndex(l => l.id === 'Quarry');
+      const b = a.names.boxes.find(x => x[0] === qi);
+      return b ? { x: (b[1] + b[3]) / 2, y: (b[2] + b[4]) / 2 } : null;
+    });
+    assert.ok(qBox, 'Quarry label must be clickable');
+    await f.locator('#gl').click({ button: 'right', position: { x: qBox.x, y: qBox.y } });
+    await f.locator('#land-menu .lm-sw[data-hue="4"]').click();
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(async () => (await fetch('/api/state', { cache: 'no-store' }).then(r => r.json()))?.state?.atlas?.colours?.Quarry === 4, null, { timeout: 6000 });
+
+    const snap = () => f.evaluate(() => {
+      const a = window.graph.atlas;
+      const hi = a.lands.findIndex(l => l.id === 'Harbor');
+      const qi = a.lands.findIndex(l => l.id === 'Quarry');
+      return {
+        harborShut: a.arranged.isLandShut(hi),
+        quarryHue: a.arranged.chosenHueOfLand(qi),
+        quarryHasColour: a.arranged.colorOfLand(qi) !== null,
+        timeline: a.arranged.timeline().map(e => `${e.by}:${e.kind}`),
+      };
+    });
+
+    // Reload TWICE: the picture must stay identical (Harbor open, Quarry hue 4) after both reloads!
+    for (const pass of [1, 2]) {
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      f = await waitAtlasSettled(page);
+      // Wait for replayed agent entries to land on the fresh Atlas frame
+      await f.waitForFunction(() => window.graph.atlas.arranged.timeline().length >= 4, null, { timeout: 8000 });
+      const s = await snap();
+      assert.equal(s.harborShut, false, `reload #${pass}: Harbor must stay open (user Open newer than agent Shut): ${JSON.stringify(s)}`);
+      assert.equal(s.quarryHue, 4, `reload #${pass}: Quarry must keep user hue 4 (newer than Codex ochre): ${JSON.stringify(s)}`);
+    }
+
+    // Ctrl+Z steps back one by one in true reverse order across the reload:
+    // Step 1: undoes YOUR Quarry hue 4 -> Quarry shows Codex ochre (chosenHue null, colorOfLand non-null)
+    await page.evaluate(() => document.getElementById('main')?.focus());
+    await page.keyboard.press('Control+z');
+    await f.waitForFunction(() => {
+      const a = window.graph.atlas;
+      const qi = a.lands.findIndex(l => l.id === 'Quarry');
+      return a.arranged.chosenHueOfLand(qi) === null && a.arranged.colorOfLand(qi) !== null;
+    }, null, { timeout: 5000 });
+
+    // Step 2: undoes CODEX Quarry ochre -> Quarry has no colour override
+    await page.keyboard.press('Control+z');
+    await f.waitForFunction(() => {
+      const a = window.graph.atlas;
+      return a.arranged.colorOfLand(a.lands.findIndex(l => l.id === 'Quarry')) === null;
+    }, null, { timeout: 5000 });
+
+    // Step 3: undoes YOUR Harbor Open -> Harbor is SHUT again (Claude's shut!)
+    await page.keyboard.press('Control+z');
+    await f.waitForFunction(() => {
+      const a = window.graph.atlas;
+      return a.arranged.isLandShut(a.lands.findIndex(l => l.id === 'Harbor')) === true;
+    }, null, { timeout: 5000 });
+
+    // Step 4: undoes CLAUDE Harbor shut -> Harbor is OPEN again!
+    await page.keyboard.press('Control+z');
+    await f.waitForFunction(() => {
+      const a = window.graph.atlas;
+      return a.arranged.isLandShut(a.lands.findIndex(l => l.id === 'Harbor')) === false;
+    }, null, { timeout: 5000 });
+
+    // Reload once more -> both agent changes stayed stepped-back and both user changes stayed undone!
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    f = await waitAtlasSettled(page);
+    const finalState = await snap();
+    assert.equal(finalState.harborShut, false, 'Harbor must stay open after stepping all 4 back and reloading');
+    assert.equal(finalState.quarryHasColour, false, 'Quarry must stay uncoloured after stepping all 4 back and reloading');
+  });
+
   await runner.check('full Ask round-trip with stand-in agent receives real Atlas lands/notes and executes gather + shut', async () => {
     let capturedBody = null;
     await page.route('**/api/agents', r => r.fulfill({ json: MOCK_AGENTS }));

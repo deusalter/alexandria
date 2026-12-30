@@ -149,6 +149,8 @@ export const hand = {
 };
 let nextBatch = 1;
 let nextN = 1;
+let lastTs = 0;
+const nextTs = () => (lastTs = Math.max(Date.now(), lastTs + 1));
 const MAX_STORED_HISTORY = 40;
 const replayedOnFrame = new WeakMap(); // iframe -> Set<entry>
 
@@ -178,6 +180,7 @@ function saveState(drawn = true) {
     .filter(e => keepSet.has(e))
     .map(e => ({
       n: e.n,
+      ...(typeof e.ts === 'number' && Number.isFinite(e.ts) ? { ts: e.ts } : {}),
       batch: e.batch,
       d: cleanDirectiveForStore(e.d),
       status: e.status,
@@ -508,7 +511,7 @@ hand.direct = function (list, { light, stay = false } = {}) {
     const d = JSON.parse(JSON.stringify(d0)); d.target = d.target || {}; d.params = d.params || {};
     if (d.verb === 'morning.compose') { delete d.why; delete d.reason; } // nothing says why there: docs/design/morning.md
     const c = check(d);
-    const e = { n: nextN++, ts: Date.now(), batch: batchId, d, status: c.ok ? 'applied' : 'refused', why: c.why || null, statusNote: null, at: new Date().toTimeString().slice(0, 5) };
+    const e = { n: nextN++, ts: nextTs(), batch: batchId, d, status: c.ok ? 'applied' : 'refused', why: c.why || null, statusNote: null, at: new Date().toTimeString().slice(0, 5) };
     if (light && d.verb === 'theme.switch') e.light = light;
     if (c.ok && d.verb === 'view.keep') {
       e.status = 'applied';
@@ -697,7 +700,8 @@ function sendGraph(e, list, gid = graphHost.gid, isReplay = false) {
   q.push({ entry: e, replay: isReplay });
   const fr = graphHost.frames[gid] && graphHost.frames[gid].frame;
   markReplayed(fr, e);
-  graphHost.post({ type: 'graph.direct', list, entryId: e?.n ?? null, at: e?.ts || Date.now(), replay: isReplay }, gid);
+  const at = typeof e?.ts === 'number' && Number.isFinite(e.ts) ? e.ts : (isReplay ? (Number(e?.n) || 0) : nextTs());
+  graphHost.post({ type: 'graph.direct', list, entryId: e?.n ?? null, at, replay: isReplay }, gid);
   if (e && !isReplay) setTimeout(() => { if (e.status === 'sent') { e.status = 'silent'; const i = q.findIndex(x => x.entry === e); if (i >= 0) q.splice(i, 1); saveState(); hand.redraw(); } }, 45000);
 }
 /** Replays any active graph.direct arrangements onto a freshly loaded or redrawn graph frame. */
@@ -1009,24 +1013,29 @@ hand.start = function () {
   if (saved && Array.isArray(saved.log) && saved.log.length) {
     hand.log = saved.log
       .filter(e => e && typeof e === 'object' && e.d && typeof e.d.verb === 'string' && !isOver(e))
-      .map((e, idx) => ({
-        n: Number(e.n) || idx + 1,
-        batch: Number(e.batch) || 1,
-        d: Object.assign({ target: {}, params: {} }, e.d),
-        status: e.status === 'sent' && e.d.verb === 'graph.direct' ? 'applied' : (e.status || 'applied'),
-        why: e.why || null,
-        statusNote: e.statusNote || null,
-        at: e.at || '',
-        ...(e.graph ? { graph: e.graph } : {}),
-        ...(e.from ? { from: e.from } : {}),
-        ...(e.chosen ? { chosen: true } : {}),
-        ...(Array.isArray(e.ownFaces) ? { ownFaces: e.ownFaces.filter(k => Object.hasOwn(voices, k)) } : {}),
-        ...(e.gave ? { gave: true } : {}),
-        ...(e.light ? { light: e.light } : {}),
-        ...(e.applied != null ? { applied: e.applied } : {}),
-        ...(e.shellRefused ? { shellRefused: e.shellRefused } : {}),
-        ...(e.graphRefused ? { graphRefused: e.graphRefused } : {}),
-      }));
+      .map((e, idx) => {
+        const ts = typeof e.ts === 'number' && Number.isFinite(e.ts) ? e.ts : idx + 1;
+        if (ts > lastTs) lastTs = ts;
+        return {
+          n: Number(e.n) || idx + 1,
+          ts,
+          batch: Number(e.batch) || 1,
+          d: Object.assign({ target: {}, params: {} }, e.d),
+          status: e.status === 'sent' && e.d.verb === 'graph.direct' ? 'applied' : (e.status || 'applied'),
+          why: e.why || null,
+          statusNote: e.statusNote || null,
+          at: e.at || '',
+          ...(e.graph ? { graph: e.graph } : {}),
+          ...(e.from ? { from: e.from } : {}),
+          ...(e.chosen ? { chosen: true } : {}),
+          ...(Array.isArray(e.ownFaces) ? { ownFaces: e.ownFaces.filter(k => Object.hasOwn(voices, k)) } : {}),
+          ...(e.gave ? { gave: true } : {}),
+          ...(e.light ? { light: e.light } : {}),
+          ...(e.applied != null ? { applied: e.applied } : {}),
+          ...(e.shellRefused ? { shellRefused: e.shellRefused } : {}),
+          ...(e.graphRefused ? { graphRefused: e.graphRefused } : {}),
+        };
+      });
     const maxBatch = hand.log.reduce((m, e) => Math.max(m, Number(e.batch) || 0), 0);
     const maxN = hand.log.reduce((m, e) => Math.max(m, Number(e.n) || 0), 0);
     nextBatch = Math.max(1, Number(saved.nextBatch) || 1, maxBatch + 1);

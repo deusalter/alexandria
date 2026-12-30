@@ -47,8 +47,32 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
   } });
   function left(which) {
     if (!shown || !rate || shown.kind !== 'read') return '';
-    if (which === 'chapter' && book.chapter?.(shown.chapter)?.range) return '';
+    const hasFound = Boolean(book.headings?.length);
+    if (which === 'chapter' && !hasFound && book.chapter?.(shown.chapter)?.range) return '';
     let words = shown.length - shown.from;
+    if (which === 'chapter' && hasFound) {
+      let beforeChapter = 0;
+      for (const c of book.chapters) {
+        if (c.id === shown.chapter) break;
+        const n = ctx.A.get(c.id)?.words;
+        if (!Number.isFinite(n)) return '';
+        beforeChapter += n;
+      }
+      const curWord = beforeChapter + (shown.from || 0);
+      const curPlace = flow.place?.();
+      let hi = curPlace ? book.headingIndexAt(curPlace) : -1;
+      if (hi < 0) {
+        for (let i = 0; i < book.headings.length; i++) {
+          if (book.headings[i].wordOffset <= curWord) hi = i;
+          else break;
+        }
+      }
+      if (hi < 0) return '';
+      const hd = book.headings[hi];
+      const nextOffset = hi + 1 < book.headings.length ? book.headings[hi + 1].wordOffset : (hd.wordOffset + hd.words);
+      words = Math.max(0, nextOffset - curWord);
+      if (words <= 0) return '';
+    }
     if (which === 'page') words = shown.to - shown.from;
     if (which === 'book') {
       const after = book.chapters.slice(book.chapters.findIndex(c => c.id === shown.chapter) + 1);
@@ -105,6 +129,7 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
         if (answer.off || answer.paused) {
           sent = null;
           off = Boolean(answer.off);
+          if (off) stopPulse();
           rate = null;
           if (answer.off) hasAny = false;
         } else {
@@ -115,7 +140,17 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
       }).catch(() => { sent = null; });
   }
   let moving = 0;
+  let timerId = 0;
+  function stopPulse() {
+    if (timerId) { clearInterval(timerId); timerId = 0; }
+  }
+  function startPulse() {
+    if (!timerId && !dead && !suspended && !idle && !off && !document.hidden) {
+      timerId = setInterval(() => { if (!timer) sample(true); }, 5000);
+    }
+  }
   function pause(keep, idleSeconds = 0) {
+    stopPulse();
     last.reset();
     clearTimeout(timer);
     timer = null;
@@ -130,7 +165,7 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
     if (idle) {
       idle = false;
       moved();
-    } else if (schedule) {
+    } else if (schedule || (!timerId && !off && !document.hidden && document.hasFocus())) {
       moved();
     }
   }
@@ -176,6 +211,7 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
       skip = false;
       sent = shown;
     }
+    startPulse();
     draw();
   }
   function moved(jump = false) {
@@ -200,7 +236,6 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
   for (const name of ['keydown', 'pointerdown', 'pointermove', 'wheel']) document.addEventListener(name, () => noteSign(false), { ...options, passive: true });
   const unhear = ctx.voice?.hear(what => { if (what === 'state' || what === 'sentence') noteSign(true); });
   root.addEventListener('scroll', () => noteSign(true), { ...options, capture: true });
-  let timerId = setInterval(() => { if (!timer) sample(true); }, 5000);
   moved();
   return {
     moved,
@@ -217,8 +252,8 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
       ctx.store.set(key, mode);
       draw();
     } }, 'Time left'),
-    suspend() { suspended = true; clearInterval(timerId); timerId = 0; pause(); },
-    resume() { if (dead || !suspended) return; suspended = false; off = false; idle = false; lastSign = Date.now(); if (!timerId) timerId = setInterval(() => { if (!timer) sample(true); }, 5000); moved(true); },
-    destroy() { dead = true; suspended = true; pause(); clearInterval(timerId); timerId = 0; unhear?.(); events.abort(); },
+    suspend() { suspended = true; pause(); },
+    resume() { if (dead || !suspended) return; suspended = false; off = false; idle = false; lastSign = Date.now(); moved(true); },
+    destroy() { dead = true; suspended = true; pause(); unhear?.(); events.abort(); },
   };
 }

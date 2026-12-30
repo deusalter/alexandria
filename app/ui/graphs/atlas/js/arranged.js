@@ -181,6 +181,8 @@ export function createArranged({
   let entries = []; // unified chronological list of user + agent entries
   let redoStack = []; // entries undone via Ctrl+Z (in undo order; pop() to redo)
   let seqId = 1;
+  let lastTs = 0;
+  const nextTs = () => (lastTs = Math.max(Date.now(), lastTs + 1));
   const heldByGather = new Map(); // nodeIdx -> [x, y]
 
   const resolveNode = id => {
@@ -514,10 +516,12 @@ export function createArranged({
       for (let i = 0; i < rawChanges.length; i++) {
         const c = rawChanges[i];
         if (!c || typeof c !== 'object' || !c.kind || !c.land) continue;
+        const ts = typeof c.ts === 'number' && Number.isFinite(c.ts) ? c.ts : baseTs + i * 10;
+        if (ts > lastTs) lastTs = ts;
         entries.push({
           id: c.id || `u-${seqId++}`,
           by: 'you',
-          ts: typeof c.ts === 'number' && Number.isFinite(c.ts) ? c.ts : baseTs + i * 10,
+          ts,
           kind: c.kind,
           land: String(c.land),
           ...(c.hue !== undefined ? { hue: c.hue } : {}),
@@ -531,10 +535,12 @@ export function createArranged({
         for (let i = 0; i < rawRedo.length; i++) {
           const c = rawRedo[i];
           if (!c || typeof c !== 'object' || !c.kind || !c.land) continue;
+          const ts = typeof c.ts === 'number' && Number.isFinite(c.ts) ? c.ts : now + i;
+          if (ts > lastTs) lastTs = ts;
           const item = {
             id: c.id || `u-${seqId++}`,
             by: 'you',
-            ts: typeof c.ts === 'number' && Number.isFinite(c.ts) ? c.ts : now + i,
+            ts,
             kind: c.kind,
             land: String(c.land),
             ...(c.hue !== undefined ? { hue: c.hue } : {}),
@@ -627,11 +633,12 @@ export function createArranged({
     const entry = {
       id: `u-${seqId++}`,
       by: 'you',
-      ts: Date.now(),
+      ts: nextTs(),
       undone: false,
       ...op,
     };
     entries.push(entry);
+    entries.sort((a, b) => a.ts - b.ts);
     // Trim persisted user history beyond 50 while keeping current state intact via replay?
     // Keep all active entries in memory; exportUserState caps persisted changes at 50.
     replay({ emit: true });
@@ -693,7 +700,9 @@ export function createArranged({
     }
 
     const entryId = meta?.entryId != null ? meta.entryId : `a-${seqId++}`;
-    const ts = typeof meta?.at === 'number' && Number.isFinite(meta.at) ? meta.at : Date.now();
+    const hasAt = typeof meta?.at === 'number' && Number.isFinite(meta.at);
+    const ts = hasAt ? meta.at : (isReplay ? 0 : nextTs());
+    if (hasAt && !isReplay && ts > lastTs) lastTs = ts;
     const entry = {
       id: entryId,
       by: batchAgent || 'claude',
@@ -711,7 +720,7 @@ export function createArranged({
     // Deduplicate if the same entryId is replayed twice on a frame
     entries = entries.filter(e => !(e.by !== 'you' && e.id === entryId));
     entries.push(entry);
-    if (isReplay) entries.sort((a, b) => a.ts - b.ts);
+    entries.sort((a, b) => a.ts - b.ts);
 
     replay({ emit: true, prevHeld });
 
