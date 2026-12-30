@@ -136,6 +136,8 @@ html[data-theme] .book.numbered .pn, html[data-theme] .book .blk:hover > .pn { o
 .book .fpara { margin: 0; text-wrap: pretty; } .book .fpara + .fpara { text-indent: 1.2em; }
 .book .fnmark { color: var(--accent-ink); }
 .book .folded { max-height: 3.05em; overflow: hidden; cursor: pointer; -webkit-mask-image: linear-gradient(#000 45%, transparent 98%); mask-image: linear-gradient(#000 45%, transparent 98%); }
+.book .note.folded { max-height: none; overflow: visible; -webkit-mask-image: none; mask-image: none; }
+.book .note.folded .nt { max-height: none; overflow: hidden; -webkit-mask-image: none; mask-image: none; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .book .folded.fnote:not([hidden]) { max-height: none; -webkit-mask-image: none; mask-image: none; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines, 5); }
 /* An agent's folded note keeps its name and its first words, and what comes back where it is from; so the number beside it stays too. */
 .book :is(.gloss, .cf).folded { max-height: none; -webkit-mask-image: none; mask-image: none; }
@@ -166,7 +168,6 @@ html[data-theme] .book .margin :is(.note, .cf)[data-no]::before { position: abso
 .book .who-no { margin-inline-start: .5em; font-style: normal; font-variant-numeric: lining-nums; font-size: .86em; vertical-align: .35em; line-height: 0; }
 .book.spread .tethers { z-index: 2; }   /* its numbers stand in the fold, over the sheet */
 .book .note[data-no].folded { max-height: none; overflow: visible; -webkit-mask-image: none; mask-image: none; }   /* the words fold, the number beside them stays */
-.book .note[data-no].folded .nt { max-height: 3.05em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 45%, transparent 98%); mask-image: linear-gradient(#000 45%, transparent 98%); }
 .book .tethers .no { font: calc(13px * var(--ax-scale, 1)) var(--f-label); font-variant-numeric: lining-nums; fill: currentColor; text-anchor: end; }
 html[data-theme] .book:not(.numbered) .blk.told:hover > .pn { opacity: 0; } .book .tethers .no.back { text-anchor: start; } .book.numbered .tethers .no { transform: translateX(calc(-28px * var(--ax-scale, 1))); } html .book.numbered .tethers .no.back { transform: translateX(calc(28px * var(--ax-scale, 1))); }   /* one number in one place */
 .book .tethers .no.you { fill: var(--p-you); } .book .tethers .no.a-claude { fill: var(--p-claude); } .book .tethers .no.a-codex { fill: var(--p-codex); } .book .tethers .no.a-antigravity { fill: var(--p-antigravity); }
