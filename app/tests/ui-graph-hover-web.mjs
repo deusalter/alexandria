@@ -56,6 +56,7 @@ try {
         headers: { ...srv.headers, 'Content-Type': 'application/json' },
         body: JSON.stringify({ key: 'graph.of.proof', value: gid }),
       });
+      await page.goto('about:blank');
       await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#graph`, { waitUntil: 'domcontentloaded' });
       await waitGraphReady(page, gid);
 
