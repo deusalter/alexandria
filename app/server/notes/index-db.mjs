@@ -15,8 +15,8 @@ import { farFrom, nameWords } from './near.mjs';
 import { noticeRenames } from './renamed-outside.mjs';
 import { watchFolder, watchTree } from '../watch-tree.mjs';
 import { wordCount } from '../fs-atomic.mjs';
-import { detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
-import { copyOfNoteOnDisk, knownPeerMachines } from '../sync/pages.mjs';
+import { canonicalPathKey, detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
+import { copyOfNoteOnDisk, knownComputerNames } from '../sync/pages.mjs';
 import { lookForYours } from '../written-over.mjs';
 
 const SCHEMA_VERSION = 16;
@@ -559,13 +559,45 @@ export function closeAllNoteIndexes() {
 
 process.once('beforeExit', closeAllNoteIndexes);
 
+/** Canonical paths of notes already indexed as notes of their own in `.alexandria/notes.db`. */
+export function knownIndexedNotePaths(archiveDir) {
+  const out = new Set();
+  if (!archiveDir) return out;
+  const key = path.resolve(archiveDir);
+  const cached = dbCache.get(key);
+  if (cached && fs.existsSync(cached.dbPath)) {
+    try {
+      for (const r of cached.db.prepare('SELECT path FROM files').all()) {
+        if (typeof r?.path === 'string' && r.path) out.add(canonicalPathKey(r.path));
+      }
+      return out;
+    } catch {}
+  }
+  const dbPath = noteIndexDbPath(archiveDir);
+  if (!fs.existsSync(dbPath)) return out;
+  let db = null;
+  try {
+    db = new DatabaseSync(dbPath, { readOnly: true });
+    db.exec('PRAGMA busy_timeout = 100');
+    for (const r of db.prepare('SELECT path FROM files').all()) {
+      if (typeof r?.path === 'string' && r.path) out.add(canonicalPathKey(r.path));
+    }
+  } catch {
+    // Disposable index absent or busy: return empty set.
+  } finally {
+    try { db?.close(); } catch {}
+  }
+  return out;
+}
+
 /**
  * Walk `<archive>/memory/notes/` collecting all files and folders (POSIX paths).
  * Skips dot-files/tmp artifacts and symlinks escaping the notes root.
  */
-export async function walkNotesRoot(archiveDir) {
+export async function walkNotesRoot(archiveDir, { seenNotes = null } = {}) {
   const root = notesRootDir(archiveDir);
-  const peers = await knownPeerMachines(archiveDir);
+  const peers = await knownComputerNames(archiveDir);
+  const knownSeen = seenNotes || knownIndexedNotePaths(archiveDir);
   const rawFiles = [];
   const folders = new Set();
 
@@ -584,7 +616,7 @@ export async function walkNotesRoot(archiveDir) {
       const name = entry.name;
       if (name.startsWith('.')) continue;
       if (entry.isSymbolicLink()) continue; // Never follow symlinks inside archive notes
-      if (entry.isFile() && (isSyncTempFile(name) || detectCloudPlaceholder(name) || (await copyOfNoteOnDisk(archiveDir, absDir, name, siblingFileNames, { peers })))) {
+      if (entry.isFile() && (isSyncTempFile(name) || detectCloudPlaceholder(name) || (await copyOfNoteOnDisk(archiveDir, absDir, name, siblingFileNames, { peers, seenNotes: knownSeen, relPrefix })))) {
         continue;
       }
       const absChild = path.join(absDir, name);
@@ -1458,7 +1490,8 @@ async function compare(archiveDir, db) {
     const existing = new Map();
   for (const r of db.prepare('SELECT path, mtime_ms, size FROM files').all()) existing.set(r.path, { mtimeMs: r.mtime_ms, size: r.size });
   const foldersBefore = new Set(db.prepare('SELECT path FROM folders').all().map((r) => r.path));
-  const { files, folders } = await walkNotesRoot(archiveDir);
+  const seenNotes = new Set([...existing.keys()].map(canonicalPathKey));
+  const { files, folders } = await walkNotesRoot(archiveDir, { seenNotes });
     const seenPaths = new Set();
     const toParse = [];
     for (const f of files) {
