@@ -55,7 +55,7 @@ try {
           return (clips ? Math.min(b.bottom, dr.bottom) : b.bottom) <= f.top + 1;
         });
         if (!foot) found.push(`${SIZES[i + 1].join('×')} ${word}: Contents list lies on the foot`);
-        for (const w of await outOfReach(p)) if (!w.startsWith('“Plan” lies under')) found.push(`${SIZES[i + 1].join('×')} ${word}: ${w}`); // Plan stands in the page itself, and what is opened lies over the page
+        for (const w of await outOfReach(p)) if (!/^“(Plan”|Next chapter:|Previous chapter:)/.test(w) || !w.includes(' lies under ')) found.push(`${SIZES[i + 1].join('×')} ${word}: ${w}`); // Plan and chapter links stand in the page itself, and what is opened lies over the page
         await p.keyboard.press('Escape'); await p.keyboard.press('Escape'); await p.waitForFunction((s) => !document.querySelector(s)?.checkVisibility(), shown);
       }
       return found;
