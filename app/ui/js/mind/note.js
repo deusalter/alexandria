@@ -17,6 +17,7 @@ import { HOME, ask, b, called, enc, fileName, forget, isNote, linksFollowed, mar
 import { comeBack, keeps, leaves, patience, renamed, sayIn } from './keeping.js';
 import { backlinkList, margin, sameName } from './margin.js';
 import { attachLinkHover } from './link-hover.js';
+import { attachSplitMenu, pickedSlice } from './split.js';
 import { FILM, player, SOUND, tableOf, VALUES } from './media.js';
 import { daysHref } from '../edge.js';
 import { folderWord } from './filing.js';
@@ -829,7 +830,9 @@ export async function note(P, at) {
                 const own = P.path && !NAMELESS.test(stem(P.path)) ? stem(P.path) : '';
                 return useAsTemplate(kind, { name: title.value.trim() || own, content: body.text() });
               });
+            const pickedForSplit = P.path ? pickedSlice(body) : null;
             openMenu(button, [
+              ...(pickedForSplit ? [{ label: 'Make this a note of its own', act: () => runSplit(pickedForSplit) }] : []),
               ...(P.work && worked.hidden ? [{ label: 'Ask for work', act: () => P.work.begin() }] : []),
               {
                 label: 'Move',
@@ -866,6 +869,65 @@ export async function note(P, at) {
     heads = outline(P.col, scroll, body, () => sameName(body.el, P));
   P.unfold = heads.draw;
   P.stop.push(heads.stop);
+  async function runSplit(slice) {
+    if (!slice || !P.path) return;
+    await P.save();
+    if (!P.path) return;
+    try {
+      const done = await api('POST', '/api/notes/split', {
+        path: P.path,
+        start: slice.start,
+        end: slice.end,
+        title: slice.title,
+        topHeading: slice.topHeading,
+        ...(rev ? { expectedRev: rev } : {}),
+      });
+      const after = done.sourceNote;
+      if (after && P.page.isConnected) {
+        body.set(after.content);
+        saved = after.content;
+        mtime = after.mtimeMs;
+        rev = after.rev || null;
+        learn(after);
+        aside.say(after);
+      }
+      forget(P.folder);
+      nowOpen()?.redrawColumn?.(true);
+      const count = (done.updatedFiles || []).length;
+      const msg =
+        `Moved to “${done.newNote?.title || slice.title || 'new note'}”.` +
+        (count ? ` ${count === 1 ? 'One link follows.' : `${count} links follow.`}` : '');
+      let stepped = false;
+      toast(msg, 12000, {
+        label: 'Step back',
+        run: async () => {
+          if (stepped) return;
+          stepped = true;
+          try {
+            const back = await api('POST', '/api/notes/split/undo', { splitId: done.splitId });
+            if (back.sourceNote && P.page.isConnected && P.path === back.sourceNote.path) {
+              body.set(back.sourceNote.content);
+              saved = back.sourceNote.content;
+              mtime = back.sourceNote.mtimeMs;
+              rev = back.sourceNote.rev || null;
+              learn(back.sourceNote);
+              aside.say(back.sourceNote);
+            }
+            forget(P.folder);
+            nowOpen()?.redrawColumn?.(true);
+            toast('Put back.');
+          } catch (err) {
+            failed(err);
+          }
+        },
+      });
+    } catch (err) {
+      failed(err);
+    }
+  }
+  if (!P.beside) {
+    P.stop.push(attachSplitMenu(body, runSplit));
+  }
   P.words = body;
   if (!P.beside) {
     const local = nearbyNote({ api, store, toast }, P.page, () => !closed && P.path && { ref: 'note:' + P.path, text: body.text().replace(/\r\n?/g, '\n') }, ({ paragraph }) => {
