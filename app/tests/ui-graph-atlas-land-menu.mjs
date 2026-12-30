@@ -221,11 +221,16 @@ try {
         await route.continue();
       });
 
-      const slatePos = await f.evaluate(() => {
-        const a = window.graph.atlas;
-        const idx = a.nodes.findIndex(n => n.id === 'note:Quarry/Slate Ledge.md');
-        return idx >= 0 ? { x: a.X(idx), y: a.Y(idx) } : null;
-      });
+      const getSlatePos = async () => {
+        await f.waitForFunction(() => window.graph?.atlas && !window.graph.atlas.moving && !window.graph.atlas.travels, null, { timeout: 15000 });
+        return f.evaluate(() => {
+          const a = window.graph.atlas;
+          const idx = a.nodes.findIndex(n => n.id === 'note:Quarry/Slate Ledge.md');
+          return idx >= 0 ? { x: a.X(idx), y: a.Y(idx) } : null;
+        });
+      };
+
+      const slatePos = await getSlatePos();
       assert.ok(slatePos, 'Slate Ledge node must be present');
 
       await f.locator('#gl').click({ position: { x: slatePos.x, y: slatePos.y } });
@@ -242,7 +247,8 @@ try {
       await page.unroute('**/api/notes/file*');
       await page.keyboard.press('Escape');
       await page.locator('.gc').waitFor({ state: 'hidden', timeout: 3000 });
-      await f.locator('#gl').click({ position: { x: slatePos.x, y: slatePos.y } });
+      const slatePos2 = await getSlatePos();
+      await f.locator('#gl').click({ position: { x: slatePos2.x, y: slatePos2.y } });
       await page.locator('.gc:not([hidden]) .gc-ties button').first().waitFor({ state: 'visible', timeout: 6000 });
       const fastText = await page.locator('.gc .gc-words').textContent();
       const yFast1 = await page.locator('.gc .gc-ties button').first().evaluate(el => el.getBoundingClientRect().y);
