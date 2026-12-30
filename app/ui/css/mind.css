@@ -1081,6 +1081,8 @@ html .dlg .dl-line:is(:focus, :focus-visible) { outline: none !important; box-sh
 .dl-foot .mbt:hover { background: none; text-decoration: underline; text-underline-offset: 4px; }
 .dl-foot .dl-errand { order: 1; flex-basis: 100%; white-space: normal; line-height: 1.25; height: auto; min-height: var(--control-h); text-align: start; justify-content: start; }
 .dl-foot .dl-open { margin-left: auto; }
+.dl-foot .dl-earlier { color: var(--ink-soft); }
+.dl-foot .dl-earlier:hover { color: var(--ink); }
 @media (hover: hover) {
   .dlg:not(:hover, :focus-within) > .dl-foot :is(.dl-open, .dl-errand) { opacity: 0; }
 }
