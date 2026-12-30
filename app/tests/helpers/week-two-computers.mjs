@@ -538,10 +538,10 @@ export async function runWeekSeed(seed, { steps = 220, passIntervalMs = 0 } = {}
     const sync = new SyncStandIn(dirs, rng);
     await sync.initFromShared();
 
-    for (let i = 0; i < 3; i += 1) {
-      await sync.syncStep({ budget: Infinity });
+    for (let i = 0; i < 4; i += 1) {
       await api.pc('GET', '/api/sync/status');
       await api.mac('GET', '/api/sync/status');
+      await sync.syncStep({ budget: Infinity, flush: true });
     }
     await isNoteAllowedForAgents(pcDir, 'ArchiveBox/Diary.md');
     await isNoteAllowedForAgents(macDir, 'ArchiveBox/Diary.md');

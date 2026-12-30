@@ -294,6 +294,21 @@ try {
       access = agentAccess(await exclusionsForAgents(dir));
       assert.equal(access('Reading/SubLater/Entry.md', { isFolder: false }).allowed, false, 'settling an already-present copy must keep waiting subfolder held');
 
+      // An older settings file arriving late from another computer must NOT release the waiting subfolder.
+      await atomicWriteJson(path.join(dir, 'privacy', 'exclusions-LAPTOP-OLD12345.json'), {
+        ...baseRules,
+        updated: '2026-12-20T07:00:00.000Z',
+        items: [
+          ...baseRules.items,
+          { ref: 'note-folder:OlderOther', kind: 'note-folder', label: 'OlderOther', added: '2026-12-20' },
+        ],
+      });
+      access = agentAccess(await exclusionsForAgents(dir));
+      assert.equal(access('Reading/SubLater/Entry.md', { isFolder: false }).allowed, false, 'older settings arriving late must keep waiting subfolder held');
+      assert.equal(await settleRules(dir), true, 'older differing copy settles');
+      access = agentAccess(await exclusionsForAgents(dir));
+      assert.equal(access('Reading/SubLater/Entry.md', { isFolder: false }).allowed, false, 'settling older copy still keeps waiting subfolder held');
+
       // A brand-new byte-identical copy of exclusions.json must NOT be trashed immediately by settleRules
       // and must NOT release the waiting subfolder either.
       const curRaw = await fs.readFile(path.join(dir, 'privacy', 'exclusions.json'), 'utf8');

@@ -122,13 +122,14 @@ export async function inspectRulesSig(base) {
   const beside = fileNames.includes(RULES_NAME) ? fileNames : [...fileNames, RULES_NAME];
   const uniqueDocs = new Set();
   let exists = false;
+  let maxUpdatedMs = 0;
 
   for (const name of fileNames) {
     const abs = path.join(privDir, name);
     const st = await fs.stat(abs).catch(() => null);
     const placeholder = detectCloudPlaceholder(name, st);
     if (placeholder && placeholder.originalName.toLowerCase() === RULES_NAME) {
-      return { ready: false, exists: false, sig: '' };
+      return { ready: false, exists: false, sig: '', maxUpdatedMs: 0 };
     }
     if (!isRulesCopyName(name, beside)) continue;
     try {
@@ -137,15 +138,19 @@ export async function inspectRulesSig(base) {
       const doc = JSON.parse(text);
       const h = canonicalRulesDocHash(doc);
       if (h) uniqueDocs.add(h);
+      if (isObject(doc) && typeof doc.updated === 'string') {
+        const ms = Date.parse(doc.updated);
+        if (Number.isFinite(ms) && ms > maxUpdatedMs) maxUpdatedMs = ms;
+      }
       exists = true;
     } catch {
-      if (name === RULES_NAME) return { ready: false, exists: false, sig: '' };
+      if (name === RULES_NAME) return { ready: false, exists: false, sig: '', maxUpdatedMs: 0 };
     }
   }
 
-  if (!exists) return { ready: true, exists: false, sig: 'none' };
+  if (!exists) return { ready: true, exists: false, sig: 'none', maxUpdatedMs: 0 };
   const sig = crypto.createHash('sha256').update([...uniqueDocs].sort().join('\n')).digest('hex').slice(0, 16);
-  return { ready: true, exists: true, sig };
+  return { ready: true, exists: true, sig, maxUpdatedMs };
 }
 
 /**
@@ -256,13 +261,21 @@ export async function noteOwnRulesWrite(archiveDir, prevSig) {
   let dirty = false;
   for (const [k, entry] of Object.entries(state.arrived)) {
     if (entry && entry.rulesSig === prevSig) {
-      state.arrived[k] = { ...entry, rulesSig: after.sig };
+      state.arrived[k] = {
+        ...entry,
+        rulesSig: after.sig,
+        rulesUpdatedMs: Math.max(entry.rulesUpdatedMs || 0, after.maxUpdatedMs || 0),
+      };
       dirty = true;
     }
   }
   for (const [k, entry] of Object.entries(state.arrivedFiles)) {
     if (entry && entry.rulesSig === prevSig) {
-      state.arrivedFiles[k] = { ...entry, rulesSig: after.sig };
+      state.arrivedFiles[k] = {
+        ...entry,
+        rulesSig: after.sig,
+        rulesUpdatedMs: Math.max(entry.rulesUpdatedMs || 0, after.maxUpdatedMs || 0),
+      };
       dirty = true;
     }
   }
@@ -619,6 +632,7 @@ export async function heldExternalPaths(archiveDir, rulesDoc, accessFn) {
         firstSeenAt: now,
         lastChangedAt: now,
         rulesSig: rulesState.sig,
+        rulesUpdatedMs: rulesState.maxUpdatedMs || 0,
         snapshot,
       };
       dirty = true;
@@ -626,7 +640,9 @@ export async function heldExternalPaths(archiveDir, rulesDoc, accessFn) {
       continue;
     }
 
-    const rulesUpdated = rulesState.ready && rulesState.exists && rulesState.sig !== entry.rulesSig;
+    const rulesNewer =
+      !(rulesState.maxUpdatedMs > 0 && entry.rulesUpdatedMs > 0 && rulesState.maxUpdatedMs <= entry.rulesUpdatedMs);
+    const rulesUpdated = rulesState.ready && rulesState.exists && rulesState.sig !== entry.rulesSig && rulesNewer;
     if (rulesUpdated && !hasPlaceholder) {
       state.known.push(folder);
       knownKeys.add(key);
@@ -723,6 +739,7 @@ export async function heldExternalPaths(archiveDir, rulesDoc, accessFn) {
         firstSeenAt: now,
         lastChangedAt: now,
         rulesSig: rulesState.sig,
+        rulesUpdatedMs: rulesState.maxUpdatedMs || 0,
         size,
       };
       dirty = true;
@@ -730,7 +747,9 @@ export async function heldExternalPaths(archiveDir, rulesDoc, accessFn) {
       continue;
     }
 
-    const rulesUpdated = rulesState.ready && rulesState.exists && rulesState.sig !== entry.rulesSig;
+    const rulesNewer =
+      !(rulesState.maxUpdatedMs > 0 && entry.rulesUpdatedMs > 0 && rulesState.maxUpdatedMs <= entry.rulesUpdatedMs);
+    const rulesUpdated = rulesState.ready && rulesState.exists && rulesState.sig !== entry.rulesSig && rulesNewer;
     if (rulesUpdated && !hasPlaceholder) {
       state.knownFiles.push(file);
       knownFileKeys.add(key);
