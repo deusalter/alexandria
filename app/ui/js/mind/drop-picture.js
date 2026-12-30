@@ -72,10 +72,10 @@ async function embedTargetFor(uploadedPath, folder, currentPath) {
 }
 
 /** Listens for dropped or pasted pictures on a note scroll container. Returns a cleanup function. */
-export function attachPictureDrop(scroll, { folder, currentPath, onInserted }) {
+export function attachPictureDrop(scroll, { folder, currentPath, mark, onInserted, onLeftInserted }) {
   let depth = 0;
   let overBlock = null;
-  let uploading = false;
+  let queue = Promise.resolve();
 
   const hasFiles = e => Boolean(e.dataTransfer && [...(e.dataTransfer.types || [])].includes('Files'));
   const setOverBlock = next => {
@@ -90,31 +90,37 @@ export function attachPictureDrop(scroll, { folder, currentPath, onInserted }) {
     setOverBlock(null);
   };
 
-  async function addPictures(files, { mode, afterIndex = null }) {
+  function addPictures(files, { mode, afterIndex = null }) {
     const pics = files.filter(isPictureFile);
     if (!pics.length) {
       if (mode === 'drop' && files.length) toast('Only pictures can be dropped into a note.');
       return;
     }
-    if (uploading) return;
-    uploading = true;
+    const anchor = mode === 'paste' || afterIndex === 'open' ? mark?.() : null;
     const curFolder = folder() || '';
-    const saved = [];
-    try {
-      for (const file of pics) {
-        const uploaded = await uploadPicture(file, curFolder);
-        if (!scroll.isConnected) return;
-        const target = await embedTargetFor(uploaded.path, curFolder, currentPath());
-        saved.push({ target, path: uploaded.path });
+    const curPath = currentPath();
+    queue = queue.then(async () => {
+      const saved = [];
+      try {
+        for (const file of pics) {
+          const uploaded = await uploadPicture(file, curFolder);
+          const target = await embedTargetFor(uploaded.path, curFolder, currentPath() || curPath);
+          saved.push({ target, path: uploaded.path });
+        }
+      } catch (e) {
+        toast(e?.message || 'That picture could not be saved.');
       }
-    } catch (e) {
-      toast(e?.message || 'That picture could not be saved.');
-    } finally {
-      uploading = false;
-    }
-    if (saved.length && scroll.isConnected) {
-      onInserted(saved, { mode, afterIndex });
-    }
+      if (!saved.length) {
+        anchor?.release?.();
+        return;
+      }
+      if (scroll.isConnected) {
+        onInserted(saved, { mode, afterIndex, anchor });
+      } else {
+        anchor?.release?.();
+        await onLeftInserted?.(saved, { mode, afterIndex });
+      }
+    });
   }
 
   const onDragEnter = e => {

@@ -869,6 +869,7 @@ export async function note(P, at) {
   P.stop.push(attachPictureDrop(scroll, {
     folder: () => P.folder,
     currentPath: () => P.path,
+    mark: () => body.mark(),
     onInserted(saved, opts) {
       n.embeds = [
         ...(n.embeds || []),
@@ -878,6 +879,31 @@ export async function note(P, at) {
       forget(P.folder);
       save();
       P.redrawColumn?.(true);
+    },
+    async onLeftInserted(saved) {
+      try {
+        if (kept) await kept.catch(() => {});
+        const targetPath = P.path;
+        if (!targetPath) {
+          toast('The picture was saved, but the note was left before it was created.', 8000);
+          return;
+        }
+        const { note: latest } = await ask('/api/notes/file', { path: targetPath });
+        const cur = latest?.content ?? '';
+        const eol = cur.includes('\r\n') ? '\r\n' : '\n';
+        const snippet = saved.map(x => `![[${x.target}]]`).join(eol + eol);
+        const lead = !cur ? '' : cur.endsWith(eol + eol) ? '' : cur.endsWith(eol) ? eol : eol + eol;
+        await api('PUT', '/api/notes/file', {
+          path: targetPath,
+          content: cur + lead + snippet,
+          expectedMtimeMs: latest.mtimeMs,
+          ...(latest.rev ? { expectedRev: latest.rev } : {}),
+        });
+        forget(parent(targetPath));
+        emit('notes:changed', { words: false });
+      } catch {
+        toast('The picture was saved, but could not be added to the note you left.', 8000);
+      }
     },
   }));
   P.words = body;

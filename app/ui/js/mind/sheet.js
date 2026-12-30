@@ -914,22 +914,134 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
       copy.remove();
       return { box, lines };
     },
+    /** Captures the current editing position before an async upload so text typed meanwhile is never lost. */
+    mark() {
+      if (!open || bare()) return null;
+      const box = open.box;
+      const anchor = {
+        box,
+        cell: Boolean(open.cell),
+        from: box.selectionStart,
+        to: box.selectionEnd,
+        srcFrom: open.start + box.selectionStart,
+        srcTo: open.start + box.selectionEnd,
+        snapValue: box.value,
+        prevLen: box.value.length,
+        moved: false,
+      };
+      const onInput = () => {
+        const curLen = box.value.length;
+        const delta = curLen - anchor.prevLen;
+        anchor.prevLen = curLen;
+        anchor.moved = true;
+        const caret = box.selectionStart;
+        const editPos = delta >= 0 ? caret - delta : caret;
+        if (editPos < anchor.from) {
+          anchor.from = Math.max(0, anchor.from + delta);
+          anchor.to = Math.max(anchor.from, anchor.to + delta);
+        } else if (editPos < anchor.to) {
+          anchor.to = Math.max(anchor.from, anchor.to + delta);
+        }
+      };
+      box.addEventListener('input', onInput);
+      anchor.release = () => box.removeEventListener('input', onInput);
+      return anchor;
+    },
     /** Inserts a dropped or pasted snippet (such as `![[picture.png]]`) as one undoable step. */
-    insert(snippet, { mode = 'drop', afterIndex = null } = {}) {
+    insert(snippet, { mode = 'drop', afterIndex = null, anchor = null } = {}) {
+      anchor?.release?.();
+      if (anchor && open && open.box === anchor.box) {
+        const box = open.box;
+        const curStart = box.selectionStart;
+        const curEnd = box.selectionEnd;
+        const from = Math.max(0, Math.min(anchor.from, box.value.length));
+        const to = Math.max(from, Math.min(anchor.to, box.value.length));
+        const sameCaret = !anchor.moved && box.value === anchor.snapValue && curStart === anchor.from && curEnd === anchor.to;
+        const applyInBox = (ins, nextStart, nextEnd) => {
+          if (document.activeElement === box) {
+            put(box, ins, from, to);
+            box.setSelectionRange(nextStart, nextEnd);
+          } else {
+            box.setRangeText(ins, from, to, 'end');
+            box.setSelectionRange(nextStart, nextEnd);
+            box.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+          seeCaret(box);
+        };
+        if (anchor.cell || open.cell) {
+          const inline = snippet.replace(/\n+/g, ' ');
+          const shift = inline.length - (to - from);
+          const nextStart = sameCaret ? from + inline.length : curStart >= to ? curStart + shift : curStart;
+          const nextEnd = sameCaret ? from + inline.length : curEnd >= to ? curEnd + shift : curEnd;
+          applyInBox(inline, nextStart, nextEnd);
+          return;
+        }
+        const head = box.value.slice(0, from);
+        const tail = box.value.slice(to);
+        const lead = !head ? '' : head.endsWith('\n\n') ? '' : head.endsWith('\n') ? '\n' : '\n\n';
+        const trail = tail
+          ? (tail.startsWith('\n\n') ? '' : tail.startsWith('\n') ? '\n' : '\n\n')
+          : '\n\n';
+        const ins = lead + snippet + trail;
+        const shift = ins.length - (to - from);
+        const nextStart = sameCaret ? from + ins.length : curStart >= to ? curStart + shift : curStart;
+        const nextEnd = sameCaret ? from + ins.length : curEnd >= to ? curEnd + shift : curEnd;
+        applyInBox(ins, nextStart, nextEnd);
+        return;
+      }
       if (mode === 'paste' && open?.cell) {
         const inline = snippet.replace(/\n+/g, ' ');
         put(open.box, inline, open.box.selectionStart, open.box.selectionEnd);
         return;
       }
-      let atFrom, atTo;
       if (mode === 'paste' && open && !open.cell && !bare()) {
-        atFrom = open.start + open.box.selectionStart;
-        atTo = open.start + open.box.selectionEnd;
-        close();
-      } else if (mode === 'drop' && afterIndex === 'open' && open && !open.cell && !bare()) {
-        const pos = open.end;
+        const box = open.box;
+        const from = box.selectionStart;
+        const to = box.selectionEnd;
+        const head = box.value.slice(0, from);
+        const tail = box.value.slice(to);
+        const lead = !head ? '' : head.endsWith('\n\n') ? '' : head.endsWith('\n') ? '\n' : '\n\n';
+        const trail = tail
+          ? (tail.startsWith('\n\n') ? '' : tail.startsWith('\n') ? '\n' : '\n\n')
+          : '\n\n';
+        const ins = lead + snippet + trail;
+        put(box, ins, from, to);
+        box.setSelectionRange(from + ins.length, from + ins.length);
+        seeCaret(box);
+        return;
+      }
+      // Inserting into a closed page (or after the original block closed during a slow upload).
+      let atFrom, atTo;
+      if (anchor) {
+        const pos = Math.max(0, Math.min(anchor.srcFrom, src.length));
+        if (open && !bare()) {
+          // Another block is open: update src around it without closing or stealing focus.
+          const head = src.slice(0, pos), tail = src.slice(pos);
+          const lead = !head ? '' : head.endsWith('\n\n') ? '' : head.endsWith('\n') ? '\n' : '\n\n';
+          const trail = !tail ? '' : tail.startsWith('\n\n') ? '' : tail.startsWith('\n') ? '\n' : '\n\n';
+          const ins = lead + snippet + trail;
+          remember();
+          say(head + ins + tail);
+          if (pos <= open.start) {
+            open.start += ins.length;
+            open.end += ins.length;
+          }
+          paint();
+          change();
+          return;
+        }
         close();
         atFrom = atTo = Math.min(pos, src.length);
+      } else if (mode === 'drop' && afterIndex === 'open' && open && !open.cell && !bare()) {
+        const box = open.box;
+        const endPos = box.value.length;
+        const head = box.value;
+        const lead = !head ? '' : head.endsWith('\n\n') ? '' : head.endsWith('\n') ? '\n' : '\n\n';
+        const ins = lead + snippet + '\n\n';
+        put(box, ins, endPos, endPos);
+        box.setSelectionRange(endPos + ins.length, endPos + ins.length);
+        seeCaret(box);
+        return;
       } else if (mode === 'drop' && typeof afterIndex === 'number' && blocks[afterIndex]) {
         const pos = moved(blocks[afterIndex].end);
         close();

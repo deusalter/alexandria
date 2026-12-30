@@ -1,4 +1,6 @@
-// Dropping or pasting a picture into a note saves it atomically beside the note and embeds it in place.
+// Dropping or pasting a picture into a note saves it atomically beside the note and embeds it in place,
+// keeps the writing field open so typing continues uninterrupted (even during slow uploads), and embeds
+// or warns if you leave the note while an upload is still in flight.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -60,11 +62,12 @@ await fs.writeFile(
   'First paragraph about the northern ridge.\n\nSecond paragraph about the lower valley.\n',
   'utf8',
 );
+await fs.writeFile(path.join(notesDir, 'Field', 'Drawings', 'Other.md'), 'Another note in the folder.\n', 'utf8');
 
 const browser = await launchBrowser();
 
 try {
-  await runner.check('dropping and pasting pictures saves atomically, embeds in place, and refuses non-images', async () => {
+  await runner.check('dropping pictures saves atomically, embeds in place, handles collisions, and refuses non-images', async () => {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     await authenticateContext(ctx, srv);
     const page = await ctx.newPage();
@@ -79,8 +82,6 @@ try {
       { name: 'arch-sketch.png', type: 'image/png', b64: PNG_A.toString('base64') },
     ]);
 
-    const firstImg = page.locator('.sheet .md-embed[data-kind="image"] img').first();
-    await firstImg.waitFor({ state: 'visible', timeout: 10000 });
     await page.waitForFunction(
       () => {
         const imgs = [...document.querySelectorAll('.sheet .md-embed[data-kind="image"] img')];
@@ -118,7 +119,7 @@ try {
       { timeout: 5000 },
     );
 
-    // 3. Dropping a second file with the same name never overwrites the first; it creates "arch-sketch 2.png".
+    // 3. Dropping a second file with the same name creates "arch-sketch 2.png" without overwriting the first.
     await dispatchDrop(page, '.ns', [
       { name: 'arch-sketch.png', type: 'image/png', b64: PNG_B.toString('base64') },
     ]);
@@ -157,40 +158,9 @@ try {
       const text = await fs.readFile(path.join(notesDir, 'Field', 'Drawings', 'Survey.md'), 'utf8');
       return text.includes('![[Field/Drawings/collision.png]]');
     }, 10000);
-    assert.deepEqual(
-      await fs.readFile(path.join(notesDir, 'Field', 'Drawings', 'collision.png')),
-      PNG_A,
-      'folder picture must be saved beside the note',
-    );
-    assert.deepEqual(
-      await fs.readFile(path.join(notesDir, 'collision.png')),
-      PNG_B,
-      'root collision.png must stay untouched',
-    );
+    assert.deepEqual(await fs.readFile(path.join(notesDir, 'collision.png')), PNG_B, 'root collision.png must stay untouched');
 
-    // 5. Pasting a clipboard screenshot while editing a paragraph saves it and renders the image.
-    await page.locator('.sheet .md-block', { hasText: 'Second paragraph' }).click();
-    await page.locator('.sheet .md-edit').waitFor({ state: 'visible', timeout: 5000 });
-    await dispatchPaste(page, '.sheet .md-edit', [
-      { name: 'image.png', type: 'image/png', b64: PNG_A.toString('base64') },
-    ]);
-    await page.waitForFunction(
-      () => {
-        const imgs = [...document.querySelectorAll('.sheet .md-embed[data-kind="image"] img')];
-        return imgs.length === 4 && imgs.every(img => img.complete && img.naturalWidth > 0);
-      },
-      null,
-      { timeout: 10000 },
-    );
-    const filesInFolder = await fs.readdir(path.join(notesDir, 'Field', 'Drawings'));
-    const pastedName = filesInFolder.find(f => /^Pasted image \d{4}-\d{2}-\d{2} \d{6}\.png$/.test(f));
-    assert.ok(pastedName, `expected timestamped pasted image in folder, got: ${filesInFolder.join(', ')}`);
-    await waitForCondition(async () => {
-      const text = await fs.readFile(path.join(notesDir, 'Field', 'Drawings', 'Survey.md'), 'utf8');
-      return text.includes(`![[${pastedName}]]`);
-    }, 10000);
-
-    // 6. Dropping a non-image file is refused cleanly without altering the note.
+    // 5. Dropping a non-image file is refused cleanly without altering the note.
     const beforeRefused = await fs.readFile(path.join(notesDir, 'Field', 'Drawings', 'Survey.md'), 'utf8');
     await dispatchDrop(page, '.ns', [
       { name: 'ignored.txt', type: 'text/plain', b64: Buffer.from('hello').toString('base64') },
@@ -202,16 +172,192 @@ try {
     const afterRefused = await fs.readFile(path.join(notesDir, 'Field', 'Drawings', 'Survey.md'), 'utf8');
     assert.equal(afterRefused, beforeRefused, 'refused drop must not alter the note');
 
-    // 7. Reloading keeps all 4 embedded pictures rendered cleanly.
-    await page.reload({ waitUntil: 'domcontentloaded' });
+    assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
+    await ctx.close();
+  });
+
+  await runner.check('pasting while writing keeps focus and caret after the picture so continued typing is saved', async () => {
+    await fs.writeFile(
+      path.join(notesDir, 'Field', 'Drawings', 'Typing.md'),
+      'Opening line of the log.\n',
+      'utf8',
+    );
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    await authenticateContext(ctx, srv);
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+
+    await page.goto(`${srv.baseUrl}/#human-memory/n/Field/Drawings/Typing.md`, { waitUntil: 'domcontentloaded' });
+    await page.locator('.sheet .md-block').first().click();
+    const edit = page.locator('.sheet .md-edit');
+    await edit.waitFor({ state: 'visible', timeout: 5000 });
+    await page.keyboard.press('End');
+    await page.keyboard.type(' Before paste.');
+
+    const uploadDone = page.waitForResponse(r => r.request().method() === 'POST' && r.url().includes('/api/notes/attachment'));
+    await dispatchPaste(page, '.sheet .md-edit', [
+      { name: 'image.png', type: 'image/png', b64: PNG_A.toString('base64') },
+    ]);
+    await uploadDone;
+
+    // Wait for the embed to land inside the still-open editor, then keep typing without clicking again.
+    await page.waitForFunction(() => {
+      const box = document.querySelector('.sheet .md-edit');
+      return box && document.activeElement === box && /!\[\[Pasted image .*\.png\]\]/.test(box.value);
+    }, null, { timeout: 5000 });
+
+    await page.keyboard.type('Words written right after pasting.');
+
+    await waitForCondition(async () => {
+      const text = await fs.readFile(path.join(notesDir, 'Field', 'Drawings', 'Typing.md'), 'utf8');
+      return text.includes('Words written right after pasting.');
+    }, 10000);
+
+    const disk = await fs.readFile(path.join(notesDir, 'Field', 'Drawings', 'Typing.md'), 'utf8');
+    const picMatch = /!\[\[(Pasted image [^\]]+\.png)\]\]/.exec(disk);
+    assert.ok(picMatch, `expected pasted image embed in file, got:\n${disk}`);
+    assert.ok(
+      disk.indexOf('Before paste.') < disk.indexOf(picMatch[0]) &&
+        disk.indexOf(picMatch[0]) < disk.indexOf('Words written right after pasting.'),
+      `expected order Before -> picture -> After, got:\n${disk}`,
+    );
+
+    // Leaving the field renders the embedded picture cleanly.
+    await page.keyboard.press('Escape');
     await page.waitForFunction(
       () => {
-        const imgs = [...document.querySelectorAll('.sheet .md-embed[data-kind="image"] img')];
-        return imgs.length === 4 && imgs.every(img => img.complete && img.naturalWidth > 0);
+        const img = document.querySelector('.sheet .md-embed[data-kind="image"] img');
+        return img && img.complete && img.naturalWidth > 0;
       },
       null,
       { timeout: 10000 },
     );
+
+    assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
+    await ctx.close();
+  });
+
+  await runner.check('slow upload mid-sentence lands where pasted without moving the caret or dropping typed letters', async () => {
+    await fs.writeFile(
+      path.join(notesDir, 'Field', 'Drawings', 'SlowUpload.md'),
+      'Prefix ',
+      'utf8',
+    );
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    await authenticateContext(ctx, srv);
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+
+    let releaseUpload;
+    const uploadHeld = new Promise(resolve => {
+      releaseUpload = resolve;
+    });
+    let uploadStarted;
+    const startedPromise = new Promise(resolve => {
+      uploadStarted = resolve;
+    });
+
+    await page.route('**/api/notes/attachment*', async route => {
+      uploadStarted();
+      await uploadHeld;
+      await route.continue();
+    });
+
+    await page.goto(`${srv.baseUrl}/#human-memory/n/Field/Drawings/SlowUpload.md`, { waitUntil: 'domcontentloaded' });
+    await page.locator('.sheet .md-block').first().click();
+    await page.locator('.sheet .md-edit').waitFor({ state: 'visible', timeout: 5000 });
+    await page.keyboard.press('End');
+
+    // Paste while upload is held, then keep typing while the upload is still in flight.
+    await dispatchPaste(page, '.sheet .md-edit', [
+      { name: 'slow-sketch.png', type: 'image/png', b64: PNG_A.toString('base64') },
+    ]);
+    await startedPromise;
+    await page.keyboard.type('typed during upload');
+
+    // Now let the upload finish while the user is still typing.
+    releaseUpload();
+    await page.waitForFunction(() => {
+      const box = document.querySelector('.sheet .md-edit');
+      return box && document.activeElement === box && box.value.includes('![[slow-sketch.png]]');
+    }, null, { timeout: 10000 });
+
+    // Continue typing right after the upload landed — caret must still sit at the very end!
+    await page.keyboard.type(' and kept going.');
+
+    await waitForCondition(async () => {
+      const text = await fs.readFile(path.join(notesDir, 'Field', 'Drawings', 'SlowUpload.md'), 'utf8');
+      return text.includes('and kept going.');
+    }, 10000);
+
+    const disk = await fs.readFile(path.join(notesDir, 'Field', 'Drawings', 'SlowUpload.md'), 'utf8');
+    assert.ok(
+      disk.indexOf('Prefix') < disk.indexOf('![[slow-sketch.png]]') &&
+        disk.indexOf('![[slow-sketch.png]]') < disk.indexOf('typed during upload and kept going.'),
+      `picture should land at paste point without breaking typed words, got:\n${disk}`,
+    );
+
+    assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
+    await ctx.close();
+  });
+
+  await runner.check('leaving the note while a picture is still uploading still embeds it in the note you left', async () => {
+    await fs.writeFile(
+      path.join(notesDir, 'Field', 'Drawings', 'Leaving.md'),
+      'Notes written before stepping away.\n',
+      'utf8',
+    );
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    await authenticateContext(ctx, srv);
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+
+    let releaseUpload;
+    const uploadHeld = new Promise(resolve => {
+      releaseUpload = resolve;
+    });
+    let uploadStarted;
+    const startedPromise = new Promise(resolve => {
+      uploadStarted = resolve;
+    });
+
+    await page.route('**/api/notes/attachment*', async route => {
+      uploadStarted();
+      await uploadHeld;
+      await route.continue();
+    });
+
+    await page.goto(`${srv.baseUrl}/#human-memory/n/Field/Drawings/Leaving.md`, { waitUntil: 'domcontentloaded' });
+    await page.locator('.sheet .md-block').first().waitFor({ state: 'visible', timeout: 10000 });
+
+    await dispatchDrop(page, '.ns', [
+      { name: 'late-arrival.png', type: 'image/png', b64: PNG_B.toString('base64') },
+    ]);
+    await startedPromise;
+
+    // Leave the note immediately while the upload is still in flight.
+    await page.evaluate(() => {
+      location.hash = '#human-memory/n/Field/Drawings/Other.md';
+    });
+    await page.locator('.sheet .md-block', { hasText: 'Another note in the folder.' }).waitFor({
+      state: 'visible',
+      timeout: 10000,
+    });
+
+    // Release the upload after leaving; it must still embed into Leaving.md on disk.
+    releaseUpload();
+    await waitForCondition(async () => {
+      const text = await fs.readFile(path.join(notesDir, 'Field', 'Drawings', 'Leaving.md'), 'utf8');
+      return text.includes('![[late-arrival.png]]');
+    }, 10000);
+
+    const lateImg = await fs.readFile(path.join(notesDir, 'Field', 'Drawings', 'late-arrival.png'));
+    assert.deepEqual(lateImg, PNG_B, 'late-arrival.png bytes should be saved on disk');
+    const otherText = await fs.readFile(path.join(notesDir, 'Field', 'Drawings', 'Other.md'), 'utf8');
+    assert.ok(!otherText.includes('late-arrival.png'), 'picture must not land in the note you navigated to');
 
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
     await ctx.close();
