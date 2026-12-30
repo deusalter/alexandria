@@ -60,14 +60,14 @@ export function makeNotes(o) {
       const baseRev = m.baseRev || m.rev;
       if (now().trim() || m.conflict) m._keepKey = safe.put(m.id, { ...text(m), textId: page.id, note: now(), ...(baseRev ? { rev: baseRev } : {}), ...(m.conflict ? { conflict: true } : {}) }, m._keepKey);
       else { safe.drop(m.id, m._keepKey, spotOf(page, m)); m._keepKey = null; }
-      if (Math.abs(el.getBoundingClientRect().height - it._h) > .5) flow().settle(page);   // it has a line more, or fewer: the others make room
+      if (Math.abs(el.getBoundingClientRect().height - it._h) > .5) { flow().settle(page); bring(el, { caret: true }); }   // it has a line more, or fewer: the others make room
     });
     words.addEventListener('pointerdown', () => { pointerFocus = true; it._fromMouse = true; });
     words.addEventListener('focus', () => {
       if (pointerFocus) { pointerFocus = false; it._fromMouse = true; }
       else if (!it._opening) it._fromMouse = false;
       it._opening = false;
-      it.open = true; lit(true); flow().settle(page);
+      it.open = true; lit(true); flow().settle(page); bring(el, { caret: true });
     });
     words.addEventListener('blur', async (e) => { if (!e.relatedTarget || !el.contains(e.relatedTarget)) it.open = false; lit(false); if (!m.conflict) await keep(true); if (!dead) flow().settle(page); });
     el.addEventListener('focusout', (e) => { if (!m.conflict && (!e.relatedTarget || !el.contains(e.relatedTarget)) && it.open && flow().geo.fullBook && flow().geo.narrow) { it.open = false; flow().settle(page); } });
@@ -395,6 +395,7 @@ export function makeNotes(o) {
     if (!leaf.show(page, it, it.find())) { it.open = true; flow().settle(page); }
     m._words.focus({ preventScroll: true });
     if (it.el.classList.contains('under')) toSight(page, it.el);   // in a narrow window it stands below its paragraph, which may end further down than you see
+    else bring(it.el, { caret: true });
     const r = document.createRange(); r.selectNodeContents(m._words); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r);
   }
   function ask(sel = current()) { if (sel) { hide(); ctx.ask?.(sel); } }
