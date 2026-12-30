@@ -254,27 +254,80 @@ try {
   const viewMenu = menuSummary.find((m) => m.label === 'View');
   assert.ok(viewMenu?.items.some((i) => i.accelerator === 'Ctrl+Command+F'), 'View must include macOS full screen Ctrl+Command+F');
 
-  // 5. Verify window buttons clearance in #head and take Library (day) screenshot.
+  // 5. Verify window buttons clearance in #head (left bar default) and take Library (day) screenshot.
   await page.evaluate(() => { window.location.hash = '#library'; });
   await page.waitForFunction(() => document.documentElement.getAttribute('data-surface') === 'library', null, { timeout: 25000, polling: 50 });
   await page.waitForTimeout(600);
 
+  // On narrower displays (e.g. headless 1024x768 CI VM) the left bar auto-folds: check folded Library first, then peek #head.
+  const libraryInitiallyFolded = await page.evaluate(() => document.documentElement.dataset.railFolded === 'true');
+  if (libraryInitiallyFolded) {
+    const foldedLib = await page.evaluate(() => {
+      const lead = document.querySelector('.lib-lead h1');
+      return {
+        innerWidth: window.innerWidth,
+        innerHeight: window.innerHeight,
+        leadLeft: lead ? lead.getBoundingClientRect().left : 0,
+      };
+    });
+    console.log('macOS folded Library metrics:', foldedLib);
+    assert.ok(foldedLib.leadLeft >= 90, `Expected folded Library .lib-lead h1 left >= 90 to clear traffic lights, got ${foldedLib.leadLeft}`);
+    await page.screenshot({ path: path.join(outDir, '01b-library-folded-day.png') });
+    await page.locator('#rail-edge').click();
+    await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true', null, { timeout: 10000, polling: 50 });
+    await page.waitForTimeout(260);
+  }
+
   const barMetrics = await page.evaluate(() => {
     const root = document.documentElement;
     const head = document.getElementById('head');
+    const winDrag = document.getElementById('win-drag');
     const mark = head?.querySelector('.wordmark');
+    const back = document.getElementById('back');
+    const forward = document.getElementById('forward');
+    const fold = document.getElementById('rail-fold');
     const headStyle = head ? getComputedStyle(head) : null;
+    const dragStyle = winDrag ? getComputedStyle(winDrag) : null;
+    const textRect = (el) => {
+      if (!el) return null;
+      const r = document.createRange();
+      r.selectNodeContents(el);
+      return r.getBoundingClientRect();
+    };
+    const markRect = textRect(mark);
     return {
+      innerWidth: window.innerWidth,
+      innerHeight: window.innerHeight,
       hasDesktopMac: root.classList.contains('desktop-mac'),
+      nav: root.dataset.nav || 'top',
+      paddingTop: headStyle ? parseFloat(headStyle.paddingTop) : 0,
       paddingLeft: headStyle ? parseFloat(headStyle.paddingLeft) : 0,
-      wordmarkLeft: mark ? mark.getBoundingClientRect().left : 0,
-      barHeight: head ? head.getBoundingClientRect().height : 0,
+      headDrag: headStyle ? headStyle.webkitAppRegion : '',
+      winDragRegion: dragStyle ? dragStyle.webkitAppRegion : '',
+      winDragLeft: winDrag ? winDrag.getBoundingClientRect().left : 0,
+      winDragHeight: winDrag ? winDrag.getBoundingClientRect().height : 0,
+      backTop: back ? back.getBoundingClientRect().top : 0,
+      backRight: back ? back.getBoundingClientRect().right : 0,
+      forwardTop: forward ? forward.getBoundingClientRect().top : 0,
+      forwardRight: forward ? forward.getBoundingClientRect().right : 0,
+      wordmarkTop: markRect ? markRect.top : 0,
+      wordmarkLeft: markRect ? markRect.left : 0,
+      foldTop: fold ? fold.getBoundingClientRect().top : 0,
     };
   });
   console.log('macOS bar metrics:', barMetrics);
   assert.equal(barMetrics.hasDesktopMac, true, 'html.desktop-mac class must be set on macOS');
-  assert.ok(barMetrics.paddingLeft >= 80, `Expected #head padding-left >= 80 to clear traffic lights, got ${barMetrics.paddingLeft}`);
-  assert.ok(barMetrics.wordmarkLeft >= 80, `Expected wordmark clear of traffic lights (>= 80), got ${barMetrics.wordmarkLeft}`);
+  assert.equal(barMetrics.nav, 'left', 'left navigation bar must be the default');
+  assert.ok(barMetrics.paddingTop >= 42, `Expected #head padding-top >= 42 to clear traffic lights, got ${barMetrics.paddingTop}`);
+  assert.equal(barMetrics.headDrag, 'drag', '#head must be draggable on macOS');
+  assert.equal(barMetrics.winDragRegion, 'drag', '#win-drag must be draggable on macOS');
+  assert.ok(barMetrics.winDragLeft >= 80, `Expected #win-drag left >= 80 to clear traffic lights, got ${barMetrics.winDragLeft}`);
+  assert.ok(barMetrics.winDragHeight >= 16, `Expected #win-drag height >= 16, got ${barMetrics.winDragHeight}`);
+  assert.ok(barMetrics.backTop >= 42, `Expected #back below traffic lights (top >= 42), got ${barMetrics.backTop}`);
+  assert.ok(barMetrics.forwardTop >= 42, `Expected #forward below traffic lights (top >= 42), got ${barMetrics.forwardTop}`);
+  assert.ok(barMetrics.wordmarkTop >= 42, `Expected .wordmark below traffic lights (top >= 42), got ${barMetrics.wordmarkTop}`);
+  assert.ok(barMetrics.foldTop >= 42, `Expected #rail-fold below traffic lights (top >= 42), got ${barMetrics.foldTop}`);
+  assert.ok(barMetrics.forwardRight <= barMetrics.wordmarkLeft, `Expected #forward (${barMetrics.forwardRight}) not to overlap wordmark (${barMetrics.wordmarkLeft})`);
 
   await page.screenshot({ path: path.join(outDir, '01-library-day.png') });
   try {
@@ -283,7 +336,7 @@ try {
     // Screen recording permission may be unavailable on headless/locked macOS CI; Playwright screenshots always succeed.
   }
 
-  // 6. Reader (day) screenshot + verify #back clears macOS traffic lights.
+  // 6. Reader (day) screenshot + verify folded left bar, panel clearance, peeked #back, and top drag strip.
   await page.evaluate((id) => { window.location.hash = `#reader/${id}`; }, work.id);
   await page.waitForFunction(
     () => document.documentElement.getAttribute('data-surface') === 'reader' && (document.getElementById('main')?.innerText.trim().length || 0) > 60,
@@ -291,20 +344,55 @@ try {
     { timeout: 30000, polling: 50 }
   );
   await page.waitForTimeout(500);
-  const backMetrics = await page.evaluate(() => {
-    const back = document.getElementById('back');
-    const mark = document.querySelector('#head .wordmark');
+  const readerFolded = await page.evaluate(() => {
+    const winDrag = document.getElementById('win-drag');
     return {
-      disabled: back ? back.disabled : true,
-      left: back ? back.getBoundingClientRect().left : 0,
-      right: back ? back.getBoundingClientRect().right : 0,
-      wordmarkLeft: mark ? mark.getBoundingClientRect().left : 0,
+      folded: document.documentElement.dataset.railFolded === 'true',
+      winDragRegion: winDrag ? getComputedStyle(winDrag).webkitAppRegion : '',
+      winDragLeft: winDrag ? winDrag.getBoundingClientRect().left : 0,
     };
   });
-  console.log('macOS back button metrics:', backMetrics);
+  console.log('macOS Reader folded metrics:', readerFolded);
+  assert.equal(readerFolded.folded, true, 'Reader must start with left bar folded');
+  assert.equal(readerFolded.winDragRegion, 'drag', 'Reader folded must keep #win-drag draggable');
+  assert.ok(readerFolded.winDragLeft >= 80, `Expected #win-drag left >= 80 in Reader, got ${readerFolded.winDragLeft}`);
+
+  // Opening Search panel while folded must stay clear below macOS traffic lights.
+  await page.locator('.read-foot button', { hasText: 'Search' }).click();
+  await page.waitForSelector('.page-panel:not([hidden]) .pp-top');
+  const readerPanelTop = await page.evaluate(() => document.querySelector('.page-panel:not([hidden]) .pp-top')?.getBoundingClientRect().top || 0);
+  console.log('macOS Reader folded panel top:', readerPanelTop);
+  assert.ok(readerPanelTop >= 42, `Expected folded Reader .page-panel .pp-top >= 42 to clear traffic lights, got ${readerPanelTop}`);
+  await page.screenshot({ path: path.join(outDir, '02b-reader-panel-day.png') });
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('.page-panel:not([hidden])'), null, { timeout: 10000, polling: 50 });
+
+  // Peeking the left bar in Reader shows enabled #back clear below traffic lights.
+  await page.locator('#rail-edge').click();
+  await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true', null, { timeout: 10000, polling: 50 });
+  await page.waitForTimeout(260);
+  const backMetrics = await page.evaluate(() => {
+    const back = document.getElementById('back');
+    const forward = document.getElementById('forward');
+    const mark = document.querySelector('#head .wordmark');
+    const markRect = mark ? (() => { const r = document.createRange(); r.selectNodeContents(mark); return r.getBoundingClientRect(); })() : null;
+    return {
+      disabled: back ? back.disabled : true,
+      top: back ? back.getBoundingClientRect().top : 0,
+      forwardRight: forward ? forward.getBoundingClientRect().right : 0,
+      wordmarkTop: markRect ? markRect.top : 0,
+      wordmarkLeft: markRect ? markRect.left : 0,
+    };
+  });
+  console.log('macOS peeked back button metrics:', backMetrics);
   assert.equal(backMetrics.disabled, false, '#back must be enabled after navigating to Reader');
-  assert.ok(backMetrics.left >= 74, `Expected #back to clear macOS traffic lights (left >= 74), got ${backMetrics.left}`);
-  assert.ok(backMetrics.right <= backMetrics.wordmarkLeft, `Expected #back (${backMetrics.right}) not to overlap wordmark (${backMetrics.wordmarkLeft})`);
+  assert.ok(backMetrics.top >= 42, `Expected peeked #back below traffic lights (top >= 42), got ${backMetrics.top}`);
+  assert.ok(backMetrics.wordmarkTop >= 42, `Expected peeked wordmark below traffic lights (top >= 42), got ${backMetrics.wordmarkTop}`);
+  assert.ok(backMetrics.forwardRight <= backMetrics.wordmarkLeft, `Expected #forward (${backMetrics.forwardRight}) not to overlap wordmark (${backMetrics.wordmarkLeft})`);
+  await page.mouse.click(640, 400);
+  await page.waitForFunction(() => document.documentElement.dataset.railPeek !== 'true', null, { timeout: 10000, polling: 50 });
+  await page.waitForTimeout(260);
+
   await page.screenshot({ path: path.join(outDir, '02-reader-day.png') });
   try {
     execFileSync('screencapture', ['-x', path.join(outDir, '02-reader-day-screen.png')], { stdio: 'ignore' });
@@ -312,7 +400,7 @@ try {
     // Optional full-screen capture including native traffic lights.
   }
 
-  // 7. Studio (day) screenshot.
+  // 7. Studio (day) screenshot + folded Contents panel traffic-light clearance.
   await page.evaluate((msId) => { window.location.hash = `#studio/${msId}/01`; }, manuscript.id);
   await page.waitForFunction(
     () => document.documentElement.getAttribute('data-surface') === 'studio' && (document.getElementById('main')?.innerText.trim().length || 0) > 20,
@@ -324,6 +412,26 @@ try {
   console.log('macOS Studio tooltips:', studioTooltips);
   assert.ok(studioTooltips.some((t) => t.includes('⌘')), `Expected macOS ⌘ symbol in Studio tooltips, got: ${JSON.stringify(studioTooltips)}`);
   assert.ok(!studioTooltips.some((t) => /\bCtrl\b/.test(t)), `Studio tooltips must not show Ctrl on macOS: ${JSON.stringify(studioTooltips)}`);
+  await page.locator('.read-foot button', { hasText: 'Contents' }).click();
+  await page.waitForSelector('.desk-panel:not([hidden]) .pp-top');
+  const studioPanelMetrics = await page.evaluate(() => {
+    const panel = document.querySelector('.desk-panel:not([hidden])');
+    const top = panel?.querySelector('.pp-top');
+    const close = panel?.querySelector(':scope > .ov-close');
+    return {
+      top: top ? top.getBoundingClientRect().top : 0,
+      hasClose: Boolean(close),
+      closeTop: close ? close.getBoundingClientRect().top : 0,
+    };
+  });
+  console.log('macOS Studio folded Contents metrics:', studioPanelMetrics);
+  assert.ok(studioPanelMetrics.top >= 42, `Expected folded Studio .desk-panel .pp-top >= 42 to clear traffic lights, got ${studioPanelMetrics.top}`);
+  if (studioPanelMetrics.hasClose) {
+    assert.ok(studioPanelMetrics.closeTop >= 42, `Expected folded Studio .desk-panel > .ov-close >= 42, got ${studioPanelMetrics.closeTop}`);
+  }
+  await page.screenshot({ path: path.join(outDir, '03b-studio-panel-day.png') });
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('.desk-panel:not([hidden])'), null, { timeout: 10000, polling: 50 });
   await page.screenshot({ path: path.join(outDir, '03-studio-day.png') });
 
   // 8. Settings -> Keys (day): verify Cmd (⌘) is shown and NOT Ctrl.
@@ -366,12 +474,29 @@ try {
   const dayThemeSource = await appInst.evaluate(({ nativeTheme }) => nativeTheme.themeSource);
   assert.equal(dayThemeSource, 'light', 'macOS nativeTheme.themeSource must follow day mode');
 
-  // 10. Full screen check (and verify html.desktop-fullscreen toggles cleanly).
+  // 10. Full screen check (and verify html.desktop-fullscreen toggles cleanly without shifting the left bar).
   await appInst.evaluate(({ BrowserWindow }) => {
     const win = BrowserWindow.getAllWindows()[0];
     if (win) win.setFullScreen(true);
   });
   await page.waitForFunction(() => document.documentElement.classList.contains('desktop-fullscreen'), null, { timeout: 20000, polling: 50 });
+  const fsMetrics = await page.evaluate(() => {
+    const head = document.getElementById('head');
+    const winDrag = document.getElementById('win-drag');
+    const hs = head ? getComputedStyle(head) : null;
+    const ds = winDrag ? getComputedStyle(winDrag) : null;
+    return {
+      paddingLeft: hs ? parseFloat(hs.paddingLeft) : -1,
+      paddingTop: hs ? parseFloat(hs.paddingTop) : -1,
+      headDrag: hs ? hs.webkitAppRegion : '',
+      winDragRegion: ds ? ds.webkitAppRegion : '',
+    };
+  });
+  console.log('macOS fullscreen left-bar metrics:', fsMetrics);
+  assert.ok(fsMetrics.paddingLeft <= 24, `Fullscreen left bar must not inherit top-bar edge padding-left, got ${fsMetrics.paddingLeft}`);
+  assert.ok(fsMetrics.paddingTop <= 24, `Fullscreen left bar should collapse traffic-light top padding, got ${fsMetrics.paddingTop}`);
+  assert.equal(fsMetrics.headDrag, 'no-drag', 'Fullscreen must disable #head drag region');
+  assert.equal(fsMetrics.winDragRegion, 'no-drag', 'Fullscreen must disable #win-drag drag region');
   await appInst.evaluate(({ BrowserWindow }) => {
     const win = BrowserWindow.getAllWindows()[0];
     if (win) win.setFullScreen(false);
@@ -379,6 +504,11 @@ try {
   await page.waitForFunction(() => !document.documentElement.classList.contains('desktop-fullscreen'), null, { timeout: 20000, polling: 50 });
 
   // 10b. Search overlay: verify .fi-field clears macOS traffic lights and is no-drag.
+  if (await page.evaluate(() => document.documentElement.dataset.railFolded === 'true' && document.documentElement.dataset.railPeek !== 'true')) {
+    await page.locator('#rail-edge').click();
+    await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true', null, { timeout: 10000, polling: 50 });
+    await page.waitForTimeout(260);
+  }
   await page.locator('#to-search').click();
   await page.waitForFunction(() => {
     const f = document.getElementById('finder');
@@ -410,14 +540,18 @@ try {
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => Boolean(document.getElementById('finder')?.hidden), null, { timeout: 10000, polling: 50 });
 
-  // 10c. Whole-window graph: verify #head releases drag region when body.graph-wide is active.
+  // 10c. Whole-window graph: verify #head and #win-drag release drag regions when body.graph-wide is active.
   const graphWideDrag = await page.evaluate(() => {
     document.body.classList.add('graph-wide');
-    const val = getComputedStyle(document.getElementById('head')).webkitAppRegion;
+    const res = {
+      head: getComputedStyle(document.getElementById('head')).webkitAppRegion,
+      winDrag: getComputedStyle(document.getElementById('win-drag')).webkitAppRegion,
+    };
     document.body.classList.remove('graph-wide');
-    return val;
+    return res;
   });
-  assert.equal(graphWideDrag, 'no-drag', 'Whole-window graph must disable #head drag region');
+  assert.equal(graphWideDrag.head, 'no-drag', 'Whole-window graph must disable #head drag region');
+  assert.equal(graphWideDrag.winDrag, 'no-drag', 'Whole-window graph must disable #win-drag drag region');
 
   // 10d. Switch Archive / first-run window: verify draggable strip exists at top on macOS.
   const setupWinPromise = appInst.waitForEvent('window', { timeout: 20000 });
