@@ -1194,9 +1194,19 @@ export function makeFlow(scroller, o) {
       const nextGeo = geometry();
       if (sameGeo(geo, nextGeo)) {
         const P = active;
-        P.furniture.replaceChildren(); o.furniture?.(P); o.opens?.(P); P.end?.placed();
-        for (const e of P.furniture.children) e.classList.toggle('at-edge', getComputedStyle(e).position === 'fixed');
-        leafBed.sync();
+        if (type.turned) {
+          const sheets = count(P);
+          if (sheets !== P.sheets) {
+            P.sheets = sheets;
+            sheet = clamp(sheet, 0, Math.max(0, sheets - 1));
+            P.col.scrollLeft = to(P, sheet);
+            leafBed.invalidate();
+          }
+        }
+        settle(P);
+        if (!type.turned) {
+          for (const [, Q] of pages) if (Q.page && Q !== P && Q.page.isConnected) settle(Q);
+        }
         return;
       }
     }
