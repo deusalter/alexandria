@@ -119,7 +119,7 @@ await Promise.all([
     for (const text of ['My Setext <!-- mine -->\n===\n', 'Some words <!-- mine -->\n\nMore.\n']) equal(await p.evaluate((text) => { lay(text); const x = document.createTreeWalker(document.querySelector('.sheet'), NodeFilter.SHOW_TEXT).nextNode(); s.el.focus(); getSelection().setBaseAndExtent(x, x.data.trimEnd().length, x, x.length); s.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true })); s.close(); return now.includes('<!-- mine -->'); }, text), true, 'a remark that is not seen stays: ' + text);
     // A removal up to the end of a paragraph must not take a hidden %% comment %% standing at its end.
     for (const [text, startWord, endWord] of [
-      ['First sentence. Second sentence. %% secret %%\n\nNext.\n', 'Second', 'sentence.'],
+      ['First line. Second sentence. %% secret %%\n\nNext.\n', 'Second', 'sentence.'],
       ['Alpha.\n\nBeta end. %% keep me %%\n\nGamma.\n', 'Alpha.', 'end.'],
       ['Keep **gone** %% hidden %%\n', 'gone', 'gone'],
     ]) equal(await p.evaluate(([text, a, b]) => {
