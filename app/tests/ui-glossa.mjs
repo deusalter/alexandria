@@ -13,6 +13,8 @@ try {
   const { texts: importedTexts } = await (await fetch(`${srv.baseUrl}/api/works/${importedWork.id}/texts?include=blocks`, { headers: srv.headers })).json();
   const t0 = importedTexts[0], b0 = t0.blocks.find((b) => b.kind === 'p' && b.text.length > 20);
   await fetch(`${srv.baseUrl}/api/annotations`, { method: 'POST', headers: { ...srv.headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ textId: t0.id, block: b0.id, start: 0, end: 24, quote: b0.text.slice(0, 24), note: 'Gloss in the margin.', kind: 'note' }) });
+  const { manuscript: testMs } = await (await fetch(`${srv.baseUrl}/api/manuscripts`, { method: 'POST', headers: { ...srv.headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ title: 'Winter Notes', kind: 'essay' }) })).json();
+  await fetch(`${srv.baseUrl}/api/manuscripts/${encodeURIComponent(testMs.id)}/chapters/1`, { method: 'PUT', headers: { ...srv.headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ title: 'Opening', text: 'The water held the evening light long after the hills went dark.' }) });
   const corpus = await (await fetch(`${srv.baseUrl}/api/corpus.js`, { headers: srv.headers })).text();
   const body = corpus + `;(() => { const A = ALEXANDRIA, one = A.works[0], get = A.get, more = ${JSON.stringify(BOOKS)}.map(([title, author, yearLabel], i) => ({ ...one, id: i ? 'w' + i : 'ms-w0', title, short: '', author, authorSort: author, yearLabel })); A.works.push(...more); A.get = (id) => more.find((w) => w.id === id) || get(id); })();`;
   const open = async (width, height, at) => {
@@ -60,6 +62,63 @@ try {
     const night = await page.evaluate(() => { const cs = getComputedStyle(document.documentElement); return [cs.getPropertyValue('--act').trim(), cs.getPropertyValue('--on-act').trim()]; });
     equal(night, ['#A8321C', '#F5F1E6'], 'night vermilion action tokens');
     await page.context().close();
+  });
+  await runner.check('Glossa never shrinks text below Mordant - 1px or below 12px across Book page, Studio, and Search at 1280×800 and 1920×1080', async () => {
+    const measurePage = async (page, selectors) => page.evaluate((sels) => {
+      const out = {};
+      for (const s of sels) {
+        const el = document.querySelector(s);
+        if (!el || !el.getBoundingClientRect().width) continue;
+        out[s] = parseFloat(getComputedStyle(el).fontSize);
+      }
+      return out;
+    }, selectors);
+    const wear = (page, theme) => page.evaluate(async (t) => {
+      const { wear: w } = await import('/ui/js/themes.js');
+      w(t, 'day');
+      await document.fonts.ready;
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    }, theme);
+
+    for (const [w, h] of [[1280, 800], [1920, 1080]]) {
+      const page = await open(w, h, `library/${importedWork.id}/details`);
+      await page.waitForSelector('.book-sheet .bs-focus-quote');
+      const bookSels = ['.bs-by', '.bs-title', '.bs-tab', '.bs-focus-where', '.bs-focus-quote', '.bs-focus-note', '.bs-pg', '.bs-snip', '.bs-note'];
+      const gBook = await measurePage(page, bookSels);
+      await wear(page, 'mordant');
+      const mBook = await measurePage(page, bookSels);
+      await wear(page, 'glossa');
+
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&theme=glossa&light=day&nohint#studio/${testMs.id}/table`);
+      await page.waitForSelector('.tb-open-sheet');
+      const studioSels = ['.tb-title-text', '.tb-stats', '.tb-open-title', '.tb-open-prose', '.tb-sheet-no', '.tb-sheet-title', '.tb-sheet-excerpt', '.tb-ledger-h', '.tb-going-line'];
+      const gStudio = await measurePage(page, studioSels);
+      await wear(page, 'mordant');
+      const mStudio = await measurePage(page, studioSels);
+      await wear(page, 'glossa');
+
+      await page.keyboard.press('Control+k');
+      await page.waitForSelector('#finder:not([hidden]) input');
+      await page.locator('#finder input').fill('evening');
+      await page.waitForSelector('#finder .fi-hit');
+      const searchSels = ['#finder .fi-group', '#finder .fi-hit .fi-line', '#finder .fi-hit .fi-under', '#finder .fi-see .fi-over', '#finder .fi-see .fi-title', '#finder .fi-see .fi-text'];
+      const gSearch = await measurePage(page, searchSels);
+      await wear(page, 'mordant');
+      const mSearch = await measurePage(page, searchSels);
+
+      const bad = [];
+      for (const [label, gMap, mMap] of [['book', gBook, mBook], ['studio', gStudio, mStudio], ['search', gSearch, mSearch]]) {
+        for (const [sel, gPx] of Object.entries(gMap)) {
+          if (gPx < 12) bad.push(`${w}×${h} ${label} ${sel}: ${gPx}px < 12px`);
+          const mPx = mMap[sel];
+          if (mPx && gPx < mPx - 1) bad.push(`${w}×${h} ${label} ${sel}: ${gPx}px < mordant ${mPx}px - 1`);
+        }
+      }
+      if (!(gBook['.bs-focus-quote'] > gBook['.bs-focus-note'] + 4)) bad.push(`${w}×${h} book central quote not larger than gloss`);
+      if (!(gStudio['.tb-open-prose'] > (gStudio['.tb-going-line'] || 15) + 2)) bad.push(`${w}×${h} studio central prose not larger than gloss`);
+      equal(bad, [], `Glossa readable gloss sizes at ${w}×${h}`);
+      await page.context().close();
+    }
   });
   await runner.check('book page keeps unboxed glossed hierarchy (larger quote, smaller glosses, double rule, content-hugging margin) at >= 4.5:1 day and night', async () => {
     for (const light of ['day', 'night']) {
