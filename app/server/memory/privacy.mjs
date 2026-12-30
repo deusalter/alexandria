@@ -22,7 +22,7 @@ import { copyOfNote, idsOfEntries, naturalSort, originalsOfNote } from '../sync/
 import { readRules, withRules } from '../sync/rules.mjs';
 import { filesFor, filesOfRule, heldByOthers, idsTaken, learnFiles, ruleOfTwin, rulesOfOthers, withIdOfFile } from './entry-rules.mjs';
 import { formerRefs, learnNoteRules, notesNow } from '../notes/moved-outside.mjs';
-import { withoutHidden } from '../notes/privacy.mjs';
+import { isFiledRefPresent, withoutHidden } from '../notes/privacy.mjs';
 import { numberedNow } from '../manuscripts/chapter-numbers.mjs';
 import { byName, isOfTwo, looseRef, onDisk, openedName, renameFirst, sameName, wholeRef, withoutPlace } from '../notes/same-name.mjs';
 import { chaptersOfTwo, isChapterRef, isOpenedAs } from '../manuscripts/shared-numbers.mjs';
@@ -680,6 +680,15 @@ async function withOne(archiveDir, current, ref, excluded, { label = '', kind = 
   if (!excluded && beside.held) {
     allow.push({ ref, kind: inferKindFromRef(ref), label: '', added: todayIso(), ...beside.held });
     allow.sort((a, b) => a.ref.localeCompare(b.ref));
+  }
+  if (!excluded) {
+    const key = sameName(ref);
+    for (let i = items.length - 1; i >= 0; i -= 1) {
+      const x = items[i];
+      if (typeof x.fromRename === 'string' && sameName(x.fromRename) === key && !(await isFiledRefPresent(archiveDir, x.ref))) {
+        items.splice(i, 1);
+      }
+    }
   }
   if (excluded) {
     items.push({
