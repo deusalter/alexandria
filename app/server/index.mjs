@@ -82,9 +82,16 @@ const DEFERRED_ROUTE_HINTS = [
   ['/api/notes', 'notes.mjs'],
   ['/api/templates', 'notes.mjs'],
   ['/api/manuscripts', 'manuscripts.mjs'],
+  ['/api/manuscripts', 'asked.mjs'],
   ['/api/studio', 'manuscripts.mjs'],
+  ['/api/studio/notes', 'asked.mjs'],
   ['/api/search', 'search.mjs'],
   ['/api/graph', 'graph.mjs'],
+  ['/api/errands', 'errands.mjs'],
+  ['/api/two', 'two.mjs'],
+  ['/api/agents', 'agents.mjs'],
+  ['/api/conversations', 'agents.mjs'],
+  ['/api/import', 'import.mjs'],
 ];
 
 async function hasPath(p) {
@@ -171,8 +178,10 @@ const NAMES_ITS_FILES = new Set(['file', 'attachment', 'move', 'trash', 'trash/r
 
 function mutationScopeForPath(pathname) {
   if (pathname === '/api/graph/sight') return []; // a cached preview, never part of the index
+  if (pathname === '/api/reading/open') return []; // in-memory reader presence, writes nothing
   if (pathname.startsWith('/api/reading/sessions/')) return [];
   if (pathname === '/api/reading/keep') return ['state.json'];
+  if (pathname === '/api/privacy/preview' || pathname === '/api/export/citation') return [];
   if (pathname === '/api/arrange' || pathname.startsWith('/api/arrange/')) return [];
   if (pathname === '/api/connections/nearby-note' || pathname === '/api/connections/while-writing') return [];
   if (pathname === '/api/dictionary/folder') return [];
@@ -323,6 +332,7 @@ export function createAppServer({ archiveDir, routesDir, routes, routePlan, toke
           const isMutation =
             (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE') &&
             parsedUrl.pathname !== '/api/reading/clock' &&
+            parsedUrl.pathname !== '/api/reading/open' &&
             parsedUrl.pathname !== '/api/book-pages' &&
             parsedUrl.pathname !== '/api/connections/nearby-note' &&
             parsedUrl.pathname !== '/api/connections/while-writing' &&
@@ -480,18 +490,18 @@ export async function startServer({
   let stopBackupFn = null;
   let checkStarted = false;
   let postListenTimer = null;
+  let warmRestTimer = null;
   const clearPostListen = () => {
-    if (!postListenTimer) return;
-    clearTimeout(postListenTimer);
-    postListenTimer = null;
+    if (postListenTimer) { clearTimeout(postListenTimer); postListenTimer = null; }
+    if (warmRestTimer) { clearTimeout(warmRestTimer); warmRestTimer = null; }
   };
-  const releaseIndexOnce = () => {
+  const releaseIndexOnce = ({ closeHooks = true } = {}) => {
     if (releasedIndex) return;
     releasedIndex = true;
     clearPostListen();
     mendScheduler?.stop();
     runShutdownHooks();
-    closeArchiveHooks(resolvedArchiveDir).catch(() => {});
+    if (closeHooks) closeArchiveHooks(resolvedArchiveDir).catch(() => {});
     stopHistoryScheduler(resolvedArchiveDir);
     if (stopBackupFn) stopBackupFn(resolvedArchiveDir);
     if (checkStarted && checkMod) checkMod.stopCheckScheduler(resolvedArchiveDir).catch(() => {});
@@ -527,7 +537,7 @@ export async function startServer({
   } catch (err) {
     // Another Alexandria may have this archive open at that port: what its check found is not written over.
     if (checkStarted && checkMod) await checkMod.stopCheckScheduler(resolvedArchiveDir, { keep: false }).catch(() => {});
-    await releaseIndexOnce();
+    await releaseIndexOnce({ closeHooks: false });
     throw err;
   }
 
@@ -538,23 +548,15 @@ export async function startServer({
   // first page and API requests answer without event-loop contention. When a cold index is
   // running, defer non-urgent route warm-up until it finishes so reads and saves stay fast.
   const postListenDelayMs = process.env.ALEXANDRIA_MEND_DELAY_MS !== undefined ? 0 : 150;
-  const runPostListen = async () => {
-    postListenTimer = null;
+  const warmRestDelayMs = process.env.ALEXANDRIA_MEND_DELAY_MS !== undefined ? 0 : 2500;
+  const runWarmRest = async () => {
+    warmRestTimer = null;
     if (releasedIndex) return;
-    resumeImportQueueIfFileExists(resolvedArchiveDir).catch(() => {});
     if (archiveIndex.isColdIndexing() && process.env.ALEXANDRIA_MEND_DELAY_MS === undefined) {
-      postListenTimer = setTimeout(runPostListen, 500);
-      if (typeof postListenTimer.unref === 'function') postListenTimer.unref();
+      warmRestTimer = setTimeout(runWarmRest, 500);
+      if (typeof warmRestTimer.unref === 'function') warmRestTimer.unref();
       return;
     }
-    try {
-      const mod = await loadCheckMod();
-      if (releasedIndex) return;
-      checkStarted = true;
-      await mod.startCheckScheduler(resolvedArchiveDir, { isBusy: () => archiveIndex.isColdIndexing() });
-    } catch {}
-    await nextTurn();
-    if (releasedIndex) return;
     try {
       const { ensureBackupScheduler, stopBackupScheduler } = await import('./routes/export.mjs');
       if (releasedIndex) return;
@@ -579,6 +581,30 @@ export async function startServer({
     if (releasedIndex) return;
     if (routePlan) routePlan.loadRest().catch(() => {});
   };
+  const runPostListen = async () => {
+    postListenTimer = null;
+    if (releasedIndex) return;
+    resumeImportQueueIfFileExists(resolvedArchiveDir).catch(() => {});
+    if (archiveIndex.isColdIndexing() && process.env.ALEXANDRIA_MEND_DELAY_MS === undefined) {
+      postListenTimer = setTimeout(runPostListen, 500);
+      if (typeof postListenTimer.unref === 'function') postListenTimer.unref();
+      return;
+    }
+    try {
+      const mod = await loadCheckMod();
+      if (releasedIndex) return;
+      checkStarted = true;
+      await mod.startCheckScheduler(resolvedArchiveDir, { isBusy: () => archiveIndex.isColdIndexing() });
+    } catch {}
+    if (releasedIndex) return;
+    if (warmRestDelayMs <= 0) {
+      await nextTurn();
+      await runWarmRest();
+    } else {
+      warmRestTimer = setTimeout(runWarmRest, warmRestDelayMs);
+      if (typeof warmRestTimer.unref === 'function') warmRestTimer.unref();
+    }
+  };
   postListenTimer = setTimeout(runPostListen, postListenDelayMs);
   if (typeof postListenTimer.unref === 'function') postListenTimer.unref();
 
@@ -593,9 +619,10 @@ export async function startServer({
           if (typeof server._waitForMutations === 'function') {
             await server._waitForMutations();
           }
+          await Promise.all([closeAnswers(resolvedArchiveDir), closeArchiveHooks(resolvedArchiveDir)]).catch(() => {});
           await noted();
           await stopSyncMonitor(resolvedArchiveDir).catch(() => {});
-      clearArchiveOpening(resolvedArchiveDir);
+          clearArchiveOpening(resolvedArchiveDir);
           await archiveIndex.stopColdWorker().catch(() => {});
           folder.abort();
           await archiveIndex.folderList;
@@ -613,9 +640,9 @@ export async function startServer({
           await entryRules.stop();
           await noteRules.stop();
         } finally {
+          await releaseIndexOnce({ closeHooks: false });
           forgetAnswers(resolvedArchiveDir);
           forgetArchiveHooks(resolvedArchiveDir);
-          await releaseIndexOnce();
         }
         if (err) reject(err);
         else resolve();

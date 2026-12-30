@@ -1,4 +1,5 @@
 import { pageRange } from './page-range.js';
+import { estimatePageAt, headingAt, headingWithPage, headingsOf } from './found-headings.js';
 /* Places and addresses: one history, one way to go somewhere.
    An address is #place/what?at=where. Every move is a real browser history entry carrying its number
    ({ ax: n }), so the app's Back is the browser's Back. */
@@ -57,7 +58,18 @@ export function stepName(entry) {
   if (!hash) return '';
   const r = parse(hash);
   if (r.surface === 'reader' && r.arg && isChapter(r.arg)) {
-    const book = bookName(r.arg), t = known(r.arg), ch = t && !pageRange(t.title || t.label) && (t.title || t.label);
+    const book = bookName(r.arg), t = known(r.arg), w = t?.workId && A.get(t.workId);
+    if (w && headingsOf(w).length) {
+      const block = (typeof entry === 'object' ? entry?.state?.block : null) || r.query.get('at') || null;
+      const hd = headingAt(w, { textId: r.arg, block });
+      if (hd) {
+        const savedPage = typeof entry === 'object' ? entry?.state?.page : null;
+        const pg = savedPage ? Number(savedPage).toLocaleString('en-US') : estimatePageAt(w, hd);
+        const label = headingWithPage(hd.title, pg);
+        return book ? book + ' · ' + label : label;
+      }
+    }
+    const ch = t && !pageRange(t.title || t.label) && (t.title || t.label);
     if (book && ch && ch !== book) return book + ' · ' + ch;
   }
   if (r.surface === 'studio' && r.arg && r.arg.includes('/') && !r.arg.startsWith('folder/') && !r.arg.endsWith('/home')) {
@@ -73,7 +85,7 @@ export function stepName(entry) {
 export const trail = { entries: [], at: 0, top: 0 };
 const browserTop = () => (typeof trail.top === 'number' ? trail.top : trail.entries.length - 1);
 let besideOpen = false, releasingBeside = false, pendingAfterRelease = null;
-let collapsingDup = false, pendingAfterCollapse = null;
+let collapsingDup = false, pendingAfterCollapse = null, collapseTimer = 0;
 const saveTrail = () => { try { sessionStorage.setItem('alexandria.trail', JSON.stringify(trail)); } catch (e) {} };
 function sameView(a, b) {
   if (!a || !b || a.hash !== b.hash) return false;
@@ -122,6 +134,14 @@ function collapseDuplicateTop() {
   trail.top = Math.min(browserTop(), trail.at);
   saveTrail();
   collapsingDup = true;
+  clearTimeout(collapseTimer);
+  collapseTimer = setTimeout(() => {
+    if (!collapsingDup) return;
+    collapsingDup = false;
+    collapseTimer = 0;
+    const fn = pendingAfterCollapse; pendingAfterCollapse = null;
+    if (fn) fn();
+  }, 120);
   history.back();
   return true;
 }
@@ -237,12 +257,12 @@ export function goPlace(id) {
     return;
   }
   if (id === 'library' && r?.surface === 'library' && !r.arg) { focusPage(); return; }
-  if (id === 'reader' && r?.surface === 'reader') {
+  if (id === 'reader' && r?.surface === 'reader' && !r.trial) {
     const cur = r.arg && known(r.arg);
     const work = cur ? ((cur.workId && A.get(cur.workId)) || cur) : null;
     if (!work?.guide) { focusPage(); return; }
   }
-  if (id === 'graph' && r?.surface === 'graph' && !r.arg && !r.query.size) { focusPage(); return; }
+  if (id === 'graph' && r?.surface === 'graph' && !r.trial && !r.arg && !r.query.size) { focusPage(); return; }
   if (id === 'settings' && r?.surface === 'settings') {
     if (r.arg === 'keys') return go('#settings/about');
     focusPage();
@@ -260,7 +280,7 @@ export const redraw = ({ keepScroll = true, waits = false } = {}) => emit('route
 export function replace(hash, { state: finer = null } = {}) {
   if (!hash.startsWith('#')) hash = '#' + hash;
   trail.entries[trail.at] = { hash, scroll: standing(), state: finer };
-  if (!collapseDuplicateTop()) history.replaceState({ ...history.state, ax: trail.at }, '', hash);
+  if (!collapsingDup && !collapseDuplicateTop()) history.replaceState({ ...history.state, ax: trail.at }, '', hash);
   saveTrail();
   state.route = Object.assign(parse(hash), { state: finer });
   emit('address');
@@ -362,10 +382,15 @@ export function goToTrail(index) {
 
 // Mouse side buttons on Windows can arrive as both Electron `app-command` and DOM `mouseup` button 3/4.
 // Deduplicate cross-source triggers for the same direction within 80ms so one press moves one step.
-let lastStep = { dir: '', via: '', at: 0 }, stepping = false;
+// Trackpad swipes must never navigate Back/Forward while turning a page or mid-gesture in a graph/canvas/plate.
+let lastStep = { dir: '', via: '', at: 0 }, stepping = false, lastSwipeGuardAt = -1e4;
 const HARDWARE = new Set(['mouse', 'key', 'app-command']);
+const swipeBlocked = (now) => (now - lastSwipeGuardAt < 750)
+  || Boolean(state.page?.flow?.leafBusy)
+  || Boolean(document.querySelector('.leaf-stage.active, .near-plate.here'));
 export function step(dir, via = 'click') {
   const now = performance.now();
+  if (via === 'swipe' && swipeBlocked(now)) return;
   if (HARDWARE.has(via) && HARDWARE.has(lastStep.via) && lastStep.via !== via && lastStep.dir === dir && now - lastStep.at < 80) return;
   lastStep = { dir, via, at: now };
   stepping = true;
@@ -397,7 +422,15 @@ function followBeside(e) {
 function onBrowserMove() {
   const st = history.state, here = still(location.hash) || '#library';
   if (collapsingDup) {
+    if (st == null && here !== trail.entries[trail.at]?.hash) {
+      // A link or direct hash change arrived before history.back() settled: run it as soon as the back step lands
+      // so the pending history.back() cannot bounce the browser back over the new destination.
+      const dest = here;
+      pendingAfterCollapse = () => go(dest);
+      return;
+    }
     collapsingDup = false;
+    clearTimeout(collapseTimer); collapseTimer = 0;
     const fn = pendingAfterCollapse; pendingAfterCollapse = null;
     if (st && st.ax === trail.at && trail.entries[trail.at]) {
       if (location.hash !== trail.entries[trail.at].hash) history.replaceState({ ax: trail.at }, '', trail.entries[trail.at].hash);
@@ -514,6 +547,8 @@ export function startRouter({ fresh = false, first = null } = {}) {
     addEventListener('mouseup', onSideButton, true);
     addEventListener('auxclick', onSideAux, true);
     addEventListener('keydown', onBrowserNavKey, true);
+    addEventListener('wheel', onSwipeGuardWheel, { capture: true, passive: true });
+    on('here', (e) => { if (e?.type === 'wheel') lastSwipeGuardAt = performance.now(); });
   }
   arrive();
   // A reload ends a temporary reading. Its underlying page is already here.
@@ -533,6 +568,11 @@ function onBrowserNavKey(e) {
   if (e.key !== 'BrowserBack' && e.key !== 'BrowserForward') return;
   e.preventDefault();
   if (!e.repeat) step(e.key === 'BrowserBack' ? 'back' : 'forward', 'key');
+}
+function onSwipeGuardWheel(e) {
+  if (e.deltaX !== 0 || document.documentElement.classList.contains('book-pages')) {
+    lastSwipeGuardAt = performance.now();
+  }
 }
 
 // ---------- the text last open, and where you were in it ----------

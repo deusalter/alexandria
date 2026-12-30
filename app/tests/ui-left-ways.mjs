@@ -262,6 +262,78 @@ try {
     await page.waitForSelector('.page.library .shelf', { timeout: 15000 });
   });
 
+  await runner.check('Morning comes to rest when the last note is gone, or cannot be asked for', async () => {
+    const quick = (what, ms = 10000) => Promise.race([what, new Promise((_, no) => { setTimeout(() => no(new Error('the page does not answer')), ms).unref(); })]);
+    const asked = []; let refuse = false;
+    const p2 = await ctx.newPage();
+    p2.on('pageerror', e => errors.push('pageerror: ' + e.message));
+    await p2.route('**/api/notes/list*', route => { asked.push(route.request().url()); return refuse ? route.abort() : route.continue(); });
+    try {
+      for (refuse of [false, true]) {
+        await putState('last.notes', refuse ? 'Fieldwork/Pier Measurements.md' : 'Fieldwork/Carried Off.md');
+        asked.length = 0;
+        await quick(p2.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nav=left&nopharos=1&again=${refuse}#morning`, { waitUntil: 'domcontentloaded' }), 20000);
+        await quick(p2.waitForSelector('#rail-here .rh-item[href="#your-reading"]', { timeout: 15000 }), 16000);
+        await p2.waitForTimeout(700); // long enough for a loop to show itself
+        const names = await quick(p2.evaluate(() => [...document.querySelectorAll('#rail-here .rh-item')].map(a => a.textContent.trim())));
+        assert.ok(!names.includes('Carried Off'), 'a note that is gone must not be offered');
+        assert.ok(asked.length < 12, `asked for the note ${asked.length} times`);
+        await quick(p2.locator('#places .place[href="#library"]').click());
+        await quick(p2.waitForSelector('.page.library .shelf', { timeout: 10000 }));
+      }
+    } finally {
+      await quick(p2.close(), 5000).catch(() => {});
+    }
+  });
+
+  await runner.check('what you set while the app asks what changed elsewhere stays', async () => {
+    let letGo, held; const wait = new Promise(done => { letGo = done; }), there = new Promise(done => { held = done; });
+    await page.route(/\/api\/state(\?|$)/, async route => {
+      if (route.request().method() !== 'GET') return route.continue();
+      const answer = await route.fetch(); // what the archive holds now
+      held(); await wait;
+      await route.fulfill({ response: answer });
+    });
+    await page.evaluate(async () => { const { store } = await import('/ui/js/store.js'); await store.set('test.words', 'first', { immediate: true }); window.refreshed = store.refresh(); });
+    await there;
+    await page.evaluate(async () => { const { store } = await import('/ui/js/store.js'); await store.set('test.words', 'second', { immediate: true }); });
+    letGo();
+    assert.equal(await page.evaluate(async () => { await window.refreshed; return (await import('/ui/js/store.js')).store.get('test.words'); }), 'second');
+    await page.unroute(/\/api\/state(\?|$)/);
+    // The archive is asked before it has been told of "third", is told while its answer is on the way, and the old answer comes last.
+    let tell, told, came, ask; const telling = new Promise(done => { tell = done; }), after = new Promise(done => { told = done; }), asked = new Promise(done => { came = done; }), answers = new Promise(done => { ask = done; });
+    await page.route(/\/api\/state(\?|$)/, async route => {
+      if (route.request().method() !== 'GET') { if (!/"test\.words"/.test(route.request().postData() || '')) return route.continue(); await telling; await route.continue(); return told(); }
+      const answer = await route.fetch(); came(); await answers;
+      await route.fulfill({ response: answer });
+    });
+    await page.evaluate(async () => { const { store } = await import('/ui/js/store.js'); window.said = store.set('test.words', 'third', { immediate: true }); await Promise.resolve(); window.refreshed = store.refresh(); });
+    await asked; tell(); await after; await page.evaluate(() => window.said); ask();
+    assert.equal(await page.evaluate(async () => { await window.refreshed; return (await import('/ui/js/store.js')).store.get('test.words'); }), 'third');
+    await page.unroute(/\/api\/state(\?|$)/);
+  });
+
+  await runner.check('the bar waits under the pointer after Back, until you go on by keyboard', async () => {
+    const p = await ctx.newPage(); p.setDefaultTimeout(15000); await p.setViewportSize({ width: 1024, height: 700 });
+    p.on('pageerror', e => errors.push('pageerror: ' + e.message));
+    await p.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nav=left&nopharos=1#library`); await p.waitForSelector('.page.library .shelf');
+    const out = () => p.evaluate(() => { const r = document.getElementById('head').getBoundingClientRect(); return document.documentElement.dataset.railPeek === 'true' && r.right > 100; });
+    const away = () => p.waitForFunction(() => !document.documentElement.dataset.railPeek);
+    const back = async () => {
+      await p.evaluate(() => { window.AX.go('#studio/ms-harbour-ledger/02'); }); await p.waitForSelector('.writing-page .cm-content');
+      await p.evaluate(() => { window.AX.go('#library'); }); await p.waitForSelector('.page.library .shelf');
+      if (!await p.isVisible('#back') || !await p.evaluate(() => document.getElementById('back').getBoundingClientRect().left >= 0)) { await p.mouse.move(500, 300); await p.mouse.move(3, 350, { steps: 5 }); await p.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' && document.getElementById('head').getBoundingClientRect().left >= -1); }
+      await p.click('#back'); await p.waitForSelector('.writing-page .cm-content'); await p.waitForFunction(() => document.documentElement.dataset.railPeek === 'true'); await p.waitForTimeout(300);
+      assert.ok(await out(), 'the bar is still under the pointer');
+    };
+    await back(); await p.keyboard.press('Escape'); await away(); await p.waitForTimeout(300); assert.equal(await out(), false, 'after Esc it stays away');
+    await back(); await p.keyboard.press('Control+\\'); await away(); await p.waitForTimeout(300); assert.equal(await out(), false, 'after Ctrl \\ it stays away');
+    await back(); await p.keyboard.press('Control+End'); await away(); await p.waitForTimeout(300); assert.equal(await out(), false, 'after a chord (Ctrl+End) it leaves the page');
+    await p.evaluate(() => { document.querySelector('.writing-page .cm-content').focus(); });
+    await back(); await p.keyboard.type('Dusk. '); await away(); await p.waitForTimeout(300); assert.equal(await out(), false, 'what you write is not under it');
+    assert.match(await p.textContent('.writing-page .cm-content'), /Dusk\. /, 'and every letter is kept'); await p.close();
+  });
+
   await runner.check('top-bar mode hides .rail-resume and .rail-fill completely', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nav=top&nopharos=1#library`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.page.library .shelf', { timeout: 15000 });

@@ -4,17 +4,20 @@ import { filesOf } from './notes/moved-outside.mjs';
 import { saidByPage } from './memory/as-given.mjs';
 import { exclusionsForAgents, loadArchiveExclusionMap, matchExclusion } from './memory/index.mjs';
 
-/** The groups of the graph that nothing is said of, by their place: one of their things is kept from agents. */
-export async function privateGroups(archiveDir, graph) {
-  const exclusions = await exclusionsForAgents(archiveDir),
-    out = new Set();
-  if (!exclusions.items.length) return out;
+async function buildShutPredicate(archiveDir) {
+  const exclusions = await exclusionsForAgents(archiveDir);
+  if (!exclusions.items.length) return null;
   const map = await loadArchiveExclusionMap(archiveDir),
     notes = await filesOf(archiveDir).catch(() => null),
     there = new Set(notes?.names),
     // A note that is not there any more: what was private under that name may be so under another one by now.
-    gone = ref => (!notes && ref.startsWith('note-folder:')) || ref.startsWith('note:') && !there.has(ref.slice('note:'.length)),
-    shut = ref => Boolean(ref && (gone(ref) || matchExclusion(exclusions, ref, {}, map)));
+    gone = ref => (!notes && ref.startsWith('note-folder:')) || (ref.startsWith('note:') && !there.has(ref.slice('note:'.length)));
+  return ref => Boolean(ref && (gone(ref) || matchExclusion(exclusions, ref, {}, map)));
+}
+
+async function computeWithheld(graph, shut) {
+  const out = new Set();
+  if (!shut) return out;
   graph.clusters.forEach((c, i) => {
     if ((c.workIds || []).some(shut) || (c.folders || []).some(f => shut(`note-folder:${f || '.'}`))) out.add(i);
   });
@@ -23,6 +26,89 @@ export async function privateGroups(archiveDir, graph) {
     if (!out.has(n.cluster || 0) && shut(n.ref || n.id)) out.add(n.cluster || 0);
   }
   return out;
+}
+
+/** The groups of the graph that nothing is said of, by their place: one of their things is kept from agents. */
+export async function privateGroups(archiveDir, graph) {
+  const shut = await buildShutPredicate(archiveDir);
+  return computeWithheld(graph, shut);
+}
+
+/** A graph projection for agents: drops every closed item and withheld group, and when a merged point's note
+    is closed while its manuscript character is open, restores the open character node in its manuscript group
+    with only its non-note ties — so agents see the graph as if the closed note did not exist. */
+export async function graphForAgents(archiveDir, graph) {
+  const shut = await buildShutPredicate(archiveDir);
+  if (!shut) return { graph, withheld: new Set() };
+  const withheld = await computeWithheld(graph, shut);
+  const newIdx = new Int32Array(graph.nodes.length).fill(-1);
+  const unmerged = new Set();
+  const nodes = [];
+  for (let i = 0; i < graph.nodes.length; i++) {
+    const n = graph.nodes[i];
+    const ref = n.ref || n.id;
+    const isShut = shut(ref);
+    if (isShut || withheld.has(n.cluster || 0)) {
+      const ch = n.character;
+      if (ch && !shut(ch.id) && !shut(ch.msId) && !withheld.has(ch.cluster || 0)) {
+        newIdx[i] = nodes.length;
+        unmerged.add(i);
+        nodes.push({
+          id: ch.id,
+          index: nodes.length,
+          label: ch.name,
+          type: 'character',
+          cluster: ch.cluster,
+          ...(ch.land !== undefined ? { land: ch.land } : {}),
+          weight: n.weight,
+          year: ch.year,
+          provenance: 'human',
+          ref: ch.id,
+          degree: 0,
+          x: n.x,
+          y: n.y,
+        });
+      }
+      continue;
+    }
+    const { character: _ch, ...cleanNode } = n;
+    newIdx[i] = nodes.length;
+    nodes.push({ ...cleanNode, index: nodes.length, degree: 0 });
+  }
+  const edges = [];
+  for (let i = 0; i < graph.edges.length; i++) {
+    const e = graph.edges[i];
+    const s = newIdx[e.source];
+    const t = newIdx[e.target];
+    if (s < 0 || t < 0) continue;
+    if ((unmerged.has(e.source) || unmerged.has(e.target)) && e.noteEdge) continue;
+    const { noteEdge: _ne, ...cleanEdge } = e;
+    edges.push({ ...cleanEdge, source: s, target: t });
+    nodes[s].degree++;
+    nodes[t].degree++;
+  }
+  const sizes = new Int32Array(graph.clusters.length);
+  for (const n of nodes) sizes[n.cluster || 0]++;
+  const clusters = graph.clusters.map((c, ci) => {
+    if (withheld.has(ci)) return { ...c, size: 0, subfolders: undefined };
+    return { ...c, size: sizes[ci] };
+  });
+  let lands;
+  if (Array.isArray(graph.lands)) {
+    const byId = new Map(graph.lands.map(l => [l.id, l]));
+    const counts = new Map();
+    for (const n of nodes) {
+      let cur = n.land;
+      while (cur !== null && cur !== undefined && byId.has(cur)) {
+        counts.set(cur, (counts.get(cur) || 0) + 1);
+        cur = byId.get(cur).parent;
+      }
+    }
+    lands = graph.lands
+      .filter(l => (counts.get(l.id) || 0) > 0)
+      .map(l => ({ ...l, notes: counts.get(l.id) }));
+  }
+  return { graph: { ...graph, nodes, edges, clusters, ...(lands ? { lands } : {}) }, withheld };
 }
 
 /** What the page tells an agent of itself, as far as it speaks of the graph. As soon as anything is private: only the

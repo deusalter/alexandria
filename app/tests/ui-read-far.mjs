@@ -31,10 +31,10 @@ await check('a book you read in is being read, and the shelf can show those alon
   await shelf(p); equal(await says(p), ['reading', far], 'the book'); ok((await which(p)).includes('Being read'), 'it is offered'); await pickShelf(p, 'Being read');
   await p.waitForFunction(() => document.querySelectorAll('.shelf [role=option]').length === 1); await pickShelf(p, 'All books'); await p.waitForFunction(() => document.querySelectorAll('.shelf [role=option]').length === 2); await p.close();
 });
-await check('the themes draw it: a ribbon in Legenda, as far as you are in Glossa, the note that sounds in Tacet', async () => {
+await check('the themes draw it: a ribbon in Legenda, as far as you are in Glossa, the reading mark in Tacet', async () => {
   const p = await t.page('#library', { ready: '.shelf [role=option]' }), far = (await says(p))[1], wear = async (theme) => { await p.evaluate((x) => AX.userSetTheme(x, { quiet: true }), theme); await p.waitForFunction((x) => document.documentElement.dataset.theme === x && document.querySelector('.shelf [role=option]'), theme); };
   await wear('legenda'); await p.waitForFunction(() => document.querySelectorAll('.lg-ribbon').length === 1 && [...document.querySelectorAll('.lg-far')].some((x) => parseFloat(x.style.width) > 30)); // along the foot of a cover
-  await wear('glossa'); await p.waitForFunction((far) => [...document.querySelectorAll('.gl-far')].some((x) => Math.round(parseFloat(x.style.width)) === far), far); await wear('tacet'); await p.waitForFunction(() => document.querySelectorAll('.t-note .now').length === 1); await wear('mordant'); await p.close();
+  await wear('glossa'); await p.waitForFunction((far) => [...document.querySelectorAll('.gl-far')].some((x) => Math.round(parseFloat(x.style.width)) === far), far); await wear('tacet'); await p.waitForFunction(() => document.querySelectorAll('.t-now').length === 1); await wear('mordant'); await p.close();
 });
 await check('what you say in the details stands until you read on, also when the books are read again and after the window was closed', async () => {
   const p = await t.page(`#library/${BOOK}/details?edit=1`, { ready: '.det-fields' }), chosen = () => p.evaluate(() => document.querySelector('.det-row [role=radiogroup][aria-label=Reading] [aria-checked=true]')?.textContent.trim()), choose = async (name) => { await p.getByRole('radio', { name, exact: true }).click(); await waitInPage(p, async () => { const s = await (await fetch('/api/state')).json(); return JSON.stringify(s).includes('said.'); }); };

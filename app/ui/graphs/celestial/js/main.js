@@ -1317,16 +1317,19 @@ canvas.addEventListener('dblclick', (e) => {
   else app.doublePressed(-1, e.clientX, e.clientY);
 });
 canvas.addEventListener('wheel', (e) => {
-  e.preventDefault(); noteInput(); clearHover();
+  e.preventDefault();
+  if (!e.ctrlKey && (e.deltaY === 0 || Math.abs(e.deltaX) > Math.abs(e.deltaY) * 1.15)) return;
+  noteInput(); clearHover();
   cam.fly = null; basis();
   const now = performance.now();
   if (now - wheelGesture.lastT > 380) wheelGesture.startLogS = cam.logS;
   wheelGesture.lastT = now;
   const dy = e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY;
-  const step = Math.sign(dy) * Math.min(Math.abs(dy), 200) * 0.00145;
+  const gain = e.ctrlKey ? 0.009 : 0.00145;
+  const step = Math.sign(dy) * Math.min(Math.abs(dy) * gain, e.ctrlKey ? 0.35 : 0.29);
   cam.logST = Math.max(Math.log(scaleFar() * (HOSTED ? 0.45 : 0.88)), Math.min(Math.log(scaleFar() * ZMAX), cam.logST - step));
   let ax = e.clientX, ay = e.clientY;
-  if (dy < 0 && zl > 0.8 && !nearStar(e.clientX, e.clientY, 70) && !river.near(e.clientX, e.clientY, 120)) {
+  if (!e.ctrlKey && dy < 0 && zl > 0.8 && !nearStar(e.clientX, e.clientY, 70) && !river.near(e.clientX, e.clientY, 120)) {
     // over empty sky, lean the zoom towards the nearest bright stars so it never dives into a void
     let best = -1, bd = Infinity; const tm = thetaMax() - 0.08;
     for (let i = 0; i < n; i++) { if (rankOf[i] > 700 || sth[i] > tm || !epochVis(i)) continue; const d = (sx[i] - ax) ** 2 + (sy[i] - ay) ** 2; if (d < bd) { bd = d; best = i; } }
@@ -4106,21 +4109,31 @@ came = createCame(g, { wake: () => sched.wake() });
 window.graph = {
   ...mine.through(came.door),
   wear: async (composition) => { const worn = await wear(composition); if (sched) sched.wake(); return worn; },
-  direct: (list, opts) => { const r = hand.direct(list, opts); if (sched) sched.wake(); return r; },
+  direct: (list, opts) => {
+    const r = mine.direct(list, (sub, o) => {
+      const refused = hand.previewRefusals(sub);
+      const applied = Math.max(0, sub.length - refused.length);
+      hand.direct(sub, o);
+      if (o?.instant) updateArrangement(0, true);
+      return { ok: refused.length === 0, applied, refused };
+    }, opts);
+    if (sched) sched.wake();
+    return r;
+  },
   plan: (agent, request, target) => hand.request(agent, request, target ?? viewCentreCluster()),
   ask: (agent, request, target) => { const r = hand.direct(hand.request(agent, request, target ?? viewCentreCluster())); if (sched) sched.wake(); return r; },
   requests: Object.keys(hand.REQUESTS), verbs: VERBS.map(([verb, kind, does]) => ({ verb, kind, does })),
   describe: () => hand.describe(), log: () => hand.log.map((e) => ({ ...e.d, words: e.words, refused: e.refused })),
   stepTo: (k) => { const r = hand.stepTo(k); if (sched) sched.wake(); return r; },
-  stepBack: () => {
+  stepBack: () => mine.stepBack(() => {
     st.pristine = false; pristineSavedView = null;
     const r = hand.stepBack();
     if (!r.ok) showToast(r.message || 'Nothing to step back.');
     if (sched) sched.wake();
     return r.ok;
-  },
-  revert: () => { lastRevertAt = performance.now(); hand.revertAll(); if (sched) sched.wake(); },
-  pristine: (on) => { togglePristine(on); if (sched) sched.wake(); },
+  }),
+  revert: () => mine.revert(() => { lastRevertAt = performance.now(); hand.revertAll(); if (sched) sched.wake(); }),
+  pristine: (on) => mine.untouched(on, (v) => { togglePristine(v); if (sched) sched.wake(); }),
   propose: (agent, target) => { const p = hand.propose(agent, hand.clusterOf(target ?? viewCentreCluster())); showProposal(p); if (sched) sched.wake(); return p; },
   keep: (name) => { const r = hand.direct([{ agent: 'owner', verb: 'keep', target: null, params: { name }, reason: '' }]); if (sched) sched.wake(); return r; },
   pole: () => (sky.pole >= 0 ? sky.g.clusters[sky.pole]?.name || null : null),
@@ -4129,17 +4142,20 @@ window.graph = {
 // embed bridge: accept { type: 'graph.direct', list: [...] } from window.parent;
 // reply with exact common shape { type: 'graph.directed', ok, applied, refused: [{index, verb, reason}] }.
 // If a re-applied list arrives within 1 s of a revert (shell step-back replay), settle at once with no replayed animation.
-window.addEventListener('message', (e) => {
+window.addEventListener('message', async (e) => {
   if (e.source !== window.parent) return;
   const msg = e.data;
   if (!msg || typeof msg !== 'object' || msg.type !== 'graph.direct' || !Array.isArray(msg.list)) return;
-  const refused = hand.previewRefusals(msg.list);
-  const applied = Math.max(0, msg.list.length - refused.length);
   const instant = (performance.now() - lastRevertAt) < 1000;
-  hand.direct(msg.list, { instant });
-  if (instant) updateArrangement(0, true);
+  const res = await mine.direct(msg.list, (sub) => {
+    const refused = hand.previewRefusals(sub);
+    const applied = Math.max(0, sub.length - refused.length);
+    hand.direct(sub, { instant });
+    if (instant) updateArrangement(0, true);
+    return { ok: refused.length === 0, applied, refused };
+  }, { instant });
   if (sched) sched.wake();
-  const reply = { type: 'graph.directed', ok: refused.length === 0, applied, refused };
+  const reply = { type: 'graph.directed', ok: res.ok, applied: res.applied, refused: res.refused };
   const targetOrigin = e.origin && e.origin !== 'null' ? e.origin : '*';
   try { e.source.postMessage(reply, targetOrigin); } catch (_) {}
 });

@@ -21,6 +21,7 @@ import { PLACES, back, forward, go, goPlace, redraw, step } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { currentTheme, nextTheme, toggleLight } from '../themes.js';
+import { handleTrialKey, isTrying, trialGraph } from '../try-look.js';
 
 /* "/" goes to the place's own Find while it shows one. Everywhere else it opens Search. */
 const typing = t => t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName);
@@ -286,7 +287,10 @@ function applyPendingRestore(gid) {
 /** The last picture of a plain graph, or your books in pencil the first time (mind/first-sight.js, fetched when the graph is opened). */
 const firstSight = () => import('../mind/first-sight.js');
 const SOON = 2000; // however slow that is, the graph waits no longer
-const painted = () => new Promise(done => requestAnimationFrame(() => setTimeout(done)));
+const painted = () => Promise.race([
+  new Promise(done => requestAnimationFrame(() => setTimeout(done))),
+  new Promise(done => setTimeout(done, 32)),
+]);
 /** Settles once that can be seen. */
 const soon = there => Promise.race([there.then(painted, () => {}), new Promise(done => setTimeout(done, SOON))]);
 function atFirst(gid) {
@@ -296,12 +300,13 @@ function atFirst(gid) {
 }
 /** Keeps what it looks like now that it is drawn, if it is as it always opens. */
 function keepLook(gid, rec) {
+  if (isTrying()) return;
   const plain = () => G.frames[gid] === rec && G.gid === gid && G.shown && !rec.wears && !rec.asked && !hand.graphHeld(gid) && !state.about && !days;
   firstSight().then(m => m.keep(gid, rec.frame.contentWindow, plain)).catch(() => {}); // the next first sight is the one before, or the pencil
 }
 // ---------- the picture it wears ----------
 /** The one that is on, if it is of this graph. */
-const due = gid => (dressed()?.graph === gid ? dressed() : null);
+const due = gid => (trialGraph() ? null : dressed()?.graph === gid ? dressed() : null);
 /** Puts it on the graph, or takes it off, before you see it: what there is to wait for, or null when it wears what it should. */
 function dress(gid, expected = null) {
   const rec = G.frames[gid];
@@ -423,6 +428,13 @@ function forwardKeys(win) {
     if (e.button === 0 && closeAskOnOutside()) stop(e);
   }, true);
   win.addEventListener('keydown', e => {
+    if (isTrying() && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && /^(ArrowLeft|ArrowRight|Enter|Escape)$/.test(e.key)) {
+      stop(e);
+      if (G.frame) G.frame.blur();
+      window.focus();
+      handleTrialKey(e);
+      return;
+    }
     if (e.key === 'Escape' && askOpen()) {
       stop(e);
       if (G.frame) G.frame.blur();
@@ -465,7 +477,7 @@ function forwardKeys(win) {
       along(e.shiftKey ? 'PageUp' : 'PageDown');
       return;
     }
-    if (!e.shiftKey && !e.altKey && !e.ctrlKey && (/^(Arrow(Up|Down|Left|Right)|Page(Up|Down))$/.test(e.key) || (days && ENDS.test(e.key))) && card) {
+    if (!e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && (/^(Arrow(Up|Down|Left|Right)|Page(Up|Down))$/.test(e.key) || (days && ENDS.test(e.key))) && card) {
       stop(e);
       if (G.frame) G.frame.blur();
       window.focus();
@@ -520,6 +532,10 @@ export function chooseGraph(gid) {
   hand.graphChosen();
   if (worn()) wear(null);
 }
+export function showTrialGraph(gid) {
+  if (!GRAPHS[gid] || !G.shown) return;
+  G.show(gid);
+}
 export function recentGraphs() {
   const saved = store.get('graphs.recent', []);
   return Array.isArray(saved) ? saved.filter(id => Boolean(GRAPHS[id])) : [];
@@ -572,7 +588,11 @@ heed('notes:changed', ({ words }) => { if (!words) changed(); }); // a word mend
 
 let left = null; // how far the days were when another theme came
 let pendingRestore = null; // saved camera & selection when returning to Graph via Back/Forward
-const shownNow = () => (GRAPHS[hand.layout.graph] ? hand.layout.graph : currentGraph());
+const shownNow = () => {
+  const tg = trialGraph();
+  if (tg && GRAPHS[tg]) return tg;
+  return GRAPHS[hand.layout.graph] ? hand.layout.graph : currentGraph();
+};
 /** The card and Find come with the first visit: the rest of this file is wanted as the app opens. */
 let parts = null;
 export const prepare = () => (parts ? null : import('../mind/graph-card.js').then(m => { parts = m; }));

@@ -351,6 +351,15 @@ await runner.check('Two models keep standard inexpensive and leave a stronger ch
   assert.equal(routeQuestion({ ...opts, quote: 'x'.repeat(1201) }).model, 'pro');
   assert.equal(routeQuestion({ ...opts, prompt: 'Compare these scenes.', trigger: 'quick' }).model, 'pro');
   assert.equal(routeQuestion({ ...opts, prompt: 'Who is Cato?', quote: 'Cato', escalatedKinds: ['define'] }).model, 'mini');
+
+  // Direct Work calls on 2-model agents do not drop to the light model
+  assert.equal(routeQuestion({ agent: 'codex', availableModels: ['pro', 'mini'], place: 'work', isWork: true, prompt: 'Tighten this paragraph.' }).model, 'pro');
+  assert.equal(routeQuestion({ agent: 'antigravity', availableModels: ['strong', 'light'], place: 'work', prompt: 'Tighten this paragraph.' }).model, 'strong');
+
+  // Wider-context terms combined with deep terms (motif, contradicts) or long prompts still route to strong
+  assert.equal(routeQuestion({ place: 'reader', prompt: 'Trace the sea motif across earlier chapters.' }).tier, 'strong');
+  assert.equal(routeQuestion({ place: 'studio', prompt: 'Does the pacing here contradict chapter 3?' }).tier, 'strong');
+  assert.equal(routeQuestion({ place: 'studio', prompt: 'How does the pacing across several chapters work? ' + 'a'.repeat(200) }).tier, 'strong');
 });
 
 process.exit(runner.finish() ? 1 : 0);

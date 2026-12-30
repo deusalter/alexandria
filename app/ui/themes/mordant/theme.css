@@ -16,6 +16,7 @@ html[data-theme=mordant] {
   --f-claude: "Brygada 1918", serif; --f-codex: "Commit Mono", monospace; --f-antigravity: "Bricolage Grotesque", sans-serif;
   --label-size: 13.5px; --text-size: 18.5px; --leading: 1.62; --measure: 64ch;
   --title-size: 64px; --title-style: italic;
+  --md-sheet: #FAF5E8; --md-edge: color-mix(in srgb, #3B2416 26%, transparent); --md-shadow: rgba(36, 26, 18, .16); --md-veil: rgba(36, 28, 20, .11);
   --dur: 420ms; --ease: cubic-bezier(.3, .6, .1, 1);
 }
 html[data-theme=mordant][data-light=night] {
@@ -27,6 +28,7 @@ html[data-theme=mordant][data-light=night] {
   /* at night each agent's bitten ground is its own ink, deep (Prussian, green-black, madder), the letters pale */
   --g-claude: #22384f; --g-codex: #1f362c; --g-antigravity: #4a2030; --on-agent: #E6DCC8;
   --hl: rgba(201, 138, 34, .30); --mark-bg: rgba(209, 148, 48, .22); --head-ink: #D8C8AC;
+  --md-sheet: #251C18; --md-edge: #7A543A; --md-shadow: rgba(0, 0, 0, .58); --md-veil: rgba(10, 7, 5, .44);
   --md-hl-wash: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' preserveAspectRatio='none' viewBox='0 0 100 100'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0%25' y1='0%25' x2='0%25' y2='100%25' gradientTransform='rotate(-4 0.5 0.5)'%3E%3Cstop offset='6%25' stop-color='%23C98A22' stop-opacity='0'/%3E%3Cstop offset='10%25' stop-color='%23C98A22' stop-opacity='0.26'/%3E%3Cstop offset='88%25' stop-color='%23C98A22' stop-opacity='0.26'/%3E%3Cstop offset='94%25' stop-color='%23C98A22' stop-opacity='0'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='100' height='100' fill='url(%23g)'/%3E%3C/svg%3E");
 }
 html[data-theme=mordant] body {
@@ -88,6 +90,7 @@ html[data-theme=mordant] .mk-agent[data-agent=claude]::before { background-image
 html[data-theme=mordant] .mk-agent[data-agent=codex]::before { background-image: repeating-linear-gradient(0deg, color-mix(in srgb, #fff 7%, transparent) 0 1px, transparent 1px 4px); }
 html[data-theme=mordant] .mk-agent[data-agent=antigravity]::before { filter: url(#edge-blot); inset: -4px; }
 html[data-theme=mordant] .mk-agent .label, html[data-theme=mordant] .mk-agent .mk-name { color: inherit; }
+html[data-theme=mordant] .mk-agent :is(.dl-knows, .ex-knows) { --ink: var(--on-agent); --ink-soft: color-mix(in srgb, var(--on-agent) 78%, transparent); --rule: color-mix(in srgb, var(--on-agent) 28%, transparent); }
 /* at the foot of a narrow window it is written on the paper itself, with the ground as a stain at its side */
 html[data-theme=mordant] .desk-dock > .mk-agent { --on-agent: var(--ink); }
 html[data-theme=mordant] .desk-dock > .mk-agent::before { inset: 4px auto 4px -6px; width: 9px; }
@@ -150,8 +153,8 @@ html[data-theme=mordant] :is(.db-date b, .tp-sheet) { font-family: var(--f-text)
 /* The page: a face with real small capitals beside the text's, and what is drawn at the window's edge (docs/design/page.md). */
 html[data-theme=mordant] { --f-sc: "Libertinus Serif", serif; --rail-r: 22; }
 /* ---------- the Library: books in painted cloth on an inked line (shelf.js) ---------- */
-html[data-theme=mordant] { --act: #3B2416; --bar-style: normal; }
-html[data-theme=mordant][data-light=night] { --act: #E9A36B; --on-act: #1C1512; }
+html[data-theme=mordant] { --act: #8E2F12; --on-act: #F6F0E2; --bar-style: normal; }
+html[data-theme=mordant][data-light=night] { --act: #9E3A18; --on-act: #F6EFE0; }
 /* What is painted is laid on paper by multiplying (by day) or by light (at night), so the paper is on the same sheet. */
 html[data-theme=mordant] .page.library { background: var(--ground) var(--paper, none); }
 html[data-theme=mordant][data-light=day] { --paper: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .45 0 0 0 0 .38 0 0 0 0 .28 0 0 0 .07 0'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23n)'/%3E%3C/svg%3E"); }
@@ -178,7 +181,7 @@ html[data-theme=mordant][data-light=night] #ornament, html[data-light=night] .pa
 .m-stage > :is(.m-book, .m-paint).dim { opacity: .32; }
 .m-row > .m-book.dim { background: color-mix(in srgb, var(--ground) 68%, transparent); }
 .m-row > .m-book.dim > * { opacity: .45; }
-.m-spine { position: absolute; inset: calc(9 * var(--u)) 0; display: grid; justify-content: start; align-content: center; writing-mode: vertical-rl; text-orientation: sideways; font-family: "Libre Caslon Text", serif; line-height: 1.12; text-wrap: balance; overflow-wrap: anywhere; overflow: hidden; }
+.m-spine { position: absolute; inset: max(calc(13 * var(--u)), 4.6%) 0; display: grid; justify-content: start; align-content: center; writing-mode: vertical-rl; text-orientation: sideways; font-family: "Libre Caslon Text", serif; line-height: 1.12; text-wrap: balance; overflow-wrap: anywhere; overflow: hidden; }
 .m-book.face { display: flex; flex-direction: column; padding: calc(38 * var(--u)) calc(24 * var(--u)) calc(34 * var(--u)) calc(36 * var(--u)); box-sizing: border-box; }
 .m-title { position: relative; font-family: "IM Fell Double Pica", serif; font-style: italic; line-height: 1.06; letter-spacing: -.012em; text-wrap: balance; overflow-wrap: anywhere; }
 .m-author { position: relative; margin-top: auto; font: italic 400 var(--t-2)/var(--l-2) "Alegreya", serif; }
@@ -235,14 +238,179 @@ html[data-nav="left"][data-theme=mordant][data-light=night] #head {
 }
 html[data-nav="left"][data-theme=mordant] #places { border-bottom-color: transparent; }
 html[data-nav="left"][data-theme=mordant] #tools { border-top-color: transparent; }
-html[data-nav="left"][data-theme=mordant] #places .place { font-style: italic; }
-html[data-nav="left"][data-theme=mordant] #places .place.here { color: #8E2F10; background: transparent; }
-html[data-nav="left"][data-theme=mordant][data-light=night] #places .place.here { color: #F2C98A; }
-html[data-nav="left"][data-theme=mordant] #places .place.here::after { display: none; }
+html[data-nav="left"][data-theme=mordant] #places :is(.place, .rail-morning) { font-style: italic; }
+html[data-nav="left"][data-theme=mordant] #places :is(.place, .rail-morning).here { color: #8E2F10; background: transparent; }
+html[data-nav="left"][data-theme=mordant][data-light=night] #places :is(.place, .rail-morning).here { color: #F2C98A; }
+html[data-nav="left"][data-theme=mordant] #places :is(.place, .rail-morning).here::after { display: none; }
+html[data-nav="left"][data-theme=mordant] #rail-here.is-studio .desk-panel.pp-toc.embedded :is(.pp-row, .pp-edit, .pp-end) {
+  padding-inline-end: calc(40 * var(--u));
+}
+html[data-nav="left"][data-theme=mordant] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-rule {
+  right: calc(40 * var(--u));
+}
 html[data-nav="left"][data-theme=mordant] #rail-face .m-bar-glide { transition: transform 240ms var(--ease); }
 @media (prefers-reduced-motion: reduce) {
   html[data-nav="left"][data-theme=mordant] #rail-face .m-bar-glide { transition: none; }
 }
 @media (forced-colors: active) {
-  html[data-nav="left"][data-theme=mordant] #places .place.here::after { display: block; }
+  html[data-nav="left"][data-theme=mordant] #places :is(.place, .rail-morning).here::after { display: block; }
+}
+
+/* Sheets laid over the page: pressed cotton-rag paper by day, lifted wiped copper plate by night; Contents/Versions veil the page behind while Type, Search, and Find leave it bright. */
+html[data-theme=mordant] :is(.page-panel, .reading-host.turning.full-book > .page-panel, .book.turned.full-book .page-panel) {
+  --leaf: var(--md-sheet);
+  background: var(--md-sheet) var(--paper, none);
+  border-top: 1px solid color-mix(in srgb, var(--md-edge) 60%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--md-edge) 60%, transparent);
+  border-right: 1px solid var(--md-edge);
+  box-shadow: inset -1px 0 0 color-mix(in srgb, #fff 40%, transparent), 18px 0 44px var(--md-shadow), 3px 0 10px var(--md-shadow);
+}
+html[data-theme=mordant][data-light=night] :is(.page-panel, .reading-host.turning.full-book > .page-panel, .book.turned.full-book .page-panel) {
+  background:
+    repeating-linear-gradient(0deg, rgba(255, 236, 210, .01) 0 1px, transparent 1px 3px),
+    var(--md-sheet);
+  box-shadow: inset -1px 0 0 rgba(233, 163, 107, .12), 18px 0 44px var(--md-shadow), 3px 0 10px var(--md-shadow);
+}
+html[data-theme=mordant] :is(.reading-host > .type-sheet, .reading-host > .faces, #hand) {
+  --leaf: var(--md-sheet);
+  background: var(--md-sheet) var(--paper, none);
+  border-top: 1px solid color-mix(in srgb, var(--md-edge) 60%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--md-edge) 60%, transparent);
+  border-left: 1px solid var(--md-edge);
+  box-shadow: inset 1px 0 0 color-mix(in srgb, #fff 40%, transparent), -18px 0 44px var(--md-shadow), -3px 0 10px var(--md-shadow);
+}
+html[data-theme=mordant][data-light=night] :is(.reading-host > .type-sheet, .reading-host > .faces, #hand) {
+  background:
+    repeating-linear-gradient(0deg, rgba(255, 236, 210, .01) 0 1px, transparent 1px 3px),
+    var(--md-sheet);
+  box-shadow: inset 1px 0 0 rgba(233, 163, 107, .12), -18px 0 44px var(--md-shadow), -3px 0 10px var(--md-shadow);
+}
+html[data-theme=mordant] :is(.type-line:not(.type-sheet), .desk-dock) {
+  --leaf: var(--md-sheet);
+  background: var(--md-sheet);
+  border-color: var(--md-edge);
+  box-shadow: 0 -10px 30px var(--md-shadow);
+}
+html[data-theme=mordant] :is(.dl-dock, .menu, .menu-list, .qbox, .summon.composer) {
+  --leaf: var(--md-sheet);
+  background: var(--md-sheet);
+  border-color: var(--md-edge);
+  box-shadow: 0 10px 30px var(--md-shadow);
+}
+html[data-theme=mordant][data-light=night] .reading-host .selbar {
+  --leaf: var(--md-sheet);
+  background: var(--md-sheet);
+  color: var(--ink);
+  border: 1px solid var(--md-edge);
+  box-shadow: 0 10px 30px var(--md-shadow), 0 2px 8px var(--md-shadow);
+}
+html[data-theme=mordant][data-light=night] .reading-host .selbar button:hover {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+html[data-theme=mordant] :is(.reading-host:has(> .page-panel:not([hidden], .pp-searching)), .desk-host:has(> .desk-panel:not([hidden], .pp-searching)))::after,
+html[data-theme=mordant] body.hand-open :is(.reading-host, .desk-host)::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 calc(48 * var(--u, 1px)) 0;
+  z-index: 19;
+  pointer-events: none;
+  background: var(--md-veil);
+}
+@media (max-width: 87.5em) {
+  html[data-theme=mordant] { --md-veil: rgba(36, 28, 20, .06); }
+  html[data-theme=mordant][data-light=night] { --md-veil: rgba(10, 7, 5, .24); }
+  html[data-theme=mordant] .page-panel:not(.desk-panel) { --edge: calc(24 * var(--u, 1px)); }
+  html[data-theme=mordant] .page-panel:not(.desk-panel) .pp-row.chapter { gap: var(--s-2); align-items: baseline; }
+  html[data-theme=mordant] .page-panel:not(.desk-panel) .pp-n { position: static; flex: none; min-width: 2ch; width: auto; text-align: start; }
+}
+
+/* Facing-pages fore-edge and subtle wiped-copper sheen at night */
+html[data-theme=mordant][data-light=night] .leaf-stack {
+  background: repeating-linear-gradient(90deg, #271E19 0 1px, #120D0B 1px 2px);
+  border-color: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+html[data-theme=mordant][data-light=night] .leaf-bed.leaf-bleed .leaf-stack { opacity: 1; }
+html[data-theme=mordant][data-light=night] .book.turned .leaf-bed {
+  background-image:
+    radial-gradient(120% 70% at 32% 16%, rgba(233, 163, 107, .055), transparent 62%),
+    repeating-linear-gradient(0deg, rgba(255, 236, 210, .008) 0 1px, transparent 1px 3px);
+}
+
+/* Studio dashboard: copperplate plate-mark folios and madder cadence ink */
+html[data-theme=mordant] .page.studio-table {
+  --tb-paper: #FAF5E8;
+  --tb-paper-edge: color-mix(in srgb, #3B2416 28%, var(--rule));
+  --tb-pile-leaf: #EFE7D4;
+  --tb-pile-rule: color-mix(in srgb, #3B2416 28%, var(--rule));
+  --tb-slip-bg: #F2E9D6;
+  --tb-slip-edge: color-mix(in srgb, #8E2F12 28%, var(--rule));
+  --tb-day-ink: #8E2F12;
+  --tb-day-today: #A93E19;
+}
+html[data-theme=mordant][data-light=night] .page.studio-table {
+  --tb-paper: #211915;
+  --tb-paper-edge: #7A543A;
+  --tb-pile-leaf: #16110E;
+  --tb-pile-rule: rgba(122, 84, 58, .55);
+  --tb-slip-bg: #271E19;
+  --tb-slip-edge: rgba(233, 163, 107, .4);
+  --tb-day-ink: #C97A4A;
+  --tb-day-today: #E9A36B;
+}
+html[data-theme=mordant][data-light=day] .page.studio-table .tb-open-sheet {
+  box-shadow: inset 1px 1px 0 rgba(255, 255, 255, .65), 0 6px 20px rgba(36, 26, 18, .08);
+}
+html[data-theme=mordant][data-light=night] .page.studio-table .tb-open-sheet {
+  background:
+    radial-gradient(110% 75% at 24% 14%, rgba(233, 163, 107, .065), transparent 62%),
+    repeating-linear-gradient(0deg, rgba(255, 236, 210, .009) 0 1px, transparent 1px 3px),
+    var(--tb-paper);
+  outline: 1px solid rgba(233, 163, 107, .16);
+  outline-offset: -7px;
+  box-shadow: 0 12px 34px rgba(0, 0, 0, .42);
+}
+html[data-theme=mordant] .page.studio-table .tb-open-sheet .tb-folio-no {
+  font-family: var(--f-display);
+  font-style: italic;
+  font-size: max(16px, var(--t-3));
+}
+html[data-theme=mordant] .page.studio-table :is(.tb-plan-card, .tb-proj-pile.is-slip) {
+  border-left: 2px solid var(--accent);
+}
+html[data-theme=mordant] .page.studio-table .tb-sheet-slip {
+  border-top: 2px solid var(--accent);
+}
+
+/* Book details: focused passage reads as a copperplate commonplace folio */
+html[data-theme=mordant] .page.library.book-sheet .bs-focus {
+  background: var(--md-sheet) var(--paper, none);
+  border: 1px solid var(--md-edge);
+  padding: calc(14 * var(--u)) calc(18 * var(--u));
+  box-shadow: inset 1px 1px 0 color-mix(in srgb, #fff 45%, transparent), 0 4px 16px color-mix(in srgb, var(--md-shadow) 65%, transparent);
+}
+html[data-theme=mordant][data-light=night] .page.library.book-sheet .bs-focus {
+  background:
+    radial-gradient(120% 80% at 20% 10%, rgba(233, 163, 107, .05), transparent 60%),
+    var(--md-sheet);
+  box-shadow: inset 1px 1px 0 rgba(233, 163, 107, .12), 0 8px 24px rgba(0, 0, 0, .38);
+}
+
+/* Keep left watercolour pools clear of the docked left bar seam (the living vine frames that edge) */
+html[data-nav="left"][data-theme=mordant][data-rail="dock"]:not([data-rail-folded="true"]) .m-washes .left {
+  display: none;
+}
+
+/* Graph Find pill: copperplate framed stock with clean contrast in both day and night */
+html[data-theme=mordant] .page.graph .gfoot {
+  background: color-mix(in srgb, var(--md-sheet) 92%, transparent);
+  color: var(--ink);
+  border: 1px solid var(--md-edge);
+  box-shadow: 0 6px 20px var(--md-shadow);
+}
+html[data-theme=mordant] .page.graph .gfoot .gfoot-find::placeholder {
+  color: var(--ink-soft);
+  opacity: 1;
+}
+html[data-theme=mordant][data-light=night] .page.graph .gfoot .gfoot-find::placeholder {
+  color: color-mix(in srgb, var(--ink) 78%, var(--ink-soft));
 }

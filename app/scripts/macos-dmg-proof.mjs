@@ -51,7 +51,7 @@ const note = (line) => {
   console.log(line);
 };
 const run = (cmd, args, timeout = 60000) => {
-  const res = spawnSync(cmd, args, { encoding: 'utf8', timeout });
+  const res = spawnSync(cmd, args, { encoding: 'utf8', timeout, killSignal: 'SIGKILL' });
   const out = `${res.stdout || ''}${res.stderr || ''}${res.error ? res.error.message : ''}`.trim();
   note(`$ ${cmd} ${args.join(' ')}\n${out}\n(exit ${res.status})`);
   return { status: res.status, out };
@@ -248,31 +248,74 @@ try {
   assert.ok(menuSummary && menuSummary[0]?.label === 'Alexandria', `Expected macOS Alexandria app menu, got: ${JSON.stringify(menuSummary?.map((m) => m.label))}`);
   assert.ok(menuSummary[0].items.some((i) => i.label === 'Settings…' && i.accelerator === 'CmdOrCtrl+,'), 'macOS app menu must include Settings… (Cmd+,)');
   const fileMenu = menuSummary.find((m) => m.label === 'File');
+  assert.ok(fileMenu?.items.some((i) => i.label === 'New Window' && i.accelerator === 'CmdOrCtrl+Shift+N'), 'File menu must include New Window (Cmd+Shift+N) on macOS');
   assert.ok(fileMenu?.items.some((i) => i.label === 'Reveal Archive in Finder'), 'File menu must say Reveal Archive in Finder on macOS');
   const goMenu = menuSummary.find((m) => m.label === 'Go');
   assert.ok(goMenu?.items.some((i) => i.label === 'Back' && i.accelerator === 'Cmd+['), 'Go -> Back must use Cmd+[ on macOS');
   const viewMenu = menuSummary.find((m) => m.label === 'View');
   assert.ok(viewMenu?.items.some((i) => i.accelerator === 'Ctrl+Command+F'), 'View must include macOS full screen Ctrl+Command+F');
 
+  const snap = async (name, withScreen = false) => {
+    await page.screenshot({ path: path.join(outDir, `${name}.png`) });
+    if (withScreen) {
+      try {
+        execFileSync('screencapture', ['-x', path.join(outDir, `${name}-screen.png`)], { stdio: 'ignore' });
+      } catch {
+        // Screen recording permission may be unavailable on headless/locked macOS CI; Playwright screenshots always succeed.
+      }
+    }
+  };
+
   // 5. Verify window buttons clearance in #head (left bar default) and take Library (day) screenshot.
   await page.evaluate(() => { window.location.hash = '#library'; });
   await page.waitForFunction(() => document.documentElement.getAttribute('data-surface') === 'library', null, { timeout: 25000, polling: 50 });
   await page.waitForTimeout(600);
 
-  // On narrower displays (e.g. headless 1024x768 CI VM) the left bar auto-folds: check folded Library first, then peek #head.
+  // On narrower displays (e.g. headless 1024x768 CI VM) the left bar auto-folds: check folded Library + classics + Your reading + Notes clearance below traffic lights, then peek #head.
   const libraryInitiallyFolded = await page.evaluate(() => document.documentElement.dataset.railFolded === 'true');
   if (libraryInitiallyFolded) {
     const foldedLib = await page.evaluate(() => {
+      const main = document.getElementById('main');
       const lead = document.querySelector('.lib-lead h1');
+      const edgeSvg = document.querySelector('#rail-edge svg');
       return {
         innerWidth: window.innerWidth,
         innerHeight: window.innerHeight,
-        leadLeft: lead ? lead.getBoundingClientRect().left : 0,
+        mainTop: main ? main.getBoundingClientRect().top : 0,
+        leadTop: lead ? lead.getBoundingClientRect().top : 0,
+        edgeTop: edgeSvg ? edgeSvg.getBoundingClientRect().top : 0,
       };
     });
     console.log('macOS folded Library metrics:', foldedLib);
-    assert.ok(foldedLib.leadLeft >= 90, `Expected folded Library .lib-lead h1 left >= 90 to clear traffic lights, got ${foldedLib.leadLeft}`);
-    await page.screenshot({ path: path.join(outDir, '01b-library-folded-day.png') });
+    assert.ok(foldedLib.mainTop >= 52, `Expected folded #main top >= 52 (>= 12px below traffic lights), got ${foldedLib.mainTop}`);
+    assert.ok(foldedLib.leadTop >= 52, `Expected folded Library .lib-lead h1 top >= 52 to clear traffic lights, got ${foldedLib.leadTop}`);
+    assert.ok(foldedLib.edgeTop >= 40, `Expected #rail-edge svg below traffic lights (top >= 40), got ${foldedLib.edgeTop}`);
+    await snap('01b-library-folded-day', true);
+
+    await page.evaluate(() => { window.location.hash = '#library/classics'; });
+    await page.waitForFunction(() => Boolean(document.querySelector('.lib-lead h1')?.textContent?.includes('Ten classics')), null, { timeout: 15000, polling: 50 });
+    await page.waitForTimeout(400);
+    const classicsTop = await page.evaluate(() => document.querySelector('.lib-lead h1')?.getBoundingClientRect().top || 0);
+    assert.ok(classicsTop >= 52, `Expected Ten classics h1 top >= 52, got ${classicsTop}`);
+    await snap('01c-classics-day', true);
+
+    await page.evaluate(() => { window.location.hash = '#your-reading'; });
+    await page.waitForFunction(() => Boolean(document.querySelector('.cd-head h1, .no-words, #main h1')), null, { timeout: 15000, polling: 50 });
+    await page.waitForTimeout(400);
+    const readingMainTop = await page.evaluate(() => document.getElementById('main')?.getBoundingClientRect().top || 0);
+    assert.ok(readingMainTop >= 52, `Expected Your reading #main top >= 52, got ${readingMainTop}`);
+    await snap('01d-your-reading-day', true);
+
+    await page.evaluate(() => { window.location.hash = '#human-memory'; });
+    await page.waitForFunction(() => document.documentElement.getAttribute('data-surface') === 'human-memory', null, { timeout: 15000, polling: 50 });
+    await page.waitForTimeout(400);
+    const notesMainTop = await page.evaluate(() => document.getElementById('main')?.getBoundingClientRect().top || 0);
+    assert.ok(notesMainTop >= 52, `Expected folded Notes #main top >= 52, got ${notesMainTop}`);
+    await snap('01e-notes-day', true);
+
+    await page.evaluate(() => { window.location.hash = '#library'; });
+    await page.waitForFunction(() => document.documentElement.getAttribute('data-surface') === 'library' && Boolean(document.querySelector('.lib-lead')), null, { timeout: 15000, polling: 50 });
+    await page.waitForTimeout(300);
     await page.locator('#rail-edge').click();
     await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true', null, { timeout: 10000, polling: 50 });
     await page.waitForTimeout(260);
@@ -329,17 +372,17 @@ try {
   assert.ok(barMetrics.foldTop >= 42, `Expected #rail-fold below traffic lights (top >= 42), got ${barMetrics.foldTop}`);
   assert.ok(barMetrics.forwardRight <= barMetrics.wordmarkLeft, `Expected #forward (${barMetrics.forwardRight}) not to overlap wordmark (${barMetrics.wordmarkLeft})`);
 
-  await page.screenshot({ path: path.join(outDir, '01-library-day.png') });
-  try {
-    execFileSync('screencapture', ['-x', path.join(outDir, '01-library-day-screen.png')], { stdio: 'ignore' });
-  } catch {
-    // Screen recording permission may be unavailable on headless/locked macOS CI; Playwright screenshots always succeed.
+  await snap('01-library-day', true);
+  if (await page.evaluate(() => document.documentElement.dataset.railPeek === 'true')) {
+    await page.mouse.click(640, 400);
+    await page.waitForFunction(() => document.documentElement.dataset.railPeek !== 'true', null, { timeout: 10000, polling: 50 });
+    await page.waitForTimeout(200);
   }
 
   // 6. Reader (day) screenshot + verify folded left bar, panel clearance, peeked #back, and top drag strip.
   await page.evaluate((id) => { window.location.hash = `#reader/${id}`; }, work.id);
   await page.waitForFunction(
-    () => document.documentElement.getAttribute('data-surface') === 'reader' && (document.getElementById('main')?.innerText.trim().length || 0) > 60,
+    () => document.documentElement.getAttribute('data-surface') === 'reader' && Boolean(document.querySelector('.book .blk')) && (document.getElementById('main')?.innerText.trim().length || 0) > 60,
     null,
     { timeout: 30000, polling: 50 }
   );
@@ -358,18 +401,23 @@ try {
   assert.ok(readerFolded.winDragLeft >= 80, `Expected #win-drag left >= 80 in Reader, got ${readerFolded.winDragLeft}`);
 
   // Opening Search panel while folded must stay clear below macOS traffic lights.
+  await page.locator('.read-foot button', { hasText: 'Search' }).waitFor({ state: 'visible', timeout: 10000 });
   await page.locator('.read-foot button', { hasText: 'Search' }).click();
   await page.waitForSelector('.page-panel:not([hidden]) .pp-top');
   const readerPanelTop = await page.evaluate(() => document.querySelector('.page-panel:not([hidden]) .pp-top')?.getBoundingClientRect().top || 0);
   console.log('macOS Reader folded panel top:', readerPanelTop);
-  assert.ok(readerPanelTop >= 42, `Expected folded Reader .page-panel .pp-top >= 42 to clear traffic lights, got ${readerPanelTop}`);
-  await page.screenshot({ path: path.join(outDir, '02b-reader-panel-day.png') });
+  assert.ok(readerPanelTop >= 52, `Expected folded Reader .page-panel .pp-top >= 52 to clear traffic lights, got ${readerPanelTop}`);
+  await snap('02b-reader-panel-day', true);
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => !document.querySelector('.page-panel:not([hidden])'), null, { timeout: 10000, polling: 50 });
 
-  // Peeking the left bar in Reader shows enabled #back clear below traffic lights.
+  // Opening the left bar in Reader shows enabled #back clear below traffic lights.
   await page.locator('#rail-edge').click();
-  await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true', null, { timeout: 10000, polling: 50 });
+  await page.waitForFunction(
+    () => document.documentElement.dataset.railPeek === 'true' || document.documentElement.dataset.railFolded !== 'true',
+    null,
+    { timeout: 10000, polling: 50 }
+  );
   await page.waitForTimeout(260);
   const backMetrics = await page.evaluate(() => {
     const back = document.getElementById('back');
@@ -384,13 +432,18 @@ try {
       wordmarkLeft: markRect ? markRect.left : 0,
     };
   });
-  console.log('macOS peeked back button metrics:', backMetrics);
+  console.log('macOS Reader bar back button metrics:', backMetrics);
   assert.equal(backMetrics.disabled, false, '#back must be enabled after navigating to Reader');
-  assert.ok(backMetrics.top >= 42, `Expected peeked #back below traffic lights (top >= 42), got ${backMetrics.top}`);
-  assert.ok(backMetrics.wordmarkTop >= 42, `Expected peeked wordmark below traffic lights (top >= 42), got ${backMetrics.wordmarkTop}`);
+  assert.ok(backMetrics.top >= 42, `Expected #back below traffic lights (top >= 42), got ${backMetrics.top}`);
+  assert.ok(backMetrics.wordmarkTop >= 42, `Expected wordmark below traffic lights (top >= 42), got ${backMetrics.wordmarkTop}`);
   assert.ok(backMetrics.forwardRight <= backMetrics.wordmarkLeft, `Expected #forward (${backMetrics.forwardRight}) not to overlap wordmark (${backMetrics.wordmarkLeft})`);
-  await page.mouse.click(640, 400);
-  await page.waitForFunction(() => document.documentElement.dataset.railPeek !== 'true', null, { timeout: 10000, polling: 50 });
+  if (await page.evaluate(() => document.documentElement.dataset.railPeek === 'true')) {
+    await page.mouse.click(640, 400);
+    await page.waitForFunction(() => document.documentElement.dataset.railPeek !== 'true', null, { timeout: 10000, polling: 50 });
+  } else {
+    await page.locator('#rail-fold').click();
+    await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true', null, { timeout: 10000, polling: 50 });
+  }
   await page.waitForTimeout(260);
 
   await page.screenshot({ path: path.join(outDir, '02-reader-day.png') });
@@ -429,10 +482,10 @@ try {
   if (studioPanelMetrics.hasClose) {
     assert.ok(studioPanelMetrics.closeTop >= 42, `Expected folded Studio .desk-panel > .ov-close >= 42, got ${studioPanelMetrics.closeTop}`);
   }
-  await page.screenshot({ path: path.join(outDir, '03b-studio-panel-day.png') });
+  await snap('03b-studio-panel-day', true);
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => !document.querySelector('.desk-panel:not([hidden])'), null, { timeout: 10000, polling: 50 });
-  await page.screenshot({ path: path.join(outDir, '03-studio-day.png') });
+  await snap('03-studio-day', true);
 
   // 8. Settings -> Keys (day): verify Cmd (⌘) is shown and NOT Ctrl.
   await page.evaluate(() => { window.location.hash = '#settings/keys'; });
@@ -445,9 +498,9 @@ try {
   const keysText = await page.evaluate(() => document.querySelector('.set-sheet')?.innerText || '');
   assert.ok(keysText.includes('⌘'), 'Settings -> Keys must display ⌘ on macOS');
   assert.ok(!/\bCtrl\b/.test(keysText), `Settings -> Keys must not show Ctrl on macOS:\n${keysText}`);
-  await page.screenshot({ path: path.join(outDir, '04-settings-keys-day.png') });
+  await snap('04-settings-keys-day', true);
 
-  // 9. Dark mode check + Library (night) and Settings -> About (night) screenshots.
+  // 9. Dark mode check + Library (night), Settings -> About (night), and Proof night real-window captures.
   await page.evaluate(() => { window.location.hash = '#settings/look'; });
   await page.waitForFunction(() => Boolean(document.querySelector('[data-id="night"]')), null, { timeout: 20000, polling: 50 });
   await page.locator('[data-id="night"]').click();
@@ -459,15 +512,51 @@ try {
   await page.evaluate(() => { window.location.hash = '#library'; });
   await page.waitForFunction(() => document.documentElement.getAttribute('data-surface') === 'library', null, { timeout: 20000, polling: 50 });
   await page.waitForTimeout(500);
-  await page.screenshot({ path: path.join(outDir, '05-library-night.png') });
+  await snap('05-library-night', true);
 
   await page.evaluate(() => { window.location.hash = '#settings/about'; });
   await page.waitForFunction(() => Boolean(document.querySelector('.set-about')), null, { timeout: 20000, polling: 50 });
   await page.waitForTimeout(400);
-  await page.screenshot({ path: path.join(outDir, '06-settings-about-night.png') });
+  await snap('06-settings-about-night', true);
 
-  // Switch back to day mode and verify nativeTheme follows.
+  // Switch to Proof night and capture real macOS 1024px views with traffic lights.
   await page.evaluate(() => { window.location.hash = '#settings/look'; });
+  await page.waitForFunction(() => Boolean(document.querySelector('.look[data-id="proof"]')), null, { timeout: 20000, polling: 50 });
+  await page.locator('.look[data-id="proof"]').click();
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'proof', null, { timeout: 15000, polling: 50 });
+  await page.waitForTimeout(300);
+  await snap('09-proof-night-settings', true);
+
+  await page.evaluate(() => { window.location.hash = '#library'; });
+  await page.waitForFunction(() => document.documentElement.getAttribute('data-surface') === 'library', null, { timeout: 20000, polling: 50 });
+  await page.waitForTimeout(400);
+  await snap('10-proof-night-library', true);
+
+  await page.evaluate(() => { window.location.hash = '#library/classics'; });
+  await page.waitForFunction(() => Boolean(document.querySelector('.lib-lead h1')?.textContent?.includes('Ten classics')), null, { timeout: 15000, polling: 50 });
+  await page.waitForTimeout(400);
+  await snap('11-proof-night-classics', true);
+
+  await page.evaluate(() => { window.location.hash = '#human-memory'; });
+  await page.waitForFunction(() => document.documentElement.getAttribute('data-surface') === 'human-memory', null, { timeout: 15000, polling: 50 });
+  await page.waitForTimeout(400);
+  await snap('12-proof-night-notes', true);
+
+  await page.evaluate((id) => { window.location.hash = `#reader/${id}`; }, work.id);
+  await page.waitForFunction(() => document.documentElement.getAttribute('data-surface') === 'reader', null, { timeout: 20000, polling: 50 });
+  await page.waitForTimeout(400);
+  await snap('13-proof-night-reader', true);
+
+  await page.evaluate((msId) => { window.location.hash = `#studio/${msId}/01`; }, manuscript.id);
+  await page.waitForFunction(() => document.documentElement.getAttribute('data-surface') === 'studio', null, { timeout: 20000, polling: 50 });
+  await page.waitForTimeout(400);
+  await snap('14-proof-night-studio', true);
+
+  // Switch back to Mordant day mode and verify nativeTheme follows.
+  await page.evaluate(() => { window.location.hash = '#settings/look'; });
+  await page.waitForFunction(() => Boolean(document.querySelector('.look[data-id="mordant"]')), null, { timeout: 20000, polling: 50 });
+  await page.locator('.look[data-id="mordant"]').click();
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'mordant', null, { timeout: 15000, polling: 50 });
   await page.waitForFunction(() => Boolean(document.querySelector('[data-id="day"]')), null, { timeout: 20000, polling: 50 });
   await page.locator('[data-id="day"]').click();
   await page.waitForFunction(() => document.documentElement.dataset.light === 'day', null, { timeout: 15000, polling: 50 });
@@ -482,10 +571,12 @@ try {
   await page.waitForFunction(() => document.documentElement.classList.contains('desktop-fullscreen'), null, { timeout: 20000, polling: 50 });
   const fsMetrics = await page.evaluate(() => {
     const head = document.getElementById('head');
+    const main = document.getElementById('main');
     const winDrag = document.getElementById('win-drag');
     const hs = head ? getComputedStyle(head) : null;
     const ds = winDrag ? getComputedStyle(winDrag) : null;
     return {
+      mainTop: main ? Math.round(main.getBoundingClientRect().top) : -1,
       paddingLeft: hs ? parseFloat(hs.paddingLeft) : -1,
       paddingTop: hs ? parseFloat(hs.paddingTop) : -1,
       headDrag: hs ? hs.webkitAppRegion : '',
@@ -493,6 +584,7 @@ try {
     };
   });
   console.log('macOS fullscreen left-bar metrics:', fsMetrics);
+  assert.equal(fsMetrics.mainTop, 0, `Fullscreen must reset #main top to 0, got ${fsMetrics.mainTop}`);
   assert.ok(fsMetrics.paddingLeft <= 24, `Fullscreen left bar must not inherit top-bar edge padding-left, got ${fsMetrics.paddingLeft}`);
   assert.ok(fsMetrics.paddingTop <= 24, `Fullscreen left bar should collapse traffic-light top padding, got ${fsMetrics.paddingTop}`);
   assert.equal(fsMetrics.headDrag, 'no-drag', 'Fullscreen must disable #head drag region');
@@ -579,6 +671,36 @@ try {
   await setupPage.locator('#cancel-btn').click();
   await setupPage.waitForEvent('close', { timeout: 15000 }).catch(() => {});
 
+  // 10e. Second window (File -> New Window) + red-button close & Dock reopen (app activate).
+  const secondWinPromise = appInst.waitForEvent('window', { timeout: 25000 });
+  await appInst.evaluate(({ Menu }) => {
+    const file = Menu.getApplicationMenu()?.items.find((m) => m.label === 'File');
+    const item = file?.submenu?.items.find((i) => i.label === 'New Window');
+    if (item && typeof item.click === 'function') item.click();
+  });
+  const secondPage = await secondWinPromise;
+  await secondPage.waitForFunction(() => Boolean(window.ALEXANDRIA?.meta?.live), null, { timeout: 30000, polling: 50 });
+  const twoCount = await appInst.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length);
+  assert.ok(twoCount >= 2, `Expected at least 2 live windows after New Window, got ${twoCount}`);
+  await secondPage.close();
+  await appInst.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length);
+
+  // Close the remaining main window (red button) and verify macOS stays alive in the Dock and reopens on activate.
+  const closedPromise = page.waitForEvent('close', { timeout: 20000 });
+  await appInst.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    if (win) win.close();
+  });
+  await closedPromise;
+  await new Promise((r) => setTimeout(r, 300));
+  const zeroCount = await appInst.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length);
+  assert.equal(zeroCount, 0, `Expected 0 windows after closing main window on macOS, got ${zeroCount}`);
+
+  const reopenedPromise = appInst.waitForEvent('window', { timeout: 25000 });
+  await appInst.evaluate(({ app }) => { app.emit('activate'); });
+  const reopenedPage = await reopenedPromise;
+  await reopenedPage.waitForFunction(() => Boolean(window.ALEXANDRIA?.meta?.live), null, { timeout: 30000, polling: 50 });
+
   // 11. Open a file from Finder (`open -a <Alexandria.app> <sample.epub>`).
   const finderEpub = path.join(tmpRoot, 'finder-book.epub');
   await fsp.writeFile(
@@ -590,7 +712,7 @@ try {
     })
   );
   execFileSync('open', ['-a', installedApp, finderEpub], { stdio: 'inherit' });
-  await page.waitForFunction(
+  await reopenedPage.waitForFunction(
     () => Array.isArray(window.ALEXANDRIA?.works) && window.ALEXANDRIA.works.some((w) => w.title === 'Opened From Finder'),
     null,
     { timeout: 30000, polling: 100 }

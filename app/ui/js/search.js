@@ -4,6 +4,7 @@ import { dec } from './address.js';
 import { SOURCES } from './adding.js';
 import { showLastAnswer, showQuestion } from './ask.js';
 import { A, AGENTS, agentName, api, date, hasWords, isChapter, openBook } from './archive.js';
+import { estimatePageAt, headingAt, headingsOf } from './found-headings.js';
 import { emit, on } from './bus.js';
 import { commands, keyed, keyLabel } from './commands.js';
 import { h, picture, twin } from './dom.js';
@@ -16,6 +17,7 @@ import { blocksOf, draw } from './mind/markdown.js';
 import { hasTag, tagsAsked } from './mind/tags.js';
 import { capitals, languageOf, runs, together } from './script.js';
 import { toast } from './pieces.js';
+import { createBookPageModel } from './places/book-pages-count.js';
 import { PLACES, chapterCount, go, lastText, openLabel, openTarget, parse, placeName, trail } from './router.js';
 import { scale as uiScale } from './scale.js';
 import { state } from './state.js';
@@ -27,17 +29,46 @@ const GROUPS = [['books', 'Books', 5], ['folders', 'Folders', 3], ['do', 'Go and
 const FROM_RIGHT = /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}\p{Script=Adlam}]/u;
 const joined = parts => parts.map(x => String(x == null || x === false ? '' : x).trim()).filter(Boolean).map(x => (FROM_RIGHT.test(x) ? `\u2068${x}\u2069` : x)).join(', ');
 const foldAll = s => fold(unbroken(s)); // to look through, not to cut: its places are not those of the text
+const workPageInfo = new WeakMap();
+function pageInfoFor(w) {
+  if (!w || typeof w !== 'object') return null;
+  let info = workPageInfo.get(w);
+  if (!info) {
+    const pm = createBookPageModel(w);
+    const titleCounts = new Map();
+    const list = w.toc?.length ? w.toc : A.texts.filter(t => t.workId === w.id);
+    for (const c of list) {
+      const k = fold(c.title || c.label || '');
+      if (k) titleCounts.set(k, (titleCounts.get(k) || 0) + 1);
+    }
+    info = { pm, titleCounts };
+    workPageInfo.set(w, info);
+  }
+  return info;
+}
+function repeatedChapterPage(w, textId, title, batchCount = 0) {
+  if (!w || !textId) return '';
+  const info = pageInfoFor(w);
+  if (!info?.pm?.hasPages) return '';
+  const k = fold(title || '');
+  if (!((k && (info.titleCounts.get(k) || 0) > 1) || batchCount > 1)) return '';
+  const pg = info.pm.chapterStart(textId);
+  return pg ? `p.\u00a0${info.pm.formatPage(pg)}` : '';
+}
 const nameAs = s => foldAll(String(s).normalize('NFC')).trim(); // one name, however its accents are written
 const paras = x => (Array.isArray(x) ? x : String(x || '').split(/\n\n+/)).filter(Boolean).map(String);
 /** A paragraph of yours as it reads, without the marks that only mean something in the source. A line that is only a picture has no words. */
 export function asSpoken(s) {
-  if (/^[ \t]*(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/.test(String(s || ''))) return '';
-  let out = String(s || '')
+  const str = String(s || '');
+  if (/^[ \t]*(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/.test(str)) return '';
+  let out = str
     .replace(/^[ \t]*!\[[^\]]*\]\([^)]*\)[ \t]*$/gm, '').replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/^[ \t]*(?:[-*+]|#{1,6}|>)[ \t]+/gm, '');
-  for (let prev; prev !== out;) {
-    prev = out;
-    out = out.replace(/(?<![\p{L}\p{N}*_])(\*{1,3}|_{1,3})(?=\S)([^\n]*?\S)\1(?![\p{L}\p{N}*_])/gu, '$2');
+  if (/[*_]/.test(out)) {
+    for (let prev; prev !== out;) {
+      prev = out;
+      out = out.replace(/(?<![\p{L}\p{N}*_])(\*{1,3}|_{1,3})(?=\S)([^\n]*?\S)\1(?![\p{L}\p{N}*_])/gu, '$2');
+    }
   }
   return out.trim();
 }
@@ -70,8 +101,12 @@ function gather() {
   for (const b of theTen()) if (!A.works.some(w => w.id === b.workId || (w.title === b.title && w.author === b.author))) add({ group: 'books', name: b.title, short: b.short, under: joined([b.author, 'Ten classics']), called: b.author, hash: '#library/classics?book=' + b.name, last: true }); // their page is found by its own name, not each of them by it
   // What you marked in any book, the newest first: your note in the margin if there is one, then the words.
   for (const a of [...A.annotations].reverse()) {
-    const w = A.get(a.workId), t = a.textId ? A.get(a.textId) : null, book = w && (w.short || w.title), chapter = t && (t.title || t.label), note = paras(a.note);
-    add({ group: 'marked', name: '', under: joined([book, chapter !== (w && w.title) && chapter]), hash: a.textId ? `#reader/${a.textId}?at=${a.id}` : '#library/' + a.workId, work: w, kept: a, block: a.target, chapter: t ? { id: a.textId, title: chapter || book } : null, text: [...note, ...paras(a.quote)], yours: note.length });
+    const w = A.get(a.workId), t = a.textId ? A.get(a.textId) : null, book = w && (w.short || w.title), note = paras(a.note);
+    const foundHd = w && a.textId && headingsOf(w).length ? headingAt(w, { textId: a.textId, block: a.target }) : null;
+    const foundPg = foundHd ? estimatePageAt(w, foundHd) : '';
+    const chapter = foundHd ? joined([foundHd.title, foundPg && `p.\u00a0${foundPg}`]) : (t && (t.title || t.label));
+    const pg = foundHd ? '' : repeatedChapterPage(w, a.textId, chapter);
+    add({ group: 'marked', name: '', under: joined([book, chapter !== (w && w.title) && chapter, pg]), hash: a.textId ? `#reader/${a.textId}?at=${a.id}` : '#library/' + a.workId, work: w, kept: a, block: a.target, chapter: t ? { id: a.textId, title: (foundHd?.title || chapter || book) } : null, text: [...note, ...paras(a.quote)], yours: note.length });
   }
   for (const m of A.memories) add({ group: 'notes', name: calledOf(m), also: !calledOf(m) && (m.date?.length > 10 || m.title !== longDate(m.date || iso())) && m.title, under: date(m.date), day: m.date && foldAll(longDate(m.date) + ' \n ' + m.date.slice(0, 10)), date: m.date, hash: '#human-memory/' + m.id, you: true, text: paras(m.text).map(asRead) });
   for (const s of A.summons) {
@@ -81,13 +116,14 @@ function gather() {
     const w = t ? A.get(t.workId) : (s.anchor?.workId ? A.get(s.anchor.workId) : null);
     const book = w && (w.short || w.title);
     const chapter = t && (t.title || t.label);
+    const pg = repeatedChapterPage(w, textId, chapter);
     const atBlock = s.anchor?.block || (/^t-.+:/.test(ref) ? ref : null);
     const followTexts = Array.isArray(s.followups) ? s.followups.map(f => (typeof f === 'string' ? f : f?.text)).filter(Boolean) : [];
     add({
       group: 'agents',
       is: s.id,
       name: s.prompt,
-      under: joined([book, chapter && chapter !== (w && w.title) && chapter, (s.two || [s.agent]).map(agentName).join(', '), date(s.date)]),
+      under: joined([book, chapter && chapter !== (w && w.title) && chapter, pg, (s.two || [s.agent]).map(agentName).join(', '), date(s.date)]),
       hash: s.two ? '#two/' + s.id : textId ? `#reader/${textId}${atBlock ? '?at=' + atBlock : ''}` : null,
       run: s.two ? null : () => showQuestion(s.id),
       asked: true,
@@ -148,7 +184,11 @@ const FIRST_PART = 60, PART = 200, asked = new Map(); let wanted = false, asking
 const hitOf = x => {
   const w = A.get(x.workId) || {}, book = w.short || w.title, said = x.snippet.map(s => s[0]).join(''), it = { group: 'words', line: said.replace(/…$/, ''), hash: x.open, work: w };
   if (!x.textId) return { ...it, name: book, under: w.author || '', text: [said].filter(Boolean) }; // the book itself: what it is about says it, or who wrote it
-  return { ...it, under: joined([book, x.subtitle !== w.title && x.subtitle]), chapter: { id: x.textId, title: x.subtitle || w.title }, block: x.block, near: x.near, less: x.less, inARow: x.inARow }; // near: it answers what you typed as a question. less: one of your words is not in it
+  const foundPg = x.foundHeading
+    ? ((state.route?.surface === 'reader' && state.place?.pageLabelFor?.({ textId: x.textId, block: x.block, frac: x.frac })) || estimatePageAt(w, { textId: x.textId, frac: x.frac }) || x.pageLabel || '')
+    : '';
+  const pg = foundPg ? `p.\u00a0${foundPg}` : repeatedChapterPage(w, x.textId, x.subtitle);
+  return { ...it, under: joined([book, x.subtitle !== w.title && x.subtitle, pg]), chapter: { id: x.textId, title: x.subtitle || w.title }, block: x.block, near: x.near, less: x.less, inARow: x.inARow }; // near: it answers what you typed as a question. less: one of your words is not in it
 };
 /** As the server wants it: finished words and phrases in quotes, the word that may still grow without, O'Bri and whale-sh too. */
 const asQuery = words => termsOf(words).flatMap(({ s, whole }) => { const last = whole ? '' : s.split(' ').at(-1), said = s.slice(0, s.length - last.length).trim(); return [said && `"${said}"`, /^(?:[\p{L}\p{N}\p{M}]+(?:['-][\p{L}\p{N}\p{M}]+)*)?$/u.test(last) ? last : `"${last}"`]; }).filter(Boolean).join(' ');
@@ -172,10 +212,30 @@ async function chapters(words, signal) {
   // The catalogue can still say zero or one during initial indexing even
   // though this reply already has several chapters from the same book.
   const counts = new Map();
-  for (const t of texts) counts.set(t.workId, (counts.get(t.workId) || 0) + 1);
+  const titleCounts = new Map();
+  for (const t of texts) {
+    counts.set(t.workId, (counts.get(t.workId) || 0) + 1);
+    const tk = `${t.workId}\0${fold(t.title || '')}`;
+    titleCounts.set(tk, (titleCounts.get(tk) || 0) + 1);
+  }
   const all = texts.map(t => { const w = A.get(t.workId) || {}, book = w.short || w.title, label = String(t.short || '').split(' · ').at(-1); return { t, w, book, name: label && label !== t.title && label !== book ? label + '. ' + t.title : t.title }; })
-    .filter(({ t, w, name }) => (chapterCount(w) > 1 || counts.get(t.workId) > 1) && fold(t.title) !== fold(w.title) && tells.some(x => seek(foldAll(name), x) >= 0)) // not every chapter of a book that is called so, nor its title page
-    .map(({ t, w, book, name }) => ({ group: 'chapters', name, under: book, hash: '#reader/' + t.id, work: w, chapter: { id: t.id, title: t.title }, text: [], rank: nameRank(foldAll(name), tells) }));
+    .filter(({ t, w, name }) => (chapterCount(w) > 1 || counts.get(t.workId) > 1 || headingsOf(w).length > 1) && fold(t.title) !== fold(w.title) && tells.some(x => seek(foldAll(name), x) >= 0)) // not every chapter of a book that is called so, nor its title page
+    .map(({ t, w, book, name }) => {
+      const foundPg = t.blockId
+        ? ((state.route?.surface === 'reader' && state.place?.pageLabelFor?.({ textId: t.id, block: t.blockId, frac: t.frac })) || estimatePageAt(w, { textId: t.id, frac: t.frac }) || t.pageLabel || '')
+        : '';
+      const pg = foundPg ? `p.\u00a0${foundPg}` : repeatedChapterPage(w, t.id, t.title, titleCounts.get(`${t.workId}\0${fold(t.title || '')}`) || 0);
+      return {
+        group: 'chapters',
+        name,
+        under: joined([book, pg]),
+        hash: t.blockId ? `#reader/${t.id}?at=${encodeURIComponent(t.blockId)}` : '#reader/' + t.id,
+        work: w,
+        chapter: { id: t.id, title: t.title },
+        text: [],
+        rank: nameRank(foldAll(name), tells),
+      };
+    });
   all.sort((a, b) => !!a.work.guide - !!b.work.guide || (a.rank < 1 ? 0 : 1) - (b.rank < 1 ? 0 : 1)); all.count = all.length.toLocaleString() + (all.length === 100 ? '+' : ''); return all; // it names a hundred at most
 }
 /** How well a name answers, the best first: where your words are whole in it before a longer one that begins so, and at its head before further in. "a" or
@@ -618,46 +678,96 @@ function foundBy(x, what) {
 /** A passage on its one line, from a little before what was found, or from at most `ahead` letters before it. */
 const inLine = (s, ahead) => { s = unbroken(s); const some = marked(s, terms, 150, ahead); return [some.length && !s.startsWith(some.map(p => p[0]).join('')) ? '…' : '', ...painted(some)]; };
 let high = 0, wide = 0; // the list, when all its lines were last cut
-/** Ends an overflowing snippet line on a whole word with an ellipsis so the edge never slices a word in half. */
-function trimTail(el) {
-  if (el.scrollWidth <= el.clientWidth + 1) return;
-  const firstMark = el.querySelector('mark');
-  let trimmed = false;
-  while (el.scrollWidth > el.clientWidth + 1 && el.lastChild) {
-    const node = el.lastChild;
-    if (node === firstMark) break;
-    if (node.nodeType === 3) {
-      const raw = node.data.replace(/…$/, '');
-      const cuts = [];
-      for (const m of raw.matchAll(/\s+(?=\S)/g)) cuts.push(m.index);
-      let lo = 0, hi = cuts.length - 1, best = -1;
-      while (lo <= hi) {
-        const mid = (lo + hi) >> 1;
-        const part = raw.slice(0, cuts[mid]).replace(/[,;:\s]+$/, '');
-        node.data = part ? part + '…' : '…';
-        if (el.scrollWidth <= el.clientWidth + 1) { best = mid; lo = mid + 1; }
-        else hi = mid - 1;
-      }
-      if (best >= 0) {
-        const part = raw.slice(0, cuts[best]).replace(/[,;:\s]+$/, '');
-        node.data = part ? part + '…' : '…';
-        return;
-      }
-      if (firstMark && node.previousSibling) { node.remove(); trimmed = true; continue; }
-      node.data = raw;
-      return;
-    }
-    if (firstMark && (firstMark.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)) {
-      node.remove();
-      trimmed = true;
-      continue;
-    }
-    break;
+/** Ends overflowing snippet lines on a whole word with an ellipsis without interleaving per-row layout reflows. */
+function trimTails(elements) {
+  if (!elements.length) return;
+  const cutAt = (raw, idx) => { const part = raw.slice(0, idx).replace(/[,;:\s]+$/, ''); return part ? part + '…' : '…'; };
+  // Pass 0: single read pass across all candidate lines to find the overflowing ones.
+  let active = [];
+  for (const el of elements) {
+    const cw = el.clientWidth;
+    if (el.scrollWidth > cw + 1) active.push({ el, cw, firstMark: el.querySelector('mark'), trimmed: false, phase: 'outer', node: null, raw: '', cuts: null, lo: 0, hi: -1, mid: 0, best: -1, needEll: false });
   }
-  if (trimmed && el.lastChild && !String(el.lastChild.textContent || '').endsWith('…')) {
-    const ell = document.createTextNode('…');
-    el.append(ell);
-    while (el.scrollWidth > el.clientWidth + 1 && ell.previousSibling && ell.previousSibling !== firstMark) {
+  const finishEll = [];
+  // Parallel batched rounds: every round writes all candidates first, then reads scrollWidth once across all.
+  while (active.length) {
+    const needsRead = [];
+    for (const s of active) {
+      if (s.phase === 'check-outer') {
+        needsRead.push(s);
+      } else if (s.phase === 'outer') {
+        const node = s.el.lastChild;
+        if (!node || node === s.firstMark) { s.phase = 'done'; if (s.trimmed) finishEll.push(s); continue; }
+        if (node.nodeType === 3) {
+          const raw = node.data.replace(/…$/, '');
+          const cuts = [];
+          for (const m of raw.matchAll(/\s+(?=\S)/g)) cuts.push(m.index);
+          if (cuts.length) {
+            s.node = node; s.raw = raw; s.cuts = cuts; s.lo = 0; s.hi = cuts.length - 1; s.best = -1;
+            s.mid = (s.lo + s.hi) >> 1;
+            node.data = cutAt(raw, cuts[s.mid]);
+            s.phase = 'bsearch';
+            needsRead.push(s);
+          } else if (s.firstMark && node.previousSibling) {
+            node.remove(); s.trimmed = true;
+            needsRead.push(s);
+          } else {
+            node.data = raw;
+            s.phase = 'done';
+          }
+        } else if (s.firstMark && (s.firstMark.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)) {
+          node.remove(); s.trimmed = true;
+          needsRead.push(s);
+        } else {
+          s.phase = 'done';
+          if (s.trimmed) finishEll.push(s);
+        }
+      } else if (s.phase === 'bsearch') {
+        s.mid = (s.lo + s.hi) >> 1;
+        s.node.data = cutAt(s.raw, s.cuts[s.mid]);
+        needsRead.push(s);
+      }
+    }
+    if (!needsRead.length) break;
+    // Single batched read pass for this round.
+    const fits = needsRead.map(s => s.el.scrollWidth <= s.cw + 1);
+    const next = [];
+    for (let i = 0; i < needsRead.length; i++) {
+      const s = needsRead[i], ok = fits[i];
+      if (s.phase === 'outer' || s.phase === 'check-outer') {
+        if (ok) { s.phase = 'done'; if (s.trimmed) finishEll.push(s); }
+        else { s.phase = 'outer'; next.push(s); }
+      } else if (s.phase === 'bsearch') {
+        if (ok) { s.best = s.mid; s.lo = s.mid + 1; }
+        else s.hi = s.mid - 1;
+        if (s.lo <= s.hi) {
+          next.push(s);
+        } else if (s.best >= 0) {
+          s.node.data = cutAt(s.raw, s.cuts[s.best]);
+          s.phase = 'done';
+        } else if (s.firstMark && s.node.previousSibling) {
+          s.node.remove(); s.trimmed = true; s.node = null; s.phase = 'check-outer';
+          next.push(s);
+        } else {
+          s.node.data = s.raw;
+          s.phase = 'done';
+        }
+      }
+    }
+    active = next;
+  }
+  // Rare case: trailing elements after firstMark were removed and an ellipsis node must be appended.
+  const ellPending = [];
+  for (const s of finishEll) {
+    if (s.el.lastChild && !String(s.el.lastChild.textContent || '').endsWith('…')) {
+      const ell = document.createTextNode('…');
+      s.el.append(ell);
+      ellPending.push({ el: s.el, cw: s.cw, firstMark: s.firstMark, ell });
+    }
+  }
+  for (const item of ellPending) {
+    const { el, cw, firstMark, ell } = item;
+    while (el.scrollWidth > cw + 1 && ell.previousSibling && ell.previousSibling !== firstMark) {
       const prev = ell.previousSibling;
       if (prev.nodeType === 3) {
         const raw = prev.data.replace(/…$/, '');
@@ -665,7 +775,7 @@ function trimTail(el) {
         let best = -1;
         for (let i = cuts.length - 1; i >= 0; i--) {
           prev.data = raw.slice(0, cuts[i]).replace(/[,;:\s]+$/, '');
-          if (el.scrollWidth <= el.clientWidth + 1) { best = i; break; }
+          if (el.scrollWidth <= cw + 1) { best = i; break; }
         }
         if (best >= 0) break;
       }
@@ -691,8 +801,10 @@ function cutLines(lines) {
     for (const [el, ahead] of past) el.replaceChildren(...foundBy(rowOf(el), () => inLine(lineOf(el), ahead)));
     lines = past.map(p => p[0]);
   }
-  for (const el of all) trimTail(el);
-  for (const e of list.querySelectorAll('.fi-line')) e.classList.toggle('long', e.scrollWidth > e.clientWidth + 2); // its end fades only when it still overflows
+  trimTails(all);
+  const allLines = [...list.querySelectorAll('.fi-line')];
+  const overflows = allLines.map(e => e.scrollWidth > e.clientWidth + 2);
+  for (let i = 0; i < allLines.length; i++) allLines[i].classList.toggle('long', overflows[i]); // its end fades only when it still overflows
 }
 /** What a row is, wherever it stands among the others. */
 const idOf = x => [x.group, x.hash, x.is, x.name].filter(Boolean).join(' ');
@@ -1114,9 +1226,13 @@ function showIt(x, failed) {
   const fitTitle = () => {
     const t = see.querySelector('.fi-title');
     if (!t) return;
+    const room = t.parentElement?.clientWidth || t.clientWidth;
     for (const cls of ['long', 'longer']) {
       const lh = parseFloat(getComputedStyle(t).lineHeight) || 40;
-      if (t.getBoundingClientRect().height <= lh * 2.35) break;
+      t.style.overflowWrap = 'normal';
+      const splitWord = room > 0 && t.scrollWidth > room + 1;
+      t.style.overflowWrap = '';
+      if (!splitWord && t.getBoundingClientRect().height <= lh * 2.35) break;
       t.classList.add(cls);
     }
   };

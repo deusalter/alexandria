@@ -145,10 +145,28 @@ try {
       reply = 'PRIVATE_NOTE_CLAUDE_ANS SPOILER_PRIVATE_NOTE_SECRET should never appear anywhere in Studio or Reader.';
     } else if (tail.includes('HIDDENZEBRA_Q')) {
       reply = 'The compass points toward HIDDENZEBRA across the harbour.';
+    } else if (tail.includes('LANTERN_Q')) {
+      reply = 'A lantern lights the pier. The second line says that Orrin Vale carries the brass key.';
+    } else if (tail.includes('PLAIN_Q')) {
+      reply = 'A plain harbour evening with one light.';
     } else if (tail.includes('BERRY_Q')) {
       reply = 'A sweet wild berry along the dike.';
     } else if (tail.includes('WEATHER_Q')) {
       reply = 'Cold drizzle from the north.';
+    } else if (tail.includes('THIRTY_Q1')) {
+      reply = 'THIRTY_A1 The weather does a great deal of the work here.';
+    } else if (tail.includes('THIRTY_Q2')) {
+      reply = 'THIRTY_A2 The pacing feels steady and never too slow in the middle.';
+    } else if (tail.includes('THIRTY_Q3')) {
+      reply = 'THIRTY_A3 Check how the dialogue carries an echo of the opening scene.';
+    } else if (tail.includes('THIRTY_Q4')) {
+      reply = 'THIRTY_A4 You could tighten this paragraph, trim one line, and read it aloud.';
+    } else if (tail.includes('THIRTY_Q5')) {
+      reply = 'THIRTY_A5 Maybe ask why the dog waits beside the inn in this timeline.';
+    } else if (tail.includes('THIRTY_Q6')) {
+      reply = 'THIRTY_A6 The smell of rain and harbour salt helps expand the mood without a repeat.';
+    } else if (tail.includes('THIRTY_SECRET_Q')) {
+      reply = 'THIRTY_SECRET_A Someone knows about it: the steward, and the stain is verdigris.';
     }
     onDelta?.(reply);
     return reply;
@@ -405,6 +423,99 @@ try {
         assert.ok(!call.prompt.includes('HIDDENZEBRA'), `${label}: earlier answer must not leak hidden/deleted words`);
         assert.ok(!call.prompt.includes('HIDDENZEBRA_Q'), `${label}: affected thread is omitted`);
       }
+    });
+
+    await check('An earlier answer goes along only as long as the note still gives an agent what it tells', async () => {
+      const LINE = 'Orrin Vale carries the brass key at dusk.', note = async (second) => { writeFile(tmpRoot, 'memory/notes/Lantern.md', `---\ntitle: Lantern\n---\nVisible lantern light.\n\n${second}\n`); await ensureNoteIndexReady(tmpRoot, { force: true }); };
+      const ask = async (agent, prompt, more = {}) => { const idx = captured.length; assert.equal((await srv2.postJson('/api/conversations', { agent, place: 'notes', prompt, anchor: { ref: 'note:Lantern.md', quote: 'Visible lantern light.' }, ...more })).status, 200); return captured[idx].prompt; };
+      await note(LINE); await ask('claude', 'LANTERN_Q What about the lantern?'); await ask('claude', 'PLAIN_Q What about the light?');
+      assert.ok((await ask('codex', 'Again, the lantern light?')).includes('LANTERN_Q'), 'it goes along while the line is open');
+      for (const [label, second] of [['in a comment', `%%${LINE}%%`], ['in a comment, with other words', '<!-- Orrin Vale, and the key: a harbour matter -->']]) for (const quick of [false, true]) {
+        await note(second); const prompt = await ask('codex', 'And the lantern light?', { quick });
+        for (const word of ['Orrin', 'Vale', 'brass', 'LANTERN_Q']) assert.ok(!prompt.includes(word), `${label}${quick ? ', quick' : ''}: ${word}`);
+        if (label === 'in a comment' && !quick) assert.ok(prompt.includes('PLAIN_Q'), 'an answer that only shares a plain word with it still goes along');   // later there are newer ones before it
+      }
+    });
+
+    await check('What a note to yourself says in few or other words, or without spaces between them, does not go along either', async () => {
+      const { tellsWithheld } = await import('../server/memory/as-given.mjs'), of = async (held, said, open = 'Visible lantern light over the harbour.') => { writeFile(tmpRoot, 'memory/notes/Lantern.md', `---\ntitle: Lantern\n---\n${open}\n\n${held}\n`); await ensureNoteIndexReady(tmpRoot, { force: true }); return tellsWithheld(tmpRoot, 'note:Lantern.md', said); };
+      for (const [held, said] of [
+        ['<!-- it is leaking -->', 'One of the boats may be leaking.'], ['%%lost oars%%', 'It was about the oars that were lost.'], ['%%ask Bo about it%%', 'You should ask Bo.'], ['%%money for the crossing is gone%%', 'The money for a crossing has gone.'],
+        ['%%船长在黎明前离开了港口%%', '第二行说：船长在黎明前离开了港口。'], ['%%灯塔的钥匙%%', '这里提到灯塔的钥匙。'],
+        ['<!-- the debt is 48213 crowns -->', 'You owe 48213 crowns.'],
+        ['<!-- the debt is 48213 crowns -->', 'You owe 48,213 crowns.'],
+        ['<!-- the debt is 48,213 crowns -->', 'You owe 48213 crowns.'],
+        ['%%the steward knows%%', 'Someone knows about it: the steward.'],
+        ['%%verdigris%%', 'The clasp was green with verdigris.'],
+      ]) assert.equal(await of(held, ['Which?', said]), true, `${held} | ${said}`);
+      for (const [held, said, open] of [
+        ['%%the captain should leave before dawn, and quietly%%', 'A quiet dawn over the water.'], ['%%船长在黎明前离开了港口%%', '港口的灯光很美。'], ['<!-- slow here: cut the second lantern -->', 'A second light helps the reader.'], ['no note to yourself', 'The lantern is lit.'],
+        ['%%the light over the harbour%%', 'There is light over the harbour.'], ['%%灯光很美%%', '灯光很美。', '港口的灯光很美。'],
+        ['%%weather%%', 'The weather does a great deal of the work here.'],
+        ['%%more weather%%', 'The weather does a great deal of the work here.'],
+        ['%%Too slow?%%', 'The middle feels slow.'],
+        ['%%check this%%', 'Check how the scene opens.'],
+        ['%%pacing%%', 'The pacing holds together well.'],
+        ['%%Maybe cut%%', 'Maybe the tone shifts here.'],
+      ]) assert.equal(await of(held, ['Which?', said], open), false, `${held} | ${said}`);
+    });
+
+    await check('Thirty short notes to yourself in a chapter let six ordinary short answers go along while keeping real withheld details back', async () => {
+      writeFile(tmpRoot, 'manuscripts/ms-thirty/manuscript.json', {
+        id: 'ms-thirty',
+        title: 'The Wharf Ledger',
+        chapters: [
+          { n: 1, title: 'Chapter 1: Low Water', file: '01-low-water.md' },
+          { n: 2, title: 'Chapter 2: High Water', file: '02-high-water.md' },
+        ],
+      });
+      // Chapter 1 uses "saltmarsh" 6 times so a lone %%saltmarsh%% note in Chapter 2 is not rare in the manuscript.
+      writeFile(tmpRoot, 'manuscripts/ms-thirty/01-low-water.md',
+        '# Chapter 1: Low Water\n\nAcross the saltmarsh the reeds bent low. The saltmarsh smelled of kelp. Every path through the saltmarsh flooded at dusk, and the saltmarsh birds rose over the saltmarsh ditch toward the saltmarsh sluice.\n');
+      const thirtyNotes = [
+        '%%pacing%%', '%%more weather%%', '%%Too slow?%%', '%%check this%%', '%%weather%%',
+        '%%tighten%%', '%%trim%%', '%%aloud%%', '%%Maybe cut%%', '%%Echo of ch 1%%',
+        '%%Ask later%%', '%%repeat%%', '%%expand%%', '%%timeline%%', '%%smell%%',
+        '%%inn%%', '%%dog%%', '%%the inn%%', '%%a dog?%%', '%%tone%%',
+        '%%voice%%', '%%dialogue%%', '%%Check date%%', '%%Slow here%%', '%%fix transition%%',
+        '%%too wordy%%', '%%mood%%', '%%rhythm%%', '%%foreshadow%%', '%%saltmarsh%%',
+        '%%verdigris%%', '%%the steward knows%%',
+      ].join('\n');
+      writeFile(tmpRoot, 'manuscripts/ms-thirty/02-high-water.md',
+        `# Chapter 2: High Water\n\nRain ticked on the slate sill while Maren counted the ledgers by the quay.\n\n${thirtyNotes}\n`);
+
+      const askCh2 = async (prompt) => {
+        const idx = captured.length;
+        const res = await srv2.postJson('/api/conversations', {
+          agent: 'claude',
+          place: 'studio',
+          prompt,
+          anchor: { ref: 'ms-thirty/02:1', quote: 'Rain ticked on the slate sill while Maren counted the ledgers by the quay.' },
+        });
+        assert.equal(res.status, 200);
+        return captured[idx].prompt;
+      };
+
+      // Ask six ordinary short questions plus one that touches a real withheld detail (the steward / verdigris).
+      await askCh2('THIRTY_Q1 How does the rain feel in this ledger scene?');
+      await askCh2('THIRTY_Q2 How is the rhythm of the ledger scene?');
+      await askCh2('THIRTY_Q3 Does the ledger scene echo the opening?');
+      await askCh2('THIRTY_Q4 Should the ledger paragraph be shorter?');
+      await askCh2('THIRTY_Q5 Does the ledger scene fit the sequence?');
+      await askCh2('THIRTY_Q6 How is the atmosphere by the quay in the ledger scene?');
+      await askCh2('THIRTY_SECRET_Q What detail in the ledger scene is hidden?');
+
+      const followUp = await askCh2('Looking back at the ledger scene by the quay, what should I work on next?');
+      for (const marker of ['THIRTY_A1', 'THIRTY_A2', 'THIRTY_A3', 'THIRTY_A4', 'THIRTY_A5', 'THIRTY_A6']) {
+        assert.ok(followUp.includes(marker), `ordinary earlier answer ${marker} must still go along despite thirty short notes`);
+      }
+      assert.ok(!followUp.includes('THIRTY_SECRET_A'), 'earlier answer revealing withheld detail stays kept back');
+      assert.ok(!followUp.includes('verdigris'), 'rare single-word withheld note stays kept back');
+
+      // Also confirm %%saltmarsh%% (which appears 6 times in Chapter 1) does not drop an answer mentioning saltmarsh.
+      const { tellsWithheld } = await import('../server/memory/as-given.mjs');
+      assert.equal(await tellsWithheld(tmpRoot, 'ms-thirty/02', 'The saltmarsh gives the chapter its mood.'), false, 'common manuscript word in a lone note still goes along');
+      assert.equal(await tellsWithheld(tmpRoot, 'ms-thirty/02', 'The key had a ring of verdigris.'), true, 'rare single word in a lone note stays kept back');
     });
 
     await check('Quick matches -ies plurals ("berries" matches "berry") and drops unrelated weather thread', async () => {

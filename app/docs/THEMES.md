@@ -2,6 +2,7 @@
 
 A theme is how Alexandria looks and feels. The skeleton is where things are and how you move.
 A theme may change everything about the first and nothing about the second.
+A theme changes how a thing is dressed, never what it is.
 
 A theme is a folder, `ui/themes/<id>/`, with two files (more if it wants them: `theme.js` can import its neighbours):
 
@@ -123,8 +124,8 @@ A slot that throws, or is missing, falls back to the skeleton's plain version. O
 `js/stand.js` says where the books go, at any number and in any window; you say what one looks like. Its first lines list every option.
 
 - **`kit.stand`**: books that stand. Up to six face you, then one row, then a case of rows, then a case that scrolls. You colour a book in `dress(book, w, b, look)` and draw the shelf in `row(at, look)`; `bend` makes the shelf an arc (Paper Engine).
-- **`kit.grid`**: one drawing for each book, in equal cells as large as the room allows (Habitus, Fair Sheet, Selvedge, Tacet, Glossa, Proof). `draw(w, b, look)` returns what is in a cell of `b.w` by `b.h`; `kit.fitTitle` finds the largest size at which a title fits.
-- Say what a book is by what is true of it: its length, its kind, how far you have read, how much you have marked. Never by chance alone.
+- **`kit.grid`**: one framed book cover per cell, as large as the room allows (Progressive Proof). `draw(w, b, look)` returns what is in a cell of `b.w` by `b.h`; `kit.fitTitle` finds the largest size at which a title fits.
+- Every book on a shelf must look like a book, with a readable title. Say what a book is by what is true of it: its length, its kind, how far you have read, how much you have marked. Never by chance alone.
 - `node tests/ui-shelves.mjs <theme>` looks at 3, 10, 80 and 500 books in two windows: nothing may overlap, be cut or be out of sight.
 
 ### Things the skeleton does, so a theme must not

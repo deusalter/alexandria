@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { isSyncedFolder } from '../check/files.mjs';
 import { atomicWriteJson, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
-import { detectCloudPlaceholder, detectGitConflictMarkers, parseConflictFilename } from './names.mjs';
+import { detectCloudPlaceholder, detectGitConflictMarkers, unwrapConflictFilename } from './names.mjs';
 
 export const ARCHIVE_META_REL = 'archive.json';
 export const SETTINGS_ARRIVING_MESSAGE = 'The settings of this archive are still arriving.';
@@ -33,7 +33,7 @@ function archiveKey(archiveDir) {
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 }
 
-function localMarkerKey(archiveDir) {
+export function localMarkerKey(archiveDir) {
   const base = archiveKey(archiveDir);
   return crypto
     .createHash('sha256')
@@ -148,7 +148,7 @@ function readArchiveMetaStateSync(base) {
     }
     const isMain = name === ARCHIVE_META_NAME;
     const isCopy = !isMain && name.toLowerCase().endsWith('.json')
-      && parseConflictFilename(name, beside, { allowAmbiguous: true })?.originalName === ARCHIVE_META_NAME;
+      && unwrapConflictFilename(name, beside, { allowAmbiguous: true })?.originalName === ARCHIVE_META_NAME;
     if (!isMain && !isCopy) continue;
     try {
       const parsed = JSON.parse(fsSync.readFileSync(abs, 'utf8').replace(/^\uFEFF/, ''));
@@ -187,7 +187,7 @@ export async function readArchiveMetaState(archiveDir) {
     }
     const isMain = name === ARCHIVE_META_NAME;
     const isCopy = !isMain && name.toLowerCase().endsWith('.json')
-      && parseConflictFilename(name, beside, { allowAmbiguous: true })?.originalName === ARCHIVE_META_NAME;
+      && unwrapConflictFilename(name, beside, { allowAmbiguous: true })?.originalName === ARCHIVE_META_NAME;
     if (!isMain && !isCopy) continue;
     try {
       const raw = await fs.readFile(abs, 'utf8');
@@ -258,7 +258,7 @@ function inspectRulesDirSync(base) {
     }
     const isMain = name === RULES_NAME;
     const isCopy = !isMain && name.toLowerCase().endsWith('.json')
-      && parseConflictFilename(name, beside, { allowAmbiguous: true })?.originalName === RULES_NAME;
+      && unwrapConflictFilename(name, beside, { allowAmbiguous: true })?.originalName === RULES_NAME;
     if (!isMain && !isCopy) continue;
     try {
       const raw = fsSync.readFileSync(abs, 'utf8').replace(/^\uFEFF/, '');
@@ -313,7 +313,7 @@ async function inspectRulesDir(base) {
     }
     const isMain = name === RULES_NAME;
     const isCopy = !isMain && name.toLowerCase().endsWith('.json')
-      && parseConflictFilename(name, beside, { allowAmbiguous: true })?.originalName === RULES_NAME;
+      && unwrapConflictFilename(name, beside, { allowAmbiguous: true })?.originalName === RULES_NAME;
     if (!isMain && !isCopy) continue;
     try {
       const raw = (await fs.readFile(abs, 'utf8')).replace(/^\uFEFF/, '');
