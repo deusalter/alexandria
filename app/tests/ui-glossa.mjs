@@ -9,7 +9,10 @@ const srv = await startRealServer(), browser = await launchBrowser();
 const BOOKS = [['Phaedrus', 'Plato', 'c. 370 BC'], ['On the Origin of Species by Means of Natural Selection', 'Charles Darwin', '1859'], ['Ő', 'Žofie Příhodová-Šťastná and Jean-François Désiré de la Rochefoucauld-Liancourt', '1874'], ['Études', 'Mary Wollstonecraft Shelley', '1818'], ['Moby-Dick', 'Herman Melville', '1851']];
 
 try {
-  await importEpubApi(srv.baseUrl, createSampleEpub(), 'soundings.epub');
+  const { work: importedWork } = await importEpubApi(srv.baseUrl, createSampleEpub(), 'soundings.epub');
+  const { texts: importedTexts } = await (await fetch(`${srv.baseUrl}/api/works/${importedWork.id}/texts?include=blocks`, { headers: srv.headers })).json();
+  const t0 = importedTexts[0], b0 = t0.blocks.find((b) => b.kind === 'p' && b.text.length > 20);
+  await fetch(`${srv.baseUrl}/api/annotations`, { method: 'POST', headers: { ...srv.headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ textId: t0.id, block: b0.id, start: 0, end: 24, quote: b0.text.slice(0, 24), note: 'Gloss in the margin.', kind: 'note' }) });
   const corpus = await (await fetch(`${srv.baseUrl}/api/corpus.js`, { headers: srv.headers })).text();
   const body = corpus + `;(() => { const A = ALEXANDRIA, one = A.works[0], get = A.get, more = ${JSON.stringify(BOOKS)}.map(([title, author, yearLabel], i) => ({ ...one, id: i ? 'w' + i : 'ms-w0', title, short: '', author, authorSort: author, yearLabel })); A.works.push(...more); A.get = (id) => more.find((w) => w.id === id) || get(id); })();`;
   const open = async (width, height, at) => {
@@ -57,6 +60,36 @@ try {
     const night = await page.evaluate(() => { const cs = getComputedStyle(document.documentElement); return [cs.getPropertyValue('--act').trim(), cs.getPropertyValue('--on-act').trim()]; });
     equal(night, ['#A8321C', '#F5F1E6'], 'night vermilion action tokens');
     await page.context().close();
+  });
+  await runner.check('book page keeps unboxed glossed hierarchy (larger quote, smaller glosses, double rule, content-hugging margin) at >= 4.5:1 day and night', async () => {
+    for (const light of ['day', 'night']) {
+      const page = await open(1440, 900, `library/${importedWork.id}/details`);
+      if (light === 'night') { await page.evaluate(() => window.AX.toggleLight()); await page.waitForFunction(() => document.documentElement.dataset.light === 'night'); }
+      await page.waitForSelector('.book-sheet .bs-focus-quote');
+      const res = await page.evaluate(() => {
+        const pen = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+        const lum = (c) => { pen.clearRect(0, 0, 1, 1); pen.fillStyle = c; pen.fillRect(0, 0, 1, 1); return [...pen.getImageData(0, 0, 1, 1).data].slice(0, 3).map((v) => { v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }).reduce((s, v, i) => s + v * [.2126, .7152, .0722][i], 0); };
+        const cr = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return +((x + .05) / (y + .05)).toFixed(2); };
+        const ground = getComputedStyle(document.body).backgroundColor;
+        const margin = getComputedStyle(document.querySelector('.bs-margin'));
+        const quote = getComputedStyle(document.querySelector('.bs-focus-quote'));
+        const note = getComputedStyle(document.querySelector('.bs-focus-note'));
+        const low = [];
+        for (const el of document.querySelectorAll('.bs-title, .bs-by, .bs-tab, .bs-focus-quote, .bs-focus-note, .bs-pg, .bs-snip, .bs-note')) {
+          const r = el.getBoundingClientRect(); if (!r.width || !r.height) continue;
+          const c = cr(getComputedStyle(el).color, ground);
+          if (c < 4.5) low.push(`${el.className}:${c}`);
+        }
+        return {
+          unboxed: margin.backgroundColor === 'rgba(0, 0, 0, 0)' && parseFloat(margin.borderTopWidth) === 0 && parseFloat(margin.borderLeftWidth) >= 1,
+          hugs: margin.alignSelf === 'start',
+          hierarchy: parseFloat(quote.fontSize) > parseFloat(note.fontSize) + 4,
+          low,
+        };
+      });
+      equal([res.unboxed, res.hugs, res.hierarchy, res.low], [true, true, true, []], `Glossa book page (${light})`);
+      await page.context().close();
+    }
   });
 
 } finally { await browser.close(); await srv.stop?.(); }
