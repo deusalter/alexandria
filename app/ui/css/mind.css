@@ -659,12 +659,16 @@ html[data-theme=legenda] .skill-list button:not([aria-selected=true]) span:last-
 .ns-bl .mg-say { color: var(--ink-soft); }
 /* a note */
 .ns-body .is-name { display: none; } /* a first heading that only repeats the name above it */
-.ns { padding: var(--s-6) var(--s-6) var(--s-7); }
+.ns { padding: calc(var(--s-6) + var(--ns-find-h, 0px)) var(--s-6) var(--s-7); transition: padding-top var(--m-2, 180ms) var(--ease, ease); }
+.ns.no-find-slide { transition: none; }
 .ns::highlight(note-find) { background-color: color-mix(in srgb, var(--accent) 24%, transparent); }
 .ns::highlight(note-find-here) { background-color: color-mix(in srgb, var(--accent) 44%, transparent); text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 1.5px; text-underline-offset: .18em; }
 .nt-leaf { position: relative; }
 .ns-find { position: absolute; top: 0; left: 0; right: 0; z-index: 4; }
 .ns-find[hidden] { display: none; }
+@keyframes ns-find-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+.ns-find:not([hidden]) { animation: ns-find-in var(--m-2, 180ms) var(--ease, ease) both; }
+@media (prefers-reduced-motion: reduce) { .ns { transition: none; } .ns-find:not([hidden]) { animation: none; } }
 .ns-find-bar { padding: var(--s-2) var(--s-6); background: var(--leaf); border-bottom: 1px solid color-mix(in srgb, var(--rule) 75%, transparent); }
 .ns-find-in { display: flex; align-items: center; gap: var(--s-1); max-width: calc(640 * var(--u)); }
 .ns-find-input { flex: 1 1 auto; min-width: 0; border-bottom-color: transparent; }

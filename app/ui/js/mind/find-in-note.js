@@ -100,6 +100,7 @@ export function attachNoteFind(scroll, body) {
   let jumped = false;
   let was = null;
   let wait = 0;
+  let pad = 0;
 
   const field = h('input', {
     type: 'text',
@@ -232,14 +233,27 @@ export function attachNoteFind(scroll, body) {
   function show() {
     const picked = pickedText(body.el);
     if (!open) {
+      const topBefore = scroll.scrollTop;
+      const atTop = topBefore <= 2;
       was = {
-        scrollTop: scroll.scrollTop,
+        scrollTop: topBefore,
         caret: body.at,
         active: document.activeElement,
       };
       jumped = false;
       open = true;
       bar.hidden = false;
+      pad = Math.ceil(barInner.getBoundingClientRect().height);
+      if (atTop) {
+        scroll.classList.remove('no-find-slide');
+        scroll.style.setProperty('--ns-find-h', `${pad}px`);
+      } else {
+        scroll.classList.add('no-find-slide');
+        scroll.style.setProperty('--ns-find-h', `${pad}px`);
+        void scroll.offsetHeight;
+        scroll.scrollTop = topBefore + pad;
+        requestAnimationFrame(() => scroll.classList.remove('no-find-slide'));
+      }
     }
     if (picked) field.value = picked;
     field.focus({ preventScroll: true });
@@ -256,11 +270,23 @@ export function attachNoteFind(scroll, body) {
     matches = [];
     current = -1;
     clearHighlights();
+    const prevPad = pad;
+    pad = 0;
     const keepTop = scroll.scrollTop;
     const prev = was;
     const stayedPut = !jumped;
+    const endAtTop = stayedPut && prev ? prev.scrollTop <= 2 : keepTop <= 2;
     was = null;
     jumped = false;
+    if (endAtTop && keepTop <= 2) {
+      scroll.classList.remove('no-find-slide');
+      scroll.style.setProperty('--ns-find-h', '0px');
+    } else {
+      scroll.classList.add('no-find-slide');
+      scroll.style.setProperty('--ns-find-h', '0px');
+      void scroll.offsetHeight;
+      requestAnimationFrame(() => scroll.classList.remove('no-find-slide'));
+    }
     if (stayedPut && prev) {
       if (prev.caret != null) body.back(prev.caret);
       else if (prev.active && prev.active.isConnected && prev.active !== document.body) prev.active.focus({ preventScroll: true });
@@ -268,7 +294,7 @@ export function attachNoteFind(scroll, body) {
       scroll.scrollTop = prev.scrollTop;
     } else {
       body.el.focus({ preventScroll: true });
-      scroll.scrollTop = keepTop;
+      scroll.scrollTop = keepTop <= 2 ? 0 : Math.max(0, keepTop - prevPad);
     }
   }
 
@@ -305,6 +331,9 @@ export function attachNoteFind(scroll, body) {
       clearTimeout(wait);
       if (open) clearHighlights();
       open = false;
+      pad = 0;
+      scroll.style.removeProperty('--ns-find-h');
+      scroll.classList.remove('no-find-slide');
       bar.remove();
     },
   };

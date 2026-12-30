@@ -37,10 +37,25 @@ try {
     await page.goto(`${srv.baseUrl}/#human-memory/n/Harbour/Tide%20Log.md`, { waitUntil: 'domcontentloaded' });
     await page.locator('.sheet .md-block').first().waitFor({ state: 'visible', timeout: 10000 });
 
-    // 1. Open with Ctrl+F, type "harbour" -> quiet bar shows count and highlights all 5 hits (including folded callout title + body).
+    // 1. Open with Ctrl+F at top of note -> note shifts down so title clears the find rule, and highlights all 5 hits.
+    const titleTopClosed = await page.evaluate(() => document.querySelector('.ns-title')?.getBoundingClientRect().top || 0);
     await page.keyboard.press('Control+f');
     const findInput = page.locator('.ns-find-input');
     await findInput.waitFor({ state: 'visible', timeout: 5000 });
+    await page.waitForFunction(closed => {
+      const bar = document.querySelector('.ns-find-bar')?.getBoundingClientRect();
+      const title = document.querySelector('.ns-title')?.getBoundingClientRect();
+      return Boolean(bar && title && title.top >= closed + bar.height - 4);
+    }, titleTopClosed, { timeout: 5000 });
+    const titleTopOpen = await page.evaluate(() => ({
+      titleTop: document.querySelector('.ns-title')?.getBoundingClientRect().top || 0,
+      barBottom: document.querySelector('.ns-find-bar')?.getBoundingClientRect().bottom || 0,
+      barHeight: document.querySelector('.ns-find-bar')?.getBoundingClientRect().height || 0,
+    }));
+    assert.ok(
+      titleTopOpen.titleTop >= titleTopClosed + titleTopOpen.barHeight - 4 && titleTopOpen.titleTop >= titleTopOpen.barBottom + 16,
+      `title should move clear below the find line: closed=${titleTopClosed}, open=${titleTopOpen.titleTop}, barBottom=${titleTopOpen.barBottom}, barHeight=${titleTopOpen.barHeight}`,
+    );
     await findInput.fill('harbour');
 
     await page.waitForFunction(
@@ -79,22 +94,49 @@ try {
     await page.keyboard.press('Enter');
     await page.waitForFunction(() => document.querySelector('.ns-find-count')?.textContent?.trim() === '1 of 5');
 
-    // 5. Step to 2 of 5, press Esc -> find line closes, highlights clear, and scroll stays right at match 2.
+    // 5. Step to 2 of 5, press Esc -> find line closes, highlights clear, and the match stays right where it was on screen.
     await page.keyboard.press('Enter');
     await page.waitForFunction(() => document.querySelector('.ns-find-count')?.textContent?.trim() === '2 of 5');
-    const beforeEsc = await page.evaluate(() => document.querySelector('.ns')?.scrollTop || 0);
+    const match2 = page.locator('.sheet .md-block', { hasText: 'A second harbour lantern' });
+    const match2TopBeforeEsc = await match2.evaluate(el => el.getBoundingClientRect().top);
     await page.keyboard.press('Escape');
     await findInput.waitFor({ state: 'hidden', timeout: 5000 });
     const afterEsc = await page.evaluate(() => ({
-      scrollTop: document.querySelector('.ns')?.scrollTop || 0,
       hasAll: CSS.highlights?.has('note-find') || false,
       hasHere: CSS.highlights?.has('note-find-here') || false,
       hash: location.hash,
     }));
-    assert.ok(Math.abs(afterEsc.scrollTop - beforeEsc) <= 2, `Esc jumped scroll: ${beforeEsc} -> ${afterEsc.scrollTop}`);
+    const match2TopAfterEsc = await match2.evaluate(el => el.getBoundingClientRect().top);
+    assert.ok(
+      Math.abs(match2TopAfterEsc - match2TopBeforeEsc) <= 2,
+      `Esc moved the viewed paragraph on screen: ${match2TopBeforeEsc} -> ${match2TopAfterEsc}`,
+    );
     assert.equal(afterEsc.hasAll, false, 'highlights must clear on Esc');
     assert.equal(afterEsc.hasHere, false, 'active highlight must clear on Esc');
     assert.ok(afterEsc.hash.includes('Tide%20Log.md'), 'Esc must not leave the note');
+
+    // 5b. Opening Ctrl+F while scrolled further down keeps the viewed word in place too.
+    await page.keyboard.press('Control+f');
+    await findInput.waitFor({ state: 'visible', timeout: 5000 });
+    const match2TopWhileOpen = await match2.evaluate(el => el.getBoundingClientRect().top);
+    assert.ok(
+      Math.abs(match2TopWhileOpen - match2TopAfterEsc) <= 2,
+      `Opening Ctrl+F while scrolled down shifted the viewed paragraph: ${match2TopAfterEsc} -> ${match2TopWhileOpen}`,
+    );
+    await page.keyboard.press('Escape');
+    await findInput.waitFor({ state: 'hidden', timeout: 5000 });
+
+    // 5c. Returning to top and closing Find restores the title back to its resting top.
+    await page.evaluate(() => { document.querySelector('.ns').scrollTop = 0; });
+    await page.keyboard.press('Control+f');
+    await findInput.waitFor({ state: 'visible', timeout: 5000 });
+    await page.keyboard.press('Escape');
+    await findInput.waitFor({ state: 'hidden', timeout: 5000 });
+    await page.waitForFunction(
+      expected => Math.abs((document.querySelector('.ns-title')?.getBoundingClientRect().top || 0) - expected) <= 2,
+      titleTopClosed,
+      { timeout: 5000 },
+    );
 
     // 6. Accent-insensitive match ("cafe" finds "café") and "Not in it" for missing words.
     await page.keyboard.press('Control+f');
