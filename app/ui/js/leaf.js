@@ -190,11 +190,14 @@ export function openLeaf(o = {}) {
 
   function viewportEdges() {
     const hs = headSpace();
+    const footEl = document.querySelector('.reading-host > .read-foot:not([hidden])');
+    const footRect = footEl ? footEl.getBoundingClientRect() : null;
+    const footCap = footRect && footRect.height > 0 ? Math.floor(footRect.top - 8) : innerHeight - EDGE;
     return {
       left: Math.max(EDGE, hs.left ? hs.left + 8 : EDGE),
       right: innerWidth - EDGE,
       top: Math.max(EDGE, hs.top ? hs.top + 6 : EDGE),
-      bottom: innerHeight - EDGE,
+      bottom: Math.min(innerHeight - EDGE, footCap),
     };
   }
 
