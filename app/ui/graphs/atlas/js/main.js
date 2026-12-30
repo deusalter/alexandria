@@ -1081,7 +1081,7 @@ async function begin() {
     revert: () => { undoOrder.length = 0; userHistory.length = 0; return arranged.revert(); },
     untouched: () => arranged.untouched(),
     atlas: {
-      nodes, lands, landOf, cam, to, names, size, arranged, landMenu,
+      nodes, edges, lands, landOf, lit, litGoal, cam, to, names, size, arranged, landMenu,
       openLandMenu: (k, x, y) => openLandMenuAt(k, x, y, canvas),
       userAtlas: () => cloneUser(),
       get at() { return at; }, get moving() { return moving; }, get travels() { return travels; }, X, Y, noteAt, landAt,
