@@ -3,7 +3,6 @@
 // or one of your notes, to read and to write in (js/mind/note-beside.js), or one of your questions, with the passages
 // under it (desk/asked.js).
 import { h } from '../reader/set.js';
-import { mount as openReader } from '../reader/index.js';
 import { pattern } from '../reader/book.js';
 import { rangeOf } from '../reader/offsets.js';
 import { altKey, keyed } from '../js/commands.js';
@@ -46,10 +45,13 @@ export function makeBeside(o) {
 
   // In the pane the book has type and a place of its own; its marks and bookmarks are the book's.
   const own = { type: 'type.beside', 'last.reader': 'last.beside', visiting: 'visiting.beside' }, store = { get: (k, d) => k === 'type' ? { ...o.store.get('type', {}), size: 18, chars: 60, turned: false, ...o.store.get(own.type, {}) } : o.store.get(own[k] || k, d), set: (k, v) => o.store.set(own[k] || k, v), change: (k, to) => o.store.change(own[k] || k, to) };
+  let readerModule = null;
   async function read(id, to, focusChoose = true) {
     leave(); const work = o.ctx.A.get(id); if (!work) { choose(typeof focusChoose === 'function' ? focusChoose() : focusChoose); return false; } name.textContent = work.title; const mine = last = ++asked;
+    const mod = (readerModule ??= import('../reader/index.js'));
     for (let i = 0; i < 2 && !o.ctx.A.isWorkTextsLoaded(work.id); i++) try { await o.ctx.A.loadWorkTexts(work.id); }   // twice: the archive may have been read again meanwhile
      catch (e) { if (mine === asked && open) place.replaceChildren(o.ctx.stuck(e.message, () => read(id))); return false; }
+    const { mount: openReader } = await mod;
     if (mine !== asked || !open) return false;   // another book, or none, in the meantime
     const kept = o.store.get('place.' + work.id, null); reader = openReader(place, { arg: to?.text || kept?.textId || work.id, query: new URLSearchParams(), state: to ? { block: to.block, at: to.start } : kept?.block ? { block: kept.block, at: kept.at } : null, visit: !!to }, { ...o.ctx, store, ask: null, opened: (P) => P.col.setAttribute('aria-label', [work.title, P.title].filter(Boolean).join(', ')), replace() {}, quiet() {}, furniture() {}, glosses: () => [], tuned: () => ({}), notesUnder: () => true, quote: (q) => { aside(); o.quote({ ...q, work }); } });
     return true;
@@ -117,22 +119,48 @@ export function makeBeside(o) {
           m.found(q).catch(() => []),
         ]);
         const seen = new Set(), firstList = [], otherList = [];
+        const bookByPath = new Map(book.notes.map((x) => [String(x.note || '').toLowerCase(), x]));
         const addTo = (arr, item, own) => {
           const k = String(item.note || '').toLowerCase();
           if (!k || seen.has(k)) return;
           seen.add(k);
-          arr.push(own ? { ...item, own: true } : item);
+          const merged = own && bookByPath.has(k) ? bookByPath.get(k) : item;
+          arr.push(own ? { ...merged, own: true } : merged);
         };
         for (const x of forChap) addTo(firstList, x, true);
         if (!q) {
+          for (const x of rest) if (inRoots(x.note, book.folders)) addTo(firstList, x, true);
           for (const x of book.notes) addTo(firstList, x, true);
-          for (const x of rest) addTo(inRoots(x.note, book.folders) ? firstList : otherList, x, inRoots(x.note, book.folders));
+          for (const x of rest) if (!inRoots(x.note, book.folders)) addTo(otherList, x, false);
         } else if (q.startsWith('#')) {
           for (const x of rest) { const own = inRoots(x.note, book.folders); addTo(own ? firstList : otherList, x, own); }
         } else {
+          const terms = ql.split(/\s+/).filter(Boolean);
+          const rank = (x) => {
+            const nl = String(x.name || '').toLowerCase();
+            if (nl === ql) return 0;
+            if (nl.startsWith(ql)) return 1;
+            if (nl.includes(ql)) return 2;
+            if (terms.length > 1 && terms.every((t) => nl.includes(t))) return 3;
+            const loc = `${x.by || ''} ${x.folder || ''}`.toLowerCase();
+            if (loc.includes(ql) || (terms.length > 1 && terms.every((t) => `${nl} ${loc}`.includes(t)))) return 4;
+            const allText = `${nl} ${loc} ${String(x.opening || '').toLowerCase()}`;
+            if (allText.includes(ql) || (terms.length > 1 && terms.every((t) => allText.includes(t)))) return 5;
+            return 6;
+          };
+          const ownHits = [];
           for (const x of book.notes) {
-            if (`${x.name} ${x.by} ${x.folder} ${x.opening}`.toLowerCase().includes(ql)) addTo(firstList, x, true);
+            const r = rank(x);
+            if (r < 6) ownHits.push([r, x]);
           }
+          ownHits.sort((a, b) => a[0] - b[0]);
+          for (const [r, x] of ownHits) if (r <= 3) addTo(firstList, x, true);
+          for (const x of rest) {
+            const own = inRoots(x.note, book.folders);
+            const nl = String(x.name || '').toLowerCase();
+            if (own && (nl.includes(ql) || (terms.length > 1 && terms.every((t) => nl.includes(t))))) addTo(firstList, x, true);
+          }
+          for (const [r, x] of ownHits) if (r > 3) addTo(firstList, x, true);
           for (const x of rest) { const own = inRoots(x.note, book.folders); addTo(own ? firstList : otherList, x, own); }
         }
         if (firstList.length && otherList.length) otherList[0] = { ...otherList[0], split: true };

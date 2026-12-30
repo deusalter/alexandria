@@ -83,7 +83,19 @@ const paragraphs = (text) =>
     .filter(Boolean)
     .map((p) => h('p', { html: md(p).replace(/\n/g, '<br>') }));
 
-const firstWords = (text, n = 22) => lead(String(text || '').replace(/\s+/g, ' ').trim(), n).lead;
+const plainMarkdown = (text) =>
+  String(text || '')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/^\s*(?:(?:#{1,6}|[>*+-]|\d+\.)\s+)+/gm, '')
+    .replace(/(\*\*|__|~~)(.*?)\1/g, '$2')
+    .replace(/(`+)([^`]+)\1/g, '$2')
+    .replace(/(^|[^\w])(\*|_)([^*_\n]+)\2(?=$|[^\w])/g, '$1$3')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+const firstWords = (text, n = 22) => lead(plainMarkdown(text), n).lead;
 const cleanText = (s) => String(s || '').replace(/\u00ad/g, '');
 const normPassage = (s) => cleanText(s).replace(/\s+/g, ' ').trim();
 const shutName = (ref) => (ref.startsWith('note:') ? ref.slice(5).split('/').at(-1).replace(/\.md$/i, '') : A.get(ref) ? A.label(ref) : 'This');
@@ -274,7 +286,7 @@ export function openExplain(opts = {}) {
   const viewTop = boxNow ? boxNow.top : 12;
   const viewBottom = boxNow ? boxNow.bottom : window.innerHeight - 12;
   const otherMarginEls = marginEl
-    ? [...marginEl.children].filter((el) => !el.hidden && (!saved?.id || el.dataset?.explain !== saved.id))
+    ? [...marginEl.children].filter((el) => !el.hidden && (!existingSaved?.id || el.dataset?.explain !== existingSaved.id))
     : [];
   const inViewMarginEls = spread
     ? otherMarginEls
@@ -284,7 +296,25 @@ export function openExplain(opts = {}) {
       });
   const marginCrowded = Boolean(marginEl && (marginEl.classList.contains('brim') || inViewMarginEls.length >= 3));
   const useLeaf = !P || !flow || marginW < minMargin || marginCrowded || (flow.type.turned && !spread);
-  const isNarrowMargin = () => !session.leaf && marginW < Math.round(260 * scale);
+  const isNarrowMargin = () => (session.leaf ? session.leaf.el.classList.contains('is-narrow') : marginW < Math.round(260 * scale));
+  const visibleReadingRectsOf = (page) => {
+    if (!page?.col) return [];
+    const c = page.col.getBoundingClientRect();
+    const l = Math.max(0, c.left), r = Math.min(window.innerWidth, c.right);
+    const t = Math.max(0, c.top), b = Math.min(window.innerHeight, c.bottom);
+    const out = [];
+    for (const el of page.col.querySelectorAll('[data-block], .text-head')) {
+      if (el.matches('.shut')) continue;
+      for (const rect of el.getClientRects()) {
+        if (rect.width > 4 && rect.height > 4 && rect.right > l + 1 && rect.left < r - 1 && rect.bottom > t + 1 && rect.top < b - 1) {
+          const rl = Math.max(l, rect.left), rr = Math.min(r, rect.right);
+          const rt = Math.max(t, rect.top), rb = Math.min(b, rect.bottom);
+          if (rr - rl > 4 && rb - rt > 4) out.push({ left: rl, right: rr, top: rt, bottom: rb, width: rr - rl, height: rb - rt });
+        }
+      }
+    }
+    return out;
+  };
 
   const session = {
     id: existingSaved?.id || null,
@@ -955,6 +985,10 @@ export function openExplain(opts = {}) {
       host,
       anchor: anchorFn,
       bounds: boundsFn,
+      preferMargin: Boolean(spread),
+      marginRects: spread ? () => visibleReadingRectsOf(P) : null,
+      preferFacing: Boolean(spread),
+      snapLines: true,
       label: 'Explanation',
       className: 'ex-leaf',
       agent: session.agent || undefined,

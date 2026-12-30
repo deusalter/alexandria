@@ -253,7 +253,8 @@ function pullState() {
   pulling = (async () => {
     let changed = false;
     try {
-      const asked = { ...keySeq }, onTheWay = new Set([...unsent, ...inFlight]);
+      const asked = { ...keySeq };
+      const onTheWay = new Set([...unsent, ...inFlight, ...Object.keys(deeds).filter(k => deeds[k]?.length)]);
       const res = await api('GET', '/api/state?meta=1');
       if (forgot || !res || typeof res.state !== 'object' || !res.state) return false;
       const fresh = res.state;
@@ -263,24 +264,29 @@ function pullState() {
       if (typeof meta.seq === 'number' && Number.isSafeInteger(meta.seq) && meta.seq > seqFloor) seqFloor = meta.seq;
       if (META.keys && typeof META.keys === 'object') Object.assign(META.keys, serverKeys);
       if (META.lists && typeof META.lists === 'object') Object.assign(META.lists, serverLists);
+      const localBusy = k => keySeq[k] !== asked[k] || onTheWay.has(k) || unsent.has(k) || inFlight.has(k);
       const allKeys = new Set([...Object.keys(memory), ...Object.keys(fresh)]);
       for (const k of allKeys) {
-        // What was set here while the answer was on its way is newer than the answer, and so is what the archive had not been told when it was asked.
-        if (FORBIDDEN.has(k) || onTheWay.has(k) || keySeq[k] !== asked[k] || unsent.has(k) || inFlight.has(k)) continue;
+        if (FORBIDDEN.has(k)) continue;
         if (deeds[k]?.length) {
           if (Array.isArray(fresh[k])) {
-            const nextList = laid(fresh[k], serverLists[k], deeds[k]).list;
-            if (JSON.stringify(memory[k]) !== JSON.stringify(nextList)) changed = true;
-            memory[k] = nextList;
+            const merged = laid(fresh[k], serverLists[k], deeds[k]).list;
+            if (JSON.stringify(memory[k]) !== JSON.stringify(merged)) {
+              memory[k] = merged;
+              changed = true;
+            }
           }
           continue;
         }
+        if (localBusy(k)) continue;
         const diskSeq = typeof serverKeys[k] === 'number' ? serverKeys[k] : 0;
         const localSeq = typeof keySeq[k] === 'number' ? keySeq[k] : 0;
-        if (localSeq > 0 && diskSeq < localSeq) continue;
+        if (localSeq > 0 && diskSeq > 0 && diskSeq < localSeq) continue;
         if (k in fresh) {
-          if (JSON.stringify(memory[k]) !== JSON.stringify(fresh[k])) changed = true;
-          memory[k] = fresh[k];
+          if (JSON.stringify(memory[k]) !== JSON.stringify(fresh[k])) {
+            memory[k] = fresh[k];
+            changed = true;
+          }
           if (diskSeq > 0) keySeq[k] = diskSeq;
         } else {
           delete memory[k];

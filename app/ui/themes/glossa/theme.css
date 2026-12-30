@@ -9,6 +9,8 @@ html[data-theme=glossa] {
   --ink-soft: #55514A;
   --rule: #BFB8A6;
   --accent: #9E2813;
+  --act: #8F2411;
+  --on-act: #F5F1E6;
   --ground-ink: #1B1A17;
   --ground-soft: #55514A;
 
@@ -78,6 +80,8 @@ html[data-theme=glossa][data-light=night] {
   --ink-soft: #A19A8B;
   --rule: #4A463D;
   --accent: #E8735A;
+  --act: #A8321C;
+  --on-act: #F5F1E6;
   --ground-ink: #CFC8B8;
   --ground-soft: #A19A8B;
 
@@ -147,17 +151,85 @@ html[data-theme=glossa] .selbar .k {
   opacity: .85;
 }
 
-/* ---------- SLOT: shelf — the catalogue ---------- */
-html[data-theme=glossa] .st-book { border-top: 1px solid var(--rule); padding-top: calc(8 * var(--u)); transition: color var(--m-1); }
-.gl-ti { display: block; font-family: "Newsreader", Georgia, serif; font-style: italic; line-height: 1.08; padding-top: .17em; /* for the accent of a capital */ } .st-book .gl-ti { display: flex; align-items: last baseline; box-sizing: content-box; } .st-book .gl-ti::before { content: "\200b"; width: 0; } .gl-ti > span { min-width: 0; max-width: 100%; }
-.gl-alone .gl-ti { padding: 0; } .gl-alone { width: max-content; min-width: min-content; max-width: 6em; font-size: calc(110 * var(--u)); text-wrap: balance; border-top: 1px solid var(--rule); padding-top: .16em; }
-.gl-au { display: flex; justify-content: space-between; gap: 1em; margin-top: calc(2 * var(--u)); font-size: var(--t-1); line-height: var(--l-1); color: var(--ground-soft); } .gl-au > * { white-space: nowrap; } .gl-au > span { overflow: hidden; text-overflow: ellipsis; } .gl-au i { font-style: normal; }
-.gl-far { position: absolute; left: 0; top: -1px; height: calc(2 * var(--u)); background: var(--ink); }
-html[data-theme=glossa] .st-book:hover { color: var(--accent); }
-html[data-theme=glossa] .st-book[aria-selected=true] { color: var(--accent); border-top-color: var(--accent); } html[data-theme=glossa] .st-book[aria-selected=true] .gl-far { background: var(--accent); }
-html[data-theme=glossa] .st-book[aria-selected=true]::before { content: ""; position: absolute; left: calc(-18 * var(--u)); top: -1px; bottom: calc(8 * var(--u)); width: calc(3 * var(--u)); background: var(--accent); }
-html[data-theme=glossa] .st-book.yours .gl-ti > span { font-family: var(--f-you); color: var(--p-you); }
-html[data-theme=glossa] .st-book.offered { border-top-style: dashed; } html[data-theme=glossa] .st-book.offered:not([aria-selected=true], :hover) { color: var(--ground-soft); }
+/* ---------- SLOT: shelf — commentary folio bindings ---------- */
+html[data-theme=glossa] .st-book {
+  background-color: var(--gl-bg, var(--leaf));
+  background-image: linear-gradient(90deg, rgba(255, 255, 255, .08) 0, transparent 14%, rgba(0, 0, 0, .14) 100%);
+  color: var(--gl-ink, var(--ink));
+  border: 1px solid color-mix(in srgb, var(--ink) 26%, transparent);
+  box-shadow: 2px 3px 6px rgba(20, 18, 14, .12);
+  transition: translate var(--m-2);
+}
+html[data-theme=glossa][data-light=night] .st-book {
+  border-color: rgba(207, 200, 184, .2);
+  box-shadow: 2px 4px 10px rgba(0, 0, 0, .42);
+}
+html[data-theme=glossa] .stand.live .st-stage > .st-book {
+  transition: transform var(--m-3) cubic-bezier(.3, .7, .2, 1), translate var(--m-2);
+}
+html[data-theme=glossa] .st-book.face:has(img) { background: var(--leaf); }
+html[data-theme=glossa] .gl-band-top,
+html[data-theme=glossa] .gl-band-bot {
+  position: absolute; left: calc(3 * var(--u)); right: calc(3 * var(--u)); height: calc(3 * var(--u));
+  pointer-events: none;
+  border-top: 1px solid var(--gl-trim, var(--accent));
+  border-bottom: 1px solid color-mix(in srgb, currentColor 28%, transparent);
+}
+html[data-theme=glossa] .gl-band-top { top: calc(3 * var(--u)); }
+html[data-theme=glossa] .gl-band-bot { bottom: calc(3 * var(--u)); }
+html[data-theme=glossa] .gl-rings {
+  position: absolute; inset: calc(10 * var(--u)); pointer-events: none;
+  border: 1px solid color-mix(in srgb, currentColor 34%, transparent);
+  outline: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  outline-offset: calc(-3 * var(--u));
+}
+html[data-theme=glossa] .st-spine { font-family: var(--f-text); font-weight: 400; }
+html[data-theme=glossa] .st-title { font-family: var(--f-text); font-style: italic; font-weight: 400; line-height: 1.1; }
+html[data-theme=glossa] .st-author { font-family: var(--f-label); opacity: .88; }
+html[data-theme=glossa] .st-book.yours .st-spine,
+html[data-theme=glossa] .st-book.yours .st-title { font-family: var(--f-you); }
+html[data-theme=glossa] .gl-far {
+  position: absolute; left: 0; bottom: 0; height: calc(3.5 * var(--u)); pointer-events: none;
+  background: var(--accent); z-index: 2;
+}
+html[data-theme=glossa] .gl-ribbon {
+  position: absolute; left: 50%; bottom: calc(-8 * var(--u)); margin-left: calc(-3.5 * var(--u));
+  width: calc(7 * var(--u)); height: calc(8 * var(--u)); pointer-events: none;
+  background: var(--accent);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 72%, 0 100%);
+}
+html[data-theme=glossa] .st-row .gl-ribbon { bottom: calc(-5 * var(--u)); height: calc(5 * var(--u)); width: calc(5.5 * var(--u)); margin-left: calc(-2.75 * var(--u)); }
+html[data-theme=glossa] .lib-stack :is(.gl-band-top, .gl-band-bot, .gl-ribbon) { display: none; }
+html[data-theme=glossa] .gl-shelf-rule {
+  position: absolute; left: 0; right: 0; height: calc(3 * var(--u));
+  border-top: 1px solid var(--ink);
+  border-bottom: 1px solid var(--rule);
+  opacity: .72;
+}
+html[data-theme=glossa] .st-book:hover { translate: 0 calc(-4 * var(--u)); }
+html[data-theme=glossa] .st-book[aria-selected=true] {
+  translate: 0 calc(-12 * var(--u)); z-index: 2;
+  outline: calc(2.5 * var(--u)) solid var(--accent); outline-offset: calc(1.5 * var(--u));
+}
+html[data-theme=glossa] .st-book.offered:not(.unknown, [aria-selected=true], :hover) {
+  background-color: color-mix(in srgb, var(--gl-bg, var(--leaf)) 26%, var(--ground));
+  background-image: none;
+  color: var(--ground-ink);
+  border-color: color-mix(in srgb, var(--ground-soft) 50%, transparent);
+  box-shadow: none;
+}
+html[data-theme=glossa] .st-book.offered:is([aria-selected=true], :hover):not(.unknown) {
+  background-color: var(--gl-bg, var(--leaf));
+  color: var(--gl-ink, var(--ink));
+}
+html[data-theme=glossa] .st-book.unknown {
+  background: transparent;
+  color: var(--ground-ink);
+  border: 1.5px dashed var(--ground-soft);
+  box-shadow: none;
+}
+html[data-theme=glossa] .st-book.unknown[aria-selected=true] { border-color: var(--accent); }
+html[data-theme=glossa] .st-group { margin-top: calc(4 * var(--u)); font-family: var(--f-text); font-style: italic; }
 
 /* ---------- SLOT: furniture — Talmudic ring hairlines ---------- */
 html[data-theme=glossa] .gl-furn-svg {
@@ -599,4 +671,178 @@ html[data-nav="left"][data-theme=glossa] #places :is(.place, .rail-morning).here
 html[data-nav="left"][data-theme=glossa] #places :is(.place, .rail-morning).here::after { display: none; }
 @media (forced-colors: active) {
   html[data-nav="left"][data-theme=glossa] #places :is(.place, .rail-morning).here::after { display: block; }
+}
+
+/* ── Finish pass: Swiss-Talmudic commentary craft across Studio, Search, Book, Sheets, Graph & Settings ── */
+html[data-theme=glossa] .primary {
+  box-shadow: inset 0 0 0 1px rgba(245, 241, 230, .24);
+}
+html[data-theme=glossa] .primary:hover {
+  background: color-mix(in srgb, var(--act) 86%, #000);
+}
+html[data-theme=glossa][data-light=night] .primary:hover {
+  background: color-mix(in srgb, var(--act) 84%, #fff);
+}
+
+/* Studio Dashboard: Talmudic commentary folio desk */
+html[data-theme=glossa] .page.studio-table {
+  --tb-paper: #FAF7EE;
+  --tb-paper-edge: var(--rule);
+  --tb-pile-leaf: #EFEAE0;
+  --tb-pile-rule: var(--rule);
+  --tb-slip-bg: #F4EFE2;
+  --tb-slip-edge: color-mix(in srgb, var(--accent) 44%, var(--rule));
+  --tb-here-ink: var(--accent);
+  --tb-day-ink: var(--ink);
+  --tb-day-today: var(--accent);
+}
+html[data-theme=glossa][data-light=night] .page.studio-table {
+  --tb-paper: #1F1D1A;
+  --tb-paper-edge: #4E4A40;
+  --tb-pile-leaf: #181714;
+  --tb-pile-rule: #3B3831;
+  --tb-slip-bg: #25221E;
+  --tb-slip-edge: color-mix(in srgb, var(--accent) 48%, #4E4A40);
+  --tb-day-ink: var(--ink);
+  --tb-day-today: var(--accent);
+}
+html[data-theme=glossa] .tb-open-sheet {
+  border-top: 2px solid var(--accent);
+  outline: 1px solid var(--gl-faint);
+  outline-offset: -5px;
+}
+html[data-theme=glossa][data-light=night] .tb-open-sheet {
+  outline-color: #3B3831;
+}
+html[data-theme=glossa] .tb-sheet.form-draft {
+  outline: 1px solid var(--gl-faint);
+  outline-offset: -4px;
+}
+html[data-theme=glossa][data-light=night] .tb-sheet.form-draft {
+  outline-color: #34312B;
+}
+html[data-theme=glossa] .tb-sheet.is-here {
+  border-color: var(--accent);
+  border-left: 3px solid var(--accent);
+}
+html[data-theme=glossa] :is(.tb-plan-card, .tb-sheet.form-plan, .tb-proj-pile.is-slip) {
+  border-left: 2px solid var(--accent);
+}
+html[data-theme=glossa] .tb-sheet-slip {
+  border-top: 2px solid var(--accent);
+}
+html[data-theme=glossa] .tb-folio {
+  border-left: 3px double var(--rule);
+  padding-left: 12px;
+}
+
+/* Search sheet (#finder): ruled Talmudic commentary index */
+html[data-theme=glossa] #finder .fi-sheet {
+  background: #FAF7EE;
+  border: 1px solid var(--rule);
+  outline: 1px solid var(--gl-faint);
+  outline-offset: -5px;
+  box-shadow: 0 18px 46px rgba(27, 26, 23, .18);
+}
+html[data-theme=glossa][data-light=night] #finder .fi-sheet {
+  background: #201E1B;
+  border-color: #545045;
+  outline-color: #38352E;
+  box-shadow: 0 22px 54px rgba(0, 0, 0, .62);
+}
+html[data-theme=glossa] #finder .fi-field {
+  border-bottom: 3px double var(--rule);
+}
+html[data-theme=glossa] #finder :is(.fi-hit, .fi-preview, .fi-sample) mark {
+  background: rgba(214, 166, 68, .28);
+  color: inherit;
+  border-bottom: 1.5px solid var(--accent);
+  padding: 0 2px;
+}
+html[data-theme=glossa][data-light=night] #finder :is(.fi-hit, .fi-preview, .fi-sample) mark {
+  background: rgba(232, 115, 90, .24);
+  border-bottom-color: var(--accent);
+}
+html[data-theme=glossa] #finder .fi-hit.on,
+html[data-theme=glossa] #finder .fi-hit:hover {
+  background: color-mix(in srgb, var(--ground-2) 72%, transparent);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+html[data-theme=glossa][data-light=night] #finder .fi-hit.on,
+html[data-theme=glossa][data-light=night] #finder .fi-hit:hover {
+  background: rgba(232, 115, 90, .12);
+}
+html[data-theme=glossa] #finder .fi-preview {
+  border-inline-start: 3px double var(--rule);
+}
+
+/* Book details page: commentary folio column */
+html[data-theme=glossa] .page.library.book-sheet .bs-margin {
+  background: #FAF7EE;
+  border: 1px solid var(--rule);
+  border-top: 2px solid var(--accent);
+  outline: 1px solid var(--gl-faint);
+  outline-offset: -5px;
+  padding: calc(16 * var(--u)) calc(20 * var(--u));
+  margin-block: calc(14 * var(--u)) calc(20 * var(--u));
+  box-sizing: border-box;
+}
+html[data-theme=glossa][data-light=night] .page.library.book-sheet .bs-margin {
+  background: #1F1D1A;
+  border-color: #4E4A40;
+  outline-color: #34312B;
+}
+html[data-theme=glossa] .page.library.book-sheet .bs-focus {
+  border-left: 3px double var(--accent);
+  padding-left: calc(14 * var(--u));
+}
+html[data-theme=glossa] .page.library.book-sheet .bs-tab.on::after {
+  background: var(--accent);
+}
+
+/* Reader & Studio side sheets: lifted folio stock with nested double hairline edge */
+html[data-theme=glossa] :is(.page-panel, .desk-panel) {
+  background: #FAF7EE;
+  border-inline-end: 1px solid var(--rule);
+  box-shadow: 10px 0 28px rgba(27, 26, 23, .12), inset -4px 0 0 #FAF7EE, inset -5px 0 0 var(--gl-faint);
+}
+html[data-theme=glossa][data-light=night] :is(.page-panel, .desk-panel) {
+  background: #201E1B;
+  border-inline-end-color: #545045;
+  box-shadow: 12px 0 34px rgba(0, 0, 0, .54), inset -4px 0 0 #201E1B, inset -5px 0 0 #38352E;
+}
+html[data-theme=glossa] :is(.page-panel, .desk-panel) .pp-row.here {
+  background: color-mix(in srgb, var(--ground-2) 72%, transparent);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+html[data-theme=glossa][data-light=night] :is(.page-panel, .desk-panel) .pp-row.here {
+  background: rgba(232, 115, 90, .14);
+}
+html[data-theme=glossa][data-light=night] .selbar {
+  background: #22201C;
+  color: #E3DDD0;
+  border-color: #545045;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .56), inset 0 0 0 1px #38352E;
+}
+
+/* Graph floating controls & cards: calm folio stock */
+html[data-theme=glossa] :is(.gfoot, .gc, .g-find, .g-find-btn) {
+  background: #FAF7EE;
+  color: var(--ink);
+  border-color: var(--rule);
+}
+html[data-theme=glossa][data-light=night] :is(.gfoot, .gc, .g-find, .g-find-btn) {
+  background: #201E1B;
+  color: #E3DDD0;
+  border-color: #545045;
+}
+
+/* Settings: double hairline commentary preview frame */
+html[data-theme=glossa] .page.settings .set-sample {
+  border: 1px solid var(--rule);
+  outline: 1px solid var(--gl-faint);
+  outline-offset: -4px;
+}
+html[data-theme=glossa][data-light=night] .page.settings .set-sample {
+  outline-color: #38352E;
 }

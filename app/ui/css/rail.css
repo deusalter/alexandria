@@ -5,7 +5,7 @@
    Every one of the eleven themes draws this column in its own material, never a generic grey panel. */
 
 /* Inactive in top-bar mode */
-html:not([data-nav="left"]) :is(#rail-fold, #rail-here, #rail-edge, #rail-ways, #rail-resize, #rail-face, #win-drag, .rail-resume, .rail-fill, .rail-morning) { display: none !important; }
+html:not([data-nav="left"]) :is(#rail-fold, #rail-here, #rail-edge, #rail-resize, #rail-face, #win-drag, .rail-resume, .rail-fill, .rail-morning) { display: none !important; }
 
 /* ---------- Base left column geometry ---------- */
 html[data-nav="left"] {
@@ -80,11 +80,16 @@ html[data-nav="left"] .cd-page > .cd-head {
 /* Keep theme side rails clear of the top edge (there is no top bar now). */
 html[data-nav="left"] .pe-wheel-wrap { top: 0; }
 html[data-nav="left"] .p-bar { top: 50%; }
-/* On Reader and Studio writing, keep foot actions and overlaid panels clear whenever the overlaid/peeking left bar is open. */
+/* On Reader and Studio writing, begin the foot and reading thread beside any overlaid or peeking left bar so nothing overlaps. */
+html[data-nav="left"][data-rail="over"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .reading-host > :is(.read-foot, .read-thread),
+html[data-nav="left"][data-rail-peek="true"] .reading-host > :is(.read-foot, .read-thread),
+html[data-nav="left"][data-rail-peek="true"] .desk-host > :is(.read-foot, .read-thread) {
+  left: var(--rail-peek-w, var(--rail-w));
+}
 html[data-nav="left"][data-rail="over"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .reading-host > .read-foot,
 html[data-nav="left"][data-rail-peek="true"] .reading-host > .read-foot,
 html[data-nav="left"][data-rail-peek="true"] .desk-host > .read-foot {
-  padding-left: calc(var(--rail-peek-w, var(--rail-w)) + var(--s-4));
+  padding-left: var(--s-4);
 }
 html[data-nav="left"]:is([data-rail="over"]:not([data-rail-folded="true"]), [data-rail-peek="true"]) .reading-host > .page-panel {
   left: var(--rail-peek-w, var(--rail-w));
@@ -282,7 +287,7 @@ html[data-nav="left"] #rail-edge:is(:hover, :focus-visible)::after {
   width: calc(4 * var(--u));
   opacity: .9;
 }
-/* Quiet unfold glyph matching #rail-fold in the top-left corner while awake; hides while reading/writing quietly. */
+/* Quiet unfold glyph matching #rail-fold in the top-left corner while awake; hides in facing pages and while reading/writing quietly. */
 html[data-nav="left"] #rail-edge svg {
   position: fixed;
   top: calc(var(--s-4) + 1 * var(--u));
@@ -295,7 +300,7 @@ html[data-nav="left"] #rail-edge svg {
   opacity: .52;
   cursor: pointer;
   pointer-events: auto;
-  transition: opacity var(--m-1, 120ms) var(--ease), background-color var(--m-1, 120ms);
+  transition: opacity var(--m-2), background-color var(--m-1);
 }
 html.desktop-mac[data-nav="left"]:not(.desktop-fullscreen) #rail-edge svg {
   top: calc(var(--s-4) + 29 * var(--u));
@@ -314,87 +319,28 @@ html[data-nav="left"] #rail-edge:focus-visible svg {
 html[data-nav="left"][data-rail-peek="true"] #rail-edge svg,
 html[data-nav="left"].book-pages #rail-edge svg,
 html[data-nav="left"].reader-full #rail-edge svg,
-html[data-nav="left"] #rail-edge:has(+ #rail-ways:not([hidden])) svg,
 html[data-nav="left"] body.only-page #rail-edge svg,
-html[data-nav="left"]:has(.page-panel:not([hidden]), .desk-panel:not(.embedded):not([hidden]), .desk-export:not([hidden]), .desk-days:not([hidden]), .desk-then:not([hidden]), .people-page:not([hidden]), .dl-out) #rail-edge svg,
-html[data-nav="left"] body:has(.desk-beside.whole:not([hidden])) #rail-edge svg {   /* what stands beside a draft covers all of a small window */
+html[data-nav="left"]:has(.page-panel:not([hidden]), .desk-panel:not(.embedded):not([hidden])) #rail-edge svg,
+html[data-nav="left"] body:has(.desk-beside.whole:not([hidden]), #main .nts > .nt-col) #rail-edge svg {   /* panels, beside-book, and folded Notes column occupy the top-left corner */
   display: none;
+}
+@media (max-width: 700px) {
+  html[data-nav="left"] #rail-edge svg {
+    display: none;
+  }
+}
+@media (min-width: 701px) and (max-width: 1199px) {
+  html[data-nav="left"][data-rail-folded="true"] #rail-edge svg {
+    left: calc(8 * var(--u));
+    width: calc(28 * var(--u));
+    height: calc(28 * var(--u));
+    padding: calc(6 * var(--u));
+  }
+  html[data-nav="left"][data-rail-folded="true"]:not([data-surface="reader"]) #main:not(:has(.writing-page)) {
+    --edge: max(var(--s-5), calc(46 * var(--u)));
+  }
 }
 html[data-nav="left"] body:is(.writing, .quiet, .chrome-quiet, .book-away) #rail-edge:not(:hover):not(:focus-visible) svg {
-  opacity: 0;
-  pointer-events: none;
-}
-
-/* Folded-corner Unfold + Back & Forward in Reader and Studio writing; pure paper when quiet/away. */
-html[data-nav="left"] #rail-ways {
-  position: fixed;
-  top: calc(var(--s-4) + 1 * var(--u));
-  left: calc(10 * var(--u));
-  z-index: 33;
-  display: inline-flex;
-  align-items: center;
-  gap: 0;
-  color: var(--ground-ink, var(--ink));
-  transition: opacity var(--m-1, 120ms) var(--ease);
-}
-html.desktop-mac[data-nav="left"]:not(.desktop-fullscreen) #rail-ways {
-  top: max(calc(var(--s-4) + 29 * var(--u)), var(--bar-h));
-}
-html[data-nav="left"] #rail-ways[hidden],
-html[data-nav="left"][data-rail-peek="true"] #rail-ways,
-html[data-nav="left"].reader-full #rail-ways,
-html[data-nav="left"]:has(.page-panel:not([hidden]), .desk-panel:not(.embedded):not([hidden]), .desk-export:not([hidden]), .desk-days:not([hidden]), .desk-then:not([hidden]), .people-page:not([hidden]), .dl-out) #rail-ways,
-html[data-nav="left"] body:has(.desk-beside.whole:not([hidden])) #rail-ways {
-  display: none;
-}
-html[data-nav="left"] #rail-ways button {
-  width: calc(28 * var(--u));
-  min-width: 28px;
-  height: calc(30 * var(--u));
-  min-height: 28px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-  opacity: .52;
-  transition: opacity var(--m-1, 120ms), background-color var(--m-1, 120ms);
-}
-html[data-nav="left"] #rail-ways #rail-open {
-  width: calc(30 * var(--u));
-  min-width: 28px;
-  margin-right: calc(4 * var(--u));
-}
-html[data-nav="left"] #rail-ways #rail-open svg {
-  width: calc(16 * var(--u));
-  height: calc(16 * var(--u));
-  display: block;
-}
-html[data-nav="left"] #rail-ways button svg {
-  width: calc(18 * var(--u));
-  height: calc(16 * var(--u));
-  display: block;
-}
-html[data-nav="left"] #rail-ways button:not(:disabled):is(:hover, :focus-visible) {
-  opacity: .92;
-  background: var(--wash-1);
-}
-html[data-nav="left"] #rail-ways button:disabled {
-  opacity: .24;
-  cursor: default;
-  background: none;
-}
-html[data-nav="left"] #rail-ways button:focus-visible {
-  outline: 2px solid var(--focus, var(--accent));
-  outline-offset: 2px;
-}
-html[data-nav="left"] body.only-page #rail-ways {
-  visibility: hidden;
-  pointer-events: none;
-}
-html[data-nav="left"] body:is(.writing, .quiet, .chrome-quiet, .book-away) #rail-ways:not(:hover):not(:focus-within) {
   opacity: 0;
   pointer-events: none;
 }
@@ -662,12 +608,17 @@ html[data-nav="left"] .rh-link:hover { color: inherit; text-decoration-color: va
 html[data-nav="left"] .rh-tabs {
   flex: none;
   display: flex;
-  flex-wrap: wrap;
-  gap: 0 var(--s-3);
+  flex-wrap: nowrap;
+  gap: 0 clamp(6px, 4cqi, 14px);
   padding: 0 var(--rail-pad) var(--s-2);
   border-bottom: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+  overflow-x: auto;
+  scrollbar-width: none;
 }
+html[data-nav="left"] .rh-tabs::-webkit-scrollbar { display: none; }
 html[data-nav="left"] .rh-tabs button {
+  flex: none;
+  white-space: nowrap;
   font: var(--t-1)/calc(28 * var(--u)) var(--f-label);
   color: var(--soft);
   min-height: calc(28 * var(--u));
@@ -737,8 +688,8 @@ html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-top.p
 }
 html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-book-home {
   font-size: var(--t-3);
-  line-height: 1.25;
-  padding: 0;
+  line-height: 1.3;
+  padding: 3px 0;
   margin: 0;
   background: transparent;
   overflow-wrap: anywhere;
@@ -765,13 +716,26 @@ html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-list 
   padding: var(--s-1) 0 var(--s-3);
 }
 html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row {
-  padding: calc(5 * var(--u)) var(--rail-pad);
+  padding: calc(4 * var(--u)) var(--rail-pad);
+}
+html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row.part {
+  font-size: var(--t-2);
+  line-height: 1.25;
+  padding-top: var(--s-2);
+  padding-bottom: calc(3 * var(--u));
+  color: var(--soft);
 }
 html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row.chapter {
   font-size: var(--t-2);
   gap: var(--s-2);
+  padding-block: calc(4 * var(--u)) calc(6 * var(--u));
   min-width: 0;
   overflow: hidden;
+}
+html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-rule {
+  left: var(--rail-pad);
+  right: var(--rail-pad);
+  bottom: 2px;
 }
 html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row.chapter .pp-n {
   position: static;
@@ -803,6 +767,22 @@ html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-w {
   flex: none;
   font-size: var(--t-1);
 }
+html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-edit {
+  padding: var(--s-2) var(--rail-pad);
+}
+html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-edit .pp-acts {
+  flex-wrap: wrap;
+  row-gap: calc(2 * var(--u));
+}
+html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-edit .pp-long {
+  flex: 1 0 100%;
+  display: block;
+  white-space: nowrap;
+}
+html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-edit .pp-acts button {
+  min-height: calc(28 * var(--u));
+  margin-inline-end: 0;
+}
 html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-end {
   padding: var(--s-2) var(--rail-pad) 0;
 }
@@ -825,20 +805,20 @@ html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-notes
 }
 html[data-nav="left"] #rail-here.is-studio .rh-pinned {
   flex: none;
-  max-height: 50%;
+  max-height: 45%;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: var(--s-2) var(--s-2) var(--s-2);
+  padding: var(--s-1) var(--s-2) var(--s-1);
   border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent);
   scrollbar-width: thin;
 }
 html[data-nav="left"] #rail-here.is-studio .rh-pinned .rh-group + .rh-group {
-  margin-top: var(--s-2);
-  padding-top: var(--s-2);
+  margin-top: var(--s-1);
+  padding-top: var(--s-1);
 }
 html[data-nav="left"] #rail-here.is-studio .rh-pinned .rh-item {
-  min-height: calc(24 * var(--u));
-  padding-block: calc(2 * var(--u));
+  min-height: calc(22 * var(--u));
+  padding-block: calc(1 * var(--u));
 }
 html[data-nav="left"] #rail-here.is-studio .rh-tools-grid {
   display: grid;
@@ -940,6 +920,15 @@ html[data-nav="left"] .rh-ch-t {
   text-overflow: ellipsis;
   overflow-wrap: anywhere;
   unicode-bidi: plaintext;
+}
+html[data-nav="left"] .rh-ch-p {
+  flex: none;
+  margin-inline-start: auto;
+  padding-inline-start: var(--s-2);
+  font: var(--t-1)/1.35 var(--f-label);
+  color: var(--soft);
+  font-variant-numeric: oldstyle-nums tabular-nums;
+  white-space: nowrap;
 }
 html[data-nav="left"] .rh-bar {
   position: absolute;

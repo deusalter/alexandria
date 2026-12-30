@@ -270,6 +270,18 @@ export function planToCardText(plan) {
   return parts.join('\n\n');
 }
 
+/** Plain prose for read-only plan slips and cards: omits the editor's "Stage: …" line. */
+export function planPreviewText(plan) {
+  if (!plan) return '';
+  const parts = [];
+  const summary = String(plan.plan || plan.summary || '').trim();
+  if (summary) parts.push(summary);
+  for (const s of plan.scenes || []) { if (String(s || '').trim()) parts.push(String(s).trim()); }
+  for (const t of plan.lines || plan.threads || []) { if (String(t || '').trim()) parts.push(String(t).trim()); }
+  for (const q of plan.questions || []) { if (String(q || '').trim()) parts.push(String(q).trim()); }
+  return parts.join('\n\n');
+}
+
 export function hasPlanCardContent(plan) {
   if (!plan) return false;
   return Boolean(
@@ -356,34 +368,4 @@ export function reconcileOrderForUndo(prevOrder, liveParts, liveChapters) {
     if (!seen.has(n)) { seen.add(n); restored.push({ ...live }); }
   }
   return buildOrderPayload(liveParts, restored);
-}
-
-let pendingTyping = null;
-
-export function queueTableTyping(msId, n, ch) {
-  if (pendingTyping && pendingTyping.msId === msId && pendingTyping.n === Number(n)) {
-    pendingTyping.text += ch;
-  } else {
-    pendingTyping = { msId, n: Number(n), text: ch };
-  }
-}
-
-export function clearTableTyping() {
-  pendingTyping = null;
-}
-
-export const hasTableTyping = () => Boolean(pendingTyping);
-
-export function consumeTableTyping(view, msId, currentN) {
-  if (!pendingTyping || !view) return false;
-  if (pendingTyping.msId !== msId || (currentN != null && Number(currentN) !== pendingTyping.n)) {
-    pendingTyping = null;
-    return false;
-  }
-  const { text } = pendingTyping;
-  pendingTyping = null;
-  const pos = view.state.selection.main.head;
-  view.dispatch({ changes: { from: pos, to: pos, insert: text }, selection: { anchor: pos + text.length }, userEvent: 'input.type' });
-  view.focus();
-  return true;
 }
