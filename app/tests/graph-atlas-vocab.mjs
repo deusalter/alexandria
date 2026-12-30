@@ -11,6 +11,8 @@ import { startServer } from '../server/index.mjs';
 import { setAgentRunner, resetAgentRunner } from '../server/arrange.mjs';
 import { GRAPH_IDS, loadVocab, validateDirectives } from '../server/vocab/validate.mjs';
 import { getCachedGraph } from '../server/graph-cache.mjs';
+import { setExclusion } from '../server/memory/index.mjs';
+import { stateForAgents } from '../server/graph-private.mjs';
 import { createArranged, pigmentRgb } from '../ui/graphs/atlas/js/arranged.js';
 
 let failed = 0;
@@ -367,6 +369,171 @@ await check('named pigments pick distinct hues from each theme palette (Zwischen
       assert.ok(hues.includes(picked[i]), `${themeName} pigment ${named[i]} must come directly from look.hues`);
     }
     assert.equal(new Set(picked).size, 7, `${themeName} must assign 7 distinct theme hues to the 7 named pigments`);
+  }
+});
+
+// 8. Unified chronological timeline: later wins (Open opens agent-shut, user colour overrides agent),
+// Ctrl+Z/Ctrl+Shift+Z, agent-only Step back, Escape out of Only this, and user-only state.json persistence.
+await check('unified timeline: later wins, agent Step back preserves user changes, Ctrl+Z/Shift+Z & reload work, Escape is not a step', async () => {
+  const nodes = [
+    { id: 'note:Quarry/a.md', ref: 'note:Quarry/a.md', label: 'A', land: 'Quarry' },
+    { id: 'note:Harbor/b.md', ref: 'note:Harbor/b.md', label: 'B', land: 'Harbor' },
+  ];
+  const edges = [];
+  const lands = [
+    { id: 'Quarry', name: 'Quarry', parent: -1, depth: 0, kids: [], own: [0], all: 1 },
+    { id: 'Harbor', name: 'Harbor', parent: -1, depth: 0, kids: [], own: [1], all: 1 },
+  ];
+  const landOf = new Int32Array([0, 1]);
+  const tied = [[], []];
+  const membersOf = k => lands[k].own.slice();
+  const at = new Float32Array([0, 0, 100, 0, 0, 0, 100, 0]);
+  const hues = [
+    [0.7, 0.5, 0.2], [0.2, 0.6, 0.5], [0.2, 0.4, 0.8],
+    [0.7, 0.2, 0.3], [0.5, 0.5, 0.6], [0.6, 0.3, 0.6], [0.4, 0.6, 0.2],
+  ];
+  const look = { night: false, hues, ground: [0.95, 0.93, 0.88], ink: [0.14, 0.12, 0.1], accent: [0.65, 0.25, 0.12] };
+  const make = () => createArranged({
+    nodes, edges, lands, landOf, tied, membersOf,
+    getAt: () => at, getLook: () => look, getView: () => ({ x: 0, y: 0, k: 1 }),
+  });
+
+  const arr = make();
+  // Agent shuts Harbor and colours Quarry ochre
+  await arr.direct([
+    { agent: 'claude', verb: 'shut', target: { land: 'Harbor' }, params: {} },
+    { agent: 'claude', verb: 'colour', target: { land: 'Quarry' }, params: { colour: 'ochre' } },
+  ], { entryId: 10, at: 1000 });
+  assert.equal(arr.isLandShut(1), true);
+  assert.deepEqual(arr.exportUserState().shut, {}, 'agent shut must never write into user state.json');
+
+  // User opens Harbor and colours Quarry hue 2 (later wins over agent!)
+  arr.recordUser({ kind: 'open', land: 'Harbor' });
+  arr.recordUser({ kind: 'colour', land: 'Quarry', hue: 2 });
+  assert.equal(arr.isLandShut(1), false, 'user Open must open agent-shut land');
+  assert.deepEqual(arr.colorOfLand(0), hues[2], 'user colour must override earlier agent colour');
+  assert.equal(arr.exportUserState().shut.Harbor, undefined, 'user Open must not save Harbor as shut');
+
+  // App's agent Step back undoes ONLY agent entry 10, preserving user's Quarry colour!
+  assert.equal(arr.stepBackAgent(10), true);
+  assert.deepEqual(arr.colorOfLand(0), hues[2], 'agent Step back must never undo user colour');
+
+  // Escape out of Only this is not in the timeline
+  arr.recordUser({ kind: 'only', land: 'Quarry' });
+  assert.equal(arr.userOnlyLand(), 0);
+  arr.clearUserOnly();
+  assert.equal(arr.userOnlyLand(), -1);
+  // Next Ctrl+Z undoes Quarry colour, NOT Only this
+  const u1 = arr.undoLast();
+  assert.equal(u1.ok, true);
+  assert.equal(u1.entry.kind, 'colour');
+  assert.equal(arr.colorOfLand(0), null);
+  // Ctrl+Shift+Z redoes Quarry colour
+  const r1 = arr.redoLast();
+  assert.equal(r1.ok, true);
+  assert.equal(r1.entry.kind, 'colour');
+  assert.deepEqual(arr.colorOfLand(0), hues[2]);
+
+  // Reload simulation: hydrateUser restores last 50 user changes + redo cleanly
+  const saved = arr.exportUserState();
+  const arr2 = make();
+  arr2.hydrateUser(saved);
+  assert.deepEqual(arr2.colorOfLand(0), hues[2]);
+  assert.equal(arr2.undoLast().entry.kind, 'colour', 'Ctrl+Z after reload undoes user colour');
+  assert.equal(arr2.redoLast().entry.kind, 'colour', 'Ctrl+Shift+Z after reload redoes user colour');
+});
+
+// 9. Privacy for Atlas stateForAgents and POST /api/arrange: closed folder inside open folder + closed note among open notes.
+await check('stateForAgents and POST /api/arrange hide closed subfolder and closed note with zero count gap and refuse closed targets', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-atlas-priv-'));
+  let srv = null;
+  try {
+    await ensureArchiveLayout(dir);
+    const root = path.join(dir, 'memory', 'notes');
+    await fs.mkdir(path.join(root, 'Open', 'ClosedSub'), { recursive: true });
+    await fs.writeFile(path.join(root, 'Open', 'alpha.md'), '# Alpha\n\nOpen note alpha.\n', 'utf8');
+    await fs.writeFile(path.join(root, 'Open', 'beta.md'), '# Beta\n\nOpen note beta.\n', 'utf8');
+    await fs.writeFile(path.join(root, 'Open', 'secret-note.md'), '# Secret Note\n\nPrivate note among open ones.\n', 'utf8');
+    await fs.writeFile(path.join(root, 'Open', 'ClosedSub', 'hidden.md'), '# Hidden\n\nInside closed subfolder.\n', 'utf8');
+
+    await setExclusion(dir, 'note:Open/secret-note.md', true, { label: 'Secret Note' });
+    await setExclusion(dir, 'note-folder:Open/ClosedSub', true, { label: 'ClosedSub' });
+
+    const clientState = {
+      graphName: 'Atlas',
+      lands: [
+        { id: 'Open', name: 'Open', notes: 4, parent: null },
+        { id: 'Open/ClosedSub', name: 'ClosedSub', notes: 1, parent: 'Open' },
+      ],
+      motifs: ['Open', 'ClosedSub'],
+      notes: [
+        { id: 'note:Open/alpha.md', title: 'Alpha', land: 'Open' },
+        { id: 'note:Open/secret-note.md', title: 'Secret Note', land: 'Open' },
+      ],
+    };
+
+    const { state: safe } = await stateForAgents(dir, clientState);
+    assert.equal(safe.lands.length, 1, 'ClosedSub must vanish from lands');
+    assert.equal(safe.lands[0].id, 'Open');
+    assert.equal(safe.lands[0].notes, 2, 'Open count must equal strictly open notes (2, no gap)');
+    assert.deepEqual(safe.motifs, ['Open']);
+    assert.deepEqual(safe.notes.map(n => n.id), ['note:Open/alpha.md']);
+
+    // Stand-in agent tries to target the closed note and closed subfolder -> server refuses both
+    setAgentRunner(async () => JSON.stringify({
+      say: 'Tried closed targets and one open target.',
+      do: [
+        { verb: 'shut', target: { land: 'Open/ClosedSub' }, params: {} },
+        { verb: 'point', target: { node: 'note:Open/secret-note.md' }, params: { text: 'Leaked' } },
+        { verb: 'colour', target: { land: 'Open' }, params: { colour: 'ochre' } },
+      ],
+    }));
+
+    srv = await startServer({ archiveDir: dir, port: 0, host: '127.0.0.1' });
+    const res = await fetch(`http://127.0.0.1:${srv.port}/api/arrange`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Alexandria-Token': srv.token },
+      body: JSON.stringify({ agent: 'claude', request: 'arrange Open', place: 'graph', graph: 'atlas', state: clientState }),
+    });
+    assert.equal(res.status, 200);
+    const sse = await res.text();
+    const doneBlock = sse.split('\n\n').find(b => b.includes('event: done'));
+    const done = JSON.parse(doneBlock.split('\n').find(l => l.startsWith('data:')).slice(5).trim());
+    assert.equal(done.do.length, 1, 'only the open target directive may survive');
+    assert.equal(done.do[0].target.land, 'Open');
+    assert.equal(done.refused.length, 2, 'both closed targets must be refused on server');
+
+    // Legacy replayed agent entry without `at` must be older than user changes (never overrides user's Open/colour)
+    const nodesLegacy = [
+      { id: 'note:Plot/a.md', label: 'A', land: 'Plot', type: 'note' },
+      { id: 'note:Harbor/b.md', label: 'B', land: 'Harbor', type: 'note' },
+    ];
+    const landsLegacy = [
+      { id: 'Plot', name: 'Plot', parent: -1, depth: 0, own: [0], kids: [], all: 1 },
+      { id: 'Harbor', name: 'Harbor', parent: -1, depth: 0, own: [1], kids: [], all: 1 },
+    ];
+    const legacy = createArranged({
+      nodes: nodesLegacy,
+      edges: [],
+      lands: landsLegacy,
+      landOf: new Int32Array([0, 1]),
+      tied: [[], []],
+      membersOf: k => landsLegacy[k].own,
+      getAt: () => new Float32Array([0, 0, 100, 0, 0, 0, 100, 0]),
+      getLook: () => ({ night: false, hues: [[0.8, 0.5, 0.2], [0.2, 0.6, 0.5], [0.3, 0.4, 0.8]] }),
+      getView: () => ({ x: 0, y: 0, k: 1 }),
+    });
+    legacy.hydrateUser({
+      changes: [{ id: 'u-1', ts: 1000, kind: 'open', land: 'Harbor' }],
+      redo: [],
+    });
+    await legacy.direct([{ agent: 'claude', verb: 'shut', target: { land: 'Harbor' }, params: {} }], { entryId: 1, replay: true });
+    assert.equal(legacy.isLandShut(1), false, 'replayed agent entry without timestamp must stay older than user Open');
+  } finally {
+    resetAgentRunner();
+    if (srv) await srv.close().catch(() => {});
+    try { closeArchiveIndex(dir); } catch {}
+    await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
   }
 });
 
