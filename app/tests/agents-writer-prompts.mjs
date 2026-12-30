@@ -40,12 +40,18 @@ const CH1_TEXT = [
   'She hesitated before saying Tomas Lind’s name.',
 ].join('\n\n') + '\n';
 
+const CH2_TEXT = 'In the cellar behind the wharf, Tomas Lind hid the stamped brass key beneath the coal bin.\n';
+
 put(`manuscripts/${MS}/01-ch.md`, CH1_TEXT);
+put(`manuscripts/${MS}/02-ch.md`, CH2_TEXT);
 put(`manuscripts/${MS}/manuscript.json`, {
   id: MS,
   title: 'The Glass Estuary',
   kind: 'novel',
-  chapters: [{ id: `${MS}/01`, n: 1, title: 'The Sluice Hearing', file: '01-ch.md', words: 36 }],
+  chapters: [
+    { id: `${MS}/01`, n: 1, title: 'The Sluice Hearing', file: '01-ch.md', words: 36 },
+    { id: `${MS}/02`, n: 2, title: 'The Cellar Key', file: '02-ch.md', words: 17 },
+  ],
 });
 put(`manuscripts/${MS}/belongs.json`, { folders: [FOLDER], showFirst: false });
 put(`memory/notes/${FOLDER}/Characters/Maren Voss.md`, '---\ntitle: Maren Voss\n---\nSparse, dry, exact. Never melodramatic.\n');
@@ -89,6 +95,11 @@ setConversationRunner(async (call) => {
     } else {
       out = 'Trying to adjust.\n\n```alexandria-actions\n{"do":[{"verb":"tokens.tune","target":{},"params":{"size":999},"why":"Too large."}],"memory":[],"crux":null}\n```';
     }
+  } else if (mode === 'invalid-then-fail') {
+    if (p.includes('Previous action was not valid')) {
+      throw new Error('Stand-in retry failed');
+    }
+    out = 'Here is what stands out in the opening.\n\n```alexandria-actions\n{"do":[{"verb":"tokens.tune","target":{},"params":{"size":999},"why":"Too large."}],"memory":[],"crux":null}\n```';
   } else if (nonce && mode === 'edit') {
     out = [
       `@@${nonce} change ${MS}/01`,
@@ -156,7 +167,8 @@ try {
     assert.ok(p1.includes('keep the writer\'s voice, language, tense, and spelling'), 'Studio Ask includes voice rule');
     assert.ok(p1.includes('Address only what was asked'), 'Studio Ask includes scope rule');
     assert.ok(p1.includes('Answer briefly and concretely'), 'Studio Ask includes brevity rule');
-    assert.ok(p1.includes('bothered to inspect the frozen North Sluice'), 'Studio Ask surfaces rejected suggestion in this chapter');
+    assert.ok(p1.includes('A rewrite of "Nobody checked the North Sluice after the frost." was turned down.'), 'Studio Ask surfaces turned-down writer words');
+    assert.ok(!p1.includes('bothered to inspect the frozen North Sluice'), 'Rejected replacement (instead) is never sent');
     assert.ok(!p1.includes('Make Maren more confrontational'), 'Rejected suggestion reason (why) is not sent');
 
     // 2. Notes Ask
@@ -294,11 +306,27 @@ try {
     assert.ok(seen[iRetryStart + 1].prompt.includes('Previous action was not valid'), 'Retry explains why the action was invalid');
     assert.ok(seen[iRetryStart + 1].prompt.includes('Shell vocabulary'), 'Retry supplies full vocabulary');
     assert.ok(String(rRetry).includes('"verb":"tokens.tune"') && String(rRetry).includes('"size":21'), 'Corrected action from retry is accepted');
+
+    // 8. When the corrective retry fails, keep the first answer and say only that the change could not be made
+    mode = 'invalid-then-fail';
+    const iRetryFail = seen.length;
+    const rRetryFail = await api('POST', '/api/conversations', {
+      agent: 'claude',
+      model: 'sonnet',
+      place: 'studio',
+      allowRearrange: true,
+      state: UI_STATE,
+      prompt: 'What is the theme of this chapter?',
+      anchor: { ref: `${MS}/01`, textId: `${MS}/01` },
+    });
+    assert.equal(seen.length - iRetryFail, 2, 'Retry was attempted once');
+    assert.ok(String(rRetryFail).includes('Here is what stands out in the opening.'), 'First answer is kept when retry fails');
+    assert.ok(String(rRetryFail).includes('That change could not be made.'), 'Refusal notes only that the change could not be made');
     mode = 'plain';
   });
 
   await check('Suggestions and Work Asked surface rejected suggestions and stepped-back changes, and never leak withheld words', async () => {
-    // 1. Suggestions prompt includes <rejected>
+    // 1. Suggestions prompt includes <rejected> with only the writer's open words (never instead or why)
     const iSug = seen.length;
     await api('POST', `/api/manuscripts/${MS}/suggestions/ask`, {
       agent: 'claude',
@@ -306,10 +334,12 @@ try {
       where: [{ n: 1 }],
     });
     assert.ok(seen[iSug].prompt.includes('<rejected>'), 'Suggestions includes <rejected> block');
-    assert.ok(seen[iSug].prompt.includes('bothered to inspect the frozen North Sluice'), 'Suggestions lists rejected edit');
+    assert.ok(seen[iSug].prompt.includes('A rewrite of "Nobody checked the North Sluice after the frost." was turned down.'), 'Suggestions lists turned-down writer words');
+    assert.ok(!seen[iSug].prompt.includes('bothered to inspect the frozen North Sluice'), 'Suggestions never sends rejected instead');
+    assert.ok(!seen[iSug].prompt.includes('Make Maren more confrontational'), 'Suggestions never sends rejected why');
     assert.ok(seen[iSug].prompt.includes('Do not repeat changes the author already rejected'), 'Suggestions warns not to repeat rejected edits');
 
-    // 2. Work Asked direct edit -> Step back -> follow-up shows before+after "(do not repeat it)" + fresh Ask sees it too
+    // 2. Work Asked direct edit -> Step back -> follow-up and fresh Ask note the turned-down writer words (never instead)
     mode = 'edit';
     const iWork = seen.length;
     const w1 = await waitAsked((await api('POST', `/api/manuscripts/${MS}/asked`, {
@@ -318,7 +348,8 @@ try {
       about: { n: 1 },
     })).asked.id);
     assert.ok(seen[iWork].prompt.includes('already rejected these changes'), 'Work Asked surfaces rejected suggestion');
-    assert.ok(seen[iWork].prompt.includes('bothered to inspect the frozen North Sluice'), 'Work Asked quotes rejected suggestion');
+    assert.ok(seen[iWork].prompt.includes('A rewrite of "Nobody checked the North Sluice after the frost." was turned down.'), 'Work Asked names turned-down writer words');
+    assert.ok(!seen[iWork].prompt.includes('bothered to inspect the frozen North Sluice'), 'Work Asked never sends rejected instead');
 
     // Step back the direct edit!
     await api('POST', `/api/manuscripts/${MS}/asked/${w1.id}/back`, {});
@@ -332,9 +363,10 @@ try {
       ask: 'Try again keeping her quiet hesitation.',
     })).asked.id);
     assert.ok(seen[iFollow].prompt.includes('the writer took your change back (do not repeat it):'), 'Follow-up after step-back clearly warns not to repeat');
-    assert.ok(seen[iFollow].prompt.includes('hesitated before saying') && seen[iFollow].prompt.includes('held back'), 'Follow-up quotes stepped-back before and after');
+    assert.ok(seen[iFollow].prompt.includes('hesitated before saying'), 'Follow-up names writer words whose rewrite was taken back');
+    assert.ok(!seen[iFollow].prompt.includes('held back'), 'Follow-up never sends rejected instead');
 
-    // Fresh Studio Ask on chapter 1 also sees the stepped-back change!
+    // Fresh Studio Ask on chapter 1 also sees the stepped-back writer words (never instead)
     const iAskBack = seen.length;
     await api('POST', '/api/conversations', {
       agent: 'claude',
@@ -343,17 +375,18 @@ try {
       prompt: 'How should I pace this beat?',
       anchor: { ref: `${MS}/01:3`, textId: `${MS}/01`, quote: 'She hesitated before saying Tomas Lind’s name.' },
     });
-    assert.ok(seen[iAskBack].prompt.includes('hesitated before saying') && seen[iAskBack].prompt.includes('held back'), 'Studio Ask surfaces recently stepped-back change');
+    assert.ok(seen[iAskBack].prompt.includes('A rewrite of "') && seen[iAskBack].prompt.includes('hesitated before saying') && seen[iAskBack].prompt.includes('was turned down (taken back by writer).'), 'Studio Ask surfaces recently stepped-back writer words');
+    assert.ok(!seen[iAskBack].prompt.includes('held back'), 'Studio Ask never sends stepped-back instead');
 
-    // 3. Privacy guard: if the original words are later put inside a %%comment%%, rejected suggestion stays OUT everywhere!
+    // 3. Privacy guard: if the original words are later put inside a %%comment%%, rejected notice stays OUT everywhere!
     const draftNow = await api('GET', `/api/manuscripts/${MS}/draft`);
     const commented = draftNow.texts['01'].text.replace(
       'Nobody checked the North Sluice after the frost.',
       '%%Nobody checked the North Sluice after the frost.%%'
     );
     await api('PUT', `/api/manuscripts/${MS}/draft`, {
-      base: { '01': draftNow.texts['01'].rev },
-      order: [{ n: 1, title: 'The Sluice Hearing' }],
+      base: { '01': draftNow.texts['01'].rev, '02': draftNow.texts['02'].rev },
+      order: [{ n: 1, title: 'The Sluice Hearing' }, { n: 2, title: 'The Cellar Key' }],
       orderRev: draftNow.orderRev,
       texts: { '01': commented },
     });
@@ -366,7 +399,7 @@ try {
       prompt: 'How is the dialogue here?',
       anchor: { ref: `${MS}/01:1`, textId: `${MS}/01` },
     });
-    assert.ok(!seen[iPrivAsk].prompt.includes('bothered to inspect'), 'Commented-out rejected suggestion stays out of Studio Ask');
+    assert.ok(!seen[iPrivAsk].prompt.includes('A rewrite of "Nobody checked the North Sluice after the frost."'), 'Commented-out rejected suggestion stays out of Studio Ask');
 
     const iPrivSug = seen.length;
     await api('POST', `/api/manuscripts/${MS}/suggestions/ask`, {
@@ -374,7 +407,7 @@ try {
       ask: 'Tighten the prose.',
       where: [{ n: 1 }],
     });
-    assert.ok(!seen[iPrivSug].prompt.includes('bothered to inspect'), 'Commented-out rejected suggestion stays out of Suggestions');
+    assert.ok(!seen[iPrivSug].prompt.includes('A rewrite of "Nobody checked the North Sluice after the frost."'), 'Commented-out rejected suggestion stays out of Suggestions');
 
     const iPrivWork = seen.length;
     await waitAsked((await api('POST', `/api/manuscripts/${MS}/asked`, {
@@ -382,15 +415,18 @@ try {
       ask: 'Tighten the opening.',
       about: { n: 1 },
     })).asked.id);
-    assert.ok(!seen[iPrivWork].prompt.includes('bothered to inspect'), 'Commented-out rejected suggestion stays out of Work Asked');
+    assert.ok(!seen[iPrivWork].prompt.includes('A rewrite of "Nobody checked the North Sluice after the frost."'), 'Commented-out rejected suggestion stays out of Work Asked');
   });
 
   await check('Rejected suggestions follow what you closed or left out', async () => {
-    // Restore clean Chapter 1 text and add two rejected suggestions referencing a note fact and another chapter sentence.
+    // Restore clean Chapter 1 text and seed three rejected suggestions whose `instead` carries:
+    // (1) details from a left-out chapter (Chapter 2),
+    // (2) a paraphrase of a closed/left-out note (Salt Account.md) in other words,
+    // (3) a very short fact ("1914").
     const draftClean = await api('GET', `/api/manuscripts/${MS}/draft`);
     await api('PUT', `/api/manuscripts/${MS}/draft`, {
-      base: { '01': draftClean.texts['01'].rev },
-      order: [{ n: 1, title: 'The Sluice Hearing' }],
+      base: { '01': draftClean.texts['01'].rev, '02': draftClean.texts['02'].rev },
+      order: [{ n: 1, title: 'The Sluice Hearing' }, { n: 2, title: 'The Cellar Key' }],
       orderRev: draftClean.orderRev,
       texts: { '01': CH1_TEXT },
     });
@@ -407,8 +443,8 @@ try {
         before: 'kept both hands folded ',
         words: 'on the edge of the oak table.',
         after: '',
-        instead: 'on the oak table because the surveyor altered the winter gauge for silver.',
-        why: 'Maren Voss kept both hands folded on the edge of the oak table.',
+        instead: 'on the oak table while the brass key lay hidden beneath the coal bin in the cellar (CH2_REPL_MARKER).',
+        why: 'Links back to the cellar key.',
         at: 35,
         state: 'left',
       },
@@ -416,99 +452,88 @@ try {
         id: 's-0011',
         agent: 'claude',
         date: '2026-12-26T10:05:00.000Z',
-        asked: 'Tighten.',
+        asked: 'Add motive.',
         chapter: 1,
         kind: 'voice',
+        before: 'measured at neap water. ',
+        words: 'Nobody checked the North Sluice after the frost.',
+        after: '”',
+        instead: 'Nobody checked the North Sluice after the official took coin to bend the cold-month reading.',
+        why: 'Paraphrases the bribe.',
+        at: 102,
+        state: 'left',
+      },
+      {
+        id: 's-0012',
+        agent: 'claude',
+        date: '2026-12-26T10:10:00.000Z',
+        asked: 'Specify year.',
+        chapter: 1,
+        kind: 'clarity',
         before: '',
         words: 'She hesitated before saying Tomas Lind’s name.',
         after: '',
-        instead: 'She paused, recalling that nobody checked the North Sluice after the frost.',
-        why: 'Echoes the earlier sentence: Nobody checked the North Sluice after the frost.',
+        instead: 'She hesitated before saying Tomas Lind’s name, remembering 1914.',
+        why: 'Year 1914.',
         at: 140,
         state: 'left',
       },
     ]);
 
-    // Case 1: Closing the source note keeps its fact out of Studio Ask, Suggestions, and Work Asked
+    const runAllThreePaths = async (tag) => {
+      const iAsk = seen.length;
+      await api('POST', '/api/conversations', {
+        agent: 'claude',
+        model: 'sonnet',
+        place: 'studio',
+        prompt: 'How is this opening working?',
+        anchor: { ref: `${MS}/01:1`, textId: `${MS}/01` },
+      });
+      const iSug = seen.length;
+      await api('POST', `/api/manuscripts/${MS}/suggestions/ask`, {
+        agent: 'claude',
+        ask: 'Tighten the opening.',
+        where: [{ n: 1 }],
+      });
+      const iWork = seen.length;
+      await waitAsked((await api('POST', `/api/manuscripts/${MS}/asked`, {
+        agent: 'claude',
+        ask: 'Tighten the opening.',
+        about: { n: 1 },
+      })).asked.id);
+      return [
+        [`${tag} (Studio Ask)`, seen[iAsk].prompt],
+        [`${tag} (Suggestions)`, seen[iSug].prompt],
+        [`${tag} (Work Asked)`, seen[iWork].prompt],
+      ];
+    };
+
+    // Case 1: Left-out Chapter 2 — its repeated fact in `instead` never enters any of the three paths
+    await api('POST', `/api/works/${MS}/knows/leave-out`, { ref: `${MS}/02`, kind: 'chapter', label: 'The Cellar Key', leaveOut: true });
+    for (const [label, prompt] of await runAllThreePaths('Case 1 left-out chapter')) {
+      assert.ok(prompt.includes('A rewrite of "on the edge of the oak table." was turned down.'), `${label}: keeps writer open words`);
+      assert.ok(!prompt.includes('CH2_REPL_MARKER'), `${label}: never sends instead repeating left-out chapter`);
+      if (!label.includes('Work Asked')) assert.ok(!prompt.includes('coal bin'), `${label}: left-out chapter text stays out`);
+      assert.ok(!prompt.includes('cellar key'), `${label}: never sends why`);
+    }
+    await api('POST', `/api/works/${MS}/knows/leave-out`, { ref: `${MS}/02`, kind: 'chapter', label: 'The Cellar Key', leaveOut: false });
+
+    // Case 2: Closed or left-out note paraphrased in other words — paraphrase never enters any of the three paths
     await api('POST', '/api/privacy/exclusions', { ref: noteRef, excluded: true });
-    const iC1Ask = seen.length;
-    await api('POST', '/api/conversations', {
-      agent: 'claude',
-      model: 'sonnet',
-      place: 'studio',
-      prompt: 'How is the opening beat?',
-      anchor: { ref: `${MS}/01:1`, textId: `${MS}/01` },
-    });
-    assert.ok(!seen[iC1Ask].prompt.includes('winter gauge for silver'), 'Closed note fact stays out of Studio Ask');
-
-    const iC1Sug = seen.length;
-    await api('POST', `/api/manuscripts/${MS}/suggestions/ask`, {
-      agent: 'claude',
-      ask: 'Tighten the opening.',
-      where: [{ n: 1 }],
-    });
-    assert.ok(!seen[iC1Sug].prompt.includes('winter gauge for silver'), 'Closed note fact stays out of Suggestions');
-
-    const iC1Work = seen.length;
-    await waitAsked((await api('POST', `/api/manuscripts/${MS}/asked`, {
-      agent: 'claude',
-      ask: 'Tighten the opening.',
-      about: { n: 1 },
-    })).asked.id);
-    assert.ok(!seen[iC1Work].prompt.includes('winter gauge for silver'), 'Closed note fact stays out of Work Asked');
-    await api('POST', '/api/privacy/exclusions', { ref: noteRef, excluded: false });
-
-    // Case 2: Leaving the note out for this book keeps its fact out of Studio Ask, Suggestions, and Work Asked
     await api('POST', `/api/works/${MS}/knows/leave-out`, { ref: noteRef, kind: 'note', label: 'Salt Account', leaveOut: true });
-    const iC2Ask = seen.length;
-    await api('POST', '/api/conversations', {
-      agent: 'claude',
-      model: 'sonnet',
-      place: 'studio',
-      prompt: 'How is the opening beat?',
-      anchor: { ref: `${MS}/01:1`, textId: `${MS}/01` },
-    });
-    assert.ok(!seen[iC2Ask].prompt.includes('winter gauge for silver'), 'Left-out note fact stays out of Studio Ask');
-
-    const iC2Sug = seen.length;
-    await api('POST', `/api/manuscripts/${MS}/suggestions/ask`, {
-      agent: 'claude',
-      ask: 'Tighten the opening.',
-      where: [{ n: 1 }],
-    });
-    assert.ok(!seen[iC2Sug].prompt.includes('winter gauge for silver'), 'Left-out note fact stays out of Suggestions');
+    for (const [label, prompt] of await runAllThreePaths('Case 2 paraphrased note')) {
+      assert.ok(prompt.includes('A rewrite of "Nobody checked the North Sluice after the frost." was turned down.'), `${label}: keeps writer open words`);
+      assert.ok(!prompt.includes('bend the cold-month reading'), `${label}: never sends paraphrased note in instead`);
+      assert.ok(!prompt.includes('Paraphrases the bribe'), `${label}: never sends why`);
+    }
+    await api('POST', '/api/privacy/exclusions', { ref: noteRef, excluded: false });
     await api('POST', `/api/works/${MS}/knows/leave-out`, { ref: noteRef, kind: 'note', label: 'Salt Account', leaveOut: false });
 
-    // Case 3: Wrapping another sentence in %%...%% keeps any rejected edit quoting it out of Studio Ask, Suggestions, and Work Asked
-    const draftFor3 = await api('GET', `/api/manuscripts/${MS}/draft`);
-    const ch1WithComment = draftFor3.texts['01'].text.replace(
-      'Nobody checked the North Sluice after the frost.',
-      '%%Nobody checked the North Sluice after the frost.%%'
-    );
-    await api('PUT', `/api/manuscripts/${MS}/draft`, {
-      base: { '01': draftFor3.texts['01'].rev },
-      order: [{ n: 1, title: 'The Sluice Hearing' }],
-      orderRev: draftFor3.orderRev,
-      texts: { '01': ch1WithComment },
-    });
-
-    const iC3Ask = seen.length;
-    await api('POST', '/api/conversations', {
-      agent: 'claude',
-      model: 'sonnet',
-      place: 'studio',
-      prompt: 'How is the ending sentence?',
-      anchor: { ref: `${MS}/01:3`, textId: `${MS}/01` },
-    });
-    assert.ok(!seen[iC3Ask].prompt.includes('North Sluice after the frost'), 'Commented-out sentence stays out of Studio Ask rejected list');
-
-    const iC3Sug = seen.length;
-    await api('POST', `/api/manuscripts/${MS}/suggestions/ask`, {
-      agent: 'claude',
-      ask: 'Tighten the ending.',
-      where: [{ n: 1 }],
-    });
-    assert.ok(!seen[iC3Sug].prompt.includes('North Sluice after the frost'), 'Commented-out sentence stays out of Suggestions rejected list');
+    // Case 3: Very short fact ("1914") in `instead` never enters any of the three paths
+    for (const [label, prompt] of await runAllThreePaths('Case 3 short fact')) {
+      assert.ok(prompt.includes('A rewrite of "She hesitated before saying Tomas Lind’s name." was turned down.'), `${label}: keeps writer open words`);
+      assert.ok(!prompt.includes('1914'), `${label}: never sends short fact from instead or why`);
+    }
   });
 } finally {
   resetConversationRunner();

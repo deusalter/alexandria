@@ -2192,15 +2192,30 @@ export async function runConversationTurn(
             onEvent('delta', { threadId: thread.id, turnId: agentTurn.id, delta });
           }
         });
-        await askModel(retryPrompt, (chunk) => retrySplitter.push(chunk), false);
-        const retryParsed = retrySplitter.finish();
-        if (retryParsed.do.length > 0) {
-          const retryChecked = await validateActionList(retryParsed.do);
-          if (retryChecked.valid.length > 0 || retryChecked.refused.length > 0) {
-            checked = retryChecked;
-            if (!parsed.prose && retryParsed.prose) parsed.prose = retryParsed.prose;
-            parsed.do = retryParsed.do;
-            parsed.raw = retryParsed.raw;
+        try {
+          await askModel(retryPrompt, (chunk) => retrySplitter.push(chunk), false);
+          const retryParsed = retrySplitter.finish();
+          if (retryParsed.do.length > 0) {
+            const retryChecked = await validateActionList(retryParsed.do);
+            if (retryChecked.valid.length > 0 || retryChecked.refused.length > 0) {
+              checked = retryChecked;
+              if (!parsed.prose && retryParsed.prose) parsed.prose = retryParsed.prose;
+              parsed.do = retryParsed.do;
+              parsed.raw = retryParsed.raw;
+            }
+          }
+        } catch {
+          // Keep the first answer intact; note only that the screen change could not be made.
+          checked = {
+            scope: checked.scope,
+            valid: [],
+            refused: checked.refused.map((r) => ({ ...r, reason: 'That change could not be made.' })),
+          };
+          if (!parsed.prose) {
+            parsed.prose = 'That change could not be made.';
+            if (typeof onEvent === 'function') {
+              onEvent('delta', { threadId: thread.id, turnId: agentTurn.id, delta: parsed.prose });
+            }
           }
         }
       }

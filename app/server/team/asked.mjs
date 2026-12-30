@@ -187,7 +187,7 @@ async function before(chain, reach, most, { chapter, note, open, textOf }, hits,
       if (self(c)) {
         if (c.state === 'back' || c.state === 'left') {
           const prev = forAgents(c.words);
-          said.push(`- ${where}: ${state} (do not repeat it): "${short(prev, 120)}" -> "${short(after, 180)}"`);
+          said.push(`- ${where}: ${state} (do not repeat it): a rewrite of "${short(prev, 140)}" was turned down.`);
         } else {
           said.push(`- ${where}: ${state}: ${short(after, 300)}`);
         }
