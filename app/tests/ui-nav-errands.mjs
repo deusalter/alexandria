@@ -123,7 +123,7 @@ try {
     await moveAndClick(page, page.locator('#forward'));
     await page.waitForSelector('.book.turned.spread');
     await page.mouse.move(960, 540, { steps: 4 });
-    await page.waitForFunction(() => !document.documentElement.dataset.railPeek);
+    await page.waitForFunction(() => !document.documentElement.dataset.railPeek && document.getElementById('head').getBoundingClientRect().right <= 2);
   });
 
   await runner.check('One word for one thing: Reader foot Find & rail About, Studio foot Beside (not Notes), Sources foot Bibliography', async () => {
@@ -150,6 +150,8 @@ try {
     await moveAndClick(page, page.locator('#places .rail-resume[data-resume="studio"]'));
     await page.waitForSelector('.writing-page .cm-content');
     await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
+    await page.mouse.move(960, 540, { steps: 4 });
+    await page.waitForFunction(() => !document.documentElement.dataset.railPeek && document.getElementById('head').getBoundingClientRect().right <= 2);
     const studioFoot = await page.evaluate(() => [...document.querySelectorAll('.desk-host > .read-foot button')].filter(b => !b.hidden).map(b => b.textContent.trim()));
     assert.ok(studioFoot.includes('Beside'), `Studio foot must say Beside: ${studioFoot.join(', ')}`);
     assert.equal(studioFoot.includes('Notes'), false, `Studio foot must not say Notes: ${studioFoot.join(', ')}`);

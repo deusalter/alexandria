@@ -1528,8 +1528,8 @@ function drawStudioRail(host, seq) {
     } else {
       const ch = lastChapterOf(ms) || chapters[0];
       const chN = ch?.n || 1;
-      const fromHome = state.route?.surface === 'studio' && state.route?.sub === 'home' ? '&from=home' : '';
-      go(`#studio/${ms.id}/${String(chN).padStart(2, '0')}?panel=${which}${fromHome}`);
+      const fromHome = state.route?.surface === 'studio' && !document.querySelector('#main .writing-page:not(.blank-sheet)');
+      go(`#studio/${ms.id}/${String(chN).padStart(2, '0')}?panel=${which}${fromHome ? '&from=home' : ''}`);
     }
     if (peeking) leaveAfterPlace();
   };
