@@ -9,6 +9,9 @@ export const MIN_WINDOW_HEIGHT = 640;
 
 const MIN_VISIBLE_WIDTH = 120;
 const MIN_VISIBLE_TITLE_HEIGHT = 40;
+const MIN_REACHABLE_TITLE_WIDTH = 120;
+const MIN_REACHABLE_TITLE_HEIGHT = 24;
+const TITLE_BAND_HEIGHT = 48;
 
 function isFiniteNumber(v) {
   return typeof v === 'number' && Number.isFinite(v);
@@ -126,6 +129,53 @@ export function resolveWindowBounds(saved, displays = [], primaryDisplay = null,
     ...centerInWorkArea(candidate.width, candidate.height, primary, minWidth, minHeight),
     isMaximized,
     isFullScreen,
+  };
+}
+
+/**
+ * Return replacement bounds only when a live window can no longer be reached
+ * (fewer than 120x24 px of its title area lies on any connected display).
+ * Maximized, full-screen, minimized, snapped, and reachable multi-monitor
+ * windows return null so they are never disturbed. When moved, the window
+ * keeps its current size if it fits the target work area.
+ */
+export function rescueWindowBounds(bounds, displays = [], primaryDisplay = null) {
+  if (!bounds || bounds.isMaximized || bounds.isFullScreen || bounds.isMinimized) return null;
+  if (!isFiniteNumber(bounds.x) || !isFiniteNumber(bounds.y) || !isFiniteNumber(bounds.width) || !isFiniteNumber(bounds.height)) return null;
+  if (bounds.width <= 0 || bounds.height <= 0) return null;
+
+  const allDisplays = Array.isArray(displays) && displays.length ? displays : primaryDisplay ? [primaryDisplay] : [{}];
+  const primary = normalizeWorkArea(primaryDisplay || allDisplays[0]);
+
+  const candidate = {
+    x: Math.round(bounds.x),
+    y: Math.round(bounds.y),
+    width: Math.round(bounds.width),
+    height: Math.round(bounds.height),
+  };
+
+  const titleBand = {
+    x: candidate.x,
+    y: candidate.y,
+    width: candidate.width,
+    height: Math.min(candidate.height, TITLE_BAND_HEIGHT),
+  };
+  const minW = Math.min(MIN_REACHABLE_TITLE_WIDTH, candidate.width);
+  const minH = Math.min(MIN_REACHABLE_TITLE_HEIGHT, titleBand.height);
+
+  for (const d of allDisplays) {
+    const wa = normalizeWorkArea(d);
+    const hit = intersectionArea(titleBand, wa);
+    if (hit.width >= minW && hit.height >= minH) return null;
+  }
+
+  const width = Math.min(candidate.width, Math.max(1, primary.width));
+  const height = Math.min(candidate.height, Math.max(1, primary.height));
+  return {
+    x: Math.round(primary.x + (primary.width - width) / 2),
+    y: Math.round(primary.y + (primary.height - height) / 2),
+    width,
+    height,
   };
 }
 

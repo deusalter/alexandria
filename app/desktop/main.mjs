@@ -49,7 +49,7 @@ import { createAsker } from './ask.mjs';
 import { createUpdater, tidyUpdates } from './updates.mjs';
 import { startWelcomeServer } from './welcome-server.mjs';
 import { refreshStableMcpLauncher } from '../server/mcp/external.mjs';
-import { loadLook, loadWindowState, lookSaved, saveLook, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, resolveWindowBounds, trackWindowState } from './window-state.mjs';
+import { loadLook, loadWindowState, lookSaved, saveLook, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, rescueWindowBounds, resolveWindowBounds, trackWindowState } from './window-state.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_DIR = path.resolve(__dirname, '..');
@@ -2711,18 +2711,10 @@ function registerInProcessPdfPrinter() {
       const keepWindowsOnScreen = () => {
         const displays = screen.getAllDisplays();
         const primary = screen.getPrimaryDisplay();
-        const targets = [
-          ...liveMainWindows().map((w) => [w, undefined]),
-          [setupWindow, { minWidth: 640, minHeight: 500 }],
-          [quickNoteWindow, { minWidth: QUICK_NOTE_WIDTH, minHeight: QUICK_NOTE_MIN_HEIGHT }],
-        ];
-        for (const [w, opts] of targets) {
-          if (!w || w.isDestroyed() || w.isFullScreen() || w.isMinimized()) continue;
-          const cur = w.getBounds();
-          const fit = resolveWindowBounds(cur, displays, primary, opts);
-          if (fit.x !== cur.x || fit.y !== cur.y || fit.width !== cur.width || fit.height !== cur.height) {
-            w.setBounds({ x: fit.x, y: fit.y, width: fit.width, height: fit.height });
-          }
+        for (const w of [...liveMainWindows(), setupWindow, quickNoteWindow]) {
+          if (!w || w.isDestroyed() || w.isMaximized() || w.isFullScreen() || w.isMinimized()) continue;
+          const fit = rescueWindowBounds(w.getBounds(), displays, primary);
+          if (fit) w.setBounds(fit);
         }
       };
       screen.on('display-removed', keepWindowsOnScreen);
