@@ -1532,6 +1532,7 @@ export function startSyncMonitor(
     onRetryComplete,
   };
   syncMonitors.set(key, state);
+  noteSyncInstance(base, instanceId, PROCESS_MACHINE_ID);
 
   state.readyPromise = ensureCacheSyncProtection(base)
     .then(() => writePeerHeartbeat(base, { instanceId, startedAt }))
@@ -1588,6 +1589,7 @@ export async function stopSyncMonitor(archiveDir) {
     state.retryTimer = null;
   }
   syncMonitors.delete(key);
+  clearSyncInstance(base, state.instanceId);
   archiveFileCheckCaches.delete(key);
   await Promise.all([state.readyPromise, state.saying]);
   await removePeerHeartbeat(base, { instanceId: state.instanceId });
