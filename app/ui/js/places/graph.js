@@ -702,6 +702,10 @@ export function mount(main, route, app) {
       if (slash(e)) return true;
       const t = e.target;
       if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.closest?.('.mind-menu, .menu-list, #finder, .dlg, #hand'))) return false;
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'z' && shownNow() === 'atlas') {
+        tell({ op: e.shiftKey ? 'redo' : 'undo' });
+        return true;
+      }
       if (e.ctrlKey || e.metaKey || e.altKey) return false;
       if (e.shiftKey && PAN[e.key]) { const [dx, dy] = PAN[e.key]; tell({ op: 'pan', dx, dy }); return true; }
       if (e.key === '+') { tell({ op: 'nearer' }); return true; }
