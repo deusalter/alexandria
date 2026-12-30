@@ -655,18 +655,9 @@ export function openExplain(opts = {}) {
           }
         },
       }, last.kept ? 'Kept' : 'Keep as note');
-      rows.push(h('div', { class: 'ex-acts' }, moreBtn, keep, session.followInput));
-    }
-
-    if (session.id && !busy) {
-      const removeBtn = h('button', {
-        type: 'button',
-        class: 'ex-remove',
-        onclick: () => removeExplain(),
-      }, 'Remove');
-      const actsRow = rows.find((r) => r.classList?.contains('ex-acts'));
-      if (actsRow) actsRow.append(removeBtn);
-      else rows.push(h('div', { class: 'ex-acts' }, removeBtn));
+      rows.push(h('div', { class: 'ex-acts' }, moreBtn, keep, session.id ? h('button', { type: 'button', class: 'ex-remove', onclick: () => removeExplain() }, 'Remove') : null, session.followInput));
+    } else if (session.id && !busy) {
+      rows.push(h('div', { class: 'ex-acts' }, h('button', { type: 'button', class: 'ex-remove', onclick: () => removeExplain() }, 'Remove')));
     }
 
     const k = session.knows;
