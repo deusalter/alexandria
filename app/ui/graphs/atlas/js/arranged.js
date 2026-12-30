@@ -290,9 +290,10 @@ export function createArranged({
       cx /= g.nodes.length;
       cy /= g.nodes.length;
       g.nodes.forEach((i, n) => {
-        const r = n ? 16 * Math.sqrt(n) : 0;
-        const x = cx + Math.cos(n * turn) * r;
-        const y = cy + Math.sin(n * turn) * r;
+        // Normal note spacing so gathered notes and their titles stay readable and never stack.
+        const r = n ? 68 * Math.sqrt(n) : 0;
+        const x = cx + Math.cos(n * turn) * r * 1.18;
+        const y = cy + Math.sin(n * turn) * r * 0.88;
         nextHeld.set(i, [x, y]);
       });
     }

@@ -84,7 +84,7 @@ async function begin() {
     onGrain: k => { grain = k; resize(true); },
   });
   const came = createCame(graph, sched);
-  const names = createNames(document.getElementById('names'), { nodes, lands, size, rank });
+  const names = createNames(document.getElementById('names'), { nodes, lands, size, rank, edges, landOf });
   function resize(onlyGrain = false) {
     W = Math.max(1, innerWidth); H = Math.max(1, innerHeight);
     dpr = draw.software ? 1 : Math.min(devicePixelRatio || 1, 2);
@@ -109,7 +109,12 @@ async function begin() {
     const s = laid[k];
     let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
     for (const i of membersOf(k)) { const x = at[2 * i], y = at[2 * i + 1]; if (x < l) l = x; if (x > r) r = x; if (y < t) t = y; if (y > b) b = y; }
-    return [Math.min(l - 55, s.x - s.w / 2), Math.min(t - 55, lands[k].name ? s.y - (s.px * 0.6) / zoom : Infinity), Math.max(r + 55, s.x + s.w / 2), b + 55];
+    return [
+      Math.min(l - 55, s.x - s.w / 2),
+      Math.min(t - 55, lands[k].name ? s.y - (s.px * 0.6) / zoom : Infinity),
+      Math.max(r + 55, s.x + s.w / 2),
+      Math.max(b + 55, lands[k].name ? s.y + (s.px * 0.6) / zoom : -Infinity),
+    ];
   }
   /** The view that holds these lands. Their names are larger in the world the further away you are, so it is looked for three times. */
   function holdingLands(list, free, most, air) {
@@ -702,16 +707,31 @@ async function begin() {
     frameLand: (k, zoom) => {
       const f = room();
       mine();
-      const v = holdingLands([k], { x: f.x + 24, y: f.y + 24, w: f.w - 48, h: f.h - 48 }, 6, 1.04);
-      if (zoom != null) v[2] = clamp(zoom, limit(), NEAREST);
+      // Place the land in the middle of the free space (between bar and card), filling ~60% of its height.
+      const v = holdingLands([k], { x: f.x + 24, y: f.y + 24, w: f.w - 48, h: f.h - 48 }, 6, 1.65);
+      if (zoom != null) {
+        const nz = clamp(zoom, limit(), NEAREST);
+        const cx = v[0] - (W / 2 - f.x - f.w / 2) / v[2];
+        const cy = v[1] - (H / 2 - f.y - f.h / 2) / v[2];
+        v[0] = cx + (W / 2 - f.x - f.w / 2) / nz;
+        v[1] = cy + (H / 2 - f.y - f.h / 2) / nz;
+        v[2] = nz;
+      }
       goTo(v);
     },
     frameNodes: (list, zoom) => {
       if (!list.length) return;
       const f = room();
       mine();
-      const v = around(list.map(i => [at[2 * i], at[2 * i + 1], 14]), f, 4, 1.2);
-      if (zoom != null) v[2] = clamp(zoom, limit(), NEAREST);
+      const v = around(list.map(i => [at[2 * i], at[2 * i + 1], 14]), f, 4, 1.65);
+      if (zoom != null) {
+        const nz = clamp(zoom, limit(), NEAREST);
+        const cx = v[0] - (W / 2 - f.x - f.w / 2) / v[2];
+        const cy = v[1] - (H / 2 - f.y - f.h / 2) / v[2];
+        v[0] = cx + (W / 2 - f.x - f.w / 2) / nz;
+        v[1] = cy + (H / 2 - f.y - f.h / 2) / nz;
+        v[2] = nz;
+      }
       goTo(v);
     },
     frameWhole: () => { follows = true; slow = 0; goTo(whole_()); },
