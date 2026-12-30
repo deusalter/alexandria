@@ -19,7 +19,7 @@ import { STOP_WORDS } from '../connections/text-utils.mjs';
 import { atomicWriteJson, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 import { inspectOwnPlansDir } from '../manuscripts/chapter-ties.mjs';
 import { closedNames, withoutNames } from '../memory/closed-names.mjs';
-import { pointedAtNow, stillQuoted, tellsWithheld } from '../memory/as-given.mjs';
+import { pointedAtNow, readOnce, stillQuoted, tellsWithheld } from '../memory/as-given.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import {
   exclusionsForAgents,
@@ -32,6 +32,7 @@ import { studioNotes } from '../notes/store.mjs';
 import { askedFor, findPassages } from '../search.mjs';
 import { anchorPlaces, bookWords, notePlace } from '../passage-blocks.mjs';
 import { inFolders, novelOf } from '../team/novel.mjs';
+import { safeRejectedForChapter } from '../team/rejected.mjs';
 import { AGENT_DISPLAY_NAME } from './cli.mjs';
 import { draftAsBook, draftNear } from './draft-near.mjs';
 import { given } from '../../ui/desk/withheld.js';
@@ -1402,6 +1403,7 @@ async function loadEarlierThreadsForRef(archiveDir, {
 
   if (candidates.length === 0) return { relevant: [], otherQuestions: [], chars: 0 };
 
+  const reading = readOnce(archiveDir);
   const verifyThreadPrivacy = async (cand) => {
     let out = cand;
     if (out.rawQuote) {
@@ -1416,7 +1418,8 @@ async function loadEarlierThreadsForRef(archiveDir, {
       out = { ...out, quote: clipText(kept.evidence[0].quote, 90) };
     }
     // The question and the answer may speak of other words of it than the ones you chose.
-    if (await tellsWithheld(archiveDir, out.ref, [out.question, out.rawAnswer]).catch(() => true)) return null;
+    const tells = (...said) => tellsWithheld(archiveDir, out.ref, said, reading).catch(() => true);
+    if (await tells(out.question, out.rawAnswer)) return null;
     if (exclusions.items.length === 0 || typeof filterPriorTurns !== 'function') return out;
     const filePath = safeResolve(archiveDir, 'summons', `${out.id}.json`);
     const full = await readJsonIfExists(filePath, null).catch(() => null);
@@ -1425,7 +1428,7 @@ async function loadEarlierThreadsForRef(archiveDir, {
     if (checked.excludedIds.size === 0) return out;
     const safeAgent = checked.allowed.find((t) => t && t.by !== 'you' && t.status === 'done' && t.text);
     const safeHuman = checked.allowed.find((t) => t && t.by === 'you' && t.text);
-    if (!safeAgent || !safeHuman) return null;
+    if (!safeAgent || !safeHuman || await tells(given(safeHuman.text), given(safeAgent.text))) return null;
     return {
       ...out,
       question: given(safeHuman.text).trim(),
@@ -1617,6 +1620,23 @@ async function loadStudioNamedNotes(archiveDir, { texts, exclusions, archiveMap,
     if (chars >= budget - 120) break;
   }
   return { notes, chars };
+}
+
+async function loadStudioRejectedChanges(archiveDir, { msId, chapNum, chapterId, leftOutSet, budget }) {
+  if (!chapNum || !chapterId || budget <= 120) return { items: [], chars: 0 };
+  const list = await safeRejectedForChapter(archiveDir, msId, chapNum, {
+    max: 4,
+    includeAsked: true,
+    leftOutSet,
+  }).catch(() => []);
+  const items = [];
+  let chars = 0;
+  for (const it of list) {
+    if (chars + it.text.length > budget && items.length > 0) break;
+    chars += it.text.length;
+    items.push(it);
+  }
+  return { items, chars };
 }
 
 // ---------- Main unified context gatherer ----------
@@ -1947,6 +1967,7 @@ export async function gatherContext(
     const bChars = partB.chars;
 
     let namedNotes = [];
+    let rejectedChanges = [];
     let fChars = 0;
     if (!isQuick) {
       const fRoom = Math.max(0, maxTotalChars - aChars - bChars);
@@ -1970,6 +1991,18 @@ export async function gatherContext(
         namedNotes = resNotes.notes;
         fChars += resNotes.chars;
       }
+      const rejRoom = Math.max(0, fRoom - fChars);
+      if (chapNum != null && chapterId && !leftOutSet.has(chapterId) && rejRoom > 160) {
+        const resRej = await loadStudioRejectedChanges(resolvedArchiveDir, {
+          msId,
+          chapNum,
+          chapterId,
+          leftOutSet,
+          budget: Math.min(900, rejRoom),
+        });
+        rejectedChanges = resRej.items;
+        fChars += resRej.chars;
+      }
     }
 
     const contextItems = [
@@ -1978,6 +2011,7 @@ export async function gatherContext(
       ...partB.otherQuestions,
       ...(chapterPlan ? [chapterPlan] : []),
       ...namedNotes,
+      ...rejectedChanges,
     ];
     const sizes = { a: aChars, b: bChars, c: 0, d: fChars, e: 0, total: aChars + bChars + fChars };
     const allQ = [...partB.relevant, ...partB.otherQuestions];
@@ -2019,6 +2053,7 @@ export async function gatherContext(
       otherQuestions: partB.otherQuestions,
       chapterPlan,
       namedNotes,
+      rejectedChanges,
       contextItems,
       searchTerms,
       anchorRef: chapterId || msId,

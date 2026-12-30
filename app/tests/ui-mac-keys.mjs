@@ -178,5 +178,33 @@ for (const run of [
 
     await p.close();
   }),
+
+  () => check('on a Mac, Studio Replace uses ⌘ ⌥ R (not ⌘ H which hides the app) and Reader Whole screen shows ⌃⌘ F (not F11)', async () => {
+    const { p, press, caret } = await open('MacIntel');
+    await caret('lorries', 0);
+    await press(META | ALT, '®', 'KeyR');
+    await p.waitForSelector('.pp-second:not([hidden]) input[placeholder="Replace with"]', { timeout: 6000 });
+    const swapTitle = await p.locator('.pp-swap').getAttribute('title');
+    equal(swapTitle, '⌘ ⌥ R', `Find panel Replace tooltip shows ⌘ ⌥ R on Mac, got ${swapTitle}`);
+    await p.keyboard.press('Escape');
+
+    await p.evaluate(() => AX.go('#settings/keys'));
+    await p.waitForSelector('.set-shortcuts');
+    const labels = await p.evaluate(() => {
+      const findRow = (place, label) => {
+        const nav = [...document.querySelectorAll('.set-places button')].find((b) => b.textContent.trim() === place);
+        nav?.click();
+        const row = [...document.querySelectorAll('.set-shortcuts dl > div')].find((r) => r.querySelector('dt')?.textContent?.trim() === label);
+        return row?.querySelector('dd')?.textContent?.trim() || '';
+      };
+      return {
+        wholeScreen: findRow('Reader', 'Whole screen'),
+        replace: findRow('Studio', 'Replace'),
+      };
+    });
+    ok(labels.wholeScreen.includes('⌃⌘ F') && !labels.wholeScreen.includes('F11'), `Mac Reader Whole screen should show ⌃⌘ F, not F11: ${JSON.stringify(labels)}`);
+    equal(labels.replace, '⌘ ⌥ R', `Mac Studio Replace should show ⌘ ⌥ R (avoiding macOS Hide ⌘ H): ${JSON.stringify(labels)}`);
+    await p.close();
+  }),
 ]) await run();
 await t.finish();

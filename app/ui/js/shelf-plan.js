@@ -215,7 +215,20 @@ const topOf = (p, s) => (p.scrolls && s >= 2 ? p.rows[Math.min(p.rows.length - 1
 let left = null;
 /** You leave this shelf: it stands the same when you come back. Without one that is forgotten, for books in another order; one that
     was not laid out yet has nothing newer to say. */
-export const leaveShelf = (el) => { if (el && !el.dataset.mode) return; const at = el?._rows?.(); left = at ? topOf(at.p, el.scrollTop) : null; };
+export const leaveShelf = (el) => {
+  if (el) {
+    if (el.dataset.mode) {
+      const at = el._rows?.();
+      left = at ? topOf(at.p, el.scrollTop) : null;
+    }
+    el._rest?.abort();
+    el._rest = null;
+    el._leave?.();
+    el._leave = null;
+    return;
+  }
+  left = null;
+};
 /** Whether you had moved a shelf on from the chosen book, so that it is not seen. */
 export const movedOn = (el, id) => { const at = el._rows?.(); return !!at && !seenAt(at.p, id, el.scrollTop); };
 
@@ -227,6 +240,7 @@ export const movedOn = (el, id) => { const at = el._rows?.(); return !!at && !se
 export function restOnRows(el, plan) {
   let was = el.scrollTop, down = true, wait = 0, frame = 0, goal = null, lay = null, glides = false, ended = -1e4, bound = 0; el._rest?.abort(); el._rest = new AbortController(); // goal: where the wheel asks it to go, until it rests; lay: how the books lay then; bound: where a glide is going
   const on = (kind, fn) => el.addEventListener(kind, fn, { passive: true, signal: el._rest.signal }), still = () => { clearTimeout(wait); cancelAnimationFrame(frame); glides = false; };
+  el._rest.signal.addEventListener('abort', still, { once: true });
   const later = (ms, fn = rest) => { clearTimeout(wait); wait = setTimeout(() => { cancelAnimationFrame(frame); frame = requestAnimationFrame(() => fn()); }, ms); }; // by the next frame the shelf has moved by what the page has heard of
   const short = () => goal !== null && (down ? goal - el.scrollTop : el.scrollTop - goal) > 2; // short: it is not yet where the wheel asked it to go
   const hold = () => { still(); goal = null; was = el.scrollTop; };
@@ -257,12 +271,41 @@ export function restOnRows(el, plan) {
   return hold;
 }
 
-/** The book straight above (by = -1) or below (by = 1) this one, or null. */
-export function beside(p, id, by) {
+/** The book straight above (by = -1) or below (by = 1) this one, or null.
+    Passing `atX` keeps the walker's column across rows of unequal widths or lengths. */
+export function beside(p, id, by, atX = null) {
   const at = p.rows.findIndex((r) => r.books.some((b) => b.id === id)), to = p.rows[at + by];
   if (at < 0 || !to) return null;
-  const b = p.rows[at].books.find((x) => x.id === id), mid = b.x + b.w / 2;
+  const b = p.rows[at].books.find((x) => x.id === id), mid = atX ?? (b.x + b.w / 2);
   return to.books.reduce((best, x) => (Math.abs(x.x + x.w / 2 - mid) < Math.abs(best.x + best.w / 2 - mid) ? x : best)).id;
+}
+
+/** Keeps a sticky horizontal column while stepping Up/Down across shelves of varying widths or lengths,
+    so Down then Up returns to the book you came from. Any other selection or layout change resets it. */
+export function verticalWalker(getPlan) {
+  let col = null;
+  const midOf = (p, id) => {
+    for (const r of p.rows) {
+      const b = r.books.find((x) => x.id === id);
+      if (b) return b.x + b.w / 2;
+    }
+    return null;
+  };
+  return {
+    step(id, by) {
+      const p = getPlan();
+      if (!p) return null;
+      const x = col && col.plan === p && col.id === id ? col.x : midOf(p, id);
+      if (x == null) return null;
+      const next = beside(p, id, by, x);
+      col = { id: next || id, x, plan: p };
+      return next;
+    },
+    sync(selected) {
+      if (col && (col.plan !== getPlan() || col.id !== selected)) col = null;
+    },
+    clear() { col = null; },
+  };
 }
 
 /** Books in equal cells, for a theme that shows each as a plate rather than on a shelf: as large as the room allows, and
