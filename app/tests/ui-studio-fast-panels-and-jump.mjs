@@ -258,6 +258,66 @@ try {
     await pLong.close();
     await p.close();
   });
+
+  await t.runner.check('One-press chapter step arrows in foot and printed-book next-chapter line at chapter end', async () => {
+    const a = await t.archive({
+      title: 'Two Volumes',
+      kind: 'novel',
+      chapters: [
+        { n: 1, title: 'Low Water', text: shortCh(1) },
+        { n: 2, title: 'The Brass Rule', text: shortCh(2) },
+        { n: 3, title: 'Winter Crossing', text: shortCh(3) },
+      ],
+    });
+    const p = t.watch(await (await t.context({ viewport: { width: 1280, height: 800 } })).newPage());
+    await p.goto(`${a.base}/ui/index.html?theme=mordant&light=day&nohint#studio/${t.MS}/1`, { timeout: 45000 });
+    await p.waitForFunction(() => AX.state.page?.view && document.querySelector('.read-foot .read-name')?.textContent?.includes('Low Water'));
+
+    // Foot step buttons stay on the same single row as .read-name with hover titles
+    const footGeo = await p.evaluate(() => {
+      const foot = document.querySelector('.read-foot').getBoundingClientRect();
+      const prev = document.querySelector('.read-place .ch-prev');
+      const name = document.querySelector('.read-place .read-name');
+      const next = document.querySelector('.read-place .ch-next');
+      const pr = prev?.getBoundingClientRect(), nr = name?.getBoundingClientRect(), xr = next?.getBoundingClientRect();
+      return {
+        footH: Math.round(foot.height),
+        prevDisabled: Boolean(prev?.disabled),
+        nextDisabled: Boolean(next?.disabled),
+        nextTitle: next?.title,
+        sameRow: Boolean(pr && nr && xr && Math.abs(pr.top + pr.height / 2 - (nr.top + nr.height / 2)) <= 3 && Math.abs(xr.top + xr.height / 2 - (nr.top + nr.height / 2)) <= 3),
+        ordered: Boolean(pr && nr && xr && pr.right <= nr.left + 2 && nr.right <= xr.left + 2),
+      };
+    });
+    ok(footGeo.footH <= 52 && footGeo.sameRow && footGeo.ordered, `foot chapter steps share one row beside title: ${JSON.stringify(footGeo)}`);
+    equal(footGeo.prevDisabled, true, 'prev disabled on chapter 1');
+    equal(footGeo.nextDisabled, false, 'next enabled on chapter 1');
+    equal(footGeo.nextTitle, 'The Brass Rule', 'next hover title names chapter 2');
+
+    // One press on foot › steps to Chapter 2
+    await p.locator('.read-place .ch-next').click();
+    await p.waitForFunction(() => location.hash.endsWith('/02') && document.querySelector('.read-foot .read-name')?.textContent?.includes('The Brass Rule'));
+    equal(await p.locator('.read-place .ch-prev').getAttribute('title'), 'Low Water', 'prev hover title names chapter 1');
+    equal(await p.locator('.read-place .ch-next').getAttribute('title'), 'Winter Crossing', 'next hover title names chapter 3');
+
+    // One press on foot ‹ steps back to Chapter 1
+    await p.locator('.read-place .ch-prev').click();
+    await p.waitForFunction(() => location.hash.endsWith('/01') && document.querySelector('.read-foot .read-name')?.textContent?.includes('Low Water'));
+
+    // Printed-book next-chapter line at the end of Chapter 1 leads to Chapter 2 on one press
+    const tailBtn = p.locator('.writing-page .ch-tail-next', { hasText: 'The Brass Rule' }).first();
+    await tailBtn.scrollIntoViewIfNeeded();
+    await tailBtn.waitFor({ state: 'visible', timeout: 5000 });
+    await tailBtn.click();
+    await p.waitForFunction(() => location.hash.endsWith('/02') && document.querySelector('.read-foot .read-name')?.textContent?.includes('The Brass Rule'));
+
+    // On last chapter, foot › stays present and is disabled (even while Back to Chapter 1 shows)
+    await p.locator('.read-place .ch-next').click();
+    await p.waitForFunction(() => location.hash.endsWith('/03'));
+    equal(await p.locator('.read-place .ch-next').isDisabled(), true, 'next disabled on last chapter');
+
+    await p.close();
+  });
 } finally {
   await t.finish();
 }

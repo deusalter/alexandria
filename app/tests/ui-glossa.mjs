@@ -48,6 +48,17 @@ try {
     }), [true, true, true, true], 'The mark, the whole window, words inside their column, and none on the mark');
     await page.context().close();
   });
+  await runner.check('primary actions use Wuxing vermilion by day and night with crisp contrast', async () => {
+    const page = await open(1280, 800, 'library'); await page.waitForSelector('.st-book');
+    const day = await page.evaluate(() => { const cs = getComputedStyle(document.documentElement); return [cs.getPropertyValue('--act').trim(), cs.getPropertyValue('--on-act').trim()]; });
+    equal(day, ['#8F2411', '#F5F1E6'], 'day vermilion action tokens');
+    await page.evaluate(() => window.AX.toggleLight());
+    await page.waitForFunction(() => document.documentElement.dataset.light === 'night');
+    const night = await page.evaluate(() => { const cs = getComputedStyle(document.documentElement); return [cs.getPropertyValue('--act').trim(), cs.getPropertyValue('--on-act').trim()]; });
+    equal(night, ['#A8321C', '#F5F1E6'], 'night vermilion action tokens');
+    await page.context().close();
+  });
+
 } finally { await browser.close(); await srv.stop?.(); }
 if (errors.length) console.log('FAIL the page raised errors: ' + [...new Set(errors)].slice(0, 3).join(' | '));
 process.exit(runner.finish() || errors.length ? 1 : 0);

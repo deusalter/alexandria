@@ -19,7 +19,7 @@ import { STOP_WORDS } from '../connections/text-utils.mjs';
 import { atomicWriteJson, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 import { inspectOwnPlansDir } from '../manuscripts/chapter-ties.mjs';
 import { closedNames, withoutNames } from '../memory/closed-names.mjs';
-import { pointedAtNow, stillQuoted, tellsWithheld } from '../memory/as-given.mjs';
+import { pointedAtNow, readOnce, stillQuoted, tellsWithheld } from '../memory/as-given.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import {
   exclusionsForAgents,
@@ -1402,6 +1402,7 @@ async function loadEarlierThreadsForRef(archiveDir, {
 
   if (candidates.length === 0) return { relevant: [], otherQuestions: [], chars: 0 };
 
+  const reading = readOnce(archiveDir);
   const verifyThreadPrivacy = async (cand) => {
     let out = cand;
     if (out.rawQuote) {
@@ -1416,7 +1417,8 @@ async function loadEarlierThreadsForRef(archiveDir, {
       out = { ...out, quote: clipText(kept.evidence[0].quote, 90) };
     }
     // The question and the answer may speak of other words of it than the ones you chose.
-    if (await tellsWithheld(archiveDir, out.ref, [out.question, out.rawAnswer]).catch(() => true)) return null;
+    const tells = (...said) => tellsWithheld(archiveDir, out.ref, said, reading).catch(() => true);
+    if (await tells(out.question, out.rawAnswer)) return null;
     if (exclusions.items.length === 0 || typeof filterPriorTurns !== 'function') return out;
     const filePath = safeResolve(archiveDir, 'summons', `${out.id}.json`);
     const full = await readJsonIfExists(filePath, null).catch(() => null);
@@ -1425,7 +1427,7 @@ async function loadEarlierThreadsForRef(archiveDir, {
     if (checked.excludedIds.size === 0) return out;
     const safeAgent = checked.allowed.find((t) => t && t.by !== 'you' && t.status === 'done' && t.text);
     const safeHuman = checked.allowed.find((t) => t && t.by === 'you' && t.text);
-    if (!safeAgent || !safeHuman) return null;
+    if (!safeAgent || !safeHuman || await tells(given(safeHuman.text), given(safeAgent.text))) return null;
     return {
       ...out,
       question: given(safeHuman.text).trim(),
