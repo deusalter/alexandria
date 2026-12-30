@@ -352,10 +352,10 @@ html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]) #rai
 html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]) #rail-corner:is(:hover, :focus-within) {
   opacity: .96;
 }
-/* Hide folded corner when a side panel, folded Notes tree, full-page overlay, Full mode, or Only-the-page owns the corner. */
+/* Hide folded corner when a side panel, folded Notes tree, full-page overlay, enlarged picture, Full mode, or Only-the-page owns the corner. */
 html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]) body.only-page #rail-corner,
 html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]).reader-full #rail-corner,
-html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]):has(.page-panel:not([hidden]), .desk-panel:not(.embedded):not([hidden]), .desk-export:not([hidden]), .desk-days:not([hidden]), .desk-then:not([hidden]), .people-page:not([hidden]), .dl-out, #main .nts > .nt-col) #rail-corner,
+html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]):has(.page-panel:not([hidden]), .desk-panel:not(.embedded):not([hidden]), .desk-export:not([hidden]), .desk-days:not([hidden]), .desk-then:not([hidden]), .people-page:not([hidden]), .dl-out, .near-plate:not([hidden]), #main .nts > .nt-col) #rail-corner,
 html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]) body:has(.desk-beside.whole:not([hidden])) #rail-corner {
   display: none;
 }
