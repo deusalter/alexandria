@@ -520,6 +520,10 @@ export async function reconcileSyncArchive(
     }
     if (unchanged) {
       const peers = await listActivePeers(base, { selfInstanceId: monitorState.instanceId });
+      if (peers.length > 0) {
+        await initKnownFolders(base).catch(() => {});
+        await ensureSharedNotesClosedOnce(base).catch(() => false);
+      }
       const status = {
         ...snap.status,
         multipleOpen: peers.length > 0,
@@ -1094,6 +1098,11 @@ export async function reconcileSyncArchive(
       await inspectDirectory(abs, rootRel, { recursive: true });
     }
   }
+
+  // Also track `.alexandria/peers/` mtime so a newly arriving peer invalidates the fast path.
+  const peersDirAbs = safeResolve(base, '.alexandria', 'peers');
+  const peersDirStat = await safeStat(peersDirAbs);
+  visitedDirMtimes.set(peersDirAbs, peersDirStat ? peersDirStat.mtimeMs : -1);
 
   conflicts.sort((a, b) => a.relPath.localeCompare(b.relPath, 'en') || a.id.localeCompare(b.id, 'en'));
   pruneIdenticalPairs(base, seenIdenticalKeys);

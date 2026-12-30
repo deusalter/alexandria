@@ -640,8 +640,10 @@ export async function heldExternalPaths(archiveDir, rulesDoc, accessFn) {
       continue;
     }
 
+    const firstSeenAt = typeof entry.firstSeenAt === 'number' ? entry.firstSeenAt : now;
     const rulesNewer =
-      !(rulesState.maxUpdatedMs > 0 && entry.rulesUpdatedMs > 0 && rulesState.maxUpdatedMs <= entry.rulesUpdatedMs);
+      !(rulesState.maxUpdatedMs > 0 && entry.rulesUpdatedMs > 0 && rulesState.maxUpdatedMs <= entry.rulesUpdatedMs) &&
+      !(rulesState.maxUpdatedMs > 0 && rulesState.maxUpdatedMs < firstSeenAt);
     const rulesUpdated = rulesState.ready && rulesState.exists && rulesState.sig !== entry.rulesSig && rulesNewer;
     if (rulesUpdated && !hasPlaceholder) {
       state.known.push(folder);
@@ -747,8 +749,10 @@ export async function heldExternalPaths(archiveDir, rulesDoc, accessFn) {
       continue;
     }
 
+    const firstSeenAt = typeof entry.firstSeenAt === 'number' ? entry.firstSeenAt : now;
     const rulesNewer =
-      !(rulesState.maxUpdatedMs > 0 && entry.rulesUpdatedMs > 0 && rulesState.maxUpdatedMs <= entry.rulesUpdatedMs);
+      !(rulesState.maxUpdatedMs > 0 && entry.rulesUpdatedMs > 0 && rulesState.maxUpdatedMs <= entry.rulesUpdatedMs) &&
+      !(rulesState.maxUpdatedMs > 0 && rulesState.maxUpdatedMs < firstSeenAt);
     const rulesUpdated = rulesState.ready && rulesState.exists && rulesState.sig !== entry.rulesSig && rulesNewer;
     if (rulesUpdated && !hasPlaceholder) {
       state.knownFiles.push(file);
