@@ -46,10 +46,15 @@ await setup.context().close();
 const settle = (p) => p.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
 
 const checkHover = async (p, label) => {
+  const before = await p.evaluate(() => {
+    const notes = [...document.querySelectorAll('.book .margin .note')].filter((el) => !el.hidden && el.getBoundingClientRect().height > 0);
+    const paths = [...document.querySelectorAll('.book svg.tethers path.tether.you')].map((el) => el.getAttribute('d') || '');
+    return { secondTop: notes[1]?.getBoundingClientRect().top ?? 0, paths };
+  });
   const first = p.locator('.book .margin .note:visible').first();
   await first.hover();
   await settle(p);
-  const res = await p.evaluate(() => {
+  const measure = () => p.evaluate(() => {
     const notes = [...document.querySelectorAll('.book .margin .note')].filter((el) => !el.hidden && el.getBoundingClientRect().height > 0);
     const hovered = notes[0];
     const acts = hovered?.querySelector('.note-acts');
@@ -70,22 +75,38 @@ const checkHover = async (p, label) => {
         }
       }
     }
+    const paths = [...document.querySelectorAll('.book svg.tethers path.tether.you')].map((el) => el.getAttribute('d') || '');
     return {
       count: notes.length,
+      secondTop: notes[1]?.getBoundingClientRect().top ?? 0,
+      shiftedCount: notes.filter((n) => n.style.translate && n.style.translate !== 'none').length,
       actsVisible: Boolean(acts && parseFloat(getComputedStyle(acts).opacity) > 0.5),
       overlaps,
       pairOverlaps,
+      paths,
     };
   });
+  const res = await measure();
   ok(res.count >= 3, `${label}: 3 stacked notes visible (${res.count})`);
   equal(res.actsVisible, true, `${label}: Remove action visible on hover`);
   equal(res.overlaps, [], `${label}: hovered Remove never overlaps sibling notes`);
   equal(res.pairOverlaps, [], `${label}: shifted siblings never overlap each other`);
+  if (res.secondTop > before.secondTop + 1 && before.paths.length >= 2) {
+    ok(res.paths.join('|') !== before.paths.join('|'), `${label}: tether lines move with shifted notes`);
+  }
+
+  // Re-laying out margins while the pointer rests on the note preserves the shift
+  await p.evaluate(() => window.AX.state.page.flow.settle(window.AX.state.page));
+  await settle(p);
+  const afterSettle = await measure();
+  equal(afterSettle.overlaps, [], `${label}: shift survives margin relayout while hovered`);
 
   // Moving pointer away restores notes cleanly
   await p.mouse.move(10, 10);
   await settle(p);
-  const shiftedLeft = await p.locator('.book .margin .acts-shifted').count();
+  const shiftedLeft = await p.evaluate(() =>
+    [...document.querySelectorAll('.book .margin > *')].filter((el) => el.style.translate && el.style.translate !== 'none').length
+  );
   equal(shiftedLeft, 0, `${label}: shift clears on pointer leave`);
 };
 
