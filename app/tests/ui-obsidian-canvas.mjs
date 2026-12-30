@@ -206,13 +206,17 @@ try {
       const pct = () => parseInt(document.querySelector('.cv-tools .cv-zoom-read')?.textContent || '0', 10);
       const beforeZoom = pct();
       vp.dispatchEvent(new WheelEvent('wheel', { deltaX: 40, deltaY: 0, bubbles: true, cancelable: true }));
+      vp.dispatchEvent(new WheelEvent('wheel', { deltaX: 50, deltaY: 6, bubbles: true, cancelable: true }));
       const afterHoriz = pct();
       for (let i = 0; i < 10; i++) vp.dispatchEvent(new WheelEvent('wheel', { deltaY: -4, bubbles: true, cancelable: true }));
       const afterBurst = pct();
-      return { beforeZoom, afterHoriz, afterBurst };
+      for (let i = 0; i < 6; i++) vp.dispatchEvent(new WheelEvent('wheel', { deltaY: -10, ctrlKey: true, bubbles: true, cancelable: true }));
+      const afterPinch = pct();
+      return { beforeZoom, afterHoriz, afterBurst, afterPinch };
     });
     must(zoomTrackpad.afterHoriz === zoomTrackpad.beforeZoom, 'horizontal wheel must not change canvas zoom: ' + JSON.stringify(zoomTrackpad));
     must(zoomTrackpad.afterBurst > zoomTrackpad.beforeZoom && zoomTrackpad.afterBurst <= zoomTrackpad.beforeZoom + 12, 'small trackpad wheel burst must zoom proportionally, not jump: ' + JSON.stringify(zoomTrackpad));
+    must(zoomTrackpad.afterPinch >= zoomTrackpad.afterBurst + 25, 'trackpad pinch (ctrlKey) zooms canvas responsively: ' + JSON.stringify(zoomTrackpad));
     await page.locator('.cv-tools button', { hasText: 'Fit' }).click();
     must(fs.readFileSync(boardFile, 'utf8') === before, 'reading/zooming canvas modified file on disk');
   });

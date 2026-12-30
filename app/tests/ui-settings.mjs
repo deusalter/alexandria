@@ -220,4 +220,31 @@ await check('Settings Look fits cleanly at 1920x1080 without wrapping or cutting
   }
 });
 
+await check('local system font picker hides macOS dot-prefixed private UI fonts and quotes names cleanly', async () => {
+  const p = await t.page('#settings/look', { ready: '.look-lectern .look-words' });
+  const got = await p.evaluate(async () => {
+    const orig = window.queryLocalFonts;
+    window.queryLocalFonts = async () => [
+      { family: '.AppleSystemUIFont' },
+      { family: '.SF NS' },
+      { family: '.New York' },
+      { family: 'Hoefler Text' },
+      { family: 'Hoefler Text' },
+      { family: 'Baskerville' },
+      { family: 'Iowan Old Style' },
+    ];
+    try {
+      const { localFamilies } = await import('/ui/js/private-face.js');
+      return await localFamilies();
+    } finally {
+      window.queryLocalFonts = orig;
+    }
+  });
+  equal(got, [
+    { name: 'Baskerville', family: '"Baskerville"' },
+    { name: 'Hoefler Text', family: '"Hoefler Text"' },
+    { name: 'Iowan Old Style', family: '"Iowan Old Style"' },
+  ], 'private macOS dot-prefixed fonts are omitted and family names use clean CSS string quotes');
+});
+
 await t.finish();

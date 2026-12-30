@@ -151,6 +151,7 @@ try {
     const stepBack = page.locator('#toast button', { hasText: 'Step back' });
     await stepBack.waitFor({ state: 'visible' });
     await stepBack.click();
+    await page.locator('#toast', { hasText: 'Put back.' }).waitFor({ state: 'visible' });
     await waitForCondition(() => has('Review/Winter Notes.md') && !has('Review/Spring Notes.md'), 'Step back did not restore Winter Notes.md');
     await waitForCondition(
       () => read('Review/Winter Notes.md').startsWith('# Winter Notes\n\nCold air. Warm sun.') && read('Review/Winter Notes.md').includes('[[#Winter Notes]]'),

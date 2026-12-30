@@ -1796,19 +1796,46 @@ export function buildRealGraph(corpusData, opts = {}) {
   const omittedNotes = Math.max(0, totalLinkedNotes - keptLinkedNotes.length);
 
   // Record full chapter lists for active works so standing at one book can unfold all its chapters.
+  // When multiple chapters in a work share the same title (e.g. a polyphonic novel named after recurring speakers),
+  // prefix each repeated chapter with its chapter number (matching manuscript chapters) so Graph labels stay distinct.
+  const chapterTitleCounts = new Map();
+  const chapterPosById = new Map();
+  const workPosSeen = new Map();
+  const cleanChapterTitle = (t, shortName) => {
+    const rawChTitle = (t.title && t.title.trim()) || '';
+    return rawChTitle && shortName && rawChTitle.startsWith(`${shortName} — `)
+      ? rawChTitle.slice(shortName.length + 3).trim()
+      : rawChTitle;
+  };
+  for (const t of activeTexts) {
+    const w = workById.get(t.workId);
+    const shortName = w ? (w.short || cleanShortTitle(w.title)) : cleanShortTitle(t.short || t.title);
+    const pos = t.n || (workPosSeen.get(t.workId) || 0) + 1;
+    workPosSeen.set(t.workId, Math.max(workPosSeen.get(t.workId) || 0, pos));
+    chapterPosById.set(t.id, pos);
+    const cleaned = cleanChapterTitle(t, shortName);
+    if (cleaned) {
+      const k = `${t.workId}\0${cleaned.toLowerCase()}`;
+      chapterTitleCounts.set(k, (chapterTitleCounts.get(k) || 0) + 1);
+    }
+  }
+  const chapterDisplayTitle = (t, shortName) => {
+    const cleaned = cleanChapterTitle(t, shortName);
+    if (!cleaned) return t.short || t.id;
+    const count = chapterTitleCounts.get(`${t.workId}\0${cleaned.toLowerCase()}`) || 0;
+    if (count > 1) return `${chapterPosById.get(t.id) || 1} · ${cleaned}`;
+    return cleaned;
+  };
+
   const workChapters = Object.create(null);
   for (const t of activeTexts) {
     const w = workById.get(t.workId);
     const shortName = w ? (w.short || cleanShortTitle(w.title)) : cleanShortTitle(t.short || t.title);
-    const rawChTitle = (t.title && t.title.trim()) || '';
-    const cleanedChTitle = rawChTitle && shortName && rawChTitle.startsWith(`${shortName} — `)
-      ? rawChTitle.slice(shortName.length + 3).trim()
-      : rawChTitle;
     if (!workChapters[t.workId]) workChapters[t.workId] = [];
     workChapters[t.workId].push({
       id: t.id,
-      n: t.n || workChapters[t.workId].length + 1,
-      label: cleanedChTitle || t.short || t.id,
+      n: chapterPosById.get(t.id) || workChapters[t.workId].length + 1,
+      label: chapterDisplayTitle(t, shortName),
       tied: priorityTextIds.has(t.id) || annCountByText.has(t.id),
     });
   }
@@ -1852,18 +1879,15 @@ export function buildRealGraph(corpusData, opts = {}) {
       ? workCluster[t.workId]
       : ensureCluster('c-' + t.workId, shortName, null, [], [t.workId]);
     const yr = workYear(w, todayYear);
-    const rawChTitle = (t.title && t.title.trim()) || '';
-    const cleanedChTitle = rawChTitle && shortName && rawChTitle.startsWith(`${shortName} — `)
-      ? rawChTitle.slice(shortName.length + 3).trim()
-      : rawChTitle;
-    const tLabel = `${shortName} · ${cleanedChTitle || t.short || t.id}`;
+    const chTitle = chapterDisplayTitle(t, shortName);
+    const tLabel = `${shortName} · ${chTitle}`;
     const ti = addNode(t.id, tLabel, 'passage', ci, yr, 'book');
     if (isAtlas) assignAtlasLand(ti, atlasBooksLandId, 'Books');
     if (byId[t.workId] !== undefined) {
       addEdge(byId[t.workId], ti, 'contains', 0.9, 'book', 1, `Chapter of ${shortName}`);
     }
     if (!textsByWork.has(t.workId)) textsByWork.set(t.workId, []);
-    textsByWork.get(t.workId).push({ idx: ti, text: t, shortName });
+    textsByWork.get(t.workId).push({ idx: ti, text: t, shortName, chTitle });
 
     for (const b of t.blocks || []) {
       if (referencedBlocks[b.id]) {
@@ -1904,7 +1928,7 @@ export function buildRealGraph(corpusData, opts = {}) {
         0.45,
         'book',
         1,
-        `Sequential chapters in ${a.shortName}: ${a.text.short || a.text.title} → ${b.text.short || b.text.title}`
+        `Sequential chapters in ${a.shortName}: ${a.chTitle || a.text.short || a.text.title} → ${b.chTitle || b.text.short || b.text.title}`
       );
     }
   }
