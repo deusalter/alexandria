@@ -126,7 +126,7 @@ function settle() {
     for (let b = a + 1; b < lands.length; b++) {
       const A = lands[a], B = lands[b];
       if (A.parent !== B.parent || (!A.held && !B.held && !busyLands)) continue;
-      const dx = B.x - A.x, dy = B.y - A.y, d = Math.hypot(dx, dy) || 1, over = A.r + B.r + A.gap - d;
+      const dx = B.x - A.x, dy = B.y - A.y, d = Math.hypot(dx, dy) || 1, over = (between ? between[a * lands.length + b] : A.r + B.r + A.gap) - d;
       if (over <= 0) continue;
       moved = true;
       const w = A.held ? 1 : B.held ? 0 : A.r / (A.r + B.r);
@@ -136,7 +136,16 @@ function settle() {
     }
   return moved;
 }
-let busyLands = false;
+let busyLands = false, between = null;
+/** While you hold a land the others make room for it, but nobody is moved further apart than they lay before. */
+function asTheyLie() {
+  const L = lands.length;
+  between = new Float32Array(L * L);
+  for (let a = 0; a < L; a++) for (let b = a + 1; b < L; b++) {
+    const A = lands[a], B = lands[b];
+    if (A.parent === B.parent) between[a * L + b] = Math.min(A.r + B.r + A.gap, Math.hypot(B.x - A.x, B.y - A.y));
+  }
+}
 function step() {
   alpha += (goal - alpha) * COOLS;
   apart(); pull(); hold();
@@ -172,7 +181,7 @@ const does = {
   start,
   hold(m) { HELD[m.i] = 1; X[m.i] = m.x; Y[m.i] = m.y; goal = 0.22; warm(0.12); },
   drop(m) { HELD[m.i] = 0; goal = 0; run(); },
-  land(m) { const l = lands[m.k]; l.held = true; busyLands = true; carry(l, m.x - l.x, m.y - l.y); goal = 0.03; warm(0.03); },
+  land(m) { const l = lands[m.k]; if (!l.held) asTheyLie(); l.held = true; busyLands = true; carry(l, m.x - l.x, m.y - l.y); goal = 0.03; warm(0.03); },
   landDrop(m) {
     const l = lands[m.k];
     l.held = false; goal = 0;

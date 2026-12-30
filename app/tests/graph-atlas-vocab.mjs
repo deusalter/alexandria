@@ -11,7 +11,7 @@ import { startServer } from '../server/index.mjs';
 import { setAgentRunner, resetAgentRunner } from '../server/arrange.mjs';
 import { GRAPH_IDS, loadVocab, validateDirectives } from '../server/vocab/validate.mjs';
 import { getCachedGraph } from '../server/graph-cache.mjs';
-import { createArranged } from '../ui/graphs/atlas/js/arranged.js';
+import { createArranged, pigmentRgb } from '../ui/graphs/atlas/js/arranged.js';
 
 let failed = 0;
 async function check(name, fn) {
@@ -286,6 +286,9 @@ await check('arranged.js executes all 10 Atlas verbs, signs log, and undoes each
   const marks2 = arr.notesForFrame(['#885522', '#225588', '#336633']);
   assert.ok(marks2.some(m => m.kind === 'island' && m.land === 2 && m.count === 1));
   assert.ok(marks2.some(m => m.kind === 'name' && m.text === 'Crossing' && m.by === 'codex'));
+  const easingMarks = arr.notesForFrame(['#885522', '#225588', '#336633'], new Float32Array([0, 0, 0.5]));
+  const easingIsland = easingMarks.find(m => m.kind === 'island' && m.land === 2);
+  assert.ok(easingIsland && Math.abs(easingIsland.alpha - 0.5) < 1e-6, 'shutProg drives smooth island alpha');
 
   // Batch 3: open Books
   const b3 = await arr.direct([{ agent: 'codex', verb: 'open', target: { land: 'Books' }, params: {} }]);
@@ -341,6 +344,29 @@ await check('both classic and Atlas graph shapes carry unlinked mentions edges',
   } finally {
     try { closeArchiveIndex(dir); } catch {}
     await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+// 7. Named pigments resolve strictly from each theme's own 7 `look.hues` (day and night).
+await check('named pigments pick distinct hues from each theme palette (Zwischenraum, Habitus, Proof)', async () => {
+  const named = ['ochre', 'verdigris', 'cobalt', 'carmine', 'slate', 'plum', 'olive'];
+  const palettes = {
+    zwischenraumDay: [
+      [0.62, 0.56, 0.44], [0.46, 0.56, 0.53], [0.42, 0.48, 0.62],
+      [0.63, 0.44, 0.46], [0.50, 0.52, 0.55], [0.55, 0.46, 0.57], [0.52, 0.57, 0.44],
+    ],
+    habitusNight: [
+      [0.78, 0.66, 0.42], [0.42, 0.68, 0.60], [0.44, 0.56, 0.78],
+      [0.78, 0.44, 0.48], [0.56, 0.60, 0.66], [0.66, 0.50, 0.72], [0.58, 0.68, 0.42],
+    ],
+  };
+  for (const [themeName, hues] of Object.entries(palettes)) {
+    const look = { night: themeName.endsWith('Night'), hues, accent: [0.6, 0.3, 0.2] };
+    const picked = named.map(p => pigmentRgb(p, 'claude', look));
+    for (let i = 0; i < picked.length; i++) {
+      assert.ok(hues.includes(picked[i]), `${themeName} pigment ${named[i]} must come directly from look.hues`);
+    }
+    assert.equal(new Set(picked).size, 7, `${themeName} must assign 7 distinct theme hues to the 7 named pigments`);
   }
 });
 

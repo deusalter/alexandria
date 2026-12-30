@@ -22,7 +22,7 @@ async function waitAtlasReady(page) {
   const fh = await page.locator('#graph-host iframe').elementHandle();
   const contentFrame = await fh.contentFrame();
   await contentFrame.waitForFunction(
-    () => window.graph?.atlas && !window.graph.atlas.moving && window.graph.atlas.names.boxes.length > 0,
+    () => window.graph?.atlas && !window.graph.atlas.moving && !window.graph.atlas.travels && window.graph.atlas.names.boxes.length > 0,
     null,
     { timeout: 20000 },
   );
@@ -187,6 +187,54 @@ try {
       await f.locator('#land-menu').waitFor({ state: 'visible', timeout: 5000 });
       await page.keyboard.press('Escape');
       await f.locator('#land-menu').waitFor({ state: 'hidden', timeout: 3000 });
+
+      // Edge-safe land titles: no placed land title box is cut off by the viewport edge
+      const clipped = await f.evaluate(() => {
+        const w = innerWidth, h = innerHeight;
+        return window.graph.atlas.names.boxes.filter(([, l, t, r, b]) => l < -2 || r > w + 2 || t < -2 || b > h + 2);
+      });
+      assert.equal(clipped.length, 0, `no land title may be cut by the window edge: ${JSON.stringify(clipped)}`);
+      // Reset state.json atlas so subsequent tests start clean
+      await fetch(`${srv.baseUrl}/api/state`, {
+        method: 'PUT',
+        headers: { ...srv.headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key: 'atlas', value: { moved: {}, colours: {}, shut: {} } }),
+      });
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  await runner.check('note card keeps the first link at the exact same y from the moment it appears (fast and slow note fetch)', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    await authenticateContext(ctx, srv);
+    const page = await ctx.newPage();
+    try {
+      await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#graph`, { waitUntil: 'domcontentloaded' });
+      const f = await waitAtlasReady(page);
+
+      // Delay `/api/notes/file` by 420 ms (> 250 ms card wait) to verify the 4-line reserved room holds the first link steady
+      await page.route('**/api/notes/file*', async route => {
+        await new Promise(r => setTimeout(r, 420));
+        await route.continue();
+      });
+
+      const slatePos = await f.evaluate(() => {
+        const a = window.graph.atlas;
+        const idx = a.nodes.findIndex(n => n.id === 'note:Quarry/Slate Ledge.md');
+        return idx >= 0 ? { x: a.X(idx), y: a.Y(idx) } : null;
+      });
+      assert.ok(slatePos, 'Slate Ledge node must be present');
+
+      await f.locator('#gl').click({ position: { x: slatePos.x, y: slatePos.y } });
+      await page.locator('.gc:not([hidden]) .gc-ties button').first().waitFor({ state: 'visible', timeout: 6000 });
+      const yFirst = await page.locator('.gc .gc-ties button').first().evaluate(el => el.getBoundingClientRect().y);
+      // Wait for the delayed note words to arrive and fade into the reserved slot
+      await page.locator('.gc .gc-words.arrived').waitFor({ state: 'visible', timeout: 5000 });
+      const yAfter = await page.locator('.gc .gc-ties button').first().evaluate(el => el.getBoundingClientRect().y);
+      const arrivedText = await page.locator('.gc .gc-words').textContent();
+      assert.ok(arrivedText && arrivedText.includes('Connected to'), 'first passage must fade in');
+      assert.ok(Math.abs(yAfter - yFirst) < 0.5, `first link y must not shift when words arrive: before=${yFirst}, after=${yAfter}`);
     } finally {
       await ctx.close();
     }

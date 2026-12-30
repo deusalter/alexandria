@@ -92,7 +92,9 @@ void main() { float a = 1. - smoothstep(wide * .5 - .4, wide * .5 + .8, abs(side
   float few = min(1., pow((kind > 1.5 ? 16. : 70.) / max(uMany, 1.), .5)); // many at once are each quieter
   float run = uAny * lit * smoothstep(.72, 1., fract(t * far / 130. - uTime * .55 + phase * .35)) ;
   float k = mix(base, base * .16, uDim * (1. - lit)); k = mix(k, (kind > 1.5 ? .6 : .92) * few, lit * uDim); vec3 c = mix(col, uInk, .10 + .35 * run);
-  o = vec4(c, 1.) * a * min(1., k + run * .5 * few) * seen; }`;
+  o = vec4(c, 1.) * a * min(1., k + run * .5 * few) * seen;
+  // Thousands of faint ways are each less than one step of a colour: rounded one by one they would end in pure red or green.
+  if (o.a > 0.) o += (fract(sin(dot(gl_FragCoord.xy + phase * 97., vec2(12.9898, 78.233))) * 43758.5453) - .5) / 255.; }`;
 const NOTE_V = V + `
 layout(location=0) in vec2 q; layout(location=1) in vec4 a; layout(location=2) in vec3 tint;
 out vec2 p; out vec3 col; out float r, lit, ring; flat out int kind; uniform float uNear;
