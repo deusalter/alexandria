@@ -131,9 +131,10 @@ export function mount(host, route, ctx) {
     if (!where && prev && prev.measure === geo.measure && prev.line === geo.line && prev.write === geo.write && prev.narrow === geo.narrow) {
       requestAnimationFrame(() => { if (dead) return; if (uncut) keepHeadingInView(); sides.dress(); sides.soon(); panelWidth(); paint(); days?.draw(); }); return;
     }
-    anchored = { top: view.scrollDOM.scrollTop, from, off }; dressing = true; view.requestMeasure(); view.dispatch({ effects: EditorView.scrollIntoView(from, { y: 'start', yMargin: 0 }) });
+    anchored = { top: view.scrollDOM.scrollTop, from, off }; dressing = true; view.requestMeasure();
+    if (from < view.viewport.from || from > view.viewport.to) view.dispatch({ effects: EditorView.scrollIntoView(from, { y: 'start', yMargin: 0 }) });
     // At once, not only with the next frame: a press in between would find the words of another place under it.
-    const rest = () => { if (from > st().doc.length) return; view.scrollDOM.scrollTop = view.lineBlockAt(from).top + inset() + off * geo.line; anchored = { top: view.scrollDOM.scrollTop, from, off }; if (uncut) keepHeadingInView(); }; if (shown()) { view.coordsAtPos(from); rest(); }
+    const rest = () => { if (from > st().doc.length) return; const target = view.lineBlockAt(from).top + inset() + off * geo.line; if (Math.abs(target - view.scrollDOM.scrollTop) >= 1) view.scrollDOM.scrollTop = target; anchored = { top: view.scrollDOM.scrollTop, from, off }; if (uncut) keepHeadingInView(); }; if (shown()) { view.coordsAtPos(from); rest(); }
     cancelAnimationFrame(dressFrame); dressFrame = requestAnimationFrame(() => { dressFrame = 0; if (dead) return; dressing = false; if (!aimed) rest(); sides.dress(); sides.soon(); panelWidth(); paint(); days?.draw(); }); }
   // Where the page is on its way to, until it is there: a face or a new width that comes in between does not lead it back.
   let aimed = null, aiming = 0, glances = 0, dressFrame = 0;
