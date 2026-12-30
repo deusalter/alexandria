@@ -424,70 +424,8 @@ export async function saveBookStory(archiveDir, workId, { horizon, summary, agen
   });
 }
 
-// ---------- Per-book / per-manuscript "leave out" list (knows-left-out.json) ----------
-
-function isValidWorkOrMsId(id) {
-  return typeof id === 'string' && /^(?:w|ms)-[a-z0-9._-]+$/i.test(id.trim());
-}
-
-function leftOutFilePath(archiveDir, workId) {
-  const folder = workId.startsWith('ms-') ? 'manuscripts' : 'books';
-  return safeResolve(archiveDir, folder, workId, 'knows-left-out.json');
-}
-
-export async function readBookLeftOut(archiveDir, workId) {
-  if (!isValidWorkOrMsId(workId)) {
-    return { version: 1, workId: workId || '', leftOut: [] };
-  }
-  const cleanWorkId = workId.trim();
-  const raw = await readJsonIfExists(leftOutFilePath(archiveDir, cleanWorkId), null);
-  const leftOut = (Array.isArray(raw?.leftOut) ? raw.leftOut : [])
-    .filter((x) => x && typeof x.ref === 'string' && x.ref.trim())
-    .map((x) => ({
-      ref: x.ref.trim(),
-      kind: typeof x.kind === 'string' && x.kind.trim() ? x.kind.trim() : 'item',
-      label: typeof x.label === 'string' ? x.label.trim() : '',
-      addedAt: typeof x.addedAt === 'string' ? x.addedAt : null,
-    }));
-  return { version: 1, workId: cleanWorkId, leftOut };
-}
-
-/**
- * Add or remove a ref (thread id `s-...`, note id `a-...`, chapter/block `t-...`/`ms-...`,
- * linked note `note:...`, or category `kind:story` / `kind:plan` / `kind:notes` / `kind:earlier-questions` / `kind:earlier-places`)
- * from this book or manuscript's "leave out" list.
- */
-export async function setBookLeftOut(archiveDir, workId, { ref, kind = 'item', label = '', leaveOut = true } = {}) {
-  if (!isValidWorkOrMsId(workId)) {
-    throw httpError(400, 'Invalid book or manuscript id.');
-  }
-  const cleanWorkId = workId.trim();
-  const cleanRef = typeof ref === 'string' ? ref.trim() : '';
-  if (!cleanRef || /[\0\\]/.test(cleanRef) || cleanRef.includes('..')) {
-    throw httpError(400, 'A valid ref is required.');
-  }
-  const resolvedArchiveDir = path.resolve(archiveDir);
-  const isMs = cleanWorkId.startsWith('ms-');
-  const metaPath = safeResolve(resolvedArchiveDir, isMs ? 'manuscripts' : 'books', cleanWorkId, isMs ? 'manuscript.json' : 'meta.json');
-  const metaExists = await fs.access(metaPath).then(() => true, () => false);
-  if (!metaExists) throw httpError(404, `${isMs ? 'Manuscript' : 'Book'} "${cleanWorkId}" not found.`);
-
-  return withArchiveLock(resolvedArchiveDir, `knows:${cleanWorkId}`, async () => {
-    const cur = await readBookLeftOut(resolvedArchiveDir, cleanWorkId);
-    const list = cur.leftOut.filter((x) => x.ref !== cleanRef);
-    if (leaveOut !== false) {
-      list.push({
-        ref: cleanRef,
-        kind: typeof kind === 'string' && kind.trim() ? kind.trim() : 'item',
-        label: typeof label === 'string' ? label.trim().slice(0, 140) : '',
-        addedAt: new Date().toISOString(),
-      });
-    }
-    const next = { version: 1, workId: cleanWorkId, leftOut: list };
-    await atomicWriteJson(leftOutFilePath(resolvedArchiveDir, cleanWorkId), next);
-    return next;
-  });
-}
+import { bookAllowance, readBookLeftOut, setBookLeftOut } from '../memory/book-left-out.mjs';
+export { bookAllowance, readBookLeftOut, setBookLeftOut };
 
 // ---------- Search-term extraction ----------
 

@@ -23,6 +23,7 @@ import { getDraft, saveDraft } from '../manuscripts/draft.mjs';
 import { formatChapterId, formatChapterKey, manuscriptDir } from '../manuscripts/paths.mjs';
 import { addSuggestions, listSuggestions, placeSuggestions, settleSuggestions } from '../manuscripts/suggestions.mjs';
 import { createNamedVersion, deriveOrderFromMeta } from '../manuscripts/versions.mjs';
+import { bookAllowance } from '../memory/book-left-out.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { filterOutboundItems, listOutbound, previewOutbound, recordOutbound } from '../memory/privacy.mjs';
 import { SETTINGS_ARRIVING_MESSAGE, settingsPending } from '../sync/archive-meta.mjs';
@@ -77,24 +78,17 @@ function pointsAt(about, text, after) {
 // Keep the full set for privacy checks. Only ordinary notes go into the project
 // inventory, automatic reading and whole-novel checks. A direct request about
 // an instruction note can still edit that note as text.
-async function readLeftOutSet(archiveDir, msId) {
-  const raw = await readJsonIfExists(safeResolve(archiveDir, 'manuscripts', msId, 'knows-left-out.json'), null).catch(() => null);
-  const items = Array.isArray(raw?.leftOut) ? raw.leftOut : [];
-  return new Set(items.map((x) => (typeof x?.ref === 'string' ? x.ref.trim() : '')).filter(Boolean));
-}
-
 async function workReach(archiveDir, novel, about) {
-  const [reach, leftOutSet] = await Promise.all([
+  const [reach, allow] = await Promise.all([
     reachOf(archiveDir, novel, about),
-    readLeftOutSet(archiveDir, novel.id),
+    bookAllowance(archiveDir, novel.id),
   ]);
-  const allNotesOut = leftOutSet.has('kind:notes');
   const chapters = reach.chapters.map((c) => {
-    const leftOut = leftOutSet.has(c.ref);
+    const leftOut = !allow.mayGo(c.ref, 'chapter');
     return { ...c, privacyOpen: c.open, leftOut, open: c.open && !leftOut };
   });
   const allNotes = reach.notes.map((n) => {
-    const leftOut = allNotesOut || leftOutSet.has(`note:${n.path}`);
+    const leftOut = !allow.mayGo(n.path, 'note');
     return { ...n, privacyOpen: n.open, leftOut, open: n.open && !leftOut };
   });
   const rules = new Set((await choices(archiveDir)).map(r => r.path));
@@ -111,7 +105,8 @@ async function workReach(archiveDir, novel, about) {
   const where = Array.isArray(reach.where) ? reach.where.filter((n) => openChapNums.has(n)) : [];
   return {
     ...reach,
-    leftOutSet,
+    allow,
+    leftOutSet: allow.refs,
     chapters,
     allNotes,
     notes,
@@ -213,9 +208,10 @@ async function prepared(archiveDir, ms, body, looking = false, previous = null) 
     if (!c.privacyOpen) throw httpError(403, 'This chapter is marked never to be sent to agents.');
     if (c.leftOut) {
       const label = bare(c.title) || `Chapter ${c.n}`;
-      throw Object.assign(httpError(409, `${label} is left out for this book.`), {
+      const info = reach.allow.leftOutInfo(c.ref, 'chapter', label);
+      throw Object.assign(httpError(409, `${info.label} is left out for this book.`), {
         code: 'left_out',
-        leftOut: { workId: ms, ref: c.ref, kind: 'chapter', label },
+        leftOut: info,
       });
     }
     const text = plain(reach.draft.texts[formatChapterKey(about.n)]?.text || '');
@@ -231,12 +227,10 @@ async function prepared(archiveDir, ms, body, looking = false, previous = null) 
     if (!n) throw httpError(404, 'That page is not among the notes of this novel.');
     if (!n.privacyOpen) throw httpError(403, 'This page is marked never to be sent to agents.');
     if (n.leftOut) {
-      const selfOut = reach.leftOutSet.has(`note:${n.path}`);
-      const ref = selfOut ? `note:${n.path}` : 'kind:notes';
-      const label = selfOut ? (n.title || n.path.split('/').at(-1).replace(/\.md$/i, '')) : 'Notes';
-      throw Object.assign(httpError(409, `${label} is left out for this book.`), {
+      const info = reach.allow.leftOutInfo(n.path, 'note', n.title || n.path.split('/').at(-1).replace(/\.md$/i, ''));
+      throw Object.assign(httpError(409, `${info.label} is left out for this book.`), {
         code: 'left_out',
-        leftOut: { workId: ms, ref, kind: selfOut ? 'note' : 'notes', label },
+        leftOut: info,
       });
     }
     about.path = n.path;

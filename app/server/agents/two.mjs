@@ -16,7 +16,9 @@ import { extractJsonObjectWithPredicate } from '../connections/judge.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
 import { todayIso } from '../fs-atomic.mjs';
 import { pointedAt, pointedAtNow } from '../memory/as-given.mjs';
+import { bookAllowance } from '../memory/book-left-out.mjs';
 import { markUnsent, previewOutbound, recordOutbound } from '../memory/index.mjs';
+import { novelOfNote } from '../team/novel.mjs';
 import { disputeProposedNote } from '../memory/proposals.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { findPassages } from '../search.mjs';
@@ -60,11 +62,35 @@ const unbroken = (words) => words.replace(/\u00ad/g, '');
 const anchorOf = (raw) => { const anchor = normalizeAnchorInput(raw); return anchor && { ...anchor, quote: unbroken(anchor.quote) }; };
 const PRIVATE = 'marked never to be sent to agents.';
 
+async function allowanceForAnchor(archiveDir, anchor, about) {
+  const ref = String(anchor?.ref || anchor?.textId || anchor?.block || '').trim();
+  if (ref.startsWith('note:')) {
+    const rel = ref.slice(5).trim();
+    const owner = rel ? await novelOfNote(archiveDir, rel).then((r) => r?.novel || null).catch(() => null) : null;
+    if (owner?.id) return bookAllowance(archiveDir, owner.id);
+    return null;
+  }
+  const msMatch = /^(ms-[a-z0-9._-]+)/i.exec(ref);
+  if (msMatch) return bookAllowance(archiveDir, msMatch[1]);
+  const workId = anchor?.workId || about?.workId || null;
+  if (workId) return bookAllowance(archiveDir, workId);
+  return null;
+}
+
 /** What is asked, and the words it is asked about, may leave: neither is private, nor taken from something private. */
 async function mayBeSent(archiveDir, { prompt, anchor, place = 'reader' }) {
   const about = await loadAnchorContextBlocks(archiveDir, anchor);
   const { allowed, blockedReason, blockedRef } = await previewOutbound(archiveDir, { prompt, place, anchor: anchor && { ...anchor, workId: anchor.workId || about.workId || undefined, title: about.title || anchor.ref } });
   if (!allowed) throw Object.assign(httpError(403, blockedReason || `This is ${PRIVATE}`), { private: blockedRef });
+  const allow = await allowanceForAnchor(archiveDir, anchor, about);
+  if (allow) {
+    const ref = String(anchor?.ref || anchor?.textId || anchor?.block || '').trim();
+    const kind = ref.startsWith('note:') ? 'note' : 'chapter';
+    if (ref && !allow.mayGo(ref, kind)) {
+      const info = allow.leftOutInfo(ref, kind, about.title || '');
+      throw Object.assign(httpError(409, `${info.label} is left out for this book.`), { code: 'left_out', leftOut: info });
+    }
+  }
   // Words that stand in the place they are asked about, in a book that may be read, are that book's: that you marked them
   // too, in a note of yours that stays private, takes nothing back.
   const place_ = anchor?.quote && about.blocks.find((b) => b.isAnchored);
@@ -124,9 +150,13 @@ const headOf = (p) => p.ref.length + roomOf(p.title) + 8, costOf = (p) => roomOf
 async function gather(archiveDir, { prompt, anchor, places = null }) {
   const hidden = await privacyOf(archiveDir);
   const about = await loadAnchorContextBlocks(archiveDir, anchor);
-  const own = about.blocks.filter((b) => b.kind === 'linked-note').map((b) => ({ ref: b.ref, workId: null, textId: null, n: 0, title: b.title, whole: b.text, asked: true }));
+  const allow = await allowanceForAnchor(archiveDir, anchor, about);
+  const mayDraft = (ref, meta) => hidden(ref, meta) || Boolean(allow && !allow.mayGo(ref, 'chapter'));
+  const own = about.blocks
+    .filter((b) => b.kind === 'linked-note' && (!allow || allow.mayGo(b.ref, 'note')))
+    .map((b) => ({ ref: b.ref, workId: null, textId: null, n: 0, title: b.title, whole: b.text, asked: true }));
   let draftLeft = DRAFT_ROOM;
-  own.push(...(await draftNear(archiveDir, anchor, hidden, (p) => (draftLeft -= costOf(p)) >= 0)).map((p) => ({ ...p, workId: null, textId: null, n: 0, draft: true })));
+  own.push(...(await draftNear(archiveDir, anchor, mayDraft, (p) => (draftLeft -= costOf(p)) >= 0)).map((p) => ({ ...p, workId: null, textId: null, n: 0, draft: true })));
   if (!places) {
     // The place it is asked about comes first, then its neighbours, then what the rest of the books say.
     const near = about.blocks.filter((b) => b.kind !== 'linked-note').sort((a, b) => Number(Boolean(b.isAnchored)) - Number(Boolean(a.isAnchored))).slice(0, 7)
