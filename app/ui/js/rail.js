@@ -351,10 +351,22 @@ function clearRailFace(head = document.getElementById('head')) {
   if (faceFrame) { cancelAnimationFrame(faceFrame); faceFrame = 0; }
   lastFaceSig = '';
   lastFaceTheme = '';
+  delete document.documentElement.dataset.railFace;
   document.getElementById('rail-face')?.replaceChildren();
   if (!head) return;
   for (const prop of ['--rail-active-y', '--rail-active-top', '--rail-active-h', '--rail-active-end', '--rail-places-y', '--rail-tools-y']) {
     head.style.removeProperty(prop);
+  }
+}
+
+function warmRailFace() {
+  if (!isLeft()) return;
+  const theme = currentTheme();
+  if (theme?.slots?.bar) {
+    document.documentElement.dataset.railFace = 'true';
+    coming('bar')?.catch?.(() => {});
+  } else {
+    delete document.documentElement.dataset.railFace;
   }
 }
 
@@ -445,15 +457,17 @@ function drawRailFace() {
     head.prepend(face);
   }
   if (!theme?.slots?.bar) {
+    delete html.dataset.railFace;
     if (face.childNodes.length) face.replaceChildren();
     lastFaceTheme = themeId;
     lastFaceSig = sig;
     return;
   }
+  html.dataset.railFace = 'true';
   const wait = coming('bar');
   if (wait) {
     if (lastFaceTheme !== themeId && face.childNodes.length) face.replaceChildren();
-    wait.then(() => { if (isLeft() && isRailOpen() && state.theme === themeId) queueRailFace(); }, () => {});
+    wait.then(() => { if (isLeft() && isRailOpen() && state.theme === themeId) drawRailFace(); }, () => {});
     return;
   }
   const sameTheme = lastFaceTheme === themeId;
@@ -736,7 +750,10 @@ export function syncRailState() {
   } else if (nowOpen && !wasOpen) {
     requestAnimationFrame(() => revealActiveInRail());
   }
-  if (nowOpen) queueRailFace();
+  if (nowOpen) {
+    if (!wasOpen) drawRailFace();
+    queueRailFace();
+  }
 }
 
 export function setNavMode(next) {
@@ -860,6 +877,7 @@ function setPeek(on, { hold = false, fromEdge = false, immediate = false } = {})
       document.getElementById('main')?.focus({ preventScroll: true });
     }
   }
+  warmRailFace();
   syncRailState();
 }
 
@@ -910,6 +928,7 @@ export function foldReaderForOriginal() {
   if (readerRailOpen) return;
   const head = document.getElementById('head');
   if (!head?.contains(document.activeElement)) setPeek(false, { immediate: true });
+  warmRailFace();
   syncRailState();
 }
 
@@ -2379,7 +2398,7 @@ export function initRail() {
   new MutationObserver(syncSoon).observe(document.body, { attributes: true, attributeFilter: ['class'] });
   addEventListener('resize', () => { refreshZoom(); syncSoon(); }, { passive: true });
   on('route', () => { refreshZoom(); if (isRailOpen()) queueRailFace(); });
-  on('theme', () => { refreshZoom(); if (isRailOpen()) queueRailFace(); });
+  on('theme', () => { refreshZoom(); warmRailFace(); if (isRailOpen()) queueRailFace(); });
   document.fonts?.ready?.then(() => { if (isLeft() && isRailOpen()) queueRailFace(); });
   const railHere = document.getElementById('rail-here');
   if (railHere) {
@@ -2466,5 +2485,6 @@ export function initRail() {
     drawRailContext({ background: true });
   });
 
+  warmRailFace();
   syncRailState();
 }

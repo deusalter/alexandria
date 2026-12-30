@@ -80,12 +80,7 @@ html[data-nav="left"] .cd-page > .cd-head {
 /* Keep theme side rails clear of the top edge (there is no top bar now). */
 html[data-nav="left"] .pe-wheel-wrap { top: 0; }
 html[data-nav="left"] .p-bar { top: 50%; }
-/* On Reader and Studio writing, keep foot actions and overlaid panels clear whenever the overlaid/peeking left bar is open. */
-html[data-nav="left"][data-rail="over"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .reading-host > .read-foot,
-html[data-nav="left"][data-rail-peek="true"] .reading-host > .read-foot,
-html[data-nav="left"][data-rail-peek="true"] .desk-host > .read-foot {
-  padding-left: calc(var(--rail-peek-w, var(--rail-w)) + var(--s-4));
-}
+/* While the bar only peeks over the page, .read-foot stays completely still (0px shift); only the pinned/docked bar shifts #main. */
 html[data-nav="left"]:is([data-rail="over"]:not([data-rail-folded="true"]), [data-rail-peek="true"]) .reading-host > .page-panel {
   left: var(--rail-peek-w, var(--rail-w));
   max-width: calc(100% - var(--rail-peek-w, var(--rail-w)));
@@ -514,8 +509,8 @@ html[data-nav="left"] #places .rail-fill {
   transition: background-color var(--m-1);
 }
 html[data-nav="left"] #places .rail-resume:not([hidden]) + .rail-fill { display: none; }
-html[data-nav="left"] #places .place.here + .rail-resume,
-html[data-nav="left"] #places .place.here + .rail-resume[hidden] + .rail-fill {
+html[data-nav="left"]:not([data-rail-face="true"]) #places .place.here + .rail-resume,
+html[data-nav="left"]:not([data-rail-face="true"]) #places .place.here + .rail-resume[hidden] + .rail-fill {
   background: var(--wash-1);
 }
 html[data-nav="left"] #places .place:hover + .rail-resume[hidden] + .rail-fill,
@@ -1163,9 +1158,9 @@ html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"
   margin-left: auto;
 }
 
-/* Reader and Studio writing: the foot omits Controls already in the open left bar */
-html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .reading-host:not(.desk-host) > .read-foot > .acts:first-child button[title^="Contents"],
-html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .desk-host > .read-foot > .acts:first-child button:is([title^="Contents"], [title^="Ask"]) {
+/* Reader and Studio writing: the foot omits Controls already in the pinned left bar (never while merely peeking) */
+html[data-nav="left"]:not([data-rail-folded="true"]) .reading-host:not(.desk-host) > .read-foot > .acts:first-child button[title^="Contents"],
+html[data-nav="left"]:not([data-rail-folded="true"]) .desk-host > .read-foot > .acts:first-child button:is([title^="Contents"], [title^="Ask"]) {
   display: none;
 }
 

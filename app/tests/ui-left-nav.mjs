@@ -348,18 +348,21 @@ try {
     const sheetBeforeEdge = await page.evaluate(() => window.AX.state.page.flow.sheetIndex);
 
     // Mouse: move slowly to edge, wait for bar to slide out under resting pointer, click there over a row ->
-    // keeps bar open without triggering the row, stays open when moving away, and leaves on press beside / Esc / fold / Ctrl+\
+    // keeps bar open without triggering the row, leaves .read-foot completely still (0px shift), stays open when moving away, and leaves on press beside / Esc / fold / Ctrl+\
     const hashBeforeEdge = await page.evaluate(() => location.hash);
+    const footBeforePeek = await page.evaluate(() =>
+      [...document.querySelectorAll('.reading-host > .read-foot button, .reading-host > .read-foot .read-place > *')]
+        .filter(el => !el.hidden && getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 0)
+        .map(el => ({ t: el.textContent.trim(), l: Math.round(el.getBoundingClientRect().left), y: Math.round(el.getBoundingClientRect().top) })),
+    );
     await page.mouse.move(4, 540, { steps: 10 });
     await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' && document.getElementById('head').getBoundingClientRect().left >= -1, null, { timeout: 2500 });
-    // Reader foot controls stand clear of the open left bar
-    const footClear = await page.evaluate(() => {
-      const h = document.getElementById('head').getBoundingClientRect();
-      const btn = [...document.querySelectorAll('.reading-host > .read-foot .acts button')]
-        .find(b => getComputedStyle(b).display !== 'none' && !b.hidden && b.getBoundingClientRect().width > 0);
-      return { headRight: Math.round(h.right), btnLeft: btn ? Math.round(btn.getBoundingClientRect().left) : -1 };
-    });
-    assert.ok(footClear.btnLeft >= footClear.headRight - 1, 'Reader foot controls must stay clear of open left bar: ' + JSON.stringify(footClear));
+    const footDuringPeek = await page.evaluate(() =>
+      [...document.querySelectorAll('.reading-host > .read-foot button, .reading-host > .read-foot .read-place > *')]
+        .filter(el => !el.hidden && getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 0)
+        .map(el => ({ t: el.textContent.trim(), l: Math.round(el.getBoundingClientRect().left), y: Math.round(el.getBoundingClientRect().top) })),
+    );
+    assert.deepEqual(footDuringPeek, footBeforePeek, 'Peeking left bar must move 0px of Reader foot controls');
     await page.mouse.click(4, 540);
     await page.mouse.move(960, 540, { steps: 10 });
     await page.waitForTimeout(320);
