@@ -134,6 +134,65 @@ function makeShift(segments, mergedLen) {
   };
 }
 
+const HEAD_RE = /^#{1,6}\s/;
+
+/** Returns true when `theirs` reordered/swapped section headers around identical lines that `mine` edited,
+    so a line-based merge would silently leave `mine`'s edit under the swapped heading. */
+function hasReorderedSectionConflict(baseL, T, M) {
+  if (T.length < 2 || !M.length) return false;
+  const removedIn = new Map();
+  const addedIn = new Map();
+  T.forEach((t, idx) => {
+    for (let i = t.a0; i < t.a1; i++) {
+      const s = baseL[i].trim();
+      if (s) {
+        let set = removedIn.get(s);
+        if (!set) removedIn.set(s, (set = new Set()));
+        set.add(idx);
+      }
+    }
+    for (const line of t.rep) {
+      const s = line.trim();
+      if (s) {
+        let set = addedIn.get(s);
+        if (!set) addedIn.set(s, (set = new Set()));
+        set.add(idx);
+      }
+    }
+  });
+  const reorderedHunks = new Set();
+  for (const [s, rem] of removedIn) {
+    const add = addedIn.get(s);
+    if (!add) continue;
+    for (const r of rem) for (const a of add) if (r !== a) { reorderedHunks.add(r); reorderedHunks.add(a); }
+  }
+  if (!reorderedHunks.size) return false;
+  const reorderedLines = new Set();
+  for (const idx of reorderedHunks) {
+    const t = T[idx];
+    for (let i = t.a0; i < t.a1; i++) reorderedLines.add(i);
+  }
+  const freq = new Map();
+  for (const l of baseL) {
+    const s = l.trim();
+    if (s) freq.set(s, (freq.get(s) || 0) + 1);
+  }
+  for (const m of M) {
+    for (let i = Math.min(m.a0, baseL.length - 1); i >= 0; i--) {
+      if (HEAD_RE.test(baseL[i])) {
+        if (reorderedLines.has(i)) return true;
+        break;
+      }
+    }
+    for (let i = Math.min(m.a0, baseL.length) - 1; i >= 0; i--) {
+      if (reorderedLines.has(i)) return true;
+      const s = baseL[i].trim();
+      if (s && freq.get(s) === 1) break;
+    }
+  }
+  return false;
+}
+
 /**
  * Three-way merge of `baseRaw`, `theirsRaw` (server/disk), and `mineRaw` (unsaved editor text).
  * Returns `{ text, changed, shift }` when the two sides touch different places, or `null` on real overlap.
@@ -149,6 +208,7 @@ export function mergeText(baseRaw, theirsRaw, mineRaw) {
 
   const baseL = base.split('\n'), theirsL = theirs.split('\n'), mineL = mine.split('\n');
   const T = diffHunks(baseL, theirsL), M = diffHunks(baseL, mineL);
+  if (hasReorderedSectionConflict(baseL, T, M)) return null;
 
   const outLines = [];
   const segments = [];

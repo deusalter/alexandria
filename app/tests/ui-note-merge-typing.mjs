@@ -71,6 +71,18 @@ await runner.check('mergeText returns null when both sides really changed the sa
   assert.equal(mergeText('Cold air.', 'Cold air. Wind.', 'Cold air. Frost.'), null);
   // File emptied on disk while user typed
   assert.equal(mergeText('Cold air.', '', 'Cold air. Warm.'), null);
+  // Identical sections swapped by another program while typing in one -> keep both versions
+  const tmplBase = '## Morning\n- \n- \n\n## Evening\n- \n- \n\n## Notes\nUnique line.';
+  const tmplSwap = '## Evening\n- \n- \n\n## Morning\n- \n- \n\n## Notes\nUnique line.';
+  assert.equal(mergeText(tmplBase, tmplSwap, tmplBase.replace('## Morning\n- ', '## Morning\n- coffee')), null);
+  assert.equal(mergeText(tmplBase, tmplSwap, tmplBase.replace('## Evening\n- ', '## Evening\n- tea')), null);
+  // Plain-label identical sections swapped while typing in one -> keep both versions
+  const plainBase = 'Morning:\n- \n- \n\nEvening:\n- \n- \n';
+  const plainSwap = 'Evening:\n- \n- \n\nMorning:\n- \n- \n';
+  assert.equal(mergeText(plainBase, plainSwap, plainBase.replace('Morning:\n- ', 'Morning:\n- coffee')), null);
+  // Typing in an unrelated unique section still merges when earlier sections are swapped
+  const unrelated = mergeText(tmplBase, tmplSwap, tmplBase + ' Added.');
+  assert.equal(unrelated?.text, tmplSwap + ' Added.');
 });
 
 // ---------- Browser tests ----------
@@ -367,6 +379,57 @@ try {
     must(read('Class/Overlap.md') === 'Completely different words from elsewhere.\n', 'server words overwritten');
     const copies = listDir('Class').filter(f => f.startsWith('Overlap (yours'));
     must(copies.length === 1 && read(`Class/${copies[0]}`).includes('Mine.'), `expected conflict copy with Mine., got ${JSON.stringify(copies)}`);
+  });
+
+  await runner.check('caret on a blank line after Enter stays on its own new line when the paragraph above changes externally (single/double Enter, with/without paragraph below, unsaved/saved)', async () => {
+    const cases = [
+      { name: 'end-double-unsaved', body: 'Intro.\n\nFirst [[Aa]] para.', enters: 2, savedFirst: false, want: 'Intro.\n\nFirst [[Changed]] para.\n\nNEW' },
+      { name: 'end-single-unsaved', body: 'Intro.\n\nFirst [[Aa]] para.', enters: 1, savedFirst: false, want: 'Intro.\n\nFirst [[Changed]] para.\nNEW' },
+      { name: 'end-double-saved', body: 'Intro.\n\nFirst [[Aa]] para.', enters: 2, savedFirst: true, want: 'Intro.\n\nFirst [[Changed]] para.\n\nNEW' },
+      { name: 'end-single-saved', body: 'Intro.\n\nFirst [[Aa]] para.', enters: 1, savedFirst: true, want: 'Intro.\n\nFirst [[Changed]] para.\nNEW' },
+      { name: 'mid-double-unsaved', body: 'Intro.\n\nFirst [[Aa]] para.\n\nSecond.', enters: 2, savedFirst: false, want: 'Intro.\n\nFirst [[Changed]] para.\n\nNEW\n\nSecond.' },
+      { name: 'mid-single-unsaved', body: 'Intro.\n\nFirst [[Aa]] para.\n\nSecond.', enters: 1, savedFirst: false, want: 'Intro.\n\nFirst [[Changed]] para.\nNEW\n\nSecond.' },
+      { name: 'mid-double-saved', body: 'Intro.\n\nFirst [[Aa]] para.\n\nSecond.', enters: 2, savedFirst: true, want: 'Intro.\n\nFirst [[Changed]] para.\n\nNEW\n\nSecond.' },
+      { name: 'mid-single-saved', body: 'Intro.\n\nFirst [[Aa]] para.\n\nSecond.', enters: 1, savedFirst: true, want: 'Intro.\n\nFirst [[Changed]] para.\nNEW\n\nSecond.' },
+    ];
+    for (const c of cases) {
+      const folder = `Blank-${c.name}`;
+      const rel = `${folder}/Note.md`;
+      put(rel, c.body);
+      must((await apiCall('GET', '/api/notes/tree?sync=1')).status === 200, 'sync failed');
+      await openNote(page, rel);
+      await page.waitForFunction(() => window.__sseReady);
+
+      // Click the `First [[Aa]] para.` block (index 1, after `Intro.`), press End, then Enter once or twice.
+      await page.locator('.sheet .md-block').nth(1).click();
+      await page.waitForSelector('.md-edit:focus');
+      await page.keyboard.press('End');
+      for (let k = 0; k < c.enters; k++) await page.keyboard.press('Enter');
+
+      if (c.savedFirst) {
+        // Wait until the Enter(s) have actually been written to disk before the external change arrives.
+        await waitForCondition(() => read(rel) !== c.body, `${c.name}: Enter was never saved to disk`);
+      }
+
+      // Another program changes `[[Aa]]` to `[[Changed]]` directly on disk (preserving whatever is on disk).
+      const onDisk = read(rel);
+      put(rel, onDisk.replace('[[Aa]]', '[[Changed]]'));
+
+      // Wait until the open page adopts the external change (`First [[Changed]] para.` visible in the sheet).
+      await page.waitForFunction(() => (document.querySelector('.sheet')?.textContent || '').includes('Changed'), null, { timeout: 8000 });
+      await page.waitForTimeout(120);
+      await page.keyboard.type('NEW');
+
+      await waitForCondition(
+        () => read(rel).includes('NEW'),
+        `${c.name}: NEW was never saved; disk=${JSON.stringify(read(rel))}`,
+      );
+      await page.waitForTimeout(250);
+      const got = read(rel);
+      assert.equal(got, c.want, `${c.name}: expected ${JSON.stringify(c.want)}, got ${JSON.stringify(got)}`);
+      const files = listDir(folder);
+      must(files.length === 1 && files[0] === 'Note.md', `${c.name}: expected 1 file, got ${JSON.stringify(files)}`);
+    }
   });
 
   await runner.check('no page errors', () => must(!errors.length, errors.join(' | ')));

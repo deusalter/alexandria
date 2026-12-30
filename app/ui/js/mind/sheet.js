@@ -304,15 +304,31 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
     open = null;
     hide();
     paint();
-    if (a !== null && blocks.length) {
-      const i = blockAt(a), b = blocks[i], within = x => Math.max(0, Math.min(x, b.end) - b.start);
-      if (b.kind === 'table' && kind !== 'table') {
-        cells.enter(i, within(a));
-        const to = cellAt(src.slice(b.start, b.end), within(z ?? a)), { r, c } = open.cell;
-        if (to.r === r && to.c === c && to.n > open.box.selectionStart) open.box.selectionEnd = to.n;
+    if (a !== null) {
+      const clamped = Math.max(0, Math.min(a, src.length));
+      const i = blocks.findLastIndex(b => b.start <= clamped), b = blocks[i];
+      if (b && clamped <= b.end) {
+        const within = x => Math.max(0, Math.min(x, b.end) - b.start);
+        if (b.kind === 'table' && kind !== 'table') {
+          cells.enter(i, within(clamped));
+          const to = cellAt(src.slice(b.start, b.end), within(z ?? clamped)), { r, c } = open.cell;
+          if (to.r === r && to.c === c && to.n > open.box.selectionStart) open.box.selectionEnd = to.n;
+        } else {
+          edit(b, within(clamped), el.children[i]);
+          open.box.setSelectionRange(within(clamped), within(z ?? clamped));
+        }
+      } else if (b && !src.slice(b.end, clamped).includes('\n')) {
+        const to = Math.max(clamped, z != null && z <= src.length && !src.slice(b.end, z).includes('\n') ? z : clamped);
+        edit({ ...b, end: to }, clamped - b.start, el.children[i]);
+        open.box.setSelectionRange(clamped - b.start, to - b.start);
       } else {
-        edit(b, within(a), el.children[i]);
-        open.box.setSelectionRange(within(a), within(z ?? a));
+        // The caret stands on a blank line that belongs to no block: keep it in its own room between blocks.
+        const nextBlock = blocks[i + 1];
+        const to = z != null && z >= clamped && z <= src.length && (!nextBlock || z <= nextBlock.start) ? z : clamped;
+        const room = h('div');
+        el.insertBefore(room, el.children[i + 1] || null);
+        edit({ start: clamped, end: to, kind: 'text' }, 0, room);
+        open.box.setSelectionRange(0, to - clamped);
       }
     } else el.focus({ preventScroll: true });
     back();
@@ -989,7 +1005,7 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
             const nextBlocks = blocksOf(now);
             const bi = a == null ? -1 : nextBlocks.findIndex(b => b.end >= a);
             const nb = bi >= 0 ? nextBlocks[bi] : null;
-            if (nb && nb.kind === open.kind && (z == null || (z >= nb.start && z <= nb.end))) {
+            if (nb && nb.kind === open.kind && a >= nb.start && a <= nb.end && (z == null || (z >= nb.start && z <= nb.end))) {
               inPlace = { nb, a, z: z ?? a };
             }
           }
