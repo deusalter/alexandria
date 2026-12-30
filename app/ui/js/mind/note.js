@@ -775,6 +775,13 @@ export async function note(P, at) {
   const rule = P.beside ? null : noteRule(P, () => rev);
   const worked = h('button', { type: 'button', class: 'ns-work', hidden: true, onmousedown: e => e.preventDefault(), onclick: () => P.work?.begin(), ...keyed('Alt K', 'Ask for work') }, 'Work');
   const inlineBacklinks = h('section', { class: 'ns-backlinks', 'aria-label': 'Linked from', hidden: true });
+  let pendingInlineBacklinks = null;
+  function fillInlineBacklinks() {
+    if (!pendingInlineBacklinks) return;
+    const { backlinks, days } = pendingInlineBacklinks;
+    pendingInlineBacklinks = null;
+    inlineBacklinks.replaceChildren(...backlinkList(backlinks, days, P.beside ? path => lead(path) : null));
+  }
   const backCount = h('button', {
     type: 'button',
     class: 'ns-back-count',
@@ -784,6 +791,7 @@ export async function note(P, at) {
       if (P.beside || !P.side.offsetWidth) {
         if (!P.beside) inlineBacklinks.hidden = !inlineBacklinks.hidden;
         if (!inlineBacklinks.hidden) {
+          fillInlineBacklinks();
           inlineBacklinks.scrollIntoView({ block: 'nearest' });
           inlineBacklinks.querySelector('a')?.focus({ preventScroll: true });
         }
@@ -797,9 +805,17 @@ export async function note(P, at) {
     backCount.textContent = count === 1 ? '1 backlink' : `${count} backlinks`;
     if (!P.beside) backCount.setAttribute('aria-pressed', String(!!incomingOnly));
     if (count) {
-      inlineBacklinks.replaceChildren(...backlinkList(backlinks, days, P.beside ? path => lead(path) : null));
-      if (P.beside) inlineBacklinks.hidden = false;
+      pendingInlineBacklinks = { backlinks, days };
+      if (P.beside) {
+        inlineBacklinks.hidden = false;
+        fillInlineBacklinks();
+      } else if (!inlineBacklinks.hidden) {
+        fillInlineBacklinks();
+      } else {
+        inlineBacklinks.replaceChildren();
+      }
     } else {
+      pendingInlineBacklinks = null;
       inlineBacklinks.replaceChildren();
       inlineBacklinks.hidden = true;
     }
