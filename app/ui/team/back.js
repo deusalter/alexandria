@@ -29,7 +29,12 @@ export const counted = r => [settled(r), toDecide(r)].filter(Boolean).join(' · 
 /** Who did it, and whose a change or a page is when several did. */
 export const handOf = (r, e) => e?.by || r.agent, whoDid = (r, agentName) => (r.agents || [r.agent]).map(agentName).join(', ');
 /** Words you pointed at, as the name of what is done about them. */
-export const quoted = (s) => { const t = cutTo(read(s).replace(/\s+/g, ' ').trim(), 44); return /^[“„«"‘]/.test(t) ? t : `“${t}”`; };
+const cleanQuote = (s) => read(s)
+  .replace(/(^|[\s(“‘«\-–—])(?:\*{1,3}|__|==|~~|`)(?=\S)/g, '$1')
+  .replace(/(?<=\S)(?:\*{1,3}|__|==|~~|`)(?=$|[\s.,;:!?”’»…\-–—])/g, '')
+  .replace(/\s+/g, ' ')
+  .trim();
+export const quoted = (s) => { const t = cutTo(cleanQuote(s), 44); return /^[“„«"‘]/.test(t) ? t : `“${t}”`; };
 /** What it was about, by its name. */
 export const called = (r, title) => (r.about.part && !r.about.name ? quoted(r.about.part.words) : r.name || (r.about.n ? title(r.about.n) : r.about.path ? base(r.about.path) : title()));
 /** What steps aside when you answer it: what it went on from, and it too unless something of it stands in your files. Then it stays as a line under the answer, to be taken back from there. */
@@ -67,7 +72,19 @@ export function inShort(r, agentName, open, act) {
   return [button(r.ask, open, 'thr-asked'), h('div', { class: 'thr-acts' }, doing(r, agentName), result())];
 }
 
-const read = (t) => t.replace(/^#+ /gm, '').replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1'), few = (s, first, last) => (s.length < 110 ? s : `${first ? '' : s.slice(0, 50).replace(/\S*$/, '')}… ${last ? '' : s.slice(-50).replace(/^\S*/, '')}`);
+const read = (t) => String(t || '')
+  .replace(/<!--[\s\S]*?(?:-->|$)/g, '')
+  .replace(/\[\^[^\]\s]+\]/g, '')
+  .replace(/^#{1,6}\s+/gm, '')
+  .replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1')
+  .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+  .replace(/`([^`]+)`/g, '$1')
+  .replace(/\*\*([^*]+)\*\*|__([^_]+)__/g, '$1$2')
+  .replace(/==([^=]+)==|~~([^~]+)~~/g, '$1$2')
+  .replace(/(?<!\\)\*(?=\S)([^*]+?)(?<=\S)\*/g, '$1')
+  .replace(/(?<!\w)_(?=\S)([^_]+?)(?<=\S)_(?!\w)/g, '$1')
+  .replace(/\\([*_~=`[\]\\])/g, '$1');
+const few = (s, first, last) => (s.length < 110 ? s : `${first ? '' : s.slice(0, 50).replace(/\S*$/, '')}… ${last ? '' : s.slice(-50).replace(/^\S*/, '')}`);
 /** A change as one reads it, in its sentence: the words that went struck through, the new ones beside them, of the rest only what is near. What is new never begins with the comma or the full stop before it, and a blank that went is not drawn. */
 function changed(c) {
   const list = runs(c.words, c.instead), [l, r] = sentenceOf(c), out = [read(l)]; let at = 0;
