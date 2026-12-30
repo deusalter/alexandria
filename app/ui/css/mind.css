@@ -358,6 +358,8 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .mind .sheet[tabindex="-1"]:focus-visible::before { content:''; position:absolute; inset-inline-start:calc(-1 * var(--s-3)); top:.2em; height:1.2em; border-inline-start:2px solid var(--focus, var(--accent)); }
 .mind .sheet > :where(:not(:first-child)) { margin-top: var(--s-4); }
 .sheet > .md-block { overflow-clip-margin: 6px; content-visibility: auto; contain-intrinsic-size: auto calc(90 * var(--u)); cursor: text; overflow-wrap: anywhere; }
+.ns.is-drop-picture { box-shadow: inset 2px 0 0 var(--accent, var(--ink-soft)); }
+.sheet > .md-block.is-drop-after { box-shadow: 0 2px 0 0 var(--accent, var(--ink-soft)); }
 .sheet-end { display: block; width: 100%; min-height: calc(120 * var(--u)); cursor: text; }
 .sheet.is-empty > .sheet-end[data-prompt] { display: flex; align-items: flex-start; gap: .3em; padding: 0; border: 0; background: none; font: inherit; color: var(--ink-soft); text-align: start; }
 .sheet.is-empty > .sheet-end[data-prompt]::before { content: ''; flex: none; width: 1.5px; height: 1.15em; margin-top: .22em; background: color-mix(in srgb, var(--ink-soft) 60%, transparent); }
