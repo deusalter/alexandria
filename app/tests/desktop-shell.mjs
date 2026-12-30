@@ -701,6 +701,8 @@ try {
         // The logs have their place beside the version, where no row of menus is left to hold them.
         await electronApp.evaluate(({ shell }) => { globalThis.__opened = []; shell.openPath = async (p) => { globalThis.__opened.push(p); return ''; }; });
         await page.evaluate(() => { location.hash = '#settings/about'; });
+        const moreSummary = page.locator('.set-about .set-more > summary');
+        if (await moreSummary.count()) await moreSummary.click();
         await page.locator('.set-line:has(.set-name:text-is("Logs")) button:text-is("Open")').click();
         for (let i = 0; i < 50 && !(await electronApp.evaluate(() => globalThis.__opened.length)); i++) await page.waitForTimeout(100);
         assert.match((await electronApp.evaluate(() => globalThis.__opened))[0], /[\\/]logs$/);
