@@ -3,7 +3,7 @@
 html[data-theme=zwischenraum] {
   --ground: #0e0e0d; --ground-2: #060606; --leaf: #ebe5d6; --ink: #1e1c19; --ink-soft: #54514b; --rule: #2e2d2a; --accent: #c9432a;
   --act: #b8351e; --on-act: #faf7f0;
-  --zw-sheet: #f3eee1; --zw-veil: rgba(6, 6, 5, .28);
+  --zw-sheet: #f3eee1; --zw-veil: rgba(6, 6, 5, .07);
   --ground-ink: #d8d5cb; --ground-soft: #98958d; --ground-you: #d6cdbb;
   --ink-you: #2a2622; --p-you: #a62d18; --p-book: #1e1c19; --p-correspondent: #465059;
   --p-claude: #c2b8d4; --p-codex: #9fc6d6; --p-antigravity: #e0cb92;
@@ -21,7 +21,7 @@ html[data-theme=zwischenraum] {
 html[data-theme=zwischenraum][data-light=night] {
   --leaf: #1a1917; --ink: #cbc4b4; --ink-soft: #9e998d; --ink-you: #d6cdbb; --p-book: #cbc4b4;
   --p-you: #e5684d; --p-correspondent: #9fb0c0; --rule: #34322e; --focus: var(--red-dark); --accent-ink: var(--red-dark); --mark-bg: rgba(218, 166, 72, .20);
-  --zw-sheet: #1f1e1b; --zw-veil: rgba(4, 4, 3, .44);
+  --zw-sheet: #1f1e1b; --zw-veil: rgba(4, 4, 3, .14);
 }
 html[data-theme=zwischenraum] body {
   background-color: var(--ground);
@@ -391,6 +391,8 @@ html[data-theme=zwischenraum] .book .text-head .chap { margin-bottom: var(--s-4)
 
 /* Studio dashboard and projects: Swiss type on black hessian — size and white space alone, no rule, no frame. */
 html[data-theme=zwischenraum] .page.studio-table {
+  --p-you: var(--red-dark);
+  --accent-ink: var(--red-dark);
   --tb-paper: transparent;
   --tb-paper-edge: transparent;
   --tb-pile-leaf: transparent;
@@ -682,6 +684,10 @@ html[data-theme=zwischenraum] :is(.primary, .bs-actions .primary, .tb-head .prim
 }
 
 /* Book page: pure Swiss typography — monumental serif title, unruled layout, content-hugging unframed margin. */
+html[data-theme=zwischenraum] .page.book-sheet {
+  --p-you: var(--red-dark);
+  --accent-ink: var(--red-dark);
+}
 html[data-theme=zwischenraum] .page.book-sheet .bs-head {
   border-bottom: 0;
   padding: calc(24 * var(--u)) var(--edge) calc(10 * var(--u));
@@ -843,20 +849,43 @@ html[data-theme=zwischenraum]:not([data-light=night]) #finder .fi-see mark:not(.
   color: #a82812;
 }
 
-/* Overlay sheets (Contents, Type, Hand, Graph HUD): unframed lifted stock, darkroom veil behind Contents only. */
+/* Facing-pages Reader foot sits on the light baryta leaf by day: buttons and separators must use leaf ink, never pale ground ink. */
+html[data-theme=zwischenraum] .reading-host.turning.full-book > .read-foot {
+  color: var(--ink-soft);
+}
+html[data-theme=zwischenraum] .reading-host.turning.full-book > .read-foot button {
+  color: var(--ink);
+}
+html[data-theme=zwischenraum] .reading-host.turning.full-book > .read-foot button[aria-pressed=true] {
+  color: var(--red-light);
+}
+html[data-theme=zwischenraum][data-light=night] .reading-host.turning.full-book > .read-foot button[aria-pressed=true] {
+  color: var(--red-dark);
+}
+html[data-theme=zwischenraum] .reading-host.turning.full-book > .read-foot :is(.read-n, .read-left):not([hidden]):not(:empty) ~ .read-door::before {
+  color: var(--ink-soft);
+}
+
+/* Overlay sheets (Contents, Type, Hand, Graph HUD): unframed lifted stock, a breath of veil behind Contents only (never behind Type or Search). */
 html[data-theme=zwischenraum] :is(.page-panel, .reading-host.turning.full-book > .page-panel, .book.turned.full-book .page-panel) {
   --leaf: var(--zw-sheet);
   background: var(--zw-sheet);
   border: 0;
-  box-shadow: calc(24 * var(--u)) 0 calc(64 * var(--u)) rgba(0, 0, 0, .55);
+  box-shadow: calc(18 * var(--u)) 0 calc(44 * var(--u)) rgba(0, 0, 0, .28);
+}
+html[data-theme=zwischenraum][data-light=night] :is(.page-panel, .reading-host.turning.full-book > .page-panel, .book.turned.full-book .page-panel) {
+  box-shadow: calc(20 * var(--u)) 0 calc(52 * var(--u)) rgba(0, 0, 0, .52);
 }
 html[data-theme=zwischenraum] :is(.reading-host > .type-sheet, .reading-host > .faces) {
   --leaf: var(--zw-sheet);
   background: var(--zw-sheet);
   border: 0;
-  box-shadow: calc(-24 * var(--u)) 0 calc(64 * var(--u)) rgba(0, 0, 0, .55);
+  box-shadow: calc(-18 * var(--u)) 0 calc(44 * var(--u)) rgba(0, 0, 0, .28);
 }
-html[data-theme=zwischenraum] :is(.reading-host:has(> .page-panel:not([hidden], .pp-searching)), .desk-host:has(> .desk-panel:not([hidden], .pp-searching)))::after,
+html[data-theme=zwischenraum][data-light=night] :is(.reading-host > .type-sheet, .reading-host > .faces) {
+  box-shadow: calc(-20 * var(--u)) 0 calc(52 * var(--u)) rgba(0, 0, 0, .52);
+}
+html[data-theme=zwischenraum] :is(.reading-host:has(> .page-panel:not([hidden], .pp-searching, .type-sheet, .faces)), .desk-host:has(> .desk-panel:not([hidden], .pp-searching, .type-sheet, .faces)))::after,
 html[data-theme=zwischenraum] body.hand-open :is(.reading-host, .desk-host)::after {
   content: "";
   position: absolute;
@@ -866,8 +895,8 @@ html[data-theme=zwischenraum] body.hand-open :is(.reading-host, .desk-host)::aft
   background: var(--zw-veil);
 }
 @media (max-width: 87.5em) {
-  html[data-theme=zwischenraum] { --zw-veil: rgba(6, 6, 5, .14); }
-  html[data-theme=zwischenraum][data-light=night] { --zw-veil: rgba(4, 4, 3, .22); }
+  html[data-theme=zwischenraum] { --zw-veil: rgba(6, 6, 5, .04); }
+  html[data-theme=zwischenraum][data-light=night] { --zw-veil: rgba(4, 4, 3, .08); }
 }
 html[data-theme=zwischenraum] :is(.gc, .gfoot) {
   border: 0;
