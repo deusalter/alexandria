@@ -176,14 +176,14 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 
 /* Quiet order control */
 .nc-order-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); padding: 0 var(--s-1) var(--s-1) var(--s-3); min-width: 0; }
-.nc-sec-lbl { font: var(--t-1)/1.35 var(--f-label); color: var(--ground-soft); white-space: nowrap; }
+.nc-sec-lbl { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font: var(--t-1)/1.35 var(--f-label); color: var(--ground-soft); white-space: nowrap; }
 .nc-sort { flex: none; border: 0; background: none; padding: calc(3 * var(--u)) calc(6 * var(--u)); font: var(--t-1)/1.25 var(--f-label); color: var(--ground-soft); white-space: nowrap; cursor: pointer; transition: color var(--m-1), background-color var(--m-1); }
 .nc-sort:hover, .nc-sort:focus-visible { color: var(--ground-ink); background: var(--wash-1); }
 
 /* Sideways slide when going in or out of a folder (none with reduced motion). */
 @keyframes nc-slide-in { from { opacity: .38; transform: translateX(calc(20 * var(--u))); } to { opacity: 1; transform: translateX(0); } }
 @keyframes nc-slide-out { from { opacity: .38; transform: translateX(calc(-20 * var(--u))); } to { opacity: 1; transform: translateX(0); } }
-.nc-pane { min-width: 0; }
+.nc-pane { min-width: 0; max-width: 100%; overflow-x: clip; }
 .nc-pane.slide-in { animation: nc-slide-in 180ms cubic-bezier(.22, .68, .22, 1); }
 .nc-pane.slide-out { animation: nc-slide-out 180ms cubic-bezier(.22, .68, .22, 1); }
 @media (prefers-reduced-motion: reduce) { .nc-pane.slide-in, .nc-pane.slide-out { animation: none; } }
@@ -256,7 +256,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .nc-name:focus { outline: none; }
 .nc-foot { padding: var(--s-2) 0; margin-inline: calc(-1 * var(--s-3)); border-top: 1px solid color-mix(in srgb, var(--rule) 55%, transparent); }
 .nc-foot .mbt, .nc-make { color: var(--ground-soft); }
-.nc-list .nc-make { margin-left: 0; padding: 0 var(--s-3); color: var(--ground-soft); }
+.nc-list .nc-make { margin-left: 0; padding: var(--s-1) var(--s-3); height: auto; min-height: var(--control-h); max-width: 100%; box-sizing: border-box; white-space: normal; color: var(--ground-soft); }
 .nc-list a.nc-make { display: flex; width: fit-content; }
 .mind .nc-none, #rail-here.is-notes .nc-none { font: var(--t-2)/1.5 var(--f-label); color: var(--ground-soft); padding: var(--s-3) 0; margin: 0; }
 .nc-empty-folder { margin-left: var(--s-3); }

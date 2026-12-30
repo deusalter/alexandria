@@ -1495,7 +1495,7 @@ export function column(P) {
 
     const isRoot = !cur;
     const orderBar = isRoot && !moving && (dirs.length + combinedLeaves.length > 1)
-      ? keyedEl('order:root', h('div', { class: 'nc-order-bar' }, h('span', { class: 'nc-sec-lbl' }, 'Folders & notes'), makeSortButton()))
+      ? keyedEl('order:root', h('div', { class: 'nc-order-bar' }, h('span', { class: 'nc-sec-lbl' }, 'Folders'), makeSortButton()))
       : null;
     const tree = keyedEl('tree:' + cur, h('div', { class: 'nc-tree', role: 'tree', 'aria-label': cur ? stem(cur) : 'Folders and notes', 'data-count': String(dirs.length + combinedLeaves.length) }, ...treeChildren));
     const paneChildren = [
