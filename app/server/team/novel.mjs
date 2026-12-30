@@ -218,10 +218,11 @@ const REL_LAST_ONE_RE = /\b(?:last|final)\s+chapter\b/gi;
 const REL_PENULTIMATE_RE = /\b(?:penultimate|second[-\s]+to[-\s]+last)\s+chapter\b/gi;
 const ORD_BEFORE_CHAP_RE = new RegExp(`\\b(${ORD_EXPR})\\s+chapter\\b`, 'gi');
 const CHAP_LIST_RE = new RegExp(
-  `\\b(?:chapters?|ch\\.?)\\s+(${NUM_EXPR}(?:\\s*(?:to|through|thru|[-–—]|,\\s*(?:and\\b|&)|,|&|\\band\\b)\\s*(?:(?:chapters?|ch\\.?)\\s+)?${NUM_EXPR})*)`,
+  `\\b(chapters?|ch\\.?)\\s+(${NUM_EXPR}(?:\\s*(?:to|through|thru|[-–—]|,\\s*(?:and\\b|&)|,|&|\\band\\b)\\s*(?:(?:chapters?|ch\\.?)\\s+)?${NUM_EXPR})*)`,
   'gi',
 );
-const LIST_ITEM_RE = new RegExp(`(?:^|\\s*(to|through|thru|[-–—]|,\\s*(?:and\\b|&)|,|&|\\band\\b)\\s*)(?:(?:chapters?|ch\\.?)\\s+)?(${NUM_EXPR})`, 'gi');
+const LIST_ITEM_RE = new RegExp(`(?:^|\\s*(to|through|thru|[-–—]|,\\s*(?:and\\b|&)|,|&|\\band\\b)\\s*)(?:(chapters?|ch\\.?)\\s+)?(${NUM_EXPR})`, 'gi');
+const COUNTED_AFTER_NUM_RE = /^\s+(?:other|more|extra|further|additional|different|separate|new|old|short|long|brief|quick|small|big|major|minor|main|key|earlier|later|next|last|first|half|full|whole|things?|items?|points?|reasons?|questions?|ideas?|notes?|scenes?|lines?|words?|pages?|paragraphs?|sentences?|people|persons?|characters?|places?|ways?|parts?|acts?|beats?|threads?|drafts?|versions?|copies?|issues?|mistakes?|errors?|gaps?|times?|days?|weeks?|months?|years?|hours?|minutes?|seconds?|hundred|thousand|million|percent)\b/i;
 
 export function hasChapterReferenceHint(text) {
   return typeof text === 'string' && /\b(?:chapters?|ch\.?)\b/i.test(text);
@@ -270,12 +271,18 @@ export function parseMentionedChapters(text, totalChapters = 0) {
     if (n) push(n);
   }
   for (const m of text.matchAll(CHAP_LIST_RE)) {
+    const listStart = m.index + m[0].length - m[2].length;
     let prev = null;
     LIST_ITEM_RE.lastIndex = 0;
-    for (const item of m[1].matchAll(LIST_ITEM_RE)) {
+    for (const item of m[2].matchAll(LIST_ITEM_RE)) {
       const sep = (item[1] || '').toLowerCase();
-      const n = parseNumWord(item[2]);
+      const explicitChap = Boolean(item[2]);
+      const n = parseNumWord(item[3]);
       if (!n) continue;
+      if (prev != null && !explicitChap) {
+        const afterPos = listStart + item.index + item[0].length;
+        if (COUNTED_AFTER_NUM_RE.test(text.slice(afterPos))) break;
+      }
       if (prev != null && (sep === 'to' || sep === 'through' || sep === 'thru' || sep === '-' || sep === '–' || sep === '—')) {
         if (n >= prev && n - prev <= 40) {
           for (let k = prev + 1; k <= n; k++) push(k);
@@ -304,11 +311,14 @@ function escapeTitleRe(s) {
   return String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function isEverydayNoteTitle(label) {
+function isEverydayNoteTitle(label, { isPerson = false } = {}) {
   const words = String(label || '').trim().toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
   if (words.length === 0) return true;
-  if (words.length === 1) return words[0].length <= 4 || EVERYDAY_TITLE_WORDS.has(words[0]);
-  return words.every((w) => w.length <= 3 || EVERYDAY_TITLE_WORDS.has(w));
+  if (words.length === 1) {
+    if (EVERYDAY_TITLE_WORDS.has(words[0])) return true;
+    return !isPerson && words[0].length <= 4;
+  }
+  return words.every((w) => EVERYDAY_TITLE_WORDS.has(w) || (!isPerson && w.length <= 3));
 }
 
 function isMidSentence(hay, index) {
@@ -327,14 +337,16 @@ function isMidSentence(hay, index) {
  * Whether `hay` refers to a note titled `label`.
  * Short or everyday titles ("May", "Will", "Story ideas") match only when written as a name:
  * inside [[...]], inside quotes ("May", "Story ideas"), or capitalized inside a sentence.
+ * A person note whose name is not an everyday word ("Anna", "Otto", "Tove") matches at any position
+ * and in small letters too ("Anna seems too calm here.", "does anna sound right").
  */
-export function textMentionsNoteTitle(hay, label) {
+export function textMentionsNoteTitle(hay, label, { isPerson = false } = {}) {
   const clean = String(label || '').trim();
   if (clean.length < 3 || !hay) return false;
   const esc = escapeTitleRe(clean);
   if (new RegExp(`\\[\\[(?:[^\\]|\\n]*\\/)?${esc}(?:\\|[^\\]\\n]*)?\\]\\]`, 'iu').test(hay)) return true;
   if (new RegExp(`["'“‘]${esc}["'”’]`, 'iu').test(hay)) return true;
-  if (!isEverydayNoteTitle(clean)) {
+  if (!isEverydayNoteTitle(clean, { isPerson })) {
     return new RegExp(`(?<![\\p{L}\\p{N}])${esc}(?![\\p{L}\\p{N}])`, 'iu').test(hay);
   }
   const re = new RegExp(`(?<![\\p{L}\\p{N}])${esc}(?![\\p{L}\\p{N}])`, 'giu');

@@ -68,6 +68,7 @@ put(`memory/notes/${FOLDER}/Plot.md`, '---\ntitle: Plot\n---\nLIVE_PLOT_NOTE Act
 put(`memory/notes/${FOLDER}/Style Sheet.md`, '---\ntitle: Style Sheet\n---\nLIVE_STYLE_NOTE British spelling and dry clipped dialogue.\n');
 put(`memory/notes/${FOLDER}/Characters/May.md`, '---\ntitle: May\n---\nEVERYDAY_MAY_NOTE May is the dockmaster’s niece.\n');
 put(`memory/notes/${FOLDER}/Characters/Will.md`, '---\ntitle: Will\n---\nEVERYDAY_WILL_NOTE Will tends the south beacon.\n');
+put(`memory/notes/${FOLDER}/Characters/Anna.md`, '---\ntitle: Anna\n---\nPERSON_ANNA_NOTE Anna keeps the tide register at the harbour office.\n');
 put(`memory/notes/${FOLDER}/Story ideas.md`, '---\ntitle: Story ideas\n---\nEVERYDAY_STORY_IDEAS_NOTE Alternate fog ending.\n');
 put(`memory/notes/${FOLDER}/Archive/Maren Voss old.md`, '---\ntitle: Maren Voss old\n---\nOLD_MAREN_ARCHIVE Maren Voss was 22 and a lighthouse keeper.\n');
 put(`memory/notes/${FOLDER}/Archive/Old Plot v1.md`, '---\ntitle: Old Plot v1\n---\nOLD_PLOT_ARCHIVE Superseded draft where Tomas Lind died in Act 1.\n');
@@ -93,15 +94,19 @@ setConversationRunner(async (call) => {
 });
 
 const srv = await startServer({ archiveDir: dir, port: 0 });
-const api = async (method, url, body) => {
+const apiRaw = async (method, url, body) => {
   const res = await fetch(`http://${srv.host}:${srv.port}${url}`, {
     method,
     headers: { 'X-Alexandria-Token': srv.token, 'Content-Type': 'application/json' },
     body: body ? JSON.stringify(body) : undefined,
   });
   const text = await res.text();
-  assert.ok(res.status < 300, `${method} ${url} -> ${res.status}: ${text.slice(0, 300)}`);
-  return /^\s*[[{]/.test(text) ? JSON.parse(text) : text;
+  return { status: res.status, text, json: /^\s*[[{]/.test(text) ? JSON.parse(text) : null };
+};
+const api = async (method, url, body) => {
+  const r = await apiRaw(method, url, body);
+  assert.ok(r.status < 300, `${method} ${url} -> ${r.status}: ${r.text.slice(0, 300)}`);
+  return r.json ?? r.text;
 };
 const parseDone = (sseText) => {
   const m = /event:\s*done\r?\ndata:\s*(\{[^\r\n]+\})/.exec(String(sseText || ''));
@@ -326,15 +331,32 @@ try {
     // 2. Leave out whole kind (kind:notes)
     await api('POST', `/api/works/${MS}/knows/leave-out`, { ref: 'kind:notes', kind: 'notes', label: 'Notes', leaveOut: true });
 
-    const iNotesKind = seen.length;
-    const rNotesKind = parseDone(await api('POST', '/api/conversations', {
+    // Asking from Notes when kind:notes is left out and no open chapter is named refuses cleanly with Put back
+    const countBeforeKindOnly = seen.length;
+    const rKindOnly = await apiRaw('POST', '/api/conversations', {
       agent: 'claude',
       model: 'sonnet',
       place: 'notes',
       prompt: 'How does Maren relate to Tomas and the plot?',
       anchor: { ref: marenRef },
+    });
+    assert.equal(rKindOnly.status, 409, `kind:notes left out without open chapter refuses with 409, got ${rKindOnly.status}`);
+    assert.equal(rKindOnly.json?.code, 'left_out');
+    assert.equal(rKindOnly.json?.leftOut?.ref, 'kind:notes');
+    assert.equal(seen.length, countBeforeKindOnly, 'Stand-in agent is not called when only left-out note is available');
+
+    // Asking from Notes while naming an open chapter answers from that chapter only, without sending any notes
+    const iNotesKind = seen.length;
+    const rNotesKind = parseDone(await api('POST', '/api/conversations', {
+      agent: 'claude',
+      model: 'sonnet',
+      place: 'notes',
+      prompt: 'How does chapter 2 fit Tomas and the plot?',
+      anchor: { ref: marenRef },
     }));
     assert.equal(rNotesKind?.knows?.workId, MS, 'Notes receipt still carries workId when kind:notes is left out');
+    assert.ok(seen[iNotesKind].prompt.includes('Tomas Lind checked the North Sluice'), 'Named open chapter still goes along');
+    assert.ok(!seen[iNotesKind].prompt.includes('LIVE_MAREN_NOTE'), 'kind:notes left out keeps anchor note out of Notes Ask');
     assert.ok(!seen[iNotesKind].prompt.includes('LIVE_TOMAS_NOTE'), 'kind:notes left out keeps Tomas out of Notes Ask');
     assert.ok(!seen[iNotesKind].prompt.includes('LIVE_STYLE_NOTE'), 'kind:notes left out keeps Style Sheet out of Notes Ask');
     assert.ok(!seen[iNotesKind].prompt.includes('LIVE_PLOT_NOTE'), 'kind:notes left out keeps Plot out of Notes Ask');
@@ -362,6 +384,7 @@ try {
       prompt: 'How does Maren relate to Tomas?',
       anchor: { ref: marenRef },
     });
+    assert.ok(seen[iNotesKindBack].prompt.includes('LIVE_MAREN_NOTE'), 'Putting kind:notes back restores anchor note in Notes Ask');
     assert.ok(seen[iNotesKindBack].prompt.includes('LIVE_TOMAS_NOTE'), 'Putting kind:notes back restores linked notes in Notes Ask');
 
     const iStudioKindBack = seen.length;
@@ -373,6 +396,94 @@ try {
       anchor: { ref: `${MS}/05`, textId: `${MS}/05` },
     });
     assert.ok(seen[iStudioKindBack].prompt.includes('LIVE_TOMAS_NOTE'), 'Putting kind:notes back restores linked notes in Studio Ask');
+
+    // 3. Leaving out the anchor note itself: before Put back, in the same conversation, and after Put back
+    const rThread = parseDone(await api('POST', '/api/conversations', {
+      agent: 'claude',
+      model: 'sonnet',
+      place: 'notes',
+      prompt: 'What stands out here?',
+      anchor: { ref: marenRef, quote: 'Pale scar on her left forearm.' },
+    }));
+    const threadId = rThread?.thread?.id || rThread?.summon?.id;
+    assert.ok(threadId, 'Started Notes conversation on Maren Voss');
+    assert.ok(rThread?.knows?.items?.some((it) => it.ref === marenRef), 'Receipt lists anchor note itself');
+
+    await api('POST', `/api/works/${MS}/knows/leave-out`, { ref: marenRef, kind: 'note', label: 'Maren Voss', leaveOut: true });
+
+    // Same conversation reply with no other open target: refuses cleanly with Put back and never calls agent
+    const countBeforeSelfOut = seen.length;
+    const rSelfReply = await apiRaw('POST', `/api/conversations/${encodeURIComponent(threadId)}/turns`, {
+      agent: 'claude',
+      model: 'sonnet',
+      place: 'notes',
+      prompt: 'Tell me more about this note.',
+      anchor: { ref: marenRef, quote: 'Pale scar on her left forearm.' },
+    });
+    assert.equal(rSelfReply.status, 409, `Same-conversation reply on left-out anchor note refuses with 409, got ${rSelfReply.status}`);
+    assert.equal(rSelfReply.json?.code, 'left_out');
+    assert.equal(rSelfReply.json?.leftOut?.ref, marenRef);
+    assert.equal(rSelfReply.json?.leftOut?.workId, MS);
+    assert.equal(seen.length, countBeforeSelfOut, 'Agent is not called when anchor note is left out and nothing else can answer');
+
+    // Same conversation reply naming an open chapter: answers from Chapter 2 without sending Maren Voss or its quote, receipt marks it leftOut
+    const iSelfWithChap = seen.length;
+    const rSelfWithChap = parseDone(await api('POST', `/api/conversations/${encodeURIComponent(threadId)}/turns`, {
+      agent: 'claude',
+      model: 'sonnet',
+      place: 'notes',
+      prompt: 'What happens in chapter 2?',
+      anchor: { ref: marenRef, quote: 'Pale scar on her left forearm.' },
+    }));
+    assert.ok(seen[iSelfWithChap].prompt.includes('Tomas Lind checked the North Sluice'), 'Open Chapter 2 is sent');
+    assert.ok(!seen[iSelfWithChap].prompt.includes('LIVE_MAREN_NOTE'), 'Left-out anchor note body is not sent in same-conversation reply');
+    assert.ok(!seen[iSelfWithChap].prompt.includes('Pale scar on her left forearm.'), 'Left-out anchor quote is not sent');
+    const selfItem = rSelfWithChap?.knows?.items?.find((it) => it.ref === marenRef);
+    assert.ok(selfItem && selfItem.leftOut === true, 'Receipt still shows anchor note marked leftOut for Put back');
+
+    // Put back: same conversation reply now includes Maren Voss again
+    await api('POST', `/api/works/${MS}/knows/leave-out`, { ref: marenRef, kind: 'note', label: 'Maren Voss', leaveOut: false });
+    const iSelfBack = seen.length;
+    await api('POST', `/api/conversations/${encodeURIComponent(threadId)}/turns`, {
+      agent: 'claude',
+      model: 'sonnet',
+      place: 'notes',
+      prompt: 'Tell me more about this note.',
+      anchor: { ref: marenRef, quote: 'Pale scar on her left forearm.' },
+    });
+    assert.ok(seen[iSelfBack].prompt.includes('LIVE_MAREN_NOTE'), 'After Put back, same-conversation reply includes anchor note again');
+
+    // 4. Leaving out the open chapter in Studio follows the exact same rule (before & after Put back)
+    const ch5Ref = `${MS}/05`;
+    await api('POST', `/api/works/${MS}/knows/leave-out`, { ref: ch5Ref, kind: 'chapter', label: 'The Second Key', leaveOut: true });
+    const countBeforeCh5 = seen.length;
+    const rCh5Only = await apiRaw('POST', '/api/conversations', {
+      agent: 'claude',
+      model: 'sonnet',
+      place: 'studio',
+      prompt: 'Tighten this line.',
+      anchor: { ref: ch5Ref, textId: ch5Ref, quote: 'CH5_MARKER Tomas Lind laid the brass key' },
+    });
+    assert.equal(rCh5Only.status, 409, `Left-out anchor chapter with no other material refuses with 409, got ${rCh5Only.status}`);
+    assert.equal(rCh5Only.json?.code, 'left_out');
+    assert.equal(rCh5Only.json?.leftOut?.ref, ch5Ref);
+    assert.equal(seen.length, countBeforeCh5, 'Agent is not called when only left-out chapter is available');
+    await api('POST', `/api/works/${MS}/knows/leave-out`, { ref: ch5Ref, kind: 'chapter', label: 'The Second Key', leaveOut: false });
+
+    // 5. Closing the manuscript does not refuse an open note in its folder, and sends nothing of the manuscript
+    await api('POST', '/api/privacy/exclusions', { ref: MS, label: 'The Glass Estuary', excluded: true });
+    const iClosedMs = seen.length;
+    const rClosedMs = await apiRaw('POST', '/api/conversations', {
+      agent: 'claude',
+      model: 'sonnet',
+      place: 'notes',
+      prompt: 'How does Maren fit chapter 2?',
+      anchor: { ref: marenRef },
+    });
+    assert.equal(rClosedMs.status, 200, `Open note in a closed manuscript folder is answered (200), got ${rClosedMs.status}: ${rClosedMs.text.slice(0, 200)}`);
+    assert.ok(seen[iClosedMs].prompt.includes('LIVE_MAREN_NOTE'), 'Open note text is sent');
+    assert.ok(!seen[iClosedMs].prompt.includes('Tomas Lind checked the North Sluice'), 'Nothing from the closed manuscript is sent');
+    await api('POST', '/api/privacy/exclusions', { ref: MS, excluded: false });
   });
 
   await check('Named chapters include all 3+ chapters, understand ranges/words/first/last, and mark shortened chapters in the prompt list', async () => {
@@ -385,6 +496,21 @@ try {
     assert.deepEqual(parseMentionedChapters('Check the last chapter.', 6), [6]);
     assert.deepEqual(parseMentionedChapters('Check the last two chapters.', 6), [5, 6]);
     assert.deepEqual(parseMentionedChapters('Three chapters later nothing happened.', 6), []);
+    assert.deepEqual(parseMentionedChapters('Look at chapter 3, and two other things.', 6), [3]);
+    assert.deepEqual(parseMentionedChapters('Look at chapter 3 and two scenes later.', 6), [3]);
+    assert.deepEqual(parseMentionedChapters('Look at chapter 3, and 2 other notes.', 6), [3]);
+    assert.deepEqual(parseMentionedChapters('Compare ch. 2 & 5.', 6), [2, 5]);
+
+    const iNotTwo = seen.length;
+    await api('POST', '/api/conversations', {
+      agent: 'claude',
+      model: 'sonnet',
+      place: 'studio',
+      prompt: 'Look at chapter 3, and two other things.',
+      anchor: { ref: `${MS}/05`, textId: `${MS}/05` },
+    });
+    assert.ok(seen[iNotTwo].prompt.includes('CH3_MARKER'), '"chapter 3, and two other things" includes chapter 3');
+    assert.ok(!seen[iNotTwo].prompt.includes('Tomas Lind checked the North Sluice'), '"chapter 3, and two other things" does not read chapter 2');
 
     // End-to-end Studio Ask with 3 chapters ("chapters 1, 2 and 3") — all 3 arrive!
     const iThree = seen.length;
@@ -468,6 +594,30 @@ try {
     assert.equal(textMentionsNoteTitle('Check "Story ideas" before rewriting.', 'Story ideas'), true);
     assert.equal(textMentionsNoteTitle('Check [[Story ideas]] and [[May]].', 'Story ideas'), true);
     assert.equal(textMentionsNoteTitle('Check [[Story ideas]] and [[May]].', 'May'), true);
+    assert.equal(textMentionsNoteTitle('Anna seems too calm here.', 'Anna', { isPerson: true }), true);
+    assert.equal(textMentionsNoteTitle('does anna sound right', 'Anna', { isPerson: true }), true);
+    assert.equal(textMentionsNoteTitle('Is Anna too calm?', 'Anna', { isPerson: true }), true);
+
+    // End-to-end Studio Ask: short person names in people notes match at start of sentence and in lowercase
+    const iAnnaStart = seen.length;
+    await api('POST', '/api/conversations', {
+      agent: 'claude',
+      model: 'sonnet',
+      place: 'studio',
+      prompt: 'Anna seems too calm here.',
+      anchor: { ref: `${MS}/01`, textId: `${MS}/01` },
+    });
+    assert.ok(seen[iAnnaStart].prompt.includes('PERSON_ANNA_NOTE'), 'Sentence-initial "Anna" brings Characters/Anna.md');
+
+    const iAnnaLower = seen.length;
+    await api('POST', '/api/conversations', {
+      agent: 'claude',
+      model: 'sonnet',
+      place: 'studio',
+      prompt: 'does anna sound right',
+      anchor: { ref: `${MS}/01`, textId: `${MS}/01` },
+    });
+    assert.ok(seen[iAnnaLower].prompt.includes('PERSON_ANNA_NOTE'), 'Lowercase "anna" brings Characters/Anna.md');
 
     // End-to-end Studio Ask: everyday words do NOT pull May, Will, or Story ideas
     const iEveryday = seen.length;
