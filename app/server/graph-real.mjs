@@ -2500,8 +2500,8 @@ export function graphToTyped(g) {
   return t;
 }
 
-function serializeSafeJson(data) {
-  return JSON.stringify(data)
+function serializeJsonLiteral(rawJson) {
+  return JSON.stringify(rawJson)
     .replace(/<\//g, '<\\/')
     .replace(/\u2028/g, '\\u2028')
     .replace(/\u2029/g, '\\u2029');
@@ -2513,10 +2513,13 @@ function serializeSafeJson(data) {
  */
 export function buildClientGraphSource(corpusData, opts = {}) {
   const lazy = Boolean(opts && opts.lazy);
-  const precomputed = lazy
-    ? null
-    : (opts && opts.precomputed ? opts.precomputed : buildRealGraph(corpusData, { seed: 1 }));
-  const graphJson = precomputed ? serializeSafeJson(precomputed) : 'null';
+  let graphExpr = 'null';
+  if (!lazy) {
+    const rawJson = typeof opts?.precomputedJson === 'string'
+      ? opts.precomputedJson
+      : JSON.stringify(opts && opts.precomputed ? opts.precomputed : buildRealGraph(corpusData, { seed: 1 }));
+    graphExpr = `JSON.parse(${serializeJsonLiteral(rawJson)})`;
+  }
   const todayYr = yearFrom(corpusData && corpusData.meta && corpusData.meta.today, new Date().getFullYear());
   return `
   // ---------------------------------------------------------------------------------------------
@@ -2526,7 +2529,7 @@ export function buildClientGraphSource(corpusData, opts = {}) {
   var GRAPH_TYPES = ${JSON.stringify(GRAPH_TYPES)};
   var GRAPH_EDGE_KINDS = ${JSON.stringify(GRAPH_EDGE_KINDS)};
   var GRAPH_PROVENANCES = ${JSON.stringify(GRAPH_PROVENANCES)};
-  var PRECOMPUTED_GRAPH = ${graphJson};
+  var PRECOMPUTED_GRAPH = ${graphExpr};
   var GRAPH_INFLIGHT = Object.create(null);
 
   function emptyGraph(seed) {
