@@ -1394,15 +1394,18 @@ function remember(o) {
   store.set('lastAnswer', { id: o.id, agent: last.by, prompt: o.turns.find(t => !t.unsent).text, gloss: firstWords(last.text, 28), quote: about.quote, target: about.blockId, textId: about.textId, place: about.place,
     hash: about.P ? '#' + about.place + '/' + about.textId : open === o ? hash.split('?')[0] : '#' + about.place });
 }
-/** The last saved answer, from this window's state or the newest conversation in the archive. */
+/** The newest saved answer across this window's state and the archive (including answers synced from another computer). */
 export function latestSavedAnswer() {
-  const last = store.get('lastAnswer', null);
-  if (last && last.id) {
-    const saved = A.get(last.id);
-    if (saved) return { ...last, saved };
-  }
   const list = Array.isArray(A?.summons) ? A.summons : [];
   const tailNum = id => Number(/(\d+)$/.exec(String(id || ''))?.[1] ?? -1);
+  const newerThan = (a, b) => {
+    if (!b) return true;
+    const da = String(a.date || ''), db = String(b.date || '');
+    if (da !== db) return da > db;
+    const na = tailNum(a.id), nb = tailNum(b.id);
+    if (na !== nb) return na > nb;
+    return String(a.id || '') > String(b.id || '');
+  };
   let best = null;
   for (const s of list) {
     if (!s || !s.id) continue;
@@ -1410,8 +1413,12 @@ export function latestSavedAnswer() {
       || (Array.isArray(s.turns) && s.turns.some(t => t.by !== 'you' && t.text))
       || Boolean(s.two);
     if (!hasBody) continue;
-    const d = String(s.date || ''), bd = String(best?.date || '');
-    if (!best || d > bd || (d === bd && (tailNum(s.id) > tailNum(best.id) || (tailNum(s.id) === tailNum(best.id) && String(s.id) >= String(best.id))))) best = s;
+    if (newerThan(s, best)) best = s;
+  }
+  const last = store.get('lastAnswer', null);
+  const localSaved = last && last.id ? A.get(last.id) : null;
+  if (localSaved && (!best || best.id === localSaved.id || !newerThan(best, localSaved))) {
+    return { ...last, saved: localSaved };
   }
   if (!best) return null;
   const text = answerOf(best);

@@ -178,6 +178,17 @@ try {
     await nav.show(page);
     await mouseClick(page, page.locator('#back'));
     await page.waitForSelector('.page.library .shelf');
+
+    // Even when store.lastAnswer still points to an older local answer (s-1), Lately prefers a newer synced summon (s-2).
+    await page.evaluate(({ textId }) => {
+      window.AX.store.set('lastAnswer', { id: 's-1', agent: 'claude', prompt: 'Earlier question from last week?', gloss: 'An older saved answer from last week.', hash: `#reader/${textId}` });
+    }, { textId });
+    await mouseClick(page, page.locator('#to-search'));
+    await page.waitForSelector('#finder:not([hidden]) .fi-hit');
+    const syncedHit = page.locator('#finder .fi-hit', { hasText: /Last answer/i });
+    assert.match(await syncedHit.innerText(), /flood tide to cross the bar/i, 'Lately should prefer newer synced summon s-2 over older store.lastAnswer s-1');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#finder', { state: 'hidden' });
   });
 
   await runner.check('empty Ask shows quiet Earlier (with no agents and with agents), hides while typing, and opens the newest saved answer', async () => {
