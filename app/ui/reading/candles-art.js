@@ -2750,14 +2750,38 @@ function drawBookAndUnburntWax(ctx, themeId, book, pal, bookColorStr, u, foreEdg
         ctx.beginPath(); ctx.moveTo(book.waxX + 2, y); ctx.lineTo(ux0 + book.waxW, y); ctx.stroke();
       }
     } else if (isHabitus) {
+      // HABITUS: Lithographic stone stipple-shaded unburnt taper with stage-micrometer scale ticks & pinned carmine collector's slip.
       ctx.fillStyle = rgbStr(pal.leaf, 1);
       ctx.fillRect(ux0, uy0, book.waxW, book.waxH);
       const r = dice(881);
-      ctx.fillStyle = rgbStr(pal.ink, 0.6);
-      for (let k = 0; k < 140; k++) {
+      const dots = Math.min(480, Math.max(180, Math.round((book.waxW * book.waxH) / 14)));
+      ctx.fillStyle = rgbStr(pal.ink, pal.isDark ? 0.68 : 0.64);
+      for (let k = 0; k < dots; k++) {
         const uq = r();
-        if (r() > uq * 0.9) continue;
-        ctx.fillRect(ux0 + uq * book.waxW, uy0 + r() * book.waxH, 1.0 * u, 1.0 * u);
+        if (r() > uq * 0.92) continue;
+        ctx.fillRect(ux0 + uq * book.waxW, uy0 + coneH + r() * (book.waxH - coneH), 1.05 * u, 1.05 * u);
+      }
+      // Fine stage-micrometer graduation ticks along the left edge
+      ctx.strokeStyle = rgbStr(pal.ink, pal.isDark ? 0.56 : 0.52);
+      ctx.lineWidth = 0.8 * u;
+      let ti = 0;
+      for (let y = book.waxBaseY - 6 * u; y > uy0 + coneH + 4 * u; y -= 6 * u, ti++) {
+        const len = (ti % 5 === 0 ? 0.28 : 0.14) * book.waxW;
+        ctx.beginPath(); ctx.moveTo(ux0, y); ctx.lineTo(ux0 + len, y); ctx.stroke();
+      }
+      // Small pinned specimen label band with a round carmine pinhead near the foot
+      if (book.waxH > 42 * u) {
+        const ly = book.waxBaseY - Math.min(24 * u, book.waxH * 0.2);
+        const lh = Math.max(10, 12 * u);
+        ctx.fillStyle = rgbStr(pal.isDark ? [34, 38, 42] : [250, 249, 242], 0.96);
+        ctx.fillRect(ux0 + 2 * u, ly, book.waxW - 4 * u, lh);
+        ctx.strokeStyle = rgbStr(pal.ink, 0.55);
+        ctx.lineWidth = 0.75 * u;
+        ctx.strokeRect(ux0 + 2 * u, ly, book.waxW - 4 * u, lh);
+        ctx.fillStyle = rgbStr(pal.accent, 0.95);
+        ctx.beginPath();
+        ctx.arc(book.waxX, ly + lh * 0.5, Math.max(2, 2.3 * u), 0, TAU);
+        ctx.fill();
       }
     } else if (isLegenda) {
       // LEGENDA: Carta-nera / salt-pan body hatched in diagonal warm-ochre & Admiralty-blue coloured pencil with gold-leaf foot band.
@@ -2996,6 +3020,84 @@ function drawBookAndUnburntWax(ctx, themeId, book, pal, bookColorStr, u, foreEdg
         ctx.moveTo(ux0, bandY); ctx.lineTo(ux0 + book.waxW, bandY);
         ctx.moveTo(ux0, bandY + bandH); ctx.lineTo(ux0 + book.waxW, bandY + bandH);
         ctx.stroke();
+      }
+    } else if (themeId === 'tacet') {
+      // TACET: Engraved ungrained score-paper taper — five vertical staff lines, horizontal measure barlines & whole rests.
+      ctx.fillStyle = rgbStr(pal.leaf, 1);
+      ctx.fillRect(ux0, uy0, book.waxW, book.waxH);
+      const padX = Math.max(3, book.waxW * 0.16);
+      const spanX = book.waxW - 2 * padX;
+      ctx.strokeStyle = rgbStr(pal.ink, pal.isDark ? 0.42 : 0.46);
+      ctx.lineWidth = Math.max(0.75, 0.85 * u);
+      for (let s = 0; s < 5; s++) {
+        const sx = ux0 + padX + (spanX * s) / 4;
+        ctx.beginPath();
+        ctx.moveTo(sx, uy0 + coneH);
+        ctx.lineTo(sx, book.waxBaseY);
+        ctx.stroke();
+      }
+      // Horizontal measure barlines & whole-bar silence rests
+      const barStep = Math.max(16 * u, book.waxW * 0.65);
+      for (let y = book.waxBaseY - barStep; y > uy0 + coneH + 10 * u; y -= barStep) {
+        ctx.strokeStyle = rgbStr(pal.ink, pal.isDark ? 0.58 : 0.64);
+        ctx.lineWidth = Math.max(0.9, 1.0 * u);
+        ctx.beginPath();
+        ctx.moveTo(ux0 + padX, y);
+        ctx.lineTo(ux0 + book.waxW - padX, y);
+        ctx.stroke();
+        // Whole-bar rest block sitting on the middle vertical line
+        ctx.fillStyle = rgbStr(pal.ink, pal.isDark ? 0.72 : 0.76);
+        ctx.fillRect(book.waxX - 2.2 * u, y + barStep * 0.36, 4.4 * u, Math.max(3.5, 5.5 * u));
+      }
+      // Vermilion fermata collar near the shoulder
+      if (book.waxH > 40 * u) {
+        const fy = uy0 + coneH + Math.max(10, 12 * u);
+        ctx.fillStyle = rgbStr(pal.flame, 0.92);
+        ctx.beginPath();
+        ctx.moveTo(ux0 + padX, fy + 2 * u);
+        ctx.quadraticCurveTo(book.waxX, fy - 7 * u, ux0 + book.waxW - padX, fy + 2 * u);
+        ctx.quadraticCurveTo(book.waxX, fy - 3.5 * u, ux0 + padX, fy + 2 * u);
+        ctx.closePath();
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(book.waxX, fy + 1.5 * u, Math.max(1.3, 1.5 * u), 0, TAU);
+        ctx.fill();
+      }
+    } else if (themeId === 'selvedge') {
+      // SELVEDGE: Loom-woven raw-silk unburnt taper with basket-weave warp/weft, woven selvedge border & stitched hour ticks.
+      const rawSilk = pal.isDark ? [44, 41, 62] : [245, 236, 218];
+      const weft = pal.isDark ? [74, 70, 102] : [214, 198, 174];
+      const warp = pal.isDark ? [96, 92, 128] : [188, 174, 150];
+      ctx.fillStyle = rgbStr(rawSilk, 1);
+      ctx.fillRect(ux0, uy0, book.waxW, book.waxH);
+
+      // Interlaced basket-weave warp & weft threads
+      const cell = Math.max(3.5, 4.2 * u);
+      for (let row = 0, y = uy0 + coneH; y < book.waxBaseY; y += cell, row++) {
+        for (let col = 0, x = ux0; x < ux0 + book.waxW; x += cell, col++) {
+          const over = (row + col) % 2 === 0;
+          ctx.fillStyle = rgbStr(over ? weft : warp, pal.isDark ? 0.42 : 0.36);
+          if (over) ctx.fillRect(x, y + cell * 0.25, cell * 0.92, cell * 0.5);
+          else ctx.fillRect(x + cell * 0.25, y, cell * 0.5, cell * 0.92);
+        }
+      }
+      // Woven vertical selvedge strip along the left edge (marigold + raspberry warp threads)
+      const svW = Math.max(4, Math.min(7 * u, book.waxW * 0.22));
+      ctx.fillStyle = rgbStr(pal.warmLight, pal.isDark ? 0.82 : 0.86);
+      ctx.fillRect(ux0, uy0 + coneH, svW * 0.5, book.waxH);
+      ctx.fillStyle = rgbStr(pal.you, pal.isDark ? 0.78 : 0.82);
+      ctx.fillRect(ux0 + svW * 0.5, uy0 + coneH, svW * 0.5, book.waxH);
+      // Weft cross-ticks over the selvedge edge
+      ctx.strokeStyle = rgbStr(pal.ink, pal.isDark ? 0.5 : 0.42);
+      ctx.lineWidth = 0.75 * u;
+      for (let y = uy0 + coneH + 3; y < book.waxBaseY; y += Math.max(3.5, 4 * u)) {
+        ctx.beginPath(); ctx.moveTo(ux0, y); ctx.lineTo(ux0 + svW, y); ctx.stroke();
+      }
+      // Raspberry running-stitch ticks along the right edge
+      ctx.strokeStyle = rgbStr(pal.you, pal.isDark ? 0.78 : 0.72);
+      ctx.lineWidth = 1.0 * u;
+      for (let y = book.waxBaseY - 12 * u; y > uy0 + coneH + 6 * u; y -= 14 * u) {
+        ctx.beginPath(); ctx.moveTo(ux0 + book.waxW * 0.66, y); ctx.lineTo(ux0 + book.waxW - 2 * u, y); ctx.stroke();
       }
     } else {
       const ug = ctx.createLinearGradient(ux0, 0, ux0 + book.waxW, 0);

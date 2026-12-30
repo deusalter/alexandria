@@ -40,12 +40,6 @@ export function attachPair(P, initialPath = null) {
   let choosing = false;
   let seq = 0;
 
-  const nameBtn = h('button', {
-    type: 'button',
-    class: 'nt-beside-name',
-    title: 'Choose another',
-    onclick: () => openChooser(),
-  });
   const shutBtn = h(
     'button',
     {
@@ -56,9 +50,8 @@ export function attachPair(P, initialPath = null) {
     },
     '×',
   );
-  const head = h('div', { class: 'nt-beside-head' }, nameBtn, shutBtn);
   const place = h('div', { class: 'nt-beside-place' });
-  const pane = h('aside', { class: 'nt-beside even', 'aria-label': 'Note beside', hidden: true }, head, place);
+  const pane = h('aside', { class: 'nt-beside even', 'aria-label': 'Note beside', hidden: true }, shutBtn, place);
   P.page.append(pane);
 
   function noteUrl(path, at = null) {
@@ -98,7 +91,6 @@ export function attachPair(P, initialPath = null) {
     besidePath = path;
     pane.hidden = false;
     P.page.classList.add('has-beside');
-    nameBtn.hidden = false;
     const mine = seq;
     const top = at ? 0 : savedScroll(P.path, path);
     leaf = openBesideNote(place, {
@@ -111,10 +103,9 @@ export function attachPair(P, initialPath = null) {
         if (remember) syncUrl();
       },
       rests: rememberTop,
-      says(line, full) {
+      says(_line, full) {
         if (mine !== seq) return;
-        nameBtn.textContent = line;
-        nameBtn.setAttribute('aria-label', full ? `${full}. Choose another` : 'Choose another');
+        pane.setAttribute('aria-label', full ? `Note beside: ${full}` : 'Note beside');
       },
       to(nextPath, nextAt) {
         if (mine !== seq || !P.page.isConnected) return;
@@ -141,7 +132,7 @@ export function attachPair(P, initialPath = null) {
     choosing = true;
     pane.hidden = false;
     P.page.classList.add('has-beside');
-    nameBtn.hidden = true;
+    pane.setAttribute('aria-label', 'Note beside');
     const mine = seq;
     let items = [];
     let active = 0;

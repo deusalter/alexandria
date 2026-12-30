@@ -46,11 +46,14 @@ try {
     const rects = await page.evaluate(() => {
       const l = document.querySelector('.nts > .nt-leaf').getBoundingClientRect();
       const r = document.querySelector('.nts > .nt-beside').getBoundingClientRect();
-      return { lLeft: l.left, lRight: l.right, lW: l.width, rLeft: r.left, rRight: r.right, rW: r.width };
+      const lt = document.querySelector('.nts > .nt-leaf .ns-title').getBoundingClientRect();
+      const rt = document.querySelector('.nt-beside .note-beside .ns-title').getBoundingClientRect();
+      return { lLeft: l.left, lRight: l.right, lW: l.width, rLeft: r.left, rRight: r.right, rW: r.width, lTitleTop: lt.top, rTitleTop: rt.top };
     });
     assert.ok(rects.lW > 300 && rects.rW > 300, `expected two side-by-side halves, got ${JSON.stringify(rects)}`);
     assert.ok(rects.rLeft >= rects.lRight - 2, `right half should sit beside left half: ${JSON.stringify(rects)}`);
     assert.ok(Math.abs(rects.lW - rects.rW) < 40, `expected roughly equal halves: ${JSON.stringify(rects)}`);
+    assert.ok(Math.abs(rects.lTitleTop - rects.rTitleTop) <= 1, `both titles should share one line: ${JSON.stringify(rects)}`);
 
     // 2. Each half scrolls independently.
     await page.evaluate(() => {
