@@ -317,7 +317,7 @@ export function dialogue(act) {
     sendOff.hidden = !errandReady;
     const all = [quickBtn, earlierBtn, upBtn, workBtn, ...otherBtns, openBtn, errandReady ? sendOff : null].filter(Boolean);
     const shown = [];
-    const lead = quickBtn || earlierBtn || upBtn || workBtn || otherBtns[0];
+    const lead = quickBtn || earlierBtn || workBtn || upBtn || otherBtns[0];
     if (lead) shown.push(lead);
     if (openBtn && !shown.includes(openBtn)) shown.push(openBtn);
     const rest = all.filter(b => !shown.includes(b));
