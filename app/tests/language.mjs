@@ -39,6 +39,8 @@ const ALLOWED = [
   /^const CONTRACTIONS_S = new Set\(`let's it's he's she's /, // English 's contractions for dictionary POS context
   /^\s*will would shall should can could may might must do does did have has had they them their our your her him his you she /, // English function words for dictionary sense scoring
   /^\s*\} else if \(pw === 'demean' && pPos === 'verb' && \/\^\(\?:myself\|yourself\|himself\|herself\|/, // reflexive frame for historical "demean oneself" sense
+  /^\s*"hen henceforth her herd herds here hereafter hero heroes heroic herself /, // common English word list
+  /^\s*"share shared sharing sharp she shed sheep sheet shell shells /, // common English word list
 ];
 
 let failed = 0;
