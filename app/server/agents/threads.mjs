@@ -1658,6 +1658,7 @@ export async function runConversationTurn(
           earlierThreads: knowsCtx.earlierThreads.filter((pt) => allowedRefs.has(pt.ref)),
           otherQuestions: knowsCtx.otherQuestions.filter((q) => allowedRefs.has(q.ref)),
           chapterPlan: knowsCtx.chapterPlan && allowedRefs.has(knowsCtx.chapterPlan.ref) ? knowsCtx.chapterPlan : null,
+          mentionedChapters: (knowsCtx.mentionedChapters || []).filter((ch) => allowedRefs.has(ch.ref)),
           namedNotes: knowsCtx.namedNotes.filter((n) => allowedRefs.has(n.ref)),
         }
       : knowsCtx.isNote
@@ -1666,6 +1667,8 @@ export async function runConversationTurn(
             blocks: knowsCtx.blocks.filter((b) => allowedRefs.has(b.ref)),
             earlierThreads: knowsCtx.earlierThreads.filter((pt) => allowedRefs.has(pt.ref)),
             otherQuestions: knowsCtx.otherQuestions.filter((q) => allowedRefs.has(q.ref)),
+            mentionedChapters: (knowsCtx.mentionedChapters || []).filter((ch) => allowedRefs.has(ch.ref)),
+            namedNotes: (knowsCtx.namedNotes || []).filter((n) => allowedRefs.has(n.ref)),
           }
         : null;
   const safeKnowsReceipt = safeKnowsCtx?.isBook && safeKnowsCtx.knows

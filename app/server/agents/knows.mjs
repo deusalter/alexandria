@@ -31,7 +31,7 @@ import { parseLinkedNoteRef, readAllowedLinkedNote } from '../memory/linked-note
 import { studioNotes } from '../notes/store.mjs';
 import { askedFor, findPassages } from '../search.mjs';
 import { anchorPlaces, bookWords, notePlace } from '../passage-blocks.mjs';
-import { inFolders, novelOf } from '../team/novel.mjs';
+import { compareNoteOrder, inFolders, isOldPaper, novelOf, novelOfNote } from '../team/novel.mjs';
 import { AGENT_DISPLAY_NAME } from './cli.mjs';
 import { draftAsBook, draftNear } from './draft-near.mjs';
 import { given } from '../../ui/desk/withheld.js';
@@ -1515,7 +1515,66 @@ async function readStudioChapterPlan(archiveDir, msId, chapterNum, budget) {
   };
 }
 
-async function loadStudioNamedNotes(archiveDir, { texts, exclusions, archiveMap, leftOutSet, budget }) {
+const STUDIO_STYLE_NOTE_RE = /(?:^|\/)(?:style(?:\s*sheet|\s*guide)?|voice)\.md$/i;
+const STUDIO_PLOT_NOTE_RE = /(?:^|\/)(?:plot|outline|structure|synopsis|story)[^/]*\.md$/i;
+const STUDIO_PLOT_PROMPT_RE = /\b(?:plot|arc|outline|structure|act\s*[123]|story|consistent|consistency|contradict|continuity|hold(?:s)?\s+together|whole\s+(?:book|novel|draft))\b/i;
+
+function extractMentionedChapterNums(text) {
+  if (typeof text !== 'string' || !text.trim()) return [];
+  const out = [];
+  for (const m of text.matchAll(/\bchapters?\s+(\d{1,3}(?:\s*(?:,|and|&)\s*\d{1,3})*)/gi)) {
+    for (const numStr of m[1].match(/\d{1,3}/g) || []) {
+      const n = Number(numStr);
+      if (Number.isInteger(n) && n >= 1 && !out.includes(n)) out.push(n);
+    }
+  }
+  return out;
+}
+
+async function loadMentionedChapters(archiveDir, msId, nums, { excludeChapterNum = null, isExcluded, leftOutSet, budget }) {
+  if (!msId || !Array.isArray(nums) || nums.length === 0 || budget <= 200) return { chapters: [], chars: 0 };
+  const wanted = nums.filter((n) => n !== excludeChapterNum).slice(0, 2);
+  if (wanted.length === 0) return { chapters: [], chars: 0 };
+  if (isExcluded(msId, { manuscriptId: msId, kind: 'manuscript' })) return { chapters: [], chars: 0 };
+  const asBook = await draftAsBook(archiveDir, msId).catch(() => null);
+  const all = Array.isArray(asBook?.texts) ? asBook.texts : [];
+  if (all.length === 0) return { chapters: [], chars: 0 };
+
+  const chapters = [];
+  let chars = 0;
+  for (const n of wanted) {
+    const pad = String(n).padStart(2, '0');
+    const ch = all.find((t) => t?.id === `${msId}/${pad}`) || all[n - 1];
+    if (!ch?.id) continue;
+    if (leftOutSet?.has(ch.id) || isExcluded(ch.id, { manuscriptId: msId, kind: 'chapter' })) continue;
+    const raw = (ch.blocks || []).map((b) => b.text).filter(Boolean).join('\n\n').trim();
+    if (!raw) continue;
+    const room = Math.min(1400, budget - chars);
+    if (room < 160) break;
+    const text = clipText(raw, room);
+    chars += text.length;
+    chapters.push({
+      ref: ch.id,
+      manuscriptId: msId,
+      kind: 'chapter',
+      title: ch.title ? `Chapter ${n} · ${ch.title}` : `Chapter ${n}`,
+      text,
+    });
+  }
+  return { chapters, chars };
+}
+
+function escapeReKnows(s) {
+  return String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function textHasLabel(hay, label) {
+  const clean = String(label || '').trim();
+  if (clean.length < 3 || !hay) return false;
+  return new RegExp(`(?<![\\p{L}\\p{N}])${escapeReKnows(clean)}(?![\\p{L}\\p{N}])`, 'iu').test(hay);
+}
+
+async function loadStudioNamedNotes(archiveDir, { texts, prompt = '', novelFolders = [], wantPlot = false, excludeNoteRel = null, exclusions, archiveMap, leftOutSet, budget }) {
   if (budget <= 120 || leftOutSet.has('kind:notes')) return { notes: [], chars: 0 };
   const rawTargets = [];
   const seenTarget = new Set();
@@ -1533,9 +1592,15 @@ async function loadStudioNamedNotes(archiveDir, { texts, exclusions, archiveMap,
       if (rawTargets.length >= 12) break;
     }
   }
-  if (rawTargets.length === 0) return { notes: [], chars: 0 };
 
-  // Resolve wikilink stems via SQLite linked_notes table so [[Character]] finds folder/Character.md.
+  const folders = Array.isArray(novelFolders) ? novelFolders.filter(Boolean) : [];
+  if (rawTargets.length === 0 && folders.length === 0) return { notes: [], chars: 0 };
+
+  const joinedText = texts.filter(Boolean).join('\n');
+  const promptStr = String(prompt || '');
+  const excludeLower = excludeNoteRel ? String(excludeNoteRel).toLowerCase() : null;
+
+  // Resolve wikilinks AND living-core project notes whose title/stem matches the prompt or chapter text (never old paper!).
   const resolvedPaths = await withArchiveIndex(archiveDir, async (idx) => {
     await idx.sync();
     if (!idx.db) return [];
@@ -1549,16 +1614,41 @@ async function loadStudioNamedNotes(archiveDir, { texts, exclusions, archiveMap,
         if (low && !byKey.has(low)) byKey.set(low, rel);
       }
     }
-    const found = [];
-    const seenRel = new Set();
+    const ranked = new Map(); // rel -> priority (lower is better)
+    const addRel = (rel, prio) => {
+      if (!rel || (excludeLower && rel.toLowerCase() === excludeLower)) return;
+      if (folders.length && isOldPaper(rel, folders)) return;
+      const cur = ranked.get(rel);
+      if (cur === undefined || prio < cur) ranked.set(rel, prio);
+    };
+
     for (const t of rawTargets) {
       const rel = byKey.get(t.toLowerCase()) || byKey.get(t.replace(/\.md$/i, '').toLowerCase());
-      if (rel && !seenRel.has(rel)) {
-        seenRel.add(rel);
-        found.push(rel);
+      if (rel) addRel(rel, 1);
+    }
+
+    if (folders.length > 0) {
+      for (const r of rows) {
+        const rel = String(r.rel_path || '');
+        if (!inFolders(rel, folders) || isOldPaper(rel, folders)) continue;
+        const stem = String(r.file_name || '').replace(/\.[^.]+$/, '');
+        const title = String(r.title || '').trim();
+        const labels = [...new Set([title, stem].filter((s) => s && s.length >= 3))];
+        if (promptStr && labels.some((lbl) => textHasLabel(promptStr, lbl))) {
+          addRel(rel, 0);
+        } else if (wantPlot && STUDIO_PLOT_NOTE_RE.test(rel)) {
+          addRel(rel, 2);
+        } else if (STUDIO_STYLE_NOTE_RE.test(rel)) {
+          addRel(rel, 3);
+        } else if (joinedText && labels.some((lbl) => textHasLabel(joinedText, lbl))) {
+          addRel(rel, 4);
+        }
       }
     }
-    return found;
+
+    return [...ranked.entries()]
+      .sort((a, b) => (a[1] - b[1]) || compareNoteOrder(a[0], b[0], folders))
+      .map(([rel]) => rel);
   });
 
   const notes = [];
@@ -1671,19 +1761,65 @@ export async function gatherContext(
           quick: isQuick,
         });
         const allQ = [...partB.relevant, ...partB.otherQuestions];
-        const sizes = { a: clipped.length, b: partB.chars, c: 0, d: 0, e: 0, total: clipped.length + partB.chars };
-        const knows = allQ.length > 0
-          ? {
-              workId: null,
-              horizon: null,
-              mode: cleanMode,
-              summary: ['this note', allQ.length === 1 ? '1 earlier question' : `${allQ.length} earlier questions`].join(', '),
-              sizes,
-              items: [
-                { kind: 'note', part: 'a', ref: loadedNote.note.ref, label: loadedNote.note.displayTitle, href: null },
-                ...allQ.map((q) => ({ kind: 'question', part: 'b', ref: q.id, label: clipText(q.question, 80), by: q.by, date: q.date, href: null })),
-              ],
+        let namedNotes = [];
+        let mentionedChapters = [];
+        let fChars = 0;
+        if (!isQuick) {
+          const fRoom = Math.max(0, maxTotalChars - clipped.length - partB.chars);
+          const ownerNovel = await novelOfNote(resolvedArchiveDir, loadedNote.note.path).then((r) => r?.novel || null).catch(() => null);
+          const noteIsExcluded = (ref, meta = {}) => (
+            exclusions.items.length > 0 && Boolean(matchExclusion(exclusions, ref, meta, archiveMap))
+          );
+          if (ownerNovel?.id) {
+            const leftOutDoc = await readBookLeftOut(resolvedArchiveDir, ownerNovel.id).catch(() => ({ leftOut: [] }));
+            const leftOutSet = new Set(leftOutDoc.leftOut.map((x) => x.ref));
+            const chapNums = extractMentionedChapterNums(prompt);
+            if (chapNums.length > 0 && fRoom > 200) {
+              const resChaps = await loadMentionedChapters(resolvedArchiveDir, ownerNovel.id, chapNums, {
+                isExcluded: noteIsExcluded,
+                leftOutSet,
+                budget: Math.min(2600, fRoom),
+              });
+              mentionedChapters = resChaps.chapters;
+              fChars += resChaps.chars;
             }
+          }
+          const notesRoom = Math.max(0, fRoom - fChars);
+          if (notesRoom > 200) {
+            const resNotes = await loadStudioNamedNotes(resolvedArchiveDir, {
+              texts: [clipped, prompt],
+              prompt,
+              novelFolders: ownerNovel?.folders || [],
+              wantPlot: STUDIO_PLOT_PROMPT_RE.test(prompt),
+              excludeNoteRel: loadedNote.note.path,
+              exclusions,
+              archiveMap,
+              leftOutSet: new Set(),
+              budget: Math.min(2400, notesRoom),
+            });
+            namedNotes = resNotes.notes;
+            fChars += resNotes.chars;
+          }
+        }
+        const sizes = { a: clipped.length, b: partB.chars, c: 0, d: fChars, e: 0, total: clipped.length + partB.chars + fChars };
+        const receiptParts = ['this note'];
+        const receiptItems = [
+          { kind: 'note', part: 'a', ref: loadedNote.note.ref, label: loadedNote.note.displayTitle, href: null },
+        ];
+        if (allQ.length > 0) {
+          receiptParts.push(allQ.length === 1 ? '1 earlier question' : `${allQ.length} earlier questions`);
+          for (const q of allQ) receiptItems.push({ kind: 'question', part: 'b', ref: q.id, label: clipText(q.question, 80), by: q.by, date: q.date, href: null });
+        }
+        if (mentionedChapters.length > 0) {
+          receiptParts.push(mentionedChapters.length === 1 ? '1 chapter' : `${mentionedChapters.length} chapters`);
+          for (const ch of mentionedChapters) receiptItems.push({ kind: 'chapter', part: 'f', ref: ch.ref, label: ch.title, href: `#studio/${ch.ref}` });
+        }
+        if (namedNotes.length > 0) {
+          receiptParts.push(namedNotes.length === 1 ? '1 linked note' : `${namedNotes.length} linked notes`);
+          for (const n of namedNotes) receiptItems.push({ kind: 'note', part: 'f', ref: n.ref, label: n.title, href: n.href });
+        }
+        const knows = receiptParts.length > 1
+          ? { workId: null, horizon: null, mode: cleanMode, summary: receiptParts.join(', '), sizes, items: receiptItems }
           : null;
         return {
           isBook: false,
@@ -1694,7 +1830,9 @@ export async function gatherContext(
           blocks: [block],
           earlierThreads: partB.relevant,
           otherQuestions: partB.otherQuestions,
-          contextItems: [block, ...partB.relevant, ...partB.otherQuestions],
+          namedNotes,
+          mentionedChapters,
+          contextItems: [block, ...partB.relevant, ...partB.otherQuestions, ...mentionedChapters, ...namedNotes],
           sizes,
           knows,
           leftOutRefs: [],
@@ -1760,29 +1898,64 @@ export async function gatherContext(
 
     const aBudget = isQuick ? QUICK_A_CAP : SHARE_A_CORE;
     let aChars = 0;
-    const nearBlocks = chapterId
-      ? await draftNear(
-          resolvedArchiveDir,
-          { ref: cleanMsRef.includes(':') ? cleanMsRef : chapterId, quote: typeof anchor?.quote === 'string' ? anchor.quote : '' },
-          (ref, meta) => isMsExcluded(ref, meta) || leftOutSet.has(ref),
-          (p) => {
-            if (aChars + p.whole.length > aBudget && aChars > 0) return false;
-            aChars += p.whole.length;
-            return true;
-          },
-        )
-      : [];
-    const msBlocks = nearBlocks.map((p) => ({
-      ref: p.ref,
-      manuscriptId: msId,
-      kind: 'chapter',
-      title: p.title || chapterId || msId,
-      isAnchored: true,
-      text: p.whole,
-    }));
-    const draftTitle = msBlocks[0]?.title || chapterId || msId;
+    let msBlocks = [];
+    let draftTitle = chapterId || msId;
+    if (chapterId) {
+      const nearBlocks = await draftNear(
+        resolvedArchiveDir,
+        { ref: cleanMsRef.includes(':') ? cleanMsRef : chapterId, quote: typeof anchor?.quote === 'string' ? anchor.quote : '' },
+        (ref, meta) => isMsExcluded(ref, meta) || leftOutSet.has(ref),
+        (p) => {
+          if (aChars + p.whole.length > aBudget && aChars > 0) return false;
+          aChars += p.whole.length;
+          return true;
+        },
+      );
+      msBlocks = nearBlocks.map((p) => ({
+        ref: p.ref,
+        manuscriptId: msId,
+        kind: 'chapter',
+        title: p.title || chapterId || msId,
+        isAnchored: true,
+        text: p.whole,
+      }));
+      draftTitle = msBlocks[0]?.title || chapterId || msId;
+    } else {
+      // Whole-manuscript anchor: provide open premise, synopsis, and chapter summary list so whole-book questions have real grounding.
+      const msMeta = await readJsonIfExists(safeResolve(resolvedArchiveDir, 'manuscripts', msId, 'manuscript.json'), null);
+      if (msMeta && typeof msMeta === 'object') {
+        draftTitle = given(msMeta.title || '').trim() || msId;
+        const overviewParts = [];
+        const premise = given(msMeta.premise || '').trim();
+        const synopsis = given(msMeta.synopsis || '').trim();
+        if (premise) overviewParts.push(`Premise: ${premise}`);
+        if (synopsis) overviewParts.push(`Synopsis: ${synopsis}`);
+        const chapLines = [];
+        for (const ch of Array.isArray(msMeta.chapters) ? msMeta.chapters : []) {
+          const chRef = ch?.id || (Number.isInteger(ch?.n) ? `${msId}/${String(ch.n).padStart(2, '0')}` : '');
+          if (!chRef || isMsExcluded(chRef, { kind: 'chapter' }) || leftOutSet.has(chRef)) continue;
+          const chTitle = given(ch.title || '').trim();
+          const chSum = given(ch.summary || '').trim();
+          chapLines.push(`- [${chRef}] ${ch.n}. ${chTitle}${chSum ? `: ${clipText(chSum, 160)}` : ''}`);
+        }
+        if (chapLines.length > 0) overviewParts.push(`Chapters:\n${chapLines.join('\n')}`);
+        const overviewText = clipText(overviewParts.join('\n\n'), aBudget);
+        if (overviewText) {
+          aChars += overviewText.length;
+          msBlocks = [{
+            ref: msId,
+            manuscriptId: msId,
+            kind: 'manuscript',
+            title: draftTitle,
+            isAnchored: true,
+            text: overviewText,
+          }];
+        }
+      }
+    }
 
     const combinedText = msBlocks.map((b) => b.text).join('\n');
+    const novelInfo = await novelOf(resolvedArchiveDir, msId).catch(() => null);
     let chapterPlan = null;
     if (!isQuick && chapNum != null && !leftOutSet.has('kind:plan') && !leftOutSet.has(`${chapterId}:plan`)) {
       chapterPlan = await readStudioChapterPlan(resolvedArchiveDir, msId, chapNum, 2000);
@@ -1912,6 +2085,7 @@ export async function gatherContext(
     const bChars = partB.chars;
 
     let namedNotes = [];
+    let mentionedChapters = [];
     let fChars = 0;
     if (!isQuick) {
       const fRoom = Math.max(0, maxTotalChars - aChars - bChars);
@@ -1923,10 +2097,24 @@ export async function gatherContext(
       } else {
         chapterPlan = null;
       }
+      const chapNums = extractMentionedChapterNums(prompt);
+      if (chapNums.length > 0 && fRoom - fChars > 200) {
+        const resChaps = await loadMentionedChapters(resolvedArchiveDir, msId, chapNums, {
+          excludeChapterNum: chapNum,
+          isExcluded: isMsExcluded,
+          leftOutSet,
+          budget: Math.min(2600, fRoom - fChars),
+        });
+        mentionedChapters = resChaps.chapters;
+        fChars += resChaps.chars;
+      }
       const notesRoom = Math.max(0, fRoom - fChars);
       if (notesRoom > 200) {
         const resNotes = await loadStudioNamedNotes(resolvedArchiveDir, {
           texts: [combinedText, chapterPlan?.text || '', prompt],
+          prompt,
+          novelFolders: novelInfo?.folders || [],
+          wantPlot: !chapterId || STUDIO_PLOT_PROMPT_RE.test(prompt),
           exclusions,
           archiveMap,
           leftOutSet,
@@ -1942,6 +2130,7 @@ export async function gatherContext(
       ...partB.relevant,
       ...partB.otherQuestions,
       ...(chapterPlan ? [chapterPlan] : []),
+      ...mentionedChapters,
       ...namedNotes,
     ];
     const sizes = { a: aChars, b: bChars, c: 0, d: fChars, e: 0, total: aChars + bChars + fChars };
@@ -1951,6 +2140,9 @@ export async function gatherContext(
     if (chapterId) {
       receiptParts.push(isQuick ? 'this passage' : 'this chapter');
       receiptItems.push({ kind: 'chapter', part: 'a', ref: chapterId, label: draftTitle, href: `#studio/${chapterId}` });
+    } else if (msBlocks.length > 0) {
+      receiptParts.push('this manuscript');
+      receiptItems.push({ kind: 'chapter', part: 'a', ref: msId, label: draftTitle, href: `#studio/${msId}` });
     }
     if (allQ.length > 0) {
       receiptParts.push(allQ.length === 1 ? '1 earlier question' : `${allQ.length} earlier questions`);
@@ -1961,6 +2153,12 @@ export async function gatherContext(
     if (chapterPlan) {
       receiptParts.push('chapter plan');
       receiptItems.push({ kind: 'plan', part: 'f', ref: chapterPlan.ref, label: chapterPlan.title, href: `#studio/${chapterId}` });
+    }
+    if (mentionedChapters.length > 0) {
+      receiptParts.push(mentionedChapters.length === 1 ? '1 named chapter' : `${mentionedChapters.length} named chapters`);
+      for (const ch of mentionedChapters) {
+        receiptItems.push({ kind: 'chapter', part: 'f', ref: ch.ref, label: ch.title, href: `#studio/${ch.ref}` });
+      }
     }
     if (namedNotes.length > 0) {
       receiptParts.push(namedNotes.length === 1 ? '1 note' : `${namedNotes.length} notes`);
@@ -1983,6 +2181,7 @@ export async function gatherContext(
       earlierThreads: partB.relevant,
       otherQuestions: partB.otherQuestions,
       chapterPlan,
+      mentionedChapters,
       namedNotes,
       contextItems,
       searchTerms,
