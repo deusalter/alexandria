@@ -464,4 +464,130 @@ await check('Original PDF horizontal two-finger swipe turns one page without ine
   ok(res.pinchPrev && res.fitBefore === true && res.fitAfter === false, `Original PDF pinch over footer zooms page: ${JSON.stringify(res)}`);
 });
 
+await check('Atlas (default graph): two-finger trackpad pans within bounds, mouse wheel zooms, pinch stops where fingers stop, and Retina stays sharp', async () => {
+  const p = await t.page('#reader/t-moby-dick-42', { w: 1440, h: 900, init: keepsNothing });
+  await p.evaluate(() => AX.go('#library'));
+  await p.waitForSelector('.page.library');
+  await p.evaluate(() => AX.go('#graph'));
+  await p.waitForSelector('#graph-host.on[data-graph="atlas"][data-state="ready"]', { timeout: 25000 });
+
+  const res = await p.evaluate(async () => {
+    const { graphHost } = await import('/ui/js/places/graph.js');
+    const win = graphHost.win('atlas');
+    const doc = win.document;
+    const canvas = doc.getElementById('gl');
+    const names = doc.getElementById('names');
+    const r = canvas.getBoundingClientRect();
+    const overscroll = getComputedStyle(doc.documentElement).overscrollBehaviorX;
+
+    await new Promise((done) => win.requestAnimationFrame(() => win.requestAnimationFrame(done)));
+    const v0 = win.graph.view();
+
+    // 1. Two-finger trackpad scroll moves the map without zooming, and sideways swipe does not navigate Back.
+    for (let i = 0; i < 4; i++) {
+      canvas.dispatchEvent(new win.WheelEvent('wheel', {
+        deltaX: 48, deltaY: 24, wheelDeltaX: -144, wheelDeltaY: -72, ctrlKey: false,
+        clientX: r.width * 0.5, clientY: r.height * 0.5, bubbles: true, cancelable: true,
+      }));
+    }
+    window.dispatchEvent(new CustomEvent('alexandria:nav', { detail: { dir: 'back', via: 'swipe' } }));
+    await new Promise((done) => setTimeout(done, 80));
+    const vAfterPan = win.graph.view();
+    const hashAfterPan = location.hash;
+
+    // 2. Sustained inertia pan clamps inside bounds and never throws you off the map.
+    for (let i = 0; i < 160; i++) {
+      canvas.dispatchEvent(new win.WheelEvent('wheel', {
+        deltaX: 140, deltaY: 90, wheelDeltaX: -420, wheelDeltaY: -270, ctrlKey: false,
+        clientX: r.width * 0.5, clientY: r.height * 0.5, bubbles: true, cancelable: true,
+      }));
+    }
+    const vClamp1 = win.graph.view();
+    for (let i = 0; i < 60; i++) {
+      canvas.dispatchEvent(new win.WheelEvent('wheel', {
+        deltaX: 140, deltaY: 90, wheelDeltaX: -420, wheelDeltaY: -270, ctrlKey: false,
+        clientX: r.width * 0.5, clientY: r.height * 0.5, bubbles: true, cancelable: true,
+      }));
+    }
+    const vClamp2 = win.graph.view();
+
+    // Reset to whole view before testing wheel zoom and pinch.
+    graphHost.post({ type: 'graph.control', op: 'restore', view: v0 }, 'atlas');
+    await new Promise((done) => setTimeout(done, 40));
+    await new Promise((done) => win.requestAnimationFrame(() => win.requestAnimationFrame(done)));
+
+    // 3. Mouse wheel notch (including non-50/60 deltaY = -67 with wheelDeltaY = 120) zooms nearer at the pointer.
+    const px = r.width * 0.68, py = r.height * 0.36;
+    canvas.dispatchEvent(new win.WheelEvent('wheel', {
+      deltaX: 0, deltaY: -67, wheelDeltaX: 0, wheelDeltaY: 120, ctrlKey: false,
+      clientX: px, clientY: py, bubbles: true, cancelable: true,
+    }));
+    await new Promise((done) => setTimeout(done, 240));
+    const vAfterWheel = win.graph.view();
+
+    // 4. Pinch zooms at the fingers and stops immediately where the fingers stop (zero coasting).
+    graphHost.post({ type: 'graph.control', op: 'restore', view: v0 }, 'atlas');
+    await new Promise((done) => setTimeout(done, 40));
+    await new Promise((done) => win.requestAnimationFrame(() => win.requestAnimationFrame(done)));
+    let allPrevented = true;
+    for (let i = 0; i < 6; i++) {
+      const ev = new win.WheelEvent('wheel', {
+        deltaY: -10, wheelDeltaY: 30, ctrlKey: true, clientX: px, clientY: py, bubbles: true, cancelable: true,
+      });
+      canvas.dispatchEvent(ev);
+      if (!ev.defaultPrevented) allPrevented = false;
+    }
+    const vPinchImmediate = win.graph.view();
+    // Pick a node currently on screen and confirm its screen position does not keep coasting after pinch stops.
+    let tracked = -1, pPinchImmediate = null;
+    for (let i = 0; i < 200; i++) {
+      const pt = win.graph.at(i);
+      if (pt) { tracked = i; pPinchImmediate = pt; break; }
+    }
+    await new Promise((done) => setTimeout(done, 250));
+    const vPinchAfterWait = win.graph.view();
+    const pPinchAfterWait = tracked >= 0 ? win.graph.at(tracked) : null;
+
+    // 5. Pinch over a non-canvas overlay inside the Atlas iframe also zooms directly and calls preventDefault.
+    const ovEv = new win.WheelEvent('wheel', {
+      deltaY: -12, wheelDeltaY: 36, ctrlKey: true, clientX: px, clientY: py, bubbles: true, cancelable: true,
+    });
+    doc.body.dispatchEvent(ovEv);
+    const vOverlayPinch = win.graph.view();
+
+    // 6. Backing store stays sharp (full grain = 1 after pan and pinch).
+    const gl = canvas.getContext('webgl2');
+    const renderer = String(gl?.getParameter(gl.getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER) || '');
+    const software = /swiftshader|software|basic render/i.test(renderer);
+    const expectedDpr = software ? 1 : Math.min(win.devicePixelRatio || 1, 2);
+    const backing = {
+      w: win.innerWidth, h: win.innerHeight, expectedDpr,
+      cw: canvas.width, ch: canvas.height, nw: names.width, nh: names.height,
+    };
+
+    return {
+      overscroll, v0, vAfterPan, hashAfterPan, vClamp1, vClamp2, vAfterWheel,
+      allPrevented, vPinchImmediate, vPinchAfterWait, pPinchImmediate, pPinchAfterWait,
+      ovPrevented: ovEv.defaultPrevented, vOverlayPinch, backing,
+    };
+  });
+
+  equal(res.overscroll, 'none', 'atlas: iframe disables overscroll-behavior-x');
+  ok(res.hashAfterPan.startsWith('#graph'), `atlas: sideways pan stayed on Graph, got ${res.hashAfterPan}`);
+  ok(Math.abs(res.vAfterPan.k - res.v0.k) < 1e-6, `atlas: two-finger trackpad scroll must not zoom (${res.v0.k} -> ${res.vAfterPan.k})`);
+  ok(res.vAfterPan.x > res.v0.x + 10 && res.vAfterPan.y > res.v0.y + 5, `atlas: two-finger trackpad scroll pans the map: ${JSON.stringify({ v0: res.v0, vAfterPan: res.vAfterPan })}`);
+  ok(Math.abs(res.vClamp2.x - res.vClamp1.x) < 1e-4 && Math.abs(res.vClamp2.y - res.vClamp1.y) < 1e-4, `atlas: sustained inertia stays clamped inside map bounds: ${JSON.stringify({ vClamp1: res.vClamp1, vClamp2: res.vClamp2 })}`);
+  ok(res.vAfterWheel.k > res.v0.k * 1.08, `atlas: mouse wheel notch zooms nearer (${res.v0.k.toFixed(4)} -> ${res.vAfterWheel.k.toFixed(4)})`);
+  ok(res.allPrevented, 'atlas: pinch calls preventDefault');
+  ok(res.vPinchImmediate.k > res.v0.k * 1.25, `atlas: pinch zooms responsively (${res.v0.k.toFixed(4)} -> ${res.vPinchImmediate.k.toFixed(4)})`);
+  ok(Math.hypot(res.vPinchImmediate.x - res.v0.x, res.vPinchImmediate.y - res.v0.y) > 1e-3, 'atlas: off-center pinch anchors toward fingers');
+  ok(Math.abs(res.vPinchAfterWait.k - res.vPinchImmediate.k) < 1e-6 && Math.abs(res.vPinchAfterWait.x - res.vPinchImmediate.x) < 1e-6 && Math.abs(res.vPinchAfterWait.y - res.vPinchImmediate.y) < 1e-6, `atlas: pinch stops immediately where fingers stop: ${JSON.stringify({ imm: res.vPinchImmediate, later: res.vPinchAfterWait })}`);
+  if (res.pPinchImmediate && res.pPinchAfterWait) {
+    ok(Math.hypot(res.pPinchAfterWait[0] - res.pPinchImmediate[0], res.pPinchAfterWait[1] - res.pPinchImmediate[1]) < 4, `atlas: rendered camera does not coast after pinch stops: ${JSON.stringify({ imm: res.pPinchImmediate, later: res.pPinchAfterWait })}`);
+  }
+  ok(res.ovPrevented && res.vOverlayPinch.k > res.vPinchAfterWait.k * 1.05, `atlas: pinch over overlay zooms directly (${res.vPinchAfterWait.k.toFixed(4)} -> ${res.vOverlayPinch.k.toFixed(4)})`);
+  equal(res.backing.cw, Math.round(res.backing.w * res.backing.expectedDpr), `atlas: WebGL canvas stays at full grain/DPR: ${JSON.stringify(res.backing)}`);
+  equal(res.backing.nw, Math.round(res.backing.w * res.backing.expectedDpr), `atlas: names canvas stays at full DPR: ${JSON.stringify(res.backing)}`);
+});
+
 await t.finish();
