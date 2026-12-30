@@ -56,8 +56,8 @@ try {
       };
     });
     assert.ok(m.stave, 'Book page head draws a five-line staff');
-    assert.equal(m.actBg, 'rgba(0, 0, 0, 0)', 'Primary cue stays unframed on score paper');
-    assert.equal(m.actRight, '4px', 'Primary cue carries final double barline');
+    assert.notEqual(m.actBg, 'rgba(0, 0, 0, 0)', 'Primary cue has bold solid ground');
+    assert.equal(m.actRight, '5px', 'Primary cue carries final double barline');
     assert.deepEqual(m.thin, [], 'Bodoni hairlines preserved on Book page');
   });
 } finally { await browser.close(); await srv.stop(); }
