@@ -202,6 +202,18 @@ try {
     // Navigating again to bare #human-memory (self-correcting to the SAME note) collapses the duplicate.
     await page.evaluate(async () => { (await import('/ui/js/router.js')).go('#human-memory'); });
     await page.waitForFunction((h) => location.hash === h && window.__axRouter?.trail?.entries?.length === 2, noteHash);
+    // Native browser Back across a collapsed duplicate skips the superseded slot in one step, and native Forward returns cleanly.
+    await page.evaluate(() => history.back());
+    await page.waitForFunction((h) => location.hash === h && window.__axRouter?.trail?.at === 0, readerHash);
+    await page.evaluate(() => history.forward());
+    await page.waitForFunction((h) => location.hash === h && window.__axRouter?.trail?.at === 1, noteHash);
+    // Reloading immediately after a duplicate collapse must not be aborted by an in-flight history.back().
+    await page.evaluate(async () => { (await import('/ui/js/router.js')).go('#human-memory'); });
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForSelector('.page.nts');
+    await snap(page);
+    await page.waitForFunction((h) => location.hash === h && window.__axRouter?.trail?.at === 1, noteHash);
+    // App Back still goes directly back to Reader.
     await nav(page, 'back', 'click');
     await page.waitForSelector('.book .blk');
     assert.equal((await snap(page)).hash, readerHash);
