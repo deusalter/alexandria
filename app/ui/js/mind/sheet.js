@@ -968,11 +968,12 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
     },
     /** Takes in what was written elsewhere, all you wrote being saved. The block under your hands keeps its place and your
         caret; false when a press is under way, or a word being put together, and nothing was done. */
-    follow(t) {
+    follow(t, moveCaret = null) {
       if (pressing || activeProp) return false;
       const now = plain(t),
-        moves = samePlace(bare() ? open.was : src, now);
+        moves = moveCaret || samePlace(bare() ? open.was : src, now);
       let next = now;
+      let inPlace = null;
       if (bare()) {
         open.was = now;
         open.gap = gap(now);
@@ -980,21 +981,53 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
         open.start = open.end = next.length;
       } else if (open) {
         const mine = placeIn(now);
-        if (!mine) return !composing && (reopen(now, endsOf(t), moves), true);
-        if (open.was != null) {
-          // begun at the end: this is the page again when you take your words out
-          const above = now.slice(0, mine.start),
-            below = now.slice(mine.end);
-          open.was = open.gap && above.endsWith(open.gap) ? above.slice(0, -open.gap.length) + below : above + below.replace(/^\n+/, '');
+        if (!mine) {
+          if (composing) return false;
+          if (moveCaret && !open.cell) {
+            const { box, start } = open;
+            const a = moves(box.selectionStart + start), z = moves(box.selectionEnd + start);
+            const nextBlocks = blocksOf(now);
+            const bi = a == null ? -1 : nextBlocks.findIndex(b => b.end >= a);
+            const nb = bi >= 0 ? nextBlocks[bi] : null;
+            if (nb && nb.kind === open.kind && (z == null || (z >= nb.start && z <= nb.end))) {
+              inPlace = { nb, a, z: z ?? a };
+            }
+          }
+          if (!inPlace) return (reopen(now, endsOf(t), moves), true);
+        } else {
+          if (open.was != null) {
+            // begun at the end: this is the page again when you take your words out
+            const above = now.slice(0, mine.start),
+              below = now.slice(mine.end);
+            open.was = open.gap && above.endsWith(open.gap) ? above.slice(0, -open.gap.length) + below : above + below.replace(/^\n+/, '');
+          }
+          open.start = mine.start;
+          open.end = mine.end;
         }
-        open.start = mine.start;
-        open.end = mine.end;
       }
       const back = steady(moves);
       src = told = now;
       ends = endsOf(t);
       say(next);
       before.length = after.length = 0; // going back would take away what the other wrote
+      if (inPlace) {
+        const { nb, a, z } = inPlace;
+        if (open.was != null) {
+          const above = now.slice(0, nb.start),
+            below = now.slice(nb.end);
+          open.was = open.gap && above.endsWith(open.gap) ? above.slice(0, -open.gap.length) + below : above + below.replace(/^\n+/, '');
+        }
+        const val = src.slice(nb.start, nb.end);
+        open.start = nb.start;
+        open.end = nb.end;
+        open.block = val;
+        open.first = val;
+        open.steps = stepsOf(val);
+        open.box.value = val;
+        open.box.setSelectionRange(Math.max(0, a - nb.start), Math.max(0, z - nb.start));
+        open.box.style.height = '0';
+        open.box.style.height = open.box.scrollHeight + 'px';
+      }
       if (open) {
         open.had = new Map([[src.slice(open.start, open.end), ends]]);
         editedAt = open.start;
@@ -1006,6 +1039,8 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
       return true;
     },
     destroy() {
+      pressing = false;
+      composing = false;
       hide();
       chosen.destroy();
       removeEventListener('pointerup', released);
