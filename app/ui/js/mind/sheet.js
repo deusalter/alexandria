@@ -1,7 +1,7 @@
 /* A page of Markdown you edit where you read it. Everything is drawn except the block under your hands,
    which shows its own source. Only the characters you type change: the rest of the file is kept as it was. */
 import { h } from '../dom.js';
-import { announce } from '../pieces.js';
+import { announce, clearToast } from '../pieces.js';
 import { direct, directionOf, languageOf, speak } from '../script.js';
 import { begun, cellAt, grid, placeIn as placeInTable } from './cells.js';
 import { chooser } from './choose.js';
@@ -44,7 +44,7 @@ function stepsOf(first) {
 
 /* text: the source. ctx: as in markdown.js, without tick. onChange(text) after every keystroke.
    complete(query) → Promise of [{ label, insert }] for what follows "[[". */
-export function sheet({ text, ctx, onChange, complete, label = 'The note', prompt = '' }) {
+export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The note', prompt = '' }) {
   let src = plain(text),
     ends = endsOf(text), // what its lines end in in the file, also when that is not the same for all of them
     blocks = [],
@@ -531,6 +531,7 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
     }
   }
   function undo(from, to) {
+    clearToast('sheet-choose');
     if (!from.length) return;
     let was = from.pop();
     while (was.src === src && from.length) was = from.pop();
@@ -701,6 +702,8 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
     el,
     close,
     replace,
+    raw: words,
+    onRemove,
     write: at => write(at),
     paint: () => stale && paint(),
     get src() {
@@ -1000,6 +1003,14 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
       open = null;
       hide();
       paint();
+    },
+    apply(t) {
+      close();
+      remember();
+      src = plain(t);
+      ends = endsOf(t);
+      paint();
+      change();
     },
     /** Takes in what was written elsewhere, all you wrote being saved. The block under your hands keeps its place and your
         caret; false when a press is under way, or a word being put together, and nothing was done. */
