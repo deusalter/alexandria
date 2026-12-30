@@ -381,6 +381,20 @@ await check('existing draft chapters offer Plan with a roomy non-overlapping edi
   await p.waitForSelector('.tb-slot[data-n="3"] .tb-slip-editor', { state: 'detached' });
   await p.waitForSelector('.tb-slot[data-n="3"] .tb-sheet-slip');
   ok((await p.locator('.tb-slot[data-n="3"] .tb-sheet-slip').textContent()).includes('weir gate is jammed'), 'Done button saved spread plan and attached slip');
+
+  // Spread plan slips and plan-only cards show plan prose without the editor's "Stage: ..." prefix
+  await a.api('PUT', `/api/manuscripts/${t.MS}/plans/3`, {
+    status: 'drafted',
+    plan: 'The council convenes while the weir gate is jammed.',
+  });
+  await p.reload({ waitUntil: 'domcontentloaded' });
+  await p.waitForSelector('.tb-slot[data-n="3"] .tb-sheet-slip');
+  const slipText = (await p.locator('.tb-slot[data-n="3"] .tb-sheet-slip').textContent()).trim();
+  ok(slipText.includes('The council convenes') && !/^Stage:/i.test(slipText), `spread slip shows plan prose without Stage prefix: "${slipText}"`);
+  // Opening the slip still shows Stage: drafted in the editable textarea
+  await p.click('.tb-slot[data-n="3"] .tb-sheet-slip');
+  await p.waitForSelector('.tb-slot[data-n="3"] .tb-slip-editor');
+  ok((await p.inputValue('.tb-slot[data-n="3"] .tb-slip-editor')).includes('Stage: drafted'), 'editor textarea preserves Stage line');
   await p.close();
 });
 
