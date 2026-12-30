@@ -77,6 +77,7 @@ try {
         isLeft, head, headH: headRect.height, headW: headRect.width, brandW, bareHead, winCount: wins.length, winH, frames, agents, restText, restSettings, externalInstalls, leaveAll, sourceText,
         moreLookText: moreLook?.textContent?.trim() || '', moreLookHref: moreLook?.getAttribute('href') || '',
         openInView: r.bottom <= window.innerHeight + 1 && r.top >= 0 && r.height >= 28,
+        openBottom: Math.round(r.bottom),
       };
     });
     if (check1280.head === 'none' || check1280.bareHead || (check1280.isLeft ? check1280.headW < 200 || check1280.headH < 700 : check1280.headH > 70) || check1280.brandW < 40) {
@@ -95,7 +96,7 @@ try {
     ) {
       throw new Error('Who may help must show only installed agents plus one quiet line to Settings for missing ones: ' + JSON.stringify(check1280));
     }
-    if (!check1280.openInView) throw new Error('Open your library must fit inside 1280x800 without scrolling');
+    if (!check1280.openInView || check1280.openBottom < 720) throw new Error('Open your library must fit near the foot of 1280x800 without scrolling or leaving a large bottom void: ' + JSON.stringify({ openInView: check1280.openInView, openBottom: check1280.openBottom }));
     if (check1280.leaveAll) throw new Error('Leave all as they are must not appear beside Open your library');
     if (!check1280.sourceText.includes('Field Notes Vault')) throw new Error('Found vault missing: ' + check1280.sourceText);
     if (!check1280.sourceText.includes('Begin with ten books')) throw new Error('Begin with ten books must remain offered alongside found sources: ' + check1280.sourceText);
@@ -133,15 +134,21 @@ try {
     const nightCheck = await page.evaluate(() => {
       const srcs = [...document.querySelectorAll('.ph-win-frame')].map((f) => f.getAttribute('src') || '');
       const rgb = (s) => (s.match(/\d+/g) || [0, 0, 0]).slice(0, 3).map(Number);
-      const lum = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
-      const btnBg = lum(rgb(getComputedStyle(document.querySelector('.ph-open-lib')).backgroundColor));
-      const pageBg = lum(rgb(getComputedStyle(document.querySelector('.page.pharos.is-setup')).backgroundColor));
-      return { srcs, diff: Math.abs(btnBg - pageBg), btnBg, pageBg };
+      const lin = (c) => { const v = c / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+      const wcagLum = ([r, g, b]) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+      const ratio = (a, b) => { const la = wcagLum(a), lb = wcagLum(b); return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05); };
+      const btn = getComputedStyle(document.querySelector('.ph-open-lib'));
+      const btnBg = rgb(btn.backgroundColor), btnFg = rgb(btn.color);
+      const pageBg = rgb(getComputedStyle(document.querySelector('.page.pharos.is-setup')).backgroundColor);
+      const dist = Math.hypot(btnBg[0] - pageBg[0], btnBg[1] - pageBg[1], btnBg[2] - pageBg[2]);
+      return { srcs, textContrast: +ratio(btnFg, btnBg).toFixed(2), bgContrast: +ratio(btnBg, pageBg).toFixed(2), dist: +dist.toFixed(1), btnBg, btnFg, pageBg };
     });
     if (!nightCheck.srcs.every((u) => u.includes('light=night'))) {
       throw new Error('At night all six windows must switch to night: ' + JSON.stringify(nightCheck.srcs));
     }
-    if (nightCheck.diff < 100) throw new Error('Open your library has weak contrast in Legenda night: ' + JSON.stringify(nightCheck));
+    if (nightCheck.textContrast < 4.5 || (nightCheck.bgContrast < 3 && nightCheck.dist < 120)) {
+      throw new Error('Open your library has weak contrast in Legenda night: ' + JSON.stringify(nightCheck));
+    }
 
     // Bring in on Obsidian opens Move in directly into its folder scan without prematurely ticking off pharos.done; Back returns to Make it yours
     let dryRunPath = null;

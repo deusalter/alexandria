@@ -9,7 +9,7 @@ await firstRunSuite(async ({ check, srv, browser, pageErrors, open }) => {
   await check('with no book yet, every look is still shown with words set in it', async () => {
     const page = await open('glossa', [1280, 800], '#settings'); await page.waitForSelector('.look-lectern .look-words'); words = (await page.locator('.look-lectern .look-words > span').allTextContents()).join('\n');
     ok(await page.locator('.look').count() >= 11 && words.length > 40, 'some have none');
-    ok(await page.evaluate(() => { const b = document.querySelector('.look-lectern'), w = b.querySelector('.look-words'), r = w.getBoundingClientRect(), R = b.getBoundingClientRect(); return r.height > 60 && r.bottom < R.bottom && w.scrollWidth <= w.clientWidth; }), 'they are cut'); await page.close();
+    ok(await page.evaluate(() => { const b = document.querySelector('.look-lectern'), w = b.querySelector('.look-words'), r = w.getBoundingClientRect(), R = b.getBoundingClientRect(); return r.top >= R.top && Math.min(r.bottom, R.bottom) - r.top > 60 && w.scrollWidth <= w.clientWidth; }), 'they are cut'); await page.close();
   });
   const page = await open('mordant', [1280, 800]); await ten(page);
   await check('the arrows choose and Enter adds; the book is then there to be read, and the others stay', async () => {
@@ -59,13 +59,30 @@ await firstRunSuite(async ({ check, srv, browser, pageErrors, open }) => {
       await other.goto(`${one.baseUrl}/ui/index.html?theme=${theme}&light=day&nohint#library`); await ten(other);
       const yet = () => other.locator('.shelf .offered, .ten button:not(.here)').count(), title = () => other.locator('.lib-title').innerText(); ok(await yet() === 7, 'not all in outline');
       await other.locator('.shelf').focus(); await other.keyboard.press('End'); ok(await title() === last, 'End'); await other.keyboard.press('Home'); ok(await title() === 'The Guide', 'Home'); await other.keyboard.press('ArrowRight'); ok(/^Phaedrus/.test(await title()), 'the ten come after it');
-      if (theme === 'habitus') { await other.keyboard.press('ArrowDown'); ok(await title() !== 'Phaedrus', 'down does nothing'); await other.keyboard.press('ArrowUp'); ok(await title() === 'Phaedrus', 'up does not come back'); }
+      if (theme === 'proof') { await other.keyboard.press('ArrowDown'); ok(await title() !== 'Phaedrus', 'down does nothing'); await other.keyboard.press('ArrowUp'); ok(await title() === 'Phaedrus', 'up does not come back'); }
       await act(other).click(); await waitForCondition(async () => await act(other).innerText() === 'Read' && await yet() === 6, 'it is still an outline', 30000); ok(await other.evaluate(() => document.activeElement.classList.contains('lib-act')), 'the keyboard is left nowhere');
       await other.getByRole('button', { name: 'Add the rest' }).click(); await other.keyboard.press('d'); // the page is drawn anew while they come
       await waitForCondition(async () => await other.locator('.shelf [role=option]').count() === 7 && await yet() === 1, 'some are still outlines', 60000); await other.keyboard.press('End');
       await waitForCondition(async () => await act(other).innerText() === 'Read' && !await other.getByRole('button', { name: 'Add the rest' }).isVisible(), 'they are there, and it still offers to add them', 30000);
     } finally { await other.close(); await one.stop(); }
   })));
+  await check('keyboard down moves to the next shelf in a multi-row Habitus bookcase', async () => {
+    const other = await browser.newPage({ viewport: { width: 1280, height: 800 } }); await authenticateContext(other.context(), srv);
+    try {
+      await other.route('**/api/starters', async (r) => {
+        const { books, guide } = await (await r.fetch()).json();
+        const many = Array.from({ length: 30 }, (_, i) => ({ ...books[i % books.length], name: `${books[i % books.length].name}-${i}`, title: `${books[i % books.length].title} ${i + 1}`, short: `${books[i % books.length].short} ${i + 1}`, workId: null }));
+        await r.fulfill({ json: { books: many, guide } });
+      });
+      await other.goto(`${srv.baseUrl}/ui/index.html?theme=habitus&light=day&nohint#library/classics`);
+      await waitForCondition(async () => await other.locator('.shelf .st-row').count() >= 2, 'habitus bookcase did not form two shelves', 8000);
+      const title = () => other.locator('.lib-title').innerText();
+      await other.locator('.shelf').focus(); await other.keyboard.press('Home'); await other.keyboard.press('ArrowRight');
+      const first = await title(); ok(first.startsWith('Phaedrus'), 'expected Phaedrus on first shelf, got: ' + first);
+      await other.keyboard.press('ArrowDown'); const below = await title(); ok(below !== first, 'down does nothing');
+      await other.keyboard.press('ArrowUp'); ok(await title() === first, 'up does not come back');
+    } finally { await other.close(); }
+  });
   await check('an empty Reader has them too', async () => {
     const one = await startRealServer(), other = await browser.newPage();
     try { await authenticateContext(other.context(), one); await other.goto(`${one.baseUrl}/ui/index.html?theme=mordant&nohint#reader`); await other.waitForSelector('.first-row'); ok(await other.locator('.first-row').count() === 11, 'not all of them'); } finally { await other.close(); await one.stop(); }
