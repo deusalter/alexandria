@@ -312,7 +312,7 @@ export function margin(P, n, scroll, body, written = () => null) {
     }
     const high = intoBox.isConnected ? intoBox.offsetHeight : 0;
     let y = 30 * u;
-    for (const [a, z] of taken) if (y + high > a && y < z + gap) y = z + 2 * gap;
+    for (const [a, z] of taken) if (y + high + gap > a && y < z + gap) y = z + 2 * gap;
     intoBaseY = y;
     if (intoBox.isConnected) intoBox.style.top = y + 'px';
     box.style.height = Math.max(intoBox.isConnected ? y + high : 0, end) + 'px';
@@ -412,7 +412,7 @@ export function margin(P, n, scroll, body, written = () => null) {
     // Writing under it, folding, a typeface that comes late: whatever moves the lines moves what stands beside them.
     const grows = new ResizeObserver(() => (cancelAnimationFrame(frame), place())), // in the same frame, so that nothing is seen to lag behind
       drawn = new MutationObserver(later);
-    for (const el of [P.side, ...scroll.children, ...body.parentElement.children]) grows.observe(el); // the title above them can grow, and the words not
+    for (const el of [P.side, intoBox, ...scroll.children, ...body.parentElement.children]) grows.observe(el); // the title above them or backlinks block can grow, and the words not
     drawn.observe(body, { childList: true });
     body.addEventListener('input', later);
     P.stop.push(() => (grows.disconnect(), drawn.disconnect(), cancelAnimationFrame(frame)));

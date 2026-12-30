@@ -89,6 +89,26 @@ await check('a version that does not know what it is asked says so, for each of 
   }
 });
 
+await check('harmless stderr lines after a partial answer still say broke off, for each of the three', async () => {
+  const harmlessCases = [
+    '(node:4242) [DEP0040] DeprecationWarning: The `punycode` module is deprecated.',
+    '(node:4242) ExperimentalWarning: SQLite is an experimental feature and might change at any time',
+    'Reading prompt from stdin...',
+    'Loaded cached credentials.',
+  ];
+  for (const agent of ['claude', 'codex', 'antigravity']) {
+    for (const stderr of harmlessCases) {
+      does(home, agent, { says: 'Half an answer.', silentEnd: true, code: 1, stderr });
+      const err = await refused(agent);
+      assert.equal(err.errorCode, 'broke_off', `${agent} with "${stderr}" got ${err.errorCode}: ${err.message}`);
+      assert.match(err.message, /broke off before it had finished\. Try again\.$/, `${agent} with "${stderr}" got "${err.message}"`);
+    }
+    does(home, agent, { says: 'Half an answer.', silentEnd: true, code: 1, stderr: 'HTTP 429 rate limit exceeded' });
+    const quotaErr = await refused(agent);
+    assert.equal(quotaErr.errorCode, 'quota', `${agent} with real limit stderr still reports quota`);
+  }
+});
+
 if (process.platform !== 'win32') await check('a program that is ended before its first word broke off, and gave no empty reply', async () => {
   does(home, 'claude', { dies: true });
   const err = await refused('claude');

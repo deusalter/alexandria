@@ -102,7 +102,7 @@ try {
     // Lazy startup (ui/js/loader.js): the shell, the worn theme and the opening screen, and every theme's small script.
     // 141 on GitHub (some of the start’s own questions of the server are counted there; the last to come is what draws the name of what you rest on, from the first moment on): the limit is that plus two, and later the leaf beside the shelf and the rules and skills Ask offers. A new file that comes with the start counts; fetch it where it is used.
     // What you open now and then comes when you first do.
-    const early = requests.filter((r) => /\/(studio\/(people|days|versions|second|openings)|reader\/(lines|word)|desk\/(press|bringin)|themes\/\w+\/(strand|nothing|month|opening)|js\/(caret|opening|nothing|month|whole|mind\/(cast|face|prints|desk|join)))\.js|\/css\/(people|filing)\.css/.test(r));
+    const early = requests.filter((r) => /\/(studio\/(people|days|versions|second|openings)|reader\/(lines|word)|desk\/(press|bringin)|themes\/\w+\/(strand|nothing|month|opening)|themes\/(legenda\/skins|habitus\/specimens|habitus\/drawing|mordant\/vine)|js\/(caret|opening|nothing|month|whole|mind\/(cast|face|prints|desk|join)))\.js|\/css\/(people|filing)\.css/.test(r));
     assert.deepEqual(early, [], 'fetched before anybody opened it');
     assert.deepEqual(requests.filter(r => /\/(css\/details\.css|js\/book-pages-browser\.js|js\/places\/(classics|details|book-draw|book-pages-count)\.js)/.test(r)), [],
       'the ordinary shelf fetched another Library page before opening it');

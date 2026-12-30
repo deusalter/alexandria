@@ -11,7 +11,7 @@ import { announce, shelfSaid, toast } from '../pieces.js';
 import { openTarget, redraw, replace } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
-import { currentTheme, slot } from '../themes.js';
+import { coming, currentTheme, slot } from '../themes.js';
 import { textZoom } from '../scale.js';
 import { applyPendingPharosMark } from '../pharos/mark.js';
 
@@ -150,13 +150,25 @@ export function mountClassics(page, app, fitTitle) {
     if (gone) return;
     learn(got, before);
     books = got.books.map(b => ({ ...b, id: 'classic-' + b.name, offered: !b.workId }));
-    guide = got.guide ? [{ ...got.guide, id: 'classic-guide', offered: !got.guide.workId }] : []; // it is added when you first read it
+    guide = !document.body.classList.contains('in-preview') && got.guide ? [{ ...got.guide, id: 'classic-guide', offered: !got.guide.workId }] : []; // it is added when you first read it
     const list = shown();
     ctx = { all: list, works: list, groups: [{ name: '', ids: list.map(b => b.id) }], selected: (list.find(b => b.id === 'classic-' + state.route.query?.get('book')) || list.find(b => b.id === last) || list[0]).id, still: true, bare: true, matches: null,
       select(id) { const other = id !== ctx.selected; ctx.selected = last = id; if (other && state.route.query?.has('book')) replace('#library/classics'); /* Back comes to this one, and not to the one Search had opened */ draw(); if (other) said.told(chosen().title, chosen().author); }, open: act, room: () => { if (page.clientHeight - shelf.offsetTop < 400 * textZoom()) page.dataset.shelf = 'case'; else delete page.dataset.shelf; const row = Math.max(page.clientHeight - shelf.offsetTop - strip.offsetHeight, innerWidth < 560 * textZoom() ? 140 * textZoom() : 0); return { row, case: row }; } };
     ctx.bind = bind;
-    if (currentTheme().outlines) slot('shelf', shelf, ctx, plain); else plain(shelf, ctx);
-    draw();
+    const mountShelf = () => {
+      if (gone) return;
+      if (currentTheme().outlines) {
+        const wait = coming('shelf');
+        if (wait) {
+          const theme = state.theme;
+          wait.then(() => { if (!gone && state.theme === theme) mountShelf(); }, () => { if (!gone && state.theme === theme) { plain(shelf, ctx); draw(); } });
+          return;
+        }
+        slot('shelf', shelf, ctx, plain);
+      } else plain(shelf, ctx);
+      draw();
+    };
+    mountShelf();
   }).catch(e => { if (!gone) toast(e.message); });
 
   const step = by => { if (!ctx) return; const list = shown(); ctx.select(list[(list.findIndex(b => b.id === ctx.selected) + by + list.length) % list.length].id); };

@@ -566,8 +566,12 @@ export function openLeaf(o = {}) {
       if (isSpread) {
         const leftRects = rects.filter((r) => (r.left + r.right) / 2 < mid);
         const rightRects = rects.filter((r) => (r.left + r.right) / 2 >= mid);
-        const edgeLeft = leftRects.length ? Math.min(ancOnLeft ? anc.left : Infinity, ...leftRects.map((r) => r.left)) : anc.left;
-        const edgeRight = rightRects.length ? Math.max(!ancOnLeft ? anc.right : -Infinity, ...rightRects.map((r) => r.right)) : anc.right;
+        const edgeLeft = leftRects.length
+          ? Math.min(ancOnLeft ? anc.left : Infinity, ...leftRects.map((r) => r.left))
+          : (rects.length ? Math.min(anc.left, ...rects.map((r) => r.left)) : anc.left);
+        const edgeRight = rightRects.length
+          ? Math.max(!ancOnLeft ? anc.right : -Infinity, ...rightRects.map((r) => r.right))
+          : (rects.length ? Math.max(anc.right, ...rects.map((r) => r.right)) : anc.right);
         const leftSpace = (edgeLeft - gap) - vp.left;
         const rightSpace = vp.right - (edgeRight + gap);
         if (ancOnLeft && leftSpace >= NARROW_MARGIN_W) {
@@ -594,7 +598,12 @@ export function openLeaf(o = {}) {
         const mw = Math.round(clamp(prefW, NARROW_MARGIN_W, mRight - mLeft));
         el.classList.toggle('is-narrow', mw < Math.round(270 * sc));
         el.style.width = mw + 'px';
-        const snapped = applyMaxHeight(fullCap, sc);
+        const pinTop = Math.max(box.top, anc.top);
+        const belowPin = box.bottom - pinTop;
+        const marginCap = belowPin >= Math.round(COMFORT_H * sc)
+          ? Math.min(boxH, Math.floor(belowPin))
+          : boxH;
+        const snapped = applyMaxHeight(marginCap, sc);
         const actualH = Math.min(el.offsetHeight || naturalH, snapped);
         const x = mSide === 'left' ? Math.round(mRight - mw) : Math.round(mLeft);
         const y = Math.round(clamp(anc.top, box.top, Math.max(box.top, box.bottom - actualH)));
@@ -609,6 +618,30 @@ export function openLeaf(o = {}) {
         syncScrollFade();
         syncMarginAside();
         return;
+      }
+      if (o.preferFacing && isSpread) {
+        const fLeft = ancOnLeft ? mid + EDGE : Math.max(vp.left, hRect.left + EDGE);
+        const fRight = ancOnLeft ? Math.min(vp.right, hRect.right - EDGE) : mid - EDGE;
+        if (fRight - fLeft >= MIN_W) {
+          el.classList.remove('is-narrow');
+          const fw = Math.round(clamp(prefW, Math.min(MIN_W, fRight - fLeft), fRight - fLeft));
+          el.style.width = fw + 'px';
+          const snapped = applyMaxHeight(fullCap, sc);
+          const actualH = Math.min(el.offsetHeight || naturalH, snapped);
+          const inset = Math.min(24 * sc, Math.max(0, (fRight - fLeft - fw) / 2));
+          const x = Math.round(ancOnLeft ? fLeft + inset : fRight - fw - inset);
+          const y = Math.round(clamp(anc.top, box.top, Math.max(box.top, box.bottom - actualH)));
+          el.style.left = x + 'px';
+          el.style.top = y + 'px';
+          el.dataset.side = 'facing';
+          el.style.setProperty('--lf-ox', ancOnLeft ? '0%' : '100%');
+          el.style.setProperty('--lf-oy', '0%');
+          el.style.setProperty('--lf-from-y', '-6px');
+          chosenSide = 'facing';
+          if (populated) sideLocked = true;
+          syncScrollFade();
+          return;
+        }
       }
     }
 

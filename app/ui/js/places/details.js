@@ -17,7 +17,7 @@ import { capitals } from '../script.js';
 import { scale, textZoom } from '../scale.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
-import { currentTheme, slot } from '../themes.js';
+import { coming, currentTheme, slot } from '../themes.js';
 import { yearOf } from '../years.js';
 import { createFlatBookRenderer } from './book-draw.js';
 import { buildBlockPositions, createBookPageModel } from './book-pages-count.js';
@@ -268,7 +268,7 @@ function createEditSheet(w, app, { write, writingDone, addedGo, onUpdated, onClo
   const removing = h('button', { type: 'button', class: 'word', onclick: () => remove(w, removing, fields, async () => { await writingDone(); return keepAll(); }) }, 'Remove');
   foot.append(removing);
 
-  let slotted = false;
+  let slotted = false, slotSeq = 0;
   const ctx = { alone: true, all: [w], works: [w], groups: [{ name: '', ids: [w.id] }], selected: w.id, matches: null, select() {}, open: () => app.go(openTarget(w.id)), room: () => ({ row: shelf.clientHeight || 360, case: shelf.clientHeight || 360 }) };
   const U = () => scale * textZoom();
   const fit = () => sheet.style.setProperty('--book-w', Math.min(400 * U(), Math.max(220, shelf.clientHeight - 120 * U())) * .66 + 'px');
@@ -286,11 +286,27 @@ function createEditSheet(w, app, { write, writingDone, addedGo, onUpdated, onClo
     if (slotted && shelf._update) shelf._update(ctx);
   }
 
+  function mountShelf() {
+    const seq = ++slotSeq;
+    if (currentTheme().outlines) {
+      const wait = coming('shelf');
+      if (wait) {
+        const theme = state.theme;
+        wait.then(() => { if (seq === slotSeq && shelf.isConnected && state.theme === theme) mountShelf(); }, () => {
+          if (seq === slotSeq && shelf.isConnected && state.theme === theme) { plainBook(shelf, ctx); drawForm(); }
+        });
+        return;
+      }
+      slot('shelf', shelf, ctx, plainBook);
+    } else plainBook(shelf, ctx);
+    drawForm();
+  }
+
   function openSheet() {
     sheet.hidden = false;
     if (!slotted) {
       slotted = true;
-      if (currentTheme().outlines) slot('shelf', shelf, ctx, plainBook); else plainBook(shelf, ctx);
+      mountShelf();
       size.observe(shelf);
     }
     fit();
