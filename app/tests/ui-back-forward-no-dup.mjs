@@ -364,6 +364,86 @@ try {
     assert.equal(end.fwdDisabled, true);
   });
 
+  await runner.check('After a collapsed duplicate, jumping back from Search Lately, backTo, and multi-step browser jump land on the right place', async () => {
+    // Seed last.notes by opening a note once, then reset only the session trail so Notes redirects to it.
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&nav=top&case=5seed#human-memory`, { waitUntil: 'load' });
+    await page.waitForSelector('.page.nts a[href^="#human-memory/n/"]');
+    await page.locator('.page.nts a[href^="#human-memory/n/"]').first().click();
+    await page.waitForFunction(() => location.hash.startsWith('#human-memory/n/'));
+
+    await page.evaluate(() => sessionStorage.removeItem('alexandria.trail'));
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&nav=top&case=5#reader`, { waitUntil: 'load' });
+    await page.waitForSelector('.book .blk');
+    await page.waitForFunction(() => location.hash.startsWith('#reader/'));
+    const readerHash = (await snap(page)).hash;
+
+    // 1. Reader -> Library -> Notes (opens last note) -> Search "Notes" Enter (collapses duplicate: slot is now ahead of trail index).
+    await page.locator('#places a[href="#library"]').click();
+    await page.waitForSelector('.page.library');
+    await page.locator('#places a[href="#human-memory"]').click();
+    await page.waitForSelector('.page.nts');
+    await page.waitForFunction(() => location.hash.startsWith('#human-memory/n/'));
+    const noteHash = (await snap(page)).hash;
+
+    await page.keyboard.press('Control+k');
+    await page.waitForSelector('#finder:not([hidden]) input');
+    await page.locator('#finder input').fill('Notes');
+    await page.waitForFunction(() => [...document.querySelectorAll('#finder .hit')].some((el) => /Notes/i.test(el.textContent || '')));
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.getElementById('finder')?.hidden);
+    await page.waitForFunction((h) => location.hash === h, noteHash);
+    const collapsed = await page.evaluate(async () => {
+      const r = window.__axRouter ||= await import('/ui/js/router.js');
+      return { at: r.trail.at, slot: history.state?.slot, len: r.trail.entries.length };
+    });
+    assert.ok(collapsed.slot > collapsed.at, `expected slot > trail.at after collapse, got ${JSON.stringify(collapsed)}`);
+
+    // 2. Continue to Graph -> Studio, then open Search and pick the book under Lately: must land on Reader, not Library.
+    await page.locator('#places a[href="#graph"]').click();
+    await page.waitForSelector('.page.graph');
+    await page.locator('#places a[href="#studio"]').click();
+    await page.waitForSelector('.page.studio, .studio-table, .writing-page');
+
+    await page.keyboard.press('Control+k');
+    await page.waitForSelector('#finder:not([hidden]) .hit');
+    const bookHit = page.locator('#finder .hit').filter({ hasText: /Moby-Dick|Walden|Pride|Frankenstein|Jane|Odyssey|Essays|Leaves|Origin|Alice/i }).first();
+    await bookHit.waitFor({ timeout: 5000 });
+    await bookHit.click();
+    await page.waitForFunction((h) => location.hash === h, readerHash, { timeout: 6000 });
+    await page.waitForSelector('.book .blk');
+    assert.equal((await snap(page)).hash, readerHash, 'Search Lately jump after collapse must land on Reader');
+
+    // 3. Forward back to Studio, then router.backTo(readerHash) (used by agent Step back): must land on Reader too.
+    await page.evaluate(async () => {
+      const r = window.__axRouter ||= await import('/ui/js/router.js');
+      r.goToTrail(r.trail.entries.length - 1);
+    });
+    await page.waitForFunction(() => location.hash.startsWith('#studio/'), null, { timeout: 6000 });
+    await page.evaluate(async (h) => {
+      const r = window.__axRouter ||= await import('/ui/js/router.js');
+      await r.backTo(h);
+    }, readerHash);
+    await page.waitForFunction((h) => location.hash === h, readerHash, { timeout: 6000 });
+    assert.equal((await snap(page)).hash, readerHash, 'backTo after collapse must land on Reader');
+
+    // 4. Multi-step browser jump landing directly on the superseded slot of the collapsed note lands cleanly on that note (not one step earlier).
+    await page.evaluate(async () => {
+      const r = window.__axRouter ||= await import('/ui/js/router.js');
+      r.goToTrail(r.trail.entries.length - 1);
+    });
+    await page.waitForFunction(() => location.hash.startsWith('#studio/'), null, { timeout: 6000 });
+    const jumpDelta = await page.evaluate(async () => {
+      const r = window.__axRouter ||= await import('/ui/js/router.js');
+      const curSlot = history.state.slot;
+      const noteActiveSlot = r.trail.entries[2].slot;
+      return (noteActiveSlot - 1) - curSlot; // lands directly on the superseded slot of entry 2
+    });
+    await page.evaluate((d) => history.go(d), jumpDelta);
+    await page.waitForFunction((h) => location.hash === h, noteHash, { timeout: 6000 });
+    await page.waitForTimeout(200);
+    assert.equal((await snap(page)).hash, noteHash, 'multi-step browser jump onto superseded slot must stay on the note and not bounce past it');
+  });
+
   await runner.check('no page errors', async () => assert.equal(errors.length, 0, errors.join(' | ')));
 } finally {
   if (browser) await browser.close();

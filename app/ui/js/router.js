@@ -87,7 +87,7 @@ const slotOf = i => {
   const e = trail.entries[i];
   return typeof e?.slot === 'number' ? e.slot : i;
 };
-let curBrowserSlot = 0, bouncingTo = null, bounceTimer = 0, unloading = false;
+let curBrowserSlot = 0, bouncingTo = null, bounceTimer = 0, unloading = false, lastPop = null;
 const currentSlot = () => (typeof history.state?.slot === 'number' ? history.state.slot : curBrowserSlot);
 const browserTop = () => (typeof trail.top === 'number' ? trail.top : slotOf(trail.entries.length - 1));
 let besideOpen = false, releasingBeside = false, pendingAfterRelease = null;
@@ -151,6 +151,7 @@ function collapseDuplicateTop() {
   trail.entries.length = trail.at + 1;
   trail.top = Math.max(browserTop(), slot);
   curBrowserSlot = slot;
+  lastPop = null;
   history.replaceState({ ax: trail.at, slot }, '', trail.entries[trail.at].hash);
   saveTrail();
   return true;
@@ -224,6 +225,7 @@ export function go(hash, opts = {}) {
   }
   leaveMark();
   besideOpen = false;
+  lastPop = null;
   if (opts.replace && !history.state?.besideNote) {
     const slot = currentSlot();
     trail.entries[trail.at] = { hash, scroll: 0, slot, ...('state' in opts && { state: opts.state }) };
@@ -300,6 +302,7 @@ export function replace(hash, { state: finer = null } = {}) {
   if (unloading) return;
   if (!hash.startsWith('#')) hash = '#' + hash;
   const slot = currentSlot();
+  lastPop = null;
   trail.entries[trail.at] = { hash, scroll: standing(), state: finer, slot };
   if (!collapseDuplicateTop()) history.replaceState({ ...history.state, ax: trail.at, slot }, '', hash);
   saveTrail();
@@ -323,6 +326,7 @@ export function push(hash, { state: finer = null, from = null } = {}) {
   const slot = onBeside ? currentSlot() : currentSlot() + 1;
   addEntry(hash, slot);
   besideOpen = false;
+  lastPop = null;
   trail.entries[trail.at].state = finer;
   if (onBeside) history.replaceState({ ax: trail.at, slot }, '', hash);
   else history.pushState({ ax: trail.at, slot }, '', hash);
@@ -371,6 +375,7 @@ function stepAhead(index) {
     }
   }
   besideOpen = false;
+  lastPop = null;
   curBrowserSlot = slot;
   trail.at = index;
   trail.top = Math.max(browserTop(), slot);
@@ -430,9 +435,7 @@ export function step(dir, via = 'click') {
 /** Goes back to where you were at an address, as you left it; or there, if you never were. Resolves when you are there. */
 export function backTo(hash) {
   for (let i = trail.at - 1; i >= 0; i--) if (trail.entries[i].hash === hash) {
-    leaveMark();
-    saveTrail();
-    history.go(i - trail.at - (history.state?.besideNote ? 1 : 0));
+    goToTrail(i);
     return new Promise(done => { const off = on('route', () => { off(); done(); }); setTimeout(() => { off(); done(); }, 600); });
   }
   return go(hash);
@@ -449,12 +452,21 @@ function followBeside(e) {
 }
 
 // Browser back and forward, a link in the page, or an address typed by hand: all land here.
-function onBrowserMove() {
+function onBrowserMove(e) {
   const st = history.state, here = still(location.hash) || '#library';
   const stSlot = typeof st?.slot === 'number' ? st.slot : (typeof st?.ax === 'number' ? st.ax : null);
   if (bouncingTo != null) {
     if (stSlot === bouncingTo) { bouncingTo = null; clearTimeout(bounceTimer); bounceTimer = 0; }
     else return;
+  }
+  if (e?.type === 'hashchange') {
+    if (lastPop && stSlot != null && stSlot === lastPop.slot && here === lastPop.hash) {
+      lastPop = null;
+      return;
+    }
+    lastPop = null;
+  } else if (e?.type === 'popstate') {
+    lastPop = stSlot != null ? { slot: stSlot, hash: here } : null;
   }
   if (stSlot != null) curBrowserSlot = stSlot;
   if (here !== (location.hash || '#library')) history.replaceState(st, '', here);
@@ -511,7 +523,7 @@ function onBrowserMove() {
       return;
     }
     const dir = st.ax < trail.at ? 'back' : 'forward';
-    if (dir === 'forward' && stSlot != null && stSlot !== activeSlot) {
+    if (stSlot != null && stSlot !== activeSlot) {
       bounceTo(activeSlot, stSlot);
       return;
     }
