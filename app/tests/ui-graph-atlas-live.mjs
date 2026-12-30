@@ -202,9 +202,30 @@ try {
   await runner.check('300 notes written within 10 seconds coalesce into few updates on the same iframe with no frame over 100 ms', async () => {
     const startUpdates = await f.evaluate(() => window.graph.atlas.updates);
 
-    // Measure main-thread frame gaps inside the Atlas frame throughout the burst
+    // Measure main-thread frame gaps & longtasks in both Atlas frame and parent shell throughout the burst
+    await page.evaluate(() => {
+      window.__parentLong = { max: 0, over100: 0 };
+      try {
+        window.__parentObs = new PerformanceObserver(list => {
+          for (const e of list.getEntries()) {
+            if (e.duration > window.__parentLong.max) window.__parentLong.max = e.duration;
+            if (e.duration > 100) window.__parentLong.over100++;
+          }
+        });
+        window.__parentObs.observe({ type: 'longtask', buffered: false });
+      } catch {}
+    });
     await f.evaluate(() => {
-      window.__frameProbe = { active: true, maxGap: 0, over100: 0, last: performance.now() };
+      window.__frameProbe = { active: true, maxGap: 0, over100: 0, maxLong: 0, longOver100: 0, last: performance.now() };
+      try {
+        window.__frameObs = new PerformanceObserver(list => {
+          for (const e of list.getEntries()) {
+            if (e.duration > window.__frameProbe.maxLong) window.__frameProbe.maxLong = e.duration;
+            if (e.duration > 100) window.__frameProbe.longOver100++;
+          }
+        });
+        window.__frameObs.observe({ type: 'longtask', buffered: false });
+      } catch {}
       const tick = now => {
         const p = window.__frameProbe;
         if (!p.active) return;
@@ -241,12 +262,20 @@ try {
       { timeout: 25000 },
     );
 
+    const parentLong = await page.evaluate(() => {
+      try { window.__parentObs?.disconnect(); } catch {}
+      return window.__parentLong;
+    });
     const probe = await f.evaluate(() => {
       window.__frameProbe.active = false;
+      try { window.__frameObs?.disconnect(); } catch {}
       return {
         maxGap: window.__frameProbe.maxGap,
         over100: window.__frameProbe.over100,
+        maxLong: window.__frameProbe.maxLong,
+        longOver100: window.__frameProbe.longOver100,
         updates: window.graph.atlas.updates,
+        maxUpdateMs: window.graph.atlas.maxUpdateMs,
       };
     });
     const sameIframe = await page.evaluate(() => {
@@ -256,7 +285,10 @@ try {
     const deltaUpdates = probe.updates - startUpdates;
     assert.equal(sameIframe, true, '300-note burst must stay on the exact same iframe');
     assert.ok(deltaUpdates >= 1 && deltaUpdates <= 8, `expected coalesced updates (1..8) for 300 notes, got ${deltaUpdates}`);
-    assert.ok(probe.maxGap <= 100, `expected no frame over 100 ms during 300-note burst, got maxGap=${probe.maxGap.toFixed(1)} ms (over100=${probe.over100})`);
+    assert.ok(
+      probe.maxUpdateMs <= 100 && probe.maxLong <= 100 && parentLong.max <= 100,
+      `expected no frame/task over 100 ms during 300-note burst, got maxUpdateMs=${probe.maxUpdateMs.toFixed(1)} ms, maxLong=${probe.maxLong.toFixed(1)} ms, parentLong=${parentLong.max.toFixed(1)} ms, maxGap=${probe.maxGap.toFixed(1)} ms (over100=${probe.over100})`,
+    );
   });
 
   await runner.check('older drawing (Uranographia) swaps softly at the same view when the archive changes', async () => {

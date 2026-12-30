@@ -1101,7 +1101,7 @@ async function begin() {
   syncShutCache(true);
 
   // ---------- live archive updates flowing into the living map ----------
-  let liveUpdates = 0, liveUpdating = false, queuedLiveChanges = null;
+  let liveUpdates = 0, liveUpdating = false, queuedLiveChanges = null, maxUpdateMs = 0;
   function placeNewTopLand(l, placedDiscs, gap = 180) {
     if (!placedDiscs.length) return [l.x, l.y];
     const free = (x, y, r) => placedDiscs.every(o => (o.x - x) ** 2 + (o.y - y) ** 2 >= (o.r + r + gap - 0.1) ** 2);
@@ -1144,6 +1144,7 @@ async function begin() {
         .then(r => (r.ok ? r.json() : null))
         .catch(() => null);
       if (!nextGraph || !Array.isArray(nextGraph.nodes)) return false;
+      const tStart = performance.now();
 
       const cur = goal || at;
       const prevN = N;
@@ -1268,6 +1269,21 @@ async function begin() {
         list.push(n);
         addByLand.set(k, list);
       }
+      const tokensOf = s => new Set(String(s || '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(w => w.length >= 3));
+      const oldNeighborsById = new Map();
+      for (const e of edges) {
+        const a = nodes[e.source]?.id, b = nodes[e.target]?.id;
+        if (!a || !b || a === b) continue;
+        (oldNeighborsById.get(a) || (oldNeighborsById.set(a, new Set()), oldNeighborsById.get(a))).add(b);
+        (oldNeighborsById.get(b) || (oldNeighborsById.set(b, new Set()), oldNeighborsById.get(b))).add(a);
+      }
+      const nextNeighborsById = new Map();
+      for (const e of nextEdges) {
+        const a = nextNodes[e.source]?.id, b = nextNodes[e.target]?.id;
+        if (!a || !b || a === b) continue;
+        (nextNeighborsById.get(a) || (nextNeighborsById.set(a, new Set()), nextNeighborsById.get(a))).add(b);
+        (nextNeighborsById.get(b) || (nextNeighborsById.set(b, new Set()), nextNeighborsById.get(b))).add(a);
+      }
       for (const [landKey, adds] of addByLand) {
         const rems = remByLand.get(landKey);
         if (!rems || !rems.length) continue;
@@ -1276,13 +1292,29 @@ async function begin() {
           renameOldToNew.set(rems[0].id, adds[0].id);
           usedOld.add(rems[0].id);
         } else {
+          // Score candidate pairs in the same folder by title token overlap, shared neighbors, prefix, and date.
+          const pairs = [];
           for (const a of adds) {
-            const match = rems.find(r => !usedOld.has(r.id) && r.created && a.created && r.created === a.created);
-            if (match) {
-              renameNewToOld.set(a.id, match.id);
-              renameOldToNew.set(match.id, a.id);
-              usedOld.add(match.id);
+            const aTok = tokensOf(a.label), aLbl = String(a.label || '').toLowerCase(), aNb = nextNeighborsById.get(a.id);
+            for (const r of rems) {
+              if (usedOld.has(r.id)) continue;
+              let score = 0;
+              const rTok = tokensOf(r.label), rLbl = String(r.label || '').toLowerCase(), rNb = oldNeighborsById.get(r.id);
+              for (const w of aTok) if (rTok.has(w)) score += 4;
+              if (aNb && rNb) for (const nb of aNb) if (rNb.has(nb)) score += 3;
+              if (r.created && a.created && r.created === a.created) score += 2;
+              if (aLbl.length >= 4 && rLbl.length >= 4 && aLbl.slice(0, 4) === rLbl.slice(0, 4)) score += 2;
+              if (score > 0) pairs.push({ a, r, score });
             }
+          }
+          pairs.sort((x, y) => y.score - x.score);
+          const usedAdd = new Set();
+          for (const { a, r } of pairs) {
+            if (usedAdd.has(a.id) || usedOld.has(r.id)) continue;
+            renameNewToOld.set(a.id, r.id);
+            renameOldToNew.set(r.id, a.id);
+            usedAdd.add(a.id);
+            usedOld.add(r.id);
           }
         }
       }
@@ -1445,7 +1477,7 @@ async function begin() {
       outstanding();
 
       const pinnedNodes = arranged.pinnedNodes();
-      const gentleAlpha = prevN === 0 && N > 0 ? (still.matches ? 0.35 : 0.65) : structuralChange ? 0.08 : 0;
+      const gentleAlpha = prevN === 0 && N > 0 ? (still.matches ? 0.35 : 0.65) : structuralChange ? 0.035 : 0;
       moving = gentleAlpha > 0 || (drag && (drag.i >= 0 || drag.k >= 0));
       worker.postMessage({
         op: 'update',
@@ -1463,6 +1495,8 @@ async function begin() {
       if (prevN === 0 && N > 0 && follows && !drag) jump(whole_());
       keptAt = null;
       liveUpdates++;
+      const elapsed = performance.now() - tStart;
+      if (elapsed > maxUpdateMs) maxUpdateMs = elapsed;
       sched.wake();
       return true;
     } finally {
@@ -1492,6 +1526,7 @@ async function begin() {
       get litGoal() { return litGoal; },
       get size() { return size; },
       get updates() { return liveUpdates; },
+      get maxUpdateMs() { return maxUpdateMs; },
       update: applyLiveUpdate,
       cam, to, names, arranged, landMenu,
       openLandMenu: (k, x, y) => openLandMenuAt(k, x, y, canvas),
@@ -1509,7 +1544,11 @@ async function begin() {
     if (m.type === 'graph.control' && ['legend', 'revert', 'untouched', 'stepBack', 'undo', 'redo', 'late', 'update'].includes(m.op)) {
       let ok = true;
       if (m.op === 'late') dress();
-      else if (m.op === 'update') ok = await applyLiveUpdate(m.changes || null);
+      else if (m.op === 'update') {
+        ok = await applyLiveUpdate(m.changes || null);
+        window.parent.postMessage({ type: 'graph.controlled', op: m.op, ok, count: N }, location.origin);
+        return;
+      }
       else if (m.op === 'stepBack') ok = arranged.stepBackAgent(m.entryId ?? null);
       else if (m.op === 'undo') ok = doUndo();
       else if (m.op === 'redo') ok = doRedo();

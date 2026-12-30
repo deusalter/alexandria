@@ -253,7 +253,7 @@ window.addEventListener('message', ev => {
     return;
   }
   if (m.type === 'graph.controlled' && m.op === 'update') {
-    if (ev.source === G.win()) finishLiveUpdate();
+    if (ev.source === G.win()) finishLiveUpdate(m.count);
     return;
   }
   if (m.type === 'graph.index') {
@@ -608,9 +608,12 @@ function forget(id) {
   }
   if (G.gid === id) { G.frame = null; G.gid = null; G.ready = false; }
 }
-function finishLiveUpdate() {
+function finishLiveUpdate(count) {
   updateInFlight = false;
   lastUpdateAt = Date.now();
+  if (foot && typeof count === 'number' && (count > 0) !== !foot.bare) {
+    firstOrLast();
+  }
   if (pendingDirty) scheduleChange(null);
 }
 /** Double-buffered soft swap for drawings that must redraw whole: keeps old frame visible until new stands at the same view. */
@@ -714,7 +717,6 @@ function flushChange() {
     lastUpdateAt = Date.now();
     G.post({ type: 'graph.control', op: 'update', changes: changes.length ? changes : null }, 'atlas');
     days?.again();
-    firstOrLast();
     // Safety release if iframe never answers (e.g. hidden mid-update).
     setTimeout(() => { if (updateInFlight && Date.now() - lastUpdateAt >= 8000) finishLiveUpdate(); }, 8500);
     return;
