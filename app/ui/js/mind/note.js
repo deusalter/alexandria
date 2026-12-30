@@ -906,6 +906,11 @@ export async function note(P, at) {
     const targetPath = P.path;
     const needBody = !safe() || (sent !== null && sent !== text);
     if (needBody) {
+      if (older && allowPrompt) {
+        save();
+        if (e) e.preventDefault();
+        return;
+      }
       const last = JSON.stringify({
         path: targetPath,
         content: text,
@@ -926,8 +931,7 @@ export async function note(P, at) {
             () => {},
           );
         }
-      }
-      if (older || !canKeepalive) {
+      } else {
         save();
         if (allowPrompt && e) e.preventDefault();
       }
