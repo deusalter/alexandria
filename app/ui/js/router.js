@@ -1,4 +1,5 @@
 import { pageRange } from './page-range.js';
+import { estimatePageAt, headingAt, headingWithPage, headingsOf } from './found-headings.js';
 /* Places and addresses: one history, one way to go somewhere.
    An address is #place/what?at=where. Every move is a real browser history entry carrying its number
    ({ ax: n }), so the app's Back is the browser's Back. */
@@ -57,7 +58,18 @@ export function stepName(entry) {
   if (!hash) return '';
   const r = parse(hash);
   if (r.surface === 'reader' && r.arg && isChapter(r.arg)) {
-    const book = bookName(r.arg), t = known(r.arg), ch = t && !pageRange(t.title || t.label) && (t.title || t.label);
+    const book = bookName(r.arg), t = known(r.arg), w = t?.workId && A.get(t.workId);
+    if (w && headingsOf(w).length) {
+      const block = (typeof entry === 'object' ? entry?.state?.block : null) || r.query.get('at') || null;
+      const hd = headingAt(w, { textId: r.arg, block });
+      if (hd) {
+        const savedPage = typeof entry === 'object' ? entry?.state?.page : null;
+        const pg = savedPage ? Number(savedPage).toLocaleString('en-US') : estimatePageAt(w, hd);
+        const label = headingWithPage(hd.title, pg);
+        return book ? book + ' · ' + label : label;
+      }
+    }
+    const ch = t && !pageRange(t.title || t.label) && (t.title || t.label);
     if (book && ch && ch !== book) return book + ' · ' + ch;
   }
   if (r.surface === 'studio' && r.arg && r.arg.includes('/') && !r.arg.startsWith('folder/') && !r.arg.endsWith('/home')) {
