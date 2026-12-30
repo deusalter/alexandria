@@ -121,6 +121,10 @@ export function makePageWheel({ threshold = 50, cooldown = 180, line = 32, page 
         return dir;
       }
 
+      // If a fast flick's first frame looked like a single wheel step within the same gesture, lock its tail first.
+      if (!padLocked && !reversed && dir === turnedDir && now - turnedAt < 360) {
+        padLocked = true;
+      }
       // Smooth trackpad gesture: a repaint stall inside a decaying tail stays locked; rest or fresh push unlocks.
       if (gap >= 360 || (gap >= 160 && (!padLocked || (Math.abs(lastDelta) <= 24 && abs >= Math.abs(lastDelta) * 1.4)))) {
         rolled = 0;
@@ -130,10 +134,6 @@ export function makePageWheel({ threshold = 50, cooldown = 180, line = 32, page 
       if (reversed) {
         rolled = 0;
         padLocked = false;
-      }
-      // If a synthetic fast flick's first frame looked like a wheel step <cooldown ago in the same direction, lock its tail.
-      if (!padLocked && !reversed && dir === turnedDir && now - turnedAt < cooldown) {
-        padLocked = true;
       }
       const freshPush = padLocked && !reversed && gap > 90 && abs > Math.abs(lastDelta) * 1.6 && abs >= 24;
       if (freshPush) {
