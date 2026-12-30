@@ -63,6 +63,12 @@ await Promise.all([
     await p.waitForSelector('.type-sheet:not([hidden]), .type-line:not([hidden])');
     const typeVeil = await p.evaluate(() => getComputedStyle(document.querySelector('.desk-host'), '::after').backgroundColor);
     ok(typeVeil === 'rgba(0, 0, 0, 0)' || typeVeil === 'transparent', `Type sheet must not cast a veil: ${typeVeil}`);
+    // Search sheet carries Legenda carta-nera sheet stock
+    await p.keyboard.press('Escape');
+    await p.keyboard.press('Control+k');
+    await p.waitForSelector('#finder:not([hidden]) .fi-sheet');
+    const searchBg = await p.evaluate(() => getComputedStyle(document.querySelector('#finder .fi-sheet')).backgroundColor);
+    equal(searchBg, 'rgb(33, 30, 40)', 'Legenda night Search sheet uses carta-nera stock');
     await p.context().close();
   }),
 ]);
