@@ -233,8 +233,8 @@ try {
     ok(await p.locator('.asked').count() > 0, 'Ask opens anchored to the looked-up word');
     await p.keyboard.press('Escape');
 
-    // A lower-page word at 1280x800 (with ~100px below it) opens above the word once populated so the definition is never
-    // crushed into a tiny strip, and nudging the header sideways before pressing More still keeps the leaf above the word.
+    // On a narrow 1280x800 facing spread (outer margin < 190px), looking up a word opens on the
+    // facing page so the page you are reading stays completely uncovered and the leaf is never crushed.
     const p1280 = await t.page('#reader/t-moby-dick-1', { w: 1280, h: 800 });
     if (!(await p1280.locator('.book.turned.spread').count())) await p1280.click('.read-foot button:text-is("Pages")');
     await p1280.waitForSelector('.book.turned.spread');
@@ -268,32 +268,78 @@ try {
       const el = document.querySelector('.word-leaf:not([hidden])');
       const lr = el.getBoundingClientRect();
       const body = el.querySelector('.lf-body').getBoundingClientRect();
-      return { side: el.dataset.side, bodyH: body.height, clearAbove: lr.bottom <= wr.top + 1 };
+      const mid = document.querySelector('.reading-host.turning').getBoundingClientRect();
+      const center = mid.left + mid.width / 2;
+      const wordLeft = (wr.left + wr.right) / 2 < center;
+      const onFacing = wordLeft ? lr.left >= center - 2 : lr.right <= center + 2;
+      const overlaps = !(lr.bottom <= wr.top || lr.top >= wr.bottom || lr.right <= wr.left || lr.left >= wr.right);
+      return { side: el.dataset.side, bodyH: body.height, onFacing, overlaps };
     }, lowWord);
-    equal(lowInfo.side, 'above', 'lower-page word flips above once populated instead of crushing into ~100px below');
+    equal(lowInfo.side, 'facing', 'narrow 1280x800 facing spread opens word leaf on the facing page');
+    ok(lowInfo.onFacing, 'word leaf stays on the facing page away from the word');
+    equal(lowInfo.overlaps, false, 'word leaf never covers the chosen word');
     ok(lowInfo.bodyH >= 70, 'definition body has real reading height: ' + lowInfo.bodyH);
-    ok(lowInfo.clearAbove, 'leaf sits clear above the lower-page word');
+    await p1280.close();
 
-    // Nudge the header 15px left while above the word, then press More: it must grow upward and not cover the word.
-    const hBox = await p1280.locator(`${leaf} .lf-head`).boundingBox();
-    await p1280.mouse.move(hBox.x + 20, hBox.y + hBox.height / 2);
-    await p1280.mouse.down();
-    await p1280.mouse.move(hBox.x + 5, hBox.y + hBox.height / 2, { steps: 3 });
-    await p1280.mouse.up();
-    if (await p1280.locator(`${leaf} .lw-more`).count()) {
-      await p1280.click(`${leaf} .lw-more`);
-      await p1280.waitForFunction(() => document.querySelector('.word-leaf .lw-more')?.textContent === 'Less');
-      const afterDragMore = await p1280.evaluate(async ({ block, word }) => {
+    // On a narrow single page (no wide margin and no facing page), a lower-page word with ~100px below
+    // flips above the word once populated, and nudging sideways before pressing More keeps it above.
+    const pNarrow = await t.page('#reader/t-moby-dick-1', { w: 760, h: 720 });
+    await pNarrow.waitForSelector('.book [data-block]');
+    const lowSingle = await pNarrow.evaluate(async () => {
+      const { rangeOf } = await import('/ui/reader/offsets.js');
+      const col = document.querySelector('.book .column').getBoundingClientRect();
+      const foot = document.querySelector('.read-foot').getBoundingClientRect();
+      let best = null;
+      for (const blk of document.querySelectorAll('.book [data-block]')) {
+        const text = blk._text || '';
+        for (const m of text.matchAll(/\b([a-z]{5,})\b/g)) {
+          if (text.indexOf(m[1]) !== m.index) continue;
+          const r = rangeOf(blk, m.index, m.index + m[1].length).getBoundingClientRect();
+          const roomBelow = foot.top - 8 - (r.bottom + 10);
+          if (r.width && r.left >= col.left && r.right <= col.right && roomBelow >= 80 && roomBelow <= 145) {
+            best = { block: blk.dataset.block, word: m[1], top: r.top, roomBelow };
+            break;
+          }
+        }
+        if (best) break;
+      }
+      return best;
+    });
+    ok(lowSingle, 'found a lower-page word with ~100px below it at 760x720');
+    await lookUp(pNarrow, lowSingle.block, lowSingle.word);
+    const singleInfo = await pNarrow.evaluate(async ({ block, word }) => {
+      const { rangeOf } = await import('/ui/reader/offsets.js');
+      const blk = document.querySelector(`[data-block="${block}"]`);
+      const s = blk._text.indexOf(word);
+      const wr = rangeOf(blk, s, s + word.length).getBoundingClientRect();
+      const el = document.querySelector('.word-leaf:not([hidden])');
+      const lr = el.getBoundingClientRect();
+      const body = el.querySelector('.lf-body').getBoundingClientRect();
+      return { side: el.dataset.side, bodyH: body.height, clearAbove: lr.bottom <= wr.top + 1 };
+    }, lowSingle);
+    equal(singleInfo.side, 'above', 'lower-page word flips above once populated instead of crushing into ~100px below');
+    ok(singleInfo.bodyH >= 70, 'definition body has real reading height: ' + singleInfo.bodyH);
+    ok(singleInfo.clearAbove, 'leaf sits clear above the lower-page word');
+
+    const hBox = await pNarrow.locator(`${leaf} .lf-head`).boundingBox();
+    await pNarrow.mouse.move(hBox.x + 20, hBox.y + hBox.height / 2);
+    await pNarrow.mouse.down();
+    await pNarrow.mouse.move(hBox.x + 5, hBox.y + hBox.height / 2, { steps: 3 });
+    await pNarrow.mouse.up();
+    if (await pNarrow.locator(`${leaf} .lw-more`).count()) {
+      await pNarrow.click(`${leaf} .lw-more`);
+      await pNarrow.waitForFunction(() => document.querySelector('.word-leaf .lw-more')?.textContent === 'Less');
+      const afterDragMore = await pNarrow.evaluate(async ({ block, word }) => {
         const { rangeOf } = await import('/ui/reader/offsets.js');
         const blk = document.querySelector(`[data-block="${block}"]`);
         const s = blk._text.indexOf(word);
         const wr = rangeOf(blk, s, s + word.length).getBoundingClientRect();
         const lr = document.querySelector('.word-leaf:not([hidden])').getBoundingClientRect();
         return { clearAbove: lr.bottom <= wr.top + 1, leafBottom: lr.bottom, wordTop: wr.top };
-      }, lowWord);
+      }, lowSingle);
       ok(afterDragMore.clearAbove, 'More after sideways drag above the word still never covers the word: ' + JSON.stringify(afterDragMore));
     }
-    await p1280.close();
+    await pNarrow.close();
 
     await lookUp(p, 't-moby-dick-1:2', 'insular');
     await p.keyboard.press('w');
