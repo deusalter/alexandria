@@ -563,4 +563,58 @@ await studioSuite(({ t, check, open, here }) => [
 
     await p.close();
   }),
+
+  () => check('Clicking manuscript prose while floating Contents is open closes Contents and lands the caret where clicked; blank margin keeps prior caret', async () => {
+    const a = await makeNovel(t);
+    const p = await open(a, `/${t.MS}/01`, await t.context({ viewport: { width: 1920, height: 1080 } }));
+    await here(p);
+    await wearTheme(p, 'proof', 'night');
+
+    // Open floating Contents, jump to Chapter 2 by single click (Contents stays open)
+    await p.locator('.read-foot button:text-is("Contents")').click();
+    await p.waitForSelector('.desk-panel.pp-toc:not([hidden])');
+    await p.locator('.desk-panel.pp-toc .pp-row.chapter', { hasText: 'The Brass Rule' }).click();
+    await p.waitForFunction(() => location.hash.endsWith('/02'));
+    await p.waitForTimeout(150);
+    equal(await p.evaluate(() => !document.querySelector('.desk-panel.pp-toc')?.hidden), true, 'Contents stays open after single-clicking chapter');
+
+    // Click directly at the end of "winter tide" in Paragraph 3 while Contents is open
+    const target = await p.evaluate(() => {
+      const v = AX.state.page.view;
+      const doc = v.state.doc.toString();
+      const para = doc.indexOf('Paragraph 3 of chapter 2:');
+      const needle = 'winter tide';
+      const idx = doc.indexOf(needle, para);
+      if (idx < 0) return null;
+      const pos = idx + needle.length;
+      const c = v.coordsAtPos(pos);
+      return c ? { pos, x: c.left + 1, y: (c.top + c.bottom) / 2 } : null;
+    });
+    ok(target, 'found Paragraph 3 target coordinates while Contents is open');
+    await p.mouse.click(target.x, target.y);
+    await p.waitForSelector('.desk-panel.pp-toc[hidden]', { state: 'attached', timeout: 5000 });
+    const landed = await caretLine(p);
+    ok(Math.abs(landed.head - target.pos) <= 2, `caret landed where clicked (want ${target.pos}, got ${landed.head})`);
+    equal(landed.focused, true, 'editor focused immediately after clicking prose');
+
+    // Immediate typing inserts right at the clicked spot, not at the start of the chapter
+    await p.keyboard.type(' in December');
+    await p.waitForFunction(() => AX.state.page.view.state.doc.toString().includes('winter tide in December'));
+
+    // Reopen Contents and click blank right margin outside .cm-content -> closes Contents without moving caret
+    const beforeMargin = await caretLine(p);
+    await p.locator('.read-foot button:text-is("Contents")').click();
+    await p.waitForSelector('.desk-panel.pp-toc:not([hidden])');
+    const marginPt = await p.evaluate(() => {
+      const pageR = document.querySelector('.writing-page').getBoundingClientRect();
+      const cmR = document.querySelector('.writing-page .cm-content').getBoundingClientRect();
+      return { x: Math.round((cmR.right + pageR.right) / 2), y: Math.round(pageR.top + 260) };
+    });
+    await p.mouse.click(marginPt.x, marginPt.y);
+    await p.waitForSelector('.desk-panel.pp-toc[hidden]', { state: 'attached', timeout: 5000 });
+    const afterMargin = await caretLine(p);
+    equal(afterMargin.head, beforeMargin.head, 'blank margin press beside Contents preserves prior caret');
+
+    await p.close();
+  }),
 ]);

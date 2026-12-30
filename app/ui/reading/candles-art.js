@@ -2915,6 +2915,88 @@ function drawBookAndUnburntWax(ctx, themeId, book, pal, bookColorStr, u, foreEdg
       for (let y = book.waxBaseY - 14 * u; y > uy0 + coneH + 6 * u; y -= 16 * u) {
         ctx.beginPath(); ctx.moveTo(ux0 + book.waxW * 0.64, y); ctx.lineTo(ux0 + book.waxW, y); ctx.stroke();
       }
+    } else if (themeId === 'fairsheet') {
+      // FAIR SHEET: Admiralty bathymetric sounding-pole taper with graduated shoal bands, minute ticks & brass collar.
+      const vellum = pal.isDark ? [30, 52, 68] : [244, 241, 224];
+      const shoalBand = pal.isDark ? mixRgb(pal.shoal, [42, 92, 114], 0.52) : mixRgb(pal.shoal2, pal.shoal, 0.45);
+      const landTint = pal.isDark ? [154, 128, 72] : [224, 194, 124];
+      const ug = ctx.createLinearGradient(ux0, 0, ux0 + book.waxW, 0);
+      ug.addColorStop(0, rgbStr(mixRgb(vellum, pal.ink, 0.08), 1));
+      ug.addColorStop(0.32, rgbStr(mixRgb(vellum, [255, 255, 250], pal.isDark ? 0.14 : 0.45), 1));
+      ug.addColorStop(1, rgbStr(mixRgb(vellum, pal.ink, pal.isDark ? 0.32 : 0.18), 1));
+      ctx.fillStyle = ug;
+      ctx.fillRect(ux0, uy0, book.waxW, book.waxH);
+
+      // Alternating Admiralty shoal fathom bands
+      const bandH = Math.max(10, 14 * u);
+      for (let idx = 0, y = book.waxBaseY - bandH; y > uy0 + coneH + 2; y -= bandH, idx++) {
+        if (idx % 2 === 1) {
+          ctx.fillStyle = rgbStr(shoalBand, pal.isDark ? 0.52 : 0.62);
+          ctx.fillRect(ux0, y, book.waxW, bandH);
+        }
+        ctx.strokeStyle = rgbStr(pal.isob, pal.isDark ? 0.55 : 0.65);
+        ctx.lineWidth = 0.8 * u;
+        ctx.beginPath(); ctx.moveTo(ux0, y); ctx.lineTo(ux0 + book.waxW, y); ctx.stroke();
+      }
+      // Brass sounding collar near the foot
+      const colH = Math.max(6, Math.min(10 * u, book.waxH * 0.1));
+      const colY = book.waxBaseY - colH - 4 * u;
+      if (book.waxH > 36 * u) {
+        ctx.fillStyle = rgbStr(landTint, pal.isDark ? 0.72 : 0.82);
+        ctx.fillRect(ux0, colY, book.waxW, colH);
+        ctx.strokeStyle = rgbStr(pal.ink, 0.72);
+        ctx.lineWidth = 0.9 * u;
+        ctx.beginPath();
+        ctx.moveTo(ux0, colY); ctx.lineTo(ux0 + book.waxW, colY);
+        ctx.moveTo(ux0, colY + colH); ctx.lineTo(ux0 + book.waxW, colY + colH);
+        ctx.stroke();
+      }
+      // Graduated minute-scale sounding ticks along both margins
+      ctx.strokeStyle = rgbStr(pal.ink, pal.isDark ? 0.62 : 0.56);
+      ctx.lineWidth = 0.85 * u;
+      let tIdx = 0;
+      for (let y = book.waxBaseY - 8 * u; y > uy0 + coneH + 4 * u; y -= 7 * u, tIdx++) {
+        const len = (tIdx % 4 === 0 ? 0.3 : 0.16) * book.waxW;
+        ctx.beginPath();
+        ctx.moveTo(ux0, y); ctx.lineTo(ux0 + len, y);
+        ctx.moveTo(ux0 + book.waxW - len, y); ctx.lineTo(ux0 + book.waxW, y);
+        ctx.stroke();
+      }
+    } else if (themeId === 'glossa') {
+      // GLOSSA: Swiss-Talmudic ruled manuscript taper with nested double column hairlines & Wuxing vermilion rubric band.
+      const vellum = pal.isDark ? [44, 41, 36] : [245, 241, 230];
+      const ug = ctx.createLinearGradient(ux0, 0, ux0 + book.waxW, 0);
+      ug.addColorStop(0, rgbStr(mixRgb(vellum, pal.ink, 0.08), 1));
+      ug.addColorStop(0.32, rgbStr(mixRgb(vellum, [255, 253, 246], pal.isDark ? 0.1 : 0.45), 1));
+      ug.addColorStop(1, rgbStr(mixRgb(vellum, pal.ink, pal.isDark ? 0.3 : 0.16), 1));
+      ctx.fillStyle = ug;
+      ctx.fillRect(ux0, uy0, book.waxW, book.waxH);
+
+      // Horizontal manuscript line rulings
+      ctx.strokeStyle = rgbStr(pal.rule, pal.isDark ? 0.45 : 0.55);
+      ctx.lineWidth = 0.75 * u;
+      for (let y = book.waxBaseY - 10 * u; y > uy0 + coneH + 4 * u; y -= 9 * u) {
+        ctx.beginPath(); ctx.moveTo(ux0 + 3 * u, y); ctx.lineTo(ux0 + book.waxW - 3 * u, y); ctx.stroke();
+      }
+      // Nested double vertical Talmudic commentary column hairlines
+      ctx.strokeStyle = rgbStr(pal.ink, pal.isDark ? 0.48 : 0.44);
+      ctx.lineWidth = 0.85 * u;
+      for (const xOff of [4 * u, 6.5 * u, book.waxW - 6.5 * u, book.waxW - 4 * u]) {
+        ctx.beginPath(); ctx.moveTo(ux0 + xOff, uy0 + coneH); ctx.lineTo(ux0 + xOff, book.waxBaseY); ctx.stroke();
+      }
+      // Quiet Wuxing vermilion rubric band near the foot
+      const bandH = Math.max(5, Math.min(9 * u, book.waxH * 0.09));
+      const bandY = book.waxBaseY - bandH - 6 * u;
+      if (book.waxH > 36 * u) {
+        ctx.fillStyle = rgbStr(pal.accent, pal.isDark ? 0.78 : 0.82);
+        ctx.fillRect(ux0, bandY, book.waxW, bandH);
+        ctx.strokeStyle = rgbStr(pal.ink, 0.55);
+        ctx.lineWidth = 0.8 * u;
+        ctx.beginPath();
+        ctx.moveTo(ux0, bandY); ctx.lineTo(ux0 + book.waxW, bandY);
+        ctx.moveTo(ux0, bandY + bandH); ctx.lineTo(ux0 + book.waxW, bandY + bandH);
+        ctx.stroke();
+      }
     } else {
       const ug = ctx.createLinearGradient(ux0, 0, ux0 + book.waxW, 0);
       const rawA = pal.isDark ? mixRgb(pal.unburnt, [255, 252, 246], 0.16) : mixRgb(pal.unburnt, [255, 255, 252], 0.58);

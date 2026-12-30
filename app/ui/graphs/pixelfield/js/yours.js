@@ -4,7 +4,7 @@
 const HEADING = '"Tiny5", "Departure Mono", monospace';
 const HAND = '"La Belle Aurore", "Redaction", cursive';
 const HAS_TINY5 = /^[ -~\u00a0-\u0182\u0218-\u021b\u1e00-\u1e95\u1e9e\u2013\u2014\u2018-\u201a\u201c-\u201e\u2020\u2022\u2026\u2032\u2033\u2039\u203a\u20ac\u2122\u2191\u2193]*$/;
-const dprOf = () => Math.min(devicePixelRatio || 1, 2);
+const dprOf = () => Math.min((typeof devicePixelRatio === 'number' && devicePixelRatio) || 1, 2);
 function scaleFor(text, px) {
   const dpr = dprOf(), nfc = text.normalize('NFC');
   if (HAS_TINY5.test(nfc)) {
@@ -145,19 +145,22 @@ export const page = ({ eye, clouds, sea, ink, bring, lies, plot = () => null, fo
           if (yy < minY) minY = yy; if (yy > maxY) maxY = yy;
         }
       }
-      if (maxX < minX) { minX = 0; maxX = 0; minY = 0; maxY = 0; }
-      const pad = 1, x0 = Math.max(0, minX - pad), y0 = Math.max(0, minY - pad);
-      const ow = Math.min(rawW - x0, maxX - x0 + 1 + pad), oh = Math.min(rawH - y0, maxY - y0 + 1 + pad);
-      c = document.createElement('canvas'); c.width = Math.max(1, ow); c.height = Math.max(1, oh);
-      const o = c.getContext('2d'), img = o.createImageData(c.width, c.height), out = img.data;
-      for (let yy = 0; yy < c.height; yy++) for (let xx = 0; xx < c.width; xx++) {
-        const si = ((yy + y0) * rawW + (xx + x0)) * 4;
-        if (d[si + 3] >= thresh) {
-          const di = (yy * c.width + xx) * 4;
-          out[di] = d[si]; out[di + 1] = d[si + 1]; out[di + 2] = d[si + 2]; out[di + 3] = 255;
+      if (maxX < minX) {
+        c = tmp;
+      } else {
+        const pad = 1, x0 = Math.max(0, minX - pad), y0 = Math.max(0, minY - pad);
+        const ow = Math.min(rawW - x0, maxX - x0 + 1 + pad), oh = Math.min(rawH - y0, maxY - y0 + 1 + pad);
+        c = document.createElement('canvas'); c.width = Math.max(1, ow); c.height = Math.max(1, oh);
+        const o = c.getContext('2d'), img = o.createImageData(c.width, c.height), out = img.data;
+        for (let yy = 0; yy < c.height; yy++) for (let xx = 0; xx < c.width; xx++) {
+          const si = ((yy + y0) * rawW + (xx + x0)) * 4;
+          if (d[si + 3] >= thresh) {
+            const di = (yy * c.width + xx) * 4;
+            out[di] = d[si]; out[di + 1] = d[si + 1]; out[di + 2] = d[si + 2]; out[di + 3] = 255;
+          }
         }
+        o.putImageData(img, 0, 0);
       }
-      o.putImageData(img, 0, 0);
       if (plates.size > 120) plates.clear();
       plates.set(key, c);
     }
@@ -183,7 +186,7 @@ export const page = ({ eye, clouds, sea, ink, bring, lies, plot = () => null, fo
     },
     dots(pen, shade) {
       if (!view) return; const u = unit * view.z, tall = Math.max(1, u * 0.62), read = u >= 7.5; pen.fillStyle = ink().ink; if (read) { pen.font = this.font(u * 1.5); pen.textBaseline = 'middle'; }
-      const g = devicePixelRatio || 1, snap = (v) => Math.round(v * g) / g;
+      const g = (typeof devicePixelRatio === 'number' && devicePixelRatio) || 1, snap = (v) => Math.round(v * g) / g;
       for (let k = 0; k < count; k++) {
         if (!seen[k]) continue; pen.globalAlpha = shade(k);
         if (read) pen.fillText(notes.title(k), x[k] - r[k], y[k], 2 * r[k] + 1); else pen.fillRect(snap(x[k] - r[k]), snap(y[k] - tall / 2), Math.max(1.5, snap(2 * r[k])), Math.max(1 / g, snap(tall)));

@@ -57,8 +57,9 @@ async function under(archiveDir, ref, load) {
   const a = annotations.find((x) => x.id === id); if (a) return both([a.note || ''], a.quote);
   const day = memories.find((x) => x.id === id); if (day) return both([day.title || '', paragraphs(day.text), ...(day.turns || []).map((t) => t?.text || '')]);
   const ms = manuscripts.find((x) => x.id === id.split('/')[0]), chapter = (c) => [c.title || '', c.summary || '', paragraphs(c.text)]; if (!ms) return null;
-  if (!id.includes('/')) return both([ms.title || '', paragraphs(ms.premise), paragraphs(ms.synopsis), ...(ms.chapters || []).flatMap(chapter)]);
-  const c = ms.chapters?.find((x) => x.id === id); return c ? both(chapter(c)) : null;
+  const msAll = [ms.title || '', paragraphs(ms.premise), paragraphs(ms.synopsis), ...(ms.chapters || []).flatMap(chapter)];
+  if (!id.includes('/')) return both(msAll);
+  const c = ms.chapters?.find((x) => x.id === id); return c ? { ...both(chapter(c)), scopeKey: ms.id, scope: msAll.map(given).join('\n\n') } : null;
 }
 const once = (archiveDir) => { let all; return () => (all ||= import('../archive.mjs').then(({ loadArchive }) => loadArchive(archiveDir, { includeBlocks: false, includeTexts: false }))); };
 /**
@@ -100,16 +101,69 @@ export async function stillQuoted(archiveDir, entries) {
   };
   return (await Promise.all(entries.map(one))).filter(Boolean);
 }
+// Chinese, Japanese, Thai and their neighbours write without spaces: there a word is not seen, so four signs in a row stand for one.
+const RUN = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}][\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}\p{M}ー]+/gu;
+const runsOf = (s) => (flat(s).match(RUN) || []).flatMap((run) => { const c = [...run]; return c.length < 5 ? [run] : c.slice(3).map((_, i) => c.slice(i, i + 4).join('')); });
+// A colon continues the sentence rather than ending it, and a thousands comma inside a number is part of the same number.
+const normNums = (s) => flat(s).replace(/(?<=\d),(?=\d{3}(?!\d))/g, '');
+const wordsWithNums = (s) => normNums(s).toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+const sentencesOf = (s) => String(s || '').split(/[.!?;\n。！？；]+/).filter((x) => x.trim());
+const SMALL_WORDS = new Set(`a an the and or but nor yet so for of in on at to from by with without into onto upon over under above below between among through across against about after before during since until till while whereas although though because if unless than as that which who whom whose what where when why how this these those it its itself he him his himself she her hers herself they them their theirs themselves we us our ours ourselves you your yours yourself yourselves i me my mine myself be am is are was were been being have has had having do does did doing done will would shall should can cannot could may might must ought not no none nothing neither either all any some each every both few many much more most less least enough other another such same own very too quite rather just only even still also again here there now then soon already ever never always often sometimes once twice`.split(/\s+/));
+const BARE_COPULA = new Set('i he she it they we you am is are was were be been being has have had'.split(' '));
+// Everyday words of writing, revision and atmosphere that often stand alone in a note to yourself ("%%pacing%%", "%%weather%%").
+const WRITING_WORDS = new Set(`check checks checked checking slow slower slowest fast faster fastest quick quicker quickly maybe perhaps probably possibly pacing pace rhythm beat beats pause pauses tighten tighter trim cut cuts cutting delete remove drop shorten lengthen condense expand develop deepen sharpen soften smooth polish revise revision rewrite rework edit edited editing draft drafts scene scenes chapter chapters paragraph paragraphs sentence sentences line lines dialogue monologue voice tone mood tension stakes hook opening ending beginning middle climax resolution transition transitions bridge echo echoes echoed repeat repeats repeated repeating repetitive redundant timeline chronology sequence order continuity consistency logic motivation character characters backstory exposition subtext foreshadow foreshadowing setup payoff motif theme themes arc pov tense perspective viewpoint aloud read reading reread say saying tell telling show showing ask asked asking answer answers question questions clarify clear clearer unclear vague awkward clunky wordy flat weak weaker strong stronger rough stale cliche cliché rushed drag drags dragging detail details sensory describe description imagery image metaphor simile setting atmosphere weather rain wind snow sun cold warm heat light dark shadow smell smells sound sounds sight taste touch texture color colour verify confirm research fact facts date dates age ages name names spelling grammar punctuation comma dash verb verbs adverb adverbs adjective adjectives noun nouns note notes todo revisit rethink reconsider rephrase reword recast reorganize reorder restructure move moved merge split keep add added adding insert include omit avoid watch beware careful remember forget try fix fixed fixing change changes changed update mention explain better worse good bad great little small big large long short old new young high low deep wide close near far full empty quiet loud calm plain simple strange odd weird`.split(/\s+/));
+const RARE_LIMIT = 5;
+function scopeWordCounts(it, load) {
+  if (!it.scope) return null;
+  if (it.scopeKey && load._scopeCounts?.has(it.scopeKey)) return load._scopeCounts.get(it.scopeKey);
+  const counts = new Map();
+  for (const w of wordsWithNums(it.scope)) counts.set(w, (counts.get(w) || 0) + 1);
+  if (it.scopeKey) { (load._scopeCounts ||= new Map()).set(it.scopeKey, counts); }
+  return counts;
+}
+/** The archive, read once for everything that is looked up together. */
+export const readOnce = (archiveDir) => once(archiveDir);
 /**
- * Whether something said earlier about a note or a draft tells what stands only in a note to yourself there by now: three words
- * of it in a row, or a name or a number that is nowhere else in it. A single plain word is not enough: it may be anybody's.
+ * Whether something said earlier about a note or a draft tells what stands only in a note to yourself there by now: three words of it
+ * in a row, a name or a number that is nowhere else in it, or most of what one of its sentences says in other words. A single plain word
+ * counts only when the note is just that word (or a bare copula around it), it is rare in this book or manuscript, and it is not an
+ * everyday word about writing.
  */
-export async function tellsWithheld(archiveDir, ref, said) {
-  const it = await under(archiveDir, String(ref || ''), once(archiveDir)); if (!it || !marked(it.raw)) return false;
-  const inOpen = wordsOf(it.open), open = new Set(inOpen), rows = (list) => list.slice(2).map((_, i) => list.slice(i, i + 3).join(' ')), openRows = new Set(rows(inOpen)), held = placesOf(it.raw).map(([from, to]) => it.raw.slice(from, to));
-  const inRow = new Set(held.flatMap((x) => rows(wordsOf(x))).filter((x) => !openRows.has(x)));
-  const names = new Set(held.flatMap((x) => flat(x).match(/[\p{L}\p{N}]+/gu) || []).filter((w) => /[\p{Lu}\p{N}]/u.test(w)).map((w) => w.toLowerCase()).filter((w) => w.length > 2 && !open.has(w) && !STOP_WORDS.has(w)));
-  return [].concat(said).some((s) => { const list = wordsOf(s); return list.some((w) => names.has(w)) || rows(list).some((x) => inRow.has(x)); });
+export async function tellsWithheld(archiveDir, ref, said, load = once(archiveDir)) {
+  const it = await under(archiveDir, String(ref || ''), load); if (!it || !marked(it.raw)) return false;
+  const inOpen = wordsWithNums(it.open), open = new Set(inOpen), rows = (list) => list.slice(2).map((_, i) => list.slice(i, i + 3).join(' ')), openRows = new Set(rows(inOpen)), held = placesOf(it.raw).map(([from, to]) => it.raw.slice(from, to));
+  const inRow = new Set(held.flatMap((x) => rows(wordsWithNums(x))).filter((x) => !openRows.has(x))), own = (w) => !open.has(w) && !SMALL_WORDS.has(w) && !w.match(RUN), openText = flat(it.open);
+  const scopeCounts = scopeWordCounts(it, load);
+  const names = new Set();
+  for (const sent of held.flatMap(sentencesOf)) {
+    const toks = normNums(sent).match(/[\p{L}\p{N}]+/gu) || [];
+    toks.forEach((tok, i) => {
+      const low = tok.toLowerCase();
+      if (low.length <= 1 || !own(low)) return;
+      if (/\p{N}/u.test(tok)) { names.add(low); return; }
+      if (!/\p{Lu}/u.test(tok)) return;
+      if (i === 0 && (WRITING_WORDS.has(low) || STOP_WORDS.has(low))) return;
+      names.add(low);
+    });
+  }
+  const runs = [...new Set(held.flatMap(runsOf))].filter((x) => !openText.includes(x));
+  const phrases = [];
+  for (const sent of held.flatMap(sentencesOf)) {
+    const all = wordsWithNums(sent);
+    const p = [...new Set(all)].filter((w) => w.length > 2 && own(w));
+    if (p.length >= 2) {
+      phrases.push(p);
+    } else if (p.length === 1) {
+      const w = p[0];
+      const loneOrCopula = all.length === 1 || (all.length <= 3 && all.every((t) => t === w || BARE_COPULA.has(t)));
+      const rare = (scopeCounts?.get(w) || 0) < RARE_LIMIT;
+      if (loneOrCopula && w.length >= 4 && !WRITING_WORDS.has(w) && rare) phrases.push(p);
+    }
+  }
+  return [].concat(said).some((s) => {
+    const list = wordsWithNums(s), text = flat(s); if (list.some((w) => names.has(w)) || rows(list).some((x) => inRow.has(x)) || runs.some((x) => text.includes(x))) return true;
+    return sentencesOf(s).some((one) => { const has = new Set(wordsWithNums(one)); return phrases.some((p) => p.filter((w) => has.has(w)).length >= Math.min(3, Math.ceil(p.length * 2 / 3))); });
+  });
 }
 /** What a page says of itself, its titles and the words chosen on it, as an agent is told it. */
 export const saidByPage = (x) => (typeof x === 'string' ? given(x) : Array.isArray(x) ? x.map(saidByPage) : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, saidByPage(v)])) : x);
