@@ -9,7 +9,7 @@ html:not([data-nav="left"]) :is(#rail-fold, #rail-here, #rail-corner, #rail-edge
 
 /* ---------- Base left column geometry ---------- */
 html[data-nav="left"] {
-  --rail-w: min(42vw, max(calc(256 * var(--u)), 16rem));
+  --rail-w: min(42vw, max(calc(272 * var(--u)), 17rem));
   --bar-h: 0px;
 }
 /* Safe top band below macOS window buttons (x: 20..80, y: 26..40 -> 52px clears by 12px) when the left bar is folded or peeking. */
@@ -23,7 +23,7 @@ html.desktop-mac[data-nav="left"]:is([data-rail-folded="true"], [data-rail-peek=
 }
 @media (max-width: 1366px) {
   html[data-nav="left"] {
-    --rail-w: min(42vw, max(calc(244 * var(--u)), 15.25rem));
+    --rail-w: min(42vw, max(calc(256 * var(--u)), 16rem));
   }
 }
 
@@ -594,20 +594,17 @@ html[data-nav="left"] .rh-link:hover { color: inherit; text-decoration-color: va
 html[data-nav="left"] .rh-tabs {
   flex: none;
   display: flex;
-  flex-wrap: nowrap;
-  gap: 0 clamp(6px, 4cqi, 14px);
+  flex-wrap: wrap;
+  gap: calc(2 * var(--u)) clamp(5px, 2.2cqi, 11px);
   padding: 0 var(--rail-pad) var(--s-2);
   border-bottom: 1px solid color-mix(in srgb, currentColor 12%, transparent);
-  overflow-x: auto;
-  scrollbar-width: none;
 }
-html[data-nav="left"] .rh-tabs::-webkit-scrollbar { display: none; }
 html[data-nav="left"] .rh-tabs button {
   flex: none;
   white-space: nowrap;
-  font: var(--t-1)/calc(28 * var(--u)) var(--f-label);
+  font: var(--t-1)/calc(26 * var(--u)) var(--f-label);
   color: var(--soft);
-  min-height: calc(28 * var(--u));
+  min-height: calc(26 * var(--u));
 }
 html[data-nav="left"] .rh-tabs button[aria-selected="true"] {
   color: inherit;
