@@ -122,7 +122,7 @@ try {
   await runner.check('Reader link from Settings restores the exact spread, and theme changes apply cleanly', async () => {
     await wakeBar();
     await page.click('#to-settings');
-    await page.waitForSelector('.set-part');
+    await page.waitForSelector('.page.settings');
 
     await page.click('#places a[href="#reader"]');
     await page.waitForSelector('.book.reading-now.turned .blk');
@@ -133,7 +133,7 @@ try {
     // Now switch theme in Settings while Reader is suspended, then return to Reader
     await wakeBar();
     await page.click('#to-settings');
-    await page.waitForSelector('.set-part');
+    await page.waitForSelector('.page.settings');
     await page.evaluate(async () => {
       const { setTheme } = await import('/ui/js/themes.js');
       setTheme('mordant');
