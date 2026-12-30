@@ -17,14 +17,28 @@ function syncBrimFade(m) {
 }
 
 /** What stands beside the page is brought into sight, where its margin holds more than the page and scrolls. */
-export function bring(el, { caret = false } = {}) {
+export function bring(el, { caret = false, onlyIfOut = false } = {}) {
   const m = el.parentElement; if (!m?.classList.contains('brim')) return;
   const z = m.currentCSSZoom || 1 /* of the margin that is scrolled, not of the note in it, which is drawn larger on a large screen */;
   const r = el.getBoundingClientRect(), b = m.getBoundingClientRect();
   const pad = Math.round(14 * z);
+  if (onlyIfOut) {
+    const sel = getSelection();
+    const range = sel && sel.rangeCount && el.contains(sel.focusNode) ? sel.getRangeAt(0) : null;
+    const cr = range ? (range.getClientRects()[0] || range.getBoundingClientRect()) : null;
+    const hasCaret = Boolean(cr && (cr.height > 0 || cr.bottom > 0));
+    if (!hasCaret) return;
+    if (cr.top >= b.top && cr.bottom <= b.bottom) return;
+    const over = Math.min(0, cr.top - (b.top + pad));
+    const under = Math.max(0, cr.bottom - (b.bottom - pad));
+    if (over || under) m.scrollTop += (over || under) / z;
+    syncBrimFade(m);
+    return;
+  }
   if (caret && r.height > b.height - 2 * pad) {
     const sel = getSelection();
-    const cr = sel && sel.rangeCount && el.contains(sel.focusNode) ? sel.getRangeAt(0).getBoundingClientRect() : null;
+    const range = sel && sel.rangeCount && el.contains(sel.focusNode) ? sel.getRangeAt(0) : null;
+    const cr = range ? (range.getClientRects()[0] || range.getBoundingClientRect()) : null;
     const hasCaret = Boolean(cr && (cr.height || cr.bottom));
     const nearEnd = !hasCaret || (r.bottom - cr.bottom) < 64 * z;
     const targetTop = hasCaret ? cr.top : r.bottom - 24 * z;
