@@ -41,7 +41,9 @@ try {
     const dir = path.join(noteRoot, folder);
     await fsp.mkdir(dir, { recursive: true });
     for (const title of titles) {
-      const linkLine = folder === 'Quarry' && title === 'Slate Ledge' ? 'Connected to [[Salt Bridge]] by road.' : 'Field notes.';
+      const linkLine = folder === 'Quarry' && title === 'Slate Ledge'
+        ? 'The limestone haulage road runs south from the upper quarry ridge toward [[Salt Bridge]] beside the old tidal sluice gate.'
+        : 'These quiet field notes record seasonal survey bearings along the limestone ridge and the lower drainage ditch.';
       await fsp.writeFile(
         path.join(dir, `${title}.md`),
         `---\ntitle: "${title}"\n---\n\n# ${title}\n\n${linkLine}\n`,
@@ -233,8 +235,21 @@ try {
       await page.locator('.gc .gc-words.arrived').waitFor({ state: 'visible', timeout: 5000 });
       const yAfter = await page.locator('.gc .gc-ties button').first().evaluate(el => el.getBoundingClientRect().y);
       const arrivedText = await page.locator('.gc .gc-words').textContent();
-      assert.ok(arrivedText && arrivedText.includes('Connected to'), 'first passage must fade in');
+      assert.ok(arrivedText && arrivedText.includes('limestone haulage road'), 'first passage must fade in');
       assert.ok(Math.abs(yAfter - yFirst) < 0.5, `first link y must not shift when words arrive: before=${yFirst}, after=${yAfter}`);
+
+      // Also verify fast fetch (< 250 ms): words are already present on first paint with zero shift
+      await page.unroute('**/api/notes/file*');
+      await page.keyboard.press('Escape');
+      await page.locator('.gc').waitFor({ state: 'hidden', timeout: 3000 });
+      await f.locator('#gl').click({ position: { x: slatePos.x, y: slatePos.y } });
+      await page.locator('.gc:not([hidden]) .gc-ties button').first().waitFor({ state: 'visible', timeout: 6000 });
+      const fastText = await page.locator('.gc .gc-words').textContent();
+      const yFast1 = await page.locator('.gc .gc-ties button').first().evaluate(el => el.getBoundingClientRect().y);
+      assert.ok(fastText && fastText.includes('limestone haulage road'), 'fast fetch must show words on first paint');
+      await page.waitForTimeout(300);
+      const yFast2 = await page.locator('.gc .gc-ties button').first().evaluate(el => el.getBoundingClientRect().y);
+      assert.ok(Math.abs(yFast2 - yFast1) < 0.5, `fast fetch first link y must stay identical: ${yFast1} vs ${yFast2}`);
     } finally {
       await ctx.close();
     }
