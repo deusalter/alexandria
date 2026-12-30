@@ -11,7 +11,6 @@ import { rulesChanged } from '../memory/rules-changed.mjs';
 import { originalsOfNote } from '../sync/pages.mjs';
 import { readRules, withRules } from '../sync/rules.mjs';
 import { writeArchiveSettingsMark } from '../sync/archive-meta.mjs';
-import { isSharedArchive } from '../sync/shared.mjs';
 import { byName, closedBy, isOfTwo, looseRef, onDisk, openedName, renameFirst, restOf, sameName, wholeRef } from './same-name.mjs';
 
 const EXCLUSIONS_REL = ['privacy', 'exclusions.json'];
@@ -329,6 +328,7 @@ export async function setFoldersAgentAccess(archiveDir, entries) {
 
     const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
     await atomicWriteJson(filePath, next);
+    await writeArchiveSettingsMark(archiveDir, next.items.length).catch(() => {});
     rulesChanged.emit('change', archiveDir);
     return getNotesPrivacy(archiveDir);
   });
@@ -366,6 +366,7 @@ export async function closeNotesToCome(archiveDir, rels) {
     };
     if (!allow.length) delete next.allow;
     await atomicWriteJson(safeResolve(archiveDir, ...EXCLUSIONS_REL), next);
+    await writeArchiveSettingsMark(archiveDir, next.items.length).catch(() => {});
     rulesChanged.emit('change', archiveDir);
   });
 }
@@ -448,6 +449,7 @@ export async function setEntityAgentAccess(archiveDir, entries) {
 
     const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
     await atomicWriteJson(filePath, next);
+    await writeArchiveSettingsMark(archiveDir, next.items.length).catch(() => {});
     rulesChanged.emit('change', archiveDir);
     return next;
   });
@@ -459,6 +461,7 @@ async function writeRules(archiveDir, doc, items, allow) {
   if (JSON.stringify([next.items, next.allow]) === JSON.stringify([doc.items, doc.allow])) return;
   if (!allow.length) delete next.allow;
   await atomicWriteJson(safeResolve(archiveDir, ...EXCLUSIONS_REL), next);
+  await writeArchiveSettingsMark(archiveDir, next.items.length).catch(() => {});
   rulesChanged.emit('change', archiveDir);
 }
 
@@ -627,6 +630,7 @@ export async function closeAsBefore(archiveDir, fromRel, toRel, isFolder, was) {
     const next = { ...doc, version: 1, updated: new Date().toISOString(), items: items.sort((a, b) => a.ref.localeCompare(b.ref)), allow };
     if (!allow.length) delete next.allow;
     await atomicWriteJson(safeResolve(archiveDir, ...EXCLUSIONS_REL), next);
+    await writeArchiveSettingsMark(archiveDir, next.items.length).catch(() => {});
     rulesChanged.emit('change', archiveDir);
   });
 }
@@ -699,6 +703,7 @@ async function writeMoved(archiveDir, { items, allow, ...rest }) {
   const byRef = (a, b) => a.ref.localeCompare(b.ref);
   const next = { ...rest, version: 1, updated: new Date().toISOString(), items: [...items].sort(byRef), ...(allow.length ? { allow: [...allow].sort(byRef) } : {}) };
   await atomicWriteJson(safeResolve(archiveDir, ...EXCLUSIONS_REL), next);
+  await writeArchiveSettingsMark(archiveDir, next.items.length).catch(() => {});
   rulesChanged.emit('change', archiveDir);
 }
 
