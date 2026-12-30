@@ -3,7 +3,7 @@
 import { coverOf, h, onBoard, picture, scale, textZoom } from '../../js/theme-kit.js';
 import { Grow as G } from './grow.js';
 import { Wash } from './wash.js';
-import { beside, longest, plan, restOnRows, seenAt, spineTitle, standAgain, standAt } from '../../js/shelf-plan.js';
+import { longest, plan, restOnRows, seenAt, spineTitle, standAgain, standAt, verticalWalker } from '../../js/shelf-plan.js';
 import { runs } from '../../js/script.js';
 
 const INK = { day: { type: '#1f1b17', earth: '#4a2412' }, night: { type: '#6d5a48', earth: '#cdb48e' } }, PALE = '#f3eddd', DRY = { day: { ...INK.day, [PALE]: INK.day.type }, night: INK.night }; // on a board without its colour yet, pale lettering is dark too
@@ -477,9 +477,11 @@ export function shelf(el, ctx) {
       for (const [id, s] of shown) { const dim = isDim(id); s.it.classList.toggle('dim', dim); s.cv.classList.toggle('dim', dim); }
     }
   };
+  const walk = verticalWalker(() => p);
   el._update = (c) => {
     const was = now, same = c.all === was.all && c.groups === was.groups && c.preview === was.preview; const before = el._chosen;
     now = c; el._chosen = c.selected;
+    walk.sync(c.selected);
     if (!p) return;
     if (same && before === c.selected && c.matches === was.matches && c.bind && !c.first && sizeNow() === size) return;
     if (p.mode === 'case' && same) {
@@ -490,7 +492,7 @@ export function shelf(el, ctx) {
     } else draw();
   };
   el._chosen = ctx.selected;
-  el._beside = (id, by) => (p ? beside(p, id, by) : null);
+  el._beside = (id, by) => walk.step(id, by);
   el._rows = () => (p && p.mode === 'case' ? { p, rowH: p.rowH, over: p.over || 0 } : null);
 
   const ready = facesLoaded || !document.fonts ? Promise.resolve() : Promise.all(FACES.map((f) => document.fonts.load(f))).catch(() => {});

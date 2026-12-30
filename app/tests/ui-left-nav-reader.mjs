@@ -197,6 +197,7 @@ try {
       });
       assert.ok(typeGeo.tsL >= typeGeo.headR - 1, `Type sheet behind left bar (${c.theme} ${c.width}): ${JSON.stringify(typeGeo)}`);
       assert.ok(typeGeo.colL >= typeGeo.headR - 1, `Reading column shifted under left bar when Type opened (${c.theme} ${c.width}): ${JSON.stringify(typeGeo)}`);
+      assert.ok(typeGeo.colR <= typeGeo.tsL + 1, `Reading column overlapped Type sheet (${c.theme} ${c.width}): ${JSON.stringify(typeGeo)}`);
       await page.keyboard.press('Escape');
       await page.waitForSelector('.type-sheet', { state: 'hidden', timeout: 5000 });
     }

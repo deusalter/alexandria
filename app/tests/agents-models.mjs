@@ -158,6 +158,25 @@ await runner.check('createStreamParser captures CLI-reported model and returns n
   const p3 = createStreamParser('antigravity', () => {}, () => {});
   p3.handleLine(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: 'Ok.' } }));
   assert.equal(p3.getModel(), null, 'never guesses when CLI reports no model');
+
+  // Codex error after partial text marks end as failed, and empty turn.failed does not overwrite the better reason
+  const errs = [];
+  let keptErr = '';
+  const p2Err = createStreamParser('codex', () => {}, (msg, specific = true) => {
+    errs.push([msg, specific]);
+    if (!keptErr || (specific && !/^reconnecting/i.test(msg))) keptErr = msg;
+  });
+  p2Err.handleLine(JSON.stringify({ type: 'item.delta', delta: 'Half an answer' }));
+  p2Err.handleLine(JSON.stringify({ type: 'error', message: 'Hit your usage limit.' }));
+  p2Err.handleLine(JSON.stringify({ type: 'turn.failed' }));
+  assert.equal(p2Err.end(), 'failed');
+  assert.equal(keptErr, 'Hit your usage limit.', 'empty turn.failed must not overwrite earlier specific error');
+
+  // Antigravity error event after partial text marks end as failed
+  const p3Err = createStreamParser('antigravity', () => {}, () => {});
+  p3Err.handleLine(JSON.stringify({ event: 'step_update', step_update: { step_type: 'agent_response', text_delta: 'Half' } }));
+  p3Err.handleLine(JSON.stringify({ event: 'error', message: 'Stream dropped' }));
+  assert.equal(p3Err.end(), 'failed');
 });
 
 await runner.check('classifyCliError classifies unavailable model refusals separately from sign-out/quota', () => {

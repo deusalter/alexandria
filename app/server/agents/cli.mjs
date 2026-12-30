@@ -507,14 +507,42 @@ export async function listAgents(archiveDir = null, { force = false } = {}) {
   });
 }
 
+/** Format a reset timestamp: include month and day whenever it is more than 36 hours away. */
+function formatBackDate(d) {
+  const far = Math.abs(d.getTime() - Date.now()) >= 36 * 3600 * 1000;
+  if (far) {
+    return `on ${d.toLocaleString('en', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`;
+  }
+  return `at ${d.toLocaleString('en', { weekday: 'short', hour: 'numeric', minute: '2-digit' })}`;
+}
+
 /** When an agent that has reached its limit is there again, if it says so: " It is back at 8pm." */
 function backWhen(said) {
   const stamp = /\blimit[^|\n]*\|(\d{10})\b/i.exec(said);
-  if (stamp) return ` It is back at ${new Date(Number(stamp[1]) * 1000).toLocaleString('en', { weekday: 'short', hour: 'numeric', minute: '2-digit' })}.`;
-  const [, how = '', when = ''] = /\b(?:resets?|(?:try|available) again)\b:?\s+(at |in |on |after )?([\w][\w:, ]{0,40})/i.exec(said) || [];
+  if (stamp) return ` It is back ${formatBackDate(new Date(Number(stamp[1]) * 1000))}.`;
+  const iso = /\b(?:resets?|(?:try|available) again|until|after)\b[^0-9\n]{0,20}(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)/i.exec(said);
+  if (iso && Number.isFinite(Date.parse(iso[1]))) {
+    return ` It is back ${formatBackDate(new Date(iso[1]))}.`;
+  }
+  const [, how = '', rawWhen = ''] = /\b(?:resets?|(?:try|available) again)\b:?\s+(at |in |on |after )?([\w][\w.,: ]{0,44})/i.exec(said) || [];
+  const when = rawWhen
+    .replace(/\s+(?:or\b|visit\b|see\b|to\b|for\b|https?:)[\s\S]*$/i, '')
+    .replace(/(?<!\d)\.(?!\d)[\s\S]*$/, '')
+    .replace(/[\s,:.]+$/, '')
+    .trim();
   if (!/\d/.test(when)) return '';
   const word = how.trim().toLowerCase() || (/^\d+(?::\d\d)?\s*(?:[ap]m\b|$)/i.test(when) ? 'at' : /^[a-z]/i.test(when) ? 'on' : 'in');
-  return ` It is back ${word} ${when.trim().replace(/[\s,:]+$/, '').replace(/^(?:(\d+)h)?(\d+)m(?:\d+s)?$/, (_, h, m) => (h ? `${h} h ${m} min` : `${m} min`))}.`;
+  return ` It is back ${word} ${when.replace(/^(?:(\d+)h)?(\d+)m(?:\d+s)?$/, (_, h, m) => (h ? `${h} h ${m} min` : `${m} min`))}.`;
+}
+
+/** Harmless startup, progress, or runtime warning lines written to stderr during normal runs. */
+const HARMLESS_STDERR_LINE_RE = /^(?:\(node:\d+\)\s*(?:\[[^\]]+\]\s*)?(?:DeprecationWarning|ExperimentalWarning|MaxListenersExceededWarning)\b|\(Use `node --trace-warnings|Reading prompt from stdin\.{0,3}$|Loaded cached credentials\.?$|Using cached credentials\.?$|(?:warning|info|debug):)/i;
+
+function cleanStderrLines(stderr) {
+  return String(stderr || '')
+    .split(/\r?\n/)
+    .map((l) => l.replace(/\x1b\[[0-9;]*m/g, '').trim())
+    .filter((l) => l && !HARMLESS_STDERR_LINE_RE.test(l));
 }
 
 /** Whether what a program says of its own failure can be shown as it is: words, and no path, code or place in a script. */
@@ -543,7 +571,9 @@ export function classifyCliError(agentId, { installed = true, code = null, cliEr
     };
   }
 
-  const combined = `${cliError || ''}\n${stderr || ''}`.trim();
+  const stderrLines = cleanStderrLines(stderr);
+  const filteredStderr = stderrLines.join('\n');
+  const combined = `${cliError || ''}\n${filteredStderr}`.trim();
 
   if (
     /\bmodel_not_found\b|\b(?:unknown|invalid|unsupported)\s+model\b|model\b[^.\n]{0,80}\b(?:not found|does not exist|not available|not supported|not enabled|not allowed|unavailable|disallowed)\b|(?:not authorized|no access|does not have access|not included|not on your)[^.\n]{0,60}\bmodel\b/i.test(combined) ||
@@ -579,7 +609,23 @@ export function classifyCliError(agentId, { installed = true, code = null, cliEr
     };
   }
 
-  if (/(not logged in|login required|please log ?in|sign ?in|unauthori[sz]ed|\b401\b|invalid api key|authentication|auth(?:entication)? (?:failed|error|required)|expired token|credentials|oauth)/i.test(combined)) {
+  // Explicit auth/key failures win even if the message also mentions billing or credits.
+  if (/(not (?:logged|signed) in|login required|sign[\s-]?in (?:required|failed|expired|needed)|unauthori[sz]ed|\b401\b|(?:invalid|missing|expired) api key|api key (?:invalid|missing|expired|required|not (?:set|found))|auth(?:entication)? (?:failed|error|required)|expired token|(?:missing|invalid|expired|bad|no|failed to load|could not load) (?:cached )?credentials|credentials (?:missing|invalid|expired|not found|required|failed)|oauth (?:error|failed|expired|required|invalid))/i.test(combined)) {
+    return {
+      code: 'signed_out',
+      message: `${name} is signed out. ${LOGIN_HINT[agentId] || 'Sign in from a terminal and try again.'}`,
+    };
+  }
+
+  if (/(quota|rate[\s_-]?limit|\b429\b|too many requests|credit|billing|usage limit|limit reached|hit your [\w -]{0,20}limit|exhausted)/i.test(combined)) {
+    const back = backWhen(combined);
+    return {
+      code: 'quota',
+      message: `${name} has reached the limit of your plan.${back} ${back ? 'Try again then' : 'Try again later'}, or ask another agent.`,
+    };
+  }
+
+  if (/(please\s+(?:log ?in|sign ?in|authenticate)|\bsign[\s-]?in\b(?!\s+to\s+upgrade)|\blog[\s-]?in\b(?!\s+to\s+upgrade))/i.test(combined)) {
     return {
       code: 'signed_out',
       message: `${name} is signed out. ${LOGIN_HINT[agentId] || 'Sign in from a terminal and try again.'}`,
@@ -590,14 +636,6 @@ export function classifyCliError(agentId, { installed = true, code = null, cliEr
     return {
       code: 'busy',
       message: `${name} has too much to do at the moment. Try again in a few minutes, or ask another agent.`,
-    };
-  }
-
-  if (/(quota|rate[\s_-]?limit|\b429\b|too many requests|credit|billing|usage limit|limit reached|hit your [\w -]{0,20}limit|exhausted)/i.test(combined)) {
-    const back = backWhen(combined);
-    return {
-      code: 'quota',
-      message: `${name} has reached the limit of your plan.${back} ${back ? 'Try again then' : 'Try again later'}, or ask another agent.`,
     };
   }
 
@@ -615,16 +653,18 @@ export function classifyCliError(agentId, { installed = true, code = null, cliEr
     };
   }
 
+  const said = String(cliError || '').trim();
+  const plainStderr = stderrLines.find((l) => isPlain(l));
+
   if (brokeOff) {
-    return { code: 'broke_off', message: `${name} broke off before it had finished. Try again.` };
+    return {
+      code: 'broke_off',
+      message: (said && isPlain(said) && said) || `${name} broke off before it had finished. Try again.`,
+    };
   }
 
-  const said = String(cliError || '').trim();
   const cleanLine = (said && isPlain(said) && said) ||
-    String(stderr || '')
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .find((l) => l && !l.toLowerCase().startsWith('warning:') && isPlain(l)) ||
+    plainStderr ||
     (said || (code && code !== 0) ? `${name} stopped with an error. Try again, or ask another agent.` : `${name} returned an empty reply. Try again.`);
 
   return {
@@ -936,12 +976,12 @@ export function createStreamParser(agentId, onDelta, onCliError, onModel = null)
       } else if (obj.type === 'turn.completed') {
         end = 'whole';
       } else if (obj.type === 'error' || obj.type === 'turn.failed') {
-        if (obj.type === 'turn.failed') end = 'failed';
+        end = 'failed';
         const msg =
           (typeof obj.message === 'string' && obj.message.trim()) ||
           (typeof obj.error?.message === 'string' && obj.error.message.trim()) ||
-          'Codex returned an error.';
-        onCliError(msg);
+          '';
+        onCliError(msg || 'Codex returned an error.', Boolean(msg));
       }
       return;
     }
@@ -967,11 +1007,12 @@ export function createStreamParser(agentId, onDelta, onCliError, onModel = null)
           emit(r.response);
         }
       } else if (obj.event === 'error') {
+        end = 'failed';
         const msg =
           (typeof obj.error?.message === 'string' && obj.error.message.trim()) ||
           (typeof obj.message === 'string' && obj.message.trim()) ||
-          'Antigravity returned an error.';
-        onCliError(msg);
+          '';
+        onCliError(msg || 'Antigravity returned an error.', Boolean(msg));
       }
     }
   }
@@ -1245,9 +1286,9 @@ async function reply({
           // What goes wrong with one answer ends that answer, and never the app.
           try { onDelta(deltaText); } catch (err) { killProcessTree(child); detachChild(); finishReject(err); }
         },
-        (errMsg) => {
-          // The last says why: before it may stand that it tried again.
-          if (!cliError || !/^reconnecting/i.test(errMsg)) cliError = errMsg;
+        (errMsg, specific = true) => {
+          // The last specific error says why: an empty turn.failed or reconnecting notice never overwrites a better reason.
+          if (!cliError || (specific && !/^reconnecting/i.test(errMsg))) cliError = errMsg;
         },
         (reportedModel) => {
           if (settled || typeof onModel !== 'function') return;
@@ -1352,7 +1393,7 @@ async function reply({
         // It says itself whether it came to its end. When it ends without a word of that, half an answer is not a whole one.
         const brokeOff = parser.end() === 'failed' || (code !== 0 && parser.end() !== 'whole');
         if (!fullText.trim() || brokeOff) {
-          const info = classifyCliError(agent, { code, cliError, stderr: fullText.trim() ? '' : stderrBuf, brokeOff: ended || Boolean(fullText.trim()), model });
+          const info = classifyCliError(agent, { code, cliError, stderr: stderrBuf, brokeOff: ended || Boolean(fullText.trim()), model });
           const err = new Error(info.message);
           err.errorCode = info.code;
           err.partialText = fullText;

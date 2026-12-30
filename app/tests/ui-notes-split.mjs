@@ -218,6 +218,281 @@ try {
     await finishSplit(srv.archiveDir);
     assert.ok((await fs.readFile(path.join(notesDir, 'Harbour', 'Ref Two.md'), 'utf8')).includes('[[Beacon]]'));
   });
+
+  await runner.check('CRLF Windows line endings cut the exact chosen words both on the shown page and inside the editing box', async () => {
+    const crlfOriginal =
+      'One line.\r\n\r\nTwo line.\r\n\r\nThree line.\r\n\r\nAlpha beta gamma. Keep this part whole. Delta.\r\n';
+    await fs.writeFile(path.join(notesDir, 'Harbour', 'WinShown.md'), crlfOriginal, 'utf8');
+    await fs.writeFile(path.join(notesDir, 'Harbour', 'WinEdit.md'), crlfOriginal, 'utf8');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    await authenticateContext(ctx, srv);
+    const page = await ctx.newPage();
+
+    // (a) Shown page selection
+    await page.goto(`${srv.baseUrl}/#human-memory/n/${encodeURIComponent('Harbour/WinShown.md')}`, { waitUntil: 'domcontentloaded' });
+    const pShown = page.locator('.sheet .md-block', { hasText: 'Alpha beta gamma.' });
+    await pShown.waitFor({ state: 'visible', timeout: 10000 });
+    await pShown.evaluate(el => {
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      const tn = walker.nextNode();
+      const idx = tn.nodeValue.indexOf('Keep this part whole.');
+      const r = document.createRange();
+      r.setStart(tn, idx);
+      r.setEnd(tn, idx + 'Keep this part whole.'.length);
+      const sel = getSelection();
+      sel.removeAllRanges();
+      sel.addRange(r);
+    });
+    await pShown.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Make this a note of its own' }).click();
+    await page.locator('#toast button', { hasText: 'Step back' }).waitFor({ state: 'visible', timeout: 10000 });
+
+    const shownAfter = await fs.readFile(path.join(notesDir, 'Harbour', 'WinShown.md'), 'utf8');
+    assert.equal(
+      shownAfter,
+      'One line.\r\n\r\nTwo line.\r\n\r\nThree line.\r\n\r\nAlpha beta gamma. [[Keep this part whole]] Delta.\r\n',
+      `CRLF shown-page split cut wrong stretch:\n${JSON.stringify(shownAfter)}`,
+    );
+    const shownNew = await fs.readFile(path.join(notesDir, 'Harbour', 'Keep this part whole.md'), 'utf8');
+    assert.equal(shownNew, 'Keep this part whole.\r\n', `new note content mismatch: ${JSON.stringify(shownNew)}`);
+
+    // (b) Inside open .md-edit textarea
+    await page.goto(`${srv.baseUrl}/#human-memory/n/${encodeURIComponent('Harbour/WinEdit.md')}`, { waitUntil: 'domcontentloaded' });
+    const pEdit = page.locator('.sheet .md-block', { hasText: 'Alpha beta gamma.' });
+    await pEdit.click();
+    await page.locator('.sheet .md-edit:focus').waitFor({ state: 'visible', timeout: 5000 });
+    await page.evaluate(() => {
+      const box = document.querySelector('.sheet .md-edit');
+      const idx = box.value.indexOf('Keep this part whole.');
+      box.setSelectionRange(idx, idx + 'Keep this part whole.'.length);
+    });
+    await page.locator('.sheet .md-edit').click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Make this a note of its own' }).click();
+    await waitForCondition(async () => {
+      const t = await fs.readFile(path.join(notesDir, 'Harbour', 'WinEdit.md'), 'utf8');
+      return t.includes('[[Keep this part whole 2]]');
+    }, 10000);
+    const editAfter = await fs.readFile(path.join(notesDir, 'Harbour', 'WinEdit.md'), 'utf8');
+    assert.equal(
+      editAfter,
+      'One line.\r\n\r\nTwo line.\r\n\r\nThree line.\r\n\r\nAlpha beta gamma. [[Keep this part whole 2]] Delta.\r\n',
+      `CRLF edit-box split cut wrong stretch:\n${JSON.stringify(editAfter)}`,
+    );
+
+    await ctx.close();
+  });
+
+  await runner.check('typing right before Step back and typing while a split is in flight never lose words or make (yours) copies', async () => {
+    const srcText = '# Harbour Diary\n\nFirst paragraph stays.\n\n## Mooring\n\nTied at the eastern pier.\n\n## Weather\n\nSteady westerly breeze.\n';
+    await fs.writeFile(path.join(notesDir, 'Harbour', 'TypingStep.md'), srcText, 'utf8');
+    await fs.writeFile(path.join(notesDir, 'Harbour', 'SlowSplit.md'), srcText, 'utf8');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    await authenticateContext(ctx, srv);
+    const page = await ctx.newPage();
+
+    // (a) Type immediately after split, then click Step back without waiting for debounce.
+    await page.goto(`${srv.baseUrl}/#human-memory/n/${encodeURIComponent('Harbour/TypingStep.md')}`, { waitUntil: 'domcontentloaded' });
+    const hMoor = page.locator('.sheet .md-block.md-h', { hasText: 'Mooring' });
+    await hMoor.waitFor({ state: 'visible', timeout: 10000 });
+    await hMoor.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Make this a note of its own' }).click();
+    await hMoor.waitFor({ state: 'hidden', timeout: 10000 });
+
+    await page.locator('.sheet .md-block', { hasText: 'Steady westerly breeze.' }).click();
+    await page.locator('.sheet .md-edit:focus').waitFor({ state: 'visible', timeout: 5000 });
+    await page.keyboard.press('End');
+    await page.keyboard.type(' Added before step back.');
+    await page.locator('#toast button', { hasText: 'Step back' }).click();
+
+    await page.locator('.sheet .md-block.md-h', { hasText: 'Mooring' }).waitFor({ state: 'visible', timeout: 10000 });
+    await waitForCondition(async () => {
+      const disk = await fs.readFile(path.join(notesDir, 'Harbour', 'TypingStep.md'), 'utf8');
+      return disk.includes('## Mooring') && disk.includes('Added before step back.');
+    }, 10000);
+    const pageTextAfterBack = await page.locator('.sheet').innerText();
+    assert.ok(pageTextAfterBack.includes('Added before step back.'), 'typed sentence vanished from page after Step back');
+
+    // (b) Hold split response while user types (and saves) in another paragraph, then type again after response arrives.
+    let releaseSplit;
+    const heldSplit = new Promise(resolve => { releaseSplit = resolve; });
+    let splitReached;
+    const splitReachedPromise = new Promise(resolve => { splitReached = resolve; });
+
+    await page.route('**/api/notes/split', async route => {
+      const resp = await route.fetch();
+      const body = await resp.body();
+      splitReached();
+      await heldSplit;
+      await route.fulfill({ status: resp.status(), headers: resp.headers(), body });
+    });
+
+    await page.goto(`${srv.baseUrl}/#human-memory/n/${encodeURIComponent('Harbour/SlowSplit.md')}`, { waitUntil: 'domcontentloaded' });
+    const hSlow = page.locator('.sheet .md-block.md-h', { hasText: 'Mooring' });
+    await hSlow.waitFor({ state: 'visible', timeout: 10000 });
+    await hSlow.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Make this a note of its own' }).click();
+    await splitReachedPromise;
+
+    await page.locator('.sheet .md-block', { hasText: 'Steady westerly breeze.' }).click();
+    await page.locator('.sheet .md-edit:focus').waitFor({ state: 'visible', timeout: 5000 });
+    await page.keyboard.press('End');
+    await page.keyboard.type(' Typed during slow split.');
+    // Let the save fire and merge on disk while the split HTTP response is still held!
+    await waitForCondition(async () => {
+      const disk = await fs.readFile(path.join(notesDir, 'Harbour', 'SlowSplit.md'), 'utf8');
+      return disk.includes('Typed during slow split.');
+    }, 10000);
+
+    releaseSplit();
+    await page.locator('#toast button', { hasText: 'Step back' }).waitFor({ state: 'visible', timeout: 10000 });
+
+    const inEditor = await page.locator('.sheet').innerText() + ' ' + (await page.locator('.sheet .md-edit').inputValue().catch(() => ''));
+    assert.ok(inEditor.includes('Typed during slow split.'), `typed words disappeared when split answer arrived: ${inEditor}`);
+
+    // Type again in another paragraph — must save cleanly with ZERO "(yours)" copies!
+    await page.locator('.sheet .md-block', { hasText: 'First paragraph stays.' }).click();
+    await page.locator('.sheet .md-edit:focus').waitFor({ state: 'visible', timeout: 5000 });
+    await page.keyboard.press('End');
+    await page.keyboard.type(' And more after.');
+    await waitForCondition(async () => {
+      const disk = await fs.readFile(path.join(notesDir, 'Harbour', 'SlowSplit.md'), 'utf8');
+      return disk.includes('Typed during slow split.') && disk.includes('And more after.');
+    }, 10000);
+
+    const filesNow = await fs.readdir(path.join(notesDir, 'Harbour'));
+    assert.ok(!filesNow.some(f => f.includes('yours')), `unexpected (yours) copy created: ${filesNow.join(', ')}`);
+
+    await page.unroute('**/api/notes/split');
+    await ctx.close();
+  });
+
+  await runner.check('repeated headings keep links on the earlier heading, non-UTF-8 is refused, footnotes move or copy, and Step back merges edited linking notes', async () => {
+    // (a) Repeated heading: splitting Tomas's ## Notes must NOT rewrite [[Book#Notes]] or [[#Notes]] pointing to Mira's.
+    const bookText = [
+      '# Mira',
+      '',
+      'Jump to [[#Notes]].',
+      '',
+      '## Notes',
+      '',
+      'Mira notes stay here.',
+      '',
+      '# Tomas',
+      '',
+      '## Notes',
+      '',
+      'Tomas notes move out.',
+      '',
+    ].join('\n');
+    const readerText = 'Read [[Book#Notes]] for Mira.\n';
+    await fs.writeFile(path.join(notesDir, 'Harbour', 'Book.md'), bookText, 'utf8');
+    await fs.writeFile(path.join(notesDir, 'Harbour', 'BookRef.md'), readerText, 'utf8');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+
+    const secondStart = bookText.lastIndexOf('## Notes');
+    await splitNote(srv.archiveDir, {
+      path: 'Harbour/Book.md',
+      start: secondStart,
+      end: bookText.length,
+      title: 'Notes',
+      topHeading: 'Notes',
+    });
+    assert.equal(await fs.readFile(path.join(notesDir, 'Harbour', 'BookRef.md'), 'utf8'), readerText, 'link to Mira heading must not move to Tomas');
+    const bookAfter = await fs.readFile(path.join(notesDir, 'Harbour', 'Book.md'), 'utf8');
+    assert.ok(bookAfter.includes('Jump to [[#Notes]].'), `self-link to Mira heading must not move:\n${bookAfter}`);
+
+    // Now split Mira's (the first) ## Notes -> [[Book#Notes]] DOES follow it!
+    const miraStart = bookAfter.indexOf('## Notes');
+    const miraEnd = bookAfter.indexOf('\n\n# Tomas');
+    await splitNote(srv.archiveDir, {
+      path: 'Harbour/Book.md',
+      start: miraStart,
+      end: miraEnd,
+      title: 'Notes',
+      topHeading: 'Notes',
+    });
+    const refAfterMira = await fs.readFile(path.join(notesDir, 'Harbour', 'BookRef.md'), 'utf8');
+    assert.ok(refAfterMira.includes('[[Notes 2]]'), `link to Mira's heading should follow when Mira's heading moves:\n${refAfterMira}`);
+
+    // (b) Non-UTF-8 (Latin-1) file is refused with 422 and untouched on disk.
+    const latin1 = Buffer.from('Caf\xe9 by the pier.\n', 'latin1');
+    await fs.writeFile(path.join(notesDir, 'Harbour', 'Latin1.md'), latin1);
+    await assert.rejects(
+      splitNote(srv.archiveDir, { path: 'Harbour/Latin1.md', start: 0, end: 10, title: 'Cafe' }),
+      err => err.statusCode === 422,
+    );
+    assert.deepEqual(await fs.readFile(path.join(notesDir, 'Harbour', 'Latin1.md')), latin1, 'Latin-1 bytes must remain untouched');
+
+    // (c) Footnotes: [^1] only in moved section -> definition moves; [^2] in both -> definition is copied.
+    const fnText = [
+      '# Footnotes Note',
+      '',
+      'Opening with shared note[^2].',
+      '',
+      '## Extract',
+      '',
+      'Moved call[^1] and shared call[^2].',
+      '',
+      '[^1]: Definition only for Extract.',
+      '',
+      '[^2]: Shared definition for both.',
+      '',
+    ].join('\n');
+    await fs.writeFile(path.join(notesDir, 'Harbour', 'Footnotes.md'), fnText, 'utf8');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+
+    const fnStart = fnText.indexOf('## Extract');
+    const fnEnd = fnText.indexOf('\n\n[^1]:');
+    const fnRes = await splitNote(srv.archiveDir, {
+      path: 'Harbour/Footnotes.md',
+      start: fnStart,
+      end: fnEnd,
+      title: 'Extract',
+      topHeading: 'Extract',
+    });
+    const fnNew = await fs.readFile(path.join(notesDir, 'Harbour', 'Extract.md'), 'utf8');
+    const fnSrc = await fs.readFile(path.join(notesDir, 'Harbour', 'Footnotes.md'), 'utf8');
+    assert.ok(fnNew.includes('[^1]: Definition only for Extract.'), `[^1] def should move to new note:\n${fnNew}`);
+    assert.ok(fnNew.includes('[^2]: Shared definition for both.'), `[^2] def should copy to new note:\n${fnNew}`);
+    assert.ok(!fnSrc.includes('[^1]: Definition only for Extract.'), `[^1] def should leave source when all calls moved:\n${fnSrc}`);
+    assert.ok(fnSrc.includes('[^2]: Shared definition for both.'), `[^2] def should stay in source when a call remains:\n${fnSrc}`);
+
+    // (d) Step back with a linking note edited since split: its link turns back via mergeText AND keeps the edit!
+    const m2Src = '# Signals\n\n## Foghorn\n\nTwo blasts every minute.\n';
+    const m2Ref = 'See [[Signals#Foghorn]] in thick weather.\n\nOld footer line.\n';
+    await fs.writeFile(path.join(notesDir, 'Harbour', 'Signals.md'), m2Src, 'utf8');
+    await fs.writeFile(path.join(notesDir, 'Harbour', 'WatchCard.md'), m2Ref, 'utf8');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+
+    const m2Res = await splitNote(srv.archiveDir, {
+      path: 'Harbour/Signals.md',
+      start: m2Src.indexOf('## Foghorn'),
+      end: m2Src.length,
+      title: 'Foghorn',
+      topHeading: 'Foghorn',
+    });
+    const watchAfterSplit = await fs.readFile(path.join(notesDir, 'Harbour', 'WatchCard.md'), 'utf8');
+    assert.ok(watchAfterSplit.includes('[[Foghorn]]'));
+    // Edit another paragraph of WatchCard.md after the split!
+    await fs.writeFile(
+      path.join(notesDir, 'Harbour', 'WatchCard.md'),
+      watchAfterSplit.replace('Old footer line.', 'Edited footer line after split.'),
+      'utf8',
+    );
+    const { undoSplitNote } = await import('../server/notes/split.mjs');
+    await undoSplitNote(srv.archiveDir, m2Res.splitId);
+    const watchAfterUndo = await fs.readFile(path.join(notesDir, 'Harbour', 'WatchCard.md'), 'utf8');
+    assert.ok(
+      watchAfterUndo.includes('[[Signals#Foghorn]]') && watchAfterUndo.includes('Edited footer line after split.'),
+      `Step back should turn link back AND preserve edits in linking note:\n${watchAfterUndo}`,
+    );
+    // Avoid unused warning on fnRes
+    assert.ok(fnRes.splitId);
+  });
 } finally {
   await browser.close().catch(() => {});
   await srv.stop().catch(() => {});

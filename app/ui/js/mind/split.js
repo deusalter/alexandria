@@ -1,10 +1,12 @@
 /* Splitting a heading section or chosen passage out of a note into a new note of its own. */
 import { h } from '../dom.js';
 import { openMenu } from '../menu.js';
+import { plain } from './line-ends.js';
 import { blocksOf, headOf } from './markdown.js';
 
-/** Returns `{ start, end, title, topHeading }` for a heading block index in `src`, or null. */
-export function headingSlice(src, blockIdx) {
+/** Returns `{ start, end, title, topHeading }` in LF (`plain`) coordinates for a heading block index, or null. */
+export function headingSlice(srcRaw, blockIdx) {
+  const src = plain(srcRaw);
   const blocks = blocksOf(src);
   const b = blocks[blockIdx];
   if (!b || b.kind !== 'head') return null;
@@ -22,14 +24,14 @@ export function headingSlice(src, blockIdx) {
   };
 }
 
-/** Returns `{ start, end, title, topHeading }` for the current selection in `body`, or null. */
+/** Returns `{ start, end, title, topHeading }` in LF (`plain`) coordinates for the current selection in `body`, or null. */
 export function pickedSlice(body) {
   const picked = body.picked?.();
   if (!picked || picked.to <= picked.from) return null;
-  const src = body.text();
+  const src = plain(body.text());
   const raw = src.slice(picked.from, picked.to);
   if (!raw.trim()) return null;
-  const firstLine = raw.split(/\r?\n/).find(l => l.trim()) || '';
+  const firstLine = raw.split('\n').find(l => l.trim()) || '';
   const headingMatch = /^#{1,6}\s+(.+?)\s*#*\s*$/.exec(firstLine);
   const title = (headingMatch ? headingMatch[1] : firstLine.replace(/[*_`~[\]]/g, '').trim()).slice(0, 80).trim();
   return {

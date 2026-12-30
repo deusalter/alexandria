@@ -8,6 +8,8 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { carry, endsOf, plain, withEnds } from '../../ui/js/mind/line-ends.js';
+import { mergeText } from '../../ui/js/mind/merge.js';
 import {
   atomicWriteFile,
   atomicWriteJson,
@@ -37,11 +39,20 @@ import { getNote, trashPath, validateRelPath } from './store.mjs';
 
 const planOf = archiveDir => safeResolve(archiveDir, '.alexandria', 'note-split.json');
 const splitSnapshots = new Map();
+const strictUtf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 function httpError(statusCode, message) {
   const err = new Error(message);
   err.statusCode = statusCode;
   return err;
+}
+
+function decodeStrictUtf8(buf) {
+  try {
+    return { ok: true, text: strictUtf8.decode(buf) };
+  } catch {
+    return { ok: false, text: '' };
+  }
 }
 
 function sanitizeTitle(raw) {
@@ -63,6 +74,76 @@ function deriveTitle(slice, explicitTitle) {
       .find(l => l.trim()) || '';
   const cleaned = firstLine.replace(/^#{1,6}\s+/, '').replace(/[*_`~[\]]/g, '').trim();
   return sanitizeTitle(cleaned);
+}
+
+/** Finds markdown footnote definitions `[^id]: ...` outside fenced code blocks in LF text. */
+function findFootnoteDefs(plainText) {
+  const lines = plainText.split('\n');
+  const lineStarts = [];
+  let pos = 0;
+  for (const line of lines) {
+    lineStarts.push(pos);
+    pos += line.length + 1;
+  }
+  const defs = [];
+  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const fence = /^[ \t]{0,3}(`{3,}|~{3,})/.exec(line);
+    if (fence) {
+      if (!inFence) {
+        inFence = true;
+        fenceChar = fence[1][0];
+        fenceLen = fence[1].length;
+      } else if (fence[1][0] === fenceChar && fence[1].length >= fenceLen && /^[ \t]*$/.test(line.slice(fence[0].length))) {
+        inFence = false;
+      }
+      continue;
+    }
+    if (inFence) continue;
+    const m = /^\[\^([^\]\s]+)\]:/.exec(line);
+    if (!m) continue;
+    const id = m[1];
+    let last = i;
+    let j = i + 1;
+    while (j < lines.length) {
+      if (/^(?:[ \t]{2,}|\t)\S/.test(lines[j])) {
+        last = j;
+        j++;
+      } else if (/^[ \t]*$/.test(lines[j])) {
+        let k = j + 1;
+        while (k < lines.length && /^[ \t]*$/.test(lines[k])) k++;
+        if (k < lines.length && /^(?:[ \t]{2,}|\t)\S/.test(lines[k])) {
+          last = k;
+          j = k + 1;
+        } else {
+          break;
+        }
+      } else {
+        break;
+      }
+    }
+    const start = lineStarts[i];
+    const end = lineStarts[last] + lines[last].length;
+    defs.push({ id, key: id.toLowerCase(), start, end, text: plainText.slice(start, end) });
+    i = last;
+  }
+  return defs;
+}
+
+/** Collects lowercase footnote reference IDs `[^id]` (excluding `[^id]:` defs and code). */
+function findFootnoteCalls(plainText) {
+  const cleaned = plainText
+    .replace(/(^|\n)[ \t]{0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:\n[ \t]{0,3}\2[ \t]*(?=\n|$)|$)/g, '$1')
+    .replace(/`[^`\n]*`/g, '');
+  const out = new Set();
+  for (const m of cleaned.matchAll(/\[\^([^\]\s]+)\](?!:)/g)) {
+    out.add(m[1].toLowerCase());
+  }
+  return out;
 }
 
 /** Rewrites wikilinks/embeds in `content` that point to a moved heading or block ID of `sourcePath`. */
@@ -98,7 +179,6 @@ function rewriteMovedSectionLinks(content, filePath, { lookup, sourcePath, newLi
     if (!matched) continue;
 
     if (dropSubpath) {
-      // Replace target + `#heading` span up to `|` (or innerEnd) with just `newLinkTarget`
       const inner = text.slice(link.innerStart, link.innerEnd);
       const pipeIdx = link.alias != null ? inner.lastIndexOf('|') : -1;
       const replaceEnd = pipeIdx >= 0 ? link.innerStart + pipeIdx : link.innerEnd;
@@ -111,7 +191,6 @@ function rewriteMovedSectionLinks(content, filePath, { lookup, sourcePath, newLi
         replacement: leadWs + newLinkTarget + trailWs,
       });
     } else {
-      // Replace only the file target, keeping `#Subheading` or `#^block` and `|alias` intact
       const orig = text.slice(link.targetStart, link.targetEnd);
       const leadWs = orig.match(/^\s*/)[0];
       const trailWs = orig.match(/\s*$/)[0];
@@ -139,6 +218,18 @@ function safeNotify(archiveDir, relPaths) {
   } catch {}
 }
 
+/** Computes restored text for a linking note during undo (verbatim if unchanged, 3-way merged if edited since split). */
+function restoreRelinkText(curBuf, r) {
+  if (!curBuf) return null;
+  if (contentRevision(curBuf) === r.afterRev) return { beforeDisk: curBuf.toString('utf8'), restored: r.before };
+  const dec = decodeStrictUtf8(curBuf);
+  if (!dec.ok) return null;
+  if (r.after == null) return null;
+  const merged = mergeText(r.after, r.before, dec.text);
+  if (!merged || !merged.changed) return null;
+  return { beforeDisk: dec.text, restored: merged.text };
+}
+
 /** Completes or cleans up a split/undo interrupted by a server stop. Called on startup and before writes. */
 export async function finishSplit(archiveDir, { letGo = false, alreadyQueued = false } = {}) {
   const plan = await readJsonIfExists(planOf(archiveDir), null).catch(err => {
@@ -154,7 +245,6 @@ export async function finishSplit(archiveDir, { letGo = false, alreadyQueued = f
     const newAbs = at(plan.newPath);
     const srcAbs = at(plan.sourcePath);
     if (await isThere(newAbs)) {
-      // New note exists: finish shortening source note (if still at sourceBeforeRev) and updating relinks.
       try {
         await untilKept(async () => {
           const cur = await fs.readFile(srcAbs).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)));
@@ -190,16 +280,16 @@ export async function finishSplit(archiveDir, { letGo = false, alreadyQueued = f
     const srcAbs = at(plan.sourcePath);
     const newAbs = at(plan.newPath);
     const curSrc = await fs.readFile(srcAbs).catch(() => null);
-    if (curSrc && contentRevision(curSrc) === plan.sourceBeforeRev) {
-      // Source already restored: finish restoring relinks and trashing the split note.
+    if (curSrc && contentRevision(curSrc) === plan.sourceRestoredRev) {
       for (const r of plan.relinks || []) {
         try {
           await untilKept(async () => {
             const pAbs = at(r.path);
             const cur = await fs.readFile(pAbs).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)));
-            if (cur && contentRevision(cur) === r.afterRev) {
-              await atomicWriteFile(pAbs, r.before, 'utf8', {
-                lastLook: () => holdsNow(pAbs, cur.toString('utf8')),
+            const planBack = restoreRelinkText(cur, r);
+            if (planBack) {
+              await atomicWriteFile(pAbs, planBack.restored, 'utf8', {
+                lastLook: () => holdsNow(pAbs, planBack.beforeDisk),
               });
               touched.push(r.path);
             }
@@ -228,9 +318,9 @@ export async function finishSplit(archiveDir, { letGo = false, alreadyQueued = f
 }
 
 /**
- * Splits `[start, end)` from `sourcePathRaw` into a new note in the same folder, leaving `[[New Note]]`
- * in place and updating any links pointing to moved headings or block IDs.
- * `_onStage(name)` is an optional test hook invoked right before `'source'` and `'relinks'` writes.
+ * Splits `[start, end)` (counted in LF `plain` text, matching `sheet.js`) from `sourcePathRaw` into a new note
+ * in the same folder, leaving `[[New Note]]` in place, moving or copying needed footnote definitions, and updating
+ * any links whose resolved target heading or block ID actually moved.
  */
 export async function splitNote(
   archiveDir,
@@ -258,12 +348,18 @@ export async function splitNote(
     if (expectedRev && expectedRev !== sourceBeforeRev) {
       throw httpError(409, 'This note changed on disk since you opened it.');
     }
-    const sourceContent = rawBuf.toString('utf8');
-    if (end > sourceContent.length) {
+    const decodedSource = decodeStrictUtf8(rawBuf);
+    if (!decodedSource.ok) {
+      throw httpError(422, 'This file is not UTF-8 and cannot be split.');
+    }
+    const sourceContent = decodedSource.text;
+    const plainSrc = plain(sourceContent);
+    const origEnds = endsOf(sourceContent);
+    if (end > plainSrc.length) {
       throw httpError(400, 'Selected range is beyond the end of the note.');
     }
-    const extracted = sourceContent.slice(start, end);
-    if (!extracted.trim()) {
+    const extractedPlain = plainSrc.slice(start, end);
+    if (!extractedPlain.trim()) {
       throw httpError(400, 'Nothing selected to move.');
     }
 
@@ -271,7 +367,7 @@ export async function splitNote(
     const lookup = getCachedLookup(archiveDir, db);
 
     const folder = path.posix.dirname(sourcePath) === '.' ? '' : path.posix.dirname(sourcePath);
-    const baseTitle = deriveTitle(extracted, title);
+    const baseTitle = deriveTitle(extractedPlain, title);
     let finalTitle = baseTitle;
     let newPath = folder ? `${folder}/${finalTitle}.md` : `${finalTitle}.md`;
     for (let n = 2; n <= 999; n++) {
@@ -288,23 +384,120 @@ export async function splitNote(
     const existingStemMatches = lookup.byStemLower.get(finalTitle.toLowerCase()) || [];
     const newLinkTarget = existingStemMatches.length === 0 ? finalTitle : newPath.replace(/\.md$/i, '');
     const eol = sourceContent.includes('\r\n') ? '\r\n' : '\n';
-    const newContent = extracted.endsWith('\n') ? extracted : extracted + eol;
+
+    // Handle footnote definitions: move when all calls moved, copy when some calls remain.
+    const allDefs = findFootnoteDefs(plainSrc);
+    const movedCalls = findFootnoteCalls(extractedPlain);
+    const defsToAppendToNew = [];
+    const defsToRemoveFromSource = [];
+    const defsToKeepInSourceCopy = [];
+
+    const outsideWithoutSlice = plainSrc.slice(0, start) + '\n' + plainSrc.slice(end);
+    const outsideCallsAll = findFootnoteCalls(outsideWithoutSlice);
+
+    for (const def of allDefs) {
+      const defInsideSlice = def.start >= start && def.end <= end;
+      if (defInsideSlice) {
+        // Definition moved into the new note; if calls remain in the source note, copy the definition back to source.
+        if (outsideCallsAll.has(def.key)) {
+          defsToKeepInSourceCopy.push(def.text);
+        }
+      } else if (def.end <= start || def.start >= end) {
+        // Definition stays outside the slice; if the moved slice calls it, bring it along.
+        if (!movedCalls.has(def.key)) continue;
+        defsToAppendToNew.push(def.text);
+        // Check whether any call remains outside [start, end) (excluding this def itself).
+        const restParts = [];
+        const excl = [
+          { a: start, b: end },
+          { a: def.start, b: def.end },
+        ].sort((x, y) => x.a - y.a);
+        let cur = 0;
+        for (const r of excl) {
+          if (r.a > cur) restParts.push(plainSrc.slice(cur, r.a));
+          cur = Math.max(cur, r.b);
+        }
+        if (cur < plainSrc.length) restParts.push(plainSrc.slice(cur));
+        const remainingCalls = findFootnoteCalls(restParts.join('\n'));
+        if (!remainingCalls.has(def.key)) {
+          defsToRemoveFromSource.push(def);
+        }
+      }
+    }
+
+    let newPlain = extractedPlain;
+    if (defsToAppendToNew.length) {
+      newPlain = newPlain.replace(/\n+$/, '') + '\n\n' + defsToAppendToNew.join('\n\n');
+    }
+    const newWithEnds = newPlain.replace(/\n/g, eol);
+    const newContent = newWithEnds.endsWith('\n') ? newWithEnds : newWithEnds + eol;
     const newContentRev = contentRevision(Buffer.from(newContent, 'utf8'));
 
-    // Collect every heading and block ID that moved into the new note.
-    const parsedExtracted = parseMarkdown(extracted);
-    const movedHeadings = new Set((parsedExtracted.headings || []).map(h => normalizeHeading(h.text)));
-    const movedBlocks = new Set((parsedExtracted.blocks || []).map(b => String(b.id || '').toLowerCase()));
-    const topHeadingNorm = topHeading
+    // Determine which headings and block IDs actually OWNED incoming links (first occurrence in source note, by 1-based line).
+    const sliceStartLine = plainSrc.slice(0, start).split('\n').length;
+    const sliceEndLine = plainSrc.slice(0, Math.max(start, end - 1)).split('\n').length;
+    const parsedSource = parseMarkdown(plainSrc);
+    const firstHeadingLine = new Map();
+    for (const h of parsedSource.headings || []) {
+      const norm = normalizeHeading(h.text);
+      if (!firstHeadingLine.has(norm)) firstHeadingLine.set(norm, h.line);
+    }
+    const firstBlockLine = new Map();
+    for (const b of parsedSource.blocks || []) {
+      const key = String(b.id || '').toLowerCase();
+      if (key && !firstBlockLine.has(key)) firstBlockLine.set(key, b.line);
+    }
+
+    const parsedExtracted = parseMarkdown(extractedPlain);
+    const movedHeadings = new Set();
+    for (const h of parsedExtracted.headings || []) {
+      const norm = normalizeHeading(h.text);
+      const firstAt = firstHeadingLine.get(norm);
+      if (firstAt != null && firstAt >= sliceStartLine && firstAt <= sliceEndLine) {
+        movedHeadings.add(norm);
+      }
+    }
+    const movedBlocks = new Set();
+    for (const b of parsedExtracted.blocks || []) {
+      const key = String(b.id || '').toLowerCase();
+      const firstAt = firstBlockLine.get(key);
+      if (key && firstAt != null && firstAt >= sliceStartLine && firstAt <= sliceEndLine) {
+        movedBlocks.add(key);
+      }
+    }
+    const candidateTopNorm = topHeading
       ? normalizeHeading(topHeading)
-      : parsedExtracted.headings?.[0]?.offset === 0
+      : parsedExtracted.headings?.[0]?.line === 1
         ? normalizeHeading(parsedExtracted.headings[0].text)
         : '';
+    const topFirstAt = candidateTopNorm ? firstHeadingLine.get(candidateTopNorm) : null;
+    const topHeadingNorm = topFirstAt != null && topFirstAt >= sliceStartLine && topFirstAt <= sliceEndLine ? candidateTopNorm : '';
     if (topHeadingNorm) movedHeadings.add(topHeadingNorm);
 
-    // Replace extracted slice in source note with [[newLinkTarget]], and rewrite any self-links pointing to moved headings/blocks.
+    // Apply slice replacement and moved footnote removals in descending offset order on LF text.
     const linkToken = `[[${newLinkTarget}]]`;
-    const sourceWithLink = sourceContent.slice(0, start) + linkToken + sourceContent.slice(end);
+    const sourceEdits = [{ start, end, replacement: linkToken }];
+    for (const def of defsToRemoveFromSource) {
+      let s = def.start;
+      let e = def.end;
+      if (e < plainSrc.length && plainSrc[e] === '\n') e++;
+      while (s > 0 && plainSrc[s - 1] === '\n' && (e >= plainSrc.length || plainSrc[e] === '\n')) {
+        s--;
+        break;
+      }
+      sourceEdits.push({ start: s, end: e, replacement: '' });
+    }
+    sourceEdits.sort((a, b) => b.start - a.start);
+    let sourcePlainAfter = plainSrc;
+    for (const ed of sourceEdits) {
+      sourcePlainAfter = sourcePlainAfter.slice(0, ed.start) + ed.replacement + sourcePlainAfter.slice(ed.end);
+    }
+    if (defsToKeepInSourceCopy.length) {
+      sourcePlainAfter = sourcePlainAfter.replace(/\n+$/, '') + '\n\n' + defsToKeepInSourceCopy.join('\n\n') + (plainSrc.endsWith('\n') ? '\n' : '');
+    }
+    // Preserve exact original line endings for every untouched line in the source note.
+    const sourceWithLink = withEnds(sourcePlainAfter, carry(origEnds, plainSrc, sourcePlainAfter));
+
     const selfRewritten =
       movedHeadings.size || movedBlocks.size
         ? rewriteMovedSectionLinks(sourceWithLink, sourcePath, {
@@ -328,7 +521,9 @@ export async function splitNote(
         const pAbs = safeResolve(root, ...rel.split('/'));
         const pBuf = await fs.readFile(pAbs).catch(() => null);
         if (!pBuf) continue;
-        const before = pBuf.toString('utf8');
+        const dec = decodeStrictUtf8(pBuf);
+        if (!dec.ok) continue;
+        const before = dec.text;
         const rw = rewriteMovedSectionLinks(before, rel, {
           lookup,
           sourcePath,
@@ -400,6 +595,7 @@ export async function splitNote(
       sourcePath,
       sourceBefore: sourceContent,
       sourceBeforeRev,
+      sourceAfter,
       sourceAfterRev,
       newPath,
       newContentRev,
@@ -420,7 +616,7 @@ export async function splitNote(
   });
 }
 
-/** One Step back for a split: restores source note and incoming links first, then moves the unmodified new note to trash. */
+/** One Step back for a split: restores source note and incoming links (merging edits made since split), then trashes the unmodified new note. */
 export async function undoSplitNote(archiveDir, splitId) {
   const snap = splitSnapshots.get(splitId);
   if (!snap) {
@@ -438,9 +634,25 @@ export async function undoSplitNote(archiveDir, splitId) {
     const newAbs = safeResolve(root, ...snap.newPath.split('/'));
 
     const curSrc = await fs.readFile(srcAbs).catch(() => null);
-    if (!curSrc || contentRevision(curSrc) !== snap.sourceAfterRev) {
-      throw httpError(409, 'The note changed since it was split.');
+    if (!curSrc) {
+      throw httpError(409, 'The note is no longer there.');
     }
+    const decSrc = decodeStrictUtf8(curSrc);
+    if (!decSrc.ok) {
+      throw httpError(422, 'This file is not UTF-8.');
+    }
+    let nextSourceText;
+    if (contentRevision(curSrc) === snap.sourceAfterRev) {
+      nextSourceText = snap.sourceBefore;
+    } else {
+      const mergedSrc = mergeText(snap.sourceAfter, snap.sourceBefore, decSrc.text);
+      if (!mergedSrc) {
+        throw httpError(409, 'The note changed where it was split.');
+      }
+      nextSourceText = mergedSrc.text;
+    }
+    const sourceRestoredRev = contentRevision(Buffer.from(nextSourceText, 'utf8'));
+
     const curNew = await fs.readFile(newAbs).catch(() => null);
     if (curNew && contentRevision(curNew) !== snap.newContentRev) {
       throw httpError(409, 'The new note has been edited since it was split.');
@@ -450,25 +662,26 @@ export async function undoSplitNote(archiveDir, splitId) {
       kind: 'split-undo',
       id: splitId,
       sourcePath: snap.sourcePath,
-      sourceBeforeRev: snap.sourceBeforeRev,
+      sourceRestoredRev,
       newPath: snap.newPath,
       newContentRev: snap.newContentRev,
-      relinks: snap.relinks.map(({ path: p, afterRev, before }) => ({ path: p, afterRev, before })),
+      relinks: snap.relinks.map(({ path: p, afterRev, before, after }) => ({ path: p, afterRev, before, after })),
     });
 
     // 1. Restore source note FIRST so all words are back before removing newPath.
-    await atomicWriteFile(srcAbs, snap.sourceBefore, 'utf8', {
-      lastLook: () => holdsNow(srcAbs, curSrc.toString('utf8')),
+    await atomicWriteFile(srcAbs, nextSourceText, 'utf8', {
+      lastLook: () => holdsNow(srcAbs, decSrc.text),
     });
 
-    // 2. Restore incoming link notes whose content still matches our rewrite.
+    // 2. Restore incoming link notes (verbatim if unchanged, 3-way merged if edited since split).
     const restoredLinks = [];
     for (const r of snap.relinks) {
       const pAbs = safeResolve(root, ...r.path.split('/'));
       const cur = await fs.readFile(pAbs).catch(() => null);
-      if (cur && contentRevision(cur) === r.afterRev) {
-        await atomicWriteFile(pAbs, r.before, 'utf8', {
-          lastLook: () => holdsNow(pAbs, cur.toString('utf8')),
+      const planBack = restoreRelinkText(cur, r);
+      if (planBack) {
+        await atomicWriteFile(pAbs, planBack.restored, 'utf8', {
+          lastLook: () => holdsNow(pAbs, planBack.beforeDisk),
         });
         restoredLinks.push(r.path);
       }
@@ -489,7 +702,6 @@ export async function undoSplitNote(archiveDir, splitId) {
     return { restoredFiles: restoredLinks };
   });
 
-  // 3. Move the unmodified new note to archive trash cleanly outside enqueueArchiveOp (trashPath takes its own lock).
   if (trashAfter) {
     await trashPath(archiveDir, trashAfter.path, { expectedRev: trashAfter.expectedRev }).catch(() => {});
   }

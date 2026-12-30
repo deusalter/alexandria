@@ -99,6 +99,8 @@ export function mount(main, r, ctx) {
   ctx.onKey(['['], () => turn(-1));
   return {
     leaf: own ? leaf : null,
+    key: e => Boolean(P.key?.(e)),
+    closeOne: () => Boolean(P.closeOne?.()),
     destroy() {
       for (const f of P.stop) f();
       page.remove();
