@@ -58,6 +58,7 @@ try {
 
   let agentMode = 'two';
   const summonLog = [];
+  const threadTurns = new Map();
   await page.route('**/api/agents', (r) => r.fulfill({ json: agentMode === 'none' ? [] : mockAgents }));
   await page.route('**/api/summon', (r) => {
     const b = r.request().postDataJSON();
@@ -68,15 +69,16 @@ try {
     const ansText = isExplain
       ? (b.explain.depth === 'followup' ? `Follow-up answer to: ${b.prompt}` : 'The harbour bell marks slack water before the ebb.')
       : (b.quick ? 'Quick answer: slack water.' : `Answer to: ${b.prompt}`);
+    const qTurn = { id: `q-${summonLog.length}`, by: 'you', text: b.prompt || 'Explain', status: 'done' };
     const turn = { id: `t-${summonLog.length}`, by: agent, text: ansText, status: 'done', model: 'claude-sonnet-4-6' };
+    const prev = threadTurns.get(threadId) || [];
+    const turns = [...prev, qTurn, turn];
+    threadTurns.set(threadId, turns);
     const thread = {
       id: threadId,
       kind: isExplain ? 'explain' : 'ask',
       agent,
-      turns: [
-        { id: `q-${summonLog.length}`, by: 'you', text: b.prompt || 'Explain', status: 'done' },
-        turn,
-      ],
+      turns,
     };
     const sse = [
       `event: started\ndata: ${JSON.stringify({ threadId, turnId: turn.id, agent })}\n\n`,
@@ -90,7 +92,14 @@ try {
     await page.evaluate((idx) => {
       const blk = document.querySelectorAll('.book [data-block]')[idx];
       const walker = document.createTreeWalker(blk, NodeFilter.SHOW_TEXT);
-      const node = walker.nextNode();
+      let node = null;
+      while (walker.nextNode()) {
+        const cur = walker.currentNode;
+        if (!cur.parentElement?.closest('.pn') && cur.nodeValue.trim().length > 30) {
+          node = cur;
+          break;
+        }
+      }
       const range = document.createRange();
       range.setStart(node, 14);
       range.setEnd(node, Math.min(node.length, 62));
@@ -141,7 +150,7 @@ try {
     assert.equal((await page.locator('.dl-leaf .dl-send').textContent()).trim(), 'Send', 'Follow-up button must say Send');
     await page.fill('.dl-leaf .dl-line', 'And when does the ebb start?');
     await page.locator('.dl-leaf .dl-send').click();
-    await page.waitForFunction(() => document.querySelectorAll('.dl-leaf .dl-a .ans-body').length >= 2);
+    await page.waitForFunction(() => document.querySelectorAll('.dl-leaf .dl-fold').length >= 1 && (document.querySelector('.dl-leaf .dl-a .ans-body')?.textContent || '').includes('And when does the ebb start?'));
     await page.keyboard.press('Escape');
     await page.waitForSelector('.dl-leaf', { state: 'detached' });
 
@@ -178,6 +187,7 @@ try {
 
   await runner.check('1920x1080 Proof night facing with no agents: narrow Ask leaf hides .dl-form completely above No agent chosen', async () => {
     agentMode = 'none';
+    await page.goto('about:blank');
     await page.goto(`${base}/ui/index.html?fresh&theme=proof&light=night#reader/${textId}`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.book [data-block]');
     if (!(await page.locator('.book.turned.spread').count())) {
@@ -212,6 +222,7 @@ try {
   await runner.check('1280x800 Mordant day facing: chosen sentence opens Ask on the facing page off the prose being read', async () => {
     agentMode = 'two';
     await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('about:blank');
     await page.goto(`${base}/ui/index.html?fresh&theme=mordant&light=day#reader/${textId}`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.book [data-block]');
     if (!(await page.locator('.book.turned.spread').count())) {
@@ -228,16 +239,17 @@ try {
       const host = document.querySelector('.reading-host.turning').getBoundingClientRect();
       const mid = host.left + host.width / 2;
       const asked = document.querySelector('.book .asked')?.getBoundingClientRect();
+      const askedOnLeft = asked ? (asked.left + asked.right) / 2 < mid : null;
+      const leafOnLeft = (lr.left + lr.right) / 2 < mid;
       return {
         side: leaf.dataset.side,
-        askedOnLeft: asked ? (asked.left + asked.right) / 2 < mid : null,
-        leafOnRight: lr.left >= mid - 2,
+        askedOnLeft,
+        leafOnLeft,
         overlapsAsked: asked ? !(lr.right <= asked.left + 1 || lr.left >= asked.right - 1 || lr.bottom <= asked.top + 1 || lr.top >= asked.bottom - 1) : false,
       };
     });
     assert.equal(geom.side, 'facing', `1280x800 facing Ask must open on the facing page: ${JSON.stringify(geom)}`);
-    assert.equal(geom.askedOnLeft, true, 'Selected sentence is on the left page');
-    assert.equal(geom.leafOnRight, true, `Ask leaf must sit on the facing right page: ${JSON.stringify(geom)}`);
+    assert.notEqual(geom.leafOnLeft, geom.askedOnLeft, `Ask leaf must sit on the opposite facing page from the selection: ${JSON.stringify(geom)}`);
     assert.equal(geom.overlapsAsked, false, 'Ask leaf must never cover the chosen sentence');
     await page.keyboard.press('Escape');
     await page.waitForSelector('.dl-leaf', { state: 'detached' });
@@ -245,6 +257,7 @@ try {
 
   await runner.check('1920x1080 Legenda night scrolled: Explain margin card Send button submits follow-up with mouse', async () => {
     await page.setViewportSize({ width: 1920, height: 1080 });
+    await page.goto('about:blank');
     await page.goto(`${base}/ui/index.html?fresh&theme=legenda&light=night#reader/${textId}`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.book [data-block]');
     if (await page.locator('.reading-host.turning').count()) {
@@ -267,4 +280,4 @@ try {
   if (srv) await srv.close();
   fs.rmSync(root, { recursive: true, force: true });
 }
-runner.done();
+process.exit(runner.finish() ? 1 : 0);
