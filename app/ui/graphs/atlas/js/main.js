@@ -1003,7 +1003,7 @@ async function begin() {
     zoom: times => { const f = room(); zoomAt(times, f.x + f.w / 2, f.y + f.h / 2); },
     zoomAt,
     atMaxZoom: () => to.k >= NEAREST * 0.99,
-    whole: () => { follows = true; slow = 0; goTo(whole_()); },
+    whole: () => { if (arranged.userOnlyLand() >= 0) arranged.clearUserOnly(); follows = true; slow = 0; goTo(whole_()); },
     pickLink: linkAt,
     hovered: () => hover,
     ink: () => null,

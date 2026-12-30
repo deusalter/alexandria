@@ -112,6 +112,7 @@ try {
     assert.equal(stateAfterOpen?.state?.atlas?.shut?.Harbor, undefined, 'opening agent-shut Harbor must not save Harbor as shut');
 
     // 3. User colours Quarry hue 3 -> overrides agent's ochre
+    await f.waitForFunction(() => !window.graph.atlas.moving && !window.graph.atlas.travels && window.graph.atlas.names.boxes.length > 0, null, { timeout: 6000 });
     const qBox = await f.evaluate(() => {
       const a = window.graph.atlas;
       const qi = a.lands.findIndex(l => l.id === 'Quarry');

@@ -198,7 +198,7 @@ export const closeGraphSelection = () => {
   if (find && legendOpen()) return readLegend(false), true;
   if (find?.close()) return true;
   if (putDown()) return true;
-  if (G.shown && G.ready && G.api()?.away?.()) {
+  if (G.shown && G.ready && (G.api()?.away?.() || G.api()?.atlas?.arranged?.userOnlyLand?.() >= 0)) {
     tell({ op: 'whole' });
     return true;
   }
@@ -453,6 +453,7 @@ function forwardKeys(win) {
     if (e.key === 'F1') { stop(e); run('guide'); return; }
     if (e.key === 'Escape') {
       if (win.document.querySelector('#land-menu.on')) return;
+      if (win.graph?.atlas?.arranged?.userOnlyLand?.() >= 0) return;
       stop(e);
       document.body.dispatchEvent(new KeyboardEvent('keydown', { key: e.key, bubbles: true, cancelable: true }));
       return;
