@@ -50,6 +50,7 @@ const { shutdownAllOcrWorkers } = await import('./import/ocr.mjs');
 const { resumeImportQueueIfPending, closeImportQueue } = await import('./import/queue.mjs');
 const { closePdfWorkers } = await import('./export/pdf.mjs');
 const { notePeerActivity, startSyncMonitor, stopSyncMonitor } = await import('./sync/engine.mjs');
+const { clearArchiveOpening, noteArchiveOpening } = await import('./sync/archive-meta.mjs');
 const { ensureBackupScheduler, stopBackupScheduler } = await import('./routes/export.mjs');
 
 await nextTurn();
@@ -364,6 +365,7 @@ export async function startServer({
   await recoverInterruptedReplaces(resolvedArchiveDir).catch(() => {});
   await finishAllRenames(resolvedArchiveDir).catch(() => {});
   await finishMove(resolvedArchiveDir).catch(() => {});
+  await noteArchiveOpening(resolvedArchiveDir).catch(() => {});
   const archiveIndex = retainArchiveIndex(resolvedArchiveDir, { watch: true });
   let routes;
   try {
@@ -458,6 +460,7 @@ export async function startServer({
           }
           await noted();
           await stopSyncMonitor(resolvedArchiveDir).catch(() => {});
+      clearArchiveOpening(resolvedArchiveDir);
           await archiveIndex.stopColdWorker().catch(() => {});
           folder.abort();
           await archiveIndex.folderList;
