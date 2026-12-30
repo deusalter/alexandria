@@ -266,7 +266,7 @@ function paint(canvas, what) {
     if (look.painted - before < 4000) return true;
     failed(); return false;
   };
-  Wash.away([job], ([picture], painted) => {
+  mine.stop = Wash.away([job], ([picture], painted) => {
     look.painted += painted;
     remember(key, picture);
     if (wanted()) {
@@ -384,7 +384,7 @@ export function shelf(el, ctx) {
         paint(cv, { x: -side, y: -head, w: b.w + 2 * side, h: head + 4 * u, strokes: d.strokes, blobs: d.blobs, look, seed: G.hashStr(b.id) % 97 });
         cv.className = 'm-paint'; // beside its book, not inside it: what is moved by itself cannot be laid on the paper
         if (s) { for (const [now, was] of [[it, s.it], [cv, s.cv]]) { now.classList.add('turned'); now.style.transform = was.style.transform; was.replaceWith(now); } it.getBoundingClientRect(); } else stage.append(cv, it);
-        if (s) s.cv._paint = null; s = { key, it, cv, side, head }; /* what was taken away gets no colour any more */
+        if (s) { s.cv._paint?.stop?.(); s.cv._paint = null; } s = { key, it, cv, side, head }; /* what was taken away gets no colour any more */
       }
       const at = floor - (b.id === now.selected ? LIFT * u : 0);
       const lean = p.paired && b.face && b.id === now.selected ? ' rotate(-2deg)' : '';
@@ -397,7 +397,7 @@ export function shelf(el, ctx) {
       s.cv.classList.toggle('dim', dim);
       keep.set(b.id, s);
     }
-    for (const [id, s] of shown) if (!keep.has(id)) { s.it.remove(); s.cv.remove(); s.cv._paint = null; }
+    for (const [id, s] of shown) if (!keep.has(id)) { s.it.remove(); s.cv.remove(); s.cv._paint?.stop?.(); s.cv._paint = null; }
     shown = keep;
     const c = row.books.find((b) => b.id === now.selected);
     under.hidden = !c;
@@ -418,11 +418,11 @@ export function shelf(el, ctx) {
     const g = ground(null, W, row.i, u, true, edge).stroke; for (let i = 1; i < g.p.length; i += 3) g.p[i] += floor - 6.5 * u; strokes.push(g);
     const cv = h('canvas', { 'aria-hidden': 'true', style: { left: -edge + 'px', top: -HEAD * u + 'px' } });
     paint(cv, { x: 0, y: -HEAD * u, w: W, h: p.rowH + HEAD * u, strokes, blobs, look, seed: row.i * 3 });
-    if (row.cv) row.cv._paint = null; row.cv = cv; row.el.replaceChildren(cv, ...items, ...names(row.plan, floor + 7 * u)); row.done = true;
+    if (row.cv) { row.cv._paint?.stop?.(); row.cv._paint = null; } row.cv = cv; row.el.replaceChildren(cv, ...items, ...names(row.plan, floor + 7 * u)); row.done = true;
   }
   function drawCase(was, s, bring) {
     if (watch) watch.disconnect();
-    stage.style.height = ''; for (const o of [...shown.values(), ...rows]) if (o.cv) o.cv._paint = null; shown.clear();
+    stage.style.height = ''; for (const o of [...shown.values(), ...rows]) if (o.cv) { o.cv._paint?.stop?.(); o.cv._paint = null; } shown.clear();
     rowByEl = new WeakMap(); rowByBook = new Map();
     rows = p.rows.map((r, i) => {
       const row = { i, plan: r, done: false, el: h('div', { class: 'm-row', style: { height: p.rowH + 'px' } }) };
@@ -491,17 +491,29 @@ export function shelf(el, ctx) {
       bringIn(c.selected, true, c.first);
     } else draw();
   };
+  let dead = false, measure = null, wait = 0;
+  el._leave = () => {
+    dead = true;
+    clearTimeout(wait);
+    if (watch) { watch.disconnect(); watch = null; }
+    if (measure) { measure.disconnect(); measure = null; }
+    for (const o of [...shown.values(), ...rows]) if (o.cv) { o.cv._paint?.stop?.(); o.cv._paint = null; }
+    line._paint?.stop?.(); line._paint = null;
+    rows = [];
+    rowByEl = new WeakMap();
+    rowByBook.clear();
+    shown.clear();
+  };
   el._chosen = ctx.selected;
   el._beside = (id, by) => walk.step(id, by);
   el._rows = () => (p && p.mode === 'case' ? { p, rowH: p.rowH, over: p.over || 0 } : null);
 
   const ready = facesLoaded || !document.fonts ? Promise.resolve() : Promise.all(FACES.map((f) => document.fonts.load(f))).catch(() => {});
   ready.then(() => {
-    if (!el.isConnected) return;
+    if (dead || !el.isConnected) return;
     if (!facesLoaded) { facesLoaded = true; widths.clear(); nameWidths.clear(); }
     draw(true); requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('live')));
-    let wait = 0;
-    const measure = new ResizeObserver(() => { if (!el.isConnected) { measure.disconnect(); return; } clearTimeout(wait); wait = setTimeout(() => { if (el.isConnected && sizeNow() !== size) draw(false, true); }, 90); });
+    measure = new ResizeObserver(() => { if (dead || !el.isConnected) { measure?.disconnect(); measure = null; return; } clearTimeout(wait); wait = setTimeout(() => { if (!dead && el.isConnected && sizeNow() !== size) draw(false, true); }, 90); });
     measure.observe(el);
   });
 }

@@ -215,7 +215,20 @@ const topOf = (p, s) => (p.scrolls && s >= 2 ? p.rows[Math.min(p.rows.length - 1
 let left = null;
 /** You leave this shelf: it stands the same when you come back. Without one that is forgotten, for books in another order; one that
     was not laid out yet has nothing newer to say. */
-export const leaveShelf = (el) => { if (el && !el.dataset.mode) return; const at = el?._rows?.(); left = at ? topOf(at.p, el.scrollTop) : null; };
+export const leaveShelf = (el) => {
+  if (el) {
+    if (el.dataset.mode) {
+      const at = el._rows?.();
+      left = at ? topOf(at.p, el.scrollTop) : null;
+    }
+    el._rest?.abort();
+    el._rest = null;
+    el._leave?.();
+    el._leave = null;
+    return;
+  }
+  left = null;
+};
 /** Whether you had moved a shelf on from the chosen book, so that it is not seen. */
 export const movedOn = (el, id) => { const at = el._rows?.(); return !!at && !seenAt(at.p, id, el.scrollTop); };
 
@@ -227,6 +240,7 @@ export const movedOn = (el, id) => { const at = el._rows?.(); return !!at && !se
 export function restOnRows(el, plan) {
   let was = el.scrollTop, down = true, wait = 0, frame = 0, goal = null, lay = null, glides = false, ended = -1e4, bound = 0; el._rest?.abort(); el._rest = new AbortController(); // goal: where the wheel asks it to go, until it rests; lay: how the books lay then; bound: where a glide is going
   const on = (kind, fn) => el.addEventListener(kind, fn, { passive: true, signal: el._rest.signal }), still = () => { clearTimeout(wait); cancelAnimationFrame(frame); glides = false; };
+  el._rest.signal.addEventListener('abort', still, { once: true });
   const later = (ms, fn = rest) => { clearTimeout(wait); wait = setTimeout(() => { cancelAnimationFrame(frame); frame = requestAnimationFrame(() => fn()); }, ms); }; // by the next frame the shelf has moved by what the page has heard of
   const short = () => goal !== null && (down ? goal - el.scrollTop : el.scrollTop - goal) > 2; // short: it is not yet where the wheel asked it to go
   const hold = () => { still(); goal = null; was = el.scrollTop; };
