@@ -182,7 +182,7 @@ html[data-theme=legenda] .library .lib-pocket .st-author { margin-inline: 0; }
 html[data-theme=legenda] .library .lib-flat { background: var(--leaf); }
 html[data-theme=legenda] .library [data-bound] .lg-wash { height: 100% !important; opacity: .13; }
 html[data-theme=zwischenraum] .page.library .lib-journal { --ink: var(--ground-ink); --ink-soft: var(--ground-soft); --ink-you: var(--ground-you); --leaf: var(--ground); background: var(--ground); }
-.page.library .shelf[data-mode] .lib-label :is(.m-spine,.st-spine) { inset: 20% 0 27%; justify-content: center; background: var(--wash-1); box-shadow: inset 0 1px currentColor, inset 0 -1px currentColor; }
+.page.library .shelf[data-mode] .lib-label :is(.m-spine,.st-spine) { inset: 20.5% 0 27.5%; padding-block: calc(3 * var(--u)); box-sizing: border-box; justify-content: center; text-wrap: pretty; background: var(--wash-1); box-shadow: inset 0 1px currentColor, inset 0 -1px currentColor; }
 .page.library .shelf[data-mode] .lib-label .m-spine { background: #26191730; }
 .library .lib-label[data-era=old] :is(.m-spine,.st-spine) { font-style: italic; }
 .library .m-book[data-bound=linen] { background-image: repeating-linear-gradient(90deg,#fff1 0 1px, transparent 1px 3px); }
