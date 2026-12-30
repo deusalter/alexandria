@@ -195,7 +195,7 @@ html[data-theme=tacet] .stand.live .st-stage > .st-book {
 html[data-theme=tacet] .st-book.face:has(img) { background: var(--leaf); }
 html[data-theme=tacet] .t-stave-top,
 html[data-theme=tacet] .t-stave-bot {
-  position: absolute; left: 0; right: 0; height: calc(9 * var(--u)); pointer-events: none;
+  position: absolute; left: 0; right: 0; height: calc(7 * var(--u)); pointer-events: none;
   background: repeating-linear-gradient(180deg, var(--tc-rule, var(--rule)) 0 1px, transparent 1px 2px);
   opacity: .85;
 }
