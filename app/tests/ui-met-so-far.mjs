@@ -16,7 +16,7 @@ const t = await openReader(['w-moby-dick']);
 const { check } = t.runner, panel = '.word-panel:not([hidden])', far = `${panel} .lw-far`;
 const rows = (p, at = far) => p.locator(`${at} .pp-row`).evaluateAll((all) => all.map((r) => [r.querySelector('.lw-where').textContent, r.querySelector('.pp-line').textContent]));
 const number = ([title]) => Number(/\d+/.exec(title)?.[0] || 0);
-const lookUp = async (p, block, word) => { await select(p, block, word); await p.click('.selbar .sel-more'); await p.click('.selbar button:text-is("Look up")'); await p.waitForSelector(`${panel} :is(.lw-entry, .lw-none, .lw-far)`); };
+const lookUp = async (p, block, word) => { await select(p, block, word); await p.click('.selbar button:text-is("Look up")'); await p.waitForSelector(`${panel} :is(.lw-entry, .lw-none, .lw-far)`); };
 const type = async (p, word) => { await p.keyboard.press('w'); await p.keyboard.type(word); await p.keyboard.press('Enter'); await p.waitForSelector(`${panel} :is(.lw-entry, .lw-none, .lw-far)`); };
 
 try {
@@ -70,13 +70,13 @@ try {
     const says = (word) => p.waitForFunction((w) => [...document.querySelectorAll('.read-foot button')].some((b) => b.textContent === w), word);
     let turns = 0; while (!(await seen()).includes('Peter Coffin')) { ok(turns++ < 20, 'he is nowhere'); await turn('ArrowRight'); } ok(turns, 'the first page has him already: this checks nothing');
     // How much of it stands on this page depends on the letters: he is met in its last paragraph, or in one above that.
-    await type(p, 'peter coffin'); const met = await rows(p); ok(met.length ? met.length === 1 && met[0][1].includes('Peter Coffin') : await p.locator(far).textContent() === 'First met here.', await p.locator(far).textContent()); await p.keyboard.press('Escape'); await p.locator('.read-foot button:text-is("Bookmark")').click(); await says('Bookmarked');
+    await type(p, 'peter coffin'); const met = await rows(p); ok(met.length ? met.length === 1 && met[0][1].includes('Peter Coffin') : await p.locator(far).textContent() === 'First met here.', await p.locator(far).textContent()); await p.keyboard.press('Escape'); await p.mouse.move(640, (await p.viewportSize()).height - 4); await p.waitForFunction(() => !document.body.classList.contains('book-away')); await p.locator('.read-foot button:text-is("Bookmark")').click(); await says('Bookmarked');
     await turn('ArrowLeft'); ok(!(await seen()).includes('Peter Coffin')); await says('Bookmark'); await type(p, 'peter coffin'); equal(await p.locator(far).textContent(), 'Not met yet.');
   });
 
   await check('your own notes on this book are among the other places', async () => {
     const p = await t.page('#reader/t-moby-dick-61'); await p.evaluate(async () => { const { api } = await import('/ui/js/archive.js'), b = (await api('GET', '/api/texts/t-moby-dick-27')).blocks.find((x) => x.text.includes('Flask')), start = b.text.indexOf('Flask'); await api('POST', '/api/annotations', { workId: 'w-moby-dick', textId: 't-moby-dick-27', block: b.id, start, end: start + 5, quote: 'Flask', kind: 'note', note: 'The third mate, Flask, is the merry one of them.' }); });
-    await type(p, 'Flask'); await p.waitForSelector(`${far} .pp-row`); await p.waitForFunction(() => [...document.querySelectorAll('.word-panel .lw-list > .pp-row')].some((r) => /the merry one/.test(r.textContent)));
+    await type(p, 'Flask'); await p.waitForSelector(`${far} .pp-row`); await p.click(`${panel} .lw-more`); await p.waitForFunction(() => [...document.querySelectorAll('.word-panel .lw-list > .pp-row')].some((r) => /the merry one/.test(r.textContent)));
   });
 
   await check('at its first place, and before it', async () => {
@@ -88,6 +88,6 @@ try {
   });
 
   await check('a word is looked up as before: its meaning, and its places in the whole book', async () => {
-    const p = await t.page('#reader/t-moby-dick-61'); for (const word of ['whale', 'Captain']) { await type(p, word); await p.waitForSelector(`${panel} .lw-entry`); equal(await p.locator(far).count(), 0, word); ok(await p.locator(`${panel} .pp-row`).count() > 0, word); await p.keyboard.press('Escape'); }
+    const p = await t.page('#reader/t-moby-dick-61'); for (const word of ['whale', 'Captain']) { await type(p, word); await p.waitForSelector(`${panel} .lw-entry`); equal(await p.locator(far).count(), 0, word); await p.click(`${panel} .lw-more`); await p.waitForSelector(`${panel} .pp-row`); ok(await p.locator(`${panel} .pp-row`).count() > 0, word); await p.keyboard.press('Escape'); }
   });
 } finally { await t.finish(); }

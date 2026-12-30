@@ -10,6 +10,8 @@ import { Worker } from 'node:worker_threads';
 import { annotationRevision, slugify, todayIso, wordCount } from './fs-atomic.mjs';
 import { askedBy, stateOf, takeWriter } from './writers.mjs';
 import { apart, bare, withJoined } from './bare.mjs';
+import { notePlace } from './passage-blocks.mjs';
+import { span } from '../ui/reader/annotation-ranges.js';
 import { UNSPACED } from '../ui/js/match.js';
 import { nameOfNote, parseMarkdown } from './notes/markdown.mjs';
 import { wordsOnly } from '../ui/js/mind/drawing-read.js';
@@ -21,16 +23,17 @@ import { inspectPlansDirAt, listSafePlanFiles, recoverPendingPlanRenames } from 
 import { wordsIn } from '../ui/studio/count.js';
 import { buildSiblingLookup, detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 import { AGENT_DISPLAY_NAME } from './agents/cli.mjs';
-import { copiesLeftAlone, copyIn, copyOfChapter, copyOfEntry, copyOfNote, entriesInOrder, giveIds, isKeptFromObsidian, naturalSort } from './sync/pages.mjs';
+import { copiesLeftAlone, copyIn, copyOfChapter, copyOfEntry, copyOfNote, copyOfNoteOnDisk, entriesInOrder, giveIds, isKeptFromObsidian, knownPeerMachines, naturalSort } from './sync/pages.mjs';
 export { naturalSort };
 import { invalidateSyncCache, reconcileSyncArchive } from './sync/engine.mjs';
+import { noteArchiveOpeningSync } from './sync/archive-meta.mjs';
 import { sourceFileChanged } from './scholar/sources.mjs';
 import { isAnswering } from './agents/going-on.mjs';
 import { wordsOn } from '../ui/js/mind/words-on.js';
 import { madeOf } from './sync/made.mjs';
 import { watchFolder, watchTree } from './watch-tree.mjs';
 
-export const SCHEMA_VERSION = 11; // refresh work, chapter and search labels derived from author credits
+export const SCHEMA_VERSION = 12; // all paragraphs of notes and questions
 
 /** Where two agents disagree first, in the last answers there are: { by, text, against }. Null when they do not. */
 function partingOf(s) {
@@ -529,8 +532,9 @@ function normalizeTextRecord(workMeta, dirName, fileName, seq, ch) {
 
   const extraText = {};
   for (const key of [
-    'matter', 'depth', 'tocPath', 'dir', 'lang',
+    'matter', 'depth', 'tocPath', 'dir', 'lang', 'titlePage',
     'pageStart', 'pageEnd', 'pageLabelStart', 'pageLabelEnd',
+    'partHeading',
   ]) {
     if (ch[key] !== undefined) extraText[key] = ch[key];
   }
@@ -817,13 +821,15 @@ async function calledOtherwise(root, dir) {
 
 async function walkLinkedNoteFiles(notesRoot, limit = Infinity) {
   const results = [];
+  const archiveDir = path.resolve(notesRoot, '..', '..');
+  const peers = await knownPeerMachines(archiveDir);
   async function walk(absDir, relPrefix) {
     const entries = await safeReadDir(absDir);
     const siblingNames = entries.filter((e) => e.isFile()).map((e) => e.name);
     for (const ent of entries) {
       if (results.length >= limit) break;
       if (ent.name.startsWith('.')) continue;
-      if (ent.isFile() && (isSyncTempFile(ent.name) || detectCloudPlaceholder(ent.name) || copyOfNote(ent.name, siblingNames))) {
+      if (ent.isFile() && (isSyncTempFile(ent.name) || detectCloudPlaceholder(ent.name) || (await copyOfNoteOnDisk(archiveDir, absDir, ent.name, siblingNames, { peers })))) {
         continue;
       }
       const abs = path.join(absDir, ent.name);
@@ -897,11 +903,15 @@ function toldOf(rel) {
 }
 
 /** Whether a sync program may have given this name to a second version of a file, or to one that has not come yet. */
-const maybeSecond = (rel) => surelySecond(rel) ||
-  / - Copy(?: \(\d+\))?\.| \(\d{1,2}\)\.| [2-9]\d?\.|-(?:DESKTOP|LAPTOP|WIN|MACBOOK|IMAC|MAC|PC)[-.\d]/i.test(path.posix.basename(rel));
+const maybeSecond = (rel) => {
+  if (surelySecond(rel)) return true;
+  const base = path.posix.basename(rel);
+  return / - Copy(?: \(\d+\))?\.| \(\d{1,2}\)\.| [2-9]\d?\.|-(?:DESKTOP|LAPTOP|WIN|MACBOOK|IMAC|MAC|PC)[-.\d]/i.test(base)
+    || /-(?=[A-Z0-9_-]*[A-Z][A-Z0-9_-]*[A-Z])[A-Z][A-Z0-9_-]{2,24}\./.test(base);
+};
 /** The names among them that no person gives. */
 const surelySecond = (rel) => /^privacy\/exclusions.+\.json$/i.test(rel) ||
-  /sync-conflict-|conflicted copy|\.conflict-|\.icloud$|\.orig$|_(?:LOCAL|REMOTE|BASE|BACKUP)_/i.test(path.posix.basename(rel));
+  /sync-conflict-|conflicted copy|\.conflict-|\.(?:icloud|onedrive)$|\.orig$|_(?:LOCAL|REMOTE|BASE|BACKUP)_/i.test(path.posix.basename(rel));
 
 function isIgnoredWatchPath(relPosix) {
   if (!relPosix) return true;
@@ -1224,7 +1234,7 @@ export function memoryEntries(db) {
   });
 }
 
-// Only 10 → 11. Same schema and privacy rules, different author credits.
+// Keep the label-only upgrade for a library with no notes or questions to index again.
 // Either version could strip a credit separated by a dash (even in a
 // filename), and 11 also recognises parentheses. Let normal reconciliation
 // refresh the affected books, including chapters and search, after a restart
@@ -1232,6 +1242,10 @@ export function memoryEntries(db) {
 function refreshBookLabels(db) {
   db.exec('BEGIN IMMEDIATE');
   try {
+    if (db.prepare('SELECT 1 FROM annotations UNION ALL SELECT 1 FROM summons LIMIT 1').get()) {
+      db.exec('ROLLBACK');
+      return false;
+    }
     if (db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value === '10') {
       const refresh = db.prepare("UPDATE files SET size = -1 WHERE entity_id = ? AND kind IN ('book_meta', 'book_text')");
       for (const { id, raw_meta_json } of db.prepare('SELECT id, raw_meta_json FROM works').iterate()) {
@@ -1239,7 +1253,7 @@ function refreshBookLabels(db) {
         const credit = /[\s_][-–—][\s_]|\(/u;
         if (credit.test(meta.title) || credit.test(meta.sourceFilename)) refresh.run(id);
       }
-      db.exec("DELETE FROM graph_cache; UPDATE meta SET value = value + 1 WHERE key = 'revision'; UPDATE meta SET value = '11' WHERE key = 'schema_version'");
+      db.exec("DELETE FROM graph_cache; UPDATE meta SET value = value + 1 WHERE key = 'revision'; UPDATE meta SET value = '12' WHERE key = 'schema_version'");
     }
     db.exec('COMMIT');
   } catch (err) {
@@ -1247,7 +1261,7 @@ function refreshBookLabels(db) {
     if (isLockedOrBusyError(err) || isReadOnlyFsError(err)) throw err;
     return false; // incomplete cache, use the usual rebuild
   }
-  return db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value === '11';
+  return db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value === '12';
 }
 
 export class ArchiveIndex extends EventEmitter {
@@ -1335,6 +1349,9 @@ export class ArchiveIndex extends EventEmitter {
   open() {
     if (this.db && !this.closed) return this;
     this.closed = false;
+    if (!this.inMemory && this.archiveDir) {
+      noteArchiveOpeningSync(this.archiveDir);
+    }
 
     const initDb = (dbPath) => {
       const db = new DatabaseSync(dbPath);
@@ -1355,7 +1372,7 @@ export class ArchiveIndex extends EventEmitter {
         if (hasMeta) {
           const row = db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get();
           const currentVer = row ? Number(row.value) : 0;
-          if (currentVer !== SCHEMA_VERSION && !(currentVer === 10 && SCHEMA_VERSION === 11 && refreshBookLabels(db))) {
+          if (currentVer !== SCHEMA_VERSION && !(currentVer === 10 && SCHEMA_VERSION === 12 && refreshBookLabels(db))) {
             db.close();
             return { rebuild: true };
           }
@@ -4157,6 +4174,9 @@ export class ArchiveIndex extends EventEmitter {
       ...(Array.isArray(a.uids) && a.uids.length > 0 ? { uids: a.uids } : {}),
       ...(typeof a.waits === 'string' ? { waits: a.waits } : {}), ...(typeof a.was?.target === 'string' ? { was: a.was } : {}), // its book was read in again: see import/place-marks.mjs
     };
+    const place = notePlace({ ...norm, further: a.further });
+    if (place.further) norm.further = place.further.map(span);
+    if (place.unplacedBlocks) norm.unplacedBlocks = place.unplacedBlocks;
     norm.rev = annotationRevision(norm, fileWorkId);
     if (typeof a.source === 'string' && a.source) norm.source = a.source; // where it was made, when that was not here
     return {
@@ -5053,6 +5073,11 @@ export class ArchiveIndex extends EventEmitter {
         agent: (typeof s.agent === 'string' && s.agent) || 'claude',
         anchor: {
           ref: anchorRaw.ref || anchorRaw.block || anchorRaw.textId || null,
+          ...(typeof anchorRaw.textId === 'string' && { textId: anchorRaw.textId }),
+          ...(typeof anchorRaw.block === 'string' && { block: anchorRaw.block }),
+          ...(Number.isInteger(anchorRaw.start) && anchorRaw.start >= 0 && { start: anchorRaw.start }),
+          ...(Array.isArray(anchorRaw.blockRefs) && { blockRefs: anchorRaw.blockRefs }),
+          ...(anchorRaw.chosen === true && { chosen: true }),
           quote: typeof anchorRaw.quote === 'string' ? anchorRaw.quote : '',
         },
         prompt: typeof s.prompt === 'string' ? s.prompt : (Array.isArray(s.prompt) ? s.prompt.map((x) => safeToString(x)).join(' ') : ''),
@@ -5267,7 +5292,7 @@ export class ArchiveIndex extends EventEmitter {
         if ((!sibs.includes(baseName) && sibs.some((name) => name.toLowerCase() === baseName.toLowerCase())) || (await isRenamed(path.dirname(c.abs)))) {
           return { ...c, fileRel: `memory/notes/${c.rel}`, st: null };
         }
-        if (isSyncTempFile(baseName) || detectCloudPlaceholder(baseName, st) || copyOfNote(baseName, sibs)) {
+        if (isSyncTempFile(baseName) || detectCloudPlaceholder(baseName, st) || (await copyOfNoteOnDisk(this.archiveDir, path.dirname(c.abs), baseName, sibs))) {
           return { ...c, fileRel: `memory/notes/${c.rel}`, st: null, skippedSyncArtifact: true };
         }
       }
@@ -5458,6 +5483,7 @@ export class ArchiveIndex extends EventEmitter {
         annotations: countOf('annotations'),
         manuscripts: countOf('manuscripts'),
         memory: countOf('memories'),
+        notes: countOf('linked_notes'),
         summons: countOf('summons'),
       },
     };
@@ -5788,6 +5814,39 @@ export class ArchiveIndex extends EventEmitter {
           w.anchorTexts.push(r.id);
           w.chapterCount += 1;
         }
+      }
+    }
+
+    // The light corpus only loads the opening text. Books whose contents list omits,
+    // reorders, or miscounts any chapter still need the Reader's exact chapter list.
+    // Chapters already present in the contents tree with matching length are referenced
+    // by index rather than duplicated; headings for chapters outside the contents load
+    // on demand when the book's own page is opened.
+    const pageChapters = db.prepare('SELECT id, chars FROM texts WHERE dir_name = ? ORDER BY seq ASC, file_name ASC');
+    for (const [dir, w] of workByDir) {
+      if (!w.chapterCount) continue;
+      const rows = pageChapters.all(dir);
+      const flatToc = [];
+      const tocIdx = new Map();
+      const walk = (list) => {
+        for (const t of list || []) {
+          if (!t) continue;
+          if (t.textId && !tocIdx.has(t.textId)) {
+            tocIdx.set(t.textId, flatToc.length);
+            flatToc.push(t);
+          }
+          if (Array.isArray(t.children) && t.children.length) walk(t.children);
+        }
+      };
+      walk(w.toc);
+      const matchesToc = flatToc.length === rows.length &&
+        rows.every((r, i) => flatToc[i].textId === r.id && (Number(flatToc[i].chars) || 0) === (Number(r.chars) || 0));
+      if (!matchesToc) {
+        w.pageChapters = rows.map(t => {
+          const idx = tocIdx.get(t.id);
+          if (idx !== undefined && (Number(flatToc[idx].chars) || 0) === (Number(t.chars) || 0)) return idx;
+          return [t.id, t.chars];
+        });
       }
     }
 

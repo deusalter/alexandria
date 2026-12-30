@@ -24,6 +24,12 @@ const book = ([title, count]) =>
   });
 export const SMALL = [1280, 800],
   LARGE = [1920, 1080];
+// what the app leaves the graph of these windows, below its bar, and what its line at the foot covers of that
+const IN_APP = [
+    [1280, 725],
+    [1920, 1005],
+  ],
+  FOOT = 74;
 // two shapes an agent pushes together, whose titles then want the same free place
 export const TOGETHER = ['gather', 'part'].map(verb => ({
   agent: 'claude',
@@ -33,7 +39,8 @@ export const TOGETHER = ['gather', 'part'].map(verb => ({
   reason: 'A test.',
 }));
 const SHELVES = {
-  'one large book': { books: [['The Northern Soundings', 100]], sizes: [SMALL, LARGE] },
+  'one large book': { books: [['The Northern Soundings', 100]], sizes: IN_APP },
+  'one small book': { books: [['Notes on Fog', 3]], sizes: IN_APP },
   'two books': {
     books: [
       ['The Northern Soundings', 60],
@@ -58,8 +65,13 @@ export async function look(srv, [width, height], least, arranged) {
   await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
   page.setDefaultTimeout(90000);
-  await page.goto(`${srv.baseUrl}/ui/graphs/pixelfield/index.html?embed=1&hosted=1&deco=0`); // without the dust and the swell on the water
+  const alone = least === 1; // the only book is looked at as the app shows it, with the swell on the water and the app's line at the foot
+  await page.goto(`${srv.baseUrl}/ui/graphs/pixelfield/index.html?embed=1&hosted=1${alone ? '' : '&deco=0'}`);
   await page.waitForFunction(n => window.graph?.resting?.() && window.__pf.titles().length >= n, least);
+  if (alone) {
+    await page.evaluate(bottom => window.postMessage({ type: 'graph.control', op: 'room', bottom }, '*'), FOOT);
+    await page.waitForFunction(foot => window.graph.resting() && window.__pf.titles().some(t => t.box[3] <= innerHeight - foot), FOOT);
+  }
   if (arranged) {
     must(
       await page.evaluate(list => window.graph.direct(list).then(done => done.refused === 0 || done.refused?.length === 0), arranged),
@@ -76,7 +88,8 @@ export async function look(srv, [width, height], least, arranged) {
   }
   await page.addStyleTag({ content: '#ov { visibility: hidden }' });
   const picture = (await page.screenshot()).toString('base64');
-  const [under, highest] = await page.evaluate(
+  if (alone) titles.push({ name: 'the edge of the window', of: -1, box: [Math.round(shapes[0][0]) - 120, 0, Math.round(shapes[0][0]) + 120, 8] });
+  const under = await page.evaluate(
     async ([picture, titles]) => {
       const image = new Image();
       image.src = `data:image/png;base64,${picture}`;
@@ -85,24 +98,21 @@ export async function look(srv, [width, height], least, arranged) {
         c = canvas.getContext('2d');
       c.drawImage(image, 0, 0);
       const paper = c.getImageData(2, 2, 1, 1).data;
-      const whole = c.getImageData(0, 0, image.width, image.height).data,
-        first = whole.findIndex((_, i) => !(i % 4) && Math.abs(whole[i] - paper[0]) + Math.abs(whole[i + 1] - paper[1]) + Math.abs(whole[i + 2] - paper[2]) > 60) / 4;
-      const inkUnder = titles.map(({ name, box: [x0, y0, x1, y1] }) => {
+      return titles.map(({ name, box: [x0, y0, x1, y1] }) => {
         const { data } = c.getImageData(x0, y0, x1 - x0, y1 - y0);
         let inked = 0;
         for (let i = 0; i < data.length; i += 4)
           if (Math.abs(data[i] - paper[0]) + Math.abs(data[i + 1] - paper[1]) + Math.abs(data[i + 2] - paper[2]) > 60) inked++;
         return [name, Math.round((inked / (data.length / 4)) * 1000) / 10, `at ${x0},${y0},${x1},${y1}`];
       });
-      return [inkUnder, [first % image.width, Math.floor(first / image.width)]];
     },
     [picture, titles],
   );
   await ctx.close();
   // The only book is seen whole, with its name in the middle below it.
-  if (titles.length === 1 && shapes.length === 1 && !arranged) {
-    const [{ box }] = titles, [x, y] = shapes[0], [, top] = highest;
-    must(top >= 8, `the hill begins ${top} px from the top of the window`);
+  if (alone) {
+    const [{ box }] = titles,
+      [x, y] = shapes[0];
     must(Math.abs((box[0] + box[2]) / 2 - x) < 12 && box[1] > y, `the name stands at ${box}, the hill at ${Math.round(x)},${Math.round(y)}`);
   }
   const on = under.filter(([, share]) => share > (arranged ? 10 : 4)); // a road that passes behind a title is broken there
@@ -130,7 +140,7 @@ export async function besideCard(srv, graph) {
     window.underCard = () => namesNow().filter(([, right]) => right > innerWidth - ${CARD} + 1).map(([name]) => name);`);
   const page = await ctx.newPage();
   page.setDefaultTimeout(90000);
-  await page.goto(`${srv.baseUrl}/ui/graphs/${graph}/index.html?embed=1&hosted=1`);
+  await page.goto(`${srv.baseUrl}/ui/graphs/${graph}/index.html?embed=1&hosted=1&hour=12`);
   await page.waitForFunction(() => window.graph?.resting?.() && window.namesNow().length > 5);
   const ask = m => page.evaluate(m => window.postMessage({ type: 'graph.control', ...m }, '*'), m);
   await ask({ op: 'room', right: CARD, bottom: 64 });
@@ -143,7 +153,7 @@ export async function besideCard(srv, graph) {
     const left = await page.evaluate(() => window.underCard());
     must(!left.length, `${when}, under the card: ${left.join(', ')}`);
   };
-  // on the globe the first click goes down to a mountain, and the next one chooses
+  // The inspect card opens with the right button.
   const chosen = () => page.evaluate(() => window.graph.lit().length);
   for (let i = 0; i < 20 && !(await chosen()); i++) {
     await page.waitForFunction(() => window.graph.resting());
@@ -155,7 +165,7 @@ export async function besideCard(srv, graph) {
       CARD,
     );
     must(places.length, 'nothing is in sight');
-    await page.mouse.click(...places[i % places.length]);
+    await page.mouse.click(...places[i % places.length], { button: 'right' });
   }
   must(await chosen(), 'nothing could be chosen');
   await clear('chosen with a click');

@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, patient, startRealServer } from './ui-harness.mjs';
+import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, nav, patient, startRealServer } from './ui-harness.mjs';
 
 const runner = createRunner(), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-waiting-')), errors = [];
 const sea = path.join(dir, 'northern-soundings.epub'), clippings = path.join(dir, 'My Clippings.txt');
@@ -31,6 +31,25 @@ try {
   const turnTo = async name => { for (let i = 0; i < 4 && await page.locator('.wait-head .lib-title').textContent() !== name; i++) await page.keyboard.press('ArrowRight'); await inHand(name); };
   const words = () => page.locator('.wait-one .mk-book').allTextContents();
   const waits = async () => (await (await fetch(srv.baseUrl + '/api/import/highlights/waiting', { headers: { Authorization: 'Bearer ' + srv.token } })).json());
+  const railShelves = async () => {
+    if (!(await nav.isLeft(page))) return null;
+    await nav.show(page);
+    const g = page.locator('#rail-here .rh-group').filter({ has: page.locator('.rh-label', { hasText: /^Shelves$/ }) });
+    return (await g.count()) ? g : null;
+  };
+  const openWaiting = async () => {
+    const g = await railShelves();
+    if (g) { await g.locator('.rh-item', { hasText: /Waiting for their book/ }).first().click({ timeout: ms }); return; }
+    await nav.libraryShow(page, /Waiting for their book/);
+  };
+  const shelfNames = async () => {
+    const g = await railShelves();
+    if (g) return (await g.locator('.rh-item').allInnerTexts()).map(x => x.trim());
+    await page.getByRole('button', { name: /^Which books/ }).first().click();
+    const names = await page.locator('.menu-list button').allInnerTexts();
+    await page.keyboard.press('Escape');
+    return names.map(x => x.trim());
+  };
 
   await runner.check('clippings brought into an empty Library lead to the page where they wait', async () => {
     await open('#library');
@@ -71,7 +90,7 @@ try {
     const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Add the book' }).click()]);
     await chooser.setFiles(sea);
     await until(() => /^#library\/w-/.test(location.hash) && document.querySelector('.lib-title')?.textContent === 'The Northern Soundings');
-    await until(() => document.activeElement.matches('.lib-hand .primary')); // so that Enter opens it
+    await until(() => document.activeElement.matches('.shelf') && document.activeElement.getAttribute('aria-activedescendant') === 'book-' + location.hash.split('/')[1]); // so that Enter opens it
     const left = await waits();
     must(left.total === 3 && !left.books.some(b => /Soundings/.test(b.title)), 'It should wait no more: ' + left.books.map(b => b.title));
     const id = await page.evaluate(() => location.hash.split('/')[1]);
@@ -85,9 +104,8 @@ try {
     await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Outward Bound', author: 'Henry Aldridge', year: '1902', chapters: [{ title: 'Chapter I. Outward', body: ['At dawn the cutter slipped past the breakwater into open water.'] }] }), 'outward.epub', srv.token);
     for (let i = 1; i < 14; i++) await importEpubApi(srv.baseUrl, createSampleEpub({ title: `Pilot Book ${i}`, author: 'Ann Reed', year: String(1900 + i), chapters: [{ title: 'Chapter I', body: [`The ${i}. harbour of this coast has a light of its own.`] }] }), `pilot-${i}.epub`, srv.token);
     await open('#library');
-    const pick = page.getByRole('button', { name: /^Which books/ }).first();
     await comes(async () => (await waits()).total === 3);
-    await pick.click(); await page.locator('.menu-list button', { hasText: 'Waiting for their book' }).click({ timeout: ms });
+    await openWaiting();
     await until(() => document.querySelector('.wait-one'));
     await turnTo('Middlemarch');
     await page.getByRole('button', { name: 'Match a book' }).click();
@@ -127,9 +145,7 @@ try {
     const leave = async left => { await page.locator('.wait-one').first().hover(); await page.locator('.wait-out').first().click(); await until(n => document.querySelectorAll('.wait-one').length === n, left); };
     const inLibrary = () => until(() => location.hash === '#library' && document.querySelector('.lib-title')?.textContent === 'The Northern Soundings');
     await leave(1); await leave(0); await inLibrary();
-    await page.getByRole('button', { name: /^Which books/ }).first().click();
-    must(!/Waiting/.test(await page.locator('.menu-list').innerText()), 'The Library still offers a page with nothing on it');
-    await page.keyboard.press('Escape');
+    must(!(await shelfNames()).some(n => /Waiting/.test(n)), 'The Library still offers a page with nothing on it');
     await page.locator('#toast button').click();
     await until(() => location.hash === '#library/waiting' && document.querySelectorAll('.wait-one').length === 1);
     await leave(0); await inLibrary();
@@ -201,11 +217,11 @@ try {
   });
 
   await runner.check('one Step back in its details returns the mark that went, and Undo sends it on', async () => {
-    await open(`#library/${book}/details`); const row = page.locator('.det-row', { hasText: 'moved to its words' }), step = row.getByRole('button', { name: 'Step back' });
+    await open(`#library/${book}/details`); const row = page.locator('.bs-moved', { hasText: 'moved to its words' }), step = row.getByRole('button', { name: 'Step back' });
     await page.route('**/marks', r => r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"The disk is full."}' })); await step.click({ timeout: ms }); await until(() => /disk is full/.test(document.getElementById('toast').textContent)); must(await step.isEnabled(), 'It cannot be tried again'); await page.unroute('**/marks');
     await step.click({ timeout: ms });
-    await until(() => /^Where they were/.test(document.getElementById('toast').textContent) && !/moved to its words/.test(document.querySelector('.det-fields').textContent)); must((await theirs()).every(x => x[2] && !x[3]), JSON.stringify(await theirs()));
-    await page.locator('#toast button').click(); await until(() => /moved to its words/.test(document.querySelector('.det-fields').textContent)); must((await theirs()).some(x => x[0] === STONE && x[3] === 'moved' && !x[2]), JSON.stringify(await theirs()));
+    await until(() => /^Where they were/.test(document.getElementById('toast').textContent) && !/moved to its words/.test(document.querySelector('.bs-under').textContent)); must((await theirs()).every(x => x[2] && !x[3]), JSON.stringify(await theirs()));
+    await page.locator('#toast button').click(); await until(() => /moved to its words/.test(document.querySelector('.bs-under').textContent)); must((await theirs()).some(x => x[0] === STONE && x[3] === 'moved' && !x[2]), JSON.stringify(await theirs()));
   });
 
   await runner.check('no errors on the page', async () => { must(!errors.length, errors.join(' | ')); });

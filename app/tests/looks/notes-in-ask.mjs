@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { syncNoteIndex } from '../../server/notes/index-db.mjs';
+import { closeNoteIndex, syncNoteIndex } from '../../server/notes/index-db.mjs';
 import { prepare as make } from '../fixtures/tidal-atlas.mjs';
 
 let ms;
@@ -18,7 +18,7 @@ export async function prepare(dir) {
     for (let year = 1871; year < 1880; year++) add(place + '/' + year);
   }
   add('Landfall');
-  await syncNoteIndex(dir);
+  try { await syncNoteIndex(dir); } finally { await closeNoteIndex(dir); }
 }
 
 export default async function visit({ page: p, shot }) {

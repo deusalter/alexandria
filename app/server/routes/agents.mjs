@@ -1,7 +1,9 @@
 import { stopAnswer } from '../agents/going-on.mjs';
+import { isFiledRefPresent } from '../notes/privacy.mjs';
 import {
   listAgents,
   handleSummon,
+  keepQuickAnswer,
   stopConversation,
   computeCrux,
   getConversation,
@@ -165,6 +167,15 @@ export const routes = [
     },
   },
   {
+    method: 'POST',
+    path: '/api/conversations/keep',
+    async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
+      const body = await readJsonBody(req);
+      const thread = await keepQuickAnswer(archiveDir, body);
+      sendJson(res, 200, { conversation: thread, summon: thread });
+    },
+  },
+  {
     method: 'GET',
     path: '/api/conversations',
     async handler(_req, res, { archiveDir, query, sendJson }) {
@@ -276,26 +287,33 @@ export const routes = [
     method: 'GET',
     path: '/api/works/:id/knows',
     async handler(_req, res, { archiveDir, params, sendJson, httpError }) {
-      const work = await getWorkById(archiveDir, params.id);
-      if (!work) throw httpError(404, `Book "${params.id}" not found.`);
+      const id = String(params.id || '').trim();
+      const isMs = id.startsWith('ms-');
+      if (!isMs) {
+        const work = await getWorkById(archiveDir, id);
+        if (!work) throw httpError(404, `Book "${id}" not found.`);
+      }
       const [leftOut, story] = await Promise.all([
-        readBookLeftOut(archiveDir, work.id),
-        readBookStory(archiveDir, work.id),
+        readBookLeftOut(archiveDir, id),
+        isMs ? Promise.resolve(null) : readBookStory(archiveDir, id),
       ]);
-      sendJson(res, 200, { workId: work.id, leftOut: leftOut.leftOut, story });
+      sendJson(res, 200, { workId: id, leftOut: leftOut.leftOut, ...(story ? { story } : {}) });
     },
   },
   {
     method: 'POST',
     path: '/api/works/:id/knows/leave-out',
     async handler(req, res, { archiveDir, params, readJsonBody, sendJson, httpError }) {
-      const work = await getWorkById(archiveDir, params.id);
-      if (!work) throw httpError(404, `Book "${params.id}" not found.`);
+      const id = String(params.id || '').trim();
+      if (!id.startsWith('ms-')) {
+        const work = await getWorkById(archiveDir, id);
+        if (!work) throw httpError(404, `Book "${id}" not found.`);
+      }
       const body = await readJsonBody(req);
       if (!body || typeof body !== 'object' || Array.isArray(body)) {
         throw httpError(400, 'Request body must be a JSON object.');
       }
-      const updated = await setBookLeftOut(archiveDir, work.id, {
+      const updated = await setBookLeftOut(archiveDir, id, {
         ref: body.ref,
         kind: body.kind,
         label: body.label,
@@ -488,8 +506,18 @@ export const routes = [
     path: '/api/privacy/exclusions',
     async handler(_req, res, { archiveDir, sendJson }) {
       const exclusions = await getExclusions(archiveDir);
-      const entries = exclusions.items.some((x) => x.ref.startsWith('h-')) ? (await loadArchive(archiveDir, { includeBlocks: false, includeTexts: false })).memories : [];
-      sendJson(res, 200, { ...exclusions, alike: await listAlike(archiveDir, exclusions, entries.map((m) => m.id)) });
+      const items = await Promise.all(
+        exclusions.items.map(async (x) => {
+          if (!x.fromRename) return x;
+          if (await isFiledRefPresent(archiveDir, x.ref)) {
+            const { fromRename: _drop, ...rest } = x;
+            return rest;
+          }
+          return x;
+        })
+      );
+      const entries = items.some((x) => x.ref.startsWith('h-')) ? (await loadArchive(archiveDir, { includeBlocks: false, includeTexts: false })).memories : [];
+      sendJson(res, 200, { ...exclusions, items, alike: await listAlike(archiveDir, exclusions, entries.map((m) => m.id)) });
     },
   },
   {

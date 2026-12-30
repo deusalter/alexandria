@@ -1,5 +1,6 @@
 // The part of a book's notes that Studio Home has room for. Matching is
 // against the chapter and plan on the screen, including changes just made.
+import { savedRuleChoices } from '../agents/project-rules.mjs';
 import { setImmediate } from 'node:timers/promises';
 import { folderTier } from '../../ui/studio/living.js';
 import { mentionsIn, mentionsName } from '../../ui/studio/mentions.js';
@@ -22,11 +23,16 @@ export async function homeNotes(archiveDir, request, res) {
     // Resolve permissions last, after the matching loop has yielded.
     const access = agentAccess(await exclusionsForAgents(archiveDir));
     return notes.map(n => ({
-      path: n.path, title: n.title, opening: n.opening, folder: n.folder, allowAgents: access(n.path).allowed,
+      path: n.path, title: n.title, opening: n.opening, folder: n.folder, mtime_ms: n.mtime_ms || 0, allowAgents: access(n.path).allowed,
     }));
   }
   const group = n => folderTier(n.path, belongs.folders) === 2 ? '__old_paper__' : n.folder;
-  if (find) return { notes: await cards(pool) };
+  if (find && request.dashboard) {
+    const rules = new Set((await savedRuleChoices(archiveDir)).map(r => r.path));
+    return { belongs, notes: pool.filter(n => !rules.has(n.path)).map(({path, title, folder, opening, mtime_ms, words}) =>
+      ({path, title, folder, opening, mtime_ms, words})) };
+  }
+  if (find) return { belongs, notes: await cards(pool) };
   const opened = [];
   let next = performance.now() + 8;
 

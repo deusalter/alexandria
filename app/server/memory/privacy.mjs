@@ -12,16 +12,18 @@ import {
 } from '../fs-atomic.mjs';
 import { withArchiveLock } from './lock.mjs';
 import { rulesChanged } from './rules-changed.mjs';
+import { anchorPlaces, notePlace, passageBlocks } from '../passage-blocks.mjs';
 import { idBeside } from '../note-ids.mjs';
 import { markUids } from '../sync/merge.mjs';
 import { isSyncTempFile, parseConflictFilename } from '../sync/names.mjs';
 import { excerptsOf, foldQuote, isLongEnoughToQuote, locateQuote } from '../agents/quotes.mjs';
 import { entryTitle, parseFrontMatter } from '../front-matter.mjs';
-import { copyOfNote, idsOfEntries, originalsOfNote } from '../sync/pages.mjs';
+import { copyOfNote, idsOfEntries, naturalSort, originalsOfNote } from '../sync/pages.mjs';
 import { readRules, withRules } from '../sync/rules.mjs';
+import { SETTINGS_ARRIVING_MESSAGE, settingsPending, writeArchiveSettingsMark } from '../sync/archive-meta.mjs';
 import { filesFor, filesOfRule, heldByOthers, idsTaken, learnFiles, ruleOfTwin, rulesOfOthers, withIdOfFile } from './entry-rules.mjs';
 import { formerRefs, learnNoteRules, notesNow } from '../notes/moved-outside.mjs';
-import { withoutHidden } from '../notes/privacy.mjs';
+import { isFiledRefPresent, withoutHidden } from '../notes/privacy.mjs';
 import { numberedNow } from '../manuscripts/chapter-numbers.mjs';
 import { byName, isOfTwo, looseRef, onDisk, openedName, renameFirst, sameName, wholeRef, withoutPlace } from '../notes/same-name.mjs';
 import { chaptersOfTwo, isChapterRef, isOpenedAs } from '../manuscripts/shared-numbers.mjs';
@@ -100,7 +102,10 @@ export function resolveAnchorRef(anchor) {
  * Scan the archive on disk to build exact textId -> workId and annotationId -> { workId, textId } maps,
  * covering preface texts (`t-<slug>-pre-1`), suffixed duplicate IDs (`t-<slug>-3-2`), and custom IDs.
  */
-export async function loadArchiveExclusionMap(archiveDir) {
+// Pass a block for a single earlier question or a work id for all the questions in a book.
+export async function loadArchiveExclusionMap(archiveDir, first = null) {
+  const anchorText = first?.split(':')[0];
+  const anchorBlocks = first ? [] : undefined, anchorFootnotes = first ? new Map() : undefined;
   const textToWork = new Map();
   const annotationToWork = new Map();
   const footnoteToBlock = new Map();
@@ -133,16 +138,20 @@ export async function loadArchiveExclusionMap(archiveDir) {
 
     const textDir = safeResolve(bookDir, 'text');
     const textFiles = await fs.readdir(textDir).catch(() => []);
-    for (const f of textFiles) {
+    let following = first === workId;
+    for (const f of anchorText ? textFiles.sort(naturalSort) : textFiles) {
       if (!f.endsWith('.json')) continue;
       if (isSyncTempFile(f) || parseConflictFilename(f, textFiles, { allowAmbiguous: true }) !== null) continue;
       const doc = await readJsonIfExists(safeResolve(textDir, f), null);
       if (doc && typeof doc.id === 'string' && doc.id.trim()) {
         textToWork.set(doc.id.trim(), workId);
+        if (doc.id === anchorText) following = true;
+        if (following && Array.isArray(doc.blocks)) for (const b of doc.blocks) anchorBlocks.push(b);
         if (Array.isArray(doc.footnotes)) {
           for (const fn of doc.footnotes) {
             if (fn && typeof fn.id === 'string' && fn.id.trim() && typeof fn.block === 'string' && fn.block.trim()) {
               footnoteToBlock.set(fn.id.trim(), fn.block.trim());
+              if (following) anchorFootnotes.set(fn.id, { id: fn.id, text: Array.isArray(fn.paragraphs) ? fn.paragraphs.join('\n\n') : fn.text });
             }
           }
         }
@@ -165,7 +174,8 @@ export async function loadArchiveExclusionMap(archiveDir) {
           annotationToWork.set(obj.id, {
             workId: obj.workId || fileWorkId,
             textId: obj.textId || null,
-            target: typeof obj.target === 'string' && /[:#]/.test(obj.target) ? obj.target : null,
+            target: obj.target || obj.block || null,
+            ...notePlace(obj),
           });
         }
       } catch {}
@@ -176,7 +186,7 @@ export async function loadArchiveExclusionMap(archiveDir) {
   const entries = await entriesForRules(archiveDir, rules);
   const chapters = await chaptersForRules(archiveDir, rules);
   const former = await formerRefs(archiveDir);
-  return { textToWork, annotationToWork, footnoteToBlock, knownWorks, entries, chapters, former };
+  return { textToWork, annotationToWork, footnoteToBlock, knownWorks, entries, chapters, former, anchorBlocks, anchorFootnotes };
 }
 
 /** Which chapters shared a number, for the `chapters` of a map given to `matchExclusion`; null when no rule is about a chapter. */
@@ -369,6 +379,7 @@ export function ancestorChainOf(ref, meta = {}, archiveMap = null, excludedWorkI
   if (kind === 'agent-memory' || /^(cl|cx|ag)-[uihr]-\d+$/i.test(cleanRef)) {
     push('all:agent-memory');
   }
+  push('all:archive');
 
   return chain;
 }
@@ -536,6 +547,7 @@ export async function learnEntryRules(archiveDir) {
     if (learnt) {
       for (const rules of [learnt.items, learnt.allow]) rules.sort((a, b) => a.ref.localeCompare(b.ref));
       await atomicWriteJson(safeResolve(archiveDir, ...EXCLUSIONS_REL), { ...current, ...learnt });
+      await writeArchiveSettingsMark(archiveDir, (learnt.items || current.items || []).length).catch(() => {});
     }
     await rememberPrints(archiveDir, dirAbs, learnt || current, ids.names, prints, renamed);
   });
@@ -650,6 +662,14 @@ const notesRead = finished(notesNow, learnNoteRules);
 /** Only for outgoing material. The temporary scopes never go into Settings or the rules on disk. */
 export async function exclusionsForAgents(archiveDir) {
   const dir = path.resolve(archiveDir);
+  if (await settingsPending(dir).catch(() => true)) {
+    const rules = await getExclusions(dir).catch(() => ({ version: 1, updated: null, items: [], allow: [], allowedUnisolatedAgents: [] }));
+    for (const ref of ['all:memory', 'all:notes', 'all:linked-notes', 'all:manuscripts', 'all:agent-memory', 'all:archive']) {
+      rules.items.push({ ref, kind: 'scope', label: '', added: '' });
+    }
+    rules.allow = [];
+    return rules;
+  }
   const entries = await entriesReady(dir).catch(() => false);
   const notes = await notesRead(dir).catch(() => false);
   const rules = await getExclusions(dir);
@@ -671,6 +691,15 @@ async function withOne(archiveDir, current, ref, excluded, { label = '', kind = 
   if (!excluded && beside.held) {
     allow.push({ ref, kind: inferKindFromRef(ref), label: '', added: todayIso(), ...beside.held });
     allow.sort((a, b) => a.ref.localeCompare(b.ref));
+  }
+  if (!excluded) {
+    const key = sameName(ref);
+    for (let i = items.length - 1; i >= 0; i -= 1) {
+      const x = items[i];
+      if (typeof x.fromRename === 'string' && sameName(x.fromRename) === key && !(await isFiledRefPresent(archiveDir, x.ref))) {
+        items.splice(i, 1);
+      }
+    }
   }
   if (excluded) {
     items.push({
@@ -727,6 +756,7 @@ async function changeExclusions(archiveDir, all, excluded) {
     };
     const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
     await atomicWriteJson(filePath, next);
+    await writeArchiveSettingsMark(archiveDir, next.items.length).catch(() => {});
     rulesChanged.emit('change', archiveDir);
     return next;
   });
@@ -773,6 +803,7 @@ export async function setAllowance(archiveDir, rawRef, allowed = true, { label =
     };
     const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
     await atomicWriteJson(filePath, next);
+    await writeArchiveSettingsMark(archiveDir, next.items.length).catch(() => {});
     rulesChanged.emit('change', archiveDir);
     return next;
   });
@@ -805,6 +836,7 @@ export async function setUnisolatedAgentAllowance(archiveDir, rawAgent, allowed 
     };
     const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
     await atomicWriteJson(filePath, next);
+    await writeArchiveSettingsMark(archiveDir, next.items.length).catch(() => {});
     rulesChanged.emit('change', archiveDir);
     return next;
   });
@@ -1001,6 +1033,19 @@ export async function listAlike(archiveDir, exclusionsData, entryIds = []) {
   return out;
 }
 
+// A margin note belongs to every paragraph it covers. A saved reference and a freshly
+// read row use the same rule, even when the latter arrived after the reference map.
+export function passageRule(a, match) {
+  if (!a?.target && !a?.block && !a?.further && !a?.unplacedBlocks) return null;
+  const ids = passageBlocks(a);
+  if (!ids) return { ref: a.id || a.target || a.block, reason: 'The whole passage could not be found.' };
+  for (const id of ids) {
+    const hit = match(id);
+    if (hit) return hit;
+  }
+  return null;
+}
+
 /**
  * Check whether a ref (and optional parent metadata) is excluded by a loaded exclusion set.
  * Walks from most-specific ref to least-specific ancestor/scope: the first hit in `allow`
@@ -1048,15 +1093,18 @@ export function matchExclusion(exclusionsData, ref, meta = {}, archiveMap = null
   const chain = ancestorChainOf(ref, meta, archiveMap, excludedWorkIds);
   // Closing a passage closes the margin note beside it, also one on a footnote of that passage. Opening one passage
   // does not open the note: that passage is asked only whether it is closed.
-  const beside = archiveMap?.annotationToWork?.get(chain[0])?.target;
-  const under = beside && archiveMap.footnoteToBlock?.get(beside);
+  const beside = meta.annotation || archiveMap?.annotationToWork?.get(chain[0]);
+  const atBlock = id => {
+    const under = archiveMap?.footnoteToBlock?.get(id);
+    return findExcluded(id) || (under && findExcluded(under));
+  };
   for (const [at, candidate] of chain.entries()) {
     // Most-specific rule wins; deny wins on tie at the same specificity level.
     const exHit = findExcluded(candidate);
     if (exHit) {
       return exHit;
     }
-    const besideHit = at === 0 && beside && !findAllowed(candidate) ? findExcluded(beside) || (under && findExcluded(under)) : null;
+    const besideHit = at === 0 && beside && (beside.further?.length || beside.unplacedBlocks || !findAllowed(candidate)) ? passageRule(beside, atBlock) : null;
     if (besideHit) {
       return besideHit;
     }
@@ -1292,8 +1340,24 @@ export async function previewOutbound(
     memoryEntries = [],
   } = {}
 ) {
+  if (await settingsPending(path.resolve(archiveDir)).catch(() => true)) {
+    return {
+      allowed: false,
+      blockedReason: SETTINGS_ARRIVING_MESSAGE,
+      blockedRef: null,
+      agent: agent || null,
+      place: place || '',
+      prompt: String(prompt || ''),
+      willSend: [],
+      excluded: [],
+      totalChars: 0,
+      estimatedTokens: 0,
+    };
+  }
   const exclusions = await exclusionsForAgents(archiveDir);
-  const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(archiveDir) : null;
+  const first = resolveAnchorRef(anchor);
+  const legacy = anchor?.quote && !anchor.blockRefs && !anchor.refs && /^t-[^:]+:/.test(first);
+  const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(archiveDir, legacy ? first : null) : null;
   const willSend = [];
   const excluded = [];
   let allowed = true;
@@ -1301,18 +1365,21 @@ export async function previewOutbound(
   let blockedRef = null; // what the question is about, when that is private: it can be opened where you asked
 
   if (anchor && typeof anchor === 'object') {
-    const anchorRefs = Array.isArray(anchor.refs)
-      ? anchor.refs.map(normalizeRef).filter(Boolean)
-      : [resolveAnchorRef(anchor)].filter(Boolean);
+    const places = Array.isArray(anchor.refs)
+      ? anchor.refs.map(normalizeRef).filter(Boolean).map(ref => ({ ref, textId: /^t-[^:]+:/.test(ref) ? ref.split(':')[0] : anchor.textId }))
+      : anchorPlaces(anchor, first, archiveMap);
 
-    if (anchorRefs.length > 0) {
-      for (const anchorRef of anchorRefs) {
+    if (!places) {
+      allowed = false;
+      blockedReason = 'The whole passage could not be found.';
+    } else if (places.length > 0) {
+      for (const { ref: anchorRef, textId } of places) {
         const anchorHit = (keptAnchor ? matchKept : matchExclusion)(
           exclusions,
           anchorRef,
           {
             workId: anchor.workId,
-            textId: anchor.textId,
+            textId,
             manuscriptId: anchor.manuscriptId,
             kind: anchor.kind,
             quote: anchor.quote,
@@ -1333,7 +1400,8 @@ export async function previewOutbound(
             reason,
           });
         } else {
-          const text = String(anchor.quote || '');
+          // Count the words once. Keep all their addresses with the question.
+          const text = !anchor.refs && anchorRef !== first ? '' : String(anchor.quote || '');
           willSend.push({
             ref: anchorRef || null,
             workId: anchor.workId || null,
@@ -1363,6 +1431,7 @@ export async function previewOutbound(
     }
   }
 
+  if (!allowed) willSend.length = 0;
   for (const item of Array.isArray(contextItems) ? contextItems : []) {
     if (!item || typeof item !== 'object') continue;
     const ref = normalizeRef(item.ref || item.textId || '');

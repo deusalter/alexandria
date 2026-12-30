@@ -2,6 +2,7 @@ import { equal, ok, openReader } from './helpers/reader.mjs';
 import { readings } from './looks/reading-year.mjs';
 
 const t = await openReader(), { check } = t.runner;
+t.timezoneId = 'UTC';
 readings(t.dir, 7);
 
 await check('trimming minutes in place and removing a sitting both undo with one Step back', async () => {
@@ -17,19 +18,24 @@ await check('trimming minutes in place and removing a sitting both undo with one
   };
 
   await count(6);
-  // Open popover on today's candle, press Escape to dismiss without changing anything
+  // Open popover on today's candle, type a draft in the minutes input, and press Escape inside the input to cancel
   await p.locator('.cd-hit').last().click();
   await p.waitForSelector('.cd-pop');
-  await p.keyboard.press('Escape');
+  await p.locator('.cd-min-input').first().fill('3');
+  await p.locator('.cd-min-input').first().press('Escape');
   await p.waitForSelector('.cd-pop', { state: 'detached' });
+  ok(/42\s+min/.test(await p.innerText('.cd-callouts')), 'Escape from input cancels without saving');
   await count(6);
 
-  // Trim today's 42 min sitting down to 25 min in place and restore via Step back
+  // Trim today's 42 min sitting down to 25 min in place (verifying resize keeps unsaved draft + focus) and restore via Step back
   await p.locator('.cd-hit').last().click();
   await p.waitForSelector('.cd-pop');
   const input = p.locator('.cd-min-input').first();
   await input.fill('25');
-  await input.press('Enter');
+  await p.setViewportSize({ width: 1180, height: 800 });
+  await p.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+  equal(await p.locator('.cd-min-input').first().inputValue(), '25', 'unsaved minute draft kept across resize');
+  await p.locator('.cd-min-input').first().press('Enter');
   await p.waitForFunction(() => /25\s+min/.test(document.querySelector('.cd-callouts')?.innerText || ''));
   await p.locator('.cd-head').getByRole('button', { name: 'Step back' }).click();
   await p.waitForFunction(() => /42\s+min/.test(document.querySelector('.cd-callouts')?.innerText || ''));

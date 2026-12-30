@@ -13,7 +13,7 @@ The letters of the Reader are held with `Alt` here, because a screen reader keep
 | You press | NVDA says | The page gives |
 | --- | --- | --- |
 | `Tab` | banner landmark, button, Skip to the page | Skip to the page, button |
-| `Enter` | Library — Alexandria, document / banner landmark / banner landmark, Skip to the page, button / Library — Alexandria / button, Skip to the page / main landmark, Read The Northern Soundings, button | main › Read The Northern Soundings, button |
+| `Enter` | Library — Alexandria, document / banner landmark / banner landmark, Skip to the page, button / Library — Alexandria / button, Skip to the page / main landmark, then your books (since they stand first, not heard again in NVDA) | main › Your books, listbox › The Northern Soundings, Clara Fenwick, option, chosen, 2 chapters, 1 of 1 |
 | `Enter` | Reader · The Northern Soundings / clickable, The Northern Soundings, heading, level 1, Chapter 1, On Benchmarks, heading, level 2, Every coast begins with a mark cut into stone above the highest tide, where salt cannot blur the line., and so on through the page | main / Reader · The Northern Soundings |
 
 ## Reading
@@ -31,8 +31,8 @@ The letters of the Reader are held with `Alt` here, because a screen reader keep
 | `Alt B` | Bookmarked. | Bookmarked. |
 | `Alt ]` | White Paper, heading, level 2 | White Paper, heading |
 | `Alt [` | On Benchmarks, heading, level 2 | On Benchmarks, heading |
-| `Alt C` | Contents, complementary landmark / Chapters, list / 1 On Benchmarks, current location, 1 of 2 | Contents, complementary › Find in this book, combobox, open › 1 On Benchmarks, option, chosen, current |
-| `↓` | 2 White Paper, 2 of 2 | 2 White Paper, option, chosen |
+| `Alt C` | Contents, complementary landmark / Chapters, list / 1 On Benchmarks, current location, 1 of 2 | Contents, complementary › Find in this book, combobox, open › 1 On Benchmarks, page 1, option, chosen, current |
+| `↓` | 2 White Paper, 2 of 2 | 2 White Paper, page 2, option, chosen |
 | `Esc` | On Benchmarks, heading, level 2 | On Benchmarks, heading |
 
 ## Beginning a piece

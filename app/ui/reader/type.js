@@ -1,5 +1,6 @@
 // The Reader keeps the specimens between the two groups of controls. Studio has a line above the foot.
 import { faceList } from '../js/face-list.js';
+import { calm, closeButton, registerOverlay } from '../js/overlay.js';
 import { h } from './set.js';
 
 export const TYPE = { size: 20, leading: 1.56, chars: 66, edge: 'even', turned: false, numbers: false };
@@ -13,10 +14,11 @@ export function fit(t) {
 export const READING = [['edge', ['even', 'Even'], ['ragged', 'Ragged']], ['turned', [false, 'Scroll'], [true, 'Turn']], ['numbers', 'Numbers']];
 // o: { host, get(), set(type), onClose(from), choices: [[key, [value, name], …] or [key, name]], more(): what else stands on it }
 export function makeTypeLine(o) {
-  let open = false, from = null, list;
-  const el = h('div', { class: 'type-line even', role: 'group', 'aria-label': 'Type', hidden: true }); o.host.append(el);
+  let open = false, from = null, list, sheetOpts = null;
+  const el = calm(h('div', { class: 'type-line even', role: 'group', 'aria-label': 'Type', hidden: true }), { from: o.sheet ? 'right' : 'bottom' }); o.host.append(el);
+  const closeBtn = closeButton(() => close({ reason: 'close-button', restoreFocus: true }), { label: 'Close', compact: !o.sheet });
   const dials = h('div', { class: 'type-dials' }), choices = h('div', { class: 'type-choices' });
-  if (o.sheet) { el.classList.add('type-sheet'); el.append(dials, choices); }
+  if (o.sheet) { el.classList.add('type-sheet'); el.append(h('div', { class: 'type-top' }, dials, closeBtn), choices); }
   const change = (patch) => { o.set(fit({ ...o.get(), ...patch }), patch); draw(); };
   function dial(name, key, show) {
     const [lo, hi, by] = STEP[key], v = o.get()[key], to = (d) => change({ [key]: Math.round((v + d * by) * 100) / 100, ...(key === 'size' && { ownSize: true }), ...(key === 'chars' && { ownChars: true }) });
@@ -49,31 +51,62 @@ export function makeTypeLine(o) {
       dials.replaceChildren(...measurements);
       choices.replaceChildren(...options);
       list?.el.style.setProperty('--sample', o.sampleSize() + 'px');
-    } else el.replaceChildren(...(o.face ? [face] : []), ...measurements, ...options);
+    } else el.replaceChildren(...(o.face ? [face] : []), ...measurements, ...options, closeBtn);
     if (f) { const x = el.querySelector(`[data-k="${f}"]`) || el.querySelector('.dial'); (x.matches('[tabindex],button') ? x : x.querySelector('[tabindex="0"]')).focus({ preventScroll: true }); }
   }
+  function shut({ restoreFocus = true, reason = 'program' } = {}) {
+    if (!open) return;
+    open = false;
+    if (list) {
+      const l = list, opts = sheetOpts;
+      list = null; sheetOpts = null;
+      l.destroy();
+      if (o.sheet) opts?.done(false);
+    }
+    el.hidden = true;
+    o.onClose(from, { restoreFocus, reason });
+  }
+  const reg = registerOverlay({
+    el,
+    group: 'panel',
+    dismissOutside: true,
+    trigger: o.trigger || null,
+    ignoreOutside: (t) => Boolean(list?.el?.contains?.(t)),
+    handleFocus: false,
+    isOpen: () => open,
+    onClose: (info) => shut(info),
+  });
   function show(by) {
     from = by || document.activeElement;
     const opts = o.sheet && o.face();
+    sheetOpts = opts || null;
     open = true; el.hidden = false;
+    reg.open({ from, trigger: o.trigger || by || null });
     if (opts) {
       list = faceList({ ...opts, host: el,
         picked() { opts.done(true); draw(); },
-        done() { list = null; opts.done(false); close(); },   // read the current place before the book widens
+        done() { list = null; sheetOpts = null; opts.done(false); reg.close({ reason: 'escape', restoreFocus: true }); },   // read the current place before the book widens
       });
       choices.before(list.el);
     }
     draw();
     el.querySelector('.dial').focus({ preventScroll: true });
   }
-  function close() {
+  function close({ reason = 'program', restoreFocus } = {}) {
     if (!open) return;
-    if (o.sheet && list) return list.close();
-    list?.close(); open = false; el.hidden = true; o.onClose(from);
+    if (!reg.close({ reason, restoreFocus })) shut({ reason, restoreFocus: restoreFocus ?? true });
   }
-  el.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } });
-  return { el, show, close, draw, get open() { return open; }, destroy() { list?.destroy(); foot.disconnect(); el.remove(); } };
+  el.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close({ reason: 'escape', restoreFocus: true }); } });
+  return { el, show, close, draw, get open() { return open; }, destroy() { reg.destroy(); list?.destroy(); foot.disconnect(); el.remove(); } };
 }
 
 // A message that is wider than the room between the buttons stands on a line of its own above them.
-export function fits(foot, status) { foot.classList.remove('tall'); if (foot.classList.contains('saying')) foot.classList.toggle('tall', status.offsetWidth > status.parentNode.clientWidth + 1 || status.offsetHeight > foot.clientHeight); }
+export function fits(foot, status) {
+  foot.classList.remove('tall');
+  if (!foot.classList.contains('saying')) return;
+  const prev = status.style.whiteSpace;
+  status.style.whiteSpace = 'nowrap';
+  const wide = status.offsetWidth > status.parentNode.clientWidth + 1;
+  status.style.whiteSpace = prev;
+  foot.classList.toggle('tall', wide || status.offsetHeight > foot.clientHeight);
+}

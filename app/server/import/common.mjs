@@ -23,8 +23,12 @@ import {
 } from '../import-guard.mjs';
 import { keepNumbers } from './keep-numbers.mjs';
 import { placeMarks } from './place-marks.mjs';
+import {
+  demotePrintedTocHeadings,
+  promotePlainChapterHeadings,
+} from './plain-chapters.mjs';
 import { mendScanFaultsInBook } from './mend-scan.mjs';
-import { mendBrokenWordsInBook } from './mend-words.mjs';
+import { buildBookVocabulary, mendBrokenWordsInBook } from './mend-words.mjs';
 
 // 24 distinct bookcloth hues for title-hashed spines when no cover image is available.
 export const BOOKCLOTH_PALETTE = [
@@ -1382,6 +1386,36 @@ export async function recoverInterruptedReplaces(archiveDir) {
   }
 }
 
+function assertWithinImportLimits(builtTexts) {
+  let blocks = 0;
+  let chars = 0;
+  for (const t of builtTexts || []) {
+    const ch = t?.data;
+    if (!ch) continue;
+    for (const b of ch.blocks || []) {
+      blocks++;
+      if (b.text) chars += b.text.length;
+    }
+    if (blocks > IMPORT_LIMITS.maxExtractedBlocks) {
+      throw httpError(413, 'Document exceeds the maximum allowed number of blocks.');
+    }
+    if (chars > IMPORT_LIMITS.maxExtractedChars) {
+      throw httpError(413, 'Document exceeds the maximum allowed extracted text size.');
+    }
+  }
+}
+
+function mendImportedTexts(workMeta, builtTexts) {
+  assertWithinImportLimits(builtTexts);
+  let cachedVocab = null;
+  const getVocab = () => {
+    if (!cachedVocab) cachedVocab = buildBookVocabulary(builtTexts.map((t) => t.data));
+    return cachedVocab;
+  };
+  mendScanFaultsInBook(workMeta, builtTexts, { getVocab });
+  mendBrokenWordsInBook(workMeta, builtTexts, { getVocab });
+}
+
 export async function writeImportedWork(archiveDir, {
   workMeta,
   sourceBuffer,
@@ -1395,8 +1429,7 @@ export async function writeImportedWork(archiveDir, {
   builtOnly = false, // read the source and hand back its chapters, cover and pictures; nothing is written
 }) {
   if (builtOnly) {
-    mendScanFaultsInBook(workMeta, builtTexts);
-    mendBrokenWordsInBook(workMeta, builtTexts);
+    mendImportedTexts(workMeta, builtTexts);
     return { workMeta, builtTexts, cover, assets };
   }
   const checkAbort = () => {
@@ -1413,8 +1446,7 @@ export async function writeImportedWork(archiveDir, {
   const workId = workMeta.id;
   const bookDir = safeResolve(archiveDir, 'books', workId);
   const existedBefore = await pathExists(bookDir);
-  mendScanFaultsInBook(workMeta, builtTexts);
-  mendBrokenWordsInBook(workMeta, builtTexts);
+  mendImportedTexts(workMeta, builtTexts);
   const kept = await keepNumbers(archiveDir, workMeta, builtTexts); // null for a book that is new here
   if (kept) ({ meta: workMeta, texts: builtTexts } = kept);
   const metaPath = safeResolve(bookDir, 'meta.json');
@@ -1845,16 +1877,27 @@ export const SCENE_BREAK_TEXT_RE =
  *   blocks inside their H2 chapter.
  * - Else -> single chapter.
  */
-export function splitBlocksIntoChapters(items, { fallbackTitle = 'Untitled', explicitTitle = '' } = {}) {
+export function splitBlocksIntoChapters(items, { fallbackTitle = 'Untitled', explicitTitle = '', author = '', kind = '' } = {}) {
   const nonEmpty = items.filter((it) => {
     if (!it) return false;
     if (it.kind === 'break' || it.kind === 'image' || it.kind === 'table' || it.kind === 'fn-inline') return true;
     return Boolean(it.text && it.text.trim());
   });
+  if (nonEmpty.length > IMPORT_LIMITS.maxExtractedBlocks) {
+    throw httpError(413, 'Document exceeds the maximum allowed number of blocks.');
+  }
+  let totalChars = 0;
+  for (const it of nonEmpty) {
+    if (it.text) totalChars += it.text.length;
+    if (totalChars > IMPORT_LIMITS.maxExtractedChars) {
+      throw httpError(413, 'Document exceeds the maximum allowed extracted text size.');
+    }
+  }
 
   // Extract optional leading document title H1 if there is only one H1 in the whole document
   let detectedDocTitle = '';
   let working = nonEmpty;
+  demotePrintedTocHeadings(working);
   const h1Indices = [];
   for (let i = 0; i < working.length; i++) {
     if (working[i].kind === 'h' && working[i].level === 1) h1Indices.push(i);
@@ -1907,6 +1950,21 @@ export function splitBlocksIntoChapters(items, { fallbackTitle = 'Untitled', exp
   } else if (remainingH1 === 1 && remainingH2 === 0 && h3Count >= 2) {
     topLevel = 1;
     subLevel = 3;
+  }
+
+  // If no explicit multi-section heading split applies, try plain-paragraph chapter detection
+  // (printed TOC witness, repeated speaker/voice names in capitals, sequential numbered lines, or ALL-CAPS titles).
+  if (!topLevel) {
+    const promoted = promotePlainChapterHeadings(working, {
+      title: explicitTitle || detectedDocTitle || fallbackTitle,
+      author,
+      kind,
+      level: 2,
+    });
+    if (promoted) {
+      topLevel = 2;
+      subLevel = 0;
+    }
   }
 
   // If no multi-section heading split applies, return a single chapter

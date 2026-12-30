@@ -52,15 +52,34 @@ function draw(win, given) {
 /** The bar moves the window, and nothing in it stands under the buttons (--desktop-right: how far they reach in). While you read on, the bar
     is out of the way and has to feel the pointer that reaches for it: then it does not move the window. */
 export const TOP_EDGE_CSS = `
-html.desktop-win #head {
+html.desktop-win:not([data-nav="left"]) #head {
   -webkit-app-region: drag;
   padding-right: max(var(--edge), calc(var(--desktop-right, 0px) + var(--s-4)));
 }
-html.desktop-win #head :is(a, button, input, [role="button"], [tabindex]),
+html.desktop-win[data-nav="left"] #head {
+  -webkit-app-region: drag;
+}
+html.desktop-win[data-nav="left"] #win-drag {
+  pointer-events: auto;
+  -webkit-app-region: drag;
+}
+html.desktop-win[data-nav="left"] #head :is(a, button, input, select, textarea, [role="button"], [role="option"], [role="tab"], [tabindex], #rail-here),
+html.desktop-win:not([data-nav="left"]) #head :is(a, button, input, [role="button"], [tabindex]),
 html.desktop-win :is(body.quiet, body.chrome-quiet, body.graph-wide) #head,
-html.desktop-win:is(.desktop-focus-mode, .desktop-fullscreen) #head,
+html.desktop-win:is(.desktop-focus-mode, .desktop-fullscreen) :is(#head, #win-drag),
+html.desktop-win :is(body.graph-wide, body.only-page) #win-drag,
 html.desktop-win :is(#finder, dialog, [popover], .menu-list) {
   -webkit-app-region: no-drag;
+}
+html.desktop-win[data-nav="left"]:not(.desktop-fullscreen) .lib-lead,
+html.desktop-win[data-nav="left"]:not(.desktop-fullscreen) .sh-head,
+html.desktop-win[data-nav="left"]:not(.desktop-fullscreen) .tb-head,
+html.desktop-win[data-nav="left"]:not(.desktop-fullscreen) .cd-head,
+html.desktop-win[data-nav="left"]:not(.desktop-fullscreen) .bs-head {
+  padding-right: max(var(--edge), calc(var(--desktop-right, 0px) + var(--s-4)));
+}
+html.desktop-win[data-nav="left"]:not(.desktop-fullscreen) #hand {
+  padding-top: calc(var(--s-4) + 36px);
 }
 html.desktop-win #finder .fi-field { margin-right: max(var(--edge), calc(var(--desktop-right, 0px) + var(--s-4))); }
 `;

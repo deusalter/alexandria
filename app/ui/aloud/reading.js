@@ -15,8 +15,13 @@ export function makeReading(o) {
   const { voice, text, page, near, root } = o, marks = typeof Highlight === 'function' ? { aloud: new Highlight(), 'aloud-out': new Highlight(), 'aloud-word': new Highlight() } : null;
   if (marks) { marks['aloud-word'].priority = 2; marks.aloud.priority = 1; for (const [k, v] of Object.entries(marks)) CSS.highlights.set(k, v); }
   const act = (name, key, fn) => h('button', { type: 'button', ...(key ? keyed(key, name) : { title: name }), onclick: fn }, name);
-  const listen = act('Listen', o.key, () => press()), pause = act('Pause', o.key, () => press()), usual = [...near.children, listen], mine = [pause, act('Slower', '', () => pace(-1)), act('Faster', '', () => pace(1))]; listen.hidden = true; near.append(listen);
-  let dead = false, held = false, moved = false, bringing = false, shown = null, going = 0, lang = null, stirred = -1e4, lost = false; const free = () => { moved = lost = false; stirred = -1e4; page.free?.(); }; voice.ready().then((yes) => { if (!dead) listen.hidden = !yes; });
+  const listen = act('Listen', o.key, () => press()), pause = act('Pause', o.key, () => press());
+  const slower = act('Slower', '', () => pace(-1)), faster = act('Faster', '', () => pace(1));
+  const stopBtn = h('button', { type: 'button', class: 'aloud-act aloud-stop', title: o.stopKey ? `Stop reading aloud (${o.stopKey})` : 'Stop reading aloud', 'aria-label': 'Stop reading aloud', onclick: () => stop() }, '×');
+  pause.classList.add('aloud-act'); slower.classList.add('aloud-act'); faster.classList.add('aloud-act');
+  const kept = o.keep ? [...near.children] : [], usual = [...near.children, listen], mine = [...kept, pause, slower, faster, stopBtn];
+  listen.hidden = true; listen.classList.add('listen'); near.append(listen);
+  let dead = false, held = false, moved = false, bringing = false, shown = null, going = 0, lang = null, stirred = -1e4, lost = false; const free = () => { moved = lost = false; stirred = -1e4; page.free?.(); }; voice.ready().then((yes) => { if (!dead) { listen.hidden = !yes; o.onFoot?.(); } });
   const here = () => (voice.now?.text.key === text.key ? voice.now : null);
 
   // ---- the light ----
@@ -47,12 +52,30 @@ export function makeReading(o) {
 
   // ---- the foot ----
   function dress() {
-    const yes = !!here()?.on; voice.show(text.key); if (yes === held) return; const focus = near.contains(document.activeElement); held = yes;
-    near.replaceChildren(...(yes ? mine : usual)); if (focus) (yes ? pause : listen).focus({ preventScroll: true });
+    const yes = !!here()?.on; voice.show(text.key); if (yes === held) return; const focus = document.activeElement, inNear = near.contains(focus); held = yes;
+    near.classList.toggle('is-aloud', yes);
+    near.replaceChildren(...(yes ? mine : usual));
+    if (inNear) (focus?.isConnected && near.contains(focus) ? focus : (yes ? pause : listen)).focus({ preventScroll: true });
+    o.onFoot?.();
   }
   function pace(d) { const now = voice.wish().speed, to = d > 0 ? SPEEDS.find((x) => x > now + .01) : SPEEDS.findLast((x) => x < now - .01); if (to) voice.set({ speed: to }); o.say(`${to || now}×`); }
   const off = voice.hear((what) => { if (dead) return; if (what === 'state') dress(); if (what === 'wish' || lang !== spoken()) { lang = spoken(); o.onVoice?.(); } if (['word', 'sentence', 'state'].includes(what)) draw(what !== 'state'); });
   function press() { free(); if (here()?.on) voice.pause(); else page.begin(); }
+  async function stop() {
+    const last = here();
+    if (!last) return false;
+    const snap = last.place ? { place: last.place, sentence: last.sentence, word: last.word, from: last.from } : null;
+    const inNear = near.contains(document.activeElement);
+    voice.stop();
+    if (snap?.place) {
+      free();
+      if (!page.show(snap)?.seen) {
+        try { await page.follow(snap); } catch { /* stay where we are */ }
+      }
+    }
+    if (inNear) listen.focus({ preventScroll: true });
+    return true;
+  }
   const gone = (e) => { if (!near.parentElement.contains(e.target) && !e.target.closest?.('.type-line') && !(e.type === 'keydown' && (e.altKey || /^(l|shift|control|alt|meta|tab|escape)$/i.test(e.key)))) { moved = true; if (e.type === 'wheel') stirred = performance.now(); } }, KINDS = ['wheel', 'pointerdown', 'keydown'];
   const rolls = () => { if (moved && !bringing) stirred = performance.now(); };   // on your way, the words are still in sight for a while: that is not coming back to them. Once they were out of sight (lost), it is
   for (const k of KINDS) root.addEventListener(k, gone, { capture: true, passive: true }); root.addEventListener('scroll', rolls, { capture: true, passive: true });
@@ -69,8 +92,9 @@ export function makeReading(o) {
       h('span', { class: 'dial-n' }, 'Voice'), turn(-1, '‹'), h('span', { class: 'dial-v', title: l[i].name }, name), turn(1, '›'))];
   }
   return {
-    press, choice, draw() { dress(); draw(false); }, away() { moved = true; },
+    get active() { return !!here()?.on; },
+    press, stop, choice, draw() { dress(); draw(false); }, away() { moved = true; },
     start() { dress(); if (!here()) return; moved = !!page.stays && voice.came !== text.key; voice.came = null; draw(true); },
-    destroy() { dead = true; off(); dark(); clearTimeout(going); anew.disconnect(); if (voice.mouth === o.say) voice.mouth = null; if (voice.shown === text.key) voice.show(null); for (const k of KINDS) root.removeEventListener(k, gone, { capture: true }); root.removeEventListener('scroll', rolls, { capture: true }); for (const [k, v] of Object.entries(marks || {})) if (CSS.highlights.get(k) === v) CSS.highlights.delete(k); },
+    destroy() { dead = true; off(); dark(); near.classList.remove('is-aloud'); clearTimeout(going); anew.disconnect(); if (voice.mouth === o.say) voice.mouth = null; if (voice.shown === text.key) voice.show(null); for (const k of KINDS) root.removeEventListener(k, gone, { capture: true }); root.removeEventListener('scroll', rolls, { capture: true }); for (const [k, v] of Object.entries(marks || {})) if (CSS.highlights.get(k) === v) CSS.highlights.delete(k); },
   };
 }

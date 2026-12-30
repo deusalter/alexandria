@@ -1,15 +1,18 @@
+import { pageRange } from './page-range.js';
 /* Places and addresses: one history, one way to go somewhere.
    An address is #place/what?at=where. Every move is a real browser history entry carrying its number
    ({ ax: n }), so the app's Back is the browser's Back. */
 import { dec, enc } from './address.js';
 import { A, canOpen, chapterOf, date, defaultChapter, defaultText, firstChapterOf, isChapter, known, openChapter } from './archive.js';
 import { emit, on } from './bus.js';
+import { pageRoots } from './dom.js';
 import { captureHeld, inSight } from './in-sight.js';
 import { toast } from './pieces.js';
 import { through } from './read.js';
 import { state } from './state.js';
 import { store } from './store.js';
 import { followed } from './went.js';
+import { routeTitle } from './where.js';
 
 export const PLACES = [
   { id: 'library', key: '1', name: 'Library' },
@@ -37,7 +40,7 @@ export function bookName(id) {
   const w = (t.workId && A.get(t.workId)) || t;
   return w.short || w.title || '';
 }
-const PARTS = { templates: 'Templates', trash: 'Trash', marks: 'Marks', movein: 'Move in', new: 'New note' };
+const PARTS = { daybook: 'Daybook', templates: 'Templates', trash: 'Trash', marks: 'Marks', movein: 'Move in', new: 'New note' };
 /** What an address in Notes is called: a day, a note or a folder by its name, or one of the pages beside them. */
 function noteName(arg) {
   const m = A.get(arg), [kind, ...rest] = arg.split('/'); if (m) return date(m.date);
@@ -46,26 +49,7 @@ function noteName(arg) {
 }
 /** What an address is called: "Reader · Emma", "Notes · 3 Mar 2026". The book, never a place in it. */
 export function placeName(r) {
-  const p = PLACES.find(x => x.id === r.surface);
-  if (r.surface === 'settings' && r.arg) return 'Settings · ' + r.arg[0].toUpperCase() + r.arg.slice(1);
-  if (!p) return { 'your-reading': 'Your reading', nowhere: 'No such page', morning: 'Morning page', settings: 'Settings', export: 'Export', 'bring-in': 'Your draft', questions: 'Questions', sources: 'Sources', gathered: 'Side by side', versions: 'Two versions', days: 'Earlier days', errands: 'Reading reports', proposed: 'Proposed notes', two: 'Agents together', pharos: 'The Pharos' }[r.surface] || 'Library';
-  let what = (r.surface === 'library' && { classics: 'Ten classics', calibre: 'A Calibre library', waiting: 'Waiting for their book' }[r.arg]) || '';
-  if (r.surface === 'reader') what = bookName(r.arg || lastText('reader'));
-  else if (r.surface === 'studio') {
-    const rawArg = r.arg || lastText('studio');
-    if (rawArg === 'projects') {
-      what = 'All projects';
-    } else if (rawArg && rawArg.startsWith('folder/')) {
-      what = dec(rawArg.slice('folder/'.length));
-    } else {
-      const c = A.get(rawArg) || (rawArg && A.get(rawArg.split('/')[0]));
-      const m = c && (c.manuscriptId ? A.get(c.manuscriptId) : c);
-      what = (m && m.title) || '';
-    }
-  } else if (r.surface === 'graph' && r.arg) what = r.arg === 'days' ? 'Days' : 'Pictures';
-  else if (r.surface === 'human-memory' && r.arg) what = noteName(r.arg);
-  else if (r.surface === 'library' && r.arg?.endsWith('/details')) what = bookName(r.arg.split('/')[0]);
-  return p.name + (what ? ' · ' + what : '');
+  return routeTitle(r, { bookName, noteName, lastText, dec, A });
 }
 /** What one step in Back/Forward history is called: names the chapter in a book or draft so jumps inside one are distinct. */
 export function stepName(entry) {
@@ -73,7 +57,7 @@ export function stepName(entry) {
   if (!hash) return '';
   const r = parse(hash);
   if (r.surface === 'reader' && r.arg && isChapter(r.arg)) {
-    const book = bookName(r.arg), t = known(r.arg), ch = t && (t.title || t.label);
+    const book = bookName(r.arg), t = known(r.arg), ch = t && !pageRange(t.title || t.label) && (t.title || t.label);
     if (book && ch && ch !== book) return book + ' · ' + ch;
   }
   if (r.surface === 'studio' && r.arg && r.arg.includes('/') && !r.arg.startsWith('folder/') && !r.arg.endsWith('/home')) {
@@ -89,12 +73,63 @@ export function stepName(entry) {
 export const trail = { entries: [], at: 0, top: 0 };
 const browserTop = () => (typeof trail.top === 'number' ? trail.top : trail.entries.length - 1);
 let besideOpen = false, releasingBeside = false, pendingAfterRelease = null;
+let collapsingDup = false, pendingAfterCollapse = null;
 const saveTrail = () => { try { sessionStorage.setItem('alexandria.trail', JSON.stringify(trail)); } catch (e) {} };
+function sameView(a, b) {
+  if (!a || !b || a.hash !== b.hash) return false;
+  const r = parse(a.hash), sa = a.state || null, sb = b.state || null;
+  if (r.surface === 'reader') {
+    if ((sa?.block || null) !== (sb?.block || null)) return false;
+    if ((sa?.leaf ?? null) !== (sb?.leaf ?? null)) return false;
+    if (Boolean(sa?.visit) !== Boolean(sb?.visit)) return false;
+    if (typeof sa?.at === 'number' && typeof sb?.at === 'number' && Math.abs(sa.at - sb.at) > 40) return false;
+    return true;
+  }
+  if (r.surface === 'studio') {
+    if ((sa?.n ?? null) !== (sb?.n ?? null)) return false;
+    if (typeof sa?.at === 'number' && typeof sb?.at === 'number' && Math.abs(sa.at - sb.at) > 40) return false;
+    return true;
+  }
+  if (r.surface === 'graph') {
+    if (sa?.gid && sb?.gid && sa.gid !== sb.gid) return false;
+    if ((sa?.selected || null) !== (sb?.selected || null)) return false;
+    if ((sa?.day ?? null) !== (sb?.day ?? null)) return false;
+    return true;
+  }
+  if (r.surface === 'human-memory' && !r.arg) {
+    return Boolean(sa?.front) === Boolean(sb?.front);
+  }
+  return true;
+}
+function prevDistinct(from = trail.at) {
+  const cur = trail.entries[from];
+  for (let i = from - 1; i >= 0; i--) if (!sameView(trail.entries[i], cur)) return i;
+  return -1;
+}
+function nextDistinct(from = trail.at) {
+  const cur = trail.entries[from];
+  for (let i = from + 1; i < trail.entries.length; i++) if (!sameView(trail.entries[i], cur)) return i;
+  return -1;
+}
+function collapseDuplicateTop() {
+  if (collapsingDup || releasingBeside || history.state?.besideNote) return false;
+  if (trail.at <= 0 || trail.at !== trail.entries.length - 1) return false;
+  if (!sameView(trail.entries[trail.at - 1], trail.entries[trail.at])) return false;
+  const cur = trail.entries[trail.at];
+  trail.at--;
+  trail.entries[trail.at] = { ...trail.entries[trail.at], scroll: cur.scroll, ...(cur.state != null ? { state: cur.state } : {}) };
+  trail.entries.length = trail.at + 1;
+  trail.top = Math.min(browserTop(), trail.at);
+  saveTrail();
+  collapsingDup = true;
+  history.back();
+  return true;
+}
 /** Where you are in the open place (in-sight.js). The Reader and the Studio know better themselves, and have a number here. */
 export const standing = () => {
   const s = document.querySelector('#main .scroller');
   if (['reader', 'studio'].includes(state.route?.surface)) return s ? s.scrollTop : 0;
-  const held = captureHeld(document.getElementById('main'));
+  const held = captureHeld(pageRoots());
   if (!s) return held ? { top: 0, seen: [], held } : 0;
   const at = inSight(s);
   return held ? { ...at, held } : at;
@@ -108,21 +143,22 @@ const leaveMark = () => {
 };
 const addEntry = hash => { trail.at++; trail.entries.length = trail.at; trail.entries[trail.at] = { hash, scroll: 0 }; trail.top = trail.at; };
 /** The entry Back goes to, or null. */
-export const behind = () => trail.entries[trail.at - 1] || null;
+export const behind = () => { const i = prevDistinct(); return i >= 0 ? trail.entries[i] : null; };
 /** The entry Forward goes to, or null. */
-export const ahead = () => trail.entries[trail.at + 1] || null;
+export const ahead = () => { const i = nextDistinct(); return i >= 0 ? trail.entries[i] : null; };
 /** Up to `limit` places behind or ahead of where you are, nearest first. */
 export function historyList(dir = 'back', limit = 10) {
   const out = [];
+  let prev = trail.entries[trail.at];
   if (dir === 'forward') {
     for (let i = trail.at + 1; i < trail.entries.length && out.length < limit; i++) {
       const e = trail.entries[i];
-      if (e) out.push({ index: i, hash: e.hash, label: stepName(e) });
+      if (e && !sameView(e, prev)) { out.push({ index: i, hash: e.hash, label: stepName(e) }); prev = e; }
     }
   } else {
     for (let i = trail.at - 1; i >= 0 && out.length < limit; i--) {
       const e = trail.entries[i];
-      if (e) out.push({ index: i, hash: e.hash, label: stepName(e) });
+      if (e && !sameView(e, prev)) { out.push({ index: i, hash: e.hash, label: stepName(e) }); prev = e; }
     }
   }
   return out;
@@ -141,20 +177,78 @@ function arrive(restore = null, dir = null) {
 /** Goes to an address and draws it. replace: in place of the entry you are on. */
 export function go(hash, opts = {}) {
   if (releasingBeside) { pendingAfterRelease = () => go(hash, opts); return; }
+  if (collapsingDup) { pendingAfterCollapse = () => go(hash, opts); return; }
   hash = still(hash.startsWith('#') ? hash : '#' + hash);
   if (hash === location.hash && history.state?.besideNote) return back();
-  if (hash === location.hash) { state.route = Object.assign(parse(hash), { state: state.route.state }); emit('route'); return; }
+  if (hash === location.hash) {
+    if ('state' in opts) trail.entries[trail.at].state = opts.state;
+    state.route = Object.assign(parse(hash), { state: 'state' in opts ? opts.state : state.route.state });
+    emit('route');
+    return;
+  }
   leaveMark();
   besideOpen = false;
-  if (opts.replace && !history.state?.besideNote) { trail.entries[trail.at] = { hash, scroll: 0 }; history.replaceState({ ax: trail.at }, '', hash); }
+  if (opts.replace && !history.state?.besideNote) {
+    trail.entries[trail.at] = { hash, scroll: 0, ...('state' in opts && { state: opts.state }) };
+    if (collapseDuplicateTop()) {
+      const r = parse(hash);
+      r.state = trail.entries[trail.at].state || null;
+      r.restored = false;
+      r.dir = null;
+      state.route = r;
+      emit('route', { restore: null });
+      return;
+    }
+    history.replaceState({ ax: trail.at }, '', hash);
+  }
   else {
     addEntry(hash);
+    if ('state' in opts) trail.entries[trail.at].state = opts.state;
     // A reading beside this page gives its temporary entry to the next page.
     if (history.state?.besideNote) history.replaceState({ ax: trail.at }, '', hash);
     else history.pushState({ ax: trail.at }, '', hash);
   }
   saveTrail();
   arrive();
+}
+
+/** Moves keyboard focus into the open page when focus is outside #main, without redrawing or scrolling. */
+function focusPage() {
+  const main = document.getElementById('main');
+  if (!main || document.activeElement?.closest?.('#main')) return;
+  const target = state.place?.leaf || state.place?.focus?.() || main;
+  target?.focus?.({ preventScroll: true });
+  if (!document.activeElement?.closest?.('#main')) main.focus({ preventScroll: true });
+}
+
+/** Opens a place from the navigation bar or its key. Pressing the place you are already in leads to its front page. */
+export function goPlace(id) {
+  const r = state.route;
+  if (id === 'studio' && r?.surface === 'studio') {
+    const arg = String(r.arg || '');
+    const onHome = arg.endsWith('/home') || arg.endsWith('/table') || (!arg && !document.querySelector('#main .writing-page:not(.blank-sheet)'));
+    if (onHome) { focusPage(); return; }
+    const ms = (arg && !arg.startsWith('folder/') && arg !== 'projects' && arg !== 'new' ? arg.split('/')[0] : '') || String(store.get('last.studio', '')).split('/')[0] || A.manuscripts[0]?.id || '';
+    if (ms) return go('#studio/' + ms + '/home');
+  }
+  if (id === 'human-memory' && r?.surface === 'human-memory') {
+    if (r.arg) return go('#human-memory', { state: { front: true } });
+    focusPage();
+    return;
+  }
+  if (id === 'library' && r?.surface === 'library' && !r.arg) { focusPage(); return; }
+  if (id === 'reader' && r?.surface === 'reader') {
+    const cur = r.arg && known(r.arg);
+    const work = cur ? ((cur.workId && A.get(cur.workId)) || cur) : null;
+    if (!work?.guide) { focusPage(); return; }
+  }
+  if (id === 'graph' && r?.surface === 'graph' && !r.arg && !r.query.size) { focusPage(); return; }
+  if (id === 'settings' && r?.surface === 'settings') {
+    if (r.arg === 'keys') return go('#settings/about');
+    focusPage();
+    return;
+  }
+  return go('#' + id);
 }
 
 /** Draws the open place again, where you are in it. waits: you did not ask for it yourself (an agent did, or something came), so it is
@@ -166,7 +260,7 @@ export const redraw = ({ keepScroll = true, waits = false } = {}) => emit('route
 export function replace(hash, { state: finer = null } = {}) {
   if (!hash.startsWith('#')) hash = '#' + hash;
   trail.entries[trail.at] = { hash, scroll: standing(), state: finer };
-  history.replaceState({ ...history.state, ax: trail.at }, '', hash);
+  if (!collapseDuplicateTop()) history.replaceState({ ...history.state, ax: trail.at }, '', hash);
   saveTrail();
   state.route = Object.assign(parse(hash), { state: finer });
   emit('address');
@@ -234,27 +328,32 @@ function stepAhead(index) {
 export function back() {
   if (!stepping) lastStep = { dir: '', via: '', at: 0 };
   if (releasingBeside) { pendingAfterRelease = () => back(); return; }
-  if (trail.at <= 0 && !history.state?.besideNote) { toast('Nothing to go back to: this is where you started.'); return; }
+  if (collapsingDup) { pendingAfterCollapse = () => back(); return; }
+  if (history.state?.besideNote) { leaveMark(); saveTrail(); history.back(); return; }
+  const target = prevDistinct();
+  if (target < 0) { toast('Nothing to go back to: this is where you started.'); return; }
   leaveMark();
   saveTrail();
-  history.back();
+  history.go(target - trail.at);
 }
 
 export function forward() {
   if (!stepping) lastStep = { dir: '', via: '', at: 0 };
-  if (!ahead()) { toast('Nothing to go forward to.'); return; }
   if (releasingBeside) { pendingAfterRelease = () => forward(); return; }
-  const target = trail.at + 1;
+  if (collapsingDup) { pendingAfterCollapse = () => forward(); return; }
+  const target = nextDistinct();
+  if (target < 0) { toast('Nothing to go forward to.'); return; }
   if (history.state?.besideNote || target > browserTop()) { stepAhead(target); return; }
   leaveMark();
   saveTrail();
-  history.forward();
+  history.go(target - trail.at);
 }
 
 /** Jumps directly to an entry in the history trail by index. */
 export function goToTrail(index) {
   if (!Number.isInteger(index) || index < 0 || index >= trail.entries.length || index === trail.at) return;
   if (releasingBeside) { pendingAfterRelease = () => goToTrail(index); return; }
+  if (collapsingDup) { pendingAfterCollapse = () => goToTrail(index); return; }
   if (index > trail.at && (history.state?.besideNote || index > browserTop())) { stepAhead(index); return; }
   leaveMark();
   saveTrail();
@@ -297,6 +396,16 @@ function followBeside(e) {
 // Browser back and forward, a link in the page, or an address typed by hand: all land here.
 function onBrowserMove() {
   const st = history.state, here = still(location.hash) || '#library';
+  if (collapsingDup) {
+    collapsingDup = false;
+    const fn = pendingAfterCollapse; pendingAfterCollapse = null;
+    if (st && st.ax === trail.at && trail.entries[trail.at]) {
+      if (location.hash !== trail.entries[trail.at].hash) history.replaceState({ ax: trail.at }, '', trail.entries[trail.at].hash);
+      emit('address');
+    }
+    if (fn) fn();
+    return;
+  }
   if (here !== (location.hash || '#library')) history.replaceState(st, '', here);
   if (!st?.besideNote) {
     besideOpen = false;
@@ -305,13 +414,19 @@ function onBrowserMove() {
       const fn = pendingAfterRelease; pendingAfterRelease = null;
       if (fn) { fn(); return; }
     }
+    // Native browser Forward stepped onto a collapsed ghost slot past our trail: bounce back cleanly.
+    if (st && typeof st.ax === 'number' && st.ax >= trail.entries.length) {
+      history.go(trail.at - st.ax);
+      return;
+    }
   } else if (!besideOpen && st.ax === trail.at) {
     // Native browser Forward stepped onto a dismissed beside-note ghost entry:
     // advance into the real forward trail if one exists, or bounce back off the ghost.
-    if (ahead()) {
-      const next = trail.entries[trail.at + 1];
+    const nextIdx = nextDistinct();
+    if (nextIdx >= 0) {
+      const next = trail.entries[nextIdx];
       leaveMark();
-      trail.at++;
+      trail.at = nextIdx;
       trail.top = Math.max(browserTop(), trail.at);
       history.replaceState({ ax: trail.at }, '', next.hash);
       saveTrail();
@@ -331,6 +446,16 @@ function onBrowserMove() {
   if (known && known.hash === here) {
     if (st.ax === trail.at && state.route && state.route.hash === here) return;
     const dir = st.ax < trail.at ? 'back' : 'forward';
+    if (sameView(known, trail.entries[trail.at])) {
+      const nextIdx = dir === 'back' ? prevDistinct(st.ax) : nextDistinct(st.ax);
+      if (nextIdx >= 0) {
+        leaveMark(); trail.at = st.ax; saveTrail();
+        history.go(nextIdx - st.ax);
+      } else {
+        history.go(trail.at - st.ax);
+      }
+      return;
+    }
     leaveMark(); trail.at = st.ax; saveTrail();
     arrive(known.scroll || 0, dir);
     return;
@@ -427,11 +552,77 @@ export function savedScroll(r) {
 const leftAt = w => { const id = store.get('last.' + w.id, null), t = known(id); return t ? (t.workId === w.id ? t : null) : isChapter(id) ? { id } : null; };
 /** How many chapters a book has. The page need not have been given them all. */
 export const chapterCount = w => w.chapterCount || (w.anchorTexts || []).length;
+/** The chapter of a manuscript you wrote in last, or its first chapter. */
+export function lastChapterOf(w) {
+  if (!w) return null;
+  const chapters = w.chapters || [];
+  if (!chapters.length) return null;
+  const saved = store.get('place.' + w.id, null);
+  const placeN = saved && (!saved.kind || saved.kind === 'chapter') ? Number(saved.n) : 0;
+  const placeCh = Number.isInteger(placeN) && placeN > 0 ? chapters.find(c => Number(c.n) === placeN) : null;
+  const lastStudio = String(store.get('last.studio', '') || '');
+  const lastN = lastStudio.startsWith(w.id + '/') ? Number(lastStudio.slice(w.id.length + 1)) : 0;
+  const lastCh = Number.isInteger(lastN) && lastN > 0 ? chapters.find(c => Number(c.n) === lastN) : null;
+  if (placeCh && lastCh && placeCh !== lastCh && store.when('last.studio') > store.when('place.' + w.id)) return lastCh;
+  if (placeCh) return placeCh;
+  if (lastCh) return lastCh;
+  return firstChapterOf(w) || chapters[0] || null;
+}
+/** Whether a book or chapter id can currently be opened in the Reader. */
+export function readableId(id) {
+  if (!id || !canOpen(id)) return false;
+  if (isChapter(id)) return true;
+  if (A.typeOf(id) !== 'work') return false;
+  const w = A.get(id);
+  if (!w) return false;
+  const count = w.chapterCount ?? (w.anchorTexts || []).length;
+  const indexing = Boolean(A.meta && A.meta.indexing && A.meta.indexing.active);
+  return count > 0 || (indexing && !A.isWorkTextsLoaded(id));
+}
+/** Single source for what Reader opens (and what the left bar names beside Reader). */
+export function readerTarget(arg = null) {
+  const id = [arg, lastText('reader'), defaultText(), ...(A.works || []).map(w => w.id)].find(readableId) || null;
+  if (!id) return null;
+  const obj = known(id);
+  const work = obj
+    ? ((obj.workId && A.get(obj.workId)) || obj)
+    : (isChapter(id)
+      ? (A.get(A.texts.find(x => x.id === id)?.workId) || (A.works || []).find(w => w.anchorTexts?.includes(id)) || null)
+      : null);
+  if (!work || work.id.startsWith('ms-')) return null;
+  return {
+    id,
+    work,
+    href: openTarget(work.id) || '#reader/' + id,
+    label: work.short || work.title || '',
+    title: work.title || work.short || '',
+  };
+}
+/** Single source for what Studio resumes (and what the left bar names beside Studio). */
+export function studioTarget() {
+  const all = A.manuscripts || [];
+  if (!all.length) return null;
+  const lastId = String(store.get('last.studio', '') || '').split('/')[0];
+  const ms = (lastId && all.find(m => m.id === lastId)) || all[0];
+  if (!ms) return null;
+  const ch = lastChapterOf(ms);
+  const label = ch
+    ? (ch.title || ((ms.chapters || []).length > 1 ? `Chapter ${ch.n}` : (ms.title || `Chapter ${ch.n}`)))
+    : (ms.title || '');
+  return {
+    ms,
+    chapter: ch,
+    href: ch ? '#studio/' + ch.id : '#studio/' + ms.id,
+    homeHref: '#studio/' + ms.id + '/home',
+    label,
+    title: ms.title && ch?.title ? `${ms.title} — ${ch.title}` : label,
+  };
+}
 /** Where opening a book or a manuscript goes: where you left it, or its start, also when you have read it to its end. */
 export function openTarget(id) {
   const w = id && A.get(id);
   if (!w) return null;
-  if (id.startsWith('ms-')) { const ch = firstChapterOf(w); return '#studio/' + (ch ? ch.id : id); }
+  if (id.startsWith('ms-')) { const ch = lastChapterOf(w); return '#studio/' + (ch ? ch.id : id); }
   return '#reader/' + id + (through(w) ? '?from=start' : '');   // the Reader opens a book where you left it
 }
 export function openLabel(w) {
@@ -439,7 +630,7 @@ export function openLabel(w) {
   if (w.id.startsWith('ms-')) return 'Write';
   if (through(w)) return 'Read again';
   const text = leftAt(w);
-  if (text) return 'Continue' + (text.label && text.label.length <= 24 && chapterCount(w) > 1 ? ', ' + text.label.replace(/^Chapter/, 'chapter') : '');
+  if (text) return 'Continue' + (!pageRange(text.title || text.label) && text.label && text.label.length <= 24 && chapterCount(w) > 1 ? ', ' + text.label.replace(/^Chapter/, 'chapter') : '');
   return (w.anchorTexts || []).length ? 'Read' : 'Open';
 }
 /** Where anything in the archive can be seen, by its id. */

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import { equal, ok } from './helpers/studio.mjs';
 import { studioSuite } from './helpers/studio-app.mjs';
 import { voices } from './helpers/voices.mjs';
+import { nav } from './ui-harness.mjs';
 
 await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
   () => check('Find reads as the page also in a chapter’s name, beside a note and in one, and a long paragraph does not hold it up', async () => {
@@ -34,7 +35,7 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
   }),
   () => check('a theme that lays a sheet under the text lays a whole one, when you come from the Library, with little on it, and with the hand open', async () => {
     const a = await t.archive({ title: 'Salt', kind: 'novel', chapters: [{ n: 1, title: 'The Quay', text: 'Nobody spoke.' }] }), p = await open(a, '/' + t.MS + '/01'), whole = (theme) => p.waitForFunction(() => { const s = document.querySelector('.desk-host .furniture > :is(.luc-well, .hb-leaf)')?.getBoundingClientRect(), f = document.querySelector('.desk-host .read-foot')?.getBoundingClientRect(); return s && f && s.top < 120 && s.bottom >= f.top - 2; }, null, { timeout: 6000 }).catch(() => { throw new Error('a strip, in ' + theme); });
-    for (const theme of ['lucubration', 'habitus']) { await p.evaluate((x) => AX.userSetTheme(x), theme); await p.waitForFunction((x) => document.documentElement.dataset.theme === x, theme); for (const hand of [false, true]) { await p.evaluate(() => { location.hash = '#library'; }); await p.waitForFunction(() => AX.state.route.surface === 'library' && !document.querySelector('.desk-host .luc-well, .desk-host .hb-leaf')); if (hand) { await p.evaluate(() => document.activeElement?.blur?.()); await p.keyboard.press('h'); } await p.click('nav >> text=Studio'); await p.waitForFunction(() => AX.state.page?.view); await whole(theme); if (hand) { await p.evaluate(() => { location.hash = '#library'; }); await p.waitForFunction(() => AX.state.route.surface === 'library'); await p.evaluate(() => document.activeElement?.blur?.()); await p.keyboard.press('h'); } } }
+    for (const theme of ['lucubration', 'habitus']) { await p.evaluate((x) => AX.userSetTheme(x), theme); await p.waitForFunction((x) => document.documentElement.dataset.theme === x, theme); for (const hand of [false, true]) { await p.evaluate(() => { location.hash = '#library'; }); await p.waitForFunction(() => AX.state.route.surface === 'library' && !document.querySelector('.desk-host .luc-well, .desk-host .hb-leaf')); if (hand) { await p.evaluate(() => document.activeElement?.blur?.()); await p.keyboard.press('h'); } await p.click('nav >> text=Studio'); await p.click('.tb-write-btn'); await p.waitForFunction(() => AX.state.page?.view); await whole(theme); if (hand) { await p.evaluate(() => { location.hash = '#library'; }); await p.waitForFunction(() => AX.state.route.surface === 'library'); await p.evaluate(() => document.activeElement?.blur?.()); await p.keyboard.press('h'); } } }
   }),
   () => check('contents: the headings of the chapter you are in lead there, and a section is moved by them, with the keys or the mouse', async () => {
     const TEXT = 'Begin.\n\n## The *mole*\n\nBuilt twice.\n\n### Stone\n\nFrom the hill.\n\n## The bar\n\nIt moves.\n', a = await t.archive({ title: 'Harbours', chapters: [{ n: 1, title: 'One', text: TEXT }, { n: 2, title: 'Two', text: 'Nothing *at all*.\n\n***\n\n## The buoy\n\nGreen.\n\n### Its bell\n\nCracked.\n' }] }), p = await open(a, `/${t.MS}/01`); await here(p); await put(p, 'Begin.');
@@ -93,7 +94,7 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
     await p.keyboard.press('Alt+s'); await p.waitForSelector(panel('Sources') + ' .src'); await p.keyboard.press('ArrowDown'); await p.keyboard.press('Enter'); await within(() => go, 'the list asked for'); const answered = p.waitForResponse((r) => list(new URL(r.url()))); go(); await answered; await p.unroute(list); await settle(p);   // the list comes late: what you opened meanwhile stays open
     await p.locator(panel('Sources') + ' button', { hasText: 'Remove' }).focus(); await p.keyboard.press('Enter'); await within(() => fs.readdirSync(dir).filter((f) => f.endsWith('.json')).length === 1, 'the source taken away'); await undo(); await within(() => fs.readdirSync(dir).filter((f) => f.endsWith('.json')).length === 2, 'the source back'); await at(panel('Sources')); await p.keyboard.press('Alt+s'); await at('.cm-content');
     await remove(); await p.focus('.read-foot .read-status button'); await p.keyboard.press('Escape'); await p.waitForSelector(panel('Contents'), { state: 'hidden' }); await undo(); await chapters(3); await at('.cm-content');
-    await p.keyboard.press('Alt+c'); await at(panel('Contents')); await p.keyboard.press('ArrowDown'); await p.keyboard.press('F2'); await p.locator(panel('Contents') + ' button', { hasText: 'Join' }).focus(); await p.keyboard.press('Enter'); await chapters(2); await at(panel('Contents')); await p.click(panel('Contents') + ' .pp-end', { position: { x: 2, y: 2 } }); await p.keyboard.press('Tab'); await at(panel('Contents')); await p.click(panel('Contents') + ' .pp-end', { position: { x: 2, y: 2 } }); await p.keyboard.press('Escape'); await p.waitForSelector(panel('Contents'), { state: 'hidden' });
+    await p.keyboard.press('Alt+c'); await at(panel('Contents')); await p.keyboard.press('ArrowDown'); await p.keyboard.press('F2'); await p.locator(panel('Contents') + ' button', { hasText: 'Join' }).focus(); await p.keyboard.press('Enter'); await chapters(2); await at(panel('Contents')); await p.click(panel('Contents') + ' .pp-end', { position: { x: 20, y: 2 } }); await p.keyboard.press('Tab'); await at(panel('Contents')); await p.click(panel('Contents') + ' .pp-end', { position: { x: 20, y: 2 } }); await p.keyboard.press('Escape'); await p.waitForSelector(panel('Contents'), { state: 'hidden' });
   }),
   () => check('a note to self and a footnote stand beside the line, and are written in the text', async () => {
     const a = await t.archive(), p = await open(a, `/${t.MS}/01`); await here(p); await put(p, 'before light'); await p.click('.read-foot button:has-text("Insert")'); await p.click('[role="menuitem"]:has-text("Margin note")'); await p.keyboard.type('what time was it?'); await p.keyboard.press('Enter'); await put(p, 'Nobody spoke'); await p.keyboard.press('Control+Alt+f'); await p.keyboard.type('They were tired.'); await p.keyboard.press('Enter');
@@ -114,19 +115,19 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
     await p.keyboard.press('Alt+b'); await p.waitForSelector('.desk-beside', { state: 'hidden' });
   }),
   () => check('a chapter’s name the edge cuts comes whole into view when something opens beside the page, and stays so', async () => {
-    const text = Array.from({ length: 60 }, (_, i) => `Paragraph ${i} goes on for a while, as paragraphs do when they are written.`).join('\n\n'), a = await t.archive({ title: 'Lamps', chapters: [{ n: 1, title: 'The quay', text }] }), p = await open(a, `/${t.MS}/01`); await here(p); await p.locator('.writing-page .cm-content').press('Control+Home');
+    const text = Array.from({ length: 60 }, (_, i) => `Paragraph ${i} goes on for a while, as paragraphs do when they are written.`).join('\n\n'), a = await t.archive({ title: 'Lamps', chapters: [{ n: 1, title: 'The quay', text }] }), p = await open(a, `/${t.MS}/01`); await here(p); await p.locator('.writing-page .cm-content').press('Control+Home'); await settle(p);
     const top = () => p.evaluate(() => { const v = AX.state.page.view; return Math.round(v.coordsAtPos(v.posAtDOM(v.contentDOM.querySelector('.ed-opening'))).top - v.scrollDOM.getBoundingClientRect().top); });
     const cut = async () => { const by = (await top()) + 20; await p.evaluate((by) => { AX.state.page.view.scrollDOM.scrollTop += by; }, by); await settle(p); const is = await top(); ok(is < -10, 'the name is cut first: ' + is); };
     await cut(); await p.keyboard.press('Alt+b'); await p.waitForSelector('.desk-beside:not([hidden]) .beside-book'); await settle(p); const whole = await top(); ok(whole >= 0, 'whole beside the notes: ' + whole);
     await p.setViewportSize({ width: 1240, height: 800 }); await settle(p); ok(await top() >= 0, 'and still so when the window changes');
-    await p.keyboard.press('Alt+b'); await p.waitForSelector('.desk-beside', { state: 'hidden' });
+    await p.keyboard.press('Alt+b'); await p.waitForSelector('.desk-beside', { state: 'hidden' }); await settle(p);
     await cut(); await p.setViewportSize({ width: 1280, height: 800 }); await settle(p); ok(await top() < 0, 'a new width alone leaves the page where you have it');
   }),
   () => check('the writing foot has Contents, Notes, Ask, Find, Insert and Type; Notes keeps words and chapter title in view; top-bar Ask uses the same panel', async () => {
     const a = await t.archive();
     await a.api('POST', '/api/notes/file', { folder: 'Fieldnotes', title: 'Weighbridge Note', content: 'For The Weighbridge: check the scales.\n' });
     const p = await open(a, `/${t.MS}/01`, await t.context({ viewport: { width: 1280, height: 800 } })); await here(p);
-    equal(await p.evaluate(() => [...document.querySelectorAll('.desk-host > .read-foot .acts')].map((g) => [...g.children].filter((b) => !b.hidden).map((b) => b.textContent))), [['Contents', 'Notes', 'Ask'], ['Find', 'Insert', 'Type']], 'foot controls with no edits');
+    equal(await p.evaluate(() => [...document.querySelectorAll('.desk-host > .read-foot .acts')].map((g) => [...g.children].filter((b) => !b.hidden && b.textContent !== 'Listen').map((b) => b.textContent))), [['Contents', 'Notes', 'Ask'], ['Find', 'Insert', 'Type']], 'foot controls with no edits');
     // Contents layout: quiet title link -> chapters -> New chapter & New part at end; page centered in remaining room
     await p.click('.read-foot button:text-is("Contents")'); await p.waitForSelector('.desk-panel[aria-label="Contents"]:not([hidden])');
     equal(await p.evaluate(() => {
@@ -171,7 +172,7 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
     await p.click('.read-foot button:text-is("Find")'); await p.waitForSelector('.desk-panel[aria-label="Find"]:not([hidden])');
     await p.keyboard.press('Escape');
     // Top-bar Ask opens the same Studio Ask panel beside the text
-    await p.click('#ask'); await p.waitForSelector('.thr-ask');
+    await nav.clickHead(p, '#ask'); await p.waitForSelector('.thr-ask');
     equal(await p.locator('.dlg').count(), 0, 'one Ask while writing');
     await p.keyboard.press('Escape');
   }),

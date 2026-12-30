@@ -3,16 +3,16 @@
 import { api, WINDOW } from './archive.js';
 import { areDeeds, between, laid, latest } from './laid.js';
 
-const META = window.ALEXANDRIA_STATE_META || {};
+const META = (typeof window !== 'undefined' && window.ALEXANDRIA_STATE_META) || {};
 const ARCHIVE = typeof META.archive === 'string' && META.archive ? META.archive : 'default';
 const PENDING_KEY = 'alexandria:state-pending:' + ARCHIVE;
 const DEEDS_KEY = PENDING_KEY + ' ';  // what one window did to one list: a record of its own, so that no other window writes over it
 const SEQ_KEY = 'alexandria:state-seq:' + ARCHIVE;
-const FRESH = new URLSearchParams(location.search).has('fresh');
+const FRESH = typeof location !== 'undefined' && new URLSearchParams(location.search).has('fresh');
 const FORBIDDEN = new Set(['__proto__', 'constructor', 'prototype', '_rev']);
 const encoder = typeof TextEncoder === 'function' ? new TextEncoder() : null;
 
-let memory = { ...window.ALEXANDRIA_STATE };
+let memory = { ...(typeof window !== 'undefined' && window.ALEXANDRIA_STATE) };
 const timers = Object.create(null);
 const unsent = new Set();           // keys whose value the server has not been told yet
 const inFlight = new Set();         // keys currently being sent, so a closing tab does not drop them
@@ -125,6 +125,9 @@ async function tell(key, opts) {
   }
 }
 
+const OPAQUE_DISMISS = /^k-[0-9a-f]{16}$/;
+const tidyStored = (k, v) => (k.startsWith('table.dismissed.') && Array.isArray(v) ? v.filter((x) => typeof x === 'string' && OPAQUE_DISMISS.test(x)) : v);
+
 // Recover unconfirmed writes kept in localStorage across a quick reload or reopen, and drop confirmed ones.
 if (!FRESH) {
   const serverKeys = META.keys && typeof META.keys === 'object' ? META.keys : {};
@@ -143,8 +146,14 @@ if (!FRESH) {
       delete pending[k];
       changed = true;
     } else {
-      if ('v' in entry) memory[k] = entry.v;
-      else delete memory[k];
+      if ('v' in entry) {
+        const clean = tidyStored(k, entry.v);
+        if (Array.isArray(entry.v) && Array.isArray(clean) && clean.length !== entry.v.length) {
+          entry.v = clean;
+          changed = true;
+        }
+        memory[k] = clean;
+      } else delete memory[k];
       keySeq[k] = entry.s;
       unsent.add(k);
       replay.push(k);
@@ -172,11 +181,12 @@ if (!FRESH) {
 
 // A new value, remembered here and kept in the browser until the server has it.
 function hold(key, value) {
+  const clean = tidyStored(key, value);
   const seq = nextSeq();
-  if (value === undefined) delete memory[key];
-  else memory[key] = value;
+  if (clean === undefined) delete memory[key];
+  else memory[key] = clean;
   keySeq[key] = seq;
-  savePending(key, value, seq);
+  savePending(key, clean, seq);
   unsent.add(key);
   clearTimeout(timers[key]);
 }
@@ -195,7 +205,7 @@ export const store = {
     hold(key, value);
     if (immediate) {
       sending = sending.then(() => send(key)).catch(() => {});
-      return;
+      return sending;
     }
     timers[key] = setTimeout(() => { sending = sending.then(() => send(key)).catch(() => {}); }, /^(scroll|place)\./.test(key) ? 300 : 80);
   },
@@ -217,6 +227,31 @@ export const store = {
     const now = [...Object.keys(deeds).map(key => tell(key, {})), ...[...unsent].map(key => send(key, {}))]; // all at once: what stands in line does not wait its turn
     return Promise.all([sending, ...now.map(one => one.catch(() => {}))]);
   },
+  /** Pulls server state changed in another window or synced from another computer, keeping local unsent writes intact. */
+  async refresh() {
+    const asked = { ...keySeq }, onTheWay = new Set([...unsent, ...inFlight, ...Object.keys(deeds).filter(k => deeds[k]?.length)]);
+    const res = await api('GET', '/api/state').catch(() => null);
+    const next = res?.state;
+    if (!next || typeof next !== 'object' || Array.isArray(next)) return false;
+    let changed = false;
+    // What was set here while the answer was on its way is newer than the answer, and so is what the archive had not been told when it was asked.
+    const localBusy = k => keySeq[k] !== asked[k] || onTheWay.has(k) || unsent.has(k) || inFlight.has(k) || Boolean(deeds[k]?.length);
+    for (const [k, v] of Object.entries(next)) {
+      if (FORBIDDEN.has(k) || localBusy(k)) continue;
+      if (JSON.stringify(memory[k]) !== JSON.stringify(v)) {
+        memory[k] = v;
+        keySeq[k] = nextSeq();
+        changed = true;
+      }
+    }
+    for (const k of Object.keys(memory)) {
+      if (FORBIDDEN.has(k) || localBusy(k) || (k in next)) continue;
+      delete memory[k];
+      delete keySeq[k];
+      changed = true;
+    }
+    return changed;
+  },
   /** Starts with nothing remembered. What is kept on disk stays until something new is set. */
   forget() {
     memory = {};
@@ -227,8 +262,8 @@ export const store = {
   },
 };
 
-// The window closes: whatever is still waiting or in flight goes now, and outlives the page.
-addEventListener('pagehide', () => {
+// The window closes or hides: whatever is still waiting or in flight goes now, and outlives the page.
+const flushAll = () => {
   closing();
   for (const key of Object.keys(deeds)) tell(key).catch(() => {});
   for (const key of new Set([...unsent, ...inFlight])) {
@@ -238,4 +273,10 @@ addEventListener('pagehide', () => {
     const payload = seq ? { key, value: memory[key], seq } : { key, value: memory[key] };
     send(key, canKeepalive(payload) ? { keepalive: true } : undefined).catch(() => {});
   }
-});
+};
+if (typeof addEventListener === 'function') {
+  addEventListener('pagehide', flushAll);
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushAll();
+  });
+}

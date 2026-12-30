@@ -324,7 +324,7 @@ await inLanes(runner.check, [/^(a note you|words typed|the window asks|before th
     await page.waitForFunction(() => document.querySelector('.md-edit')?.value.startsWith('A \\` then'));
     await page.waitForTimeout(100);
     must((await page.locator('.mg-to:not([hidden])').count()) === 3, 'a sign that begins no code hid the link after it');
-    await page.locator('.sheet .md-front').click({ position: { x: 4, y: 8 } });
+    await page.locator('.sheet .md-front .md-props-raw').click({ force: true });
     await page.waitForSelector('.md-edit.is-front');
     await page.waitForTimeout(100);
     must((await page.locator('.mg-to:not([hidden])').count()) === 3, 'what the properties lead to went while you write in them');
@@ -770,7 +770,7 @@ await inLanes(runner.check, [/^(a note you|words typed|the window asks|before th
     await page.unroute('**/api/notes/file');
     must((await keep()) === 'kept' && has('Garden/Only a name.md'), 'the name was not kept');
     // today, which is tried once
-    await at('');
+    await at('/daybook');
     let tries = 0;
     await page.route('**/api/memory', r => (tries++, r.abort()));
     await page.locator('.today .db-write').fill('Not yet.');

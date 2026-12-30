@@ -250,6 +250,14 @@ const setReaderType = (type) => fetch(`${srv.baseUrl}/api/state`, {
   headers: { ...srv.headers, 'content-type': 'application/json' },
   body: JSON.stringify({ key: 'type', value: type }),
 });
+const setPrintPages = async (page, want) => {
+  await page.keyboard.press('y');
+  const btn = page.locator('.type-line [data-k="printPages"]');
+  await btn.waitFor();
+  if ((await btn.getAttribute('aria-pressed')) !== String(want)) await btn.click();
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.type-line', { state: 'hidden' });
+};
 
 try {
   const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'reduce' });
@@ -260,6 +268,22 @@ try {
 
   await runner.check('typing in a note beside p. 151 does not overlap it or jump, in Proof dark at 1920 and 2560', async () => {
     await setReaderType({ size: 20, leading: 1.56, chars: 66, turned: false, numbers: false });
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#reader/t-coastal-survey-1`);
+    await page.waitForSelector('.book .note .nt');
+    await page.evaluate(() => document.fonts.ready);
+    await page.waitForTimeout(100);
+    const hiddenCheck = await page.evaluate(() => {
+      const leaves = [...document.querySelectorAll('.book .leaf-no')];
+      const right = document.querySelector('.book .margin.right');
+      return {
+        anyVisible: leaves.some((el) => { const r = el.getBoundingClientRect(); return r.width > 0 || r.height > 0 || getComputedStyle(el).display !== 'none'; }),
+        insetR: right?.style.getPropertyValue('--leaf-inset-r') || '',
+      };
+    });
+    equal(hiddenCheck, { anyVisible: false, insetR: '' }, 'with Print pages off, .leaf-no takes no room and reserves no margin inset');
+
+    await setPrintPages(page, true);
     for (const [w, h] of [[1920, 1080], [2560, 1440]]) {
       await page.setViewportSize({ width: w, height: h });
       await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#reader/t-coastal-survey-1`);
@@ -344,9 +368,10 @@ try {
     const failures = [];
     for (const [w, h] of [[1280, 800], [1920, 1080], [2560, 1440]]) {
       await page.setViewportSize({ width: w, height: h });
-      await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#reader/t-arabic-survey-1`);
-      await page.waitForSelector('.book .leaf-no');
+      await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint&window=${w}#reader/t-arabic-survey-1`);   // another address, so that the page is loaded anew, in this theme and scrolled
       await page.waitForSelector('.book .gloss');
+      await setPrintPages(page, true);
+      await page.waitForSelector('.book .leaf-no');
       await page.waitForSelector('.book .note');
       await page.evaluate(() => document.fonts.ready);
       await page.waitForTimeout(120);

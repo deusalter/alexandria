@@ -9,15 +9,19 @@ const opening = (load, ...only) => ({ load, only });
 
 export const places = {
   morning: opening(() => import('./morning.js'), 'morning', 'library', 'stand', 'details'), // the page a day can open on: your shelf lies behind it
-  library: opening(() => import('./library.js'), 'library', 'stand', 'details'),
+  library: opening(() => import('./library.js'), 'library', 'stand'),
   // A saved place can open directly in the Reader. Include its side panels,
   // evidence picker and chapter notes even before the first idle callback.
   reader: opening(() => import('./reader.js'), 'page', 'desk', 'citing', 'team', 'library', 'stand', 'details',
     'agents-see', 'errands', 'two', 'edge', 'questions'),
   'your-reading': whenOpened(() => import('./your-reading.js'), 'your-reading'),
-  studio: whenOpened(() => import('./studio.js')),
+  // Start the editor and its command tree alongside the place. Otherwise the browser
+  // discovers these imports one request at a time, down through studio/index.js.
+  studio: whenOpened(() => Promise.all([
+    import('./studio.js'), import('../../studio/index.js'), import('../../vendor/codemirror/commands.js'),
+  ]).then(([studio]) => studio)),
   'human-memory': whenOpened(() => import('./your-memory.js')),
-  graph: whenOpened(() => import('./graph.js')),
+  graph: whenOpened(() => Promise.all([import('./graph.js'), import('../mind/graph-card.js')]).then(([graph]) => graph)),
   gathered: whenOpened(() => import('./gathered.js')), // what an agent laid side by side: no place of its own in the bar
   settings: { ...whenOpened(() => import('./settings.js')), themes: true }, // it shows every theme
   export: whenOpened(() => import('./export.js')),

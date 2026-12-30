@@ -29,7 +29,7 @@ try {
   });
 
   await runner.check('The cloths of a book have their colours, and the one it has is framed', async () => {
-    await go(`#library/${work.id}/details`, '.det-cloth button'); const all = await looks('.det-cloth button', 'backgroundColor'); ok(new Set(all).size > 15, `${new Set(all).size} colours`);
+    await go(`#library/${work.id}/details?edit=1`, '.det-cloth button'); const all = await looks('.det-cloth button', 'backgroundColor'); ok(new Set(all).size > 15, `${new Set(all).size} colours`);
     ok((await looks('.det-cloth [aria-checked=true]', 'outlineStyle')).join() === 'solid', 'the frame');
   });
 
@@ -41,8 +41,15 @@ try {
 
   await runner.check('The part of Settings, the note and the chapter you are at are to be seen, and where the keyboard is', async () => {
     for (const width of [1280, 800]) {
-      await page.setViewportSize({ width, height: 800 }); await go('#settings/look', '.set-nav a.on'); ok(await outlined('.set-nav a.on') && !(await outlined('.set-nav a:not(.on)')), 'Settings, ' + width);
-      await page.focus('.set-nav a:not(.on)'); await page.keyboard.press('Shift+Tab'); await page.keyboard.press('Tab'); await page.focus('.set-nav a.on'); equal(await looks('.set-nav a.on', 'outlineStyle'), ['double'], 'with the keyboard on it, ' + width);
+      await page.evaluate(() => document.getElementById('main')?.focus());
+      await page.setViewportSize({ width, height: 800 }); await go('#settings/look', '.page.settings');
+      const navSel = await page.evaluate(() => {
+        const s = document.querySelector('.page.settings > .set-nav');
+        return s && getComputedStyle(s).display !== 'none' ? '.set-nav a' : '#rail-here a.rh-item';
+      });
+      await page.waitForSelector(`${navSel}.on`);
+      ok(await outlined(`${navSel}.on`) && !(await outlined(`${navSel}:not(.on)`)), 'Settings, ' + width);
+      await page.focus(`${navSel}:not(.on)`); await page.keyboard.press('Shift+Tab'); await page.keyboard.press('Tab'); await page.focus(`${navSel}.on`); equal(await looks(`${navSel}.on`, 'outlineStyle'), ['double'], 'with the keyboard on it, ' + width);
     }
     await page.setViewportSize({ width: 1280, height: 800 });
     const before = (sel) => page.$$eval(sel, (all) => all.map((e) => getComputedStyle(e, '::before').backgroundColor)), ground = await page.evaluate(() => { const p = document.body.appendChild(document.createElement('p')); p.style.cssText = 'forced-color-adjust: none; background: Canvas'; const c = getComputedStyle(p).backgroundColor; p.remove(); return c; });

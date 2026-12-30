@@ -8,7 +8,7 @@ import path from 'node:path';
 
 import { closeArchiveIndex, loadArchive } from '../server/archive.mjs';
 import { archiveQueueKey, enqueueWrite } from '../server/writes.mjs';
-import { getCheck, keepWritten, resolveCheck, runCheck } from '../server/check/index.mjs';
+import { claimNotices, getCheck, keepWritten, resolveCheck, runCheck, startCheckScheduler, stopCheckScheduler } from '../server/check/index.mjs';
 import { atomicWriteFile } from '../server/fs-atomic.mjs';
 import { isOnlineOnly, isSyncedFolder, weighUnfinished } from '../server/check/files.mjs';
 import { mend } from '../server/check/mend.mjs';
@@ -105,6 +105,86 @@ await check('an unfinished save is never deleted', async () => {
   for (const file of [differs, young, yours, near]) assert.ok(await there(file), path.basename(file));
   assert.ok(!(await there(same)) && !(await there(empty)), 'spare copies are put away');
   assert.equal((await fs.readdir(path.join(dir, '.trash'))).length, 2);
+});
+
+await check('only redundant saves go to trash, after the writer and lock have gone', async () => {
+  const dir = await archive('quiet', { 'state.json': '{"place":"here"}', 'memory/notes/Sea.md': 'The sea.\nAnother line.', 'memory/yours/2026-01-01.md': 'Day' });
+  const broken = await put(dir, tmp('state.json'), '{"place":', DAY);
+  const old = await put(dir, tmp('state.json', 2), '{"place":"there"}', DAY);
+  const busy = await put(dir, tmp('state.json', 3).replace('99999999', process.pid), '{"place":"here"}', DAY);
+  const note = await put(dir, 'memory/notes/' + tmp('Sea.md'), 'The sea.', DAY);
+  const day = await put(dir, 'memory/yours/' + tmp('2026-01-01.md'), 'Another day', DAY);
+  const lock = await put(dir, '.alexandria/locks/notes.lock', process.pid + '\n' + Date.now());
+  await runCheck(dir, { retryMs: 0 });
+  await look(dir);
+  for (const file of [broken, old, busy, note, day]) assert.ok(await there(file));
+  await fs.unlink(lock);
+  const { items } = await look(dir);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].day, '2026-01-01');
+  assert.equal(items[0].aside, 'Set it aside');
+  assert.ok(await there(day) && await there(busy));
+  for (const file of [broken, old, note]) assert.ok(!(await there(file)));
+  assert.equal((await fs.readdir(path.join(dir, '.trash'))).length, 3);
+  const { undo } = await resolveCheck(dir, { id: items[0].id, aside: true });
+  assert.ok(!(await there(day)));
+  await resolveCheck(dir, { undo });
+  assert.ok(await there(day));
+});
+
+await check('a dated settings choice survives another start, speaks once and can be undone', async () => {
+  const dir = await archive('settings');
+  const file = await put(dir, 'state.json', '{"place":"old"}', new Date(+DAY - 7200000));
+  const save = await put(dir, tmp('state.json'), '{"place":"new"}', DAY);
+  await look(dir);
+  const [item] = (await getCheck(dir)).items;
+  assert.equal(item.name, 'Your places and settings');
+  assert.match(item.problem, /at \d\d:\d\d/);
+  assert.equal(item.fix.kind, 'use');
+  assert.deepEqual(await Promise.all([1, 2].map(() => claimNotices(dir, [item.id]))), [[item.id], []]);
+  await runCheck(dir, { retryMs: 0 });
+  assert.equal((await readState(dir)).items[0].notified, true);
+  assert.deepEqual(await claimNotices(dir, [item.id]), []);
+  const { undo } = await resolveCheck(dir, { id: item.id });
+  assert.equal(await fs.readFile(file, 'utf8'), '{"place":"new"}');
+  assert.ok(!(await there(save)));
+  await resolveCheck(dir, { undo });
+  assert.equal(await fs.readFile(file, 'utf8'), '{"place":"old"}');
+  assert.equal(await fs.readFile(save, 'utf8'), '{"place":"new"}');
+  await fs.writeFile(file, '{"place":"different"}');
+  await assert.rejects(resolveCheck(dir, { id: item.id }), e => e.statusCode === 409);
+  assert.equal(await fs.readFile(file, 'utf8'), '{"place":"different"}');
+});
+
+await check('an opening preference cannot eclipse a newer unfinished save, even on the next start', async () => {
+  const dir = await archive('opening');
+  await put(dir, 'state.json', '{}', DAY);
+  const file = await put(dir, tmp('state.json'), '{"place":"new"}');
+  for (let i = 0; i < 2; i++) {
+    await startCheckScheduler(dir);
+    try {
+      await atomicWriteFile(path.join(dir, 'state.json'), JSON.stringify({ theme: 'proof', i }));
+      await runCheck(dir, { retryMs: 0 });
+      const [item] = (await getCheck(dir)).items;
+      assert.equal(item.fix.kind, 'use');
+      assert.equal(item.notified, i ? true : undefined);
+      await claimNotices(dir, [item.id]);
+      assert.ok(await there(file));
+    } finally { await stopCheckScheduler(dir); }
+  }
+});
+
+await check('a broken or missing original never settles a readable settings copy', async () => {
+  for (const missing of [true, false]) {
+    const dir = await archive('missing-' + missing, missing ? {} : { 'state.json': '[]' });
+    await put(dir, tmp('state.json'), '{"place":"home"}', DAY);
+    const { items } = await look(dir);
+    assert.equal(items.length, 1);
+    assert.equal(items[0].fix.kind, missing ? 'bring' : 'use');
+    assert.equal(items[0].aside, 'Set it aside');
+    await resolveCheck(dir, { id: items[0].id });
+    assert.equal(await fs.readFile(path.join(dir, 'state.json'), 'utf8'), '{"place":"home"}');
+  }
 });
 
 await check('nothing is put away while a restore is unfinished, and the restore is listed', async () => {

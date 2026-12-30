@@ -372,7 +372,7 @@ export function createEvidencePicker({ A, api, store, go }) {
   return {
     action: (info) => {
       if (info?.say) lastSay = info.say;
-      return { label: 'Evidence', key: 'E', run: (runInfo) => open(runInfo) };
+      return { label: 'Evidence', key: 'Shift+E', run: (runInfo) => open(runInfo) };
     },
     isOpen: () => Boolean(pop),
     key(e, reader) {
@@ -380,7 +380,7 @@ export function createEvidencePicker({ A, api, store, go }) {
         if (e.key === 'Escape') { e.preventDefault(); close(true); return true; }
         return false;
       }
-      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return false;
+      if (e.ctrlKey || e.metaKey || e.altKey || !e.shiftKey) return false;
       if (e.key.toLowerCase() !== 'e' || e.target?.closest?.(EDIT)) return false;
       const page = reader?.flow?.active;
       const host = page?.page?.closest?.('.reading-host');
@@ -391,7 +391,7 @@ export function createEvidencePicker({ A, api, store, go }) {
         const m = reader.notes.held, b = page.blocks.get(m.block)?.el;
         if (b) {
           const quote = m.quote || b._text?.slice(m.start, m.end) || '';
-          sel = { parts: [{ block: m.block, el: b, start: m.start, end: m.end, quote }], quote };
+          sel = { parts: [{ block: m.block, el: b, start: m.start, end: m.end, quote }, ...(m.further || [])], quote };
           rect = page.col.querySelector(`mark[data-a~="${CSS.escape(m.id)}"]`)?.getBoundingClientRect?.() || b.getBoundingClientRect();
         }
       }

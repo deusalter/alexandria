@@ -4,6 +4,16 @@
 // spread (min-max and IQR), and system load beside every measure, and compares
 // two versions by alternating rounds (--compare <other-app-dir>).
 //
+// Time a packaged launch in a SHOWN window. Electron throttles animation
+// frames in a hidden smoke-test window, inflating a two-frame wait by seconds.
+// Windows Server 2025, Defender real-time and on-access protection on,
+// 20 books, 5,000 notes, 300,000-word novel, existing index (run 52318750123):
+// launch to first visible Reader text took 3,488 ms on the first launch,
+// then 2,064 / 1,940 / 1,977 ms. Median with fewer sheets 1,983 ms, adding
+// parallel chapter stats 1,977 ms, adding a second in-memory pack 1,980 ms.
+// The UI and server are already in app.asar. These are observations, separate
+// from the browser budgets below. The Windows file cache was not flushed.
+//
 // Usage:
 //   node scripts/bench.mjs [--archive <dir>] [--books <N>] [--theme <name>]
 //                          [--runs <N>] [--graphs <csv|all|none>] [--soak <sec>]
@@ -646,9 +656,9 @@ async function measureOpen(appDir, archiveDir, browser, theme, runs) {
       await page.goto(targetUrl, { waitUntil: 'domcontentloaded' });
       await page.waitForFunction(() => {
         const title = document.querySelector('.page.library .lib-title');
-        const btn = document.querySelector('.page.library .lib-go .primary');
+        const book = document.querySelector('.page.library .shelf [role=option][aria-selected=true]');
         const empty = document.querySelector('.page.library [data-empty]');
-        return Boolean((title && title.textContent.trim() && btn) || empty);
+        return Boolean((title && title.textContent.trim() && book) || empty);
       }, null, { timeout: 30000, polling: 16 });
       await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
       const pageMs = performance.now() - p0;

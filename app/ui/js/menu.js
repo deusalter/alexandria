@@ -2,24 +2,37 @@
    Its look is in css/pieces.css. */
 import { emit, on } from './bus.js';
 import { h } from './dom.js';
+import { headSpace } from './head-space.js';
+import { calm, leaveAndRemove, registerOverlay, setOrigin } from './overlay.js';
 
-let open = null; // { el, button }
+let open = null; // { el, button, reg }
+let leaving = null; // finish handle for a menu still fading out
 export const menuOpen = () => !!open;
 
-/** Closes it and says whether one was open. The focus goes back to its button, unless focus is false. */
-export function closeMenu(focus = true) {
+function shut({ focus = true, immediate = false } = {}) {
   if (!open) return false;
   const { el, button } = open;
   open = null;
   button.setAttribute('aria-expanded', 'false');
   if (focus && button.isConnected) button.focus({ preventScroll: true });
-  el.remove();
   emit('menu:shut');
+  if (immediate) {
+    el.remove();
+  } else {
+    leaving?.finish();
+    leaving = leaveAndRemove(el, () => { leaving = null; });
+  }
   return true;
 }
 
+/** Closes it and says whether one was open. The focus goes back to its button, unless focus is false. */
+export function closeMenu(focus = true, { immediate = false } = {}) {
+  if (!open) return false;
+  return open.reg.close({ reason: 'program', restoreFocus: focus, immediate });
+}
+
 // A button that says it has a menu opens it with the arrow down as well, in every place. Only on the Graph the arrows walk the drawing, also from here.
-document.addEventListener('keydown', e => {
+if (typeof document !== 'undefined') document.addEventListener('keydown', e => {
   const button = e.key === 'ArrowDown' && !(e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) && e.target.closest?.('button[aria-haspopup="menu"]:not(.gfoot-which)');
   if (!button) return;
   e.preventDefault(); e.stopPropagation();
@@ -36,13 +49,18 @@ export const arrow = way => h('i', { class: 'arrow' + (way ? ' ' + way : ''), 'a
     Arrows, Home, End and first letters move; Enter chooses; Esc, Tab or a press outside closes. */
 export function openMenu(button, items, { within = document.body, label = button.textContent.trim() } = {}) {
   if (open && open.button === button) { closeMenu(); return; }
-  closeMenu(false);
+  closeMenu(false, { immediate: true });
+  leaving?.finish();
+  leaving = null;
   const el = h('div', { class: 'menu-list mind-menu even', role: 'menu', popover: 'manual', 'aria-label': label }, items.map(i => (i
     ? h('button', {
       type: 'button', tabindex: -1, class: i.on ? 'on' : null, role: i.on == null ? 'menuitem' : 'menuitemradio', 'aria-checked': i.on == null ? null : String(!!i.on),
       onclick: () => { closeMenu(); i.act(); },
     }, i.label)
     : h('hr'))));
+  const b = button.getBoundingClientRect(), gap = 4, below = innerHeight - b.bottom - 2 * gap, above = b.top - 2 * gap;
+  const guessDown = items.length * 36 + 12 <= below || below >= above;
+  calm(el, { from: guessDown ? 'down' : 'up', pace: 'quick' });
   const rows = [...el.querySelectorAll('button')];
   el.addEventListener('keydown', e => {
     if (e.ctrlKey || e.metaKey || e.altKey) { if (!/^(Control|Alt|Meta|Shift|AltGraph)$/.test(e.key)) closeMenu(); return; } // a command: it finds the page as it was
@@ -63,23 +81,47 @@ export function openMenu(button, items, { within = document.body, label = button
   within.append(el);
   button.setAttribute('aria-haspopup', 'menu');
   button.setAttribute('aria-expanded', 'true');
-  open = { el, button };
+  const reg = registerOverlay({
+    el,
+    group: 'menu',
+    coexist: true,
+    dismissOutside: true,
+    trigger: button,
+    handleFocus: false,
+    onClose: ({ restoreFocus, immediate }) => shut({ focus: restoreFocus, immediate }),
+  });
+  open = { el, button, reg };
+  reg.open({ from: button, trigger: button });
   el.showPopover();
   // Under the button, or over it when there is more room there; from its left edge, or up to its right one where
-  // the margin of the page would be crossed; always whole inside the window.
-  const b = button.getBoundingClientRect(), gap = 4, below = innerHeight - b.bottom - 2 * gap, above = b.top - 2 * gap;
+  // the margin of the page would be crossed; always whole inside the window and clear of an open left column.
+  const head = document.getElementById('head');
+  const inHead = Boolean(head && head.contains(button));
+  const hs = inHead ? { top: 0, left: 0 } : headSpace();
+  const minLeft = hs.left ? Math.max(gap, hs.left + gap) : gap;
+  if (hs.left) el.style.maxWidth = Math.max(160, innerWidth - minLeft - gap) + 'px';
   const down = el.offsetHeight <= below || below >= above;
+  el.dataset.ovFrom = down ? 'down' : 'up';
   el.style.maxHeight = Math.max(down ? below : above, 80) + 'px';
-  const from = b.left + el.offsetWidth <= innerWidth - 32 ? b.left : b.right - el.offsetWidth;
-  el.style.left = Math.max(gap, Math.min(from, innerWidth - el.offsetWidth - gap)) + 'px';
+  // Let the first letters of the menu begin directly under the first letters of its button.
+  const alignText = button.tagName === 'BUTTON' && b.width > 0 && rows[0];
+  const shift = alignText
+    ? Math.max(0, (parseFloat(getComputedStyle(rows[0]).paddingLeft) || 0) + (parseFloat(getComputedStyle(el).borderLeftWidth) || 0)
+      - (parseFloat(getComputedStyle(button).paddingLeft) || 0) - (parseFloat(getComputedStyle(button).borderLeftWidth) || 0))
+    : 0;
+  const aligned = b.left - shift;
+  const from = aligned + el.offsetWidth <= innerWidth - 32 ? aligned : b.right - el.offsetWidth;
+  el.style.left = Math.max(minLeft, Math.min(from, innerWidth - el.offsetWidth - gap)) + 'px';
   el.style.top = (down ? b.bottom + gap : b.top - gap - el.offsetHeight) + 'px';
+  setOrigin(el, b, { edge: down ? 'down' : 'up' });
   (rows.find(r => r.classList.contains('on')) || rows[0]).focus();
   return el;
 }
 
-addEventListener('pointerdown', e => { if (open && !open.el.contains(e.target) && !open.button.contains(e.target)) closeMenu(false); }, true);
 // A press inside a graph's frame is not seen from here, but the window loses the focus to it.
-addEventListener('blur', () => { if (open) closeMenu(open.el.contains(document.activeElement)); });
-addEventListener('resize', () => closeMenu());
-addEventListener('hashchange', () => closeMenu(false));
-for (const drawn of ['route', 'theme']) on(drawn, () => closeMenu(false));
+if (typeof addEventListener === 'function') {
+  addEventListener('blur', () => { if (open) closeMenu(open.el.contains(document.activeElement)); });
+  addEventListener('resize', () => closeMenu(true, { immediate: true }));
+  addEventListener('hashchange', () => closeMenu(false, { immediate: true }));
+}
+for (const drawn of ['route', 'theme']) on(drawn, () => closeMenu(false, { immediate: true }));

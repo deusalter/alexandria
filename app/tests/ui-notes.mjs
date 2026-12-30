@@ -81,7 +81,7 @@ try {
   await runner.check('folders are a page of contents, and a folder opens on its notes', async () => {
     await at('');
     await page.waitForSelector('.nc-dir');
-    must((await page.locator('.db-day.today').count()) === 1, 'your days are not beside the folders');
+    await page.waitForSelector('.fp-newest .fp-row');
     await row('.nc-dir', 'Garden').click();
     await page.waitForSelector('.fp-row');
     must((await page.textContent('.fp .ns-title')).trim() === 'Garden', 'the folder is not named');
@@ -237,15 +237,15 @@ try {
     must((await page.locator('.nc-heads button').allTextContents()).join() === 'One,Two,Three', 'the headings are not those');
     must((await page.locator('.is-name').count()) === 1 && !(await page.isVisible('.is-name')), 'it says its name twice');
     await at('');
-    await page.waitForSelector('.nc-recent a');
-    must((await page.locator('.nc-recent a').first().textContent()).startsWith('Long'), await page.textContent('.nc-recent'));
+    await page.waitForSelector('.fp-newest .fp-row');
+    must((await page.locator('.fp-newest .fp-row b').first().textContent()).startsWith('Long'), await page.textContent('.fp-newest'));
     await at('/n/Garden/Diary.md');
     await page.waitForSelector('.ns');
   });
 
   await runner.check('in the smallest window a note and the daybook have room to be read', async () => {
     await page.setViewportSize({ width: 600, height: 800 });
-    for (const [where, sel] of [['', '.nt-leaf .db'], ['/f/Garden', '.nt-leaf .fp'], ['/n/Garden/Diary.md', '.nt-leaf .ns']]) { // the note last: what follows goes on from it
+    for (const [where, sel] of [['/daybook', '.nt-leaf .db'], ['/f/Garden', '.nt-leaf .fp'], ['/n/Garden/Diary.md', '.nt-leaf .ns']]) { // the note last: what follows goes on from it
       await at(where); await page.waitForSelector(sel);
       const wide = await page.locator('.nt-leaf').evaluate((el) => el.clientWidth), broken = await brokenWords(page, '.nts');
       must(wide > 320 && !broken.length, `${sel}: ${wide} wide, ${broken.join(', ')}`);
@@ -376,7 +376,8 @@ try {
     const was = decodeURIComponent(page.url().split('#human-memory')[1] || '');
     put('Foot.canvas', '{"nodes":[],"edges":[]}');
     await at('/n/Foot.canvas');
-    await page.waitForSelector(`${narrow} .nc-foot`);
+    await page.waitForSelector('.nts .is-canvas');
+    await page.waitForSelector('.nc-foot');
     const beside = await stands();
     must(!beside.length, `beside a canvas, in ${beside.join(', ')} they take two lines, or run together`);
     await at(was);

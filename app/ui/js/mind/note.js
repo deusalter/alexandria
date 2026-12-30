@@ -3,7 +3,7 @@ import { agentName, api } from '../archive.js';
 import { nearbyNote } from '../nearby-note.js';
 import { afterYou, emit, on } from '../bus.js';
 import { h, orWords } from '../dom.js';
-import { recall } from '../in-sight.js';
+import { inSight, putBack, recall } from '../in-sight.js';
 import { keyed } from '../commands.js';
 import { nothing, toast } from '../pieces.js';
 import { go, placeName, replace } from '../router.js';
@@ -13,9 +13,9 @@ import { store } from '../store.js';
 import { coming, slot } from '../themes.js';
 import { dayAt, iso, toDay } from './daybook.js';
 import { noteRule } from '../project-rules.js';
-import { HOME, ask, b, called, enc, fileName, forget, isNote, linksFollowed, movesAhead, newName, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote, lastWroteMoved, wasIn, wroteIn, justMade } from './folders.js';
+import { HOME, ask, b, called, enc, fileName, forget, isNote, linksFollowed, movesAhead, newName, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote, lastWroteMoved, wasIn, wroteIn, justMade, savedNoteScroll, saveNoteScroll } from './folders.js';
 import { comeBack, keeps, leaves, patience, renamed, sayIn } from './keeping.js';
-import { margin, sameName } from './margin.js';
+import { backlinkList, margin, sameName } from './margin.js';
 import { FILM, player, SOUND, tableOf, VALUES } from './media.js';
 import { daysHref } from '../edge.js';
 import { folderWord } from './filing.js';
@@ -213,11 +213,14 @@ export async function note(P, at) {
     }
     heading.textContent = title.value.trim() || hint || 'Untitled';
   };
+  let keepaliveSent = null;
+  const putSig = (path, moveTo, text) => 'PUT:' + path + ':' + (moveTo || '') + ':' + text;
   const body = sheet({
     text: mine ? mine.text : n.content,
     ctx,
     prompt: 'Write',
     onChange: () => {
+      keepaliveSent = null;
       names.sync();
       if (untitled && !title.value.trim()) fit();
       clearTimeout(timer);
@@ -243,6 +246,7 @@ export async function note(P, at) {
   const say = (own, again) => {
     const now = withName(begun, title.value.trim().replace(/\s+/g, ' '));
     if (again && now.text === begun.says) return;
+    keepaliveSent = null;
     begun.says = now.text;
     if (!P.path) given = now.text;
     body.fill(now.text, now.at, own, again);
@@ -259,20 +263,23 @@ export async function note(P, at) {
     away = false, // you went to another page,
     left = false; // and its last words were sent
   P.save = () => (clearTimeout(timer), inTurn(() => (untitled ? rename() : write()))); // it moves with the name it gets
-  const inTurn = act => {
+  const inTurn = (act, { sync = false } = {}) => {
     under++;
-    return (busy = (busy || Promise.resolve())
-      .then(act)
+    const job = busy ? busy.then(act) : (sync ? (async () => act())() : Promise.resolve().then(act));
+    const cur = job
       .catch(failed)
       .finally(() => {
         under--;
+        if (busy === cur) busy = null;
         if (left && safe()) finish();
-      }));
+      });
+    busy = cur;
+    return cur;
   };
-  function save() {
+  function save(opts) {
     clearTimeout(timer);
     pace.since = 0;
-    return inTurn(write);
+    return inTurn(() => write(opts), { sync: Boolean(opts?.keepalive) });
   }
   /* Its folder, or the note itself, took another name while it was open: from now on it is saved there. */
   P.shift = () => inTurn(shift);
@@ -334,20 +341,23 @@ export async function note(P, at) {
     nowOpen()?.redrawColumn?.(true);
   }
   /* Saves what is on the page. If the file changed somewhere else meanwhile, both versions are kept, and the page is yours. */
-  async function write() {
+  async function write(opts = {}) {
     if (moves.any()) await shift();
     pace.since = 0;
     const text = body.text();
-    if (!P.path) return make(text);
+    if (!P.path) return make(text, opts);
     if (text === saved) return;
     try {
       sent = text;
-      const s = await api('PUT', '/api/notes/file', {
+      const payload = {
         path: P.path,
         content: text,
         expectedMtimeMs: mtime,
         ...(rev ? { expectedRev: rev } : {}),
-      }).finally(() => (sent = null));
+      };
+      const ka = Boolean(opts.keepalive && JSON.stringify(payload).length < 60000);
+      if (ka) keepaliveSent = putSig(P.path, '', text);
+      const s = await api('PUT', '/api/notes/file', payload, ka ? { keepalive: true } : undefined).finally(() => (sent = null));
       late = false;
       mtime = s.note.mtimeMs;
       rev = s.note.rev || null;
@@ -493,13 +503,21 @@ export async function note(P, at) {
   async function beside(text) {
     return api('POST', '/api/notes/beside', { path: P.path, content: text, closed });
   }
+  const draftKey = 'n-' + (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
+  let renamingTo = null;
   /** The first words of a new note make its file. */
-  async function make(text) {
+  async function make(text, opts = {}) {
     let asked = title.value,
       named = true;
     const name = fileName(asked);
     if (blank(text) && !name) return;
-    const post = title => ((sent = text), api('POST', '/api/notes/file', { folder: P.folder, title, content: text, ...(chosen ? { filing: hints() } : { sortInto: true, project: P.project, ...hints() }) }));
+    const post = title => {
+      const payload = { folder: P.folder, title, content: text, clientKey: draftKey, ...(chosen ? { filing: hints() } : { sortInto: true, project: P.project, ...hints() }) };
+      const ka = Boolean(opts.keepalive && JSON.stringify(payload).length < 60000);
+      if (ka) keepaliveSent = 'POST:' + P.folder + ':' + title + ':' + text;
+      sent = text;
+      return api('POST', '/api/notes/file', payload, ka ? { keepalive: true } : undefined);
+    };
     let made;
     try {
       made = await post(name)
@@ -572,8 +590,9 @@ export async function note(P, at) {
       return fit();
     }
     let refused = false;
+    renamingTo = to;
     try {
-      const done = await api('POST', '/api/notes/move', { from: P.path, to, updateLinks: true });
+      const done = await api('POST', '/api/notes/move', { from: P.path, to, updateLinks: true, clientKey: draftKey });
       wasIn(to, P.path);
       lastWroteMoved(P.path, to);
       renamed(place => newName(place, { from: P.path, to }));
@@ -604,17 +623,20 @@ export async function note(P, at) {
       fit();
       failed(e);
       refused = true;
+    } finally {
+      renamingTo = null;
     }
     placed();
     return !refused;
   }
   /** The name it had, before you wrote another. */
   function unnamed() {
+    keepaliveSent = null;
     title.value = called();
     nameIn();
     fit();
   }
-  title.addEventListener('input', () => (fit(), nameIn()));
+  title.addEventListener('input', () => { keepaliveSent = null; fit(); nameIn(); });
   title.addEventListener('keydown', e => {
     if (e.key === 'Enter' || (e.key === 'ArrowDown' && title.selectionStart === title.value.length)) {
       e.preventDefault();
@@ -631,7 +653,7 @@ export async function note(P, at) {
     if (!P.path) { await lies(null, folder); return; }
     const from = P.path, to = folder + '/' + from.split('/').at(-1);
     try {
-      const done = await api('POST', '/api/notes/move', { from, to, ...(automatic ? {} : { filing: hints() }) });
+      const done = await api('POST', '/api/notes/move', { from, to, clientKey: draftKey, ...(automatic ? {} : { filing: hints() }) });
       forget(); linksFollowed(done);
       await calledNow(done.moved.to);
       locationWord.draw(automatic);
@@ -643,6 +665,36 @@ export async function note(P, at) {
   }, { beside: P.beside });
   const rule = P.beside ? null : noteRule(P, () => rev);
   const worked = h('button', { type: 'button', class: 'ns-work', hidden: true, onmousedown: e => e.preventDefault(), onclick: () => P.work?.begin(), ...keyed('Alt K', 'Ask for work') }, 'Work');
+  const inlineBacklinks = h('section', { class: 'ns-backlinks', 'aria-label': 'Linked from', hidden: true });
+  const backCount = h('button', {
+    type: 'button',
+    class: 'ns-back-count',
+    hidden: true,
+    'aria-pressed': P.beside ? null : 'false',
+    onclick: () => {
+      if (P.beside || !P.side.offsetWidth) {
+        if (!P.beside) inlineBacklinks.hidden = !inlineBacklinks.hidden;
+        if (!inlineBacklinks.hidden) {
+          inlineBacklinks.scrollIntoView({ block: 'nearest' });
+          inlineBacklinks.querySelector('a')?.focus({ preventScroll: true });
+        }
+      } else {
+        aside.openBacklinks();
+      }
+    },
+  });
+  P.onBacklinks = ({ count, backlinks, days, incomingOnly }) => {
+    backCount.hidden = !count;
+    backCount.textContent = count === 1 ? '1 backlink' : `${count} backlinks`;
+    if (!P.beside) backCount.setAttribute('aria-pressed', String(!!incomingOnly));
+    if (count) {
+      inlineBacklinks.replaceChildren(...backlinkList(backlinks, days, P.beside ? path => lead(path) : null));
+      if (P.beside) inlineBacklinks.hidden = false;
+    } else {
+      inlineBacklinks.replaceChildren();
+      inlineBacklinks.hidden = true;
+    }
+  };
   const scroll = h(
     'div',
     { class: 'ns scroller', 'data-held': P.beside ? null : 'note ' + P.path },
@@ -652,6 +704,7 @@ export async function note(P, at) {
       heading,
       title,
       rule?.mark,
+      backCount,
       locationWord.word,
       !P.beside && worked,
       !P.beside && h(
@@ -691,6 +744,7 @@ export async function note(P, at) {
       ),
     ),
     h('div', { class: 'ns-body' }, body.el, names),
+    inlineBacklinks,
   );
   P.leaf.append(scroll);
   // Its height is measured again whenever it has another width: a narrower window, or a word that has come to stand beside it.
@@ -756,8 +810,24 @@ export async function note(P, at) {
       nowOpen()?.redrawColumn?.(true);
     } catch { /* changed elsewhere or already gone: leave it untouched */ }
   }
-  if (!recall(scroll) && at) arrive(at);
+  if (!recall(scroll)) {
+    if (at) arrive(at);
+    else if (!P.beside && P.path) {
+      const spot = savedNoteScroll(P.path);
+      if (spot && spot.top > 0) putBack(scroll, spot);
+    }
+  }
+  let scrollTimer = 0;
+  if (!P.beside) {
+    scroll.addEventListener('scroll', () => {
+      if (!P.path) return;
+      clearTimeout(scrollTimer);
+      scrollTimer = setTimeout(() => P.path && scroll.isConnected && saveNoteScroll(P.path, inSight(scroll)), 200);
+    }, { passive: true });
+  }
   P.stop.push(() => {
+    clearTimeout(scrollTimer);
+    if (!P.beside && P.path && scroll.isConnected) saveNoteScroll(P.path, inSight(scroll));
     clearTimeout(timer);
     body.close();
     body.destroy();
@@ -800,11 +870,13 @@ export async function note(P, at) {
       return safe();
     }),
   );
-  /* The window closes: the last words go with it, or it waits for them. */
-  const leaving = e => {
+  /* The window closes or hides: the last words go with it, or it waits for them. */
+  const flushLeaving = (e, { allowPrompt = false } = {}) => {
     const text = body.text();
-    if (safe() && (sent === null || sent === text)) {
-      if (isEmptyDraft()) {
+    const renamedTo = P.path && !renamingTo && newPath();
+    if (safe() && (sent === null || sent === text) && !renamedTo) {
+      if (isEmptyDraft() && P.path && keepaliveSent !== 'DELETE:' + P.path) {
+        keepaliveSent = 'DELETE:' + P.path;
         const qs = new URLSearchParams({ path: P.path });
         if (rev) qs.set('expectedRev', rev);
         else if (mtime != null) qs.set('expectedMtimeMs', String(mtime));
@@ -813,25 +885,97 @@ export async function note(P, at) {
       return; // words you took back while they were on their way would be there again
     }
     const older = under; // what is on its way holds fewer words than this, so these cannot follow it blindly
-    save();
-    if (older || late || text.length > 15000 || !P.path) return e.preventDefault();
-    const last = JSON.stringify({
-      path: P.path,
-      content: text,
-      expectedMtimeMs: mtime,
-      ...(rev ? { expectedRev: rev } : {}),
-      closed,
-      beside: true, // when it changed somewhere else, nobody is here any more to keep yours
-    });
-    fetch('/api/notes/file', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: last, keepalive: true }).catch(
-      () => {},
-    );
+    clearTimeout(timer);
+    if (!P.path) {
+      const name = fileName(title.value);
+      if (blank(text) && !name) return;
+      const payload = { folder: P.folder, title: name, content: text, clientKey: draftKey, ...(chosen ? { filing: hints() } : { sortInto: true, project: P.project, ...hints() }) };
+      const bodyStr = JSON.stringify(payload);
+      const sig = 'POST:' + P.folder + ':' + name + ':' + text;
+      if (!late && bodyStr.length < 60000) {
+        if (keepaliveSent !== sig) {
+          keepaliveSent = sig;
+          fetch('/api/notes/file', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: bodyStr, keepalive: true }).catch(() => {});
+        }
+      } else {
+        save();
+      }
+      if (allowPrompt && e) e.preventDefault();
+      return;
+    }
+    const targetPath = P.path;
+    const needBody = !safe() || (sent !== null && sent !== text);
+    if (needBody) {
+      if (older && allowPrompt) {
+        save();
+        if (e) e.preventDefault();
+        return;
+      }
+      const last = JSON.stringify({
+        path: targetPath,
+        content: text,
+        expectedMtimeMs: mtime,
+        ...(rev ? { expectedRev: rev } : {}),
+        ...(sent !== null && sent !== saved ? { priorContent: sent } : {}),
+        closed,
+        beside: true, // when it changed somewhere else, nobody is here any more to keep yours
+        clientKey: draftKey,
+        ...(renamedTo ? { moveTo: renamedTo, updateLinks: true } : {}),
+      });
+      const canKeepalive = !late && text.length <= 15000 && last.length < 60000;
+      if (canKeepalive) {
+        const sig = putSig(targetPath, renamedTo, text);
+        if (keepaliveSent !== sig) {
+          keepaliveSent = sig;
+          fetch('/api/notes/file', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: last, keepalive: true }).catch(
+            () => {},
+          );
+        }
+      } else {
+        save();
+        if (allowPrompt && e) e.preventDefault();
+      }
+      return;
+    }
+    if (renamedTo) {
+      const moveSig = 'MOVE:' + P.path + ':' + renamedTo;
+      if (keepaliveSent !== moveSig) {
+        keepaliveSent = moveSig;
+        fetch('/api/notes/move', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ from: P.path, to: renamedTo, updateLinks: true, clientKey: draftKey }),
+          keepalive: true,
+        }).catch(() => {});
+      }
+    }
   };
-  addEventListener('beforeunload', leaving);
+  const onBeforeUnload = e => flushLeaving(e, { allowPrompt: true });
+  const onPageHide = e => flushLeaving(e, { allowPrompt: false });
+  const onVis = () => {
+    if (document.visibilityState !== 'hidden') return;
+    const renamedTo = P.path && !renamingTo && newPath();
+    if (!safe() || renamedTo) {
+      clearTimeout(timer);
+      const text = body.text();
+      const targetPath = P.path;
+      const sig = P.path
+        ? (safe() && renamedTo ? 'MOVE:' + P.path + ':' + renamedTo : putSig(targetPath, renamedTo, text))
+        : 'POST:' + P.folder + ':' + fileName(title.value) + ':' + text;
+      if (keepaliveSent === sig) return;
+      if (renamedTo) inTurn(() => rename(false, { keepOnFail: true }));
+      else save({ keepalive: true });
+    }
+  };
+  addEventListener('beforeunload', onBeforeUnload);
+  addEventListener('pagehide', onPageHide);
+  document.addEventListener('visibilitychange', onVis);
   function finish() {
     done();
     back?.();
-    removeEventListener('beforeunload', leaving);
+    removeEventListener('beforeunload', onBeforeUnload);
+    removeEventListener('pagehide', onPageHide);
+    document.removeEventListener('visibilitychange', onVis);
   }
 }
 /** A drawing takes the whole table. False when it cannot be read: then it is a note like any other. */

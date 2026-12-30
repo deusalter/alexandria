@@ -79,9 +79,29 @@ try {
       assert.ok(asked.includes('/ui/css/page.css'));
       assert.deepEqual(asked.filter(p => /\/css\/(settings|backup|projects|home|press|bringin)\.css$/.test(p)), []);
       await page.evaluate(() => { location.hash = '#settings'; });
-      await page.waitForSelector('.set-nav');
+      await page.waitForSelector('.page.settings .set-part');
       assert.ok(await page.evaluate(() => !!document.querySelector('link[data-lazy="css/settings.css"]').sheet));
     } finally {
+      await ctx.close();
+    }
+  });
+
+  await runner.check('Studio starts bringing its editor before the place module arrives', async () => {
+    const { ctx, page, asked } = await open('#library');
+    const place = '/ui/js/places/studio.js', commands = '/ui/vendor/codemirror/commands.js';
+    let release;
+    const held = new Promise(resolve => { release = resolve; });
+    try {
+      await page.route('**' + place, async route => { await held; await route.continue(); });
+      const both = Promise.all([place, commands].map(url => page.waitForRequest('**' + url, { timeout: 10000 })));
+      await page.evaluate(() => window.AX.go('#studio'));
+      await both;
+      assert.equal(await page.locator('.studio-home').count(), 0);
+      release();
+      await drawn(page, 'studio');
+      assert.equal(asked.filter(p => p === commands).length, 1);
+    } finally {
+      release();
       await ctx.close();
     }
   });
@@ -183,7 +203,7 @@ try {
       new MutationObserver(() => {
         if (!document.querySelector(`link[data-lazy="themes/${root.dataset.theme}/theme.css"]`).sheet) window.bare.push(root.dataset.theme);
       }).observe(root, { attributeFilter: ['data-theme'] });
-      document.querySelector('#main .lib-import').focus();
+      (document.querySelector('#main .lib-import') || document.querySelector('#rail-here .lib-import, #rail-here .rh-act')).focus();
       window.AX.userSetTheme('glossa');
       window.AX.userSetTheme('tacet');
     });
@@ -192,6 +212,29 @@ try {
     assert.deepEqual(await page.evaluate(() => window.bare), []);
     assert.equal(await page.evaluate(() => document.activeElement.textContent.trim()), 'Add', 'the keyboard stays where it was');
     await ctx.close();
+  });
+
+  for (const changed of [false, true]) await runner.check('Notes reads the first folder alongside its module' + (changed ? ' and drops a stale reply' : ' only once'), async () => {
+    const { ctx, page } = await open('#library');
+    let release, requests = 0;
+    const held = new Promise(resolve => { release = resolve; });
+    try {
+      await page.route('**/ui/js/places/your-memory.js', async route => { await held; await route.continue(); });
+      await page.route('**/api/notes/tree?folder=', route => {
+        const name = ++requests === 1 ? 'Garden' : 'Harbour';
+        return route.fulfill({ json: { files: [], folders: [{ name, path: name }] } });
+      });
+      const tree = page.waitForResponse('**/api/notes/tree?folder=', { timeout: 10000 });
+      await page.evaluate(() => window.AX.go('#human-memory'));
+      await tree;
+      if (changed) await page.evaluate(async () => (await import('/ui/js/mind/folders.js')).forget());
+      release();
+      await page.locator('.nc-dir').filter({ hasText: changed ? 'Harbour' : 'Garden' }).first().waitFor();
+      assert.equal(requests, changed ? 2 : 1);
+    } finally {
+      release();
+      await ctx.close();
+    }
   });
 
   await runner.check('a screen that could not be fetched comes by itself once it can', async () => {

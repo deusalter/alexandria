@@ -30,7 +30,7 @@ try {
     await p.context().close();
   });
   await runner.check('a title has the room its plate leaves', async () => {
-    const p = await open('#library/classics'); await shelf(p); await p.evaluate(() => document.fonts.ready);
+    const p = await open('#library/classics', 'day', [1540, 800]); await shelf(p); await p.evaluate(() => document.fonts.ready);
     const lines = await p.evaluate(() => [...document.querySelectorAll('.p-title')].filter((t) => t.textContent === 'Religio Medici').map((t) => { const r = document.createRange(); r.selectNodeContents(t); return r.getClientRects().length; })); assert.deepEqual(lines, [1]);
     await p.context().close();
   });
@@ -43,8 +43,56 @@ try {
     }
   });
   await runner.check('beside its details a book is its picture', async () => {
-    const p = await open(`#library/${id}/details`); await shelf(p); assert.equal(await p.locator('.p-words').count(), 0);
+    const p = await open(`#library/${id}/details?edit=1`); await shelf(p); assert.equal(await p.locator('.p-words').count(), 0);
     assert.equal(await p.locator('.st-book').getAttribute('aria-label').then((x) => !!x), true); await p.context().close();
+  });
+  await runner.check('with one to four books the shelf uses a broadsheet setting with display-sized titles', async () => {
+    const p = await open('#library', 'night', [1920, 1080]); await shelf(p);
+    await p.evaluate(() => document.fonts.ready);
+    const few = await p.evaluate(() => {
+      const s = document.querySelector('.shelf'), t = document.querySelector('.p-title'), w = document.querySelector('.p-words');
+      const a = document.querySelector('.p-author'), by = document.querySelector('.lib-foot .lib-by, .lib-by');
+      return {
+        cls: s.classList.contains('p-few'),
+        px: parseFloat(getComputedStyle(t).fontSize),
+        wide: w.getBoundingClientRect().width,
+        authorPx: a ? parseFloat(getComputedStyle(a).fontSize) : 0,
+        footByPx: by ? parseFloat(getComputedStyle(by).fontSize) : 0,
+      };
+    });
+    assert.equal(few.cls, true, 'small library must carry p-few');
+    assert.ok(few.px >= 30 && few.wide >= 220, `small library title too small or cramped: ${JSON.stringify(few)}`);
+    if (few.authorPx && few.footByPx) assert.ok(Math.abs(few.authorPx - few.footByPx) <= 1, `small library author size must match foot label: ${JSON.stringify(few)}`);
+    await p.context().close();
+  });
+  await runner.check('by night empty-state and morning halftones never print pink where blue and vermilion meet', async () => {
+    const p = await open('#errands', 'night', [1920, 1080]);
+    await p.waitForSelector('canvas.no-proof');
+    const checkCanvas = () => p.evaluate(() => {
+      const all = [...document.querySelectorAll('canvas.no-proof')];
+      let blue = 0, red = 0, pink = 0;
+      for (const c of all) {
+        const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+        for (let i = 0; i < d.length; i += 4) {
+          if (d[i + 3] < 200) continue;
+          const [r, g, b] = [d[i], d[i + 1], d[i + 2]];
+          if (r > 200 && b > 200 && g < 190) pink++;
+          else if (b > r + 60) blue++;
+          else if (r > b + 100) red++;
+        }
+      }
+      return { count: all.length, blue, red, pink };
+    });
+    const empty = await checkCanvas();
+    assert.ok(empty.count > 0 && empty.blue > 100 && empty.red > 50, `empty-state halftone missing inks: ${JSON.stringify(empty)}`);
+    assert.equal(empty.pink, 0, `empty-state night halftone printed pink: ${JSON.stringify(empty)}`);
+    await p.evaluate(() => { location.hash = '#morning'; });
+    await p.waitForSelector('.mn-month canvas.no-proof');
+    await p.waitForTimeout(200);
+    const morn = await checkCanvas();
+    assert.ok(morn.count > 0 && morn.blue > 100 && morn.red > 50, `morning halftone missing inks: ${JSON.stringify(morn)}`);
+    assert.equal(morn.pink, 0, `morning night halftone printed pink: ${JSON.stringify(morn)}`);
+    await p.context().close();
   });
   await runner.check('the opening initial stands flush left and clear below, and short-title plates keep clear of the label above', async () => {
     const longPara = 'At North Breakwater, Aldous Fen paused beside the granite wall and examined the salt-warped ledger while the tide receded across the shingle. Nothing in the harbor moved except the pale lanterns reflected in the black water, and Bramwell waited by the slipway with a folded chart tucked beneath one arm. For three winters they had recorded every sounding along the eastern reach, trusting only the marks cut directly into stone where no storm could shift a fathom.';
@@ -151,6 +199,235 @@ try {
     assert.ok(studioCheck.labelNums.includes('lining-nums'), `Studio uppercase chapter label must use lining-nums: ${studioCheck.labelNums}`);
     await p.context().close();
   });
+  await runner.check('sheets carry lighter stock with a veil behind Contents, none behind Type, whole-sentence samples, inset Contents numbers, and a quiet night fore-edge', async () => {
+    const para = 'At North Breakwater, Aldous Fen paused beside the granite wall and examined the salt-warped ledger while the tide receded across the shingle. Across the sound the signal-house kept its watch through the long January darkness, recording every brigantine in a narrow ledger bound in oiled canvas beside the brass chronometer.';
+    const longBook = createSampleEpub({
+      title: 'The Winter Meridian', author: 'Harriet Oakhurst',
+      chapters: Array.from({ length: 14 }, (_, i) => ({ title: `Chapter ${i + 1}. Sounding ${i + 1}`, body: Array(16).fill(para) })),
+    });
+    const imported = await importEpubApi(srv.baseUrl, longBook, 'meridian-sheets.epub');
+    srv._sheetsTextId = imported.texts[1];
+    await fetch(srv.baseUrl + '/api/state', {
+      method: 'PATCH', headers: { ...srv.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ theme: 'proof', light: 'night', type: { size: 20, leading: 1.56, chars: 66, edge: 'even', turned: true, numbers: false } }),
+    });
+    const p = await open(`#reader/${imported.texts[1]}`, 'night', [1920, 1080]);
+    await p.waitForSelector('.book .blk');
+    if (!await p.evaluate(() => document.querySelector('.book')?.classList.contains('turned'))) {
+      await p.locator('button.foot-pages:not(.foot-full)').first().click();
+      await p.waitForSelector('.book.turned .blk');
+    }
+    await p.keyboard.press('ArrowRight');
+    await p.waitForTimeout(200);
+    const fore = await p.evaluate(() => {
+      const s = document.querySelector('.leaf-stack.right');
+      return s ? { w: s.getBoundingClientRect().width, bg: getComputedStyle(s).backgroundImage } : null;
+    });
+    assert.ok(fore && fore.w > 0 && fore.bg.includes('rgb(22, 24, 30)') && fore.bg.includes('rgb(9, 10, 13)'), `quiet night fore-edge expected: ${JSON.stringify(fore)}`);
+    // Type sheet: distinct lighter stock, NO veil over the page, sample starts on a whole sentence
+    await p.keyboard.press('y');
+    await p.waitForSelector('.type-sheet:not([hidden]) .face-option b');
+    const typeCheck = await p.evaluate(() => {
+      const host = document.querySelector('.reading-host'), sheet = document.querySelector('.type-sheet');
+      const pageBg = getComputedStyle(document.body).backgroundColor, sheetBg = getComputedStyle(sheet).backgroundColor;
+      const veil = getComputedStyle(host, '::after').content;
+      const sample = document.querySelector('.type-sheet .face-option b')?.textContent?.trim() || '';
+      return { pageBg, sheetBg, veil, sample };
+    });
+    assert.notEqual(typeCheck.sheetBg, typeCheck.pageBg, `Type sheet must use lighter stock: ${JSON.stringify(typeCheck)}`);
+    assert.equal(typeCheck.veil, 'none', `Type sheet must not veil the page behind: ${JSON.stringify(typeCheck)}`);
+    assert.ok(/^(At North Breakwater|Across the sound)/.test(typeCheck.sample), `Type sample must start at a sentence beginning: ${JSON.stringify(typeCheck.sample)}`);
+    await p.keyboard.press('Escape');
+    await p.waitForSelector('.type-sheet', { state: 'hidden' });
+    // Contents at 1920 then 1280: veil steps back (half as strong at 1280), numbers inset >= 20px, current-row bar at 0px
+    await p.keyboard.press('c');
+    await p.waitForSelector('.page-panel:not([hidden]) .pp-n');
+    const veilWide = await p.evaluate(() => getComputedStyle(document.querySelector('.reading-host'), '::after').backgroundColor);
+    await p.setViewportSize({ width: 1280, height: 800 });
+    await p.waitForTimeout(200);
+    const contents1280 = await p.evaluate(() => {
+      const host = document.querySelector('.reading-host'), panel = document.querySelector('.page-panel');
+      const veil = getComputedStyle(host, '::after').backgroundColor;
+      const ten = [...panel.querySelectorAll('.pp-n')].find((x) => x.textContent.trim() === '10');
+      const here = panel.querySelector('.pp-row.here');
+      return {
+        panelBg: getComputedStyle(panel).backgroundColor,
+        pageBg: getComputedStyle(document.body).backgroundColor,
+        veil,
+        tenLeft: ten ? Math.round(ten.getBoundingClientRect().left) : -1,
+        hereLeft: here ? Math.round(here.getBoundingClientRect().left) : -1,
+      };
+    });
+    assert.notEqual(contents1280.panelBg, contents1280.pageBg, 'Contents sheet must differ from page ground');
+    assert.ok(veilWide.includes('0.5') && contents1280.veil.includes('0.25'), `veil must halve at 1280: wide=${veilWide} narrow=${contents1280.veil}`);
+    assert.ok(Math.abs(contents1280.tenLeft - 24) <= 1, `Contents number "10" must sit at 24px inset at 1280: ${JSON.stringify(contents1280)}`);
+    assert.equal(contents1280.hereLeft, 0, `current-row bar stays at left edge: ${JSON.stringify(contents1280)}`);
+    await p.context().close();
+    await fetch(srv.baseUrl + '/api/state', {
+      method: 'PATCH', headers: { ...srv.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: { turned: false } }),
+    });
+  });
+
+  await runner.check('Search in a book and Studio Find drop no veil in Proof (night and day), keep matches lit with the chosen one stronger, and remember the last search', async () => {
+    for (const mode of ['night', 'day']) {
+      await fetch(srv.baseUrl + '/api/state', {
+        method: 'PATCH', headers: { ...srv.headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ theme: 'proof', light: mode, type: { size: 20, leading: 1.56, chars: 66, edge: 'even', turned: true, numbers: false } }),
+      });
+      const p = await open(`#reader/${srv._sheetsTextId}`, mode, [1920, 1080]);
+      await p.waitForSelector('.book .blk');
+      if (!await p.evaluate(() => document.querySelector('.book')?.classList.contains('turned'))) {
+        await p.locator('button.foot-pages:not(.foot-full)').first().click();
+        await p.waitForSelector('.book.turned .blk');
+      }
+
+      // Contents keeps the veil; Search drops no veil
+      await p.keyboard.press('c');
+      await p.waitForSelector('.page-panel:not([hidden])');
+      const contentsVeil = await p.evaluate(() => getComputedStyle(document.querySelector('.reading-host'), '::after').content);
+      assert.notEqual(contentsVeil, 'none', `Contents must keep veil in Proof ${mode}`);
+      await p.keyboard.press('Escape');
+      await p.waitForSelector('.page-panel', { state: 'hidden' });
+
+      await p.keyboard.press('f');
+      await p.waitForSelector('.page-panel:not([hidden]) .pp-find');
+      const searchVeil = await p.evaluate(() => getComputedStyle(document.querySelector('.reading-host'), '::after').content);
+      assert.equal(searchVeil, 'none', `Reader Search must drop no veil in Proof ${mode}`);
+
+      // Search for a repeated word ("ledger"), scroll down list, click a hit -> stays lit (all + chosen stronger)
+      await p.fill('.pp-find', 'ledger');
+      await p.waitForSelector('.page-panel .pp-row.words');
+      const picked = await p.evaluate(() => {
+        const list = document.querySelector('.page-panel .pp-list');
+        const rows = [...document.querySelectorAll('.page-panel .pp-row.words')];
+        const idx = Math.min(rows.length - 1, 6);
+        rows[idx].scrollIntoView({ block: 'center' });
+        const scrollTop = list.scrollTop;
+        return { idx, count: rows.length, scrollTop };
+      });
+      assert.ok(picked.count >= 2, `expected repeated search hits, got ${picked.count}`);
+      await p.locator('.page-panel .pp-row.words').nth(picked.idx).click();
+      await p.waitForSelector('.page-panel', { state: 'hidden' });
+      const litAfter = await p.evaluate(() => ({
+        find: CSS.highlights?.get('page-find')?.size || 0,
+        here: CSS.highlights?.get('page-find-here')?.size || 0,
+      }));
+      assert.ok(litAfter.here === 1, `chosen hit must stay lit in page-find-here (${mode}): ${JSON.stringify(litAfter)}`);
+      assert.ok(litAfter.find >= 1, `other hits on spread must stay lit in page-find (${mode}): ${JSON.stringify(litAfter)}`);
+
+      // Pressing Escape clears both highlights
+      await p.keyboard.press('Escape');
+      await p.waitForTimeout(100);
+      const litAfterEsc = await p.evaluate(() => ({
+        find: CSS.highlights?.get('page-find')?.size || 0,
+        here: CSS.highlights?.get('page-find-here')?.size || 0,
+      }));
+      assert.deepEqual(litAfterEsc, { find: 0, here: 0 }, `Escape must clear search highlights (${mode})`);
+
+      // Reopening Search shows the last query and restores the list position & chosen row
+      await p.keyboard.press('f');
+      await p.waitForSelector('.page-panel:not([hidden]) .pp-row.words');
+      const restored = await p.evaluate(() => {
+        const inp = document.querySelector('.page-panel .pp-find');
+        const list = document.querySelector('.page-panel .pp-list');
+        const sel = [...document.querySelectorAll('.page-panel .pp-row.words')].findIndex((r) => r.getAttribute('aria-selected') === 'true');
+        return { value: inp?.value, scrollTop: list?.scrollTop, sel };
+      });
+      assert.equal(restored.value, 'ledger', `Search must reopen with last query (${mode})`);
+      assert.equal(restored.sel, picked.idx, `Search must restore selected hit (${mode}): ${JSON.stringify(restored)} vs ${JSON.stringify(picked)}`);
+      if (picked.scrollTop > 0) assert.ok(Math.abs(restored.scrollTop - picked.scrollTop) <= 4, `Search must restore list scroll (${mode}): got ${restored.scrollTop} expected ~${picked.scrollTop}`);
+
+      // Pick a hit again, then turn the page -> clears highlights
+      await p.locator('.page-panel .pp-row.words').first().click();
+      await p.waitForSelector('.page-panel', { state: 'hidden' });
+      const litBeforeTurn = await p.evaluate(() => (CSS.highlights?.get('page-find-here')?.size || 0) + (CSS.highlights?.get('page-find')?.size || 0));
+      assert.ok(litBeforeTurn >= 1, `hit should be lit before page turn (${mode})`);
+      await p.keyboard.press('ArrowRight');
+      await p.waitForTimeout(250);
+      const litAfterTurn = await p.evaluate(() => ({
+        find: CSS.highlights?.get('page-find')?.size || 0,
+        here: CSS.highlights?.get('page-find-here')?.size || 0,
+      }));
+      assert.deepEqual(litAfterTurn, { find: 0, here: 0 }, `turning the page must clear search highlights (${mode})`);
+
+      // Studio: Contents keeps veil, Find drops no veil
+      await p.evaluate(() => { location.hash = '#studio/ms-letter/01'; });
+      await p.waitForSelector('.cm-content');
+      await p.locator('.read-foot button').filter({ hasText: /^Contents$/ }).click();
+      await p.waitForSelector('.desk-panel.pp-toc:not([hidden])');
+      const studioContentsVeil = await p.evaluate(() => getComputedStyle(document.querySelector('.desk-host'), '::after').content);
+      assert.notEqual(studioContentsVeil, 'none', `Studio Contents must keep veil in Proof ${mode}`);
+      await p.keyboard.press('Escape');
+      await p.waitForSelector('.desk-panel.pp-toc', { state: 'hidden' });
+      await p.locator('.read-foot button').filter({ hasText: /^Find$/ }).click();
+      await p.waitForSelector('.desk-panel[aria-label="Find"]:not([hidden])');
+      const studioFindVeil = await p.evaluate(() => getComputedStyle(document.querySelector('.desk-host'), '::after').content);
+      assert.equal(studioFindVeil, 'none', `Studio Find must drop no veil in Proof ${mode}`);
+      await p.context().close();
+    }
+    await fetch(srv.baseUrl + '/api/state', {
+      method: 'PATCH', headers: { ...srv.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: { turned: false } }),
+    });
+  });
+  await runner.check('Reader selection bar in Proof night belongs to the dark sheets with crisp contrast, leaving Proof day unchanged', async () => {
+    const readBar = async (mode) => {
+      const p = await open(`#reader/${srv._sheetsTextId}`, mode, [1920, 1080]);
+      await p.waitForSelector('.book .blk');
+      await p.evaluate(async () => {
+        const { rangeOf } = await import('/ui/reader/offsets.js');
+        const b = [...document.querySelectorAll('.book .blk')].find((el) => el._text && el._text.length > 20);
+        const r = rangeOf(b, 0, 12);
+        const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+      });
+      await p.waitForSelector('.reading-host .selbar:not([hidden])');
+      const info = await p.evaluate(() => {
+        const bar = document.querySelector('.reading-host .selbar');
+        const btn = bar.querySelector('button');
+        const cs = getComputedStyle(bar), bcs = getComputedStyle(btn);
+        const parse = (s) => s.match(/\d+/g).map(Number).slice(0, 3);
+        const lum = ([r, g, b]) => [r, g, b].map((v) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
+        const bg = parse(cs.backgroundColor), fg = parse(bcs.color);
+        const l1 = Math.max(lum(bg), lum(fg)), l2 = Math.min(lum(bg), lum(fg));
+        return { bg, fg, border: cs.borderTopWidth, ratio: (l1 + 0.05) / (l2 + 0.05) };
+      });
+      await p.context().close();
+      return info;
+    };
+    const night = await readBar('night');
+    assert.deepEqual(night.bg, [27, 29, 37], `Proof night selbar must use dark sheet stock: ${JSON.stringify(night)}`);
+    assert.equal(night.border, '1px', `Proof night selbar must carry sheet edge border: ${JSON.stringify(night)}`);
+    assert.ok(night.ratio >= 10, `Proof night selbar contrast must stay >= 10:1, got ${night.ratio.toFixed(2)}`);
+    const day = await readBar('day');
+    assert.ok(day.bg[0] < 60 && day.ratio >= 10, `Proof day selbar stays dark ink on proof stock: ${JSON.stringify(day)}`);
+  });
+  await runner.check('primary actions such as Search Open use Proof cobalt by night and day without affecting other themes', async () => {
+    const p = await open('#library', 'night', [1920, 1080]);
+    await p.locator('#to-search').click();
+    await p.waitForSelector('#finder:not([hidden]) input');
+    await p.locator('#finder input').first().fill('Breakwater');
+    await p.waitForSelector('#finder .fi-go .primary');
+    const night = await p.evaluate(() => {
+      const cs = getComputedStyle(document.querySelector('#finder .fi-go .primary'));
+      return { bg: cs.backgroundColor, fg: cs.color };
+    });
+    assert.equal(night.bg, 'rgb(46, 64, 214)', `night primary press must be Proof cobalt: ${night.bg}`);
+    assert.equal(night.fg, 'rgb(236, 234, 226)', `night primary press ink: ${night.fg}`);
+    await p.evaluate(async () => { (await import('/ui/js/themes.js')).setLight('day', { quiet: true }); });
+    const day = await p.evaluate(() => {
+      const cs = getComputedStyle(document.querySelector('#finder .fi-go .primary'));
+      return { bg: cs.backgroundColor, fg: cs.color };
+    });
+    assert.equal(day.bg, 'rgb(43, 59, 217)', `day primary press must be Proof cobalt: ${day.bg}`);
+    assert.equal(day.fg, 'rgb(244, 243, 238)', `day primary press ink: ${day.fg}`);
+    await p.evaluate(async () => { await (await import('/ui/js/themes.js')).setTheme('mordant', { quiet: true }); });
+    await p.waitForFunction(() => document.documentElement.dataset.theme === 'mordant' && getComputedStyle(document.querySelector('#finder .fi-go .primary')).backgroundColor !== 'rgb(43, 59, 217)');
+    const mordant = await p.evaluate(() => getComputedStyle(document.querySelector('#finder .fi-go .primary')).backgroundColor);
+    assert.notEqual(mordant, 'rgb(43, 59, 217)', 'Mordant must not inherit Proof cobalt');
+    await p.context().close();
+  });
+
   await runner.check('no page threw an error', async () => assert.deepEqual(errors, []));
 } finally { await browser.close(); await srv.stop(); }
 process.exit(runner.finish() ? 1 : 0);

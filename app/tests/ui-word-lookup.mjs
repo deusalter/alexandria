@@ -1,5 +1,6 @@
-// A word looked up in the Reader: from the words over a selection or with W, in the language of its passage, with the
-// other places it stands in your books. It opens where the contents do.
+// A word looked up in the Reader: in the shared floating leaf right at the word itself (under or above it, on its page,
+// never covering it), compact first with pronunciation, kind, sense, and one more line, and More opening the whole entry
+// with Elsewhere in the same leaf.
 import fs from 'node:fs';
 import path from 'node:path';
 import { openReader, equal, ok, select } from './helpers/reader.mjs';
@@ -7,117 +8,299 @@ import { openReader, equal, ok, select } from './helpers/reader.mjs';
 const t = await openReader(['w-moby-dick']);
 const { check } = t.runner;
 
-const book = (id, language, text) => {
+const book = (id, language, text, year = null) => {
   const at = path.join(t.dir, 'books', id), textId = `t-${id.slice(2)}-1`;
   fs.mkdirSync(path.join(at, 'text'), { recursive: true });
-  fs.writeFileSync(path.join(at, 'meta.json'), JSON.stringify({ id, title: id.slice(2), author: 'Clara Fenwick', language }));
+  fs.writeFileSync(path.join(at, 'meta.json'), JSON.stringify({ id, title: id.slice(2), author: 'Clara Fenwick', language, ...(year != null ? { year } : {}) }));
   fs.writeFileSync(path.join(at, 'text', '001.json'), JSON.stringify({ id: textId, workId: id, title: 'One', blocks: [{ id: `${textId}:1`, kind: 'p', text }], footnotes: [] }));
 };
 book('w-latin', 'Latin', 'Arma virumque cano, Troiae qui primus ab oris.');
 book('w-german', 'German', 'Er war zu einem ungeheueren Ungeziefer verwandelt.');
 book('w-brewer', 'English', 'Of hops and yeast, and of zymurgy in all its parts.');
+book('w-old', 'English', 'Thou belongest to that hopeless, sallow tribe; he carried the victual o’er the sea off lone Fanning’s Island with just-open’d eyes to prevent harm and calm his spleen.', 1851);
 fs.mkdirSync(path.join(t.dir, 'dictionaries', 'la'), { recursive: true });
 fs.writeFileSync(path.join(t.dir, 'dictionaries', 'la', 'small.tsv'), 'uir\ta man, a husband\n');
 
-const panel = '.word-panel:not([hidden])';
-const heads = (p) => p.locator(`${panel} .lw-head`).allTextContents();
+const leaf = '.word-leaf:not([hidden])';
+const heads = (p) => p.locator(`${leaf} .lw-head`).allTextContents();
 const focused = (p) => p.evaluate(() => document.activeElement?.className || '');
 const lookUp = async (p, block, word) => {
   await select(p, block, word);
-  await p.click('.selbar .sel-more'); await p.click('.selbar button:text-is("Look up")');
-  await p.waitForSelector(`${panel} .lw-entry, ${panel} .lw-none`);
+  const btn = p.locator('.selbar button:text-is("Look up")');
+  if (!await btn.isVisible()) await p.click('.selbar .sel-more');
+  await btn.click();
+  await p.waitForSelector(`${leaf} .lw-entry, ${leaf} .lw-none`);
 };
 
 try {
-  await check('a selected word is looked up: its meaning with its source, its other places, and Escape gives the page back', async () => {
+  await check('one word puts Look up first in the bar (then Explain, Mark, Note, Ask), multi-word keeps its order, and the more button has a name for pointer and screen readers', async () => {
+    const p = await t.page('#reader/t-moby-dick-1');
+    await select(p, 't-moby-dick-1:2', 'insular');
+    await p.waitForSelector('.selbar:not([hidden])');
+    const oneRow = await p.locator('.selbar > button:not(.sel-more):visible').allTextContents();
+    equal(oneRow, ['Look up', 'Explain', 'Mark', 'Note', 'Ask'], 'one-word first row order');
+    const more = p.locator('.selbar .sel-more');
+    equal(await more.getAttribute('title'), 'More actions', 'more title');
+    equal(await more.getAttribute('aria-label'), 'More actions', 'more aria-label');
+    equal(await more.getAttribute('aria-expanded'), 'false', 'more collapsed');
+    await more.click();
+    equal(await more.getAttribute('aria-expanded'), 'true', 'more expanded');
+    equal(await more.getAttribute('title'), 'Back', 'expanded title');
+    equal(await more.getAttribute('aria-label'), 'Back', 'expanded aria-label');
+    const rest = await p.locator('.selbar .sel-rest button:visible').allTextContents();
+    ok(rest.includes('Copy'), 'Copy is still reachable under More: ' + rest.join(', '));
+    await p.keyboard.press('Escape');
+    equal(await more.getAttribute('aria-expanded'), 'false', 'Escape returns to first row');
+    await p.keyboard.press('Escape');
+
+    // More than one word keeps the original order with Look up under More.
+    await select(p, 't-moby-dick-1:2', 'insular city');
+    await p.waitForSelector('.selbar:not([hidden])');
+    const multiRow = await p.locator('.selbar > button:not(.sel-more):visible').allTextContents();
+    equal(multiRow, ['Mark', 'Note', 'Explain', 'Ask', 'Copy'], 'multi-word first row order unchanged');
+    await p.click('.selbar .sel-more');
+    const multiRest = await p.locator('.selbar .sel-rest button:visible').allTextContents();
+    ok(multiRest.includes('Look up'), 'Look up stays under More for short phrases: ' + multiRest.join(', '));
+    await p.keyboard.press('Escape');
+  });
+
+  await check('a selected word opens compactly at the word (head once, short source), More expands with Elsewhere, and Escape gives the page back', async () => {
     const p = await t.page('#reader/t-moby-dick-1');
     await lookUp(p, 't-moby-dick-1:2', 'insular');
+    // Head shows the word + pronunciation ONCE (not duplicated in an input and an h3).
+    equal(await p.locator(`${leaf} .lw-head`).count(), 1, 'word stands once in the head');
     ok((await heads(p))[0].startsWith('insular'), (await heads(p)).join());
-    equal(await p.locator(`${panel} .lw-word`).inputValue(), 'insular');
-    ok((await p.locator(`${panel} .lw-src`).first().textContent()).startsWith('Open English WordNet'), 'the source is named');
-    ok((await p.locator(`${panel} .lw-where`).allTextContents()).some((w) => w.includes('Chapter 58')), 'another chapter is listed');
+    equal(await p.locator(`${leaf} .lw-src`).textContent(), 'WordNet', 'short source in compact leaf');
+    equal(await p.locator(`${leaf} .lw-elsewhere`).count(), 0, 'Elsewhere waits behind More');
     ok((await focused(p)).includes('lw-list'), 'the keyboard is at the meanings: ' + await focused(p));
+
+    // Expanding with More opens the full entry with full source name and Elsewhere in the same leaf.
+    await p.click(`${leaf} .lw-more`);
+    await p.waitForSelector(`${leaf} .lw-elsewhere`);
+    ok((await p.locator(`${leaf} .lw-src`).first().textContent()).startsWith('Open English WordNet'), 'full source is named when expanded');
+    ok((await p.locator(`${leaf} .lw-where`).allTextContents()).some((w) => w.includes('Chapter 58')), 'another chapter is listed');
+
     await p.keyboard.press('Escape');
-    equal(await p.locator(panel).count(), 0);
+    equal(await p.locator(leaf).count(), 0);
     ok(await p.evaluate(() => !!document.activeElement.closest('.column')), 'and back at the page: ' + await focused(p));
   });
 
-  await check('it enters softly from the word (at once with reduced motion) and closes by ×, Escape, a press beside it, or W again', async () => {
-    const p = await t.page('#reader/t-moby-dick-1', { reduced: false });
-    await select(p, 't-moby-dick-1:2', 'insular');
-    await p.click('.selbar .sel-more'); await p.click('.selbar button:text-is("Look up")');
-    await p.waitForSelector(`${panel} .lw-entry`);
-    // Origin is oriented toward the word on the page, and motion runs when not reduced.
-    const motion = await p.evaluate(() => {
-      const el = document.querySelector('.word-panel');
+  await check('in facing pages it opens on the word’s own page, under or above it, never over it, and can be dragged', async () => {
+    const p = await t.page('#reader/t-moby-dick-1', { w: 1920, h: 1080, reduced: false });
+    await p.click('.read-foot button:text-is("Pages")');
+    await p.waitForSelector('.book.turned.spread');
+    await lookUp(p, 't-moby-dick-1:2', 'insular');
+
+    const geom = await p.evaluate(async () => {
+      const { rangeOf } = await import('/ui/reader/offsets.js');
+      const blk = document.querySelector('[data-block="t-moby-dick-1:2"]');
+      const s = blk._text.indexOf('insular');
+      const wordRect = rangeOf(blk, s, s + 7).getBoundingClientRect();
+      const el = document.querySelector('.word-leaf:not([hidden])');
+      await Promise.allSettled((el.getAnimations?.() || []).map((a) => a.finished));
+      const leafRect = el.getBoundingClientRect();
+      const col = document.querySelector('.book.turned .column').getBoundingClientRect();
+      const mid = col.left + col.width / 2;
+      const overlaps = !(leafRect.bottom <= wordRect.top || leafRect.top >= wordRect.bottom || leafRect.right <= wordRect.left || leafRect.left >= wordRect.right);
       const cs = getComputedStyle(el);
-      const shut = el.querySelector('.pp-close');
-      const r = shut.getBoundingClientRect();
+      const shut = el.querySelector('.lf-close').getBoundingClientRect();
+      const headEl = el.querySelector('.lw-head');
+      const ipaEl = el.querySelector('.lw-ipa');
+      const bodyFirst = el.querySelector('.lw-pos');
+      const footFirst = el.querySelector('.lw-more');
+      const headLeft = headEl.getBoundingClientRect().left;
+      const bodyLeft = bodyFirst.getBoundingClientRect().left;
+      const footLeft = footFirst.getBoundingClientRect().left + parseFloat(getComputedStyle(footFirst).paddingLeft);
       return {
-        fromX: el.style.getPropertyValue('--lw-from-x').trim(),
-        oy: el.style.getPropertyValue('--lw-oy').trim(),
+        wordOnRight: wordRect.left > mid,
+        leafOnRight: leafRect.left >= mid - 2,
+        overlaps,
+        inViewport: leafRect.left >= 0 && leafRect.right <= innerWidth && leafRect.top >= 0 && leafRect.bottom <= innerHeight,
         dur: cs.transitionDuration,
-        shutVisible: r.width >= 28 && r.height >= 28,
-        shutLabel: shut.getAttribute('aria-label'),
+        shutOk: shut.width >= 28 && shut.height >= 28,
+        oneLeftEdge: Math.abs(headLeft - bodyLeft) <= 1 && Math.abs(headLeft - footLeft) <= 1,
+        edges: { headLeft, bodyLeft, footLeft },
+        fullInkHead: getComputedStyle(headEl).color === cs.color,
+        quietIpa: getComputedStyle(ipaEl).color !== getComputedStyle(headEl).color,
+        leafRect: { left: leafRect.left, top: leafRect.top, height: leafRect.height },
       };
     });
-    equal(motion.fromX, '14px', 'opens from the word side: ' + motion.fromX);
-    ok(/^\d+(\.\d+)?%$/.test(motion.oy), 'origin vertical position follows the word: ' + motion.oy);
-    ok(motion.dur !== '0s', 'animated when motion is allowed: ' + motion.dur);
-    ok(motion.shutVisible, 'close button is visible and at least 28px');
-    equal(motion.shutLabel, 'Close');
+    ok(geom.wordOnRight, 'insular stands on the right page');
+    ok(geom.leafOnRight, 'leaf stays on the right page and does not cross the spine fold');
+    equal(geom.overlaps, false, 'leaf never covers the chosen word');
+    ok(geom.inViewport, 'leaf stays inside the viewport');
+    ok(geom.dur.includes('0.16s'), 'soft ~160ms motion when motion is allowed: ' + geom.dur);
+    ok(geom.shutOk, 'close button is visible and at least 28px');
+    ok(geom.oneLeftEdge, 'one left edge for head, body, and foot: ' + JSON.stringify(geom.edges));
+    ok(geom.fullInkHead, 'word in head uses full ink');
+    ok(geom.quietIpa, 'pronunciation is quieter than the word');
 
-    // Close by the × button at its head; focus returns to the page.
-    await p.click(`${panel} .pp-close`);
-    equal(await p.locator(panel).count(), 0);
+    // Expanding More below the word keeps the top-left corner fixed and grows cleanly.
+    await p.click(`${leaf} .lw-more`);
+    await p.waitForSelector(`${leaf} .lw-elsewhere`);
+    const expandedBelow = await p.locator(leaf).boundingBox();
+    ok(Math.abs(expandedBelow.x - geom.leafRect.left) <= 1 && Math.abs(expandedBelow.y - geom.leafRect.top) <= 1, 'More keeps top-left corner where it is when below: ' + JSON.stringify({ before: geom.leafRect, after: expandedBelow }));
+    ok(expandedBelow.height > geom.leafRect.height, 'More grows the leaf');
+    await p.click(`${leaf} .lw-more`);
+
+    // Drag the leaf by its head.
+    const headBox = await p.locator(`${leaf} .lf-head`).boundingBox();
+    await p.mouse.move(headBox.x + 20, headBox.y + headBox.height / 2);
+    await p.mouse.down();
+    await p.mouse.move(headBox.x - 100, headBox.y + 60, { steps: 5 });
+    await p.mouse.up();
+    const afterDrag = await p.locator(leaf).boundingBox();
+    ok(Math.abs(afterDrag.x - geom.leafRect.left) > 40, 'leaf moved horizontally when dragged');
+    ok(Math.abs(afterDrag.y - geom.leafRect.top) > 20, 'leaf moved vertically when dragged');
+
+    // Close by ×, W, Alt+W, same word, press beside it; and verify instant appearance under reduced motion.
+    await p.click(`${leaf} .lf-close`);
+    equal(await p.locator(leaf).count(), 0);
     ok(await p.evaluate(() => !!document.activeElement.closest('.column')), '× returns focus to the page');
 
-    // Close by pressing W again when focused in the meanings list.
+    // A word in the last line of the page opens above the word, and More grows upward without ever covering the word.
+    const lastLine = await p.evaluate(async () => {
+      const { rangeOf } = await import('/ui/reader/offsets.js');
+      const col = document.querySelector('.book.turned .column').getBoundingClientRect();
+      let best = null;
+      for (const blk of document.querySelectorAll('.book.turned [data-block]')) {
+        const text = blk._text || '';
+        for (const m of text.matchAll(/\b([a-z]{5,})\b/g)) {
+          if (text.indexOf(m[1]) !== m.index) continue;
+          const r = rangeOf(blk, m.index, m.index + m[1].length).getBoundingClientRect();
+          if (r.width && r.left >= col.left && r.right <= col.right && r.top >= col.top && r.bottom <= col.bottom) {
+            if (!best || r.bottom > best.bottom) best = { block: blk.dataset.block, word: m[1], bottom: r.bottom };
+          }
+        }
+      }
+      return best;
+    });
+    ok(lastLine, 'found a word on the last line of the facing page');
+    await lookUp(p, lastLine.block, lastLine.word);
+    const checkAbove = () => p.evaluate(async ({ block, word }) => {
+      const { rangeOf } = await import('/ui/reader/offsets.js');
+      const blk = document.querySelector(`[data-block="${block}"]`);
+      const s = blk._text.indexOf(word);
+      const wr = rangeOf(blk, s, s + word.length).getBoundingClientRect();
+      const el = document.querySelector('.word-leaf:not([hidden])');
+      const lr = el.getBoundingClientRect();
+      return {
+        side: el.dataset.side,
+        clearAbove: lr.bottom <= wr.top + 1,
+        inViewport: lr.top >= 0 && lr.bottom <= innerHeight && lr.left >= 0 && lr.right <= innerWidth,
+        height: lr.height,
+        top: lr.top,
+        bottom: lr.bottom,
+        wordTop: wr.top,
+      };
+    }, lastLine);
+    const compactAbove = await checkAbove();
+    equal(compactAbove.side, 'above', 'last-line word opens leaf above the word');
+    ok(compactAbove.clearAbove, 'compact leaf above never covers the word: ' + JSON.stringify(compactAbove));
+    ok(compactAbove.inViewport, 'compact leaf above stays in viewport');
+    if (await p.locator(`${leaf} .lw-more`).count()) {
+      await p.click(`${leaf} .lw-more`);
+      await p.waitForFunction(() => document.querySelector('.word-leaf .lw-more')?.textContent === 'Less');
+      const expandedAbove = await checkAbove();
+      equal(expandedAbove.side, 'above', 'expanded leaf stays above the last-line word');
+      ok(expandedAbove.clearAbove, 'More above the word still never covers the word: ' + JSON.stringify(expandedAbove));
+      ok(expandedAbove.inViewport, 'expanded leaf above stays in viewport');
+    }
+    await p.keyboard.press('Escape');
+
+    // A lower-page word at 1280x800 (with ~100px below it) opens above the word once populated so the definition is never
+    // crushed into a tiny strip, and nudging the header sideways before pressing More still keeps the leaf above the word.
+    const p1280 = await t.page('#reader/t-moby-dick-1', { w: 1280, h: 800 });
+    if (!(await p1280.locator('.book.turned.spread').count())) await p1280.click('.read-foot button:text-is("Pages")');
+    await p1280.waitForSelector('.book.turned.spread');
+    const lowWord = await p1280.evaluate(async () => {
+      const { rangeOf } = await import('/ui/reader/offsets.js');
+      const col = document.querySelector('.book.turned .column').getBoundingClientRect();
+      const foot = document.querySelector('.read-foot').getBoundingClientRect();
+      let best = null;
+      for (const blk of document.querySelectorAll('.book.turned [data-block]')) {
+        const text = blk._text || '';
+        for (const m of text.matchAll(/\b([a-z]{5,})\b/g)) {
+          if (text.indexOf(m[1]) !== m.index) continue;
+          const r = rangeOf(blk, m.index, m.index + m[1].length).getBoundingClientRect();
+          const roomBelow = foot.top - 8 - (r.bottom + 10);
+          if (r.width && r.left >= col.left && r.right <= col.right && roomBelow >= 80 && roomBelow <= 145) {
+            best = { block: blk.dataset.block, word: m[1], top: r.top, roomBelow };
+            break;
+          }
+        }
+        if (best) break;
+      }
+      return best;
+    });
+    ok(lowWord, 'found a lower-page word with ~100px below it at 1280x800');
+    await lookUp(p1280, lowWord.block, lowWord.word);
+    const lowInfo = await p1280.evaluate(async ({ block, word }) => {
+      const { rangeOf } = await import('/ui/reader/offsets.js');
+      const blk = document.querySelector(`[data-block="${block}"]`);
+      const s = blk._text.indexOf(word);
+      const wr = rangeOf(blk, s, s + word.length).getBoundingClientRect();
+      const el = document.querySelector('.word-leaf:not([hidden])');
+      const lr = el.getBoundingClientRect();
+      const body = el.querySelector('.lf-body').getBoundingClientRect();
+      return { side: el.dataset.side, bodyH: body.height, clearAbove: lr.bottom <= wr.top + 1 };
+    }, lowWord);
+    equal(lowInfo.side, 'above', 'lower-page word flips above once populated instead of crushing into ~100px below');
+    ok(lowInfo.bodyH >= 70, 'definition body has real reading height: ' + lowInfo.bodyH);
+    ok(lowInfo.clearAbove, 'leaf sits clear above the lower-page word');
+
+    // Nudge the header 15px left while above the word, then press More: it must grow upward and not cover the word.
+    const hBox = await p1280.locator(`${leaf} .lf-head`).boundingBox();
+    await p1280.mouse.move(hBox.x + 20, hBox.y + hBox.height / 2);
+    await p1280.mouse.down();
+    await p1280.mouse.move(hBox.x + 5, hBox.y + hBox.height / 2, { steps: 3 });
+    await p1280.mouse.up();
+    if (await p1280.locator(`${leaf} .lw-more`).count()) {
+      await p1280.click(`${leaf} .lw-more`);
+      await p1280.waitForFunction(() => document.querySelector('.word-leaf .lw-more')?.textContent === 'Less');
+      const afterDragMore = await p1280.evaluate(async ({ block, word }) => {
+        const { rangeOf } = await import('/ui/reader/offsets.js');
+        const blk = document.querySelector(`[data-block="${block}"]`);
+        const s = blk._text.indexOf(word);
+        const wr = rangeOf(blk, s, s + word.length).getBoundingClientRect();
+        const lr = document.querySelector('.word-leaf:not([hidden])').getBoundingClientRect();
+        return { clearAbove: lr.bottom <= wr.top + 1, leafBottom: lr.bottom, wordTop: wr.top };
+      }, lowWord);
+      ok(afterDragMore.clearAbove, 'More after sideways drag above the word still never covers the word: ' + JSON.stringify(afterDragMore));
+    }
+    await p1280.close();
+
     await lookUp(p, 't-moby-dick-1:2', 'insular');
     await p.keyboard.press('w');
-    equal(await p.locator(panel).count(), 0);
-    ok(await p.evaluate(() => !!document.activeElement.closest('.column')), 'W returns focus to the page');
+    equal(await p.locator(leaf).count(), 0);
 
-    // Close by Alt+W while typing in the word field (while plain W still types 'w').
     await p.keyboard.press('w');
-    await p.waitForSelector(panel);
+    await p.waitForSelector(leaf);
     await p.keyboard.type('w');
-    equal(await p.locator(`${panel} .lw-word`).inputValue(), 'w');
+    equal(await p.locator(`${leaf} .lw-word`).inputValue(), 'w');
     await p.keyboard.press('Alt+w');
-    equal(await p.locator(panel).count(), 0);
+    equal(await p.locator(leaf).count(), 0);
 
-    // Close by the same word again (selecting the same word and pressing W toggles it closed).
     await lookUp(p, 't-moby-dick-1:2', 'insular');
     await select(p, 't-moby-dick-1:2', 'insular');
     await p.evaluate(() => document.querySelector('.column').focus({ preventScroll: true }));
     await p.keyboard.press('w');
-    equal(await p.locator(panel).count(), 0, 'pressing W on the same word closes the panel');
-
-    // Close by a press beside it (on the text column, and on an empty margin without starting a note).
-    await lookUp(p, 't-moby-dick-1:2', 'insular');
-    const colBox = await p.locator('.column').first().boundingBox();
-    await p.mouse.click(colBox.x + colBox.width * 0.5, colBox.y + 80);
-    equal(await p.locator(panel).count(), 0);
+    equal(await p.locator(leaf).count(), 0, 'pressing W on the same word closes the leaf');
 
     await lookUp(p, 't-moby-dick-1:2', 'insular');
-    const rightMargin = await p.locator('.margin.right').first().boundingBox();
-    if (rightMargin && rightMargin.width > 20) {
-      await p.mouse.click(rightMargin.x + rightMargin.width * 0.5, rightMargin.y + 80);
-      equal(await p.locator(panel).count(), 0);
-      equal(await p.locator('.margin.right .note').count(), 0, 'pressing beside it does not create a note');
-    }
+    await p.mouse.click(400, 300);
+    equal(await p.locator(leaf).count(), 0, 'pressing beside it closes the leaf');
 
-    // With reduced motion, it appears at once with no transition.
+    await lookUp(p, 't-moby-dick-1:2', 'insular');
+    await p.locator('.read-foot button', { hasText: 'Bookmark' }).click();
+    equal(await p.locator(leaf).count(), 0, 'pressing Bookmark closes the leaf');
+
     await p.emulateMedia({ reducedMotion: 'reduce' });
     await lookUp(p, 't-moby-dick-1:2', 'insular');
-    const reduced = await p.evaluate(() => {
-      const el = document.querySelector('.word-panel');
-      return { dur: getComputedStyle(el).transitionDuration, anims: el.getAnimations().length };
-    });
+    const reduced = await p.evaluate(() => ({ dur: getComputedStyle(document.querySelector('.word-leaf')).transitionDuration, anims: document.querySelector('.word-leaf').getAnimations().length }));
     equal(reduced.dur, '0s', 'no transition under reduced motion: ' + reduced.dur);
     equal(reduced.anims, 0, 'no running animations under reduced motion');
     await p.keyboard.press('Escape');
-    equal(await p.locator(panel).count(), 0);
   });
 
   await check('a passage is not offered to be looked up', async () => {
@@ -130,53 +313,57 @@ try {
   await check('W opens a line to type a word in; a form leads to its word; the contents take its place', async () => {
     const p = await t.page('#reader/t-moby-dick-1');
     await p.keyboard.press('w');
-    await p.waitForSelector(panel);
+    await p.waitForSelector(leaf);
     ok((await focused(p)).includes('lw-word'), 'the keyboard is in the line: ' + await focused(p));
     await p.keyboard.type('whales');
     await p.keyboard.press('Enter');
-    await p.waitForSelector(`${panel} .lw-entry`);
+    await p.waitForSelector(`${leaf} .lw-entry`);
     ok((await heads(p)).some((h) => h.startsWith('whales → whale')), (await heads(p)).join());
     await p.mouse.move(600, 790);
     await p.click('.read-foot button:text-is("Contents")');
-    equal(await p.locator(panel).count(), 0);
+    equal(await p.locator(leaf).count(), 0);
     equal(await p.locator('.page-panel:not([hidden])').count(), 1);
   });
 
-  await check('a long entry opens further, five places become all of them, and a place is gone to with a way back', async () => {
+  await check('More opens the full entry with Elsewhere, five places become all of them, and a place is gone to with a way back', async () => {
     const p = await t.page('#reader/t-moby-dick-1');
     await p.keyboard.press('w');
     await p.keyboard.type('whale');
     await p.keyboard.press('Enter');
-    await p.waitForSelector(`${panel} .lw-more`);
-    const more = p.locator(`${panel} .lw-more`).first();
+    await p.waitForSelector(`${leaf} .lw-more`);
+    const more = p.locator(`${leaf} .lw-more`).first();
     await more.click();
     equal(await more.getAttribute('aria-expanded'), 'true');
-    equal(await p.locator(`${panel} .pp-row`).count(), 5);
-    await p.click(`${panel} .lw-all`);
-    await p.waitForFunction(() => document.querySelectorAll('.word-panel .pp-row').length > 5);
-    equal(await p.locator(`${panel} .lw-all`).count(), 0);
-    const row = p.locator(`${panel} .pp-row`).first(), text = await row.locator('.pp-line').textContent();
+    await p.waitForSelector(`${leaf} .lw-elsewhere`);
+    equal(await p.locator(`${leaf} .pp-row`).count(), 5);
+    await p.click(`${leaf} .lw-all`);
+    await p.waitForFunction(() => document.querySelectorAll('.word-leaf .pp-row').length > 5);
+    equal(await p.locator(`${leaf} .lw-all`).count(), 0);
+    const row = p.locator(`${leaf} .pp-row`).first(), text = await row.locator('.pp-line').textContent();
     await row.click();
     await p.waitForSelector('.way-back');
-    equal(await p.locator(panel).count(), 0);
+    equal(await p.locator(leaf).count(), 0);
     ok(text.length > 0 && !(await p.evaluate(() => window.AX.state.page.id)).endsWith('moby-dick-1'), 'another chapter is open');
     await p.waitForFunction(() => [...(CSS.highlights.get('page-find') || [])].some((r) => /^whales?$/i.test(r.toString())));
   });
 
   const lights = (p, name = 'page-find') => p.evaluate((n) => [...(CSS.highlights.get(n) || [])].map((r) => r.toString()), name);
-  const goTo = async (p, word) => {   // looked up, and the first of its places gone to
+  const goTo = async (p, word) => {   // looked up, expanded, and the first of its places gone to
     await p.keyboard.press('w');
     await p.keyboard.type(word);
     await p.keyboard.press('Enter');
-    await p.locator(`${panel} .pp-row`).first().click();
+    await p.waitForSelector(`${leaf} .lw-more`);
+    await p.click(`${leaf} .lw-more`);
+    await p.locator(`${leaf} .pp-row`).first().click();
     await p.waitForFunction(() => [...(CSS.highlights.get('page-find') || [])].length > 0);
   };
 
-  await check('when you go to a place, the next key is the page’s: none is left to the panel that has gone', async () => {
+  await check('when you go to a place, the next key is the page’s: none is left to the leaf that has gone', async () => {
     const p = await t.page('#reader/t-moby-dick-1');
-    await p.keyboard.press('w'); await p.keyboard.type('whale'); await p.keyboard.press('Enter'); await p.locator(`${panel} .pp-row`).first().waitFor();
-    // Asked in the page before it is drawn again: until then a browser leaves the keyboard on what was just hidden, and a busy one takes keys meanwhile.
-    equal(await p.evaluate(() => { const row = document.querySelector('.word-panel .pp-row'); row.focus(); row.click(); return !!document.activeElement.closest('.word-panel'); }), false);
+    await p.keyboard.press('w'); await p.keyboard.type('whale'); await p.keyboard.press('Enter');
+    await p.waitForSelector(`${leaf} .lw-more`); await p.click(`${leaf} .lw-more`);
+    await p.locator(`${leaf} .pp-row`).first().waitFor();
+    equal(await p.evaluate(() => { const row = document.querySelector('.word-leaf .pp-row'); row.focus(); row.click(); return !!document.activeElement.closest('.word-leaf'); }), false);
   });
 
   await check('the word lit where you went goes out with Escape and with the next chapter, and leaves a later search alone', async () => {
@@ -193,8 +380,12 @@ try {
     await p.keyboard.press('f');
     await p.keyboard.type('the');
     await p.waitForFunction(() => [...CSS.highlights.get('page-find')].some((r) => /^the$/i.test(r.toString())));
+    await p.locator('.page-panel .pp-top input').click();
+    ok((await lights(p)).some(word => /^the$/i.test(word)), 'the open search keeps its own highlights');
+    // Pressing the page dismisses Search and its highlights together.
     await p.locator('.column').first().dispatchEvent('pointerdown');
-    ok((await lights(p)).length > 0, 'the words the search lit are still lit');
+    await p.locator('.page-panel').first().waitFor({ state: 'hidden' });
+    equal(await lights(p), []);
   });
 
   await check('a place in another book opens with the word lit there', async () => {
@@ -202,34 +393,140 @@ try {
     await p.keyboard.press('w');
     await p.keyboard.type('zymurgy');
     await p.keyboard.press('Enter');
-    await p.locator(`${panel} .pp-row`).first().click();
+    await p.waitForSelector(`${leaf} .lw-more`);
+    await p.click(`${leaf} .lw-more`);
+    await p.locator(`${leaf} .pp-row`).first().click();
     await p.waitForFunction(() => [...(CSS.highlights.get('page-came') || [])].some((r) => r.toString().replace(/\u00ad/g, '') === 'zymurgy'));
+  });
+
+  await check('sentence context, plain pronunciation, 1913 historical sense, folded POS, and clickable cross-references work in the leaf', async () => {
+    const p = await t.page('#reader/t-old-1');
+    // Context puts adjective first for "sallow tribe" and folds other POS behind "also a noun, a verb".
+    await lookUp(p, 't-old-1:1', 'sallow');
+    equal(await p.locator(`${leaf} .lw-pos`).textContent(), 'adjective');
+    ok((await p.locator(`${leaf} .lw-def`).textContent()).includes('unhealthy'), 'sallow shows adjective sense, not willow');
+    await p.click(`${leaf} .lw-more`);
+    const alsoBtn = p.locator(`${leaf} .lw-also-pos`);
+    ok((await alsoBtn.textContent()).startsWith('also '), 'other POS folded behind also-button: ' + await alsoBtn.textContent());
+    equal(await alsoBtn.getAttribute('aria-expanded'), 'false');
+    await alsoBtn.click();
+    equal(await alsoBtn.getAttribute('aria-expanded'), 'true');
+    await p.keyboard.press('Escape');
+
+    // Borrowed IPA and plain readable pronunciation appear beside the headword.
+    await lookUp(p, 't-old-1:1', 'victual');
+    equal((await p.locator(`${leaf} .lw-ipa`).textContent()).trim(), '/ˈvɪtl̩/');
+    equal((await p.locator(`${leaf} .lw-plain`).textContent()).trim(), '· VIT-l');
+    await p.keyboard.press('Escape');
+
+    // A book from 1851 shows Webster 1913's distinct sense as a second line with its year.
+    await lookUp(p, 't-old-1:1', 'prevent');
+    const hist = await p.locator(`${leaf} .lw-hist`).textContent();
+    ok(hist.startsWith('1913:') && /go before/i.test(hist), '1913 line shown: ' + hist);
+    await p.keyboard.press('Escape');
+
+    // Clickable cross-reference opens the target word in the same leaf with a back link.
+    await lookUp(p, 't-old-1:1', 'o’er');
+    const ref = p.locator(`${leaf} .lw-ref`, { hasText: 'Over' });
+    equal(await ref.count(), 1, 'Over is a clickable cross-reference');
+    await ref.click();
+    await p.waitForFunction(() => document.querySelector('.word-leaf .lw-head')?.textContent?.toLowerCase().startsWith('over'));
+    const back = p.locator(`${leaf} .lw-back`);
+    ok((await back.textContent()).includes('o’er'), 'back link names previous word');
+    await back.click();
+    await p.waitForFunction(() => document.querySelector('.word-leaf .lw-head')?.textContent?.toLowerCase().includes('o'));
+    await p.keyboard.press('Escape');
+
+    // A mid-sentence proper name without its own entry says plainly "A name." rather than falling back to "fan".
+    await lookUp(p, 't-old-1:1', 'Fanning’s');
+    equal(await p.locator(`${leaf} .lw-none`).first().textContent(), 'A name.');
+    await p.keyboard.press('Escape');
+
+    // An unlisted hyphenated compound says so plainly and shows its parts.
+    await lookUp(p, 't-old-1:1', 'just-open’d');
+    ok((await p.locator(`${leaf} .lw-parts-note`).textContent()).includes('its parts'), 'compound explains it is split into parts');
+    ok(await p.locator(`${leaf} .lw-entry`).count() >= 2, 'shows multiple parts');
+    await p.keyboard.press('Escape');
+
+    // A multi-sense word without a pinned sentence sense shows the first two senses directly in the compact view.
+    await lookUp(p, 't-old-1:1', 'spleen');
+    ok((await p.locator(`${leaf} .lw-two`).textContent()).includes('anger'), 'second sense is visible without pressing More');
+    await p.keyboard.press('Escape');
   });
 
   await check('a Latin word is answered from your Latin dictionary, under the word it is a form of', async () => {
     const p = await t.page('#reader/t-latin-1');
     await lookUp(p, 't-latin-1:1', 'virumque');
     equal((await heads(p)).join(), 'virumque → uir');
-    equal(await p.locator(`${panel} .pp-count`).textContent(), 'Latin');
-    equal(await p.locator(`${panel} .lw-src`).textContent(), 'small');
+    equal(await p.locator(`${leaf} .pp-count`).textContent(), 'Latin');
+    equal(await p.locator(`${leaf} .lw-src`).textContent(), 'small');
   });
 
   await check('a language with no dictionary says so, and the folder where one goes opens', async () => {
     const p = await t.page('#reader/t-german-1'), sent = [];
-    // Answered here: a test must not open windows.
     await p.route('**/api/dictionary/folder', (r) => { sent.push(r.request().postDataJSON()); r.fulfill({ json: { folder: 'dictionaries/de', path: '<archive>/dictionaries/de', opened: sent.length === 1 } }); });
     await lookUp(p, 't-german-1:1', 'Ungeziefer');
-    equal(await p.locator(`${panel} .lw-none`).textContent(), 'No German dictionary.');
-    ok((await p.locator(`${panel} .lw-how`).textContent()).includes('dictionaries/de'), 'the folder is named');
-    equal(await p.locator(`${panel} .lw-entry`).count(), 0, 'and no English meaning is given');
-    const folder = p.locator(`${panel} .lw-folder`);
+    equal(await p.locator(`${leaf} .lw-none`).textContent(), 'No German dictionary.');
+    ok((await p.locator(`${leaf} .lw-how`).textContent()).includes('dictionaries/de'), 'the folder is named');
+    equal(await p.locator(`${leaf} .lw-entry`).count(), 0, 'and no English meaning is given');
+    const folder = p.locator(`${leaf} .lw-folder`);
     equal(await folder.textContent(), 'dictionaries/de');
     await folder.focus();
     await p.keyboard.press('Enter');
     await p.waitForFunction(() => document.activeElement.classList.contains('lw-folder'));
     await folder.click();
-    await p.waitForFunction(() => document.querySelector('.word-panel .lw-folder').textContent === '<archive>/dictionaries/de');
+    await p.waitForFunction(() => document.querySelector('.word-leaf .lw-folder').textContent === '<archive>/dictionaries/de');
     equal(sent, [{ language: 'de' }, { language: 'de' }], 'and where nothing opens it, the path is said');
+  });
+
+  await check('after More on a multi-entry word, the leaf ends cleanly at a whole entry and scrolls with edge fades', async () => {
+    const p = await t.page('#reader/t-moby-dick-1', { w: 1920, h: 1080 });
+    if (!(await p.locator('.book.turned.spread').count())) {
+      await p.click('.read-foot button:text-is("Pages")');
+    }
+    await p.waitForSelector('.book.turned.spread');
+    await lookUp(p, 't-moby-dick-1:1', 'prevent');
+    await p.click(`${leaf} .lw-more`);
+    await p.waitForFunction(() => document.querySelectorAll('.word-leaf:not([hidden]) .lw-entry').length >= 2);
+    const snap = await p.evaluate(() => {
+      const body = document.querySelector('.word-leaf:not([hidden]) .lf-body');
+      const br = body.getBoundingClientRect();
+      const entries = [...body.querySelectorAll('.lw-entry')];
+      const e1 = entries[0].getBoundingClientRect();
+      const e2Head = (entries[1].querySelector('.lw-head, .lw-body') || entries[1]).getBoundingClientRect();
+      const cs = getComputedStyle(body);
+      return {
+        scrolls: body.scrollHeight > body.clientHeight + 2,
+        scrollTop: body.scrollTop,
+        topFade: body.hasAttribute('data-scroll-top'),
+        bottomFade: body.hasAttribute('data-scroll-bottom'),
+        mask: cs.maskImage || cs.webkitMaskImage || '',
+        e1Fits: e1.bottom <= br.bottom + 1,
+        e2NotCutAtBottom: e2Head.top >= br.bottom - 1,
+      };
+    });
+    ok(snap.scrolls, 'expanded multi-entry leaf scrolls');
+    equal(snap.topFade, false, 'no top fade before scrolling');
+    equal(snap.bottomFade, true, 'bottom fade signals more entries below');
+    ok(snap.mask.includes('linear-gradient'), 'scroll edge fade uses mask-image: ' + snap.mask);
+    ok(snap.e1Fits, 'first entry fits whole inside the leaf');
+    ok(snap.e2NotCutAtBottom, 'second entry is not cut mid-entry at the bottom');
+
+    const afterScroll = await p.evaluate(() => {
+      const body = document.querySelector('.word-leaf:not([hidden]) .lf-body');
+      body.scrollTop = 260;
+      body.dispatchEvent(new Event('scroll'));
+      const mid = { top: body.hasAttribute('data-scroll-top'), bottom: body.hasAttribute('data-scroll-bottom') };
+      body.scrollTop = body.scrollHeight;
+      body.dispatchEvent(new Event('scroll'));
+      const end = { top: body.hasAttribute('data-scroll-top'), bottom: body.hasAttribute('data-scroll-bottom') };
+      return { mid, end };
+    });
+    equal(afterScroll.mid.top, true, 'top fade appears once scrolled down');
+    equal(afterScroll.mid.bottom, true, 'bottom fade remains while more content lies below');
+    equal(afterScroll.end.top, true, 'top fade stays at the bottom of the scroll');
+    equal(afterScroll.end.bottom, false, 'bottom fade clears at the end of the scroll');
+    await p.keyboard.press('Escape');
   });
 } finally {
   await t.finish();

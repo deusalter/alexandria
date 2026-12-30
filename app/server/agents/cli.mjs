@@ -7,6 +7,9 @@ import { prepareIsolatedMcpInvocation } from '../mcp/setup.mjs';
 import { getArchiveSensitivity, markUnsent } from '../memory/privacy.mjs';
 import { hideClosedNames } from '../memory/closed-names.mjs';
 import { withoutNotes } from '../memory/as-given.mjs';
+import { discoverAgentModels, formatModelLabel, sanitizeModelId } from './models.mjs';
+import { getTodayUsage } from './usage-today.mjs';
+import { findLikeTerminal } from './shell-path.mjs';
 
 export const AGENT_IDS = ['claude', 'codex', 'antigravity'];
 
@@ -298,6 +301,8 @@ async function normalizeExecutable(foundPath, fallbackRelativeJs = null) {
 }
 
 export async function resolveAgentBinary(agentId) {
+  if (process.env.ALEXANDRIA_AGENTS === 'none') return null; // a test that brings no stand-in never reaches the ones installed on this computer
+  await findLikeTerminal();
   if (agentId === 'claude') {
     if (process.platform === 'win32') {
       const preferred = path.join(os.homedir(), '.local', 'bin', 'claude.exe');
@@ -405,7 +410,8 @@ async function probeAgent(agentId) {
   ]);
   if (agentId === 'codex') bin.flags = flags;
   if (agentId === 'antigravity') bin.flags = { stdin: readsStdin(firstLine) };
-  return { id: agentId, installed: true, signedIn, version: firstLine, bin };
+  const models = await discoverAgentModels(agentId, { bin, signedIn, runQuick });
+  return { id: agentId, installed: true, signedIn, version: firstLine, models, bin };
 }
 
 /** Antigravity takes a question from its standard input since 1.1.15. A version that cannot be read is taken for a newer one. */
@@ -474,12 +480,13 @@ const warningsIn = (stderr) => String(stderr || '').split(/[\r\n]+/).map((line) 
   .filter((line) => /^(?:\W|\d[\dT:.,-]*Z?\]?\s)*warn(?:ing)?\b/i.test(line)).join(' ').slice(0, 300) || null;
 
 export async function listAgents(archiveDir = null, { force = false } = {}) {
-  const [results, sensitivity] = await Promise.all([
+  const [results, sensitivity, todayUsage] = await Promise.all([
     probeAllAgents(force),
     archiveDir ? getArchiveSensitivity(archiveDir) : Promise.resolve(null),
+    archiveDir ? getTodayUsage(archiveDir) : Promise.resolve(null),
   ]);
   const allowedList = sensitivity?.allowedUnisolatedAgents || [];
-  return results.map(({ id, installed, signedIn = null, version }) => {
+  return results.map(({ id, installed, signedIn = null, version, models = [] }) => {
     const iso = getAgentIsolation(id);
     const optedIn = !iso.canReadLocalFiles || allowedList.includes(id);
     const blockedOnArchive = Boolean(iso.canReadLocalFiles && sensitivity?.sensitive && !optedIn);
@@ -489,6 +496,8 @@ export async function listAgents(archiveDir = null, { force = false } = {}) {
       installed,
       signedIn: installed ? signedIn : false,
       version,
+      models: installed ? models : [],
+      today: todayUsage?.[id] || { questions: 0, large: 0, label: '' },
       warning: warned.get(id) || null,
       keepsCopy: id === 'antigravity' && !homeOfItsOwn,
       isolated: iso.isolated,
@@ -520,7 +529,7 @@ const isPlain = (line) => line.length <= 200 && /\s/.test(line) && !/\bE[A-Z]{5,
  * Turn raw CLI failures into clear, plain-English errors with actionable next steps
  * for missing CLI, signed out, out of quota, offline, timeout, or stop.
  */
-export function classifyCliError(agentId, { installed = true, code = null, cliError = '', stderr = '', timedOut = false, aborted = false, brokeOff = false } = {}) {
+export function classifyCliError(agentId, { installed = true, code = null, cliError = '', stderr = '', timedOut = false, aborted = false, brokeOff = false, model = null } = {}) {
   const name = AGENT_DISPLAY_NAME[agentId] || agentId;
 
   if (aborted) {
@@ -540,6 +549,19 @@ export function classifyCliError(agentId, { installed = true, code = null, cliEr
   }
 
   const combined = `${cliError || ''}\n${stderr || ''}`.trim();
+
+  if (
+    /\bmodel_not_found\b|\b(?:unknown|invalid|unsupported)\s+model\b|model\b[^.\n]{0,80}\b(?:not found|does not exist|not available|not supported|not enabled|not allowed|unavailable|disallowed)\b|(?:not authorized|no access|does not have access|not included|not on your)[^.\n]{0,60}\bmodel\b/i.test(combined) ||
+    (model && /\b(?:not available on your|not supported on your|upgrade your plan|plan does not include)\b/i.test(combined))
+  ) {
+    const label = model ? formatModelLabel(model) || model : null;
+    return {
+      code: 'model_unavailable',
+      message: label
+        ? `${label} is not available with your ${name} plan.`
+        : `That model is not available with your ${name} plan.`,
+    };
+  }
 
   if (/^\s*(?:error:\s*)?(?:unknown (?:option|argument|feature)|unexpected argument|unrecognized (?:option|argument)|flags? provided but not defined)/im.test(combined)) {
     return {
@@ -714,8 +736,10 @@ export function buildAgentInvocation(
   bin,
   workDir,
   fullPrompt,
-  { useMcp = true, mcpArgs = [], model = null, chosen = [], picture = null, quick = false } = {}
+  { useMcp = true, mcpArgs = [], model = null, effort = null, chosen = [], picture = null, quick = false } = {}
 ) {
+  const cleanModel = sanitizeModelId(model);
+  const lowEffort = effort === 'low' || quick;
 
   if (agentId === 'claude') {
     const hasMcp = useMcp && mcpArgs.length > 0;
@@ -733,7 +757,8 @@ export function buildAgentInvocation(
       '--disable-slash-commands',
       '--restricted',
       // Without a model the CLI uses the one the person chose in it.
-      ...(typeof model === 'string' && /^[a-z0-9][a-z0-9.-]{0,63}$/i.test(model) ? ['--model', model] : []),
+      ...(cleanModel ? ['--model', cleanModel] : []),
+      ...(lowEffort ? ['--effort', 'low'] : []),
       ...(hasMcp ? mcpArgs : ['--strict-mcp-config']),
     ];
     if (picture) {
@@ -753,6 +778,19 @@ export function buildAgentInvocation(
     for (const feat of CODEX_DISABLED_FEATURES) {
       disableArgs.push('--disable', feat);
     }
+    // Strip any config.toml model/effort overrides when explicitly requested.
+    const restChosen = [];
+    for (let i = 0; i < chosen.length; i++) {
+      if (cleanModel && chosen[i] === '-c' && /^model=/.test(String(chosen[i + 1] || ''))) {
+        i++;
+        continue;
+      }
+      if (lowEffort && (chosen[i] === '--effort' || (chosen[i] === '-c' && /^model_reasoning_effort=/.test(String(chosen[i + 1] || ''))))) {
+        i++;
+        continue;
+      }
+      restChosen.push(chosen[i]);
+    }
     const args = [
       ...bin.prefixArgs,
       'exec',
@@ -771,7 +809,9 @@ export function buildAgentInvocation(
       '-c', 'tools.experimental_request_user_input.enabled=false',
       // It cannot open them, and their names are the person's own.
       '-c', 'skills.include_instructions=false',
-      ...chosen,
+      ...(cleanModel ? ['-m', cleanModel] : []),
+      ...(lowEffort ? (bin.flags?.effort ? ['--effort', 'low'] : ['-c', 'model_reasoning_effort="low"']) : []),
+      ...restChosen,
       ...mcpArgs,
       // Before another flag: it takes every word that follows for a picture.
       ...(picture ? ['-i', picture.path] : []),
@@ -785,6 +825,14 @@ export function buildAgentInvocation(
     const words = `${picture ? `The picture is the file ${path.basename(picture.path)} in this folder: look at it first, and open nothing else.\n` : ''}${fullPrompt}`;
     // Through its standard input: Windows takes a command line of 32,767 letters at most, and a chapter is longer.
     const reads = bin.flags?.stdin !== false;
+    const restChosen = [];
+    for (let i = 0; i < chosen.length; i++) {
+      if (cleanModel && chosen[i] === '--model') {
+        i++;
+        continue;
+      }
+      restChosen.push(chosen[i]);
+    }
     const args = [
       ...bin.prefixArgs,
       // Not `--mode plan`: it does nothing beside --disable-slash-commands, and the CLI says so. What keeps the agent
@@ -792,8 +840,9 @@ export function buildAgentInvocation(
       '--sandbox',
       '--disable-slash-commands',
       '--output-format', 'stream-json',
-      ...(quick ? ['--effort', 'low'] : []),
-      ...chosen,
+      ...(lowEffort ? ['--effort', 'low'] : []),
+      ...(cleanModel ? ['--model', cleanModel] : []),
+      ...restChosen,
       ...mcpArgs,
       ...(reads ? ['--input-format', 'stream-json'] : [`-p=${words}`]),
     ];
@@ -803,11 +852,19 @@ export function buildAgentInvocation(
   throw new Error(`Unsupported agent: ${agentId}`);
 }
 
-export function createStreamParser(agentId, onDelta, onCliError) {
+export function createStreamParser(agentId, onDelta, onCliError, onModel = null) {
   let sawDelta = false;
   let emittedText = '';
+  let reportedModel = null;
   let end = null; // what the program itself says of its end: 'whole' or 'failed'
   const streamedItemIds = new Set();
+
+  function noteModel(raw) {
+    const clean = sanitizeModelId(raw);
+    if (!clean || clean === reportedModel) return;
+    reportedModel = clean;
+    if (typeof onModel === 'function') onModel(clean);
+  }
 
   function emit(text) {
     if (!text) return;
@@ -828,9 +885,15 @@ export function createStreamParser(agentId, onDelta, onCliError) {
     if (!obj || typeof obj !== 'object') return;
 
     if (agentId === 'claude') {
-      if (obj.type === 'stream_event' && obj.event && typeof obj.event === 'object') {
+      if (obj.type === 'system' && typeof obj.model === 'string') {
+        noteModel(obj.model);
+      } else if (obj.type === 'assistant' && typeof obj.message?.model === 'string') {
+        noteModel(obj.message.model);
+      } else if (obj.type === 'stream_event' && obj.event && typeof obj.event === 'object') {
         const ev = obj.event;
-        if (ev.type === 'content_block_start' && ev.content_block?.type === 'text') {
+        if (ev.type === 'message_start' && typeof ev.message?.model === 'string') {
+          noteModel(ev.message.model);
+        } else if (ev.type === 'content_block_start' && ev.content_block?.type === 'text') {
           if (emittedText.length > 0 && !emittedText.endsWith('\n')) emit('\n\n');
         } else if (
           ev.type === 'content_block_delta' &&
@@ -840,6 +903,10 @@ export function createStreamParser(agentId, onDelta, onCliError) {
           emit(ev.delta.text);
         }
       } else if (obj.type === 'result') {
+        if (!reportedModel && obj.modelUsage && typeof obj.modelUsage === 'object') {
+          const keys = Object.keys(obj.modelUsage);
+          if (keys.length === 1) noteModel(keys[0]);
+        }
         end = obj.is_error ? 'failed' : 'whole';
         if (obj.is_error) {
           const msg =
@@ -855,6 +922,8 @@ export function createStreamParser(agentId, onDelta, onCliError) {
     }
 
     if (agentId === 'codex') {
+      const m = obj.model || obj.session?.model || obj.turn?.model || obj.response?.model || obj.item?.model;
+      if (typeof m === 'string') noteModel(m);
       if (
         (obj.type === 'item.delta' || obj.type === 'response.output_text.delta') &&
         typeof obj.delta === 'string'
@@ -883,6 +952,8 @@ export function createStreamParser(agentId, onDelta, onCliError) {
     }
 
     if (agentId === 'antigravity') {
+      const m = obj.model || obj.result?.model || obj.step_update?.model || obj.metadata?.model;
+      if (typeof m === 'string') noteModel(m);
       if (obj.event === 'step_update' && obj.step_update && typeof obj.step_update === 'object') {
         const su = obj.step_update;
         if (su.step_type === 'agent_response' && typeof su.text_delta === 'string' && su.text_delta.length > 0) {
@@ -913,6 +984,7 @@ export function createStreamParser(agentId, onDelta, onCliError) {
   return {
     handleLine,
     getText: () => emittedText,
+    getModel: () => reportedModel,
     end: () => end,
   };
 }
@@ -947,6 +1019,7 @@ async function reply({
   archiveDir = null,
   signal,
   onDelta,
+  onModel = null,
   useMcp = true,
   rules = null,
   timeoutMs = null,
@@ -954,6 +1027,7 @@ async function reply({
   runner = null,
   bin = null,
   model = null,
+  effort = null,
   image = null,
   typed = '',
   quick = false,
@@ -982,13 +1056,17 @@ async function reply({
     };
     run.started = true;
     try {
+      const cleanModel = sanitizeModelId(model);
       const returned = await activeRunner({
         agent,
         prompt,
         archiveDir,
         signal,
         onDelta: emit,
+        onModel: (m) => { const clean = sanitizeModelId(m); if (clean && typeof onModel === 'function') onModel(clean); },
         useMcp,
+        ...(cleanModel ? { model: cleanModel } : {}),
+        ...(effort ? { effort } : {}),
         ...(instructions && { instructions }),
         ...(image ? { image } : {}),
         ...(quick ? { quick } : {}),
@@ -1000,11 +1078,15 @@ async function reply({
         err.partialText = streamed;
         throw err;
       }
-      if (!streamed && typeof returned === 'string' && returned.length > 0) {
+      if (returned && typeof returned === 'object') {
+        const clean = sanitizeModelId(returned.model);
+        if (clean && typeof onModel === 'function') onModel(clean);
+        if (!streamed && typeof returned.text === 'string' && returned.text.length > 0) emit(returned.text);
+      } else if (!streamed && typeof returned === 'string' && returned.length > 0) {
         emit(returned);
       }
       if (!streamed.trim()) {
-        const info = classifyCliError(agent, { cliError: '', stderr: '' });
+        const info = classifyCliError(agent, { cliError: '', stderr: '', model });
         const err = new Error(info.message);
         err.errorCode = info.code;
         throw err;
@@ -1026,6 +1108,7 @@ async function reply({
         cliError: err?.message || String(err),
         stderr: err?.stderr || '',
         timedOut: Boolean(err?.timedOut),
+        model,
       });
       const wrapped = new Error(info.message);
       wrapped.errorCode = info.code;
@@ -1092,6 +1175,7 @@ async function reply({
         useMcp: Boolean(mcpSession?.inlineSupported),
         mcpArgs: mcpSession?.args || [],
         model,
+        effort,
         chosen: theirs,
         picture,
         quick,
@@ -1169,6 +1253,10 @@ async function reply({
         (errMsg) => {
           // The last says why: before it may stand that it tried again.
           if (!cliError || !/^reconnecting/i.test(errMsg)) cliError = errMsg;
+        },
+        (reportedModel) => {
+          if (settled || typeof onModel !== 'function') return;
+          try { onModel(reportedModel); } catch {}
         }
       );
 
@@ -1269,7 +1357,7 @@ async function reply({
         // It says itself whether it came to its end. When it ends without a word of that, half an answer is not a whole one.
         const brokeOff = parser.end() === 'failed' || (code !== 0 && parser.end() !== 'whole');
         if (!fullText.trim() || brokeOff) {
-          const info = classifyCliError(agent, { code, cliError, stderr: fullText.trim() ? '' : stderrBuf, brokeOff: ended || Boolean(fullText.trim()) });
+          const info = classifyCliError(agent, { code, cliError, stderr: fullText.trim() ? '' : stderrBuf, brokeOff: ended || Boolean(fullText.trim()), model });
           const err = new Error(info.message);
           err.errorCode = info.code;
           err.partialText = fullText;

@@ -1,8 +1,11 @@
+import '../book-pages-browser.js';
 /* Reader: a book open, with your marks and notes on the right and the agents on the left. The book itself is ui/reader;
    this gives it the archive, the agents' words and an address. */
+import { openQuickAsk } from '../ask.js';
 import { voice } from '../aloud.js';
 import { A, agentName, api, canOpen, defaultText, isChapter, keepChapter, openBook, openChapter, putNote } from '../archive.js';
-import { askOpen, openAsk } from '../ask.js';
+import { askOpen, closeAsk, openAsk } from '../ask.js';
+import { closeExplain, explainActiveId, explainGloss, explainKey, explainOpen, openExplain } from '../explain.js';
 import { on } from '../bus.js';
 import { h, lead, looks } from '../dom.js';
 import { takenBeside } from '../errands.js';
@@ -11,8 +14,8 @@ import { fold, refold } from '../mind/fold.js';
 import { agentGloss, answersFor, drawFurniture, drawOpening, said } from '../page.js';
 import { bookEnd } from './book-end.js';
 import { announce, emptyState, nothing, toast } from '../pieces.js';
-import { readOn } from '../read.js';
-import { behind, go, lastText } from '../router.js';
+import { readOn, readThrough } from '../read.js';
+import { behind, go, readableId, readerTarget } from '../router.js';
 import { scale, textZoom } from '../scale.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
@@ -54,7 +57,13 @@ function saidBeside(P) {
   const has = id => P.blocks.has(id), first = P.chapter.blocks[0]?.id, taken = takenBeside(beside(P));
   const asked = answersFor(to => (has(to.ref) ? to.ref : has(to.block) ? to.block : to.textId === P.id ? first : null))
     .filter(x => !taken.some(t => t.from === x.id && (t.target === x.target || t.text === A.get(x.id)?.parting?.text)));
-  return taken.map(takenNote).concat(asked.map(x => ({ ...x, summons: x.id })));
+  return taken.map(takenNote).concat(asked.map(x => {
+    const raw = A.get(x.id);
+    if (raw?.kind === 'explain') {
+      return { ...x, summons: x.id, explain: true, wholePage: Boolean(raw.explain?.wholePage), ...(Number.isInteger(raw.anchor?.start) ? { start: raw.anchor.start } : {}), el: explainGloss(raw, (saved) => now?.reader?.explainSaved?.(saved)) };
+    }
+    return { ...x, summons: x.id };
+  }));
 }
 
 on('archive:changed', () => now?.reader?.flow?.ending());
@@ -104,6 +113,14 @@ async function missing(id, e) {
 const isShown = id => { const el = document.getElementById(id); return el && !el.hidden; };
 const evidence = createEvidencePicker({ A, api, store, go });
 const context = shell => ({
+  quickAsk(sel) {
+    if (sel?.range) {
+      const selection = getSelection();
+      selection.removeAllRanges();
+      selection.addRange(sel.range);
+    }
+    openQuickAsk();
+  },
   A, store, api, voice, chapter: id => openChapter(id).catch(e => missing(id, e)), stuck, announce, remember, glosses: P => { fold(P, lay); return saidBeside(P); }, go, original, local: window.localStorage, unsaved,
   scale: () => scale * textZoom(),
   tuned: () => { const t = hand.layout.tune || {}; return { size: t.size, leading: t.leading, chars: t.measure }; },
@@ -113,14 +130,19 @@ const context = shell => ({
   end: bookEnd,
   furniture: P => { if (state.route.surface === 'reader') drawFurniture(P); },
   opens: (P, work, part) => { if (state.route.surface === 'reader') drawOpening(P, work, part); },
-  ask: sel => { const s = getSelection(); s.removeAllRanges(); s.addRange(sel.range); openAsk(); },
+  ask: sel => { closeExplain({ silent: true }); const s = getSelection(); s.removeAllRanges(); s.addRange(sel.range); openAsk(); },
+  explain: opts => { closeAsk(); return openExplain(opts); },
+  explainOpen,
+  explainId: explainActiveId,
+  explainKey,
+  closeExplain,
   selectionActions: (info) => [readerCopyCitationAction({ api, store, A }), evidence.action(info)],
   opened(P) { if (now) { now.page = P; now.here?.(); if (now.kept?.id !== P.id) { now.kept?.letGo(); now.kept = { id: P.id, letGo: keepChapter(P.id) }; } } P.lay = () => P.flow.settle(P); },
   replace: (address, more) => { if (state.route.surface !== 'reader') return; shell.replace(address, more); if (now) now.arg = state.route.arg; },
   push: (address, more) => { if (state.route.surface !== 'reader') return; shell.push(address, more); if (now) now.arg = state.route.arg; },
   back: () => shell.back(),
   canStepBack: (textId) => { const p = behind(); return Boolean(p && p.hash === '#reader/' + textId); },
-  readOn,
+  readOn, readThrough,
   quiet: yes => document.body.classList.toggle('quiet', yes),
   over: e => ['theme-menu', 'hand'].some(isShown) || evidence.isOpen() || (askOpen() && /^([kcx]|escape)$/i.test(e.key)),
   empty: firstPages,
@@ -128,10 +150,8 @@ const context = shell => ({
 
 // ---------- what to open ----------
 /** What an address opens: the chapter or book it names, else the chapter you had last, else the first book with chapters. */
-const chaptersIn = work => work.chapterCount ?? (work.anchorTexts || []).length;
-const indexing = () => Boolean(A.meta && A.meta.indexing && A.meta.indexing.active);
-const readable = id => canOpen(id) && (isChapter(id) || (A.typeOf(id) === 'work' && (chaptersIn(A.get(id)) > 0 || (indexing() && !A.isWorkTextsLoaded(id)))));
-const toOpen = arg => [arg, lastText('reader'), defaultText(), ...A.works.map(w => w.id)].find(readable) || null;
+const readable = readableId;
+const toOpen = arg => readerTarget(arg)?.id || (readable(arg) ? arg : null);
 /** A book that is here, but without a word in it. No other book is opened in its place. */
 const wordless = id => A.typeOf(id) === 'work' && !!A.get(id) && !readable(id);
 /** Whether the list of its book's chapters is here. */
@@ -194,7 +214,7 @@ export function mount(main, route, shell) {
     follow: () => it.reader?.follow?.(),
     pageAt: el => pageOf(it, el.closest('.book')?.dataset.text),
     pageOf: id => pageOf(it, id),
-    key: e => (evidence.key(e, it.reader) || (it.reader?.key ? it.reader.key(e) : false)),
+    key: e => (explainKey(e) || evidence.key(e, it.reader) || (it.reader?.key ? it.reader.key(e) : false)),
     focus: () => it.reader?.flow?.active?.col || it.host.querySelector('button'),
     snapshot: () => it.reader?.snapshot?.() || null,
     /** Another light, theme or arrangement, and the same book: drawn again where it stands. Whether it could be. */
@@ -203,5 +223,5 @@ export function mount(main, route, shell) {
   };
 }
 function close() {
-  evidence.close(); clearTimeout(now.leaving); now.reader?.destroy(); now.kept?.letGo(); now.host.remove(); now = null;
+  closeExplain({ silent: true }); evidence.close(); clearTimeout(now.leaving); now.reader?.destroy(); now.kept?.letGo(); now.host.remove(); now = null;
 }
