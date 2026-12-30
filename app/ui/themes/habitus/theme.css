@@ -1135,8 +1135,9 @@ html[data-nav="left"][data-theme=habitus] #rail-face .hb-bar-glide { transition:
    stage-micrometer ticks, and botanist's typewriter labels
    ========================================================================== */
 html[data-theme=habitus] {
-  --act: #FAF9F3;
-  --on-act: #1D1C19;
+  --act: #1D1C19;
+  --on-act: #F7F6F0;
+  --hb-act-pin: radial-gradient(circle at 35% 32%, #ffdbe2 0 1.4px, #e02048 2.8px, #850822 5.2px);
   --hb-tape: rgba(214, 206, 184, 0.72);
   --hb-tape-edge: rgba(116, 108, 92, 0.5);
   --hb-pin: radial-gradient(circle at 35% 32%, #ffffff 0 1.4px, #8c8a82 2.4px, #2b2a26 4.8px);
@@ -1151,48 +1152,53 @@ html[data-theme=habitus] {
     linear-gradient(color-mix(in srgb, var(--ink) 42%, transparent), color-mix(in srgb, var(--ink) 42%, transparent)) 0 0 / 1px 100% no-repeat;
 }
 html[data-theme=habitus][data-light=night] {
-  --act: #1A2027;
-  --on-act: #ECE8DA;
+  --act: #A31432;
+  --on-act: #FAF7F0;
+  --hb-act-pin: radial-gradient(circle at 35% 32%, #ffffff 0 1.5px, #f2ead8 2.8px, #b0a48c 5.2px);
   --hb-tape: rgba(92, 96, 92, 0.44);
   --hb-tape-edge: rgba(186, 182, 168, 0.36);
   --hb-pin: radial-gradient(circle at 35% 32%, #ffffff 0 1.4px, #a8a496 2.5px, #4e4c46 5px);
   --hb-pin-red: radial-gradient(circle at 35% 32%, #ffe4ea 0 1.4px, #ff5877 2.8px, #9e1532 5px);
 }
 
-/* Primary action: clipped-corner herbarium specimen tag pinned with a carmine collector's pin, in botanist's typewriter hand. */
+/* Primary action: full-size bold clipped-corner herbarium specimen tag pinned with an enamel collector's pin. */
 html[data-theme=habitus] :is(.primary, .act, .gfoot button.gfoot-find) {
   position: relative;
   background: var(--act);
   color: var(--on-act);
   font-family: var(--f-you);
   font-style: normal;
-  font-size: max(13.5px, calc(var(--t-3) * .92));
+  font-size: var(--t-4);
+  height: var(--action-h);
   letter-spacing: .01em;
-  border: 1px solid color-mix(in srgb, var(--ink) 62%, transparent);
-  padding-inline: calc(24 * var(--u)) calc(18 * var(--u));
-  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%);
-  box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--ink) 18%, transparent);
-  transition: background-color var(--m-1), border-color var(--m-1), color var(--m-1);
+  border: 0;
+  padding-inline: calc(30 * var(--u)) calc(22 * var(--u));
+  clip-path: polygon(0 0, calc(100% - 11px) 0, 100% 11px, 100% 100%, 0 100%);
+  box-shadow: inset 0 -2px 0 rgba(0, 0, 0, .24);
+  transition: filter var(--m-1), background-color var(--m-1);
+}
+html[data-theme=habitus] .gfoot button.gfoot-find {
+  height: auto;
+  min-height: calc(32 * var(--u));
+  font-size: var(--t-3);
+  padding-inline: calc(26 * var(--u)) calc(18 * var(--u));
 }
 html[data-theme=habitus] :is(.primary, .act, .gfoot button.gfoot-find)::before {
   content: "";
   position: absolute;
-  left: calc(10 * var(--u));
+  left: calc(12 * var(--u));
   top: 50%;
-  width: 7px;
-  height: 7px;
-  margin-top: -3.5px;
+  width: 8px;
+  height: 8px;
+  margin-top: -4px;
   border-radius: 50%;
-  background: var(--hb-pin-red);
-  box-shadow: 1.5px 2px 2px rgba(0, 0, 0, .35);
+  background: var(--hb-act-pin);
+  box-shadow: 1.5px 2px 2px rgba(0, 0, 0, .42);
   pointer-events: none;
 }
 html[data-theme=habitus] :is(.primary, .act, .gfoot button.gfoot-find):hover,
 html[data-theme=habitus] :is(.primary, .act, .gfoot button.gfoot-find):focus-visible {
-  background: var(--ink);
-  color: var(--leaf);
-  border-color: var(--ink);
-  filter: none;
+  filter: brightness(1.16);
 }
 
 /* Studio dashboard: herbarium mounting board with stage-micrometer scale rule, gummed straps & pinned determination slips. */
@@ -1368,6 +1374,8 @@ html[data-theme=habitus] .page.book-sheet .bs-head {
 }
 html[data-theme=habitus] .page.book-sheet .bs-margin {
   position: relative;
+  align-self: start;
+  max-height: calc(100% - 36 * var(--u));
   background: var(--leaf);
   border: 1px solid color-mix(in srgb, var(--ink) 26%, transparent);
   margin-block: calc(18 * var(--u));

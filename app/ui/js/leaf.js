@@ -566,8 +566,12 @@ export function openLeaf(o = {}) {
       if (isSpread) {
         const leftRects = rects.filter((r) => (r.left + r.right) / 2 < mid);
         const rightRects = rects.filter((r) => (r.left + r.right) / 2 >= mid);
-        const edgeLeft = leftRects.length ? Math.min(ancOnLeft ? anc.left : Infinity, ...leftRects.map((r) => r.left)) : anc.left;
-        const edgeRight = rightRects.length ? Math.max(!ancOnLeft ? anc.right : -Infinity, ...rightRects.map((r) => r.right)) : anc.right;
+        const edgeLeft = leftRects.length
+          ? Math.min(ancOnLeft ? anc.left : Infinity, ...leftRects.map((r) => r.left))
+          : (rects.length ? Math.min(anc.left, ...rects.map((r) => r.left)) : anc.left);
+        const edgeRight = rightRects.length
+          ? Math.max(!ancOnLeft ? anc.right : -Infinity, ...rightRects.map((r) => r.right))
+          : (rects.length ? Math.max(anc.right, ...rects.map((r) => r.right)) : anc.right);
         const leftSpace = (edgeLeft - gap) - vp.left;
         const rightSpace = vp.right - (edgeRight + gap);
         if (ancOnLeft && leftSpace >= NARROW_MARGIN_W) {
