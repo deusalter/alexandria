@@ -362,7 +362,14 @@ try {
     const mcpAfterRestart = await runConnectorTool(subHoldDir, 'list_notes', {});
     assert.ok(!mcpAfterRestart.text.includes('Incoming'), 'connector still hides held subfolder after restart');
 
-    // 4. When rules file updates after arrival (e.g., another computer synced updated exclusions.json), it settles
+    // 3b. A purely local settings change on this computer (creating an unrelated folder) must NOT release the hold
+    const subApi = makeClient(subSrv);
+    const unrelated = await subApi('POST', '/api/notes/folder', { path: 'UnrelatedLocal' });
+    assert.equal(unrelated.status, 201);
+    assert.equal(await isFolderAllowedForAgents(subHoldDir, 'UnrelatedLocal'), true, 'local folder opens immediately');
+    assert.equal(await isFolderAllowedForAgents(subHoldDir, 'Reading/Incoming'), false, 'unrelated local settings edit keeps arriving subfolder held');
+
+    // 4. When rules file updates externally after arrival (e.g., another computer synced updated exclusions.json), it settles
     const currentDoc = await readPrivacyDoc(subHoldDir);
     await atomicWriteJson(path.join(subHoldDir, 'privacy', 'exclusions.json'), {
       ...currentDoc,
@@ -370,6 +377,13 @@ try {
     });
     assert.equal(await isFolderAllowedForAgents(subHoldDir, 'Reading/Incoming'), true, 'released once rules file updates');
     assert.equal(await isNoteAllowedForAgents(subHoldDir, 'Reading/Incoming/Note.md'), true);
+
+    // 4b. Explicitly opening a waiting subfolder in this app releases it immediately
+    await atomicWriteFile(path.join(subHoldDir, 'memory', 'notes', 'Reading', 'ManualOpen', 'Page.md'), '# Page\n\nWaiting subfolder.\n', 'utf8');
+    assert.equal(await isFolderAllowedForAgents(subHoldDir, 'Reading/ManualOpen'), false, 'new arriving subfolder held');
+    const openNow = await subApi('PUT', '/api/notes/privacy', { folders: [{ folder: 'Reading/ManualOpen', allowAgents: true }] });
+    assert.equal(openNow.status, 200);
+    assert.equal(await isFolderAllowedForAgents(subHoldDir, 'Reading/ManualOpen'), true, 'explicit opening releases waiting subfolder');
 
     // 5. Quiet-window release (and reset when more files arrive, ignoring old mtimes)
     setExternalFolderHoldMs(220);
