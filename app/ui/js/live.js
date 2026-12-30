@@ -8,6 +8,7 @@ import { PAGE, inPage, pageAll, pageOne } from './dom.js';
 import { redraw } from './router.js';
 import { searching } from './search.js';
 import { state } from './state.js';
+import { store } from './store.js';
 
 // What the page holds. Remembered settings and the files of your notes folder are not part of it. The note and the
 // manuscript you have open follow their own files: they are told of every change at once ('elsewhere').
@@ -151,11 +152,12 @@ export async function listen() {
   } catch (e) { again(); return; }
   stream.onerror = () => { reached = false; stream.close(); again(); };
   const told = (name, fn) => stream.addEventListener(name, e => fn(JSON.parse(e.data), e.lastEventId));
+  const refreshState = () => { store.refresh().then(changed => { if (changed) emit('state:changed'); }).catch(() => {}); };
   told('ready', (r, id) => {
     reading(r.reading);
     pause = 1000; reached = true;
     if (heard === null) heard = id;
-    if (all || (revision !== null && r.revision !== revision)) { all = true; soon(); emit('elsewhere', { changes: null }); }
+    if (all || (revision !== null && r.revision !== revision)) { all = true; soon(); refreshState(); emit('elsewhere', { changes: null }); }
     revision = r.revision;
     if (indexing()) soon(); // it may end before anything more is told
   });
@@ -165,6 +167,7 @@ export async function listen() {
     const own = c.clientId === WINDOW;
     emit('elsewhere', { changes: c.changes, own });
     if (own) return;
+    if (c.changes.some(x => x.kind === 'state')) refreshState();
     if (c.changes.some(x => x.kind === 'errand')) emit('errands:changed');
     for (const x of c.changes) if (x.kind === 'two') emit('two:changed', x.id);
     if (c.changes.some(x => x.kind === 'proposal')) emit('proposed:changed');
@@ -173,5 +176,5 @@ export async function listen() {
     const held = c.changes.filter(x => HELD.has(x.kind));
     if (held.length) { news.push(...held); soon(); }
   });
-  told('reset', (r, id) => { heard = id; all = true; soon(); emit('elsewhere', { changes: null }); emit('errands:changed'); emit('two:changed'); emit('proposed:changed'); });
+  told('reset', (r, id) => { heard = id; all = true; soon(); refreshState(); emit('elsewhere', { changes: null }); emit('errands:changed'); emit('two:changed'); emit('proposed:changed'); });
 }

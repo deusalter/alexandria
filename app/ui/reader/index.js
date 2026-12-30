@@ -1088,19 +1088,44 @@ export function mount(host, route, ctx) {
     if (e.shiftKey && low === 'a' && !ctx.quote && ctx.quickAsk) { done(); ctx.closeExplain?.({ silent: true }); ctx.quickAsk(chosen() || sentence()); return; }
     if (letters[low] && !e.shiftKey) { done(); if (!e.repeat || low === 'j' || low === 'k') letters[low](); }   // a key held down goes through sentences, and marks one once
   }
-  let rolled = 0, rolledAt = 0;
+  let rolled = 0, wheelAt = 0, turnedAt = 0, lockDir = 0, lockPrev = 0, lockMin = 0;
   const roll = (e) => {
     if (!flow.type.turned || e.ctrlKey || e.target.closest?.('.brim, .ex-card')) return;
-    const horiz = Math.abs(e.deltaX) > Math.abs(e.deltaY);
+    const scale = [1, flow.geo?.line || 30, flow.geo?.H || 600][e.deltaMode] || 1;
+    const dx = e.deltaX * scale, dy = e.deltaY * scale;
+    const horiz = Math.abs(dx) > Math.abs(dy);
     const tbl = horiz && e.target.closest?.('.table');
     if (tbl && tbl.scrollWidth > tbl.clientWidth + 1) return;
-    e.preventDefault(); const t = performance.now(); if (t - rolledAt > 400) rolled = 0;
-    rolled += horiz ? (flow.rtl ? -e.deltaX : e.deltaX) : e.deltaY;
-    if (Math.abs(rolled) >= 60 && t - rolledAt > 260) { flow.turn(rolled > 0 ? 1 : -1); rolled = 0; rolledAt = t; away(true); } else if (!rolledAt) rolledAt = t - 300;
+    e.preventDefault();
+    const d = horiz ? (flow.rtl ? -dx : dx) : dy;
+    const abs = Math.abs(d);
+    if (!abs) return;
+    const t = performance.now(), gap = t - wheelAt, dir = d > 0 ? 1 : -1;
+    wheelAt = t;
+    if (lockDir) {
+      const paused = gap >= 140;
+      const reversed = dir !== lockDir && abs >= 4;
+      const notched = e.deltaMode !== 0 || (abs >= 90 && gap >= 55 && t - turnedAt >= 220);
+      const fresh = t - turnedAt >= 280 && lockMin <= 10 && abs >= Math.max(20, lockPrev * 2.2);
+      if (paused || reversed || notched || fresh) { lockDir = 0; rolled = 0; }
+      else { if (dir === lockDir) { lockMin = Math.min(lockMin, abs); lockPrev = abs; } return; }
+    } else if (gap > 160 || (rolled && dir !== Math.sign(rolled))) {
+      rolled = 0;
+    }
+    rolled += d;
+    if (Math.abs(rolled) >= 50) {
+      flow.turn(rolled > 0 ? 1 : -1);
+      rolled = 0;
+      turnedAt = t;
+      lockDir = dir;
+      lockPrev = abs;
+      lockMin = abs;
+      away(true);
+    }
   };
   scroller.addEventListener('wheel', roll, { passive: false });
   // The hand often rests on a bar while you read: the page goes on all the same.
-  const bars = [document.getElementById('head'), root].filter(Boolean), overBar = (e) => { if (e.ctrlKey || e.defaultPrevented || original?.open || plate.open || (root.contains(e.target) && e.target !== root && !foot.contains(e.target))) return; const { deltaX, deltaY, deltaMode } = e; scroller.dispatchEvent(new WheelEvent('wheel', { deltaX, deltaY, deltaMode, cancelable: true })); if (flow.type.turned) e.preventDefault(); else scroller.scrollBy({ top: deltaY * [1, flow.geo?.line || 30, flow.geo?.H || 600][deltaMode] }); };
+  const bars = [document.getElementById('head'), root].filter(Boolean), overBar = (e) => { if (e.ctrlKey || e.defaultPrevented || original?.open || plate.open || e.target?.closest?.('#rail-here') || (root.contains(e.target) && e.target !== root && !foot.contains(e.target))) return; const { deltaX, deltaY, deltaMode } = e; scroller.dispatchEvent(new WheelEvent('wheel', { deltaX, deltaY, deltaMode, cancelable: true })); if (flow.type.turned) e.preventDefault(); else scroller.scrollBy({ top: deltaY * [1, flow.geo?.line || 30, flow.geo?.H || 600][deltaMode] }); };
   for (const b of bars) b.addEventListener('wheel', overBar, { passive: false });
   const ro = new ResizeObserver(() => { paint(); fitFoot(); fits(foot, status); panel.resize(); look?.resize(); original?.resize(); }); ro.observe(root); ro.observe(foot);
   const onWinResize = () => { fitFoot(); fits(foot, status); };

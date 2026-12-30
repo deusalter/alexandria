@@ -10,6 +10,7 @@ import { withArchiveLock } from '../memory/lock.mjs';
 import { agentAccess, withoutHidden } from '../notes/privacy.mjs';
 import { sameName, wholeRef } from '../notes/same-name.mjs';
 import { detectGitConflictMarkers, parseConflictFilename } from './names.mjs';
+import { writeArchiveSettingsMark } from './archive-meta.mjs';
 
 export const RULES_REL = 'privacy/exclusions.json';
 const NAME = path.posix.basename(RULES_REL);
@@ -26,9 +27,11 @@ const textOf = (x) => JSON.stringify(x);
 function oneOf(a, b, files) {
   if (textOf(a) === textOf(b)) return a;
   const [first, second] = [a, b].sort((x, y) => (textOf(x) < textOf(y) ? -1 : 1));
-  const { files: _, ...rest } = { ...second, ...first };
+  const { files: _, fromRename: _f, ...rest } = { ...second, ...first };
   const added = [a.added, b.added].filter((d) => typeof d === 'string' && d).sort()[0];
-  return { ...rest, label: first.label || second.label || '', ...(added ? { added } : {}), ...(files?.length ? { files } : {}), ...(a.numbered || b.numbered ? { numbered: numbersOfTwo(a, b) } : {}) };
+  const targets = [a.fromRename, b.fromRename].filter((v) => typeof v === 'string' && v).sort();
+  const fromRename = targets[0] || (a.fromRename || b.fromRename ? true : null);
+  return { ...rest, label: first.label || second.label || '', ...(added ? { added } : {}), ...(files?.length ? { files } : {}), ...(fromRename ? { fromRename } : {}), ...(a.numbered || b.numbered ? { numbered: numbersOfTwo(a, b) } : {}) };
 }
 
 /** Whether two rules with one id are about one thing. An entry's id can pass to another file, so for these their files say it. */
@@ -168,6 +171,7 @@ export async function settleRules(archiveDir) {
   if (!copies.length && !two) return false;
   await copyToTrash(archiveDir, file).catch(() => {});
   await atomicWriteJson(file, rules);
+  await writeArchiveSettingsMark(archiveDir, (rules?.items || []).length).catch(() => {});
   for (const copy of copies) await moveToTrash(archiveDir, copy);
   return true;
 }
