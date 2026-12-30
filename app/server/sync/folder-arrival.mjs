@@ -266,7 +266,7 @@ export async function isArchiveSeenShared(archiveDir) {
  * so a purely local write to `privacy/exclusions.json` on this computer never falsely
  * releases a folder or file waiting for settings from another computer.
  */
-export async function noteOwnRulesWrite(archiveDir, prevSig) {
+export async function noteOwnRulesWrite(archiveDir, prevSig, prevUpdatedMs = 0) {
   if (!archiveDir || !prevSig) return;
   const base = path.resolve(archiveDir);
   return withFolderStateLock(base, async () => {
@@ -280,9 +280,22 @@ export async function noteOwnRulesWrite(archiveDir, prevSig) {
     const after = await inspectRulesSig(base);
     if (!after.ready || after.sig === prevSig) return;
 
+    const shouldAdvance = (entry) => {
+      if (!entry) return false;
+      if (entry.rulesSig === prevSig) return true;
+      if (prevUpdatedMs > 0) {
+        const entryUpd = entry.rulesUpdatedMs || 0;
+        const firstSeen = typeof entry.firstSeenAt === 'number' ? entry.firstSeenAt : 0;
+        if ((entryUpd > 0 && prevUpdatedMs <= entryUpd) || (firstSeen > 0 && prevUpdatedMs < firstSeen)) {
+          return true;
+        }
+      }
+      return false;
+    };
+
     let dirty = false;
     for (const [k, entry] of Object.entries(state.arrived)) {
-      if (entry && entry.rulesSig === prevSig) {
+      if (shouldAdvance(entry)) {
         state.arrived[k] = {
           ...entry,
           rulesSig: after.sig,
@@ -292,7 +305,7 @@ export async function noteOwnRulesWrite(archiveDir, prevSig) {
       }
     }
     for (const [k, entry] of Object.entries(state.arrivedFiles)) {
-      if (entry && entry.rulesSig === prevSig) {
+      if (shouldAdvance(entry)) {
         state.arrivedFiles[k] = {
           ...entry,
           rulesSig: after.sig,
@@ -688,6 +701,12 @@ async function heldExternalPathsLocked(base, rulesDoc, accessFn) {
       dirty = true;
       continue;
     }
+    if (rulesState.ready && rulesState.exists && rulesState.sig !== entry.rulesSig && !rulesNewer) {
+      entry.rulesSig = rulesState.sig;
+      entry.rulesUpdatedMs = Math.max(entry.rulesUpdatedMs || 0, rulesState.maxUpdatedMs || 0);
+      state.arrived[arrKey] = entry;
+      dirty = true;
+    }
 
     if (hasPlaceholder || entry.snapshot !== snapshot) {
       state.arrived[arrKey] = {
@@ -795,6 +814,12 @@ async function heldExternalPathsLocked(base, rulesDoc, accessFn) {
       delete state.arrivedFiles[arrKey];
       dirty = true;
       continue;
+    }
+    if (rulesState.ready && rulesState.exists && rulesState.sig !== entry.rulesSig && !rulesNewer) {
+      entry.rulesSig = rulesState.sig;
+      entry.rulesUpdatedMs = Math.max(entry.rulesUpdatedMs || 0, rulesState.maxUpdatedMs || 0);
+      state.arrivedFiles[arrKey] = entry;
+      dirty = true;
     }
 
     if (hasPlaceholder || entry.size !== size) {

@@ -309,6 +309,22 @@ try {
       access = agentAccess(await exclusionsForAgents(dir));
       assert.equal(access('Reading/SubLater/Entry.md', { isFolder: false }).allowed, false, 'settling older copy still keeps waiting subfolder held');
 
+      // A local settings write right after an older copy arrived must ALSO keep the waiting subfolder held.
+      const localSrv = await startServer({ archiveDir: dir, port: 0 });
+      try {
+        const localRes = await fetch(`http://${localSrv.host}:${localSrv.port}/api/notes/folder`, {
+          method: 'POST',
+          headers: { 'X-Alexandria-Token': localSrv.token, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: 'LocalAfterOlder' }),
+        });
+        assert.equal(localRes.status, 201);
+        access = agentAccess(await exclusionsForAgents(dir));
+        assert.equal(access('Reading/SubLater/Entry.md', { isFolder: false }).allowed, false, 'local folder write after older copy keeps waiting subfolder held');
+      } finally {
+        await localSrv.close();
+        closeNoteIndex(dir);
+      }
+
       // Numbered OneDrive Windows conflict copy (`-DESKTOP-XXXXXXX-3`) is recognized and settled too.
       await atomicWriteJson(path.join(dir, 'privacy', 'exclusions-DESKTOP-PC12345-3.json'), {
         ...baseRules,
