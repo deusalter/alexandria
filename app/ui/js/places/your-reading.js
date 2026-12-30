@@ -190,7 +190,8 @@ export function mount(main, _route, ctx) {
         phraseCache.set(id, map[id] || null);
       }
       if (!dead && page.isConnected && lastLayout && (hoverDate === slot.date || focusedKeyboardDate === slot.date)) {
-        paintDynamic(lastLayout);
+        if (stageStale()) redrawStage();
+        else paintDynamic(lastLayout);
       }
     }).catch(() => {
       for (const id of ids) phraseInFlight.delete(id);
@@ -218,7 +219,10 @@ export function mount(main, _route, ctx) {
       const res = await resolvePassage(row);
       passageCache.set(row, res);
     })).then(() => {
-      if (!dead && page.isConnected && lastLayout) paintDynamic(lastLayout);
+      if (!dead && page.isConnected && lastLayout) {
+        if (stageStale()) redrawStage();
+        else paintDynamic(lastLayout);
+      }
     }).catch(() => {});
   }
 
@@ -1006,8 +1010,12 @@ export function mount(main, _route, ctx) {
     }
   }
 
+  let lastStageW = 0, lastStageH = 0, lastStageScale = 0;
+  const stageStale = () => !lastLayout || stage.clientWidth !== lastStageW || stage.clientHeight !== lastStageH || scale !== lastStageScale;
+
   function repaintPointer() {
     if (!table || table.empty || !stage.isConnected) return;
+    if (stageStale()) { redrawStage(); return; }
     const pointedDate = editingDate ? null : (hoverDate || focusedKeyboardDate);
     const rendered = renderCandlesCanvas(canvas, stage, {
       table,
@@ -1025,7 +1033,6 @@ export function mount(main, _route, ctx) {
     paintDynamic(rendered.layout);
   }
 
-  let lastStageW = 0, lastStageH = 0;
   let redrawRaf = 0, redrawNeedFull = false;
   function scheduleStage(full = true) {
     if (full) redrawNeedFull = true;
@@ -1035,7 +1042,7 @@ export function mount(main, _route, ctx) {
       const doFull = redrawNeedFull;
       redrawNeedFull = false;
       if (dead || !stage.isConnected) return;
-      if (doFull || !lastLayout) redrawStage();
+      if (doFull || stageStale()) redrawStage();
       else repaintPointer();
     });
   }
@@ -1059,6 +1066,7 @@ export function mount(main, _route, ctx) {
     lastLayout = layout;
     lastStageW = layout.W;
     lastStageH = layout.H;
+    lastStageScale = scale;
     const focusedElDate = groupLayer.contains(document.activeElement) ? document.activeElement.dataset?.date || null : null;
     const existingPop = popLayer.firstElementChild;
     const keepPop = Boolean(editingDate && existingPop && existingPop.dataset?.date === editingDate);
@@ -1425,13 +1433,15 @@ export function mount(main, _route, ctx) {
   };
   page.addEventListener('click', onDocClick);
 
-  resizeObs = new ResizeObserver(() => {
+  const syncStageSize = () => {
     if (dead || !stage.isConnected) return;
     const w = stage.clientWidth, h = stage.clientHeight;
-    if (!w || !h || (w === lastStageW && h === lastStageH)) return;
+    if (!w || !h || (w === lastStageW && h === lastStageH && scale === lastStageScale)) return;
     redrawStage();
-  });
+  };
+  resizeObs = new ResizeObserver(syncStageSize);
   resizeObs.observe(stage);
+  window.addEventListener('resize', syncStageSize);
   const offTheme = on('theme', () => { if (!dead) requestAnimationFrame(redrawStage); });
   const onFonts = () => { if (!dead && lastLayout) scheduleStage(false); };
   document.fonts?.addEventListener?.('loadingdone', onFonts);
@@ -1454,6 +1464,7 @@ export function mount(main, _route, ctx) {
       if (redrawRaf) cancelAnimationFrame(redrawRaf);
       if (monthsRaf) cancelAnimationFrame(monthsRaf);
       resizeObs?.disconnect();
+      window.removeEventListener('resize', syncStageSize);
       offTheme();
       document.fonts?.removeEventListener?.('loadingdone', onFonts);
       page.removeEventListener('click', onDocClick);

@@ -51,7 +51,7 @@ const note = (line) => {
   console.log(line);
 };
 const run = (cmd, args, timeout = 60000) => {
-  const res = spawnSync(cmd, args, { encoding: 'utf8', timeout });
+  const res = spawnSync(cmd, args, { encoding: 'utf8', timeout, killSignal: 'SIGKILL' });
   const out = `${res.stdout || ''}${res.stderr || ''}${res.error ? res.error.message : ''}`.trim();
   note(`$ ${cmd} ${args.join(' ')}\n${out}\n(exit ${res.status})`);
   return { status: res.status, out };
@@ -248,6 +248,7 @@ try {
   assert.ok(menuSummary && menuSummary[0]?.label === 'Alexandria', `Expected macOS Alexandria app menu, got: ${JSON.stringify(menuSummary?.map((m) => m.label))}`);
   assert.ok(menuSummary[0].items.some((i) => i.label === 'Settings…' && i.accelerator === 'CmdOrCtrl+,'), 'macOS app menu must include Settings… (Cmd+,)');
   const fileMenu = menuSummary.find((m) => m.label === 'File');
+  assert.ok(fileMenu?.items.some((i) => i.label === 'New Window' && i.accelerator === 'CmdOrCtrl+Shift+N'), 'File menu must include New Window (Cmd+Shift+N) on macOS');
   assert.ok(fileMenu?.items.some((i) => i.label === 'Reveal Archive in Finder'), 'File menu must say Reveal Archive in Finder on macOS');
   const goMenu = menuSummary.find((m) => m.label === 'Go');
   assert.ok(goMenu?.items.some((i) => i.label === 'Back' && i.accelerator === 'Cmd+['), 'Go -> Back must use Cmd+[ on macOS');
@@ -670,6 +671,36 @@ try {
   await setupPage.locator('#cancel-btn').click();
   await setupPage.waitForEvent('close', { timeout: 15000 }).catch(() => {});
 
+  // 10e. Second window (File -> New Window) + red-button close & Dock reopen (app activate).
+  const secondWinPromise = appInst.waitForEvent('window', { timeout: 25000 });
+  await appInst.evaluate(({ Menu }) => {
+    const file = Menu.getApplicationMenu()?.items.find((m) => m.label === 'File');
+    const item = file?.submenu?.items.find((i) => i.label === 'New Window');
+    if (item && typeof item.click === 'function') item.click();
+  });
+  const secondPage = await secondWinPromise;
+  await secondPage.waitForFunction(() => Boolean(window.ALEXANDRIA?.meta?.live), null, { timeout: 30000, polling: 50 });
+  const twoCount = await appInst.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length);
+  assert.ok(twoCount >= 2, `Expected at least 2 live windows after New Window, got ${twoCount}`);
+  await secondPage.close();
+  await appInst.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length);
+
+  // Close the remaining main window (red button) and verify macOS stays alive in the Dock and reopens on activate.
+  const closedPromise = page.waitForEvent('close', { timeout: 20000 });
+  await appInst.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    if (win) win.close();
+  });
+  await closedPromise;
+  await new Promise((r) => setTimeout(r, 300));
+  const zeroCount = await appInst.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length);
+  assert.equal(zeroCount, 0, `Expected 0 windows after closing main window on macOS, got ${zeroCount}`);
+
+  const reopenedPromise = appInst.waitForEvent('window', { timeout: 25000 });
+  await appInst.evaluate(({ app }) => { app.emit('activate'); });
+  const reopenedPage = await reopenedPromise;
+  await reopenedPage.waitForFunction(() => Boolean(window.ALEXANDRIA?.meta?.live), null, { timeout: 30000, polling: 50 });
+
   // 11. Open a file from Finder (`open -a <Alexandria.app> <sample.epub>`).
   const finderEpub = path.join(tmpRoot, 'finder-book.epub');
   await fsp.writeFile(
@@ -681,7 +712,7 @@ try {
     })
   );
   execFileSync('open', ['-a', installedApp, finderEpub], { stdio: 'inherit' });
-  await page.waitForFunction(
+  await reopenedPage.waitForFunction(
     () => Array.isArray(window.ALEXANDRIA?.works) && window.ALEXANDRIA.works.some((w) => w.title === 'Opened From Finder'),
     null,
     { timeout: 30000, polling: 100 }
