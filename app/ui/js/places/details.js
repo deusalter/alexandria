@@ -177,7 +177,17 @@ function createEditSheet(w, app, { write, writingDone, addedGo, onUpdated, onClo
     box.addEventListener('change', () => { if (!box.value.trim() && !patchOf('')) box.value = kept; keep(); });
     if (id !== 'note') box.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); keep(); } });
     const tpl = id === 'note' ? makeBookNames(w, box, 'det-names') : null;
-    rows.push({ keep, follow: () => { if (document.activeElement !== box && box.value === kept) { box.value = kept = text(); tpl?.sync(); } } });
+    rows.push({
+      keep,
+      follow: () => {
+        if (document.activeElement !== box && box.value === kept) {
+          const cur = text();
+          if (cur !== kept) { said.replaceChildren(); was = cur; }
+          box.value = kept = cur;
+          tpl?.sync();
+        }
+      },
+    });
     return h('div', { class: 'det-row' + (id === 'note' ? ' tall' : '') }, h('label', { for: 'det-' + id }, label), box, said, tpl ? tpl.el : null);
   }
 
@@ -786,6 +796,10 @@ export function mountDetails(page, app, w) {
   const followNote = () => {
     const cur = String(w.note ?? '');
     if (document.activeElement !== noteBox && noteBox.value === noteKept) {
+      if (cur !== noteKept) {
+        noteSaid.replaceChildren();
+        noteWas = cur;
+      }
       noteBox.value = noteKept = cur;
       noteTpl.sync();
     }
