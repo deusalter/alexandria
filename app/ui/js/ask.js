@@ -709,6 +709,7 @@ function begin(about, { id = null, turns = [], crux = null } = {}) {
     openForAll: shut => letIn(shut, () => { if (open === o) { if (o.view.attended) o.view.focus(); o.view.submit(); } }), // the button goes: the keyboard is in the line, also when it is refused once more
     too: agent => ask(o, { agent, blind: true }),
     lay: t => inOneBreath('', () => lay(o, t)),
+    earlier: () => showLastAnswer(),
     out: () => openOut(o),
     close: backOutOfAsk,
     grown: () => { if (open === o && !o.out) { if (o.leaf) o.leaf.place(); else { settleCard(o.at); keepInView(o, true); } } },
@@ -745,7 +746,7 @@ const canOpen = about => !!(about.P && about.blockId && about.quote);
 function draw(o, notice, shut = null) {
   const { about } = o; // asked beside a new note: once it has a file, that is what the question is about
   if (!about.P && !about.ref && !about.refs && about.of?.ref) { Object.assign(about, { ref: about.of.ref, title: about.of.title }); o.hash = whereOf(about); }
-  o.view.draw({ place: about.place, agentList: knownAgentList() || [], canWork: !!o.id && (o.toWork || (about.place === 'reader' && lastProject())) && !shut, turns: o.turns, crux: o.crux, title: o.about.P ? null : o.about.title, out: !!o.out, opens: canOpen(o.about) || twoOf(o), ...(notice == null ? {} : { notice, shut }) });
+  o.view.draw({ place: about.place, agentList: knownAgentList() || [], canWork: !!o.id && (o.toWork || (about.place === 'reader' && lastProject())) && !shut, hasEarlier: !o.turns.length && Boolean(latestSavedAnswer()), turns: o.turns, crux: o.crux, title: o.about.P ? null : o.about.title, out: !!o.out, opens: canOpen(o.about) || twoOf(o), ...(notice == null ? {} : { notice, shut }) });
   wear(o);
   // Asked on, two answers that faced each other make room for the next one.
   if (o.out && o.out.two !== twoOf(o)) openOut(o, canOpen(o.about) || twoOf(o)); else if (o.out) o.out.draw();
@@ -1392,11 +1393,50 @@ function remember(o) {
   store.set('lastAnswer', { id: o.id, agent: last.by, prompt: o.turns.find(t => !t.unsent).text, gloss: firstWords(last.text, 28), quote: about.quote, target: about.blockId, textId: about.textId, place: about.place,
     hash: about.P ? '#' + about.place + '/' + about.textId : open === o ? hash.split('?')[0] : '#' + about.place });
 }
+/** The last saved answer, from this window's state or the newest conversation in the archive. */
+export function latestSavedAnswer() {
+  const last = store.get('lastAnswer', null);
+  if (last && last.id) {
+    const saved = A.get(last.id);
+    if (saved) return { ...last, saved };
+  }
+  const list = Array.isArray(A?.summons) ? A.summons : [];
+  const tailNum = id => Number(/(\d+)$/.exec(String(id || ''))?.[1] ?? -1);
+  let best = null;
+  for (const s of list) {
+    if (!s || !s.id) continue;
+    const hasBody = (Array.isArray(s.response) ? s.response.some(Boolean) : Boolean(s.response))
+      || (Array.isArray(s.turns) && s.turns.some(t => t.by !== 'you' && t.text))
+      || Boolean(s.two);
+    if (!hasBody) continue;
+    const d = String(s.date || ''), bd = String(best?.date || '');
+    if (!best || d > bd || (d === bd && (tailNum(s.id) > tailNum(best.id) || (tailNum(s.id) === tailNum(best.id) && String(s.id) >= String(best.id))))) best = s;
+  }
+  if (!best) return null;
+  const text = answerOf(best);
+  return {
+    id: best.id,
+    agent: best.two ? null : best.agent,
+    two: best.two || null,
+    prompt: best.prompt || '',
+    gloss: text ? firstWords(text, 28) : (best.prompt || ''),
+    saved: best,
+  };
+}
 /** Opens the last conversation again, beside the words it was about if they can be found. */
 export async function showLastAnswer() {
-  const last = store.get('lastAnswer', null), saved = last && last.id && A.get(last.id);
-  if (!saved) return;
-  await openAt(last.hash + (last.target && last.hash.startsWith('#reader') ? '?at=' + last.target : ''), { ...saved, anchor: { ...saved.anchor, block: last.target || (saved.anchor || {}).block } });
+  const last = latestSavedAnswer();
+  if (!last?.saved) return;
+  if (open && !open.turns.length) closeAsk();
+  if (last.saved.two) { go('#two/' + last.id); return; }
+  if (last.hash) {
+    await openAt(
+      last.hash + (last.target && last.hash.startsWith('#reader') ? '?at=' + last.target : ''),
+      { ...last.saved, anchor: { ...last.saved.anchor, block: last.target || (last.saved.anchor || {}).block } },
+    );
+    return;
+  }
+  await showQuestion(last.id);
 }
 /** Opens a kept question again on the already-open Reader page (no navigation). */
 export function openQuestionHere(saved) {
