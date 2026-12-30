@@ -425,7 +425,12 @@ export function openLeaf(o = {}) {
         const mw = Math.round(clamp(prefW, NARROW_MARGIN_W, mRight - mLeft));
         el.classList.toggle('is-narrow', mw < Math.round(270 * sc));
         el.style.width = mw + 'px';
-        const snapped = applyMaxHeight(fullCap, sc);
+        const pinTop = Math.max(box.top, anc.top);
+        const belowPin = box.bottom - pinTop;
+        const marginCap = belowPin >= Math.round(COMFORT_H * sc)
+          ? Math.min(boxH, Math.floor(belowPin))
+          : boxH;
+        const snapped = applyMaxHeight(marginCap, sc);
         const actualH = Math.min(el.offsetHeight || naturalH, snapped);
         const x = mSide === 'left' ? Math.round(mRight - mw) : Math.round(mLeft);
         const y = Math.round(clamp(anc.top, box.top, Math.max(box.top, box.bottom - actualH)));

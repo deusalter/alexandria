@@ -735,9 +735,9 @@ export function mount(host, route, ctx) {
     return out;
   }
   const look = ctx.api && makeWord({ host: root, api: ctx.api, light: lit, met, found: keepWord, yours: () => !!ctx.A.meta.words,
-    preferMargin: true,
-    preferFacing: true,
-    marginRects: visibleReadingRects,
+    preferMargin: !ctx.quote,
+    preferFacing: !ctx.quote,
+    marginRects: !ctx.quote ? visibleReadingRects : null,
     ask: !ctx.quote && ctx.ask ? (word) => {
       const part = lookedSel?.parts?.[0];
       if (part?.el?.isConnected) {
