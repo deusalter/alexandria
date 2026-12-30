@@ -183,7 +183,7 @@ async function chapters(words, signal) {
 const nameRank = (name, loose) => { const whole = holdsWhole(name, loose); return (whole && !isSmall(loose.at(-1).s) ? 0 : 1) + (seek(name, loose[0]) ? .5 : 0) + (whole ? 0 : .25); };
 // Read titles once, in advance. An old response cannot put a renamed note back.
 let titles = null, loadingTitles = null;
-function warmTitles() {
+export function warmTitles() {
   if (titles || loadingTitles) return;
   const request = loadingTitles = api('GET', '/api/notes/names');
   request.then(({ notes, folders }) => ({
@@ -198,7 +198,6 @@ function warmTitles() {
     if (searching() && !soon && asked.get(typed) === null) look(false);
   });
 }
-window.requestIdleCallback?.(warmTitles);
 
 function prefixNotes(words) {
   const prefix = nameAs(words);
