@@ -26,9 +26,11 @@ const textOf = (x) => JSON.stringify(x);
 function oneOf(a, b, files) {
   if (textOf(a) === textOf(b)) return a;
   const [first, second] = [a, b].sort((x, y) => (textOf(x) < textOf(y) ? -1 : 1));
-  const { files: _, ...rest } = { ...second, ...first };
+  const { files: _, fromRename: _f, ...rest } = { ...second, ...first };
   const added = [a.added, b.added].filter((d) => typeof d === 'string' && d).sort()[0];
-  return { ...rest, label: first.label || second.label || '', ...(added ? { added } : {}), ...(files?.length ? { files } : {}), ...(a.numbered || b.numbered ? { numbered: numbersOfTwo(a, b) } : {}) };
+  const targets = [a.fromRename, b.fromRename].filter((v) => typeof v === 'string' && v).sort();
+  const fromRename = targets[0] || (a.fromRename || b.fromRename ? true : null);
+  return { ...rest, label: first.label || second.label || '', ...(added ? { added } : {}), ...(files?.length ? { files } : {}), ...(fromRename ? { fromRename } : {}), ...(a.numbered || b.numbered ? { numbered: numbersOfTwo(a, b) } : {}) };
 }
 
 /** Whether two rules with one id are about one thing. An entry's id can pass to another file, so for these their files say it. */
