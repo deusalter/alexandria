@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { equal, ok } from './helpers/bare.mjs';
-import { authenticateContext, createRunner, dressAll, launchBrowser, startRealServer } from './ui-harness.mjs';
+import { authenticateContext, createRunner, createSampleEpub, dressAll, importEpubApi, launchBrowser, startRealServer } from './ui-harness.mjs';
 
 const runner = createRunner(), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-selvedge-')), errors = [];
 let srv = null, browser = null, context = null;
@@ -34,6 +34,18 @@ try {
   await runner.check('what you asked stands under the answer in your face, not in capitals', async () => {
     const p = await open('#morning', '.page'); await dressAll(p); const [face, yours, capitals] = await p.evaluate(() => { const g = document.body.appendChild(document.createElement('div')); g.className = 'gloss mk-agent'; g.innerHTML = '<div class="gf label">Slowly, or on purpose?</div>'; const s = getComputedStyle(g.firstChild); const bare = (f) => f.replaceAll('"', ''); return [bare(s.fontFamily), bare(getComputedStyle(document.documentElement).getPropertyValue('--f-you').trim()), s.textTransform]; });
     equal([face, capitals], [yours, 'none'], 'the question'); await p.close();
+  });
+  await runner.check('Book page uses woven selvedge cloth, dashed running-stitch seams, and readable title', async () => {
+    const { id } = (await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'The Loom of Dawn', author: 'Clara Fenwick' }), 'loom.epub')).work;
+    const p = await open(`#library/${id}/details`, '.page.book-sheet .bs-title');
+    const m = await p.evaluate(() => {
+      const title = getComputedStyle(document.querySelector('.page.book-sheet .bs-title'));
+      const act = document.querySelector('.page.book-sheet .bs-actions .primary');
+      const actCss = act ? getComputedStyle(act) : null;
+      return { blackletter: /Jacquard/.test(title.fontFamily), outline: actCss?.outlineStyle };
+    });
+    equal([m.blackletter, m.outline], [false, 'dashed'], 'readable title & stitched cloth ticket');
+    await p.close();
   });
   equal([...new Set(errors)], [], 'errors on the pages');
 } catch (err) { console.log('FAIL ' + (err?.stack || err)); process.exitCode = 1; } finally { await browser?.close(); await srv?.stop(false); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); if (runner.finish()) process.exitCode = 1; }

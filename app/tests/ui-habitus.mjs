@@ -34,6 +34,19 @@ try {
     await open('reader/' + a); await page.waitForSelector('.page.reader .blk'); await page.keyboard.press('1');
     await page.waitForFunction(([x, y]) => document.getElementById('book-' + x)?.querySelector('.hb-h') && document.getElementById('book-' + y) && !document.getElementById('book-' + y).querySelector('.hb-h'), [a, b], { timeout: 6000 });
   });
+  await runner.check('Book page uses stage-micrometer scale, taped herbarium margin, and pinned specimen-tag action', async () => {
+    const { id } = (await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Flora of the Moor', author: 'Clara Fenwick' }), 'flora.epub')).work;
+    await open(`library/${id}/details`);
+    await page.waitForSelector('.page.book-sheet .bs-actions .primary');
+    const m = await page.evaluate(() => {
+      const act = getComputedStyle(document.querySelector('.page.book-sheet .bs-actions .primary'));
+      const head = getComputedStyle(document.querySelector('.page.book-sheet .bs-head'));
+      return { font: act.fontFamily, clip: act.clipPath, scale: /repeating-linear-gradient/.test(head.backgroundImage) };
+    });
+    ok(/Special Elite/.test(m.font), 'specimen tag uses botanist typewriter face: ' + m.font);
+    ok(/polygon/.test(m.clip), 'specimen tag clips upper-right corner: ' + m.clip);
+    ok(m.scale, 'Book page head draws stage-micrometer scale');
+  });
   await runner.check('no page threw an error', async () => ok(!errors.length, errors.join('; ')));
 } finally { await browser.close(); await srv.stop(); }
 process.exit(runner.finish() ? 1 : 0);

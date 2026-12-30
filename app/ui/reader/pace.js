@@ -47,8 +47,32 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
   } });
   function left(which) {
     if (!shown || !rate || shown.kind !== 'read') return '';
-    if (which === 'chapter' && book.chapter?.(shown.chapter)?.range) return '';
+    const hasFound = Boolean(book.headings?.length);
+    if (which === 'chapter' && !hasFound && book.chapter?.(shown.chapter)?.range) return '';
     let words = shown.length - shown.from;
+    if (which === 'chapter' && hasFound) {
+      let beforeChapter = 0;
+      for (const c of book.chapters) {
+        if (c.id === shown.chapter) break;
+        const n = ctx.A.get(c.id)?.words;
+        if (!Number.isFinite(n)) return '';
+        beforeChapter += n;
+      }
+      const curWord = beforeChapter + (shown.from || 0);
+      const curPlace = flow.place?.();
+      let hi = curPlace ? book.headingIndexAt(curPlace) : -1;
+      if (hi < 0) {
+        for (let i = 0; i < book.headings.length; i++) {
+          if (book.headings[i].wordOffset <= curWord) hi = i;
+          else break;
+        }
+      }
+      if (hi < 0) return '';
+      const hd = book.headings[hi];
+      const nextOffset = hi + 1 < book.headings.length ? book.headings[hi + 1].wordOffset : (hd.wordOffset + hd.words);
+      words = Math.max(0, nextOffset - curWord);
+      if (words <= 0) return '';
+    }
     if (which === 'page') words = shown.to - shown.from;
     if (which === 'book') {
       const after = book.chapters.slice(book.chapters.findIndex(c => c.id === shown.chapter) + 1);
