@@ -1065,6 +1065,9 @@ html[data-nav="left"] #rail-here.is-notes .nc-list {
   margin-inline: calc(-1 * var(--s-3));
   padding-right: var(--s-2);
 }
+html[data-nav="left"] #rail-here.is-notes .nc-scope {
+  margin-right: 0;
+}
 /* Deep Notes folders: tighter indent from level 3+, never break inside a word, 1 line + ellipsis (2 lines on active row) */
 html[data-nav="left"] #rail-here.is-notes .nc-twisty {
   width: calc(16 * var(--u));

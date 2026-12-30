@@ -1171,7 +1171,7 @@ export function column(P) {
   const inMarks = () => /^marks(\/|$)/.test(state.route.arg || ''),
     bookRow = x => {
       const href = `${HOME}/marks/${x.id}`, on = state.route.arg === 'marks/' + x.id;
-      return keyedEl('book:' + href, h('a', { class: 'nc-dir nc-book' + (on ? ' on' : ''), href, 'aria-current': on ? 'page' : null }, h('span', null, x.name), h('i'), h('b', null, x.count)));
+      return keyedEl('book:' + href, h('a', { class: 'nc-dir nc-book' + (on ? ' on' : ''), href, 'aria-current': on ? 'page' : null, title: x.name }, h('span', null, x.name), h('i'), h('b', null, x.count)));
     };
   async function toggleFolder(folderPath, force) {
     const key = normFolder(folderPath);
@@ -1546,7 +1546,11 @@ export function column(P) {
       .map(n =>
         h(
           'a',
-          { class: 'nc-hit', href: toNote(n.path) },
+          {
+            class: 'nc-hit',
+            href: toNote(n.path),
+            title: n.folder ? `${n.title || stem(n.path)} — ${n.folder}` : (n.title || stem(n.path)),
+          },
           h('span', { class: 'nc-t' }, n.title || stem(n.path)),
           n.match ? say(n.match.text) : null,
           n.folder ? h('span', { class: 'nc-in' }, n.folder.split('/').pop()) : null,
@@ -1562,12 +1566,17 @@ export function column(P) {
       ? h(
           'div',
           { class: 'nc-scope' },
-          h('span', null, scoped ? 'In ' + folderLabel : 'All notes'),
+          h(
+            'span',
+            { class: scoped ? 'nc-scope-in' : 'nc-scope-all', title: scoped ? 'In ' + folderLabel : null },
+            scoped ? 'In ' + folderLabel : 'All notes',
+          ),
           h(
             'button',
             {
               type: 'button',
-              class: 'word nc-scope-btn',
+              class: 'word nc-scope-btn ' + (scoped ? 'nc-scope-all' : 'nc-scope-in'),
+              title: scoped ? null : 'In ' + folderLabel,
               onclick: () => {
                 if (scoped) {
                   searchAll = true;
