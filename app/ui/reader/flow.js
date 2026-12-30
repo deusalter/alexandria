@@ -1302,7 +1302,13 @@ export function makeFlow(scroller, o) {
       }
     }
     fontGen++; if (!dead && geo && !resized()) {   // also before the first page is there: its lines are counted already
-      if (leafBed.busy || hasSelection(active)) { pendingFaces = true; clearTimeout(facesTimer); facesTimer = setTimeout(flushPendingFaces, 60); return; }
+      if (leafBed.busy || hasSelection(active)) {
+        if (active?.page?.isConnected && !leafBed.busy) {
+          active.furniture.replaceChildren(); o.furniture?.(active);
+          for (const e of active.furniture.children) e.classList.toggle('at-edge', getComputedStyle(e).position === 'fixed');
+        }
+        pendingFaces = true; clearTimeout(facesTimer); facesTimer = setTimeout(flushPendingFaces, 60); return;
+      }
       reflow(!active ? null : carrying ? heldForActive() : (strayed() ? null : held || (leafBed.busy || known?.textId !== active.id ? null : known)), Boolean(active) && !carrying && strayed());
     }
   }; document.fonts.addEventListener('loadingdone', faces);
