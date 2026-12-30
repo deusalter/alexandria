@@ -2997,6 +2997,48 @@ function drawBookAndUnburntWax(ctx, themeId, book, pal, bookColorStr, u, foreEdg
         ctx.moveTo(ux0, bandY + bandH); ctx.lineTo(ux0 + book.waxW, bandY + bandH);
         ctx.stroke();
       }
+    } else if (themeId === 'tacet') {
+      // TACET: Engraved ungrained score-paper taper — five vertical staff lines, horizontal measure barlines & whole rests.
+      ctx.fillStyle = rgbStr(pal.leaf, 1);
+      ctx.fillRect(ux0, uy0, book.waxW, book.waxH);
+      const padX = Math.max(3, book.waxW * 0.16);
+      const spanX = book.waxW - 2 * padX;
+      ctx.strokeStyle = rgbStr(pal.ink, pal.isDark ? 0.42 : 0.46);
+      ctx.lineWidth = Math.max(0.75, 0.85 * u);
+      for (let s = 0; s < 5; s++) {
+        const sx = ux0 + padX + (spanX * s) / 4;
+        ctx.beginPath();
+        ctx.moveTo(sx, uy0 + coneH);
+        ctx.lineTo(sx, book.waxBaseY);
+        ctx.stroke();
+      }
+      // Horizontal measure barlines & whole-bar silence rests
+      const barStep = Math.max(16 * u, book.waxW * 0.65);
+      for (let y = book.waxBaseY - barStep; y > uy0 + coneH + 10 * u; y -= barStep) {
+        ctx.strokeStyle = rgbStr(pal.ink, pal.isDark ? 0.58 : 0.64);
+        ctx.lineWidth = Math.max(0.9, 1.0 * u);
+        ctx.beginPath();
+        ctx.moveTo(ux0 + padX, y);
+        ctx.lineTo(ux0 + book.waxW - padX, y);
+        ctx.stroke();
+        // Whole-bar rest block sitting on the middle vertical line
+        ctx.fillStyle = rgbStr(pal.ink, pal.isDark ? 0.72 : 0.76);
+        ctx.fillRect(book.waxX - 2.2 * u, y + barStep * 0.36, 4.4 * u, Math.max(3.5, 5.5 * u));
+      }
+      // Vermilion fermata collar near the shoulder
+      if (book.waxH > 40 * u) {
+        const fy = uy0 + coneH + Math.max(10, 12 * u);
+        ctx.fillStyle = rgbStr(pal.flame, 0.92);
+        ctx.beginPath();
+        ctx.moveTo(ux0 + padX, fy + 2 * u);
+        ctx.quadraticCurveTo(book.waxX, fy - 7 * u, ux0 + book.waxW - padX, fy + 2 * u);
+        ctx.quadraticCurveTo(book.waxX, fy - 3.5 * u, ux0 + padX, fy + 2 * u);
+        ctx.closePath();
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(book.waxX, fy + 1.5 * u, Math.max(1.3, 1.5 * u), 0, TAU);
+        ctx.fill();
+      }
     } else {
       const ug = ctx.createLinearGradient(ux0, 0, ux0 + book.waxW, 0);
       const rawA = pal.isDark ? mixRgb(pal.unburnt, [255, 252, 246], 0.16) : mixRgb(pal.unburnt, [255, 255, 252], 0.58);
