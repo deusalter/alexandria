@@ -133,9 +133,6 @@ html.desktop-mac #finder .fi-field,
 html.desktop-mac #finder .fi-field input {
   -webkit-app-region: no-drag;
 }
-html.desktop-mac #finder .fi-field {
-  margin-left: max(var(--edge), 104px);
-}
 html.desktop-mac.desktop-fullscreen #head {
   -webkit-app-region: no-drag;
 }
@@ -144,9 +141,6 @@ html.desktop-mac.desktop-fullscreen:not([data-nav="left"]) #head {
 }
 html.desktop-mac.desktop-fullscreen:not([data-nav="left"]) #skip {
   left: var(--edge);
-}
-html.desktop-mac.desktop-fullscreen #finder .fi-field {
-  margin-left: var(--edge);
 }
 `;
 
@@ -2712,6 +2706,27 @@ function registerInProcessPdfPrinter() {
       registerIpcHandlers();
       const { powerForReading } = await import('../server/routes/reading.mjs');
       powerForReading(powerMonitor);
+
+      // Keep every open window reachable when an external display is unplugged or rearranged.
+      const keepWindowsOnScreen = () => {
+        const displays = screen.getAllDisplays();
+        const primary = screen.getPrimaryDisplay();
+        const targets = [
+          ...liveMainWindows().map((w) => [w, undefined]),
+          [setupWindow, { minWidth: 640, minHeight: 500 }],
+          [quickNoteWindow, { minWidth: QUICK_NOTE_WIDTH, minHeight: QUICK_NOTE_MIN_HEIGHT }],
+        ];
+        for (const [w, opts] of targets) {
+          if (!w || w.isDestroyed() || w.isFullScreen() || w.isMinimized()) continue;
+          const cur = w.getBounds();
+          const fit = resolveWindowBounds(cur, displays, primary, opts);
+          if (fit.x !== cur.x || fit.y !== cur.y || fit.width !== cur.width || fit.height !== cur.height) {
+            w.setBounds({ x: fit.x, y: fit.y, width: fit.width, height: fit.height });
+          }
+        }
+      };
+      screen.on('display-removed', keepWindowsOnScreen);
+      screen.on('display-metrics-changed', keepWindowsOnScreen);
 
       const boot = await earlyBootPromise;
       if (!boot.ok) {

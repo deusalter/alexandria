@@ -35,11 +35,11 @@ function intersectionArea(a, b) {
   return { width, height, area: width * height };
 }
 
-function clampToWorkArea(rect, wa) {
+function clampToWorkArea(rect, wa, minW = MIN_WINDOW_WIDTH, minH = MIN_WINDOW_HEIGHT) {
   const maxW = Math.max(320, wa.width);
   const maxH = Math.max(240, wa.height);
-  const width = Math.min(Math.max(Math.min(MIN_WINDOW_WIDTH, maxW), Math.round(rect.width)), maxW);
-  const height = Math.min(Math.max(Math.min(MIN_WINDOW_HEIGHT, maxH), Math.round(rect.height)), maxH);
+  const width = Math.min(Math.max(Math.min(minW, maxW), Math.round(rect.width)), maxW);
+  const height = Math.min(Math.max(Math.min(minH, maxH), Math.round(rect.height)), maxH);
   const minX = wa.x;
   const maxX = wa.x + wa.width - width;
   const minY = wa.y;
@@ -49,11 +49,11 @@ function clampToWorkArea(rect, wa) {
   return { x, y, width, height };
 }
 
-function centerInWorkArea(width, height, wa) {
+function centerInWorkArea(width, height, wa, minW = MIN_WINDOW_WIDTH, minH = MIN_WINDOW_HEIGHT) {
   const maxW = Math.max(320, wa.width);
   const maxH = Math.max(240, wa.height);
-  const w = Math.min(Math.max(Math.min(MIN_WINDOW_WIDTH, maxW), Math.round(width)), maxW);
-  const h = Math.min(Math.max(Math.min(MIN_WINDOW_HEIGHT, maxH), Math.round(height)), maxH);
+  const w = Math.min(Math.max(Math.min(minW, maxW), Math.round(width)), maxW);
+  const h = Math.min(Math.max(Math.min(minH, maxH), Math.round(height)), maxH);
   return {
     x: Math.round(wa.x + (wa.width - w) / 2),
     y: Math.round(wa.y + (wa.height - h) / 2),
@@ -66,7 +66,7 @@ function centerInWorkArea(width, height, wa) {
  * Resolve saved window state against currently connected displays.
  * Guarantees the window opens on a visible monitor with its title bar reachable.
  */
-export function resolveWindowBounds(saved, displays = [], primaryDisplay = null) {
+export function resolveWindowBounds(saved, displays = [], primaryDisplay = null, { minWidth = MIN_WINDOW_WIDTH, minHeight = MIN_WINDOW_HEIGHT } = {}) {
   const allDisplays = Array.isArray(displays) && displays.length ? displays : primaryDisplay ? [primaryDisplay] : [{}];
   const primary = normalizeWorkArea(primaryDisplay || allDisplays[0]);
 
@@ -78,7 +78,7 @@ export function resolveWindowBounds(saved, displays = [], primaryDisplay = null)
 
   if (!hasPos) {
     return {
-      ...centerInWorkArea(rawWidth, rawHeight, primary),
+      ...centerInWorkArea(rawWidth, rawHeight, primary, minWidth, minHeight),
       isMaximized,
       isFullScreen,
     };
@@ -87,8 +87,8 @@ export function resolveWindowBounds(saved, displays = [], primaryDisplay = null)
   const candidate = {
     x: Math.round(saved.x),
     y: Math.round(saved.y),
-    width: Math.max(MIN_WINDOW_WIDTH, Math.round(rawWidth)),
-    height: Math.max(MIN_WINDOW_HEIGHT, Math.round(rawHeight)),
+    width: Math.max(minWidth, Math.round(rawWidth)),
+    height: Math.max(minHeight, Math.round(rawHeight)),
   };
 
   // Title bar band at top of window must intersect a live display so the user can always drag/close it.
@@ -113,7 +113,7 @@ export function resolveWindowBounds(saved, displays = [], primaryDisplay = null)
   }
 
   if (bestDisplay) {
-    const clamped = clampToWorkArea(candidate, bestDisplay);
+    const clamped = clampToWorkArea(candidate, bestDisplay, minWidth, minHeight);
     return {
       ...clamped,
       isMaximized,
@@ -123,7 +123,7 @@ export function resolveWindowBounds(saved, displays = [], primaryDisplay = null)
 
   // Saved monitor is gone or window is off-screen: place cleanly on primary display.
   return {
-    ...centerInWorkArea(candidate.width, candidate.height, primary),
+    ...centerInWorkArea(candidate.width, candidate.height, primary, minWidth, minHeight),
     isMaximized,
     isFullScreen,
   };

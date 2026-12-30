@@ -288,6 +288,22 @@ try {
     assert.ok(recovered.x >= 0 && recovered.x + recovered.width <= primary.workArea.width);
     assert.ok(recovered.y >= 0 && recovered.y + recovered.height <= primary.workArea.height);
 
+    // Negative-coordinate Mac external display unplugged: small Quick Note keeps its own size on primary.
+    const qnRecovered = resolveWindowBounds(
+      { x: -1600, y: 140, width: 480, height: 320 },
+      [primary],
+      primary,
+      { minWidth: 480, minHeight: 220 }
+    );
+    assert.equal(qnRecovered.width, 480);
+    assert.equal(qnRecovered.height, 320);
+    assert.ok(qnRecovered.x >= 0 && qnRecovered.x + qnRecovered.width <= primary.workArea.width);
+
+    const desktopMainSrc = await fsp.readFile(path.join(APP_DIR, 'desktop', 'main.mjs'), 'utf8');
+    assert.match(desktopMainSrc, /screen\.on\('display-removed',\s*keepWindowsOnScreen\)/, 'main.mjs rescues windows on display-removed');
+    assert.match(desktopMainSrc, /screen\.on\('display-metrics-changed',\s*keepWindowsOnScreen\)/, 'main.mjs rescues windows on display-metrics-changed');
+    assert.doesNotMatch(desktopMainSrc, /html\.desktop-mac\s+#finder\s+\.fi-field\s*\{\s*margin-left:/, 'MAC_CHROME_CSS must not override search.css narrow-only fi-field margin');
+
     const clamped = resolveWindowBounds({ x: 40, y: 40, width: 200, height: 150 }, [primary], primary);
     assert.equal(clamped.width, MIN_WINDOW_WIDTH);
     assert.equal(clamped.height, MIN_WINDOW_HEIGHT);
@@ -886,8 +902,18 @@ try {
           const w = BrowserWindow.getAllWindows()[0];
           if (w) setTimeout(() => w.close(), 20);
         });
-        const exited2 = await waitForExit(run2.proc, 25000);
-        assert.equal(exited2, true, 'Window must close when user chooses Close Anyway after save failure');
+        if (process.platform === 'darwin') {
+          await waitForCondition(
+            async () => (await run2.electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)) === 0,
+            { timeoutMs: 25000, message: 'Window must close when user chooses Close Anyway after save failure' }
+          );
+          await run2.electronApp.evaluate(({ app }) => setTimeout(() => app.quit(), 20));
+          const exitedMac = await waitForExit(run2.proc, 15000);
+          assert.equal(exitedMac, true, 'App must quit cleanly after Close Anyway on macOS');
+        } else {
+          const exited2 = await waitForExit(run2.proc, 25000);
+          assert.equal(exited2, true, 'Window must close when user chooses Close Anyway after save failure');
+        }
       } finally {
         if (run2.proc && run2.proc.exitCode === null) await run2.electronApp.close().catch(() => {});
       }
