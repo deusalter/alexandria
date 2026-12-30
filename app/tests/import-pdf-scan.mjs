@@ -200,21 +200,65 @@ try {
     assert.ok(!texts.some((t) => t.label));
   });
 
-  await check('Pure-noise OCR gibberish on scanned endpapers and blank leaves is dropped without harming real prose', async () => {
-    const pages = [
-      [['mmuimmmmmimi', 120, 10, 60], ["r^Yf-i ''^n'", 140, 10, 60], ["\\ 'A", 160, 10, 60]],
-      [['i', 120, 10, 60], ["/I'M. ^f\\JUyLhX^id I", 140, 10, 60], ['L', 160, 10, 60]],
-      [...body(1, 90), ['!"', 290, 10, 60], ['* * *', 310, 10, 180], ['"Don\'t you know?" said he, with a deadl}^ look.', 330, 10, 60]],
+  await check('Pure-noise OCR gibberish on boards/endpapers and prose-free leaves is dropped and recorded; real lines stay everywhere', async () => {
+    const midProseLines = [
+      'x^2 + y^2 = z^2', '|x| < 1', '{1, 2, 3}', 'a_1 + a_2', 'f(x) > 0 > g(y)', 'e = mc^2', 'x_{n}',
+      '12 | 34 | 56 | 78',
+      'Nooooooo!', 'Hmmmmm.', 'Zzzzzz.', '<He is up>', "``No,'' he",
+      '*', '* *', '~', '~ o ~', '? ! ?', '( . . . )',
     ];
-    const { all } = await read(scan(pages, { title: 'Noisy Scan' }), 'noisy-scan.pdf');
-    assert.ok(!all.includes('mmuimmmmmimi'), 'repeated-letter smear dropped');
-    assert.ok(!all.includes('JUyLhX'), 'caret/backslash stain gibberish dropped');
-    assert.ok(!all.includes("r^Yf-i"), 'caret stain dropped');
-    assert.ok(!/(?:^|\n)L(?:\n|$)/.test(all), 'lone speck on blank leaf dropped');
-    assert.ok(!/(?:^|\n)!"(?:\n|$)/.test(all), 'lone punctuation debris dropped');
-    assert.ok(all.includes('* * *'), 'scene break preserved');
-    assert.ok(all.includes('deadl}^ look'), 'real dialogue with one minor OCR glitch preserved');
-    assert.ok(all.includes('Leaf 1 says that'), 'real prose preserved');
+    const soloLeaves = [
+      [['I', 140, 10, 190]],
+      [['II', 140, 10, 190]],
+      [['*', 140, 10, 190]],
+      [['so.', 140, 10, 60]],
+      [['it.', 140, 10, 60]],
+      [['No.', 140, 10, 60]],
+      [['He.', 140, 10, 60]],
+      [['J.', 140, 10, 60]],
+      [['K.', 140, 10, 60]],
+      [['A', 140, 10, 60]],
+      [['B', 140, 10, 60]],
+      [['Go', 120, 10, 60], ['up', 140, 10, 60], ['so', 160, 10, 60]],
+    ];
+    const pages = [
+      // Endpaper before first prose leaf: unmistakable noise dropped & recorded
+      [['mmuimmmmmimi', 120, 10, 60], ["r^Yf-i ''^n'", 140, 10, 60], ["\\ 'A", 160, 10, 60]],
+      // Prose page 1 containing all mid-prose examples from review
+      [...body(1, 70), ...midProseLines.slice(0, 10).map((t, k) => [t, 260 + k * 14, 10, 60])],
+      // Prose page 2 containing remaining mid-prose examples (ends cleanly with a period)
+      [...body(2, 70), ...midProseLines.slice(10).map((t, k) => [t, 260 + k * 14, 10, 60]), ['The bridge stood quiet after dusk.', 400, 10, 60]],
+      // Interior prose-free leaf after a complete sentence: multi-signal stain dropped & recorded
+      [["/I'M. ^f\\JUyLhX^id I", 140, 10, 60]],
+      // Prose page ending mid-sentence + interior leaf carrying a continuation -> nothing dropped between sentence halves
+      [['The keeper paused beside the gate and looked at', 100, 10, 60], ...body(3, 140).slice(0, 4)],
+      [["r^Yf-i ''^n'", 140, 10, 60]],
+      [['waiting by the bridge in the rain.', 100, 10, 60], ...body(4, 140)],
+      // Solo leaves that must ALL be kept
+      ...soloLeaves,
+      // Final prose leaf
+      body(5, 90),
+      // Rear endpaper stain dropped & recorded
+      [["r^Yf-i ''^n'", 140, 10, 60]],
+    ];
+    const { work, all } = await read(scan(pages, { title: 'Noisy Scan Careful' }), 'noisy-scan.pdf');
+    assert.ok(!all.includes('mmuimmmmmimi'), 'endpaper smear dropped');
+    assert.ok(!all.includes('JUyLhX'), 'prose-free stain gibberish dropped');
+    assert.ok(!all.includes("\\ 'A"), 'endpaper backslash stain dropped');
+    // The line between two halves of a sentence MUST stay!
+    assert.ok(all.includes("r^Yf-i ''^n'"), 'line between two halves of a sentence kept');
+    // Every mid-prose example MUST stay!
+    for (const line of midProseLines) {
+      assert.ok(all.includes(line), `mid-prose line was dropped: ${line}`);
+    }
+    // Every solo-leaf example MUST stay!
+    for (const expected of ['I', 'II', 'so.', 'it.', 'No.', 'He.', 'J.', 'K.', 'A', 'B', 'Go', 'up', 'so']) {
+      assert.ok(all.includes(expected), `solo-leaf line was dropped: ${expected}`);
+    }
+    // Dropped specks recorded in work.scanSpecks with page numbers
+    assert.ok(Array.isArray(work.scanSpecks) && work.scanSpecks.length >= 4, `expected scanSpecks record, got: ${JSON.stringify(work.scanSpecks)}`);
+    assert.ok(work.scanSpecks.some((s) => s.page === 1 && s.text === 'mmuimmmmmimi'), 'endpaper speck recorded with page');
+    assert.ok(work.scanSpecks.some((s) => s.text.includes('JUyLhX') && Number.isInteger(s.page)), 'interior prose-free stain recorded with page');
   });
 } finally {
   await fs.rm(archive, { recursive: true, force: true });

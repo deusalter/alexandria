@@ -159,7 +159,7 @@ const isWords = (text) => (text.match(/\p{L}/gu) || []).length >= 4 && (text.mat
  * number on it, marks the lines that are headings (`line.scanLevel`, 0 for all others), and finds where the parts of the
  * book begin: [{ page, line, label, title, depth }] in their order, or [] when nothing in it can be trusted.
  */
-export function readScan(pages, pdfLabels) {
+export function readScan(pages, pdfLabels, droppedOut = null) {
   const rows = pages.map(rowsOf), step = median(rows.flatMap((r) => r.slice(1).map((x, i) => x.y - r[i].y).filter((d) => d > 4 && d < 35))) || 12;
   const tops = rows.map((r) => r.slice(0, 4).filter((x) => x.at <= 0.22)), feet = rows.map((r) => r.slice(-2).filter((x) => x.at >= 0.8));
   const near = (i, reach, fn, times = 1) => { for (let j = Math.max(0, i - reach); j <= i + reach && j < pages.length; j++) if (j !== i && fn(j) && !--times) return true; return false; };
@@ -343,35 +343,109 @@ const hasCleanWord = (text, minWords = 1) => {
   return false;
 };
 
-// Unmistakable OCR debris from marbled endpapers, page stains, and blank leaves on scanned PDFs:
-// lone punctuation marks, repeated-letter smears ("mmuimmmmmimi"), caret/backslash gibberish
-// without any clean word ("/I'M. ^f\JUyLhX^id I", "r^Yf-i ''^n'"), or stray single letters on
-// an otherwise empty scanned leaf. Never drops scene breaks, headings, or real prose lines.
-function isScanNoiseLine(text, pageIsBare) {
+// Never drop plain words in any script, numbers, scene breaks/ornaments, or balanced math/quotes.
+const PLAIN_WORD_OR_NUM_RE = /^["'“‘«(\[]*[\p{L}\p{N}]+(?:['’.-][\p{L}\p{N}]+)*[.,!?;:'"”’»)\]]*$/u;
+const BREAK_OR_ORNAMENT_RE = /^(?:[*~•·—–\-_=§⁂?!.()\[\]\s]{1,16})$/;
+const hasBalancedPairs = (s) => {
+  const pairs = [['(', ')'], ['[', ']'], ['{', '}'], ['<', '>']];
+  let matched = false;
+  for (const [o, c] of pairs) {
+    let depth = 0;
+    for (const ch of s) {
+      if (ch === o) { depth++; matched = true; }
+      else if (ch === c) { if (depth === 0) return false; depth--; }
+    }
+    if (depth !== 0) return false;
+  }
+  const bars = (s.match(/\|/g) || []).length;
+  if (bars > 0 && bars % 2 === 0) matched = true;
+  return matched;
+};
+const isMathLike = (s) =>
+  /[=<>+\-*/]/.test(s) &&
+  (/\^[0-9{]/.test(s) || /_[0-9{]/.test(s) || hasBalancedPairs(s) || /\b[a-zA-Z]\s*=\s*/.test(s));
+
+// Unmistakable OCR stain/endpaper gibberish ONLY on prose-free leaves:
+// requires several signs of noise together and never drops plain words, numbers, breaks, or math.
+function isScanNoiseLine(text, isBoardOrEndpaper) {
   const s = String(text || '').trim();
   if (!s) return true;
   if (SCENE_BREAK_TEXT_RE.test(s)) return false;
-  if (!/[\p{L}\p{N}]/u.test(s)) return s.length <= 12;
-  if (/(\p{L})\1{4,}/u.test(s) && !hasCleanWord(s, 1)) return true;
-  const stains = (s.match(/[\^\\•¬~`|<>}{_]/g) || []).length;
-  if ((stains >= 2 || (stains >= 1 && s.length <= 30 && /[\^\\]/.test(s))) && !hasCleanWord(s, 1)) return true;
-  if (pageIsBare && s.replace(/[\s'"`‘’.,-]+/g, '').length <= 2 && !/\d/.test(s)) return true;
-  return false;
+  if (PLAIN_WORD_OR_NUM_RE.test(s)) {
+    // Only a lowercase vertical-stroke paper-grain smear (e.g. "mmuimmmmmimi") on a board/endpaper leaf.
+    if (
+      isBoardOrEndpaper &&
+      s.length >= 10 &&
+      s === s.toLowerCase() &&
+      /^[ilmnuvw]+$/.test(s) &&
+      /([ilmnuvw])\1{4,}/.test(s)
+    ) {
+      return true;
+    }
+    return false;
+  }
+  if (BREAK_OR_ORNAMENT_RE.test(s)) return false;
+  if (isMathLike(s) || hasBalancedPairs(s)) return false;
+  if (hasCleanWord(s, 1)) return false;
+
+  // Require at least two independent noise signals together.
+  let signals = 0;
+  if (/\^(?![0-9{])|\\/.test(s)) signals++;                   // non-math caret or backslash stain
+  if (/[a-z][A-Z]/.test(s)) signals++;                         // alternating mid-word OCR case ("JUyLhX", "r^Yf")
+  if (/[•¬`~]/.test(s)) signals++;                             // OCR stain glyph
+  const distinctJunk = new Set((s.match(/[\^\\/`•¬~'"{}[\]<>]/g) || []));
+  if (distinctJunk.size >= 2) signals++;                       // mixed junk punctuation/symbols
+  if (!/[\p{L}\p{N}]/u.test(s) && isBoardOrEndpaper) signals++; // stray non-break symbol on an endpaper
+  return signals >= 2;
 }
 
   const trusted = openings.filter((o) => o.chapter).length >= 2 ? openings : [];
   for (const o of trusted) for (const row of o.rows) for (const l of row.lines) l.opens = o;
   for (const o of openings) delete o.rows;
 
-  // Drop unmistakable OCR stain/endpaper debris on scanned leaves while keeping every heading and real line.
-  for (const page of pages) {
-    if (!page.lines.length) continue;
-    page.lines = page.lines.filter((l) => l.opens || l.scanLevel > 0 || l.table || !isScanNoiseLine(l.text, false));
-    if (!page.lines.length) continue;
-    const pageIsBare = page.lines.length <= 4 && !page.lines.some((l) => l.opens || l.scanLevel > 0 || hasCleanWord(l.text || '', 2));
-    if (pageIsBare) {
-      page.lines = page.lines.filter((l) => l.opens || l.scanLevel > 0 || l.table || !isScanNoiseLine(l.text, true));
+  // Locate the first and last leaves with prose. In the middle of prose nothing is dropped, ever.
+  const hasProse = (page) =>
+    page.lines.some((l) => l.opens || l.scanLevel > 0 || l.table || hasCleanWord(l.text || '', 2));
+  const isProseLeaf = (page) => {
+    let proseLines = 0;
+    for (const l of page.lines) {
+      if (l.opens || l.scanLevel > 0 || l.table) return true;
+      if (hasCleanWord(l.text || '', 3)) proseLines++;
     }
+    return proseLines >= 2;
+  };
+  const firstProseIdx = pages.findIndex(isProseLeaf);
+  const lastProseIdx = pages.findLastIndex(isProseLeaf);
+
+  // Drop only unmistakable multi-signal noise on boards/endpapers (before first or after last prose leaf)
+  // or on a prose-free interior leaf that is not between two halves of a sentence. Record every dropped line.
+  for (let i = 0; i < pages.length; i++) {
+    const page = pages[i];
+    if (!page.lines.length || hasProse(page)) continue;
+    const isBoardOrEndpaper = firstProseIdx >= 0 && (i < firstProseIdx || i > lastProseIdx);
+    if (!isBoardOrEndpaper) {
+      // Interior prose-free leaf: never drop if it may sit between two halves of a sentence.
+      let prevLine = null;
+      for (let j = i - 1; j >= 0; j--) {
+        if (pages[j].lines.length) { prevLine = pages[j].lines.at(-1); break; }
+      }
+      let nextLine = null;
+      for (let j = i + 1; j < pages.length; j++) {
+        if (pages[j].lines.length) { nextLine = pages[j].lines[0]; break; }
+      }
+      const prevUnfinished = Boolean(prevLine && !/[.!?:…]["'”’)\]]*$/.test((prevLine.text || '').trim()));
+      const nextContinues = Boolean(nextLine && /^\p{Ll}/u.test((nextLine.text || '').trim()));
+      if (prevUnfinished || nextContinues) continue;
+    }
+    const kept = [];
+    for (const l of page.lines) {
+      if (l.opens || l.scanLevel > 0 || l.table || !isScanNoiseLine(l.text, isBoardOrEndpaper)) {
+        kept.push(l);
+      } else if (Array.isArray(droppedOut)) {
+        droppedOut.push({ page: page.page, pageLabel: page.pageLabel || String(page.page), text: String(l.text || '').trim() });
+      }
+    }
+    page.lines = kept;
   }
   return trusted;
 }
