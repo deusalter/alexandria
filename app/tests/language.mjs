@@ -43,6 +43,7 @@ const ALLOWED = [
   /^\s*"share shared sharing sharp she shed sheep sheet shell shells /, // common English word list
   /^const SMALL_WORDS = new Set\(`a an the and or but nor yet so for /, // common English stopwords
   /^const BARE_COPULA = new Set\('i he she it they we you am is are was were /, // English copula and pronoun words
+  /^const SPEECH_FOLLOW_RE = \/\^\(\?:he\|she\|they\|it\|someone\|somebody\)/, // English dialogue attribution filter for book headings
 ];
 
 let failed = 0;

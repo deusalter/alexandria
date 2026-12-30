@@ -91,7 +91,7 @@ export function margin(P, n, scroll, body, written = () => null) {
       out.push({ href, el, ways });
     }
     pages.forEach((p, i) => out.push({ el: bookPage(p), ways: [p.line], begins: p.begins, apart: p.apart, nth: pages.slice(0, i).filter(x => x.begins === p.begins && x.apart === p.apart).length, book: p.textId }));
-    allBack = distinctFirst(now.backlinks || []);
+    allBack = distinctFirst((now.backlinks || []).filter(l => !P.path || l.path !== P.path));
     const shownList = sliceOf(allBack, shownBack);
     into = shownList.map(l => ({ el: backRow(l) }));
     moreBackBtn = null;
@@ -604,7 +604,10 @@ const plainLink = s => {
     const [to, ...words] = m[1].split('|'),
       said = words.filter(w => !/^\d+(x\d+)?$/.test(w.trim())).pop(), // the width of a picture is no word
       [file, view] = to.split('/').pop().split(/#(.*)/s);
-    return said ?? (/\.(canvas|base)$/i.test(file) ? called(file) + (view ? ', ' + view : '') : to.split('/').pop());
+    if (said != null) return said;
+    if (/\.(canvas|base)$/i.test(file)) return called(file) + (view ? ', ' + view : '');
+    if (view) return (file ? file + ' › ' : '') + view.replace(/^\^/, '');
+    return file;
   }
   const t = /^!?\[([^\]]*)\]\(/.exec(s);
   return t ? t[1] : s;
