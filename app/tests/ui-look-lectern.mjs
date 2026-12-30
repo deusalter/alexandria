@@ -47,10 +47,10 @@ try {
     });
 
     must(before.tiers === '1' && before.shelfCounts.length === 1 && before.shelfCounts[0] === 11, `expected 1 shelf of 11 real themes: ${JSON.stringify(before)}`);
-    must(before.graphCols === '1' && before.colCounts.length === 1 && before.colCounts[0] === 5, `expected 1 column of 5 real graphs: ${JSON.stringify(before)}`);
+    must(before.graphCols === '1' && before.colCounts.length === 1 && before.colCounts[0] === 6, `expected 1 column of 6 real graphs: ${JSON.stringify(before)}`);
     must(before.chooserBottom <= before.viewportH, `chooser extends below 1280x800 (${before.chooserBottom} > ${before.viewportH})`);
     must(before.lecternTitle === 'Progressive Proof', `expected Progressive Proof on lectern, got ${before.lecternTitle}`);
-    must(before.plateTitle === 'Pixelfield', `expected Pixelfield on standing plate, got ${before.plateTitle}`);
+    must(before.plateTitle === 'Atlas', `expected Atlas on standing plate, got ${before.plateTitle}`);
 
     // Choose Mordant: lectern must stay in the exact same place, theme worn at once, one Step back undoes it.
     await page.locator('.look-case .look[data-id="mordant"]').click();
@@ -76,11 +76,11 @@ try {
     await page.keyboard.press('Backspace');
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'proof');
 
-    // Graph choice + one step back (Backspace) undoes it back to Pixelfield.
+    // Graph choice + one step back (Backspace) undoes it back to Atlas.
     await page.locator('.set-graphs .set-graph[data-id="planet"]').click();
     await page.waitForFunction(() => document.querySelector('.set-graph-plate .sgp-name')?.textContent?.trim() === 'Planet');
     await page.keyboard.press('Backspace');
-    await page.waitForFunction(() => document.querySelector('.set-graph-plate .sgp-name')?.textContent?.trim() === 'Pixelfield');
+    await page.waitForFunction(() => document.querySelector('.set-graph-plate .sgp-name')?.textContent?.trim() === 'Atlas');
   });
 
   await runner.check('recently used themes and graphs stand first on the next visit', async () => {
@@ -124,7 +124,7 @@ try {
       }
       const extraGraphs = [
         'Portolan', 'Herbarium', 'Score', 'Loom', 'Strata', 'Folio', 'Bathymetry', 'Orrery',
-        'Woodcut', 'Ledger', 'Tapestry', 'Seismograph', 'Astrolabe', 'Tide Chart', 'Archipelago',
+        'Woodcut', 'Ledger', 'Tapestry', 'Seismograph', 'Astrolabe', 'Tide Chart',
       ];
       for (const name of extraGraphs) {
         const id = 'test-' + name.toLowerCase().replace(/\s+/g, '');
