@@ -682,7 +682,24 @@ async function main() {
         ["You've hit your weekly limit · resets Dec 27, 3am (Europe/London)", 'on Dec 27, 3am'],
         ["You've hit your usage limit. Upgrade to Pro (https://example.org) or try again at 8:05 PM.", 'at 8:05 PM'],
         ['RESOURCE_EXHAUSTED (code 429): Individual quota reached. Resets in 3h12m5s.', 'in 3 h 12 min'],
+        ['Rate limit exceeded. Try again in 1.5 minutes.', 'in 1.5 minutes'],
+        ['Rate limit exceeded. Try again in 30 seconds or visit https://example.org/limits.', 'in 30 seconds'],
       ]) assert.equal(classifyCliError('codex', { cliError: said }).message, `Codex has reached the limit of your plan. It is back ${back}. Try again then, or ask another agent.`);
+
+      const isoQuota = classifyCliError('codex', { cliError: 'Rate limit reached. Resets at 2026-12-25T20:00:00Z.' });
+      assert.equal(isoQuota.code, 'quota');
+      assert.ok(!isoQuota.message.includes('in 2026.'), `ISO reset time must not be cut to year: ${isoQuota.message}`);
+      assert.match(isoQuota.message, /It is back at /);
+
+      const limitWithSignIn = classifyCliError('claude', { cliError: 'Hit your usage limit. Sign in to upgrade.' });
+      assert.equal(limitWithSignIn.code, 'quota', 'usage limit with Sign in to upgrade must classify as quota, not signed_out');
+
+      const brokeStderrQuota = classifyCliError('codex', { code: 1, stderr: 'HTTP 429 rate limit exceeded', brokeOff: true });
+      assert.equal(brokeStderrQuota.code, 'quota', 'brokeOff with stderr quota reports quota');
+
+      const brokeStderrPlain = classifyCliError('codex', { code: 1, stderr: 'Stream closed by upstream proxy.', brokeOff: true });
+      assert.equal(brokeStderrPlain.code, 'broke_off');
+      assert.equal(brokeStderrPlain.message, 'Stream closed by upstream proxy.');
 
       const busy = classifyCliError('claude', { cliError: 'API Error: 529 {"type":"error","error":{"type":"overloaded_error"}}' });
       assert.equal(busy.code, 'busy');
