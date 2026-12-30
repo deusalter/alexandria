@@ -12,11 +12,12 @@ const SPINE = 15, HEAD = 130, LEAST = 16; // how far the spine is from the edge,
 /** What one row has of the fish. it: { i, long: its bone, from 0 to 1, read: how much of it is read, first, last, done, colours } */
 function bone(row, it, u) {
   // Leave the page numbers to the right of the tail, in their own column.
-  const W = row.offsetWidth - (row.querySelector('.pp-p') ? Math.round(48 * u) : 0), H = row.offsetHeight, up = 10 * u, down = (it.last ? HEAD : 14) * u, el = kit.h('div', { class: 'lg-bone', 'aria-hidden': 'true', style: { top: -up + 'px', width: W + 'px', height: H + up + down + 'px' } }); row.append(el);
-  const g = sheet(el, { w: W, h: H + up + down }), { c, line, curve, ring, shape, wipe, pencil, r } = hand(el, g, u, 97 + it.i * 131), paint = (pts) => pencil(pts, ...it.colours), x = W - SPINE * u; g.translate(0, up);
+  const W = row.offsetWidth - (row.querySelector('.pp-p') ? Math.round(48 * u) : 0), H = row.offsetHeight, left = parseFloat(getComputedStyle(row).paddingLeft), up = 10 * u, down = (it.last ? HEAD : 14) * u;
+  const el = kit.h('div', { class: 'lg-bone', 'aria-hidden': 'true', style: { top: -up + 'px', width: W + 'px', height: H + up + down + 'px' } });
+  const g = sheet(el, { w: W, h: H + up + down }), { c, line, curve, ring, shape, wipe, pencil, r } = hand(row, g, u, 97 + it.i * 131), paint = (pts) => pencil(pts, ...it.colours), x = W - SPINE * u; g.translate(0, up);
 
   // The bone lies between this name and the next one.
-  const left = parseFloat(getComputedStyle(row).paddingLeft), room = x - left, long = LEAST * u + (room - LEAST * u) * it.long, tip = x - long, y = H, root = H - 13 * u, bow = Math.min(46 * u, long * .55);
+  const room = x - left, long = LEAST * u + (room - LEAST * u) * it.long, tip = x - long, y = H, root = H - 13 * u, bow = Math.min(46 * u, long * .55);
   const top = curve([[x, root - 5 * u], [x - 9 * u, root - 1 * u], [x - 15 * u, y - 7 * u], [x - bow, y - 6 * u], [x - bow - (long - bow) * .4, y - 5.2 * u], [tip + (long - bow) * .3, y - 4 * u], [tip, y - 2 * u]], 14), low = curve([[tip, y - 2 * u], [tip + (long - bow) * .3, y - .2 * u], [x - bow - (long - bow) * .4, y + 1.2 * u], [x - bow, y + 1.2 * u], [x - 13 * u, y + 1.2 * u], [x - 5 * u, y - 3.5 * u], [x, root + 4 * u]], 14), whole = [...top, ...low];
   if (it.read > 0) { const to = tip + long * (1 - it.read); g.save(); g.beginPath(); g.rect(to, -up, W, H + up + down); g.clip(); paint(whole); g.restore(); }
   line(whole, 1.5, .45);
@@ -41,15 +42,30 @@ function bone(row, it, u) {
     const eye = p(15, 54), out = ring(...eye, 11 * u); wipe(out); line(out, 2.5, .4); g.globalAlpha = 1; g.fillStyle = c('--p-you'); g.fill(shape(ring(eye[0] - 2 * u, eye[1] + 3 * u, 4.8 * u)));
     line(curve([p(30, 46), p(27, 36), p(12, 34), p(3, 42)], 10), 2, .4); line(ring(...p(9, 87), 1.5 * u, 8), 1.6, .2);
   }
+  return el;
 }
 
 const held = new WeakSet();
 /** For the panel beside this page, each time its chapters are listed. */
 export function contents(host, coloursOf) {
   const list = host?.querySelector(':scope > .page-panel:not(.desk-panel) > .pp-list'); if (!list || held.has(list)) return; held.add(list);
-  let rows = new Map(), wide = 0;
-  const near = inSight(list, (row) => { const it = rows.get(row); if (!it || it.drawn === wide || !row.offsetWidth) return; row.querySelector('.lg-bone')?.remove(); it.drawn = wide; bone(row, it, kit.scale); }, (row) => { const it = rows.get(row); if (it) it.drawn = null; row.querySelector('.lg-bone')?.remove(); });
-  const clear = () => { near.stop(); for (const row of rows.keys()) row.querySelector('.lg-bone')?.remove(); rows = new Map(); list.classList.remove('lg-fish'); };
+  let rows = new Map(), wide = 0, pending = [];
+  const flush = () => {
+    const batch = pending; pending = [];
+    for (const [row, it, el] of batch) {
+      if (rows.get(row) !== it || !row.isConnected) continue;
+      row.querySelector('.lg-bone')?.remove();
+      row.append(el);
+    }
+  };
+  const near = inSight(list, (row) => {
+    const it = rows.get(row); if (!it || it.drawn === wide || !row.offsetWidth) return;
+    it.drawn = wide;
+    const el = bone(row, it, kit.scale);
+    if (!pending.length) queueMicrotask(flush);
+    pending.push([row, it, el]);
+  }, (row) => { const it = rows.get(row); if (it) it.drawn = null; row.querySelector('.lg-bone')?.remove(); });
+  const clear = () => { near.stop(); pending = []; for (const row of rows.keys()) row.querySelector('.lg-bone')?.remove(); rows = new Map(); list.classList.remove('lg-fish'); };
   function draw() {
     clear(); const all = [...list.children], texts = all.map((x) => kit.A.get(x._place?.textId)), work = kit.A.get(texts[0]?.workId);
     if (list.getAttribute('aria-label') !== 'Chapters' || !work || !texts.every((t) => t?.workId === work.id)) return;

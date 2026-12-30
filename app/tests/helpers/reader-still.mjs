@@ -23,6 +23,8 @@ await check('in every theme a list opened and closed, words chosen and marked, a
     const less = async (what, most, doing) => { const r = await styled(p, doing); if (r.sum >= most) wrong.push(`${theme}, ${what}: ${r.why}`); };
     const scrolled = async () => {
       await lie(false);
+      // Keep the drag and clearing click on unmarked prose, not on a mark left by an earlier theme.
+      await p.evaluate((id) => document.querySelector(`[data-block="${id}"]`).scrollIntoView({ block: 'center' }), `${ID}:30`); await still(p); await still(p);
       // The list itself is new each time, with what the theme draws in it for every chapter: that much is its own. It comes in over a few frames, more of them on a slow machine.
       await p.keyboard.press('c'); await p.waitForSelector('.page-panel:not([hidden])'); await still(p); const list = await p.evaluate(() => document.querySelectorAll('.page-panel *').length); await p.keyboard.press('Escape'); await p.waitForSelector('.page-panel', { state: 'hidden' }); await still(p);
       if (list > all / 3) wrong.push(`${theme}: the list has ${list} elements, the book ${all}`);
