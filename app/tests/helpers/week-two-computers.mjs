@@ -182,11 +182,22 @@ class SyncStandIn {
           base.set(extraCopy, liveHash);
           this.conflictCopiesMade += 1;
         }
+        if (item.copyRel) {
+          this.reservedCopyRels.delete(item.copyRel);
+          const copyAbs = path.join(this.dirs[item.side], ...item.copyTarget.split('/'));
+          const copyLive = await fs.readFile(copyAbs).catch(() => null);
+          if (copyLive) {
+            const copyHash = sha256(copyLive);
+            this.cloud.set(item.copyRel, { buf: copyLive, hash: copyHash });
+            base.set(item.copyRel, copyHash);
+          }
+        }
+        const latestCld = this.cloud.get(item.rel) || item.cld;
         if (item.locDiskRel !== item.mainTarget) {
           await removeRel(this.dirs[item.side], item.locDiskRel);
         }
-        await writeRelAtomic(this.dirs[item.side], item.mainTarget, item.cld.buf);
-        base.set(item.rel, item.cld.hash);
+        await writeRelAtomic(this.dirs[item.side], item.mainTarget, latestCld.buf);
+        base.set(item.rel, latestCld.hash);
         ops += 1;
       } else if (item.kind === 'write-copy') {
         this.reservedCopyRels.delete(item.copyRel);
@@ -299,19 +310,22 @@ class SyncStandIn {
                 const oldAt = new Date(Date.now() - 3600_000);
                 await fs.utimes(path.join(this.dirs[side], ...copyTarget.split('/')), oldAt, oldAt).catch(() => {});
               }
-              this.cloud.set(copyRel, { buf: loc.buf, hash: loc.hash });
-              base.set(copyRel, loc.hash);
               local.set(copyRel, { diskRel: copyTarget, buf: loc.buf, hash: loc.hash });
               if (delaySteps === 0) {
+                this.cloud.set(copyRel, { buf: loc.buf, hash: loc.hash });
+                base.set(copyRel, loc.hash);
                 if (loc.diskRel !== mainTarget) await removeRel(this.dirs[side], loc.diskRel);
                 await writeRelAtomic(this.dirs[side], mainTarget, cld.buf);
                 base.set(rel, cld.hash);
               } else {
+                this.reservedCopyRels.add(copyRel);
                 this.pendingWrites.push({
                   kind: 'replace-main',
                   side,
                   rel,
                   mainTarget,
+                  copyRel,
+                  copyTarget,
                   locDiskRel: loc.diskRel,
                   expectedLocHash: loc.hash,
                   cld: { buf: cld.buf, hash: cld.hash },
