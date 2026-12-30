@@ -455,6 +455,7 @@ function forwardKeys(win) {
     if (e.key === '?') { stop(e); run('keys'); return; }
     if (e.key === 'F1') { stop(e); run('guide'); return; }
     if (e.key === 'Escape') {
+      if (win.document.querySelector('#land-menu.on')) return;
       stop(e);
       document.body.dispatchEvent(new KeyboardEvent('keydown', { key: e.key, bubbles: true, cancelable: true }));
       return;

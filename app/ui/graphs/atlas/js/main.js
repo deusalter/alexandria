@@ -11,6 +11,7 @@ import { createDraw } from './draw.js';
 import { createNames } from './names.js';
 import { closer, layLands, readLands } from './lands.js';
 import { createArranged } from './arranged.js';
+import { createLandMenu } from './land-menu.js';
 
 const Q = new URLSearchParams(location.search),
   still = matchMedia('(prefers-reduced-motion: reduce)');
@@ -27,11 +28,42 @@ if (!draw) document.getElementById('nogl').hidden = false;
 else begin().catch(e => { console.error(e); });
 
 async function begin() {
-  const [graph, kept] = await Promise.all([
-    fetch('/api/graph?shape=atlas').then(r => (r.ok ? r.json() : Promise.reject(new Error('The graph could not be read.')))),
-    fetch(PLACES).then(r => (r.status === 200 ? r.json() : null)).catch(() => null),
+  const [graph, kept, savedState] = await Promise.all([
+    fetch('/api/graph?shape=atlas', { cache: 'no-store' }).then(r => (r.ok ? r.json() : Promise.reject(new Error('The graph could not be read.')))),
+    fetch(PLACES, { cache: 'no-store' }).then(r => (r.status === 200 ? r.json() : null)).catch(() => null),
+    fetch('/api/state', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).catch(() => null),
   ]);
   const { nodes, edges } = graph, N = nodes.length;
+  // User's hand-made overrides stored in state.json key `atlas` (`{ moved, colours, shut }`).
+  const rawAtlas = savedState?.state?.atlas || {};
+  const normalizeShutMap = raw => {
+    if (Array.isArray(raw)) return Object.fromEntries(raw.filter(s => typeof s === 'string').map(s => [s, true]));
+    if (raw && typeof raw === 'object') return Object.fromEntries(Object.entries(raw).filter(([, v]) => Boolean(v)).map(([k]) => [k, true]));
+    return {};
+  };
+  let userAtlas = {
+    moved: rawAtlas.moved && typeof rawAtlas.moved === 'object' && !Array.isArray(rawAtlas.moved) ? { ...rawAtlas.moved } : {},
+    colours: rawAtlas.colours && typeof rawAtlas.colours === 'object' && !Array.isArray(rawAtlas.colours) ? { ...rawAtlas.colours } : {},
+    shut: normalizeShutMap(rawAtlas.shut),
+  };
+  let userOnlyLand = -1;
+  const userHistory = []; // snapshots of { moved, colours, shut, onlyLand }
+  const undoOrder = []; // 'user' | 'agent'
+  const cloneUser = () => ({
+    moved: Object.fromEntries(Object.entries(userAtlas.moved).map(([k, v]) => [k, Array.isArray(v) ? v.slice() : v])),
+    colours: { ...userAtlas.colours },
+    shut: { ...userAtlas.shut },
+    onlyLand: userOnlyLand,
+  });
+  function saveUserAtlas() {
+    const value = { moved: userAtlas.moved, colours: userAtlas.colours, shut: userAtlas.shut };
+    fetch('/api/state', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: 'atlas', value }),
+      keepalive: true,
+    }).catch(() => {});
+  }
   // ---------- what there is ----------
   const deg = new Float32Array(N), tied = nodes.map(() => []);
   // A tie nobody made (a note says another's name) counts for less than a link: in how large a note is, and in how it pulls.
@@ -46,6 +78,24 @@ async function begin() {
   });
   const first = layLands(nodes, lands, landOf, weight);
   const stays = asItWas(kept, first); // how much of it lay somewhere before, 0 to 1
+  // Apply hand-moved land positions from state.json (`atlas.moved`) so manual placements persist even without cache.
+  lands.forEach(l => {
+    const mv = userAtlas.moved[l.id];
+    if (!Array.isArray(mv) || mv.length < 2 || !Number.isFinite(mv[0]) || !Number.isFinite(mv[1])) return;
+    const dx = mv[0] - l.x, dy = mv[1] - l.y;
+    const shift = k => {
+      const x = lands[k];
+      x.x += dx; x.y += dy;
+      for (const i of x.own) { first[2 * i] += dx; first[2 * i + 1] += dy; }
+      for (const c of x.kids) shift(c);
+    };
+    const idx = lands.indexOf(l);
+    if (idx >= 0) shift(idx);
+    const p = l.parent < 0 ? null : lands[l.parent];
+    l.hx = l.x - (p ? p.x : 0);
+    l.hy = l.y - (p ? p.y : 0);
+    l.pinned = true;
+  });
   for (const l of lands) (l.there = 1), (l.lit = false);
   /** Puts everything back where it lay the last time. What is new begins in the middle of its land. */
   function asItWas(kept, place) {
@@ -146,11 +196,15 @@ async function begin() {
   let shutActiveNodes = [];
   function syncShutCache(instant = still.matches) {
     const shutSet = arranged?.shutSet();
+    const hasUserShut = Object.keys(userAtlas.shut).length > 0;
+    const hasAny = hasUserShut || Boolean(shutSet && shutSet.size > 0);
     let changed = false;
     for (let k = 0; k < lands.length; k++) {
       let anc = -1;
-      if (shutSet && shutSet.size > 0) {
-        for (let a = k; a >= 0; a = lands[a].parent) if (shutSet.has(a)) anc = a;
+      if (hasAny) {
+        for (let a = k; a >= 0; a = lands[a].parent) {
+          if ((hasUserShut && userAtlas.shut[lands[a].id]) || (shutSet && shutSet.has(a))) anc = a;
+        }
       }
       shutLandAnc[k] = anc;
       const g = anc === k ? 1 : 0;
@@ -270,11 +324,18 @@ async function begin() {
   }
 
   // ---------- what it looks like ----------
-  let look = null, tint = [], colourEase = null, colourStepAt = 0;
+  let look = null, tint = [], baseHues = [], colourEase = null, colourStepAt = 0;
+  function userHueOfLand(k) {
+    for (let a = k; a >= 0; a = lands[a].parent) {
+      const v = userAtlas.colours[lands[a].id];
+      if (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < look.hues.length) return look.hues[v];
+    }
+    return null;
+  }
   function buildDressBuffers(of) {
     const how = new Float32Array(N * 4), col = new Float32Array(N * 3), top = new Float32Array(N * 3);
     const colour = i => arranged?.colorOfNode(i) || (landOf[i] < 0 ? look.soft : of[landOf[i]]);
-    const topCol = i => (landOf[i] < 0 ? look.soft : arranged?.colorOfLand(landOf[i]) || of[topOf(landOf[i])]);
+    const topCol = i => (landOf[i] < 0 ? look.soft : arranged?.colorOfLand(landOf[i]) || userHueOfLand(landOf[i]) || of[topOf(landOf[i])]);
     for (let i = 0; i < N; i++) {
       how[4 * i] = size[i]; how[4 * i + 1] = KIND[nodes[i].type] || 0;
       col.set(mix(colour(i), look.ink, look.night ? 0.12 : 0.06), 3 * i);
@@ -308,6 +369,11 @@ async function begin() {
       const c = mix(of[l.parent], hue, l.depth === 1 ? 0.10 + 0.10 * (nth % 3) : 0.05);
       of[k] = mix(c, swing > 0 ? look.ink : look.ground, Math.abs(swing) * 0.22);
     });
+    baseHues = of.slice();
+    for (let k = 0; k < lands.length; k++) {
+      const u = userHueOfLand(k);
+      if (u) of[k] = u;
+    }
     if (arranged) {
       for (let k = 0; k < lands.length; k++) {
         const ov = arranged.colorOfLand(k);
@@ -414,6 +480,86 @@ async function begin() {
   let pointer = [-1, -1];
   const X = i => (at[2 * i] - cam.x) * cam.k + W / 2, Y = i => (at[2 * i + 1] - cam.y) * cam.k + H / 2;
   const inWorld = (x, y) => [(x - W / 2) / cam.k + cam.x, (y - H / 2) / cam.k + cam.y];
+  // Combined shut-land helpers (manual `state.json` `atlas.shut` + agent `arranged.shutSet()`).
+  const isLandDirectlyShut = k => Boolean((k >= 0 && lands[k] && userAtlas.shut[lands[k].id]) || arranged?.shutSet().has(k));
+  const shutAncestorOfLand = k => {
+    let found = -1;
+    for (let a = k; a >= 0; a = lands[a].parent) if (isLandDirectlyShut(a)) found = a;
+    return found;
+  };
+  const shutLandOfNode = i => shutAncestorOfLand(landOf[i]);
+  const activeOnlySet = () => {
+    if (arranged?.onlySet()) return arranged.onlySet();
+    if (userOnlyLand >= 0 && userOnlyLand < lands.length) return new Set(membersOf(userOnlyLand));
+    return null;
+  };
+
+  function pushUserStep() {
+    userHistory.push(cloneUser());
+    undoOrder.push('user');
+  }
+
+  function applyUserMovedToSim() {
+    const homes = lands.map((l, k) => {
+      const mv = userAtlas.moved[l.id];
+      const p = l.parent < 0 ? null : lands[l.parent];
+      if (Array.isArray(mv) && mv.length >= 2 && Number.isFinite(mv[0]) && Number.isFinite(mv[1])) {
+        l.pinned = true;
+        return l.parent < 0 ? [mv[0], mv[1]] : [mv[0] - at[2 * (N + l.parent)], mv[1] - at[2 * (N + l.parent) + 1]];
+      }
+      return [l.hx, l.hy];
+    });
+    worker.postMessage({ op: 'homes', homes });
+  }
+
+  const landMenu = createLandMenu({
+    getLook: () => look,
+    getDefaultHue: k => baseHues[k],
+    onOnly: k => {
+      pushUserStep();
+      userOnlyLand = userOnlyLand === k ? -1 : k;
+      if (userOnlyLand >= 0) goLand(userOnlyLand);
+      else { follows = true; goTo(whole_()); }
+      outstanding();
+      sched.wake();
+    },
+    onColour: (k, hueIdx) => {
+      const id = lands[k]?.id;
+      if (!id) return;
+      pushUserStep();
+      if (hueIdx == null) delete userAtlas.colours[id];
+      else userAtlas.colours[id] = hueIdx;
+      dress(true);
+      saveUserAtlas();
+    },
+    onToggleShut: k => {
+      const id = lands[k]?.id;
+      if (!id) return;
+      pushUserStep();
+      if (userAtlas.shut[id]) delete userAtlas.shut[id];
+      else userAtlas.shut[id] = true;
+      syncShutCache(still.matches);
+      outstanding();
+      sched.wake();
+      saveUserAtlas();
+    },
+  });
+
+  function openLandMenuAt(k, x, y, returnFocus = canvas) {
+    if (k < 0 || k >= lands.length) return;
+    const id = lands[k].id;
+    const rawHue = userAtlas.colours[id];
+    landMenu.open({
+      landIdx: k,
+      x,
+      y,
+      isOnly: userOnlyLand === k,
+      isShut: isLandDirectlyShut(k),
+      chosenHue: typeof rawHue === 'number' ? rawHue : null,
+      returnFocus,
+    });
+  }
+
   function noteAt(x, y) {
     let best = -1, least = Infinity;
     const n = near();
@@ -473,10 +619,24 @@ async function begin() {
     drag = null;
     if (d.went) {
       if (d.i >= 0) worker.postMessage({ op: 'drop', i: d.i });
-      else if (d.k >= 0) worker.postMessage({ op: 'landDrop', k: d.k });
+      else if (d.k >= 0) {
+        worker.postMessage({ op: 'landDrop', k: d.k });
+        const l = lands[d.k];
+        if (l) {
+          pushUserStep();
+          const r = v => Math.round(v * 10) / 10;
+          const x = at[2 * (N + d.k)], y = at[2 * (N + d.k) + 1];
+          l.pinned = true;
+          userAtlas.moved[l.id] = [r(x), r(y)];
+          saveUserAtlas();
+        }
+      }
       else if (performance.now() - d.last < 60 && !still.matches) { const [nx, ny] = keepIn(to.x + d.v[0] * 170, to.y + d.v[1] * 170); to.x = nx; to.y = ny; travels = true; } // it goes on a little
     } else if (e.type === 'pointerup') {
-      if (d.k >= 0) goLand(d.k);
+      if (d.k >= 0) {
+        if (isLandDirectlyShut(d.k)) openLandMenuAt(d.k, e.clientX, e.clientY, canvas);
+        else goLand(d.k);
+      }
       else app ? (d.i >= 0 && d.i === chosen ? app.opened(d.i, e.clientX, e.clientY) : app.choose(d.i, e.clientX, e.clientY)) : null;
     }
     under(e.clientX, e.clientY);
@@ -485,11 +645,30 @@ async function begin() {
   canvas.addEventListener('pointerup', up);
   canvas.addEventListener('pointercancel', up);
   canvas.addEventListener('pointerleave', () => { if (!drag && (hover >= 0 || hoverLand >= 0)) { hover = hoverLand = -1; outstanding(); } });
-  canvas.addEventListener('contextmenu', e => { e.preventDefault(); app?.inspect(noteAt(e.clientX, e.clientY), e.clientX, e.clientY); });
+  canvas.addEventListener('contextmenu', e => {
+    e.preventDefault();
+    const i = noteAt(e.clientX, e.clientY);
+    if (i >= 0) { landMenu.close(); return void app?.inspect(i, e.clientX, e.clientY); }
+    const k = landAt(e.clientX, e.clientY);
+    if (k >= 0) return void openLandMenuAt(k, e.clientX, e.clientY, canvas);
+    landMenu.close();
+    app?.inspect(-1, e.clientX, e.clientY);
+  });
   canvas.addEventListener('dblclick', e => {
     const i = noteAt(e.clientX, e.clientY);
     if (i >= 0) return app?.opened(i, e.clientX, e.clientY);
-    if (landAt(e.clientX, e.clientY) < 0) zoomAt(1.9, e.clientX, e.clientY);
+    const k = landAt(e.clientX, e.clientY);
+    if (k >= 0 && isLandDirectlyShut(k)) {
+      pushUserStep();
+      delete userAtlas.shut[lands[k].id];
+      landMenu.close();
+      syncShutCache(still.matches);
+      outstanding();
+      sched.wake();
+      saveUserAtlas();
+      return;
+    }
+    if (k < 0) zoomAt(1.9, e.clientX, e.clientY);
   });
   function keepIn(x, y) {
     let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
@@ -549,11 +728,15 @@ async function begin() {
     }
     sched.wake();
   }
+  let enteredLand = -1, enteredZoom = 0;
   function goLand(k) {
     const f = room();
     mine();
     app?.went();
-    goTo(holdingLands([k], { x: f.x + 24, y: f.y + 24, w: f.w - 48, h: f.h - 48 }, 6, 1.04));
+    const v = holdingLands([k], { x: f.x + 24, y: f.y + 24, w: f.w - 48, h: f.h - 48 }, 6, 1.04);
+    enteredLand = k;
+    enteredZoom = v[2];
+    goTo(v);
   }
 
   // ---------- the way back ----------
@@ -564,12 +747,22 @@ async function begin() {
     if (travels && !slow && clock % 0.12 > 0.03) return;
     const f = room(), mx = f.x + f.w / 2, my = f.y + f.h / 2;
     let k = -1;
-    if (!follows)
+    if (follows) enteredLand = -1;
+    if (!follows) {
       for (let i = 0; i < lands.length; i++) {
         const l = lands[i], half = l.inner * cam.k;
         if (l.name && l.parent === (k < 0 ? -1 : k) && half > Math.min(f.w, f.h) * 0.36 && Math.hypot(X(N + i) - mx, Y(N + i) - my) < half) (k = i), (i = -1);
         if (i < 0) i = k;
       }
+      if (k < 0 && enteredLand >= 0 && lands[enteredLand]?.name) {
+        const reach = Math.max(lands[enteredLand].inner * cam.k * 1.4, 200);
+        if ((travels || cam.k >= enteredZoom * 0.7) && Math.hypot(X(N + enteredLand) - mx, Y(N + enteredLand) - my) < reach) {
+          k = enteredLand;
+        } else if (!travels) {
+          enteredLand = -1;
+        }
+      }
+    }
     if (k === wayNow) return;
     wayNow = k;
     const way = [];
@@ -578,7 +771,28 @@ async function begin() {
       const b = document.createElement('button');
       b.type = 'button'; b.textContent = a < 0 ? 'All' : lands[a].name;
       if (n === all.length - 1) b.setAttribute('aria-current', 'location');
-      b.addEventListener('click', () => { a < 0 ? (h.home(), (follows = true), goTo(whole_())) : goLand(a); canvas.focus({ preventScroll: true }); });
+      b.addEventListener('click', () => {
+        if (a < 0) {
+          if (userOnlyLand >= 0) { pushUserStep(); userOnlyLand = -1; outstanding(); }
+          h.home(); follows = true; goTo(whole_());
+        } else goLand(a);
+        canvas.focus({ preventScroll: true });
+      });
+      if (a >= 0) {
+        b.addEventListener('contextmenu', e => {
+          e.preventDefault();
+          const r = b.getBoundingClientRect();
+          openLandMenuAt(a, r.left, r.bottom + 4, b);
+        });
+        b.addEventListener('keydown', e => {
+          if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
+            e.preventDefault();
+            e.stopPropagation();
+            const r = b.getBoundingClientRect();
+            openLandMenuAt(a, r.left, r.bottom + 4, b);
+          }
+        });
+      }
       return b;
     }));
     wayBack.classList.toggle('on', way.length > 0);
@@ -586,6 +800,36 @@ async function begin() {
     wayBox = way.length ? [wayBack.offsetLeft, wayBack.offsetTop, wayBack.offsetLeft + wayBack.offsetWidth, wayBack.offsetTop + wayBack.offsetHeight] : null;
   }
   const placeWay = () => { const f = app?.free(); if (f) (wayBack.style.left = f.x + 28 + 'px'), (wayBack.style.top = f.y + 26 + 'px'); };
+
+  // Keyboard shortcut to open the land menu when a land is hovered or reached (`ContextMenu` / `Shift+F10`),
+  // and `Escape` to leave `Only this` cleanly.
+  document.addEventListener('keydown', e => {
+    if (landMenu.isOpen()) return;
+    if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
+      const k = hoverLand >= 0 ? hoverLand : wayNow;
+      if (k >= 0) {
+        e.preventDefault();
+        e.stopPropagation();
+        const box = names.boxes.find(b => b[0] === k);
+        const x = box ? (box[1] + box[3]) / 2 : X(N + k);
+        const y = box ? box[4] + 4 : Y(N + k);
+        openLandMenuAt(k, x, y, canvas);
+      }
+    } else if (e.key === 'Escape' && userOnlyLand >= 0 && chosen < 0 && chosenLink < 0) {
+      e.preventDefault();
+      e.stopPropagation();
+      pushUserStep();
+      userOnlyLand = -1;
+      follows = true;
+      goTo(whole_());
+      outstanding();
+      sched.wake();
+    } else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && undoOrder.length) {
+      e.preventDefault();
+      e.stopPropagation();
+      unifiedStepBack();
+    }
+  }, true);
 
   // ---------- a picture ----------
   sched.loop((now, dt) => {
@@ -614,7 +858,7 @@ async function begin() {
     const e = 1 - Math.exp(-dt / (dimGoal > dimNow ? 0.07 : 0.13));
     dimNow = Math.abs(dimGoal - dimNow) < 0.01 ? dimGoal : dimNow + (dimGoal - dimNow) * e;
     const age = clock - born, back = came.on, over = chosenLink >= 0 ? new Set([edges[chosenLink].source, edges[chosenLink].target]) : null;
-    const onlySet = arranged?.onlySet() || null;
+    const onlySet = activeOnlySet();
     // Ease shut/open progress (~0.4 s, instant under reduced motion) and update reusable drawAt only when needed.
     shutEasing = false;
     let shutFinishedOpen = false;
@@ -690,7 +934,10 @@ async function begin() {
       for (const c of lands[k].kids) lands[k].there = Math.max(lands[k].there, lands[c].there);
     }
     const n = near(), f = focus();
-    const frameNotes = arranged ? arranged.notesForFrame(tint, anyShut ? shutProg : null) : [];
+    let frameNotes = arranged ? arranged.notesForFrame(tint, anyShut ? shutProg : null) : [];
+    if (onlySet && frameNotes.length) {
+      frameNotes = frameNotes.filter(x => x.kind !== 'island' || membersOf(x.land).some(i => onlySet.has(i)));
+    }
     const gatheredClose = f < 0 && frameNotes.length ? frameNotes.filter(x => x.kind === 'name' && Array.isArray(x.nodes)).flatMap(x => x.nodes) : [];
     const closeNotes = f >= 0 && tied[f].length <= 14 ? tied[f].map(k => (edges[k].source === f ? edges[k].target : edges[k].source)) : gatheredClose.length <= 14 ? gatheredClose : [];
     draw.frame({ at: activeAt, seen: marks, cam, w: W, h: H, dpr, dim: dimNow, time: clock, focus: f, near: n, any: f >= 0 && !still.matches ? dimNow : 0, many: waysLit * (look.night ? 1 : 2.5), thin: clamp(0.55 + cam.k * 0.5, 0.6, 1.25) });
@@ -797,26 +1044,60 @@ async function begin() {
       sched.wake();
     },
   });
+  function unifiedStepBack() {
+    if (!undoOrder.length) return arranged.stepBack();
+    const kind = undoOrder.pop();
+    if (kind === 'agent') return arranged.stepBack();
+    const prev = userHistory.pop();
+    if (!prev) return false;
+    const movedChanged = JSON.stringify(prev.moved) !== JSON.stringify(userAtlas.moved);
+    const stateChanged = movedChanged ||
+      JSON.stringify(prev.colours) !== JSON.stringify(userAtlas.colours) ||
+      JSON.stringify(prev.shut) !== JSON.stringify(userAtlas.shut);
+    userAtlas = { moved: prev.moved, colours: prev.colours, shut: prev.shut };
+    userOnlyLand = prev.onlyLand;
+    if (movedChanged) applyUserMovedToSim();
+    syncShutCache(still.matches);
+    dress(true);
+    outstanding();
+    if (userOnlyLand < 0) { follows = true; goTo(whole_()); }
+    if (stateChanged) saveUserAtlas();
+    sched.wake();
+    return true;
+  }
+  syncShutCache(true);
+
+  const runDirect = async list => {
+    const res = await arranged.direct(list);
+    if (res.applied > 0) undoOrder.push('agent');
+    return res;
+  };
+
   Object.assign((window.graph ??= {}), came.door, {
     wear: async () => {},
-    direct: list => arranged.direct(list),
+    direct: runDirect,
     log: () => arranged.log(),
-    stepBack: () => arranged.stepBack(),
-    revert: () => arranged.revert(),
+    stepBack: unifiedStepBack,
+    revert: () => { undoOrder.length = 0; userHistory.length = 0; return arranged.revert(); },
     untouched: () => arranged.untouched(),
-    atlas: { nodes, lands, landOf, cam, to, names, size, arranged, get at() { return at; }, get moving() { return moving; }, X, Y, noteAt, landAt },
+    atlas: {
+      nodes, lands, landOf, cam, to, names, size, arranged, landMenu,
+      openLandMenu: (k, x, y) => openLandMenuAt(k, x, y, canvas),
+      userAtlas: () => cloneUser(),
+      get at() { return at; }, get moving() { return moving; }, get travels() { return travels; }, X, Y, noteAt, landAt,
+    },
   });
   addEventListener('message', async ev => {
     const m = ev.data;
     if (ev.source !== window.parent || !m) return;
     if (m.type === 'graph.direct') {
-      const res = await arranged.direct(m.list || []);
+      const res = await runDirect(m.list || []);
       window.parent.postMessage({ type: 'graph.directed', ok: res.ok, applied: res.applied, refused: res.refused }, location.origin);
     }
     if (m.type === 'graph.control' && ['legend', 'revert', 'untouched', 'stepBack', 'late'].includes(m.op)) {
       let ok = true;
       if (m.op === 'late') dress();
-      else if (m.op === 'stepBack') ok = arranged.stepBack();
+      else if (m.op === 'stepBack') ok = unifiedStepBack();
       else if (m.op === 'revert') arranged.revert();
       else if (m.op === 'untouched') arranged.untouched();
       window.parent.postMessage({ type: 'graph.controlled', op: m.op, ok }, location.origin);

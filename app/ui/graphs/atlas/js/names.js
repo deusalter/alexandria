@@ -32,7 +32,7 @@ export function createNames(canvas, { nodes, lands, size, rank, edges = [], land
   }
   const shown = new Float32Array(nodes.length), // how far each title is there, 0 to 1
     landShown = new Float32Array(lands.length),
-    said = lands.map(() => ({ px: 0, dx: NaN, dy: NaN })); // where each land's name stands, from the land's own middle
+    said = lands.map(() => ({ px: 0, dx: NaN, dy: NaN, side: null })); // where each land's name stands, from the land's own middle
   const order = nodes.map((_, i) => i).sort((a, b) => rank[b] - rank[a] || a - b);
   const sprites = new Map();
   const NEW_ONES = 10; // titles written anew in one picture: the others come with the next, and nothing ever waits for them
@@ -132,7 +132,9 @@ export function createNames(canvas, { nodes, lands, size, rank, edges = [], land
       if (!l.depth && l.name && extEdges[i].length > 0) {
         const cx = (left + right) / 2, cy = (topMin + botMax) / 2;
         const counts = { top: 0, bottom: 0, right: 0, left: 0 };
-        for (const [src, dst] of extEdges[i]) {
+        const list = extEdges[i], stride = Math.max(1, Math.floor(list.length / 48));
+        for (let idx = 0; idx < list.length; idx += stride) {
+          const dst = list[idx][1];
           const dx = at[2 * dst] - cx, dy = at[2 * dst + 1] - cy;
           if (Math.abs(dy) >= Math.abs(dx)) {
             if (dy < 0) counts.top++; else counts.bottom++;
@@ -140,13 +142,15 @@ export function createNames(canvas, { nodes, lands, size, rank, edges = [], land
             if (dx > 0) counts.right++; else counts.left++;
           }
         }
+        const prev = said[i].side;
         const sides = [
-          { side: 'top', score: counts.top + 0, x: cx, y: top - shore - (px * 0.55) / k },
-          { side: 'bottom', score: counts.bottom + 0.35, x: cx, y: bot + shore + (px * 0.55) / k },
-          { side: 'right', score: counts.right + 0.85, x: right + shore + w / 2, y: cy },
-          { side: 'left', score: counts.left + 0.85, x: left - shore - w / 2, y: cy },
+          { side: 'top', score: counts.top + (prev === 'top' ? -2.5 : 0), x: cx, y: top - shore - (px * 0.55) / k },
+          { side: 'bottom', score: counts.bottom + 0.35 + (prev === 'bottom' ? -2.5 : 0), x: cx, y: bot + shore + (px * 0.55) / k },
+          { side: 'right', score: counts.right + 0.85 + (prev === 'right' ? -2.5 : 0), x: right + shore + w / 2, y: cy },
+          { side: 'left', score: counts.left + 0.85 + (prev === 'left' ? -2.5 : 0), x: left - shore - w / 2, y: cy },
         ];
         sides.sort((a, b) => a.score - b.score);
+        said[i].side = sides[0].side;
         x = sides[0].x;
         y = sides[0].y;
       }
@@ -269,6 +273,7 @@ export function createNames(canvas, { nodes, lands, size, rank, edges = [], land
             pen.font = `500 ${px}px ${look.faces.note}`;
             const textHalf = Math.ceil(pen.measureText(label).width / 2) + 12;
             const rad = Math.max(24, Math.min(68, Math.max(18 + Math.sqrt(Math.max(1, item.count || 1)) * 4.5, textHalf)));
+            if (x + rad < 0 || x - rad > end || y + rad < 0 || y - rad > h) continue;
             const box = [item.land, x - rad, y - rad, x + rad, y + rad];
             islandBoxes.push(box);
             block(box[1] - 3, box[2] - 3, box[3] + 3, box[4] + 3);
@@ -403,18 +408,27 @@ export function createNames(canvas, { nodes, lands, size, rank, edges = [], land
         const l = lands[k];
         if (!l.name) continue;
         // The largest lands always say who they are; those in them as soon as they are large enough to be looked for.
-        const { px: size_, named, half, x: wx, y: wy } = laying[k], s = said[k], ax = wx - at[2 * (n0 + k)], ay = wy - at[2 * (n0 + k) + 1], ease_ = Number.isNaN(s.dx) ? 1 : 1 - Math.exp(-dt / 0.12);
+        const { px: size_, named, half, x: wx, y: wy, left: wl, right: wr } = laying[k], s = said[k], ax = wx - at[2 * (n0 + k)], ay = wy - at[2 * (n0 + k) + 1], ease_ = Number.isNaN(s.dx) ? 1 : 1 - Math.exp(-dt / 0.12);
         if (Number.isNaN(s.dx)) (s.dx = ax), (s.dy = ay);
         s.dx += (ax - s.dx) * ease_; s.dy += (ay - s.dy) * ease_;
-        if ((Math.abs(ax - s.dx) + Math.abs(ay - s.dy)) * cam.k > 0.3) moving = true;
-        const x = X(n0 + k) + s.dx * cam.k, y = Y(n0 + k) + s.dy * cam.k;
+        const stillDrifting = (Math.abs(ax - s.dx) + Math.abs(ay - s.dy)) * cam.k > 0.35;
+        if (!stillDrifting) { s.dx = ax; s.dy = ay; }
+        let x = X(n0 + k) + s.dx * cam.k, y = Y(n0 + k) + s.dy * cam.k;
         const small = l.depth ? 10.5 : 9; // smaller than this nobody reads it
         let goal = l.there * (named ? 1 : step(small, small + 3.5, size_)) * (1 - step(Math.max(w, h) * 0.62, Math.max(w, h) * 1.05, half));
         if (l.depth === 0) goal = l.there * (1 - step(Math.max(w, h) * 0.75, Math.max(w, h) * 1.3, half));
         landShown[k] = ease(landShown[k], goal, dt, 0.14);
-        const wide = landWide(l, size_ < SMALL) * size_, out = x + wide / 2 < 0 || x - wide / 2 > end || y < -size_ || y > h + size_ || (l.depth > 1 && (x - wide / 2 < 2 || x + wide / 2 > end - 2)); // a small name is there whole or not at all
+        const wide = landWide(l, size_ < SMALL) * size_;
+        // A land title never gets cut by the window edge: slide inwards along the land's own edge if it fits whole, else stay away.
+        const landL = (wl - cam.x) * cam.k + w / 2, landR = (wr - cam.x) * cam.k + w / 2;
+        if (x - wide / 2 < 6 || x + wide / 2 > end - 6) {
+          const minX = Math.max(6 + wide / 2, landL + wide / 2 - 12);
+          const maxX = Math.min(end - 6 - wide / 2, landR - wide / 2 + 12);
+          if (minX <= maxX) x = Math.max(minX, Math.min(maxX, x));
+        }
+        const out = x - wide / 2 < 4 || x + wide / 2 > end - 4 || y - size_ * 0.55 < 4 || y + size_ * 0.55 > h - 4;
         if (!out && !free(x - wide / 2, y - size_ * 0.45, x + wide / 2, y + size_ * 0.45)) { landShown[k] = Math.min(landShown[k], 0.02); continue; }
-        if (landShown[k] !== goal) moving = true;
+        if (!out && goal >= 0.02 && (stillDrifting || landShown[k] !== goal)) moving = true;
         if (landShown[k] < 0.02 || out) continue;
         const on = hoverLand === k;
         pen.globalAlpha = landShown[k] * (on ? 1 : (l.depth ? 0.86 : 0.95) * (1 - 0.45 * dim * (l.lit ? 0 : 1)));
