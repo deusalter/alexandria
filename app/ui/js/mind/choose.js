@@ -1,5 +1,6 @@
 /* Choosing on the page of a note as in one text: from the paragraph you write in on into the next, by keyboard or with
    the mouse, or all of it. The page stays drawn; what you take out, cut, copy or write over is its Markdown, to the letter. */
+import { toast } from '../pieces.js';
 import { linksByName } from './markdown.js';
 import { lettersIn, lettersOf } from './places.js';
 
@@ -263,28 +264,36 @@ export function chooser(page) {
     if (c.keeps) words = words.replace('\n', () => first + c.keeps + '\n');
     page.replace(a, b, words + before + after, a + words.length);
   }
-  function take(c) {
+  function take(c, msg = '') {
     const { src, blocks } = page,
       { from, to } = c;
+    const offerBack = () => {
+      if (msg && page.undo && document.getElementById('toast') && (c.z > c.a || c.all)) {
+        toast(msg, 12000, { label: 'Step back', run: () => page.undo() }, { key: 'sheet-choose' });
+      }
+    };
     if (c.all) {
       // Whole paragraphs leave their place, for others or for none.
       const sign = src.startsWith('\uFEFF') ? '\uFEFF' : '', // it stands before the first words, and is none of them
         [above, below] = [src.slice(sign.length, from), src.slice(to)],
         [up, down] = [/\n*$/.exec(above)[0], /^\n*/.exec(below)[0]],
         [a, b] = [above.slice(0, above.length - up.length), below.slice(down.length)];
-      return page.replace(from, to, '', from, sign + (a && b ? a + (up.length > down.length ? up : down) + b : a ? a + (b ? '' : down) : /^---\s*$/m.test(b.split('\n', 1)[0]) ? '\n' + b : b)); // a line across the page, now the first, begins no properties
+      page.replace(from, to, '', from, sign + (a && b ? a + (up.length > down.length ? up : down) + b : a ? a + (b ? '' : down) : /^---\s*$/m.test(b.split('\n', 1)[0]) ? '\n' + b : b)); // a line across the page, now the first, begins no properties
+      offerBack();
+      return;
     }
     const first = blocks[c.a].start,
       last = blocks[c.z].end,
       lines = src[from - 1] === '\n' || from === first,
       ends = to === last || src[to] === '\n',
       apart = blocks[c.a].kind === blocks[c.z].kind || to === last ? '' : '\n'; // what is left of a quotation does not go on in a list
-    if (lines && ends && from > first) return page.replace(from - 1, to, apart, from - 1); // lines of a list, a quotation, a paragraph
-    if (lines && from === first && (src[to] === '\n' || src[to - 1] === '\n')) return page.replace(from, src[to - 1] === '\n' ? to : to + 1, '', from + LEAD.exec(src.slice(src[to - 1] === '\n' ? to : to + 1))[0].length);
-    if (lines && src[to - 1] === '\n') return page.replace(from, to, apart, from + apart.length + LEAD.exec(src.slice(to))[0].length);
+    if (lines && ends && from > first) { page.replace(from - 1, to, apart, from - 1); offerBack(); return; } // lines of a list, a quotation, a paragraph
+    if (lines && from === first && (src[to] === '\n' || src[to - 1] === '\n')) { page.replace(from, src[to - 1] === '\n' ? to : to + 1, '', from + LEAD.exec(src.slice(src[to - 1] === '\n' ? to : to + 1))[0].length); offerBack(); return; }
+    if (lines && src[to - 1] === '\n') { page.replace(from, to, apart, from + apart.length + LEAD.exec(src.slice(to))[0].length); offerBack(); return; }
     const [before, after, a, b] = mended(c, ''),
       two = (src.slice(0, a) + before).endsWith('$') && (after + src.slice(b)).startsWith('$') ? ' ' : ''; // two formulas stay two
     page.replace(a, b, before + two + after, a + before.length);
+    offerBack();
   }
 
   // ---------- by keyboard ----------
@@ -428,14 +437,14 @@ export function chooser(page) {
       return !(writing = false);
     }
     const c = chosen(),
-      letter = writing && !ctrl && !e.altKey && [...e.key].length === 1,
-      composed = writing && /^(Process|Dead)$/.test(e.key); // the letter comes by itself, into the place made for it
+      letter = !ctrl && !e.altKey && [...e.key].length === 1,
+      composed = /^(Process|Dead)$/.test(e.key); // the letter comes by itself, into the place made for it
     if (!c) return false;
-    if (/^(Delete|Backspace)$/.test(e.key)) take(c);
-    else if (writing && /^Arrow/.test(e.key) && !ctrl && !e.altKey) page.write(/Left|Up/.test(e.key) ? c.words : c.to);
+    if (/^(Delete|Backspace)$/.test(e.key)) take(c, 'Removed.');
+    else if (/^Arrow/.test(e.key) && !ctrl && !e.altKey) page.write(/Left|Up/.test(e.key) ? c.words : c.to);
     else if (letter) over(c, e.key);
     else if (composed) over(c, '');
-    else if (writing && e.key === 'Enter' && !ctrl) over(c, '\n');
+    else if (e.key === 'Enter' && !ctrl && !e.altKey) over(c, '\n');
     else return false;
     writing = false;
     if (!composed) e.preventDefault();
@@ -459,12 +468,14 @@ export function chooser(page) {
     e.clipboardData.setData('text/plain', copy(c));
     e.clipboardData.setData('text/html', drawn.innerHTML);
     e.preventDefault();
-    if (e.type === 'cut') take(c);
+    if (e.type === 'cut') take(c, 'Cut.');
   };
   for (const name of ['copy', 'cut', 'paste']) el.addEventListener(name, clip);
 
   // ---------- with the mouse ----------
-  let dragged = null; // where a press in the paragraph you write in began, until it leaves it
+  let dragged = null, // where a press in the paragraph you write in began, until it leaves it
+    pageDrag = false,
+    dragY = 0;
   const under = e => {
     const p = document.caretPositionFromPoint?.(e.clientX, e.clientY);
     return p && el.contains(p.offsetNode) && !p.offsetNode.closest?.('.sheet-end') ? [p.offsetNode, p.offset] : null;
@@ -474,6 +485,8 @@ export function chooser(page) {
   function down(e) {
     if (e.button) return;
     writing = false;
+    dragY = e.clientY;
+    pageDrag = !page.open && !e.target.closest?.('a, button, input, .md-front');
     dragged = page.open && e.target === page.open.box && !e.shiftKey ? { box: page.open.box, x: e.clientX, y: e.clientY } : null;
     if (!e.shiftKey || !page.open || e.target === page.open.box) return;
     const to = under(e);
@@ -486,7 +499,8 @@ export function chooser(page) {
     choose(from, p.to);
   }
   function move(e) {
-    if (!(e.buttons & 1)) return void (dragged = null);
+    if (!(e.buttons & 1)) { dragged = null; pageDrag = false; return; }
+    dragY = e.clientY;
     if (!dragged) {
       if (!getSelection().isCollapsed && el.contains(getSelection().anchorNode)) page.paint();
       return;
@@ -512,11 +526,26 @@ export function chooser(page) {
     if (v && e.clientY > v.bottom - 30) box.scrollTop += 24;
     else if (v && e.clientY < v.top + 30) box.scrollTop -= 24;
   }
-  const up = () => {
+  const up = e => {
     const s = getSelection();
-    if (dragged && !dragged.box && s.anchorNode && s.focusNode && !el.contains(s.focusNode)) s.extend(el, el.compareDocumentPosition(s.focusNode) & 2 ? first() : page.blocks.length); // let go outside the page
+    const wasPage = pageDrag;
+    const y = e?.clientY ?? dragY;
+    pageDrag = false;
+    if ((wasPage || (dragged && !dragged.box)) && s.anchorNode && s.focusNode) {
+      const box = el.getBoundingClientRect();
+      if (el.contains(s.anchorNode) && !el.contains(s.focusNode)) {
+        const below = y > box.bottom || (!(el.compareDocumentPosition(s.focusNode) & 2) && y >= box.top);
+        s.extend(el, below ? page.blocks.length : first());
+      } else if (!el.contains(s.anchorNode) && el.contains(s.focusNode) && !s.isCollapsed) {
+        const above = el.compareDocumentPosition(s.anchorNode) & 2;
+        s.setBaseAndExtent(el, above ? first() : page.blocks.length, s.focusNode, s.focusOffset);
+      }
+    }
     dragged = null;
-    if (!page.open) snap();
+    if (!page.open) {
+      snap();
+      if (inside() && document.activeElement !== el) el.focus({ preventScroll: true });
+    }
   };
   el.addEventListener('mousedown', down);
   addEventListener('pointermove', move);

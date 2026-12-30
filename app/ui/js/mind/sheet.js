@@ -1,7 +1,7 @@
 /* A page of Markdown you edit where you read it. Everything is drawn except the block under your hands,
    which shows its own source. Only the characters you type change: the rest of the file is kept as it was. */
 import { h } from '../dom.js';
-import { announce } from '../pieces.js';
+import { announce, clearToast } from '../pieces.js';
 import { direct, directionOf, languageOf, speak } from '../script.js';
 import { begun, cellAt, grid, placeIn as placeInTable } from './cells.js';
 import { chooser } from './choose.js';
@@ -496,6 +496,7 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
     }
   }
   function undo(from, to) {
+    clearToast('sheet-choose');
     if (!from.length) return;
     let was = from.pop();
     while (was.src === src && from.length) was = from.pop();
@@ -666,6 +667,7 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
     el,
     close,
     replace,
+    undo: () => { close(); undo(before, after); },
     write: at => write(at),
     paint: () => stale && paint(),
     get src() {

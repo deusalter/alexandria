@@ -85,6 +85,128 @@ try {
     );
     assert.deepEqual(narrowKeys, [], `Settings Keys buttons narrower than 24px: ${narrowKeys.join(', ')}`);
   });
+  await runner.check('choosing across blocks in a note: Backspace, Step back, Ctrl+Z, typing over, Ctrl+C and Ctrl+X keep outside bytes exact', async () => {
+    const KEEP_HEAD = [
+      '---',
+      'by: claude',
+      'status: draft',
+      'tags: [audit, harbour]',
+      '---',
+      '',
+      '## Keep Section',
+      '',
+      '| Instrument | State |',
+      '| --- | --- |',
+      '| Brass quadrant | Oiled |',
+      '',
+      '- [x] Checked low-water datum',
+      '- [ ] Inspect north pier bolts',
+      '',
+      '```js',
+      'const datumShift = 14;',
+      '```',
+      '',
+      'Cross-reference [[Cellar]] and [Harbour Chart](https://example.org/chart).',
+      '',
+    ].join('\n');
+    const DISCARD = [
+      '## Discard Section',
+      '',
+      'First cuttable paragraph with *italics* inside.',
+      '',
+      'Second cuttable paragraph with **bold** words.',
+    ].join('\n');
+    const TAIL = '\n\nFinal closing note stays intact.\n';
+    const FULL = KEEP_HEAD + DISCARD + TAIL;
+    const notePath = path.join(root, 'Audit-Report.md');
+    fs.writeFileSync(notePath, FULL);
+    const onDisk = () => fs.readFileSync(notePath, 'utf8');
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await open('human-memory/n/Audit-Report.md');
+    await page.waitForSelector('.sheet .md-block');
+
+    const dragSpan = async (startText, endText) => {
+      const pts = await page.evaluate(([a, b]) => {
+        const sheet = document.querySelector('.sheet');
+        const findPoint = (needle, atEnd) => {
+          const w = document.createTreeWalker(sheet, NodeFilter.SHOW_TEXT);
+          for (let n = w.nextNode(); n; n = w.nextNode()) {
+            const idx = n.data.indexOf(needle);
+            if (idx < 0) continue;
+            const r = document.createRange();
+            r.setStart(n, idx);
+            r.setEnd(n, idx + needle.length);
+            const rect = r.getBoundingClientRect();
+            return { x: atEnd ? rect.right - 1 : rect.left + 1, y: rect.top + rect.height / 2 };
+          }
+          return null;
+        };
+        return { a: findPoint(a, false), b: findPoint(b, true) };
+      }, [startText, endText]);
+      assert.ok(pts.a && pts.b, `could not locate drag endpoints "${startText}" .. "${endText}"`);
+      await page.mouse.move(pts.a.x, pts.a.y);
+      await page.mouse.down();
+      await page.mouse.move((pts.a.x + pts.b.x) / 2, (pts.a.y + pts.b.y) / 2, { steps: 4 });
+      await page.mouse.move(pts.b.x, pts.b.y, { steps: 4 });
+      await page.mouse.up();
+    };
+
+    // 1. Ctrl+C copies plain Markdown and changes zero bytes
+    await dragSpan('Discard Section', 'words.');
+    const copied = await page.evaluate(() => {
+      const dt = new DataTransfer();
+      document.activeElement.dispatchEvent(new ClipboardEvent('copy', { clipboardData: dt, bubbles: true, cancelable: true }));
+      return dt.getData('text/plain');
+    });
+    assert.equal(copied, DISCARD, 'Ctrl+C must take the exact plain Markdown');
+    assert.equal(onDisk(), FULL, 'Ctrl+C must not alter the note');
+
+    // 2. Backspace removes the chosen blocks while leaving front matter, table, ticks, code block, links and tail byte-for-byte identical
+    const expectedRemoved = KEEP_HEAD + 'Final closing note stays intact.\n';
+    await page.keyboard.press('Backspace');
+    await page.waitForSelector('#toast:not([hidden]) button:has-text("Step back")');
+    await waitForCondition(() => onDisk() === expectedRemoved, 'Backspace did not remove only the chosen span byte-for-byte');
+    assert.equal(onDisk(), expectedRemoved, 'nothing outside the Backspace choice may change by a byte');
+
+    // 3. One Step back brings back the whole piece at once, byte for byte
+    await page.click('#toast button:has-text("Step back")');
+    await waitForCondition(() => onDisk() === FULL, 'Step back did not restore the full note byte-for-byte');
+    assert.equal(onDisk(), FULL, 'Step back restored exact bytes');
+
+    // 4. Backspace again + one Ctrl+Z brings back the whole piece at once, byte for byte
+    await dragSpan('Discard Section', 'words.');
+    await page.keyboard.press('Backspace');
+    await waitForCondition(() => onDisk() === expectedRemoved, 'second Backspace failed');
+    await page.keyboard.press('Control+z');
+    await waitForCondition(() => onDisk() === FULL, 'Ctrl+Z did not restore the full note byte-for-byte');
+    assert.equal(onDisk(), FULL, 'Ctrl+Z restored exact bytes');
+
+    // 5. Ctrl+X takes exact plain Markdown, removes only the chosen span, and Step back restores it byte for byte
+    await page.keyboard.press('Escape');
+    await dragSpan('Discard Section', 'words.');
+    const cutText = await page.evaluate(() => {
+      const dt = new DataTransfer();
+      document.activeElement.dispatchEvent(new ClipboardEvent('cut', { clipboardData: dt, bubbles: true, cancelable: true }));
+      return dt.getData('text/plain');
+    });
+    assert.equal(cutText, DISCARD, 'Ctrl+X must take exact plain Markdown');
+    await page.waitForSelector('#toast:not([hidden]) button:has-text("Step back")');
+    await waitForCondition(() => onDisk() === expectedRemoved, 'Ctrl+X did not save exact remaining bytes');
+    await page.click('#toast button:has-text("Step back")');
+    await waitForCondition(() => onDisk() === FULL, 'Step back after Ctrl+X did not restore exact bytes');
+
+    // 6. Typing over the chosen words (starting with shortcut letter "t") replaces them without triggering theme switch or altering outside bytes
+    const themeBefore = await page.evaluate(() => document.documentElement.dataset.theme);
+    await dragSpan('Discard Section', 'words.');
+    await page.keyboard.type('the tide turned');
+    await page.keyboard.press('Escape');
+    const expectedTyped = KEEP_HEAD + 'the tide turned' + TAIL;
+    await waitForCondition(() => onDisk() === expectedTyped, 'typing over chosen words did not replace exact span');
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), themeBefore, 'typing over chosen words must not trigger theme shortcut');
+    assert.equal(onDisk(), expectedTyped, 'typing over chosen words left every outside byte intact');
+  });
+
   await runner.check('no script error', async () => { assert.deepEqual(errors, []); });
 } finally { await browser?.close(); await srv?.stop(); }
 process.exitCode = runner.finish() ? 1 : 0;
