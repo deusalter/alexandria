@@ -14,6 +14,7 @@ import { h } from './dom.js';
 import { hand } from './hand.js';
 import { menuOpen } from './menu.js';
 import { announce } from './pieces.js';
+import { createBookPageModel } from './places/book-pages-count.js';
 import { readLegend } from './places/graph.js';
 import { invalidateLastNote, lastNoteKnown, lastOpenedNote, peekLastNote, resolveLastNote, stem, toNote } from './mind/folders.js';
 import { go, goPlace, lastChapterOf, lastText, openTarget, readerTarget, redraw, studioTarget } from './router.js';
@@ -155,14 +156,12 @@ export function syncPlaceResumes({ verifyNotes = true, forceNotes = false } = {}
     title: rd.title,
   } : null);
 
-  // Studio: same source as places/studio.js (hidden while already editing that chapter)
+  // Studio: same source as places/studio.js (hidden while already editing that manuscript)
   const st = studioTarget();
   const ms = st?.ms || null;
-  const ch = st?.chapter || null;
   const writingThis = r.surface === 'studio'
     && !!document.querySelector('#main .writing-page:not(.blank-sheet)')
-    && ms && activeManuscriptForStudio()?.id === ms.id
-    && (!ch || !r.arg || String(r.arg).split('/')[1] === String(ch.n).padStart(2, '0'));
+    && ms && activeManuscriptForStudio()?.id === ms.id;
   setPlaceResume(bar, 'studio', st && !writingThis ? {
     href: st.href,
     label: st.label,
@@ -1104,7 +1103,12 @@ function drawReaderRail(host, seq) {
     return;
   }
   const activeTextId = isChapter(state.route?.arg) ? state.route.arg : (store.get('last.' + work.id, null) || (work.anchorTexts || [])[0] || '');
-  const chapters = A.texts.filter(t => t.workId === work.id);
+  const rawChapters = A.texts.filter(t => t.workId === work.id);
+  const byOrder = (work.anchorTexts || []).map(id => A.get(id)).filter(Boolean);
+  const seenChapters = new Set(byOrder.map(t => t.id));
+  const chapters = byOrder.length
+    ? [...byOrder, ...rawChapters.filter(t => !seenChapters.has(t.id))]
+    : rawChapters;
   const allNotes = (A.annotations || []).filter(a => a.workId === work.id);
   const notesList = allNotes.filter(a => a.note && a.note.trim());
   const marksList = allNotes.filter(a => (!a.note || !a.note.trim()) && a.quote && a.quote.trim());
@@ -1156,17 +1160,23 @@ function drawReaderRail(host, seq) {
         if (seq === contextSeq && state.route?.surface === 'reader') drawReaderRail(host, seq);
       }).catch(() => {});
     } else {
+      const usePrint = Boolean(store.get('printPages.' + work.id, false));
+      const livePages = state.place?.work === work.id && typeof state.place?.pageLabelFor === 'function' ? state.place.pageLabelFor : null;
+      const pageModel = !livePages && chapters.length > 1 ? createBookPageModel(work) : null;
       for (const c of chapters) {
         const label = c.title || c.label || c.id;
         const on = c.id === activeTextId;
+        const pg = chapters.length > 1
+          ? (livePages ? livePages({ textId: c.id }) : (usePrint && (c.pageLabel || c.page) ? String(c.pageLabel || c.page) : (pageModel?.hasPages ? String(pageModel.chapterStart(c.id)) : '')))
+          : '';
         list.append(h('a', {
           href: '#reader/' + c.id,
           class: 'rh-item rh-ch' + (on ? ' on' : ''),
           'data-text': c.id,
           'aria-current': on ? 'location' : null,
-          title: label,
+          title: pg ? `${label} · p. ${pg}` : label,
           onclick: (e) => { e.preventDefault(); go('#reader/' + c.id); if (isOverlayMode()) setPeek(false); },
-        }, h('span', { class: 'rh-ch-t' }, label)));
+        }, h('span', { class: 'rh-ch-t' }, label), pg ? h('span', { class: 'rh-ch-p', 'aria-hidden': 'true' }, pg) : null));
       }
     }
   } else if (readerTab === 'notes' || readerTab === 'marks') {

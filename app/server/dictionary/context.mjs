@@ -17,6 +17,7 @@ const TO_PREP_BEFORE = new Set(`went go goes gone came come comes walk walked wa
 const TO_DET_OBJ = new Set(`the a an my your his her its our their thy this that these those it him them us me you thee oneself himself herself themselves myself yourself`.split(' '));
 const TO_OBJ = new Set([...TO_DET_OBJ, ...`in out on off up down through with from by for away back forth together apart`.split(' ')]);
 const PERSON_OBJ = new Set(`me him her us them you thee whom someone somebody`.split(' '));
+const REFLEXIVE = new Set(`myself yourself himself herself itself ourselves yourselves themselves oneself`.split(' '));
 const BE_AUX = new Set(`am is are was were be been being`.split(' '));
 const PASSIVE_AFTER = new Set(`by with for in from to at on of into upon out up off away`.split(' '));
 const CONTRACTIONS_S = new Set(`let's it's he's she's that's there's what's who's where's here's now's how's more's 'tis`.split(' '));
@@ -83,8 +84,11 @@ export function inferPos(word, before, after, can, hasPos) {
   const nextClosesNp = nextPunct || PREPS.has(next) || CONJ.has(next) || MODALS.has(next) || HAVE.has(next) || LINK.has(next) || PRON.has(next) || next === 'to';
   const nextIsNoun = Boolean(next) && !CLOSED.has(next) && hasPos(next, 'n') && !(next.endsWith('ly') && hasPos(next, 'r'));
 
-  // 2. Modals and auxiliaries ("I will ply", "they durst not consort"), including inverted questions
-  // ("What does this word mean in Greek?", "Did the captain propose a plan?").
+  // 2. Modals and auxiliaries ("I will ply", "they durst not consort"), including modal + adverb + verb
+  // ("I would fain return", "will oftenest leave") and inverted questions ("What does this word mean in Greek?").
+  if (!hasComma && MODALS.has(prev) && can.has('adverb') && !can.has('verb') && next && !CLOSED.has(next) && hasPos(next, 'v')) {
+    return { pos: 'adverb', sure: true };
+  }
   if (!hasComma && MODALS.has(prevBase) && can.has('verb')) {
     return { pos: 'verb', sure: true };
   }
@@ -162,9 +166,27 @@ export function inferPos(word, before, after, can, hasPos) {
     if (nextIsNoun && can.has('adjective')) return { pos: 'adjective', sure: true };
   }
 
-  // 10. Coordinated or comma-separated adjective right before a noun ("hopeless, sallow tribe").
-  if (nextIsNoun && can.has('adjective') && ((hasComma && hasPos(prev, 'a')) || ((prev === 'and' || prev === 'or') && hasPos(prev2, 'a')))) {
+  // 10. Coordinated or comma-separated adjective ("hopeless, sallow tribe", "as vigorous and brave as it was sweet").
+  if (can.has('adjective') && ((nextIsNoun && hasComma && hasPos(prev, 'a')) || (!hasComma && (prev === 'and' || prev === 'or') && hasPos(prev2, 'a') && (nextIsNoun || nextClosesNp)))) {
     return { pos: 'adjective', sure: true };
+  }
+  if (!hasComma && can.has('adjective') && (prev === 'as' || prev === 'so') && (next === 'as' || next === 'that')) {
+    return { pos: 'adjective', sure: true };
+  }
+
+  // 11. Adverbial rate phrase after a measure/verb without a determiner ("33 miles per diem", "paid per diem").
+  if (!hasComma && can.has('adverb') && can.has('noun') && w.includes(' ') && prev && !DET.has(prev) && !PREPS.has(prev)) {
+    return { pos: 'adverb', sure: true };
+  }
+
+  // 12. Past-tense/participle verb after a clause subject or before passive "by" ("where Michael wrought Vengeance", "disseminated by messengers").
+  if (can.has('verb') && !DET.has(prev) && !PREPS.has(prev) && !DEGREE.has(prev)) {
+    if (next === 'by' && /(?:ed|en|'d)$/.test(w)) return { pos: 'verb', sure: false };
+    const rawBefore = clean(before).trimEnd();
+    const prevCap = /\b[A-Z][a-z]{2,}$/.test(rawBefore);
+    if (!hasComma && prev && !CONJ.has(prev) && (prevCap || hasPos(prev, 'n')) && next && !nextPunct && !PREPS.has(next) && !CONJ.has(next) && (hasPos(next, 'n') || DET.has(next) || PRON.has(next))) {
+      return { pos: 'verb', sure: false };
+    }
   }
 
   return { pos: null, sure: false };
@@ -216,12 +238,15 @@ export function afterFrame(after, hasPos) {
   if (w0 === 'that' && words[1]) {
     return 'that-clause';
   }
-  // Person object ("me/him/us/them/you" or capitalized name) + "that" / "to <verb>" / bare person
+  // Reflexive object ("demean themselves", "betook himself").
+  if (REFLEXIVE.has(w0)) return 'reflexive';
+  // Person object ("me/him/us/them/you" or capitalized name) + "that" / "to <verb>" / bare verb ("bade me err") / bare person
   const isPerson = PERSON_OBJ.has(w0) || (/^[A-Z][a-z]+$/.test(words[0]) && !CLOSED.has(w0));
   if (isPerson) {
     if (w1 === 'that' && words[2]) return 'person-that';
     if (w1 === 'to' && w2 && !DET.has(w2) && !PERSON_OBJ.has(w2) && hasPos(w2, 'v')) return 'person-to-verb';
     if ((w1 === 'not' || w1 === 'never') && w2 === 'to' && words[3] && hasPos(words[3].toLowerCase(), 'v')) return 'person-to-verb';
+    if (w1 && !CLOSED.has(w1) && !DET.has(w1) && hasPos(w1, 'v')) return 'person-bare-verb';
     if (PERSON_OBJ.has(w0)) return 'person';
   }
   // Determiner + noun object ("a toast", "the Sabbath", "no harm")

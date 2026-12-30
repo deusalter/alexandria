@@ -21,7 +21,6 @@ import { askServer } from '../stream.js';
 import { mount as openStudio } from '../../studio/index.js';
 import { hasUnsavedPlans, mountFolderHome } from '../../studio/home.js';
 import { mountTable } from '../../studio/table.js';
-import { clearTableTyping, hasTableTyping } from '../../studio/table-plan.js';
 import { mountProjects } from '../../studio/projects.js';
 import { awaited } from '../../studio/sheet.js';
 import '../project-rules.js';
@@ -239,10 +238,9 @@ export function mount(main, route, shell) {
   if (now) { clearTimeout(now.leaving); main.append(now.host); }
   const at = route.query.get('at') || route.query.get('line');
   const restoringAt = Boolean(route.restored && route.state && typeof route.state.at === 'number');
-  if (wantOther) clearTableTyping();
   if (!wantOther && now && now.studio.view && !at && !restoringAt && (now.arg === route.arg || (!route.arg && now.studio.id))) { now.studio.again(); if (now.studio.drawer) emit('studio:drawer', now.studio.drawer); }
   else if (!wantOther && now && now.studio.view && now.studio.show(route)) { now.arg = route.arg; if (now.studio.drawer) emit('studio:drawer', now.studio.drawer); }
-  else if (!wantOther && parked && !parked.mutated && !hasTableTyping() && parked.id === wantId && parked.studio.view) {
+  else if (!wantOther && parked && !parked.mutated && parked.id === wantId && parked.studio.view) {
     // Returning from Dashboard to Write for the same manuscript: unpark the living editor immediately.
     const coming = parked;
     const deskSeed = now?.studio?.snapshotDesk?.() || null;
@@ -283,7 +281,7 @@ export function mount(main, route, shell) {
       syncedDoc = null;
       syncedTitle = null;
     } else {
-      if (!wantOther && !hasTableTyping() && now?.studio?.table && now.studio.id === wantId) {
+      if (!wantOther && now?.studio?.table && now.studio.id === wantId) {
         initialDraft = now.studio.snapshotDraft?.() || null;
       }
       dropParked();
@@ -337,7 +335,7 @@ export function mount(main, route, shell) {
     snapshot: () => it.studio?.snapshot?.() || null,
     /** Another light, theme or arrangement, and the same manuscript: drawn again where it stands. Whether it could be. */
     again() { const { surface, arg } = state.route; if (now !== it || surface !== 'studio' || !(it.studio.view || it.studio.beginning || it.studio.home || it.studio.projects || it.studio.table) || (arg && arg !== it.arg)) return false; it.studio.again(); return true; },
-    destroy() { if (!it.studio.table) clearTableTyping(); it.studio.leave?.(); if (it.studio.draft && !it.studio.draft.settled()) here(); document.body.classList.remove('only-page'); it.leaving = setTimeout(() => { if (now === it) close(); }); },
+    destroy() { it.studio.leave?.(); if (it.studio.draft && !it.studio.draft.settled()) here(); document.body.classList.remove('only-page'); it.leaving = setTimeout(() => { if (now === it) close(); }); },
   };
 }
 function close({ keepParked = false } = {}) {

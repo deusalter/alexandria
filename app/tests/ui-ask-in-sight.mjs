@@ -52,6 +52,7 @@ checks.push(() => check('only words you chose go with an errand, not the sentenc
   const { p } = await open();
   for (const chosen of [true, false]) {
     await put(p, 'Line 2', chosen); await asks(p, 'Why'); await answerOnce(p); await p.press('.dl-line', 'Enter'); await p.click('.dl-errand'); equal(await p.getAttribute('.dl-slip .sl-what', 'aria-label'), 'Reads The Salt Road', 'your draft, unless you say something else');
+    await p.click('.dl-slip .sl-what'); await p.click('.menu-list >> text=The Salt Road'); equal(await p.locator('.dl-slip').count(), 1, 'choosing from the slip menu keeps Ask open');
     await p.click('.dl-slip .sl-what'); await p.click('text=Some books…'); await p.waitForFunction(() => location.hash === '#errands/new');
     equal(await p.evaluate(async () => { const { question, anchor, works } = (await import('/ui/js/errands.js')).carried; return [question, anchor?.quote ?? null, works.length]; }), ['Why', chosen ? 'Line 2' : null, 1], chosen ? 'the words chosen' : 'nothing chosen');
     await p.goBack(); await p.waitForFunction(() => window.AX?.state.page?.view);

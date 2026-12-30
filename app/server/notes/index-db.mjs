@@ -371,6 +371,117 @@ async function isTakenIn(archiveDir, entry, pendingFiles) {
   return true;
 }
 
+/**
+ * Fast incremental watcher sync for a small batch of externally modified/created
+ * regular files when the index is already fully synced. Falls back to false (full
+ * syncNoteIndex) for directories, deletions/renames, symlinks, new folders, or any
+ * case/concurrency ambiguity.
+ */
+async function syncWatchedFiles(archiveDir, entry, pendingFiles) {
+  const key = path.resolve(archiveDir);
+  const db = entry.db;
+  if (!db || !entry.lastSyncMs || !isFullSyncDone(db)) return false;
+  if (db.prepare("SELECT 1 FROM meta WHERE key = 'links_due'").get()) return false;
+
+  const root = notesRootDir(archiveDir);
+  const byPath = db.prepare(
+    'SELECT mtime_ms, size, stem_lower, name_lower, ext, kind, aliases_json, headings_json, blocks_json FROM files WHERE path = ?'
+  );
+  const isFolder = db.prepare('SELECT 1 FROM folders WHERE path = ?');
+
+  const toParse = [];
+  const newFiles = [];
+  const siblingCache = new Map();
+  let peers = null;
+
+  for (const rel of pendingFiles) {
+    if (!rel || rel.split('/').some((seg) => !seg || seg.startsWith('.')) || rel.endsWith('.tmp')) return false;
+    let abs;
+    try {
+      abs = safeResolve(root, rel);
+    } catch {
+      return false;
+    }
+    if (isFolder.get(rel)) return false;
+    const prev = byPath.get(rel);
+    let st = null;
+    try {
+      st = await fsp.lstat(abs);
+    } catch (err) {
+      if (err?.code === 'ENOENT') {
+        if (prev) return false;
+        continue;
+      }
+      return false;
+    }
+    if (st.isDirectory() || st.isSymbolicLink() || !st.isFile()) return false;
+
+    const mtimeMs = Math.round(st.mtimeMs);
+    if (prev && prev.mtime_ms === mtimeMs && prev.size === st.size) continue;
+
+    const real = await fsp.realpath(abs).catch(() => '');
+    if (!isCalled(real, rel)) return false;
+
+    const dir = path.posix.dirname(rel) === '.' ? '' : path.posix.dirname(rel);
+    if (dir && !isFolder.get(dir)) return false;
+
+    const name = path.posix.basename(rel);
+    if (isSyncTempFile(name) || detectCloudPlaceholder(name, st)) continue;
+    if (!prev) {
+      const parentAbs = path.dirname(abs);
+      let sibs = siblingCache.get(parentAbs);
+      if (!sibs) {
+        try {
+          sibs = (await fsp.readdir(parentAbs, { withFileTypes: true })).filter((e) => e.isFile()).map((e) => e.name);
+        } catch {
+          return false;
+        }
+        siblingCache.set(parentAbs, sibs);
+      }
+      peers ??= await knownComputerNames(archiveDir);
+      if (await copyOfNoteOnDisk(archiveDir, parentAbs, name, sibs, { peers, relPrefix: dir })) continue;
+      newFiles.push({ path: rel, absPath: abs, mtimeMs, size: st.size });
+    }
+    toParse.push({ path: rel, absPath: abs, mtimeMs, size: st.size, prev: prev || null });
+  }
+
+  if (toParse.length === 0) return true;
+
+  if (isMainThread && newFiles.length > 0) {
+    const ok = await enqueueArchiveOp(archiveDir, async () => {
+      if (dbCache.get(key) !== entry || entry.db !== db) return false;
+      await lookForYours(archiveDir, root, newFiles);
+      return true;
+    });
+    if (!ok) return false;
+  }
+
+  const parsed = await parseAll(toParse, Math.min(4, toParse.length));
+  if (parsed.length !== toParse.length) return false;
+
+  const prevByPath = new Map(toParse.map((f) => [f.path, f.prev]));
+  const gen = getArchiveWriteGen(archiveDir);
+  return enqueueArchiveOp(archiveDir, async () => {
+    if (dbCache.get(key) !== entry || entry.db !== db) return false;
+    const still = [];
+    for (const rec of parsed) {
+      const now = byPath.get(rec.path);
+      const was = prevByPath.get(rec.path);
+      if (now?.mtime_ms !== was?.mtime_ms || now?.size !== was?.size) continue;
+      if (gen !== getArchiveWriteGen(archiveDir)) {
+        const st = await fsp.lstat(safeResolve(root, rec.path)).catch(() => null);
+        if (!st || !st.isFile() || Math.round(st.mtimeMs) !== rec.mtime_ms || st.size !== rec.size) return false;
+      }
+      still.push(rec);
+    }
+    if (still.length > 0) {
+      takeIn(archiveDir, db, { recs: still, gone: [], every: false });
+    }
+    entry.lastSyncMs = Date.now();
+    return true;
+  });
+}
+
 /** Looks through all notes, or, given a few `files`, only when one of them is not in the index yet. */
 function triggerWatcherSync(archiveDir, key, entry, files = null) {
   const latest = dbCache.get(key);
@@ -381,7 +492,10 @@ function triggerWatcherSync(archiveDir, key, entry, files = null) {
   }
   latest.watchDirty = false;
   latest.bgSync = (async () => {
-    if (files && latest.lastSyncMs && await enqueueArchiveOp(archiveDir, () => isTakenIn(archiveDir, latest, files)).catch(() => false)) return null;
+    if (files && latest.lastSyncMs) {
+      if (await enqueueArchiveOp(archiveDir, () => isTakenIn(archiveDir, latest, files)).catch(() => false)) return null;
+      if (await enqueueArchiveOp(archiveDir, () => syncWatchedFiles(archiveDir, latest, files), lookQueues).catch(() => false)) return null;
+    }
     const began = Date.now();
     try {
       return await syncNoteIndex(archiveDir);
@@ -1642,11 +1756,14 @@ const TAKEN_AT_ONCE = 50; // so many files at a time, and what you write comes i
 function takeIn(archiveDir, db, { recs, gone, every }) {
   if (recs.length === 0 && gone.length === 0) return;
   const leafKeys = new Set();
-  const prevMetaStmt = db.prepare('SELECT stem_lower, name_lower, aliases_json FROM files WHERE path = ?');
+  const prevMetaStmt = db.prepare('SELECT stem_lower, name_lower, ext, kind, aliases_json, headings_json, blocks_json FROM files WHERE path = ?');
+  const prevRows = !every && gone.length === 0 && recs.length <= MANY_FILES ? new Map() : null;
   if (!every) {
     for (const p of gone) collectLeafKeysForRow(prevMetaStmt.get(p), leafKeys);
     for (const rec of recs) {
-      collectLeafKeysForRow(prevMetaStmt.get(rec.path), leafKeys);
+      const prev = prevMetaStmt.get(rec.path);
+      if (prevRows) prevRows.set(rec.path, prev || null);
+      collectLeafKeysForRow(prev, leafKeys);
       collectLeafKeysForRow(rec, leafKeys);
     }
   }
@@ -1655,7 +1772,11 @@ function takeIn(archiveDir, db, { recs, gone, every }) {
   try {
     for (const p of gone) deleteFileFromDb(stmts, p);
     for (const rec of recs) writeFileRecordToDb(db, stmts, rec);
-    invalidateCachedLookup(archiveDir);
+    if (prevRows) {
+      for (const rec of recs) patchCachedLookup(archiveDir, prevRows.get(rec.path), rec);
+    } else {
+      invalidateCachedLookup(archiveDir);
+    }
     if (every) resolveLinksInDb(archiveDir, db, stmts, null);
     else {
       const sources = recs.map((rec) => rec.path);
@@ -1818,7 +1939,9 @@ function patchCachedLookup(archiveDir, prevRow, rec) {
   lookup.byPathLower.set(asKey(rec.path), rec.path);
   if (rec.kind === 'markdown') {
     const noExt = rec.ext ? rec.path.slice(0, -rec.ext.length) : rec.path;
-    lookup.byPathNoExtLower.set(asKey(noExt), rec.path);
+    if (rec.ext === '.md' || !lookup.byPathNoExtLower.has(asKey(noExt))) {
+      lookup.byPathNoExtLower.set(asKey(noExt), rec.path);
+    }
     addToLookupMap(lookup.byStemLower, rec.stem_lower, rec.path);
     for (const a of rec.aliases || []) {
       const al = asKey(String(a || '').trim());

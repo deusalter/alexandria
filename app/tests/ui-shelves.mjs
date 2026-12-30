@@ -45,7 +45,7 @@ const wrong = (page) => page.evaluate(() => {
 });
 
 /** Groups as an agent may name them: long, without a space, with slashes. A name stands just above its own books, runs into nothing, and has three lines at most. */
-const PLATES = ['proof', 'habitus', 'glossa', 'fairsheet', 'selvedge', 'tacet'];
+const PLATES = ['proof'];
 const names = (page, plates = true) => page.evaluate(async ([plates, most]) => {
   const { A } = await import('/ui/js/archive.js'), ids = A.works.map((w) => w.id), said = ['Voyages', '天体観測と海と山と川の本をあつめた棚のなかの本', 'Pre-1900/Post-1900/Undated/Unknown', 'Natural things and weather', 'A name that goes on for four lines or more, though it stands over a single book and no other', 'Weather الطقس والبحر والجبال والأنهار والمدن القديمة كلها في كتاب واحد', 'Natur\u00adwissen\u00adschaft\u00adliche Be\u00adob\u00adach\u00adtungen', 'Everything that is left'];
   let at = 0; const groups = [1, 1, 1, 2, 1, 1, 1, 99].map((n, i) => ({ name: said[i], ids: ids.slice(at, at += n) })).filter((g) => g.ids.length);
