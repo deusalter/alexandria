@@ -45,6 +45,15 @@ import { removedFrom } from './removed.mjs';
 import { RULES_REL, settleRules } from './rules.mjs';
 import { ARCHIVE_META_REL, initArchiveSettingsMark, localMarkerKey } from './archive-meta.mjs';
 import { initKnownFolders, isFileHeldArrived, noteOwnAppFile } from './folder-arrival.mjs';
+import {
+  acknowledgeLocalFileChange,
+  checkIdenticalPairReady,
+  clearIdenticalHold,
+  dirEntrySignature,
+  pruneIdenticalPairs,
+  recordRetiredIdentical,
+  recoverMissingRetiredCopies,
+} from './identical-hold.mjs';
 import { clearSyncInstance, noteSyncInstance } from './shared.mjs';
 import { ensureSharedNotesClosedOnce } from '../notes/privacy.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
@@ -476,13 +485,21 @@ export async function reconcileSyncArchive(
     cacheCleaned = await cleanCacheConflictCopies(base);
   }
 
+  // Safety net: if a copy retired by an earlier automatic pass has words now absent from every
+  // active file, conflict copy, and kept version on this computer, restore it before scanning.
+  const recoveredCopies = await recoverMissingRetiredCopies(base).catch(() => []);
+  const effectiveForce = force || recoveredCopies.length > 0;
+
   // Fast path: when nothing changed since the last pass (watcher has not invalidated snapshot,
   // all directory mtimes match, and any active conflict files still have identical mtime/size),
   // answer from the last pass in < 1 ms while refreshing live peers.
   const monitorState = syncMonitors.get(archiveKey(base));
-  if (!force && !cleanCache && monitorState && monitorState.lastSnapshot) {
+  if (!effectiveForce && !cleanCache && monitorState && monitorState.lastSnapshot) {
     const snap = monitorState.lastSnapshot;
-    let unchanged = snap.incompleteCount === 0 && (snap.autoMerge || !autoMerge);
+    let unchanged =
+      snap.incompleteCount === 0 &&
+      (snap.pendingIdenticalCount || 0) === 0 &&
+      (snap.autoMerge || !autoMerge);
     if (unchanged) {
       for (const [dirAbs, prevMtime] of snap.dirMtimes) {
         const st = await safeStat(dirAbs);
@@ -527,7 +544,9 @@ export async function reconcileSyncArchive(
   const incomplete = [];
   const nameIssues = [];
   let autoMerged = 0;
+  let pendingIdenticalCount = 0;
   const mergedRelPaths = [];
+  const seenIdenticalKeys = new Set();
 
   const seenConflictIds = new Set();
   let sliceSteps = 0;
@@ -548,6 +567,7 @@ export async function reconcileSyncArchive(
     const fileEntries = entries.filter((e) => e.isFile());
     const dirEntries = entries.filter((e) => e.isDirectory());
     const siblingFileNames = fileEntries.map((e) => e.name);
+    const dirSig = dirEntrySignature(entries);
 
     // 1. Detect case-only and Unicode NFC/NFD name collisions among siblings in this directory.
     const groups = new Map();
@@ -605,14 +625,51 @@ export async function reconcileSyncArchive(
           incomplete.push({ relPath: badRel, openRoute: classifyArchiveFile(badRel).openRoute, reason: 'Incomplete file in name collision.' });
           continue;
         }
-        if (infoA.buf && infoB.buf && sha256Hex(infoA.buf) === sha256Hex(infoB.buf) && autoMerge) {
-          // Identical bytes under NFC vs NFD (or case duplicate): move non-preferred copy to .trash/.
-          if (!(await areSameFile(absA, absB))) {
-            await moveToTrash(base, absB).catch(() => {});
-            autoMerged += 1;
-            mergedRelPaths.push(relA);
+        const shaA = infoA.buf ? sha256Hex(infoA.buf) : null;
+        const shaB = infoB.buf ? sha256Hex(infoB.buf) : null;
+        if (shaA && shaB && shaA === shaB) {
+          // Identical bytes under NFC vs NFD (or case duplicate): hidden at once, retired only after
+          // staying identical and quiet across two passes with no folder changes in between.
+          if (await areSameFile(absA, absB)) {
             continue;
           }
+          const pairKey = `twin|${relA}|${relB}`;
+          seenIdenticalKeys.add(pairKey);
+          if (autoMerge) {
+            const readyRes = await checkIdenticalPairReady(base, {
+              pairKey,
+              primaryAbs: absA,
+              copyAbs: absB,
+              primaryStat: infoA.stat,
+              copyStat: infoB.stat,
+              hash: shaA,
+              dirSignature: dirSig,
+            });
+            if (readyRes.ready) {
+              const moved = await moveToTrash(base, absB).catch(() => null);
+              if (moved) {
+                const trashPath = typeof moved === 'string' ? moved : moved.trashPath;
+                if (trashPath) {
+                  await recordRetiredIdentical(base, {
+                    primaryRel: relA,
+                    copyRel: relB,
+                    hash: shaA,
+                    trashRel: path.relative(base, trashPath).replace(/\\/g, '/'),
+                    domain: classifyArchiveFile(relA).domain,
+                    bytes: infoB.buf.length,
+                    kind: 'name-collision',
+                  }).catch(() => {});
+                }
+                autoMerged += 1;
+                mergedRelPaths.push(relA);
+              }
+            } else {
+              pendingIdenticalCount += 1;
+              if (infoA.stat) conflictFileStats.set(absA, { mtimeMs: infoA.stat.mtimeMs, size: infoA.stat.size });
+              if (infoB.stat) conflictFileStats.set(absB, { mtimeMs: infoB.stat.mtimeMs, size: infoB.stat.size });
+            }
+          }
+          continue;
         }
 
         const cls = classifyArchiveFile(relA);
@@ -753,17 +810,6 @@ export async function reconcileSyncArchive(
 
         const conflictInfo = await inspectFileIntegrity(fullPath, name, st);
         if (conflictInfo.status === 'missing') continue; // put away since, with another one
-        // What agents made is settled without a question (`made.mjs`).
-        if (madeOf(primaryRel) && conflictInfo.status === 'ok' && (autoMerge || conflictInfo.binary)) {
-          const done = await settleMade(base, primaryRel, { copyAbs: fullPath }).catch(() => false);
-          if (done && !conflictInfo.binary) {
-            fileCheckCache.delete(primaryRel);
-            autoMerged += 1;
-            mergedRelPaths.push(primaryRel);
-          }
-          if (done === false) incomplete.push({ relPath, openRoute: cls.openRoute, reason: 'File is busy or unavailable while syncing.' });
-          if (done !== null) continue;
-        }
         if (conflictInfo.status === 'incomplete') {
           incomplete.push({ relPath, openRoute: classifyArchiveFile(relPath).openRoute, reason: conflictInfo.reason });
           continue;
@@ -777,18 +823,70 @@ export async function reconcileSyncArchive(
           continue;
         }
 
-        // Identical duplicate copy from a noisy sync tool -> safely retire copy to .trash/.
+        const madeKind = madeOf(primaryRel)?.kind || null;
+        const isPairedPicture =
+          madeKind === 'picture' &&
+          Boolean(await safeStat(fullPath.replace(/\.jpg$/i, '.json')));
+
+        // Identical duplicate copy: hide at once, but move to `.trash/` only after both files
+        // keep the same bytes and times across two passes and the quiet hold with no folder changes.
         if (
+          !isPairedPicture &&
           primaryInfo &&
           primaryInfo.buf &&
           conflictInfo.buf &&
-          sha256Hex(primaryInfo.buf) === sha256Hex(conflictInfo.buf) &&
-          autoMerge
+          sha256Hex(primaryInfo.buf) === sha256Hex(conflictInfo.buf)
         ) {
-          await moveToTrash(base, fullPath).catch(() => {});
-          autoMerged += 1;
-          mergedRelPaths.push(primaryRel);
+          const hash = sha256Hex(conflictInfo.buf);
+          const pairKey = `copy|${primaryRel}|${relPath}`;
+          seenIdenticalKeys.add(pairKey);
+          if (autoMerge) {
+            const readyRes = await checkIdenticalPairReady(base, {
+              pairKey,
+              primaryAbs,
+              copyAbs: fullPath,
+              primaryStat,
+              copyStat: st,
+              hash,
+              dirSignature: dirSig,
+            });
+            if (readyRes.ready) {
+              const moved = await moveToTrash(base, fullPath).catch(() => null);
+              if (moved) {
+                const trashPath = typeof moved === 'string' ? moved : moved.trashPath;
+                if (trashPath) {
+                  await recordRetiredIdentical(base, {
+                    primaryRel,
+                    copyRel: relPath,
+                    hash,
+                    trashRel: path.relative(base, trashPath).replace(/\\/g, '/'),
+                    domain: cls.domain,
+                    bytes: conflictInfo.buf.length,
+                    kind: 'file-copy',
+                  }).catch(() => {});
+                }
+                autoMerged += 1;
+                mergedRelPaths.push(primaryRel);
+              }
+            } else {
+              pendingIdenticalCount += 1;
+              if (primaryStat) conflictFileStats.set(primaryAbs, { mtimeMs: primaryStat.mtimeMs, size: primaryStat.size });
+              if (st) conflictFileStats.set(fullPath, { mtimeMs: st.mtimeMs, size: st.size });
+            }
+          }
           continue;
+        }
+
+        // What agents made is settled without a question (`made.mjs`).
+        if (madeKind && conflictInfo.status === 'ok' && (autoMerge || conflictInfo.binary)) {
+          const done = await settleMade(base, primaryRel, { copyAbs: fullPath }).catch(() => false);
+          if (done && !conflictInfo.binary) {
+            fileCheckCache.delete(primaryRel);
+            autoMerged += 1;
+            mergedRelPaths.push(primaryRel);
+          }
+          if (done === false) incomplete.push({ relPath, openRoute: cls.openRoute, reason: 'File is busy or unavailable while syncing.' });
+          if (done !== null) continue;
         }
 
         // Smart merge for `state.json` conflict copies (never resurrects stepped-back arrangements).
@@ -998,6 +1096,7 @@ export async function reconcileSyncArchive(
   }
 
   conflicts.sort((a, b) => a.relPath.localeCompare(b.relPath, 'en') || a.id.localeCompare(b.id, 'en'));
+  pruneIdenticalPairs(base, seenIdenticalKeys);
 
   await initKnownFolders(base).catch(() => {});
   await ensureSharedNotesClosedOnce(base).catch(() => false);
@@ -1039,6 +1138,7 @@ export async function reconcileSyncArchive(
       dirMtimes: visitedDirMtimes,
       conflictFileStats,
       incompleteCount: incomplete.length,
+      pendingIdenticalCount,
       autoMerge,
       status: summary,
       conflicts,
@@ -1469,6 +1569,7 @@ async function settleConflict(base, item, body, choice) {
     }
   }
 
+  await acknowledgeLocalFileChange(base, detail.relPath).catch(() => {});
   invalidateSyncCache(base);
   const after = await reconcileSyncArchive(base, { autoMerge: false, cleanCache: false, force: true });
   return {
@@ -1650,6 +1751,7 @@ export async function stopSyncMonitor(archiveDir) {
   }
   syncMonitors.delete(key);
   clearSyncInstance(base, state.instanceId);
+  clearIdenticalHold(base);
   archiveFileCheckCaches.delete(key);
   await Promise.all([state.readyPromise, state.saying]);
   await removePeerHeartbeat(base, { instanceId: state.instanceId });

@@ -13,6 +13,7 @@ import { detectGitConflictMarkers, unwrapConflictFilename } from './names.mjs';
 import { knownComputerNames } from './pages.mjs';
 import { writeArchiveSettingsMark } from './archive-meta.mjs';
 import { inspectRulesSig, noteOwnRulesWrite } from './folder-arrival.mjs';
+import { getIdenticalCopyQuietMs } from './identical-hold.mjs';
 
 export const RULES_REL = 'privacy/exclusions.json';
 const NAME = path.posix.basename(RULES_REL);
@@ -149,10 +150,12 @@ async function readAll(archiveDir) {
   for (const name of names) {
     if (name === NAME || !name.endsWith('.json') || unwrapConflictFilename(name, beside, { allowAmbiguous: true, knownHosts })?.originalName !== NAME) continue;
     try {
-      const other = parsed(await fs.readFile(path.join(dir, name), 'utf8'));
+      const copyPath = path.join(dir, name);
+      const copyText = await fs.readFile(copyPath, 'utf8');
+      const other = parsed(copyText);
       if (!isObject(other)) continue;
       rules = joinRules(rules || {}, other);
-      copies.push(path.join(dir, name));
+      copies.push({ path: copyPath, identicalToPrimary: text !== null && copyText === text });
     } catch {
       // It has not come whole yet; the sync says so.
     }
@@ -172,22 +175,37 @@ export async function readRules(archiveDir, { asWritten = false } = {}) {
 /** Writes one file of all there are, and puts the others away. True when there was something to do. Call it in the lock. */
 export async function settleRules(archiveDir) {
   const { file, rules, copies, two } = await readAll(archiveDir);
-  if (!copies.length && !two) return false;
+  const now = Date.now();
+  const quietMs = getIdenticalCopyQuietMs();
+  const retireable = [];
+  for (const copy of copies) {
+    if (copy.identicalToPrimary) {
+      const st = await fs.stat(copy.path).catch(() => null);
+      const touched = st ? Math.max(st.mtimeMs, st.ctimeMs || 0) : now;
+      if (now - touched < quietMs) continue;
+    }
+    retireable.push(copy.path);
+  }
+  if (!retireable.length && !two) return false;
+  const before = await inspectRulesSig(path.resolve(archiveDir)).catch(() => null);
   await copyToTrash(archiveDir, file).catch(() => {});
   await atomicWriteJson(file, rules);
   await writeArchiveSettingsMark(archiveDir, (rules?.items || []).length).catch(() => {});
-  for (const copy of copies) await moveToTrash(archiveDir, copy);
+  for (const copyPath of retireable) await moveToTrash(archiveDir, copyPath);
+  if (before?.ready) {
+    await noteOwnRulesWrite(archiveDir, before.sig).catch(() => {});
+  }
   return true;
 }
 
 /** Does `work`, which changes the rules, with one file of them: else what you open would be closed again by the other one. */
 export const withRules = (archiveDir, work) =>
   withArchiveLock(archiveDir, 'privacy', async () => {
-    const before = await inspectRulesSig(path.resolve(archiveDir)).catch(() => null);
     // A copy that cannot be put away now still counts at reading.
-    const settled = await settleRules(archiveDir).catch(() => false);
+    await settleRules(archiveDir).catch(() => false);
+    const before = await inspectRulesSig(path.resolve(archiveDir)).catch(() => null);
     const result = await work();
-    if (!settled && before?.ready) {
+    if (before?.ready) {
       await noteOwnRulesWrite(archiveDir, before.sig).catch(() => {});
     }
     return result;

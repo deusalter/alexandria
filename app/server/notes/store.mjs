@@ -73,6 +73,7 @@ import {
   openIfNeededForAppLocked,
 } from './privacy.mjs';
 import { isFileHeldArrived, isFolderHeldArrived, listNotePaths, noteOwnAppFile, noteOwnAppFolder, noteOwnAppPaths } from '../sync/folder-arrival.mjs';
+import { acknowledgeLocalFileChange } from '../sync/identical-hold.mjs';
 import { fieldsIn } from './fields.mjs';
 import { getMachineHistoryTag, hadName } from '../history/engine.mjs';
 import { wasRenamed } from '../history/renamed.mjs';
@@ -1516,6 +1517,7 @@ export async function saveNote(
       await rememberTime(absPath);
     }
 
+    await acknowledgeLocalFileChange(archiveDir, `memory/notes/${normPath}`).catch(() => {});
     await indexSingleFile(archiveDir, normPath, { reResolveAll: false });
     safeNotifyDataIndex(archiveDir, [normPath]);
     return getNote(archiveDir, normPath, { alreadyQueued: true, written: { content, mtimeMs: writtenMs } });
@@ -2387,6 +2389,7 @@ export async function trashPath(
     } else {
       await removeIndexedPaths(archiveDir, [normPath]);
     }
+    await acknowledgeLocalFileChange(archiveDir, `memory/notes/${normPath}`).catch(() => {});
     safeNotifyDataIndex(archiveDir, isDir ? null : [normPath]);
 
     return { trashed: entry };
