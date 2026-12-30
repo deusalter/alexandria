@@ -90,24 +90,50 @@ async function loadStarterMaterial() {
 
 const DRAFT_KEY = 'pharos.draft';
 const QUOTE_KEY = 'pharos.quoted';
-const readDraft = () => {
-  try { const s = sessionStorage.getItem(DRAFT_KEY); if (s) return s; } catch {}
-  return String(store.get(DRAFT_KEY, '') || '');
+const NOTE_PATH_KEY = 'pharos.notePath';
+const NOTE_KEY_KEY = 'pharos.noteKey';
+const NOTE_SAVED_KEY = 'pharos.noteSaved';
+const readK = (key) => {
+  try { const s = sessionStorage.getItem(key); if (s) return s; } catch {}
+  return String(store.get(key, '') || '');
 };
-const writeDraft = (v) => {
+const writeK = (key, v) => {
   const val = String(v || '');
-  try { if (val) sessionStorage.setItem(DRAFT_KEY, val); else sessionStorage.removeItem(DRAFT_KEY); } catch {}
-  store.set(DRAFT_KEY, val || null);
+  try { if (val) sessionStorage.setItem(key, val); else sessionStorage.removeItem(key); } catch {}
+  store.set(key, val || null);
 };
-const readQuoted = () => {
-  try { const s = sessionStorage.getItem(QUOTE_KEY); if (s) return s; } catch {}
-  return String(store.get(QUOTE_KEY, '') || '');
+const readDraft = () => readK(DRAFT_KEY);
+const writeDraft = (v) => writeK(DRAFT_KEY, v);
+const readQuoted = () => readK(QUOTE_KEY);
+const writeQuoted = (v) => writeK(QUOTE_KEY, v);
+const readNotePath = () => readK(NOTE_PATH_KEY);
+const writeNotePath = (v) => writeK(NOTE_PATH_KEY, v);
+const readNoteKey = () => readK(NOTE_KEY_KEY);
+const writeNoteKey = (v) => writeK(NOTE_KEY_KEY, v);
+const readNoteSaved = () => readK(NOTE_SAVED_KEY);
+const writeNoteSaved = (v) => writeK(NOTE_SAVED_KEY, v);
+const ensureNoteKey = () => {
+  let k = readNoteKey();
+  if (!k) {
+    k = `pharos-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    writeNoteKey(k);
+  }
+  return k;
 };
-const writeQuoted = (v) => {
-  const val = String(v || '');
-  try { if (val) sessionStorage.setItem(QUOTE_KEY, val); else sessionStorage.removeItem(QUOTE_KEY); } catch {}
-  store.set(QUOTE_KEY, val || null);
-};
+export function clearPharosNoteSession() {
+  for (const k of [DRAFT_KEY, QUOTE_KEY, NOTE_PATH_KEY, NOTE_KEY_KEY, NOTE_SAVED_KEY, 'pharos.note']) {
+    try { sessionStorage.removeItem(k); } catch {}
+    if (k !== 'pharos.note' && store.get(k, null) !== null) store.set(k, null);
+  }
+}
+
+function composeSheetNote(ownText, quoted, quoteText) {
+  const own = String(ownText || '');
+  if (quoted && quoteText) {
+    return `> "${quoteText}"\n> \u2014 *Moby-Dick*, Loomings${own.trim() ? `\n\n${own}` : ''}`;
+  }
+  return own;
+}
 
 /** Derive a clean note title from the person's own first words (never "Untitled", never the quotation). */
 export function noteTitleFromOwnWords(ownText, fallback = 'Notes on Moby-Dick') {
@@ -137,25 +163,83 @@ async function keepMarkInArchive(quote, mat, isCurrent = () => true) {
   }, { workId: mat?.mobyWorkId || null, isCurrent, defer: true });
 }
 
-async function keepNoteInArchive(rawContent, ownText = '') {
-  if (!String(rawContent || '').trim()) return null;
-  const raw = String(rawContent);
-  const baseTitle = noteTitleFromOwnWords(ownText);
-  let res = null;
-  for (let n = 1; n <= 20; n++) {
-    const title = n === 1 ? baseTitle : `${baseTitle} ${n}`;
-    try {
-      res = await api('POST', '/api/notes/file', { title, content: raw });
-      break;
-    } catch (e) {
-      if (e?.status === 409 && n < 20) continue;
-      throw e;
+let activeSave = null; // { content, promise }
+let lastKeepalive = '';
+
+async function keepNoteInArchive(rawContent, ownText = '', { keepalive = false } = {}) {
+  const raw = String(rawContent || '');
+  if (!raw.trim()) return null;
+  const existingPath = readNotePath();
+  if (existingPath && readNoteSaved() === raw) return { path: existingPath };
+  if (activeSave && activeSave.content === raw) return activeSave.promise;
+  const clientKey = ensureNoteKey();
+
+  if (keepalive) {
+    const sig = `${existingPath || clientKey}\0${raw}`;
+    if (lastKeepalive === sig) return existingPath ? { path: existingPath } : null;
+    lastKeepalive = sig;
+    if (existingPath) {
+      api('PUT', '/api/notes/file', { path: existingPath, content: raw, clientKey }, { keepalive: true }).catch(() => {});
+      return { path: existingPath };
     }
+    const baseTitle = noteTitleFromOwnWords(ownText);
+    api('POST', '/api/notes/file', { title: baseTitle, content: raw, clientKey }, { keepalive: true }).catch(() => {});
+    return null;
   }
-  if (readDraft() === String(ownText || '')) writeDraft('');
-  try { sessionStorage.setItem('pharos.note', res?.note?.path || ''); } catch {}
-  refresh().catch(() => {});
-  return res?.note || null;
+
+  const run = (async () => {
+    let targetPath = existingPath;
+    if (targetPath) {
+      try {
+        const putRes = await api('PUT', '/api/notes/file', { path: targetPath, content: raw, clientKey });
+        const savedPath = putRes?.note?.path || targetPath;
+        writeNotePath(savedPath);
+        writeNoteSaved(raw);
+        try { sessionStorage.setItem('pharos.note', savedPath); } catch {}
+        refresh().catch(() => {});
+        return putRes?.note || { path: savedPath };
+      } catch (e) {
+        if (e?.status !== 404) throw e;
+        // Note was removed elsewhere; create a fresh one so the person's words are never lost.
+        targetPath = '';
+        writeNotePath('');
+        writeNoteKey('');
+      }
+    }
+    const freshKey = ensureNoteKey();
+    const baseTitle = noteTitleFromOwnWords(ownText);
+    let res = null;
+    for (let n = 1; n <= 20; n++) {
+      const title = n === 1 ? baseTitle : `${baseTitle} ${n}`;
+      try {
+        res = await api('POST', '/api/notes/file', { title, content: raw, clientKey: freshKey });
+        break;
+      } catch (e) {
+        if (e?.status === 409 && n < 20) continue;
+        throw e;
+      }
+    }
+    const notePath = res?.note?.path || '';
+    if (notePath && res?.note?.content !== raw) {
+      const putRes = await api('PUT', '/api/notes/file', { path: notePath, content: raw, clientKey: freshKey });
+      if (putRes?.note) res = putRes;
+    }
+    if (notePath) {
+      writeNotePath(notePath);
+      writeNoteSaved(raw);
+      try { sessionStorage.setItem('pharos.note', notePath); } catch {}
+    }
+    refresh().catch(() => {});
+    return res?.note || null;
+  })();
+
+  const entry = { content: raw, promise: run };
+  activeSave = entry;
+  try {
+    return await run;
+  } finally {
+    if (activeSave === entry) activeSave = null;
+  }
 }
 
 export function createPharosStations(root, { reduced = false, isKeyboard = null, onStation, onDone } = {}) {
@@ -175,6 +259,31 @@ export function createPharosStations(root, { reduced = false, isKeyboard = null,
   let timers = [];
   let keyHandler = null;
   let cleanupStation = null;
+  let commitStation3 = null;
+  let activeEditor = null;
+
+  const currentOwnText = () => (activeEditor ? activeEditor.value : draftText);
+  const currentComposed = () => composeSheetNote(currentOwnText(), quotedOnSheet, markedQuote);
+  const hasUnsaved = () => {
+    const body = currentComposed();
+    if (!body.trim()) return false;
+    return !(readNotePath() && readNoteSaved() === body);
+  };
+  const flushNote = async ({ keepalive = false } = {}) => {
+    const own = currentOwnText();
+    const body = composeSheetNote(own, quotedOnSheet, markedQuote);
+    if (!body.trim()) return null;
+    if (readNotePath() && readNoteSaved() === body) return { path: readNotePath() };
+    if (saving && activeSave && activeSave.content === body) return keepalive ? null : activeSave.promise;
+    writeDraft(own);
+    if (quotedOnSheet) writeQuoted(markedQuote);
+    return keepNoteInArchive(body, own, { keepalive });
+  };
+  const onPageHide = () => {
+    if (destroyed || !hasUnsaved()) return;
+    flushNote({ keepalive: true });
+  };
+  window.addEventListener('pagehide', onPageHide);
 
   const later = (fn, ms) => { const id = setTimeout(() => { if (!destroyed) fn(); }, ms); timers.push(id); return id; };
   const clearTimers = () => { timers.forEach(clearTimeout); timers = []; };
@@ -586,16 +695,17 @@ function engravedStar(name, isLit) {
     );
 
     const errEl = h('p', { class: 'ph-save-err', role: 'alert', hidden: true });
+    activeEditor = editor;
     const finish = async () => {
       if (saving) return;
       saving = true;
       const gen = ++saveGen;
       const isCurrent = () => !destroyed && gen === saveGen;
       const snapshot = editor.value;
+      draftText = snapshot;
       writeDraft(snapshot);
-      const toSave = quotedOnSheet
-        ? `> "${markedQuote}"\n> \u2014 *Moby-Dick*, Loomings${snapshot.trim() ? `\n\n${snapshot}` : ''}`
-        : snapshot;
+      if (quotedOnSheet) writeQuoted(markedQuote);
+      const toSave = composeSheetNote(snapshot, quotedOnSheet, markedQuote);
       editor.readOnly = true;
       continueBtn.disabled = true;
       quoteBtn.disabled = true;
@@ -606,10 +716,6 @@ function engravedStar(name, isLit) {
         if (!isCurrent()) return;
         if (didMark) await keepMarkInArchive(markedQuote, mat, isCurrent);
         if (!isCurrent()) return;
-        if (readDraft() === snapshot) writeDraft('');
-        if (readQuoted() === markedQuote) writeQuoted('');
-        draftText = '';
-        quotedOnSheet = false;
         saving = false;
         if (onDone) onDone({ quote: markedQuote, wrote: Boolean(toSave.trim()) });
       } catch (e) {
@@ -623,6 +729,7 @@ function engravedStar(name, isLit) {
         editor.focus({ preventScroll: true });
       }
     };
+    commitStation3 = finish;
 
     const continueBtn = h('button', { type: 'button', class: 'ph-continue', onclick: finish }, 'Continue');
     const sheet = h('div', { class: 'ph-sheet' }, sheetQuote, editor, h('div', { class: 'ph-sheet-foot' }, errEl, continueBtn));
@@ -639,7 +746,7 @@ function engravedStar(name, isLit) {
     const sqRo = typeof ResizeObserver === 'function' ? new ResizeObserver(syncSqFade) : null;
     sqRo?.observe(sqText);
     window.addEventListener('resize', syncSqFade);
-    cleanupStation = () => { window.removeEventListener('resize', syncSqFade); sqRo?.disconnect(); };
+    cleanupStation = () => { window.removeEventListener('resize', syncSqFade); sqRo?.disconnect(); activeEditor = null; commitStation3 = null; };
     if (quotedOnSheet) requestAnimationFrame(syncSqFade);
 
     editor.addEventListener('keydown', (e) => {
@@ -682,8 +789,20 @@ function engravedStar(name, isLit) {
     get active() { return active; },
     get saving() { return saving; },
     enter,
+    commit: () => (commitStation3 ? commitStation3() : (onDone && onDone({ quote: markedQuote, wrote: false }))),
+    flush: flushNote,
+    hasUnsaved,
     handleKey: (e) => (keyHandler ? keyHandler(e) : false),
     preload: () => ensureMaterial(),
-    destroy() { destroyed = true; saving = false; saveGen++; clearTimers(); if (cleanupStation) { cleanupStation(); cleanupStation = null; } keyHandler = null; layer.remove(); },
+    destroy() {
+      destroyed = true;
+      saving = false;
+      saveGen++;
+      window.removeEventListener('pagehide', onPageHide);
+      clearTimers();
+      if (cleanupStation) { cleanupStation(); cleanupStation = null; }
+      keyHandler = null;
+      layer.remove();
+    },
   };
 }

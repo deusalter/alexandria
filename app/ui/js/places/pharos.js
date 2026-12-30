@@ -5,8 +5,9 @@
 import { h } from '../dom.js';
 import { createPharosScene } from '../pharos/scene.js';
 import { mountPharosSetup } from '../pharos/setup.js';
-import { createPharosStations } from '../pharos/stations.js';
+import { clearPharosNoteSession, createPharosStations } from '../pharos/stations.js';
 import { createPharosSunrise } from '../pharos/sunrise.js';
+import { toast } from '../pieces.js';
 import { behind, leftOff } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
@@ -76,15 +77,24 @@ export function mount(main, route, ctx) {
     }, 600);
   };
 
-  const leave = ({ skipped = false, toLibrary = false } = {}) => {
-    if (stations?.saving) return;
+  let leaving = false;
+  const leave = async ({ skipped = false, toLibrary = false } = {}) => {
+    if (stations?.saving || leaving) return;
+    leaving = true;
     cancelTurn();
+    let keepDraft = false;
+    if (stations?.hasUnsaved?.()) {
+      try {
+        await stations.flush();
+      } catch {
+        keepDraft = true;
+        toast('Could not save your note. Reopen The Pharos to try again.', 6000);
+      }
+    }
+    if (!keepDraft) clearPharosNoteSession();
     if (skipped && !fromSettings && !store.get('pharos.done', false)) {
       store.set('pharos.skipped', true);
       store.set('pharos.at', null);
-      store.set('pharos.draft', null);
-      store.set('pharos.quoted', null);
-      try { sessionStorage.removeItem('pharos.draft'); sessionStorage.removeItem('pharos.quoted'); } catch {}
     }
     const fromSetup = phase === 'setup' || root.classList.contains('is-setup');
     if (fromSetup && toLibrary) handoffToLibrary();
@@ -152,7 +162,7 @@ export function mount(main, route, ctx) {
     if (stations.active === 0) stations.enter(1);
     else if (stations.active === 1) stations.enter(2);
     else if (stations.active === 2) stations.enter(3);
-    else if (stations.active === 3) enterSunrise();
+    else if (stations.active === 3) stations.commit();
   };
 
   const stepBack = () => {
@@ -391,7 +401,11 @@ export function mount(main, route, ctx) {
         if (goingToApp) {
           setup.commitDefaults();
           markDone();
+          clearPharosNoteSession();
         }
+      }
+      if (!leaving && stations?.hasUnsaved?.()) {
+        stations.flush({ keepalive: true });
       }
       setup?.destroy();
       fadingSunrise?.(); fadingSunrise = null;
