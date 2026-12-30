@@ -74,9 +74,9 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
     const cur = liveSrc();
     return cur === src ? withEnds(src, ends) : withEnds(cur, carry(ends, src, cur));
   };
-  const change = () => {
+  const change = opts => {
     told = src;
-    onChange(words());
+    onChange(words(), opts);
   };
   const remember = () => {
     if (before.at(-1)?.src !== src) before.push({ src, ends });
@@ -92,7 +92,7 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
     const box = [...el.querySelectorAll('.md-box')].indexOf(document.activeElement);
     paint();
     if (box >= 0) el.querySelectorAll('.md-box')[box]?.focus({ preventScroll: true }); // drawn again under your hand
-    change();
+    change({ immediate: true });
   };
 
   /* While a press is under way the page stays as it is, so that what was pressed is still there when it is let go. */
