@@ -1,5 +1,5 @@
 import { preview, putAway } from '../notes/put-away.mjs';
-import { lookupClientKey } from '../idempotency.mjs';
+import { lookupClientKey, rememberClientKey } from '../idempotency.mjs';
 import { makeNote, destination, evaluate, learnFolder, projectAt } from '../notes/filing.mjs';
 import { followRules } from '../agents/project-rules.mjs';
 import { notifyArchiveChanged } from '../archive.mjs';
@@ -202,8 +202,22 @@ export const routes = [
     path: '/api/notes/file',
     async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
       const body = await readJsonBody(req);
-      const note = await makeNote(archiveDir, body);
-      sendJson(res, 201, { note });
+      try {
+        const note = await makeNote(archiveDir, body);
+        sendJson(res, 201, { note });
+      } catch (err) {
+        if (err && err.statusCode === 409 && err.conflict) {
+          sendJson(res, 409, {
+            error: err.message || 'This note changed on disk since you opened it.',
+            conflict: true,
+            currentRev: err.currentRev ?? null,
+            currentContent: err.currentContent ?? null,
+            diskMtimeMs: err.diskMtimeMs ?? null,
+          });
+          return;
+        }
+        throw err;
+      }
     },
   },
 
@@ -245,13 +259,18 @@ export const routes = [
       };
       try {
         const note = await saveTo(body.path);
+        if (body.clientKey) rememberClientKey(archiveDir, 'note', body.clientKey, { path: note.path, rev: note.rev });
         sendJson(res, 200, { note });
       } catch (err) {
         if (err?.statusCode === 404 && body.clientKey) {
           const cur = lookupClientKey(archiveDir, 'note', body.clientKey);
           if (cur?.path && cur.path !== body.path) {
             try {
-              const note = await saveTo(cur.path, expectedRev, body.expectedMtimeMs ?? null);
+              const revToCheck = expectedRev !== null && expectedRev !== undefined
+                ? expectedRev
+                : (cur.rev || null);
+              const note = await saveTo(cur.path, revToCheck, body.expectedMtimeMs ?? null);
+              rememberClientKey(archiveDir, 'note', body.clientKey, { path: note.path, rev: note.rev });
               sendJson(res, 200, { note });
               return;
             } catch (retryErr) {
