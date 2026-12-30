@@ -34,10 +34,12 @@ fs.writeFileSync(path.join(msDir, 'manuscript.json'), JSON.stringify({
   chapters: [
     { n: 1, title: 'Low Water', file: '01.md' },
     { n: 2, title: 'The Beacon', file: '02.md' },
+    { n: 3, title: 'The Long Soundings Along the Northern Archipelago and Outer Headlands in Late Winter', file: '03.md' },
   ],
 }, null, 2));
 fs.writeFileSync(path.join(msDir, '01.md'), '# Low Water\n\nThe tide fell past the granite quay.\n');
 fs.writeFileSync(path.join(msDir, '02.md'), '# The Beacon\n\nA steady lamp burned over the bar.\n');
+fs.writeFileSync(path.join(msDir, '03.md'), '# The Long Soundings Along the Northern Archipelago and Outer Headlands in Late Winter\n\nCold sea mist lay over the sound.\n');
 
 const srv = await startRealServer({ archiveDir: archive, keepArchive: true });
 const browser = await launchBrowser();
@@ -154,7 +156,7 @@ try {
     await glide(page, [100, 400], [hr.right + 320, 400], { steps: 10, stepMs: 10 });
     // Wait until data-rail-peek drops (slide-out begins)
     await page.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 2500 });
-    await page.waitForTimeout(90); // mid-slide (out of 260ms)
+    await page.waitForTimeout(60); // mid-slide (out of 260ms)
     const mid = await page.evaluate(() => {
       const el = document.getElementById('head');
       const r = el.getBoundingClientRect();
@@ -167,7 +169,7 @@ try {
 
     // Move pointer back onto/toward the sliding bar -> must turn round immediately (no 240ms rest wait, no jump to -width)
     const targetX = Math.max(8, Math.round(mid.right - 10));
-    await glide(page, [hr.right + 320, 400], [targetX, 400], { steps: 6, stepMs: 8 });
+    await glide(page, [hr.right + 320, 400], [targetX, 400], { steps: 4, stepMs: 5 });
     assert.equal(await isPeeking(page), true, 'returning pointer mid-hide must immediately turn bar round');
     const turnedLeft = await page.evaluate(() => document.getElementById('head').getBoundingClientRect().left);
     assert.ok(turnedLeft > -mid.width + 4, `reversal must turn from current position without jumping back to -width: ${turnedLeft}`);
@@ -363,6 +365,167 @@ try {
     assert.equal(await isPeeking(nPage), true, 'narrow window keeps leave grace');
     await nPage.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 2500 });
     await nCtx.close();
+  });
+
+  await runner.check('8. Foot controls stay completely still (0px) before, during, and after a peek in facing pages and scrolling', async () => {
+    const fCtx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+    await authenticateContext(fCtx, srv);
+    const fp = await fCtx.newPage();
+    fp.on('pageerror', e => errors.push(String(e)));
+
+    const measureFoot = () => fp.evaluate(() =>
+      [...document.querySelectorAll('.reading-host > .read-foot button, .reading-host > .read-foot .read-place > *')]
+        .filter(el => !el.hidden && getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 0)
+        .map(el => {
+          const r = el.getBoundingClientRect();
+          return { text: el.textContent.trim(), left: Math.round(r.left), top: Math.round(r.top), width: Math.round(r.width) };
+        }),
+    );
+
+    await fp.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nav=left&nohint&nopharos=1#reader/${ch1}`, { waitUntil: 'load' });
+    await fp.waitForSelector('.book .blk', { timeout: 15000 });
+
+    for (const mode of ['scrolled', 'facing']) {
+      const isTurned = (await fp.locator('.book.turned').count()) > 0;
+      if ((mode === 'facing') !== isTurned) {
+        await fp.mouse.move(960, 1060, { steps: 4 });
+        await fp.waitForFunction(() => !document.body.classList.contains('book-away'), null, { timeout: 4000 }).catch(() => {});
+        await fp.locator('.read-foot button.foot-pages', { hasText: 'Pages' }).click();
+        await fp.waitForSelector(mode === 'facing' ? '.book.turned .blk' : '.book.scrolled .blk', { timeout: 10000 });
+      }
+      await fp.mouse.move(960, 1060, { steps: 4 });
+      await fp.waitForFunction(() => !document.body.classList.contains('book-away'), null, { timeout: 4000 }).catch(() => {});
+      await fp.waitForTimeout(120);
+
+      const before = await measureFoot();
+      assert.ok(before.some(c => c.text === 'Contents'), `${mode}: Contents must be visible before peek`);
+      await openHoverBar(fp, 420);
+      await fp.waitForTimeout(120);
+      const during = await measureFoot();
+      assert.deepEqual(during, before, `${mode}: every control in .read-foot must move 0px during peek`);
+      await fp.keyboard.press('Escape');
+      await fp.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 2500 });
+      await fp.waitForTimeout(120);
+      const after = await measureFoot();
+      assert.deepEqual(after, before, `${mode}: every control in .read-foot must stay identical after peek`);
+    }
+    await fCtx.close();
+  });
+
+  await runner.check('9. Bar hover names stay silent when text is not cut off; cut-off names wait ~700ms and stand on one line beside the bar', async () => {
+    // Open a short note first so the Notes resume row in #places has a short, uncut name
+    await fetch(`${srv.baseUrl}/api/state`, {
+      method: 'PUT',
+      headers: { ...srv.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: 'last.notes', value: 'Harbour.md', seq: Date.now() * 1000 }),
+    });
+    fs.mkdirSync(path.join(archive, 'memory', 'notes'), { recursive: true });
+    fs.writeFileSync(path.join(archive, 'memory', 'notes', 'Harbour.md'), '# Harbour\n\nStill water.\n');
+
+    const nCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await authenticateContext(nCtx, srv);
+    const np = await nCtx.newPage();
+    np.on('pageerror', e => errors.push(String(e)));
+
+    await np.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nav=left&nohint&nopharos=1#studio/${msId}/01`, { waitUntil: 'load' });
+    await np.waitForSelector('.writing-page .cm-content', { timeout: 15000 });
+    await np.keyboard.press('Control+\\');
+    await np.waitForSelector('#rail-here .pp-row', { timeout: 10000 });
+
+    // (a) Short uncut last-note resume beside Notes -> no hover name even after 900ms
+    const noteResume = np.locator('#places .rail-resume[data-resume="human-memory"]');
+    if (await noteResume.isVisible()) {
+      await noteResume.hover();
+      await np.waitForTimeout(900);
+      const shownShortResume = await np.evaluate(() => Boolean(document.querySelector('.name-said:popover-open')));
+      assert.equal(shownShortResume, false, 'uncut last-note resume must not show a hover name');
+    }
+
+    // (b) Uncut Studio chapter ("Low Water") -> no hover name even after 900ms
+    const shortCh = np.locator('#rail-here .pp-row', { hasText: 'Low Water' }).first();
+    await shortCh.hover();
+    await np.waitForTimeout(900);
+    const shownShortCh = await np.evaluate(() => Boolean(document.querySelector('.name-said:popover-open')));
+    assert.equal(shownShortCh, false, 'uncut Studio chapter name must not show a hover name');
+
+    // (c) Cut-off Studio chapter -> silent before 550ms, appears after 700ms on one line to the right of the bar at row height
+    const longCh = np.locator('#rail-here .pp-row', { hasText: 'The Long Soundings' }).first();
+    await np.mouse.move(700, 400);
+    await np.waitForTimeout(60);
+    await longCh.hover();
+    await np.waitForTimeout(520);
+    const tooEarly = await np.evaluate(() => Boolean(document.querySelector('.name-said:popover-open')));
+    assert.equal(tooEarly, false, 'cut-off rail name must wait ~700ms before appearing');
+    await np.waitForFunction(() => Boolean(document.querySelector('.name-said:popover-open')), null, { timeout: 2500 });
+    const tipGeo = await np.evaluate(() => {
+      const tip = document.querySelector('.name-said:popover-open');
+      const head = document.getElementById('head').getBoundingClientRect();
+      const row = [...document.querySelectorAll('#rail-here .pp-row')].find(el => el.textContent.includes('The Long Soundings'))?.getBoundingClientRect();
+      const r = tip.getBoundingClientRect();
+      const cs = getComputedStyle(tip);
+      return {
+        text: tip.textContent,
+        left: Math.round(r.left),
+        top: Math.round(r.top),
+        bottom: Math.round(r.bottom),
+        height: Math.round(r.height),
+        lineH: parseFloat(cs.lineHeight) || 20,
+        headRight: Math.round(head.right),
+        rowTop: row ? Math.round(row.top) : 0,
+        rowBottom: row ? Math.round(row.bottom) : 0,
+      };
+    });
+    assert.match(tipGeo.text, /The Long Soundings/);
+    assert.ok(tipGeo.left >= tipGeo.headRight + 4, `bar hover name must sit to the right of the bar, never over it: ${JSON.stringify(tipGeo)}`);
+    assert.ok(tipGeo.height <= tipGeo.lineH * 1.9 + 12, `bar hover name must stay on one line: ${JSON.stringify(tipGeo)}`);
+    assert.ok(Math.abs(((tipGeo.top + tipGeo.bottom) / 2) - ((tipGeo.rowTop + tipGeo.rowBottom) / 2)) <= 16, `bar hover name must align with row height: ${JSON.stringify(tipGeo)}`);
+    // Release pinned Studio bar
+    await np.keyboard.press('Control+\\');
+    await nCtx.close();
+  });
+
+  await runner.check('10. Active place box and theme face arrive together on the very first peek frame (no empty grey box)', async () => {
+    for (const [theme, light, faceSel] of [
+      ['proof', 'night', '#rail-face canvas.p-bar-face'],
+      ['mordant', 'day', '#rail-face svg'],
+      ['legenda', 'night', '#rail-face canvas.lg-bar-face'],
+    ]) {
+      const tCtx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+      await authenticateContext(tCtx, srv);
+      const tp = await tCtx.newPage();
+      tp.on('pageerror', e => errors.push(String(e)));
+
+      await tp.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=${light}&nav=left&nohint&nopharos=1#reader/${ch1}`, { waitUntil: 'load' });
+      await tp.waitForSelector('.book .blk', { timeout: 15000 });
+      await tp.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
+      // Wait briefly so passive bar module warm-up settles, then observe the exact mutation when data-rail-peek flips to "true"
+      await tp.waitForTimeout(250);
+      await tp.evaluate((sel) => {
+        window.__firstPeekSnap = null;
+        const obs = new MutationObserver(() => {
+          if (document.documentElement.dataset.railPeek === 'true' && !window.__firstPeekSnap) {
+            const face = document.querySelector(sel);
+            const active = document.querySelector('#places .place.here');
+            const fill = active?.nextElementSibling?.nextElementSibling;
+            window.__firstPeekSnap = {
+              hasFace: Boolean(face && face.getBoundingClientRect().width > 100 && face.getBoundingClientRect().height > 200),
+              activeBg: active ? getComputedStyle(active).backgroundColor : '',
+              fillBg: fill ? getComputedStyle(fill).backgroundColor : '',
+            };
+            obs.disconnect();
+          }
+        });
+        obs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-rail-peek'] });
+      }, faceSel);
+
+      await openHoverBar(tp, 420);
+      const snap = await tp.evaluate(() => window.__firstPeekSnap);
+      assert.ok(snap, `${theme}/${light}: did not capture first peek frame`);
+      assert.equal(snap.hasFace, true, `${theme}/${light}: bar face must already be drawn on first peek frame: ${JSON.stringify(snap)}`);
+      assert.equal(snap.activeBg, 'rgba(0, 0, 0, 0)', `${theme}/${light}: active place must not flash grey box: ${JSON.stringify(snap)}`);
+      assert.equal(snap.fillBg, 'rgba(0, 0, 0, 0)', `${theme}/${light}: active place fill must not flash grey box: ${JSON.stringify(snap)}`);
+      await tCtx.close();
+    }
   });
 
   await ctx.close();
