@@ -34,26 +34,36 @@ export function asksForAction(prompt) {
   return /\b(?:remember|forget|memorize|memorise|unlearn|correct|update|change|save|keep|store|delete|remove|add|create|make|write|edit|rewrite|revise|rename|move|copy|replace|insert|append|erase|clear|undo|restore|open|close|show|hide|draw|arrange|rearrange|organize|organise|sort|filter|group|pin|highlight|mark|bookmark|connect|link|zoom|export|import|send|run|work on|take (?:a )?note|go to|switch|turn|set|put|fix|amend|record|note down|bring up|lay out)\b/i.test(prompt);
 }
 
-const REARRANGE_INTENT_RE = /\b(?:rearrange|arrange|layout|sidebar|focus mode|more room|font|fonts|typeface|serif|sans[- ]?serif|monospace|spacing|leading|measure|contrast|brighter|darker|dimmer|warmer|cooler|quieter|easier on (?:my )?eyes|hard to read|too (?:small|big|large|narrow|wide|cramped|tight) (?:for me|to read)|smaller text|larger text|bigger text|day mode|night mode|dark mode|light mode|dim the lights|look like|side by side|alongside|beside this|next to this|on the desk|two chapters|unfold|collapse|gather|lay out|bring up|show only|only show|shelf|shelves|morning page|graph|revert|step back|which of my notes|everything i have on|turning chapters|three chapters where|winter sky|candlelight|word target|daily target|word goal|my goal|goal to \d|words a day|words by)\b|\b(?:(?:switch|change|use|set|try|dark|light|night|day|mordant|proof|legenda|selvedge|habitus|glossa|tacet|fairsheet|lucubration|zwischenraum|engine)\b[^.?!]{0,20}\bthemes?\b|\bthemes?\s+(?:to|mode|back)\b|(?:wider|narrower|bigger|smaller|more|less|adjust|change|set|hide|show)\b[^.?!]{0,18}\bmargins?\b|\bmargins?\s+(?:wider|narrower|size|notes)\b|(?:open|go to|sort|group|order|filter|in my|in the)\s+library\b(?!\s+scene)|(?:type|text|font|letters?)\b[^.?!]{0,20}\b(?:bigger|larger|smaller|size)|(?:bigger|larger|smaller|increase|decrease)\b[^.?!]{0,20}\b(?:type|text|font|letters?|size)|(?:column|page)\b[^.?!]{0,20}\b(?:wider|narrower)|(?:wider|narrower)\b[^.?!]{0,20}\b(?:column|measure|page)|set (?:my|the) (?:desk|goal)|switch (?:the )?desk|open beside|open chapter \d|fold (?:this|the) (?:chapter|page|text)|put (?:my|what i|all|the|these|those)\b[^.?]{0,60}\b(?:beside|next to|together|side by side|on the desk)|sort (?:my|the)\b|group (?:my|the)\b|order (?:my|the)\b|filter (?:my|the)\b|hide (?:the|all|my|unrelated|other)\b|switch (?:to|theme|graph|mode)\b|show me (?:the|all|only|which|chapter)\b|undo (?:that|this|the)\b|keep (?:this|that) view|pin (?:this|that|it|the)\b|make (?:it|this|the page|the screen|the text|the type|the column|everything) (?:look|night|day|dark|light|darker|lighter|brighter|dimmer|warmer|cooler|quieter|larger|bigger|smaller|easier|wider|narrower))\b/i;
+const THEME_NAMES_RE = '(?:mordant|proof|legenda|selvedge|habitus|glossa|tacet|fairsheet|fair sheet|lucubration|zwischenraum|engine)';
 
-const LITERARY_QUESTION_RE = /^(?:(?:and|but|so|also|wait)\s*,?\s+)?(?:who(?:'s| is| was| were)?|what(?:'s| is| are| was| were| does| do| did)?|why\b|when\b|where\b|how\b|which\b|does\b|do\b|did\b|is\b|are\b|was\b|were\b|can\b|could\b|should\b|would\b|explain\b|summari[sz]e\b|define\b|translate\b|tighten\b|rewrite\b|rework\b|revise\b|edit\b|fix\b|check\b|compare\b|contrast\b|analy[sz]e\b|critique\b|find\b|tell me\b|give me\b|read\b|make (?:her|him|them|this (?:line|sentence|scene|dialogue|character|paragraph|opening|ending))\b|too (?:long|short|slow|fast|repetitive|wordy|much)\b|any contradiction|wait what|huh\??|tldr|i don'?t get it)/i;
+const REARRANGE_INTENT_RE = new RegExp(
+  [
+    String.raw`\b(?:rearrange|arrange|layout|sidebar|focus mode|more room|font|fonts|typeface|serif|sans[- ]?serif|monospace|spacing|leading|measure|contrast|brighter|darker|dimmer|warmer|cooler|quieter|easier on (?:my )?eyes|hard to read|too (?:small|big|large|narrow|wide|cramped|tight|bright|dark) (?:for me|to (?:read|write))|smaller text|larger text|bigger text|day mode|night mode|dark mode|light mode|dim (?:the lights|out)|fade out|look like|side by side|alongside|beside this|next to this|on the desk|two chapters|unfold|collapse|gather|lay out|bring up|show only|only show|shelf|shelves|morning page|graph|revert|step back|which of my notes|everything i have on|turning chapters|three chapters where|winter sky|candlelight|word target|daily target|word goal|my goal|goal to \d|words a day|words by|(?:newest|oldest) first|chronological order|clear (?:the )?filter|just the (?:text|words|page)|nothing but (?:the )?(?:text|words|page)|way (?:the page|it) looked before)\b`,
+    String.raw`\b(?:(?:switch|change|use|set|try|dark|light|night|day|${THEME_NAMES_RE})\b[^.?!]{0,20}\bthemes?\b|\bthemes?\s+(?:to|mode|back)\b|(?:in|to|into|use|try|switch(?:\s+back)?\s+to|change\s+to)\s+(?:the\s+)?${THEME_NAMES_RE}(?:\s+(?:day|night|light|dark))?\b|\b${THEME_NAMES_RE}\s+(?:day|night|light|dark)\b|(?:wider|narrower|bigger|smaller|more|less|adjust|change|set|hide|show)\b[^.?!]{0,18}\bmargins?\b|\bmargins?\s+(?:wider|narrower|size|notes)\b|(?:open|go to|sort|group|order|filter|in my|in the)\s+library\b(?!\s+scene)|(?:type|text|font|letters?)\b[^.?!]{0,20}\b(?:bigger|larger|smaller|size)|(?:bigger|larger|smaller|increase|decrease)\b[^.?!]{0,20}\b(?:type|text|font|letters?|size)|(?:lines?|letters?|paragraphs?)\b[^.?!]{0,24}\b(?:further|farther|closer|wider)\s+(?:apart|together)|more\s+(?:space|room|spacing)\s+between\s+(?:the\s+)?(?:lines?|letters?|paragraphs?)|(?:column|page)\b[^.?!]{0,20}\b(?:wider|narrower)|(?:wider|narrower)\b[^.?!]{0,20}\b(?:column|measure|page)|set (?:my|the|a daily|a weekly) (?:desk|goal|target)|switch (?:the )?desk|open beside|open chapter \d|fold (?:this|the) (?:chapter|page|text)|put (?:this|that|my|what i|all|the|these|those)\b[^.?]{0,60}\b(?:beside|next to|together|side by side|on the desk|alongside)|sort (?:my|the)\b|group (?:my|the)\b|order (?:my|the)\b|filter (?:my|the)\b|hide (?:everything|all|the|my|unrelated|other)\b|switch (?:to|theme|graph|mode)\b|show me (?:the|all|only|which|chapter)\b|undo (?:that|this|the)\b|keep (?:this|that) view|pin (?:this|that|it|the)\b|bring\b[^.?!]{0,35}\b(?:to the front|forward|back)|make (?:it|this|the page|the screen|the text|the type|the column|the letters?|everything) (?:look|night|day|dark|light|darker|lighter|brighter|dimmer|warmer|cooler|quieter|larger|bigger|smaller|easier|wider|narrower))\b`,
+  ].join('|'),
+  'i'
+);
+
+const GRAPH_REARRANGE_RE = /\b(?:motifs?|clusters?|nodes?|edges?|constellation|celestial|cloisonne|murmuration|pixelfield|planet|atlas|landscape|archipelago|web|view|zoom|pan|fade|dim|focus|foreground|highlight|quiet|unrelated|connects?|linked|group|arrange|clear|reset|filter|only|front|back)\b/i;
+
+const LITERARY_QUESTION_RE = /^(?:(?:and|but|so|also|wait)\s*[,:;—–-]*\s+)?(?:who(?:'s| is| was| were)?|what(?:'s| is| are| was| were| does| do| did)?|why\b|when\b|where\b|how\b|which\b|does\b|do\b|did\b|is\b|are\b|was\b|were\b|can\b|could\b|should\b|would\b|explain\b|summari[sz]e\b|define\b|translate\b|tighten\b|rewrite\b|rework\b|revise\b|edit\b|fix\b|check\b|compare\b|contrast\b|analy[sz]e\b|critique\b|find\b|tell me\b|give me\b|read\b|make (?:her|him|them|this (?:line|sentence|scene|dialogue|character|paragraph|opening|ending))\b|too (?:long|short|slow|fast|repetitive|wordy|much)\b|any contradiction|wait what|huh\??|tldr|i don'?t get it)/i;
 
 const SHORT_CONFIRM_RE = /^(?:yes|yeah|yep|sure|ok|okay|please do|do it|do that|go ahead|sounds good|yes,?\s*(?:please|do that|do it|go ahead)|sí|si|ja|oui|はい|好|可以)\b/i;
 
 /**
  * Whether a question should receive the full rearrangement vocabulary JSON rather than
- * the compact one-line verb list (or omitted for ordinary Reader book questions).
+ * the compact one-line verb list.
  */
 export function asksForRearrange(prompt, { place = '', priorTurns = [] } = {}) {
   const q = String(prompt || '').trim();
   if (!q) return false;
   if (REARRANGE_INTENT_RE.test(q)) return true;
-  if (place === 'graph' && /\bmotifs?\b/i.test(q)) return true;
+  if (place === 'graph' && GRAPH_REARRANGE_RE.test(q)) return true;
   const hasPriorAgent = Array.isArray(priorTurns) && priorTurns.some((t) => t && t.by !== 'you' && t.status !== 'failed');
   if (hasPriorAgent && q.length <= 45 && SHORT_CONFIRM_RE.test(q)) return true;
-  // Short non-text messages (including non-English UI requests like "Pon el tema oscuro")
+  // Short non-question non-text messages (including non-English UI requests like "Pon el tema oscuro")
   // get the full details too; ordinary literary/editorial questions stay on the compact list.
-  if (q.length <= 64 && !LITERARY_QUESTION_RE.test(q)) return true;
+  if (q.length <= 64 && !LITERARY_QUESTION_RE.test(q) && !/[?？؟]$/.test(q)) return true;
   return false;
 }
 
@@ -138,10 +148,14 @@ export function routeQuestion({
   let tier;
   let reason;
 
-  // 1. Work on files, whole-book reading, and chapter checks never go to the small model on their own.
-  if ((trigger !== 'stronger' && asksForAction(q)) || isWork || wholeBook || isCheck || surface === 'work' || surface === 'errand' || surface === 'check') {
+  // 1. Work on files, whole-book reading, chapter checks, and rearrangement requests never go to the small quick-only path.
+  const isRearrange = trigger !== 'stronger' && (
+    REARRANGE_INTENT_RE.test(q) ||
+    (surface === 'graph' && GRAPH_REARRANGE_RE.test(q))
+  );
+  if ((trigger !== 'stronger' && (asksForAction(q) || isRearrange)) || isWork || wholeBook || isCheck || surface === 'work' || surface === 'errand' || surface === 'check') {
     tier = (wholeBook || isCheck || kind === 'deep' || q.length > 220) ? 'strong' : 'normal';
-    reason = wholeBook ? 'whole-book' : isCheck ? 'chapter-check' : 'work';
+    reason = wholeBook ? 'whole-book' : isCheck ? 'chapter-check' : (isRearrange && !asksForAction(q) ? 'rearrange' : 'work');
   }
   // 2. Explicit escalation ("Ask Opus" / "Ask a stronger one").
   else if (trigger === 'stronger') {
