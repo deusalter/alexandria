@@ -4,7 +4,7 @@ import { dec } from './address.js';
 import { SOURCES } from './adding.js';
 import { showLastAnswer, showQuestion } from './ask.js';
 import { A, AGENTS, agentName, api, date, hasWords, isChapter, openBook } from './archive.js';
-import { estimatePageAt, headingAt, headingsOf } from './found-headings.js';
+import { estimatePageAt, headingAt, headingsOf, loadBookPageModel } from './found-headings.js';
 import { emit, on } from './bus.js';
 import { commands, keyed, keyLabel } from './commands.js';
 import { h, picture, twin } from './dom.js';
@@ -29,20 +29,14 @@ const FROM_RIGHT = /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Scrip
 const joined = parts => parts.map(x => String(x == null || x === false ? '' : x).trim()).filter(Boolean).map(x => (FROM_RIGHT.test(x) ? `\u2068${x}\u2069` : x)).join(', ');
 const foldAll = s => fold(unbroken(s)); // to look through, not to cut: its places are not those of the text
 const workPageInfo = new WeakMap();
-let bookPageModelFn = null, bookPageModelLoading = null;
-function warmBookPageModel() {
-  if (bookPageModelFn || bookPageModelLoading) return;
-  bookPageModelLoading = import('./places/book-pages-count.js').then(m => {
-    bookPageModelFn = m.createBookPageModel;
-    if (searching()) look(false);
-  }, () => { bookPageModelLoading = null; });
-}
+const warmBookPageModel = () => loadBookPageModel(() => { if (searching()) look(false); });
 function pageInfoFor(w) {
   if (!w || typeof w !== 'object') return null;
-  if (!bookPageModelFn) { warmBookPageModel(); return null; }
+  const make = warmBookPageModel();
+  if (!make) return null;
   let info = workPageInfo.get(w);
   if (!info) {
-    const pm = bookPageModelFn(w);
+    const pm = make(w);
     const titleCounts = new Map();
     const list = w.toc?.length ? w.toc : A.texts.filter(t => t.workId === w.id);
     for (const c of list) {

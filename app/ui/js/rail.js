@@ -8,7 +8,7 @@
 import { dec, enc } from './address.js';
 import { addFrom, howMany, urlLine, waitsFor } from './adding.js';
 import { A, api, isChapter, known, openBook } from './archive.js';
-import { estimatePageAt, headingAt, headingIndexAt, headingsOf } from './found-headings.js';
+import { estimatePageAt, headingAt, headingIndexAt, headingsOf, loadBookPageModel } from './found-headings.js';
 import { emit, on } from './bus.js';
 import { keyed } from './commands.js';
 import { h } from './dom.js';
@@ -38,19 +38,6 @@ const LEAVE_DELAY = 180;
 let modeOverride = null; // ?nav=left|top in URL for testing/comparison
 let userFolded = false;
 let studioRailOpen = false;
-let bookPageModelFn = null;
-let bookPageModelLoading = null;
-function loadBookPageModel(onReady) {
-  if (bookPageModelFn) return bookPageModelFn;
-  if (!bookPageModelLoading) {
-    bookPageModelLoading = import('./places/book-pages-count.js').then(
-      m => (bookPageModelFn = m.createBookPageModel),
-      () => { bookPageModelLoading = null; return null; },
-    );
-  }
-  bookPageModelLoading.then(fn => { if (fn) onReady(); });
-  return null;
-}
 let wasStudioWriting = false;
 let readerRailOpen = false;
 let wasReader = false;
@@ -1177,7 +1164,8 @@ function drawReaderRail(host, seq) {
         : headingIndexAt(work, savedPlace || { textId: activeTextId });
       for (let i = 0; i < found.length; i++) {
         const hd = found[i];
-        const pg = state.place?.pageLabelFor?.({ textId: hd.textId, block: hd.blockId, frac: hd.frac }) || estimatePageAt(work, hd);
+        const pg = state.place?.pageLabelFor?.({ textId: hd.textId, block: hd.blockId, frac: hd.frac })
+          || estimatePageAt(work, hd, null, () => { if (seq === contextSeq && state.route?.surface === 'reader') drawReaderRail(host, seq); });
         const on = i === activeIdx;
         const target = '#reader/' + hd.textId + '?at=' + encodeURIComponent(hd.blockId);
         list.append(h('a', {
