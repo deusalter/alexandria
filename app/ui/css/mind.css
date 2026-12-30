@@ -970,10 +970,15 @@ body.asking :is(.gc, .gc-over, .gdays) { visibility: hidden; }
 .gc [data-size=longer] { overflow-wrap: anywhere; }
 .gc-head .mbt.main { background: var(--act, var(--ink)); color: var(--on-act, var(--leaf)); margin-top: var(--s-2); }
 .gc-head .mbt.main:hover { background: color-mix(in srgb, var(--act, var(--ink)) 86%, var(--leaf)); }
-.gc-ties { list-style: none; margin: 0 calc(8 * var(--u)) 0 0; padding: 0 0 var(--s-4); overflow-y: auto; }
+.gc-ties { list-style: none; margin: 0 calc(8 * var(--u)) 0 0; padding: 0 0 var(--s-4); overflow-y: auto; scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--ink-soft) 45%, transparent) transparent; }
+.gc-ties li[hidden] { display: none; }
+.gc-words { margin: 0; font: var(--t-3)/1.5 var(--f-text); color: var(--ink); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 7; overflow: hidden; overflow-wrap: anywhere; animation: gc-words 0.24s ease-out both; }
+@keyframes gc-words { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .gc-words { animation: none; } }
 .gc-ties li.gc-kind { padding: var(--s-2) var(--s-5); }
-.gc-ties button { display: grid; grid-template-columns: calc(64 * var(--u)) minmax(0, 1fr); gap: var(--s-3); align-items: baseline; width: 100%; text-align: left; padding: var(--s-1) var(--s-5); min-height: var(--control-h); color: inherit; }
-.gc-tie { font: var(--t-1)/1.35 var(--f-label); color: var(--ink-soft); }
+.gc-ties button { display: grid; grid-template-columns: calc(70 * var(--u)) minmax(0, 1fr); gap: var(--s-3); align-items: baseline; width: 100%; text-align: left; padding: var(--s-1) var(--s-5); min-height: var(--control-h); color: inherit; }
+.gc-tie { font: var(--t-1)/1.35 var(--f-label); color: var(--ink-soft); white-space: nowrap; }
+.gc-where { display: block; font: var(--t-1)/1.35 var(--f-label); color: var(--ink-soft); }
 .gc-tie.same { visibility: hidden; }
 .gc-ties li.first:not(:first-child) { margin-top: var(--s-2); }
 /* A link stands upright: one end, why, the other end, and the thread between them. */
