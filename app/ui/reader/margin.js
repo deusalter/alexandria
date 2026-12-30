@@ -176,7 +176,7 @@ export function layoutMargins(P, { view = null, tethers = true, skipBook = false
     const floating = side === 'left' && allShown.some((it) => it.over) ? allShown.filter((it) => it.over || it.under) : [];
     const shown = floating.length ? allShown.filter((it) => !it.over && !it.under) : allShown;
     // A footnote longer than the page, or than most of the window, does not take the whole margin until it is asked for.
-    shown.forEach((it) => it.el.style.removeProperty('--lines')); shown.filter((it) => it.kind === 'book' && !it.open && tall(it) > (view ? height - off : LONG * z)).forEach((it) => fold(it, true));
+    shown.forEach((it) => { if (it.el.style.getPropertyValue('--lines')) it.el.style.removeProperty('--lines'); }); shown.filter((it) => it.kind === 'book' && !it.open && tall(it) > (view ? height - off : LONG * z)).forEach((it) => fold(it, true));
     // Beside its own lines a note needs no sign; signs stay where a narrow page keeps notes in a leaf, or if an item is forced across the spread.
     for (const it of items) if (!it._shown) { if (it.el.dataset.no) delete it.el.dataset.no; const m = it.last?.(); if (m?.dataset.no) delete m.dataset.no; }
     // One that is open in a leaf keeps its sign, and those after it theirs.
@@ -230,9 +230,9 @@ export function layoutMargins(P, { view = null, tethers = true, skipBook = false
         const covered = floating.some((f) => it._top < f._top + f._h + gap && it._top + it._h + gap > f._top);
         if (covered) { it._covered = true; it.el.classList.add('under-ask'); }
       }
-      for (const it of floating) it.el.style.top = Math.round(it._top - off) / z + 'px';
+      for (const it of floating) { const nextTop = Math.round(it._top - off) / z + 'px'; if (it.el.style.top !== nextTop) it.el.style.top = nextTop; }
     }
-    for (const it of shown) it.el.style.top = Math.round(it._top - off) / z + 'px';
+    for (const it of shown) { const nextTop = Math.round(it._top - off) / z + 'px'; if (it.el.style.top !== nextTop) it.el.style.top = nextTop; }
     if (brim && !P[side]._draws) { P[side]._draws = true; P[side].addEventListener('scroll', () => { syncBrimFade(P[side]); if (P[side].classList.contains('brim')) P._drawn?.(); }, { passive: true }); }
     syncBrimFade(P[side]);
     P[side].classList.toggle('empty', !allShown.length);
