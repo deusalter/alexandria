@@ -136,6 +136,7 @@ try {
   });
 
   await runner.check('Find scope bar keeps All notes uncut beside long folder names and search hits carry full titles', async () => {
+    await page.goto('about:blank');
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night#human-memory/f/` + encodeURIComponent('Novel/character-audits'));
     await page.waitForSelector('.nc-find');
     await page.locator('.nc-find').fill('beacon');
