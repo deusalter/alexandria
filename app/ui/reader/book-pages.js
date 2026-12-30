@@ -165,11 +165,12 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
 
     if (kind === 'goto') {
       // Keep the prefix that locatePage() used so Go to page N lands on page N even while counting.
+      const cal = calibratedCpp();
+      if (heldIdx >= 0 && heldIdx !== i) shown[heldIdx] = best(heldIdx, cal);
       currentIdx = i;
       backCap = null;
       heldIdx = -1;
       shown[i] = n;
-      const cal = calibratedCpp();
       for (let j = i + 1; j < C; j++) shown[j] = best(j, cal);
       dirtyBefore = false;
       for (let j = 0; j < i; j++) if (exact[j] == null || exact[j] !== shown[j]) { dirtyBefore = true; break; }
@@ -190,12 +191,18 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
 
     if (kind === 'step-forward' && i === currentIdx + 1) {
       // Previous chapter ended at starts[i]; next chapter opens at starts[i] + 1 (smooth +1, never jumps back or by 10).
+      // If the chapter we just left had a held idle count, let it go now so its measured count stands in the total.
+      const cal = calibratedCpp();
+      if (heldIdx >= 0) {
+        shown[heldIdx] = best(heldIdx, cal);
+        heldIdx = -1;
+      }
       currentIdx = i;
       backCap = null;
-      heldIdx = -1;
       shown[i] = n;
-      const cal = calibratedCpp();
       for (let j = i + 1; j < C; j++) shown[j] = best(j, cal);
+      dirtyBefore = false;
+      for (let j = 0; j < i; j++) if (exact[j] == null || exact[j] !== shown[j]) { dirtyBefore = true; break; }
       rebuildPrefix();
       return true;
     }
@@ -203,6 +210,8 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
     if (kind === 'step-back' && i === currentIdx - 1) {
       // Previous active chapter started at starts[currentIdx]; chapter i's last page MUST be starts[currentIdx] (-1).
       const prevStart = starts[currentIdx];
+      const cal = calibratedCpp();
+      if (heldIdx >= 0 && heldIdx !== i) shown[heldIdx] = best(heldIdx, cal);
       currentIdx = i;
       heldIdx = -1;
       const wantStart = prevStart - n;
@@ -325,6 +334,24 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
     return out;
   }
 
+  // Release any held active-chapter count (e.g. on closing or mode switch) so the measured count takes effect.
+  function releaseHold() {
+    if (heldIdx < 0) return false;
+    const h = heldIdx;
+    heldIdx = -1;
+    const cal = calibratedCpp();
+    const v = best(h, cal);
+    if (shown[h] !== v) {
+      shown[h] = v;
+      dirtyBefore = false;
+      const end = currentIdx >= 0 ? currentIdx : C;
+      for (let j = 0; j < end; j++) if (exact[j] == null || exact[j] !== shown[j]) { dirtyBefore = true; break; }
+      rebuildPrefix();
+      return true;
+    }
+    return false;
+  }
+
   function allShownMatchExact() {
     for (let i = 0; i < C; i++) if (exact[i] == null || shown[i] !== exact[i]) return false;
     return true;
@@ -337,6 +364,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
     record,
     recordEstimate,
     commitAfter,
+    releaseHold,
     chapterStart,
     chapterPages,
     locatePage,
@@ -350,6 +378,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
     get total() { return total; },
     get trueTotal() { let s = 0; for (let i = 0; i < C; i++) s += exact[i] ?? shown[i]; return Math.max(1, s); },
     get currentIdx() { return currentIdx; },
+    get heldIdx() { return heldIdx; },
     get dirtyBefore() { return dirtyBefore; },
     get exactCount() { let n = 0; for (let i = 0; i < C; i++) if (exact[i] != null) n++; return n; },
     get complete() { return exact.every((v) => v != null); },
@@ -370,6 +399,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
   let totalChars = textLength();
   let currentKey = '';
   let lastChapterId = null;
+  let lastTurned = null;
   let idleTimer = 0;
   let idleHandle = 0;
   let idleUsingRic = false;
@@ -412,7 +442,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
   function writeCache(layout, { flushing = false } = {}) {
     if (!layout || layout !== currentKey || !contextKey || (!flushing && !scrollerReady())) return;
     const exact = model.snapshot();
-    const pages = model.complete ? exact.slice() : chapters.map((_, i) => model.chapterPages(i));
+    const pages = model.complete ? exact.slice() : chapters.map((_, i) => exact[i] ?? model.chapterPages(i));
     const keptBreaks = breaks.size ? Object.fromEntries([...breaks.entries()].slice(-64)) : undefined;
     const stamp = JSON.stringify([pages, exact, keptBreaks || null]);
     if (stamp === lastSaved) return;
@@ -874,11 +904,15 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     const layoutChanged = ensureLayout();
     const idx = model.indexOf(P.id);
     if (idx < 0) return;
+    const turned = Boolean(flow.type.turned);
+    const modeChanged = lastTurned !== null && lastTurned !== turned;
+    lastTurned = turned;
+    const releaseMode = (modeChanged && (model.heldIdx >= 0 || model.dirtyBefore)) || (turned && model.heldIdx >= 0);
     const measured = exactPagesOf(P);
     let kind = 'active';
     if (reason === 'goto' && !layoutChanged) {
       kind = 'goto';
-    } else if (layoutChanged || reason === 'jump' || reason === 'open' || lastChapterId == null) {
+    } else if (layoutChanged || releaseMode || reason === 'jump' || reason === 'open' || lastChapterId == null) {
       kind = 'jump';
     } else if (P.id !== lastChapterId) {
       const prevIdx = model.indexOf(lastChapterId);
@@ -899,7 +933,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     const reconciled = measured.exact && prevExact !== measured.count;
     if (P.chapter?.marks?.length) capture(P);
     if (model.exactCount !== prevCached || reconciled || layoutChanged || kind !== 'active') writeCache(currentKey);
-    if (reconciled && model.total !== prevTotal) onUpdate?.();
+    if ((reconciled || releaseMode || kind !== 'active') && model.total !== prevTotal) onUpdate?.();
     if (!model.complete) scheduleIdle();
   }
 
@@ -1159,6 +1193,6 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     get certain() { return model.certain; },
     get exactCount() { return model.exactCount; },
     pause,
-    destroy() { writeCache(currentKey, { flushing: true }); dead = true; cancelIdle(false); },
+    destroy() { model.releaseHold(); writeCache(currentKey, { flushing: true }); dead = true; cancelIdle(false); },
   };
 }
