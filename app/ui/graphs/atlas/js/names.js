@@ -447,6 +447,7 @@ export function createNames(canvas, { nodes, lands, size, rank, edges = [], land
         return true;
       };
       if (focus >= 0) place(focus, true, true);
+      for (const i of firsts) if (!want.has(i)) place(i, false, false);
       const gate = 2.15 / Math.max(0.05, cam.k * 0.62 + cam.k ** 0.5 * 0.38);
       // those that stand out first, then those that were there a moment ago, then the weightiest
       if (dim > 0.05) for (const i of order) { if (laid > 60) break; if (i !== focus && lit[i] > 0.5 && seen[i] > 0.4) place(i, false, false); }

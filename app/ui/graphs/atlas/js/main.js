@@ -690,8 +690,11 @@ async function begin() {
       for (const c of lands[k].kids) lands[k].there = Math.max(lands[k].there, lands[c].there);
     }
     const n = near(), f = focus();
+    const frameNotes = arranged ? arranged.notesForFrame(tint, anyShut ? shutProg : null) : [];
+    const gatheredClose = f < 0 && frameNotes.length ? frameNotes.filter(x => x.kind === 'name' && Array.isArray(x.nodes)).flatMap(x => x.nodes) : [];
+    const closeNotes = f >= 0 && tied[f].length <= 14 ? tied[f].map(k => (edges[k].source === f ? edges[k].target : edges[k].source)) : gatheredClose.length <= 14 ? gatheredClose : [];
     draw.frame({ at: activeAt, seen: marks, cam, w: W, h: H, dpr, dim: dimNow, time: clock, focus: f, near: n, any: f >= 0 && !still.matches ? dimNow : 0, many: waysLit * (look.night ? 1 : 2.5), thin: clamp(0.55 + cam.k * 0.5, 0.6, 1.25) });
-    titlesMove = names.frame({ at: activeAt, cam, near: n, lit, seen, dim: dimNow, focus: f, hoverLand, dt, tint, n0: N, keep: wayBox ? [wayBox] : [], right: chosen >= 0 || chosenLink >= 0 ? room().x + room().w : W, close: f >= 0 && tied[f].length <= 14 ? tied[f].map(k => (edges[k].source === f ? edges[k].target : edges[k].source)) : [], notes: arranged ? arranged.notesForFrame(tint, anyShut ? shutProg : null) : [] });
+    titlesMove = names.frame({ at: activeAt, cam, near: n, lit, seen, dim: dimNow, focus: f, hoverLand, dt, tint, n0: N, keep: wayBox ? [wayBox] : [], right: chosen >= 0 || chosenLink >= 0 ? room().x + room().w : W, close: closeNotes, notes: frameNotes });
     crumbs();
     app?.frame?.();
     placeWay();
@@ -746,7 +749,12 @@ async function begin() {
     getAt: () => at,
     getLook: () => look,
     getView: view,
-    setView: v => v && (mine(), goTo([v.x, v.y, v.k])),
+    setView: v => {
+      if (!v) return;
+      mine();
+      const [nx, ny] = keepIn(v.x, v.y);
+      goTo([nx, ny, v.k]);
+    },
     frameLand: (k, zoom) => {
       const f = room();
       mine();
@@ -760,7 +768,8 @@ async function begin() {
         v[1] = cy + (H / 2 - f.y - f.h / 2) / nz;
         v[2] = nz;
       }
-      goTo(v);
+      const [nx, ny] = keepIn(v[0], v[1]);
+      goTo([nx, ny, v[2]]);
     },
     frameNodes: (list, zoom) => {
       if (!list.length) return;
@@ -775,7 +784,8 @@ async function begin() {
         v[1] = cy + (H / 2 - f.y - f.h / 2) / nz;
         v[2] = nz;
       }
-      goTo(v);
+      const [nx, ny] = keepIn(v[0], v[1]);
+      goTo([nx, ny, v[2]]);
     },
     frameWhole: () => { follows = true; slow = 0; goTo(whole_()); },
     holdNode: (i, x, y) => worker.postMessage({ op: 'hold', i, x, y }),
