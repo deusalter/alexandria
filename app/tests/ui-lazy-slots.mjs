@@ -79,20 +79,24 @@ async function switchTheme(page, theme) {
 }
 
 async function scrollToBookEnd(page) {
-  await page.keyboard.press('End');
+  await page.waitForFunction(() => Boolean(window.AX?.state?.page?.flow?.place?.()), null, { timeout: patient(15000) });
+  await page.waitForSelector('.book-end .be-book', { timeout: patient(15000) });
   await page.evaluate(() => {
+    const flow = window.AX?.state?.page?.flow;
+    if (flow?.type?.turned) flow.edge(true);
     const s = document.querySelector('.page-run');
     if (s) s.scrollTop = s.scrollHeight;
   });
-  await page.waitForSelector('.book-end .be-book', { timeout: patient(15000) });
+  await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
   const visible = await page.evaluate(() => {
     const el = document.querySelector('.book-end');
     const r = el?.getBoundingClientRect();
     return Boolean(r && r.left < innerWidth && r.right > 0 && r.top < innerHeight && r.bottom > 0);
   });
   if (!visible) {
-    await page.keyboard.press('ArrowRight');
     await page.evaluate(() => {
+      const flow = window.AX?.state?.page?.flow;
+      if (flow?.type?.turned) flow.turn(1);
       const s = document.querySelector('.page-run');
       if (s) s.scrollTop = s.scrollHeight;
     });
