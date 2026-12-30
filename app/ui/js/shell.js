@@ -27,7 +27,8 @@ import { fitScale, textZoom } from './scale.js';
 import { state } from './state.js';
 import { store } from './store.js';
 import { placesFollow } from './went.js';
-import { decorate, drew, lightFor, slot, themeOrder, themes, wear } from './themes.js';
+import { decorate, drew, lightFor, slot, coming as comingSlot, themeOrder, themes, wear } from './themes.js';
+import { warmTitles } from './search.js';
 import { abortTrial, isTrying, wireTrialRenderer } from './try-look.js';
 import { drawUnsent, startUnsent } from './unsent.js';
 import { drawRailContext, initRail, isLeft, syncRailHighlight, syncRailState } from './rail.js';
@@ -118,9 +119,23 @@ let landed = null; // until the frame after that: whether you are where it put y
 let lateScroll = null; // observer waiting for an async list scroller to fill on Back/Forward
 let named = ''; // the place last said
 
+function neededSlots(name) {
+  const out = [];
+  if (name !== 'graph') out.push(comingSlot('ornament'));
+  if (name === 'library' || name === 'morning' || name === 'sources') out.push(comingSlot('shelf'));
+  if (name === 'reader' || name === 'studio') out.push(comingSlot('furniture'));
+  return out.filter(Boolean);
+}
+
 function drawOrnament() {
   const ornament = document.getElementById('ornament'); ornament.innerHTML = '';
-  slot('ornament', ornament, { surface: state.route.surface, light: state.light });
+  const surface = state.route.surface, light = state.light, theme = state.theme;
+  const wait = comingSlot('ornament');
+  if (wait) {
+    wait.then(() => { if (state.theme === theme && state.route.surface === surface) { ornament.innerHTML = ''; slot('ornament', ornament, { surface, light: state.light }); } }, () => {});
+    return;
+  }
+  slot('ornament', ornament, { surface, light });
 }
 function leave(main) {
   if (state.place && state.place.destroy) try { state.place.destroy(); } catch (e) { console.error(e); }
@@ -129,14 +144,25 @@ function leave(main) {
   clearPlaceKeys();
   for (const x of [...main.childNodes]) if (!x.matches?.('.dl-dock')) x.remove();
 }
+let backgroundStarted = false;
+function startBackground() {
+  if (backgroundStarted || document.body.classList.contains('in-preview')) return;
+  backgroundStarted = true;
+  takeUp().catch(e => console.error(e));
+  goOnAdding();
+  if (store.get('ten.coming', []).length) import('./places/classics.js').then(m => m.goOnWithTheTen()).catch(() => { /* at the next start */ }); // those of the ten that had not come when the window closed
+  renewGuide();
+}
 // Leave the first frame and its entrance to the page. This also runs if
 // the first place could not load and we showed the retry button instead.
 async function afterOpening(runs = []) {
   if (document.body.classList.contains('in-preview')) return;
+  startBackground();
   await Promise.allSettled(runs.map(run => run.finished));
   await new Promise(requestAnimationFrame);
-  if (window.requestIdleCallback) window.requestIdleCallback(watchVersions, { timeout: 600 });
-  else requestAnimationFrame(watchVersions);
+  const idle = fn => (window.requestIdleCallback ? window.requestIdleCallback(fn, { timeout: 600 }) : requestAnimationFrame(fn));
+  idle(watchVersions);
+  if (window.requestIdleCallback) window.requestIdleCallback(warmTitles);
 }
 
 /** A page is seen when its faces are here, and the first one when its words are too, with the bar: nothing then changes its shape before your
@@ -152,6 +178,7 @@ async function whole(main, ornament, another) {
     await Promise.race([arriving.then(() => facesHere(600)).then(() => new Promise(requestAnimationFrame)).then(() => facesHere(200)), within(900)]);
     if (mine !== seeing || !root.hasAttribute('data-first')) return; // drawn again meanwhile, which sees to it
     fitHead(); delete root.dataset.first;
+    startBackground();
   } else {
     void main.offsetWidth;
     const held = document.fonts.status === 'loading' || Boolean(state.place.arriving), runs = comes(...all);
@@ -232,7 +259,8 @@ function render(options = {}) {
   drawing++;
   const dressing = waited ? null : dress(state.theme); // once: a sheet that will not come does not hold the screen
   const place = screen(name), preparing = place?.prepare?.(r);
-  if (dressing || !place || preparing) return whenHere(main, name, Promise.all([dressing, place || fetchScreen(name), preparing]), options);
+  const slots = neededSlots(name);
+  if (dressing || !place || preparing || slots.length) return whenHere(main, name, Promise.all([dressing, place || fetchScreen(name), preparing, ...slots]), options);
   drawn = name;
   ctx.from = options.from || null; // a place that has waited for its files is told, since you may have gone on meanwhile
   // A page of words draws itself again where it stands, and the keyboard stays in it.
@@ -471,9 +499,6 @@ export async function start() {
   startRouter({ fresh, first });
   if (preview) return;
   startUnsent();
-  takeUp().catch(e => console.error(e));
-  goOnAdding();
-  if (store.get('ten.coming', []).length) import('./places/classics.js').then(m => m.goOnWithTheTen()).catch(() => { /* at the next start */ }); // those of the ten that had not come when the window closed
-  renewGuide();
+  setTimeout(startBackground, 1500);
   turnDays();
 }
