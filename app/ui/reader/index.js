@@ -27,6 +27,7 @@ import { fullscreen } from '../js/fullscreen.js';
 import { headSpace } from '../js/head-space.js';
 import { focusReaderContents, foldReaderForOriginal, isLeft, isRailOpen, justDismissedPeek, peekRail } from '../js/rail.js';
 import { bookQuestions } from '../js/book-questions.js';
+import { makePageWheel } from '../js/wheel.js';
 
 // What stands on the paper while the words are on their way: seen only when that takes a while.
 export const waiting = (name, whose) => h('div', { class: 'reader-wait', 'aria-hidden': 'true' }, h('span', { class: 'wait-name', ...legible(name) }, name || ''), h('span', { class: 'wait-whose' }, whose || ''));
@@ -1170,62 +1171,29 @@ export function mount(host, route, ctx) {
     if (letters[low] && !e.shiftKey) { done(); if (!e.repeat || low === 'j' || low === 'k') letters[low](); }   // a key held down goes through sentences, and marks one once
   }
   // Discrete mouse-wheel notches turn one page per notch; smooth trackpad swipes and their inertia drift turn once per gesture.
-  let rolled = 0, rolledAt = -1e4, turnedDir = 0, lastWheelAt = -1e4, lastDelta = 0, trackpad = false, padLocked = false;
+  const pageWheel = makePageWheel({ threshold: 50, cooldown: 180 });
   const roll = (e) => {
     if (e.ctrlKey || e.target.closest?.('.brim, .ex-card')) return;
     if (!flow.type.turned) {
       if ((Math.abs(e.deltaY) >= 4 || Math.abs(e.deltaX) >= 4) && !e.target.closest?.('.page-panel, .type-sheet')) putOut();
       return;
     }
-    const unit = [1, flow.geo?.line || 32, flow.geo?.H || 600][e.deltaMode] || 1;
+    const unit = pageWheel.unit(e, flow.geo?.line || 32, flow.geo?.H || 600);
     const dx = e.deltaX * unit, dy = e.deltaY * unit;
     const horiz = Math.abs(dx) > Math.abs(dy);
     const tbl = horiz && e.target.closest?.('.table');
     if (tbl && tbl.scrollWidth > tbl.clientWidth + 1) return;
     e.preventDefault();
     const raw = horiz ? (flow.rtl ? -e.deltaX : e.deltaX) : e.deltaY;
-    const delta = raw * unit;
-    if (!delta) return;
-
-    const t = performance.now(), gap = t - lastWheelAt;
-    const abs = Math.abs(delta);
-    const dir = delta > 0 ? 1 : -1;
-    const prevDir = lastDelta > 0 ? 1 : lastDelta < 0 ? -1 : 0;
-    const reversed = prevDir !== 0 && dir !== prevDir;
-    // A repaint stall inside a decaying inertia tail stays locked; a true rest or fresh stronger push unlocks.
-    if (gap >= 360 || (gap >= 160 && (!padLocked || (Math.abs(lastDelta) <= 24 && abs >= Math.abs(lastDelta) * 1.4)))) {
-      rolled = 0; trackpad = false; padLocked = false; lastDelta = 0;
-    }
-
-    const stepped = e.deltaMode !== 0
-      || (!horiz && e.deltaX === 0 && abs >= 80 && Number.isInteger(raw)
-        && (abs % 50 === 0 || abs % 60 === 0) && (!lastDelta || gap >= 30));
-
-    if (reversed) { rolled = 0; padLocked = false; }
-
-    if (stepped && !trackpad) {
-      lastWheelAt = t; lastDelta = delta; rolled = 0; rolledAt = t; turnedDir = dir; padLocked = true;
+    const dir = pageWheel.step(e, raw * unit);
+    if (dir) {
       flow.turn(dir);
-      away(true);
-      return;
-    }
-
-    trackpad = true;
-    const freshPush = padLocked && !reversed && gap > 90 && abs > Math.abs(lastDelta) * 1.6 && abs >= 24;
-    if (freshPush) { padLocked = false; rolled = 0; }
-    lastWheelAt = t; lastDelta = delta;
-
-    if (padLocked) return;
-    rolled += delta;
-    if (Math.abs(rolled) >= 50 && (dir !== turnedDir || t - rolledAt > 180)) {
-      flow.turn(rolled > 0 ? 1 : -1);
-      rolled = 0; rolledAt = t; turnedDir = dir; padLocked = true;
       away(true);
     }
   };
   scroller.addEventListener('wheel', roll, { passive: false });
   // The hand often rests on a bar while you read: the page goes on all the same.
-  const bars = [document.getElementById('head'), root].filter(Boolean), overBar = (e) => { if (e.ctrlKey || e.defaultPrevented || original?.open || plate.open || e.target?.closest?.('#rail-here') || (root.contains(e.target) && e.target !== root && !foot.contains(e.target))) return; const { deltaX, deltaY, deltaMode } = e; scroller.dispatchEvent(new WheelEvent('wheel', { deltaX, deltaY, deltaMode, cancelable: true })); if (flow.type.turned) e.preventDefault(); else scroller.scrollBy({ top: deltaY * [1, flow.geo?.line || 30, flow.geo?.H || 600][deltaMode] }); };
+  const bars = [document.getElementById('head'), root].filter(Boolean), overBar = (e) => { if (e.ctrlKey || e.defaultPrevented || original?.open || plate.open || e.target?.closest?.('#rail-here') || (root.contains(e.target) && e.target !== root && !foot.contains(e.target))) return; const { deltaX, deltaY, deltaMode, wheelDeltaX, wheelDeltaY } = e; scroller.dispatchEvent(new WheelEvent('wheel', { deltaX, deltaY, deltaMode, wheelDeltaX, wheelDeltaY, cancelable: true })); if (flow.type.turned) e.preventDefault(); else scroller.scrollBy({ top: deltaY * [1, flow.geo?.line || 30, flow.geo?.H || 600][deltaMode] }); };
   for (const b of bars) b.addEventListener('wheel', overBar, { passive: false });
   const ro = new ResizeObserver(() => { paint(); fitFoot(); fits(foot, status); panel.resize(); look?.resize(); original?.resize(); }); ro.observe(root); ro.observe(foot);
   const onWinResize = () => { fitFoot(); fits(foot, status); };
