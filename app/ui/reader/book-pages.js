@@ -907,7 +907,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     const turned = Boolean(flow.type.turned);
     const modeChanged = lastTurned !== null && lastTurned !== turned;
     lastTurned = turned;
-    const releaseMode = (modeChanged && (model.heldIdx >= 0 || model.dirtyBefore)) || (turned && model.heldIdx >= 0);
+    const releaseMode = (modeChanged || turned) && model.heldIdx >= 0;
     const measured = exactPagesOf(P);
     let kind = 'active';
     if (reason === 'goto' && !layoutChanged) {
