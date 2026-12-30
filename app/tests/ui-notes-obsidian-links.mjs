@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// UI test: Multiline %% comments stay hidden in reading, unresolved [[links]] are visually distinct, and clicking one opens the new note ready to type.
+// UI test: Comments (%% and <!-- -->) hide only the comment itself while keeping words before, between, and after;
+// comment-only notes show a clickable cue to edit; unresolved [[links]] look distinct and focus the body on click.
 import fs from 'node:fs';
 import path from 'node:path';
 import { authenticateContext, createRunner, launchBrowser, startRealServer, waitForCondition } from './ui-harness.mjs';
@@ -20,6 +21,24 @@ try {
 
   put('Harbour/Existing.md', '# Existing\n\nAlready written.\n');
   put('Harbour/Index.md', '# Index\n\nReal [[Existing]] and missing [[New Shoal]]. Inline %%inline secret%% stays out.\n\n%%\nMultiline Obsidian comment\nmust stay hidden in reading.\n%%\n\nVisible closing line.\n');
+
+  const mixedSrc = [
+    '%% check this %% The night the ferry sank, nobody rang the bell.',
+    '%%alpha%% between obsidian %%beta%%',
+    'Before obsidian %%mid obs%% after obsidian.',
+    '%%\nhidden obs line one\n\nhidden obs line two\n%% After multiline obsidian.',
+    'Lead before obs\n%%\nwrapped obs secret\n\nsecond obs secret\n%%\nTrail after obs.',
+    '<!-- check html --> The lantern stayed lit on the pier.',
+    '<!--gamma--> between html <!--delta-->',
+    'Before html <!--mid html--> after html.',
+    '<!--\nhidden html line one\n\nhidden html line two\n--> After multiline html.',
+    'Lead before html\n<!--\nwrapped html secret\n\nsecond html secret\n-->\nTrail after html.',
+    '<!--\nStandalone html comment\n-->',
+    '%%a%% %%b%%',
+  ].join('\n\n') + '\n';
+  put('Harbour/Comments.md', mixedSrc);
+  put('Harbour/OnlyObs.md', '%% private reminder only %%\n');
+  put('Harbour/OnlyHtml.md', '<!-- html reminder only -->\n');
 
   must((await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers })).ok, 'tree sync failed');
 
@@ -50,7 +69,6 @@ try {
     must(info.visibleText.includes('Visible closing line.'), 'visible text missing');
     must(info.realColor !== info.missColor && info.missStyle === 'dashed', 'unresolved link not visually distinct: ' + JSON.stringify(info));
 
-    // Clicking [[New Shoal]] creates it and puts the cursor right in the body ready to type!
     await page.locator('.sheet a.wl.new').click();
     await page.waitForFunction(() => decodeURIComponent(location.hash).endsWith('/Harbour/New Shoal.md'));
     await page.waitForSelector('.md-edit:focus');
@@ -59,8 +77,80 @@ try {
       () => fs.existsSync(path.join(root, 'Harbour/New Shoal.md')) && fs.readFileSync(path.join(root, 'Harbour/New Shoal.md'), 'utf8').includes('First sounding on the new shoal.'),
       'typing right after clicking unresolved link did not save into new note',
     );
-    // Original multiline %% comment stays intact on disk
     must(fs.readFileSync(path.join(root, 'Harbour/Index.md'), 'utf8').includes('Multiline Obsidian comment'), 'multiline comment stripped from file');
+  });
+
+  await runner.check('words before, between, and after %% and <!-- --> comments stay visible over one and several lines', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant&light=day#human-memory/n/${encodeURIComponent('Harbour/Comments.md')}`);
+    await page.waitForSelector('.sheet .md-block');
+
+    const text = await page.locator('.sheet').innerText();
+    const expectedVisible = [
+      'The night the ferry sank, nobody rang the bell.',
+      'between obsidian',
+      'Before obsidian',
+      'after obsidian.',
+      'After multiline obsidian.',
+      'Lead before obs',
+      'Trail after obs.',
+      'The lantern stayed lit on the pier.',
+      'between html',
+      'Before html',
+      'after html.',
+      'After multiline html.',
+      'Lead before html',
+      'Trail after html.',
+    ];
+    for (const phrase of expectedVisible) {
+      must(text.includes(phrase), `visible words missing: "${phrase}"\ngot:\n${text}`);
+    }
+    const expectedHidden = [
+      'check this',
+      'alpha',
+      'beta',
+      'mid obs',
+      'hidden obs line one',
+      'hidden obs line two',
+      'wrapped obs secret',
+      'second obs secret',
+      'check html',
+      'gamma',
+      'delta',
+      'mid html',
+      'hidden html line one',
+      'hidden html line two',
+      'wrapped html secret',
+      'second html secret',
+      'Standalone html comment',
+    ];
+    for (const secret of expectedHidden) {
+      must(!text.includes(secret), `comment leaked: "${secret}"\ngot:\n${text}`);
+    }
+    must(await page.locator('.md-comment-cue').isHidden(), 'comment cue must stay hidden when visible words exist');
+
+    // Clicking the sentence after a leading %% opens the full raw block for editing.
+    await page.locator('.sheet .md-block', { hasText: 'The night the ferry sank' }).click();
+    await page.waitForSelector('.sheet .md-edit:focus');
+    const rawVal = await page.locator('.sheet .md-edit').inputValue();
+    must(rawVal === '%% check this %% The night the ferry sank, nobody rang the bell.', 'unexpected raw edit value: ' + rawVal);
+    await page.keyboard.press('Escape');
+    must(fs.readFileSync(path.join(root, 'Harbour/Comments.md'), 'utf8') === mixedSrc, 'file bytes changed during read');
+  });
+
+  await runner.check('a note that contains only a comment shows a clickable cue to edit it', async () => {
+    for (const [rel, expectedRaw] of [
+      ['Harbour/OnlyObs.md', '%% private reminder only %%'],
+      ['Harbour/OnlyHtml.md', '<!-- html reminder only -->'],
+    ]) {
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant&light=day#human-memory/n/${encodeURIComponent(rel)}`);
+      const cue = page.locator('.sheet .md-comment-cue');
+      await cue.waitFor({ state: 'visible', timeout: 5000 });
+      await cue.click();
+      await page.waitForSelector('.sheet .md-edit:focus');
+      const val = await page.locator('.sheet .md-edit').inputValue();
+      must(val === expectedRaw, `expected raw "${expectedRaw}", got "${val}"`);
+      await page.keyboard.press('Escape');
+    }
   });
 
   await runner.check('no page errors', async () => must(!errors.length, errors.join(' | ')));
