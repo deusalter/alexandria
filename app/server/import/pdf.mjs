@@ -3699,7 +3699,8 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
     for (const l of pages.flatMap((pg) => pg.lines)) if (l.table) l.text = l.table.words ?? cellsOf(l).map((c) => c.text).join(' ');
 
     // Determine running headers/footers and page labels.
-    const scanParts = scan ? readScan(pages, pdfPageLabels) : null;
+    const scanSpecks = [];
+    const scanParts = scan ? readScan(pages, pdfPageLabels, scanSpecks) : null;
     if (!scanParts) stripRunningHeadsAndDetectLabels(pages, pdfPageLabels, options.within);
 
     const avgCharsPerPage = totalNonWsChars / Math.max(1, pageCount);
@@ -4039,6 +4040,7 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
       pageSizes,
       scanned,
       hasTextLayer,
+      ...(scanSpecks.length ? { scanSpecks } : {}),
       format,
       spineColor,
       heightMm,
