@@ -311,9 +311,9 @@ try {
     await tailBtn.click();
     await p.waitForFunction(() => location.hash.endsWith('/02') && document.querySelector('.read-foot .read-name')?.textContent?.includes('The Brass Rule'));
 
-    // On last chapter, foot › is disabled
+    // On last chapter, foot › stays present and is disabled (even while Back to Chapter 1 shows)
     await p.locator('.read-place .ch-next').click();
-    await p.waitForFunction(() => location.hash.endsWith('/03') && document.querySelector('.read-foot .read-name')?.textContent?.includes('Winter Crossing'));
+    await p.waitForFunction(() => location.hash.endsWith('/03'));
     equal(await p.locator('.read-place .ch-next').isDisabled(), true, 'next disabled on last chapter');
 
     await p.close();

@@ -294,7 +294,7 @@ export function mount(host, route, ctx) {
   function told(name, all, first) {
     numbers = all ? all.split(AND) : []; yields = first || numbers.slice(1).reverse();
     const to = !days?.open && gone(), lead = to ? wayBack(to) : h('bdi', { class: 'read-name' }, name);
-    const { prev, next, count } = !days?.open && !to ? adjacentChapters() : { prev: null, next: null, count: 0 };
+    const { prev, next, count } = !days?.open ? adjacentChapters() : { prev: null, next: null, count: 0 };
     const showSteps = count > 1;
     if (showSteps) {
       syncStepBtn(prevChapterBtn, prev, 'Previous');
