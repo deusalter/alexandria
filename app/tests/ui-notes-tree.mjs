@@ -354,6 +354,30 @@ try {
     });
     must(!badThemes.length, 'theme issues: ' + badThemes.join(', '));
 
+    // In Mordant (day), folder counts, arrows and long names stay clear of the vine leaves on the bar's right edge.
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant&light=day#human-memory/notes`);
+    await page.waitForSelector('.nc-tree a.nc-dir b');
+    await page.waitForTimeout(200);
+    const leafHits = await page.evaluate(() => {
+      const face = document.getElementById('rail-face');
+      const leaves = [...(face?.querySelectorAll('svg > g[transform*="rotate"]') || [])]
+        .map(g => g.getBoundingClientRect())
+        .filter(r => r.width > 0 && r.height > 0);
+      const hits = [];
+      for (const el of document.querySelectorAll('#rail-here .nc-dir b, #rail-here .nc-dir .nc-go, #rail-here .nc-dir-t, #rail-here .nc-note-t')) {
+        const r = el.getBoundingClientRect();
+        if (!r.width || !r.height) continue;
+        for (const l of leaves) {
+          if (r.right > l.left + 1 && r.left < l.right && r.bottom > l.top + 1 && r.top < l.bottom - 1) {
+            hits.push(`${el.textContent.trim().slice(0, 20)} right=${Math.round(r.right)} leafLeft=${Math.round(l.left)}`);
+          }
+        }
+      }
+      return hits;
+    });
+    must(!leafHits.length, 'Mordant vine leaves overlap notes list: ' + leafHits.join('; '));
+
     // Floating bar on small window (1024x720)
     await page.setViewportSize({ width: 1024, height: 720 });
     await go('/n/' + encodeURIComponent('Novel/Characters/Principals/Guild/Clara.md'), true);

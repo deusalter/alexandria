@@ -979,9 +979,17 @@ html[data-nav="left"] .rh-foot .adding-url-in {
 
 /* Notes one-folder-at-a-time list adopted cleanly into #rail-here */
 html[data-nav="left"] #rail-here.is-notes {
-  padding: 0 var(--rail-pad);
+  --rail-edge-r: 0px;
+  padding: 0 calc(var(--rail-pad) + var(--rail-edge-r)) 0 var(--rail-pad);
   color: var(--ground-ink);
   --soft: var(--ground-soft);
+}
+/* Themes with an ornament along the bar's right edge keep counts, arrows and long names clear of it. */
+html[data-nav="left"][data-theme="mordant"] #rail-here.is-notes {
+  --rail-edge-r: calc(28 * var(--u));
+}
+html[data-nav="left"]:is([data-theme="legenda"], [data-theme="proof"], [data-theme="glossa"], [data-theme="lucubration"]) #rail-here.is-notes {
+  --rail-edge-r: calc(6 * var(--u));
 }
 html[data-nav="left"] #rail-here.is-notes > .nt-col {
   height: 100%;
@@ -990,6 +998,9 @@ html[data-nav="left"] #rail-here.is-notes > .nt-col {
 html[data-nav="left"] #rail-here.is-notes .nc-top:not(.nc-top-move) {
   margin-top: var(--s-1);
   height: calc(38 * var(--u));
+}
+html[data-nav="left"] #rail-here.is-notes .nc-top .mbt:last-child {
+  margin-right: 0;
 }
 html[data-nav="left"] #rail-here.is-notes .nc-top.nc-top-move {
   margin-top: var(--s-1);
@@ -1005,8 +1016,8 @@ html[data-nav="left"] #rail-here.is-notes .nc-move-acts .mbt.main {
   padding-inline: var(--s-3);
 }
 html[data-nav="left"] #rail-here.is-notes .nc-list {
-  margin-inline: calc(-1 * var(--s-3));
-  padding-right: var(--s-1);
+  margin: 0 0 0 calc(-1 * var(--s-3));
+  padding-right: 0;
 }
 html[data-nav="left"] #rail-here.is-notes .nc-here {
   font-size: var(--t-4);
