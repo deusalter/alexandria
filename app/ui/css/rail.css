@@ -1275,10 +1275,7 @@ html[data-nav="left"][data-theme="selvedge"] #head {
   border-right: 1px solid var(--rule);
 }
 html[data-nav="left"][data-theme="selvedge"] #head .wordmark {
-  font-size: min(max(26px, var(--t-4)), 8.2cqi);
-}
-html[data-nav="left"][data-rail-narrow="true"][data-theme="selvedge"] #head .wordmark {
-  font-size: min(var(--t-2), 6.2cqi);
+  font-family: var(--f-text);
 }
 html[data-nav="left"][data-theme="selvedge"] #head::before {
   content: "";
