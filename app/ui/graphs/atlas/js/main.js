@@ -448,7 +448,7 @@ async function begin() {
     if (back || age < 3) for (let k = lands.length - 1; k >= 0; k--) for (const c of lands[k].kids) lands[k].there = Math.max(lands[k].there, lands[c].there);
     const n = near(), f = focus();
     draw.frame({ at, seen: marks, cam, w: W, h: H, dpr, dim: dimNow, time: clock, focus: f, near: n, any: f >= 0 && !still.matches ? dimNow : 0, many: waysLit * (look.night ? 1 : 2.5), thin: clamp(0.55 + cam.k * 0.5, 0.6, 1.25) });
-    titlesMove = names.frame({ at, cam, near: n, lit, seen, dim: dimNow, focus: f, hoverLand, dt, tint, n0: N, keep: wayBox ? [wayBox] : [], close: f >= 0 && tied[f].length <= 14 ? tied[f].map(k => (edges[k].source === f ? edges[k].target : edges[k].source)) : [] });
+    titlesMove = names.frame({ at, cam, near: n, lit, seen, dim: dimNow, focus: f, hoverLand, dt, tint, n0: N, keep: wayBox ? [wayBox] : [], right: chosen >= 0 || chosenLink >= 0 ? room().x + room().w : W, close: f >= 0 && tied[f].length <= 14 ? tied[f].map(k => (edges[k].source === f ? edges[k].target : edges[k].source)) : [] });
     crumbs();
     app?.frame?.();
     placeWay();
@@ -458,11 +458,18 @@ async function begin() {
 
   // ---------- the app around it ----------
   const view = () => ({ x: to.x, y: to.y, k: to.k });
+  /** The card comes: the whole of it moves over, or, when you are near, only what you chose, if the card would cover it. */
+  const aside = () => {
+    if (follows) return (slow = 0), goTo(whole_());
+    if (chosen < 0) return;
+    const f = room(), x = (at[2 * chosen] - to.x) * to.k + W / 2, over = x - (f.x + f.w - 90);
+    if (over > 0) (anchor = null), goTo([to.x + over / to.k, to.y, to.k]);
+  };
   let leaves = null;
   const h = hosted({
     graph, sched,
-    choose: i => { chosen = i; hover = -1; outstanding(); },
-    chooseLink: k => { chosenLink = k; hover = -1; outstanding(); },
+    choose: i => { chosen = i; hover = -1; outstanding(); aside(); },
+    chooseLink: k => { chosenLink = k; hover = -1; outstanding(); aside(); },
     light: set => { litSet = set && set.size ? set : set ? new Set() : null; outstanding(); },
     bring: (list, free) => {
       mine();

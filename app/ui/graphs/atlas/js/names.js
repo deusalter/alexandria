@@ -115,7 +115,7 @@ export function createNames(canvas, { nodes, lands, size, rank }) {
     /** How wide and high the name of a land is in the world, for the place it keeps free. */
     ofLand(l) { return [Math.min(l.em * landWide(l), 1.7 * l.inner), l.em]; },
     /** Returns true while something still comes or goes. */
-    frame({ at, cam, near, lit, seen, dim, focus, hoverLand, dt, tint, n0, keep, close = [] }) {
+    frame({ at, cam, near, lit, seen, dim, focus, hoverLand, dt, tint, n0, keep, close = [], right: end = w }) {
       let moving = false;
       pen.setTransform(1, 0, 0, 1, 0, 0);
       pen.clearRect(0, 0, canvas.width, canvas.height);
@@ -128,7 +128,7 @@ export function createNames(canvas, { nodes, lands, size, rank }) {
       // The title you are looking at comes first: no other name lies in its way.
       const titlePx = i => Math.round((nodes[i].type === 'work' ? 14 : rank[i] > 6 ? 14 : 12.5) * unit * 2) / 2;
       // At the edge of the window a title moves inwards, so that none is cut off.
-      const inside = (x, s) => Math.max(4 - s.pad, Math.min(w + s.pad - 4 - s.w, x - s.w / 2));
+      const inside = (x, s) => Math.max(4 - s.pad, Math.min(end + s.pad - 4 - s.w, x - s.w / 2));
       if (focus >= 0) {
         const s = sprite(focus, true, titlePx(focus), true), top = Y(focus) + size[focus] * near + 1, left = inside(X(focus), s);
         block(left + 1, top + 2, left + s.w - 1, top + s.h - 4);
@@ -136,7 +136,7 @@ export function createNames(canvas, { nodes, lands, size, rank }) {
       // What it is tied to, when that is little, comes before the small lands, but not over the name of a large one.
       const firsts = new Set(), large = boxes.filter(b => b[4] - b[2] > SMALL * 1.2);
       for (const i of close.sort((a, b) => rank[b] - rank[a])) {
-        const x = X(i), y = Y(i), s = i !== focus && seen[i] > 0.4 && x > 0 && x < w && y > 0 && y < h && sprite(i, false, titlePx(i), false);
+        const x = X(i), y = Y(i), s = i !== focus && seen[i] > 0.4 && x > 0 && x < end && y > 0 && y < h && sprite(i, false, titlePx(i), false);
         if (!s || firsts.has(i)) continue;
         const left = inside(x, s), top = y + size[i] * near + 1, right = left + s.w, foot = top + s.h;
         if (large.some(b => left < b[3] && right > b[1] && top < b[4] && foot > b[2]) || !free(left + 5, top + 3, right - 5, foot - 6)) continue;
@@ -158,7 +158,7 @@ export function createNames(canvas, { nodes, lands, size, rank }) {
         let goal = l.there * (named ? 1 : step(small, small + 3.5, size_)) * (1 - step(Math.max(w, h) * 0.62, Math.max(w, h) * 1.05, half));
         if (l.depth === 0) goal = l.there * (1 - step(Math.max(w, h) * 0.75, Math.max(w, h) * 1.3, half));
         landShown[k] = ease(landShown[k], goal, dt, 0.14);
-        const wide = landWide(l, size_ < SMALL) * size_, out = x + wide / 2 < 0 || x - wide / 2 > w || y < -size_ || y > h + size_ || (l.depth > 1 && (x - wide / 2 < 2 || x + wide / 2 > w - 2)); // a small name is there whole or not at all
+        const wide = landWide(l, size_ < SMALL) * size_, out = x + wide / 2 < 0 || x - wide / 2 > end || y < -size_ || y > h + size_ || (l.depth > 1 && (x - wide / 2 < 2 || x + wide / 2 > end - 2)); // a small name is there whole or not at all
         if (!out && !free(x - wide / 2, y - size_ * 0.45, x + wide / 2, y + size_ * 0.45)) { landShown[k] = Math.min(landShown[k], 0.02); continue; }
         if (landShown[k] !== goal) moving = true;
         if (landShown[k] < 0.02 || out) continue;
@@ -178,7 +178,7 @@ export function createNames(canvas, { nodes, lands, size, rank }) {
       const want = new Set();
       const place = (i, full, strong) => {
         const x = X(i), y = Y(i);
-        if (x < 0 || x > w || y < -30 || y > h + 30) return false;
+        if (x < 0 || x > end || y < -30 || y > h + 30) return false;
         const px = titlePx(i), s = sprite(i, full, px, strong), r = size[i] * near;
         if (!s) return (moving = true), false;
         const top = y + r + 1, left = inside(x, s);
