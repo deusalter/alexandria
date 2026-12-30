@@ -64,6 +64,8 @@ let railDismissedClick = false;
 let railDismissedEvent = null;
 let enterTimer = 0;
 let leaveTimer = 0;
+let unlockTimer = 0;
+let leaveDeferred = false;
 let edgeX = -1;
 let edgeY = -1;
 let lastMouseX = -1;
@@ -810,23 +812,27 @@ export function setNavMode(next) {
   requestAnimationFrame(() => dispatchEvent(new Event('resize')));
 }
 
-function isBarInUse({ ignoreLinkFocus = false } = {}) {
+function barUseRemainingMs({ ignoreLinkFocus = false } = {}) {
   const head = document.getElementById('head');
-  if (!head) return false;
-  if (railPointerDown || railDragging) return true;
-  if (head.querySelector('.nt-col.is-dragging-tree')) return true;
-  if (menuOpen()) return true;
-  if (document.querySelector('.tb-notes-leaf:not([hidden])')) return true;
-  const now = Date.now();
-  if (now < railBusyUntil) return true;
-  if (now - lastRailScrollAt < 900) return true;
+  if (!head) return 0;
+  if (railPointerDown || railDragging) return Infinity;
+  if (head.querySelector('.nt-col.is-dragging-tree')) return Infinity;
+  if (menuOpen()) return Infinity;
+  if (document.querySelector('.tb-notes-leaf:not([hidden])')) return 240;
   const active = document.activeElement;
   const corner = document.getElementById('rail-corner');
   if (active && (head.contains(active) || (peeking && corner?.contains(active)))) {
-    if (active.matches?.('input, textarea, select, [contenteditable]')) return true;
-    if (!ignoreLinkFocus && active.matches?.(':focus-visible')) return true;
+    if (active.matches?.('input, textarea, select, [contenteditable]')) return Infinity;
+    if (!ignoreLinkFocus && active.matches?.(':focus-visible')) return Infinity;
   }
-  return false;
+  const now = Date.now();
+  const busyLeft = Math.max(0, railBusyUntil - now);
+  const scrollLeft = Math.max(0, 900 - (now - lastRailScrollAt));
+  return Math.max(busyLeft, scrollLeft);
+}
+
+function isBarInUse(opts) {
+  return barUseRemainingMs(opts) > 0;
 }
 
 function pointInTriangle(p, a, b, c) {
@@ -859,7 +865,13 @@ function scheduleLeave(delayMs, { fromPlace = false } = {}) {
   leaveTimer = setTimeout(() => {
     leaveTimer = 0;
     if (!peeking || peekHold) return;
-    if (isBarInUse({ ignoreLinkFocus: fromPlace || afterPlacePending })) return;
+    const rem = barUseRemainingMs({ ignoreLinkFocus: fromPlace || afterPlacePending });
+    if (rem > 0) {
+      if (Number.isFinite(rem)) scheduleLeave(Math.max(50, rem + 20), { fromPlace });
+      else leaveDeferred = true;
+      return;
+    }
+    leaveDeferred = false;
     afterPlacePending = false;
     setPeek(false);
   }, delayMs);
@@ -880,6 +892,9 @@ function setPeek(on, { hold = false, fromEdge = false, immediate = false } = {})
   enterTimer = 0;
   clearTimeout(leaveTimer);
   leaveTimer = 0;
+  clearTimeout(unlockTimer);
+  unlockTimer = 0;
+  leaveDeferred = false;
   clearTimeout(edgeGuardTimer);
   edgeGuardTimer = 0;
   cancelAnimationFrame(railWakeRaf);
@@ -924,6 +939,9 @@ function keepRailOpen({ focus = false } = {}) {
   enterTimer = 0;
   clearTimeout(leaveTimer);
   leaveTimer = 0;
+  clearTimeout(unlockTimer);
+  unlockTimer = 0;
+  leaveDeferred = false;
   cancelAnimationFrame(railWakeRaf);
   railWakeRaf = 0;
   edgeGuard = false;
@@ -990,6 +1008,13 @@ export function toggleFold(force) {
     setPeek(wantOpen, { hold: wantOpen, immediate: !wantOpen });
     if (wantOpen) document.getElementById('places')?.querySelector('a')?.focus({ preventScroll: true });
     announce(wantOpen ? 'Navigation shown' : 'Navigation hidden');
+    return;
+  }
+  if (typeof force !== 'boolean' && isFolded() && peeking) {
+    leaveHeadFocus();
+    setPeek(false, { immediate: true });
+    restAfterPlace = lastMouseX >= 0 ? { x: lastMouseX, y: lastMouseY } : null;
+    announce('Navigation hidden');
     return;
   }
   if (isStudioWriting()) {
@@ -2100,12 +2125,35 @@ export function initRail() {
     edgeY = -1;
   }
 
-  function checkLeaveAfterUnlock() {
-    if (!peeking || peekHold || isBarInUse()) return;
-    if (lastMouseX < 0) return;
+  function armUnlockCheck(delayMs) {
+    clearTimeout(unlockTimer);
+    unlockTimer = setTimeout(() => {
+      unlockTimer = 0;
+      checkLeaveAfterUnlock();
+    }, Math.max(40, delayMs));
+  }
+
+  function checkLeaveAfterUnlock({ fromFocusOut = false } = {}) {
+    if (!peeking || peekHold) return;
+    const corner = document.getElementById('rail-corner');
     const r = head.getBoundingClientRect();
-    if (lastMouseX > r.right + BORDER_BUFFER_PX) {
-      scheduleLeave(lastMouseX <= r.right + WIDE_MARGIN_PX ? LEAVE_MARGIN_MS : LEAVE_FAR_MS);
+    const pointerInside = lastMouseX >= 0
+      ? (lastMouseX <= r.right + BORDER_BUFFER_PX && lastMouseY >= r.top && lastMouseY <= r.bottom)
+      : (head.matches(':hover') || Boolean(corner?.matches(':hover')));
+    if (pointerInside && !afterPlacePending && !fromFocusOut) return;
+    if (pointerInside && fromFocusOut && (head.matches(':hover') || corner?.matches(':hover'))) return;
+    const rem = barUseRemainingMs({ ignoreLinkFocus: afterPlacePending });
+    if (rem === 0) {
+      leaveDeferred = false;
+      const delay = afterPlacePending
+        ? 120
+        : (lastMouseX >= 0 && lastMouseX <= r.right + WIDE_MARGIN_PX ? LEAVE_MARGIN_MS : LEAVE_FAR_MS);
+      scheduleLeave(delay, { fromPlace: afterPlacePending });
+    } else if (Number.isFinite(rem)) {
+      leaveDeferred = false;
+      scheduleLeave(Math.max(60, rem + 20), { fromPlace: afterPlacePending });
+    } else {
+      leaveDeferred = true;
     }
   }
 
@@ -2186,9 +2234,10 @@ export function initRail() {
         return;
       }
       const r = head.getBoundingClientRect();
-      if (e.clientX <= r.right + BORDER_BUFFER_PX || isBarInUse()) {
+      if (e.clientX <= r.right + BORDER_BUFFER_PX) {
         clearTimeout(leaveTimer);
         leaveTimer = 0;
+        leaveDeferred = false;
         return;
       }
       if (peekHold) return;
@@ -2197,22 +2246,44 @@ export function initRail() {
         scheduleLeave(LEAVE_MARGIN_MS);
         return;
       }
-      if (!leaveTimer) {
-        const inWideMargin = e.clientX <= r.right + WIDE_MARGIN_PX;
-        scheduleLeave(inWideMargin ? LEAVE_MARGIN_MS : LEAVE_FAR_MS);
+      const inWideMargin = e.clientX <= r.right + WIDE_MARGIN_PX;
+      const baseDelay = inWideMargin ? LEAVE_MARGIN_MS : LEAVE_FAR_MS;
+      const rem = barUseRemainingMs({ ignoreLinkFocus: afterPlacePending });
+      if (rem > 0) {
+        if (Number.isFinite(rem)) {
+          if (!leaveTimer) scheduleLeave(Math.max(baseDelay, rem + 20));
+        } else {
+          leaveDeferred = true;
+          clearTimeout(leaveTimer);
+          leaveTimer = 0;
+        }
+        return;
       }
+      if (!leaveTimer) scheduleLeave(baseDelay);
     }
   }, { passive: true });
 
   document.documentElement.addEventListener('mouseleave', (e) => {
     cancelEdgeWait();
-    if (!isLeft() || !peeking || peekHold || isBarInUse()) return;
+    if (!isLeft() || !peeking || peekHold) return;
     const r = head.getBoundingClientRect();
     // Exiting past the bar's right/top/bottom edge schedules soft grace; bumping the screen's left wall keeps it open.
     if (e.clientX > r.right || e.clientY <= 0 || e.clientY >= innerHeight) {
-      scheduleLeave(LEAVE_FAR_MS);
+      const rem = barUseRemainingMs({ ignoreLinkFocus: afterPlacePending });
+      if (rem === 0) scheduleLeave(LEAVE_FAR_MS);
+      else if (Number.isFinite(rem)) scheduleLeave(Math.max(LEAVE_FAR_MS, rem + 20));
+      else leaveDeferred = true;
     }
   });
+  document.addEventListener('mouseover', (e) => {
+    if (!isLeft() || !peeking || peekHold) return;
+    if (e.target?.tagName !== 'IFRAME') return;
+    onWays = false;
+    const rem = barUseRemainingMs({ ignoreLinkFocus: afterPlacePending });
+    if (rem === 0) scheduleLeave(LEAVE_FAR_MS);
+    else if (Number.isFinite(rem)) scheduleLeave(Math.max(LEAVE_FAR_MS, rem + 20));
+    else leaveDeferred = true;
+  }, { passive: true });
 
   // Active-use locks inside #head: scrolling, typing, dragging rows, opening folders / redraws.
   head.addEventListener('scroll', () => {
@@ -2220,18 +2291,21 @@ export function initRail() {
     lastRailScrollAt = Date.now();
     clearTimeout(leaveTimer);
     leaveTimer = 0;
+    armUnlockCheck(920);
   }, { capture: true, passive: true });
   head.addEventListener('wheel', () => {
     if (!isLeft() || !peeking) return;
     lastRailScrollAt = Date.now();
     clearTimeout(leaveTimer);
     leaveTimer = 0;
+    armUnlockCheck(920);
   }, { capture: true, passive: true });
   head.addEventListener('input', () => {
     if (!isLeft() || !peeking) return;
     railBusyUntil = Date.now() + 900;
     clearTimeout(leaveTimer);
     leaveTimer = 0;
+    armUnlockCheck(920);
   }, true);
   head.addEventListener('dragstart', () => {
     if (!isLeft()) return;
@@ -2243,7 +2317,7 @@ export function initRail() {
     if (!railDragging) return;
     railDragging = false;
     railBusyUntil = Date.now() + 400;
-    setTimeout(checkLeaveAfterUnlock, 420);
+    armUnlockCheck(420);
   };
   document.addEventListener('dragend', endRailDrag, true);
   document.addEventListener('drop', endRailDrag, true);
@@ -2260,6 +2334,7 @@ export function initRail() {
     railBusyUntil = Date.now() + 700;
     clearTimeout(leaveTimer);
     leaveTimer = 0;
+    armUnlockCheck(720);
   });
 
   // Track pointer drags, page turns, and word marking so hover-peek never interrupts them.
@@ -2353,7 +2428,7 @@ export function initRail() {
       return;
     }
     if (wasRailDown && peeking && !peekHold) {
-      setTimeout(checkLeaveAfterUnlock, 30);
+      armUnlockCheck(40);
     }
   };
   document.addEventListener('pointerup', onPointerRelease, true);
@@ -2406,24 +2481,23 @@ export function initRail() {
     }
   });
 
-  // Keyboard focus entering #head while folded makes the rail visible.
+  // Keyboard focus entering #head while folded makes the rail visible; leaving #head or #rail-corner re-checks auto-hide.
+  const onBarFocusOut = () => {
+    if (!isLeft() || !peeking || peekHold) return;
+    requestAnimationFrame(() => checkLeaveAfterUnlock({ fromFocusOut: true }));
+  };
   head.addEventListener('focusin', () => {
     if (isLeft() && isFolded() && !peeking) setPeek(true);
   });
-  head.addEventListener('focusout', () => {
-    if (!isLeft() || !peeking || peekHold) return;
-    requestAnimationFrame(() => {
-      if (peeking && !peekHold && !isBarInUse()) {
-        if (!head.matches(':hover')) scheduleLeave(LEAVE_FAR_MS);
-      }
-    });
-  });
+  head.addEventListener('focusout', onBarFocusOut);
+  document.getElementById('rail-corner')?.addEventListener('focusout', onBarFocusOut);
 
   // The bar waits under the pointer after Back or Forward only until you go on by keyboard. What you write in the page is never under it.
   document.addEventListener('keydown', (e) => {
     if (!onWays || /^(Shift|Control|Alt|Meta|AltGraph)$/.test(e.key)) return;
     onWays = false;
-    if (peeking && isLeft() && isFolded() && e.key !== 'Escape' && !e.ctrlKey && !e.metaKey && !e.altKey && !head.contains(e.target)) setPeek(false);
+    const corner = document.getElementById('rail-corner');
+    if (peeking && isLeft() && isFolded() && e.key !== 'Escape' && !e.ctrlKey && !e.metaKey && !e.altKey && !head.contains(e.target) && !corner?.contains(e.target)) setPeek(false);
   }, true);
 
   // Escape dismisses a peeking bar before underlying page handlers (e.g. Reader book-away) consume it.
