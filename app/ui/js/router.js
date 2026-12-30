@@ -559,19 +559,60 @@ export function lastChapterOf(w) {
   if (!chapters.length) return null;
   const saved = store.get('place.' + w.id, null);
   const placeN = saved && (!saved.kind || saved.kind === 'chapter') ? Number(saved.n) : 0;
-  if (Number.isInteger(placeN) && placeN > 0) {
-    const found = chapters.find(c => Number(c.n) === placeN);
-    if (found) return found;
-  }
+  const placeCh = Number.isInteger(placeN) && placeN > 0 ? chapters.find(c => Number(c.n) === placeN) : null;
   const lastStudio = String(store.get('last.studio', '') || '');
-  if (lastStudio.startsWith(w.id + '/')) {
-    const n = Number(lastStudio.slice(w.id.length + 1));
-    if (Number.isInteger(n) && n > 0) {
-      const found = chapters.find(c => Number(c.n) === n);
-      if (found) return found;
-    }
-  }
+  const lastN = lastStudio.startsWith(w.id + '/') ? Number(lastStudio.slice(w.id.length + 1)) : 0;
+  const lastCh = Number.isInteger(lastN) && lastN > 0 ? chapters.find(c => Number(c.n) === lastN) : null;
+  if (placeCh && lastCh && placeCh !== lastCh && store.when('last.studio') > store.when('place.' + w.id)) return lastCh;
+  if (placeCh) return placeCh;
+  if (lastCh) return lastCh;
   return firstChapterOf(w) || chapters[0] || null;
+}
+/** Whether a book or chapter id can currently be opened in the Reader. */
+export function readableId(id) {
+  if (!id || !canOpen(id)) return false;
+  if (isChapter(id)) return true;
+  if (A.typeOf(id) !== 'work') return false;
+  const w = A.get(id);
+  if (!w) return false;
+  const count = w.chapterCount ?? (w.anchorTexts || []).length;
+  const indexing = Boolean(A.meta && A.meta.indexing && A.meta.indexing.active);
+  return count > 0 || (indexing && !A.isWorkTextsLoaded(id));
+}
+/** Single source for what Reader opens (and what the left bar names beside Reader). */
+export function readerTarget(arg = null) {
+  const id = [arg, lastText('reader'), defaultText(), ...(A.works || []).map(w => w.id)].find(readableId) || null;
+  if (!id) return null;
+  const obj = known(id);
+  const work = obj ? ((obj.workId && A.get(obj.workId)) || obj) : (isChapter(id) ? A.get(A.texts.find(x => x.id === id)?.workId) : null);
+  if (!work || work.id.startsWith('ms-')) return null;
+  return {
+    id,
+    work,
+    href: openTarget(work.id) || '#reader/' + id,
+    label: work.short || work.title || '',
+    title: work.title || work.short || '',
+  };
+}
+/** Single source for what Studio resumes (and what the left bar names beside Studio). */
+export function studioTarget() {
+  const all = A.manuscripts || [];
+  if (!all.length) return null;
+  const lastId = String(store.get('last.studio', '') || '').split('/')[0];
+  const ms = (lastId && all.find(m => m.id === lastId)) || all[0];
+  if (!ms) return null;
+  const ch = lastChapterOf(ms);
+  const label = ch
+    ? (ch.title || ((ms.chapters || []).length > 1 ? `Chapter ${ch.n}` : (ms.title || `Chapter ${ch.n}`)))
+    : (ms.title || '');
+  return {
+    ms,
+    chapter: ch,
+    href: ch ? '#studio/' + ch.id : '#studio/' + ms.id,
+    homeHref: '#studio/' + ms.id + '/home',
+    label,
+    title: ms.title && ch?.title ? `${ms.title} — ${ch.title}` : label,
+  };
 }
 /** Where opening a book or a manuscript goes: where you left it, or its start, also when you have read it to its end. */
 export function openTarget(id) {
