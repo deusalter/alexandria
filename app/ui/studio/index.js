@@ -2,7 +2,7 @@ import { chosenFace, family, resolveFace } from '../js/typefaces.js';
 // The Studio: one manuscript, open where you left it. mount(host, route, ctx) puts it in a place and returns
 // { ready, destroy, focus, show(route) }. Everything it needs from the app comes in ctx; it knows no theme and no server.
 import { StateEffect, StateField, Transaction } from '../vendor/codemirror/state.js';
-import { Decoration, EditorView } from '../vendor/codemirror/view.js';
+import { Decoration, EditorView, WidgetType } from '../vendor/codemirror/view.js';
 import { redo, undo } from '../vendor/codemirror/commands.js';
 import { fitLow } from '../js/scale.js';
 import { altKey, keyLabel, macsPress, keyed, optionWrites } from '../js/commands.js';
@@ -268,7 +268,56 @@ export function mount(host, route, ctx) {
   // ---- the foot ----
   let telling = 0, sayTimer = 0, numbers = [], yields = []; const AND = '  ·  ';
   // What stands at the foot: a name, and its numbers. Where there is no room for all of them, the first to go are those in `first`; none is ever cut.
-  function told(name, all, first) { numbers = all ? all.split(AND) : []; yields = first || numbers.slice(1).reverse(); const to = !days?.open && gone(), lead = to ? wayBack(to) : h('bdi', { class: 'read-name' }, name); if (lead.isConnected) { place.querySelector('.read-n').textContent = ''; } else place.replaceChildren(lead, h('span', { class: 'read-n' })); brief(); }
+  const adjacentChapters = () => {
+    if (!view) return { prev: null, next: null, count: 0 };
+    const state = st(), chs = sections(state).filter((x) => x.kind === 'chapter');
+    if (chs.length < 2) return { prev: null, next: null, count: chs.length };
+    const cur = now();
+    if (!cur) return { prev: null, next: null, count: chs.length };
+    const idx = chs.findIndex((x) => x.i === cur.i);
+    if (idx >= 0) return { prev: chs[idx - 1] || null, next: chs[idx + 1] || null, count: chs.length };
+    const prev = chs.findLast((x) => x.i < cur.i) || null;
+    const next = chs.find((x) => x.i > cur.i) || null;
+    return { prev, next, count: chs.length };
+  };
+  const jumpChapter = (target) => {
+    if (!target || !view) return;
+    shut(null); uncover(); sides?.soon(true);
+    go(target.body, { immediate: true });
+    if (!naming()) ctx.announce?.(nameOf(target));
+  };
+  const stepBtn = (dir) => h('button', {
+    type: 'button',
+    class: `ch-step ${dir < 0 ? 'ch-prev' : 'ch-next'}`,
+    onclick: () => {
+      const { prev, next } = adjacentChapters();
+      jumpChapter(dir < 0 ? prev : next);
+    },
+  }, h('span', { 'aria-hidden': 'true' }, dir < 0 ? '‹' : '›'));
+  const prevChapterBtn = stepBtn(-1), nextChapterBtn = stepBtn(1);
+  const syncStepBtn = (btn, target, kind) => {
+    btn.disabled = !target;
+    const label = target ? nameOf(target) : '';
+    btn.title = label;
+    btn.setAttribute('aria-label', label ? `${kind} chapter: ${label}` : `${kind} chapter`);
+  };
+  function told(name, all, first) {
+    numbers = all ? all.split(AND) : []; yields = first || numbers.slice(1).reverse();
+    const to = !days?.open && gone(), lead = to ? wayBack(to) : h('bdi', { class: 'read-name' }, name);
+    const { prev, next, count } = !days?.open ? adjacentChapters() : { prev: null, next: null, count: 0 };
+    const showSteps = count > 1;
+    if (showSteps) {
+      syncStepBtn(prevChapterBtn, prev, 'Previous');
+      syncStepBtn(nextChapterBtn, next, 'Next');
+    }
+    const existingNum = place.querySelector('.read-n');
+    const numEl = existingNum || h('span', { class: 'read-n' });
+    const want = showSteps ? [prevChapterBtn, lead, nextChapterBtn, numEl] : [lead, numEl];
+    const same = place.children.length === want.length && want.every((el, i) => place.children[i] === el);
+    if (same) numEl.textContent = '';
+    else place.replaceChildren(...want);
+    brief();
+  }
   function brief() { const n = place.querySelector('.read-n'); if (!n) return; let left = numbers; n.textContent = left.join(AND); for (const x of yields) { if (left.length < 2 || place.scrollWidth <= place.clientWidth) return; left = left.filter((y) => y !== x); n.textContent = left.join(AND); } }
   /** Your place, for the next time and for the morning page. */
   // ---- the way back ----
@@ -696,7 +745,52 @@ export function mount(host, route, ctx) {
     measure(); draft = await openDraft(ms.id, { api: ctx.api, local: ctx.local, initialDraft: ctx.initialDraft, apply: (s) => view.dispatch(s), onTrouble: (t) => { hush(); if (!t) ctx.announce?.('Saved.'); }, onMeta: (m, others) => { if (named.textContent !== m.title) { named.textContent = m.title; if (view) { view.dispatch({ effects: RENAMED.of(null) }); tell(); } } if (draftVoice) draftVoice.title = m.title; ctx.kept?.(m); if (others) contents?.later(); }, onKept: () => ctx.unsaved?.(), onSaving: () => { resetHandIfNewDay(); savingHand = handAdded; }, onSaved: () => { savedHand = savingHand; noteDay(150); desk?.asked?.kept(); }, meet: (...a) => desk?.asked?.meet(...a) ?? null, onOutside: () => say('A chapter was changed somewhere else. Both texts are kept.') }); if (dead) return draft.close();
     desk = ctx.desk?.({ showNote, id: ms.id, root, essay, view: () => view, meta: () => draft.meta, patch: (what) => draft.patch(what), say, hush, saying: () => foot.classList.contains('saying'), words, announce: ctx.announce, printed: () => sides?.soon(), width: leftRoom, scale: () => geo.scale, see: (pos) => go(pos, { focus: false }), readAt, open: (what, more) => toggle(what, null, more), closed: (from, what = 'sources') => { press(buttons[what], false); refocus(from); }, onAskOpen: () => noteAside('ask'), dock, narrow: () => geo.narrow, sides: () => sides, save: () => draft.save(), follow: () => draft.check(true), title: (n) => { const s = n && sectionOf(st(), 'chapter', n); return s ? nameOf(s) : draft.meta.title || ms.title; }, worked: (n) => { const label = 'Ask' + (n ? ' ' + n : ''); if (buttons.ask.textContent !== label) { buttons.ask.textContent = label; roomy(); } }, to: (pos) => { sides?.still(); go(pos); }, told: (n) => { const hide = !n, label = n === 1 ? '1 edit' : `${n} edits`; if (buttons.suggest.hidden !== hide || buttons.suggest.textContent !== label) { buttons.suggest.hidden = hide; buttons.suggest.textContent = label; roomy(); } } }); await desk?.pictures.learn(draft.doc); if (dead) return;
     plans = makePlanCards({ msId: ms.id, api: ctx.api, draft, view: () => view, say, onOpen: () => { cancelAnimationFrame(aiming); cancelAnimationFrame(dressFrame); dressFrame = 0; dressing = false; aimed = null; anchored = null; }, scrollTo: (pos) => { const a = { pos, how: { y: 'start', yMargin: 48 } }; view.dispatch({ effects: EditorView.scrollIntoView(a.pos, a.how) }); aim(a); }, onPlansChange: () => contents?.later(), onReturnFocus: () => view?.focus() });
-    ed = makeEditor({ parent: run, doc: draft.doc, undo: draft.undo, newN: () => draft.newN(), curl: type.curl, lang: ms.lang || 'en', label: over, unnamed: generic, titled, refs, cites: (state) => desk?.printed?.all(state), picture: desk?.pictures.draw, follow, onChange: update, extensions: [hits, landed, clear, lone, plans.ext, desk?.extensions || [], blank(() => draft.meta)] }); view = ed.view;
+    class ChapterTail extends WidgetType {
+      constructor(nextN, label) { super(); this.nextN = nextN; this.label = label; }
+      eq(other) { return other.nextN === this.nextN && other.label === this.label; }
+      toDOM() {
+        const btn = h('button', {
+          type: 'button',
+          class: 'ch-tail-next',
+          title: 'Next chapter: ' + this.label,
+          'aria-label': 'Next chapter: ' + this.label,
+          onmousedown: (e) => e.preventDefault(),
+          onclick: (e) => {
+            e.preventDefault(); e.stopPropagation();
+            const target = sectionOf(st(), 'chapter', this.nextN);
+            if (target) jumpChapter(target);
+          },
+        }, h('span', { class: 'ch-tail-title' }, this.label), h('span', { class: 'ch-tail-arrow', 'aria-hidden': 'true' }, ' →'));
+        return h('div', { class: 'ch-tail' }, btn);
+      }
+      ignoreEvent() { return true; }
+    }
+    const buildTails = (state) => {
+      const chs = sections(state).filter((x) => x.kind === 'chapter');
+      if (chs.length < 2) return { deco: Decoration.none, sig: '' };
+      const ranges = [], sigParts = [];
+      for (let i = 0; i < chs.length - 1; i++) {
+        const cur = chs[i], nxt = chs[i + 1];
+        const hasWords = cur.end > cur.body && /\S/.test(state.doc.sliceString(cur.body, Math.min(cur.end, cur.body + 256)));
+        if (!hasWords) continue;
+        const label = nameOf(nxt, state);
+        sigParts.push(`${cur.n}:${nxt.n}:${label}`);
+        ranges.push(Decoration.widget({ widget: new ChapterTail(nxt.n, label), block: true, side: 1 }).range(cur.end));
+      }
+      return { deco: ranges.length ? Decoration.set(ranges, true) : Decoration.none, sig: sigParts.join('\n') };
+    };
+    const chapterTails = StateField.define({
+      create: (state) => buildTails(state),
+      update(val, tr) {
+        if (!tr.docChanged) return val;
+        if (tr.startState.field(places) !== tr.state.field(places)) return buildTails(tr.state);
+        const rebuilt = buildTails(tr.state);
+        if (rebuilt.sig !== val.sig) return rebuilt;
+        return { deco: val.deco.map(tr.changes), sig: val.sig };
+      },
+      provide: (f) => EditorView.decorations.from(f, (v) => v.deco),
+    });
+    ed = makeEditor({ parent: run, doc: draft.doc, undo: draft.undo, newN: () => draft.newN(), curl: type.curl, lang: ms.lang || 'en', label: over, unnamed: generic, titled, refs, cites: (state) => desk?.printed?.all(state), picture: desk?.pictures.draw, follow, onChange: update, extensions: [hits, landed, clear, lone, plans.ext, chapterTails, desk?.extensions || [], blank(() => draft.meta)] }); view = ed.view;
     aChapter();
     selection = selectionBar({ root, view, say, enabled: () => !only && store.get('studio.selectionBar', true), ask: desk ? () => { shut(null); wake(); onPage(() => desk.asked.beginSelection()); } : null, note: () => onPage(() => sides.note()) });
     sides = makeSides({ printed: desk?.printed, press: desk?.press, placed: desk?.seat, seen: aside, view, page, dock, narrow: () => geo.narrow, remarks: () => ctx.remarks?.(ms.id) || [], letGo: () => ctx.letGo?.(), clear: () => shut(null), furniture: (P) => ctx.furniture?.(P), id: ms.id, opens: (what) => ctx.opens?.({ page }, what), title: () => { const s = now(); return s ? nameOf(s) : ''; } });
