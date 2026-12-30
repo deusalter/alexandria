@@ -163,7 +163,7 @@ try {
 
   await t.runner.check('clicking the first, middle, or last line of a note longer than the page keeps the clicked line in sight (folded and open, 1920x1080 and 1280x800)', async () => {
     const hugeNote = Array.from({ length: 42 }, (_, i) => `Line ${String(i + 1).padStart(2, '0')}: soundings taken off the western mole at slack water.`).join('\n');
-    for (const [w, h, size, theme, light] of [[1920, 1080, 20, 'proof', 'night'], [1280, 800, 16, 'mordant', 'day']]) {
+    for (const [w, h, size, theme, light] of [[1920, 1080, 20, 'proof', 'night'], [1280, 800, 20, 'mordant', 'day']]) {
       const p = await t.page('#reader/t-brim-typing-2', { w, h, query: `?theme=${theme}&light=${light}` });
       await p.evaluate(async () => {
         for (const a of [...(window.ALEXANDRIA?.annotations || [])].filter((x) => x.textId === 't-brim-typing-2')) {
@@ -175,16 +175,17 @@ try {
       await p.keyboard.press('ArrowRight');
       await settle(p);
 
-      // Find the first visible block on the open spread; if narrow (1280x800 spread hides margins), switch to scrolled mode.
+      // Find the first visible block on the open page; if narrow, use scrolled mode where margins stand beside the text.
       const target = await p.evaluate(() => {
-        const book = document.querySelector('.book.turned');
+        const book = document.querySelector('.book[data-text="t-brim-typing-2"]');
         const narrow = book?.classList.contains('narrow');
-        const col = document.querySelector('.book .column').getBoundingClientRect();
-        const mid = col.left + col.width / 2;
-        const blocks = [...document.querySelectorAll('[data-block]')].filter((b) => {
+        const col = book?.querySelector('.column')?.getBoundingClientRect();
+        const spread = book?.classList.contains('spread');
+        const mid = col ? (spread ? col.left + col.width / 2 : col.right) : 0;
+        const blocks = col ? [...book.querySelectorAll('[data-block]')].filter((b) => {
           const r = b.getBoundingClientRect();
           return r.width > 0 && r.left >= col.left - 4 && r.left < mid - 10 && r.top >= col.top - 4 && r.bottom <= col.bottom + 4;
-        });
+        }) : [];
         return { narrow: Boolean(narrow), block: blocks[0]?.dataset.block || 't-brim-typing-2:1' };
       });
       const turned = !target.narrow;
@@ -207,26 +208,33 @@ try {
       await p.evaluate(({ sz, turned }) => window.AX.store.set('type', { size: sz, turned }), { sz: size, turned });
       await p.evaluate(() => window.AX.store.settled());
       await p.reload();
-      await p.waitForSelector('.book .column [data-block]');
+      await p.waitForSelector('.book[data-text="t-brim-typing-2"] .column [data-block]');
       await p.evaluate(({ sz, turned }) => window.AX.state.page.flow.setType({ size: sz, turned }), { sz: size, turned });
       await settle(p);
       if (turned) {
         const onTarget = () => p.evaluate((id) => {
-          const col = document.querySelector('.book.turned .column').getBoundingClientRect();
-          const b = document.querySelector(`[data-block="${id}"]`);
+          const book = document.querySelector('.book[data-text="t-brim-typing-2"]');
+          const col = book?.querySelector('.column')?.getBoundingClientRect();
+          const b = book?.querySelector(`[data-block="${id}"]`);
           const r = b?.getBoundingClientRect();
-          return Boolean(r && r.width > 0 && r.left >= col.left - 4 && r.right <= col.right + 4);
+          return Boolean(col && r && r.width > 0 && r.left >= col.left - 4 && r.right <= col.right + 4);
         }, blockId);
         for (let tries = 0; tries < 4 && !(await onTarget()); tries++) {
           await p.keyboard.press('ArrowRight');
           await settle(p);
         }
+      } else {
+        await p.evaluate(() => {
+          const b = document.querySelector('.book[data-text="t-brim-typing-2"] [data-block="t-brim-typing-2:1"]');
+          b?.scrollIntoView({ block: 'start' });
+        });
+        await settle(p);
       }
-      await p.waitForSelector('.book .margin .note .nt');
+      await p.waitForSelector('.book[data-text="t-brim-typing-2"] .margin .note .nt');
       await settle(p);
 
       const measureLine = (needle) => p.evaluate((needle) => {
-        const nt = [...document.querySelectorAll('.book .margin .note .nt')].find((el) => el.getBoundingClientRect().height > 0);
+        const nt = [...document.querySelectorAll('.book[data-text="t-brim-typing-2"] .margin .note .nt')].find((el) => el.getBoundingClientRect().height > 0);
         const margin = nt?.closest('.margin');
         if (!nt || !margin) return null;
         const w = document.createTreeWalker(nt, NodeFilter.SHOW_TEXT);
@@ -251,7 +259,7 @@ try {
       await p.mouse.click(beforeFirst.x, beforeFirst.y);
       await settle(p);
       const afterFirst = await p.evaluate(() => {
-        const nt = [...document.querySelectorAll('.book .margin .note .nt')].find((el) => el.getBoundingClientRect().height > 0);
+        const nt = [...document.querySelectorAll('.book[data-text="t-brim-typing-2"] .margin .note .nt')].find((el) => el.getBoundingClientRect().height > 0);
         const margin = nt.closest('.margin');
         const mr = margin.getBoundingClientRect();
         const sel = getSelection();
@@ -287,7 +295,7 @@ try {
       // 2. Open note: scroll to a middle line and the last line, click each — clicked line moves by <= 1 line.
       for (const [label, needle, scrollFrac] of [['middle', 'Line 20:', 0.45], ['last', 'Line 42:', 1]]) {
         await p.evaluate((frac) => {
-          const nt = [...document.querySelectorAll('.book .margin .note .nt')].find((el) => el.getBoundingClientRect().height > 0);
+          const nt = [...document.querySelectorAll('.book[data-text="t-brim-typing-2"] .margin .note .nt')].find((el) => el.getBoundingClientRect().height > 0);
           const m = nt?.closest('.margin');
           if (m && m.classList.contains('brim')) m.scrollTop = Math.round((m.scrollHeight - m.clientHeight) * frac);
           else {
@@ -305,7 +313,7 @@ try {
         await settle(p);
         const after = await measureLine(needle);
         const caret = await p.evaluate(() => {
-          const nt = [...document.querySelectorAll('.book .margin .note .nt')].find((el) => el.getBoundingClientRect().height > 0);
+          const nt = [...document.querySelectorAll('.book[data-text="t-brim-typing-2"] .margin .note .nt')].find((el) => el.getBoundingClientRect().height > 0);
           const m = nt.closest('.margin');
           const mr = m.getBoundingClientRect();
           const sel = getSelection();
