@@ -624,6 +624,7 @@ html[data-nav="left"] .nts:has(:is(.is-canvas, .cs)):not(:has(> .nt-col)) { grid
 html[data-light=night] .ns-page { filter: brightness(.82); }
 .ns-head > .mbt { color: var(--ink-soft); }
 .ns-file img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.ns-code { max-width: calc(760 * var(--u)); overflow-x: auto; margin: 0; padding: var(--s-4) 0 var(--s-6); border-top: 1px solid var(--rule); font: var(--t-2)/1.55 var(--f-mono, monospace); color: var(--ink); white-space: pre; tab-size: 4; }
 /* Rules chosen in a folder or a work */
 .skill-list:not([hidden]) ~ .dl-foot .dl-errand { display: none; }
 .skill-link { color: inherit; font-weight: 600; white-space: nowrap; text-underline-offset: 0.16em; }
