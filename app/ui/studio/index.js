@@ -231,27 +231,60 @@ export function mount(host, route, ctx) {
   // What an agent laid here and you leave as it is becomes yours with what you change.
   const want = (what) => { const { words, until, day, hand } = goals(); return draft.patch({ ...(hand && { targetWords: words, targetDate: until, dayTarget: day }), ...what }).then(() => { ctx.aimed?.(ms.id); noteDay(); tell(); }); };
   // What you wrote today by hand, as the archive counts it. Live edits move the count at once; saves reconcile it with the archive.
-  let written = null, asking = 0, handDay = '', handAdded = 0, savingHand = 0, savedHand = 0, prevTotal = null;
+  let written = null, asking = 0, handDay = '', handAdded = 0, savingHand = 0, savedHand = 0;
   const counts = () => { const g = goals(); return !!(contents?.open || g.day || (g.words && g.until)); };
   const resetHandIfNewDay = () => { const k = date(); if (handDay !== k) { handDay = k; handAdded = savingHand = savedHand = 0; } };
   function noteDay(wait = 0) { clearTimeout(asking); if (!dead && counts()) asking = setTimeout(async () => { resetHandIfNewDay(); const k = date(), at = savedHand; try { const { days, words } = await draft.days(k), d = days.find((x) => x.day === k), came = Object.values(d?.came || {}).reduce((a, b) => a + b, d?.elsewhere || 0), hand = (d?.written || 0) + (d?.untold?.added || 0); written = { day: k, n: hand, at, began: words - (hand + came - (d?.out || 0) - (d?.untold?.out || 0)) }; } catch { written = null; } if (!dead) { tell(); contents?.sums(); } }, wait); }
   const today = () => { if (written?.day !== date()) return null; resetHandIfNewDay(); return Math.max(0, written.n + (handAdded - written.at)); };
+  function wordsDelta(u) {
+    let minA = Infinity, maxA = -1, minB = Infinity, maxB = -1;
+    u.changes.iterChangedRanges((fromA, toA, fromB, toB) => {
+      if (fromA < minA) minA = fromA;
+      if (toA > maxA) maxA = toA;
+      if (fromB < minB) minB = fromB;
+      if (toB > maxB) maxB = toB;
+    });
+    if (maxA < 0) return 0;
+    const oldState = u.startState, newState = u.state;
+    const iOldA = indexAt(oldState, minA), iOldB = indexAt(oldState, maxA);
+    const iNewA = indexAt(newState, minB), iNewB = indexAt(newState, maxB);
+    if (iOldA === iOldB && iNewA === iNewB) {
+      const sOld = section(oldState, iOldA), sNew = section(newState, iNewA);
+      if (sOld && sNew && sOld.n === sNew.n && sOld.kind === 'chapter' && sNew.kind === 'chapter') {
+        if (maxA <= sOld.body && maxB <= sNew.body) return 0;
+        if (minA >= sOld.body && maxA <= sOld.end && minB >= sNew.body && maxB <= sNew.end) {
+          const lineA1 = Math.max(sOld.body, oldState.doc.lineAt(minA).from);
+          const lineA2 = Math.min(sOld.end, oldState.doc.lineAt(maxA).to);
+          const lineB1 = Math.max(sNew.body, newState.doc.lineAt(minB).from);
+          const lineB2 = Math.min(sNew.end, newState.doc.lineAt(maxB).to);
+          const oldSlice = oldState.doc.sliceString(lineA1, lineA2);
+          const newSlice = newState.doc.sliceString(lineB1, lineB2);
+          const complex = oldSlice.includes('<!--') || oldSlice.includes('-->') || newSlice.includes('<!--') || newSlice.includes('-->')
+            || ((lineA1 === sOld.body || lineB1 === sNew.body) && (oldSlice.startsWith('---') || newSlice.startsWith('---')))
+            || oldSlice.includes('\uE000') || newSlice.includes('\uE000');
+          if (!complex) return wordsIn(newSlice) - wordsIn(oldSlice);
+        }
+        const before = words(sOld, oldState);
+        return words(sNew, newState) - before;
+      }
+    }
+    const sum = (state) => sections(state).reduce((n, s) => n + (s.kind === 'chapter' ? words(s, state) : 0), 0);
+    const before = sum(oldState);
+    return sum(newState) - before;
+  }
   function trackToday(u) {
-    const nowTotal = total();
-    const prev = prevTotal;
-    prevTotal = nowTotal;
-    if (prev === null || !u.docChanged) return;
-    resetHandIfNewDay();
-    const delta = nowTotal - prev;
-    if (!delta) return;
+    if (!u.docChanged) return;
     const trs = (u.transactions || []).filter((t) => t.docChanged);
     if (!trs.length) return;
     const isWholeOnly = trs.every((t) => ['input.quote', 'suggestion.take', 'input.replace', 'structure.kept', 'undo', 'redo'].some((ev) => t.isUserEvent(ev)));
     if (isWholeOnly) return;
-    const isLargePaste = delta >= 250 && trs.every((t) => t.isUserEvent('input.paste') || t.isUserEvent('input.drop'));
-    if (isLargePaste) return;
     const isHand = trs.some((t) => t.isUserEvent('input') || t.isUserEvent('delete'));
     if (!isHand) return;
+    resetHandIfNewDay();
+    const delta = wordsDelta(u);
+    if (!delta) return;
+    const isLargePaste = delta >= 250 && trs.every((t) => t.isUserEvent('input.paste') || t.isUserEvent('input.drop'));
+    if (isLargePaste) return;
     if (delta > 0) handAdded += delta;
     else handAdded = Math.max(written?.day === date() ? written.at - written.n : 0, handAdded + delta);
   }
@@ -830,7 +863,7 @@ export function mount(host, route, ctx) {
       versions: fetched(() => import('./versions.js'), (m) => { versions = m.makeVersions({ ...room, onClose: out('versions') }); }),
       days: fetched(() => import('./days.js'), (m) => { days = m.makeDays({ host: page, num, scale: () => ctx.scale?.() || 1, load: async () => { await draft.save(); const got = await draft.days(), { words } = goals(); return { ...got, target: words ? { left: Math.max(0, words - got.words) } : null }; }, foot: (...t) => { root.classList.toggle('dayed', t.length > 0); if (t.length) told(...t); else tell(); }, open: (day, n) => toggle('versions', null, { day, n, back: () => toggle('days', null, day) }), onClose: out('days') }); }),
     };
-    await draft.start(st()); if (dead) return; prevTotal = total(); if (!parked) plans.load(); speaking(); const wrote = stands(store.get(WROTE, null)), was = stands(store.get(PLACE, null)); if (!parked) { landing(route, false); if ((!route.arg || !route.arg.includes('/')) && now()?.kind === 'chapter') ctx.replace?.(`#studio/${ms.id}/${two(now().n)}`, { state: { n: now().n, kind: now().kind, at: Math.max(0, st().selection.main.head - now().pos) } }); } mine = wrote === null ? 0 : 40; left = wrote ?? was ?? st().selection.main.head; noteDay(0); aloud?.start(); sides.dress(); sides.place(); paint(); tell(); if (!parked && desk && !deskStarted) { deskStarted = true; desk.start(); } ctx.opened?.(sides.P); arranged(); if (!parked && beside && store.get('beside.' + ms.id, false) && host.clientWidth >= 1000 * (ctx.scale?.() || 1)) { noteAside('beside'); beside.show(null, false); press(buttons.beside, true); } view.scrollDOM.addEventListener('scroll', onScroll, { passive: true }); for (const by of ['wheel', 'touchmove']) view.scrollDOM.addEventListener(by, () => { glances = 0; }, { passive: true }); if (draft.trouble) hush(); if (!parked) (window.requestIdleCallback || setTimeout)(soon); if (!parked) firstWords(view, ms, store, entitle);
+    await draft.start(st()); if (dead) return; if (!parked) plans.load(); speaking(); const wrote = stands(store.get(WROTE, null)), was = stands(store.get(PLACE, null)); if (!parked) { landing(route, false); if ((!route.arg || !route.arg.includes('/')) && now()?.kind === 'chapter') ctx.replace?.(`#studio/${ms.id}/${two(now().n)}`, { state: { n: now().n, kind: now().kind, at: Math.max(0, st().selection.main.head - now().pos) } }); } mine = wrote === null ? 0 : 40; left = wrote ?? was ?? st().selection.main.head; noteDay(0); aloud?.start(); sides.dress(); sides.place(); paint(); tell(); if (!parked && desk && !deskStarted) { deskStarted = true; desk.start(); } ctx.opened?.(sides.P); arranged(); if (!parked && beside && store.get('beside.' + ms.id, false) && host.clientWidth >= 1000 * (ctx.scale?.() || 1)) { noteAside('beside'); beside.show(null, false); press(buttons.beside, true); } view.scrollDOM.addEventListener('scroll', onScroll, { passive: true }); for (const by of ['wheel', 'touchmove']) view.scrollDOM.addEventListener(by, () => { glances = 0; }, { passive: true }); if (draft.trouble) hush(); if (!parked) (window.requestIdleCallback || setTimeout)(soon); if (!parked) firstWords(view, ms, store, entitle);
     if (!parked) {
       const wantPanel = route.query?.get?.('panel'), wantItem = route.query?.get?.('item'), wantAsked = route.query?.get?.('asked');
       if (wantAsked && desk?.asked?.showId) desk.asked.load().then(() => !dead && desk.asked.showId(wantAsked));
