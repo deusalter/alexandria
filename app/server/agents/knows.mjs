@@ -2711,6 +2711,7 @@ export async function gatherContext(
         asSent: names ? (text, { beside = '', cut = false } = {}) => withoutNames(names, text, { beside, whole: !cut }) : undefined,
       });
 
+      const focusTerms = searchTerms.focusNamesLower?.size > 0 ? [...searchTerms.focusNamesLower].slice(0, 4) : [];
       const found = await runFind(searchTerms.query, 12);
       const seenHitRefs = new Set();
       const pushHit = (hit, extraBonus = 0) => {
@@ -2751,10 +2752,9 @@ export async function gatherContext(
       };
 
       for (const hit of found) pushHit(hit);
-      if (searchTerms.focusNamesLower?.size > 0) {
-        const focusTerms = [...searchTerms.focusNamesLower].slice(0, 4);
+      if (focusTerms.length > 0) {
         const focusHitsCount = rawEarlier.filter((h) => focusTerms.some((fn) => h.text.toLowerCase().includes(fn))).length;
-        if (focusHitsCount < 2) {
+        if (focusHitsCount === 0) {
           const focusFound = await runFind(focusTerms.join(' '), 6);
           for (const hit of focusFound) pushHit(hit, 10);
         }
