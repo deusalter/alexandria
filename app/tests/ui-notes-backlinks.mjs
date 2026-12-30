@@ -95,11 +95,61 @@ try {
     must((await page.textContent('.note-beside .ns-back-count')).trim() === '3 backlinks', 'missing count in Beside');
     await page.waitForSelector('.note-beside .ns-backlinks .ns-bl');
     must((await page.locator('.note-beside .ns-backlinks .ns-bl').count()) === 3, 'missing backlinks in Beside');
+    const besideLayout = await page.evaluate(() => {
+      const bl = document.querySelector('.note-beside .ns-backlinks .ns-bl');
+      const by = bl?.querySelector('.mg-by')?.getBoundingClientRect();
+      const say = bl?.querySelector('.mg-say')?.getBoundingClientRect();
+      const body = document.querySelector('.note-beside .ns-body')?.getBoundingClientRect();
+      const section = document.querySelector('.note-beside .ns-backlinks')?.getBoundingClientRect();
+      const scroller = document.querySelector('.note-beside .ns')?.getBoundingClientRect();
+      return {
+        byBot: by && Math.round(by.bottom),
+        sayTop: say && Math.round(say.top),
+        gap: body && section && Math.round(section.top - body.bottom),
+        inView: section && scroller && section.top < scroller.bottom,
+      };
+    });
+    must(besideLayout.sayTop >= besideLayout.byBot - 1, 'inline backlink title and snippet ran on one line: ' + JSON.stringify(besideLayout));
+    must(besideLayout.inView && besideLayout.gap < 180, 'backlinks sat below an empty pane gap in Beside: ' + JSON.stringify(besideLayout));
 
     // Clicking a backlink in Beside opens that note inside Beside (without leaving Studio!)
     await page.locator('.note-beside .ns-backlinks .ns-bl', { hasText: 'Scene 01' }).click();
     await waitForCondition(async () => (await page.textContent('.note-beside')).includes('crown glass'), 'clicking backlink in Beside did not open Scene 01 in Beside');
     must(await page.evaluate(() => location.hash.startsWith('#studio/ms-harbour')), 'clicking backlink left Studio');
+  });
+
+  await runner.check('narrow inline backlinks stack, sync aria-pressed, hide on widen, and stay off paper', async () => {
+    await page.setViewportSize({ width: 820, height: 800 });
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=proof&light=night#human-memory/n/Characters/Clara.md`);
+    await page.waitForSelector('.ns-back-count');
+    must((await page.getAttribute('.ns-back-count', 'aria-pressed')) === 'false', 'expected aria-pressed=false before narrow toggle');
+
+    await page.locator('.ns-back-count').click();
+    await page.waitForSelector('.ns-backlinks:not([hidden]) .ns-bl');
+    const openNarrow = await page.evaluate(() => {
+      const bl = document.querySelector('.ns-backlinks .ns-bl');
+      const by = bl?.querySelector('.mg-by')?.getBoundingClientRect();
+      const say = bl?.querySelector('.mg-say')?.getBoundingClientRect();
+      return {
+        pressed: document.querySelector('.ns-back-count')?.getAttribute('aria-pressed'),
+        byBot: by && Math.round(by.bottom),
+        sayTop: say && Math.round(say.top),
+      };
+    });
+    must(openNarrow.pressed === 'true', 'aria-pressed did not become true in narrow mode: ' + JSON.stringify(openNarrow));
+    must(openNarrow.sayTop >= openNarrow.byBot - 1, 'narrow inline backlink title and snippet did not stack: ' + JSON.stringify(openNarrow));
+
+    await page.emulateMedia({ media: 'print' });
+    const printDisp = await page.evaluate(() => getComputedStyle(document.querySelector('.ns-backlinks')).display);
+    await page.emulateMedia({ media: 'screen' });
+    must(printDisp === 'none', 'inline backlinks should not print: display=' + printDisp);
+
+    await page.setViewportSize({ width: 1440, height: 800 });
+    await waitForCondition(async () => page.evaluate(() => {
+      const sec = document.querySelector('.ns-backlinks');
+      const btn = document.querySelector('.ns-back-count');
+      return !!sec?.hidden && btn?.getAttribute('aria-pressed') === 'false';
+    }), 'widening window did not hide inline backlinks and reset aria-pressed');
   });
 
   await runner.check('hub note shows four distinct notes first, stays in sight when reopened mid-note, and expands in fast scrollable batches', async () => {

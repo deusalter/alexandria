@@ -657,8 +657,10 @@ html[data-theme=legenda] .skill-list button:not([aria-selected=true]) span:last-
 .mind .ns-backlinks h3 { font: var(--t-1)/1.4 var(--f-label); color: var(--ink-soft); margin: 0 0 var(--s-3); }
 .ns-backlinks h3 + h3, .ns-bl + h3 { margin-top: var(--s-4); }
 .ns-bl { display: block; text-decoration: none; color: inherit; padding: var(--s-2) 0; }
+.ns-bl span { display: block; unicode-bidi: plaintext; }
 .ns-bl:hover .mg-by { text-decoration: underline; text-underline-offset: 3px; }
 .ns-bl .mg-say { color: var(--ink-soft); }
+.ns-bl .mg-say u { color: var(--ink); }
 /* a note */
 .ns-body .is-name { display: none; } /* a first heading that only repeats the name above it */
 .ns { padding: var(--s-6) var(--s-6) var(--s-7); }
