@@ -78,6 +78,10 @@ try {
   const textId = await page.evaluate(() => window.ALEXANDRIA.texts[0].id);
 
   await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=proof&light=night&nav=left#reader/${textId}`);
+  await page.waitForSelector('.book .column [data-block]');
+  if (!(await page.locator('.book.turned.spread').count())) {
+    await page.locator('.read-foot button', { hasText: 'Pages' }).click();
+  }
   await page.waitForSelector('.book.turned.spread .column [data-block]');
   await page.waitForTimeout(300);
 
