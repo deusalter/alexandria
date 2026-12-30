@@ -117,6 +117,7 @@ try {
       const col = document.querySelector('.book.turned .column').getBoundingClientRect();
       const mid = col.left + col.width / 2;
       const overlaps = !(leafRect.bottom <= wordRect.top || leafRect.top >= wordRect.bottom || leafRect.right <= wordRect.left || leafRect.left >= wordRect.right);
+      const overlapsProse = !(leafRect.right <= col.left + 2 || leafRect.left >= col.right - 2 || leafRect.bottom <= col.top + 2 || leafRect.top >= col.bottom - 2);
       const cs = getComputedStyle(el);
       const shut = el.querySelector('.lf-close').getBoundingClientRect();
       const headEl = el.querySelector('.lw-head');
@@ -127,9 +128,11 @@ try {
       const bodyLeft = bodyFirst.getBoundingClientRect().left;
       const footLeft = footFirst.getBoundingClientRect().left + parseFloat(getComputedStyle(footFirst).paddingLeft);
       return {
+        side: el.dataset.side,
         wordOnRight: wordRect.left > mid,
         leafOnRight: leafRect.left >= mid - 2,
         overlaps,
+        overlapsProse,
         inViewport: leafRect.left >= 0 && leafRect.right <= innerWidth && leafRect.top >= 0 && leafRect.bottom <= innerHeight,
         dur: cs.transitionDuration,
         shutOk: shut.width >= 28 && shut.height >= 28,
@@ -141,7 +144,9 @@ try {
       };
     });
     ok(geom.wordOnRight, 'insular stands on the right page');
-    ok(geom.leafOnRight, 'leaf stays on the right page and does not cross the spine fold');
+    ok(geom.leafOnRight, 'leaf stays on the right side and does not cross the spine fold');
+    equal(geom.side, 'margin', 'with wide outer margin, word leaf stands in the outer margin off the prose');
+    equal(geom.overlapsProse, false, 'word leaf covers zero prose when outer margin fits');
     equal(geom.overlaps, false, 'leaf never covers the chosen word');
     ok(geom.inViewport, 'leaf stays inside the viewport');
     ok(geom.dur.includes('0.16s'), 'soft ~160ms motion when motion is allowed: ' + geom.dur);
@@ -192,16 +197,17 @@ try {
     });
     ok(lastLine, 'found a word on the last line of the facing page');
     await lookUp(p, lastLine.block, lastLine.word);
-    const checkAbove = () => p.evaluate(async ({ block, word }) => {
+    const checkOffWord = () => p.evaluate(async ({ block, word }) => {
       const { rangeOf } = await import('/ui/reader/offsets.js');
       const blk = document.querySelector(`[data-block="${block}"]`);
       const s = blk._text.indexOf(word);
       const wr = rangeOf(blk, s, s + word.length).getBoundingClientRect();
       const el = document.querySelector('.word-leaf:not([hidden])');
       const lr = el.getBoundingClientRect();
+      const overlaps = !(lr.bottom <= wr.top || lr.top >= wr.bottom || lr.right <= wr.left || lr.left >= wr.right);
       return {
         side: el.dataset.side,
-        clearAbove: lr.bottom <= wr.top + 1,
+        overlaps,
         inViewport: lr.top >= 0 && lr.bottom <= innerHeight && lr.left >= 0 && lr.right <= innerWidth,
         height: lr.height,
         top: lr.top,
@@ -209,18 +215,22 @@ try {
         wordTop: wr.top,
       };
     }, lastLine);
-    const compactAbove = await checkAbove();
-    equal(compactAbove.side, 'above', 'last-line word opens leaf above the word');
-    ok(compactAbove.clearAbove, 'compact leaf above never covers the word: ' + JSON.stringify(compactAbove));
-    ok(compactAbove.inViewport, 'compact leaf above stays in viewport');
+    const compactLast = await checkOffWord();
+    ok(['margin', 'above'].includes(compactLast.side), 'last-line word opens leaf in margin or above: ' + compactLast.side);
+    equal(compactLast.overlaps, false, 'compact leaf never covers the last-line word: ' + JSON.stringify(compactLast));
+    ok(compactLast.inViewport, 'compact leaf stays in viewport');
     if (await p.locator(`${leaf} .lw-more`).count()) {
       await p.click(`${leaf} .lw-more`);
       await p.waitForFunction(() => document.querySelector('.word-leaf .lw-more')?.textContent === 'Less');
-      const expandedAbove = await checkAbove();
-      equal(expandedAbove.side, 'above', 'expanded leaf stays above the last-line word');
-      ok(expandedAbove.clearAbove, 'More above the word still never covers the word: ' + JSON.stringify(expandedAbove));
-      ok(expandedAbove.inViewport, 'expanded leaf above stays in viewport');
+      const expandedLast = await checkOffWord();
+      equal(expandedLast.overlaps, false, 'More never covers the last-line word: ' + JSON.stringify(expandedLast));
+      ok(expandedLast.inViewport, 'expanded leaf stays in viewport');
     }
+    // Pressing Ask in the word leaf closes the dictionary and opens Ask anchored at the looked-up word.
+    await p.click(`${leaf} .lw-ask`);
+    await p.waitForSelector('.dl-line');
+    equal(await p.locator(leaf).count(), 0, 'Ask button closes the word leaf');
+    ok(await p.locator('.asked').count() > 0, 'Ask opens anchored to the looked-up word');
     await p.keyboard.press('Escape');
 
     // A lower-page word at 1280x800 (with ~100px below it) opens above the word once populated so the definition is never

@@ -440,6 +440,30 @@ export function openLeaf(o = {}) {
         syncScrollFade();
         return;
       }
+      if (o.preferFacing && isSpread) {
+        const fLeft = ancOnLeft ? mid + EDGE : Math.max(vp.left, hRect.left + EDGE);
+        const fRight = ancOnLeft ? Math.min(vp.right, hRect.right - EDGE) : mid - EDGE;
+        if (fRight - fLeft >= MIN_W) {
+          el.classList.remove('is-narrow');
+          const fw = Math.round(clamp(prefW, Math.min(MIN_W, fRight - fLeft), fRight - fLeft));
+          el.style.width = fw + 'px';
+          const snapped = applyMaxHeight(fullCap, sc);
+          const actualH = Math.min(el.offsetHeight || naturalH, snapped);
+          const inset = Math.min(24 * sc, Math.max(0, (fRight - fLeft - fw) / 2));
+          const x = Math.round(ancOnLeft ? fLeft + inset : fRight - fw - inset);
+          const y = Math.round(clamp(anc.top, box.top, Math.max(box.top, box.bottom - actualH)));
+          el.style.left = x + 'px';
+          el.style.top = y + 'px';
+          el.dataset.side = 'facing';
+          el.style.setProperty('--lf-ox', ancOnLeft ? '0%' : '100%');
+          el.style.setProperty('--lf-oy', '0%');
+          el.style.setProperty('--lf-from-y', '-6px');
+          chosenSide = 'facing';
+          if (populated) sideLocked = true;
+          syncScrollFade();
+          return;
+        }
+      }
     }
 
     // Tall-choice fallback when neither below nor above has room for the leaf without crushing it:
