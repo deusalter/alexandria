@@ -22,15 +22,26 @@ let open = null; // { el, button, reg, prevFocus }
 let leaving = null; // finish handle for a menu still fading out
 export const menuOpen = () => !!open;
 
-function focusTarget(button, fallback) {
-  const canFocus = el => Boolean(el && el.isConnected && !el.disabled && el.tabIndex >= 0);
-  if (canFocus(button)) return button;
-  const host = button?.isConnected
-    ? button.closest?.('[tabindex]:not([tabindex="-1"]), button:not(:disabled), a[href], input:not(:disabled), textarea:not(:disabled), select:not(:disabled)')
-    : null;
-  if (canFocus(host)) return host;
-  if (canFocus(fallback)) return fallback;
-  return null;
+function tookFocus(el, menuEl) {
+  const cur = document.activeElement;
+  if (!cur || cur === document.body || cur === document.documentElement || menuEl?.contains(cur)) return false;
+  return !el || cur === el || el.contains(cur);
+}
+
+function restoreFocus(button, fallback, menuEl) {
+  if (button?.isConnected && typeof button.focus === 'function') {
+    button.focus({ preventScroll: true });
+    if (tookFocus(null, menuEl)) return;
+  }
+  for (let el = button?.isConnected ? button.parentElement : null; el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
+    if (typeof el.focus === 'function') {
+      el.focus({ preventScroll: true });
+      if (tookFocus(el, menuEl)) return;
+    }
+  }
+  if (fallback?.isConnected && fallback !== document.body && fallback !== document.documentElement && !menuEl?.contains(fallback) && typeof fallback.focus === 'function') {
+    fallback.focus({ preventScroll: true });
+  }
 }
 
 function shut({ focus = true, immediate = false } = {}) {
@@ -38,7 +49,7 @@ function shut({ focus = true, immediate = false } = {}) {
   const { el, button, prevFocus } = open;
   open = null;
   button.setAttribute('aria-expanded', 'false');
-  if (focus) focusTarget(button, prevFocus)?.focus({ preventScroll: true });
+  if (focus) restoreFocus(button, prevFocus, el);
   emit('menu:shut');
   if (immediate) {
     el.remove();
@@ -117,7 +128,7 @@ export function openMenu(button, items, { within = document.body, label = button
   });
   const openedHash = hashNow();
   open = { el, button, reg, prevFocus, studioProject: studioWritingOf(openedHash), query: queryOf(openedHash) };
-  reg.open({ from: focusTarget(button, prevFocus) || button, trigger: button });
+  reg.open({ from: button, trigger: button });
   el.showPopover();
   // Under the button, or over it when there is more room there; from its left edge, or up to its right one where
   // the margin of the page would be crossed; always whole inside the window and clear of an open left column.
