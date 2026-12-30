@@ -114,8 +114,8 @@ try {
     await page.waitForSelector('.desk-beside input.pp-find');
     await page.fill('.desk-beside input.pp-find', 'Master Beat Sheet');
     await waitForCondition(async () => {
-      const first = await page.locator('.desk-beside .beside-book .begin-name').first().textContent().catch(() => '');
-      return first.includes('Master Beat Sheet');
+      const first = (await page.locator('.desk-beside .beside-book .begin-name').first().textContent().catch(() => '')).trim();
+      return first === 'Act I — Master Beat Sheet';
     }, 'title match did not rank first in Beside search');
     const topName = (await page.locator('.desk-beside .beside-book .begin-name').first().textContent()).trim();
     must(topName === 'Act I — Master Beat Sheet', 'expected Act I — Master Beat Sheet first, got ' + topName);
