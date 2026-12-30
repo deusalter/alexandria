@@ -15,7 +15,8 @@ import { hand } from './hand.js';
 import { menuOpen } from './menu.js';
 import { announce } from './pieces.js';
 import { readLegend } from './places/graph.js';
-import { go, goPlace, lastChapterOf, lastText, openTarget, redraw } from './router.js';
+import { invalidateLastNote, lastOpenedNote, peekLastNote, resolveLastNote, stem, toNote } from './mind/folders.js';
+import { go, goPlace, lastChapterOf, lastText, openTarget, readerTarget, redraw, studioTarget } from './router.js';
 import { textZoom } from './scale.js';
 import { state } from './state.js';
 import { store } from './store.js';
@@ -67,42 +68,17 @@ let dismissPeekOnUp = false;
 let contextSeq = 0;
 let readerTab = 'contents';
 let studioExtraCache = new Map(); // msId -> { people, folders, at }
-let recentNotesCache = null; // [{ path, title, folder }] sorted newest first
-let recentNotesAt = 0;
-let recentNotesInflight = null;
-const isNotePath = p => /\.(md|markdown|txt)$/i.test(String(p || ''));
-const noteStem = p => String(p || '').split('/').pop().replace(/\.(md|markdown|txt)$/i, '');
+let notesVerifySeq = 0;
 
-function refreshRecentNotes(force = false) {
-  if (!force && recentNotesCache && Date.now() - recentNotesAt < 15000) return;
-  if (recentNotesInflight) return;
-  recentNotesInflight = api('GET', '/api/notes/list?kind=note&sort=updated&limit=6')
-    .then(res => {
-      recentNotesCache = (res?.notes || []).filter(n => isNotePath(n.path));
-      recentNotesAt = Date.now();
-      if (isLeft()) {
-        syncPlaceResumes();
-        if (state.route?.surface === 'morning') drawRailContext({ background: true });
-      }
+function verifyNotesResume(force = false) {
+  const seq = ++notesVerifySeq;
+  resolveLastNote({ force, prune: false })
+    .then(() => {
+      if (seq !== notesVerifySeq || !isLeft()) return;
+      syncPlaceResumes({ verifyNotes: false });
+      if (state.route?.surface === 'morning') drawRailContext({ background: true });
     })
-    .catch(() => {})
-    .finally(() => { recentNotesInflight = null; });
-}
-
-function lastReadBook() {
-  const id = lastText('reader');
-  if (!id) return null;
-  const obj = known(id);
-  const work = obj ? ((obj.workId && A.get(obj.workId)) || obj) : (isChapter(id) ? A.get(A.texts.find(x => x.id === id)?.workId) : null);
-  return work && !isManuscript(work) ? work : null;
-}
-
-function lastWrittenManuscript() {
-  const all = A.manuscripts || [];
-  if (!all.length) return null;
-  const raw = lastText('studio');
-  const msId = String(raw || '').split('/')[0];
-  return all.find(m => m.id === msId) || all[0];
+    .catch(() => {});
 }
 
 function ensurePlaceResumes(bar) {
@@ -155,50 +131,59 @@ function setPlaceResume(bar, id, spec) {
   a.hidden = false;
 }
 
-/** Keeps quiet flush-right continuation names beside Reader, Studio, and Notes in the left bar. */
-export function syncPlaceResumes() {
+/** Keeps quiet flush-right continuation names beside Reader, Studio, and Notes in the left bar.
+    Every target comes from the exact same source that pressing the place opens. */
+export function syncPlaceResumes({ verifyNotes = true, forceNotes = false } = {}) {
   const bar = document.getElementById('places');
   if (!bar || !isLeft()) return;
   ensurePlaceResumes(bar);
   const r = state.route || {};
 
-  // Reader: last-read book at your saved place (hidden while already reading that book)
-  const book = lastReadBook();
+  // Reader: same source as places/reader.js (hidden while already reading that book)
+  const rd = readerTarget();
   const curBook = r.surface === 'reader' ? activeWorkForReader() : null;
-  const showBook = book && (!curBook || curBook.id !== book.id);
+  const showBook = rd && (!curBook || curBook.id !== rd.work.id);
   setPlaceResume(bar, 'reader', showBook ? {
-    href: openTarget(book.id) || '#reader/' + book.id,
-    label: book.short || book.title || '',
-    title: book.title || book.short || '',
+    href: rd.href,
+    label: rd.label,
+    title: rd.title,
   } : null);
 
-  // Studio: last-written chapter directly (1 press even before typing today; hidden while already editing that chapter)
-  const ms = lastWrittenManuscript();
-  const ch = ms ? lastChapterOf(ms) : null;
+  // Studio: same source as places/studio.js (hidden while already editing that chapter)
+  const st = studioTarget();
+  const ms = st?.ms || null;
+  const ch = st?.chapter || null;
   const writingThis = r.surface === 'studio'
     && !!document.querySelector('#main .writing-page:not(.blank-sheet)')
     && ms && activeManuscriptForStudio()?.id === ms.id
     && (!ch || !r.arg || String(r.arg).split('/')[1] === String(ch.n).padStart(2, '0'));
-  const chLabel = ch
-    ? (ch.title || ((ms.chapters || []).length > 1 ? `Chapter ${ch.n}` : (ms.title || `Chapter ${ch.n}`)))
-    : (ms?.title || '');
-  setPlaceResume(bar, 'studio', ms && !writingThis ? {
-    href: ch ? '#studio/' + ch.id : '#studio/' + ms.id,
-    label: chLabel,
-    title: ms.title && ch?.title ? `${ms.title} — ${ch.title}` : chLabel,
+  setPlaceResume(bar, 'studio', st && !writingThis ? {
+    href: st.href,
+    label: st.label,
+    title: st.title,
   } : null);
 
-  // Notes: newest note (or second-newest when already reading the newest — 1 press to yesterday's note)
-  if (!recentNotesCache) refreshRecentNotes();
+  // Notes: same source as mind/folders.js openDefault() (lastOpenedNote verified on disk; hidden when none, missing, or already open)
+  const lastPath = lastOpenedNote();
   const curNotePath = r.surface === 'human-memory' && String(r.arg || '').startsWith('n/')
     ? dec(String(r.arg).slice(2))
     : '';
-  const pickNote = (recentNotesCache || []).find(n => n.path !== curNotePath) || null;
-  setPlaceResume(bar, 'human-memory', pickNote ? {
-    href: '#human-memory/n/' + enc(pickNote.path),
-    label: pickNote.title || noteStem(pickNote.path),
-    title: pickNote.folder ? `${pickNote.title || noteStem(pickNote.path)} — ${pickNote.folder}` : (pickNote.title || noteStem(pickNote.path)),
-  } : null);
+  if (!lastPath || lastPath === curNotePath) {
+    setPlaceResume(bar, 'human-memory', null);
+    return;
+  }
+  const verified = forceNotes ? null : peekLastNote();
+  if (verified && verified.path === lastPath) {
+    const label = verified.title || stem(verified.path);
+    setPlaceResume(bar, 'human-memory', {
+      href: toNote(verified.path),
+      label,
+      title: verified.folder ? `${label} — ${verified.folder}` : label,
+    });
+    return;
+  }
+  setPlaceResume(bar, 'human-memory', null);
+  if (verifyNotes) verifyNotesResume(forceNotes);
 }
 
 const urlNav = () => {
@@ -217,8 +202,16 @@ export const navMode = () => {
 
 export const isLeft = () => navMode() === 'left';
 
-const isStudioWriting = () =>
-  state.route?.surface === 'studio' && !!document.querySelector('#main .writing-page');
+const isStudioWriting = () => {
+  if (state.route?.surface !== 'studio') return false;
+  if (document.querySelector('#main .writing-page')) return true;
+  const arg = String(state.route.arg || '');
+  if (!arg) {
+    const id = studioTarget()?.ms?.id || '';
+    return Boolean(id && store.get('writtenDay.' + id, '') === new Date().toDateString());
+  }
+  return arg !== 'projects' && arg !== 'new' && !arg.startsWith('folder/') && !arg.endsWith('/home') && !arg.endsWith('/table');
+};
 const isReaderSurface = () => state.route?.surface === 'reader';
 
 let cachedZoom = 1;
@@ -1324,21 +1317,20 @@ function drawSettingsRail(host) {
 }
 
 function drawMorningRail(host) {
-  const work = lastReadBook();
-  const ms = lastWrittenManuscript();
-  const note = (recentNotesCache || [])[0] || null;
-  if (!recentNotesCache) refreshRecentNotes();
+  const rd = readerTarget();
+  const st = studioTarget();
+  const lastPath = lastOpenedNote();
+  const note = peekLastNote();
+  if (lastPath && !note) verifyNotesResume(false);
   const group = h('div', { class: 'rh-group' }, h('h2', { class: 'rh-label' }, 'Pick up'));
-  if (work) {
-    const to = openTarget(work.id) || '#reader/' + work.id;
-    group.append(h('a', { href: to, class: 'rh-item' }, work.short || work.title));
+  if (rd) {
+    group.append(h('a', { href: rd.href, class: 'rh-item' }, rd.label));
   }
-  if (ms) {
-    const to = openTarget(ms.id) || '#studio/' + ms.id;
-    group.append(h('a', { href: to, class: 'rh-item' }, ms.title || 'Untitled'));
+  if (st) {
+    group.append(h('a', { href: st.href, class: 'rh-item' }, st.ms.title || 'Untitled'));
   }
   if (note) {
-    group.append(h('a', { href: '#human-memory/n/' + enc(note.path), class: 'rh-item' }, note.title || noteStem(note.path)));
+    group.append(h('a', { href: toNote(note.path), class: 'rh-item' }, note.title || stem(note.path)));
   }
   group.append(
     h('a', { href: '#your-reading', class: 'rh-item rh-sub' }, 'Your reading'),
@@ -1875,8 +1867,24 @@ export function initRail() {
     drawRailContext({ background: true });
   });
   on('notes:changed', () => {
-    recentNotesCache = null;
-    if (isLeft()) refreshRecentNotes(true);
+    invalidateLastNote();
+    if (isLeft()) syncPlaceResumes({ forceNotes: true });
+  });
+  on('notes:place', () => {
+    if (isLeft()) syncPlaceResumes();
+  });
+  on('state:changed', () => {
+    invalidateLastNote();
+    if (!isLeft()) return;
+    syncPlaceResumes({ forceNotes: true });
+    if (state.route?.surface === 'morning') drawRailContext({ background: true });
+  });
+  on('elsewhere', ({ changes, own }) => {
+    if (own) return;
+    if (!changes || changes.some(c => c.kind === 'note' || c.kind === 'note-doc' || c.kind === 'note-file')) {
+      invalidateLastNote();
+      if (isLeft()) syncPlaceResumes({ forceNotes: true });
+    }
   });
   on('highlights:wait', () => {
     if (isLeft() && state.route?.surface === 'library') drawRailContext({ background: true });
@@ -1890,10 +1898,9 @@ export function initRail() {
   });
   on('archive:changed', () => {
     studioExtraCache.clear();
-    recentNotesCache = null;
+    invalidateLastNote();
     if (!isLeft()) return;
-    refreshRecentNotes(true);
-    syncPlaceResumes();
+    syncPlaceResumes({ forceNotes: true });
     const host = document.getElementById('rail-here');
     if (adoptedStudioDrawer && host?.querySelector('.rh-studio-drawer')?.contains(adoptedStudioDrawer.el)) return;
     drawRailContext({ background: true });
