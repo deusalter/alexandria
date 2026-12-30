@@ -362,6 +362,32 @@ try {
     await page.locator('#rail-here .nc-crumb[data-dest="Novel/Characters/Principals"]').click();
     await page.waitForFunction(() => document.querySelector('#rail-here .nc-way .nc-here')?.textContent.trim() === 'Principals');
     must(await page.evaluate(() => document.documentElement.dataset.railPeek === 'true'), 'floating bar closed while stepping back in folders');
+
+    // Folded bar with mouse: hover -> enter folder -> press way back -> stays open; press note & leave -> closes softly
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await go('/n/' + encodeURIComponent('Morning Sketch.md'), true);
+    await page.waitForSelector('.nc-tree a.nc-dir[data-id="Novel"]');
+    await page.locator('#rail-fold').click();
+    await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
+    await page.mouse.move(620, 360);
+    await page.waitForTimeout(120);
+    await page.mouse.move(3, 360, { steps: 8 });
+    await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' && document.getElementById('head').getBoundingClientRect().left >= -1, null, { timeout: 3000 });
+    const dirBox = await page.locator('.nc-tree a.nc-dir[data-id="Novel"]').boundingBox();
+    await page.mouse.move(dirBox.x + 30, dirBox.y + dirBox.height / 2, { steps: 6 });
+    await page.mouse.click(dirBox.x + 30, dirBox.y + dirBox.height / 2);
+    await page.waitForFunction(() => document.querySelector('.nc-way .nc-here')?.textContent.trim() === 'Novel');
+    await page.waitForTimeout(300);
+    must(await page.evaluate(() => document.documentElement.dataset.railPeek === 'true'), 'hover bar vanished after entering folder');
+    const crBox = await page.locator('.nc-crumb[data-dest=""]').boundingBox();
+    await page.mouse.click(crBox.x + 30, crBox.y + crBox.height / 2);
+    await page.waitForFunction(() => document.querySelector('.nc-way')?.hidden === true);
+    await page.waitForTimeout(300);
+    must(await page.evaluate(() => document.documentElement.dataset.railPeek === 'true'), 'hover bar closed when pressing the way back');
+    const noteBox = await page.locator('.nc-tree a.nc-note[data-id="Morning Sketch.md"]').boundingBox();
+    await page.mouse.click(noteBox.x + 30, noteBox.y + noteBox.height / 2);
+    await page.mouse.move(700, 360, { steps: 8 });
+    await page.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 3000 });
   });
 
   await runner.check('no page errors', async () => must(!errors.length, errors.join(' | ')));
