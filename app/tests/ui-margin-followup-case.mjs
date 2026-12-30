@@ -80,6 +80,14 @@ try {
     ['proof', 'night', 1920, 1080, '01-proof-night-1920-margin-followup.png'],
     ['engine', 'day', 1440, 900, ''],
     ['mordant', 'day', 1280, 800, '02-mordant-day-1280-margin-followup.png'],
+    ['fairsheet', 'day', 1440, 900, ''],
+    ['glossa', 'day', 1440, 900, ''],
+    ['habitus', 'night', 1440, 900, ''],
+    ['legenda', 'night', 1440, 900, ''],
+    ['lucubration', 'night', 1440, 900, ''],
+    ['selvedge', 'day', 1440, 900, ''],
+    ['tacet', 'day', 1440, 900, ''],
+    ['zwischenraum', 'night', 1440, 900, ''],
   ]) {
     await runner.check(`${theme} (${light}): follow-up question in margin keeps the person's own letter case`, async () => {
       await page.setViewportSize({ width: w, height: h });
@@ -124,4 +132,4 @@ try {
   await srv.stop();
 }
 
-runner.finish();
+process.exit(runner.finish() ? 1 : 0);
