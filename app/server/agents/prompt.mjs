@@ -454,9 +454,19 @@ function formatManuscriptMaterialLines(knowsCtx, { anchor = null } = {}) {
     mat.push('', 'Notes for this project (reference material):');
     for (const n of knowsCtx.namedNotes) mat.push(`[${n.title}] ${n.text}`);
   }
-  if (Array.isArray(knowsCtx.mentionedChapters) && knowsCtx.mentionedChapters.length > 0) {
+  if ((Array.isArray(knowsCtx.mentionedChapters) && knowsCtx.mentionedChapters.length > 0) || (Array.isArray(knowsCtx.omittedChapters) && knowsCtx.omittedChapters.length > 0)) {
+    const chaps = knowsCtx.mentionedChapters || [];
+    const omitted = knowsCtx.omittedChapters || [];
+    const summaryParts = [
+      ...chaps.map((ch) => `${ch.title} (${ch.cut ? 'beginning only — shortened to fit' : 'whole'})`),
+      ...omitted.map((ch) => `${ch.title} (omitted — over size limit)`),
+    ];
     mat.push('', 'Other chapters named in the question:');
-    for (const ch of knowsCtx.mentionedChapters) mat.push(`[${ch.ref} · ${ch.title}]\n${ch.text}`);
+    mat.push(`Included: ${summaryParts.join('; ')}.`);
+    for (const ch of chaps) {
+      const head = ch.cut ? `[${ch.ref} · ${ch.title} · beginning only — shortened to fit]` : `[${ch.ref} · ${ch.title}]`;
+      mat.push(`${head}\n${ch.text}`);
+    }
   }
   if (Array.isArray(knowsCtx.blocks) && knowsCtx.blocks.length > 0) {
     mat.push('', 'Surrounding passages of this chapter:');
@@ -484,9 +494,19 @@ function formatNoteMaterialLines(knowsCtx, { anchor = null } = {}) {
     mat.push('', 'Linked notes:');
     for (const n of knowsCtx.namedNotes) mat.push(`[${n.title}] ${n.text}`);
   }
-  if (Array.isArray(knowsCtx.mentionedChapters) && knowsCtx.mentionedChapters.length > 0) {
+  if ((Array.isArray(knowsCtx.mentionedChapters) && knowsCtx.mentionedChapters.length > 0) || (Array.isArray(knowsCtx.omittedChapters) && knowsCtx.omittedChapters.length > 0)) {
+    const chaps = knowsCtx.mentionedChapters || [];
+    const omitted = knowsCtx.omittedChapters || [];
+    const summaryParts = [
+      ...chaps.map((ch) => `${ch.title} (${ch.cut ? 'beginning only — shortened to fit' : 'whole'})`),
+      ...omitted.map((ch) => `${ch.title} (omitted — over size limit)`),
+    ];
     mat.push('', 'Chapters named in the question:');
-    for (const ch of knowsCtx.mentionedChapters) mat.push(`[${ch.ref} · ${ch.title}]\n${ch.text}`);
+    mat.push(`Included: ${summaryParts.join('; ')}.`);
+    for (const ch of chaps) {
+      const head = ch.cut ? `[${ch.ref} · ${ch.title} · beginning only — shortened to fit]` : `[${ch.ref} · ${ch.title}]`;
+      mat.push(`${head}\n${ch.text}`);
+    }
   }
   if (Array.isArray(knowsCtx.blocks) && knowsCtx.blocks.length > 0) {
     mat.push('', 'Note text:');

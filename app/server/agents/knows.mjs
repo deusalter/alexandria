@@ -31,7 +31,7 @@ import { parseLinkedNoteRef, readAllowedLinkedNote } from '../memory/linked-note
 import { studioNotes } from '../notes/store.mjs';
 import { askedFor, findPassages } from '../search.mjs';
 import { anchorPlaces, bookWords, notePlace } from '../passage-blocks.mjs';
-import { compareNoteOrder, inFolders, isOldPaper, novelOf, novelOfNote } from '../team/novel.mjs';
+import { compareNoteOrder, hasChapterReferenceHint, inFolders, isOldPaper, novelOf, novelOfNote, parseMentionedChapters, textMentionsNoteTitle } from '../team/novel.mjs';
 import { AGENT_DISPLAY_NAME } from './cli.mjs';
 import { draftAsBook, draftNear } from './draft-near.mjs';
 import { given } from '../../ui/desk/withheld.js';
@@ -1516,32 +1516,26 @@ async function readStudioChapterPlan(archiveDir, msId, chapterNum, budget) {
 }
 
 const STUDIO_STYLE_NOTE_RE = /(?:^|\/)(?:style(?:\s*sheet|\s*guide)?|voice)\.md$/i;
-const STUDIO_PLOT_NOTE_RE = /(?:^|\/)(?:plot|outline|structure|synopsis|story)[^/]*\.md$/i;
+const STUDIO_PLOT_NOTE_RE = /(?:^|\/)(?:plot|outline|structure|synopsis|story\s*(?:arc|outline|bible|beats?))(?:\s*[-—–:]\s*[^/]*)?\.md$/i;
 const STUDIO_PLOT_PROMPT_RE = /\b(?:plot|arc|outline|structure|act\s*[123]|story|consistent|consistency|contradict|continuity|hold(?:s)?\s+together|whole\s+(?:book|novel|draft))\b/i;
 
-function extractMentionedChapterNums(text) {
-  if (typeof text !== 'string' || !text.trim()) return [];
-  const out = [];
-  for (const m of text.matchAll(/\bchapters?\s+(\d{1,3}(?:\s*(?:,|and|&)\s*\d{1,3})*)/gi)) {
-    for (const numStr of m[1].match(/\d{1,3}/g) || []) {
-      const n = Number(numStr);
-      if (Number.isInteger(n) && n >= 1 && !out.includes(n)) out.push(n);
-    }
-  }
-  return out;
-}
+const MIN_NAMED_CHAPTER_SLICE = 160;
 
-async function loadMentionedChapters(archiveDir, msId, nums, { excludeChapterNum = null, isExcluded, leftOutSet, budget }) {
-  if (!msId || !Array.isArray(nums) || nums.length === 0 || budget <= 200) return { chapters: [], chars: 0 };
-  const wanted = nums.filter((n) => n !== excludeChapterNum).slice(0, 2);
-  if (wanted.length === 0) return { chapters: [], chars: 0 };
-  if (isExcluded(msId, { manuscriptId: msId, kind: 'manuscript' })) return { chapters: [], chars: 0 };
+async function loadMentionedChapters(archiveDir, msId, prompt, { excludeChapterNum = null, isExcluded, leftOutSet, budget }) {
+  if (!msId || !hasChapterReferenceHint(prompt) || budget < MIN_NAMED_CHAPTER_SLICE) {
+    return { chapters: [], omitted: [], chars: 0 };
+  }
+  if (isExcluded(msId, { manuscriptId: msId, kind: 'manuscript' })) {
+    return { chapters: [], omitted: [], chars: 0 };
+  }
   const asBook = await draftAsBook(archiveDir, msId).catch(() => null);
   const all = Array.isArray(asBook?.texts) ? asBook.texts : [];
-  if (all.length === 0) return { chapters: [], chars: 0 };
+  if (all.length === 0) return { chapters: [], omitted: [], chars: 0 };
 
-  const chapters = [];
-  let chars = 0;
+  const wanted = parseMentionedChapters(prompt, all.length).filter((n) => n !== excludeChapterNum);
+  if (wanted.length === 0) return { chapters: [], omitted: [], chars: 0 };
+
+  const candidates = [];
   for (const n of wanted) {
     const pad = String(n).padStart(2, '0');
     const ch = all.find((t) => t?.id === `${msId}/${pad}`) || all[n - 1];
@@ -1549,29 +1543,65 @@ async function loadMentionedChapters(archiveDir, msId, nums, { excludeChapterNum
     if (leftOutSet?.has(ch.id) || isExcluded(ch.id, { manuscriptId: msId, kind: 'chapter' })) continue;
     const raw = (ch.blocks || []).map((b) => b.text).filter(Boolean).join('\n\n').trim();
     if (!raw) continue;
-    const room = Math.min(1400, budget - chars);
-    if (room < 160) break;
-    const text = clipText(raw, room);
+    candidates.push({
+      n,
+      ref: ch.id,
+      title: ch.title ? `Chapter ${n} · ${ch.title}` : `Chapter ${n}`,
+      raw,
+    });
+  }
+  if (candidates.length === 0) return { chapters: [], omitted: [], chars: 0 };
+
+  const maxFit = Math.max(1, Math.floor(budget / MIN_NAMED_CHAPTER_SLICE));
+  const fitting = candidates.slice(0, maxFit);
+  const omitted = candidates.slice(maxFit).map((c) => ({ ref: c.ref, n: c.n, title: c.title }));
+
+  // Fair water-filling allocation: chapters that fit whole stay whole; chapters over their share
+  // take their beginning and are marked `cut: true` so the prompt lists which ones were shortened.
+  const alloc = new Map();
+  let remaining = budget;
+  let pending = [...fitting];
+  while (pending.length > 0) {
+    const share = Math.floor(remaining / pending.length);
+    const shortOnes = pending.filter((c) => c.raw.length <= share);
+    if (shortOnes.length === 0) {
+      let extra = remaining - share * pending.length;
+      for (const c of pending) {
+        const give = share + (extra > 0 ? 1 : 0);
+        if (extra > 0) extra -= 1;
+        alloc.set(c.n, give);
+      }
+      break;
+    }
+    for (const c of shortOnes) {
+      alloc.set(c.n, c.raw.length);
+      remaining -= c.raw.length;
+    }
+    pending = pending.filter((c) => c.raw.length > share);
+  }
+
+  const chapters = [];
+  let chars = 0;
+  for (const c of fitting) {
+    const cap = alloc.get(c.n) || MIN_NAMED_CHAPTER_SLICE;
+    const cut = c.raw.length > cap;
+    const text = cut ? clipText(c.raw, cap) : c.raw;
     chars += text.length;
     chapters.push({
-      ref: ch.id,
+      ref: c.ref,
       manuscriptId: msId,
       kind: 'chapter',
-      title: ch.title ? `Chapter ${n} · ${ch.title}` : `Chapter ${n}`,
+      n: c.n,
+      title: c.title,
+      cut,
       text,
     });
   }
-  return { chapters, chars };
-}
-
-function escapeReKnows(s) {
-  return String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return { chapters, omitted, chars };
 }
 
 function textHasLabel(hay, label) {
-  const clean = String(label || '').trim();
-  if (clean.length < 3 || !hay) return false;
-  return new RegExp(`(?<![\\p{L}\\p{N}])${escapeReKnows(clean)}(?![\\p{L}\\p{N}])`, 'iu').test(hay);
+  return textMentionsNoteTitle(hay, label);
 }
 
 async function loadStudioNamedNotes(archiveDir, { texts, prompt = '', novelFolders = [], wantPlot = false, excludeNoteRel = null, exclusions, archiveMap, leftOutSet, budget }) {
@@ -1741,6 +1771,13 @@ export async function gatherContext(
                 : [];
             })
           : [];
+        const ownerNovel = await novelOfNote(resolvedArchiveDir, loadedNote.note.path).then((r) => r?.novel || null).catch(() => null);
+        const ownerWorkId = ownerNovel?.id || null;
+        const leftOutDoc = ownerWorkId
+          ? await readBookLeftOut(resolvedArchiveDir, ownerWorkId).catch(() => ({ leftOut: [] }))
+          : { leftOut: [] };
+        const leftOutSet = new Set(leftOutDoc.leftOut.map((x) => x.ref));
+
         const noteQuote = typeof anchor?.quote === 'string' ? anchor.quote.trim() : '';
         const searchTerms = extractSearchTerms(isQuick && noteQuote ? '' : clipped.slice(0, 1200), '', prompt, noteQuote);
         const bBudget = isQuick
@@ -1753,7 +1790,7 @@ export async function gatherContext(
           excludeThreadId: thread?.id || null,
           exclusions,
           archiveMap,
-          leftOutSet: new Set(),
+          leftOutSet,
           filterPriorTurns,
           searchTerms,
           promptText: prompt,
@@ -1763,26 +1800,22 @@ export async function gatherContext(
         const allQ = [...partB.relevant, ...partB.otherQuestions];
         let namedNotes = [];
         let mentionedChapters = [];
+        let omittedChapters = [];
         let fChars = 0;
         if (!isQuick) {
           const fRoom = Math.max(0, maxTotalChars - clipped.length - partB.chars);
-          const ownerNovel = await novelOfNote(resolvedArchiveDir, loadedNote.note.path).then((r) => r?.novel || null).catch(() => null);
           const noteIsExcluded = (ref, meta = {}) => (
             exclusions.items.length > 0 && Boolean(matchExclusion(exclusions, ref, meta, archiveMap))
           );
-          if (ownerNovel?.id) {
-            const leftOutDoc = await readBookLeftOut(resolvedArchiveDir, ownerNovel.id).catch(() => ({ leftOut: [] }));
-            const leftOutSet = new Set(leftOutDoc.leftOut.map((x) => x.ref));
-            const chapNums = extractMentionedChapterNums(prompt);
-            if (chapNums.length > 0 && fRoom > 200) {
-              const resChaps = await loadMentionedChapters(resolvedArchiveDir, ownerNovel.id, chapNums, {
-                isExcluded: noteIsExcluded,
-                leftOutSet,
-                budget: Math.min(2600, fRoom),
-              });
-              mentionedChapters = resChaps.chapters;
-              fChars += resChaps.chars;
-            }
+          if (ownerWorkId && fRoom >= MIN_NAMED_CHAPTER_SLICE) {
+            const resChaps = await loadMentionedChapters(resolvedArchiveDir, ownerWorkId, prompt, {
+              isExcluded: noteIsExcluded,
+              leftOutSet,
+              budget: Math.min(3600, fRoom),
+            });
+            mentionedChapters = resChaps.chapters;
+            omittedChapters = resChaps.omitted;
+            fChars += resChaps.chars;
           }
           const notesRoom = Math.max(0, fRoom - fChars);
           if (notesRoom > 200) {
@@ -1794,7 +1827,7 @@ export async function gatherContext(
               excludeNoteRel: loadedNote.note.path,
               exclusions,
               archiveMap,
-              leftOutSet: new Set(),
+              leftOutSet,
               budget: Math.min(2400, notesRoom),
             });
             namedNotes = resNotes.notes;
@@ -1812,30 +1845,31 @@ export async function gatherContext(
         }
         if (mentionedChapters.length > 0) {
           receiptParts.push(mentionedChapters.length === 1 ? '1 chapter' : `${mentionedChapters.length} chapters`);
-          for (const ch of mentionedChapters) receiptItems.push({ kind: 'chapter', part: 'f', ref: ch.ref, label: ch.title, href: `#studio/${ch.ref}` });
+          for (const ch of mentionedChapters) receiptItems.push({ kind: 'chapter', part: 'f', ref: ch.ref, label: ch.cut ? `${ch.title} (beginning)` : ch.title, href: `#studio/${ch.ref}` });
         }
         if (namedNotes.length > 0) {
           receiptParts.push(namedNotes.length === 1 ? '1 linked note' : `${namedNotes.length} linked notes`);
           for (const n of namedNotes) receiptItems.push({ kind: 'note', part: 'f', ref: n.ref, label: n.title, href: n.href });
         }
-        const knows = receiptParts.length > 1
-          ? { workId: null, horizon: null, mode: cleanMode, summary: receiptParts.join(', '), sizes, items: receiptItems }
+        const knows = (ownerWorkId || receiptParts.length > 1)
+          ? { workId: ownerWorkId, horizon: null, mode: cleanMode, summary: receiptParts.join(', '), sizes, items: receiptItems }
           : null;
         return {
           isBook: false,
           isNote: true,
           mode: cleanMode,
-          workId: null,
+          workId: ownerWorkId,
           title: loadedNote.note.displayTitle,
           blocks: [block],
           earlierThreads: partB.relevant,
           otherQuestions: partB.otherQuestions,
           namedNotes,
           mentionedChapters,
+          omittedChapters,
           contextItems: [block, ...partB.relevant, ...partB.otherQuestions, ...mentionedChapters, ...namedNotes],
           sizes,
           knows,
-          leftOutRefs: [],
+          leftOutRefs: [...leftOutSet],
           gatherMs: Math.round((performance.now() - t0) * 10) / 10,
         };
       }
@@ -2086,6 +2120,7 @@ export async function gatherContext(
 
     let namedNotes = [];
     let mentionedChapters = [];
+    let omittedChapters = [];
     let fChars = 0;
     if (!isQuick) {
       const fRoom = Math.max(0, maxTotalChars - aChars - bChars);
@@ -2097,15 +2132,15 @@ export async function gatherContext(
       } else {
         chapterPlan = null;
       }
-      const chapNums = extractMentionedChapterNums(prompt);
-      if (chapNums.length > 0 && fRoom - fChars > 200) {
-        const resChaps = await loadMentionedChapters(resolvedArchiveDir, msId, chapNums, {
+      if (fRoom - fChars >= MIN_NAMED_CHAPTER_SLICE) {
+        const resChaps = await loadMentionedChapters(resolvedArchiveDir, msId, prompt, {
           excludeChapterNum: chapNum,
           isExcluded: isMsExcluded,
           leftOutSet,
-          budget: Math.min(2600, fRoom - fChars),
+          budget: Math.min(3600, fRoom - fChars),
         });
         mentionedChapters = resChaps.chapters;
+        omittedChapters = resChaps.omitted;
         fChars += resChaps.chars;
       }
       const notesRoom = Math.max(0, fRoom - fChars);
@@ -2157,7 +2192,7 @@ export async function gatherContext(
     if (mentionedChapters.length > 0) {
       receiptParts.push(mentionedChapters.length === 1 ? '1 named chapter' : `${mentionedChapters.length} named chapters`);
       for (const ch of mentionedChapters) {
-        receiptItems.push({ kind: 'chapter', part: 'f', ref: ch.ref, label: ch.title, href: `#studio/${ch.ref}` });
+        receiptItems.push({ kind: 'chapter', part: 'f', ref: ch.ref, label: ch.cut ? `${ch.title} (beginning)` : ch.title, href: `#studio/${ch.ref}` });
       }
     }
     if (namedNotes.length > 0) {
@@ -2182,6 +2217,7 @@ export async function gatherContext(
       otherQuestions: partB.otherQuestions,
       chapterPlan,
       mentionedChapters,
+      omittedChapters,
       namedNotes,
       contextItems,
       searchTerms,

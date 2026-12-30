@@ -42,7 +42,7 @@ import { closedNow } from './last-look.mjs';
 import { gathered, mostCalls, together } from './several.mjs';
 import { planReading, readAgainst } from './reading.mjs';
 import { answerOpen, forAgents, gateOf, heldIn, saysToo, standsOpen } from './since.mjs';
-import { compareNoteOrder, couldBe, everyNote, folderRenamed, foldersOf, inFolders, isOldPaper, lineOf, markBeyond, namingThem, novelOf, placesIn, reachOf, renamed, threadOf } from './novel.mjs';
+import { compareNoteOrder, couldBe, everyNote, folderRenamed, foldersOf, inFolders, isOldPaper, lineOf, markBeyond, namingThem, novelOf, parseMentionedChapters, placesIn, reachOf, renamed, textMentionsNoteTitle, threadOf } from './novel.mjs';
 
 const MOST_ASKED = 4_000, PATIENCE = 20 * 60_000, READS = 4_000, AT_ONCE = 4, TRIES = 4;
 const ROOM = { claude: 200_000, codex: 200_000, antigravity: 24_000 }, LONGEST_LINE = 30_000;      // for what goes along at once; Antigravity takes its prompt on the command line, which ends at 32,767
@@ -111,29 +111,17 @@ function following(text, prior) {
 }
 
 const STYLE_NOTE_RE = /(?:^|\/)(?:style(?:\s*sheet|\s*guide)?|voice)\.md$/i;
-const PLOT_NOTE_RE = /(?:^|\/)(?:plot|outline|structure|synopsis|story)[^/]*\.md$/i;
+const PLOT_NOTE_RE = /(?:^|\/)(?:plot|outline|structure|synopsis|story\s*(?:arc|outline|bible|beats?))(?:\s*[-—–:]\s*[^/]*)?\.md$/i;
 
 function mentionedChapters(text, chapters) {
   if (typeof text !== 'string' || !text.trim()) return [];
   const openSet = new Set(chapters.filter((c) => c.open).map((c) => c.n));
-  const out = [];
-  for (const m of text.matchAll(/\bchapters?\s+(\d{1,3}(?:\s*(?:,|and|&)\s*\d{1,3})*)/gi)) {
-    for (const numStr of m[1].match(/\d{1,3}/g) || []) {
-      const n = Number(numStr);
-      if (openSet.has(n) && !out.includes(n)) out.push(n);
-    }
-  }
-  return out;
-}
-
-function escapeRegExp(s) {
-  return String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const total = Math.max(chapters.length, ...chapters.map((c) => c.n), 0);
+  return parseMentionedChapters(text, total).filter((n) => openSet.has(n));
 }
 
 function textMentionsName(hay, label) {
-  const clean = String(label || '').trim();
-  if (clean.length < 3 || !hay) return false;
-  return new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(clean)}(?![\\p{L}\\p{N}])`, 'iu').test(hay);
+  return textMentionsNoteTitle(hay, label);
 }
 
 async function autoNotesForAsk(archiveDir, reach, about, ask) {
