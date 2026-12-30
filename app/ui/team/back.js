@@ -29,7 +29,12 @@ export const counted = r => [settled(r), toDecide(r)].filter(Boolean).join(' · 
 /** Who did it, and whose a change or a page is when several did. */
 export const handOf = (r, e) => e?.by || r.agent, whoDid = (r, agentName) => (r.agents || [r.agent]).map(agentName).join(', ');
 /** Words you pointed at, as the name of what is done about them. */
-export const quoted = (s) => { const t = cutTo(read(s).replace(/\s+/g, ' ').trim(), 44); return /^[“„«"‘]/.test(t) ? t : `“${t}”`; };
+const cleanQuote = (s) => read(s)
+  .replace(/(^|[\s(“‘«\-–—])(?:\*{1,3}|__|==|~~|`)(?=\S)/g, '$1')
+  .replace(/(?<=\S)(?:\*{1,3}|__|==|~~|`)(?=$|[\s.,;:!?”’»…\-–—])/g, '')
+  .replace(/\s+/g, ' ')
+  .trim();
+export const quoted = (s) => { const t = cutTo(cleanQuote(s), 44); return /^[“„«"‘]/.test(t) ? t : `“${t}”`; };
 /** What it was about, by its name. */
 export const called = (r, title) => (r.about.part && !r.about.name ? quoted(r.about.part.words) : r.name || (r.about.n ? title(r.about.n) : r.about.path ? base(r.about.path) : title()));
 /** What steps aside when you answer it: what it went on from, and it too unless something of it stands in your files. Then it stays as a line under the answer, to be taken back from there. */
