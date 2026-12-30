@@ -1021,9 +1021,11 @@ export function mount(host, route, ctx) {
   const topCornerAt = (x, y) => {
     const html = document.documentElement;
     if (html.dataset.nav !== 'left' || html.dataset.railFolded !== 'true' || html.dataset.railPeek) return false;
-    const z = ctx.scale?.() || 1;
-    const barTop = parseFloat(getComputedStyle(html).getPropertyValue('--bar-h')) || 0;
-    return x >= 0 && x <= Math.round(128 * z) && y >= 0 && y <= Math.round(barTop + 58 * z);
+    const corner = document.getElementById('rail-corner');
+    if (!corner || corner.hidden || getComputedStyle(corner).display === 'none') return false;
+    const r = corner.getBoundingClientRect();
+    const pad = Math.round(14 * (ctx.scale?.() || 1));
+    return r.width > 0 && x >= Math.max(0, r.left - pad) && x <= r.right + pad && y >= Math.max(0, r.top - pad) && y <= r.bottom + pad;
   };
   const barStripAt = (x, y) => {
     const topH = topStripH();
@@ -1068,7 +1070,7 @@ export function mount(host, route, ctx) {
     if (stay) return;
     barsHeld = false;
     resting = setTimeout(() => {
-      if (!dead && !flow.leafBusy && !panel.open && !look?.open && !ctx.explainOpen?.() && !line.open && !gotoOpen && !foot.classList.contains('saying') && !foot.matches(':hover') && !foot.querySelector(':focus-visible') && !document.getElementById('head')?.matches(':hover') && !document.getElementById('head')?.querySelector(':focus-visible') && !document.getElementById('rail-ways')?.matches(':hover') && !document.getElementById('rail-ways')?.querySelector(':focus-visible') && !document.getElementById('rail-edge')?.matches(':hover')) away(true);
+      if (!dead && !flow.leafBusy && !panel.open && !look?.open && !ctx.explainOpen?.() && !line.open && !gotoOpen && !foot.classList.contains('saying') && !foot.matches(':hover') && !foot.querySelector(':focus-visible') && !document.getElementById('head')?.matches(':hover') && !document.getElementById('head')?.querySelector(':focus-visible') && !document.getElementById('rail-corner')?.matches(':hover') && !document.getElementById('rail-corner')?.querySelector(':focus-visible') && !document.getElementById('rail-edge')?.matches(':hover')) away(true);
     }, flow.type.turned ? REST_BOOK : REST);
   }
   const onMove = (e) => {
@@ -1110,7 +1112,7 @@ export function mount(host, route, ctx) {
     downStrip = null;
     if (ctx.quote || e.button !== 0) return;
     const hitEl = e.target?.closest?.('a, button, input, select, textarea, [role="button"], [role="link"]') || e.target;
-    const chrome = hitEl?.closest?.('#head, #rail-ways, #rail-edge, .read-foot, .read-thread');
+    const chrome = hitEl?.closest?.('#head, #rail-corner, #rail-edge, .read-foot, .read-thread');
     if (chrome && isSeen(hitEl)) return;
     if (chrome) {
       downHiddenChrome = chrome;
@@ -1123,7 +1125,7 @@ export function mount(host, route, ctx) {
     if (!flow.type.turned || e.target?.closest?.('#finder, .menu, .ask-box, .dl-dock, .near-plate, .page-panel, .type-line, .goto-line, .word-leaf, .margin, .note, .gloss, .cf, .edge-sign-btn, .ex-sign, .ex-card, .fnote, .fnref')) return;
     const strip = barStripAt(e.clientX, e.clientY);
     if (!strip) return;
-    const barEl = strip === 'top' ? document.getElementById('head') : strip === 'corner' ? document.getElementById('rail-ways') : foot;
+    const barEl = strip === 'top' ? document.getElementById('head') : strip === 'corner' ? document.getElementById('rail-corner') : foot;
     if (isSeen(barEl)) return;
     downStrip = strip;
     if (!edgeWakeRaf) {
@@ -1135,7 +1137,7 @@ export function mount(host, route, ctx) {
     const hitHidden = Boolean(downHiddenChrome && downHiddenChrome.contains(e.target));
     const hitStrip = Boolean(
       (downStrip === 'top' && e.target?.closest?.('#head, .turner'))
-      || (downStrip === 'corner' && e.target?.closest?.('#rail-ways, #rail-edge, .turner'))
+      || (downStrip === 'corner' && e.target?.closest?.('#rail-corner, #rail-edge, .turner'))
       || (downStrip === 'foot' && e.target?.closest?.('.read-foot, .read-thread, .turner')),
     );
     downHiddenChrome = null;
@@ -1165,7 +1167,7 @@ export function mount(host, route, ctx) {
       const openOverlay = flow.active?.items.right.filter((x) => (x.kind === 'book' || x.kind === 'yours') && x.open);
       if (openOverlay?.length) { for (const x of openOverlay) x.open = false; flow.settle(flow.active); }
     }
-    if (!flow.type.turned || ctx.quote || e.button !== 0 || panel.open || line.open || look?.open || gotoOpen || !getSelection()?.isCollapsed || barStripAt(e.clientX, e.clientY) || e.target.closest?.('a, button, mark, summary, input, select, textarea, img, [role="button"], [role="link"], .note, .gloss, .ex-card, .ex-sign, .at-leaf, .fnote, .fnref, .plate, .selbar, .page-panel, .type-line, .goto-line, .read-foot, #rail-ways, #rail-edge, [contenteditable]')) { tapAt = null; return; }
+    if (!flow.type.turned || ctx.quote || e.button !== 0 || panel.open || line.open || look?.open || gotoOpen || !getSelection()?.isCollapsed || barStripAt(e.clientX, e.clientY) || e.target.closest?.('a, button, mark, summary, input, select, textarea, img, [role="button"], [role="link"], .note, .gloss, .ex-card, .ex-sign, .at-leaf, .fnote, .fnref, .plate, .selbar, .page-panel, .type-line, .goto-line, .read-foot, #rail-corner, #rail-edge, [contenteditable]')) { tapAt = null; return; }
     tapAt = { x: e.clientX, y: e.clientY, t: performance.now(), touch: e.pointerType === 'touch', inText: Boolean(e.target.closest?.('.blk, .text-head')) };
   };
   const toggleBars = () => {
@@ -1191,7 +1193,7 @@ export function mount(host, route, ctx) {
   };
   scroller.addEventListener('pointerdown', onBookDown, { passive: true });
   scroller.addEventListener('pointerup', onBookUp, { passive: true });
-  const onFocusChrome = (e) => { if (flow.type.turned && !ctx.quote && (foot.contains(e.target) || document.getElementById('head')?.contains(e.target) || document.getElementById('rail-ways')?.contains(e.target))) wake(); };
+  const onFocusChrome = (e) => { if (flow.type.turned && !ctx.quote && (foot.contains(e.target) || document.getElementById('head')?.contains(e.target) || document.getElementById('rail-corner')?.contains(e.target))) wake(); };
   document.addEventListener('focusin', onFocusChrome);
 
   // ---- keys ----

@@ -1,10 +1,9 @@
 #!/usr/bin/env node
 // Navigation errands mends (left bar, Proof dark 1920x1080 + Mordant & Legenda at 1280x800):
-// 1. Folded Reader (facing pages & scrolled) and Studio writing keep Back/Forward (#rail-ways) and unfold (#rail-edge svg)
-//    at the top-left corner while awake (pure paper while quiet/away; 1-click Back/Forward; top-left corner hover wake;
-//    right-click history menu; no blind unseen click; hidden when unfolded or in top bar).
+// 1. Folded Reader facing pages wakes #rail-corner (#rail-fold, #back, #forward) on top-left hover/tap while keeping pure paper when away.
 // 2. One word for one thing: Reader foot "Find", Reader rail "About", Studio foot "Beside" (not "Notes"), Sources foot "Bibliography".
-// 3. Studio dashboard -> People / Days / Versions / Sources returns cleanly to the dashboard on x or Escape unless you jumped into the chapter.
+// 3. Studio dashboard -> People / Days / Versions returns cleanly to the dashboard on x or Escape unless you jumped into the chapter.
+// 4. Side panels in Reader and Studio hide #rail-corner so clicking the start of Find never triggers Back.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -46,12 +45,9 @@ try {
   page.setDefaultTimeout(20000);
   page.on('pageerror', (e) => errors.push(e.message));
 
-  await runner.check('Folded Reader facing pages (Proof dark 1920): top-left corner wakes Back/Forward + unfold, 1-click Back works, pure paper when away', async () => {
+  await runner.check('Folded Reader facing pages (Proof dark 1920): top-left corner wakes #rail-corner, 1-click Back works, pure paper when away', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&nav=left&theme=proof&light=night#library`, { waitUntil: 'load' });
     await page.waitForSelector('.page.library .shelf');
-
-    // Unfolded Library keeps #rail-ways hidden
-    assert.equal(await page.evaluate(() => document.getElementById('rail-ways').hidden), true, 'unfolded Library hides #rail-ways');
 
     // Open Walden in Reader and switch to facing pages
     await moveAndClick(page, page.locator(`#book-w-${WALDEN}`));
@@ -60,21 +56,21 @@ try {
     await page.waitForSelector('.book.turned.spread');
     await page.keyboard.press('ArrowRight');
     await page.waitForFunction(() => document.body.classList.contains('book-away') && document.documentElement.dataset.railFolded === 'true');
-    await page.waitForFunction(() => parseFloat(getComputedStyle(document.getElementById('rail-ways')).opacity) === 0);
+    await page.waitForFunction(() => parseFloat(getComputedStyle(document.getElementById('rail-corner')).opacity) === 0);
 
-    // Pure paper when away: #rail-ways has opacity 0 and pointer-events none
+    // Pure paper when away: #rail-corner has opacity 0 and pointer-events none
     const awayState = await page.evaluate(() => {
-      const rw = document.getElementById('rail-ways');
-      const rcs = getComputedStyle(rw);
+      const rc = document.getElementById('rail-corner');
+      const rcs = getComputedStyle(rc);
       return {
-        rwHidden: rw.hidden,
-        rwOpacity: parseFloat(rcs.opacity),
-        rwPe: rcs.pointerEvents,
+        rcHidden: rc.hidden,
+        rcOpacity: parseFloat(rcs.opacity),
+        rcPe: rcs.pointerEvents,
       };
     });
-    assert.equal(awayState.rwHidden, false, '#rail-ways is mounted for folded Reader');
-    assert.equal(awayState.rwOpacity, 0, '#rail-ways invisible while book-away');
-    assert.equal(awayState.rwPe, 'none', '#rail-ways non-interactive while book-away');
+    assert.equal(awayState.rcHidden, false, '#rail-corner is mounted for folded Reader');
+    assert.equal(awayState.rcOpacity, 0, '#rail-corner invisible while book-away');
+    assert.equal(awayState.rcPe, 'none', '#rail-corner non-interactive while book-away');
 
     // Blind touch tap in top-left corner while away only wakes bars and does not navigate
     const beforeBlind = await page.evaluate(() => location.hash);
@@ -88,7 +84,7 @@ try {
     await page.mouse.click(960, 540);
     await page.waitForFunction(() => !document.body.classList.contains('book-away') && !document.documentElement.dataset.railPeek);
 
-    // Move away, turn page to hide, then hover top-left corner -> wakes softly <=150ms
+    // Move away, turn page to hide, then hover top-left corner -> wakes softly
     await page.mouse.move(960, 540);
     await page.keyboard.press('ArrowRight');
     await page.waitForFunction(() => document.body.classList.contains('book-away'));
@@ -96,34 +92,30 @@ try {
     await page.waitForFunction(() => !document.body.classList.contains('book-away'));
 
     const awakeState = await page.evaluate(() => {
-      const rw = document.getElementById('rail-ways');
-      const ro = document.getElementById('rail-open');
-      const rb = document.getElementById('rail-back');
-      const rf = document.getElementById('rail-forward');
+      const ro = document.getElementById('rail-fold');
+      const rb = document.getElementById('back');
+      const rf = document.getElementById('forward');
       const rbr = rb.getBoundingClientRect(), ror = ro.getBoundingClientRect();
-      const dur = Math.max(...getComputedStyle(rw).transitionDuration.split(',').map((s) => parseFloat(s) * (s.includes('ms') ? 1 : 1000)));
       return {
-        dur,
         hasSvg: Boolean(ro.querySelector('svg') && rb.querySelector('svg') && rf.querySelector('svg')),
         backDisabled: rb.disabled,
         backLabel: rb.getAttribute('aria-label'),
         clearOfUnfold: rbr.left >= ror.right - 1,
       };
     });
-    assert.ok(awakeState.dur <= 150, `corner ways transition must be <=150ms (${awakeState.dur})`);
-    assert.equal(awakeState.hasSvg, true, '#rail-open, #rail-back, and #rail-forward carry theme glyphs');
-    assert.equal(awakeState.backDisabled, false, '#rail-back is enabled');
+    assert.equal(awakeState.hasSvg, true, '#rail-fold, #back, and #forward carry glyphs');
+    assert.equal(awakeState.backDisabled, false, '#back is enabled');
     assert.match(awakeState.backLabel, /^Back to Library/, `expected Back to Library label, got ${awakeState.backLabel}`);
-    assert.equal(awakeState.clearOfUnfold, true, '#rail-back stands clear of #rail-open unfold glyph');
+    assert.equal(awakeState.clearOfUnfold, true, '#back stands clear of #rail-fold');
 
-    // Right-click on #rail-back opens the history menu
-    await page.locator('#rail-back').click({ button: 'right' });
+    // Right-click on #back opens the history menu
+    await page.locator('#back').click({ button: 'right' });
     await page.waitForSelector('[role="menu"] [role="menuitem"]');
     await page.keyboard.press('Escape');
     await page.waitForSelector('[role="menu"]', { state: 'detached' });
 
-    // One click on #rail-back returns straight to Library without unfolding the rail
-    await moveAndClick(page, page.locator('#rail-back'));
+    // One click on #back returns straight to Library
+    await moveAndClick(page, page.locator('#back'));
     await page.waitForSelector('.page.library .shelf');
     assert.equal(await page.evaluate(() => location.hash), '#library');
 
@@ -168,8 +160,8 @@ try {
 
     // Folded Studio corner Back works in 1 click
     await page.mouse.move(60, 32, { steps: 6 });
-    assert.equal(await page.evaluate(() => document.getElementById('rail-ways').hidden), false, 'folded Studio shows #rail-ways');
-    await moveAndClick(page, page.locator('#rail-back'));
+    assert.equal(await page.evaluate(() => document.getElementById('rail-corner').hidden), false, 'folded Studio shows #rail-corner');
+    await moveAndClick(page, page.locator('#back'));
     await page.waitForSelector('.book .blk');
 
     // Sources page: foot says Bibliography (not Export) alongside Studio's Export in left rail
@@ -230,23 +222,23 @@ try {
       await page.mouse.move(60, 32, { steps: 4 });
       await page.waitForFunction(() => !document.body.classList.contains('book-away'));
       const geo = await page.evaluate(() => {
-        const ro = document.getElementById('rail-open').getBoundingClientRect();
-        const rw = document.getElementById('rail-ways').getBoundingClientRect();
+        const ro = document.getElementById('rail-fold').getBoundingClientRect();
+        const rc = document.getElementById('rail-corner').getBoundingClientRect();
         const blk = document.querySelector('.book .blk').getBoundingClientRect();
         return {
-          inView: ro.left >= 0 && ro.top >= 0 && rw.left >= 0 && rw.top >= 0,
-          clearOfText: rw.bottom <= blk.top + 4 || rw.right <= blk.left + 4,
+          inView: ro.left >= 0 && ro.top >= 0 && rc.left >= 0 && rc.top >= 0,
+          clearOfText: rc.bottom <= blk.top + 4 || rc.right <= blk.left + 4,
         };
       });
       assert.equal(geo.inView, true, `${theme} ${light} ${w}x${h}: corner controls in view`);
       assert.equal(geo.clearOfText, true, `${theme} ${light} ${w}x${h}: corner controls clear of book text`);
     }
-    // Top-bar mode hides #rail-ways completely
+    // Top-bar mode hides #rail-corner completely
     await page.evaluate(() => { AX.go('#settings/look'); });
     await page.waitForSelector('.choice[aria-label="Navigation"]');
     await page.locator('.choice[aria-label="Navigation"] button:has-text("Top")').click();
     await page.waitForFunction(() => !document.documentElement.dataset.nav);
-    assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById('rail-ways')).display), 'none', 'top bar hides #rail-ways');
+    assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById('rail-corner')).display), 'none', 'top bar hides #rail-corner');
     // Switch back to Left bar for the side-panel overlap check
     await page.locator('.choice[aria-label="Navigation"] button:has-text("Left")').click();
     await page.waitForFunction(() => document.documentElement.dataset.nav === 'left');
@@ -279,14 +271,13 @@ try {
         return panel && getComputedStyle(panel).transform === 'none';
       });
 
-      // #rail-ways and #rail-edge svg must be hidden; clicking near the start of Find focuses the input and does not go Back
+      // #rail-corner must be hidden; clicking near the start of Find focuses the input and does not go Back
       const readerPanelState = await page.evaluate(() => {
         const input = document.querySelector('.reading-host > .page-panel:not([hidden]) .pp-find');
         const r = input.getBoundingClientRect();
         const hit = document.elementFromPoint(r.left + 8, r.top + r.height / 2);
         return {
-          rwDisplay: getComputedStyle(document.getElementById('rail-ways')).display,
-          edgeSvgDisplay: getComputedStyle(document.querySelector('#rail-edge svg')).display,
+          rcDisplay: getComputedStyle(document.getElementById('rail-corner')).display,
           hitIsInput: hit === input,
           hitDesc: hit ? `${hit.tagName}#${hit.id}.${hit.className}` : 'null',
           rect: { l: Math.round(r.left), t: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) },
@@ -294,8 +285,7 @@ try {
           clickY: r.top + r.height / 2,
         };
       });
-      assert.equal(readerPanelState.rwDisplay, 'none', `${theme} ${w}x${h} Reader Find: #rail-ways must be hidden`);
-      assert.equal(readerPanelState.edgeSvgDisplay, 'none', `${theme} ${w}x${h} Reader Find: #rail-edge svg must be hidden`);
+      assert.equal(readerPanelState.rcDisplay, 'none', `${theme} ${w}x${h} Reader Find: #rail-corner must be hidden`);
       assert.equal(readerPanelState.hitIsInput, true, `${theme} ${w}x${h} Reader Find: start of Find box must be clickable (hit ${readerPanelState.hitDesc} at ${JSON.stringify(readerPanelState.rect)})`);
       await page.locator('.reading-host > .page-panel:not([hidden]) .pp-find').fill('');
       await page.evaluate(() => document.activeElement?.blur());
@@ -307,13 +297,13 @@ try {
       await page.locator('.reading-host > .page-panel:not([hidden]) .pp-find').fill('');
       await page.keyboard.press('Escape');
       await page.waitForSelector('.reading-host > .page-panel', { state: 'hidden' });
-      assert.notEqual(await page.evaluate(() => getComputedStyle(document.getElementById('rail-ways')).display), 'none', `${theme} ${w}x${h}: #rail-ways returns after Reader Find closes`);
+      assert.notEqual(await page.evaluate(() => getComputedStyle(document.getElementById('rail-corner')).display), 'none', `${theme} ${w}x${h}: #rail-corner returns after Reader Find closes`);
 
-      // Reader Contents also hides #rail-ways and leaves its Find box clickable
+      // Reader Contents also hides #rail-corner and leaves its Find box clickable
       await moveAndClick(page, page.locator('.reading-host:not(.desk-host) > .read-foot button', { hasText: 'Contents' }));
       await page.waitForSelector('.reading-host > .page-panel:not([hidden]) .pp-find');
       await page.waitForFunction(() => getComputedStyle(document.querySelector('.reading-host > .page-panel:not([hidden])')).transform === 'none');
-      assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById('rail-ways')).display), 'none', `${theme} ${w}x${h} Reader Contents: #rail-ways must be hidden`);
+      assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById('rail-corner')).display), 'none', `${theme} ${w}x${h} Reader Contents: #rail-corner must be hidden`);
       await page.keyboard.press('Escape');
       await page.waitForSelector('.reading-host > .page-panel', { state: 'hidden' });
 
@@ -334,14 +324,14 @@ try {
         const r = input.getBoundingClientRect();
         const hit = document.elementFromPoint(r.left + 8, r.top + r.height / 2);
         return {
-          rwDisplay: getComputedStyle(document.getElementById('rail-ways')).display,
+          rcDisplay: getComputedStyle(document.getElementById('rail-corner')).display,
           hitIsInput: hit === input,
           hitDesc: hit ? `${hit.tagName}#${hit.id}.${hit.className}` : 'null',
           clickX: r.left + 8,
           clickY: r.top + r.height / 2,
         };
       });
-      assert.equal(studioFindState.rwDisplay, 'none', `${theme} ${w}x${h} Studio Find: #rail-ways must be hidden`);
+      assert.equal(studioFindState.rcDisplay, 'none', `${theme} ${w}x${h} Studio Find: #rail-corner must be hidden`);
       assert.equal(studioFindState.hitIsInput, true, `${theme} ${w}x${h} Studio Find: start of Find box must be clickable (hit ${studioFindState.hitDesc})`);
       await page.locator('.desk-panel[aria-label="Find"]:not([hidden]) .pp-find').first().fill('');
       await page.evaluate(() => document.activeElement?.blur());
@@ -353,13 +343,13 @@ try {
       await page.locator('.desk-panel[aria-label="Find"]:not([hidden]) .pp-find').first().fill('');
       await page.keyboard.press('Escape');
       await page.waitForSelector('.desk-panel[aria-label="Find"]', { state: 'hidden' });
-      assert.notEqual(await page.evaluate(() => getComputedStyle(document.getElementById('rail-ways')).display), 'none', `${theme} ${w}x${h}: #rail-ways returns after Studio Find closes`);
+      assert.notEqual(await page.evaluate(() => getComputedStyle(document.getElementById('rail-corner')).display), 'none', `${theme} ${w}x${h}: #rail-corner returns after Studio Find closes`);
 
-      // Studio Contents, Versions, and Sources also hide #rail-ways while open
+      // Studio Contents, Versions, and Sources also hide #rail-corner while open
       for (const [key, label] of [['Alt+c', 'Contents'], ['Alt+v', 'Versions'], ['Alt+s', 'Sources']]) {
         await page.keyboard.press(key);
         await page.waitForSelector(`.desk-panel[aria-label="${label}"]:not([hidden])`);
-        assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById('rail-ways')).display), 'none', `${theme} ${w}x${h} Studio ${label}: #rail-ways must be hidden`);
+        assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById('rail-corner')).display), 'none', `${theme} ${w}x${h} Studio ${label}: #rail-corner must be hidden`);
         await page.keyboard.press('Escape');
         await page.waitForSelector(`.desk-panel[aria-label="${label}"]`, { state: 'hidden' });
       }

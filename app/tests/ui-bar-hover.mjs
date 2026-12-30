@@ -1,0 +1,854 @@
+#!/usr/bin/env node
+// Left-bar hover mechanics tested with real multi-step pointer paths (never jumps):
+// 1. Deliberate entry at left edge or unfold sign (never shoot-past); floats with 0px page shift.
+// 2. Stays across over-edge-and-back within 300ms, slanted safe-triangle path to 3rd row,
+//    grace window when resting 24-90px beside it, straight-out soft leave after grace.
+// 3. Soft slide+fade on leave and seamless mid-hide reversal when pointer returns mid-slide.
+// 4. Active-use locks: open menu hanging over bar edge, mouse-down / row drag out and back,
+//    scrolling inside bar, keyboard focus / typing, non-nav press/redraw.
+// 5. One press on keep sign docks the bar (#main makes room), remembered per place
+//    (Reader, Studio writing, elsewhere); nothing folds a kept bar in Reader/Studio;
+//    same press or Ctrl+\ lets it go.
+// 6. Pressing a place in floating bar navigates, then leaves softly after grace without
+//    re-opening under a resting pointer.
+// 7. Escape closes floating bar; reduced motion keeps same grace without slide;
+//    narrow window (1024x768) obeys the same rules with nothing unreachable.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { generateSyntheticArchive } from '../scripts/seed-generator.mjs';
+import { startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
+
+const runner = createRunner();
+const archive = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-bar-hover-'));
+await generateSyntheticArchive({ archiveDir: archive, books: 3, chapters: 5, notes: 6, manuscripts: 1, memories: 1, seed: 51, force: true });
+
+const msId = 'ms-hover-draft';
+const msDir = path.join(archive, 'manuscripts', msId);
+fs.mkdirSync(msDir, { recursive: true });
+fs.writeFileSync(path.join(msDir, 'manuscript.json'), JSON.stringify({
+  id: msId,
+  title: 'The Saltings',
+  kind: 'novel',
+  chapters: [
+    { n: 1, title: 'Low Water', file: '01.md' },
+    { n: 2, title: 'The Beacon', file: '02.md' },
+    { n: 3, title: 'The Long Soundings Along the Northern Archipelago and Outer Headlands in Late Winter', file: '03.md' },
+  ],
+}, null, 2));
+fs.writeFileSync(path.join(msDir, '01.md'), '# Low Water\n\nThe tide fell past the granite quay.\n');
+fs.writeFileSync(path.join(msDir, '02.md'), '# The Beacon\n\nA steady lamp burned over the bar.\n');
+fs.writeFileSync(path.join(msDir, '03.md'), '# The Long Soundings Along the Northern Archipelago and Outer Headlands in Late Winter\n\nCold sea mist lay over the sound.\n');
+
+const srv = await startRealServer({ archiveDir: archive, keepArchive: true });
+const browser = await launchBrowser();
+const errors = [];
+
+/** Moves pointer in real small steps between points with realistic pacing; optional per-step check. */
+async function glide(page, [x0, y0], [x1, y1], { steps = 12, stepMs = 14, each = null } = {}) {
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    const x = Math.round(x0 + (x1 - x0) * t);
+    const y = Math.round(y0 + (y1 - y0) * t);
+    await page.mouse.move(x, y);
+    if (each) await each(i, x, y);
+    if (stepMs > 0) await page.waitForTimeout(stepMs);
+  }
+}
+
+const isPeeking = (page) => page.evaluate(() => document.documentElement.dataset.railPeek === 'true');
+const isFolded = (page) => page.evaluate(() => document.documentElement.dataset.railFolded === 'true');
+const headRect = (page) => page.evaluate(() => {
+  const r = document.getElementById('head').getBoundingClientRect();
+  return { left: Math.round(r.left), right: Math.round(r.right), width: Math.round(r.width) };
+});
+
+async function openHoverBar(page, y = 380) {
+  await page.mouse.move(620, y);
+  await page.waitForTimeout(40);
+  await glide(page, [620, y], [3, y], { steps: 10, stepMs: 10 });
+  await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' && document.getElementById('head').getBoundingClientRect().left >= -1, null, { timeout: 3000 });
+  return headRect(page);
+}
+
+try {
+  const corpus = await (await fetch(`${srv.baseUrl}/api/corpus.json`, { headers: srv.headers })).json();
+  const work = corpus.works[0];
+  const texts = (await (await fetch(`${srv.baseUrl}/api/works/${encodeURIComponent(work.id)}/texts`, { headers: srv.headers })).json()).texts;
+  const ch1 = texts[0].id;
+  const ch2 = (texts[1] || texts[0]).id;
+
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  await authenticateContext(ctx, srv);
+  const page = await ctx.newPage();
+  page.on('pageerror', e => errors.push(String(e)));
+
+  await runner.check('1. Comes on deliberate rest at edge or unfold sign (never shoot-past) and floats with 0px page shift', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nav=left&nohint&nopharos=1#reader/${ch1}`, { waitUntil: 'load' });
+    await page.waitForSelector('.book.scrolled .blk', { timeout: 15000 });
+    await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
+
+    const mainBefore = await page.evaluate(() => Math.round(document.getElementById('main').getBoundingClientRect().left));
+    assert.equal(mainBefore, 0);
+
+    // Shoot past left edge and back quickly -> must NOT open
+    await page.mouse.move(500, 320);
+    await glide(page, [500, 320], [2, 320], { steps: 8, stepMs: 6 });
+    await glide(page, [2, 320], [420, 320], { steps: 8, stepMs: 6 });
+    await page.waitForTimeout(320);
+    assert.equal(await isPeeking(page), false, 'shooting past left edge must not open bar');
+
+    // Hover directly on the unfold sign (#rail-fold in #rail-corner) and rest -> floats out cleanly behind it
+    const cue = await page.evaluate(() => {
+      const r = document.getElementById('rail-fold').getBoundingClientRect();
+      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+    });
+    await glide(page, [420, 320], [cue.x, cue.y], { steps: 10, stepMs: 12 });
+    await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' && document.getElementById('head').getBoundingClientRect().left >= -1, null, { timeout: 2500 });
+    const during = await page.evaluate(() => ({
+      mainL: Math.round(document.getElementById('main').getBoundingClientRect().left),
+      action: document.getElementById('rail-fold')?.dataset.railAction,
+      label: document.getElementById('rail-fold')?.getAttribute('aria-label'),
+    }));
+    assert.equal(during.mainL, 0, 'floating bar must not move #main');
+    assert.equal(during.action, 'keep', 'floating bar must show keep sign at top');
+    assert.match(during.label || '', /keep/i);
+  });
+
+  await runner.check('2. Stays on over-edge-and-back (<300ms), slanted safe-triangle path to 3rd row, and grace when resting 24-90px beside it; leaves softly straight out', async () => {
+    const hr = await headRect(page);
+    await glide(page, [24, 34], [140, 260], { steps: 6, stepMs: 10 });
+
+    // (a) Over the edge (+65px) and back within ~220ms -> stays throughout
+    await glide(page, [140, 260], [hr.right + 65, 260], { steps: 6, stepMs: 5 });
+    assert.equal(await isPeeking(page), true, 'bar vanished on brief slip out');
+    await glide(page, [hr.right + 65, 260], [160, 260], { steps: 6, stepMs: 5 });
+    assert.equal(await isPeeking(page), true, 'bar vanished returning within 300ms');
+
+    // (b) Slanted safe-triangle path from outside (right+120, top) down-left to the 3rd row over >550ms -> stays at EVERY step
+    const thirdRow = await page.evaluate(() => {
+      const r = document.querySelectorAll('#places .place')[2].getBoundingClientRect();
+      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+    });
+    await glide(page, [160, 260], [hr.right + 120, Math.max(40, thirdRow.y - 110)], { steps: 5, stepMs: 12 });
+    await glide(page, [hr.right + 120, Math.max(40, thirdRow.y - 110)], [thirdRow.x, thirdRow.y], {
+      steps: 18, stepMs: 32,
+      each: async (step) => assert.equal(await isPeeking(page), true, `safe triangle failed at slanted step ${step}`),
+    });
+
+    // (c) Resting 24-90px beside the bar (+52px): still open during grace (240ms), then goes softly (~750ms)
+    await glide(page, [thirdRow.x, thirdRow.y], [hr.right + 52, thirdRow.y], { steps: 8, stepMs: 10 });
+    await page.waitForTimeout(240);
+    assert.equal(await isPeeking(page), true, 'resting 52px beside bar must stay through grace (>240ms)');
+    await page.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 2500 });
+
+    // (d) Straight out: stays during grace (~220ms), then glides away
+    const hr2 = await openHoverBar(page, 360);
+    await glide(page, [80, 360], [hr2.right + 280, 360], { steps: 10, stepMs: 12 });
+    await page.waitForTimeout(200);
+    assert.equal(await isPeeking(page), true, 'straight out must still hold during grace');
+    await page.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 2500 });
+  });
+
+  await runner.check('3. Goes softly (slides & fades) and turns round mid-hide without jump or second start', async () => {
+    const hr = await openHoverBar(page, 400);
+    await glide(page, [100, 400], [hr.right + 320, 400], { steps: 10, stepMs: 10 });
+    // Wait until data-rail-peek drops (slide-out begins)
+    await page.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 2500 });
+    await page.waitForTimeout(60); // mid-slide (out of 260ms)
+    const mid = await page.evaluate(() => {
+      const el = document.getElementById('head');
+      const r = el.getBoundingClientRect();
+      const cs = getComputedStyle(el);
+      return { left: r.left, right: r.right, width: r.width, vis: cs.visibility, op: parseFloat(cs.opacity) };
+    });
+    assert.equal(mid.vis, 'visible', `bar must stay visible during slide-out, not snap hidden: ${JSON.stringify(mid)}`);
+    assert.ok(mid.left < -1 && mid.left > -mid.width + 2, `bar should be mid-slide (between -${mid.width} and 0), got ${JSON.stringify(mid)}`);
+    assert.ok(mid.op > 0.05 && mid.op < 0.99, `bar should fade softly mid-slide, got ${JSON.stringify(mid)}`);
+
+    // Move pointer back onto/toward the sliding bar -> must turn round immediately (no 240ms rest wait, no jump to -width)
+    const targetX = Math.max(8, Math.round(mid.right - 10));
+    await glide(page, [hr.right + 320, 400], [targetX, 400], { steps: 4, stepMs: 5 });
+    assert.equal(await isPeeking(page), true, 'returning pointer mid-hide must immediately turn bar round');
+    const turnedLeft = await page.evaluate(() => document.getElementById('head').getBoundingClientRect().left);
+    assert.ok(turnedLeft > -mid.width + 4, `reversal must turn from current position without jumping back to -width: ${turnedLeft}`);
+    await page.waitForFunction(() => document.getElementById('head').getBoundingClientRect().left >= -1, null, { timeout: 1500 });
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 1500 });
+  });
+
+  await runner.check('4. Stays while in use: hanging menu, dragging row out & back, scrolling, focus/typing, non-nav press', async () => {
+    // (a) Dragging a row out and back (pointerdown in bar, drag out +130px, hold 650ms, drag back, release)
+    const hr = await openHoverBar(page, 380);
+    const chRow = await page.evaluate(() => {
+      const r = document.querySelector('#rail-here .rh-ch').getBoundingClientRect();
+      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+    });
+    await glide(page, [4, 380], [chRow.x, chRow.y], { steps: 6, stepMs: 10 });
+    await page.mouse.down();
+    await glide(page, [chRow.x, chRow.y], [hr.right + 130, chRow.y], { steps: 10, stepMs: 16 });
+    await page.waitForTimeout(650);
+    assert.equal(await isPeeking(page), true, 'bar must stay open while mouse button held from inside bar outside edge');
+    await glide(page, [hr.right + 130, chRow.y], [chRow.x, chRow.y], { steps: 10, stepMs: 16 });
+    await page.mouse.up();
+    assert.equal(await isPeeking(page), true, 'bar must stay open after returning inside and releasing');
+
+    // (b) HTML5 dragstart inside bar while moving pointer outside
+    await page.evaluate(() => {
+      document.querySelector('#rail-here .rh-ch')?.dispatchEvent(new Event('dragstart', { bubbles: true }));
+    });
+    await glide(page, [chRow.x, chRow.y], [hr.right + 140, chRow.y], { steps: 8, stepMs: 15 });
+    await page.waitForTimeout(650);
+    assert.equal(await isPeeking(page), true, 'bar must stay open during HTML5 dragstart from inside bar');
+    await page.evaluate(() => {
+      document.dispatchEvent(new Event('dragend', { bubbles: true }));
+    });
+    await glide(page, [hr.right + 140, chRow.y], [100, chRow.y], { steps: 6, stepMs: 12 });
+
+    // (c) Scrolling inside the bar keeps it open even if pointer slips slightly outside
+    await page.mouse.wheel(0, 120);
+    await glide(page, [100, chRow.y], [hr.right + 40, chRow.y], { steps: 5, stepMs: 10 });
+    await page.waitForTimeout(450);
+    assert.equal(await isPeeking(page), true, 'bar must stay open during scroll lock');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 1500 });
+
+    // (d) Open menu hanging over the bar's edge (folded Library -> Add from menu)
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nav=left&nohint&nopharos=1#library`, { waitUntil: 'load' });
+    await page.waitForSelector('.page.library .shelf', { timeout: 15000 });
+    await page.locator('#rail-fold').click();
+    await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
+    const hrLib = await openHoverBar(page, 400);
+    const addBtn = page.locator('#rail-here .rh-foot .lib-from, #rail-here .rh-foot button').first();
+    await addBtn.click();
+    await page.waitForSelector('.menu-list[role="menu"]', { timeout: 5000 });
+    const menuPt = await page.evaluate(() => {
+      const m = document.querySelector('.menu-list[role="menu"]').getBoundingClientRect();
+      return { x: Math.round(Math.max(m.left + 20, m.right - 20)), y: Math.round(m.top + 24), right: Math.round(m.right) };
+    });
+    await glide(page, [80, 400], [menuPt.x, menuPt.y], { steps: 10, stepMs: 18 });
+    await page.waitForTimeout(700);
+    assert.equal(await isPeeking(page), true, 'bar must stay open while pointer is out in a hanging menu');
+    // Close menu and unfold Library back to default
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.menu-list[role="menu"]', { state: 'detached', timeout: 5000 }).catch(() => {});
+    await page.locator('#rail-fold').click();
+    await page.waitForFunction(() => !document.documentElement.dataset.railFolded);
+  });
+
+  await runner.check('5. One press keeps it open (page makes room), remembered per place; nothing folds a kept bar in Reader or Studio', async () => {
+    // Go to Reader -> starts folded
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nav=left&nohint&nopharos=1#reader/${ch1}`, { waitUntil: 'load' });
+    await page.waitForSelector('.book.scrolled .blk', { timeout: 15000 });
+    await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
+
+    // Hover -> click keep sign at top -> docks and makes room
+    await openHoverBar(page, 380);
+    await page.locator('#rail-fold').click();
+    await page.waitForFunction(() => !document.documentElement.dataset.railFolded && !document.documentElement.dataset.railPeek);
+    const dockedReader = await page.evaluate(() => ({
+      headW: Math.round(document.getElementById('head').getBoundingClientRect().width),
+      mainL: Math.round(document.getElementById('main').getBoundingClientRect().left),
+    }));
+    assert.ok(dockedReader.mainL >= dockedReader.headW - 2, `kept Reader bar must make room: ${JSON.stringify(dockedReader)}`);
+
+    // Switch to facing pages -> nothing folds a bar the person kept, and #main makes room beside it!
+    await page.keyboard.press('p');
+    await page.waitForSelector('.book.turned .blk', { timeout: 10000 });
+    await page.waitForTimeout(250);
+    assert.equal(await isFolded(page), false, 'facing pages must NOT fold a Reader bar the person kept');
+    const facingDocked = await page.evaluate(() => ({
+      headR: Math.round(document.getElementById('head').getBoundingClientRect().right),
+      mainL: Math.round(document.getElementById('main').getBoundingClientRect().left),
+      colL: Math.round(document.querySelector('.book.turned .column').getBoundingClientRect().left),
+    }));
+    assert.ok(facingDocked.mainL >= facingDocked.headR - 2 && facingDocked.colL >= facingDocked.headR - 2, `facing pages kept bar must make room so no text lies under it: ${JSON.stringify(facingDocked)}`);
+
+    // Reload Reader -> kept preference remembered!
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForSelector('.book .blk', { timeout: 15000 });
+    assert.equal(await isFolded(page), false, 'kept Reader bar must be remembered across reload');
+    // Switch back to scrolled for tidy state
+    if (await page.locator('.book.turned').count()) await page.keyboard.press('p');
+
+    // Go to Studio writing -> independent per-place preference (still folded!)
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nav=left&nohint&nopharos=1#studio/${msId}/01`, { waitUntil: 'load' });
+    await page.waitForSelector('.writing-page .cm-content', { timeout: 15000 });
+    await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
+
+    // Hover -> click keep sign -> docks in Studio, remembered across reload, typing does not fold it
+    await openHoverBar(page, 380);
+    await page.locator('#rail-fold').click();
+    await page.waitForFunction(() => !document.documentElement.dataset.railFolded);
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForSelector('.writing-page .cm-content', { timeout: 15000 });
+    assert.equal(await isFolded(page), false, 'kept Studio bar must be remembered across reload');
+
+    // Ctrl+\ lets Studio bar go (remembered)
+    await page.keyboard.press('Control+\\');
+    await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
+
+    // Return to Reader -> Reader bar is STILL kept! Then same press (#rail-fold) lets it go
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nav=left&nohint&nopharos=1#reader/${ch1}`, { waitUntil: 'load' });
+    await page.waitForSelector('.book .blk', { timeout: 15000 });
+    assert.equal(await isFolded(page), false, 'releasing Studio must not release Reader');
+    await page.locator('#rail-fold').click();
+    await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
+  });
+
+  await runner.check('6. Pressing a place in floating bar goes softly after grace (not same moment) and does not re-open under resting pointer', async () => {
+    await openHoverBar(page, 380);
+    const ch2Link = page.locator(`#rail-here a.rh-ch[href="#reader/${ch2}"]`);
+    await ch2Link.waitFor({ state: 'visible', timeout: 5000 });
+    const pt = await ch2Link.evaluate(el => {
+      const r = el.getBoundingClientRect();
+      return { x: Math.round(r.left + 12), y: Math.round(r.top + r.height / 2) };
+    });
+    await glide(page, [4, 380], [pt.x, pt.y], { steps: 6, stepMs: 10 });
+    await page.mouse.click(pt.x, pt.y);
+    // Immediately (60ms): still softly visible, NOT gone in the same moment
+    await page.waitForTimeout(60);
+    assert.equal(await isPeeking(page), true, 'bar must not vanish in the same moment after pressing a place');
+    // After grace: goes softly away
+    await page.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 2500 });
+    assert.ok((await page.evaluate(() => location.hash)).includes(ch2), 'place press must navigate');
+    // Resting pointer motionless where it was must NOT bring it back
+    await page.waitForTimeout(450);
+    assert.equal(await isPeeking(page), false, 'bar must not come back under a resting pointer after place press');
+  });
+
+  await runner.check('7. Escape, reduced motion (same grace without slide), and narrow window (1024x768) hold', async () => {
+    // Escape closes floating bar
+    await openHoverBar(page, 380);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 1500 });
+
+    // Reduced motion: same grace (~500ms) without slide transition
+    const rmCtx = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+    await authenticateContext(rmCtx, srv);
+    const rmPage = await rmCtx.newPage();
+    rmPage.on('pageerror', e => errors.push(String(e)));
+    await rmPage.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nav=left&nohint&nopharos=1#reader/${ch1}`, { waitUntil: 'load' });
+    await rmPage.waitForSelector('.book.scrolled .blk', { timeout: 15000 });
+    const rmHr = await openHoverBar(rmPage, 360);
+    const dur = await rmPage.evaluate(() => getComputedStyle(document.getElementById('head')).transitionDuration);
+    assert.ok(/^0s(,\s*0s)*$/.test(dur), `reduced motion must disable slide transition, got ${dur}`);
+    await glide(rmPage, [80, 360], [rmHr.right + 220, 360], { steps: 8, stepMs: 10 });
+    await rmPage.waitForTimeout(220);
+    assert.equal(await isPeeking(rmPage), true, 'reduced motion must still keep the same leave grace');
+    await rmPage.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 2500 });
+    await rmCtx.close();
+
+    // Narrow window (1024x768): starts folded (not covering Library), hover works with same grace, place press leaves softly
+    const nCtx = await browser.newContext({ viewport: { width: 1024, height: 768 } });
+    await authenticateContext(nCtx, srv);
+    const nPage = await nCtx.newPage();
+    nPage.on('pageerror', e => errors.push(String(e)));
+    await nPage.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nav=left&nohint&nopharos=1#library`, { waitUntil: 'load' });
+    await nPage.waitForSelector('.page.library .shelf', { timeout: 15000 });
+    assert.equal(await isFolded(nPage), true, '1024x768 Library must start folded');
+    assert.equal(await isPeeking(nPage), false, '1024x768 Library must not float bar unasked');
+    // Book on Library shelf is directly reachable when folded
+    const firstBookHit = await nPage.evaluate(() => {
+      const b = document.querySelector('.page.library .shelf a, .page.library .shelf button, .page.library .book');
+      if (!b) return true;
+      const r = b.getBoundingClientRect();
+      const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return Boolean(at && !document.getElementById('head').contains(at));
+    });
+    assert.equal(firstBookHit, true, 'first book on 1024x768 Library must be unobstructed');
+    // Hover opens, straight out leaves softly after grace
+    const nHr = await openHoverBar(nPage, 360);
+    await glide(nPage, [80, 360], [nHr.right + 200, 360], { steps: 8, stepMs: 10 });
+    await nPage.waitForTimeout(200);
+    assert.equal(await isPeeking(nPage), true, 'narrow window keeps leave grace');
+    await nPage.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 2500 });
+    await nCtx.close();
+  });
+
+  await runner.check('8. Foot controls stay completely still (0px) before, during, and after a peek in facing pages and scrolling', async () => {
+    const fCtx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+    await authenticateContext(fCtx, srv);
+    const fp = await fCtx.newPage();
+    fp.on('pageerror', e => errors.push(String(e)));
+
+    const measureFoot = () => fp.evaluate(() =>
+      [...document.querySelectorAll('.reading-host > .read-foot button, .reading-host > .read-foot .read-place > *')]
+        .filter(el => !el.hidden && getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 0)
+        .map(el => {
+          const r = el.getBoundingClientRect();
+          return { text: el.textContent.trim(), left: Math.round(r.left), top: Math.round(r.top), width: Math.round(r.width) };
+        }),
+    );
+
+    await fp.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nav=left&nohint&nopharos=1#reader/${ch1}`, { waitUntil: 'load' });
+    await fp.waitForSelector('.book .blk', { timeout: 15000 });
+    await fp.waitForSelector('.read-foot .read-year, .read-foot .read-time', { timeout: 5000 }).catch(() => {});
+
+    for (const mode of ['scrolled', 'facing']) {
+      const isTurned = (await fp.locator('.book.turned').count()) > 0;
+      if ((mode === 'facing') !== isTurned) {
+        await fp.mouse.move(960, 1060, { steps: 4 });
+        await fp.waitForFunction(() => !document.body.classList.contains('book-away'), null, { timeout: 4000 }).catch(() => {});
+        await fp.locator('.read-foot button.foot-pages', { hasText: 'Pages' }).click();
+        await fp.waitForSelector(mode === 'facing' ? '.book.turned .blk' : '.book.scrolled .blk', { timeout: 10000 });
+      }
+      await fp.mouse.move(960, 1060, { steps: 4 });
+      await fp.waitForFunction(() => !document.body.classList.contains('book-away'), null, { timeout: 4000 }).catch(() => {});
+      await fp.waitForTimeout(120);
+
+      const before = await measureFoot();
+      assert.ok(before.some(c => c.text === 'Contents'), `${mode}: Contents must be visible before peek`);
+      await openHoverBar(fp, 420);
+      await fp.waitForTimeout(120);
+      const during = await measureFoot();
+      assert.deepEqual(during, before, `${mode}: every control in .read-foot must move 0px during peek`);
+      await fp.keyboard.press('Escape');
+      await fp.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 2500 });
+      await fp.waitForTimeout(120);
+      const after = await measureFoot();
+      assert.deepEqual(after, before, `${mode}: every control in .read-foot must stay identical after peek`);
+    }
+    // Restore scrolled mode for subsequent checks
+    if ((await fp.locator('.book.turned').count()) > 0) {
+      await fp.mouse.move(960, 1060, { steps: 4 });
+      await fp.locator('.read-foot button.foot-pages', { hasText: 'Pages' }).click();
+      await fp.waitForSelector('.book.scrolled .blk', { timeout: 10000 });
+    }
+    await fCtx.close();
+  });
+
+  await runner.check('9. Bar hover names stay silent when text is not cut off; cut-off names wait ~700ms and stand on one line beside the bar', async () => {
+    // Open a short note first so the Notes resume row in #places has a short, uncut name
+    await fetch(`${srv.baseUrl}/api/state`, {
+      method: 'PUT',
+      headers: { ...srv.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: 'last.notes', value: 'Harbour.md', seq: Date.now() * 1000 }),
+    });
+    fs.mkdirSync(path.join(archive, 'memory', 'notes'), { recursive: true });
+    fs.writeFileSync(path.join(archive, 'memory', 'notes', 'Harbour.md'), '# Harbour\n\nStill water.\n');
+
+    const nCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await authenticateContext(nCtx, srv);
+    const np = await nCtx.newPage();
+    np.on('pageerror', e => errors.push(String(e)));
+
+    await np.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nav=left&nohint&nopharos=1#studio/${msId}/01`, { waitUntil: 'load' });
+    await np.waitForSelector('.writing-page .cm-content', { timeout: 15000 });
+    await np.keyboard.press('Control+\\');
+    await np.waitForSelector('#rail-here .pp-row', { timeout: 10000 });
+
+    // (a) Short uncut last-note resume beside Notes -> no hover name even after 900ms
+    const noteResume = np.locator('#places .rail-resume[data-resume="human-memory"]');
+    if (await noteResume.isVisible()) {
+      await noteResume.hover();
+      await np.waitForTimeout(900);
+      const shownShortResume = await np.evaluate(() => Boolean(document.querySelector('.name-said:popover-open')));
+      assert.equal(shownShortResume, false, 'uncut last-note resume must not show a hover name');
+    }
+
+    // (b) Uncut Studio chapter ("Low Water") -> no hover name even after 900ms
+    const shortCh = np.locator('#rail-here .pp-row', { hasText: 'Low Water' }).first();
+    await shortCh.hover();
+    await np.waitForTimeout(900);
+    const shownShortCh = await np.evaluate(() => Boolean(document.querySelector('.name-said:popover-open')));
+    assert.equal(shownShortCh, false, 'uncut Studio chapter name must not show a hover name');
+
+    // (c) Cut-off Studio chapter -> silent before 550ms, appears after 700ms on one line to the right of the bar at row height
+    const longCh = np.locator('#rail-here .pp-row', { hasText: 'The Long Soundings' }).first();
+    await np.mouse.move(700, 400);
+    await np.waitForTimeout(60);
+    await longCh.hover();
+    await np.waitForTimeout(520);
+    const tooEarly = await np.evaluate(() => Boolean(document.querySelector('.name-said:popover-open')));
+    assert.equal(tooEarly, false, 'cut-off rail name must wait ~700ms before appearing');
+    await np.waitForFunction(() => Boolean(document.querySelector('.name-said:popover-open')), null, { timeout: 2500 });
+    const tipGeo = await np.evaluate(() => {
+      const tip = document.querySelector('.name-said:popover-open');
+      const head = document.getElementById('head').getBoundingClientRect();
+      const row = [...document.querySelectorAll('#rail-here .pp-row')].find(el => el.textContent.includes('The Long Soundings'))?.getBoundingClientRect();
+      const r = tip.getBoundingClientRect();
+      const cs = getComputedStyle(tip);
+      return {
+        text: tip.textContent,
+        left: Math.round(r.left),
+        top: Math.round(r.top),
+        bottom: Math.round(r.bottom),
+        height: Math.round(r.height),
+        lineH: parseFloat(cs.lineHeight) || 20,
+        headRight: Math.round(head.right),
+        rowTop: row ? Math.round(row.top) : 0,
+        rowBottom: row ? Math.round(row.bottom) : 0,
+      };
+    });
+    assert.match(tipGeo.text, /The Long Soundings/);
+    assert.ok(tipGeo.left >= tipGeo.headRight + 4, `bar hover name must sit to the right of the bar, never over it: ${JSON.stringify(tipGeo)}`);
+    assert.ok(tipGeo.height <= tipGeo.lineH * 1.9 + 12, `bar hover name must stay on one line: ${JSON.stringify(tipGeo)}`);
+    assert.ok(Math.abs(((tipGeo.top + tipGeo.bottom) / 2) - ((tipGeo.rowTop + tipGeo.rowBottom) / 2)) <= 16, `bar hover name must align with row height: ${JSON.stringify(tipGeo)}`);
+    // Release pinned Studio bar
+    await np.keyboard.press('Control+\\');
+    await nCtx.close();
+  });
+
+  await runner.check('10. Active place box and theme face arrive together on the very first peek frame (no empty grey box)', async () => {
+    for (const [theme, light, faceSel] of [
+      ['proof', 'night', '#rail-face canvas.p-bar-face'],
+      ['mordant', 'day', '#rail-face svg'],
+      ['legenda', 'night', '#rail-face canvas.lg-bar-face'],
+    ]) {
+      const tCtx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+      await authenticateContext(tCtx, srv);
+      const tp = await tCtx.newPage();
+      tp.on('pageerror', e => errors.push(String(e)));
+
+      await tp.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=${light}&nav=left&nohint&nopharos=1#reader/${ch1}`, { waitUntil: 'load' });
+      await tp.waitForSelector('.book .blk', { timeout: 15000 });
+      await tp.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
+      // Wait briefly so passive bar module warm-up settles, then observe the exact mutation when data-rail-peek flips to "true"
+      await tp.waitForTimeout(250);
+      await tp.evaluate((sel) => {
+        window.__firstPeekSnap = null;
+        const obs = new MutationObserver(() => {
+          if (document.documentElement.dataset.railPeek === 'true' && !window.__firstPeekSnap) {
+            const face = document.querySelector(sel);
+            const active = document.querySelector('#places .place.here');
+            const fill = active?.nextElementSibling?.nextElementSibling;
+            window.__firstPeekSnap = {
+              hasFace: Boolean(face && face.getBoundingClientRect().width > 100 && face.getBoundingClientRect().height > 200),
+              activeBg: active ? getComputedStyle(active).backgroundColor : '',
+              fillBg: fill ? getComputedStyle(fill).backgroundColor : '',
+            };
+            obs.disconnect();
+          }
+        });
+        obs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-rail-peek'] });
+      }, faceSel);
+
+      await openHoverBar(tp, 420);
+      const snap = await tp.evaluate(() => window.__firstPeekSnap);
+      assert.ok(snap, `${theme}/${light}: did not capture first peek frame`);
+      assert.equal(snap.hasFace, true, `${theme}/${light}: bar face must already be drawn on first peek frame: ${JSON.stringify(snap)}`);
+      assert.equal(snap.activeBg, 'rgba(0, 0, 0, 0)', `${theme}/${light}: active place must not flash grey box: ${JSON.stringify(snap)}`);
+      assert.equal(snap.fillBg, 'rgba(0, 0, 0, 0)', `${theme}/${light}: active place fill must not flash grey box: ${JSON.stringify(snap)}`);
+      await tCtx.close();
+    }
+  });
+
+  await runner.check('11. Three corner signs stay on the exact same pixels (<=1px) folded, mid-glide, floating, and kept across themes and widths (1920, 1280, 960)', async () => {
+    const ALL_THEMES = ['mordant', 'proof', 'legenda', 'glossa', 'zwischenraum', 'habitus', 'engine', 'fairsheet', 'selvedge', 'tacet', 'lucubration'];
+    const cCtx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+    await authenticateContext(cCtx, srv);
+    const cp = await cCtx.newPage();
+    cp.on('pageerror', e => errors.push(String(e)));
+
+    const measureThree = () => cp.evaluate(() => {
+      const ids = ['rail-fold', 'back', 'forward'];
+      return ids.map(id => {
+        const r = document.getElementById(id).getBoundingClientRect();
+        return { id, l: Math.round(r.left), t: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) };
+      });
+    });
+    const assertSameBoxes = (a, b, msg) => {
+      for (let i = 0; i < 3; i++) {
+        assert.ok(
+          Math.abs(a[i].l - b[i].l) <= 1 && Math.abs(a[i].t - b[i].t) <= 1
+            && Math.abs(a[i].w - b[i].w) <= 1 && Math.abs(a[i].h - b[i].h) <= 1,
+          `${msg} (${a[i].id}): ${JSON.stringify(a[i])} vs ${JSON.stringify(b[i])}`,
+        );
+      }
+    };
+
+    try {
+      await cp.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nav=left&nohint&nopharos=1#reader/${ch1}`, { waitUntil: 'load' });
+      await cp.waitForSelector('.book .blk', { timeout: 15000 });
+      await cp.waitForFunction(() => document.documentElement.dataset.railFolded === 'true', null, { timeout: 5000 });
+
+      // Check folded -> mid-glide -> floating -> kept at 1920, 1280, and half-screen 960
+      for (const [w, h] of [[1920, 1080], [1280, 800], [960, 1040]]) {
+        await cp.setViewportSize({ width: w, height: h });
+        const wantScale = Math.round(Math.max(1, Math.min(1 + (w - 1600) / 1920, h / 900, 1.5)) * 1000) / 1000;
+        await cp.waitForFunction(s => {
+          const cur = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ax-scale')) || 1;
+          return Math.abs(cur - s) < 0.01;
+        }, wantScale, { timeout: 2500 });
+        await cp.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+        const foldedBoxes = await measureThree();
+        assert.ok(foldedBoxes.every(b => b.w >= 24 && b.h >= 24), `${w}x${h} folded corner signs must be visible: ${JSON.stringify(foldedBoxes)}`);
+        assert.ok(foldedBoxes[1].l >= foldedBoxes[0].l + foldedBoxes[0].w - 1, 'Back must stand right beside toggle sign');
+        assert.ok(foldedBoxes[2].l >= foldedBoxes[1].l + foldedBoxes[1].w - 1, 'Forward must stand right beside Back');
+
+        // Hover toggle sign -> capture mid-glide (while head is sliding in) and floating (settled)
+        await cp.mouse.move(600, 400);
+        await cp.mouse.move(foldedBoxes[0].l + Math.round(foldedBoxes[0].w / 2), foldedBoxes[0].t + Math.round(foldedBoxes[0].h / 2), { steps: 6 });
+        await cp.waitForFunction(() => document.documentElement.dataset.railPeek === 'true', null, { timeout: 2500 });
+        const midGlideBoxes = await measureThree();
+        assertSameBoxes(foldedBoxes, midGlideBoxes, `${w}x${h} folded vs mid-glide`);
+        await cp.waitForFunction(() => document.getElementById('head').getBoundingClientRect().left >= -1, null, { timeout: 2500 });
+        const floatingBoxes = await measureThree();
+        assertSameBoxes(foldedBoxes, floatingBoxes, `${w}x${h} folded vs floating`);
+
+        // Click toggle sign -> kept (docked on 1920/1280/960 Reader) -> exact same boxes, wordmark uncut and clear of the 3 signs
+        await cp.locator('#rail-fold').click();
+        await cp.waitForFunction(() => !document.documentElement.dataset.railFolded, null, { timeout: 2500 });
+        const keptBoxes = await measureThree();
+        assertSameBoxes(foldedBoxes, keptBoxes, `${w}x${h} folded vs kept`);
+        const wm = await cp.evaluate(() => {
+          const el = document.querySelector('#head .wordmark');
+          const rg = document.createRange();
+          rg.selectNodeContents(el);
+          const tr = rg.getBoundingClientRect();
+          const fwd = document.getElementById('forward').getBoundingClientRect();
+          return { scrollW: Math.ceil(el.scrollWidth), clientW: Math.ceil(el.clientWidth), textLeft: Math.round(tr.left), textTop: Math.round(tr.top), fwdRight: Math.round(fwd.right), fwdBottom: Math.round(fwd.bottom) };
+        });
+        assert.ok(wm.scrollW <= wm.clientW + 1, `${w}x${h} wordmark must not be cramped/truncated: ${JSON.stringify(wm)}`);
+        assert.ok(wm.textLeft >= wm.fwdRight - 1 || wm.textTop >= wm.fwdBottom - 2, `${w}x${h} wordmark text must not overlap the three signs: ${JSON.stringify(wm)}`);
+
+        // Click toggle sign again -> back to folded
+        await cp.locator('#rail-fold').click();
+        await cp.waitForFunction(() => document.documentElement.dataset.railFolded === 'true', null, { timeout: 2500 });
+        await cp.mouse.move(600, 400);
+        await cp.waitForTimeout(80);
+      }
+
+      // Check every one of the 11 themes at 1280x800 (folded vs kept exact same boxes & wordmark uncut)
+      await cp.setViewportSize({ width: 1280, height: 800 });
+      for (const theme of ALL_THEMES) {
+        await cp.evaluate(t => window.AX.userSetTheme(t, { quiet: true }), theme);
+        await cp.evaluate(() => document.fonts.ready.then(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))));
+        const bFold = await measureThree();
+        await cp.locator('#rail-fold').click();
+        await cp.waitForFunction(() => !document.documentElement.dataset.railFolded, null, { timeout: 2500 });
+        const bKept = await measureThree();
+        assertSameBoxes(bFold, bKept, `theme ${theme} 1280 folded vs kept`);
+        const wmOk = await cp.evaluate(() => {
+          const el = document.querySelector('#head .wordmark');
+          return Math.ceil(el.scrollWidth) <= Math.ceil(el.clientWidth) + 1;
+        });
+        assert.equal(wmOk, true, `theme ${theme} 1280 wordmark must not truncate`);
+        await cp.locator('#rail-fold').click();
+        await cp.waitForFunction(() => document.documentElement.dataset.railFolded === 'true', null, { timeout: 2500 });
+      }
+    } finally {
+      if (await cp.evaluate(() => !document.documentElement.dataset.railFolded).catch(() => false)) {
+        await cp.locator('#rail-fold').click().catch(() => {});
+      }
+      await cp.evaluate(() => import('/ui/js/store.js').then(m => m.store.settled())).catch(() => {});
+      await cCtx.close();
+    }
+  });
+
+  await runner.check('12. Clicking the sign at 50, 200, 400, 800, 2000ms after arriving always keeps the bar and never changes the address; two clicks or Ctrl+\\/Enter fold back', async () => {
+    const kCtx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+    await authenticateContext(kCtx, srv);
+    const kp = await kCtx.newPage();
+    kp.on('pageerror', e => errors.push(String(e)));
+
+    // Build history: visit ch1 then ch2 so #back is enabled (the exact blocking scenario from review!)
+    await kp.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nav=left&nohint&nopharos=1#reader/${ch1}`, { waitUntil: 'load' });
+    await kp.waitForSelector('.book .blk', { timeout: 15000 });
+    await kp.evaluate(id => window.AX.go(`#reader/${id}`), ch2);
+    await kp.waitForFunction(id => location.hash.includes(id), ch2, { timeout: 10000 });
+    await kp.waitForFunction(() => !document.getElementById('back')?.disabled, null, { timeout: 5000 });
+    await kp.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
+
+    const expectedHash = await kp.evaluate(() => location.hash);
+    const signCenter = await kp.evaluate(() => {
+      const r = document.getElementById('rail-fold').getBoundingClientRect();
+      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+    });
+
+    for (const delay of [50, 200, 400, 800, 2000]) {
+      await kp.mouse.move(700, 500);
+      await kp.waitForFunction(() => document.documentElement.dataset.railFolded === 'true' && !document.documentElement.dataset.railPeek, null, { timeout: 3000 });
+      await kp.waitForTimeout(350);
+      await kp.mouse.move(signCenter.x, signCenter.y, { steps: 6 });
+      await kp.waitForTimeout(delay);
+      // Click 1 without moving -> keeps bar open, address NEVER changes
+      await kp.mouse.click(signCenter.x, signCenter.y);
+      await kp.waitForFunction(() => !document.documentElement.dataset.railFolded, null, { timeout: 2500 });
+      assert.equal(await kp.evaluate(() => location.hash), expectedHash, `delay ${delay}ms: clicking sign must never trigger Back/change address`);
+      // Click 2 without moving -> folds bar back and stays folded under stationary pointer
+      await kp.mouse.click(signCenter.x, signCenter.y);
+      await kp.waitForFunction(() => document.documentElement.dataset.railFolded === 'true' && !document.documentElement.dataset.railPeek, null, { timeout: 2500 });
+      await kp.waitForTimeout(350);
+      assert.equal(await kp.evaluate(() => document.documentElement.dataset.railFolded === 'true' && !document.documentElement.dataset.railPeek), true, `delay ${delay}ms: second click without moving must end folded and stay folded`);
+      assert.equal(await kp.evaluate(() => location.hash), expectedHash, `delay ${delay}ms: second click must never change address`);
+    }
+
+    // Same by keyboard: Ctrl+\ twice and Enter on the sign twice
+    await kp.mouse.move(700, 500);
+    await kp.keyboard.press('Control+\\');
+    await kp.waitForFunction(() => !document.documentElement.dataset.railFolded, null, { timeout: 2500 });
+    await kp.keyboard.press('Control+\\');
+    await kp.waitForFunction(() => document.documentElement.dataset.railFolded === 'true', null, { timeout: 2500 });
+
+    await kp.evaluate(() => document.getElementById('rail-fold').focus());
+    await kp.keyboard.press('Enter');
+    await kp.waitForFunction(() => !document.documentElement.dataset.railFolded, null, { timeout: 2500 });
+    await kp.keyboard.press('Enter');
+    await kp.waitForFunction(() => document.documentElement.dataset.railFolded === 'true', null, { timeout: 2500 });
+    assert.equal(await kp.evaluate(() => location.hash), expectedHash, 'keyboard toggles must never change address');
+    await kCtx.close();
+  });
+
+  await runner.check('13. Mouse focus never pins floating bar after fold/Back/Forward/place/menu/scroll; keyboard Tab holds it until Escape or Tab out', async () => {
+    const fCtx = await browser.newContext({ viewport: { width: 1920, height: 1032 } });
+    await authenticateContext(fCtx, srv);
+    const fp = await fCtx.newPage();
+    fp.on('pageerror', e => errors.push(String(e)));
+
+    const hoverOverAndLeave = async (label) => {
+      await fp.mouse.move(960, 500);
+      await fp.waitForTimeout(80);
+      await glide(fp, [960, 500], [2, 420], { steps: 10, stepMs: 10 });
+      await fp.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' && document.getElementById('head').getBoundingClientRect().left >= -1, null, { timeout: 3000 });
+      await glide(fp, [2, 420], [140, 420], { steps: 6, stepMs: 12 });
+      await glide(fp, [140, 420], [960, 500], { steps: 10, stepMs: 12 });
+      await fp.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 2000 });
+      assert.equal(await isPeeking(fp), false, `${label}: floating bar must leave after pointer moves away`);
+    };
+
+    // (a) Fold by real mouse press on #rail-fold (Proof night, 1920x1032, Library): no .blur()
+    await fp.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nav=left&nohint&nopharos=1#library`, { waitUntil: 'load' });
+    await fp.waitForSelector('.page.library .shelf', { timeout: 15000 });
+    await fp.waitForFunction(() => !document.documentElement.dataset.railFolded);
+    await fp.locator('#rail-fold').click();
+    await fp.waitForFunction(() => document.documentElement.dataset.railFolded === 'true', null, { timeout: 2500 });
+    assert.equal(await fp.evaluate(() => document.activeElement?.id), 'rail-fold', 'real mouse click leaves focus on #rail-fold');
+    await hoverOverAndLeave('after fold press');
+
+    // (b) After real mouse press on #back and after #forward (3-step history so both stay enabled and keep focus!)
+    await fp.evaluate(() => window.AX.go('#graph'));
+    await fp.waitForFunction(() => location.hash.startsWith('#graph'), null, { timeout: 10000 });
+    await fp.evaluate(() => window.AX.go('#settings/look'));
+    await fp.waitForSelector('.page.settings', { timeout: 15000 });
+    await fp.evaluate(() => window.AX.go('#library'));
+    await fp.waitForSelector('.page.library .shelf', { timeout: 15000 });
+    await fp.waitForFunction(() => !document.getElementById('back')?.disabled, null, { timeout: 5000 });
+
+    // Click #back while floating (Library -> Settings, #back still enabled and focused), then move over bar and away
+    await glide(fp, [960, 500], [2, 420], { steps: 10, stepMs: 10 });
+    await fp.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' && document.getElementById('head').getBoundingClientRect().left >= -1, null, { timeout: 3000 });
+    await fp.locator('#back').click();
+    await fp.waitForSelector('.page.settings', { timeout: 10000 });
+    assert.equal(await fp.evaluate(() => document.activeElement?.id), 'back', 'real mouse click leaves focus on #back');
+    await glide(fp, [48, 28], [140, 420], { steps: 6, stepMs: 12 });
+    await glide(fp, [140, 420], [960, 500], { steps: 10, stepMs: 12 });
+    await fp.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 2000 });
+    await hoverOverAndLeave('after Back press');
+
+    // Step back once more to #graph so #forward has 2 steps ahead (stays enabled and focused after Forward!)
+    await fp.locator('#back').click();
+    await fp.waitForFunction(() => location.hash.startsWith('#graph'), null, { timeout: 10000 });
+    await fp.waitForFunction(() => !document.getElementById('forward')?.disabled, null, { timeout: 5000 });
+    await glide(fp, [960, 500], [2, 420], { steps: 10, stepMs: 10 });
+    await fp.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' && document.getElementById('head').getBoundingClientRect().left >= -1, null, { timeout: 3000 });
+    await fp.locator('#forward').click();
+    await fp.waitForSelector('.page.settings', { timeout: 10000 });
+    assert.equal(await fp.evaluate(() => document.activeElement?.id), 'forward', 'real mouse click leaves focus on #forward');
+    await glide(fp, [80, 28], [140, 420], { steps: 6, stepMs: 12 });
+    await glide(fp, [140, 420], [960, 500], { steps: 10, stepMs: 12 });
+    await fp.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 2000 });
+    await hoverOverAndLeave('after Forward press');
+
+    // (c) After choosing a place with a real mouse press
+    await glide(fp, [960, 500], [2, 420], { steps: 10, stepMs: 10 });
+    await fp.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' && document.getElementById('head').getBoundingClientRect().left >= -1, null, { timeout: 3000 });
+    await fp.locator('#places a[href="#human-memory"]').click();
+    await fp.waitForFunction(() => location.hash.startsWith('#human-memory'), null, { timeout: 10000 });
+    await fp.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 2000 });
+    await hoverOverAndLeave('after choosing a place');
+
+    // (d) After opening and closing a menu in the bar with real presses (and when pointer leaves before closing)
+    await fp.evaluate(() => window.AX.go('#library'));
+    await fp.waitForSelector('.page.library .shelf', { timeout: 15000 });
+    await glide(fp, [960, 500], [2, 420], { steps: 10, stepMs: 10 });
+    await fp.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' && document.getElementById('head').getBoundingClientRect().left >= -1, null, { timeout: 3000 });
+    const addBtn = fp.locator('#rail-here .rh-foot .lib-from, #rail-here .rh-foot button').first();
+    await addBtn.click();
+    await fp.waitForSelector('.menu-list[role="menu"]', { timeout: 5000 });
+    // Close the menu by clicking the trigger again, then move away without waiting for railBusyUntil
+    await addBtn.click();
+    await fp.waitForSelector('.menu-list[role="menu"]', { state: 'detached', timeout: 5000 });
+    await glide(fp, [100, 700], [960, 500], { steps: 10, stepMs: 10 });
+    await fp.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 2500 });
+
+    // (e) After scrolling inside the bar and leaving within the 900ms lock (no further mouse move)
+    await glide(fp, [960, 500], [2, 420], { steps: 10, stepMs: 10 });
+    await fp.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' && document.getElementById('head').getBoundingClientRect().left >= -1, null, { timeout: 3000 });
+    await glide(fp, [2, 420], [140, 520], { steps: 6, stepMs: 10 });
+    await fp.mouse.wheel(0, 180);
+    await fp.waitForTimeout(120);
+    await glide(fp, [140, 520], [960, 500], { steps: 8, stepMs: 10 });
+    // Still open briefly during the 900ms scroll lock, then leaves on its own after the lock expires
+    await fp.waitForTimeout(200);
+    assert.equal(await isPeeking(fp), true, 'bar must stay briefly during the 900ms scroll lock');
+    await fp.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 2500 });
+
+    // (f) Keyboard: Tab into the bar holds it even when pointer moves away; Escape lets it go; Tab out lets it go
+    await glide(fp, [960, 500], [2, 420], { steps: 10, stepMs: 10 });
+    await fp.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' && document.getElementById('head').getBoundingClientRect().left >= -1, null, { timeout: 3000 });
+    // Tab from the document top into #head (focus-visible inside bar)
+    await fp.evaluate(() => document.getElementById('skip')?.focus());
+    let inHead = false;
+    for (let i = 0; i < 6; i++) {
+      await fp.keyboard.press('Tab');
+      inHead = await fp.evaluate(() => {
+        const a = document.activeElement;
+        return Boolean(a && document.getElementById('head').contains(a) && a.matches(':focus-visible'));
+      });
+      if (inHead) break;
+    }
+    assert.equal(inHead, true, 'Tab must reach a :focus-visible element inside #head');
+    await glide(fp, [2, 420], [960, 500], { steps: 10, stepMs: 12 });
+    await fp.waitForTimeout(700);
+    assert.equal(await isPeeking(fp), true, 'keyboard Tab focus inside bar must hold it open after pointer moves away');
+    await fp.keyboard.press('Escape');
+    await fp.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 1500 });
+
+    // Tab into the bar again, move pointer away, verify held, then Tab all the way out of bar -> leaves on its own
+    await glide(fp, [960, 500], [2, 420], { steps: 10, stepMs: 10 });
+    await fp.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' && document.getElementById('head').getBoundingClientRect().left >= -1, null, { timeout: 3000 });
+    await fp.evaluate(() => document.getElementById('to-settings')?.focus());
+    // Shift+Tab then Tab so :focus-visible is genuinely set by keyboard Tab on #to-settings
+    await fp.keyboard.press('Shift+Tab');
+    await fp.keyboard.press('Tab');
+    const visOnSettings = await fp.evaluate(() => Boolean(document.activeElement?.id === 'to-settings' && document.activeElement.matches(':focus-visible')));
+    assert.equal(visOnSettings, true, 'Tab must land :focus-visible on #to-settings');
+    await glide(fp, [2, 420], [960, 500], { steps: 10, stepMs: 12 });
+    await fp.waitForTimeout(700);
+    assert.equal(await isPeeking(fp), true, 'keyboard focus on #to-settings must hold bar open');
+    // Tab past #head, #rail-corner, and #rail-edge into #main (no .blur())
+    let leftBar = false;
+    for (let i = 0; i < 12; i++) {
+      await fp.keyboard.press('Tab');
+      leftBar = await fp.evaluate(() => {
+        const a = document.activeElement;
+        return Boolean(a && !document.getElementById('head').contains(a) && !document.getElementById('rail-corner')?.contains(a));
+      });
+      if (leftBar) break;
+    }
+    assert.equal(leftBar, true, 'Tab must exit #head and #rail-corner');
+    await fp.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 2000 });
+
+    // Clean up persisted fold state so later runs start unfolded
+    await fp.evaluate(async () => {
+      window.AX.store.set('nav.folded', false, { immediate: true });
+      await window.AX.store.settled();
+    });
+    await fCtx.close();
+  });
+
+  await ctx.close();
+  assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
+} catch (err) {
+  console.error(err);
+  throw err;
+} finally {
+  await browser.close().catch(() => {});
+  await srv.stop().catch(() => {});
+  fs.rmSync(archive, { recursive: true, force: true, maxRetries: 5 });
+}
+
+process.exit(runner.finish() ? 1 : 0);
