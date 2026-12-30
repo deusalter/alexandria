@@ -506,12 +506,25 @@ function leave(o, { soft = false } = {}) {
   if (o.out) o.out.remove();
   o.out = null;
   if (!open) document.body.classList.remove('asking');
-  const stays = !!o.id, { P, item, signEl } = o.at; // the archive has it, also when no word of an answer has come yet, or ever came
+  const stays = !!o.id && !o.removed, { P, item, signEl } = o.at; // the archive has it, also when no word of an answer has come yet, or ever came
   if (signEl) {
-    signEl.classList.remove('is-sign-open');
-    signEl.querySelector('.gloss-toggle')?.setAttribute('aria-expanded', 'false');
+    if (o.removed) {
+      const idx = P?.items?.left?.indexOf(item) ?? -1;
+      if (idx >= 0) P.items.left.splice(idx, 1);
+      signEl.remove();
+    } else {
+      signEl.classList.remove('is-sign-open');
+      signEl.querySelector('.gloss-toggle')?.setAttribute('aria-expanded', 'false');
+    }
   }
-  if (!stays) o.mark = unmark(o.mark);
+  if (!stays) {
+    o.mark = unmark(o.mark);
+    if (o.removed && P && item) {
+      const idx = P.items.left.indexOf(item);
+      if (idx >= 0) P.items.left.splice(idx, 1);
+      if (item.el && item.el !== o.view.el) item.el.remove();
+    }
+  }
   if (stays && P && P.col.isConnected) {
     o.mark ||= markWords(wordsIn(P, o.about.block, o.about), o.view.agent); // closed before its first word came, it had given them back
     if (!P.items.left.includes(item)) P.items.left.push(item);
@@ -710,6 +723,8 @@ function begin(about, { id = null, turns = [], crux = null } = {}) {
     too: agent => ask(o, { agent, blind: true }),
     lay: t => inOneBreath('', () => lay(o, t)),
     out: () => openOut(o),
+    keepNote: () => keepAskAsNote(o),
+    remove: () => removeAsk(o),
     close: backOutOfAsk,
     grown: () => { if (open === o && !o.out) { if (o.leaf) o.leaf.place(); else { settleCard(o.at); keepInView(o, true); } } },
     chosen: () => wear(o),
@@ -745,7 +760,7 @@ const canOpen = about => !!(about.P && about.blockId && about.quote);
 function draw(o, notice, shut = null) {
   const { about } = o; // asked beside a new note: once it has a file, that is what the question is about
   if (!about.P && !about.ref && !about.refs && about.of?.ref) { Object.assign(about, { ref: about.of.ref, title: about.of.title }); o.hash = whereOf(about); }
-  o.view.draw({ place: about.place, agentList: knownAgentList() || [], canWork: !!o.id && (o.toWork || (about.place === 'reader' && lastProject())) && !shut, turns: o.turns, crux: o.crux, title: o.about.P ? null : o.about.title, out: !!o.out, opens: canOpen(o.about) || twoOf(o), ...(notice == null ? {} : { notice, shut }) });
+  o.view.draw({ place: about.place, agentList: knownAgentList() || [], canWork: !!o.id && (o.toWork || (about.place === 'reader' && lastProject())) && !shut, canKeep: !!o.id && !shut, keptNote: !!o.keptNote, keepingNote: !!o.keepingNote, canRemove: !!o.id && !o.run, turns: o.turns, crux: o.crux, title: o.about.P ? null : o.about.title, out: !!o.out, opens: canOpen(o.about) || twoOf(o), ...(notice == null ? {} : { notice, shut }) });
   wear(o);
   // Asked on, two answers that faced each other make room for the next one.
   if (o.out && o.out.two !== twoOf(o)) openOut(o, canOpen(o.about) || twoOf(o)); else if (o.out) o.out.draw();
@@ -849,6 +864,111 @@ function lastProject() {
   const [id, chapter] = String(store.get('last.studio', '') || '').split('/');
   const ms = A.manuscripts.find(m => m.id === id) || A.manuscripts[0];
   return ms && { id: ms.id, chapter: ms.id === id && /^\d+$/.test(chapter) ? chapter : null };
+}
+
+const keptAskTitles = new Set();
+async function keepAskAsNote(o) {
+  if (open !== o || !o.id || o.keptNote || o.keepingNote) return;
+  const answers = o.turns.filter(t => t.by !== 'you' && t.status === 'done' && String(t.text || '').trim());
+  if (!answers.length) return;
+  o.keepingNote = true;
+  draw(o);
+  const { about } = o;
+  const work = wholeOf(about);
+  const source = work?.title || (about.textId && A.get(about.textId)?.title) || about.title || 'Reading';
+  const cleanSource = String(source).replace(/[<>:"/\\|?*#^\[\]\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 64) || 'Reading';
+  const base = 'Answer — ' + cleanSource;
+  const taken = new Set(keptAskTitles);
+  for (const m of A.memories || []) {
+    if (m.title) taken.add(String(m.title).normalize('NFC').toLowerCase());
+    if (m.path) taken.add(String(m.path).replace(/\.md$/i, '').split('/').pop().normalize('NFC').toLowerCase());
+  }
+  const keyOf = t => t.normalize('NFC').toLowerCase();
+  const blocks = [];
+  if (about.quote) blocks.push('> ' + String(about.quote).replace(/\n/g, '\n> '));
+  for (const x of exchanges(o.turns)) {
+    const done = x.answers.filter(t => t.status === 'done' && String(t.text || '').trim());
+    if (!done.length) continue;
+    if (x.asked?.text) blocks.push('**' + x.asked.text.trim() + '**');
+    for (const t of done) blocks.push(t.text.trim() + '\n\n— ' + agentName(t.by));
+  }
+  if (about.place === 'reader' && about.textId) {
+    blocks.push('[' + source + '](#reader/' + about.textId + (about.blockId ? '?at=' + about.blockId : '') + ')');
+  }
+  const content = blocks.filter(Boolean).join('\n\n');
+  try {
+    let n = 1;
+    while (taken.has(keyOf(n === 1 ? base : `${base} (${n})`))) n += 1;
+    let saved = false;
+    for (let tries = 0; tries < 50; tries += 1, n += 1) {
+      const title = n === 1 ? base : `${base} (${n})`;
+      try {
+        await api('POST', '/api/notes/file', { title, content });
+        keptAskTitles.add(keyOf(title));
+        saved = true;
+        break;
+      } catch (err) {
+        if (err?.status !== 409) throw err;
+        keptAskTitles.add(keyOf(title));
+      }
+    }
+    if (!saved) {
+      const fallback = `${base} (${Date.now().toString(36)})`;
+      await api('POST', '/api/notes/file', { title: fallback, content });
+      keptAskTitles.add(keyOf(fallback));
+    }
+    o.keepingNote = false;
+    o.keptNote = true;
+    if (open === o) draw(o);
+    announce('Kept in Notes.');
+    refresh().catch(() => {});
+  } catch (e) {
+    o.keepingNote = false;
+    if (open === o) draw(o, e?.message || 'Could not keep this answer.');
+    else toast(e?.message || 'Could not keep this answer.', 6000);
+  }
+}
+
+async function removeAsk(o) {
+  const id = o.id;
+  if (!id || o.run || o.removed) return;
+  try {
+    await api('DELETE', '/api/conversations/' + encodeURIComponent(id));
+  } catch (e) {
+    if (open === o) draw(o, e?.message || 'Could not remove this conversation.');
+    else toast(e?.message || 'Could not remove this conversation.', 6000);
+    return;
+  }
+  o.removed = true;
+  putSummons(id, null);
+  const { P } = o.at || {};
+  if (P) {
+    for (const old of [...P.items.left].filter(i => i.summons === id)) {
+      const idx = P.items.left.indexOf(old);
+      if (idx >= 0) P.items.left.splice(idx, 1);
+      if (old.el && old.el !== o.view.el) old.el.remove();
+    }
+  }
+  emit('archive:changed', { changes: [{ kind: 'summons', id }] });
+  if (open === o) closeAsk({ soft: true });
+  else leave(o);
+  refresh().catch(() => {});
+  state.place?.follow?.();
+  toast('Removed.', 7000, {
+    label: 'Step back',
+    run: async () => {
+      try {
+        const { conversation } = await api('POST', '/api/conversations/' + encodeURIComponent(id) + '/restore');
+        if (conversation) putSummons(id, summaryOf(o, conversation));
+        emit('archive:changed', { changes: [{ kind: 'summons', id }] });
+        await refresh().catch(() => {});
+        state.place?.follow?.();
+        announce('Put back.');
+      } catch (e) {
+        toast(e?.message || 'Could not put this back.', 6000);
+      }
+    },
+  }, { keepAcrossPlaces: true });
 }
 
 async function workOn(o, q, a) {
