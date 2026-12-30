@@ -323,9 +323,15 @@ try {
     const inSight = await page.evaluate(() => {
       const list = document.querySelector('.nc-list'), on = list.querySelector('.nc-note.on');
       const lr = list.getBoundingClientRect(), hr = on.getBoundingClientRect();
-      return hr.top >= lr.top - 2 && hr.bottom <= lr.bottom + 2;
+      const cs = getComputedStyle(list);
+      return {
+        ok: hr.top >= lr.top - 2 && hr.bottom <= lr.bottom + 2,
+        gone: parseFloat(cs.getPropertyValue('--nc-gone')),
+        mask: cs.maskImage || cs.webkitMaskImage || '',
+      };
     });
-    must(inSight, 'direct open of Tide 1850 not in sight');
+    must(inSight.ok, 'direct open of Tide 1850 not in sight: ' + JSON.stringify(inSight));
+    must(inSight.gone >= 30 && /linear-gradient/.test(inSight.mask), 'scrolled list top edge did not fade over one line: ' + JSON.stringify(inSight));
   });
 
   await runner.check('works in the floating bar, top-bar Notes page, and all 11 themes without horizontal overflow', async () => {

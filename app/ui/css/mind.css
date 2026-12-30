@@ -190,8 +190,8 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 
 /* What has gone up fades under the line, as what is still to come does at the foot. It only follows where you are, so it also stands where a theme takes all motion away. */
 @property --nc-gone { syntax: '<length>'; inherits: false; initial-value: 0px; }
-@keyframes nc-gone { from { --nc-gone: 0px; } to { --nc-gone: 24px; } }
-.mind .nc-list, #rail-here.is-notes .nc-list { animation: nc-gone linear both !important; animation-timeline: scroll(self block) !important; animation-range: 0px 24px !important; }
+@keyframes nc-gone { from { --nc-gone: 0px; } to { --nc-gone: 32px; } }
+.mind .nc-list, #rail-here.is-notes .nc-list { animation: nc-gone linear both !important; animation-timeline: scroll(self block) !important; animation-range: 0px 32px !important; }
 .nc-list { flex: 1 1 0; min-height: 0; overflow-x: hidden; overflow-y: auto; mask-image: linear-gradient(transparent, #000 var(--nc-gone), #000 calc(100% - var(--s-5)), transparent); padding: var(--s-2) calc(6 * var(--u)) var(--s-5) 0; margin: 0 calc(-1 * var(--s-3)) 0 calc(-1 * var(--s-3)); scrollbar-gutter: stable; }
 .nc-list > .nc-pane > :not(a, .nc-tree, .nc-order-bar, .nc-make) { margin-left: var(--s-3); }
 .nc-list a { margin-left: 0; }
