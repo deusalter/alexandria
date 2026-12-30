@@ -18,16 +18,27 @@ function studioWritingOf(hash) {
   return id;
 }
 
-let open = null; // { el, button, reg }
+let open = null; // { el, button, reg, prevFocus }
 let leaving = null; // finish handle for a menu still fading out
 export const menuOpen = () => !!open;
 
+function focusTarget(button, fallback) {
+  const canFocus = el => Boolean(el && el.isConnected && !el.disabled && el.tabIndex >= 0);
+  if (canFocus(button)) return button;
+  const host = button?.isConnected
+    ? button.closest?.('[tabindex]:not([tabindex="-1"]), button:not(:disabled), a[href], input:not(:disabled), textarea:not(:disabled), select:not(:disabled)')
+    : null;
+  if (canFocus(host)) return host;
+  if (canFocus(fallback)) return fallback;
+  return null;
+}
+
 function shut({ focus = true, immediate = false } = {}) {
   if (!open) return false;
-  const { el, button } = open;
+  const { el, button, prevFocus } = open;
   open = null;
   button.setAttribute('aria-expanded', 'false');
-  if (focus && button.isConnected) button.focus({ preventScroll: true });
+  if (focus) focusTarget(button, prevFocus)?.focus({ preventScroll: true });
   emit('menu:shut');
   if (immediate) {
     el.remove();
@@ -62,6 +73,7 @@ export const arrow = way => h('i', { class: 'arrow' + (way ? ' ' + way : ''), 'a
     Arrows, Home, End and first letters move; Enter chooses; Esc, Tab or a press outside closes. */
 export function openMenu(button, items, { within = document.body, label = button.textContent.trim() } = {}) {
   if (open && open.button === button) { closeMenu(); return; }
+  const prevFocus = open ? open.prevFocus : document.activeElement;
   closeMenu(false, { immediate: true });
   leaving?.finish();
   leaving = null;
@@ -104,8 +116,8 @@ export function openMenu(button, items, { within = document.body, label = button
     onClose: ({ restoreFocus, immediate }) => shut({ focus: restoreFocus, immediate }),
   });
   const openedHash = hashNow();
-  open = { el, button, reg, studioProject: studioWritingOf(openedHash), query: queryOf(openedHash) };
-  reg.open({ from: button, trigger: button });
+  open = { el, button, reg, prevFocus, studioProject: studioWritingOf(openedHash), query: queryOf(openedHash) };
+  reg.open({ from: focusTarget(button, prevFocus) || button, trigger: button });
   el.showPopover();
   // Under the button, or over it when there is more room there; from its left edge, or up to its right one where
   // the margin of the page would be crossed; always whole inside the window and clear of an open left column.

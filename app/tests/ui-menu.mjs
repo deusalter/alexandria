@@ -63,6 +63,18 @@ try {
     is(await menus.count(), 0, 'behind Search'); await page.keyboard.press('Escape');
   });
 
+  await runner.check('closing a book right-click menu with Escape returns focus to the shelf instead of body', async () => {
+    await page.locator('.shelf [role=option]').first().click({ button: 'right' });
+    await menus.waitFor();
+    await page.keyboard.press('Escape');
+    is(await menus.count(), 0, 'menus open after Esc');
+    const active = await page.evaluate(() => ({
+      tag: document.activeElement?.tagName,
+      isShelf: Boolean(document.activeElement?.classList?.contains('shelf')),
+    }));
+    is(active.isShelf, true, 'focus returned to .shelf (got ' + active.tag + ')');
+  });
+
   await runner.check('at any edge, and with more rows than fit, it stays whole inside the window', async () => {
     const out = await page.evaluate(async () => {
       const { openMenu, closeMenu } = await import('/ui/js/menu.js'), wrong = [];
