@@ -1420,8 +1420,12 @@ export function mount(main, _route, ctx) {
       flamesLayer.replaceChildren();
       ticksLayer.replaceChildren();
       calloutsLayer.replaceChildren();
+      scheduleStage(true);
+    } else if (stage.clientWidth > 0 && stage.clientHeight > 0) {
+      redrawStage();
+    } else {
+      scheduleStage(true);
     }
-    scheduleStage(true);
   }
 
   async function reload() {
