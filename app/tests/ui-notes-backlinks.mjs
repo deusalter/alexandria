@@ -22,7 +22,14 @@ try {
   const msDir = path.join(srv.archiveDir, 'manuscripts', 'ms-harbour');
   fs.mkdirSync(msDir, { recursive: true });
   fs.writeFileSync(path.join(msDir, 'manuscript.json'), JSON.stringify({ id: 'ms-harbour', title: 'The Harbour', kind: 'novel', parts: [], chapters: [{ n: 1, title: 'First Light', file: '01.md' }] }));
+  fs.writeFileSync(path.join(msDir, 'belongs.json'), JSON.stringify({ folders: ['The Harbour'] }));
   fs.writeFileSync(path.join(msDir, '01.md'), 'See [[Clara]] along the pier.\n');
+
+  // Linked project folder with many alphabetical body-mention notes plus a plot note whose title matches "Master Beat Sheet"
+  for (let i = 1; i <= 25; i++) {
+    put(`The Harbour/characters/Admiralty Councillor ${String(i).padStart(2, '0')}.md`, `# Admiralty Councillor ${i}\n\nCross-referenced against [[Act I — Master Beat Sheet]].\n`);
+  }
+  put('The Harbour/plot/Act I — Master Beat Sheet.md', '# Act I — Master Beat Sheet\n\nChapter beats for the harbour council.\n');
 
   // Clara has many outgoing links (pushing backlinks below the fold) AND 3 incoming backlinks
   put('Characters/Clara.md', '# Clara\n\nWorks at [[Old Foundry]], visits [[North Quay]], repairs [[Brass Astrolabe]], reads [[Optics]], watches [[Harbour Lantern]], and writes [[Ledger]].\n');
@@ -94,6 +101,17 @@ try {
     await page.locator('.note-beside .ns-backlinks .ns-bl', { hasText: 'Scene 01' }).click();
     await waitForCondition(async () => (await page.textContent('.note-beside')).includes('crown glass'), 'clicking backlink in Beside did not open Scene 01 in Beside');
     must(await page.evaluate(() => location.hash.startsWith('#studio/ms-harbour')), 'clicking backlink left Studio');
+
+    // Searching in Beside ranks title matches ahead of alphabetical body mentions
+    await page.locator('.beside-name').click();
+    await page.waitForSelector('.desk-beside input.pp-find');
+    await page.fill('.desk-beside input.pp-find', 'Master Beat Sheet');
+    await waitForCondition(async () => {
+      const first = await page.locator('.desk-beside .beside-book .begin-name').first().textContent().catch(() => '');
+      return first.includes('Master Beat Sheet');
+    }, 'title match did not rank first in Beside search');
+    const topName = (await page.locator('.desk-beside .beside-book .begin-name').first().textContent()).trim();
+    must(topName === 'Act I — Master Beat Sheet', 'expected Act I — Master Beat Sheet first, got ' + topName);
   });
 
   await runner.check('hub note shows four distinct notes first, stays in sight when reopened mid-note, and expands in fast scrollable batches', async () => {
