@@ -84,8 +84,7 @@ async function scrollToBookEnd(page) {
   await page.evaluate(() => {
     const flow = window.AX?.state?.page?.flow;
     if (flow?.type?.turned) flow.edge(true);
-    const s = document.querySelector('.page-run');
-    if (s) s.scrollTop = s.scrollHeight;
+    document.querySelector('.book-end')?.scrollIntoView({ block: 'center', inline: 'center' });
   });
   await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
   const visible = await page.evaluate(() => {
@@ -97,8 +96,7 @@ async function scrollToBookEnd(page) {
     await page.evaluate(() => {
       const flow = window.AX?.state?.page?.flow;
       if (flow?.type?.turned) flow.turn(1);
-      const s = document.querySelector('.page-run');
-      if (s) s.scrollTop = s.scrollHeight;
+      document.querySelector('.book-end')?.scrollIntoView({ block: 'center', inline: 'center' });
     });
   }
 }
