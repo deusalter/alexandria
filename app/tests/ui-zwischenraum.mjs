@@ -62,6 +62,42 @@ try {
     });
     ok(!wrong.length, wrong.join('; ')); await p.context().close();
   });
+  await runner.check('the book page and Studio dashboard keep Swiss unruled type, chinagraph-red primary action, and a content-hugging margin', async () => {
+    const p = await open(`library/${id}/details`, 1440, 900, 'day');
+    await p.waitForSelector('.book-sheet .bs-head');
+    const bookCheck = await p.evaluate(() => {
+      const head = getComputedStyle(document.querySelector('.bs-head'));
+      const btn = getComputedStyle(document.querySelector('.bs-actions .primary'));
+      const margin = document.querySelector('.bs-margin');
+      const mcs = margin ? getComputedStyle(margin) : null;
+      return {
+        headBorder: parseFloat(head.borderBottomWidth),
+        btnBg: btn.backgroundColor,
+        btnBorder: parseFloat(btn.borderTopWidth),
+        marginBorder: mcs ? parseFloat(mcs.borderLeftWidth) : 0,
+        marginAlign: mcs ? mcs.alignSelf : 'start',
+      };
+    });
+    ok(bookCheck.headBorder === 0, `book head border: ${bookCheck.headBorder}`);
+    ok(bookCheck.btnBg === 'rgb(184, 53, 30)' && bookCheck.btnBorder === 0, `primary action: ${JSON.stringify(bookCheck)}`);
+    ok(bookCheck.marginBorder === 0 && bookCheck.marginAlign === 'start', `margin: ${JSON.stringify(bookCheck)}`);
+    await p.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=zwischenraum&light=day#studio/ms-a/table`);
+    await p.waitForSelector('.tb-open-sheet');
+    const studioCheck = await p.evaluate(() => {
+      const sheet = getComputedStyle(document.querySelector('.tb-open-sheet'));
+      const head = getComputedStyle(document.querySelector('.tb-head'));
+      const title = getComputedStyle(document.querySelector('.tb-open-title'));
+      return {
+        sheetBg: sheet.backgroundColor,
+        sheetBorder: parseFloat(sheet.borderTopWidth),
+        headBorder: parseFloat(head.borderBottomWidth),
+        titleColor: title.color,
+      };
+    });
+    ok(studioCheck.sheetBg === 'rgba(0, 0, 0, 0)' && studioCheck.sheetBorder === 0 && studioCheck.headBorder === 0, `studio unruled: ${JSON.stringify(studioCheck)}`);
+    ok(studioCheck.titleColor === 'rgb(242, 236, 224)', `studio title contrast on dark ground: ${studioCheck.titleColor}`);
+    await p.context().close();
+  });
   await runner.check('no page threw an error', () => ok(!errors.length, errors.join('; ')));
 } finally { await browser.close(); await srv.stop(false); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); }
 process.exit(runner.finish() ? 1 : 0);
