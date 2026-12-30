@@ -199,8 +199,11 @@ try {
         // 1. Library (folded + peeking)
         await ensureFolded(page);
         await checkHere('library-folded');
-        const cueTop = await page.evaluate(() => document.querySelector('#rail-edge svg')?.getBoundingClientRect().top || 0);
-        assert.ok(cueTop >= LIGHTS.bottom, `${w}x${h}: #rail-edge unfold cue must sit below lights (top ${cueTop} >= ${LIGHTS.bottom})`);
+        const cornerBox = await page.evaluate(() => {
+          const r = document.getElementById('rail-corner')?.getBoundingClientRect();
+          return r ? { left: Math.round(r.left), top: Math.round(r.top), width: Math.round(r.width) } : null;
+        });
+        assert.ok(cornerBox && cornerBox.width > 0 && cornerBox.left >= LIGHTS.right + LIGHTS.pad, `${w}x${h}: #rail-corner must stand to the right of traffic lights (left ${cornerBox?.left} >= ${LIGHTS.right + LIGHTS.pad})`);
         await page.waitForTimeout(350);
         await page.mouse.move(Math.round(w / 2), Math.round(h / 2));
         await page.mouse.move(2, Math.round(h / 2));
@@ -320,8 +323,8 @@ try {
         await checkHere('reader-scrolled');
         await page.locator('.read-foot button', { hasText: 'Search' }).click();
         await page.waitForSelector('.page-panel:not([hidden]) .pp-top', { timeout: 6000 });
-        const cueWhilePanel = await page.evaluate(() => getComputedStyle(document.querySelector('#rail-edge svg')).display);
-        assert.equal(cueWhilePanel, 'none', `${w}x${h}: #rail-edge unfold cue must hide while left panel is open`);
+        const cueWhilePanel = await page.evaluate(() => getComputedStyle(document.getElementById('rail-corner')).display);
+        assert.equal(cueWhilePanel, 'none', `${w}x${h}: #rail-corner must hide while left panel is open`);
         await checkHere('reader-scrolled-panel');
         await page.keyboard.press('Escape');
         await page.waitForFunction(() => !document.querySelector('.page-panel:not([hidden])'), null, { timeout: 5000 });
@@ -380,7 +383,7 @@ try {
         else {
           const isFolded = await page.evaluate(() => document.documentElement.dataset.railFolded === 'true');
           if (isFolded && name !== 'reader') {
-            await page.locator('#rail-edge svg').click().catch(() => {});
+            await page.locator('#rail-fold').click().catch(() => {});
             await page.waitForTimeout(150);
           }
         }
@@ -420,7 +423,7 @@ try {
     try {
       for (const p of [winWide.page, macWide.page]) {
         if (await p.evaluate(() => document.documentElement.dataset.railFolded === 'true')) {
-          await p.locator('#rail-edge svg').click();
+          await p.locator('#rail-fold').click();
           await p.waitForFunction(() => !document.documentElement.dataset.railFolded, null, { timeout: 5000 });
         }
       }
