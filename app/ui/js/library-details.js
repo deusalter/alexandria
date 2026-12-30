@@ -4,10 +4,12 @@ import { A, coverOf } from './archive.js';
 import { bookSummary, loadReadingSessions, renderDescription } from './book-summary.js';
 import { h, md, picture } from './dom.js';
 import { firstLine, passage } from './library-passage.js';
+import { bind } from './library-leaf.js';
 import { count } from './pieces.js';
 import { lastLineChoice, stillReading } from './read.js';
 import { hrefFor, openTarget } from './router.js';
 import { capitals, runs } from './script.js';
+import { slot } from './themes.js';
 
 const isManuscript = w => w.id.startsWith('ms-');
 const cleanText = val => {
@@ -53,16 +55,16 @@ function buildCover(w, open, openWord, access) {
   const title = w.title || w.id;
   const mine = isManuscript(w);
   const hasPic = !mine && Boolean(w.cover && !w.coverLost && w.binding !== 'cloth');
-  const proofPlate = mine && document.documentElement.dataset.theme === 'proof';
   const btn = h('button', {
     type: 'button',
-    class: 'lib-flap-cover' + (hasPic || proofPlate ? ' has-pic' : ' is-board') + (mine ? ' is-manuscript' : ''),
+    class: 'lib-flap-cover' + (hasPic ? ' has-pic' : ' is-theme-cover') + (mine ? ' is-manuscript' : ''),
     'aria-label': `${openWord} ${title}`,
     onclick: () => open(w.id),
   });
 
-  const paintBoard = () => {
-    btn.classList.remove('has-pic');
+  const paintBoard = host => {
+    const target = host || btn;
+    btn.classList.remove('has-pic', 'is-theme-cover');
     btn.classList.add('is-board');
     const cloth = mine ? '' : (w.spineColor || '#7a6a58');
     const author = !mine ? cleanText(w.author) : '';
@@ -76,7 +78,7 @@ function buildCover(w, open, openWord, access) {
     author && !/^unknown$/i.test(author)
       ? h('span', { class: 'lib-flap-board-author', ...runs(author, w.lang) }, author)
       : null);
-    btn.replaceChildren(board);
+    target.replaceChildren(board);
     if (mine && inkSlot && access) {
       access().then(may => {
         if (!inkSlot.isConnected) return;
@@ -88,28 +90,41 @@ function buildCover(w, open, openWord, access) {
     }
   };
 
-  if (proofPlate) {
-    const canvas = h('canvas', { class: 'lib-flap-plate p-plate', 'aria-hidden': 'true' });
-    btn.append(canvas);
-    import('../themes/proof/theme.js').then(({ paintCoverPlate }) => {
-      if (!canvas.isConnected) return;
-      requestAnimationFrame(() => {
-        if (canvas.isConnected) paintCoverPlate(canvas, w, document.documentElement.dataset.light === 'night');
-      });
-    }).catch(() => paintBoard());
-  } else if (hasPic) {
+  const paintThemeCover = () => {
+    btn.classList.remove('has-pic', 'is-board');
+    btn.classList.add('is-theme-cover');
+    const host = h('span', { class: 'lib-flap-theme-cover', 'aria-hidden': 'true' });
+    btn.replaceChildren(host);
+    const coverCtx = {
+      alone: true,
+      plate: true,
+      coverOnly: true,
+      all: [w],
+      works: mine ? [] : [w],
+      groups: [{ name: '', ids: [w.id] }],
+      selected: w.id,
+      matches: null,
+      select() {},
+      open() {},
+      room: () => ({ row: host.clientHeight || 200, case: host.clientHeight || 200 }),
+      ...(access ? { bind: (it, book, b) => bind(it, book, b, access) } : {}),
+    };
+    slot('shelf', host, coverCtx, () => paintBoard(host));
+  };
+
+  if (hasPic) {
     const img = picture(coverOf(w), {
       class: 'lib-flap-img',
       alt: '',
       draggable: 'false',
       onerror: () => {
         w.coverLost = true;
-        paintBoard();
+        paintThemeCover();
       },
     });
     btn.append(img);
   } else {
-    paintBoard();
+    paintThemeCover();
   }
   return btn;
 }

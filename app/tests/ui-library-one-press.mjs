@@ -68,21 +68,31 @@ try {
     assert.ok(meta.description.includes('A survey of northern waters'), 'import extracted dc:description');
     assert.ok(!/<strong|<p>/i.test(meta.description), 'HTML tags stripped from dc:description');
 
-    // Simulate an older archive book that has source.epub on disk but no description/descriptionChecked yet.
-    const textDir = path.join(dir, 'books', descWork.id, 'text');
-    const chFile = path.join(textDir, fs.readdirSync(textDir).find(f => f.endsWith('.json')));
-    const chBefore = fs.readFileSync(chFile, 'utf8');
-    const savedDesc = meta.description;
-    delete meta.description;
-    delete meta.descriptionChecked;
-    fs.writeFileSync(metaPath, JSON.stringify(meta, null, 2));
+    // Simulate an older archive book on an isolated copy (so we do not race the running server's watcher)
+    // that has source.epub on disk but no description/descriptionChecked yet.
+    const backfillDir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-lib-backfill-'));
+    try {
+      const bookCopy = path.join(backfillDir, 'books', descWork.id);
+      fs.cpSync(path.join(dir, 'books', descWork.id), bookCopy, { recursive: true });
+      const copyMetaPath = path.join(bookCopy, 'meta.json');
+      const copyMeta = JSON.parse(fs.readFileSync(copyMetaPath, 'utf8'));
+      const textDir = path.join(bookCopy, 'text');
+      const chFile = path.join(textDir, fs.readdirSync(textDir).find(f => f.endsWith('.json')));
+      const chBefore = fs.readFileSync(chFile, 'utf8');
+      const savedDesc = copyMeta.description;
+      delete copyMeta.description;
+      delete copyMeta.descriptionChecked;
+      fs.writeFileSync(copyMetaPath, JSON.stringify(copyMeta, null, 2));
 
-    const res = await backfillBookDescription(dir, descWork.id);
-    assert.equal(res.changed, true, 'backfill read description from kept source.epub');
-    const afterMeta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
-    assert.equal(afterMeta.description, savedDesc, 'backfilled description matches original');
-    assert.equal(afterMeta.descriptionChecked, true, 'backfill marks book checked');
-    assert.equal(fs.readFileSync(chFile, 'utf8'), chBefore, 'backfill must never alter any word of the book');
+      const res = await backfillBookDescription(backfillDir, descWork.id);
+      assert.equal(res.changed, true, 'backfill read description from kept source.epub');
+      const afterMeta = JSON.parse(fs.readFileSync(copyMetaPath, 'utf8'));
+      assert.equal(afterMeta.description, savedDesc, 'backfilled description matches original');
+      assert.equal(afterMeta.descriptionChecked, true, 'backfill marks book checked');
+      assert.equal(fs.readFileSync(chFile, 'utf8'), chBefore, 'backfill must never alter any word of the book');
+    } finally {
+      fs.rmSync(backfillDir, { recursive: true, force: true, maxRetries: 5 });
+    }
   });
 
   browser = await launchBrowser();
@@ -312,7 +322,27 @@ try {
     assert.ok(Math.abs(photoAfter.warmPct - photoBefore.warmPct) < 5 && Math.abs(photoAfter.coolPct - photoBefore.coolPct) < 5, `photo colours shifted: ${JSON.stringify({ photoBefore, photoAfter })}`);
     assert.ok(Math.abs(drawnAfter.dotX - drawnBefore.dotX) < 0.05, `drawn cover dot size shifted: ${JSON.stringify({ drawnBefore, drawnAfter })}`);
     assert.ok(msFlapPlate && (msFlapPlate.warmPct + msFlapPlate.coolPct) > 15, `manuscript flap must draw the theme cover plate: ${JSON.stringify(msFlapPlate)}`);
-    assert.equal(await page.locator('.lib-flap .lib-flap-board.is-manuscript').count(), 0, 'manuscript in Proof must not show empty black board');
+    assert.equal(await page.locator('.lib-flap .lib-flap-board').count(), 0, 'manuscript in Proof must not show plain board');
+
+    // A regular book without a picture also shows Proof's drawn plate in the details (not a plain board).
+    await page.locator(`#book-${noDescWork.id}`).click();
+    await page.waitForFunction(() => /Plain Soundings/.test(document.querySelector('.lib-flap-title')?.textContent || ''));
+    await page.waitForSelector('.lib-flap .p-plate');
+    await page.waitForTimeout(200);
+    const bareBookPlate = await measurePlate('.lib-flap .p-plate');
+    assert.ok(bareBookPlate && (bareBookPlate.warmPct + bareBookPlate.coolPct) > 15, `book without picture in Proof must show Proof's drawn plate: ${JSON.stringify(bareBookPlate)}`);
+    assert.equal(await page.locator('.lib-flap .lib-flap-board').count(), 0, 'book without picture in Proof must not show plain board');
+
+    // In Mordant, a book without a picture shows Mordant's painted cover canvas (and no duplicate #book- IDs).
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=mordant&light=day#library/${noDescWork.id}`, { waitUntil: 'load' });
+    await page.waitForSelector('.lib-flap:not([hidden]) .m-shelf.cover-only .m-paint');
+    assert.equal(await page.locator(`#book-${noDescWork.id}`).count(), 1, 'details cover must not duplicate #book- id');
+    assert.equal(await page.locator('.lib-flap .lib-flap-board').count(), 0, 'book without picture in Mordant must not show plain board');
+
+    // In Legenda, a book without a picture shows Legenda's dressed .st-book.face cover.
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=legenda&light=night#library/${noDescWork.id}`, { waitUntil: 'load' });
+    await page.waitForSelector('.lib-flap:not([hidden]) .stand.cover-only .st-book.face .lg-head');
+    assert.equal(await page.locator(`#book-${noDescWork.id}`).count(), 1, 'Legenda details cover must not duplicate #book- id');
   });
 
   await runner.check('All aligns flush with chapter page numbers, wrapped facts/status never leave a trailing dot, and small windows never cover the chosen book', async () => {

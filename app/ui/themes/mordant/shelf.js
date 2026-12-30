@@ -175,7 +175,7 @@ function bundle(w, b, u) {
 }
 
 /** Everything painted for one book, with its lower left corner at 0, 0. */
-function drawing(w, b, p, { u, night, small }) {
+function drawing(w, b, p, { u, night, small, noPlant = false }) {
   let over = 0; const strokes = [], blobs = [], j = () => (r() - .5) * 1.2 * u, r = G.rng('edge' + w.id), H = b.h, W = b.w;
   const mine = w.id.startsWith('ms-'), offered = !!w.offered, full = offered ? 0 : w.filled ?? 1, cloth = mine ? { c: night ? [.36, .32, .26] : [.93, .88, .76], dark: !night } : clothOf(w.spineColor, night);
   const line = offered && night ? 'earth' : 'type', edge = (...a) => strokes.push({ ...G.line(...a, night ? 'earth' : 'type'), a: offered ? .5 : night ? .62 : 1 });
@@ -192,7 +192,7 @@ function drawing(w, b, p, { u, night, small }) {
   }
   const cover = b.face ? coverType(titleOf(w), W - 62 * u, H - 100 * u, u) : null;
   if (cover && !hasPicture(w)) strokes.push(...stamp(b, cover, lettering, u).map((s) => (offered ? { ...s, a: s.a * .6 } : s)));
-  if (!b.flat && !bare && !mine && (!small || w.annotationCount)) { const g = plant(w, b, p.growth, u, small); strokes.push(...g.strokes); blobs.push(...g.blobs); over = highest(g) - H; }
+  if (!noPlant && !b.flat && !bare && !mine && (!small || w.annotationCount)) { const g = plant(w, b, p.growth, u, small); strokes.push(...g.strokes); blobs.push(...g.blobs); over = highest(g) - H; }
   return { strokes, blobs, bare, dark, cover, cloth, over };
 }
 const titleOf = (w) => w.short || w.title || 'Untitled';
@@ -291,6 +291,39 @@ function soak(canvas, wet) {
     years beside a shelf that scrolls, and gives the width they take. first: the chosen book goes to the top.
     el gets _update(ctx), _beside(id, -1 or 1) for the arrow keys, and data-mode: faces, row or case. */
 export function shelf(el, ctx) {
+  if (ctx.coverOnly) {
+    const w = ctx.all?.[0];
+    if (!w) return;
+    el.classList.add('m-shelf', 'even', 'cover-only');
+    const night = () => document.documentElement.dataset.light === 'night';
+    const unit = () => scale * textZoom();
+    const paintCover = () => {
+      if (!el.isConnected) return;
+      const W = el.clientWidth || 128, H = el.clientHeight || Math.round(W * 1.5);
+      const u = unit(), cu = u * Math.min(1, W / (180 * u));
+      const b = { id: w.id, x: 0, w: W, h: H, px: 0, lines: 1, face: true, flat: false };
+      const look = { u: cu, night: night(), index: 0, painted: 0, small: true, noPlant: true };
+      const d = drawing(w, b, { growth: 0 }, look);
+      const bare = d.bare ? ' bare' : d.dark ? ' dark' : '';
+      const cv = h('canvas', { class: 'm-paint', 'aria-hidden': 'true' });
+      const it = h('div', { class: 'm-book face' + bare, style: { width: '100%', height: '100%' } });
+      if (hasPicture(w)) {
+        it.append(picture(coverOf(w), { draggable: 'false', onerror: () => { w.coverLost = true; paintCover(); } }));
+      } else {
+        const rawAuthor = !w.id.startsWith('ms-') && w.author && !/^unknown$/i.test(String(w.author).trim()) ? w.author : '';
+        it.append(
+          h('span', { class: 'm-title', ...runs(titleOf(w), w.lang), style: { fontSize: d.cover.px + 'px' } },
+            onBoard(titleOf(w), Math.max(40, W - 46 * cu), Math.max(48, H - 80 * cu), cu, d.cover.px, (text, px) => widthOf(text, px, 'cover')).replace(/-/g, '\u2011')),
+          rawAuthor ? h('span', { class: 'm-author', ...runs(rawAuthor, w.lang) }, rawAuthor) : null,
+        );
+      }
+      ctx.bind?.(it, w, b);
+      el.replaceChildren(cv, it);
+      paint(cv, { x: 0, y: -H, w: W, h: H, strokes: d.strokes, blobs: d.blobs, look, seed: G.hashStr(w.id) % 97 });
+    };
+    requestAnimationFrame(() => { if (el.isConnected) paintCover(); });
+    return;
+  }
   el.classList.add('m-shelf', 'even');
   const line = h('canvas', { class: 'm-line' }), under = h('i', { class: 'm-under' }), stage = h('div', { class: 'm-stage' });
   el.append(stage);
@@ -485,7 +518,7 @@ export function shelf(el, ctx) {
     now = c; el._chosen = c.selected; el._cursor = c.cursor;
     if (!p) return;
     if (same && before === c.selected && beforeCursor === c.cursor && c.matches === was.matches && c.bind && !c.first && sizeNow() === size) return;
-    if (p.mode === 'case' && same) {
+    if (p.mode === 'case' && same && sizeNow() === size) {
       if (before !== c.selected) for (const id of new Set([before, c.selected])) { const r = rowOf(id); if (r && (r.done || id === c.selected)) paintCase(r); }
       const r = rowOf(focusId); if (r && !r.done) paintCase(r);
       syncDim();

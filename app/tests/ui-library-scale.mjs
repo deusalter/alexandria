@@ -102,9 +102,11 @@ try {
           selected: document.querySelector('.page.library .shelf [aria-selected="true"]')?.id || null,
         }));
         ok(initial.drawn > 0 && initial.drawn < COUNT, `${theme}: expected lazy rendering (< ${COUNT}), drew ${initial.drawn}`);
-        ok(initial.selected, `${theme}: initial selected book is rendered`);
+        equal(initial.selected, null, `${theme}: Library opens with nothing chosen`);
 
-        // Switch Order -> Title: chosen book stays rendered and within the visible shelf viewport
+        // Choose a book on first press, then switch Order -> Title: chosen book stays rendered and within the visible shelf viewport
+        await page.locator('.page.library .shelf [id^="book-"]').first().click();
+        await page.waitForSelector('.page.library .shelf [aria-selected="true"]');
         await page.click('[data-lib-sort="title"]');
         await page.waitForSelector('.page.library .shelf [aria-selected="true"]');
         const afterTitle = await page.evaluate(() => {

@@ -135,6 +135,46 @@ export function grid(el, ctx, { least, most, tall, grow, good, across, down, hea
 }
 
 export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dress = () => {}, air = 60, apart, bend = 0, lay = plan, ready, draw: inside, row: behind = () => {}, lit = () => {} }) {
+  if (ctx.coverOnly) {
+    const w = ctx.all?.[0];
+    if (!w) return;
+    el.classList.add('stand', 'even', 'cover-only');
+    el.classList.toggle('cells', !!inside);
+    const onSpine = ruler(spine, el), onCover = ruler(cover || spine, el);
+    const night = () => document.documentElement.dataset.light === 'night';
+    const paintCover = () => {
+      if (!el.isConnected) return;
+      const W = el.clientWidth || 128, H = el.clientHeight || Math.round(W * 1.5);
+      const u = units(), cu = inside ? u : u * Math.min(1, W / (180 * u));
+      const b = { id: w.id, x: 0, w: W, h: H, px: 0, lines: 1, face: true, flat: false };
+      const look = { u: cu, night: night(), small: false, paired: false, width: W, measure: onSpine, sag: 0, size: () => 16 * cu, name: book => titleOf(book) };
+      const it = h('div', {
+        class: 'st-book face' + (w.id.startsWith('ms-') ? ' yours' : ''),
+        style: { width: '100%', height: '100%' },
+      });
+      if (inside) {
+        const nodes = [inside(w, b, look)].flat();
+        for (const n of nodes) if (n?.classList?.contains('p-plate')) n.classList.add('lib-flap-plate');
+        it.append(...nodes);
+      } else if (hasPicture(w)) {
+        it.append(picture(coverOf(w), { draggable: 'false', onerror: () => { w.coverLost = true; paintCover(); } }));
+      } else {
+        const room = Math.max(40, b.w - 32 * cu), high = Math.max(48, b.h - 74 * cu), px = fitTitle(titleOf(w), room, high, cu, onCover);
+        const rawAuthor = !w.id.startsWith('ms-') && w.author && !/^unknown$/i.test(String(w.author).trim()) ? w.author : '';
+        it.append(
+          h('span', { class: 'st-title', ...runs(titleOf(w), w.lang), style: { fontSize: px + 'px' } },
+            onBoard(titleOf(w), room, high, cu, px, onCover).replace(/-/g, '\u2011')),
+          rawAuthor ? h('span', { class: 'st-author', ...runs(rawAuthor, w.lang) }, rawAuthor) : null,
+        );
+      }
+      dress(it, w, b, look);
+      if (!inside) ctx.bind?.(it, w, b);
+      el.replaceChildren(it);
+      lit([{ el: it, w, b }], look, w.id);
+    };
+    requestAnimationFrame(() => { if (el.isConnected) paintCover(); });
+    return;
+  }
   el.classList.add('stand', 'even'); el.classList.toggle('cells', !!inside);
   const stage = h('div', { class: 'st-stage' }); if (bend) el.append(h('i', { class: 'st-frame', 'aria-hidden': 'true' })); el.append(stage);
   const onSpine = ruler(spine, el), onCover = ruler(cover || spine, el), inSmall = ruler({ font: '400 ' + getComputedStyle(document.documentElement).getPropertyValue('--f-label').trim() }, el);
@@ -342,7 +382,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     const same = c.all === now.all && c.groups === now.groups && c.preview === now.preview; now = c;
     if (!p) return;
     const focusId = c.selected || c.cursor;
-    if (p.mode === 'case' && same && !c.alone) { const r = rowByBook.get(focusId); if (r && !r.done) fill(r); /* the chosen book is there at once, to be said */ mark(); bringIn(focusId, true, c.first); } else draw(); // alone: the book beside its details, which change
+    if (p.mode === 'case' && same && !c.alone && sizeNow() === size) { const r = rowByBook.get(focusId); if (r && !r.done) fill(r); /* the chosen book is there at once, to be said */ mark(); bringIn(focusId, true, c.first); } else draw(); // alone: the book beside its details, which change
   };
   el._beside = (id, by) => (p ? beside(p, id, by) : null);
   el._rows = () => (p && p.mode === 'case' ? { p, rowH: p.rowH, over: p.over || 0 } : null);
