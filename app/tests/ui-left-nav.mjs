@@ -443,11 +443,16 @@ try {
     await page.waitForTimeout(250);
 
     // Hover-peek overlays without moving text (track the same visible paragraph node across peek)
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     const foldedBefore = await page.evaluate(() => {
-      const el = [...document.querySelectorAll('.book .blk')].find((b) => {
+      const blks = [...document.querySelectorAll('.book .blk')];
+      const el = blks.find((b) => {
         const r = b.getBoundingClientRect();
         return r.top >= 0 && r.bottom <= window.innerHeight && r.height > 10;
-      }) || document.querySelector('.book .blk');
+      }) || blks.find((b) => {
+        const r = b.getBoundingClientRect();
+        return r.bottom > 40 && r.top < window.innerHeight - 40 && r.height > 10;
+      }) || blks[0];
       window.__peekBlk = el;
       const r = el.getBoundingClientRect();
       return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) };
@@ -529,6 +534,8 @@ try {
     assert.equal(backToFull, 0, 'folding scrolled Reader restores full width');
     await page.locator('#rail-edge').click();
     await page.waitForFunction(() => !document.documentElement.dataset.railFolded);
+    await page.locator('#rail-fold').click();
+    await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
   });
 
   await runner.check('Studio dashboard hides duplicate header links while open, restores them on fold, and aligns Notes in Project', async () => {
@@ -817,6 +824,8 @@ try {
     assert.ok(foldedAfter.footBtns.includes('Contents') && foldedAfter.footBtns.includes('Ask'));
     await page.keyboard.press('Control+\\');
     await page.waitForFunction(() => !document.documentElement.dataset.railFolded);
+    await page.keyboard.press('Control+\\');
+    await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
   });
 
   await runner.check('Opening a Studio chapter from Library, Search, Notes, or the bar never unfolds and refolds the bar', async () => {
@@ -859,7 +868,7 @@ try {
     };
 
     // 1. From Library: open a manuscript chapter
-    await page.locator('#places a[href="#library"]').click();
+    await page.evaluate(() => window.AX.go('#library'));
     await page.waitForSelector('.page.library .shelf [id^="book-"]', { timeout: 15000 });
     await page.evaluate(() => window.AX.go('#library/ms-sixty-chapters'));
     await page.waitForSelector('.page.library .shelf #book-ms-sixty-chapters', { timeout: 8000 });
@@ -897,10 +906,12 @@ try {
     await finishAndCheck('from the bar', false);
     await page.keyboard.press('Control+\\');
     await page.waitForFunction(() => !document.documentElement.dataset.railFolded);
+    await page.keyboard.press('Control+\\');
+    await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
   });
 
   await runner.check('Notes adopts its live .nt-col into #rail-here with no duplicate left column', async () => {
-    await page.locator('#places a[href="#human-memory"]').click();
+    await page.evaluate(() => window.AX.go('#human-memory'));
     await page.waitForSelector('#rail-here.is-notes > .nt-col', { timeout: 15000 });
     const counts = await page.evaluate(() => {
       const footBtns = [...document.querySelectorAll('#rail-here .nc-foot button, #rail-here .nc-foot a')].filter(b => b.offsetParent !== null);
