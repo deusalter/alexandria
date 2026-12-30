@@ -146,6 +146,7 @@ try {
   });
 
   await runner.check('Daybook stays reachable from the column without stealing focus, and trashing the last note falls back cleanly', async () => {
+    if (await page.locator('.nc-crumb[data-dest=""]').count()) await page.locator('.nc-crumb[data-dest=""]').click();
     await page.locator('.nc-day', { hasText: 'Daybook' }).click();
     await page.waitForFunction(() => location.hash === '#human-memory/daybook');
     await page.waitForSelector('.db-day.today');

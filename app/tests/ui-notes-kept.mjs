@@ -154,8 +154,7 @@ await inLanes(runner.check, [/^(a note you|words typed|the window asks|before th
     await row('.nc-dir', 'Garden').click();
     await page.waitForFunction(() => document.querySelector('.nc-way .nc-here')?.textContent.trim() === 'Garden');
     await page.click('text=Put it here');
-    await page.waitForFunction(() => decodeURIComponent(location.hash) === '#human-memory/f/Garden/Barn 1.0');
-    await row('.fp-row', 'Tools').click();
+    await page.waitForFunction(() => decodeURIComponent(location.hash) === '#human-memory/n/Garden/Barn 1.0/Tools.md');
     await page.waitForSelector('.sheet .md-block');
     await more(' Rake.');
     await page.click('.mind-menu >> text=Move to the trash');

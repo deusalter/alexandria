@@ -1273,7 +1273,28 @@ export function column(P) {
   function paintWay(cur) {
     if (!cur || (P.find.value.trim() && !moving)) {
       way.hidden = true;
+      way.dataset.cur = '';
+      way.dataset.moving = '';
       way.replaceChildren();
+      return;
+    }
+    const onFolderPage = (state.route.arg || '').startsWith('f/') && normFolder(P.folder) === cur;
+    const mvKey = String(Boolean(moving));
+    if (way.dataset.cur === cur && way.dataset.moving === mvKey && way.querySelector('.nc-here-row')) {
+      way.hidden = false;
+      const hereEl = way.querySelector('.nc-here');
+      if (hereEl) {
+        hereEl.classList.toggle('on', onFolderPage);
+        if (onFolderPage) hereEl.setAttribute('aria-current', 'page');
+        else hereEl.removeAttribute('aria-current');
+      }
+      const sortEl = way.querySelector('.nc-sort');
+      if (sortEl) {
+        const mode = getSort();
+        sortEl.textContent = mode === 'updated' ? 'Last change' : 'Name';
+        sortEl.setAttribute('aria-label', mode === 'updated' ? 'Ordered by last change. Press to order by name.' : 'Ordered by name. Press to order by last change.');
+        sortEl.title = mode === 'updated' ? 'Order: last change (click for name)' : 'Order: name (click for last change)';
+      }
       return;
     }
     const parts = cur.split('/');
@@ -1298,7 +1319,6 @@ export function column(P) {
       }, h('span', { class: 'nc-back-mark', 'aria-hidden': 'true' }, '‹'), h('span', { class: 'nc-crumb-t' }, ancName)));
     }
     const curName = parts.at(-1);
-    const onFolderPage = (state.route.arg || '').startsWith('f/') && normFolder(P.folder) === cur;
     const hereLink = h('a', {
       class: 'nc-here' + (onFolderPage ? ' on' : ''),
       href: toFolder(cur),
@@ -1319,6 +1339,8 @@ export function column(P) {
       },
     }, '⋯');
     way.hidden = false;
+    way.dataset.cur = cur;
+    way.dataset.moving = mvKey;
     way.replaceChildren(
       h('nav', { class: 'nc-crumbs', 'aria-label': 'Way back' }, ...crumbs),
       h('div', { class: 'nc-here-row nc-row', 'data-branch': cur }, hereLink, h('span', { class: 'nc-here-acts' }, makeSortButton(), moreBtn)),
@@ -1696,7 +1718,7 @@ export function column(P) {
                 P.find.focus();
               },
             },
-            scoped ? 'All notes' : 'Only this folder',
+            scoped ? 'All notes' : 'In ' + folderLabel,
           ),
         )
       : null;
