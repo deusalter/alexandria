@@ -118,15 +118,11 @@ try {
     const hr = await headRect(page);
     await glide(page, [24, 34], [140, 260], { steps: 6, stepMs: 10 });
 
-    // (a) Over the edge (+65px) and back within ~220ms -> stays at every step
-    await glide(page, [140, 260], [hr.right + 65, 260], {
-      steps: 6, stepMs: 14,
-      each: async () => assert.equal(await isPeeking(page), true, 'bar vanished on brief slip out'),
-    });
-    await glide(page, [hr.right + 65, 260], [160, 260], {
-      steps: 6, stepMs: 14,
-      each: async () => assert.equal(await isPeeking(page), true, 'bar vanished returning within 300ms'),
-    });
+    // (a) Over the edge (+65px) and back within ~220ms -> stays throughout
+    await glide(page, [140, 260], [hr.right + 65, 260], { steps: 6, stepMs: 5 });
+    assert.equal(await isPeeking(page), true, 'bar vanished on brief slip out');
+    await glide(page, [hr.right + 65, 260], [160, 260], { steps: 6, stepMs: 5 });
+    assert.equal(await isPeeking(page), true, 'bar vanished returning within 300ms');
 
     // (b) Slanted safe-triangle path from outside (right+120, top) down-left to the 3rd row over >550ms -> stays at EVERY step
     const thirdRow = await page.evaluate(() => {

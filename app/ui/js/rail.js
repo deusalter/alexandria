@@ -37,8 +37,8 @@ const EDGE_MOVE_TOL = 5;
 const BORDER_BUFFER_PX = 20; // close right-edge buffer (scrollbar / resize edge) where bar stays indefinitely
 const WIDE_MARGIN_PX = 96; // wide margin beside the bar with extended grace
 const TRIANGLE_REACH_PX = 220; // reach of slanted safe-triangle corridor toward the bar
-const LEAVE_MARGIN_MS = 540; // grace in the wide margin beside the bar (~half a second)
-const LEAVE_FAR_MS = 460; // grace further out on the page (~half a second)
+const LEAVE_MARGIN_MS = 620; // grace in the wide margin beside the bar (~half a second)
+const LEAVE_FAR_MS = 500; // grace further out on the page (~half a second)
 const PLACE_LEAVE_GRACE_MS = 420; // soft grace after pressing a place in the floating bar
 const HIDE_SLIDE_MS = 260; // matches rail.css folded slide-out duration for seamless mid-hide reversal
 const ICON_HIDE = 'M3 2.5v11M12.5 8H6.2M9.2 4.8 6 8l3.2 3.2';
@@ -2068,8 +2068,9 @@ export function initRail() {
     // Mid-hide reversal: if the pointer comes back onto or toward the bar while it is still gliding away,
     // turn it round immediately from its current position (no jump, no second start).
     if (!peeking && Date.now() < railClosingUntil && !e.buttons && !isBusyReading(document.documentElement.classList.contains('book-pages'))) {
+      const onEdge = Boolean(e.target?.closest?.('#rail-edge'));
       const liveR = head.getBoundingClientRect();
-      if (e.clientX <= Math.max(liveR.right + BORDER_BUFFER_PX, leftStripW(e.clientY)) || isHeadingTowardBar(pNow, liveR)) {
+      if (!onEdge && liveR.right > 2 && (e.clientX <= liveR.right + BORDER_BUFFER_PX || isHeadingTowardBar(pNow, liveR))) {
         setPeek(true);
         return;
       }
@@ -2219,7 +2220,11 @@ export function initRail() {
         swallowHeadClick = true;
         e.preventDefault();
         e.stopImmediatePropagation();
-        keepRailOpen();
+        if (document.documentElement.classList.contains('book-pages')) {
+          setPeek(true, { hold: true });
+        } else {
+          keepRailOpen();
+        }
       }
       return;
     }
