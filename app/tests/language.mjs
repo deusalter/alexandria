@@ -41,6 +41,8 @@ const ALLOWED = [
   /^\s*\} else if \(pw === 'demean' && pPos === 'verb' && \/\^\(\?:myself\|yourself\|himself\|herself\|/, // reflexive frame for historical "demean oneself" sense
   /^\s*"hen henceforth her herd herds here hereafter hero heroes heroic herself /, // common English word list
   /^\s*"share shared sharing sharp she shed sheep sheet shell shells /, // common English word list
+  /^const SMALL_WORDS = new Set\(`a an the and or but nor yet so for /, // common English stopwords
+  /^const BARE_COPULA = new Set\('i he she it they we you am is are was were /, // English copula and pronoun words
 ];
 
 let failed = 0;
