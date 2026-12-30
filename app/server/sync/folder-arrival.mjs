@@ -91,16 +91,36 @@ function isRulesCopyName(name, beside) {
   return false;
 }
 
+function canonicalRulesDocHash(doc) {
+  if (!isObject(doc)) return '';
+  const sortByRef = (arr) =>
+    (Array.isArray(arr) ? arr : [])
+      .filter((x) => isObject(x) && typeof x.ref === 'string')
+      .map((x) => JSON.stringify(x))
+      .sort();
+  const payload = JSON.stringify({
+    updated: typeof doc.updated === 'string' ? doc.updated : null,
+    sharedNotesClosedOnce: Boolean(doc.sharedNotesClosedOnce),
+    items: sortByRef(doc.items),
+    allow: sortByRef(doc.allow),
+    allowedUnisolatedAgents: (Array.isArray(doc.allowedUnisolatedAgents) ? doc.allowedUnisolatedAgents : [])
+      .filter((x) => typeof x === 'string')
+      .sort(),
+  });
+  return crypto.createHash('sha256').update(payload).digest('hex').slice(0, 16);
+}
+
 /**
- * Compute a deterministic fingerprint of `privacy/exclusions.json` (and any conflict copies
- * beside it) without relying solely on preserved source timestamps.
+ * Compute a deterministic fingerprint of the unique effective rule documents in
+ * `privacy/exclusions.json` (and any conflict copies beside it), ignoring filenames,
+ * timestamps, and byte/content-identical duplicate copies written mid-sync.
  */
 export async function inspectRulesSig(base) {
   const privDir = safeResolve(base, RULES_DIR);
   const entries = await fs.readdir(privDir, { withFileTypes: true }).catch(() => []);
   const fileNames = entries.filter((e) => e.isFile()).map((e) => e.name).sort();
   const beside = fileNames.includes(RULES_NAME) ? fileNames : [...fileNames, RULES_NAME];
-  const parts = [];
+  const uniqueDocs = new Set();
   let exists = false;
 
   for (const name of fileNames) {
@@ -114,9 +134,9 @@ export async function inspectRulesSig(base) {
     try {
       const buf = await fs.readFile(abs);
       const text = buf.toString('utf8').replace(/^\uFEFF/, '');
-      JSON.parse(text);
-      const h = crypto.createHash('sha256').update(buf).digest('hex').slice(0, 16);
-      parts.push(`${name}:${buf.length}:${st ? Math.floor(st.mtimeMs) : 0}:${h}`);
+      const doc = JSON.parse(text);
+      const h = canonicalRulesDocHash(doc);
+      if (h) uniqueDocs.add(h);
       exists = true;
     } catch {
       if (name === RULES_NAME) return { ready: false, exists: false, sig: '' };
@@ -124,7 +144,7 @@ export async function inspectRulesSig(base) {
   }
 
   if (!exists) return { ready: true, exists: false, sig: 'none' };
-  const sig = crypto.createHash('sha256').update(parts.join('\n')).digest('hex').slice(0, 16);
+  const sig = crypto.createHash('sha256').update([...uniqueDocs].sort().join('\n')).digest('hex').slice(0, 16);
   return { ready: true, exists: true, sig };
 }
 

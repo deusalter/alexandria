@@ -294,10 +294,13 @@ try {
       access = agentAccess(await exclusionsForAgents(dir));
       assert.equal(access('Reading/SubLater/Entry.md', { isFolder: false }).allowed, false, 'settling an already-present copy must keep waiting subfolder held');
 
-      // A brand-new byte-identical copy of exclusions.json must NOT be trashed immediately by settleRules.
+      // A brand-new byte-identical copy of exclusions.json must NOT be trashed immediately by settleRules
+      // and must NOT release the waiting subfolder either.
       const curRaw = await fs.readFile(path.join(dir, 'privacy', 'exclusions.json'), 'utf8');
       const identicalCopy = path.join(dir, 'privacy', 'exclusions-DESKTOP-PC12345.json');
       await atomicWriteFile(identicalCopy, curRaw, 'utf8');
+      access = agentAccess(await exclusionsForAgents(dir));
+      assert.equal(access('Reading/SubLater/Entry.md', { isFolder: false }).allowed, false, 'identical settings copy mid-sync must not release waiting subfolder');
       const settledAgain = await settleRules(dir);
       assert.equal(settledAgain, false, 'brand-new identical settings copy must not be retired mid-sync');
       assert.equal(await exists(identicalCopy), true);

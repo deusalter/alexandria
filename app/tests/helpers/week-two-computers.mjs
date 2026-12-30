@@ -320,10 +320,13 @@ class SyncStandIn {
               }
             } else {
               // Remote written first, then conflict copy written after.
+              // For settings files, write the copy immediately alongside so local settings are never
+              // absent from disk mid-step; for prose/other files, allow the delayed gap too.
+              const copyDelay = rel.startsWith('privacy/') ? 0 : delaySteps;
               if (loc.diskRel !== mainTarget) await removeRel(this.dirs[side], loc.diskRel);
               await writeRelAtomic(this.dirs[side], mainTarget, cld.buf);
               base.set(rel, cld.hash);
-              if (delaySteps === 0) {
+              if (copyDelay === 0) {
                 await writeRelAtomic(this.dirs[side], copyTarget, loc.buf);
                 this.cloud.set(copyRel, { buf: loc.buf, hash: loc.hash });
                 base.set(copyRel, loc.hash);
@@ -338,7 +341,7 @@ class SyncStandIn {
                   buf: loc.buf,
                   hash: loc.hash,
                   preserveOldMtime,
-                  deliverAtStep: step + delaySteps,
+                  deliverAtStep: step + copyDelay,
                 });
               }
             }
