@@ -174,9 +174,11 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
     await p.evaluate(() => {
       const v = AX.state.page.view;
       v.dispatch({ changes: { from: v.state.selection.main.head, insert: 'Written here. ' }, userEvent: 'input.type' });
-      const end = v.state.doc.length;
-      v.dispatch({ changes: { from: end, insert: '\n\n' + 'Far words down the chapter. '.repeat(120) }, userEvent: 'input.paste' });
-      v.dispatch({ selection: { anchor: v.state.doc.length }, scrollIntoView: true });
+      const ch2 = v.state.doc.toString().indexOf('\uE000', 1);
+      const end = ch2 > 0 ? ch2 - 1 : v.state.doc.length;
+      const more = '\n\n' + 'Far words down the chapter. '.repeat(120);
+      v.dispatch({ changes: { from: end, insert: more }, userEvent: 'input.paste' });
+      v.dispatch({ selection: { anchor: end + more.length }, scrollIntoView: true });
     });
     await p.waitForSelector('.desk-host .read-place .way-back');
     const wbCheck = await p.evaluate(() => {
