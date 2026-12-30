@@ -117,6 +117,50 @@ await Promise.all([
       ['Top.\n\n> My Setext\n> ===\n>\n> The body.\n', 'Top.\n\n>  Setext\n> ===\n>\n> The body.\n', 'Top.\n\n> Your Setext\n> ===\n>\n> The body.\n'],
     ]) equal(await p.evaluate(([text]) => ['cut', 'paste'].map((how) => { lay(text); const w = document.createTreeWalker(document.querySelector('.sheet'), NodeFilter.SHOW_TEXT); let x = w.nextNode(); while (!x.data.includes('My')) x = w.nextNode(); const i = x.data.indexOf('My'), data = new DataTransfer(); if (how === 'paste') data.setData('text/plain', 'Your'); s.el.focus(); getSelection().setBaseAndExtent(x, i, x, i + 2); s.el.dispatchEvent(new ClipboardEvent(how, { clipboardData: data, bubbles: true, cancelable: true })); s.close(); return now; }), [text]), [left, written], text);
     for (const text of ['My Setext <!-- mine -->\n===\n', 'Some words <!-- mine -->\n\nMore.\n']) equal(await p.evaluate((text) => { lay(text); const x = document.createTreeWalker(document.querySelector('.sheet'), NodeFilter.SHOW_TEXT).nextNode(); s.el.focus(); getSelection().setBaseAndExtent(x, x.data.trimEnd().length, x, x.length); s.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true })); s.close(); return now.includes('<!-- mine -->'); }, text), true, 'a remark that is not seen stays: ' + text);
+    // A removal up to the end of a paragraph must not take a hidden %% comment %% standing at its end.
+    for (const [text, startWord, endWord] of [
+      ['First sentence. Second sentence. %% secret %%\n\nNext.\n', 'Second', 'sentence.'],
+      ['Alpha.\n\nBeta end. %% keep me %%\n\nGamma.\n', 'Alpha.', 'end.'],
+      ['Keep **gone** %% hidden %%\n', 'gone', 'gone'],
+    ]) equal(await p.evaluate(([text, a, b]) => {
+      lay(text);
+      const find = (needle, end) => {
+        const w = document.createTreeWalker(document.querySelector('.sheet'), NodeFilter.SHOW_TEXT);
+        for (let n = w.nextNode(); n; n = w.nextNode()) {
+          const i = n.data.indexOf(needle);
+          if (i >= 0) return [n, end ? i + needle.length : i];
+        }
+      };
+      const [n1, o1] = find(a, false), [n2, o2] = find(b, true);
+      s.el.focus();
+      getSelection().setBaseAndExtent(n1, o1, n2, o2);
+      s.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true }));
+      s.close();
+      return now.includes('%%') && !now.includes(a);
+    }, [text, startWord, endWord]), true, 'hidden %% comment stays on removal up to paragraph end: ' + text);
+  }),
+  t.runner.check('restoreRemoval three-way merges external and later edits, and falls back beside its neighbour on conflict', async () => {
+    const p = await lay('');
+    const res = await p.evaluate(async () => {
+      const { restoreRemoval } = await import('/ui/js/mind/choose.js');
+      const before = 'One.\n\nTwo.\n\nThree.\n\nFour.\n';
+      const after = 'One.\n\nFour.\n';
+      const rec = { before, after, removed: 'Two.\n\nThree.', anchorBefore: 'One.', anchorAfter: 'Four.', whole: true };
+      const withExternal = restoreRemoval(rec, 'One.\n\nFour.\n\nFive from disk.\n');
+      const withTyping = restoreRemoval(rec, 'One.\n\nFour with extra words.\n');
+      // Overlapping edit on the exact same boundary / emptied note -> fallback places piece beside neighbour, never nothing
+      const conflictRec = { before: 'Alpha.\n\nBeta.\n\nGamma.\n', after: 'Alpha.\n\nGamma.\n', removed: 'Beta.', anchorBefore: 'Alpha.', anchorAfter: 'Gamma.', whole: true };
+      const onConflict = restoreRemoval(conflictRec, 'Alpha.\n\nInserted right here.\n\nGamma.\n');
+      const crlfBom = restoreRemoval(
+        { before: '\uFEFFOne.\r\n\r\nTwo.\r\n\r\nThree.\r\n', after: '\uFEFFOne.\r\n\r\nThree.\r\n', removed: 'Two.', anchorBefore: 'One.', anchorAfter: 'Three.', whole: true },
+        '\uFEFFOne.\r\n\r\nThree.\r\n\r\nFour.\r\n',
+      );
+      return { withExternal, withTyping, onConflict, crlfBom };
+    });
+    equal(res.withExternal, 'One.\n\nTwo.\n\nThree.\n\nFour.\n\nFive from disk.\n', 'external line kept alongside restored paragraphs');
+    equal(res.withTyping, 'One.\n\nTwo.\n\nThree.\n\nFour with extra words.\n', 'later typed words kept alongside restored paragraphs');
+    ok(res.onConflict.includes('Beta.') && res.onConflict.includes('Inserted right here.') && res.onConflict.includes('Alpha.') && res.onConflict.includes('Gamma.'), 'conflict fallback keeps both pieces: ' + JSON.stringify(res.onConflict));
+    equal(res.crlfBom, '\uFEFFOne.\r\n\r\nTwo.\r\n\r\nThree.\r\n\r\nFour.\r\n', 'CRLF and UTF-8 BOM preserved');
   }),
   t.runner.check('two thousand choices at random: what goes is what was chosen, what is copied is the same, and undo is exact', async () => {
     const p = await lay(''), out = await p.evaluate(async ([seed, many]) => {

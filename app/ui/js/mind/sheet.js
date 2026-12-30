@@ -44,7 +44,7 @@ function stepsOf(first) {
 
 /* text: the source. ctx: as in markdown.js, without tick. onChange(text) after every keystroke.
    complete(query) → Promise of [{ label, insert }] for what follows "[[". */
-export function sheet({ text, ctx, onChange, complete, label = 'The note', prompt = '' }) {
+export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The note', prompt = '' }) {
   let src = plain(text),
     ends = endsOf(text), // what its lines end in in the file, also when that is not the same for all of them
     blocks = [],
@@ -686,7 +686,8 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
     el,
     close,
     replace,
-    undo: () => { close(); undo(before, after); },
+    raw: words,
+    onRemove,
     write: at => write(at),
     paint: () => stale && paint(),
     get src() {
@@ -986,6 +987,14 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
       open = null;
       hide();
       paint();
+    },
+    apply(t) {
+      close();
+      remember();
+      src = plain(t);
+      ends = endsOf(t);
+      paint();
+      change();
     },
     /** Takes in what was written elsewhere, all you wrote being saved. The block under your hands keeps its place and your
         caret; false when a press is under way, or a word being put together, and nothing was done. */
