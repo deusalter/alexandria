@@ -107,7 +107,7 @@ try {
 
   await runner.check('while a voice reads, the foot keeps its buttons and never cuts the page number', async () => {
     const wrong = [];
-    await Promise.all(['mordant', 'proof', 'fairsheet'].map(async (theme, i) => {
+    for (const [i, theme] of ['mordant', 'proof', 'fairsheet'].entries()) {
       const p = await open([350, 320], theme), foot = p.locator('.read-foot'), button = (name) => foot.getByRole('button', { name, exact: true });
       const checkFoot = (what) => p.evaluate((what) => {
         const n = document.querySelector('.read-n'), place = document.querySelector('.read-place').getBoundingClientRect(), r = n.getBoundingClientRect(), bad = [];
@@ -126,7 +126,7 @@ try {
       await button('Pause').click(); await button('Bookmarked').waitFor(); await p.setViewportSize({ width: 700, height: 640 });
       await p.evaluate(() => { document.documentElement.style.fontSize = '200%'; dispatchEvent(new Event('resize')); }); await whole(`${theme}, letters twice as large`);
       await p.context().close();
-    }));
+    }
     assert.deepEqual(wrong, []);
   });
 
