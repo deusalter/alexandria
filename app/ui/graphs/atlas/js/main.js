@@ -1058,7 +1058,7 @@ async function begin() {
       goTo([nx, ny, v[2]]);
     },
     frameWhole: () => { follows = true; slow = 0; goTo(whole_()); },
-    holdNode: (i, x, y) => worker.postMessage({ op: 'hold', i, x, y }),
+    holdNode: (i, x, y) => worker.postMessage({ op: 'hold', i, x, y, pin: true }),
     dropNode: i => worker.postMessage({ op: 'drop', i }),
     onVisualChange: ({ colourChanged, lightChanged }) => {
       syncShutCache(still.matches);
