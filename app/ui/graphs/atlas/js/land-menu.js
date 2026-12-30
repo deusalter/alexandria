@@ -164,9 +164,9 @@ export function createLandMenu({ onOnly, onColour, onToggleShut, getLook, getDef
     const py = Math.max(8, Math.min(window.innerHeight - rect.height - 8, Math.round(y)));
     root.style.left = `${px}px`;
     root.style.top = `${py}px`;
-    requestAnimationFrame(() => {
-      if (currentLand === landIdx) root.classList.add('on');
-    });
+    // Force layout so the soft opacity/translate transition runs cleanly while `.on` is set immediately for keyboard guards.
+    void root.offsetWidth;
+    root.classList.add('on');
     rowOnly?.focus({ preventScroll: true });
   }
 

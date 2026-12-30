@@ -28,9 +28,9 @@ else begin().catch(e => { console.error(e); });
 
 async function begin() {
   const [graph, kept, savedState] = await Promise.all([
-    fetch('/api/graph?shape=atlas').then(r => (r.ok ? r.json() : Promise.reject(new Error('The graph could not be read.')))),
-    fetch(PLACES).then(r => (r.status === 200 ? r.json() : null)).catch(() => null),
-    fetch('/api/state').then(r => (r.ok ? r.json() : null)).catch(() => null),
+    fetch('/api/graph?shape=atlas', { cache: 'no-store' }).then(r => (r.ok ? r.json() : Promise.reject(new Error('The graph could not be read.')))),
+    fetch(PLACES, { cache: 'no-store' }).then(r => (r.status === 200 ? r.json() : null)).catch(() => null),
+    fetch('/api/state', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).catch(() => null),
   ]);
   const { nodes, edges } = graph, N = nodes.length;
   // User's hand-made overrides stored in state.json key `atlas` (`{ moved, colours, shut }`).
@@ -54,19 +54,14 @@ async function begin() {
     shut: { ...userAtlas.shut },
     onlyLand: userOnlyLand,
   });
-  let savingState = 0;
-  function saveUserAtlas(now = false) {
-    clearTimeout(savingState);
-    const send = () => {
-      const value = { moved: userAtlas.moved, colours: userAtlas.colours, shut: userAtlas.shut };
-      fetch('/api/state', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ key: 'atlas', value }),
-      }).catch(() => {});
-    };
-    if (now) send();
-    else savingState = setTimeout(send, 120);
+  function saveUserAtlas() {
+    const value = { moved: userAtlas.moved, colours: userAtlas.colours, shut: userAtlas.shut };
+    fetch('/api/state', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: 'atlas', value }),
+      keepalive: true,
+    }).catch(() => {});
   }
   // ---------- what there is ----------
   const deg = new Float32Array(N), tied = nodes.map(() => []);
@@ -558,11 +553,15 @@ async function begin() {
     travels = true;
     sched.wake();
   }
+  let enteredLand = -1, enteredZoom = 0;
   function goLand(k) {
     const f = room();
     mine();
     app?.went();
-    goTo(holdingLands([k], { x: f.x + 24, y: f.y + 24, w: f.w - 48, h: f.h - 48 }, 6, 1.04));
+    const v = holdingLands([k], { x: f.x + 24, y: f.y + 24, w: f.w - 48, h: f.h - 48 }, 6, 1.04);
+    enteredLand = k;
+    enteredZoom = v[2];
+    goTo(v);
   }
 
   // ---------- the way back ----------
@@ -573,12 +572,22 @@ async function begin() {
     if (travels && !slow && clock % 0.12 > 0.03) return;
     const f = room(), mx = f.x + f.w / 2, my = f.y + f.h / 2;
     let k = -1;
-    if (!follows)
+    if (follows) enteredLand = -1;
+    if (!follows) {
       for (let i = 0; i < lands.length; i++) {
         const l = lands[i], half = l.inner * cam.k;
         if (l.name && l.parent === (k < 0 ? -1 : k) && half > Math.min(f.w, f.h) * 0.36 && Math.hypot(X(N + i) - mx, Y(N + i) - my) < half) (k = i), (i = -1);
         if (i < 0) i = k;
       }
+      if (k < 0 && enteredLand >= 0 && lands[enteredLand]?.name) {
+        const reach = Math.max(lands[enteredLand].inner * cam.k * 1.4, 200);
+        if ((travels || cam.k >= enteredZoom * 0.7) && Math.hypot(X(N + enteredLand) - mx, Y(N + enteredLand) - my) < reach) {
+          k = enteredLand;
+        } else if (!travels) {
+          enteredLand = -1;
+        }
+      }
+    }
     if (k === wayNow) return;
     wayNow = k;
     const way = [];
@@ -806,13 +815,16 @@ async function begin() {
     const prev = userHistory.pop();
     if (!prev) return false;
     const movedChanged = JSON.stringify(prev.moved) !== JSON.stringify(userAtlas.moved);
+    const stateChanged = movedChanged ||
+      JSON.stringify(prev.colours) !== JSON.stringify(userAtlas.colours) ||
+      JSON.stringify(prev.shut) !== JSON.stringify(userAtlas.shut);
     userAtlas = { moved: prev.moved, colours: prev.colours, shut: prev.shut };
     userOnlyLand = prev.onlyLand;
     if (movedChanged) applyUserMovedToSim();
     dress();
     outstanding();
     if (userOnlyLand < 0) { follows = true; goTo(whole_()); }
-    saveUserAtlas(true);
+    if (stateChanged) saveUserAtlas();
     sched.wake();
     return true;
   }
@@ -834,7 +846,7 @@ async function begin() {
       nodes, lands, landOf, cam, to, names, size, arranged, landMenu,
       openLandMenu: (k, x, y) => openLandMenuAt(k, x, y, canvas),
       userAtlas: () => cloneUser(),
-      get at() { return at; }, get moving() { return moving; }, X, Y, noteAt, landAt,
+      get at() { return at; }, get moving() { return moving; }, get travels() { return travels; }, X, Y, noteAt, landAt,
     },
   });
   addEventListener('message', async ev => {
