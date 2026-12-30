@@ -17,7 +17,6 @@ import { blocksOf, draw } from './mind/markdown.js';
 import { hasTag, tagsAsked } from './mind/tags.js';
 import { capitals, languageOf, runs, together } from './script.js';
 import { toast } from './pieces.js';
-import { createBookPageModel } from './places/book-pages-count.js';
 import { PLACES, chapterCount, go, lastText, openLabel, openTarget, parse, placeName, trail } from './router.js';
 import { scale as uiScale } from './scale.js';
 import { state } from './state.js';
@@ -30,11 +29,20 @@ const FROM_RIGHT = /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Scrip
 const joined = parts => parts.map(x => String(x == null || x === false ? '' : x).trim()).filter(Boolean).map(x => (FROM_RIGHT.test(x) ? `\u2068${x}\u2069` : x)).join(', ');
 const foldAll = s => fold(unbroken(s)); // to look through, not to cut: its places are not those of the text
 const workPageInfo = new WeakMap();
+let bookPageModelFn = null, bookPageModelLoading = null;
+function warmBookPageModel() {
+  if (bookPageModelFn || bookPageModelLoading) return;
+  bookPageModelLoading = import('./places/book-pages-count.js').then(m => {
+    bookPageModelFn = m.createBookPageModel;
+    if (searching()) look(false);
+  }, () => { bookPageModelLoading = null; });
+}
 function pageInfoFor(w) {
   if (!w || typeof w !== 'object') return null;
+  if (!bookPageModelFn) { warmBookPageModel(); return null; }
   let info = workPageInfo.get(w);
   if (!info) {
-    const pm = createBookPageModel(w);
+    const pm = bookPageModelFn(w);
     const titleCounts = new Map();
     const list = w.toc?.length ? w.toc : A.texts.filter(t => t.workId === w.id);
     for (const c of list) {
@@ -1336,7 +1344,7 @@ export function searchFor(show = host.hidden, keepFocus = false, words = null, f
   for (const id of ['head', 'main']) document.getElementById(id).inert = show;
   emit('search:visibility', show);
   if (!show) { stopReadingPoll(); notesFirst = false; if (directory) { ({ typed, only, chosen } = directory); directory = null; } if (savedSearch) { ({ typed, only, chosen } = savedSearch); savedSearch = null; } host.hidden = true; plates?.disconnect(); stood = null; cancelAsking(); host.replaceChildren(); if (!keepFocus && from && from.isConnected) from.focus({ preventScroll: true }); return; }
-  emit('search:open'); inHand(() => {}); warmTitles();
+  emit('search:open'); inHand(() => {}); warmTitles(); warmBookPageModel();
   host.hidden = false;
   from = document.activeElement;
   field = h('input', { type: 'text', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'hits', placeholder: notesFirst ? 'Open a note' : 'Search', autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'go' });

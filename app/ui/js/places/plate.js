@@ -34,6 +34,7 @@ export function plate(work, stands = false) {
     } else {
       plainBook(shelf, ctx);
     }
+    el.dataset.theme = state.theme;
     watch?.disconnect();
     watch = new MutationObserver(() => { if (!el.isConnected) watch.disconnect(); else el._settle(); });
     watch.observe(shelf, { childList: true, subtree: true, attributeFilter: ['style'] }); // drawn again, or set lower in more room

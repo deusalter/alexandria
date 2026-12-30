@@ -40,10 +40,10 @@ async function openFresh(theme, hash, { ready, light = 'day' } = {}) {
   return { ctx, page, errors };
 }
 
-async function assertFullPlates(page, scopeSel, minCount, label) {
+async function assertFullPlates(page, scopeSel, minCount, expectedTheme, label) {
   await page.waitForFunction(
-    ([sel, n]) => {
-      const plates = [...document.querySelectorAll(`${sel} .mn-plate.is-set`)];
+    ([sel, n, theme]) => {
+      const plates = [...document.querySelectorAll(`${sel} .mn-plate.is-set`)].filter(p => !theme || p.dataset.theme === theme);
       if (plates.length < n) return false;
       return plates.every(p => {
         if (p.querySelector('.det-book')) return false;
@@ -53,17 +53,17 @@ async function assertFullPlates(page, scopeSel, minCount, label) {
         return r.width >= 20 && r.height >= 30;
       });
     },
-    [scopeSel, minCount],
+    [scopeSel, minCount, expectedTheme],
     { timeout: patient(15000) },
   );
-  const summary = await page.evaluate(sel => [...document.querySelectorAll(`${sel} .mn-plate`)].map(p => {
+  const summary = await page.evaluate(([sel, theme]) => [...document.querySelectorAll(`${sel} .mn-plate`)].map(p => {
     const book = p.querySelector('[data-picture], [role="option"], .det-book');
     const r = book?.getBoundingClientRect() || { width: 0, height: 0 };
-    return { set: p.classList.contains('is-set'), fallback: Boolean(p.querySelector('.det-book')), w: Math.round(r.width), h: Math.round(r.height) };
-  }), scopeSel);
-  assert.ok(summary.length >= minCount, `${label}: expected >= ${minCount} plates, got ${summary.length}`);
-  for (const s of summary) {
-    assert.equal(s.set, true, `${label}: plate not settled (${JSON.stringify(s)})`);
+    return { set: p.classList.contains('is-set'), theme: p.dataset.theme || '', expected: theme, fallback: Boolean(p.querySelector('.det-book')), w: Math.round(r.width), h: Math.round(r.height) };
+  }), [scopeSel, expectedTheme]);
+  const settled = summary.filter(s => s.set && (!expectedTheme || s.theme === expectedTheme));
+  assert.ok(settled.length >= minCount, `${label}: expected >= ${minCount} settled ${expectedTheme} plates, got ${JSON.stringify(summary)}`);
+  for (const s of settled) {
     assert.equal(s.fallback, false, `${label}: fell back to plainBook (.det-book) (${JSON.stringify(s)})`);
     assert.ok(s.w >= 20 && s.h >= 30, `${label}: cover box too small (${JSON.stringify(s)})`);
   }
@@ -180,7 +180,7 @@ try {
       const { ctx, page, errors } = await openFresh(theme, `#reader/${lastChapter}`, { ready: '.book .blk' });
       try {
         await scrollToBookEnd(page);
-        await assertFullPlates(page, '.book-end', 3, `fresh ${theme} end-of-book`);
+        await assertFullPlates(page, '.book-end', 3, theme, `fresh ${theme} end-of-book`);
         assert.deepEqual(errors, [], `${theme} end-of-book errors: ${errors.join(' | ')}`);
       } finally {
         await ctx.close();
@@ -216,7 +216,7 @@ try {
     await runner.check(`fresh window (${theme}): Sources & Studio sources draw full covers with no console errors`, async () => {
       const { ctx, page, errors } = await openFresh(theme, '#sources', { ready: '.page.sources .pp-row' });
       try {
-        await assertFullPlates(page, '.page.sources', 1, `fresh ${theme} sources`);
+        await assertFullPlates(page, '.page.sources', 1, theme, `fresh ${theme} sources`);
         assert.deepEqual(errors, [], `${theme} sources errors: ${errors.join(' | ')}`);
       } finally {
         await ctx.close();
@@ -224,7 +224,7 @@ try {
       const st = await openFresh(theme, `#studio/${msId}/01`, { ready: '.writing-page .cm-content' });
       try {
         await st.page.keyboard.press('Alt+s');
-        await st.page.waitForSelector('.pp:not([hidden]) .pp-row', { timeout: patient(15000) });
+        await st.page.waitForSelector('.src-panel:not([hidden]) .pp-row', { timeout: patient(15000) });
         assert.deepEqual(st.errors, [], `${theme} Studio sources errors: ${st.errors.join(' | ')}`);
       } finally {
         await st.ctx.close();
@@ -247,10 +247,10 @@ try {
     const { ctx, page, errors } = await openFresh('proof', `#reader/${lastChapter}`, { ready: '.book .blk' });
     try {
       await scrollToBookEnd(page);
-      await assertFullPlates(page, '.book-end', 3, 'proof end-of-book');
+      await assertFullPlates(page, '.book-end', 3, 'proof', 'proof end-of-book');
       for (const theme of LAZY_THEMES) {
         await switchTheme(page, theme);
-        await assertFullPlates(page, '.book-end', 3, `switched to ${theme} end-of-book`);
+        await assertFullPlates(page, '.book-end', 3, theme, `switched to ${theme} end-of-book`);
       }
       assert.deepEqual(errors, [], `switch end-of-book errors: ${errors.join(' | ')}`);
     } finally {
@@ -285,10 +285,10 @@ try {
     {
       const { ctx, page, errors } = await openFresh('proof', '#sources', { ready: '.page.sources .pp-row' });
       try {
-        await assertFullPlates(page, '.page.sources', 1, 'proof sources');
+        await assertFullPlates(page, '.page.sources', 1, 'proof', 'proof sources');
         for (const theme of LAZY_THEMES) {
           await switchTheme(page, theme);
-          await assertFullPlates(page, '.page.sources', 1, `switched to ${theme} sources`);
+          await assertFullPlates(page, '.page.sources', 1, theme, `switched to ${theme} sources`);
         }
         assert.deepEqual(errors, [], `switch Sources errors: ${errors.join(' | ')}`);
       } finally { await ctx.close(); }
@@ -298,7 +298,7 @@ try {
       const { ctx, page, errors } = await openFresh('proof', `#studio/${msId}/01`, { ready: '.writing-page .cm-content' });
       try {
         await page.keyboard.press('Alt+s');
-        await page.waitForSelector('.pp:not([hidden]) .pp-row', { timeout: patient(15000) });
+        await page.waitForSelector('.src-panel:not([hidden]) .pp-row', { timeout: patient(15000) });
         for (const theme of LAZY_THEMES) {
           await switchTheme(page, theme);
           await page.waitForSelector('.writing-page .cm-content', { timeout: patient(10000) });
