@@ -33,7 +33,8 @@ async function begin() {
   const { nodes, edges } = graph, N = nodes.length;
   // ---------- what there is ----------
   const deg = new Float32Array(N), tied = nodes.map(() => []);
-  edges.forEach((e, k) => { if (e.source === e.target) return; deg[e.source]++; deg[e.target]++; tied[e.source].push(k); tied[e.target].push(k); });
+  // A tie nobody made (a note says another's name) counts for less than a link: in how large a note is, and in how it pulls.
+  edges.forEach((e, k) => { if (e.source === e.target) return; const w = e.kind === 'mentions' ? 0.35 : 1; deg[e.source] += w; deg[e.target] += w; tied[e.source].push(k); tied[e.target].push(k); });
   const { lands, landOf } = readLands(nodes, graph.lands || []);
   const size = new Float32Array(N), weight = new Float32Array(N), rank = new Float32Array(N);
   nodes.forEach((n, i) => {
@@ -131,7 +132,9 @@ async function begin() {
     const { source: a, target: b } = e;
     if (a === b) return;
     const same = landOf[a] === landOf[b], home = same || topOf(landOf[a]) === topOf(landOf[b]);
-    const pull = 1 / Math.min(deg[a], deg[b]);
+    // What a note only says does not move it out of its land: that would be the end of the lands.
+    if (e.kind === 'mentions' && !same) return;
+    const pull = (e.kind === 'mentions' ? 0.3 : 1) / Math.max(1, Math.min(deg[a], deg[b]));
     links.push(a, b, same ? 0.34 * pull : home ? 0.045 * pull : 0.012 * pull, (same ? 26 : home ? 60 : 110) + size[a] + size[b]);
   });
   const worker = new Worker(new URL('./sim.js', import.meta.url));
@@ -230,13 +233,15 @@ async function begin() {
       top.set(landOf[i] < 0 ? look.soft : of[topOf(landOf[i])], 3 * i);
     }
     const many = new Map();
-    for (const e of edges) { const k = topOf(landOf[e.source]); if (k === topOf(landOf[e.target])) many.set(k, (many.get(k) || 0) + 1); }
-    const real = edges.filter(e => e.source !== e.target), E = real.length, ends = new Int32Array(E * 2), way = new Float32Array(E * 4), from = new Float32Array(E * 3), into = new Float32Array(E * 3);
+    const pairOf = e => { const a = topOf(landOf[e.source]), b = topOf(landOf[e.target]); return a === b ? a : Math.min(a, b) + ' ' + Math.max(a, b); };
+    for (const e of edges) many.set(pairOf(e), (many.get(pairOf(e)) || 0) + 1);
+    const real = edges.filter(e => e.source !== e.target), E = real.length, ends = new Int32Array(E * 4), way = new Float32Array(E * 4), from = new Float32Array(E * 3), into = new Float32Array(E * 3);
     real.forEach((e, k) => {
       const a = e.source, b = e.target, far = topOf(landOf[a]) !== topOf(landOf[b]), guessed = e.kind === 'mentions' || e.kind === 'echoes' || e.kind === 'inferred' || e.kind === 'bridges';
-      ends.set([a, b], 2 * k);
+      // a way from one land to another goes by the strait between the two, together with all the others
+      ends.set(far ? [a, b, N + topOf(landOf[a]), N + topOf(landOf[b])] : [a, b, -1, -1], 4 * k);
       // all ways between two lands bend to the same side
-      way.set([far ? 0.10 * (topOf(landOf[a]) < topOf(landOf[b]) ? 1 : -1) : 0.035 * (k % 2 ? 1 : -1), far ? 1.25 : 0.95, guessed ? 2 : far ? 1 : 0, (1 / Math.sqrt(1 + Math.max(deg[a], deg[b]) / 45)) * (far ? 1 : Math.min(1, (320 / many.get(topOf(landOf[a]))) ** 0.45))], 4 * k);
+      way.set([far ? 0.10 * (topOf(landOf[a]) < topOf(landOf[b]) ? 1 : -1) : 0.035 * (k % 2 ? 1 : -1), far ? 1.25 : 0.95, guessed ? 2 : far ? 1 : 0, (1 / Math.sqrt(1 + Math.max(deg[a], deg[b]) / 45)) * Math.min(1, ((far ? 40 : 320) / many.get(pairOf(e))) ** 0.45)], 4 * k);
       from.set(mix(colour(a), look.ink, 0.2), 3 * k); into.set(mix(colour(b), look.ink, 0.2), 3 * k);
     });
     draw.set({ how, tint: col, top, ends, way, from, to: into });
@@ -481,8 +486,8 @@ async function begin() {
       for (const c of lands[k].kids) lands[k].there = Math.max(lands[k].there, lands[c].there);
     }
     const n = near(), f = focus();
-    draw.frame({ at: drawAt, seen: marks, cam, w: W, h: H, dpr, dim: dimNow, time: clock, focus: f, near: n, any: f >= 0 && !still.matches ? dimNow : 0, thin: clamp(0.55 + cam.k * 0.5, 0.6, 1.25) });
-    titlesMove = names.frame({ at: drawAt, cam, near: n, lit, seen, dim: dimNow, focus: f, hoverLand, dt, tint, n0: N, keep: wayBox ? [wayBox] : [], notes: arranged ? arranged.notesForFrame(tint) : [] });
+    draw.frame({ at: drawAt, seen: marks, cam, w: W, h: H, dpr, dim: dimNow, time: clock, focus: f, near: n, any: f >= 0 && !still.matches ? dimNow : 0, many: f >= 0 ? tied[f].length * (look.night ? 1 : 2.5) : 1, thin: clamp(0.55 + cam.k * 0.5, 0.6, 1.25) });
+    titlesMove = names.frame({ at: drawAt, cam, near: n, lit, seen, dim: dimNow, focus: f, hoverLand, dt, tint, n0: N, keep: wayBox ? [wayBox] : [], close: f >= 0 && tied[f].length <= 14 ? tied[f].map(k => (edges[k].source === f ? edges[k].target : edges[k].source)) : [], notes: arranged ? arranged.notesForFrame(tint) : [] });
     crumbs();
     app?.frame?.();
     placeWay();
