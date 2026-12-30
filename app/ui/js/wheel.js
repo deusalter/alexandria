@@ -5,21 +5,27 @@
 export function makeWheelKind() {
   let lastAt = -1e4;
   let lastTrackpadAt = -1e4;
+  let lastAbsY = 0;
   let trackpad = false;
 
   return function wheelKind(e, now = performance.now()) {
     if (e.ctrlKey) return 'pinch';
     const gap = now - lastAt;
-    if (gap >= 360) trackpad = false;
+    if (gap >= 360) {
+      trackpad = false;
+      lastAbsY = 0;
+    }
 
     if (e.deltaMode !== 0) {
       lastAt = now;
+      lastAbsY = Math.abs(e.deltaY || 0);
       trackpad = false;
       return 'wheel';
     }
 
     const dx = e.deltaX || 0;
     const dy = e.deltaY || 0;
+    const absY = Math.abs(dy);
     const wdx = typeof e.wheelDeltaX === 'number' ? e.wheelDeltaX : 0;
     const wdy = typeof e.wheelDeltaY === 'number' ? e.wheelDeltaY : 0;
 
@@ -31,6 +37,7 @@ export function makeWheelKind() {
     if (dx !== 0) {
       const horizNotch = dy === 0 && hasWdx && Math.abs(wdx) % 120 === 0 && Math.abs(wdx + 3 * dx) > 3;
       lastAt = now;
+      lastAbsY = absY;
       if (horizNotch) {
         trackpad = false;
         return 'wheel';
@@ -49,18 +56,20 @@ export function makeWheelKind() {
       } else if (padRatio && !notch120) {
         kind = 'trackpad';
       } else if (notch120 && padRatio) {
-        // Exact overlap (deltaY = 40/80/120 with wheelDeltaY = -120/-240/-360): timing decides.
-        kind = (trackpad && gap < 180) || gap < 45 ? 'trackpad' : 'wheel';
+        // Exact overlap (deltaY = 40/80/120 with wheelDeltaY = -120/-240/-360): timing and delta stability decide.
+        kind = (trackpad && gap < 220) || gap < 120 || (lastAbsY > 0 && absY !== lastAbsY) ? 'trackpad' : 'wheel';
       } else {
-        kind = (trackpad && gap < 220) || gap < 45 || Math.abs(dy) < 40 ? 'trackpad' : 'wheel';
+        kind = (trackpad && gap < 220) || gap < 120 || absY < 40 ? 'trackpad' : 'wheel';
       }
     } else {
-      const absY = Math.abs(dy);
       const recentPad = trackpad && (now - lastTrackpadAt < 260);
-      kind = (recentPad || gap < 45 || absY < 40 || !Number.isInteger(dy)) ? 'trackpad' : 'wheel';
+      kind = (recentPad || gap < 120 || absY < 40 || !Number.isInteger(dy) || (lastAbsY > 0 && absY !== lastAbsY))
+        ? 'trackpad'
+        : 'wheel';
     }
 
     lastAt = now;
+    lastAbsY = absY;
     if (kind === 'trackpad') {
       trackpad = true;
       lastTrackpadAt = now;
