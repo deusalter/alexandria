@@ -9,6 +9,7 @@ import { anchor, locate, reworded, runs } from '../../ui/desk/passage.js';
 import { closed, given, HELD, placesOf, struck } from '../../ui/desk/withheld.js';
 import { hiddenIn } from '../../ui/studio/picture.js';
 import { getDraft } from './draft.mjs';
+import { safeRejectedForChapter } from '../team/rejected.mjs';
 import { assertManuscriptId, formatChapterId, formatChapterKey, manuscriptDir, manuscriptMetaPath, withManuscriptLock } from './paths.mjs';
 
 const PIECE = 7000, AT_ONCE = 2, PATIENCE = 240_000, LONGEST = 1500, STATES = new Set(['open', 'taken', 'left']), PASSING = new Set(['empty', 'broke_off']), IN_A_ROW = 5;
@@ -133,24 +134,13 @@ export async function askForSuggestions(archiveDir, id, { agent: rawAgent, ask, 
         const s = { id: idOf(nextNo(list)), agent, date: at, asked: ask, chapter: j.c.n, kind: p.kind, before: p.before, words: p.words, after: p.after, instead: p.instead, why: p.why, at: p.at, state: 'open' }; list.push(s); return { s, gone: gone.map((o) => o.id) };
       }); added++; tell('suggestion', { suggestion: s, gone });
     };
-    const priorSuggestions = (await read(archiveDir, id)).list;
-    const rejectedFor = (j) => {
-      const out = [];
-      for (const s of [...priorSuggestions].reverse()) {
-        if (out.length >= 4) break;
-        if (s.state !== 'left' || s.chapter !== j.c.n) continue;
-        const at = locate(j.text, s);
-        if (at < j.from || at + s.words.length > j.to) continue;
-        if (j.open.slice(at, at + s.words.length).includes('\0')) continue;
-        const w = given(s.words).replace(/\s+/g, ' ').trim().slice(0, 120);
-        const ins = given(s.instead).replace(/\s+/g, ' ').trim().slice(0, 120);
-        if (!w || !ins) continue;
-        out.push(`"${w}" -> "${ins}"${s.why ? ` (${tidy(given(s.why), 80)})` : ''}`);
-      }
-      return out;
-    };
     const one = async (j) => {
-      const rejected = rejectedFor(j);
+      const rejected = (await safeRejectedForChapter(archiveDir, id, j.c.n, {
+        max: 4,
+        includeAsked: false,
+        span: [j.from, j.to],
+        rawChap: j.text,
+      }).catch(() => [])).map((x) => x.text);
       const prompt = promptFor({ agent, ask, title: given(manuscript.title), chapter: given(j.c.title), text: j.item.text, before: j.before, after: j.after, rejected }); let last = Promise.resolve(), wrong = null, said = false;
       // It may read for minutes: what you have closed since it began does not go out.
       const now = await previewOutbound(archiveDir, { agent, prompt: ask, place: 'studio', contextItems: [j.item] }); if (now.excluded.length || !now.allowed) { shut = now.excluded[0]?.reason || now.blockedReason || shut; left++; return; } await assertAgentAllowedOnArchive(archiveDir, agent); went++;

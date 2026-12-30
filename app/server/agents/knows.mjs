@@ -18,8 +18,6 @@ import { displayBook, displayChapter } from '../book-title.mjs';
 import { STOP_WORDS } from '../connections/text-utils.mjs';
 import { atomicWriteJson, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 import { inspectOwnPlansDir } from '../manuscripts/chapter-ties.mjs';
-import { getDraft } from '../manuscripts/draft.mjs';
-import { formatChapterKey } from '../manuscripts/paths.mjs';
 import { closedNames, withoutNames } from '../memory/closed-names.mjs';
 import { pointedAtNow, stillQuoted, tellsWithheld } from '../memory/as-given.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
@@ -34,7 +32,7 @@ import { studioNotes } from '../notes/store.mjs';
 import { askedFor, findPassages } from '../search.mjs';
 import { anchorPlaces, bookWords, notePlace } from '../passage-blocks.mjs';
 import { inFolders, novelOf } from '../team/novel.mjs';
-import { standsOpen } from '../team/since.mjs';
+import { safeRejectedForChapter } from '../team/rejected.mjs';
 import { AGENT_DISPLAY_NAME } from './cli.mjs';
 import { draftAsBook, draftNear } from './draft-near.mjs';
 import { given } from '../../ui/desk/withheld.js';
@@ -1587,67 +1585,21 @@ async function loadStudioNamedNotes(archiveDir, { texts, exclusions, archiveMap,
   return { notes, chars };
 }
 
-async function loadStudioRejectedChanges(archiveDir, { msId, chapNum, chapterId, budget }) {
+async function loadStudioRejectedChanges(archiveDir, { msId, chapNum, chapterId, leftOutSet, budget }) {
   if (!chapNum || !chapterId || budget <= 120) return { items: [], chars: 0 };
-  const draft = await getDraft(archiveDir, msId).catch(() => null);
-  const rawChap = draft?.texts?.[formatChapterKey(chapNum)]?.text || '';
-  if (!rawChap) return { items: [], chars: 0 };
-  const out = [];
-  const seen = new Set();
+  const list = await safeRejectedForChapter(archiveDir, msId, chapNum, {
+    max: 4,
+    includeAsked: true,
+    leftOutSet,
+  }).catch(() => []);
+  const items = [];
   let chars = 0;
-
-  const pushEntry = (entry, rawWhy, label) => {
-    if (out.length >= 4) return;
-    // Privacy guard: only include rejected edits whose original words STILL stand open in the live chapter!
-    if (standsOpen(rawChap, entry) < 0) return;
-    const w = given(String(entry?.words || '')).replace(/\s+/g, ' ').trim();
-    const ins = given(String(entry?.instead || '')).replace(/\s+/g, ' ').trim();
-    if (!w || !ins) return;
-    const key = `${w}\0${ins}`;
-    if (seen.has(key)) return;
-    const why = given(String(rawWhy || '')).replace(/\s+/g, ' ').trim();
-    const text = `"${clipText(w, 100)}" -> "${clipText(ins, 100)}" (${why ? clipText(why, 70) + '; ' : ''}${label})`;
-    if (chars + text.length > budget && out.length > 0) return;
-    seen.add(key);
-    chars += text.length;
-    out.push({
-      ref: chapterId,
-      manuscriptId: msId,
-      kind: 'chapter',
-      title: `Rejected change (${chapterId})`,
-      text,
-    });
-  };
-
-  // 1. Rejected suggestions from suggestions.json (`state === 'left'`)
-  const sugList = await readJsonIfExists(safeResolve(archiveDir, 'manuscripts', msId, 'suggestions.json'), []);
-  if (Array.isArray(sugList)) {
-    for (const s of [...sugList].reverse()) {
-      if (s && s.state === 'left' && Number(s.chapter) === Number(chapNum)) {
-        pushEntry(s, s.why, 'rejected');
-      }
-    }
+  for (const it of list) {
+    if (chars + it.text.length > budget && items.length > 0) break;
+    chars += it.text.length;
+    items.push(it);
   }
-
-  // 2. Stepped-back or left changes from asked/*.json (`state === 'back' | 'left'`)
-  const askedDir = safeResolve(archiveDir, 'manuscripts', msId, 'asked');
-  const files = (await fs.readdir(askedDir).catch(() => []))
-    .filter((f) => /^a-\d+\.json$/.test(f))
-    .sort()
-    .reverse()
-    .slice(0, 12);
-  for (const f of files) {
-    if (out.length >= 4) break;
-    const rec = await readJsonIfExists(safeResolve(askedDir, f), null).catch(() => null);
-    if (!rec || !Array.isArray(rec.changes)) continue;
-    for (const c of [...rec.changes].reverse()) {
-      if (c && Number(c.n) === Number(chapNum) && (c.state === 'back' || c.state === 'left')) {
-        pushEntry(c, c.why, c.state === 'back' ? 'taken back by writer' : 'left by writer');
-      }
-    }
-  }
-
-  return { items: out, chars };
+  return { items, chars };
 }
 
 // ---------- Main unified context gatherer ----------
@@ -2008,6 +1960,7 @@ export async function gatherContext(
           msId,
           chapNum,
           chapterId,
+          leftOutSet,
           budget: Math.min(900, rejRoom),
         });
         rejectedChanges = resRej.items;

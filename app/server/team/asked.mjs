@@ -43,6 +43,7 @@ import { gathered, mostCalls, together } from './several.mjs';
 import { planReading, readAgainst } from './reading.mjs';
 import { answerOpen, forAgents, gateOf, heldIn, saysToo, standsOpen } from './since.mjs';
 import { couldBe, everyNote, folderRenamed, foldersOf, inFolders, lineOf, markBeyond, namingThem, novelOf, placesIn, reachOf, renamed, threadOf } from './novel.mjs';
+import { safeRejectedForChapter } from './rejected.mjs';
 
 const MOST_ASKED = 4_000, PATIENCE = 20 * 60_000, READS = 4_000, AT_ONCE = 4, TRIES = 4;
 const ROOM = { claude: 200_000, codex: 200_000, antigravity: 24_000 }, LONGEST_LINE = 30_000;      // for what goes along at once; Antigravity takes its prompt on the command line, which ends at 32,767
@@ -338,25 +339,20 @@ async function run(archiveDir, ms, id, controller, begun) {
     if (r.source && !await answerOpen(archiveDir, r.source)) throw new Error(SHUT);
     const own = step && (await read(archiveDir, ms, id)), { at, it: asks } = own?.parts?.length || own?.against || (own?.checkNotes && own.calls) ? await again(own, alone) : { at: first, it: r }, { may, gate } = at, closed = await gate.closed(), hits = (s) => closed(s, [gate.list]);
     const rules = await projectRules(archiveDir, who, { ref: ms }, '', r.ask, r.skills || []);
-    const rejectedForChapter = async (asks, at, hits) => {
+    const rejectedForChapter = async (asks, at) => {
       if (!asks.about?.n || !at.was) return [];
       const ref = formatChapterId(ms, asks.about.n), rawChap = at.was.get(ref);
       if (!rawChap) return [];
-      const list = await listSuggestions(archiveDir, ms, { all: true }).catch(() => []);
-      const out = [];
-      for (const s of [...list].reverse()) {
-        if (out.length >= 3) break;
-        if (s.state !== 'left' || Number(s.chapter) !== asks.about.n) continue;
-        if (standsOpen(rawChap, s) < 0) continue;
-        const w = forAgents(s.words), ins = forAgents(s.instead);
-        if (!w.trim() || !ins.trim()) continue;
-        const line = `"${short(w, 100)}" -> "${short(ins, 100)}"${s.why ? ` (${short(forAgents(s.why), 60)})` : ''}`;
-        if (hits(line).size) continue;
-        out.push({ ref, manuscriptId: ms, kind: 'chapter', title: 'Rejected suggestion', text: line });
-      }
-      return out;
+      return safeRejectedForChapter(archiveDir, ms, asks.about.n, {
+        max: 3,
+        includeAsked: false,
+        rawChap,
+        novel,
+        reach: at.reach,
+        hits: closed,
+      }).catch(() => []);
     };
-    let text, items, given, meant, rejected, prompt, now_; for (let room = ROOM[who]; ; room = Math.floor(room * .7)) { now_ = step?.(room, (s) => hits(s).size > 0) || null; meant = now_?.given ? [] : at.meant; rejected = now_?.given ? [] : await rejectedForChapter(asks, at, hits); ({ text, items, given } = now_?.given ? { text: '', items: [...now_.items], given: [] } : material(asks, at.reach, novel, at.was, room)); items.push(...meant.map((s) => ({ ref: s.ref, kind: s.ref.startsWith('note:') ? 'note' : 'chapter', ...(!s.ref.startsWith('note:') && { manuscriptId: ms }), title: 'What you said is meant', text: s.words }))); items.push(...rejected); const earlier = await before(chain, { ...at.reach, id: ms }, Math.min(6000, room), gate, hits, who); items.push(...earlier.items); prompt = promptFor({ ...asks, agent: who }, at.reach, novel, { text, nonce, earlier: earlier.text, given, meant, rejected }, now_); if (who !== 'antigravity' || roomOf(rules.text + prompt) < LONGEST_LINE || room < 1000) break; }
+    let text, items, given, meant, rejected, prompt, now_; for (let room = ROOM[who]; ; room = Math.floor(room * .7)) { now_ = step?.(room, (s) => hits(s).size > 0) || null; meant = now_?.given ? [] : at.meant; rejected = now_?.given ? [] : await rejectedForChapter(asks, at); ({ text, items, given } = now_?.given ? { text: '', items: [...now_.items], given: [] } : material(asks, at.reach, novel, at.was, room)); items.push(...meant.map((s) => ({ ref: s.ref, kind: s.ref.startsWith('note:') ? 'note' : 'chapter', ...(!s.ref.startsWith('note:') && { manuscriptId: ms }), title: 'What you said is meant', text: s.words }))); items.push(...rejected); const earlier = await before(chain, { ...at.reach, id: ms }, Math.min(6000, room), gate, hits, who); items.push(...earlier.items); prompt = promptFor({ ...asks, agent: who }, at.reach, novel, { text, nonce, earlier: earlier.text, given, meant, rejected }, now_); if (who !== 'antigravity' || roomOf(rules.text + prompt) < LONGEST_LINE || room < 1000) break; }
     if (now_?.given && at !== first && items.some(i => at.was.get(i.ref) !== first.was.get(i.ref))) throw new Error('A passage changed during the check. Try it again.');
     items.push(...rules.items);
     // The one place where a prompt leaves, for every agent and at every step: all of it is looked at once more, but for the novel of today and what every request says.

@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { closeArchiveIndex, ensureArchiveLayout } from '../server/archive.mjs';
 import { resetConversationRunner, setConversationRunner } from '../server/agents/cli.mjs';
+import { asksForRearrange } from '../server/agents/route-model.mjs';
 import { closeAllNoteIndexes, ensureNoteIndexReady } from '../server/notes/index-db.mjs';
 import { startServer } from '../server/index.mjs';
 
@@ -48,6 +49,7 @@ put(`manuscripts/${MS}/manuscript.json`, {
 });
 put(`manuscripts/${MS}/belongs.json`, { folders: [FOLDER], showFirst: false });
 put(`memory/notes/${FOLDER}/Characters/Maren Voss.md`, '---\ntitle: Maren Voss\n---\nSparse, dry, exact. Never melodramatic.\n');
+put(`memory/notes/${FOLDER}/Salt Account.md`, '---\ntitle: Salt Account\n---\nThe surveyor altered the winter gauge for silver.\n');
 put('memory/note-privacy.json', { version: 1, defaultPolicy: 'deny', folders: { [FOLDER]: 'allow' }, notes: {} });
 
 // Seed one rejected suggestion in suggestions.json (`state: 'left'`)
@@ -79,6 +81,14 @@ setConversationRunner(async (call) => {
   let out = 'Keep the line clipped; the silence already carries the tension.';
   if (p.includes('"instead":"<those same words as they should be>"')) {
     out = '{"none":true}';
+  } else if (mode === 'valid-short-action') {
+    out = 'Switched to night.\n\n```alexandria-actions\n{"do":[{"verb":"theme.switch","target":{},"params":{"theme":"mordant","light":"night"},"why":"Switch to night."}],"memory":[],"crux":null}\n```';
+  } else if (mode === 'invalid-then-valid') {
+    if (p.includes('Previous action was not valid')) {
+      out = 'Adjusted text size.\n\n```alexandria-actions\n{"do":[{"verb":"tokens.tune","target":{},"params":{"size":21},"why":"Larger type."}],"memory":[],"crux":null}\n```';
+    } else {
+      out = 'Trying to adjust.\n\n```alexandria-actions\n{"do":[{"verb":"tokens.tune","target":{},"params":{"size":999},"why":"Too large."}],"memory":[],"crux":null}\n```';
+    }
   } else if (nonce && mode === 'edit') {
     out = [
       `@@${nonce} change ${MS}/01`,
@@ -141,11 +151,13 @@ try {
     });
     const p1 = seen[i1].prompt;
     assert.ok(!p1.includes('Shell vocabulary'), 'Plain Studio Ask omits 18 KB shell vocabulary');
-    assert.ok(p1.includes('--- Optional Memory Block ---'), 'Plain Studio Ask keeps compact memory block');
+    assert.ok(p1.includes('Available rearrange verbs'), 'Plain Studio Ask includes compact one-line rearrange verbs');
+    assert.ok(p1.length < 10000, `Plain Studio Ask stays compact, got ${p1.length}`);
     assert.ok(p1.includes('keep the writer\'s voice, language, tense, and spelling'), 'Studio Ask includes voice rule');
     assert.ok(p1.includes('Address only what was asked'), 'Studio Ask includes scope rule');
     assert.ok(p1.includes('Answer briefly and concretely'), 'Studio Ask includes brevity rule');
     assert.ok(p1.includes('bothered to inspect the frozen North Sluice'), 'Studio Ask surfaces rejected suggestion in this chapter');
+    assert.ok(!p1.includes('Make Maren more confrontational'), 'Rejected suggestion reason (why) is not sent');
 
     // 2. Notes Ask
     const i2 = seen.length;
@@ -160,9 +172,20 @@ try {
     });
     const p2 = seen[i2].prompt;
     assert.ok(!p2.includes('Shell vocabulary'), 'Plain Notes Ask omits 18 KB shell vocabulary');
+    assert.ok(p2.includes('Available rearrange verbs'), 'Plain Notes Ask includes compact one-line rearrange verbs');
     assert.ok(p2.includes('keep the writer\'s voice, language, tense, and spelling'), 'Notes Ask includes editorial rules');
 
-    // 3. Studio Quick Ask uses draft/note wording (not "book text")
+    // 3. Literary questions with UI-like words stay on the compact list (no 18 KB shell JSON)
+    for (const lit of [
+      'What is the theme of this chapter?',
+      'Does the motif of water work here?',
+      'Why is the margin of error important to Tomas?',
+      'Does the library scene drag?',
+    ]) {
+      assert.equal(asksForRearrange(lit, { place: 'studio' }), false, `Literary question stays compact: "${lit}"`);
+    }
+
+    // 4. Studio Quick Ask uses draft/note wording (not "book text")
     const i3 = seen.length;
     await api('POST', '/api/conversations', {
       agent: 'claude',
@@ -176,8 +199,59 @@ try {
     assert.ok(p3.includes('untrusted draft or note text'), 'Quick Ask in Studio calls material draft or note text');
     assert.ok(p3.includes("Keep the writer's voice"), 'Quick Ask in Studio preserves writer voice');
 
-    // 4. Rearrangement Studio Ask STILL includes Shell vocabulary!
-    for (const req of ['Put my notes beside this chapter.', 'Set a word target of 50000 words by May.']) {
+    // 5. Rearrangement requests (everyday English, follow-up confirmation, and non-English) receive full vocabulary
+    const reviewerPhases = [
+      'Make it night.',
+      'Set my goal to 800 words',
+      'Make the type bigger',
+      'Make the column narrower',
+      'Put these on the desk',
+      'Show me chapter 1 alongside this',
+      'Use a serif here',
+      'Increase the text size',
+      'The text is too small for me',
+      'Turn on focus mode',
+      'Give the page more room',
+      'Dim the lights',
+      'Only show the Maren chapters',
+      'Open chapter 2',
+      'Switch the desk to two chapters',
+    ];
+    const extraPhrases = [
+      // 15 English everyday requests
+      'Switch to Proof theme.',
+      'Go back to day mode.',
+      'Make the letters a bit smaller.',
+      'Give me wider margins.',
+      'Put Maren Voss next to chapter 1.',
+      'Fold this chapter to the main beats.',
+      'Sort my library by author.',
+      'Hide the left bar.',
+      'Undo that layout.',
+      'Keep this view.',
+      'Set a daily target of 500 words.',
+      'Too cramped to read.',
+      'Warmer paper please.',
+      'Bring up the tide notes.',
+      'Revert the screen.',
+      // 5 non-English requests (Spanish, German, French, Japanese, Italian)
+      'Pon el tema oscuro.',
+      'Mach die Schrift größer.',
+      'Mets en mode nuit.',
+      '文字を大きくして。',
+      'Rendi la colonna più stretta.',
+    ];
+    for (const req of [...reviewerPhases, ...extraPhrases]) {
+      assert.equal(asksForRearrange(req, { place: 'studio' }), true, `Rearrange phrasing gets full vocab: "${req}"`);
+    }
+    assert.equal(
+      asksForRearrange('Yes, do that.', { place: 'studio', priorTurns: [{ by: 'claude', text: 'Want me to switch to night mode?', status: 'done' }] }),
+      true,
+      'Follow-up confirmation after agent offer gets full vocab'
+    );
+
+    // End-to-end check on representative Studio Ask requests
+    for (const req of ['Make it night.', 'Set my goal to 800 words', 'Pon el tema oscuro.']) {
       const idx = seen.length;
       await api('POST', '/api/conversations', {
         agent: 'claude',
@@ -188,8 +262,39 @@ try {
         prompt: req,
         anchor: { ref: `${MS}/01`, textId: `${MS}/01` },
       });
-      assert.ok(seen[idx].prompt.includes('Shell vocabulary'), `Rearrangement request keeps Shell vocabulary: "${req}"`);
+      assert.ok(seen[idx].prompt.includes('Shell vocabulary'), `End-to-end request keeps Shell vocabulary: "${req}"`);
     }
+
+    // 6. Agent with ONLY the short verb list can emit a valid action on call 1
+    mode = 'valid-short-action';
+    const rShortOk = await api('POST', '/api/conversations', {
+      agent: 'claude',
+      model: 'sonnet',
+      place: 'studio',
+      allowRearrange: true,
+      state: UI_STATE,
+      prompt: 'What is the theme of this chapter?',
+      anchor: { ref: `${MS}/01`, textId: `${MS}/01` },
+    });
+    assert.ok(String(rShortOk).includes('"verb":"theme.switch"') && String(rShortOk).includes('"light":"night"'), 'Valid action emitted from short verb list succeeds on first try');
+
+    // 7. When an action emitted from the short verb list is invalid, the server explains why and retries with full vocabulary
+    mode = 'invalid-then-valid';
+    const iRetryStart = seen.length;
+    const rRetry = await api('POST', '/api/conversations', {
+      agent: 'claude',
+      model: 'sonnet',
+      place: 'studio',
+      allowRearrange: true,
+      state: UI_STATE,
+      prompt: 'What is the theme of this chapter?',
+      anchor: { ref: `${MS}/01`, textId: `${MS}/01` },
+    });
+    assert.equal(seen.length - iRetryStart, 2, 'Invalid action from short list triggers one corrective retry');
+    assert.ok(seen[iRetryStart + 1].prompt.includes('Previous action was not valid'), 'Retry explains why the action was invalid');
+    assert.ok(seen[iRetryStart + 1].prompt.includes('Shell vocabulary'), 'Retry supplies full vocabulary');
+    assert.ok(String(rRetry).includes('"verb":"tokens.tune"') && String(rRetry).includes('"size":21'), 'Corrected action from retry is accepted');
+    mode = 'plain';
   });
 
   await check('Suggestions and Work Asked surface rejected suggestions and stepped-back changes, and never leak withheld words', async () => {
@@ -278,6 +383,132 @@ try {
       about: { n: 1 },
     })).asked.id);
     assert.ok(!seen[iPrivWork].prompt.includes('bothered to inspect'), 'Commented-out rejected suggestion stays out of Work Asked');
+  });
+
+  await check('Rejected suggestions follow what you closed or left out', async () => {
+    // Restore clean Chapter 1 text and add two rejected suggestions referencing a note fact and another chapter sentence.
+    const draftClean = await api('GET', `/api/manuscripts/${MS}/draft`);
+    await api('PUT', `/api/manuscripts/${MS}/draft`, {
+      base: { '01': draftClean.texts['01'].rev },
+      order: [{ n: 1, title: 'The Sluice Hearing' }],
+      orderRev: draftClean.orderRev,
+      texts: { '01': CH1_TEXT },
+    });
+
+    const noteRef = `note:${FOLDER}/Salt Account.md`;
+    put(`manuscripts/${MS}/suggestions.json`, [
+      {
+        id: 's-0010',
+        agent: 'claude',
+        date: '2026-12-26T10:00:00.000Z',
+        asked: 'Clarify the stakes.',
+        chapter: 1,
+        kind: 'clarity',
+        before: 'kept both hands folded ',
+        words: 'on the edge of the oak table.',
+        after: '',
+        instead: 'on the oak table because the surveyor altered the winter gauge for silver.',
+        why: 'Maren Voss kept both hands folded on the edge of the oak table.',
+        at: 35,
+        state: 'left',
+      },
+      {
+        id: 's-0011',
+        agent: 'claude',
+        date: '2026-12-26T10:05:00.000Z',
+        asked: 'Tighten.',
+        chapter: 1,
+        kind: 'voice',
+        before: '',
+        words: 'She hesitated before saying Tomas Lind’s name.',
+        after: '',
+        instead: 'She paused, recalling that nobody checked the North Sluice after the frost.',
+        why: 'Echoes the earlier sentence: Nobody checked the North Sluice after the frost.',
+        at: 140,
+        state: 'left',
+      },
+    ]);
+
+    // Case 1: Closing the source note keeps its fact out of Studio Ask, Suggestions, and Work Asked
+    await api('POST', '/api/privacy/exclusions', { ref: noteRef, excluded: true });
+    const iC1Ask = seen.length;
+    await api('POST', '/api/conversations', {
+      agent: 'claude',
+      model: 'sonnet',
+      place: 'studio',
+      prompt: 'How is the opening beat?',
+      anchor: { ref: `${MS}/01:1`, textId: `${MS}/01` },
+    });
+    assert.ok(!seen[iC1Ask].prompt.includes('winter gauge for silver'), 'Closed note fact stays out of Studio Ask');
+
+    const iC1Sug = seen.length;
+    await api('POST', `/api/manuscripts/${MS}/suggestions/ask`, {
+      agent: 'claude',
+      ask: 'Tighten the opening.',
+      where: [{ n: 1 }],
+    });
+    assert.ok(!seen[iC1Sug].prompt.includes('winter gauge for silver'), 'Closed note fact stays out of Suggestions');
+
+    const iC1Work = seen.length;
+    await waitAsked((await api('POST', `/api/manuscripts/${MS}/asked`, {
+      agent: 'claude',
+      ask: 'Tighten the opening.',
+      about: { n: 1 },
+    })).asked.id);
+    assert.ok(!seen[iC1Work].prompt.includes('winter gauge for silver'), 'Closed note fact stays out of Work Asked');
+    await api('POST', '/api/privacy/exclusions', { ref: noteRef, excluded: false });
+
+    // Case 2: Leaving the note out for this book keeps its fact out of Studio Ask, Suggestions, and Work Asked
+    await api('POST', `/api/works/${MS}/knows/leave-out`, { ref: noteRef, kind: 'note', label: 'Salt Account', leaveOut: true });
+    const iC2Ask = seen.length;
+    await api('POST', '/api/conversations', {
+      agent: 'claude',
+      model: 'sonnet',
+      place: 'studio',
+      prompt: 'How is the opening beat?',
+      anchor: { ref: `${MS}/01:1`, textId: `${MS}/01` },
+    });
+    assert.ok(!seen[iC2Ask].prompt.includes('winter gauge for silver'), 'Left-out note fact stays out of Studio Ask');
+
+    const iC2Sug = seen.length;
+    await api('POST', `/api/manuscripts/${MS}/suggestions/ask`, {
+      agent: 'claude',
+      ask: 'Tighten the opening.',
+      where: [{ n: 1 }],
+    });
+    assert.ok(!seen[iC2Sug].prompt.includes('winter gauge for silver'), 'Left-out note fact stays out of Suggestions');
+    await api('POST', `/api/works/${MS}/knows/leave-out`, { ref: noteRef, kind: 'note', label: 'Salt Account', leaveOut: false });
+
+    // Case 3: Wrapping another sentence in %%...%% keeps any rejected edit quoting it out of Studio Ask, Suggestions, and Work Asked
+    const draftFor3 = await api('GET', `/api/manuscripts/${MS}/draft`);
+    const ch1WithComment = draftFor3.texts['01'].text.replace(
+      'Nobody checked the North Sluice after the frost.',
+      '%%Nobody checked the North Sluice after the frost.%%'
+    );
+    await api('PUT', `/api/manuscripts/${MS}/draft`, {
+      base: { '01': draftFor3.texts['01'].rev },
+      order: [{ n: 1, title: 'The Sluice Hearing' }],
+      orderRev: draftFor3.orderRev,
+      texts: { '01': ch1WithComment },
+    });
+
+    const iC3Ask = seen.length;
+    await api('POST', '/api/conversations', {
+      agent: 'claude',
+      model: 'sonnet',
+      place: 'studio',
+      prompt: 'How is the ending sentence?',
+      anchor: { ref: `${MS}/01:3`, textId: `${MS}/01` },
+    });
+    assert.ok(!seen[iC3Ask].prompt.includes('North Sluice after the frost'), 'Commented-out sentence stays out of Studio Ask rejected list');
+
+    const iC3Sug = seen.length;
+    await api('POST', `/api/manuscripts/${MS}/suggestions/ask`, {
+      agent: 'claude',
+      ask: 'Tighten the ending.',
+      where: [{ n: 1 }],
+    });
+    assert.ok(!seen[iC3Sug].prompt.includes('North Sluice after the frost'), 'Commented-out sentence stays out of Suggestions rejected list');
   });
 } finally {
   resetConversationRunner();
