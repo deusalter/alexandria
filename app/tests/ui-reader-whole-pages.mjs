@@ -504,7 +504,7 @@ await check('Printed page numbers are a choice in Type, off by default, and neve
   await p.click('.type-line [data-k="printPages"]');
   equal(await p.locator('.type-line [data-k="printPages"]').getAttribute('aria-pressed'), 'true', 'Print pages turned on');
   await p.keyboard.press('Escape');
-  await p.waitForFunction(() => /^p\. iii\b/.test(document.querySelector('.read-n')?.textContent || ''));
+  await p.waitForFunction(() => /^p\.\siii\b/.test(document.querySelector('.read-n')?.textContent || ''));
   await p.keyboard.press('c');
   await p.waitForSelector('.page-panel:not([hidden]) .pp-row.chapter .pp-p');
   const tocLabels = await p.locator('.pp-row.chapter .pp-p').evaluateAll((els) => els.map((e) => e.textContent));
@@ -516,7 +516,7 @@ await check('Printed page numbers are a choice in Type, off by default, and neve
   await p.fill('.goto-input', '2');
   await p.keyboard.press('Enter');
   await p.waitForFunction(() => document.querySelector('.goto-line')?.hidden && AX.state.page.id === 't-printed-2');
-  ok(/^p\. 2\b/.test(await p.textContent('.read-n')), 'Go to page in Print pages mode jumps to printed page 2');
+  ok(/^p\.\s2\b/.test(await p.textContent('.read-n')), 'Go to page in Print pages mode jumps to printed page 2');
 });
 
 await check('the Library and Reader use the same settled count after a change of port', async () => {
@@ -614,12 +614,12 @@ await check('doubled TOC entry opened in chapter 5 agrees across Reader foot, Co
     const wantPage = lib.ch5Page.toLocaleString('en-US');
     const wantLeft = String(expected.total - lib.ch5Page);
     await page.waitForFunction(({ wantPage, wantLeft }) => {
-      const callouts = document.querySelector('.cd-callouts')?.innerText || '';
+      const callouts = (document.querySelector('.cd-callouts')?.innerText || '').replace(/\u00a0/g, ' ');
       const left = document.querySelector('.cd-book-pages, .cd-book-info .cd-book-left')?.innerText || '';
       return callouts.includes(`p. ${wantPage}`) && left.includes(`${wantLeft} page`);
     }, { wantPage, wantLeft });
     const yr = await page.evaluate(() => ({
-      callouts: document.querySelector('.cd-callouts')?.innerText || '',
+      callouts: (document.querySelector('.cd-callouts')?.innerText || '').replace(/\u00a0/g, ' '),
       left: document.querySelector('.cd-book-pages, .cd-book-info .cd-book-left')?.innerText || '',
     }));
     ok(yr.callouts.includes(`p. ${wantPage}`), `${phase} Your reading evening shows exact chapter-5 page (${yr.callouts})`);

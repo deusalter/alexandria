@@ -4,6 +4,7 @@ import { h } from '../js/dom.js';
 import { toAgentsSettings, yourAgents } from '../js/yours.js';
 
 const runs = new Map(); // by the address of the piece's questions
+const noop = () => {};
 const many = (n, one) => `${n.toLocaleString('en')} ${one}${n === 1 ? '' : 's'}`;
 
 // o: { url, api, hear, store, agents: [id], agentName, say(text), rows(), columns(), filled(r, q), table(), changed(), closed() }
@@ -50,7 +51,7 @@ export function makeAsking(o) {
   // ---- asking ----
   function ask() {
     if (running() || !agent || !seen?.allowed || !seen.allowedCount) return; const list = seen.cells.filter((c) => c.allowed).map(({ rowKey, questionId }) => ({ rowKey, questionId })), ctrl = new AbortController(), name = o.agentName(agent);
-    const run = { agent, total: list.length, done: 0, found: 0, none: 0, lost: 0, why: '', left: new Set(list.map((c) => key(c.rowKey, c.questionId))), heard: () => {}, stop: () => { ctrl.abort(); over('Stopped. '); } };
+    const run = { agent, total: list.length, done: 0, found: 0, none: 0, lost: 0, why: '', left: new Set(list.map((c) => key(c.rowKey, c.questionId))), heard: noop, stop: () => { ctrl.abort(); over('Stopped. '); } };
     const over = (first = '', bad = '') => { if (running() !== run) return; runs.delete(o.url); run.heard(); o.say(bad || first + (run.found || run.none || !run.lost ? `${name} found ${run.found ? many(run.found, 'passage') : 'nothing'}${run.none && run.found ? `, and nothing for ${run.none}` : ''}.` : '') + (run.lost ? ` ${many(run.lost, 'answer')} could not be used${run.why ? ': ' + run.why : '.'}` : '') + (!first && run.lost && run.left.size ? ` ${many(run.left.size, 'cell')} ${run.left.size > 1 ? 'were' : 'was'} not asked.` : '')); };
     runs.set(o.url, run); on = false; chosen.clear(); attach(); paint(); o.closed();
     o.hear(o.url + '/table/propose', { agent: run.agent, cells: list, confirm: true }, { ctrl, otherwise: 'message', onFail: (m) => over('', m), unfinished: () => over('', 'The answer was broken off.'),
@@ -58,5 +59,5 @@ export function makeAsking(o) {
   }
   const attach = () => { const run = running(); if (run) run.heard = () => { if (!dead) { show(); o.changed(); } }; };
   attach();
-  return { get on() { return on; }, get busy() { return !!running(); }, start, stop, press, paint, el, destroy() { dead = true; clearTimeout(timer); const run = running(); if (run) run.heard = () => {}; el.remove(); } };
+  return { get on() { return on; }, get busy() { return !!running(); }, start, stop, press, paint, el, destroy() { dead = true; clearTimeout(timer); const run = running(); if (run) run.heard = noop; el.remove(); } };
 }
