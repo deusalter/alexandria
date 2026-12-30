@@ -4,6 +4,7 @@ import { dec } from './address.js';
 import { SOURCES } from './adding.js';
 import { showLastAnswer, showQuestion } from './ask.js';
 import { A, AGENTS, agentName, api, date, hasWords, isChapter, openBook } from './archive.js';
+import { estimatePageAt, headingAt, headingsOf } from './found-headings.js';
 import { emit, on } from './bus.js';
 import { commands, keyed, keyLabel } from './commands.js';
 import { h, picture, twin } from './dom.js';
@@ -100,9 +101,12 @@ function gather() {
   for (const b of theTen()) if (!A.works.some(w => w.id === b.workId || (w.title === b.title && w.author === b.author))) add({ group: 'books', name: b.title, short: b.short, under: joined([b.author, 'Ten classics']), called: b.author, hash: '#library/classics?book=' + b.name, last: true }); // their page is found by its own name, not each of them by it
   // What you marked in any book, the newest first: your note in the margin if there is one, then the words.
   for (const a of [...A.annotations].reverse()) {
-    const w = A.get(a.workId), t = a.textId ? A.get(a.textId) : null, book = w && (w.short || w.title), chapter = t && (t.title || t.label), note = paras(a.note);
-    const pg = repeatedChapterPage(w, a.textId, chapter);
-    add({ group: 'marked', name: '', under: joined([book, chapter !== (w && w.title) && chapter, pg]), hash: a.textId ? `#reader/${a.textId}?at=${a.id}` : '#library/' + a.workId, work: w, kept: a, block: a.target, chapter: t ? { id: a.textId, title: chapter || book } : null, text: [...note, ...paras(a.quote)], yours: note.length });
+    const w = A.get(a.workId), t = a.textId ? A.get(a.textId) : null, book = w && (w.short || w.title), note = paras(a.note);
+    const foundHd = w && a.textId && headingsOf(w).length ? headingAt(w, { textId: a.textId, block: a.target }) : null;
+    const foundPg = foundHd ? estimatePageAt(w, foundHd) : '';
+    const chapter = foundHd ? joined([foundHd.title, foundPg && `p.\u00a0${foundPg}`]) : (t && (t.title || t.label));
+    const pg = foundHd ? '' : repeatedChapterPage(w, a.textId, chapter);
+    add({ group: 'marked', name: '', under: joined([book, chapter !== (w && w.title) && chapter, pg]), hash: a.textId ? `#reader/${a.textId}?at=${a.id}` : '#library/' + a.workId, work: w, kept: a, block: a.target, chapter: t ? { id: a.textId, title: (foundHd?.title || chapter || book) } : null, text: [...note, ...paras(a.quote)], yours: note.length });
   }
   for (const m of A.memories) add({ group: 'notes', name: calledOf(m), also: !calledOf(m) && (m.date?.length > 10 || m.title !== longDate(m.date || iso())) && m.title, under: date(m.date), day: m.date && foldAll(longDate(m.date) + ' \n ' + m.date.slice(0, 10)), date: m.date, hash: '#human-memory/' + m.id, you: true, text: paras(m.text).map(asRead) });
   for (const s of A.summons) {
@@ -180,7 +184,10 @@ const FIRST_PART = 60, PART = 200, asked = new Map(); let wanted = false, asking
 const hitOf = x => {
   const w = A.get(x.workId) || {}, book = w.short || w.title, said = x.snippet.map(s => s[0]).join(''), it = { group: 'words', line: said.replace(/…$/, ''), hash: x.open, work: w };
   if (!x.textId) return { ...it, name: book, under: w.author || '', text: [said].filter(Boolean) }; // the book itself: what it is about says it, or who wrote it
-  const pg = repeatedChapterPage(w, x.textId, x.subtitle);
+  const foundPg = x.foundHeading
+    ? ((state.route?.surface === 'reader' && state.place?.pageLabelFor?.({ textId: x.textId, block: x.block, frac: x.frac })) || estimatePageAt(w, { textId: x.textId, frac: x.frac }) || x.pageLabel || '')
+    : '';
+  const pg = foundPg ? `p.\u00a0${foundPg}` : repeatedChapterPage(w, x.textId, x.subtitle);
   return { ...it, under: joined([book, x.subtitle !== w.title && x.subtitle, pg]), chapter: { id: x.textId, title: x.subtitle || w.title }, block: x.block, near: x.near, less: x.less, inARow: x.inARow }; // near: it answers what you typed as a question. less: one of your words is not in it
 };
 /** As the server wants it: finished words and phrases in quotes, the word that may still grow without, O'Bri and whale-sh too. */
@@ -212,10 +219,22 @@ async function chapters(words, signal) {
     titleCounts.set(tk, (titleCounts.get(tk) || 0) + 1);
   }
   const all = texts.map(t => { const w = A.get(t.workId) || {}, book = w.short || w.title, label = String(t.short || '').split(' · ').at(-1); return { t, w, book, name: label && label !== t.title && label !== book ? label + '. ' + t.title : t.title }; })
-    .filter(({ t, w, name }) => (chapterCount(w) > 1 || counts.get(t.workId) > 1) && fold(t.title) !== fold(w.title) && tells.some(x => seek(foldAll(name), x) >= 0)) // not every chapter of a book that is called so, nor its title page
+    .filter(({ t, w, name }) => (chapterCount(w) > 1 || counts.get(t.workId) > 1 || headingsOf(w).length > 1) && fold(t.title) !== fold(w.title) && tells.some(x => seek(foldAll(name), x) >= 0)) // not every chapter of a book that is called so, nor its title page
     .map(({ t, w, book, name }) => {
-      const pg = repeatedChapterPage(w, t.id, t.title, titleCounts.get(`${t.workId}\0${fold(t.title || '')}`) || 0);
-      return { group: 'chapters', name, under: joined([book, pg]), hash: '#reader/' + t.id, work: w, chapter: { id: t.id, title: t.title }, text: [], rank: nameRank(foldAll(name), tells) };
+      const foundPg = t.blockId
+        ? ((state.route?.surface === 'reader' && state.place?.pageLabelFor?.({ textId: t.id, block: t.blockId, frac: t.frac })) || estimatePageAt(w, { textId: t.id, frac: t.frac }) || t.pageLabel || '')
+        : '';
+      const pg = foundPg ? `p.\u00a0${foundPg}` : repeatedChapterPage(w, t.id, t.title, titleCounts.get(`${t.workId}\0${fold(t.title || '')}`) || 0);
+      return {
+        group: 'chapters',
+        name,
+        under: joined([book, pg]),
+        hash: t.blockId ? `#reader/${t.id}?at=${encodeURIComponent(t.blockId)}` : '#reader/' + t.id,
+        work: w,
+        chapter: { id: t.id, title: t.title },
+        text: [],
+        rank: nameRank(foldAll(name), tells),
+      };
     });
   all.sort((a, b) => !!a.work.guide - !!b.work.guide || (a.rank < 1 ? 0 : 1) - (b.rank < 1 ? 0 : 1)); all.count = all.length.toLocaleString() + (all.length === 100 ? '+' : ''); return all; // it names a hundred at most
 }
