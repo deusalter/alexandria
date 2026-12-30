@@ -140,6 +140,111 @@ try {
     await page.unroute('**/api/state');
   });
 
+  async function writeRemotePlace(textId, block, bookFrac, seqBump = 20000) {
+    const curState = JSON.parse(await fs.readFile(path.join(root, 'state.json'), 'utf8'));
+    const prevSeq = curState._rev?.[`place.${WORK_ID}`]?.seq || 0;
+    const nextSeq = Math.max(Date.now() * 1000 + seqBump, prevSeq + seqBump);
+    curState[`place.${WORK_ID}`] = { textId, block, at: 0, book: bookFrac };
+    curState._rev = {
+      ...(curState._rev || {}),
+      [`place.${WORK_ID}`]: { seq: nextSeq, at: Date.now() + 5000 },
+    };
+    await atomicWriteJson(path.join(root, 'state.json'), curState);
+    return nextSeq;
+  }
+
+  await runner.check('suspended open Reader moves softly to a newer synced place on return and never overwrites it', async () => {
+    // Open the book at Chapter 3, then leave to Library (suspends the Reader).
+    await page.evaluate((id) => { location.hash = `#reader/${id}`; }, WORK_ID);
+    await page.waitForFunction(() => window.AX?.state?.page?.flow?.place?.()?.textId === 't-harbor-3', { timeout: patient(10000) });
+    await page.evaluate(() => { location.hash = '#library'; });
+    await page.waitForSelector('.shelf, .lib-hand');
+
+    // Another computer moves the book to Chapter 1 with a newer seq.
+    await writeRemotePlace('t-harbor-1', 't-harbor-1:4', 0.12, 30000);
+    await page.waitForFunction(
+      (id) => window.AX?.store?.get?.(`place.${id}`)?.textId === 't-harbor-1',
+      WORK_ID,
+      { timeout: patient(10000) }
+    );
+
+    // Return to the suspended book -> moves softly to Chapter 1 and keeps it on disk.
+    await page.evaluate((id) => { location.hash = `#reader/${id}`; }, WORK_ID);
+    await page.waitForFunction(() => window.AX?.state?.page?.flow?.place?.()?.textId === 't-harbor-1', { timeout: patient(10000) });
+    await page.evaluate(async () => { if (window.AX?.store?.settled) await window.AX.store.settled(); });
+    const diskAfter = JSON.parse(await fs.readFile(path.join(root, 'state.json'), 'utf8'));
+    assert.equal(diskAfter[`place.${WORK_ID}`]?.textId, 't-harbor-1', 'suspended Reader kept synced place on disk');
+  });
+
+  await runner.check('open Reader you are not reading right now moves softly to a newer synced place', async () => {
+    // Book is open at Chapter 1; simulate unfocused window (not actively reading right now).
+    await page.evaluate(() => {
+      window.__origHasFocus = document.hasFocus;
+      document.hasFocus = () => false;
+    });
+    try {
+      await writeRemotePlace('t-harbor-2', 't-harbor-2:6', 0.5, 40000);
+      await page.waitForFunction(() => window.AX?.state?.page?.flow?.place?.()?.textId === 't-harbor-2', { timeout: patient(10000) });
+      await page.evaluate(async () => { if (window.AX?.store?.settled) await window.AX.store.settled(); });
+      const diskAfter = JSON.parse(await fs.readFile(path.join(root, 'state.json'), 'utf8'));
+      assert.equal(diskAfter[`place.${WORK_ID}`]?.textId, 't-harbor-2', 'unfocused Reader moved softly without clobbering disk');
+    } finally {
+      await page.evaluate(() => {
+        if (window.__origHasFocus) { document.hasFocus = window.__origHasFocus; delete window.__origHasFocus; }
+      });
+    }
+  });
+
+  await runner.check('open Reader you are actively reading stays, offers the newer place in one short line, never saves older over newer, and jumps on Go there', async () => {
+    // Book is open and focused at Chapter 2; trigger recent activity so this tab counts as actively reading.
+    await page.evaluate(() => {
+      window.__origHasFocus = document.hasFocus;
+      document.hasFocus = () => true;
+      document.dispatchEvent(new Event('pointerdown'));
+    });
+    try {
+      await writeRemotePlace('t-harbor-3', 't-harbor-3:5', 0.82, 50000);
+      await page.waitForFunction(
+        () => /Newer place in Chapter 3\./.test(document.querySelector('.foot .status')?.textContent || ''),
+        null,
+        { timeout: patient(10000) }
+      );
+      // Stays on Chapter 2 while offering the newer place.
+      const staying = await page.evaluate(() => window.AX?.state?.page?.flow?.place?.()?.textId);
+      assert.equal(staying, 't-harbor-2', 'active Reader stayed on Chapter 2');
+
+      // Leaving to Library or settling without moving must NOT overwrite Chapter 3 on disk.
+      await page.evaluate(async () => { if (window.AX?.store?.settled) await window.AX.store.settled(); });
+      const diskStill = JSON.parse(await fs.readFile(path.join(root, 'state.json'), 'utf8'));
+      assert.equal(diskStill[`place.${WORK_ID}`]?.textId, 't-harbor-3', 'older place was not saved over newer synced place');
+
+      // Clicking "Go there" moves to Chapter 3 cleanly.
+      await page.locator('.foot .status button', { hasText: 'Go there' }).click();
+      await page.waitForFunction(() => window.AX?.state?.page?.flow?.place?.()?.textId === 't-harbor-3', { timeout: patient(10000) });
+    } finally {
+      await page.evaluate(() => {
+        if (window.__origHasFocus) { document.hasFocus = window.__origHasFocus; delete window.__origHasFocus; }
+      });
+    }
+  });
+
+  await runner.check('older synced place on disk is ignored and never overwrites a newer reading place', async () => {
+    const curState = JSON.parse(await fs.readFile(path.join(root, 'state.json'), 'utf8'));
+    const newerSeq = curState._rev?.[`place.${WORK_ID}`]?.seq || Date.now() * 1000;
+    const staleState = {
+      ...curState,
+      [`place.${WORK_ID}`]: { textId: 't-harbor-1', block: 't-harbor-1:2', at: 0, book: 0.05 },
+      _rev: {
+        ...(curState._rev || {}),
+        [`place.${WORK_ID}`]: { seq: Math.max(1, newerSeq - 100000), at: Date.now() - 60000 },
+      },
+    };
+    await atomicWriteJson(path.join(root, 'state.json'), staleState);
+    await page.evaluate(async () => { await window.AX.store.refresh(); });
+    const kept = await page.evaluate((id) => window.AX?.store?.get?.(`place.${id}`)?.textId, WORK_ID);
+    assert.equal(kept, 't-harbor-3', 'older disk place did not overwrite newer in-memory place');
+  });
+
   await ctx.close();
 } finally {
   await browser.close();

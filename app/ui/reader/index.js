@@ -70,6 +70,10 @@ export function mount(host, route, ctx) {
   if (!book) { const left = ctx.empty(host); return { destroy() { left?.(); host.replaceChildren(); }, focus() { host.querySelector('a, button')?.focus(); }, show: () => false }; }
   const KEY = { place: 'place.' + book.work.id, last: 'last.' + book.work.id, marks: 'bookmarks.' + book.work.id, leaf: 'leaf.' + book.work.id, original: 'original.' + book.work.id, print: 'printPages.' + book.work.id };
   let type = fit(store.get('type', {})), printPages = !!store.get(KEY.print, false), at = null, trail = [], dead = false, suspended = false, snapEnv = '', sheetKept = 0, rested = null, named = null, asked = null, late = false;
+  const seqOf = (k) => (typeof store.seq === 'function' ? store.seq(k) : Math.round((store.when?.(k) || 0) * 1000));
+  const sameSpot = (a, b) => Boolean(a && b && a.textId === b.textId && (a.block || null) === (b.block || null) && Math.abs((a.at || 0) - (b.at || 0)) <= 12);
+  let placeSeq = seqOf(KEY.place), placeDirty = false, syncedOffer = null, syncMoving = false, offeringSync = false, resumeSync = false;
+  const SYNC_IDLE_MS = 15000;
   const visit = makeVisit({ store, work: book.work.id, place: KEY.place, last: KEY.last, all: () => all, upTo: (id) => upTo(id) });
   const opened = (id) => { if (!book.work.guide) store.set('last.reader', id); store.set(KEY.last, id); };   // the chapter you read last, in all your books and in this one
 
@@ -177,7 +181,15 @@ export function mount(host, route, ctx) {
     onReflow(P) { if (P) { bookPages?.sync(P, 'reflow'); flow.syncFolios(); } },
     onChapter(P) { notes.leaf.close(); if (flow.type.turned) ctx.closeExplain?.({ silent: true }); P.flow = flow; P.bookPages = bookPages; bookPages?.sync(P, pageTarget?.textId === P.id ? 'goto' : 'settle'); syncPrintPages({ settle: true }); setTimeout(() => { if (!dead) original?.leaves(P.col); }); setTimeout(notes.left); returns.then((r) => r?.opened(P)); quoting.then((q) => q?.opened(P)); for (const b of file ? P.chapter.blocks : []) for (const x of [b, ...(b.pageBreaks || [])]) if (x.page && x.pageLabel) leaves.set(x.page, x.pageLabel); ctx.opened?.(P); if (visit.on) late = true; else opened(P.id); if (trail.length && trail.at(-1).to !== P.id) { if (visit.on) trail.at(-1).to = P.id; else trail = []; } paint(); },
     // Reading on puts the app's bar out of the way; turning back brings it. Being put somewhere is neither.
-    onPlace(p, went) { if (!flow.type.turned) { if (p.read && at && p.book !== at.book) ctx.quiet?.(p.block != null && p.book > at.book); else if (p.block == null) ctx.quiet?.(false); } at = p; bookPages?.sync(flow.active, pageTarget?.textId === flow.active?.id ? 'goto' : 'settle'); passage.moved(went); tellPlace(); }, onTrouble: (e, again) => trouble(e, again),
+    onPlace(p, went) {
+      if (!flow.type.turned) { if (p.read && at && p.book !== at.book) ctx.quiet?.(p.block != null && p.book > at.book); else if (p.block == null) ctx.quiet?.(false); }
+      const moved = !syncMoving && !asked?.coming && Boolean(went || (at && !sameSpot(at, p)));
+      at = p;
+      bookPages?.sync(flow.active, pageTarget?.textId === flow.active?.id ? 'goto' : 'settle');
+      passage.moved(went);
+      if (moved) placeDirty = true;
+      tellPlace(null, { save: moved, forceSave: moved });
+    }, onTrouble: (e, again) => trouble(e, again),
     onTurn() { putOut(); notes.leaf.close(); ctx.closeExplain?.({ silent: true }); ctx.askOnTurn?.(); look?.close(); noteActivity(); if (flow.type.turned) away(true); },
     onSet(gone) { notes.leaf.resize(); noteActivity(); panel.resize(); look?.resize(); passage.set(gone); fitFoot(); },   // a face that came late moves the margin the panel stands on
   });
@@ -317,11 +329,11 @@ export function mount(host, route, ctx) {
     };
   }
   // counted: only the number of the page is new. You have not moved, so nothing is kept: another window may be further on by now.
-  function tellPlace(jumpedFrom = null, { counted = false } = {}) {
+  function tellPlace(jumpedFrom = null, { counted = false, save = true, forceSave = false } = {}) {
     if (!at) return; const c = book.chapter(at.textId), top = at.block == null; original?.follow(leafOf(at));
     if (scan) { at.book = original.page / original.count; for (const b of flow.active?.col.querySelectorAll('.scanned button') || []) { const yes = +b.dataset.leaf === original.page; if (yes !== b.hasAttribute('aria-current')) { b.toggleAttribute('aria-current', yes); if (yes) b.scrollIntoView({ block: 'nearest' }); } } }
     thread.style.setProperty('--at', at.book.toFixed(4));
-    if (!counted) keep();
+    if (!counted && save) keep({ force: forceSave });
     const pos = bookPages.position(flow.active);
     at.bookPage = pos.page; at.bookPages = pos.total;
     const sec = foundSectionInfo(pos, at);
@@ -430,11 +442,27 @@ export function mount(host, route, ctx) {
   }
   const closing = () => { clearTimeout(sheetKept); rested?.(); }; addEventListener('alexandria:closing', closing);   // or when the window closes: the app opens at the address
   const final = endsWith(book.chapters), atEnd = () => { const i = book.chapters.findIndex((c) => c.id === at.textId); return i > final || (i === final && at.sheet >= at.sheets); };
-  function keep() {   // at once: the window may close
+  function keep({ force = false } = {}) {   // at once: the window may close
+    if (!at || syncMoving) return;
     const it = { textId: at.textId, block: at.block, at: at.at, book: Math.round(at.book * 1e4) / 1e4, ...(!scan && atEnd() && { end: true }) };   // end: on the last page of its last chapter, or behind it
     const was = visit.on; if (visit.holds(at)) { if (!book.work.guide) store.set('visiting', { ...it, work: book.work.id, began: visit.began, sought }); return; }
+    const storeSeq = seqOf(KEY.place);
+    const hasSaved = Boolean(store.get(KEY.place, null));
+    if (!force) {
+      if (syncedOffer && syncedOffer.seq > placeSeq) return;
+      if (storeSeq > placeSeq) return;
+      if (!placeDirty && hasSaved) return;
+    }
     if (was && visit.met) trail = [];   // you have read up to it
-    if (store.get('visiting', null)) store.set('visiting', null); if (late) { late = false; opened(at.textId); } store.set(KEY.place, it); ctx.readOn?.(book.work);
+    if (store.get('visiting', null)) store.set('visiting', null); if (late) { late = false; opened(at.textId); }
+    store.set(KEY.place, it);
+    placeSeq = seqOf(KEY.place);
+    placeDirty = false;
+    if (syncedOffer) {
+      syncedOffer = null;
+      if (offeringSync) { offeringSync = false; hush(); }
+    }
+    ctx.readOn?.(book.work);
   }
   let sayTimer = 0, offered = false;   // offered: something can be taken back just now. Tab goes from the text to its button
   function say(text, act, long) {
@@ -442,7 +470,82 @@ export function mount(host, route, ctx) {
     const wait = () => { sayTimer = setTimeout(() => (status.contains(document.activeElement) ? wait() : hush()), act ? 9000 : Math.max(2200, 80 * String(text).length)); }; if (!long) wait();
   }
   // Words the archive does not have are said for as long as it is so. soft: what is being said just now is not cut short.
-  function hush(soft) { if (dead || (soft === true && sayTimer)) return; clearTimeout(sayTimer); sayTimer = 0; const was = foot.classList.contains('saying'); foot.classList.remove('saying', 'tall'); status.replaceChildren(); fitFoot(); if (notes.trouble) say(notes.trouble, { word: 'Try again', fn: notes.retry }, true); else if (was && flow.type.turned && !ctx.quote) wake(); }
+  function hush(soft) { if (dead || (soft === true && sayTimer)) return; clearTimeout(sayTimer); sayTimer = 0; offeringSync = false; const was = foot.classList.contains('saying'); foot.classList.remove('saying', 'tall'); status.replaceChildren(); fitFoot(); if (notes.trouble) say(notes.trouble, { word: 'Try again', fn: notes.retry }, true); else if (was && flow.type.turned && !ctx.quote) wake(); }
+
+  const readingHereNow = () => {
+    if (dead || suspended) return false;
+    if (typeof document !== 'undefined') {
+      if (document.visibilityState === 'hidden') return false;
+      if (typeof document.hasFocus === 'function' && !document.hasFocus()) return false;
+    }
+    if (ctx.voice?.now || panel.open || look?.open || line.open || gotoOpen || ctx.explainOpen?.()) return true;
+    const sel = typeof getSelection === 'function' ? getSelection() : null;
+    if (sel && !sel.isCollapsed) return true;
+    return performance.now() - lastActiveAt < SYNC_IDLE_MS;
+  };
+  async function moveToSynced(entry, { pushBack = false } = {}) {
+    if (dead || !entry?.place?.textId || !book.chapter(entry.place.textId)) return false;
+    if (scroller.clientWidth < 1 || scroller.clientHeight < 1) return false;
+    const p = entry.place;
+    const from = pushBack ? leave(p.textId, true) : null;
+    syncMoving = true;
+    try {
+      const ok = await go({ ...p, was: true }, () => moveToSynced(entry, { pushBack }));
+      if (!ok || dead) {
+        if (pushBack) trail.pop();
+        return false;
+      }
+      visit.ends();
+      at = flow.place() || at;
+      placeSeq = Math.max(placeSeq, entry.seq);
+      placeDirty = false;
+      if (syncedOffer?.seq === entry.seq) syncedOffer = null;
+      if (offeringSync) { offeringSync = false; hush(); }
+      tellPlace(from, { save: false });
+      return true;
+    } finally {
+      syncMoving = false;
+    }
+  }
+  function offerSynced(entry) {
+    const ch = book.chapter(entry.place.textId);
+    const chName = ch && !ch.range ? (ch.title || ch.label) : '';
+    const lineText = entry.place.textId === at?.textId
+      ? 'Newer place in this chapter.'
+      : chName ? `Newer place in ${chName}.` : 'Newer place in this book.';
+    offeringSync = true;
+    say(lineText, {
+      word: 'Go there',
+      fn: () => {
+        offeringSync = false;
+        moveToSynced(entry, { pushBack: true }).then((ok) => { if (ok) home(); });
+      },
+    });
+  }
+  function pendingSyncedPlace() {
+    if (dead || ctx.trial || scan) return null;
+    const fresh = store.get(KEY.place, null);
+    const freshSeq = seqOf(KEY.place);
+    if (!fresh?.textId || !book.chapter(fresh.textId) || freshSeq <= placeSeq) return syncedOffer && syncedOffer.seq > placeSeq ? syncedOffer : null;
+    if (sameSpot(at, fresh)) {
+      placeSeq = Math.max(placeSeq, freshSeq);
+      syncedOffer = null;
+      if (offeringSync) { offeringSync = false; hush(); }
+      return null;
+    }
+    return { place: fresh, seq: freshSeq };
+  }
+  function syncPlace() {
+    const entry = pendingSyncedPlace();
+    if (!entry) return;
+    syncedOffer = entry;
+    if (suspended) return;
+    if (!readingHereNow()) {
+      moveToSynced(entry);
+    } else {
+      offerSynced(entry);
+    }
+  }
 
   const sight = () => (flow.type.turned && flow.active ? flow.active.col : scroller).getBoundingClientRect();   // what you see of the book: beside a page that is turned lies the next one, under the margin
 
@@ -456,7 +559,7 @@ export function mount(host, route, ctx) {
   // False when the chapter could not be brought: you stay where you are, and can try again.
   async function go(p, again = () => go(p)) { const resume = pace?.leaving(); ctx.closeExplain?.({ silent: true }); putOut(); plate.close(true); pageTarget = p.goto ? p : null; try { const P = await flow.go(p.textId, { block: p.block, at: p.at ?? p.start ?? 0, end: p.end, localPage: p.localPage || 0, localPages: p.localPages || 0, top: p.top ?? (p.at != null ? .02 : .3), come: p.sought || (!p.was && [p.block, p.to || p.block]) }); if (P) { bookPages.sync(P, p.goto ? 'goto' : 'jump'); flow.syncFolios(); } return true; } catch (e) { if (!dead) trouble(e, again); return false; } finally { if (pageTarget === p) pageTarget = null; resume?.(); } }
   let stuck = null; function trouble(e, again) { if (flow.active) say(e.message, { word: 'Try again', fn: again }); else { stuck?.remove(); stuck = ctx.stuck(e.message, () => { stuck.remove(); stuck = null; again(); }); scroller.append(stuck); } }
-  const landed = (jumpedFrom = null) => { visit.ends(); at = flow.place() || at; tellPlace(jumpedFrom); };   // where you went yourself, or came back to your own place, is where you are
+  const landed = (jumpedFrom = null) => { visit.ends(); at = flow.place() || at; placeDirty = true; tellPlace(jumpedFrom, { forceSave: true }); };   // where you went yourself, or came back to your own place, is where you are
   async function jump(p) { aloud?.away(); const from = leave(p.textId, true); if (await go(p, () => jump(p))) landed(from); else trail.pop(); }
   async function glance(p) { aloud?.away(); const from = leave(p.textId, true); visit.comes(true, null); if (await go(p, () => glance(p))) { at = flow.place() || at; visit.arrived(at); tellPlace(from); } else { visit.failed(); trail.pop(); } }   // a passage you look back at: your place stays where you were reading
   async function comeBack(p, again, rest = null) {
@@ -516,7 +619,7 @@ export function mount(host, route, ctx) {
   }
   // One bookmark added or taken away: what another window did to the others stays as it did it.
   const same = (a, b) => a.textId === b.textId && a.block === b.block && a.at === b.at;
-  const drawMarks = () => { paint(); tellPlace(); if (panel.open) panel.draw(); };
+  const drawMarks = () => { paint(); tellPlace(null, { save: false }); if (panel.open) panel.draw(); };
   function setMarks(change) { store.change(KEY.marks, (v) => change(Array.isArray(v) ? v : [])).then(() => { if (!dead) drawMarks(); }); drawMarks(); }
   const addMark = (m) => setMarks((list) => (list.some((x) => same(x, m)) ? list : [...list, m]));
   function bookmark() {
@@ -694,7 +797,7 @@ export function mount(host, route, ctx) {
     withBars(() => { closeGoto(true); look?.close(); line.close(); notes.hide(); panel.from = null; panelKind = what; panel.show(what, by); press(buttons[what], true); });
   }
   const syncPages = () => { if (!buttons.pages) return; buttons.pages.hidden = scan; buttons.pages.setAttribute('aria-pressed', String(!!flow.type.turned)); if (!flow.type.turned) { document.body.classList.remove('book-away'); ctx.quiet?.(false); } };
-  function togglePages() { if (scan) return; type = fit({ ...type, turned: !flow.type.turned }); store.set('type', type); flow.setType(tuned()); syncPages(); if (line.open) line.draw(); panel.resize(); look?.resize(); tellPlace(); ctx.announce?.(flow.type.turned ? 'Pages.' : 'Scrolling.'); if (flow.type.turned) settleAway(1100); }
+  function togglePages() { if (scan) return; type = fit({ ...type, turned: !flow.type.turned }); store.set('type', type); flow.setType(tuned()); syncPages(); if (line.open) line.draw(); panel.resize(); look?.resize(); tellPlace(null, { save: false }); ctx.announce?.(flow.type.turned ? 'Pages.' : 'Scrolling.'); if (flow.type.turned) settleAway(1100); }
   // Whole screen: single serialized owner in js/fullscreen.js across all screens (desktop fullscreen or browser Fullscreen API).
   const syncFull = (on) => {
     if (!buttons.full) return;
@@ -738,10 +841,10 @@ export function mount(host, route, ctx) {
     for (let i = tailFrom; i < blocks.length && words.length < 220; i++) words += ' ' + (blocks[i]._text || '');
     return { store, book: book.work.id, voice: 'reading', words, size: flow.geo.read,
       preview(id, cut) { const here = flow.place(); specimen = id ?? ''; setFace(id, cut); flow.setType(tuned(), here); },
-      done(keep) { if (!keep && specimen === undefined) return; const here = flow.place(); specimen = undefined; setFace(); flow.setType(tuned(), here); tellPlace(); },
+      done(keep) { if (!keep && specimen === undefined) return; const here = flow.place(); specimen = undefined; setFace(); flow.setType(tuned(), here); tellPlace(null, { save: false }); },
     };
   }
-  const printChoice = () => (!scan && bookPages.hasPrintPages() ? [h('button', { type: 'button', class: 'one', 'data-k': 'printPages', 'aria-pressed': String(!!printPages), onclick: () => { printPages = !printPages; store.set(KEY.print, printPages); syncPrintPages({ settle: true }); line.draw(); tellPlace(); flow.syncFolios(); if (panel.open) panel.draw(); } }, 'Print pages')] : []);
+  const printChoice = () => (!scan && bookPages.hasPrintPages() ? [h('button', { type: 'button', class: 'one', 'data-k': 'printPages', 'aria-pressed': String(!!printPages), onclick: () => { printPages = !printPages; store.set(KEY.print, printPages); syncPrintPages({ settle: true }); line.draw(); tellPlace(null, { save: false }); flow.syncFolios(); if (panel.open) panel.draw(); } }, 'Print pages')] : []);
   const line = makeTypeLine({
     host: root,
     trigger: buttons.type,
@@ -751,7 +854,7 @@ export function mount(host, route, ctx) {
     set: (t, patch) => {
       if (easier(faceId())) { if (patch?.edge) store.set('face.alignment.' + faceId(), patch.edge); t.edge = type.edge; }
       type = t.ownChars ? t : { ...t, chars: type.chars };
-      store.set('type', type); flow.setType(tuned()); syncPages(); panel.resize(); look?.resize(); tellPlace();
+      store.set('type', type); flow.setType(tuned()); syncPages(); panel.resize(); look?.resize(); tellPlace(null, { save: false });
     },
     onClose: (from, { restoreFocus = true } = {}) => { press(buttons.type, false); closeRestoreBars(); flow.resized(); if (restoreFocus) refocus(from); },
   });
@@ -1324,7 +1427,17 @@ export function mount(host, route, ctx) {
     const said = q && r.query.get('words'), gone = said && !p.was && await itsWords(p, said); if (said && (dead || asked !== mine)) { coming?.remove(); return false; }
     const there = await go(p, again); coming?.remove(); if (dead || suspended || asked !== mine) return false;
     mine.coming = false; if (!there && asked === mine) asked = null; const now = flow.place(); if (!there) visit.failed();
-    if (now) { at = now; const from = there && visit.arrived(now); if (from && !trail.length && book.chapter(from.textId)) trail = [{ textId: from.textId, block: from.block, at: from.at, to: now.textId }]; if (there && !id && !anew) trail = []; tellPlace(); } if (!there || !flow.active) return false;
+    if (now) {
+      at = now;
+      const from = there && visit.arrived(now);
+      if (from && !trail.length && book.chapter(from.textId)) trail = [{ textId: from.textId, block: from.block, at: from.at, to: now.textId }];
+      if (there && !id && !anew) trail = [];
+      const hadSaved = Boolean(store.get(KEY.place, null));
+      const explicitMove = Boolean((id && id !== kept?.textId && !visit.on) || !hadSaved);
+      if (!explicitMove) { placeSeq = Math.max(placeSeq, seqOf(KEY.place)); placeDirty = false; }
+      else placeDirty = true;
+      tellPlace(null, { save: explicitMove, forceSave: explicitMove });
+    } if (!there || !flow.active) return false;
     if (scan) { const b = flow.active.blocks.get(p.block)?.b; if (anew) original.go(1); else if (r.restored && st?.leaf != null) original.go(st.leaf); else if (b?.kind === 'pdf-page') original.go(b.page); }
     if (p.flash && !light(p)) {
       const item = flow.active.items.right.find(i => i.id === p.flash && i.kind === 'yours');
@@ -1644,12 +1757,18 @@ export function mount(host, route, ctx) {
     const resized = flow.resume();
     const changed = resized || envKey() !== snapEnv;
     pace?.resume?.();
-    if (changed) { wake(); notes.resume(); return false; }
+    if (changed) { resumeSync = Boolean(pendingSyncedPlace()); wake(); notes.resume(); return false; }
     flow.rejoin();
     if (flow.active) { voices(flow.active); flow.settle(flow.active); }
     bookPages?.sync(flow.active, 'open');
     flow.syncFolios();
-    tellPlace();
+    const pending = pendingSyncedPlace();
+    if (pending) {
+      syncedOffer = pending;
+      moveToSynced(pending);
+    } else {
+      tellPlace(null, { save: false });
+    }
     paint();
     wake();
     if (flow.active) ctx.opened?.(flow.active);
@@ -1658,7 +1777,7 @@ export function mount(host, route, ctx) {
   }
 
   return {
-    ready, flow, notes, key, explainSaved: (saved) => explainPassage(null, saved), pageLabelFor: (p) => (scan ? '' : bookPages.placeLabel(p, usingPrintPages())), headingIndex: () => (book.headings?.length && at ? book.headingIndexAt(at) : -1), jumpTo: (p) => (p?.textId ? jump(p).then(() => { home(); return true; }) : Promise.resolve(false)), work: book.work.id, canSuspend, suspend, resume, get visiting() { return visit.on; }, get at() { return at; }, get leaf() { return scan ? original?.page : null; },
+    ready, flow, notes, key, syncPlace, explainSaved: (saved) => explainPassage(null, saved), pageLabelFor: (p) => (scan ? '' : bookPages.placeLabel(p, usingPrintPages())), headingIndex: () => (book.headings?.length && at ? book.headingIndexAt(at) : -1), jumpTo: (p) => (p?.textId ? jump(p).then(() => { home(); return true; }) : Promise.resolve(false)), work: book.work.id, canSuspend, suspend, resume, get visiting() { return visit.on; }, get at() { return at; }, get leaf() { return scan ? original?.page : null; },
     snapshot() { const p = flow.place() || at; return p ? { state: stateOf(p) } : null; },
     show(r) { const other = openBook(ctx, r.arg); if (!other || other.work.id !== book.work.id) return false; if (r.arg !== flow.active?.id || r.query?.get?.('at') || r.restored) { clearTimeout(sheetKept); flow.rejoin();
       // Back in the same chapter takes back the step that led to the passage, and is none itself.
@@ -1669,7 +1788,7 @@ export function mount(host, route, ctx) {
       const pushTrail = !same && r.dir !== 'back' && (!r.restored || isVisit);
       const hop = () => { let step = null; if (pushTrail) leave(r.arg); else if (same && trail.at(-1)?.textId === r.arg && (trail.at(-1).to === r.arg || trail.at(-1).pushed)) step = trail.pop(); show(r, hop).then((there) => { if (there || dead) return; if (pushTrail) trail.pop(); else if (step) trail.push(step); }); }; hop(); } return true; },
     // Drawn again in the same place (another theme, a window opened over it): the same words stay under the eye.
-    again() { bookPages?.pause(); plate.close(true); const p = at; setFace(); flow.setType(tuned(), p); if (p && p.block == null && !flow.type.turned) flow.edge(false); panel.again(); passage.again(); tellPlace(); paint(); aloud?.draw(); if (flow.active) ctx.opened?.(flow.active); },
+    again() { bookPages?.pause(); plate.close(true); const p = at; setFace(); flow.setType(tuned(), p); if (p && p.block == null && !flow.type.turned) flow.edge(false); panel.again(); passage.again(); const pending = pendingSyncedPlace(); const forceMove = resumeSync; resumeSync = false; if (pending && (forceMove || !readingHereNow())) { syncedOffer = pending; moveToSynced(pending); } else tellPlace(null, { save: false }); paint(); aloud?.draw(); if (flow.active) ctx.opened?.(flow.active); },
     // The archive was read again: marks made, changed or taken away elsewhere, and what agents say, are followed on the pages that are here.
     follow() { flow.stay(() => { for (const c of book.chapters) { const P = flow.pageOf(c.id); if (P) { notes.follow(P, book.marks(P.id, P.chapter.blocks)); if (voices(P)) flow.settle(P); } } }); aloud?.draw(); },
     retune() { setFace(); flow.setType(tuned(), at); }, relayout() { flow.reflow(); },
