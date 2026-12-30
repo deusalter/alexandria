@@ -166,6 +166,9 @@ export function layoutMargins(P, { view = null, tethers = true, skipBook = false
     .filter(({ r }) => r && (!view?.spread || (r.left < view.middle) === (side === 'left')))
     .map(({ it, r }) => ({ y: r.top - body.top, order: it.order || 0, at: P.items.right.indexOf(it) }));
   for (const side of ['left', 'right']) {
+    clearActsShift(P[side]);
+    P[side]._hoverPage = P;
+    if (!P[side]._hoverActs) bindHoverActs(P[side]);
     const items = all[side], off = P[side].getBoundingClientRect().top - body.top;   // the margin may begin below the body's edge
     items.forEach((it) => { if (it.el.hidden === it._shown) it.el.hidden = !it._shown; if (it._shown && it._fold) fold(it, false); it._covered = false; it.el.classList.remove('under-ask'); });
     const z = grown(items), allShown = inRow(items.filter((it) => it._shown).sort((a, b) => a._y - b._y || (a.order || 0) - (b.order || 0)), ROW * z), gap = GAP * z;
@@ -233,6 +236,9 @@ export function layoutMargins(P, { view = null, tethers = true, skipBook = false
     if (brim && !P[side]._draws) { P[side]._draws = true; P[side].addEventListener('scroll', () => { syncBrimFade(P[side]); if (P[side].classList.contains('brim')) P._drawn?.(); }, { passive: true }); }
     syncBrimFade(P[side]);
     P[side].classList.toggle('empty', !allShown.length);
+    if (P[side]._hoverActive?.isConnected && P[side]._hoverActive.parentElement === P[side] && P[side]._hoverActive.matches(':hover')) {
+      syncHoverActs(P[side], P[side]._hoverActive, { redraw: false });
+    }
   }
   if (!view) {
     const need = Math.max(0, ...[...P.items.left, ...P.items.right].filter((i) => i._shown).map((i) => i._top + i._h)) + 64;
@@ -281,7 +287,7 @@ function drawTethers(P, body, col, view, z) {
   };
   const row = parseFloat(getComputedStyle(P.col).lineHeight) || 30;
   // In a margin that scrolls a line leads to what can be seen of it.
-  const edge = Object.fromEntries(['left', 'right'].map((s) => [s, P[s].classList.contains('brim') && P[s].getBoundingClientRect()])), high = (it, s) => (edge[s] ? from.get(it).top - body.top : it._top), away = (it, s) => edge[s] && (from.get(it).top < edge[s].top - 6 || from.get(it).top + 20 * z > edge[s].bottom);
+  const edge = Object.fromEntries(['left', 'right'].map((s) => [s, P[s].classList.contains('brim') && P[s].getBoundingClientRect()])), high = (it, s) => (edge[s] ? from.get(it).top - body.top : it._top + (it.el._actsShift || 0)), away = (it, s) => edge[s] && (from.get(it).top < edge[s].top - 6 || from.get(it).top + 20 * z > edge[s].bottom);
   for (const it of P.items.right) {
     if (!it._shown || !/^(yours|back)$/.test(it.kind) || (!view && !it.open && it._top - it._y > FAR * z)) continue;   // so far from its words, among so many, a line leads nowhere
     const side = it.el.parentNode === P.left ? 'left' : it.el.parentNode === P.right ? 'right' : null;
@@ -326,6 +332,88 @@ function drawTethers(P, body, col, view, z) {
       }
     }
   }
+}
+
+const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+function clearActsShift(margin) {
+  const shifted = margin._actsShifted;
+  if (!shifted || !shifted.size) return false;
+  for (const el of shifted) {
+    el.style.translate = '';
+    el.style.transition = '';
+    el._actsShift = 0;
+  }
+  shifted.clear();
+  return true;
+}
+
+function syncHoverActs(margin, hovered, { redraw = true } = {}) {
+  const had = clearActsShift(margin);
+  if (!hovered || hovered.hidden || hovered.classList.contains('folded') || hovered.matches(':focus-within, .held')) {
+    if (had && redraw) margin._hoverPage?._drawn?.();
+    return;
+  }
+  const acts = hovered.querySelector(':scope > .note-acts, :scope > .cf-acts');
+  if (!acts) {
+    if (had && redraw) margin._hoverPage?._drawn?.();
+    return;
+  }
+  const cs = getComputedStyle(acts);
+  if (cs.display === 'none' || cs.position !== 'absolute') {
+    if (had && redraw) margin._hoverPage?._drawn?.();
+    return;
+  }
+  const ar = acts.getBoundingClientRect();
+  if (ar.height < 1 || ar.width < 1) {
+    if (had && redraw) margin._hoverPage?._drawn?.();
+    return;
+  }
+  const z = hovered.currentCSSZoom || 1;
+  const gap = Math.round(6 * z);
+  const sibGap = Math.round(GAP * z);
+  const hTop = hovered.getBoundingClientRect().top;
+  const sibs = [...margin.children]
+    .filter((el) => el !== hovered && !el.hidden)
+    .map((el) => {
+      const r = el.getBoundingClientRect();
+      return { el, top: r.top, bottom: r.bottom, height: r.height };
+    })
+    .filter((s) => s.height > 0 && s.top >= hTop - 1)
+    .sort((a, b) => a.top - b.top);
+  const shifted = margin._actsShifted || (margin._actsShifted = new Set());
+  const motion = reducedMotion() ? '' : 'translate var(--m-1, 140ms) var(--ease, ease)';
+  let floor = ar.bottom + gap;
+  for (const s of sibs) {
+    if (s.top < floor) {
+      const delta = floor - s.top;
+      s.el._actsShift = delta;
+      if (motion) s.el.style.transition = motion;
+      s.el.style.translate = `0 ${Math.ceil(delta / (s.el.currentCSSZoom || 1))}px`;
+      shifted.add(s.el);
+      floor = s.bottom + delta + sibGap;
+    } else {
+      break;
+    }
+  }
+  if ((had || shifted.size) && redraw) margin._hoverPage?._drawn?.();
+}
+
+function bindHoverActs(margin) {
+  if (margin._hoverActs) return;
+  margin._hoverActs = true;
+  margin.addEventListener('pointerover', (e) => {
+    const item = e.target.closest?.('.note, .cf');
+    const hit = item && item.parentElement === margin ? item : null;
+    if (hit === margin._hoverActive) return;
+    margin._hoverActive = hit;
+    syncHoverActs(margin, hit);
+  });
+  margin.addEventListener('pointerleave', () => {
+    if (!margin._hoverActive) return;
+    margin._hoverActive = null;
+    if (clearActsShift(margin)) margin._hoverPage?._drawn?.();
+  });
 }
 
 /** Moves what stands beside the text without taking it off the page: a note you are writing in is not left by it, and keeps the caret. */
