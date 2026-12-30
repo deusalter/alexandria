@@ -833,10 +833,12 @@ export function mountDetails(page, app, w) {
     const m = (A.get(w.id) || w).scanMended;
     mendedRow.hidden = !(m && m.count > 0);
     if (!m || !(m.count > 0)) { mendedRow.replaceChildren(); return; }
+    const bw = Number.isInteger(m.brokenWords) ? m.brokenWords : m.count;
+    const label = bw > 0 ? `Alexandria mended ${count(bw, 'broken word')}` : 'Alexandria tidied the scan';
     mendedRow.replaceChildren(
       h('span', { class: 'bs-action-label' }, 'Text'),
       h('div', { class: 'bs-action-items' },
-        h('span', { class: 'bs-action-val' }, `Alexandria mended ${count(m.count, 'broken word')}`),
+        h('span', { class: 'bs-action-val' }, label),
         h('button', {
           type: 'button',
           class: 'word',
