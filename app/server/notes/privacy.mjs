@@ -11,6 +11,7 @@ import { rulesChanged } from '../memory/rules-changed.mjs';
 import { originalsOfNote } from '../sync/pages.mjs';
 import { readRules, withRules } from '../sync/rules.mjs';
 import { writeArchiveSettingsMark } from '../sync/archive-meta.mjs';
+import { isSharedArchive } from '../sync/shared.mjs';
 import { byName, closedBy, isOfTwo, looseRef, onDisk, openedName, renameFirst, restOf, sameName, wholeRef } from './same-name.mjs';
 
 const EXCLUSIONS_REL = ['privacy', 'exclusions.json'];
