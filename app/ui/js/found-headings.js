@@ -4,6 +4,23 @@ import { createBookPageModel } from './places/book-pages-count.js';
 
 export const headingsOf = (work) => (Array.isArray(work?.foundHeadings) && work.foundHeadings.length ? work.foundHeadings : []);
 
+/** Tone down shouting ALL-CAPS found headings ("MARA" -> "Mara", "APPENDIX" -> "Appendix") while preserving Roman numerals and mixed-case titles. */
+export function displayHeadingTitle(raw) {
+  let s = String(raw || '').trim();
+  const letters = s.replace(/[^A-Za-z]/g, '');
+  if (letters.length >= 3 && s === s.toUpperCase() && s !== s.toLowerCase()) {
+    const MINOR = new Set(['a', 'an', 'and', 'as', 'at', 'by', 'for', 'from', 'in', 'of', 'on', 'or', 'the', 'to', 'with']);
+    const ROMAN = /^M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})$/;
+    s = s.replace(/[A-Za-z]+/g, (word, offset) => {
+      if (ROMAN.test(word) && word.length <= 5) return word;
+      const low = word.toLowerCase();
+      if (offset > 0 && MINOR.has(low)) return low;
+      return low.charAt(0).toUpperCase() + low.slice(1);
+    });
+  }
+  return s;
+}
+
 function blockIdxOf(blockId, blocks) {
   if (!blockId) return -1;
   if (Array.isArray(blocks) && blocks.length) {

@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { ensureArchiveLayout, loadArchive, searchTextsByName } from '../server/archive.mjs';
 import { collapseLetterspacing, detectBookHeadings } from '../server/book-headings.mjs';
+import { gatherContext } from '../server/agents/knows.mjs';
 import { searchArchive } from '../server/search.mjs';
 import { addStarter, listStarters } from '../server/starters.mjs';
 
@@ -318,6 +319,196 @@ await check('unconvincing cases: fewer than 3 headings or many short stub chapte
     chapters: [{ id: 't-st-1', title: 'Pages 1-40', blocks: makeBlocks('t-st-1', stubLines, 1) }],
   });
   assert.deepEqual(stubFound, [], 'repeated tiny stub sections must be rejected');
+});
+
+await check('Shape A: PDF novel with book-title front entry, imprint lines, back entry, and mixed heading/letterspaced speaker chapters + agent context', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'alx-headings-shape-a-'));
+  try {
+    await ensureArchiveLayout(dir);
+    const workId = 'w-ferry-years';
+    const bookDir = path.join(dir, 'books', workId);
+    await fs.mkdir(path.join(bookDir, 'text'), { recursive: true });
+
+    const frontLines = [
+      { kind: 'h', text: 'THE FERRY YEARS', page: 1 },
+      { kind: 'p', text: 'AVAILABLE FROM HARBOUR PRESS', page: 2 },
+      { kind: 'p', text: 'ISBN 978-0-123456-78-9', page: 2 },
+      { kind: 'p', text: "PUBLISHER'S NOTE", page: 2 },
+      { kind: 'p', text: 'HARBOUR PRESS', page: 2 },
+      { kind: 'p', text: 'First published in 1929. All rights reserved. Printed in Great Britain.', page: 2 },
+    ];
+    const r1Lines = [
+      { kind: 'h', text: 'MARA', page: 5 },
+      ...prose('mara-a', 5).map((t, i) => ({ kind: 'p', text: t, page: 5 + i })),
+      { kind: 'p', text: 'J O N A S', page: 14 },
+      ...prose('jonas-a', 5).map((t, i) => ({ kind: 'p', text: t, page: 14 + i })),
+      { kind: 'h', text: 'ELENA', page: 24 },
+      ...prose('elena-a', 5).map((t, i) => ({ kind: 'p', text: t, page: 24 + i })),
+    ];
+    const r2Lines = [
+      { kind: 'p', text: 'M A R A', page: 41 },
+      { kind: 'p', text: 'The brass ferry bell sounded twice across the fog-bound slipway in Mara second chapter.', page: 41 },
+      ...prose('mara-b', 4).map((t, i) => ({ kind: 'p', text: t, page: 42 + i })),
+      { kind: 'h', text: 'JONAS', page: 54 },
+      ...prose('jonas-b', 5).map((t, i) => ({ kind: 'p', text: t, page: 54 + i })),
+      { kind: 'p', text: 'E L E N A', page: 68 },
+      ...prose('elena-b', 5).map((t, i) => ({ kind: 'p', text: t, page: 68 + i })),
+    ];
+    const backLines = [
+      { kind: 'p', text: 'About the author: Martin Solberg lived on the coast.', page: 82 },
+    ];
+
+    await fs.writeFile(path.join(bookDir, 'meta.json'), JSON.stringify({
+      id: workId,
+      title: 'The Ferry Years',
+      author: 'Martin Solberg',
+      year: 1929,
+      language: 'en',
+      textIds: ['t-fy-0', 't-fy-1', 't-fy-2', 't-fy-3'],
+    }, null, 2));
+    await fs.writeFile(path.join(bookDir, 'text', '001.json'), JSON.stringify({
+      id: 't-fy-0', workId, n: 1, title: 'The Ferry Years', short: 'The Ferry Years',
+      blocks: makeBlocks('t-fy-0', frontLines, 1), footnotes: [],
+    }, null, 2));
+    await fs.writeFile(path.join(bookDir, 'text', '002.json'), JSON.stringify({
+      id: 't-fy-1', workId, n: 2, title: 'Pages 1\u201340', short: 'Pages 1\u201340',
+      blocks: makeBlocks('t-fy-1', r1Lines, 5), footnotes: [],
+    }, null, 2));
+    await fs.writeFile(path.join(bookDir, 'text', '003.json'), JSON.stringify({
+      id: 't-fy-2', workId, n: 3, title: 'Pages 41\u201380', short: 'Pages 41\u201380',
+      blocks: makeBlocks('t-fy-2', r2Lines, 41), footnotes: [],
+    }, null, 2));
+    await fs.writeFile(path.join(bookDir, 'text', '004.json'), JSON.stringify({
+      id: 't-fy-3', workId, n: 4, title: 'About the author', short: 'About the author',
+      blocks: makeBlocks('t-fy-3', backLines, 82), footnotes: [],
+    }, null, 2));
+
+    const archive = await loadArchive(dir);
+    const work = archive.works.find((w) => w.id === workId);
+    assert.ok(work?.foundHeadings?.length, 'Shape A foundHeadings discovered');
+    assert.deepEqual(
+      work.foundHeadings.map((h) => h.title),
+      ['The Ferry Years', 'MARA', 'JONAS', 'ELENA', 'MARA', 'JONAS', 'ELENA'],
+      'one opening book-title entry + all 6 real chapters, zero imprint lines'
+    );
+    assert.equal(work.foundHeadings[0].opening, true, 'first entry is marked opening');
+    assert.equal(work.foundHeadings[1].opening, undefined, 'real chapters are not opening');
+
+    // Passage search uses found heading MARA, never "Pages 41–80".
+    const res = await searchArchive(dir, { q: 'brass ferry bell', kind: 'passage' });
+    assert.ok(res.hits.length >= 1, 'found brass ferry bell');
+    assert.equal(res.hits[0].subtitle, 'MARA');
+
+    // Agent context tells the agent "Mara" (never "Pages 41–80") and stops chaptersUpToHorizon at the horizon!
+    const ctx = await gatherContext(dir, {
+      anchor: { workId, textId: 't-fy-2', block: 't-fy-2:2', quote: 'brass ferry bell' },
+      prompt: 'What does the bell signal here?',
+      mode: 'ask',
+    });
+    assert.equal(ctx.anchorChapTitle, 'Mara', `expected agent anchorChapTitle "Mara", got ${ctx.anchorChapTitle}`);
+    assert.ok(!/Pages\s+41/i.test(ctx.title || ''), `agent title must not contain page range: ${ctx.title}`);
+    assert.deepEqual(
+      ctx.chaptersUpToHorizon.map((c) => c.title),
+      ['The Ferry Years', 'Mara', 'Jonas', 'Elena', 'Mara'],
+      'agent chaptersUpToHorizon stops strictly at current chapter without leaking later Jonas/Elena'
+    );
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+await check('Shape B: single-entry EPUB with standalone dates + APPENDIX, diary dates, negative letter dates in chaptered books, and agent context', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'alx-headings-shape-b-'));
+  try {
+    await ensureArchiveLayout(dir);
+    const workId = 'w-april-chronicle';
+    const bookDir = path.join(dir, 'books', workId);
+    await fs.mkdir(path.join(bookDir, 'text'), { recursive: true });
+
+    const singleLines = [
+      'April 7, 1928', ...prose('apr7', 8),
+      'June 2, 1910', 'The silver pocket watch ticked loudly against the cedar desk in the June entry.', ...prose('jun2', 8),
+      'April 6, 1928', ...prose('apr6', 8),
+      'APPENDIX', ...prose('appx', 8),
+    ];
+
+    await fs.writeFile(path.join(bookDir, 'meta.json'), JSON.stringify({
+      id: workId,
+      title: 'April Chronicle',
+      author: 'S. Lindholm',
+      year: 1929,
+      language: 'en',
+      textIds: ['t-ac-1'],
+    }, null, 2));
+    await fs.writeFile(path.join(bookDir, 'text', '001.json'), JSON.stringify({
+      id: 't-ac-1', workId, n: 1, title: 'Section 1', short: 'Section 1',
+      blocks: makeBlocks('t-ac-1', singleLines, 1), footnotes: [],
+    }, null, 2));
+
+    const archive = await loadArchive(dir);
+    const work = archive.works.find((w) => w.id === workId);
+    assert.deepEqual(
+      work.foundHeadings.map((h) => h.title),
+      ['April 7, 1928', 'June 2, 1910', 'April 6, 1928', 'APPENDIX'],
+      'all three date parts + APPENDIX discovered in single-entry EPUB'
+    );
+
+    // Search labels hit with "June 2, 1910", never "Section 1".
+    const res = await searchArchive(dir, { q: 'silver pocket watch', kind: 'passage' });
+    assert.ok(res.hits.length >= 1);
+    assert.equal(res.hits[0].subtitle, 'June 2, 1910');
+
+    // Agent context knows we are in "June 2, 1910" (never "Section 1") and hides later parts.
+    const ctx = await gatherContext(dir, {
+      anchor: { workId, textId: 't-ac-1', block: 't-ac-1:11', quote: 'silver pocket watch' },
+      prompt: 'Why does the watch matter here?',
+      mode: 'ask',
+    });
+    assert.equal(ctx.anchorChapTitle, 'June 2, 1910');
+    assert.ok(!/Section 1/i.test(ctx.title || ''), `agent title must not say Section 1: ${ctx.title}`);
+    assert.deepEqual(
+      ctx.chaptersUpToHorizon.map((c) => c.title),
+      ['April 7, 1928', 'June 2, 1910'],
+      'horizon hides April 6, 1928 and Appendix'
+    );
+
+    // Diary/letter date shape ("Tuesday, 4 March") in a single-entry book
+    const diaryLines = [
+      'Tuesday, 4 March', ...prose('d1', 8),
+      'Thursday, 6 March', ...prose('d2', 8),
+      'Sunday, 9 March', ...prose('d3', 8),
+    ];
+    const diaryFound = detectBookHeadings({
+      work: { id: 'w-diary', title: 'Winter Journal', author: 'H. Meyer' },
+      chapters: [{ id: 't-d-1', title: 'Section 1', blocks: makeBlocks('t-d-1', diaryLines, 1) }],
+    });
+    assert.deepEqual(diaryFound.map((h) => h.title), ['Tuesday, 4 March', 'Thursday, 6 March', 'Sunday, 9 March']);
+
+    // Negative 1: dates over letters inside a book that already has stored chapters -> returns []
+    const chapteredDates = detectBookHeadings({
+      work: { id: 'w-ch-dates', title: 'Letters Home', author: 'E. Ward' },
+      chapters: [
+        { id: 't-cd-1', title: 'Chapter 1', blocks: makeBlocks('t-cd-1', ['April 7, 1928', ...prose('l1', 6)], 1) },
+        { id: 't-cd-2', title: 'Chapter 2', blocks: makeBlocks('t-cd-2', ['June 2, 1910', ...prose('l2', 6)], 10) },
+        { id: 't-cd-3', title: 'Chapter 3', blocks: makeBlocks('t-cd-3', ['April 6, 1928', ...prose('l3', 6)], 20) },
+      ],
+    });
+    assert.deepEqual(chapteredDates, [], 'dates inside a book with real chapters must not trigger heading detection');
+
+    // Negative 2: dates over letters inside a single-entry book that already has explicit chapters -> explicit chapters win, dates stay text
+    const singleWithChaptersAndLetters = [
+      'Chapter I', ...prose('c1a', 4), 'April 7, 1928', ...prose('c1b', 4), 'April 8, 1928', ...prose('c1c', 4),
+      'Chapter II', ...prose('c2a', 4), 'May 1, 1928', ...prose('c2b', 4), 'May 2, 1928', ...prose('c2c', 4),
+      'Chapter III', ...prose('c3a', 4), 'June 1, 1928', ...prose('c3b', 4), 'June 2, 1928', ...prose('c3c', 4),
+    ];
+    const chapWins = detectBookHeadings({
+      work: { id: 'w-mix', title: 'Mixed Letters', author: 'E. Ward' },
+      chapters: [{ id: 't-m-1', title: 'Section 1', blocks: makeBlocks('t-m-1', singleWithChaptersAndLetters, 1) }],
+    });
+    assert.deepEqual(chapWins.map((h) => h.title), ['Chapter I', 'Chapter II', 'Chapter III'], 'explicit chapters must beat dated letters inside them');
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
 });
 
 await check('all public-domain starter books keep their exact original contents unchanged', async () => {

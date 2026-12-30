@@ -102,7 +102,74 @@ try {
     date: '2026-12-28',
   }) + '\n');
 
-  // 2. Negative invented book with shouted dialogue in capitals: must keep "Pages 1-40" / "Pages 41-80"
+  // 2. Shape A: PDF novel with book title front entry + imprint lines + "Pages 1–40" / "Pages 41–80", mixed heading/letterspaced speaker names
+  const shapeAId = 'w-ferry-years';
+  const shapeADir = path.join(archiveDir, 'books', shapeAId);
+  await fs.mkdir(path.join(shapeADir, 'text'), { recursive: true });
+  const fyFront = [
+    { kind: 'h', text: 'THE FERRY YEARS', page: 1 },
+    { kind: 'p', text: 'AVAILABLE FROM HARBOUR PRESS', page: 2 },
+    { kind: 'p', text: 'ISBN 978-0-123456-78-9', page: 2 },
+    { kind: 'p', text: "PUBLISHER'S NOTE", page: 2 },
+    { kind: 'p', text: 'First published in 1929. All rights reserved.', page: 2 },
+  ];
+  const fyCh1 = [
+    { kind: 'h', text: 'MARA', page: 5 }, ...prose('fy-mara-1', 6).map((t, i) => ({ kind: 'p', text: t, page: 5 + i })),
+    { kind: 'p', text: 'J O N A S', page: 14 }, ...prose('fy-jonas-1', 6).map((t, i) => ({ kind: 'p', text: t, page: 14 + i })),
+    { kind: 'h', text: 'ELENA', page: 24 }, ...prose('fy-elena-1', 6).map((t, i) => ({ kind: 'p', text: t, page: 24 + i })),
+  ];
+  const fyCh2 = [
+    { kind: 'p', text: 'M A R A', page: 41 },
+    { kind: 'p', text: 'The brass ferry bell sounded twice over the slipway in Mara later chapter.', page: 41 },
+    ...prose('fy-mara-2', 5).map((t, i) => ({ kind: 'p', text: t, page: 42 + i })),
+    { kind: 'h', text: 'JONAS', page: 54 }, ...prose('fy-jonas-2', 6).map((t, i) => ({ kind: 'p', text: t, page: 54 + i })),
+    { kind: 'p', text: 'E L E N A', page: 68 }, ...prose('fy-elena-2', 6).map((t, i) => ({ kind: 'p', text: t, page: 68 + i })),
+  ];
+  const toBlocks = (textId, items) => items.map((it, i) => ({
+    id: `${textId}:${i + 1}`,
+    n: i + 1,
+    kind: it.kind || 'p',
+    text: it.text,
+    page: it.page,
+    pageLabel: String(it.page),
+  }));
+  await fs.writeFile(path.join(shapeADir, 'meta.json'), JSON.stringify({
+    id: shapeAId, title: 'The Ferry Years', author: 'Martin Solberg', year: 1929, language: 'en',
+    textIds: ['t-fy-0', 't-fy-1', 't-fy-2'],
+  }, null, 2));
+  await fs.writeFile(path.join(shapeADir, 'text', '001.json'), JSON.stringify({
+    id: 't-fy-0', workId: shapeAId, n: 1, title: 'The Ferry Years', short: 'The Ferry Years',
+    blocks: toBlocks('t-fy-0', fyFront), footnotes: [],
+  }, null, 2));
+  await fs.writeFile(path.join(shapeADir, 'text', '002.json'), JSON.stringify({
+    id: 't-fy-1', workId: shapeAId, n: 2, title: 'Pages 1\u201340', short: 'Pages 1\u201340',
+    blocks: toBlocks('t-fy-1', fyCh1), footnotes: [],
+  }, null, 2));
+  await fs.writeFile(path.join(shapeADir, 'text', '003.json'), JSON.stringify({
+    id: 't-fy-2', workId: shapeAId, n: 3, title: 'Pages 41\u201380', short: 'Pages 41\u201380',
+    blocks: toBlocks('t-fy-2', fyCh2), footnotes: [],
+  }, null, 2));
+
+  // 3. Shape B: single-entry EPUB ("Section 1") with standalone date parts + APPENDIX
+  const shapeBId = 'w-april-chronicle';
+  const shapeBDir = path.join(archiveDir, 'books', shapeBId);
+  await fs.mkdir(path.join(shapeBDir, 'text'), { recursive: true });
+  const acLines = [
+    'April 7, 1928', ...prose('ac-apr7', 8),
+    'June 2, 1910', 'The silver pocket watch ticked softly on the cedar sill in the June section.', ...prose('ac-jun2', 8),
+    'April 6, 1928', ...prose('ac-apr6', 8),
+    'APPENDIX', ...prose('ac-appx', 8),
+  ];
+  await fs.writeFile(path.join(shapeBDir, 'meta.json'), JSON.stringify({
+    id: shapeBId, title: 'April Chronicle', author: 'S. Lindholm', year: 1929, language: 'en',
+    textIds: ['t-ac-1'],
+  }, null, 2));
+  await fs.writeFile(path.join(shapeBDir, 'text', '001.json'), JSON.stringify({
+    id: 't-ac-1', workId: shapeBId, n: 1, title: 'Section 1', short: 'Section 1',
+    blocks: makeBlocks('t-ac-1', acLines, 1), footnotes: [],
+  }, null, 2));
+
+  // 4. Negative invented book with shouted dialogue in capitals: must keep "Pages 1-40" / "Pages 41-80"
   const shoutId = 'w-night-watch';
   const shoutDir = path.join(archiveDir, 'books', shoutId);
   await fs.mkdir(path.join(shoutDir, 'text'), { recursive: true });
@@ -363,6 +430,104 @@ try {
       const hits = [...document.querySelectorAll('#finder .fi-hit')];
       return hits.filter((r) => /\bCLARA\b/.test(r.textContent || '') && /p\.\s*\d+/.test(r.textContent || '')).length >= 2;
     }, undefined, { timeout: 6000 });
+    await page.keyboard.press('Escape');
+  });
+
+  await runner.check('Shape A (front title entry + imprint lines + page ranges): Details, Reader Scroll & Pages, and [/] chapter stepping', async () => {
+    await page.goto(`${srv.baseUrl}/#library/${shapeAId}/details`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.book-sheet .bs-tabs', { timeout: 10000 });
+    await page.waitForTimeout(250);
+    const detInfo = await page.evaluate(() => ({
+      tabs: [...document.querySelectorAll('.book-sheet .bs-tab')].map((el) => el.textContent.trim()),
+    }));
+    if (!detInfo.tabs.some((t) => /6 chapters/i.test(t))) {
+      throw new Error(`expected "6 chapters" tab on Shape A details, got ${JSON.stringify(detInfo.tabs)}`);
+    }
+    await page.click('.book-sheet .bs-tab:has-text("chapter")');
+    await page.waitForSelector('.book-sheet .bs-chap', { timeout: 6000 });
+    const chapNames = await page.evaluate(() =>
+      [...document.querySelectorAll('.book-sheet .bs-chap-name')].map((e) => e.textContent.trim())
+    );
+    if (chapNames.join(',') !== 'The Ferry Years,Mara,Jonas,Elena,Mara,Jonas,Elena') {
+      throw new Error(`unexpected Shape A details chapters: ${JSON.stringify(chapNames)}`);
+    }
+    if (chapNames.some((n) => /Pages\s+1|ISBN|AVAILABLE|PUBLISHER/i.test(n))) {
+      throw new Error(`imprint/page-range leaked into Shape A details: ${JSON.stringify(chapNames)}`);
+    }
+
+    // Open Reader at second MARA (in Pages 41–80) and verify Scroll + Facing Pages + [ / ] stepping
+    await page.click('.book-sheet .bs-chap:nth-of-type(5)');
+    await page.waitForSelector('.book .blk[data-block="t-fy-2:1"]', { timeout: 10000 });
+    await page.waitForTimeout(350);
+    const scrollFoot = await page.evaluate(() => ({
+      name: document.querySelector('.read-foot .read-name')?.textContent?.trim() || '',
+      left: document.querySelector('.read-foot .read-left')?.textContent?.trim() || '',
+    }));
+    if (scrollFoot.name !== 'MARA') throw new Error(`expected MARA in Shape A foot, got ${JSON.stringify(scrollFoot)}`);
+    if (/Pages\s+41/i.test(scrollFoot.name)) throw new Error(`page range leaked into foot: ${JSON.stringify(scrollFoot)}`);
+
+    // Step forward with ] -> JONAS, then back with [ -> MARA
+    await page.keyboard.press(']');
+    await waitInPage(page, () => (document.querySelector('.read-foot .read-name')?.textContent?.trim() || '') === 'JONAS', null, 'Shape A ] steps to JONAS');
+    await page.keyboard.press('[');
+    await waitInPage(page, () => (document.querySelector('.read-foot .read-name')?.textContent?.trim() || '') === 'MARA', null, 'Shape A [ steps back to MARA');
+
+    // Switch to Facing Pages (p) and check foot still shows MARA
+    await page.keyboard.press('p');
+    await page.waitForTimeout(300);
+    const pagesFoot = await page.evaluate(() => document.querySelector('.read-foot .read-name')?.textContent?.trim() || '');
+    if (pagesFoot !== 'MARA') throw new Error(`expected MARA in facing pages foot, got ${JSON.stringify(pagesFoot)}`);
+    // Toggle back to Scroll
+    await page.keyboard.press('p');
+    await page.waitForTimeout(200);
+
+    // Return to Book Details -> open button says "Continue, Mara" and Where you paused names Mara (never Pages 41–80)
+    await page.goto(`${srv.baseUrl}/#library/${shapeAId}/details`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.book-sheet .bs-actions button.primary', { timeout: 10000 });
+    await page.waitForTimeout(300);
+    const pausedDet = await page.evaluate(() => ({
+      btn: document.querySelector('.book-sheet .bs-actions button.primary')?.textContent?.trim() || '',
+      where: document.querySelector('.book-sheet .bs-focus-where')?.textContent?.trim() || '',
+    }));
+    if (pausedDet.btn !== 'Continue, Mara') throw new Error(`expected "Continue, Mara", got ${JSON.stringify(pausedDet)}`);
+    if (/Pages\s+41/i.test(pausedDet.where) || !/Mara/i.test(pausedDet.where)) {
+      throw new Error(`expected Where you paused to name Mara (not Pages 41–80), got ${JSON.stringify(pausedDet)}`);
+    }
+  });
+
+  await runner.check('Shape B (single-entry EPUB with dates + APPENDIX): Details says 4 chapters (never Section 1), [/] steps parts, Search names date', async () => {
+    await page.goto(`${srv.baseUrl}/#library/${shapeBId}/details`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.book-sheet .bs-tabs', { timeout: 10000 });
+    await page.waitForTimeout(250);
+    const tabs = await page.evaluate(() => [...document.querySelectorAll('.book-sheet .bs-tab')].map((e) => e.textContent.trim()));
+    if (!tabs.some((t) => /4 chapters/i.test(t))) {
+      throw new Error(`expected "4 chapters" on Shape B details (not "1 chapter"), got ${JSON.stringify(tabs)}`);
+    }
+    await page.click('.book-sheet .bs-tab:has-text("chapter")');
+    await page.waitForSelector('.book-sheet .bs-chap', { timeout: 6000 });
+    const names = await page.evaluate(() => [...document.querySelectorAll('.book-sheet .bs-chap-name')].map((e) => e.textContent.trim()));
+    if (names.join('|') !== 'April 7, 1928|June 2, 1910|April 6, 1928|Appendix') {
+      throw new Error(`unexpected Shape B details chapters: ${JSON.stringify(names)}`);
+    }
+
+    // Open Reader at first date part, step with ] to June 2, 1910, verify foot & facing pages
+    await page.click('.book-sheet .bs-chap:nth-of-type(1)');
+    await page.waitForSelector('.book .blk-h.found-ch', { timeout: 10000 });
+    await page.waitForTimeout(300);
+    const firstFoot = await page.evaluate(() => document.querySelector('.read-foot .read-name')?.textContent?.trim() || '');
+    if (firstFoot !== 'April 7, 1928') throw new Error(`expected "April 7, 1928" in foot, got ${JSON.stringify(firstFoot)}`);
+    await page.keyboard.press(']');
+    await waitInPage(page, () => (document.querySelector('.read-foot .read-name')?.textContent?.trim() || '') === 'June 2, 1910', null, 'Shape B ] steps to June 2, 1910');
+
+    // Search for passage in June 2, 1910 -> shows "June 2, 1910", never "Section 1"
+    await page.keyboard.press('Control+k');
+    await page.waitForSelector('#finder:not([hidden]) input', { timeout: 6000 });
+    await page.fill('#finder input', 'silver pocket watch');
+    await page.waitForFunction(() => document.querySelectorAll('#finder .fi-hit').length > 0, undefined, { timeout: 6000 });
+    await page.waitForTimeout(200);
+    const hits = await page.evaluate(() => [...document.querySelectorAll('#finder .fi-hit')].map((e) => e.textContent.replace(/\s+/g, ' ').trim()));
+    if (!hits.some((h) => h.includes('June 2, 1910'))) throw new Error(`expected "June 2, 1910" in Search, got ${JSON.stringify(hits)}`);
+    if (hits.some((h) => /Section 1/i.test(h))) throw new Error(`Search must not show "Section 1": ${JSON.stringify(hits)}`);
     await page.keyboard.press('Escape');
   });
 

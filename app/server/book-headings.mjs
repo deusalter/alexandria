@@ -7,6 +7,23 @@ import { wordCount } from './fs-atomic.mjs';
 export const isPageRangeTitle = (name) =>
   /^(?:pages\s+(?:\d+|[ivxlcdm]+)\s*[-\u2010-\u2014]\s*(?:\d+|[ivxlcdm]+)|page\s+(?:\d+|[ivxlcdm]+))$/i.test(String(name || '').trim());
 
+/** Tone down shouting ALL-CAPS found headings ("MARA" -> "Mara", "APPENDIX" -> "Appendix") while preserving Roman numerals and mixed-case titles. */
+export function displayHeadingTitle(raw) {
+  let s = String(raw || '').trim();
+  const letters = s.replace(/[^A-Za-z]/g, '');
+  if (letters.length >= 3 && s === s.toUpperCase() && s !== s.toLowerCase()) {
+    const MINOR = new Set(['a', 'an', 'and', 'as', 'at', 'by', 'for', 'from', 'in', 'of', 'on', 'or', 'the', 'to', 'with']);
+    const ROMAN = /^[IVXLCDM]+$/;
+    s = s.replace(/[A-Za-z]+/g, (word, offset) => {
+      if (ROMAN.test(word) && word.length <= 5 && parseRoman(word) != null) return word;
+      const low = word.toLowerCase();
+      if (offset > 0 && MINOR.has(low)) return low;
+      return low.charAt(0).toUpperCase() + low.slice(1);
+    });
+  }
+  return s;
+}
+
 /** Extract plain text from one stored block without mutating it. */
 export function blockPlainText(b) {
   if (!b) return '';
@@ -20,7 +37,20 @@ export function needsHeadingDetection(work, chapters) {
   if (work?.guide) return false;
   if (work?.scanned && !work?.machineReading) return false;
   if (chapters.length === 1) return true;
-  return chapters.every((c) => isPageRangeTitle(c?.title || c?.short || c?.label || ''));
+  const isRange = (c) => isPageRangeTitle(c?.title || c?.short || c?.label || '');
+  const firstRange = chapters.findIndex(isRange);
+  const lastRange = chapters.findLastIndex(isRange);
+  if (firstRange < 0) return false;
+  // Every entry between the first and last page range must be a page range; entries before the
+  // first range (book title, Cover, Front matter) or after the last (Notes, About the author) are allowed.
+  for (let i = firstRange; i <= lastRange; i++) {
+    if (!isRange(chapters[i])) return false;
+  }
+  const rangeCount = lastRange - firstRange + 1;
+  const frontCount = firstRange;
+  const backCount = chapters.length - 1 - lastRange;
+  if (rangeCount >= 2) return frontCount <= 4 && backCount <= 4;
+  return chapters.length <= 3;
 }
 
 /** Collapse OCR letterspaced capitals ("C L A R A" -> "CLARA", "M A R Y  A N N" -> "MARY ANN"). */
@@ -79,7 +109,27 @@ function parseWordNumber(s) {
 }
 
 const EXPLICIT_HEAD_RE = /^(?:chapter|chap\.?|book|part|section|canto|letter|lecture|act|scene|stave|fytte|discourse|prologue|epilogue|interlude|afterword|preface|introduction|appendix)\b/i;
-const CAPS_EXPLICIT_COMPAT_RE = /^(?:PROLOGUE|EPILOGUE|INTERLUDE|AFTERWORD|PREFACE|INTRODUCTION|CODA|FINALE|OVERTURE)$/;
+const CAPS_EXPLICIT_COMPAT_RE = /^(?:PROLOGUE|EPILOGUE|INTERLUDE|AFTERWORD|PREFACE|INTRODUCTION|CODA|FINALE|OVERTURE|APPENDIX)$/;
+const DATE_COMPAT_EXPLICIT_RE = /^(?:PROLOGUE|EPILOGUE|AFTERWORD|PREFACE|INTRODUCTION|APPENDIX|NOTES|POSTSCRIPT|CODA)$/i;
+const IMPRINT_LINE_RE = /^(?:ISBN|ISSN|LCCN|COPYRIGHT|©|ALL RIGHTS RESERVED|AVAILABLE FROM|ALSO BY|BY THE SAME AUTHOR|PUBLISHED BY|PUBLISHED IN|FIRST PUBLISHED|FIRST PRINTED|FIRST EDITION|SECOND EDITION|THIRD EDITION|PRINTED IN|PRINTED AND BOUND|TYPESET BY|SET IN\b|COVER DESIGN|JACKET DESIGN|DESIGNED BY|PUBLISHER['’]S NOTE|LIBRARY OF CONGRESS|CATALOGUING|CATALOGING|A CATALOGUE RECORD|BRITISH LIBRARY|THIS IS A WORK OF FICTION|NO PART OF THIS|DEDICATION|ACKNOWLEDGEMENTS?|ACKNOWLEDGMENTS?|PRAISE FOR|ABOUT THE AUTHOR|ABOUT THE PUBLISHER|A NOVEL|A MEMOIR|TABLE OF CONTENTS|CONTENTS|TRANSLATED (?:FROM|BY)|EDITED BY|ILLUSTRATED BY)\b/i;
+const IMPRINT_BODY_RE = /\b(?:ISBN|ISSN|copyright|all rights reserved|published by|first published|printed in|available from|publisher['’]s note|catalogue record|library of congress|work of fiction)\b|©/i;
+
+const MONTH_SRC = '(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan\\.?|Feb\\.?|Mar\\.?|Apr\\.?|Jun\\.?|Jul\\.?|Aug\\.?|Sep\\.?|Sept\\.?|Oct\\.?|Nov\\.?|Dec\\.?)';
+const WDAY_SRC = '(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Mon\\.?|Tue\\.?|Tues\\.?|Wed\\.?|Thu\\.?|Thurs\\.?|Fri\\.?|Sat\\.?|Sun\\.?)';
+const DATE_PATTERNS = [
+  ['mdy', new RegExp(`^${MONTH_SRC}\\s+\\d{1,2}(?:st|nd|rd|th)?(?:,\\s*|\\s+)\\d{3,4}$`, 'i')],
+  ['dmy', new RegExp(`^\\d{1,2}(?:st|nd|rd|th)?\\s+${MONTH_SRC}(?:,?\\s+)\\d{3,4}$`, 'i')],
+  ['wday-dm', new RegExp(`^${WDAY_SRC},?\\s+\\d{1,2}(?:st|nd|rd|th)?\\s+${MONTH_SRC}(?:,?\\s+\\d{3,4})?$`, 'i')],
+  ['wday-md', new RegExp(`^${WDAY_SRC},?\\s+${MONTH_SRC}\\s+\\d{1,2}(?:st|nd|rd|th)?(?:,?\\s+\\d{3,4})?$`, 'i')],
+  ['dm', new RegExp(`^\\d{1,2}(?:st|nd|rd|th)?\\s+${MONTH_SRC}$`, 'i')],
+  ['md', new RegExp(`^${MONTH_SRC}\\s+\\d{1,2}(?:st|nd|rd|th)?$`, 'i')],
+];
+function parseStandaloneDate(s) {
+  for (const [shape, re] of DATE_PATTERNS) {
+    if (re.test(s)) return shape;
+  }
+  return null;
+}
 
 // Closing punctuation that disqualifies a line from being a chapter heading.
 const CLOSING_PUNCT_RE = /[.!?,;:\u2026\u2014\u2013"“”'‘’«»„)\]]$/;
@@ -221,6 +271,7 @@ export function detectBookHeadings({ work = {}, chapters = [] } = {}) {
     );
 
     const collapsed = collapseLetterspacing(raw);
+    if (IMPRINT_LINE_RE.test(collapsed)) continue;
     const words = collapsed.split(/\s+/).filter(Boolean);
     const letters = (collapsed.match(/\p{L}/gu) || []).length;
     const hasLower = /\p{Ll}/u.test(collapsed);
@@ -231,9 +282,13 @@ export function detectBookHeadings({ work = {}, chapters = [] } = {}) {
     let subkind = null;
     let numVal = null;
     let title = collapsed;
+    const dateShape = parseStandaloneDate(collapsed);
 
     if (EXPLICIT_HEAD_RE.test(collapsed) && words.length <= 10 && collapsed.length <= 64) {
       kind = 'explicit';
+    } else if (dateShape) {
+      kind = 'date';
+      subkind = dateShape;
     } else if (/^\d{1,3}$/.test(collapsed)) {
       const n = Number(collapsed);
       if (n >= 1 && n <= 300) {
@@ -273,6 +328,7 @@ export function detectBookHeadings({ work = {}, chapters = [] } = {}) {
       speechContext,
       isShoutedWord: kind === 'caps' && SHOUTED_WORDS.has(collapsed.toUpperCase()),
       capsCompatible: !hasLower && (kind === 'caps' || (kind === 'explicit' && CAPS_EXPLICIT_COMPAT_RE.test(collapsed.toUpperCase()))),
+      dateCompatibleExplicit: kind === 'explicit' && DATE_COMPAT_EXPLICIT_RE.test(collapsed),
     });
   }
 
@@ -353,7 +409,35 @@ export function detectBookHeadings({ work = {}, chapters = [] } = {}) {
       items = items.filter((c) => !c.isShoutedWord);
     }
     items = stripOpeningTocCluster(items);
+    // Strip isolated imprint / publisher / frontmatter stubs before the first real chapter
+    // (e.g. "HARBOUR PRESS" or "LONDON" over a short copyright block in the opening 10% of the book).
+    if (familyName === 'caps' || familyName === 'heading-block' || familyName === 'styled-title') {
+      const keyCounts = new Map();
+      for (const c of items) if (c.key) keyCounts.set(c.key, (keyCounts.get(c.key) || 0) + 1);
+      while (items.length >= 4 && items[0].bookCharsBefore < totalBookChars * 0.1) {
+        const first = items[0];
+        if (first.candKind === 'explicit' || (keyCounts.get(first.key) || 0) >= 2) break;
+        const endGi = items[1].gi;
+        let w = 0;
+        let hasImprintBody = false;
+        for (let g = first.gi + 1; g < endGi; g++) {
+          const t = flat[g].trimmed;
+          if (!t) continue;
+          w += flat[g].words;
+          if (IMPRINT_BODY_RE.test(t)) hasImprintBody = true;
+        }
+        if (w < 60 || (hasImprintBody && w < 220)) {
+          items.shift();
+        } else {
+          break;
+        }
+      }
+    }
     if (items.length < 3) return null;
+    if (familyName.startsWith('date:')) {
+      const dateOnly = items.filter((c) => c.candKind === 'date');
+      if (dateOnly.length < 3) return null;
+    }
     // One identical string repeating across the whole book is a running title or ornament, never chapter headings.
     const distinctKeys = new Set(items.map((c) => c.key).filter(Boolean));
     if (distinctKeys.size < 2) return null;
@@ -402,6 +486,7 @@ export function detectBookHeadings({ work = {}, chapters = [] } = {}) {
 
     // Reject if too many sections are empty or shorter than a few lines.
     if (zeroProseCount >= 2) return null;
+    if (familyName.startsWith('date:') && (zeroProseCount >= 1 || median(sectionWords) < 150)) return null;
     if (items.length < 8 && shortCount >= 2) return null;
     if (shortCount / items.length > 0.2) return null;
     if (median(sectionWords) < 80) return null;
@@ -425,12 +510,18 @@ export function detectBookHeadings({ work = {}, chapters = [] } = {}) {
   }
 
   // Group candidates into families of the same kind.
+  const dateShapes = [...new Set(rawCandidates.filter((c) => c.candKind === 'date').map((c) => c.subkind))];
+  const dateFamilies = dateShapes.map((sh) => [
+    `date:${sh}`,
+    rawCandidates.filter((c) => (c.candKind === 'date' && c.subkind === sh) || c.dateCompatibleExplicit),
+  ]);
   const families = [
     ['explicit', rawCandidates.filter((c) => c.candKind === 'explicit')],
     ['numeral:roman', rawCandidates.filter((c) => c.candKind === 'numeral' && c.subkind === 'roman')],
     ['numeral:arabic', rawCandidates.filter((c) => c.candKind === 'numeral' && c.subkind === 'arabic')],
     ['numeral:word', rawCandidates.filter((c) => c.candKind === 'numeral' && c.subkind === 'word')],
     ['caps', rawCandidates.filter((c) => c.capsCompatible)],
+    ...dateFamilies,
     ['heading-block', rawCandidates.filter((c) => c.candKind === 'heading-block')],
     ['styled-title', rawCandidates.filter((c) => c.candKind === 'styled-title')],
   ];
@@ -444,24 +535,27 @@ export function detectBookHeadings({ work = {}, chapters = [] } = {}) {
 
   // Choose the strongest family: explicit & numeral take precedence unless caps clearly covers the book
   // (e.g. a novel with PROLOGUE + 50 character-name ALL-CAPS chapters + EPILOGUE).
-  const priority = {
-    explicit: 5,
-    'numeral:roman': 4,
-    'numeral:arabic': 4,
-    'numeral:word': 3,
-    caps: 3,
-    'heading-block': 2,
-    'styled-title': 1,
+  // Standalone dates only win when the book has no other structural chapter family (so dated letters inside chapters never hijack a chaptered book).
+  const isDateFamily = (name) => name.startsWith('date:');
+  const priorityOf = (name) => {
+    if (name === 'explicit') return 5;
+    if (name === 'numeral:roman' || name === 'numeral:arabic') return 4;
+    if (name === 'numeral:word' || name === 'caps') return 3;
+    if (name === 'heading-block') return 2;
+    if (isDateFamily(name)) return 1.5;
+    return 1;
   };
   valid.sort((a, b) => {
+    if (isDateFamily(a.familyName) && !isDateFamily(b.familyName) && b.familyName !== 'styled-title') return 1;
+    if (isDateFamily(b.familyName) && !isDateFamily(a.familyName) && a.familyName !== 'styled-title') return -1;
     // If one family has substantially more chapters (>= 2x) covering the book, prefer it (e.g. caps over 3 explicit PROLOGUE/INTERLUDE/EPILOGUE).
-    if (a.items.length >= b.items.length * 2 && a.familyName !== 'styled-title') return -1;
-    if (b.items.length >= a.items.length * 2 && b.familyName !== 'styled-title') return 1;
-    return (priority[b.familyName] || 0) - (priority[a.familyName] || 0) || b.items.length - a.items.length;
+    if (a.items.length >= b.items.length * 2 && a.familyName !== 'styled-title' && !isDateFamily(a.familyName)) return -1;
+    if (b.items.length >= a.items.length * 2 && b.familyName !== 'styled-title' && !isDateFamily(b.familyName)) return 1;
+    return priorityOf(b.familyName) - priorityOf(a.familyName) || b.items.length - a.items.length;
   });
 
   const best = valid[0];
-  return best.items.map((c, i) => ({
+  const out = best.items.map((c, i) => ({
     title: c.title,
     textId: c.textId,
     blockId: c.blockId,
@@ -474,4 +568,36 @@ export function detectBookHeadings({ work = {}, chapters = [] } = {}) {
     ...(c.page != null ? { page: c.page } : {}),
     ...(c.pageLabel ? { pageLabel: c.pageLabel } : {}),
   }));
+
+  // If frontmatter/imprint/title blocks precede the first real chapter, represent everything
+  // before it as one opening entry carrying the book's own title (never as imprint-line chapters).
+  if (best.items.length > 0 && best.items[0].gi > 0) {
+    const firstGi = best.items[0].gi;
+    let preChars = 0;
+    let preWords = 0;
+    for (let g = 0; g < firstGi; g++) {
+      preChars += flat[g].chars;
+      preWords += flat[g].words;
+    }
+    if (preChars > 0) {
+      const f0 = flat[0];
+      const openTitle = String(work.short || work.title || 'Opening').trim();
+      out.unshift({
+        title: openTitle,
+        textId: f0.textId,
+        blockId: f0.blockId,
+        blockIndex: f0.bi,
+        frac: 0,
+        bookFrac: 0,
+        chars: preChars,
+        words: preWords,
+        wordOffset: 0,
+        opening: true,
+        ...(f0.page != null ? { page: f0.page } : {}),
+        ...(f0.pageLabel ? { pageLabel: f0.pageLabel } : {}),
+      });
+    }
+  }
+
+  return out;
 }
