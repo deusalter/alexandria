@@ -203,20 +203,36 @@ try {
     await page.evaluate(async () => { (await import('/ui/js/router.js')).go('#human-memory'); });
     await page.waitForFunction((h) => location.hash === h && window.__axRouter?.trail?.entries?.length === 2, noteHash);
     // Native browser Back across a collapsed duplicate skips the superseded slot in one step, and native Forward returns cleanly.
+    const waitState = async (wantHash, wantAt, label) => {
+      try {
+        await page.waitForFunction(([h, a]) => location.hash === h && window.__axRouter?.trail?.at === a, [wantHash, wantAt], { timeout: 6000 });
+      } catch {
+        const cur = await page.evaluate(async () => {
+          const r = window.__axRouter ||= await import('/ui/js/router.js');
+          return { hash: location.hash, st: history.state, at: r.trail.at, entries: r.trail.entries };
+        });
+        throw new Error(`${label}: expected ${wantHash}@${wantAt}, got ${JSON.stringify(cur)}`);
+      }
+    };
     await page.evaluate(() => history.back());
-    await page.waitForFunction((h) => location.hash === h && window.__axRouter?.trail?.at === 0, readerHash);
+    await waitState(readerHash, 0, 'native history.back');
     await page.evaluate(() => history.forward());
-    await page.waitForFunction((h) => location.hash === h && window.__axRouter?.trail?.at === 1, noteHash);
-    // Reloading immediately after a duplicate collapse must not be aborted by an in-flight history.back().
-    await page.evaluate(async () => { (await import('/ui/js/router.js')).go('#human-memory'); });
+    await waitState(noteHash, 1, 'native history.forward');
+    // Reloading after a collapsed duplicate keeps Back history intact and returns directly to Reader.
     await page.reload({ waitUntil: 'load' });
     await page.waitForSelector('.page.nts');
     await snap(page);
-    await page.waitForFunction((h) => location.hash === h && window.__axRouter?.trail?.at === 1, noteHash);
+    await waitState(noteHash, 1, 'after settled reload');
     // App Back still goes directly back to Reader.
     await nav(page, 'back', 'click');
     await page.waitForSelector('.book .blk');
     assert.equal((await snap(page)).hash, readerHash);
+    // Reloading immediately while bare #human-memory self-corrects must never abort with net::ERR_ABORTED.
+    await nav(page, 'forward', 'click');
+    await waitState(noteHash, 1, 'forward back to note');
+    await page.evaluate(async () => { (await import('/ui/js/router.js')).go('#human-memory'); });
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForSelector('.page.nts');
   });
 
   await runner.check('Settings, Library, and Graph self-corrections leave no duplicate entries', async () => {

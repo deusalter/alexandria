@@ -75,10 +75,17 @@ const slotOf = i => {
   const e = trail.entries[i];
   return typeof e?.slot === 'number' ? e.slot : i;
 };
-let curBrowserSlot = 0;
+let curBrowserSlot = 0, bouncingTo = null, bounceTimer = 0, unloading = false;
 const currentSlot = () => (typeof history.state?.slot === 'number' ? history.state.slot : curBrowserSlot);
 const browserTop = () => (typeof trail.top === 'number' ? trail.top : slotOf(trail.entries.length - 1));
 let besideOpen = false, releasingBeside = false, pendingAfterRelease = null;
+function bounceTo(targetSlot, fromSlot) {
+  if (bouncingTo === targetSlot) return;
+  bouncingTo = targetSlot;
+  clearTimeout(bounceTimer);
+  bounceTimer = setTimeout(() => { bouncingTo = null; bounceTimer = 0; }, 120);
+  history.go(targetSlot - fromSlot);
+}
 const saveTrail = () => { try { sessionStorage.setItem('alexandria.trail', JSON.stringify(trail)); } catch (e) {} };
 function sameView(a, b) {
   if (!a || !b || a.hash !== b.hash) return false;
@@ -117,7 +124,7 @@ function nextDistinct(from = trail.at) {
   return -1;
 }
 function collapseDuplicateTop() {
-  if (releasingBeside || history.state?.besideNote) return false;
+  if (unloading || releasingBeside || history.state?.besideNote) return false;
   if (trail.at <= 0 || trail.at !== trail.entries.length - 1) return false;
   if (!sameView(trail.entries[trail.at - 1], trail.entries[trail.at])) return false;
   const cur = trail.entries[trail.at];
@@ -193,6 +200,7 @@ function arrive(restore = null, dir = null) {
 
 /** Goes to an address and draws it. replace: in place of the entry you are on. */
 export function go(hash, opts = {}) {
+  if (unloading) return;
   if (releasingBeside) { pendingAfterRelease = () => go(hash, opts); return; }
   hash = still(hash.startsWith('#') ? hash : '#' + hash);
   if (hash === location.hash && history.state?.besideNote) return back();
@@ -277,6 +285,7 @@ export const redraw = ({ keepScroll = true, waits = false } = {}) => emit('route
 /** Changes the address you are on without drawing anything: for a place that moves by itself, such as
     a Reader running on into the next chapter. finer is given back as route.state when you return. */
 export function replace(hash, { state: finer = null } = {}) {
+  if (unloading) return;
   if (!hash.startsWith('#')) hash = '#' + hash;
   const slot = currentSlot();
   trail.entries[trail.at] = { hash, scroll: standing(), state: finer, slot };
@@ -431,6 +440,10 @@ function followBeside(e) {
 function onBrowserMove() {
   const st = history.state, here = still(location.hash) || '#library';
   const stSlot = typeof st?.slot === 'number' ? st.slot : (typeof st?.ax === 'number' ? st.ax : null);
+  if (bouncingTo != null) {
+    if (stSlot === bouncingTo) { bouncingTo = null; clearTimeout(bounceTimer); bounceTimer = 0; }
+    else return;
+  }
   if (stSlot != null) curBrowserSlot = stSlot;
   if (here !== (location.hash || '#library')) history.replaceState(st, '', here);
   if (!st?.besideNote) {
@@ -442,7 +455,7 @@ function onBrowserMove() {
     }
     // Native browser Forward stepped onto a collapsed ghost slot past our trail: bounce back cleanly.
     if (st && typeof st.ax === 'number' && st.ax >= trail.entries.length) {
-      history.go(slotOf(trail.at) - stSlot);
+      bounceTo(slotOf(trail.at), stSlot);
       return;
     }
   } else if (!besideOpen && st.ax === trail.at) {
@@ -477,26 +490,26 @@ function onBrowserMove() {
       if (stSlot != null && stSlot !== activeSlot) {
         if (stSlot < activeSlot) {
           const nextIdx = prevDistinct(trail.at);
-          if (nextIdx >= 0) { leaveMark(); saveTrail(); history.go(slotOf(nextIdx) - stSlot); }
-          else history.go(activeSlot - stSlot);
+          if (nextIdx >= 0) { leaveMark(); saveTrail(); bounceTo(slotOf(nextIdx), stSlot); }
+          else bounceTo(activeSlot, stSlot);
         } else {
-          history.go(activeSlot - stSlot);
+          bounceTo(activeSlot, stSlot);
         }
       }
       return;
     }
     const dir = st.ax < trail.at ? 'back' : 'forward';
     if (dir === 'forward' && stSlot != null && stSlot !== activeSlot) {
-      history.go(activeSlot - stSlot);
+      bounceTo(activeSlot, stSlot);
       return;
     }
     if (sameView(known, trail.entries[trail.at])) {
       const nextIdx = dir === 'back' ? prevDistinct(st.ax) : nextDistinct(st.ax);
       if (nextIdx >= 0) {
         leaveMark(); trail.at = st.ax; saveTrail();
-        history.go(slotOf(nextIdx) - stSlot);
+        bounceTo(slotOf(nextIdx), stSlot);
       } else {
-        history.go(slotOf(trail.at) - stSlot);
+        bounceTo(slotOf(trail.at), stSlot);
       }
       return;
     }
@@ -544,8 +557,13 @@ export function startRouter({ fresh = false, first = null } = {}) {
   let saved = null;
   try { saved = JSON.parse(sessionStorage.getItem('alexandria.trail') || 'null'); } catch (e) {}
   const st = history.state;
-  if (saved && st && typeof st.ax === 'number' && saved.entries[st.ax] && saved.entries[st.ax].hash === here) {
-    trail.entries = saved.entries; trail.at = st.ax; // a reload
+  const matchedIdx = saved && st
+    ? (typeof st.ax === 'number' && saved.entries[st.ax] && saved.entries[st.ax].hash === here
+      ? st.ax
+      : (typeof st.slot === 'number' ? saved.entries.findIndex(e => e.slot === st.slot) : -1))
+    : -1;
+  if (matchedIdx >= 0) {
+    trail.entries = saved.entries; trail.at = matchedIdx; // a reload
     const slot = typeof st.slot === 'number' ? st.slot : slotOf(trail.at);
     trail.entries[trail.at].slot = slot;
     curBrowserSlot = slot;
@@ -561,6 +579,9 @@ export function startRouter({ fresh = false, first = null } = {}) {
   saveTrail();
   if (!routerWired) {
     routerWired = true;
+    addEventListener('beforeunload', () => { unloading = true; });
+    addEventListener('pagehide', () => { unloading = true; });
+    addEventListener('pageshow', () => { unloading = false; });
     addEventListener('click', followBeside);
     addEventListener('popstate', onBrowserMove);
     addEventListener('hashchange', onBrowserMove);
