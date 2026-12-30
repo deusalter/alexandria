@@ -222,7 +222,7 @@ const CHAP_LIST_RE = new RegExp(
   'gi',
 );
 const LIST_ITEM_RE = new RegExp(`(?:^|\\s*(to|through|thru|[-–—]|,\\s*(?:and\\b|&)|,|&|\\band\\b)\\s*)(?:(chapters?|ch\\.?)\\s+)?(${NUM_EXPR})`, 'gi');
-const COUNTED_AFTER_NUM_RE = /^\s+(?:other|more|extra|further|additional|different|separate|new|old|short|long|brief|quick|small|big|major|minor|main|key|earlier|later|next|last|first|half|full|whole|things?|items?|points?|reasons?|questions?|ideas?|notes?|scenes?|lines?|words?|pages?|paragraphs?|sentences?|people|persons?|characters?|places?|ways?|parts?|acts?|beats?|threads?|drafts?|versions?|copies?|issues?|mistakes?|errors?|gaps?|times?|days?|weeks?|months?|years?|hours?|minutes?|seconds?|hundred|thousand|million|percent)\b/i;
+const COUNTED_AFTER_NUM_RE = /^\s+(?:other|more|extra|further|additional|different|separate|new|old|short|long|brief|quick|small|big|major|minor|main|key|earlier|later|half|full|whole|things?|items?|points?|reasons?|questions?|ideas?|notes?|scenes?|lines?|words?|pages?|paragraphs?|sentences?|people|persons?|characters?|places?|ways?|parts?|acts?|beats?|threads?|drafts?|versions?|copies?|issues?|mistakes?|errors?|gaps?|times?|days?|weeks?|months?|years?|hours?|minutes?|seconds?|hundred|thousand|million|percent)\b/i;
 
 export function hasChapterReferenceHint(text) {
   return typeof text === 'string' && /\b(?:chapters?|ch\.?)\b/i.test(text);
@@ -271,6 +271,7 @@ export function parseMentionedChapters(text, totalChapters = 0) {
     if (n) push(n);
   }
   for (const m of text.matchAll(CHAP_LIST_RE)) {
+    const isPlural = /^chapters$/i.test(m[1]);
     const listStart = m.index + m[0].length - m[2].length;
     let prev = null;
     LIST_ITEM_RE.lastIndex = 0;
@@ -279,7 +280,7 @@ export function parseMentionedChapters(text, totalChapters = 0) {
       const explicitChap = Boolean(item[2]);
       const n = parseNumWord(item[3]);
       if (!n) continue;
-      if (prev != null && !explicitChap) {
+      if (!isPlural && prev != null && !explicitChap) {
         const afterPos = listStart + item.index + item[0].length;
         if (COUNTED_AFTER_NUM_RE.test(text.slice(afterPos))) break;
       }
@@ -305,13 +306,14 @@ const EVERYDAY_TITLE_WORDS = new Set([
   'time', 'day', 'days', 'night', 'week', 'month', 'year', 'years', 'life', 'way', 'man', 'men', 'woman', 'women', 'hand', 'hands', 'head', 'eye', 'eyes', 'face', 'heart', 'mind', 'home', 'house', 'room', 'door', 'road', 'street', 'town', 'city', 'sea', 'water', 'river', 'wind', 'rain', 'snow', 'fire', 'stone', 'glass', 'wood', 'iron', 'gold', 'silver', 'key', 'keys', 'ship', 'boat', 'port', 'tide', 'shore', 'coast', 'harbour', 'harbor', 'winter', 'summer', 'spring', 'autumn', 'march', 'april', 'june', 'july', 'august', 'north', 'south', 'east', 'west',
   'first', 'second', 'third', 'final', 'early', 'later', 'next', 'new', 'old', 'good', 'great', 'long', 'little', 'short', 'small', 'large', 'young', 'whole', 'clear', 'plain', 'quiet', 'sharp', 'strong', 'heavy', 'bright', 'dark', 'light', 'cold', 'warm', 'red', 'blue', 'green', 'black', 'white', 'grey', 'gray', 'high', 'low', 'real', 'true', 'full', 'free', 'hard', 'fast', 'late', 'rough', 'extra', 'spare', 'general', 'misc', 'sample', 'example', 'test',
   'art', 'joy', 'hope', 'faith', 'grace', 'grant', 'chase', 'mark', 'bill', 'rose', 'dean', 'drew', 'reed', 'wade', 'ward', 'cole', 'lane', 'dale', 'glen', 'cliff', 'brook', 'fay', 'eve', 'dawn', 'ray', 'sky', 'star', 'sage', 'moss', 'ivy', 'lily', 'iris', 'jade', 'ruby', 'opal', 'pearl', 'amber', 'hazel', 'olive', 'robin', 'miles', 'kit', 'ash', 'bay', 'clay', 'fox', 'frost', 'hill', 'oak', 'pine', 'rock', 'rush', 'sand', 'shaw', 'swift', 'thorn', 'vale', 'wolf', 'york', 'love', 'hate', 'fear', 'loss', 'truth', 'secret', 'secrets', 'dream', 'dreams', 'letter', 'letters', 'family', 'father', 'mother', 'sister', 'brother', 'friend', 'friends', 'people', 'war', 'peace', 'power', 'order', 'sense', 'state', 'matter', 'reason',
+  'captain', 'doctor', 'professor', 'inspector', 'detective', 'sergeant', 'colonel', 'general', 'lieutenant', 'admiral', 'commander', 'governor', 'mayor', 'judge', 'justice', 'minister', 'uncle', 'aunt', 'cousin', 'master', 'mistress', 'mister', 'miss', 'madam', 'madame', 'monsieur', 'signor', 'herr', 'frau', 'baron', 'baroness', 'countess', 'duchess', 'earl', 'prince', 'princess', 'emperor', 'empress', 'saint', 'reverend', 'pastor', 'rabbi', 'elder', 'officer', 'agent', 'warden', 'keeper', 'clerk', 'steward', 'pilot', 'skipper', 'mate', 'sheriff', 'constable', 'marshal', 'deputy', 'senator', 'president', 'chancellor', 'director', 'manager', 'editor', 'sir', 'dame',
 ]);
 
 function escapeTitleRe(s) {
   return String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function isEverydayNoteTitle(label, { isPerson = false } = {}) {
+export function isEverydayNoteTitle(label, { isPerson = false } = {}) {
   const words = String(label || '').trim().toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
   if (words.length === 0) return true;
   if (words.length === 1) {

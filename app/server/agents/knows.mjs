@@ -31,7 +31,7 @@ import { parseLinkedNoteRef, readAllowedLinkedNote } from '../memory/linked-note
 import { studioNotes } from '../notes/store.mjs';
 import { askedFor, findPassages } from '../search.mjs';
 import { anchorPlaces, bookWords, notePlace } from '../passage-blocks.mjs';
-import { compareNoteOrder, hasChapterReferenceHint, inFolders, isOldPaper, novelOf, novelOfNote, parseMentionedChapters, textMentionsNoteTitle } from '../team/novel.mjs';
+import { compareNoteOrder, hasChapterReferenceHint, inFolders, isEverydayNoteTitle, isOldPaper, novelOf, novelOfNote, parseMentionedChapters, textMentionsNoteTitle } from '../team/novel.mjs';
 import { AGENT_DISPLAY_NAME } from './cli.mjs';
 import { draftAsBook, draftNear } from './draft-near.mjs';
 import { given } from '../../ui/desk/withheld.js';
@@ -1706,7 +1706,9 @@ async function loadStudioNamedNotes(archiveDir, { texts, prompt = '', novelFolde
         const title = String(r.title || '').trim();
         const baseLabels = [title, stem].filter((s) => s && s.length >= 3);
         const extraFirst = isPerson
-          ? baseLabels.map((s) => s.split(/\s+/)[0]).filter((s) => s && s.length >= 3)
+          ? baseLabels
+              .map((s) => s.split(/\s+/)[0])
+              .filter((s) => s && s.length >= 3 && !isEverydayNoteTitle(s, { isPerson: true }))
           : [];
         const labels = [...new Set([...baseLabels, ...extraFirst])];
         if (promptStr && labels.some((lbl) => textHasLabel(promptStr, lbl, { isPerson }))) {

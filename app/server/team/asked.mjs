@@ -77,11 +77,29 @@ function pointsAt(about, text, after) {
 // Keep the full set for privacy checks. Only ordinary notes go into the project
 // inventory, automatic reading and whole-novel checks. A direct request about
 // an instruction note can still edit that note as text.
+async function readLeftOutSet(archiveDir, msId) {
+  const raw = await readJsonIfExists(safeResolve(archiveDir, 'manuscripts', msId, 'knows-left-out.json'), null).catch(() => null);
+  const items = Array.isArray(raw?.leftOut) ? raw.leftOut : [];
+  return new Set(items.map((x) => (typeof x?.ref === 'string' ? x.ref.trim() : '')).filter(Boolean));
+}
+
 async function workReach(archiveDir, novel, about) {
-  const reach = await reachOf(archiveDir, novel, about);
+  const [reach, leftOutSet] = await Promise.all([
+    reachOf(archiveDir, novel, about),
+    readLeftOutSet(archiveDir, novel.id),
+  ]);
+  const allNotesOut = leftOutSet.has('kind:notes');
+  const chapters = reach.chapters.map((c) => {
+    const leftOut = leftOutSet.has(c.ref);
+    return { ...c, privacyOpen: c.open, leftOut, open: c.open && !leftOut };
+  });
+  const allNotes = reach.notes.map((n) => {
+    const leftOut = allNotesOut || leftOutSet.has(`note:${n.path}`);
+    return { ...n, privacyOpen: n.open, leftOut, open: n.open && !leftOut };
+  });
   const rules = new Set((await choices(archiveDir)).map(r => r.path));
-  const folders = new Set(reach.notes.filter(n => /\/skill\.md$/i.test(n.path)).map(n => path.posix.dirname(n.path)));
-  const notes = reach.notes.filter(n => {
+  const folders = new Set(allNotes.filter(n => /\/skill\.md$/i.test(n.path)).map(n => path.posix.dirname(n.path)));
+  const notes = allNotes.filter(n => {
     if (about.path?.toLowerCase() === n.path.toLowerCase()) return true;
     if (rules.has(n.path) || /(?:^|\/)(?:skills|rules)\//i.test(n.path) || /\/skill\.md$/i.test(n.path)) return false;
     for (let dir = path.posix.dirname(n.path); dir !== '.'; dir = path.posix.dirname(dir)) {
@@ -89,7 +107,17 @@ async function workReach(archiveDir, novel, about) {
     }
     return true;
   });
-  return { ...reach, allNotes: reach.notes, notes, page: notes.some(n => n.path === reach.page) ? reach.page : null };
+  const openChapNums = new Set(chapters.filter((c) => c.open).map((c) => c.n));
+  const where = Array.isArray(reach.where) ? reach.where.filter((n) => openChapNums.has(n)) : [];
+  return {
+    ...reach,
+    leftOutSet,
+    chapters,
+    allNotes,
+    notes,
+    where,
+    page: notes.some(n => n.path === reach.page && n.open) ? reach.page : null,
+  };
 }
 
 // Reconstruct the passage in memory against the current chapter. The original
@@ -120,17 +148,20 @@ function mentionedChapters(text, chapters) {
   return parseMentionedChapters(text, total).filter((n) => openSet.has(n));
 }
 
-function textMentionsName(hay, label) {
-  return textMentionsNoteTitle(hay, label);
+const PEOPLE_NOTE_RE = /(?:^|\/)(?:characters?|people|cast|persons?|protagonists?|bios?)\//i;
+
+function textMentionsName(hay, label, opts) {
+  return textMentionsNoteTitle(hay, label, opts);
 }
 
 async function autoNotesForAsk(archiveDir, reach, about, ask) {
   const allowOld = Boolean(about.path && isOldPaper(about.path, reach.folders));
+  const openPaths = new Set(reach.notes.filter((n) => n.open).map((n) => n.path));
   const baseNamed = (await namingThem(archiveDir, reach))
-    .filter((p) => allowOld || !isOldPaper(p, reach.folders));
-  const chosen = [...(reach.page ? [reach.page] : []), ...baseNamed];
+    .filter((p) => openPaths.has(p) && (allowOld || !isOldPaper(p, reach.folders)));
+  const chosen = [...(reach.page && openPaths.has(reach.page) ? [reach.page] : []), ...baseNamed];
   const seen = new Set(chosen);
-  const add = (p) => { if (p && !seen.has(p)) { seen.add(p); chosen.push(p); } };
+  const add = (p) => { if (p && openPaths.has(p) && !seen.has(p)) { seen.add(p); chosen.push(p); } };
 
   const live = reach.notes
     .filter((n) => n.open && !isOldPaper(n.path, reach.folders))
@@ -140,7 +171,8 @@ async function autoNotesForAsk(archiveDir, reach, about, ask) {
     const askText = String(ask || '');
     for (const n of live) {
       if (chosen.length >= 4) break;
-      if (PLOT_NOTE_RE.test(n.path) || STYLE_NOTE_RE.test(n.path) || (askText && [n.title, ...(n.also || [])].some((lbl) => textMentionsName(askText, lbl)))) {
+      const isPerson = PEOPLE_NOTE_RE.test(n.path);
+      if (PLOT_NOTE_RE.test(n.path) || STYLE_NOTE_RE.test(n.path) || (askText && [n.title, ...(n.also || [])].some((lbl) => textMentionsName(askText, lbl, { isPerson })))) {
         add(n.path);
       }
     }
@@ -152,9 +184,10 @@ async function autoNotesForAsk(archiveDir, reach, about, ask) {
     let extra = 0;
     for (const n of live) {
       if (extra >= 3) break;
+      const isPerson = PEOPLE_NOTE_RE.test(n.path);
       const stem = n.path.split('/').at(-1).replace(/\.md$/i, '');
       const labels = [n.title, stem, ...(n.also || [])];
-      if (labels.some((lbl) => textMentionsName(haystack, lbl))) {
+      if (labels.some((lbl) => textMentionsName(haystack, lbl, { isPerson }))) {
         add(n.path);
         extra++;
       }
@@ -173,8 +206,18 @@ async function prepared(archiveDir, ms, body, looking = false, previous = null) 
   const agents = Array.isArray(body?.agents) ? [...new Set(body.agents.map(normalizeAgentId))] : null, agent = agents ? agents[0] : normalizeAgentId(body?.agent); if (agents ? !agents.length || agents.includes(null) : !agent && !(looking && !body?.agent)) throw httpError(400, 'Invalid agent. Expected claude, codex, or antigravity.');
   if (await settingsPending(archiveDir).catch(() => true)) throw httpError(403, SETTINGS_ARRIVING_MESSAGE);
   const novel = await novelOf(archiveDir, ms), about = pointed(body.about), reach = await workReach(archiveDir, novel, about); for (const a of agents || (agent ? [agent] : [])) await assertAgentAllowedOnArchive(archiveDir, a);
-  if (!reach.chapters.some((c) => c.open) && (reach.chapters.length || (await filterOutboundItems(archiveDir, [{ ref: ms, manuscriptId: ms, kind: 'manuscript', text: '' }])).excluded.length)) throw httpError(403, 'This novel is marked never to be sent to agents.');
-  if (about.n !== undefined) { const c = reach.chapters.find((x) => x.n === about.n); if (!c) throw httpError(404, 'That chapter is not in the manuscript.'); if (!c.open) throw httpError(403, 'This chapter is marked never to be sent to agents.');
+  if (!reach.chapters.some((c) => c.privacyOpen) && (reach.chapters.length || (await filterOutboundItems(archiveDir, [{ ref: ms, manuscriptId: ms, kind: 'manuscript', text: '' }])).excluded.length)) throw httpError(403, 'This novel is marked never to be sent to agents.');
+  if (about.n !== undefined) {
+    const c = reach.chapters.find((x) => x.n === about.n);
+    if (!c) throw httpError(404, 'That chapter is not in the manuscript.');
+    if (!c.privacyOpen) throw httpError(403, 'This chapter is marked never to be sent to agents.');
+    if (c.leftOut) {
+      const label = bare(c.title) || `Chapter ${c.n}`;
+      throw Object.assign(httpError(409, `${label} is left out for this book.`), {
+        code: 'left_out',
+        leftOut: { workId: ms, ref: c.ref, kind: 'chapter', label },
+      });
+    }
     const text = plain(reach.draft.texts[formatChapterKey(about.n)]?.text || '');
     if (about.selectionOnly && body.after) {
       const prior = previous || await getAsked(archiveDir, ms, body.after);
@@ -183,7 +226,22 @@ async function prepared(archiveDir, ms, body, looking = false, previous = null) 
     pointsAt(about, text, body.after);
   }
   if (about.selectionOnly && !about.part && !body.after) throw httpError(409, 'Select the words again.');
-  if (about.path) { const n = reach.notes.find((x) => x.path.toLowerCase() === about.path.toLowerCase()); if (!n) throw httpError(404, 'That page is not among the notes of this novel.'); if (!n.open) throw httpError(403, 'This page is marked never to be sent to agents.'); about.path = n.path; if (about.part) pointsAt(about, plain((await getNote(archiveDir, n.path)).content || ''), body.after); }
+  if (about.path) {
+    const n = reach.notes.find((x) => x.path.toLowerCase() === about.path.toLowerCase());
+    if (!n) throw httpError(404, 'That page is not among the notes of this novel.');
+    if (!n.privacyOpen) throw httpError(403, 'This page is marked never to be sent to agents.');
+    if (n.leftOut) {
+      const selfOut = reach.leftOutSet.has(`note:${n.path}`);
+      const ref = selfOut ? `note:${n.path}` : 'kind:notes';
+      const label = selfOut ? (n.title || n.path.split('/').at(-1).replace(/\.md$/i, '')) : 'Notes';
+      throw Object.assign(httpError(409, `${label} is left out for this book.`), {
+        code: 'left_out',
+        leftOut: { workId: ms, ref, kind: selfOut ? 'note' : 'notes', label },
+      });
+    }
+    about.path = n.path;
+    if (about.part) pointsAt(about, plain((await getNote(archiveDir, n.path)).content || ''), body.after);
+  }
   // Of a name: where they are, their page and the live notes that name them. Of a chapter: what comes before and after it (unless selectionOnly), plus any chapters explicitly named in the request.
   const said = body.reads, i = reach.name || !about.n ? -1 : reach.chapters.findIndex((c) => c.n === about.n);
   const around = i < 0

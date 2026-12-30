@@ -69,6 +69,7 @@ put(`memory/notes/${FOLDER}/Style Sheet.md`, '---\ntitle: Style Sheet\n---\nLIVE
 put(`memory/notes/${FOLDER}/Characters/May.md`, '---\ntitle: May\n---\nEVERYDAY_MAY_NOTE May is the dockmaster’s niece.\n');
 put(`memory/notes/${FOLDER}/Characters/Will.md`, '---\ntitle: Will\n---\nEVERYDAY_WILL_NOTE Will tends the south beacon.\n');
 put(`memory/notes/${FOLDER}/Characters/Anna.md`, '---\ntitle: Anna\n---\nPERSON_ANNA_NOTE Anna keeps the tide register at the harbour office.\n');
+put(`memory/notes/${FOLDER}/Characters/Captain Orlov.md`, '---\ntitle: Captain Orlov\n---\nCAPTAIN_ORLOV_NOTE Retired master of the winter packet.\n');
 put(`memory/notes/${FOLDER}/Story ideas.md`, '---\ntitle: Story ideas\n---\nEVERYDAY_STORY_IDEAS_NOTE Alternate fog ending.\n');
 put(`memory/notes/${FOLDER}/Archive/Maren Voss old.md`, '---\ntitle: Maren Voss old\n---\nOLD_MAREN_ARCHIVE Maren Voss was 22 and a lighthouse keeper.\n');
 put(`memory/notes/${FOLDER}/Archive/Old Plot v1.md`, '---\ntitle: Old Plot v1\n---\nOLD_PLOT_ARCHIVE Superseded draft where Tomas Lind died in Act 1.\n');
@@ -484,6 +485,63 @@ try {
     assert.ok(seen[iClosedMs].prompt.includes('LIVE_MAREN_NOTE'), 'Open note text is sent');
     assert.ok(!seen[iClosedMs].prompt.includes('Tomas Lind checked the North Sluice'), 'Nothing from the closed manuscript is sent');
     await api('POST', '/api/privacy/exclusions', { ref: MS, excluded: false });
+
+    // 6. Work you ask for follows what you left out of a book too (named note + anchor note, before and after Put back)
+    await api('POST', `/api/works/${MS}/knows/leave-out`, { ref: tomasRef, kind: 'note', label: 'Tomas Lind', leaveOut: true });
+    const pWorkNamedOut = await api('POST', `/api/manuscripts/${MS}/asked/plan`, {
+      agent: 'claude',
+      ask: 'Check Tomas Lind here.',
+      about: { n: 5 },
+    });
+    assert.ok(!pWorkNamedOut.reads.notes.includes(`${FOLDER}/Characters/Tomas Lind.md`), 'Left-out named note stays out of Work Asked plan');
+    const iWorkNamedOut = seen.length;
+    await waitAsked((await api('POST', `/api/manuscripts/${MS}/asked`, {
+      agent: 'claude',
+      ask: 'Check Tomas Lind here.',
+      about: { n: 5 },
+    })).asked.id);
+    assert.ok(!seen[iWorkNamedOut].prompt.includes('LIVE_TOMAS_NOTE'), 'Left-out named note stays out of Work Asked prompt');
+
+    await api('POST', `/api/works/${MS}/knows/leave-out`, { ref: tomasRef, kind: 'note', label: 'Tomas Lind', leaveOut: false });
+    const iWorkNamedBack = seen.length;
+    await waitAsked((await api('POST', `/api/manuscripts/${MS}/asked`, {
+      agent: 'claude',
+      ask: 'Check Tomas Lind here.',
+      about: { n: 5 },
+    })).asked.id);
+    assert.ok(seen[iWorkNamedBack].prompt.includes('LIVE_TOMAS_NOTE'), 'After Put back, named note returns to Work Asked');
+
+    // Work asked on a left-out note itself refuses with Put back and never calls the agent, then succeeds after Put back
+    const marenPath = `${FOLDER}/Characters/Maren Voss.md`;
+    await api('POST', `/api/works/${MS}/knows/leave-out`, { ref: marenRef, kind: 'note', label: 'Maren Voss', leaveOut: true });
+    const rWorkPlanSelfOut = await apiRaw('POST', `/api/manuscripts/${MS}/asked/plan`, {
+      agent: 'claude',
+      ask: 'Tighten this character page.',
+      about: { path: marenPath },
+    });
+    assert.equal(rWorkPlanSelfOut.status, 409, `Work Asked plan on left-out note refuses with 409, got ${rWorkPlanSelfOut.status}`);
+    assert.equal(rWorkPlanSelfOut.json?.code, 'left_out');
+    assert.equal(rWorkPlanSelfOut.json?.leftOut?.ref, marenRef);
+
+    const countBeforeWorkSelfOut = seen.length;
+    const rWorkSelfOut = await apiRaw('POST', `/api/manuscripts/${MS}/asked`, {
+      agent: 'claude',
+      ask: 'Tighten this character page.',
+      about: { path: marenPath },
+    });
+    assert.equal(rWorkSelfOut.status, 409, `Work Asked start on left-out note refuses with 409, got ${rWorkSelfOut.status}`);
+    assert.equal(rWorkSelfOut.json?.code, 'left_out');
+    assert.equal(rWorkSelfOut.json?.leftOut?.ref, marenRef);
+    assert.equal(seen.length, countBeforeWorkSelfOut, 'Agent is not called when Work Asked targets a left-out note');
+
+    await api('POST', `/api/works/${MS}/knows/leave-out`, { ref: marenRef, kind: 'note', label: 'Maren Voss', leaveOut: false });
+    const iWorkSelfBack = seen.length;
+    await waitAsked((await api('POST', `/api/manuscripts/${MS}/asked`, {
+      agent: 'claude',
+      ask: 'Tighten this character page.',
+      about: { path: marenPath },
+    })).asked.id);
+    assert.ok(seen[iWorkSelfBack].prompt.includes('LIVE_MAREN_NOTE'), 'After Put back, Work Asked on the note runs and sends its text');
   });
 
   await check('Named chapters include all 3+ chapters, understand ranges/words/first/last, and mark shortened chapters in the prompt list', async () => {
@@ -500,6 +558,9 @@ try {
     assert.deepEqual(parseMentionedChapters('Look at chapter 3 and two scenes later.', 6), [3]);
     assert.deepEqual(parseMentionedChapters('Look at chapter 3, and 2 other notes.', 6), [3]);
     assert.deepEqual(parseMentionedChapters('Compare ch. 2 & 5.', 6), [2, 5]);
+    assert.deepEqual(parseMentionedChapters('Read chapters 1 and 2 first.', 6), [1, 2]);
+    assert.deepEqual(parseMentionedChapters('Compare chapters 1 and 2 next to each other.', 6), [1, 2]);
+    assert.deepEqual(parseMentionedChapters('Do chapters 1 and 2 last too long?', 6), [1, 2]);
 
     const iNotTwo = seen.length;
     await api('POST', '/api/conversations', {
@@ -618,6 +679,27 @@ try {
       anchor: { ref: `${MS}/01`, textId: `${MS}/01` },
     });
     assert.ok(seen[iAnnaLower].prompt.includes('PERSON_ANNA_NOTE'), 'Lowercase "anna" brings Characters/Anna.md');
+
+    // Person note starting with a common title ("Captain Orlov") must not come along for every "captain"
+    const iCaptainGeneric = seen.length;
+    await api('POST', '/api/conversations', {
+      agent: 'claude',
+      model: 'sonnet',
+      place: 'studio',
+      prompt: 'The captain stood on deck watching the fog.',
+      anchor: { ref: `${MS}/01`, textId: `${MS}/01` },
+    });
+    assert.ok(!seen[iCaptainGeneric].prompt.includes('CAPTAIN_ORLOV_NOTE'), 'Generic "captain" does not pull Captain Orlov.md');
+
+    const iCaptainNamed = seen.length;
+    await api('POST', '/api/conversations', {
+      agent: 'claude',
+      model: 'sonnet',
+      place: 'studio',
+      prompt: 'How does Captain Orlov fit here?',
+      anchor: { ref: `${MS}/01`, textId: `${MS}/01` },
+    });
+    assert.ok(seen[iCaptainNamed].prompt.includes('CAPTAIN_ORLOV_NOTE'), 'Full name "Captain Orlov" pulls Captain Orlov.md');
 
     // End-to-end Studio Ask: everyday words do NOT pull May, Will, or Story ideas
     const iEveryday = seen.length;
