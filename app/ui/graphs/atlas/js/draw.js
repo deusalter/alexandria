@@ -73,24 +73,26 @@ void main() {
   o = vec4(c, 1.);
 }`;
 const WAY_V = V + `
-layout(location=0) in vec2 q; layout(location=1) in ivec2 ends; layout(location=2) in vec4 how; layout(location=3) in vec3 ca; layout(location=4) in vec3 cb;
-out vec3 col; out float side, wide, lit, t, far, seen, soft; flat out float kind; uniform float uWay; uniform int uFocus;
+layout(location=0) in vec2 q; layout(location=1) in ivec4 ends; layout(location=2) in vec4 how; layout(location=3) in vec3 ca; layout(location=4) in vec3 cb;
+out vec3 col; out float side, wide, lit, t, far, seen, soft; flat out float kind, phase; uniform float uWay; uniform int uFocus;
 void main() {
   vec2 A = seenAt(at(ends.x)), B = seenAt(at(ends.y)), d = B - A; float len = max(length(d), .001); vec2 n = vec2(-d.y, d.x) / len;
   vec4 ma = mark(ends.x), mb = mark(ends.y); t = q.x; float bend = how.x * min(len, 900.); vec2 M = (A + B) * .5 + n * bend * 2.;
+  if (ends.z >= 0) { vec2 a = seenAt(at(ends.z)), b = seenAt(at(ends.w)), g = b - a; float l = max(length(g), .001); M = mix(M, (a + b) * .5 + vec2(-g.y, g.x) / l * how.x * min(l, 900.) * 1.6, .8); }
   vec2 p = mix(mix(A, M, t), mix(M, B, t), t), g = normalize(mix(M - A, B - M, t) + 1e-5); n = vec2(-g.y, g.x);
   lit = min(ma.r, mb.r); soft = how.w; bool own = uFocus < 0 || ends.x == uFocus || ends.y == uFocus; if (!own) lit *= .25;
-  seen = ma.g * mb.g; kind = how.z; wide = (how.y + lit * .8) * uWay; side = q.y * (wide * .5 + 1.); far = len;
-  if (uFocus == ends.y) t = 1. - t;
+  seen = ma.g * mb.g; kind = how.z; wide = (how.y + lit * (kind > 1.5 ? .1 : .8)) * uWay; side = q.y * (wide * .5 + 1.); far = len;
+  if (uFocus == ends.y) t = 1. - t; phase = fract(float(gl_InstanceID) * .61803);
   col = mix(ca, cb, q.x); gl_Position = clip(p + n * side); if (seen < .01) gl_Position = vec4(2.); }`;
 const WAY_F = `#version 300 es
-precision highp float; in vec3 col; in float side, wide, lit, t, far, seen, soft; flat in float kind; out vec4 o;
-uniform float uDim, uTime, uThin, uAny; uniform vec3 uInk;
+precision highp float; in vec3 col; in float side, wide, lit, t, far, seen, soft; flat in float kind, phase; out vec4 o;
+uniform float uDim, uTime, uThin, uAny, uMany; uniform vec3 uInk;
 void main() { float a = 1. - smoothstep(wide * .5 - .4, wide * .5 + .8, abs(side));
-  float base = (kind > 1.5 ? .26 : kind > .5 ? .60 : .34) * uThin * soft; if (kind > 1.5) a *= step(.45, fract(t * far / 7.));
-  float run = uAny * lit * smoothstep(.72, 1., fract(t * far / 130. - uTime * .55)) ;
-  float k = mix(base, base * .16, uDim * (1. - lit)); k = mix(k, .92, lit * uDim); vec3 c = mix(col, uInk, .10 + .35 * run);
-  o = vec4(c, 1.) * a * min(1., k + run * .5) * seen; }`;
+  float base = (kind > 1.5 ? .26 : kind > .5 ? .60 : .34) * uThin * soft; if (kind > 1.5) a *= mix(step(.45, fract(t * far / 7. + phase)), 1., lit * uDim);
+  float few = min(1., pow((kind > 1.5 ? 16. : 70.) / max(uMany, 1.), .5)); // many at once are each quieter
+  float run = uAny * lit * smoothstep(.72, 1., fract(t * far / 130. - uTime * .55 + phase * .35)) ;
+  float k = mix(base, base * .16, uDim * (1. - lit)); k = mix(k, (kind > 1.5 ? .6 : .92) * few, lit * uDim); vec3 c = mix(col, uInk, .10 + .35 * run);
+  o = vec4(c, 1.) * a * min(1., k + run * .5 * few) * seen; }`;
 const NOTE_V = V + `
 layout(location=0) in vec2 q; layout(location=1) in vec4 a; layout(location=2) in vec3 tint;
 out vec2 p; out vec3 col; out float r, lit, ring; flat out int kind; uniform float uNear;
@@ -190,7 +192,7 @@ export function createDraw(canvas) {
     set({ how, tint, top, ends, way, from, to }) {
       buffers = { how, tint, top, ends, way, from, to };
       n = how.length / 4;
-      m = ends.length / 2;
+      m = ends.length / 4;
       rows = Math.max(1, Math.ceil(n / WIDE));
       notesVao = gl.createVertexArray();
       gl.bindVertexArray(notesVao);
@@ -205,7 +207,7 @@ export function createDraw(canvas) {
       gl.bindBuffer(gl.ARRAY_BUFFER, strip);
       gl.enableVertexAttribArray(0);
       gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-      put(ends); each(1, 2, gl.INT);
+      put(ends); each(1, 4, gl.INT);
       put(way); each(2, 4);
       put(from); each(3, 3);
       put(to); each(4, 3);
@@ -216,7 +218,7 @@ export function createDraw(canvas) {
     again() { build(); if (buffers) api.set(buffers); },
     software: /swiftshader|software|basic render/i.test(String(gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER))),
     /** at: Float32Array [x, y, …] as long as rows of 128; seen: Uint8Array [lit, seen, ringed, 0, …] likewise */
-    frame({ at, seen, cam, w, h, dpr, dim, time, focus = -1, near, any, thin }) {
+    frame({ at, seen, cam, w, h, dpr, dim, time, focus = -1, near, any, thin, many = 1 }) {
       if (gl.isContextLost()) return;
       const W = canvas.width, H = canvas.height;
       gl.activeTexture(gl.TEXTURE0);
@@ -288,6 +290,7 @@ export function createDraw(canvas) {
         gl.uniform1f(u.uTime, time);
         gl.uniform1f(u.uThin, thin);
         gl.uniform1f(u.uAny, any);
+        gl.uniform1f(u.uMany, many);
         gl.bindVertexArray(waysVao);
         gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 2 * (STEPS + 1), m);
       }
