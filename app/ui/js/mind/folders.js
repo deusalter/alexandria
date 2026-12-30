@@ -1170,7 +1170,7 @@ export function column(P) {
       'aria-label': mode === 'updated' ? 'Ordered by last change. Press to order by name.' : 'Ordered by name. Press to order by last change.',
       title: mode === 'updated' ? 'Order: last change (click for name)' : 'Order: name (click for last change)',
       onclick: () => {
-        setSort(mode === 'updated' ? 'name' : 'updated');
+        setSort(getSort() === 'updated' ? 'name' : 'updated');
         void draw();
       },
     }, mode === 'updated' ? 'Last change' : 'Name');
