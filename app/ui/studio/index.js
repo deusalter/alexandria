@@ -953,6 +953,10 @@ export function mount(host, route, ctx) {
       away(false);
       ctx.quiet?.(false); ctx.only?.(false);
     } else if (view && !dead) {
+      // Detaching while parked cleared the browser's DOM selection while CodeMirror kept its cached
+      // observer range; force the next focus/update to write state.selection back to the DOM.
+      view.observer?.readSelectionRange?.();
+      if (view.docView) view.docView.forceSelection = true;
       if (!deskStarted && desk) { deskStarted = true; desk.start(deskSeed); }
       plans?.load();
       tell();
