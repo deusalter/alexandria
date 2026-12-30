@@ -30,4 +30,39 @@ export const WEBSTER_EXTRA = new Map([
       'v',
     ],
   ]],
+  ['let', [
+    [
+      'Let',
+      'n.\n\nA retarding; hindrance; obstacle; impediment; delay. [Archaic]\nWithout let or hindrance. Law phrase.',
+      'n',
+    ],
+  ]],
+  ['physic', [
+    [
+      'Physic',
+      'n.\n\n1. The science of medicine; the art of healing diseases; -- formerly called also physics.\n\n2. A medicine that purges; a cathartic; a purge.',
+      'n',
+    ],
+  ]],
+  ['nervous', [
+    [
+      'Nervous',
+      'a.\n\n1. Possessing nerve; sinewy; strong; vigorous.\n\n2. Possessing or manifesting vigor of mind; characterized by force or strength in sentiment or style; forcible; as, a nervous style.',
+      'a',
+    ],
+  ]],
+  ['demean', [
+    [
+      'Demean',
+      'v. t.\n\nTo manage; to conduct; to treat; -- with a reflexive pronoun, to behave; to carry; to conduct; to comport; as, to demean one\'s self well. [Archaic]',
+      'v',
+    ],
+  ]],
+  ['quick', [
+    [
+      'Quick',
+      'a.\n\n1. Alive; living; animate; -- opposed to dead or inanimate. [Archaic]\nThe quick and the dead. Acts x. 42.',
+      'a',
+    ],
+  ]],
 ]);
