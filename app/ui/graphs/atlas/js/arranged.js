@@ -7,26 +7,18 @@ export const ATLAS_VERBS = new Set([
   'gather', 'colour', 'light', 'point', 'shut', 'open', 'go', 'only', 'ring', 'untouched',
 ]);
 
-// Named theme-adapted pigments (day / night RGB in 0..1); 'agent' resolves to the acting agent's ink.
-const PIGMENT_DAY = {
-  ochre: [0.64, 0.44, 0.13],
-  verdigris: [0.11, 0.48, 0.43],
-  cobalt: [0.16, 0.34, 0.67],
-  carmine: [0.67, 0.17, 0.24],
-  slate: [0.34, 0.41, 0.49],
-  plum: [0.47, 0.24, 0.51],
-  olive: [0.38, 0.47, 0.18],
+// Reference hue targets used to pick the nearest hue from each theme's own 7 `look.hues` (dress.js).
+const PIGMENT_TARGETS = {
+  ochre: [0.78, 0.58, 0.22],
+  verdigris: [0.18, 0.62, 0.56],
+  cobalt: [0.22, 0.42, 0.80],
+  carmine: [0.78, 0.22, 0.30],
+  slate: [0.46, 0.54, 0.64],
+  plum: [0.56, 0.32, 0.64],
+  olive: [0.46, 0.58, 0.24],
 };
-const PIGMENT_NIGHT = {
-  ochre: [0.91, 0.74, 0.38],
-  verdigris: [0.40, 0.84, 0.77],
-  cobalt: [0.54, 0.71, 0.98],
-  carmine: [0.96, 0.48, 0.55],
-  slate: [0.67, 0.74, 0.82],
-  plum: [0.80, 0.60, 0.86],
-  olive: [0.71, 0.82, 0.46],
-};
-export const PIGMENTS = new Set(['agent', ...Object.keys(PIGMENT_DAY), 'none']);
+const PIGMENT_NAMES = Object.keys(PIGMENT_TARGETS);
+export const PIGMENTS = new Set(['agent', ...PIGMENT_NAMES, 'none']);
 
 const AGENT_RGB_DAY = {
   claude: [0.66, 0.27, 0.17],
@@ -47,16 +39,69 @@ const normAgent = raw => {
   return 'claude';
 };
 
+function rgbToHueSat([r, g, b]) {
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+  const s = max > 1e-5 ? d / max : 0;
+  let h = 0;
+  if (d > 1e-5) {
+    if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) / 6;
+    else if (max === g) h = ((b - r) / d + 2) / 6;
+    else h = ((r - g) / d + 4) / 6;
+  }
+  return [h, s, (max + min) / 2];
+}
+
+function pigmentDistance(a, b) {
+  const [ha, sa] = rgbToHueSat(a), [hb, sb] = rgbToHueSat(b);
+  const dh = Math.min(Math.abs(ha - hb), 1 - Math.abs(ha - hb));
+  const dr = a[0] - b[0], dg = a[1] - b[1], db = a[2] - b[2];
+  return dh * 2.4 + Math.abs(sa - sb) * 0.6 + Math.hypot(dr, dg, db) * 0.5;
+}
+
+const themePigmentCache = new WeakMap();
+function themePigmentMap(hues) {
+  if (themePigmentCache.has(hues)) return themePigmentCache.get(hues);
+  // Assign each of the 7 named pigments to its nearest distinct hue from the theme's own `look.hues`.
+  const pairs = [];
+  for (const name of PIGMENT_NAMES) {
+    const ref = PIGMENT_TARGETS[name];
+    for (let i = 0; i < hues.length; i++) {
+      pairs.push({ name, idx: i, dist: pigmentDistance(ref, hues[i]) });
+    }
+  }
+  pairs.sort((a, b) => a.dist - b.dist);
+  const out = Object.create(null);
+  const usedIdx = new Set();
+  for (const p of pairs) {
+    if (out[p.name] || usedIdx.has(p.idx)) continue;
+    out[p.name] = hues[p.idx];
+    usedIdx.add(p.idx);
+  }
+  // Fallback if a theme ever defines fewer than 7 hues: pick nearest without uniqueness constraint.
+  for (const name of PIGMENT_NAMES) {
+    if (out[name]) continue;
+    let best = hues[0], bestD = Infinity;
+    for (const h of hues) {
+      const d = pigmentDistance(PIGMENT_TARGETS[name], h);
+      if (d < bestD) { bestD = d; best = h; }
+    }
+    out[name] = best;
+  }
+  themePigmentCache.set(hues, out);
+  return out;
+}
+
 export function pigmentRgb(name, agent, look) {
   const night = Boolean(look && look.night);
   if (name === 'agent') {
     const a = normAgent(agent);
     return (night ? AGENT_RGB_NIGHT[a] : AGENT_RGB_DAY[a]) || (look && look.accent) || [0.66, 0.27, 0.17];
   }
-  const base = night ? PIGMENT_NIGHT[name] : PIGMENT_DAY[name];
-  if (!base) return null;
-  if (!look || !look.ground) return base;
-  return mix(base, look.ink || base, night ? 0.04 : 0.06);
+  if (!PIGMENT_TARGETS[name]) return null;
+  if (look && Array.isArray(look.hues) && look.hues.length > 0) {
+    return themePigmentMap(look.hues)[name];
+  }
+  return PIGMENT_TARGETS[name];
 }
 
 function emptyState() {
@@ -501,18 +546,36 @@ export function createArranged({
   }
 
   /** Annotations passed to `names.frame({ ..., notes })`. */
-  function notesForFrame(tint) {
+  function notesForFrame(tint, shutProg = null) {
     const out = [];
-    for (const k of state.shut) {
-      // Only draw outermost shut lands (a shut subland inside a shut parent is already collapsed into the parent)
-      if (lands[k].parent >= 0 && shutAncestorOfLand(lands[k].parent) >= 0) continue;
-      out.push({
-        kind: 'island',
-        land: k,
-        text: lands[k].name || 'Notes',
-        count: lands[k].all,
-        color: tint?.[k] || null,
-      });
+    if (shutProg) {
+      for (let k = 0; k < lands.length; k++) {
+        const p = shutProg[k];
+        if (p <= 0.01) continue;
+        if (lands[k].parent >= 0 && shutAncestorOfLand(lands[k].parent) >= 0) continue;
+        const u = p * p * (3 - 2 * p);
+        out.push({
+          kind: 'island',
+          land: k,
+          text: lands[k].name || 'Notes',
+          count: lands[k].all,
+          color: tint?.[k] || null,
+          alpha: u,
+        });
+      }
+    } else {
+      for (const k of state.shut) {
+        // Only draw outermost shut lands (a shut subland inside a shut parent is already collapsed into the parent)
+        if (lands[k].parent >= 0 && shutAncestorOfLand(lands[k].parent) >= 0) continue;
+        out.push({
+          kind: 'island',
+          land: k,
+          text: lands[k].name || 'Notes',
+          count: lands[k].all,
+          color: tint?.[k] || null,
+          alpha: 1,
+        });
+      }
     }
     for (const g of state.gathers) {
       out.push({ kind: 'name', nodes: g.nodes, text: g.name, by: g.by });

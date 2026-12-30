@@ -115,7 +115,7 @@ export function createNames(canvas, { nodes, lands, size, rank }) {
     /** How wide and high the name of a land is in the world, for the place it keeps free. */
     ofLand(l) { return [Math.min(l.em * landWide(l), 1.7 * l.inner), l.em]; },
     /** Returns true while something still comes or goes. */
-    frame({ at, cam, near, lit, seen, dim, focus, hoverLand, dt, tint, n0, keep, close = [], notes = [] }) {
+    frame({ at, cam, near, lit, seen, dim, focus, hoverLand, dt, tint, n0, keep, close = [], right: end = w, notes = [] }) {
       let moving = false;
       pen.setTransform(1, 0, 0, 1, 0, 0);
       pen.clearRect(0, 0, canvas.width, canvas.height);
@@ -128,81 +128,14 @@ export function createNames(canvas, { nodes, lands, size, rank }) {
       // The title you are looking at comes first: no other name lies in its way.
       const titlePx = i => Math.round((nodes[i].type === 'work' ? 14 : rank[i] > 6 ? 14 : 12.5) * unit * 2) / 2;
       // At the edge of the window a title moves inwards, so that none is cut off.
-      const inside = (x, s) => Math.max(4 - s.pad, Math.min(w + s.pad - 4 - s.w, x - s.w / 2));
+      const inside = (x, s) => Math.max(4 - s.pad, Math.min(end + s.pad - 4 - s.w, x - s.w / 2));
       if (focus >= 0) {
         const s = sprite(focus, true, titlePx(focus), true), top = Y(focus) + size[focus] * near + 1, left = inside(X(focus), s);
         block(left + 1, top + 2, left + s.w - 1, top + s.h - 4);
       }
-      // What it is tied to, when that is little, comes before the small lands, but not over the name of a large one.
-      const firsts = new Set(), large = boxes.filter(b => b[4] - b[2] > SMALL * 1.2);
-      for (const i of close.sort((a, b) => rank[b] - rank[a])) {
-        const x = X(i), y = Y(i), s = i !== focus && seen[i] > 0.4 && x > 0 && x < w && y > 0 && y < h && sprite(i, false, titlePx(i), false);
-        if (!s || firsts.has(i)) continue;
-        const left = inside(x, s), top = y + size[i] * near + 1, right = left + s.w, foot = top + s.h;
-        if (large.some(b => left < b[3] && right > b[1] && top < b[4] && foot > b[2]) || !free(left + 5, top + 3, right - 5, foot - 6)) continue;
-        block(left + 1, top + 2, right - 1, foot - 4); firsts.add(i);
-      }
-      // ---------- the lands
-      boxes.length = 0;
-      pen.textBaseline = 'middle'; pen.textAlign = 'center'; pen.lineJoin = 'round';
-      for (let k = 0; k < lands.length; k++) {
-        const l = lands[k];
-        if (!l.name) continue;
-        // The largest lands always say who they are; those in them as soon as they are large enough to be looked for.
-        const { px: size_, named, half, x: wx, y: wy } = laying[k], s = said[k], ax = wx - at[2 * (n0 + k)], ay = wy - at[2 * (n0 + k) + 1], ease_ = Number.isNaN(s.dx) ? 1 : 1 - Math.exp(-dt / 0.12);
-        if (Number.isNaN(s.dx)) (s.dx = ax), (s.dy = ay);
-        s.dx += (ax - s.dx) * ease_; s.dy += (ay - s.dy) * ease_;
-        if ((Math.abs(ax - s.dx) + Math.abs(ay - s.dy)) * cam.k > 0.3) moving = true;
-        const x = X(n0 + k) + s.dx * cam.k, y = Y(n0 + k) + s.dy * cam.k;
-        const small = l.depth ? 10.5 : 9; // smaller than this nobody reads it
-        let goal = l.there * (named ? 1 : step(small, small + 3.5, size_)) * (1 - step(Math.max(w, h) * 0.62, Math.max(w, h) * 1.05, half));
-        if (l.depth === 0) goal = l.there * (1 - step(Math.max(w, h) * 0.75, Math.max(w, h) * 1.3, half));
-        landShown[k] = ease(landShown[k], goal, dt, 0.14);
-        const wide = landWide(l, size_ < SMALL) * size_, out = x + wide / 2 < 0 || x - wide / 2 > w || y < -size_ || y > h + size_ || (l.depth > 1 && (x - wide / 2 < 2 || x + wide / 2 > w - 2)); // a small name is there whole or not at all
-        if (!out && !free(x - wide / 2, y - size_ * 0.45, x + wide / 2, y + size_ * 0.45)) { landShown[k] = Math.min(landShown[k], 0.02); continue; }
-        if (landShown[k] !== goal) moving = true;
-        if (landShown[k] < 0.02 || out) continue;
-        const on = hoverLand === k;
-        pen.globalAlpha = landShown[k] * (on ? 1 : (l.depth ? 0.86 : 0.95) * (1 - 0.45 * dim * (l.lit ? 0 : 1)));
-        pen.font = landFont(l, size_); pen.letterSpacing = `${spaced(l) * size_}px`;
-        const dx = (spaced(l) * size_) / 2;
-        pen.strokeStyle = inks.halo; pen.lineWidth = Math.max(3, size_ * 0.16); pen.strokeText(l.name, x + dx, y);
-        pen.fillStyle = pen.strokeStyle = on ? inks.ink : tint[k]; pen.fillText(l.name, x + dx, y);
-        if (look.fine && size_ >= SMALL) (pen.lineWidth = 0.35 + size_ * 0.009), pen.strokeText(l.name, x + dx, y); // hairlines that would be lost
-        const box = [k, x - wide / 2 - 4, y - size_ * 0.6, x + wide / 2 + 4, y + size_ * 0.6];
-        boxes.push(box); block(box[1], box[2], box[3], box[4]);
-      }
-      pen.letterSpacing = '0px';
-      // ---------- the notes
-      let laid = 0;
-      const want = new Set();
-      const place = (i, full, strong) => {
-        const x = X(i), y = Y(i);
-        if (x < 0 || x > w || y < -30 || y > h + 30) return false;
-        const px = titlePx(i), s = sprite(i, full, px, strong), r = size[i] * near;
-        if (!s) return (moving = true), false;
-        const top = y + r + 1, left = inside(x, s);
-        if (!strong && !firsts.has(i) && !free(left + 5, top + 3, left + s.w - 5, top + s.h - 6)) return false;
-        block(left + 1, top + 2, left + s.w - 1, top + s.h - 4);
-        want.add(i);
-        if (shown[i] < 1) (shown[i] = ease(shown[i], 1, dt, 0.09)), (moving ||= shown[i] < 1);
-        pen.globalAlpha = shown[i] * (strong ? 1 : 1 - 0.86 * dim * (1 - lit[i])) * seen[i];
-        pen.drawImage(s.c, left, top - s.pad * 0.4, s.w, s.h);
-        laid++;
-        return true;
-      };
-      if (focus >= 0) place(focus, true, true);
-      const gate = 2.15 / Math.max(0.05, cam.k * 0.62 + cam.k ** 0.5 * 0.38);
-      // those that stand out first, then those that were there a moment ago, then the weightiest
-      if (dim > 0.05) for (const i of order) { if (laid > 60) break; if (i !== focus && lit[i] > 0.5 && seen[i] > 0.4) place(i, false, false); }
-      for (let pass = 0; pass < 2 && laid < MOST; pass++)
-        for (const i of order) {
-          if (laid >= MOST) break;
-          if (want.has(i) || seen[i] < 0.4 || 1 + rank[i] * 0.34 < gate || (pass === 0) !== shown[i] > 0.3) continue;
-          place(i, cam.k > 5, false);
-        }
-      for (let i = 0; i < shown.length; i++) if (shown[i] > 0 && !want.has(i)) shown[i] = 0;
-      // ---------- agent marks (arrows, rings, gather headings, shut islands)
+      // ---------- plan agent marks first (block their words before lands/notes so nothing lies over anything)
+      const plannedMarks = [];
+      const islandBoxes = [];
       if (notes.length) {
         const agentInk = by => {
           const k = by === 'codex' ? 'codex' : by === 'antigravity' ? 'antigravity' : 'claude';
@@ -229,60 +162,255 @@ export function createNames(canvas, { nodes, lands, size, rank }) {
           else if (Array.isArray(item.lands)) for (const k of item.lands) pushLand(k);
           return pts;
         };
-        pen.save();
-        pen.lineJoin = 'round';
-        pen.lineCap = 'round';
+        const organicHull = (pts, pad) => {
+          if (pts.length === 1) {
+            const [cx, cy] = pts[0], out = [];
+            for (let a = 0; a < 12; a++) out.push([cx + Math.cos((a / 12) * Math.PI * 2) * pad, cy + Math.sin((a / 12) * Math.PI * 2) * pad]);
+            return out;
+          }
+          if (pts.length === 2) {
+            const [ax, ay] = pts[0], [bx, by] = pts[1], dx = bx - ax, dy = by - ay, d = Math.hypot(dx, dy) || 1;
+            const ux = dx / d, uy = dy / d, nx = -uy, ny = ux, out = [];
+            for (let a = 0; a < 6; a++) { const t = -Math.PI / 2 + (a / 5) * Math.PI; out.push([bx + (ux * Math.cos(t) + nx * Math.sin(t)) * pad, by + (uy * Math.cos(t) + ny * Math.sin(t)) * pad]); }
+            for (let a = 0; a < 6; a++) { const t = Math.PI / 2 + (a / 5) * Math.PI; out.push([ax + (ux * Math.cos(t) + nx * Math.sin(t)) * pad, ay + (uy * Math.cos(t) + ny * Math.sin(t)) * pad]); }
+            return out;
+          }
+          const s = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+          const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+          const lo = [], hi = [];
+          for (const p of s) { while (lo.length >= 2 && cross(lo[lo.length - 2], lo[lo.length - 1], p) <= 0) lo.pop(); lo.push(p); }
+          for (let i = s.length - 1; i >= 0; i--) { const p = s[i]; while (hi.length >= 2 && cross(hi[hi.length - 2], hi[hi.length - 1], p) <= 0) hi.pop(); hi.push(p); }
+          lo.pop(); hi.pop();
+          const hull = lo.concat(hi);
+          if (hull.length < 3) return organicHull([s[0], s[s.length - 1]], pad);
+          let cx = 0, cy = 0;
+          for (const [x, y] of hull) { cx += x; cy += y; }
+          cx /= hull.length; cy /= hull.length;
+          return hull.map(([x, y]) => {
+            const dx = x - cx, dy = y - cy, d = Math.hypot(dx, dy) || 1;
+            return [x + (dx / d) * pad, y + (dy / d) * pad];
+          });
+        };
+        const clampBox = (l, t, tw_, th_) => {
+          const clean = l >= 6 && l + tw_ <= end - 6 && t >= 6 && t + th_ <= h - 6;
+          const cl = Math.max(6, Math.min(Math.max(6, end - tw_ - 6), l));
+          const ct = Math.max(6, Math.min(Math.max(6, h - th_ - 6), t));
+          return { box: [cl, ct, cl + tw_, ct + th_], clean };
+        };
+        const pickFreeBox = cands => {
+          for (const c of cands) if (c.clean && free(c.box[0], c.box[1], c.box[2], c.box[3])) return c;
+          for (const c of cands) if (free(c.box[0], c.box[1], c.box[2], c.box[3])) return c;
+          for (const c of cands) if (c.clean) return c;
+          return cands[0];
+        };
         for (const item of notes) {
           if (item.kind === 'island' && typeof item.land === 'number' && item.land >= 0) {
             const x = X(n0 + item.land), y = Y(n0 + item.land);
-            const rad = Math.max(24, Math.min(54, 18 + Math.sqrt(Math.max(1, item.count || 1)) * 4.5));
-            const col = item.color || tint[item.land] || inks.ink;
-            pen.globalAlpha = 0.94;
-            pen.beginPath(); pen.arc(x, y, rad, 0, Math.PI * 2);
-            pen.fillStyle = hex(look.ground); pen.fill();
-            pen.globalAlpha = 0.16; pen.fillStyle = col; pen.fill();
-            pen.globalAlpha = 0.9; pen.strokeStyle = col; pen.lineWidth = 1.6; pen.stroke();
-            pen.textAlign = 'center'; pen.textBaseline = 'middle';
+            const alpha = item.alpha != null ? item.alpha : 1;
+            if (alpha < 0.02) continue;
             const px = Math.round(13 * unit);
+            const label = cut(item.text || '', 22);
             pen.font = `500 ${px}px ${look.faces.note}`;
-            pen.fillStyle = hoverLand === item.land ? inks.ink : col;
-            pen.fillText(cut(item.text || '', 22), x, y - 5);
-            pen.font = `500 ${Math.round(10.5 * unit)}px ${look.faces.note}`;
-            pen.fillStyle = inks.soft;
-            pen.fillText(String(item.count || 0), x, y + 10);
+            const textHalf = Math.ceil(pen.measureText(label).width / 2) + 12;
+            const rad = Math.max(24, Math.min(68, Math.max(18 + Math.sqrt(Math.max(1, item.count || 1)) * 4.5, textHalf)));
             const box = [item.land, x - rad, y - rad, x + rad, y + rad];
-            boxes.push(box); block(box[1], box[2], box[3], box[4]);
+            islandBoxes.push(box);
+            block(box[1] - 3, box[2] - 3, box[3] + 3, box[4] + 3);
+            plannedMarks.push({ kind: 'island', item, label, px, x, y, rad, alpha });
             continue;
           }
           const col = agentInk(item.by);
           const pts = pointsOf(item);
           if (!pts.length) continue;
           if (item.kind === 'ring' || item.kind === 'name') {
-            let cx = 0, cy = 0;
-            for (const [px, py] of pts) { cx += px; cy += py; }
-            cx /= pts.length; cy /= pts.length;
-            let rad = 18;
-            for (const [px, py] of pts) rad = Math.max(rad, Math.hypot(px - cx, py - cy) + 14);
-            pen.globalAlpha = 0.85;
-            pen.strokeStyle = col;
-            pen.lineWidth = item.kind === 'ring' ? 1.6 : 1.1;
-            pen.setLineDash(item.kind === 'ring' ? [5, 4] : [2, 3]);
-            pen.beginPath(); pen.arc(cx, cy, rad, 0, Math.PI * 2); pen.stroke();
-            pen.setLineDash([]);
+            const hull = organicHull(pts, item.kind === 'ring' ? 20 : 16);
+            let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+            for (const [hx, hy] of hull) { if (hx < minX) minX = hx; if (hx > maxX) maxX = hx; if (hy < minY) minY = hy; if (hy > maxY) maxY = hy; }
+            const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+            let labelPlan = null;
             if (item.text) {
+              const txt = cut(item.text, 60);
               const px = Math.round(13 * unit);
               pen.font = `600 ${px}px ${look.faces.note}`;
-              pen.textAlign = 'center'; pen.textBaseline = 'bottom';
-              pen.strokeStyle = inks.halo; pen.lineWidth = 4;
-              pen.strokeText(cut(item.text, 60), cx, cy - rad - 6);
-              pen.fillStyle = col;
-              pen.fillText(cut(item.text, 60), cx, cy - rad - 6);
+              const tw_ = Math.ceil(pen.measureText(txt).width) + 8, th_ = Math.ceil(px * 1.35) + 4;
+              const cands = [
+                clampBox(cx - tw_ / 2, minY - th_ - 5, tw_, th_), // above
+                clampBox(cx - tw_ / 2, maxY + 5, tw_, th_),       // below
+                clampBox(maxX + 7, cy - th_ / 2, tw_, th_),       // right
+                clampBox(minX - tw_ - 7, cy - th_ / 2, tw_, th_), // left
+              ];
+              const chosen = pickFreeBox(cands);
+              block(chosen.box[0], chosen.box[1], chosen.box[2], chosen.box[3]);
+              labelPlan = { txt, px, box: chosen.box };
             }
+            plannedMarks.push({ kind: item.kind, item, col, hull, labelPlan });
           } else if (item.kind === 'arrow') {
             const [tx, ty] = pts[0];
             const r = typeof item.node === 'number' && item.node >= 0 ? size[item.node] * near + 5 : 14;
-            const x1 = tx + r * 0.72, y1 = ty - r * 0.72;
-            const x0 = x1 + 26, y0 = y1 - 24;
+            const txt = item.text ? cut(item.text, 90) : '';
+            const px = Math.round(12.5 * unit);
+            pen.font = `600 ${px}px ${look.faces.note}`;
+            const tw_ = txt ? Math.ceil(pen.measureText(txt).width) + 8 : 0;
+            const th_ = txt ? Math.ceil(px * 1.35) + 4 : 0;
+            const reach = 26;
+            const makeCand = (dx, dy) => {
+              const d = Math.hypot(dx, dy) || 1, ux = dx / d, uy = dy / d;
+              const x1 = tx + ux * r, y1 = ty + uy * r;
+              let x0 = x1 + ux * reach, y0 = y1 + uy * reach;
+              let l = x0 + 4, t_ = y0 - th_ / 2;
+              if (dx < 0) l = x0 - tw_ - 4;
+              else if (dx === 0) { l = x0 - tw_ / 2; t_ = dy < 0 ? y0 - th_ - 3 : y0 + 3; }
+              const { box, clean } = clampBox(l, t_, tw_, th_);
+              if (!clean && txt) {
+                x0 = Math.max(box[0], Math.min(box[2], x1));
+                y0 = Math.max(box[1], Math.min(box[3], y1));
+              }
+              return { x0, y0, x1, y1, box, clean };
+            };
+            const cands = [makeCand(1, -0.7), makeCand(-1, -0.7), makeCand(0, -1), makeCand(0, 1)];
+            const chosen = pickFreeBox(cands);
+            if (txt) block(chosen.box[0], chosen.box[1], chosen.box[2], chosen.box[3]);
+            plannedMarks.push({ kind: 'arrow', item, col, txt, px, ...chosen });
+          }
+        }
+        // Draw soft organic ring/gather territories underneath land & note titles so contours never cover words.
+        const traceSpline = hull => {
+          pen.beginPath();
+          const m = hull.length;
+          const startX = (hull[m - 1][0] + hull[0][0]) / 2, startY = (hull[m - 1][1] + hull[0][1]) / 2;
+          pen.moveTo(startX, startY);
+          for (let i = 0; i < m; i++) {
+            const p = hull[i], q = hull[(i + 1) % m];
+            pen.quadraticCurveTo(p[0], p[1], (p[0] + q[0]) / 2, (p[1] + q[1]) / 2);
+          }
+          pen.closePath();
+        };
+        pen.save();
+        pen.lineJoin = 'round';
+        pen.lineCap = 'round';
+        for (const pm of plannedMarks) {
+          if (pm.kind !== 'ring' && pm.kind !== 'name') continue;
+          traceSpline(pm.hull);
+          pen.globalAlpha = look.night ? 0.08 : 0.065;
+          pen.fillStyle = pm.col;
+          pen.fill();
+          // Draw the contour in the hand of the theme (`look.lay`).
+          pen.strokeStyle = pm.col;
+          if (look.lay === 5) { // cloth: running stitch
+            pen.globalAlpha = 0.85; pen.lineWidth = 1.4; pen.setLineDash([5, 4]); pen.stroke(); pen.setLineDash([]);
+          } else if (look.lay === 4 || look.lay === 2) { // light / paper: soft glow + fine shore
+            pen.globalAlpha = 0.22; pen.lineWidth = 5; pen.stroke();
+            pen.globalAlpha = 0.82; pen.lineWidth = 1.25; pen.stroke();
+          } else { // chart / engraved / screen / stone: cartographic shore + faint echo
+            pen.globalAlpha = 0.26; pen.lineWidth = 3.6; pen.stroke();
+            pen.globalAlpha = 0.86; pen.lineWidth = pm.kind === 'ring' ? 1.45 : 1.15; pen.stroke();
+          }
+        }
+        pen.restore();
+      }
+      // What it is tied to, when that is little, comes before the small lands, but not over the name of a large one.
+      const firsts = new Set(), large = boxes.filter(b => b[4] - b[2] > SMALL * 1.2);
+      for (const i of close.sort((a, b) => rank[b] - rank[a])) {
+        const x = X(i), y = Y(i), s = i !== focus && seen[i] > 0.4 && x > 0 && x < end && y > 0 && y < h && sprite(i, false, titlePx(i), false);
+        if (!s || firsts.has(i)) continue;
+        const left = inside(x, s), top = y + size[i] * near + 1, right = left + s.w, foot = top + s.h;
+        if (large.some(b => left < b[3] && right > b[1] && top < b[4] && foot > b[2]) || !free(left + 5, top + 3, right - 5, foot - 6)) continue;
+        block(left + 1, top + 2, right - 1, foot - 4); firsts.add(i);
+      }
+      // ---------- the lands
+      boxes.length = 0;
+      pen.textBaseline = 'middle'; pen.textAlign = 'center'; pen.lineJoin = 'round';
+      for (let k = 0; k < lands.length; k++) {
+        const l = lands[k];
+        if (!l.name) continue;
+        // The largest lands always say who they are; those in them as soon as they are large enough to be looked for.
+        const { px: size_, named, half, x: wx, y: wy } = laying[k], s = said[k], ax = wx - at[2 * (n0 + k)], ay = wy - at[2 * (n0 + k) + 1], ease_ = Number.isNaN(s.dx) ? 1 : 1 - Math.exp(-dt / 0.12);
+        if (Number.isNaN(s.dx)) (s.dx = ax), (s.dy = ay);
+        s.dx += (ax - s.dx) * ease_; s.dy += (ay - s.dy) * ease_;
+        if ((Math.abs(ax - s.dx) + Math.abs(ay - s.dy)) * cam.k > 0.3) moving = true;
+        const x = X(n0 + k) + s.dx * cam.k, y = Y(n0 + k) + s.dy * cam.k;
+        const small = l.depth ? 10.5 : 9; // smaller than this nobody reads it
+        let goal = l.there * (named ? 1 : step(small, small + 3.5, size_)) * (1 - step(Math.max(w, h) * 0.62, Math.max(w, h) * 1.05, half));
+        if (l.depth === 0) goal = l.there * (1 - step(Math.max(w, h) * 0.75, Math.max(w, h) * 1.3, half));
+        landShown[k] = ease(landShown[k], goal, dt, 0.14);
+        const wide = landWide(l, size_ < SMALL) * size_, out = x + wide / 2 < 0 || x - wide / 2 > end || y < -size_ || y > h + size_ || (l.depth > 1 && (x - wide / 2 < 2 || x + wide / 2 > end - 2)); // a small name is there whole or not at all
+        if (!out && !free(x - wide / 2, y - size_ * 0.45, x + wide / 2, y + size_ * 0.45)) { landShown[k] = Math.min(landShown[k], 0.02); continue; }
+        if (landShown[k] !== goal) moving = true;
+        if (landShown[k] < 0.02 || out) continue;
+        const on = hoverLand === k;
+        pen.globalAlpha = landShown[k] * (on ? 1 : (l.depth ? 0.86 : 0.95) * (1 - 0.45 * dim * (l.lit ? 0 : 1)));
+        pen.font = landFont(l, size_); pen.letterSpacing = `${spaced(l) * size_}px`;
+        const dx = (spaced(l) * size_) / 2;
+        pen.strokeStyle = inks.halo; pen.lineWidth = Math.max(3, size_ * 0.16); pen.strokeText(l.name, x + dx, y);
+        pen.fillStyle = pen.strokeStyle = on ? inks.ink : tint[k]; pen.fillText(l.name, x + dx, y);
+        if (look.fine && size_ >= SMALL) (pen.lineWidth = 0.35 + size_ * 0.009), pen.strokeText(l.name, x + dx, y); // hairlines that would be lost
+        const box = [k, x - wide / 2 - 4, y - size_ * 0.6, x + wide / 2 + 4, y + size_ * 0.6];
+        boxes.push(box); block(box[1], box[2], box[3], box[4]);
+      }
+      pen.letterSpacing = '0px';
+      // ---------- the notes
+      let laid = 0;
+      const want = new Set();
+      const place = (i, full, strong) => {
+        const x = X(i), y = Y(i);
+        if (x < 0 || x > end || y < -30 || y > h + 30) return false;
+        const px = titlePx(i), s = sprite(i, full, px, strong), r = size[i] * near;
+        if (!s) return (moving = true), false;
+        const top = y + r + 1, left = inside(x, s);
+        if (!strong && !firsts.has(i) && !free(left + 5, top + 3, left + s.w - 5, top + s.h - 6)) return false;
+        block(left + 1, top + 2, left + s.w - 1, top + s.h - 4);
+        want.add(i);
+        if (shown[i] < 1) (shown[i] = ease(shown[i], 1, dt, 0.09)), (moving ||= shown[i] < 1);
+        pen.globalAlpha = shown[i] * (strong ? 1 : 1 - 0.86 * dim * (1 - lit[i])) * seen[i];
+        pen.drawImage(s.c, left, top - s.pad * 0.4, s.w, s.h);
+        laid++;
+        return true;
+      };
+      if (focus >= 0) place(focus, true, true);
+      const gate = 2.15 / Math.max(0.05, cam.k * 0.62 + cam.k ** 0.5 * 0.38);
+      // those that stand out first, then those that were there a moment ago, then the weightiest
+      if (dim > 0.05) for (const i of order) { if (laid > 60) break; if (i !== focus && lit[i] > 0.5 && seen[i] > 0.4) place(i, false, false); }
+      for (let pass = 0; pass < 2 && laid < MOST; pass++)
+        for (const i of order) {
+          if (laid >= MOST) break;
+          if (want.has(i) || seen[i] < 0.4 || 1 + rank[i] * 0.34 < gate || (pass === 0) !== shown[i] > 0.3) continue;
+          place(i, cam.k > 5, false);
+        }
+      for (let i = 0; i < shown.length; i++) if (shown[i] > 0 && !want.has(i)) shown[i] = 0;
+      // ---------- draw pre-planned agent labels, arrows, and shut islands into their reserved boxes
+      if (plannedMarks.length) {
+        for (const ib of islandBoxes) boxes.push(ib);
+        pen.save();
+        pen.lineJoin = 'round';
+        pen.lineCap = 'round';
+        for (const pm of plannedMarks) {
+          if (pm.kind === 'island') {
+            const { item, label, px, x, y, rad, alpha } = pm;
+            const col = item.color || tint[item.land] || inks.ink;
+            pen.globalAlpha = 0.94 * alpha;
+            pen.beginPath(); pen.arc(x, y, rad, 0, Math.PI * 2);
+            pen.fillStyle = hex(look.ground); pen.fill();
+            pen.globalAlpha = 0.16 * alpha; pen.fillStyle = col; pen.fill();
+            pen.globalAlpha = 0.9 * alpha; pen.strokeStyle = col; pen.lineWidth = 1.6; pen.stroke();
+            pen.textAlign = 'center'; pen.textBaseline = 'middle';
+            pen.font = `500 ${px}px ${look.faces.note}`;
+            pen.fillStyle = hoverLand === item.land ? inks.ink : col;
+            pen.fillText(label, x, y - 5);
+            pen.font = `500 ${Math.round(10.5 * unit)}px ${look.faces.note}`;
+            pen.fillStyle = inks.soft;
+            pen.fillText(String(item.count || 0), x, y + 10);
+          } else if ((pm.kind === 'ring' || pm.kind === 'name') && pm.labelPlan) {
+            const { txt, px, box } = pm.labelPlan;
+            const lx = (box[0] + box[2]) / 2, ly = (box[1] + box[3]) / 2;
+            pen.globalAlpha = 0.96;
+            pen.font = `600 ${px}px ${look.faces.note}`;
+            pen.textAlign = 'center'; pen.textBaseline = 'middle';
+            pen.strokeStyle = inks.halo; pen.lineWidth = 4;
+            pen.strokeText(txt, lx, ly);
+            pen.fillStyle = pm.col;
+            pen.fillText(txt, lx, ly);
+          } else if (pm.kind === 'arrow') {
+            const { col, txt, px, x0, y0, x1, y1, box } = pm;
             pen.globalAlpha = 0.96;
             pen.strokeStyle = col; pen.fillStyle = col; pen.lineWidth = 1.6;
             pen.beginPath(); pen.moveTo(x0, y0); pen.lineTo(x1, y1); pen.stroke();
@@ -292,14 +420,14 @@ export function createNames(canvas, { nodes, lands, size, rank }) {
             pen.lineTo(x1 - Math.cos(ang - 0.45) * 7, y1 - Math.sin(ang - 0.45) * 7);
             pen.lineTo(x1 - Math.cos(ang + 0.45) * 7, y1 - Math.sin(ang + 0.45) * 7);
             pen.closePath(); pen.fill();
-            if (item.text) {
-              const px = Math.round(12.5 * unit);
+            if (txt) {
+              const lx = (box[0] + box[2]) / 2, ly = (box[1] + box[3]) / 2;
               pen.font = `600 ${px}px ${look.faces.note}`;
-              pen.textAlign = 'left'; pen.textBaseline = 'middle';
+              pen.textAlign = 'center'; pen.textBaseline = 'middle';
               pen.strokeStyle = inks.halo; pen.lineWidth = 4;
-              pen.strokeText(cut(item.text, 90), x0 + 5, y0);
+              pen.strokeText(txt, lx, ly);
               pen.fillStyle = col;
-              pen.fillText(cut(item.text, 90), x0 + 5, y0);
+              pen.fillText(txt, lx, ly);
             }
           }
         }
