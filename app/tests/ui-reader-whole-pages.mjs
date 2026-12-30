@@ -706,6 +706,8 @@ await check('doubled TOC entry opened in chapter 5 agrees across Reader foot, Co
     fr: document.querySelector('.leaf-folio.right .folio-num')?.textContent || '',
     foot: document.querySelector('.read-n')?.textContent || '',
   }));
+  ok(spreadBefore.fl && spreadBefore.foot.startsWith(spreadBefore.fl + ' of '),
+    `folio and foot agree in the same frame right after turning (${JSON.stringify(spreadBefore)})`);
   await q.evaluate(() => { location.hash = '#human-memory'; });
   await q.waitForSelector('.page.mind.nts');
   await q.waitForTimeout(150);
