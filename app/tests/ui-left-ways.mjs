@@ -300,6 +300,17 @@ try {
     letGo();
     assert.equal(await page.evaluate(async () => { await window.refreshed; return (await import('/ui/js/store.js')).store.get('test.words'); }), 'second');
     await page.unroute('**/api/state');
+    // The archive is asked before it has been told of "third", is told while its answer is on the way, and the old answer comes last.
+    let tell, told, came, ask; const telling = new Promise(done => { tell = done; }), after = new Promise(done => { told = done; }), asked = new Promise(done => { came = done; }), answers = new Promise(done => { ask = done; });
+    await page.route('**/api/state', async route => {
+      if (route.request().method() !== 'GET') { if (!/"test\.words"/.test(route.request().postData() || '')) return route.continue(); await telling; await route.continue(); return told(); }
+      const answer = await route.fetch(); came(); await answers;
+      await route.fulfill({ response: answer });
+    });
+    await page.evaluate(async () => { const { store } = await import('/ui/js/store.js'); window.said = store.set('test.words', 'third', { immediate: true }); await Promise.resolve(); window.refreshed = store.refresh(); });
+    await asked; tell(); await after; await page.evaluate(() => window.said); ask();
+    assert.equal(await page.evaluate(async () => { await window.refreshed; return (await import('/ui/js/store.js')).store.get('test.words'); }), 'third');
+    await page.unroute('**/api/state');
   });
 
   await runner.check('top-bar mode hides .rail-resume and .rail-fill completely', async () => {
