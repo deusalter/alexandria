@@ -692,8 +692,9 @@ export function column(P) {
   const routeKey = (P.folder || '') + '\0' + (P.path || '') + '\0' + (state.route?.arg || '');
   if (routeKey !== syncedRouteKey) {
     syncedRouteKey = routeKey;
+    const openingNew = (state.route?.arg || '').split('/')[0] === 'new';
     const inBar = Boolean(P.col.contains(document.activeElement));
-    if (!browsingInBar || !inBar) {
+    if (openingNew || !browsingInBar || !inBar) {
       viewFolder = normFolder(P.folder);
       browsingInBar = false;
       returnFrom = '';
@@ -727,11 +728,12 @@ export function column(P) {
     b('Move', () => startMoving([...selected.values()], false, { focusDest: true }), 'main'),
     b('Clear', () => clearSelection()),
   );
+  const pickableRows = () => [...P.col.querySelectorAll('.nc-tree a[data-id]'), ...P.page.querySelectorAll('.fp a.fp-row[data-id]')];
   P.syncSelection = () => {
     const n = selected.size;
     pickedBar.hidden = !n || !!moving;
     if (n) pickedCount.textContent = `${n} selected`;
-    for (const el of P.page.querySelectorAll('.nc-tree a[data-id], .fp a.fp-row[data-id]')) {
+    for (const el of pickableRows()) {
       const on = selected.has(el.dataset.id);
       el.classList.toggle('is-picked', on);
       if (el.getAttribute('role') === 'treeitem') el.setAttribute('aria-selected', on ? 'true' : 'false');
@@ -793,7 +795,7 @@ export function column(P) {
     clearDrop();
     dragItems = null;
     P.col.classList.remove('is-dragging-tree');
-    for (const el of P.page.querySelectorAll('.is-dragging')) el.classList.remove('is-dragging');
+    for (const el of [...P.col.querySelectorAll('.is-dragging'), ...P.page.querySelectorAll('.is-dragging')]) el.classList.remove('is-dragging');
   };
   P.beginDrag = (e, path, isFolder) => {
     if (moving) return e.preventDefault();
@@ -803,7 +805,7 @@ export function column(P) {
     try { e.dataTransfer.setData('text/plain', items.map(x => x.path).join('\n')); } catch {}
     P.col.classList.add('is-dragging-tree');
     const paths = new Set(items.map(x => x.path));
-    for (const el of P.page.querySelectorAll('.nc-tree a[data-id], .fp a.fp-row[data-id]')) {
+    for (const el of pickableRows()) {
       if (paths.has(el.dataset.id)) el.classList.add('is-dragging');
     }
   };
@@ -819,6 +821,8 @@ export function column(P) {
     if (crumb && crumb.dataset.dest != null) return { el: crumb, dest: crumb.dataset.dest, enterable: false };
     const rootDrop = target.closest('.nc-root-drop');
     if (rootDrop) return { el: rootDrop, dest: '', enterable: false };
+    const hereRow = target.closest('.nc-here-row[data-branch]');
+    if (hereRow) return { el: hereRow, dest: hereRow.dataset.branch, enterable: false };
     const row = target.closest('.nc-row[data-branch]:not(.nc-here-row)');
     if (row) {
       const dirLink = row.querySelector(':scope > a.nc-dir');
@@ -1000,7 +1004,7 @@ export function column(P) {
         { class: 'nc-head' },
         h(
           'div',
-          { class: 'nc-top nc-top-move', role: 'group', 'aria-label': 'Move ' + moveLabel() + (P.folder ? ' to ' + stem(P.folder) : '') },
+          { class: 'nc-top nc-top-move', role: 'group', 'aria-label': 'Move ' + moveLabel() + (viewFolder ? ' to ' + stem(viewFolder) : '') },
           h('span', { class: 'nc-moving' }, moveLabel()),
           h('div', { class: 'nc-move-acts' }, b('Put it here', () => putHere(P), 'main'), b('Cancel', cancelMoving)),
         ),
@@ -1013,7 +1017,7 @@ export function column(P) {
           'div',
           { class: 'nc-top' },
           P.find,
-          b('New note', () => newNote(P), 'nc-new', keyed('N', 'New note')),
+          b('New note', () => newNote(P, viewFolder), 'nc-new', keyed('N', 'New note')),
         ),
         h('div', { class: 'nc-root-drop', 'aria-hidden': 'true' }, 'Drop here for Notes'),
         pickedBar,
@@ -1382,6 +1386,10 @@ export function column(P) {
     }
     if (mine !== turn) return;
     P.at = data;
+    if (moving) {
+      const mv = top.querySelector('.nc-top-move');
+      if (mv) mv.setAttribute('aria-label', 'Move ' + moveLabel() + (cur ? ' to ' + stem(cur) : ''));
+    }
     paintWay(cur);
     const day = state.route.arg || '',
       onFolderPage = day.startsWith('f/'),
@@ -1987,7 +1995,7 @@ export const fileName = s =>
     .trim()
     .replace(/^\.+|[. ]+$/g, '');
 /** An empty page. It has no file until something is written on it. */
-export const newNote = P => go([HOME + '/new', enc(P?.viewFolder ?? P?.folder ?? '')].filter(Boolean).join('/'));
+export const newNote = (P, folder = P?.folder ?? '') => go([HOME + '/new', enc(folder)].filter(Boolean).join('/'));
 /* The renames and moves this window has made. A page goes by the new names of those not yet answered when it was
    opened and of all that come after, and waits for one that is on its way before it saves. */
 const moves = [];

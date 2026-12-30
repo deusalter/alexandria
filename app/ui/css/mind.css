@@ -205,6 +205,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .nc-day { padding-block: calc(5 * var(--u)); margin-bottom: 0; }
 .nc-tree { display: block; margin-left: 0; min-width: 0; }
 .nc-tree a.on, .nc-tree a.is-back { background: var(--wash-1); }
+.nc-tree a.is-picked, .nc-tree a.on.is-picked { background: var(--wash-2); box-shadow: inset 2px 0 0 var(--accent); }
 
 /* One-level full-width rows: zero indents, up to two lines each, one small menu sign under pointer/focus. */
 .nc-row, .nc-note-row { position: relative; display: flex; align-items: stretch; min-width: 0; width: 100%; }

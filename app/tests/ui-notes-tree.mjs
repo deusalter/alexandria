@@ -420,6 +420,129 @@ try {
     await page.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 3000 });
   });
 
+  await runner.check('a new note goes into the folder whose page you are on, or the bar folder when asked from the bar', async () => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    fs.mkdirSync(path.join(root, 'Open Room'), { recursive: true });
+    put('Open Filled/Existing.md', 'Already here.\n');
+    put('Locked Room/Kept.md', 'Private words.\n');
+    must((await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers })).ok, 'tree sync failed');
+    const privRes = await fetch(`${srv.baseUrl}/api/notes/privacy`, {
+      method: 'PUT',
+      headers: { ...srv.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ folder: 'Locked Room', allowAgents: false }),
+    });
+    must(privRes.ok, 'could not mark Locked Room private');
+
+    const browseBarTo = async folderName => {
+      // Go back to root if currently inside a folder in the bar
+      const rootCrumb = page.locator('.nc-crumb[data-dest=""]');
+      if (await rootCrumb.isVisible()) {
+        await rootCrumb.click();
+        await page.waitForFunction(() => document.querySelector('.nc-way')?.hidden === true);
+      }
+      await page.locator(`.nc-tree a.nc-dir[data-id="${folderName}"]`).click();
+      await page.waitForFunction(name => document.querySelector('.nc-way .nc-here')?.textContent.trim() === name, folderName);
+    };
+
+    const writeAndWaitFile = async (title, expectedRel) => {
+      await page.waitForSelector('textarea.ns-title:focus');
+      await page.keyboard.insertText(title);
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('.md-edit:focus');
+      await page.keyboard.insertText('Written in ' + title + '.');
+      await page.keyboard.press('Escape');
+      await waitForCondition(() => fs.existsSync(path.join(root, expectedRel)), 8000);
+    };
+
+    // 1. Large "New note" on an empty folder's page (Open Room) while the bar shows Locked Room
+    await go('/f/Open%20Room', true);
+    await page.waitForSelector('.fp button.main');
+    await browseBarTo('Locked Room');
+    must(decodeURIComponent(await page.evaluate(() => location.hash)).endsWith('/f/Open Room'), 'bar browse changed page');
+    await page.locator('.fp button.main', { hasText: 'New note' }).click();
+    await page.waitForSelector('textarea.ns-title:focus');
+    await page.waitForFunction(() => {
+      const f = document.querySelector('.ns-head .ns-folder');
+      return f && !f.hidden && f.textContent.trim() === 'Open Room';
+    });
+    await writeAndWaitFile('From Page', 'Open Room/From Page.md');
+    must(!fs.existsSync(path.join(root, 'Locked Room', 'From Page.md')), 'From Page leaked into Locked Room');
+
+    // 2. N key while a folder page (Open Filled) is shown and the bar shows Locked Room
+    await go('/f/Open%20Filled', true);
+    await page.waitForSelector('.fp .ns-title');
+    await browseBarTo('Locked Room');
+    await page.locator('.fp .ns-title').click();
+    await page.keyboard.press('n');
+    await page.waitForSelector('textarea.ns-title:focus');
+    await page.waitForFunction(() => {
+      const f = document.querySelector('.ns-head .ns-folder');
+      return f && !f.hidden && f.textContent.trim() === 'Open Filled';
+    });
+    await writeAndWaitFile('From Folder Key', 'Open Filled/From Folder Key.md');
+    must(!fs.existsSync(path.join(root, 'Locked Room', 'From Folder Key.md')), 'From Folder Key leaked into Locked Room');
+
+    // 3. N key while a note (Open Filled/Existing.md) is open and the bar shows Locked Room
+    await go('/n/' + encodeURIComponent('Open Filled/Existing.md'), true);
+    await page.waitForSelector('.sheet .md-block');
+    await browseBarTo('Locked Room');
+    await page.locator('.ns-head').click({ position: { x: 10, y: 10 } });
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('n');
+    await page.waitForSelector('textarea.ns-title:focus');
+    await page.waitForFunction(() => {
+      const f = document.querySelector('.ns-head .ns-folder');
+      return f && !f.hidden && f.textContent.trim() === 'Open Filled';
+    });
+    await writeAndWaitFile('Beside Open Note', 'Open Filled/Beside Open Note.md');
+    must(!fs.existsSync(path.join(root, 'Locked Room', 'Beside Open Note.md')), 'Beside Open Note leaked into Locked Room');
+
+    // 4. "New note" in the bar itself while the page shows Open Filled and the bar shows Locked Room
+    await go('/f/Open%20Filled', true);
+    await page.waitForSelector('.fp .ns-title');
+    await browseBarTo('Locked Room');
+    await page.locator('.nc-top .nc-new').click();
+    await page.waitForSelector('textarea.ns-title:focus');
+    await page.waitForFunction(() => {
+      const f = document.querySelector('.ns-head .ns-folder');
+      return f && !f.hidden && f.textContent.trim() === 'Locked Room';
+    });
+    await writeAndWaitFile('From Bar', 'Locked Room/From Bar.md');
+    must(!fs.existsSync(path.join(root, 'Open Filled', 'From Bar.md')), 'From Bar went to page folder instead of bar folder');
+
+    // 5. Verify each file's effective privacy matches its folder rule
+    const readAllow = async rel => {
+      const r = await fetch(`${srv.baseUrl}/api/notes/file?path=${encodeURIComponent(rel)}`, { headers: srv.headers });
+      const d = await r.json();
+      return d?.note?.allowAgents;
+    };
+    must((await readAllow('Open Room/From Page.md')) === true, 'Open Room note should allow agents');
+    must((await readAllow('Open Filled/From Folder Key.md')) === true, 'Open Filled key note should allow agents');
+    must((await readAllow('Open Filled/Beside Open Note.md')) === true, 'Beside Open Note should allow agents');
+    must((await readAllow('Locked Room/From Bar.md')) === false, 'Locked Room note should stay private');
+  });
+
+  await runner.check('Ctrl+click in the left bar marks the row it counts', async () => {
+    await go('/f/Open%20Filled', true);
+    await page.waitForSelector('.nc-tree a.nc-note[data-id="Open Filled/Existing.md"]');
+    const row1 = page.locator('.nc-tree a.nc-note[data-id="Open Filled/Existing.md"]');
+    const row2 = page.locator('.nc-tree a.nc-note[data-id="Open Filled/From Folder Key.md"]');
+    await row1.click({ modifiers: ['Control'] });
+    await page.waitForFunction(() => document.querySelector('.nc-picked-n')?.textContent.trim() === '1 selected');
+    const marked1 = await row1.evaluate(el => ({
+      picked: el.classList.contains('is-picked'),
+      aria: el.getAttribute('aria-selected'),
+      bg: getComputedStyle(el).backgroundColor,
+    }));
+    must(marked1.picked && marked1.aria === 'true' && marked1.bg !== 'rgba(0, 0, 0, 0)', 'Ctrl+clicked row not marked: ' + JSON.stringify(marked1));
+    await row2.click({ modifiers: ['Control'] });
+    await page.waitForFunction(() => document.querySelector('.nc-picked-n')?.textContent.trim() === '2 selected');
+    must(await row2.evaluate(el => el.classList.contains('is-picked') && el.getAttribute('aria-selected') === 'true'), 'second Ctrl+clicked row not marked');
+    await page.locator('.nc-picked button', { hasText: 'Clear' }).click();
+    await page.waitForFunction(() => document.querySelector('.nc-picked')?.hidden === true);
+    must(!(await row1.evaluate(el => el.classList.contains('is-picked'))), 'row stayed marked after Clear');
+  });
+
   await runner.check('no page errors', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   if (browser) await browser.close();
