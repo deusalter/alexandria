@@ -495,6 +495,7 @@ export function mountDetails(page, app, w) {
   }
 
   function rebuildData() {
+    w = A.get(w.id) || w;
     pageModel = createBookPageModel(w);
     model.pageModel = pageModel;
     model.coverUrl = (w.cover && !w.coverLost && w.binding !== 'cloth') ? coverOf(w) : '';

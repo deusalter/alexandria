@@ -43,7 +43,7 @@ function busy() {
     || !!pageOne('input:focus, select:focus, [contenteditable]:focus, .ix-find:not(:placeholder-shown), .adding-url-in:not(:placeholder-shown), .menu-list')
     || !!document.querySelector('[role=menu]:not([hidden])')
     // Your days keep your words when the page is drawn again (mind/daybook.js), and a box there you have not written in holds none.
-    || pageAll('textarea').some(t => t.checkVisibility() && (t === document.activeElement ? !(t.matches('.days .db-write:not([data-typed])') && !t.value) && !t.closest('[data-ready]') : !t.matches('.days .db-write, .days .md-edit')));
+    || pageAll('textarea').some(t => t.checkVisibility() && (t === document.activeElement ? !(t.matches('.days .db-write:not([data-typed])') && !t.value) && !t.closest('[data-ready]') : !t.matches('.days .db-write, .days .md-edit, .bs-note-box')));
 }
 /** Words chosen, or a note open, in the book beside a manuscript. */
 function inHand(where) {
