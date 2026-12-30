@@ -118,7 +118,9 @@ export function makeFlow(scroller, o) {
         mg = ovM;
         gtr = Math.round(14 * scale);
         const laptop = clamp((1040 - boxH) / 110, 0, 1);
-        const baseTop = Math.round(clamp(boxH * (0.082 - 0.033 * laptop), Math.round((54 - 12 * laptop) * scale), 92 * scale));
+        const macLights = document.documentElement.classList.contains('desktop-mac') && !document.documentElement.classList.contains('desktop-fullscreen');
+        const minTop = Math.max(Math.round((54 - 12 * laptop) * scale), macLights ? 52 : 0);
+        const baseTop = Math.round(clamp(boxH * (0.082 - 0.033 * laptop), minTop, 92 * scale));
         const baseBot = Math.round(clamp(boxH * (0.118 - 0.029 * laptop), Math.round(90 * scale), 132 * scale));
         pH = Math.max(l * 8, Math.floor((boxH - baseTop - baseBot) / l) * l);
         const extra = Math.max(0, boxH - baseTop - baseBot - pH);
