@@ -321,7 +321,13 @@ export function shelf(el, ctx) {
       el.replaceChildren(cv, it);
       paint(cv, { x: 0, y: -H, w: W, h: H, strokes: d.strokes, blobs: d.blobs, look, seed: G.hashStr(w.id) % 97 });
     };
-    requestAnimationFrame(() => { if (el.isConnected) paintCover(); });
+    const runCover = () => {
+      if (!el.isConnected) return;
+      if (el.clientWidth > 0 && el.clientHeight > 0) paintCover();
+      else requestAnimationFrame(() => { if (el.isConnected) paintCover(); });
+    };
+    if (el.isConnected && el.clientWidth > 0 && el.clientHeight > 0) paintCover();
+    else queueMicrotask(runCover);
     return;
   }
   el.classList.add('m-shelf', 'even');
