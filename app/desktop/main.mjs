@@ -94,7 +94,7 @@ html.desktop-mac[data-nav="left"] #win-drag {
   pointer-events: auto;
   -webkit-app-region: drag;
   left: 84px;
-  height: 20px;
+  height: max(20px, calc(var(--bar-h) - 4px));
 }
 html.desktop-mac[data-nav="left"].desktop-fullscreen #head {
   padding-top: var(--s-4);
@@ -127,23 +127,6 @@ html.desktop-mac[data-nav="left"]:is(.desktop-fullscreen, .desktop-focus-mode) #
 html.desktop-mac[data-nav="left"] body.graph-wide #win-drag {
   pointer-events: none;
   -webkit-app-region: no-drag;
-}
-html.desktop-mac[data-nav="left"][data-rail-folded="true"]:not(.desktop-fullscreen) .reading-host > .page-panel,
-html.desktop-mac[data-nav="left"][data-rail-folded="true"]:not(.desktop-fullscreen) .desk-host > .desk-panel:not(.embedded) {
-  padding-top: 32px;
-}
-html.desktop-mac[data-nav="left"][data-rail-folded="true"]:not(.desktop-fullscreen) .desk-host > .desk-panel:not(.embedded) > .ov-close {
-  top: calc(32px + var(--s-4));
-}
-html.desktop-mac[data-nav="left"][data-rail-folded="true"]:not(.desktop-fullscreen) .lib-lead {
-  padding-left: max(var(--edge), 96px);
-}
-html.desktop-mac[data-nav="left"][data-rail-folded="true"]:not(.desktop-fullscreen) #main .nts > .nt-col {
-  padding-top: 36px;
-}
-html.desktop-mac[data-nav="left"][data-rail-folded="true"]:not(.desktop-fullscreen) .page.settings,
-html.desktop-mac[data-nav="left"][data-rail-folded="true"]:not(.desktop-fullscreen) .page.sources > .src-side {
-  padding-top: calc(var(--s-5) + 24px);
 }
 html.desktop-mac #finder,
 html.desktop-mac #finder .fi-field,
