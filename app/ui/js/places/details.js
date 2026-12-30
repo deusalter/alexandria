@@ -769,7 +769,10 @@ export function mountDetails(page, app, w) {
     try {
       await write({ note: value }, { ...opts, expected: { note: expectedNote } });
       if (undone) noteSay('Undone');
-      else noteSay('Saved', 'Undo', () => { noteBox.value = noteWas; noteBox.dispatchEvent(new Event('input')); keepNote({ undone: true }); noteBox.focus(); });
+      else {
+        const undoTo = noteWas !== value ? noteWas : before;
+        noteSay('Saved', 'Undo', () => { noteBox.value = undoTo; noteBox.dispatchEvent(new Event('input')); keepNote({ undone: true }); noteBox.focus(); });
+      }
       return true;
     } catch (e) {
       if (noteKept === value) noteKept = before;
