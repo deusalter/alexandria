@@ -16,7 +16,9 @@ const textOf = (el) => (lent.get(el)?.text ?? el.getAttribute('title') ?? '').tr
 const inLeftRail = (el) => Boolean(
   el?.ownerDocument === document
   && document.documentElement.dataset.nav === 'left'
-  && el.closest?.('#head')
+  && (el.closest?.('#head')
+    || (el.closest?.('#rail-corner')
+      && (document.documentElement.dataset.railFolded !== 'true' || document.documentElement.dataset.railPeek === 'true')))
 );
 const isRailNameRow = (el) => Boolean(
   el?.matches?.('.rail-resume, #rail-here :is(.rh-item, .rh-ch, .rh-title, .rh-title-link, .pp-row, .nc-note, .nc-dir, .nc-recent a, .rh-link)')

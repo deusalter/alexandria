@@ -99,9 +99,9 @@ try {
     await page.waitForTimeout(320);
     assert.equal(await isPeeking(page), false, 'shooting past left edge must not open bar');
 
-    // Hover directly on the unfold sign (#rail-edge svg) and rest -> floats out cleanly
+    // Hover directly on the unfold sign (#rail-fold in #rail-corner) and rest -> floats out cleanly behind it
     const cue = await page.evaluate(() => {
-      const r = document.querySelector('#rail-edge svg').getBoundingClientRect();
+      const r = document.getElementById('rail-fold').getBoundingClientRect();
       return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
     });
     await glide(page, [420, 320], [cue.x, cue.y], { steps: 10, stepMs: 12 });
@@ -384,6 +384,7 @@ try {
 
     await fp.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nav=left&nohint&nopharos=1#reader/${ch1}`, { waitUntil: 'load' });
     await fp.waitForSelector('.book .blk', { timeout: 15000 });
+    await fp.waitForSelector('.read-foot .read-year, .read-foot .read-time', { timeout: 5000 }).catch(() => {});
 
     for (const mode of ['scrolled', 'facing']) {
       const isTurned = (await fp.locator('.book.turned').count()) > 0;
@@ -408,6 +409,12 @@ try {
       await fp.waitForTimeout(120);
       const after = await measureFoot();
       assert.deepEqual(after, before, `${mode}: every control in .read-foot must stay identical after peek`);
+    }
+    // Restore scrolled mode for subsequent checks
+    if ((await fp.locator('.book.turned').count()) > 0) {
+      await fp.mouse.move(960, 1060, { steps: 4 });
+      await fp.locator('.read-foot button.foot-pages', { hasText: 'Pages' }).click();
+      await fp.waitForSelector('.book.scrolled .blk', { timeout: 10000 });
     }
     await fCtx.close();
   });
@@ -526,6 +533,158 @@ try {
       assert.equal(snap.fillBg, 'rgba(0, 0, 0, 0)', `${theme}/${light}: active place fill must not flash grey box: ${JSON.stringify(snap)}`);
       await tCtx.close();
     }
+  });
+
+  await runner.check('11. Three corner signs stay on the exact same pixels (<=1px) folded, mid-glide, floating, and kept across themes and widths (1920, 1280, 960)', async () => {
+    const ALL_THEMES = ['mordant', 'proof', 'legenda', 'glossa', 'zwischenraum', 'habitus', 'engine', 'fairsheet', 'selvedge', 'tacet', 'lucubration'];
+    const cCtx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+    await authenticateContext(cCtx, srv);
+    const cp = await cCtx.newPage();
+    cp.on('pageerror', e => errors.push(String(e)));
+
+    const measureThree = () => cp.evaluate(() => {
+      const ids = ['rail-fold', 'back', 'forward'];
+      return ids.map(id => {
+        const r = document.getElementById(id).getBoundingClientRect();
+        return { id, l: Math.round(r.left), t: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) };
+      });
+    });
+    const assertSameBoxes = (a, b, msg) => {
+      for (let i = 0; i < 3; i++) {
+        assert.ok(
+          Math.abs(a[i].l - b[i].l) <= 1 && Math.abs(a[i].t - b[i].t) <= 1
+            && Math.abs(a[i].w - b[i].w) <= 1 && Math.abs(a[i].h - b[i].h) <= 1,
+          `${msg} (${a[i].id}): ${JSON.stringify(a[i])} vs ${JSON.stringify(b[i])}`,
+        );
+      }
+    };
+
+    try {
+      await cp.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nav=left&nohint&nopharos=1#reader/${ch1}`, { waitUntil: 'load' });
+      await cp.waitForSelector('.book .blk', { timeout: 15000 });
+      await cp.waitForFunction(() => document.documentElement.dataset.railFolded === 'true', null, { timeout: 5000 });
+
+      // Check folded -> mid-glide -> floating -> kept at 1920, 1280, and half-screen 960
+      for (const [w, h] of [[1920, 1080], [1280, 800], [960, 1040]]) {
+        await cp.setViewportSize({ width: w, height: h });
+        await cp.waitForTimeout(80);
+        const foldedBoxes = await measureThree();
+        assert.ok(foldedBoxes.every(b => b.w >= 24 && b.h >= 24), `${w}x${h} folded corner signs must be visible: ${JSON.stringify(foldedBoxes)}`);
+        assert.ok(foldedBoxes[1].l >= foldedBoxes[0].l + foldedBoxes[0].w - 1, 'Back must stand right beside toggle sign');
+        assert.ok(foldedBoxes[2].l >= foldedBoxes[1].l + foldedBoxes[1].w - 1, 'Forward must stand right beside Back');
+
+        // Hover toggle sign -> capture mid-glide (while head is sliding in) and floating (settled)
+        await cp.mouse.move(600, 400);
+        await cp.mouse.move(foldedBoxes[0].l + Math.round(foldedBoxes[0].w / 2), foldedBoxes[0].t + Math.round(foldedBoxes[0].h / 2), { steps: 6 });
+        await cp.waitForFunction(() => document.documentElement.dataset.railPeek === 'true', null, { timeout: 2500 });
+        const midGlideBoxes = await measureThree();
+        assertSameBoxes(foldedBoxes, midGlideBoxes, `${w}x${h} folded vs mid-glide`);
+        await cp.waitForFunction(() => document.getElementById('head').getBoundingClientRect().left >= -1, null, { timeout: 2500 });
+        const floatingBoxes = await measureThree();
+        assertSameBoxes(foldedBoxes, floatingBoxes, `${w}x${h} folded vs floating`);
+
+        // Click toggle sign -> kept (docked on 1920/1280/960 Reader) -> exact same boxes, wordmark uncut and clear of the 3 signs
+        await cp.locator('#rail-fold').click();
+        await cp.waitForFunction(() => !document.documentElement.dataset.railFolded, null, { timeout: 2500 });
+        const keptBoxes = await measureThree();
+        assertSameBoxes(foldedBoxes, keptBoxes, `${w}x${h} folded vs kept`);
+        const wm = await cp.evaluate(() => {
+          const el = document.querySelector('#head .wordmark');
+          const rg = document.createRange();
+          rg.selectNodeContents(el);
+          const tr = rg.getBoundingClientRect();
+          const fwd = document.getElementById('forward').getBoundingClientRect();
+          return { scrollW: Math.ceil(el.scrollWidth), clientW: Math.ceil(el.clientWidth), textLeft: Math.round(tr.left), textTop: Math.round(tr.top), fwdRight: Math.round(fwd.right), fwdBottom: Math.round(fwd.bottom) };
+        });
+        assert.ok(wm.scrollW <= wm.clientW + 1, `${w}x${h} wordmark must not be cramped/truncated: ${JSON.stringify(wm)}`);
+        assert.ok(wm.textLeft >= wm.fwdRight - 1 || wm.textTop >= wm.fwdBottom - 2, `${w}x${h} wordmark text must not overlap the three signs: ${JSON.stringify(wm)}`);
+
+        // Click toggle sign again -> back to folded
+        await cp.locator('#rail-fold').click();
+        await cp.waitForFunction(() => document.documentElement.dataset.railFolded === 'true', null, { timeout: 2500 });
+        await cp.mouse.move(600, 400);
+        await cp.waitForTimeout(80);
+      }
+
+      // Check every one of the 11 themes at 1280x800 (folded vs kept exact same boxes & wordmark uncut)
+      await cp.setViewportSize({ width: 1280, height: 800 });
+      for (const theme of ALL_THEMES) {
+        await cp.evaluate(t => window.AX.userSetTheme(t, { quiet: true }), theme);
+        await cp.evaluate(() => document.fonts.ready.then(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))));
+        const bFold = await measureThree();
+        await cp.locator('#rail-fold').click();
+        await cp.waitForFunction(() => !document.documentElement.dataset.railFolded, null, { timeout: 2500 });
+        const bKept = await measureThree();
+        assertSameBoxes(bFold, bKept, `theme ${theme} 1280 folded vs kept`);
+        const wmOk = await cp.evaluate(() => {
+          const el = document.querySelector('#head .wordmark');
+          return Math.ceil(el.scrollWidth) <= Math.ceil(el.clientWidth) + 1;
+        });
+        assert.equal(wmOk, true, `theme ${theme} 1280 wordmark must not truncate`);
+        await cp.locator('#rail-fold').click();
+        await cp.waitForFunction(() => document.documentElement.dataset.railFolded === 'true', null, { timeout: 2500 });
+      }
+    } finally {
+      if (await cp.evaluate(() => !document.documentElement.dataset.railFolded).catch(() => false)) {
+        await cp.locator('#rail-fold').click().catch(() => {});
+      }
+      await cp.evaluate(() => import('/ui/js/store.js').then(m => m.store.settled())).catch(() => {});
+      await cCtx.close();
+    }
+  });
+
+  await runner.check('12. Clicking the sign at 50, 200, 400, 800, 2000ms after arriving always keeps the bar and never changes the address; two clicks or Ctrl+\\/Enter fold back', async () => {
+    const kCtx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+    await authenticateContext(kCtx, srv);
+    const kp = await kCtx.newPage();
+    kp.on('pageerror', e => errors.push(String(e)));
+
+    // Build history: visit ch1 then ch2 so #back is enabled (the exact blocking scenario from review!)
+    await kp.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nav=left&nohint&nopharos=1#reader/${ch1}`, { waitUntil: 'load' });
+    await kp.waitForSelector('.book .blk', { timeout: 15000 });
+    await kp.evaluate(id => window.AX.go(`#reader/${id}`), ch2);
+    await kp.waitForFunction(id => location.hash.includes(id), ch2, { timeout: 10000 });
+    await kp.waitForFunction(() => !document.getElementById('back')?.disabled, null, { timeout: 5000 });
+    await kp.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
+
+    const expectedHash = await kp.evaluate(() => location.hash);
+    const signCenter = await kp.evaluate(() => {
+      const r = document.getElementById('rail-fold').getBoundingClientRect();
+      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+    });
+
+    for (const delay of [50, 200, 400, 800, 2000]) {
+      await kp.mouse.move(700, 500);
+      await kp.waitForFunction(() => document.documentElement.dataset.railFolded === 'true' && !document.documentElement.dataset.railPeek, null, { timeout: 3000 });
+      await kp.waitForTimeout(350);
+      await kp.mouse.move(signCenter.x, signCenter.y, { steps: 6 });
+      await kp.waitForTimeout(delay);
+      // Click 1 without moving -> keeps bar open, address NEVER changes
+      await kp.mouse.click(signCenter.x, signCenter.y);
+      await kp.waitForFunction(() => !document.documentElement.dataset.railFolded, null, { timeout: 2500 });
+      assert.equal(await kp.evaluate(() => location.hash), expectedHash, `delay ${delay}ms: clicking sign must never trigger Back/change address`);
+      // Click 2 without moving -> folds bar back and stays folded under stationary pointer
+      await kp.mouse.click(signCenter.x, signCenter.y);
+      await kp.waitForFunction(() => document.documentElement.dataset.railFolded === 'true' && !document.documentElement.dataset.railPeek, null, { timeout: 2500 });
+      await kp.waitForTimeout(350);
+      assert.equal(await kp.evaluate(() => document.documentElement.dataset.railFolded === 'true' && !document.documentElement.dataset.railPeek), true, `delay ${delay}ms: second click without moving must end folded and stay folded`);
+      assert.equal(await kp.evaluate(() => location.hash), expectedHash, `delay ${delay}ms: second click must never change address`);
+    }
+
+    // Same by keyboard: Ctrl+\ twice and Enter on the sign twice
+    await kp.mouse.move(700, 500);
+    await kp.keyboard.press('Control+\\');
+    await kp.waitForFunction(() => !document.documentElement.dataset.railFolded, null, { timeout: 2500 });
+    await kp.keyboard.press('Control+\\');
+    await kp.waitForFunction(() => document.documentElement.dataset.railFolded === 'true', null, { timeout: 2500 });
+
+    await kp.evaluate(() => document.getElementById('rail-fold').focus());
+    await kp.keyboard.press('Enter');
+    await kp.waitForFunction(() => !document.documentElement.dataset.railFolded, null, { timeout: 2500 });
+    await kp.keyboard.press('Enter');
+    await kp.waitForFunction(() => document.documentElement.dataset.railFolded === 'true', null, { timeout: 2500 });
+    assert.equal(await kp.evaluate(() => location.hash), expectedHash, 'keyboard toggles must never change address');
+    await kCtx.close();
   });
 
   await ctx.close();
