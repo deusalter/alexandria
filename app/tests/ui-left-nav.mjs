@@ -437,8 +437,6 @@ try {
   });
 
   await runner.check('Reader scrolled starts folded for full reading width, hover-peek moves 0px, and keeping it open docks panels and text clear of the bar', async () => {
-    await page.mouse.move(960, 1060, { steps: 4 });
-    await page.waitForFunction(() => !document.body.classList.contains('book-away'), null, { timeout: 5000 }).catch(() => {});
     await page.locator('.read-foot button.foot-pages:has-text("Pages")').click();
     await page.waitForSelector('.book.scrolled .blk', { timeout: 15000 });
     await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
