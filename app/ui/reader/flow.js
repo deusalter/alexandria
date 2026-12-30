@@ -13,6 +13,18 @@ const SVG = 'http://www.w3.org/2000/svg';
 const plain = (t) => t;                            // our words are broken by the rules of the page's language: another's are left whole
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 let fontGen = 0;                                   // shared across Reader mounts so lines.js width cache hits on reopen
+// Real macrotask yield without the 4-15 ms nested setTimeout clamp (keeps slices < 30 ms even on 2,000+ paragraph chapters).
+// Shared at module scope so no MessagePort closes over a Reader mount and retains detached DOM after destroy().
+let sliceChannel = null;
+const sliceQueue = [];
+function yieldSlice() {
+  if (typeof MessageChannel !== 'function') return new Promise((resolve) => setTimeout(resolve, 0));
+  if (!sliceChannel) {
+    sliceChannel = new MessageChannel();
+    sliceChannel.port1.onmessage = () => { const fn = sliceQueue.shift(); if (fn) fn(); };
+  }
+  return new Promise((resolve) => { sliceQueue.push(resolve); sliceChannel.port2.postMessage(null); });
+}
 
 // o: { chapters:[{id,title,label,chars}], load(id) -> {blocks, footnotes, marks, lang}, items(P, chapter), furniture(P), onPlace(place), asset }
 export function makeFlow(scroller, o) {
@@ -232,13 +244,6 @@ export function makeFlow(scroller, o) {
   }
   const prose = els => els.filter(el => el._text && el.dataset.shy !== 'own' && el.dir !== 'rtl');
   const set = (P, els) => lines.set(P.col, prose(els), geo.letters + ',' + fontGen);
-  // Real macrotask yield without the 4-15 ms nested setTimeout clamp (keeps slices < 30 ms even on 2,000+ paragraph chapters).
-  const yieldSlice = (() => {
-    if (typeof MessageChannel !== 'function') return () => new Promise((resolve) => setTimeout(resolve, 0));
-    const ch = new MessageChannel(), q = [];
-    ch.port1.onmessage = () => { const fn = q.shift(); if (fn) fn(); };
-    return () => new Promise((resolve) => { q.push(resolve); ch.port2.postMessage(null); });
-  })();
   // Yields while watching col so any mutation to its nodes during the pause stops and restarts composing.
   async function yieldWatching(col, pauseFn) {
     let dirty = false;
