@@ -72,10 +72,11 @@ import {
   openIfNeededForApp,
   openIfNeededForAppLocked,
 } from './privacy.mjs';
-import { listNoteFolders, noteOwnAppFolder } from '../sync/folder-arrival.mjs';
+import { isFileHeldArrived, isFolderHeldArrived, listNotePaths, noteOwnAppFile, noteOwnAppFolder, noteOwnAppPaths } from '../sync/folder-arrival.mjs';
 import { fieldsIn } from './fields.mjs';
 import { getMachineHistoryTag, hadName } from '../history/engine.mjs';
 import { wasRenamed } from '../history/renamed.mjs';
+import { followAtlasFolderRename } from '../graph-places.mjs';
 import { beginMove, endMove, finishMove, namesChanged } from './half-moved.mjs';
 import { comesBack, movedInApp, wroteHere } from './moved-outside.mjs';
 import { cannotBeHere, notForWindows } from './same-name.mjs';
@@ -1263,6 +1264,20 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false, writ
   };
 }
 
+/** Return relative folder paths along `relPath` that do not exist on disk yet. */
+async function missingAncestorFolders(root, relPath, isFolder) {
+  const folder = isFolder ? relPath : (relPath.includes('/') ? path.posix.dirname(relPath) : '');
+  if (!folder || folder === '.') return [];
+  const parts = folder.split('/').filter(Boolean);
+  const missing = [];
+  let cur = '';
+  for (const seg of parts) {
+    cur = cur ? `${cur}/${seg}` : seg;
+    if (!(await pathStat(path.join(root, ...cur.split('/'))))) missing.push(cur);
+  }
+  return missing;
+}
+
 /**
  * Create a new plain Markdown (or text) note atomically without altering content.
  */
@@ -1345,11 +1360,21 @@ export async function createNote(archiveDir, { path: rawPath, folder = '', title
     };
     taken();
 
+    const newlyCreatedFolders = await missingAncestorFolders(root, relPath, false);
     await wroteHere(archiveDir, relPath, content, { isNew: true }).catch(() => {});
     // Looked at again as the words go into place: another program may have made the file meanwhile.
     await atomicWriteFile(absPath, content, 'utf8', { lastLook: taken });
-    await openIfNeededForApp(archiveDir, relPath, false).catch(() => false);
-    if (relPath.includes('/')) await noteOwnAppFolder(archiveDir, path.posix.dirname(relPath)).catch(() => {});
+    if (!relPath.includes('/')) {
+      await openIfNeededForApp(archiveDir, relPath, false).catch(() => false);
+      await noteOwnAppFile(archiveDir, relPath).catch(() => {});
+    } else if (newlyCreatedFolders.length > 0) {
+      if (!newlyCreatedFolders[0].includes('/')) {
+        await openIfNeededForApp(archiveDir, newlyCreatedFolders[0], true).catch(() => false);
+      }
+      await noteOwnAppPaths(archiveDir, { folders: newlyCreatedFolders, files: [relPath] }).catch(() => {});
+    } else {
+      await noteOwnAppFile(archiveDir, relPath).catch(() => {});
+    }
     if (cKey) rememberClientKey(archiveDir, 'note', cKey, { path: relPath });
     const writtenMs = Math.round((await fsp.stat(absPath)).mtimeMs);
     await began(archiveDir, absPath, content);
@@ -1511,9 +1536,14 @@ export async function createFolder(archiveDir, folderPath) {
     if (existing && !existing.isDirectory()) {
       throw httpError(409, `A file already exists at "${norm}".`);
     }
+    const newlyCreatedFolders = await missingAncestorFolders(root, norm, true);
     await ensureDir(absDir);
-    await openIfNeededForApp(archiveDir, norm, true).catch(() => false);
-    await noteOwnAppFolder(archiveDir, norm).catch(() => {});
+    if (newlyCreatedFolders.length > 0) {
+      if (!newlyCreatedFolders[0].includes('/')) {
+        await openIfNeededForApp(archiveDir, newlyCreatedFolders[0], true).catch(() => false);
+      }
+      await noteOwnAppFolder(archiveDir, newlyCreatedFolders).catch(() => {});
+    }
     await recordIndexedFolder(archiveDir, norm);
     return { folder: norm, ref: `note-folder:${norm}` };
   });
@@ -1543,10 +1573,20 @@ export async function saveAttachment(archiveDir, relPath, buffer, { overwrite = 
     const lastLook = () => {
       if (!overwrite && isThere(absPath)) throw httpError(409, `A file already exists at "${normPath}".`);
     };
+    const newlyCreatedFolders = existingStat ? [] : await missingAncestorFolders(root, normPath, false);
     await atomicWriteFile(absPath, buffer, 'utf8', { lastLook });
     if (!existingStat) {
-      await openIfNeededForApp(archiveDir, normPath, false).catch(() => false);
-      if (normPath.includes('/')) await noteOwnAppFolder(archiveDir, path.posix.dirname(normPath)).catch(() => {});
+      if (!normPath.includes('/')) {
+        await openIfNeededForApp(archiveDir, normPath, false).catch(() => false);
+        await noteOwnAppFile(archiveDir, normPath).catch(() => {});
+      } else if (newlyCreatedFolders.length > 0) {
+        if (!newlyCreatedFolders[0].includes('/')) {
+          await openIfNeededForApp(archiveDir, newlyCreatedFolders[0], true).catch(() => false);
+        }
+        await noteOwnAppPaths(archiveDir, { folders: newlyCreatedFolders, files: [normPath] }).catch(() => {});
+      } else {
+        await noteOwnAppFile(archiveDir, normPath).catch(() => {});
+      }
     }
     await indexSingleFile(archiveDir, normPath, { reResolveAll: true });
     safeNotifyDataIndex(archiveDir, [normPath]);
@@ -1698,6 +1738,24 @@ async function carry(archiveDir, plan, free) {
       wentTo(src, dest);
     };
     const notTaken = (src, dest) => { if (plan.filing ? isThere(dest) : otherAt(src, dest)) throw httpError(409, `There is already a file called ${path.basename(dest)}.`); };
+    const newlyCreatedParentFolders = await missingAncestorFolders(root, toPath, false);
+    const wasOpenBefore = await (async () => {
+      try {
+        const doc = await readPrivacyDoc(archiveDir);
+        if (!evaluateAgentAccess(doc, fromPath, { isFolder: isDir }).allowed) return false;
+        if (isDir) {
+          if (await isFolderHeldArrived(archiveDir, fromPath)) return false;
+        } else {
+          if (await isFileHeldArrived(archiveDir, fromPath)) return false;
+        }
+        return true;
+      } catch {
+        return false;
+      }
+    })();
+    const destAllowsAppOpen =
+      !toPath.includes('/')
+      || (newlyCreatedParentFolders.length > 0 && !newlyCreatedParentFolders[0].includes('/'));
     const rulesMoved = await movedInApp(archiveDir, fromPath, toPath, isDir, versions);
     await withRules(archiveDir, async () => {
       const gone = [];
@@ -1719,7 +1777,9 @@ async function carry(archiveDir, plan, free) {
         }
         const along = () => rulesAlong(archiveDir, ruleMoves);
         await along().catch(along);
-        await openIfNeededForAppLocked(archiveDir, toPath, isDir).catch(() => false);
+        if (destAllowsAppOpen && (!isDir || wasOpenBefore)) {
+          await openIfNeededForAppLocked(archiveDir, toPath, isDir).catch(() => false);
+        }
       } catch (err) {
         // All of it goes back, the note itself last. When that cannot be, what is written down stays, and is ended later.
         try {
@@ -1733,13 +1793,21 @@ async function carry(archiveDir, plan, free) {
       }
     });
     await rulesMoved();
-    if (isDir) {
-      const subFolders = (await listNoteFolders(archiveDir).catch(() => [])).filter(
-        (f) => f === toPath || f.startsWith(`${toPath}/`)
-      );
-      await noteOwnAppFolder(archiveDir, [toPath, ...subFolders]).catch(() => {});
-    } else if (toPath.includes('/')) {
-      await noteOwnAppFolder(archiveDir, path.posix.dirname(toPath)).catch(() => {});
+    if (isDir && wasOpenBefore) {
+      const { folders: allFolders, files: allFiles } = await listNotePaths(archiveDir).catch(() => ({ folders: [], files: [] }));
+      const subFolders = allFolders.filter((f) => f === toPath || f.startsWith(`${toPath}/`));
+      const subFiles = allFiles.filter((f) => f.startsWith(`${toPath}/`));
+      await noteOwnAppPaths(archiveDir, {
+        folders: [...newlyCreatedParentFolders, toPath, ...subFolders],
+        files: subFiles,
+      }).catch(() => {});
+    } else if (!isDir && wasOpenBefore) {
+      await noteOwnAppPaths(archiveDir, {
+        folders: newlyCreatedParentFolders,
+        files: [toPath],
+      }).catch(() => {});
+    } else if (newlyCreatedParentFolders.length > 0) {
+      await noteOwnAppFolder(archiveDir, newlyCreatedParentFolders).catch(() => {});
     }
     // Its earlier days are under the name it had. Without this line they are still in the copies, so the move stands.
     await namesChanged(archiveDir, moves, at).catch(() => {});
@@ -2171,6 +2239,10 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       } catch { /* non-fatal: client falls back to GET /api/notes/file */ }
     }
 
+    const atlasFollowed = isDir
+      ? await followAtlasFolderRename(archiveDir, fromPath, toPath).catch(() => false)
+      : false;
+
     return {
       moved: {
         from: fromPath,
@@ -2182,6 +2254,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       updatedFiles,
       ...(headingUpdated ? { headingUpdated: true } : {}),
       ...(nextUndoId ? { undoId: nextUndoId } : {}),
+      ...(atlasFollowed ? { atlasFollowed: true } : {}),
       ...(others.updated.length ? { updatedBeyond: others.updated } : {}), // chapters and days, by their paths in the archive
       ...(skippedFiles.length || others.skipped.length ? { skippedFiles: [...skippedFiles, ...others.skipped] } : {}),
     };
@@ -2382,19 +2455,30 @@ export async function restoreTrash(archiveDir, trashId, { targetPath = null } = 
     await closeAsBefore(archiveDir, entry.originalPath, destRel, entry.isDir, entry.rules || null);
     if (entry.rules) await comesBack(archiveDir, srcAbs, destRel, entry.isDir).catch(() => {});
 
+    const newlyCreatedFolders = await missingAncestorFolders(root, destRel, entry.isDir);
     await moveFileOrDirAtomic(srcAbs, destAbs, () => {
       if (isThere(destAbs)) throw httpError(409, `Cannot restore: "${destRel}" already exists.`);
     });
     if (!entry.rules?.closed) {
-      await openIfNeededForApp(archiveDir, destRel, entry.isDir).catch(() => false);
+      if (!destRel.includes('/')) {
+        await openIfNeededForApp(archiveDir, destRel, entry.isDir).catch(() => false);
+      } else if (newlyCreatedFolders.length > 0 && !newlyCreatedFolders[0].includes('/')) {
+        await openIfNeededForApp(archiveDir, newlyCreatedFolders[0], true).catch(() => false);
+      }
     }
     if (entry.isDir) {
-      const subFolders = (await listNoteFolders(archiveDir).catch(() => [])).filter(
-        (f) => f === destRel || f.startsWith(`${destRel}/`)
-      );
-      await noteOwnAppFolder(archiveDir, [destRel, ...subFolders]).catch(() => {});
-    } else if (destRel.includes('/')) {
-      await noteOwnAppFolder(archiveDir, path.posix.dirname(destRel)).catch(() => {});
+      const { folders: allFolders, files: allFiles } = await listNotePaths(archiveDir).catch(() => ({ folders: [], files: [] }));
+      const subFolders = allFolders.filter((f) => f === destRel || f.startsWith(`${destRel}/`));
+      const subFiles = allFiles.filter((f) => f.startsWith(`${destRel}/`));
+      await noteOwnAppPaths(archiveDir, {
+        folders: [...newlyCreatedFolders, destRel, ...subFolders],
+        files: entry.rules?.closed ? [] : subFiles,
+      }).catch(() => {});
+    } else {
+      await noteOwnAppPaths(archiveDir, {
+        folders: newlyCreatedFolders,
+        files: entry.rules?.closed ? [] : [destRel],
+      }).catch(() => {});
     }
     // Clean empty wrapper dir `<archive>/trash/notes/<trashId>`
     await fsp.rmdir(safeResolve(archiveDir, 'trash', 'notes', trashId)).catch(() => {});
