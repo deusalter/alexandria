@@ -174,7 +174,7 @@ export function graphCard(stage, tell, opts = {}) {
     let last = '';
     const many = new Map(); // how many of each word: of a long list only the first are shown until you ask
     for (const t of ties) many.set(word(t), (many.get(word(t)) || 0) + 1);
-    const named = new Map(); // two of one name say which folder each is in
+    const named = new Map(); // two of one name say which file each is
     for (const t of ties) named.set(word(t) + short(t.to.title), (named.get(word(t) + short(t.to.title)) || 0) + 1);
     let nth = 0;
     const all = (w, count) =>
@@ -193,7 +193,7 @@ export function graphCard(stage, tell, opts = {}) {
         first = w !== last;
       last = w;
       nth = first ? 1 : nth + 1;
-      const toShort = short(t.to.title), long = many.get(w) > FEW * 1.5, where = named.get(w + toShort) > 1 && String(t.to.folder || '').split('/').slice(-2).join(' › ');
+      const toShort = short(t.to.title), long = many.get(w) > FEW * 1.5, where = named.get(w + toShort) > 1 && t.to.id.startsWith('note:') && t.to.id.slice(5).replace(/\.md$/i, '').split('/').slice(-2).join(' › ');
       const li = h(
         'li',
         { class: first ? 'first' : null, hidden: long && nth > FEW, 'data-word': w },
