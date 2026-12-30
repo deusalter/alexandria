@@ -162,20 +162,25 @@ export function createArranged({
   onLandMoveRestore,
 }) {
   const nodeIndex = new Map();
-  nodes.forEach((n, i) => {
-    if (n && n.id) nodeIndex.set(n.id, i);
-    if (n && n.ref) nodeIndex.set(n.ref, i);
-  });
-
   const landById = new Map();
   const landByLower = new Map();
-  lands.forEach((l, k) => {
-    landById.set(l.id, k);
-    landByLower.set(String(l.id).toLowerCase(), k);
-    if (l.name && !landByLower.has(String(l.name).toLowerCase())) {
-      landByLower.set(String(l.name).toLowerCase(), k);
-    }
-  });
+  function rebuildIndices() {
+    nodeIndex.clear();
+    nodes.forEach((n, i) => {
+      if (n && n.id) nodeIndex.set(n.id, i);
+      if (n && n.ref) nodeIndex.set(n.ref, i);
+    });
+    landById.clear();
+    landByLower.clear();
+    lands.forEach((l, k) => {
+      landById.set(l.id, k);
+      landByLower.set(String(l.id).toLowerCase(), k);
+      if (l.name && !landByLower.has(String(l.name).toLowerCase())) {
+        landByLower.set(String(l.name).toLowerCase(), k);
+      }
+    });
+  }
+  rebuildIndices();
 
   let state = emptyState();
   let entries = []; // unified chronological list of user + agent entries
@@ -882,6 +887,18 @@ export function createArranged({
   }
 
   return {
+    update(next) {
+      nodes = next.nodes;
+      edges = next.edges;
+      lands = next.lands;
+      landOf = next.landOf;
+      tied = next.tied;
+      membersOf = next.membersOf;
+      heldByGather.clear();
+      rebuildIndices();
+      replay({ emit: false });
+    },
+    pinnedNodes: () => state.gathers.flatMap(g => g.nodes),
     direct,
     recordUser,
     clearUserOnly,

@@ -14,26 +14,42 @@ const cut = (s, n) => {
   return (whole.length > n * 0.55 ? whole : s.slice(0, n - 1)) + '…';
 };
 
-export function createNames(canvas, { nodes, lands, size, rank, edges = [], landOf = null }) {
+export function createNames(canvas, init) {
+  let { nodes, lands, size, rank, edges = [], landOf = null } = init;
   const pen = canvas.getContext('2d');
   let look = null, inks = null, w = 1, h = 1, dpr = 1, unit = 1;
   // Precompute inter-land outgoing edges per top-level land so titles sit on the side with fewest lines.
   const topOf = k => { while (k >= 0 && lands[k].parent >= 0) k = lands[k].parent; return k; };
-  const extEdges = lands.map(() => []);
-  if (landOf && edges.length) {
-    for (const e of edges) {
-      if (e.source === e.target) continue;
-      const ta = topOf(landOf[e.source]), tb = topOf(landOf[e.target]);
-      if (ta >= 0 && tb >= 0 && ta !== tb) {
-        extEdges[ta].push([e.source, e.target]);
-        extEdges[tb].push([e.target, e.source]);
+  let extEdges = [], shown = new Float32Array(0), landShown = new Float32Array(0), said = [], order = [];
+  function rebuild(next, preserve = false) {
+    const oldShownById = preserve ? new Map(nodes.map((n, i) => [n.id, shown[i] || 0])) : null;
+    const oldLandShownById = preserve ? new Map(lands.map((l, k) => [l.id, landShown[k] || 0])) : null;
+    const oldSaidById = preserve ? new Map(lands.map((l, k) => [l.id, said[k]])) : null;
+    nodes = next.nodes;
+    lands = next.lands;
+    size = next.size;
+    rank = next.rank;
+    edges = next.edges || [];
+    landOf = next.landOf || null;
+    extEdges = lands.map(() => []);
+    if (landOf && edges.length) {
+      for (const e of edges) {
+        if (e.source === e.target) continue;
+        const ta = topOf(landOf[e.source]), tb = topOf(landOf[e.target]);
+        if (ta >= 0 && tb >= 0 && ta !== tb) {
+          extEdges[ta].push([e.source, e.target]);
+          extEdges[tb].push([e.target, e.source]);
+        }
       }
     }
+    shown = new Float32Array(nodes.length);
+    if (oldShownById) nodes.forEach((n, i) => { const v = oldShownById.get(n.id); if (v) shown[i] = v; });
+    landShown = new Float32Array(lands.length);
+    if (oldLandShownById) lands.forEach((l, k) => { const v = oldLandShownById.get(l.id); if (v) landShown[k] = v; });
+    said = lands.map(l => (oldSaidById?.get(l.id) ? { ...oldSaidById.get(l.id) } : { px: 0, dx: NaN, dy: NaN, side: null }));
+    order = nodes.map((_, i) => i).sort((a, b) => rank[b] - rank[a] || a - b);
+    measured.clear();
   }
-  const shown = new Float32Array(nodes.length), // how far each title is there, 0 to 1
-    landShown = new Float32Array(lands.length),
-    said = lands.map(() => ({ px: 0, dx: NaN, dy: NaN, side: null })); // where each land's name stands, from the land's own middle
-  const order = nodes.map((_, i) => i).sort((a, b) => rank[b] - rank[a] || a - b);
   const sprites = new Map();
   const NEW_ONES = 10; // titles written anew in one picture: the others come with the next, and nothing ever waits for them
   let fresh = 0;
@@ -49,12 +65,13 @@ export function createNames(canvas, { nodes, lands, size, rank, edges = [], land
   const faceOf = i => (nodes[i].type === 'work' ? look.faces.book : look.faces.note);
   /** A title as a small picture: written once, then only laid down. */
   function sprite(i, full, px, strong) {
-    const key = `${i}|${full ? 1 : 0}|${px}|${strong ? 1 : 0}`;
+    const title = nodes[i].label || '';
+    const key = `${nodes[i].id}|${title}|${full ? 1 : 0}|${px}|${strong ? 1 : 0}`;
     let s = sprites.get(key);
     if (s) return sprites.delete(key), sprites.set(key, s), s;
     if (!strong && fresh >= NEW_ONES) return null;
     fresh++;
-    const title = nodes[i].label || '', said = full ? cut(title, 90) : cut(title, 30);
+    const said = full ? cut(title, 90) : cut(title, 30);
     const font = `${nodes[i].type === 'work' ? 'italic ' : ''}${strong ? 600 : 500} ${px}px ${faceOf(i)}`;
     pen.font = font;
     const wide = Math.ceil(pen.measureText(said).width), pad = 5, high = Math.ceil(px * 1.35);
@@ -70,6 +87,7 @@ export function createNames(canvas, { nodes, lands, size, rank, edges = [], land
     return s;
   }
   const measured = new Map(); // how wide a land's name is at 100 px
+  rebuild(init, false);
   const SMALL = 19; // from here on the letters of the theme's titles can be read; below it the letters you write in are clearer
   const landFont = (l, px, small = px < SMALL) => `${look.theme === 'selvedge' || l.depth ? 500 : 400} ${px}px ${small ? look.faces.note : look.faces.land}`;
   const spaced = l => (l.depth ? 0.02 : 0.09);
@@ -160,6 +178,7 @@ export function createNames(canvas, { nodes, lands, size, rank, edges = [], land
   }
   return {
     boxes, lay,
+    update(next) { rebuild(next, true); },
     shownTitles: () => shown,
     dress(d) {
       look = d; sprites.clear(); measured.clear();
@@ -175,11 +194,26 @@ export function createNames(canvas, { nodes, lands, size, rank, edges = [], land
     /** How wide and high the name of a land is in the world, for the place it keeps free. */
     ofLand(l) { return [Math.min(l.em * landWide(l), 1.7 * l.inner), l.em]; },
     /** Returns true while something still comes or goes. */
-    frame({ at, cam, near, lit, seen, dim, focus, hoverLand, dt, tint, n0, keep, close = [], right: end = w, notes = [] }) {
+    frame({ at, cam, near, lit, seen, dim, focus, hoverLand, dt, tint, n0, keep, close = [], right: end = w, notes = [], fading = [] }) {
       let moving = false;
       pen.setTransform(1, 0, 0, 1, 0, 0);
       pen.clearRect(0, 0, canvas.width, canvas.height);
       pen.setTransform(dpr, 0, 0, dpr, 0, 0);
+      if (fading.length) {
+        pen.save();
+        for (const f of fading) {
+          const sx = (f.x - cam.x) * cam.k + w / 2, sy = (f.y - cam.y) * cam.k + h / 2;
+          if (sx < -20 || sx > w + 20 || sy < -20 || sy > h + 20) continue;
+          const a = Math.max(0, Math.min(1, f.t));
+          const rad = Math.max(1, f.r * near * (0.35 + 0.65 * a));
+          pen.globalAlpha = a * a * 0.85;
+          pen.fillStyle = f.col || inks.soft;
+          pen.beginPath();
+          pen.arc(sx, sy, rad, 0, Math.PI * 2);
+          pen.fill();
+        }
+        pen.restore();
+      }
       taken.fill(0);
       fresh = 0;
       for (const [l, t, r, b] of keep) block(l, t, r, b);
