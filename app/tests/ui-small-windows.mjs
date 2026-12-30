@@ -76,11 +76,11 @@ try {
     assert.deepEqual(wrong, []);
   });
 
-  await runner.check('the strip has the name of a book you have begun, and all of its buttons', async () => {
+  await runner.check('the details flap has the name of a book you have begun, and all of its buttons', async () => {
     const wrong = [];
     for (const [i, p] of pages.entries()) {
-      await go(p, 'reader/t-leaves-of-grass-3'); await p.keyboard.press('PageDown'); await still(p); await go(p, 'library'); const leaves = p.locator('#book-w-leaves-of-grass'); if (await leaves.getAttribute('aria-selected') !== 'true') await leaves.click({ modifiers: ['Control'] }); await still(p); // its chapter has a long name
-      const title = await p.evaluate(() => { const r = document.querySelector('.lib-title').getBoundingClientRect(), b = document.querySelector('.lib-book').getBoundingClientRect(), a = document.querySelector('.lib-about').getBoundingClientRect(); return document.querySelector('.lib-title').textContent.includes('Leaves of Grass') && r.width > 40 && r.top >= b.top - 2 && r.bottom <= b.bottom + 2 && a.right <= innerWidth + 1 && [...document.querySelectorAll('.lib-by, .lib-of')].every((x) => x.getBoundingClientRect().right <= b.right + 1); });
+      await go(p, 'reader/t-leaves-of-grass-3'); await p.keyboard.press('PageDown'); await still(p); await go(p, 'library'); const leaves = p.locator('#book-w-leaves-of-grass'); if (await leaves.getAttribute('aria-selected') !== 'true') await leaves.click(); await p.waitForSelector('.lib-flap:not([hidden]) .lib-title'); await still(p); // its chapter has a long name
+      const title = await p.evaluate(() => { const f = document.querySelector('.lib-flap'), fb = f.getBoundingClientRect(), r = document.querySelector('.lib-title').getBoundingClientRect(), a = document.querySelector('.lib-about').getBoundingClientRect(); return document.querySelector('.lib-title').textContent.includes('Leaves of Grass') && r.width > 40 && r.right <= fb.right + 2 && a.right <= innerWidth + 1 && f.scrollWidth <= f.clientWidth + 2; });
       if (!title) wrong.push(SIZES[i].join('×'));
     }
     assert.deepEqual(wrong, []);
