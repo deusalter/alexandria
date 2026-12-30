@@ -1,8 +1,5 @@
 import { StringDecoder } from 'node:string_decoder';
-import { gzipSync } from 'node:zlib';
 import { API_SECURITY_HEADERS } from './security.mjs';
-
-const GZIP_MIN_BYTES = 8192;
 
 export const MAX_JSON_BYTES = 2 * 1024 * 1024; // 2 MB
 export const MAX_CHAPTER_BYTES = 10 * 1024 * 1024; // 10 MB
@@ -21,24 +18,14 @@ export function sendJson(res, statusCode, payload, extraHeaders = {}) {
 }
 
 export function sendJsonBytes(res, statusCode, body, extraHeaders = {}) {
-  const req = res.req;
-  const acceptsGzip = typeof req?.headers?.['accept-encoding'] === 'string' && /\bgzip\b/i.test(req.headers['accept-encoding']);
-  const alreadyEncoded = Object.keys(extraHeaders).some(k => k.toLowerCase() === 'content-encoding');
-  const headers = {
+  res.writeHead(statusCode, {
     ...API_SECURITY_HEADERS,
     'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': String(body.length),
     'Cache-Control': 'no-store',
     ...extraHeaders,
-  };
-  let out = body;
-  if (acceptsGzip && !alreadyEncoded && body.length >= GZIP_MIN_BYTES) {
-    out = gzipSync(body, { level: 4 });
-    headers['Content-Encoding'] = 'gzip';
-    headers.Vary = headers.Vary ? `${headers.Vary}, Accept-Encoding` : 'Accept-Encoding';
-  }
-  headers['Content-Length'] = String(out.length);
-  res.writeHead(statusCode, headers);
-  res.end(out);
+  });
+  res.end(body);
 }
 
 /**
