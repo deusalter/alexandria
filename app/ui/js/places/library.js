@@ -388,7 +388,7 @@ export function mount(main, r, app) {
   // ----- the shelf -----
   const as = [show[0], sort, shelves?.title, pulled && libraryPull.label].join('|'); if (as !== laid) { leaveShelf(); laid = as; unseen = null; }
   let rules;
-  let lastPress = null; // catches a quick double-press even if click 1 opened the flap and shifted the shelf
+  let stillPress = null; // keeps second press opening the shown book while the pointer stays still, however long after
   const access = () => rules ||= shelfAccess();
   const aboutHref = id => '#library/' + id + '/details';
   const ctx = {
@@ -396,9 +396,10 @@ export function mount(main, r, app) {
     selected: initialChosen,
     cursor: initialChosen || cursorInit,
     still: true,
-    unseen, matches: pulled, access, bind: (it, w, b) => bind(it, w, b, access), roomOrder,
-    select(id) {
+    unseen: cameFromBook ? null : unseen, matches: pulled, access, bind: (it, w, b) => bind(it, w, b, access), roomOrder,
+    select(id, { keepStillPress = false } = {}) {
       if (!A.get(id)) return;
+      if (!keepStillPress) stillPress = null;
       if (id !== named) unname();
       const other = id !== ctx.selected;
       ctx.selected = id;
@@ -411,6 +412,7 @@ export function mount(main, r, app) {
     },
     moveCursor(id) {
       if (!A.get(id)) return;
+      stillPress = null;
       ctx.cursor = id;
       if (ctx.selected) {
         ctx.select(id);
@@ -422,6 +424,7 @@ export function mount(main, r, app) {
     },
     clear() {
       if (!ctx.selected) return;
+      stillPress = null;
       unname();
       ctx.selected = null;
       body.classList.remove('has-flap');
@@ -430,6 +433,7 @@ export function mount(main, r, app) {
     open(id) {
       const targetId = id || ctx.selected || ctx.cursor;
       if (!targetId) return;
+      stillPress = null;
       store.set('libSel', targetId);
       const to = openTarget(targetId);
       if (to) opens(document.getElementById('book-' + targetId), () => app.go(to));
@@ -442,17 +446,27 @@ export function mount(main, r, app) {
     },
     press(id, e) {
       if (!A.get(id)) return;
-      if (e && (e.ctrlKey || e.metaKey || e.shiftKey)) { ctx.select(id); return; }
-      if (e && e.detail >= 2) { ctx.open(id); return; }
+      if (e && (e.ctrlKey || e.metaKey || e.shiftKey)) { stillPress = null; ctx.select(id); return; }
+      if (e && e.detail >= 2) { stillPress = null; ctx.open(id); return; }
       if (ctx.selected === id) {
-        lastPress = null;
+        stillPress = null;
         ctx.open(id);
         return;
       }
-      if (e && typeof e.clientX === 'number') {
-        lastPress = { id, x: e.clientX, y: e.clientY, t: performance.now(), wasClosed: !ctx.selected };
+      const wasClosed = !ctx.selected;
+      if (e && typeof e.clientX === 'number' && !(e.clientX === 0 && e.clientY === 0 && e.detail === 0)) {
+        stillPress = { id, x: e.clientX, y: e.clientY };
+      } else {
+        stillPress = null;
       }
-      ctx.select(id);
+      if (wasClosed) {
+        const bookEl = document.getElementById('book-' + id);
+        if (bookEl && shelf.isConnected) {
+          ctx.anchorY = bookEl.getBoundingClientRect().top - shelf.getBoundingClientRect().top;
+        }
+      }
+      ctx.select(id, { keepStillPress: true });
+      ctx.anchorY = null;
     },
     menu(id, e) {
       const w = A.get(id);
@@ -468,20 +482,29 @@ export function mount(main, r, app) {
     },
   };
 
-  // A quick double-click when the flap was closed must still open the book even if the shelf narrowed on click 1.
+  // As long as the pointer stays still after the first press, the next press opens the shown book,
+  // even if narrowing the shelf moved books or slid the details flap beneath the cursor.
+  const onPointerMove = e => {
+    if (!stillPress) return;
+    if (Math.hypot(e.clientX - stillPress.x, e.clientY - stillPress.y) > 8) stillPress = null;
+  };
+  const onStillClear = () => { stillPress = null; };
+  window.addEventListener('pointermove', onPointerMove, { passive: true });
+  window.addEventListener('keydown', onStillClear, { capture: true });
+  shelf.addEventListener('wheel', onStillClear, { passive: true });
   page.addEventListener('click', e => {
-    if (!lastPress || !lastPress.wasClosed) return;
-    const dt = performance.now() - lastPress.t;
-    const dist = Math.hypot(e.clientX - lastPress.x, e.clientY - lastPress.y);
-    const hitSameBook = e.target.closest?.('#book-' + CSS.escape(lastPress.id));
-    if (dt < 420 && dist <= 16 && !hitSameBook && !e.target.closest?.('.lib-flap button, .lib-flap a')) {
-      const id = lastPress.id;
-      lastPress = null;
+    if (!stillPress || ctx.selected !== stillPress.id) return;
+    if (e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) { stillPress = null; return; }
+    if (e.clientX === 0 && e.clientY === 0 && e.detail === 0) return;
+    const dist = Math.hypot(e.clientX - stillPress.x, e.clientY - stillPress.y);
+    if (dist <= 8) {
+      const id = stillPress.id;
+      stillPress = null;
       e.preventDefault();
       e.stopPropagation();
       ctx.open(id);
-    } else if (dt >= 420) {
-      lastPress = null;
+    } else {
+      stillPress = null;
     }
   }, true);
 
@@ -541,7 +564,7 @@ export function mount(main, r, app) {
 
   const { draw, told, leave } = shelve(page, shelf, app, ctx, () => hold(), 'Your books', w => { const { by, of } = linesOf(w); return isManuscript(w) ? joined([by, of]) : of; }, { indexHost: shelfPane, noStrip: true });
   const shelfScrollEl = () => shelf.querySelector('.st-case, .plain-shelf') || shelf;
-  if (r.restored && typeof r.state?.shelfTop === 'number' && r.state.shelfTop > 0) {
+  if (r.restored && typeof r.state?.shelfTop === 'number' && r.state.shelfTop > 0 && !cameFromBook && !closedBook && !named) {
     const savedTop = r.state.shelfTop;
     delete r.state.shelfTop;
     requestAnimationFrame(() => { const s = shelfScrollEl(); if (s && s.isConnected) s.scrollTop = savedTop; });
@@ -571,6 +594,8 @@ export function mount(main, r, app) {
       return false;
     },
     destroy: () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('keydown', onStillClear, { capture: true });
       const nextArg = state.route?.arg || '';
       const stayingOnShelf = state.route?.surface === 'library' && !nextArg.includes('/') && !['waiting', 'calibre', 'classics'].includes(nextArg);
       if (stayingOnShelf && keepChosenOnRedraw === undefined) keepChosenOnRedraw = ctx.selected;

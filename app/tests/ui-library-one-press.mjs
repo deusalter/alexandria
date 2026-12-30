@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import * as filled from '../scripts/look-full.mjs';
 import { cleanDescription, backfillBookDescription, extractDescriptionFromEpubBuffer } from '../server/import/description.mjs';
-import { REPO_ROOT, authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, nav, startRealServer, waitForCondition } from './ui-harness.mjs';
+import { ALL_THEMES, REPO_ROOT, authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, nav, startRealServer, waitForCondition } from './ui-harness.mjs';
 
 const runner = createRunner();
 const app = path.join(REPO_ROOT, 'app');
@@ -395,6 +395,163 @@ try {
       assert.deepEqual(check.splitBits, [], `${theme} ${width}x${height}: status bit wrapped mid-phrase`);
       assert.deepEqual(check.badDots, [], `${theme} ${width}x${height}: stray dot on wrapped line: ${JSON.stringify(check.badDots)}`);
     }
+  });
+
+  await runner.check('no "null" or "undefined" in flap across all 11 themes for manuscript and bare book, close button clears one-line title, and Mordant cover title clears long author', async () => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=mordant&light=day#library`, { waitUntil: 'load' });
+    await page.waitForSelector('.page.library .shelf [role=option]');
+    const msId = await page.evaluate(() => ALEXANDRIA.manuscripts[0]?.id || null);
+    assert.ok(msId, 'archive must have a manuscript');
+
+    for (const theme of ALL_THEMES) {
+      await page.evaluate((t) => window.AX.userSetTheme(t), theme);
+      for (const targetId of [msId, noDescWork.id]) {
+        await page.evaluate((id) => window.AX.go('#library/' + id), targetId);
+        await page.waitForSelector('.lib-flap:not([hidden]) .lib-flap-title');
+        await page.waitForFunction(() => !!document.querySelector('.lib-flap .lib-flap-cover .stand.cover-only .st-book, .lib-flap .lib-flap-cover .m-shelf.cover-only .m-book, .lib-flap .lib-flap-cover img'));
+        const text = await page.locator('.lib-flap').innerText();
+        assert.ok(!/\b(?:null|undefined)\b/i.test(text), `${theme} (${targetId}) showed null/undefined in flap: ${JSON.stringify(text)}`);
+      }
+    }
+
+    // × close button must never overlap a one-line title in Proof or Mordant.
+    for (const [theme, light] of [['proof', 'night'], ['mordant', 'day']]) {
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=${theme}&light=${light}#library/${noDescWork.id}`, { waitUntil: 'load' });
+      await page.waitForSelector('.lib-flap:not([hidden]) .lib-flap-title');
+      const overlap = await page.evaluate(() => {
+        const title = document.querySelector('.lib-flap-title');
+        title.textContent = 'Orchard of Bridge 19';
+        const r = document.createRange();
+        r.selectNodeContents(title);
+        const tr = r.getBoundingClientRect();
+        const cr = document.querySelector('.lib-flap-close').getBoundingClientRect();
+        return { titleRight: tr.right, closeLeft: cr.left, titleTop: tr.top, closeBottom: cr.bottom, overlaps: tr.right > cr.left - 1 && tr.top < cr.bottom };
+      });
+      assert.equal(overlap.overlaps, false, `${theme}: close × overlaps one-line title: ${JSON.stringify(overlap)}`);
+    }
+
+    // Mordant small cover in flap: very long title must never overlap a long author's first line.
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=mordant&light=day#library`, { waitUntil: 'load' });
+    await page.waitForSelector('.page.library .shelf [role=option]');
+    await page.evaluate((id) => {
+      const w = ALEXANDRIA.get(id);
+      w.title = 'A Remarkably Long and Comprehensive Treatise on Maritime Navigation, Coastal Soundings, Tides, Lighthouses, and Winter Fog in the Northern Archipelagos';
+      w.short = '';
+      w.author = 'Bartholomew Cornelius Featherstonehaugh-Montgomery';
+    }, noDescWork.id);
+    await page.evaluate((id) => window.AX.go('#library/' + id), noDescWork.id);
+    await page.waitForSelector('.lib-flap .m-shelf.cover-only .m-title');
+    await page.waitForSelector('.lib-flap .m-shelf.cover-only .m-author');
+    const coverCheck = await page.evaluate(() => {
+      const t = document.querySelector('.lib-flap .m-shelf.cover-only .m-title').getBoundingClientRect();
+      const a = document.querySelector('.lib-flap .m-shelf.cover-only .m-author').getBoundingClientRect();
+      return { titleBottom: t.bottom, authorTop: a.top, overlaps: t.bottom > a.top + 1 };
+    });
+    assert.equal(coverCheck.overlaps, false, `Mordant small flap cover title overlaps author: ${JSON.stringify(coverCheck)}`);
+  });
+
+  await runner.check('still hand second press opens shown book after 0.2s, 0.6s, 2s and 5s on first, middle and last book across By shelf, Author and Title', async () => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const cases = [
+      ['room', 'first', 200],
+      ['room', 'middle', 600],
+      ['room', 'last', 2000],
+      ['author', 'first', 600],
+      ['author', 'middle', 2000],
+      ['author', 'last', 5000],
+      ['title', 'first', 200],
+      ['title', 'middle', 600],
+      ['title', 'last', 2000],
+    ];
+    for (let ci = 0; ci < cases.length; ci++) {
+      const [orderKey, pos, delayMs] = cases[ci];
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night&c=${ci}#library`, { waitUntil: 'load' });
+      await page.waitForSelector('.page.library .shelf [role=option]');
+      await page.evaluate(async (k) => {
+        window.__oldShelf = document.querySelector('.page.library .shelf');
+        const { store } = await import('/ui/js/store.js');
+        const { redraw } = await import('/ui/js/router.js');
+        store.set('libSort', k);
+        redraw({ keepScroll: false });
+      }, orderKey);
+      await page.waitForFunction(() => {
+        const s = document.querySelector('.page.library .shelf');
+        return Boolean(s && s !== window.__oldShelf && s.querySelector('[role=option]'));
+      });
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+      assert.equal(await page.locator('.lib-flap[hidden]').count(), 1, `${orderKey}/${pos}: starts with flap closed`);
+      const target = await page.evaluate((p) => {
+        const shelf = document.querySelector('.shelf');
+        const sr = shelf.getBoundingClientRect();
+        const opts = [...shelf.querySelectorAll('[role=option]')].filter(el => {
+          const r = el.getBoundingClientRect();
+          return r.width > 12 && r.height > 20 && r.top >= sr.top - 2 && r.bottom <= sr.bottom + 2 && !el.id.startsWith('book-ms-');
+        });
+        const rows = [];
+        for (const el of opts) {
+          const r = el.getBoundingClientRect();
+          let row = rows.find(x => Math.abs(x.top - r.top) < 30);
+          if (!row) { row = { top: r.top, els: [] }; rows.push(row); }
+          row.els.push({ id: el.id.slice(5), r });
+        }
+        for (const row of rows) row.els.sort((a, b) => a.r.left - b.r.left);
+        const pickedRow = rows.find(r => r.els.length >= 3) || rows[0];
+        const idx = p === 'first' ? 0 : p === 'last' ? pickedRow.els.length - 1 : Math.floor(pickedRow.els.length / 2);
+        const chosen = pickedRow.els[idx];
+        return { id: chosen.id, x: chosen.r.left + chosen.r.width / 2, y: chosen.r.top + chosen.r.height / 2 };
+      }, pos);
+      assert.ok(target?.id, `${orderKey}/${pos}: found target book`);
+
+      // Press 1: shows details flap for target without leaving Library.
+      await page.mouse.click(target.x, target.y);
+      await page.waitForSelector('.lib-flap:not([hidden]) .lib-flap-title');
+      assert.ok((await page.evaluate(() => location.hash)).startsWith('#library'), `${orderKey}/${pos}: first press stayed in Library`);
+
+      // Wait with a still hand (no mouse movement), then press 2 at the exact same spot.
+      await page.waitForTimeout(delayMs);
+      await page.mouse.click(target.x, target.y);
+      await page.waitForFunction(() => location.hash.startsWith('#reader/'), null, { timeout: 8000 });
+      const openedWork = await page.evaluate(() => {
+        const arg = location.hash.replace(/^#reader\//, '').split('?')[0];
+        const obj = ALEXANDRIA.get(arg);
+        return obj?.workId || obj?.id || arg;
+      });
+      assert.equal(openedWork, target.id, `${orderKey}/${pos} (${delayMs}ms): still-hand second press opened ${openedWork} instead of ${target.id}`);
+    }
+  });
+
+  await runner.check('By shelf follows the book to its new shelf when returning via Back', async () => {
+    const p2 = await ctx.newPage();
+    p2.on('pageerror', e => errors.push('byshelf-back: ' + e.message));
+    const corpus = await (await fetch(`${srv.baseUrl}/api/corpus.js`, { headers: srv.headers })).text();
+    const expanded = corpus + `;(() => { const A = ALEXANDRIA, one = A.works.find(w => w.id === 'w-${WALDEN}') || A.works[0], get = A.get;
+      const more = Array.from({ length: 180 }, (_, i) => ({ ...one, id: 'extra-' + i, title: 'Archive Volume ' + i, short: '', author: 'Author ' + (i % 20), authorSort: 'Author ' + (i % 20), year: 1800 + i, progress: 0, status: 'unread', lastOpened: null, timesRead: 0, acquired: '2025-01-01' }));
+      A.works.push(...more); A.get = (id) => more.find((w) => w.id === id) || get(id); })();`;
+    await p2.route('**/api/corpus.js*', r => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: expanded }));
+    await p2.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night#library`, { waitUntil: 'load' });
+    await p2.waitForSelector('.page.library .shelf [role=option]');
+    await p2.locator('.shelf').focus();
+    await p2.keyboard.press('End');
+    await p2.waitForFunction(() => document.querySelector('.shelf').scrollTop > 200);
+    const farId = await p2.evaluate(() => document.querySelector('.shelf [data-cursor=true]')?.id?.slice(5));
+    assert.ok(farId, `expected a far-down book, got ${farId}`);
+    await p2.keyboard.press('Enter');
+    await p2.waitForSelector('.lib-flap:not([hidden]) .lib-flap-open');
+    await p2.locator('.lib-flap-open').click();
+    await p2.waitForFunction(() => location.hash.startsWith('#reader/'));
+    // Simulate reading progress moving this book to the Reading shelf at the top.
+    await p2.evaluate((id) => { const w = ALEXANDRIA.get(id); if (w) { w.progress = 0.25; w.status = 'reading'; } }, farId);
+    await p2.goBack();
+    await p2.waitForSelector('.lib-flap:not([hidden]) .lib-flap-title');
+    await p2.waitForFunction((id) => {
+      const shelf = document.querySelector('.shelf'), el = document.getElementById('book-' + id);
+      if (!shelf || !el) return false;
+      const sr = shelf.getBoundingClientRect(), br = el.getBoundingClientRect();
+      return br.top >= sr.top - 2 && br.bottom <= sr.bottom + 2;
+    }, farId, { timeout: 6000 });
+    await p2.close();
   });
 
   await runner.check('zero uncaught page errors', () => assert.deepEqual(errors, []));

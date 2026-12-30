@@ -58,7 +58,7 @@
   grid-template-columns: auto minmax(0, 1fr);
   gap: var(--s-5);
   align-items: start;
-  padding-inline-end: calc(22 * var(--u));
+  padding-inline-end: calc(34 * var(--u));
 }
 .lib-flap-cover {
   flex: none;
@@ -121,12 +121,35 @@ html[data-light=night] .lib-flap-cover {
   width: 100%;
   height: 100%;
   box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: calc(6 * var(--u));
   padding: calc(18 * var(--u)) calc(12 * var(--u)) calc(14 * var(--u)) calc(18 * var(--u));
   overflow: hidden;
   cursor: inherit;
 }
+.lib-flap-theme-cover.stand.cover-only:not(.cells) .st-book.face {
+  display: flex;
+  flex-direction: column;
+  gap: calc(6 * var(--u));
+}
+.lib-flap-theme-cover.stand.cover-only:not(.cells) .st-title,
+.lib-flap-theme-cover.m-shelf.cover-only .m-title {
+  min-height: 0;
+  overflow: hidden;
+  flex: 0 1 auto;
+}
 .lib-flap-theme-cover.stand.cover-only .st-author,
-.lib-flap-theme-cover.m-shelf.cover-only .m-author { font-size: calc(10.5 * var(--u)); }
+.lib-flap-theme-cover.m-shelf.cover-only .m-author {
+  flex: none;
+  margin-top: auto;
+  font-size: calc(10.5 * var(--u));
+  line-height: 1.25;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
 .lib-flap-board {
   width: 100%;
   height: 100%;
@@ -405,10 +428,10 @@ html[data-theme=zwischenraum] .lib-flap { background: var(--ground); }
 .page.library[data-shelf=case] .lib-hand:not(:has(.lib-go)) { grid-template-columns: minmax(0, 1fr); }
 .page.library[data-shelf=case] .lib-book { display: flex; align-items: baseline; gap: var(--s-4); white-space: nowrap; overflow: hidden; }
 .page.library[data-shelf=case] .lib-hand:not(.lib-journal) .lib-title-row { order: -1; display: contents; }
-.page.library[data-shelf=case] .lib-title { order: -1; margin: 0; overflow-wrap: break-word; text-wrap: nowrap; font-size: var(--t-5); line-height: var(--l-5); } .page.library[data-shelf=case] .lib-book > p { flex: none; }
+.page.library[data-shelf=case] .lib-hand .lib-title { order: -1; margin: 0; overflow-wrap: break-word; text-wrap: nowrap; font-size: var(--t-5); line-height: var(--l-5); } .page.library[data-shelf=case] .lib-book > p { flex: none; }
 .page.library[data-shelf=case] .lib-hand:not(.lib-journal) .lib-title-action { order: 2; }
-.page.library[data-shelf=case] .lib-title.long { font-size: var(--t-4); line-height: var(--l-4); } .page.library[data-shelf=case] .lib-title.longer { font-size: var(--t-3); line-height: var(--l-3); text-wrap: balance; white-space: normal; }
-.page.library[data-shelf=case] .lib-title.longest { flex: 0 0 100%; font-size: var(--t-2); line-height: var(--l-2); text-wrap: wrap; white-space: normal; } .page.library[data-shelf=case] .lib-book:has(.longest) { flex-wrap: wrap; row-gap: 0; }
+.page.library[data-shelf=case] .lib-hand .lib-title.long { font-size: var(--t-4); line-height: var(--l-4); } .page.library[data-shelf=case] .lib-hand .lib-title.longer { font-size: var(--t-3); line-height: var(--l-3); text-wrap: balance; white-space: normal; }
+.page.library[data-shelf=case] .lib-hand .lib-title.longest { flex: 0 0 100%; font-size: var(--t-2); line-height: var(--l-2); text-wrap: wrap; white-space: normal; } .page.library[data-shelf=case] .lib-book:has(.longest) { flex-wrap: wrap; row-gap: 0; }
 .page.library[data-shelf=case] .lib-book:has(.longest) > .lib-by { flex: 0 1 auto; min-width: 0; max-width: 100%; height: 1lh; white-space: normal; overflow: hidden; } .page.library[data-shelf=case] .lib-book:has(.longest) > .lib-by > .lib-who { display: inline-block; max-width: 100%; white-space: pre; overflow: hidden; text-overflow: ellipsis; vertical-align: top; }
 .page.library[data-shelf=case] :where(.lib-hand) .lib-said { display: none; }
 .page.library[data-shelf=case] .lib-go { flex-direction: row-reverse; align-items: center; gap: var(--s-5); }

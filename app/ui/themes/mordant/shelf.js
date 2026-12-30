@@ -311,11 +311,13 @@ export function shelf(el, ctx) {
         it.append(picture(coverOf(w), { draggable: 'false', onerror: () => { w.coverLost = true; paintCover(); } }));
       } else {
         const rawAuthor = !w.id.startsWith('ms-') && w.author && !/^unknown$/i.test(String(w.author).trim()) ? w.author : '';
-        it.append(
-          h('span', { class: 'm-title', ...runs(titleOf(w), w.lang), style: { fontSize: d.cover.px + 'px' } },
-            onBoard(titleOf(w), Math.max(40, W - 46 * cu), Math.max(48, H - 80 * cu), cu, d.cover.px, (text, px) => widthOf(text, px, 'cover')).replace(/-/g, '\u2011')),
-          rawAuthor ? h('span', { class: 'm-author', ...runs(rawAuthor, w.lang) }, rawAuthor) : null,
-        );
+        const room = Math.max(40, W - 30 * u);
+        const authorReserve = rawAuthor ? Math.min(2, Math.max(1, Math.ceil(rawAuthor.length / 15))) * 15 * u + 12 * u : 0;
+        const high = Math.max(36, H - 36 * u - authorReserve);
+        const px = Math.max(11 * u, Math.min(d.cover.px, 16 * u));
+        it.append(h('span', { class: 'm-title', ...runs(titleOf(w), w.lang), style: { fontSize: px + 'px' } },
+          onBoard(titleOf(w), room, high, cu, px, (text, sz) => widthOf(text, sz, 'cover')).replace(/-/g, '\u2011')));
+        if (rawAuthor) it.append(h('span', { class: 'm-author', ...runs(rawAuthor, w.lang) }, rawAuthor));
       }
       ctx.bind?.(it, w, b);
       el.replaceChildren(cv, it);
@@ -472,7 +474,14 @@ export function shelf(el, ctx) {
     });
     stage.replaceChildren(h('div', { style: { height: (p.over || 0) + 'px' } }), ...rows.map((r) => r.el));
     let top = standAgain(p, was, s);
-    if (bring && p.scrolls) {
+    if (p.scrolls && typeof now.anchorY === 'number') {
+      const r = rowByBook.get(now.selected || now.cursor);
+      if (r) {
+        const slot = Math.max(0, Math.min((p.shown || 1) - 1, Math.round((now.anchorY - (p.over || 0)) / p.rowH)));
+        const targetRow = Math.max(0, r.i - slot);
+        top = targetRow > 0 ? (p.over || 0) + targetRow * p.rowH : 0;
+      }
+    } else if (bring && p.scrolls) {
       const r = rowByBook.get(now.selected || now.cursor);
       if (r) { const to = standAt(p, r.i, top); if (to != null) top = to; }
     }

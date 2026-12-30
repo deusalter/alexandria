@@ -153,7 +153,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
         style: { width: '100%', height: '100%' },
       });
       if (inside) {
-        const nodes = [inside(w, b, look)].flat();
+        const nodes = [inside(w, b, look)].flat().filter(Boolean);
         for (const n of nodes) if (n?.classList?.contains('p-plate')) n.classList.add('lib-flap-plate');
         it.append(...nodes);
       } else if (hasPicture(w)) {
@@ -161,11 +161,9 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
       } else {
         const room = Math.max(40, b.w - 32 * cu), high = Math.max(48, b.h - 74 * cu), px = fitTitle(titleOf(w), room, high, cu, onCover);
         const rawAuthor = !w.id.startsWith('ms-') && w.author && !/^unknown$/i.test(String(w.author).trim()) ? w.author : '';
-        it.append(
-          h('span', { class: 'st-title', ...runs(titleOf(w), w.lang), style: { fontSize: px + 'px' } },
-            onBoard(titleOf(w), room, high, cu, px, onCover).replace(/-/g, '\u2011')),
-          rawAuthor ? h('span', { class: 'st-author', ...runs(rawAuthor, w.lang) }, rawAuthor) : null,
-        );
+        it.append(h('span', { class: 'st-title', ...runs(titleOf(w), w.lang), style: { fontSize: px + 'px' } },
+          onBoard(titleOf(w), room, high, cu, px, onCover).replace(/-/g, '\u2011')));
+        if (rawAuthor) it.append(h('span', { class: 'st-author', ...runs(rawAuthor, w.lang) }, rawAuthor));
       }
       dress(it, w, b, look);
       if (!inside) ctx.bind?.(it, w, b);
@@ -337,7 +335,14 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     });
     stage.replaceChildren(h('div', { style: { height: (p.over || 0) + 'px' } }), ...rows.map(r => r.el), h('div', { style: { height: look.sag + 'px' } }));
     let top = standAgain(p, was, s);
-    if (bring && p.scrolls) {
+    if (p.scrolls && typeof now.anchorY === 'number') {
+      const r = rowByBook.get(now.selected || now.cursor);
+      if (r) {
+        const slot = Math.max(0, Math.min((p.shown || 1) - 1, Math.round((now.anchorY - (p.over || 0)) / p.rowH)));
+        const targetRow = Math.max(0, r.i - slot);
+        top = targetRow > 0 ? (p.over || 0) + targetRow * p.rowH : 0;
+      }
+    } else if (bring && p.scrolls) {
       const r = rowByBook.get(now.selected || now.cursor);
       if (r) { const to = standAt(p, r.i, top); if (to != null) top = to; }
     }
