@@ -17,7 +17,7 @@ const book = (id, language, text, year = null) => {
 book('w-latin', 'Latin', 'Arma virumque cano, Troiae qui primus ab oris.');
 book('w-german', 'German', 'Er war zu einem ungeheueren Ungeziefer verwandelt.');
 book('w-brewer', 'English', 'Of hops and yeast, and of insular zymurgy in all its parts.');
-book('w-old', 'English', 'Thou belongest to that hopeless, sallow tribe; he carried the victual o’er the sea off lone Fanning’s Island with just-open’d eyes, fain to prevent harm and calm his spleen; I do not propose to write an ode.', 1851);
+book('w-old', 'English', 'Thou belongest to that hopeless, sallow tribe; he carried the victual o’er the sea off lone Fanning’s Island with just-open’d eyes, fain to prevent harm and calm his spleen without let or hindrance; Sebright expressly experimentised; I do not propose to write an ode.', 1851);
 fs.mkdirSync(path.join(t.dir, 'dictionaries', 'la'), { recursive: true });
 fs.writeFileSync(path.join(t.dir, 'dictionaries', 'la', 'small.tsv'), 'uir\ta man, a husband\n');
 
@@ -446,16 +446,31 @@ try {
     equal(await p.locator(`${leaf} .lw-hist`).count(), 0, 'obsolete 1913 sense is hidden when a living sense exists');
     await p.keyboard.press('Escape');
 
-    // Clickable cross-reference opens the target word in the same leaf with a back link.
+    // A poetic bare pointer ("o’er") resolves directly to its base word ("o’er → Over") with its living meaning.
     await lookUp(p, 't-old-1:1', 'o’er');
-    const ref = p.locator(`${leaf} .lw-ref`, { hasText: 'Over' });
-    equal(await ref.count(), 1, 'Over is a clickable cross-reference');
-    await ref.click();
-    await p.waitForFunction(() => document.querySelector('.word-leaf .lw-head')?.textContent?.toLowerCase().startsWith('over'));
+    ok((await p.locator(`${leaf} .lw-head`).textContent()).toLowerCase().includes('over'), 'o’er leads straight to Over');
+    ok(/above|higher/i.test(await p.locator(`${leaf} .lw-text`).first().textContent()), 'Over definition shown directly');
+    // Any word inside a meaning can be pressed to look it up in turn, and Back returns.
+    const innerWord = p.locator(`${leaf} .lw-w`, { hasText: /^higher$/i }).first();
+    equal(await innerWord.count(), 1, 'word inside meaning is clickable');
+    await innerWord.click();
+    await p.waitForFunction(() => document.querySelector('.word-leaf .lw-head')?.textContent?.toLowerCase().includes('high'));
     const back = p.locator(`${leaf} .lw-back`);
     ok((await back.textContent()).includes('o’er'), 'back link names previous word');
     await back.click();
-    await p.waitForFunction(() => document.querySelector('.word-leaf .lw-head')?.textContent?.toLowerCase().includes('o'));
+    await p.waitForFunction(() => document.querySelector('.word-leaf .lw-head')?.textContent?.toLowerCase().includes('over'));
+    await p.keyboard.press('Escape');
+
+    // Old main meanings ("without let or hindrance") put the old sense first and mark it plainly as old.
+    await lookUp(p, 't-old-1:1', 'let');
+    ok(/hindrance|impediment|retarding/i.test(await p.locator(`${leaf} .lw-def`).first().textContent()), 'let in "without let or hindrance" shows hindrance first');
+    ok((await p.locator(`${leaf} .lw-pos`).first().textContent()).includes('old'), 'old meaning is labeled old');
+    await p.keyboard.press('Escape');
+
+    // An unlisted word says plainly it is not in the dictionary and offers Ask (without invoking any agent).
+    await lookUp(p, 't-old-1:1', 'experimentised');
+    equal(await p.locator(`${leaf} .lw-none`).first().textContent(), 'Not in the dictionary.');
+    equal(await p.locator(`${leaf} .lw-ask`).count(), 1, 'unknown word offers quiet Ask button');
     await p.keyboard.press('Escape');
 
     // A mid-sentence proper name without its own entry says plainly "A name." rather than falling back to "fan".
@@ -469,9 +484,12 @@ try {
     ok(await p.locator(`${leaf} .lw-entry`).count() >= 2, 'shows multiple parts');
     await p.keyboard.press('Escape');
 
-    // A multi-sense word without a pinned sentence sense shows the first two senses directly in the compact view.
+    // Sentence context on "calm his spleen" puts the anger sense first; an unpinned multi-sense word ("tribe") still shows sense 2 directly.
     await lookUp(p, 't-old-1:1', 'spleen');
-    ok((await p.locator(`${leaf} .lw-two`).textContent()).includes('anger'), 'second sense is visible without pressing More');
+    ok((await p.locator(`${leaf} .lw-def`).first().textContent()).includes('anger'), 'calm his spleen puts anger sense first');
+    await p.keyboard.press('Escape');
+    await lookUp(p, 't-old-1:1', 'tribe');
+    ok((await p.locator(`${leaf} .lw-two`).textContent()).length > 10, 'second sense is visible without pressing More on unpinned multi-sense words');
     await p.keyboard.press('Escape');
   });
 
