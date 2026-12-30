@@ -241,6 +241,12 @@ await check('old forms, contractions, aphaeresis and dialect spellings reach the
   assert.ok(!answered("saw'st").includes('>saw'));
   assert.deepEqual(answered("warn't"), ['>be', '>not']);
   assert.ok(!/To wear/i.test(lookup("warn't")[0].brief || ''), "warn't resolves to verb be, not obsolete 'were = to wear'");
+  assert.equal(lookup("warn't")[0].contraction, true, "two-word contraction carries contraction: true");
+  assert.equal(lookup("don't")[0].contraction, true, "don't carries contraction: true");
+  assert.deepEqual(answered("didn't"), ['>did', '>not']);
+  assert.deepEqual(answered("hadn't"), ['>had', '>not']);
+  assert.equal(Boolean(lookup("'bout")[0].contraction), false, "single-word aphaeresis is not a two-word contraction");
+  assert.equal(Boolean(lookup("he'd")[0].contraction), false, "single-part 'd contraction is not marked multi-part");
   assert.equal(answered("'bout")[0], '>about');
   assert.ok(answered("runnin'").includes('>running') || answered("runnin'").includes('>run'));
   assert.equal(answered("not'ing")[0], '>nothing');

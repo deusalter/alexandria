@@ -18,16 +18,38 @@ function studioWritingOf(hash) {
   return id;
 }
 
-let open = null; // { el, button, reg }
+let open = null; // { el, button, reg, prevFocus }
 let leaving = null; // finish handle for a menu still fading out
 export const menuOpen = () => !!open;
 
+function tookFocus(el, menuEl) {
+  const cur = document.activeElement;
+  if (!cur || cur === document.body || cur === document.documentElement || menuEl?.contains(cur)) return false;
+  return !el || cur === el || el.contains(cur);
+}
+
+function restoreFocus(button, fallback, menuEl) {
+  if (button?.isConnected && typeof button.focus === 'function') {
+    button.focus({ preventScroll: true });
+    if (tookFocus(null, menuEl)) return;
+  }
+  for (let el = button?.isConnected ? button.parentElement : null; el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
+    if (typeof el.focus === 'function') {
+      el.focus({ preventScroll: true });
+      if (tookFocus(el, menuEl)) return;
+    }
+  }
+  if (fallback?.isConnected && fallback !== document.body && fallback !== document.documentElement && !menuEl?.contains(fallback) && typeof fallback.focus === 'function') {
+    fallback.focus({ preventScroll: true });
+  }
+}
+
 function shut({ focus = true, immediate = false } = {}) {
   if (!open) return false;
-  const { el, button } = open;
+  const { el, button, prevFocus } = open;
   open = null;
   button.setAttribute('aria-expanded', 'false');
-  if (focus && button.isConnected) button.focus({ preventScroll: true });
+  if (focus) restoreFocus(button, prevFocus, el);
   emit('menu:shut');
   if (immediate) {
     el.remove();
@@ -62,6 +84,7 @@ export const arrow = way => h('i', { class: 'arrow' + (way ? ' ' + way : ''), 'a
     Arrows, Home, End and first letters move; Enter chooses; Esc, Tab or a press outside closes. */
 export function openMenu(button, items, { within = document.body, label = button.textContent.trim() } = {}) {
   if (open && open.button === button) { closeMenu(); return; }
+  const prevFocus = open ? open.prevFocus : document.activeElement;
   closeMenu(false, { immediate: true });
   leaving?.finish();
   leaving = null;
@@ -104,7 +127,7 @@ export function openMenu(button, items, { within = document.body, label = button
     onClose: ({ restoreFocus, immediate }) => shut({ focus: restoreFocus, immediate }),
   });
   const openedHash = hashNow();
-  open = { el, button, reg, studioProject: studioWritingOf(openedHash), query: queryOf(openedHash) };
+  open = { el, button, reg, prevFocus, studioProject: studioWritingOf(openedHash), query: queryOf(openedHash) };
   reg.open({ from: button, trigger: button });
   el.showPopover();
   // Under the button, or over it when there is more room there; from its left edge, or up to its right one where
