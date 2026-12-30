@@ -67,7 +67,19 @@ export function inShort(r, agentName, open, act) {
   return [button(r.ask, open, 'thr-asked'), h('div', { class: 'thr-acts' }, doing(r, agentName), result())];
 }
 
-const read = (t) => t.replace(/^#+ /gm, '').replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1'), few = (s, first, last) => (s.length < 110 ? s : `${first ? '' : s.slice(0, 50).replace(/\S*$/, '')}… ${last ? '' : s.slice(-50).replace(/^\S*/, '')}`);
+const read = (t) => String(t || '')
+  .replace(/<!--[\s\S]*?(?:-->|$)/g, '')
+  .replace(/\[\^[^\]\s]+\]/g, '')
+  .replace(/^#{1,6}\s+/gm, '')
+  .replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1')
+  .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+  .replace(/`([^`]+)`/g, '$1')
+  .replace(/\*\*([^*]+)\*\*|__([^_]+)__/g, '$1$2')
+  .replace(/==([^=]+)==|~~([^~]+)~~/g, '$1$2')
+  .replace(/(?<!\\)\*(?=\S)([^*]+?)(?<=\S)\*/g, '$1')
+  .replace(/(?<!\w)_(?=\S)([^_]+?)(?<=\S)_(?!\w)/g, '$1')
+  .replace(/\\([*_~=`[\]\\])/g, '$1');
+const few = (s, first, last) => (s.length < 110 ? s : `${first ? '' : s.slice(0, 50).replace(/\S*$/, '')}… ${last ? '' : s.slice(-50).replace(/^\S*/, '')}`);
 /** A change as one reads it, in its sentence: the words that went struck through, the new ones beside them, of the rest only what is near. What is new never begins with the comma or the full stop before it, and a blank that went is not drawn. */
 function changed(c) {
   const list = runs(c.words, c.instead), [l, r] = sentenceOf(c), out = [read(l)]; let at = 0;

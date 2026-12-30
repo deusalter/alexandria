@@ -128,4 +128,20 @@ await run([
     await p.keyboard.type('mare');
     equal(await p.isVisible(bar), false, 'typing dismisses the bar');
   }),
+  () => check('Ask strips inline Markdown signs from quoted prose in the margin heading', async () => {
+    const italic = 'The harbourmaster laid his *brass divider* and **iron tally** beside the ledger.\n';
+    const a = await open({ ready, texts: [italic, italic], answer: [...change(2, 'The harbourmaster laid his *brass divider* and **iron tally** beside the ledger.', 'The harbourmaster set his *brass divider* beside the ledger.'), 'end'] });
+    const { p } = a;
+    await choose(p, 'his *brass divider* and **iron tally**');
+    await p.waitForSelector(bar);
+    await p.click(bar + ' >> text=Ask');
+    await p.waitForSelector('.thr-asking .thr-name');
+    equal(await p.textContent('.thr-asking .thr-name'), '“his brass divider and iron tally”', 'no raw asterisks while asking');
+    await p.fill('.thr-ask', 'Tighten it.');
+    await p.press('.thr-ask', 'Enter');
+    await within(() => a.text(2).includes('set his *brass divider*'), 'the edit');
+    await p.waitForSelector('.thr:not(.thr-asking) .thr-name');
+    const heading = await p.textContent('.thr:not(.thr-asking) .thr-name');
+    ok(heading.includes('brass divider') && !heading.includes('*'), `no raw asterisks in answer heading: ${heading}`);
+  }),
 ]);
