@@ -3,7 +3,7 @@
 // what hangs on it (without clicking or opening a card), and fades back quietly when leaving.
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { startRealServer, launchBrowser, authenticateContext, createRunner, waitForCondition } from './ui-harness.mjs';
+import { startRealServer, launchBrowser, authenticateContext, createRunner, waitForCondition, nav } from './ui-harness.mjs';
 
 const runner = createRunner();
 let srv = null;

@@ -507,8 +507,9 @@ export function createNames(canvas, init) {
           pen.font = landFont(l, pxTry);
           pen.letterSpacing = `${spaced(l) * pxTry}px`;
           const rawW = landWide(l, pxTry < SMALL) * pxTry;
-          const lns = twoLines ? wrapLandName(l.name, maxWide, allowCut) : [l.name];
-          const wd = lns.length === 1 ? rawW : Math.max(...lns.map(ln => pen.measureText(ln).width));
+          const wrapW = allowCut ? Math.min(maxWide, Math.round(30 * pxTry * 0.56)) : maxWide;
+          const lns = twoLines ? wrapLandName(l.name, wrapW, allowCut) : [l.name];
+          const wd = lns.length === 1 && lns[0] === l.name ? rawW : Math.max(...lns.map(ln => pen.measureText(ln).width));
           const stepY = pxTry * 1.15;
           const hi = pxTry + (lns.length - 1) * stepY;
           return { px: pxTry, lines: lns, wide: wd, high: hi, lineStep: stepY };

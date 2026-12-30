@@ -12,7 +12,8 @@ const DEFINE_RE = /^(?:what(?:'s| is| does| do| did| are)?|define|meaning of|ety
 const GLOSS_RE = /\b(?:say (?:this|it)(?: sentence| line)? (?:more )?simply|is this ironic|remind me who|in plain (?:english|words)|simpler|paraphrase|sum up|summari[sz]e this (?:sentence|line|passage)|who is speaking|who speaks|what is happening here|briefly|one sentence|short answer|in a word)\b/i;
 const REF_RE = /^(?:when\b|where\b|which\b|what year\b|what century\b|how old\b|how many\b|where does\b|what battle\b|what city\b)/i;
 const RECALL_RE = /\b(?:what did (?:we|you|i) (?:say|talk|discuss|conclude|find|ask|decide|establish)|what was (?:our|your|the) (?:earlier|previous) (?:answer|discussion|conclusion|explanation)|earlier (?:question|answer|exchange|discussion|conversation)|previously (?:said|discussed|asked)|remind me what (?:we|you)|did we (?:say|talk|discuss|ask))\b/i;
-const DEEP_RE = /\b(?:compar(?:e|ing|ison)|contrast|analy[sz](?:e|is)|critiqu(?:e|ing)|argu(?:e|ment|ing)|thesis|structur(?:e|al)|motif|symbolism|theme(?:s)?\b|across the (?:book|novel|chapter|chapters|draft|work)|whole book|whole draft|contradict(?:s|ion|ions)?|rewrite|rework|revise|restructure|essay|close reading|counterargument|interpret(?:ation)?|implication(?:s)?|philosoph(?:y|ical)|why does the author|how does this relate to|check against|continuity|plot hole|character arc)\b/i;
+const DEEP_STRONG_RE = /\b(?:compar(?:e|ing|ison)|contrast|analy[sz](?:e|is)|critiqu(?:e|ing)|argu(?:e|ment|ing)|thesis|motif|symbolism|theme(?:s)?\b|across the (?:book|novel|chapter|chapters|draft|work)|whole book|whole draft|contradict(?:s|ion|ions)?|rewrite|rework|revise|restructure|essay|close reading|counterargument|interpret(?:ation)?|implication(?:s)?|philosoph(?:y|ical)|why does the author|how does this relate to|check against|continuity|plot hole|character arc)\b/i;
+const DEEP_RE = new RegExp(`(?:${DEEP_STRONG_RE.source}|\\bstructur(?:e|al)\\b)`, 'i');
 
 /**
  * Classify a question into one of five readable kinds.
@@ -31,6 +32,20 @@ export function classifyQuestionKind(prompt) {
 // A false positive costs context. A false negative can lose a requested edit.
 export function asksForAction(prompt) {
   return /\b(?:remember|forget|memorize|memorise|unlearn|correct|update|change|save|keep|store|delete|remove|add|create|make|write|edit|rewrite|revise|rename|move|copy|replace|insert|append|erase|clear|undo|restore|open|close|show|hide|draw|arrange|rearrange|organize|organise|sort|filter|group|pin|highlight|mark|bookmark|connect|link|zoom|export|import|send|run|work on|take (?:a )?note|go to|switch|turn|set|put|fix|amend|record|note down|bring up|lay out)\b/i.test(prompt);
+}
+
+const REARRANGE_INTENT_RE = /\b(?:rearrange|arrange|layout|sidebar|theme|themes|font|fonts|typeface|spacing|leading|measure|margin|margins|contrast|brighter|darker|dimmer|warmer|cooler|quieter|easier on (?:my )?eyes|hard to read|smaller text|larger text|bigger text|day mode|night mode|dark mode|light mode|look like|side by side|beside this|next to this|unfold|collapse|gather|lay out|bring up|show only|shelf|shelves|library|morning page|graph|motif|motifs|revert|step back|which of my notes|everything i have on|turning chapters|three chapters where|winter sky|candlelight)\b|\b(?:fold (?:this|the) (?:chapter|page|text)|put (?:my|what i|all|the|these|those)\b[^.?]{0,60}\b(?:beside|next to|together|side by side)|sort (?:my|the)\b|group (?:my|the)\b|order (?:my|the)\b|filter (?:my|the)\b|hide (?:the|all|my|unrelated|other)\b|switch (?:to|theme|graph|mode)\b|show me (?:the|all|only|which)\b|undo (?:that|this|the)\b|keep (?:this|that) view|pin (?:this|that|it|the)\b|make (?:it|this|the page|the screen|the text|everything) (?:look|darker|lighter|brighter|dimmer|warmer|cooler|quieter|larger|bigger|smaller|easier|wider|narrower))\b/i;
+
+/**
+ * Whether a Reader question could reasonably ask Alexandria to rearrange the page,
+ * library, or graph. Plain literary questions ("who is speaking?", "why does Victor run out?",
+ * "how does this link to Ingolstadt?") return false so we do not attach ~17 KB of shell UI
+ * vocabulary to ordinary reading questions.
+ */
+export function asksForRearrange(prompt) {
+  const q = String(prompt || '').trim();
+  if (!q) return false;
+  return REARRANGE_INTENT_RE.test(q);
 }
 
 // A model list alone doesn't establish an ordering.
@@ -128,7 +143,10 @@ export function routeQuestion({
     tier = 'normal';
     reason = 'earlier-recall';
   }
-  else if (/\b(?:pace|pacing|structure|several chapters|multiple chapters|other chapters|earlier chapters|rest of the (?:scene|chapter|book))\b/i.test(q) && !/\b(?:compare|contrast|critique|analy[sz]e)\b/i.test(q)) {
+  else if (
+    /\b(?:pace|pacing|structure|several chapters|multiple chapters|other chapters|earlier chapters|rest of the (?:scene|chapter|book))\b/i.test(q) &&
+    !(trigger !== 'quick' && (DEEP_STRONG_RE.test(q) || q.length > 220 || sel.length > 1200))
+  ) {
     tier = 'normal';
     reason = 'wider-context';
   }
@@ -163,7 +181,10 @@ export function routeQuestion({
     }
   }
 
-  const needsStrong = tier === 'normal' && (sel.length > 1200 || /\b(?:compare|contrast|comparison)\b/i.test(q));
+  const needsStrong = tier === 'normal' && (
+    isWork || surface === 'work' || surface === 'errand' || surface === 'check' ||
+    sel.length > 1200 || /\b(?:compare|contrast|comparison)\b/i.test(q)
+  );
   const picked = pickModelForTier(agent, needsStrong && agent !== 'claude' && availableModels?.length === 2 ? 'strong' : tier, availableModels);
   return {
     tier,

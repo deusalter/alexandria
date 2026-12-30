@@ -115,6 +115,88 @@ export const fenceIn = line => /^(?:\s+|\s*(?:[-*+]|\d{1,9}[.)])\s+)(`{3,}(?!.*`
 const footSlug = id => String(id).toLowerCase().replace(/[^a-z0-9_-]+/g, '-');
 const jumpBehavior = () => (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
 
+/** Tracks open `%%` and `<!--` comments across lines, skipping inline code spans and escaped markers. */
+function commentState(text, st = { obs: false, html: false }) {
+  let { obs, html } = st;
+  for (let i = 0; i < text.length; ) {
+    if (obs) {
+      const end = text.indexOf('%%', i);
+      if (end < 0) return { obs: true, html: false };
+      obs = false;
+      i = end + 2;
+    } else if (html) {
+      const end = text.indexOf('-->', i);
+      if (end < 0) return { obs: false, html: true };
+      html = false;
+      i = end + 3;
+    } else {
+      const c = text[i];
+      if (c === '\\') {
+        i += 2;
+      } else if (c === '`') {
+        let k = 1;
+        while (text[i + k] === '`') k++;
+        const end = text.indexOf('`'.repeat(k), i + k);
+        i = end >= 0 ? end + k : i + k;
+      } else if (c === '%' && text[i + 1] === '%') {
+        obs = true;
+        i += 2;
+      } else if (c === '<' && text.startsWith('<!--', i)) {
+        html = true;
+        i += 4;
+      } else {
+        i++;
+      }
+    }
+  }
+  return { obs, html };
+}
+
+/** Text left after removing closed `%% ... %%` and `<!-- ... -->` comments (outside inline code). */
+function stripClosedComments(chunk) {
+  let out = '';
+  for (let i = 0; i < chunk.length; ) {
+    const c = chunk[i];
+    if (c === '\\' && i + 1 < chunk.length) {
+      out += chunk.slice(i, i + 2);
+      i += 2;
+    } else if (c === '`') {
+      let k = 1;
+      while (chunk[i + k] === '`') k++;
+      const end = chunk.indexOf('`'.repeat(k), i + k);
+      const to = end >= 0 ? end + k : i + k;
+      out += chunk.slice(i, to);
+      i = to;
+    } else if (c === '%' && chunk[i + 1] === '%') {
+      const end = chunk.indexOf('%%', i + 2);
+      if (end >= 0) i = end + 2;
+      else { out += chunk.slice(i); break; }
+    } else if (c === '<' && chunk.startsWith('<!--', i)) {
+      const end = chunk.indexOf('-->', i + 4);
+      if (end >= 0) i = end + 3;
+      else { out += chunk.slice(i); break; }
+    } else {
+      out += c;
+      i++;
+    }
+  }
+  return out;
+}
+
+/** Trims leading/trailing `<br>` elements left behind when stripped comments stood on their own lines. */
+function trimCommentBreaks(nodes) {
+  const isBr = n => n && n.tagName === 'BR';
+  const isBlankText = n => typeof n === 'string' && !n.trim();
+  const out = [];
+  for (const n of nodes) {
+    if (isBr(n) && isBr(out.at(-1))) continue;
+    out.push(n);
+  }
+  while (out.length && (isBr(out[0]) || (isBlankText(out[0]) && isBr(out[1])))) out.shift();
+  while (out.length && (isBr(out.at(-1)) || (isBlankText(out.at(-1)) && isBr(out.at(-2))))) out.pop();
+  return out;
+}
+
 const INDENTED = /^(?: {4}|\t)\s*\S/;
 /** Cuts source into blocks: [{ kind, start, end }]. Blank lines between them belong to none.
     part: it is what stands in an item, a quotation or a footnote, and has no properties of its own. */
@@ -154,7 +236,8 @@ export function blocksOf(src, part) {
       continue;
     }
     let z = i,
-      m;
+      m,
+      det;
     if ((m = FENCE.exec(l.text))) {
       z = i + 1;
       while (z < lines.length && !shuts(lines[z].text, m[1])) z++;
@@ -166,14 +249,29 @@ export function blocksOf(src, part) {
         while (z < lines.length - 1 && !lines[z].text.includes('$$')) z++;
       }
       push('math', i, z);
-    } else if (/^ {0,3}<!--/.test(l.text) && (z = lines.findIndex((x, k) => k >= i && x.text.includes('-->'))) >= 0 && /^(?:(?!-->).)*-->\s*$/.test(lines[z].text)) push('comment', i, z);
-    else if ((z = detailsEnd(lines, i)) >= 0) push('details', i, z);
-    else if ((z = i) >= 0 && /^\s*%%/.test(l.text)) {
-      if (!/%%.*%%/.test(l.text)) {
-        z = Math.min(i + 1, lines.length - 1);
-        while (z < lines.length - 1 && !lines[z].text.includes('%%')) z++;
+    } else if ((det = detailsEnd(lines, i)) >= 0) push('details', i, (z = det));
+    else if (/^\s*(?:%%|<!--)/.test(l.text)) {
+      let st = commentState(l.text);
+      while ((st.obs || st.html) && z < lines.length - 1) {
+        z++;
+        st = commentState(lines[z].text, st);
       }
-      push('comment', i, z);
+      const chunk = lines.slice(i, z + 1).map(x => x.text).join('\n');
+      const unclosed = st.obs || st.html;
+      const leftover = stripClosedComments(chunk);
+      const pure = unclosed
+        ? !leftover.replace(/(?:%%|<!--)[\s\S]*$/, '').trim()
+        : !leftover.trim();
+      if (pure) {
+        push('comment', i, z);
+      } else {
+        while (z < lines.length - 1) {
+          if (!st.obs && !st.html && (blank(lines[z + 1]) || NOTE_DEF.test(lines[z + 1].text) || opens(lines[z + 1], lines[z + 2]))) break;
+          z++;
+          st = commentState(lines[z].text, st);
+        }
+        push('text', i, z);
+      }
     } else if (HEAD.test(l.text)) push('head', i, i);
     else if (RULE.test(l.text)) push('rule', i, i);
     else if (QUOTE.test(l.text)) {
@@ -219,8 +317,13 @@ export function blocksOf(src, part) {
       push('indented', i, z);
     } else {
       const under = () => lines[z + 1] && UNDER.test(lines[z + 1].text) && !SIGN.test(lines[z].text);
-      while (!under() && !blank(lines[z + 1]) && !NOTE_DEF.test(lines[z + 1].text) && !opens(lines[z + 1], lines[z + 2])) z++;
-      if (under()) {
+      let st = commentState(l.text);
+      while (z < lines.length - 1) {
+        if (!st.obs && !st.html && (under() || blank(lines[z + 1]) || NOTE_DEF.test(lines[z + 1].text) || opens(lines[z + 1], lines[z + 2]))) break;
+        z++;
+        st = commentState(lines[z].text, st);
+      }
+      if (!st.obs && !st.html && under()) {
         if (z > i) push('text', i, z - 1);
         push('head', z, ++z);
       } else push('text', i, z);
@@ -822,7 +925,7 @@ function drawn(b, src, ctx) {
       return h('pre', { class: 'md-math md-math-block', 'data-math': expr }, expr);
     }
     case 'comment':
-      return h('p', { class: 'md-aside' }, text.replace(/^\s*(?:%%|<!--)|(?:%%|-->)\s*$/g, '').trim());
+      return h('p', { class: 'md-aside md-obs-comment', hidden: true });
     case 'rule':
       return h('hr');
     case 'table':
@@ -940,9 +1043,13 @@ function drawn(b, src, ctx) {
       if (bodyEl) quoteEl.append(bodyEl);
       return quoteEl;
     }
-    default:
+    default: {
       if (/^\s*\^[A-Za-z0-9-]+\s*$/.test(text)) return h('p', { class: 'md-id', hidden: true }); // the name of the block above it, for links
-      return h('p', { class: text.split('\n').every(l => LINK_DEF.test(l)) ? 'md-aside' : null }, inline(text, ctx, true));
+      const hadComment = text.includes('%%') || text.includes('<!--');
+      if (hadComment && !stripClosedComments(text).trim()) return h('p', { class: 'md-aside md-obs-comment', hidden: true });
+      const parts = inline(text, ctx, true);
+      return h('p', { class: text.split('\n').every(l => LINK_DEF.test(l)) ? 'md-aside' : null }, hadComment ? trimCommentBreaks(parts) : parts);
+    }
   }
 }
 
