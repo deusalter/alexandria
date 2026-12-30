@@ -2,7 +2,7 @@
    left, all of them; the chosen one is at the right, in its place. Enter opens it. */
 import { dec } from './address.js';
 import { SOURCES } from './adding.js';
-import { showLastAnswer, showQuestion } from './ask.js';
+import { latestSavedAnswer, showLastAnswer, showQuestion } from './ask.js';
 import { A, AGENTS, agentName, api, date, hasWords, isChapter, openBook } from './archive.js';
 import { estimatePageAt, headingAt, headingsOf } from './found-headings.js';
 import { emit, on } from './bus.js';
@@ -638,10 +638,18 @@ function lately(full) {
     }
     return out;
   }
-  const last = store.get('lastAnswer', null), here = state.route && thingAt(state.route.hash), seen = new Set([here ? here.is : state.route && placeName(state.route)]);
+  const last = latestSavedAnswer(), here = state.route && thingAt(state.route.hash), seen = new Set([here ? here.is : state.route && placeName(state.route)]);
   let out = [];
   const add = x => { if (!seen.has(x.is || x.name)) { seen.add(x.is || x.name); out.push({ ...x, group: 'Lately' }); } };
-  if (last && last.id && A.get(last.id)) out.push({ group: 'Lately', name: last.gloss || last.prompt, under: joined(['Last answer', agentName(last.agent)]), agent: last.agent, text: paras(A.get(last.id).response), run: showLastAnswer });
+  const lastRow = last && {
+    group: 'Lately',
+    name: last.gloss || last.prompt,
+    under: joined(['Last answer', last.two ? last.two.map(agentName).join(', ') : agentName(last.agent)]),
+    agent: last.agent || null,
+    text: paras(last.text || last.saved.response),
+    run: showLastAnswer,
+  };
+  if (lastRow) out.push(lastRow);
   for (let i = trail.at - 1; i >= 0; i--) {
     const e = trail.entries[i]; if (!e) continue;
     const x = thingAt(e.hash);
@@ -652,9 +660,9 @@ function lately(full) {
     const x = what[0] === '#' ? thingAt(what) : recent.some(n => n.path === what) && thingAt(toNote(what));
     if (x) add(x);
   }
-  // Three on opening, eight on the full page, always keeping the last book and the last chapter of yours, however many notes came after.
-  const kept = ['#reader/', '#studio/'].map(at => out.find(x => x.hash?.startsWith(at))).filter(Boolean);
-  let room = (full ? 8 : 3) - kept.length;
+  // Three on opening, eight on the full page, always keeping the last book, the last chapter of yours, and the last answer.
+  const kept = [lastRow, ...['#reader/', '#studio/'].map(at => out.find(x => x.hash?.startsWith(at)))].filter(Boolean);
+  let room = Math.max(0, (full ? 8 : 3) - kept.length);
   out = out.filter(x => kept.includes(x) || room-- > 0);
   return full ? [...doable(), ...out] : out;
 }
