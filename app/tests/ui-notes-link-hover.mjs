@@ -63,12 +63,50 @@ try {
     await page.waitForTimeout(450);
     must((await page.locator('.wl-hover').count()) === 0, 'missing link opened hover card');
 
-    // 5. Clicking a resolved link still navigates cleanly and removes any hover card
+    // 5. Reaching links by keyboard (Tab) shows the preview slip, Escape dismisses while keeping focus, Tab moves to next link, and Enter follows
+    await page.mouse.move(5, 5); // move pointer well away from links
+    await page.keyboard.press('Tab');
+    // Tab until focus lands on the first resolved link (Clara Fenwick)
+    for (let i = 0; i < 40; i++) {
+      const onBare = await page.evaluate(() => document.activeElement?.matches('.sheet a.wl:not(.new)') && document.activeElement.textContent.includes('Clara Fenwick'));
+      if (onBare) break;
+      await page.keyboard.press('Tab');
+    }
+    must(await page.evaluate(() => document.activeElement?.matches('.sheet a.wl:not(.new)') && document.activeElement.textContent.includes('Clara Fenwick')), 'could not reach first wikilink by Tab');
+    await page.waitForSelector('.wl-hover');
+    const kbText = await page.locator('.wl-hover').innerText();
+    must(kbText.includes('Clara Fenwick') && kbText.includes('Master lens grinder'), 'keyboard focus preview wrong: ' + kbText);
+
+    // Escape dismisses the preview while leaving keyboard focus on the link
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.wl-hover', { state: 'detached' });
+    must(await page.evaluate(() => document.activeElement?.matches('.sheet a.wl:not(.new)') && document.activeElement.textContent.includes('Clara Fenwick')), 'Escape moved focus off the link');
+
+    // Tab to next link (Winter Fog heading) opens its heading preview, and Tab to missing link closes it
+    await page.keyboard.press('Tab');
+    await page.waitForFunction(() => document.querySelector('.wl-hover')?.innerText.includes('Tested crown and flint prisms'));
+    await page.keyboard.press('Tab');
+    await page.waitForFunction(() => document.querySelector('.wl-hover')?.innerText.includes('Focal ratio kept at f/2.4'));
+    await page.keyboard.press('Tab'); // missing link (.wl.new)
+    await page.waitForSelector('.wl-hover', { state: 'detached' });
+    await page.waitForTimeout(420);
+    must((await page.locator('.wl-hover').count()) === 0, 'keyboard focus on missing link opened preview');
+
+    // Shift+Tab back to resolved block link, press Enter -> navigates and clears preview
+    await page.keyboard.press('Shift+Tab');
+    await page.waitForSelector('.wl-hover');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => decodeURIComponent(location.hash).includes('/Clara Fenwick.md'));
+    must((await page.locator('.wl-hover').count()) === 0, 'hover card lingered after keyboard navigation');
+
+    // 6. Going back and clicking a resolved link still navigates cleanly and removes any hover card
+    await page.goBack();
+    await page.waitForSelector('.sheet a.wl');
     await bare.hover();
     await page.waitForSelector('.wl-hover');
     await bare.click();
     await page.waitForFunction(() => decodeURIComponent(location.hash).endsWith('/Clara Fenwick.md'));
-    must((await page.locator('.wl-hover').count()) === 0, 'hover card lingered after navigation');
+    must((await page.locator('.wl-hover').count()) === 0, 'hover card lingered after click navigation');
   });
 
   await runner.check('no page errors', async () => must(!errors.length, errors.join(' | ')));
