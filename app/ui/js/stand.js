@@ -280,7 +280,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
   };
   const keyOf = (w, b) => [b.w.toFixed(1), b.h.toFixed(1), b.face, look.night, w.spineColor, w.offered, titleOf(w), w.author, w.binding, hasPicture(w) && coverOf(w), w.progress, w.status, w.annotationCount].join('|');
   function book(w, b) {
-    const { u } = look, it = h('div', { class: 'st-book' + (b.face ? ' face' : '') + (w.offered ? ' offered' : '') + (unknown(w) ? ' unknown' : '') + (w.id.startsWith('ms-') ? ' yours' : ''), id: 'book-' + w.id, role: 'option', 'aria-label': [w.title, w.author].filter(Boolean).join(', '),
+    const { u } = look, it = h('div', { class: 'st-book' + (b.face ? ' face' : '') + (w.offered ? ' offered' : '') + (unknown(w) ? ' unknown' : '') + (w.id.startsWith('ms-') ? ' yours' : ''), id: 'book-' + w.id, role: 'option', 'aria-label': [w.title, w.author].filter(Boolean).join(', '), 'data-cursor': w.id === (now.selected || now.cursor) ? 'true' : null,
       style: { width: b.w + 'px', height: b.h + 'px' },
       onclick: e => (now.press ? now.press(w.id, e) : now.select(w.id)),
       ondblclick: () => { if (!now.press) now.open(w.id); },
@@ -301,7 +301,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     if (!now.groups || now.groups.length < 2) return [];
     return r.names.map(n => { const q = bend ? bent(n.x) : { x: n.x, y: 0, deg: 0 }; return h('span', { class: 'st-group' + (n.cut ? ' cut' : ''), ...runs(n.name), title: n.cut ? n.name : null, style: { left: q.x + 'px', top: (p.nameY ?? under) + (n.y || 0) + q.y + 'px', width: n.w ? n.w + 'px' : '', whiteSpace: n.w ? 'normal' : '', transform: q.deg ? `rotate(${q.deg}deg)` : '' } }, n.name); });
   };
-  const mark = () => { for (const [id, s] of shown) { const on = id === now.selected; s.el.setAttribute('aria-selected', String(on)); s.el.classList.toggle('dim', !on && !!now.matches && !now.matches.has(id)); } lit([...shown.values()], look, now.selected); };
+  const mark = () => { const cur = now.selected || now.cursor; for (const [id, s] of shown) { const on = id === now.selected; s.el.setAttribute('aria-selected', String(on)); if (id === cur) s.el.dataset.cursor = 'true'; else s.el.removeAttribute('data-cursor'); s.el.classList.toggle('dim', !on && !!now.matches && !now.matches.has(id)); } lit([...shown.values()], look, now.selected); };
 
   // One row: a book keeps its element, so that it can move when another turns to face you.
   function drawRow() {

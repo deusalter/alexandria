@@ -16,7 +16,7 @@ export const open = async (n, size, state = {}, query = '', keys = {}, theme = '
   await authenticateContext(page.context(), srv);
   page.on('pageerror', (e) => pageErrors.push(`${n}: ${e.message}`));
   await page.route('**/api/corpus.js*', (r) => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: shelve(n) }));
-  await page.route('**/api/state', (r) => r.fulfill({ json: { state } }));
+  await page.route('**/api/state*', (r) => r.fulfill({ json: { state, keys } }));
   await page.route('**/api/start.js*', (r) => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: `window.ALEXANDRIA_STATE = ${JSON.stringify(state)}; window.ALEXANDRIA_STATE_META = ${JSON.stringify({ keys })}` }));
   await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=day&nohint${query}#library`, { waitUntil: 'load' });
   await page.waitForSelector('.shelf [role=option]');

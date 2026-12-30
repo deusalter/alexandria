@@ -381,7 +381,7 @@ export function shelf(el, ctx) {
   const isDim = (id) => id !== now.selected && !!now.matches && !now.matches.has(id);
   function buttonOf(w, b, d) {
     const u = look.u, bare = d.bare ? ' bare' : d.dark ? ' dark' : '';
-    const it = h('div', { class: 'm-book' + (b.face ? ' face' : '') + (b.flat ? ' flat' : '') + bare + (w.offered ? ' offered' : '') + (isDim(w.id) ? ' dim' : ''), role: 'option', id: 'book-' + w.id, 'aria-label': [w.title, w.author].filter(Boolean).join(', '), 'aria-selected': String(w.id === now.selected),
+    const it = h('div', { class: 'm-book' + (b.face ? ' face' : '') + (b.flat ? ' flat' : '') + bare + (w.offered ? ' offered' : '') + (isDim(w.id) ? ' dim' : ''), role: 'option', id: 'book-' + w.id, 'aria-label': [w.title, w.author].filter(Boolean).join(', '), 'aria-selected': String(w.id === now.selected), 'data-cursor': w.id === (now.selected || now.cursor) ? 'true' : null,
       style: { width: b.w + 'px', height: b.h + 'px' },
       onclick: e => (now.press ? now.press(w.id, e) : now.select(w.id)),
       ondblclick: () => { if (!now.press) now.open(w.id); },
@@ -425,6 +425,7 @@ export function shelf(el, ctx) {
       s.cv.style.transform = `translate(${b.x - s.side}px, ${at - s.head}px)` + lean;
       s.it.style.transform = `translate(${b.x}px, ${at - b.h}px)` + lean;
       s.it.setAttribute('aria-selected', String(b.id === now.selected));
+      if (b.id === (now.selected || now.cursor)) s.it.dataset.cursor = 'true'; else s.it.removeAttribute('data-cursor');
       const dim = isDim(b.id);
       s.it.classList.toggle('dim', dim);
       s.cv.classList.toggle('dim', dim);

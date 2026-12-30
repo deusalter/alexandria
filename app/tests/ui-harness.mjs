@@ -611,7 +611,7 @@ export const nav = {
     const inRail = await page.evaluate(() => {
       const d = document.documentElement.dataset;
       if (d.nav !== 'left' || (d.railFolded === 'true' && d.railPeek !== 'true')) return false;
-      const lead = document.querySelector('.page.library:has(> .shelf) .lib-lead > h1');
+      const lead = document.querySelector('.page.library:has(.shelf) .lib-lead > h1');
       return Boolean(lead && (getComputedStyle(lead).display === 'none' || lead.getBoundingClientRect().width <= 2));
     });
     if (inRail) {
@@ -646,7 +646,7 @@ export const nav = {
     const inRail = await page.evaluate(() => {
       const d = document.documentElement.dataset;
       if (d.nav !== 'left' || (d.railFolded === 'true' && d.railPeek !== 'true')) return false;
-      const lead = document.querySelector('.page.library:has(> .shelf) .lib-lead > h1');
+      const lead = document.querySelector('.page.library:has(.shelf) .lib-lead > h1');
       return Boolean(lead && (getComputedStyle(lead).display === 'none' || lead.getBoundingClientRect().width <= 2));
     });
     if (inRail) {

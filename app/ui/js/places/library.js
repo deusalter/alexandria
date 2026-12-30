@@ -125,7 +125,7 @@ function groupsOf(list, nameOf) {
 function plainShelf(el, ctx) {
   const list = h('div', { class: 'plain-shelf' });
   el._update = () => list.replaceChildren(...ctx.all.map(w => h('button', {
-    type: 'button', role: 'option', id: 'book-' + w.id, 'aria-selected': String(w.id === ctx.selected), class: (w.id === ctx.selected ? 'on' : '') + (ctx.matches && !ctx.matches.has(w.id) ? ' dim' : ''),
+    type: 'button', role: 'option', id: 'book-' + w.id, 'aria-selected': String(w.id === ctx.selected), 'data-cursor': w.id === (ctx.selected || ctx.cursor) ? 'true' : null, class: (w.id === ctx.selected ? 'on' : '') + (ctx.matches && !ctx.matches.has(w.id) ? ' dim' : ''),
     onclick: e => (ctx.press ? ctx.press(w.id, e) : ctx.select(w.id)),
     ondblclick: () => { if (!ctx.press) ctx.open(w.id); },
     oncontextmenu: e => ctx.menu?.(w.id, e) }, w.title || w.id)));

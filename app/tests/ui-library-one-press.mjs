@@ -335,12 +335,14 @@ try {
 
     // In Mordant, a book without a picture shows Mordant's painted cover canvas (and no duplicate #book- IDs).
     await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=mordant&light=day#library/${noDescWork.id}`, { waitUntil: 'load' });
+    await page.waitForSelector(`.page.library .shelf #book-${noDescWork.id}`);
     await page.waitForSelector('.lib-flap:not([hidden]) .m-shelf.cover-only .m-paint');
     assert.equal(await page.locator(`#book-${noDescWork.id}`).count(), 1, 'details cover must not duplicate #book- id');
     assert.equal(await page.locator('.lib-flap .lib-flap-board').count(), 0, 'book without picture in Mordant must not show plain board');
 
     // In Legenda, a book without a picture shows Legenda's dressed .st-book.face cover.
     await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=legenda&light=night#library/${noDescWork.id}`, { waitUntil: 'load' });
+    await page.waitForSelector(`.page.library .shelf #book-${noDescWork.id}`);
     await page.waitForSelector('.lib-flap:not([hidden]) .stand.cover-only .st-book.face .lg-head');
     assert.equal(await page.locator(`#book-${noDescWork.id}`).count(), 1, 'Legenda details cover must not duplicate #book- id');
   });

@@ -45,9 +45,10 @@ try {
     const { page, ear } = await open(300);
     await page.locator('.shelf').focus();
     await ear.said({ some: true });
-    once(await ear.press('Home', { quiet: 400, some: true }), /, option, (?:chosen, )?(.*, )?1 of 300$/, 'Home');
     const end = await ear.press('End', { quiet: 400, some: true }), where = end.length ? '' : await page.evaluate(() => ` (keys at ${document.activeElement.tagName} ${document.activeElement.className}, shelf points at ${document.querySelector('.shelf').getAttribute('aria-activedescendant')})`);   // silence alone does not say why
     once(end, /, option, (?:chosen, )?.*300 of 300$/, 'End' + where);
+    once(await ear.press('Home', { quiet: 400, some: true }), /, option, (?:chosen, )?(.*, )?1 of 300$/, 'Home');
+    once(await ear.press('End', { quiet: 400, some: true }), /, option, (?:chosen, )?.*300 of 300$/, 'End again');
     await page.keyboard.press('Enter');
     await page.waitForSelector('.lib-flap:not([hidden]) .lib-title');
     await ear.said({ quiet: 300 });
