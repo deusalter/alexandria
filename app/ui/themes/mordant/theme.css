@@ -242,6 +242,12 @@ html[data-nav="left"][data-theme=mordant] #places :is(.place, .rail-morning) { f
 html[data-nav="left"][data-theme=mordant] #places :is(.place, .rail-morning).here { color: #8E2F10; background: transparent; }
 html[data-nav="left"][data-theme=mordant][data-light=night] #places :is(.place, .rail-morning).here { color: #F2C98A; }
 html[data-nav="left"][data-theme=mordant] #places :is(.place, .rail-morning).here::after { display: none; }
+html[data-nav="left"][data-theme=mordant] #rail-here.is-studio .desk-panel.pp-toc.embedded :is(.pp-row, .pp-edit, .pp-end) {
+  padding-inline-end: calc(40 * var(--u));
+}
+html[data-nav="left"][data-theme=mordant] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-rule {
+  right: calc(40 * var(--u));
+}
 html[data-nav="left"][data-theme=mordant] #rail-face .m-bar-glide { transition: transform 240ms var(--ease); }
 @media (prefers-reduced-motion: reduce) {
   html[data-nav="left"][data-theme=mordant] #rail-face .m-bar-glide { transition: none; }

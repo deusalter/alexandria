@@ -882,6 +882,7 @@ export function mountTable(host, route, ctx) {
               {
                 type: 'button',
                 class: 'tb-sheet-open',
+                title,
                 'aria-label': form === 'empty' ? `${idx + 1}. ${title}` : `Write ${idx + 1}. ${title}`,
                 onclick: () => {
                   if (form === 'empty') { emptyChoiceN = emptyChoiceN === n ? null : n; renderManuscript(); return; }
