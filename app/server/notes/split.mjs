@@ -140,7 +140,7 @@ function safeNotify(archiveDir, relPaths) {
 }
 
 /** Completes or cleans up a split/undo interrupted by a server stop. Called on startup and before writes. */
-export async function finishSplit(archiveDir, { letGo = false } = {}) {
+export async function finishSplit(archiveDir, { letGo = false, alreadyQueued = false } = {}) {
   const plan = await readJsonIfExists(planOf(archiveDir), null).catch(err => {
     if (err instanceof SyntaxError) return null;
     throw err;
@@ -221,6 +221,9 @@ export async function finishSplit(archiveDir, { letGo = false } = {}) {
     await indexSingleFile(archiveDir, rel, { reResolveAll: true }).catch(() => {});
   }
   if (touched.length) safeNotify(archiveDir, [...new Set(touched)]);
+  if (!alreadyQueued && plan._trashAfter) {
+    await trashPath(archiveDir, plan._trashAfter.path, { expectedRev: plan._trashAfter.expectedRev }).catch(() => {});
+  }
   return plan._trashAfter || null;
 }
 
@@ -242,7 +245,7 @@ export async function splitNote(
   await settleNotes(archiveDir);
   return enqueueArchiveOp(archiveDir, async () => {
     bumpArchiveWriteGen(archiveDir);
-    await finishSplit(archiveDir, { letGo: true });
+    await finishSplit(archiveDir, { letGo: true, alreadyQueued: true });
     await readPrivacyDoc(archiveDir);
 
     const root = notesRootDir(archiveDir);
@@ -428,7 +431,7 @@ export async function undoSplitNote(archiveDir, splitId) {
   let trashAfter = null;
   const restored = await enqueueArchiveOp(archiveDir, async () => {
     bumpArchiveWriteGen(archiveDir);
-    await finishSplit(archiveDir, { letGo: true });
+    await finishSplit(archiveDir, { letGo: true, alreadyQueued: true });
 
     const root = notesRootDir(archiveDir);
     const srcAbs = safeResolve(root, ...snap.sourcePath.split('/'));

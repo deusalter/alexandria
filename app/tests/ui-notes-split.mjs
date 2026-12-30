@@ -61,7 +61,8 @@ try {
     await heading.click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Make this a note of its own' }).click();
 
-    await page.locator('.sheet a.wl', { hasText: 'Soundings' }).first().waitFor({ state: 'visible', timeout: 10000 });
+    await heading.waitFor({ state: 'hidden', timeout: 10000 });
+    await page.locator('#toast button', { hasText: 'Step back' }).waitFor({ state: 'visible', timeout: 10000 });
 
     // Verify new note beside source, source shortened with [[Soundings]], and Pilot Card links rewritten!
     const newText = await fs.readFile(path.join(notesDir, 'Harbour', 'Soundings.md'), 'utf8');
