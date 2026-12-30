@@ -233,7 +233,7 @@ try {
     // Close menu and unfold Library back to default
     await page.keyboard.press('Escape');
     await page.waitForSelector('.menu-list[role="menu"]', { state: 'detached', timeout: 5000 }).catch(() => {});
-    await page.keyboard.press('Control+\\');
+    await page.locator('#rail-fold').click();
     await page.waitForFunction(() => !document.documentElement.dataset.railFolded);
   });
 
@@ -567,7 +567,12 @@ try {
       // Check folded -> mid-glide -> floating -> kept at 1920, 1280, and half-screen 960
       for (const [w, h] of [[1920, 1080], [1280, 800], [960, 1040]]) {
         await cp.setViewportSize({ width: w, height: h });
-        await cp.waitForTimeout(80);
+        const wantScale = Math.round(Math.max(1, Math.min(1 + (w - 1600) / 1920, h / 900, 1.5)) * 1000) / 1000;
+        await cp.waitForFunction(s => {
+          const cur = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ax-scale')) || 1;
+          return Math.abs(cur - s) < 0.01;
+        }, wantScale, { timeout: 2500 });
+        await cp.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
         const foldedBoxes = await measureThree();
         assert.ok(foldedBoxes.every(b => b.w >= 24 && b.h >= 24), `${w}x${h} folded corner signs must be visible: ${JSON.stringify(foldedBoxes)}`);
         assert.ok(foldedBoxes[1].l >= foldedBoxes[0].l + foldedBoxes[0].w - 1, 'Back must stand right beside toggle sign');
@@ -685,6 +690,154 @@ try {
     await kp.waitForFunction(() => document.documentElement.dataset.railFolded === 'true', null, { timeout: 2500 });
     assert.equal(await kp.evaluate(() => location.hash), expectedHash, 'keyboard toggles must never change address');
     await kCtx.close();
+  });
+
+  await runner.check('13. Mouse focus never pins floating bar after fold/Back/Forward/place/menu/scroll; keyboard Tab holds it until Escape or Tab out', async () => {
+    const fCtx = await browser.newContext({ viewport: { width: 1920, height: 1032 } });
+    await authenticateContext(fCtx, srv);
+    const fp = await fCtx.newPage();
+    fp.on('pageerror', e => errors.push(String(e)));
+
+    const hoverOverAndLeave = async (label) => {
+      await fp.mouse.move(960, 500);
+      await fp.waitForTimeout(80);
+      await glide(fp, [960, 500], [2, 420], { steps: 10, stepMs: 10 });
+      await fp.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' && document.getElementById('head').getBoundingClientRect().left >= -1, null, { timeout: 3000 });
+      await glide(fp, [2, 420], [140, 420], { steps: 6, stepMs: 12 });
+      await glide(fp, [140, 420], [960, 500], { steps: 10, stepMs: 12 });
+      await fp.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 2000 });
+      assert.equal(await isPeeking(fp), false, `${label}: floating bar must leave after pointer moves away`);
+    };
+
+    // (a) Fold by real mouse press on #rail-fold (Proof night, 1920x1032, Library): no .blur()
+    await fp.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nav=left&nohint&nopharos=1#library`, { waitUntil: 'load' });
+    await fp.waitForSelector('.page.library .shelf', { timeout: 15000 });
+    await fp.waitForFunction(() => !document.documentElement.dataset.railFolded);
+    await fp.locator('#rail-fold').click();
+    await fp.waitForFunction(() => document.documentElement.dataset.railFolded === 'true', null, { timeout: 2500 });
+    assert.equal(await fp.evaluate(() => document.activeElement?.id), 'rail-fold', 'real mouse click leaves focus on #rail-fold');
+    await hoverOverAndLeave('after fold press');
+
+    // (b) After real mouse press on #back and after #forward (3-step history so both stay enabled and keep focus!)
+    await fp.evaluate(() => window.AX.go('#graph'));
+    await fp.waitForFunction(() => location.hash.startsWith('#graph'), null, { timeout: 10000 });
+    await fp.evaluate(() => window.AX.go('#settings/look'));
+    await fp.waitForSelector('.page.settings', { timeout: 15000 });
+    await fp.evaluate(() => window.AX.go('#library'));
+    await fp.waitForSelector('.page.library .shelf', { timeout: 15000 });
+    await fp.waitForFunction(() => !document.getElementById('back')?.disabled, null, { timeout: 5000 });
+
+    // Click #back while floating (Library -> Settings, #back still enabled and focused), then move over bar and away
+    await glide(fp, [960, 500], [2, 420], { steps: 10, stepMs: 10 });
+    await fp.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' && document.getElementById('head').getBoundingClientRect().left >= -1, null, { timeout: 3000 });
+    await fp.locator('#back').click();
+    await fp.waitForSelector('.page.settings', { timeout: 10000 });
+    assert.equal(await fp.evaluate(() => document.activeElement?.id), 'back', 'real mouse click leaves focus on #back');
+    await glide(fp, [48, 28], [140, 420], { steps: 6, stepMs: 12 });
+    await glide(fp, [140, 420], [960, 500], { steps: 10, stepMs: 12 });
+    await fp.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 2000 });
+    await hoverOverAndLeave('after Back press');
+
+    // Step back once more to #graph so #forward has 2 steps ahead (stays enabled and focused after Forward!)
+    await fp.locator('#back').click();
+    await fp.waitForFunction(() => location.hash.startsWith('#graph'), null, { timeout: 10000 });
+    await fp.waitForFunction(() => !document.getElementById('forward')?.disabled, null, { timeout: 5000 });
+    await glide(fp, [960, 500], [2, 420], { steps: 10, stepMs: 10 });
+    await fp.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' && document.getElementById('head').getBoundingClientRect().left >= -1, null, { timeout: 3000 });
+    await fp.locator('#forward').click();
+    await fp.waitForSelector('.page.settings', { timeout: 10000 });
+    assert.equal(await fp.evaluate(() => document.activeElement?.id), 'forward', 'real mouse click leaves focus on #forward');
+    await glide(fp, [80, 28], [140, 420], { steps: 6, stepMs: 12 });
+    await glide(fp, [140, 420], [960, 500], { steps: 10, stepMs: 12 });
+    await fp.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 2000 });
+    await hoverOverAndLeave('after Forward press');
+
+    // (c) After choosing a place with a real mouse press
+    await glide(fp, [960, 500], [2, 420], { steps: 10, stepMs: 10 });
+    await fp.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' && document.getElementById('head').getBoundingClientRect().left >= -1, null, { timeout: 3000 });
+    await fp.locator('#places a[href="#human-memory"]').click();
+    await fp.waitForFunction(() => location.hash.startsWith('#human-memory'), null, { timeout: 10000 });
+    await fp.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 2000 });
+    await hoverOverAndLeave('after choosing a place');
+
+    // (d) After opening and closing a menu in the bar with real presses (and when pointer leaves before closing)
+    await fp.evaluate(() => window.AX.go('#library'));
+    await fp.waitForSelector('.page.library .shelf', { timeout: 15000 });
+    await glide(fp, [960, 500], [2, 420], { steps: 10, stepMs: 10 });
+    await fp.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' && document.getElementById('head').getBoundingClientRect().left >= -1, null, { timeout: 3000 });
+    const addBtn = fp.locator('#rail-here .rh-foot .lib-from, #rail-here .rh-foot button').first();
+    await addBtn.click();
+    await fp.waitForSelector('.menu-list[role="menu"]', { timeout: 5000 });
+    // Close the menu by clicking the trigger again, then move away without waiting for railBusyUntil
+    await addBtn.click();
+    await fp.waitForSelector('.menu-list[role="menu"]', { state: 'detached', timeout: 5000 });
+    await glide(fp, [100, 700], [960, 500], { steps: 10, stepMs: 10 });
+    await fp.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 2500 });
+
+    // (e) After scrolling inside the bar and leaving within the 900ms lock (no further mouse move)
+    await glide(fp, [960, 500], [2, 420], { steps: 10, stepMs: 10 });
+    await fp.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' && document.getElementById('head').getBoundingClientRect().left >= -1, null, { timeout: 3000 });
+    await glide(fp, [2, 420], [140, 520], { steps: 6, stepMs: 10 });
+    await fp.mouse.wheel(0, 180);
+    await fp.waitForTimeout(120);
+    await glide(fp, [140, 520], [960, 500], { steps: 8, stepMs: 10 });
+    // Still open briefly during the 900ms scroll lock, then leaves on its own after the lock expires
+    await fp.waitForTimeout(200);
+    assert.equal(await isPeeking(fp), true, 'bar must stay briefly during the 900ms scroll lock');
+    await fp.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 2500 });
+
+    // (f) Keyboard: Tab into the bar holds it even when pointer moves away; Escape lets it go; Tab out lets it go
+    await glide(fp, [960, 500], [2, 420], { steps: 10, stepMs: 10 });
+    await fp.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' && document.getElementById('head').getBoundingClientRect().left >= -1, null, { timeout: 3000 });
+    // Tab from the document top into #head (focus-visible inside bar)
+    await fp.evaluate(() => document.getElementById('skip')?.focus());
+    let inHead = false;
+    for (let i = 0; i < 6; i++) {
+      await fp.keyboard.press('Tab');
+      inHead = await fp.evaluate(() => {
+        const a = document.activeElement;
+        return Boolean(a && document.getElementById('head').contains(a) && a.matches(':focus-visible'));
+      });
+      if (inHead) break;
+    }
+    assert.equal(inHead, true, 'Tab must reach a :focus-visible element inside #head');
+    await glide(fp, [2, 420], [960, 500], { steps: 10, stepMs: 12 });
+    await fp.waitForTimeout(700);
+    assert.equal(await isPeeking(fp), true, 'keyboard Tab focus inside bar must hold it open after pointer moves away');
+    await fp.keyboard.press('Escape');
+    await fp.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 1500 });
+
+    // Tab into the bar again, move pointer away, verify held, then Tab all the way out of bar -> leaves on its own
+    await glide(fp, [960, 500], [2, 420], { steps: 10, stepMs: 10 });
+    await fp.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' && document.getElementById('head').getBoundingClientRect().left >= -1, null, { timeout: 3000 });
+    await fp.evaluate(() => document.getElementById('to-settings')?.focus());
+    // Shift+Tab then Tab so :focus-visible is genuinely set by keyboard Tab on #to-settings
+    await fp.keyboard.press('Shift+Tab');
+    await fp.keyboard.press('Tab');
+    const visOnSettings = await fp.evaluate(() => Boolean(document.activeElement?.id === 'to-settings' && document.activeElement.matches(':focus-visible')));
+    assert.equal(visOnSettings, true, 'Tab must land :focus-visible on #to-settings');
+    await glide(fp, [2, 420], [960, 500], { steps: 10, stepMs: 12 });
+    await fp.waitForTimeout(700);
+    assert.equal(await isPeeking(fp), true, 'keyboard focus on #to-settings must hold bar open');
+    // Tab past #head, #rail-corner, and #rail-edge into #main (no .blur())
+    let leftBar = false;
+    for (let i = 0; i < 12; i++) {
+      await fp.keyboard.press('Tab');
+      leftBar = await fp.evaluate(() => {
+        const a = document.activeElement;
+        return Boolean(a && !document.getElementById('head').contains(a) && !document.getElementById('rail-corner')?.contains(a));
+      });
+      if (leftBar) break;
+    }
+    assert.equal(leftBar, true, 'Tab must exit #head and #rail-corner');
+    await fp.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 2000 });
+
+    // Clean up persisted fold state so later runs start unfolded
+    await fp.evaluate(async () => {
+      window.AX.store.set('nav.folded', false, { immediate: true });
+      await window.AX.store.settled();
+    });
+    await fCtx.close();
   });
 
   await ctx.close();
