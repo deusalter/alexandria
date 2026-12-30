@@ -396,6 +396,16 @@ await check('today and pointed candle leaves never cross a flame, header, or (wi
         await p.locator(`.cd-hit[data-date="${date}"]`).dispatchEvent('pointerleave');
       }
     }
+    if (theme === 'mordant') {
+      // Hovering immediately after a resize (before ResizeObserver ticks) must still sync candle hitboxes and follow callout.
+      await p.setViewportSize({ width: 1920, height: 1080 });
+      await p.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+      await p.setViewportSize({ width: 2560, height: 1440 });
+      await p.locator('.cd-hit[data-date="2026-12-01"]').dispatchEvent('pointerenter');
+      await p.waitForSelector('.cd-follow');
+      await checkGeometry(p, 'mordant-day immediate-resize 2560x1440 hover 2026-12-01');
+      await p.locator('.cd-hit[data-date="2026-12-01"]').dispatchEvent('pointerleave');
+    }
     await p.context().close();
   }
 

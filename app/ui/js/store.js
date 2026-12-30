@@ -1,7 +1,7 @@
 /* What the app remembers between visits: the theme, where you were, what you kept. The server keeps it
    beside the archive, and hands it over in /api/start.js before the page is drawn. */
 import { api, WINDOW } from './archive.js';
-import { on } from './bus.js';
+import { emit, on } from './bus.js';
 import { areDeeds, between, laid, latest } from './laid.js';
 
 const META = (typeof window !== 'undefined' && window.ALEXANDRIA_STATE_META) || {};
@@ -231,31 +231,6 @@ export const store = {
     const now = [...Object.keys(deeds).map(key => tell(key, {})), ...[...unsent].map(key => send(key, {}))]; // all at once: what stands in line does not wait its turn
     return Promise.all([sending, ...now.map(one => one.catch(() => {}))]);
   },
-  /** Pulls server state changed in another window or synced from another computer, keeping local unsent writes intact. */
-  async refresh() {
-    const asked = { ...keySeq }, onTheWay = new Set([...unsent, ...inFlight, ...Object.keys(deeds).filter(k => deeds[k]?.length)]);
-    const res = await api('GET', '/api/state').catch(() => null);
-    const next = res?.state;
-    if (!next || typeof next !== 'object' || Array.isArray(next)) return false;
-    let changed = false;
-    // What was set here while the answer was on its way is newer than the answer, and so is what the archive had not been told when it was asked.
-    const localBusy = k => keySeq[k] !== asked[k] || onTheWay.has(k) || unsent.has(k) || inFlight.has(k) || Boolean(deeds[k]?.length);
-    for (const [k, v] of Object.entries(next)) {
-      if (FORBIDDEN.has(k) || localBusy(k)) continue;
-      if (JSON.stringify(memory[k]) !== JSON.stringify(v)) {
-        memory[k] = v;
-        keySeq[k] = nextSeq();
-        changed = true;
-      }
-    }
-    for (const k of Object.keys(memory)) {
-      if (FORBIDDEN.has(k) || localBusy(k) || (k in next)) continue;
-      delete memory[k];
-      delete keySeq[k];
-      changed = true;
-    }
-    return changed;
-  },
   /** Starts with nothing remembered. What is kept on disk stays until something new is set. */
   forget() {
     forgot = true;
@@ -273,12 +248,15 @@ export const store = {
 
 let pulling = null, pullAgain = false, pullTimer = 0;
 function pullState() {
-  if (FRESH || forgot || typeof window === 'undefined') return Promise.resolve();
+  if (FRESH || forgot || typeof window === 'undefined') return Promise.resolve(false);
   if (pulling) { pullAgain = true; return pulling; }
   pulling = (async () => {
+    let changed = false;
     try {
+      const asked = { ...keySeq };
+      const onTheWay = new Set([...unsent, ...inFlight, ...Object.keys(deeds).filter(k => deeds[k]?.length)]);
       const res = await api('GET', '/api/state?meta=1');
-      if (forgot || !res || typeof res.state !== 'object' || !res.state) return;
+      if (forgot || !res || typeof res.state !== 'object' || !res.state) return false;
       const fresh = res.state;
       const meta = res.meta && typeof res.meta === 'object' ? res.meta : {};
       const serverKeys = meta.keys && typeof meta.keys === 'object' ? meta.keys : {};
@@ -286,27 +264,44 @@ function pullState() {
       if (typeof meta.seq === 'number' && Number.isSafeInteger(meta.seq) && meta.seq > seqFloor) seqFloor = meta.seq;
       if (META.keys && typeof META.keys === 'object') Object.assign(META.keys, serverKeys);
       if (META.lists && typeof META.lists === 'object') Object.assign(META.lists, serverLists);
+      const localBusy = k => keySeq[k] !== asked[k] || onTheWay.has(k) || unsent.has(k) || inFlight.has(k);
       const allKeys = new Set([...Object.keys(memory), ...Object.keys(fresh)]);
       for (const k of allKeys) {
-        if (FORBIDDEN.has(k) || unsent.has(k) || inFlight.has(k)) continue;
+        if (FORBIDDEN.has(k)) continue;
         if (deeds[k]?.length) {
-          if (Array.isArray(fresh[k])) memory[k] = laid(fresh[k], serverLists[k], deeds[k]).list;
+          if (Array.isArray(fresh[k])) {
+            const merged = laid(fresh[k], serverLists[k], deeds[k]).list;
+            if (JSON.stringify(memory[k]) !== JSON.stringify(merged)) {
+              memory[k] = merged;
+              changed = true;
+            }
+          }
           continue;
         }
+        if (localBusy(k)) continue;
         const diskSeq = typeof serverKeys[k] === 'number' ? serverKeys[k] : 0;
         const localSeq = typeof keySeq[k] === 'number' ? keySeq[k] : 0;
-        if (localSeq > 0 && diskSeq < localSeq) continue;
+        if (localSeq > 0 && diskSeq > 0 && diskSeq < localSeq) continue;
         if (k in fresh) {
-          memory[k] = fresh[k];
+          if (JSON.stringify(memory[k]) !== JSON.stringify(fresh[k])) {
+            memory[k] = fresh[k];
+            changed = true;
+          }
           if (diskSeq > 0) keySeq[k] = diskSeq;
         } else {
           delete memory[k];
           delete keySeq[k];
+          changed = true;
         }
       }
     } catch {}
     pulling = null;
-    if (pullAgain) { pullAgain = false; return pullState(); }
+    if (pullAgain) {
+      pullAgain = false;
+      const more = await pullState();
+      return changed || more;
+    }
+    return changed;
   })();
   return pulling;
 }
@@ -314,7 +309,10 @@ function pullState() {
 function schedulePull() {
   if (FRESH || forgot) return;
   clearTimeout(pullTimer);
-  pullTimer = setTimeout(() => { pullTimer = 0; pullState(); }, 120);
+  pullTimer = setTimeout(() => {
+    pullTimer = 0;
+    pullState().then(changed => { if (changed) emit('state:changed'); }).catch(() => {});
+  }, 120);
 }
 
 // The window closes or hides: whatever is still waiting or in flight goes now, and outlives the page.

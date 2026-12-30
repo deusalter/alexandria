@@ -502,6 +502,33 @@ await check('stateForAgents and POST /api/arrange hide closed subfolder and clos
     assert.equal(done.do.length, 1, 'only the open target directive may survive');
     assert.equal(done.do[0].target.land, 'Open');
     assert.equal(done.refused.length, 2, 'both closed targets must be refused on server');
+
+    // Legacy replayed agent entry without `at` must be older than user changes (never overrides user's Open/colour)
+    const nodesLegacy = [
+      { id: 'note:Plot/a.md', label: 'A', land: 'Plot', type: 'note' },
+      { id: 'note:Harbor/b.md', label: 'B', land: 'Harbor', type: 'note' },
+    ];
+    const landsLegacy = [
+      { id: 'Plot', name: 'Plot', parent: -1, depth: 0, own: [0], kids: [], all: 1 },
+      { id: 'Harbor', name: 'Harbor', parent: -1, depth: 0, own: [1], kids: [], all: 1 },
+    ];
+    const legacy = createArranged({
+      nodes: nodesLegacy,
+      edges: [],
+      lands: landsLegacy,
+      landOf: new Int32Array([0, 1]),
+      tied: [[], []],
+      membersOf: k => landsLegacy[k].own,
+      getAt: () => new Float32Array([0, 0, 100, 0, 0, 0, 100, 0]),
+      getLook: () => ({ night: false, hues: [[0.8, 0.5, 0.2], [0.2, 0.6, 0.5], [0.3, 0.4, 0.8]] }),
+      getView: () => ({ x: 0, y: 0, k: 1 }),
+    });
+    legacy.hydrateUser({
+      changes: [{ id: 'u-1', ts: 1000, kind: 'open', land: 'Harbor' }],
+      redo: [],
+    });
+    await legacy.direct([{ agent: 'claude', verb: 'shut', target: { land: 'Harbor' }, params: {} }], { entryId: 1, replay: true });
+    assert.equal(legacy.isLandShut(1), false, 'replayed agent entry without timestamp must stay older than user Open');
   } finally {
     resetAgentRunner();
     if (srv) await srv.close().catch(() => {});

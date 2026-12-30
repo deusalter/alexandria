@@ -6,6 +6,16 @@ import { calledBy, tongueOf } from './words.js';
 
 const FADE = 240, SPEEDS = [.5, .6, .7, .8, .9, 1, 1.1, 1.2, 1.3, 1.5, 1.75, 2, 2.5, 3];
 
+// Kept at module scope so a pending voice.ready() promise never retains a destroyed page's closure context.
+function waitVoiceReady(voice, box) {
+  voice.ready().then((yes) => {
+    if (!box.dead && box.listen) {
+      box.listen.hidden = !yes;
+      box.onFoot?.();
+    }
+  });
+}
+
 // o: { voice, text, say(what): at the foot, key: 'L', root, near, page, onVoice(): the voice or the speed is another one }
 // page: { show(now) → { said, word, seen, yours, first } | null: ranges on the page, whether the word is in sight, whether you are writing there,
 //           and the paragraph whose first letter is being said;
@@ -21,7 +31,9 @@ export function makeReading(o) {
   pause.classList.add('aloud-act'); slower.classList.add('aloud-act'); faster.classList.add('aloud-act');
   const kept = o.keep ? [...near.children] : [], usual = [...near.children, listen], mine = [...kept, pause, slower, faster, stopBtn];
   listen.hidden = true; listen.classList.add('listen'); near.append(listen);
-  let dead = false, held = false, moved = false, bringing = false, shown = null, going = 0, lang = null, stirred = -1e4, lost = false; const free = () => { moved = lost = false; stirred = -1e4; page.free?.(); }; voice.ready().then((yes) => { if (!dead) { listen.hidden = !yes; o.onFoot?.(); } });
+  let dead = false, held = false, moved = false, bringing = false, shown = null, going = 0, lang = null, stirred = -1e4, lost = false; const free = () => { moved = lost = false; stirred = -1e4; page.free?.(); };
+  const readyBox = { dead: false, listen, onFoot: o.onFoot };
+  waitVoiceReady(voice, readyBox);
   const here = () => (voice.now?.text.key === text.key ? voice.now : null);
 
   // ---- the light ----
@@ -95,6 +107,6 @@ export function makeReading(o) {
     get active() { return !!here()?.on; },
     press, stop, choice, draw() { dress(); draw(false); }, away() { moved = true; },
     start() { dress(); if (!here()) return; moved = !!page.stays && voice.came !== text.key; voice.came = null; draw(true); },
-    destroy() { dead = true; off(); dark(); near.classList.remove('is-aloud'); clearTimeout(going); anew.disconnect(); if (voice.mouth === o.say) voice.mouth = null; if (voice.shown === text.key) voice.show(null); for (const k of KINDS) root.removeEventListener(k, gone, { capture: true }); root.removeEventListener('scroll', rolls, { capture: true }); for (const [k, v] of Object.entries(marks || {})) if (CSS.highlights.get(k) === v) CSS.highlights.delete(k); },
+    destroy() { dead = true; readyBox.dead = true; readyBox.listen = null; readyBox.onFoot = null; off(); dark(); near.classList.remove('is-aloud'); clearTimeout(going); anew.disconnect(); if (voice.mouth === o.say) voice.mouth = null; if (voice.shown === text.key) voice.show(null); for (const k of KINDS) root.removeEventListener(k, gone, { capture: true }); root.removeEventListener('scroll', rolls, { capture: true }); for (const [k, v] of Object.entries(marks || {})) if (CSS.highlights.get(k) === v) CSS.highlights.delete(k); },
   };
 }
