@@ -11,7 +11,7 @@ import { go, hrefFor, redraw } from '../router.js';
 import { inDay, placeAfter, spotAt, writtenBase } from './embed.js';
 import { keeps, patience } from './keeping.js';
 import { counted, finder, light } from './marks.js';
-import { wroteIn } from './folders.js';
+import { ofNotes, toNote, wroteIn } from './folders.js';
 import { direct, runs } from '../script.js';
 import { blocksOf, draw, inline } from './markdown.js';
 import { MONTHS, DAYS, calledOf, dayOf, iso, longDate, onlyDate } from './dates.js';
@@ -195,6 +195,45 @@ keeps(async () => {
   return !loose();
 });
 
+let dailyNotes = [];
+let dailyLoaded = false;
+let dailyInFlight = null;
+
+on('elsewhere', ({ changes } = {}) => {
+  if (!changes || changes.some(ofNotes)) dailyLoaded = false;
+});
+on('notes:changed', ({ words } = {}) => {
+  if (!words) dailyLoaded = false;
+});
+
+function loadDailyNotes() {
+  if (dailyInFlight) return dailyInFlight;
+  dailyInFlight = api('GET', '/api/notes/daily')
+    .then(res => {
+      const next = Array.isArray(res?.daily) ? res.daily : [];
+      const changed = JSON.stringify(next) !== JSON.stringify(dailyNotes);
+      dailyNotes = next;
+      dailyLoaded = true;
+      return changed;
+    })
+    .catch(() => false)
+    .finally(() => {
+      dailyInFlight = null;
+    });
+  return dailyInFlight;
+}
+
+/** A daily note living in your Notes folder, shown on its day and opened as its own note. */
+function dailyLink(d) {
+  const shown = d.path.replace(/\.(?:md|markdown|txt)$/i, '');
+  return h(
+    'a',
+    { class: 'db-daily', href: toNote(d.path) },
+    h('span', { class: 'db-daily-path' }, shown),
+    d.opening ? h('span', { class: 'db-daily-say' }, d.opening) : null,
+  );
+}
+
 // ---------- the page ----------
 /* P: { leaf, side, stop }. entry: the one to open at. book: only what you wrote in that book. only: 'entries', 'notes', or
    'marks', which is every place you marked in any book, with your note or without one.
@@ -204,8 +243,10 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
   const today = iso();
   const days = [];
   const beside = book || only === 'notes' || only === 'marks';
-  if (!beside)
+  if (!beside) {
     for (const m of A.memories) if (m.turns || (m.text || []).length || kept.has(m.id)) days.push({ date: m.date || today, id: m.id, m });
+    for (const d of dailyNotes) days.push({ date: d.date, id: 'daily:' + d.path, daily: d });
+  }
   if (only !== 'entries')
     for (const a of A.annotations)
       if (a.date && (!book || a.workId === book) && (book || only === 'marks' ? a.note || a.quote : (a.note || '').trim())) days.push({ date: a.date, id: a.id, a });
@@ -253,7 +294,8 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
   let from = '';
   const fill = some => { for (const x of some) {
     if ((own && x.id === own.id) || coming(x.m)) continue;
-    if (x.m) add(x, isYours(x.m) ? yours(P, x.m) : theirs(x.m), () => length(x.id));
+    if (x.daily) add(x, dailyLink(x.daily), () => (x.daily.opening || x.daily.path).length);
+    else if (x.m) add(x, isYours(x.m) ? yours(P, x.m) : theirs(x.m), () => length(x.id));
     else {
       // Among marks a book and its chapter are named once, over all that you marked there that day.
       const here = x.date + ' ' + x.a.workId + ' ' + x.a.textId;
@@ -363,6 +405,15 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
     );
   const offArchive = on('archive:changed', e => {
     const changes = e?.changes || [];
+    const hasNotes = !changes.length || changes.some(ofNotes);
+    if (hasNotes && !beside) {
+      dailyLoaded = false;
+      void loadDailyNotes().then(changed => {
+        if (!changed || !P.leaf.isConnected) return;
+        if (editingHere()) stale = true;
+        else redraw();
+      });
+    }
     if (changes.length && !changes.some(c => c.kind === 'memory')) return;
     // Opened, and not written on: its words are fetched again with the page.
     if (ready()) for (const c of changes) if (kept.has(c.id) && !unsaved(kept.get(c.id)) && !kept.get(c.id).busy) kept.delete(c.id);
@@ -373,6 +424,13 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
     }
     redraw();
   });
+  if (!beside && !dailyLoaded) {
+    void loadDailyNotes().then(changed => {
+      if (!changed || !P.leaf.isConnected) return;
+      if (editingHere()) stale = true;
+      else redraw();
+    });
+  }
   const onFocusOut = () => {
     if (!stale) return;
     queueMicrotask(() => {
@@ -403,7 +461,7 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
 /** Puts days in the order an agent asked for, and says what each is headed by. */
 function grouped(days, order) {
   if (order === 'kind') {
-    const kind = x => (x.a ? 'In your books' : (x.m.kind || 'journal').replace(/-/g, ' ').replace(/^./, c => c.toUpperCase()));
+    const kind = x => (x.a ? 'In your books' : x.daily ? 'Daily notes' : (x.m.kind || 'journal').replace(/-/g, ' ').replace(/^./, c => c.toUpperCase()));
     days.sort((x, y) => kind(x).localeCompare(kind(y)));
     return x => (x.id === 'today' ? monthOf(x.date) : kind(x));
   }

@@ -1,4 +1,5 @@
 import { preview, putAway } from '../notes/put-away.mjs';
+import { listDailyNotes } from '../notes/daily.mjs';
 import { lookupClientKey, rememberClientKey } from '../idempotency.mjs';
 import { makeNote, destination, evaluate, learnFolder, projectAt } from '../notes/filing.mjs';
 import { followRules } from '../agents/project-rules.mjs';
@@ -90,6 +91,17 @@ async function asKept(relPath, read) {
 }
 
 export const routes = [
+  // List Obsidian-style daily notes in memory/notes/ (read-only) for the Daybook
+  {
+    method: 'GET',
+    path: '/api/notes/daily',
+    async handler(_req, res, { archiveDir, query, sendJson }) {
+      const sync = parseBoolParam(query.get('sync'), false);
+      const result = await listDailyNotes(archiveDir, { sync });
+      sendJson(res, 200, result);
+    },
+  },
+
   // One-level folder tree + trail + counts
   {
     method: 'GET',
