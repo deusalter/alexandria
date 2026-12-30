@@ -20,7 +20,11 @@ await t.runner.check('narrow facing pages lend the words to one leaf and return 
     });
     const box = await leaf.boundingBox({ timeout: 2000 }).catch(() => null), r = await el.boundingBox();
     ok(box, 'closed too early at step ' + stage);
-    ok(box.y >= r.y + r.height || box.y + box.height <= r.y, JSON.stringify({ box, r }));
+    ok(box.x >= r.x + r.width || box.x + box.width <= r.x || box.y >= r.y + r.height || box.y + box.height <= r.y, JSON.stringify({ box, r }));
+    // On a two-page narrow spread, single-page notes/footnotes open on the facing page rather than over the page being read.
+    const mid = 640;
+    const onLeft = r.x + r.width / 2 < mid;
+    ok(onLeft ? box.x >= mid - 2 : box.x + box.width <= mid + 2, 'facing page at step ' + stage + ': ' + JSON.stringify({ box, r }));
     ok(box.x >= 0 && box.x + box.width <= 1281 && box.y >= 0 && box.y + box.height <= 801, JSON.stringify(box));
     ok(await leaf.evaluate(el => /^rgb\(/.test(getComputedStyle(el).backgroundColor)), 'opaque paper');
   };
@@ -37,7 +41,9 @@ await t.runner.check('narrow facing pages lend the words to one leaf and return 
   await mark.click(); await clear(mark);
   equal(await leaf.locator('.nt').innerText(), 'Is the bell still there?');
   await leaf.locator('.lf-close').click(); await leaf.waitFor({ state: 'hidden' });
-  await refs.first().click(); await leaf.waitFor(); await p.mouse.click(100, 120);
+  await refs.first().click(); await leaf.waitFor();
+  const refBox = await refs.first().boundingBox();
+  await p.mouse.click(refBox.x < 640 ? 100 : 1180, 120);
   await leaf.waitFor({ state: 'hidden' });
   await p.keyboard.press('Control+k'); await p.locator('#finder input').fill('bell still there');
   await p.waitForFunction(() => document.querySelector('.fi-list[aria-busy=false]')?.innerText.includes('Is the bell still there?'));

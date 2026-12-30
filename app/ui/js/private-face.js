@@ -28,10 +28,12 @@ export function restore(id) {
   })());
   return loaded.get(id);
 }
-const installed = name => ({ name, family: '"' + CSS.escape(name) + '"' });
+const installed = name => ({ name, family: '"' + String(name).replace(/["\\]/g, '\\$&') + '"' });
 export async function localFamilies() {
   const found = await window.queryLocalFonts();
-  return [...new Set(found.map(f => f.family).filter(Boolean))].sort((a, b) => a.localeCompare(b)).map(installed);
+  return [...new Set(found.map(f => f.family).filter(n => n && !n.startsWith('.')))]
+    .sort((a, b) => a.localeCompare(b))
+    .map(installed);
 }
 async function fileFace(name, data) {
   const bytes = Uint8Array.from(window.atob(data), c => c.charCodeAt(0));
