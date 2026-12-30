@@ -109,13 +109,34 @@ try {
     if (!check1280.sourceText.includes('Field Notes Vault')) throw new Error('Found vault missing: ' + check1280.sourceText);
     if (!check1280.sourceText.includes('Begin with ten books')) throw new Error('Begin with ten books must remain offered alongside found sources: ' + check1280.sourceText);
 
-    // At 1024x640, Open your library must remain fully in view without scrolling
-    await page.setViewportSize({ width: 1024, height: 640 });
-    const check1024 = await page.evaluate(() => {
-      const r = document.querySelector('.ph-open-lib').getBoundingClientRect();
-      return { openBottom: Math.round(r.bottom), vh: window.innerHeight, openInView: r.bottom <= window.innerHeight + 1 && r.top >= 0 };
-    });
-    if (!check1024.openInView) throw new Error('Open your library must fit inside 1024x640 without scrolling: ' + JSON.stringify(check1024));
+    // Across wide, short, and compact desktop sizes (with 2 agents + 1 found folder), nothing scrolls, no look row is cut, and Open your library stays in view
+    for (const [w, h] of [[1024, 640], [1280, 721], [1366, 768], [1440, 780], [1536, 816], [1600, 768], [1920, 860], [1920, 960], [1920, 1032]]) {
+      await page.setViewportSize({ width: w, height: h });
+      const fit = await page.evaluate(() => {
+        const pageEl = document.querySelector('.page.pharos.is-setup');
+        const foot = document.querySelector('.ph-setup-foot').getBoundingClientRect();
+        const open = document.querySelector('.ph-open-lib').getBoundingClientRect();
+        const wins = [...document.querySelectorAll('.ph-win')].map((el) => {
+          const r = el.getBoundingClientRect();
+          const v = el.querySelector('.ph-win-view').getBoundingClientRect();
+          return { top: Math.round(r.top), bottom: Math.round(r.bottom), viewH: Math.round(v.height) };
+        });
+        const edge = document.getElementById('rail-edge');
+        const edgeR = edge && getComputedStyle(edge).display !== 'none' ? edge.getBoundingClientRect() : null;
+        const firstBand = document.querySelector('.ph-band')?.getBoundingClientRect();
+        return {
+          vw: window.innerWidth, vh: window.innerHeight,
+          scrollOverflow: pageEl.scrollHeight - pageEl.clientHeight,
+          openBottom: Math.round(open.bottom), openInView: open.bottom <= window.innerHeight + 1 && open.top >= 0,
+          allWinsClear: wins.every((x) => x.viewH >= 64 && x.bottom <= foot.top + 1 && x.bottom <= window.innerHeight + 1),
+          edgeClearOfRule: !edgeR || document.documentElement.dataset.railFolded !== 'true' || !firstBand || firstBand.left >= edgeR.right - 1,
+          minViewH: Math.min(...wins.map((x) => x.viewH)),
+        };
+      });
+      if (!fit.openInView || fit.scrollOverflow > 1 || !fit.allWinsClear || !fit.edgeClearOfRule) {
+        throw new Error(`Make it yours layout failed at ${w}x${h}: ` + JSON.stringify(fit));
+      }
+    }
     await page.setViewportSize({ width: 1280, height: 800 });
 
     // Leaving all agents clears lastAgent.
