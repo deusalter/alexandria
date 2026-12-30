@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import {
   authenticateContext, startRealServer, launchBrowser,
-  createRunner, createSampleEpub, importEpubApi,
+  createRunner, createSampleEpub, importEpubApi, nav,
 } from './ui-harness.mjs';
 
 const runner = createRunner();
@@ -45,13 +45,9 @@ page.on('pageerror', (e) => pageErrors.push(e.message));
 const wakeBar = async () => {
   await page.mouse.move(960, 1076);
   await page.waitForFunction(() => !document.body.classList.contains('book-away')).catch(() => {});
-  const needRail = await page.evaluate(() => document.documentElement.dataset.nav === 'left'
-    && document.documentElement.dataset.railFolded === 'true'
-    && document.documentElement.dataset.railPeek !== 'true');
-  if (needRail) {
-    await page.evaluate(() => document.getElementById('rail-edge')?.click());
-    await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' || document.documentElement.dataset.railFolded !== 'true').catch(() => {});
-  } else if (await page.evaluate(() => document.documentElement.dataset.nav !== 'left')) {
+  if (await page.evaluate(() => document.documentElement.dataset.nav === 'left')) {
+    await nav.show(page);
+  } else {
     await page.mouse.move(200, 4);
   }
 };
