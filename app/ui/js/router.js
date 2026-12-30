@@ -260,7 +260,7 @@ export const redraw = ({ keepScroll = true, waits = false } = {}) => emit('route
 export function replace(hash, { state: finer = null } = {}) {
   if (!hash.startsWith('#')) hash = '#' + hash;
   trail.entries[trail.at] = { hash, scroll: standing(), state: finer };
-  if (!collapseDuplicateTop()) history.replaceState({ ...history.state, ax: trail.at }, '', hash);
+  if (!collapsingDup && !collapseDuplicateTop()) history.replaceState({ ...history.state, ax: trail.at }, '', hash);
   saveTrail();
   state.route = Object.assign(parse(hash), { state: finer });
   emit('address');
@@ -404,12 +404,16 @@ function onBrowserMove() {
   if (collapsingDup) {
     collapsingDup = false;
     const fn = pendingAfterCollapse; pendingAfterCollapse = null;
-    if (st && st.ax === trail.at && trail.entries[trail.at]) {
-      if (location.hash !== trail.entries[trail.at].hash) history.replaceState({ ax: trail.at }, '', trail.entries[trail.at].hash);
-      emit('address');
+    if (st == null && here !== trail.entries[trail.at]?.hash) {
+      // A link or direct hash change arrived before history.back() settled: fall through to navigate to it.
+    } else {
+      if (st && st.ax === trail.at && trail.entries[trail.at]) {
+        if (location.hash !== trail.entries[trail.at].hash) history.replaceState({ ax: trail.at }, '', trail.entries[trail.at].hash);
+        emit('address');
+      }
+      if (fn) fn();
+      return;
     }
-    if (fn) fn();
-    return;
   }
   if (here !== (location.hash || '#library')) history.replaceState(st, '', here);
   if (!st?.besideNote) {
