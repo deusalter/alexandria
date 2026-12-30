@@ -10,6 +10,8 @@ import { filesOfRule } from '../memory/entry-rules.mjs';
 import { rulesChanged } from '../memory/rules-changed.mjs';
 import { originalsOfNote } from '../sync/pages.mjs';
 import { readRules, withRules } from '../sync/rules.mjs';
+import { writeArchiveSettingsMark } from '../sync/archive-meta.mjs';
+import { isSharedArchive } from '../sync/shared.mjs';
 import { byName, closedBy, isOfTwo, looseRef, onDisk, openedName, renameFirst, restOf, sameName, wholeRef } from './same-name.mjs';
 
 const EXCLUSIONS_REL = ['privacy', 'exclusions.json'];
@@ -533,7 +535,7 @@ export async function closeAsThen(archiveDir, msId, numbering, words) {
 
 /** The rules after a note or folder got another name: `{ items, allow }`, the same lists when none is about it. Two can lie
     side by side under one name: when the other one `stays`, it is private as it was. */
-export function movedRules({ items, allow }, fromRel, toRel, isFolder, stays = false) {
+export function movedRules({ items, allow }, fromRel, toRel, isFolder, stays = false, { keepOld: keepFolderOld = false } = {}) {
   const now = (ref, name) => {
     if (name(ref) === name(`${isFolder ? 'note-folder' : 'note'}:${fromRel}`)) return `${isFolder ? 'note-folder' : 'note'}:${toRel}`;
     const kind = isFolder && ['note-folder:', 'note:'].find((x) => name(ref).startsWith(name(`${x}${fromRel}/`)));
@@ -571,7 +573,7 @@ export function movedRules({ items, allow }, fromRel, toRel, isFolder, stays = f
     return x;
   });
   const shut = changed ? dedupe(shutRaw, sameName) : items;
-  const keepOld = stays || (isFolder && sameName(fromRel) !== sameName(toRel));
+  const keepOld = stays || (keepFolderOld && isFolder && sameName(fromRel) !== sameName(toRel));
   const left = keepOld
     ? [...movedFrom.values()]
       .filter(({ old }) => !shut.some((y) => sameName(y.ref) === sameName(old.ref)))
@@ -651,9 +653,9 @@ function withOlder(doc, rel, isFolder) {
  * The rules when `fromRel` is called `toRel`, the same ones when none is about it. A permission goes along with another
  * name, and ends when it is moved into a folder that is private. `left`: the files that stay in the folder of a note.
  */
-function rulesAfter(was, fromRel, toRel, isFolder, left, stays) {
+function rulesAfter(was, fromRel, toRel, isFolder, left, stays, keepFolderOld = false) {
   const doc = withOlder(was, fromRel, isFolder);
-  const moved = withoutHidden(closedWhereItIs(movedRules(withoutHidden(doc), fromRel, toRel, isFolder, stays), fromRel, toRel));
+  const moved = withoutHidden(closedWhereItIs(movedRules(withoutHidden(doc), fromRel, toRel, isFolder, stays, { keepOld: keepFolderOld }), fromRel, toRel));
   const items = [...moved.items], own = sameName(`note:${fromRel}`);
 
   // A copy that is private because of its note takes a rule of its own along: elsewhere its name says nothing. In other letters it says the same.
@@ -683,10 +685,11 @@ async function rulesAfterAll(archiveDir, doc, moves, areDone = false) {
     left.push(...(await fs.readdir(path.join(root, folder)).catch(() => [])).map((name) => (folder ? `${folder}/${name}` : name)).filter((rel) => !going.has(rel)));
   }
   const read = new Map();
+  const keepFolderOld = moves.some(([, , isFolder]) => isFolder) && (await isSharedArchive(archiveDir));
   let rules = doc, count = 0;
   for (const [from, to, isFolder] of moves) {
     const stays = areDone && sameName(from) !== sameName(to) && (await closedBy(archiveDir, (isFolder ? 'note-folder:' : 'note:') + from, doc, read)).length;
-    rules = rulesAfter(rules, from, to, isFolder, left, stays);
+    rules = rulesAfter(rules, from, to, isFolder, left, stays, keepFolderOld);
     if (++count % 64 === 0) await new Promise(resolve => setImmediate(resolve));
   }
   return rules;
