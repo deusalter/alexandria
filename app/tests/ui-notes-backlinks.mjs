@@ -22,14 +22,18 @@ try {
   const msDir = path.join(srv.archiveDir, 'manuscripts', 'ms-harbour');
   fs.mkdirSync(msDir, { recursive: true });
   fs.writeFileSync(path.join(msDir, 'manuscript.json'), JSON.stringify({ id: 'ms-harbour', title: 'The Harbour', kind: 'novel', parts: [], chapters: [{ n: 1, title: 'First Light', file: '01.md' }] }));
-  fs.writeFileSync(path.join(msDir, 'belongs.json'), JSON.stringify({ folders: ['The Harbour'] }));
   fs.writeFileSync(path.join(msDir, '01.md'), 'See [[Clara]] along the pier.\n');
 
-  // Linked project folder with many alphabetical body-mention notes plus a plot note whose title matches "Master Beat Sheet"
+  // Separate project with a linked folder of many alphabetical body-mention notes plus a plot note matching "Master Beat Sheet"
+  const msMeridian = path.join(srv.archiveDir, 'manuscripts', 'ms-meridian');
+  fs.mkdirSync(msMeridian, { recursive: true });
+  fs.writeFileSync(path.join(msMeridian, 'manuscript.json'), JSON.stringify({ id: 'ms-meridian', title: 'The Meridian', kind: 'novel', parts: [], chapters: [{ n: 1, title: 'Low Tide', file: '01.md' }] }));
+  fs.writeFileSync(path.join(msMeridian, 'belongs.json'), JSON.stringify({ folders: ['The Meridian'] }));
+  fs.writeFileSync(path.join(msMeridian, '01.md'), 'Before dawn the tide-bell struck twice.\n');
   for (let i = 1; i <= 25; i++) {
-    put(`The Harbour/characters/Admiralty Councillor ${String(i).padStart(2, '0')}.md`, `# Admiralty Councillor ${i}\n\nCross-referenced against [[Act I — Master Beat Sheet]].\n`);
+    put(`The Meridian/characters/Admiralty Councillor ${String(i).padStart(2, '0')}.md`, `# Admiralty Councillor ${i}\n\nCross-referenced against [[Act I — Master Beat Sheet]].\n`);
   }
-  put('The Harbour/plot/Act I — Master Beat Sheet.md', '# Act I — Master Beat Sheet\n\nChapter beats for the harbour council.\n');
+  put('The Meridian/plot/Act I — Master Beat Sheet.md', '# Act I — Master Beat Sheet\n\nChapter beats for the harbour council.\n');
 
   // Clara has many outgoing links (pushing backlinks below the fold) AND 3 incoming backlinks
   put('Characters/Clara.md', '# Clara\n\nWorks at [[Old Foundry]], visits [[North Quay]], repairs [[Brass Astrolabe]], reads [[Optics]], watches [[Harbour Lantern]], and writes [[Ledger]].\n');
@@ -101,9 +105,12 @@ try {
     await page.locator('.note-beside .ns-backlinks .ns-bl', { hasText: 'Scene 01' }).click();
     await waitForCondition(async () => (await page.textContent('.note-beside')).includes('crown glass'), 'clicking backlink in Beside did not open Scene 01 in Beside');
     must(await page.evaluate(() => location.hash.startsWith('#studio/ms-harbour')), 'clicking backlink left Studio');
+  });
 
-    // Searching in Beside ranks title matches ahead of alphabetical body mentions
-    await page.locator('.beside-name').click();
+  await runner.check('Studio Beside search ranks title matches ahead of alphabetical body mentions', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=proof&light=night#studio/ms-meridian/01`);
+    await page.waitForSelector('.cm-content');
+    await page.keyboard.press('Alt+b');
     await page.waitForSelector('.desk-beside input.pp-find');
     await page.fill('.desk-beside input.pp-find', 'Master Beat Sheet');
     await waitForCondition(async () => {
