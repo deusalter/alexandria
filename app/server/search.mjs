@@ -853,6 +853,61 @@ function wordsAbout(idx, row) {
   return [...words([work?.note]), ...subjects, ...words([...(work?.passages || []).map((p) => p?.text), row.author])];
 }
 
+/** Resolve which cached found heading covers `(textId, blockId)` for a book with synthetic page-range/single-entry contents. */
+function foundHeadingForHit(idx, workId, textId, blockId, blocks = null) {
+  if (!idx?.db || !workId || !textId) return null;
+  let headings = null;
+  if (typeof idx.getBookHeadings === 'function') {
+    headings = idx.getBookHeadings(workId);
+  } else {
+    try {
+      const row = idx.db
+        .prepare('SELECT headings_json FROM book_headings WHERE work_id = ? ORDER BY dir_name ASC LIMIT 1')
+        .get(workId);
+      if (row?.headings_json) headings = JSON.parse(row.headings_json);
+    } catch {
+      headings = null;
+    }
+  }
+  if (!Array.isArray(headings) || !headings.length) return null;
+  const textRows = idx.db
+    .prepare('SELECT id FROM texts WHERE work_id = ? ORDER BY seq ASC, file_name ASC')
+    .all(workId);
+  const textOrder = new Map(textRows.map((r, i) => [r.id, i]));
+  const ti = textOrder.get(textId);
+  if (ti == null) return null;
+  let bi = -1;
+  let frac = null;
+  if (Array.isArray(blocks) && blocks.length) {
+    let total = 0;
+    let before = 0;
+    for (let i = 0; i < blocks.length; i++) {
+      const len = Math.max(1, blockPlainText(blocks[i]).length);
+      if (bi < 0 && blocks[i]?.id === blockId) {
+        bi = i;
+        before = total;
+      }
+      total += len;
+    }
+    if (bi >= 0 && total > 0) frac = Number((before / total).toFixed(6));
+  }
+  if (bi < 0 && blockId) {
+    const m = /:(\d+)$/.exec(String(blockId));
+    if (m) bi = Math.max(0, Number(m[1]) - 1);
+  }
+  let best = null;
+  for (const hd of headings) {
+    const hti = textOrder.get(hd.textId);
+    if (hti == null) continue;
+    if (hti < ti || (hti === ti && (bi < 0 ? hd.blockIndex === 0 : hd.blockIndex <= bi))) {
+      best = hd;
+    } else if (hti > ti) {
+      break;
+    }
+  }
+  return best ? { heading: best, frac: frac != null ? frac : best.frac } : null;
+}
+
 /** One find as it is told. `near`: the paragraph that nearly says it, where it is known. `lacking` is given those whose passage has not all that their chapter has. */
 function hydrateHit(row, parsed, chapterMap, idx, near = null, lacking = null) {
   const publicKind = DB_TO_PUBLIC_KIND[row.kind] || 'passage';
@@ -984,6 +1039,16 @@ function hydrateHit(row, parsed, chapterMap, idx, near = null, lacking = null) {
   const { snippet, snippetHtml } = buildSnippet(matchText, ranges, main);
   hit.snippet = snippet;
   hit.snippetHtml = snippetHtml;
+  if (row.kind === 'book' && row.work_id && row.text_id) {
+    const chBody = chapterMap.get(row.text_id);
+    const resolved = foundHeadingForHit(idx, row.work_id, row.text_id, hit.blockId || hit.block, chBody?.blocks || null);
+    if (resolved) {
+      hit.subtitle = resolved.heading.title;
+      hit.foundHeading = resolved.heading.title;
+      if (resolved.frac != null) hit.frac = resolved.frac;
+      if (resolved.heading.pageLabel) hit.pageLabel = resolved.heading.pageLabel;
+    }
+  }
   hit.open = buildOpenRoute(hit);
   return hit;
 }
@@ -1118,6 +1183,9 @@ async function searchInReadingOrder(idx, parsed, { workId, manuscriptId, allowed
           const txt = blockPlainText(b);
           if (!txt) continue;
           const ranges = findMatchRangesInText(txt, parsed);
+          if (!ranges.length) continue;
+          const resolved = foundHeadingForHit(idx, wRow.id, ch.id, b.id, body.blocks);
+          const sub = resolved ? resolved.heading.title : ch.title;
           for (const r of ranges) {
             const { snippet, snippetHtml } = buildSnippet(txt, ranges, r);
             allHits.push({
@@ -1128,8 +1196,9 @@ async function searchInReadingOrder(idx, parsed, { workId, manuscriptId, allowed
               block: b.id,
               blockId: b.id,
               author: wRow.author,
-              title: `${wRow.short} · ${ch.short}`,
-              subtitle: ch.title,
+              title: `${wRow.short} · ${resolved ? resolved.heading.title : ch.short}`,
+              subtitle: sub,
+              ...(resolved ? { foundHeading: resolved.heading.title, ...(resolved.frac != null ? { frac: resolved.frac } : {}), ...(resolved.heading.pageLabel ? { pageLabel: resolved.heading.pageLabel } : {}) } : {}),
               start: r.start,
               end: r.end,
               snippet,
@@ -1142,6 +1211,9 @@ async function searchInReadingOrder(idx, parsed, { workId, manuscriptId, allowed
           const txt = Array.isArray(fn.paragraphs) ? fn.paragraphs.join('\n\n') : '';
           if (!txt) continue;
           const ranges = findMatchRangesInText(txt, parsed);
+          if (!ranges.length) continue;
+          const resolved = foundHeadingForHit(idx, wRow.id, ch.id, fn.block, body.blocks);
+          const sub = resolved ? resolved.heading.title : ch.title;
           for (const r of ranges) {
             const { snippet, snippetHtml } = buildSnippet(txt, ranges, r);
             allHits.push({
@@ -1152,8 +1224,9 @@ async function searchInReadingOrder(idx, parsed, { workId, manuscriptId, allowed
               block: fn.id,
               blockId: fn.id,
               author: wRow.author,
-              title: `${wRow.short} · ${ch.short}`,
-              subtitle: ch.title,
+              title: `${wRow.short} · ${resolved ? resolved.heading.title : ch.short}`,
+              subtitle: sub,
+              ...(resolved ? { foundHeading: resolved.heading.title, ...(resolved.frac != null ? { frac: resolved.frac } : {}), ...(resolved.heading.pageLabel ? { pageLabel: resolved.heading.pageLabel } : {}) } : {}),
               start: r.start,
               end: r.end,
               snippet,

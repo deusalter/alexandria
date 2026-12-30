@@ -92,7 +92,10 @@ function websterPointerTargets(dict, key, depth = 0) {
 /** The keys to answer for a word: the word itself where it is kept, then the words it is a form of. */
 function keysFor(dict, asked, allowCompound = true) {
   const parts = !has(dict, asked) && contraction(asked);
-  if (parts) return { lemmas: parts.filter((key) => has(dict, key)) };
+  if (parts) {
+    const kept = parts.filter((key) => has(dict, key));
+    return { lemmas: kept, contraction: kept.length > 1 };
+  }
   // Quotation marks picked up with a word, or the apostrophe of "the whales' road".
   const bare = asked.replace(/^'+|'+$/g, '') || asked;
   const tries = [asked];
@@ -631,10 +634,15 @@ function entriesAt(dict, key, spelled, form = null) {
  */
 export function lookup(spelled, opts = null) {
   const dict = book();
-  const { own, lemmas, compound } = keysFor(dict, fold(spelled));
+  const { own, lemmas, compound, contraction: isContraction } = keysFor(dict, fold(spelled));
   const entries = [
     ...(own === undefined ? [] : entriesAt(dict, own, spelled)),
-    ...lemmas.flatMap((key) => entriesAt(dict, key, key, spelled).map((entry) => ({ ...entry, form: spelled, ...(compound ? { compound: true } : {}) }))),
+    ...lemmas.flatMap((key) => entriesAt(dict, key, key, spelled).map((entry) => ({
+      ...entry,
+      form: spelled,
+      ...(compound ? { compound: true } : {}),
+      ...(isContraction ? { contraction: true } : {}),
+    }))),
   ];
   // "it" is not information technology, nor is "'Tis", and "sat" is no Saturday: an abbreviation, and to a word written
   // small any name, comes last, and as the word that this is a form of it does not come at all, unless there is nothing else.
@@ -665,7 +673,7 @@ export function lookup(spelled, opts = null) {
     if (/^see\s+[A-Z][a-z']+,\s*(?:a|an|the)\s+[a-z]{3,}/i.test(b)) return false;
     return BARE_POINTER.test(b) || OBS_MARK.test(b);
   };
-  if (ordered.length > 1 && isStubEntry(ordered[0])) {
+  if (ordered.length > 1 && !ordered[0].contraction && isStubEntry(ordered[0])) {
     const realIdx = ordered.findIndex((e, i) => i > 0 && e.form && !isStubEntry(e) && !name(e));
     if (realIdx > 0) {
       const stub = ordered[0];
@@ -711,7 +719,7 @@ export function lookup(spelled, opts = null) {
 
   // Cross-entry POS disambiguation for participles/past tenses whose own entry is adjective-only ("wrought",
   // Webster-only "disseminated" (Min.)) while a competing `form` lemma is a verb ("work", "disseminate").
-  if (hasContext && ordered.length > 1 && !ordered[0].compound) {
+  if (hasContext && ordered.length > 1 && !ordered[0].compound && !ordered[0].contraction) {
     const e0 = ordered[0];
     const e0Pos = e0.groups?.length === 1 ? e0.groups[0].pos : (!e0.groups && e0.pos ? e0.pos : null);
     const allowCrossVerb = !e0.groups || e0.word.toLowerCase() === 'wrought';
@@ -738,7 +746,7 @@ export function lookup(spelled, opts = null) {
   const wnCount = ordered.filter((e) => e.groups?.length).length;
   if (hasContext || /(?:'s|s'|eth|'st|'dst|edst)$/i.test(foldedSpelled)) {
     for (const entry of ordered) {
-      if (entry.form && spelled.includes('-') && !entry.word.includes('-')) continue;
+      if (entry.compound || (entry.form && spelled.includes('-') && !entry.word.includes('-'))) continue;
       if (entry.groups?.length > 1) {
         const can = new Set(entry.groups.map((g) => g.pos));
         const { pos, sure } = inferPos(spelled, before, after, can, hasPos);
@@ -773,7 +781,7 @@ export function lookup(spelled, opts = null) {
 
   // Match verb complement grammar (to + verb, that + clause, to + person, etc.) or nearby sentence words/domain clues
   // to senses inside the chosen POS group (e.g. "propose to write", "hull" + "oceans", "replete with").
-  if (hasContext && ordered[0]?.groups?.[0]?.senses?.length > 1 && !ordered[0].compound) {
+  if (hasContext && ordered[0]?.groups?.[0]?.senses?.length > 1 && !ordered[0].compound && !ordered[0].contraction) {
     if (matchSense(ordered[0].groups[0].senses, ordered[0].word, before, after, ordered[0].groups[0].pos, hasPos, year, spelled)) {
       ordered[0].matchedSense = true;
     }
@@ -794,7 +802,7 @@ export function lookup(spelled, opts = null) {
 
   // For books from 1930 or earlier, when Webster 1913's first sense genuinely differs from WordNet's, attach it as
   // `historical` on the primary WordNet entry so the reader sees the 1913 sense right under today's.
-  if (year != null && year <= 1930 && ordered.length > 1 && ordered[0].groups?.length) {
+  if (year != null && year <= 1930 && ordered.length > 1 && ordered[0].groups?.length && !ordered[0].contraction) {
     const primary = ordered[0];
     const { webster } = dict.meta.sources;
     const wbEntry = ordered.find((e) => e.source === webster.name && e.word.toLowerCase() === primary.word.toLowerCase())
