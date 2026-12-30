@@ -1,7 +1,7 @@
 // A scan is a picture of every page with the words a machine read off it underneath. Sizes in it are guesses and letters are
 // misread, so nothing here goes by size alone: a running head is known by standing where its neighbours stand and saying
 // nearly what they say, a chapter by its number in the row of numbers or by the heads that follow it.
-import { collapseProseWhitespace, romanToInt, wordNumberToInt } from './common.mjs';
+import { collapseProseWhitespace, romanToInt, wordNumberToInt, SCENE_BREAK_TEXT_RE } from './common.mjs';
 
 const median = (list) => { const s = list.slice().sort((a, b) => a - b); return s.length ? s[s.length >> 1] : 0; };
 const lettersOf = (text) => text.toLowerCase().replace(/[^\p{L}]+/gu, '');
@@ -327,9 +327,52 @@ export function readScan(pages, pdfLabels) {
     const best = [...said].sort((a, b) => b[1].n - a[1].n)[0];
     if (best && !borneOut && best[0] !== own && best[1].n >= 3 && best[1].n > (said.get(own)?.n || 0)) o.title = upperShare(o.title) >= 0.85 ? best[1].text.toUpperCase() : best[1].text;
   });
+// A normal word has at least 4 letters in ordinary case (lowercase, Title-case, or ALL-CAPS)
+// without a 3+-letter repeated smear like "mmmmm" or alternating OCR case like "JUyLhX".
+const CLEAN_WORD_RE = /^(?:\p{Lu}?\p{Ll}{3,}|\p{Lu}{4,}|\p{Lo}{2,})$/u;
+const hasCleanWord = (text, minWords = 1) => {
+  const words = text.split(/[\s.,;:'"“”‘’?!()[\]—–-]+/).filter(Boolean);
+  let count = 0;
+  for (const w of words) {
+    if (/(.)\1\1/u.test(w)) continue;
+    if (CLEAN_WORD_RE.test(w)) {
+      count++;
+      if (count >= minWords) return true;
+    }
+  }
+  return false;
+};
+
+// Unmistakable OCR debris from marbled endpapers, page stains, and blank leaves on scanned PDFs:
+// lone punctuation marks, repeated-letter smears ("mmuimmmmmimi"), caret/backslash gibberish
+// without any clean word ("/I'M. ^f\JUyLhX^id I", "r^Yf-i ''^n'"), or stray single letters on
+// an otherwise empty scanned leaf. Never drops scene breaks, headings, or real prose lines.
+function isScanNoiseLine(text, pageIsBare) {
+  const s = String(text || '').trim();
+  if (!s) return true;
+  if (SCENE_BREAK_TEXT_RE.test(s)) return false;
+  if (!/[\p{L}\p{N}]/u.test(s)) return s.length <= 12;
+  if (/(\p{L})\1{4,}/u.test(s) && !hasCleanWord(s, 1)) return true;
+  const stains = (s.match(/[\^\\•¬~`|<>}{_]/g) || []).length;
+  if ((stains >= 2 || (stains >= 1 && s.length <= 30 && /[\^\\]/.test(s))) && !hasCleanWord(s, 1)) return true;
+  if (pageIsBare && s.replace(/[\s'"`‘’.,-]+/g, '').length <= 2 && !/\d/.test(s)) return true;
+  return false;
+}
+
   const trusted = openings.filter((o) => o.chapter).length >= 2 ? openings : [];
   for (const o of trusted) for (const row of o.rows) for (const l of row.lines) l.opens = o;
   for (const o of openings) delete o.rows;
+
+  // Drop unmistakable OCR stain/endpaper debris on scanned leaves while keeping every heading and real line.
+  for (const page of pages) {
+    if (!page.lines.length) continue;
+    page.lines = page.lines.filter((l) => l.opens || l.scanLevel > 0 || l.table || !isScanNoiseLine(l.text, false));
+    if (!page.lines.length) continue;
+    const pageIsBare = page.lines.length <= 4 && !page.lines.some((l) => l.opens || l.scanLevel > 0 || hasCleanWord(l.text || '', 2));
+    if (pageIsBare) {
+      page.lines = page.lines.filter((l) => l.opens || l.scanLevel > 0 || l.table || !isScanNoiseLine(l.text, true));
+    }
+  }
   return trusted;
 }
 

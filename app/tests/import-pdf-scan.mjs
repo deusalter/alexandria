@@ -199,6 +199,23 @@ try {
     const { texts } = await read(scan(chapters(), { title: 'Set by Machine', picture: false }), 'machine.pdf');
     assert.ok(!texts.some((t) => t.label));
   });
+
+  await check('Pure-noise OCR gibberish on scanned endpapers and blank leaves is dropped without harming real prose', async () => {
+    const pages = [
+      [['mmuimmmmmimi', 120, 10, 60], ["r^Yf-i ''^n'", 140, 10, 60], ["\\ 'A", 160, 10, 60]],
+      [['i', 120, 10, 60], ["/I'M. ^f\\JUyLhX^id I", 140, 10, 60], ['L', 160, 10, 60]],
+      [...body(1, 90), ['!"', 290, 10, 60], ['* * *', 310, 10, 180], ['"Don\'t you know?" said he, with a deadl}^ look.', 330, 10, 60]],
+    ];
+    const { all } = await read(scan(pages, { title: 'Noisy Scan' }), 'noisy-scan.pdf');
+    assert.ok(!all.includes('mmuimmmmmimi'), 'repeated-letter smear dropped');
+    assert.ok(!all.includes('JUyLhX'), 'caret/backslash stain gibberish dropped');
+    assert.ok(!all.includes("r^Yf-i"), 'caret stain dropped');
+    assert.ok(!/(?:^|\n)L(?:\n|$)/.test(all), 'lone speck on blank leaf dropped');
+    assert.ok(!/(?:^|\n)!"(?:\n|$)/.test(all), 'lone punctuation debris dropped');
+    assert.ok(all.includes('* * *'), 'scene break preserved');
+    assert.ok(all.includes('deadl}^ look'), 'real dialogue with one minor OCR glitch preserved');
+    assert.ok(all.includes('Leaf 1 says that'), 'real prose preserved');
+  });
 } finally {
   await fs.rm(archive, { recursive: true, force: true });
 }
