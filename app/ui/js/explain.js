@@ -83,7 +83,19 @@ const paragraphs = (text) =>
     .filter(Boolean)
     .map((p) => h('p', { html: md(p).replace(/\n/g, '<br>') }));
 
-const firstWords = (text, n = 22) => lead(String(text || '').replace(/\s+/g, ' ').trim(), n).lead;
+const plainMarkdown = (text) =>
+  String(text || '')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/^\s*(?:(?:#{1,6}|[>*+-]|\d+\.)\s+)+/gm, '')
+    .replace(/(\*\*|__|~~)(.*?)\1/g, '$2')
+    .replace(/(`+)([^`]+)\1/g, '$2')
+    .replace(/(^|[^\w])(\*|_)([^*_\n]+)\2(?=$|[^\w])/g, '$1$3')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+const firstWords = (text, n = 22) => lead(plainMarkdown(text), n).lead;
 const cleanText = (s) => String(s || '').replace(/\u00ad/g, '');
 const normPassage = (s) => cleanText(s).replace(/\s+/g, ' ').trim();
 const shutName = (ref) => (ref.startsWith('note:') ? ref.slice(5).split('/').at(-1).replace(/\.md$/i, '') : A.get(ref) ? A.label(ref) : 'This');
