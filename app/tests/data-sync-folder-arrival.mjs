@@ -336,7 +336,7 @@ try {
     assert.equal(await isNoteAllowedForAgents(subHoldDir, 'Reading/Base.md'), true, 'existing sibling stays open');
 
     // Writing a new note or subfolder inside a held arriving subfolder must NOT release its hold
-    const subApi = makeClient(subSrv);
+    let subApi = makeClient(subSrv);
     const wroteInHeld = await subApi('POST', '/api/notes/file', {
       path: 'Reading/Incoming/LocalAdd.md',
       content: '# LocalAdd\n\nWritten while subfolder is still held.\n',
@@ -363,7 +363,7 @@ try {
     assert.ok(!mcpAfterRestart.text.includes('Incoming'), 'connector still hides held subfolder after restart');
 
     // 3b. A purely local settings change on this computer (creating an unrelated folder) must NOT release the hold
-    const subApi = makeClient(subSrv);
+    subApi = makeClient(subSrv);
     const unrelated = await subApi('POST', '/api/notes/folder', { path: 'UnrelatedLocal' });
     assert.equal(unrelated.status, 201);
     assert.equal(await isFolderAllowedForAgents(subHoldDir, 'UnrelatedLocal'), true, 'local folder opens immediately');
