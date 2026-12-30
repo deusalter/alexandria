@@ -58,7 +58,7 @@ import { createActionStreamSplitter } from './stream-splitter.mjs';
 import { wrote } from '../writers.mjs';
 import { projectRules, namedSkills } from './project-rules.mjs';
 import { buildConversationPrompt, buildQuickPrompt, buildCruxPrompt, buildExplainPrompt, givenAs, givenIn } from './prompt.mjs';
-import { answeredRoute, asksForAction, routeQuestion } from './route-model.mjs';
+import { answeredRoute, asksForAction, asksForRearrange, routeQuestion } from './route-model.mjs';
 import { sanitizeModelId } from './models.mjs';
 import {
   buildKnowsReceipt,
@@ -1584,7 +1584,6 @@ export async function runConversationTurn(
   const useQuickContext = isQuick;
   const knowsMode = explainSpec ? 'explain' : (isQuick ? 'quick' : (existingThread ? 'reply' : 'ask'));
   const effectiveEffort = (isQuick || (model === 'auto' && route?.effort === 'low')) ? 'low' : null;
-  const effectiveAllowRearrange = (explainSpec || isQuick) ? false : allowRearrange;
   const effectiveUseMcp = (explainSpec || isQuick) ? false : useMcp;
   const safeAnchor = resolvedAnchor ? await pointedAtNow(resolvedArchiveDir, resolvedAnchor) : null;
 
@@ -1659,6 +1658,7 @@ export async function runConversationTurn(
           otherQuestions: knowsCtx.otherQuestions.filter((q) => allowedRefs.has(q.ref)),
           chapterPlan: knowsCtx.chapterPlan && allowedRefs.has(knowsCtx.chapterPlan.ref) ? knowsCtx.chapterPlan : null,
           namedNotes: knowsCtx.namedNotes.filter((n) => allowedRefs.has(n.ref)),
+          rejectedChanges: (knowsCtx.rejectedChanges || []).filter((r) => allowedRefs.has(r.ref)),
         }
       : knowsCtx.isNote
         ? {
@@ -1722,6 +1722,14 @@ export async function runConversationTurn(
       ({ state: safeState, excluded: keptOfPage } = await stateForAgents(resolvedArchiveDir, nextState));
     }
   }
+
+  const writerPlainQuestion = Boolean(
+    !explainSpec && !isQuick &&
+    ((resolvedPlace === 'studio' && safeKnowsCtx?.isManuscript) ||
+      ((resolvedPlace === 'notes' || resolvedPlace === 'human-memory') && safeKnowsCtx?.isNote)) &&
+    !asksForRearrange(effectivePrompt)
+  );
+  const effectiveAllowRearrange = (explainSpec || isQuick || writerPlainQuestion) ? false : allowRearrange;
 
   // Build compact archive context if client advertises archive-ref rearranging verbs or needs lastOpen context on graph.
   let archiveContext = '';
