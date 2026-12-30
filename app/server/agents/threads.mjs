@@ -1738,14 +1738,14 @@ export async function runConversationTurn(
     Array.isArray(safeState?.supportedVerbs) &&
     safeState.supportedVerbs.some((v) => ARCHIVE_REF_VERBS.has(v));
   const needsGraphLastOpenContext = effectiveAllowRearrange && resolvedPlace === 'graph' && Boolean(safeState?.lastOpen);
-  if ((wantsFullRearrange && clientAdvertisesArchiveVerbs) || needsGraphLastOpenContext) {
+  if (clientAdvertisesArchiveVerbs || needsGraphLastOpenContext) {
     archiveContext = await buildArchivePromptContext(resolvedArchiveDir, {
       place: resolvedPlace,
       state: safeState,
       given: archiveLines,
       knowsCtx: safeKnowsCtx,
     });
-    if (wantsFullRearrange && clientAdvertisesArchiveVerbs && safeState.supportedVerbs.includes('draft.aim')) archiveContext = `${archiveContext}\nToday is ${dayOf(Date.now())}.`.trim();
+    if (clientAdvertisesArchiveVerbs && safeState.supportedVerbs.includes('draft.aim')) archiveContext = `${archiveContext}\nToday is ${dayOf(Date.now())}.`.trim();
   }
 
   if (existingThread && (replyToTurn || reusedPromptTurn)) {
