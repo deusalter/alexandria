@@ -14,6 +14,7 @@ import { settleDraft } from './chapters.mjs';
 import { listOfDraft } from './drafts.mjs';
 import { researchOf } from './research.mjs';
 import { copyIn } from './pages.mjs';
+import { joinArchiveMeta } from './archive-meta.mjs';
 
 const PATIENCE_MS = 10 * 60 * 1000;
 const OF_GIT = /\.conflict-\d{8}-\d{6}-git\.json$/;
@@ -25,15 +26,17 @@ const PLACES = [
   ['look', /^compositions\/([a-z0-9-]+)\.json$/],
   ['picture', /^compositions\/([a-z0-9-]+)\.jpg$/],
   ['draft', /^manuscripts\/(ms-[a-z0-9-]+)\/manuscript\.json$/i],
+  ['asked', /^manuscripts\/(ms-[a-z0-9-]+)\/asked\/(a-\d{4,})\.json$/i],
   ['morning', /^mornings\/(\d{4}-\d{2}-\d{2})\.json$/],
+  ['archive', /^(archive)\.json$/],
 ];
 /** What you and the app write in one file, and where both of two versions can stay. */
 const writtenOf = (rel) => listOfDraft(rel) || researchOf(rel);
 /** `{ kind, id }` of a file that an agent made, or that is settled as those are, or null. */
 export function madeOf(rel) {
   for (const [kind, place] of PLACES) {
-    const id = place.exec(rel)?.[1];
-    if (id) return { kind, id };
+    const m = place.exec(rel);
+    if (m) return kind === 'asked' ? { kind, id: m[2], msId: m[1] } : { kind, id: m[1] };
   }
   const its = writtenOf(rel);
   return its && { kind: 'written', id: its.id };
@@ -231,12 +234,75 @@ async function settleMorning(base, file, mine, theirs) {
   return true;
 }
 
+async function settleArchive(base, file, mine, theirs) {
+  const merged = mine ? joinArchiveMeta(mine, theirs) : theirs;
+  if (mine && JSON.stringify(merged) === JSON.stringify(mine)) return true;
+  if (mine) await copyToTrash(base, file);
+  await atomicWriteJson(file, merged);
+  return true;
+}
+
+const askedWho = (r) => (Array.isArray(r?.agents) ? r.agents.join('+') : String(r?.agent || ''));
+const askedRank = (r) => [
+  r?.state === 'undone' ? 3 : r?.state === 'done' ? 2 : r?.state === 'stopped' || r?.state === 'failed' ? 1 : 0,
+  (Array.isArray(r?.changes) ? r.changes.length : 0) + (Array.isArray(r?.pages) ? r.pages.length : 0) + (Array.isArray(r?.gone) ? r.gone.length : 0),
+  Number(r?.calls?.made) || 0,
+];
+const sameAsked = (a, b) =>
+  String(a?.ask ?? '') === String(b?.ask ?? '')
+  && askedWho(a) === askedWho(b)
+  && String(a?.started || '') === String(b?.started || '')
+  && JSON.stringify(a?.about || null) === JSON.stringify(b?.about || null);
+
+/** One asked record as two computers have it: the one that is further along, with seen flags from either. */
+export function oneAsked(a, b) {
+  const [x, y] = [askedRank(a), askedRank(b)];
+  const i = x.findIndex((n, k) => n !== y[k]);
+  const [first, second] = (i < 0 ? later(a, b) : x[i] > y[i]) ? [a, b] : [b, a];
+  const out = structuredClone(first);
+  if (second?.seen) out.seen = true;
+  const seenIds = new Set(
+    [...(Array.isArray(second?.changes) ? second.changes : []), ...(Array.isArray(second?.pages) ? second.pages : []), ...(Array.isArray(second?.gone) ? second.gone : [])]
+      .filter((e) => e?.seen && e?.id)
+      .map((e) => e.id)
+  );
+  if (seenIds.size) {
+    for (const list of [out.changes, out.pages, out.gone]) {
+      if (!Array.isArray(list)) continue;
+      for (const e of list) if (e?.id && seenIds.has(e.id)) e.seen = true;
+    }
+  }
+  return out;
+}
+
+async function settleAsked(base, file, mine, theirs, id, _copyName, msId) {
+  if (theirs.id !== id || (mine && mine.id !== id)) return false;
+  if ((await import('../team/asked.mjs')).isAskedRunning(base, msId, id)) return false;
+  if (!mine) {
+    await atomicWriteJson(file, theirs);
+    return true;
+  }
+  if (sameAsked(mine, theirs)) {
+    const both = oneAsked(mine, theirs);
+    if (JSON.stringify(both) === JSON.stringify(mine)) return true;
+    await copyToTrash(base, file);
+    await atomicWriteJson(file, both);
+    return true;
+  }
+  const other = otherId('a', [theirs.ask ?? null, askedWho(theirs), theirs.started || theirs.at || null, theirs.about || null]);
+  const named = { ...theirs, id: other };
+  const to = safeResolve(base, 'manuscripts', msId, 'asked', `${other}.json`);
+  const there = await readJsonIfExists(to, null);
+  await atomicWriteJson(to, (there && sameAsked(there, named) ? oneAsked(there, named) : named));
+  return true;
+}
+
 /**
  * Makes `rel` right when another computer's version of it lies in `copyAbs`, or git wrote both into it (`sides`, two
  * texts). True when it is done, false when it cannot be done now, null when it is nothing that is settled here.
  */
 export async function settleMade(base, rel, { copyAbs = null, sides = null }) {
-  const { kind, id } = madeOf(rel) || {};
+  const { kind, id, msId } = madeOf(rel) || {};
   if (!kind) return null;
   const file = safeResolve(base, ...rel.split('/'));
   if (kind === 'picture') { // it goes with its look, and is left alone until that is here, unless it is the same
@@ -248,6 +314,7 @@ export async function settleMade(base, rel, { copyAbs = null, sides = null }) {
   const inTurn = written
     ? (fn) => written.inTurn(base, fn)
     : kind === 'draft' ? (fn) => withManuscriptLock(base, id, fn)
+    : kind === 'asked' ? (fn) => withArchiveLock(base, `asked-${msId}`, fn)
     : (fn) => withArchiveLock(base, NUMBERED[kind] && kind !== 'discovery' ? NUMBERED[kind].folder : /^(?:discovery|settings)$/.test(kind) ? 'connections' : kind, fn);
   return inTurn(async () => {
     let mine, theirs;
@@ -265,8 +332,8 @@ export async function settleMade(base, rel, { copyAbs = null, sides = null }) {
       await atomicWriteJson(copyAbs, theirs);
       await atomicWriteJson(file, mine);
     }
-    const settle = NUMBERED[kind] ? (...all) => settleNumbered(kind, ...all) : { draft: settleDraft, look: settleLook, morning: settleMorning, settings: settleSettings }[kind];
-    if (written ? !(await settleWritten(base, file, mine, theirs, written)) : !(await settle(base, file, mine, theirs, id, path.basename(copyAbs)))) return Boolean(sides);
+    const settle = NUMBERED[kind] ? (...all) => settleNumbered(kind, ...all) : { draft: settleDraft, asked: settleAsked, look: settleLook, morning: settleMorning, settings: settleSettings, archive: settleArchive }[kind];
+    if (written ? !(await settleWritten(base, file, mine, theirs, written)) : !(await settle(base, file, mine, theirs, id, path.basename(copyAbs), msId))) return Boolean(sides);
     await moveToTrash(base, copyAbs);
     return true;
   });

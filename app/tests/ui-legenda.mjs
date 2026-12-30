@@ -37,5 +37,39 @@ await Promise.all([
     const p = await open('#library'), css = await p.evaluate(() => { const el = document.createElement('div'); el.innerHTML = '<div class="gloss mk-agent" data-agent="claude"><div class="gf label"><span class="mk-asked">Does he mean slowly?</span></div></div>'; document.getElementById('main').append(el); const s = getComputedStyle(el.querySelector('.mk-asked')); return [s.textTransform, s.letterSpacing, s.color === getComputedStyle(document.documentElement).getPropertyValue('--ink-you') || s.color]; });
     equal(css, ['none', 'normal', 'rgb(36, 56, 200)'], 'your words'); await p.context().close();
   }),
+  check('night sheets carry lighter stock with a veil behind Contents (none behind Type or Search) and primary actions use Admiralty blue', async () => {
+    const p = await open('#studio', 'night', { width: 1440, height: 900 });
+    await p.waitForSelector('.primary');
+    const act = await p.evaluate(() => {
+      const b = document.querySelector('.primary'), cs = getComputedStyle(b);
+      return { bg: cs.backgroundColor, fg: cs.color };
+    });
+    equal(act.bg, 'rgb(52, 71, 196)', 'Legenda night primary button uses Admiralty blue');
+    await p.evaluate(() => { location.hash = '#studio/ms-the-salt-road/01'; });
+    await p.waitForSelector('.writing-page .cm-content');
+    await p.keyboard.press('Alt+c');
+    await p.waitForSelector('.desk-panel:not([hidden])');
+    const sheet = await p.evaluate(() => {
+      const panel = document.querySelector('.desk-panel'), host = document.querySelector('.desk-host');
+      const pb = getComputedStyle(panel).backgroundColor, lb = getComputedStyle(document.documentElement).getPropertyValue('--leaf').trim();
+      const veil = getComputedStyle(host, '::after').backgroundColor;
+      return { pb, lb, veil };
+    });
+    equal(sheet.pb, 'rgb(33, 30, 40)', 'Legenda night sheet uses lighter carta-nera stock');
+    ok(sheet.veil && sheet.veil !== 'rgba(0, 0, 0, 0)' && sheet.veil !== 'transparent', `Contents veil missing: ${sheet.veil}`);
+    await p.keyboard.press('Escape');
+    await p.waitForSelector('.desk-panel', { state: 'hidden' });
+    await p.locator('.read-foot button:text-is("Type")').click();
+    await p.waitForSelector('.type-sheet:not([hidden]), .type-line:not([hidden])');
+    const typeVeil = await p.evaluate(() => getComputedStyle(document.querySelector('.desk-host'), '::after').backgroundColor);
+    ok(typeVeil === 'rgba(0, 0, 0, 0)' || typeVeil === 'transparent', `Type sheet must not cast a veil: ${typeVeil}`);
+    // Search sheet carries Legenda carta-nera sheet stock
+    await p.keyboard.press('Escape');
+    await p.keyboard.press('Control+k');
+    await p.waitForSelector('#finder:not([hidden]) .fi-sheet');
+    const searchBg = await p.evaluate(() => getComputedStyle(document.querySelector('#finder .fi-sheet')).backgroundColor);
+    equal(searchBg, 'rgb(33, 30, 40)', 'Legenda night Search sheet uses carta-nera stock');
+    await p.context().close();
+  }),
 ]);
 await t.finish();

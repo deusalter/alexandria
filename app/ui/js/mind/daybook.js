@@ -34,7 +34,8 @@ const kept = new Map();
 const inRow = new WeakMap(); // the row of a day whose box is open → what you write in it
 const place = id => '/api/memory/' + encodeURIComponent(id);
 const unsaved = k => k.text !== k.was || (k.busy && k.text !== k.sent); // words you took back while they are on their way are to go after them
-let grew = () => {}; // the days are open, and their edge is drawn again when one of them has more words or fewer
+const noop = () => {};
+let grew = noop; // the days are open, and their edge is drawn again when one of them has more words or fewer
 /** How much is written on a day of yours. */
 const length = id => {
   const k = kept.get(id), { text } = A.get(id) || {};
@@ -51,19 +52,23 @@ async function opened(id) {
 }
 function write(k, text) {
   k.text = text;
+  k.keepaliveSent = null;
   grew();
   clearTimeout(k.timer);
   k.timer = setTimeout(send, patience(k), k);
 }
-async function send(k) {
+async function send(k, opts = {}) {
   clearTimeout(k.timer);
   k.since = 0;
   if (k.busy || !unsaved(k)) return;
   k.busy = true;
   let again = 0;
   const text = (k.sent = k.text);
+  const payload = { body: text, was: k.was };
+  const ka = opts.keepalive && JSON.stringify(payload).length < 60000;
+  if (ka) k.keepaliveSent = text;
   try {
-    await api('PUT', place(k.id), { body: text, was: k.was });
+    await api('PUT', place(k.id), payload, ka ? { keepalive: true } : undefined);
     wroteIn({ day: k.id, date: (A.get(k.id) || {}).date || iso() }, k.was, text);
     k.was = text;
     k.late = false;
@@ -104,18 +109,23 @@ async function beside(k, gone) {
   return 0;
 }
 
-let fresh = null; // today before it has a file: { date, text, making, timer, since, late }
+let fresh = null; // today before it has a file: { date, text, key, making, timer, since, late }
+const freshKey = () => 'd-' + (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
 let cursor = null; // the address of the days whose empty box had the keyboard when they were taken down
 let waiting = null; // and of those where the caret stood at the end of today, and nothing had been done there yet
-async function begin() {
+async function begin(opts = {}) {
   const f = fresh;
   clearTimeout(f.timer);
   f.since = 0;
   if (f.making || f.id || !f.text.trim()) return;
   f.making = true;
+  f.key ||= freshKey();
   const text = (f.sent = f.text);
+  const payload = { date: f.date, title: longDate(f.date), body: text, clientKey: f.key };
+  const ka = opts.keepalive && JSON.stringify(payload).length < 60000;
+  if (ka) f.keepaliveSent = text;
   try {
-    const { entry } = await api('POST', '/api/memory', { date: f.date, title: longDate(f.date), body: text });
+    const { entry } = await api('POST', '/api/memory', payload, ka ? { keepalive: true } : undefined);
     wroteIn({ day: entry.id, date: f.date }, f.given || '', text);
     kept.set(entry.id, { id: entry.id, was: text, text });
     f.id = entry.id;
@@ -130,7 +140,7 @@ async function begin() {
   }
   f.making = false;
 }
-addEventListener('beforeunload', e => {
+function flushLeaving(e, { allowPrompt = false } = {}) {
   const last = (method, url, body) => {
     const small = JSON.stringify(body);
     if (small.length < 60000)
@@ -138,15 +148,33 @@ addEventListener('beforeunload', e => {
     return small.length < 60000;
   };
   let safe = true;
-  for (const k of new Set(kept.values()))
-    if (unsaved(k)) safe = last('PUT', place(k.id), { body: k.text, was: k.busy ? [k.was, k.sent] : k.was, beside: (A.get(k.id) || {}).date || iso() }) && !k.late && safe;
-  if (fresh && !fresh.id && (fresh.text.trim() || fresh.making)) // emptied while it is on its way, it would come back
-    safe =
-      !fresh.making &&
-      last('POST', '/api/memory', { date: fresh.date, title: longDate(fresh.date), body: fresh.text }) &&
-      !fresh.late &&
-      safe;
-  if (!safe) e.preventDefault();
+  for (const k of new Set(kept.values())) {
+    if (!unsaved(k)) continue;
+    if (k.keepaliveSent === k.text) continue;
+    clearTimeout(k.timer);
+    const ok = last('PUT', place(k.id), { body: k.text, was: k.busy ? [k.was, k.sent] : k.was, beside: (A.get(k.id) || {}).date || iso() });
+    if (ok) k.keepaliveSent = k.text;
+    safe = ok && !k.late && safe;
+  }
+  if (fresh && !fresh.id && (fresh.text.trim() || fresh.making)) { // emptied while it is on its way, it would come back
+    if (fresh.keepaliveSent !== fresh.text) {
+      clearTimeout(fresh.timer);
+      fresh.key ||= freshKey();
+      const ok = !fresh.making && last('POST', '/api/memory', { date: fresh.date, title: longDate(fresh.date), body: fresh.text, clientKey: fresh.key });
+      if (ok) fresh.keepaliveSent = fresh.text;
+      safe = ok && !fresh.late && safe;
+    }
+  }
+  if (allowPrompt && e && !safe) e.preventDefault();
+}
+addEventListener('beforeunload', e => flushLeaving(e, { allowPrompt: true }));
+addEventListener('pagehide', e => flushLeaving(e, { allowPrompt: false }));
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'hidden') return;
+  for (const k of new Set(kept.values())) {
+    if (unsaved(k) && !k.busy && k.keepaliveSent !== k.text) send(k, { keepalive: true });
+  }
+  if (fresh && !fresh.id && fresh.text.trim() && !fresh.making && fresh.keepaliveSent !== fresh.text) begin({ keepalive: true });
 });
 
 const loose = () => [...kept.values()].some(k => k.busy || unsaved(k)) || !!(fresh && !fresh.id && (fresh.text.trim() || fresh.making));
@@ -651,8 +679,8 @@ function writeToday(P, has) {
   const made = has || (fresh && fresh.id && fresh.date === today ? { id: fresh.id, date: today, title: longDate(today) } : null);
   const says = made && (kept.has(made.id) ? kept.get(made.id).text : ((A.get(made.id) || {}).text || []).join('\n'));
   if (made && says.trim()) return yours(P, made);
-  if (made) fresh = { date: today, text: '', id: made.id }; // everything in it was taken out again
-  fresh ||= { date: today, text: '' };
+  if (made) fresh = { date: today, text: '', id: made.id, key: freshKey() }; // everything in it was taken out again
+  fresh ||= { date: today, text: '', key: freshKey() };
   const f = fresh;
   const box = h('textarea', { class: 'mk-you db-write', rows: 1, placeholder: 'Write', 'aria-label': 'Today', 'data-kept': 'yes', spellcheck: 'true' });
   box.value = f.text || f.given || ''; // given: what a template wrote, kept in a file once you write on it
@@ -710,6 +738,7 @@ function writeToday(P, has) {
     grew();
     if (!f.id && text === f.given) return void (f.text = '');
     f.text = text;
+    f.keepaliveSent = null;
     if (f.id) {
       // The page was empty, so nothing has to be fetched first: what came into its file since then is not yours to replace.
       if (!kept.has(f.id)) kept.set(f.id, { id: f.id, was: '', text: '' });
@@ -774,11 +803,12 @@ function standAt(scroll, row) {
 }
 /* The closed book seen from the side: one line for each day you wrote, as long as what you wrote. Returns what draws it again. */
 function foreEdge(P, scroll, days) {
-  let first = null; // the newest day with a line
+  let first = null, lastH = -1; // the newest day with a line, and the last edge height drawn
   const to = row => (scroll.scrollTop = row === first ? 0 : row.offsetTop - 60),
     edge = h('div', { class: 'fe' }),
     draw = () => {
       if (!edge.isConnected) return;
+      lastH = edge.clientHeight;
       edge.replaceChildren();
       P.lines = [];
       const at = days.map(x => ({ ...x, size: x.size() })).filter(x => x.size); // a day with nothing on it yet has no line
@@ -865,7 +895,7 @@ function foreEdge(P, scroll, days) {
   });
   scroll.addEventListener('scroll', where, { passive: true });
   P.side.append(edge, tip);
-  const watch = new ResizeObserver(draw);
+  const watch = new ResizeObserver(() => { if (edge.clientHeight !== lastH) draw(); });
   watch.observe(edge);
   let soon = 0;
   const later = (grew = () => {
@@ -875,7 +905,7 @@ function foreEdge(P, scroll, days) {
   P.stop.push(() => {
     watch.disconnect();
     clearTimeout(soon);
-    if (grew === later) grew = () => {};
+    if (grew === later) grew = noop;
   });
   return draw;
 }

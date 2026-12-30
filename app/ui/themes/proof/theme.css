@@ -44,7 +44,7 @@ html[data-theme=proof] { font-synthesis: none; }
 /* keep every key glyph >= 10px and full contrast */
 html[data-theme=proof] .k { font-size: 1em; }
 
-/* the slug line — calm registration mark for the active place (no abrasive solid block) */
+/* the slug line â€” calm registration mark for the active place (no abrasive solid block) */
 /* drop the PROOF badge cleanly before tools condense to icons */
 
 /* place titles and headers */
@@ -97,7 +97,7 @@ html[data-theme=proof] .summon.answer[data-agent=codex] { border-top: 1px solid 
 html[data-theme=proof] .gloss[data-agent=antigravity],
 html[data-theme=proof] .summon.answer[data-agent=antigravity] { border-bottom: 2px dotted color-mix(in srgb, var(--a) 55%, transparent); }
 html[data-theme=proof] .mk-agent .label, html[data-theme=proof] .mk-agent .mk-name { color: var(--a); opacity: 1; }
-html[data-theme=proof] .mk-agent.mk-inferred:not(.thesis) .who::after { content: " · inferred"; }
+html[data-theme=proof] .mk-agent.mk-inferred:not(.thesis) .who::after { content: " Â· inferred"; }
 html[data-theme=proof] .mk-name[data-agent=claude] { color: var(--p-claude); }
 html[data-theme=proof] .mk-name[data-agent=codex] { color: var(--p-codex); }
 html[data-theme=proof] .mk-name[data-agent=antigravity] { color: var(--p-antigravity); }
@@ -212,8 +212,10 @@ html[data-theme=proof] .p-few .p-title { overflow-wrap: anywhere; hyphens: auto;
 html[data-theme=proof] .p-few .p-author { margin-top: calc(10 * var(--u)); font-size: var(--t-2); line-height: var(--l-2); }
 html[data-theme=proof] body:not([style*="--f-label"]) .p-few .p-author { font-size: var(--pf-t2, var(--t-2)); }
 .p-plate { flex: none; image-rendering: pixelated; } .p-words { min-width: 0; flex: 1; }
-.p-title { display: block; text-box: trim-start cap alphabetic; font-family: "Newsreader", serif; line-height: 1.1; text-wrap: balance; }
+.p-title { display: block; text-box: trim-start cap alphabetic; font-family: var(--f-display); line-height: 1.1; text-wrap: balance; }
 .p-author { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-top: calc(7 * var(--u)); font: 400 var(--t-1)/1.3 var(--f-label); font-size-adjust: .47; color: var(--ground-soft); overflow-wrap: anywhere; }
+.p-title[dir=rtl], .p-author[dir=rtl] { text-align: right; }
+.p-author:is(:lang(ar), :lang(fa), :lang(ur), :lang(ps), :lang(he), :lang(yi)) { font-family: var(--f-text); }
 html[data-theme=proof] .st-book:hover .p-title { color: var(--accent); }
 html[data-theme=proof] .st-book[aria-selected=true] .p-plate { outline: calc(3 * var(--u)) solid var(--s-claude); outline-offset: calc(3 * var(--u)); }
 html[data-theme=proof] .st-book[aria-selected=true] .p-title { color: var(--accent); text-decoration: underline; text-decoration-thickness: calc(2 * var(--u)); text-underline-offset: .18em; }
@@ -293,7 +295,7 @@ html[data-theme=proof] .book p.drop.own-letter::first-letter { color: transparen
 /* Departure Mono whole-device-pixel sizing (syncPixelType in theme.js): only when Proof's own Departure Mono is active,
    never under 13 px, font-size-adjust: none, and no transform blur on centered strips. */
 html[data-theme=proof] body:not([style*="--f-label"]) :is(
-  #head, #head .place, #head .tool, #stamp, #skip,
+  #head, #head .place, #head .rail-morning, #head .tool, #stamp, #skip,
   .read-foot button, .read-status, .p-author, .pn, .book .text-head .chap, .writing-page [data-label]::before,
   .label, .word:not(.lib-details, .lw-folder), .primary, .mbt.main, .live-action,
   .menu-list, .menu-list button, #hand, #toast,
@@ -313,17 +315,34 @@ html[data-theme=proof] body:not([style*="--f-label"]) :is(
   .type-line, .type-line button:where(:not(.faces *)), .pp-tabs button,
   .lib-by, .lib-of, .lib-trace, .lib-index button, .ocr-notice, .original button,
   .he :is(.hr, .hw, .ho), .hand-part, .pp-foot, .pp-end, .pp-acts, .selbar, .selbar button,
-  .qbox-kind, .set-by
+  .qbox-kind, .set-by, .nc-move-acts .mbt
 ) { font-size: var(--pf-t2, 13px); }
 
 html[data-theme=proof] body:not([style*="--f-label"]) :is(
   #head, #toast, .word:not(.lib-details, .lw-folder), .choice button, .modes, .set-sheet dd
 ) { font-size: var(--pf-t3, 15px); }
-html[data-theme=proof]:not([data-bar="0"], [data-bar="1"]) body:not([style*="--f-label"]) #head { font-size: var(--pf-t2, 13px); }
-html[data-theme=proof]:is([data-bar="5"], [data-bar="6"]) body:not([style*="--f-label"]) #head { font-size: var(--pf-t1, 13px); }
+html[data-theme=proof]:not([data-nav=left]):not([data-bar="0"], [data-bar="1"]) body:not([style*="--f-label"]) #head { font-size: var(--pf-t2, 13px); }
+html[data-theme=proof]:not([data-nav=left]):is([data-bar="5"], [data-bar="6"]) body:not([style*="--f-label"]) #head { font-size: var(--pf-t1, 13px); }
+html[data-theme=proof][data-nav=left] body:not([style*="--f-label"]) :is(#places .place, #places .rail-morning, #rail-here .rh-item) {
+  font-size: var(--pf-t2, 13px);
+  font-size-adjust: none;
+}
+html[data-theme=proof][data-nav=left] body:not([style*="--f-label"]) #tools .tool {
+  font-size: min(var(--pf-t2, 13px), 4.6cqi);
+  letter-spacing: 0;
+  font-size-adjust: none;
+}
+html[data-theme=proof][data-nav=left] body:not([style*="--f-label"]) #rail-here .rh-label {
+  font-size: var(--pf-t1, 13px);
+  font-size-adjust: none;
+}
 
 html[data-theme=proof] body:not([style*="--f-label"]) :is(.primary, .mbt.main, .live-action) {
   font-size: var(--pf-t4, 18px);
+}
+html[data-theme=proof] body:not([style*="--f-label"]) .nc-move-acts .mbt {
+  font-size-adjust: none;
+  font-size: var(--pf-t2, 13px);
 }
 
 html[data-theme=proof] body:not([style*="--f-label"]) .book .text-head .chap { font-size: var(--pf-rt3, 15px); }
@@ -333,3 +352,88 @@ html[data-theme=proof] body:not([style*="--f-label"]) .book .leaf-no { font-size
 /* Keep centered Departure Mono strips on whole pixels (avoid translateX(-50%) half-pixel blur). */
 html[data-theme=proof] :is(#toast, .type-line:not(.type-sheet)) { left: 0; right: 0; margin-inline: auto; --ov-base: none; }
 html[data-theme=proof] :is(#toast, .type-line:not(.type-sheet)):not(.ov) { transform: none; }
+
+/* Left navigation bar face (bar.js): press-sheet gripper margin & Bayer pen-blue wash. */
+html[data-nav="left"][data-theme=proof] #head {
+  background-color: var(--ground);
+  border-right: 1px solid var(--rule);
+  padding-right: calc(10 * var(--u));
+}
+html[data-nav="left"][data-theme=proof] #places :is(.place, .rail-morning) {
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  font-size: var(--t-2);
+}
+html[data-nav="left"][data-theme=proof] #places :is(.place, .rail-morning).here { color: var(--ink-you); background: transparent; }
+html[data-nav="left"][data-theme=proof][data-light=night] #places :is(.place, .rail-morning).here { color: #FFFFFF; }
+html[data-nav="left"][data-theme=proof] #places :is(.place, .rail-morning).here::after { display: none; }
+html[data-nav="left"][data-theme=proof] #rail-face canvas { display: block; image-rendering: pixelated; }
+html[data-nav="left"][data-theme=proof] #rail-here.is-notes .nc-foot { display: flex; flex-wrap: wrap; gap: 0 var(--s-3); margin-inline: 0; }
+html[data-nav="left"][data-theme=proof] #rail-here.is-notes .nc-foot .mbt { padding-inline: 0; }
+@media (forced-colors: active) {
+  html[data-nav="left"][data-theme=proof] #places :is(.place, .rail-morning).here::after { display: block; }
+}
+
+/* Search sheet: Proof sheet stock, cut edge, cobalt hover, and high-contrast match marks */
+html[data-theme=proof] #finder .fi-sheet {
+  --leaf: var(--pf-sheet);
+  background: var(--pf-sheet);
+  border: 1px solid var(--pf-edge);
+  box-shadow: 0 18px 48px var(--pf-shadow);
+}
+html[data-theme=proof] #finder .fi-hit:hover {
+  background: color-mix(in srgb, var(--p-you) 10%, transparent);
+}
+html[data-theme=proof] #finder :is(.fi-hit, .fi-see) mark {
+  background: color-mix(in srgb, var(--p-you) 16%, transparent);
+  color: var(--ink);
+}
+html[data-theme=proof][data-light=night] #finder :is(.fi-hit, .fi-see) mark {
+  background: color-mix(in srgb, var(--p-screen) 28%, transparent);
+  color: #F4F3EE;
+}
+
+/* Book details: focused passage framed as a press-proof slip with halftone screen edge */
+html[data-theme=proof] .page.library.book-sheet .bs-focus {
+  position: relative;
+  background: var(--pf-sheet);
+  border: 1px solid var(--pf-edge);
+  padding: calc(14 * var(--u)) calc(18 * var(--u)) calc(14 * var(--u)) calc(22 * var(--u));
+  box-shadow: 0 6px 20px color-mix(in srgb, var(--pf-shadow) 65%, transparent);
+}
+html[data-theme=proof] .page.library.book-sheet .bs-focus::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 5px;
+  background-color: var(--p-you);
+  -webkit-mask: radial-gradient(circle, #000 1.05px, transparent 1.25px) 0 0 / 3.5px 3.5px;
+  mask: radial-gradient(circle, #000 1.05px, transparent 1.25px) 0 0 / 3.5px 3.5px;
+  pointer-events: none;
+}
+
+/* Graph Find pill: Proof sheet stock with cut edge and crisp night placeholder contrast */
+html[data-theme=proof] .page.graph .gfoot {
+  background: color-mix(in srgb, var(--pf-sheet) 94%, transparent);
+  color: var(--ink);
+  border: 1px solid var(--pf-edge);
+  box-shadow: 0 6px 20px var(--pf-shadow);
+}
+html[data-theme=proof] .page.graph .gfoot .gfoot-find::placeholder {
+  color: var(--ink-soft);
+  opacity: 1;
+}
+html[data-theme=proof][data-light=night] .page.graph .gfoot .gfoot-find::placeholder {
+  color: color-mix(in srgb, var(--ink) 80%, var(--ink-soft));
+}
+
+/* Proof hover & active craft */
+html[data-theme=proof] .page.studio-table .tb-sheet:hover,
+html[data-theme=proof] .page.studio-table .tb-open-sheet:hover {
+  border-color: var(--p-you);
+}
+html[data-nav="left"][data-theme=proof] .rh-item.on::before {
+  background: var(--p-you);
+}

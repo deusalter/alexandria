@@ -1,6 +1,7 @@
 /* The Pharos (#pharos): full-bleed edge-to-edge opening scene and three hand-driven stations. */
-.page.pharos { position: fixed; inset: 0; z-index: 40; margin: 0; padding: 0; overflow: hidden; background: #040404; color: #f4ebd9; }
+.page.pharos { position: fixed; inset: 0; z-index: 40; margin: 0; padding: 0; overflow: hidden; overscroll-behavior: none; background: #040404; color: #f4ebd9; }
 .ph-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.page.pharos[data-station="0"] .ph-canvas, .page.pharos[data-station="4"] .ph-sunrise-canvas { cursor: pointer; }
 .ph-canvas[hidden], .page.pharos.is-setup .ph-canvas { display: none; }
 
 .ph-title {
@@ -24,6 +25,10 @@
 .ph-nav {
   position: absolute; right: max(22px, 2.2vw); bottom: max(18px, 2.2vh); z-index: 7;
   display: inline-flex; align-items: baseline; gap: 18px;
+}
+.ph-nav::before {
+  content: ""; position: absolute; inset: -16px -26px -18px -36px; z-index: -1; pointer-events: none;
+  background: radial-gradient(ellipse at 65% 65%, rgba(4, 3, 2, 0.72) 0%, rgba(4, 3, 2, 0.38) 54%, transparent 80%);
 }
 .ph-nav[hidden] { display: none; }
 
@@ -51,8 +56,23 @@ body.in-pharos #main,
 html[data-nav="left"] body.in-pharos #main { top: 0 !important; left: 0 !important; background: #040404; -webkit-mask: none !important; mask: none !important; }
 
 @keyframes ph-dawn-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes ph-rail-slide { from { opacity: 0; transform: translateX(-14px); } to { opacity: 1; transform: none; } }
+@keyframes ph-lib-emerge { from { opacity: 0.01; transform: translateY(14px); } to { opacity: 1; transform: none; } }
 body.pharos-arriving #head,
 body.pharos-arriving #main { animation: ph-dawn-in 420ms ease-out both; }
+body.pharos-rail-in #head { animation: ph-rail-slide 460ms cubic-bezier(0.22, 0.8, 0.32, 1) both; }
+body.pharos-into-library .page.library { animation: ph-lib-emerge 560ms cubic-bezier(0.22, 0.8, 0.32, 1) both; }
+.ph-handoff {
+  position: fixed; z-index: 33; pointer-events: none;
+  background-color: var(--ground);
+  background-image: radial-gradient(110% 240px at 56% 0%, rgba(242, 188, 114, 0.28) 0%, rgba(214, 128, 92, 0.10) 46%, transparent 78%);
+  opacity: 1; transform: none;
+  transition: opacity 520ms cubic-bezier(0.22, 0.8, 0.32, 1), transform 520ms cubic-bezier(0.22, 0.8, 0.32, 1);
+}
+html[data-light="night"] .ph-handoff {
+  background-image: radial-gradient(110% 240px at 56% 0%, rgba(232, 158, 92, 0.22) 0%, rgba(168, 86, 78, 0.09) 46%, transparent 78%);
+}
+.ph-handoff.is-lifting { opacity: 0; transform: translateY(-10px); }
 
 /* Stations stage */
 .ph-stage { position: absolute; inset: 0; z-index: 4; pointer-events: none; }
@@ -156,14 +176,32 @@ body.pharos-arriving #main { animation: ph-dawn-in 420ms ease-out both; }
 .ph-sky { position: absolute; inset: 0; pointer-events: none; }
 .ph-stone {
   position: absolute; transform: translate(-50%, -50%); display: inline-flex; flex-direction: column;
-  align-items: center; gap: 6px; padding: 4px 10px; border: 0; background: transparent;
+  align-items: center; gap: 5px; padding: 4px 10px; border: 0; background: transparent;
   color: rgba(244, 232, 206, 0.88); font-family: "Newsreader", Georgia, serif;
-  font-size: clamp(14.5px, 0.92vw, 16.5px); letter-spacing: 0.02em; line-height: 1.2; cursor: default; pointer-events: none;
+  font-size: clamp(14.5px, 0.92vw, 16.5px); letter-spacing: 0.02em; line-height: 1.2; cursor: pointer; pointer-events: auto;
+  transition: color 200ms ease;
 }
+.ph-stone:not(.is-lit):hover { color: #fff6e0; }
+.ph-stone:not(.is-lit):hover .ph-gem {
+  color: #ffe8b2;
+  transform: scale(1.08);
+  filter: drop-shadow(0 0 10px rgba(246, 212, 138, 0.45));
+}
+.ph-stone-author {
+  position: absolute; top: 100%; left: 50%; transform: translate(-50%, -2px);
+  font-style: italic; font-size: clamp(12px, 0.78vw, 13.5px); letter-spacing: 0.01em;
+  color: rgba(244, 226, 188, 0.78); white-space: nowrap;
+  opacity: 0; pointer-events: none;
+  text-shadow: 0 1px 10px rgba(4, 3, 2, 0.98);
+  transition: opacity 200ms ease, transform 200ms ease;
+}
+.ph-stone:not(.is-lit):hover .ph-stone-author { opacity: 1; transform: translate(-50%, 0); }
 .ph-gem {
-  position: relative; display: grid; place-items: center; width: 58px; height: 58px;
+  position: relative; display: grid; place-items: center;
+  width: clamp(44px, 5.4vh, 58px); height: clamp(44px, 5.4vh, 58px);
   color: rgba(246, 228, 188, 0.90);
   filter: drop-shadow(0 0 6px rgba(4, 3, 2, 0.85));
+  transition: transform 220ms ease, color 220ms ease, filter 220ms ease;
   animation: ph-twinkle 6.4s ease-in-out var(--twinkle, 0s) infinite;
 }
 .ph-star-svg { display: block; width: 100%; height: 100%; overflow: visible; }
@@ -174,12 +212,18 @@ body.pharos-arriving #main { animation: ph-dawn-in 420ms ease-out both; }
 .ph-stone-name { white-space: nowrap; text-shadow: 0 1px 10px rgba(4, 3, 2, 0.98), 0 0 18px rgba(4, 3, 2, 0.92); }
 .ph-stone.is-lit { pointer-events: auto; cursor: pointer; color: #fff8e6; z-index: 3; gap: 8px; }
 .ph-stone.is-lit .ph-gem {
-  width: 80px; height: 80px; color: #ffe6a6; opacity: 1;
+  width: clamp(62px, 7.6vh, 80px); height: clamp(62px, 7.6vh, 80px); color: #ffe6a6; opacity: 1;
   filter: drop-shadow(0 0 14px rgba(252, 214, 128, 0.72)) drop-shadow(0 0 36px rgba(244, 178, 76, 0.38));
   animation: ph-burn 3.4s ease-in-out infinite;
 }
 .ph-stone.is-lit .ph-st-orbit { transform-origin: 0 0; animation: ph-orbit 42s linear infinite; }
 .ph-stone.is-lit:hover .ph-gem { transform: scale(1.06); }
+.ph-stone.is-lit.is-beckon .ph-gem { animation: ph-beckon 620ms cubic-bezier(0.22, 0.8, 0.32, 1); }
+@keyframes ph-beckon {
+  0% { transform: scale(1); }
+  38% { transform: scale(1.18); filter: drop-shadow(0 0 22px rgba(255, 238, 174, 0.98)) drop-shadow(0 0 54px rgba(248, 198, 96, 0.68)); }
+  100% { transform: scale(1); }
+}
 @keyframes ph-orbit { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 @keyframes ph-burn {
   0%, 100% { filter: drop-shadow(0 0 10px rgba(252, 214, 128, 0.54)) drop-shadow(0 0 28px rgba(244, 178, 76, 0.28)); }
@@ -199,8 +243,8 @@ body.pharos-arriving #main { animation: ph-dawn-in 420ms ease-out both; }
 }
 
 .ph-stone-card {
-  position: absolute; left: 60%; top: 35%; transform: translateX(-50%); width: min(500px, 31vw); max-height: 26vh;
-  overflow-y: auto; padding: 17px 21px 15px;
+  position: absolute; left: 60%; top: 36%; transform: translateX(-50%); width: min(500px, 31vw); max-height: min(24.5vh, 236px);
+  display: flex; flex-direction: column; overflow: hidden; padding: 15px 20px 13px;
   background:
     radial-gradient(ellipse 90% 90% at 24% 18%, #fcf6e8 0%, #f3e9d2 62%, #e6d7b9 100%);
   color: #211b15; border-left: 3px solid #a93e19; pointer-events: auto; z-index: 4; box-sizing: border-box;
@@ -209,23 +253,28 @@ body.pharos-arriving #main { animation: ph-dawn-in 420ms ease-out both; }
     0 22px 58px rgba(0, 0, 0, 0.78), 0 0 56px rgba(246, 202, 118, 0.26);
   animation: ph-card-in 340ms cubic-bezier(0.22, 0.8, 0.32, 1) both;
 }
-.ph-stone-quote { margin: 0 0 14px; font-family: var(--f-text, "Newsreader", Georgia, serif); font-style: italic; font-size: clamp(16px, 1.04vw, 19px); line-height: 1.52; color: #1e1812; }
-.ph-stone-foot { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding-top: 10px; border-top: 1px solid rgba(143, 53, 22, 0.18); }
+.ph-stone-quote { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; margin: 0 0 10px; font-family: var(--f-text, "Newsreader", Georgia, serif); font-style: italic; font-size: clamp(15.5px, 1.02vw, 19px); line-height: 1.48; color: #1e1812; }
+.ph-stone-quote.is-more, .ph-sq-text.is-more {
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 26px), transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 26px), transparent 100%);
+}
+.ph-stone-foot { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 14px; padding-top: 8px; border-top: 1px solid rgba(143, 53, 22, 0.18); }
 .ph-stone-src { margin: 0; font-family: "Newsreader", Georgia, serif; font-style: italic; font-size: 14.5px; color: #6b5842; }
 .ph-card-next {
-  min-height: 32px; padding: 5px 2px; border: 0; border-bottom: 1.5px solid #8f3516;
-  background: transparent; color: #8f3516;
-  font-family: "Newsreader", Georgia, serif; font-style: italic; font-size: 16.5px; cursor: pointer;
-  transition: color 160ms ease, border-color 160ms ease;
+  min-height: 32px; padding: 5px 14px; border: 1px solid rgba(143, 53, 22, 0.58); border-radius: 2px;
+  background: rgba(143, 53, 22, 0.08); color: #7a2c11;
+  font-family: "Newsreader", Georgia, serif; font-style: italic; font-size: 16px; cursor: pointer;
+  transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease;
 }
 .ph-card-next::after { content: " \2192"; font-style: normal; }
-.ph-card-next:hover { color: #211b15; border-bottom-color: #211b15; }
+.ph-card-next:hover { background: #8f3516; border-color: #8f3516; color: #fcf6e8; }
 
 /* Station 3: Empty writing sheet beside the lit marked paper card */
-.ph-s3 { align-items: flex-end; justify-content: center; padding: 6vh 6vw 11vh 33vw; box-sizing: border-box; }
+.ph-s3 { align-items: flex-start; justify-content: center; padding: 6vh 6vw 11vh 33vw; box-sizing: border-box; }
 .ph-desk {
   pointer-events: auto; display: grid; grid-template-columns: minmax(0, 1.42fr) minmax(220px, 0.64fr);
   gap: clamp(22px, 2.4vw, 36px); align-items: start; width: min(1240px, 59vw);
+  transition: width 320ms cubic-bezier(0.22, 0.8, 0.32, 1);
 }
 .ph-desk.is-quoted { grid-template-columns: minmax(0, 1fr); width: min(920px, 48vw); }
 .ph-sheet {
@@ -246,15 +295,18 @@ body.pharos-arriving #main { animation: ph-dawn-in 420ms ease-out both; }
     inset 0 0 0 1px rgba(143, 53, 22, 0.16);
 }
 .ph-sheet-quote {
-  flex: 0 1 auto; max-height: min(26vh, 175px); overflow-y: auto; scrollbar-width: thin;
+  flex: 0 1 auto; display: flex; flex-direction: column; overflow: hidden;
   margin: 0 0 14px; padding: 2px 6px 2px 16px; border-left: 2px solid rgba(169, 62, 25, 0.56);
   font-family: var(--f-text, "Newsreader", Georgia, serif); color: #261f18;
-  animation: ph-quote-arrive 260ms ease-out;
+  animation: ph-quote-arrive 320ms cubic-bezier(0.22, 0.8, 0.32, 1);
 }
-@keyframes ph-quote-arrive { from { opacity: 0; transform: translateX(18px); } to { opacity: 1; transform: none; } }
+@keyframes ph-quote-arrive { from { opacity: 0; transform: translateX(36px); } to { opacity: 1; transform: none; } }
 .ph-sheet-quote[hidden] { display: none; }
-.ph-sq-text { margin: 0 0 6px; font-style: italic; font-size: clamp(15.5px, 1.05vw, 20px); line-height: 1.5; }
-.ph-sq-foot { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.ph-sq-text {
+  flex: 0 1 auto; max-height: min(24vh, 215px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+  margin: 0 0 6px; font-style: italic; font-size: clamp(15.5px, 1.05vw, 20px); line-height: 1.5;
+}
+.ph-sq-foot { flex: none; display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .ph-sq-src { margin: 0; font-size: clamp(14px, 0.9vw, 16px); color: #6b5842; }
 .ph-unquote-btn {
   padding: 2px 0; border: 0; background: transparent; color: #7a5c40;
@@ -267,20 +319,21 @@ body.pharos-arriving #main { animation: ph-dawn-in 420ms ease-out both; }
   color: #1e1914; font-family: var(--f-you, "Newsreader", Georgia, serif);
   font-size: clamp(17px, 1.18vw, 22px); line-height: 1.6; caret-color: #a93e19;
 }
+.ph-editor::placeholder { color: rgba(107, 88, 66, 0.54); font-style: italic; }
 @media (forced-colors: none) {
   .page.pharos .ph-editor:is(:focus, :focus-visible) { outline: none !important; box-shadow: none !important; }
 }
 .ph-sheet-foot { flex: 0 0 auto; display: flex; align-items: center; justify-content: flex-end; gap: 16px; padding-top: 12px; border-top: 1px solid rgba(143, 53, 22, 0.18); }
 .ph-save-err { margin: 0 auto 0 0; font-family: "Newsreader", Georgia, serif; font-size: 15px; color: #9c2b12; }
 .ph-continue {
-  min-height: 36px; padding: 6px 2px; border: 0; border-bottom: 1.5px solid #8f3516;
-  background: transparent; color: #8f3516;
-  font-family: "Newsreader", Georgia, serif; font-style: italic; font-size: 18px; cursor: pointer;
-  transition: color 160ms ease, border-color 160ms ease;
+  min-height: 36px; padding: 6px 18px; border: 1px solid rgba(143, 53, 22, 0.58); border-radius: 2px;
+  background: rgba(143, 53, 22, 0.08); color: #7a2c11;
+  font-family: "Newsreader", Georgia, serif; font-style: italic; font-size: 17.5px; cursor: pointer;
+  transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease;
 }
 .ph-continue::after { content: " \2192"; font-style: normal; }
-.ph-continue.is-ready { color: #a93e19; border-bottom-color: #a93e19; border-bottom-width: 2px; }
-.ph-continue:hover { color: #1f1a15; border-bottom-color: #1f1a15; }
+.ph-continue.is-ready { background: #8f3516; border-color: #8f3516; color: #fcf6e8; }
+.ph-continue:hover { background: #732910; border-color: #732910; color: #fcf6e8; }
 .ph-continue:disabled { opacity: 0.55; cursor: wait; }
 
 .ph-carry {
@@ -319,23 +372,32 @@ body.pharos-arriving #main { animation: ph-dawn-in 420ms ease-out both; }
 }
 
 /* Sunrise & "Make it yours" setup page */
-.ph-sunrise { position: absolute; inset: 0; z-index: 5; animation: ph-in 650ms ease-out; }
+.ph-sunrise { position: absolute; inset: 0; z-index: 5; animation: ph-in 650ms ease-out; transition: opacity 460ms ease-out; }
+.ph-sunrise.is-fading { opacity: 0; pointer-events: none; z-index: 42; position: fixed; }
+.page.pharos:not(.is-setup) > .ph-setup {
+  position: absolute; inset: 0; z-index: 1; visibility: hidden; opacity: 0; pointer-events: none;
+}
 .ph-sunrise-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .ph-sunrise-next {
-  position: absolute; left: 58%; bottom: clamp(28px, 4.6vh, 58px); transform: translateX(-50%); z-index: 7; min-height: 38px;
-  padding: 6px 6px; border: 0; background: transparent; color: rgba(252, 244, 224, 0.95);
-  font-family: "Newsreader", Georgia, serif; font-style: italic; font-size: clamp(21px, 1.55vw, 29px); line-height: 1.25; cursor: pointer;
-  border-bottom: 1px solid rgba(252, 240, 214, 0.56);
-  text-shadow: 0 2px 18px rgba(8, 6, 10, 0.94), 0 0 24px rgba(248, 202, 134, 0.28);
-  transition: color 160ms ease, border-color 160ms ease;
+  position: absolute; left: 58%; bottom: clamp(28px, 4.6vh, 58px); transform: translateX(-50%); z-index: 7; min-height: 40px;
+  padding: 8px 24px; border: 1px solid rgba(252, 240, 214, 0.56); border-radius: 2px;
+  background: rgba(14, 10, 16, 0.58); color: rgba(255, 248, 232, 0.96);
+  font-family: "Newsreader", Georgia, serif; font-style: italic; font-size: clamp(19px, 1.35vw, 25px); line-height: 1.25; cursor: pointer;
+  box-shadow: 0 8px 28px rgba(4, 3, 6, 0.52);
+  text-shadow: 0 1px 10px rgba(8, 6, 10, 0.85);
+  transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease;
+}
+.ph-sunrise-next::before {
+  content: ""; position: absolute; inset: -16px -36px -18px -36px; z-index: -1; pointer-events: none;
+  background: radial-gradient(ellipse at 50% 54%, rgba(12, 8, 12, 0.52) 0%, rgba(12, 8, 12, 0.20) 55%, transparent 80%);
 }
 .ph-sunrise-next::after { content: " \2192"; font-style: normal; }
-.ph-sunrise-next:hover { color: #fffaf0; border-bottom-color: rgba(255, 250, 240, 0.92); }
+.ph-sunrise-next:hover { background: rgba(28, 19, 24, 0.78); color: #fffaf0; border-color: rgba(255, 244, 218, 0.92); }
 @media (max-width: 760px) { .ph-sunrise-next { left: 50%; bottom: 56px; font-size: 20px; } }
 @media (forced-colors: none) { .page.pharos .ph-sunrise-next:focus-visible { outline: none !important; box-shadow: 0 2px 0 #f4cf86 !important; } }
 
 .page.pharos.is-setup {
-  position: static; inset: auto; z-index: auto; overflow-y: auto; height: 100%;
+  position: static; inset: auto; z-index: auto; overflow-y: auto; overscroll-behavior: contain; height: 100%;
   background-color: var(--ground);
   background-image: radial-gradient(110% 210px at 58% 0%, rgba(242, 188, 114, 0.22) 0%, rgba(214, 128, 92, 0.08) 44%, transparent 74%);
   color: var(--ground-ink, var(--ink));
@@ -390,9 +452,16 @@ html[data-nav="left"] .ph-setup {
 }
 .ph-band[hidden] { display: none; }
 .ph-band-label { font-style: italic; font-size: clamp(16px, 1.05vw, 20px); color: var(--ground-soft, var(--ink-soft)); padding-top: 2px; }
+.ph-looks-label { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.ph-looks-more {
+  font-style: normal; font-family: var(--f-label, var(--f-text, "Newsreader", Georgia, serif));
+  font-size: var(--t-2, 14px); color: var(--ground-soft, var(--ink-soft));
+  text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 1px;
+}
+.ph-looks-more:hover { color: var(--ground-ink, var(--ink)); }
 .ph-sources { display: flex; flex-direction: column; }
 .ph-sources-list { display: flex; flex-direction: column; }
-.ph-sources-list.is-open { max-height: min(10.5vh, 80px); overflow-y: auto; scrollbar-width: thin; padding-right: 4px; }
+.ph-sources-list.is-open { max-height: min(10.5vh, 80px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding-right: 4px; }
 @media (min-height: 900px) { .ph-sources-list.is-open { max-height: min(15vh, 132px); } }
 .ph-source-row {
   display: flex; align-items: baseline; justify-content: space-between; gap: 16px;
@@ -508,24 +577,47 @@ html[data-nav="left"] .ph-setup {
 }
 
 @media (max-height: 860px) {
-  .ph-setup, html[data-nav="left"] .ph-setup { padding: 12px clamp(24px, 3.2vw, 60px) 14px; min-height: 0; }
-  .ph-setup-head { margin-bottom: 8px; }
-  .ph-band { padding: 7px 0; }
+  .ph-setup, html[data-nav="left"] .ph-setup { padding: 16px clamp(24px, 3.2vw, 60px) 18px; min-height: 100%; }
+  .ph-setup-head { margin-bottom: 10px; }
+  .ph-band { padding: 9px 0; }
   .ph-source-row { padding: 3px 0 4px; }
   .ph-source-other { padding-top: 5px; }
   .ph-sources-list.is-open { max-height: 68px; }
-  .ph-looks { gap: 10px 18px; }
-  .ph-win-view { aspect-ratio: 16 / 8.2; }
-  .ph-setup-foot { padding: 10px 0 2px; }
+  .ph-looks { gap: 12px 20px; }
+  .ph-win-view { aspect-ratio: 16 / 8.8; }
+  .ph-setup-foot { padding: 12px 0 4px; }
 }
 
 @media (max-width: 760px) {
   .ph-band { grid-template-columns: 1fr; gap: 8px; }
+  .ph-looks-label { flex-direction: row; align-items: baseline; justify-content: space-between; }
   .ph-looks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
+/* macOS desktop (hiddenInset traffic lights at x: 20..72, y: 26..38): clear traffic lights and keep top sky draggable. */
+html.desktop-mac:not(.desktop-fullscreen) .ph-back {
+  left: max(92px, 2.2vw); top: 14px; -webkit-app-region: no-drag;
+}
+html.desktop-mac:not(.desktop-fullscreen) .ph-nav,
+html.desktop-mac:not(.desktop-fullscreen) .ph-skip,
+html.desktop-mac:not(.desktop-fullscreen) .ph-leave {
+  -webkit-app-region: no-drag;
+}
+html.desktop-mac:not(.desktop-fullscreen) body.in-pharos .page.pharos::before {
+  content: ""; position: absolute; top: 0; left: 84px; right: 0; height: 36px; z-index: 6;
+  -webkit-app-region: drag;
+}
+html.desktop-mac:not(.desktop-fullscreen)[data-nav="left"]:not([data-rail-folded="true"], [data-rail-peek="true"]) .ph-setup {
+  padding-top: max(46px, calc(clamp(14px, 2.1vh, 26px) + 24px));
+}
+html.desktop-mac:not(.desktop-fullscreen)[data-nav="left"]:is([data-rail-folded="true"], [data-rail-peek="true"]) .ph-setup {
+  min-height: 100%;
+  padding-top: clamp(10px, 1.4vh, 18px);
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .ph-station, .ph-stone-card, .ph-gem, .ph-stone.is-lit .ph-gem, .ph-stone.is-lit .ph-st-orbit, .ph-sheet-quote, .ph-sunrise,
-  body.pharos-arriving #head, body.pharos-arriving #main { animation: none; }
-  .ph-s1, .ph-spark, .ph-win-frame { transition: none; }
+  .ph-station, .ph-stone-card, .ph-gem, .ph-stone.is-lit .ph-gem, .ph-stone.is-lit .ph-st-orbit, .ph-stone.is-lit.is-beckon .ph-gem,
+  .ph-sheet-quote, .ph-sunrise,
+  body.pharos-arriving #head, body.pharos-arriving #main, body.pharos-rail-in #head, body.pharos-into-library .page.library { animation: none; }
+  .ph-s1, .ph-spark, .ph-win-frame, .ph-desk, .ph-stone, .ph-stone-author, .ph-sunrise, .ph-handoff { transition: none; }
 }

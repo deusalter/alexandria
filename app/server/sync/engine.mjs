@@ -26,12 +26,15 @@ import {
   classifyArchiveFile,
   detectCloudPlaceholder,
   detectGitConflictMarkers,
+  isStructuredArchiveDir,
   isSyncTempFile,
   normalizeNfcPath,
   parseConflictFilename,
+  unwrapConflictFilename,
 } from './names.mjs';
 import { madeOf, settleMade } from './made.mjs';
-import { copyIn, copyOfNote } from './pages.mjs';
+import { copyIn, copyOfNote, knownComputerNames } from './pages.mjs';
+import { knownIndexedNotePaths } from '../notes/index-db.mjs';
 import {
   mergeGitConflictedJsonl,
   mergeJsonlContent,
@@ -40,6 +43,10 @@ import {
 } from './merge.mjs';
 import { removedFrom } from './removed.mjs';
 import { RULES_REL, settleRules } from './rules.mjs';
+import { ARCHIVE_META_REL, initArchiveSettingsMark, localMarkerKey } from './archive-meta.mjs';
+import { initKnownFolders, isFileHeldArrived, noteOwnAppFile } from './folder-arrival.mjs';
+import { clearSyncInstance, noteSyncInstance } from './shared.mjs';
+import { ensureSharedNotesClosedOnce } from '../notes/privacy.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { rulesChanged } from '../memory/rules-changed.mjs';
 
@@ -341,6 +348,7 @@ export async function writePeerHeartbeat(
   const payload = {
     instanceId,
     machineId,
+    computer: localMarkerKey(archiveDir),
     platform: process.platform,
     pid,
     startedAt: startedAt || nowIso,
@@ -508,6 +516,10 @@ export async function reconcileSyncArchive(
   }
 
   const visitedDirMtimes = new Map();
+  let peerMachines = null;
+  const getPeerMachines = async () => (peerMachines ||= await knownComputerNames(base));
+  let seenNotes = null;
+  const getSeenNotes = () => (seenNotes ??= knownIndexedNotePaths(base));
   const conflictFileStats = new Map();
 
   const conflicts = [];
@@ -649,10 +661,17 @@ export async function reconcileSyncArchive(
       const info = await inspectFileIntegrity(abs, name, stat);
       return { stat, info };
     }
+    const knownHosts = notes ? await getPeerMachines() : null;
     for (let i = 0; i < fileEntries.length; i++) {
       if (notes && i % batch === 0) {
         const group = fileEntries.slice(i, i + batch);
-        inspected = group.some(e => copyOfNote(e.name, siblingFileNames)) ? null : await Promise.all(group.map(inspectNote));
+        // Fast path skips full sync parse only when no file in the group even looks like a copy.
+        const maybeCopyInGroup = (e) => {
+          if (copyOfNote(e.name, siblingFileNames)) return true;
+          const maybe = parseConflictFilename(e.name, siblingFileNames, { allowAmbiguous: true, knownHosts });
+          return Boolean(maybe && maybe.matchedSibling && maybe.provider === 'onedrive' && maybe.device);
+        };
+        inspected = group.some(maybeCopyInGroup) ? null : await Promise.all(group.map(inspectNote));
       }
       const entry = fileEntries[i], early = inspected?.[i % batch];
       await maybeYieldSlice();
@@ -668,7 +687,7 @@ export async function reconcileSyncArchive(
           !name.startsWith('.') &&
           !isSyncTempFile(name) &&
           !collisionSecondaryNames.has(name) &&
-          parseConflictFilename(name, siblingFileNames, { allowAmbiguous: true });
+          parseConflictFilename(name, siblingFileNames, { allowAmbiguous: true, knownHosts: await getPeerMachines() });
         if (!namePlaceholder && !nameConflict) {
           if (!name.startsWith('.') && !isSyncTempFile(name)) {
             const portableProblems = checkPortableFilename(name);
@@ -689,6 +708,7 @@ export async function reconcileSyncArchive(
           relPath,
           originalRelPath,
           provider: placeholder.provider,
+          openRoute: classifyArchiveFile(originalRelPath).openRoute,
         });
         continue;
       }
@@ -703,7 +723,28 @@ export async function reconcileSyncArchive(
 
       if (collisionSecondaryNames.has(name)) continue;
 
-      const parsedConflict = inspected ? null : await copyIn(relPrefix, dirAbs, name, siblingFileNames);
+      const peersNow = await getPeerMachines();
+      let parsedConflict = inspected ? null : await copyIn(relPrefix, dirAbs, name, siblingFileNames, {
+        archiveDir: base,
+        peers: peersNow,
+        seenNotes: `${relPrefix}/`.startsWith('memory/notes/') ? getSeenNotes() : null,
+      });
+      // Unwrap chained copies ("copy of a copy") back to the root file for auto-mergeable archive files
+      // (rules, archive metadata, state.json, and append-only JSONL lists).
+      if (!inspected && isStructuredArchiveDir(relPrefix)) {
+        const rootUnwrapped = unwrapConflictFilename(name, siblingFileNames, { allowAmbiguous: true, knownHosts: peersNow });
+        if (rootUnwrapped) {
+          const rootName = rootUnwrapped.matchedSibling || rootUnwrapped.originalName;
+          const rootRel = relPrefix ? `${relPrefix}/${rootName}` : rootName;
+          const rootCls = classifyArchiveFile(rootRel);
+          const isAutoRoot =
+            rootRel === RULES_REL ||
+            rootRel === ARCHIVE_META_REL ||
+            rootCls.domain === 'state' ||
+            rootCls.isAppendOnlyJsonl;
+          if (isAutoRoot) parsedConflict = rootUnwrapped;
+        }
+      }
       if (parsedConflict) {
         const primaryName = parsedConflict.matchedSibling || parsedConflict.originalName;
         const primaryRel = relPrefix ? `${relPrefix}/${primaryName}` : primaryName;
@@ -957,6 +998,9 @@ export async function reconcileSyncArchive(
   }
 
   conflicts.sort((a, b) => a.relPath.localeCompare(b.relPath, 'en') || a.id.localeCompare(b.id, 'en'));
+
+  await initKnownFolders(base).catch(() => {});
+  await ensureSharedNotesClosedOnce(base).catch(() => false);
 
   const state = syncMonitors.get(archiveKey(base));
   const peers = await listActivePeers(base, {
@@ -1417,6 +1461,14 @@ async function settleConflict(base, item, body, choice) {
     }
   }
 
+  if (createdPath && createdPath.startsWith('memory/notes/')) {
+    const srcNoteRel = detail.relPath.startsWith('memory/notes/') ? detail.relPath.slice('memory/notes/'.length) : '';
+    const heldSrc = srcNoteRel ? await isFileHeldArrived(base, srcNoteRel).catch(() => false) : false;
+    if (!heldSrc) {
+      await noteOwnAppFile(base, createdPath.slice('memory/notes/'.length)).catch(() => {});
+    }
+  }
+
   invalidateSyncCache(base);
   const after = await reconcileSyncArchive(base, { autoMerge: false, cleanCache: false, force: true });
   return {
@@ -1485,6 +1537,13 @@ export async function saveConflictCopy(archiveDir, { relPath, text, label = null
   const conflictAbs = path.join(dirAbs, conflictName);
   await atomicWriteFile(conflictAbs, text, 'utf8');
   const otherRelPath = path.relative(base, conflictAbs).replace(/\\/g, '/');
+  if (otherRelPath.startsWith('memory/notes/')) {
+    const srcNoteRel = cleanRel.startsWith('memory/notes/') ? cleanRel.slice('memory/notes/'.length) : '';
+    const heldSrc = srcNoteRel ? await isFileHeldArrived(base, srcNoteRel).catch(() => false) : false;
+    if (!heldSrc) {
+      await noteOwnAppFile(base, otherRelPath.slice('memory/notes/'.length)).catch(() => {});
+    }
+  }
 
   invalidateSyncCache(base);
   const { conflicts } = await reconcileSyncArchive(base, { autoMerge: false, cleanCache: false, force: true });
@@ -1531,9 +1590,13 @@ export function startSyncMonitor(
     onRetryComplete,
   };
   syncMonitors.set(key, state);
+  noteSyncInstance(base, instanceId, PROCESS_MACHINE_ID);
 
   state.readyPromise = ensureCacheSyncProtection(base)
     .then(() => writePeerHeartbeat(base, { instanceId, startedAt }))
+    .then(() => initArchiveSettingsMark(base))
+    .then(() => initKnownFolders(base))
+    .then(() => ensureSharedNotesClosedOnce(base))
     .catch(() => {});
 
   // Defer background reconciliation well past cold startup so cold indexing and initial
@@ -1586,6 +1649,7 @@ export async function stopSyncMonitor(archiveDir) {
     state.retryTimer = null;
   }
   syncMonitors.delete(key);
+  clearSyncInstance(base, state.instanceId);
   archiveFileCheckCaches.delete(key);
   await Promise.all([state.readyPromise, state.saying]);
   await removePeerHeartbeat(base, { instanceId: state.instanceId });

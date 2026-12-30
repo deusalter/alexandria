@@ -15,6 +15,7 @@ import { checkChapter, mendPair } from './chapter-notes.mjs';
 import { forgetBylines } from '../connections/margin.mjs';
 import { roomOf } from '../agents/errands.mjs';
 import { notifyArchiveChanged, tellOfFiles } from '../archive.mjs';
+import { registerArchiveHook } from '../runtime-hooks.mjs';
 import { enterArchiveRequest } from '../archive-gate.mjs';
 import { atomicWriteJson, copyToTrash, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
@@ -24,6 +25,7 @@ import { addSuggestions, listSuggestions, placeSuggestions, settleSuggestions } 
 import { createNamedVersion, deriveOrderFromMeta } from '../manuscripts/versions.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { filterOutboundItems, listOutbound, previewOutbound, recordOutbound } from '../memory/privacy.mjs';
+import { SETTINGS_ARRIVING_MESSAGE, settingsPending } from '../sync/archive-meta.mjs';
 import { castFor } from '../people/index.mjs';
 import { listDisagreements } from '../people/disagree.mjs';
 import { isNoteAllowedForAgents } from '../notes/privacy.mjs';
@@ -110,6 +112,7 @@ function following(text, prior) {
 
 async function prepared(archiveDir, ms, body, looking = false, previous = null) {
   const agents = Array.isArray(body?.agents) ? [...new Set(body.agents.map(normalizeAgentId))] : null, agent = agents ? agents[0] : normalizeAgentId(body?.agent); if (agents ? !agents.length || agents.includes(null) : !agent && !(looking && !body?.agent)) throw httpError(400, 'Invalid agent. Expected claude, codex, or antigravity.');
+  if (await settingsPending(archiveDir).catch(() => true)) throw httpError(403, SETTINGS_ARRIVING_MESSAGE);
   const novel = await novelOf(archiveDir, ms), about = pointed(body.about), reach = await workReach(archiveDir, novel, about); for (const a of agents || (agent ? [agent] : [])) await assertAgentAllowedOnArchive(archiveDir, a);
   if (!reach.chapters.some((c) => c.open) && (reach.chapters.length || (await filterOutboundItems(archiveDir, [{ ref: ms, manuscriptId: ms, kind: 'manuscript', text: '' }])).excluded.length)) throw httpError(403, 'This novel is marked never to be sent to agents.');
   if (about.n !== undefined) { const c = reach.chapters.find((x) => x.n === about.n); if (!c) throw httpError(404, 'That chapter is not in the manuscript.'); if (!c.open) throw httpError(403, 'This chapter is marked never to be sent to agents.');
@@ -250,6 +253,7 @@ function promptFor(r, reach, novel, { text, nonce, earlier, given = [], meant = 
 const works = new Map();       // archive -> { closing, at: Map(ms/id -> { controller, done }), begins: Set(ms/id) }
 const theirs = (archiveDir) => { const key = path.resolve(archiveDir); if (!works.has(key)) works.set(key, { closing: false, at: new Map(), begins: new Set() }); return works.get(key); };
 const ours = (archiveDir, ms, id) => theirs(archiveDir).at.get(`${ms}/${id}`);
+export const isAskedRunning = (archiveDir, ms, id) => Boolean(ours(archiveDir, ms, id));
 
 /** What agents may read of this novel now, and the gate for all that was said before. */
 async function gateNow(archiveDir, ms, novel, reach) {
@@ -592,3 +596,4 @@ export async function goOnAsked(archiveDir, ms, id) { const r = await getAsked(a
 /** When the app closes: the agents' processes end. */
 export async function closeAsked(archiveDir) { const room = theirs(archiveDir); room.closing = true; for (const it of room.at.values()) it.controller.abort(); await Promise.all([...room.at.values()].map((it) => it.done)); }
 export const forgetAsked = (archiveDir) => { works.delete(path.resolve(archiveDir)); };
+registerArchiveHook('asked', { close: closeAsked, forget: forgetAsked });

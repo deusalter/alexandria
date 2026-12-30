@@ -4,6 +4,7 @@
 import { StateEffect, StateField } from '../vendor/codemirror/state.js';
 import { Decoration, EditorView, WidgetType } from '../vendor/codemirror/view.js';
 import { h } from '../reader/set.js';
+import { headSpace } from '../js/head-space.js';
 import { planKeeper } from './plan-keeper.js';
 import { sectionOf, sections } from './text.js';
 
@@ -155,8 +156,8 @@ export function makePlanCards(o) {
     area.dispatchEvent(new Event('input', { bubbles: true }));
   }
 
-  const sendPlan = (id, n, payload) =>
-    api('PUT', `/api/manuscripts/${encodeURIComponent(id)}/plans/${Number(n)}`, payload);
+  const sendPlan = (id, n, payload, opts) =>
+    api('PUT', `/api/manuscripts/${encodeURIComponent(id)}/plans/${Number(n)}`, payload, opts);
 
   const summaryOf = (n) => {
     const p = planKeeper.planOf(msId, Number(n));
@@ -402,9 +403,12 @@ export function makePlanCards(o) {
     const wasOpen = opened.has(num);
     const view = o.view?.();
     if (focus && !wasOpen && view) {
+      const pos = view.state.selection.main.head;
+      const cr = view.coordsAtPos(pos), b = view.scrollDOM.getBoundingClientRect();
       returnSpots.set(num, {
-        pos: view.state.selection.main.head,
+        pos,
         snap: view.scrollSnapshot(),
+        offset: cr ? Math.max(0, Math.min(b.height - 24, cr.top - b.top)) : null,
       });
     }
     ensureChapterKnown(num);
@@ -415,14 +419,7 @@ export function makePlanCards(o) {
     o.onOpen?.();
 
     const margin = 20;
-    const topEdgeOf = (b) => {
-      const head = document.getElementById('head');
-      if (!head) return b.top + margin;
-      const cs = getComputedStyle(head);
-      if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) === 0) return b.top + margin;
-      const hr = head.getBoundingClientRect();
-      return Math.max(b.top, hr.height > 0 ? hr.bottom : b.top) + margin;
-    };
+    const topEdgeOf = (b) => Math.max(b.top, headSpace().top) + margin;
     const focusNow = () => {
       if (dead || !opened.has(num)) return false;
       const cur = domByN.get(num);
@@ -455,10 +452,13 @@ export function makePlanCards(o) {
     }
     if (view && !dead) {
       const s = focus ? sectionOf(view.state, 'chapter', num) : null;
-      const mounted = Boolean(domByN.get(num)?.wrap.isConnected);
+      const curWrap = domByN.get(num)?.wrap;
+      const b0 = view.scrollDOM.getBoundingClientRect();
+      const r0 = curWrap?.isConnected ? curWrap.getBoundingClientRect() : null;
+      const inView = Boolean(r0 && r0.height > 0 && r0.top >= topEdgeOf(b0) && r0.bottom <= b0.bottom - margin);
       const yMargin = Math.min(380, Math.max(margin + 180, Math.round(view.scrollDOM.clientHeight * 0.45)));
       const effects = [UPDATE_PLANS.of(revTick)];
-      const scrollViaCm = Boolean(focus && !mounted && s);
+      const scrollViaCm = Boolean(focus && !inView && s);
       if (scrollViaCm) effects.push(EditorView.scrollIntoView(s.pos, { y: 'start', yMargin }));
       view.dispatch({ effects });
       if (focus) {
@@ -467,7 +467,19 @@ export function makePlanCards(o) {
           const cur = domByN.get(num);
           if (cur?.wrap.isConnected && cur.wrap.getBoundingClientRect().height > 0) {
             revealWrap(cur.wrap);
-            if (focusNow()) return;
+            const r = cur.wrap.getBoundingClientRect(), b = view.scrollDOM.getBoundingClientRect();
+            const visible = r.top >= topEdgeOf(b) - 1 && r.bottom <= b.bottom - margin + 1;
+            if (visible && focusNow()) {
+              view.requestMeasure({
+                read() {
+                  if (dead || !opened.has(num) || !cur.wrap.isConnected) return null;
+                  const rr = cur.wrap.getBoundingClientRect(), bb = view.scrollDOM.getBoundingClientRect();
+                  return rr.top < topEdgeOf(bb) - 1 || rr.bottom > bb.bottom - margin + 1 ? true : null;
+                },
+                write(off) { if (off) revealWrap(cur.wrap); },
+              });
+              return;
+            }
           }
           if (tries === 4 && s) {
             view.dispatch({ effects: [EditorView.scrollIntoView(s.pos, { y: 'start', yMargin })] });
@@ -543,6 +555,26 @@ export function makePlanCards(o) {
       if (!restore) view.requestMeasure();
     }
     if (returnFocus) o.onReturnFocus?.();
+    if (restore && view && !dead) {
+      const land = (tries = 0) => {
+        if (dead || opened.has(num) || view.state.selection.main.head !== spot.pos) return;
+        const b = view.scrollDOM.getBoundingClientRect();
+        const r = view.coordsAtPos(spot.pos);
+        const want = spot.offset != null ? spot.offset : Math.round(b.height * 0.42);
+        if (!r) {
+          view.dispatch({ effects: [EditorView.scrollIntoView(spot.pos, { y: 'start', yMargin: Math.round(want) })] });
+          if (tries < 3) requestAnimationFrame(() => land(tries + 1));
+          return;
+        }
+        const curOff = r.top - b.top;
+        const inView = r.top >= b.top - 2 && r.bottom <= b.bottom + 2;
+        if (!inView || Math.abs(curOff - want) > 20) {
+          view.scrollDOM.scrollTop += curOff - want;
+          if (tries < 2) requestAnimationFrame(() => land(tries + 1));
+        }
+      };
+      requestAnimationFrame(() => land(0));
+    }
     o.onPlansChange?.();
   }
 

@@ -83,7 +83,19 @@ const paragraphs = (text) =>
     .filter(Boolean)
     .map((p) => h('p', { html: md(p).replace(/\n/g, '<br>') }));
 
-const firstWords = (text, n = 22) => lead(String(text || '').replace(/\s+/g, ' ').trim(), n).lead;
+const plainMarkdown = (text) =>
+  String(text || '')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/^\s*(?:(?:#{1,6}|[>*+-]|\d+\.)\s+)+/gm, '')
+    .replace(/(\*\*|__|~~)(.*?)\1/g, '$2')
+    .replace(/(`+)([^`]+)\1/g, '$2')
+    .replace(/(^|[^\w])(\*|_)([^*_\n]+)\2(?=$|[^\w])/g, '$1$3')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+const firstWords = (text, n = 22) => lead(plainMarkdown(text), n).lead;
 const cleanText = (s) => String(s || '').replace(/\u00ad/g, '');
 const normPassage = (s) => cleanText(s).replace(/\s+/g, ' ').trim();
 const shutName = (ref) => (ref.startsWith('note:') ? ref.slice(5).split('/').at(-1).replace(/\.md$/i, '') : A.get(ref) ? A.label(ref) : 'This');
@@ -134,6 +146,12 @@ export function explainGloss(s, onOpen) {
   const firstAns = turns.find((t) => t.by !== 'you' && t.text) || turns.find((t) => t.by !== 'you');
   const by = firstAns?.by || s.agent || 'claude';
   const snippet = firstWords(firstAns?.text || s.residue?.gloss || '', 18);
+  const rawPrompt = String(s.prompt || '').replace(/\s+/g, ' ').trim();
+  const quote = String(s.anchor?.quote || '').replace(/\u00ad/g, '').replace(/\s+/g, ' ').trim();
+  const genericExplain = !rawPrompt || /^explain this (passage|page)\.?$/i.test(rawPrompt);
+  const question = genericExplain && quote
+    ? `Explain “${firstWords(quote, 10)}”`
+    : (rawPrompt || (s.explain?.wholePage ? 'Explain this page' : 'Explain this passage'));
   const el = h(
     'div',
     { class: 'gloss ex-sign mk-agent', 'data-agent': by, 'data-explain': s.id },
@@ -142,13 +160,15 @@ export function explainGloss(s, onOpen) {
       {
         type: 'button',
         class: 'ex-sign-btn',
-        'aria-label': `Open explanation by ${agentName(by)}`,
+        title: question,
+        'aria-label': question,
         onclick: (e) => {
           e.stopPropagation();
           onOpen?.(s, el);
         },
       },
       h('span', { class: 'who ex-sign-who' }, h('b', { class: 'mk-name' }, agentName(by).replace(/ Code$/, '')), ' · Explained'),
+      h('span', { class: 'ex-sign-q mk-asked' }, question),
       snippet ? h('span', { class: 'gx ex-sign-lead' }, snippet) : null,
     ),
   );

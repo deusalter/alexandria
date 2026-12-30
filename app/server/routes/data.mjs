@@ -9,9 +9,11 @@ import {
   searchTextsByName,
 } from '../archive.mjs';
 import { buildCorpusData, buildCorpusScript } from '../corpus.mjs';
-import { readingsFor } from '../import/readings.mjs';
 import { API_SECURITY_HEADERS } from '../security.mjs';
 import { inTurn } from '../turns.mjs';
+
+let readingsModPromise = null;
+const loadReadings = () => (readingsModPromise ||= import('../import/readings.mjs'));
 
 const gzipAsync = promisify(zlib.gzip);
 const MAX_BATCH_TEXT_IDS = 20;
@@ -87,12 +89,26 @@ export const routes = [
   {
     method: 'GET',
     path: '/api/corpus.json',
-    async handler(_req, res, { archiveDir, query, sendJson }) {
+    async handler(req, res, { archiveDir, query }) {
       const mode = (query.get('mode') || 'lean').toLowerCase();
       const includeBlocks = mode === 'full';
       const includeTexts = includeBlocks || query.get('include') === 'texts';
       const data = await buildCorpusData(archiveDir, { includeBlocks, includeTexts });
-      sendJson(res, 200, data);
+      let body = Buffer.from(JSON.stringify(data), 'utf8');
+      const headers = {
+        ...API_SECURITY_HEADERS,
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+        Vary: 'Accept-Encoding',
+      };
+      const acceptEnc = String(req.headers['accept-encoding'] || '');
+      if (body.length >= GZIP_MIN_BYTES && /\bgzip\b/i.test(acceptEnc)) {
+        body = await gzipAsync(body, { level: 1 });
+        headers['Content-Encoding'] = 'gzip';
+      }
+      headers['Content-Length'] = String(body.length);
+      res.writeHead(200, headers);
+      res.end(body);
     },
   },
   {
@@ -130,6 +146,7 @@ export const routes = [
       if (!text) {
         throw httpError(404, 'Chapter not found.');
       }
+      const { readingsFor } = await loadReadings();
       if (await readingsFor(archiveDir, text.workId)) text = await getTextById(archiveDir, params.id);
       sendJson(res, 200, text);
     },

@@ -135,6 +135,7 @@ export function hosted(g) {
   });
   const folderById = new Map();
   const folderRegions = [];
+  const seenFolderPaths = new Set();
   if (Array.isArray(clusters) && clusters.length) {
     const byCluster = new Map();
     nodes.forEach((n, i) => {
@@ -151,7 +152,40 @@ export function hosted(g) {
       const rec = { id, title: c.name, kind: 'folder', by: 'human', year: null, cluster: ci, members };
       folderRegions.push(rec);
       folderById.set(id, rec);
+      if (typeof c.folder === 'string' && c.folder) seenFolderPaths.add(c.folder.toLowerCase());
+      seenFolderPaths.add(c.name.toLowerCase());
     });
+  }
+  // Also index nested subfolders inside folded regions so typing a subfolder name finds and lights its notes.
+  const bySubfolder = new Map();
+  nodes.forEach((n, i) => {
+    if (!n || !n.folder) return;
+    const segs = String(n.folder).split('/').filter(Boolean);
+    let acc = '';
+    for (let s = 0; s < segs.length; s++) {
+      acc = acc ? `${acc}/${segs[s]}` : segs[s];
+      const key = acc.toLowerCase();
+      if (seenFolderPaths.has(key)) continue;
+      let list = bySubfolder.get(acc);
+      if (!list) bySubfolder.set(acc, (list = []));
+      list.push(i);
+    }
+  });
+  for (const [fp, rawMembers] of bySubfolder) {
+    const members = rawMembers.slice().sort((a, b) => (nodes[b].weight || 0) - (nodes[a].weight || 0) || touching[b].length - touching[a].length);
+    if (!members.length) continue;
+    const id = `sub:${fp}`;
+    const rec = {
+      id,
+      title: fp.replaceAll('/', ' · '),
+      kind: 'folder',
+      by: 'human',
+      year: null,
+      cluster: nodes[members[0]].cluster,
+      members,
+    };
+    folderRegions.push(rec);
+    folderById.set(id, rec);
   }
   const room = { left: 0, top: 0, right: 0, bottom: 0, line: 0 };
   const free = () => ({
@@ -204,7 +238,7 @@ export function hosted(g) {
 
   const about = i => {
     const n = nodes[i];
-    return { id: n.ref || n.id, title: n.label, kind: n.type, by: n.provenance, year: n.year || null, cluster: n.cluster };
+    return { id: n.ref || n.id, title: n.label, kind: n.type, by: n.provenance, year: n.year || null, cluster: n.cluster, ...(n.folder ? { folder: n.folder } : {}) };
   };
   const TOP_KINDS = new Set(['work', 'manuscript', 'folder', 'memory', 'discovery', 'note']);
   const indexNodes = () => {
@@ -265,7 +299,18 @@ export function hosted(g) {
     else g.zoom(times);
     wake();
   };
-  addEventListener('wheel', went, { capture: true, passive: true });
+  document.documentElement.style.overscrollBehavior = 'none';
+  if (document.body) document.body.style.overscrollBehavior = 'none';
+  addEventListener('wheel', e => {
+    if (e.ctrlKey || (e.deltaY !== 0 && Math.abs(e.deltaX) <= Math.abs(e.deltaY) * 1.15)) went();
+  }, { capture: true, passive: true });
+  addEventListener('wheel', e => {
+    if (!e.ctrlKey || e.defaultPrevented) return;
+    e.preventDefault();
+    if (!e.deltaY) return;
+    const step = Math.max(-0.35, Math.min(0.35, -e.deltaY * 0.009));
+    zoomNear(Math.exp(step), e.clientX, e.clientY);
+  }, { passive: false });
   addEventListener(
     'pointerdown',
     e => {
@@ -521,6 +566,8 @@ export function hosted(g) {
     },
     find(m) {
       const words = plain(m.text).split(' ').filter(Boolean);
+      const phrase = words.join(' ');
+      const ALONE_RE = /^(?:alone|standing alone|stand alone|unlinked|orphans?|isolated|no links?|no ties?)$/;
       names ??= nodes.map(n => plain(n.label));
       folderNames ??= folderRegions.map(f => plain(f.title));
       const fHits = words.length
@@ -530,6 +577,26 @@ export function hosted(g) {
       const hits = words.length ? nodes.map((_, i) => i).filter(i => words.every(w => names[i].includes(w))) : [];
       const starts = i => (names[i].startsWith(words[0]) ? 0 : 1);
       hits.sort((a, b) => starts(a) - starts(b) || (nodes[b].weight || 0) - (nodes[a].weight || 0));
+      const seenHit = new Set(hits);
+      if (words.length && ALONE_RE.test(phrase)) {
+        const orphans = nodes
+          .map((n, i) => (n && n.type === 'note' && String(n.id || '').startsWith('note:') && touching[i].length === 0 ? i : -1))
+          .filter(i => i >= 0 && !seenHit.has(i))
+          .sort((a, b) => String(nodes[a].folder || '').localeCompare(String(nodes[b].folder || '')) || String(nodes[a].label || '').localeCompare(String(nodes[b].label || '')));
+        for (const i of orphans) {
+          seenHit.add(i);
+          hits.push(i);
+        }
+      }
+      if (words.length && Array.isArray(m.extraIds) && m.extraIds.length) {
+        for (const id of m.extraIds) {
+          const i = where.get(id);
+          if (i !== undefined && !seenHit.has(i)) {
+            seenHit.add(i);
+            hits.push(i);
+          }
+        }
+      }
       const litSet = new Set(hits);
       for (const { f } of fHits) for (const mi of f.members) litSet.add(mi);
       regionLit = false;

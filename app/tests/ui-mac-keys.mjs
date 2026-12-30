@@ -8,7 +8,7 @@ import { openStudio, equal, ok } from './helpers/studio.mjs';
 const t = await openStudio(), { check } = t.runner, TEXT = 'The lorries came down very slowly before light.\n\nNobody spoke.';
 const WORDS = 'came down very slowly', at = TEXT.indexOf(WORDS);
 const SUGGESTION = { id: 's-0001', agent: 'claude', date: '2026-12-22T09:00:00.000Z', asked: 'tighten this', chapter: 1, kind: 'wordy', why: '', state: 'open', ...anchor(TEXT, at, at + WORDS.length), instead: 'crept down' };
-const ALT = 1, CTRL = 2, META = 4;
+const ALT = 1, CTRL = 2, META = 4, SHIFT = 8;
 
 async function open(platform) {
   const a = await t.archive({ title: 'The Salt Road', kind: 'novel', chapters: [{ n: 1, title: 'One', text: TEXT }] }), file = path.join(a.at, 'suggestions.json');
@@ -75,6 +75,107 @@ for (const run of [
     if (process.platform === 'win32') await within(() => chapter().includes('came down ł@śvery slowly'), 'typed: ' + chapter());
     equal(await p.locator('.pp-row').count(), 0, 'nothing opened'); equal(state(), 'open', 'the suggestion is as it was');
     await caret('Nobody', 0); await press(ALT, 'c', 'KeyC'); await p.waitForSelector('.pp-row');
+    await p.close();
+  }),
+  () => check('on a Mac Option+I dead key, ⌃⌘I Plan card, ⌃⌘⇧A Quick Ask, ⌘[/⌘] history, and ⌃⌘P switcher all work', async () => {
+    const { p, press, caret } = await open('MacIntel');
+    await p.route('**/api/agents', (r) => r.fulfill({ json: [{ id: 'claude', installed: true, version: '1' }] }));
+    await caret('very', 0);
+    // Option+I on a Mac keyboard sends a Dead key (ˆ): must NOT open the Plan card.
+    await press(ALT, 'Dead', 'KeyI');
+    await new Promise((r) => setTimeout(r, 150));
+    equal(await p.locator('.ch-plan-slot.is-open:visible').count(), 0, 'Option+I dead key does not open Plan card');
+    // ⌃⌘I opens the Plan card.
+    await press(CTRL | META, 'i', 'KeyI');
+    await p.waitForSelector('.ch-plan-slot.is-open:visible');
+    await p.keyboard.press('Escape');
+    await within(async () => (await p.locator('.ch-plan-slot.is-open:visible').count()) === 0, 'Plan card closed');
+    // ⌃⌘⇧A opens Quick Ask (not full Ask) even while focused in Studio.
+    await caret('very', 0);
+    await press(CTRL | META | SHIFT, 'A', 'KeyA');
+    await p.waitForSelector('.qk-leaf:visible');
+    equal(await p.locator('.dl-dock:visible').count(), 0, '⌃⌘⇧A opens Quick Ask, not full Ask');
+    await p.keyboard.press('Escape');
+    await within(async () => (await p.locator('.qk-leaf:visible').count()) === 0, 'Quick Ask closed');
+    // ⌘[ and ⌘] step Back and Forward on Mac.
+    await p.evaluate(() => AX.go('#library'));
+    await p.waitForSelector('.page.library');
+    await press(META, '[', 'BracketLeft');
+    await p.waitForFunction(() => AX.state.route.surface === 'studio');
+    await press(META, ']', 'BracketRight');
+    await p.waitForFunction(() => AX.state.route.surface === 'library');
+    // On Studio Home, Option+P (π) does not open switcher, while ⌃⌘P does.
+    await p.evaluate((ms) => AX.go(`#studio/${ms}/home`), t.MS);
+    await p.waitForSelector('.page.studio-table .tb-head');
+    await press(ALT, 'π', 'KeyP', 'π');
+    await new Promise((r) => setTimeout(r, 150));
+    equal(await p.locator('.tb-switcher-menu:visible').count(), 0, 'Option+P does not open switcher');
+    await press(CTRL | META, 'p', 'KeyP');
+    await p.waitForSelector('.tb-switcher-menu:visible');
+    await p.keyboard.press('Escape');
+    await p.close();
+  }),
+  () => check('on a Mac Settings Keys uses ⌘ (never Ctrl) and finds "cmd", and Search aligns cleanly with traffic lights and unbroken titles', async () => {
+    const a = await t.archive({ title: 'INTRODUCTION', kind: 'novel', chapters: [{ n: 1, title: 'INTRODUCTION', text: TEXT }] });
+    const c = await t.context({ viewport: { width: 1280, height: 800 } });
+    await c.addInitScript(() => Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' }));
+    const p = t.watch(await c.newPage());
+    await p.goto(`${a.base}/ui/index.html?theme=proof&light=night&nohint#settings/keys`, { timeout: 45000 });
+    await p.waitForSelector('.set-shortcuts dd');
+
+    // 1. Settings -> Keys shows zero Ctrl labels and finds ⌘ shortcuts when searching "cmd".
+    const keysCheck = await p.evaluate(() => {
+      const labels = [...document.querySelectorAll('.set-shortcuts dd')].map((d) => d.textContent.trim());
+      const hasCtrl = labels.filter((s) => /\bCtrl\b/.test(s));
+      const hasCmd = labels.some((s) => s.includes('⌘'));
+      return { hasCtrl, hasCmd };
+    });
+    equal(keysCheck.hasCtrl, [], 'Settings -> Keys on Mac has zero Ctrl labels');
+    ok(keysCheck.hasCmd, 'Settings -> Keys on Mac shows ⌘ labels');
+    await p.fill('input[aria-label="Find a shortcut"]', 'cmd');
+    const cmdFound = await p.evaluate(() =>
+      [...document.querySelectorAll('.set-shortcuts dl > div:not([hidden]) dt')].map((d) => d.textContent.trim()),
+    );
+    ok(cmdFound.includes('Search') && cmdFound.includes('Settings'), 'searching "cmd" finds ⌘ shortcuts: ' + cmdFound.join(', '));
+
+    // 2. macOS Search sheet aligns .fi-field with results on desktop floating sheets, clears 52px traffic-light band when folded, and indents in full-bleed small windows.
+    await p.evaluate(() => document.documentElement.classList.add('desktop-mac'));
+    await p.keyboard.press('Meta+k');
+    await p.waitForSelector('#finder:not([hidden]) input');
+    await p.fill('#finder input', 'INTRODUCTION');
+    await p.waitForSelector('#finder .fi-see .fi-title');
+
+    const dockedGeo = await p.evaluate(() => {
+      const field = document.querySelector('#finder .fi-field').getBoundingClientRect();
+      const body = document.querySelector('#finder .fi-body').getBoundingClientRect();
+      const pad = parseFloat(getComputedStyle(document.querySelector('#finder .fi-body')).paddingLeft) || 0;
+      const t = document.querySelector('#finder .fi-see .fi-title');
+      const lh = parseFloat(getComputedStyle(t).lineHeight) || 40;
+      return {
+        fieldLeft: Math.round(field.left),
+        bodyContentLeft: Math.round(body.left + pad),
+        titleLines: Math.round(t.getBoundingClientRect().height / lh),
+      };
+    });
+    ok(Math.abs(dockedGeo.fieldLeft - dockedGeo.bodyContentLeft) <= 2, `floating Search field aligns with results on Mac: ${JSON.stringify(dockedGeo)}`);
+    equal(dockedGeo.titleLines, 1, `single-word INTRODUCTION fits on one line in Proof night Search preview: ${JSON.stringify(dockedGeo)}`);
+
+    const foldedGeo = await p.evaluate(() => {
+      document.documentElement.dataset.railFolded = 'true';
+      const sheet = document.querySelector('#finder .fi-sheet').getBoundingClientRect();
+      const field = document.querySelector('#finder .fi-field').getBoundingClientRect();
+      const body = document.querySelector('#finder .fi-body').getBoundingClientRect();
+      const pad = parseFloat(getComputedStyle(document.querySelector('#finder .fi-body')).paddingLeft) || 0;
+      delete document.documentElement.dataset.railFolded;
+      return { sheetTop: Math.round(sheet.top), fieldLeft: Math.round(field.left), bodyContentLeft: Math.round(body.left + pad) };
+    });
+    ok(foldedGeo.sheetTop >= 52, `folded-bar Mac Search sheet clears 52px traffic-light band: ${JSON.stringify(foldedGeo)}`);
+    ok(Math.abs(foldedGeo.fieldLeft - foldedGeo.bodyContentLeft) <= 2, `folded-bar Mac Search field aligns with results: ${JSON.stringify(foldedGeo)}`);
+
+    await p.setViewportSize({ width: 680, height: 700 });
+    const narrowFieldLeft = await p.evaluate(() => Math.round(document.querySelector('#finder .fi-field').getBoundingClientRect().left));
+    ok(narrowFieldLeft >= 100, `full-bleed narrow Mac Search clears traffic lights (>=100px), got ${narrowFieldLeft}`);
+
     await p.close();
   }),
 ]) await run();

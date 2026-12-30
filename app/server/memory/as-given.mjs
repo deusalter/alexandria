@@ -100,6 +100,17 @@ export async function stillQuoted(archiveDir, entries) {
   };
   return (await Promise.all(entries.map(one))).filter(Boolean);
 }
+/**
+ * Whether something said earlier about a note or a draft tells what stands only in a note to yourself there by now: three words
+ * of it in a row, or a name or a number that is nowhere else in it. A single plain word is not enough: it may be anybody's.
+ */
+export async function tellsWithheld(archiveDir, ref, said) {
+  const it = await under(archiveDir, String(ref || ''), once(archiveDir)); if (!it || !marked(it.raw)) return false;
+  const inOpen = wordsOf(it.open), open = new Set(inOpen), rows = (list) => list.slice(2).map((_, i) => list.slice(i, i + 3).join(' ')), openRows = new Set(rows(inOpen)), held = placesOf(it.raw).map(([from, to]) => it.raw.slice(from, to));
+  const inRow = new Set(held.flatMap((x) => rows(wordsOf(x))).filter((x) => !openRows.has(x)));
+  const names = new Set(held.flatMap((x) => flat(x).match(/[\p{L}\p{N}]+/gu) || []).filter((w) => /[\p{Lu}\p{N}]/u.test(w)).map((w) => w.toLowerCase()).filter((w) => w.length > 2 && !open.has(w) && !STOP_WORDS.has(w)));
+  return [].concat(said).some((s) => { const list = wordsOf(s); return list.some((w) => names.has(w)) || rows(list).some((x) => inRow.has(x)); });
+}
 /** What a page says of itself, its titles and the words chosen on it, as an agent is told it. */
 export const saidByPage = (x) => (typeof x === 'string' ? given(x) : Array.isArray(x) ? x.map(saidByPage) : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, saidByPage(v)])) : x);
 

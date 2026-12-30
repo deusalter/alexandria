@@ -627,7 +627,7 @@ export async function runThemeAudit(theme) {
       await go(`#reader/${longTextId}`, '.page.reader .blk');
       found.push(...await sweepPlace('reader-multilingual'));
 
-      await go(`#reader/${surveyTextId}`, '.book .leaf-no');
+      await go(`#reader/${surveyTextId}`, '.book .blk');
       await page.locator('.book .note .nt').first().focus().catch(() => {});
       found.push(...await sweepPlace('reader-margins'));
       return found;

@@ -1,7 +1,7 @@
 /* Adding books, papers and folders of them. The files wait in the archive's own queue, so you can go on reading,
    or close the window; what could not be added stays in a list until you have said what to do with it. */
 import { A, api, refresh } from './archive.js';
-import { afterYou, emit, pressing } from './bus.js';
+import { afterYou, emit, on, pressing } from './bus.js';
 import { PAGE, h } from './dom.js';
 import { menuOpen, openMenu } from './menu.js';
 import { calm, closeButton, leaveGhost, registerOverlay } from './overlay.js';
@@ -219,7 +219,8 @@ async function send() {
       const { item } = await api('POST', `/api/import/queue?name=${encodeURIComponent(file.name)}${into ? '&in=' + encodeURIComponent(into) : ''}`, file, { raw: true, headers: { 'Content-Type': 'application/octet-stream', 'X-Upload-Id': current.upload } });
       if (item) sent(item, before);
     } catch (e) {
-      if (current === onWay) queue.set('unsent-' + ++fails, { id: 'unsent-' + fails, filename: file.name, state: 'failed', error: e.message, file, into });
+      const permanent = e.status === 400 || e.status === 413 || e.status === 415 || e.status === 422;
+      if (current === onWay) queue.set('unsent-' + ++fails, { id: 'unsent-' + fails, filename: file.name, state: 'failed', error: e.message, ...(permanent ? { retryable: false } : {}), file, into });
     }
     if (current !== onWay) return;
     tell();
@@ -321,9 +322,22 @@ export function addFrom(onUrl, { ten: shown = false, files = false } = {}) {
 /** Marks of yours whose words stand twice now, or nowhere, since their book was read in again. */
 export const lost = () => A.annotations.filter(a => a.waits && A.get(a.workId));
 export const waitsFor = () => (lost().length && lost().length >= howMany.last ? 'Waiting for their place' : 'Waiting for their book');
+let waitingPromise = null;
+let waitingAt = 0;
+let waitingTotal = null;
+const resetWaiting = () => { waitingPromise = null; waitingAt = 0; waitingTotal = null; };
+on('archive:changed', resetWaiting);
+on('elsewhere', resetWaiting);
 /** How many highlights wait, for their book or their place in it: the last that is known, and told(n) once the server has said. */
 export function howMany(told) {
-  api('GET', '/api/import/highlights/waiting').then(got => told(howMany.last = got.total + lost().length)).catch(() => {});
+  const now = Date.now();
+  const req = waitingTotal !== null && now - waitingAt < 1500
+    ? Promise.resolve({ total: waitingTotal })
+    : (waitingPromise ||= api('GET', '/api/import/highlights/waiting').then(
+        got => { waitingTotal = got.total; waitingAt = Date.now(); waitingPromise = null; return got; },
+        err => { waitingPromise = null; throw err; },
+      ));
+  req.then(got => told(howMany.last = got.total + lost().length)).catch(() => {});
   return howMany.last || 0;
 }
 
@@ -476,8 +490,9 @@ export function addingLine() {
     const said = changed
       ? 'Changed since. Take the new one?'
       : ({ waiting: 'Waiting', reading: 'Reading', same: 'You have this already.' }[item.state] || item.error);
-    const key = item.state + '|' + (item.sameReason || '') + '|' + title + '|' + (item.error || ''), had = rows.get(item.id);
+    const key = item.state + '|' + (item.sameReason || '') + '|' + title + '|' + (item.error || '') + '|' + (item.retryable === false ? '0' : '1'), had = rows.get(item.id);
     if (had && had.key === key) return had.el;
+    const canRetry = item.retryable !== false && !/^Unsupported file type/.test(item.error || '');
     const el = h('div', { class: 'adding-row ' + item.state },
       h('p', { class: 'adding-file' }, title),
       h('p', { class: 'adding-said' }, said),
@@ -486,7 +501,7 @@ export function addingLine() {
         : item.state === 'same'
           ? h('div', null, does(item, 'Leave it', 'dismiss'), does(item, 'Replace', 'replace'), does(item, 'Keep both', 'keep-both'))
           : item.state === 'failed'
-            ? h('div', null, does(item, 'Leave it', 'dismiss'), /^Unsupported file type/.test(item.error) ? null : does(item, 'Try again', 'retry')) // the same file stays what it is
+            ? h('div', null, does(item, 'Leave it', 'dismiss'), canRetry ? does(item, 'Try again', 'retry') : null) // the same file stays what it is
             : null);
     rows.set(item.id, { key, el }); return el;
   }

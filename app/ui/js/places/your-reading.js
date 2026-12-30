@@ -190,7 +190,8 @@ export function mount(main, _route, ctx) {
         phraseCache.set(id, map[id] || null);
       }
       if (!dead && page.isConnected && lastLayout && (hoverDate === slot.date || focusedKeyboardDate === slot.date)) {
-        paintDynamic(lastLayout);
+        if (stageStale()) redrawStage();
+        else paintDynamic(lastLayout);
       }
     }).catch(() => {
       for (const id of ids) phraseInFlight.delete(id);
@@ -218,7 +219,10 @@ export function mount(main, _route, ctx) {
       const res = await resolvePassage(row);
       passageCache.set(row, res);
     })).then(() => {
-      if (!dead && page.isConnected && lastLayout) paintDynamic(lastLayout);
+      if (!dead && page.isConnected && lastLayout) {
+        if (stageStale()) redrawStage();
+        else paintDynamic(lastLayout);
+      }
     }).catch(() => {});
   }
 
@@ -744,9 +748,17 @@ export function mount(main, _route, ctx) {
       };
 
       leaf.classList.add(best.align);
-      if (best.overlap > 0) leaf.classList.add('has-ground');
       leaf.style.left = Math.round(best.x) + 'px';
       leaf.style.top = Math.round(best.y) + 'px';
+      const placedBox = {
+        x0: Math.round(best.x),
+        x1: Math.round(best.x) + leaf.offsetWidth,
+        y0: Math.round(best.y),
+        y1: Math.round(best.y) + leaf.offsetHeight,
+      };
+      if (best.overlap > 0 || obstacleOverlap(placedBox, { pad: 10, ignore: pc, includeBook: true }) > 0) {
+        leaf.classList.add('has-ground');
+      }
     } else if (table.mode === 'laid') {
       // Laid table before the first evening: no candle callout above the unlit wax.
     } else {
@@ -998,8 +1010,12 @@ export function mount(main, _route, ctx) {
     }
   }
 
+  let lastStageW = 0, lastStageH = 0, lastStageScale = 0;
+  const stageStale = () => !lastLayout || stage.clientWidth !== lastStageW || stage.clientHeight !== lastStageH || scale !== lastStageScale;
+
   function repaintPointer() {
     if (!table || table.empty || !stage.isConnected) return;
+    if (stageStale()) { redrawStage(); return; }
     const pointedDate = editingDate ? null : (hoverDate || focusedKeyboardDate);
     const rendered = renderCandlesCanvas(canvas, stage, {
       table,
@@ -1017,7 +1033,6 @@ export function mount(main, _route, ctx) {
     paintDynamic(rendered.layout);
   }
 
-  let lastStageW = 0, lastStageH = 0;
   let redrawRaf = 0, redrawNeedFull = false;
   function scheduleStage(full = true) {
     if (full) redrawNeedFull = true;
@@ -1027,7 +1042,7 @@ export function mount(main, _route, ctx) {
       const doFull = redrawNeedFull;
       redrawNeedFull = false;
       if (dead || !stage.isConnected) return;
-      if (doFull || !lastLayout) redrawStage();
+      if (doFull || stageStale()) redrawStage();
       else repaintPointer();
     });
   }
@@ -1051,12 +1066,14 @@ export function mount(main, _route, ctx) {
     lastLayout = layout;
     lastStageW = layout.W;
     lastStageH = layout.H;
+    lastStageScale = scale;
     const focusedElDate = groupLayer.contains(document.activeElement) ? document.activeElement.dataset?.date || null : null;
     const existingPop = popLayer.firstElementChild;
     const keepPop = Boolean(editingDate && existingPop && existingPop.dataset?.date === editingDate);
+    const existingFlames = new Map([...flamesLayer.querySelectorAll('.cd-flame')].map(el => [el.dataset.date, el]));
+    const keptFlames = new Set();
 
     groupLayer.replaceChildren();
-    flamesLayer.replaceChildren();
     if (!keepPop) popLayer.replaceChildren();
 
     const dates = layout.candles.map(c => c.slot.date);
@@ -1146,18 +1163,31 @@ export function mount(main, _route, ctx) {
       if (slot.burning) {
         const fw = Math.round((table.mode === 'single' ? 30 : 21) * scale);
         const fh = Math.round(fw * 34 / 24);
-        flamesLayer.append(h('span', {
-          class: 'cd-flame',
-          'aria-hidden': 'true',
-          html: flameSvg(state.theme),
-          style: {
-            left: Math.round(c.x - fw / 2) + 'px',
-            top: Math.round(c.wickY - fh + 4 * scale) + 'px',
-            width: fw + 'px',
-            height: fh + 'px',
-          },
-        }));
+        const leftPx = Math.round(c.x - fw / 2) + 'px';
+        const topPx = Math.round(c.wickY - fh + 4 * scale) + 'px';
+        const prev = existingFlames.get(slot.date);
+        if (prev && prev.dataset.theme === state.theme) {
+          prev.style.left = leftPx;
+          prev.style.top = topPx;
+          prev.style.width = fw + 'px';
+          prev.style.height = fh + 'px';
+          keptFlames.add(prev);
+        } else {
+          const el = h('span', {
+            class: 'cd-flame',
+            'data-date': slot.date,
+            'data-theme': state.theme,
+            'aria-hidden': 'true',
+            html: flameSvg(state.theme),
+            style: { left: leftPx, top: topPx, width: fw + 'px', height: fh + 'px' },
+          });
+          flamesLayer.append(el);
+          keptFlames.add(el);
+        }
       }
+    }
+    for (const el of existingFlames.values()) {
+      if (!keptFlames.has(el)) el.remove();
     }
 
     paintDynamic(layout);
@@ -1403,14 +1433,18 @@ export function mount(main, _route, ctx) {
   };
   page.addEventListener('click', onDocClick);
 
-  resizeObs = new ResizeObserver(() => {
+  const syncStageSize = () => {
     if (dead || !stage.isConnected) return;
     const w = stage.clientWidth, h = stage.clientHeight;
-    if (!w || !h || (w === lastStageW && h === lastStageH)) return;
+    if (!w || !h || (w === lastStageW && h === lastStageH && scale === lastStageScale)) return;
     redrawStage();
-  });
+  };
+  resizeObs = new ResizeObserver(syncStageSize);
   resizeObs.observe(stage);
+  window.addEventListener('resize', syncStageSize);
   const offTheme = on('theme', () => { if (!dead) requestAnimationFrame(redrawStage); });
+  const onFonts = () => { if (!dead && lastLayout) scheduleStage(false); };
+  document.fonts?.addEventListener?.('loadingdone', onFonts);
 
   retry();
 
@@ -1430,7 +1464,9 @@ export function mount(main, _route, ctx) {
       if (redrawRaf) cancelAnimationFrame(redrawRaf);
       if (monthsRaf) cancelAnimationFrame(monthsRaf);
       resizeObs?.disconnect();
+      window.removeEventListener('resize', syncStageSize);
       offTheme();
+      document.fonts?.removeEventListener?.('loadingdone', onFonts);
       page.removeEventListener('click', onDocClick);
     },
   };

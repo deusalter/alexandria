@@ -20,6 +20,8 @@ import { importBuffer } from '../import/index.mjs';
 import { findDuplicateWork } from '../import/works.mjs';
 import { mergePreservedUserMeta } from '../import/common.mjs';
 import { getActiveArchiveIndex, notifyArchiveChanged } from '../index-db.mjs';
+import { activeImports, pendingImportTokens, isObsidianImportRunning } from './obsidian-state.mjs';
+export { isObsidianImportRunning };
 import { parseMarkdown } from './markdown.mjs';
 import { notesRootDir, syncNoteIndex } from './index-db.mjs';
 import { filesOf } from './moved-outside.mjs';
@@ -34,6 +36,7 @@ import { daysHere } from './days-here.mjs';
 import { wordsIn } from '../../ui/studio/count.js';
 import { dayAtHead } from '../../ui/js/mind/day-names.js';
 import { copyOfChapter, copyOfNote, besideWhichKept, idsOfEntries, isKeptFromObsidian, keptBeside } from '../sync/pages.mjs';
+import { noteOwnAppPaths } from '../sync/folder-arrival.mjs';
 import { chaptersForRules, getExclusions, loadArchiveExclusionMap, matchExclusion, takenEntryIds } from '../memory/privacy.mjs';
 import { FIRST, numberingOf } from '../manuscripts/chapter-numbers.mjs';
 import { lastNumberIn } from '../manuscripts/paths.mjs';
@@ -111,8 +114,6 @@ const BOOKCLOTH_PALETTE = [
 ];
 
 const importQueues = new Map();
-const activeImports = new Map(); // resolvedArchiveDir -> { running, stopping, done, total, folder, vaultPath, startedAt, lastReport, lastError }
-const pendingImportTokens = new Map(); // resolvedArchiveDir -> Set<{ stopping: boolean }>
 
 function enqueueImport(archiveDir, fn) {
   const key = path.resolve(archiveDir);
@@ -193,14 +194,6 @@ export function recordObsidianImportFailure(archiveDir, err, vaultPath = '') {
     lastReport: null,
     lastError: err?.message || String(err),
   });
-}
-
-export function isObsidianImportRunning(archiveDir) {
-  const key = path.resolve(archiveDir);
-  const state = activeImports.get(key);
-  if (state && state.running) return true;
-  const pending = pendingImportTokens.get(key);
-  return Boolean(pending && pending.size > 0);
 }
 
 /**
@@ -1226,6 +1219,16 @@ export async function importObsidianVault(
 
     // ----- 1. Process `notes` bucket (concurrent atomic byte-for-byte copy) -----
     const notesRoot = notesRootDir(archiveDir);
+    const importedOwnFiles = new Set();
+    const importedOwnFolders = new Set();
+    const rememberImportedNotePath = (relUnderNotes) => {
+      if (!relUnderNotes) return;
+      importedOwnFiles.add(relUnderNotes);
+      const parts = relUnderNotes.split('/');
+      for (let i = 1; i < parts.length; i += 1) {
+        importedOwnFolders.add(parts.slice(0, i).join('/'));
+      }
+    };
     await mapConcurrent(notesBucket, COPY_CONCURRENCY, async ({ file, allowAgents }) => {
       if (isStopping()) return;
       try {
@@ -1263,6 +1266,10 @@ export async function importObsidianVault(
           }
           // It keeps the day you last wrote in it: your notes stand in that order, and not as they happened to be copied.
           if (file.mtimeMs > 0) await fsp.utimes(targetAbs, new Date(), new Date(file.mtimeMs)).catch(() => {});
+          const writtenRel = toArchiveRelPosix(archiveDir, targetAbs);
+          if (writtenRel.startsWith('memory/notes/')) {
+            rememberImportedNotePath(writtenRel.slice('memory/notes/'.length));
+          }
         };
 
         if (cls.status === 'same') {
@@ -1362,6 +1369,13 @@ export async function importObsidianVault(
         emitProgress(file.folder);
       }
     });
+
+    if (importedOwnFiles.size > 0 || importedOwnFolders.size > 0) {
+      await noteOwnAppPaths(archiveDir, {
+        folders: [...importedOwnFolders],
+        files: [...importedOwnFiles],
+      }).catch(() => {});
+    }
 
     // ----- 2. Process `daybook` bucket (chunked fail-closed privacy batching, atomic per-file writes) -----
     if (daybookBucket.length > 0 && !isStopping()) {

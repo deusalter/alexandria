@@ -1155,14 +1155,14 @@ function nearestFlockScreen(sx, sy) {
   }
   return { c: best, d: bd, x: bx, y: by };
 }
-function zoomAt(f, sx, sy, fromWheel = false) {
+function zoomAt(f, sx, sy, fromWheel = false, exact = false) {
   cam.fly = null;
   const dLog = Math.log(f);
   const nextLog = clamp(cam.targetLogZ + dLog, Math.log(ZMIN()), Math.log(ZMAX()));
   // cap target lead during rapid wheel bursts so zooming feels smooth and never teleports past mid zoom into empty sky
   cam.targetLogZ = fromWheel ? clamp(nextLog, cam.logZ - 0.95, cam.logZ + 0.95) : nextLog;
   let ax = sx, ay = sy;
-  if (f > 1) {
+  if (!exact && f > 1) {
     if (relZ() < 2.4) {
       const nf = nearestFlockScreen(sx, sy);
       if (nf.c >= 0 && nf.d > 24) {
@@ -2177,13 +2177,15 @@ function frameFlock(free) {
 function flyToFlock(c, done) { if (c < 0 || !cl[c]) return; const k = cl[c]; flyTo(k.hx, k.hy, clamp(Math.min(W, H - 120) * 0.52 / k.R, VIEW.mid() * 0.75, VIEW.mid() * 2.2), 1.1, done); }
 canvas.addEventListener('wheel', (e) => {
   e.preventDefault();
+  if (!e.ctrlKey && (e.deltaY === 0 || Math.abs(e.deltaX) > Math.abs(e.deltaY) * 1.15)) return;
   if (ui.ambient) stopAmbient();
   if (ui.page >= 0) return;
   if (ui.hoverN >= 0) { ui.hoverN = -1; if (ui.sel < 0) setFocus(-1); }
   if (typeof choreo !== 'undefined') choreo.clearBaseline();
   cam.brought = false;
-  const step = clamp(-e.deltaY * 0.0011, -0.26, 0.26);
-  zoomAt(Math.exp(step), e.clientX, e.clientY, true);
+  const raw = e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY;
+  const step = clamp(-raw * (e.ctrlKey ? 0.009 : 0.0011), e.ctrlKey ? -0.35 : -0.26, e.ctrlKey ? 0.35 : 0.26);
+  zoomAt(Math.exp(step), e.clientX, e.clientY, true, e.ctrlKey);
 }, { passive: false });
 
 // What lay under the pointer when a flock last came down for it.
@@ -2955,14 +2957,14 @@ yearsHost.appendChild(rulerNote);
 // the executor, for a model (or a person at the console): window.graph.direct([...directives])
 window.graph = {
   wear: async (composition) => { const ok = await wear(composition); sched.wake(); return ok; },
-  direct: (list, opt) => { sched.wake(); return choreo.direct(list, opt); },
+  direct: (list, opt) => { sched.wake(); return mine.direct(list, (sub, o) => choreo.direct(sub, o), opt); },
   describe: () => choreo.describe(), compose: (agent, req, flock) => choreo.compose(agent, req, flock == null ? targetFlock() : choreo.byName(flock)),
   request: (agent, req, flock) => { sched.wake(); return request(agent, req, flock == null ? targetFlock() : choreo.byName(flock)); },
   requests: () => choreo.REQUESTS.map((r) => r.id),
-  verbs: VERBS, untouched: (on) => { sched.wake(); return choreo.toggleUntouched(on); },
-  revert: () => { sched.wake(); return choreo.revertAll(); },
+  verbs: VERBS, untouched: (on) => { sched.wake(); return mine.untouched(on, (v) => choreo.toggleUntouched(v)); },
+  revert: () => { sched.wake(); return mine.revert(() => choreo.revertAll()); },
   step: (n) => { sched.wake(); return choreo.setCursor(n); },
-  stepBack: () => { sched.wake(); return choreo.stepBack(); },
+  stepBack: () => { sched.wake(); return mine.stepBack(() => choreo.stepBack()); },
   stepForward: () => { sched.wake(); return choreo.stepForward(); },
   json: () => choreo.json(),
   propose: (agent, req, flock) => { sched.wake(); return choreo.propose(agent, req, flock == null ? targetFlock() : choreo.byName(flock)); },
@@ -3049,7 +3051,7 @@ window.addEventListener('message', (ev) => {
   const origin = ev.origin && ev.origin !== 'null' ? ev.origin : '*';
   const instant = choreo.revertedRecently(1000);
   sched.wake();
-  choreo.direct(msg.list, { instant }).then((res) => {
+  mine.direct(msg.list, (sub) => choreo.direct(sub, { instant }), { instant }).then((res) => {
     const refused = res && Array.isArray(res.refused)
       ? res.refused.map((r) => ({ index: r.index, verb: String(r.verb || ''), reason: String(r.reason || '') }))
       : [];
@@ -3071,7 +3073,7 @@ window.addEventListener('message', (e) => {
   try {
     if (m.op === 'revert') { window.graph.revert(); ok = true; }
     else if (m.op === 'untouched') { window.graph.untouched(!!m.on); ok = true; }
-    else if (m.op === 'stepBack') { ok = choreo.stepBack(); sched.wake(); }
+    else if (m.op === 'stepBack') { ok = !!window.graph.stepBack(); sched.wake(); }
     else if (m.op === 'legend') {
       ui.legend = m.on === undefined ? !ui.legend : !!m.on;
       $('#legend').classList.toggle('on', ui.legend);

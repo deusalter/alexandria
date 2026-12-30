@@ -20,9 +20,11 @@ import { excerptsOf, foldQuote, isLongEnoughToQuote, locateQuote } from '../agen
 import { entryTitle, parseFrontMatter } from '../front-matter.mjs';
 import { copyOfNote, idsOfEntries, naturalSort, originalsOfNote } from '../sync/pages.mjs';
 import { readRules, withRules } from '../sync/rules.mjs';
+import { SETTINGS_ARRIVING_MESSAGE, settingsPending, writeArchiveSettingsMark } from '../sync/archive-meta.mjs';
+import { heldExternalPaths, releaseArrivedFiles, releaseArrivedFolders } from '../sync/folder-arrival.mjs';
 import { filesFor, filesOfRule, heldByOthers, idsTaken, learnFiles, ruleOfTwin, rulesOfOthers, withIdOfFile } from './entry-rules.mjs';
 import { formerRefs, learnNoteRules, notesNow } from '../notes/moved-outside.mjs';
-import { withoutHidden } from '../notes/privacy.mjs';
+import { agentAccess, ensureSharedNotesClosedOnce, isFiledRefPresent, withoutHidden } from '../notes/privacy.mjs';
 import { numberedNow } from '../manuscripts/chapter-numbers.mjs';
 import { byName, isOfTwo, looseRef, onDisk, openedName, renameFirst, sameName, wholeRef, withoutPlace } from '../notes/same-name.mjs';
 import { chaptersOfTwo, isChapterRef, isOpenedAs } from '../manuscripts/shared-numbers.mjs';
@@ -378,6 +380,7 @@ export function ancestorChainOf(ref, meta = {}, archiveMap = null, excludedWorkI
   if (kind === 'agent-memory' || /^(cl|cx|ag)-[uihr]-\d+$/i.test(cleanRef)) {
     push('all:agent-memory');
   }
+  push('all:archive');
 
   return chain;
 }
@@ -545,6 +548,7 @@ export async function learnEntryRules(archiveDir) {
     if (learnt) {
       for (const rules of [learnt.items, learnt.allow]) rules.sort((a, b) => a.ref.localeCompare(b.ref));
       await atomicWriteJson(safeResolve(archiveDir, ...EXCLUSIONS_REL), { ...current, ...learnt });
+      await writeArchiveSettingsMark(archiveDir, (learnt.items || current.items || []).length).catch(() => {});
     }
     await rememberPrints(archiveDir, dirAbs, learnt || current, ids.names, prints, renamed);
   });
@@ -626,6 +630,7 @@ export async function getExclusions(archiveDir) {
     items: normalizeExclusionList(raw?.items),
     allow: normalizeExclusionList(raw?.allow),
     allowedUnisolatedAgents: normalizeAllowedAgents(raw?.allowedUnisolatedAgents),
+    ...(raw?.sharedNotesClosedOnce ? { sharedNotesClosedOnce: true } : {}),
   };
 }
 
@@ -659,6 +664,15 @@ const notesRead = finished(notesNow, learnNoteRules);
 /** Only for outgoing material. The temporary scopes never go into Settings or the rules on disk. */
 export async function exclusionsForAgents(archiveDir) {
   const dir = path.resolve(archiveDir);
+  if (await settingsPending(dir).catch(() => true)) {
+    const rules = await getExclusions(dir).catch(() => ({ version: 1, updated: null, items: [], allow: [], allowedUnisolatedAgents: [] }));
+    for (const ref of ['all:memory', 'all:notes', 'all:linked-notes', 'all:manuscripts', 'all:agent-memory', 'all:archive']) {
+      rules.items.push({ ref, kind: 'scope', label: '', added: '' });
+    }
+    rules.allow = [];
+    return rules;
+  }
+  await ensureSharedNotesClosedOnce(dir).catch(() => false);
   const entries = await entriesReady(dir).catch(() => false);
   const notes = await notesRead(dir).catch(() => false);
   const rules = await getExclusions(dir);
@@ -668,6 +682,26 @@ export async function exclusionsForAgents(archiveDir) {
   };
   if (!entries) hold('all:memory', 'h-');
   if (!notes) hold('all:linked-notes', 'note');
+  if (notes) {
+    const { folders: heldFolders, files: heldFiles } = await heldExternalPaths(dir, rules, agentAccess(rules)).catch(() => ({ folders: [], files: [] }));
+    for (const folder of heldFolders) {
+      rules.items.push({ ref: `note-folder:${folder}`, kind: 'note-folder', label: folder, added: '' });
+      const exact = sameName(folder);
+      const prefix = sameName(`${folder}/`);
+      rules.allow = rules.allow.filter((x) => {
+        const m = /^note(?:-folder)?:(.*)$/s.exec(sameName(x.ref));
+        return !m || (m[1] !== exact && !m[1].startsWith(prefix));
+      });
+    }
+    for (const file of heldFiles) {
+      rules.items.push({ ref: `note:${file}`, kind: 'linked-note', label: file, added: '' });
+      const exact = sameName(file);
+      rules.allow = rules.allow.filter((x) => {
+        const m = /^note:(.*)$/s.exec(sameName(x.ref));
+        return !m || m[1] !== exact;
+      });
+    }
+  }
   return rules;
 }
 
@@ -680,6 +714,15 @@ async function withOne(archiveDir, current, ref, excluded, { label = '', kind = 
   if (!excluded && beside.held) {
     allow.push({ ref, kind: inferKindFromRef(ref), label: '', added: todayIso(), ...beside.held });
     allow.sort((a, b) => a.ref.localeCompare(b.ref));
+  }
+  if (!excluded) {
+    const key = sameName(ref);
+    for (let i = items.length - 1; i >= 0; i -= 1) {
+      const x = items[i];
+      if (typeof x.fromRename === 'string' && sameName(x.fromRename) === key && !(await isFiledRefPresent(archiveDir, x.ref))) {
+        items.splice(i, 1);
+      }
+    }
   }
   if (excluded) {
     items.push({
@@ -733,14 +776,25 @@ async function changeExclusions(archiveDir, all, excluded) {
       updated: new Date().toISOString(),
       ...withoutHidden(rules),
       allowedUnisolatedAgents: current.allowedUnisolatedAgents || [],
+      ...(current.sharedNotesClosedOnce ? { sharedNotesClosedOnce: true } : {}),
     };
     const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
     await atomicWriteJson(filePath, next);
+    await writeArchiveSettingsMark(archiveDir, next.items.length).catch(() => {});
     rulesChanged.emit('change', archiveDir);
     return next;
   });
   // So that the file is known again when it is renamed.
   if (all.some((x) => x.ref.startsWith('h-'))) await learnEntryRules(archiveDir).catch(() => {});
+  if (!excluded) {
+    const openedFolders = all.filter((x) => x.ref.startsWith('note-folder:')).map((x) => x.ref.slice('note-folder:'.length));
+    const openedFiles = all.filter((x) => x.ref.startsWith('note:')).map((x) => x.ref.slice('note:'.length));
+    if (openedFolders.length) await releaseArrivedFolders(archiveDir, openedFolders).catch(() => {});
+    if (openedFiles.length) await releaseArrivedFiles(archiveDir, openedFiles).catch(() => {});
+  }
+  if (excluded && all.some((x) => x.ref.startsWith('note:') || x.ref.startsWith('note-folder:'))) {
+    await ensureSharedNotesClosedOnce(archiveDir).catch(() => false);
+  }
   return done;
 }
 
@@ -779,14 +833,20 @@ export async function setAllowance(archiveDir, rawRef, allowed = true, { label =
       updated: new Date().toISOString(),
       ...withoutHidden({ items, allow }),
       allowedUnisolatedAgents: current.allowedUnisolatedAgents || [],
+      ...(current.sharedNotesClosedOnce ? { sharedNotesClosedOnce: true } : {}),
     };
     const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
     await atomicWriteJson(filePath, next);
+    await writeArchiveSettingsMark(archiveDir, next.items.length).catch(() => {});
     rulesChanged.emit('change', archiveDir);
     return next;
   });
   // So that the file is known again when it is renamed.
   if (ref.startsWith('h-')) await learnEntryRules(archiveDir).catch(() => {});
+  if (allowed) {
+    if (ref.startsWith('note-folder:')) await releaseArrivedFolders(archiveDir, [ref.slice('note-folder:'.length)]).catch(() => {});
+    else if (ref.startsWith('note:')) await releaseArrivedFiles(archiveDir, [ref.slice('note:'.length)]).catch(() => {});
+  }
   return done;
 }
 
@@ -811,9 +871,11 @@ export async function setUnisolatedAgentAllowance(archiveDir, rawAgent, allowed 
       items: current.items,
       allow: current.allow,
       allowedUnisolatedAgents: [...set].sort(),
+      ...(current.sharedNotesClosedOnce ? { sharedNotesClosedOnce: true } : {}),
     };
     const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
     await atomicWriteJson(filePath, next);
+    await writeArchiveSettingsMark(archiveDir, next.items.length).catch(() => {});
     rulesChanged.emit('change', archiveDir);
     return next;
   });
@@ -1317,6 +1379,20 @@ export async function previewOutbound(
     memoryEntries = [],
   } = {}
 ) {
+  if (await settingsPending(path.resolve(archiveDir)).catch(() => true)) {
+    return {
+      allowed: false,
+      blockedReason: SETTINGS_ARRIVING_MESSAGE,
+      blockedRef: null,
+      agent: agent || null,
+      place: place || '',
+      prompt: String(prompt || ''),
+      willSend: [],
+      excluded: [],
+      totalChars: 0,
+      estimatedTokens: 0,
+    };
+  }
   const exclusions = await exclusionsForAgents(archiveDir);
   const first = resolveAnchorRef(anchor);
   const legacy = anchor?.quote && !anchor.blockRefs && !anchor.refs && /^t-[^:]+:/.test(first);

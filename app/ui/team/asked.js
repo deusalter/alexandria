@@ -143,7 +143,7 @@ export function makeAsked(room) {
     for (const r of want.toSorted((a, b) => first(a) - first(b) || (a.id < b.id ? -1 : 1))) { const from = standsAt(r), over = at.find(([, x]) => Math.abs(x - from) < NEAR); if (over) by.set(r.id, [...over, by.size + 1]); else at.push([r.id, from]); } return by;
   }
   /** What stands under it: the lines of the others, and what of all of them waits for your word beside the same place. */
-  const under = (id) => { const { left } = room.sides().P.items, from = (id === 'asking' ? asking : out.get(id))?.item?.from; return [...[...out.values()].filter((it) => it.under === id).map((it) => it.el), ...left.filter((i) => i._shown && !i.rise && Math.abs(i.from - from) < NEAR).map((i) => i.el)]; };
+  const under = (id) => { const { left } = room.sides().P.items, from = (id === 'asking' ? asking : out.get(id))?.item?.from; return [...[...out.values()].filter((it) => it.under === id).map((it) => it.el), ...(id === 'asking' ? [] : left.filter((i) => i._shown && !i.rise && Math.abs(i.from - from) < NEAR).map((i) => i.el))]; };
   /** What came back is as long as there is room for it and for what stands under it; the rest of it scrolls, and what you can do with all of it stays in sight below. */
   function fit(it) {
     if (!it.body.offsetHeight) { it.fits = ''; return false; }       // not on the page yet: it is measured when it is
@@ -208,7 +208,7 @@ export function makeAsked(room) {
       answer(request, next => begin(null, null, null, false, { ...next, point: { ...p, about: request.about } }));
     }), api: room.api, id: room.id, about: p.about, near: p.near, after, words: draft?.words ?? first?.words, mends: first?.mends, reads: draft?.reads ?? first?.reads, by: draft?.agent ?? first?.by, title: after ? called(after) : room.title(p.about.n), agents: room.agentsHere, agentName: room.agentName, store: room.store, slot: room.slot, coming: room.coming, wide, open: (id) => { close(); see(id); }, close: () => { close(); view.focus(); }, back: () => view.focus(), failed: room.say, grown: () => { sides.soon(); soon(); }, ready: room.save,
       async send(body) { if (!await room.save()) throw new Error('These words are not in the archive yet.'); const { asked } = await room.api('POST', url, body); it.form.sent(); if (after) { for (const id of goesWith(after, list)) { mine.delete(id); shut.add(id); } room.api('POST', `${url}/${after.id}/seen`, {}).catch(() => {}); } mine.add(asked.id); left = top; if (after) top = whole = asked.id; const from = Math.min(it.item.from, view.state.doc.length); list = [asked, ...list.filter((r) => r.id !== asked.id)]; if (asking === it) close(); lay((l) => [...l, { place: asked.id, from, to: from }]); if (room.narrow()) { draw(); room.sides()?.tell?.(asked.id); } announce(`${name(asked)} ${asked.agents?.length > 1 ? 'are' : 'is'} at work.`); load(); } });
-    it.item = { id: 'asking', el: it.form.el, kind: 'agent', agent: null, fold: false, stands: true, from: p.from, rise: sides.P.rise(it.form.el, () => under('asking')) }; sides.P.left.append(it.form.el); sides.P.items.left.push(it.item); if (p.words) lay((l) => [...l, p.words]); if (out.size) draw(); if (!after && !first) it.form.earlier(list.filter((r) => { const o = shown(r) && out.get(r.id); return !o || !(o.under === 'asking' || inSight(o.el)); }), true); if (at) room.to(p.from); sides.place(); show(it);
+    it.item = { id: 'asking', el: it.form.el, kind: 'agent', agent: null, fold: false, stands: true, over: true, from: p.from, rise: sides.P.rise(it.form.el, () => under('asking')) }; sides.P.left.append(it.form.el); sides.P.items.left.push(it.item); if (p.words) lay((l) => [...l, p.words]); if (out.size) draw(); if (!after && !first) it.form.earlier(list.filter((r) => { const o = shown(r) && out.get(r.id); return !o || !(o.under === 'asking' || inSight(o.el)); }), true); if (at) room.to(p.from); sides.place(); show(it);
   }
   function close() { if (!asking) return; const it = asking, { P } = room.sides(); asking = null; P.items.left = P.items.left.filter((i) => i !== it.item); it.form.destroy(); mark(); draw(); room.sides().soon(); }
 
@@ -221,7 +221,21 @@ export function makeAsked(room) {
   const owed = []; let later = 0; async function kept() { if (!owed.length) { if (list.some((r) => shown(r) && r.found?.some((f) => f.state === 'open'))) { clearTimeout(later); later = setTimeout(load, 400); } return; } const by = Map.groupBy(owed.splice(0), ([a]) => a); for (const [a, l] of by) await room.api('POST', `${url}/${a}/beside`, { only: l.map((x) => x[1]) }).catch(() => {}); room.waiting(); load(); }
 
   /** When you come from a note, you came for a place. */
-  async function start() { const w = arrived(room.id); if (w?.found) body.open(w.id, w.found); await load(); const r = w && list.find((x) => x.id === w.id); if (!r || dead) return; if (w.found) return there(r, w.at); mine.add(r.id); mark(); go(r, w.at); all(r); }
+  async function start(seed = null) {
+    const w = arrived(room.id);
+    if (w?.found) body.open(w.id, w.found);
+    if (Array.isArray(seed)) {
+      list = seed;
+      mark();
+      draw();
+    } else {
+      await load();
+    }
+    const r = w && list.find((x) => x.id === w.id);
+    if (!r || dead) return;
+    if (w.found) return there(r, w.at);
+    mine.add(r.id); mark(); go(r, w.at); all(r);
+  }
 
   const watch = ViewPlugin.fromClass(class { update(u) { if (u.selectionSet && !u.docChanged) whole = null; if (u.docChanged && u.transactions.some((t) => t.annotation(structural))) queueMicrotask(() => { if (!dead) { mark(); soon(); } }); else if (u.docChanged || u.selectionSet || u.viewportChanged || u.geometryChanged) soon(); } });
   const press = EditorView.domEventHandlers({ mousedown(e, view) { const el = !e.button && e.target.closest?.('.ed-cut'); if (!el) return false; e.preventDefault(); view.dispatch({ selection: { anchor: view.posAtDOM(el) } }); view.focus(); return true; } });

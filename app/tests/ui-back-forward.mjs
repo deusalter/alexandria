@@ -587,6 +587,7 @@ try {
     assert.equal((await trailState(page)).at, beforeDedup - 1, 'Simultaneous mouse button 3 + app-command must move exactly 1 step');
     // Step back forward to totalSteps so we walk cleanly from totalSteps -> 0
     await stepForward(page, 'click');
+    await page.waitForSelector('.writing-page .cm-content');
     assert.equal((await trailState(page)).at, totalSteps);
 
     // ---- Walk ALL 40 steps BACK ----
@@ -617,6 +618,8 @@ try {
         assert.ok(heading.includes('Reading') || heading.includes('Classical'), 'Opened folder restored');
       } else if (log[target].note === 'notes daybook scrolled') {
         await page.waitForFunction(() => (document.querySelector('.page.days .scroller')?.scrollTop || 0) > 150, null, { timeout: 8000 });
+      } else if (log[target].note === 'studio ch2 end') {
+        await page.waitForSelector('.writing-page .cm-content');
       } else if (log[target].note === 'studio ch3 line') {
         await page.waitForFunction((line) => AX.state.page?.view && AX.state.page.view.state.doc.lineAt(AX.state.page.view.state.selection.main.head).number === line, studioCh3Spot.line, { timeout: 10000 });
       } else if (log[target].note === 'studio ch1 line') {
@@ -654,6 +657,8 @@ try {
         await page.waitForFunction((line) => AX.state.page?.view && AX.state.page.view.state.doc.lineAt(AX.state.page.view.state.selection.main.head).number === line, studioCh3Spot.line, { timeout: 10000 });
       } else if (log[target].note === 'notes daybook scrolled') {
         await page.waitForFunction(() => (document.querySelector('.page.days .scroller')?.scrollTop || 0) > 150, null, { timeout: 8000 });
+      } else if (log[target].note === 'studio ch2 end') {
+        await page.waitForSelector('.writing-page .cm-content');
       }
     }
 

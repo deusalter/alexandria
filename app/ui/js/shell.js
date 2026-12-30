@@ -21,13 +21,14 @@ import { drawFurniture } from './page.js';
 import { announce, breathing, clearToastOnSurface, nothing } from './pieces.js';
 import { places } from './places/index.js';
 import { dayOf, opensHere } from './morning.js';
-import { PLACES, back, go, goPlace, placeName, push, replace, savedScroll, standing, startRouter, trail } from './router.js';
+import { PLACES, back, go, goPlace, parse, placeName, push, replace, savedScroll, standing, startRouter, trail } from './router.js';
 import { placeOf } from './where.js';
 import { fitScale, textZoom } from './scale.js';
 import { state } from './state.js';
 import { store } from './store.js';
 import { placesFollow } from './went.js';
 import { decorate, drew, lightFor, slot, themeOrder, themes, wear } from './themes.js';
+import { abortTrial, isTrying, wireTrialRenderer } from './try-look.js';
 import { drawUnsent, startUnsent } from './unsent.js';
 import { drawRailContext, initRail, isLeft, syncRailHighlight, syncRailState } from './rail.js';
 import { watchVersions } from './versions.js';
@@ -76,13 +77,22 @@ function drawHead({ light = false } = {}) {
   const here = (el, on) => { if (!el || on === el.hasAttribute('aria-current')) return; el.classList.toggle('here', on); if (on) el.setAttribute('aria-current', 'page'); else el.removeAttribute('aria-current'); };
   document.documentElement.dataset.place = owned || '';
   // The places stand there for good, so the keyboard stays on the one it is on, whatever is drawn.
-  if (!bar.firstElementChild) bar.append(...PLACES.map(p => h('a', {
-    href: '#' + p.id,
-    class: 'place' + (p.id === FOUND ? ' apart' : ''),
-    ...keyed(p.key, p.name),
-    onclick: e => { if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return; e.preventDefault(); goPlace(p.id); },
-  }, p.name)));
-  PLACES.forEach((p, i) => here(bar.children[i], p.id === owned));
+  if (!bar.firstElementChild) bar.append(
+    h('a', {
+      href: '#morning',
+      class: 'rail-morning',
+      onclick: e => { if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return; e.preventDefault(); go('#morning'); },
+    }, 'Morning'),
+    ...PLACES.map(p => h('a', {
+      href: '#' + p.id,
+      class: 'place' + (p.id === FOUND ? ' apart' : ''),
+      ...keyed(p.key, p.name),
+      onclick: e => { if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return; e.preventDefault(); goPlace(p.id); },
+    }, p.name)),
+  );
+  const placeLinks = bar.querySelectorAll('.place');
+  PLACES.forEach((p, i) => here(placeLinks[i], p.id === owned));
+  here(bar.querySelector('.rail-morning'), owned === 'morning');
   here(document.getElementById('ask'), owned === 'ask');
   here(document.getElementById('to-settings'), owned === 'settings');
   here(document.querySelector('#head .wordmark'), owned === 'morning');
@@ -247,6 +257,10 @@ function render(options = {}) {
     state.about = null;
     clearPlaceKeys();
     for (const x of [...main.childNodes]) if (x !== asking) x.remove();
+    // Sync the left bar's fold/open state for the coming place before mounting it so neither
+    // Reader nor Library lays out at the previous place's width and then redraws once drawHead() runs.
+    if (r.surface !== 'reader') document.documentElement.classList.remove('book-pages', 'book-edge');
+    if (isLeft()) syncRailState();
     try { state.place = screen(name).mount(main, r, ctx) || {}; }
     catch (e) { console.error(e); state.place = {}; main.append(h('p', { class: 'err' }, 'This place failed to draw: ' + e.message)); }
     if (asking) move(main, asking);
@@ -280,7 +294,10 @@ function render(options = {}) {
         if (done) return;
         const box = main.querySelector('.scroller');
         if (box && box._pin) { stop(); return; }
-        if (box && box.scrollHeight > box.clientHeight + 2) { putBack(box, scroll); box._placed = box.scrollTop; stop(); }
+        if (box && box.scrollHeight > box.clientHeight + 2) {
+          if (!box.hasAttribute('data-held') && !box.scrollTop) { putBack(box, scroll); box._placed = box.scrollTop; }
+          stop();
+        }
       };
       const watch = new MutationObserver(tryPut);
       watch.observe(main, { childList: true, subtree: true });
@@ -317,7 +334,7 @@ function render(options = {}) {
 }
 
 function rememberPlace() {
-  if (document.body.classList.contains('in-preview')) return;
+  if (document.body.classList.contains('in-preview') || isTrying()) return;
   const r = state.route;
   if (['settings', 'morning', 'nowhere', 'pharos'].includes(r.surface)) return; // none of them is where you stopped
   if (store.get('lastPlace', null) !== r.hash) store.set('lastPlace', r.hash);
@@ -416,8 +433,27 @@ export async function start() {
   hand.start();
   wireHead();
   startFullscreen();
+  wireTrialRenderer({
+    renderTrial(trialRoute) {
+      lost?.stop();
+      state.route = trialRoute;
+      render({ keepScroll: false });
+    },
+    restoreSettings(focusSel) {
+      lost?.stop();
+      state.route = parse(location.hash);
+      const done = render({ keepScroll: false });
+      const focusBack = () => {
+        const el = focusSel && document.querySelector(focusSel);
+        if (el) el.focus({ preventScroll: true });
+      };
+      if (done && typeof done.then === 'function') done.then(focusBack);
+      else requestAnimationFrame(focusBack);
+    },
+  });
   on('face:bar', fitHead);
   on('route', o => {
+    if (isTrying()) abortTrial();
     fullscreen.flushExit();
     if (!o.keepScroll) document.activeElement?.closest('#places a')?.blur(); // you went somewhere: from the bar the keyboard goes to the page
     if (o.waits) return drawAgain(o);

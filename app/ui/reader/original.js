@@ -1,6 +1,7 @@
 // The page as it was printed, for a book that came as a PDF: a second leaf beside its words. A scan has no words, and
 // there the printed pages are the book. Knows neither the server nor pdf.js: `file` brings the document.
 import { h } from './set.js';
+import { makePageWheel } from '../js/wheel.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), LETTER = { width: 612, height: 792 };
 
@@ -76,8 +77,23 @@ export function makeOriginal(o) {
     else if (k === '+' || k === '=') size_(1); else if (k === '-') size_(-1); else if (k === 'Escape' && !scan) close(); else return false;
     return true;
   }
-  let rolled = 0, at = 0;
-  stage.addEventListener('wheel', (e) => { const d = Math.sign(e.deltaY), t = performance.now(); if (!d || e.ctrlKey || !far(d) || t - at < 420) { rolled = 0; return; } rolled += e.deltaY; if (Math.abs(rolled) >= 160) { rolled = 0; at = t; go(n + d, d); } }, { passive: true });
+  const pageWheel = makePageWheel({ threshold: 120, cooldown: 220 });
+  let pinchAcc = 0;
+  stage.addEventListener('wheel', (e) => {
+    if (e.ctrlKey) {
+      e.preventDefault();
+      pinchAcc += e.deltaY;
+      if (Math.abs(pinchAcc) >= 24) { const step = pinchAcc < 0 ? 1 : -1; pinchAcc = 0; size_(step); }
+      return;
+    }
+    const unit = pageWheel.unit(e, 32, stage.clientHeight || 600);
+    const dx = e.deltaX * unit, dy = e.deltaY * unit;
+    if (!dy || Math.abs(dx) > Math.abs(dy)) return;
+    const d = dy > 0 ? 1 : -1;
+    if (!far(d)) { pageWheel.reset(); return; }
+    const step = pageWheel.step(e, dy);
+    if (step) go(n + step, step);
+  }, { passive: false });
 
   function setScan(next) {
     const want = !!next;

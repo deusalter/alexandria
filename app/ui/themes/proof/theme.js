@@ -1,6 +1,7 @@
 /* Progressive Proof — theme manifest and slots. Ported from design/directions/01-dither,
    with a paginated press-galley library and night-aware Pixelfield registration. */
 import * as kit from '../../js/theme-kit.js';
+import { runs } from '../../js/script.js';
 
 const B8 = [0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26, 12, 44, 4, 36, 14, 46, 6, 38, 60, 28, 52, 20, 62, 30, 54, 22, 3, 35, 11, 43, 1, 33, 9, 41, 51, 19, 59, 27, 49, 17, 57, 25, 15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21].map(v => (v + .5) / 64);
 export const bayer = (x, y) => B8[(y & 7) * 8 + (x & 7)];
@@ -88,9 +89,24 @@ export function tonesOf(img, W, H, night) {
 export function sheet(id, W, H) {
   let n = [...id].reduce((a, c) => Math.imul(a ^ c.charCodeAt(0), 16777619) >>> 0, 2166136261) ^ 0x5bd1e995; const r = () => ((n = Math.imul(n ^ n >>> 15, 2246822507) >>> 0) / 4294967296); r(); r();
   const kind = Math.floor(r() * 5), x0 = W * (.2 + r() * .6), y0 = H * (.2 + r() * .55), R = W * (.13 + r() * .16), k = 5 + Math.floor(r() * 5), p = r() * 6, lean = (r() - .5) * .9, flip = r() < .5;
-  if (kind === 1) return (x, y) => { const row = Math.floor(k * .8), at = Array.from({ length: row }, (_, i) => H * (.34 + .66 * i / row) + Math.sin(x / W * (3 + i) + p + i * 2.1) * H * .07 + Math.sin(x / W * 11 + i) * H * .015).filter(v => y > v).length; return [at ? .1 + .8 * at / row : .04, !at && Math.hypot(x - x0, y - H * .2) < R ? 1 : at === 1 ? .35 : 0]; };
+  if (kind === 1) {
+    const row = Math.floor(k * .8), ridges = new Float64Array(W * row);
+    for (let x = 0; x < W; x++) {
+      const xw = x / W;
+      for (let i = 0; i < row; i++) ridges[x * row + i] = H * (.34 + .66 * i / row) + Math.sin(xw * (3 + i) + p + i * 2.1) * H * .07 + Math.sin(xw * 11 + i) * H * .015;
+    }
+    return (x, y) => {
+      let at = 0; const base = x * row;
+      for (let i = 0; i < row; i++) if (y > ridges[base + i]) at++;
+      return [at ? .1 + .8 * at / row : .04, !at && Math.hypot(x - x0, y - H * .2) < R ? 1 : at === 1 ? .35 : 0];
+    };
+  }
   if (kind === 2) return (x, y) => { const d = Math.hypot(x - x0, (y - y0) * 1.15); return [d < R * .9 ? 0 : .34 + .36 * Math.sin(d / W * k * 5 + p) + .12 * y / H, d < R * .9 ? 1 : 0]; };
-  if (kind === 3) return (x, y) => { const s = x + y * lean, band = Math.abs(y - y0 - Math.sin(x / W * 5 + p) * H * .05) < H * .09; return [(Math.floor(s / W * k * 2.2) % 2 ? .82 : .12) * (band ? .25 : 1), band ? .85 : 0]; };
+  if (kind === 3) {
+    const wave = new Float64Array(W);
+    for (let x = 0; x < W; x++) wave[x] = y0 + Math.sin(x / W * 5 + p) * H * .05;
+    return (x, y) => { const s = x + y * lean, band = Math.abs(y - wave[x]) < H * .09; return [(Math.floor(s / W * k * 2.2) % 2 ? .82 : .12) * (band ? .25 : 1), band ? .85 : 0]; };
+  }
   if (kind === 4) return (x, y) => { const hy = H * (flip ? .74 : .62), a = Math.atan2(hy - y, x - x0), d = Math.hypot(x - x0, y - hy); return y > hy ? [.72 + .2 * Math.sin(y * .7), Math.abs(x - x0) < R * .8 && y % 5 < 2 ? .8 : 0] : [d < R ? 0 : Math.floor((a / Math.PI + 1) * k * 2) % 2 ? .5 : .08, d < R ? 1 : 0]; };
   return coast(id, W, H);
 }
@@ -98,9 +114,14 @@ export function sheet(id, W, H) {
 function coast(id, W, H) {
   let n = [...id].reduce((a, c) => Math.imul(a ^ c.charCodeAt(0), 16777619) >>> 0, 2166136261); const r = () => ((n = Math.imul(n ^ n >>> 15, 2246822507) >>> 0) / 4294967296);
   const sea = H * (.38 + r() * .3), sx = W * (.2 + r() * .6), sy = sea * (.35 + r() * .5), sr = W * (.1 + r() * .2), f = .05 + r() * .09, p = r() * 6, side = r() < .5, reach = .35 + r() * .5, big = H * (.08 + r() * .22);
+  const landTop = new Float64Array(W);
+  for (let x = 0; x < W; x++) {
+    const q = (side ? x : W - x) / W;
+    landTop[x] = q < reach ? sea - big * Math.max(0, 1 - q / reach) * (.8 + .2 * Math.sin(q * 23 + p)) : Infinity;
+  }
   return (x, y) => {
-    const sun = Math.hypot(x - sx, y - sy) < sr, q = (side ? x : W - x) / W, land = y > sea - big * Math.max(0, 1 - q / reach) * (.8 + .2 * Math.sin(q * 23 + p)) && q < reach && y < sea + 1;
-    if (land) return [.86, 0];
+    const sun = Math.hypot(x - sx, y - sy) < sr;
+    if (y > landTop[x] && y < sea + 1) return [.86, 0];
     if (y < sea) return [.06 + .3 * (1 - y / sea), sun ? .95 : .1 * y / sea];
     const t = (y - sea) / (H - sea); return [.26 + .5 * t + .26 * Math.sin(x * f + p + Math.sin(y * .31) * 2) * Math.sin(y * (.9 - .5 * t)), Math.abs(x - sx) < sr * (.35 + t) && Math.sin(y * 1.7) > .1 ? .6 : 0];
   };
@@ -138,7 +159,9 @@ function ditherTitle(h1) {
   const agPage = h1.closest('.page.memory.agents');
   const mode = agPage ? (agPage.dataset.agent || 'claude') : 'bayer';
   const { size, cell, pad } = titleMetrics();
-  const key = `${size}:${cell}:${mode}:${document.documentElement.dataset.light || 'day'}`;
+  const dpr = window.devicePixelRatio || 1;
+  const cellPx = Math.max(1, Math.round(cell * dpr)), cellCss = cellPx / dpr;
+  const key = `${size}:${cellPx}:${dpr}:${mode}:${document.documentElement.dataset.light || 'day'}`;
   if (h1.dataset.ditherKey === key && h1.querySelector('canvas')) return;
   h1.dataset.ditherKey = key;
   const fill = agPage
@@ -151,12 +174,19 @@ function ditherTitle(h1) {
     const src = document.createElement('canvas'); src.width = W; src.height = H;
     const s = src.getContext('2d'); s.font = `400 ${size}px Newsreader`; s.fillStyle = '#000'; s.textBaseline = 'alphabetic'; s.fillText(text, pad, size * .86);
     const data = s.getImageData(0, 0, W, H).data;
-    const out = document.createElement('canvas'); const dpr = devicePixelRatio || 1;
-    out.width = Math.round(W * dpr); out.height = Math.round(H * dpr); out.style.width = W + 'px'; out.style.height = H + 'px';
-    const o = out.getContext('2d'); o.scale(dpr, dpr); o.fillStyle = fill;
-    for (let y = 0, cy = 0; y < H; y += cell, cy++) for (let x = 0, cx = 0; x < W; x += cell, cx++) {
-      let a = 0, n = 0; for (let yy = y; yy < Math.min(H, y + cell); yy++) for (let xx = x; xx < Math.min(W, x + cell); xx++) { a += data[(yy * W + xx) * 4 + 3]; n++; }
-      if (a / n / 255 > screenThresh(mode, cx, cy)) o.fillRect(x, y, cell, cell);
+    const cols = Math.ceil(W / cellCss), rows = Math.ceil(H / cellCss);
+    const out = document.createElement('canvas');
+    out.width = cols * cellPx; out.height = rows * cellPx;
+    out.style.width = +(out.width / dpr).toFixed(4) + 'px'; out.style.height = +(out.height / dpr).toFixed(4) + 'px';
+    const o = out.getContext('2d'); o.fillStyle = fill;
+    for (let cy = 0; cy < rows; cy++) {
+      const y0 = Math.floor(cy * cellCss), y1 = Math.min(H, Math.max(y0 + 1, Math.floor((cy + 1) * cellCss)));
+      for (let cx = 0; cx < cols; cx++) {
+        const x0 = Math.floor(cx * cellCss), x1 = Math.min(W, Math.max(x0 + 1, Math.floor((cx + 1) * cellCss)));
+        let a = 0, n = 0;
+        for (let yy = y0; yy < y1; yy++) for (let xx = x0; xx < x1; xx++) { a += data[(yy * W + xx) * 4 + 3]; n++; }
+        if (n && a / n / 255 > screenThresh(mode, cx, cy)) o.fillRect(cx * cellPx, cy * cellPx, cellPx, cellPx);
+      }
     }
     h1.textContent = ''; const sr = document.createElement('span'); sr.className = 'sr'; sr.textContent = text;
     h1.append(sr, out); if (ep) h1.append(ep);
@@ -178,7 +208,7 @@ function syncPixelType() {
   const u = kit.scale || 1, dpr = window.devicePixelRatio || 1, k = .47 / DM_X;
   root.style.setProperty('--pf-t1', snapPixel(13 * u * k, dpr, 13, .005) + 'px');
   root.style.setProperty('--pf-t2', snapPixel(15 * u * k, dpr, 13, .005) + 'px');
-  root.style.setProperty('--pf-t3', snapPixel(17 * u * k, dpr, Math.max(13, 17 * u * k), .005) + 'px');
+  root.style.setProperty('--pf-t3', snapPixel(17 * u * k, dpr, Math.max(15, 17 * u * k), .005) + 'px');
   root.style.setProperty('--pf-t4', snapPixel(21 * u * k, dpr, 13, .12) + 'px');
   root.style.setProperty('--pf-rt1', snapPixel(13 * k, dpr, 13, .005) + 'px');
   root.style.setProperty('--pf-rt2', snapPixel(15 * k, dpr, 13, .005) + 'px');
@@ -220,6 +250,7 @@ kit.registerTheme({
   graph: 'pixelfield',
   reading: 'The book is printed in carbon. Your hand is pen blue — continuous tone, never dithered, including your memory. Each machine prints in its own risograph spot ink, screen, and typeface: Claude Code in vermilion halftone dots and Redaction serif, Codex in teal diagonal lines and Commit Mono, Antigravity in plum cross-dither and Space Grotesk. Inferred lines are marked as inferred beside each machine’s name. The colour bar at the right edge prints itself as you read.',
   slots: {
+    bar: kit.later(() => import('./bar.js').then((m) => m.bar)),
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     month: kit.later(() => import('./month.js').then((m) => m.month)),
     day: kit.later(() => Promise.all([import('./number.js'), document.fonts.load('700 100px "Newsreader"', '0123456789')]).then(([m]) => m.day)),
@@ -249,8 +280,12 @@ kit.registerTheme({
           ? { wide: w - plate(w, high) - 24, high: high * .78, leading: 1.08, lines: 5, sizes: [44, 38, 34, 30, 26, 22, 20, 18], breakLong: true, each: true }
           : { wide: w - plate(w, high) - 18, high: high * .72, leading: 1.1, lines: 5 },
         draw(w, b, { u, night, size, name: nameOf }) {
-          const mine = w.id.startsWith('ms-'), name = nameOf(w), dot = b.h > 260 * u ? 2 : 1, wide = plate(b.w / u, b.h / u) * u;
-          const c = h('canvas', { class: 'p-plate', 'data-picture': true, width: Math.round(wide / dot), height: Math.round(wide * 1.5 / dot) }); Object.assign(c.style, { width: c.width * dot + 'px', height: c.height * dot + 'px' });
+          const dpr = window.devicePixelRatio || 1;
+          const mine = w.id.startsWith('ms-'), name = nameOf(w), dotPx = b.h > 260 * u ? Math.max(2, Math.round(2 * dpr)) : Math.max(1, Math.floor(dpr)), wide = plate(b.w / u, b.h / u) * u;
+          const q = Math.round(dpr * 4), g = (a, z) => (z ? g(z, a % z) : a), step = Math.abs(dpr - q / 4) < .01 ? q / g(q, dotPx * 4) : 1;
+          const fit = (px) => Math.max(step, Math.round(px / step) * step);
+          const c = h('canvas', { class: 'p-plate', 'data-picture': true, width: fit(wide * dpr / dotPx), height: fit(wide * 1.5 * dpr / dotPx) });
+          Object.assign(c.style, { width: +(c.width * dotPx / dpr).toFixed(4) + 'px', height: +(c.height * dotPx / dpr).toFixed(4) + 'px' });
           const p = palette(night);
           const seedId = w.offered ? w.id + ' pull' : w.id;
           const hasPic = kit.hasPicture(w);
@@ -281,7 +316,8 @@ kit.registerTheme({
               },
             });
           }
-          return bare ? c : [c, h('span', { class: 'p-words' }, h('span', { class: 'p-title', style: { fontSize: size(w) + 'px' } }, name), mine ? null : h('span', { class: 'p-author' }, (w.authorSort || w.author || '').split(',')[0]))];
+          const authorText = (w.authorSort || w.author || '').split(',')[0];
+          return bare ? c : [c, h('span', { class: 'p-words' }, h('span', { class: 'p-title', ...runs(name, w.lang), style: { fontSize: size(w) + 'px' } }, name), mine ? null : h('span', { class: 'p-author', ...runs(authorText, w.lang) }, authorText))];
         },
         lit: (books, look, chosen) => { for (const { el: it, w } of books) it.querySelector('.p-plate').pull?.(w.id === chosen); },
       });
