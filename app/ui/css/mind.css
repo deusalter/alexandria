@@ -328,7 +328,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .mind .sheet > :is(h4, h5, h6, .n3, .n4, .n5, .n6):not(:first-child) { margin-top: calc(26 * var(--u)); } /* nearer to its own words than to those above it */
 .mind .sheet > .md-block.md-h + *, .mind .sheet > .md-edit.is-head + * { margin-top: var(--s-2); }
 .wl { color: inherit; text-decoration: underline; text-decoration-color: var(--p-you); text-underline-offset: 3px; text-decoration-thickness: 1px; }
-.wl.new, .md-embed[data-kind="missing"] > .wl { text-decoration-style: dotted; }
+.wl.new, .md-embed[data-kind="missing"] > .wl { color: var(--ink-soft); text-decoration-style: dashed; text-decoration-color: color-mix(in srgb, var(--ink-soft) 72%, transparent); }
 .wl:hover { text-decoration-thickness: 2px; }
 .sheet a:not(.wl) { color: inherit; text-decoration-color: var(--ink-soft); text-underline-offset: 3px; }
 .sheet ul, .sheet ol { margin: 0; padding-inline: 1.4em 0; }

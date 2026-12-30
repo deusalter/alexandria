@@ -822,6 +822,7 @@ function drawn(b, src, ctx) {
       return h('pre', { class: 'md-math md-math-block', 'data-math': expr }, expr);
     }
     case 'comment':
+      if (/^\s*%%/.test(text)) return h('p', { class: 'md-aside md-obs-comment', hidden: true });
       return h('p', { class: 'md-aside' }, text.replace(/^\s*(?:%%|<!--)|(?:%%|-->)\s*$/g, '').trim());
     case 'rule':
       return h('hr');
