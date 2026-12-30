@@ -174,7 +174,7 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
     await p.evaluate(() => {
       const v = AX.state.page.view;
       const topPos = v.state.selection.main.head;
-      const ch2 = v.state.doc.toString().indexOf('\uE000', 1);
+      const ch2 = v.state.doc.toString().indexOf('\uE000', topPos);
       const end = ch2 > 0 ? ch2 - 1 : v.state.doc.length;
       const more = '\n\n' + 'Far words down the chapter. '.repeat(120);
       v.dispatch({ changes: { from: end, insert: more } });
