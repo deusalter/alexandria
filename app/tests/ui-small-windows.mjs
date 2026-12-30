@@ -109,18 +109,19 @@ try {
     const wrong = [];
     await Promise.all(['mordant', 'proof', 'fairsheet'].map(async (theme, i) => {
       const p = await open([350, 320], theme), foot = p.locator('.read-foot'), button = (name) => foot.getByRole('button', { name, exact: true });
+      const checkFoot = (what) => p.evaluate((what) => {
+        const n = document.querySelector('.read-n'), place = document.querySelector('.read-place').getBoundingClientRect(), r = n.getBoundingClientRect(), bad = [];
+        if (r.width && (r.left < place.left - 1 || r.right > place.right + 1)) bad.push(`${what}: ${n.textContent} is cut`);
+        for (const b of document.querySelectorAll('.read-foot button')) { const x = b.getBoundingClientRect(); if (x.width && (x.left < 0 || x.right > innerWidth + 1)) bad.push(`${what}: ${b.textContent} is cut`); }
+        return bad;
+      }, what);
       const whole = async (what) => {
         await still(p);
-        wrong.push(...await p.evaluate((what) => {
-          const n = document.querySelector('.read-n'), place = document.querySelector('.read-place').getBoundingClientRect(), r = n.getBoundingClientRect(), bad = [];
-          if (r.width && (r.left < place.left - 1 || r.right > place.right + 1)) bad.push(`${what}: ${n.textContent} is cut`);
-          for (const b of document.querySelectorAll('.read-foot button')) { const x = b.getBoundingClientRect(); if (x.width && (x.left < 0 || x.right > innerWidth + 1)) bad.push(`${what}: ${b.textContent} is cut`); }
-          return bad;
-        }, what));
+        wrong.push(...await checkFoot(what));
       };
       await go(p, `reader/t-${WALDEN}-${6 + i}`); await whole(`${theme}, with a voice`); await button('Bookmark').click(); await whole(`${theme}, a page kept`);
       await p.evaluate(() => { window.__hold = true; });   // the voice stays at the page you kept
-      await p.keyboard.press('l'); await button('Pause').waitFor(); await whole(`${theme}, listening`);
+      await p.keyboard.press('l'); await button('Pause').waitFor(); wrong.push(...await checkFoot(`${theme}, listening at once`)); await whole(`${theme}, listening`);
       for (const name of ['Pause', 'Slower', 'Faster', 'Type']) if (!await button(name).isVisible()) wrong.push(`${theme}, listening: ${name} is not there`);
       await button('Pause').click(); await button('Bookmarked').waitFor(); await p.setViewportSize({ width: 700, height: 640 });
       await p.evaluate(() => { document.documentElement.style.fontSize = '200%'; dispatchEvent(new Event('resize')); }); await whole(`${theme}, letters twice as large`);
