@@ -199,6 +199,41 @@ try {
     const { texts } = await read(scan(chapters(), { title: 'Set by Machine', picture: false }), 'machine.pdf');
     assert.ok(!texts.some((t) => t.label));
   });
+
+  await check('Compact two-column scans split cleanly across narrow gutters and rule specks', async () => {
+    // 5pt octavo-style two-column scan with a ~5pt center gutter (below the 7.5pt coarse gap)
+    // and an occasional microscopic column-rule OCR speck sitting in the center gutter.
+    const leftLines = Array.from({ length: 16 }, (_, k) =>
+      k === 0
+        ? 'LEFTCOLSTART The keeper recorded every cart crossing the timber bridge'
+        : k === 15
+          ? 'before nightfall settled over the lower valley and LEFTCOLEND.'
+          : `carrying salt timber grain and lanterns toward market row ${k + 1} along`
+    );
+    const rightLines = Array.from({ length: 16 }, (_, k) =>
+      k === 0
+        ? 'RIGHTCOLSTART Meanwhile the ferryman mended his oars beside the stone'
+        : k === 15
+          ? 'waiting for the morning tide to lift the shallow barge RIGHTCOLEND.'
+          : `wharf while lanterns flickered past the willow bend number ${k + 1} near`
+    );
+    const page = [];
+    for (let k = 0; k < 16; k++) {
+      const y = 70 + k * 9;
+      // Left column ends near x=196; right column starts at x=201 (~5pt gutter)
+      page.push([leftLines[k], y, 5, 36]);
+      if (k === 4 || k === 9) page.push(['j', y, 0.6, 198.5]); // microscopic vertical-rule speck
+      page.push([rightLines[k], y, 5, 201]);
+    }
+    const { all } = await read(scan([page, page, page], { title: 'Compact Two-Column Scan' }), 'twocol-compact.pdf');
+    const lStart = all.indexOf('LEFTCOLSTART');
+    const lEnd = all.indexOf('LEFTCOLEND');
+    const rStart = all.indexOf('RIGHTCOLSTART');
+    const rEnd = all.indexOf('RIGHTCOLEND');
+    assert.ok(lStart >= 0 && lEnd > lStart && rStart > lEnd && rEnd > rStart, `expected left column before right column: ${all.slice(0, 400)}`);
+    assert.ok(!all.slice(lStart, lEnd).includes('ferryman') && !all.slice(lStart, lEnd).includes('wharf'), 'right-column words must not interleave inside left column');
+    assert.ok(!all.slice(rStart, rEnd).includes('market row'), 'left-column words must not interleave inside right column');
+  });
 } finally {
   await fs.rm(archive, { recursive: true, force: true });
 }

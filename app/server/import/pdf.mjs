@@ -698,7 +698,150 @@ function detectColumnGutters(bands, pageW, pageH) {
     }
   }
 
+  const itemGutter = detectItemLevelTwoColGutter(bodyBands, pageW);
+  if (itemGutter.length) return itemGutter;
+
   return [];
+}
+
+// Fallback for compact or scanned two-column pages where the center gutter is narrower than
+// the 7.5pt coarse segment gap (e.g. octavo scans at 5pt type with a 4.5-6pt gutter, or pages
+// with a thin vertical column rule that OCR turns into microscopic single-character specks).
+// Requires a straight vertical corridor across body items and a consistent right-column margin
+// so single-column justified pages never trigger.
+function isGutterRuleSpeck(it, bodyH) {
+  const s = (it.str || '').trim();
+  return s.length <= 1 && it.height < bodyH * 0.35 && (it.x1 - it.x) < Math.max(2, bodyH * 0.35);
+}
+
+function detectItemLevelTwoColGutter(bodyBands, pageW) {
+  if (bodyBands.length < 10) return [];
+  const heights = [];
+  for (const b of bodyBands) {
+    for (const seg of b.segments) {
+      for (const it of seg.items || []) {
+        if ((it.str || '').trim().length >= 2 && it.height > 1) heights.push(it.height);
+      }
+    }
+  }
+  const bodyH = median(heights, 10);
+
+  const rows = bodyBands.map((b) =>
+    b.segments.flatMap((s) => s.items || []).filter((it) => !isGutterRuleSpeck(it, bodyH))
+  ).filter((items) => items.length >= 2);
+  if (rows.length < 10) return [];
+
+  let best = null;
+  for (let gx = Math.round(pageW * 0.38); gx <= Math.round(pageW * 0.62); gx += 1) {
+    let both = 0;
+    let cross = 0;
+    const gaps = [];
+    const rightStarts = [];
+    for (const items of rows) {
+      let lChars = 0;
+      let rChars = 0;
+      let maxL = -Infinity;
+      let minR = Infinity;
+      let crosses = false;
+      for (const it of items) {
+        if (it.x < gx - 1 && it.x1 > gx + 1) { crosses = true; break; }
+        if (it.x1 <= gx + 1) {
+          lChars += (it.str || '').trim().length;
+          if (it.x1 > maxL) maxL = it.x1;
+        } else if (it.x >= gx - 1) {
+          rChars += (it.str || '').trim().length;
+          if (it.x < minR) minR = it.x;
+        }
+      }
+      if (crosses) { cross++; continue; }
+      if (lChars >= 10 && rChars >= 10 && maxL > -Infinity && minR < Infinity) {
+        both++;
+        gaps.push(minR - maxL);
+        rightStarts.push(minR);
+      }
+    }
+    if (both < 8 || cross / rows.length > 0.15) continue;
+    const score = both * 2 - cross * 4;
+    if (!best || score > best.score) {
+      best = { gx, both, cross, total: rows.length, medGap: median(gaps, 0), rightStarts, score };
+    }
+  }
+  if (!best) return [];
+
+  const rMed = median(best.rightStarts, 0);
+  const rAligned = best.rightStarts.filter((x) => Math.abs(x - rMed) <= Math.max(8, bodyH * 1.8)).length / best.rightStarts.length;
+  if (
+    best.medGap >= Math.max(2.5, bodyH * 0.55) &&
+    rAligned >= 0.65 &&
+    best.both / best.total >= 0.45
+  ) {
+    const leftEnds = [];
+    for (const items of rows) {
+      let maxL = -Infinity;
+      let crosses = false;
+      for (const it of items) {
+        if (it.x < best.gx - 1 && it.x1 > best.gx + 1) { crosses = true; break; }
+        if (it.x1 <= best.gx + 1 && it.x1 > maxL) maxL = it.x1;
+      }
+      if (!crosses && maxL > -Infinity) leftEnds.push(maxL);
+    }
+    const lMed = median(leftEnds, best.gx);
+    return [(lMed + rMed) / 2];
+  }
+  return [];
+}
+
+function splitSegmentsAtGutters(bands, gutters) {
+  if (!gutters.length) return;
+  const heights = [];
+  for (const b of bands) {
+    for (const seg of b.segments) {
+      for (const it of seg.items || []) {
+        if ((it.str || '').trim().length >= 2 && it.height > 1) heights.push(it.height);
+      }
+    }
+  }
+  const bodyH = median(heights, 10);
+
+  for (const band of bands) {
+    const nextSegs = [];
+    for (const seg of band.segments) {
+      const spanned = gutters.filter((g) => seg.x0 < g - 1 && seg.x1 > g + 1);
+      if (!spanned.length) {
+        nextSegs.push(seg);
+        continue;
+      }
+      const items = seg.items || [];
+      const realCrosses = spanned.some((g) =>
+        items.some((it) => !isGutterRuleSpeck(it, bodyH) && it.x < g - 1.5 && it.x1 > g + 1.5)
+      );
+      if (realCrosses) {
+        nextSegs.push(seg);
+        continue;
+      }
+      const buckets = Array.from({ length: gutters.length + 1 }, () => []);
+      for (const it of items) {
+        const cx = (it.x + it.x1) / 2;
+        if (isGutterRuleSpeck(it, bodyH) && spanned.some((g) => Math.abs(cx - g) <= Math.max(3, bodyH * 0.6))) {
+          continue;
+        }
+        let ci = gutters.length;
+        for (let k = 0; k < gutters.length; k++) {
+          if (cx <= gutters[k]) { ci = k; break; }
+        }
+        buckets[ci].push(it);
+      }
+      for (const bItems of buckets) {
+        if (!bItems.length) continue;
+        bItems.sort((a, b) => a.x - b.x);
+        const x0 = Math.min(...bItems.map((it) => it.x));
+        const x1 = Math.max(...bItems.map((it) => it.x1));
+        const height = Math.max(...bItems.map((it) => it.height));
+        nextSegs.push({ x0, x1, y: band.y, height, items: bItems });
+      }
+    }
+    band.segments = nextSegs;
+  }
 }
 
 const RTL_ITEM_CHAR_RE = /[\u0590-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
@@ -1294,6 +1437,7 @@ function extractOrderedPageLines(pageItems, fontStyles, pageNum, pageW, pageH) {
   if (!bands.length) return { lines: [], gutters: [] };
 
   const gutters = detectColumnGutters(bands, pageW, pageH);
+  if (gutters.length) splitSegmentsAtGutters(bands, gutters);
   const whole = roomOf(rawItems, [0, pageW], bands.map((band) => band.segments.flatMap((s) => s.items)));
   if (!gutters.length) {
     const lines = [];
