@@ -6,6 +6,8 @@
 //   - "Bring them in" for the ten books goes on outside Setup when leaving at 0.3s, 1s, and 3s,
 //     shows progress in Library, reports and lets you retry a failure, and resumes after closing
 //     the window in the middle and starting again.
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { authenticateContext, createRunner, launchBrowser, startRealServer, waitForCondition } from './ui-harness.mjs';
 
 const runner = createRunner();
@@ -193,6 +195,317 @@ try {
         const full = await readNote(srv, notes[0].path);
         ok(full?.content === 'Written right before closing the window', 'Window close note mismatch: ' + JSON.stringify(full?.content));
         await ctx.close();
+      } finally {
+        await srv.stop(true).catch(() => {});
+      }
+    }
+
+    // 4. Closing the window when a note of that title already exists keeps BOTH notes (second name, existing untouched)
+    {
+      const srv = await startRealServer();
+      try {
+        await fetch(`${srv.baseUrl}/api/notes/file`, {
+          method: 'POST',
+          headers: { ...srv.headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title: 'A first line', content: 'Existing note words that must stay.' }),
+        });
+        const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+        await authenticateContext(ctx, srv);
+        const page = await ctx.newPage();
+        page.setDefaultTimeout(process.env.CI ? 25000 : 12000);
+        await emptySetupRoutes(page);
+
+        await page.goto(`${srv.baseUrl}/ui/index.html?nohint#pharos?station=3`);
+        await page.waitForSelector('.ph-s3 .ph-editor');
+        await page.locator('.ph-editor').fill('A first line.');
+        await page.close({ runBeforeUnload: true });
+        await waitForCondition(async () => (await listNotes(srv)).length === 2, 'Window close with duplicate title did not keep a second note', 8000);
+        const notes = await listNotes(srv);
+        const orig = await readNote(srv, 'A first line.md');
+        ok(orig?.content === 'Existing note words that must stay.', 'Existing note was altered on close: ' + JSON.stringify(orig?.content));
+        const other = notes.find((n) => n.path !== 'A first line.md');
+        const otherFull = other ? await readNote(srv, other.path) : null;
+        ok(otherFull?.content === 'A first line.', 'Second note content mismatch on duplicate-title close: ' + JSON.stringify(otherFull?.content));
+        await ctx.close();
+      } finally {
+        await srv.stop(true).catch(() => {});
+      }
+    }
+  });
+
+  await runner.check('Replaying the welcome (A and B) starts empty and never overwrites a note changed in the app, by another program, renamed, or trashed', async () => {
+    // Scenario A word for word: first start -> Station 3 -> "A first line." -> close window ->
+    // open app again, add two paragraphs in Notes -> Settings, The Pharos, Open -> Station 3 -> Skip welcome / Escape.
+    {
+      const srv = await startRealServer();
+      try {
+        const ctx1 = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+        await authenticateContext(ctx1, srv);
+        const p1 = await ctx1.newPage();
+        p1.setDefaultTimeout(process.env.CI ? 25000 : 12000);
+        await emptySetupRoutes(p1);
+        await p1.goto(`${srv.baseUrl}/ui/index.html?nohint#pharos?station=3`);
+        await p1.waitForSelector('.ph-s3 .ph-editor');
+        await p1.locator('.ph-editor').fill('A first line.');
+        await p1.close({ runBeforeUnload: true });
+        await waitForCondition(async () => (await listNotes(srv)).length === 1, 'Scenario A: close did not create note', 8000);
+        await ctx1.close();
+
+        // Reopen app in a new window, add two paragraphs to "A first line"
+        const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+        await authenticateContext(ctx2, srv);
+        const p2 = await ctx2.newPage();
+        p2.setDefaultTimeout(process.env.CI ? 25000 : 12000);
+        await emptySetupRoutes(p2);
+        const created = (await listNotes(srv))[0];
+        const curNote = await readNote(srv, created.path);
+        const expanded = 'A first line.\n\nSecond paragraph written in Notes.\n\nThird paragraph that must never vanish.';
+        const editRes = await fetch(`${srv.baseUrl}/api/notes/file`, {
+          method: 'PUT',
+          headers: { ...srv.headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: created.path, content: expanded, expectedRev: curNote.rev }),
+        });
+        ok(editRes.status === 200, 'Scenario A: failed to add paragraphs to note');
+
+        // Settings -> The Pharos -> Open -> Station 3 -> Skip welcome, then again with Escape
+        for (const exitAction of ['skip', 'escape']) {
+          await p2.goto(`${srv.baseUrl}/ui/index.html?nohint#settings`);
+          await p2.waitForSelector('.page.settings');
+          const openBtn = p2.locator('button, a', { hasText: /^Open$/ }).filter({ has: p2.locator('xpath=ancestor::*[contains(.,"The Pharos")]') }).first();
+          if (await openBtn.count()) {
+            await openBtn.click();
+          } else {
+            await p2.evaluate(() => window.AX.go('#pharos?from=settings'));
+          }
+          await p2.waitForSelector('.page.pharos');
+          // Advance from arrival -> 1 -> 2 -> 3 via Next
+          for (let step = 0; step < 3; step++) {
+            await p2.locator('.ph-skip').click();
+            if (step < 2) await p2.waitForTimeout(120);
+          }
+          await p2.waitForSelector('.ph-s3 .ph-editor');
+          const val = await p2.locator('.ph-editor').inputValue();
+          ok(val === '', `Scenario A (${exitAction}): reopened welcome did not start empty, had: ${JSON.stringify(val)}`);
+          if (exitAction === 'skip') await p2.locator('.ph-leave').click();
+          else await p2.keyboard.press('Escape');
+          await p2.waitForFunction(() => !document.body.classList.contains('in-pharos'));
+
+          const after = await readNote(srv, created.path);
+          ok(after?.content === expanded, `Scenario A (${exitAction}): note was overwritten! Got: ${JSON.stringify(after?.content)}`);
+          ok((await listNotes(srv)).length === 1, `Scenario A (${exitAction}): unexpected extra note created`);
+        }
+        await ctx2.close();
+      } finally {
+        await srv.stop(true).catch(() => {});
+      }
+    }
+
+    // Scenario B word for word: Settings, The Pharos, Open -> Station 3 -> "A first line." -> Continue ->
+    // browser Back -> add two paragraphs -> Open welcome again -> starts empty -> type " And." -> Continue.
+    {
+      const srv = await startRealServer();
+      try {
+        const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+        await authenticateContext(ctx, srv);
+        const page = await ctx.newPage();
+        page.setDefaultTimeout(process.env.CI ? 25000 : 12000);
+        await emptySetupRoutes(page);
+
+        await page.goto(`${srv.baseUrl}/ui/index.html?nohint#settings`);
+        await page.waitForSelector('.page.settings');
+        await page.evaluate(() => window.AX.go('#pharos?from=settings&station=3'));
+        await page.waitForSelector('.ph-s3 .ph-editor');
+        await page.locator('.ph-editor').fill('A first line.');
+        await page.locator('.ph-continue').click();
+        await page.waitForSelector('.ph-sunrise .ph-sunrise-next');
+
+        // Leave welcome via browser Back
+        await page.goBack();
+        await page.waitForFunction(() => !document.body.classList.contains('in-pharos'));
+
+        const created = (await listNotes(srv))[0];
+        const curNote = await readNote(srv, created.path);
+        const expanded = 'A first line.\n\nParagraph two.\n\nParagraph three.';
+        const editRes = await fetch(`${srv.baseUrl}/api/notes/file`, {
+          method: 'PUT',
+          headers: { ...srv.headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: created.path, content: expanded, expectedRev: curNote.rev }),
+        });
+        ok(editRes.status === 200, 'Scenario B: failed to expand note');
+
+        // Open welcome again from Settings -> starts empty -> type " And." -> Continue
+        await page.evaluate(() => window.AX.go('#pharos?from=settings&station=3'));
+        await page.waitForSelector('.ph-s3 .ph-editor');
+        ok((await page.locator('.ph-editor').inputValue()) === '', 'Scenario B: reopened welcome did not start empty');
+        await page.locator('.ph-editor').fill(' And.');
+        await page.locator('.ph-continue').click();
+        await page.waitForSelector('.ph-sunrise .ph-sunrise-next');
+
+        const origAfter = await readNote(srv, created.path);
+        ok(origAfter?.content === expanded, 'Scenario B: expanded note was overwritten: ' + JSON.stringify(origAfter?.content));
+        const allNotes = await listNotes(srv);
+        ok(allNotes.length === 2, `Scenario B: expected 2 notes, got ${allNotes.length}`);
+        const second = allNotes.find((n) => n.path !== created.path);
+        const secondFull = second ? await readNote(srv, second.path) : null;
+        ok(secondFull?.content === ' And.', 'Scenario B: second note content mismatch: ' + JSON.stringify(secondFull?.content));
+        await ctx.close();
+      } finally {
+        await srv.stop(true).catch(() => {});
+      }
+    }
+
+    // In-session mutations while still in the welcome (Continue -> Sunrise -> mutate note -> Back to Station 3):
+    // changed in the app, changed by another program, renamed, and put in the trash.
+    for (const kind of ['app-edit', 'external-edit', 'renamed', 'trashed']) {
+      const srv = await startRealServer();
+      try {
+        const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+        await authenticateContext(ctx, srv);
+        const page = await ctx.newPage();
+        page.setDefaultTimeout(process.env.CI ? 25000 : 12000);
+        await emptySetupRoutes(page);
+
+        await page.goto(`${srv.baseUrl}/ui/index.html?nohint#pharos?station=3`);
+        await page.waitForSelector('.ph-s3 .ph-editor');
+        await page.locator('.ph-editor').fill('A first line.');
+        await page.locator('.ph-continue').click();
+        await page.waitForSelector('.ph-sunrise .ph-sunrise-next');
+
+        const created = (await listNotes(srv))[0];
+        const curNote = await readNote(srv, created.path);
+        const mutatedText = 'A first line.\n\nChanged elsewhere with paragraphs that stay.';
+        const absFile = path.join(srv.archiveDir, 'memory', 'notes', created.path);
+
+        if (kind === 'app-edit') {
+          const r = await fetch(`${srv.baseUrl}/api/notes/file`, {
+            method: 'PUT',
+            headers: { ...srv.headers, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ path: created.path, content: mutatedText, expectedRev: curNote.rev }),
+          });
+          ok(r.status === 200, 'app-edit PUT failed');
+        } else if (kind === 'external-edit') {
+          await fs.writeFile(absFile, mutatedText, 'utf8');
+        } else if (kind === 'renamed') {
+          const r = await fetch(`${srv.baseUrl}/api/notes/move`, {
+            method: 'POST',
+            headers: { ...srv.headers, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ from: created.path, to: 'Renamed elsewhere.md' }),
+          });
+          ok(r.status === 200, 'renamed move failed');
+        } else if (kind === 'trashed') {
+          const r = await fetch(`${srv.baseUrl}/api/notes/file?path=${encodeURIComponent(created.path)}`, {
+            method: 'DELETE',
+            headers: srv.headers,
+          });
+          ok(r.status === 200, 'trashed DELETE failed');
+        }
+
+        // First: step back to Station 3 and press Continue WITHOUT typing -> writes nothing!
+        await page.locator('.ph-back').click();
+        await page.waitForSelector('.ph-s3 .ph-editor');
+        await page.locator('.ph-continue').click();
+        await page.waitForSelector('.ph-sunrise .ph-sunrise-next');
+
+        if (kind === 'app-edit' || kind === 'external-edit') {
+          const untouched = await readNote(srv, created.path);
+          ok(untouched?.content === mutatedText, `${kind}: Continue without typing overwrote note`);
+          ok((await listNotes(srv)).length === 1, `${kind}: Continue without typing created extra note`);
+        } else if (kind === 'renamed') {
+          const untouched = await readNote(srv, 'Renamed elsewhere.md');
+          ok(untouched?.content === 'A first line.', 'renamed: Continue without typing altered renamed note');
+          ok((await listNotes(srv)).length === 1, 'renamed: Continue without typing created extra note');
+        } else if (kind === 'trashed') {
+          ok((await listNotes(srv)).length === 0, 'trashed: Continue without typing resurrected trashed note');
+        }
+
+        // Second: step back to Station 3, type new words " And.", press Continue ->
+        // original mutated/renamed/trashed note stays untouched, and the new words become a note of their own!
+        await page.locator('.ph-back').click();
+        await page.waitForSelector('.ph-s3 .ph-editor');
+        await page.locator('.ph-editor').fill('A first line. And.');
+        await page.locator('.ph-continue').click();
+        await page.waitForSelector('.ph-sunrise .ph-sunrise-next');
+
+        if (kind === 'app-edit' || kind === 'external-edit') {
+          const untouched = await readNote(srv, created.path);
+          ok(untouched?.content === mutatedText, `${kind}: typing new words overwrote changed note!`);
+          const allNotes = await listNotes(srv);
+          ok(allNotes.length === 2, `${kind}: expected 2 notes, got ${allNotes.length}`);
+          const own = allNotes.find((n) => n.path !== created.path);
+          const ownFull = own ? await readNote(srv, own.path) : null;
+          ok(ownFull?.content === 'A first line. And.', `${kind}: new note content mismatch: ${JSON.stringify(ownFull?.content)}`);
+        } else if (kind === 'renamed') {
+          const untouched = await readNote(srv, 'Renamed elsewhere.md');
+          ok(untouched?.content === 'A first line.', 'renamed: typing new words overwrote renamed note!');
+          const allNotes = await listNotes(srv);
+          ok(allNotes.length === 2, `renamed: expected 2 notes, got ${allNotes.length}`);
+          const own = allNotes.find((n) => n.path !== 'Renamed elsewhere.md');
+          const ownFull = own ? await readNote(srv, own.path) : null;
+          ok(ownFull?.content === 'A first line. And.', `renamed: new note content mismatch: ${JSON.stringify(ownFull?.content)}`);
+        } else if (kind === 'trashed') {
+          const allNotes = await listNotes(srv);
+          ok(allNotes.length === 1, `trashed: expected 1 fresh note, got ${allNotes.length}`);
+          const ownFull = await readNote(srv, allNotes[0].path);
+          ok(ownFull?.content === 'A first line. And.', `trashed: fresh note content mismatch: ${JSON.stringify(ownFull?.content)}`);
+        }
+        await ctx.close();
+      } finally {
+        await srv.stop(true).catch(() => {});
+      }
+    }
+
+    // Server-side guard check: createNote and PUT via same clientKey both refuse (409) when rev differs.
+    {
+      const srv = await startRealServer();
+      try {
+        const key = 'pharos-guard-' + Date.now();
+        const r1 = await fetch(`${srv.baseUrl}/api/notes/file`, {
+          method: 'POST',
+          headers: { ...srv.headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title: 'Guard test', content: 'Original line.', clientKey: key, unique: true }),
+        });
+        ok(r1.status === 201, 'initial createNote failed');
+        const n1 = (await r1.json()).note;
+
+        const r2 = await fetch(`${srv.baseUrl}/api/notes/file`, {
+          method: 'PUT',
+          headers: { ...srv.headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: n1.path, content: 'Edited in app.\n\nMore words.', expectedRev: n1.rev }),
+        });
+        ok(r2.status === 200, 'app edit failed');
+
+        // Replay POST with same clientKey + stale expectedRev (even with longer content!) -> must 409
+        const r3 = await fetch(`${srv.baseUrl}/api/notes/file`, {
+          method: 'POST',
+          headers: { ...srv.headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title: 'Guard test', content: 'Original line. Much longer stale replay that must be refused.', clientKey: key, expectedRev: n1.rev }),
+        });
+        ok(r3.status === 409, `createNote with stale expectedRev should 409, got ${r3.status}`);
+
+        // Replay POST with same clientKey + NO expectedRev (longer content) -> must STILL 409 because rev changed since createNote
+        const r4 = await fetch(`${srv.baseUrl}/api/notes/file`, {
+          method: 'POST',
+          headers: { ...srv.headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title: 'Guard test', content: 'Original line. Even longer replay without expectedRev.', clientKey: key }),
+        });
+        ok(r4.status === 409, `createNote with same clientKey after edit should 409, got ${r4.status}`);
+
+        // Rename note, then PUT old path with same clientKey + stale expectedRev -> must 409 through clientKey lookup
+        const rMove = await fetch(`${srv.baseUrl}/api/notes/move`, {
+          method: 'POST',
+          headers: { ...srv.headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ from: n1.path, to: 'Guard renamed.md' }),
+        });
+        ok(rMove.status === 200, 'rename failed');
+        const r5 = await fetch(`${srv.baseUrl}/api/notes/file`, {
+          method: 'PUT',
+          headers: { ...srv.headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: n1.path, content: 'Stale write through clientKey.', clientKey: key, expectedRev: n1.rev }),
+        });
+        ok(r5.status === 409, `PUT via clientKey with stale expectedRev should 409, got ${r5.status}`);
+
+        const finalNote = await readNote(srv, 'Guard renamed.md');
+        ok(finalNote?.content === 'Edited in app.\n\nMore words.', 'Guard note was altered: ' + JSON.stringify(finalNote?.content));
       } finally {
         await srv.stop(true).catch(() => {});
       }

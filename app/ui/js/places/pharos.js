@@ -18,6 +18,7 @@ const STILL_TIMES = [0.9, 4.2, 9.5]; // 0: dark + spark, 1: fire + light on sea,
 export function mount(main, route, ctx) {
   const fromSettings = route.query?.get('from') === 'settings';
   const trackFirstRun = !fromSettings && !route.query?.has('t') && !route.query?.has('step') && !route.query?.has('station');
+  if (fromSettings) clearPharosNoteSession();
   document.body.classList.add('in-pharos');
 
   const canvas = h('canvas', { class: 'ph-canvas', 'aria-hidden': 'true' });
@@ -78,6 +79,7 @@ export function mount(main, route, ctx) {
   };
 
   let leaving = false;
+  let keepDraftOnLeave = false;
   const leave = async ({ skipped = false, toLibrary = false } = {}) => {
     if (stations?.saving || leaving) return;
     leaving = true;
@@ -91,6 +93,7 @@ export function mount(main, route, ctx) {
         toast('Could not save your note. Reopen The Pharos to try again.', 6000);
       }
     }
+    keepDraftOnLeave = keepDraft;
     if (!keepDraft) clearPharosNoteSession();
     if (skipped && !fromSettings && !store.get('pharos.done', false)) {
       store.set('pharos.skipped', true);
@@ -404,9 +407,11 @@ export function mount(main, route, ctx) {
           clearPharosNoteSession();
         }
       }
-      if (!leaving && stations?.hasUnsaved?.()) {
+      const inFlight = Boolean(stations?.saving);
+      if (!leaving && !inFlight && stations?.hasUnsaved?.()) {
         stations.flush({ keepalive: true });
       }
+      if (!keepDraftOnLeave && !inFlight) clearPharosNoteSession();
       setup?.destroy();
       fadingSunrise?.(); fadingSunrise = null;
       sunrise?.destroy();
