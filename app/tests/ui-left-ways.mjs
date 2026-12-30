@@ -262,6 +262,46 @@ try {
     await page.waitForSelector('.page.library .shelf', { timeout: 15000 });
   });
 
+  await runner.check('Morning comes to rest when the last note is gone, or cannot be asked for', async () => {
+    const quick = (what, ms = 10000) => Promise.race([what, new Promise((_, no) => { setTimeout(() => no(new Error('the page does not answer')), ms).unref(); })]);
+    const asked = []; let refuse = false;
+    const p2 = await ctx.newPage();
+    p2.on('pageerror', e => errors.push('pageerror: ' + e.message));
+    await p2.route('**/api/notes/list*', route => { asked.push(route.request().url()); return refuse ? route.abort() : route.continue(); });
+    try {
+      for (refuse of [false, true]) {
+        await putState('last.notes', refuse ? 'Fieldwork/Pier Measurements.md' : 'Fieldwork/Carried Off.md');
+        asked.length = 0;
+        await quick(p2.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nav=left&nopharos=1&again=${refuse}#morning`, { waitUntil: 'domcontentloaded' }), 20000);
+        await quick(p2.waitForSelector('#rail-here .rh-item[href="#your-reading"]', { timeout: 15000 }), 16000);
+        await p2.waitForTimeout(700); // long enough for a loop to show itself
+        const names = await quick(p2.evaluate(() => [...document.querySelectorAll('#rail-here .rh-item')].map(a => a.textContent.trim())));
+        assert.ok(!names.includes('Carried Off'), 'a note that is gone must not be offered');
+        assert.ok(asked.length < 12, `asked for the note ${asked.length} times`);
+        await quick(p2.locator('#places .place[href="#library"]').click());
+        await quick(p2.waitForSelector('.page.library .shelf', { timeout: 10000 }));
+      }
+    } finally {
+      await quick(p2.close(), 5000).catch(() => {});
+    }
+  });
+
+  await runner.check('what you set while the app asks what changed elsewhere stays', async () => {
+    let letGo, held; const wait = new Promise(done => { letGo = done; }), there = new Promise(done => { held = done; });
+    await page.route('**/api/state', async route => {
+      if (route.request().method() !== 'GET') return route.continue();
+      const answer = await route.fetch(); // what the archive holds now
+      held(); await wait;
+      await route.fulfill({ response: answer });
+    });
+    await page.evaluate(async () => { const { store } = await import('/ui/js/store.js'); await store.set('test.words', 'first', { immediate: true }); window.refreshed = store.refresh(); });
+    await there;
+    await page.evaluate(async () => { const { store } = await import('/ui/js/store.js'); await store.set('test.words', 'second', { immediate: true }); });
+    letGo();
+    assert.equal(await page.evaluate(async () => { await window.refreshed; return (await import('/ui/js/store.js')).store.get('test.words'); }), 'second');
+    await page.unroute('**/api/state');
+  });
+
   await runner.check('top-bar mode hides .rail-resume and .rail-fill completely', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nav=top&nopharos=1#library`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.page.library .shelf', { timeout: 15000 });

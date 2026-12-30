@@ -42,7 +42,6 @@ import {
 import { removedFrom } from './removed.mjs';
 import { RULES_REL, settleRules } from './rules.mjs';
 import { initArchiveSettingsMark } from './archive-meta.mjs';
-import { clearSyncInstance, noteSyncInstance } from './shared.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { rulesChanged } from '../memory/rules-changed.mjs';
 
