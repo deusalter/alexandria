@@ -286,7 +286,7 @@ export function openExplain(opts = {}) {
   const viewTop = boxNow ? boxNow.top : 12;
   const viewBottom = boxNow ? boxNow.bottom : window.innerHeight - 12;
   const otherMarginEls = marginEl
-    ? [...marginEl.children].filter((el) => !el.hidden && (!saved?.id || el.dataset?.explain !== saved.id))
+    ? [...marginEl.children].filter((el) => !el.hidden && (!existingSaved?.id || el.dataset?.explain !== existingSaved.id))
     : [];
   const inViewMarginEls = spread
     ? otherMarginEls
