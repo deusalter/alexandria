@@ -54,6 +54,7 @@ export function createNames(canvas, init) {
   const NEW_ONES = 10; // titles written anew in one picture: the others come with the next, and nothing ever waits for them
   let fresh = 0;
   const boxes = []; // of the names of lands as they stand now: [land, left, top, right, bottom]
+  const landTexts = new Map(); // landIdx -> exact rendered text (lines joined by '\n') for the latest frame
   let taken = new Uint8Array(1), tw = 1, th = 1;
   const block = (l, t, r, b) => {
     for (let y = Math.max(0, t / CELL | 0); y <= Math.min(th - 1, b / CELL | 0); y++) taken.fill(1, y * tw + Math.max(0, l / CELL | 0), y * tw + Math.min(tw - 1, r / CELL | 0) + 1);
@@ -177,7 +178,7 @@ export function createNames(canvas, init) {
     return all;
   }
   return {
-    boxes, lay,
+    boxes, landTexts, lay,
     update(next) { rebuild(next, true); },
     shownTitles: () => shown,
     dress(d) {
@@ -435,10 +436,23 @@ export function createNames(canvas, init) {
         if (large.some(b => left < b[3] && right > b[1] && top < b[4] && foot > b[2]) || !free(left + 5, top + 3, right - 5, foot - 6)) continue;
         block(left + 1, top + 2, right - 1, foot - 4); firsts.add(i);
       }
-      const wrapLandName = (name, maxPx) => {
-        const words = String(name || '').trim().split(/\s+/).filter(Boolean);
+      const wrapLandName = (name, maxPx, allowCut) => {
+        const text = String(name || '').trim();
+        const words = text.split(/\s+/).filter(Boolean);
         if (!words.length) return [''];
-        if (pen.measureText(name).width <= maxPx) return [name];
+        if (pen.measureText(text).width <= maxPx) return [text];
+        // For multi-word names, try the most balanced 2-line split before ever cutting.
+        if (words.length >= 2) {
+          let bestSplit = null, bestW = Infinity;
+          for (let s = 1; s < words.length; s++) {
+            const a = words.slice(0, s).join(' '), b = words.slice(s).join(' ');
+            const mw = Math.max(pen.measureText(a).width, pen.measureText(b).width);
+            if (mw < bestW) { bestW = mw; bestSplit = [a, b]; }
+          }
+          if (bestSplit && (!allowCut || bestW <= maxPx)) return bestSplit;
+        }
+        if (!allowCut) return [text];
+        // Only names longer than ~30 letters may end in "…", after wrapping onto two lines.
         let line1 = '';
         let i = 0;
         while (i < words.length) {
@@ -463,6 +477,7 @@ export function createNames(canvas, init) {
       };
       // ---------- the lands
       boxes.length = 0;
+      landTexts.clear();
       pen.textBaseline = 'middle'; pen.textAlign = 'center'; pen.lineJoin = 'round';
       for (let k = 0; k < lands.length; k++) {
         const l = lands[k];
@@ -478,58 +493,116 @@ export function createNames(canvas, init) {
         let goal = l.there * (named ? 1 : step(small, small + 3.5, size_)) * (1 - step(Math.max(w, h) * 0.62, Math.max(w, h) * 1.05, half));
         if (l.depth === 0) goal = l.there * (1 - step(Math.max(w, h) * 0.75, Math.max(w, h) * 1.3, half));
         landShown[k] = ease(landShown[k], goal, dt, 0.14);
-        pen.font = landFont(l, size_); pen.letterSpacing = `${spaced(l) * size_}px`;
-        const maxWide = Math.max(120, Math.min(end * 0.42, 340));
-        const rawWide = landWide(l, size_ < SMALL) * size_;
-        const lines = rawWide > maxWide ? wrapLandName(l.name, maxWide) : [l.name];
-        const wide = lines.length === 1 ? rawWide : Math.max(...lines.map(ln => pen.measureText(ln).width));
-        const lineStep = size_ * 1.15;
-        const high = size_ + (lines.length - 1) * lineStep;
-        // A land title never gets cut by the window edge: slide inwards along the land's own edge if it fits whole, else stay away.
+
         const landL = (wl - cam.x) * cam.k + w / 2, landR = (wr - cam.x) * cam.k + w / 2;
         const landT = (wt - cam.y) * cam.k + h / 2, landB = (wb - cam.y) * cam.k + h / 2;
         const landVisible = landR > 0 && landL < end && landB > 0 && landT < h;
-        if (x - wide / 2 < 6 || x + wide / 2 > end - 6) {
-          const minX = Math.max(6 + wide / 2, landL + wide / 2 - 12);
-          const maxX = Math.min(end - 6 - wide / 2, landR - wide / 2 + 12);
-          if (minX <= maxX) x = Math.max(minX, Math.min(maxX, x));
-          else if (landVisible && wide <= end - 12) x = Math.max(6 + wide / 2, Math.min(end - 6 - wide / 2, x));
-        }
-        if (landVisible && (y - high / 2 < 6 || y + high / 2 > h - 6) && high <= h - 12) {
-          y = Math.max(6 + high / 2, Math.min(h - 6 - high / 2, y));
-        }
-        const out = x - wide / 2 < 4 || x + wide / 2 > end - 4 || y - high * 0.55 < 4 || y + high * 0.55 > h - 4;
-        if (!out && !free(x - wide / 2, y - high * 0.45, x + wide / 2, y + high * 0.45)) {
-          // Top-level lands always try alternate sides before yielding so a moved land never loses its name.
-          let placed = false;
-          if (!l.depth) {
-            const alts = [
-              [x, Math.max(6 + high / 2, landT - 14 - high / 2)],
-              [x, Math.min(h - 6 - high / 2, landB + 14 + high / 2)],
-              [Math.min(end - 6 - wide / 2, landR + 12 + wide / 2), (landT + landB) / 2],
-              [Math.max(6 + wide / 2, landL - 12 - wide / 2), (landT + landB) / 2],
-            ];
-            for (const [ax2, ay2] of alts) {
-              if (ax2 - wide / 2 < 4 || ax2 + wide / 2 > end - 4 || ay2 - high * 0.55 < 4 || ay2 + high * 0.55 > h - 4) continue;
-              if (free(ax2 - wide / 2, ay2 - high * 0.45, ax2 + wide / 2, ay2 + high * 0.45)) {
-                x = ax2; y = ay2; placed = true; break;
-              }
+        const minPx = Math.max(10.5, (l.depth ? 11 : 13) * unit);
+        const allowCut = l.name.length > 30;
+        const maxWide = Math.max(140, Math.min(end - 24, Math.max(360, end * 0.44)));
+
+        // Never cut a land's name: (1) smaller letters, (2) move to where it has room, (3) two lines;
+        // only names longer than ~30 letters may end in "…".
+        const measureAt = (pxTry, twoLines) => {
+          pen.font = landFont(l, pxTry);
+          pen.letterSpacing = `${spaced(l) * pxTry}px`;
+          const rawW = landWide(l, pxTry < SMALL) * pxTry;
+          const lns = twoLines ? wrapLandName(l.name, maxWide, allowCut) : [l.name];
+          const wd = lns.length === 1 ? rawW : Math.max(...lns.map(ln => pen.measureText(ln).width));
+          const stepY = pxTry * 1.15;
+          const hi = pxTry + (lns.length - 1) * stepY;
+          return { px: pxTry, lines: lns, wide: wd, high: hi, lineStep: stepY };
+        };
+        const tryPlace = (m) => {
+          let pxX = x, pxY = y;
+          if (pxX - m.wide / 2 < 6 || pxX + m.wide / 2 > end - 6) {
+            const minX = Math.max(6 + m.wide / 2, landL + m.wide / 2 - 12);
+            const maxX = Math.min(end - 6 - m.wide / 2, landR - m.wide / 2 + 12);
+            if (minX <= maxX) pxX = Math.max(minX, Math.min(maxX, pxX));
+            else if (landVisible && m.wide <= end - 12) pxX = Math.max(6 + m.wide / 2, Math.min(end - 6 - m.wide / 2, pxX));
+          }
+          if (landVisible && (pxY - m.high / 2 < 6 || pxY + m.high / 2 > h - 6) && m.high <= h - 12) {
+            pxY = Math.max(6 + m.high / 2, Math.min(h - 6 - m.high / 2, pxY));
+          }
+          const inBounds = (cx, cy) => cx - m.wide / 2 >= 4 && cx + m.wide / 2 <= end - 4 && cy - m.high * 0.55 >= 4 && cy + m.high * 0.55 <= h - 4;
+          if (inBounds(pxX, pxY) && free(pxX - m.wide / 2, pxY - m.high * 0.45, pxX + m.wide / 2, pxY + m.high * 0.45)) {
+            return { x: pxX, y: pxY, ...m };
+          }
+          const padY = l.depth ? 8 : 14;
+          const alts = [
+            [pxX, Math.max(6 + m.high / 2, landT - padY - m.high / 2)],
+            [pxX, Math.min(h - 6 - m.high / 2, landB + padY + m.high / 2)],
+            [Math.min(end - 6 - m.wide / 2, landR + 12 + m.wide / 2), (landT + landB) / 2],
+            [Math.max(6 + m.wide / 2, landL - 12 - m.wide / 2), (landT + landB) / 2],
+          ];
+          for (const [ax2, ay2] of alts) {
+            if (inBounds(ax2, ay2) && free(ax2 - m.wide / 2, ay2 - m.high * 0.45, ax2 + m.wide / 2, ay2 + m.high * 0.45)) {
+              return { x: ax2, y: ay2, ...m };
             }
           }
-          if (!placed) { landShown[k] = Math.min(landShown[k], 0.02); continue; }
+          return null;
+        };
+
+        let chosenLayout = null;
+        // 1. Single line at natural size (shrinking letters first if wider than maxWide or the window).
+        let startPx = size_;
+        const baseW = landWide(l, startPx < SMALL) * startPx;
+        if (!allowCut && baseW > maxWide) {
+          startPx = Math.max(minPx, startPx * (maxWide / baseW));
+        } else if (allowCut && baseW > maxWide) {
+          startPx = Math.min(startPx, Math.max(minPx, 24 * unit));
         }
-        if (!out && goal >= 0.02 && (stillDrifting || landShown[k] !== goal)) moving = true;
-        if (landShown[k] < 0.02 || out) continue;
+        const trySizes = [];
+        for (let p = startPx; p >= minPx - 0.1; p *= 0.82) {
+          trySizes.push(Math.max(minPx, p));
+          if (p <= minPx + 0.5) break;
+        }
+        if (!allowCut) {
+          // For names <= 30 chars: first smaller single-line letters + moving to free space...
+          for (const p of trySizes) {
+            const m = measureAt(p, false);
+            if (m.wide > end - 12) continue;
+            const placed = tryPlace(m);
+            if (placed) { chosenLayout = placed; break; }
+          }
+          // ...then two whole lines (never cut with "…").
+          if (!chosenLayout && /\s/.test(l.name.trim())) {
+            for (const p of trySizes) {
+              const m = measureAt(p, true);
+              if (m.wide > end - 12) continue;
+              const placed = tryPlace(m);
+              if (placed) { chosenLayout = placed; break; }
+            }
+          }
+        } else {
+          // For names > 30 chars: shrink letters if huge, try single line if it fits, else two lines (with "…" only if still too long).
+          for (const p of trySizes) {
+            const m = measureAt(p, true);
+            if (m.wide > end - 12) continue;
+            const placed = tryPlace(m);
+            if (placed) { chosenLayout = placed; break; }
+          }
+        }
+        if (!chosenLayout) {
+          landShown[k] = Math.min(landShown[k], 0.02);
+          continue;
+        }
+        const { px: usePx, lines, wide, high, lineStep } = chosenLayout;
+        x = chosenLayout.x; y = chosenLayout.y;
+        pen.font = landFont(l, usePx); pen.letterSpacing = `${spaced(l) * usePx}px`;
+        if (goal >= 0.02 && (stillDrifting || landShown[k] !== goal)) moving = true;
+        if (landShown[k] < 0.02) continue;
         const on = hoverLand === k;
         pen.globalAlpha = landShown[k] * (on ? 1 : (l.depth ? 0.86 : 0.95) * (1 - 0.45 * dim * (l.lit ? 0 : 1)));
-        const dx = (spaced(l) * size_) / 2;
+        const dx = (spaced(l) * usePx) / 2;
         const y0 = y - ((lines.length - 1) * lineStep) / 2;
         for (let li = 0; li < lines.length; li++) {
           const ly = y0 + li * lineStep;
-          pen.strokeStyle = inks.paper; pen.lineWidth = Math.max(6, size_ * 0.28); pen.strokeText(lines[li], x + dx, ly);
+          pen.strokeStyle = inks.paper; pen.lineWidth = Math.max(6, usePx * 0.28); pen.strokeText(lines[li], x + dx, ly);
           pen.fillStyle = pen.strokeStyle = on ? inks.ink : tint[k]; pen.fillText(lines[li], x + dx, ly);
-          if (look.fine && size_ >= SMALL) (pen.lineWidth = 0.35 + size_ * 0.009), pen.strokeText(lines[li], x + dx, ly);
+          if (look.fine && usePx >= SMALL) (pen.lineWidth = 0.35 + usePx * 0.009), pen.strokeText(lines[li], x + dx, ly);
         }
+        landTexts.set(k, lines.join('\n'));
         const box = [k, x - wide / 2 - 4, y - high * 0.6, x + wide / 2 + 4, y + high * 0.6];
         boxes.push(box); block(box[1], box[2], box[3], box[4]);
       }
