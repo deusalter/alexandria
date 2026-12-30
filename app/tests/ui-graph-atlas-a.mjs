@@ -279,22 +279,20 @@ try {
     assert.ok(drift < 45, `dragged note must stay where let go after reload (drift=${drift.toFixed(1)})`);
   });
 
-  await runner.check('dragging a land moves it and other lands make room', async () => {
+  await runner.check('dragging a land onto another settles quickly, stays where dropped, others make room, and Step back restores all', async () => {
     const before = await f.evaluate(() => {
       const a = window.graph.atlas;
+      const n = a.nodes.length;
       const fi = a.lands.findIndex(l => l.id === 'Foundry');
       const oi = a.lands.findIndex(l => l.id === 'Orchard');
       const fb = a.names.boxes.find(b => b[0] === fi);
       return {
         fi, oi,
-        fx: fb ? (fb[1] + fb[3]) / 2 : a.X(a.nodes.length + fi),
-        fy: fb ? (fb[2] + fb[4]) / 2 : a.Y(a.nodes.length + fi),
-        oxScreen: a.X(a.nodes.length + oi),
-        oyScreen: a.Y(a.nodes.length + oi),
-        fwx0: a.at[2 * (a.nodes.length + fi)],
-        fwy0: a.at[2 * (a.nodes.length + fi) + 1],
-        owx0: a.at[2 * (a.nodes.length + oi)],
-        owy0: a.at[2 * (a.nodes.length + oi) + 1],
+        fx: fb ? (fb[1] + fb[3]) / 2 : a.X(n + fi),
+        fy: fb ? (fb[2] + fb[4]) / 2 : a.Y(n + fi),
+        oxScreen: a.X(n + oi),
+        oyScreen: a.Y(n + oi),
+        allBefore: a.lands.map((l, k) => [a.at[2 * (n + k)], a.at[2 * (n + k) + 1]]),
       };
     });
     const box = await page.locator('#graph-host iframe:not([hidden])').boundingBox();
@@ -304,10 +302,17 @@ try {
     await page.mouse.down();
     for (let s = 1; s <= 12; s++) {
       await page.mouse.move(x0 + ((x1 - x0) * s) / 12, y0 + ((y1 - y0) * s) / 12);
-      await page.waitForTimeout(25);
     }
+    // Release immediately while still overlapping Orchard (no pause before mouse.up)
+    const droppedAt = await f.evaluate(({ fi, x0_, y0_, x1_, y1_ }) => {
+      const a = window.graph.atlas;
+      const n = a.nodes.length;
+      const dx = (x1_ - x0_) / a.cam.k, dy = (y1_ - y0_) / a.cam.k;
+      return [a.at[2 * (n + fi)], a.at[2 * (n + fi) + 1], dx, dy];
+    }, { fi: before.fi, x0_: x0, y0_: y0, x1_: x1, y1_: y1 });
     await page.mouse.up();
-    await f.waitForFunction(() => !window.graph.atlas.moving, null, { timeout: 15000 });
+    // (1) moving clears within a few seconds
+    await f.waitForFunction(() => !window.graph.atlas.moving, null, { timeout: 6000 });
 
     const after = await f.evaluate(({ fi, oi }) => {
       const a = window.graph.atlas;
@@ -317,10 +322,30 @@ try {
         owx: a.at[2 * (n + oi)], owy: a.at[2 * (n + oi) + 1],
       };
     }, before);
-    const fMove = Math.hypot(after.fwx - before.fwx0, after.fwy - before.fwy0);
-    const oMove = Math.hypot(after.owx - before.owx0, after.owy - before.owy0);
+    const expectedDropX = before.allBefore[before.fi][0] + droppedAt[2];
+    const expectedDropY = before.allBefore[before.fi][1] + droppedAt[3];
+    const dropDrift = Math.hypot(after.fwx - expectedDropX, after.fwy - expectedDropY);
+    const fMove = Math.hypot(after.fwx - before.allBefore[before.fi][0], after.fwy - before.allBefore[before.fi][1]);
+    const oMove = Math.hypot(after.owx - before.allBefore[before.oi][0], after.owy - before.allBefore[before.oi][1]);
     assert.ok(fMove > 50, `dragged land Foundry must move (moved=${fMove.toFixed(1)})`);
     assert.ok(oMove > 5, `neighbour land Orchard must make room (moved=${oMove.toFixed(1)})`);
+    // (2) dropped land stays where mouse let it go (within 2 units)
+    assert.ok(dropDrift <= 2, `dropped land Foundry must stay where released within 2 units (drift=${dropDrift.toFixed(2)})`);
+
+    // (3) Step back brings every land back to its old place
+    const stepped = await f.evaluate(() => window.graph.stepBack());
+    assert.equal(stepped, true, 'Step back must undo the land drag');
+    await f.waitForFunction(() => !window.graph.atlas.moving, null, { timeout: 8000 });
+    const restored = await f.evaluate(() => {
+      const a = window.graph.atlas;
+      const n = a.nodes.length;
+      return a.lands.map((_, k) => [a.at[2 * (n + k)], a.at[2 * (n + k) + 1]]);
+    });
+    let maxBackDrift = 0;
+    for (let k = 0; k < before.allBefore.length; k++) {
+      maxBackDrift = Math.max(maxBackDrift, Math.hypot(restored[k][0] - before.allBefore[k][0], restored[k][1] - before.allBefore[k][1]));
+    }
+    assert.ok(maxBackDrift < 4, `Step back must return every land to its old place (maxDrift=${maxBackDrift.toFixed(2)})`);
   });
 
   await runner.check('pressing a land name goes there with #way at top, and press -> card -> second press -> opens', async () => {

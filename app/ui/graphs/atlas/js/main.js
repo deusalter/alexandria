@@ -494,21 +494,26 @@ async function begin() {
     return null;
   };
 
-  function pushUserStep() {
-    userHistory.push(cloneUser());
+  function pushUserStep(landPos = null) {
+    const snap = cloneUser();
+    if (landPos) snap.landPos = landPos;
+    userHistory.push(snap);
     undoOrder.push('user');
   }
 
-  function applyUserMovedToSim() {
+  function applyUserMovedToSim(landPos = null) {
     const homes = lands.map((l, k) => {
+      if (landPos && landPos[k]) {
+        return l.parent < 0 ? [landPos[k][0], landPos[k][1]] : [landPos[k][0] - landPos[l.parent][0], landPos[k][1] - landPos[l.parent][1]];
+      }
       const mv = userAtlas.moved[l.id];
-      const p = l.parent < 0 ? null : lands[l.parent];
       if (Array.isArray(mv) && mv.length >= 2 && Number.isFinite(mv[0]) && Number.isFinite(mv[1])) {
         l.pinned = true;
         return l.parent < 0 ? [mv[0], mv[1]] : [mv[0] - at[2 * (N + l.parent)], mv[1] - at[2 * (N + l.parent) + 1]];
       }
       return [l.hx, l.hy];
     });
+    moving = true;
     worker.postMessage({ op: 'homes', homes });
   }
 
@@ -592,7 +597,8 @@ async function begin() {
     canvas.focus?.({ preventScroll: true });
     canvas.setPointerCapture(e.pointerId);
     const i = noteAt(e.clientX, e.clientY), k = i >= 0 ? -1 : landAt(e.clientX, e.clientY);
-    drag = { i, k, x: e.clientX, y: e.clientY, cx: to.x, cy: to.y, went: false, off: k >= 0 ? inWorld(e.clientX, e.clientY).map((v, a) => v - at[2 * (N + k) + a]) : null, v: [0, 0], last: performance.now() };
+    const landStart = k >= 0 ? lands.map((_, idx) => [at[2 * (N + idx)], at[2 * (N + idx) + 1]]) : null;
+    drag = { i, k, x: e.clientX, y: e.clientY, cx: to.x, cy: to.y, went: false, off: k >= 0 ? inWorld(e.clientX, e.clientY).map((v, a) => v - at[2 * (N + k) + a]) : null, landStart, landAt: null, v: [0, 0], last: performance.now() };
   });
   canvas.addEventListener('pointermove', e => {
     pointer = [e.clientX, e.clientY];
@@ -603,7 +609,10 @@ async function begin() {
     canvas.style.cursor = 'grabbing';
     const [wx, wy] = inWorld(e.clientX, e.clientY);
     if (drag.i >= 0) worker.postMessage({ op: 'hold', i: drag.i, x: wx, y: wy });
-    else if (drag.k >= 0) worker.postMessage({ op: 'land', k: drag.k, x: wx - drag.off[0], y: wy - drag.off[1] });
+    else if (drag.k >= 0) {
+      drag.landAt = [wx - drag.off[0], wy - drag.off[1]];
+      worker.postMessage({ op: 'land', k: drag.k, x: drag.landAt[0], y: drag.landAt[1] });
+    }
     else {
       anchor = null;
       const [nx, ny] = keepIn(drag.cx - (e.clientX - drag.x) / cam.k, drag.cy - (e.clientY - drag.y) / cam.k), now = performance.now(), dt = Math.max(1, now - drag.last);
@@ -623,9 +632,9 @@ async function begin() {
         worker.postMessage({ op: 'landDrop', k: d.k });
         const l = lands[d.k];
         if (l) {
-          pushUserStep();
+          pushUserStep(d.landStart);
           const r = v => Math.round(v * 10) / 10;
-          const x = at[2 * (N + d.k)], y = at[2 * (N + d.k) + 1];
+          const [x, y] = d.landAt || [at[2 * (N + d.k)], at[2 * (N + d.k) + 1]];
           l.pinned = true;
           userAtlas.moved[l.id] = [r(x), r(y)];
           saveUserAtlas();
@@ -1056,7 +1065,7 @@ async function begin() {
       JSON.stringify(prev.shut) !== JSON.stringify(userAtlas.shut);
     userAtlas = { moved: prev.moved, colours: prev.colours, shut: prev.shut };
     userOnlyLand = prev.onlyLand;
-    if (movedChanged) applyUserMovedToSim();
+    if (movedChanged || prev.landPos) applyUserMovedToSim(prev.landPos);
     syncShutCache(still.matches);
     dress(true);
     outstanding();
@@ -1084,7 +1093,7 @@ async function begin() {
       nodes, edges, lands, landOf, lit, litGoal, cam, to, names, size, arranged, landMenu,
       openLandMenu: (k, x, y) => openLandMenuAt(k, x, y, canvas),
       userAtlas: () => cloneUser(),
-      get at() { return at; }, get moving() { return moving; }, get travels() { return travels; }, X, Y, noteAt, landAt,
+      get at() { return at; }, get moving() { return moving || goal != null; }, get travels() { return travels; }, X, Y, noteAt, landAt,
     },
   });
   addEventListener('message', async ev => {
