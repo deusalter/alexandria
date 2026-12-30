@@ -22,7 +22,12 @@ const errors = [];
 let srv = null, browser = null;
 
 async function moveAndClick(page, loc, steps = 6) {
-  const b = await loc.boundingBox();
+  await loc.waitFor({ state: 'visible' });
+  let b = null;
+  for (let i = 0; i < 15 && !(b && b.width > 0 && b.height > 0); i++) {
+    b = await loc.boundingBox().catch(() => null);
+    if (!(b && b.width > 0 && b.height > 0)) await page.waitForTimeout(40);
+  }
   assert.ok(b && b.width > 0 && b.height > 0, 'target must have a box');
   await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps });
   await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
@@ -242,6 +247,123 @@ try {
     await page.locator('.choice[aria-label="Navigation"] button:has-text("Top")').click();
     await page.waitForFunction(() => !document.documentElement.dataset.nav);
     assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById('rail-ways')).display), 'none', 'top bar hides #rail-ways');
+    // Switch back to Left bar for the side-panel overlap check
+    await page.locator('.choice[aria-label="Navigation"] button:has-text("Left")').click();
+    await page.waitForFunction(() => document.documentElement.dataset.nav === 'left');
+  });
+
+  await runner.check('Folded corner buttons hide while Reader or Studio side panels are open so Find box clicks never trigger Back', async () => {
+    for (const [theme, light, w, h] of [
+      ['mordant', 'day', 1280, 800],
+      ['proof', 'night', 1920, 1080],
+    ]) {
+      await page.setViewportSize({ width: w, height: h });
+      await page.evaluate(({ t, l }) => { AX.userSetTheme(t, { quiet: true }); document.documentElement.dataset.light = l; }, { t: theme, l: light });
+
+      // Reader: visit chapter 1 then chapter 2 so Back is enabled
+      await page.evaluate((id) => AX.go(`#reader/t-${id}-1`), WALDEN);
+      await page.waitForSelector('.book .blk');
+      await page.evaluate((id) => AX.go(`#reader/t-${id}-2`), WALDEN);
+      await page.waitForSelector('.book .blk');
+      await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
+      const ch2Hash = await page.evaluate(() => location.hash);
+
+      // Open Reader Find via foot button
+      await page.mouse.move(Math.round(w / 2), h - 18, { steps: 4 });
+      await page.waitForFunction(() => !document.body.classList.contains('book-away')
+        && parseFloat(getComputedStyle(document.querySelector('.reading-host:not(.desk-host) > .read-foot')).opacity) >= 0.9);
+      await moveAndClick(page, page.locator('.reading-host:not(.desk-host) > .read-foot button', { hasText: 'Find' }));
+      await page.waitForSelector('.reading-host > .page-panel:not([hidden]) .pp-find');
+      await page.waitForFunction(() => {
+        const panel = document.querySelector('.reading-host > .page-panel:not([hidden])');
+        return panel && getComputedStyle(panel).transform === 'none';
+      });
+
+      // #rail-ways and #rail-edge svg must be hidden; clicking near the start of Find focuses the input and does not go Back
+      const readerPanelState = await page.evaluate(() => {
+        const input = document.querySelector('.reading-host > .page-panel:not([hidden]) .pp-find');
+        const r = input.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.left + 8, r.top + r.height / 2);
+        return {
+          rwDisplay: getComputedStyle(document.getElementById('rail-ways')).display,
+          edgeSvgDisplay: getComputedStyle(document.querySelector('#rail-edge svg')).display,
+          hitIsInput: hit === input,
+          hitDesc: hit ? `${hit.tagName}#${hit.id}.${hit.className}` : 'null',
+          rect: { l: Math.round(r.left), t: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) },
+          clickX: r.left + 8,
+          clickY: r.top + r.height / 2,
+        };
+      });
+      assert.equal(readerPanelState.rwDisplay, 'none', `${theme} ${w}x${h} Reader Find: #rail-ways must be hidden`);
+      assert.equal(readerPanelState.edgeSvgDisplay, 'none', `${theme} ${w}x${h} Reader Find: #rail-edge svg must be hidden`);
+      assert.equal(readerPanelState.hitIsInput, true, `${theme} ${w}x${h} Reader Find: start of Find box must be clickable (hit ${readerPanelState.hitDesc} at ${JSON.stringify(readerPanelState.rect)})`);
+      await page.locator('.reading-host > .page-panel:not([hidden]) .pp-find').fill('');
+      await page.evaluate(() => document.activeElement?.blur());
+      await page.mouse.move(readerPanelState.clickX, readerPanelState.clickY, { steps: 4 });
+      await page.mouse.click(readerPanelState.clickX, readerPanelState.clickY);
+      await page.keyboard.type('pond');
+      assert.equal(await page.evaluate(() => location.hash), ch2Hash, `${theme} ${w}x${h} Reader Find click must not navigate Back`);
+      assert.equal(await page.locator('.reading-host > .page-panel:not([hidden]) .pp-find').inputValue(), 'pond');
+      await page.locator('.reading-host > .page-panel:not([hidden]) .pp-find').fill('');
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.reading-host > .page-panel', { state: 'hidden' });
+      assert.notEqual(await page.evaluate(() => getComputedStyle(document.getElementById('rail-ways')).display), 'none', `${theme} ${w}x${h}: #rail-ways returns after Reader Find closes`);
+
+      // Reader Contents also hides #rail-ways and leaves its Find box clickable
+      await moveAndClick(page, page.locator('.reading-host:not(.desk-host) > .read-foot button', { hasText: 'Contents' }));
+      await page.waitForSelector('.reading-host > .page-panel:not([hidden]) .pp-find');
+      await page.waitForFunction(() => getComputedStyle(document.querySelector('.reading-host > .page-panel:not([hidden])')).transform === 'none');
+      assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById('rail-ways')).display), 'none', `${theme} ${w}x${h} Reader Contents: #rail-ways must be hidden`);
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.reading-host > .page-panel', { state: 'hidden' });
+
+      // Studio chapter: navigate from Reader so Back is enabled, then open Find, Contents, Versions, Sources
+      await page.evaluate((id) => AX.go(`#studio/${id}/01`), MS);
+      await page.waitForSelector('.writing-page .cm-content');
+      await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
+      const studioHash = await page.evaluate(() => location.hash);
+
+      await moveAndClick(page, page.locator('.desk-host > .read-foot button', { hasText: 'Find' }));
+      await page.waitForSelector('.desk-panel[aria-label="Find"]:not([hidden]) .pp-find');
+      await page.waitForFunction(() => {
+        const panel = document.querySelector('.desk-panel[aria-label="Find"]:not([hidden])');
+        return panel && getComputedStyle(panel).transform === 'none';
+      });
+      const studioFindState = await page.evaluate(() => {
+        const input = document.querySelector('.desk-panel[aria-label="Find"]:not([hidden]) .pp-find');
+        const r = input.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.left + 8, r.top + r.height / 2);
+        return {
+          rwDisplay: getComputedStyle(document.getElementById('rail-ways')).display,
+          hitIsInput: hit === input,
+          hitDesc: hit ? `${hit.tagName}#${hit.id}.${hit.className}` : 'null',
+          clickX: r.left + 8,
+          clickY: r.top + r.height / 2,
+        };
+      });
+      assert.equal(studioFindState.rwDisplay, 'none', `${theme} ${w}x${h} Studio Find: #rail-ways must be hidden`);
+      assert.equal(studioFindState.hitIsInput, true, `${theme} ${w}x${h} Studio Find: start of Find box must be clickable (hit ${studioFindState.hitDesc})`);
+      await page.locator('.desk-panel[aria-label="Find"]:not([hidden]) .pp-find').first().fill('');
+      await page.evaluate(() => document.activeElement?.blur());
+      await page.mouse.move(studioFindState.clickX, studioFindState.clickY, { steps: 4 });
+      await page.mouse.click(studioFindState.clickX, studioFindState.clickY);
+      await page.keyboard.type('ice');
+      assert.equal(await page.evaluate(() => location.hash), studioHash, `${theme} ${w}x${h} Studio Find click must not navigate Back`);
+      assert.equal(await page.locator('.desk-panel[aria-label="Find"]:not([hidden]) .pp-find').first().inputValue(), 'ice');
+      await page.locator('.desk-panel[aria-label="Find"]:not([hidden]) .pp-find').first().fill('');
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.desk-panel[aria-label="Find"]', { state: 'hidden' });
+      assert.notEqual(await page.evaluate(() => getComputedStyle(document.getElementById('rail-ways')).display), 'none', `${theme} ${w}x${h}: #rail-ways returns after Studio Find closes`);
+
+      // Studio Contents, Versions, and Sources also hide #rail-ways while open
+      for (const [key, label] of [['Alt+c', 'Contents'], ['Alt+v', 'Versions'], ['Alt+s', 'Sources']]) {
+        await page.keyboard.press(key);
+        await page.waitForSelector(`.desk-panel[aria-label="${label}"]:not([hidden])`);
+        assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById('rail-ways')).display), 'none', `${theme} ${w}x${h} Studio ${label}: #rail-ways must be hidden`);
+        await page.keyboard.press('Escape');
+        await page.waitForSelector(`.desk-panel[aria-label="${label}"]`, { state: 'hidden' });
+      }
+    }
   });
 
   await runner.check('zero uncaught page errors', () => assert.deepEqual(errors, []));
