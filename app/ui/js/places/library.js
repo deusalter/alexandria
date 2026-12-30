@@ -350,10 +350,10 @@ export function mount(main, r, app) {
   // Returning from a book, opening #library/<id>, or redrawing while a book is open keeps that book chosen.
   // A fresh visit to #library starts with nothing chosen so the first press on any book pulls up its details.
   let initialChosen = null;
-  if (keepChosenOnRedraw !== undefined) {
-    initialChosen = keepChosenOnRedraw && all.some(w => w.id === keepChosenOnRedraw) ? keepChosenOnRedraw : null;
-  } else if (named && all.some(w => w.id === named)) {
+  if (named && all.some(w => w.id === named)) {
     initialChosen = named;
+  } else if (keepChosenOnRedraw !== undefined) {
+    initialChosen = keepChosenOnRedraw && all.some(w => w.id === keepChosenOnRedraw) ? keepChosenOnRedraw : null;
   } else if (closedBook) {
     initialChosen = closedBook;
   } else if (cameFromBook) {
@@ -571,7 +571,9 @@ export function mount(main, r, app) {
       return false;
     },
     destroy: () => {
-      if (state.route?.surface === 'library' && keepChosenOnRedraw === undefined) keepChosenOnRedraw = ctx.selected;
+      const nextArg = state.route?.arg || '';
+      const stayingOnShelf = state.route?.surface === 'library' && !nextArg.includes('/') && !['waiting', 'calibre', 'classics'].includes(nextArg);
+      if (stayingOnShelf && keepChosenOnRedraw === undefined) keepChosenOnRedraw = ctx.selected;
       flap.destroy();
       unseen = !shelf.dataset.mode ? ctx.unseen : (ctx.selected && movedOn(shelf, ctx.selected) ? ctx.selected : null);
       setTimeout(() => { unseen = null; });

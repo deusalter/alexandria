@@ -3,21 +3,38 @@
 import { A, coverOf } from './archive.js';
 import { bookSummary, loadReadingSessions, renderDescription } from './book-summary.js';
 import { h, md, picture } from './dom.js';
-import { passage } from './library-passage.js';
+import { firstLine, passage } from './library-passage.js';
 import { count } from './pieces.js';
 import { lastLineChoice, stillReading } from './read.js';
 import { hrefFor, openTarget } from './router.js';
 import { capitals, runs } from './script.js';
 
 const isManuscript = w => w.id.startsWith('ms-');
-const dotParts = parts => {
-  const items = parts.map(x => String(x == null ? '' : x).trim()).filter(Boolean);
-  if (!items.length) return null;
-  return items.flatMap((text, i) => [
-    i ? h('span', { class: 'sep', 'aria-hidden': 'true' }, '·') : null,
-    h('span', { class: 'lib-flap-bit' }, text),
-  ].filter(Boolean));
+const cleanText = val => {
+  if (val == null) return '';
+  const s = String(val).trim();
+  return !s || /^(?:null|undefined)$/i.test(s) ? '' : s;
 };
+const dotParts = parts => {
+  const items = parts.map(cleanText).filter(Boolean);
+  if (!items.length) return null;
+  return items.map((text, i) => h('span', { class: 'lib-flap-bit' },
+    i ? h('span', { class: 'sep', 'aria-hidden': 'true' }, '·') : null,
+    h('span', null, text)));
+};
+function syncWrappedDots(root) {
+  if (!root || !root.isConnected) return;
+  for (const row of root.querySelectorAll('.lib-flap-facts, .lib-flap-status')) {
+    const bits = [...row.querySelectorAll('.lib-flap-bit')];
+    let prevTop = null;
+    for (const bit of bits) {
+      bit.classList.remove('line-start');
+      const top = bit.offsetTop;
+      if (prevTop !== null && top > prevTop + 2) bit.classList.add('line-start');
+      prevTop = top;
+    }
+  }
+}
 const lightCloth = c => {
   const s = /^#[0-9a-f]{6}$/i.test(c || '') ? c : '#7a6a58';
   const n = parseInt(s.slice(1), 16);
@@ -32,13 +49,14 @@ function titleSizeClass(title) {
   return '';
 }
 
-function buildCover(w, open, openWord) {
+function buildCover(w, open, openWord, access) {
   const title = w.title || w.id;
   const mine = isManuscript(w);
   const hasPic = !mine && Boolean(w.cover && !w.coverLost && w.binding !== 'cloth');
+  const proofPlate = mine && document.documentElement.dataset.theme === 'proof';
   const btn = h('button', {
     type: 'button',
-    class: 'lib-flap-cover' + (hasPic ? ' has-pic' : ' is-board') + (mine ? ' is-manuscript' : ''),
+    class: 'lib-flap-cover' + (hasPic || proofPlate ? ' has-pic' : ' is-board') + (mine ? ' is-manuscript' : ''),
     'aria-label': `${openWord} ${title}`,
     onclick: () => open(w.id),
   });
@@ -47,18 +65,39 @@ function buildCover(w, open, openWord) {
     btn.classList.remove('has-pic');
     btn.classList.add('is-board');
     const cloth = mine ? '' : (w.spineColor || '#7a6a58');
+    const author = !mine ? cleanText(w.author) : '';
+    const inkSlot = mine ? h('span', { class: 'lib-flap-board-ink', 'aria-hidden': 'true', hidden: true }) : null;
     const board = h('span', {
       class: 'lib-flap-board' + (mine ? ' is-manuscript' : lightCloth(cloth) ? ' light' : ' dark'),
       style: cloth ? { '--cloth': cloth } : null,
     },
     h('span', { class: 'lib-flap-board-title', ...runs(w.short || title, w.lang) }, w.short || title),
-    !mine && w.author && w.author !== 'Unknown'
-      ? h('span', { class: 'lib-flap-board-author', ...runs(w.author, w.lang) }, w.author)
+    inkSlot,
+    author && !/^unknown$/i.test(author)
+      ? h('span', { class: 'lib-flap-board-author', ...runs(author, w.lang) }, author)
       : null);
     btn.replaceChildren(board);
+    if (mine && inkSlot && access) {
+      access().then(may => {
+        if (!inkSlot.isConnected) return;
+        const line = firstLine(w, may);
+        if (!line) return;
+        inkSlot.textContent = line;
+        inkSlot.hidden = false;
+      }).catch(() => {});
+    }
   };
 
-  if (hasPic) {
+  if (proofPlate) {
+    const canvas = h('canvas', { class: 'lib-flap-plate p-plate', 'aria-hidden': 'true' });
+    btn.append(canvas);
+    import('../themes/proof/theme.js').then(({ paintCoverPlate }) => {
+      if (!canvas.isConnected) return;
+      requestAnimationFrame(() => {
+        if (canvas.isConnected) paintCoverPlate(canvas, w, document.documentElement.dataset.light === 'night');
+      });
+    }).catch(() => paintBoard());
+  } else if (hasPic) {
     const img = picture(coverOf(w), {
       class: 'lib-flap-img',
       alt: '',
@@ -104,6 +143,10 @@ export function createBookFlap(el, { open, aboutHref, close, access, filterColle
   let seq = 0;
   let dead = false;
   let sessionData = null;
+  const ro = typeof ResizeObserver !== 'undefined'
+    ? new ResizeObserver(() => { if (!dead && !el.hidden) syncWrappedDots(el); })
+    : null;
+  ro?.observe(el);
 
   // Fetch reading pace once in the background so reading time at the person's own pace appears as soon as known.
   loadReadingSessions().then(data => {
@@ -132,15 +175,18 @@ export function createBookFlap(el, { open, aboutHref, close, access, filterColle
     const bookRows = sessionData?.byBook?.get(w.id) || null;
     const sum = bookSummary(w, { sessions: bookRows, overallPace: sessionData?.overallPace || null });
 
-    const rawAuthor = !mine && w.author && !/^unknown$/i.test(w.author.trim()) ? w.author.trim() : '';
+    const rawAuthor = !mine ? cleanText(w.author) : '';
+    const authorText = rawAuthor && !/^unknown$/i.test(rawAuthor) ? rawAuthor : '';
+    const transText = !mine ? cleanText(w.translator) : '';
     const byText = mine
-      ? ['Your manuscript', w.kind].map(x => String(x || '').trim()).filter(Boolean).join(' · ')
-      : rawAuthor + (w.translator ? (rawAuthor ? ', translated by ' : 'Translated by ') + w.translator : '');
+      ? ['Your manuscript', cleanText(w.kind)].filter(Boolean).join(' · ')
+      : authorText + (transText ? (authorText ? ', translated by ' : 'Translated by ') + transText : '');
 
+    const yearText = cleanText(w.yearLabel) || (Number.isFinite(w.year) ? String(w.year) : cleanText(w.year));
     const factItems = mine
       ? [w.words ? count(w.words, 'word') : '', w.chapters?.length ? count(w.chapters.length, 'chapter') : '']
       : [
-          w.yearLabel || w.year,
+          yearText,
           sum.pageWord,
           sum.timePhrase,
           sum.pageModel?.scanOnly ? 'Pictures only' : '',
@@ -187,7 +233,7 @@ export function createBookFlap(el, { open, aboutHref, close, access, filterColle
       onclick: () => close(),
     }, '×');
 
-    const coverEl = buildCover(w, open, sum.openWord);
+    const coverEl = buildCover(w, open, sum.openWord, access);
     const idCol = h('div', { class: 'lib-flap-id' },
       byText ? h('p', { class: 'lib-by lib-flap-by', ...byRun }, byText) : null,
       heading,
@@ -246,7 +292,7 @@ export function createBookFlap(el, { open, aboutHref, close, access, filterColle
     }
 
     // Personal note on the book (or manuscript premise)
-    const said = mine ? (w.premise || w.synopsis) : w.note;
+    const said = cleanText(mine ? (w.premise || w.synopsis) : w.note);
     const noteEl = said ? h('p', { class: 'lib-said lib-flap-note mk-you', html: md(said) }) : null;
 
     // Chapters (compact slice around current place, clicking jumps straight in)
@@ -333,6 +379,7 @@ export function createBookFlap(el, { open, aboutHref, close, access, filterColle
     else delete el.dataset.dir;
     el.replaceChildren(inner);
     if (prevId !== w.id) el.scrollTop = 0;
+    requestAnimationFrame(() => { if (!dead && el.isConnected) syncWrappedDots(inner); });
     if (focusSel) {
       const target = el.querySelector(focusSel);
       if (target) target.focus({ preventScroll: true });
@@ -349,6 +396,6 @@ export function createBookFlap(el, { open, aboutHref, close, access, filterColle
     show(w, opts) { render(w, opts); },
     hide() { render(null); },
     shownId: () => shownId,
-    destroy() { dead = true; seq++; shownId = null; },
+    destroy() { dead = true; seq++; shownId = null; ro?.disconnect(); },
   };
 }

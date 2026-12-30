@@ -84,7 +84,8 @@ html[data-light=night] .lib-flap-cover {
   box-shadow: inset calc(5 * var(--u)) 0 calc(7 * var(--u)) rgba(0, 0, 0, .18), inset calc(1.5 * var(--u)) 0 0 rgba(255, 255, 255, .14), inset 0 0 0 1px rgba(0, 0, 0, .14);
 }
 .lib-flap-cover:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: calc(3 * var(--u)); }
-.lib-flap-img { width: 100%; height: 100%; display: block; object-fit: cover; }
+.lib-flap-img, .lib-flap-plate { width: 100%; height: 100%; display: block; object-fit: cover; }
+.lib-flap-plate { image-rendering: pixelated; }
 .lib-flap-board {
   width: 100%;
   height: 100%;
@@ -121,6 +122,16 @@ html[data-light=night] .lib-flap-cover {
   overflow-wrap: anywhere;
   text-wrap: balance;
 }
+.lib-flap-board-ink {
+  font: italic 400 calc(11.5 * var(--u))/1.32 var(--f-you);
+  color: var(--ink-you, currentColor);
+  opacity: .85;
+  margin-block: auto;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+}
 .lib-flap-board-author {
   font: 400 calc(11.5 * var(--u))/1.25 var(--f-label);
   opacity: .84;
@@ -146,7 +157,8 @@ html[data-light=night] .lib-flap-cover {
 .lib-flap-name { color: inherit; text-decoration: none; }
 .lib-flap-name:hover, .lib-flap-name:focus-visible { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .14em; }
 .lib-flap-facts { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: calc(2 * var(--u)) calc(6 * var(--u)); font: var(--bar-style, normal) 400 var(--t-2)/1.4 var(--f-label); color: var(--ground-soft); }
-.lib-flap-bit { white-space: nowrap; }
+.lib-flap-bit { display: inline-flex; align-items: baseline; gap: calc(6 * var(--u)); white-space: nowrap; }
+.lib-flap-bit.line-start > .sep { display: none; }
 .lib-flap-facts .sep, .lib-flap-status .sep { opacity: .5; }
 .lib-flap-go { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-4); margin-top: calc(-1 * var(--s-2)); }
 .lib-flap-open { font-size: var(--t-2); height: auto; min-height: calc(36 * var(--u)); padding: calc(7 * var(--u)) calc(18 * var(--u)); max-width: 100%; white-space: normal; text-align: center; line-height: 1.25; }

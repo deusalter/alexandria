@@ -119,8 +119,11 @@ export async function loadReadingSessions() {
 
 export function descriptionParagraphs(w) {
   const raw = typeof w?.description === 'string' ? w.description.trim() : '';
-  if (!raw) return [];
-  return raw.split(/\n\s*\n+/).map(p => p.trim()).filter(Boolean);
+  if (!raw || /^(?:null|undefined)$/i.test(raw)) return [];
+  return raw
+    .split(/\n\s*\n+/)
+    .map(p => p.trim())
+    .filter(p => p && !/^(?:null|undefined)$/i.test(p));
 }
 
 /**
@@ -165,7 +168,7 @@ export function renderDescription(w, { maxParas = 3, maxChars = 480, className =
         onclick: () => { expanded = !expanded; paint(); },
       }, expanded ? 'Less' : 'More')
       : null;
-    wrap.replaceChildren(...shown.map(text => h('p', { dir: 'auto' }, text)), toggle);
+    wrap.replaceChildren(...shown.map(text => h('p', { dir: 'auto' }, text)), ...(toggle ? [toggle] : []));
   };
   paint();
   return wrap;
@@ -254,7 +257,7 @@ export function bookSummary(w, { sessions = null, overallPace = null, pageModel 
     bestMark,
     chapters,
     currentChapterId,
-    collections: w.collections || [],
+    collections: (w.collections || []).map(c => (c == null ? '' : String(c).trim())).filter(c => c && !/^(?:null|undefined)$/i.test(c)),
     openWord,
     sessions: bookRows,
   };
