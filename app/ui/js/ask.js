@@ -557,8 +557,13 @@ function leave(o, { soft = false } = {}) {
       dock.inert = true;
       dock.setAttribute('aria-hidden', 'true');
       if (dock.contains(document.activeElement)) document.activeElement.blur();
-      const handle = leaveAndRemove(dock, () => { if (leavingAsk === handle) leavingAsk = null; });
-      leavingAsk = handle;
+      let handle = null;
+      let done = false;
+      handle = leaveAndRemove(dock, () => {
+        done = true;
+        if (handle && leavingAsk === handle) leavingAsk = null;
+      });
+      if (!done) leavingAsk = handle;
     } else {
       if (soft && o.at.P && o.view.el.isConnected) leavingAsk = leaveGhost(o.view.el);
       takeCardAway(o.at);
