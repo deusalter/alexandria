@@ -33,6 +33,20 @@ export function asksForAction(prompt) {
   return /\b(?:remember|forget|memorize|memorise|unlearn|correct|update|change|save|keep|store|delete|remove|add|create|make|write|edit|rewrite|revise|rename|move|copy|replace|insert|append|erase|clear|undo|restore|open|close|show|hide|draw|arrange|rearrange|organize|organise|sort|filter|group|pin|highlight|mark|bookmark|connect|link|zoom|export|import|send|run|work on|take (?:a )?note|go to|switch|turn|set|put|fix|amend|record|note down|bring up|lay out)\b/i.test(prompt);
 }
 
+const REARRANGE_INTENT_RE = /\b(?:rearrange|arrange|layout|sidebar|theme|themes|font|fonts|typeface|spacing|leading|measure|margin|margins|contrast|brighter|darker|dimmer|warmer|cooler|quieter|easier on (?:my )?eyes|hard to read|smaller text|larger text|bigger text|day mode|night mode|dark mode|light mode|look like|side by side|beside this|next to this|unfold|collapse|gather|lay out|bring up|show only|shelf|shelves|library|morning page|graph|motif|motifs|revert|step back|which of my notes|everything i have on|turning chapters|three chapters where|winter sky|candlelight)\b|\b(?:fold (?:this|the) (?:chapter|page|text)|put (?:my|what i|all|the|these|those)\b[^.?]{0,60}\b(?:beside|next to|together|side by side)|sort (?:my|the)\b|group (?:my|the)\b|order (?:my|the)\b|filter (?:my|the)\b|hide (?:the|all|my|unrelated|other)\b|switch (?:to|theme|graph|mode)\b|show me (?:the|all|only|which)\b|undo (?:that|this|the)\b|keep (?:this|that) view|pin (?:this|that|it|the)\b|make (?:it|this|the page|the screen|the text|everything) (?:look|darker|lighter|brighter|dimmer|warmer|cooler|quieter|larger|bigger|smaller|easier|wider|narrower))\b/i;
+
+/**
+ * Whether a Reader question could reasonably ask Alexandria to rearrange the page,
+ * library, or graph. Plain literary questions ("who is speaking?", "why does Victor run out?",
+ * "how does this link to Ingolstadt?") return false so we do not attach ~17 KB of shell UI
+ * vocabulary to ordinary reading questions.
+ */
+export function asksForRearrange(prompt) {
+  const q = String(prompt || '').trim();
+  if (!q) return false;
+  return REARRANGE_INTENT_RE.test(q);
+}
+
 // A model list alone doesn't establish an ordering.
 export function answeredRoute(route, agent, requested, reported) {
   if (!route?.strongerModel) return route;

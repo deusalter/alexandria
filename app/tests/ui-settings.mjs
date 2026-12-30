@@ -186,4 +186,38 @@ await check('Settings pages draw theme hand rules, tuck rare items behind keyboa
   ok(await p.locator('.set-agents .set-more button', { hasText: 'Open the list' }).isVisible(), 'Changes button visible inside More');
 });
 
+await check('Settings Look fits cleanly at 1920x1080 without wrapping or cutting off lines in every theme', async () => {
+  const p = await t.page('#settings/look', { ready: '.look-lectern .look-words', query: '?theme=fairsheet&light=day&nohint' });
+  await p.setViewportSize({ width: 1920, height: 1080 });
+  for (const theme of ['mordant', 'legenda', 'proof', 'fairsheet', 'glossa', 'tacet', 'selvedge', 'habitus', 'engine', 'zwischenraum', 'lucubration']) {
+    await p.evaluate(async (th) => {
+      const { wear } = await import('/ui/js/themes.js');
+      wear(th, 'day');
+    }, theme);
+    await p.waitForFunction((th) => document.documentElement.dataset.theme === th, theme);
+    const m = await p.evaluate(() => {
+      const scroller = document.querySelector('.page.settings > .scroller');
+      const sr = scroller.getBoundingClientRect();
+      const look = document.querySelector('.set-look').getBoundingClientRect();
+      const groups = [...document.querySelectorAll('.set-look .set-together')];
+      const wrapped = groups.some(g => {
+        const tops = [...g.children].map(el => el.getBoundingClientRect().top);
+        return Math.max(...tops) - Math.min(...tops) >= 8;
+      });
+      const last = [...document.querySelectorAll('.set-look .set-line')].at(-1)?.getBoundingClientRect();
+      return {
+        lookW: Math.round(look.width),
+        scrollerW: Math.round(sr.width),
+        overflowY: Math.round(scroller.scrollHeight - scroller.clientHeight),
+        lastBottom: last ? Math.round(last.bottom) : 0,
+        scrollerBottom: Math.round(sr.bottom),
+        wrapped,
+      };
+    });
+    ok(m.lookW >= m.scrollerW - 64, `${theme}: Look uses full width (${m.lookW} vs ${m.scrollerW})`);
+    ok(!m.wrapped, `${theme}: no wrapped row in Look at 1920x1080`);
+    ok(m.overflowY <= 2 && m.lastBottom <= m.scrollerBottom, `${theme}: Look fits inside 1920x1080 (${JSON.stringify(m)})`);
+  }
+});
+
 await t.finish();
