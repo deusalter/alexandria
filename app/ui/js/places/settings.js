@@ -719,7 +719,13 @@ function shortcuts() {
       const label = keyLabel(key), one = /^.$/u.test(label) && !/^[ -~]$/.test(label);
       const keys = label.split(/ {2,}/).flatMap((k, i) => [i ? h('span', { class: 'sr-only' }, ' ') : null, h('i', null, k.split(/([←→↑↓]+)/).map((s, j) => j % 2 ? h('span', { class: 'set-arrow' }, s) : s))]);
       const row = h('div', null, h('dt', null, what), h('dd', { class: one ? 'one' : null }, keys));
-      return { row, words: (row.firstChild.textContent + ' ' + label).toLowerCase() };
+      const aliases = [
+        label.includes('⌘') && 'cmd command',
+        label.includes('⌥') && 'opt option',
+        label.includes('⌃') && 'ctrl control',
+        label.includes('⇧') && 'shift',
+      ].filter(Boolean).join(' ');
+      return { row, words: (row.firstChild.textContent + ' ' + label + ' ' + aliases).toLowerCase() };
     });
     g.section = h('section', { 'aria-label': g.name }, g.heading, h('dl', null, g.rows.map(r => r.row)));
     page.append(g.section);
