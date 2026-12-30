@@ -56,30 +56,6 @@ export const ALLOWED = [
     match: /div\.chap\.label\.book-by/,
     reason: 'Legenda Bodoni Moda display font metric box overhangs visually clear space above .book-title.',
   },
-  {
-    kind: 'text-overlap',
-    place: 'your-reading',
-    match: /\.cd-note-streak-only/,
-    reason: 'Tracked in #1561 (Candles streak label beside today entry).',
-  },
-  {
-    kind: 'clipped-text',
-    place: 'studio-home',
-    match: /\.tb-sheet-title/,
-    reason: 'Tracked in #1547 (Studio table card title wrapping).',
-  },
-  {
-    kind: 'clipped-text',
-    place: 'book-details',
-    match: /\.bs-opening-p/,
-    reason: 'Mended in #1610; remove once #1610 joins.',
-  },
-  {
-    kind: 'clipped-text',
-    place: 'notes-note',
-    match: /h1\.ns-title|textarea\.ns-title/,
-    reason: 'Legenda note title vertical padding mended in #1611; remove once #1611 joins.',
-  },
 ];
 
 export function isAllowed(fault, place) {
