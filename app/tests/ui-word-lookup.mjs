@@ -167,7 +167,7 @@ try {
     const headBox = await p.locator(`${leaf} .lf-head`).boundingBox();
     await p.mouse.move(headBox.x + 20, headBox.y + headBox.height / 2);
     await p.mouse.down();
-    await p.mouse.move(headBox.x - 100, headBox.y + 60, { steps: 5 });
+    await p.mouse.move(headBox.x - 100, headBox.y + headBox.height / 2 + 60, { steps: 5 });
     await p.mouse.up();
     const afterDrag = await p.locator(leaf).boundingBox();
     ok(Math.abs(afterDrag.x - geom.leafRect.left) > 40, 'leaf moved horizontally when dragged');
