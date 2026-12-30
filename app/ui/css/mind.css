@@ -495,7 +495,6 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .mg.is-flow > .mg-into { position: static; padding-bottom: 0; }
 .mg-into > :is(a, button, h3, div) { position: static; }
 .mg-into > :is(h3, .mg-switch) { margin-bottom: calc(-1 * var(--s-2)); }
-.mg-into > :is(.mg-from, .mg-named) { content-visibility: auto; contain-intrinsic-size: auto calc(56 * var(--u)); }
 .mg a { text-decoration: none; color: inherit; }
 .mg span { display: block; }
 .mind .mg h3 { font: var(--t-1)/1.4 var(--f-label); color: var(--ground-soft); margin: 0; }
