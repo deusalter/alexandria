@@ -2410,7 +2410,7 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
     return text.x1 - text.x0 > margin.width * 0.6 && /^["'“‘«(\[]*[\p{Lu}\p{Lo}\d]/u.test(text.text);
   };
 
-  const headingLevelForLine = (line, prevLine, nextLine, prevPageLastLine = null) => {
+  const headingLevelForLine = (line, prevLine, nextLine, prevPageLastLine = null, thirdLine = null) => {
     if (line.table) return 0;
     if (line.scanLevel !== undefined) return line.scanLevel;   // the sizes of a scan are guesses
     const text = line.text;
@@ -2461,17 +2461,31 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
     }
 
     // Tertiary rule: standalone short bold numbered/named section heading (e.g. "2 Related Work", "2.1 Encoder", "Abstract").
+    // Never promote 3+-line bold paragraphs or huge numbered items/records (e.g. "433. Narrated...").
+    const wrapsMultiBoldPara = Boolean(
+      nextLine &&
+        nextLine.allBold &&
+        nextLine.col === line.col &&
+        nextLine.y - line.y <= normalLeading * 1.4 &&
+        (wrapsLowerNext ||
+          (thirdLine && thirdLine.allBold && thirdLine.col === line.col && thirdLine.y - nextLine.y <= normalLeading * 1.4))
+    );
     if (
       line.allBold &&
       text.length <= 100 &&
       line.height >= bodyFontSize * 0.98 &&
       !/[.!,;]$/.test(text) &&
+      !wrapsMultiBoldPara &&
       (line.height >= bodyFontSize * 1.07 || separatedAbove)
     ) {
       const secNum = /^(\d+(?:\.\d+)*|[A-Z])\.?\s+[A-Z]/.exec(text);
       if (secNum) {
-        const depth = secNum[1].includes('.') ? secNum[1].split('.').length : 1;
-        return Math.min(6, depth + 1);
+        const leadNum = /^\d+/.exec(secNum[1]);
+        if (!leadNum || parseInt(leadNum[0], 10) <= 50) {
+          const depth = secNum[1].includes('.') ? secNum[1].split('.').length : 1;
+          line.byBoldNum = true;
+          return Math.min(6, depth + 1);
+        }
       }
       if (/^(?:abstract|introduction|background|related work|method|methods|methodology|experiments|results|discussion|conclusion|conclusions|acknowledgments?|references|appendix|bibliography|preface|foreword|epilogue)$/i.test(text)) {
         return 2;
@@ -2580,7 +2594,7 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
       const prev = i > 0 ? pg.lines[i - 1] : null;
       const next = i + 1 < pg.lines.length ? pg.lines[i + 1] : null;
       line.pageLabel = pg.pageLabel;
-      line.headingLevel = headingLevelForLine(line, prev, next, i === 0 ? prevPageLastLine : null);
+      line.headingLevel = headingLevelForLine(line, prev, next, i === 0 ? prevPageLastLine : null, pg.lines[i + 2] || null);
       if (!line.headingLevel && line.scanLevel === undefined) {
         if (prev?.boldHeading === 'runs on') Object.assign(line, { headingLevel: prev.headingLevel, boldHeading: 'ends', byBold: prev.byBold });
         else if (boldHeading(line, prev, next, pg.lines[i + 2], i === 0 ? prevPageLastLine : null)) Object.assign(line, { headingLevel: 2, boldHeading: next.allBold ? 'runs on' : 'ends', byBold: true });
@@ -2599,6 +2613,31 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
   const texts = new Set(inBold.map((l) => l.text));
   if (texts.size < inBold.length * 0.75 || inBold.filter((l) => /\?["'”’)]*$/.test(l.text)).length * 3 > inBold.length || (inBold.length > 3 && allLines.length < inBold.length * 9)) {
     for (const line of allLines) if (line.byBold) Object.assign(line, { headingLevel: 0, standsAlone: true });
+  }
+
+  // A dense run of body-sized bold numbered lines (e.g. "1. To lead...", "2. To teach...", ..., "20. ...")
+  // with only a few lines of text between items is an enumerated list, not chapters.
+  const boldNumIdx = [];
+  for (let i = 0; i < allLines.length; i++) {
+    if (allLines[i].byBoldNum && allLines[i].headingLevel > 0) boldNumIdx.push(i);
+  }
+  for (let k = 0; k < boldNumIdx.length;) {
+    let end = k;
+    while (end + 1 < boldNumIdx.length && boldNumIdx[end + 1] - boldNumIdx[end] <= 18) end++;
+    if (end - k + 1 >= 4) {
+      const gaps = [];
+      for (let j = k; j < end; j++) gaps.push(boldNumIdx[j + 1] - boldNumIdx[j]);
+      if (median(gaps, 99) <= 10) {
+        for (let j = k; j <= end; j++) {
+          const idx = boldNumIdx[j];
+          Object.assign(allLines[idx], { headingLevel: 0, standsAlone: true });
+          if (allLines[idx].boldHeading === 'runs on' && allLines[idx + 1]) {
+            Object.assign(allLines[idx + 1], { headingLevel: 0, standsAlone: true });
+          }
+        }
+      }
+    }
+    k = end + 1;
   }
 
   const rawBlocks = [];
@@ -3603,7 +3642,12 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
           footnotes.reduce((sum, f) => sum + f.paragraphs.reduce((ps, p) => ps + p.length, 0), 0);
         totalWords += chapterWords;
 
-        const sampleText = chapterBlocks.slice(0, 6).map((b) => b.text).join(' ');
+        let sampleText = '';
+        for (const blk of chapterBlocks) {
+          if (!blk.text) continue;
+          sampleText += (sampleText ? ' ' : '') + blk.text;
+          if (sampleText.length >= 4000) break;
+        }
         const chapDir = detectDirection(sampleText, '', rawLang);
 
         builtTexts.push({
@@ -3703,8 +3747,16 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
     const shelfPages = Math.max(1, pageCount);
     const format = scanned ? 'scans' : (shelfPages < 60 ? 'article' : shelfPages > 300 ? 'hardback' : 'trade paperback');
     const { spineColor, heightMm, spineMm } = deterministicShelfStyle(workId, title, shelfPages, null);
-    const sampleDocText = builtTexts[0]?.data.blocks.slice(0, 6).map((b) => b.text).join(' ') || title;
-    const workDir = detectDirection(sampleDocText, '', rawLang);
+    let sampleDocText = '';
+    for (const t of builtTexts) {
+      for (const blk of t.data.blocks || []) {
+        if (!blk.text) continue;
+        sampleDocText += (sampleDocText ? ' ' : '') + blk.text;
+        if (sampleDocText.length >= 4000) break;
+      }
+      if (sampleDocText.length >= 4000) break;
+    }
+    const workDir = detectDirection(sampleDocText || title, '', rawLang);
 
     const workMeta = {
       id: workId,
