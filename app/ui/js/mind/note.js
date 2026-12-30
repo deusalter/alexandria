@@ -16,6 +16,7 @@ import { noteRule } from '../project-rules.js';
 import { HOME, ask, b, called, enc, fileName, forget, isNote, linksFollowed, markMovingAway, movesAhead, newName, nowOpen, parent, renameInLevels, startMoving, stem, throwAway, toFolder, toNote, lastWroteMoved, wasIn, wroteIn, justMade, savedNoteScroll, saveNoteScroll } from './folders.js';
 import { comeBack, keeps, leaves, patience, renamed, sayIn } from './keeping.js';
 import { backlinkList, margin, sameName } from './margin.js';
+import { attachPictureDrop } from './drop-picture.js';
 import { FILM, player, SOUND, tableOf, VALUES } from './media.js';
 import { daysHref } from '../edge.js';
 import { folderWord } from './filing.js';
@@ -49,7 +50,7 @@ export async function note(P, at) {
   const arrived = () => (clearTimeout(slow), name?.remove());
   try {
     if (P.path) [{ note: n }, mine] = await comeBack(P.path, () => ask('/api/notes/file', { path: P.path }), () => P.page.isConnected);
-    else n = BLANK;
+    else n = { ...BLANK, outgoingLinks: [], embeds: [], backlinks: [] };
   } catch (e) {
     arrived();
     if (!P.page.isConnected) return;
@@ -865,6 +866,20 @@ export async function note(P, at) {
     heads = outline(P.col, scroll, body, () => sameName(body.el, P));
   P.unfold = heads.draw;
   P.stop.push(heads.stop);
+  P.stop.push(attachPictureDrop(scroll, {
+    folder: () => P.folder,
+    currentPath: () => P.path,
+    onInserted(saved, opts) {
+      n.embeds = [
+        ...(n.embeds || []),
+        ...saved.map(x => ({ raw: '![[' + x.target + ']]', target: x.target, resolvedPath: x.path })),
+      ];
+      body.insert(saved.map(x => `![[${x.target}]]`).join('\n\n'), opts);
+      forget(P.folder);
+      save();
+      P.redrawColumn?.(true);
+    },
+  }));
   P.words = body;
   if (!P.beside) {
     const local = nearbyNote({ api, store, toast }, P.page, () => !closed && P.path && { ref: 'note:' + P.path, text: body.text().replace(/\r\n?/g, '\n') }, ({ paragraph }) => {

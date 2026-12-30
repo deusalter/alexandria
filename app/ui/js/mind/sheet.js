@@ -914,6 +914,40 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
       copy.remove();
       return { box, lines };
     },
+    /** Inserts a dropped or pasted snippet (such as `![[picture.png]]`) as one undoable step. */
+    insert(snippet, { mode = 'drop', afterIndex = null } = {}) {
+      if (mode === 'paste' && open?.cell) {
+        const inline = snippet.replace(/\n+/g, ' ');
+        put(open.box, inline, open.box.selectionStart, open.box.selectionEnd);
+        return;
+      }
+      let atFrom, atTo;
+      if (mode === 'paste' && open && !open.cell && !bare()) {
+        atFrom = open.start + open.box.selectionStart;
+        atTo = open.start + open.box.selectionEnd;
+        close();
+      } else if (mode === 'drop' && afterIndex === 'open' && open && !open.cell && !bare()) {
+        const pos = open.end;
+        close();
+        atFrom = atTo = Math.min(pos, src.length);
+      } else if (mode === 'drop' && typeof afterIndex === 'number' && blocks[afterIndex]) {
+        const pos = moved(blocks[afterIndex].end);
+        close();
+        atFrom = atTo = Math.min(pos, src.length);
+      } else {
+        close();
+        atFrom = atTo = src.length;
+      }
+      remember();
+      const head = src.slice(0, atFrom),
+        tail = src.slice(atTo),
+        lead = !head ? '' : head.endsWith('\n\n') ? '' : head.endsWith('\n') ? '\n' : '\n\n',
+        trail = !tail ? '' : tail.startsWith('\n\n') ? '' : tail.startsWith('\n') ? '\n' : '\n\n';
+      say(head + lead + snippet + trail + tail);
+      paint();
+      change();
+      el.focus({ preventScroll: true });
+    },
     /** One step back, or on again. */
     undo(on) {
       close();
