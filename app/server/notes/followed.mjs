@@ -5,6 +5,7 @@ import path from 'node:path';
 import { atomicWriteJson, safeResolve } from '../fs-atomic.mjs';
 import { invalidateDiscoveryCache } from '../connections/store.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
+import { followAtlasFolderRename } from '../graph-places.mjs';
 
 const NAMES = new Set(['ref', 'refs', 'sourceRefs', 'sourceWorks', 'workId', 'textId', 'target', 'targetRef', 'anchorRef', 'from', 'to', 'here', 'there']); // the fields that name a place
 
@@ -38,6 +39,9 @@ export async function refsFollow(archiveDir, { from, to, isDir, filing }) {
       }
       if (folder === 'discoveries' && wrote.length) invalidateDiscoveryCache(archiveDir); // read anew when they are asked for
     });
+  }
+  if (isDir && from && to) {
+    if (await followAtlasFolderRename(archiveDir, from, to).catch(() => false)) wrote.push('state.json');
   }
   return wrote;
 }

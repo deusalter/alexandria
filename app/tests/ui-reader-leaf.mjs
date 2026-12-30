@@ -478,4 +478,34 @@ await check('20,000-word chapter turns smoothly within half a second without lon
   equal(warmedTurn.endSheet, warmedTurn.startSheet + 1, 'turn after resize re-warm advances one spread');
 });
 
+await check('laptop facing pages reclaim vertical room while keeping folios clear and 1080p unchanged', async () => {
+  const p = await t.page('#reader/t-moby-dick-42', { w: 1440, h: 900, init: keepsNothing });
+  await p.click('.read-foot button:text-is("Pages")');
+  await p.waitForSelector('.book.turned.spread .blk');
+  const measure = async (w, h) => {
+    await p.setViewportSize({ width: w, height: h });
+    await p.waitForFunction((ww) => AX.state.page?.flow?.geo?.W === ww, w);
+    await p.waitForTimeout(100);
+    return p.evaluate(() => {
+      const g = AX.state.page.flow.geo;
+      const cr = document.querySelector('.book.turned .column').getBoundingClientRect();
+      const fr = document.querySelector('.leaf-folio.left:not([hidden])')?.getBoundingClientRect();
+      const foot = document.querySelector('.read-foot')?.getBoundingClientRect();
+      return {
+        lines: Math.round(g.pageH / g.line),
+        padTop: g.padTop,
+        padBot: g.padBot,
+        folioClearAbove: fr ? Math.round(fr.top - cr.bottom) : null,
+        folioClearBelow: fr && foot ? Math.round(foot.top - fr.bottom) : null,
+      };
+    });
+  };
+  const m1440 = await measure(1440, 900);
+  ok(m1440.lines >= 24 && m1440.folioClearAbove >= 18 && m1440.folioClearBelow >= 6, `1440x900: ${JSON.stringify(m1440)}`);
+  const m1512 = await measure(1512, 945);
+  ok(m1512.lines >= 25 && m1512.folioClearAbove >= 18 && m1512.folioClearBelow >= 6, `1512x945: ${JSON.stringify(m1512)}`);
+  const m1920 = await measure(1920, 1080);
+  ok(m1920.padTop >= 88 && m1920.padBot >= 125, `1920x1080 desktop margins unchanged: ${JSON.stringify(m1920)}`);
+});
+
 await t.finish();

@@ -741,7 +741,8 @@ function layoutRealGraph(clusters, nodes, edges, members, degree, seed, prevPosi
         const r = radii[ci];
         let cx = 0;
         let cy = 0;
-        for (let t = oi === 0 ? 0 : 1; t < 24000; t++) {
+        const maxSpiral = K > 80 ? 4000 : 24000;
+        for (let t = oi === 0 ? 0 : 1; t < maxSpiral; t++) {
           const rad = 0.014 * Math.sqrt(t);
           const ang = t * GOLD + seed * 1.13;
           cx = rad * Math.cos(ang);
@@ -767,18 +768,18 @@ function layoutRealGraph(clusters, nodes, edges, members, degree, seed, prevPosi
     }
 
     // Gently nudge clusters connected by own work, human notes or cross-work bridges closer, keeping separation.
-    const clusterAffinity = new Float64Array(K * K);
-    for (let ei = 0; ei < edges.length; ei++) {
-      const e = edges[ei];
-      const ca = nodes[e.source].cluster;
-      const cb = nodes[e.target].cluster;
-      if (ca === cb) continue;
-      const touchesOwn = clusters[ca].ownWork || clusters[cb].ownWork;
-      const boost = touchesOwn ? 4.2 : e.provenance === 'human' ? 2.5 : e.kind === 'bridges' ? 1.5 : 0.6;
-      clusterAffinity[ca * K + cb] += boost;
-      clusterAffinity[cb * K + ca] += boost;
-    }
-    if (K > 2) {
+    if (K > 2 && K <= 120) {
+      const clusterAffinity = new Float64Array(K * K);
+      for (let ei = 0; ei < edges.length; ei++) {
+        const e = edges[ei];
+        const ca = nodes[e.source].cluster;
+        const cb = nodes[e.target].cluster;
+        if (ca === cb) continue;
+        const touchesOwn = clusters[ca].ownWork || clusters[cb].ownWork;
+        const boost = touchesOwn ? 4.2 : e.provenance === 'human' ? 2.5 : e.kind === 'bridges' ? 1.5 : 0.6;
+        clusterAffinity[ca * K + cb] += boost;
+        clusterAffinity[cb * K + ca] += boost;
+      }
       for (let it = 0; it < 30; it++) {
         const alpha = (1 - it / 30) * 0.03;
         for (let a = 0; a < K; a++) {
@@ -957,10 +958,17 @@ function layoutRealGraph(clusters, nodes, edges, members, degree, seed, prevPosi
 export function buildRealGraph(corpusData, opts = {}) {
   const t0 = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
   const A = corpusData || {};
+  const isAtlas = opts.shape === 'atlas';
   const seed = (opts.seed != null ? opts.seed : 1) | 0;
-  const maxClusters = opts.maxClusters != null ? Math.max(4, Math.min(255, opts.maxClusters)) : 36;
-  const maxNodes = opts.maxNodes != null ? Math.max(200, opts.maxNodes) : 6000;
-  const maxEdges = opts.maxEdges != null ? Math.max(500, opts.maxEdges) : 20000;
+  const maxClusters = isAtlas
+    ? Number.MAX_SAFE_INTEGER
+    : (opts.maxClusters != null ? Math.max(4, Math.min(255, opts.maxClusters)) : 36);
+  const maxNodes = isAtlas
+    ? Math.max(25000, opts.maxNodes != null ? Math.max(200, opts.maxNodes) : 25000)
+    : (opts.maxNodes != null ? Math.max(200, opts.maxNodes) : 6000);
+  const maxEdges = isAtlas
+    ? Math.max(100000, opts.maxEdges != null ? Math.max(500, opts.maxEdges) : 100000)
+    : (opts.maxEdges != null ? Math.max(500, opts.maxEdges) : 20000);
   const prevPositions = opts.prevPositions || null;
   const sampledPerWork = Number.isInteger(opts.sampledPerWork) && opts.sampledPerWork > 0 ? opts.sampledPerWork : null;
   const todayYear = yearFrom(A.meta && A.meta.today, new Date().getFullYear());
@@ -1056,14 +1064,19 @@ export function buildRealGraph(corpusData, opts = {}) {
     return idx;
   }
 
-  function addEdge(srcIdx, tgtIdx, kind, weight, prov, conf, why, discoveryId = null) {
+  const edgeByKey = Object.create(null);
+
+  function addEdge(srcIdx, tgtIdx, kind, weight, prov, conf, why, discoveryId = null, noteEdge = false) {
     if (srcIdx == null || tgtIdx == null || srcIdx === tgtIdx) return;
     if (srcIdx < 0 || tgtIdx < 0 || srcIdx >= nodes.length || tgtIdx >= nodes.length) return;
     const lo = srcIdx < tgtIdx ? srcIdx : tgtIdx;
     const hi = srcIdx < tgtIdx ? tgtIdx : srcIdx;
     const k = KIND_SET.has(kind) ? kind : 'echoes';
     const ek = `${lo}:${hi}:${k}`;
-    if (edgeSeen[ek]) return;
+    if (edgeSeen[ek]) {
+      if (!noteEdge && edgeByKey[ek]?.noteEdge) delete edgeByKey[ek].noteEdge;
+      return;
+    }
     edgeSeen[ek] = 1;
     const p = normProv(prov);
     const c = conf != null ? conf : (k === 'inferred' ? 0.65 : 1);
@@ -1077,21 +1090,91 @@ export function buildRealGraph(corpusData, opts = {}) {
     };
     if (why) edge.why = String(why);
     if (discoveryId) edge.discovery = String(discoveryId);
+    if (noteEdge) edge.noteEdge = true;
+    edgeByKey[ek] = edge;
     edges.push(edge);
     degree[srcIdx]++;
     degree[tgtIdx]++;
   }
 
+  const cleanAtlasFolder = (raw) =>
+    typeof raw === 'string'
+      ? raw.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').replace(/\/+/g, '/')
+      : '';
+
+  const landById = isAtlas ? new Map() : null;
+  const realNoteLandIds = isAtlas ? new Set() : null;
+  const ensureAtlasLand = (id, name, parent, depth) => {
+    let rec = landById.get(id);
+    if (!rec) {
+      rec = { id, name, parent, notes: 0, depth };
+      landById.set(id, rec);
+    }
+    return rec;
+  };
+  const ensureAtlasFolderTree = (fp) => {
+    if (!fp) {
+      ensureAtlasLand('.', 'Notes', null, 0);
+      return '.';
+    }
+    const segs = fp.split('/').filter(Boolean);
+    let acc = '';
+    let parent = null;
+    for (let i = 0; i < segs.length; i++) {
+      acc = acc ? `${acc}/${segs[i]}` : segs[i];
+      ensureAtlasLand(acc, segs[i], parent, i);
+      realNoteLandIds.add(acc);
+      parent = acc;
+    }
+    return acc;
+  };
+  const assignAtlasLand = (nodeIdx, landId, fallbackName = null) => {
+    if (!isAtlas || nodeIdx == null) return;
+    const nd = nodes[nodeIdx];
+    if (!nd || nd.land !== undefined) return;
+    const id = landId || '.';
+    if (!landById.has(id)) {
+      ensureAtlasLand(id, fallbackName || (id === '.' ? 'Notes' : id), null, 0);
+    }
+    nd.land = id;
+    let cur = id;
+    while (cur !== null && cur !== undefined) {
+      const rec = landById.get(cur);
+      if (!rec) break;
+      rec.notes += 1;
+      cur = rec.parent;
+    }
+  };
+
+  // Pre-scan real note folder names in atlas mode so special lands ("Books", "Drafts", "Daybook", "Motifs")
+  // never collide with a user note folder of the same exact name.
+  if (isAtlas) {
+    for (let i = 0; i < linkedNotes.length; i++) {
+      const fp = cleanAtlasFolder(linkedNotes[i] && linkedNotes[i].folder);
+      if (fp) {
+        const top = fp.split('/')[0];
+        if (top) realNoteLandIds.add(top);
+      }
+    }
+  }
+  const atlasBooksLandId = isAtlas ? (realNoteLandIds.has('Books') ? '::books' : 'Books') : null;
+  const atlasDraftsLandId = isAtlas ? (realNoteLandIds.has('Drafts') ? '::drafts' : 'Drafts') : null;
+  const atlasDaybookLandId = isAtlas ? (realNoteLandIds.has('Daybook') ? '::daybook' : 'Daybook') : null;
+  const atlasMotifsLandId = isAtlas ? (realNoteLandIds.has('Motifs') ? '::motifs' : 'Motifs') : null;
+
   // 1. Real motifs (if any exist in the archive)
   const hasMotifs = motifs.length > 0;
   if (hasMotifs) {
     for (const m of motifs) {
-      const ci = ensureCluster('c-' + m.id, m.name, m.id, []);
-      addNode(m.id, m.name, 'motif', ci, m.since || todayYear, 'human');
+      const ci = isAtlas
+        ? ensureCluster('c-atlas-motifs', 'Motifs', null, [])
+        : ensureCluster('c-' + m.id, m.name, m.id, []);
+      const mi = addNode(m.id, m.name, 'motif', ci, m.since || todayYear, 'human');
+      if (isAtlas) assignAtlasLand(mi, atlasMotifsLandId, 'Motifs');
     }
   }
   function clusterForMotifs(ms) {
-    if (hasMotifs && Array.isArray(ms)) {
+    if (!isAtlas && hasMotifs && Array.isArray(ms)) {
       for (let i = 0; i < ms.length; i++) {
         const k = 'c-' + ms[i];
         if (clusterById[k] !== undefined) return clusterById[k];
@@ -1101,8 +1184,8 @@ export function buildRealGraph(corpusData, opts = {}) {
   }
 
   // 1b. Linked notes folder regions (pure `kind: 'folder'` clusters, NEVER mixed with books).
-  // Adaptively splits uneven trees down into 7–12 comparable regions, passing through single-child wrappers
-  // and gathering small folders into one quiet unnamed region.
+  // In classic mode, adaptively splits uneven trees down into 7–12 comparable regions.
+  // In atlas mode, preserves the true folder tree with no folding and no 12-cluster cap.
   const folderSlug = (f) => {
     const raw = String(f || '').trim();
     if (!raw) return 'notes';
@@ -1125,7 +1208,48 @@ export function buildRealGraph(corpusData, opts = {}) {
   let foldedFoldersCount = 0;
   let folderClusterCount = 0;
 
-  if (linkedNotes.length > 0) {
+  if (linkedNotes.length > 0 && isAtlas) {
+    const byTop = new Map(); // topKey ('' for root, or top segment) -> { name, folders: Set, notes: [] }
+    for (let i = 0; i < linkedNotes.length; i++) {
+      const n = linkedNotes[i];
+      if (!n || !n.id) continue;
+      const fp = cleanAtlasFolder(n.folder);
+      const top = fp ? fp.split('/')[0] : '';
+      let rec = byTop.get(top);
+      if (!rec) {
+        rec = { top, name: top || 'Notes', folders: new Set(), notes: [] };
+        byTop.set(top, rec);
+      }
+      rec.folders.add(fp);
+      rec.notes.push(n);
+    }
+    const sortedTops = [...byTop.values()].sort((a, b) => (a.top < b.top ? -1 : a.top > b.top ? 1 : 0));
+    const usedFolderIds = new Set();
+    const makeFolderCid = (label) => {
+      const base = 'c-folder-' + folderSlug(label);
+      let cid = base;
+      let k = 2;
+      while (usedFolderIds.has(cid) || clusterById[cid] !== undefined) {
+        cid = `${base}-${k++}`;
+      }
+      usedFolderIds.add(cid);
+      return cid;
+    };
+    for (const grp of sortedTops) {
+      const cid = makeFolderCid(grp.top || 'notes');
+      const folders = [...grp.folders].sort();
+      const ci = ensureCluster(cid, grp.name, null, [], null, {
+        kind: 'folder',
+        folder: grp.top,
+        folders,
+      });
+      folderClusterList.push({ ci, folders, notes: grp.notes, path: grp.top, quiet: false });
+      for (let i = 0; i < grp.notes.length; i++) {
+        noteRegionMap.set(grp.notes[i].id, { ci, path: grp.top, quiet: false });
+      }
+    }
+    folderClusterCount = folderClusterList.length;
+  } else if (linkedNotes.length > 0) {
     const maxFolderCap = opts.maxFolderClusters != null
       ? Math.max(1, Math.min(maxClusters, opts.maxFolderClusters))
       : Math.min(12, Math.max(7, Math.floor(maxClusters / 3)));
@@ -1215,8 +1339,9 @@ export function buildRealGraph(corpusData, opts = {}) {
 
   // "Ground" is only for what would crowd the map: beyond 40 books, or beyond 12 books once a substantial
   // body of notes (> 60) or manuscripts is present. A new user with 10 unopened books, or 30 books and 1 note,
-  // sees every book on the map by name.
+  // sees every book on the map by name. In atlas mode all books sit together in one "Books" land, so none go to ground.
   const scaleBooks =
+    !isAtlas &&
     !hasMotifs &&
     (works.length > 40 || (works.length > 12 && (linkedNotes.length > 60 || manuscripts.length > 0)));
   let activeWorks = scaleBooks ? works.filter((w) => tiedWorkIds.has(w.id)) : works;
@@ -1252,7 +1377,16 @@ export function buildRealGraph(corpusData, opts = {}) {
   let groupedBooksCount = 0;
   let bookClusterCount = 0;
 
-  if (!hasMotifs && activeWorks.length > maxBookClusters) {
+  if (isAtlas && activeWorks.length > 0) {
+    const bookKws = [];
+    for (const w of activeWorks) {
+      for (const kw of workKeywords.get(w.id) || []) {
+        if (!bookKws.includes(kw) && bookKws.length < 8) bookKws.push(kw);
+      }
+    }
+    const booksCi = ensureCluster('c-atlas-books', 'Books', null, bookKws, activeWorks.map((w) => w.id));
+    for (const w of activeWorks) workCluster[w.id] = booksCi;
+  } else if (!hasMotifs && activeWorks.length > maxBookClusters) {
     const groups = groupLargeWorks(activeWorks, activeTexts, textualLinks, maxBookClusters);
     groupedBooksCount = activeWorks.length;
     bookClusterCount = groups.length;
@@ -1280,8 +1414,10 @@ export function buildRealGraph(corpusData, opts = {}) {
     workCluster[w.id] = ci;
     const yr = workYear(w, todayYear);
     const wi = addNode(w.id, shortName, 'work', ci, yr, 'book');
+    if (isAtlas) assignAtlasLand(wi, atlasBooksLandId, 'Books');
     for (const p of w.passages || []) {
       const pi = addNode(p.id, `${shortName} · ${p.loc || 'p. ' + p.n}`, 'passage', ci, yr, 'book');
+      if (isAtlas) assignAtlasLand(pi, atlasBooksLandId, 'Books');
       addEdge(wi, pi, 'contains', 0.85, 'book', 1, `Passage in ${shortName}`);
     }
   }
@@ -1318,9 +1454,116 @@ export function buildRealGraph(corpusData, opts = {}) {
     for (const dn of d.nodes || []) if (dn.ref) { addRef(dn.ref); addNonAnnRef(dn.ref); }
   }
 
+  // Match manuscript characters to linked notes of the same person ONLY when certain:
+  // either an explicit c.noteId / c.note reference, or a strict 1-to-1 normalized name match
+  // (1 character with that name across all manuscripts <-> 1 linked note with that name).
+  // Anything ambiguous (two manuscripts with a same-named character, or two notes matching one character)
+  // stays separate so no tie moves to the wrong person.
+  const normPersonName = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const linkedNoteById = new Map();
+  const linkedNotesByName = new Map();
+  const addNoteName = (key, note) => {
+    if (!key) return;
+    let list = linkedNotesByName.get(key);
+    if (!list) { list = []; linkedNotesByName.set(key, list); }
+    if (!list.includes(note)) list.push(note);
+  };
+  for (let i = 0; i < linkedNotes.length; i++) {
+    const n = linkedNotes[i];
+    if (!n || !n.id) continue;
+    linkedNoteById.set(n.id, n);
+    if (n.title) addNoteName(normPersonName(n.title), n);
+    if (n.relPath) {
+      const base = String(n.relPath).split('/').pop().replace(/\.md$/i, '');
+      if (base) addNoteName(normPersonName(base), n);
+    }
+  }
+  const charCountByName = new Map();
+  for (const ms of manuscripts) {
+    for (const c of ms.characters || []) {
+      if (!c || !c.id) continue;
+      const key = normPersonName(c.name);
+      if (key) charCountByName.set(key, (charCountByName.get(key) || 0) + 1);
+    }
+  }
+  const charToNote = new Map();
+  const characterMatchedNoteIds = new Set();
+  const pickCertainNoteForChar = (c) => {
+    const explicit = c.noteId || c.note;
+    if (explicit && linkedNoteById.has(explicit)) return linkedNoteById.get(explicit);
+    const key = normPersonName(c.name);
+    if (!key) return null;
+    if (charCountByName.get(key) !== 1) return null;
+    const cands = linkedNotesByName.get(key);
+    if (!cands || cands.length !== 1) return null;
+    return cands[0];
+  };
+  for (const ms of manuscripts) {
+    for (const c of ms.characters || []) {
+      if (!c || !c.id) continue;
+      const match = pickCertainNoteForChar(c);
+      if (match) {
+        charToNote.set(c.id, match);
+        characterMatchedNoteIds.add(match.id);
+      }
+    }
+  }
+
+  // In atlas mode, draft chapters (like book chapters) only stand on the graph when something is tied to them.
+  const msChapterIds = new Set();
+  for (const ms of manuscripts) {
+    for (const ch of ms.chapters || []) {
+      if (ch && ch.id) msChapterIds.add(ch.id);
+    }
+  }
+  const userTiedDraftChapterIds = new Set();
+  const markDraftCh = (ref) => {
+    if (typeof ref !== 'string' || !ref) return;
+    if (msChapterIds.has(ref)) { userTiedDraftChapterIds.add(ref); return; }
+    const colon = ref.lastIndexOf(':');
+    if (colon > 0) {
+      const base = ref.slice(0, colon);
+      if (msChapterIds.has(base)) userTiedDraftChapterIds.add(base);
+    }
+  };
+  if (isAtlas && msChapterIds.size > 0) {
+    for (const a of annotations) {
+      markDraftCh(a.textId);
+      markDraftCh(a.target);
+      for (const l of a.links || []) markDraftCh(l);
+    }
+    for (const h of memories) {
+      for (const l of h.links || []) markDraftCh(l);
+    }
+    for (const s of summons) {
+      markDraftCh(s.anchor && s.anchor.ref);
+      for (const c of (s.residue && s.residue.crossrefs) || []) {
+        markDraftCh(c.from);
+        markDraftCh(c.to);
+      }
+    }
+    for (const d of discoveries) {
+      if (d.status === 'dismissed') continue;
+      for (const dn of d.nodes || []) markDraftCh(dn.ref);
+    }
+    for (const l of noteLinks) {
+      if (l) { markDraftCh(l.srcId); markDraftCh(l.targetId); }
+    }
+    for (const l of noteTermLinks) {
+      if (l) markDraftCh(l.targetId);
+    }
+    for (const c of manuscriptCitations) {
+      if (c && c.chapterId) markDraftCh(c.chapterId);
+    }
+  }
+
   let baseFixedCount = activeWorks.length + memories.length + summons.length + discoveries.filter((d) => d.status !== 'dismissed').length;
   for (const ms of manuscripts) {
-    baseFixedCount += 1 + (ms.chapters ? ms.chapters.length : 0) + (ms.characters ? ms.characters.length : 0);
+    const unmatchedChars = (ms.characters || []).filter((c) => c && !charToNote.has(c.id)).length;
+    const chCount = isAtlas
+      ? (ms.chapters || []).filter((ch) => ch && userTiedDraftChapterIds.has(ch.id)).length
+      : (ms.chapters ? ms.chapters.length : 0);
+    baseFixedCount += 1 + chCount + unmatchedChars;
   }
 
   // Collapse annotation-only block nodes onto their chapters when materializing every block
@@ -1473,7 +1716,12 @@ export function buildRealGraph(corpusData, opts = {}) {
   const flexibleBudget = Math.max(0, maxNodes - fixedNonChapterCount);
   let noteBudget = linkedNotes.length;
   let chapterBudget = activeTexts.length;
-  if (linkedNotes.length + activeTexts.length > flexibleBudget) {
+  if (isAtlas) {
+    // Atlas imposes no note cap below 20,000 notes; all notes up to 20,000 stay intact.
+    const atlasNoteLimit = Math.max(20000, flexibleBudget);
+    noteBudget = Math.min(linkedNotes.length, atlasNoteLimit);
+    chapterBudget = Math.min(activeTexts.length, Math.max(userTiedTextIds.size, flexibleBudget - noteBudget));
+  } else if (linkedNotes.length + activeTexts.length > flexibleBudget) {
     if (linkedNotes.length > 0 && activeTexts.length > 0) {
       // Share node budget fairly between linked notes and book chapters, keeping both well represented
       const desiredNotes = Math.min(linkedNotes.length, Math.max(folderClusterCount * 2, Math.floor(flexibleBudget * 0.52)));
@@ -1496,6 +1744,16 @@ export function buildRealGraph(corpusData, opts = {}) {
   if (linkedNotes.length > noteBudget) {
     const keptSet = new Set();
     const keptList = [];
+    // Phase 0: always keep notes matched to manuscript characters so merged person points are never dropped
+    if (characterMatchedNoteIds.size > 0) {
+      for (const nid of characterMatchedNoteIds) {
+        const n = linkedNoteById.get(nid);
+        if (n && !keptSet.has(n.id) && keptList.length < noteBudget) {
+          keptSet.add(n.id);
+          keptList.push(n);
+        }
+      }
+    }
     // Phase 1: keep at least the most-linked/recent notes in EVERY folder cluster so no folder disappears
     const minPerFolder = folderClusterList.length > 0
       ? Math.max(1, Math.min(6, Math.floor(noteBudget / folderClusterList.length)))
@@ -1542,9 +1800,10 @@ export function buildRealGraph(corpusData, opts = {}) {
   }
 
   // When the person has their own writing, a borrowed book stays one thing until opened; only chapters with marks or links stand out.
-  // Without own writing (or during group drill-down), chapters populate up to chapterBudget as before.
+  // In atlas mode, books ALWAYS keep chapters inside "Books" only when something is tied to them.
+  // Without own writing (or during group drill-down) in classic mode, chapters populate up to chapterBudget as before.
   const hasOwnWriting = linkedNotes.length > 0 || manuscripts.length > 0;
-  const collapseBorrowedChapters = hasOwnWriting && !opts.expandChapters;
+  const collapseBorrowedChapters = isAtlas || (hasOwnWriting && !opts.expandChapters);
   const keptTextIds = new Set();
   if (collapseBorrowedChapters) {
     const tiedTexts = activeTexts.filter((t) => userTiedTextIds.has(t.id));
@@ -1585,6 +1844,7 @@ export function buildRealGraph(corpusData, opts = {}) {
       : rawChTitle;
     const tLabel = `${shortName} · ${cleanedChTitle || t.short || t.id}`;
     const ti = addNode(t.id, tLabel, 'passage', ci, yr, 'book');
+    if (isAtlas) assignAtlasLand(ti, atlasBooksLandId, 'Books');
     if (byId[t.workId] !== undefined) {
       addEdge(byId[t.workId], ti, 'contains', 0.9, 'book', 1, `Chapter of ${shortName}`);
     }
@@ -1594,12 +1854,14 @@ export function buildRealGraph(corpusData, opts = {}) {
     for (const b of t.blocks || []) {
       if (referencedBlocks[b.id]) {
         const bi = addNode(b.id, `${tLabel} · ¶${b.n}`, 'passage', ci, yr, 'book');
+        if (isAtlas) assignAtlasLand(bi, atlasBooksLandId, 'Books');
         addEdge(ti, bi, 'contains', 0.75, 'book', 1, `Marked passage in ${tLabel}`);
       }
     }
     for (const fn of t.footnotes || []) {
       if (referencedBlocks[fn.id]) {
         const fi = addNode(fn.id, `${tLabel} · note ${fn.mark}`, 'passage', ci, yr, 'book');
+        if (isAtlas) assignAtlasLand(fi, atlasBooksLandId, 'Books');
         addEdge(ti, fi, 'contains', 0.65, 'book', 1, `Footnote in ${tLabel}`);
       }
     }
@@ -1610,6 +1872,7 @@ export function buildRealGraph(corpusData, opts = {}) {
         if (byId[refId] !== undefined) continue;
         const suffix = refId.slice(prefix.length);
         const bi = addNode(refId, `${tLabel} · ${suffix.startsWith('fn') ? 'note ' + suffix.slice(2) : '¶' + suffix}`, 'passage', ci, yr, 'book');
+        if (isAtlas) assignAtlasLand(bi, atlasBooksLandId, 'Books');
         addEdge(ti, bi, 'contains', 0.75, 'book', 1, `Marked passage in ${tLabel}`);
       }
     }
@@ -1632,6 +1895,42 @@ export function buildRealGraph(corpusData, opts = {}) {
     }
   }
 
+  const keptLinkedNoteIds = new Set(keptLinkedNotes.map((n) => n && n.id).filter(Boolean));
+  const subCountByCluster = new Map(); // ci -> Map(subName -> { name, path, count })
+  const addLinkedNoteNode = (n) => {
+    if (!n || !n.id) return null;
+    if (byId[n.id] !== undefined) return byId[n.id];
+    const reg = noteRegionMap.get(n.id);
+    const nci = reg
+      ? reg.ci
+      : ensureCluster('c-folder-notes', 'Notes', null, [], null, { kind: 'folder', folder: '', folders: [''] });
+    const fullFolder = isAtlas
+      ? cleanAtlasFolder(n.folder)
+      : (typeof n.folder === 'string' ? n.folder.trim().replace(/^\/+|\/+$/g, '') : '');
+    const subName = subFolderNameFor(fullFolder, reg ? reg.path : '', Boolean(reg && reg.quiet));
+    const nLabel = clipLabel(n.title || n.relPath || n.id, 72);
+    const nYear = yearFrom(n.updated || n.created, todayYear);
+    const ni = addNode(n.id, nLabel, 'note', nci, nYear, 'human');
+    if (ni !== null) {
+      if (isAtlas) {
+        const landId = ensureAtlasFolderTree(fullFolder);
+        assignAtlasLand(ni, landId, landId === '.' ? 'Notes' : undefined);
+      }
+      if (fullFolder) {
+        nodes[ni].folder = fullFolder;
+        if (subName) {
+          nodes[ni].subName = subName;
+          let sm = subCountByCluster.get(nci);
+          if (!sm) { sm = new Map(); subCountByCluster.set(nci, sm); }
+          let rec = sm.get(subName);
+          if (!rec) { rec = { name: subName, path: fullFolder, count: 0 }; sm.set(subName, rec); }
+          rec.count += 1;
+        }
+      }
+    }
+    return ni;
+  };
+
   // 4. Manuscripts, chapters, and characters — the person's own work stands at the centre, ordered by recency.
   // Use active Studio state, exact file mtimes (`lastEditedMs`), and parsed dates so same-day edits sort faithfully.
   // Cap individual own-work clusters at 6 (older works beyond 6 share one bounded cluster so cluster count stays bounded).
@@ -1648,9 +1947,12 @@ export function buildRealGraph(corpusData, opts = {}) {
     .slice()
     .sort((a, b) => (b.lastActive ? 1 : 0) - (a.lastActive ? 1 : 0) || msRecency(b) - msRecency(a) || (a.id < b.id ? -1 : 1));
   const olderOwnIds = sortedManuscripts.slice(MAX_INDIVIDUAL_OWN_WORK_CLUSTERS).map((m) => m.id);
+  const atlasDraftsCi = isAtlas && sortedManuscripts.length > 0
+    ? ensureCluster('c-atlas-drafts', 'Drafts', null, sortedManuscripts.map((m) => m.title).slice(0, 8), sortedManuscripts.map((m) => m.id), { kind: 'work', ownWork: 1 })
+    : null;
   for (let msRank = 0; msRank < sortedManuscripts.length; msRank++) {
     const ms = sortedManuscripts[msRank];
-    let ci = clusterForMotifs(ms.motifs);
+    let ci = isAtlas ? atlasDraftsCi : clusterForMotifs(ms.motifs);
     if (ci === null) {
       if (msRank < MAX_INDIVIDUAL_OWN_WORK_CLUSTERS) {
         const cid = msRank === 0 ? 'c-manuscripts' : `c-ms-${folderSlug(ms.id || ms.title)}`;
@@ -1662,11 +1964,18 @@ export function buildRealGraph(corpusData, opts = {}) {
     }
     const msYr = yearFrom(ms.started, todayYear);
     const mi = addNode(ms.id, ms.title, 'work', ci, msYr, 'human');
+    if (isAtlas) assignAtlasLand(mi, atlasDraftsLandId, 'Drafts');
     let prevChIdx = null;
     let prevChTitle = null;
     for (const ch of ms.chapters || []) {
+      if (isAtlas && !userTiedDraftChapterIds.has(ch.id)) {
+        prevChIdx = null;
+        prevChTitle = null;
+        continue;
+      }
       const chYr = yearFrom(ch.lastEdited || ms.started, todayYear);
       const chi = addNode(ch.id, `${ms.title} · ${ch.n} · ${ch.title}`, 'scene', ci, chYr, 'human');
+      if (isAtlas) assignAtlasLand(chi, atlasDraftsLandId, 'Drafts');
       addEdge(mi, chi, 'contains', 0.9, 'human', 1, `Chapter of ${ms.title}`);
       if (prevChIdx !== null) {
         addEdge(prevChIdx, chi, 'echoes', 0.45, 'human', 1, `Follows ${prevChTitle} in ${ms.title}`);
@@ -1675,8 +1984,30 @@ export function buildRealGraph(corpusData, opts = {}) {
       prevChTitle = ch.title;
     }
     for (const c of ms.characters || []) {
-      const chri = addNode(c.id, c.name, 'character', ci, msYr, 'human');
-      addEdge(mi, chri, 'contains', 0.75, 'human', 1, `Character in ${ms.title}`);
+      const matched = c && c.id ? charToNote.get(c.id) : null;
+      let chri;
+      if (matched && keptLinkedNoteIds.has(matched.id)) {
+        chri = addLinkedNoteNode(matched);
+        if (chri !== null) {
+          byId[c.id] = chri;
+          // Preserve open character provenance so agent-facing graph views can restore the character
+          // cleanly as if the note did not exist whenever the note is closed to agents.
+          if (!nodes[chri].character) {
+            nodes[chri].character = {
+              id: c.id,
+              name: String(c.name || c.id),
+              cluster: ci,
+              ...(isAtlas ? { land: atlasDraftsLandId } : {}),
+              year: msYr,
+              msId: ms.id,
+            };
+          }
+        }
+      } else {
+        chri = addNode(c.id, c.name, 'character', ci, msYr, 'human');
+        if (isAtlas) assignAtlasLand(chri, atlasDraftsLandId, 'Drafts');
+      }
+      if (chri !== null) addEdge(mi, chri, 'contains', 0.75, 'human', 1, `Character in ${ms.title}`);
     }
   }
   for (const cite of manuscriptCitations) {
@@ -1694,25 +2025,34 @@ export function buildRealGraph(corpusData, opts = {}) {
       const memKws = memories.slice(-8).map((m) => m.title).filter(Boolean);
       ci = ensureCluster('c-memory', 'Daybook', null, memKws);
     }
-    addNode(h.id, h.title || h.id, 'memory', ci, yearFrom(h.date, todayYear), 'human');
+    const hi = addNode(h.id, h.title || h.id, 'memory', ci, yearFrom(h.date, todayYear), 'human');
+    if (isAtlas) assignAtlasLand(hi, atlasDaybookLandId, 'Daybook');
   }
 
   // 6. Annotations (your marks & notes) — live in the cluster of the passage/work they touch
   for (const a of keptAnnotations) {
+    const tgt = byId[a.target] !== undefined
+      ? byId[a.target]
+      : (a.textId && byId[a.textId] !== undefined
+        ? byId[a.textId]
+        : (a.workId && byId[a.workId] !== undefined ? byId[a.workId] : null));
     let ci = clusterForMotifs(a.motifs);
+    if (ci === null && isAtlas && tgt !== null) ci = nodes[tgt].cluster;
     if (ci === null && a.workId && workCluster[a.workId] !== undefined) ci = workCluster[a.workId];
     if (ci === null) ci = ensureCluster('c-notes', 'Your notes', null, []);
     const lbl = a.note
       ? clipLabel(a.note, 64)
       : (a.quote ? `“${clipLabel(a.quote, 52)}”` : a.id);
     const ai = addNode(a.id, lbl, 'note', ci, yearFrom(a.date, todayYear), 'human');
-    const tgt = byId[a.target] !== undefined
-      ? byId[a.target]
-      : (a.textId && byId[a.textId] !== undefined
-        ? byId[a.textId]
-        : (a.workId && byId[a.workId] !== undefined ? byId[a.workId] : null));
+    if (isAtlas) {
+      const annLand = (tgt !== null && nodes[tgt].land)
+        ? nodes[tgt].land
+        : (a.workId ? atlasBooksLandId : '.');
+      assignAtlasLand(ai, annLand, annLand === atlasBooksLandId ? 'Books' : 'Notes');
+    }
     if (tgt !== null) {
-      addEdge(ai, tgt, 'annotates', 0.85, 'human', 1, `Your ${a.kind || 'note'} on ${nodes[tgt].label}`);
+      const viaNote = typeof a.target === 'string' && a.target.startsWith('note:');
+      addEdge(ai, tgt, 'annotates', 0.85, 'human', 1, `Your ${a.kind || 'note'} on ${nodes[tgt].label}`, null, viaNote);
     }
   }
 
@@ -1724,7 +2064,8 @@ export function buildRealGraph(corpusData, opts = {}) {
     if (anchorIdx !== null) {
       const sLabel = clipLabel((s.residue && s.residue.gloss) || s.prompt || s.id, 64);
       const si = addNode(s.id, sLabel, 'note', nodes[anchorIdx].cluster, yearFrom(s.date, todayYear), agProv);
-      addEdge(si, anchorIdx, 'inferred', 0.8, agProv, 0.85, `Summon anchored on ${nodes[anchorIdx].label}`);
+      if (isAtlas) assignAtlasLand(si, nodes[anchorIdx].land);
+      addEdge(si, anchorIdx, 'inferred', 0.8, agProv, 0.85, `Summon anchored on ${nodes[anchorIdx].label}`, null, String(anchorRef).startsWith('note:'));
     }
     if (s.residue && Array.isArray(s.residue.crossrefs)) {
       for (const cr of s.residue.crossrefs) {
@@ -1732,7 +2073,8 @@ export function buildRealGraph(corpusData, opts = {}) {
           const fromIdx = byId[cr.from];
           const toIdx = byId[cr.to];
           const kind = nodes[fromIdx].cluster !== nodes[toIdx].cluster ? 'bridges' : 'inferred';
-          addEdge(fromIdx, toIdx, kind, 0.65, agProv, 0.75, cr.label || 'Cross-reference from summon');
+          const viaNote = String(cr.from).startsWith('note:') || String(cr.to).startsWith('note:');
+          addEdge(fromIdx, toIdx, kind, 0.65, agProv, 0.75, cr.label || 'Cross-reference from summon', null, viaNote);
         }
       }
     }
@@ -1743,12 +2085,15 @@ export function buildRealGraph(corpusData, opts = {}) {
     if (d.status === 'dismissed') continue;
     const agProv = normProv(d.agent);
     let ci = clusterForMotifs(d.motifs);
+    let anchorNode = null;
     if (ci === null) {
       const firstNode = (d.nodes || []).find((dn) => dn.ref && byId[dn.ref] !== undefined);
       if (!firstNode) continue; // what it is about has gone
-      ci = nodes[byId[firstNode.ref]].cluster;
+      anchorNode = nodes[byId[firstNode.ref]];
+      ci = anchorNode.cluster;
     }
     const di = addNode(d.id, d.title || d.id, 'discovery', ci, yearFrom(d.date, todayYear), agProv);
+    if (isAtlas) assignAtlasLand(di, (anchorNode && anchorNode.land) || '.');
     for (const dn of d.nodes || []) {
       if (dn.ref && byId[dn.ref] !== undefined) {
         addEdge(
@@ -1759,22 +2104,26 @@ export function buildRealGraph(corpusData, opts = {}) {
           agProv,
           d.strength != null ? d.strength : 0.7,
           dn.role || d.thesis || 'Discovery link',
-          d.id
+          d.id,
+          String(dn.ref).startsWith('note:')
         );
       }
     }
-    const dNodes = (d.nodes || []).map((dn) => (dn.ref && byId[dn.ref] !== undefined ? byId[dn.ref] : null)).filter((x) => x !== null);
+    const dNodes = (d.nodes || [])
+      .map((dn) => (dn.ref && byId[dn.ref] !== undefined ? { idx: byId[dn.ref], viaNote: String(dn.ref).startsWith('note:') } : null))
+      .filter((x) => x !== null);
     for (let i = 0; i + 1 < dNodes.length; i++) {
-      const crossCluster = nodes[dNodes[i]].cluster !== nodes[dNodes[i + 1]].cluster;
+      const crossCluster = nodes[dNodes[i].idx].cluster !== nodes[dNodes[i + 1].idx].cluster;
       addEdge(
-        dNodes[i],
-        dNodes[i + 1],
+        dNodes[i].idx,
+        dNodes[i + 1].idx,
         crossCluster ? 'bridges' : 'echoes',
         0.65,
         agProv,
         d.strength != null ? d.strength : 0.7,
         d.thesis || d.title || 'Discovery link',
-        d.id
+        d.id,
+        dNodes[i].viaNote || dNodes[i + 1].viaNote
       );
     }
   }
@@ -1802,7 +2151,7 @@ export function buildRealGraph(corpusData, opts = {}) {
         }
       }
       if (tgt !== undefined && tgt !== src) {
-        addEdge(src, tgt, humanLinkKind(src, tgt), 0.75, 'human', 1, `Linked in your note ${a.id}`);
+        addEdge(src, tgt, humanLinkKind(src, tgt), 0.75, 'human', 1, `Linked in your note ${a.id}`, null, typeof lid === 'string' && lid.startsWith('note:'));
       }
     }
     for (const mid of a.motifs || []) {
@@ -1815,7 +2164,7 @@ export function buildRealGraph(corpusData, opts = {}) {
     for (const lid of h.links || []) {
       if (byId[lid] !== undefined) {
         const tgt = byId[lid];
-        addEdge(src, tgt, humanLinkKind(src, tgt), 0.75, 'human', 1, `Linked from memory entry ${h.title || h.id}`);
+        addEdge(src, tgt, humanLinkKind(src, tgt), 0.75, 'human', 1, `Linked from memory entry ${h.title || h.id}`, null, typeof lid === 'string' && lid.startsWith('note:'));
       }
     }
     for (const mid of h.motifs || []) {
@@ -1839,30 +2188,8 @@ export function buildRealGraph(corpusData, opts = {}) {
 
   // 12. Linked notes (`memory/notes/**`, ids `note:<relPath>`) in pure `kind: 'folder'` regions
   // Preserve full subfolder paths so zoomed-in views open each region into its real folders.
-  const subCountByCluster = new Map(); // ci -> Map(subName -> { name, path, count })
   for (let i = 0; i < keptLinkedNotes.length; i++) {
-    const n = keptLinkedNotes[i];
-    if (!n || !n.id) continue;
-    const reg = noteRegionMap.get(n.id);
-    const ci = reg
-      ? reg.ci
-      : ensureCluster('c-folder-notes', 'Notes', null, [], null, { kind: 'folder', folder: '', folders: [''] });
-    const fullFolder = typeof n.folder === 'string' ? n.folder.trim().replace(/^\/+|\/+$/g, '') : '';
-    const subName = subFolderNameFor(fullFolder, reg ? reg.path : '', Boolean(reg && reg.quiet));
-    const nLabel = clipLabel(n.title || n.relPath || n.id, 72);
-    const nYear = yearFrom(n.updated || n.created, todayYear);
-    const ni = addNode(n.id, nLabel, 'note', ci, nYear, 'human');
-    if (ni !== null && fullFolder) {
-      nodes[ni].folder = fullFolder;
-      if (subName) {
-        nodes[ni].subName = subName;
-        let sm = subCountByCluster.get(ci);
-        if (!sm) { sm = new Map(); subCountByCluster.set(ci, sm); }
-        let rec = sm.get(subName);
-        if (!rec) { rec = { name: subName, path: fullFolder, count: 0 }; sm.set(subName, rec); }
-        rec.count += 1;
-      }
-    }
+    addLinkedNoteNode(keptLinkedNotes[i]);
   }
   for (const [ci, sm] of subCountByCluster) {
     clusters[ci].subfolders = [...sm.values()].sort((a, b) => b.count - a.count || (a.name < b.name ? -1 : 1));
@@ -1876,7 +2203,7 @@ export function buildRealGraph(corpusData, opts = {}) {
     const tgtIdx = byId[l.targetId];
     if (srcIdx === undefined || tgtIdx === undefined) continue;
     const tgtLabel = nodes[tgtIdx].label || l.targetId;
-    addEdge(srcIdx, tgtIdx, 'links', 0.85, 'human', 1, `Links to ${tgtLabel}`);
+    addEdge(srcIdx, tgtIdx, 'links', 0.85, 'human', 1, `Links to ${tgtLabel}`, null, true);
   }
 
   // Shared distinctive rare-term ties between linked notes and books or manuscript drafts (roll collapsed chapters up to their book)
@@ -1886,7 +2213,7 @@ export function buildRealGraph(corpusData, opts = {}) {
     const srcIdx = byId[l.noteId];
     const tgtIdx = resolveEnd(l.targetId);
     if (srcIdx === undefined || tgtIdx === undefined || srcIdx === tgtIdx) continue;
-    addEdge(srcIdx, tgtIdx, 'echoes', l.weight || 0.65, 'human', 1, l.why || 'Both use similar words.');
+    addEdge(srcIdx, tgtIdx, 'echoes', l.weight || 0.65, 'human', 1, l.why || 'Both use similar words.', null, true);
   }
 
   // Cap total edges when large (keep human, wikilink, discovery, and cross-work links first; thin sequential/contains last)
@@ -2010,10 +2337,18 @@ export function buildRealGraph(corpusData, opts = {}) {
     rule = joined.charAt(0).toUpperCase() + joined.slice(1) + '.';
   }
 
+  const lands = isAtlas
+    ? [...landById.values()]
+        .filter((l) => l.notes > 0)
+        .sort((a, b) => a.depth - b.depth || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+        .map(({ id, name, parent, notes }) => ({ id, name, parent, notes }))
+    : null;
+
   return {
     nodes,
     edges,
     clusters,
+    ...(isAtlas ? { lands } : {}),
     types: GRAPH_TYPES.slice(),
     edgeKinds: GRAPH_EDGE_KINDS.slice(),
     provenances: GRAPH_PROVENANCES.slice(),
@@ -2179,6 +2514,7 @@ export function buildClientGraphSource(corpusData, opts = {}) {
       };
       if (n.folder) o.folder = n.folder;
       if (n.subName) o.subName = n.subName;
+      if (n.land !== undefined) o.land = n.land;
       return o;
     });
     var edges = src.edges.map(function (e) {
@@ -2235,7 +2571,7 @@ export function buildClientGraphSource(corpusData, opts = {}) {
           books: Array.isArray(src.ground.books) ? src.ground.books.map(function (b) { return { id: b.id, title: b.title, year: b.year, chapters: b.chapters }; }) : [],
         }
       : { unopenedBooks: 0, unopenedChapters: 0, books: [] };
-    return {
+    var out = {
       nodes: nodes,
       edges: edges,
       clusters: clusters,
@@ -2248,6 +2584,10 @@ export function buildClientGraphSource(corpusData, opts = {}) {
       left: src.left ? { chapters: src.left.chapters || 0, notes: src.left.notes || 0, unopenedBooks: src.left.unopenedBooks || 0 } : { chapters: 0, notes: 0, unopenedBooks: 0 },
       stats: stats,
     };
+    if (Array.isArray(src.lands)) {
+      out.lands = src.lands.map(function (l) { return { id: l.id, name: l.name, parent: l.parent, notes: l.notes }; });
+    }
+    return out;
   }
 
   function makeGraph(opts) {
@@ -2261,18 +2601,20 @@ export function buildClientGraphSource(corpusData, opts = {}) {
     opts = opts || {};
     var seed = (opts.seed != null ? opts.seed : 1) | 0;
     var group = opts.group ? String(opts.group) : '';
+    var shape = opts.shape === 'atlas' ? 'atlas' : '';
     var notesOffset = opts.notesOffset != null ? Number(opts.notesOffset) : null;
     var notesLimit = opts.notesLimit != null ? Number(opts.notesLimit) : null;
     var isPagedNotes = notesOffset != null || notesLimit != null;
-    if (!group && !isPagedNotes && PRECOMPUTED_GRAPH && !opts.force) {
+    if (!group && !shape && !isPagedNotes && PRECOMPUTED_GRAPH && !opts.force) {
       return Promise.resolve(cloneRealGraph(PRECOMPUTED_GRAPH, seed));
     }
     if (typeof fetch !== 'function') {
       return Promise.reject(new Error('Graph cannot be fetched in this environment.'));
     }
-    var key = group + '|' + seed + '|' + (notesOffset != null ? notesOffset : '') + '|' + (notesLimit != null ? notesLimit : '');
+    var key = shape + '|' + group + '|' + seed + '|' + (notesOffset != null ? notesOffset : '') + '|' + (notesLimit != null ? notesLimit : '');
     if (GRAPH_INFLIGHT[key] && !opts.force) return GRAPH_INFLIGHT[key];
     var qs = [];
+    if (shape) qs.push('shape=' + encodeURIComponent(shape));
     if (group) qs.push('group=' + encodeURIComponent(group));
     if (seed !== 1) qs.push('seed=' + encodeURIComponent(String(seed)));
     if (notesOffset != null && isFinite(notesOffset)) qs.push('notesOffset=' + encodeURIComponent(String(Math.max(0, Math.floor(notesOffset)))));
@@ -2288,7 +2630,7 @@ export function buildClientGraphSource(corpusData, opts = {}) {
       })
       .then(function (g) {
         delete GRAPH_INFLIGHT[key];
-        if (!group && seed === 1) PRECOMPUTED_GRAPH = g;
+        if (!group && !shape && seed === 1) PRECOMPUTED_GRAPH = g;
         return g;
       }, function (err) {
         delete GRAPH_INFLIGHT[key];

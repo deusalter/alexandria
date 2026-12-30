@@ -10,6 +10,7 @@ import { nothing, toast } from '../pieces.js';
 import { replace } from '../router.js';
 import { runs } from '../script.js';
 import { state } from '../state.js';
+import { makePageWheel } from '../wheel.js';
 import { localDate } from './dates.js';
 
 const month = d => d.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
@@ -156,7 +157,16 @@ export async function words(P, ctx) {
   P.leaf.append(h('h1', { class: 'sr-only' }, 'Words')); draw();
   // The keyboard goes from word to word, and the leaf it comes to is turned to.
   run.addEventListener('focusin', e => { const n = leafOf(e.target); if (n !== at || run.scrollLeft % wide()) to(n); });
-  let sum = 0, late = 0; run.addEventListener('wheel', e => { if (e.ctrlKey) return; e.preventDefault(); if (e.timeStamp - late < 420) return; sum = Math.sign(sum) === Math.sign(e.deltaY || e.deltaX) ? sum + (e.deltaY || e.deltaX) : e.deltaY || e.deltaX; if (Math.abs(sum) >= 60) { to(at + Math.sign(sum)); sum = 0; late = e.timeStamp; } }, { passive: false });
+  const pageWheel = makePageWheel({ threshold: 60, cooldown: 180 });
+  run.addEventListener('wheel', e => {
+    if (e.ctrlKey) return;
+    e.preventDefault();
+    const unit = pageWheel.unit(e, 32, run.clientHeight || 600);
+    const dx = e.deltaX * unit, dy = e.deltaY * unit;
+    const horiz = Math.abs(dx) > Math.abs(dy);
+    const step = pageWheel.step(e, horiz ? dx : dy);
+    if (step) to(at + step);
+  }, { passive: false });
   ctx.onKey(['ArrowRight', 'PageDown'], () => to(at + 1)); ctx.onKey(['ArrowLeft', 'PageUp'], () => to(at - 1));
   const onEsc = (e) => {
     if (gone || e.key !== 'Escape' || e.defaultPrevented) return;

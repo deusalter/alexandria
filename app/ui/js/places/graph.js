@@ -12,15 +12,16 @@ import { h, picture } from '../dom.js';
 import { watchNames } from '../names.js';
 import { searchFor, searching } from '../search.js';
 import { hand } from '../hand.js';
-import { commandFor, keyName, optionWrites, run } from '../commands.js';
+import { commandOf, heldKey, keyName, run } from '../commands.js';
 import { onKey } from '../keys.js';
 import { arrow, openMenu } from '../menu.js';
 import { all, onChange, pictureOf, wear, worn } from '../mind/compositions.js';
 import { toast } from '../pieces.js';
-import { PLACES, back, forward, go, goPlace, push, redraw, step } from '../router.js';
+import { PLACES, back, forward, go, goPlace, redraw, step } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { currentTheme, nextTheme, toggleLight } from '../themes.js';
+import { handleTrialKey, isTrying, trialGraph } from '../try-look.js';
 
 /* "/" goes to the place's own Find while it shows one. Everywhere else it opens Search. */
 const typing = t => t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName);
@@ -296,12 +297,13 @@ function atFirst(gid) {
 }
 /** Keeps what it looks like now that it is drawn, if it is as it always opens. */
 function keepLook(gid, rec) {
+  if (isTrying()) return;
   const plain = () => G.frames[gid] === rec && G.gid === gid && G.shown && !rec.wears && !rec.asked && !hand.graphHeld(gid) && !state.about && !days;
   firstSight().then(m => m.keep(gid, rec.frame.contentWindow, plain)).catch(() => {}); // the next first sight is the one before, or the pencil
 }
 // ---------- the picture it wears ----------
 /** The one that is on, if it is of this graph. */
-const due = gid => (dressed()?.graph === gid ? dressed() : null);
+const due = gid => (trialGraph() ? null : dressed()?.graph === gid ? dressed() : null);
 /** Puts it on the graph, or takes it off, before you see it: what there is to wait for, or null when it wears what it should. */
 function dress(gid, expected = null) {
   const rec = G.frames[gid];
@@ -423,6 +425,13 @@ function forwardKeys(win) {
     if (e.button === 0 && closeAskOnOutside()) stop(e);
   }, true);
   win.addEventListener('keydown', e => {
+    if (isTrying() && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && /^(ArrowLeft|ArrowRight|Enter|Escape)$/.test(e.key)) {
+      stop(e);
+      if (G.frame) G.frame.blur();
+      window.focus();
+      handleTrialKey(e);
+      return;
+    }
     if (e.key === 'Escape' && askOpen()) {
       stop(e);
       if (G.frame) G.frame.blur();
@@ -431,8 +440,8 @@ function forwardKeys(win) {
       return;
     }
     if (forwardingD || (searching() && e.key !== 'Escape')) return;
-    if (typing(e.target) && (!e.altKey || optionWrites(e))) return;
-    if (e.ctrlKey || e.metaKey) { const c = commandFor(keyName(e)); if (c) { stop(e); if (G.frame) G.frame.blur(); window.focus(); c.run(); } return; }
+    if (typing(e.target) && !heldKey(e)) return;
+    if (e.ctrlKey || e.metaKey) { const c = commandOf(keyName(e)); if (c) { stop(e); if (G.frame) G.frame.blur(); window.focus(); c.run(); } return; }
     if (e.altKey && e.key === 'ArrowLeft') { stop(e); back(); return; }
     if (e.altKey && e.key === 'ArrowRight') { stop(e); forward(); return; }
     if (e.key === 'BrowserBack' || e.key === 'BrowserForward') { stop(e); if (!e.repeat) step(e.key === 'BrowserBack' ? 'back' : 'forward', 'key'); return; }
@@ -465,7 +474,7 @@ function forwardKeys(win) {
       along(e.shiftKey ? 'PageUp' : 'PageDown');
       return;
     }
-    if (!e.shiftKey && !e.altKey && !e.ctrlKey && (/^(Arrow(Up|Down|Left|Right)|Page(Up|Down))$/.test(e.key) || (days && ENDS.test(e.key))) && card) {
+    if (!e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && (/^(Arrow(Up|Down|Left|Right)|Page(Up|Down))$/.test(e.key) || (days && ENDS.test(e.key))) && card) {
       stop(e);
       if (G.frame) G.frame.blur();
       window.focus();
@@ -511,24 +520,23 @@ function wide(on) {
   document.body.classList.toggle('graph-wide', on);
   place();
 }
-const drawings = () => {
-  const cur = G.gid || currentGraph();
-  return Object.values(GRAPHS).map(g => ({
-    label: g.name,
-    on: g.id === cur,
-    act: () => {
-      if (g.id !== cur) push(state.route.hash);
-      store.set('graph.' + state.theme, g.id);
-      hand.graphChosen();
-      if (worn()) wear(null);
-      if (state.route) {
-        state.route.restored = false;
-        state.route.state = null;
-      }
-      redraw({ keepScroll: false });
-    },
-  }));
-};
+export function chooseGraph(gid) {
+  if (!GRAPHS[gid]) return;
+  store.set('graph.' + state.theme, gid);
+  const prev = store.get('graphs.recent', []);
+  const next = [gid, ...(Array.isArray(prev) ? prev.filter(x => x !== gid && GRAPHS[x]) : [])].slice(0, 4);
+  store.set('graphs.recent', next);
+  hand.graphChosen();
+  if (worn()) wear(null);
+}
+export function showTrialGraph(gid) {
+  if (!GRAPHS[gid] || !G.shown) return;
+  G.show(gid);
+}
+export function recentGraphs() {
+  const saved = store.get('graphs.recent', []);
+  return Array.isArray(saved) ? saved.filter(id => Boolean(GRAPHS[id])) : [];
+}
 
 // The archive changed: the frames kept from before show the old one, so they go, and the open one is drawn again.
 // While you have chosen something in it, are asking, or have gone nearer or aside in it, it stays as it is until you leave or see
@@ -577,7 +585,11 @@ heed('notes:changed', ({ words }) => { if (!words) changed(); }); // a word mend
 
 let left = null; // how far the days were when another theme came
 let pendingRestore = null; // saved camera & selection when returning to Graph via Back/Forward
-const shownNow = () => (GRAPHS[hand.layout.graph] ? hand.layout.graph : currentGraph());
+const shownNow = () => {
+  const tg = trialGraph();
+  if (tg && GRAPHS[tg]) return tg;
+  return GRAPHS[hand.layout.graph] ? hand.layout.graph : currentGraph();
+};
 /** The card and Find come with the first visit: the rest of this file is wanted as the app opens. */
 let parts = null;
 export const prepare = () => (parts ? null : import('../mind/graph-card.js').then(m => { parts = m; }));
@@ -602,14 +614,24 @@ export function mount(main, route, app) {
   if (!dayByDay) daysHere().catch(() => {});
   const rs = route.restored && route.state && typeof route.state === 'object' ? route.state : null;
   if (rs) route.restored = false; // Back applies once. A redraw follows your next choice.
-  const gid = (rs?.gid && GRAPHS[rs.gid]) ? rs.gid : shownNow(), made = due(gid) ? dressed() : null;
-  const which = h(
-    'button',
-    { type: 'button', class: 'mbt gfoot-which', onclick: e => openMenu(e.currentTarget, drawings()) },
-    h('span', { class: 'gn' }, made ? made.title : GRAPHS[gid].name),
-    made && h('span', { class: 'gn-by mk-name', 'data-agent': made.maker || made.agent }, agentName(made.maker || made.agent)),
-    arrow(),
-  );
+  const gid = shownNow(), made = due(gid) ? dressed() : null;
+  const which = made
+    ? h(
+        'button',
+        {
+          type: 'button',
+          class: 'mbt gfoot-which',
+          'data-worn': 'true',
+          onclick: e => openMenu(e.currentTarget, [{
+            label: hand.layout.laid.worn ? 'Step back' : 'Take off',
+            act: () => (hand.layout.laid.worn ? hand.stepBack() : takesOff()),
+          }]),
+        },
+        h('span', { class: 'gn' }, made.title),
+        h('span', { class: 'gn-by mk-name', 'data-agent': made.maker || made.agent }, agentName(made.maker || made.agent)),
+        arrow(),
+      )
+    : null;
   const more = bare
       ? [h('a', { class: 'mbt main', href: '#library' }, 'Add a book')]
       : [h('a', { class: 'mbt', href: PICTURES }, 'Pictures'), h('a', { class: 'mbt', href: past ? '#graph' : DAYS, 'aria-current': past ? 'page' : null }, 'Days')],
@@ -640,7 +662,8 @@ export function mount(main, route, app) {
     page.append(days.el);
     onKey([' '], () => days.play());
   }
-  pendingRestore = rs && (rs.view != null || rs.selected || rs.flashId) ? { gid, view: rs.view ?? null, away: Boolean(rs.away), selected: rs.selected || null, flashId: rs.flashId || null } : null;
+  const sameGraph = !rs?.gid || rs.gid === gid;
+  pendingRestore = rs && sameGraph && (rs.view != null || rs.selected || rs.flashId) ? { gid, view: rs.view ?? null, away: Boolean(rs.away), selected: rs.selected || null, flashId: rs.flashId || null } : null;
   G.show(gid);
   if (G.ready) {
     if (!(G.frames[gid]?.index || []).length) tell({ op: 'index' });

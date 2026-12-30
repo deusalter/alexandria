@@ -237,8 +237,12 @@ export function goPlace(id) {
     return;
   }
   if (id === 'library' && r?.surface === 'library' && !r.arg) { focusPage(); return; }
-  if (id === 'reader' && r?.surface === 'reader') { focusPage(); return; }
-  if (id === 'graph' && r?.surface === 'graph' && !r.arg && !r.query.size) { focusPage(); return; }
+  if (id === 'reader' && r?.surface === 'reader' && !r.trial) {
+    const cur = r.arg && known(r.arg);
+    const work = cur ? ((cur.workId && A.get(cur.workId)) || cur) : null;
+    if (!work?.guide) { focusPage(); return; }
+  }
+  if (id === 'graph' && r?.surface === 'graph' && !r.trial && !r.arg && !r.query.size) { focusPage(); return; }
   if (id === 'settings' && r?.surface === 'settings') {
     if (r.arg === 'keys') return go('#settings/about');
     focusPage();
@@ -358,10 +362,15 @@ export function goToTrail(index) {
 
 // Mouse side buttons on Windows can arrive as both Electron `app-command` and DOM `mouseup` button 3/4.
 // Deduplicate cross-source triggers for the same direction within 80ms so one press moves one step.
-let lastStep = { dir: '', via: '', at: 0 }, stepping = false;
+// Trackpad swipes must never navigate Back/Forward while turning a page or mid-gesture in a graph/canvas/plate.
+let lastStep = { dir: '', via: '', at: 0 }, stepping = false, lastSwipeGuardAt = -1e4;
 const HARDWARE = new Set(['mouse', 'key', 'app-command']);
+const swipeBlocked = (now) => (now - lastSwipeGuardAt < 750)
+  || Boolean(state.page?.flow?.leafBusy)
+  || Boolean(document.querySelector('.leaf-stage.active, .near-plate.here'));
 export function step(dir, via = 'click') {
   const now = performance.now();
+  if (via === 'swipe' && swipeBlocked(now)) return;
   if (HARDWARE.has(via) && HARDWARE.has(lastStep.via) && lastStep.via !== via && lastStep.dir === dir && now - lastStep.at < 80) return;
   lastStep = { dir, via, at: now };
   stepping = true;
@@ -510,6 +519,8 @@ export function startRouter({ fresh = false, first = null } = {}) {
     addEventListener('mouseup', onSideButton, true);
     addEventListener('auxclick', onSideAux, true);
     addEventListener('keydown', onBrowserNavKey, true);
+    addEventListener('wheel', onSwipeGuardWheel, { capture: true, passive: true });
+    on('here', (e) => { if (e?.type === 'wheel') lastSwipeGuardAt = performance.now(); });
   }
   arrive();
   // A reload ends a temporary reading. Its underlying page is already here.
@@ -530,6 +541,11 @@ function onBrowserNavKey(e) {
   e.preventDefault();
   if (!e.repeat) step(e.key === 'BrowserBack' ? 'back' : 'forward', 'key');
 }
+function onSwipeGuardWheel(e) {
+  if (e.deltaX !== 0 || document.documentElement.classList.contains('book-pages')) {
+    lastSwipeGuardAt = performance.now();
+  }
+}
 
 // ---------- the text last open, and where you were in it ----------
 export function lastText(surface) {
@@ -548,11 +564,77 @@ export function savedScroll(r) {
 const leftAt = w => { const id = store.get('last.' + w.id, null), t = known(id); return t ? (t.workId === w.id ? t : null) : isChapter(id) ? { id } : null; };
 /** How many chapters a book has. The page need not have been given them all. */
 export const chapterCount = w => w.chapterCount || (w.anchorTexts || []).length;
+/** The chapter of a manuscript you wrote in last, or its first chapter. */
+export function lastChapterOf(w) {
+  if (!w) return null;
+  const chapters = w.chapters || [];
+  if (!chapters.length) return null;
+  const saved = store.get('place.' + w.id, null);
+  const placeN = saved && (!saved.kind || saved.kind === 'chapter') ? Number(saved.n) : 0;
+  const placeCh = Number.isInteger(placeN) && placeN > 0 ? chapters.find(c => Number(c.n) === placeN) : null;
+  const lastStudio = String(store.get('last.studio', '') || '');
+  const lastN = lastStudio.startsWith(w.id + '/') ? Number(lastStudio.slice(w.id.length + 1)) : 0;
+  const lastCh = Number.isInteger(lastN) && lastN > 0 ? chapters.find(c => Number(c.n) === lastN) : null;
+  if (placeCh && lastCh && placeCh !== lastCh && store.when('last.studio') > store.when('place.' + w.id)) return lastCh;
+  if (placeCh) return placeCh;
+  if (lastCh) return lastCh;
+  return firstChapterOf(w) || chapters[0] || null;
+}
+/** Whether a book or chapter id can currently be opened in the Reader. */
+export function readableId(id) {
+  if (!id || !canOpen(id)) return false;
+  if (isChapter(id)) return true;
+  if (A.typeOf(id) !== 'work') return false;
+  const w = A.get(id);
+  if (!w) return false;
+  const count = w.chapterCount ?? (w.anchorTexts || []).length;
+  const indexing = Boolean(A.meta && A.meta.indexing && A.meta.indexing.active);
+  return count > 0 || (indexing && !A.isWorkTextsLoaded(id));
+}
+/** Single source for what Reader opens (and what the left bar names beside Reader). */
+export function readerTarget(arg = null) {
+  const id = [arg, lastText('reader'), defaultText(), ...(A.works || []).map(w => w.id)].find(readableId) || null;
+  if (!id) return null;
+  const obj = known(id);
+  const work = obj
+    ? ((obj.workId && A.get(obj.workId)) || obj)
+    : (isChapter(id)
+      ? (A.get(A.texts.find(x => x.id === id)?.workId) || (A.works || []).find(w => w.anchorTexts?.includes(id)) || null)
+      : null);
+  if (!work || work.id.startsWith('ms-')) return null;
+  return {
+    id,
+    work,
+    href: openTarget(work.id) || '#reader/' + id,
+    label: work.short || work.title || '',
+    title: work.title || work.short || '',
+  };
+}
+/** Single source for what Studio resumes (and what the left bar names beside Studio). */
+export function studioTarget() {
+  const all = A.manuscripts || [];
+  if (!all.length) return null;
+  const lastId = String(store.get('last.studio', '') || '').split('/')[0];
+  const ms = (lastId && all.find(m => m.id === lastId)) || all[0];
+  if (!ms) return null;
+  const ch = lastChapterOf(ms);
+  const label = ch
+    ? (ch.title || ((ms.chapters || []).length > 1 ? `Chapter ${ch.n}` : (ms.title || `Chapter ${ch.n}`)))
+    : (ms.title || '');
+  return {
+    ms,
+    chapter: ch,
+    href: ch ? '#studio/' + ch.id : '#studio/' + ms.id,
+    homeHref: '#studio/' + ms.id + '/home',
+    label,
+    title: ms.title && ch?.title ? `${ms.title} — ${ch.title}` : label,
+  };
+}
 /** Where opening a book or a manuscript goes: where you left it, or its start, also when you have read it to its end. */
 export function openTarget(id) {
   const w = id && A.get(id);
   if (!w) return null;
-  if (id.startsWith('ms-')) { const ch = firstChapterOf(w); return '#studio/' + (ch ? ch.id : id); }
+  if (id.startsWith('ms-')) { const ch = lastChapterOf(w); return '#studio/' + (ch ? ch.id : id); }
   return '#reader/' + id + (through(w) ? '?from=start' : '');   // the Reader opens a book where you left it
 }
 export function openLabel(w) {

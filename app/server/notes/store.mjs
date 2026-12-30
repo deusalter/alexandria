@@ -6,6 +6,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { standsIn } from '../import/own-queue.mjs';
+import { cleanClientKey, lookupClientKey, rememberClientKey, rekeyNotePath } from '../idempotency.mjs';
 import {
   safeResolve,
   todayIso,
@@ -68,10 +69,14 @@ import {
   rulesBack,
   closeAsBefore,
   rulesIn,
+  openIfNeededForApp,
+  openIfNeededForAppLocked,
 } from './privacy.mjs';
+import { isFileHeldArrived, isFolderHeldArrived, listNotePaths, noteOwnAppFile, noteOwnAppFolder, noteOwnAppPaths } from '../sync/folder-arrival.mjs';
 import { fieldsIn } from './fields.mjs';
 import { getMachineHistoryTag, hadName } from '../history/engine.mjs';
 import { wasRenamed } from '../history/renamed.mjs';
+import { followAtlasFolderRename } from '../graph-places.mjs';
 import { beginMove, endMove, finishMove, namesChanged } from './half-moved.mjs';
 import { comesBack, movedInApp, wroteHere } from './moved-outside.mjs';
 import { cannotBeHere, notForWindows } from './same-name.mjs';
@@ -1259,10 +1264,24 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false, writ
   };
 }
 
+/** Return relative folder paths along `relPath` that do not exist on disk yet. */
+async function missingAncestorFolders(root, relPath, isFolder) {
+  const folder = isFolder ? relPath : (relPath.includes('/') ? path.posix.dirname(relPath) : '');
+  if (!folder || folder === '.') return [];
+  const parts = folder.split('/').filter(Boolean);
+  const missing = [];
+  let cur = '';
+  for (const seg of parts) {
+    cur = cur ? `${cur}/${seg}` : seg;
+    if (!(await pathStat(path.join(root, ...cur.split('/'))))) missing.push(cur);
+  }
+  return missing;
+}
+
 /**
  * Create a new plain Markdown (or text) note atomically without altering content.
  */
-export async function createNote(archiveDir, { path: rawPath, folder = '', title = '', content = '' } = {}) {
+export async function createNote(archiveDir, { path: rawPath, folder = '', title = '', content = '', clientKey = null } = {}) {
   if (rawPath !== undefined && rawPath !== null && typeof rawPath !== 'string') {
     throw httpError(400, 'Note path must be a string.');
   }
@@ -1276,6 +1295,7 @@ export async function createNote(archiveDir, { path: rawPath, folder = '', title
     throw httpError(400, 'Note content must be a string.');
   }
 
+  const cKey = cleanClientKey(clientKey);
   let relPath = null;
   let untitledMode = false;
 
@@ -1294,6 +1314,29 @@ export async function createNote(archiveDir, { path: rawPath, folder = '', title
 
   return enqueueWrite(archiveDir, async () => {
     const root = notesRootDir(archiveDir);
+    if (cKey) {
+      const prev = lookupClientKey(archiveDir, 'note', cKey);
+      if (prev?.path) {
+        const normPrev = await resolveCanonicalRelPath(root, prev.path).catch(() => null);
+        if (normPrev) {
+          const prevAbs = await assertNoSymlinkEscape(root, normPrev);
+          const prevSt = await pathStat(prevAbs);
+          if (prevSt && prevSt.isFile()) {
+            const curRaw = await fsp.readFile(prevAbs, 'utf8').catch(() => null);
+            if (curRaw !== null && content && content !== curRaw && content.length >= curRaw.length) {
+              await wroteHere(archiveDir, normPrev, content).catch(() => {});
+              await atomicWriteFile(prevAbs, content, 'utf8');
+              const writtenMs = Math.round((await fsp.stat(prevAbs)).mtimeMs);
+              await indexSingleFile(archiveDir, normPrev, { reResolveAll: true });
+              const updated = await getNote(archiveDir, normPrev, { alreadyQueued: true, written: { content, mtimeMs: writtenMs } });
+              safeNotifyDataIndex(archiveDir, [normPrev]);
+              return updated;
+            }
+            return getNote(archiveDir, normPrev, { alreadyQueued: true });
+          }
+        }
+      }
+    }
     if (untitledMode) {
       const rawFolder = validateRelPath(folder || '', { allowEmpty: true });
       const folderNorm = rawFolder
@@ -1317,9 +1360,22 @@ export async function createNote(archiveDir, { path: rawPath, folder = '', title
     };
     taken();
 
+    const newlyCreatedFolders = await missingAncestorFolders(root, relPath, false);
     await wroteHere(archiveDir, relPath, content, { isNew: true }).catch(() => {});
     // Looked at again as the words go into place: another program may have made the file meanwhile.
     await atomicWriteFile(absPath, content, 'utf8', { lastLook: taken });
+    if (!relPath.includes('/')) {
+      await openIfNeededForApp(archiveDir, relPath, false).catch(() => false);
+      await noteOwnAppFile(archiveDir, relPath).catch(() => {});
+    } else if (newlyCreatedFolders.length > 0) {
+      if (!newlyCreatedFolders[0].includes('/')) {
+        await openIfNeededForApp(archiveDir, newlyCreatedFolders[0], true).catch(() => false);
+      }
+      await noteOwnAppPaths(archiveDir, { folders: newlyCreatedFolders, files: [relPath] }).catch(() => {});
+    } else {
+      await noteOwnAppFile(archiveDir, relPath).catch(() => {});
+    }
+    if (cKey) rememberClientKey(archiveDir, 'note', cKey, { path: relPath });
     const writtenMs = Math.round((await fsp.stat(absPath)).mtimeMs);
     await began(archiveDir, absPath, content);
     await indexSingleFile(archiveDir, relPath, { reResolveAll: true });
@@ -1359,7 +1415,7 @@ export async function saveNote(
   archiveDir,
   relPath,
   content,
-  { expectedRev = null, expectedMtimeMs = null, allowEncodingConversion = false } = {}
+  { expectedRev = null, expectedMtimeMs = null, priorContent = null, allowEncodingConversion = false } = {}
 ) {
   const requestedPath = validateRelPath(relPath);
   if (typeof content !== 'string') {
@@ -1410,12 +1466,13 @@ export async function saveNote(
     // The same words are there already: a closing window sends its last ones twice.
     if (existingDecoded.ok && existingDecoded.text === content) return getNote(archiveDir, normPath, { alreadyQueued: true });
 
+    const matchesPrior = typeof priorContent === 'string' && existingDecoded.ok && existingDecoded.text === priorContent;
     if (checkRev) {
-      if (wantedRev !== currentRev) {
+      if (wantedRev !== currentRev && !matchesPrior) {
         throw makeConflict();
       }
     } else if (expectedMtimeMs !== null && expectedMtimeMs !== undefined) {
-      if (Math.abs(prevDiskMs - Number(expectedMtimeMs)) > 5) {
+      if (Math.abs(prevDiskMs - Number(expectedMtimeMs)) > 5 && !matchesPrior) {
         throw makeConflict();
       }
     }
@@ -1424,7 +1481,7 @@ export async function saveNote(
     // page knew if much of it goes.
     const nextRev = contentRevision(content);
     let trashBackupPath = null;
-    const confirmed = checkRev && existingDecoded.ok;
+    const confirmed = (checkRev || matchesPrior) && existingDecoded.ok;
     if (nextRev !== currentRev && !confirmed) {
       trashBackupPath = await copyToTrash(archiveDir, absPath);
     }
@@ -1479,7 +1536,14 @@ export async function createFolder(archiveDir, folderPath) {
     if (existing && !existing.isDirectory()) {
       throw httpError(409, `A file already exists at "${norm}".`);
     }
+    const newlyCreatedFolders = await missingAncestorFolders(root, norm, true);
     await ensureDir(absDir);
+    if (newlyCreatedFolders.length > 0) {
+      if (!newlyCreatedFolders[0].includes('/')) {
+        await openIfNeededForApp(archiveDir, newlyCreatedFolders[0], true).catch(() => false);
+      }
+      await noteOwnAppFolder(archiveDir, newlyCreatedFolders).catch(() => {});
+    }
     await recordIndexedFolder(archiveDir, norm);
     return { folder: norm, ref: `note-folder:${norm}` };
   });
@@ -1509,7 +1573,21 @@ export async function saveAttachment(archiveDir, relPath, buffer, { overwrite = 
     const lastLook = () => {
       if (!overwrite && isThere(absPath)) throw httpError(409, `A file already exists at "${normPath}".`);
     };
+    const newlyCreatedFolders = existingStat ? [] : await missingAncestorFolders(root, normPath, false);
     await atomicWriteFile(absPath, buffer, 'utf8', { lastLook });
+    if (!existingStat) {
+      if (!normPath.includes('/')) {
+        await openIfNeededForApp(archiveDir, normPath, false).catch(() => false);
+        await noteOwnAppFile(archiveDir, normPath).catch(() => {});
+      } else if (newlyCreatedFolders.length > 0) {
+        if (!newlyCreatedFolders[0].includes('/')) {
+          await openIfNeededForApp(archiveDir, newlyCreatedFolders[0], true).catch(() => false);
+        }
+        await noteOwnAppPaths(archiveDir, { folders: newlyCreatedFolders, files: [normPath] }).catch(() => {});
+      } else {
+        await noteOwnAppFile(archiveDir, normPath).catch(() => {});
+      }
+    }
     await indexSingleFile(archiveDir, normPath, { reResolveAll: true });
     safeNotifyDataIndex(archiveDir, [normPath]);
     return getNote(archiveDir, normPath, { alreadyQueued: true });
@@ -1660,6 +1738,24 @@ async function carry(archiveDir, plan, free) {
       wentTo(src, dest);
     };
     const notTaken = (src, dest) => { if (plan.filing ? isThere(dest) : otherAt(src, dest)) throw httpError(409, `There is already a file called ${path.basename(dest)}.`); };
+    const newlyCreatedParentFolders = await missingAncestorFolders(root, toPath, false);
+    const wasOpenBefore = await (async () => {
+      try {
+        const doc = await readPrivacyDoc(archiveDir);
+        if (!evaluateAgentAccess(doc, fromPath, { isFolder: isDir }).allowed) return false;
+        if (isDir) {
+          if (await isFolderHeldArrived(archiveDir, fromPath)) return false;
+        } else {
+          if (await isFileHeldArrived(archiveDir, fromPath)) return false;
+        }
+        return true;
+      } catch {
+        return false;
+      }
+    })();
+    const destAllowsAppOpen =
+      !toPath.includes('/')
+      || (newlyCreatedParentFolders.length > 0 && !newlyCreatedParentFolders[0].includes('/'));
     const rulesMoved = await movedInApp(archiveDir, fromPath, toPath, isDir, versions);
     await withRules(archiveDir, async () => {
       const gone = [];
@@ -1681,6 +1777,9 @@ async function carry(archiveDir, plan, free) {
         }
         const along = () => rulesAlong(archiveDir, ruleMoves);
         await along().catch(along);
+        if (destAllowsAppOpen && (!isDir || wasOpenBefore)) {
+          await openIfNeededForAppLocked(archiveDir, toPath, isDir).catch(() => false);
+        }
       } catch (err) {
         // All of it goes back, the note itself last. When that cannot be, what is written down stays, and is ended later.
         try {
@@ -1694,6 +1793,22 @@ async function carry(archiveDir, plan, free) {
       }
     });
     await rulesMoved();
+    if (isDir && wasOpenBefore) {
+      const { folders: allFolders, files: allFiles } = await listNotePaths(archiveDir).catch(() => ({ folders: [], files: [] }));
+      const subFolders = allFolders.filter((f) => f === toPath || f.startsWith(`${toPath}/`));
+      const subFiles = allFiles.filter((f) => f.startsWith(`${toPath}/`));
+      await noteOwnAppPaths(archiveDir, {
+        folders: [...newlyCreatedParentFolders, toPath, ...subFolders],
+        files: subFiles,
+      }).catch(() => {});
+    } else if (!isDir && wasOpenBefore) {
+      await noteOwnAppPaths(archiveDir, {
+        folders: newlyCreatedParentFolders,
+        files: [toPath],
+      }).catch(() => {});
+    } else if (newlyCreatedParentFolders.length > 0) {
+      await noteOwnAppFolder(archiveDir, newlyCreatedParentFolders).catch(() => {});
+    }
     // Its earlier days are under the name it had. Without this line they are still in the copies, so the move stands.
     await namesChanged(archiveDir, moves, at).catch(() => {});
 }
@@ -1712,7 +1827,7 @@ function keepMoveSnapshot(snap) {
   return id;
 }
 
-export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks = true, linkRevisions, undoId = null } = {}) {
+export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks = true, linkRevisions, undoId = null, clientKey = null } = {}) {
   const requestedFrom = validateRelPath(fromRaw);
   const requestedTo = validateRelPath(toRaw);
   if (!requestedTo.split('/').every(hasRoom)) throw httpError(400, 'That name is too long.');
@@ -2037,6 +2152,8 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
     const versions = isDir ? [] : await versionsBeside(root, fromPath, toPath);
     const plan = { from: fromPath, to: toPath, isDir, versions, writes: pages.filter((p) => p.dirty || p.changes > 0).map((p) => ({ path: p.path, was: p.was, text: p.text })), beyond };
     await carry(archiveDir, plan, free);
+    rekeyNotePath(archiveDir, fromPath, toPath);
+    if (clientKey && !isDir) rememberClientKey(archiveDir, 'note', clientKey, { path: toPath });
 
     const updatedFiles = [];
     const writtenPaths = new Set();
@@ -2122,6 +2239,10 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       } catch { /* non-fatal: client falls back to GET /api/notes/file */ }
     }
 
+    const atlasFollowed = isDir
+      ? await followAtlasFolderRename(archiveDir, fromPath, toPath).catch(() => false)
+      : false;
+
     return {
       moved: {
         from: fromPath,
@@ -2133,6 +2254,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       updatedFiles,
       ...(headingUpdated ? { headingUpdated: true } : {}),
       ...(nextUndoId ? { undoId: nextUndoId } : {}),
+      ...(atlasFollowed ? { atlasFollowed: true } : {}),
       ...(others.updated.length ? { updatedBeyond: others.updated } : {}), // chapters and days, by their paths in the archive
       ...(skippedFiles.length || others.skipped.length ? { skippedFiles: [...skippedFiles, ...others.skipped] } : {}),
     };
@@ -2333,9 +2455,31 @@ export async function restoreTrash(archiveDir, trashId, { targetPath = null } = 
     await closeAsBefore(archiveDir, entry.originalPath, destRel, entry.isDir, entry.rules || null);
     if (entry.rules) await comesBack(archiveDir, srcAbs, destRel, entry.isDir).catch(() => {});
 
+    const newlyCreatedFolders = await missingAncestorFolders(root, destRel, entry.isDir);
     await moveFileOrDirAtomic(srcAbs, destAbs, () => {
       if (isThere(destAbs)) throw httpError(409, `Cannot restore: "${destRel}" already exists.`);
     });
+    if (!entry.rules?.closed) {
+      if (!destRel.includes('/')) {
+        await openIfNeededForApp(archiveDir, destRel, entry.isDir).catch(() => false);
+      } else if (newlyCreatedFolders.length > 0 && !newlyCreatedFolders[0].includes('/')) {
+        await openIfNeededForApp(archiveDir, newlyCreatedFolders[0], true).catch(() => false);
+      }
+    }
+    if (entry.isDir) {
+      const { folders: allFolders, files: allFiles } = await listNotePaths(archiveDir).catch(() => ({ folders: [], files: [] }));
+      const subFolders = allFolders.filter((f) => f === destRel || f.startsWith(`${destRel}/`));
+      const subFiles = allFiles.filter((f) => f.startsWith(`${destRel}/`));
+      await noteOwnAppPaths(archiveDir, {
+        folders: [...newlyCreatedFolders, destRel, ...subFolders],
+        files: entry.rules?.closed ? [] : subFiles,
+      }).catch(() => {});
+    } else {
+      await noteOwnAppPaths(archiveDir, {
+        folders: newlyCreatedFolders,
+        files: entry.rules?.closed ? [] : [destRel],
+      }).catch(() => {});
+    }
     // Clean empty wrapper dir `<archive>/trash/notes/<trashId>`
     await fsp.rmdir(safeResolve(archiveDir, 'trash', 'notes', trashId)).catch(() => {});
 

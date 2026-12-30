@@ -1,4 +1,5 @@
 import { displayBook } from '../book-title.mjs';
+import { registerSourceFileHook } from '../runtime-hooks.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -1062,6 +1063,7 @@ export async function sourceFileChanged(archiveDir, fileName = null) {
   const held = cache.byDiskId.get(id) || cache.unreadableFiles.get(id);
   if (held?.mtimeMs !== st?.mtimeMs || held?.size !== st?.size) bumpArchiveGeneration(archiveDir);
 }
+registerSourceFileHook(sourceFileChanged);
 
 function queryCacheEntries(cache, filter = {}) {
   const hasQuery = Boolean(filter.q && String(filter.q).trim());

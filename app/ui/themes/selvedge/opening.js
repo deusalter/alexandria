@@ -30,17 +30,25 @@ export function opening(el, ctx) {
 
   // ---------- the band ----------
   // Lozenges within lozenges, no two books the same: which thread is lifted depends only on how far a square lies from the middle of one.
-  const top = lines[0].y, q = Math.max(2, Math.round((ctx.turned ? 3 : 4) * u)), rows = 17, half = 9 + Math.floor(r() * 4) * 2, bandH = rows * q, y0 = Math.round(Math.max(18 * u, (top - 34 * u - bandH) * .42)), threads = [deep, pale, gold, mid, deep, pale], rings = Array.from({ length: 7 }, () => Math.floor(r() * threads.length)).flatMap((t) => [t, t]), cross = r() < .5;
-  g.fillStyle = dye[night ? 0 : 1]; g.fillRect(L, y0, W, bandH);
-  const mid0 = Math.floor(rows / 2), from = Math.floor(L / q), to = Math.ceil(R / q);
-  for (let i = from; i < to; i++) for (let k = 0; k < rows; k++) {
-    const x = ((i % (2 * half)) + 2 * half) % (2 * half) - half, y = k - mid0, d = Math.abs(x) + Math.abs(y), e = (half - Math.abs(x)) + Math.abs(y); let t;
-    if (k === 0 || k === rows - 1) t = gold; else if (k === 1 || k === rows - 2) t = deep; else if (e < 4) t = e === 0 ? gold : e === 2 || (cross && e === 1) ? pale : deep; else t = threads[rings[d % rings.length]];
-    // Tablet-woven: the threads of one row lean one way, those of the next the other.
-    const X = i * q, Y = y0 + k * q, lean = i % 2 ? 1 : -1; g.strokeStyle = t[r() < .1 ? 0 : 1]; g.lineWidth = q * .62; g.beginPath(); g.moveTo(X + q / 2 - lean * q * .2, Y + q * .12); g.lineTo(X + q / 2 + lean * q * .2, Y + q * .88); g.stroke();
+  const top = lines[0].y, limit = ctx.label ? Math.min(top, ctx.label.y) : top, baseQ = Math.max(2, Math.round((ctx.turned ? 3 : 4) * u)), avail = limit - 16 * u;
+  let q = baseQ, rows = 17;
+  if (avail < rows * q) {
+    q = Math.max(2, Math.floor(avail / rows));
+    if (avail < rows * q) rows = Math.max(7, Math.floor(avail / q) | 1);
   }
-  // Its light: rounded a little, as cloth over a cord.
-  const shade = g.createLinearGradient(0, y0, 0, y0 + bandH); for (const [at, a] of [[0, .3], [.2, 0], [.42, 0], [.8, .06], [1, .34]]) shade.addColorStop(at, `rgba(10,12,30,${a})`); g.fillStyle = shade; g.fillRect(L, y0, W, bandH);
+  const half = 9 + Math.floor(r() * 4) * 2, bandH = rows * q, y0 = Math.round(Math.max(4 * u, Math.min(limit - 10 * u - bandH, Math.max(18 * u, (limit - 34 * u - bandH) * .42)))), threads = [deep, pale, gold, mid, deep, pale], rings = Array.from({ length: 7 }, () => Math.floor(r() * threads.length)).flatMap((t) => [t, t]), cross = r() < .5;
+  if (avail >= 14 * u && y0 + bandH <= limit - 6 * u) {
+    g.fillStyle = dye[night ? 0 : 1]; g.fillRect(L, y0, W, bandH);
+    const mid0 = Math.floor(rows / 2), from = Math.floor(L / q), to = Math.ceil(R / q);
+    for (let i = from; i < to; i++) for (let k = 0; k < rows; k++) {
+      const x = ((i % (2 * half)) + 2 * half) % (2 * half) - half, y = k - mid0, d = Math.abs(x) + Math.abs(y), e = (half - Math.abs(x)) + Math.abs(y); let t;
+      if (k === 0 || k === rows - 1) t = gold; else if (k === 1 || k === rows - 2) t = deep; else if (e < 4) t = e === 0 ? gold : e === 2 || (cross && e === 1) ? pale : deep; else t = threads[rings[d % rings.length]];
+      // Tablet-woven: the threads of one row lean one way, those of the next the other.
+      const X = i * q, Y = y0 + k * q, lean = i % 2 ? 1 : -1; g.strokeStyle = t[r() < .1 ? 0 : 1]; g.lineWidth = q * .62; g.beginPath(); g.moveTo(X + q / 2 - lean * q * .2, Y + q * .12); g.lineTo(X + q / 2 + lean * q * .2, Y + q * .88); g.stroke();
+    }
+    // Its light: rounded a little, as cloth over a cord.
+    const shade = g.createLinearGradient(0, y0, 0, y0 + bandH); for (const [at, a] of [[0, .3], [.2, 0], [.42, 0], [.8, .06], [1, .34]]) shade.addColorStop(at, `rgba(10,12,30,${a})`); g.fillStyle = shade; g.fillRect(L, y0, W, bandH);
+  }
 
   // ---------- the title ----------
   const probe = document.createElement('canvas').getContext('2d'); probe.font = `${EM}px "Jacquard 24"`; probe.fontKerning = 'none'; const face = probe.measureText('x');

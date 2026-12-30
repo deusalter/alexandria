@@ -23,6 +23,7 @@ import {
   untilKept,
 } from './fs-atomic.mjs';
 import { getActiveArchiveIndex } from './archive.mjs';
+import { cleanClientKey, lookupClientKey, rememberClientKey } from './idempotency.mjs';
 import { idBeside, noteIds } from './note-ids.mjs';
 import { formerFiles } from './manuscripts/former-files.mjs';
 import { chapterNameBeside, fileOwners, lastNumberIn, numberInName } from './manuscripts/paths.mjs';
@@ -1188,8 +1189,38 @@ export async function createMemoryEntry(archiveDir, body) {
   const links = Array.isArray(body.links) ? body.links.map(String) : [];
   const motifs = Array.isArray(body.motifs) ? body.motifs.map(String) : [];
 
+  const cKey = cleanClientKey(body.clientKey);
   return enqueueWrite(archiveQueueKey(archiveDir, 'memory::yours'), async () => {
     const yourDir = safeResolve(archiveDir, 'memory', 'yours');
+    if (cKey) {
+      const prev = lookupClientKey(archiveDir, 'memory', cKey);
+      if (prev?.filePath) {
+        const prevRaw = await fs.readFile(prev.filePath, 'utf8').catch(() => null);
+        if (prevRaw !== null) {
+          const sep = prevRaw.indexOf('\n---\n');
+          const fm = sep >= 0 ? prevRaw.slice(0, sep + 5) + '\n' : '';
+          const curBody = sep >= 0 ? prevRaw.slice(sep + 5).replace(/^\r?\n/, '') : prevRaw;
+          const nextBody = body.body && body.body.length >= curBody.length ? body.body : curBody;
+          if (nextBody !== curBody) {
+            await atomicWriteFile(prev.filePath, fm + nextBody, 'utf8');
+          }
+          return {
+            entry: {
+              id: prev.id,
+              date: prev.date,
+              kind: prev.kind,
+              title: prev.title,
+              text: splitParagraphs(nextBody),
+              source: prev.filename,
+              voice: 'human',
+              links,
+              motifs,
+              words: wordCount(nextBody),
+            },
+          };
+        }
+      }
+    }
     const { existingIds, existingFiles } = await scanExistingMemoryIds(archiveDir, yourDir);
 
     const slug = slugify(given(title), 'entry');
@@ -1238,6 +1269,7 @@ export async function createMemoryEntry(archiveDir, body) {
 
     // Preserve the user's body verbatim.
     await atomicWriteFile(filePath, frontMatter + body.body, 'utf8');
+    if (cKey) rememberClientKey(archiveDir, 'memory', cKey, { id, date, title, kind, filename, filePath });
 
     const paragraphs = splitParagraphs(body.body);
     const words = wordCount(body.body);
@@ -1429,5 +1461,48 @@ export async function putState(archiveDir, body) {
     }
 
     return { state: plainState, ...(body.did && { seq: nextSeq }) };
+  });
+}
+
+/** Atomically read-modify-write one key of `state.json` under the state write queue. No-op when `updater` returns the same reference. */
+export async function updateStateKey(archiveDir, key, updater) {
+  if (typeof key !== 'string' || key.length === 0 || FORBIDDEN_STATE_KEYS.has(key)) {
+    throw httpError(400, 'Invalid state key.');
+  }
+  return enqueueWrite(archiveQueueKey(archiveDir, 'state'), async () => {
+    const statePath = safeResolve(archiveDir, 'state.json');
+    const { data: existing, corrupt } = await readStateJson(statePath);
+    const { state: nextState, rev, maxSeq } = splitStateAndRev(existing);
+    const prevVal = nextState[key];
+    const nextVal = updater(prevVal);
+    if (nextVal === prevVal) {
+      return { changed: false, state: Object.fromEntries(Object.entries(nextState)) };
+    }
+    const prevEntry = rev[key] || null;
+    const prevAt = prevEntry ? prevEntry.at : 0;
+    const nowMs = Date.now();
+    const nextSeq = Math.max(nowMs * 1000, maxSeq + 1);
+    const nextAt = Math.max(nowMs, prevAt);
+    if (nextVal === undefined) {
+      delete nextState[key];
+      rev[key] = { seq: nextSeq, at: nextAt, deleted: true };
+    } else {
+      nextState[key] = nextVal;
+      rev[key] = { seq: nextSeq, at: nextAt };
+    }
+    const plainState = Object.fromEntries(Object.entries(nextState));
+    const diskState = {
+      ...plainState,
+      _rev: Object.fromEntries(Object.entries(rev)),
+    };
+    let corruptBackupPath = null;
+    if (corrupt) corruptBackupPath = await copyToTrash(archiveDir, statePath);
+    try {
+      await atomicWriteJson(statePath, diskState);
+    } catch (writeErr) {
+      await safeUnlink(corruptBackupPath);
+      throw writeErr;
+    }
+    return { changed: true, state: plainState };
   });
 }

@@ -35,6 +35,28 @@ function hashStr(s) {
 // Pencil does not stop on a line: each stroke ends where the hand lifted.
 const ragged = seed => { let top = ''; for (let i = 0; i <= 8; i++) top += `${i * 12.5}% ${((seed >> i) & 7) * .9 + (i % 2) * 5}px,`; return `polygon(${top} 100% 100%, 0 100%)`; };
 
+// Keep the tiled skins in one stylesheet so switching shelf order or filter does not rewrite
+// large data-URI custom properties on a fresh .shelf element.
+const wornSkins = new Map();
+let skinStyleEl = null, skinRuleKey = '';
+function wearGenus(g, night, dyed) {
+  const key = `${night ? 1 : 0},${kit.scale}`;
+  if (skinRuleKey !== key) { wornSkins.clear(); skinRuleKey = key; }
+  if (wornSkins.has(g.id)) return;
+  dyed(g, night, s => {
+    if (skinRuleKey !== key) return;
+    wornSkins.set(g.id, s);
+    if (!skinStyleEl) {
+      skinStyleEl = document.createElement('style');
+      skinStyleEl.id = 'lg-skins';
+      document.head.append(skinStyleEl);
+    }
+    const decls = [`--lg-tile:${W * kit.scale}px ${H * kit.scale}px`];
+    for (const [id, v] of wornSkins) decls.push(`--lg-pen-${id}:${v.pen}`, `--lg-pencil-${id}:${v.pencil}`);
+    skinStyleEl.textContent = `html[data-theme=legenda]{${decls.join(';')}}`;
+  });
+}
+
 // Deterministic inline SVG specimen for Corpus Libri, coloured left-to-right strictly to progress.
 function specimenSVG(w, g, dyed) {
   const prog = Math.max(0, Math.min(1, w.progress || 0));
@@ -192,6 +214,7 @@ kit.registerTheme({
   reading: 'The book is set in Junicode on salt-pan paper. Your notes stand on the right in wet Admiralty blue ink, a short one in Zeyada and a long one in Alegreya italic; yellow pencil marks your highlights. Agents speak on the left as unboxed coloured-pencil slips with distinct ductus rules and asemic sigla (rose madder for Claude Code, viridian for Codex, cadmium orange for Antigravity); a dotted edge marks an inference. On the shelf, spines are scaled to each book’s height and thickness; each wears the skin of its beast in pen, and coloured pencil only as far up as you have read. The colour names the genus: tomato for novels, cerulean for verse, drama and scripture, yellow for essays, letters and journals, lilac for philosophy and theology, green for natural history and travel, sepia for charts, science and archive, and pink for memory arts and art. Each blue tick atop a spine stands for about forty of your notes; a yellow ribbon beneath the shelf marks a book with a full chapter openable to read.',
 
   slots: {
+    bar: kit.later(() => import('./bar.js').then((m) => m.bar)),
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     month: kit.later(() => import('./month.js').then((m) => m.month)),
     day: kit.later(() => Promise.all([import('./number.js'), document.fonts.load('800 100px "Bodoni Moda"', '0123456789')]).then(([m]) => m.day)),
@@ -203,11 +226,8 @@ kit.registerTheme({
     // each is coloured in any case: it says the kind. One that faces you shows the whole beast.
     shelf(el, ctx) {
       const { h } = kit, far = w => Math.max(0, Math.min(1, w.progress || 0));
-      const worn = new Map(), dyed = (g, night, give) => skin(g.id, [g.col.slice(4, -1), g.over], night, give);
-      const wear = (g, night) => {
-        const now = night + ',' + kit.scale; if (worn.get(g.id) === now) return; worn.set(g.id, now); el.style.setProperty('--lg-tile', `${W * kit.scale}px ${H * kit.scale}px`);
-        dyed(g, night, s => { if (worn.get(g.id) === now) for (const k of ['pen', 'pencil']) el.style.setProperty(`--lg-${k}-${g.id}`, s[k]); });
-      };
+      const dyed = (g, night, give) => skin(g.id, [g.col.slice(4, -1), g.over], night, give);
+      const wear = (g, night) => wearGenus(g, night, dyed);
       kit.stand(el, ctx, {
         spine: { font: '500 "Junicode"' }, cover: { font: 'italic 400 "Bodoni Moda"' }, air: 60,
         dress(book, w, b, { u, night }) {
@@ -217,7 +237,7 @@ kit.registerTheme({
           for (const [k, v] of [['--genus', g.col], ['--pen', `var(--lg-pen-${g.id}, none)`], ['--pencil', `var(--lg-pencil-${g.id}, none)`], ['--at', `${seed % 60}px ${(seed >> 8) % 66}px`]]) book.style.setProperty(k, v);
           if (own) { if (far(w)) book.append(part('lg-far', 'width')); }
           else {
-            const hatch = part('lg-hatch', 'height'); if (far(w) < 1) hatch.style.clipPath = ragged(seed);
+            const p = far(w), hatch = part('lg-hatch', 'height'); if (p > 0 && p < 1) hatch.style.clipPath = ragged(seed);
             book.prepend(...(outline ? [] : [hatch, h('i', { class: 'lg-head' })]), ...(b.face ? [h('i', { class: 'lg-leaf' })] : []));
             if (!b.face && far(w)) book.append(part('lg-wash', 'height'));
             if (b.face && b.h > 260 * u) book.append(h('div', { class: 'lg-beast' }, specimenSVG(w, g, give => dyed(g, night, give))));

@@ -9,12 +9,26 @@ import { api, refresh } from '../archive.js';
 import { isMac } from '../commands.js';
 import { h } from '../dom.js';
 import { announce, toast } from '../pieces.js';
+import { store } from '../store.js';
 import { currentTheme } from '../themes.js';
 import { applyPharosMark } from './mark.js';
 
 const FALLBACK_BLOCKS = [
   { type: 'para', text: 'Call me Ishmael. Some years ago\u2014never mind how long precisely\u2014having little or no money in my purse, and nothing particular to interest me on shore, I thought I would sail about a little and see the watery part of the world. It is a way I have of driving off the spleen and regulating the circulation. Whenever I find myself growing grim about the mouth; whenever it is a damp, drizzly November in my soul; whenever I find myself involuntarily pausing before coffin warehouses, and bringing up the rear of every funeral I meet; and especially whenever my hypos get such an upper hand of me, that it requires a strong moral principle to prevent me from deliberately stepping into the street, and methodically knocking people\u2019s hats off\u2014then, I account it high time to get to sea as soon as I can. This is my substitute for pistol and ball. With a philosophical flourish Cato throws himself upon his sword; I quietly take to the ship. There is nothing surprising in this. If they but knew it, almost all men in their degree, some time or other, cherish very nearly the same feelings towards the ocean with me.' },
 ];
+
+const BOOK_AUTHORS = {
+  phaedrus: 'Plato',
+  'divine-comedy': 'Dante Alighieri',
+  'religio-medici': 'Thomas Browne',
+  frankenstein: 'Mary Shelley',
+  'emerson-essays': 'Ralph Waldo Emerson',
+  'moby-dick': 'Herman Melville',
+  walden: 'Henry David Thoreau',
+  'leaves-of-grass': 'Walt Whitman',
+  'origin-of-species': 'Charles Darwin',
+  'heart-of-darkness': 'Joseph Conrad',
+};
 
 const FALLBACK_BOOKS = [
   { name: 'phaedrus', title: 'Phaedrus', short: 'Phaedrus', spineColor: '#C4A23E', workId: null },
@@ -32,10 +46,10 @@ const FALLBACK_BOOKS = [
 // Desktop perimeter slots right of the tower (% of stage); phone slots keep all 9 dim stones in upper/lower bands
 // completely clear of the opened card band (44%..74% height).
 const SKY_SLOTS = [
-  { x: 43, y: 15 }, { x: 63, y: 12 }, { x: 82, y: 16 },
-  { x: 37, y: 36 }, { x: 38, y: 58 },
-  { x: 60, y: 26 }, // Moby-Dick (index 5)
-  { x: 85, y: 34 }, { x: 88, y: 52 }, { x: 52, y: 69 }, { x: 75, y: 69 },
+  { x: 43, y: 15 }, { x: 64, y: 9.5 }, { x: 83, y: 15 },
+  { x: 37, y: 37 }, { x: 38, y: 59 },
+  { x: 60, y: 27 }, // Moby-Dick (index 5)
+  { x: 85, y: 35 }, { x: 88, y: 53 }, { x: 48, y: 66.8 }, { x: 76, y: 66.8 },
 ];
 const PHONE_SKY_SLOTS = [
   { x: 24, y: 10 }, { x: 72, y: 10 }, { x: 22, y: 21 },
@@ -76,10 +90,24 @@ async function loadStarterMaterial() {
 
 const DRAFT_KEY = 'pharos.draft';
 const QUOTE_KEY = 'pharos.quoted';
-const readDraft = () => { try { return sessionStorage.getItem(DRAFT_KEY) || ''; } catch { return ''; } };
-const writeDraft = (v) => { try { if (v) sessionStorage.setItem(DRAFT_KEY, v); else sessionStorage.removeItem(DRAFT_KEY); } catch {} };
-const readQuoted = () => { try { return sessionStorage.getItem(QUOTE_KEY) || ''; } catch { return ''; } };
-const writeQuoted = (v) => { try { if (v) sessionStorage.setItem(QUOTE_KEY, v); else sessionStorage.removeItem(QUOTE_KEY); } catch {} };
+const readDraft = () => {
+  try { const s = sessionStorage.getItem(DRAFT_KEY); if (s) return s; } catch {}
+  return String(store.get(DRAFT_KEY, '') || '');
+};
+const writeDraft = (v) => {
+  const val = String(v || '');
+  try { if (val) sessionStorage.setItem(DRAFT_KEY, val); else sessionStorage.removeItem(DRAFT_KEY); } catch {}
+  store.set(DRAFT_KEY, val || null);
+};
+const readQuoted = () => {
+  try { const s = sessionStorage.getItem(QUOTE_KEY); if (s) return s; } catch {}
+  return String(store.get(QUOTE_KEY, '') || '');
+};
+const writeQuoted = (v) => {
+  const val = String(v || '');
+  try { if (val) sessionStorage.setItem(QUOTE_KEY, val); else sessionStorage.removeItem(QUOTE_KEY); } catch {}
+  store.set(QUOTE_KEY, val || null);
+};
 
 /** Derive a clean note title from the person's own first words (never "Untitled", never the quotation). */
 export function noteTitleFromOwnWords(ownText, fallback = 'Notes on Moby-Dick') {
@@ -255,8 +283,8 @@ export function createPharosStations(root, { reduced = false, isKeyboard = null,
       }
       later(() => {
         if (!reduced) wrap.classList.add('is-sinking');
-        later(() => enter(2), reduced ? 80 : 620);
-      }, reduced ? 120 : 880);
+        later(() => enter(2), reduced ? 60 : 380);
+      }, reduced ? 80 : 520);
     };
 
     spread.addEventListener('pointerup', () => {
@@ -269,7 +297,7 @@ export function createPharosStations(root, { reduced = false, isKeyboard = null,
       }
     });
     spread.addEventListener('click', (e) => {
-      if (marked) return;
+      if (marked) { enter(2); return; }
       const sel = window.getSelection();
       if (sel && !sel.isCollapsed) return;
       const span = e.target.closest?.('.ph-sent');
@@ -282,7 +310,11 @@ export function createPharosStations(root, { reduced = false, isKeyboard = null,
     spread.addEventListener('blur', () => updateAim(false));
 
     keyHandler = (e) => {
-      if (marked || e.target?.closest?.('.ph-nav, .ph-back')) return false;
+      if (e.target?.closest?.('.ph-nav, .ph-back')) return false;
+      if (marked) {
+        if (['Enter', ' ', 'ArrowRight'].includes(e.key)) { enter(2); return true; }
+        return false;
+      }
       const vis = visibleSentences();
       if (!vis.length) return false;
       const pos = Math.max(0, vis.findIndex((s) => s.index === aimIdx));
@@ -300,7 +332,11 @@ export function createPharosStations(root, { reduced = false, isKeyboard = null,
     const graphKind = currentTheme()?.graph || 'cloisonne';
     const sky = h('div', { class: 'ph-sky', 'data-graph': graphKind, role: 'region', 'aria-label': 'The sky of ten books' });
     const cue = h('p', { class: 'ph-cue' }, 'Touch it.');
-    let opened = false, litBtn = null, nextBtn = null;
+    let opened = false, litBtn = null, nextBtn = null, cardQuoteEl = null, cardRo = null;
+    const syncScrollFade = (el) => {
+      if (!el) return;
+      el.classList.toggle('is-more', el.scrollHeight > el.clientHeight + 2 && el.scrollTop + el.clientHeight < el.scrollHeight - 2);
+    };
 
     const moby = mat.books.find((b) => b.name === 'moby-dick') || mat.books[0];
     const others = mat.books.filter((b) => b !== moby).slice(0, 9);
@@ -313,11 +349,18 @@ export function createPharosStations(root, { reduced = false, isKeyboard = null,
       cue.hidden = true;
       if (litBtn) litBtn.setAttribute('aria-expanded', 'true');
       nextBtn = h('button', { type: 'button', class: 'ph-card-next', onclick: () => enter(3) }, 'Continue');
+      cardQuoteEl = h('blockquote', { class: 'ph-stone-quote' }, `\u201c${markedQuote}\u201d`);
+      cardQuoteEl.addEventListener('scroll', () => syncScrollFade(cardQuoteEl), { passive: true });
       const card = h('div', { class: 'ph-stone-card', role: 'status' },
-        h('blockquote', { class: 'ph-stone-quote' }, `\u201c${markedQuote}\u201d`),
+        cardQuoteEl,
         h('div', { class: 'ph-stone-foot' }, h('span', { class: 'ph-stone-src' }, 'Moby-Dick \u00b7 Loomings'), nextBtn),
       );
       sky.append(card);
+      if (typeof ResizeObserver === 'function') {
+        cardRo = new ResizeObserver(() => syncScrollFade(cardQuoteEl));
+        cardRo.observe(cardQuoteEl);
+      }
+      requestAnimationFrame(() => syncScrollFade(cardQuoteEl));
       announce('Moby-Dick: ' + markedQuote);
       if (!autoOpen && fromKey) requestAnimationFrame(() => { if (!destroyed && active === 2) nextBtn.focus({ preventScroll: true }); });
     };
@@ -329,6 +372,7 @@ export function createPharosStations(root, { reduced = false, isKeyboard = null,
         stone.style.left = `${slot.x}%`;
         stone.style.top = `${slot.y}%`;
       });
+      syncScrollFade(cardQuoteEl);
     };
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -438,24 +482,35 @@ function engravedStar(name, isLit) {
   return svg;
 }
 
+    const beckonLit = () => {
+      if (!litBtn || opened) return;
+      litBtn.classList.remove('is-beckon');
+      void litBtn.offsetWidth;
+      litBtn.classList.add('is-beckon');
+    };
+
     ordered.forEach((book, idx) => {
       const isLit = book === moby;
       const label = book.short || book.title;
+      const author = book.author || BOOK_AUTHORS[book.name] || '';
       const stone = h('button', {
         type: 'button', class: isLit ? 'ph-stone is-lit' : 'ph-stone',
         style: { '--twinkle': `${(idx * 0.73).toFixed(2)}s` },
-        'aria-label': isLit ? `${label}, marked sentence` : label,
+        'aria-label': isLit ? `${label}, marked sentence` : (author ? `${label}, ${author}` : label),
         'aria-expanded': isLit ? 'false' : null,
         tabindex: isLit ? '0' : '-1',
-        onclick: (e) => { if (isLit) openMarked(e.detail === 0); },
-      }, h('span', { class: 'ph-gem', 'aria-hidden': 'true' }, engravedStar(book.name, isLit)), h('span', { class: 'ph-stone-name' }, label));
+        onclick: (e) => { if (isLit) openMarked(e.detail === 0); else beckonLit(); },
+      },
+      h('span', { class: 'ph-gem', 'aria-hidden': 'true' }, engravedStar(book.name, isLit)),
+      h('span', { class: 'ph-stone-name' }, label),
+      !isLit && author ? h('span', { class: 'ph-stone-author', 'aria-hidden': 'true' }, author) : null);
       if (isLit) litBtn = stone;
       stoneEls.push(stone);
       sky.append(stone);
     });
     placeStones();
     window.addEventListener('resize', placeStones);
-    cleanupStation = () => window.removeEventListener('resize', placeStones);
+    cleanupStation = () => { window.removeEventListener('resize', placeStones); cardRo?.disconnect(); cardRo = null; };
 
     const wrap = h('div', { class: 'ph-station ph-s2' }, sky, cue);
     layer.append(wrap);
@@ -494,14 +549,19 @@ function engravedStar(name, isLit) {
       announce('Returned quotation to card.');
     };
     const unquoteBtn = h('button', { type: 'button', class: 'ph-unquote-btn', onclick: unquoteFromSheet }, 'Undo');
+    const sqText = h('blockquote', { class: 'ph-sq-text' }, `\u201c${markedQuote}\u201d`);
+    const syncSqFade = () => {
+      sqText.classList.toggle('is-more', sqText.scrollHeight > sqText.clientHeight + 2 && sqText.scrollTop + sqText.clientHeight < sqText.scrollHeight - 2);
+    };
+    sqText.addEventListener('scroll', syncSqFade, { passive: true });
     const sheetQuote = h('figure', { class: 'ph-sheet-quote', hidden: !quotedOnSheet },
-      h('blockquote', { class: 'ph-sq-text' }, `\u201c${markedQuote}\u201d`),
+      sqText,
       h('div', { class: 'ph-sq-foot' },
         h('figcaption', { class: 'ph-sq-src' }, h('em', null, 'Moby-Dick'), ', Loomings'),
         unquoteBtn,
       ),
     );
-    const editor = h('textarea', { class: 'ph-editor', rows: '9', 'aria-label': 'Write a line', placeholder: '' });
+    const editor = h('textarea', { class: 'ph-editor', rows: '9', 'aria-label': 'Write a line', placeholder: 'Write a line\u2026', 'data-kept': '1' });
     editor.value = draftText;
     editor.addEventListener('input', () => { draftText = editor.value; writeDraft(draftText); errEl.hidden = true; errEl.textContent = ''; syncCue(); });
 
@@ -514,6 +574,7 @@ function engravedStar(name, isLit) {
       carry.hidden = true;
       quoteBtn.classList.add('is-used');
       syncCue();
+      requestAnimationFrame(syncSqFade);
       editor.focus({ preventScroll: true });
       announce('Quoted Moby-Dick onto your page.');
     };
@@ -575,10 +636,23 @@ function engravedStar(name, isLit) {
     syncCue();
     const wrap = h('div', { class: 'ph-station ph-s3' }, desk, cue);
     layer.append(wrap);
+    const sqRo = typeof ResizeObserver === 'function' ? new ResizeObserver(syncSqFade) : null;
+    sqRo?.observe(sqText);
+    window.addEventListener('resize', syncSqFade);
+    cleanupStation = () => { window.removeEventListener('resize', syncSqFade); sqRo?.disconnect(); };
+    if (quotedOnSheet) requestAnimationFrame(syncSqFade);
 
     editor.addEventListener('keydown', (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); finish(); }
       else if (!isMac && e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'q' || e.key === 'Q')) { e.preventDefault(); quoteIntoSheet(); }
+      else if (e.key === 'Tab' && !e.shiftKey && !carry.hidden) { e.preventDefault(); quoteBtn.focus({ preventScroll: true }); }
+    });
+    quoteBtn.addEventListener('keydown', (e) => {
+      if (e.key === 'Tab' && !e.shiftKey) { e.preventDefault(); continueBtn.focus({ preventScroll: true }); }
+      else if (e.key === 'Tab' && e.shiftKey) { e.preventDefault(); editor.focus({ preventScroll: true }); }
+    });
+    continueBtn.addEventListener('keydown', (e) => {
+      if (e.key === 'Tab' && e.shiftKey && !carry.hidden) { e.preventDefault(); quoteBtn.focus({ preventScroll: true }); }
     });
     keyHandler = (e) => {
       if (saving) return true;

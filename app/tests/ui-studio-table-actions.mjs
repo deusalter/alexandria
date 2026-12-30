@@ -39,13 +39,14 @@ await check('Notes link without folder opens folder chooser leaf with New folder
   await a.api('PUT', `/api/manuscripts/${t.MS}/belongs`, { showFirst: true });
 
   const p = await openTable(a);
+  const inRail = await nav.isRailOpen(p);
+  const notesSel = inRail ? '#rail-here.is-studio .rh-studio-notes' : '.tb-way-notes';
   // Wait for initial notes check to finish so Notes knows no folder is attached yet
   await p.waitForSelector('.tb-way-notes', { state: 'attached' });
-  const inRail = await nav.isRailOpen(p);
-  const notesBtn = inRail ? '#rail-here .rh-studio-notes' : '.tb-way-notes';
-  await p.click(notesBtn);
+  await p.waitForSelector(notesSel);
+  await p.click(notesSel);
   await p.waitForSelector('.tb-notes-leaf:not([hidden]) .tb-notes-leaf-item');
-  equal(await p.getAttribute(notesBtn, 'aria-expanded'), 'true', 'Notes button reports expanded while leaf is open');
+  equal(await p.getAttribute(notesSel, 'aria-expanded'), 'true', 'Notes button reports expanded while leaf is open');
   ok((await p.locator('.tb-notes-leaf-item').first().textContent()).includes('Harbour Notes'), 'lists existing archive folder');
 
   // Create and attach a brand-new folder without inventing any note file
@@ -289,6 +290,158 @@ await check('dashboard plan card closes and keeps changes on a press beside, whi
   await p.waitForSelector('.tb-plan-conflict');
   await p.mouse.click(headBox.x + headBox.width / 2, headBox.y + headBox.height / 2);
   equal(await p.locator('.tb-plan-conflict').count(), 1, 'pressing beside does not dismiss an unresolved 409 conflict');
+  await p.close();
+});
+
+await check('Notes chooser opened from the left bar anchors beside the bar instead of floating detached over the manuscript', async () => {
+  const a = await t.archive({
+    title: 'The Salt Clock',
+    chapters: [{ n: 1, title: 'Low Water', text: 'Maren stood by the pilings.' }],
+  });
+  writeFile(a.dir, 'memory/notes/plot/Act One.md', '# Act One\nNotes.\n');
+  await a.api('GET', '/api/notes/tree?sync=1');
+
+  const p = t.watch(await (await t.context()).newPage());
+  await p.setViewportSize({ width: 1920, height: 1080 });
+  await p.goto(`${a.base}/ui/index.html?theme=proof&light=night&nohint&nav=left#studio/${t.MS}/table`, { timeout: 45000 });
+  await p.waitForSelector('.tb-way-notes', { state: 'attached' });
+  await p.waitForSelector('#rail-here.is-studio .rh-studio-notes');
+  await p.click('#rail-here.is-studio .rh-studio-notes');
+  await p.waitForSelector('.tb-notes-leaf:not([hidden]) .tb-notes-leaf-item');
+
+  const box = await p.evaluate(() => {
+    const head = document.getElementById('head').getBoundingClientRect();
+    const btn = document.querySelector('#rail-here.is-studio .rh-studio-notes').getBoundingClientRect();
+    const leaf = document.querySelector('.tb-notes-leaf').getBoundingClientRect();
+    return { headRight: head.right, btnTop: btn.top, leafLeft: leaf.left, leafTop: leaf.top, leafRight: leaf.right, leafBottom: leaf.bottom, vw: innerWidth, vh: innerHeight };
+  });
+  ok(Math.abs(box.leafLeft - (box.headRight + 8)) <= 4, `chooser not beside left rail: ${JSON.stringify(box)}`);
+  ok(Math.abs(box.leafTop - box.btnTop) <= 180, `chooser vertically detached from Notes button: ${JSON.stringify(box)}`);
+  ok(box.leafRight <= box.vw - 8 && box.leafBottom <= box.vh - 8 && box.leafTop >= 8, `chooser clipped outside viewport: ${JSON.stringify(box)}`);
+
+  await p.click('.tb-notes-leaf-item');
+  await p.waitForSelector('.tb-notes-leaf', { state: 'hidden' });
+  equal(await p.evaluate(() => document.querySelector('.tb-notes-leaf')?.style.position || ''), '', 'inline fixed positioning cleared on close');
+  await p.close();
+});
+
+await check('existing draft chapters offer Plan with a roomy non-overlapping editor and Done button, and Proof marks are corner ticks', async () => {
+  const chapters = Array.from({ length: 8 }, (_, i) => ({
+    n: i + 1,
+    title: `Chapter ${i + 1}`,
+    text: `Chapter ${i + 1} already has drafted prose on the page.`,
+  }));
+  const a = await t.archive({ title: 'The Salt Clock', chapters });
+
+  const p = t.watch(await (await t.context()).newPage());
+  await p.setViewportSize({ width: 1920, height: 1080 });
+  await p.goto(`${a.base}/ui/index.html?theme=proof&light=night&nohint&nav=left#studio/${t.MS}/table`, { timeout: 45000 });
+  await p.waitForSelector('.tb-open-sheet.can-plan .tb-open-plan-add');
+
+  // Proof's decorative mark on draft cards is a corner tick, not a pseudo-element '+' cross
+  const proofMark = await p.evaluate(() => {
+    const m = document.querySelector('.tb-sheet.form-draft .tb-reg.is-sheet');
+    if (!m) return null;
+    const cs = getComputedStyle(m);
+    const bef = getComputedStyle(m, '::before').content;
+    const aft = getComputedStyle(m, '::after').content;
+    return { pointer: cs.pointerEvents, bef, aft, bt: cs.borderTopStyle, br: cs.borderRightStyle };
+  });
+  ok(proofMark && proofMark.pointer === 'none' && proofMark.bef === 'none' && proofMark.aft === 'none' && proofMark.bt === 'solid' && proofMark.br === 'solid', `Proof mark should be a corner tick: ${JSON.stringify(proofMark)}`);
+
+  // Start a plan on the focal draft chapter that already has prose
+  await p.click('.tb-open-plan-add');
+  await p.waitForSelector('.tb-plan-card.is-editing .tb-slip-editor');
+  const focalBox = await p.evaluate(() => {
+    const card = document.querySelector('.tb-plan-card.is-editing').getBoundingClientRect();
+    const ta = document.querySelector('.tb-plan-card.is-editing .tb-slip-editor').getBoundingClientRect();
+    const sheet = document.querySelector('.tb-open-sheet').getBoundingClientRect();
+    return { cardW: card.width, taH: ta.height, overlap: sheet.right > card.left + 1 };
+  });
+  ok(focalBox.cardW >= 300 && focalBox.taH >= 140 && !focalBox.overlap, `focal plan editor geometry: ${JSON.stringify(focalBox)}`);
+  await p.fill('.tb-plan-card .tb-slip-editor', 'Maren measures the tide against the lower brass pin.');
+  await p.click('.tb-plan-card .tb-plan-done');
+  await p.waitForSelector('.tb-plan-card .tb-card-readonly');
+  ok((await p.locator('.tb-plan-card .tb-card-readonly').textContent()).includes('lower brass pin'), 'Done button saved and closed focal plan');
+
+  // Start a plan on a non-focal spread draft chapter via its Plan button
+  await p.locator('.tb-sheet[data-n="3"]').hover();
+  await p.click('.tb-sheet[data-n="3"] .tb-sheet-plan-add');
+  await p.waitForSelector('.tb-slot[data-n="3"].is-editing-plan .tb-slip-editor');
+  const spreadGeo = await p.evaluate(() => {
+    const ed = document.querySelector('.tb-slot[data-n="3"] .tb-slot-plan-editor').getBoundingClientRect();
+    const ta = document.querySelector('.tb-slot[data-n="3"] .tb-slip-editor').getBoundingClientRect();
+    const others = [...document.querySelectorAll('.tb-sheets .tb-slot:not([data-n="3"])')].map((el) => el.getBoundingClientRect());
+    const overlap = others.some((r) => r.left < ed.right - 1 && r.right > ed.left + 1 && r.top < ed.bottom - 1 && r.bottom > ed.top + 1);
+    return { edW: ed.width, taH: ta.height, overlap };
+  });
+  ok(spreadGeo.edW >= 340 && spreadGeo.taH >= 140 && !spreadGeo.overlap, `spread plan editor must be roomy and never overlap other cards: ${JSON.stringify(spreadGeo)}`);
+  await p.fill('.tb-slot[data-n="3"] .tb-slip-editor', 'The council convenes while the weir gate is jammed.');
+  await p.click('.tb-slot[data-n="3"] .tb-plan-done');
+  await p.waitForSelector('.tb-slot[data-n="3"] .tb-slip-editor', { state: 'detached' });
+  await p.waitForSelector('.tb-slot[data-n="3"] .tb-sheet-slip');
+  ok((await p.locator('.tb-slot[data-n="3"] .tb-sheet-slip').textContent()).includes('weir gate is jammed'), 'Done button saved spread plan and attached slip');
+  await p.close();
+});
+
+await check('dashboard: status without Step back omits "null", Enter on a part tab keeps focus, double-pressing + New chapter adds one, and typing a letter goes on in the chapter', async () => {
+  const a = await t.archive({
+    title: 'The Salt Assize',
+    parts: [{ n: 1, title: 'Part I · Ebb' }, { n: 2, title: 'Part II · Flood' }],
+    chapters: [
+      { n: 1, part: 1, title: 'White Ground', text: 'Ines knelt beside the outer stake.' },
+      { n: 2, part: 2, title: 'The Salt Tally', text: 'Hale lifted the third sluice before noon.' },
+    ],
+  });
+  const p = await openTable(a);
+
+  // 1. Enter on a part tab switches parts AND keeps keyboard focus on that tab
+  const part1Tab = p.locator('.tb-part-tab', { hasText: 'Part I · Ebb' });
+  await part1Tab.focus();
+  await p.keyboard.press('Enter');
+  await p.waitForSelector('.tb-sheet[data-n="1"]');
+  const focusedTab = await p.evaluate(() => ({
+    isTab: document.activeElement?.classList.contains('tb-part-tab'),
+    selected: document.activeElement?.getAttribute('aria-selected'),
+    text: document.activeElement?.textContent || '',
+  }));
+  equal(focusedTab.isTab, true, 'Enter on a part tab keeps focus on the part tab');
+  equal(focusedTab.selected, 'true', 'Focused part tab is selected');
+  ok(focusedTab.text.includes('Part I · Ebb'), 'Focus stayed on Part I tab');
+
+  // 2. Double-pressing + New chapter adds only ONE chapter, even when the PUT is delayed
+  let putCount = 0;
+  await p.route(`**/api/manuscripts/${t.MS}/draft`, async (route) => {
+    if (route.request().method() === 'PUT') {
+      putCount++;
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    await route.continue();
+  });
+  const addBtn = p.locator('.tb-add-chapter');
+  await addBtn.dblclick();
+  await p.waitForFunction(() => document.querySelectorAll('.tb-sheet').length >= 2);
+  await p.waitForTimeout(300);
+  await p.unroute(`**/api/manuscripts/${t.MS}/draft`);
+  equal(putCount, 1, 'double-pressing + New chapter sends only one PUT');
+  equal(a.meta().chapters.length, 3, 'double-pressing + New chapter adds only one chapter');
+
+  // 3. Status message without Step back never appends the literal word "null"
+  await p.route(`**/api/manuscripts/${t.MS}/draft`, (route) => (route.request().method() === 'PUT' ? route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Disk full.' }) }) : route.continue()));
+  await p.click('.tb-add-chapter');
+  await p.waitForSelector('.tb-status:not([hidden])');
+  const statusText = await p.locator('.tb-status').textContent();
+  await p.unroute(`**/api/manuscripts/${t.MS}/draft`);
+  ok(!statusText.includes('null'), `status without Step back must not contain "null" (got "${statusText}")`);
+
+  // 4. Typing a letter on the dashboard goes on in the open chapter (including fast follow-up letters like "t")
+  await p.locator('.tb-title-text').click();
+  await p.keyboard.press('S');
+  await p.keyboard.press('t');
+  await p.waitForSelector('.writing-page .cm-content');
+  await p.waitForFunction(() => (window.AX?.state?.page?.view?.state?.doc?.toString() || '').includes('noon.St'));
+  const doc = await p.evaluate(() => window.AX.state.page.view.state.doc.toString());
+  ok(doc.includes('before noon.St'), 'typing letters on the dashboard opens the chapter and appends them');
   await p.close();
 });
 

@@ -28,9 +28,12 @@ const ONEDRIVE_HOST_CONFLICT_RE = /^(.+?)-((?:DESKTOP|LAPTOP|WIN)-[A-Z0-9]{4,16}
 // What Windows itself calls a computer. A name that somebody gave one (`Guide-LAPTOP-GAMING.md`) may be a title too,
 // so any other is ambiguous.
 const ONEDRIVE_WINDOWS_CONFLICT_RE = /^(.+?)-(DESKTOP-[A-Z0-9]{7}|LAPTOP-[A-Z0-9]{8}|WIN-[A-Z0-9]{11})(\.[^.]+)?$/;
-// The model of a Mac is also a word in titles (`Setup-iMac.md` beside `Setup.md`), so it is ambiguous.
+// A named Mac hostname (`<Owner>-MacBook-Pro`, `<Owner>'s-MacBook-Air`, `<Name>-Mac-Studio`), as macOS sets by default.
+const ONEDRIVE_NAMED_MAC_CONFLICT_RE =
+  /^(.+)-([A-Za-z0-9][A-Za-z0-9'’_.]{0,30}-(?:MacBook(?:-?(?:Pro|Air))?|iMac(?:-?Pro)?|Mac-?(?:Mini|Studio|Pro))(?:-?\d{1,2})?)(\.[^.]+)?$/;
+// The model of a Mac is also a word in titles (`Setup-iMac.md` beside `Setup.md`), so bare model names are ambiguous.
 const ONEDRIVE_MAC_CONFLICT_RE =
-  /^(.+?)-((?:MacBook(?:-?(?:Pro|Air))?|iMac(?:-?Pro)?|Mac-?(?:Mini|Studio|Pro))(?:\d{0,2})?)(\.[^.]+)?$/;
+  /^(.+?)-((?:MacBook(?:-?(?:Pro|Air))?|iMac(?:-?Pro)?|Mac-?(?:Mini|Studio|Pro))(?:-?\d{1,2})?)(\.[^.]+)?$/;
 const ONEDRIVE_COPY_CONFLICT_RE = /^(.+?) - Copy(?: \((\d+)\))?(\.[^.]+)?$/i;
 const ONEDRIVE_PAREN_CONFLICT_RE = /^(.+?) \((\d{1,2})\)(\.[^.]+)?$/;
 const ICLOUD_CONFLICT_RE = /^(.+?) ([2-9]|[1-9]\d)(\.[^.]+)?$/;
@@ -165,6 +168,7 @@ export function originalNameOf(fileName) {
     [ALEXANDRIA_CONFLICT_RE, 5],
     [GIT_TOOL_CONFLICT_RE, 6],
     [ONEDRIVE_HOST_CONFLICT_RE, 3],
+    [ONEDRIVE_NAMED_MAC_CONFLICT_RE, 3],
     [ONEDRIVE_MAC_CONFLICT_RE, 3],
   ]) {
     const m = re.exec(base);
@@ -186,7 +190,7 @@ export function originalNameOf(fileName) {
  * Returns `null` for ordinary files, or:
  * `{ provider, originalName, matchedSibling, device, timestamp, detail, unambiguous }`
  */
-export function parseConflictFilename(fileName, siblingNames = null, { allowAmbiguous = false, anyStem = false } = {}) {
+export function parseConflictFilename(fileName, siblingNames = null, { allowAmbiguous = false, anyStem = false, knownHosts = null } = {}) {
   const base = path.posix.basename(String(fileName || '').replace(/\\/g, '/'));
   if (!base || base.startsWith('.')) return null;
 
@@ -285,10 +289,26 @@ export function parseConflictFilename(fileName, siblingNames = null, { allowAmbi
   // are never mistaken for conflict copies.
   if (!siblingNames) return null;
 
-  // 5a. Strict OneDrive hostname suffix: `<stem>-DESKTOP-XXXXXXX<ext>`; any other computer's name, and a Mac's
-  // `<stem>-MacBook-Pro<ext>`, in structured archive directories only
-  m = ONEDRIVE_WINDOWS_CONFLICT_RE.exec(base) || (allowAmbiguous ? ONEDRIVE_HOST_CONFLICT_RE.exec(base) || ONEDRIVE_MAC_CONFLICT_RE.exec(base) : null);
-  if (m) {
+  // 5a. OneDrive hostname suffix:
+  // - Standard Windows maker names (`DESKTOP-XXXXXXX`, `LAPTOP-XXXXXXXX`, `WIN-XXXXXXXXXXX`) match beside a sibling anywhere.
+  // - Custom computer names match ONLY when that computer is known here (`knownHosts`: this machine's hostname,
+  //   `.alexandria/peers/`, or `history/days/`), so endings like `-DRAFT`, `-VIII`, `-OLD`, `-FINAL`, `-MACBOOK`
+  //   (without a peer of that name) are never mistaken for conflict copies.
+  // - Named Mac (`<Name>-MacBook-Pro`) and bare Mac model names require `allowAmbiguous: true`
+  //   (structured dirs, or known-host / strict body-likeness checks in `memory/notes/`).
+  const oneDrivePatterns = [
+    [ONEDRIVE_WINDOWS_CONFLICT_RE, true],
+    ...(allowAmbiguous
+      ? [
+          [ONEDRIVE_NAMED_MAC_CONFLICT_RE, false],
+          [ONEDRIVE_HOST_CONFLICT_RE, false],
+          [ONEDRIVE_MAC_CONFLICT_RE, false],
+        ]
+      : []),
+  ];
+  for (const [re, unambiguous] of oneDrivePatterns) {
+    m = re.exec(base);
+    if (!m) continue;
     const candidate = `${m[1]}${m[3] || ''}`;
     const sib = findSibling(candidate);
     if (sib && canonicalPathKey(sib) !== canonicalPathKey(base)) {
@@ -298,9 +318,35 @@ export function parseConflictFilename(fileName, siblingNames = null, { allowAmbi
         matchedSibling: sib,
         device: m[2],
         timestamp: null,
-        unambiguous: ONEDRIVE_WINDOWS_CONFLICT_RE.test(base),
+        unambiguous,
         detail: `OneDrive conflict copy from ${m[2]}`,
       };
+    }
+  }
+
+  if (knownHosts && knownHosts.size > 0) {
+    const ext = path.posix.extname(base);
+    const stem = ext ? base.slice(0, -ext.length) : base;
+    for (let idx = stem.lastIndexOf('-'); idx > 0; idx = stem.lastIndexOf('-', idx - 1)) {
+      const prefix = stem.slice(0, idx);
+      const suffix = stem.slice(idx + 1);
+      if (!suffix || suffix.length < 2) continue;
+      const norm = suffix.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+      if (!norm || !knownHosts.has(norm)) continue;
+      const candidate = `${prefix}${ext}`;
+      const sib = findSibling(candidate);
+      if (sib && canonicalPathKey(sib) !== canonicalPathKey(base)) {
+        return {
+          provider: 'onedrive',
+          originalName: sib,
+          matchedSibling: sib,
+          device: suffix,
+          timestamp: null,
+          unambiguous: false,
+          knownHost: true,
+          detail: `OneDrive conflict copy from ${suffix}`,
+        };
+      }
     }
   }
 
@@ -363,6 +409,199 @@ export function parseConflictFilename(fileName, siblingNames = null, { allowAmbi
   }
 
   return null;
+}
+
+/**
+ * Strip one conflict suffix from `base` without requiring the stripped name to exist on disk yet.
+ * Returns `{ candidate, provider, device, timestamp, unambiguous, knownHost, detail }` or `null`.
+ */
+function stripOneConflictSuffix(base, { allowAmbiguous = false, anyStem = false, knownHosts = null } = {}) {
+  if (!base || base.startsWith('.')) return null;
+
+  let m = SYNCTHING_CONFLICT_RE.exec(base);
+  if (m) {
+    const device = m[4] || null;
+    const timestamp = formatCompactTimestamp(m[2], m[3]);
+    return {
+      candidate: `${m[1]}${m[5] || ''}`,
+      provider: 'syncthing',
+      device,
+      timestamp,
+      unambiguous: true,
+      detail: device ? `Syncthing conflict copy from ${device}` : 'Syncthing conflict copy',
+    };
+  }
+  m = DROPBOX_CONFLICT_RE.exec(base);
+  if (m) {
+    const device = m[2] || null;
+    const timestamp = m[3] || null;
+    return {
+      candidate: `${m[1]}${m[5] || ''}`,
+      provider: 'dropbox',
+      device,
+      timestamp,
+      unambiguous: true,
+      detail: device ? `Dropbox conflict copy (${device}, ${timestamp})` : `Dropbox conflict copy (${timestamp})`,
+    };
+  }
+  m = ALEXANDRIA_CONFLICT_RE.exec(base);
+  if (m) {
+    const device = m[4] || null;
+    const timestamp = formatCompactTimestamp(m[2], m[3]);
+    return {
+      candidate: `${m[1]}${m[5] || ''}`,
+      provider: 'alexandria',
+      device,
+      timestamp,
+      unambiguous: true,
+      detail: device ? `Saved conflict copy (${device})` : 'Saved conflict copy',
+    };
+  }
+  m = GIT_TOOL_CONFLICT_RE.exec(base);
+  if (m) {
+    const role = m[2] || m[4];
+    return {
+      candidate: `${m[1]}${m[6] || ''}`,
+      provider: 'git',
+      device: role,
+      timestamp: null,
+      unambiguous: true,
+      detail: `Git ${role.toLowerCase()} conflict copy`,
+    };
+  }
+  m = GIT_ORIG_RE.exec(base);
+  if (m) {
+    return {
+      candidate: m[1],
+      provider: 'git',
+      device: 'orig',
+      timestamp: null,
+      unambiguous: true,
+      detail: 'Git merge backup (.orig)',
+    };
+  }
+
+  const oneDrivePatterns = [
+    [ONEDRIVE_WINDOWS_CONFLICT_RE, true],
+    ...(allowAmbiguous
+      ? [
+          [ONEDRIVE_NAMED_MAC_CONFLICT_RE, false],
+          [ONEDRIVE_HOST_CONFLICT_RE, false],
+          [ONEDRIVE_MAC_CONFLICT_RE, false],
+        ]
+      : []),
+  ];
+  for (const [re, unambiguous] of oneDrivePatterns) {
+    m = re.exec(base);
+    if (!m) continue;
+    return {
+      candidate: `${m[1]}${m[3] || ''}`,
+      provider: 'onedrive',
+      device: m[2],
+      timestamp: null,
+      unambiguous,
+      detail: `OneDrive conflict copy from ${m[2]}`,
+    };
+  }
+
+  if (knownHosts && knownHosts.size > 0) {
+    const ext = path.posix.extname(base);
+    const stem = ext ? base.slice(0, -ext.length) : base;
+    for (let idx = stem.lastIndexOf('-'); idx > 0; idx = stem.lastIndexOf('-', idx - 1)) {
+      const prefix = stem.slice(0, idx);
+      const suffix = stem.slice(idx + 1);
+      if (!suffix || suffix.length < 2) continue;
+      const norm = suffix.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+      if (!norm || !knownHosts.has(norm)) continue;
+      return {
+        candidate: `${prefix}${ext}`,
+        provider: 'onedrive',
+        device: suffix,
+        timestamp: null,
+        unambiguous: false,
+        knownHost: true,
+        detail: `OneDrive conflict copy from ${suffix}`,
+      };
+    }
+  }
+
+  if (!allowAmbiguous) return null;
+
+  m = ONEDRIVE_COPY_CONFLICT_RE.exec(base);
+  if (m) {
+    return {
+      candidate: `${m[1]}${m[3] || ''}`,
+      provider: 'onedrive',
+      device: null,
+      timestamp: null,
+      unambiguous: false,
+      detail: 'OneDrive conflict copy',
+    };
+  }
+  m = ONEDRIVE_PAREN_CONFLICT_RE.exec(base);
+  if (m && (anyStem || !GENERIC_NUMBERED_STEM_RE.test(m[1].trim()))) {
+    return {
+      candidate: `${m[1]}${m[3] || ''}`,
+      provider: 'onedrive',
+      device: null,
+      timestamp: null,
+      unambiguous: false,
+      detail: `OneDrive duplicate copy (${m[2]})`,
+    };
+  }
+  m = ICLOUD_CONFLICT_RE.exec(base);
+  if (m && (anyStem || !GENERIC_NUMBERED_STEM_RE.test(m[1].trim()))) {
+    return {
+      candidate: `${m[1]}${m[3] || ''}`,
+      provider: 'icloud',
+      device: null,
+      timestamp: null,
+      unambiguous: false,
+      detail: `iCloud conflict copy (${m[2]})`,
+    };
+  }
+  return null;
+}
+
+/**
+ * Iteratively unwrap chained conflict copy suffixes (e.g. `state-Mac-Mac.json` -> `state.json`,
+ * or `exclusions-Mac-DESKTOP-PC12345.json` -> `exclusions.json`) until the root filename is reached.
+ * Requires the root filename to exist in `siblingNames` unless at least one stripped suffix was unambiguous.
+ */
+export function unwrapConflictFilename(fileName, siblingNames = null, opts = {}) {
+  const base = path.posix.basename(String(fileName || '').replace(/\\/g, '/'));
+  if (!base || base.startsWith('.')) return null;
+
+  let cur = base;
+  let first = null;
+  let anyUnambiguous = false;
+  const seen = new Set([canonicalPathKey(cur)]);
+
+  for (let depth = 0; depth < 12; depth += 1) {
+    const step = stripOneConflictSuffix(cur, opts);
+    if (!step || !step.candidate) break;
+    const key = canonicalPathKey(step.candidate);
+    if (seen.has(key)) break;
+    if (!first) first = step;
+    if (step.unambiguous) anyUnambiguous = true;
+    seen.add(key);
+    cur = step.candidate;
+  }
+
+  if (!first || canonicalPathKey(cur) === canonicalPathKey(base)) return null;
+  const sibMap = siblingNames ? buildSiblingLookup(siblingNames) : null;
+  const sib = sibMap ? (sibMap.get(canonicalPathKey(cur)) || null) : null;
+  if (!sib && !anyUnambiguous) return null;
+  return {
+    provider: first.provider,
+    originalName: sib || cur,
+    matchedSibling: sib,
+    device: first.device,
+    timestamp: first.timestamp,
+    unambiguous: anyUnambiguous,
+    ...(first.knownHost ? { knownHost: true } : {}),
+    detail: first.detail,
+  };
 }
 
 /**
