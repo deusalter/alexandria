@@ -359,6 +359,35 @@ export function reconcileOrderForUndo(prevOrder, liveParts, liveChapters) {
 }
 
 let pendingTyping = null;
+let typingTimer = 0;
+let capturingTyping = false;
+
+function onPendingKey(e) {
+  if (!pendingTyping) { stopTypingCapture(); return; }
+  if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+  const t = e.target;
+  if (t?.closest?.('#head, #hand, #finder, .dlg, input, textarea, select, [contenteditable]')) return;
+  if (e.key === 'Backspace') {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    pendingTyping.text = pendingTyping.text.slice(0, -1);
+    return;
+  }
+  if (e.key.length === 1) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    pendingTyping.text += e.key;
+  }
+}
+
+function stopTypingCapture() {
+  clearTimeout(typingTimer);
+  typingTimer = 0;
+  if (capturingTyping && typeof document !== 'undefined') {
+    document.removeEventListener('keydown', onPendingKey, true);
+    capturingTyping = false;
+  }
+}
 
 export function queueTableTyping(msId, n, ch) {
   if (pendingTyping && pendingTyping.msId === msId && pendingTyping.n === Number(n)) {
@@ -366,24 +395,29 @@ export function queueTableTyping(msId, n, ch) {
   } else {
     pendingTyping = { msId, n: Number(n), text: ch };
   }
+  if (!capturingTyping && typeof document !== 'undefined') {
+    document.addEventListener('keydown', onPendingKey, true);
+    capturingTyping = true;
+  }
+  clearTimeout(typingTimer);
+  typingTimer = setTimeout(clearTableTyping, 6000);
 }
 
 export function clearTableTyping() {
   pendingTyping = null;
+  stopTypingCapture();
 }
 
 export const hasTableTyping = () => Boolean(pendingTyping);
 
 export function consumeTableTyping(view, msId, currentN) {
   if (!pendingTyping || !view) return false;
-  if (pendingTyping.msId !== msId || (currentN != null && Number(currentN) !== pendingTyping.n)) {
-    pendingTyping = null;
-    return false;
-  }
-  const { text } = pendingTyping;
-  pendingTyping = null;
+  const held = pendingTyping;
+  clearTableTyping();
+  if (held.msId !== msId || (currentN != null && Number(currentN) !== held.n)) return false;
+  if (!held.text) { view.focus(); return true; }
   const pos = view.state.selection.main.head;
-  view.dispatch({ changes: { from: pos, to: pos, insert: text }, selection: { anchor: pos + text.length }, userEvent: 'input.type' });
+  view.dispatch({ changes: { from: pos, to: pos, insert: held.text }, selection: { anchor: pos + held.text.length }, userEvent: 'input.type' });
   view.focus();
   return true;
 }
