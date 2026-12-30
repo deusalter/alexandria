@@ -863,6 +863,7 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
   }
 
   let next = null; // where to begin in a page that was written for you, while it is as it was written
+  const pendingMarks = [];
 
   paint();
   return {
@@ -914,108 +915,191 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
       copy.remove();
       return { box, lines };
     },
-    /** Captures the current editing position before an async upload so text typed meanwhile is never lost. */
+    /** Captures the current editing paragraph before an async upload so text typed meanwhile is never lost or split. */
     mark() {
-      if (!open || bare()) return null;
+      if (!open) return null;
       const box = open.box;
+      const val = box.value;
+      const caret = box.selectionStart;
+      const pStart = val.lastIndexOf('\n\n', Math.max(0, caret - 1));
+      const pEnd = val.indexOf('\n\n', caret);
+      const paraStart = pStart < 0 ? 0 : pStart + 2;
+      const paraEnd = pEnd < 0 ? val.length : pEnd;
+      const blockIdx = Math.max(0, blocks.findLastIndex(b => b.start <= open.start));
       const anchor = {
         box,
         cell: Boolean(open.cell),
-        from: box.selectionStart,
-        to: box.selectionEnd,
-        srcFrom: open.start + box.selectionStart,
-        srcTo: open.start + box.selectionEnd,
-        snapValue: box.value,
-        prevLen: box.value.length,
+        bare: bare(),
+        at: caret,
+        blockText: open.cell ? open.block : val.slice(paraStart, paraEnd),
+        blockIdxFromEnd: Math.max(0, blocks.length - 1 - blockIdx),
+        snapValue: val,
         moved: false,
+        shiftedTo: null,
       };
       const onInput = () => {
-        const curLen = box.value.length;
-        const delta = curLen - anchor.prevLen;
-        anchor.prevLen = curLen;
         anchor.moved = true;
-        const caret = box.selectionStart;
-        const editPos = delta >= 0 ? caret - delta : caret;
-        if (editPos < anchor.from) {
-          anchor.from = Math.max(0, anchor.from + delta);
-          anchor.to = Math.max(anchor.from, anchor.to + delta);
-        } else if (editPos < anchor.to) {
-          anchor.to = Math.max(anchor.from, anchor.to + delta);
-        }
       };
       box.addEventListener('input', onInput);
-      anchor.release = () => box.removeEventListener('input', onInput);
+      pendingMarks.push(anchor);
+      anchor.release = () => {
+        box.removeEventListener('input', onInput);
+        const idx = pendingMarks.indexOf(anchor);
+        if (idx >= 0) pendingMarks.splice(idx, 1);
+      };
       return anchor;
     },
-    /** Inserts a dropped or pasted snippet (such as `![[picture.png]]`) as one undoable step. */
-    insert(snippet, { mode = 'drop', afterIndex = null, anchor = null } = {}) {
+    /** Inserts a dropped or pasted snippet (such as `![[picture.png]]`) as one undoable step without ever splitting words. */
+    insert(snippet, { mode = 'drop', afterIndex = null, anchor = null, quiet = false } = {}) {
       anchor?.release?.();
+      const paragraphEnd = (text, pos) => {
+        const clamped = Math.max(0, Math.min(pos, text.length));
+        const nextBlank = text.indexOf('\n\n', clamped);
+        return nextBlank < 0 ? text.length : nextBlank;
+      };
+      const applyInBox = (box, ins, at, nextStart, nextEnd) => {
+        if (document.activeElement === box) {
+          put(box, ins, at, at);
+          box.setSelectionRange(nextStart, nextEnd);
+        } else {
+          box.setRangeText(ins, at, at, 'end');
+          box.setSelectionRange(nextStart, nextEnd);
+          box.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        seeCaret(box);
+      };
+      const resolveClosedAnchorPos = a => {
+        if (a.bare) return src.length;
+        if (a.blockText && a.blockText.trim()) {
+          const matches = blocks.filter(b => src.slice(b.start, b.end).includes(a.blockText));
+          if (matches.length === 1) return matches[0].end;
+        }
+        if (!blocks.length) return src.length;
+        const idx = Math.max(0, Math.min(blocks.length - 1, blocks.length - 1 - (a.blockIdxFromEnd || 0)));
+        return blocks[idx].end;
+      };
+
+      // Quiet late arrival after navigating back to the note: never steal focus, never split a word, never touch the caret.
+      if (quiet) {
+        if (open && !open.cell && open.end >= src.length) {
+          const box = open.box;
+          const curStart = box.selectionStart;
+          const curEnd = box.selectionEnd;
+          const at = box.value.length;
+          const lead = !box.value ? '' : box.value.endsWith('\n\n') ? '' : box.value.endsWith('\n') ? '\n' : '\n\n';
+          const isBare = bare();
+          const ins = lead + snippet + (isBare ? '\n\n' : '');
+          applyInBox(box, ins, at, isBare ? at + ins.length : curStart, isBare ? at + ins.length : curEnd);
+          return;
+        }
+        if (open && !bare()) {
+          const head = src;
+          const lead = !head ? '' : head.endsWith('\n\n') ? '' : head.endsWith('\n') ? '\n' : '\n\n';
+          remember();
+          say(head + lead + snippet);
+          paint();
+          change();
+          return;
+        }
+        close();
+        remember();
+        const lead = !src ? '' : src.endsWith('\n\n') ? '' : src.endsWith('\n') ? '\n' : '\n\n';
+        say(src + lead + snippet);
+        paint();
+        change();
+        return;
+      }
+
+      // Same writing field is still open (including empty "Write at the end", empty note, or new note).
       if (anchor && open && open.box === anchor.box) {
         const box = open.box;
         const curStart = box.selectionStart;
         const curEnd = box.selectionEnd;
-        const from = Math.max(0, Math.min(anchor.from, box.value.length));
-        const to = Math.max(from, Math.min(anchor.to, box.value.length));
-        const sameCaret = !anchor.moved && box.value === anchor.snapValue && curStart === anchor.from && curEnd === anchor.to;
-        const applyInBox = (ins, nextStart, nextEnd) => {
-          if (document.activeElement === box) {
-            put(box, ins, from, to);
-            box.setSelectionRange(nextStart, nextEnd);
-          } else {
-            box.setRangeText(ins, from, to, 'end');
-            box.setSelectionRange(nextStart, nextEnd);
-            box.dispatchEvent(new Event('input', { bubbles: true }));
-          }
-          seeCaret(box);
-        };
+        const refAt = anchor.shiftedTo != null ? Math.min(anchor.shiftedTo, box.value.length) : Math.min(anchor.at, box.value.length);
+        const still = !anchor.moved && box.value === anchor.snapValue && curStart === refAt && curEnd === refAt;
+
         if (anchor.cell || open.cell) {
           const inline = snippet.replace(/\n+/g, ' ');
-          const shift = inline.length - (to - from);
-          const nextStart = sameCaret ? from + inline.length : curStart >= to ? curStart + shift : curStart;
-          const nextEnd = sameCaret ? from + inline.length : curEnd >= to ? curEnd + shift : curEnd;
-          applyInBox(inline, nextStart, nextEnd);
+          const at = still ? refAt : box.value.length;
+          const nextStart = still ? at + inline.length : curStart > at ? curStart + inline.length : curStart;
+          const nextEnd = still ? at + inline.length : curEnd > at ? curEnd + inline.length : curEnd;
+          applyInBox(box, inline, at, nextStart, nextEnd);
+          for (const m of pendingMarks) {
+            if (m.box === box) {
+              m.shiftedTo = at + inline.length;
+              if (still) { m.snapValue = box.value; m.moved = false; }
+            }
+          }
           return;
         }
-        const head = box.value.slice(0, from);
-        const tail = box.value.slice(to);
+
+        const at =
+          anchor.shiftedTo != null
+            ? Math.min(anchor.shiftedTo, box.value.length)
+            : box.value === ''
+              ? 0
+              : paragraphEnd(box.value, anchor.at);
+        const head = box.value.slice(0, at);
+        const tail = box.value.slice(at);
         const lead = !head ? '' : head.endsWith('\n\n') ? '' : head.endsWith('\n') ? '\n' : '\n\n';
-        const trail = tail
-          ? (tail.startsWith('\n\n') ? '' : tail.startsWith('\n') ? '\n' : '\n\n')
-          : '\n\n';
+        const trail = still
+          ? (tail ? (tail.startsWith('\n\n') ? '' : tail.startsWith('\n') ? '\n' : '\n\n') : '\n\n')
+          : (!tail ? '' : tail.startsWith('\n\n') ? '' : tail.startsWith('\n') ? '\n' : '\n\n');
         const ins = lead + snippet + trail;
-        const shift = ins.length - (to - from);
-        const nextStart = sameCaret ? from + ins.length : curStart >= to ? curStart + shift : curStart;
-        const nextEnd = sameCaret ? from + ins.length : curEnd >= to ? curEnd + shift : curEnd;
-        applyInBox(ins, nextStart, nextEnd);
+        const nextStart = still ? at + ins.length : curStart > at ? curStart + ins.length : curStart;
+        const nextEnd = still ? at + ins.length : curEnd > at ? curEnd + ins.length : curEnd;
+        applyInBox(box, ins, at, nextStart, nextEnd);
+        for (const m of pendingMarks) {
+          if (m.box === box) {
+            m.shiftedTo = at + ins.length;
+            if (still) {
+              m.snapValue = box.value;
+              m.moved = false;
+            }
+          }
+        }
         return;
       }
+
       if (mode === 'paste' && open?.cell) {
         const inline = snippet.replace(/\n+/g, ' ');
-        put(open.box, inline, open.box.selectionStart, open.box.selectionEnd);
+        const at = open.box.value.length;
+        applyInBox(open.box, inline, at, at + inline.length, at + inline.length);
         return;
       }
-      if (mode === 'paste' && open && !open.cell && !bare()) {
+
+      if (mode === 'paste' && open && !open.cell) {
         const box = open.box;
-        const from = box.selectionStart;
-        const to = box.selectionEnd;
-        const head = box.value.slice(0, from);
-        const tail = box.value.slice(to);
+        const at = box.value === '' ? 0 : paragraphEnd(box.value, box.selectionStart);
+        const head = box.value.slice(0, at);
+        const tail = box.value.slice(at);
         const lead = !head ? '' : head.endsWith('\n\n') ? '' : head.endsWith('\n') ? '\n' : '\n\n';
-        const trail = tail
-          ? (tail.startsWith('\n\n') ? '' : tail.startsWith('\n') ? '\n' : '\n\n')
-          : '\n\n';
+        const trail = tail ? (tail.startsWith('\n\n') ? '' : tail.startsWith('\n') ? '\n' : '\n\n') : '\n\n';
         const ins = lead + snippet + trail;
-        put(box, ins, from, to);
-        box.setSelectionRange(from + ins.length, from + ins.length);
-        seeCaret(box);
+        applyInBox(box, ins, at, at + ins.length, at + ins.length);
         return;
       }
-      // Inserting into a closed page (or after the original block closed during a slow upload).
+
+      // Dropping a picture onto the paragraph currently being edited: always land after the paragraph, never splitting a word.
+      if (mode === 'drop' && afterIndex === 'open' && open && !open.cell) {
+        const box = open.box;
+        const curStart = box.selectionStart;
+        const curEnd = box.selectionEnd;
+        const at = box.value.length;
+        const atEndOfBox = curStart === at && curEnd === at;
+        const lead = !box.value ? '' : box.value.endsWith('\n\n') ? '' : box.value.endsWith('\n') ? '\n' : '\n\n';
+        const ins = lead + snippet + (atEndOfBox ? '\n\n' : '');
+        const nextStart = atEndOfBox ? at + ins.length : curStart;
+        const nextEnd = atEndOfBox ? at + ins.length : curEnd;
+        applyInBox(box, ins, at, nextStart, nextEnd);
+        return;
+      }
+
+      // Slow upload whose original writing field was already closed (or another block is now open).
       let atFrom, atTo;
       if (anchor) {
-        const pos = Math.max(0, Math.min(anchor.srcFrom, src.length));
+        const pos = resolveClosedAnchorPos(anchor);
         if (open && !bare()) {
-          // Another block is open: update src around it without closing or stealing focus.
           const head = src.slice(0, pos), tail = src.slice(pos);
           const lead = !head ? '' : head.endsWith('\n\n') ? '' : head.endsWith('\n') ? '\n' : '\n\n';
           const trail = !tail ? '' : tail.startsWith('\n\n') ? '' : tail.startsWith('\n') ? '\n' : '\n\n';
@@ -1032,16 +1116,6 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
         }
         close();
         atFrom = atTo = Math.min(pos, src.length);
-      } else if (mode === 'drop' && afterIndex === 'open' && open && !open.cell && !bare()) {
-        const box = open.box;
-        const endPos = box.value.length;
-        const head = box.value;
-        const lead = !head ? '' : head.endsWith('\n\n') ? '' : head.endsWith('\n') ? '\n' : '\n\n';
-        const ins = lead + snippet + '\n\n';
-        put(box, ins, endPos, endPos);
-        box.setSelectionRange(endPos + ins.length, endPos + ins.length);
-        seeCaret(box);
-        return;
       } else if (mode === 'drop' && typeof afterIndex === 'number' && blocks[afterIndex]) {
         const pos = moved(blocks[afterIndex].end);
         close();

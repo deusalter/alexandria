@@ -96,7 +96,7 @@ export function attachPictureDrop(scroll, { folder, currentPath, mark, onInserte
       if (mode === 'drop' && files.length) toast('Only pictures can be dropped into a note.');
       return;
     }
-    const anchor = mode === 'paste' || afterIndex === 'open' ? mark?.() : null;
+    const anchor = mode === 'paste' ? mark?.() : null;
     const curFolder = folder() || '';
     const curPath = currentPath();
     queue = queue.then(async () => {

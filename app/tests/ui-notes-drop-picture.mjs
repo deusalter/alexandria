@@ -294,10 +294,207 @@ try {
 
     const disk = await fs.readFile(path.join(notesDir, 'Field', 'Drawings', 'SlowUpload.md'), 'utf8');
     assert.ok(
-      disk.indexOf('Prefix') < disk.indexOf('![[slow-sketch.png]]') &&
-        disk.indexOf('![[slow-sketch.png]]') < disk.indexOf('typed during upload and kept going.'),
-      `picture should land at paste point without breaking typed words, got:\n${disk}`,
+      disk.includes('Prefix typed during upload and kept going.') &&
+        disk.indexOf('Prefix typed during upload and kept going.') < disk.indexOf('![[slow-sketch.png]]'),
+      `late picture should land on its own line after the paragraph without splitting words, got:\n${disk}`,
     );
+
+    assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
+    await ctx.close();
+  });
+
+  await runner.check('pasting into empty places (Write at the end, empty note, new note) keeps the field open for a caption', async () => {
+    await fs.writeFile(path.join(notesDir, 'Field', 'Drawings', 'WithEnd.md'), 'Existing first paragraph.\n', 'utf8');
+    await fs.writeFile(path.join(notesDir, 'Field', 'Drawings', 'EmptyNote.md'), '', 'utf8');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    await authenticateContext(ctx, srv);
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+
+    // (a) "Write at the end" on a note with content
+    await page.goto(`${srv.baseUrl}/#human-memory/n/Field/Drawings/WithEnd.md`, { waitUntil: 'domcontentloaded' });
+    await page.locator('.sheet .sheet-end').click();
+    await page.locator('.sheet .md-edit:focus').waitFor({ state: 'visible', timeout: 5000 });
+    await dispatchPaste(page, '.sheet .md-edit', [
+      { name: 'end-pic.png', type: 'image/png', b64: PNG_A.toString('base64') },
+    ]);
+    await page.waitForFunction(() => {
+      const box = document.querySelector('.sheet .md-edit');
+      return box && document.activeElement === box && box.value.includes('![[end-pic.png]]');
+    }, null, { timeout: 5000 });
+    await page.keyboard.type('Caption at the end.');
+    await waitForCondition(async () => {
+      const text = await fs.readFile(path.join(notesDir, 'Field', 'Drawings', 'WithEnd.md'), 'utf8');
+      return text.includes('![[end-pic.png]]') && text.includes('Caption at the end.');
+    }, 10000);
+
+    // (b) Empty note
+    await page.goto(`${srv.baseUrl}/#human-memory/n/Field/Drawings/EmptyNote.md`, { waitUntil: 'domcontentloaded' });
+    await page.locator('.sheet .sheet-end').click();
+    await page.locator('.sheet .md-edit:focus').waitFor({ state: 'visible', timeout: 5000 });
+    await dispatchPaste(page, '.sheet .md-edit', [
+      { name: 'empty-pic.png', type: 'image/png', b64: PNG_A.toString('base64') },
+    ]);
+    await page.waitForFunction(() => {
+      const box = document.querySelector('.sheet .md-edit');
+      return box && document.activeElement === box && box.value.includes('![[empty-pic.png]]');
+    }, null, { timeout: 5000 });
+    await page.keyboard.type('Caption in empty note.');
+    await waitForCondition(async () => {
+      const text = await fs.readFile(path.join(notesDir, 'Field', 'Drawings', 'EmptyNote.md'), 'utf8');
+      return text.includes('![[empty-pic.png]]') && text.includes('Caption in empty note.');
+    }, 10000);
+
+    // (c) Brand-new note (Enter from title -> paste -> type caption)
+    await page.goto(`${srv.baseUrl}/#human-memory/new/Field/Drawings`, { waitUntil: 'domcontentloaded' });
+    await page.locator('textarea.ns-title:focus').waitFor({ state: 'visible', timeout: 5000 });
+    await page.keyboard.type('Fresh Caption Note');
+    await page.keyboard.press('Enter');
+    await page.locator('.sheet .md-edit:focus').waitFor({ state: 'visible', timeout: 5000 });
+    await dispatchPaste(page, '.sheet .md-edit', [
+      { name: 'fresh-pic.png', type: 'image/png', b64: PNG_A.toString('base64') },
+    ]);
+    await page.waitForFunction(() => {
+      const box = document.querySelector('.sheet .md-edit');
+      return box && document.activeElement === box && box.value.includes('![[fresh-pic.png]]');
+    }, null, { timeout: 5000 });
+    await page.keyboard.type('Caption in new note.');
+    await waitForCondition(async () => {
+      const text = await fs.readFile(path.join(notesDir, 'Field', 'Drawings', 'Fresh Caption Note.md'), 'utf8').catch(() => '');
+      return text.includes('![[fresh-pic.png]]') && text.includes('Caption in new note.');
+    }, 10000);
+
+    assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
+    await ctx.close();
+  });
+
+  await runner.check('two pastes keep order, drop on active paragraph never splits words, and slow late arrivals never split earlier words or make (yours) copies', async () => {
+    await fs.writeFile(
+      path.join(notesDir, 'Field', 'Drawings', 'EdgeCases.md'),
+      'Earlier paragraph one.\n\nSecond paragraph two.\n',
+      'utf8',
+    );
+    await fs.writeFile(
+      path.join(notesDir, 'Field', 'Drawings', 'OrderTwo.md'),
+      'Above the pair.\n',
+      'utf8',
+    );
+    await fs.writeFile(
+      path.join(notesDir, 'Field', 'Drawings', 'ReturnBack.md'),
+      'Start of return test.\n',
+      'utf8',
+    );
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    await authenticateContext(ctx, srv);
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+
+    // (a) Two pastes one right after the other keep their exact order (first before second).
+    await page.goto(`${srv.baseUrl}/#human-memory/n/Field/Drawings/OrderTwo.md`, { waitUntil: 'domcontentloaded' });
+    await page.locator('.sheet .md-block').first().click();
+    await page.locator('.sheet .md-edit:focus').waitFor({ state: 'visible', timeout: 5000 });
+    await page.keyboard.press('End');
+    await dispatchPaste(page, '.sheet .md-edit', [
+      { name: 'first-pair.png', type: 'image/png', b64: PNG_A.toString('base64') },
+    ]);
+    await dispatchPaste(page, '.sheet .md-edit', [
+      { name: 'second-pair.png', type: 'image/png', b64: PNG_B.toString('base64') },
+    ]);
+    await page.waitForFunction(() => {
+      const v = document.querySelector('.sheet .md-edit')?.value || '';
+      return v.includes('![[first-pair.png]]') && v.includes('![[second-pair.png]]');
+    }, null, { timeout: 10000 });
+    const pairVal = await page.locator('.sheet .md-edit').inputValue();
+    assert.ok(
+      pairVal.indexOf('![[first-pair.png]]') < pairVal.indexOf('![[second-pair.png]]'),
+      `two pastes came out reversed:\n${pairVal}`,
+    );
+
+    // (b) Drop onto the paragraph you are writing in with caret inside a word -> goes after the paragraph, never splits the word.
+    await page.goto(`${srv.baseUrl}/#human-memory/n/Field/Drawings/EdgeCases.md`, { waitUntil: 'domcontentloaded' });
+    await page.locator('.sheet .md-block', { hasText: 'Second paragraph two.' }).click();
+    await page.locator('.sheet .md-edit:focus').waitFor({ state: 'visible', timeout: 5000 });
+    await page.evaluate(() => {
+      const box = document.querySelector('.sheet .md-edit');
+      box.setSelectionRange(10, 10); // right in the middle of "paragraph"
+    });
+    await dispatchDrop(page, '.sheet .md-edit', [
+      { name: 'drop-after-para.png', type: 'image/png', b64: PNG_A.toString('base64') },
+    ]);
+    await page.waitForFunction(() => {
+      const v = document.querySelector('.sheet .md-edit')?.value || '';
+      return v.includes('![[drop-after-para.png]]');
+    }, null, { timeout: 10000 });
+    const dropVal = await page.locator('.sheet .md-edit').inputValue();
+    assert.ok(dropVal.startsWith('Second paragraph two.\n\n![[drop-after-para.png]]'), `drop split word:\n${dropVal}`);
+
+    // (c) Slow upload: paste in paragraph 2, click earlier paragraph 1, type words, press Esc -> picture lands after paragraph 2, never mid-word in paragraph 1.
+    let releaseSlow;
+    const holdSlow = new Promise(resolve => { releaseSlow = resolve; });
+    let slowStarted;
+    const slowStartedPromise = new Promise(resolve => { slowStarted = resolve; });
+    await page.route('**/api/notes/attachment*late-para*', async route => {
+      slowStarted();
+      await holdSlow;
+      await route.continue();
+    });
+    await dispatchPaste(page, '.sheet .md-edit', [
+      { name: 'late-para.png', type: 'image/png', b64: PNG_A.toString('base64') },
+    ]);
+    await slowStartedPromise;
+    await page.locator('.sheet .md-block', { hasText: 'Earlier paragraph one.' }).click();
+    await page.locator('.sheet .md-edit:focus').waitFor({ state: 'visible', timeout: 5000 });
+    await page.keyboard.press('End');
+    await page.keyboard.type(' Extra sentence added here.');
+    await page.keyboard.press('Escape');
+    releaseSlow();
+    await waitForCondition(async () => {
+      const text = await fs.readFile(path.join(notesDir, 'Field', 'Drawings', 'EdgeCases.md'), 'utf8');
+      return text.includes('![[late-para.png]]');
+    }, 10000);
+    const edgeDisk = await fs.readFile(path.join(notesDir, 'Field', 'Drawings', 'EdgeCases.md'), 'utf8');
+    assert.ok(
+      edgeDisk.includes('Earlier paragraph one. Extra sentence added here.') &&
+        edgeDisk.indexOf('Earlier paragraph one. Extra sentence added here.') < edgeDisk.indexOf('![[late-para.png]]'),
+      `late upload landed inside earlier paragraph:\n${edgeDisk}`,
+    );
+
+    // (d) Leave the note, come back, and type before a slow upload lands -> no "(yours)" copy created; both typed words and picture are saved.
+    let releaseReturn;
+    const holdReturn = new Promise(resolve => { releaseReturn = resolve; });
+    let returnStarted;
+    const returnStartedPromise = new Promise(resolve => { returnStarted = resolve; });
+    await page.route('**/api/notes/attachment*return-pic*', async route => {
+      returnStarted();
+      await holdReturn;
+      await route.continue();
+    });
+    await page.goto(`${srv.baseUrl}/#human-memory/n/Field/Drawings/ReturnBack.md`, { waitUntil: 'domcontentloaded' });
+    await page.locator('.sheet .md-block').first().waitFor({ state: 'visible', timeout: 10000 });
+    await dispatchDrop(page, '.ns', [
+      { name: 'return-pic.png', type: 'image/png', b64: PNG_B.toString('base64') },
+    ]);
+    await returnStartedPromise;
+    await page.evaluate(() => { location.hash = '#human-memory/n/Field/Drawings/Other.md'; });
+    await page.locator('.sheet .md-block', { hasText: 'Another note in the folder.' }).waitFor({ state: 'visible', timeout: 10000 });
+    await page.evaluate(() => { location.hash = '#human-memory/n/Field/Drawings/ReturnBack.md'; });
+    await page.locator('.sheet .md-block', { hasText: 'Start of return test.' }).click();
+    await page.locator('.sheet .md-edit:focus').waitFor({ state: 'visible', timeout: 5000 });
+    await page.keyboard.press('End');
+    await page.keyboard.type(' Typed after returning.');
+    releaseReturn();
+    await waitForCondition(async () => {
+      const text = await fs.readFile(path.join(notesDir, 'Field', 'Drawings', 'ReturnBack.md'), 'utf8');
+      return text.includes('Typed after returning.') && text.includes('![[return-pic.png]]');
+    }, 10000);
+    const allFiles = await fs.readdir(path.join(notesDir, 'Field', 'Drawings'));
+    assert.ok(!allFiles.some(f => f.includes('yours')), `unexpected conflict copy created: ${allFiles.join(', ')}`);
 
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
     await ctx.close();

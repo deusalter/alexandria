@@ -867,6 +867,18 @@ export async function note(P, at) {
     heads = outline(P.col, scroll, body, () => sameName(body.el, P));
   P.unfold = heads.draw;
   P.stop.push(heads.stop);
+  P.acceptPicture = saved => {
+    if (!P.page.isConnected || !saved?.length) return false;
+    n.embeds = [
+      ...(n.embeds || []),
+      ...saved.map(x => ({ raw: '![[' + x.target + ']]', target: x.target, resolvedPath: x.path })),
+    ];
+    body.insert(saved.map(x => `![[${x.target}]]`).join('\n\n'), { quiet: true });
+    forget(P.folder);
+    save();
+    P.redrawColumn?.(true);
+    return true;
+  };
   P.stop.push(attachPictureDrop(scroll, {
     folder: () => P.folder,
     currentPath: () => P.path,
@@ -887,6 +899,12 @@ export async function note(P, at) {
         const targetPath = P.path;
         if (!targetPath) {
           toast('The picture was saved, but the note was left before it was created.', 8000);
+          return;
+        }
+        // If you came back to the same note before the upload finished, hand it to the live editor
+        // instead of writing to disk behind its back (which would trigger a 409 "(yours)" copy).
+        const curOpen = nowOpen();
+        if (curOpen && curOpen !== P && curOpen.path === targetPath && curOpen.acceptPicture?.(saved)) {
           return;
         }
         const { note: latest } = await ask('/api/notes/file', { path: targetPath });
