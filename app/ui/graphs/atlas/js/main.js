@@ -258,6 +258,7 @@ async function begin() {
   // ---------- what stands out ----------
   const lit = new Float32Array(N), litGoal = new Float32Array(N).fill(1), seen = new Float32Array(N).fill(1), marks = new Uint8Array(rows * WIDE * 4);
   const focus = () => (hover >= 0 ? hover : chosenLink >= 0 ? -1 : chosen);
+  let waysLit = edges.length; // how many ways stand out at once: the more, the quieter is each
   function outstanding() {
     const f = focus();
     for (const l of lands) l.lit = false;
@@ -272,6 +273,7 @@ async function begin() {
     else if (hoverLand >= 0 && lands.length > 1) { for (const i of membersOf(hoverLand)) litGoal[i] = 1; for (let k = 0; k < lands.length; k++) for (let a = k; a >= 0; a = lands[a].parent) if (a === hoverLand) lands[k].lit = true; dimGoal = 0.72; }
     else if (litSet) { for (const i of litSet) litGoal[i] = 1; dimGoal = 1; }
     else (dimGoal = 0), litGoal.fill(1);
+    waysLit = f >= 0 && tied[f].length ? tied[f].length : edges.reduce((sum, e) => sum + (litGoal[e.source] && litGoal[e.target] ? 1 : 0), 0);
     sched.wake();
   }
 
@@ -445,7 +447,7 @@ async function begin() {
     for (const l of lands) l.there = back || age < 3 ? (l.own.length ? Math.max(...l.own.slice(0, 40).map(i => seen[i])) : Math.max(0, ...l.kids.map(c => lands[c].there))) : 1;
     if (back || age < 3) for (let k = lands.length - 1; k >= 0; k--) for (const c of lands[k].kids) lands[k].there = Math.max(lands[k].there, lands[c].there);
     const n = near(), f = focus();
-    draw.frame({ at, seen: marks, cam, w: W, h: H, dpr, dim: dimNow, time: clock, focus: f, near: n, any: f >= 0 && !still.matches ? dimNow : 0, many: f >= 0 ? tied[f].length * (look.night ? 1 : 2.5) : 1, thin: clamp(0.55 + cam.k * 0.5, 0.6, 1.25) });
+    draw.frame({ at, seen: marks, cam, w: W, h: H, dpr, dim: dimNow, time: clock, focus: f, near: n, any: f >= 0 && !still.matches ? dimNow : 0, many: waysLit * (look.night ? 1 : 2.5), thin: clamp(0.55 + cam.k * 0.5, 0.6, 1.25) });
     titlesMove = names.frame({ at, cam, near: n, lit, seen, dim: dimNow, focus: f, hoverLand, dt, tint, n0: N, keep: wayBox ? [wayBox] : [], close: f >= 0 && tied[f].length <= 14 ? tied[f].map(k => (edges[k].source === f ? edges[k].target : edges[k].source)) : [] });
     crumbs();
     app?.frame?.();
