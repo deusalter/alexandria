@@ -16,6 +16,7 @@ import { blocksOf, draw } from './mind/markdown.js';
 import { hasTag, tagsAsked } from './mind/tags.js';
 import { capitals, languageOf, runs, together } from './script.js';
 import { toast } from './pieces.js';
+import { createBookPageModel } from './places/book-pages-count.js';
 import { PLACES, chapterCount, go, lastText, openLabel, openTarget, parse, placeName, trail } from './router.js';
 import { scale as uiScale } from './scale.js';
 import { state } from './state.js';
@@ -27,6 +28,32 @@ const GROUPS = [['books', 'Books', 5], ['folders', 'Folders', 3], ['do', 'Go and
 const FROM_RIGHT = /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}\p{Script=Adlam}]/u;
 const joined = parts => parts.map(x => String(x == null || x === false ? '' : x).trim()).filter(Boolean).map(x => (FROM_RIGHT.test(x) ? `\u2068${x}\u2069` : x)).join(', ');
 const foldAll = s => fold(unbroken(s)); // to look through, not to cut: its places are not those of the text
+const workPageInfo = new WeakMap();
+function pageInfoFor(w) {
+  if (!w || typeof w !== 'object') return null;
+  let info = workPageInfo.get(w);
+  if (!info) {
+    const pm = createBookPageModel(w);
+    const titleCounts = new Map();
+    const list = w.toc?.length ? w.toc : A.texts.filter(t => t.workId === w.id);
+    for (const c of list) {
+      const k = fold(c.title || c.label || '');
+      if (k) titleCounts.set(k, (titleCounts.get(k) || 0) + 1);
+    }
+    info = { pm, titleCounts };
+    workPageInfo.set(w, info);
+  }
+  return info;
+}
+function repeatedChapterPage(w, textId, title, batchCount = 0) {
+  if (!w || !textId) return '';
+  const info = pageInfoFor(w);
+  if (!info?.pm?.hasPages) return '';
+  const k = fold(title || '');
+  if (!((k && (info.titleCounts.get(k) || 0) > 1) || batchCount > 1)) return '';
+  const pg = info.pm.chapterStart(textId);
+  return pg ? `p.\u00a0${info.pm.formatPage(pg)}` : '';
+}
 const nameAs = s => foldAll(String(s).normalize('NFC')).trim(); // one name, however its accents are written
 const paras = x => (Array.isArray(x) ? x : String(x || '').split(/\n\n+/)).filter(Boolean).map(String);
 /** A paragraph of yours as it reads, without the marks that only mean something in the source. A line that is only a picture has no words. */
@@ -74,7 +101,8 @@ function gather() {
   // What you marked in any book, the newest first: your note in the margin if there is one, then the words.
   for (const a of [...A.annotations].reverse()) {
     const w = A.get(a.workId), t = a.textId ? A.get(a.textId) : null, book = w && (w.short || w.title), chapter = t && (t.title || t.label), note = paras(a.note);
-    add({ group: 'marked', name: '', under: joined([book, chapter !== (w && w.title) && chapter]), hash: a.textId ? `#reader/${a.textId}?at=${a.id}` : '#library/' + a.workId, work: w, kept: a, block: a.target, chapter: t ? { id: a.textId, title: chapter || book } : null, text: [...note, ...paras(a.quote)], yours: note.length });
+    const pg = repeatedChapterPage(w, a.textId, chapter);
+    add({ group: 'marked', name: '', under: joined([book, chapter !== (w && w.title) && chapter, pg]), hash: a.textId ? `#reader/${a.textId}?at=${a.id}` : '#library/' + a.workId, work: w, kept: a, block: a.target, chapter: t ? { id: a.textId, title: chapter || book } : null, text: [...note, ...paras(a.quote)], yours: note.length });
   }
   for (const m of A.memories) add({ group: 'notes', name: calledOf(m), also: !calledOf(m) && (m.date?.length > 10 || m.title !== longDate(m.date || iso())) && m.title, under: date(m.date), day: m.date && foldAll(longDate(m.date) + ' \n ' + m.date.slice(0, 10)), date: m.date, hash: '#human-memory/' + m.id, you: true, text: paras(m.text).map(asRead) });
   for (const s of A.summons) {
@@ -84,13 +112,14 @@ function gather() {
     const w = t ? A.get(t.workId) : (s.anchor?.workId ? A.get(s.anchor.workId) : null);
     const book = w && (w.short || w.title);
     const chapter = t && (t.title || t.label);
+    const pg = repeatedChapterPage(w, textId, chapter);
     const atBlock = s.anchor?.block || (/^t-.+:/.test(ref) ? ref : null);
     const followTexts = Array.isArray(s.followups) ? s.followups.map(f => (typeof f === 'string' ? f : f?.text)).filter(Boolean) : [];
     add({
       group: 'agents',
       is: s.id,
       name: s.prompt,
-      under: joined([book, chapter && chapter !== (w && w.title) && chapter, (s.two || [s.agent]).map(agentName).join(', '), date(s.date)]),
+      under: joined([book, chapter && chapter !== (w && w.title) && chapter, pg, (s.two || [s.agent]).map(agentName).join(', '), date(s.date)]),
       hash: s.two ? '#two/' + s.id : textId ? `#reader/${textId}${atBlock ? '?at=' + atBlock : ''}` : null,
       run: s.two ? null : () => showQuestion(s.id),
       asked: true,
@@ -151,7 +180,8 @@ const FIRST_PART = 60, PART = 200, asked = new Map(); let wanted = false, asking
 const hitOf = x => {
   const w = A.get(x.workId) || {}, book = w.short || w.title, said = x.snippet.map(s => s[0]).join(''), it = { group: 'words', line: said.replace(/…$/, ''), hash: x.open, work: w };
   if (!x.textId) return { ...it, name: book, under: w.author || '', text: [said].filter(Boolean) }; // the book itself: what it is about says it, or who wrote it
-  return { ...it, under: joined([book, x.subtitle !== w.title && x.subtitle]), chapter: { id: x.textId, title: x.subtitle || w.title }, block: x.block, near: x.near, less: x.less, inARow: x.inARow }; // near: it answers what you typed as a question. less: one of your words is not in it
+  const pg = repeatedChapterPage(w, x.textId, x.subtitle);
+  return { ...it, under: joined([book, x.subtitle !== w.title && x.subtitle, pg]), chapter: { id: x.textId, title: x.subtitle || w.title }, block: x.block, near: x.near, less: x.less, inARow: x.inARow }; // near: it answers what you typed as a question. less: one of your words is not in it
 };
 /** As the server wants it: finished words and phrases in quotes, the word that may still grow without, O'Bri and whale-sh too. */
 const asQuery = words => termsOf(words).flatMap(({ s, whole }) => { const last = whole ? '' : s.split(' ').at(-1), said = s.slice(0, s.length - last.length).trim(); return [said && `"${said}"`, /^(?:[\p{L}\p{N}\p{M}]+(?:['-][\p{L}\p{N}\p{M}]+)*)?$/u.test(last) ? last : `"${last}"`]; }).filter(Boolean).join(' ');
@@ -175,10 +205,18 @@ async function chapters(words, signal) {
   // The catalogue can still say zero or one during initial indexing even
   // though this reply already has several chapters from the same book.
   const counts = new Map();
-  for (const t of texts) counts.set(t.workId, (counts.get(t.workId) || 0) + 1);
+  const titleCounts = new Map();
+  for (const t of texts) {
+    counts.set(t.workId, (counts.get(t.workId) || 0) + 1);
+    const tk = `${t.workId}\0${fold(t.title || '')}`;
+    titleCounts.set(tk, (titleCounts.get(tk) || 0) + 1);
+  }
   const all = texts.map(t => { const w = A.get(t.workId) || {}, book = w.short || w.title, label = String(t.short || '').split(' · ').at(-1); return { t, w, book, name: label && label !== t.title && label !== book ? label + '. ' + t.title : t.title }; })
     .filter(({ t, w, name }) => (chapterCount(w) > 1 || counts.get(t.workId) > 1) && fold(t.title) !== fold(w.title) && tells.some(x => seek(foldAll(name), x) >= 0)) // not every chapter of a book that is called so, nor its title page
-    .map(({ t, w, book, name }) => ({ group: 'chapters', name, under: book, hash: '#reader/' + t.id, work: w, chapter: { id: t.id, title: t.title }, text: [], rank: nameRank(foldAll(name), tells) }));
+    .map(({ t, w, book, name }) => {
+      const pg = repeatedChapterPage(w, t.id, t.title, titleCounts.get(`${t.workId}\0${fold(t.title || '')}`) || 0);
+      return { group: 'chapters', name, under: joined([book, pg]), hash: '#reader/' + t.id, work: w, chapter: { id: t.id, title: t.title }, text: [], rank: nameRank(foldAll(name), tells) };
+    });
   all.sort((a, b) => !!a.work.guide - !!b.work.guide || (a.rank < 1 ? 0 : 1) - (b.rank < 1 ? 0 : 1)); all.count = all.length.toLocaleString() + (all.length === 100 ? '+' : ''); return all; // it names a hundred at most
 }
 /** How well a name answers, the best first: where your words are whole in it before a longer one that begins so, and at its head before further in. "a" or
