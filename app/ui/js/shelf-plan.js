@@ -83,7 +83,7 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
         } else if (!face) {
           const words = wordsOf(b);
           const avail = () => h - Math.max(26 * u, h * .092);
-          const fit = () => { lines = linesOfWords(words, px, avail() / (journal ? 1.065 : 1.029), measure); }; // letters are cut a little differently at every size, and a word that just fits stays whole
+          const fit = () => { lines = linesOfWords(words, px, avail() / (journal ? 1.11 : 1.06), measure); }; // letters are cut a little differently at every size, and a word that just fits stays whole
           // A word that does not fit makes the book taller, then its letters smaller; only then is it broken.
           let maxW = 0; for (const word of words) { const m = measure(word, px); if (m > maxW) maxW = m; }
           const long = maxW * 1.03;
