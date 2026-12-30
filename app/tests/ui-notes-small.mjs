@@ -108,6 +108,7 @@ try {
       '',
       'Cross-reference [[Cellar]] and [Harbour Chart](https://example.org/chart).',
       '',
+      '',
     ].join('\n');
     const DISCARD = [
       '## Discard Section',
