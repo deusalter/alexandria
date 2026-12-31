@@ -170,9 +170,10 @@ function show() {
     return;
   }
   const w = label.offsetWidth, ht = label.offsetHeight;
-  let x = at.x, y = at.y + 20, above = at.y - ht - 8;
+  const [left, top, width, height] = boxOf(el, frame);
+  // At the foot of the window it stands above the whole sign, not above the pointer: there it would lie on the words beside it.
+  let x = at.x, y = at.y + 20, above = Math.min(at.y - ht - 8, height <= 64 ? top - ht - 6 : Infinity);
   if (byKeys) {
-    const [left, top, width, height] = boxOf(el, frame);
     x = left + width / 2 - w / 2;
     y = top + height + 6;
     above = top - ht - 6;

@@ -569,7 +569,7 @@ function resize() {
   }
   chromeDirty = true;
 }
-let skyDirty = true, fitZoom = 0.4, chromeDirty = true, FIT_X = 0, FIT_Y = 0;
+let skyDirty = true, fitZoom = 0.4, chromeDirty = true, FIT_X = 0, FIT_Y = 0, fitBounds = [-1, -1, 1, 1];
 // The far view frames where the flocks actually fly (centre ± sheet, stretch, wander and lean), into the
 // band of sky between the masthead and the shore, so no flock flies through the type or dips into the hills.
 const FLIGHT_E = qn('fite', 0.86);
@@ -587,6 +587,7 @@ function computeFit() {
   }
   const spanX = Math.max(C <= 2 ? 420 : 1, x1 - x0);
   const spanY = Math.max(C <= 2 ? 260 : 1, y1 - y0);
+  fitBounds = [x0, y0, x1, y1];
   fitZoom = Math.min(Math.max(40, W - 2 * side) / spanX, Math.max(24, H - top - bot) / spanY);   // however low the window is
   FIT_X = (x0 + x1) / 2; FIT_Y = (y0 + y1) / 2 + (top - bot) / (2 * fitZoom);
 }
@@ -3038,6 +3039,17 @@ if (HOSTED) app = mine.join({
   zoom: (times) => { cam.brought = false; zoomBy(times); },
   zoomAt: (times, sx, sy) => { cam.brought = false; zoomAt(times, sx, sy, false); },
   atMaxZoom: () => cam.zoom >= VIEW.near() * 0.96,
+  atWhole: () => {
+    const z = Math.exp(cam.targetLogZ);
+    if (z > fitZoom * 1.04) return false;
+    if (!cl.length) return true;
+    const [bx0, by0, bx1, by1] = fitBounds;
+    const cx = cam.anchor ? cam.anchor.w[0] - (cam.anchor.sx - W / 2) / z : cam.x;
+    const cy = cam.anchor ? cam.anchor.w[1] + (cam.anchor.sy - H / 2) / z : cam.y;
+    const sx0 = W / 2 + (bx0 - cx) * z, sx1 = W / 2 + (bx1 - cx) * z;
+    const sy0 = H / 2 - (by1 - cy) * z, sy1 = H / 2 - (by0 - cy) * z;
+    return sx0 >= -24 && sx1 <= W + 24 && sy0 >= -24 && sy1 <= H + 24;
+  },
   hovered: () => ui.hoverN,
   whole: () => { cam.brought = false; lastFree = null; chromeDirty = true; farX = FIT_X; farY = FIT_Y; flyTo(FIT_X, FIT_Y, fitZoom, REDUCED ? 0 : 1, null, REDUCED ? 0 : 0.7); },
 });
