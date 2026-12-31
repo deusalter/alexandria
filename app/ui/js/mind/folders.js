@@ -425,6 +425,7 @@ async function level(folder, again) {
   const added = pendingAdded.get(key);
   if (added?.size) {
     for (const entry of added.values()) {
+      if (pendingRemoved.has(entry.path)) continue;
       const list = entry._isFolder ? it.folders : isNote(entry.path) ? it.notes : it.files;
       if (!list.some(x => x.path === entry.path)) list.push(entry);
     }
