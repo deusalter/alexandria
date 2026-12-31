@@ -146,9 +146,7 @@ kit.registerTheme({
           const r = s.el.getBoundingClientRect(), to = glide && new DOMMatrix(s.el.style.transform), is = glide && new DOMMatrix(getComputedStyle(s.el).transform);
           return { s, x: r.left + r.width / 2 + (glide ? to.e - is.e : 0), y: r.top + r.height / 2 + (glide ? to.f - is.f : 0) };
         });
-        const activeEl = el.querySelector('[aria-selected=true], [data-cursor=true]');
-        const on = at.find(o => o.s.w.id === chosen) || (activeEl && at.find(o => o.s.el === activeEl));
-        const from = lamp || on || at[0]; if (!from) return;
+        const on = at.find(o => o.s.w.id === chosen), from = lamp || on || at[0]; if (!from) return;
         if (on && !ctx.plate) { lampAt = on; standLamp(); }
         for (const { s, x, y } of at) {
           if (s.w.id.startsWith('ms-')) continue; // your own sheets give their own light
