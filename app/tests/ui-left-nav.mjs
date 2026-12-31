@@ -1126,9 +1126,14 @@ try {
     await page.waitForSelector('.writing-page .cm-content', { timeout: 15000 });
     await page.locator('#rail-edge').click();
     await page.waitForSelector('#rail-here.is-studio .pp-list .pp-row', { timeout: 15000 });
-    await page.waitForFunction(() => document.querySelector('#rail-here.is-studio .pp-list')?.classList.contains('rh-fade-down'));
+    await page.waitForFunction(() => {
+      const sc = document.querySelector('#rail-here.is-studio .desk-panel.pp-toc.embedded.scroll-end')
+        || document.querySelector('#rail-here.is-studio .pp-list');
+      return Boolean(sc?.classList.contains('rh-fade-down'));
+    });
     const fades = await page.evaluate(() => {
-      const list = document.querySelector('#rail-here.is-studio .pp-list');
+      const list = document.querySelector('#rail-here.is-studio .desk-panel.pp-toc.embedded.scroll-end')
+        || document.querySelector('#rail-here.is-studio .pp-list');
       const atTop = { up: list.classList.contains('rh-fade-up'), down: list.classList.contains('rh-fade-down') };
       list.scrollTop = 120;
       list.dispatchEvent(new Event('scroll'));
