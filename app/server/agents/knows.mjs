@@ -1738,8 +1738,87 @@ async function loadStudioRejectedChanges(archiveDir, { msId, chapNum, chapterId,
  * Returns a rich structured context object including `contextItems` (for `previewOutbound` &
  * `recordOutbound`), `knows` (structured receipt with summary, sizes, and items), and `sizes`.
  */
-async function gatherMorningContext(resolvedArchiveDir, rawRefs, { maxTotalChars = KNOWS_MAX_CHARS, cleanMode = 'ask', t0 = performance.now() } = {}) {
+function clipFromStart(str, max) {
+  const s = String(str || '').trim();
+  if (!s || max <= 0) return '';
+  if (s.length <= max) return s;
+  const keep = Math.max(1, max - 1);
+  const cutAt = s.length - keep;
+  const para = s.indexOf('\n\n', cutAt);
+  if (para >= 0 && para - cutAt <= Math.floor(keep * 0.15)) {
+    const tail = s.slice(para + 2).trimStart();
+    if (tail) return '…' + tail;
+  }
+  const sp = s.indexOf(' ', cutAt);
+  if (sp >= 0 && sp - cutAt <= 32) {
+    const tail = s.slice(sp + 1).trimStart();
+    if (tail) return '…' + tail;
+  }
+  return '…' + s.slice(cutAt).trimStart();
+}
+
+function findMorningAnchorSpan(cleanText, { rawText = '', at = null, quote = '' } = {}) {
+  const q = String(quote || '').trim();
+  if (q) {
+    const direct = cleanText.lastIndexOf(q);
+    if (direct >= 0) return [direct, direct + q.length];
+    // Tolerate markdown marks or collapsed spaces between words inside the quoted passage.
+    const words = q.match(/[\p{L}\p{N}]+/gu) || [];
+    if (words.length >= 2) {
+      const pick = words.length > 10 ? words.slice(-10) : words;
+      const pat = pick.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[^\\p{L}\\p{N}]{1,12}');
+      try {
+        const re = new RegExp(pat, 'giu');
+        let last = null;
+        for (const m of cleanText.matchAll(re)) last = m;
+        if (last) return [last.index, last.index + last[0].length];
+      } catch {}
+    }
+  }
+  if (Number.isInteger(at) && at >= 0) {
+    const denom = Math.max(1, String(rawText || cleanText).length);
+    const pos = Math.min(cleanText.length, Math.max(0, Math.round((at / denom) * cleanText.length)));
+    return [Math.max(0, pos - 80), pos];
+  }
+  return null;
+}
+
+function sliceMorningWindow(rawText, cleanText, { at = null, quote = '', max = 2000 } = {}) {
+  const s = String(cleanText || '').trim();
+  if (!s || max <= 0) return '';
+  if (s.length <= max) return s;
+  const span = findMorningAnchorSpan(s, { rawText, at, quote });
+  if (!span) return clipText(s, max);
+  const [hitStart, hitEnd] = span;
+  if (hitEnd >= s.length - Math.floor(max * 0.25)) {
+    return clipFromStart(s, max);
+  }
+  const afterRoom = Math.min(s.length - hitEnd, Math.floor(max * 0.25));
+  let end = Math.min(s.length, hitEnd + afterRoom);
+  const budget = Math.max(1, max - 2);
+  let start = Math.max(0, end - budget);
+  if (start > hitStart) start = Math.max(0, hitStart);
+  if (start > 0) {
+    const para = s.indexOf('\n\n', start);
+    if (para >= 0 && para + 2 <= hitStart && para - start <= Math.floor(budget * 0.12)) {
+      start = para + 2;
+    } else {
+      const sp = s.indexOf(' ', start);
+      if (sp >= 0 && sp + 1 <= hitStart && sp - start <= 24) start = sp + 1;
+    }
+  }
+  end = Math.min(s.length, start + budget);
+  if (end < hitEnd) {
+    end = Math.min(s.length, hitEnd);
+    start = Math.max(0, end - budget);
+  }
+  const piece = s.slice(start, end).trim();
+  return `${start > 0 ? '…' : ''}${piece}${end < s.length ? '…' : ''}`;
+}
+
+async function gatherMorningContext(resolvedArchiveDir, rawRefs, { places = null, maxTotalChars = KNOWS_MAX_CHARS, cleanMode = 'ask', t0 = performance.now() } = {}) {
   const refs = [...new Set((Array.isArray(rawRefs) ? rawRefs : []).map((r) => String(r || '').trim()).filter(Boolean))].slice(0, 8);
+  const placeMap = places && typeof places === 'object' ? places : {};
   const exclusions = await exclusionsForAgents(resolvedArchiveDir);
   const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(resolvedArchiveDir) : null;
   const leftOutCache = new Map();
@@ -1765,6 +1844,7 @@ async function gatherMorningContext(resolvedArchiveDir, rawRefs, { maxTotalChars
   for (const ref of refs) {
     if (usedChars >= totalBudget) break;
     const itemCap = Math.min(perItemCap, totalBudget - usedChars);
+    const placeInfo = placeMap[ref] || null;
 
     if (ref.startsWith('note:')) {
       const loaded = await readAllowedLinkedNote(resolvedArchiveDir, ref, exclusions, archiveMap).catch(() => ({ note: null, excluded: true }));
@@ -1781,7 +1861,11 @@ async function gatherMorningContext(resolvedArchiveDir, rawRefs, { maxTotalChars
           continue;
         }
       }
-      const clean = clipText(given(loaded.note.content || '').trim(), itemCap);
+      const rawContent = loaded.note.content || '';
+      const cleanFull = given(rawContent).trim();
+      const clean = (placeInfo?.quote || Number.isInteger(placeInfo?.at))
+        ? sliceMorningWindow(rawContent, cleanFull, { at: placeInfo.at, quote: placeInfo.quote, max: itemCap })
+        : clipText(cleanFull, itemCap);
       if (!clean) continue;
       morningItems.push({ ref: loaded.note.ref, kind: 'linked-note', title: loaded.note.displayTitle, text: clean });
       allowedRefs.push(loaded.note.ref);
@@ -1809,23 +1893,34 @@ async function gatherMorningContext(resolvedArchiveDir, rawRefs, { maxTotalChars
         firstLeftOutItem ||= { workId: msId, ref: loRef, kind: 'chapter', label: loRef };
         continue;
       }
-      let remaining = itemCap;
-      let taken = 0;
-      const near = chapterId
-        ? await draftNear(
-            resolvedArchiveDir,
-            { ref: chapterId, quote: '' },
-            (r, meta) => isExcluded(r, meta) || lo.has(r),
-            (p) => {
-              const len = String(p?.whole || '').length;
-              if (taken > 0 && remaining - len < 0) return false;
-              remaining -= len;
-              taken += 1;
-              return true;
-            },
-          ).catch(() => [])
-        : [];
-      const text = clipText(near.map((b) => given(String(b?.whole || '')).trim()).filter(Boolean).join('\n\n'), itemCap);
+      const readNear = async (quote) => {
+        let remaining = itemCap;
+        let taken = 0;
+        return draftNear(
+          resolvedArchiveDir,
+          { ref: chapterId, quote },
+          (r, meta) => isExcluded(r, meta) || lo.has(r),
+          (p) => {
+            const piece = given(String(p?.whole || '')).trim();
+            if (!piece) return true;
+            const needed = piece.length + (taken > 0 ? 2 : 0);
+            if (taken > 0 && remaining - needed < 0) return false;
+            remaining -= needed;
+            taken += 1;
+            return true;
+          },
+        ).catch(() => []);
+      };
+      let near = chapterId ? await readNear(placeInfo?.quote || '') : [];
+      if (chapterId && placeInfo?.quote && near.length === 1 && near[0]?.ref === chapterId) {
+        near = await readNear('');
+      }
+      const joined = near.map((b) => given(String(b?.whole || '')).trim()).filter(Boolean).join('\n\n');
+      const text = joined.length <= itemCap
+        ? joined
+        : (placeInfo?.quote
+          ? sliceMorningWindow(joined, joined, { quote: placeInfo.quote, max: itemCap })
+          : clipFromStart(joined, itemCap));
       if (!text) continue;
       const itemRef = chapterId || msId;
       morningItems.push({ ref: itemRef, workId: msId, manuscriptId: msId, kind: 'chapter', title: near[0]?.title || itemRef, text });
@@ -1869,8 +1964,15 @@ async function gatherMorningContext(resolvedArchiveDir, rawRefs, { maxTotalChars
         continue;
       }
       const noteText = given(ann.note || '').trim();
-      const parts = [ann.quote ? `“${ann.quote.trim()}”` : '', noteText ? `Note: ${noteText}` : ''].filter(Boolean);
-      const text = clipText(parts.join('\n'), itemCap);
+      const quoteStr = ann.quote ? `“${clipText(ann.quote.trim(), Math.floor(itemCap * 0.6))}”` : '';
+      const noteCap = Math.max(200, itemCap - quoteStr.length - 8);
+      const shownNote = noteText
+        ? (placeInfo?.quote
+          ? sliceMorningWindow(ann.note || '', noteText, { quote: placeInfo.quote, max: noteCap })
+          : clipText(noteText, noteCap))
+        : '';
+      const parts = [quoteStr, shownNote ? `Note: ${shownNote}` : ''].filter(Boolean);
+      const text = parts.join('\n');
       if (!text) continue;
       morningItems.push({ ref: ann.id, workId: ann.workId, textId: ann.textId, kind: 'annotation', title: `${ann.workTitle} (marked)`, text });
       allowedRefs.push(ann.id);
@@ -1922,7 +2024,13 @@ async function gatherMorningContext(resolvedArchiveDir, rawRefs, { maxTotalChars
         const txt = extractBlockText(b, { withEmphasis: true });
         if (txt) slice.push(txt);
       }
-      const text = clipText(slice.join('\n\n'), itemCap);
+      const qSuffix = placeInfo?.question ? `\nQuestion on morning page: ${placeInfo.question}` : '';
+      const passageCap = Math.max(200, itemCap - qSuffix.length);
+      const joined = slice.join('\n\n');
+      const passageText = placeInfo?.quote && joined.length > passageCap
+        ? sliceMorningWindow(joined, joined, { quote: placeInfo.quote, max: passageCap })
+        : clipText(joined, passageCap);
+      const text = `${passageText}${qSuffix}`.trim();
       if (!text) continue;
       const itemRef = blockRef || chap.id;
       const bookTitle = displayBook(work).title;
@@ -1948,7 +2056,10 @@ async function gatherMorningContext(resolvedArchiveDir, rawRefs, { maxTotalChars
         return { id: row.id, title: data.title || row.date || row.id, body };
       }).catch(() => null);
       if (!mem) continue;
-      const text = clipText(given(mem.body).trim(), itemCap);
+      const cleanFull = given(mem.body).trim();
+      const text = (placeInfo?.quote || Number.isInteger(placeInfo?.at))
+        ? sliceMorningWindow(mem.body, cleanFull, { at: placeInfo.at, quote: placeInfo.quote, max: itemCap })
+        : clipText(cleanFull, itemCap);
       if (!text) continue;
       morningItems.push({ ref: mem.id, kind: 'memory', title: mem.title, text });
       allowedRefs.push(mem.id);
@@ -2021,7 +2132,7 @@ export async function gatherContext(
     : (isQuick ? QUICK_MAX_CHARS : KNOWS_MAX_CHARS);
 
   if (String(place || '').trim().toLowerCase() === 'morning' && !isExplain && Array.isArray(anchor?.refs) && anchor.refs.length > 0 && !anchor?.ref) {
-    return gatherMorningContext(resolvedArchiveDir, anchor.refs, { maxTotalChars, cleanMode, t0 });
+    return gatherMorningContext(resolvedArchiveDir, anchor.refs, { places: anchor.places, maxTotalChars, cleanMode, t0 });
   }
 
   const anchorRef = resolveAnchorRef(anchor);

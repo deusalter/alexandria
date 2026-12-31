@@ -328,6 +328,168 @@ try {
     });
     assert.equal(rLeftOutOnly.status, 409, `left-out-only morning ask should return 409, got ${rLeftOutOnly.status}`);
     assert.equal(seenPrompts.length, beforeClosedAll, 'agent must not be called for left-out-only morning ask');
+
+    // Bring book back open for the long-chapter/long-note/question/preview morning checks below
+    const delEx = await api(`/api/privacy/exclusions?ref=${encodeURIComponent(workId)}`, { method: 'DELETE' });
+    assert.ok(delEx.ok, `failed to reopen book: ${delEx.status} ${delEx.text}`);
+    await api(`/api/works/${encodeURIComponent(ms.id)}/knows/leave-out`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ref: `${ms.id}/01`, kind: 'chapter', label: 'Quay', leaveOut: false }),
+    });
+  });
+
+  // 4b. Long draft chapter & long note with short dialogue-sized paragraphs ending in markers
+  //     (1, 2, and 3 things on the page), morning question at #reader/<chapter>?at=<mark>,
+  //     and /api/privacy/preview listing each morning item exactly once.
+  await runner.check('Morning Ask always sends the shown end/middle of long drafts and notes (1, 2, 3 items), mark questions, and deduplicates privacy preview', async () => {
+    const msLong = (await api('/api/manuscripts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Long Quay Draft', kind: 'novel' }),
+    })).json().manuscript;
+    const chapParas = Array.from({ length: 120 }, (_, i) => `"Line ${i + 1} across the wet timber quay," said Clara softly.`);
+    chapParas[35] = 'CHAPTER_MID_MARKER_442: She paused halfway down the jetty to check the tide gauge.';
+    chapParas.push('CHAPTER_END_MARKER_991: The last foghorn answered from beyond the outer bar.');
+    const chapBody = chapParas.join('\n\n');
+    assert.ok(chapBody.length > 6200, 'chapter should exceed full 6,000-char morning budget');
+    await api(`/api/manuscripts/${encodeURIComponent(msLong.id)}/chapters/1`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Jetty', text: chapBody }),
+    });
+
+    const noteParas = Array.from({ length: 120 }, (_, i) => `Field entry ${i + 1}: the north channel marker stood clear above the shoal.`);
+    noteParas[58] = 'NOTE_MID_MARKER_512: The compass drifted four degrees near the iron pier.';
+    noteParas.push('NOTE_END_MARKER_773: Final sounding confirmed twelve fathoms at low slack.');
+    const noteBody = noteParas.join('\n\n');
+    assert.ok(noteBody.length > 7500, 'note should exceed full 6,000-char morning budget');
+    const notePath = 'Field/LongNote.md';
+    const noteRef = `note:${notePath}`;
+    const fullNotePath = path.join(liveArchive, 'memory', 'notes', 'Field', 'LongNote.md');
+    fs.mkdirSync(path.dirname(fullNotePath), { recursive: true });
+    fs.writeFileSync(fullNotePath, noteBody, 'utf8');
+
+    const annCreate = await api('/api/annotations', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        workId,
+        textId,
+        target: firstBlockId,
+        quote: 'The surveyors measured twice across the grey channel',
+        start: 27,
+        end: 79,
+        note: 'QUESTION_MARK_MARKER_884: Why did the surveyors distrust the first figure?',
+      }),
+    });
+    assert.ok(annCreate.ok, `failed to create mark question: ${annCreate.status} ${annCreate.text}`);
+    const markId = annCreate.json()?.annotation?.id || annCreate.json()?.id;
+    assert.ok(markId && markId.startsWith('a-'), `expected mark id a-..., got ${markId}`);
+
+    const chapRef = `${msLong.id}/01`;
+    const askMorning = async (refs, places) => {
+      const r = await api('/api/conversations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          agent: 'claude',
+          place: 'morning',
+          prompt: 'What happens next?',
+          anchor: { refs, ...(places ? { places } : {}), title: 'Morning page' },
+        }),
+      });
+      assert.ok(r.ok, `morning ask failed (${refs.length} items): ${r.status} ${r.text}`);
+      return seenPrompts.at(-1);
+    };
+
+    const noteEndPlace = { [noteRef]: { at: noteBody.length, quote: 'Final sounding confirmed twelve fathoms at low slack.' } };
+    const noteMidPlace = { [noteRef]: { at: noteBody.indexOf('NOTE_MID_MARKER_512') + 40, quote: 'NOTE_MID_MARKER_512: The compass drifted four degrees near the iron pier.' } };
+    const chapEndPlace = { [chapRef]: { at: chapBody.length, quote: 'The last foghorn answered from beyond the outer bar.' } };
+
+    // 1 thing on the page (chapter alone; note alone at end and at middle)
+    const p1Chap = await askMorning([chapRef], chapEndPlace);
+    assert.ok(p1Chap.includes('CHAPTER_END_MARKER_991'), '1 item: long chapter must include ending marker');
+    const p1ChapNoPlace = await askMorning([chapRef]);
+    assert.ok(p1ChapNoPlace.includes('CHAPTER_END_MARKER_991'), '1 item (no place hint): long chapter must count blank lines and cut from start');
+    const p1NoteEnd = await askMorning([noteRef], noteEndPlace);
+    assert.ok(p1NoteEnd.includes('NOTE_END_MARKER_773'), '1 item: long note must include ending marker');
+    const p1NoteMid = await askMorning([noteRef], noteMidPlace);
+    assert.ok(p1NoteMid.includes('NOTE_MID_MARKER_512'), '1 item: long note must include mid-note shown passage');
+
+    // 2 things on the page (3,000-char share each)
+    const p2Chap = await askMorning([chapRef, firstBlockId], chapEndPlace);
+    assert.ok(p2Chap.includes('CHAPTER_END_MARKER_991'), '2 items: long chapter must include ending marker');
+    const p2Note = await askMorning([noteRef, firstBlockId], noteEndPlace);
+    assert.ok(p2Note.includes('NOTE_END_MARKER_773'), '2 items: long note must include ending marker');
+
+    // 3 things on the page (2,000-char share each)
+    const p3All = await askMorning([chapRef, noteRef, firstBlockId], { ...chapEndPlace, ...noteEndPlace });
+    assert.ok(p3All.includes('CHAPTER_END_MARKER_991'), '3 items: long chapter must include ending marker');
+    assert.ok(p3All.includes('NOTE_END_MARKER_773'), '3 items: long note must include ending marker');
+    const p3Q = await askMorning([chapRef, firstBlockId, markId], { ...chapEndPlace, [markId]: { quote: 'Why did the surveyors distrust the first figure?' } });
+    assert.ok(p3Q.includes('CHAPTER_END_MARKER_991'), '3 items with mark question: long chapter ending preserved');
+    assert.ok(p3Q.includes('QUESTION_MARK_MARKER_884'), '3 items with mark question: mark question text included');
+
+    // /api/privacy/preview lists each morning thing exactly once (no empty-text duplicate)
+    const prevRes = await api('/api/privacy/preview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        agent: 'claude',
+        place: 'morning',
+        prompt: 'What happens next?',
+        anchor: { refs: [chapRef, noteRef, firstBlockId], places: { ...chapEndPlace, ...noteEndPlace }, title: 'Morning page' },
+      }),
+    });
+    assert.ok(prevRes.ok, `privacy preview failed: ${prevRes.status} ${prevRes.text}`);
+    const willSend = prevRes.json()?.willSend || [];
+    const morningRefs = willSend.filter((x) => [chapRef, noteRef, firstBlockId].includes(x.ref));
+    assert.equal(morningRefs.length, 3, `expected each of 3 morning items once in privacy preview, got ${JSON.stringify(morningRefs.map((x) => ({ ref: x.ref, chars: x.chars })))}`);
+    assert.ok(morningRefs.every((x) => x.chars > 0), `every morning item in preview must carry its text: ${JSON.stringify(morningRefs.map((x) => ({ ref: x.ref, chars: x.chars })))}`);
+
+    // Live browser check on #morning: writing in the long note + question mark (#reader/<chapter>?at=<mark>)
+    await api('/api/state', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: 'last.note', value: { path: notePath, at: noteBody.length }, seq: 25 }),
+    });
+    await api('/api/state', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: 'morning', value: null, seq: 26 }),
+    });
+    await page.evaluate(() => {
+      for (const k of Object.keys(localStorage)) {
+        if (k !== 'alexandria.token') localStorage.removeItem(k);
+      }
+    });
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForSelector('.page.morning .mn-it');
+    await page.waitForTimeout(800);
+
+    let liveAnchor = null;
+    await page.route('**/api/summon', async (r) => {
+      if (r.request().method() === 'POST') {
+        liveAnchor = JSON.parse(r.request().postData() || '{}').anchor;
+      }
+      await r.continue();
+    });
+    const beforeLive = seenPrompts.length;
+    await page.keyboard.press('@');
+    const inp2 = page.locator('.dl-leaf textarea, .dlg textarea, .dl-dock textarea').first();
+    await inp2.waitFor({ state: 'visible' });
+    await inp2.fill('What did I just note and ask?');
+    await inp2.press('Enter');
+    await waitForCondition(() => seenPrompts.length > beforeLive, 'stand-in agent did not receive live long-note morning prompt', 12000);
+    await page.unroute('**/api/summon');
+
+    const pLive = seenPrompts.at(-1);
+    assert.ok(liveAnchor?.refs?.includes(noteRef), `live morning Ask should include long note ref, got ${JSON.stringify(liveAnchor)}`);
+    assert.ok(pLive.includes('NOTE_END_MARKER_773'), 'live morning Ask on long note must send the ending line shown on the page');
+    if (liveAnchor?.refs?.includes(markId)) {
+      assert.ok(pLive.includes('QUESTION_MARK_MARKER_884'), 'live morning Ask with mark question must send the question text');
+    }
   });
 
   // 5. Read-picker ArrowDown reaches folder expand arrows when no chapters or direct notes are open

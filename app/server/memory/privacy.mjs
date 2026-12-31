@@ -1469,18 +1469,24 @@ export async function previewOutbound(
         } else {
           // Count the words once. Keep all their addresses with the question.
           const text = !anchor.refs && anchorRef !== first ? '' : String(anchor.quote || '');
-          willSend.push({
-            ref: anchorRef || null,
-            workId: anchor.workId || null,
-            kind: anchor.kind || inferKindFromRef(anchorRef),
-            title: anchor.title || anchorRef || 'Anchored passage',
-            text,
-            excerpt: clipExcerpt(text),
-            chars: text.length,
-            sha256: sha256Hex(text),
-            ...(Number.isInteger(anchor.start) ? { start: anchor.start } : {}),
-            ...(Number.isInteger(anchor.end) ? { end: anchor.end } : {}),
-          });
+          const inContext = Boolean(
+            anchor.refs && !text && Array.isArray(contextItems) &&
+            contextItems.some((it) => it && normalizeRef(it.ref || it.textId || '') === anchorRef)
+          );
+          if (!inContext) {
+            willSend.push({
+              ref: anchorRef || null,
+              workId: anchor.workId || null,
+              kind: anchor.kind || inferKindFromRef(anchorRef),
+              title: anchor.title || anchorRef || 'Anchored passage',
+              text,
+              excerpt: clipExcerpt(text),
+              chars: text.length,
+              sha256: sha256Hex(text),
+              ...(Number.isInteger(anchor.start) ? { start: anchor.start } : {}),
+              ...(Number.isInteger(anchor.end) ? { end: anchor.end } : {}),
+            });
+          }
         }
       }
     } else if (anchor.quote) {

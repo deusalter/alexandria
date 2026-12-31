@@ -116,7 +116,22 @@ export function normalizeAnchorInput(rawAnchor) {
   if (!rawAnchor || typeof rawAnchor !== 'object') return null;
   if (Array.isArray(rawAnchor.refs)) {
     const refs = rawAnchor.refs.map((r) => String(r || '').trim()).filter(Boolean);
-    return refs.length > 0 ? { refs, quote: typeof rawAnchor.quote === 'string' ? rawAnchor.quote : '' } : null;
+    if (refs.length === 0) return null;
+    const out = { refs, quote: typeof rawAnchor.quote === 'string' ? rawAnchor.quote : '' };
+    if (rawAnchor.places && typeof rawAnchor.places === 'object' && !Array.isArray(rawAnchor.places)) {
+      const places = {};
+      for (const r of refs) {
+        const p = rawAnchor.places[r];
+        if (!p || typeof p !== 'object') continue;
+        const entry = {};
+        if (Number.isInteger(p.at) && p.at >= 0) entry.at = p.at;
+        if (typeof p.quote === 'string' && p.quote.trim()) entry.quote = p.quote.trim().slice(0, 320);
+        if (typeof p.question === 'string' && p.question.trim()) entry.question = p.question.trim().slice(0, 320);
+        if (Object.keys(entry).length > 0) places[r] = entry;
+      }
+      if (Object.keys(places).length > 0) out.places = places;
+    }
+    return out;
   }
   const ref = resolveAnchorRef(rawAnchor);
   const out = {

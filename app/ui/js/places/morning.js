@@ -207,21 +207,44 @@ export function mount(main, route, ctx) {
       if (t.href?.startsWith('#studio/')) return t.href.slice('#studio/'.length).split('?')[0];
     }
     if (t.kind === 'reading' || t.kind === 'shelf') return t.ref || t.work?.id || null;
-    if (t.kind === 'question' && t.href) {
-      if (t.href.startsWith('#reader/')) {
+    if (t.kind === 'question') {
+      if (t.id) return t.id;
+      if (t.about && !t.href) return t.about;
+      if (t.href?.startsWith('#reader/')) {
         const [id, qs] = t.href.slice('#reader/'.length).split('?');
         const at = qs && new URLSearchParams(qs).get('at');
-        return at && at.includes(':') ? at : id;
+        return at && (/^a-/.test(at) || at.includes(':')) ? at : id;
       }
-      if (t.href.startsWith('#studio/')) return t.href.slice('#studio/'.length).split('?')[0];
-      if (t.href.startsWith('#human-memory/n/')) return 'note:' + decodeURIComponent(t.href.slice('#human-memory/n/'.length).split('?')[0]);
-      if (t.href.startsWith('#human-memory/')) return decodeURIComponent(t.href.slice('#human-memory/'.length).split('?')[0]);
+      if (t.href?.startsWith('#studio/')) return t.href.slice('#studio/'.length).split('?')[0];
+      if (t.href?.startsWith('#human-memory/n/')) return 'note:' + decodeURIComponent(t.href.slice('#human-memory/n/'.length).split('?')[0]);
+      if (t.href?.startsWith('#human-memory/')) return decodeURIComponent(t.href.slice('#human-memory/'.length).split('?')[0]);
+      if (t.about) return t.about;
     }
     return null;
   };
+  const placeOfThing = (t) => {
+    if (!t) return null;
+    const out = {};
+    if (Number.isInteger(t.from?.at) && t.from.at >= 0) out.at = t.from.at;
+    if (typeof t.words === 'string' && t.words.trim()) out.quote = t.words.trim().slice(0, 240);
+    if (t.kind === 'question' && t.agent && typeof t.words === 'string' && t.words.trim()) {
+      out.question = t.words.trim().slice(0, 240);
+    }
+    return Object.keys(out).length ? out : null;
+  };
   const about = () => {
-    const refs = [...new Set(visibleThings.map(refOfThing).filter(Boolean))];
-    return refs.length ? { refs, title: 'Morning page' } : null;
+    const refs = [];
+    const seenRefs = new Set();
+    const places = {};
+    for (const t of visibleThings) {
+      const ref = refOfThing(t);
+      if (!ref || seenRefs.has(ref)) continue;
+      seenRefs.add(ref);
+      refs.push(ref);
+      const pl = placeOfThing(t);
+      if (pl) places[ref] = pl;
+    }
+    return refs.length ? { refs, ...(Object.keys(places).length ? { places } : {}), title: 'Morning page' } : null;
   };
   let here = false; set.finally(() => { here = true; });
   return { get arriving() { return here || gone ? null : set; }, about, focus: () => page.querySelector('.mn-it'), destroy: () => { gone = true; heard(); } };
