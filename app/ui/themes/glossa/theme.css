@@ -44,17 +44,17 @@ html[data-theme=glossa] {
   --f-antigravity: "Bricolage Grotesque", sans-serif;
   --f-correspondent: "Literata", Georgia, serif;
   --f-sym: "Noto Sans Symbols 2", "Newsreader", serif;
-  --label-size: 12.5px;
+  --label-size: calc(12.5 * 0.0625rem);
   --label-case: none;
   --label-track: .08em;
 
   /* Measure and rhythm */
-  --text-size: 20px;
+  --text-size: calc(20 * 0.0625rem);
   --leading: 1.56;
   --measure: 64ch;
   --margin-w: 286px;
   --gutter: 48px;
-  --title-size: 52px;
+  --title-size: calc(52 * 0.0625rem);
   --title-weight: 300;
   --title-style: italic;
 
@@ -107,10 +107,10 @@ html[data-theme=glossa][data-light=night] {
 }
 
 @media (max-width: 93.75em) {
-  html[data-theme=glossa] { --margin-w: 248px; --gutter: 34px; --text-size: 19px; --measure: 62ch; }
+  html[data-theme=glossa] { --margin-w: 248px; --gutter: 34px; --text-size: calc(19 * 0.0625rem); --measure: 62ch; }
 }
 @media (max-width: 82.5em) {
-  html[data-theme=glossa] { --margin-w: 230px; --gutter: 28px; --text-size: 18.5px; --measure: 60ch; }
+  html[data-theme=glossa] { --margin-w: 230px; --gutter: 28px; --text-size: calc(18.5 * 0.0625rem); --measure: 60ch; }
 }
 
 /* Flat ungrained sheet: zero paper grain, zero shadows */

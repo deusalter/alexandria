@@ -55,15 +55,15 @@ html[data-theme=habitus] {
   --f-claude: "IBM Plex Sans", sans-serif;
   --f-codex: "Commit Mono", monospace;
   --f-antigravity: "Space Grotesk", sans-serif;
-  --label-size: 13px;
+  --label-size: calc(13 * 0.0625rem);
   --label-case: none;
   --label-track: 0.01em;
 
   /* Measure & rhythm (within contract limits: 17-24px, 1.45-1.8, 56-72ch) */
-  --text-size: 19.5px;
+  --text-size: calc(19.5 * 0.0625rem);
   --leading: 1.58;
   --measure: 66ch;
-  --title-size: 56px;
+  --title-size: calc(56 * 0.0625rem);
   --title-weight: 400; --title-firm: .015em;
   --title-style: normal;
 
