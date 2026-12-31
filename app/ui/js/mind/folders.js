@@ -9,7 +9,7 @@ import { h } from '../dom.js';
 import { putAway } from '../formula.js';
 import { hand } from '../hand.js';
 import { inSight as sightOf, putBack as toSight, recall } from '../in-sight.js';
-import { go, hrefFor, redraw, replace } from '../router.js';
+import { go, hrefFor, isAutoPicked, redraw, replace } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { fold, holds, sameName, termsOf } from '../match.js';
@@ -1037,13 +1037,18 @@ export function column(P) {
       },
     });
   }
+  const moveDestName = (dir = viewFolder) => (dir ? stem(dir) : 'Notes');
+  const announceMoveHere = (dir = viewFolder) => {
+    if (!moving) return;
+    announce(`Move ${moveLabel()} to ${moveDestName(dir)}, Put it here`);
+  };
   const top = moving
     ? h(
         'div',
         { class: 'nc-head' },
         h(
           'div',
-          { class: 'nc-top nc-top-move', role: 'group', 'aria-label': 'Move ' + moveLabel() + (viewFolder ? ' to ' + stem(viewFolder) : '') },
+          { class: 'nc-top nc-top-move', role: 'group', 'aria-label': 'Move ' + moveLabel() + ' to ' + moveDestName(viewFolder) },
           h('span', { class: 'nc-moving' }, moveLabel()),
           h('div', { class: 'nc-move-acts' }, b('Put it here', () => putHere(P), 'main'), b('Cancel', cancelMoving)),
         ),
@@ -1065,8 +1070,10 @@ export function column(P) {
     foot = (to, name) => h('a', { class: 'mbt', href: HOME + '/' + to, 'aria-current': here === to ? 'page' : null }, name);
   P.col.append(top, way, list, h('div', { class: 'nc-foot' }, foot('templates', 'Templates'), foot('trash', 'Trash')));
   if (moving) {
-    if (movingFocusDest && destInput) destInput.focus({ preventScroll: true });
-    else top.querySelector('.nc-top button').focus({ preventScroll: true }); // you are putting it somewhere: here, or in a folder of the list under this
+    if (movingFocusDest && destInput) {
+      movingFocusDest = false;
+      destInput.focus({ preventScroll: true });
+    } else top.querySelector('.nc-top button').focus({ preventScroll: true }); // you are putting it somewhere: here, or in a folder of the list under this
   }
   P.syncSelection();
   let placed = false, shownFor = ''; // whether the column has settled for this page, and the words it was last looked through for
@@ -1298,7 +1305,18 @@ export function column(P) {
     if (!P.page.isConnected) return;
     list.scrollTop = 0;
     updateWindows({ force: true });
-    if (focusFirst) {
+    if (moving) {
+      const firstFolder = flatIndex.find(x => x.isDir);
+      if (firstFolder) {
+        if (focusFirst) focusLogical(firstFolder);
+        else if (P.col.contains(document.activeElement) || document.activeElement === document.body) {
+          way.querySelector('.nc-here')?.focus({ preventScroll: true });
+        }
+      } else {
+        top.querySelector('.nc-top-move button')?.focus({ preventScroll: true });
+      }
+      announceMoveHere();
+    } else if (focusFirst) {
       if (flatIndex.length) focusLogical(flatIndex[0]);
       else way.querySelector('.nc-here')?.focus({ preventScroll: true });
     } else if (P.col.contains(document.activeElement) || document.activeElement === document.body) {
@@ -1336,6 +1354,7 @@ export function column(P) {
     } else if (focusReturned) {
       (way.querySelector('.nc-here') || list.querySelector('.nc-tree a[role="treeitem"]'))?.focus({ preventScroll: true });
     }
+    if (moving) announceMoveHere();
   }
 
   const noteRow = (item, isFile) => {
@@ -1459,6 +1478,25 @@ export function column(P) {
     );
   }
 
+  const rootNav = day => [
+    keyedEl(
+      'day:home',
+      h('a', {
+        class: 'nc-day' + (day === 'daybook' || (P.days && !/^(notes|marks)/.test(day)) ? ' on' : ''),
+        href: HOME + '/daybook',
+        'aria-current': day === 'daybook' || (P.days && !/^(notes|marks)/.test(day)) ? 'page' : null,
+        onclick: () => { browsingInBar = false; if (hand.layout.lists['human-memory']) hand.userSuperseded('list.arrange', 'human-memory'); },
+      }, 'Daybook'),
+    ),
+    A.annotations.some(a => a.date && (a.quote || a.note))
+      ? keyedEl('day:marks', h('a', { class: 'nc-day' + (day === 'marks' ? ' on' : ''), href: HOME + '/marks', 'aria-current': day === 'marks' ? 'page' : null, onclick: () => { browsingInBar = false; } }, 'Marks'))
+      : null,
+    ...(inMarks() ? booksOf(allMarks()).map(bookRow) : []),
+    A.meta.words
+      ? keyedEl('day:words', h('a', { class: 'nc-day' + (day === 'words' ? ' on' : ''), href: HOME + '/words', 'aria-current': day === 'words' ? 'page' : null, onclick: () => { browsingInBar = false; } }, 'Words'))
+      : null,
+  ].filter(Boolean);
+
   async function draw() {
     const mine = ++turn;
     P.narrow?.(moving ? '' : P.find.value.trim());
@@ -1470,6 +1508,10 @@ export function column(P) {
     clearTimeout(telling);
     told = shownFor = '';
     const cur = normFolder(viewFolder);
+    if (!cur && !moving && !levels.has('') && !list.querySelector('.nc-pane')) {
+      paintWay('');
+      settle(list, [keyedEl('pane:', h('div', { class: 'nc-pane', 'data-folder': '' }, ...rootNav(state.route.arg || '')))]);
+    }
     let data;
     // The first time, a large folder of notes takes some seconds to read.
     const slow = setTimeout(
@@ -1496,7 +1538,7 @@ export function column(P) {
     P.at = data;
     if (moving) {
       const mv = top.querySelector('.nc-top-move');
-      if (mv) mv.setAttribute('aria-label', 'Move ' + moveLabel() + (cur ? ' to ' + stem(cur) : ''));
+      if (mv) mv.setAttribute('aria-label', 'Move ' + moveLabel() + ' to ' + moveDestName(cur));
     }
     paintWay(cur);
     const day = state.route.arg || '',
@@ -1615,24 +1657,7 @@ export function column(P) {
       : null;
     const tree = keyedEl('tree:' + cur, h('div', { class: 'nc-tree', role: 'tree', 'aria-label': cur ? stem(cur) : 'Folders and notes', 'data-count': String(dirs.length + combinedLeaves.length) }, ...treeChildren));
     const paneChildren = [
-      isRoot && !moving
-        ? keyedEl(
-            'day:home',
-            h('a', {
-              class: 'nc-day' + (day === 'daybook' || (P.days && !/^(notes|marks)/.test(day)) ? ' on' : ''),
-              href: HOME + '/daybook',
-              'aria-current': day === 'daybook' || (P.days && !/^(notes|marks)/.test(day)) ? 'page' : null,
-              onclick: () => { browsingInBar = false; if (hand.layout.lists['human-memory']) hand.userSuperseded('list.arrange', 'human-memory'); },
-            }, 'Daybook'),
-          )
-        : null,
-      isRoot && !moving && A.annotations.some(a => a.date && (a.quote || a.note))
-        ? keyedEl('day:marks', h('a', { class: 'nc-day' + (day === 'marks' ? ' on' : ''), href: HOME + '/marks', 'aria-current': day === 'marks' ? 'page' : null, onclick: () => { browsingInBar = false; } }, 'Marks'))
-        : null,
-      ...(isRoot && !moving && inMarks() ? booksOf(allMarks()).map(bookRow) : []),
-      isRoot && !moving && A.meta.words
-        ? keyedEl('day:words', h('a', { class: 'nc-day' + (day === 'words' ? ' on' : ''), href: HOME + '/words', 'aria-current': day === 'words' ? 'page' : null, onclick: () => { browsingInBar = false; } }, 'Words'))
-        : null,
+      ...(isRoot && !moving ? rootNav(day) : []),
       isRoot && !moving ? keyedEl('hr:root', h('hr')) : null,
       isRoot && !moving && !P.newest ? keyedEl('recent', h('div', { class: 'nc-recent' })) : null,
       orderBar,
@@ -1939,6 +1964,7 @@ export function column(P) {
     const isTreeItem = at?.matches?.('.nc-tree a[role="treeitem"]');
     const isDir = isTreeItem && at.classList.contains('nc-dir') && !at.classList.contains('nc-root');
     const isNoteItem = isTreeItem && at.classList.contains('nc-note');
+    const isMoveAct = Boolean(moving && at?.matches?.('.nc-top-move button'));
     if (isDir && (e.key === 'Enter' || e.key === 'ArrowRight') && !e.altKey && !e.ctrlKey && !e.metaKey) {
       e.preventDefault();
       void enterFolder(at.dataset.id, { focusFirst: true });
@@ -1952,7 +1978,7 @@ export function column(P) {
       return;
     }
     if (!inInput && viewFolder && (e.key === 'ArrowLeft' || e.key === 'Backspace') && !e.altKey && !e.ctrlKey && !e.metaKey) {
-      if (isTreeItem || at?.matches?.('.nc-here, .nc-crumb')) {
+      if (isTreeItem || isMoveAct || at?.matches?.('.nc-here, .nc-crumb')) {
         e.preventDefault();
         e.stopPropagation();
         void leaveFolder(parent(viewFolder), { focusReturned: true });
@@ -2048,7 +2074,22 @@ export function column(P) {
         }
       }
     }
-    const all = [P.find, ...focusableRows()],
+    const rows = focusableRows();
+    if (isMoveAct) {
+      if (s > 0 && rows.length) {
+        e.preventDefault();
+        const nextEl = rows[0];
+        if (nextEl.matches('.nc-tree a[role="treeitem"]') && flatIndex.length) {
+          focusLogical(flatIndex[0]);
+        } else {
+          if (bringElIntoSight(nextEl, { align: 'nearest' })) updateWindows();
+          nextEl.focus({ preventScroll: true });
+        }
+      }
+      return;
+    }
+    const topEl = moving ? top.querySelector('.nc-top-move button') : P.find;
+    const all = [topEl, ...rows].filter(Boolean),
       i = all.indexOf(at);
     if (i < 0) return;
     e.preventDefault();
@@ -2057,7 +2098,7 @@ export function column(P) {
       focusLogical(flatIndex[0]);
       return;
     }
-    if (nextEl && nextEl !== P.find && bringElIntoSight(nextEl, { align: 'nearest' })) updateWindows();
+    if (nextEl && nextEl !== topEl && bringElIntoSight(nextEl, { align: 'nearest' })) updateWindows();
     nextEl.focus({ preventScroll: true });
   });
   P.redrawColumn = again => {
@@ -2916,7 +2957,7 @@ export async function openDefault(P, fallbackDaybook, { front = false } = {}) {
       transientError = true;
     } else if (res.status === 'exists' && !P.col.contains(document.activeElement)) {
       hasAnyNotes = true;
-      go(toNote(res.path), { replace: true });
+      go(toNote(res.path), { replace: true, picked: isAutoPicked() });
       return;
     }
   }
@@ -2925,7 +2966,7 @@ export async function openDefault(P, fallbackDaybook, { front = false } = {}) {
   const any = (got?.notes || []).some(n => isNote(n.path));
   hasAnyNotes = any;
   if (!any && !moving && hasDaybookEntries()) return fallbackDaybook();
-  if (!transientError && !state.route?.arg && !state.route?.state?.front) replace(HOME, { state: { front: true } });
+  if (!transientError && !state.route?.arg && !state.route?.state?.front) replace(HOME, { state: { front: true }, picked: false });
   return newestNotes(P, got);
 }
 

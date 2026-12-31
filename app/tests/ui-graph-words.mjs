@@ -376,6 +376,57 @@ try {
     ok(last.length === 1 && last[0].includes('Tide 2') && last[0].split('and 7 more').length === 2, 'Heard at the last tie: ' + JSON.stringify(last));
     await page.keyboard.press('Escape');
     await page.waitForSelector('.gc[hidden]', { state: 'attached' });
+
+    // Discovery opened externally while focus is at the foot of the graph moves focus into .gc-over and is heard;
+    // pressing "sure" announces what would make it wrong and lets keyboard focus reach it.
+    await page.locator('.gfoot-find').focus();
+    await ear.said();
+    await drawing.evaluate(() => {
+      window.parent.postMessage({
+        type: 'graph.link',
+        link: {
+          id: 'd-001',
+          kind: 'bridges',
+          by: 'claude',
+          why: 'Both observers anchor their measurements to granite marks cut above the tide.',
+          discovery: 'd-001',
+          source: { id: 't-1:1', title: 'The Northern Soundings · Sounding Lead', kind: 'passage', by: 'book' },
+          target: { id: 't-2:1', title: 'Salt Marsh Notes · Granite Skerries', kind: 'passage', by: 'book' },
+        },
+      }, '*');
+    });
+    await page.waitForSelector('.gc-over a.main');
+    const fromFoot = await ear.said({ quiet: 400 });
+    const footFocus = await page.evaluate(() => ({
+      inOver: Boolean(document.activeElement?.closest('.gc-over')),
+      activeText: document.activeElement?.textContent?.trim(),
+    }));
+    ok(footFocus.inOver && footFocus.activeText === 'Open', 'Discovery from .gfoot did not focus Open: ' + JSON.stringify(footFocus));
+    ok(fromFoot.some(l => l.includes('Two benchmarks')), 'Discovery from .gfoot was silent: ' + JSON.stringify(fromFoot));
+
+    const sureBtn = page.locator('.gc-over .th-sure');
+    await sureBtn.focus();
+    await ear.said();
+    await page.keyboard.press('Enter');
+    const doubtSaid = await ear.said({ quiet: 400 });
+    const doubtState = await page.evaluate(() => {
+      const btn = document.querySelector('.gc-over .th-sure');
+      const d = document.querySelector('.gc-over .th-doubt');
+      return {
+        expanded: btn?.getAttribute('aria-expanded'),
+        controls: btn?.getAttribute('aria-controls'),
+        doubtId: d?.id,
+        hidden: d?.hidden,
+        tabIndex: d?.tabIndex,
+      };
+    });
+    ok(doubtState.expanded === 'true' && !doubtState.hidden && doubtState.controls && doubtState.controls === doubtState.doubtId && doubtState.tabIndex === 0, 'Bad .th-doubt state: ' + JSON.stringify(doubtState));
+    ok(doubtSaid.some(l => l.includes('If neither text mentions a datum.')), 'Opening .th-doubt was not heard: ' + JSON.stringify(doubtSaid));
+    await page.keyboard.press('ArrowDown');
+    const focusedDoubt = await page.evaluate(() => document.activeElement?.classList?.contains('th-doubt'));
+    ok(focusedDoubt, 'ArrowDown from .th-sure did not reach .th-doubt');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.gc[hidden]', { state: 'attached' });
   });
 
   for (const [label, gid] of [['Murmuration', 'murmuration'], ['Planet', 'planet']]) {

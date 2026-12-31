@@ -13,7 +13,8 @@ The letters of the Reader are held with `Alt` here, because a screen reader keep
 | You press | NVDA says | The page gives |
 | --- | --- | --- |
 | `Tab` | banner landmark, button, Skip to the page | Skip to the page, button |
-| `Enter` | Library — Alexandria, document / banner landmark / banner landmark, Skip to the page, button / Library — Alexandria / button, Skip to the page / main landmark, then your books (since they stand first, not heard again in NVDA) | main › Your books, listbox › The Northern Soundings, Clara Fenwick, option, chosen, 2 chapters, 1 of 1 |
+| `Enter` | Library — Alexandria, document / banner landmark / banner landmark, Skip to the page, button / Library — Alexandria / button, Skip to the page / main landmark, then your books (since they stand first, not heard again in NVDA) | main › Your books, listbox › The Northern Soundings, Clara Fenwick, option, 2 chapters, 1 of 1 |
+| `Enter` | The Northern Soundings, chosen. | The Northern Soundings, chosen. |
 | `Enter` | Reader · The Northern Soundings / clickable, The Northern Soundings, heading, level 1, Chapter 1, On Benchmarks, heading, level 2, Every coast begins with a mark cut into stone above the highest tide, where salt cannot blur the line., and so on through the page | main / Reader · The Northern Soundings |
 
 ## Reading

@@ -16,6 +16,7 @@ const encoder = typeof TextEncoder === 'function' ? new TextEncoder() : null;
 let memory = { ...(typeof window !== 'undefined' && window.ALEXANDRIA_STATE) };
 let forgot = false;
 const timers = Object.create(null);
+let batchTimer = 0, batchDelay = Infinity, batchSince = 0;
 const unsent = new Set();           // keys whose value the server has not been told yet
 const inFlight = new Set();         // keys currently being sent, so a closing tab does not drop them
 const keySeq = Object.create(null); // latest monotonic seq issued for each key in this window
@@ -89,26 +90,70 @@ const canKeepalive = payload => {
   } catch { return false; }
 };
 
-async function send(key, opts) {
-  if (!unsent.delete(key)) return;
-  const value = memory[key];
-  const seq = keySeq[key];
-  const payload = seq ? { key, value, seq } : { key, value };
+async function sendBatch(keys, opts) {
+  const ready = [];
+  for (const key of keys) {
+    if (!unsent.delete(key)) continue;
+    ready.push({ key, value: memory[key], seq: keySeq[key] });
+  }
+  if (!ready.length) return;
+  if (ready.length === 1) {
+    const [{ key, value, seq }] = ready;
+    const payload = seq ? { key, value, seq } : { key, value };
+    const reqOpts = opts || (canKeepalive(payload) ? { keepalive: true } : undefined);
+    inFlight.add(key);
+    try {
+      await api('PUT', '/api/state', payload, reqOpts);
+      if (seq) clearPending(key, seq);
+    } catch (err) {
+      if (err && (err.status === 400 || err.status === 413)) {
+        if (seq) clearPending(key, seq);
+      } else if (keySeq[key] === seq) {
+        unsent.add(key);
+      }
+      throw err;
+    } finally {
+      inFlight.delete(key);
+    }
+    return;
+  }
+  const entries = ready.map(({ key, value, seq }) => (seq ? { key, value, seq } : { key, value }));
+  const payload = { entries };
   const reqOpts = opts || (canKeepalive(payload) ? { keepalive: true } : undefined);
-  inFlight.add(key);
+  for (const { key } of ready) inFlight.add(key);
   try {
     await api('PUT', '/api/state', payload, reqOpts);
-    if (seq) clearPending(key, seq);
+    for (const { key, seq } of ready) if (seq) clearPending(key, seq);
   } catch (err) {
     if (err && (err.status === 400 || err.status === 413)) {
-      if (seq) clearPending(key, seq);
-    } else if (keySeq[key] === seq) {
-      unsent.add(key);
+      for (const { key, seq } of ready) if (seq) clearPending(key, seq);
+    } else {
+      for (const { key, seq } of ready) if (keySeq[key] === seq) unsent.add(key);
     }
     throw err;
   } finally {
-    inFlight.delete(key);
+    for (const { key } of ready) inFlight.delete(key);
   }
+}
+
+async function send(key, opts) {
+  return sendBatch([key], opts);
+}
+
+function scheduleBatch(delay) {
+  const now = Date.now();
+  if (!batchTimer) batchSince = now;
+  if (batchTimer && delay > batchDelay) return;
+  const remaining = delay >= 250 ? Math.max(20, Math.min(delay, 650 - (now - batchSince))) : delay;
+  clearTimeout(batchTimer);
+  batchDelay = delay;
+  batchTimer = setTimeout(() => {
+    batchTimer = 0;
+    batchDelay = Infinity;
+    batchSince = 0;
+    const keys = [...unsent];
+    if (keys.length) sending = sending.then(() => sendBatch(keys)).catch(() => {});
+  }, remaining);
 }
 
 async function tell(key, opts) {
@@ -205,12 +250,19 @@ export const store = {
   set(key, value, { immediate = false } = {}) {
     if (FORBIDDEN.has(key)) return;
     forgot = false;
-    hold(key, value);
+    const clean = tidyStored(key, value);
+    if (!unsent.has(key) && !inFlight.has(key)) {
+      const same = clean === undefined
+        ? !(key in memory)
+        : key in memory && (memory[key] === clean || (typeof clean === 'object' && typeof memory[key] === 'object' && JSON.stringify(memory[key]) === JSON.stringify(clean)));
+      if (same) return immediate ? sending : undefined;
+    }
+    hold(key, clean);
     if (immediate) {
       sending = sending.then(() => send(key)).catch(() => {});
       return sending;
     }
-    timers[key] = setTimeout(() => { sending = sending.then(() => send(key)).catch(() => {}); }, /^(scroll|place)\./.test(key) ? 300 : 80);
+    scheduleBatch(/^(scroll\.|place\.|last(?:\.|Place)|lately(?:\.|$))/.test(key) ? 300 : 80);
   },
   /** Changes a list that another window may have changed too: change(old) gives the list with your own change. The
       archive is told only what you put in and took out, and when. Resolves when it has been told. */
@@ -227,14 +279,17 @@ export const store = {
   /** Tells the archive now what it has not been told yet. Resolves when it has answered. */
   settled() {
     closing();
+    clearTimeout(batchTimer); batchTimer = 0; batchDelay = Infinity; batchSince = 0;
     for (const key of unsent) clearTimeout(timers[key]);
-    const now = [...Object.keys(deeds).map(key => tell(key, {})), ...[...unsent].map(key => send(key, {}))]; // all at once: what stands in line does not wait its turn
+    const keys = [...unsent];
+    const now = [...Object.keys(deeds).map(key => tell(key, {})), ...(keys.length ? [sendBatch(keys, {})] : [])]; // all at once: what stands in line does not wait its turn
     return Promise.all([sending, ...now.map(one => one.catch(() => {}))]);
   },
   /** Starts with nothing remembered. What is kept on disk stays until something new is set. */
   forget() {
     forgot = true;
     memory = {};
+    clearTimeout(batchTimer); batchTimer = 0; batchDelay = Infinity; batchSince = 0;
     for (const k of Object.keys(timers)) { clearTimeout(timers[k]); delete timers[k]; }
     unsent.clear();
     for (const k of Object.keys(deeds)) { delete deeds[k]; delete found[k]; }
@@ -318,14 +373,11 @@ function schedulePull() {
 // The window closes or hides: whatever is still waiting or in flight goes now, and outlives the page.
 const flushAll = () => {
   closing();
+  clearTimeout(batchTimer); batchTimer = 0; batchDelay = Infinity;
   for (const key of Object.keys(deeds)) tell(key).catch(() => {});
-  for (const key of new Set([...unsent, ...inFlight])) {
-    clearTimeout(timers[key]);
-    unsent.add(key);
-    const seq = keySeq[key];
-    const payload = seq ? { key, value: memory[key], seq } : { key, value: memory[key] };
-    send(key, canKeepalive(payload) ? { keepalive: true } : undefined).catch(() => {});
-  }
+  const keys = [...new Set([...unsent, ...inFlight])];
+  for (const key of keys) { clearTimeout(timers[key]); unsent.add(key); }
+  if (keys.length) sendBatch(keys).catch(() => {});
 };
 if (typeof addEventListener === 'function') {
   addEventListener('pagehide', flushAll);

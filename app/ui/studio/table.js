@@ -6,6 +6,7 @@
 //   6. Other projects: scaled piles with name & last line, plus New and Bring in.
 import { planningIndex, noteLabel } from './table-notes.js';
 import { enc } from '../js/address.js';
+import { altKey } from '../js/commands.js';
 import { h } from '../js/dom.js';
 import { placeIn } from './laid.js';
 import { planKeeper } from './plan-keeper.js';
@@ -340,9 +341,11 @@ export function mountTable(host, route, ctx) {
   }
 
   let addingChapter = false;
-  function addNewChapter() {
-    if (addingChapter) return;
+  let lastChapterAddedAt = 0;
+  function addNewChapter(e) {
+    if (e?.detail > 1 || addingChapter || Date.now() - lastChapterAddedAt < 450) return;
     addingChapter = true;
+    lastChapterAddedAt = Date.now();
     for (const btn of manuscriptCol.querySelectorAll('.tb-add-chapter')) btn.disabled = true;
     return inOrder(async () => {
       try {
@@ -390,6 +393,7 @@ export function mountTable(host, route, ctx) {
             }),
           });
         } catch (err) {
+          lastChapterAddedAt = 0;
           setStatus(err?.message || 'Could not add chapter.');
         }
       } finally {
@@ -779,7 +783,7 @@ export function mountTable(host, route, ctx) {
                 class: 'tb-add-chapter',
                 'aria-label': essay ? 'New section' : 'New chapter',
                 title: essay ? 'New section' : 'New chapter',
-                onclick: () => addNewChapter(),
+                onclick: (e) => addNewChapter(e),
               },
               essay ? '+ New section' : '+ New chapter'
             )
@@ -803,7 +807,7 @@ export function mountTable(host, route, ctx) {
       if (isSingle) {
         manuscriptCol.replaceChildren(
           focal,
-          h('div', { class: 'tb-solo-add' }, h('button', { type: 'button', class: 'tb-add-chapter', 'aria-label': essay ? 'New section' : 'New chapter', title: essay ? 'New section' : 'New chapter', onclick: () => addNewChapter() }, essay ? '+ New section' : '+ New chapter'))
+          h('div', { class: 'tb-solo-add' }, h('button', { type: 'button', class: 'tb-add-chapter', 'aria-label': essay ? 'New section' : 'New chapter', title: essay ? 'New section' : 'New chapter', onclick: (e) => addNewChapter(e) }, essay ? '+ New section' : '+ New chapter'))
         );
         return;
       }
@@ -910,7 +914,7 @@ export function mountTable(host, route, ctx) {
       const addSlot = h(
         'div',
         { class: 'tb-slot form-add' },
-        h('button', { type: 'button', class: 'tb-add-chapter', 'aria-label': essay ? 'New section' : 'New chapter', title: essay ? 'New section' : 'New chapter', onclick: () => addNewChapter() }, essay ? '+ New section' : '+ New chapter')
+        h('button', { type: 'button', class: 'tb-add-chapter', 'aria-label': essay ? 'New section' : 'New chapter', title: essay ? 'New section' : 'New chapter', onclick: (e) => addNewChapter(e) }, essay ? '+ New section' : '+ New chapter')
       );
 
       manuscriptCol.replaceChildren(
@@ -1197,6 +1201,17 @@ export function mountTable(host, route, ctx) {
     if (switcher.handleKey(e)) return;
     if (e.key === 'Escape' && notesLeafOpen) { e.preventDefault(); e.stopImmediatePropagation(); closeNotesLeaf(); return; }
     const target = e.target;
+    const alt = altKey(e);
+    if ((alt === 'o' || alt === 'j' || alt === 'v' || alt === 's') && !notesLeafOpen) {
+      if (!target?.closest?.('#hand, #finder, .dlg, .menu, [role="menu"], input, textarea, select, [contenteditable]') && !document.querySelector('.menu:not([hidden]), [role="menu"]:not([hidden])')) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        const which = { o: 'people', j: 'days', v: 'versions', s: 'sources' }[alt];
+        const chCode = nn(stoppedN || draft.chapters?.[0]?.n || 1);
+        ctx.go(`#studio/${msId}/${chCode}?panel=${which}&from=home`);
+        return;
+      }
+    }
     if (target?.closest?.('#head, #hand, #finder, .dlg, input, textarea, select, [contenteditable]')) return;
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && undoStack.length) { e.preventDefault(); e.stopImmediatePropagation(); runUndo(); return; }
     if (e.key === 'Escape') {

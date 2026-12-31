@@ -324,6 +324,33 @@ try {
     assert.ok(msFlapPlate && (msFlapPlate.warmPct + msFlapPlate.coolPct) > 15, `manuscript flap must draw the theme cover plate: ${JSON.stringify(msFlapPlate)}`);
     assert.equal(await page.locator('.lib-flap .lib-flap-board').count(), 0, 'manuscript in Proof must not show plain board');
 
+    // A book WITH a cover picture in Proof also renders Proof's halftone plate in the details panel (day and night),
+    // matching the shelf's ink separation instead of showing a raw undithered <img>.
+    await page.locator(`#book-${shortDescWork.id}`).click();
+    await page.waitForFunction(() => /Harbour Notes/.test(document.querySelector('.lib-flap-title')?.textContent || ''));
+    await page.waitForSelector('.lib-flap .lib-flap-plate');
+    await page.waitForFunction((sel) => {
+      const c = document.querySelector(sel);
+      if (!c || !c.width || !c.height) return false;
+      const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      let warm = 0;
+      for (let i = 0; i < d.length; i += 4) if (d[i] > d[i + 2] + 80) warm++;
+      return warm * 100 / (c.width * c.height) > 15;
+    }, '.lib-flap .lib-flap-plate', { timeout: 6000 });
+    const photoFlapNight = await measurePlate('.lib-flap .lib-flap-plate');
+    assert.equal(await page.locator('.lib-flap .lib-flap-img').count(), 0, 'book with picture in Proof must not show raw <img> in details');
+    assert.ok(Math.abs(photoFlapNight.warmPct - photoAfter.warmPct) < 8 && Math.abs(photoFlapNight.coolPct - photoAfter.coolPct) < 8,
+      `Proof night flap cover should match shelf halftone colours: ${JSON.stringify({ photoAfter, photoFlapNight })}`);
+    await page.evaluate(() => window.AX.setLight('day', { transient: true }));
+    await page.waitForTimeout(250);
+    const photoFlapDay = await measurePlate('.lib-flap .lib-flap-plate');
+    const photoShelfDay = await measurePlate(photoSel);
+    assert.equal(await page.locator('.lib-flap .lib-flap-img').count(), 0, 'book with picture in Proof day must not show raw <img> in details');
+    assert.ok(photoFlapDay && photoShelfDay && Math.abs(photoFlapDay.warmPct - photoShelfDay.warmPct) < 8 && Math.abs(photoFlapDay.coolPct - photoShelfDay.coolPct) < 8,
+      `Proof day flap cover should match shelf halftone colours: ${JSON.stringify({ photoShelfDay, photoFlapDay })}`);
+    await page.evaluate(() => window.AX.setLight('night', { transient: true }));
+    await page.waitForTimeout(150);
+
     // A regular book without a picture also shows Proof's drawn plate in the details (not a plain board).
     await page.locator(`#book-${noDescWork.id}`).click();
     await page.waitForFunction(() => /Plain Soundings/.test(document.querySelector('.lib-flap-title')?.textContent || ''));
@@ -332,6 +359,12 @@ try {
     const bareBookPlate = await measurePlate('.lib-flap .p-plate');
     assert.ok(bareBookPlate && (bareBookPlate.warmPct + bareBookPlate.coolPct) > 15, `book without picture in Proof must show Proof's drawn plate: ${JSON.stringify(bareBookPlate)}`);
     assert.equal(await page.locator('.lib-flap .lib-flap-board').count(), 0, 'book without picture in Proof must not show plain board');
+
+    // In Mordant, a book with a cover picture still renders its photographic cover image (untouched by Proof's plate flag).
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=mordant&light=day#library/${shortDescWork.id}`, { waitUntil: 'load' });
+    await page.waitForSelector(`.page.library .shelf #book-${shortDescWork.id}`);
+    await page.waitForSelector('.lib-flap:not([hidden]) .lib-flap-img');
+    assert.equal(await page.locator('.lib-flap .lib-flap-plate').count(), 0, 'Mordant photo cover in flap must stay photographic');
 
     // In Mordant, a book without a picture shows Mordant's painted cover canvas (and no duplicate #book- IDs).
     await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=mordant&light=day#library/${noDescWork.id}`, { waitUntil: 'load' });
@@ -680,6 +713,37 @@ try {
       throw new Error(`150ms press expected #reader/, got ${await p3.evaluate(() => location.hash)}: ${err.message}`);
     }
     await p3.close();
+  });
+
+  await runner.check('low windows (700×500, 600×480) keep the chosen book visible beside its panel side by side', async () => {
+    for (const [w, h] of [[700, 500], [600, 480]]) {
+      const c = await browser.newContext({ viewport: { width: w, height: h }, reducedMotion: 'reduce' });
+      await authenticateContext(c, srv);
+      const pl = await c.newPage();
+      pl.on('pageerror', e => errors.push(`low-${w}x${h}: ` + e.message));
+      await pl.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant&light=day#library`, { waitUntil: 'load' });
+      await pl.waitForSelector('.page.library .shelf [role=option]');
+      await pl.locator('.page.library .shelf [role=option]').first().click();
+      await pl.waitForSelector('.lib-flap:not([hidden]) .lib-flap-title');
+      await pl.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const box = await pl.evaluate(() => {
+        const pane = document.querySelector('.lib-shelf-pane').getBoundingClientRect();
+        const shelf = document.querySelector('.shelf').getBoundingClientRect();
+        const flap = document.querySelector('.lib-flap').getBoundingClientRect();
+        const sel = document.querySelector('.shelf [aria-selected=true]')?.getBoundingClientRect();
+        const title = document.querySelector('.lib-flap .lib-title')?.getBoundingClientRect();
+        return {
+          sideBySide: flap.left >= pane.right - 2,
+          bookHeight: sel ? Math.round(sel.height) : 0,
+          bookVisible: Boolean(sel && sel.height >= 60 && sel.top >= shelf.top - 4 && sel.bottom <= shelf.bottom + 4 && sel.right <= flap.left + 2),
+          titleOk: Boolean(title && title.width > 40 && title.right <= flap.right + 2),
+        };
+      });
+      assert.equal(box.sideBySide, true, `${w}×${h}: flap should stand beside the shelf: ${JSON.stringify(box)}`);
+      assert.equal(box.bookVisible, true, `${w}×${h}: chosen book must be clearly visible beside its panel: ${JSON.stringify(box)}`);
+      assert.equal(box.titleOk, true, `${w}×${h}: flap title must fit cleanly: ${JSON.stringify(box)}`);
+      await c.close();
+    }
   });
 
   await runner.check('zero uncaught page errors', () => assert.deepEqual(errors, []));
