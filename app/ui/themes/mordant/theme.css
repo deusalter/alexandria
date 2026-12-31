@@ -165,7 +165,7 @@ html[data-theme=mordant][data-light=day] { --paper: url("data:image/svg+xml,%3Cs
 @media (prefers-reduced-motion: reduce) { .m-washes { transition: none; } }
 html[data-theme=mordant] #ornament, .page.library > .m-washes, .m-shelf canvas { mix-blend-mode: multiply; }
 html[data-theme=mordant][data-light=night] #ornament, html[data-light=night] .page.library > .m-washes, html[data-light=night] .m-shelf canvas { mix-blend-mode: lighten; }
-.page.library > .shelf.m-shelf { overflow: hidden auto; margin-top: 0; scrollbar-width: thin; }
+.page.library > .shelf.m-shelf, .page.library .lib-shelf-pane > .shelf.m-shelf { overflow: hidden auto; margin-top: 0; scrollbar-width: thin; }
 .shelf.m-shelf[data-mode=row], .shelf.m-shelf[data-mode=faces] { overflow: hidden; }
 .m-shelf { padding: 0 var(--edge); } .m-stage, .m-row { position: relative; }
 .m-shelf canvas { position: absolute; pointer-events: none; } .m-line, .m-paint { left: 0; top: 0; }

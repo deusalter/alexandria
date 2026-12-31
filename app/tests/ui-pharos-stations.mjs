@@ -314,7 +314,7 @@ try {
     await ctx.close();
   });
 
-  await runner.check('Compact desktop (1024x677) keeps Station 2 stars & Continue visible, and Station 3 draft survives app quit/reopen', async () => {
+  await runner.check('Compact desktop (1024x677) keeps Station 2 stars & Continue visible, and Station 3 quit keeps note and reopens empty', async () => {
     const ctx = await browser.newContext({ viewport: { width: 1024, height: 677 }, reducedMotion: 'reduce' });
     await authenticateContext(ctx, srv);
     const page = await ctx.newPage();
@@ -346,7 +346,8 @@ try {
       throw new Error('Compact 1024x677 Station 2 check failed: ' + JSON.stringify(s2Compact));
     }
 
-    // Station 3: editor marks itself kept for clean quit and stores draft + quoted flag across fresh sessionStorage (quit & reopen)
+    // Station 3: editor marks itself kept for clean quit; closing the window keeps the quoted + typed words as a real note,
+    // and reopening The Pharos in a new window starts with an empty sheet so it never replays over a note later.
     await page.locator('.ph-card-next').click();
     await page.waitForSelector('.ph-s3 .ph-editor');
     await page.locator('.ph-quote-btn').click();
@@ -354,17 +355,34 @@ try {
     await page.locator('.ph-editor').fill(half);
     const keptAttr = await page.locator('.ph-editor').getAttribute('data-kept');
     if (keptAttr !== '1') throw new Error('Station 3 editor missing data-kept="1": ' + JSON.stringify(keptAttr));
+    await page.close({ runBeforeUnload: true });
 
     const tab2 = await ctx.newPage();
     await tab2.goto(`${srv.baseUrl}/ui/index.html?nohint#pharos?station=3`);
     await tab2.waitForSelector('.ph-s3 .ph-editor');
-    const restored = await tab2.evaluate(() => ({
+    const savedOnQuit = await tab2.evaluate(async (expected) => {
+      const deadline = Date.now() + 8000;
+      while (Date.now() < deadline) {
+        const res = await fetch('/api/notes/list');
+        const list = (await res.json()).notes || [];
+        for (const n of list) {
+          const full = await (await fetch('/api/notes/file?path=' + encodeURIComponent(n.path))).json();
+          if (full?.note?.content?.includes(expected)) return full.note.content;
+        }
+        await new Promise((r) => setTimeout(r, 150));
+      }
+      return '';
+    }, half);
+    if (!savedOnQuit.includes(half) || !savedOnQuit.includes('Moby-Dick')) {
+      throw new Error('Station 3 quoted draft was not saved as a note on quit: ' + JSON.stringify(savedOnQuit));
+    }
+    const reopened = await tab2.evaluate(() => ({
       val: document.querySelector('.ph-s3 .ph-editor')?.value || '',
       quoted: !document.querySelector('.ph-sheet-quote')?.hidden,
       carryHidden: Boolean(document.querySelector('.ph-carry')?.hidden),
     }));
-    if (restored.val !== half || !restored.quoted || !restored.carryHidden) {
-      throw new Error('Station 3 draft/quote did not survive fresh session reopen: ' + JSON.stringify(restored));
+    if (reopened.val !== '' || reopened.quoted || reopened.carryHidden) {
+      throw new Error('Station 3 reopened after quit should start empty: ' + JSON.stringify(reopened));
     }
     await ctx.close();
   });
