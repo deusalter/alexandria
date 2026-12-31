@@ -45,10 +45,31 @@ try {
     await page.waitForSelector('.ns-code code');
     await waitForCondition(async () => (await page.textContent('.ns-code code')).includes('return 3.1'), 'updated Python code did not show');
 
-    // JSON file renders cleanly
+    // JSON file renders cleanly, updates live without reload when edited outside, and Copy copies the updated text
     await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=mordant&light=day#human-memory/n/${encodeURIComponent('Scripts/lens_table.json')}`);
     await page.waitForSelector('.ns-code code');
     await waitForCondition(async () => (await page.textContent('.ns-code code')).includes('"focalMm": 500'), 'JSON content not shown');
+
+    const updatedJson = '{"order": 4, "focalMm": 750}\n';
+    await page.evaluate(() => {
+      window.__copiedText = null;
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText: t => { window.__copiedText = t; return Promise.resolve(); } },
+      });
+    });
+    put('Scripts/lens_table.json', updatedJson);
+    await waitForCondition(
+      async () => (await page.textContent('.ns-code code'))?.includes('"focalMm": 750'),
+      'open JSON file did not refresh live after external edit',
+      10000,
+    );
+    await page.locator('.is-pdf .ns-head').getByRole('button', { name: 'Copy', exact: true }).click();
+    await waitForCondition(
+      async () => (await page.evaluate(() => window.__copiedText)) === updatedJson,
+      'Copy did not copy the updated JSON text',
+      5000,
+    );
 
     // Binary / NUL file falls back safely to Save a copy without rendering garbage
     await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=proof&light=night#human-memory/n/${encodeURIComponent('Scripts/corrupt.json')}`);

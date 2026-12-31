@@ -24,6 +24,17 @@ try {
   fs.writeFileSync(path.join(msDir, 'manuscript.json'), JSON.stringify({ id: 'ms-harbour', title: 'The Harbour', kind: 'novel', parts: [], chapters: [{ n: 1, title: 'First Light', file: '01.md' }] }));
   fs.writeFileSync(path.join(msDir, '01.md'), 'See [[Clara]] along the pier.\n');
 
+  // Separate project with a linked folder of many alphabetical body-mention notes plus a plot note matching "Master Beat Sheet"
+  const msMeridian = path.join(srv.archiveDir, 'manuscripts', 'ms-meridian');
+  fs.mkdirSync(msMeridian, { recursive: true });
+  fs.writeFileSync(path.join(msMeridian, 'manuscript.json'), JSON.stringify({ id: 'ms-meridian', title: 'The Meridian', kind: 'novel', parts: [], chapters: [{ n: 1, title: 'Low Tide', file: '01.md' }] }));
+  fs.writeFileSync(path.join(msMeridian, 'belongs.json'), JSON.stringify({ folders: ['The Meridian'] }));
+  fs.writeFileSync(path.join(msMeridian, '01.md'), 'Before dawn the tide-bell struck twice.\n');
+  for (let i = 1; i <= 25; i++) {
+    put(`The Meridian/characters/Admiralty Councillor ${String(i).padStart(2, '0')}.md`, `# Admiralty Councillor ${i}\n\nCross-referenced against [[Act I — Master Beat Sheet]].\n`);
+  }
+  put('The Meridian/plot/Act I — Master Beat Sheet.md', '# Act I — Master Beat Sheet\n\nChapter beats for the harbour council.\n');
+
   // Clara has many outgoing links (pushing backlinks below the fold) AND 3 incoming backlinks
   put('Characters/Clara.md', '# Clara\n\nWorks at [[Old Foundry]], visits [[North Quay]], repairs [[Brass Astrolabe]], reads [[Optics]], watches [[Harbour Lantern]], and writes [[Ledger]].\n');
   for (const name of ['Old Foundry', 'North Quay', 'Brass Astrolabe', 'Optics', 'Harbour Lantern', 'Ledger']) {
@@ -32,6 +43,12 @@ try {
   put('Scenes/Scene 01.md', '# Scene 01\n\n[[Clara]] calibrates the crown glass before dawn.\n');
   put('Scenes/Scene 02.md', '# Scene 02\n\nThe guild threatens [[Clara]] over the wharf lease.\n');
   put('Scenes/Scene 03.md', '# Scene 03\n\n[[Clara]] signs the harbour ledger in frost.\n');
+
+  // Character note with YAML front matter, intro paragraph, outgoing links on paragraph 2, and many long-titled backlinks
+  put('Characters/Clara-Profile.md', '---\nrole: protagonist\nstatus: active\nfaction: Old Meridian Observatory\nupdated: 2026-12-29\n---\n\nClara keeps the brass instruments at the Old Meridian Observatory and verifies the harbour soundings against the winter stars before dawn.\n\nHer closest ally is [[Old Foundry]] and her adversary sits beside [[North Quay]]. See also [[Brass Astrolabe]] and [[Optics]].\n');
+  for (let i = 1; i <= 12; i++) {
+    put(`Council/Admiralty Councillor ${String(i).padStart(2, '0')} — Long Title Ledger Entry.md`, `# Admiralty Councillor ${i}\n\nConnects directly to [[Clara-Profile]] and the altered harbour tables.\n`);
+  }
 
   // Hub note with many paragraphs, one note linking 10 times (sorts first!), and 120 other distinct notes (130 backlinks total).
   put('Atlas/Soundings-Ledger.md', '# Soundings Ledger\n\n' + Array.from({ length: 24 }, (_, i) => `Paragraph ${i + 1}: Winter harbor soundings and timber tallies recorded along the northern quay when the ice closed.`).join('\n\n') + '\n');
@@ -89,11 +106,75 @@ try {
     must((await page.textContent('.note-beside .ns-back-count')).trim() === '3 backlinks', 'missing count in Beside');
     await page.waitForSelector('.note-beside .ns-backlinks .ns-bl');
     must((await page.locator('.note-beside .ns-backlinks .ns-bl').count()) === 3, 'missing backlinks in Beside');
+    const besideLayout = await page.evaluate(() => {
+      const bl = document.querySelector('.note-beside .ns-backlinks .ns-bl');
+      const by = bl?.querySelector('.mg-by')?.getBoundingClientRect();
+      const say = bl?.querySelector('.mg-say')?.getBoundingClientRect();
+      const body = document.querySelector('.note-beside .ns-body')?.getBoundingClientRect();
+      const section = document.querySelector('.note-beside .ns-backlinks')?.getBoundingClientRect();
+      const scroller = document.querySelector('.note-beside .ns')?.getBoundingClientRect();
+      return {
+        byBot: by && Math.round(by.bottom),
+        sayTop: say && Math.round(say.top),
+        gap: body && section && Math.round(section.top - body.bottom),
+        inView: section && scroller && section.top < scroller.bottom,
+      };
+    });
+    must(besideLayout.sayTop >= besideLayout.byBot - 1, 'inline backlink title and snippet ran on one line: ' + JSON.stringify(besideLayout));
+    must(besideLayout.inView && besideLayout.gap < 180, 'backlinks sat below an empty pane gap in Beside: ' + JSON.stringify(besideLayout));
 
     // Clicking a backlink in Beside opens that note inside Beside (without leaving Studio!)
     await page.locator('.note-beside .ns-backlinks .ns-bl', { hasText: 'Scene 01' }).click();
     await waitForCondition(async () => (await page.textContent('.note-beside')).includes('crown glass'), 'clicking backlink in Beside did not open Scene 01 in Beside');
     must(await page.evaluate(() => location.hash.startsWith('#studio/ms-harbour')), 'clicking backlink left Studio');
+  });
+
+  await runner.check('narrow inline backlinks stack, sync aria-pressed, hide on widen, and stay off paper', async () => {
+    await page.setViewportSize({ width: 820, height: 800 });
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=proof&light=night#human-memory/n/Characters/Clara.md`);
+    await page.waitForSelector('.ns-back-count');
+    must((await page.getAttribute('.ns-back-count', 'aria-pressed')) === 'false', 'expected aria-pressed=false before narrow toggle');
+
+    await page.locator('.ns-back-count').click();
+    await page.waitForSelector('.ns-backlinks:not([hidden]) .ns-bl');
+    const openNarrow = await page.evaluate(() => {
+      const bl = document.querySelector('.ns-backlinks .ns-bl');
+      const by = bl?.querySelector('.mg-by')?.getBoundingClientRect();
+      const say = bl?.querySelector('.mg-say')?.getBoundingClientRect();
+      return {
+        pressed: document.querySelector('.ns-back-count')?.getAttribute('aria-pressed'),
+        byBot: by && Math.round(by.bottom),
+        sayTop: say && Math.round(say.top),
+      };
+    });
+    must(openNarrow.pressed === 'true', 'aria-pressed did not become true in narrow mode: ' + JSON.stringify(openNarrow));
+    must(openNarrow.sayTop >= openNarrow.byBot - 1, 'narrow inline backlink title and snippet did not stack: ' + JSON.stringify(openNarrow));
+
+    await page.emulateMedia({ media: 'print' });
+    const printDisp = await page.evaluate(() => getComputedStyle(document.querySelector('.ns-backlinks')).display);
+    await page.emulateMedia({ media: 'screen' });
+    must(printDisp === 'none', 'inline backlinks should not print: display=' + printDisp);
+
+    await page.setViewportSize({ width: 1440, height: 800 });
+    await waitForCondition(async () => page.evaluate(() => {
+      const sec = document.querySelector('.ns-backlinks');
+      const btn = document.querySelector('.ns-back-count');
+      return !!sec?.hidden && btn?.getAttribute('aria-pressed') === 'false';
+    }), 'widening window did not hide inline backlinks and reset aria-pressed');
+  });
+
+  await runner.check('Studio Beside search ranks title matches ahead of alphabetical body mentions', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=proof&light=night#studio/ms-meridian/01`);
+    await page.waitForSelector('.cm-content');
+    await page.keyboard.press('Alt+b');
+    await page.waitForSelector('.desk-beside input.pp-find');
+    await page.fill('.desk-beside input.pp-find', 'Master Beat Sheet');
+    await waitForCondition(async () => {
+      const first = (await page.locator('.desk-beside .beside-book .begin-name').first().textContent().catch(() => '')).trim();
+      return first === 'Act I — Master Beat Sheet';
+    }, 'title match did not rank first in Beside search');
+    const topName = (await page.locator('.desk-beside .beside-book .begin-name').first().textContent()).trim();
+    must(topName === 'Act I — Master Beat Sheet', 'expected Act I — Master Beat Sheet first, got ' + topName);
   });
 
   await runner.check('hub note shows four distinct notes first, stays in sight when reopened mid-note, and expands in fast scrollable batches', async () => {
@@ -158,6 +239,24 @@ try {
       side.dispatchEvent(new Event('scroll'));
     });
     await page.waitForFunction(() => document.querySelectorAll('.mg-from').length === 84);
+  });
+
+  await runner.check('Linked from block never overlaps outgoing link cards at 1280x800 in Mordant', async () => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=mordant&light=day#human-memory/n/Characters/Clara-Profile.md`);
+    await page.waitForSelector('.mg .mg-to');
+    await page.waitForSelector('.mg .mg-into .mg-from');
+    await page.evaluate(() => document.fonts.ready);
+    await page.waitForTimeout(150);
+    const geom = await page.evaluate(() => {
+      const into = document.querySelector('.mg .mg-into').getBoundingClientRect();
+      const outs = [...document.querySelectorAll('.mg .mg-to')].filter(el => !el.hidden).map(el => el.getBoundingClientRect());
+      const overlaps = outs.filter(r => into.bottom > r.top + 1 && into.top < r.bottom - 1);
+      return { intoTop: Math.round(into.top), intoBot: Math.round(into.bottom), outCount: outs.length, firstOutTop: outs[0] ? Math.round(outs[0].top) : null, overlaps: overlaps.length };
+    });
+    must(geom.outCount >= 2, 'expected outgoing cards: ' + JSON.stringify(geom));
+    must(geom.overlaps === 0, 'Linked from overlapped outgoing cards: ' + JSON.stringify(geom));
+    await page.setViewportSize({ width: 1440, height: 800 });
   });
 
   await runner.check('no page errors', async () => must(!errors.length, errors.join(' | ')));

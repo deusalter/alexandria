@@ -117,10 +117,10 @@ try {
       });
       assert.ok(noteCheck.sh <= noteCheck.ch + 2, `${theme}: note title clipped vertically (${noteCheck.sh} > ${noteCheck.ch})`);
 
-      await open(theme, 'day', 'library', { width: 1280, height: 800 });
+      await open(theme, 'day', `library/${work.id}`, { width: 1280, height: 800 });
       await page.waitForSelector('.page.library .lib-title');
       const libCheck = await page.evaluate(() => {
-        const who = document.querySelector('.page.library .lib-who');
+        const who = document.querySelector('.page.library .lib-by');
         const title = document.querySelector('.page.library .lib-title');
         if (!who || !title) return null;
         return title.getBoundingClientRect().top - who.getBoundingClientRect().bottom;
