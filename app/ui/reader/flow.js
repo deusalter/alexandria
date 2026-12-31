@@ -1409,32 +1409,39 @@ export function makeFlow(scroller, o) {
 
   // Updates an open chapter's blocks in place (e.g. while OCR streams new pages) without disturbing blocks already read
   // or jumping the reader's position.
-  function visibleAnchor(P, { preferProse = false } = {}) {
+  function visibleAnchor(P, { preferProse = false, preferPage = 0 } = {}) {
     if (!P?.blocks?.size) return null;
-    let firstAny = null;
+    const vis = [];
     if (type.turned) {
       const r = P.col.getBoundingClientRect();
       for (const x of P.blocks.values()) {
         const q = x.el.getBoundingClientRect();
         if (q.right > r.left + 1 && q.left < r.right && q.bottom > r.top && q.top < r.bottom) {
-          const hit = { block: x.b.id, page: Number(x.b?.page) || 1, el: x.el, kind: x.b?.kind || '' };
-          if (!firstAny) firstAny = hit;
-          if (!preferProse || hit.kind !== 'pdf-page') return hit;
+          vis.push({ block: x.b.id, page: Number(x.b?.page) || 1, el: x.el, kind: x.b?.kind || '', rect: q });
         }
       }
-      return firstAny;
-    }
-    const sr = scroller.getBoundingClientRect();
-    const top = sr.top + 4;
-    for (const x of P.blocks.values()) {
-      const q = x.el.getBoundingClientRect();
-      if (q.bottom > top && q.top < sr.bottom) {
-        const hit = { block: x.b.id, page: Number(x.b?.page) || 1, el: x.el, kind: x.b?.kind || '' };
-        if (!firstAny) firstAny = hit;
-        if (!preferProse || hit.kind !== 'pdf-page') return hit;
+    } else {
+      const sr = scroller.getBoundingClientRect();
+      const top = sr.top + 4;
+      for (const x of P.blocks.values()) {
+        const q = x.el.getBoundingClientRect();
+        if (q.bottom > top && q.top < sr.bottom - 4) {
+          vis.push({ block: x.b.id, page: Number(x.b?.page) || 1, el: x.el, kind: x.b?.kind || '', rect: q });
+        }
       }
     }
-    return firstAny;
+    if (!vis.length) return null;
+    const firstProseIdx = vis.findIndex((v) => v.kind !== 'pdf-page');
+    if (preferPage > 0 && P.chapter?.machineReading) {
+      const prefIdx = vis.findIndex((v) => v.page === preferPage && v.kind !== 'pdf-page');
+      if (prefIdx >= 0) {
+        if (firstProseIdx < 0 || firstProseIdx === prefIdx) return vis[prefIdx];
+        const hasGapBetween = vis.slice(Math.min(firstProseIdx, prefIdx), Math.max(firstProseIdx, prefIdx) + 1).some((v) => v.kind === 'pdf-page');
+        if (hasGapBetween) return vis[prefIdx];
+      }
+    }
+    if (preferProse && firstProseIdx >= 0) return vis[firstProseIdx];
+    return vis[0];
   }
 
   function updateChapter(P, nextChapter, { fromScan = false, scanPage: requestedScanPage = 0, anchorBlock = null } = {}) {
@@ -2709,8 +2716,8 @@ export function makeFlow(scroller, o) {
     return 1;
   }
 
-  function readingAnchor() {
-    const hit = visibleAnchor(active, { preferProse: true });
+  function readingAnchor(preferPage = 0) {
+    const hit = visibleAnchor(active, { preferProse: true, preferPage });
     return hit ? { block: hit.block, page: hit.page, kind: hit.kind } : null;
   }
 

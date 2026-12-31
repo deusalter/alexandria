@@ -220,11 +220,11 @@ export function mount(host, route, ctx) {
         if (fromOcr) {
           p = pinPlace(p);
         } else {
-          const anchor = flow.readingAnchor?.();
+          const anchor = flow.readingAnchor?.(ocrHold.page);
           if (anchor) {
             ocrHold = { page: anchor.page, block: anchor.kind === 'pdf-page' ? null : anchor.block };
             const cur = p.block ? flow.active.blocks.get(p.block) : null;
-            if (!cur || cur.b?.kind === 'pdf-page') {
+            if (!cur || cur.b?.kind === 'pdf-page' || Number(cur.b?.page) !== anchor.page) {
               p = { ...p, block: anchor.block, at: 0 };
             }
           }
