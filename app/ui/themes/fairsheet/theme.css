@@ -900,6 +900,10 @@ html[data-theme=fairsheet] .book p.drop { --initial: 5; }
 html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"])[data-theme=fairsheet]:not([data-surface="graph"]) #main {
   left: var(--rail-w);
 }
+html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]):not(.desktop-mac)[data-theme=fairsheet]:not([data-surface="graph"]):not(.book-pages) #rail-corner {
+  left: 26px;
+  top: calc(var(--s-4) + 10px);
+}
 html[data-nav="left"][data-theme=fairsheet] #head {
   background-color: var(--ground);
   border-right: 1px solid var(--ink);

@@ -238,6 +238,19 @@
   .set-graphs[data-cols="2"] .sg-emb { width: calc(28 * var(--u)); height: calc(16 * var(--u)); }
   .set-graphs[data-cols="2"] .sg-name { font-size: var(--t-2); }
 }
+@media (max-height: 820px) {
+  .page.settings { padding-top: var(--s-4); }
+  .looks { height: calc(242 * var(--u)); }
+  .set-graph-block { margin-top: var(--s-2); gap: var(--s-1); }
+  .sgp-art { min-height: calc(122 * var(--u)); }
+  .sgp-foot { padding: calc(4 * var(--u)) var(--s-3) calc(6 * var(--u)); }
+  .set-graph { height: calc(35 * var(--u)); }
+  .sg-emb { width: calc(48 * var(--u)); height: calc(28 * var(--u)); }
+  .set-graph-block + .set-lines { margin-top: var(--s-2); }
+  .set-look .set-lines { gap: var(--s-1); }
+  .set-together .set-line, .set-look .set-line:has(.set-face) { min-height: calc(38 * var(--u)); }
+  .set-look.set-part { padding-bottom: var(--s-2); }
+}
 @media (max-width: 56.1875em) {
   .looks { grid-template-columns: minmax(0, 1fr); height: auto; gap: var(--s-3); }
   .look-lectern { min-height: calc(210 * var(--u)); }

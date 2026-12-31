@@ -413,7 +413,9 @@ html[data-theme=selvedge] .note.inline {
 html[data-theme=selvedge] .note-input {
   border: 0;
   border-bottom: 1.5px solid var(--p-you);
-  padding: 6px 2px;
+  padding: 6px .26em;
+  margin-inline: -.26em;
+  width: calc(100% + .52em);
   font-family: var(--f-you);
   color: var(--ink-you);
 }
@@ -953,7 +955,8 @@ html[data-theme=selvedge] .press-side h1 { font-size: calc(var(--t-6) * 1.2); }
 html[data-theme=selvedge] { --f-sc: "EB Garamond", serif; --rail-l: 14; }
 
 /* A key must be told from every other: not in blackletter. */
-html[data-theme=selvedge] .set-sheet dd.one, html[data-theme=selvedge] .set-name:not(.voice) { font-family: var(--f-text); }
+html[data-theme=selvedge] .set-sheet dd.one, html[data-theme=selvedge] .set-name:not(.voice),
+html[data-theme=selvedge] :is(.sg-name, .sgp-name, .look-try) { font-family: var(--f-text); }
 
 /* The names of places, before you type, are read at a glance: not in blackletter. */
 html[data-theme=selvedge] .alone .fi-name { font-family: var(--f-text); }
@@ -977,8 +980,13 @@ html[data-theme=selvedge] .gloss .gf.label { font: italic 400 1em/1.45 var(--f-y
 html[data-theme=selvedge] .book.narrow .under { border-inline-start: 0; }
 html[data-theme=selvedge] .book.narrow .under:is(.mk-agent, .note) { padding-inline-start: 22px; }
 
-/* Where the great warp hangs there is no second one beside it. Over your days and people nothing runs along the band. */
-body:has(#main .nothing:not([hidden])) .sv-orn-warp { visibility: hidden; }
+/* Where the great warp hangs there is no second one beside it. Over your days, people and Studio dashboard nothing runs along the band. */
+body:has(#main .nothing:not([hidden])) .sv-orn-warp,
+html[data-surface="studio"] body:has(#main > .reader-place > :is(.studio-table, .studio-projects, .studio-home)) :is(.sv-orn-warp, .sv-loom-rail) { visibility: hidden; }
+html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]):not(.desktop-mac)[data-theme=selvedge][data-surface="reader"]:not(.book-pages) #rail-corner,
+html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]):not(.desktop-mac)[data-theme=selvedge][data-surface="studio"]:has(#main > .reader-place > .desk-host) #rail-corner {
+  left: calc(var(--sv-warp-w) + 10px);
+}
 html[data-theme=selvedge] .page:is(.reading, .studio):has(> .nothing:not([hidden])) { margin-left: 0; }
 .page:has(.desk-days:not([hidden])) .sv-shuttle, .page.names .sv-shuttle { visibility: hidden; }
 
