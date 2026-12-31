@@ -116,7 +116,7 @@ function buildCover(w, open, openWord, access) {
       select() {},
       open() {},
       room: () => ({ row: host.clientHeight || 200, case: host.clientHeight || 200 }),
-      ...(access ? { bind: (it, book, b) => bind(it, book, b, access) } : {}),
+      ...(access ? { bind: (it, book, b) => bind(it, book, { ...b, coverOnly: true }, access) } : {}),
     };
     slot('shelf', host, coverCtx, () => paintBoard(host));
   };
