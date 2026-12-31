@@ -373,7 +373,7 @@ try {
     const completedFor = () => {
       if (phase === 'idle' || phase === 'running-0') return [];
       if (phase === 'p12') return [12];
-      if (phase === 'wrap-p1') return [1, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24];
+      if (phase === 'wrap-p1' || phase === 'paused') return [1, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24];
       return Array.from({ length: 24 }, (_, i) => i + 1);
     };
     const statusFor = () => {
@@ -402,7 +402,7 @@ try {
     await page.route(`**/api/works/${wid}/ocr`, (r) => r.fulfill({ json: statusFor() }));
     await page.route(`**/api/works/${wid}/ocr/start`, async (r) => {
       postedBody = r.request().postDataJSON();
-      phase = 'running-0';
+      phase = phase === 'paused' ? 'done' : 'running-0';
       await r.fulfill({ status: 202, json: { workId: wid, ...statusFor().ocr } });
     });
     await page.route(`**/api/works/${wid}/ocr/stop`, async (r) => {
@@ -461,7 +461,6 @@ try {
       ok(await page.evaluate(() => document.activeElement?.matches('.ocr-foot .ocr-start')), 'Focus must return to Read the text after pressing Stop by keyboard');
 
       // 3. Full run completes (all 24 pages recognised) and stays on page 12, including after reopening the book
-      phase = 'done';
       await page.locator('.ocr-foot .ocr-start').click();
       await page.waitForSelector(`.book .blk[data-block="${tid}:p11-b1"]`, { timeout: patient(8000) });
       await page.waitForTimeout(150);
