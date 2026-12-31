@@ -1140,6 +1140,13 @@ html[data-nav="left"] #rail-here.is-notes .nc-top.nc-top-move {
   margin-top: var(--s-1);
   height: auto;
 }
+html[data-nav="left"] #rail-here.is-notes .nc-picked,
+html[data-nav="left"] #rail-here.is-notes .nc-root-drop {
+  top: var(--s-1);
+}
+html[data-nav="left"] #rail-here.is-notes .nc-picked .mbt:last-child {
+  margin-right: 0;
+}
 html[data-nav="left"] #rail-here.is-notes .nc-move-acts {
   flex-wrap: wrap;
 }

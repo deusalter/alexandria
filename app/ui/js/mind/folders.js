@@ -749,7 +749,13 @@ export function column(P) {
   const pickableRows = () => [...P.col.querySelectorAll('.nc-tree a[data-id]'), ...P.page.querySelectorAll('.fp a.fp-row[data-id]')];
   P.syncSelection = () => {
     const n = selected.size;
+    const wasInPicked = pickedBar.contains(document.activeElement);
     pickedBar.hidden = !n || !!moving;
+    const topRow = P.col.querySelector('.nc-head > .nc-top:not(.nc-top-move)');
+    if (topRow) topRow.inert = !pickedBar.hidden;
+    if (wasInPicked && pickedBar.hidden && !moving) {
+      (P.col.querySelector('.nc-tree a[role="treeitem"]') || P.find)?.focus({ preventScroll: true });
+    }
     if (n) pickedCount.textContent = `${n} selected`;
     for (const el of pickableRows()) {
       const on = selected.has(el.dataset.id);
@@ -1352,6 +1358,8 @@ export function column(P) {
       way.querySelector('.nc-here')?.focus({ preventScroll: true });
     }
   }
+
+  P.openFolderInBar = target => enterFolder(target, { focusFirst: false });
 
   async function leaveFolder(target = parent(viewFolder), { focusReturned = true } = {}) {
     if (!viewFolder) return;
@@ -2270,9 +2278,18 @@ async function folderMenu(P, button, targetFolder = viewFolder) {
     { label: 'Private', on: !at.allowAgents, act: () => mayRead(P, false, false, targetFolder) },
     { label: 'Agents may read', on: !!at.allowAgents, act: () => mayRead(P, true, false, targetFolder) },
     ...(shut ? [{ label: 'Agents may read all of it', act: () => mayRead(P, true, true, targetFolder) }] : []),
+    { label: 'Agent rules', act: () => openFolderRules(P, targetFolder) },
     null,
     { label: 'Move to the trash', act: () => throwAway(targetFolder, toFolder(parent(targetFolder))) },
   ].filter(x => x !== false), { label: 'This folder' });
+}
+async function openFolderRules(P, targetFolder) {
+  const target = normFolder(targetFolder);
+  if (target !== viewFolder) {
+    await P.openFolderInBar?.(target);
+  }
+  const rulesEl = P.col.querySelector('.project-rules');
+  if (rulesEl) rulesEl.dispatchEvent(new Event('rules:open'));
 }
 /** One line in the column to write a name on. */
 function nameIt(P, was, done, anchor, prepend = false) {
