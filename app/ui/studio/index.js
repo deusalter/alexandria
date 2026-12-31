@@ -500,22 +500,36 @@ export function mount(host, route, ctx) {
     const pos = Math.min(s.end, s.pos + place.at);
     cancelAnimationFrame(aiming); aimed = null;
     cancelAnimationFrame(restoreFrame); restoreFrame = 0;
+    let tries = 0, steady = 0;
     const setTop = () => {
-      if (dead || !view || !shown()) return;
+      if (dead || !view || !shown()) return false;
       const cur = sectionOf(st(), place.kind, place.n);
-      if (!cur) return;
+      if (!cur) return false;
       const p = Math.min(cur.end, cur.pos + place.at);
+      if (p < view.viewport.from || p > view.viewport.to) {
+        view.dispatch({ effects: EditorView.scrollIntoView(p, { y: 'start', yMargin: 0 }) });
+      }
       view.coordsAtPos(p);
       const target = view.lineBlockAt(p).top + inset() + place.off * geo.line;
-      if (Math.abs(target - view.scrollDOM.scrollTop) >= 1) view.scrollDOM.scrollTop = target;
+      const diff = Math.abs(target - view.scrollDOM.scrollTop);
+      if (diff >= 1) view.scrollDOM.scrollTop = target;
       anchored = { top: view.scrollDOM.scrollTop, from: p, off: place.off };
+      return diff < 1 && p >= view.viewport.from && p <= view.viewport.to;
+    };
+    const settle = () => {
+      restoreFrame = 0;
+      if (dead || !view) return;
+      view.requestMeasure();
+      const ok = setTop();
+      steady = ok ? steady + 1 : 0;
+      if (steady < 2 && ++tries < 8) restoreFrame = requestAnimationFrame(settle);
     };
     view.requestMeasure();
     if (pos < view.viewport.from || pos > view.viewport.to) {
       view.dispatch({ effects: EditorView.scrollIntoView(pos, { y: 'start', yMargin: 0 }) });
     }
     setTop();
-    restoreFrame = requestAnimationFrame(() => { restoreFrame = 0; setTop(); });
+    restoreFrame = requestAnimationFrame(settle);
   }
   let kept = null;
   const spot = () => {

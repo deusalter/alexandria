@@ -776,8 +776,9 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
     await within(async () => (await chapterOrder()).join(',') === 'Alpha,Gamma,Beta', 'Ctrl+Y redoes move');
     await p.keyboard.type(' Extra prose.');
     await p.keyboard.press('Control+s');
-    await within(() => a.files()['02'].includes('Beta line one. Extra prose.'), 'typed words after redo land in Beta prose on disk');
-    const meta1 = JSON.parse(fs.readFileSync(path.join(a.at, 'manuscript.json'), 'utf8'));
+    const readMeta = () => JSON.parse(fs.readFileSync(path.join(a.at, 'manuscript.json'), 'utf8'));
+    await within(() => a.files()['02'].includes('Beta line one. Extra prose.') && readMeta().chapters.map((x) => x.title).join(',') === 'Alpha,Gamma,Beta', 'typed words and reordered chapters saved to disk');
+    const meta1 = readMeta();
     equal(meta1.parts.map((x) => x.title), ['Part One', 'Part Two'], 'Part Two title untouched on disk after redo + typing');
     equal(meta1.chapters.map((x) => x.title), ['Alpha', 'Gamma', 'Beta'], 'chapter order and titles intact on disk');
 
@@ -795,8 +796,8 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
     await within(async () => (await chapterOrder()).join(',') === 'Beta,Alpha,Gamma', 'Ctrl+Y redoes second move');
     await p.keyboard.type('Lead: ');
     await p.keyboard.press('Control+s');
-    await within(() => a.files()['02'].startsWith('Lead: Beta line one.'), 'when caret had no prose place, redo + typing lands on first line of moved chapter');
-    const meta2 = JSON.parse(fs.readFileSync(path.join(a.at, 'manuscript.json'), 'utf8'));
+    await within(() => a.files()['02'].startsWith('Lead: Beta line one.') && readMeta().chapters.map((x) => x.title).join(',') === 'Beta,Alpha,Gamma', 'when caret had no prose place, redo + typing lands on first line of moved chapter');
+    const meta2 = readMeta();
     equal(meta2.parts.map((x) => x.title), ['Part One', 'Part Two'], 'no part title renamed when caret started in a title');
     equal(meta2.chapters.map((x) => x.title), ['Beta', 'Alpha', 'Gamma'], 'no chapter title renamed when caret started in a title');
   }),
