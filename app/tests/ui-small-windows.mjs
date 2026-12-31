@@ -47,9 +47,15 @@ try {
       const found = []; await go(p, DRAFT);
       for (const [word, shown] of [['Contents', '.desk-panel:not([hidden]) .pp-end'], ['Beside', '.beside-book'], ['Type', '.type-line:not([hidden]) .dial']]) {
         await p.locator('.read-foot').getByRole('button', { name: word, exact: true }).click(); await p.waitForSelector(shown); await still(p);
-        const foot = await p.evaluate(() => { const b = document.querySelector('.desk-panel:not([hidden]) .pp-list')?.getBoundingClientRect(), f = document.querySelector('.read-foot').getBoundingClientRect(); return !b || b.bottom <= f.top + 1; });
+        const foot = await p.evaluate(() => {
+          const l = document.querySelector('.desk-panel:not([hidden]) .pp-list');
+          if (!l) return true;
+          const b = l.getBoundingClientRect(), d = l.closest('.desk-panel'), dr = d.getBoundingClientRect(), f = document.querySelector('.read-foot').getBoundingClientRect();
+          const clips = /auto|scroll|hidden|clip/.test(getComputedStyle(d).overflowY);
+          return (clips ? Math.min(b.bottom, dr.bottom) : b.bottom) <= f.top + 1;
+        });
         if (!foot) found.push(`${SIZES[i + 1].join('×')} ${word}: Contents list lies on the foot`);
-        for (const w of await outOfReach(p)) if (!w.startsWith('“Plan” lies under')) found.push(`${SIZES[i + 1].join('×')} ${word}: ${w}`); // Plan stands in the page itself, and what is opened lies over the page
+        for (const w of await outOfReach(p)) if (!/^“(Plan”|Next chapter:|Previous chapter:)/.test(w) || !w.includes(' lies under ')) found.push(`${SIZES[i + 1].join('×')} ${word}: ${w}`); // Plan and chapter links stand in the page itself, and what is opened lies over the page
         await p.keyboard.press('Escape'); await p.keyboard.press('Escape'); await p.waitForFunction((s) => !document.querySelector(s)?.checkVisibility(), shown);
       }
       return found;
@@ -76,11 +82,11 @@ try {
     assert.deepEqual(wrong, []);
   });
 
-  await runner.check('the strip has the name of a book you have begun, and all of its buttons', async () => {
+  await runner.check('the details flap has the name of a book you have begun, and all of its buttons', async () => {
     const wrong = [];
     for (const [i, p] of pages.entries()) {
-      await go(p, 'reader/t-leaves-of-grass-3'); await p.keyboard.press('PageDown'); await still(p); await go(p, 'library'); const leaves = p.locator('#book-w-leaves-of-grass'); if (await leaves.getAttribute('aria-selected') !== 'true') await leaves.click({ modifiers: ['Control'] }); await still(p); // its chapter has a long name
-      const title = await p.evaluate(() => { const r = document.querySelector('.lib-title').getBoundingClientRect(), b = document.querySelector('.lib-book').getBoundingClientRect(), a = document.querySelector('.lib-about').getBoundingClientRect(); return document.querySelector('.lib-title').textContent.includes('Leaves of Grass') && r.width > 40 && r.top >= b.top - 2 && r.bottom <= b.bottom + 2 && a.right <= innerWidth + 1 && [...document.querySelectorAll('.lib-by, .lib-of')].every((x) => x.getBoundingClientRect().right <= b.right + 1); });
+      await go(p, 'reader/t-leaves-of-grass-3'); await p.keyboard.press('PageDown'); await still(p); await go(p, 'library'); const leaves = p.locator('#book-w-leaves-of-grass'); if (await leaves.getAttribute('aria-selected') !== 'true') await leaves.click(); await p.waitForSelector('.lib-flap:not([hidden]) .lib-title'); await still(p); // its chapter has a long name
+      const title = await p.evaluate(() => { const f = document.querySelector('.lib-flap'), fb = f.getBoundingClientRect(), r = document.querySelector('.lib-title').getBoundingClientRect(), a = document.querySelector('.lib-about').getBoundingClientRect(); return document.querySelector('.lib-title').textContent.includes('Leaves of Grass') && r.width > 40 && r.right <= fb.right + 2 && a.right <= innerWidth + 1 && f.scrollWidth <= f.clientWidth + 2; });
       if (!title) wrong.push(SIZES[i].join('×'));
     }
     assert.deepEqual(wrong, []);
@@ -107,25 +113,26 @@ try {
 
   await runner.check('while a voice reads, the foot keeps its buttons and never cuts the page number', async () => {
     const wrong = [];
-    await Promise.all(['mordant', 'proof', 'fairsheet'].map(async (theme, i) => {
+    for (const [i, theme] of ['mordant', 'proof', 'fairsheet'].entries()) {
       const p = await open([350, 320], theme), foot = p.locator('.read-foot'), button = (name) => foot.getByRole('button', { name, exact: true });
+      const checkFoot = (what) => p.evaluate((what) => {
+        const n = document.querySelector('.read-n'), place = document.querySelector('.read-place').getBoundingClientRect(), r = n.getBoundingClientRect(), bad = [];
+        if (r.width && (r.left < place.left - 1 || r.right > place.right + 1)) bad.push(`${what}: ${n.textContent} is cut`);
+        for (const b of document.querySelectorAll('.read-foot button')) { const x = b.getBoundingClientRect(); if (x.width && (x.left < 0 || x.right > innerWidth + 1)) bad.push(`${what}: ${b.textContent} is cut`); }
+        return bad;
+      }, what);
       const whole = async (what) => {
         await still(p);
-        wrong.push(...await p.evaluate((what) => {
-          const n = document.querySelector('.read-n'), place = document.querySelector('.read-place').getBoundingClientRect(), r = n.getBoundingClientRect(), bad = [];
-          if (r.width && (r.left < place.left - 1 || r.right > place.right + 1)) bad.push(`${what}: ${n.textContent} is cut`);
-          for (const b of document.querySelectorAll('.read-foot button')) { const x = b.getBoundingClientRect(); if (x.width && (x.left < 0 || x.right > innerWidth + 1)) bad.push(`${what}: ${b.textContent} is cut`); }
-          return bad;
-        }, what));
+        wrong.push(...await checkFoot(what));
       };
       await go(p, `reader/t-${WALDEN}-${6 + i}`); await whole(`${theme}, with a voice`); await button('Bookmark').click(); await whole(`${theme}, a page kept`);
       await p.evaluate(() => { window.__hold = true; });   // the voice stays at the page you kept
-      await p.keyboard.press('l'); await button('Pause').waitFor(); await whole(`${theme}, listening`);
+      await p.keyboard.press('l'); await button('Pause').waitFor(); wrong.push(...await checkFoot(`${theme}, listening at once`)); await whole(`${theme}, listening`);
       for (const name of ['Pause', 'Slower', 'Faster', 'Type']) if (!await button(name).isVisible()) wrong.push(`${theme}, listening: ${name} is not there`);
       await button('Pause').click(); await button('Bookmarked').waitFor(); await p.setViewportSize({ width: 700, height: 640 });
       await p.evaluate(() => { document.documentElement.style.fontSize = '200%'; dispatchEvent(new Event('resize')); }); await whole(`${theme}, letters twice as large`);
       await p.context().close();
-    }));
+    }
     assert.deepEqual(wrong, []);
   });
 

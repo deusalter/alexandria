@@ -319,6 +319,11 @@ export function makeWord(o) {
     const skipped = (answer.skipped || []).map((s) => line('lw-how', `${s.file}: ${s.reason}`));
     const yours = o.yours() ? h('a', { class: 'word lw-yours', href: '#human-memory/words' }, 'Your words') : null;
     const backBtn = history.length ? h('button', { type: 'button', class: 'word lw-back', onclick: stepBack }, `← ${history.at(-1).word}`) : null;
+    const askBtn = typeof o.ask === 'function' && (chosen || current) ? h('button', {
+      type: 'button',
+      class: 'word lw-ask',
+      onclick: () => { const w = chosen || current; close(true); o.ask(w); },
+    }, 'Ask') : null;
 
     // A character name with no dictionary entry shows "So far" directly, plus any other books/notes under Elsewhere.
     const nameOnly = Boolean(name && !entries.length);
@@ -352,16 +357,11 @@ export function makeWord(o) {
         'aria-expanded': 'false',
         onclick: () => toggleExpand(true),
       }, 'More') : null;
-      const askBtn = !answer.found && typeof o.ask === 'function' ? h('button', {
-        type: 'button',
-        class: 'word lw-ask',
-        onclick: () => { const w = chosen || current; close(true); o.ask(w); },
-      }, 'Ask') : null;
       const leadSrc = entries[0]?.groups?.[0]?.senses?.[0]?.source;
       const fullSrc = leadSrc && leadSrc !== entries[0].source ? `${leadSrc} · ${entries[0].source}` : entries[0]?.source;
       const shortSrc = leadSrc && leadSrc !== entries[0].source ? `${shortSource(leadSrc)} · ${shortSource(entries[0].source)}` : shortSource(entries[0]?.source);
       const src = entries[0] ? h('span', { class: 'lw-src', title: fullSrc }, shortSrc) : null;
-      leaf.setFoot(...[backBtn, askBtn, moreBtn, src].filter(Boolean));
+      leaf.setFoot(...[backBtn, moreBtn, askBtn, src].filter(Boolean));
     } else {
       const renderedEntries = [
         ...(entries[0]?.compound ? [line('lw-how lw-parts-note', 'Not listed as one word — its parts:')] : []),
@@ -384,7 +384,7 @@ export function makeWord(o) {
       leaf.setBody(...bodyNodes);
 
       if (nameOnly) {
-        leaf.setFoot(...[backBtn].filter(Boolean));
+        leaf.setFoot(...[backBtn, askBtn].filter(Boolean));
       } else {
         const lessBtn = h('button', {
           type: 'button',
@@ -392,7 +392,7 @@ export function makeWord(o) {
           'aria-expanded': 'true',
           onclick: () => toggleExpand(false),
         }, 'Less');
-        leaf.setFoot(...[backBtn, lessBtn, yours].filter(Boolean));
+        leaf.setFoot(...[backBtn, lessBtn, askBtn, yours].filter(Boolean));
       }
     }
 
@@ -525,6 +525,9 @@ export function makeWord(o) {
       host: o.host,
       anchor: origin,
       bounds,
+      preferMargin: Boolean(o.preferMargin),
+      preferFacing: Boolean(o.preferFacing),
+      marginRects: o.marginRects || null,
       label: 'Look up',
       className: 'word-panel word-leaf',
       snapSelector: '.lw-entry',

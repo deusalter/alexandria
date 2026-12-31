@@ -12,13 +12,13 @@ await check('Scroll + Full hides #rail-edge unfold cue while preserving left-edg
     await p.keyboard.press('p');
     await p.waitForSelector('.book.scrolled .blk');
   }
-  const displayOfCue = () => p.evaluate(() => getComputedStyle(document.querySelector('#rail-edge svg')).display);
-  equal(await displayOfCue(), 'block', 'cue is visible in windowed Scroll reading when bar is folded');
+  const displayOfCue = () => p.evaluate(() => getComputedStyle(document.getElementById('rail-corner')).display);
+  ok((await displayOfCue()) !== 'none', 'corner controls are visible in windowed Scroll reading when bar is folded');
 
-  // Enter Full (Shift+F) -> cue hides cleanly so it never collides with Proof crop marks or margins.
+  // Enter Full (Shift+F) -> corner hides cleanly so it never collides with Proof crop marks or margins.
   await p.keyboard.press('Shift+F');
   await p.waitForFunction(() => document.documentElement.classList.contains('reader-full'));
-  equal(await displayOfCue(), 'none', 'cue hides in Scroll + Full (html.reader-full)');
+  equal(await displayOfCue(), 'none', 'corner hides in Scroll + Full (html.reader-full)');
 
   // Left-edge hover still peeks the navigation rail.
   await p.mouse.move(960, 540);
@@ -28,10 +28,10 @@ await check('Scroll + Full hides #rail-edge unfold cue while preserving left-edg
   await p.keyboard.press('Escape');
   await p.waitForFunction(() => document.documentElement.dataset.railPeek !== 'true', null, { timeout: 5000 });
 
-  // Leave Full -> cue returns cleanly.
+  // Leave Full -> corner returns cleanly.
   await p.keyboard.press('Shift+F');
   await p.waitForFunction(() => !document.documentElement.classList.contains('reader-full'));
-  equal(await displayOfCue(), 'block', 'cue returns when leaving Full');
+  ok((await displayOfCue()) !== 'none', 'corner returns when leaving Full');
   await p.close();
 });
 

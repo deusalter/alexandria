@@ -956,6 +956,7 @@ function normalizeSegmentList(segments, { preserveBreaks = false, isPreformatted
       const str = unwrapEast(String(seg.text || '')).replace(/\u00A0/g, ' ');
       for (let i = 0; i < str.length; i++) {
         const ch = str[i];
+        if (ch === '\uFEFF') continue;
         if (ch === '\u00AD') {
           if (out.length > 0 && /\p{L}$/u.test(out)) pendingSoftHyphen = true;
           continue;
