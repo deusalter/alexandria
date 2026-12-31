@@ -1326,7 +1326,7 @@ canvas.addEventListener('wheel', (e) => {
   wheelGesture.lastT = now;
   const dy = e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY;
   const gain = e.ctrlKey ? 0.009 : 0.00145;
-  const step = Math.sign(dy) * Math.min(Math.abs(dy) * gain, e.ctrlKey ? 0.35 : 0.29);
+  const step = Math.sign(dy) * Math.min(Math.abs(dy) * gain, e.ctrlKey ? 0.12 : 0.29);
   cam.logST = Math.max(Math.log(scaleFar() * (HOSTED ? 0.45 : 0.88)), Math.min(Math.log(scaleFar() * ZMAX), cam.logST - step));
   let ax = e.clientX, ay = e.clientY;
   if (!e.ctrlKey && dy < 0 && zl > 0.8 && !nearStar(e.clientX, e.clientY, 70) && !river.near(e.clientX, e.clientY, 120)) {

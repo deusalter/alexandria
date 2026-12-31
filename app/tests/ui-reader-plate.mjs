@@ -71,4 +71,29 @@ await check('a drawing that gives no size can be pressed; in pages, Z leaves a p
   }
   equal(beside, 0, 'an open book shows nothing of the next page beside it'); await p.close();
 });
+await check('pressing Ctrl+\\ twice while a picture is open keeps #main raised so the left edge still reaches the picture', async () => {
+  const p = await open();
+  await p.evaluate((id) => { const f = AX.state.page.flow; f.setType({ ...f.type, turned: true }); return f.go(id); }, ID);
+  await p.waitForSelector('.book.turned .plate img[role=button]');
+  await p.click(PIC);
+  await p.waitForFunction(() => !document.querySelector('.near-plate')?.hidden);
+  await p.keyboard.press('Control+\\');
+  await p.waitForFunction(() => !document.documentElement.dataset.railFolded || document.documentElement.dataset.railPeek === 'true', null, { timeout: 3000 });
+  await p.keyboard.press('Control+\\');
+  await p.waitForFunction(() => document.documentElement.dataset.railFolded === 'true' && !document.documentElement.dataset.railPeek, null, { timeout: 3000 });
+  const raised = await p.evaluate(() => {
+    const main = document.getElementById('main');
+    const hit = document.elementFromPoint(4, Math.round(innerHeight / 2));
+    return {
+      plateOpen: main.classList.contains('plate-open'),
+      zIndex: parseInt(getComputedStyle(main).zIndex, 10) || 0,
+      hitsPlate: Boolean(hit && document.querySelector('.near-plate')?.contains(hit)),
+    };
+  });
+  ok(raised.plateOpen && raised.zIndex >= 35 && raised.hitsPlate, 'left edge must still hit the open picture after Ctrl+\\ twice: ' + JSON.stringify(raised));
+  await p.mouse.click(4, Math.round(p.viewportSize().height / 2));
+  await gone(p);
+  equal(await p.evaluate(() => !document.documentElement.dataset.railPeek), true, 'pressing the left edge over the picture must close the picture, not open the bar');
+  await p.close();
+});
 await t.finish();

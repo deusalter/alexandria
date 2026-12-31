@@ -19,7 +19,7 @@ fs.writeFileSync(path.join(at, 'text', '001.json'), JSON.stringify({
   blocks: [{
     id: 't-talk-1:1',
     kind: 'p',
-    text: 'He warn’t ready, don’t you see; ’tis ’bout noon and insular winds blow.',
+    text: 'He warn’t ready, don’t you see; ’tis ’bout noon, let’s ask d’ye know what ye’ve seen, I’m sure insular winds blow.',
   }],
   footnotes: [],
 }));
@@ -46,6 +46,7 @@ try {
     equal(warnHeads, ['Be', 'Not'], 'both Be and Not stand plainly without repeating warn’t →');
     const warnBody = await p.locator(`${leaf} .lw-list`).textContent();
     ok(/negation/i.test(warnBody), 'negation meaning is visible without pressing More: ' + warnBody);
+    ok(/To exist actually, or in the world of fact\./.test(warnBody) && !/to have ex|Pope/i.test(warnBody), 'be brief reads cleanly without garbled quote: ' + warnBody);
 
     // Expanding More shows full entries with every entry headed, and Less returns to both compact halves.
     await p.click(`${leaf} .lw-more`);
@@ -65,6 +66,26 @@ try {
 
     await lookUp(p, 't-talk-1:1', '’tis');
     equal((await p.locator(`${leaf} .lw-list .lw-entry.lw-brief .lw-head`).allTextContents()).map((s) => s.trim()), ['It', 'Is'], '’tis shows It and Is');
+    await p.keyboard.press('Escape');
+
+    // Consistent Title Case across WordNet + Webster halves (let’s -> Let + Us, d’ye -> Do + You),
+    // diacritic-folded deduplication (ye’ve -> Ye + Have, never obsolete Yë), and clean I’m brief without leading dot.
+    await lookUp(p, 't-talk-1:1', 'let’s');
+    const letsHeads = (await p.locator(`${leaf} .lw-list .lw-entry.lw-brief .lw-head`).allTextContents()).map((s) => s.replace(/\s*\/.*/, '').trim());
+    equal(letsHeads, ['Let', 'Us'], 'let’s shows consistent Let and Us');
+    await p.keyboard.press('Escape');
+
+    await lookUp(p, 't-talk-1:1', 'd’ye');
+    equal((await p.locator(`${leaf} .lw-list .lw-entry.lw-brief .lw-head`).allTextContents()).map((s) => s.trim()), ['Do', 'You'], 'd’ye shows consistent Do and You');
+    await p.keyboard.press('Escape');
+
+    await lookUp(p, 't-talk-1:1', 'ye’ve');
+    equal((await p.locator(`${leaf} .lw-list .lw-entry.lw-brief .lw-head`).allTextContents()).map((s) => s.trim()), ['Ye', 'Have'], 'ye’ve shows Ye and Have without obsolete Yë');
+    await p.keyboard.press('Escape');
+
+    await lookUp(p, 't-talk-1:1', 'I’m');
+    const imText = (await p.locator(`${leaf} .lw-list .lw-text`).first().textContent()).trim();
+    equal(imText, 'A contraction of I am.', 'I’m brief has no stray leading dot');
     await p.keyboard.press('Escape');
   });
 

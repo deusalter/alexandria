@@ -6,8 +6,11 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { ensureArchiveLayout, loadArchive, searchTextsByName } from '../server/archive.mjs';
-import { collapseLetterspacing, detectBookHeadings, displayHeadingTitle } from '../server/book-headings.mjs';
+import { chapterNameAt, collapseLetterspacing, detectBookHeadings, displayHeadingTitle } from '../server/book-headings.mjs';
+import { chapterNameAt as uiChapterNameAt } from '../ui/js/found-headings.js';
 import { gatherContext } from '../server/agents/knows.mjs';
+import { formatPassageCitation } from '../server/export/markdown.mjs';
+import { copyQuotationFromReader } from '../server/scholar/quotations.mjs';
 import { mendBlockText } from '../server/import/mend-words.mjs';
 import { searchArchive } from '../server/search.mjs';
 import { addStarter, listStarters } from '../server/starters.mjs';
@@ -173,11 +176,11 @@ await check('invented book 1: repeated names (including letterspaced) across pag
     assert.equal(nameHits.length, 2, `expected 2 CLARA chapter hits, got ${JSON.stringify(nameHits)}`);
     assert.deepEqual(nameHits.map((h) => h.blockId), ['t-hv-1:1', 't-hv-2:4']);
 
-    // Full-text passage search labels the hit with the found heading, not "Pages 41-80".
+    // Full-text passage search labels the hit with the found heading in page case, not "Pages 41-80".
     const res = await searchArchive(dir, { q: 'copper sextant', kind: 'passage' });
     assert.ok(res.hits.length >= 1, 'found copper sextant hit');
-    assert.equal(res.hits[0].subtitle, 'NORA', `expected NORA subtitle, got ${res.hits[0].subtitle}`);
-    assert.equal(res.hits[0].foundHeading, 'NORA');
+    assert.equal(res.hits[0].subtitle, 'Nora', `expected Nora subtitle, got ${res.hits[0].subtitle}`);
+    assert.equal(res.hits[0].foundHeading, 'Nora');
 
     // Deleting .alexandria/index.db rebuilds identical foundHeadings from the unchanged book files.
     await fs.rm(path.join(dir, '.alexandria'), { recursive: true, force: true });
@@ -395,10 +398,10 @@ await check('Shape A: PDF novel with book-title front entry, imprint lines, back
     assert.equal(work.foundHeadings[0].opening, true, 'first entry is marked opening');
     assert.equal(work.foundHeadings[1].opening, undefined, 'real chapters are not opening');
 
-    // Passage search uses found heading MARA, never "Pages 41–80".
+    // Passage search uses found heading Mara, never "Pages 41–80".
     const res = await searchArchive(dir, { q: 'brass ferry bell', kind: 'passage' });
     assert.ok(res.hits.length >= 1, 'found brass ferry bell');
-    assert.equal(res.hits[0].subtitle, 'MARA');
+    assert.equal(res.hits[0].subtitle, 'Mara');
 
     // Agent context tells the agent "Mara" (never "Pages 41–80") and stops chaptersUpToHorizon at the horizon!
     const ctx = await gatherContext(dir, {
@@ -658,9 +661,9 @@ await check('review mends: privacy exclusion on heading block, imprint-prefix ch
   const imprintChapLines = [
     { kind: 'p', text: 'HARBOUR EDITIONS', page: 1 },
     { kind: 'p', text: 'A NOVEL', page: 1 },
-    { kind: 'p', text: 'SET IN STONE', page: 3 }, ...prose('set-stone', 5).map((t, i) => ({ kind: 'p', text: t, page: 3 + i })),
-    { kind: 'p', text: 'A NOVEL IDEA', page: 10 }, ...prose('novel-idea', 5).map((t, i) => ({ kind: 'p', text: t, page: 10 + i })),
-    { kind: 'p', text: 'HIGH WATER', page: 17 }, ...prose('high-water', 5).map((t, i) => ({ kind: 'p', text: t, page: 17 + i })),
+    { kind: 'h', text: 'SET IN STONE', page: 3 }, ...prose('set-stone', 5).map((t, i) => ({ kind: 'p', text: t, page: 3 + i })),
+    { kind: 'h', text: 'A NOVEL IDEA', page: 10 }, ...prose('novel-idea', 5).map((t, i) => ({ kind: 'p', text: t, page: 10 + i })),
+    { kind: 'h', text: 'HIGH WATER', page: 17 }, ...prose('high-water', 5).map((t, i) => ({ kind: 'p', text: t, page: 17 + i })),
     { kind: 'p', text: 'T H E  E N D', page: 23 },
   ];
   const imprintFound = detectBookHeadings({
@@ -829,6 +832,526 @@ await check('play speaker names (HAMLET, HORATIO) and lone uppercase lines (SALT
   });
   assert.equal(mended.text, 'M A R Y  A N N', 'mendBlockText must preserve word-separating double space in letterspaced caps');
   assert.equal(collapseLetterspacing(mended.text), 'MARY ANN', 'collapseLetterspacing produces MARY ANN, not MARYANN');
+});
+
+await check('shared chapterNameAt resolves found headings everywhere (server, UI, citations, quotations, privacy)', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'alx-headings-name-at-'));
+  try {
+    await ensureArchiveLayout(dir);
+    const workId = 'w-dated-shared';
+    const bookDir = path.join(dir, 'books', workId);
+    await fs.mkdir(path.join(bookDir, 'text'), { recursive: true });
+    const lines = [
+      'April 7, 1928', ...prose('sh-apr7', 6),
+      'June 2, 1910', 'The brass barometer hung beside the study door on the second of June.', ...prose('sh-jun2', 6),
+      'April 6, 1928', ...prose('sh-apr6', 6),
+      'APPENDIX', ...prose('sh-appx', 6),
+    ];
+    await fs.writeFile(path.join(bookDir, 'meta.json'), JSON.stringify({
+      id: workId, title: 'Dated Shared', author: 'E. Lind', year: 1929, textIds: ['t-ds-1'],
+    }));
+    await fs.writeFile(path.join(bookDir, 'text', '001.json'), JSON.stringify({
+      id: 't-ds-1', workId, n: 1, title: 'Section 1', short: 'Section 1',
+      blocks: makeBlocks('t-ds-1', lines, 1), footnotes: [],
+    }));
+    const archive = await loadArchive(dir);
+    const work = archive.works.find((w) => w.id === workId);
+    assert.ok(work?.foundHeadings?.length === 4, `expected 4 found headings, got ${JSON.stringify(work?.foundHeadings)}`);
+    const fallbackText = { id: 't-ds-1', title: 'Section 1', label: 'Section 1' };
+
+    // Both server & UI chapterNameAt resolve exact places to the found heading, never "Section 1"
+    for (const fn of [chapterNameAt, uiChapterNameAt]) {
+      assert.equal(fn(work, { textId: 't-ds-1', block: 't-ds-1:2' }, fallbackText), 'April 7, 1928');
+      assert.equal(fn(work, { textId: 't-ds-1', block: 't-ds-1:9' }, fallbackText), 'June 2, 1910');
+      assert.equal(fn(work, { textId: 't-ds-1', block: 't-ds-1:24' }, fallbackText), 'Appendix');
+      assert.equal(fn(work, { bookFrac: 0.9 }, fallbackText), 'Appendix');
+    }
+    // Privacy callback hides an excluded heading block
+    assert.equal(
+      chapterNameAt(work, { textId: 't-ds-1', block: 't-ds-1:9' }, fallbackText, { isExcluded: (ref) => ref === 't-ds-1:8' }),
+      'Section 1'
+    );
+
+    // Exported citation & copied quotation resolve the found chapter ("June 2, 1910"), never "Section 1"
+    const cited = await formatPassageCitation(dir, {
+      workId,
+      textId: 't-ds-1',
+      blockId: 't-ds-1:9',
+      quote: 'The brass barometer hung beside the study door on the second of June.',
+    });
+    assert.equal(cited.source?.chapter, 'June 2, 1910', `exported citation must use found chapter: ${JSON.stringify(cited.source)}`);
+    assert.ok(!/Section 1/i.test(cited.markdown || ''), `exported citation must not mention Section 1: ${cited.markdown}`);
+
+    const quoted = await copyQuotationFromReader(dir, {
+      workId,
+      textId: 't-ds-1',
+      blockId: 't-ds-1:9',
+      quote: 'The brass barometer hung beside the study door on the second of June.',
+      save: false,
+    });
+    assert.equal(quoted.quotation?.chapterTitle, 'June 2, 1910', `saved quotation must carry found chapter: ${JSON.stringify(quoted.quotation)}`);
+
+    // Later 1 & 2: trailing "Notes" text after the last found chapter keeps "Notes" (not "Tobin"),
+    // and ALL-CAPS speaker names resolve to page-case ("Piet", "Tobin") everywhere by default.
+    const rangeId = 'w-trailing-notes';
+    const rangeDir = path.join(dir, 'books', rangeId);
+    await fs.mkdir(path.join(rangeDir, 'text'), { recursive: true });
+    const rangeCh1 = ['PIET', ...prose('tn-piet-1', 6), 'TOBIN', ...prose('tn-tobin-1', 6)];
+    const rangeCh2 = ['PIET', ...prose('tn-piet-2', 6), 'TOBIN', ...prose('tn-tobin-2', 6)];
+    const notesLines = ['On page 12 the tide table refers to the winter chart.', 'On page 48 the ferry bell is the old harbour bell.'];
+    await fs.writeFile(path.join(rangeDir, 'meta.json'), JSON.stringify({
+      id: rangeId,
+      title: 'Harbour Notes Test',
+      author: 'E. Lind',
+      year: 1930,
+      textIds: ['t-tn-1', 't-tn-2', 't-tn-3'],
+      toc: [
+        { textId: 't-tn-1', title: 'Pages 1-40' },
+        { textId: 't-tn-2', title: 'Pages 41-80' },
+        { textId: 't-tn-3', title: 'Notes' },
+      ],
+    }));
+    await fs.writeFile(path.join(rangeDir, 'text', '001.json'), JSON.stringify({
+      id: 't-tn-1', workId: rangeId, n: 1, title: 'Pages 1-40', short: 'Pages 1-40',
+      blocks: makeBlocks('t-tn-1', rangeCh1, 1), footnotes: [],
+    }));
+    await fs.writeFile(path.join(rangeDir, 'text', '002.json'), JSON.stringify({
+      id: 't-tn-2', workId: rangeId, n: 2, title: 'Pages 41-80', short: 'Pages 41-80',
+      blocks: makeBlocks('t-tn-2', rangeCh2, 41), footnotes: [],
+    }));
+    await fs.writeFile(path.join(rangeDir, 'text', '003.json'), JSON.stringify({
+      id: 't-tn-3', workId: rangeId, n: 3, title: 'Notes', short: 'Notes',
+      blocks: makeBlocks('t-tn-3', notesLines, 81), footnotes: [],
+    }));
+    const archive2 = await loadArchive(dir);
+    const rangeWork = archive2.works.find((w) => w.id === rangeId);
+    assert.ok(rangeWork?.foundHeadings?.length === 4, `expected 4 speaker headings, got ${JSON.stringify(rangeWork?.foundHeadings)}`);
+    for (const fn of [chapterNameAt, uiChapterNameAt]) {
+      assert.equal(fn(rangeWork, { textId: 't-tn-1', block: 't-tn-1:2' }, { title: 'Pages 1-40' }), 'Piet');
+      assert.equal(fn(rangeWork, { textId: 't-tn-2', block: 't-tn-2:9' }, { title: 'Pages 41-80' }), 'Tobin');
+      assert.equal(fn(rangeWork, { textId: 't-tn-3', block: 't-tn-3:1' }, { title: 'Notes' }), 'Notes');
+      assert.equal(fn(rangeWork, { textId: 't-tn-3', block: 't-tn-3:2' }, null), 'Notes');
+    }
+    const notesQuoted = await copyQuotationFromReader(dir, {
+      workId: rangeId,
+      textId: 't-tn-3',
+      blockId: 't-tn-3:1',
+      quote: 'the tide table refers to the winter chart',
+      save: false,
+    });
+    assert.equal(notesQuoted.quotation?.chapterTitle, 'Notes', `quotation in trailing Notes must stay "Notes": ${JSON.stringify(notesQuoted.quotation)}`);
+
+    // Cold work: anchorTexts only holds the first text while toc carries all three texts.
+    // A chapter carrying across a page range break (Nora from t-tn-1 into t-tn-2) and trailing Notes (t-tn-3)
+    // must both resolve without loading texts, and an unknown textId falls back to its own title (never '').
+    const coldWork = {
+      ...rangeWork,
+      anchorTexts: ['t-tn-1'],
+      textIds: undefined,
+      toc: [
+        { textId: 't-tn-1', label: 'Pages 1-40' },
+        { textId: 't-tn-2', label: 'Pages 41-80' },
+        { textId: 't-tn-3', label: 'Notes' },
+      ],
+    };
+    const crossRangeWork = {
+      ...coldWork,
+      foundHeadings: [
+        { textId: 't-tn-1', blockId: 't-tn-1:1', blockIndex: 0, title: 'ALPHA', frac: 0, bookFrac: 0 },
+        { textId: 't-tn-1', blockId: 't-tn-1:9', blockIndex: 8, title: 'BETA', frac: 0.5, bookFrac: 0.25 },
+        { textId: 't-tn-2', blockId: 't-tn-2:7', blockIndex: 6, title: 'GAMMA', frac: 0.4, bookFrac: 0.65 },
+      ],
+    };
+    for (const fn of [chapterNameAt, uiChapterNameAt]) {
+      assert.equal(fn(crossRangeWork, { textId: 't-tn-1', block: 't-tn-1:2' }, 'Pages 1-40'), 'Alpha');
+      assert.equal(fn(crossRangeWork, { textId: 't-tn-2', block: 't-tn-2:2' }, 'Pages 41-80'), 'Beta');
+      assert.equal(fn(crossRangeWork, { textId: 't-tn-2', block: 't-tn-2:9' }, 'Pages 41-80'), 'Gamma');
+      assert.equal(fn(crossRangeWork, { textId: 't-tn-3', block: 't-tn-3:1' }, 'Notes'), 'Notes');
+      assert.equal(fn(crossRangeWork, { textId: 't-tn-3', block: 't-tn-3:1' }, null), 'Notes');
+      // Unknown textId falls back to its own title rather than returning '' and silently merging under the previous chapter
+      assert.equal(fn(crossRangeWork, { textId: 't-tn-unknown', block: 't-tn-unknown:1' }, 'Appendix B'), 'Appendix B');
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+await check('review shapes table: every shape from both reviews keeps its exact expected chapter list', async () => {
+  const pageTopCaps = (titles, prefix, parasPer = 5) => {
+    const out = [];
+    let pg = 1;
+    for (let i = 0; i < titles.length; i++) {
+      out.push({ kind: 'p', text: titles[i], page: pg });
+      for (const p of prose(`${prefix}-${i}`, parasPer)) out.push({ kind: 'p', text: p, page: pg++ });
+      pg++;
+    }
+    return out;
+  };
+
+  const make24Names = (prefix, extra = () => []) => {
+    const names = ['MARA', 'ORIN', 'TOBIN'];
+    const out = [];
+    let pg = 1;
+    for (let i = 0; i < 24; i++) {
+      const name = names[i % names.length];
+      for (const pre of extra(i, 'before', pg)) out.push({ ...pre, page: pre.page ?? pg++ });
+      out.push({ kind: 'p', text: name, page: pg });
+      for (const p of prose(`${prefix}-${i}`, 3)) out.push({ kind: 'p', text: p, page: pg++ });
+      for (const mid of extra(i, 'inside', pg)) out.push({ ...mid, page: mid.page ?? pg });
+      pg++;
+    }
+    for (const end of extra(24, 'after', pg)) out.push({ ...end, page: end.page ?? pg++ });
+    return out;
+  };
+
+  const names24 = Array.from({ length: 24 }, (_, i) => ['MARA', 'ORIN', 'TOBIN'][i % 3]);
+  const fourHeadsWithSigns = [
+    { kind: 'h', text: 'The Ford', page: 1 }, ...prose('fh-1', 4).map((t, i) => ({ kind: 'p', text: t, page: 1 + i })),
+    { kind: 'p', text: 'NOTICE', page: 4 }, ...prose('fh-1b', 5).map((t, i) => ({ kind: 'p', text: t, page: 4 + i })),
+    { kind: 'h', text: 'The Mill', page: 9 }, ...prose('fh-2', 4).map((t, i) => ({ kind: 'p', text: t, page: 9 + i })),
+    { kind: 'p', text: 'THE ANCHOR', page: 12 }, ...prose('fh-2b', 5).map((t, i) => ({ kind: 'p', text: t, page: 12 + i })),
+    { kind: 'h', text: 'The Weir', page: 15 }, ...prose('fh-3', 4).map((t, i) => ({ kind: 'p', text: t, page: 15 + i })),
+    { kind: 'p', text: 'CLOSED', page: 17 }, ...prose('fh-3b', 5).map((t, i) => ({ kind: 'p', text: t, page: 17 + i })),
+    { kind: 'h', text: 'The Lock', page: 19 }, ...prose('fh-4', 9).map((t, i) => ({ kind: 'p', text: t, page: 19 + i })),
+  ];
+  const diaryWithSigns = [];
+  let dp = 1;
+  for (let d = 6; d <= 13; d++) {
+    diaryWithSigns.push({ kind: 'p', text: `April ${d}, 1928`, page: dp });
+    for (const p of prose(`dy-${d}`, 5)) diaryWithSigns.push({ kind: 'p', text: p, page: dp++ });
+    if (d === 7) diaryWithSigns.push({ kind: 'p', text: 'NOTICE', page: dp });
+    if (d === 9) diaryWithSigns.push({ kind: 'p', text: 'THE ANCHOR', page: dp });
+    if (d === 11) diaryWithSigns.push({ kind: 'p', text: 'CLOSED', page: dp });
+  }
+  const eightHeads = ['The Ford', 'The Mill', 'The Weir', 'The Lock', 'The Pier', 'The Quay', 'The Cove', 'The Reef'];
+  const fiveSigns = ['NOTICE', 'THE ANCHOR', 'CLOSED', 'PRIVATE', 'THE CROWN'];
+  const eightWithFive = [];
+  let ep = 1;
+  for (let i = 0; i < eightHeads.length; i++) {
+    eightWithFive.push({ kind: 'h', text: eightHeads[i], page: ep });
+    for (const p of prose(`eh-${i}`, 4)) eightWithFive.push({ kind: 'p', text: p, page: ep++ });
+    if (i < fiveSigns.length) {
+      eightWithFive.push({ kind: 'p', text: fiveSigns[i], page: ep });
+      for (const p of prose(`eh-b-${i}`, 4)) eightWithFive.push({ kind: 'p', text: p, page: ep++ });
+    }
+  }
+  const makeSignsBook = (signs, atTop) => {
+    const lines = [...prose('ss-0', 4).map((t) => ({ text: t, page: 1 }))];
+    let pg = 1;
+    for (let i = 0; i < signs.length; i++) {
+      if (atTop) pg += 4;
+      lines.push({ text: signs[i], page: pg });
+      for (const p of prose(`ss-${i + 1}`, 4)) lines.push({ text: p, page: pg });
+      if (!atTop) pg += 4;
+    }
+    return lines;
+  };
+  const cast = ['HAMLET', 'HORATIO', 'MARCELLUS', 'BERNARDO'];
+  const noActPlay = [];
+  for (let i = 0; i < 24; i++) {
+    if (i % 6 === 0) noActPlay.push(`Enter ${i % 12 === 0 ? 'Hamlet' : 'Horatio'}.`);
+    noActPlay.push(cast[i % cast.length], ...prose(`nap-${i}`, 2));
+    if (i % 6 === 5) noActPlay.push('Exit.');
+  }
+  const actPlay = [];
+  for (let a = 1; a <= 4; a++) {
+    actPlay.push(`ACT ${['I', 'II', 'III', 'IV'][a - 1]}`);
+    for (let i = 0; i < 4; i++) actPlay.push(cast[i % cast.length], ...prose(`ap-${a}-${i}`, 2));
+  }
+  const longSpeech = (tag) => Array.from({ length: 5 }, (_, k) =>
+    `Upon the cold battlements (${tag}-${k}) the watchmen spoke of the drifting fog, the rusted cannon, the muffled oars below the moat, and the slow approach of dawn across the eastern ramparts.`
+  ).join(' ');
+  const oneParaPlay = [];
+  for (let i = 0; i < 12; i++) oneParaPlay.push(cast[i % cast.length], longSpeech(`sp-${i}`));
+  const enterProseLines = [
+    'MARA', 'Enter the new year, and the harbour ice already groans against the pilings before the tide turns toward the channel.', ...prose('ep-m1', 3),
+    'ORIN', 'Enter any of those houses along the quay and you will smell pine resin, wet wool, and salt dried into the floorboards.', ...prose('ep-o1', 3),
+    'TOBIN', ...prose('ep-t1', 4),
+    'MARA', ...prose('ep-m2', 4),
+    'ORIN', ...prose('ep-o2', 4),
+    'TOBIN', ...prose('ep-t2', 4),
+  ];
+  const sceneInNovelLines = [
+    'MARA', ...prose('sn-m1', 4),
+    'ORIN', 'Enter MARA with a lamp.', ...prose('sn-o1', 3), 'Exit.',
+    'TOBIN', ...prose('sn-t1', 4),
+    'MARA', ...prose('sn-m2', 4),
+    'ORIN', ...prose('sn-o2', 4),
+    'TOBIN', ...prose('sn-t2', 4),
+  ];
+  const fivePageTopWithFourSigns = [];
+  const fiveTitles = ['THE FORD', 'THE MILL', 'THE WEIR', 'THE LOCK', 'THE BRIDGE'];
+  const fourMidSigns = ['THE ANCHOR', 'THE LANTERN', 'THE COMPASS', 'THE CROWN'];
+  let fp = 1;
+  for (let i = 0; i < fiveTitles.length; i++) {
+    fivePageTopWithFourSigns.push({ kind: 'p', text: fiveTitles[i], page: fp });
+    for (const p of prose(`ft-${i}a`, 3)) fivePageTopWithFourSigns.push({ kind: 'p', text: p, page: fp++ });
+    if (i < fourMidSigns.length) {
+      // Mid-page sign (same page as previous prose block)
+      fivePageTopWithFourSigns.push({ kind: 'p', text: fourMidSigns[i], page: fp - 1 });
+      for (const p of prose(`ft-${i}b`, 3)) fivePageTopWithFourSigns.push({ kind: 'p', text: p, page: fp++ });
+    }
+    fp++;
+  }
+  const sixNamesWithFourSigns = [];
+  const sixNames = ['MARA', 'ORIN', 'TOBIN', 'MARA', 'ORIN', 'TOBIN'];
+  let sp = 1;
+  for (let i = 0; i < sixNames.length; i++) {
+    sixNamesWithFourSigns.push({ kind: 'p', text: sixNames[i], page: sp });
+    for (const p of prose(`sn4-${i}a`, 3)) sixNamesWithFourSigns.push({ kind: 'p', text: p, page: sp++ });
+    if (i < 4) {
+      sixNamesWithFourSigns.push({ kind: 'p', text: ['THE ANCHOR', 'NOTICE', 'CLOSED', 'THE CROWN'][i], page: sp - 1 });
+      for (const p of prose(`sn4-${i}b`, 3)) sixNamesWithFourSigns.push({ kind: 'p', text: p, page: sp++ });
+    }
+    sp++;
+  }
+
+  const reviewShapes = [
+    // --- Shapes from review 1 (761b89ea3f) ---
+    {
+      title: 'page-range book: 4 heading blocks + 3 signs keeps the 4 heading blocks',
+      work: { id: 'w-lower-reach', title: 'The Lower Reach', author: 'E. Marsh' },
+      chapters: [{ id: 't-lr-1', title: 'Pages 1-20', blocks: makeBlocks('t-lr-1', fourHeadsWithSigns, 1) }],
+      want: ['The Ford', 'The Mill', 'The Weir', 'The Lock'],
+    },
+    {
+      title: 'dated diary: 8 dates + 3 signs keeps all 8 dates',
+      work: { id: 'w-diary-signs', title: 'April Ledger', author: 'E. Marsh' },
+      chapters: [{ id: 't-ds-1', title: 'Section 1', blocks: makeBlocks('t-ds-1', diaryWithSigns, 1) }],
+      want: Array.from({ length: 8 }, (_, k) => `April ${6 + k}, 1928`),
+    },
+    {
+      title: 'page-range book: 8 heading blocks + 5 signs keeps the 8 heading blocks',
+      work: { id: 'w-eight-five', title: 'Eight Reaches', author: 'E. Marsh' },
+      chapters: [{ id: 't-ef-1', title: 'Pages 1-40', blocks: makeBlocks('t-ef-1', eightWithFive, 1) }],
+      want: eightHeads,
+    },
+    {
+      title: 'three mid-page shop signs give no list',
+      work: { id: 'w-signs-mid', title: 'Plain Novel', author: 'E. Marsh' },
+      chapters: [{ id: 't-ssm-1', title: 'Pages 1-40', blocks: makeBlocks('t-ssm-1', makeSignsBook(['THE ANCHOR', 'THE CROWN', 'THE BELL'], false), 1) }],
+      want: [],
+    },
+    {
+      title: 'three page-top shop signs after opening prose give no list',
+      work: { id: 'w-signs-top', title: 'Plain Novel', author: 'E. Marsh' },
+      chapters: [{ id: 't-sst-1', title: 'Pages 1-40', blocks: makeBlocks('t-sst-1', makeSignsBook(['THE ANCHOR', 'THE CROWN', 'THE BELL'], true), 1) }],
+      want: [],
+    },
+    {
+      title: 'three page-top NOTICE / CLOSED / PRIVATE give no list',
+      work: { id: 'w-signs-ncp', title: 'Plain Novel', author: 'E. Marsh' },
+      chapters: [{ id: 't-ncp-1', title: 'Pages 1-40', blocks: makeBlocks('t-ncp-1', makeSignsBook(['NOTICE', 'CLOSED', 'PRIVATE'], true), 1) }],
+      want: [],
+    },
+    {
+      title: 'telegrams in capitals give no list',
+      work: { id: 'w-telegrams', title: 'Wire Dispatches', author: 'E. Marsh' },
+      chapters: [{
+        id: 't-tg-1', title: 'Section 1',
+        blocks: makeBlocks('t-tg-1', [...prose('tg-0', 4), 'ARRIVED LONDON STOP', ...prose('tg-1', 4), 'SHIP SAILS FRIDAY STOP', ...prose('tg-2', 4), 'RETURN AT ONCE STOP', ...prose('tg-3', 4)], 1),
+      }],
+      want: [],
+    },
+    {
+      title: 'newspaper headlines in capitals (mid-page) give no list',
+      work: { id: 'w-headlines', title: 'City Papers', author: 'E. Marsh' },
+      chapters: [{
+        id: 't-hl-1', title: 'Section 1',
+        blocks: makeBlocks('t-hl-1', [...prose('hl-0', 4), 'MINISTER RESIGNS TODAY', ...prose('hl-1', 4), 'RAIL STRIKE BEGINS', ...prose('hl-2', 4), 'STORM HITS COAST', ...prose('hl-3', 4)], 1),
+      }],
+      want: [],
+    },
+    {
+      title: 'play without acts using "Enter Hamlet" (24 speakers) gives no list',
+      work: { id: 'w-noact-play', title: 'Elsinore Watch', author: 'W. Quill' },
+      chapters: [{ id: 't-nap-1', title: 'Pages 1-40', blocks: makeBlocks('t-nap-1', noActPlay, 1) }],
+      want: [],
+    },
+    {
+      title: 'play with [_Enter Ghost._] and [Enter Bernardo] gives no list',
+      work: { id: 'w-italic-dir-play', title: 'Rampart Night', author: 'W. Quill' },
+      chapters: [{
+        id: 't-bip-1', title: 'Pages 1-40',
+        blocks: makeBlocks('t-bip-1', ['[_Enter Ghost._]', 'HAMLET', ...prose('bip-1', 2), 'HORATIO', ...prose('bip-2', 2), '[Enter Bernardo]', 'MARCELLUS', ...prose('bip-3', 2), 'HAMLET', ...prose('bip-4', 2), '[_Exit Ghost._]', 'HORATIO', ...prose('bip-5', 2)], 1),
+      }],
+      want: [],
+    },
+    {
+      title: 'play without directions made of long one-paragraph speeches gives no list',
+      work: { id: 'w-onepara-play', title: 'Long Speeches', author: 'W. Quill' },
+      chapters: [{ id: 't-opp-1', title: 'Section 1', blocks: makeBlocks('t-opp-1', oneParaPlay, 1) }],
+      want: [],
+    },
+    {
+      title: 'play with ACT I..IV + speakers lists the acts',
+      work: { id: 'w-act-play', title: 'Four Acts', author: 'W. Quill' },
+      chapters: [{ id: 't-ap-1', title: 'Pages 1-40', blocks: makeBlocks('t-ap-1', actPlay, 1) }],
+      want: ['ACT I', 'ACT II', 'ACT III', 'ACT IV'],
+    },
+    {
+      title: 'ordinary "Enter the..." / "Enter any..." prose keeps real chapters',
+      work: { id: 'w-enter-prose', title: 'Winter Quay', author: 'E. Lind' },
+      chapters: [
+        { id: 't-ep-1', title: 'Pages 1\u201340', blocks: makeBlocks('t-ep-1', enterProseLines.slice(0, 15), 1) },
+        { id: 't-ep-2', title: 'Pages 41\u201380', blocks: makeBlocks('t-ep-2', enterProseLines.slice(15), 41) },
+      ],
+      want: ['MARA', 'ORIN', 'TOBIN', 'MARA', 'ORIN', 'TOBIN'],
+    },
+    {
+      title: 'short play scene inside a novel keeps real chapters',
+      work: { id: 'w-scene-novel', title: 'The Lantern Play', author: 'E. Lind' },
+      chapters: [
+        { id: 't-sn-1', title: 'Pages 1\u201340', blocks: makeBlocks('t-sn-1', sceneInNovelLines.slice(0, 16), 1) },
+        { id: 't-sn-2', title: 'Pages 41\u201380', blocks: makeBlocks('t-sn-2', sceneInNovelLines.slice(16), 41) },
+      ],
+      want: ['MARA', 'ORIN', 'TOBIN', 'MARA', 'ORIN', 'TOBIN'],
+    },
+    {
+      title: 'prefixed signs (McCAFFERTY\'S, De LUXE) atop pages in a heading-block book do not become chapters',
+      work: { id: 'w-pref-signs', title: 'Shop Fronts', author: 'H. Vance' },
+      chapters: [{
+        id: 't-ps-1', title: 'Pages 1\u201340',
+        blocks: makeBlocks('t-ps-1', [
+          { kind: 'h', text: 'Orin', page: 1 }, ...prose('ps-o', 4).map((t, i) => ({ kind: 'p', text: t, page: 1 + i })),
+          { kind: 'p', text: "McCAFFERTY'S", page: 6 }, ...prose('ps-o2', 3).map((t, i) => ({ kind: 'p', text: t, page: 6 + i })),
+          { kind: 'h', text: 'Mara', page: 10 }, ...prose('ps-m', 4).map((t, i) => ({ kind: 'p', text: t, page: 10 + i })),
+          { kind: 'p', text: 'De LUXE', page: 15 }, ...prose('ps-m2', 3).map((t, i) => ({ kind: 'p', text: t, page: 15 + i })),
+          { kind: 'h', text: 'Jonas', page: 19 }, ...prose('ps-j', 4).map((t, i) => ({ kind: 'p', text: t, page: 19 + i })),
+        ], 1),
+      }],
+      want: ['Orin', 'Mara', 'Jonas'],
+    },
+
+    // --- Shapes from review 2 (7bbb25d1ed) ---
+    {
+      title: '4 unique ALL-CAPS chapters at page tops (THE FORD, THE MILL, THE WEIR, THE LOCK) keep their list',
+      work: { id: 'w-4-top-caps', title: 'The Lower Reach', author: 'E. Marsh' },
+      chapters: [
+        { id: 't-4c-1', title: 'Pages 1-12', blocks: makeBlocks('t-4c-1', pageTopCaps(['THE FORD', 'THE MILL'], 'c4a', 5), 1) },
+        { id: 't-4c-2', title: 'Pages 13-24', blocks: makeBlocks('t-4c-2', pageTopCaps(['THE WEIR', 'THE LOCK'], 'c4b', 5), 13) },
+      ],
+      want: ['THE FORD', 'THE MILL', 'THE WEIR', 'THE LOCK'],
+    },
+    {
+      title: '8 unique ALL-CAPS titles at page tops keep all 8 chapters',
+      work: { id: 'w-8-top-caps', title: 'Eight Reaches', author: 'E. Marsh' },
+      chapters: [{
+        id: 't-8c-1', title: 'Pages 1-40',
+        blocks: makeBlocks('t-8c-1', pageTopCaps(['THE FORD', 'THE MILL', 'THE WEIR', 'THE LOCK', 'THE PIER', 'THE QUAY', 'THE COVE', 'THE REEF'], 'c8', 4), 1),
+      }],
+      want: ['THE FORD', 'THE MILL', 'THE WEIR', 'THE LOCK', 'THE PIER', 'THE QUAY', 'THE COVE', 'THE REEF'],
+    },
+    {
+      title: '6 character names used once each at page tops keep all 6 chapters',
+      work: { id: 'w-6-once-names', title: 'Six Voices', author: 'E. Marsh' },
+      chapters: [{
+        id: 't-6n-1', title: 'Pages 1-40',
+        blocks: makeBlocks('t-6n-1', pageTopCaps(['ELENA', 'MARCUS', 'CLARA', 'HENRIK', 'SOFIA', 'TOMAS'], 'n6', 4), 1),
+      }],
+      want: ['ELENA', 'MARCUS', 'CLARA', 'HENRIK', 'SOFIA', 'TOMAS'],
+    },
+    {
+      title: '4 story titles at page tops keep all 4 stories',
+      work: { id: 'w-4-stories', title: 'Harbour Stories', author: 'E. Marsh' },
+      chapters: [{
+        id: 't-4s-1', title: 'Pages 1-40',
+        blocks: makeBlocks('t-4s-1', pageTopCaps(['WINTER SOUNDINGS', 'THE GLASS BUOY', 'NORTH JETTY', 'LOW TIDE'], 's4', 5), 1),
+      }],
+      want: ['WINTER SOUNDINGS', 'THE GLASS BUOY', 'NORTH JETTY', 'LOW TIDE'],
+    },
+    {
+      title: '24 capital-name chapters + PART ONE / PART TWO / PART THREE stand together in book order',
+      work: { id: 'w-24-parts', title: 'Three Parts', author: 'E. Marsh' },
+      chapters: [{
+        id: 't-24p-1', title: 'Pages 1-120',
+        blocks: makeBlocks('t-24p-1', make24Names('p24', (i, where) => {
+          if (where === 'before' && i === 0) return [{ kind: 'p', text: 'PART ONE' }];
+          if (where === 'before' && i === 8) return [{ kind: 'p', text: 'PART TWO' }];
+          if (where === 'before' && i === 16) return [{ kind: 'p', text: 'PART THREE' }];
+          return [];
+        }), 1),
+      }],
+      want: ['PART ONE', ...names24.slice(0, 8), 'PART TWO', ...names24.slice(8, 16), 'PART THREE', ...names24.slice(16)],
+    },
+    {
+      title: '24 capital-name chapters + PROLOGUE / INTERLUDE / EPILOGUE stand together in book order',
+      work: { id: 'w-24-pie', title: 'Framed Voices', author: 'E. Marsh' },
+      chapters: [{
+        id: 't-24pie-1', title: 'Pages 1-120',
+        blocks: makeBlocks('t-24pie-1', make24Names('pie24', (i, where) => {
+          if (where === 'before' && i === 0) return [{ kind: 'p', text: 'PROLOGUE' }, ...prose('pie-pro', 3).map((t) => ({ kind: 'p', text: t }))];
+          if (where === 'before' && i === 12) return [{ kind: 'p', text: 'INTERLUDE' }, ...prose('pie-int', 3).map((t) => ({ kind: 'p', text: t }))];
+          if (where === 'after' && i === 24) return [{ kind: 'p', text: 'EPILOGUE' }, ...prose('pie-epi', 3).map((t) => ({ kind: 'p', text: t }))];
+          return [];
+        }), 1),
+      }],
+      want: ['PROLOGUE', ...names24.slice(0, 12), 'INTERLUDE', ...names24.slice(12), 'EPILOGUE'],
+    },
+    {
+      title: '24 capital-name chapters + 3 dated lines inside letters keep all 24 names',
+      work: { id: 'w-24-dates', title: 'Letters Inside', author: 'E. Marsh' },
+      chapters: [{
+        id: 't-24d-1', title: 'Pages 1-120',
+        blocks: makeBlocks('t-24d-1', make24Names('d24', (i, where) => {
+          if (where === 'inside' && i === 3) return [{ kind: 'p', text: 'May 4, 1922' }, ...prose('d24-l1', 3).map((t) => ({ kind: 'p', text: t }))];
+          if (where === 'inside' && i === 11) return [{ kind: 'p', text: 'June 12, 1922' }, ...prose('d24-l2', 3).map((t) => ({ kind: 'p', text: t }))];
+          if (where === 'inside' && i === 19) return [{ kind: 'p', text: 'July 8, 1922' }, ...prose('d24-l3', 3).map((t) => ({ kind: 'p', text: t }))];
+          return [];
+        }), 1),
+      }],
+      want: names24,
+    },
+    {
+      title: '24 capital-name chapters + 3 heading-block letterheads keep all 24 names',
+      work: { id: 'w-24-letterheads', title: 'Board Letters', author: 'E. Marsh' },
+      chapters: [{
+        id: 't-24lh-1', title: 'Pages 1-120',
+        blocks: makeBlocks('t-24lh-1', make24Names('lh24', (i, where) => {
+          if (where === 'inside' && i === 2) return [{ kind: 'h', text: 'Harbour Board' }, ...prose('lh-1', 3).map((t) => ({ kind: 'p', text: t }))];
+          if (where === 'inside' && i === 10) return [{ kind: 'h', text: 'Survey Office' }, ...prose('lh-2', 3).map((t) => ({ kind: 'p', text: t }))];
+          if (where === 'inside' && i === 18) return [{ kind: 'h', text: 'Customs House' }, ...prose('lh-3', 3).map((t) => ({ kind: 'p', text: t }))];
+          return [];
+        }), 1),
+      }],
+      want: names24,
+    },
+    {
+      title: '24 capital-name chapters + I / II / III inside one chapter keep all 24 names',
+      work: { id: 'w-24-roman', title: 'Subsections Inside', author: 'E. Marsh' },
+      chapters: [{
+        id: 't-24r-1', title: 'Pages 1-120',
+        blocks: makeBlocks('t-24r-1', make24Names('r24', (i, where) => {
+          if (where === 'inside' && i === 5) {
+            return [
+              { kind: 'p', text: 'I' }, ...prose('r24-1', 2).map((t) => ({ kind: 'p', text: t })),
+              { kind: 'p', text: 'II' }, ...prose('r24-2', 2).map((t) => ({ kind: 'p', text: t })),
+              { kind: 'p', text: 'III' }, ...prose('r24-3', 2).map((t) => ({ kind: 'p', text: t })),
+            ];
+          }
+          return [];
+        }), 1),
+      }],
+      want: names24,
+    },
+    {
+      title: '5 page-top capital-title chapters + 4 mid-page signs keep all 5 chapters and drop all 4 signs',
+      work: { id: 'w-5-titles-4-signs', title: 'Five Reaches', author: 'E. Marsh' },
+      chapters: [{ id: 't-5t4s-1', title: 'Pages 1-40', blocks: makeBlocks('t-5t4s-1', fivePageTopWithFourSigns, 1) }],
+      want: fiveTitles,
+    },
+    {
+      title: '6 repeating capital-name chapters + 4 mid-page signs keep all 6 names and drop all 4 signs',
+      work: { id: 'w-6-names-4-signs', title: 'Six Harbour Voices', author: 'E. Marsh' },
+      chapters: [{ id: 't-6n4s-1', title: 'Pages 1-40', blocks: makeBlocks('t-6n4s-1', sixNamesWithFourSigns, 1) }],
+      want: sixNames,
+    },
+  ];
+
+  for (const row of reviewShapes) {
+    const got = detectBookHeadings({ work: row.work, chapters: row.chapters }).map((h) => h.title);
+    assert.deepEqual(got, row.want, `${row.title}: got ${JSON.stringify(got)}`);
+  }
 });
 
 await check('all public-domain starter books keep their exact original contents unchanged', async () => {

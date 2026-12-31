@@ -1,5 +1,5 @@
 import { displayBook, displayChapter } from './book-title.mjs';
-import { detectBookHeadings, needsHeadingDetection } from './book-headings.mjs';
+import { detectBookHeadings, displayHeadingTitle, needsHeadingDetection } from './book-headings.mjs';
 import { splitParagraphs } from './paragraphs.mjs';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -5771,6 +5771,8 @@ export class ArchiveIndex extends EventEmitter {
     work.anchorTexts = textIds;
     work.annotationsInCorpus = annCount;
     work.annotationCount = annCount;
+    const foundHeadings = this.getBookHeadings(work.id);
+    if (foundHeadings.length > 0) work.foundHeadings = foundHeadings;
     return work;
   }
 
@@ -6353,17 +6355,18 @@ export class ArchiveIndex extends EventEmitter {
             const { workId, headings } = headingsByDir.get(r.dir_name);
             const wStr = worksByDir.get(r.dir_name) || '';
             for (const hd of headings) {
+              const title = displayHeadingTitle(hd.title || '');
               entries.push({
                 id: hd.textId,
                 blockId: hd.blockId,
                 workId,
-                title: hd.title,
-                short: hd.title,
+                title,
+                short: title,
                 frac: hd.frac,
                 ...(hd.page != null ? { page: hd.page } : {}),
                 ...(hd.pageLabel ? { pageLabel: hd.pageLabel } : {}),
-                haystack: norm(`${wStr} ${hd.title || ''}`),
-                own: norm(hd.title || ''),
+                haystack: norm(`${wStr} ${title}`),
+                own: norm(title),
               });
             }
           }
