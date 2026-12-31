@@ -225,14 +225,18 @@ kit.registerTheme({
     },
 
     ornament(el, ctx) {
+      delete el.dataset.svWarp;
       if (ctx.surface === 'graph' || ctx.surface === 'library') return;
       const selvedge = document.createElement('div');
       selvedge.className = 'sv-orn-selvedge';
       el.append(selvedge);
 
-      if (ctx.surface === 'reader' || ctx.surface === 'studio') {
+      const arg = String(kit.state.route?.arg || '');
+      const studioDash = ctx.surface === 'studio' && (!arg || /^(?:projects|new|folder\/)/i.test(arg) || /\/(?:home|table)$/i.test(arg));
+      if (ctx.surface === 'reader' || (ctx.surface === 'studio' && !studioDash)) {
         const warp = document.createElement('div');
         warp.className = 'sv-orn-warp ' + (ctx.surface === 'studio' ? 'warp-studio' : 'warp-reader');
+        el.dataset.svWarp = '1';
         el.append(warp);
       }
     },

@@ -358,7 +358,7 @@ html[data-theme=zwischenraum] .fe[data-cut] + .fe-tip { margin-right: calc(20 * 
 @media (forced-colors: active) { html[data-theme=zwischenraum] .z-cut { display: none; } html[data-theme=zwischenraum] .fe[data-cut] i { opacity: 1; } }
 
 /* Where a chapter begins (opening.js): its title is light on the black cloth, as wide as the sheet below it. */
-html[data-theme=zwischenraum] { --title-face: .385; --title-most: calc(232 * var(--u, 1px)); --title-least: calc(58 * var(--u, 1px)); --title-air: 1.9; }
+html[data-theme=zwischenraum] { --title-face: .385; --title-most: calc(148 * var(--u, 1px)); --title-least: calc(58 * var(--u, 1px)); --title-air: 1.9; }
 html[data-theme=zwischenraum] .book :is(.text-title, .book-title) { line-height: .92; }
 html[data-theme=zwischenraum] .book.scrolled .text-head { --title-room: calc(var(--measure) + var(--gutter) + var(--margin-w)); margin-inline-end: calc(-1 * (var(--gutter) + var(--margin-w))); margin-bottom: calc(var(--line) * 3); }
 html[data-theme=zwischenraum] .book.scrolled:is(.narrow, .title-leaf) .text-head { --title-room: var(--measure); margin-inline-end: 0; }
@@ -368,6 +368,14 @@ html[data-theme=zwischenraum] .book.scrolled.title-leaf .text-head:last-child .t
 html[data-theme=zwischenraum] .book.scrolled .text-head :is(.chap, .book-rest) { color: var(--ground-soft); } html[data-theme=zwischenraum] .book .book-title { --title-most: calc(176 * var(--u, 1px)); }
 /* In the Studio the black cloth shows between two sheets, from edge to edge, and the name you write is thrown on it as you write it. */
 html[data-theme=zwischenraum] .writing-page .cm-content :is(.ed-opening, .ed-part) { color: #efe8d8; padding-bottom: calc(var(--line) * 1.6); border-image: conic-gradient(#0c0c0b 0 0) fill 0 / / 0 100vw; }
+html[data-theme=zwischenraum] .desk-host:not(.only) .writing-page .cm-content .ch-plan-slot {
+  border-image: conic-gradient(#0c0c0b 0 0) fill 0 / / 0 100vw;
+  --ink: #efe8d8; --ink-soft: #a49f94; --rule: #353430; --ground-2: #161513; --leaf: #1a1917; --accent-ink: var(--red-dark);
+  color: var(--ink);
+}
+html[data-theme=zwischenraum] .desk-host:not(.only) .writing-page .cm-content > .ch-plan-slot:first-child {
+  border-image-outset: calc(var(--line, 32px) * 4) 100vw 0;
+}
 html[data-theme=zwischenraum] .writing-page { --title-air: 2.4; }
 /* The cloth lies under what stands in the margin beside the name, and under the line from there to its words. */
 html[data-theme=zwischenraum] .writing-page .desk-sides { z-index: auto; } html[data-theme=zwischenraum] .writing-page .desk-sides > * { z-index: 0; } html[data-theme=zwischenraum] .writing-page .desk-sides > :is(.margin.left, .tethers) { z-index: 2; }
@@ -902,12 +910,29 @@ html[data-theme=zwischenraum] :is(.gc, .gfoot) {
   border: 0;
   box-shadow: 0 calc(18 * var(--u)) calc(50 * var(--u)) rgba(0, 0, 0, .65);
 }
+html[data-theme=zwischenraum] .page.graph .gfoot {
+  background: #141312;
+  color: #d8d5cb;
+  --ink: #d8d5cb;
+  --ink-soft: #a49f94;
+  --ground-ink: #d8d5cb;
+  --ground-soft: #a49f94;
+  --rule: #353430;
+  outline: 1px solid #2e2d2a;
+}
 
 /* Left navigation bar face (bar.js): 35mm contact-sheet film rebate & chinagraph red mark. */
 html[data-nav="left"][data-theme=zwischenraum] #head {
   background: #080807;
   color: var(--head-ink);
   border-right: 1px solid #2b2a27;
+}
+html[data-theme=zwischenraum]:not([data-nav="left"]).book-pages body #head {
+  background: color-mix(in srgb, var(--head-bg) 94%, transparent);
+  color: var(--head-ink);
+}
+html[data-theme=zwischenraum][data-light=day][data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]).book-pages #rail-corner {
+  color: var(--ink);
 }
 html[data-nav="left"][data-theme=zwischenraum] #places { border-bottom-color: transparent; }
 /* Keep marked rows inside the 35mm film frame (clear of 14px left sprockets and 10px right rebate) without shifting text alignment. */
