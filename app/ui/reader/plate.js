@@ -63,7 +63,7 @@ export function makePlate(o) {
     const kind = wheelKind(e);
     const px = clamp(e.clientX - room.left, 0, room.w);
     const py = clamp(e.clientY - room.top, 0, room.h);
-    if (kind === 'pinch') return to(k * Math.exp(-dy * .01), px, py, true);
+    if (kind === 'pinch') return to(k * Math.exp(clamp(-dy * .009, -0.12, 0.12)), px, py, true);
     if (kind === 'wheel') return to(k * Math.exp(clamp(-dy * .0025, -0.35, 0.35)), px, py, true);
     if (k > 1.01) { x -= dx; y -= dy; put(true); }
   }, { passive: false });

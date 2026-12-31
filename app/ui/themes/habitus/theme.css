@@ -1202,6 +1202,9 @@ html[data-theme=habitus] :is(.primary, .act, .gfoot button.gfoot-find):hover,
 html[data-theme=habitus] :is(.primary, .act, .gfoot button.gfoot-find):focus-visible {
   filter: brightness(1.16);
 }
+@media (forced-colors: active) {
+  html[data-theme=habitus] :is(.primary, .act, .gfoot button.gfoot-find) { clip-path: none; }
+}
 
 /* Studio dashboard: herbarium mounting board with stage-micrometer scale rule, gummed straps & pinned determination slips. */
 html[data-theme=habitus] .page.studio-table {
