@@ -1669,16 +1669,10 @@ export function makeFlow(scroller, o) {
       }
       P.tethers.replaceChildren();
     }
-    const furnKey = `${geo.W}|${geo.H}|${geo.pageH}|${type.turned ? 1 : 0}|${geo.spread ? 1 : 0}|${geo.edgeBook ? 1 : 0}|${document.documentElement.dataset.theme || ''}|${document.documentElement.dataset.light || ''}`;
-    if (turn && P._furnKey === furnKey) {
-      P.onProgress?.(P.progress);
-    } else {
-      if (P.furniture.childNodes.length) P.furniture.replaceChildren();
-      o.furniture?.(P);
-      P._furnKey = furnKey;
-      // What a theme fixes to the window's edge is there for one chapter at a time: the one you read.
-      for (const e of P.furniture.children) e.classList.toggle('at-edge', getComputedStyle(e).position === 'fixed');
-    }
+    if (P.furniture.childNodes.length) P.furniture.replaceChildren();
+    o.furniture?.(P);
+    // What a theme fixes to the window's edge is there for one chapter at a time: the one you read.
+    for (const e of P.furniture.children) e.classList.toggle('at-edge', getComputedStyle(e).position === 'fixed');
     if (!type.turned || !turn || sheet === 0) o.opens?.(P);
     P.end?.placed();
     if (syncLeaf && P === active) leafBed.sync();
@@ -2613,7 +2607,6 @@ export function makeFlow(scroller, o) {
     if (P.furniture) {
       for (const c of P.furniture.querySelectorAll('canvas')) { c.width = 0; c.height = 0; }
       P.furniture.replaceChildren();
-      P._furnKey = '';
       P.onProgress = null;
     }
   }

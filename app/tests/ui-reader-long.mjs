@@ -55,6 +55,36 @@ await check('a chapter without a word in it can be scrolled past its title', asy
   const said = await p.evaluate(async (id) => { const s = document.querySelector('.page-run'), P = document.querySelector(`.book[data-text="${id}"]`), title = P.querySelector('.text-title'); s.scrollTop += title.getBoundingClientRect().bottom - s.getBoundingClientRect().top + 4; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r)))); if (title.getBoundingClientRect().bottom > s.getBoundingClientRect().top) return 'the title is still in sight'; const { textId, block } = AX.state.page.flow.place(); return [textId, block]; }, EMPTY);
   equal(JSON.stringify(said), JSON.stringify([EMPTY, null]), 'where you are'); await p.close();
 });
+await check('turning pages in Tacet and Selvedge draws the furniture for the open page, matching a full settle', async () => {
+  for (const theme of ['tacet', 'selvedge']) {
+    const p = await t.page('#reader/' + ID, { w: 1920, h: 1080, query: `?theme=${theme}&light=day` });
+    await p.evaluate(() => { AX.state.page.flow.setType({ turned: true }); });
+    await still(p);
+    await p.waitForFunction((th) => {
+      const f = AX.state.page?.flow?.active?.furniture;
+      return Boolean(f && (th === 'tacet' ? f.querySelectorAll('text').length > 0 : f.querySelectorAll('.sv-weft-pick').length > 0));
+    }, theme);
+    const snap = () => p.evaluate((th) => {
+      const f = AX.state.page.flow.active.furniture;
+      if (th === 'tacet') return [...f.querySelectorAll('text')].map((e) => e.textContent.trim());
+      return [...f.querySelectorAll('.sv-weft-pick')].map((e) => `${e.className}@${e.style.top}`);
+    }, theme);
+    const first = await snap();
+    let changed = false;
+    for (let i = 0; i < 3; i++) {
+      await p.evaluate(() => AX.state.page.flow.turn(1));
+      await still(p);
+      const afterTurn = await snap();
+      await p.evaluate(() => AX.state.page.flow.settle(AX.state.page.flow.active));
+      await still(p);
+      const afterSettle = await snap();
+      equal(afterTurn, afterSettle, `${theme} turn ${i + 1}: furniture after turn must match full settle`);
+      if (JSON.stringify(afterTurn) !== JSON.stringify(first)) changed = true;
+    }
+    ok(changed, `${theme}: furniture must update across turns (stayed ${JSON.stringify(first)})`);
+    await p.close();
+  }
+});
 await check('the way back keeps the keyboard while the page moves under it', async () => {
   const p = await t.page('#reader/' + BEFORE); await p.keyboard.press('c'); await p.click('.pp-row.chapter >> text=The Dart'); await p.waitForFunction(() => AX.state.page?.id === 't-moby-dick-62'); await p.keyboard.press('Escape'); await p.waitForSelector('.way-back'); await still(p);
   await p.focus('.way-back'); await p.evaluate(() => { document.querySelector('.page-run').scrollTop += 300; }); await still(p); await still(p); equal(await p.evaluate(() => document.activeElement.className), 'way-back', 'still on it'); await p.keyboard.press('Enter'); await p.waitForFunction((id) => AX.state.page?.id === id, BEFORE); await p.close();
