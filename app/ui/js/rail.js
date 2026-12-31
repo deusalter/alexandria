@@ -2653,7 +2653,8 @@ export function initRail() {
     if (afterPlacePending) return;
     const main = document.getElementById('main');
     if (e.target && e.target !== main && main?.contains(e.target)) {
-      setPeek(false);
+      const corner = document.getElementById('rail-corner');
+      if (!head.matches(':hover') && !corner?.matches(':hover')) setPeek(false);
     }
   });
 

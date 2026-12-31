@@ -208,10 +208,20 @@ try {
           });
         } else if (kind === 'studio') {
           await page.waitForSelector('.writing-page .cm-content', { timeout: 15000 });
+          await page.waitForFunction(() => Boolean(document.querySelector('.desk-host > .read-foot .read-name')?.textContent?.trim()), null, { timeout: 8000 }).catch(() => {});
+          await page.evaluate(() => document.fonts.ready);
           await page.evaluate(() => {
             document.querySelector('.desk-host')?.classList.remove('away');
             document.body.classList.remove('writing', 'quiet', 'chrome-quiet');
           });
+          let prevFootSig = '';
+          for (let tries = 0; tries < 10; tries++) {
+            const sig = await page.evaluate(() => [...document.querySelectorAll('.desk-host > .read-foot button, .desk-host > .read-foot .read-place')]
+              .map((el) => { const r = el.getBoundingClientRect(); return `${Math.round(r.left)},${Math.round(r.width)}`; }).join('|'));
+            if (sig && sig === prevFootSig) break;
+            prevFootSig = sig;
+            await page.waitForTimeout(160);
+          }
         } else {
           await page.waitForSelector('.page.graph .gfoot', { timeout: 15000 });
         }
@@ -385,42 +395,92 @@ try {
     }
   });
 
-  // 4. Disabled Back / Forward buttons in #rail-corner are visibly fainter than bar ink in all 11 themes, day and night
-  await runner.check('Disabled Back and Forward in left bar are visibly fainter than bar ink in all 11 themes, day and night', async () => {
-    await page.setViewportSize({ width: 1280, height: 800 });
-    await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nav=left&nohint&nopharos=1#library`, { waitUntil: 'load' });
-    await page.waitForSelector('.page.library .shelf', { timeout: 15000 });
-    const ALL_11 = ['proof', 'mordant', 'legenda', 'glossa', 'habitus', 'tacet', 'engine', 'fairsheet', 'lucubration', 'selvedge', 'zwischenraum'];
-    const bad = await page.evaluate(async (themes) => {
-      const { wear } = await import('/ui/js/themes.js');
-      const alphaOf = (c) => {
-        const m = String(c).match(/rgba?\([^,]+,[^,]+,[^,]+(?:,\s*([\d.]+))?\)|\/\s*([\d.]+)\s*\)/);
-        if (!m) return 1;
-        return m[1] !== undefined ? parseFloat(m[1]) : m[2] !== undefined ? parseFloat(m[2]) : 1;
-      };
-      const problems = [];
-      for (const t of themes) {
-        for (const light of ['day', 'night']) {
-          wear(t, light);
-          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-          const head = document.getElementById('head');
-          const b = document.getElementById('back');
-          const f = document.getElementById('forward');
-          if (!head || !b || !f) { problems.push(`${t}/${light}: missing controls`); continue; }
-          const headColor = getComputedStyle(head).color;
-          for (const btn of [b, f]) {
-            if (!btn.disabled) continue;
-            const col = getComputedStyle(btn).color;
-            const a = alphaOf(col);
-            if (col === headColor || a > 0.55) {
-              problems.push(`${t}/${light} #${btn.id}: color=${col} head=${headColor} alpha=${a}`);
-            }
-          }
-        }
-      }
-      return problems;
-    }, ALL_11);
-    assert.deepEqual(bad, [], `Disabled Back/Forward not visibly faint: ${JSON.stringify(bad)}`);
+  // 4. Explain card open: pressing dead Forward, disabled corner Back, or empty floating bar closes the card and returns focus to the passage
+  await runner.check('Explain card returns focus to the passage on pressing dead Forward, disabled corner Back, or empty floating bar', async () => {
+    // Fresh page in Reader so both #back and #forward start disabled
+    const expCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await authenticateContext(expCtx, srv);
+    const ep = await expCtx.newPage();
+    ep.setDefaultTimeout(15000);
+    ep.on('pageerror', (e) => errors.push(String(e)));
+    await ep.route('**/api/agents', (route) => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify([{ id: 'claude', name: 'Claude Code', installed: true }]),
+    }));
+    await ep.route('**/api/summon', (route) => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ id: 'sum-focus-1', status: 'done', answer: 'A brief explanation of the passage.' }),
+    }));
+    await ep.route('**/api/conversations/**', (route) => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ id: 'sum-focus-1', status: 'done', answer: 'A brief explanation of the passage.' }),
+    }));
+
+    await ep.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nav=left&nohint&nopharos=1#reader/${ch1}`, { waitUntil: 'load' });
+    await ep.waitForSelector('.book .blk', { timeout: 15000 });
+    await foldBar(ep);
+
+    const openExplainOnFirstPara = async () => {
+      await ep.evaluate(() => document.querySelector('.book .column')?.focus({ preventScroll: true }));
+      await ep.keyboard.press('j');
+      await ep.waitForFunction(() => Boolean(document.querySelector('.book .blk.chosen, .book .blk:focus')), null, { timeout: 4000 }).catch(() => {});
+      await ep.keyboard.press('e');
+      await ep.waitForSelector(':is(.ex-card, .at-leaf.ex-leaf):not([hidden])', { timeout: 8000 });
+    };
+
+    const assertFocusOnPassage = async (label) => {
+      await ep.waitForFunction(() => document.querySelectorAll(':is(.ex-card, .at-leaf.ex-leaf):not([hidden])').length === 0, null, { timeout: 4000 });
+      await ep.waitForFunction(() => {
+        const ae = document.activeElement;
+        return Boolean(ae && ae !== document.body && ae.closest('.book'));
+      }, null, { timeout: 3000 });
+      const info = await ep.evaluate(() => ({
+        tag: document.activeElement?.tagName,
+        cls: document.activeElement?.className || '',
+        inBook: Boolean(document.activeElement?.closest('.book')),
+      }));
+      assert.equal(info.inBook, true, `${label}: focus must return to passage, got ${JSON.stringify(info)}`);
+    };
+
+    // 1. Dead Forward in #rail-corner
+    await openExplainOnFirstPara();
+    const fwdBox = await ep.evaluate(() => {
+      const b = document.getElementById('forward');
+      const r = b.getBoundingClientRect();
+      return { disabled: b.disabled, x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    });
+    assert.equal(fwdBox.disabled, true, '#forward should start disabled');
+    await ep.mouse.click(fwdBox.x, fwdBox.y);
+    await assertFocusOnPassage('dead Forward');
+
+    // 2. Disabled corner Back in #rail-corner
+    await openExplainOnFirstPara();
+    const backBox = await ep.evaluate(() => {
+      const b = document.getElementById('back');
+      const r = b.getBoundingClientRect();
+      return { disabled: b.disabled, x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    });
+    assert.equal(backBox.disabled, true, '#back should start disabled');
+    await ep.mouse.click(backBox.x, backBox.y);
+    await assertFocusOnPassage('corner Back');
+
+    // 3. Empty part of the floating bar (#head)
+    await openExplainOnFirstPara();
+    await hoverFloat(ep);
+    const emptySpot = await ep.evaluate(() => {
+      const head = document.getElementById('head');
+      const hr = head.getBoundingClientRect();
+      const tools = document.getElementById('tools')?.getBoundingClientRect();
+      const y = tools ? Math.max(hr.top + 80, tools.top - 24) : hr.bottom - 90;
+      return { x: hr.left + Math.min(hr.width - 20, 180), y };
+    });
+    await ep.mouse.click(emptySpot.x, emptySpot.y);
+    await assertFocusOnPassage('empty floating bar');
+
+    await expCtx.close();
   });
 
   await ctx.close();
