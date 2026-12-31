@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { generateSyntheticArchive } from '../scripts/seed-generator.mjs';
-import { authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
+import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, startRealServer } from './ui-harness.mjs';
 
 const runner = createRunner();
 const archive = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-bar-foot-proj-'));
@@ -481,6 +481,136 @@ try {
     await assertFocusOnPassage('empty floating bar');
 
     await expCtx.close();
+  });
+
+  // 5. All eleven themes: bar ornaments never lie over chapter page numbers or marked chapter rows in a long chapter list
+  await runner.check('All eleven themes keep bar ornaments clear of chapter page numbers and marked rows at 1280x800', async () => {
+    const longChapters = Array.from({ length: 18 }, (_, i) => ({
+      title: `Chapter ${i + 1}: ${['Economy', 'Where I Lived, and What I Lived For', 'Reading', 'Sounds', 'Solitude', 'Visitors', 'The Bean-Field', 'The Village', 'The Ponds', 'Baker Farm', 'Higher Laws', 'Brute Neighbors', 'House-Warming', 'Former Inhabitants', 'Winter Animals', 'The Pond in Winter', 'Spring', 'Conclusion'][i]}`,
+      body: Array.from({ length: 12 }, (_, p) => `Paragraph ${p + 1} of chapter ${i + 1}: Lantern light fell across the wet stone of the breakwater while the tide turned along the mole.`),
+    }));
+    const longBook = await importEpubApi(
+      srv.baseUrl,
+      createSampleEpub({ title: 'Walden Soundings', author: 'H. D. Sample', year: '1854', chapters: longChapters }),
+      'walden-long.epub',
+    );
+    const longCh2 = longBook.texts[1];
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nav=left&nohint&nopharos=1#reader/${longCh2}`, { waitUntil: 'load' });
+    await page.waitForSelector('.book .blk', { timeout: 15000 });
+    // Keep the bar docked open so the full 18-chapter list stands beside the book
+    await page.evaluate(async () => {
+      window.AX.store.set('nav.keep.reader', true, { immediate: true });
+      await window.AX.store.settled();
+    });
+    if (await page.evaluate(() => document.documentElement.dataset.railFolded === 'true')) {
+      await page.locator('#rail-fold').click();
+      await page.waitForFunction(() => document.documentElement.dataset.railFolded !== 'true', null, { timeout: 5000 });
+    }
+    await page.waitForFunction(() => document.querySelectorAll('#rail-here .rh-ch .rh-ch-p').length >= 10, null, { timeout: 12000 });
+
+    const ALL_11 = [
+      ['mordant', 'day'],
+      ['engine', 'day'],
+      ['proof', 'night'],
+      ['legenda', 'night'],
+      ['glossa', 'day'],
+      ['habitus', 'day'],
+      ['fairsheet', 'day'],
+      ['lucubration', 'night'],
+      ['selvedge', 'day'],
+      ['tacet', 'day'],
+      ['zwischenraum', 'night'],
+    ];
+    for (const [theme, light] of ALL_11) {
+      await page.evaluate(([th, lt]) => {
+        window.AX.userSetTheme(th, { quiet: true });
+        window.AX.setLight(lt);
+      }, [theme, light]);
+      await page.waitForFunction((th) => {
+        const face = document.getElementById('rail-face');
+        return document.documentElement.dataset.theme === th && face && face.childElementCount > 0;
+      }, theme, { timeout: 8000 });
+      await page.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
+      await page.waitForTimeout(80);
+
+      if (shotsDir && ['mordant', 'engine', 'legenda', 'lucubration', 'zwischenraum'].includes(theme)) {
+        fs.mkdirSync(shotsDir, { recursive: true });
+        await page.screenshot({ path: path.join(shotsDir, `ornaments-1280-${theme}-${light}.png`) });
+      }
+
+      const hits = await page.evaluate(() => {
+        const head = document.getElementById('head');
+        const face = document.getElementById('rail-face');
+        const here = document.getElementById('rail-here');
+        const places = document.getElementById('places');
+        const tools = document.getElementById('tools');
+        if (!head || !face || !here) return ['missing rail nodes'];
+        const hr = head.getBoundingClientRect();
+        const placesBot = places ? places.getBoundingClientRect().bottom : hr.top;
+        const toolsTop = tools ? tools.getBoundingClientRect().top : hr.bottom;
+        const hereR = here.getBoundingClientRect();
+        const targets = [];
+        for (const p of here.querySelectorAll('.rh-ch .rh-ch-p')) {
+          const r = p.getBoundingClientRect();
+          if (r.width > 0 && r.height > 0 && r.bottom > hereR.top + 4 && r.top < hereR.bottom - 4) {
+            targets.push({ kind: 'page-num', text: p.textContent.trim(), r });
+          }
+        }
+        const onRow = here.querySelector('.rh-ch.on');
+        if (onRow) {
+          const r = onRow.getBoundingClientRect();
+          if (r.width > 0 && r.height > 0) targets.push({ kind: 'marked-row', text: onRow.textContent.trim().slice(0, 24), r });
+        }
+        const bad = [];
+        const svg = face.querySelector('svg');
+        if (svg) {
+          const shapes = svg.querySelectorAll('path, line, rect, circle, ellipse, polygon');
+          for (const sh of shapes) {
+            // Skip full-bar atmospheric washes (Fair Sheet shoal / Lucubration lightwash & mezzotint)
+            const fill = sh.getAttribute('fill') || '';
+            const filter = sh.getAttribute('filter') || '';
+            if (filter || fill.startsWith('url(#lu-bar-') || fill.startsWith('url(#fs-bar-')) continue;
+            if (sh.closest('.m-bar-wash, .m-bar-bloom, .m-bar-bud, .en-bar-active, .fs-bar-active, .hb-bar-active, .lu-bar-active, .sv-bar-active, .tc-bar-active, .zw-bar-active')) continue;
+            const sr = sh.getBoundingClientRect();
+            if (sr.width <= 0 || sr.height <= 0) continue;
+            // Ignore section divider rules sitting right on places.bottom or tools.top
+            if (sr.height <= 6 && (Math.abs((sr.top + sr.bottom) / 2 - placesBot) <= 6 || Math.abs((sr.top + sr.bottom) / 2 - toolsTop) <= 6)) continue;
+            if (sr.bottom <= placesBot + 2 || sr.top >= toolsTop - 2) continue;
+            for (const t of targets) {
+              const ox = Math.min(sr.right, t.r.right) - Math.max(sr.left, t.r.left);
+              const oy = Math.min(sr.bottom, t.r.bottom) - Math.max(sr.top, t.r.top);
+              if (ox > 0.5 && oy > 0.5) {
+                bad.push(`${t.kind} "${t.text}" [${Math.round(t.r.left - hr.left)}..${Math.round(t.r.right - hr.left)}, y=${Math.round(t.r.top - hr.top)}..${Math.round(t.r.bottom - hr.top)}] overlapped by <${sh.tagName}> [${Math.round(sr.left - hr.left)}..${Math.round(sr.right - hr.left)}, y=${Math.round(sr.top - hr.top)}..${Math.round(sr.bottom - hr.top)}]`);
+              }
+            }
+          }
+        }
+        const canvas = face.querySelector('canvas');
+        if (canvas) {
+          const dpr = canvas.width / Math.max(1, canvas.clientWidth);
+          const g = canvas.getContext('2d');
+          for (const t of targets) {
+            const x0 = Math.max(0, Math.floor((t.r.left - hr.left) * dpr));
+            const x1 = Math.min(canvas.width, Math.ceil((t.r.right - hr.left) * dpr));
+            const y0 = Math.max(0, Math.floor((t.r.top - hr.top) * dpr));
+            const y1 = Math.min(canvas.height, Math.ceil((t.r.bottom - hr.top) * dpr));
+            if (x1 <= x0 || y1 <= y0) continue;
+            const data = g.getImageData(x0, y0, x1 - x0, y1 - y0).data;
+            let nz = 0;
+            for (let i = 3; i < data.length; i += 4) if (data[i] > 10) nz++;
+            if (nz > 0) bad.push(`${t.kind} "${t.text}" has ${nz} canvas ornament pixels over it`);
+          }
+        }
+        return bad;
+      });
+      assert.deepEqual(hits, [], `${theme}/${light}: bar ornament overlaps chapter list: ${JSON.stringify(hits.slice(0, 6))}`);
+    }
+    await page.evaluate(async () => {
+      window.AX.store.set('nav.keep.reader', false, { immediate: true });
+      await window.AX.store.settled();
+    });
   });
 
   await ctx.close();

@@ -910,6 +910,7 @@ html[data-nav="left"][data-theme=zwischenraum] #head {
   border-right: 1px solid #2b2a27;
 }
 html[data-nav="left"][data-theme=zwischenraum] #places { border-bottom-color: transparent; }
+html[data-nav="left"][data-theme=zwischenraum] #rail-here { padding-inline: 8px 6px; }
 html[data-nav="left"][data-theme=zwischenraum] #tools { border-top-color: transparent; }
 html[data-nav="left"][data-theme=zwischenraum] #places :is(.place, .rail-morning) {
   text-transform: uppercase;
