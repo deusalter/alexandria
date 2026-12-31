@@ -14,7 +14,7 @@ import { store } from './store.js';
 import { askServer, newRun, stopRun } from './stream.js';
 import { fetchAgents, knownAgentList, usableAgents } from './yours.js';
 import { bring } from '../reader/margin.js';
-import { rangeOf } from '../reader/offsets.js';
+import { rangeOf, wordsIn } from '../reader/offsets.js';
 
 const WIDE_MARGIN = 220;
 let active = null; // current open Explain session
@@ -124,6 +124,9 @@ export const explainOpen = () => Boolean(active);
 
 /** The thread id of the currently open Explain card or leaf, if any. */
 export const explainActiveId = () => active?.id || null;
+
+/** Live passage selection of the currently open Explain card or leaf (for handing off to Ask with `A`). */
+export const explainPassageSel = () => active?.passage?.() || null;
 
 /** Closes the open Explain view (collapsing saved explanations to a quiet sign at the passage). */
 export function closeExplain({ silent = false } = {}) {
@@ -341,6 +344,21 @@ export function openExplain(opts = {}) {
     followInput: null,
     noAgent: false,
     removed: false,
+    passage() {
+      if (session.wholePage) return null;
+      if (sel?.range && sel.range.startContainer?.isConnected && !sel.range.collapsed) {
+        return { ...sel, range: sel.range.cloneRange() };
+      }
+      const el = blockId && P?.blocks?.get?.(blockId)?.el;
+      if (!el?.isConnected) return null;
+      let range = null;
+      if (Number.isInteger(startOffset) && Number.isInteger(endOffset) && endOffset > startOffset && el._text) {
+        range = rangeOf(el, startOffset, Math.min(el._text.length, endOffset));
+      }
+      if ((!range || range.collapsed) && quote && el._text) range = wordsIn(el, quote);
+      if (!range || range.collapsed) return null;
+      return { parts: [{ block: blockId, el, start: startOffset, end: endOffset, quote }], range, quote };
+    },
   };
 
   if (existingSaved) {
@@ -543,6 +561,33 @@ export function openExplain(opts = {}) {
                 }
               },
             }, 'Agents may read it'));
+          } else if (t.leftOut) {
+            acts.push(h('button', {
+              type: 'button',
+              class: 'ex-retry',
+              onclick: async () => {
+                if (t.puttingBack) return;
+                t.puttingBack = true;
+                try {
+                  const res = await api('POST', `/api/works/${encodeURIComponent(t.leftOut.workId)}/knows/leave-out`, {
+                    ref: t.leftOut.ref,
+                    kind: t.leftOut.kind,
+                    label: t.leftOut.label || '',
+                    leaveOut: false,
+                  });
+                  session.leftOut = new Set((res?.leftOut || []).map((x) => x.ref));
+                  if (!session.closed) sendDepth(t.depth || 'brief', t.retryPrompt || '');
+                } catch (err) {
+                  if (!session.closed) {
+                    t.leftOut = null;
+                    t.error = err?.message || 'Could not put this item back.';
+                    renderBody();
+                  }
+                } finally {
+                  t.puttingBack = false;
+                }
+              },
+            }, 'Put back'));
           } else {
             acts.push(h('button', { type: 'button', class: 'ex-retry', onclick: () => sendDepth(t.depth || 'brief', t.retryPrompt || '') }, 'Try again'));
             const others = usableAgents(knownAgentList() || []).filter((id) => id !== t.by);
@@ -561,7 +606,7 @@ export function openExplain(opts = {}) {
           }
         }
         wrap.append(
-          h('p', { class: 'ex-err' }, t.shut ? shutName(t.shut) + ' is private.' : whyNow(t.error || 'No explanation came.', t.at)),
+          h('p', { class: 'ex-err' }, t.shut ? shutName(t.shut) + ' is private.' : t.leftOut ? `${t.leftOut.label || 'This'} is left out for this book.` : whyNow(t.error || 'No explanation came.', t.at)),
           acts.length ? h('div', { class: 'ex-err-acts' }, ...acts) : null,
         );
       } else if (t.status === 'stopped' && !t.text && !running()) {
@@ -901,6 +946,7 @@ export function openExplain(opts = {}) {
       otherwise: 'delta',
       onFail: (message, said) => {
         aTurn.shut = said?.private || null;
+        aTurn.leftOut = said?.leftOut || null;
         finish(said?.code === 'stopped' ? 'stopped' : 'failed', message || 'No explanation came.');
       },
       unfinished: () => finish(aTurn.text.trim() ? 'stopped' : 'failed', 'Connection ended.'),
@@ -1178,6 +1224,7 @@ export function openExplain(opts = {}) {
     close,
     running,
     stop,
+    passage: session.passage,
     get id() { return session.id; },
   };
   active = handle;

@@ -1,5 +1,6 @@
 /* A page of Markdown you edit where you read it. Everything is drawn except the block under your hands,
    which shows its own source. Only the characters you type change: the rest of the file is kept as it was. */
+import { on } from '../bus.js';
 import { h } from '../dom.js';
 import { announce, clearToast } from '../pieces.js';
 import { direct, directionOf, languageOf, speak } from '../script.js';
@@ -74,9 +75,9 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
     const cur = liveSrc();
     return cur === src ? withEnds(src, ends) : withEnds(cur, carry(ends, src, cur));
   };
-  const change = () => {
+  const change = opts => {
     told = src;
-    onChange(words());
+    onChange(words(), opts);
   };
   const remember = () => {
     if (before.at(-1)?.src !== src) before.push({ src, ends });
@@ -92,7 +93,7 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
     const box = [...el.querySelectorAll('.md-box')].indexOf(document.activeElement);
     paint();
     if (box >= 0) el.querySelectorAll('.md-box')[box]?.focus({ preventScroll: true }); // drawn again under your hand
-    change();
+    change({ immediate: true });
   };
 
   /* While a press is under way the page stays as it is, so that what was pressed is still there when it is let go. */
@@ -414,12 +415,13 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
       change();
       suggest(box);
     });
-    box.addEventListener('blur', () => {
-      if (open && open.box === box && !box.isSameNode(document.activeElement)) {
-        shut();
-        if (pressing) stale = true;
-        else paint();
-      }
+    box.addEventListener('blur', e => {
+      if (!open || open.box !== box || box.isSameNode(document.activeElement)) return;
+      // Keep the editor and caret alive while Search or a context/command menu holds focus temporarily.
+      if (e.relatedTarget?.closest?.('.menu-list') || document.getElementById('main')?.inert) return;
+      shut();
+      if (pressing) stale = true;
+      else paint();
     });
     box.addEventListener('keydown', keys);
     if (cell) box.addEventListener('paste', e => cells.paste(e) && e.stopPropagation());
@@ -901,6 +903,20 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
   }
 
   let next = null; // where to begin in a page that was written for you, while it is as it was written
+  const pendingMarks = [];
+
+  const settleHeld = () => {
+    if (!el.isConnected) { offMenu(); offSearch(); return; }
+    queueMicrotask(() => {
+      if (!el.isConnected || !open || document.activeElement === open.box) return;
+      if (document.getElementById('main')?.inert || document.activeElement?.closest?.('.menu-list')) return;
+      shut();
+      if (pressing) stale = true;
+      else paint();
+    });
+  };
+  const offMenu = on('menu:shut', settleHeld);
+  const offSearch = on('search:visibility', showing => { if (!showing) settleHeld(); });
 
   paint();
   return {
@@ -951,6 +967,225 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
         lines = places.map(at => (at < 0 ? null : { y: marks.get(at).offsetTop, high: marks.get(at).offsetHeight }));
       copy.remove();
       return { box, lines };
+    },
+    /** Captures the current editing paragraph before an async upload so text typed meanwhile is never lost or split. */
+    mark() {
+      if (!open) return null;
+      const box = open.box;
+      const val = box.value;
+      const caret = box.selectionStart;
+      const pStart = val.lastIndexOf('\n\n', Math.max(0, caret - 1));
+      const pEnd = val.indexOf('\n\n', caret);
+      const paraStart = pStart < 0 ? 0 : pStart + 2;
+      const paraEnd = pEnd < 0 ? val.length : pEnd;
+      const blockIdx = Math.max(0, blocks.findLastIndex(b => b.start <= open.start));
+      const anchor = {
+        box,
+        cell: Boolean(open.cell),
+        bare: bare(),
+        at: caret,
+        blockText: open.cell ? open.block : val.slice(paraStart, paraEnd),
+        blockIdxFromEnd: Math.max(0, blocks.length - 1 - blockIdx),
+        snapValue: val,
+        moved: false,
+        shiftedTo: null,
+      };
+      const onInput = () => {
+        anchor.moved = true;
+      };
+      box.addEventListener('input', onInput);
+      pendingMarks.push(anchor);
+      anchor.release = () => {
+        box.removeEventListener('input', onInput);
+        const idx = pendingMarks.indexOf(anchor);
+        if (idx >= 0) pendingMarks.splice(idx, 1);
+      };
+      return anchor;
+    },
+    /** Inserts a dropped or pasted snippet (such as `![[picture.png]]`) as one undoable step without ever splitting words. */
+    insert(snippet, { mode = 'drop', afterIndex = null, anchor = null, quiet = false } = {}) {
+      anchor?.release?.();
+      const paragraphEnd = (text, pos) => {
+        const clamped = Math.max(0, Math.min(pos, text.length));
+        const nextBlank = text.indexOf('\n\n', clamped);
+        return nextBlank < 0 ? text.length : nextBlank;
+      };
+      const applyInBox = (box, ins, at, nextStart, nextEnd) => {
+        if (document.activeElement === box) {
+          put(box, ins, at, at);
+          box.setSelectionRange(nextStart, nextEnd);
+        } else {
+          box.setRangeText(ins, at, at, 'end');
+          box.setSelectionRange(nextStart, nextEnd);
+          box.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        seeCaret(box);
+      };
+      const resolveClosedAnchorPos = a => {
+        if (a.bare) return src.length;
+        if (a.blockText && a.blockText.trim()) {
+          const matches = blocks.filter(b => src.slice(b.start, b.end).includes(a.blockText));
+          if (matches.length === 1) return matches[0].end;
+        }
+        if (!blocks.length) return src.length;
+        const idx = Math.max(0, Math.min(blocks.length - 1, blocks.length - 1 - (a.blockIdxFromEnd || 0)));
+        return blocks[idx].end;
+      };
+
+      // Quiet late arrival after navigating back to the note: never steal focus, never split a word, never touch the caret.
+      if (quiet) {
+        if (open && !open.cell && open.end >= src.length) {
+          const box = open.box;
+          const curStart = box.selectionStart;
+          const curEnd = box.selectionEnd;
+          const at = box.value.length;
+          const lead = !box.value ? '' : box.value.endsWith('\n\n') ? '' : box.value.endsWith('\n') ? '\n' : '\n\n';
+          const isBare = bare();
+          const ins = lead + snippet + (isBare ? '\n\n' : '');
+          applyInBox(box, ins, at, isBare ? at + ins.length : curStart, isBare ? at + ins.length : curEnd);
+          return;
+        }
+        if (open && !bare()) {
+          const head = src;
+          const lead = !head ? '' : head.endsWith('\n\n') ? '' : head.endsWith('\n') ? '\n' : '\n\n';
+          remember();
+          say(head + lead + snippet);
+          paint();
+          change();
+          return;
+        }
+        close();
+        remember();
+        const lead = !src ? '' : src.endsWith('\n\n') ? '' : src.endsWith('\n') ? '\n' : '\n\n';
+        say(src + lead + snippet);
+        paint();
+        change();
+        return;
+      }
+
+      // Same writing field is still open (including empty "Write at the end", empty note, or new note).
+      if (anchor && open && open.box === anchor.box) {
+        const box = open.box;
+        const curStart = box.selectionStart;
+        const curEnd = box.selectionEnd;
+        const refAt = anchor.shiftedTo != null ? Math.min(anchor.shiftedTo, box.value.length) : Math.min(anchor.at, box.value.length);
+        const still = !anchor.moved && box.value === anchor.snapValue && curStart === refAt && curEnd === refAt;
+
+        if (anchor.cell || open.cell) {
+          const inline = snippet.replace(/\n+/g, ' ');
+          const at = still ? refAt : box.value.length;
+          const nextStart = still ? at + inline.length : curStart > at ? curStart + inline.length : curStart;
+          const nextEnd = still ? at + inline.length : curEnd > at ? curEnd + inline.length : curEnd;
+          applyInBox(box, inline, at, nextStart, nextEnd);
+          for (const m of pendingMarks) {
+            if (m.box === box) {
+              m.shiftedTo = at + inline.length;
+              if (still) { m.snapValue = box.value; m.moved = false; }
+            }
+          }
+          return;
+        }
+
+        const at =
+          anchor.shiftedTo != null
+            ? Math.min(anchor.shiftedTo, box.value.length)
+            : box.value === ''
+              ? 0
+              : paragraphEnd(box.value, anchor.at);
+        const head = box.value.slice(0, at);
+        const tail = box.value.slice(at);
+        const lead = !head ? '' : head.endsWith('\n\n') ? '' : head.endsWith('\n') ? '\n' : '\n\n';
+        const trail = still
+          ? (tail ? (tail.startsWith('\n\n') ? '' : tail.startsWith('\n') ? '\n' : '\n\n') : '\n\n')
+          : (!tail ? '' : tail.startsWith('\n\n') ? '' : tail.startsWith('\n') ? '\n' : '\n\n');
+        const ins = lead + snippet + trail;
+        const nextStart = still ? at + ins.length : curStart > at ? curStart + ins.length : curStart;
+        const nextEnd = still ? at + ins.length : curEnd > at ? curEnd + ins.length : curEnd;
+        applyInBox(box, ins, at, nextStart, nextEnd);
+        for (const m of pendingMarks) {
+          if (m.box === box) {
+            m.shiftedTo = at + ins.length;
+            if (still) {
+              m.snapValue = box.value;
+              m.moved = false;
+            }
+          }
+        }
+        return;
+      }
+
+      if (mode === 'paste' && open?.cell) {
+        const inline = snippet.replace(/\n+/g, ' ');
+        const at = open.box.value.length;
+        applyInBox(open.box, inline, at, at + inline.length, at + inline.length);
+        return;
+      }
+
+      if (mode === 'paste' && open && !open.cell) {
+        const box = open.box;
+        const at = box.value === '' ? 0 : paragraphEnd(box.value, box.selectionStart);
+        const head = box.value.slice(0, at);
+        const tail = box.value.slice(at);
+        const lead = !head ? '' : head.endsWith('\n\n') ? '' : head.endsWith('\n') ? '\n' : '\n\n';
+        const trail = tail ? (tail.startsWith('\n\n') ? '' : tail.startsWith('\n') ? '\n' : '\n\n') : '\n\n';
+        const ins = lead + snippet + trail;
+        applyInBox(box, ins, at, at + ins.length, at + ins.length);
+        return;
+      }
+
+      // Dropping a picture onto the paragraph currently being edited: always land after the paragraph, never splitting a word.
+      if (mode === 'drop' && afterIndex === 'open' && open && !open.cell) {
+        const box = open.box;
+        const curStart = box.selectionStart;
+        const curEnd = box.selectionEnd;
+        const at = box.value.length;
+        const atEndOfBox = curStart === at && curEnd === at;
+        const lead = !box.value ? '' : box.value.endsWith('\n\n') ? '' : box.value.endsWith('\n') ? '\n' : '\n\n';
+        const ins = lead + snippet + (atEndOfBox ? '\n\n' : '');
+        const nextStart = atEndOfBox ? at + ins.length : curStart;
+        const nextEnd = atEndOfBox ? at + ins.length : curEnd;
+        applyInBox(box, ins, at, nextStart, nextEnd);
+        return;
+      }
+
+      // Slow upload whose original writing field was already closed (or another block is now open).
+      let atFrom, atTo;
+      if (anchor) {
+        const pos = resolveClosedAnchorPos(anchor);
+        if (open && !bare()) {
+          const head = src.slice(0, pos), tail = src.slice(pos);
+          const lead = !head ? '' : head.endsWith('\n\n') ? '' : head.endsWith('\n') ? '\n' : '\n\n';
+          const trail = !tail ? '' : tail.startsWith('\n\n') ? '' : tail.startsWith('\n') ? '\n' : '\n\n';
+          const ins = lead + snippet + trail;
+          remember();
+          say(head + ins + tail);
+          if (pos <= open.start) {
+            open.start += ins.length;
+            open.end += ins.length;
+          }
+          paint();
+          change();
+          return;
+        }
+        close();
+        atFrom = atTo = Math.min(pos, src.length);
+      } else if (mode === 'drop' && typeof afterIndex === 'number' && blocks[afterIndex]) {
+        const pos = moved(blocks[afterIndex].end);
+        close();
+        atFrom = atTo = Math.min(pos, src.length);
+      } else {
+        close();
+        atFrom = atTo = src.length;
+      }
+      remember();
+      const head = src.slice(0, atFrom),
+        tail = src.slice(atTo),
+        lead = !head ? '' : head.endsWith('\n\n') ? '' : head.endsWith('\n') ? '\n' : '\n\n',
+        trail = !tail ? '' : tail.startsWith('\n\n') ? '' : tail.startsWith('\n') ? '\n' : '\n\n';
+      say(head + lead + snippet + trail + tail);
+      paint();
+      change();
+      el.focus({ preventScroll: true });
     },
     /** One step back, or on again. */
     undo(on) {

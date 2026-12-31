@@ -1183,7 +1183,7 @@ export async function previewConversationOutbound(
           ? [effectivePrompt, knowsCtx.searchTerms?.query].filter(Boolean).join(' ')
           : effectivePrompt,
         anchor: safeAnchor,
-        ctx: { workId: knowsCtx.workId },
+        ctx: { workId: knowsCtx.isNote ? null : knowsCtx.workId },
         thread: existing,
       });
   const memoryEntries = knowsCtx.isBook && mode !== 'quick'
@@ -1194,7 +1194,7 @@ export async function previewConversationOutbound(
     ? {
         ...safeAnchor,
         ref: resolvedAnchor.ref || knowsCtx.anchorRef || undefined,
-        workId: knowsCtx.workId || resolvedAnchor.workId || undefined,
+        workId: knowsCtx.isNote ? undefined : (knowsCtx.workId || resolvedAnchor.workId || undefined),
         title: knowsCtx.title || resolvedAnchor.ref || undefined,
       }
     : null;
@@ -1237,6 +1237,11 @@ export async function previewConversationOutbound(
         }
       }
     }
+  }
+  if (preview.allowed && knowsCtx.anchorOnlyLeftOut && knowsCtx.anchorLeftOutItem) {
+    preview.allowed = false;
+    preview.blockedReason = `${knowsCtx.anchorLeftOutItem.label} is left out for this book.`;
+    preview.leftOut = knowsCtx.anchorLeftOutItem;
   }
   return preview;
 }
@@ -1606,7 +1611,7 @@ export async function runConversationTurn(
           ? [effectivePrompt, knowsCtx.searchTerms?.query].filter(Boolean).join(' ')
           : effectivePrompt,
         anchor: safeAnchor,
-        ctx: { workId: knowsCtx.workId },
+        ctx: { workId: knowsCtx.isNote ? null : knowsCtx.workId },
         thread: existingThread,
       });
   const relevantMemory = knowsCtx.isBook && !isQuick
@@ -1616,10 +1621,13 @@ export async function runConversationTurn(
     ? {
         ...safeAnchor,
         ref: resolvedAnchor.ref || knowsCtx.anchorRef || undefined,
-        workId: knowsCtx.workId || resolvedAnchor.workId || undefined,
+        workId: knowsCtx.isNote ? undefined : (knowsCtx.workId || resolvedAnchor.workId || undefined),
         title: knowsCtx.title || resolvedAnchor.ref || undefined,
       }
     : null;
+  const anchorForPrompt = anchorForPreview && knowsCtx.anchorLeftOut
+    ? { ...anchorForPreview, quote: '' }
+    : anchorForPreview;
 
   const preview = await previewOutbound(resolvedArchiveDir, {
     agent,
@@ -1633,6 +1641,12 @@ export async function runConversationTurn(
 
   if (!preview.allowed) {
     throw httpError(403, preview.blockedReason || 'This item is marked never to be sent to agents.');
+  }
+  if (knowsCtx.anchorOnlyLeftOut && knowsCtx.anchorLeftOutItem) {
+    throw Object.assign(
+      httpError(409, `${knowsCtx.anchorLeftOutItem.label} is left out for this book.`),
+      { code: 'left_out', leftOut: knowsCtx.anchorLeftOutItem }
+    );
   }
 
   // Filter context blocks & memory strictly to the allowed set from previewOutbound.
@@ -1658,6 +1672,7 @@ export async function runConversationTurn(
           earlierThreads: knowsCtx.earlierThreads.filter((pt) => allowedRefs.has(pt.ref)),
           otherQuestions: knowsCtx.otherQuestions.filter((q) => allowedRefs.has(q.ref)),
           chapterPlan: knowsCtx.chapterPlan && allowedRefs.has(knowsCtx.chapterPlan.ref) ? knowsCtx.chapterPlan : null,
+          mentionedChapters: (knowsCtx.mentionedChapters || []).filter((ch) => allowedRefs.has(ch.ref)),
           namedNotes: knowsCtx.namedNotes.filter((n) => allowedRefs.has(n.ref)),
           rejectedChanges: (knowsCtx.rejectedChanges || []).filter((r) => allowedRefs.has(r.ref)),
         }
@@ -1667,6 +1682,8 @@ export async function runConversationTurn(
             blocks: knowsCtx.blocks.filter((b) => allowedRefs.has(b.ref)),
             earlierThreads: knowsCtx.earlierThreads.filter((pt) => allowedRefs.has(pt.ref)),
             otherQuestions: knowsCtx.otherQuestions.filter((q) => allowedRefs.has(q.ref)),
+            mentionedChapters: (knowsCtx.mentionedChapters || []).filter((ch) => allowedRefs.has(ch.ref)),
+            namedNotes: (knowsCtx.namedNotes || []).filter((n) => allowedRefs.has(n.ref)),
           }
         : null;
   const safeKnowsReceipt = safeKnowsCtx?.isBook && safeKnowsCtx.knows
@@ -1679,6 +1696,7 @@ export async function runConversationTurn(
           ? { id: safeKnowsCtx.knows.items.find((it) => it.kind === 'chapter').ref, title: safeKnowsCtx.knows.items.find((it) => it.kind === 'chapter').label }
           : null,
         anchorStartPos: safeKnowsCtx.anchorRef ? { blockId: safeKnowsCtx.anchorRef } : null,
+        anchorLeftOut: Boolean(safeKnowsCtx.anchorLeftOut),
         earlierThreads: safeKnowsCtx.earlierThreads,
         otherQuestions: safeKnowsCtx.otherQuestions,
         storySoFar: safeKnowsCtx.storySoFar,
@@ -1689,7 +1707,7 @@ export async function runConversationTurn(
     : safeKnowsCtx?.knows
       ? {
           ...safeKnowsCtx.knows,
-          items: safeKnowsCtx.knows.items.filter((it) => it.kind === 'chapter' || it.kind === 'note' && it.part === 'a' || allowedRefs.has(it.ref)),
+          items: safeKnowsCtx.knows.items.filter((it) => it.kind === 'chapter' || (it.kind === 'note' && it.part === 'a') || it.leftOut || allowedRefs.has(it.ref)),
         }
       : null;
   const explainCtx = explainSpec ? knowsCtx : null;
@@ -1770,13 +1788,13 @@ export async function runConversationTurn(
       ? buildQuickPrompt({
           agent,
           prompt: effectivePrompt,
-          anchor: anchorForPreview,
+          anchor: anchorForPrompt,
           contextBlocks: safeContextBlocks,
           knowsCtx: safeKnowsCtx,
           priorTurns: [],
         })
       : buildConversationPrompt({
-          agent, prompt: effectivePrompt, place: resolvedPlace, graph: resolvedGraph, anchor: anchorForPreview,
+          agent, prompt: effectivePrompt, place: resolvedPlace, graph: resolvedGraph, anchor: anchorForPrompt,
           contextBlocks: safeContextBlocks, knowsCtx: safeKnowsCtx, relevantMemory: safeMemory, keptBack, priorTurns: [],
           replyToTurn: null, askForCrux: false, allowRearrange: false, state: safeState, archiveContext: '', useMcp: false,
         });
@@ -2046,7 +2064,7 @@ export async function runConversationTurn(
       (explainSpec ? (explainSpec.depth === 'brief' || !safeKnowsCtx.storyMatchesHorizon) : !safeKnowsCtx.storyMatchesHorizon)
     );
     const question = {
-      agent, prompt: effectivePrompt, place: resolvedPlace, graph: resolvedGraph, anchor: anchorForPreview,
+      agent, prompt: effectivePrompt, place: resolvedPlace, graph: resolvedGraph, anchor: anchorForPrompt,
       contextBlocks: safeContextBlocks, knowsCtx: safeKnowsCtx, relevantMemory: safeMemory, keptBack,
       priorTurns: useQuickContext ? priorTurnsForPrompt.slice(-2) : priorTurnsForPrompt,
       replyToTurn, askForCrux: useQuickContext ? false : askForCrux, allowRearrange: effectiveAllowRearrange,
@@ -2059,7 +2077,7 @@ export async function runConversationTurn(
           depth: explainSpec.depth,
           wholePage: explainSpec.wholePage,
           prompt: effectivePrompt,
-          anchor: anchorForPreview,
+          anchor: anchorForPrompt,
           knowsCtx: safeKnowsCtx,
           relevantMemory: safeMemory,
           priorTurns: priorTurnsForPrompt,

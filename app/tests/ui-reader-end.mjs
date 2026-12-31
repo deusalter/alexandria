@@ -7,7 +7,7 @@ const number = (p) => p.locator('.read-n').textContent(), end = (p) => p.evaluat
 const seen = (p) => p.evaluate(() => { const c = AX.state.page.col.getBoundingClientRect(), r = document.querySelector('.book-end').getBoundingClientRect(); return r.left >= c.left - 2 && r.right <= c.right + 2 && r.top < innerHeight; });
 
 await t.runner.check('what you are in the middle of comes first, and nothing you have read', async () => {
-  const p = await t.page('#library', { ready: '.lib-title' });
+  const p = await t.page('#library', { ready: '.shelf [role=option]' });
   await p.evaluate(() => { AX.store.set('place.w-moby-dick', { textId: 't-moby-dick-140', block: null, at: 0, book: 1, end: true }); AX.store.set('place.w-phaedrus', { textId: 't-phaedrus-1', block: null, at: 0, book: .4 }); }); await kept(p, '"book":0.4'); await p.close();
   const q = await t.page('#reader/' + LAST), all = await names(q); equal(all.length, 3, 'three of them'); equal(all[0], 'w-phaedrus', 'the one that is begun'); ok(!all.includes('w-moby-dick') && !all.includes(BOOK), all.join()); await q.close();
 });

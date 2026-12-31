@@ -17,7 +17,7 @@ import { state } from './state.js';
 import { store } from './store.js';
 import { askServer, newRun, stopRun } from './stream.js';
 import { openLeaf } from './leaf.js';
-import { calm, leaveAndRemove, leaveGhost, registerOverlay } from './overlay.js';
+import { calm, clearGhosts, leaveAndRemove, leaveGhost, registerOverlay } from './overlay.js';
 import { chosenModel, closeModelPicker, escalatedKinds, rememberEscalation } from './models.js';
 import { fetchAgents, invalidateAgents, knownAgentList, usableAgents } from './yours.js';
 import { headOf, offsetAt, rangeOf as spanOf, runs } from '../reader/offsets.js';
@@ -27,6 +27,8 @@ import { headOf, offsetAt, rangeOf as spanOf, runs } from '../reader/offsets.js'
    from where the keyboard was. */
 let open = null;
 let redrawing = null; // pending askOnRedraw re-mount waiting on its rAF
+let leavingAsk = null; // finish handle for a closing dock/ghost still gliding out
+const finishLeaving = () => { const h = leavingAsk; leavingAsk = null; h?.finish(); };
 let draft = ''; // words you wrote and did not send, until a line has them
 const draftFor = () => { const words = draft; draft = ''; return words; };
 const unsaid = (...words) => { draft = [...words, draft].filter(Boolean).join('\n'); };
@@ -327,6 +329,7 @@ function visibleReadingRects(P) {
 
 /** In the left margin beside its words, in the shared leaf when the margin is narrow, or at the right edge when there is no margin. */
 function stand(o) {
+  finishLeaving();
   const { P, block } = o.about;
   if (!o.view.el.hasAttribute('role')) o.view.el.setAttribute('role', 'dialog');
   if (o.dockOverlay) { o.dockOverlay.destroy(); o.dockOverlay = null; }
@@ -512,7 +515,17 @@ function leave(o, { soft = false } = {}) {
   if (o.dockOverlay) { o.dockOverlay.destroy(); o.dockOverlay = null; }
   if (o.marginOverlay) { o.marginOverlay.destroy(); o.marginOverlay = null; }
   if (o.watchWide) { o.watchWide.disconnect(); o.watchWide = null; }
-  if (o.leaf) { if (soft) o.leaf.close({ reason: 'api' }); else o.leaf.destroy(); o.leaf = null; }
+  if (o.leaf) {
+    const leaf = o.leaf;
+    o.leaf = null;
+    finishLeaving();
+    if (soft) {
+      leaf.close({ reason: 'api' });
+      leavingAsk = { finish: () => leaf.destroy() };
+    } else {
+      leaf.destroy();
+    }
+  }
   if (o.out) o.out.remove();
   o.out = null;
   if (!open) document.body.classList.remove('asking');
@@ -549,14 +562,23 @@ function leave(o, { soft = false } = {}) {
     P.left.append(item.el);
     unfolds(o.at);
   } else if (!o.at.leaf) {
+    finishLeaving();
     if (soft && o.at.dock?.isConnected) {
       const dock = o.at.dock;
       o.at.dock = null;
       o.view.el.removeAttribute('role');
+      dock.inert = true;
+      dock.setAttribute('aria-hidden', 'true');
       if (dock.contains(document.activeElement)) document.activeElement.blur();
-      leaveAndRemove(dock);
+      let handle = null;
+      let done = false;
+      handle = leaveAndRemove(dock, () => {
+        done = true;
+        if (handle && leavingAsk === handle) leavingAsk = null;
+      });
+      if (!done) leavingAsk = handle;
     } else {
-      if (soft && o.at.P && o.view.el.isConnected) leaveGhost(o.view.el);
+      if (soft && o.at.P && o.view.el.isConnected) leavingAsk = leaveGhost(o.view.el);
       takeCardAway(o.at);
     }
   }
@@ -585,7 +607,12 @@ export function closeAsk({ soft = false, keepFocus = false } = {}) {
   const here = o.view.el.contains(document.activeElement);
   leave(o, { soft });
   if (!here || keepFocus) return;
-  giveBack((o.own && o.at.item?.el.querySelector('.gloss-toggle')) || o.from);
+  const backTo = o.own && o.at.item?.el?.isConnected
+    ? (o.at.item.el.classList.contains('folded')
+        ? o.at.item.el
+        : [...o.at.item.el.querySelectorAll('.gloss-toggle, button, a')].find(x => x.checkVisibility?.()) || o.at.item.el)
+    : o.from;
+  giveBack(backTo);
 }
 /** Closes a docked Ask box softly when the user presses beside it inside an embedded frame (such as Graph). */
 export function closeAskOnOutside() {
@@ -683,6 +710,28 @@ on('notes:renamed', ({ by }) => {
 });
 /** What lies over the margin goes: a question is never asked out of sight. */
 const uncover = about => { if (about.P) emit('ask:beside', { P: about.P }); };
+async function putBackAndAsk(o, t) {
+  if (!t?.leftOut || t.puttingBack) return;
+  t.puttingBack = true;
+  const { workId, ref, kind, label } = t.leftOut;
+  try {
+    const res = await api('POST', '/api/works/' + encodeURIComponent(workId) + '/knows/leave-out', {
+      ref,
+      kind,
+      label: label || '',
+      leaveOut: false,
+    });
+    if (open === o) {
+      o.view.setLeftOut(workId, (res.leftOut || []).map(x => x.ref));
+      announce('Included again for this book.');
+      ask(o, { agent: t.by, retry: t });
+    }
+  } catch (e) {
+    toast(e.message, 6000);
+  } finally {
+    t.puttingBack = false;
+  }
+}
 /** Agents may read what was private from now on, and it is asked again. x: { shut }, what was refused. */
 async function letIn(x, then) {
   if (x.opening) return; // a second press of the same hand
@@ -730,6 +779,7 @@ function begin(about, { id = null, turns = [], crux = null } = {}) {
     },
     named: shutName,
     open: t => letIn(t, () => { if (open === o) ask(o, { agent: t.by, retry: t }); }),
+    putBack: t => putBackAndAsk(o, t),
     openForAll: shut => letIn(shut, () => { if (open === o) { if (o.view.attended) o.view.focus(); o.view.submit(); } }), // the button goes: the keyboard is in the line, also when it is refused once more
     too: agent => ask(o, { agent, blind: true }),
     lay: t => inOneBreath('', () => lay(o, t)),
@@ -1090,11 +1140,13 @@ export function openAsk({ direct = false, unchosen = false } = {}) {
   const chosen = !same && (!getSelection().isCollapsed || !!(inEditor && inEditor.quote));
   if (open && !chosen) { uncover(open.about); open.view.focus(); keepInView(open); return; }
   closeAsk();
+  clearGhosts();
+  for (const el of document.querySelectorAll('.dlg[data-ov-leaving], .ask-dock[data-ov-leaving]')) el.remove();
   quickTurn++; // a quick question still on its way does not open after this one
   const o = begin(about);
   findWho(o);
   o.view.focus(draftFor());
-  requestAnimationFrame(() => { if (open === o && !o.out) keepInView(o); }); // asked at the foot of the window
+  requestAnimationFrame(() => { if (open === o && !o.out && !o.turns.length && !o.run) keepInView(o); }); // asked at the foot of the window
 }
 
 /** What you wrote is on its way: true if it could be sent. */
@@ -1260,7 +1312,7 @@ function ask(o, { agent, prompt = '', blind = false, retry = null, model = undef
   // Tried again, an answer beside another one is still asked for unseen.
   if (retry) blind = exchanges(o.turns).some(x => x.answers.includes(retry) && x.answers.some(t => t.by !== retry.by && t.text));
   const before = retry?.text || ''; // what it had said before it broke off
-  if (retry) Object.assign(turn, { text: '', status: 'streaming', error: null, errorCode: null, shut: null });
+  if (retry) Object.assign(turn, { text: '', status: 'streaming', error: null, errorCode: null, shut: null, leftOut: null });
   else {
     // unsent: until the server says something, nobody has them but this page
     if (prompt) o.turns.push((question = { id: 'mine-' + o.turns.length, by: 'you', text: prompt, status: 'done', unsent: true }));
@@ -1302,8 +1354,18 @@ function hear(o, { turn, question = null, before = '', name, url, payload = null
     coming.delete(o);
     Object.assign(turn, { status, error, text: turn.text || (status === 'done' ? '' : before) }); // as the archive keeps it
     const attended = open === o && o.view.attended;
+    const visible = o.out || inViewport(o.leaf ? o.leaf.el : o.view.el);
     draw(o);
-    if (attended) o.view.focus();
+    if (attended && visible) o.view.focus();
+    else if (open === o && !visible && o.view.el.contains(document.activeElement)) {
+      const runEl = o.at?.P?.col?.closest?.('.page-run');
+      if (runEl) {
+        if (runEl.tabIndex < 0) runEl.tabIndex = -1;
+        runEl.focus({ preventScroll: true });
+      } else {
+        document.activeElement.blur();
+      }
+    }
     // Once, when it is all there: never word by word.
     if (open === o && !lays) announce(status === 'stopped' ? 'Stopped.' : heard());
     remember(o);
@@ -1333,6 +1395,7 @@ function hear(o, { turn, question = null, before = '', name, url, payload = null
         return;
       }
       turn.shut = said?.private || null;
+      turn.leftOut = said?.leftOut || null;
       turn.errorCode = said?.code || null;
       ended(said?.code === 'stopped' ? 'stopped' : 'failed', message);
     },
