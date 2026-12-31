@@ -150,9 +150,11 @@ try {
     await page.waitForFunction(() => !window.AX.state.page.flow.leafBusy, null, { timeout: 5000 });
     await page.keyboard.press('ArrowLeft');
     await page.waitForFunction(() => !window.AX.state.page.flow.leafBusy, null, { timeout: 5000 });
-    await page.mouse.move(960, 1076);
-    await page.waitForFunction(() => !document.body.classList.contains('book-away'), null, { timeout: 5000 });
     await page.waitForSelector('.read-foot .read-time', { timeout: 5000 });
+    // Wake the foot bar cleanly (full-book hides chrome after keyboard page turns) and keep pointer over the foot.
+    await page.mouse.move(960, 540);
+    await page.mouse.move(960, 1052);
+    await page.waitForFunction(() => !document.body.classList.contains('book-away') && getComputedStyle(document.querySelector('.read-foot .read-time')).pointerEvents !== 'none', null, { timeout: 5000 });
     await page.waitForTimeout(100);
     const withTime = await measureFoot();
     for (const k of ['book', 'name', 'num']) {
