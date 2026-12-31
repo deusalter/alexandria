@@ -247,4 +247,74 @@ await check('local system font picker hides macOS dot-prefixed private UI fonts 
   ], 'private macOS dot-prefixed fonts are omitted and family names use clean CSS string quotes');
 });
 
+await check('Look lectern fills with real paragraphs, shows chapter opening, visible mark, whole-line fade, and book/page foot across all 11 themes', async () => {
+  // With no book open yet, lectern shows the real Divine Comedy welcome lines with a mark and p. 1 foot.
+  const p = await t.page('#settings/look', { ready: '.look-lectern .look-words mark.hl', query: '?theme=proof&light=night&nohint' });
+  await p.setViewportSize({ width: 1920, height: 1080 });
+  const emptyCheck = await p.evaluate(() => ({
+    text: document.querySelector('.look-lectern .look-words')?.textContent || '',
+    footBook: document.querySelector('.look-lectern .look-foot-book')?.textContent || '',
+    footPg: document.querySelector('.look-lectern .look-foot-pg')?.textContent || '',
+  }));
+  ok(emptyCheck.text.includes('Midway upon the journey') && emptyCheck.text.includes('So bitter is it'), 'welcome fallback fills beyond 6 lines with real seed stanzas');
+  equal(emptyCheck.footBook, 'The Divine Comedy', 'welcome fallback foot shows book title');
+  ok(/\bp\.\s*1\b/.test(emptyCheck.footPg), 'welcome fallback foot shows p. 1');
+
+  // Open Moby-Dick (short 3-word opening line) then inspect lectern across all 11 themes at 1920x1080 and Proof at 1280x800.
+  await go(p, book);
+  await p.waitForSelector('.book .blk');
+  await go(p, '#settings/look');
+  await p.waitForSelector('.look-lectern .look-words mark.hl');
+  for (const theme of ['mordant', 'proof', 'legenda', 'glossa', 'zwischenraum', 'habitus', 'engine', 'fairsheet', 'selvedge', 'tacet', 'lucubration']) {
+    await p.evaluate(async (th) => {
+      window.AX.userSetTheme(th, { quiet: true });
+      window.AX.setLight(th === 'proof' || th === 'lucubration' ? 'night' : 'day', { transient: true });
+    }, theme);
+    await p.waitForFunction((th) => document.documentElement.dataset.theme === th && document.querySelector('.look-head > .opens')?.children.length > 0, theme, { timeout: 6000 });
+    await p.waitForTimeout(120);
+    const m = await p.evaluate(() => {
+      const lec = document.querySelector('.look-lectern');
+      const body = lec.querySelector('.look-body');
+      const words = lec.querySelector('.look-words');
+      const mark = lec.querySelector('mark.hl');
+      const foot = lec.querySelector('.look-foot');
+      const wr = words.getBoundingClientRect();
+      const mr = mark?.getBoundingClientRect();
+      const fr = foot.getBoundingClientRect();
+      const lr = lec.getBoundingClientRect();
+      let clipped = false;
+      const seenTops = [];
+      const rg = document.createRange();
+      const tw = document.createTreeWalker(words, NodeFilter.SHOW_TEXT);
+      for (let n; (n = tw.nextNode());) {
+        if (!n.nodeValue.trim()) continue;
+        rg.selectNodeContents(n);
+        for (const r of rg.getClientRects()) {
+          if (r.width < 1 || r.height < 1) continue;
+          if (r.top < wr.bottom - 1 && r.bottom > wr.bottom + 2) clipped = true;
+          if (r.bottom <= wr.bottom + 1.5 && !seenTops.some(t => Math.abs(t - r.top) < 8)) seenTops.push(r.top);
+        }
+      }
+      return {
+        lines: seenTops.length,
+        clipped,
+        hasMask: Boolean(words.style.maskImage || words.style.webkitMaskImage),
+        markVisible: Boolean(mr && mr.width > 8 && mr.top >= wr.top - 1 && mr.bottom <= wr.bottom + 1),
+        footBook: lec.querySelector('.look-foot-book')?.textContent || '',
+        footPg: lec.querySelector('.look-foot-pg')?.textContent || '',
+        footFits: fr.bottom <= lr.bottom + 1,
+        hasOpens: (lec.querySelector('.look-head > .opens')?.children.length || 0) > 0,
+        bodyH: Math.round(body.getBoundingClientRect().height),
+        wordsH: Math.round(wr.height),
+      };
+    });
+    ok(m.lines >= 4, `${theme}: lectern fills card (${JSON.stringify(m)})`);
+    ok(!m.clipped, `${theme}: lectern cuts cleanly at a whole line (${JSON.stringify(m)})`);
+    ok(m.hasMask, `${theme}: lectern fades the last whole line when overflowing`);
+    ok(m.markVisible, `${theme}: marked line is visible inside the lectern (${JSON.stringify(m)})`);
+    ok(m.hasOpens, `${theme}: chapter opening is drawn in the lectern`);
+    ok(m.footBook.includes('Moby') && /\bp\.\s*\d+/.test(m.footPg) && m.footFits, `${theme}: foot shows book and page (${JSON.stringify(m)})`);
+  }
+});
+
 await t.finish();
