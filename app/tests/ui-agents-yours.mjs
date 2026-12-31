@@ -145,7 +145,7 @@ try {
       { id: 'antigravity', installed: true, signedIn: true, version: '1.6.4' },
     ];
     await open('settings/agents');
-    await page.waitForSelector('.set-agent:not([hidden])');
+    await page.waitForSelector('.set-lines[data-probed="true"] .set-agent:not([hidden])');
     const firstVisit = await page.locator('.set-agent:not([hidden])').evaluateAll((els) => els.map((el) => el.dataset.agent));
     assert.deepEqual(firstVisit, ['claude', 'antigravity'], 'taken agent + newly installed agent offered once');
     assert.equal(await page.getByRole('button', { name: 'Add another' }).isVisible(), true);
@@ -154,7 +154,7 @@ try {
     await open('library');
     await page.waitForSelector('.lib-title, .shelf');
     await open('settings/agents');
-    await page.waitForSelector('.set-agent:not([hidden])');
+    await page.waitForSelector('.set-lines[data-probed="true"] .set-agent:not([hidden])');
     const secondVisit = await page.locator('.set-agent:not([hidden])').evaluateAll((els) => els.map((el) => el.dataset.agent));
     assert.deepEqual(secondVisit, ['claude'], 'newly installed agent is offered only once');
 
@@ -285,7 +285,7 @@ try {
       window.AX?.store?.set('agents.seen', ['claude']);
     });
     await page.evaluate(() => window.AX.go('#settings/agents'));
-    await page.waitForSelector('.set-agent[data-agent="claude"]:not([hidden])');
+    await page.waitForSelector('.set-lines[data-probed="true"] .set-agent[data-agent="claude"]:not([hidden])');
     assert.equal(await page.locator('.set-agent[data-agent="codex"]').isHidden(), true);
     assert.equal(refreshHeaders.at(-1), '1', 'first open sends X-Alexandria-Refresh: 1');
 
@@ -364,6 +364,270 @@ try {
       ['claude'],
       'a later visit shows only the taken agent plus Add another',
     );
+  });
+
+  await runner.check('Settings Agents shows last-known rows at once at 1920x1080 and updates versions quietly without shifting Private or Sent', async () => {
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    let holdProbe = false;
+    let releaseProbe = null;
+    let listNow = [
+      { id: 'claude', installed: true, signedIn: true, version: '2.1.4', models: [{ id: 'sonnet', label: 'Sonnet' }, { id: 'opus', label: 'Opus' }] },
+      { id: 'codex', installed: true, signedIn: true, version: '0.118.0', models: [] },
+      { id: 'antigravity', installed: false, signedIn: false, version: null, models: [] },
+    ];
+    await page.unroute('**/api/agents');
+    await page.route('**/api/agents**', async (r) => {
+      if (holdProbe) await new Promise((resolve) => { releaseProbe = resolve; });
+      await r.fulfill({ json: listNow });
+    });
+    await page.route('**/api/mcp/external**', (r) => r.fulfill({
+      json: {
+        available: true,
+        readable: { summary: '3 books, 2 notes' },
+        agents: [
+          { id: 'claude', installed: true, connected: false, scope: 'off', projects: [] },
+          { id: 'codex', installed: true, connected: false, scope: 'off', projects: [] },
+          { id: 'antigravity', installed: false, connected: false, scope: 'off', projects: [] },
+        ],
+      },
+    }));
+    await page.evaluate(() => {
+      window.AX?.store?.set('agents.yours', null);
+      window.AX?.store?.set('agents.seen', null);
+      window.AX?.store?.set('agents.last', null);
+    });
+    await open('settings/agents');
+    await page.waitForSelector('.set-lines[data-probed="true"] .set-agent[data-agent="claude"]:not([hidden])');
+    await page.waitForFunction(() => document.querySelector('.own-reads span')?.textContent?.includes('3 books'));
+
+    const measure = () => page.evaluate(() => {
+      const topOf = (name) => {
+        const row = [...document.querySelectorAll('.set-line')].find((el) => el.querySelector('.set-name')?.textContent === name);
+        return row ? Math.round(row.getBoundingClientRect().top) : null;
+      };
+      return {
+        probed: document.querySelector('.set-lines')?.dataset.probed,
+        ownVisible: !document.querySelector('.own-line')?.hidden,
+        ownSummary: document.querySelector('.own-reads span')?.textContent?.trim() || '',
+        rows: [...document.querySelectorAll('.set-agent:not([hidden])')].map((el) => [
+          el.dataset.agent,
+          el.querySelector('.ag-use')?.textContent?.trim() || null,
+          el.querySelector('.ag-use')?.getAttribute('aria-pressed') || null,
+          el.querySelector('.set-soft')?.textContent?.trim() || '',
+          el.querySelector('.choice [aria-checked="true"]')?.textContent?.trim() || null,
+        ]),
+        privateTop: topOf('Private'),
+        sentTop: topOf('Sent'),
+        writingTop: topOf('While you write'),
+        activeAgent: document.activeElement?.classList.contains('ag-use') ? document.activeElement.dataset.agent : null,
+      };
+    });
+
+    listNow = [
+      { id: 'claude', installed: true, signedIn: true, version: '2.2.0', models: [{ id: 'sonnet', label: 'Sonnet' }, { id: 'opus', label: 'Opus' }] },
+      { id: 'codex', installed: true, signedIn: true, version: '0.120.0', models: [] },
+      { id: 'antigravity', installed: false, signedIn: false, version: null, models: [] },
+    ];
+    holdProbe = true;
+    releaseProbe = null;
+    await page.reload();
+    await page.waitForSelector('.set-agent[data-agent="claude"]:not([hidden])');
+    await page.waitForFunction(() => document.querySelector('.own-reads span')?.textContent?.includes('3 books'));
+    await page.locator('.ag-use[data-agent="claude"]').focus();
+
+    const before = await measure();
+    assert.equal(before.probed, 'false', 'probe is still in flight');
+    assert.equal(before.ownVisible, true, 'own-windows question stands with rows below it');
+    assert.equal(before.ownSummary, '3 books, 2 notes', 'own-windows summary stands immediately');
+    assert.deepEqual(before.rows, [
+      ['claude', 'Using', 'true', '2.1.4', 'Off'],
+      ['codex', 'Using', 'true', '0.118.0', 'Off'],
+    ], 'last-known agent rows stand immediately before the version probe finishes');
+    assert.equal(before.activeAgent, 'claude', 'focus rests on Claude Code toggle');
+
+    holdProbe = false;
+    releaseProbe?.();
+    await page.waitForSelector('.set-lines[data-probed="true"]');
+    const after = await measure();
+    assert.deepEqual(after.rows, [
+      ['claude', 'Using', 'true', '2.2.0', 'Off'],
+      ['codex', 'Using', 'true', '0.120.0', 'Off'],
+    ], 'versions update quietly when the probe answers');
+    assert.equal(after.activeAgent, 'claude', 'keyboard focus stays on the toggle while versions update');
+    assert.ok(Math.abs(after.privateTop - before.privateTop) <= 1, `Private must not shift (${before.privateTop} -> ${after.privateTop})`);
+    assert.ok(Math.abs(after.sentTop - before.sentTop) <= 1, `Sent must not shift (${before.sentTop} -> ${after.sentTop})`);
+    if (before.writingTop != null && after.writingTop != null) {
+      assert.ok(Math.abs(after.writingTop - before.writingTop) <= 1, `While you write must not shift (${before.writingTop} -> ${after.writingTop})`);
+    }
+    await page.unroute('**/api/mcp/external**');
+  });
+
+  await runner.check('Held answers keep remembered folders steady, keep typed folder and caret intact, leave unknown rows quiet under Add another, and mark failed checks', async () => {
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    let holdAgents = false, agentWaiters = [], failAgents = false;
+    let holdOwn = false, ownWaiters = [];
+    const flushWaiters = (arr) => { while (arr.length) arr.shift()(); };
+    let agentsNow = [
+      { id: 'claude', installed: true, signedIn: true, version: '2.1.4', models: [] },
+      { id: 'codex', installed: true, signedIn: true, version: '0.118.0', models: [] },
+      { id: 'antigravity', installed: false, signedIn: false, version: null, models: [] },
+    ];
+    let ownNow = {
+      available: true,
+      readable: { summary: '3 books, 2 notes' },
+      agents: [
+        { id: 'claude', installed: true, connected: true, scope: 'projects', projects: ['D:\\Work\\Thesis', 'D:\\Work\\Letters'] },
+        { id: 'codex', installed: true, connected: false, scope: 'off', projects: [] },
+        { id: 'antigravity', installed: false, connected: false, scope: 'off', projects: [] },
+      ],
+    };
+    await page.unroute('**/api/agents**');
+    await page.route('**/api/agents**', async (r) => {
+      if (holdAgents) await new Promise((res) => { agentWaiters.push(res); });
+      if (failAgents) return r.fulfill({ status: 500, json: { error: 'Probe failed' } });
+      await r.fulfill({ json: agentsNow });
+    });
+    await page.route('**/api/mcp/external**', async (r) => {
+      if (holdOwn) await new Promise((res) => { ownWaiters.push(res); });
+      await r.fulfill({ json: ownNow });
+    });
+
+    const tops = () => page.evaluate(() => {
+      const topOf = (name) => {
+        const row = [...document.querySelectorAll('.set-line')].find((el) => el.querySelector('.set-name')?.textContent === name);
+        return row ? Math.round(row.getBoundingClientRect().top) : null;
+      };
+      return { privateTop: topOf('Private'), sentTop: topOf('Sent') };
+    });
+
+    // 1. Connected folders are remembered: holding BOTH /api/agents and /api/mcp/external shows both folders at once with 0 px shift on release.
+    await page.evaluate(() => {
+      window.AX?.store?.set('agents.yours', ['claude', 'codex']);
+      window.AX?.store?.set('agents.seen', ['claude', 'codex']);
+      window.AX?.store?.set('agents.last', null);
+      window.AX?.store?.set('agents.own.last', null);
+    });
+    await open('settings/agents');
+    await page.waitForSelector('.set-lines[data-probed="true"]');
+    await page.waitForSelector('.set-agent[data-agent="claude"] .own-under .see-name');
+
+    holdAgents = true;
+    holdOwn = true;
+    await page.reload();
+    await page.waitForSelector('.set-agent[data-agent="claude"] .own-under .see-name');
+    const foldersBefore = await page.locator('.set-agent[data-agent="claude"] .own-under .see-name').allTextContents();
+    assert.deepEqual(foldersBefore, ['Thesis', 'Letters'], 'remembered connected folders stand immediately while both answers are held');
+    const beforeTops = await tops();
+    holdOwn = false; flushWaiters(ownWaiters);
+    holdAgents = false; flushWaiters(agentWaiters);
+    await page.waitForSelector('.set-lines[data-probed="true"]');
+    await page.waitForTimeout(80);
+    const afterTops = await tops();
+    assert.ok(Math.abs(afterTops.privateTop - beforeTops.privateTop) <= 1, `Private must not shift with connected folders (${beforeTops.privateTop} -> ${afterTops.privateTop})`);
+    assert.ok(Math.abs(afterTops.sentTop - beforeTops.sentTop) <= 1, `Sent must not shift with connected folders (${beforeTops.sentTop} -> ${afterTops.sentTop})`);
+
+    // 2. Typing a folder under "In these projects" survives a changed agent answer (one installed, one removed) with exact text and caret.
+    ownNow = {
+      available: true,
+      readable: { summary: '3 books, 2 notes' },
+      agents: [
+        { id: 'claude', installed: true, connected: false, scope: 'off', projects: [] },
+        { id: 'codex', installed: true, connected: false, scope: 'off', projects: [] },
+        { id: 'antigravity', installed: false, connected: false, scope: 'off', projects: [] },
+      ],
+    };
+    await open('settings/agents');
+    await page.waitForSelector('.set-lines[data-probed="true"]');
+    await page.waitForSelector('.set-agent[data-agent="claude"] .choice [aria-checked="true"]');
+
+    agentsNow = [
+      { id: 'claude', installed: true, signedIn: true, version: '2.2.0', models: [] },
+      { id: 'codex', installed: false, signedIn: false, version: null, models: [] },
+      { id: 'antigravity', installed: true, signedIn: true, version: '1.7.0', models: [] },
+    ];
+    ownNow = {
+      available: true,
+      readable: { summary: '3 books, 2 notes' },
+      agents: [
+        { id: 'claude', installed: true, connected: false, scope: 'off', projects: [] },
+        { id: 'codex', installed: false, connected: false, scope: 'off', projects: [] },
+        { id: 'antigravity', installed: true, connected: false, scope: 'off', projects: [] },
+      ],
+    };
+    holdAgents = true;
+    await page.reload();
+    await page.waitForSelector('.set-agent[data-agent="claude"] .choice [role="radio"]');
+    await page.locator('.set-agent[data-agent="claude"]').getByRole('radio', { name: 'In these projects', exact: true }).click();
+    const box = page.getByRole('textbox', { name: 'Folder for Claude Code' });
+    await box.waitFor();
+    await box.fill('D:\\Work\\Draft');
+    await box.evaluate((el) => { el.focus(); el.setSelectionRange(7, 7); });
+
+    const ownRefreshed = page.waitForResponse('**/api/mcp/external**');
+    holdAgents = false; flushWaiters(agentWaiters);
+    await page.waitForSelector('.set-lines[data-probed="true"]');
+    await ownRefreshed;
+    await page.waitForTimeout(80);
+    const inputState = await page.evaluate(() => {
+      const el = document.querySelector('.set-agent[data-agent="claude"] .own-ask input');
+      return {
+        value: el?.value ?? null,
+        focused: Boolean(el && document.activeElement === el),
+        start: el?.selectionStart ?? null,
+        end: el?.selectionEnd ?? null,
+        codexOwnCount: document.querySelectorAll('.set-agent[data-agent="codex"] .choice').length,
+      };
+    });
+    assert.deepEqual(inputState, { value: 'D:\\Work\\Draft', focused: true, start: 7, end: 7, codexOwnCount: 0 }, 'typed folder and caret survive changed probe, and uninstalled row drops stale own-window choice');
+
+    // 3. First visit after update (only agents.yours remembered, no agents.last): "Add another" says nothing about unknown rows instead of "Not installed".
+    agentsNow = [
+      { id: 'claude', installed: true, signedIn: true, version: '2.2.0', models: [] },
+      { id: 'codex', installed: true, signedIn: true, version: '0.120.0', models: [] },
+      { id: 'antigravity', installed: false, signedIn: false, version: null, models: [] },
+    ];
+    await page.evaluate(() => {
+      window.AX?.store?.set('agents.yours', ['claude']);
+      window.AX?.store?.set('agents.seen', ['claude']);
+      window.AX?.store?.set('agents.last', null);
+      window.AX?.store?.set('agents.own.last', null);
+    });
+    holdAgents = true;
+    await page.reload();
+    await page.waitForSelector('.set-agent[data-agent="claude"]:not([hidden])');
+    await page.getByRole('button', { name: 'Add another' }).click();
+    const unknownWhileWaiting = await page.evaluate(() => ['codex', 'antigravity'].map((id) => {
+      const row = document.querySelector(`.set-agent[data-agent="${id}"]`);
+      return {
+        id,
+        hidden: row.hidden,
+        soft: row.querySelector('.set-soft')?.textContent?.trim() || '',
+        getIt: row.querySelectorAll('a[href^="https:"]').length,
+      };
+    }));
+    assert.deepEqual(unknownWhileWaiting, [
+      { id: 'codex', hidden: false, soft: '', getIt: 0 },
+      { id: 'antigravity', hidden: false, soft: '', getIt: 0 },
+    ], 'unknown rows under Add another say nothing instead of Not installed before first probe');
+    holdAgents = false; flushWaiters(agentWaiters);
+    await page.waitForSelector('.set-lines[data-probed="true"]');
+    assert.equal(await page.locator('.ag-use[data-agent="codex"]').isVisible(), true, 'Codex becomes Use once probe answers');
+    assert.equal(await page.locator('.set-agent[data-agent="antigravity"] .set-soft').textContent(), 'Not installed');
+
+    // 4. Failed check says so on the remembered rows in two or three words ("Could not check").
+    failAgents = true;
+    holdAgents = true;
+    await page.reload();
+    await page.waitForSelector('.set-agent[data-agent="claude"]:not([hidden])');
+    holdAgents = false; flushWaiters(agentWaiters);
+    await page.waitForSelector('.set-lines[data-probed="true"]');
+    const failedText = await page.locator('.set-agent[data-agent="claude"] .set-soft').textContent();
+    assert.match(failedText, /Could not check/, 'failed probe marks remembered row quietly: ' + failedText);
+    assert.match(failedText, /2\.2\.0/, 'failed probe keeps last-known version beside the note: ' + failedText);
+
+    failAgents = false;
+    await page.unroute('**/api/mcp/external**');
+    await page.unroute('**/api/agents**');
   });
 
   await runner.check('No page errors occurred', () => {

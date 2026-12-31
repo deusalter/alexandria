@@ -7,7 +7,7 @@ import { h, orWords } from '../dom.js';
 import { inSight, putBack, recall } from '../in-sight.js';
 import { keyed } from '../commands.js';
 import { announce, clearToast, nothing, toast } from '../pieces.js';
-import { go, placeName, replace } from '../router.js';
+import { go, guardAutoScroll, isAutoPicked, placeName, replace } from '../router.js';
 import { capitals } from '../script.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
@@ -73,7 +73,18 @@ export async function note(P, at) {
   if (P.path && !mine && n.path && n.path !== P.path) return lead(n.path, { replace: true }, at); // a card of a canvas had the name it has in the vault: what you write goes to the one it has here
   if (P.path && (!isNote(P.path) || n.content == null)) return file(P, n);
   if (n.frontMatter?.['excalidraw-plugin'] && !mine && (await asDrawing(P, n))) return;
-  if (P.path) wasIn(P.path);
+  if (P.path) {
+    if (!P.beside && isAutoPicked()) {
+      const p0 = P.path;
+      const off = on('picked:touched', () => {
+        off();
+        if (P.page.isConnected && P.path === p0) wasIn(P.path);
+      });
+      P.stop.push(off);
+    } else {
+      wasIn(P.path);
+    }
+  }
   // Ask is about it, under the name it has by then.
   if (!P.beside) state.about = { ask: () => P.work?.ask(), get ref() { return P.path && P.page.isConnected ? 'note:' + P.path : null; }, get title() { return P.path ? stem(P.path) : ''; } };
   const madeHere = !P.path;
@@ -293,8 +304,8 @@ export async function note(P, at) {
     start: !P.path,
     empty: () => !body.text().trim(),
     vars: () => ({ title: OPEN.title, folder: P.folder, date: iso() }),
-    give: (text, at, own, which, template) => {
-      begun = { text, at, template };
+    give: (text, at, own, which, template, startClosed = false) => {
+      begun = { text, at, template, startClosed };
       say(own); // one that writes itself in leaves you at the name
     },
     back: () => body.start(),
@@ -669,7 +680,14 @@ export async function note(P, at) {
     const name = fileName(asked);
     if (blank(text) && !name) return;
     const post = title => {
-      const payload = { folder: P.folder, title, content: text, clientKey: draftKey, ...(chosen ? { filing: hints() } : { sortInto: true, project: P.project, ...hints() }) };
+      const payload = {
+        folder: P.folder,
+        title,
+        content: text,
+        clientKey: draftKey,
+        ...(begun?.startClosed ? { startClosed: true } : {}),
+        ...(chosen ? { filing: hints() } : { sortInto: true, project: P.project, ...hints() }),
+      };
       const ka = Boolean(opts.keepalive && JSON.stringify(payload).length < 60000);
       if (ka) keepaliveSent = 'POST:' + P.folder + ':' + title + ':' + text;
       sent = text;
@@ -997,7 +1015,12 @@ export async function note(P, at) {
             const button = e.currentTarget,
               asTemplate = kind => P.save().then(() => {
                 const own = P.path && !NAMELESS.test(stem(P.path)) ? stem(P.path) : '';
-                return useAsTemplate(kind, { name: title.value.trim() || own, content: body.text() });
+                return useAsTemplate(kind, {
+                  name: title.value.trim() || own,
+                  content: body.text(),
+                  ...(P.path ? { fromNote: P.path } : {}),
+                  ...(closed ? { startClosed: true } : {}),
+                });
               });
             const pickedForSplit = P.path ? pickedSlice(body) : null;
             openMenu(button, [
@@ -1281,6 +1304,7 @@ export async function note(P, at) {
       nowOpen()?.redrawColumn?.(true);
     } catch { /* changed elsewhere or already gone: leave it untouched */ }
   }
+  guardAutoScroll(220);
   if (!recall(scroll)) {
     if (at) arrive(at);
     else if (!P.beside && P.path) {

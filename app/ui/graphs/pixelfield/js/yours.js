@@ -204,28 +204,40 @@ export const page = ({ eye, clouds, sea, ink, bring, lies, plot = () => null, fo
       for (const h of heads) {
         if (!h.lines.length) continue;
         // nearer, a name grows less than its column; in a window that has become smaller it shrinks with it
-        const [a, b] = at(h.x, h.y), near = view.z / laid, px = Math.min(46, h.px * (near > 1 ? Math.pow(near, 0.7) : near));
+        const [a, b] = at(h.x, h.y), near = view.z / laid, px = Math.min(46, h.px * (near > 1 ? Math.pow(near, 0.7) : near)), colW = h.w * view.z;
         const keptLines = [];
         h.lines.forEach((line, i) => {
           const yLine = b + i * px * 1.06;
           if (line.pre) {
             const pPx = Math.max(8, Math.floor(px * 0.78)), mPx = Math.max(8, Math.floor(px));
-            const p1 = plate(line.pre, pPx, ink().ink), p2 = plate(line.main, mPx, ink().ink);
-            const w1 = p1.c.width * p1.k, h1 = p1.c.height * p1.k, w2 = p2.c.width * p2.k, h2 = p2.c.height * p2.k;
+            const p1 = plate(line.pre, pPx, ink().ink);
+            let mainText = line.main, p2 = plate(mainText, mPx, ink().ink);
+            const w1 = p1.c.width * p1.k, h1 = p1.c.height * p1.k;
+            let w2 = p2.c.width * p2.k, h2 = p2.c.height * p2.k;
+            if (w1 + w2 + 2 > colW) {
+              mainText = cut(mainText, mPx, Math.max(8, colW - w1 - 2));
+              p2 = plate(mainText, mPx, ink().ink);
+              w2 = p2.c.width * p2.k; h2 = p2.c.height * p2.k;
+            }
             const x0 = snap(a - 2), y0 = snap(yLine - Math.max(h1, h2) / 2), x1 = x0 + w1 + w2 + 2, y1 = y0 + Math.max(h1, h2);
             if (hitsFoot(x0, y0, x1, y1)) return;
             pen.globalAlpha = shade(h.f) * 0.86; pen.drawImage(p1.c, x0, snap(yLine - h1 / 2 + px * 0.04), w1, h1);
             pen.globalAlpha = shade(h.f); pen.drawImage(p2.c, snap(x0 + w1 + 2), snap(yLine - h2 / 2), w2, h2);
-            headBoxes.push([x0, y0, x1, y1]); keptLines.push(`${line.pre} ${line.main}`);
+            headBoxes.push([x0, y0, x1, y1]); keptLines.push(`${line.pre} ${mainText}`);
           } else {
             const lPx = Math.max(8, Math.floor(line.fit ? px * line.fit : (line.small ? px * 0.78 : px)));
-            const pl = plate(line.text, lPx, ink().ink);
-            const w = pl.c.width * pl.k, ht = pl.c.height * pl.k;
+            let text = line.text, pl = plate(text, lPx, ink().ink);
+            let w = pl.c.width * pl.k, ht = pl.c.height * pl.k;
+            if (w > colW) {
+              text = cut(text, lPx, colW);
+              pl = plate(text, lPx, ink().ink);
+              w = pl.c.width * pl.k; ht = pl.c.height * pl.k;
+            }
             const x0 = snap(a - 2), y0 = snap(yLine - ht / 2);
             if (hitsFoot(x0, y0, x0 + w, y0 + ht)) return;
             pen.globalAlpha = shade(h.f) * (line.small ? 0.86 : 1);
             pen.drawImage(pl.c, x0, y0, w, ht);
-            headBoxes.push([x0, y0, x0 + w, y0 + ht]); keptLines.push(line.text);
+            headBoxes.push([x0, y0, x0 + w, y0 + ht]); keptLines.push(text);
           }
         });
         if (keptLines.length) drawnHeads.push(keptLines.join('\n'));
