@@ -104,9 +104,9 @@ export function mount(main, route, ctx) {
     const curOther = cur.otherRelPath || cur.other?.relPath || '';
     if (entry.otherRelPath && curOther && entry.otherRelPath !== curOther) return false;
     const ch = hashText(cur.current?.text || ''), oh = hashText(cur.other?.text || '');
-    if (entry.curHash && entry.othHash && entry.curHash !== ch && entry.othHash !== oh) return false;
-    return true;
+    return Boolean(entry.curHash && entry.othHash && entry.curHash === ch && entry.othHash === oh);
   };
+  const pairSig = () => (c ? `${c.otherRelPath || c.other?.relPath || ''}\0${hashText(c.current?.text || '')}\0${hashText(c.other?.text || '')}` : '');
   /** The last you wrote by hand here, [where it began, entry]; of: only among some. */
   const lastWritten = (of = () => true) => [...written].filter(([k, x]) => k.startsWith(id + '\n') && of(k, x)).at(-1);
   const write = (from, words, fallback = null) => {
@@ -182,29 +182,35 @@ export function mount(main, route, ctx) {
     const fresh = c ? together(parts, picks) : '';
     const existing = lastWritten();
     // Settled elsewhere there are no passages any more: what you go on with is what you wrote in last.
-    const from = (one && existing?.[0]) || id + '\n' + fresh;
-    // Stored words belong to this pair. On a later conflict of the same file, or when passages were taken, they are offered rather than put in.
-    const pairLast = !one && c ? lastWritten((_, x) => samePair(x, c)) : null;
+    const from = (one && existing?.[0]) || `${id}\n${pairSig()}\n${fresh}`;
+    // Stored words belong to this pair (both versions unchanged). On a later conflict of the same file, or when passages were taken, they are offered rather than put in.
     const loaded = !one && c && typeof words !== 'string' ? lastWritten((k, x) => samePair(x, c) && (k === from || !taken())) : null;
-    let offered = !one && typeof words !== 'string' && !loaded ? (pairLast || existing) : null;
-    if (loaded && loaded[1].rev && loaded[1].rev !== rev()) toast('One of the two has changed since you wrote this.', 6000);
+    let activeKey = one ? from : (typeof words === 'string' ? from : (loaded?.[0] || null));
     box.value = typeof words === 'string' ? words : loaded?.[1].words ?? fresh;
+    const findOffered = () => {
+      if (one || !c) return null;
+      const other = (k, x) => k !== activeKey && x.words !== box.value;
+      return lastWritten((k, x) => other(k, x) && samePair(x, c)) || lastWritten(other) || null;
+    };
+    let offered = findOffered();
     const fit = () => { box.style.height = 'auto'; box.style.height = box.scrollHeight + 'px'; };
     const save = () => settle({ choice: 'save-merged', mergedText: /\r\n/.test(c.current.text) ? box.value.replace(/\n/g, '\r\n') : box.value }, () => 'Kept. Both versions are in the trash.');
     const keepBtn = one ? null : press('Keep this', save, 'main');
     const earlierBtn = one ? null : press('Use earlier words', () => {
       if (!offered) return;
       box.value = offered[1].words;
-      offered = null;
-      write(from, box.value);
+      activeKey = from;
+      write(activeKey, box.value);
+      offered = findOffered();
       fit();
       syncControls();
       box.focus({ preventScroll: true });
     });
     const reset = one ? null : press('Start over', () => {
-      dropWritten((_, x) => samePair(x, c));
-      offered = lastWritten((_, x) => !samePair(x, c)) || null;
+      if (activeKey) dropWritten(k => k === activeKey);
+      activeKey = null;
       box.value = fresh;
+      offered = findOffered();
       fit();
       syncControls();
       box.focus({ preventScroll: true });
@@ -247,7 +253,18 @@ export function mount(main, route, ctx) {
         else if (!showReset && reset.isConnected) reset.remove();
       }
     };
-    box.addEventListener('input', () => { fit(); write(from, box.value, settledEntry); syncControls(); });
+    box.addEventListener('input', () => {
+      fit();
+      if (!one && box.value === fresh) {
+        if (activeKey) dropWritten(k => k === activeKey);
+        activeKey = null;
+      } else {
+        activeKey ||= from;
+        write(activeKey, box.value, settledEntry);
+      }
+      offered = findOffered();
+      syncControls();
+    });
     if (typeof words === 'string') write(from, words, settledEntry);
     syncControls();
     if (c) left.set(id, { c, picks: one ? left.get(id)?.picks || picks : picks, hand: true });
@@ -303,7 +320,7 @@ export function mount(main, route, ctx) {
     parts = c.recordConflicts ? c.recordConflicts.map(r => ({ mine: wordsOf(r.current), theirs: wordsOf(r.other) })) : forks(c.diff); picks = [];
     const still = was && JSON.stringify(was.c.rev) === rev();
     if (still) picks = was.picks;
-    if (still && was.hand) byHand(saved && samePair(saved[1], c) ? saved[1].words : undefined); else both();
+    if (still && was.hand) byHand(); else both();
     return true;
   }
   read();

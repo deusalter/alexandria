@@ -88,18 +88,42 @@ try {
     await page.waitForSelector('.tw-hand');
     must((await page.inputValue('.tw-hand')).includes('Theirs at dawn.'), 'taking passage did not show fresh text: ' + await page.inputValue('.tw-hand'));
     must((await page.getByRole('button', { name: 'Start over', exact: true }).count()) === 0, 'Start over must not show while box is untouched');
+    // Type one letter in the taken-passage draft, then Start over: only this draft is dropped; earlier draft stays offered and survives unpicking
     const useEarlier = page.getByRole('button', { name: 'Use earlier words', exact: true });
+    await useEarlier.waitFor({ state: 'visible' });
+    await page.keyboard.press('End');
+    await page.keyboard.type('x');
+    const startOver = page.getByRole('button', { name: 'Start over', exact: true });
+    await startOver.waitFor({ state: 'visible' });
+    await useEarlier.waitFor({ state: 'visible' });
+    await startOver.click();
+    must((await page.inputValue('.tw-hand')).includes('Theirs at dawn.') && !(await page.inputValue('.tw-hand')).endsWith('x'), 'Start over did not reset the taken-passage draft');
+    await startOver.waitFor({ state: 'detached' });
+    await useEarlier.waitFor({ state: 'visible' });
+
+    // Going back and unpicking still finds the earlier long draft intact
+    await page.getByRole('button', { name: 'Back to both', exact: true }).click();
+    await page.waitForSelector('.tw-fork .tw-side');
+    await page.locator('.tw-fork .tw-side').nth(1).click(); // unpick
+    await page.getByRole('button', { name: 'Put together', exact: true }).click();
+    await page.waitForSelector('.tw-hand');
+    must((await page.inputValue('.tw-hand')) === 'Survived reload too.', 'Start over on taken passage erased earlier draft: ' + await page.inputValue('.tw-hand'));
+
+    // Now pick again, click Use earlier words, and Start over drops only the taken-passage copy while leaving the unpicked draft offered
+    await page.getByRole('button', { name: 'Back to both', exact: true }).click();
+    await page.waitForSelector('.tw-fork .tw-side');
+    await page.locator('.tw-fork .tw-side').nth(1).click();
+    await page.getByRole('button', { name: 'Put together', exact: true }).click();
+    await page.waitForSelector('.tw-hand');
     await useEarlier.waitFor({ state: 'visible' });
     await useEarlier.click();
     must((await page.inputValue('.tw-hand')) === 'Survived reload too.', 'Use earlier words did not bring back earlier draft: ' + await page.inputValue('.tw-hand'));
     await useEarlier.waitFor({ state: 'detached' });
-
-    // Start over throws away the hand draft on purpose
-    const startOver = page.getByRole('button', { name: 'Start over', exact: true });
     await startOver.waitFor({ state: 'visible' });
     await startOver.click();
     must((await page.inputValue('.tw-hand')).includes('Theirs at dawn.'), 'Start over did not reset to fresh merge');
     await startOver.waitFor({ state: 'detached' });
+    await useEarlier.waitFor({ state: 'visible' });
 
     // Edit once more and Keep this writes merged text to disk
     await page.fill('.tw-hand', 'Final kept merge.\n');
@@ -156,6 +180,48 @@ try {
     const keptFile = fs.readdirSync(notesDir).find(f => /PairNote.*kept.*\.md$/i.test(f));
     must(keptFile, 'Save as note did not create a kept note file: ' + JSON.stringify(fs.readdirSync(notesDir)));
     must(fs.readFileSync(path.join(notesDir, keptFile), 'utf8').includes('Kept words from first pair.'), 'kept note missing words');
+  });
+
+  await runner.check('OneDrive repeating copy name with unchanged note offers earlier words and never puts them in the box', async () => {
+    const noteText = '# OneDriveNote\n\nCommon.\n\nMine stays unchanged.\n';
+    putNote('OneDriveNote.md', noteText);
+    putNote('OneDriveNote-DESKTOP-AB12CDE.md', '# OneDriveNote\n\nCommon.\n\nFirst desktop copy.\n');
+    must((await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers })).ok, 'tree sync');
+    const { conflicts } = await (await fetch(`${srv.baseUrl}/api/sync/conflicts`, { headers: srv.headers })).json();
+    const conf = conflicts.find(c => c.relPath.endsWith('OneDriveNote.md'));
+    must(conf, 'OneDriveNote conflict not found');
+
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant&light=day#versions/${encodeURIComponent(conf.id)}`);
+    await page.waitForSelector('.tw-go');
+    await page.getByRole('button', { name: 'Put together', exact: true }).click();
+    await page.waitForSelector('.tw-hand');
+    await page.fill('.tw-hand', 'Old words from the first OneDrive conflict.');
+
+    // Settled elsewhere keeping the note as it was; reload shows words with Copy and Save as note; leave page
+    fs.unlinkSync(path.join(notesDir, 'OneDriveNote-DESKTOP-AB12CDE.md'));
+    await page.reload();
+    await page.waitForSelector('.tw-hand');
+    must((await page.inputValue('.tw-hand')) === 'Old words from the first OneDrive conflict.', 'settled reload lost words');
+    await page.getByRole('button', { name: 'Copy', exact: true }).waitFor({ state: 'visible' });
+    await page.getByRole('button', { name: 'Save as note', exact: true }).waitFor({ state: 'visible' });
+    await page.evaluate(() => { location.hash = '#human-memory'; });
+    await page.waitForSelector('.tw-hand', { state: 'detached' });
+
+    // Later the same OneDrive copy name reappears with new text while the note itself is still unchanged
+    putNote('OneDriveNote-DESKTOP-AB12CDE.md', '# OneDriveNote\n\nCommon.\n\nSecond desktop copy.\n');
+    await page.evaluate(id => { location.hash = '#versions/' + encodeURIComponent(id); }, conf.id);
+    await page.waitForSelector('.tw-go');
+    await page.getByRole('button', { name: 'Put together', exact: true }).click();
+    await page.waitForSelector('.tw-hand');
+    const box = await page.inputValue('.tw-hand');
+    must(box.includes('Mine stays unchanged.') && box.includes('Second desktop copy.'), 'later OneDrive conflict did not show new pair: ' + box);
+    must(!box.includes('Old words from the first OneDrive conflict.'), 'old words stood in later OneDrive conflict box');
+    must((await page.getByRole('button', { name: 'Start over', exact: true }).count()) === 0, 'Start over must not show on untouched new pair');
+    await page.getByRole('button', { name: 'Use earlier words', exact: true }).waitFor({ state: 'visible' });
+
+    // Keep this writes the new pair, not the old words
+    await page.getByRole('button', { name: 'Keep this', exact: true }).click();
+    await waitForCondition(() => fs.readFileSync(path.join(notesDir, 'OneDriveNote.md'), 'utf8').includes('Second desktop copy.'), 'Keep this wrote old words instead of new pair');
   });
 
   await runner.check('Forget these days is offered on Studio chapters with automatic versions, forgets only days, and leaves versions and words untouched', async () => {
