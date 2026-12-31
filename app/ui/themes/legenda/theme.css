@@ -48,16 +48,16 @@ html[data-theme=legenda] {
   --f-codex: "IBM Plex Mono", monospace;
   --f-antigravity: "Bricolage Grotesque", "IBM Plex Sans", sans-serif;
   --lg-claude-head: "Anybody", "IBM Plex Sans", sans-serif;
-  --label-size: 10.5px;
+  --label-size: calc(10.5 * 0.0625rem);
   --label-case: uppercase;
   --label-track: .18em;
 
-  --text-size: 19px;
+  --text-size: calc(19 * 0.0625rem);
   --leading: 1.58;
   --measure: 70ch;
   --margin-w: 280px;
   --gutter: 44px;
-  --title-size: 52px;
+  --title-size: calc(52 * 0.0625rem);
   --title-weight: 400; --title-firm: .015em;
   --title-style: italic;
 
@@ -325,7 +325,7 @@ html[data-theme=legenda] .fnref, html[data-theme=legenda] .fnmark { color: var(-
 html[data-theme=legenda] .manuscript {
   font-family: var(--f-you);
   color: var(--ink);
-  font-size: calc(var(--text-size) - 1px);
+  font-size: calc(var(--text-size) - 0.0625rem);
   line-height: 1.56;
 }
 html[data-theme=legenda] .studio .column { caret-color: var(--p-you); }
