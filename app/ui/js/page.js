@@ -39,20 +39,25 @@ export function drawOpening(P, work = null, part = null, waited = false) {
   open(P, el, title, stage, { seed: P.id, part, initial, beside, rest: wordsIn(head.querySelector(':scope > .book-rest')), text: then || body, label: wordsIn(head.querySelector(':scope > .chap')), words: () => P.chapter.blocks.map((b) => b.text || '').join(' ') }, work, waited ? null : () => drawOpening(P, work, part, true));
 }
 /** The same in the Studio, behind a name as it is written: at is its corner, text where the words after it begin. */
-export const drawOpeningAt = (P, { el, title, at, seed, part, text, label, words }) => open(P, el, title, at, { seed, part, initial: null, text, label, words }, null, null);
+export const drawOpeningAt = (P, { el, title, at, seed, part, text, label, words, work = null, turned = null }) => open(P, el, title, at, { seed, part, initial: null, text, label, words, turned }, work, null);
 
 /** Takes away what is drawn, and calls off what a theme still had coming for it (el._off). The first letter is the page's again:
     a theme that draws it itself, or lays colour under it, says so (ctx.letter('own-letter'), 'on-colour'), and only for as long as that stands there. It is
     said on its paragraph: said on the head, every word of the chapter would be styled again. */
 const letterOf = (el) => el.closest('.column')?.querySelector(':scope > .drop');
-export function clearOpening(el) { el._off?.(); el._off = null; el._key = null; el._sizes = null; el._want = null; el.replaceChildren(); letterOf(el)?.classList.remove('own-letter', 'on-colour'); }
+export function clearOpening(el) {
+  el._off?.(); el._off = null; el._key = null; el._sizes = null; el._want = null;
+  for (const c of el.querySelectorAll('canvas')) { c.width = 0; c.height = 0; }
+  el.replaceChildren();
+  letterOf(el)?.classList.remove('own-letter', 'on-colour');
+}
 /** When an opening is, or comes, within half a window of being seen. Of a long book only the openings you come to are drawn. */
 const NEAR = .5, close = (r) => r.bottom > -NEAR * innerHeight && r.top < (1 + NEAR) * innerHeight && r.right > -NEAR * innerWidth && r.left < (1 + NEAR) * innerWidth;
 const near = (el) => new Promise((ok) => { (el._near = new IntersectionObserver((all, o) => { if (!all.at(-1).isIntersecting) return; o.disconnect(); el._near = null; ok(); }, { rootMargin: NEAR * 100 + '%', scrollMargin: NEAR * 100 + '%' })).observe(el); });
 
 const wordsIn = (el) => { if (!el) return null; const r = document.createRange(); r.selectNodeContents(el); return r.getBoundingClientRect(); };
 let pencil = null;
-function open(P, el, title, at, { seed, part, initial, text, label, rest, words, beside = Infinity }, work, redraw) {
+function open(P, el, title, at, { seed, part, initial, text, label, rest, words, beside = Infinity, turned: turnedOpt = null }, work, redraw) {
   const theme = document.documentElement.dataset.theme;
   if (el._theme !== theme) clearOpening(el);
   el._near?.disconnect();
@@ -82,7 +87,7 @@ function open(P, el, title, at, { seed, part, initial, text, label, rest, words,
   const face = getComputedStyle(title), pen = pencil ??= document.createElement('canvas').getContext('2d'), size = parseFloat(face.fontSize);
   for (const l of lines) { let m; l.used = size; for (let i = 0; i < 3; i++) { pen.font = `${face.fontStyle} ${face.fontWeight} ${l.used}px ${face.fontFamily}`; pen.letterSpacing = (parseFloat(face.letterSpacing) * l.used / size || 0) + 'px'; m = pen.measureText(l.text); l.used *= l.w / m.width || 1; }   // a face may be narrower the larger it is
     l.base = l.y + l.h * m.fontBoundingBoxAscent / (m.fontBoundingBoxAscent + m.fontBoundingBoxDescent); }
-  const page = P.page.getBoundingClientRect(), turned = P.page.classList.contains('turned');
+  const page = P.page.getBoundingClientRect(), turned = turnedOpt ?? P.page.classList.contains('turned');
   const ctx = { surface: state.route.surface, light: state.light, seed, part, title: { lines, text: title.textContent, size, face: { fontStyle: face.fontStyle, fontWeight: face.fontWeight, fontFamily: face.fontFamily, letterSpacing: face.letterSpacing } }, head: { w: at.width, h: at.height }, initial, text: text && from(text), label: label ? from(label) : null, rest: rest ? from(rest) : null, words, letter: (is) => letterOf(el)?.classList.add(is),
     line: px('--line'), measure: px('--measure'), turned, narrow: P.page.classList.contains('narrow'),
     // How far it may reach to either side: to the edge of the window, but on a turned page not out of the page.

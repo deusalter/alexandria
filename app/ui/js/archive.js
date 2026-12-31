@@ -186,11 +186,21 @@ async function readAgain(changes, unless) {
   return A;
 }
 
-/** Puts a server-saved conversation summary into A.summons at once (without turns, so reopening still fetches
-    live/full state from the server), and bumps writes so an older in-flight refresh() re-reads instead of reverting it. */
+/** Puts a server-saved conversation summary into A.summons at once (or with null removes one that was trashed),
+    and bumps writes so an older in-flight refresh() re-reads instead of reverting it. */
 export function putSummons(id, summons) {
-  if (!id || !summons) return;
+  if (!id) return;
   writes++;
+  if (!summons) {
+    if (Array.isArray(A.summons)) {
+      const i = A.summons.findIndex(s => s.id === id);
+      if (i >= 0) {
+        A.summons.splice(i, 1);
+        A.reindex();
+      }
+    }
+    return;
+  }
   const have = A.get(id);
   if (have) Object.assign(have, summons);
   else {
