@@ -542,14 +542,8 @@ function find(typed) {
   hits.notes = written;
   const said = ([id, all]) => id !== 'words' && all.some(x => !x.near); // it is called so, or has all your words
   if (got.guess && Object.entries(hits).some(said)) { hits.words = inBooks.filter(x => !x.near); total -= inBooks.length - hits.words.length; } // one of your words stands in no book, and something of yours has them all
-  const markedBlocks = new Set(hits.marked.map(x => x.block).filter(Boolean));
-  if (markedBlocks.size) {
-    const before = hits.words.length;
-    hits.words = hits.words.filter(x => !markedBlocks.has(x.block));
-    total = Math.max(hits.words.length, total - (before - hits.words.length));
-  }
   const tells = [...telling(terms), terms.at(-1)], exact = Object.values(hits).some(all => all.some(x => x.line && !x.longer && (x.group === 'words' || x.group === 'earlier' ? holdsWhole(foldAll(x.line), tells) : !x.less))); // your words stand somewhere to the letter
-  return { terms, nearTerms: words ? words.flatMap(w => w.forms) : terms, hits, exact, why, instead, count: id => (id === 'words' ? total.toLocaleString() : hits[id].count || hits[id].length.toLocaleString()) };
+  return { terms, nearTerms: words ? words.flatMap(w => w.forms) : terms, hits, exact, why, instead, count: id => (id === 'words' ? total.toLocaleString() : hits[id].count || hits[id].length.toLocaleString()), wordsTotal: total };
 }
 let reading = Boolean(A?.meta?.indexing?.active), readingTimer = 0, readingCtrl = null, lastReadingDone = -1;
 function stopReadingPoll() {
@@ -992,14 +986,21 @@ function look(afresh = true) {
   if (found.exact || asked.get(typed) !== null || terms.at(-1)?.s !== exactOf) exact = found.exact; exactOf = terms.at(-1)?.s; // while the books are asked again for the same last word it is as it was
   if (only !== 'all' && !found.hits[only].length && asked.get(typed) !== null) only = 'all';
   syncChips(found.instead);
-  groups = some.map(([id, name]) => ({ id, name, count: found.count(id) }));
+  const marks = new Set(found.hits.marked.map(x => x.block).filter(Boolean)); // all marked blocks stay out of In books in the combined view
+  const unmarkedWords = marks.size ? found.hits.words.filter(x => !marks.has(x.block)) : found.hits.words;
+  const dedupedWordsCount = marks.size ? Math.max(unmarkedWords.length, found.wordsTotal - (found.hits.words.length - unmarkedWords.length)) : found.wordsTotal;
+  groups = some.map(([id, name]) => ({
+    id,
+    name,
+    count: id === 'words' && only === 'all' && dedupedWordsCount > 0 ? dedupedWordsCount.toLocaleString() : found.count(id),
+  }));
   const passages = new Map();
   for (const p of found.hits.words) if (p.chapter && !p.less && !passages.has(p.work)) passages.set(p.work, p);
   for (const m of found.hits.marked) if (m.work && m.chapter && !m.less && !passages.has(m.work)) passages.set(m.work, m);
   for (const x of found.hits.books) if (x.work) x.passage = sampleOf(x.work, passages.get(x.work));
   rows = !terms.length ? lately(!!directory) : only !== 'all' ? found.hits[only] : some.flatMap(([id, , few], group) => {
     const limit = notesFirst && id === 'notes' ? 10 : Math.min(few, some.length === 1 ? 10 : 4);
-    const all = found.hits[id];
+    const all = id === 'words' ? unmarkedWords : found.hits[id];
     const keep = x => heldRows?.has(idOf(x));
     const before = locked && id !== was?.group && all.some(keep);
     const first = all.filter(x => keep(x) || (!before && (!exact || !x.longer) && (group >= lastTitle || !x.line)))
