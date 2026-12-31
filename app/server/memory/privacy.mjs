@@ -12,7 +12,7 @@ import {
 } from '../fs-atomic.mjs';
 import { withArchiveLock } from './lock.mjs';
 import { rulesChanged } from './rules-changed.mjs';
-import { anchorPlaces, notePlace, passageBlocks } from '../passage-blocks.mjs';
+import { anchorPlaces, bookWords, notePlace, passageBlocks } from '../passage-blocks.mjs';
 import { idBeside } from '../note-ids.mjs';
 import { markUids } from '../sync/merge.mjs';
 import { isSyncTempFile, parseConflictFilename } from '../sync/names.mjs';
@@ -1395,6 +1395,190 @@ function toOpen(ref, hit) {
   return ref.startsWith('ms-') ? ref.split(/[/:]/)[0] : ref;
 }
 
+function flatQuote(text) {
+  return String(text || '')
+    .replaceAll('\u00ad', '')
+    .replace(/[‘’]/g, "'")
+    .replace(/[“”]/g, '"')
+    .replaceAll('–', '-')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+async function quoteStandsInPlaces(archiveDir, places, q, archiveMap) {
+  if (!places?.length) return false;
+  const bookParts = [];
+  for (const { ref } of places) {
+    if (!ref) continue;
+    const foot = archiveMap?.anchorFootnotes?.get(ref);
+    if (foot) bookParts.push(foot.text || '');
+    const blk = archiveMap?.anchorBlocks?.find((b) => b?.id === ref);
+    if (blk) bookParts.push(bookWords(blk));
+    if (ref.startsWith('note:')) {
+      const rel = withoutPlace(ref.slice(5));
+      if (rel && plainRef(rel)) {
+        const raw = await fs.readFile(safeResolve(archiveDir, 'memory', 'notes', rel), 'utf8').catch(() => '');
+        if (raw && flatQuote(raw).includes(q)) return true;
+      }
+    } else if (ref.startsWith('ms-') && ref.includes('/')) {
+      const [msId, rest] = ref.split('/');
+      const chNum = Number.parseInt(String(rest || '').split(':')[0], 10);
+      if (msId && Number.isInteger(chNum)) {
+        const msDir = safeResolve(archiveDir, 'manuscripts', msId);
+        const meta = await readJsonIfExists(safeResolve(msDir, 'manuscript.json'), null);
+        const ch = Array.isArray(meta?.chapters) ? meta.chapters.find((c) => c.n === chNum) : null;
+        if (ch?.file) {
+          const raw = await fs.readFile(safeResolve(msDir, ch.file), 'utf8').catch(() => '');
+          if (raw && flatQuote(raw).includes(q)) return true;
+        }
+      }
+    }
+  }
+  return bookParts.length > 0 && flatQuote(bookParts.join(' ')).includes(q);
+}
+
+async function findQuoteInExcluded(archiveDir, exclusions, archiveMap, q) {
+  const checkedBooks = new Set();
+  const checkTextFile = async (workId, filePath, blockFilter = null, ruleHit = null) => {
+    const doc = await readJsonIfExists(filePath, null);
+    if (!doc) return null;
+    for (const b of doc.blocks || []) {
+      if (!b?.id) continue;
+      if (blockFilter && b.id !== blockFilter) continue;
+      const hit = ruleHit || matchExclusion(exclusions, b.id, { workId, textId: doc.id, kind: 'block' }, archiveMap);
+      if (hit && flatQuote(bookWords(b)).includes(q)) return hit;
+    }
+    for (const fn of doc.footnotes || []) {
+      if (!fn?.id) continue;
+      const fnText = Array.isArray(fn.paragraphs) ? fn.paragraphs.join(' ') : String(fn.text || '');
+      const hit = ruleHit || matchExclusion(exclusions, fn.id, { workId, textId: doc.id, kind: 'block' }, archiveMap);
+      if (hit && flatQuote(fnText).includes(q)) return hit;
+    }
+    return null;
+  };
+  const checkWork = async (workId, textFilter = null, blockFilter = null) => {
+    const key = `${workId}|${textFilter || ''}|${blockFilter || ''}`;
+    if (checkedBooks.has(key)) return null;
+    checkedBooks.add(key);
+    const textDir = safeResolve(archiveDir, 'books', workId, 'text');
+    const files = (await fs.readdir(textDir).catch(() => [])).filter((f) => f.endsWith('.json'));
+    for (const f of files) {
+      const fp = safeResolve(textDir, f);
+      const doc = await readJsonIfExists(fp, null);
+      if (!doc) continue;
+      if (textFilter && doc.id !== textFilter) continue;
+      const hit = await checkTextFile(workId, fp, blockFilter);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  const checkNotesDir = async (relFolder) => {
+    const root = safeResolve(archiveDir, 'memory', 'notes');
+    const start = relFolder && relFolder !== '.' ? safeResolve(root, relFolder) : root;
+    const queue = [start];
+    while (queue.length) {
+      const cur = queue.shift();
+      const ents = await fs.readdir(cur, { withFileTypes: true }).catch(() => []);
+      for (const ent of ents) {
+        const full = path.join(cur, ent.name);
+        if (ent.isDirectory()) {
+          if (!ent.name.startsWith('.')) queue.push(full);
+        } else if (ent.isFile() && /\.(?:md|markdown|txt)$/i.test(ent.name)) {
+          const rel = path.relative(root, full).split(path.sep).join('/');
+          const hit = matchExclusion(exclusions, `note:${rel}`, { kind: 'linked-note' }, archiveMap);
+          if (!hit) continue;
+          const raw = await fs.readFile(full, 'utf8').catch(() => '');
+          if (raw && flatQuote(raw).includes(q)) return hit;
+        }
+      }
+    }
+    return null;
+  };
+  for (const ex of exclusions.items) {
+    const ref = ex.ref;
+    if (ref === 'all:archive') {
+      const booksDir = safeResolve(archiveDir, 'books');
+      for (const d of await fs.readdir(booksDir, { withFileTypes: true }).catch(() => [])) {
+        if (d.isDirectory()) { const hit = await checkWork(d.name); if (hit) return hit; }
+      }
+      const hitNote = await checkNotesDir('.');
+      if (hitNote) return hitNote;
+    } else if (ref.startsWith('w-')) {
+      const hit = await checkWork(ref);
+      if (hit) return hit;
+    } else if (ref.startsWith('note:')) {
+      const rel = ref.slice(5);
+      if (plainRef(rel)) {
+        const hit = matchExclusion(exclusions, ref, { kind: 'linked-note' }, archiveMap);
+        if (hit) {
+          const raw = await fs.readFile(safeResolve(archiveDir, 'memory', 'notes', rel), 'utf8').catch(() => '');
+          if (raw && flatQuote(raw).includes(q)) return hit;
+        }
+      }
+    } else if (ref.startsWith('note-folder:')) {
+      const rel = ref.slice('note-folder:'.length);
+      if (plainRef(rel)) {
+        const hit = await checkNotesDir(rel);
+        if (hit) return hit;
+      }
+    } else if (ref === 'all:linked-notes' || ref === 'all:notes' || ref === 'all:memory') {
+      const hit = await checkNotesDir('.');
+      if (hit) return hit;
+      if (ref === 'all:memory') {
+        const memDir = safeResolve(archiveDir, 'memory', 'yours');
+        for (const f of (await fs.readdir(memDir).catch(() => [])).filter((x) => x.endsWith('.md'))) {
+          const raw = await fs.readFile(safeResolve(memDir, f), 'utf8').catch(() => '');
+          if (raw && flatQuote(raw).includes(q)) return ex;
+        }
+      }
+    } else if (ref.startsWith('h-')) {
+      const memDir = safeResolve(archiveDir, 'memory', 'yours');
+      const file = archiveMap?.entries?.given?.get(ref)?.file;
+      if (file) {
+        const raw = await fs.readFile(safeResolve(memDir, file), 'utf8').catch(() => '');
+        if (raw && flatQuote(raw).includes(q)) return ex;
+      }
+    } else if (ref.startsWith('ms-') || ref === 'all:manuscripts') {
+      const msRoot = safeResolve(archiveDir, 'manuscripts');
+      const ids = ref === 'all:manuscripts'
+        ? (await fs.readdir(msRoot, { withFileTypes: true }).catch(() => [])).filter((d) => d.isDirectory()).map((d) => d.name)
+        : [ref.split('/')[0]];
+      const chWanted = ref.includes('/') ? Number.parseInt(ref.split('/')[1].split(':')[0], 10) : null;
+      for (const msId of ids) {
+        const msDir = safeResolve(msRoot, msId);
+        const meta = await readJsonIfExists(safeResolve(msDir, 'manuscript.json'), null);
+        for (const ch of meta?.chapters || []) {
+          if (Number.isInteger(chWanted) && ch.n !== chWanted) continue;
+          if (!ch?.file) continue;
+          const raw = await fs.readFile(safeResolve(msDir, ch.file), 'utf8').catch(() => '');
+          if (raw && flatQuote(raw).includes(q)) return ex;
+        }
+      }
+    } else if (ref.startsWith('a-')) {
+      const ann = archiveMap?.annotationToWork?.get(ref);
+      const wid = ann?.workId;
+      if (wid) {
+        const raw = await fs.readFile(safeResolve(archiveDir, 'notes', `${wid}.jsonl`), 'utf8').catch(() => '');
+        for (const line of raw.split(/\r?\n/)) {
+          try {
+            const obj = JSON.parse(line);
+            if (obj?.id === ref && flatQuote(`${obj.note || ''} ${obj.quote || ''}`).includes(q)) return ex;
+          } catch {}
+        }
+      }
+    } else if (!ref.startsWith('all:')) {
+      const textId = ref.split(/[:#]/)[0];
+      const workId = archiveMap?.textToWork?.get(textId) || deriveWorkIdsFromTextId(textId, archiveMap, [ref])[0] || null;
+      if (workId) {
+        const hit = await checkWork(workId, textId, ref.includes(':') ? ref : null);
+        if (hit) return hit;
+      }
+    }
+  }
+  return null;
+}
+
 export async function previewOutbound(
   archiveDir,
   {
@@ -1423,8 +1607,8 @@ export async function previewOutbound(
   }
   const exclusions = await exclusionsForAgents(archiveDir);
   const first = resolveAnchorRef(anchor);
-  const legacy = anchor?.quote && !anchor.blockRefs && !anchor.refs && /^t-[^:]+:/.test(first);
-  const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(archiveDir, legacy ? first : null) : null;
+  const wantBlocks = Boolean(anchor?.quote && first && !/^(?:note|note-folder|all):|^ms-/.test(first) && first.includes(':'));
+  const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(archiveDir, wantBlocks ? first : null) : null;
   const willSend = [];
   const excluded = [];
   let allowed = true;
@@ -1433,7 +1617,7 @@ export async function previewOutbound(
 
   if (anchor && typeof anchor === 'object') {
     const places = Array.isArray(anchor.refs)
-      ? anchor.refs.map(normalizeRef).filter(Boolean).map(ref => ({ ref, textId: /^t-[^:]+:/.test(ref) ? ref.split(':')[0] : anchor.textId }))
+      ? anchor.refs.map(normalizeRef).filter(Boolean).map(ref => ({ ref, textId: /^[^:#]+:/.test(ref) && !/^(?:note|note-folder|all):|^ms-/.test(ref) ? ref.split(':')[0] : anchor.textId }))
       : anchorPlaces(anchor, first, archiveMap);
 
     if (!places) {
@@ -1495,6 +1679,25 @@ export async function previewOutbound(
         chars: text.length,
         sha256: sha256Hex(text),
       });
+    }
+
+    if (allowed && exclusions.items.length > 0 && typeof anchor.quote === 'string') {
+      const q = flatQuote(anchor.quote).replace(/ …$/, '').trim();
+      if (q.length >= 12 && !(await quoteStandsInPlaces(archiveDir, places || [], q, archiveMap))) {
+        const quoteHit = await findQuoteInExcluded(archiveDir, exclusions, archiveMap, q);
+        if (quoteHit) {
+          allowed = false;
+          const targetName = quoteHit.label || quoteHit.ref;
+          blockedReason = quoteHit.reason || `Marked never to be sent: ${targetName}. Remove it from private items to ask an agent about it.`;
+          blockedRef ||= quoteHit.ref;
+          excluded.push({
+            ref: first || quoteHit.ref,
+            matchedExclusion: quoteHit.ref,
+            title: targetName,
+            reason: blockedReason,
+          });
+        }
+      }
     }
   }
 
