@@ -127,6 +127,14 @@ try {
   await runner.check('nested guessed book folder keeps existing notes on New note, and reserved/dot titles still create notes cleanly', async () => {
     const { json: longRes } = await api('POST', '/api/manuscripts', { title: 'The Long Book', kind: 'novel' });
     const longId = longRes.manuscript.id;
+    const dl = (await api('GET', `/api/manuscripts/${longId}/draft`)).json;
+    const lRevs = Object.fromEntries(Object.entries(dl.texts || {}).map(([k, v]) => [k, v.rev]));
+    await api('PUT', `/api/manuscripts/${longId}/draft`, {
+      base: lRevs,
+      orderRev: dl.orderRev,
+      order: [{ n: 1, title: 'Opening' }],
+      texts: { '01': 'The long book begins at the quay.' },
+    });
     await fs.mkdir(path.join(notesDir, 'Writing', 'The Long Book'), { recursive: true });
     for (const name of ['Characters', 'Places', 'Timeline']) {
       await fs.writeFile(path.join(notesDir, 'Writing', 'The Long Book', `${name}.md`), `${name} notes.\n`, 'utf8');
@@ -143,7 +151,10 @@ try {
     await page.waitForFunction(() => Boolean(window.AX?.state?.page?.view));
 
     // Confirm all three existing notes appear in Contents -> Notes.
-    await page.locator('.pp-toc .pp-tab', { hasText: 'Notes' }).click();
+    const notesTab = page.locator('.pp-toc .pp-tab', { hasText: 'Notes' });
+    if (!(await notesTab.isVisible().catch(() => false))) await page.keyboard.press('Alt+c');
+    await notesTab.waitFor({ state: 'visible', timeout: 8000 });
+    await notesTab.click();
     for (const name of ['Characters', 'Places', 'Timeline']) {
       await page.locator('.pp-toc .pp-note-row', { hasText: name }).waitFor({ state: 'visible', timeout: 8000 });
     }
@@ -172,7 +183,9 @@ try {
     // Reload and confirm all four notes remain listed in Contents -> Notes.
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => Boolean(window.AX?.state?.page?.view));
-    await page.locator('.pp-toc .pp-tab', { hasText: 'Notes' }).click();
+    if (!(await notesTab.isVisible().catch(() => false))) await page.keyboard.press('Alt+c');
+    await notesTab.waitFor({ state: 'visible', timeout: 8000 });
+    await notesTab.click();
     for (const name of ['Characters', 'Places', 'Timeline', 'Lamp keeper']) {
       await page.locator('.pp-toc .pp-note-row', { hasText: name }).waitFor({ state: 'visible', timeout: 8000 });
     }
