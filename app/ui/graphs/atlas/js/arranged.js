@@ -5,7 +5,11 @@
    - `clearUserOnly` (Escape out of "Only this") is looking, not changing: never added to the list.
    - `exportUserState` persists only your own changes (last 50 + redo) to `state.json`, never an agent's. */
 
+import { FAMILIES, legacyFamily, legacyIndexFor } from './dress.js';
+
 const MAX_USER_HISTORY = 50;
+const FAMILY_SET = new Set(FAMILIES);
+const normFamily = raw => (typeof raw === 'string' && FAMILY_SET.has(raw.trim().toLowerCase()) ? raw.trim().toLowerCase() : null);
 
 export const ATLAS_VERBS = new Set([
   'gather', 'colour', 'light', 'point', 'shut', 'open', 'go', 'only', 'ring', 'untouched',
@@ -458,9 +462,11 @@ export function createArranged({
       }
     } else if (e.kind === 'colour') {
       if (k >= 0) {
+        const fam = normFamily(e.family);
+        const hasChoice = fam != null || e.hue != null;
         for (const c of landSubtree(k)) {
-          if (e.hue == null) targetState.landColours.delete(c);
-          else targetState.landColours.set(c, { userHue: e.hue, by: 'you' });
+          if (!hasChoice) targetState.landColours.delete(c);
+          else targetState.landColours.set(c, { ...(fam ? { family: fam } : {}), ...(e.hue != null ? { userHue: e.hue } : {}), by: 'you' });
         }
       }
     } else if (e.kind === 'only') {
@@ -478,7 +484,7 @@ export function createArranged({
     if (a.size !== b.size) return false;
     for (const [k, v] of a) {
       const o = b.get(k);
-      if (!o || o.colour !== v.colour || o.userHue !== v.userHue || o.by !== v.by) return false;
+      if (!o || o.colour !== v.colour || o.family !== v.family || o.userHue !== v.userHue || o.by !== v.by) return false;
     }
     return true;
   }
@@ -519,6 +525,23 @@ export function createArranged({
     const rawChanges = Array.isArray(rawAtlas.changes) ? rawAtlas.changes : null;
     const rawRedo = Array.isArray(rawAtlas.redo) ? rawAtlas.redo : null;
 
+    const lookNow = getLook?.();
+    const themeNow = lookNow?.theme || 'mordant';
+    const nightNow = Boolean(lookNow?.night);
+    const savedFamilies = rawAtlas.colourFamilies && typeof rawAtlas.colourFamilies === 'object' && !Array.isArray(rawAtlas.colourFamilies)
+      ? rawAtlas.colourFamilies : {};
+    let migrated = false;
+    const translateColour = (c) => {
+      if (c.kind !== 'colour') return {};
+      const existing = normFamily(c.family) || normFamily(savedFamilies[c.land]);
+      const fam = existing || (typeof c.hue === 'number' ? legacyFamily(themeNow, nightNow, c.hue) : null);
+      if (!existing && fam) migrated = true;
+      return {
+        ...(fam ? { family: fam } : {}),
+        ...(c.hue !== undefined ? { hue: c.hue } : {}),
+      };
+    };
+
     if (rawChanges) {
       const baseTs = now - (rawChanges.length + 10) * 10;
       for (let i = 0; i < rawChanges.length; i++) {
@@ -532,7 +555,7 @@ export function createArranged({
           ts,
           kind: c.kind,
           land: String(c.land),
-          ...(c.hue !== undefined ? { hue: c.hue } : {}),
+          ...translateColour(c),
           ...(Array.isArray(c.to) ? { to: c.to.slice(0, 2) } : {}),
           ...(c.prevLands && typeof c.prevLands === 'object' ? { prevLands: c.prevLands } : {}),
           ...(c.afterLands && typeof c.afterLands === 'object' ? { afterLands: c.afterLands } : {}),
@@ -551,7 +574,7 @@ export function createArranged({
             ts,
             kind: c.kind,
             land: String(c.land),
-            ...(c.hue !== undefined ? { hue: c.hue } : {}),
+            ...translateColour(c),
             ...(Array.isArray(c.to) ? { to: c.to.slice(0, 2) } : {}),
             ...(c.prevLands && typeof c.prevLands === 'object' ? { prevLands: c.prevLands } : {}),
             ...(c.afterLands && typeof c.afterLands === 'object' ? { afterLands: c.afterLands } : {}),
@@ -562,7 +585,7 @@ export function createArranged({
         }
       }
     } else {
-      // Back-compat: synthesize user entries from plain `{ moved, colours, shut }` maps.
+      // Back-compat: synthesize user entries from plain `{ moved, colours, colourFamilies, shut }` maps.
       let ts = now - 5000;
       const moved = rawAtlas.moved && typeof rawAtlas.moved === 'object' && !Array.isArray(rawAtlas.moved) ? rawAtlas.moved : {};
       for (const [land, pos] of Object.entries(moved)) {
@@ -571,9 +594,20 @@ export function createArranged({
         }
       }
       const colours = rawAtlas.colours && typeof rawAtlas.colours === 'object' && !Array.isArray(rawAtlas.colours) ? rawAtlas.colours : {};
+      const seenCol = new Set();
+      for (const [land, famRaw] of Object.entries(savedFamilies)) {
+        const fam = normFamily(famRaw);
+        if (!fam) continue;
+        seenCol.add(land);
+        const oldNum = typeof colours[land] === 'number' && Number.isInteger(colours[land]) ? colours[land] : legacyIndexFor(themeNow, nightNow, fam);
+        entries.push({ id: `u-${seqId++}`, by: 'you', ts: ts++, kind: 'colour', land, family: fam, hue: oldNum, undone: false });
+      }
       for (const [land, hue] of Object.entries(colours)) {
+        if (seenCol.has(land)) continue;
         if (typeof hue === 'number' && Number.isInteger(hue)) {
-          entries.push({ id: `u-${seqId++}`, by: 'you', ts: ts++, kind: 'colour', land, hue, undone: false });
+          const fam = legacyFamily(themeNow, nightNow, hue);
+          if (fam) migrated = true;
+          entries.push({ id: `u-${seqId++}`, by: 'you', ts: ts++, kind: 'colour', land, family: fam, hue, undone: false });
         }
       }
       const shutRaw = rawAtlas.shut;
@@ -589,19 +623,26 @@ export function createArranged({
 
     entries.sort((a, b) => a.ts - b.ts);
     replay({ emit: false });
+    return migrated;
   }
 
-  /** Export strictly user-owned state for `state.json` key `atlas` (never any agent side effects). */
+  /** Export strictly user-owned state for `state.json` key `atlas` (never any agent side effects).
+      Saves colour family names in `colourFamilies` while keeping legacy numeric indices in `colours` for downgrade safety. */
   function exportUserState() {
     const moved = {};
     const colours = {};
+    const colourFamilies = {};
     const shut = {};
+    const lookNow = getLook?.();
+    const themeNow = lookNow?.theme || 'mordant';
+    const nightNow = Boolean(lookNow?.night);
     const persistKinds = new Set(['shut', 'open', 'colour', 'move']);
     const serialize = e => ({
       id: e.id,
       ts: e.ts,
       kind: e.kind,
       land: e.land,
+      ...(e.family !== undefined ? { family: e.family } : {}),
       ...(e.hue !== undefined ? { hue: e.hue } : {}),
       ...(e.to ? { to: e.to.slice(0, 2) } : {}),
       ...(e.prevLands ? { prevLands: e.prevLands } : {}),
@@ -614,8 +655,15 @@ export function createArranged({
       activeUser.push(e);
       if (e.kind === 'move' && e.to) moved[e.land] = e.to.slice(0, 2);
       else if (e.kind === 'colour') {
-        if (e.hue == null) delete colours[e.land];
-        else colours[e.land] = e.hue;
+        if (e.family == null && e.hue == null) {
+          delete colours[e.land];
+          delete colourFamilies[e.land];
+        } else {
+          const fam = normFamily(e.family) || (typeof e.hue === 'number' ? legacyFamily(themeNow, nightNow, e.hue) : null);
+          if (fam) colourFamilies[e.land] = fam;
+          const legacyNum = typeof e.hue === 'number' && Number.isInteger(e.hue) ? e.hue : legacyIndexFor(themeNow, nightNow, fam);
+          if (legacyNum != null) colours[e.land] = legacyNum;
+        }
       } else if (e.kind === 'shut') shut[e.land] = true;
       else if (e.kind === 'open') delete shut[e.land];
     }
@@ -624,6 +672,7 @@ export function createArranged({
     return {
       moved,
       colours,
+      colourFamilies,
       shut,
       changes: activeUser.slice(-MAX_USER_HISTORY).map(serialize),
       redo: userRedo.slice(-MAX_USER_HISTORY).map(serialize),
@@ -969,15 +1018,38 @@ export function createArranged({
     colorOfLand: k => {
       const rec = state.landColours.get(k);
       if (!rec) return null;
+      const look = getLook?.();
+      if (rec.by === 'you') {
+        if (rec.family && look?.byFamily?.[rec.family]) return look.byFamily[rec.family];
+        if (rec.userHue != null) {
+          const fam = legacyFamily(look?.theme || 'mordant', Boolean(look?.night), rec.userHue);
+          if (fam && look?.byFamily?.[fam]) return look.byFamily[fam];
+          return (look && Array.isArray(look.hues) && look.hues[rec.userHue]) || null;
+        }
+        return null;
+      }
+      return pigmentRgb(rec.colour, rec.by, look);
+    },
+    chosenFamilyOfLand: k => {
+      const rec = state.landColours.get(k);
+      if (!rec || rec.by !== 'you') return null;
+      if (rec.family) return rec.family;
       if (rec.userHue != null) {
         const look = getLook?.();
-        return (look && Array.isArray(look.hues) && look.hues[rec.userHue]) || null;
+        return legacyFamily(look?.theme || 'mordant', Boolean(look?.night), rec.userHue);
       }
-      return pigmentRgb(rec.colour, rec.by, getLook?.());
+      return null;
     },
     chosenHueOfLand: k => {
       const rec = state.landColours.get(k);
-      return rec && rec.userHue != null ? rec.userHue : null;
+      if (!rec || rec.by !== 'you') return null;
+      const look = getLook?.();
+      const fam = rec.family || (rec.userHue != null ? legacyFamily(look?.theme || 'mordant', Boolean(look?.night), rec.userHue) : null);
+      if (fam && Array.isArray(look?.families)) {
+        const idx = look.families.indexOf(fam);
+        if (idx >= 0) return idx;
+      }
+      return rec.userHue != null ? rec.userHue : null;
     },
     colorOfNode: i => {
       const rec = state.nodeColours.get(i);

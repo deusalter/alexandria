@@ -12,7 +12,20 @@ import assert from 'node:assert/strict';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
-import { contrastRatio, oklabDistance, simDeuteranopia, simProtanopia, mix } from '../ui/graphs/atlas/js/dress.js';
+import {
+  assignLandHues,
+  contrastRatio,
+  hex,
+  landNeighbours,
+  legacyFamily,
+  mix,
+  oklabDistance,
+  paletteFor,
+  rgb,
+  simDeuteranopia,
+  simProtanopia,
+} from '../ui/graphs/atlas/js/dress.js';
+import { pack } from '../ui/graphs/atlas/js/lands.js';
 
 const runner = createRunner();
 let srv = null;
@@ -249,7 +262,7 @@ try {
           }
 
           // Check all 11 rendered lands: every label >= 4.5:1, every shore >= 3:1,
-          // first two neighbouring lands get the most distinct hue, and closest neighbour never shares a hue.
+          // and NO two neighbours in the spatial neighbour graph share a hue.
           const tops = meta.landColors;
           if (tops.length !== 11) {
             failures.push(`${id}/${cond}: expected 11 lands, got ${tops.length}`);
@@ -260,20 +273,14 @@ try {
               if (sc < 3.0) failures.push(`${id}/${cond}: land ${l.name} shore contrast ${sc.toFixed(2)} < 3.0`);
               if (lc < 4.5) failures.push(`${id}/${cond}: land ${l.name} label contrast ${lc.toFixed(2)} < 4.5`);
             }
-            const d01 = oklabDistance(tops[0].shore, tops[1].shore);
-            const maxFrom0 = Math.max(...hues.map(h => oklabDistance(tops[0].shore, h)));
-            if (d01 < maxFrom0 * 0.8) {
-              failures.push(`${id}/${cond}: first two neighbouring lands OKLab ${d01.toFixed(1)} not near maximum ${maxFrom0.toFixed(1)}`);
-            }
-            for (let a = 0; a < tops.length; a++) {
-              let bestGap = Infinity, nb = -1;
-              for (let b = 0; b < tops.length; b++) {
-                if (a === b) continue;
-                const gap = Math.hypot(tops[a].x - tops[b].x, tops[a].y - tops[b].y) - tops[a].r - tops[b].r;
-                if (gap < bestGap) { bestGap = gap; nb = b; }
-              }
-              if (nb >= 0 && oklabDistance(tops[a].shore, tops[nb].shore) < 8.0) {
-                failures.push(`${id}/${cond}: nearest neighbour lands ${tops[a].name} & ${tops[nb].name} share/collide hue`);
+            const topIdxs = tops.map((_, idx) => idx);
+            const adj = landNeighbours(topIdxs, tops);
+            for (const a of topIdxs) {
+              for (const b of adj.get(a)) {
+                if (b <= a) continue;
+                if (tops[a].hueIdx === tops[b].hueIdx || oklabDistance(tops[a].shore, tops[b].shore) < 8.0) {
+                  failures.push(`${id}/${cond}: neighbouring lands ${tops[a].name} & ${tops[b].name} share/collide hue (${tops[a].family} vs ${tops[b].family})`);
+                }
               }
             }
           }
@@ -281,6 +288,191 @@ try {
       }
       assert.equal(failures.length, 0, `Theme ground/palette failures:\n${failures.join('\n')}`);
       assert.equal(pageErrors.length, 0, `page errors: ${pageErrors.join('; ')}`);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  // 3. 1, 2, 5, 11, and 20 packed lands across all 22 states:
+  //    no two neighbours alike, day/night share the same family at every index,
+  //    Proof night preserves trial/next's colours whenever conflict-free,
+  //    fixed chosen colours are respected by neighbours, and adding a land changes no other.
+  await runner.check('1, 2, 5, 11 and 20 lands in all 22 states: no neighbour clashes, day/night match families, Proof night preserved, adding a land changes no other', async () => {
+    const GROUNDS = {
+      mordant:      { day: ['#F3EDDD', '#24201C'], night: ['#100C0A', '#EAE2D3'] },
+      zwischenraum: { day: ['#1B1B1D', '#E8E4DC'], night: ['#1B1B1D', '#E8E4DC'] },
+      proof:        { day: ['#F5F4F0', '#16171A'], night: ['#0F1014', '#E8EAF0'] },
+      habitus:      { day: ['#ECE8E0', '#1D1B18'], night: ['#161513', '#E6E1D8'] },
+      engine:       { day: ['#EFECE4', '#1F1D1A'], night: ['#161512', '#E8E3D9'] },
+      legenda:      { day: ['#F4EFE4', '#1E1B16'], night: ['#131217', '#EAE6DC'] },
+      glossa:       { day: ['#F4F0E6', '#1F1C18'], night: ['#141312', '#E8E3D8'] },
+      fairsheet:    { day: ['#F5F2EB', '#1E1E1C'], night: ['#141619', '#E6E8EC'] },
+      selvedge:     { day: ['#F3EFE8', '#1C1A19'], night: ['#161416', '#EAE5E8'] },
+      tacet:        { day: ['#F7F6F2', '#171717'], night: ['#111214', '#ECECE8'] },
+      lucubration:  { day: ['#EFE9DC', '#211C16'], night: ['#14110E', '#EAE0CE'] },
+    };
+    const PROOF_NIGHT_TRIAL = ['#8c9aff', '#f2c94c', '#5fd0e6', '#ff9aa8', '#b7db6b', '#e8b487', '#9be3c3'];
+
+    const makePacked = count => {
+      const discs = Array.from({ length: count }, (_, i) => ({
+        id: `Land-${String(i + 1).padStart(2, '0')}`,
+        name: `Land ${i + 1}`,
+        r: Math.max(46, 98 - i * 2),
+        all: 30 - i,
+      }));
+      pack(discs, 230, 1.5);
+      return discs;
+    };
+
+    const counts = [1, 2, 5, 11, 20];
+    const layouts = Object.fromEntries(counts.map(n => [n, makePacked(n)]));
+    const failures = [];
+
+    for (const [theme, modes] of Object.entries(GROUNDS)) {
+      const dayPal = paletteFor(theme, false, rgb(modes.day[0]), rgb(modes.day[1]));
+      const nightPal = paletteFor(theme, true, rgb(modes.night[0]), rgb(modes.night[1]));
+      if (dayPal.families.join(',') !== nightPal.families.join(',')) {
+        failures.push(`${theme}: day families (${dayPal.families}) != night families (${nightPal.families})`);
+      }
+
+      for (const [mode, [gHex, iHex]] of Object.entries(modes)) {
+        const pal = mode === 'night' ? nightPal : dayPal;
+        if (theme === 'proof' && mode === 'night') {
+          const got = pal.hues.map(c => hex(c).toLowerCase());
+          if (got.join(',') !== PROOF_NIGHT_TRIAL.join(',')) {
+            failures.push(`proof/night palette changed from trial/next: ${got} vs ${PROOF_NIGHT_TRIAL}`);
+          }
+        }
+
+        let prevMap = new Map();
+        for (const n of counts) {
+          const lands = layouts[n];
+          const tops = lands.map((_, i) => i);
+          const adj = landNeighbours(tops, lands);
+          const assigned = assignLandHues(tops, lands, pal.hues);
+          // 1. No two neighbours share a colour
+          for (const a of tops) {
+            for (const b of adj.get(a)) {
+              if (b <= a) continue;
+              if (assigned.get(a) === assigned.get(b)) {
+                failures.push(`${theme}/${mode} (${n} lands): neighbours ${lands[a].id} and ${lands[b].id} share hue ${assigned.get(a)}`);
+              }
+            }
+          }
+          // 2. Proof night preserves trial/next colour for every non-clashing land (1, 2, 5 lands: exact 0..n-1)
+          if (theme === 'proof' && mode === 'night' && n <= 5) {
+            for (let i = 0; i < n; i++) {
+              if (assigned.get(i) !== i) {
+                failures.push(`proof/night (${n} lands): land ${i} got ${assigned.get(i)} instead of trial/next ${i}`);
+              }
+            }
+          }
+          // 3. Fixed chosen colour on land 0 is respected by all its neighbours
+          if (n >= 5) {
+            const fixedHue = 3;
+            const withFixed = assignLandHues(tops, lands, pal.hues, { fixed: new Map([[0, fixedHue]]) });
+            if (withFixed.get(0) !== fixedHue) failures.push(`${theme}/${mode} (${n}): fixed land 0 moved`);
+            for (const nb of adj.get(0)) {
+              if (withFixed.get(nb) === fixedHue) {
+                failures.push(`${theme}/${mode} (${n}): neighbour ${nb} clashed with fixed land 0`);
+              }
+            }
+          }
+          // 4. Adding a land (with prev) changes no existing land's colour
+          const withPrev = assignLandHues(tops, lands, pal.hues, { prev: prevMap });
+          for (const [id, oldH] of prevMap) {
+            const idx = lands.findIndex(l => l.id === id);
+            if (idx >= 0 && withPrev.get(idx) !== oldH) {
+              failures.push(`${theme}/${mode} (growing to ${n}): existing land ${id} changed from ${oldH} to ${withPrev.get(idx)}`);
+            }
+          }
+          // Also check zero neighbour clashes when growing via prev
+          for (const a of tops) {
+            for (const b of adj.get(a)) {
+              if (b <= a) continue;
+              if (withPrev.get(a) === withPrev.get(b)) {
+                failures.push(`${theme}/${mode} (grown to ${n}): neighbours ${lands[a].id} and ${lands[b].id} share hue ${withPrev.get(a)}`);
+              }
+            }
+          }
+          prevMap = new Map(tops.map(i => [lands[i].id, withPrev.get(i)]));
+        }
+      }
+    }
+    assert.equal(failures.length, 0, `22-state colouring failures:\n${failures.join('\n')}`);
+  });
+
+  // 4. Legacy saved choice (from 0.2.11 / trial/next) translates to its old family across themes/lights,
+  //    leaves the old numeric value in state.json, and live-adding a new land changes no other land's colour.
+  await runner.check('legacy saved choice keeps its old family across day/night/themes, keeps old number in state.json, and adding a land changes no other', async () => {
+    // Seed a pre-change state.json entry: Mordant index 2 = green (#4B6B3C on trial/next).
+    assert.equal(legacyFamily('mordant', false, 2), 'green');
+    await fetch(`${srv.baseUrl}/api/state`, {
+      method: 'PUT',
+      headers: { ...srv.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: 'atlas', value: { moved: {}, colours: { Quarry: 2 }, shut: {} } }),
+    });
+
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    await authenticateContext(ctx, srv);
+    const page = await ctx.newPage();
+    try {
+      await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#graph`, { waitUntil: 'domcontentloaded' });
+      await page.waitForFunction(
+        () => document.getElementById('graph-host')?.dataset.graph === 'atlas' && document.getElementById('graph-host')?.dataset.state === 'ready',
+        null,
+        { timeout: 30000 },
+      );
+      const fh = await page.locator('#graph-host iframe:not([hidden])').elementHandle();
+      const f = await fh.contentFrame();
+      await f.waitForFunction(() => window.graph?.atlas && !window.graph.atlas.moving, null, { timeout: 25000 });
+
+      // Mordant day: Quarry must be green (#3F6E1E), NOT ochre!
+      const daySnap = await f.evaluate(() => ({
+        lands: window.graph.atlas.landColors(),
+        exported: window.graph.atlas.arranged.exportUserState(),
+      }));
+      const qDay = daySnap.lands.find(l => l.id === 'Quarry');
+      assert.equal(qDay?.family, 'green', `legacy Mordant index 2 must translate to green, got ${JSON.stringify(qDay)}`);
+      assert.equal(hex(qDay.shore).toLowerCase(), '#3f6e1e', `expected Mordant day green #3f6e1e, got ${hex(qDay.shore)}`);
+      assert.equal(daySnap.exported.colourFamilies.Quarry, 'green', 'exported state must save family name');
+      assert.equal(daySnap.exported.colours.Quarry, 2, 'exported state must keep legacy numeric index 2 for downgrade compatibility');
+
+      // Verify one-time migration persisted colourFamilies to state.json while keeping legacy colours.Quarry = 2.
+      await page.waitForFunction(async () => {
+        const res = await fetch('/api/state').then(r => r.json()).catch(() => null);
+        return res?.state?.atlas?.colourFamilies?.Quarry === 'green' && res?.state?.atlas?.colours?.Quarry === 2;
+      }, null, { timeout: 10000 });
+
+      // Switch to Mordant night: Quarry stays green (#8EC77A)!
+      await page.evaluate(async () => { (await import('/ui/js/themes.js')).chooseLight('night'); });
+      await f.waitForFunction(() => window.graph?.atlas?.look?.()?.night === true, null, { timeout: 10000 });
+      const qNight = await f.evaluate(() => window.graph.atlas.landColors().find(l => l.id === 'Quarry'));
+      assert.equal(qNight?.family, 'green', `Quarry should stay green in Mordant night, got ${JSON.stringify(qNight)}`);
+      assert.equal(hex(qNight.shore).toLowerCase(), '#8ec77a', `expected Mordant night green #8ec77a, got ${hex(qNight.shore)}`);
+
+      // Switch to Proof night: Quarry STILL stays green (#B7DB6B)!
+      await page.evaluate(async () => { (await import('/ui/js/themes.js')).userSetTheme('proof', { quiet: true }); });
+      await f.waitForFunction(() => window.graph?.atlas?.look?.()?.theme === 'proof', null, { timeout: 10000 });
+      const beforeAdd = await f.evaluate(() => window.graph.atlas.landColors());
+      const qProof = beforeAdd.find(l => l.id === 'Quarry');
+      assert.equal(qProof?.family, 'green', `Quarry should stay green in Proof night, got ${JSON.stringify(qProof)}`);
+      assert.equal(hex(qProof.shore).toLowerCase(), '#b7db6b', `expected Proof night green #b7db6b, got ${hex(qProof.shore)}`);
+
+      // Add a new folder to the archive and trigger live update: NO existing land's colour changes!
+      const newDir = path.join(root, 'Lighthouse');
+      await fsp.mkdir(newDir, { recursive: true });
+      for (const t of ['Lantern Room', 'Fresnel Lens', 'Fog Horn', 'Oil Store']) {
+        await fsp.writeFile(path.join(newDir, `${t}.md`), `# ${t}\n\nNotes for ${t}.\n`, 'utf8');
+      }
+      await f.evaluate(() => window.graph.atlas.update());
+      await f.waitForFunction(() => window.graph.atlas.landColors().some(l => l.id === 'Lighthouse'), null, { timeout: 15000 });
+      const afterAdd = await f.evaluate(() => window.graph.atlas.landColors());
+      const beforeById = new Map(beforeAdd.map(l => [l.id, l.family]));
+      for (const [id, fam] of beforeById) {
+        const now = afterAdd.find(l => l.id === id);
+        assert.equal(now?.family, fam, `adding Lighthouse changed existing land ${id} from ${fam} to ${now?.family}`);
+      }
     } finally {
       await ctx.close();
     }

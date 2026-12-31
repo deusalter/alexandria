@@ -6,7 +6,7 @@ import { hosted } from '../../hosted.js';
 import { createCame } from '../../came.js';
 import { onGone } from '../../live.js';
 import { makeWheelKind } from '../../../js/wheel.js';
-import { readDress, mix, hex, assignLandHues, stepContrast } from './dress.js';
+import { readDress, mix, hex, assignLandHues, stepContrast, legacyIndexFor, oklabDistance } from './dress.js';
 import { createDraw } from './draw.js';
 import { createNames } from './names.js';
 import { closer, layLands, readLands } from './lands.js';
@@ -185,7 +185,8 @@ async function begin() {
     return share;
   }
   const topOf = k => { while (k >= 0 && lands[k].parent >= 0) k = lands[k].parent; return k; };
-  let tops = lands.map((l, k) => k).filter(k => lands[k].parent < 0).sort((a, b) => lands[b].all - lands[a].all);
+  const sortTops = ls => ls.map((l, k) => k).filter(k => ls[k].parent < 0).sort((a, b) => ls[b].all - ls[a].all || (ls[a].id < ls[b].id ? -1 : ls[a].id > ls[b].id ? 1 : a - b));
+  let tops = sortTops(lands);
   const membersOf = k => { const all = [], go = x => { for (const i of lands[x].own) all.push(i); lands[x].kids.forEach(go); }; go(k); return all; };
 
   let hover = -1, hoverLand = -1, chosen = -1, chosenLink = -1, litSet = null, dimNow = 0, dimGoal = 0, drag = null, app = null, arranged = null;
@@ -435,14 +436,52 @@ async function begin() {
     });
     return { how, col, top, ends, way, from, into };
   }
-  let dressState = null; // { how, col, top, ends, way, from, into, landRgb }
+  let dressState = null; // { how, col, top, ends, way, from, into, landRgb, hueByTop, effectiveHues }
+  let stableTheme = null;
+  let stableFamilyByLandId = new Map(); // landId -> family name kept stable across live additions & day/night
   function dress(easeColour = false) {
     look = readDress();
+    if (stableTheme !== look.theme) {
+      stableTheme = look.theme;
+      stableFamilyByLandId = new Map();
+    }
     document.documentElement.style.background = hex(look.ground);
     for (const [name, value] of Object.entries({ '--ground': hex(look.ground), '--ink': hex(look.ink), '--soft': hex(look.soft), '--accent': hex(look.accent), '--label': look.faces.label })) document.documentElement.style.setProperty(name, value);
     const of = lands.map(() => null);
     const namedTops = tops.filter(k => lands[k].name);
-    const hueByTop = assignLandHues(namedTops, lands, look.hues);
+    // Respect user/agent chosen colours first so neighbours never share a chosen land's colour.
+    const fixed = new Map();
+    if (arranged) {
+      for (const k of namedTops) {
+        const chosenIdx = arranged.chosenHueOfLand(k);
+        if (chosenIdx != null && chosenIdx >= 0 && chosenIdx < look.hues.length) {
+          fixed.set(k, chosenIdx);
+        } else {
+          const ov = arranged.colorOfLand(k);
+          if (ov) {
+            let best = 0, bestD = Infinity;
+            for (let h = 0; h < look.hues.length; h++) {
+              const d = oklabDistance(ov, look.hues[h]);
+              if (d < bestD) { bestD = d; best = h; }
+            }
+            fixed.set(k, best);
+          }
+        }
+      }
+    }
+    // Preserve existing lands' families within the same theme (and across day/night) so adding a note/folder never shifts other lands.
+    const prev = new Map();
+    for (const [id, fam] of stableFamilyByLandId) {
+      const idx = look.families.indexOf(fam);
+      if (idx >= 0) prev.set(id, idx);
+    }
+    const hueByTop = assignLandHues(namedTops, lands, look.hues, { fixed, prev });
+    for (const k of namedTops) {
+      const h = hueByTop.get(k);
+      if (h != null && !fixed.has(k) && look.families[h]) {
+        stableFamilyByLandId.set(lands[k].id, look.families[h]);
+      }
+    }
     tops.forEach(k => (of[k] = lands[k].name ? look.hues[hueByTop.get(k) ?? 0] : look.soft));
     lands.forEach((l, k) => {
       if (l.parent < 0) return;
@@ -460,7 +499,7 @@ async function begin() {
     }
     const landRgb = of.map(c => stepContrast(mix(c, look.ink, 0.22), look.ground, look.ink, 4.5));
     const next = buildDressBuffers(of);
-    const nextState = { ...next, landRgb };
+    const nextState = { ...next, landRgb, hueByTop, effectiveHues: of };
     if (easeColour && dressState && !still.matches) {
       let prev = dressState;
       if (colourEase && colourT < 1) {
@@ -624,10 +663,20 @@ async function begin() {
         goLand(k);
       }
     },
-    onColour: (k, hueIdx) => {
+    onColour: (k, picked) => {
       const id = lands[k]?.id;
       if (!id) return;
-      arranged.recordUser({ kind: 'colour', land: id, hue: hueIdx == null ? null : hueIdx });
+      if (picked == null) {
+        arranged.recordUser({ kind: 'colour', land: id, family: null, hue: null });
+      } else if (typeof picked === 'object') {
+        const fam = picked.family || (look?.families?.[picked.hue] ?? null);
+        const legacyNum = legacyIndexFor(look?.theme || 'mordant', Boolean(look?.night), fam);
+        arranged.recordUser({ kind: 'colour', land: id, family: fam, hue: legacyNum });
+      } else {
+        const fam = look?.families?.[picked] ?? null;
+        const legacyNum = legacyIndexFor(look?.theme || 'mordant', Boolean(look?.night), fam);
+        arranged.recordUser({ kind: 'colour', land: id, family: fam, hue: legacyNum });
+      }
       saveUserAtlas();
     },
     onToggleShut: k => {
@@ -647,6 +696,7 @@ async function begin() {
       isOnly: arranged.userOnlyLand() === k,
       isShut: isLandDirectlyShut(k),
       chosenHue: arranged.chosenHueOfLand(k),
+      chosenFamily: arranged.chosenFamilyOfLand(k),
       returnFocus,
     });
   }
@@ -1184,7 +1234,8 @@ async function begin() {
     },
     onLandMoveRestore: posMap => applyLandPositionsToSim(posMap),
   });
-  arranged.hydrateUser(rawAtlas);
+  const migratedColours = arranged.hydrateUser(rawAtlas);
+  if (migratedColours) saveUserAtlas();
   dress();
   syncShutCache(true);
 
@@ -1506,7 +1557,7 @@ async function begin() {
       rank = measured.rank;
       lands = nextLands;
       landOf = nextLandOf;
-      tops = lands.map((l, k) => k).filter(k => lands[k].parent < 0).sort((a, b) => lands[b].all - lands[a].all);
+      tops = sortTops(lands);
 
       rows = nextRows;
       at = nextAt;
@@ -1638,7 +1689,10 @@ async function begin() {
       look: () => look && { theme: look.theme, night: look.night, ground: look.ground, ink: look.ink, hues: look.hues.slice(), families: look.families?.slice() },
       landColors: () => tops.filter(k => lands[k].name).map(k => ({
         id: lands[k].id, name: lands[k].name, x: lands[k].x, y: lands[k].y, r: lands[k].r,
-        shore: baseHues[k], label: dressState?.landRgb?.[k] || null,
+        hueIdx: dressState?.hueByTop?.get(k) ?? null,
+        family: arranged?.chosenFamilyOfLand(k) || look?.families?.[dressState?.hueByTop?.get(k) ?? 0] || null,
+        shore: dressState?.effectiveHues?.[k] || baseHues[k],
+        label: dressState?.landRgb?.[k] || null,
       })),
     },
   });
