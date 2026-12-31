@@ -400,6 +400,11 @@ try {
     await page.unroute('**/api/arrange');
     await page.unroute('**/api/agents');
     await page.evaluate(() => window.alexandria.revert());
+    if (await page.locator('.dlg:not([hidden])').count()) {
+      await page.keyboard.press('Escape');
+      await page.locator('.dlg').waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {});
+    }
+    await f.waitForFunction(() => !window.graph.atlas.moving && !window.graph.atlas.travels, null, { timeout: 10000 });
   });
 
   await runner.check('long & tiny land names stay visible, cache-deleted overlap pushes unpinned apart, and small window keeps map reachable', async () => {
