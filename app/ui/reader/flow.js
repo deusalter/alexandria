@@ -1208,12 +1208,13 @@ export function makeFlow(scroller, o) {
     const titleNorm = normHead(P.title);
     const firstNonPic = blocks.find((b) => !b.picture);
     const skipFirstHead = blocks.length > 1 && !firstNonPic?.foundHeading && (firstNonPic?.duplicateTitle || (firstNonPic?.kind === 'h' && Boolean(titleNorm) && normHead(firstNonPic.text) === titleNorm)) && !(marks.get(firstNonPic.id)?.length) && !(firstNonPic.refs?.length);
+    const TURN_QUIET = 380;
     const finishChain = () => {
       stopChunkMeasure();
       P._chunksComplete = true;
       saveChunkCache(P);
       if (P._provisional) {
-        if (leafBed.busy || hasSelection(P) || (performance.now() - lastTurnAt < 380)) {
+        if (leafBed.busy || hasSelection(P) || (performance.now() - lastTurnAt < TURN_QUIET)) {
           recomputeChunkTotals(P);
           o.onCount?.(P);
           return;
@@ -1237,8 +1238,8 @@ export function makeFlow(scroller, o) {
       chunkTimer = 0;
       if (dead || suspended || gen !== chunkMeasureGen || !type.turned || active !== P || g !== geo || !P._chunked) { stopChunkMeasure(); return; }
       const sinceTurn = performance.now() - lastTurnAt;
-      if (leafBed.busy || hasSelection(P) || sinceTurn < 350) {
-        chunkTimer = setTimeout(step, Math.max(120, 380 - sinceTurn));
+      if (leafBed.busy || hasSelection(P) || sinceTurn < TURN_QUIET) {
+        chunkTimer = setTimeout(step, Math.max(120, TURN_QUIET - sinceTurn + 20));
         return;
       }
       let ci = P._chunks.findIndex((c) => !c.exact);

@@ -292,9 +292,6 @@ html[data-light=night] .lib-flap-cover {
 }
 
 .lib-flap-note {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-2);
   margin: 0;
   max-height: none;
   font-family: var(--f-you);
