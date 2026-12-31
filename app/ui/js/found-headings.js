@@ -2,9 +2,21 @@
 // books whose stored contents are only synthetic page ranges or a single entry.
 let bookPageModelFn = null;
 let bookPageModelLoading = null;
+let measuredMapsFn = null;
+let ensureMeasuredFn = null;
 
-export function registerBookPageModel(fn) {
+export function registerBookPageModel(fn, helpers = null) {
   if (typeof fn === 'function') bookPageModelFn = fn;
+  if (helpers && typeof helpers.measuredMaps === 'function') measuredMapsFn = helpers.measuredMaps;
+  if (helpers && typeof helpers.ensureMeasured === 'function') ensureMeasuredFn = helpers.ensureMeasured;
+}
+
+export function measuredChapterMaps(model, textId, blocks = null) {
+  return measuredMapsFn ? measuredMapsFn(model, textId, blocks) : null;
+}
+
+export function ensureChapterMeasured(model, textId) {
+  return ensureMeasuredFn ? ensureMeasuredFn(model, textId) : Promise.resolve(false);
 }
 
 export function loadBookPageModel(onReady) {
@@ -263,7 +275,7 @@ export function chapterNameAt(work, place, fallbackText = null, {
 }
 
 /** Estimate whole-book page number for a heading or place using the shared book page model. */
-export function estimatePageAt(work, place, model = null, onReady = null) {
+export function estimatePageAt(work, place, model = null, onReady = null, opts = null) {
   if (!work || !place?.textId) return '';
   const make = model ? null : loadBookPageModel(onReady);
   const m = model || (make ? make(work) : null);
@@ -278,6 +290,11 @@ export function estimatePageAt(work, place, model = null, onReady = null) {
     const off = Math.max(0, Number(place.start ?? place.at) || 0);
     const fromBreak = typeof m.breakPageFor === 'function' ? m.breakPageFor(ch.id, bid, off) : 0;
     if (fromBreak >= 1) return m.formatPage(fromBreak);
+    const maps = opts || measuredChapterMaps(m, ch.id);
+    if (maps && (maps.breaksByChapter?.has(ch.id) || maps.blockPositions?.has(ch.id)) && typeof m.locateAnnotation === 'function') {
+      const loc = m.locateAnnotation({ textId: ch.id, target: bid, start: off }, 0, 1, maps);
+      if (loc?.page) return m.formatPage(loc.page);
+    }
     if (Number.isFinite(place.frac)) {
       const frac = Math.max(0, Math.min(0.9999, place.frac));
       return m.formatPage(ch.startPage + Math.min(ch.pages - 1, Math.floor(frac * ch.pages)));

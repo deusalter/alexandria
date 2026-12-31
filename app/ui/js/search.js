@@ -4,7 +4,7 @@ import { dec } from './address.js';
 import { SOURCES } from './adding.js';
 import { latestSavedAnswer, showLastAnswer, showQuestion } from './ask.js';
 import { A, AGENTS, agentName, api, date, hasWords, isChapter, openBook } from './archive.js';
-import { chapterNameAt, estimatePageAt, headingAt, headingsOf, loadBookPageModel } from './found-headings.js';
+import { chapterNameAt, ensureChapterMeasured, estimatePageAt, headingAt, headingsOf, loadBookPageModel, measuredChapterMaps } from './found-headings.js';
 import { emit, on } from './bus.js';
 import { commands, keyed, keyLabel } from './commands.js';
 import { h, picture, twin } from './dom.js';
@@ -29,13 +29,29 @@ const FROM_RIGHT = /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Scrip
 const joined = parts => parts.map(x => String(x == null || x === false ? '' : x).trim()).filter(Boolean).map(x => (FROM_RIGHT.test(x) ? `\u2068${x}\u2069` : x)).join(', ');
 const foldAll = s => fold(unbroken(s)); // to look through, not to cut: its places are not those of the text
 const workTitleCounts = new WeakMap();
-const onPageModelReady = () => { things = null; asked.clear(); if (searching() && !soon) look(false); };
+let pageModels = new Map();
+let pageCountsRef = null;
+const resetPageModels = () => { pageModels = new Map(); pageCountsRef = globalThis.ALEXANDRIA_PAGE_COUNTS; };
+const onPageModelReady = () => { resetPageModels(); things = null; asked.clear(); if (searching() && !soon) look(false); };
 const warmBookPageModel = () => loadBookPageModel(onPageModelReady);
-const pageAtPlace = (w, place) => estimatePageAt(w, place, null, onPageModelReady);
-function pageInfoFor(w) {
-  if (!w || typeof w !== 'object') return null;
+function pageModelFor(w) {
+  if (!w || typeof w !== 'object' || !w.id) return null;
+  if (pageCountsRef !== globalThis.ALEXANDRIA_PAGE_COUNTS) resetPageModels();
   const make = warmBookPageModel();
   if (!make) return null;
+  let m = pageModels.get(w.id);
+  if (!m) { m = make(w); pageModels.set(w.id, m); }
+  return m;
+}
+const pageAtPlace = (w, place) => {
+  const m = pageModelFor(w);
+  if (!m) return '';
+  const maps = place?.textId ? measuredChapterMaps(m, place.textId, A.get(place.textId)?.blocks) : null;
+  return estimatePageAt(w, place, m, onPageModelReady, maps);
+};
+function pageInfoFor(w) {
+  const pm = pageModelFor(w);
+  if (!pm) return null;
   let titleCounts = workTitleCounts.get(w);
   if (!titleCounts) {
     titleCounts = new Map();
@@ -46,7 +62,29 @@ function pageInfoFor(w) {
     }
     workTitleCounts.set(w, titleCounts);
   }
-  return { pm: make(w), titleCounts };
+  return { pm, titleCounts };
+}
+function warmVisiblePages(slice) {
+  const jobs = [];
+  const seen = new Set();
+  for (const x of slice) {
+    if (!x || !x.work || !x.chapter?.id || (x.group !== 'marked' && x.group !== 'agents' && x.group !== 'words')) continue;
+    if (!headingsOf(x.work).length) continue;
+    const chId = x.chapter.id;
+    if (seen.has(chId)) continue;
+    seen.add(chId);
+    const m = pageModelFor(x.work);
+    if (!m?.hasPages || m.cachedBreaks?.[chId] || measuredChapterMaps(m, chId, A.get(chId)?.blocks)) continue;
+    jobs.push(ensureChapterMeasured(m, chId));
+  }
+  if (jobs.length) {
+    Promise.all(jobs).then(results => {
+      if (results.some(Boolean) && searching()) {
+        things = null; asked.clear();
+        if (!soon) look(false);
+      }
+    });
+  }
 }
 function repeatedChapterPage(w, textId, title, batchCount = 0) {
   if (!w || !textId) return '';
@@ -1136,6 +1174,7 @@ function more(upTo = shown + 60, loadMore = true) {
   if (!make.hidden && make !== list.lastChild) list.append(make);
   syncListbox();
   cutLines([...list.querySelectorAll('.fi-line')].filter(el => el.closest('.fi-hit').dataset.i >= first));
+  warmVisiblePages(rows.slice(first, shown));
   if (loadMore && rows.length && shown > rows.length - 40 && rows.at(-1).group === 'words' && only === 'words') further();
 }
 function mark(into = true, moved = false) {
@@ -1499,7 +1538,7 @@ export function searchFor(show = host.hidden, keepFocus = false, words = null, f
     h('div', { class: 'fi-body' }, list, see),
   );
   host.append(sheet);
-  const got = asked.get(typed); asked.clear(); things = null; if (got) stood = { words: typed, got }; // since you closed it, something may have been written, read, or taken out
+  const got = asked.get(typed); asked.clear(); resetPageModels(); things = null; if (got) stood = { words: typed, got }; // since you closed it, something may have been written, read, or taken out
   study(); look(); if (reading) scheduleReadingPoll(450); field.focus(); field.select();
   lastNotes().then(got => {
     const changed = recent.length || got.length;
