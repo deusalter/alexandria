@@ -1,7 +1,6 @@
 // What you closed to agents, when two computers wrote it before they met: a sync program keeps the other computer's file
-// beside this one, git writes both into one. For each path across the main file, conflict copies, and this computer's
-// local press journal, the highest monotonic stamp wins; equal stamps prefer closed.
-import crypto from 'node:crypto';
+// beside this one, git writes both into one. Agents may read only what both computers let them read. So it is from the
+// moment the other file is here, whoever asks; the sync then makes one file of the two.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { atomicWriteJson, copyToTrash, moveToTrash, safeResolve } from '../fs-atomic.mjs';
@@ -14,16 +13,6 @@ import { detectGitConflictMarkers, unwrapConflictFilename } from './names.mjs';
 import { knownComputerNames } from './pages.mjs';
 import { writeArchiveSettingsMark } from './archive-meta.mjs';
 import { inspectRulesSig, noteOwnRulesWrite } from './folder-arrival.mjs';
-import {
-  checkRulesCopyReady,
-  formatStampIso,
-  hashRulesText,
-  parseStampMs,
-  pruneRulesCopyHold,
-  recordOwnRulesFileHash,
-  retireSettledJournalEntries,
-  ruleKeyOf,
-} from './rules-journal.mjs';
 
 export const RULES_REL = 'privacy/exclusions.json';
 const NAME = path.posix.basename(RULES_REL);
@@ -37,36 +26,14 @@ const filesOf = (x) => (Array.isArray(x.files) && x.files.length ? x.files : nul
 const textOf = (x) => JSON.stringify(x);
 
 /** One rule out of two about the same thing, the same whichever comes first. */
-function oneOf(a, b, files, { isAllow = false } = {}) {
+function oneOf(a, b, files) {
   if (textOf(a) === textOf(b)) return a;
-  const sA = parseStampMs(a.closedAt);
-  const sB = parseStampMs(b.closedAt);
-  const oA = parseStampMs(a.openedAt);
-  const oB = parseStampMs(b.openedAt);
   const [first, second] = [a, b].sort((x, y) => (textOf(x) < textOf(y) ? -1 : 1));
-  const { files: _, fromRename: _f, closedAt: _c, openedAt: _o, ...rest } = { ...second, ...first };
+  const { files: _, fromRename: _f, ...rest } = { ...second, ...first };
   const added = [a.added, b.added].filter((d) => typeof d === 'string' && d).sort()[0];
-  let fromRename = null;
-  if (!isAllow && sA > 0 && sB > 0 && sA !== sB) {
-    const newer = sA > sB ? a : b;
-    fromRename = typeof newer.fromRename === 'string' && newer.fromRename ? newer.fromRename : (newer.fromRename ? true : null);
-  } else {
-    const targets = [a.fromRename, b.fromRename].filter((v) => typeof v === 'string' && v).sort();
-    fromRename = targets[0] || (a.fromRename || b.fromRename ? true : null);
-  }
-  // An unstamped closing (e.g. from an older version) stays unstamped so it wins over `opened` and journal.
-  const maxClosed = isAllow ? 0 : (sA === 0 || sB === 0 ? 0 : Math.max(sA, sB));
-  const maxOpened = Math.max(oA, oB);
-  return {
-    ...rest,
-    label: first.label || second.label || '',
-    ...(added ? { added } : {}),
-    ...(files?.length ? { files } : {}),
-    ...(fromRename ? { fromRename } : {}),
-    ...(a.numbered || b.numbered ? { numbered: numbersOfTwo(a, b) } : {}),
-    ...(maxClosed > 0 ? { closedAt: formatStampIso(maxClosed) } : {}),
-    ...(maxOpened > 0 ? { openedAt: formatStampIso(maxOpened) } : {}),
-  };
+  const targets = [a.fromRename, b.fromRename].filter((v) => typeof v === 'string' && v).sort();
+  const fromRename = targets[0] || (a.fromRename || b.fromRename ? true : null);
+  return { ...rest, label: first.label || second.label || '', ...(added ? { added } : {}), ...(files?.length ? { files } : {}), ...(fromRename ? { fromRename } : {}), ...(a.numbered || b.numbered ? { numbered: numbersOfTwo(a, b) } : {}) };
 }
 
 /** Whether two rules with one id are about one thing. An entry's id can pass to another file, so for these their files say it. */
@@ -86,213 +53,60 @@ function waiting(rule, items) {
 }
 
 /**
- * Pure merge across any number of readable rules documents (`docs`) plus an optional local press
- * `journal`: for each path the highest stamp wins across main file, conflict copies, and journal;
- * equal stamps prefer closed. Commutative, associative, and idempotent.
+ * The rules of two computers as one: private is what is private on either, open only what is open on both. When one
+ * opened something and the other changed any rule meanwhile, nobody can say which came last, and it stays private.
  */
-export function mergeRulesSources(rawDocs, journal = null, { includeJournalOpen = true } = {}) {
-  const docs = (Array.isArray(rawDocs) ? rawDocs : [])
-    .filter(isObject)
-    .map((doc) => ({ ...doc, items: listOf(doc?.items), allow: listOf(doc?.allow) }));
-
-  // 1. Collect closed items from every doc and every closed journal press.
-  const allClosed = [...docs.flatMap((doc) => doc.items)];
-  if (journal && isObject(journal.entries)) {
-    for (const rec of Object.values(journal.entries)) {
-      if (rec?.state === 'closed' && isObject(rec.entry) && typeof rec.entry.ref === 'string') {
-        const stamp = parseStampMs(rec.stamp);
-        allClosed.push({
-          ...rec.entry,
-          ref: wholeRef(rec.entry.ref),
-          ...(stamp > 0 ? { closedAt: formatStampIso(stamp) } : {}),
-        });
-      }
-    }
-  }
-
+export function joinRules(one, other) {
+  const docs = [one, other].map((doc) => ({ ...doc, items: listOf(doc?.items), allow: listOf(doc?.allow) }));
   const items = new Map();
-  const addItem = (x) => {
-    const k = keyOf(x.ref);
-    const was = items.get(k);
-    items.set(k, was ? oneOf(was, x, [...new Set([...(filesOf(was) || []), ...(filesOf(x) || [])])].sort()) : x);
+  const add = (x) => {
+    const was = items.get(keyOf(x.ref));
+    items.set(keyOf(x.ref), was ? oneOf(was, x, [...new Set([...(filesOf(was) || []), ...(filesOf(x) || [])])].sort()) : x);
   };
   const moving = [];
-  for (const x of allClosed.sort((a, b) => Boolean(filesOf(a)) - Boolean(filesOf(b)) || (textOf(a) < textOf(b) ? -1 : 1))) {
+  for (const x of docs.flatMap((doc) => doc.items).sort((a, b) => Boolean(filesOf(a)) - Boolean(filesOf(b)) || (textOf(a) < textOf(b) ? -1 : 1))) {
     const was = items.get(keyOf(x.ref));
     if (was && !isOne(was, x) && (filesOf(x) || x.id)) {
       moving.push(x);
+      // The one that names no file is about an entry that has the id written in it, and says so from now on.
       if (!filesOf(was) && !was.id) items.set(keyOf(x.ref), { ...was, id: x.ref });
-    } else addItem(x);
+    } else add(x);
   }
-  for (const x of moving) addItem(waiting(x, items));
+  for (const x of moving) add(waiting(x, items));
 
-  // 2. Collect highest explicit open stamp per path across docs (`opened` + stamped `allow`) and journal.
-  const bestOpenByKey = new Map(); // ruleKey -> { stamp, allowEntry }
-  const recordOpen = (key, stamp, allowEntry = null) => {
-    if (!key || stamp <= 0) return;
-    const prev = bestOpenByKey.get(key);
-    if (!prev || stamp > prev.stamp) {
-      bestOpenByKey.set(key, { stamp, allowEntry: allowEntry ? { ...allowEntry, openedAt: formatStampIso(stamp) } : null });
-    } else if (stamp === prev.stamp && allowEntry) {
-      const stamped = { ...allowEntry, openedAt: formatStampIso(stamp) };
-      prev.allowEntry = prev.allowEntry ? oneOf(prev.allowEntry, stamped, null, { isAllow: true }) : stamped;
-    }
-  };
-
-  for (const doc of docs) {
-    const allowByKey = new Map();
-    for (const a of doc.allow) {
-      const k = ruleKeyOf(a.ref);
-      allowByKey.set(k, a);
-      const s = parseStampMs(a.openedAt);
-      if (s > 0) recordOpen(k, s, a);
-    }
-    if (isObject(doc.opened)) {
-      for (const [k, v] of Object.entries(doc.opened)) {
-        const nk = ruleKeyOf(k);
-        const s = parseStampMs(v);
-        if (s > 0) recordOpen(nk, s, allowByKey.get(nk) || null);
-      }
-    }
-  }
-  if (includeJournalOpen && journal && isObject(journal.entries)) {
-    for (const [k, rec] of Object.entries(journal.entries)) {
-      if (rec?.state === 'open') {
-        const s = parseStampMs(rec.stamp);
-        if (s > 0) recordOpen(ruleKeyOf(k), s, rec.allowEntry || null);
-      }
-    }
-  }
-
-  // 3. Resolve each path: an unstamped closing (closedStamp === 0, e.g. from an older version)
-  //    always wins over `opened` and the journal; otherwise a strictly higher open stamp beats
-  //    closed, and equal or higher closed stamps win.
-  for (const [k, item] of [...items.entries()]) {
-    const rk = ruleKeyOf(item.ref);
-    const openRec = bestOpenByKey.get(rk);
-    if (!openRec) continue;
-    const closedStamp = parseStampMs(item.closedAt);
-    if (closedStamp > 0 && openRec.stamp > closedStamp) {
-      items.delete(k);
-    } else {
-      bestOpenByKey.delete(rk);
-    }
-  }
-
-  // 4. Build `allow`:
-  //    (a) Stamped winning open entries carrying an `allowEntry` override older closed copies.
-  //    (b) Unstamped `allow` entries (legacy / ensureSharedNotesClosedOnce) require agreement across docs.
   const allow = new Map();
-  for (const openRec of bestOpenByKey.values()) {
-    if (openRec.allowEntry) {
-      allow.set(openOf(openRec.allowEntry.ref), openRec.allowEntry);
-    }
-  }
-
-  if (docs.length === 1) {
-    for (const x of docs[0].allow) {
-      if (parseStampMs(x.openedAt) > 0) continue;
-      if (!allow.has(openOf(x.ref)) && !items.has(keyOf(x.ref))) {
-        allow.set(openOf(x.ref), x);
-      }
-    }
-  } else if (docs.length > 1) {
-    const accesses = docs.map((d) => agentAccess(d));
-    const openMaps = docs.map((d) => new Map(d.allow.map((x) => [openOf(x.ref), x])));
-    for (let i = 0; i < docs.length; i += 1) {
-      for (const x of docs[i].allow) {
-        if (parseStampMs(x.openedAt) > 0) continue;
-        const ok = openOf(x.ref);
-        if (allow.has(ok) || items.has(keyOf(x.ref))) continue;
-        if (isFiled(x.ref)) {
-          const isFolder = x.ref.startsWith('note-folder:');
-          let allowedEverywhere = true;
-          let merged = x;
-          for (let j = 0; j < docs.length; j += 1) {
-            if (j === i) continue;
-            try {
-              if (!accesses[j](x.ref.slice(x.ref.indexOf(':') + 1), { isFolder }).allowed) {
-                allowedEverywhere = false;
-                break;
-              }
-            } catch {
-              allowedEverywhere = false;
-              break;
-            }
-            const its = openMaps[j].get(ok);
-            if (its) merged = oneOf(merged, its, null, { isAllow: true });
-          }
-          if (allowedEverywhere) allow.set(ok, merged);
-        } else {
-          let inAll = true;
-          let merged = x;
-          for (let j = 0; j < docs.length; j += 1) {
-            if (j === i) continue;
-            const its = openMaps[j].get(ok);
-            if (!its || !isOne(merged, its)) {
-              inAll = false;
-              break;
-            }
-            merged = oneOf(merged, its, filesOf(merged)?.filter((f) => its.files.includes(f)).sort(), { isAllow: true });
-          }
-          if (inAll) allow.set(x.ref, merged);
+  docs.forEach((doc, i) => {
+    const there = docs[1 - i];
+    const access = agentAccess(there);
+    const opened = new Map(there.allow.map((x) => [openOf(x.ref), x]));
+    for (const x of doc.allow) {
+      const its = opened.get(openOf(x.ref));
+      if (isFiled(x.ref)) {
+        const isFolder = x.ref.startsWith('note-folder:');
+        try {
+          if (!access(x.ref.slice(x.ref.indexOf(':') + 1), { isFolder }).allowed) continue;
+        } catch {
+          continue; // not a path
         }
+        allow.set(openOf(x.ref), its ? oneOf(x, its) : x);
+      } else if (its) {
+        if (isOne(x, its)) allow.set(x.ref, oneOf(x, its, filesOf(x)?.filter((f) => its.files.includes(f)).sort()));
       }
     }
-  }
+  });
 
-  for (const [key, x] of allow) {
-    if (items.has(keyOf(x.ref))) allow.delete(key);
-  }
-
+  const agents = docs.map((doc) => (Array.isArray(doc.allowedUnisolatedAgents) ? doc.allowedUnisolatedAgents : []));
   const byRef = (a, b) => (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0);
+  for (const [key, x] of allow) if (items.has(keyOf(x.ref))) allow.delete(key); // private and open at once is private
   const joined = withoutHidden({ items: [...items.values()], allow: [...allow.values()] });
-
-  const mergedOpened = {};
-  for (const [rk, openRec] of bestOpenByKey.entries()) {
-    if (openRec.stamp > 0 && !items.has(rk)) {
-      mergedOpened[rk] = formatStampIso(openRec.stamp);
-    }
-  }
-  const openedKeys = Object.keys(mergedOpened).sort();
-  const opened = openedKeys.length ? Object.fromEntries(openedKeys.map((k) => [k, mergedOpened[k]])) : null;
-
-  let agents = [];
-  if (docs.length > 0) {
-    const sets = docs.map((doc) => (Array.isArray(doc.allowedUnisolatedAgents) ? doc.allowedUnisolatedAgents : []));
-    agents = [...new Set(sets[0])].filter((id) => sets.every((s) => s.includes(id))).sort();
-  }
-
-  let maxUpdatedMs = 0;
-  for (const doc of docs) {
-    const ms = parseStampMs(doc.updated);
-    if (ms > maxUpdatedMs) maxUpdatedMs = ms;
-  }
-  for (const x of joined.items) {
-    const ms = parseStampMs(x.closedAt);
-    if (ms > maxUpdatedMs) maxUpdatedMs = ms;
-  }
-  for (const v of Object.values(mergedOpened)) {
-    const ms = parseStampMs(v);
-    if (ms > maxUpdatedMs) maxUpdatedMs = ms;
-  }
-
   return {
     version: 1,
-    updated: maxUpdatedMs > 0 ? formatStampIso(maxUpdatedMs) : null,
+    updated: docs.map((doc) => doc.updated).filter((d) => typeof d === 'string').sort().at(-1) || null,
     items: joined.items.sort(byRef),
     allow: joined.allow.sort(byRef),
-    allowedUnisolatedAgents: agents,
+    allowedUnisolatedAgents: [...new Set(agents[0])].filter((id) => agents[1].includes(id)).sort(),
     ...(docs.some((doc) => doc.sharedNotesClosedOnce) ? { sharedNotesClosedOnce: true } : {}),
-    ...(opened ? { opened } : {}),
   };
-}
-
-/**
- * The rules of two computers as one: for each path the highest stamp wins, equal stamps prefer closed.
- */
-export function joinRules(one, other) {
-  return mergeRulesSources([one || {}, other || {}], null);
 }
 
 /** Both sides of a file into which git wrote two, as one; null when it is no such file, or a side is not whole. */
@@ -308,32 +122,11 @@ function ofBothSides(text) {
 
 const parsed = (text) => JSON.parse(text.replace(/^\uFEFF/, ''));
 
-function sameJsonValue(a, b) {
-  if (a === b) return true;
-  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
-  if (Array.isArray(a) || Array.isArray(b)) {
-    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
-    for (let i = 0; i < a.length; i += 1) {
-      if (!sameJsonValue(a[i], b[i])) return false;
-    }
-    return true;
-  }
-  const ka = Object.keys(a).filter((k) => a[k] !== undefined);
-  const kb = Object.keys(b).filter((k) => b[k] !== undefined);
-  if (ka.length !== kb.length) return false;
-  for (const k of ka) {
-    if (!Object.prototype.hasOwnProperty.call(b, k) || !sameJsonValue(a[k], b[k])) return false;
-  }
-  return true;
-}
-
 /** What is written: the `rules` of every computer as one, or null, and the `copies` that lie beside the file; `two` when it is two in one. */
 async function readAll(archiveDir) {
   const file = safeResolve(archiveDir, ...RULES_REL.split('/'));
   const dir = path.dirname(file);
-  let mainParsed = null;
-  let mainReadable = false;
-  let mainHash = null;
+  let rules = null;
   let two = false;
   const text = await fs.readFile(file, 'utf8').catch((err) => {
     if (err.code === 'ENOENT') return null;
@@ -341,69 +134,30 @@ async function readAll(archiveDir) {
   });
   if (text !== null) {
     try {
-      const p = parsed(text);
-      if (!isObject(p)) throw new Error('Invalid exclusions object');
-      mainParsed = p;
-      mainReadable = true;
-      mainHash = hashRulesText(text);
+      rules = parsed(text);
     } catch (err) {
-      const joinedGit = ofBothSides(text.replace(/^\uFEFF/, ''));
-      if (!joinedGit) throw err;
-      mainParsed = joinedGit;
-      mainReadable = true;
-      mainHash = hashRulesText(text);
+      rules = ofBothSides(text.replace(/^\uFEFF/, ''));
+      if (!rules) throw err;
       two = true;
     }
   }
   const copies = [];
-  const copyDocs = [];
-  const docsWithHashes = [];
-  if (mainReadable && mainParsed) {
-    docsWithHashes.push({ doc: mainParsed, hash: mainHash });
-  }
-  let hasUnreadableCopy = false;
   const names = await fs.readdir(dir).catch(() => []);
   const knownHosts = names.length > 1 ? await knownComputerNames(archiveDir).catch(() => null) : null;
   // The copy is one also when the file it was made from is away, and through chains of copies.
   const beside = [...names, NAME];
   for (const name of names) {
     if (name === NAME || !name.endsWith('.json') || unwrapConflictFilename(name, beside, { allowAmbiguous: true, knownHosts })?.originalName !== NAME) continue;
-    const copyPath = path.join(dir, name);
     try {
-      const copyText = await fs.readFile(copyPath, 'utf8');
-      const other = parsed(copyText);
-      if (!isObject(other)) {
-        hasUnreadableCopy = true;
-        continue;
-      }
-      copyDocs.push(other);
-      docsWithHashes.push({ doc: other, hash: hashRulesText(copyText) });
-      copies.push(copyPath);
+      const other = parsed(await fs.readFile(path.join(dir, name), 'utf8'));
+      if (!isObject(other)) continue;
+      rules = joinRules(rules || {}, other);
+      copies.push(path.join(dir, name));
     } catch {
-      // It has not come whole yet; wait until all files in privacy/ are whole before writing.
-      hasUnreadableCopy = true;
+      // It has not come whole yet; the sync says so.
     }
   }
-
-  const journal = retireSettledJournalEntries(archiveDir, docsWithHashes);
-  const readableDocs = [mainParsed, ...copyDocs].filter(Boolean);
-
-  if (mainReadable) {
-    const rules = mergeRulesSources(readableDocs, journal, { includeJournalOpen: true });
-    const needsWrite = !hasUnreadableCopy && (two || !sameJsonValue(mainParsed, rules));
-    return { file, mainParsed, mainReadable: true, hasUnreadableCopy, rules, copies, copyDocs, two, needsWrite };
-  }
-
-  // Without a readable main file, nothing is written and nothing counts as arrived.
-  // The journal may only add closings to what is read.
-  const hasClosedJournal = Boolean(
-    journal && Object.values(journal.entries || {}).some((e) => e?.state === 'closed')
-  );
-  const rules =
-    readableDocs.length > 0 || hasClosedJournal
-      ? mergeRulesSources(readableDocs, journal, { includeJournalOpen: false })
-      : null;
-  return { file, mainParsed: null, mainReadable: false, hasUnreadableCopy, rules, copies, copyDocs, two: false, needsWrite: false };
+  return { file, rules, copies, two };
 }
 
 /**
@@ -415,91 +169,28 @@ export async function readRules(archiveDir, { asWritten = false } = {}) {
   return asWritten ? rules : underNumbersNow(archiveDir, rules);
 }
 
-/** Return any currently readable conflict copy docs in `privacy/` (used by local press stamping). */
-export async function readCopyRuleDocs(archiveDir) {
-  const { copyDocs } = await readAll(archiveDir).catch(() => ({ copyDocs: [] }));
-  return copyDocs || [];
-}
-
-/**
- * Atomically write `privacy/exclusions.json` on THIS computer and record its hash in the local
- * rules journal BEFORE writing, so every writer (including helpers outside `withRules` or multi-step
- * writers inside one `withRules` block) recognizes its own file on the very next read.
- */
-export async function writeRulesFile(archiveDir, doc, { updateMark = true } = {}) {
-  const file = safeResolve(archiveDir, ...RULES_REL.split('/'));
-  const text = `${JSON.stringify(doc, null, 2)}\n`;
-  recordOwnRulesFileHash(archiveDir, text);
-  await atomicWriteJson(file, doc);
-  if (updateMark) {
-    await writeArchiveSettingsMark(archiveDir, Array.isArray(doc?.items) ? doc.items.length : 0).catch(() => {});
-  }
-  return file;
-}
-
 /** Writes one file of all there are, and puts the others away. True when there was something to do. Call it in the lock. */
-export async function settleRules(archiveDir, { deferTrash = false } = {}) {
-  const { file, mainParsed, mainReadable, hasUnreadableCopy, rules, copies, two, needsWrite } = await readAll(archiveDir);
-  // Without a readable main file (or while a conflict copy is half-written), write nothing and retire nothing.
-  if (!mainReadable || hasUnreadableCopy) {
-    return false;
-  }
-  if (!copies.length && !two && !needsWrite) {
-    pruneRulesCopyHold(archiveDir, []);
-    return false;
-  }
+export async function settleRules(archiveDir) {
+  const { file, rules, copies, two } = await readAll(archiveDir);
+  if (!copies.length && !two) return false;
   const before = await inspectRulesSig(path.resolve(archiveDir)).catch(() => null);
-  let didChange = false;
-  if (needsWrite && rules) {
-    if (mainParsed || two) await copyToTrash(archiveDir, file).catch(() => {});
-    await writeRulesFile(archiveDir, rules, { updateMark: true });
-    didChange = true;
-  }
-
-  let trashedAny = false;
-  if (copies.length) {
-    if (!deferTrash) {
-      for (const copy of copies) {
-        await moveToTrash(archiveDir, copy);
-        trashedAny = true;
-      }
-      pruneRulesCopyHold(archiveDir, []);
-    } else {
-      const mainBuf = await fs.readFile(file).catch(() => null);
-      const mainHash = mainBuf ? crypto.createHash('sha256').update(mainBuf).digest('hex') : '';
-      const remaining = [];
-      for (const copy of copies) {
-        const ready = mainHash ? await checkRulesCopyReady(archiveDir, copy, mainHash) : false;
-        if (ready) {
-          await moveToTrash(archiveDir, copy);
-          trashedAny = true;
-        } else {
-          remaining.push(copy);
-        }
-      }
-      pruneRulesCopyHold(archiveDir, remaining);
-    }
-  }
-
-  if ((didChange || trashedAny) && before?.ready) {
+  await copyToTrash(archiveDir, file).catch(() => {});
+  await atomicWriteJson(file, rules);
+  await writeArchiveSettingsMark(archiveDir, (rules?.items || []).length).catch(() => {});
+  for (const copy of copies) await moveToTrash(archiveDir, copy);
+  if (before?.ready) {
     await noteOwnRulesWrite(archiveDir, before.sig).catch(() => {});
   }
-  return didChange || trashedAny;
+  return true;
 }
 
 /** Does `work`, which changes the rules, with one file of them: else what you open would be closed again by the other one. */
 export const withRules = (archiveDir, work) =>
   withArchiveLock(archiveDir, 'privacy', async () => {
     // A copy that cannot be put away now still counts at reading.
-    await settleRules(archiveDir, { deferTrash: false }).catch(() => false);
+    await settleRules(archiveDir).catch(() => false);
     const before = await inspectRulesSig(path.resolve(archiveDir)).catch(() => null);
     const result = await work();
-    const afterText = await fs
-      .readFile(safeResolve(archiveDir, ...RULES_REL.split('/')), 'utf8')
-      .catch(() => null);
-    if (afterText) {
-      recordOwnRulesFileHash(archiveDir, afterText);
-    }
     if (before?.ready) {
       await noteOwnRulesWrite(archiveDir, before.sig).catch(() => {});
     }

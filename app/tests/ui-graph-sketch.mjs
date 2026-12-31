@@ -144,6 +144,37 @@ try {
     await o.close();
   });
 
+  await runner.check('While notes are read the Atlas says how far, and news does not begin it anew', async () => {
+    const o = await openHeld('atlas', { theme: 'proof', light: 'night', holdIframe: false, delayAtlasData: true });
+    let asked = 0;
+    o.page.on('request', r => { if (/\/api\/graph\?shape=atlas/.test(r.url())) asked++; });
+    await o.page.waitForSelector('.graph-frame', { state: 'attached' });
+    const read = (done, total) => o.page.evaluate(async ([d, t]) => {
+      const slot = document.getElementById('reading-files');
+      slot.hidden = !t;
+      slot.textContent = t ? d + ' of ' + t + ' notes' : '';
+      (await import('/ui/js/bus.js')).emit('search:reading', { active: Boolean(t), counted: true, done: d, total: t });
+    }, [done, total]);
+    await read(12, 90);
+    await o.page.waitForFunction(() => document.querySelector('.gv-name').textContent === '12 of 90 notes');
+    await o.page.evaluate(() => { document.querySelector('.graph-frame').dataset.first = 'yes'; });
+    asked = 0; // the first time is on its way
+    for (let i = 0; i < 3; i++) {
+      await o.page.evaluate(async () => (await import('/ui/js/bus.js')).emit('elsewhere', { changes: [{ kind: 'note-doc', id: 'x' }], own: false }));
+      await o.page.waitForTimeout(500); // each is taken in after 350 ms of quiet
+    }
+    must(await o.page.evaluate(() => document.querySelectorAll('.graph-frame').length === 1 && document.querySelector('.graph-frame').dataset.first === 'yes'), 'the Atlas was begun anew while it was on its way');
+    must(asked === 0, 'it was asked for ' + asked + ' more times');
+    await read(0, 0);
+    o.release();
+    await o.page.waitForFunction(() => document.getElementById('graph-host').dataset.state === 'ready');
+    await o.page.waitForFunction(() => getComputedStyle(document.querySelector('.graph-veil')).opacity === '0');
+    for (const end = Date.now() + 9000; !asked && Date.now() < end;) await o.page.waitForTimeout(100);
+    must(asked === 1, 'what came meanwhile is asked for once it stands, and once: ' + asked);
+    must(!o.errors.length, o.errors.join('; '));
+    await o.close();
+  });
+
   await runner.check('Atlas pencil lands match live Atlas places and names are readable immediately (<= 300 ms)', async () => {
     const o = await openHeld('atlas', { theme: 'mordant', light: 'day', holdIframe: true });
     await o.page.waitForSelector('.gv-sketch[data-graph=atlas] g[data-land]');
