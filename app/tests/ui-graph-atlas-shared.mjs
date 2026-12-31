@@ -272,9 +272,20 @@ try {
     });
     assert.ok(qBox, 'Quarry label must be clickable');
     await f.locator('#gl').click({ button: 'right', position: { x: qBox.x, y: qBox.y } });
-    await f.locator('#land-menu .lm-sw[data-hue="4"]').click();
+    const sw4 = f.locator('#land-menu .lm-sw[data-hue="4"]');
+    const pickedFamily = await sw4.getAttribute('data-family');
+    await sw4.click();
     await page.keyboard.press('Escape');
-    await waitInPage(page, async () => (await fetch('/api/state', { cache: 'no-store' }).then(r => r.json()))?.state?.atlas?.colours?.Quarry === 4, undefined, 'atlas Quarry colour persisted', 6000);
+    await waitInPage(
+      page,
+      async fam => {
+        const a = (await fetch('/api/state', { cache: 'no-store' }).then(r => r.json()))?.state?.atlas;
+        return a?.colourFamilies?.Quarry === fam && Number.isInteger(a?.colours?.Quarry);
+      },
+      pickedFamily,
+      'atlas Quarry colour persisted',
+      6000,
+    );
 
     const snap = () => f.evaluate(() => {
       const a = window.graph.atlas;
