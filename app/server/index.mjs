@@ -504,24 +504,6 @@ export async function startServer({
     noteArchiveOpening(resolvedArchiveDir).catch(() => {}),
   ]);
   const archiveIndex = retainArchiveIndex(resolvedArchiveDir, { watch: true });
-  let routes = null;
-  let routePlan = null;
-  try {
-    const [, loaded] = await Promise.all([
-      archiveIndex.warmStart({ watch: true }),
-      routesPromise,
-    ]);
-    if (useTwoTier) routePlan = loaded;
-    else routes = loaded;
-  } catch (err) {
-    releaseArchiveIndex(resolvedArchiveDir);
-    throw err;
-  }
-  attachArchiveEvents(resolvedArchiveDir);
-  const entryRules = await followEntryRules(resolvedArchiveDir, archiveIndex);
-  const noteRules = followNoteRules(resolvedArchiveDir, archiveIndex);
-  const folder = new AbortController();
-  archiveIndex.startFolderList(() => syncNoteIndex(resolvedArchiveDir, { signal: folder.signal }));
   const syncMonitor = startSyncMonitor(resolvedArchiveDir, {
     isBusy: () => archiveIndex.isColdIndexing(),
     onAutoMerged: async () => {
@@ -530,9 +512,26 @@ export async function startServer({
       }
     },
   });
-  if (syncMonitor && syncMonitor.readyPromise) {
-    await syncMonitor.readyPromise.catch(() => {});
+  let routes = null;
+  let routePlan = null;
+  try {
+    const [, loaded] = await Promise.all([
+      archiveIndex.warmStart({ watch: true }),
+      routesPromise,
+      syncMonitor && syncMonitor.readyPromise ? syncMonitor.readyPromise.catch(() => {}) : null,
+    ]);
+    if (useTwoTier) routePlan = loaded;
+    else routes = loaded;
+  } catch (err) {
+    await stopSyncMonitor(resolvedArchiveDir).catch(() => {});
+    releaseArchiveIndex(resolvedArchiveDir);
+    throw err;
   }
+  attachArchiveEvents(resolvedArchiveDir);
+  const entryRules = await followEntryRules(resolvedArchiveDir, archiveIndex);
+  const noteRules = followNoteRules(resolvedArchiveDir, archiveIndex);
+  const folder = new AbortController();
+  archiveIndex.startFolderList(() => syncNoteIndex(resolvedArchiveDir, { signal: folder.signal }));
   startHistoryScheduler(resolvedArchiveDir, { isBusy: () => archiveIndex.isColdIndexing() });
   let releasedIndex = false;
   let mendScheduler = null;

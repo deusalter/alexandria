@@ -1842,11 +1842,19 @@ export class ArchiveIndex extends EventEmitter {
     // Two parsers competing with the first page cost more than the work
     // they save. Give the archive a head start. A save still runs at once.
     const headStart = new Promise(resolve => {
+      let timer = null;
+      const done = () => {
+        if (timer) { clearTimeout(timer); timer = null; }
+        this.off('reading', check);
+        resolve();
+      };
       const check = () => {
         const notes = this._coldIndexing.notes;
         if (this.isColdIndexing() && !(notes && notes.indexedNotes * 3 >= notes.totalNotes)) return;
-        this.off('reading', check);
-        resolve();
+        if (!timer) {
+          timer = setTimeout(done, 400);
+          if (typeof timer.unref === 'function') timer.unref();
+        }
       };
       this.on('reading', check);
       this.waitForColdIndex().then(check);
@@ -2437,7 +2445,7 @@ export class ArchiveIndex extends EventEmitter {
           .finally(() => {
             this._warmReconciling = false;
           });
-      }, 1500);
+      }, 4000);
       if (typeof this._warmBgTimer.unref === 'function') {
         this._warmBgTimer.unref();
       }
