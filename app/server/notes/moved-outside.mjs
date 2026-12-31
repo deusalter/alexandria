@@ -81,16 +81,21 @@ function saysMuch(buf) {
 const restOf = (said) => { const its = said.split(' '), stamp = its.slice(0, 5).join(' '); return { size: Number(its[0]), stamp, ...(its[5] ? { hash: its[5] } : {}) }; };
 
 /** Every file and folder among the notes. Agents can be given any of them by its name, not only those the index knows. */
-export async function filesOf(archiveDir) {
+export async function filesOf(archiveDir, meta = null) {
   const names = [];
   const folders = [];
+  let sawIcloud = false;
   const walk = async (dir, rel) => {
     const entries = await fs.readdir(dir, { withFileTypes: true }).catch((e) => {
       if (e.code === 'ENOENT') return [];
       throw e;
     });
     await Promise.all(entries.map(async (e) => {
-      if (e.name.startsWith('.') || (e.isFile() && isSyncTempFile(e.name))) return;
+      if (e.name.startsWith('.')) {
+        if (e.name.endsWith('.icloud')) sawIcloud = true;
+        return;
+      }
+      if (e.isFile() && isSyncTempFile(e.name)) return;
       const its = rel ? `${rel}/${e.name}` : e.name;
       if (e.isFile()) names.push(its);
       if (!e.isDirectory()) return;
@@ -99,16 +104,34 @@ export async function filesOf(archiveDir) {
     }));
   };
   await walk(safeResolve(archiveDir, 'memory', 'notes'), '');
+  if (meta) meta.sawIcloud = sawIcloud;
   return { names: names.sort(), folders: folders.sort() };
+}
+
+let lastNotesWalk = null;
+
+/** Return and clear the fresh `memory/notes/` walk produced by `notesNow(archiveDir)` in this check, if clean. */
+export function takeRecentNotesWalk(archiveDir) {
+  if (!lastNotesWalk) return null;
+  const base = path.resolve(archiveDir);
+  const hit = lastNotesWalk;
+  lastNotesWalk = null;
+  if (hit.base !== base || Date.now() - hit.at > 2000) return null;
+  return hit;
 }
 
 /** What the rules about notes are learnt from, as it is now: another word when a note came, went, was written in, has another name, or that of another. Null without such rules. */
 export async function notesNow(archiveDir) {
   const rules = await readPrivacyDoc(archiveDir);
   if (!isAbout(rules)) return null;
-  const all = await filesOf(archiveDir);
-  const stamps = await readStamps(archiveDir, all.names);
+  const meta = { sawIcloud: false };
+  const all = await filesOf(archiveDir, meta);
+  const fileStats = new Map();
+  const stamps = await readStamps(archiveDir, all.names, fileStats);
   if (stamps.size !== all.names.length || stampsOf(archiveDir, all.folders).size !== all.folders.length) throw new Error('The notes are still being read.');
+  lastNotesWalk = meta.sawIcloud
+    ? null
+    : { base: path.resolve(archiveDir), at: Date.now(), folders: all.folders, files: all.names, fileStats };
   return hash(JSON.stringify([saidBy(rules), all, [...stamps.values()]]));
 }
 
@@ -117,21 +140,24 @@ export function noteFileIds(archiveDir, names) {
   return new Map([...stampsOf(archiveDir, names)].map(([rel, stamp]) => [rel, fileOf(stamp)]));
 }
 
-async function readStamps(archiveDir, names) {
+async function readStamps(archiveDir, names, fileStats = null) {
   const out = new Map();
   for (let i = 0; i < names.length; i += 128) {
     if (i) await nextTurn();
-    stampsOf(archiveDir, names.slice(i, i + 128), out);
+    stampsOf(archiveDir, names.slice(i, i + 128), out, fileStats);
   }
   return out;
 }
 
-function stampsOf(archiveDir, names, out = new Map()) {
+function stampsOf(archiveDir, names, out = new Map(), fileStats = null) {
   const top = safeResolve(archiveDir, 'memory', 'notes');
   for (const rel of names) {
     let st = null;
     try { st = statSync(path.join(top, rel), { throwIfNoEntry: false, ...EXACT }); } catch { /* held by another program: not as it was */ }
-    if (st) out.set(rel, stampOf(st));
+    if (st) {
+      out.set(rel, stampOf(st));
+      if (fileStats) fileStats.set(rel, { size: Number(st.size), blocks: Number(st.blocks ?? 0), mtimeMs: Number(st.mtimeMs) });
+    }
   }
   return out;
 }
@@ -158,8 +184,19 @@ async function readPrints(archiveDir) {
   if (rest) for (const rel of Object.keys(rest)) if (typeof rest[rel] !== 'string') delete rest[rel];
   const dirs = is(raw.dirs) ? Object.fromEntries(Object.entries(raw.dirs).filter(([, x]) => typeof x === 'string')) : {};
   const away = new Map(Object.entries(is(raw.away) ? raw.away : {}).filter(([, size]) => Number.isFinite(size)));
+  const copies = Array.isArray(raw.copies)
+    ? raw.copies
+      .filter((c) => is(c) && typeof c.from === 'string' && c.from && typeof c.to === 'string' && c.to)
+      .map((c) => ({
+        from: c.from,
+        to: c.to,
+        open: is(c.open)
+          ? Object.fromEntries(Object.entries(c.open).filter(([, h]) => typeof h === 'string' && h))
+          : {},
+      }))
+    : [];
   if (raw.seen.length > 2000) await nextTurn();
-  return { ...raw, words, rest, dirs, away, files: prints(raw.files), open: prints(raw.open), seen: paths(raw.seen), folders: paths(raw.folders), was: waysOf(raw.was), foldersWas: waysOf(raw.foldersWas) };
+  return { ...raw, words, rest, dirs, away, copies, files: prints(raw.files), open: prints(raw.open), seen: paths(raw.seen), folders: paths(raw.folders), was: waysOf(raw.was), foldersWas: waysOf(raw.foldersWas) };
 }
 
 /** What is written there, or null when nothing is, or no JSON. Another program may hold the file for a moment: then it is not known, which is not the same as nothing. */
@@ -177,9 +214,9 @@ async function readCache(archiveDir) {
 
 const isStep = (x) => Array.isArray(x) && typeof x[0] === 'string' && Number.isFinite(x[1]);
 const waysOf = (raw) => new Map(Object.entries(raw || {}).map(([rel, to]) => [low(rel), { rel, to: Array.isArray(to) ? to.filter(isStep) : [] }]).filter(([, { to }]) => to.length));
-const asJson = ({ files, open, rest, words, seen, folders, was, foldersWas, rules, dirs, away }) => {
+const asJson = ({ files, open, rest, words, seen, folders, was, foldersWas, rules, dirs, away, copies }) => {
   const plain = (ways) => Object.fromEntries([...ways.values()].map(({ rel, to }) => [rel, to]));
-  return { files, open, rest, words: Object.fromEntries(words), seen, folders, was: plain(was), foldersWas: plain(foldersWas), rules, dirs, away: Object.fromEntries(away) };
+  return { files, open, rest, words: Object.fromEntries(words), seen, folders, was: plain(was), foldersWas: plain(foldersWas), rules, dirs, away: Object.fromEntries(away), ...(copies?.length ? { copies } : {}) };
 };
 /** What the rules say about notes, in one word. Those about books, drafts or days change nothing here. */
 const saidBy = (rules) => hash(JSON.stringify([rules.items, rules.allow].map((list) => list.map((x) => x.ref).filter((ref) => ref.startsWith(NOTE) || ref.startsWith(FOLDER) || SCOPES.includes(ref)))));
@@ -366,12 +403,135 @@ function followed(rules, come, { names, folders }, prints, { keepOld = false, cl
     }
   }
 
+  // Split copy-then-delete renames: when a closed folder was copied to a new name first
+  // (closing the copy while keeping the original and its opened notes untouched) and the
+  // original folder is now gone, carry its rules along to the single surviving copy and
+  // never leave stale allow rules behind under the removed folder name.
+  const priorCopies = Array.isArray(prints.copies) ? prints.copies : [];
+  if (goneFolders.length && priorCopies.length) {
+    const nameByLow = new Map(names.map((r) => [low(r), r]));
+    const dirByLow = new Map(folders.map((d) => [low(d), d]));
+    const comeByLow = new Map(come.map((c) => [low(c.rel), c.print]));
+    const openByLow = new Map(Object.entries(prints.open || {}).map(([r, p]) => [low(r), p]));
+    const fileByLow = new Map(Object.entries(prints.files || {}).map(([r, p]) => [low(r), p]));
+    const closedByLow = new Map(closed ? [...closed.entries()].map(([r, p]) => [low(r), p]) : []);
+    const printNow = (rel) => {
+      const k = low(rel);
+      return closedByLow.get(k) || comeByLow.get(k) || fileByLow.get(k) || openByLow.get(k) || null;
+    };
+    const isUnder = (ref, folder) => {
+      const p = /^note(?:-folder)?:(.*)$/s.exec(low(ref))?.[1];
+      const f = low(folder);
+      return p === f || Boolean(p?.startsWith(`${f}/`));
+    };
+    const movedFromSet = new Set([...moves.values()].map(([from]) => low(from)));
+    for (const folder of goneFolders) {
+      if (movedFromSet.has(low(folder))) continue;
+      const surviving = [];
+      const seenTo = new Set();
+      for (const c of priorCopies) {
+        if (low(c.from) !== low(folder) || !dirs.has(low(c.to))) continue;
+        const k = low(c.to);
+        if (seenTo.has(k)) continue;
+        seenTo.add(k);
+        surviving.push(c);
+      }
+      if (!surviving.length) continue;
+
+      const folderAllows = next.allow.filter((x) => isUnder(x.ref, folder));
+      const remainingAllow = folderAllows.length
+        ? next.allow.filter((x) => !isUnder(x.ref, folder))
+        : next.allow;
+
+      if (surviving.length === 1) {
+        const copy = surviving[0];
+        const to = dirByLow.get(low(copy.to)) || copy.to;
+        const movedItems = movedRules(
+          { items: next.items, allow: [] },
+          folder,
+          to,
+          true,
+          stays(FOLDER, folder, folders),
+          { keepOld: true }
+        );
+        next = { ...next, items: movedItems.items, allow: remainingAllow };
+        moves.set(`${folder}\n${to}`, [folder, to]);
+
+        const toParent = to.includes('/') ? to.slice(0, to.lastIndexOf('/')) : '';
+        const toParentOpen = !toParent || agentAccess(next)(toParent, { isFolder: true }).allowed;
+        if (toParentOpen && folderAllows.length) {
+          const folderShutHashes = new Set(
+            shut
+              .filter((r) => low(r).startsWith(`${low(folder)}/`))
+              .map((r) => prints.files[r]?.hash)
+              .filter(Boolean)
+          );
+          const addedAllow = [];
+          const existingAllowRefs = new Set(next.allow.map((x) => low(x.ref)));
+          for (const rule of folderAllows) {
+            if (rule.ref.startsWith(NOTE)) {
+              const oldRel = rule.ref.slice(NOTE.length);
+              const rest = after(oldRel, folder).join('/');
+              const actualNewRel = nameByLow.get(low(`${to}/${rest}`));
+              if (!actualNewRel) continue;
+              const cur = printNow(actualNewRel);
+              const expected = new Set([openByLow.get(low(oldRel))?.hash, copy.open?.[low(rest)]].filter(Boolean));
+              if (!cur?.hash || !expected.size || !expected.has(cur.hash) || folderShutHashes.has(cur.hash)) continue;
+              const newRef = NOTE + actualNewRel;
+              if (!existingAllowRefs.has(low(newRef))) {
+                addedAllow.push({ ...rule, ref: newRef, label: actualNewRel });
+                existingAllowRefs.add(low(newRef));
+              }
+            } else if (rule.ref.startsWith(FOLDER)) {
+              const oldSub = rule.ref.slice(FOLDER.length);
+              if (low(oldSub) === low(folder)) continue;
+              const rest = after(oldSub, folder).join('/');
+              const actualNewSub = dirByLow.get(low(`${to}/${rest}`));
+              if (!actualNewSub) continue;
+              const subPrefix = `${low(actualNewSub)}/`;
+              const subFiles = names.filter((r) => low(r).startsWith(subPrefix));
+              const subClean = subFiles.every((r) => {
+                const cur = printNow(r);
+                if (!cur?.hash) return false;
+                if (folderShutHashes.has(cur.hash)) return false;
+                const relInFolder = after(r, to).join('/');
+                const oldFileRel = `${folder}/${relInFolder}`;
+                const expected = new Set([openByLow.get(low(oldFileRel))?.hash, copy.open?.[low(relInFolder)]].filter(Boolean));
+                if (expected.has(cur.hash)) return true;
+                return !prints.words.has(wordsOf(cur));
+              });
+              if (!subClean) continue;
+              const newRef = FOLDER + actualNewSub;
+              if (!existingAllowRefs.has(low(newRef))) {
+                addedAllow.push({ ...rule, ref: newRef, label: actualNewSub });
+                existingAllowRefs.add(low(newRef));
+              }
+            }
+          }
+          if (addedAllow.length) {
+            next = { ...next, allow: [...next.allow, ...addedAllow] };
+          }
+        }
+      } else if (folderAllows.length) {
+        // Multiple surviving copies: drop stale allow rules under the removed folder while keeping copies closed.
+        next = { ...next, allow: remainingAllow };
+      }
+    }
+  }
+
   // Copied or out-of-order renamed closed folders whose original folder is still on disk:
   // when a brand-new folder arrives holding a copy of a closed folder's note, close it too
-  // while keeping the original folder's rule intact.
+  // while keeping the original folder's rules and any explicit exceptions on it untouched.
+  const trackedCopies = new Map();
+  for (const c of priorCopies) {
+    if (dirs.has(low(c.from)) && dirs.has(low(c.to))) {
+      trackedCopies.set(`${low(c.from)}\n${low(c.to)}`, c);
+    }
+  }
   const presentFolders = foldersIn(rules).filter((folder) => dirs.has(low(folder)))
     .sort((a, b) => a.length - b.length);
   if (presentFolders.length) {
+    const copied = new Set();
     const presentNotes = new Map();
     const pushPrint = (rel, print) => {
       if (!print || !speaks(print) || print.common) return;
@@ -389,10 +549,32 @@ function followed(rules, come, { names, folders }, prints, { keepOld = false, cl
           for (const folder of its) {
             const to = folderNow(folder, from, rel);
             if (!to || !dirs.has(low(to)) || dirsBefore.has(low(to)) || low(to) === low(folder)) continue;
-            if (moves.has(`${folder}\n${to}`)) continue;
-            moves.set(`${folder}\n${to}`, [folder, to]);
-            const moved = movedRules(next, folder, to, true, true, { keepOld });
-            if (moved.items !== next.items) next = { ...next, ...closedWhereItIs(moved, folder, to) };
+            const pairKey = `${folder}\n${to}`;
+            if (moves.has(pairKey) || copied.has(pairKey)) continue;
+            copied.add(pairKey);
+            const moved = movedRules({ items: next.items, allow: [] }, folder, to, true, true, { keepOld });
+            if (moved.items !== next.items) {
+              const toLow = low(to);
+              const allow = next.allow.filter((x) => {
+                const p = /^note(?:-folder)?:(.*)$/s.exec(low(x.ref))?.[1];
+                return p !== toLow && !p?.startsWith(`${toLow}/`);
+              });
+              next = { ...next, items: moved.items, allow };
+              const openMap = {};
+              const folderPrefix = `${low(folder)}/`;
+              for (const [openRel, openPrint] of Object.entries(prints.open || {})) {
+                if (low(openRel).startsWith(folderPrefix) && openPrint?.hash) {
+                  openMap[low(after(openRel, folder).join('/'))] = openPrint.hash;
+                }
+              }
+              for (const [fileRel, filePrint] of Object.entries(prints.files || {})) {
+                if (low(fileRel).startsWith(folderPrefix) && filePrint?.hash && before(fileRel).allowed) {
+                  const subKey = low(after(fileRel, folder).join('/'));
+                  if (!openMap[subKey]) openMap[subKey] = filePrint.hash;
+                }
+              }
+              trackedCopies.set(`${low(folder)}\n${toLow}`, { from: folder, to, open: openMap });
+            }
           }
         }
       }
@@ -428,7 +610,7 @@ function followed(rules, come, { names, folders }, prints, { keepOld = false, cl
   const lostDirs = new Set(lost.map((from) => path.posix.dirname(from)));
   const lostNames = new Set(lost.map((from) => path.posix.basename(from)));
   for (const rel of unknown) if (lostDirs.has(path.posix.dirname(rel)) || lostNames.has(path.posix.basename(rel))) mark(rel, null);
-  return { next, found, opened, moves: [...moves.values()] };
+  return { next, found, opened, moves: [...moves.values()], copies: [...trackedCopies.values()] };
 }
 
 /**
@@ -685,6 +867,7 @@ export async function learnNoteRules(archiveDir) {
     let opened = new Set();
     let come = [];
     let moves = [];
+    let copies = [];
     const unread = new Set();
     if (prints) {
       const seen = new Set(prints.seen);
@@ -714,7 +897,7 @@ export async function learnNoteRules(archiveDir) {
         return print && !(was?.hash && same(was, print)) && { rel, print, isNew, isPrivate: places.has(rel) || awayFiles.has(fileOf(print.stamp)), was: isNew ? wasCalled(print) : '' };
       })).filter(Boolean);
       const keepOld = foldersIn(rules).length > 0 && (await isSharedArchive(archiveDir));
-      ({ next, found, opened, moves } = followed(rules, come, all, { ...prints, words }, { keepOld, closed }));
+      ({ next, found, opened, moves, copies } = followed(rules, come, all, { ...prints, words }, { keepOld, closed }));
     }
     if (unread.size || ![...held.values()].every(Boolean)) return false;
     next = withoutHidden(next);
@@ -734,10 +917,17 @@ export async function learnNoteRules(archiveDir) {
       if (!named.has(low(rel)) && isShut(rel) && !found.has(rel)) files[rel] = asPrivate(print);
     }
     const own = new Set(next.allow.map((x) => low(x.ref)));
+    const closedFolderPrefixes = foldersIn(next).map((f) => `${low(f)}/`);
+    const openedSubfolderPrefixes = next.allow
+      .filter((x) => x.ref.startsWith(FOLDER))
+      .map((x) => low(x.ref.slice(FOLDER.length)))
+      .filter((f) => closedFolderPrefixes.some((p) => f.startsWith(p)))
+      .map((f) => `${f}/`);
+    const isInOpenedSub = (rel) => openedSubfolderPrefixes.length > 0 && openedSubfolderPrefixes.some((p) => low(rel).startsWith(p));
     const others = [];
     await each(all.names, async (rel) => {
       const wasShut = !!prints?.files[rel];
-      if (!isShut(rel) && !wasShut && !prints?.open[rel] && !opened.has(rel) && !own.has(low(NOTE + rel))) return others.push(rel);
+      if (!isShut(rel) && !wasShut && !prints?.open[rel] && !opened.has(rel) && !own.has(low(NOTE + rel)) && !isInOpenedSub(rel)) return others.push(rel);
       // Moved in the middle of this look, what it held is still what it is known by.
       const print = await read(rel) || known.get(rel);
       if (!print?.hash) return;
@@ -796,7 +986,7 @@ export async function learnNoteRules(archiveDir) {
     const dirsNow = Object.fromEntries([...Object.entries(prints?.dirs || {}).filter(([file]) => !dirsAt.has(file)), ...dirsAt].filter(([, rel]) => withRule.has(low(rel))));
     // A later reading must start from the last completed set.
     if (![...held.values()].every(Boolean)) return false;
-    const now = asJson({ files, open, rest, words, seen: all.names, folders: all.folders, was, foldersWas, rules: saidBy(next), dirs: dirsNow, away });
+    const now = asJson({ files, open, rest, words, seen: all.names, folders: all.folders, was, foldersWas, rules: saidBy(next), dirs: dirsNow, away, copies });
     if (!prints || JSON.stringify(now) !== before) await atomicWriteJson(cache, now);
     return true;
   });

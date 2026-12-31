@@ -162,6 +162,18 @@ await check('a conversation about the open entry of that day goes on', async (di
   assert.deepEqual(seen.excluded, []);
 });
 
+await check('words that both entries of a day have do not tell which was meant', async (dir) => {
+  const SAME = 'I went to bed far too late again and slept badly.';
+  await put(dir, '2026-12-01-ferry', `${SAME} ${FERRY}`);
+  const { thread } = await say(dir, 'Something at the harbour, perhaps.', { prompt: 'What did the ferryman mean?', anchor: { ref: DAY, quote: SAME } });
+  await put(dir, '2026-12-01-bread', `${SAME} ${BREAD}`);
+  await setExclusion(dir, await idOf(dir, '2026-12-01-ferry'));
+  const sent = [];
+  await say(dir, 'Yes.', { threadId: thread.id, prompt: 'Go on.', runner: async ({ prompt, onDelta }) => { sent.push(prompt); onDelta('Yes.'); } }).catch(() => {});
+  assert.ok(!sent.join().includes('ferryman'), 'the question');
+  assert.ok(!sent.join().includes('at the harbour, perhaps'), 'nor its answer');
+});
+
 await check('an earlier answer that has words of a private entry without an id in it is not sent again', async (dir) => {
   await put(dir, '2026-12-01-ferry', FERRY);
   const { thread, turn } = await say(dir, `You wrote: "${FERRY}"`, { prompt: 'What was that evening like?', anchor: null });
