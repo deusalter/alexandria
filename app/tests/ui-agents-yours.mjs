@@ -145,7 +145,7 @@ try {
       { id: 'antigravity', installed: true, signedIn: true, version: '1.6.4' },
     ];
     await open('settings/agents');
-    await page.waitForSelector('.set-agent:not([hidden])');
+    await page.waitForSelector('.set-lines[data-probed="true"] .set-agent:not([hidden])');
     const firstVisit = await page.locator('.set-agent:not([hidden])').evaluateAll((els) => els.map((el) => el.dataset.agent));
     assert.deepEqual(firstVisit, ['claude', 'antigravity'], 'taken agent + newly installed agent offered once');
     assert.equal(await page.getByRole('button', { name: 'Add another' }).isVisible(), true);
@@ -154,7 +154,7 @@ try {
     await open('library');
     await page.waitForSelector('.lib-title, .shelf');
     await open('settings/agents');
-    await page.waitForSelector('.set-agent:not([hidden])');
+    await page.waitForSelector('.set-lines[data-probed="true"] .set-agent:not([hidden])');
     const secondVisit = await page.locator('.set-agent:not([hidden])').evaluateAll((els) => els.map((el) => el.dataset.agent));
     assert.deepEqual(secondVisit, ['claude'], 'newly installed agent is offered only once');
 
@@ -285,7 +285,7 @@ try {
       window.AX?.store?.set('agents.seen', ['claude']);
     });
     await page.evaluate(() => window.AX.go('#settings/agents'));
-    await page.waitForSelector('.set-agent[data-agent="claude"]:not([hidden])');
+    await page.waitForSelector('.set-lines[data-probed="true"] .set-agent[data-agent="claude"]:not([hidden])');
     assert.equal(await page.locator('.set-agent[data-agent="codex"]').isHidden(), true);
     assert.equal(refreshHeaders.at(-1), '1', 'first open sends X-Alexandria-Refresh: 1');
 
