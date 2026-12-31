@@ -436,7 +436,7 @@ try {
     await page.keyboard.press('Escape');
     await page.waitForSelector('.dl-leaf', { state: 'detached' });
 
-    // Full two-page spread at 1280x800 (outer margin < 190px): unchosen Ask falls back cleanly to the facing page, never covering the left page being read.
+    // Full two-page spread at 1280x800 (outer margin < 190px): unchosen Ask makes room beside the page instead of covering prose.
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.waitForTimeout(200);
     await page.evaluate(() => getSelection().removeAllRanges());
@@ -446,16 +446,15 @@ try {
       const el = document.querySelector('.dl-leaf');
       const lr = el.getBoundingClientRect();
       const col = document.querySelector('.book .column').getBoundingClientRect();
-      const mid = col.left + col.width / 2;
-      const leftText = [...document.querySelectorAll('.book .column [data-block]')]
+      const allText = [...document.querySelectorAll('.book .column [data-block]')]
         .flatMap((b) => [...b.getClientRects()])
-        .filter((r) => r.width > 12 && r.height > 8 && r.right > col.left + 1 && r.left < mid - 1 && r.top >= col.top && r.bottom <= col.bottom);
-      const coversLeft = leftText.some((r) => lr.left < r.right - 1 && lr.right > r.left + 1 && lr.top < r.bottom - 1 && lr.bottom > r.top + 1);
-      return { side: el.dataset.side, narrow: el.classList.contains('is-narrow'), coversLeft, width: Math.round(lr.width) };
+        .filter((r) => r.width > 12 && r.height > 8 && r.right > col.left + 1 && r.left < col.right - 1 && r.top >= col.top && r.bottom <= col.bottom);
+      const coversAny = allText.some((r) => lr.left < r.right - 1 && lr.right > r.left + 1 && lr.top < r.bottom - 1 && lr.bottom > r.top + 1);
+      return { side: el.dataset.side, narrow: el.classList.contains('is-narrow'), coversAny, width: Math.round(lr.width) };
     });
-    assert.equal(fullSpread1280.side, 'facing', '1280x800 full spread with <190px margin must fall back to facing page: ' + JSON.stringify(fullSpread1280));
-    assert.equal(fullSpread1280.narrow, false, '1280x800 facing-page Ask must use full width, not narrow margin form: ' + JSON.stringify(fullSpread1280));
-    assert.equal(fullSpread1280.coversLeft, false, '1280x800 facing-page Ask must never cover the left page being read: ' + JSON.stringify(fullSpread1280));
+    assert.equal(fullSpread1280.side, 'margin', '1280x800 full spread with <190px margin must make room beside the page for unchosen Ask: ' + JSON.stringify(fullSpread1280));
+    assert.equal(fullSpread1280.narrow, false, '1280x800 unchosen Ask beside the page must use full width, not narrow margin form: ' + JSON.stringify(fullSpread1280));
+    assert.equal(fullSpread1280.coversAny, false, '1280x800 unchosen Ask must never cover any prose on the page: ' + JSON.stringify(fullSpread1280));
     await page.keyboard.press('Escape');
     await page.waitForSelector('.dl-leaf', { state: 'detached' });
 
