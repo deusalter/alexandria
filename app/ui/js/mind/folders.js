@@ -1288,7 +1288,9 @@ export function column(P) {
     if (!P.page.isConnected) return;
     list.scrollTop = 0;
     updateWindows({ force: true });
-    if (focusFirst) {
+    if (moving && !movingFocusDest) {
+      top.querySelector('.nc-top-move button')?.focus({ preventScroll: true });
+    } else if (focusFirst) {
       if (flatIndex.length) focusLogical(flatIndex[0]);
       else way.querySelector('.nc-here')?.focus({ preventScroll: true });
     } else if (P.col.contains(document.activeElement) || document.activeElement === document.body) {
