@@ -244,8 +244,10 @@ export function shelve(page, shelf, app, ctx, held, label, more, { indexHost = p
     const id = activeId(), w = byId.get(id);
     return { id, ids: order, more: w ? more(w) : '' };
   });
+  // The first arrow after you come takes the keyboard to the shelf; one pressed in a panel or on a button leaves it there.
   const focusShelf = () => {
-    if (shelf.isConnected && document.activeElement !== shelf) shelf.focus({ preventScroll: true });
+    const at = document.activeElement;
+    if (shelf.isConnected && (!at || at === document.body || at.id === 'main')) shelf.focus({ preventScroll: true });
   };
   const keyNav = fn => () => { focusShelf(); fn(); };
   const move = id => { if (!id) return; if (ctx.moveCursor) ctx.moveCursor(id); else ctx.select(id); };

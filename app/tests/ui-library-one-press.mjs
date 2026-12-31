@@ -794,7 +794,7 @@ try {
           const rg = document.createRange();
           const tn = link.firstChild;
           if (tn && tn.nodeType === 3) {
-            for (const m of tn.data.matchAll(/\S+/g)) {
+            for (const m of tn.data.matchAll(/[^\s-]+/g)) {
               rg.setStart(tn, m.index);
               rg.setEnd(tn, m.index + m[0].length);
               const rects = [...rg.getClientRects()].filter(q => q.width > 0.5);
@@ -806,9 +806,11 @@ try {
       };
       const emma = await measureTitle('Emma');
       const frank = await measureTitle('Frankenstein');
+      const hyphen = await measureTitle('The Counter-Revolution');
       const long = await measureTitle(LONG143);
       assert.ok(emma.fs >= (w === 1920 ? 38 : 34), `Habitus ${w} short title must stay large: ${JSON.stringify(emma)}`);
       assert.equal(frank.brokeWord, '', `Habitus ${w} single word must not break mid-word: ${JSON.stringify(frank)}`);
+      assert.ok(hyphen.fs >= emma.fs * .8 && !hyphen.brokeWord, `Habitus ${w}: a title with a hyphen stays large, on two lines or three: ${JSON.stringify({ hyphen, emma })}`);
       assert.ok(long.fs <= (w === 1920 ? 22 : 18) && long.readTop < (w === 1920 ? 480 : 420), `Habitus ${w} 143-char title must stay compact: ${JSON.stringify(long)}`);
       assert.equal(long.brokeWord, '', `Habitus ${w} 143-char title must not break mid-word: ${JSON.stringify(long)}`);
     }
@@ -838,6 +840,7 @@ try {
         };
       });
       assert.deepEqual(after, { active: true, fv: true, outline: 'solid' }, `${theme}: first arrow press must focus shelf and show ring at once`);
+      const button = p4.locator('.lib-flap-open').first(); if (await button.isVisible()) { await button.focus(); await p4.keyboard.press('ArrowRight'); await p4.waitForTimeout(150); assert.equal(await p4.evaluate(() => document.activeElement?.matches('.page.library .shelf')), false, `${theme}: an arrow pressed on Read does not take the keyboard to the shelf`); }
     }
     await p4.close();
   });

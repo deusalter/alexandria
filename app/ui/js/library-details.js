@@ -51,13 +51,15 @@ const lightCloth = c => {
   return (.3 * (n >> 16 & 255) + .59 * (n >> 8 & 255) + .11 * (n & 255)) > 142;
 };
 
+// A word with a hyphen may go on in the next line after it: what must stay whole is each part.
+const WHOLE = /[^\s\-\u2010\u2012-\u2015/]+[\-\u2010\u2012-\u2015/]*|[\-\u2010\u2012-\u2015/]+/gu;
 function hasSplitWord(h2) {
   const cs = getComputedStyle(h2);
   const lh = parseFloat(cs.lineHeight) || (parseFloat(cs.fontSize) || 20) * 1.2;
   const rg = document.createRange();
   const tw = document.createTreeWalker(h2, NodeFilter.SHOW_TEXT);
   for (let tn; (tn = tw.nextNode());) {
-    for (const m of tn.data.matchAll(/\S+/g)) {
+    for (const m of tn.data.matchAll(WHOLE)) {
       rg.setStart(tn, m.index);
       rg.setEnd(tn, m.index + m[0].length);
       const rects = [...rg.getClientRects()].filter(q => q.width > 0.5);
@@ -80,7 +82,7 @@ function fitFlapTitle(root) {
   const rootCs = getComputedStyle(document.documentElement);
   const minFs = Math.max(15, parseFloat(rootCs.getPropertyValue('--t-2')) || 15);
   if (fs <= minFs) return;
-  const words = text.split(/\s+/).filter(Boolean);
+  const words = text.match(WHOLE) || [];
   const pen = fitFlapTitle.pen || (fitFlapTitle.pen = document.createElement('canvas').getContext('2d'));
   pen.font = `${cs.fontStyle} ${cs.fontWeight} ${fs}px ${cs.fontFamily}`;
   if ('letterSpacing' in pen) pen.letterSpacing = cs.letterSpacing || '0px';
