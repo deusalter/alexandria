@@ -152,7 +152,7 @@ export function makeDrawerNotes(o) {
     if (loaded && total === 0) {
       const blocks = [h('div', { class: 'pp-bring-box' },
         h('button', { type: 'button', class: 'pp-bring-act', onclick: () => o.newNote?.() }, 'New note'),
-        o.bringNotes ? h('a', { class: 'pp-bring-act', href: o.bringNotes, draggable: 'false' }, 'Bring in') : null)];
+        o.bringNotes ? h('a', { class: 'pp-bring-act', href: o.bringNotes }, 'Bring in') : null)];
       if (folders.length > 0) {
         blocks.push(h('div', { class: 'pp-notes-sec' }, 'Folders in your archive'));
         for (const f of folders.slice(0, foldersLimit)) {

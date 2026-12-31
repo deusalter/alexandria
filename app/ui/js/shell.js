@@ -83,7 +83,6 @@ function drawHead({ light = false } = {}) {
       href: '#morning',
       class: 'rail-morning',
       'aria-label': 'Morning',
-      draggable: 'false',
       onclick: e => { if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return; e.preventDefault(); go('#morning'); },
     }, 'Morning'),
     ...PLACES.map(p => h('a', {
@@ -91,7 +90,6 @@ function drawHead({ light = false } = {}) {
       class: 'place' + (p.id === FOUND ? ' apart' : ''),
       ...keyed(p.key, p.name),
       'aria-label': p.name,
-      draggable: 'false',
       onclick: e => { if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return; e.preventDefault(); goPlace(p.id); },
     }, p.name)),
   );

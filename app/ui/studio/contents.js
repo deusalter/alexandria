@@ -20,7 +20,7 @@ export function makeContents(o) {
   const hasTool = { versions: false, people: false, days: false };
   const field = (cls, name, more = {}) => h('input', { type: 'text', class: 'pp-field ' + cls, placeholder: name, autocomplete: 'off', ...more });
   const titled = () => o.meta().title === UNTITLED ? '' : o.meta().title;
-  const titleLink = h('a', { class: 'pp-book-home', href: o.home || '#studio', draggable: 'false' }, o.meta().title || UNTITLED);
+  const titleLink = h('a', { class: 'pp-book-home', href: o.home || '#studio' }, o.meta().title || UNTITLED);
   const switchBtn = h('button', { type: 'button', class: 'pp-book-switch', 'aria-label': 'Switch project', 'aria-expanded': 'false', 'aria-haspopup': 'listbox', onclick: () => setSwitching(!switching) }, chevron(true));
   const title = field('pp-book', 'Title of the manuscript', { placeholder: UNTITLED, 'aria-label': 'Title of the manuscript', onchange: () => { const t = title.value.trim(), now = () => { title.value = titled(); }; if (!t) now(); else if (t !== o.meta().title) draft.patch({ title: t }).catch(() => { if (title.value.trim() === t) now(); o.say('The title could not be saved.'); }); } });
   const unkept = () => { later(); o.say('The number could not be saved.'); };
@@ -74,7 +74,7 @@ export function makeContents(o) {
   const notes = makeDrawerNotes({ api: o.api, msId: o.msId, num: o.num, say: o.say, openNote: o.openNote, newNote: o.newNote, bringNotes: o.bringNotes, isOpen: () => open, onCount: (n) => { notesTabCount.textContent = n > 0 ? o.num(n) : ''; notesTabCount.hidden = n <= 0; } });
   const footBtns = {
     sources: h('button', { type: 'button', onclick: () => o.openTool?.('sources') }, 'Sources'),
-    questions: h('a', { href: '#questions/' + encodeURIComponent(o.msId || ''), draggable: 'false' }, 'Questions'),
+    questions: h('a', { href: '#questions/' + encodeURIComponent(o.msId || '') }, 'Questions'),
     export: h('button', { type: 'button', onclick: () => o.openTool?.('export') }, 'Export'),
     versions: h('button', { type: 'button', hidden: true, onclick: () => o.openTool?.('versions') }, 'Versions'),
     people: h('button', { type: 'button', hidden: true, onclick: () => o.openTool?.('people') }, 'People'),
@@ -118,7 +118,7 @@ export function makeContents(o) {
       const current = m.id === curId, w = current ? o.total() : Number(m.words || 0);
       return h('button', { type: 'button', role: 'option', class: 'pp-proj-row' + (current ? ' here' : ''), 'aria-selected': String(current), onclick: () => { setSwitching(false); if (!current) o.openProject?.(m.id); } }, h('span', { class: 'pp-proj-name' }, m.title || UNTITLED), h('span', { class: 'pp-w' }, w ? o.num(w) : ''));
     });
-    switcher.replaceChildren(...items, h('div', { class: 'pp-proj-acts' }, h('button', { type: 'button', onclick: () => { setSwitching(false); o.newProject?.(); } }, 'New project'), o.bringDraft ? h('a', { href: o.bringDraft, draggable: 'false', onclick: () => setSwitching(false) }, 'Bring in') : null));
+    switcher.replaceChildren(...items, h('div', { class: 'pp-proj-acts' }, h('button', { type: 'button', onclick: () => { setSwitching(false); o.newProject?.(); } }, 'New project'), o.bringDraft ? h('a', { href: o.bringDraft, onclick: () => setSwitching(false) }, 'Bring in') : null));
   }
   function setSwitching(yes) { switching = yes; switcher.hidden = !yes; switchBtn.setAttribute('aria-expanded', String(yes)); switchBtn.classList.toggle('is-open', yes); if (yes) { setBookEdit(false); renderSwitcher(); } }
   function setTab(next, focus = false) {

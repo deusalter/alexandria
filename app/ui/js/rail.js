@@ -123,7 +123,6 @@ function ensurePlaceResumes(bar) {
     const a = h('a', {
       class: 'rail-resume',
       'data-resume': id,
-      draggable: 'false',
       hidden: true,
       onclick: (e) => {
         if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
@@ -611,9 +610,6 @@ function redrawRail(host, nodes, { force = false, after = null } = {}) {
     }
   }
   after?.();
-  for (const el of host.querySelectorAll('a[href], img')) {
-    if (el.getAttribute('draggable') !== 'true') el.draggable = false;
-  }
   if (pendingRailFocus) {
     const sel = pendingRailFocus;
     pendingRailFocus = '';
@@ -2495,8 +2491,8 @@ export function initRail() {
     leaveTimer = 0;
     armUnlockCheck(920);
   }, true);
-  head.addEventListener('dragstart', (e) => {
-    if (e.defaultPrevented || !isLeft()) return;
+  head.addEventListener('dragstart', () => {
+    if (!isLeft()) return;
     railDragging = true;
     clearTimeout(leaveTimer);
     leaveTimer = 0;
