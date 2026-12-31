@@ -6,7 +6,7 @@ import { hosted } from '../../hosted.js';
 import { createCame } from '../../came.js';
 import { onGone } from '../../live.js';
 import { makeWheelKind } from '../../../js/wheel.js';
-import { readDress, mix, hex } from './dress.js';
+import { readDress, mix, hex, assignLandHues, stepContrast } from './dress.js';
 import { createDraw } from './draw.js';
 import { createNames } from './names.js';
 import { closer, layLands, readLands } from './lands.js';
@@ -387,13 +387,15 @@ async function begin() {
     document.documentElement.style.background = hex(look.ground);
     for (const [name, value] of Object.entries({ '--ground': hex(look.ground), '--ink': hex(look.ink), '--soft': hex(look.soft), '--accent': hex(look.accent), '--label': look.faces.label })) document.documentElement.style.setProperty(name, value);
     const of = lands.map(() => null);
-    let r = 0;
-    tops.forEach(k => (of[k] = lands[k].name ? look.hues[r++ % look.hues.length] : look.soft));
+    const namedTops = tops.filter(k => lands[k].name);
+    const hueByTop = assignLandHues(namedTops, lands, look.hues);
+    tops.forEach(k => (of[k] = lands[k].name ? look.hues[hueByTop.get(k) ?? 0] : look.soft));
     lands.forEach((l, k) => {
       if (l.parent < 0) return;
-      const nth = lands[l.parent].kids.indexOf(k), swing = ((nth * 0.618034) % 1) - 0.5, hue = look.hues[(tops.indexOf(topOf(k)) + 1 + (nth % 3)) % look.hues.length];
+      const topHueIdx = hueByTop.get(topOf(k)) ?? 0;
+      const nth = lands[l.parent].kids.indexOf(k), swing = ((nth * 0.618034) % 1) - 0.5, hue = look.hues[(topHueIdx + 1 + (nth % 3)) % look.hues.length];
       const c = mix(of[l.parent], hue, l.depth === 1 ? 0.10 + 0.10 * (nth % 3) : 0.05);
-      of[k] = mix(c, swing > 0 ? look.ink : look.ground, Math.abs(swing) * 0.22);
+      of[k] = stepContrast(mix(c, swing > 0 ? look.ink : look.ground, Math.abs(swing) * 0.22), look.ground, look.ink, 3.0);
     });
     baseHues = of.slice();
     if (arranged) {
@@ -402,7 +404,7 @@ async function begin() {
         if (ov) of[k] = ov;
       }
     }
-    const landRgb = of.map(c => mix(c, look.ink, 0.22));
+    const landRgb = of.map(c => stepContrast(mix(c, look.ink, 0.22), look.ground, look.ink, 4.5));
     const next = buildDressBuffers(of);
     const nextState = { ...next, landRgb };
     if (easeColour && dressState && !still.matches) {
@@ -1569,6 +1571,11 @@ async function begin() {
       openLandMenu: (k, x, y) => openLandMenuAt(k, x, y, canvas),
       userAtlas: () => ({ ...arranged.exportUserState(), onlyLand: arranged.userOnlyLand() }),
       get at() { return at; }, get moving() { return moving || goal != null; }, get travels() { return travels; }, X, Y, noteAt, landAt,
+      look: () => look && { theme: look.theme, night: look.night, ground: look.ground, ink: look.ink, hues: look.hues.slice() },
+      landColors: () => tops.filter(k => lands[k].name).map(k => ({
+        id: lands[k].id, name: lands[k].name, x: lands[k].x, y: lands[k].y, r: lands[k].r,
+        shore: baseHues[k], label: dressState?.landRgb?.[k] || null,
+      })),
     },
   });
   addEventListener('message', async ev => {
