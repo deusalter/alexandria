@@ -192,7 +192,22 @@ const context = (shell, { trial = false } = {}) => ({
   explainKey,
   closeExplain,
   selectionActions: (info) => [readerCopyCitationAction({ api, store, A }), evidence.action(info)],
-  opened(P) { if (now) { now.page = P; now.here?.(); if (!trial) tellBookOpen(now.reader?.work || null); if (now.kept?.id !== P.id) { now.kept?.letGo(); now.kept = { id: P.id, letGo: keepChapter(P.id) }; } } P.lay = () => P.flow.settle(P); },
+  opened(P) {
+    if (now) {
+      now.page = P;
+      if (!trial) tellBookOpen(now.reader?.work || null);
+      if (now.kept?.id !== P.id) { now.kept?.letGo(); now.kept = { id: P.id, letGo: keepChapter(P.id) }; }
+      if (now.here) {
+        const done = now.here; now.here = null;
+        const it = now;
+        const settle = it.reader?.ready
+          ? it.reader.ready.then(() => it.reader?.paceReady?.()).catch(() => {})
+          : Promise.resolve();
+        Promise.race([settle, new Promise(r => setTimeout(r, 150))]).then(done);
+      }
+    }
+    P.lay = () => P.flow.settle(P);
+  },
   replace: (address, more) => { if (trial || state.route.surface !== 'reader') return; shell.replace(address, more); if (now) now.arg = state.route.arg; },
   push: (address, more) => { if (trial || state.route.surface !== 'reader') return; shell.push(address, more); if (now) now.arg = state.route.arg; },
   back: () => shell.back(),
@@ -252,7 +267,8 @@ const returns = (r, to) => {
 };
 export function mount(main, route, shell) {
   const isTrial = Boolean(route.trial);
-  const sameView = (r, to) => !returns(r, to) && !(r.visiting && to.arg === r.work) /* the book itself, while you look something up in it: where you were reading */ && (!to.query.get('at') && !to.query.get('from') && (now.arg === to.arg || (!to.arg && !A.get(r.work)?.guide /* from the guide, the Reader is your own book */) || r.work === to.arg || r.flow.active?.id === to.arg));
+  const wantsStateBlock = (r, to) => Boolean(to.state && 'block' in to.state && (r.at?.block !== to.state.block || (to.state.at != null && r.at?.at !== to.state.at)));
+  const sameView = (r, to) => !returns(r, to) && !wantsStateBlock(r, to) && !(r.visiting && to.arg === r.work) /* the book itself, while you look something up in it: where you were reading */ && (!to.query.get('at') && !to.query.get('from') && (now.arg === to.arg || (!to.arg && !A.get(r.work)?.guide /* from the guide, the Reader is your own book */) || r.work === to.arg || r.flow.active?.id === to.arg));
   if (now && Boolean(now.trial) !== isTrial) close();
   if (now) {
     clearTimeout(now.leaving);
@@ -272,8 +288,8 @@ export function mount(main, route, shell) {
       close();
     } else {
       const fast = now.reader.resume();
+      if (!fast) { refold(now.reader.flow, lay); now.reader.again(); }
       if (now.reader.show(route)) {
-        if (!fast) { refold(now.reader.flow, lay); now.reader.again(); }
         if (now.dirty) { now.dirty = false; now.reader.follow?.(); now.reader.flow?.ending?.(); }
         now.arg = route.arg;
         if (!isTrial && now.reader?.work) tellBookOpen(now.reader.work);

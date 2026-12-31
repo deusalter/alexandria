@@ -1,6 +1,6 @@
-/* Quiet hover preview for resolved [[wikilinks]] in Notes.
+/* Quiet hover & keyboard-focus preview for resolved [[wikilinks]] in Notes.
    Shows the target note's title, folder, and opening lines (or the targeted #Heading / #^block)
-   after a short deliberate hover rest, without blocking clicks or firing while editing. */
+   after a short deliberate rest on hover or keyboard focus, without blocking clicks or firing while editing. */
 import { on } from '../bus.js';
 import { h } from '../dom.js';
 import { menuOpen } from '../menu.js';
@@ -89,6 +89,9 @@ export function attachLinkHover(container, scroll) {
   const hide = () => {
     clearTimers();
     seq++;
+    if (activeLink && card?.id && activeLink.getAttribute('aria-describedby') === card.id) {
+      activeLink.removeAttribute('aria-describedby');
+    }
     activeLink = null;
     if (card) { card.remove(); card = null; }
   };
@@ -127,11 +130,16 @@ export function attachLinkHover(container, scroll) {
     const rec = await loadNote(parsed.path);
     if (mine !== seq || activeLink !== linkEl || !linkEl.isConnected || container.querySelector('.md-edit') || menuOpen()) return;
     if (!rec) return;
+    const linkRect = linkEl.getBoundingClientRect();
+    if (scroll) {
+      const sr = scroll.getBoundingClientRect();
+      if (linkRect.bottom <= sr.top || linkRect.top >= sr.bottom) return;
+    }
     const { sub, lines } = excerptOf(rec, parsed.at);
     const folderLabel = rec.folder ? rec.folder.split('/').join(' › ') : '';
     const el = h(
       'div',
-      { class: 'wl-hover ov', role: 'tooltip', 'data-path': parsed.path },
+      { id: `wl-hover-${mine}`, class: 'wl-hover ov', role: 'tooltip', 'data-path': parsed.path },
       h('a', { class: 'wl-hover-title', href: linkEl.getAttribute('href') }, rec.title),
       folderLabel || sub ? h('div', { class: 'wl-hover-meta' }, [folderLabel, sub].filter(Boolean).join(' · ')) : null,
       lines.length
@@ -140,45 +148,91 @@ export function attachLinkHover(container, scroll) {
     );
     el.addEventListener('pointerenter', () => { clearTimeout(hideTimer); hideTimer = 0; });
     el.addEventListener('pointerleave', scheduleHide);
+    el.addEventListener('focusout', e => {
+      const to = e.relatedTarget;
+      if (to && (el.contains(to) || (activeLink && activeLink.contains(to)))) return;
+      hide();
+    });
     el.addEventListener('click', hide);
     if (card) card.remove();
     card = el;
+    linkEl.setAttribute('aria-describedby', el.id);
     document.body.append(el);
-    position(el, linkEl.getBoundingClientRect());
+    position(el, linkRect);
+  };
+
+  const scheduleFor = linkEl => {
+    if (!linkEl || !container.contains(linkEl)) return;
+    if (container.querySelector('.md-edit') || menuOpen()) return;
+    if (activeLink === linkEl) { clearTimeout(hideTimer); hideTimer = 0; return; }
+    clearTimers();
+    if (card) {
+      if (activeLink && card.id && activeLink.getAttribute('aria-describedby') === card.id) {
+        activeLink.removeAttribute('aria-describedby');
+      }
+      card.remove();
+      card = null;
+    }
+    activeLink = linkEl;
+    showTimer = setTimeout(() => { showTimer = 0; void showFor(linkEl); }, SHOW_DELAY_MS);
   };
 
   const onOver = e => {
     if (e.pointerType === 'touch') return;
     const linkEl = e.target?.closest?.('a.wl:not(.new)');
-    if (!linkEl || !container.contains(linkEl)) return;
-    if (container.querySelector('.md-edit') || menuOpen()) return;
-    if (activeLink === linkEl) { clearTimeout(hideTimer); hideTimer = 0; return; }
-    clearTimers();
-    activeLink = linkEl;
-    showTimer = setTimeout(() => { showTimer = 0; void showFor(linkEl); }, SHOW_DELAY_MS);
+    scheduleFor(linkEl);
   };
 
   const onOut = e => {
     if (!activeLink) return;
     const to = e.relatedTarget;
     if (to && (activeLink.contains(to) || (card && card.contains(to)))) return;
+    if (activeLink.matches(':focus-visible')) return;
     if (e.target?.closest?.('a.wl') === activeLink) scheduleHide();
   };
 
-  const onKey = e => { if (e.key === 'Escape' && card) hide(); };
+  const onFocusIn = e => {
+    const linkEl = e.target?.closest?.('a.wl:not(.new)');
+    if (!linkEl || !linkEl.matches(':focus-visible')) return;
+    scheduleFor(linkEl);
+  };
+
+  const onFocusOut = e => {
+    if (!activeLink) return;
+    const to = e.relatedTarget;
+    if (to && (activeLink.contains(to) || (card && card.contains(to)))) return;
+    if (e.target?.closest?.('a.wl') === activeLink) hide();
+  };
+
+  const onKey = e => {
+    if (e.key === 'Escape' && card) {
+      e.preventDefault();
+      e.stopPropagation();
+      hide();
+    }
+  };
+
+  const onScroll = () => {
+    if (activeLink && !card && activeLink.matches(':focus-visible')) return;
+    hide();
+  };
 
   container.addEventListener('pointerover', onOver);
   container.addEventListener('pointerout', onOut);
+  container.addEventListener('focusin', onFocusIn);
+  container.addEventListener('focusout', onFocusOut);
   container.addEventListener('pointerdown', hide);
-  scroll?.addEventListener('scroll', hide, { passive: true });
-  document.addEventListener('keydown', onKey);
+  scroll?.addEventListener('scroll', onScroll, { passive: true });
+  document.addEventListener('keydown', onKey, true);
 
   return () => {
     hide();
     container.removeEventListener('pointerover', onOver);
     container.removeEventListener('pointerout', onOut);
+    container.removeEventListener('focusin', onFocusIn);
+    container.removeEventListener('focusout', onFocusOut);
     container.removeEventListener('pointerdown', hide);
-    scroll?.removeEventListener('scroll', hide);
-    document.removeEventListener('keydown', onKey);
+    scroll?.removeEventListener('scroll', onScroll);
+    document.removeEventListener('keydown', onKey, true);
   };
 }

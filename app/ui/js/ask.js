@@ -17,7 +17,7 @@ import { state } from './state.js';
 import { store } from './store.js';
 import { askServer, newRun, stopRun } from './stream.js';
 import { openLeaf } from './leaf.js';
-import { calm, leaveAndRemove, leaveGhost, registerOverlay } from './overlay.js';
+import { calm, clearGhosts, leaveAndRemove, leaveGhost, registerOverlay } from './overlay.js';
 import { chosenModel, closeModelPicker, escalatedKinds, rememberEscalation } from './models.js';
 import { fetchAgents, invalidateAgents, knownAgentList, usableAgents } from './yours.js';
 import { headOf, offsetAt, rangeOf as spanOf, runs } from '../reader/offsets.js';
@@ -354,6 +354,7 @@ function stand(o) {
       bounds: () => pageBoundsOf(P, o.about, anchorRectOf(o)),
       avoidReading: !o.about.chosen ? () => visibleReadingRects(P) : null,
       preferMargin: true,
+      preferFacing: true,
       marginRects: () => visibleReadingRects(P),
       fullHeight: true,
       scrollSelector: '.dl-said',
@@ -697,6 +698,28 @@ on('notes:renamed', ({ by }) => {
 });
 /** What lies over the margin goes: a question is never asked out of sight. */
 const uncover = about => { if (about.P) emit('ask:beside', { P: about.P }); };
+async function putBackAndAsk(o, t) {
+  if (!t?.leftOut || t.puttingBack) return;
+  t.puttingBack = true;
+  const { workId, ref, kind, label } = t.leftOut;
+  try {
+    const res = await api('POST', '/api/works/' + encodeURIComponent(workId) + '/knows/leave-out', {
+      ref,
+      kind,
+      label: label || '',
+      leaveOut: false,
+    });
+    if (open === o) {
+      o.view.setLeftOut(workId, (res.leftOut || []).map(x => x.ref));
+      announce('Included again for this book.');
+      ask(o, { agent: t.by, retry: t });
+    }
+  } catch (e) {
+    toast(e.message, 6000);
+  } finally {
+    t.puttingBack = false;
+  }
+}
 /** Agents may read what was private from now on, and it is asked again. x: { shut }, what was refused. */
 async function letIn(x, then) {
   if (x.opening) return; // a second press of the same hand
@@ -716,6 +739,7 @@ function begin(about, { id = null, turns = [], crux = null } = {}) {
   const o = { about, id, turns, crux, run: null, out: null, mark: null, hash: whereOf(about), from: cameFrom() };
   o.view = dialogue({
     two: true,
+    quick: about.place === 'reader' ? () => switchToQuick(o) : null,
     work: (q, a) => workOn(o, q, a),
     send: words => send(o, words),
     through: () => through(o.about),
@@ -744,6 +768,7 @@ function begin(about, { id = null, turns = [], crux = null } = {}) {
     },
     named: shutName,
     open: t => letIn(t, () => { if (open === o) ask(o, { agent: t.by, retry: t }); }),
+    putBack: t => putBackAndAsk(o, t),
     openForAll: shut => letIn(shut, () => { if (open === o) { if (o.view.attended) o.view.focus(); o.view.submit(); } }), // the button goes: the keyboard is in the line, also when it is refused once more
     too: agent => ask(o, { agent, blind: true }),
     lay: t => inOneBreath('', () => lay(o, t)),
@@ -794,6 +819,7 @@ async function findWho(o, force = false) {
   try { list = list || (await findAgents(force)); } catch (e) { draw(o, 'The server cannot be reached.'); return; }
   const have = usableAgents(list), last = lastOf(o);
   o.view.draw({ agents: have, agent: last && have.includes(last.by) ? last.by : usualAgent(have), notice: '', shut: null });
+  if (o.view.words.trim()) heed(o);
   draw(o);
 }
 
@@ -917,11 +943,27 @@ async function workOn(o, q, a) {
   } catch (e) { if (open === o) draw(o, e.message); else toast(e.message); }
 }
 
+function switchToQuick(o) {
+  if (open !== o) return;
+  const about = { ...o.about };
+  const from = o.from;
+  const words = o.view.words.trim();
+  const agent = o.view.agent;
+  o.view.words = '';
+  closeAsk();
+  const carried = [words, draftFor()].filter(Boolean).join('\n');
+  if (about.P && about.block?.isConnected && about.quote) {
+    const r = wordsIn(about.P, about.block, about);
+    if (r) about.range = r;
+  }
+  openQuickAsk({ about, from, words: carried, agent });
+}
+
 let quickAbout = null, quickAt = '', quickHeld = null, quickTurn = 0; // what the quick question is about, the page it was asked on, and its marked words
 /** Quick Ask (Shift+A in Reader, Alt+Shift+A elsewhere): one line at the chosen words in the shared leaf. */
-export async function openQuickAsk() {
-  const about = passage();
-  const from = cameFrom();
+export async function openQuickAsk(opts = {}) {
+  const about = opts?.about || passage();
+  const from = opts?.from !== undefined ? opts.from : cameFrom();
   closeAsk();
   // What it needs may take a moment: nothing opens where you have gone on, or begun something else meanwhile.
   const surface = state.route.surface, mine = ++quickTurn, still = () => mine === quickTurn && !open && state.route.surface === surface && (!about.P || about.P.col.isConnected);
@@ -929,10 +971,12 @@ export async function openQuickAsk() {
   if (!list) {
     try { list = await findAgents(); } catch { list = []; }
   }
-  if (!quick) try { quick = await import('./quick-ask.js'); } catch { toast('That did not open. Try again.'); return; }
-  if (!still()) return;
+  if (!quick) try { quick = await import('./quick-ask.js'); } catch { if (opts?.words) unsaid(opts.words); toast('That did not open. Try again.'); return; }
+  if (!still()) { if (opts?.words) unsaid(opts.words); return; }
+  const carried = [opts?.words, draftFor()].filter(Boolean).join('\n');
   const have = usableAgents(list);
-  const agent = usualAgent(have);
+  const named = addressee(carried, have);
+  const agent = named || (opts?.agent && have.includes(opts.agent) ? opts.agent : usualAgent(have));
   let mark = agent ? markWords(about.range, agent) : null;
   if (mark) getSelection().removeAllRanges();
   document.querySelectorAll('.selbar').forEach(b => { b.hidden = true; });
@@ -949,7 +993,12 @@ export async function openQuickAsk() {
     anchor: () => anchorRectOf(holder),
     bounds: () => pageBoundsOf(about.P, about, anchorRectOf(holder)),
     preferMargin: Boolean(about.P && about.place === 'reader'),
+    preferFacing: Boolean(about.P && about.place === 'reader'),
     marginRects: about.P ? () => visibleReadingRects(about.P) : null,
+    initialWords: carried,
+    onSaveDraft(words) {
+      if (words) unsaid(words);
+    },
     book: wholeOf(about)?.id,
     anchorPayload: quickAnchor,
     place: about.place,
@@ -997,10 +1046,13 @@ export function openAsk({ direct = false, unchosen = false } = {}) {
   const chosen = !same && (!getSelection().isCollapsed || !!(inEditor && inEditor.quote));
   if (open && !chosen) { uncover(open.about); open.view.focus(); keepInView(open); return; }
   closeAsk();
+  clearGhosts();
+  for (const el of document.querySelectorAll('.dlg[data-ov-leaving], .ask-dock[data-ov-leaving]')) el.remove();
   quickTurn++; // a quick question still on its way does not open after this one
   const o = begin(about);
   findWho(o);
   o.view.focus(draftFor());
+  if (o.view.words.trim()) heed(o);
   requestAnimationFrame(() => { if (open === o && !o.out && !o.turns.length && !o.run) keepInView(o); }); // asked at the foot of the window
 }
 
@@ -1167,7 +1219,7 @@ function ask(o, { agent, prompt = '', blind = false, retry = null, model = undef
   // Tried again, an answer beside another one is still asked for unseen.
   if (retry) blind = exchanges(o.turns).some(x => x.answers.includes(retry) && x.answers.some(t => t.by !== retry.by && t.text));
   const before = retry?.text || ''; // what it had said before it broke off
-  if (retry) Object.assign(turn, { text: '', status: 'streaming', error: null, errorCode: null, shut: null });
+  if (retry) Object.assign(turn, { text: '', status: 'streaming', error: null, errorCode: null, shut: null, leftOut: null });
   else {
     // unsent: until the server says something, nobody has them but this page
     if (prompt) o.turns.push((question = { id: 'mine-' + o.turns.length, by: 'you', text: prompt, status: 'done', unsent: true }));
@@ -1250,6 +1302,7 @@ function hear(o, { turn, question = null, before = '', name, url, payload = null
         return;
       }
       turn.shut = said?.private || null;
+      turn.leftOut = said?.leftOut || null;
       turn.errorCode = said?.code || null;
       ended(said?.code === 'stopped' ? 'stopped' : 'failed', message);
     },

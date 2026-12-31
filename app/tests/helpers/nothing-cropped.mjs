@@ -479,8 +479,12 @@ export async function auditPage(page, opts = {}) {
           if (modalLayers.some((m) => m.contains(hit)) && !modalLayers.some((m) => m.contains(el))) continue;
           // Ignore if hit is a sibling label associated with this input.
           if (hit.tagName === 'LABEL' && hit.control === el) continue;
-          // In book-pages overlay mode, the left bar intentionally overlays the left page edge; still catch if it covers .read-foot controls!
-          const isOverlayBar = Boolean(hit.closest('#head') && document.documentElement.getAttribute('data-rail') === 'over' && !el.closest('.read-foot'));
+          // While the left bar floats over the page (overlay mode or temporary hover peek), it intentionally overlays
+          // the left edge (including .read-foot, which stays still at 0px shift during a peek); docked bars still cannot cover clickables.
+          const isOverlayBar = Boolean(hit.closest('#head') && (
+            document.documentElement.getAttribute('data-rail') === 'over'
+            || document.documentElement.getAttribute('data-rail-peek') === 'true'
+          ));
           if (isOverlayBar) continue;
           add('clickable-covered', el, `covered at (${Math.round(cx)},${Math.round(cy)}) by ${describe(hit)}`, el.textContent || el.getAttribute('aria-label') || '');
         }
@@ -507,7 +511,7 @@ export async function auditPage(page, opts = {}) {
 }
 
 /** Run the layout audit for one theme across all pages, day and night, at 1024, 1280, and 1920. */
-export async function runThemeAudit(theme) {
+export async function runThemeAudit(theme, lightsOverride = null) {
   const runner = createRunner();
   const fixture = await buildAuditArchive();
   const { dir, srv, longWorkId, longTextId, surveyTextId, waldenTextId, msId } = fixture;
@@ -521,7 +525,9 @@ export async function runThemeAudit(theme) {
     page.setDefaultTimeout(20000);
     page.on('pageerror', (e) => pageErrors.push(e.message));
 
-    const lights = ['proof', 'legenda'].includes(theme) ? ['night', 'day'] : ['day', 'night'];
+    const lights = Array.isArray(lightsOverride) && lightsOverride.length
+      ? lightsOverride
+      : (['proof', 'legenda'].includes(theme) ? ['night', 'day'] : ['day', 'night']);
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=${theme}&light=${lights[0]}#library`, { timeout: 45000 });
     await page.waitForSelector('.page.library');
     await settle(page);

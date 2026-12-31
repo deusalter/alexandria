@@ -52,7 +52,7 @@ try {
       await fetch(`${srv.baseUrl}/api/state`, {
         method: 'PUT',
         headers: { ...srv.headers, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ key: 'graph.mordant', value: g.id }),
+        body: JSON.stringify({ key: 'graph.of.mordant', value: g.id }),
       });
       await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint&g=${g.id}#graph`, { waitUntil: 'domcontentloaded' });
       await page.waitForFunction(

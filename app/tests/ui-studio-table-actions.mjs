@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { openStudio, equal, ok } from './helpers/studio.mjs';
-import { nav } from './ui-harness.mjs';
+import { nav, waitInPage } from './ui-harness.mjs';
 
 const t = await openStudio();
 const { check } = t.runner;
@@ -268,10 +268,10 @@ await check('dashboard plan card closes and keeps changes on a press beside, whi
   await p.mouse.click(headBox.x + headBox.width / 2, headBox.y + headBox.height / 2);
   await p.waitForSelector('.tb-plan-card .tb-card-readonly');
   ok((await p.locator('.tb-plan-card .tb-card-readonly').textContent()).includes('Ines checks the outer tide mark.'), 'focal plan card closed and displays saved words');
-  await p.waitForFunction(async (url) => {
+  await waitInPage(p, async (url) => {
     const r = await fetch(url).then((x) => x.json());
     return r?.plans?.['01']?.plan?.includes('Ines checks the outer tide mark.');
-  }, `/api/manuscripts/${t.MS}/plans`);
+  }, `/api/manuscripts/${t.MS}/plans`, 'focal plan card saved');
 
   // Spread chapter inline plan card: open, edit, press beside -> closes and keeps.
   await p.locator('.tb-slot[data-n="2"] .tb-empty-act', { hasText: 'Plan' }).click();
@@ -423,7 +423,7 @@ await check('dashboard: status without Step back omits "null", Enter on a part t
   equal(focusedTab.selected, 'true', 'Focused part tab is selected');
   ok(focusedTab.text.includes('Part I · Ebb'), 'Focus stayed on Part I tab');
 
-  // 2. Double-pressing + New chapter adds only ONE chapter, even when the PUT is delayed
+  // 2. Double-pressing + New chapter adds only ONE chapter, whether the PUT is delayed or fast
   let putCount = 0;
   await p.route(`**/api/manuscripts/${t.MS}/draft`, async (route) => {
     if (route.request().method() === 'PUT') {
@@ -437,8 +437,24 @@ await check('dashboard: status without Step back omits "null", Enter on a part t
   await p.waitForFunction(() => document.querySelectorAll('.tb-sheet').length >= 2);
   await p.waitForTimeout(300);
   await p.unroute(`**/api/manuscripts/${t.MS}/draft`);
-  equal(putCount, 1, 'double-pressing + New chapter sends only one PUT');
-  equal(a.meta().chapters.length, 3, 'double-pressing + New chapter adds only one chapter');
+  equal(putCount, 1, 'double-pressing + New chapter sends only one PUT when delayed');
+  equal(a.meta().chapters.length, 3, 'double-pressing + New chapter adds only one chapter when delayed');
+
+  // 2b. Fast un-delayed double-press also adds only ONE chapter
+  await p.waitForTimeout(200);
+  let fastPutCount = 0;
+  await p.route(`**/api/manuscripts/${t.MS}/draft`, async (route) => {
+    if (route.request().method() === 'PUT') fastPutCount++;
+    await route.continue();
+  });
+  await p.locator('.tb-add-chapter').click();
+  await p.waitForTimeout(50);
+  await p.locator('.tb-add-chapter').click();
+  await p.waitForFunction(() => document.querySelectorAll('.tb-sheet').length >= 3);
+  await p.waitForTimeout(500);
+  await p.unroute(`**/api/manuscripts/${t.MS}/draft`);
+  equal(fastPutCount, 1, 'fast double-press on + New chapter sends only one PUT');
+  equal(a.meta().chapters.length, 4, 'fast double-press on + New chapter adds only one chapter');
 
   // 3. Status message without Step back never appends the literal word "null"
   await p.route(`**/api/manuscripts/${t.MS}/draft`, (route) => (route.request().method() === 'PUT' ? route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Disk full.' }) }) : route.continue()));
