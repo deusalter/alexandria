@@ -447,6 +447,89 @@ try {
     await waitForCondition(async () => (await page.locator('.nc-moving').count()) === 0, 'Escape did not cancel Move');
   });
 
+  await runner.check('Put it here on a single note or folder stays where you are, removes it from the list, tells where it went, and one Step back undoes it', async () => {
+    put('Shelf/One.md', '# One\n\nStill reading this.\n');
+    put('Shelf/Two.md', '# Two\n\nMoving note.\n');
+    put('Shelf/Bundle/Inside.md', '# Inside\n\nFolder child.\n');
+    put('Vault/Place.md', '# Place\n\nDestination folder.\n');
+    must((await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers })).ok, 'tree sync failed');
+
+    // 1. Folder page: move one note (Shelf/Two.md) into Vault via "Put it here"
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant&light=day#human-memory/f/Shelf`);
+    await page.waitForSelector('.nc-tree a.nc-note[data-id="Shelf/Two.md"]');
+    await page.waitForSelector('.fp .fp-row[data-id="Shelf/Two.md"]');
+    await page.locator('.nc-note-row[data-note-row="Shelf/Two.md"] .nc-row-act').click({ force: true });
+    await page.locator('[role=menu] button', { hasText: /^Move$/ }).first().click();
+    await page.waitForSelector('.nc-moving');
+    await page.locator('.nc-crumb[data-dest=""]').click();
+    await page.locator('.nc-tree a.nc-dir[data-id="Vault"]').click();
+    await waitForCondition(async () => await page.evaluate(() => document.querySelector('.nc-way .nc-here')?.textContent.trim() === 'Vault'), 'did not enter Vault during note move');
+    await page.locator('.nc-move-acts button', { hasText: 'Put it here' }).click();
+
+    await waitForCondition(() => has('Vault/Two.md') && !has('Shelf/Two.md'), 'single note did not move to Vault');
+    await page.waitForTimeout(180);
+    must(decodeURIComponent(await page.evaluate(() => location.hash)) === '#human-memory/f/Shelf', 'Put it here on a single note must stay on Shelf, got: ' + await page.evaluate(() => location.hash));
+    await waitForCondition(async () => await page.evaluate(() => document.querySelector('.nc-way .nc-here')?.textContent.trim() === 'Shelf'), 'column did not stay on Shelf after single-note Put it here');
+    await waitForCondition(async () => (await page.locator('.nc-tree a.nc-note[data-id="Shelf/Two.md"]').count()) === 0, 'moved note stayed in Shelf tree');
+    await waitForCondition(async () => (await page.locator('.fp .fp-row[data-id="Shelf/Two.md"]').count()) === 0, 'moved note stayed in Shelf folder page');
+    const noteToast = await page.locator('#toast').innerText();
+    must(noteToast.includes('Two') && noteToast.includes('Vault'), 'toast must tell where note went: ' + JSON.stringify(noteToast));
+    await page.locator('#toast button', { hasText: 'Step back' }).click();
+    await page.locator('#toast', { hasText: 'Put back.' }).waitFor({ state: 'visible' });
+    await waitForCondition(() => has('Shelf/Two.md') && !has('Vault/Two.md'), 'Step back did not restore Shelf/Two.md');
+    must(decodeURIComponent(await page.evaluate(() => location.hash)) === '#human-memory/f/Shelf', 'Step back navigated away from Shelf');
+    await page.waitForSelector('.nc-tree a.nc-note[data-id="Shelf/Two.md"]');
+    await page.waitForSelector('.fp .fp-row[data-id="Shelf/Two.md"]');
+
+    // 2. Folder page: move one subfolder (Shelf/Bundle) into Vault via "Put it here"
+    await page.locator('.nc-row[data-branch="Shelf/Bundle"] .nc-row-act').click({ force: true });
+    await page.locator('[role=menu] button', { hasText: /^Move$/ }).first().click();
+    await page.waitForSelector('.nc-moving');
+    await page.locator('.nc-crumb[data-dest=""]').click();
+    await page.locator('.nc-tree a.nc-dir[data-id="Vault"]').click();
+    await waitForCondition(async () => await page.evaluate(() => document.querySelector('.nc-way .nc-here')?.textContent.trim() === 'Vault'), 'did not enter Vault during folder move');
+    await page.locator('.nc-move-acts button', { hasText: 'Put it here' }).click();
+
+    await waitForCondition(() => has('Vault/Bundle/Inside.md') && !has('Shelf/Bundle'), 'single folder did not move to Vault');
+    await page.waitForTimeout(180);
+    must(decodeURIComponent(await page.evaluate(() => location.hash)) === '#human-memory/f/Shelf', 'Put it here on a single folder must stay on Shelf, got: ' + await page.evaluate(() => location.hash));
+    await waitForCondition(async () => await page.evaluate(() => document.querySelector('.nc-way .nc-here')?.textContent.trim() === 'Shelf'), 'column did not stay on Shelf after single-folder Put it here');
+    await waitForCondition(async () => (await page.locator('.nc-tree a.nc-dir[data-id="Shelf/Bundle"]').count()) === 0, 'moved folder stayed in Shelf tree');
+    await waitForCondition(async () => (await page.locator('.fp .fp-dir[data-id="Shelf/Bundle"]').count()) === 0, 'moved folder stayed in Shelf folder page');
+    const folderToast = await page.locator('#toast').innerText();
+    must(folderToast.includes('Bundle') && folderToast.includes('Vault'), 'toast must tell where folder went: ' + JSON.stringify(folderToast));
+    await page.locator('#toast button', { hasText: 'Step back' }).click();
+    await page.locator('#toast', { hasText: 'Put back.' }).waitFor({ state: 'visible' });
+    await waitForCondition(() => has('Shelf/Bundle/Inside.md') && !has('Vault/Bundle'), 'Step back did not restore Shelf/Bundle');
+    must(decodeURIComponent(await page.evaluate(() => location.hash)) === '#human-memory/f/Shelf', 'Step back after folder move navigated away from Shelf');
+    await page.waitForSelector('.nc-tree a.nc-dir[data-id="Shelf/Bundle"]');
+    await page.waitForSelector('.fp .fp-dir[data-id="Shelf/Bundle"]');
+
+    // 3. Reading another note (Shelf/One.md): move Shelf/Two.md into Vault via "Put it here" stays on Shelf/One.md
+    await page.locator('.nc-tree a.nc-note[data-id="Shelf/One.md"]').click();
+    await waitForCondition(async () => decodeURIComponent(await page.evaluate(() => location.hash)) === '#human-memory/n/Shelf/One.md', 'did not open Shelf/One.md');
+    await page.locator('.nc-note-row[data-note-row="Shelf/Two.md"] .nc-row-act').click({ force: true });
+    await page.locator('[role=menu] button', { hasText: /^Move$/ }).first().click();
+    await page.waitForSelector('.nc-moving');
+    await page.locator('.nc-crumb[data-dest=""]').click();
+    await page.locator('.nc-tree a.nc-dir[data-id="Vault"]').click();
+    await waitForCondition(async () => await page.evaluate(() => document.querySelector('.nc-way .nc-here')?.textContent.trim() === 'Vault'), 'did not enter Vault while reading One');
+    await page.locator('.nc-move-acts button', { hasText: 'Put it here' }).click();
+
+    await waitForCondition(() => has('Vault/Two.md') && !has('Shelf/Two.md'), 'note move while reading One failed');
+    await page.waitForTimeout(180);
+    must(decodeURIComponent(await page.evaluate(() => location.hash)) === '#human-memory/n/Shelf/One.md', 'Put it here while reading another note must stay on Shelf/One.md, got: ' + await page.evaluate(() => location.hash));
+    await waitForCondition(async () => await page.evaluate(() => document.querySelector('.nc-way .nc-here')?.textContent.trim() === 'Shelf'), 'column did not return to Shelf while reading One');
+    await waitForCondition(async () => (await page.locator('.nc-tree a.nc-note[data-id="Shelf/Two.md"]').count()) === 0, 'moved note stayed in Shelf tree while reading One');
+    const readingToast = await page.locator('#toast').innerText();
+    must(readingToast.includes('Two') && readingToast.includes('Vault'), 'toast while reading One must tell where note went: ' + JSON.stringify(readingToast));
+    await page.locator('#toast button', { hasText: 'Step back' }).click();
+    await page.locator('#toast', { hasText: 'Put back.' }).waitFor({ state: 'visible' });
+    await waitForCondition(() => has('Shelf/Two.md') && !has('Vault/Two.md'), 'Step back while reading One did not restore Shelf/Two.md');
+    must(decodeURIComponent(await page.evaluate(() => location.hash)) === '#human-memory/n/Shelf/One.md', 'Step back while reading One navigated away');
+    await page.waitForSelector('.nc-tree a.nc-note[data-id="Shelf/Two.md"]');
+  });
+
   await runner.check('no page errors', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   if (browser) await browser.close();
