@@ -603,7 +603,9 @@ export const routes = [
       }
       const language = typeof body.language === 'string' && body.language.trim() ? body.language.trim() : null;
       const force = Boolean(body.force);
-      const started = await startWorkOcr(archiveDir, params.id, { language, force });
+      const rawPage = Number(body.page);
+      const startPage = Number.isInteger(rawPage) && rawPage >= 1 ? rawPage : 1;
+      const started = await startWorkOcr(archiveDir, params.id, { language, force, startPage });
       const { _job, ...pub } = started;
       sendJson(res, 202, pub);
     },

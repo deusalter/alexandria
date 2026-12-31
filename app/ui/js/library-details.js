@@ -298,7 +298,11 @@ export function createBookFlap(el, { open, aboutHref, close, access, filterColle
           class: 'word still-reading lib-flap-sec',
           'data-book': w.id,
           'aria-label': 'Still reading ' + title,
-          onclick: () => { stillReading(w); redraw(); },
+          onclick: () => {
+            const hadFocus = document.activeElement === undoEl;
+            stillReading(w);
+            redraw({ focusOpen: hadFocus });
+          },
         }, 'Still reading')
       : null;
 

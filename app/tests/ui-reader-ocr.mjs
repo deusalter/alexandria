@@ -362,6 +362,81 @@ try {
     await page.unroute(api); await page.unroute(`**/api/texts/${id}`);
   });
 
+  await runner.check('Read the text from a later scan page begins on that page and keeps keyboard focus on a working control', async () => {
+    const midImp = await importPdfBuffer(srv.archiveDir, buildScannedImagePdf(4, { title: 'Mid Page Scan', author: 'Bram Holt' }), 'mid-page-scan.pdf');
+    await notifyArchiveChanged(srv.archiveDir, ['books']);
+    const wid = midImp.work.id;
+    const tid = midImp.work.textIds[0];
+    let phase = 'idle';
+    let postedBody = null;
+
+    const statusFor = () => {
+      if (phase === 'idle') return { workId: wid, scanned: true, hasTextLayer: false, machineReading: false, ocr: null, active: false };
+      if (phase === 'running-0') return { workId: wid, scanned: true, hasTextLayer: false, machineReading: false, ocr: { status: 'running', engine: 'windows-ocr', language: 'en-US', done: 0, total: 4, completedPages: [] }, active: true };
+      if (phase === 'running-p3') return { workId: wid, scanned: true, hasTextLayer: false, machineReading: true, ocr: { status: 'running', engine: 'windows-ocr', language: 'en-US', done: 1, total: 4, completedPages: [3] }, active: true };
+      return { workId: wid, scanned: true, hasTextLayer: false, machineReading: true, ocr: { status: 'paused', engine: 'windows-ocr', language: 'en-US', done: 1, total: 4, completedPages: [3] }, active: false };
+    };
+    const chapterFor = () => {
+      const blocks = [];
+      for (let p = 1; p <= 4; p++) {
+        if ((phase === 'running-p3' || phase === 'paused') && p === 3) {
+          blocks.push({ id: `${tid}:p3-b1`, type: 'para', kind: 'p', n: p, page: 3, pageLabel: '3', text: 'Recognised words from page three of the harbour register.', machineReading: true });
+        } else {
+          blocks.push({ id: `${tid}:p${p}`, type: 'pdf-page', kind: 'pdf-page', n: p, page: p, pageLabel: String(p), text: '' });
+        }
+      }
+      return { id: tid, workId: wid, title: 'Mid Page Scan', machineReading: phase === 'running-p3' || phase === 'paused', blocks, footnotes: [], words: 60, chars: 360 };
+    };
+
+    await page.route(`**/api/works/${wid}/ocr`, (r) => r.fulfill({ json: statusFor() }));
+    await page.route(`**/api/works/${wid}/ocr/start`, async (r) => {
+      postedBody = r.request().postDataJSON();
+      phase = 'running-0';
+      await r.fulfill({ status: 202, json: { workId: wid, ...statusFor().ocr } });
+    });
+    await page.route(`**/api/works/${wid}/ocr/stop`, async (r) => {
+      phase = 'paused';
+      await r.fulfill({ status: 200, json: { workId: wid, ...statusFor().ocr } });
+    });
+    await page.route(`**/api/texts/${tid}`, (r) => r.fulfill({ json: chapterFor() }));
+
+    try {
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&theme=mordant&light=day&nohint#reader/${wid}`, { waitUntil: 'load' });
+      await page.waitForSelector('.ocr-foot .ocr-start');
+      await page.waitForFunction(() => document.querySelectorAll('.book .blk').length >= 4);
+      // Scroll to page 3 of the scan before activating Read the text by keyboard
+      await page.evaluate((id) => {
+        const scroller = window.AX.state.page.flow.scroller;
+        const p3 = document.querySelector(`.book .blk[data-block="${id}:p3"]`);
+        scroller.scrollTop = scroller.scrollTop + p3.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+      }, tid);
+      await page.locator('.ocr-foot .ocr-start').focus();
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('.ocr-foot .ocr-stop', { timeout: patient(5000) });
+      equal(postedBody?.page, 3, `Expected Read the text to start on page 3, got ${JSON.stringify(postedBody)}`);
+      const onStop = await page.evaluate(() => document.activeElement?.matches('.ocr-foot .ocr-stop'));
+      ok(onStop, 'Focus must move to Stop after pressing Read the text by keyboard');
+
+      // When page 3's text arrives, Reader must stay on page 3 (not jump to page 1)
+      phase = 'running-p3';
+      await page.waitForSelector(`.book .blk[data-block="${tid}:p3-b1"]`, { timeout: patient(8000) });
+      const curPage = await page.evaluate(() => window.AX.state.page.flow.scanPage());
+      equal(curPage, 3, `Reader jumped away from page 3 after scan text arrived (got page ${curPage})`);
+
+      // Stopping by keyboard must return focus to Read the text (not document.body)
+      await page.locator('.ocr-foot .ocr-stop').focus();
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('.ocr-foot .ocr-start', { timeout: patient(5000) });
+      const onStart = await page.evaluate(() => document.activeElement?.matches('.ocr-foot .ocr-start'));
+      ok(onStart, 'Focus must return to Read the text after pressing Stop by keyboard');
+    } finally {
+      await page.unroute(`**/api/works/${wid}/ocr`);
+      await page.unroute(`**/api/works/${wid}/ocr/start`);
+      await page.unroute(`**/api/works/${wid}/ocr/stop`);
+      await page.unroute(`**/api/texts/${tid}`);
+    }
+  });
+
   await runner.check('No page or console errors', async () => {
     equal(errors.length, 0, `page errors: ${errors.join('; ')}`);
     const unexpected = consoleErrors.filter((m) => !/400 \(Bad Request\)/.test(m));

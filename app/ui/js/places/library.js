@@ -301,10 +301,11 @@ let closed = null; // the book whose details you are just leaving
 let unseen = null; // drawn again where you are: the chosen book, when you had moved the shelf on from it
 let keepChosenOnRedraw = undefined; // preserves chosen state across Library redraws (sort/filter/theme)
 let keepCursorOnRedraw = undefined; // preserves cursor across Library redraws (archive refresh/sort/filter)
+let focusFlapOpenOnRedraw = false;
 
 on('library:choose', id => { keepChosenOnRedraw = id; keepCursorOnRedraw = id; });
 on('route', () => {
-  if (state.route?.surface !== 'library') { keepChosenOnRedraw = undefined; keepCursorOnRedraw = undefined; }
+  if (state.route?.surface !== 'library') { keepChosenOnRedraw = undefined; keepCursorOnRedraw = undefined; focusFlapOpenOnRedraw = false; }
 });
 
 function bookFromPrevRoute() {
@@ -545,7 +546,11 @@ export function mount(main, r, app) {
     filterCollection: name => {
       if (shows.some(([id]) => id === 'in:' + name)) choose('libShow')('in:' + name);
     },
-    redraw: () => { keepChosenOnRedraw = ctx.selected; redraw(); },
+    redraw: ({ focusOpen = false } = {}) => {
+      keepChosenOnRedraw = ctx.selected;
+      focusFlapOpenOnRedraw = focusOpen;
+      redraw();
+    },
   };
   let flapInstance = come.flap ? come.flap.createBookFlap(flapEl, flapOpts) : null;
   let flapPending = null, flapDead = false;
@@ -600,6 +605,11 @@ export function mount(main, r, app) {
     requestAnimationFrame(() => { const s = shelfScrollEl(); if (s && s.isConnected) s.scrollTop = savedTop; });
   }
   if (closed && closed === ctx.selected) shelf.focus({ preventScroll: true }); // back from its book page, you are at the book
+  if (focusFlapOpenOnRedraw) {
+    focusFlapOpenOnRedraw = false;
+    const target = (!flapEl.hidden && flapEl.querySelector('.lib-flap-open, .lib-about')) || shelf;
+    target?.focus({ preventScroll: true });
+  }
   const offRules = on('elsewhere', ({ changes }) => {
     if (changes?.some(c => c.kind === 'rules')) { keepChosenOnRedraw = ctx.selected; redraw(); }
   });

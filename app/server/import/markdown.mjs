@@ -503,11 +503,12 @@ function parseYamlMapping(lines, startIdx, baseIndent, depth, meta) {
 }
 
 /**
- * Lines of the text that only look like properties: who speaks in a scene, a dedication, a title with a colon. None has a
- * name that is known. One begins with a capital and has several words, or something is said after it. What is in doubt
- * stays in the book.
+ * Lines between two `---` rules are metadata only when every top-level key is a known key or a
+ * single word before the colon, and nothing looks like written prose. When in doubt, it stays text.
  */
-const looksWritten = (typed, values) => typed.some((name) => !/^["']/.test(name) && /[^\w.-]/.test(name) && !/^\p{Ll}/u.test(name)) ||
+const SINGLE_WORD_KEY_RE = /^[\p{L}\p{N}_.-]+$/u;
+const isPlainMetadataKey = (name) => KNOWN_FM_KEYS.has(unquoteYamlKey(name)) || SINGLE_WORD_KEY_RE.test(name);
+const looksWritten = (typed, values) => typed.some((name) => !isPlainMetadataKey(name)) ||
   (typed.some((name) => /^\p{Lu}/u.test(name)) && values.some((v) => typeof v === 'string' && /[.!?…—–]["'”’»]?$/u.test(v)));
 
 function parseFrontmatter(text) {
@@ -525,6 +526,10 @@ function parseFrontmatter(text) {
 
   const keys = Object.keys(res.value);
   if (keys.length === 0) return { fm: {}, body: text };
+  const typed = meta.typed || [];
+  if (typed.some((name) => !isPlainMetadataKey(name))) {
+    return { fm: {}, body: text };
+  }
   const hasKnownKey = keys.some((k) => KNOWN_FM_KEYS.has(k));
   // Guard against prose like `---\nWarning: ...\n...\n` or `---\nNote: ...\n  continued.\n---`
   if (closeFence === '...' && keys.length < 2 && !hasKnownKey) {
@@ -533,8 +538,16 @@ function parseFrontmatter(text) {
   if (meta.hadTopContinuation && keys.length === 1 && !hasKnownKey) {
     return { fm: {}, body: text };
   }
+  // A lone Date:/Year: line with prose rather than a date/year stays as text.
+  if (keys.length === 1 && (keys[0] === 'date' || keys[0] === 'year') && typeof res.value[keys[0]] === 'string' && !/\d/.test(res.value[keys[0]])) {
+    return { fm: {}, body: text };
+  }
+  // A single unknown key whose value reads like a sentence stays as text.
+  if (keys.length === 1 && !hasKnownKey && typeof res.value[keys[0]] === 'string' && /[.!?…—–]["'”’»]?$/u.test(res.value[keys[0]])) {
+    return { fm: {}, body: text };
+  }
   // A scene between two rules, with who speaks before each line
-  if (!hasKnownKey && looksWritten(meta.typed || [], Object.values(res.value))) {
+  if (!hasKnownKey && looksWritten(typed, Object.values(res.value))) {
     return { fm: {}, body: text };
   }
 

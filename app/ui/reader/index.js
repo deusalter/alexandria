@@ -1427,7 +1427,7 @@ export function mount(host, route, ctx) {
     return false;
   }
   // ---- scanned pages: reading the text, live page updates, and pointing at uncertain words ----
-  let ocrPollTimer = 0, ocrSeq = 0, ocrAppliedDone = -1, ocrMode = null, ocrCountEl = null, ocrStopBtn = null, ocrStartBtn = null;
+  let ocrPollTimer = 0, ocrSeq = 0, ocrAppliedDone = -1, ocrMode = null, ocrCountEl = null, ocrStopBtn = null, ocrStartBtn = null, ocrFocusPending = false;
   function showOcrNotice(msg) {
     ocrNotice.replaceChildren(h('span', { class: 'ocr-notice-text' }, formatOcrError(msg)), h('button', { type: 'button', class: 'ocr-notice-close', 'aria-label': 'Dismiss', onclick: hideOcrNotice }, 'Close'));
     ocrNotice.hidden = false;
@@ -1436,11 +1436,17 @@ export function mount(host, route, ctx) {
   function renderOcrFoot(mode, done = 0, total = 0) {
     if (!ocrFoot) return;
     const prevFocus = document.activeElement;
+    const keepFocus = ocrFocusPending || Boolean(prevFocus && ocrFoot.contains(prevFocus));
+    ocrFocusPending = false;
     if (mode === 'hidden') {
       ocrMode = 'hidden';
       ocrFoot.hidden = true;
       ocrFoot.replaceChildren();
       root.classList.remove('ocr-running');
+      if (keepFocus) {
+        const fallback = foot?.querySelector('button:not([hidden]):not([disabled]), a:not([hidden])') || scroller;
+        fallback?.focus?.({ preventScroll: true });
+      }
       return;
     }
     ocrFoot.hidden = false;
@@ -1449,21 +1455,26 @@ export function mount(host, route, ctx) {
       const countText = `${done} of ${Math.max(1, total || book.work.pageCount || 1)}`;
       if (ocrMode === 'running' && ocrCountEl) {
         if (ocrCountEl.textContent !== countText) ocrCountEl.textContent = countText;
+        if (keepFocus && ocrStopBtn) { ocrStopBtn.disabled = false; ocrStopBtn.focus({ preventScroll: true }); }
         return;
       }
       ocrMode = 'running';
       ocrCountEl = h('span', { class: 'ocr-count', role: 'status' }, countText);
       ocrStopBtn = h('button', { type: 'button', class: 'ocr-stop', onclick: stopOcr }, 'Stop');
       ocrFoot.replaceChildren(ocrCountEl, ocrStopBtn);
-      if (prevFocus === ocrStartBtn) ocrStopBtn.focus({ preventScroll: true });
+      if (keepFocus) ocrStopBtn.focus({ preventScroll: true });
       return;
     }
     root.classList.remove('ocr-running');
-    if (ocrMode === 'ready' && ocrStartBtn) { ocrStartBtn.disabled = false; return; }
+    if (ocrMode === 'ready' && ocrStartBtn) {
+      ocrStartBtn.disabled = false;
+      if (keepFocus) ocrStartBtn.focus({ preventScroll: true });
+      return;
+    }
     ocrMode = 'ready';
     ocrStartBtn = h('button', { type: 'button', class: 'ocr-start', onclick: startOcr }, 'Read the text');
     ocrFoot.replaceChildren(ocrStartBtn);
-    if (prevFocus === ocrStopBtn) ocrStartBtn.focus({ preventScroll: true });
+    if (keepFocus) ocrStartBtn.focus({ preventScroll: true });
   }
 
   async function syncOcrBook(st) {
@@ -1553,9 +1564,11 @@ export function mount(host, route, ctx) {
     clearTimeout(ocrPollTimer);
     const mine = ++ocrSeq;
     hideOcrNotice();
+    ocrFocusPending = Boolean(ocrFoot.contains(document.activeElement));
     if (ocrStartBtn) ocrStartBtn.disabled = true;
+    const pageNum = flow.scanPage?.() || 1;
     try {
-      const res = await ctx.api('POST', `/api/works/${encodeURIComponent(book.work.id)}/ocr/start`, {});
+      const res = await ctx.api('POST', `/api/works/${encodeURIComponent(book.work.id)}/ocr/start`, pageNum > 1 ? { page: pageNum } : {});
       if (dead || mine !== ocrSeq) return;
       const done = Number(res?.done ?? 0);
       const total = Number(res?.total || book.work.pageCount || 1);
@@ -1576,6 +1589,7 @@ export function mount(host, route, ctx) {
     if (!ocrFoot || dead) return;
     clearTimeout(ocrPollTimer);
     const mine = ++ocrSeq;
+    ocrFocusPending = Boolean(ocrFoot.contains(document.activeElement));
     if (ocrStopBtn) ocrStopBtn.disabled = true;
     try {
       const res = await ctx.api('POST', `/api/works/${encodeURIComponent(book.work.id)}/ocr/stop`, {});
@@ -1587,7 +1601,10 @@ export function mount(host, route, ctx) {
       await pollOcr();
     } catch (e) {
       if (dead || mine !== ocrSeq) return;
-      if (ocrStopBtn) ocrStopBtn.disabled = false;
+      if (ocrStopBtn) {
+        ocrStopBtn.disabled = false;
+        if (ocrFocusPending) { ocrFocusPending = false; ocrStopBtn.focus({ preventScroll: true }); }
+      }
       showOcrNotice(e.message);
     }
   }
