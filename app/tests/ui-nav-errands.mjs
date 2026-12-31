@@ -51,8 +51,8 @@ try {
 
     // Open Walden in Reader (two presses on the shelf: first chooses & opens details flap, second reads) and switch to facing pages
     await moveAndClick(page, page.locator(`#book-w-${WALDEN}`));
-    await page.waitForFunction((id) => document.getElementById(`book-w-${id}`)?.getAttribute('aria-selected') === 'true', WALDEN);
-    await moveAndClick(page, page.locator(`#book-w-${WALDEN}`), 2);
+    await page.waitForSelector('.lib-flap:not([hidden]) .lib-flap-open');
+    await moveAndClick(page, page.locator('.lib-flap .lib-flap-open'));
     await page.waitForSelector('.book .blk');
     await page.keyboard.press('p');
     await page.waitForSelector('.book.turned.spread');
