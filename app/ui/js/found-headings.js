@@ -69,7 +69,7 @@ function blockIdxOf(blockId, blocks) {
     const idx = blocks.findIndex((b) => b?.id === blockId);
     if (idx >= 0) return idx;
   }
-  const m = /:(\d+)$/.exec(String(blockId));
+  const m = /:b?(\d+)$/i.exec(String(blockId));
   return m ? Math.max(0, Number(m[1]) - 1) : -1;
 }
 

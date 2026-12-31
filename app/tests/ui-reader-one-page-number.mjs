@@ -196,14 +196,14 @@ const r1Blocks = [
 ];
 const r2Blocks = [
   mkPara(r2Id, 1),
-  mkPara(r2Id, 2, 'The cobalt astrolabe rested beside the brass compass on the chart table.'),
+  mkPara(r2Id, 2, 'The cobalt astrolabe and amber barometer rested beside the brass compass on the chart table.'),
   ...Array.from({ length: 10 }, (_, i) => mkPara(r2Id, i + 3)),
   { id: `${r2Id}:b13`, n: 13, kind: 'h', level: 2, text: 'GAMMA' },
   ...Array.from({ length: 10 }, (_, i) => mkPara(r2Id, i + 14)),
 ];
 const r3Blocks = [
   { id: `${r3Id}:b1`, n: 1, kind: 'h', level: 1, text: 'Epilogue' },
-  mkPara(r3Id, 2, 'A vermilion sextant hung above the harbour logbook by the south window.'),
+  mkPara(r3Id, 2, 'A vermilion sextant and pewter chronometer hung above the harbour logbook by the south window.'),
   ...Array.from({ length: 6 }, (_, i) => mkPara(r3Id, i + 3)),
 ];
 fs.writeFileSync(path.join(tmp, 'books', rangeId, 'meta.json'), JSON.stringify({
@@ -636,11 +636,11 @@ try {
       body: JSON.stringify(body),
     }).then((r) => r.json());
     await postAnn({
-      workId: rangeId, textId: r2Id, target: `${r2Id}:b2`, start: 4, end: 20,
+      workId: rangeId, textId: r2Id, block: `${r2Id}:b2`, start: 4, end: 20,
       quote: 'cobalt astrolabe', note: 'Beta after range break', kind: 'note',
     });
     await postAnn({
-      workId: rangeId, textId: r3Id, target: `${r3Id}:b2`, start: 2, end: 19,
+      workId: rangeId, textId: r3Id, block: `${r3Id}:b2`, start: 2, end: 19,
       quote: 'vermilion sextant', note: 'Epilogue trailing text', kind: 'note',
     });
 
@@ -649,39 +649,31 @@ try {
     const page = await ctx.newPage();
     page.on('pageerror', (e) => pageErrors.push(e.message));
 
-    const readSearchPages = async (query, chapterWord) => {
+    const readSearchPage = async (query, wantGroup, chapterWord) => {
       await page.keyboard.press('Control+k');
       await page.waitForSelector('#finder .fi-field input', { timeout: 10000 });
       const inp = page.locator('#finder .fi-field input').first();
       await inp.fill(query);
+      let lastRows = [];
       await waitForCondition(async () => {
         const rows = await page.evaluate(() => {
           const out = [];
           let group = '';
           for (const el of document.querySelectorAll('#finder .fi-group, #finder .fi-hit')) {
             if (el.classList.contains('fi-group')) { group = el.textContent.trim(); continue; }
-            out.push({ group, under: el.querySelector('.fi-under')?.textContent?.trim() || '' });
+            const under = el.querySelector('.fi-under')?.textContent?.trim() || '';
+            const m = /p\.\s*([\d,]+)/.exec(under);
+            out.push({ group, under, page: m ? Number(m[1].replace(/,/g, '')) : 0 });
           }
           return out;
         });
-        const hasMarked = rows.some((r) => r.group === 'Marked' && r.under.includes('Soundings by Range') && /p\.\s*\d+/.test(r.under) && r.under.includes(chapterWord));
-        const hasWords = rows.some((r) => r.group === 'In books' && r.under.includes('Soundings by Range') && /p\.\s*\d+/.test(r.under) && r.under.includes(chapterWord));
-        return hasMarked && hasWords;
-      }, `Search results (Marked + In books) for "${query}" with ${chapterWord} page`, 10000);
-      const hits = await page.evaluate(() => {
-        const out = [];
-        let group = '';
-        for (const el of document.querySelectorAll('#finder .fi-group, #finder .fi-hit')) {
-          if (el.classList.contains('fi-group')) { group = el.textContent.trim(); continue; }
-          const under = el.querySelector('.fi-under')?.textContent?.trim() || '';
-          const m = /p\.\s*([\d,]+)/.exec(under);
-          out.push({ group, under, page: m ? Number(m[1].replace(/,/g, '')) : 0 });
-        }
-        return out;
-      });
+        lastRows = rows;
+        return rows.some((r) => r.group === wantGroup && r.under.includes('Soundings by Range') && r.page > 0 && r.under.includes(chapterWord));
+      }, `Search ${wantGroup} result for "${query}" with ${chapterWord} page`, 10000);
+      const hit = lastRows.find((r) => r.group === wantGroup && r.under.includes('Soundings by Range') && r.page > 0 && r.under.includes(chapterWord));
       await page.keyboard.press('Escape');
       await page.waitForFunction(() => !document.querySelector('#finder .fi-sheet'), null, { timeout: 5000 }).catch(() => {});
-      return hits;
+      return hit;
     };
 
     const readBookPageMarkPages = async () => {
@@ -703,19 +695,19 @@ try {
       });
     };
 
-    // Cold (before opening book in Reader): verify Search vs Book page agree for Beta and Epilogue!
+    // Cold (before opening book in Reader): verify Search (Marked + In books) vs Book page agree for Beta and Epilogue!
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' });
     await page.waitForSelector(`#book-${rangeId}`, { timeout: 15000 });
-    const coldBetaHits = await readSearchPages('cobalt astrolabe', 'Beta');
-    const coldEpiHits = await readSearchPages('vermilion sextant', 'Epilogue');
+    const coldBetaMarked = await readSearchPage('cobalt astrolabe', 'Marked', 'Beta');
+    const coldBetaWords = await readSearchPage('amber barometer', 'In books', 'Beta');
+    const coldEpiMarked = await readSearchPage('vermilion sextant', 'Marked', 'Epilogue');
+    const coldEpiWords = await readSearchPage('pewter chronometer', 'In books', 'Epilogue');
     const coldBook = await readBookPageMarkPages();
     must(coldBook.beta > 1 && coldBook.epilogue > coldBook.beta, `expected distinct Book page numbers, got ${JSON.stringify(coldBook)}`);
-    for (const h of coldBetaHits.filter((x) => x.under.includes('Soundings by Range') && x.page)) {
-      eq(h.page, coldBook.beta, `cold Search (${h.group}) Beta page disagrees with Book page (${JSON.stringify({ h, coldBook })})`);
-    }
-    for (const h of coldEpiHits.filter((x) => x.under.includes('Soundings by Range') && x.page)) {
-      eq(h.page, coldBook.epilogue, `cold Search (${h.group}) Epilogue page disagrees with Book page (${JSON.stringify({ h, coldBook })})`);
-    }
+    eq(coldBetaMarked.page, coldBook.beta, `cold Search (Marked) Beta disagrees with Book page (${JSON.stringify({ coldBetaMarked, coldBook })})`);
+    eq(coldBetaWords.page, coldBook.beta, `cold Search (In books) Beta disagrees with Book page (${JSON.stringify({ coldBetaWords, coldBook })})`);
+    eq(coldEpiMarked.page, coldBook.epilogue, `cold Search (Marked) Epilogue disagrees with Book page (${JSON.stringify({ coldEpiMarked, coldBook })})`);
+    eq(coldEpiWords.page, coldBook.epilogue, `cold Search (In books) Epilogue disagrees with Book page (${JSON.stringify({ coldEpiWords, coldBook })})`);
 
     // Warm (after opening and counting in Reader): verify Book page, Search (Marked + In books), and Reader foot all agree!
     await page.evaluate((id) => { location.hash = `#reader/${id}`; }, r1Id);
@@ -731,19 +723,17 @@ try {
     const readerBeta = await footAt(r2Id, `${r2Id}:b2`);
     const readerEpi = await footAt(r3Id, `${r3Id}:b2`);
     const warmBook = await readBookPageMarkPages();
-    const warmBetaHits = await readSearchPages('cobalt astrolabe', 'Beta');
-    const warmEpiHits = await readSearchPages('vermilion sextant', 'Epilogue');
+    const warmBetaMarked = await readSearchPage('cobalt astrolabe', 'Marked', 'Beta');
+    const warmBetaWords = await readSearchPage('amber barometer', 'In books', 'Beta');
+    const warmEpiMarked = await readSearchPage('vermilion sextant', 'Marked', 'Epilogue');
+    const warmEpiWords = await readSearchPage('pewter chronometer', 'In books', 'Epilogue');
 
     eq(warmBook.beta, readerBeta, `warm Book page Beta disagrees with Reader foot (${JSON.stringify({ warmBook, readerBeta })})`);
     eq(warmBook.epilogue, readerEpi, `warm Book page Epilogue disagrees with Reader foot (${JSON.stringify({ warmBook, readerEpi })})`);
-    const warmBetaMarked = warmBetaHits.find((x) => x.group === 'Marked' && x.under.includes('Soundings by Range'));
-    const warmBetaWords = warmBetaHits.find((x) => x.group === 'In books' && x.under.includes('Soundings by Range'));
-    const warmEpiMarked = warmEpiHits.find((x) => x.group === 'Marked' && x.under.includes('Soundings by Range'));
-    const warmEpiWords = warmEpiHits.find((x) => x.group === 'In books' && x.under.includes('Soundings by Range'));
-    must(warmBetaMarked?.page === readerBeta && warmBetaWords?.page === readerBeta,
-      `warm Search Beta disagrees with Reader/Book page (${JSON.stringify({ readerBeta, warmBook, warmBetaHits })})`);
-    must(warmEpiMarked?.page === readerEpi && warmEpiWords?.page === readerEpi,
-      `warm Search Epilogue disagrees with Reader/Book page (${JSON.stringify({ readerEpi, warmBook, warmEpiHits })})`);
+    eq(warmBetaMarked.page, readerBeta, `warm Search (Marked) Beta disagrees with Reader foot (${JSON.stringify({ warmBetaMarked, readerBeta })})`);
+    eq(warmBetaWords.page, readerBeta, `warm Search (In books) Beta disagrees with Reader foot (${JSON.stringify({ warmBetaWords, readerBeta })})`);
+    eq(warmEpiMarked.page, readerEpi, `warm Search (Marked) Epilogue disagrees with Reader foot (${JSON.stringify({ warmEpiMarked, readerEpi })})`);
+    eq(warmEpiWords.page, readerEpi, `warm Search (In books) Epilogue disagrees with Reader foot (${JSON.stringify({ warmEpiWords, readerEpi })})`);
 
     await ctx.close();
   });

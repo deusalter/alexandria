@@ -921,7 +921,7 @@ function foundHeadingForHit(idx, workId, textId, blockId, blocks = null, cache =
     if (bi >= 0 && total > 0) frac = Number((before / total).toFixed(6));
   }
   if (bi < 0 && blockId) {
-    const m = /:(\d+)$/.exec(String(blockId));
+    const m = /:b?(\d+)$/i.exec(String(blockId));
     if (m) bi = Math.max(0, Number(m[1]) - 1);
   }
   let best = null;
