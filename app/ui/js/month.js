@@ -31,7 +31,7 @@ on('theme', () => requestAnimationFrame(() => document.fonts.ready.then(() => { 
 
 /** Lays it into the sheet. now: the day. Returns what draws it, and what takes its height away while the words are laid out. */
 export function month(page, sheet, now, side) {
-  const el = h('div', { class: 'mn-month', 'aria-hidden': 'true' }), day = now.getDate(), days = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate(); let drawn = '', written = null, told; const there = new Promise(r => { told = r; }); // when it stands there, or nothing will
+  const el = h('div', { class: 'mn-month', 'aria-hidden': 'true', 'data-kept': '' }), day = now.getDate(), days = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate(); let drawn = '', written = null, told; const there = new Promise(r => { told = r; }); // when it stands there, or nothing will
   page.style.setProperty('--grown', (day - 1) / (days - 1)); sheet.prepend(el);
   // The page is as tall as its words; the drawing is measured by them and never holds it open.
   const flatten = () => { el.style.height = 0; };
