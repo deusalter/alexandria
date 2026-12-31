@@ -1038,16 +1038,15 @@ try {
 
     // (d) Graph iframe: slow approach brings bar out in time; 150ms leave-and-return onto Graph keeps it; leaving closes it
     await gp.setViewportSize({ width: 1920, height: 1080 });
-    await gp.evaluate(async () => {
-      window.AX.store.set('nav.folded', true, { immediate: true });
-      await window.AX.store.settled();
-      window.AX.go('#graph');
-    });
+    await gp.evaluate(() => window.AX.go('#graph'));
     await gp.waitForSelector('iframe.graph-frame', { timeout: 15000 });
     await gp.waitForFunction(() => {
       const f = document.querySelector('iframe.graph-frame');
-      return Boolean(f && f.contentDocument && f.contentDocument.readyState === 'complete');
+      return Boolean(f && f.contentDocument && f.contentDocument.URL !== 'about:blank' && f.contentDocument.readyState === 'complete');
     }, null, { timeout: 15000 });
+    if (await gp.evaluate(() => document.documentElement.dataset.railFolded !== 'true')) {
+      await gp.locator('#rail-fold').click();
+    }
     await gp.waitForFunction(() => document.documentElement.dataset.railFolded === 'true', null, { timeout: 5000 });
     await gp.mouse.move(960, 540);
     await gp.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 3000 });
@@ -1065,10 +1064,8 @@ try {
     await glide(gp, [160, 520], [headRight + 320, 520], { steps: 10, stepMs: 12 });
     await gp.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 3000 });
 
-    await gp.evaluate(async () => {
-      window.AX.store.set('nav.folded', false, { immediate: true });
-      await window.AX.store.settled();
-    });
+    await gp.locator('#rail-fold').click();
+    await gp.waitForFunction(() => !document.documentElement.dataset.railFolded, null, { timeout: 5000 });
     await gCtx.close();
   });
 

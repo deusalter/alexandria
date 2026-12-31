@@ -2498,8 +2498,13 @@ export function initRail() {
 
   // Bridge pointer events from same-origin Graph iframes so slow approaches and 150ms leave-and-return work identically to other places.
   const bridgedFrameDocs = new WeakSet();
+  const watchedFrames = new WeakSet();
   const bridgeIframe = (frame) => {
     if (!frame || frame.tagName !== 'IFRAME') return false;
+    if (!watchedFrames.has(frame)) {
+      watchedFrames.add(frame);
+      frame.addEventListener('load', () => bridgeIframe(frame));
+    }
     let doc = null;
     try { doc = frame.contentDocument; } catch { return false; }
     if (!doc || !doc.documentElement) return false;
