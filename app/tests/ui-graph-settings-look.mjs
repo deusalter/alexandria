@@ -133,7 +133,7 @@ try {
     await f.waitForSelector('#legend[hidden]', { state: 'attached', timeout: 8000 });
   });
 
-  await runner.check('Legacy graph.<theme> choice carries over until replaced by graph.of.<theme>', async () => {
+  await runner.check('A picture chosen before there was the Atlas gives way to it, and one chosen since stays', async () => {
     await fetch(`${srv.baseUrl}/api/state`, {
       method: 'PUT',
       headers: { ...srv.headers, 'Content-Type': 'application/json' },
@@ -144,13 +144,15 @@ try {
     const page2 = await ctx2.newPage();
     try {
       await page2.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=habitus&light=day#graph`, { waitUntil: 'domcontentloaded' });
-      await page2.waitForSelector('#graph-host[data-state=ready][data-graph=planet]', { timeout: 30000 });
-      await page2.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=habitus&light=day#settings/look`, { waitUntil: 'domcontentloaded' });
-      await page2.waitForSelector('.set-graphs [data-id="planet"][aria-checked="true"]', { timeout: 15000 });
-      await page2.locator('.set-graphs [role="radio"][data-id="atlas"]').click();
-      await page2.waitForSelector('.set-graphs [data-id="atlas"][aria-checked="true"]', { timeout: 10000 });
-      await nav.place(page2, '#graph');
       await page2.waitForSelector('#graph-host[data-state=ready][data-graph=atlas]', { timeout: 30000 });
+      await page2.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=habitus&light=day#settings/look`, { waitUntil: 'domcontentloaded' });
+      await page2.waitForSelector('.set-graphs [data-id="atlas"][aria-checked="true"]', { timeout: 15000 });
+      await page2.locator('.set-graphs [role="radio"][data-id="planet"]').click();
+      await page2.waitForSelector('.set-graphs [data-id="planet"][aria-checked="true"]', { timeout: 10000 });
+      await nav.place(page2, '#graph');
+      await page2.waitForSelector('#graph-host[data-state=ready][data-graph=planet]', { timeout: 30000 });
+      await page2.reload({ waitUntil: 'domcontentloaded' });
+      await page2.waitForSelector('#graph-host[data-state=ready][data-graph=planet]', { timeout: 30000 });
     } finally {
       await ctx2.close();
     }
