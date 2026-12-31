@@ -192,6 +192,13 @@ function guardOrderSelection(tr) {
   if (kept.every((r, i) => r === newSel.ranges[i])) return null;
   return EditorSelection.create(kept, newSel.mainIndex);
 }
+export function orderSelectionAfter(tr) {
+  if (!tr?.docChanged) return null;
+  const isOrder = tr.annotation(structural)
+    || tr.effects.some((e) => e.is(reordered))
+    || ((tr.isUserEvent('undo') || tr.isUserEvent('redo')) && placesSig(tr.startState) !== placesSig(tr.state));
+  return isOrder ? guardOrderSelection(tr) : null;
+}
 function emptiesWholeChapter(tr) {
   if (!tr.docChanged || tr.annotation(structural)) return false;
   if (!(tr.isUserEvent('delete') || tr.isUserEvent('input')) || tr.isUserEvent('input.replace')) return false;
@@ -204,20 +211,12 @@ function emptiesWholeChapter(tr) {
   return false;
 }
 const tidy = EditorState.transactionFilter.of((tr) => {
-  const isOrder = tr.annotation(structural)
-    || tr.effects.some((e) => e.is(reordered))
-    || ((tr.isUserEvent('undo') || tr.isUserEvent('redo')) && tr.docChanged && placesSig(tr.startState) !== placesSig(tr.state));
   if (tr.annotation(structural)) {
-    if (tr.docChanged) {
-      const safe = guardOrderSelection(tr);
-      if (safe) return [tr, { selection: safe, sequential: true }];
-    }
-    return tr;
+    const safe = orderSelectionAfter(tr);
+    return safe ? [tr, { selection: safe, sequential: true }] : tr;
   }
-  if (isOrder && tr.docChanged) {
-    const safe = guardOrderSelection(tr);
-    if (safe) return [tr, { selection: safe, sequential: true }];
-  }
+  const safeOrder = orderSelectionAfter(tr);
+  if (safeOrder) return [tr, { selection: safeOrder, sequential: true }];
   const st = tr.startState;
   const isolate = (res) => {
     if (!emptiesWholeChapter(tr)) return res;
@@ -246,7 +245,8 @@ export const manuscript = [places, trackReorder, EditorState.changeFilter.of(kep
 // A caret that would stand in the hidden part of a picture's line stands in its caption.
 const inCaption = (doc, pos) => { const l = doc.lineAt(pos), p = pictureIn(l.text); return p ? Math.min(Math.max(pos, l.from + p.a), l.from + p.b) : pos; };
 export function change(state, changes, more) {
-  const spec = { changes, annotations: structural.of(true), userEvent: 'structure', ...more }, tr = state.update(spec), right = cleared(tr.newDoc, tr.newSelection), { empty, head } = (right || tr.newSelection).main, at = empty ? inCaption(tr.newDoc, head) : head;
+  const extra = more?.annotations ? (Array.isArray(more.annotations) ? more.annotations : [more.annotations]) : [];
+  const spec = { changes, userEvent: 'structure', ...more, annotations: [structural.of(true), isolateHistory.of('full'), ...extra] }, tr = state.update(spec), right = cleared(tr.newDoc, tr.newSelection), { empty, head } = (right || tr.newSelection).main, at = empty ? inCaption(tr.newDoc, head) : head;
   return at !== head ? { ...spec, selection: { anchor: at } } : right ? { ...spec, selection: right } : spec;
 }
 // How many entries go with this one: a part takes its chapters along.
