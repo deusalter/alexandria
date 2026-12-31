@@ -848,9 +848,9 @@ try {
     assert.ok(afterProp.startsWith('---\nstatus: draft-v2\n---') && afterProp.indexOf('---', 4) < afterProp.indexOf('![[prop-drop.png]]'), `picture leaked into YAML frontmatter:\n${afterProp}`);
 
     // 2. List open: paste a picture -> lands below list, list stays open with typed text.
-    await page.locator('.sheet ul.md-block').click();
+    await page.locator('.sheet ul.md-block li').last().click();
     await page.locator('.sheet .md-edit.is-list:focus').waitFor({ state: 'visible', timeout: 5000 });
-    await page.keyboard.press('End');
+    await page.keyboard.press('Control+End');
     await page.keyboard.type(' A');
     await dispatchPaste(page, '.sheet .md-edit.is-list', [
       { name: 'list-paste.png', type: 'image/png', b64: PNG_B.toString('base64') },
@@ -859,7 +859,7 @@ try {
     await waitForCondition(async () => {
       const md = await fs.readFile(path.join(notesDir, 'Field', 'Drawings', 'Structured.md'), 'utf8');
       return md.includes('- Second item AB') && md.includes('![[list-paste.png]]');
-    }, 10000);
+    }, 'list paste did not save - Second item AB and list-paste.png', 10000);
     assert.ok((await page.evaluate(() => document.activeElement?.matches('.md-edit.is-list') && document.activeElement.value.includes('- Second item AB'))), 'list editor lost focus or words');
 
     // 3. Quotation open: drop on quotation -> lands below quotation, quotation stays open.
