@@ -1792,7 +1792,7 @@ export function makeFlow(scroller, o) {
         const pv = P._provisional;
         const isLast = pv.end >= P.chapter.blocks.length;
         const globalWordEnd = pv.globalColStart + localWordPages;
-        if (isLast && geo.spread && globalWordEnd % 2 === 1) P.col.append(h('div', { class: 'blank' }));
+        if (isLast && geo.spread && (pv.globalColStart + n) % 2 === 1) P.col.append(h('div', { class: 'blank' }));
         const totalSheetsWithEnd = geo.spread ? Math.ceil((pv.globalColStart + n) / 2) : (pv.globalColStart + n);
         const wordSheetsEnd = geo.spread ? Math.ceil(globalWordEnd / 2) : globalWordEnd;
         P._chunkTail = isLast && endAttached ? Math.max(0, totalSheetsWithEnd - wordSheetsEnd) : 0;
@@ -1804,7 +1804,9 @@ export function makeFlow(scroller, o) {
         if (!P._chunkCountReported) { P._chunkCountReported = true; o.onCount?.(P); }
         return P.sheets;
       }
-      const chunk = P._chunks[P._chunkIdx];
+      const loC = P._chunks[P._chunkLo ?? P._chunkIdx];
+      const hiC = P._chunks[P._chunkHi ?? P._chunkIdx];
+      const chunk = hiC;
       const isLastChunk = chunk.end >= P.chapter.blocks.length;
       if (!P._chunkHeadOnly && P._chunkLo === P._chunkHi && !chunk.exact) {
         const res = finalizeChunkCut(P, P.col, chunk, localWordPages, geo);
@@ -1823,9 +1825,10 @@ export function makeFlow(scroller, o) {
         }
         chunk.showEnd = tempEnd;
       }
-      const globalWordEnd = chunk.globalColStart + localWordPages;
-      if (isLastChunk && geo.spread && globalWordEnd % 2 === 1) P.col.append(h('div', { class: 'blank' }));
-      const totalSheetsWithEnd = geo.spread ? Math.ceil((chunk.globalColStart + n) / 2) : (chunk.globalColStart + n);
+      const baseCol = loC.globalColStart;
+      const globalWordEnd = baseCol + localWordPages;
+      if (isLastChunk && geo.spread && (baseCol + n) % 2 === 1) P.col.append(h('div', { class: 'blank' }));
+      const totalSheetsWithEnd = geo.spread ? Math.ceil((baseCol + n) / 2) : (baseCol + n);
       const wordSheetsEnd = geo.spread ? Math.ceil(globalWordEnd / 2) : globalWordEnd;
       P._chunkTail = isLastChunk && endAttached ? Math.max(0, totalSheetsWithEnd - wordSheetsEnd) : 0;
       P._chunkLocalCols = localWordPages;

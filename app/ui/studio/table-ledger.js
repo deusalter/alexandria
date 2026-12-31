@@ -171,7 +171,7 @@ export function renderLedgerView(ledgerCol, root, { msId, stoppedN, draft, plans
     goingSec = h(
       'section',
       { class: 'tb-ledger-sec tb-going', 'aria-label': 'How it is going' },
-      h('a', { class: 'tb-days-link', href: `#studio/${msId}/${nn(stoppedN)}?panel=days`, 'aria-label': 'Writing days', title: 'Open writing days' }, drawDaysMarks(daysList)),
+      h('a', { class: 'tb-days-link', href: `#studio/${msId}/${nn(stoppedN)}?panel=days&from=home`, 'aria-label': 'Writing days', title: 'Open writing days' }, drawDaysMarks(daysList)),
       h('p', { class: 'tb-going-line' }, bits.join(' · ') + '.')
     );
   }

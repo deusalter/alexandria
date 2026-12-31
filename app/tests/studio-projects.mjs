@@ -226,6 +226,59 @@ try {
       firstTitle: 'Evening Novel',
     });
   });
+
+  await check('saving a plan days after older prose lifts the manuscript, and cold-cast never takes verbs for people', async () => {
+    const olderId = await seedWork({
+      title: 'Older Prose New Plan',
+      chapters: [
+        { title: 'One', text: 'First chapter prose with Mara by the dock.' },
+        { title: 'Two', text: '' },
+      ],
+      plans: { 2: { status: 'planned', plan: 'Revise the harbor scene. Clarify the ending with Mara.' } },
+    });
+    const newerId = await seedWork({
+      title: 'Recent Prose Only',
+      chapters: [
+        { title: 'One', text: 'Elena walked toward the lighthouse at dawn.' },
+        { title: 'Two', text: 'Later Elena found Tomas waiting on the pier.' },
+      ],
+    });
+    // Backdate olderId's prose & manuscript.json by 5 days, while keeping its plan file fresh (now).
+    const fiveDaysAgo = new Date(Date.now() - 5 * 86_400_000);
+    const twoDaysAgo = new Date(Date.now() - 2 * 86_400_000);
+    const oldMetaPath = path.join(archiveDir, 'manuscripts', olderId, 'manuscript.json');
+    const oldMeta = JSON.parse(fs.readFileSync(oldMetaPath, 'utf8'));
+    oldMeta.lastEdited = fiveDaysAgo.toISOString().slice(0, 10);
+    oldMeta.started = fiveDaysAgo.toISOString().slice(0, 10);
+    for (const ch of oldMeta.chapters) ch.lastEdited = fiveDaysAgo.toISOString().slice(0, 10);
+    fs.writeFileSync(oldMetaPath, JSON.stringify(oldMeta, null, 2));
+    fs.utimesSync(oldMetaPath, fiveDaysAgo, fiveDaysAgo);
+    fs.utimesSync(path.join(archiveDir, 'manuscripts', olderId, oldMeta.chapters[0].file), fiveDaysAgo, fiveDaysAgo);
+    // Backdate newerId by 2 days (so olderId's fresh plan must beat newerId's 2-day-old prose).
+    const newMetaPath = path.join(archiveDir, 'manuscripts', newerId, 'manuscript.json');
+    const newMeta = JSON.parse(fs.readFileSync(newMetaPath, 'utf8'));
+    newMeta.lastEdited = twoDaysAgo.toISOString().slice(0, 10);
+    for (const ch of newMeta.chapters) ch.lastEdited = twoDaysAgo.toISOString().slice(0, 10);
+    fs.writeFileSync(newMetaPath, JSON.stringify(newMeta, null, 2));
+    fs.utimesSync(newMetaPath, twoDaysAgo, twoDaysAgo);
+
+    // Save the plan again now so its mtime is unmistakably newest.
+    await api('PUT', `/api/manuscripts/${olderId}/plans/2`, { status: 'planned', plan: 'Revise the harbor scene. Clarify the ending with Mara.' });
+
+    const { status, json } = await api('GET', '/api/studio/projects');
+    assert.equal(status, 200);
+    const idxOld = json.projects.findIndex((p) => p.works.some((w) => w.id === olderId));
+    const idxNew = json.projects.findIndex((p) => p.works.some((w) => w.id === newerId));
+    assert.ok(idxOld >= 0 && idxNew >= 0 && idxOld < idxNew, `fresh plan should outrank 2-day-old prose: idxOld=${idxOld} idxNew=${idxNew}`);
+
+    const oldWork = json.projects[idxOld].works.find((w) => w.id === olderId);
+    const names = oldWork.strands.map((s) => s.name);
+    assert.ok(!names.includes('Revise') && !names.includes('Clarify'), `sentence-initial verbs must not appear as people: ${JSON.stringify(names)}`);
+    assert.ok(names.includes('Mara'), `real character name Mara should appear: ${JSON.stringify(names)}`);
+
+    const newWork = json.projects[idxNew].works.find((w) => w.id === newerId);
+    assert.ok(newWork.strands.some((s) => s.name === 'Elena' || s.name === 'Tomas'), `prose-only work should show character strands: ${JSON.stringify(newWork.strands)}`);
+  });
 } finally {
   await srv.close();
   fs.rmSync(root, { recursive: true, force: true });
