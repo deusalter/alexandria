@@ -824,13 +824,13 @@ try {
       await page.evaluate((n) => {
         const view = window.AX?.state?.page?.view;
         const doc = view.state.doc.toString();
-        const re = new RegExp(`^##\\s+${n}\\.\\s+[^\\n]*\\n+`, 'm');
-        const m = re.exec(doc);
-        if (!m) throw new Error('chapter heading not found for ' + n);
-        const from = m.index + m[0].length;
-        const rest = doc.slice(from);
-        const nextH = rest.search(/\n##\s+\d+\.\s+/);
-        const to = nextH >= 0 ? from + nextH : doc.length;
+        const mark = '\uE000\uE003' + [...String(n)].map((d) => String.fromCharCode(0xE010 + +d)).join('') + '\uE001';
+        const at = doc.indexOf(mark);
+        if (at < 0) throw new Error('chapter mark not found for ' + n);
+        const nl = doc.indexOf('\n', at);
+        const from = nl + 1;
+        const nextMark = doc.indexOf('\uE000', from);
+        const to = nextMark >= 0 ? nextMark - 1 : doc.length;
         view.dispatch({ selection: { anchor: from, head: to } });
         view.focus();
       }, chN);
@@ -875,10 +875,11 @@ try {
     await assertHidden('Rowan tideway ledger', `${msId}/04`, 'ch4 after clear+rewrite');
 
     // 5d. Reorder chapter 2 to first place in the manuscript: chapter 2 stays closed and chapter 1 stays open
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=mordant#studio/${msId}/02`);
+    await page.evaluate(() => window.AX?.state?.page?.view?.focus());
     await page.keyboard.press('Alt+c');
-    const ch2Row = page.locator('.desk-panel .pp-row', { hasText: 'Second' }).first();
-    await ch2Row.waitFor({ state: 'visible', timeout: 10000 });
-    await ch2Row.focus();
+    await page.locator('#desk-list').waitFor({ state: 'visible', timeout: 10000 });
+    await page.locator('#desk-list .pp-row.here', { hasText: 'Second' }).waitFor({ state: 'visible', timeout: 10000 });
     await page.keyboard.press('Alt+ArrowUp');
     await until(() => {
       const meta = JSON.parse(read(msDir, 'manuscript.json'));
