@@ -158,7 +158,10 @@ export function setBlock(b, o = {}) {
   const soften = kind === 'verse' || kind === 'h' || text.includes(SHY) ? (t) => t : o.soften || ((t) => t);
   const spans = spansFor(b, marks, text.length, o.keys), says = kind === 'p' && SAYS.exec(text); if (says) spans.push({ s: 0, e: says[1].length, tag: 'span', cls: 'says', rank: 3 });
   const spaced = kind === 'h' ? spacedCapitals(text) : null;
-  if (spaced) for (const at of spaced.spaces) spans.push({ s: at, e: at + 1, tag: 'span', cls: 'sp-zero', rank: 5 });
+  if (spaced) {
+    for (const [s, e] of spaced.wordRanges) spans.push({ s, e, tag: 'span', cls: 'sp-word', holds: true });
+    for (const at of spaced.spaces) spans.push({ s: at, e: at + 1, tag: 'span', cls: 'sp-zero', rank: 5 });
+  }
   spans.push(...dashes(shown));
   const points = (b.refs || []).map((r, i, all) => ({ at: r.at, el: h('a', { class: 'fnref' + (all[i - 1]?.at === r.at ? ' also' : /[.,]/.test(text[r.at - 1] || '') ? ' snug' : ''), href: '#', 'data-x': '', 'data-note': r.id, role: 'doc-noteref', 'aria-label': 'Note ' + (r.mark || '') }, r.mark || '*') }));
   for (const l of o.leaves || []) points.push({ at: Math.min(l.at, text.length), el: h('button', { type: 'button', class: 'leaf-no', tabindex: '-1', 'data-x': '', 'data-leaf': l.page, title: 'The printed page (O)', 'aria-label': `Page ${l.label} as it was printed` }, 'p.\u00a0' + l.label) });
@@ -264,6 +267,7 @@ export function spacedCapitals(text) {
   const spaces = [];
   const extraSpaces = [];
   const words = [];
+  const wordRanges = [];
   let pos = lead;
   for (let gi = 0; gi < groups.length; gi++) {
     const g = groups[gi];
@@ -273,6 +277,7 @@ export function spacedCapitals(text) {
       else w += g[i];
     }
     words.push(w);
+    if (g.length > 1) wordRanges.push([pos, pos + g.length]);
     pos += g.length;
     if (gi + 1 < groups.length) {
       const sep = /^[ \u00A0]{2,}/.exec(s.slice(pos));
@@ -281,7 +286,7 @@ export function spacedCapitals(text) {
       pos += len;
     }
   }
-  return { spaces, extraSpaces, joined: words.join(' ') };
+  return { spaces, extraSpaces, wordRanges, joined: words.join(' ') };
 }
 
 /** Writes on a block which way it runs and in what language: what is stored with it, or what the paragraphs round it say (way). */

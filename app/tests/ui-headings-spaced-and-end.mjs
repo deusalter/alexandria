@@ -52,6 +52,8 @@ try {
     { id: 't-sp-1:8', n: 8, kind: 'p', text: para('anna-spaced', 4) },
     { id: 't-sp-1:9', n: 9, kind: 'h', level: 2, text: 'A B' },
     { id: 't-sp-1:10', n: 10, kind: 'p', text: para('ab-plain', 5) },
+    { id: 't-sp-1:11', n: 11, kind: 'h', level: 2, text: 'T H E  R E T U R N  O F  C A P T A I N  J O N A T H A N  M A R L O W' },
+    { id: 't-sp-1:12', n: 12, kind: 'p', text: para('long-spaced', 6) },
   ];
   await writeBook('w-spaced', {
     id: 'w-spaced',
@@ -200,6 +202,19 @@ try {
         annaPlain: measure('t-sp-1:5'),
         annaSpaced: measure('t-sp-1:7'),
         ab: measure('t-sp-1:9'),
+        longSpaced: (() => {
+          const base = measure('t-sp-1:11');
+          const el = document.querySelector('.book [data-block="t-sp-1:11"]');
+          const words = [...el.querySelectorAll('.sp-word')];
+          const brokenWords = words.filter((w) => {
+            const rects = [...w.getClientRects()].filter((r) => r.width > 0.5 && r.height > 0.5);
+            if (rects.length < 2) return false;
+            const ys = new Set(rects.map((r) => Math.round(r.top / 4)));
+            return ys.size > 1;
+          }).map((w) => w.textContent);
+          const lineCount = new Set(words.map((w) => Math.round(w.getBoundingClientRect().top / 8))).size;
+          return { ...base, wordCount: words.length, brokenWords, lineCount };
+        })(),
       };
     });
 
@@ -236,6 +251,13 @@ try {
       assert.equal(m.ab.spZeroCount, 0, `${mode}: A B must not collapse`);
       assert.equal(m.ab.ariaLabel, null, `${mode}: A B keeps default accessible name`);
       assert.equal(m.ab.spoken, 'A B');
+
+      // Long spaced heading wraps only between words, never splitting inside a word
+      assert.equal(m.longSpaced.badOffsets, 0, `${mode}: every offset round-trips for long spaced heading`);
+      assert.equal(m.longSpaced.ariaLabel, 'THE RETURN OF CAPTAIN JONATHAN MARLOW', `${mode}: long spaced aria-label`);
+      assert.ok(m.longSpaced.wordCount === 6, `${mode}: 6 wrapped words, got ${m.longSpaced.wordCount}`);
+      assert.ok(m.longSpaced.lineCount >= 2, `${mode}: long spaced heading should wrap across >= 2 lines, got ${m.longSpaced.lineCount}`);
+      assert.deepEqual(m.longSpaced.brokenWords, [], `${mode}: no spaced word may break mid-word: ${JSON.stringify(m.longSpaced.brokenWords)}`);
     }
     // Leave turned mode for next check
     await page.keyboard.press('p');
@@ -300,6 +322,106 @@ try {
     await page.locator('.bs-chaps .bs-chap').first().waitFor();
     const detailTitles = await page.locator('.bs-chaps .bs-chap-name').allTextContents();
     assert.equal(detailTitles.at(-1).trim(), 'Epilogue', `Book details must list trailing Epilogue, got ${JSON.stringify(detailTitles)}`);
+  });
+
+  await check('Trailing named text has real wordOffset, words, and bookFrac: foot never prints NaN and chapterNameAt(bookFrac) is accurate', async () => {
+    const ctx3 = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    await authenticateContext(ctx3, srv);
+    const p3 = await ctx3.newPage();
+    p3.setDefaultTimeout(process.env.CI ? 20000 : 10000);
+    await p3.route('**/api/reading/clock', (route) => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ pace: 200, any: true }),
+    }));
+
+    // Open Epilogue directly in facing pages (the exact reviewer repro) and verify reading time in Epilogue, in Orin before it, and on the last page.
+    await p3.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant&light=day#reader/t-tr-3`);
+    await p3.locator('.book [data-block="t-tr-3:1"]').waitFor();
+    await p3.keyboard.press('p');
+    await p3.locator('.reading-host.turning').waitFor();
+    await p3.locator('.read-time').waitFor();
+
+    const waitTime = () => p3.locator('.read-time').textContent();
+    const epFoot = (await waitTime()).trim();
+    assert.ok(/\d+\s*(?:min|h)\b/.test(epFoot) && !/NaN/i.test(epFoot), `Epilogue foot must show valid time, got: ${JSON.stringify(epFoot)}`);
+
+    // Turn back into Orin (the last found chapter before Epilogue) and verify its time left never says NaN.
+    await p3.keyboard.press('ArrowLeft');
+    await p3.locator('.book[data-text="t-tr-2"]').waitFor();
+    await p3.waitForFunction(() => {
+      const t = document.querySelector('.read-time')?.textContent?.trim() || '';
+      return /\d+\s*(?:min|h)\b/.test(t);
+    });
+    const prevFoot = (await waitTime()).trim();
+    assert.ok(/\d+\s*(?:min|h)\b/.test(prevFoot) && !/NaN/i.test(prevFoot), `Chapter before Epilogue foot must show valid time, got: ${JSON.stringify(prevFoot)}`);
+
+    // Go to the last page of Epilogue and cycle the time button across chapter / book / page modes: never NaN.
+    await p3.evaluate(async () => {
+      const flow = window.AX.state.page.flow;
+      await flow.go('t-tr-3', { block: 't-tr-3:6', at: 0 });
+    });
+    await p3.locator('.book[data-text="t-tr-3"]').waitFor();
+    await p3.waitForFunction(() => (document.querySelector('.read-time')?.textContent || '').trim().length > 0);
+    // Reveal the overlaid foot bar in full-book facing pages and cycle the time button across chapter / book / page modes: never NaN.
+    if (await p3.evaluate(() => document.body.classList.contains('book-away'))) {
+      await p3.keyboard.press('Escape');
+      await p3.waitForFunction(() => !document.body.classList.contains('book-away'));
+    }
+    const seenModes = [];
+    for (let i = 0; i < 3; i++) {
+      const txt = (await p3.locator('.read-time').textContent()).trim();
+      seenModes.push(txt);
+      assert.ok(!/NaN/i.test(txt), `Last page foot mode ${i} must never print NaN, got: ${JSON.stringify(txt)}`);
+      await p3.locator('.read-time').click();
+    }
+
+    // Verify headingsOf() metadata and chapterNameAt({ bookFrac }) at 0, 0.2, 0.5, 0.95 (both real indexed book and minimal synthetic book).
+    const fracCheck = await p3.evaluate(async () => {
+      const { A } = await import('/ui/js/archive.js');
+      const { chapterNameAt, headingsOf } = await import('/ui/js/found-headings.js');
+      const w = A.get('w-trailing');
+      const list = headingsOf(w);
+      const allFinite = list.every((h) => Number.isFinite(h.wordOffset) && Number.isFinite(h.words) && Number.isFinite(h.bookFrac));
+      const realNames = [0, 0.2, 0.5, 0.95].map((bookFrac) => chapterNameAt(w, { bookFrac }));
+      const synthWithChars = {
+        id: 'w-synth-1',
+        toc: [
+          { label: 'Pages 1-40', textId: 't-1', chars: 8000 },
+          { label: 'Notes', textId: 't-2', chars: 1500 },
+        ],
+        foundHeadings: [
+          { title: 'One', textId: 't-1', blockId: 't-1:1', blockIndex: 0, frac: 0, bookFrac: 0, chars: 4000, words: 700, wordOffset: 0 },
+          { title: 'Two', textId: 't-1', blockId: 't-1:20', blockIndex: 19, frac: 0.5, bookFrac: 0.42, chars: 5500, words: 950, wordOffset: 700 },
+        ],
+      };
+      const synthNoChars = {
+        id: 'w-synth-2',
+        toc: [
+          { label: 'Pages 1-40', textId: 't-1' },
+          { label: 'Notes', textId: 't-2' },
+        ],
+        foundHeadings: [
+          { title: 'One', textId: 't-1', blockId: 't-1:1', blockIndex: 0, frac: 0, bookFrac: 0, chars: 4000, words: 700, wordOffset: 0 },
+          { title: 'Two', textId: 't-1', blockId: 't-1:20', blockIndex: 19, frac: 0.5, bookFrac: 0.45, chars: 5500, words: 950, wordOffset: 700 },
+        ],
+      };
+      return {
+        allFinite,
+        tail: list.at(-1),
+        realNames,
+        synthWithCharsNames: [0, 0.2, 0.5, 0.95].map((bookFrac) => chapterNameAt(synthWithChars, { bookFrac })),
+        synthNoCharsNames: [0, 0.2, 0.5, 0.95].map((bookFrac) => chapterNameAt(synthNoChars, { bookFrac })),
+      };
+    });
+    await ctx3.close();
+    assert.equal(fracCheck.allFinite, true, `every heading entry must have finite wordOffset/words/bookFrac: ${JSON.stringify(fracCheck.tail)}`);
+    assert.notEqual(fracCheck.realNames[0], 'Epilogue', `bookFrac 0 must not name Epilogue: ${JSON.stringify(fracCheck.realNames)}`);
+    assert.notEqual(fracCheck.realNames[1], 'Epilogue', `bookFrac 0.2 must not name Epilogue: ${JSON.stringify(fracCheck.realNames)}`);
+    assert.notEqual(fracCheck.realNames[2], 'Epilogue', `bookFrac 0.5 must not name Epilogue: ${JSON.stringify(fracCheck.realNames)}`);
+    assert.equal(fracCheck.realNames[3], 'Epilogue', `bookFrac 0.95 must name Epilogue: ${JSON.stringify(fracCheck.realNames)}`);
+    assert.deepEqual(fracCheck.synthWithCharsNames, ['One', 'One', 'Two', 'Notes'], `chapterNameAt(bookFrac) with toc chars: ${JSON.stringify(fracCheck.synthWithCharsNames)}`);
+    assert.deepEqual(fracCheck.synthNoCharsNames, ['One', 'One', 'Two', 'Notes'], `chapterNameAt(bookFrac) without toc chars: ${JSON.stringify(fracCheck.synthNoCharsNames)}`);
   });
 
   await check('Chunked single-chapter book does not double the last page at the other-books opening in facing pages', async () => {
