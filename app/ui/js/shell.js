@@ -145,7 +145,7 @@ function leave(main) {
   state.about = null;
   clearPlaceKeys();
   for (const x of [...main.childNodes]) if (!x.matches?.('.dl-dock')) {
-    if (x.querySelectorAll) for (const c of x.querySelectorAll('canvas')) if (!c.closest('.m-washes')) { c.width = 0; c.height = 0; }
+    if (!x.matches?.('.reader-place') && x.querySelectorAll) for (const c of x.querySelectorAll('canvas')) if (!c.closest('.m-washes')) { c.width = 0; c.height = 0; }
     x.remove();
   }
 }

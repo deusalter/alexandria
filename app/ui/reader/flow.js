@@ -1035,7 +1035,14 @@ export function makeFlow(scroller, o) {
   const standing = (p) => { const x = !type.turned && p?.block && active.blocks.get(p.block); if (!x) return null; const w = x.el._text && rangeOf(x.el, p.at, p.at + 1), b = w ? headOf(w) : x.el.getClientRects()[0]; return b ? b.top - scroller.getBoundingClientRect().top : null; };
   const know = () => { pin(); known = place(); stood = standing(known); still = scroller.scrollTop; tall = scroller.scrollHeight; into = still - active.page.offsetTop; };
   // Taken off the page and put on it again, everything the browser had scrolled is back at its beginning: the reader is not.
-  function rejoin() { if (!active) return; if (type.turned) active.col.scrollLeft = to(active, sheet); else if (strayed()) scroller.scrollTop = still; }
+  function rejoin() {
+    if (!active) return;
+    if (type.turned) active.col.scrollLeft = to(active, sheet);
+    else {
+      if (strayed()) scroller.scrollTop = still;
+      for (const P of pages.values()) if (P !== active && P.page?.isConnected) { o.furniture?.(P); o.opens?.(P); }
+    }
+  }
   let told = 0;
   function tellNow() {
     cancelAnimationFrame(told); told = 0;
