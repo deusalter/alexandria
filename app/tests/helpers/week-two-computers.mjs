@@ -125,10 +125,14 @@ class SyncStandIn {
 
   async initFromShared() {
     const pcFiles = await scanSyncedFiles(this.dirs.pc);
+    const macFiles = await scanSyncedFiles(this.dirs.mac);
     for (const [rel, info] of pcFiles) {
+      if (rel.startsWith('.alexandria/peers/')) continue;
       this.cloud.set(rel, { buf: info.buf, hash: info.hash });
       this.sideBase.pc.set(rel, info.hash);
-      this.sideBase.mac.set(rel, info.hash);
+      if (macFiles.get(rel)?.hash === info.hash) {
+        this.sideBase.mac.set(rel, info.hash);
+      }
     }
   }
 
@@ -483,17 +487,7 @@ export async function runWeekSeed(seed, { steps = 220 } = {}) {
           const access = agentAccess(rules);
           for (const rel of markedHere) {
             if (access(rel, { isFolder: false }).allowed) {
-              let diag = '';
-              try {
-                const alex = await fs.readdir(path.join(dirs[side], '.alexandria')).catch(() => []);
-                const kfName = alex.find((n) => n.startsWith('known-folders-') && n.endsWith('.json'));
-                const kf = kfName ? JSON.parse(await fs.readFile(path.join(dirs[side], '.alexandria', kfName), 'utf8')) : null;
-                const priv = await fs.readdir(path.join(dirs[side], 'privacy')).catch(() => []);
-                const inK = Boolean(kf?.knownFiles?.some((x) => x.toLowerCase() === rel.toLowerCase()));
-                const inA = Boolean(kf?.arrivedFiles && Object.keys(kf.arrivedFiles).some((x) => x.toLowerCase() === rel.toLowerCase()));
-                diag = ` [k=${inK},a=${inA},s=${Boolean(kf?.sharedSeen)},n=${rules.items.length},p=${priv.join('|')}]`;
-              } catch {}
-              ruleFinds.push({ seed, step, side, trigger, kind: 'api', path: `${rel}${diag}` });
+              ruleFinds.push({ seed, step, side, trigger, kind: 'api', path: rel });
             }
           }
         }
