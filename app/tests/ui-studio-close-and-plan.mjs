@@ -83,7 +83,7 @@ const wearTheme = async (p, theme, light) => {
     .then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
 };
 
-await studioSuite(({ t, check, open, here }) => [
+await studioSuite(({ t, check, open, here, within }) => [
   () => check('People, Days and Versions close by ×, Esc from anywhere, and press beside Versions, restoring chapter line and caret', async () => {
     const a = await makeNovel(t);
     const p = await open(a, `/${t.MS}/02`, await t.context({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'no-preference' }));
@@ -694,7 +694,8 @@ await studioSuite(({ t, check, open, here }) => [
     ok(typedLine.includes(paraTarget.needle) && typedLine.includes('WHEELMARK'), `typed into pressed paragraph ${paraTarget.n} (got "${typedLine}")`);
 
     // Save and re-snapshot so the manuscript matches the latest version again
-    await p.evaluate(() => AX.state.page.draft.save());
+    await p.keyboard.press('Control+s');
+    await within(() => a.files()['02'].includes('WHEELMARK'), 'saved WHEELMARK to disk');
     await a.api('POST', `/api/manuscripts/${t.MS}/versions`, { name: 'After wheel' });
 
     // 2. Touch scroll while Versions is open, then Escape
