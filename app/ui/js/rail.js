@@ -2488,10 +2488,13 @@ export function initRail() {
     if (!isLeft() || !peeking || swallowHeadClick || afterPlacePending) return;
     if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
     if (e.target?.closest?.('#to-search, #ask')) {
-      setPeek(false, { immediate: true });
-      return;
+      queueMicrotask(() => { if (peeking) setPeek(false, { immediate: true }); });
     }
-    if (e.target?.closest?.('#rail-fold, #back, #forward, #open-finder')) return;
+  }, { capture: true });
+  head.addEventListener('click', (e) => {
+    if (!isLeft() || !peeking || swallowHeadClick || afterPlacePending) return;
+    if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    if (e.target?.closest?.('#rail-fold, #back, #forward, #open-finder, #to-search, #ask')) return;
     const dest = e.defaultPrevented ? null : e.target?.closest?.('a[href]:not(.nc-dir), #places .rail-fill, #rail-here .rh-ch, #rail-here .pp-row:is(.chapter, .scene, .head)');
     if (dest) {
       leaveAfterPlace();

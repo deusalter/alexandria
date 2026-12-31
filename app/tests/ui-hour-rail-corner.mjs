@@ -27,6 +27,14 @@ const PROFILES = [
   { name: 'Proof night 1920x1080', theme: 'proof', light: 'night', width: 1920, height: 1080 },
 ];
 
+async function waitRailPeeked(page) {
+  await page.waitForFunction(() => {
+    if (document.documentElement.dataset.railPeek !== 'true') return false;
+    const r = document.getElementById('head')?.getBoundingClientRect();
+    return Boolean(r && r.left >= -1 && r.width > 120);
+  });
+}
+
 async function moveClick(page, locator) {
   await locator.waitFor({ state: 'visible', timeout: 10000 });
   const box = await locator.boundingBox();
@@ -66,7 +74,8 @@ try {
 
       // 1st click on #rail-fold in folded Reader -> floats over page (does NOT dock, does NOT shift #main)
       await moveClick(page, page.locator('#rail-fold'));
-      await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true' && document.documentElement.dataset.railPeek === 'true');
+      await waitRailPeeked(page);
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.railFolded), 'true');
       assert.equal(await page.evaluate(() => Math.round(document.getElementById('main').getBoundingClientRect().left)), 0, 'floating bar must not push #main');
       assert.equal(await page.evaluate(() => document.getElementById('rail-fold')?.dataset.railAction), 'keep');
 
@@ -77,7 +86,7 @@ try {
 
       // Open floating bar again via #rail-fold and click Search -> bar closes and Reader stays folded after closing Search
       await moveClick(page, page.locator('#rail-fold'));
-      await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true');
+      await waitRailPeeked(page);
       await moveClick(page, page.locator('#to-search'));
       await page.waitForSelector('#finder:not([hidden])');
       await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true' && !document.documentElement.dataset.railPeek);
@@ -87,7 +96,7 @@ try {
 
       // Open floating bar again and go to Graph -> return to Reader -> Reader STILL folded (never silently pinned!)
       await moveClick(page, page.locator('#rail-fold'));
-      await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true');
+      await waitRailPeeked(page);
       await moveClick(page, page.locator('#places a[href="#graph"]'));
       await page.waitForSelector('.page.graph');
       await moveClick(page, page.locator('#places a[href="#reader"]'));
@@ -96,7 +105,7 @@ try {
 
       // Explicit dock: 1st click floats, 2nd click on #rail-fold while floating docks it and persists across reload
       await moveClick(page, page.locator('#rail-fold'));
-      await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true' && document.documentElement.dataset.railPeek === 'true');
+      await waitRailPeeked(page);
       await moveClick(page, page.locator('#rail-fold'));
       await page.waitForFunction(() => !document.documentElement.dataset.railFolded && !document.documentElement.dataset.railPeek);
       await page.reload({ waitUntil: 'load' });
@@ -111,7 +120,7 @@ try {
       await page.waitForSelector('.writing-page .cm-content');
       await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
       await moveClick(page, page.locator('#rail-fold'));
-      await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true' && document.documentElement.dataset.railPeek === 'true');
+      await waitRailPeeked(page);
       // Drag #rail-resize slightly -> docks Studio bar
       const handleBox = await page.locator('#rail-resize').boundingBox();
       assert.ok(handleBox, '#rail-resize must be present while floating');
@@ -211,42 +220,47 @@ try {
       await page.waitForSelector('.writing-page .cm-content');
       await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
 
-      // Open Beside by mouse
-      await moveClick(page, page.locator('.desk-host > .read-foot button').filter({ hasText: /^Beside$/ }).first());
-      await page.waitForSelector('.desk-beside:not([hidden])');
+      // Open Beside by mouse if not already open
+      if (!(await page.locator('.desk-beside:not([hidden])').count())) {
+        await moveClick(page, page.locator('.desk-host > .read-foot button').filter({ hasText: /^Beside$/ }).first());
+        await page.waitForSelector('.desk-beside:not([hidden])');
+      }
       await page.waitForTimeout(300);
 
-      // Scroll the writing page slightly so prose sits right at the top of the writing viewport
-      await page.evaluate(() => {
-        const sc = document.querySelector('.writing-page .cm-scroller');
-        if (sc) sc.scrollTop = 180;
-      });
-      await page.waitForTimeout(150);
-
-      const clearance = await page.evaluate(() => {
-        const corner = document.getElementById('rail-corner').getBoundingClientRect();
-        const run = document.querySelector('.writing-page > .desk-run').getBoundingClientRect();
-        const lines = [...document.querySelectorAll('.writing-page .cm-line')].filter(el => {
-          const r = el.getBoundingClientRect();
-          return r.height > 4 && r.bottom > run.top && r.top < run.bottom && el.textContent.trim().length > 0;
+      try {
+        // Scroll the writing page slightly so prose sits right at the top of the writing viewport
+        await page.evaluate(() => {
+          const sc = document.querySelector('.writing-page .cm-scroller');
+          if (sc) sc.scrollTop = 180;
         });
-        const hits = [];
-        for (const l of lines) {
-          const r = l.getBoundingClientRect();
-          const visTop = Math.max(r.top, run.top);
-          const visBot = Math.min(r.bottom, run.bottom);
-          const ox = Math.max(0, Math.min(corner.right, r.right) - Math.max(corner.left, r.left));
-          const oy = Math.max(0, Math.min(corner.bottom, visBot) - Math.max(corner.top, visTop));
-          if (ox * oy > 2) hits.push({ text: l.textContent.slice(0, 30), lineTop: Math.round(visTop), cornerBot: Math.round(corner.bottom) });
-        }
-        return { cornerBottom: Math.round(corner.bottom), runTop: Math.round(run.top), hits };
-      });
-      assert.ok(clearance.runTop >= clearance.cornerBottom, `writing viewport must begin below #rail-corner: ${JSON.stringify(clearance)}`);
-      assert.deepEqual(clearance.hits, [], `#rail-corner overlapped manuscript lines: ${JSON.stringify(clearance)}`);
+        await page.waitForTimeout(150);
 
-      // Close Beside so state stays clean
-      await moveClick(page, page.locator('.desk-beside .beside-shut'));
-      await page.waitForSelector('.desk-beside', { state: 'hidden' });
+        const clearance = await page.evaluate(() => {
+          const corner = document.getElementById('rail-corner').getBoundingClientRect();
+          const run = document.querySelector('.writing-page > .desk-run').getBoundingClientRect();
+          const lines = [...document.querySelectorAll('.writing-page .cm-line')].filter(el => {
+            const r = el.getBoundingClientRect();
+            return r.height > 4 && r.bottom > run.top && r.top < run.bottom && el.textContent.trim().length > 0;
+          });
+          const hits = [];
+          for (const l of lines) {
+            const r = l.getBoundingClientRect();
+            const visTop = Math.max(r.top, run.top);
+            const visBot = Math.min(r.bottom, run.bottom);
+            const ox = Math.max(0, Math.min(corner.right, r.right) - Math.max(corner.left, r.left));
+            const oy = Math.max(0, Math.min(corner.bottom, visBot) - Math.max(corner.top, visTop));
+            if (ox * oy > 2) hits.push({ text: l.textContent.slice(0, 30), lineTop: Math.round(visTop), cornerBot: Math.round(corner.bottom) });
+          }
+          return { cornerBottom: Math.round(corner.bottom), runTop: Math.round(run.top), hits };
+        });
+        assert.ok(clearance.runTop >= clearance.cornerBottom, `writing viewport must begin below #rail-corner: ${JSON.stringify(clearance)}`);
+        assert.deepEqual(clearance.hits, [], `#rail-corner overlapped manuscript lines: ${JSON.stringify(clearance)}`);
+      } finally {
+        if (await page.locator('.desk-beside:not([hidden]) .beside-shut').count()) {
+          await moveClick(page, page.locator('.desk-beside .beside-shut'));
+          await page.waitForSelector('.desk-beside', { state: 'hidden' }).catch(() => {});
+        }
+      }
     });
 
     await ctx.close();

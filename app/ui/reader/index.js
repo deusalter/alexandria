@@ -1161,13 +1161,7 @@ export function mount(host, route, ctx) {
   // Tap in the middle of an open book toggles the overlaid bars without moving the page.
   let tapAt = null;
   const cancelTap = () => { clearTimeout(tapTimer); tapTimer = 0; };
-  const onSelCancel = () => {
-    const sel = getSelection();
-    if (sel && !sel.isCollapsed) {
-      cancelTap();
-      if (!ctx.quote && scroller.contains(sel.anchorNode)) wake();
-    }
-  };
+  const onSelCancel = () => { if (!getSelection()?.isCollapsed) cancelTap(); };
   document.addEventListener('selectionchange', onSelCancel);
   const onBookDown = (e) => {
     cancelTap();
@@ -1207,8 +1201,7 @@ export function mount(host, route, ctx) {
   scroller.addEventListener('pointerdown', onBookDown, { passive: true });
   scroller.addEventListener('pointerup', onBookUp, { passive: true });
   const onFocusChrome = (e) => {
-    if (ctx.quote) return;
-    if (foot.contains(e.target) || document.getElementById('head')?.contains(e.target) || document.getElementById('rail-corner')?.contains(e.target) || e.target?.closest?.('.note, .dlg, .ask-box, .word-leaf, .at-leaf, .ex-card')) wake();
+    if (flow.type.turned && !ctx.quote && (foot.contains(e.target) || document.getElementById('head')?.contains(e.target) || document.getElementById('rail-corner')?.contains(e.target))) wake();
   };
   document.addEventListener('focusin', onFocusChrome);
 
