@@ -74,6 +74,7 @@ function sketchUrl(graph, { plain = false } = {}) {
   const books = booksOf(A);
   if (!plain && !books.length) return null;
   const svg = sketch(graph, books, 1280, 800);
+  if (!svg) return null; // the Atlas has none: it waits for its own drawing
   svg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
   svg.setAttribute('width', '640');
   svg.setAttribute('height', '400');
