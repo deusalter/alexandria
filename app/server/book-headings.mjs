@@ -145,7 +145,8 @@ function parseWordNumber(s) {
 }
 
 const EXPLICIT_HEAD_RE = /^(?:chapter|chap\.?|book|part|section|canto|letter|lecture|act|scene|stave|fytte|discourse|prologue|epilogue|interlude|afterword|preface|introduction|appendix)\b/i;
-const CAPS_EXPLICIT_COMPAT_RE = /^(?:PROLOGUE|EPILOGUE|INTERLUDE|AFTERWORD|PREFACE|INTRODUCTION|CODA|FINALE|OVERTURE|APPENDIX)$/;
+const PART_DIVIDER_RE = /^(?:PART|BOOK)\s+(?:\d+|[IVXLCDM]+|[A-Z]+(?:-[A-Z]+)?)(?:\s*[:.\u2014\u2013-].*)?$/i;
+const CAPS_EXPLICIT_COMPAT_RE = /^(?:PROLOGUE|EPILOGUE|PRELUDE|INTERLUDE|POSTLUDE|AFTERWORD|PREFACE|INTRODUCTION|FOREWORD|CODA|FINALE|OVERTURE|APPENDIX|(?:PART|BOOK)\s+(?:\d+|[IVXLCDM]+|[A-Z]+(?:-[A-Z]+)?))(?:\s*[:.\u2014\u2013-].*)?$/;
 const DATE_COMPAT_EXPLICIT_RE = /^(?:PROLOGUE|EPILOGUE|AFTERWORD|PREFACE|INTRODUCTION|APPENDIX|NOTES|POSTSCRIPT|CODA)$/i;
 const CLOSING_END_RE = /^(?:THE END|FINIS|FIN|END)$/i;
 const IMPRINT_ANYWHERE_RE = /^(?:ISBN|ISSN|LCCN|©|ALL RIGHTS RESERVED|LIBRARY OF CONGRESS|THIS IS A WORK OF FICTION|NO PART OF THIS)\b/i;
@@ -509,7 +510,7 @@ export function detectBookHeadings({ work = {}, chapters = [] } = {}) {
     if (familyName === 'caps') {
       // A play script without stage directions alternates bare ALL-CAPS speaker cues with single-block speeches
       // (median gap of 2 blocks between consecutive raw caps lines), even if running-title pruning would remove some speakers.
-      const rawCaps = list.filter((c) => !c.interruptsSentence && !c.speechContext && !c.isShoutedWord && !c.isSignWord && !c.signContext);
+      const rawCaps = list.filter((c) => !c.interruptsSentence && !c.speechContext && !c.isShoutedWord && !c.isSignWord && !c.signContext && !PART_DIVIDER_RE.test(c.title));
       if (rawCaps.length >= 6) {
         const rawGaps = [];
         for (let i = 1; i < rawCaps.length; i++) rawGaps.push(rawCaps[i].gi - rawCaps[i - 1].gi);
@@ -525,14 +526,15 @@ export function detectBookHeadings({ work = {}, chapters = [] } = {}) {
       const nonPrefixedKeys = new Set(items.filter((c) => !c.isPrefixedCaps).map((c) => c.key).filter(Boolean));
       const pageTopPrefixedKeys = new Set(items.filter((c) => c.isPrefixedCaps && (c.atPageTop || c.isStyledHeading)).map((c) => c.key).filter(Boolean));
       items = items.filter((c) => !c.isPrefixedCaps || c.atPageTop || c.isStyledHeading || nonPrefixedKeys.has(c.key) || pageTopPrefixedKeys.has(c.key));
-      // Inside a caps-headed book whose real chapters are styled, letterspaced, or at page tops,
-      // drop stray unstyled, unspaced, once-only mid-page lines (e.g. a shop sign "THE ANCHOR").
+      // Inside a caps-headed book that has real page-top, styled, letterspaced, or explicit headings,
+      // drop stray unstyled, unspaced, once-only mid-page lines (e.g. four shop signs like "THE ANCHOR")
+      // so mid-page signs neither appear as chapters nor cost the book its list.
       const keyCounts = new Map();
       for (const c of items) if (c.key) keyCounts.set(c.key, (keyCounts.get(c.key) || 0) + 1);
       const pagedItems = items.filter((c) => c.page != null);
-      const markedCount = items.filter((c) => c.isStyledHeading || c.isSpacedCaps || c.atPageTop).length;
-      if (pagedItems.length >= 3 && markedCount / items.length >= 0.6) {
-        items = items.filter((c) => c.isStyledHeading || c.isSpacedCaps || c.atPageTop || (keyCounts.get(c.key) || 0) >= 2);
+      const markedCount = items.filter((c) => c.isStyledHeading || c.isSpacedCaps || c.atPageTop || c.candKind === 'explicit').length;
+      if (pagedItems.length >= 3 && markedCount >= 3) {
+        items = items.filter((c) => c.isStyledHeading || c.isSpacedCaps || c.atPageTop || c.candKind === 'explicit' || (keyCounts.get(c.key) || 0) >= 2);
       }
     }
     items = stripOpeningTocCluster(items);
@@ -617,9 +619,12 @@ export function detectBookHeadings({ work = {}, chapters = [] } = {}) {
     }
 
     // Measure prose sections between consecutive headings.
+    // Structural part/book dividers ("PART ONE") sitting right before a chapter heading do not count as empty stubs.
     const sectionWords = [];
     const sectionChars = [];
     const sectionBlocks = [];
+    const chapSectionWords = [];
+    const chapSectionBlocks = [];
     let totalSectionBlocks = 0;
     let verseSectionBlocks = 0;
     let zeroProseCount = 0;
@@ -642,27 +647,43 @@ export function detectBookHeadings({ work = {}, chapters = [] } = {}) {
       sectionWords.push(w);
       sectionChars.push(ch);
       sectionBlocks.push(proseBlocks);
-      if (proseBlocks === 0 || w === 0) zeroProseCount++;
-      if (w < 45 || ch < 220) shortCount++;
+      const isPartDivider = familyName === 'caps'
+        && PART_DIVIDER_RE.test(items[i].title)
+        && i + 1 < items.length
+        && !PART_DIVIDER_RE.test(items[i + 1].title);
+      if (!isPartDivider) {
+        chapSectionWords.push(w);
+        chapSectionBlocks.push(proseBlocks);
+        if (proseBlocks === 0 || w === 0) zeroProseCount++;
+        if (w < 45 || ch < 220) shortCount++;
+      }
     }
+
+    const chapterCount = chapSectionWords.length;
+    if (chapterCount < 3) return null;
 
     // Reject if too many sections are empty or shorter than a few lines.
     if (zeroProseCount >= 2) return null;
-    if (familyName.startsWith('date:') && (zeroProseCount >= 1 || median(sectionWords) < 150)) return null;
-    if (items.length < 8 && shortCount >= 2) return null;
-    if (shortCount / items.length > 0.2) return null;
-    if (median(sectionWords) < 80) return null;
+    if (familyName.startsWith('date:') && (zeroProseCount >= 1 || median(chapSectionWords) < 150)) return null;
+    if (chapterCount < 8 && shortCount >= 2) return null;
+    if (shortCount / chapterCount > 0.2) return null;
+    if (median(chapSectionWords) < 80) return null;
 
-    // Bare capitals are the weakest sign there is: they may only make a list when they are
-    // repeated, letterspaced, or styled as headings, each stands over chapter-length prose
-    // (never single-block play speeches, verse turns, shop signs, telegrams, or headlines),
-    // and there are enough of them for the length of the book.
+    // Bare capitals are the weakest sign: capitals at the top of a page over prose count even when each
+    // title is used once, whereas mid-page unstyled capitals (signs, notices, telegrams, headlines) never
+    // start a chapter list by themselves.
     if (familyName === 'caps') {
       const hasStylingOrSpacing = items.some((c) => c.isStyledHeading || c.isSpacedCaps);
       const hasRepeats = distinctKeys.size < items.length;
-      if (!hasStylingOrSpacing && !hasRepeats) return null;
-      if (!hasStylingOrSpacing && totalBookWords >= 12000 && items.length < Math.max(4, Math.floor(totalBookWords / 8000))) return null;
-      if (median(sectionBlocks) <= 1) return null;
+      const paged = items.filter((c) => c.page != null);
+      const pageTopCount = paged.filter((c) => c.atPageTop).length;
+      const atPageTops = paged.length >= 3 && pageTopCount >= 3 && pageTopCount / paged.length >= 0.75;
+      if (!hasStylingOrSpacing && !hasRepeats) {
+        if (!atPageTops) return null;
+        if (totalBookChars > 0 && items[0].bookCharsBefore > totalBookChars * 0.15) return null;
+      }
+      if (!hasStylingOrSpacing && totalBookWords >= 12000 && chapterCount < Math.max(4, Math.floor(totalBookWords / 8000))) return null;
+      if (median(chapSectionBlocks) <= 1) return null;
       if (totalSectionBlocks > 0 && verseSectionBlocks / totalSectionBlocks >= 0.4) return null;
       let dialogueAdj = 0;
       for (const c of items) {
@@ -704,9 +725,9 @@ export function detectBookHeadings({ work = {}, chapters = [] } = {}) {
   }
   if (!valid.length) return [];
 
-  // Choose the strongest family: bare capitals are ALWAYS weakest and never replace a list from
-  // explicit labels, numerals, heading blocks, dates, or styled titles, whatever their number.
-  // Standalone dates sit below explicit/numerals/heading-blocks so dated letters inside chapters never hijack them.
+  // Choose the strongest family: dramatic ACT/SCENE headings always beat bare capitals,
+  // and another kind replaces a capitals list only when its own list is at least half as long
+  // (so 3 dates, 3 letterheads, or I/II/III inside one chapter never replace 24 names).
   const isDateFamily = (name) => name.startsWith('date:');
   const priorityOf = (name) => {
     if (name === 'explicit') return 6;
@@ -715,7 +736,7 @@ export function detectBookHeadings({ work = {}, chapters = [] } = {}) {
     if (name === 'heading-block') return 3.5;
     if (isDateFamily(name)) return 3;
     if (name === 'styled-title') return 2;
-    return 1; // caps: weakest sign, only makes a list when no stronger family exists
+    return 1; // caps: weakest sign when another family is at least half as long
   };
   const hasDramaticExplicit = valid.some(
     (v) => v.familyName === 'explicit' && v.items.some((c) => DRAMATIC_EXPLICIT_RE.test(c.title))
@@ -725,8 +746,12 @@ export function detectBookHeadings({ work = {}, chapters = [] } = {}) {
       if (a.familyName === 'explicit' && b.familyName === 'caps') return -1;
       if (b.familyName === 'explicit' && a.familyName === 'caps') return 1;
     }
-    if (a.familyName === 'caps' && b.familyName !== 'caps') return 1;
-    if (b.familyName === 'caps' && a.familyName !== 'caps') return -1;
+    if (a.familyName === 'caps' && b.familyName !== 'caps') {
+      return b.items.length * 2 >= a.items.length ? 1 : -1;
+    }
+    if (b.familyName === 'caps' && a.familyName !== 'caps') {
+      return a.items.length * 2 >= b.items.length ? -1 : 1;
+    }
     if (isDateFamily(a.familyName) && !isDateFamily(b.familyName) && b.familyName !== 'styled-title') return 1;
     if (isDateFamily(b.familyName) && !isDateFamily(a.familyName) && a.familyName !== 'styled-title') return -1;
     if (a.items.length >= b.items.length * 2 && a.familyName !== 'styled-title' && !isDateFamily(a.familyName)) return -1;
